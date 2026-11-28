@@ -151,6 +151,9 @@ const (
 	TypeHostEvent             Type = "host_event"
 	TypeSessionAction         Type = "session_action"
 	TypeSessionActionResult   Type = "session_action_result"
+	TypeListPolicies          Type = "list_policies"
+	TypeSetPolicies           Type = "set_policies"
+	TypePolicies              Type = "policies"
 	TypeRepoTrust             Type = "repo_trust"
 	TypeRepoTrustInfo         Type = "repo_trust_info"
 )
