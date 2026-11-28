@@ -30,7 +30,10 @@ func Head(dir string) (branch, repo, owner, remote string) {
 		return "", "", "", ""
 	}
 	common := commonDir(gitDir)
-	url := originURL(common)
+	var url string
+	if filepath.Clean(common) == filepath.Clean(gitDir) || registered(gitDir, common, top) {
+		url = originURL(common)
+	}
 	return branchOf(gitDir), repoOf(gitDir, common, top), urlOwner(url), urlRemote(url)
 }
 
@@ -72,10 +75,11 @@ func Repo(dir string) string {
 
 // WorkTreeRoot is the top of the work tree dir is in: for a linked work tree,
 // that work tree's own folder rather than the main work tree Repo returns;
-// "" outside a repository. Links in it are resolved, as Repo does.
+// "" outside a repository or when a linked work tree is not registered by its
+// common repository. Links in it are resolved, as Repo does.
 func WorkTreeRoot(dir string) string {
-	gitDir, top := findGitDir(dir)
-	if gitDir == "" {
+	_, _, top, ok := trustedGitDirs(dir)
+	if !ok {
 		return ""
 	}
 	if real, err := filepath.EvalSymlinks(top); err == nil {
@@ -172,13 +176,30 @@ func urlRemote(url string) string {
 func repoOf(gitDir, common, top string) string {
 	// One added to a bare repository, which has no work tree of its own,
 	// stays its own, and so does one the repository does not list.
-	if common != gitDir && filepath.Base(common) == ".git" && registered(gitDir, common, top) {
+	if filepath.Clean(common) != filepath.Clean(gitDir) && filepath.Base(common) == ".git" && registered(gitDir, common, top) {
 		top = filepath.Dir(common)
 	}
 	if real, err := filepath.EvalSymlinks(top); err == nil {
 		return real
 	}
 	return top
+}
+
+// trustedGitDirs resolves the git directory, common git directory, and work
+// tree top for dir. Whenever common differs from gitDir, the common
+// repository must list top back as a registered linked work tree so a
+// crafted .git or commondir file cannot redirect reads into another
+// repository.
+func trustedGitDirs(dir string) (gitDir, common, top string, ok bool) {
+	gitDir, top = findGitDir(dir)
+	if gitDir == "" {
+		return "", "", "", false
+	}
+	common = commonDir(gitDir)
+	if filepath.Clean(common) != filepath.Clean(gitDir) && !registered(gitDir, common, top) {
+		return "", "", "", false
+	}
+	return gitDir, common, top, true
 }
 
 // registered reports whether the repository whose git directory is common
@@ -264,7 +285,7 @@ func findGitDir(dir string) (gitDir, top string) {
 			if !filepath.IsAbs(to) {
 				to = filepath.Join(dir, to)
 			}
-			return to, dir
+			return filepath.Clean(to), dir
 		}
 		up := filepath.Dir(dir)
 		if up == dir {

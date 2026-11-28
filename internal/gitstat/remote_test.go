@@ -385,3 +385,123 @@ func TestRemoteTrackingRemotesFromWorktree(t *testing.T) {
 		}
 	}
 }
+
+func TestRemoteDefaultBranch(t *testing.T) {
+	root, run := cliRepo(t)
+	write(t, root, "a.txt", "a\n")
+	run("add", "a.txt")
+	run("commit", "-q", "-m", "init")
+	sha := strings.TrimSpace(run("rev-parse", "HEAD"))
+	run("update-ref", "refs/remotes/origin/develop", sha)
+	run("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+
+	wt := filepath.Join(t.TempDir(), "wt")
+	run("worktree", "add", "-q", "-b", "feat/def", wt)
+
+	for _, dir := range []string{root, wt} {
+		if got := RemoteDefaultBranch(dir, "origin"); got != "develop" {
+			t.Errorf("RemoteDefaultBranch(%s, origin) = %q, want develop", dir, got)
+		}
+		if got := RemoteDefaultBranch(dir, "missing"); got != "" {
+			t.Errorf("RemoteDefaultBranch(%s, missing) = %q, want empty", dir, got)
+		}
+		for _, bad := range []string{"", ".", "../origin", "/origin", `a\b`, "https://example.com/a/b"} {
+			if got := RemoteDefaultBranch(dir, bad); got != "" {
+				t.Errorf("RemoteDefaultBranch(%s, %q) = %q, want empty", dir, bad, got)
+			}
+		}
+	}
+}
+
+func TestUntrustedGitPointersBlockedInConfigAndRefs(t *testing.T) {
+	root, run := cliRepo(t)
+	write(t, root, "a.txt", "a\n")
+	run("add", "a.txt")
+	run("commit", "-q", "-m", "init")
+	run("remote", "add", "origin", "https://github.com/octocat/Hello-World.git")
+	run("config", "remote.pushDefault", "origin")
+	run("config", "extensions.worktreeConfig", "true")
+	sha := strings.TrimSpace(run("rev-parse", "HEAD"))
+	run("update-ref", "refs/remotes/origin/main", sha)
+	run("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	run("update-ref", "refs/remotes/origin/feat/packed", sha)
+	run("pack-refs", "--all")
+	run("update-ref", "refs/remotes/fork/feat/loose", sha)
+
+	linked := filepath.Join(t.TempDir(), "linked")
+	run("worktree", "add", "-q", "-b", "feat/linked", linked)
+	if out, err := Git(t.Context(), linked, "config", "--worktree", "remote.pushDefault", "fork"); err != nil {
+		t.Fatalf("git config --worktree: %v %s", err, out)
+	}
+
+	// Legitimate linked worktree reads config, config.worktree, tracking refs, and remote HEAD.
+	if got := Config(linked, "remote", "", "pushDefault"); got != "fork" {
+		t.Fatalf("linked pushDefault = %q, want fork", got)
+	}
+	if got := RemoteDefaultBranch(linked, "origin"); got != "main" {
+		t.Fatalf("linked RemoteDefaultBranch = %q, want main", got)
+	}
+	if got := RemoteTrackingRemotes(linked, "feat/loose"); !slices.Equal(got, []string{"fork"}) {
+		t.Fatalf("linked RemoteTrackingRemotes(loose) = %v, want [fork]", got)
+	}
+	if got := RemoteTrackingRemotes(linked, "feat/packed"); !slices.Equal(got, []string{"origin"}) {
+		t.Fatalf("linked RemoteTrackingRemotes(packed) = %v, want [origin]", got)
+	}
+
+	gitDir := filepath.Join(root, ".git", "worktrees", "linked")
+
+	// 1. Crafted .git file naming another repo's linked worktree gitdir.
+	spoof := t.TempDir()
+	write(t, spoof, ".git", "gitdir: "+gitDir+"\n")
+
+	// 2. Crafted .git file pointing to local dir whose commondir points to victim .git.
+	fake := t.TempDir()
+	write(t, fake, ".git", "gitdir: "+filepath.Join(fake, "g")+"\n")
+	write(t, fake, "g/HEAD", "ref: refs/heads/main\n")
+	write(t, fake, "g/commondir", filepath.Join(root, ".git")+"\n")
+	write(t, fake, "g/gitdir", filepath.Join(fake, ".git")+"\n")
+	write(t, fake, "g/config.worktree", "[remote]\n\tpushDefault = evil\n")
+
+	// 3. Crafted .git folder whose commondir points to victim .git.
+	folder := t.TempDir()
+	write(t, folder, ".git/HEAD", "ref: refs/heads/main\n")
+	write(t, folder, ".git/commondir", filepath.Join(root, ".git")+"\n")
+	write(t, folder, ".git/config.worktree", "[remote]\n\tpushDefault = evil\n")
+
+	dirs := []string{spoof, fake, folder}
+	// 4. Symlink to the legitimate linked worktree's .git file.
+	link := t.TempDir()
+	if err := os.Symlink(filepath.Join(linked, ".git"), filepath.Join(link, ".git")); err == nil {
+		dirs = append(dirs, link)
+	}
+
+	for _, dir := range dirs {
+		if got := Config(dir, "remote", "", "pushDefault"); got != "" {
+			t.Errorf("Config(%s, pushDefault) = %q, want empty", dir, got)
+		}
+		if got := Config(dir, "remote", "origin", "url"); got != "" {
+			t.Errorf("Config(%s, origin.url) = %q, want empty", dir, got)
+		}
+		if got := FetchURL(dir); got != "" {
+			t.Errorf("FetchURL(%s) = %q, want empty", dir, got)
+		}
+		if got := RemoteURLs(dir); len(got) != 0 {
+			t.Errorf("RemoteURLs(%s) = %v, want empty", dir, got)
+		}
+		if got := RemoteTrackingRemotes(dir, "feat/loose"); len(got) != 0 {
+			t.Errorf("RemoteTrackingRemotes(%s, loose) = %v, want empty", dir, got)
+		}
+		if got := RemoteTrackingRemotes(dir, "feat/packed"); len(got) != 0 {
+			t.Errorf("RemoteTrackingRemotes(%s, packed) = %v, want empty", dir, got)
+		}
+		if got := RemoteDefaultBranch(dir, "origin"); got != "" {
+			t.Errorf("RemoteDefaultBranch(%s, origin) = %q, want empty", dir, got)
+		}
+		if got := WorkTreeRoot(dir); got != "" {
+			t.Errorf("WorkTreeRoot(%s) = %q, want empty", dir, got)
+		}
+		if _, _, owner, remote := Head(dir); owner != "" || remote != "" {
+			t.Errorf("Head(%s) leaked owner=%q remote=%q", dir, owner, remote)
+		}
+	}
+}

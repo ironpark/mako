@@ -27,11 +27,11 @@ type RemoteURL struct {
 
 // readConfig is the config of the repository dir is in, nil outside one.
 func readConfig(dir string) *config.Config {
-	gitDir, _ := findGitDir(dir)
-	if gitDir == "" {
+	_, common, _, ok := trustedGitDirs(dir)
+	if !ok {
 		return nil
 	}
-	return configAt(commonDir(gitDir))
+	return configAt(common)
 }
 
 // configAt is the config of the git directory common, nil without one.
@@ -144,11 +144,10 @@ func RemoteURLs(dir string) []RemoteURL {
 // section.subsection.key: "" when it is unset. When extensions.worktreeConfig
 // is enabled, a worktree's config.worktree overrides the shared config.
 func Config(dir, section, subsection, key string) string {
-	gitDir, _ := findGitDir(dir)
-	if gitDir == "" {
+	gitDir, common, _, ok := trustedGitDirs(dir)
+	if !ok {
 		return ""
 	}
-	common := commonDir(gitDir)
 	cfg := configAt(common)
 	if cfg == nil {
 		return ""
@@ -174,18 +173,44 @@ func rawConfigValue(cfg *config.Config, section, subsection, key string) string 
 	return s.Subsection(subsection).Option(key)
 }
 
+// RemoteDefaultBranch returns the default branch name recorded by
+// refs/remotes/<remote>/HEAD (e.g. "main" for "ref: refs/remotes/origin/main"),
+// or "" if unset or outside a trusted repository.
+func RemoteDefaultBranch(dir, remote string) string {
+	if remote == "" || remote == "." || strings.ContainsAny(remote, `:\`) || strings.HasPrefix(remote, "/") || strings.Contains(remote, "..") {
+		return ""
+	}
+	_, common, _, ok := trustedGitDirs(dir)
+	if !ok {
+		return ""
+	}
+	b, err := os.ReadFile(filepath.Join(common, "refs", "remotes", filepath.FromSlash(remote), "HEAD"))
+	if err != nil {
+		return ""
+	}
+	line := strings.TrimSpace(string(b))
+	ref, ok := strings.CutPrefix(line, "ref: ")
+	if !ok {
+		return ""
+	}
+	branch, ok := strings.CutPrefix(strings.TrimSpace(ref), "refs/remotes/"+remote+"/")
+	if !ok {
+		return ""
+	}
+	return branch
+}
+
 // RemoteTrackingRemotes returns the sorted names of remotes in the repository
 // dir is in that have a remote-tracking ref for branch (refs/remotes/<remote>/<branch>),
 // checking both loose refs and packed-refs in the common git directory.
 func RemoteTrackingRemotes(dir, branch string) []string {
-	if branch == "" || strings.HasPrefix(branch, "/") || strings.Contains(branch, "..") {
+	if branch == "" || strings.HasPrefix(branch, "/") || strings.Contains(branch, "..") || strings.Contains(branch, `\`) {
 		return nil
 	}
-	gitDir, _ := findGitDir(dir)
-	if gitDir == "" {
+	_, common, _, ok := trustedGitDirs(dir)
+	if !ok {
 		return nil
 	}
-	common := commonDir(gitDir)
 	seen := map[string]bool{}
 	relBranch := filepath.FromSlash(branch)
 

@@ -143,9 +143,12 @@ func (m *model) remoteID(node string) string {
 	return node
 }
 
-func sameRealOrClean(a, b string) bool {
+func sameRealOrClean(a, b string, local bool) bool {
 	if filepath.Clean(a) == filepath.Clean(b) {
 		return true
+	}
+	if !local {
+		return false
 	}
 	ra, errA := filepath.EvalSymlinks(a)
 	rb, errB := filepath.EvalSymlinks(b)
@@ -168,11 +171,11 @@ func pathWithin(target, base string, local bool) bool {
 // linked work tree nested beneath container (such as <repo>/.claude/worktrees/x),
 // or "" when dir is a plain subfolder of container or not a local git work tree.
 func nestedWorkTreeRoot(dir, container string) string {
-	if dir == "" || container == "" || sameRealOrClean(dir, container) {
+	if dir == "" || container == "" || sameRealOrClean(dir, container, true) {
 		return ""
 	}
 	wt := gitstat.WorkTreeRoot(dir)
-	if wt == "" || sameRealOrClean(wt, container) {
+	if wt == "" || sameRealOrClean(wt, container, true) || !pathWithin(wt, container, true) {
 		return ""
 	}
 	return wt
@@ -195,7 +198,7 @@ func sessionProjectRootFor(s *protocol.SessionInfo, local bool) string {
 		return wt
 	}
 	dir, repo := s.GetProject(), s.GetRepo()
-	if repo != "" && !sameRealOrClean(dir, repo) && pathWithin(dir, repo, local) {
+	if repo != "" && !sameRealOrClean(dir, repo, local) && pathWithin(dir, repo, local) {
 		if local {
 			if wt := nestedWorkTreeRoot(dir, repo); wt != "" {
 				return wt

@@ -3,6 +3,7 @@ package builtin_test
 import (
 	"context"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -11,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/ironpark/qngg"
 
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/plugin/builtin"
@@ -300,4 +303,89 @@ func startBuiltinRigWith(t *testing.T, git plugin.GitHost, forge plugin.ForgeHos
 		return p.GetBundled() && (p.GetState() == protocol.PluginReady || p.GetState() == protocol.PluginRunning)
 	})
 	return r
+}
+
+// forgePollTTL switches to the faster polling cadence when any PR on the branch
+// has pending checks or Auto-fix enabled, not only the picked PR.
+func TestMakoGitForgePollTTLAcrossAllBranchPRs(t *testing.T) {
+	rt, err := qngg.New(qngg.Config{})
+	if err != nil {
+		t.Fatalf("qngg.New: %v", err)
+	}
+	defer rt.Close()
+
+	ctx := t.Context()
+	for _, rel := range []string{"lib/state.js", "lib/autofix.js", "lib/data.js"} {
+		src, err := fs.ReadFile(builtin.FS, "mako-git/"+rel)
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		if err := rt.LoadModule(ctx, rel, string(src)); err != nil {
+			t.Fatalf("LoadModule(%s): %v", rel, err)
+		}
+	}
+
+	script := `
+import { forgePollTTL } from "./lib/data.js";
+import { POLL_SECONDS, enableAutoFix, loadAutoFixState } from "./lib/autofix.js";
+
+const scopeA = { scopeKey: "folder:local:/repo-a", node: "local" };
+const scopeB = { scopeKey: "folder:local:/repo-b", node: "local" };
+const fakeMako = {
+  storage: { getItem: async () => ({ found: false }), setItem: async () => ({}) },
+  sessions: { subscribe: async () => ({}), unsubscribe: async () => ({}) },
+  blocks: { state: () => null, reload: () => {} },
+};
+
+const baseState = () => ({
+  forge: {
+    runsState: "success",
+    prChecks: "success",
+    prs: [
+      { number: 42, checks: "success" },
+      { number: 45, checks: "failure" },
+    ],
+  },
+  autofix: { prNumber: 42, enabled: false },
+});
+
+const idle = forgePollTTL(baseState(), scopeA);
+
+const pendingSecondary = baseState();
+pendingSecondary.forge.prs[1].checks = "pending";
+const secondaryPendingTTL = forgePollTTL(pendingSecondary, scopeA);
+
+const otherHolder = { autofix: null };
+const rec45 = await loadAutoFixState(otherHolder, scopeA, fakeMako, 45);
+enableAutoFix(rec45);
+
+const secondaryAutoFixTTL = forgePollTTL(baseState(), scopeA);
+const otherScopeTTL = forgePollTTL(baseState(), scopeB);
+
+export default JSON.stringify({
+  idle,
+  secondaryPendingTTL,
+  secondaryAutoFixTTL,
+  otherScopeTTL,
+  wantAutoFixTTL: (POLL_SECONDS - 5) * 1000,
+});
+`
+	val, err := rt.Eval(ctx, "test_ttl.js", script, qngg.AsModule())
+	if err != nil {
+		t.Fatalf("Eval: %v", err)
+	}
+	defer val.Free()
+	if val.IsPromise() {
+		done, err := val.Await(ctx)
+		if err != nil {
+			t.Fatalf("Await: %v", err)
+		}
+		defer done.Free()
+		val = done
+	}
+	got := val.String()
+	want := `{"idle":60000,"secondaryPendingTTL":10000,"secondaryAutoFixTTL":15000,"otherScopeTTL":60000,"wantAutoFixTTL":15000}`
+	if got != want {
+		t.Fatalf("forgePollTTL results = %s, want %s", got, want)
+	}
 }

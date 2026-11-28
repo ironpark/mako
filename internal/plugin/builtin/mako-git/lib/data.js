@@ -7,6 +7,7 @@ import {
   autoFixAvailable,
   evaluateAutoFix,
   evaluateOtherPRs,
+  hasEnabledAutoFixForPRs,
   isPrOpen,
   loadAutoFixState,
 } from "./autofix.js";
@@ -28,6 +29,25 @@ function callForge(ctx, mako, req) {
 
 function errMsg(err) {
   return err && err.message ? String(err.message) : String(err || "");
+}
+
+export function forgePollTTL(s, ctx) {
+  const prChecksPending = Boolean(
+    s && s.forge && (
+      s.forge.prChecks === "pending"
+      || (Array.isArray(s.forge.prs) && s.forge.prs.some((p) => p && p.checks === "pending"))
+    ),
+  );
+  const runsActive = Boolean(
+    s && s.forge && (s.forge.runsState === "running" || s.forge.runsState === "pending" || prChecksPending),
+  );
+  // While Auto-fix polls, each load reads the branch again: the time is
+  // a little shorter than the polling, and taken before the read.
+  const autoFixActive = Boolean(
+    (s && s.autofix && s.autofix.enabled)
+    || (s && s.forge && hasEnabledAutoFixForPRs(ctx, s.forge.prs)),
+  );
+  return runsActive ? 10_000 : (autoFixActive ? (POLL_SECONDS - 5) * 1000 : 60_000);
 }
 
 export async function loadPanel(s, ctx, mako) {
@@ -108,13 +128,7 @@ export async function loadPanel(s, ctx, mako) {
     const branch = s.status.branch;
     const headHash = (s.history && s.history.current) || "";
     const forgeKey = `${s.status.root}\0${branch}\0${headHash}\0${s.status.ahead}\0${s.status.behind}`;
-    const runsActive = Boolean(
-      s.forge && (s.forge.runsState === "running" || s.forge.runsState === "pending" || s.forge.prChecks === "pending"),
-    );
-    // While Auto-fix polls, each load reads the branch again: the time is
-    // a little shorter than the polling, and taken before the read.
-    const autoFixActive = Boolean(s.autofix && s.autofix.enabled);
-    const ttl = runsActive ? 10_000 : (autoFixActive ? (POLL_SECONDS - 5) * 1000 : 60_000);
+    const ttl = forgePollTTL(s, ctx);
     const now = Date.now();
     const force = Boolean(s.forgeForce);
     forcedForge = force;

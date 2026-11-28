@@ -165,7 +165,11 @@ const maxPages = 30
 
 func (g *github) list(ctx context.Context, r *protocol.ForgeList) (*protocol.ForgeItems, error) {
 	kind := r.GetKind()
-	limit := int(min(cmp.Or(r.GetMax(), 50), 200))
+	maxItems := r.GetMax()
+	if maxItems <= 0 {
+		maxItems = 50
+	}
+	limit := int(min(maxItems, 200))
 	branch := r.GetBranch()
 	if r.GetCurrent() {
 		if kind == protocol.ForgePR {
@@ -417,14 +421,19 @@ func branchHeadLookups(root, branch, baseOwner string, remoteOwner func(root, re
 		out = append(out, headLookup{head: head, explicitOwner: owner})
 	}
 
+	useMergeBranch := hasMergeBranch && mergeBranch != "" && mergeBranch != branch &&
+		!isRemoteDefaultBranch(root, mergeRemote, mergeBranch)
+
 	switch {
 	case pushOwner != "":
 		add(branch, pushOwner)
-		if hasMergeBranch && mergeBranch != "" && mergeBranch != branch && mergeOwner != "" {
-			add(mergeBranch, mergeOwner)
-		}
 	case !hasMergeBranch || mergeBranch == "" || mergeBranch == branch:
 		add(branch, mergeOwner)
+	case !useMergeBranch:
+		// Tracking a remote's default/integration branch (e.g. a worktree
+		// created from origin/main or upstream/main): query only the local
+		// branch name without restricting to the base remote's owner.
+		add(branch, "")
 	case mergeOwner != "" && !strings.EqualFold(mergeOwner, baseOwner):
 		add(mergeBranch, mergeOwner)
 		add(branch, "")
@@ -433,6 +442,57 @@ func branchHeadLookups(root, branch, baseOwner string, remoteOwner func(root, re
 		add(mergeBranch, mergeOwner)
 	}
 	return out
+}
+
+// isRemoteDefaultBranch reports whether branch is remote's default/integration
+// branch (main/master or the branch named by refs/remotes/<remote>/HEAD, falling
+// back to origin/HEAD when remote has no HEAD symref of its own).
+func isRemoteDefaultBranch(root, remote, branch string) bool {
+	if branch == "" {
+		return false
+	}
+	if branch == "main" || branch == "master" {
+		return true
+	}
+	if def := gitstat.RemoteDefaultBranch(root, remote); def != "" && branch == def {
+		return true
+	}
+	if remote != "origin" {
+		if def := gitstat.RemoteDefaultBranch(root, "origin"); def != "" && branch == def {
+			return true
+		}
+	}
+	return false
+}
+
+// trackedLookup returns a memoized lookup of remotes locally tracking a given
+// head branch, classified into configured fork owners and whether the base
+// repository's own remote tracks it.
+func trackedLookup(root, baseOwner string, remoteOwner func(root, remote string, push bool) string, trackingRemotes func(root, head string) []string) func(head string) (forks []string, sameRepo bool) {
+	type entry struct {
+		forks    []string
+		sameRepo bool
+	}
+	cache := map[string]entry{}
+	return func(head string) ([]string, bool) {
+		if e, ok := cache[head]; ok {
+			return e.forks, e.sameRepo
+		}
+		var e entry
+		for _, r := range trackingRemotes(root, head) {
+			o := remoteOwner(root, r, false)
+			if o == "" {
+				continue
+			}
+			if strings.EqualFold(o, baseOwner) {
+				e.sameRepo = true
+			} else if !hasOwner(e.forks, o) {
+				e.forks = append(e.forks, o)
+			}
+		}
+		cache[head] = e
+		return e.forks, e.sameRepo
+	}
 }
 
 func remoteConfigURL(root, remote string, push bool) string {
@@ -532,20 +592,7 @@ func (g *github) branchPRsFor(ctx context.Context, root, branch string, all bool
 		return viewerLogin
 	}
 
-	tracked := func(head string) (forkOwners []string, sameRepo bool) {
-		for _, r := range gitstat.RemoteTrackingRemotes(root, head) {
-			o := gitHubRemoteOwner(root, r, false)
-			if o == "" {
-				continue
-			}
-			if strings.EqualFold(o, g.owner) {
-				sameRepo = true
-			} else if !hasOwner(forkOwners, o) {
-				forkOwners = append(forkOwners, o)
-			}
-		}
-		return forkOwners, sameRepo
-	}
+	tracked := trackedLookup(root, g.owner, gitHubRemoteOwner, gitstat.RemoteTrackingRemotes)
 
 	// linkedTo says pr is of the branch as pick would take it, were it the
 	// only one: of the owner configured for head, else of this
@@ -639,10 +686,6 @@ func (g *github) branchPRsFor(ctx context.Context, root, branch string, all bool
 		return nil
 	}
 
-	var (
-		fallbackClosed, picked *item
-		linked                 []item
-	)
 	for _, cand := range lookups {
 		var data struct {
 			Repository struct {
@@ -668,30 +711,25 @@ func (g *github) branchPRsFor(ctx context.Context, root, branch string, all bool
 				otherPRs = append(otherPRs, pr)
 			}
 		}
+		matched := pick(openPRs, cand.head, cand.explicitOwner)
+		if matched == nil {
+			matched = pick(otherPRs, cand.head, cand.explicitOwner)
+		}
+		if matched == nil {
+			continue
+		}
+		pr := *matched
+		var linked []item
 		if all {
-			for _, pr := range slices.Concat(openPRs, otherPRs) {
-				if linkedTo(pr, cand.head, cand.explicitOwner) {
-					linked = append(linked, pr)
+			for _, p := range slices.Concat(openPRs, otherPRs) {
+				if linkedTo(p, cand.head, cand.explicitOwner) {
+					linked = append(linked, p)
 				}
 			}
 		}
-		if picked == nil {
-			if matched := pick(openPRs, cand.head, cand.explicitOwner); matched != nil {
-				pr := *matched
-				picked = &pr
-				if !all {
-					break
-				}
-			}
-		}
-		if fallbackClosed == nil {
-			if matched := pick(otherPRs, cand.head, cand.explicitOwner); matched != nil {
-				pr := *matched
-				fallbackClosed = &pr
-			}
-		}
+		return &pr, linked, nil
 	}
-	return cmp.Or(picked, fallbackClosed), linked, nil
+	return nil, nil, nil
 }
 
 // pullRef is the number of a pull request's head ref, refs/pull/n/head.

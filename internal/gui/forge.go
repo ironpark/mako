@@ -338,20 +338,36 @@ func watchForge(m *model) {
 		m.loadForgeBranch(r)
 		return m.every(forgeTick, func() {
 			b := ggui.Peek(m.Forge.Branch)
-			wait := forgeIdle
-			switch {
-			case b.Root != r:
-				wait = 0
-			case b.Err != "":
-				wait = forgeBackoff
-			case runsState(b.Runs) == "pending" || b.PR.GetChecks() == "pending" || time.Since(moved) < forgeEager:
-				wait = forgeBusy
-			}
+			wait := branchPollWait(b, r, moved, time.Now())
 			if time.Since(m.Forge.branchAt) >= wait {
 				m.loadForgeBranch(r)
 			}
 		})
 	})
+}
+
+func branchPRPending(b forgeBranch) bool {
+	if b.PR.GetChecks() == "pending" {
+		return true
+	}
+	for _, pr := range b.PRs {
+		if pr.GetChecks() == "pending" {
+			return true
+		}
+	}
+	return false
+}
+
+func branchPollWait(b forgeBranch, r fileRoot, moved, now time.Time) time.Duration {
+	switch {
+	case b.Root != r:
+		return 0
+	case b.Err != "":
+		return forgeBackoff
+	case runsState(b.Runs) == "pending" || branchPRPending(b) || now.Sub(moved) < forgeEager:
+		return forgeBusy
+	}
+	return forgeIdle
 }
 
 // loadForgeBranch reads the branch's pull request and its newest commit's
@@ -741,8 +757,10 @@ func branchPRsLine(m *model, root fileRoot, prs []*protocol.ForgeItem) ggui.Widg
 		label = Tf("This branch's %d pull requests", len(prs))
 	}
 	row := []ggui.Widget{
-		icon("git-branch").Size(13).Color(skin.ExtraMuted),
-		muted(widget.Text(label).Size(12).NoWrap()),
+		widget.Row(
+			icon("git-branch").Size(13).Color(skin.ExtraMuted),
+			muted(widget.Text(label).Size(12).NoWrap()),
+		).Gap(6).Align(widget.AlignCenter),
 	}
 	shown := prs
 	if len(prs) > maxBranchChips {
@@ -766,7 +784,7 @@ func branchPRsLine(m *model, root fileRoot, prs []*protocol.ForgeItem) ggui.Widg
 		face := widget.Row(muted(widget.Text(fmt.Sprintf("+%d", len(rest))).Size(12).NoWrap()), icon("chevron-down").Size(12).Color(skin.ExtraMuted)).Gap(3)
 		row = append(row, borderless(ui.MenuOf(face, items...).Name(T("More pull requests of this branch"))))
 	}
-	return widget.Box(widget.Row(row...).Gap(6).Align(widget.AlignCenter)).Pad(5, 12)
+	return widget.Box(widget.Wrap(row...).Gap(6).RunGap(4).Align(widget.AlignCenter)).Pad(5, 12)
 }
 
 // branchPRTip says what a pull request of the branch is: its number and

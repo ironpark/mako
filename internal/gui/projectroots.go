@@ -47,7 +47,7 @@ func rootFolder(r projectRoot, own fileRoot, local bool) fileRoot {
 		}
 	}
 	if depth >= 0 && local {
-		if sameRealOrClean(own.Path, best.Path) {
+		if sameRealOrClean(own.Path, best.Path, true) {
 			return own
 		}
 		if wt := nestedWorkTreeRoot(own.Path, best.Path); wt != "" {
@@ -123,7 +123,7 @@ func (m *model) panelRoots() panelRoots {
 	if s, ok := sessionIn(m.Sessions.Get(), m.Selected.Get()); ok && s.GetNodeId() == own.Node &&
 		(s.GetProject() == own.Path || m.sessionRoot(s) == own.Path) {
 		pl = placeSession(defs, s) // its repository places a worktree
-		keepOwn = s.GetWorktree().GetPath() != "" && sameRealOrClean(own.Path, s.GetWorktree().GetPath())
+		keepOwn = s.GetWorktree().GetPath() != "" && sameRealOrClean(own.Path, s.GetWorktree().GetPath(), local)
 	} else {
 		pl = placeIn(defs, own.Node, own.Path, "", "")
 	}

@@ -129,6 +129,20 @@ export function anyAutoFixEnabled() {
   return false;
 }
 
+// hasEnabledAutoFixForPRs reports whether any pull request in prs has an
+// enabled Auto-fix record for ctx's scope.
+export function hasEnabledAutoFixForPRs(ctx, prs) {
+  if (!Array.isArray(prs) || prs.length === 0) return false;
+  const scopeKey = (ctx && ctx.scopeKey) || "";
+  for (const pr of prs) {
+    const num = Number(pr && pr.number) || 0;
+    if (!num) continue;
+    const rec = records.get(recordKey(scopeKey, num));
+    if (rec && rec.enabled) return true;
+  }
+  return false;
+}
+
 // autoFixAvailable says Auto-fix can work for the panel's folder: one of
 // this node's, whose sessions it lists and sends to.
 export function autoFixAvailable(ctx) {

@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
 
@@ -142,5 +143,49 @@ func TestTheBranchsPullRequestsShowAboveTheList(t *testing.T) {
 	p.Frame()
 	if len(p.FindAll(ggui.RoleText)) != 0 {
 		t.Fatalf("another project's pull requests show:\n%s", p.Semantics().String())
+	}
+
+	// Narrow panes wrap the PR chips onto a new line instead of clipping them past the width.
+	m.Forge.Branch.Set(forgeBranch{Root: root, PR: prs[0], PRs: prs})
+	narrow := ggui.ProbeBuilder(func() ggui.Widget { return forgeBranchPRs(m, at) }, ggui.Sz(220, 120))
+	defer narrow.Close()
+	narrow.Frame()
+	menu, ok := narrow.Semantics().Find(ggui.RoleMenu, T("More pull requests of this branch"))
+	if !ok {
+		t.Fatalf("narrow pane missing overflow menu:\n%s", narrow.Semantics().String())
+	}
+	if menu.Rect.Origin.X+menu.Rect.Size.W > 220 {
+		t.Fatalf("narrow pane menu clips past 220px width: rect=%+v", menu.Rect)
+	}
+}
+
+func TestBranchPollWaitChecksAllPRs(t *testing.T) {
+	root := fileRoot{Node: "n", Path: "/p"}
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	oldMoved := now.Add(-10 * time.Minute)
+
+	idleBranch := forgeBranch{
+		Root: root,
+		PR:   &protocol.ForgeItem{Number: 42, Checks: "success"},
+		PRs: []*protocol.ForgeItem{
+			{Number: 42, Checks: "success"},
+			{Number: 45, Checks: "failure"},
+		},
+	}
+	if got := branchPollWait(idleBranch, root, oldMoved, now); got != forgeIdle {
+		t.Fatalf("idle branch wait = %v, want %v", got, forgeIdle)
+	}
+
+	// Secondary PR pending checks must trigger the faster forgeBusy poll cadence.
+	secondaryPending := forgeBranch{
+		Root: root,
+		PR:   &protocol.ForgeItem{Number: 42, Checks: "success"},
+		PRs: []*protocol.ForgeItem{
+			{Number: 42, Checks: "success"},
+			{Number: 45, Checks: "pending"},
+		},
+	}
+	if got := branchPollWait(secondaryPending, root, oldMoved, now); got != forgeBusy {
+		t.Fatalf("secondary pending PR wait = %v, want %v", got, forgeBusy)
 	}
 }

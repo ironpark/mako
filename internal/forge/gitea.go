@@ -294,7 +294,11 @@ func listState(s string) (string, error) {
 }
 
 func (g *gitea) list(ctx context.Context, r *protocol.ForgeList) (*protocol.ForgeItems, error) {
-	limit := strconv.FormatInt(min(cmp.Or(r.GetMax(), 50), 50), 10)
+	maxItems := r.GetMax()
+	if maxItems <= 0 {
+		maxItems = 50
+	}
+	limit := strconv.FormatInt(min(maxItems, 50), 10)
 	branch := r.GetBranch()
 	if r.GetCurrent() {
 		if branch = gitstat.Branch(r.GetRoot()); branch == "" {
@@ -320,11 +324,13 @@ func (g *gitea) list(ctx context.Context, r *protocol.ForgeList) (*protocol.Forg
 		if err != nil {
 			return nil, err
 		}
+		pullLimit := limit
 		if branch != "" {
 			state = "all" // the branch's, whatever became of it
+			pullLimit = "50"
 		}
 		var prs []gPR
-		if err := g.api(ctx, http.MethodGet, pullsPath(r.GetOrder(), state, limit), nil, &prs); err != nil {
+		if err := g.api(ctx, http.MethodGet, pullsPath(r.GetOrder(), state, pullLimit), nil, &prs); err != nil {
 			return nil, err
 		}
 		if branch != "" {
@@ -658,20 +664,7 @@ func (g *gitea) matchBranchPRs(root, branch string, prs []gPR, all bool) (gPR, [
 		return ""
 	}
 
-	tracked := func(head string) (forks []string, sameRepo bool) {
-		for _, r := range gitstat.RemoteTrackingRemotes(root, head) {
-			o := g.remoteOwner(root, r, false)
-			if o == "" {
-				continue
-			}
-			if strings.EqualFold(o, g.owner) {
-				sameRepo = true
-			} else if !hasOwner(forks, o) {
-				forks = append(forks, o)
-			}
-		}
-		return forks, sameRepo
-	}
+	tracked := trackedLookup(root, g.owner, g.remoteOwner, gitstat.RemoteTrackingRemotes)
 
 	// linkedTo says p is of the branch as pick would take it, were it the
 	// only one.
@@ -736,11 +729,6 @@ func (g *gitea) matchBranchPRs(root, branch string, prs []gPR, all bool) (gPR, [
 		return gPR{}, false
 	}
 
-	var (
-		fallbackClosed, picked gPR
-		hasClosed, hasPicked   bool
-		linked                 []gPR
-	)
 	for _, cand := range lookups {
 		var openPRs, otherPRs []gPR
 		for _, p := range prs {
@@ -753,6 +741,14 @@ func (g *gitea) matchBranchPRs(root, branch string, prs []gPR, all bool) (gPR, [
 				otherPRs = append(otherPRs, p)
 			}
 		}
+		matched, ok := pick(openPRs, cand.head, cand.explicitOwner)
+		if !ok {
+			matched, ok = pick(otherPRs, cand.head, cand.explicitOwner)
+		}
+		if !ok {
+			continue
+		}
+		var linked []gPR
 		if all {
 			for _, p := range slices.Concat(openPRs, otherPRs) {
 				if linkedTo(p, cand.head, cand.explicitOwner) {
@@ -760,24 +756,9 @@ func (g *gitea) matchBranchPRs(root, branch string, prs []gPR, all bool) (gPR, [
 				}
 			}
 		}
-		if !hasPicked {
-			if p, ok := pick(openPRs, cand.head, cand.explicitOwner); ok {
-				picked, hasPicked = p, true
-				if !all {
-					break
-				}
-			}
-		}
-		if !hasClosed {
-			if p, ok := pick(otherPRs, cand.head, cand.explicitOwner); ok {
-				fallbackClosed, hasClosed = p, true
-			}
-		}
+		return matched, linked, true
 	}
-	if hasPicked {
-		return picked, linked, true
-	}
-	return fallbackClosed, linked, hasClosed
+	return gPR{}, nil, false
 }
 
 // fetchHead fetches pull request n's head from the remote, and returns
