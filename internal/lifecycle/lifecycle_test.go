@@ -59,13 +59,27 @@ func TestLoadGlobal(t *testing.T) {
 }
 
 func TestTimeoutIsBounded(t *testing.T) {
-	for sec, want := range map[int]time.Duration{
-		0: DefaultTimeout, 5: 5 * time.Second, 100000: MaxTimeout,
-		// Seconds that overflow a Duration, as a negative one.
-		9_223_372_037: MaxTimeout, math.MaxInt: MaxTimeout,
-	} {
-		if got := (Hook{TimeoutSec: sec}).Timeout(); got != want {
-			t.Errorf("timeout_sec %d: %s, want %s", sec, got, want)
+	cases := []struct {
+		sec  int
+		want time.Duration
+	}{
+		{0, DefaultTimeout},
+		{5, 5 * time.Second},
+		{100000, MaxTimeout},
+		{math.MaxInt, MaxTimeout},
+	}
+	// On 64-bit platforms, also test the smallest second count that overflows
+	// time.Duration (int64 nanoseconds) to a negative value.
+	overflowSec := int64(math.MaxInt64/time.Second) + 1
+	if int64(math.MaxInt) >= overflowSec {
+		cases = append(cases, struct {
+			sec  int
+			want time.Duration
+		}{int(overflowSec), MaxTimeout})
+	}
+	for _, tc := range cases {
+		if got := (Hook{TimeoutSec: tc.sec}).Timeout(); got != tc.want {
+			t.Errorf("timeout_sec %d: %s, want %s", tc.sec, got, tc.want)
 		}
 	}
 }
@@ -99,6 +113,7 @@ func TestCmdExpandsUnsafeFindsAValueCmdWouldRun(t *testing.T) {
 		"echo %agent_mako_branch%":             "AGENT_MAKO_BRANCH",
 		"echo %AGENT_MAKO_BRANCH:~0,4%":        "AGENT_MAKO_BRANCH",
 		"echo !AGENT_MAKO_BRANCH!":             "AGENT_MAKO_BRANCH",
+		"echo !AGENT_MAKO_BRANCH:~0,4!":        "AGENT_MAKO_BRANCH",
 		`cd "%AGENT_MAKO_PROJECT%" && make`:    "AGENT_MAKO_PROJECT",
 		"powershell -File hook.ps1":            "",
 		"echo AGENT_MAKO_BRANCH is in its env": "",

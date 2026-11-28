@@ -19,6 +19,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/client"
+	"github.com/ironpark/mako/internal/gitstat"
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/protocol"
 )
@@ -185,9 +186,9 @@ func raceCommitMessage(target, prompt string) string {
 }
 
 // raceStartTimeout is how long a contestant's start is waited for: the
-// daemon gives its worktree a minute to be made, and the agent then has
-// to start in it.
-const raceStartTimeout = 90 * time.Second
+// daemon gives its worktree gitstat.WorktreeTimeout (including setup_cmd),
+// and the agent then has to start in it.
+const raceStartTimeout = gitstat.WorktreeTimeout + 30*time.Second
 
 // startRace launches every contestant in its own isolated git worktree with the
 // same prompt and registers a raceGroup for side-by-side comparison. On an
@@ -260,6 +261,8 @@ func (m *model) startRace(tab string, f newSession) {
 				if _, exists := m.session(info.GetId()); !exists {
 					m.Sessions.Set(append(slices.Clone(ggui.Peek(m.Sessions)), info))
 				}
+				m.noteSkippedHooks(info)
+				m.noteRepoHooks(info)
 				entry = &raceEntry{
 					Target:    tgt,
 					SessionID: info.GetId(),
@@ -763,7 +766,7 @@ func (m *model) cleanUpRaceLosers(groupID string, losers []raceLoser) {
 				return
 			}
 			req := &protocol.GitRun{NodeId: m.remoteID(l.NodeID), Root: l.wt.GetRepo(), Op: protocol.GitOpRemoveWT, Worktree: l.wt, Force: true}
-			fetch(m, 2*time.Minute, func(ctx context.Context, c *client.Client) (*protocol.GitResult, error) {
+			fetch(m, gitstat.RemoveWorktreeTimeout, func(ctx context.Context, c *client.Client) (*protocol.GitResult, error) {
 				return c.GitRun(ctx, req)
 			}, func(_ *protocol.GitResult, err error) {
 				if err != nil {

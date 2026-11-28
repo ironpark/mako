@@ -101,6 +101,7 @@ func TestRaceCommitMessage(t *testing.T) {
 }
 
 func TestRaceWinnerBodySaysWhatIsCommitted(t *testing.T) {
+	useEnglish(t)
 	winner := raceEntry{Target: "codex", Branch: "race/codex-1"}
 	wt := &protocol.Worktree{Branch: "race/codex-1", Base: "main"}
 	clean := raceWinnerBody(winner, wt, "Fix it", 0)
@@ -255,5 +256,28 @@ func TestNoRaceStartsOnAnSSHHostWithoutMakod(t *testing.T) {
 	m.Nodes.Set([]*protocol.Node{{Id: "ssh:box", Name: "box", Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDaemon}}})
 	if m.directSSH("ssh:box") {
 		t.Fatal("a host with makod taken for one without")
+	}
+}
+
+func TestSpaceWindowCloseClearsRaceDialogAndOpenDiffClearsSidebarPage(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	sw := m.openSpaceWindow(allSpaceID)
+	if sw == nil {
+		t.Fatal("expected space window state")
+	}
+	sw.sidebarPage.Set(sidebarPageInbox)
+	m.openDiffIn(sw, diffTab{Root: fileRoot{Node: "n", Path: "/repo"}, Repo: "/repo"}, &protocol.GitFile{Path: "a.go", Status: protocol.GitModified})
+	if got := ggui.Peek(sw.sidebarPage); got != "" {
+		t.Fatalf("openDiffIn left sidebarPage = %q, want empty", got)
+	}
+
+	m.openRaceDialogIn(allSpaceID)
+	if !ggui.Peek(m.Races.Open) || ggui.Peek(m.Races.Owner) != allSpaceID {
+		t.Fatalf("race dialog open=%v owner=%q", ggui.Peek(m.Races.Open), ggui.Peek(m.Races.Owner))
+	}
+	m.closeSpaceWindow(allSpaceID)
+	if ggui.Peek(m.Races.Open) || ggui.Peek(m.Races.Owner) != "" {
+		t.Fatalf("after closing space window: race dialog open=%v owner=%q", ggui.Peek(m.Races.Open), ggui.Peek(m.Races.Owner))
 	}
 }

@@ -219,7 +219,7 @@ func TestWorktreeBootstrapLeavesOutNestedGit(t *testing.T) {
 // On Windows, where hooks run under cmd, a branch or base with what cmd
 // reads as its own is refused before a hook names it as %NAME%.
 func TestCmdSafe(t *testing.T) {
-	for _, v := range []string{"a&calc", "x|y", "p%PATH%", "b^c", "q\"r", "w!x!", "(z)", "l<m", "n>o"} {
+	for _, v := range []string{"a&calc", "x|y", "p%PATH%", "b^c", "q\"r", "w!x!", "(z)", "l<m", "n>o", "a\nb", "a\rb"} {
 		if err := cmdSafe("main", v); err == nil {
 			t.Errorf("%q taken", v)
 		}
