@@ -8,9 +8,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ironpark/mako/internal/gitstat"
 	"github.com/ironpark/mako/internal/protocol"
@@ -344,5 +346,147 @@ func TestGiteaWorktreeForkBranchPRDetection(t *testing.T) {
 	}
 	if len(res.GetItems()) != 1 || res.GetItems()[0].GetNumber() != 12 {
 		t.Fatalf("got items %+v, want #12", res.GetItems())
+	}
+}
+
+func prNumbers(items []*protocol.ForgeItem) []int64 {
+	var out []int64
+	for _, it := range items {
+		out = append(out, it.GetNumber())
+	}
+	return out
+}
+
+func TestBranchPRsListsEveryLinkedPullRequest(t *testing.T) {
+	repo, runGit := initForgeWorktreeRepo(t)
+	runGit(repo, "remote", "add", "origin", "https://github.com/upstream-org/mako.git")
+	runGit(repo, "remote", "add", "fork", "https://github.com/me/mako.git")
+	headSHA := runGit(repo, "rev-parse", "HEAD")
+	runGit(repo, "update-ref", "refs/remotes/fork/feat/multi", headSHA)
+	wt := filepath.Join(t.TempDir(), "wt-multi")
+	runGit(repo, "worktree", "add", "-q", "-b", "feat/multi", wt, "main")
+
+	at := func(day int) time.Time { return time.Date(2026, 11, day, 0, 0, 0, 0, time.UTC) }
+	pr := func(n int64, state, owner string, cross, draft bool, base string, day int) item {
+		it := prItem(n, "feat/multi", state, owner, cross)
+		it.IsDraft, it.BaseRefName, it.UpdatedAt = draft, base, at(day)
+		return it
+	}
+	primary := pr(70, "OPEN", "me", true, false, "main", 1)
+	primary.ReviewDecision = "APPROVED"
+	api := &fakeBranchPRAPI{
+		viewer: "me",
+		byHead: map[string][]item{
+			"feat/multi": {
+				pr(75, "OPEN", "stranger", true, false, "main", 9),
+				pr(74, "CLOSED", "upstream-org", false, false, "main", 8),
+				pr(73, "MERGED", "me", true, false, "main", 7),
+				pr(72, "OPEN", "upstream-org", false, false, "main", 2),
+				pr(71, "OPEN", "upstream-org", false, true, "release", 6),
+				primary,
+			},
+		},
+	}
+	setupFakeGitHub(t, api)
+
+	// The one picked, as before.
+	res, err := List(t.Context(), &protocol.ForgeList{Root: wt, Kind: protocol.ForgePR, Current: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := prNumbers(res.GetItems()); !slices.Equal(got, []int64{70}) {
+		t.Fatalf("one pull request: got %v, want [70]", got)
+	}
+
+	// Every one: the one picked, open, draft, then merged or closed, the
+	// stranger's left out.
+	want := []int64{70, 72, 71, 74, 73}
+	for _, req := range []*protocol.ForgeList{
+		{Root: wt, Kind: protocol.ForgePR, Current: true, AllPrs: true},
+		{Root: wt, Kind: protocol.ForgePR, Branch: "feat/multi", State: "all", AllPrs: true},
+	} {
+		res, err := List(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := prNumbers(res.GetItems()); !slices.Equal(got, want) {
+			t.Fatalf("all pull requests (%v): got %v, want %v", req, got, want)
+		}
+		first := res.GetItems()[0]
+		if first.GetReview() != "APPROVED" || first.GetHeadOwner() != "me" || !first.GetFork() {
+			t.Fatalf("primary = %+v; want review APPROVED of me's fork", first)
+		}
+		if res.GetItems()[2].GetBase() != "release" || !res.GetItems()[2].GetDraft() {
+			t.Fatalf("draft = %+v; want the draft into release", res.GetItems()[2])
+		}
+	}
+
+	res, err = List(t.Context(), &protocol.ForgeList{Root: wt, Kind: protocol.ForgePR, Current: true, AllPrs: true, Max: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := prNumbers(res.GetItems()); !slices.Equal(got, []int64{70, 72}) {
+		t.Fatalf("max 2: got %v, want [70 72]", got)
+	}
+}
+
+func TestGiteaBranchPRsListsEveryLinkedPullRequest(t *testing.T) {
+	repo, runGit := initForgeWorktreeRepo(t)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/version":
+			w.Write([]byte(`{"version":"1.22.0"}`))
+		case "/api/forgejo/v1/version":
+			w.Write([]byte(`{"version":"9.0.0"}`))
+		case "/api/v1/repos/upstream/app/pulls":
+			w.Write([]byte(`[
+				{"number":11,"title":"Stranger fork","state":"open","updated_at":"2026-11-09T00:00:00Z","head":{"ref":"feat/wt","repo":{"full_name":"stranger/app"}},"base":{"ref":"main"}},
+				{"number":14,"title":"Merged","state":"closed","merged":true,"updated_at":"2026-11-08T00:00:00Z","head":{"ref":"feat/wt","repo":{"full_name":"upstream/app"}},"base":{"ref":"main"}},
+				{"number":13,"title":"Into release","state":"open","draft":true,"updated_at":"2026-11-07T00:00:00Z","head":{"ref":"feat/wt","repo":{"full_name":"upstream/app"}},"base":{"ref":"release"}},
+				{"number":12,"title":"My fork PR","state":"open","updated_at":"2026-11-01T00:00:00Z","head":{"ref":"feat/wt","repo":{"full_name":"me/app"}},"base":{"ref":"main"}},
+				{"number":15,"title":"Other branch","state":"open","head":{"ref":"feat/other","repo":{"full_name":"upstream/app"}},"base":{"ref":"main"}}
+			]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	origClient := hostClient
+	hostClient = srv.Client()
+	t.Cleanup(func() {
+		hostClient = origClient
+		gitstat.ClearHTTPSCredential(srv.URL)
+	})
+	if err := gitstat.SetHTTPSCredential(srv.URL, gitstat.HTTPSCredential{Password: "forgejo-pat-multi"}); err != nil {
+		t.Fatal(err)
+	}
+	runGit(repo, "remote", "add", "origin", srv.URL+"/upstream/app.git")
+	runGit(repo, "remote", "add", "fork", srv.URL+"/me/app.git")
+	headSHA := runGit(repo, "rev-parse", "HEAD")
+	runGit(repo, "update-ref", "refs/remotes/origin/main", headSHA)
+	runGit(repo, "update-ref", "refs/remotes/fork/feat/wt", headSHA)
+	wt := filepath.Join(t.TempDir(), "wt-gitea-multi")
+	runGit(repo, "worktree", "add", "-q", "-b", "feat/wt", wt, "origin/main")
+
+	res, err := List(t.Context(), &protocol.ForgeList{Root: wt, Kind: protocol.ForgePR, Current: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := prNumbers(res.GetItems()); !slices.Equal(got, []int64{12}) {
+		t.Fatalf("one pull request: got %v, want [12]", got)
+	}
+	res, err = List(t.Context(), &protocol.ForgeList{Root: wt, Kind: protocol.ForgePR, Current: true, AllPrs: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := prNumbers(res.GetItems()); !slices.Equal(got, []int64{12, 13, 14}) {
+		t.Fatalf("all pull requests: got %v, want [12 13 14]", got)
+	}
+	if it := res.GetItems()[0]; it.GetHeadOwner() != "me" || !it.GetFork() {
+		t.Fatalf("primary = %+v; want me's fork", it)
+	}
+	if it := res.GetItems()[2]; it.GetState() != "MERGED" {
+		t.Fatalf("last = %+v; want the merged one", it)
 	}
 }

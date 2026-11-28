@@ -1,9 +1,12 @@
 package gui
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/protocol"
@@ -78,5 +81,66 @@ func TestEditorsOpenAtALine(t *testing.T) {
 	}
 	if got := jetBrains("/a.go", 7); strings.Join(got, " ") != "--line 7 /a.go" {
 		t.Errorf("JetBrains %q", got)
+	}
+}
+
+// The forge tab names every pull request of the branch checked out: how
+// many, the first as chips that open each, the rest in a menu; one alone
+// shows as one, and none shows nothing.
+func TestTheBranchsPullRequestsShowAboveTheList(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	root := fileRoot{Node: "n", Path: "/p"}
+	at := ggui.State(root)
+	pr := func(n int64, state string, draft bool, base, owner string) *protocol.ForgeItem {
+		return &protocol.ForgeItem{Kind: protocol.ForgePR, Number: n, Title: fmt.Sprintf("PR %d", n), State: state, Draft: draft,
+			Base: base, Head: "feat", Author: "ada", Fork: owner != "", HeadOwner: owner, Checks: "success", Review: "APPROVED"}
+	}
+	prs := []*protocol.ForgeItem{pr(42, "OPEN", false, "main", ""), pr(45, "OPEN", true, "release", "me"), pr(40, "CLOSED", false, "main", ""), pr(39, "MERGED", false, "main", "")}
+	m.Forge.Branch.Set(forgeBranch{Root: root, PR: prs[0], PRs: prs})
+	p := ggui.ProbeBuilder(func() ggui.Widget { return forgeBranchPRs(m, at) }, ggui.Sz(600, 80))
+	defer p.Close()
+	p.Frame()
+	if _, ok := p.Semantics().Find(ggui.RoleText, Tf("This branch's %d pull requests", 4)); !ok {
+		t.Fatalf("no count:\n%s", p.Semantics().String())
+	}
+	for _, n := range []int{42, 45} {
+		if _, ok := p.Semantics().Find(ggui.RoleButton, Tf("Open pull request #%d", n)); !ok {
+			t.Fatalf("no chip for #%d:\n%s", n, p.Semantics().String())
+		}
+	}
+	if _, ok := p.Semantics().Find(ggui.RoleButton, Tf("Open pull request #%d", 40)); ok {
+		t.Fatal("#40 shows as a chip past the first ones")
+	}
+	if _, ok := p.Semantics().Find(ggui.RoleMenu, T("More pull requests of this branch")); !ok {
+		t.Fatalf("no menu of the rest:\n%s", p.Semantics().String())
+	}
+	if got, want := branchPRTip(prs[1]), "#45 PR 45, Draft, into release, from me, Checks passed, Approved"; got != want {
+		t.Fatalf("tip = %q, want %q", got, want)
+	}
+
+	// A chip opens its pull request.
+	b, _ := p.Semantics().Find(ggui.RoleButton, Tf("Open pull request #%d", 45))
+	p.Click(b.Rect.Origin.Add(ggui.Pt(b.Rect.Size.W/2, b.Rect.Size.H/2)))
+	p.Frame()
+	if o := ggui.Peek(m.Forge.Open); o.Kind != protocol.ForgePR || o.Number != 45 || o.Root != root {
+		t.Fatalf("open = %+v; want #45", o)
+	}
+
+	// One shows as one.
+	m.Forge.Branch.Set(forgeBranch{Root: root, PR: prs[0], PRs: prs[:1]})
+	p.Frame()
+	if _, ok := p.Semantics().Find(ggui.RoleText, T("This branch's pull request")); !ok {
+		t.Fatalf("no line for one:\n%s", p.Semantics().String())
+	}
+	if _, ok := p.Semantics().Find(ggui.RoleMenu, T("More pull requests of this branch")); ok {
+		t.Fatal("a menu for one pull request")
+	}
+
+	// Another project's, or none, shows nothing.
+	m.Forge.Branch.Set(forgeBranch{Root: fileRoot{Node: "n", Path: "/q"}, PRs: prs})
+	p.Frame()
+	if len(p.FindAll(ggui.RoleText)) != 0 {
+		t.Fatalf("another project's pull requests show:\n%s", p.Semantics().String())
 	}
 }

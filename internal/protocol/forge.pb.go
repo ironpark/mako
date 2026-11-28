@@ -36,7 +36,13 @@ type ForgeList struct {
 	Current bool `protobuf:"varint,7,opt,name=current,proto3" json:"current,omitempty"`
 	// order is "created" for the newest opened first; "" for the most
 	// recently active first. Pull requests and issues (revision 53).
-	Order         string `protobuf:"bytes,8,opt,name=order,proto3" json:"order,omitempty"`
+	Order string `protobuf:"bytes,8,opt,name=order,proto3" json:"order,omitempty"`
+	// all_prs asks, of pull requests with current or a branch, for every
+	// pull request of the branch rather than the one picked for it: that
+	// one first, then the other open ones, the drafts, and the merged or
+	// closed ones, the most recently active first, up to max (10 when 0).
+	// A daemon that does not know it answers with the one alone.
+	AllPrs        bool `protobuf:"varint,9,opt,name=all_prs,json=allPrs,proto3" json:"all_prs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -125,6 +131,13 @@ func (x *ForgeList) GetOrder() string {
 		return x.Order
 	}
 	return ""
+}
+
+func (x *ForgeList) GetAllPrs() bool {
+	if x != nil {
+		return x.AllPrs
+	}
+	return false
 }
 
 // ForgeItems answers ForgeList.
@@ -216,7 +229,14 @@ type ForgeItem struct {
 	Fork bool `protobuf:"varint,20,opt,name=fork,proto3" json:"fork,omitempty"`
 	// association is a pull request's author's tie to the repository, as
 	// ForgeComment.association; "" when the forge does not tell (revision 53).
-	Association   string `protobuf:"bytes,21,opt,name=association,proto3" json:"association,omitempty"`
+	Association string `protobuf:"bytes,21,opt,name=association,proto3" json:"association,omitempty"`
+	// review is a pull request's review decision as GitHub names it:
+	// APPROVED, CHANGES_REQUESTED or REVIEW_REQUIRED; "" when there is none
+	// or the forge does not tell.
+	Review string `protobuf:"bytes,22,opt,name=review,proto3" json:"review,omitempty"`
+	// head_owner is the account a pull request's head branch is of, a
+	// fork's owner for a fork's; "" when the forge does not tell.
+	HeadOwner     string `protobuf:"bytes,23,opt,name=head_owner,json=headOwner,proto3" json:"head_owner,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -366,6 +386,20 @@ func (x *ForgeItem) GetFork() bool {
 func (x *ForgeItem) GetAssociation() string {
 	if x != nil {
 		return x.Association
+	}
+	return ""
+}
+
+func (x *ForgeItem) GetReview() string {
+	if x != nil {
+		return x.Review
+	}
+	return ""
+}
+
+func (x *ForgeItem) GetHeadOwner() string {
+	if x != nil {
+		return x.HeadOwner
 	}
 	return ""
 }
@@ -873,7 +907,7 @@ var File_mako_v2_forge_proto protoreflect.FileDescriptor
 
 const file_mako_v2_forge_proto_rawDesc = "" +
 	"\n" +
-	"\x13mako/v2/forge.proto\x12\amako.v2\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x11mako/v2/git.proto\"\xbc\x01\n" +
+	"\x13mako/v2/forge.proto\x12\amako.v2\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x11mako/v2/git.proto\"\xd5\x01\n" +
 	"\tForgeList\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
 	"\x04root\x18\x02 \x01(\tR\x04root\x12\x12\n" +
@@ -882,12 +916,13 @@ const file_mako_v2_forge_proto_rawDesc = "" +
 	"\x06branch\x18\x05 \x01(\tR\x06branch\x12\x10\n" +
 	"\x03max\x18\x06 \x01(\x03R\x03max\x12\x18\n" +
 	"\acurrent\x18\a \x01(\bR\acurrent\x12\x14\n" +
-	"\x05order\x18\b \x01(\tR\x05order\"^\n" +
+	"\x05order\x18\b \x01(\tR\x05order\x12\x17\n" +
+	"\aall_prs\x18\t \x01(\bR\x06allPrs\"^\n" +
 	"\n" +
 	"ForgeItems\x12(\n" +
 	"\x05items\x18\x01 \x03(\v2\x12.mako.v2.ForgeItemR\x05items\x12\x14\n" +
 	"\x05forge\x18\x02 \x01(\tR\x05forge\x12\x10\n" +
-	"\x03ops\x18\x03 \x03(\tR\x03ops\"\xb4\x03\n" +
+	"\x03ops\x18\x03 \x03(\tR\x03ops\"\xeb\x03\n" +
 	"\tForgeItem\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x16\n" +
 	"\x06number\x18\x02 \x01(\x03R\x06number\x12\x14\n" +
@@ -906,7 +941,10 @@ const file_mako_v2_forge_proto_rawDesc = "" +
 	"\bworkflow\x18\x12 \x01(\tR\bworkflow\x12\x14\n" +
 	"\x05event\x18\x13 \x01(\tR\x05event\x12\x12\n" +
 	"\x04fork\x18\x14 \x01(\bR\x04fork\x12 \n" +
-	"\vassociation\x18\x15 \x01(\tR\vassociation\"\x7f\n" +
+	"\vassociation\x18\x15 \x01(\tR\vassociation\x12\x16\n" +
+	"\x06review\x18\x16 \x01(\tR\x06review\x12\x1d\n" +
+	"\n" +
+	"head_owner\x18\x17 \x01(\tR\theadOwner\"\x7f\n" +
 	"\tForgeView\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
 	"\x04root\x18\x02 \x01(\tR\x04root\x12\x12\n" +

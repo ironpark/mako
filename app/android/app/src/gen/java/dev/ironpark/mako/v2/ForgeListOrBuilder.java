@@ -140,4 +140,18 @@ public interface ForgeListOrBuilder extends
    */
   com.google.protobuf.ByteString
       getOrderBytes();
+
+  /**
+   * <pre>
+   * all_prs asks, of pull requests with current or a branch, for every
+   * pull request of the branch rather than the one picked for it: that
+   * one first, then the other open ones, the drafts, and the merged or
+   * closed ones, the most recently active first, up to max (10 when 0).
+   * A daemon that does not know it answers with the one alone.
+   * </pre>
+   *
+   * <code>bool all_prs = 9 [json_name = "allPrs"];</code>
+   * @return The allPrs.
+   */
+  boolean getAllPrs();
 }
