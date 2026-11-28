@@ -769,7 +769,7 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	}
 	go func() {
 		<-s.Done()
-		if s.EndUntold() {
+		if launch.Sandbox == "" && s.EndUntold() {
 			d.sessionEndHooks(s)
 		}
 		d.live.resetSuggestion(id)

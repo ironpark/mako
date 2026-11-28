@@ -698,9 +698,6 @@ exec sleep 30
 }
 
 func TestCodexSandboxSocketLivesOutsideRunDir(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Unix socket sandbox placement is Unix-only")
-	}
 	makoHome := t.TempDir()
 	t.Setenv("MAKO_HOME", makoHome)
 	d := New(&config.Config{NodeID: "node"}, slog.New(slog.DiscardHandler))
@@ -1177,6 +1174,47 @@ func TestCrossPRSandboxGuardsWorktreeAndLifecycleHooks(t *testing.T) {
 	}
 	if data, err := os.ReadFile(teardownMarker); err == nil && strings.Contains(string(data), "feat/boxed") {
 		t.Fatalf("teardown_cmd ran for sandboxed worktree:\n%s", data)
+	}
+
+	// 3b. A sandboxed session started in a subdirectory of a worktree (with no
+	// Worktree field) and closed via closeSession must also suppress teardown_cmd
+	// when the parent worktree is later removed, and prune its tracked entry.
+	subWT, err := gitstat.AddWorktree(t.Context(), repo, gitstat.NewWorktree{Branch: "feat/boxed-sub", Start: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	subDir := filepath.Join(subWT.Path, "sub")
+	if err := os.MkdirAll(subDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	subSess, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "claude", Project: subDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.sessionMu.Lock()
+	subSaved := d.saved[subSess.ID()]
+	subSaved.Sandbox = agentspec.SandboxWorkspace
+	d.saved[subSess.ID()] = subSaved
+	d.sessionMu.Unlock()
+	if err := d.closeSession(subSess.ID()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.removeWorktreeLocal(t.Context(), &protocol.GitRun{
+		Root:     subWT.Repo,
+		Op:       protocol.GitOpRemoveWT,
+		Worktree: &protocol.Worktree{Repo: subWT.Repo, Path: subWT.Path, Branch: subWT.Branch, Base: "main"},
+		Force:    true,
+	}); err != nil {
+		t.Fatalf("removeWorktreeLocal(boxed-sub): %v", err)
+	}
+	if data, err := os.ReadFile(teardownMarker); err == nil && strings.Contains(string(data), "feat/boxed-sub") {
+		t.Fatalf("teardown_cmd ran for worktree with closed sandboxed subdir session:\n%s", data)
+	}
+	d.sessionMu.Lock()
+	leftTracked := len(d.sandboxedWorktrees)
+	d.sessionMu.Unlock()
+	if leftTracked != 0 {
+		t.Fatalf("sandboxedWorktrees not pruned after removals: %d left", leftTracked)
 	}
 
 	// Control: removing an unsandboxed worktree still runs trusted teardown_cmd.

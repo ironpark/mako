@@ -331,14 +331,19 @@ func (d *Daemon) noteSandboxedWorktreeLocked(wtPath string) {
 	d.sandboxedWorktrees[key] = true
 }
 
-// forgetSandboxedWorktree removes wtPath once its worktree has been removed.
+// forgetSandboxedWorktree removes wtPath and any tracked subdirectories under
+// it once the worktree has been removed.
 func (d *Daemon) forgetSandboxedWorktree(wtPath string) {
 	key := canonicalWorktreePath(wtPath)
 	if key == "" {
 		return
 	}
 	d.sessionMu.Lock()
-	delete(d.sandboxedWorktrees, key)
+	for p := range d.sandboxedWorktrees {
+		if p == key || homefs.Within(p, key) {
+			delete(d.sandboxedWorktrees, p)
+		}
+	}
 	d.sessionMu.Unlock()
 }
 
@@ -355,8 +360,10 @@ func (d *Daemon) worktreeSandboxed(wtPath string) bool {
 	}
 	d.sessionMu.Lock()
 	defer d.sessionMu.Unlock()
-	if d.sandboxedWorktrees[key] {
-		return true
+	for p := range d.sandboxedWorktrees {
+		if matches(p) {
+			return true
+		}
 	}
 	for _, entry := range d.saved {
 		if entry.Sandbox == "" {
