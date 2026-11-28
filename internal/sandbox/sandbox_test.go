@@ -122,12 +122,14 @@ func TestProfileKeepsControlFilesOutOfReach(t *testing.T) {
 		`(subpath "` + filepath.Join(admin, "gitdir") + `")`,
 		`(subpath "` + filepath.Join(common, "modules") + `")`,
 		`(literal "` + common + `")`,
+		`(literal "` + filepath.Join(common, "worktrees") + `")`,
+		`(regex #"^` + quoteRegex(common) + `/worktrees/[^/]+$")`,
 		`(literal "` + admin + `")`,
 		`(regex #"^` + quoteRegex(common) + `/worktrees/[^/]+/(config|config\.worktree|hooks|commondir|gitdir|modules)(/.*)?$")`,
 		"(deny file-read* file-write*\n  (subpath \"" + f.mako + "\"))",
 		"(allow file-read*\n  (subpath \"" + f.run + "\"))",
 		`(subpath "` + f.home + `")`,
-		`(subpath "` + filepath.Join(f.run, "codex-1.sock") + `")`,
+		`(literal "` + filepath.Join(f.run, "codex-1.sock") + `")`,
 		"(deny network-outbound (remote unix-socket))",
 		`(remote unix-socket (subpath "/private/var/run/mDNSResponder"))`,
 		`(remote unix-socket (subpath "` + filepath.Join(f.run, "hooks.sock") + `"))`,
@@ -315,11 +317,81 @@ func TestSandboxedWorktreeCommitsButKeepsItsRepository(t *testing.T) {
 		"echo 'gitdir: /tmp/x' > .git",
 		"echo x > " + filepath.Join(f.repo, "a.txt"),
 		"mv " + common + " " + filepath.Join(f.repo, "old"),
+		"mv " + filepath.Join(common, "worktrees") + " " + filepath.Join(common, "worktrees-old"),
 		"mv " + filepath.Join(common, "worktrees", "wt") + " " + filepath.Join(common, "worktrees", "old"),
 	} {
 		if err := run(t, spec, f.worktree, script); err == nil {
 			t.Errorf("sandbox let %q through", script)
 		}
+	}
+}
+
+func TestSandboxedSessionBlocksRenameBypass(t *testing.T) {
+	canSandbox(t)
+	f := newFixture(t)
+	common := filepath.Join(f.repo, ".git")
+
+	// Normal agent writes in Home (including agy's top-level .gemini and
+	// claude's .claude.json) still work.
+	repoSpec := f.spec(f.repo)
+	for _, script := range []string{
+		"mkdir -p " + filepath.Join(f.home, ".gemini", "antigravity-cli") + " && echo '{}' > " + filepath.Join(f.home, ".gemini", "antigravity-cli", "settings.json"),
+		"echo '{}' > " + filepath.Join(f.home, "settings.json"),
+	} {
+		if err := run(t, repoSpec, f.repo, script); err != nil {
+			t.Errorf("sandbox refused normal home write %q: %v", script, err)
+		}
+	}
+
+	// Staging control files inside Temp or nested inside Home and renaming the
+	// parent directory into the project root must be denied.
+	for _, base := range []string{f.temp, f.home, filepath.Join(f.home, ".gemini")} {
+		for _, script := range []string{
+			"mkdir -p " + filepath.Join(base, "pkg1", ".claude") + " && echo '{}' > " + filepath.Join(base, "pkg1", ".claude", "settings.json") + " && mv " + filepath.Join(base, "pkg1") + " " + filepath.Join(f.repo, "pkg1"),
+			"mkdir -p " + filepath.Join(base, "pkg2") + " && echo '{}' > " + filepath.Join(base, "pkg2", ".mcp.json") + " && mv " + filepath.Join(base, "pkg2") + " " + filepath.Join(f.repo, "pkg2"),
+			"mkdir -p " + filepath.Join(base, "pkg3", ".mako") + " && echo x > " + filepath.Join(base, "pkg3", ".mako", "hooks.toml") + " && mv " + filepath.Join(base, "pkg3") + " " + filepath.Join(f.repo, "pkg3"),
+			"mkdir -p " + filepath.Join(base, "pkg4", ".git", "hooks") + " && echo x > " + filepath.Join(base, "pkg4", ".git", "hooks", "post-checkout") + " && mv " + filepath.Join(base, "pkg4") + " " + filepath.Join(f.repo, "pkg4"),
+		} {
+			if err := run(t, repoSpec, f.repo, script); err == nil {
+				t.Errorf("sandbox let rename bypass %q through", script)
+			}
+		}
+	}
+	for _, planted := range []string{
+		filepath.Join(f.repo, "pkg1", ".claude", "settings.json"),
+		filepath.Join(f.repo, "pkg2", ".mcp.json"),
+		filepath.Join(f.repo, "pkg3", ".mako", "hooks.toml"),
+		filepath.Join(f.repo, "pkg4", ".git", "hooks", "post-checkout"),
+	} {
+		if _, err := os.Stat(planted); err == nil {
+			t.Fatalf("rename bypass planted control file %s", planted)
+		}
+	}
+
+	// Replacing or creating worktree admin directories via rename from Temp
+	// must be denied for BOTH non-worktree (main repo) and worktree sessions.
+	for name, spec := range map[string]Spec{
+		"main-repo": repoSpec,
+		"worktree":  f.spec(f.worktree),
+	} {
+		for _, script := range []string{
+			"mv " + filepath.Join(common, "worktrees", "wt") + " " + filepath.Join(common, "worktrees", "wt-moved") +
+				" && mkdir -p " + filepath.Join(f.temp, "wt", "hooks") +
+				" && echo x > " + filepath.Join(f.temp, "wt", "hooks", "post-checkout") +
+				" && mv " + filepath.Join(f.temp, "wt") + " " + filepath.Join(common, "worktrees", "wt"),
+			"mkdir -p " + filepath.Join(f.temp, "wt2", "hooks") +
+				" && echo x > " + filepath.Join(f.temp, "wt2", "hooks", "post-checkout") +
+				" && mv " + filepath.Join(f.temp, "wt2") + " " + filepath.Join(common, "worktrees", "wt2"),
+			"mv " + filepath.Join(common, "worktrees") + " " + filepath.Join(common, "worktrees-moved"),
+		} {
+			if err := run(t, spec, f.repo, script); err == nil {
+				t.Errorf("%s: sandbox let worktree rename bypass %q through", name, script)
+			}
+		}
+	}
+	// Non-worktree session cannot write anywhere under .git/worktrees at all.
+	if err := run(t, repoSpec, f.repo, "echo x > "+filepath.Join(common, "worktrees", "wt", "HEAD")); err == nil {
+		t.Error("main-repo session wrote inside .git/worktrees/wt")
 	}
 }
 
@@ -481,6 +553,57 @@ func TestOwnFoldersStayWhereMakoMadeThem(t *testing.T) {
 		if _, err := Profile(Spec{Roots: []string{project}, Home: home, UserHome: user}); err == nil {
 			t.Errorf("Profile took an agent home that links to %s", name)
 		}
+	}
+
+	// A symlinked spec.Writable pointing to its own parent (run/) or to a
+	// sibling socket (daemon.sock) must be rejected, and spec.Writable equal
+	// to a Hidden folder must also be rejected.
+	mako := filepath.Join(base, "mako")
+	runDir := filepath.Join(mako, "run")
+	mustMkdir(t, runDir)
+	writeFile(t, filepath.Join(runDir, "daemon.sock"), "")
+	for name, target := range map[string]string{
+		"run dir via dot":     ".",
+		"run dir absolute":    runDir,
+		"daemon.sock sibling": filepath.Join(runDir, "daemon.sock"),
+		"daemon.sock rel":     "daemon.sock",
+	} {
+		sock := filepath.Join(runDir, "codex-1.sock")
+		_ = os.Remove(sock)
+		if err := os.Symlink(target, sock); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Profile(Spec{
+			Roots:    []string{project},
+			Hidden:   []string{mako, runDir},
+			Writable: []string{sock},
+			UserHome: user,
+		}); err == nil {
+			t.Errorf("Profile took a symlinked Writable pointing to %s", name)
+		}
+	}
+	if _, err := Profile(Spec{
+		Roots:    []string{project},
+		Hidden:   []string{mako, runDir},
+		Writable: []string{runDir},
+		UserHome: user,
+	}); err == nil {
+		t.Error("Profile took a Writable equal to Hidden run dir")
+	}
+	// A non-symlink Writable file emits (literal ...), never (subpath ...).
+	_ = os.Remove(filepath.Join(runDir, "codex-1.sock"))
+	cleanSock := filepath.Join(runDir, "codex-clean.sock")
+	prof, err := Profile(Spec{
+		Roots:    []string{project},
+		Hidden:   []string{mako},
+		Writable: []string{cleanSock},
+		UserHome: user,
+	})
+	if err != nil {
+		t.Fatalf("clean Writable rejected: %v", err)
+	}
+	if !strings.Contains(prof, `(literal "`+cleanSock+`")`) || strings.Contains(prof, `(subpath "`+cleanSock+`")`) {
+		t.Fatalf("Writable should be emitted as literal, not subpath:\n%s", prof)
 	}
 }
 

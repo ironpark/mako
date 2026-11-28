@@ -69,21 +69,87 @@ func relIn(dir, path string) (string, bool) {
 // Within reports whether path is dir or in it, as the file system takes
 // paths: in any case on macOS, and through dir's symbolic links.
 func Within(path, dir string) bool {
-	for _, d := range forms(dir) {
-		if _, ok := relIn(d, path); ok {
-			return true
+	_, _, ok := matchBase(path, dir)
+	return ok
+}
+
+// InSandbox reports whether path lies inside SandboxBase (in any of its
+// resolved forms).
+func InSandbox(path string) bool {
+	base, err := SandboxBase()
+	if err != nil || base == "" {
+		return false
+	}
+	return Within(path, base)
+}
+
+// matchBase reports whether path is in dir (matching any form of dir, or
+// macOS's /var|/tmp|/etc symlinks into /private without following symlinks
+// inside dir). It returns the matched base directory and relative path.
+func matchBase(path, dir string) (string, string, bool) {
+	if !filepath.IsAbs(path) || !filepath.IsAbs(dir) {
+		return "", "", false
+	}
+	bases := forms(dir)
+	for _, b := range bases {
+		if rel, ok := relIn(b, path); ok {
+			return b, rel, true
 		}
 	}
-	return false
+	if runtime.GOOS == "darwin" {
+		cleanPath := filepath.Clean(path)
+		for _, pfx := range []string{"/var/", "/tmp/", "/etc/"} {
+			if strings.HasPrefix(strings.ToLower(cleanPath), pfx) {
+				alt := "/private" + cleanPath
+				for _, b := range bases {
+					if rel, ok := relIn(b, alt); ok {
+						return b, rel, true
+					}
+				}
+				break
+			}
+		}
+	}
+	return "", "", false
 }
 
 func forms(path string) []string {
 	clean := filepath.Clean(path)
 	out := []string{clean}
-	if real, err := filepath.EvalSymlinks(clean); err == nil && real != clean {
+	if real := resolve(clean); real != clean {
 		out = append(out, real)
 	}
 	return out
+}
+
+// resolve resolves symbolic links in path as far as it exists: components
+// below the deepest existing ancestor are joined onto the resolved ancestor,
+// and dangling symbolic links are followed to their targets.
+func resolve(path string) string {
+	return resolveDepth(filepath.Clean(path), 0)
+}
+
+func resolveDepth(path string, depth int) string {
+	rest := ""
+	for p := path; ; {
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			return filepath.Join(real, rest)
+		}
+		if info, err := os.Lstat(p); err == nil && info.Mode()&os.ModeSymlink != 0 && depth < 40 {
+			if target, err := os.Readlink(p); err == nil {
+				if !filepath.IsAbs(target) {
+					target = filepath.Join(filepath.Dir(p), target)
+				}
+				return filepath.Join(resolveDepth(filepath.Clean(target), depth+1), rest)
+			}
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return path
+		}
+		rest = filepath.Join(filepath.Base(p), rest)
+		p = parent
+	}
 }
 
 // ErrLink is the error for a sandbox home that is a symbolic link.
@@ -96,48 +162,97 @@ func home(path string, create bool) (*os.Root, string, error) {
 	if err != nil || base == "" {
 		return nil, "", nil
 	}
-	for _, b := range forms(base) {
-		rel, ok := relIn(b, path)
-		if !ok {
-			continue
-		}
-		if rel == "." {
-			// The folder of the homes is the daemon's, which no agent
-			// writes.
-			return nil, "", nil
-		}
-		name, rest, _ := strings.Cut(rel, "/")
-		if create {
-			if err := os.MkdirAll(b, 0o700); err != nil {
-				return nil, "", err
-			}
-		}
-		parent, err := os.OpenRoot(b)
-		if err != nil {
-			return nil, "", err
-		}
-		defer parent.Close()
-		info, err := parent.Lstat(name)
-		switch {
-		case errors.Is(err, fs.ErrNotExist) && create:
-			if err := parent.Mkdir(name, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-				return nil, "", err
-			}
-		case err != nil:
-			return nil, "", err
-		case info.Mode()&fs.ModeSymlink != 0 || !info.IsDir():
-			return nil, "", fmt.Errorf("%s: %w", filepath.Join(b, name), ErrLink)
-		}
-		r, err := parent.OpenRoot(name)
-		if err != nil {
-			return nil, "", err
-		}
-		if rest == "" {
-			rest = "."
-		}
-		return r, filepath.FromSlash(rest), nil
+	b, rel, ok := matchBase(path, base)
+	if !ok {
+		return nil, "", nil
 	}
-	return nil, "", nil
+	if rel == "." {
+		// The folder of the homes is the daemon's, which no agent
+		// writes.
+		return nil, "", nil
+	}
+	name, rest, _ := strings.Cut(rel, "/")
+	if create {
+		if err := os.MkdirAll(b, 0o700); err != nil {
+			return nil, "", err
+		}
+	}
+	parent, err := os.OpenRoot(b)
+	if err != nil {
+		return nil, "", err
+	}
+	defer parent.Close()
+	info, err := parent.Lstat(name)
+	switch {
+	case errors.Is(err, fs.ErrNotExist) && create:
+		if err := parent.Mkdir(name, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return nil, "", err
+		}
+	case err != nil:
+		return nil, "", err
+	case info.Mode()&fs.ModeSymlink != 0 || !info.IsDir():
+		return nil, "", fmt.Errorf("%s: %w", filepath.Join(b, name), ErrLink)
+	}
+	r, err := parent.OpenRoot(name)
+	if err != nil {
+		return nil, "", err
+	}
+	if rest == "" {
+		rest = "."
+	}
+	return r, filepath.FromSlash(rest), nil
+}
+
+// Stat is os.Stat, confined to the agent's sandbox home when path is in one.
+func Stat(path string) (fs.FileInfo, error) {
+	r, rel, err := home(path, false)
+	if err != nil {
+		return nil, err
+	}
+	if r == nil {
+		return os.Stat(path)
+	}
+	defer r.Close()
+	return r.Stat(rel)
+}
+
+// CheckConfined reports an error when path is in a sandbox home and it, or any
+// existing ancestor inside the sandbox home, is a symbolic link or escapes the
+// sandbox home. For paths outside SandboxBase it returns nil.
+func CheckConfined(path string) error {
+	r, rel, err := home(path, false)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if r == nil {
+		return nil
+	}
+	defer r.Close()
+	if rel == "." {
+		return nil
+	}
+	cur := ""
+	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
+		if cur == "" {
+			cur = part
+		} else {
+			cur += "/" + part
+		}
+		info, err := r.Lstat(filepath.FromSlash(cur))
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("%s: %w", path, ErrLink)
+		}
+	}
+	return nil
 }
 
 // ReadFile is os.ReadFile.

@@ -311,14 +311,18 @@ func (*Agent) IsSubAgent(parentID, parentLog, childID, childLog string) bool {
 		//    under the parent conversation's brain directory for every subagent
 		//    and swarm worker (including workers inheriting the parent workspace).
 		subMeta := filepath.Join(brainDir, parentID, ".system_generated", "subagents", childID+".json")
-		if _, err := os.Stat(subMeta); err == nil {
-			return true
+		if homefs.CheckConfined(subMeta) == nil {
+			if _, err := homefs.Stat(subMeta); err == nil {
+				return true
+			}
 		}
 		// 2. Secondary signal: swarm/members.json lists every swarm member's
 		//    conversation_id under the parent conversation.
 		membersPath := filepath.Join(brainDir, parentID, ".system_generated", "swarm", "members.json")
-		if body, err := os.ReadFile(membersPath); err == nil && bytes.Contains(body, []byte(`"`+childID+`"`)) {
-			return true
+		if homefs.CheckConfined(membersPath) == nil {
+			if body, err := homefs.ReadFile(membersPath); err == nil && bytes.Contains(body, []byte(`"`+childID+`"`)) {
+				return true
+			}
 		}
 	}
 	// 3. Fallback: a worker/subagent transcript starts with a SYSTEM_MESSAGE
@@ -354,7 +358,10 @@ func brainDirFromLog(logPath string) string {
 }
 
 func firstLineHasParentSender(path, parentID string) bool {
-	f, err := os.Open(path)
+	if homefs.CheckConfined(path) != nil {
+		return false
+	}
+	f, err := homefs.Open(path)
 	if err != nil {
 		return false
 	}

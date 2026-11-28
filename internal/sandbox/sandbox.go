@@ -166,7 +166,7 @@ func Profile(spec Spec) (string, error) {
 
 	// What git writes to stage and commit, in the project's repositories,
 	// wherever their git folders are, but none of the files git runs.
-	var gitDirs, gitDeny []string
+	var gitDirs, worktreeDirs, gitDeny []string
 	var gitRegex []string
 	for _, repo := range repos {
 		for _, dir := range repo.dirs() {
@@ -174,22 +174,36 @@ func Profile(spec Spec) (string, error) {
 				gitDirs = append(gitDirs, dir)
 			}
 		}
+		if repo.gitDir != "" && !samePath(repo.gitDir, repo.commonDir) && !slices.Contains(worktreeDirs, repo.gitDir) {
+			worktreeDirs = append(worktreeDirs, repo.gitDir)
+		}
 		if repo.hooks != "" {
 			gitDeny = append(gitDeny, repo.hooks)
 		}
 	}
+	var worktreeRoots []string
 	for _, dir := range gitDirs {
+		worktreeRoots = append(worktreeRoots, filepath.Join(dir, "worktrees"))
 		for _, name := range gitControl {
 			gitDeny = append(gitDeny, filepath.Join(dir, name))
 		}
 		for _, d := range forms(dir) {
 			// The folder itself, which moved away would make room for
-			// another with a config of the agent's.
-			gitRegex = append(gitRegex, p.literal(d),
+			// another with a config of the agent's; likewise its worktrees
+			// folder and every worktree admin folder under it, which moved
+			// or replaced from Temp would plant git hooks or config.
+			gitRegex = append(gitRegex,
+				p.literal(d),
+				p.literal(filepath.Join(d, "worktrees")),
+				p.regex(d, `/worktrees/[^/]+$`),
 				p.regex(d, `/worktrees/[^/]+/(`+p.alternatives(gitControl)+`)(/.*)?$`))
 		}
 	}
 	p.rule("allow file-write*", p.subpaths(gitDirs...), nil)
+	// Non-worktree sessions never write under <gitDir>/worktrees, and a
+	// worktree session writes only inside its own admin folder.
+	p.rule("deny file-write*", p.subpaths(worktreeRoots...), nil)
+	p.rule("allow file-write*", p.subpaths(worktreeDirs...), nil)
 	p.rule("deny file-write*", p.subpaths(gitDeny...), gitRegex)
 
 	// Mako's own folders: never written, and the hidden ones not read but
@@ -198,19 +212,41 @@ func Profile(spec Spec) (string, error) {
 	p.rule("deny file-write*", p.subpaths(spec.ReadOnly...), nil)
 	p.rule("allow file-read*", p.subpaths(spec.Readable...), nil)
 
-	// The session's own folders.
+	// The session's own folders, and individual writable paths (such as a
+	// socket) as literals so a single path never opens a directory subtree.
 	own := slices.DeleteFunc([]string{spec.Home, spec.Temp}, func(s string) bool { return s == "" })
-	p.rule("allow file-read* file-write*", p.subpaths(append(own, spec.Writable...)...), nil)
+	p.rule("allow file-read* file-write*", p.subpaths(own...), p.literals(spec.Writable...))
 
 	// The folders themselves, which replaced by a symbolic link would
-	// widen the next session's profile to wherever the link points.
-	var folders []string
+	// widen the next session's profile to wherever the link points, and
+	// control files inside Temp or nested inside Home so rename(2) from
+	// Temp or Home into a project root cannot plant them.
+	var ownDeny []string
 	for _, dir := range append(slices.Clone(spec.Roots), own...) {
 		for _, f := range forms(dir) {
-			folders = append(folders, p.literal(f))
+			ownDeny = append(ownDeny, p.literal(f))
 		}
 	}
-	p.rule("deny file-write*", nil, folders)
+	if spec.Temp != "" {
+		for _, f := range forms(spec.Temp) {
+			ownDeny = append(ownDeny,
+				p.regex(f, `/(.*/)?(`+p.alternatives(ProtectedDirs)+`)(/.*)?$`),
+				p.regex(f, `/(.*/)?(`+p.alternatives(ProtectedFiles)+`)$`))
+		}
+	}
+	if spec.Home != "" {
+		// Outside an agent's fixed top directory (such as agy's .gemini
+		// under ~/.mako/sandbox/agy), deny ProtectedDirs and ProtectedFiles
+		// so a subtree moved from Home into a project root cannot plant them.
+		topHomeDirs := slices.DeleteFunc(slices.Clone(ProtectedDirs), func(d string) bool { return d == ".gemini" })
+		for _, f := range forms(spec.Home) {
+			ownDeny = append(ownDeny,
+				p.regex(f, `/(`+p.alternatives(topHomeDirs)+`)(/.*)?$`),
+				p.regex(f, `/.+/(`+p.alternatives(ProtectedDirs)+`)(/.*)?$`),
+				p.regex(f, `/(.*/)?(`+p.alternatives(ProtectedFiles)+`)$`))
+		}
+	}
+	p.rule("deny file-write*", nil, ownDeny)
 
 	// Sockets: those the session needs, and those it makes itself.
 	p.line("(deny network-outbound (remote unix-socket))")
@@ -328,13 +364,18 @@ func checkWritable(what, path, home string, hidden []string) error {
 	return nil
 }
 
-// checkOwn refuses one of the session's own folders, which may be in
-// Mako's folders but not hold them, when it is the root folder or holds
-// the user's home, or when it is a symbolic link out of the folder that
-// holds it.
+// checkOwn refuses one of the session's own folders or writable paths,
+// which may be in Mako's folders but not be or hold them, when it is the
+// root folder or holds the user's home, or when it is a symbolic link.
 func checkOwn(path, home string, hidden []string) error {
-	parent := resolve(filepath.Dir(filepath.Clean(path)))
-	for _, r := range forms(path) {
+	clean := filepath.Clean(path)
+	if info, err := os.Lstat(clean); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("workspace sandbox: the session's path %s is a symbolic link", path)
+	}
+	cleanParent := filepath.Dir(clean)
+	base := filepath.Base(clean)
+	parent := resolve(cleanParent)
+	for _, r := range forms(clean) {
 		if r == "/" || filepath.Dir(r) == r {
 			return fmt.Errorf("workspace sandbox: the session's folder %s cannot be the root folder", path)
 		}
@@ -343,12 +384,12 @@ func checkOwn(path, home string, hidden []string) error {
 		}
 		for _, hide := range hidden {
 			for _, h := range forms(hide) {
-				if within(h, r) && !samePath(h, r) {
-					return fmt.Errorf("workspace sandbox: the session's folder %s holds Mako's folder %s", path, hide)
+				if within(h, r) {
+					return fmt.Errorf("workspace sandbox: the session's folder %s is or holds Mako's folder %s", path, hide)
 				}
 			}
 		}
-		if !within(r, parent) && !within(r, filepath.Dir(filepath.Clean(path))) {
+		if !samePath(r, filepath.Join(parent, base)) && !samePath(r, filepath.Join(cleanParent, base)) {
 			return fmt.Errorf("workspace sandbox: the session's folder %s is a link to %s, outside the folder that holds it", path, r)
 		}
 	}
@@ -599,6 +640,23 @@ func (p *profile) safe(path string) string {
 // literal is a (literal ...) filter for path as it is.
 func (p *profile) literal(path string) string {
 	return `(literal "` + p.safe(path) + `")`
+}
+
+// literals are (literal ...) filters for paths, in both their forms.
+func (p *profile) literals(paths ...string) []string {
+	var out []string
+	for _, path := range paths {
+		if path == "" {
+			continue
+		}
+		for _, f := range forms(path) {
+			filter := p.literal(f)
+			if !slices.Contains(out, filter) {
+				out = append(out, filter)
+			}
+		}
+	}
+	return out
 }
 
 // regex is a (regex ...) filter for what starts with path and goes on as

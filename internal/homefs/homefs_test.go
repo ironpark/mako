@@ -155,3 +155,55 @@ func TestSandboxHomePathsInAnotherCase(t *testing.T) {
 		t.Fatal("relIn took a sibling")
 	}
 }
+
+func TestSymlinkedNotYetCreatedSandboxBaseStaysConfined(t *testing.T) {
+	realRoot, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	realMako := filepath.Join(realRoot, "real-mako")
+	outside := filepath.Join(realRoot, "outside")
+	for _, d := range []string{realMako, outside} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("top-secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linkMako := filepath.Join(realRoot, "link-mako")
+	if err := os.Symlink(realMako, linkMako); err != nil {
+		t.Fatal(err)
+	}
+	// MAKO_HOME goes through a symlink, and <MAKO_HOME>/sandbox does not exist yet.
+	t.Setenv("MAKO_HOME", linkMako)
+
+	resolvedSandbox := filepath.Join(realMako, "sandbox")
+	base, err := SandboxBase()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !Within(filepath.Join(resolvedSandbox, "claude", "f"), base) {
+		t.Fatalf("Within missed resolved path before SandboxBase existed: base=%s", base)
+	}
+	if err := MkdirAll(filepath.Join(resolvedSandbox, "claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// A symlink inside the resolved sandbox home must still be confined.
+	escape := filepath.Join(resolvedSandbox, "claude", "escape.txt")
+	if err := os.Symlink(filepath.Join(outside, "secret.txt"), escape); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Stat(escape); err == nil {
+		t.Fatal("Stat followed symlink out of sandbox home via resolved SandboxBase")
+	}
+	if _, err := ReadFile(escape); err == nil {
+		t.Fatal("ReadFile followed symlink out of sandbox home via resolved SandboxBase")
+	}
+	if err := CheckConfined(escape); !errors.Is(err, ErrLink) {
+		t.Fatalf("CheckConfined(escape) = %v, want ErrLink", err)
+	}
+	if err := CheckConfined(filepath.Join(resolvedSandbox, "claude", "not-yet.jsonl")); err != nil {
+		t.Fatalf("CheckConfined(unwritten) = %v, want nil", err)
+	}
+}
