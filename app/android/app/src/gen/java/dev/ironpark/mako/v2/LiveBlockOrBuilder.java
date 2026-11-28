@@ -15,7 +15,7 @@ public interface LiveBlockOrBuilder extends
    * the block's, within the model's response; -1 for a suggestion
    * </pre>
    *
-   * <code>int32 index = 1;</code>
+   * <code>int32 index = 1 [json_name = "index"];</code>
    * @return The index.
    */
   int getIndex();
@@ -28,7 +28,7 @@ public interface LiveBlockOrBuilder extends
    * composer to show while the agent waits.
    * </pre>
    *
-   * <code>string kind = 2;</code>
+   * <code>string kind = 2 [json_name = "kind"];</code>
    * @return The kind.
    */
   java.lang.String getKind();
@@ -40,19 +40,19 @@ public interface LiveBlockOrBuilder extends
    * composer to show while the agent waits.
    * </pre>
    *
-   * <code>string kind = 2;</code>
+   * <code>string kind = 2 [json_name = "kind"];</code>
    * @return The bytes for kind.
    */
   com.google.protobuf.ByteString
       getKindBytes();
 
   /**
-   * <code>string text = 3;</code>
+   * <code>string text = 3 [json_name = "text"];</code>
    * @return The text.
    */
   java.lang.String getText();
   /**
-   * <code>string text = 3;</code>
+   * <code>string text = 3 [json_name = "text"];</code>
    * @return The bytes for text.
    */
   com.google.protobuf.ByteString
@@ -63,7 +63,7 @@ public interface LiveBlockOrBuilder extends
    * a tool call's tool
    * </pre>
    *
-   * <code>string tool = 4;</code>
+   * <code>string tool = 4 [json_name = "tool"];</code>
    * @return The tool.
    */
   java.lang.String getTool();
@@ -72,7 +72,7 @@ public interface LiveBlockOrBuilder extends
    * a tool call's tool
    * </pre>
    *
-   * <code>string tool = 4;</code>
+   * <code>string tool = 4 [json_name = "tool"];</code>
    * @return The bytes for tool.
    */
   com.google.protobuf.ByteString

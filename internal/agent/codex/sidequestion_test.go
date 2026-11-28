@@ -1,10 +1,11 @@
 package codex
 
 import (
-	"slices"
+	"errors"
 	"testing"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/detect"
 )
 
 func TestCodexSideQuestionCanAsk(t *testing.T) {
@@ -94,6 +95,16 @@ Esc to close`,
 			title:  "mako",
 			screen: "› hi\n• still printing without prompt",
 		},
+		{
+			name:   "unsent user text in prompt",
+			title:  "mako",
+			screen: "• Done.\n\n› refactor auth.go\n\n  100% context left",
+		},
+		{
+			name:   "multiline unsent draft in prompt",
+			title:  "mako",
+			screen: "• Done.\n\n› \nsecond draft line\n\n  100% context left",
+		},
 	}
 	for _, tc := range blocked {
 		if ok, reason := a.SideQuestionCanAsk(tc.screen, tc.title); ok || reason == "" {
@@ -111,6 +122,9 @@ func TestCodexSideQuestionCommandAndParse(t *testing.T) {
 	if got := a.SideQuestionCommand(""); got != "" {
 		t.Fatalf("empty SideQuestionCommand = %q", got)
 	}
+	if got := a.SideQuestionCommand("foo\x03\x04\x1b[31m\x1b bar"); got != "/side foo bar" {
+		t.Fatalf("sanitized SideQuestionCommand = %q", got)
+	}
 
 	idle := "• Done.\n\n› Ask Codex to do anything"
 	if _, st := a.SideQuestionParse(idle); st != agent.SideQuestionNone {
@@ -118,6 +132,21 @@ func TestCodexSideQuestionCommandAndParse(t *testing.T) {
 	}
 	if dismiss := a.SideQuestionDismiss(idle); dismiss != nil {
 		t.Fatalf("idle dismiss = %q, want nil", dismiss)
+	}
+
+	// Spoofed turn output mentioning "Side conversation" without an anchored
+	// overlay footer (or followed by a reply/prompt) must never match or dismiss.
+	for _, spoof := range []string{
+		"• Side conversation about retries\n• Working (2s • esc to interrupt)\n\n› ",
+		"Side conversation\n• Old answer\nEsc to close\n• Next assistant block\n› ",
+		"Side conversation\n• Answer mentioning press esc to close inline",
+	} {
+		if ans, st := a.SideQuestionParse(spoof); st != agent.SideQuestionNone || ans != "" {
+			t.Fatalf("spoofed codex screen parsed as (%q, %v), want (\"\", None):\n%s", ans, st, spoof)
+		}
+		if dismiss := a.SideQuestionDismiss(spoof); dismiss != nil {
+			t.Fatalf("spoofed codex screen returned dismiss keys %q, want nil:\n%s", dismiss, spoof)
+		}
 	}
 
 	// Still answering (timer visible).
@@ -151,18 +180,27 @@ Esc to return`
 	}
 }
 
-func TestCodexOneShotNoToolsSandbox(t *testing.T) {
+func TestCodexSideOverlayDoesNotMaskDialogs(t *testing.T) {
+	// Real dialog (priority 900) must beat side_overlay (priority 550).
+	dialogScreen := "Side conversation\n• Previous side note\nEsc to close\n› run tests\nAllow command?\n  go test ./...\n  Press enter to confirm or esc to cancel"
+	r := screenRules.Detect(detect.Input{Screen: dialogScreen})
+	if r.State != detect.Blocked || r.ID != "dialog" {
+		t.Fatalf("dialog masked by %+v, want Blocked/dialog", r)
+	}
+
+	// Real question (priority 600) must beat side_overlay (priority 550).
+	questionScreen := "Side conversation\n• Previous side note\nEsc to close\nDo you want to continue? [y/n]"
+	r = screenRules.Detect(detect.Input{Screen: questionScreen})
+	if r.State != detect.Blocked || r.ID != "question" {
+		t.Fatalf("question masked by %+v, want Blocked/question", r)
+	}
+}
+
+func TestCodexOneShotRejectsNoTools(t *testing.T) {
 	a := New()
 	l := &agent.Launch{Command: []string{"codex"}}
-	prep, err := a.PrepareOneShot(l, agent.OneShotRequest{Prompt: "hi", NoTools: true}, "", t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if prep.Cleanup != nil {
-		defer prep.Cleanup()
-	}
-	idx := slices.Index(l.Command, "--sandbox")
-	if idx < 0 || idx+1 >= len(l.Command) || l.Command[idx+1] != "read-only" {
-		t.Fatalf("expected --sandbox read-only in command, got %v", l.Command)
+	_, err := a.PrepareOneShot(l, agent.OneShotRequest{Prompt: "hi", NoTools: true}, "", t.TempDir())
+	if !errors.Is(err, agent.ErrNoToolsUnsupported) {
+		t.Fatalf("PrepareOneShot(NoTools) err = %v, want ErrNoToolsUnsupported", err)
 	}
 }

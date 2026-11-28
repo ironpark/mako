@@ -26,7 +26,7 @@ public  final class Error extends
   public static final int MESSAGE_FIELD_NUMBER = 1;
   private java.lang.String message_;
   /**
-   * <code>string message = 1;</code>
+   * <code>string message = 1 [json_name = "message"];</code>
    * @return The message.
    */
   @java.lang.Override
@@ -34,7 +34,7 @@ public  final class Error extends
     return message_;
   }
   /**
-   * <code>string message = 1;</code>
+   * <code>string message = 1 [json_name = "message"];</code>
    * @return The bytes for message.
    */
   @java.lang.Override
@@ -43,7 +43,7 @@ public  final class Error extends
     return com.google.protobuf.ByteString.copyFromUtf8(message_);
   }
   /**
-   * <code>string message = 1;</code>
+   * <code>string message = 1 [json_name = "message"];</code>
    * @param value The message to set.
    */
   private void setMessage(
@@ -53,14 +53,14 @@ public  final class Error extends
     message_ = value;
   }
   /**
-   * <code>string message = 1;</code>
+   * <code>string message = 1 [json_name = "message"];</code>
    */
   private void clearMessage() {
 
     message_ = getDefaultInstance().getMessage();
   }
   /**
-   * <code>string message = 1;</code>
+   * <code>string message = 1 [json_name = "message"];</code>
    * @param value The bytes for message to set.
    */
   private void setMessageBytes(
@@ -77,7 +77,7 @@ public  final class Error extends
    * code is for programs: "changed", "unsupported".
    * </pre>
    *
-   * <code>string code = 2;</code>
+   * <code>string code = 2 [json_name = "code"];</code>
    * @return The code.
    */
   @java.lang.Override
@@ -89,7 +89,7 @@ public  final class Error extends
    * code is for programs: "changed", "unsupported".
    * </pre>
    *
-   * <code>string code = 2;</code>
+   * <code>string code = 2 [json_name = "code"];</code>
    * @return The bytes for code.
    */
   @java.lang.Override
@@ -102,7 +102,7 @@ public  final class Error extends
    * code is for programs: "changed", "unsupported".
    * </pre>
    *
-   * <code>string code = 2;</code>
+   * <code>string code = 2 [json_name = "code"];</code>
    * @param value The code to set.
    */
   private void setCode(
@@ -116,7 +116,7 @@ public  final class Error extends
    * code is for programs: "changed", "unsupported".
    * </pre>
    *
-   * <code>string code = 2;</code>
+   * <code>string code = 2 [json_name = "code"];</code>
    */
   private void clearCode() {
 
@@ -127,7 +127,7 @@ public  final class Error extends
    * code is for programs: "changed", "unsupported".
    * </pre>
    *
-   * <code>string code = 2;</code>
+   * <code>string code = 2 [json_name = "code"];</code>
    * @param value The bytes for code to set.
    */
   private void setCodeBytes(
@@ -146,7 +146,7 @@ public  final class Error extends
    * message kept for one that does not know the code (revision 34).
    * </pre>
    *
-   * <code>repeated string args = 3;</code>
+   * <code>repeated string args = 3 [json_name = "args"];</code>
    * @return A list containing the args.
    */
   @java.lang.Override
@@ -160,7 +160,7 @@ public  final class Error extends
    * message kept for one that does not know the code (revision 34).
    * </pre>
    *
-   * <code>repeated string args = 3;</code>
+   * <code>repeated string args = 3 [json_name = "args"];</code>
    * @return The count of args.
    */
   @java.lang.Override
@@ -174,7 +174,7 @@ public  final class Error extends
    * message kept for one that does not know the code (revision 34).
    * </pre>
    *
-   * <code>repeated string args = 3;</code>
+   * <code>repeated string args = 3 [json_name = "args"];</code>
    * @param index The index of the element to return.
    * @return The args at the given index.
    */
@@ -189,7 +189,7 @@ public  final class Error extends
    * message kept for one that does not know the code (revision 34).
    * </pre>
    *
-   * <code>repeated string args = 3;</code>
+   * <code>repeated string args = 3 [json_name = "args"];</code>
    * @param index The index of the value to return.
    * @return The bytes of the args at the given index.
    */
@@ -213,7 +213,7 @@ public  final class Error extends
    * message kept for one that does not know the code (revision 34).
    * </pre>
    *
-   * <code>repeated string args = 3;</code>
+   * <code>repeated string args = 3 [json_name = "args"];</code>
    * @param index The index to set the value at.
    * @param value The args to set.
    */
@@ -230,7 +230,7 @@ public  final class Error extends
    * message kept for one that does not know the code (revision 34).
    * </pre>
    *
-   * <code>repeated string args = 3;</code>
+   * <code>repeated string args = 3 [json_name = "args"];</code>
    * @param value The args to add.
    */
   private void addArgs(
@@ -246,7 +246,7 @@ public  final class Error extends
    * message kept for one that does not know the code (revision 34).
    * </pre>
    *
-   * <code>repeated string args = 3;</code>
+   * <code>repeated string args = 3 [json_name = "args"];</code>
    * @param values The args to add.
    */
   private void addAllArgs(
@@ -262,7 +262,7 @@ public  final class Error extends
    * message kept for one that does not know the code (revision 34).
    * </pre>
    *
-   * <code>repeated string args = 3;</code>
+   * <code>repeated string args = 3 [json_name = "args"];</code>
    */
   private void clearArgs() {
     args_ = emptyProtobufList();
@@ -274,7 +274,7 @@ public  final class Error extends
    * message kept for one that does not know the code (revision 34).
    * </pre>
    *
-   * <code>repeated string args = 3;</code>
+   * <code>repeated string args = 3 [json_name = "args"];</code>
    * @param value The bytes of the args to add.
    */
   private void addArgsBytes(
@@ -386,7 +386,7 @@ public  final class Error extends
 
 
     /**
-     * <code>string message = 1;</code>
+     * <code>string message = 1 [json_name = "message"];</code>
      * @return The message.
      */
     @java.lang.Override
@@ -394,7 +394,7 @@ public  final class Error extends
       return instance.getMessage();
     }
     /**
-     * <code>string message = 1;</code>
+     * <code>string message = 1 [json_name = "message"];</code>
      * @return The bytes for message.
      */
     @java.lang.Override
@@ -403,7 +403,7 @@ public  final class Error extends
       return instance.getMessageBytes();
     }
     /**
-     * <code>string message = 1;</code>
+     * <code>string message = 1 [json_name = "message"];</code>
      * @param value The message to set.
      * @return This builder for chaining.
      */
@@ -414,7 +414,7 @@ public  final class Error extends
       return this;
     }
     /**
-     * <code>string message = 1;</code>
+     * <code>string message = 1 [json_name = "message"];</code>
      * @return This builder for chaining.
      */
     public Builder clearMessage() {
@@ -423,7 +423,7 @@ public  final class Error extends
       return this;
     }
     /**
-     * <code>string message = 1;</code>
+     * <code>string message = 1 [json_name = "message"];</code>
      * @param value The bytes for message to set.
      * @return This builder for chaining.
      */
@@ -439,7 +439,7 @@ public  final class Error extends
      * code is for programs: "changed", "unsupported".
      * </pre>
      *
-     * <code>string code = 2;</code>
+     * <code>string code = 2 [json_name = "code"];</code>
      * @return The code.
      */
     @java.lang.Override
@@ -451,7 +451,7 @@ public  final class Error extends
      * code is for programs: "changed", "unsupported".
      * </pre>
      *
-     * <code>string code = 2;</code>
+     * <code>string code = 2 [json_name = "code"];</code>
      * @return The bytes for code.
      */
     @java.lang.Override
@@ -464,7 +464,7 @@ public  final class Error extends
      * code is for programs: "changed", "unsupported".
      * </pre>
      *
-     * <code>string code = 2;</code>
+     * <code>string code = 2 [json_name = "code"];</code>
      * @param value The code to set.
      * @return This builder for chaining.
      */
@@ -479,7 +479,7 @@ public  final class Error extends
      * code is for programs: "changed", "unsupported".
      * </pre>
      *
-     * <code>string code = 2;</code>
+     * <code>string code = 2 [json_name = "code"];</code>
      * @return This builder for chaining.
      */
     public Builder clearCode() {
@@ -492,7 +492,7 @@ public  final class Error extends
      * code is for programs: "changed", "unsupported".
      * </pre>
      *
-     * <code>string code = 2;</code>
+     * <code>string code = 2 [json_name = "code"];</code>
      * @param value The bytes for code to set.
      * @return This builder for chaining.
      */
@@ -510,7 +510,7 @@ public  final class Error extends
      * message kept for one that does not know the code (revision 34).
      * </pre>
      *
-     * <code>repeated string args = 3;</code>
+     * <code>repeated string args = 3 [json_name = "args"];</code>
      * @return A list containing the args.
      */
     @java.lang.Override
@@ -526,7 +526,7 @@ public  final class Error extends
      * message kept for one that does not know the code (revision 34).
      * </pre>
      *
-     * <code>repeated string args = 3;</code>
+     * <code>repeated string args = 3 [json_name = "args"];</code>
      * @return The count of args.
      */
     @java.lang.Override
@@ -540,7 +540,7 @@ public  final class Error extends
      * message kept for one that does not know the code (revision 34).
      * </pre>
      *
-     * <code>repeated string args = 3;</code>
+     * <code>repeated string args = 3 [json_name = "args"];</code>
      * @param index The index of the element to return.
      * @return The args at the given index.
      */
@@ -555,7 +555,7 @@ public  final class Error extends
      * message kept for one that does not know the code (revision 34).
      * </pre>
      *
-     * <code>repeated string args = 3;</code>
+     * <code>repeated string args = 3 [json_name = "args"];</code>
      * @param index The index of the value to return.
      * @return The bytes of the args at the given index.
      */
@@ -571,7 +571,7 @@ public  final class Error extends
      * message kept for one that does not know the code (revision 34).
      * </pre>
      *
-     * <code>repeated string args = 3;</code>
+     * <code>repeated string args = 3 [json_name = "args"];</code>
      * @param index The index to set the value at.
      * @param value The args to set.
      * @return This builder for chaining.
@@ -589,7 +589,7 @@ public  final class Error extends
      * message kept for one that does not know the code (revision 34).
      * </pre>
      *
-     * <code>repeated string args = 3;</code>
+     * <code>repeated string args = 3 [json_name = "args"];</code>
      * @param value The args to add.
      * @return This builder for chaining.
      */
@@ -606,7 +606,7 @@ public  final class Error extends
      * message kept for one that does not know the code (revision 34).
      * </pre>
      *
-     * <code>repeated string args = 3;</code>
+     * <code>repeated string args = 3 [json_name = "args"];</code>
      * @param values The args to add.
      * @return This builder for chaining.
      */
@@ -623,7 +623,7 @@ public  final class Error extends
      * message kept for one that does not know the code (revision 34).
      * </pre>
      *
-     * <code>repeated string args = 3;</code>
+     * <code>repeated string args = 3 [json_name = "args"];</code>
      * @return This builder for chaining.
      */
     public Builder clearArgs() {
@@ -638,7 +638,7 @@ public  final class Error extends
      * message kept for one that does not know the code (revision 34).
      * </pre>
      *
-     * <code>repeated string args = 3;</code>
+     * <code>repeated string args = 3 [json_name = "args"];</code>
      * @param value The bytes of the args to add.
      * @return This builder for chaining.
      */

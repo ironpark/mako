@@ -1,12 +1,13 @@
 package agy
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/detect"
 )
 
 func TestAgySideQuestionCanAsk(t *testing.T) {
@@ -70,6 +71,14 @@ func TestAgySideQuestionCanAsk(t *testing.T) {
 			name:   "missing prompt box",
 			screen: "Antigravity CLI\nStarting up...",
 		},
+		{
+			name:   "unsent text in prompt",
+			screen: "────────────────────────\n> fix the build\n────────────────────────\n? for shortcuts",
+		},
+		{
+			name:   "multiline unsent draft in prompt",
+			screen: "────────────────────────\n>\nsecond line\n────────────────────────\n? for shortcuts",
+		},
 	}
 	for _, tc := range extraBlocked {
 		if ok, reason := a.SideQuestionCanAsk(tc.screen, ""); ok || reason == "" {
@@ -94,6 +103,21 @@ func TestAgySideQuestionCommandAndParse(t *testing.T) {
 	}
 	if dismiss := a.SideQuestionDismiss(string(idle)); dismiss != nil {
 		t.Fatalf("working screen dismiss = %q, want nil", dismiss)
+	}
+
+	// Unframed output or framed text missing an anchored close footer must
+	// never parse as an overlay or emit Escape.
+	for _, spoof := range []string{
+		"side question: check retry\nThe answer is in retry.go\nesc to dismiss",
+		" ┃ /btw which file?\n ┃ Still working without footer",
+		" ┃ /btw which file?\n ┃ Old answer\n ┃ esc to dismiss\n● New tool output after overlay",
+	} {
+		if ans, st := a.SideQuestionParse(spoof); st != agent.SideQuestionNone || ans != "" {
+			t.Fatalf("spoofed agy screen parsed as (%q, %v), want (\"\", None):\n%s", ans, st, spoof)
+		}
+		if dismiss := a.SideQuestionDismiss(spoof); dismiss != nil {
+			t.Fatalf("spoofed agy screen returned dismiss keys %q, want nil:\n%s", dismiss, spoof)
+		}
 	}
 
 	pending := ` ┃ /btw which file owns retry?
@@ -125,13 +149,29 @@ esc to cancel                                              auto`
 	}
 }
 
-func TestAgyOneShotNoToolsFlag(t *testing.T) {
+func TestAgyBtwOverlayDoesNotMaskDialogs(t *testing.T) {
+	overlay := " ┃ /btw which file?\n ┃ retry.go\n ┃ esc to dismiss\n"
+
+	perm := overlay + "Allow bash?\n  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command"
+	if r := screenRules.Detect(detect.Input{Screen: perm}); r.State != detect.Blocked || r.ID != "permission_prompt" {
+		t.Fatalf("permission_prompt masked by %+v", r)
+	}
+
+	question := overlay + "Which option?\n  ↑/↓ Navigate · enter Select · esc Skip"
+	if r := screenRules.Detect(detect.Input{Screen: question}); r.State != detect.Blocked || r.ID != "question_prompt" {
+		t.Fatalf("question_prompt masked by %+v", r)
+	}
+
+	trust := overlay + "Do you trust the contents of this project?\n> Yes, I trust this folder\n  ↑/↓ Navigate · enter Confirm"
+	if r := screenRules.Detect(detect.Input{Screen: trust}); r.State != detect.Blocked || r.ID != "trust_prompt" {
+		t.Fatalf("trust_prompt masked by %+v", r)
+	}
+}
+
+func TestAgyOneShotRejectsNoTools(t *testing.T) {
 	a := New()
 	l := &agent.Launch{Command: []string{"agy"}}
-	if _, err := a.PrepareOneShot(l, agent.OneShotRequest{Prompt: "hi", NoTools: true}, "", ""); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Contains(l.Command, "--disable-slash-commands") {
-		t.Fatalf("expected --disable-slash-commands in %v", l.Command)
+	if _, err := a.PrepareOneShot(l, agent.OneShotRequest{Prompt: "hi", NoTools: true}, "", ""); !errors.Is(err, agent.ErrNoToolsUnsupported) {
+		t.Fatalf("PrepareOneShot(NoTools) err = %v, want ErrNoToolsUnsupported", err)
 	}
 }

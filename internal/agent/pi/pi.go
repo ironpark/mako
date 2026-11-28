@@ -5,6 +5,7 @@
 package pi
 
 import (
+	"fmt"
 	"image/color"
 	"path/filepath"
 	"slices"
@@ -41,7 +42,10 @@ func (*OMP) YoloFlags() []string {
 }
 
 // PrepareOneShot runs pi, omo, or omp non-interactively with -p and --no-session.
-func (*Agent) PrepareOneShot(l *agent.Launch, req agent.OneShotRequest, _, _ string) (agent.OneShotPrepared, error) {
+func (a *Agent) PrepareOneShot(l *agent.Launch, req agent.OneShotRequest, _, _ string) (agent.OneShotPrepared, error) {
+	if req.NoTools {
+		return agent.OneShotPrepared{}, fmt.Errorf("%s: %w", a.info.Name, agent.ErrNoToolsUnsupported)
+	}
 	prompt := agent.JSONPromptSuffix(req.Prompt, req.Format, req.JSONSchema)
 	l.Command = append(slices.Clone(l.Command), "--no-session", "-p", prompt)
 	return agent.OneShotPrepared{

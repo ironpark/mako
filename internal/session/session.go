@@ -915,6 +915,10 @@ func (s *Session) Send(text string, keys []byte) error {
 	return s.send(text, keys)
 }
 
+// PasteGap is how long a paste of n bytes should settle before trailing keys
+// (such as Enter) are written to the terminal.
+func (*Session) PasteGap(n int) time.Duration { return pasteGap(n) }
+
 // SendDirect pastes text and types keys directly into the terminal without
 // running recall first. Callers are responsible for verifying the screen state.
 func (s *Session) SendDirect(text string, keys []byte) error {

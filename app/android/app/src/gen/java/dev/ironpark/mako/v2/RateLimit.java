@@ -27,7 +27,7 @@ public  final class RateLimit extends
    * the window it spans
    * </pre>
    *
-   * <code>int64 minutes = 1;</code>
+   * <code>int64 minutes = 1 [json_name = "minutes"];</code>
    * @return The minutes.
    */
   @java.lang.Override
@@ -39,7 +39,7 @@ public  final class RateLimit extends
    * the window it spans
    * </pre>
    *
-   * <code>int64 minutes = 1;</code>
+   * <code>int64 minutes = 1 [json_name = "minutes"];</code>
    * @param value The minutes to set.
    */
   private void setMinutes(long value) {
@@ -51,7 +51,7 @@ public  final class RateLimit extends
    * the window it spans
    * </pre>
    *
-   * <code>int64 minutes = 1;</code>
+   * <code>int64 minutes = 1 [json_name = "minutes"];</code>
    */
   private void clearMinutes() {
 
@@ -65,7 +65,7 @@ public  final class RateLimit extends
    * percent
    * </pre>
    *
-   * <code>double used = 2;</code>
+   * <code>double used = 2 [json_name = "used"];</code>
    * @return The used.
    */
   @java.lang.Override
@@ -77,7 +77,7 @@ public  final class RateLimit extends
    * percent
    * </pre>
    *
-   * <code>double used = 2;</code>
+   * <code>double used = 2 [json_name = "used"];</code>
    * @param value The used to set.
    */
   private void setUsed(double value) {
@@ -89,7 +89,7 @@ public  final class RateLimit extends
    * percent
    * </pre>
    *
-   * <code>double used = 2;</code>
+   * <code>double used = 2 [json_name = "used"];</code>
    */
   private void clearUsed() {
 
@@ -103,7 +103,7 @@ public  final class RateLimit extends
    * Unix seconds
    * </pre>
    *
-   * <code>int64 resets = 3;</code>
+   * <code>int64 resets = 3 [json_name = "resets"];</code>
    * @return The resets.
    */
   @java.lang.Override
@@ -115,7 +115,7 @@ public  final class RateLimit extends
    * Unix seconds
    * </pre>
    *
-   * <code>int64 resets = 3;</code>
+   * <code>int64 resets = 3 [json_name = "resets"];</code>
    * @param value The resets to set.
    */
   private void setResets(long value) {
@@ -127,7 +127,7 @@ public  final class RateLimit extends
    * Unix seconds
    * </pre>
    *
-   * <code>int64 resets = 3;</code>
+   * <code>int64 resets = 3 [json_name = "resets"];</code>
    */
   private void clearResets() {
 
@@ -240,7 +240,7 @@ public  final class RateLimit extends
      * the window it spans
      * </pre>
      *
-     * <code>int64 minutes = 1;</code>
+     * <code>int64 minutes = 1 [json_name = "minutes"];</code>
      * @return The minutes.
      */
     @java.lang.Override
@@ -252,7 +252,7 @@ public  final class RateLimit extends
      * the window it spans
      * </pre>
      *
-     * <code>int64 minutes = 1;</code>
+     * <code>int64 minutes = 1 [json_name = "minutes"];</code>
      * @param value The minutes to set.
      * @return This builder for chaining.
      */
@@ -266,7 +266,7 @@ public  final class RateLimit extends
      * the window it spans
      * </pre>
      *
-     * <code>int64 minutes = 1;</code>
+     * <code>int64 minutes = 1 [json_name = "minutes"];</code>
      * @return This builder for chaining.
      */
     public Builder clearMinutes() {
@@ -280,7 +280,7 @@ public  final class RateLimit extends
      * percent
      * </pre>
      *
-     * <code>double used = 2;</code>
+     * <code>double used = 2 [json_name = "used"];</code>
      * @return The used.
      */
     @java.lang.Override
@@ -292,7 +292,7 @@ public  final class RateLimit extends
      * percent
      * </pre>
      *
-     * <code>double used = 2;</code>
+     * <code>double used = 2 [json_name = "used"];</code>
      * @param value The used to set.
      * @return This builder for chaining.
      */
@@ -306,7 +306,7 @@ public  final class RateLimit extends
      * percent
      * </pre>
      *
-     * <code>double used = 2;</code>
+     * <code>double used = 2 [json_name = "used"];</code>
      * @return This builder for chaining.
      */
     public Builder clearUsed() {
@@ -320,7 +320,7 @@ public  final class RateLimit extends
      * Unix seconds
      * </pre>
      *
-     * <code>int64 resets = 3;</code>
+     * <code>int64 resets = 3 [json_name = "resets"];</code>
      * @return The resets.
      */
     @java.lang.Override
@@ -332,7 +332,7 @@ public  final class RateLimit extends
      * Unix seconds
      * </pre>
      *
-     * <code>int64 resets = 3;</code>
+     * <code>int64 resets = 3 [json_name = "resets"];</code>
      * @param value The resets to set.
      * @return This builder for chaining.
      */
@@ -346,7 +346,7 @@ public  final class RateLimit extends
      * Unix seconds
      * </pre>
      *
-     * <code>int64 resets = 3;</code>
+     * <code>int64 resets = 3 [json_name = "resets"];</code>
      * @return This builder for chaining.
      */
     public Builder clearResets() {

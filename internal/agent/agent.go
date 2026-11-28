@@ -10,6 +10,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"image/color"
 	"time"
 
@@ -417,10 +418,23 @@ type OneShotPrepared struct {
 	Parse   func(stdout, stderr []byte) (string, error)
 }
 
+// ErrNoToolsUnsupported is returned by OneShot.PrepareOneShot when
+// OneShotRequest.NoTools is requested on a driver that cannot genuinely
+// disable all built-in tools, slash commands, and MCP servers.
+var ErrNoToolsUnsupported = errors.New("agent does not support zero-tool one-shot execution")
+
 // OneShot is an agent that can answer a single non-interactive prompt and
 // exit without keeping a session alive.
 type OneShot interface {
 	PrepareOneShot(l *Launch, req OneShotRequest, workDir, tempDir string) (OneShotPrepared, error)
+}
+
+// NoToolsOneShot is implemented by OneShot drivers that genuinely enforce zero
+// built-in tools, zero slash commands, and zero MCP servers when
+// OneShotRequest.NoTools is true.
+type NoToolsOneShot interface {
+	OneShot
+	SupportsNoToolsOneShot() bool
 }
 
 // ModelInfo describes one model offered by an agent's catalog.

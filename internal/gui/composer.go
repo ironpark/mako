@@ -85,15 +85,17 @@ func (m *model) sendComposer(id string) {
 	draft := m.composerDraft(id)
 	s, _ := m.session(id)
 	if q, ok := parseSideQuestionCommand(s.GetAgent(), draft); ok {
-		if m.composerDraft(id) == draft {
-			m.setComposerDraft(id, "")
-		}
-		if q == "" {
-			m.openSideQuestion(id)
+		if capable, _ := m.sideQuestionCapable(id); capable {
+			if m.composerDraft(id) == draft {
+				m.setComposerDraft(id, "")
+			}
+			if q == "" {
+				m.openSideQuestion(id)
+				return
+			}
+			m.askSideQuestion(id, q)
 			return
 		}
-		m.askSideQuestion(id, q)
-		return
 	}
 	conn := m.conns[id]
 	if conn == nil {

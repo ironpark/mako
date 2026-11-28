@@ -40,12 +40,14 @@ var overlayView = detect.Rule{
 }
 
 // btwOverlay matches agy's /btw side-question overlay so opening it never
-// misclassifies the session as blocked on a dialog.
+// misclassifies the session as blocked on a dialog. Its priority stays
+// strictly below all Blocked dialog/permission/trust rules so it can never
+// mask a real approval or prompt.
 var btwOverlay = detect.Rule{
-	ID: "btw_overlay", Priority: 360, Region: detect.Bottom(20), Hold: true,
+	ID: "btw_overlay", Priority: 250, Region: detect.Bottom(16), Hold: true,
 	Lines: []string{
-		`(?i)^\s*(?:[│┃]\s*)?(?:/btw(?:\s|$)|side\s+question\b)`,
-		`(?i)esc\s+to\s+(?:dismiss|close)\b`,
+		`(?i)^\s*[│┃║]\s*(?:/btw(?:\s|$)|btw\s*[:·]|side\s+question\b)`,
+		`(?i)^\s*[│┃║]\s*(?:press\s+)?esc\s+to\s+(?:dismiss|close)(?:\s*[│┃║])?\s*$`,
 	},
 }
 

@@ -15,7 +15,7 @@ public interface EnvelopeOrBuilder extends
    * id, when a request sets it, comes back on its reply.
    * </pre>
    *
-   * <code>string id = 1;</code>
+   * <code>string id = 1 [json_name = "id"];</code>
    * @return The id.
    */
   java.lang.String getId();
@@ -24,7 +24,7 @@ public interface EnvelopeOrBuilder extends
    * id, when a request sets it, comes back on its reply.
    * </pre>
    *
-   * <code>string id = 1;</code>
+   * <code>string id = 1 [json_name = "id"];</code>
    * @return The bytes for id.
    */
   com.google.protobuf.ByteString
@@ -39,7 +39,7 @@ public interface EnvelopeOrBuilder extends
    * differ.
    * </pre>
    *
-   * <code>uint32 within_ms = 2;</code>
+   * <code>uint32 within_ms = 2 [json_name = "withinMs"];</code>
    * @return The withinMs.
    */
   int getWithinMs();
@@ -49,7 +49,7 @@ public interface EnvelopeOrBuilder extends
    * The handshake, which opens every stream.
    * </pre>
    *
-   * <code>.mako.v2.Hello hello = 10;</code>
+   * <code>.mako.v2.Hello hello = 10 [json_name = "hello"];</code>
    * @return Whether the hello field is set.
    */
   boolean hasHello();
@@ -58,29 +58,29 @@ public interface EnvelopeOrBuilder extends
    * The handshake, which opens every stream.
    * </pre>
    *
-   * <code>.mako.v2.Hello hello = 10;</code>
+   * <code>.mako.v2.Hello hello = 10 [json_name = "hello"];</code>
    * @return The hello.
    */
   dev.ironpark.mako.v2.Hello getHello();
 
   /**
-   * <code>.mako.v2.Welcome welcome = 11;</code>
+   * <code>.mako.v2.Welcome welcome = 11 [json_name = "welcome"];</code>
    * @return Whether the welcome field is set.
    */
   boolean hasWelcome();
   /**
-   * <code>.mako.v2.Welcome welcome = 11;</code>
+   * <code>.mako.v2.Welcome welcome = 11 [json_name = "welcome"];</code>
    * @return The welcome.
    */
   dev.ironpark.mako.v2.Welcome getWelcome();
 
   /**
-   * <code>.mako.v2.Error error = 12;</code>
+   * <code>.mako.v2.Error error = 12 [json_name = "error"];</code>
    * @return Whether the error field is set.
    */
   boolean hasError();
   /**
-   * <code>.mako.v2.Error error = 12;</code>
+   * <code>.mako.v2.Error error = 12 [json_name = "error"];</code>
    * @return The error.
    */
   dev.ironpark.mako.v2.Error getError();
@@ -90,7 +90,7 @@ public interface EnvelopeOrBuilder extends
    * The mesh.
    * </pre>
    *
-   * <code>.mako.v2.ListNodes list_nodes = 20;</code>
+   * <code>.mako.v2.ListNodes list_nodes = 20 [json_name = "listNodes"];</code>
    * @return Whether the listNodes field is set.
    */
   boolean hasListNodes();
@@ -99,95 +99,95 @@ public interface EnvelopeOrBuilder extends
    * The mesh.
    * </pre>
    *
-   * <code>.mako.v2.ListNodes list_nodes = 20;</code>
+   * <code>.mako.v2.ListNodes list_nodes = 20 [json_name = "listNodes"];</code>
    * @return The listNodes.
    */
   dev.ironpark.mako.v2.ListNodes getListNodes();
 
   /**
-   * <code>.mako.v2.Nodes nodes = 21;</code>
+   * <code>.mako.v2.Nodes nodes = 21 [json_name = "nodes"];</code>
    * @return Whether the nodes field is set.
    */
   boolean hasNodes();
   /**
-   * <code>.mako.v2.Nodes nodes = 21;</code>
+   * <code>.mako.v2.Nodes nodes = 21 [json_name = "nodes"];</code>
    * @return The nodes.
    */
   dev.ironpark.mako.v2.Nodes getNodes();
 
   /**
-   * <code>.mako.v2.Watch watch = 23;</code>
+   * <code>.mako.v2.Watch watch = 23 [json_name = "watch"];</code>
    * @return Whether the watch field is set.
    */
   boolean hasWatch();
   /**
-   * <code>.mako.v2.Watch watch = 23;</code>
+   * <code>.mako.v2.Watch watch = 23 [json_name = "watch"];</code>
    * @return The watch.
    */
   dev.ironpark.mako.v2.Watch getWatch();
 
   /**
-   * <code>.mako.v2.Changed changed = 24;</code>
+   * <code>.mako.v2.Changed changed = 24 [json_name = "changed"];</code>
    * @return Whether the changed field is set.
    */
   boolean hasChanged();
   /**
-   * <code>.mako.v2.Changed changed = 24;</code>
+   * <code>.mako.v2.Changed changed = 24 [json_name = "changed"];</code>
    * @return The changed.
    */
   dev.ironpark.mako.v2.Changed getChanged();
 
   /**
-   * <code>.mako.v2.Access access = 25;</code>
+   * <code>.mako.v2.Access access = 25 [json_name = "access"];</code>
    * @return Whether the access field is set.
    */
   boolean hasAccess();
   /**
-   * <code>.mako.v2.Access access = 25;</code>
+   * <code>.mako.v2.Access access = 25 [json_name = "access"];</code>
    * @return The access.
    */
   dev.ironpark.mako.v2.Access getAccess();
 
   /**
-   * <code>.mako.v2.AccessInfo access_info = 26;</code>
+   * <code>.mako.v2.AccessInfo access_info = 26 [json_name = "accessInfo"];</code>
    * @return Whether the accessInfo field is set.
    */
   boolean hasAccessInfo();
   /**
-   * <code>.mako.v2.AccessInfo access_info = 26;</code>
+   * <code>.mako.v2.AccessInfo access_info = 26 [json_name = "accessInfo"];</code>
    * @return The accessInfo.
    */
   dev.ironpark.mako.v2.AccessInfo getAccessInfo();
 
   /**
-   * <code>.mako.v2.GetWorkspace get_workspace = 27;</code>
+   * <code>.mako.v2.GetWorkspace get_workspace = 27 [json_name = "getWorkspace"];</code>
    * @return Whether the getWorkspace field is set.
    */
   boolean hasGetWorkspace();
   /**
-   * <code>.mako.v2.GetWorkspace get_workspace = 27;</code>
+   * <code>.mako.v2.GetWorkspace get_workspace = 27 [json_name = "getWorkspace"];</code>
    * @return The getWorkspace.
    */
   dev.ironpark.mako.v2.GetWorkspace getGetWorkspace();
 
   /**
-   * <code>.mako.v2.Workspace workspace = 28;</code>
+   * <code>.mako.v2.Workspace workspace = 28 [json_name = "workspace"];</code>
    * @return Whether the workspace field is set.
    */
   boolean hasWorkspace();
   /**
-   * <code>.mako.v2.Workspace workspace = 28;</code>
+   * <code>.mako.v2.Workspace workspace = 28 [json_name = "workspace"];</code>
    * @return The workspace.
    */
   dev.ironpark.mako.v2.Workspace getWorkspace();
 
   /**
-   * <code>.mako.v2.LayoutDecision layout_decision = 112;</code>
+   * <code>.mako.v2.LayoutDecision layout_decision = 112 [json_name = "layoutDecision"];</code>
    * @return Whether the layoutDecision field is set.
    */
   boolean hasLayoutDecision();
   /**
-   * <code>.mako.v2.LayoutDecision layout_decision = 112;</code>
+   * <code>.mako.v2.LayoutDecision layout_decision = 112 [json_name = "layoutDecision"];</code>
    * @return The layoutDecision.
    */
   dev.ironpark.mako.v2.LayoutDecision getLayoutDecision();
@@ -197,7 +197,7 @@ public interface EnvelopeOrBuilder extends
    * Sessions.
    * </pre>
    *
-   * <code>.mako.v2.ListSessions list_sessions = 30;</code>
+   * <code>.mako.v2.ListSessions list_sessions = 30 [json_name = "listSessions"];</code>
    * @return Whether the listSessions field is set.
    */
   boolean hasListSessions();
@@ -206,150 +206,150 @@ public interface EnvelopeOrBuilder extends
    * Sessions.
    * </pre>
    *
-   * <code>.mako.v2.ListSessions list_sessions = 30;</code>
+   * <code>.mako.v2.ListSessions list_sessions = 30 [json_name = "listSessions"];</code>
    * @return The listSessions.
    */
   dev.ironpark.mako.v2.ListSessions getListSessions();
 
   /**
-   * <code>.mako.v2.Sessions sessions = 31;</code>
+   * <code>.mako.v2.Sessions sessions = 31 [json_name = "sessions"];</code>
    * @return Whether the sessions field is set.
    */
   boolean hasSessions();
   /**
-   * <code>.mako.v2.Sessions sessions = 31;</code>
+   * <code>.mako.v2.Sessions sessions = 31 [json_name = "sessions"];</code>
    * @return The sessions.
    */
   dev.ironpark.mako.v2.Sessions getSessions();
 
   /**
-   * <code>.mako.v2.OpenSession open_session = 32;</code>
+   * <code>.mako.v2.OpenSession open_session = 32 [json_name = "openSession"];</code>
    * @return Whether the openSession field is set.
    */
   boolean hasOpenSession();
   /**
-   * <code>.mako.v2.OpenSession open_session = 32;</code>
+   * <code>.mako.v2.OpenSession open_session = 32 [json_name = "openSession"];</code>
    * @return The openSession.
    */
   dev.ironpark.mako.v2.OpenSession getOpenSession();
 
   /**
-   * <code>.mako.v2.SessionInfo session_info = 33;</code>
+   * <code>.mako.v2.SessionInfo session_info = 33 [json_name = "sessionInfo"];</code>
    * @return Whether the sessionInfo field is set.
    */
   boolean hasSessionInfo();
   /**
-   * <code>.mako.v2.SessionInfo session_info = 33;</code>
+   * <code>.mako.v2.SessionInfo session_info = 33 [json_name = "sessionInfo"];</code>
    * @return The sessionInfo.
    */
   dev.ironpark.mako.v2.SessionInfo getSessionInfo();
 
   /**
-   * <code>.mako.v2.CloseSession close_session = 34;</code>
+   * <code>.mako.v2.CloseSession close_session = 34 [json_name = "closeSession"];</code>
    * @return Whether the closeSession field is set.
    */
   boolean hasCloseSession();
   /**
-   * <code>.mako.v2.CloseSession close_session = 34;</code>
+   * <code>.mako.v2.CloseSession close_session = 34 [json_name = "closeSession"];</code>
    * @return The closeSession.
    */
   dev.ironpark.mako.v2.CloseSession getCloseSession();
 
   /**
-   * <code>.mako.v2.RenameSession rename_session = 35;</code>
+   * <code>.mako.v2.RenameSession rename_session = 35 [json_name = "renameSession"];</code>
    * @return Whether the renameSession field is set.
    */
   boolean hasRenameSession();
   /**
-   * <code>.mako.v2.RenameSession rename_session = 35;</code>
+   * <code>.mako.v2.RenameSession rename_session = 35 [json_name = "renameSession"];</code>
    * @return The renameSession.
    */
   dev.ironpark.mako.v2.RenameSession getRenameSession();
 
   /**
-   * <code>.mako.v2.AnswerApproval answer_approval = 36;</code>
+   * <code>.mako.v2.AnswerApproval answer_approval = 36 [json_name = "answerApproval"];</code>
    * @return Whether the answerApproval field is set.
    */
   boolean hasAnswerApproval();
   /**
-   * <code>.mako.v2.AnswerApproval answer_approval = 36;</code>
+   * <code>.mako.v2.AnswerApproval answer_approval = 36 [json_name = "answerApproval"];</code>
    * @return The answerApproval.
    */
   dev.ironpark.mako.v2.AnswerApproval getAnswerApproval();
 
   /**
-   * <code>.mako.v2.Send send = 37;</code>
+   * <code>.mako.v2.Send send = 37 [json_name = "send"];</code>
    * @return Whether the send field is set.
    */
   boolean hasSend();
   /**
-   * <code>.mako.v2.Send send = 37;</code>
+   * <code>.mako.v2.Send send = 37 [json_name = "send"];</code>
    * @return The send.
    */
   dev.ironpark.mako.v2.Send getSend();
 
   /**
-   * <code>.mako.v2.ListCommands list_commands = 38;</code>
+   * <code>.mako.v2.ListCommands list_commands = 38 [json_name = "listCommands"];</code>
    * @return Whether the listCommands field is set.
    */
   boolean hasListCommands();
   /**
-   * <code>.mako.v2.ListCommands list_commands = 38;</code>
+   * <code>.mako.v2.ListCommands list_commands = 38 [json_name = "listCommands"];</code>
    * @return The listCommands.
    */
   dev.ironpark.mako.v2.ListCommands getListCommands();
 
   /**
-   * <code>.mako.v2.Commands commands = 39;</code>
+   * <code>.mako.v2.Commands commands = 39 [json_name = "commands"];</code>
    * @return Whether the commands field is set.
    */
   boolean hasCommands();
   /**
-   * <code>.mako.v2.Commands commands = 39;</code>
+   * <code>.mako.v2.Commands commands = 39 [json_name = "commands"];</code>
    * @return The commands.
    */
   dev.ironpark.mako.v2.Commands getCommands();
 
   /**
-   * <code>.mako.v2.AnswerQuestion answer_question = 46;</code>
+   * <code>.mako.v2.AnswerQuestion answer_question = 46 [json_name = "answerQuestion"];</code>
    * @return Whether the answerQuestion field is set.
    */
   boolean hasAnswerQuestion();
   /**
-   * <code>.mako.v2.AnswerQuestion answer_question = 46;</code>
+   * <code>.mako.v2.AnswerQuestion answer_question = 46 [json_name = "answerQuestion"];</code>
    * @return The answerQuestion.
    */
   dev.ironpark.mako.v2.AnswerQuestion getAnswerQuestion();
 
   /**
-   * <code>.mako.v2.AnswerDialog answer_dialog = 47;</code>
+   * <code>.mako.v2.AnswerDialog answer_dialog = 47 [json_name = "answerDialog"];</code>
    * @return Whether the answerDialog field is set.
    */
   boolean hasAnswerDialog();
   /**
-   * <code>.mako.v2.AnswerDialog answer_dialog = 47;</code>
+   * <code>.mako.v2.AnswerDialog answer_dialog = 47 [json_name = "answerDialog"];</code>
    * @return The answerDialog.
    */
   dev.ironpark.mako.v2.AnswerDialog getAnswerDialog();
 
   /**
-   * <code>.mako.v2.ConfigureAgent configure_agent = 48;</code>
+   * <code>.mako.v2.ConfigureAgent configure_agent = 48 [json_name = "configureAgent"];</code>
    * @return Whether the configureAgent field is set.
    */
   boolean hasConfigureAgent();
   /**
-   * <code>.mako.v2.ConfigureAgent configure_agent = 48;</code>
+   * <code>.mako.v2.ConfigureAgent configure_agent = 48 [json_name = "configureAgent"];</code>
    * @return The configureAgent.
    */
   dev.ironpark.mako.v2.ConfigureAgent getConfigureAgent();
 
   /**
-   * <code>.mako.v2.SleepSession sleep_session = 49;</code>
+   * <code>.mako.v2.SleepSession sleep_session = 49 [json_name = "sleepSession"];</code>
    * @return Whether the sleepSession field is set.
    */
   boolean hasSleepSession();
   /**
-   * <code>.mako.v2.SleepSession sleep_session = 49;</code>
+   * <code>.mako.v2.SleepSession sleep_session = 49 [json_name = "sleepSession"];</code>
    * @return The sleepSession.
    */
   dev.ironpark.mako.v2.SleepSession getSleepSession();
@@ -359,7 +359,7 @@ public interface EnvelopeOrBuilder extends
    * An attached session's stream.
    * </pre>
    *
-   * <code>.mako.v2.Attach attach = 40;</code>
+   * <code>.mako.v2.Attach attach = 40 [json_name = "attach"];</code>
    * @return Whether the attach field is set.
    */
   boolean hasAttach();
@@ -368,62 +368,62 @@ public interface EnvelopeOrBuilder extends
    * An attached session's stream.
    * </pre>
    *
-   * <code>.mako.v2.Attach attach = 40;</code>
+   * <code>.mako.v2.Attach attach = 40 [json_name = "attach"];</code>
    * @return The attach.
    */
   dev.ironpark.mako.v2.Attach getAttach();
 
   /**
-   * <code>.mako.v2.Input input = 41;</code>
+   * <code>.mako.v2.Input input = 41 [json_name = "input"];</code>
    * @return Whether the input field is set.
    */
   boolean hasInput();
   /**
-   * <code>.mako.v2.Input input = 41;</code>
+   * <code>.mako.v2.Input input = 41 [json_name = "input"];</code>
    * @return The input.
    */
   dev.ironpark.mako.v2.Input getInput();
 
   /**
-   * <code>.mako.v2.Output output = 42;</code>
+   * <code>.mako.v2.Output output = 42 [json_name = "output"];</code>
    * @return Whether the output field is set.
    */
   boolean hasOutput();
   /**
-   * <code>.mako.v2.Output output = 42;</code>
+   * <code>.mako.v2.Output output = 42 [json_name = "output"];</code>
    * @return The output.
    */
   dev.ironpark.mako.v2.Output getOutput();
 
   /**
-   * <code>.mako.v2.Resize resize = 43;</code>
+   * <code>.mako.v2.Resize resize = 43 [json_name = "resize"];</code>
    * @return Whether the resize field is set.
    */
   boolean hasResize();
   /**
-   * <code>.mako.v2.Resize resize = 43;</code>
+   * <code>.mako.v2.Resize resize = 43 [json_name = "resize"];</code>
    * @return The resize.
    */
   dev.ironpark.mako.v2.Resize getResize();
 
   /**
-   * <code>.mako.v2.Snapshot snapshot = 44;</code>
+   * <code>.mako.v2.Snapshot snapshot = 44 [json_name = "snapshot"];</code>
    * @return Whether the snapshot field is set.
    */
   boolean hasSnapshot();
   /**
-   * <code>.mako.v2.Snapshot snapshot = 44;</code>
+   * <code>.mako.v2.Snapshot snapshot = 44 [json_name = "snapshot"];</code>
    * @return The snapshot.
    */
   dev.ironpark.mako.v2.Snapshot getSnapshot();
 
   /**
-   * <code>.mako.v2.Exited exited = 45;</code>
+   * <code>.mako.v2.Exited exited = 45 [json_name = "exited"];</code>
    * @return Whether the exited field is set.
    */
   boolean hasExited();
   /**
-   * <code>.mako.v2.Exited exited = 45;</code>
+   * <code>.mako.v2.Exited exited = 45 [json_name = "exited"];</code>
    * @return The exited.
    */
   dev.ironpark.mako.v2.Exited getExited();
@@ -433,7 +433,7 @@ public interface EnvelopeOrBuilder extends
    * Files.
    * </pre>
    *
-   * <code>.mako.v2.ListDir list_dir = 50;</code>
+   * <code>.mako.v2.ListDir list_dir = 50 [json_name = "listDir"];</code>
    * @return Whether the listDir field is set.
    */
   boolean hasListDir();
@@ -442,128 +442,128 @@ public interface EnvelopeOrBuilder extends
    * Files.
    * </pre>
    *
-   * <code>.mako.v2.ListDir list_dir = 50;</code>
+   * <code>.mako.v2.ListDir list_dir = 50 [json_name = "listDir"];</code>
    * @return The listDir.
    */
   dev.ironpark.mako.v2.ListDir getListDir();
 
   /**
-   * <code>.mako.v2.Dir dir = 51;</code>
+   * <code>.mako.v2.Dir dir = 51 [json_name = "dir"];</code>
    * @return Whether the dir field is set.
    */
   boolean hasDir();
   /**
-   * <code>.mako.v2.Dir dir = 51;</code>
+   * <code>.mako.v2.Dir dir = 51 [json_name = "dir"];</code>
    * @return The dir.
    */
   dev.ironpark.mako.v2.Dir getDir();
 
   /**
-   * <code>.mako.v2.ReadFile read_file = 52;</code>
+   * <code>.mako.v2.ReadFile read_file = 52 [json_name = "readFile"];</code>
    * @return Whether the readFile field is set.
    */
   boolean hasReadFile();
   /**
-   * <code>.mako.v2.ReadFile read_file = 52;</code>
+   * <code>.mako.v2.ReadFile read_file = 52 [json_name = "readFile"];</code>
    * @return The readFile.
    */
   dev.ironpark.mako.v2.ReadFile getReadFile();
 
   /**
-   * <code>.mako.v2.File file = 53;</code>
+   * <code>.mako.v2.File file = 53 [json_name = "file"];</code>
    * @return Whether the file field is set.
    */
   boolean hasFile();
   /**
-   * <code>.mako.v2.File file = 53;</code>
+   * <code>.mako.v2.File file = 53 [json_name = "file"];</code>
    * @return The file.
    */
   dev.ironpark.mako.v2.File getFile();
 
   /**
-   * <code>.mako.v2.WriteFile write_file = 54;</code>
+   * <code>.mako.v2.WriteFile write_file = 54 [json_name = "writeFile"];</code>
    * @return Whether the writeFile field is set.
    */
   boolean hasWriteFile();
   /**
-   * <code>.mako.v2.WriteFile write_file = 54;</code>
+   * <code>.mako.v2.WriteFile write_file = 54 [json_name = "writeFile"];</code>
    * @return The writeFile.
    */
   dev.ironpark.mako.v2.WriteFile getWriteFile();
 
   /**
-   * <code>.mako.v2.FileOp file_op = 55;</code>
+   * <code>.mako.v2.FileOp file_op = 55 [json_name = "fileOp"];</code>
    * @return Whether the fileOp field is set.
    */
   boolean hasFileOp();
   /**
-   * <code>.mako.v2.FileOp file_op = 55;</code>
+   * <code>.mako.v2.FileOp file_op = 55 [json_name = "fileOp"];</code>
    * @return The fileOp.
    */
   dev.ironpark.mako.v2.FileOp getFileOp();
 
   /**
-   * <code>.mako.v2.Search search = 56;</code>
+   * <code>.mako.v2.Search search = 56 [json_name = "search"];</code>
    * @return Whether the search field is set.
    */
   boolean hasSearch();
   /**
-   * <code>.mako.v2.Search search = 56;</code>
+   * <code>.mako.v2.Search search = 56 [json_name = "search"];</code>
    * @return The search.
    */
   dev.ironpark.mako.v2.Search getSearch();
 
   /**
-   * <code>.mako.v2.SearchResult search_result = 57;</code>
+   * <code>.mako.v2.SearchResult search_result = 57 [json_name = "searchResult"];</code>
    * @return Whether the searchResult field is set.
    */
   boolean hasSearchResult();
   /**
-   * <code>.mako.v2.SearchResult search_result = 57;</code>
+   * <code>.mako.v2.SearchResult search_result = 57 [json_name = "searchResult"];</code>
    * @return The searchResult.
    */
   dev.ironpark.mako.v2.SearchResult getSearchResult();
 
   /**
-   * <code>.mako.v2.StageFile stage_file = 58;</code>
+   * <code>.mako.v2.StageFile stage_file = 58 [json_name = "stageFile"];</code>
    * @return Whether the stageFile field is set.
    */
   boolean hasStageFile();
   /**
-   * <code>.mako.v2.StageFile stage_file = 58;</code>
+   * <code>.mako.v2.StageFile stage_file = 58 [json_name = "stageFile"];</code>
    * @return The stageFile.
    */
   dev.ironpark.mako.v2.StageFile getStageFile();
 
   /**
-   * <code>.mako.v2.Staged staged = 59;</code>
+   * <code>.mako.v2.Staged staged = 59 [json_name = "staged"];</code>
    * @return Whether the staged field is set.
    */
   boolean hasStaged();
   /**
-   * <code>.mako.v2.Staged staged = 59;</code>
+   * <code>.mako.v2.Staged staged = 59 [json_name = "staged"];</code>
    * @return The staged.
    */
   dev.ironpark.mako.v2.Staged getStaged();
 
   /**
-   * <code>.mako.v2.Tunnel tunnel = 90;</code>
+   * <code>.mako.v2.Tunnel tunnel = 90 [json_name = "tunnel"];</code>
    * @return Whether the tunnel field is set.
    */
   boolean hasTunnel();
   /**
-   * <code>.mako.v2.Tunnel tunnel = 90;</code>
+   * <code>.mako.v2.Tunnel tunnel = 90 [json_name = "tunnel"];</code>
    * @return The tunnel.
    */
   dev.ironpark.mako.v2.Tunnel getTunnel();
 
   /**
-   * <code>.mako.v2.Tunneled tunneled = 91;</code>
+   * <code>.mako.v2.Tunneled tunneled = 91 [json_name = "tunneled"];</code>
    * @return Whether the tunneled field is set.
    */
   boolean hasTunneled();
   /**
-   * <code>.mako.v2.Tunneled tunneled = 91;</code>
+   * <code>.mako.v2.Tunneled tunneled = 91 [json_name = "tunneled"];</code>
    * @return The tunneled.
    */
   dev.ironpark.mako.v2.Tunneled getTunneled();
@@ -573,7 +573,7 @@ public interface EnvelopeOrBuilder extends
    * Git.
    * </pre>
    *
-   * <code>.mako.v2.GitStatus git_status = 60;</code>
+   * <code>.mako.v2.GitStatus git_status = 60 [json_name = "gitStatus"];</code>
    * @return Whether the gitStatus field is set.
    */
   boolean hasGitStatus();
@@ -582,106 +582,106 @@ public interface EnvelopeOrBuilder extends
    * Git.
    * </pre>
    *
-   * <code>.mako.v2.GitStatus git_status = 60;</code>
+   * <code>.mako.v2.GitStatus git_status = 60 [json_name = "gitStatus"];</code>
    * @return The gitStatus.
    */
   dev.ironpark.mako.v2.GitStatus getGitStatus();
 
   /**
-   * <code>.mako.v2.GitChanges git_changes = 61;</code>
+   * <code>.mako.v2.GitChanges git_changes = 61 [json_name = "gitChanges"];</code>
    * @return Whether the gitChanges field is set.
    */
   boolean hasGitChanges();
   /**
-   * <code>.mako.v2.GitChanges git_changes = 61;</code>
+   * <code>.mako.v2.GitChanges git_changes = 61 [json_name = "gitChanges"];</code>
    * @return The gitChanges.
    */
   dev.ironpark.mako.v2.GitChanges getGitChanges();
 
   /**
-   * <code>.mako.v2.GitDiff git_diff = 62;</code>
+   * <code>.mako.v2.GitDiff git_diff = 62 [json_name = "gitDiff"];</code>
    * @return Whether the gitDiff field is set.
    */
   boolean hasGitDiff();
   /**
-   * <code>.mako.v2.GitDiff git_diff = 62;</code>
+   * <code>.mako.v2.GitDiff git_diff = 62 [json_name = "gitDiff"];</code>
    * @return The gitDiff.
    */
   dev.ironpark.mako.v2.GitDiff getGitDiff();
 
   /**
-   * <code>.mako.v2.Diff diff = 63;</code>
+   * <code>.mako.v2.Diff diff = 63 [json_name = "diff"];</code>
    * @return Whether the diff field is set.
    */
   boolean hasDiff();
   /**
-   * <code>.mako.v2.Diff diff = 63;</code>
+   * <code>.mako.v2.Diff diff = 63 [json_name = "diff"];</code>
    * @return The diff.
    */
   dev.ironpark.mako.v2.Diff getDiff();
 
   /**
-   * <code>.mako.v2.GitLog git_log = 64;</code>
+   * <code>.mako.v2.GitLog git_log = 64 [json_name = "gitLog"];</code>
    * @return Whether the gitLog field is set.
    */
   boolean hasGitLog();
   /**
-   * <code>.mako.v2.GitLog git_log = 64;</code>
+   * <code>.mako.v2.GitLog git_log = 64 [json_name = "gitLog"];</code>
    * @return The gitLog.
    */
   dev.ironpark.mako.v2.GitLog getGitLog();
 
   /**
-   * <code>.mako.v2.GitHistory git_history = 65;</code>
+   * <code>.mako.v2.GitHistory git_history = 65 [json_name = "gitHistory"];</code>
    * @return Whether the gitHistory field is set.
    */
   boolean hasGitHistory();
   /**
-   * <code>.mako.v2.GitHistory git_history = 65;</code>
+   * <code>.mako.v2.GitHistory git_history = 65 [json_name = "gitHistory"];</code>
    * @return The gitHistory.
    */
   dev.ironpark.mako.v2.GitHistory getGitHistory();
 
   /**
-   * <code>.mako.v2.GitShow git_show = 66;</code>
+   * <code>.mako.v2.GitShow git_show = 66 [json_name = "gitShow"];</code>
    * @return Whether the gitShow field is set.
    */
   boolean hasGitShow();
   /**
-   * <code>.mako.v2.GitShow git_show = 66;</code>
+   * <code>.mako.v2.GitShow git_show = 66 [json_name = "gitShow"];</code>
    * @return The gitShow.
    */
   dev.ironpark.mako.v2.GitShow getGitShow();
 
   /**
-   * <code>.mako.v2.GitCommitInfo git_commit_info = 67;</code>
+   * <code>.mako.v2.GitCommitInfo git_commit_info = 67 [json_name = "gitCommitInfo"];</code>
    * @return Whether the gitCommitInfo field is set.
    */
   boolean hasGitCommitInfo();
   /**
-   * <code>.mako.v2.GitCommitInfo git_commit_info = 67;</code>
+   * <code>.mako.v2.GitCommitInfo git_commit_info = 67 [json_name = "gitCommitInfo"];</code>
    * @return The gitCommitInfo.
    */
   dev.ironpark.mako.v2.GitCommitInfo getGitCommitInfo();
 
   /**
-   * <code>.mako.v2.GitRun git_run = 68;</code>
+   * <code>.mako.v2.GitRun git_run = 68 [json_name = "gitRun"];</code>
    * @return Whether the gitRun field is set.
    */
   boolean hasGitRun();
   /**
-   * <code>.mako.v2.GitRun git_run = 68;</code>
+   * <code>.mako.v2.GitRun git_run = 68 [json_name = "gitRun"];</code>
    * @return The gitRun.
    */
   dev.ironpark.mako.v2.GitRun getGitRun();
 
   /**
-   * <code>.mako.v2.GitResult git_result = 69;</code>
+   * <code>.mako.v2.GitResult git_result = 69 [json_name = "gitResult"];</code>
    * @return Whether the gitResult field is set.
    */
   boolean hasGitResult();
   /**
-   * <code>.mako.v2.GitResult git_result = 69;</code>
+   * <code>.mako.v2.GitResult git_result = 69 [json_name = "gitResult"];</code>
    * @return The gitResult.
    */
   dev.ironpark.mako.v2.GitResult getGitResult();
@@ -691,7 +691,7 @@ public interface EnvelopeOrBuilder extends
    * An agent's conversation.
    * </pre>
    *
-   * <code>.mako.v2.ReadChat read_chat = 70;</code>
+   * <code>.mako.v2.ReadChat read_chat = 70 [json_name = "readChat"];</code>
    * @return Whether the readChat field is set.
    */
   boolean hasReadChat();
@@ -700,106 +700,106 @@ public interface EnvelopeOrBuilder extends
    * An agent's conversation.
    * </pre>
    *
-   * <code>.mako.v2.ReadChat read_chat = 70;</code>
+   * <code>.mako.v2.ReadChat read_chat = 70 [json_name = "readChat"];</code>
    * @return The readChat.
    */
   dev.ironpark.mako.v2.ReadChat getReadChat();
 
   /**
-   * <code>.mako.v2.Chat chat = 71;</code>
+   * <code>.mako.v2.Chat chat = 71 [json_name = "chat"];</code>
    * @return Whether the chat field is set.
    */
   boolean hasChat();
   /**
-   * <code>.mako.v2.Chat chat = 71;</code>
+   * <code>.mako.v2.Chat chat = 71 [json_name = "chat"];</code>
    * @return The chat.
    */
   dev.ironpark.mako.v2.Chat getChat();
 
   /**
-   * <code>.mako.v2.ReadProjectAgents read_project_agents = 72;</code>
+   * <code>.mako.v2.ReadProjectAgents read_project_agents = 72 [json_name = "readProjectAgents"];</code>
    * @return Whether the readProjectAgents field is set.
    */
   boolean hasReadProjectAgents();
   /**
-   * <code>.mako.v2.ReadProjectAgents read_project_agents = 72;</code>
+   * <code>.mako.v2.ReadProjectAgents read_project_agents = 72 [json_name = "readProjectAgents"];</code>
    * @return The readProjectAgents.
    */
   dev.ironpark.mako.v2.ReadProjectAgents getReadProjectAgents();
 
   /**
-   * <code>.mako.v2.ProjectAgents project_agents = 73;</code>
+   * <code>.mako.v2.ProjectAgents project_agents = 73 [json_name = "projectAgents"];</code>
    * @return Whether the projectAgents field is set.
    */
   boolean hasProjectAgents();
   /**
-   * <code>.mako.v2.ProjectAgents project_agents = 73;</code>
+   * <code>.mako.v2.ProjectAgents project_agents = 73 [json_name = "projectAgents"];</code>
    * @return The projectAgents.
    */
   dev.ironpark.mako.v2.ProjectAgents getProjectAgents();
 
   /**
-   * <code>.mako.v2.SetProjects set_projects = 74;</code>
+   * <code>.mako.v2.SetProjects set_projects = 74 [json_name = "setProjects"];</code>
    * @return Whether the setProjects field is set.
    */
   boolean hasSetProjects();
   /**
-   * <code>.mako.v2.SetProjects set_projects = 74;</code>
+   * <code>.mako.v2.SetProjects set_projects = 74 [json_name = "setProjects"];</code>
    * @return The setProjects.
    */
   dev.ironpark.mako.v2.SetProjects getSetProjects();
 
   /**
-   * <code>.mako.v2.Projects projects = 75;</code>
+   * <code>.mako.v2.Projects projects = 75 [json_name = "projects"];</code>
    * @return Whether the projects field is set.
    */
   boolean hasProjects();
   /**
-   * <code>.mako.v2.Projects projects = 75;</code>
+   * <code>.mako.v2.Projects projects = 75 [json_name = "projects"];</code>
    * @return The projects.
    */
   dev.ironpark.mako.v2.Projects getProjects();
 
   /**
-   * <code>.mako.v2.RelayAgentMessage relay_agent_message = 76;</code>
+   * <code>.mako.v2.RelayAgentMessage relay_agent_message = 76 [json_name = "relayAgentMessage"];</code>
    * @return Whether the relayAgentMessage field is set.
    */
   boolean hasRelayAgentMessage();
   /**
-   * <code>.mako.v2.RelayAgentMessage relay_agent_message = 76;</code>
+   * <code>.mako.v2.RelayAgentMessage relay_agent_message = 76 [json_name = "relayAgentMessage"];</code>
    * @return The relayAgentMessage.
    */
   dev.ironpark.mako.v2.RelayAgentMessage getRelayAgentMessage();
 
   /**
-   * <code>.mako.v2.AgentMessage agent_message = 77;</code>
+   * <code>.mako.v2.AgentMessage agent_message = 77 [json_name = "agentMessage"];</code>
    * @return Whether the agentMessage field is set.
    */
   boolean hasAgentMessage();
   /**
-   * <code>.mako.v2.AgentMessage agent_message = 77;</code>
+   * <code>.mako.v2.AgentMessage agent_message = 77 [json_name = "agentMessage"];</code>
    * @return The agentMessage.
    */
   dev.ironpark.mako.v2.AgentMessage getAgentMessage();
 
   /**
-   * <code>.mako.v2.WatchChat watch_chat = 78;</code>
+   * <code>.mako.v2.WatchChat watch_chat = 78 [json_name = "watchChat"];</code>
    * @return Whether the watchChat field is set.
    */
   boolean hasWatchChat();
   /**
-   * <code>.mako.v2.WatchChat watch_chat = 78;</code>
+   * <code>.mako.v2.WatchChat watch_chat = 78 [json_name = "watchChat"];</code>
    * @return The watchChat.
    */
   dev.ironpark.mako.v2.WatchChat getWatchChat();
 
   /**
-   * <code>.mako.v2.ChatLive chat_live = 79;</code>
+   * <code>.mako.v2.ChatLive chat_live = 79 [json_name = "chatLive"];</code>
    * @return Whether the chatLive field is set.
    */
   boolean hasChatLive();
   /**
-   * <code>.mako.v2.ChatLive chat_live = 79;</code>
+   * <code>.mako.v2.ChatLive chat_live = 79 [json_name = "chatLive"];</code>
    * @return The chatLive.
    */
   dev.ironpark.mako.v2.ChatLive getChatLive();
@@ -809,7 +809,7 @@ public interface EnvelopeOrBuilder extends
    * A forge: GitHub, Forgejo or Gitea.
    * </pre>
    *
-   * <code>.mako.v2.ForgeList forge_list = 80;</code>
+   * <code>.mako.v2.ForgeList forge_list = 80 [json_name = "forgeList"];</code>
    * @return Whether the forgeList field is set.
    */
   boolean hasForgeList();
@@ -818,51 +818,51 @@ public interface EnvelopeOrBuilder extends
    * A forge: GitHub, Forgejo or Gitea.
    * </pre>
    *
-   * <code>.mako.v2.ForgeList forge_list = 80;</code>
+   * <code>.mako.v2.ForgeList forge_list = 80 [json_name = "forgeList"];</code>
    * @return The forgeList.
    */
   dev.ironpark.mako.v2.ForgeList getForgeList();
 
   /**
-   * <code>.mako.v2.ForgeItems forge_items = 81;</code>
+   * <code>.mako.v2.ForgeItems forge_items = 81 [json_name = "forgeItems"];</code>
    * @return Whether the forgeItems field is set.
    */
   boolean hasForgeItems();
   /**
-   * <code>.mako.v2.ForgeItems forge_items = 81;</code>
+   * <code>.mako.v2.ForgeItems forge_items = 81 [json_name = "forgeItems"];</code>
    * @return The forgeItems.
    */
   dev.ironpark.mako.v2.ForgeItems getForgeItems();
 
   /**
-   * <code>.mako.v2.ForgeView forge_view = 82;</code>
+   * <code>.mako.v2.ForgeView forge_view = 82 [json_name = "forgeView"];</code>
    * @return Whether the forgeView field is set.
    */
   boolean hasForgeView();
   /**
-   * <code>.mako.v2.ForgeView forge_view = 82;</code>
+   * <code>.mako.v2.ForgeView forge_view = 82 [json_name = "forgeView"];</code>
    * @return The forgeView.
    */
   dev.ironpark.mako.v2.ForgeView getForgeView();
 
   /**
-   * <code>.mako.v2.ForgeDetail forge_detail = 83;</code>
+   * <code>.mako.v2.ForgeDetail forge_detail = 83 [json_name = "forgeDetail"];</code>
    * @return Whether the forgeDetail field is set.
    */
   boolean hasForgeDetail();
   /**
-   * <code>.mako.v2.ForgeDetail forge_detail = 83;</code>
+   * <code>.mako.v2.ForgeDetail forge_detail = 83 [json_name = "forgeDetail"];</code>
    * @return The forgeDetail.
    */
   dev.ironpark.mako.v2.ForgeDetail getForgeDetail();
 
   /**
-   * <code>.mako.v2.ForgeRun forge_run = 84;</code>
+   * <code>.mako.v2.ForgeRun forge_run = 84 [json_name = "forgeRun"];</code>
    * @return Whether the forgeRun field is set.
    */
   boolean hasForgeRun();
   /**
-   * <code>.mako.v2.ForgeRun forge_run = 84;</code>
+   * <code>.mako.v2.ForgeRun forge_run = 84 [json_name = "forgeRun"];</code>
    * @return The forgeRun.
    */
   dev.ironpark.mako.v2.ForgeRun getForgeRun();
@@ -872,7 +872,7 @@ public interface EnvelopeOrBuilder extends
    * Devices: those attached to a node, and those a node borrows.
    * </pre>
    *
-   * <code>.mako.v2.ListDevices list_devices = 100;</code>
+   * <code>.mako.v2.ListDevices list_devices = 100 [json_name = "listDevices"];</code>
    * @return Whether the listDevices field is set.
    */
   boolean hasListDevices();
@@ -881,128 +881,128 @@ public interface EnvelopeOrBuilder extends
    * Devices: those attached to a node, and those a node borrows.
    * </pre>
    *
-   * <code>.mako.v2.ListDevices list_devices = 100;</code>
+   * <code>.mako.v2.ListDevices list_devices = 100 [json_name = "listDevices"];</code>
    * @return The listDevices.
    */
   dev.ironpark.mako.v2.ListDevices getListDevices();
 
   /**
-   * <code>.mako.v2.Devices devices = 101;</code>
+   * <code>.mako.v2.Devices devices = 101 [json_name = "devices"];</code>
    * @return Whether the devices field is set.
    */
   boolean hasDevices();
   /**
-   * <code>.mako.v2.Devices devices = 101;</code>
+   * <code>.mako.v2.Devices devices = 101 [json_name = "devices"];</code>
    * @return The devices.
    */
   dev.ironpark.mako.v2.Devices getDevices();
 
   /**
-   * <code>.mako.v2.Borrow borrow = 102;</code>
+   * <code>.mako.v2.Borrow borrow = 102 [json_name = "borrow"];</code>
    * @return Whether the borrow field is set.
    */
   boolean hasBorrow();
   /**
-   * <code>.mako.v2.Borrow borrow = 102;</code>
+   * <code>.mako.v2.Borrow borrow = 102 [json_name = "borrow"];</code>
    * @return The borrow.
    */
   dev.ironpark.mako.v2.Borrow getBorrow();
 
   /**
-   * <code>.mako.v2.Lease lease = 103;</code>
+   * <code>.mako.v2.Lease lease = 103 [json_name = "lease"];</code>
    * @return Whether the lease field is set.
    */
   boolean hasLease();
   /**
-   * <code>.mako.v2.Lease lease = 103;</code>
+   * <code>.mako.v2.Lease lease = 103 [json_name = "lease"];</code>
    * @return The lease.
    */
   dev.ironpark.mako.v2.Lease getLease();
 
   /**
-   * <code>.mako.v2.GiveBack give_back = 104;</code>
+   * <code>.mako.v2.GiveBack give_back = 104 [json_name = "giveBack"];</code>
    * @return Whether the giveBack field is set.
    */
   boolean hasGiveBack();
   /**
-   * <code>.mako.v2.GiveBack give_back = 104;</code>
+   * <code>.mako.v2.GiveBack give_back = 104 [json_name = "giveBack"];</code>
    * @return The giveBack.
    */
   dev.ironpark.mako.v2.GiveBack getGiveBack();
 
   /**
-   * <code>.mako.v2.ListLeases list_leases = 105;</code>
+   * <code>.mako.v2.ListLeases list_leases = 105 [json_name = "listLeases"];</code>
    * @return Whether the listLeases field is set.
    */
   boolean hasListLeases();
   /**
-   * <code>.mako.v2.ListLeases list_leases = 105;</code>
+   * <code>.mako.v2.ListLeases list_leases = 105 [json_name = "listLeases"];</code>
    * @return The listLeases.
    */
   dev.ironpark.mako.v2.ListLeases getListLeases();
 
   /**
-   * <code>.mako.v2.Leases leases = 106;</code>
+   * <code>.mako.v2.Leases leases = 106 [json_name = "leases"];</code>
    * @return Whether the leases field is set.
    */
   boolean hasLeases();
   /**
-   * <code>.mako.v2.Leases leases = 106;</code>
+   * <code>.mako.v2.Leases leases = 106 [json_name = "leases"];</code>
    * @return The leases.
    */
   dev.ironpark.mako.v2.Leases getLeases();
 
   /**
-   * <code>.mako.v2.Claim claim = 107;</code>
+   * <code>.mako.v2.Claim claim = 107 [json_name = "claim"];</code>
    * @return Whether the claim field is set.
    */
   boolean hasClaim();
   /**
-   * <code>.mako.v2.Claim claim = 107;</code>
+   * <code>.mako.v2.Claim claim = 107 [json_name = "claim"];</code>
    * @return The claim.
    */
   dev.ironpark.mako.v2.Claim getClaim();
 
   /**
-   * <code>.mako.v2.Claimed claimed = 108;</code>
+   * <code>.mako.v2.Claimed claimed = 108 [json_name = "claimed"];</code>
    * @return Whether the claimed field is set.
    */
   boolean hasClaimed();
   /**
-   * <code>.mako.v2.Claimed claimed = 108;</code>
+   * <code>.mako.v2.Claimed claimed = 108 [json_name = "claimed"];</code>
    * @return The claimed.
    */
   dev.ironpark.mako.v2.Claimed getClaimed();
 
   /**
-   * <code>.mako.v2.DeviceConn device_conn = 109;</code>
+   * <code>.mako.v2.DeviceConn device_conn = 109 [json_name = "deviceConn"];</code>
    * @return Whether the deviceConn field is set.
    */
   boolean hasDeviceConn();
   /**
-   * <code>.mako.v2.DeviceConn device_conn = 109;</code>
+   * <code>.mako.v2.DeviceConn device_conn = 109 [json_name = "deviceConn"];</code>
    * @return The deviceConn.
    */
   dev.ironpark.mako.v2.DeviceConn getDeviceConn();
 
   /**
-   * <code>.mako.v2.DeviceListen device_listen = 110;</code>
+   * <code>.mako.v2.DeviceListen device_listen = 110 [json_name = "deviceListen"];</code>
    * @return Whether the deviceListen field is set.
    */
   boolean hasDeviceListen();
   /**
-   * <code>.mako.v2.DeviceListen device_listen = 110;</code>
+   * <code>.mako.v2.DeviceListen device_listen = 110 [json_name = "deviceListen"];</code>
    * @return The deviceListen.
    */
   dev.ironpark.mako.v2.DeviceListen getDeviceListen();
 
   /**
-   * <code>.mako.v2.DeviceAccept device_accept = 111;</code>
+   * <code>.mako.v2.DeviceAccept device_accept = 111 [json_name = "deviceAccept"];</code>
    * @return Whether the deviceAccept field is set.
    */
   boolean hasDeviceAccept();
   /**
-   * <code>.mako.v2.DeviceAccept device_accept = 111;</code>
+   * <code>.mako.v2.DeviceAccept device_accept = 111 [json_name = "deviceAccept"];</code>
    * @return The deviceAccept.
    */
   dev.ironpark.mako.v2.DeviceAccept getDeviceAccept();
@@ -1012,7 +1012,7 @@ public interface EnvelopeOrBuilder extends
    * Plugins, a node's own (revision 26).
    * </pre>
    *
-   * <code>.mako.v2.ListPlugins list_plugins = 120;</code>
+   * <code>.mako.v2.ListPlugins list_plugins = 120 [json_name = "listPlugins"];</code>
    * @return Whether the listPlugins field is set.
    */
   boolean hasListPlugins();
@@ -1021,95 +1021,95 @@ public interface EnvelopeOrBuilder extends
    * Plugins, a node's own (revision 26).
    * </pre>
    *
-   * <code>.mako.v2.ListPlugins list_plugins = 120;</code>
+   * <code>.mako.v2.ListPlugins list_plugins = 120 [json_name = "listPlugins"];</code>
    * @return The listPlugins.
    */
   dev.ironpark.mako.v2.ListPlugins getListPlugins();
 
   /**
-   * <code>.mako.v2.Plugins plugins = 121;</code>
+   * <code>.mako.v2.Plugins plugins = 121 [json_name = "plugins"];</code>
    * @return Whether the plugins field is set.
    */
   boolean hasPlugins();
   /**
-   * <code>.mako.v2.Plugins plugins = 121;</code>
+   * <code>.mako.v2.Plugins plugins = 121 [json_name = "plugins"];</code>
    * @return The plugins.
    */
   dev.ironpark.mako.v2.Plugins getPlugins();
 
   /**
-   * <code>.mako.v2.PluginAction plugin_action = 122;</code>
+   * <code>.mako.v2.PluginAction plugin_action = 122 [json_name = "pluginAction"];</code>
    * @return Whether the pluginAction field is set.
    */
   boolean hasPluginAction();
   /**
-   * <code>.mako.v2.PluginAction plugin_action = 122;</code>
+   * <code>.mako.v2.PluginAction plugin_action = 122 [json_name = "pluginAction"];</code>
    * @return The pluginAction.
    */
   dev.ironpark.mako.v2.PluginAction getPluginAction();
 
   /**
-   * <code>.mako.v2.PluginDone plugin_done = 123;</code>
+   * <code>.mako.v2.PluginDone plugin_done = 123 [json_name = "pluginDone"];</code>
    * @return Whether the pluginDone field is set.
    */
   boolean hasPluginDone();
   /**
-   * <code>.mako.v2.PluginDone plugin_done = 123;</code>
+   * <code>.mako.v2.PluginDone plugin_done = 123 [json_name = "pluginDone"];</code>
    * @return The pluginDone.
    */
   dev.ironpark.mako.v2.PluginDone getPluginDone();
 
   /**
-   * <code>.mako.v2.WatchBlock watch_block = 124;</code>
+   * <code>.mako.v2.WatchBlock watch_block = 124 [json_name = "watchBlock"];</code>
    * @return Whether the watchBlock field is set.
    */
   boolean hasWatchBlock();
   /**
-   * <code>.mako.v2.WatchBlock watch_block = 124;</code>
+   * <code>.mako.v2.WatchBlock watch_block = 124 [json_name = "watchBlock"];</code>
    * @return The watchBlock.
    */
   dev.ironpark.mako.v2.WatchBlock getWatchBlock();
 
   /**
-   * <code>.mako.v2.BlockUpdate block_update = 125;</code>
+   * <code>.mako.v2.BlockUpdate block_update = 125 [json_name = "blockUpdate"];</code>
    * @return Whether the blockUpdate field is set.
    */
   boolean hasBlockUpdate();
   /**
-   * <code>.mako.v2.BlockUpdate block_update = 125;</code>
+   * <code>.mako.v2.BlockUpdate block_update = 125 [json_name = "blockUpdate"];</code>
    * @return The blockUpdate.
    */
   dev.ironpark.mako.v2.BlockUpdate getBlockUpdate();
 
   /**
-   * <code>.mako.v2.BlockEvent block_event = 126;</code>
+   * <code>.mako.v2.BlockEvent block_event = 126 [json_name = "blockEvent"];</code>
    * @return Whether the blockEvent field is set.
    */
   boolean hasBlockEvent();
   /**
-   * <code>.mako.v2.BlockEvent block_event = 126;</code>
+   * <code>.mako.v2.BlockEvent block_event = 126 [json_name = "blockEvent"];</code>
    * @return The blockEvent.
    */
   dev.ironpark.mako.v2.BlockEvent getBlockEvent();
 
   /**
-   * <code>.mako.v2.ListAgentBlocks list_agent_blocks = 127;</code>
+   * <code>.mako.v2.ListAgentBlocks list_agent_blocks = 127 [json_name = "listAgentBlocks"];</code>
    * @return Whether the listAgentBlocks field is set.
    */
   boolean hasListAgentBlocks();
   /**
-   * <code>.mako.v2.ListAgentBlocks list_agent_blocks = 127;</code>
+   * <code>.mako.v2.ListAgentBlocks list_agent_blocks = 127 [json_name = "listAgentBlocks"];</code>
    * @return The listAgentBlocks.
    */
   dev.ironpark.mako.v2.ListAgentBlocks getListAgentBlocks();
 
   /**
-   * <code>.mako.v2.AgentBlocks agent_blocks = 128;</code>
+   * <code>.mako.v2.AgentBlocks agent_blocks = 128 [json_name = "agentBlocks"];</code>
    * @return Whether the agentBlocks field is set.
    */
   boolean hasAgentBlocks();
   /**
-   * <code>.mako.v2.AgentBlocks agent_blocks = 128;</code>
+   * <code>.mako.v2.AgentBlocks agent_blocks = 128 [json_name = "agentBlocks"];</code>
    * @return The agentBlocks.
    */
   dev.ironpark.mako.v2.AgentBlocks getAgentBlocks();
@@ -1119,7 +1119,7 @@ public interface EnvelopeOrBuilder extends
    * Registries and the plugins installed from them (revision 29).
    * </pre>
    *
-   * <code>.mako.v2.ListRegistries list_registries = 130;</code>
+   * <code>.mako.v2.ListRegistries list_registries = 130 [json_name = "listRegistries"];</code>
    * @return Whether the listRegistries field is set.
    */
   boolean hasListRegistries();
@@ -1128,73 +1128,73 @@ public interface EnvelopeOrBuilder extends
    * Registries and the plugins installed from them (revision 29).
    * </pre>
    *
-   * <code>.mako.v2.ListRegistries list_registries = 130;</code>
+   * <code>.mako.v2.ListRegistries list_registries = 130 [json_name = "listRegistries"];</code>
    * @return The listRegistries.
    */
   dev.ironpark.mako.v2.ListRegistries getListRegistries();
 
   /**
-   * <code>.mako.v2.Registries registries = 131;</code>
+   * <code>.mako.v2.Registries registries = 131 [json_name = "registries"];</code>
    * @return Whether the registries field is set.
    */
   boolean hasRegistries();
   /**
-   * <code>.mako.v2.Registries registries = 131;</code>
+   * <code>.mako.v2.Registries registries = 131 [json_name = "registries"];</code>
    * @return The registries.
    */
   dev.ironpark.mako.v2.Registries getRegistries();
 
   /**
-   * <code>.mako.v2.RegistryAction registry_action = 132;</code>
+   * <code>.mako.v2.RegistryAction registry_action = 132 [json_name = "registryAction"];</code>
    * @return Whether the registryAction field is set.
    */
   boolean hasRegistryAction();
   /**
-   * <code>.mako.v2.RegistryAction registry_action = 132;</code>
+   * <code>.mako.v2.RegistryAction registry_action = 132 [json_name = "registryAction"];</code>
    * @return The registryAction.
    */
   dev.ironpark.mako.v2.RegistryAction getRegistryAction();
 
   /**
-   * <code>.mako.v2.SearchPlugins search_plugins = 133;</code>
+   * <code>.mako.v2.SearchPlugins search_plugins = 133 [json_name = "searchPlugins"];</code>
    * @return Whether the searchPlugins field is set.
    */
   boolean hasSearchPlugins();
   /**
-   * <code>.mako.v2.SearchPlugins search_plugins = 133;</code>
+   * <code>.mako.v2.SearchPlugins search_plugins = 133 [json_name = "searchPlugins"];</code>
    * @return The searchPlugins.
    */
   dev.ironpark.mako.v2.SearchPlugins getSearchPlugins();
 
   /**
-   * <code>.mako.v2.PluginListings plugin_listings = 134;</code>
+   * <code>.mako.v2.PluginListings plugin_listings = 134 [json_name = "pluginListings"];</code>
    * @return Whether the pluginListings field is set.
    */
   boolean hasPluginListings();
   /**
-   * <code>.mako.v2.PluginListings plugin_listings = 134;</code>
+   * <code>.mako.v2.PluginListings plugin_listings = 134 [json_name = "pluginListings"];</code>
    * @return The pluginListings.
    */
   dev.ironpark.mako.v2.PluginListings getPluginListings();
 
   /**
-   * <code>.mako.v2.InstallPlugin install_plugin = 135;</code>
+   * <code>.mako.v2.InstallPlugin install_plugin = 135 [json_name = "installPlugin"];</code>
    * @return Whether the installPlugin field is set.
    */
   boolean hasInstallPlugin();
   /**
-   * <code>.mako.v2.InstallPlugin install_plugin = 135;</code>
+   * <code>.mako.v2.InstallPlugin install_plugin = 135 [json_name = "installPlugin"];</code>
    * @return The installPlugin.
    */
   dev.ironpark.mako.v2.InstallPlugin getInstallPlugin();
 
   /**
-   * <code>.mako.v2.PluginInstalled plugin_installed = 136;</code>
+   * <code>.mako.v2.PluginInstalled plugin_installed = 136 [json_name = "pluginInstalled"];</code>
    * @return Whether the pluginInstalled field is set.
    */
   boolean hasPluginInstalled();
   /**
-   * <code>.mako.v2.PluginInstalled plugin_installed = 136;</code>
+   * <code>.mako.v2.PluginInstalled plugin_installed = 136 [json_name = "pluginInstalled"];</code>
    * @return The pluginInstalled.
    */
   dev.ironpark.mako.v2.PluginInstalled getPluginInstalled();
@@ -1204,7 +1204,7 @@ public interface EnvelopeOrBuilder extends
    * A node's panels' names and titles, for a peer (revision 35).
    * </pre>
    *
-   * <code>.mako.v2.ListPanels list_panels = 137;</code>
+   * <code>.mako.v2.ListPanels list_panels = 137 [json_name = "listPanels"];</code>
    * @return Whether the listPanels field is set.
    */
   boolean hasListPanels();
@@ -1213,18 +1213,18 @@ public interface EnvelopeOrBuilder extends
    * A node's panels' names and titles, for a peer (revision 35).
    * </pre>
    *
-   * <code>.mako.v2.ListPanels list_panels = 137;</code>
+   * <code>.mako.v2.ListPanels list_panels = 137 [json_name = "listPanels"];</code>
    * @return The listPanels.
    */
   dev.ironpark.mako.v2.ListPanels getListPanels();
 
   /**
-   * <code>.mako.v2.Panels panels = 138;</code>
+   * <code>.mako.v2.Panels panels = 138 [json_name = "panels"];</code>
    * @return Whether the panels field is set.
    */
   boolean hasPanels();
   /**
-   * <code>.mako.v2.Panels panels = 138;</code>
+   * <code>.mako.v2.Panels panels = 138 [json_name = "panels"];</code>
    * @return The panels.
    */
   dev.ironpark.mako.v2.Panels getPanels();
@@ -1234,7 +1234,7 @@ public interface EnvelopeOrBuilder extends
    * What the user has looked at of a session (revision 36).
    * </pre>
    *
-   * <code>.mako.v2.SeeSession see_session = 139;</code>
+   * <code>.mako.v2.SeeSession see_session = 139 [json_name = "seeSession"];</code>
    * @return Whether the seeSession field is set.
    */
   boolean hasSeeSession();
@@ -1243,7 +1243,7 @@ public interface EnvelopeOrBuilder extends
    * What the user has looked at of a session (revision 36).
    * </pre>
    *
-   * <code>.mako.v2.SeeSession see_session = 139;</code>
+   * <code>.mako.v2.SeeSession see_session = 139 [json_name = "seeSession"];</code>
    * @return The seeSession.
    */
   dev.ironpark.mako.v2.SeeSession getSeeSession();
@@ -1253,7 +1253,7 @@ public interface EnvelopeOrBuilder extends
    * Changes to a node's files, as they come (revision 37).
    * </pre>
    *
-   * <code>.mako.v2.WatchFiles watch_files = 140;</code>
+   * <code>.mako.v2.WatchFiles watch_files = 140 [json_name = "watchFiles"];</code>
    * @return Whether the watchFiles field is set.
    */
   boolean hasWatchFiles();
@@ -1262,18 +1262,18 @@ public interface EnvelopeOrBuilder extends
    * Changes to a node's files, as they come (revision 37).
    * </pre>
    *
-   * <code>.mako.v2.WatchFiles watch_files = 140;</code>
+   * <code>.mako.v2.WatchFiles watch_files = 140 [json_name = "watchFiles"];</code>
    * @return The watchFiles.
    */
   dev.ironpark.mako.v2.WatchFiles getWatchFiles();
 
   /**
-   * <code>.mako.v2.FilesChanged files_changed = 141;</code>
+   * <code>.mako.v2.FilesChanged files_changed = 141 [json_name = "filesChanged"];</code>
    * @return Whether the filesChanged field is set.
    */
   boolean hasFilesChanged();
   /**
-   * <code>.mako.v2.FilesChanged files_changed = 141;</code>
+   * <code>.mako.v2.FilesChanged files_changed = 141 [json_name = "filesChanged"];</code>
    * @return The filesChanged.
    */
   dev.ironpark.mako.v2.FilesChanged getFilesChanged();
@@ -1283,7 +1283,7 @@ public interface EnvelopeOrBuilder extends
    * Agent dynamic models and home isolation migration (revision 38).
    * </pre>
    *
-   * <code>.mako.v2.ListAgentModels list_agent_models = 142;</code>
+   * <code>.mako.v2.ListAgentModels list_agent_models = 142 [json_name = "listAgentModels"];</code>
    * @return Whether the listAgentModels field is set.
    */
   boolean hasListAgentModels();
@@ -1292,62 +1292,62 @@ public interface EnvelopeOrBuilder extends
    * Agent dynamic models and home isolation migration (revision 38).
    * </pre>
    *
-   * <code>.mako.v2.ListAgentModels list_agent_models = 142;</code>
+   * <code>.mako.v2.ListAgentModels list_agent_models = 142 [json_name = "listAgentModels"];</code>
    * @return The listAgentModels.
    */
   dev.ironpark.mako.v2.ListAgentModels getListAgentModels();
 
   /**
-   * <code>.mako.v2.AgentModels agent_models = 143;</code>
+   * <code>.mako.v2.AgentModels agent_models = 143 [json_name = "agentModels"];</code>
    * @return Whether the agentModels field is set.
    */
   boolean hasAgentModels();
   /**
-   * <code>.mako.v2.AgentModels agent_models = 143;</code>
+   * <code>.mako.v2.AgentModels agent_models = 143 [json_name = "agentModels"];</code>
    * @return The agentModels.
    */
   dev.ironpark.mako.v2.AgentModels getAgentModels();
 
   /**
-   * <code>.mako.v2.InspectAgentHome inspect_agent_home = 144;</code>
+   * <code>.mako.v2.InspectAgentHome inspect_agent_home = 144 [json_name = "inspectAgentHome"];</code>
    * @return Whether the inspectAgentHome field is set.
    */
   boolean hasInspectAgentHome();
   /**
-   * <code>.mako.v2.InspectAgentHome inspect_agent_home = 144;</code>
+   * <code>.mako.v2.InspectAgentHome inspect_agent_home = 144 [json_name = "inspectAgentHome"];</code>
    * @return The inspectAgentHome.
    */
   dev.ironpark.mako.v2.InspectAgentHome getInspectAgentHome();
 
   /**
-   * <code>.mako.v2.AgentHomeInfo agent_home_info = 145;</code>
+   * <code>.mako.v2.AgentHomeInfo agent_home_info = 145 [json_name = "agentHomeInfo"];</code>
    * @return Whether the agentHomeInfo field is set.
    */
   boolean hasAgentHomeInfo();
   /**
-   * <code>.mako.v2.AgentHomeInfo agent_home_info = 145;</code>
+   * <code>.mako.v2.AgentHomeInfo agent_home_info = 145 [json_name = "agentHomeInfo"];</code>
    * @return The agentHomeInfo.
    */
   dev.ironpark.mako.v2.AgentHomeInfo getAgentHomeInfo();
 
   /**
-   * <code>.mako.v2.MigrateAgentHome migrate_agent_home = 146;</code>
+   * <code>.mako.v2.MigrateAgentHome migrate_agent_home = 146 [json_name = "migrateAgentHome"];</code>
    * @return Whether the migrateAgentHome field is set.
    */
   boolean hasMigrateAgentHome();
   /**
-   * <code>.mako.v2.MigrateAgentHome migrate_agent_home = 146;</code>
+   * <code>.mako.v2.MigrateAgentHome migrate_agent_home = 146 [json_name = "migrateAgentHome"];</code>
    * @return The migrateAgentHome.
    */
   dev.ironpark.mako.v2.MigrateAgentHome getMigrateAgentHome();
 
   /**
-   * <code>.mako.v2.AgentHomeMigrated agent_home_migrated = 147;</code>
+   * <code>.mako.v2.AgentHomeMigrated agent_home_migrated = 147 [json_name = "agentHomeMigrated"];</code>
    * @return Whether the agentHomeMigrated field is set.
    */
   boolean hasAgentHomeMigrated();
   /**
-   * <code>.mako.v2.AgentHomeMigrated agent_home_migrated = 147;</code>
+   * <code>.mako.v2.AgentHomeMigrated agent_home_migrated = 147 [json_name = "agentHomeMigrated"];</code>
    * @return The agentHomeMigrated.
    */
   dev.ironpark.mako.v2.AgentHomeMigrated getAgentHomeMigrated();
@@ -1357,7 +1357,7 @@ public interface EnvelopeOrBuilder extends
    * One-shot agent prompts and decision model providers (revision 39).
    * </pre>
    *
-   * <code>.mako.v2.RunAgentPrompt run_agent_prompt = 148;</code>
+   * <code>.mako.v2.RunAgentPrompt run_agent_prompt = 148 [json_name = "runAgentPrompt"];</code>
    * @return Whether the runAgentPrompt field is set.
    */
   boolean hasRunAgentPrompt();
@@ -1366,73 +1366,73 @@ public interface EnvelopeOrBuilder extends
    * One-shot agent prompts and decision model providers (revision 39).
    * </pre>
    *
-   * <code>.mako.v2.RunAgentPrompt run_agent_prompt = 148;</code>
+   * <code>.mako.v2.RunAgentPrompt run_agent_prompt = 148 [json_name = "runAgentPrompt"];</code>
    * @return The runAgentPrompt.
    */
   dev.ironpark.mako.v2.RunAgentPrompt getRunAgentPrompt();
 
   /**
-   * <code>.mako.v2.AgentPromptResult agent_prompt_result = 149;</code>
+   * <code>.mako.v2.AgentPromptResult agent_prompt_result = 149 [json_name = "agentPromptResult"];</code>
    * @return Whether the agentPromptResult field is set.
    */
   boolean hasAgentPromptResult();
   /**
-   * <code>.mako.v2.AgentPromptResult agent_prompt_result = 149;</code>
+   * <code>.mako.v2.AgentPromptResult agent_prompt_result = 149 [json_name = "agentPromptResult"];</code>
    * @return The agentPromptResult.
    */
   dev.ironpark.mako.v2.AgentPromptResult getAgentPromptResult();
 
   /**
-   * <code>.mako.v2.ListProviders list_providers = 150;</code>
+   * <code>.mako.v2.ListProviders list_providers = 150 [json_name = "listProviders"];</code>
    * @return Whether the listProviders field is set.
    */
   boolean hasListProviders();
   /**
-   * <code>.mako.v2.ListProviders list_providers = 150;</code>
+   * <code>.mako.v2.ListProviders list_providers = 150 [json_name = "listProviders"];</code>
    * @return The listProviders.
    */
   dev.ironpark.mako.v2.ListProviders getListProviders();
 
   /**
-   * <code>.mako.v2.Providers providers = 151;</code>
+   * <code>.mako.v2.Providers providers = 151 [json_name = "providers"];</code>
    * @return Whether the providers field is set.
    */
   boolean hasProviders();
   /**
-   * <code>.mako.v2.Providers providers = 151;</code>
+   * <code>.mako.v2.Providers providers = 151 [json_name = "providers"];</code>
    * @return The providers.
    */
   dev.ironpark.mako.v2.Providers getProviders();
 
   /**
-   * <code>.mako.v2.ProviderAction provider_action = 152;</code>
+   * <code>.mako.v2.ProviderAction provider_action = 152 [json_name = "providerAction"];</code>
    * @return Whether the providerAction field is set.
    */
   boolean hasProviderAction();
   /**
-   * <code>.mako.v2.ProviderAction provider_action = 152;</code>
+   * <code>.mako.v2.ProviderAction provider_action = 152 [json_name = "providerAction"];</code>
    * @return The providerAction.
    */
   dev.ironpark.mako.v2.ProviderAction getProviderAction();
 
   /**
-   * <code>.mako.v2.RunDecision run_decision = 153;</code>
+   * <code>.mako.v2.RunDecision run_decision = 153 [json_name = "runDecision"];</code>
    * @return Whether the runDecision field is set.
    */
   boolean hasRunDecision();
   /**
-   * <code>.mako.v2.RunDecision run_decision = 153;</code>
+   * <code>.mako.v2.RunDecision run_decision = 153 [json_name = "runDecision"];</code>
    * @return The runDecision.
    */
   dev.ironpark.mako.v2.RunDecision getRunDecision();
 
   /**
-   * <code>.mako.v2.DecisionResult decision_result = 154;</code>
+   * <code>.mako.v2.DecisionResult decision_result = 154 [json_name = "decisionResult"];</code>
    * @return Whether the decisionResult field is set.
    */
   boolean hasDecisionResult();
   /**
-   * <code>.mako.v2.DecisionResult decision_result = 154;</code>
+   * <code>.mako.v2.DecisionResult decision_result = 154 [json_name = "decisionResult"];</code>
    * @return The decisionResult.
    */
   dev.ironpark.mako.v2.DecisionResult getDecisionResult();
@@ -1442,7 +1442,7 @@ public interface EnvelopeOrBuilder extends
    * Peer-to-peer plugin SQLite CRDT sync (revision 43).
    * </pre>
    *
-   * <code>.mako.v2.SyncPluginDB sync_plugin_db = 155;</code>
+   * <code>.mako.v2.SyncPluginDB sync_plugin_db = 155 [json_name = "syncPluginDb"];</code>
    * @return Whether the syncPluginDb field is set.
    */
   boolean hasSyncPluginDb();
@@ -1451,18 +1451,18 @@ public interface EnvelopeOrBuilder extends
    * Peer-to-peer plugin SQLite CRDT sync (revision 43).
    * </pre>
    *
-   * <code>.mako.v2.SyncPluginDB sync_plugin_db = 155;</code>
+   * <code>.mako.v2.SyncPluginDB sync_plugin_db = 155 [json_name = "syncPluginDb"];</code>
    * @return The syncPluginDb.
    */
   dev.ironpark.mako.v2.SyncPluginDB getSyncPluginDb();
 
   /**
-   * <code>.mako.v2.PluginSyncBundle plugin_sync_bundle = 156;</code>
+   * <code>.mako.v2.PluginSyncBundle plugin_sync_bundle = 156 [json_name = "pluginSyncBundle"];</code>
    * @return Whether the pluginSyncBundle field is set.
    */
   boolean hasPluginSyncBundle();
   /**
-   * <code>.mako.v2.PluginSyncBundle plugin_sync_bundle = 156;</code>
+   * <code>.mako.v2.PluginSyncBundle plugin_sync_bundle = 156 [json_name = "pluginSyncBundle"];</code>
    * @return The pluginSyncBundle.
    */
   dev.ironpark.mako.v2.PluginSyncBundle getPluginSyncBundle();
@@ -1472,7 +1472,7 @@ public interface EnvelopeOrBuilder extends
    * Peer-to-peer plugin config and agent config CRDT sync (revision 47).
    * </pre>
    *
-   * <code>.mako.v2.SyncPluginConfig sync_plugin_config = 157;</code>
+   * <code>.mako.v2.SyncPluginConfig sync_plugin_config = 157 [json_name = "syncPluginConfig"];</code>
    * @return Whether the syncPluginConfig field is set.
    */
   boolean hasSyncPluginConfig();
@@ -1481,40 +1481,40 @@ public interface EnvelopeOrBuilder extends
    * Peer-to-peer plugin config and agent config CRDT sync (revision 47).
    * </pre>
    *
-   * <code>.mako.v2.SyncPluginConfig sync_plugin_config = 157;</code>
+   * <code>.mako.v2.SyncPluginConfig sync_plugin_config = 157 [json_name = "syncPluginConfig"];</code>
    * @return The syncPluginConfig.
    */
   dev.ironpark.mako.v2.SyncPluginConfig getSyncPluginConfig();
 
   /**
-   * <code>.mako.v2.PluginConfigSyncState plugin_config_sync_state = 158;</code>
+   * <code>.mako.v2.PluginConfigSyncState plugin_config_sync_state = 158 [json_name = "pluginConfigSyncState"];</code>
    * @return Whether the pluginConfigSyncState field is set.
    */
   boolean hasPluginConfigSyncState();
   /**
-   * <code>.mako.v2.PluginConfigSyncState plugin_config_sync_state = 158;</code>
+   * <code>.mako.v2.PluginConfigSyncState plugin_config_sync_state = 158 [json_name = "pluginConfigSyncState"];</code>
    * @return The pluginConfigSyncState.
    */
   dev.ironpark.mako.v2.PluginConfigSyncState getPluginConfigSyncState();
 
   /**
-   * <code>.mako.v2.SyncAgentConfig sync_agent_config = 159;</code>
+   * <code>.mako.v2.SyncAgentConfig sync_agent_config = 159 [json_name = "syncAgentConfig"];</code>
    * @return Whether the syncAgentConfig field is set.
    */
   boolean hasSyncAgentConfig();
   /**
-   * <code>.mako.v2.SyncAgentConfig sync_agent_config = 159;</code>
+   * <code>.mako.v2.SyncAgentConfig sync_agent_config = 159 [json_name = "syncAgentConfig"];</code>
    * @return The syncAgentConfig.
    */
   dev.ironpark.mako.v2.SyncAgentConfig getSyncAgentConfig();
 
   /**
-   * <code>.mako.v2.AgentSyncState agent_sync_state = 160;</code>
+   * <code>.mako.v2.AgentSyncState agent_sync_state = 160 [json_name = "agentSyncState"];</code>
    * @return Whether the agentSyncState field is set.
    */
   boolean hasAgentSyncState();
   /**
-   * <code>.mako.v2.AgentSyncState agent_sync_state = 160;</code>
+   * <code>.mako.v2.AgentSyncState agent_sync_state = 160 [json_name = "agentSyncState"];</code>
    * @return The agentSyncState.
    */
   dev.ironpark.mako.v2.AgentSyncState getAgentSyncState();
@@ -1524,7 +1524,7 @@ public interface EnvelopeOrBuilder extends
    * Cross-node project agent spawning and stopping (revision 48).
    * </pre>
    *
-   * <code>.mako.v2.RelaySpawnAgent relay_spawn_agent = 161;</code>
+   * <code>.mako.v2.RelaySpawnAgent relay_spawn_agent = 161 [json_name = "relaySpawnAgent"];</code>
    * @return Whether the relaySpawnAgent field is set.
    */
   boolean hasRelaySpawnAgent();
@@ -1533,18 +1533,18 @@ public interface EnvelopeOrBuilder extends
    * Cross-node project agent spawning and stopping (revision 48).
    * </pre>
    *
-   * <code>.mako.v2.RelaySpawnAgent relay_spawn_agent = 161;</code>
+   * <code>.mako.v2.RelaySpawnAgent relay_spawn_agent = 161 [json_name = "relaySpawnAgent"];</code>
    * @return The relaySpawnAgent.
    */
   dev.ironpark.mako.v2.RelaySpawnAgent getRelaySpawnAgent();
 
   /**
-   * <code>.mako.v2.RelayStopAgent relay_stop_agent = 162;</code>
+   * <code>.mako.v2.RelayStopAgent relay_stop_agent = 162 [json_name = "relayStopAgent"];</code>
    * @return Whether the relayStopAgent field is set.
    */
   boolean hasRelayStopAgent();
   /**
-   * <code>.mako.v2.RelayStopAgent relay_stop_agent = 162;</code>
+   * <code>.mako.v2.RelayStopAgent relay_stop_agent = 162 [json_name = "relayStopAgent"];</code>
    * @return The relayStopAgent.
    */
   dev.ironpark.mako.v2.RelayStopAgent getRelayStopAgent();
@@ -1554,7 +1554,7 @@ public interface EnvelopeOrBuilder extends
    * Session-independent account usage/quotas and conversation rewind (revision 50).
    * </pre>
    *
-   * <code>.mako.v2.ReadAccountUsage read_account_usage = 163;</code>
+   * <code>.mako.v2.ReadAccountUsage read_account_usage = 163 [json_name = "readAccountUsage"];</code>
    * @return Whether the readAccountUsage field is set.
    */
   boolean hasReadAccountUsage();
@@ -1563,29 +1563,29 @@ public interface EnvelopeOrBuilder extends
    * Session-independent account usage/quotas and conversation rewind (revision 50).
    * </pre>
    *
-   * <code>.mako.v2.ReadAccountUsage read_account_usage = 163;</code>
+   * <code>.mako.v2.ReadAccountUsage read_account_usage = 163 [json_name = "readAccountUsage"];</code>
    * @return The readAccountUsage.
    */
   dev.ironpark.mako.v2.ReadAccountUsage getReadAccountUsage();
 
   /**
-   * <code>.mako.v2.AccountUsage account_usage = 164;</code>
+   * <code>.mako.v2.AccountUsage account_usage = 164 [json_name = "accountUsage"];</code>
    * @return Whether the accountUsage field is set.
    */
   boolean hasAccountUsage();
   /**
-   * <code>.mako.v2.AccountUsage account_usage = 164;</code>
+   * <code>.mako.v2.AccountUsage account_usage = 164 [json_name = "accountUsage"];</code>
    * @return The accountUsage.
    */
   dev.ironpark.mako.v2.AccountUsage getAccountUsage();
 
   /**
-   * <code>.mako.v2.RewindSession rewind_session = 165;</code>
+   * <code>.mako.v2.RewindSession rewind_session = 165 [json_name = "rewindSession"];</code>
    * @return Whether the rewindSession field is set.
    */
   boolean hasRewindSession();
   /**
-   * <code>.mako.v2.RewindSession rewind_session = 165;</code>
+   * <code>.mako.v2.RewindSession rewind_session = 165 [json_name = "rewindSession"];</code>
    * @return The rewindSession.
    */
   dev.ironpark.mako.v2.RewindSession getRewindSession();
@@ -1595,7 +1595,7 @@ public interface EnvelopeOrBuilder extends
    * Unified agent goal status control (revision 51).
    * </pre>
    *
-   * <code>.mako.v2.GoalAction goal_action = 166;</code>
+   * <code>.mako.v2.GoalAction goal_action = 166 [json_name = "goalAction"];</code>
    * @return Whether the goalAction field is set.
    */
   boolean hasGoalAction();
@@ -1604,7 +1604,7 @@ public interface EnvelopeOrBuilder extends
    * Unified agent goal status control (revision 51).
    * </pre>
    *
-   * <code>.mako.v2.GoalAction goal_action = 166;</code>
+   * <code>.mako.v2.GoalAction goal_action = 166 [json_name = "goalAction"];</code>
    * @return The goalAction.
    */
   dev.ironpark.mako.v2.GoalAction getGoalAction();
@@ -1614,7 +1614,7 @@ public interface EnvelopeOrBuilder extends
    * A node's routines: scheduled and Forge-triggered runs (revision 53).
    * </pre>
    *
-   * <code>.mako.v2.ListRoutines list_routines = 167;</code>
+   * <code>.mako.v2.ListRoutines list_routines = 167 [json_name = "listRoutines"];</code>
    * @return Whether the listRoutines field is set.
    */
   boolean hasListRoutines();
@@ -1623,29 +1623,29 @@ public interface EnvelopeOrBuilder extends
    * A node's routines: scheduled and Forge-triggered runs (revision 53).
    * </pre>
    *
-   * <code>.mako.v2.ListRoutines list_routines = 167;</code>
+   * <code>.mako.v2.ListRoutines list_routines = 167 [json_name = "listRoutines"];</code>
    * @return The listRoutines.
    */
   dev.ironpark.mako.v2.ListRoutines getListRoutines();
 
   /**
-   * <code>.mako.v2.Routines routines = 168;</code>
+   * <code>.mako.v2.Routines routines = 168 [json_name = "routines"];</code>
    * @return Whether the routines field is set.
    */
   boolean hasRoutines();
   /**
-   * <code>.mako.v2.Routines routines = 168;</code>
+   * <code>.mako.v2.Routines routines = 168 [json_name = "routines"];</code>
    * @return The routines.
    */
   dev.ironpark.mako.v2.Routines getRoutines();
 
   /**
-   * <code>.mako.v2.RoutineAction routine_action = 169;</code>
+   * <code>.mako.v2.RoutineAction routine_action = 169 [json_name = "routineAction"];</code>
    * @return Whether the routineAction field is set.
    */
   boolean hasRoutineAction();
   /**
-   * <code>.mako.v2.RoutineAction routine_action = 169;</code>
+   * <code>.mako.v2.RoutineAction routine_action = 169 [json_name = "routineAction"];</code>
    * @return The routineAction.
    */
   dev.ironpark.mako.v2.RoutineAction getRoutineAction();
@@ -1655,7 +1655,7 @@ public interface EnvelopeOrBuilder extends
    * The session host: subscriptions and actions (revision 54).
    * </pre>
    *
-   * <code>.mako.v2.SubscribeSession subscribe_session = 170;</code>
+   * <code>.mako.v2.SubscribeSession subscribe_session = 170 [json_name = "subscribeSession"];</code>
    * @return Whether the subscribeSession field is set.
    */
   boolean hasSubscribeSession();
@@ -1664,51 +1664,51 @@ public interface EnvelopeOrBuilder extends
    * The session host: subscriptions and actions (revision 54).
    * </pre>
    *
-   * <code>.mako.v2.SubscribeSession subscribe_session = 170;</code>
+   * <code>.mako.v2.SubscribeSession subscribe_session = 170 [json_name = "subscribeSession"];</code>
    * @return The subscribeSession.
    */
   dev.ironpark.mako.v2.SubscribeSession getSubscribeSession();
 
   /**
-   * <code>.mako.v2.HostSubscribed host_subscribed = 171;</code>
+   * <code>.mako.v2.HostSubscribed host_subscribed = 171 [json_name = "hostSubscribed"];</code>
    * @return Whether the hostSubscribed field is set.
    */
   boolean hasHostSubscribed();
   /**
-   * <code>.mako.v2.HostSubscribed host_subscribed = 171;</code>
+   * <code>.mako.v2.HostSubscribed host_subscribed = 171 [json_name = "hostSubscribed"];</code>
    * @return The hostSubscribed.
    */
   dev.ironpark.mako.v2.HostSubscribed getHostSubscribed();
 
   /**
-   * <code>.mako.v2.HostEvent host_event = 172;</code>
+   * <code>.mako.v2.HostEvent host_event = 172 [json_name = "hostEvent"];</code>
    * @return Whether the hostEvent field is set.
    */
   boolean hasHostEvent();
   /**
-   * <code>.mako.v2.HostEvent host_event = 172;</code>
+   * <code>.mako.v2.HostEvent host_event = 172 [json_name = "hostEvent"];</code>
    * @return The hostEvent.
    */
   dev.ironpark.mako.v2.HostEvent getHostEvent();
 
   /**
-   * <code>.mako.v2.SessionAction session_action = 173;</code>
+   * <code>.mako.v2.SessionAction session_action = 173 [json_name = "sessionAction"];</code>
    * @return Whether the sessionAction field is set.
    */
   boolean hasSessionAction();
   /**
-   * <code>.mako.v2.SessionAction session_action = 173;</code>
+   * <code>.mako.v2.SessionAction session_action = 173 [json_name = "sessionAction"];</code>
    * @return The sessionAction.
    */
   dev.ironpark.mako.v2.SessionAction getSessionAction();
 
   /**
-   * <code>.mako.v2.SessionActionResult session_action_result = 174;</code>
+   * <code>.mako.v2.SessionActionResult session_action_result = 174 [json_name = "sessionActionResult"];</code>
    * @return Whether the sessionActionResult field is set.
    */
   boolean hasSessionActionResult();
   /**
-   * <code>.mako.v2.SessionActionResult session_action_result = 174;</code>
+   * <code>.mako.v2.SessionActionResult session_action_result = 174 [json_name = "sessionActionResult"];</code>
    * @return The sessionActionResult.
    */
   dev.ironpark.mako.v2.SessionActionResult getSessionActionResult();
@@ -1719,7 +1719,7 @@ public interface EnvelopeOrBuilder extends
    * (revision 56).
    * </pre>
    *
-   * <code>.mako.v2.ListPolicies list_policies = 175;</code>
+   * <code>.mako.v2.ListPolicies list_policies = 175 [json_name = "listPolicies"];</code>
    * @return Whether the listPolicies field is set.
    */
   boolean hasListPolicies();
@@ -1729,29 +1729,29 @@ public interface EnvelopeOrBuilder extends
    * (revision 56).
    * </pre>
    *
-   * <code>.mako.v2.ListPolicies list_policies = 175;</code>
+   * <code>.mako.v2.ListPolicies list_policies = 175 [json_name = "listPolicies"];</code>
    * @return The listPolicies.
    */
   dev.ironpark.mako.v2.ListPolicies getListPolicies();
 
   /**
-   * <code>.mako.v2.SetPolicies set_policies = 176;</code>
+   * <code>.mako.v2.SetPolicies set_policies = 176 [json_name = "setPolicies"];</code>
    * @return Whether the setPolicies field is set.
    */
   boolean hasSetPolicies();
   /**
-   * <code>.mako.v2.SetPolicies set_policies = 176;</code>
+   * <code>.mako.v2.SetPolicies set_policies = 176 [json_name = "setPolicies"];</code>
    * @return The setPolicies.
    */
   dev.ironpark.mako.v2.SetPolicies getSetPolicies();
 
   /**
-   * <code>.mako.v2.Policies policies = 177;</code>
+   * <code>.mako.v2.Policies policies = 177 [json_name = "policies"];</code>
    * @return Whether the policies field is set.
    */
   boolean hasPolicies();
   /**
-   * <code>.mako.v2.Policies policies = 177;</code>
+   * <code>.mako.v2.Policies policies = 177 [json_name = "policies"];</code>
    * @return The policies.
    */
   dev.ironpark.mako.v2.Policies getPolicies();
@@ -1761,7 +1761,7 @@ public interface EnvelopeOrBuilder extends
    * The user's trust in repositories' command files (revision 55).
    * </pre>
    *
-   * <code>.mako.v2.RepoTrust repo_trust = 178;</code>
+   * <code>.mako.v2.RepoTrust repo_trust = 178 [json_name = "repoTrust"];</code>
    * @return Whether the repoTrust field is set.
    */
   boolean hasRepoTrust();
@@ -1770,18 +1770,18 @@ public interface EnvelopeOrBuilder extends
    * The user's trust in repositories' command files (revision 55).
    * </pre>
    *
-   * <code>.mako.v2.RepoTrust repo_trust = 178;</code>
+   * <code>.mako.v2.RepoTrust repo_trust = 178 [json_name = "repoTrust"];</code>
    * @return The repoTrust.
    */
   dev.ironpark.mako.v2.RepoTrust getRepoTrust();
 
   /**
-   * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179;</code>
+   * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179 [json_name = "repoTrustInfo"];</code>
    * @return Whether the repoTrustInfo field is set.
    */
   boolean hasRepoTrustInfo();
   /**
-   * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179;</code>
+   * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179 [json_name = "repoTrustInfo"];</code>
    * @return The repoTrustInfo.
    */
   dev.ironpark.mako.v2.RepoTrustInfo getRepoTrustInfo();
@@ -1791,7 +1791,7 @@ public interface EnvelopeOrBuilder extends
    * Side questions (/btw) asked without interrupting a turn (revision 57).
    * </pre>
    *
-   * <code>.mako.v2.AskSideQuestion ask_side_question = 180;</code>
+   * <code>.mako.v2.AskSideQuestion ask_side_question = 180 [json_name = "askSideQuestion"];</code>
    * @return Whether the askSideQuestion field is set.
    */
   boolean hasAskSideQuestion();
@@ -1800,18 +1800,18 @@ public interface EnvelopeOrBuilder extends
    * Side questions (/btw) asked without interrupting a turn (revision 57).
    * </pre>
    *
-   * <code>.mako.v2.AskSideQuestion ask_side_question = 180;</code>
+   * <code>.mako.v2.AskSideQuestion ask_side_question = 180 [json_name = "askSideQuestion"];</code>
    * @return The askSideQuestion.
    */
   dev.ironpark.mako.v2.AskSideQuestion getAskSideQuestion();
 
   /**
-   * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181;</code>
+   * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181 [json_name = "sideQuestionAnswer"];</code>
    * @return Whether the sideQuestionAnswer field is set.
    */
   boolean hasSideQuestionAnswer();
   /**
-   * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181;</code>
+   * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181 [json_name = "sideQuestionAnswer"];</code>
    * @return The sideQuestionAnswer.
    */
   dev.ironpark.mako.v2.SideQuestionAnswer getSideQuestionAnswer();

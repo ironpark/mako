@@ -33,7 +33,7 @@ public  final class AgentAccountUsage extends
    * "claude", "codex", "agy"
    * </pre>
    *
-   * <code>string agent = 1;</code>
+   * <code>string agent = 1 [json_name = "agent"];</code>
    * @return The agent.
    */
   @java.lang.Override
@@ -45,7 +45,7 @@ public  final class AgentAccountUsage extends
    * "claude", "codex", "agy"
    * </pre>
    *
-   * <code>string agent = 1;</code>
+   * <code>string agent = 1 [json_name = "agent"];</code>
    * @return The bytes for agent.
    */
   @java.lang.Override
@@ -58,7 +58,7 @@ public  final class AgentAccountUsage extends
    * "claude", "codex", "agy"
    * </pre>
    *
-   * <code>string agent = 1;</code>
+   * <code>string agent = 1 [json_name = "agent"];</code>
    * @param value The agent to set.
    */
   private void setAgent(
@@ -72,7 +72,7 @@ public  final class AgentAccountUsage extends
    * "claude", "codex", "agy"
    * </pre>
    *
-   * <code>string agent = 1;</code>
+   * <code>string agent = 1 [json_name = "agent"];</code>
    */
   private void clearAgent() {
 
@@ -83,7 +83,7 @@ public  final class AgentAccountUsage extends
    * "claude", "codex", "agy"
    * </pre>
    *
-   * <code>string agent = 1;</code>
+   * <code>string agent = 1 [json_name = "agent"];</code>
    * @param value The bytes for agent to set.
    */
   private void setAgentBytes(
@@ -100,7 +100,7 @@ public  final class AgentAccountUsage extends
    * "available", "unavailable", "error"
    * </pre>
    *
-   * <code>string status = 2;</code>
+   * <code>string status = 2 [json_name = "status"];</code>
    * @return The status.
    */
   @java.lang.Override
@@ -112,7 +112,7 @@ public  final class AgentAccountUsage extends
    * "available", "unavailable", "error"
    * </pre>
    *
-   * <code>string status = 2;</code>
+   * <code>string status = 2 [json_name = "status"];</code>
    * @return The bytes for status.
    */
   @java.lang.Override
@@ -125,7 +125,7 @@ public  final class AgentAccountUsage extends
    * "available", "unavailable", "error"
    * </pre>
    *
-   * <code>string status = 2;</code>
+   * <code>string status = 2 [json_name = "status"];</code>
    * @param value The status to set.
    */
   private void setStatus(
@@ -139,7 +139,7 @@ public  final class AgentAccountUsage extends
    * "available", "unavailable", "error"
    * </pre>
    *
-   * <code>string status = 2;</code>
+   * <code>string status = 2 [json_name = "status"];</code>
    */
   private void clearStatus() {
 
@@ -150,7 +150,7 @@ public  final class AgentAccountUsage extends
    * "available", "unavailable", "error"
    * </pre>
    *
-   * <code>string status = 2;</code>
+   * <code>string status = 2 [json_name = "status"];</code>
    * @param value The bytes for status to set.
    */
   private void setStatusBytes(
@@ -167,7 +167,7 @@ public  final class AgentAccountUsage extends
    * optional subscription plan label (e.g. "Max 5x", "Plus")
    * </pre>
    *
-   * <code>string plan = 3;</code>
+   * <code>string plan = 3 [json_name = "plan"];</code>
    * @return The plan.
    */
   @java.lang.Override
@@ -179,7 +179,7 @@ public  final class AgentAccountUsage extends
    * optional subscription plan label (e.g. "Max 5x", "Plus")
    * </pre>
    *
-   * <code>string plan = 3;</code>
+   * <code>string plan = 3 [json_name = "plan"];</code>
    * @return The bytes for plan.
    */
   @java.lang.Override
@@ -192,7 +192,7 @@ public  final class AgentAccountUsage extends
    * optional subscription plan label (e.g. "Max 5x", "Plus")
    * </pre>
    *
-   * <code>string plan = 3;</code>
+   * <code>string plan = 3 [json_name = "plan"];</code>
    * @param value The plan to set.
    */
   private void setPlan(
@@ -206,7 +206,7 @@ public  final class AgentAccountUsage extends
    * optional subscription plan label (e.g. "Max 5x", "Plus")
    * </pre>
    *
-   * <code>string plan = 3;</code>
+   * <code>string plan = 3 [json_name = "plan"];</code>
    */
   private void clearPlan() {
 
@@ -217,7 +217,7 @@ public  final class AgentAccountUsage extends
    * optional subscription plan label (e.g. "Max 5x", "Plus")
    * </pre>
    *
-   * <code>string plan = 3;</code>
+   * <code>string plan = 3 [json_name = "plan"];</code>
    * @param value The bytes for plan to set.
    */
   private void setPlanBytes(
@@ -234,7 +234,7 @@ public  final class AgentAccountUsage extends
    * optional error, reason, or sign-in diagnostic
    * </pre>
    *
-   * <code>string detail = 4;</code>
+   * <code>string detail = 4 [json_name = "detail"];</code>
    * @return The detail.
    */
   @java.lang.Override
@@ -246,7 +246,7 @@ public  final class AgentAccountUsage extends
    * optional error, reason, or sign-in diagnostic
    * </pre>
    *
-   * <code>string detail = 4;</code>
+   * <code>string detail = 4 [json_name = "detail"];</code>
    * @return The bytes for detail.
    */
   @java.lang.Override
@@ -259,7 +259,7 @@ public  final class AgentAccountUsage extends
    * optional error, reason, or sign-in diagnostic
    * </pre>
    *
-   * <code>string detail = 4;</code>
+   * <code>string detail = 4 [json_name = "detail"];</code>
    * @param value The detail to set.
    */
   private void setDetail(
@@ -273,7 +273,7 @@ public  final class AgentAccountUsage extends
    * optional error, reason, or sign-in diagnostic
    * </pre>
    *
-   * <code>string detail = 4;</code>
+   * <code>string detail = 4 [json_name = "detail"];</code>
    */
   private void clearDetail() {
 
@@ -284,7 +284,7 @@ public  final class AgentAccountUsage extends
    * optional error, reason, or sign-in diagnostic
    * </pre>
    *
-   * <code>string detail = 4;</code>
+   * <code>string detail = 4 [json_name = "detail"];</code>
    * @param value The bytes for detail to set.
    */
   private void setDetailBytes(
@@ -297,35 +297,35 @@ public  final class AgentAccountUsage extends
   public static final int LIMITS_FIELD_NUMBER = 5;
   private com.google.protobuf.Internal.ProtobufList<dev.ironpark.mako.v2.AccountLimit> limits_;
   /**
-   * <code>repeated .mako.v2.AccountLimit limits = 5;</code>
+   * <code>repeated .mako.v2.AccountLimit limits = 5 [json_name = "limits"];</code>
    */
   @java.lang.Override
   public java.util.List<dev.ironpark.mako.v2.AccountLimit> getLimitsList() {
     return limits_;
   }
   /**
-   * <code>repeated .mako.v2.AccountLimit limits = 5;</code>
+   * <code>repeated .mako.v2.AccountLimit limits = 5 [json_name = "limits"];</code>
    */
   public java.util.List<? extends dev.ironpark.mako.v2.AccountLimitOrBuilder> 
       getLimitsOrBuilderList() {
     return limits_;
   }
   /**
-   * <code>repeated .mako.v2.AccountLimit limits = 5;</code>
+   * <code>repeated .mako.v2.AccountLimit limits = 5 [json_name = "limits"];</code>
    */
   @java.lang.Override
   public int getLimitsCount() {
     return limits_.size();
   }
   /**
-   * <code>repeated .mako.v2.AccountLimit limits = 5;</code>
+   * <code>repeated .mako.v2.AccountLimit limits = 5 [json_name = "limits"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.AccountLimit getLimits(int index) {
     return limits_.get(index);
   }
   /**
-   * <code>repeated .mako.v2.AccountLimit limits = 5;</code>
+   * <code>repeated .mako.v2.AccountLimit limits = 5 [json_name = "limits"];</code>
    */
   public dev.ironpark.mako.v2.AccountLimitOrBuilder getLimitsOrBuilder(
       int index) {
@@ -340,7 +340,7 @@ public  final class AgentAccountUsage extends
   }
 
   /**
-   * <code>repeated .mako.v2.AccountLimit limits = 5;</code>
+   * <code>repeated .mako.v2.AccountLimit limits = 5 [json_name = "limits"];</code>
    */
   private void setLimits(
       int index, dev.ironpark.mako.v2.AccountLimit value) {
@@ -349,7 +349,7 @@ public  final class AgentAccountUsage extends
     limits_.set(index, value);
   }
   /**
-   * <code>repeated .mako.v2.AccountLimit limits = 5;</code>
+   * <code>repeated .mako.v2.AccountLimit limits = 5 [json_name = "limits"];</code>
    */
   private void addLimits(dev.ironpark.mako.v2.AccountLimit value) {
     java.util.Objects.requireNonNull(value);
@@ -357,7 +357,7 @@ public  final class AgentAccountUsage extends
     limits_.add(value);
   }
   /**
-   * <code>repeated .mako.v2.AccountLimit limits = 5;</code>
+   * <code>repeated .mako.v2.AccountLimit limits = 5 [json_name = "limits"];</code>
    */
   private void addLimits(
       int index, dev.ironpark.mako.v2.AccountLimit value) {
@@ -366,7 +366,7 @@ public  final class AgentAccountUsage extends
     limits_.add(index, value);
   }
   /**
-   * <code>repeated .mako.v2.AccountLimit limits = 5;</code>
+   * <code>repeated .mako.v2.AccountLimit limits = 5 [json_name = "limits"];</code>
    */
   private void addAllLimits(
       java.lang.Iterable<? extends dev.ironpark.mako.v2.AccountLimit> values) {
@@ -375,13 +375,13 @@ public  final class AgentAccountUsage extends
         values, limits_);
   }
   /**
-   * <code>repeated .mako.v2.AccountLimit limits = 5;</code>
+   * <code>repeated .mako.v2.AccountLimit limits = 5 [json_name = "limits"];</code>
    */
   private void clearLimits() {
     limits_ = emptyProtobufList();
   }
   /**
-   * <code>repeated .mako.v2.AccountLimit limits = 5;</code>
+   * <code>repeated .mako.v2.AccountLimit limits = 5 [json_name = "limits"];</code>
    */
   private void removeLimits(int index) {
     ensureLimitsIsMutable();
@@ -395,7 +395,7 @@ public  final class AgentAccountUsage extends
    * remaining credits balance when reported
    * </pre>
    *
-   * <code>optional double credits = 6;</code>
+   * <code>optional double credits = 6 [json_name = "credits"];</code>
    * @return Whether the credits field is set.
    */
   @java.lang.Override
@@ -407,7 +407,7 @@ public  final class AgentAccountUsage extends
    * remaining credits balance when reported
    * </pre>
    *
-   * <code>optional double credits = 6;</code>
+   * <code>optional double credits = 6 [json_name = "credits"];</code>
    * @return The credits.
    */
   @java.lang.Override
@@ -419,7 +419,7 @@ public  final class AgentAccountUsage extends
    * remaining credits balance when reported
    * </pre>
    *
-   * <code>optional double credits = 6;</code>
+   * <code>optional double credits = 6 [json_name = "credits"];</code>
    * @param value The credits to set.
    */
   private void setCredits(double value) {
@@ -431,7 +431,7 @@ public  final class AgentAccountUsage extends
    * remaining credits balance when reported
    * </pre>
    *
-   * <code>optional double credits = 6;</code>
+   * <code>optional double credits = 6 [json_name = "credits"];</code>
    */
   private void clearCredits() {
     bitField0_ = (bitField0_ & ~0x00000001);
@@ -445,7 +445,7 @@ public  final class AgentAccountUsage extends
    * Unix seconds
    * </pre>
    *
-   * <code>int64 fetched_at = 7;</code>
+   * <code>int64 fetched_at = 7 [json_name = "fetchedAt"];</code>
    * @return The fetchedAt.
    */
   @java.lang.Override
@@ -457,7 +457,7 @@ public  final class AgentAccountUsage extends
    * Unix seconds
    * </pre>
    *
-   * <code>int64 fetched_at = 7;</code>
+   * <code>int64 fetched_at = 7 [json_name = "fetchedAt"];</code>
    * @param value The fetchedAt to set.
    */
   private void setFetchedAt(long value) {
@@ -469,7 +469,7 @@ public  final class AgentAccountUsage extends
    * Unix seconds
    * </pre>
    *
-   * <code>int64 fetched_at = 7;</code>
+   * <code>int64 fetched_at = 7 [json_name = "fetchedAt"];</code>
    */
   private void clearFetchedAt() {
 
@@ -582,7 +582,7 @@ public  final class AgentAccountUsage extends
      * "claude", "codex", "agy"
      * </pre>
      *
-     * <code>string agent = 1;</code>
+     * <code>string agent = 1 [json_name = "agent"];</code>
      * @return The agent.
      */
     @java.lang.Override
@@ -594,7 +594,7 @@ public  final class AgentAccountUsage extends
      * "claude", "codex", "agy"
      * </pre>
      *
-     * <code>string agent = 1;</code>
+     * <code>string agent = 1 [json_name = "agent"];</code>
      * @return The bytes for agent.
      */
     @java.lang.Override
@@ -607,7 +607,7 @@ public  final class AgentAccountUsage extends
      * "claude", "codex", "agy"
      * </pre>
      *
-     * <code>string agent = 1;</code>
+     * <code>string agent = 1 [json_name = "agent"];</code>
      * @param value The agent to set.
      * @return This builder for chaining.
      */
@@ -622,7 +622,7 @@ public  final class AgentAccountUsage extends
      * "claude", "codex", "agy"
      * </pre>
      *
-     * <code>string agent = 1;</code>
+     * <code>string agent = 1 [json_name = "agent"];</code>
      * @return This builder for chaining.
      */
     public Builder clearAgent() {
@@ -635,7 +635,7 @@ public  final class AgentAccountUsage extends
      * "claude", "codex", "agy"
      * </pre>
      *
-     * <code>string agent = 1;</code>
+     * <code>string agent = 1 [json_name = "agent"];</code>
      * @param value The bytes for agent to set.
      * @return This builder for chaining.
      */
@@ -651,7 +651,7 @@ public  final class AgentAccountUsage extends
      * "available", "unavailable", "error"
      * </pre>
      *
-     * <code>string status = 2;</code>
+     * <code>string status = 2 [json_name = "status"];</code>
      * @return The status.
      */
     @java.lang.Override
@@ -663,7 +663,7 @@ public  final class AgentAccountUsage extends
      * "available", "unavailable", "error"
      * </pre>
      *
-     * <code>string status = 2;</code>
+     * <code>string status = 2 [json_name = "status"];</code>
      * @return The bytes for status.
      */
     @java.lang.Override
@@ -676,7 +676,7 @@ public  final class AgentAccountUsage extends
      * "available", "unavailable", "error"
      * </pre>
      *
-     * <code>string status = 2;</code>
+     * <code>string status = 2 [json_name = "status"];</code>
      * @param value The status to set.
      * @return This builder for chaining.
      */
@@ -691,7 +691,7 @@ public  final class AgentAccountUsage extends
      * "available", "unavailable", "error"
      * </pre>
      *
-     * <code>string status = 2;</code>
+     * <code>string status = 2 [json_name = "status"];</code>
      * @return This builder for chaining.
      */
     public Builder clearStatus() {
@@ -704,7 +704,7 @@ public  final class AgentAccountUsage extends
      * "available", "unavailable", "error"
      * </pre>
      *
-     * <code>string status = 2;</code>
+     * <code>string status = 2 [json_name = "status"];</code>
      * @param value The bytes for status to set.
      * @return This builder for chaining.
      */
@@ -720,7 +720,7 @@ public  final class AgentAccountUsage extends
      * optional subscription plan label (e.g. "Max 5x", "Plus")
      * </pre>
      *
-     * <code>string plan = 3;</code>
+     * <code>string plan = 3 [json_name = "plan"];</code>
      * @return The plan.
      */
     @java.lang.Override
@@ -732,7 +732,7 @@ public  final class AgentAccountUsage extends
      * optional subscription plan label (e.g. "Max 5x", "Plus")
      * </pre>
      *
-     * <code>string plan = 3;</code>
+     * <code>string plan = 3 [json_name = "plan"];</code>
      * @return The bytes for plan.
      */
     @java.lang.Override
@@ -745,7 +745,7 @@ public  final class AgentAccountUsage extends
      * optional subscription plan label (e.g. "Max 5x", "Plus")
      * </pre>
      *
-     * <code>string plan = 3;</code>
+     * <code>string plan = 3 [json_name = "plan"];</code>
      * @param value The plan to set.
      * @return This builder for chaining.
      */
@@ -760,7 +760,7 @@ public  final class AgentAccountUsage extends
      * optional subscription plan label (e.g. "Max 5x", "Plus")
      * </pre>
      *
-     * <code>string plan = 3;</code>
+     * <code>string plan = 3 [json_name = "plan"];</code>
      * @return This builder for chaining.
      */
     public Builder clearPlan() {
@@ -773,7 +773,7 @@ public  final class AgentAccountUsage extends
      * optional subscription plan label (e.g. "Max 5x", "Plus")
      * </pre>
      *
-     * <code>string plan = 3;</code>
+     * <code>string plan = 3 [json_name = "plan"];</code>
      * @param value The bytes for plan to set.
      * @return This builder for chaining.
      */
@@ -789,7 +789,7 @@ public  final class AgentAccountUsage extends
      * optional error, reason, or sign-in diagnostic
      * </pre>
      *
-     * <code>string detail = 4;</code>
+     * <code>string detail = 4 [json_name = "detail"];</code>
      * @return The detail.
      */
     @java.lang.Override
@@ -801,7 +801,7 @@ public  final class AgentAccountUsage extends
      * optional error, reason, or sign-in diagnostic
      * </pre>
      *
-     * <code>string detail = 4;</code>
+     * <code>string detail = 4 [json_name = "detail"];</code>
      * @return The bytes for detail.
      */
     @java.lang.Override
@@ -814,7 +814,7 @@ public  final class AgentAccountUsage extends
      * optional error, reason, or sign-in diagnostic
      * </pre>
      *
-     * <code>string detail = 4;</code>
+     * <code>string detail = 4 [json_name = "detail"];</code>
      * @param value The detail to set.
      * @return This builder for chaining.
      */
@@ -829,7 +829,7 @@ public  final class AgentAccountUsage extends
      * optional error, reason, or sign-in diagnostic
      * </pre>
      *
-     * <code>string detail = 4;</code>
+     * <code>string detail = 4 [json_name = "detail"];</code>
      * @return This builder for chaining.
      */
     public Builder clearDetail() {
@@ -842,7 +842,7 @@ public  final class AgentAccountUsage extends
      * optional error, reason, or sign-in diagnostic
      * </pre>
      *
-     * <code>string detail = 4;</code>
+     * <code>string detail = 4 [json_name = "detail"];</code>
      * @param value The bytes for detail to set.
      * @return This builder for chaining.
      */
@@ -854,7 +854,7 @@ public  final class AgentAccountUsage extends
     }
 
     /**
-     * <code>repeated .mako.v2.AccountLimit limits = 5;</code>
+     * <code>repeated .mako.v2.AccountLimit limits = 5 [json_name = "limits"];</code>
      */
     @java.lang.Override
     public java.util.List<dev.ironpark.mako.v2.AccountLimit> getLimitsList() {
@@ -862,20 +862,20 @@ public  final class AgentAccountUsage extends
           instance.getLimitsList());
     }
     /**
-     * <code>repeated .mako.v2.AccountLimit limits = 5;</code>
+     * <code>repeated .mako.v2.AccountLimit limits = 5 [json_name = "limits"];</code>
      */
     @java.lang.Override
     public int getLimitsCount() {
       return instance.getLimitsCount();
     }/**
-     * <code>repeated .mako.v2.AccountLimit limits = 5;</code>
+     * <code>repeated .mako.v2.AccountLimit limits = 5 [json_name = "limits"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.AccountLimit getLimits(int index) {
       return instance.getLimits(index);
     }
     /**
-     * <code>repeated .mako.v2.AccountLimit limits = 5;</code>
+     * <code>repeated .mako.v2.AccountLimit limits = 5 [json_name = "limits"];</code>
      */
     public Builder setLimits(
         int index, dev.ironpark.mako.v2.AccountLimit value) {
@@ -884,7 +884,7 @@ public  final class AgentAccountUsage extends
       return this;
     }
     /**
-     * <code>repeated .mako.v2.AccountLimit limits = 5;</code>
+     * <code>repeated .mako.v2.AccountLimit limits = 5 [json_name = "limits"];</code>
      */
     public Builder setLimits(
         int index, dev.ironpark.mako.v2.AccountLimit.Builder builderForValue) {
@@ -894,7 +894,7 @@ public  final class AgentAccountUsage extends
       return this;
     }
     /**
-     * <code>repeated .mako.v2.AccountLimit limits = 5;</code>
+     * <code>repeated .mako.v2.AccountLimit limits = 5 [json_name = "limits"];</code>
      */
     public Builder addLimits(dev.ironpark.mako.v2.AccountLimit value) {
       copyOnWrite();
@@ -902,7 +902,7 @@ public  final class AgentAccountUsage extends
       return this;
     }
     /**
-     * <code>repeated .mako.v2.AccountLimit limits = 5;</code>
+     * <code>repeated .mako.v2.AccountLimit limits = 5 [json_name = "limits"];</code>
      */
     public Builder addLimits(
         int index, dev.ironpark.mako.v2.AccountLimit value) {
@@ -911,7 +911,7 @@ public  final class AgentAccountUsage extends
       return this;
     }
     /**
-     * <code>repeated .mako.v2.AccountLimit limits = 5;</code>
+     * <code>repeated .mako.v2.AccountLimit limits = 5 [json_name = "limits"];</code>
      */
     public Builder addLimits(
         dev.ironpark.mako.v2.AccountLimit.Builder builderForValue) {
@@ -920,7 +920,7 @@ public  final class AgentAccountUsage extends
       return this;
     }
     /**
-     * <code>repeated .mako.v2.AccountLimit limits = 5;</code>
+     * <code>repeated .mako.v2.AccountLimit limits = 5 [json_name = "limits"];</code>
      */
     public Builder addLimits(
         int index, dev.ironpark.mako.v2.AccountLimit.Builder builderForValue) {
@@ -930,7 +930,7 @@ public  final class AgentAccountUsage extends
       return this;
     }
     /**
-     * <code>repeated .mako.v2.AccountLimit limits = 5;</code>
+     * <code>repeated .mako.v2.AccountLimit limits = 5 [json_name = "limits"];</code>
      */
     public Builder addAllLimits(
         java.lang.Iterable<? extends dev.ironpark.mako.v2.AccountLimit> values) {
@@ -939,7 +939,7 @@ public  final class AgentAccountUsage extends
       return this;
     }
     /**
-     * <code>repeated .mako.v2.AccountLimit limits = 5;</code>
+     * <code>repeated .mako.v2.AccountLimit limits = 5 [json_name = "limits"];</code>
      */
     public Builder clearLimits() {
       copyOnWrite();
@@ -947,7 +947,7 @@ public  final class AgentAccountUsage extends
       return this;
     }
     /**
-     * <code>repeated .mako.v2.AccountLimit limits = 5;</code>
+     * <code>repeated .mako.v2.AccountLimit limits = 5 [json_name = "limits"];</code>
      */
     public Builder removeLimits(int index) {
       copyOnWrite();
@@ -960,7 +960,7 @@ public  final class AgentAccountUsage extends
      * remaining credits balance when reported
      * </pre>
      *
-     * <code>optional double credits = 6;</code>
+     * <code>optional double credits = 6 [json_name = "credits"];</code>
      * @return Whether the credits field is set.
      */
     @java.lang.Override
@@ -972,7 +972,7 @@ public  final class AgentAccountUsage extends
      * remaining credits balance when reported
      * </pre>
      *
-     * <code>optional double credits = 6;</code>
+     * <code>optional double credits = 6 [json_name = "credits"];</code>
      * @return The credits.
      */
     @java.lang.Override
@@ -984,7 +984,7 @@ public  final class AgentAccountUsage extends
      * remaining credits balance when reported
      * </pre>
      *
-     * <code>optional double credits = 6;</code>
+     * <code>optional double credits = 6 [json_name = "credits"];</code>
      * @param value The credits to set.
      * @return This builder for chaining.
      */
@@ -998,7 +998,7 @@ public  final class AgentAccountUsage extends
      * remaining credits balance when reported
      * </pre>
      *
-     * <code>optional double credits = 6;</code>
+     * <code>optional double credits = 6 [json_name = "credits"];</code>
      * @return This builder for chaining.
      */
     public Builder clearCredits() {
@@ -1012,7 +1012,7 @@ public  final class AgentAccountUsage extends
      * Unix seconds
      * </pre>
      *
-     * <code>int64 fetched_at = 7;</code>
+     * <code>int64 fetched_at = 7 [json_name = "fetchedAt"];</code>
      * @return The fetchedAt.
      */
     @java.lang.Override
@@ -1024,7 +1024,7 @@ public  final class AgentAccountUsage extends
      * Unix seconds
      * </pre>
      *
-     * <code>int64 fetched_at = 7;</code>
+     * <code>int64 fetched_at = 7 [json_name = "fetchedAt"];</code>
      * @param value The fetchedAt to set.
      * @return This builder for chaining.
      */
@@ -1038,7 +1038,7 @@ public  final class AgentAccountUsage extends
      * Unix seconds
      * </pre>
      *
-     * <code>int64 fetched_at = 7;</code>
+     * <code>int64 fetched_at = 7 [json_name = "fetchedAt"];</code>
      * @return This builder for chaining.
      */
     public Builder clearFetchedAt() {

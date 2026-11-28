@@ -11,31 +11,31 @@ public interface UsageOrBuilder extends
     com.google.protobuf.MessageLiteOrBuilder {
 
   /**
-   * <code>int64 input = 1;</code>
+   * <code>int64 input = 1 [json_name = "input"];</code>
    * @return The input.
    */
   long getInput();
 
   /**
-   * <code>int64 cached_input = 2;</code>
+   * <code>int64 cached_input = 2 [json_name = "cachedInput"];</code>
    * @return The cachedInput.
    */
   long getCachedInput();
 
   /**
-   * <code>int64 output = 3;</code>
+   * <code>int64 output = 3 [json_name = "output"];</code>
    * @return The output.
    */
   long getOutput();
 
   /**
-   * <code>int64 context = 4;</code>
+   * <code>int64 context = 4 [json_name = "context"];</code>
    * @return The context.
    */
   long getContext();
 
   /**
-   * <code>int64 window = 5;</code>
+   * <code>int64 window = 5 [json_name = "window"];</code>
    * @return The window.
    */
   long getWindow();
@@ -45,7 +45,7 @@ public interface UsageOrBuilder extends
    * the shortest window first
    * </pre>
    *
-   * <code>repeated .mako.v2.RateLimit limits = 6;</code>
+   * <code>repeated .mako.v2.RateLimit limits = 6 [json_name = "limits"];</code>
    */
   java.util.List<dev.ironpark.mako.v2.RateLimit> 
       getLimitsList();
@@ -54,7 +54,7 @@ public interface UsageOrBuilder extends
    * the shortest window first
    * </pre>
    *
-   * <code>repeated .mako.v2.RateLimit limits = 6;</code>
+   * <code>repeated .mako.v2.RateLimit limits = 6 [json_name = "limits"];</code>
    */
   dev.ironpark.mako.v2.RateLimit getLimits(int index);
   /**
@@ -62,7 +62,7 @@ public interface UsageOrBuilder extends
    * the shortest window first
    * </pre>
    *
-   * <code>repeated .mako.v2.RateLimit limits = 6;</code>
+   * <code>repeated .mako.v2.RateLimit limits = 6 [json_name = "limits"];</code>
    */
   int getLimitsCount();
 
@@ -72,7 +72,7 @@ public interface UsageOrBuilder extends
    * agent names them: "claude-opus-5-5", "high"; "" where it says none.
    * </pre>
    *
-   * <code>string model = 7;</code>
+   * <code>string model = 7 [json_name = "model"];</code>
    * @return The model.
    */
   java.lang.String getModel();
@@ -82,19 +82,19 @@ public interface UsageOrBuilder extends
    * agent names them: "claude-opus-5-5", "high"; "" where it says none.
    * </pre>
    *
-   * <code>string model = 7;</code>
+   * <code>string model = 7 [json_name = "model"];</code>
    * @return The bytes for model.
    */
   com.google.protobuf.ByteString
       getModelBytes();
 
   /**
-   * <code>string effort = 8;</code>
+   * <code>string effort = 8 [json_name = "effort"];</code>
    * @return The effort.
    */
   java.lang.String getEffort();
   /**
-   * <code>string effort = 8;</code>
+   * <code>string effort = 8 [json_name = "effort"];</code>
    * @return The bytes for effort.
    */
   com.google.protobuf.ByteString
@@ -107,7 +107,7 @@ public interface UsageOrBuilder extends
    * "bypassPermissions"; "" where it says none.
    * </pre>
    *
-   * <code>string permission_mode = 9;</code>
+   * <code>string permission_mode = 9 [json_name = "permissionMode"];</code>
    * @return The permissionMode.
    */
   java.lang.String getPermissionMode();
@@ -118,7 +118,7 @@ public interface UsageOrBuilder extends
    * "bypassPermissions"; "" where it says none.
    * </pre>
    *
-   * <code>string permission_mode = 9;</code>
+   * <code>string permission_mode = 9 [json_name = "permissionMode"];</code>
    * @return The bytes for permissionMode.
    */
   com.google.protobuf.ByteString
@@ -129,7 +129,7 @@ public interface UsageOrBuilder extends
    * cost_usd is the estimated spend in US dollars when the agent reports one.
    * </pre>
    *
-   * <code>double cost_usd = 10;</code>
+   * <code>double cost_usd = 10 [json_name = "costUsd"];</code>
    * @return The costUsd.
    */
   double getCostUsd();
@@ -140,7 +140,7 @@ public interface UsageOrBuilder extends
    * known (revision 52).
    * </pre>
    *
-   * <code>optional bool fast_mode = 11;</code>
+   * <code>optional bool fast_mode = 11 [json_name = "fastMode"];</code>
    * @return Whether the fastMode field is set.
    */
   boolean hasFastMode();
@@ -150,7 +150,7 @@ public interface UsageOrBuilder extends
    * known (revision 52).
    * </pre>
    *
-   * <code>optional bool fast_mode = 11;</code>
+   * <code>optional bool fast_mode = 11 [json_name = "fastMode"];</code>
    * @return The fastMode.
    */
   boolean getFastMode();

@@ -750,7 +750,15 @@ func (m *model) forgetTabs(gone func(id string) bool) {
 			m.dropConn(id)
 		}
 	}
-	maps.DeleteFunc(m.chats, func(id string, _ *chatState) bool { return gone(id) })
+	maps.DeleteFunc(m.chats, func(id string, st *chatState) bool {
+		if !gone(id) {
+			return false
+		}
+		if st != nil && st.side != nil {
+			st.side.close()
+		}
+		return true
+	})
 	maps.DeleteFunc(m.launches, func(id string, _ *launchState) bool { return gone(id) })
 	maps.DeleteFunc(m.usages, func(id string, _ *usageState) bool { return gone(id) })
 	maps.DeleteFunc(m.redials, func(id string, _ redial) bool { return gone(id) })

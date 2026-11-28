@@ -3,13 +3,44 @@ package agent
 import (
 	"regexp"
 	"strings"
+	"unicode"
 )
 
-// NormalizeSideQuestion collapses a multi-line side question into a single
-// trimmed line suitable for submitting as a slash command argument.
+var sideControlSeq = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[P^_][^\x1b]*\x1b\\`)
+
+// NormalizeSideQuestion sanitizes and collapses a side question into a single
+// trimmed line suitable for submitting as a slash command argument, stripping
+// terminal escape sequences (CSI/OSC/DCS) and all raw control characters (such
+// as Ctrl-C, EOF, or bare ESC).
 func NormalizeSideQuestion(question string) string {
-	fields := strings.Fields(question)
+	clean := sideControlSeq.ReplaceAllString(question, "")
+	var b strings.Builder
+	b.Grow(len(clean))
+	for _, r := range clean {
+		switch {
+		case unicode.IsSpace(r):
+			b.WriteByte(' ')
+		case unicode.IsControl(r):
+			// Drop raw control characters (\x00-\x1f, \x7f, \x80-\x9f).
+		default:
+			b.WriteRune(r)
+		}
+	}
+	fields := strings.Fields(b.String())
 	return strings.Join(fields, " ")
+}
+
+// HasSideOverlayFrame reports whether line begins with a TUI overlay vertical
+// frame/accent bar (│, ┃, or ║).
+func HasSideOverlayFrame(line string) bool {
+	s := strings.TrimSpace(line)
+	return strings.HasPrefix(s, "│") || strings.HasPrefix(s, "┃") || strings.HasPrefix(s, "║")
+}
+
+// IsHorizontalBorder reports whether line consists solely of box-drawing
+// horizontal border glyphs and spaces.
+func IsHorizontalBorder(line string) bool {
+	return isHorizontalBorder(strings.TrimSpace(line))
 }
 
 var (

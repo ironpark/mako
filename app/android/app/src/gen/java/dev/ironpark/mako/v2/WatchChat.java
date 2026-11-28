@@ -29,7 +29,7 @@ public  final class WatchChat extends
   public static final int NODE_ID_FIELD_NUMBER = 1;
   private java.lang.String nodeId_;
   /**
-   * <code>string node_id = 1;</code>
+   * <code>string node_id = 1 [json_name = "nodeId"];</code>
    * @return The nodeId.
    */
   @java.lang.Override
@@ -37,7 +37,7 @@ public  final class WatchChat extends
     return nodeId_;
   }
   /**
-   * <code>string node_id = 1;</code>
+   * <code>string node_id = 1 [json_name = "nodeId"];</code>
    * @return The bytes for nodeId.
    */
   @java.lang.Override
@@ -46,7 +46,7 @@ public  final class WatchChat extends
     return com.google.protobuf.ByteString.copyFromUtf8(nodeId_);
   }
   /**
-   * <code>string node_id = 1;</code>
+   * <code>string node_id = 1 [json_name = "nodeId"];</code>
    * @param value The nodeId to set.
    */
   private void setNodeId(
@@ -56,14 +56,14 @@ public  final class WatchChat extends
     nodeId_ = value;
   }
   /**
-   * <code>string node_id = 1;</code>
+   * <code>string node_id = 1 [json_name = "nodeId"];</code>
    */
   private void clearNodeId() {
 
     nodeId_ = getDefaultInstance().getNodeId();
   }
   /**
-   * <code>string node_id = 1;</code>
+   * <code>string node_id = 1 [json_name = "nodeId"];</code>
    * @param value The bytes for nodeId to set.
    */
   private void setNodeIdBytes(
@@ -76,7 +76,7 @@ public  final class WatchChat extends
   public static final int SESSION_ID_FIELD_NUMBER = 2;
   private java.lang.String sessionId_;
   /**
-   * <code>string session_id = 2;</code>
+   * <code>string session_id = 2 [json_name = "sessionId"];</code>
    * @return The sessionId.
    */
   @java.lang.Override
@@ -84,7 +84,7 @@ public  final class WatchChat extends
     return sessionId_;
   }
   /**
-   * <code>string session_id = 2;</code>
+   * <code>string session_id = 2 [json_name = "sessionId"];</code>
    * @return The bytes for sessionId.
    */
   @java.lang.Override
@@ -93,7 +93,7 @@ public  final class WatchChat extends
     return com.google.protobuf.ByteString.copyFromUtf8(sessionId_);
   }
   /**
-   * <code>string session_id = 2;</code>
+   * <code>string session_id = 2 [json_name = "sessionId"];</code>
    * @param value The sessionId to set.
    */
   private void setSessionId(
@@ -103,14 +103,14 @@ public  final class WatchChat extends
     sessionId_ = value;
   }
   /**
-   * <code>string session_id = 2;</code>
+   * <code>string session_id = 2 [json_name = "sessionId"];</code>
    */
   private void clearSessionId() {
 
     sessionId_ = getDefaultInstance().getSessionId();
   }
   /**
-   * <code>string session_id = 2;</code>
+   * <code>string session_id = 2 [json_name = "sessionId"];</code>
    * @param value The bytes for sessionId to set.
    */
   private void setSessionIdBytes(
@@ -127,7 +127,7 @@ public  final class WatchChat extends
    * a subagent of the session's, "" for its own
    * </pre>
    *
-   * <code>string agent = 3;</code>
+   * <code>string agent = 3 [json_name = "agent"];</code>
    * @return The agent.
    */
   @java.lang.Override
@@ -139,7 +139,7 @@ public  final class WatchChat extends
    * a subagent of the session's, "" for its own
    * </pre>
    *
-   * <code>string agent = 3;</code>
+   * <code>string agent = 3 [json_name = "agent"];</code>
    * @return The bytes for agent.
    */
   @java.lang.Override
@@ -152,7 +152,7 @@ public  final class WatchChat extends
    * a subagent of the session's, "" for its own
    * </pre>
    *
-   * <code>string agent = 3;</code>
+   * <code>string agent = 3 [json_name = "agent"];</code>
    * @param value The agent to set.
    */
   private void setAgent(
@@ -166,7 +166,7 @@ public  final class WatchChat extends
    * a subagent of the session's, "" for its own
    * </pre>
    *
-   * <code>string agent = 3;</code>
+   * <code>string agent = 3 [json_name = "agent"];</code>
    */
   private void clearAgent() {
 
@@ -177,7 +177,7 @@ public  final class WatchChat extends
    * a subagent of the session's, "" for its own
    * </pre>
    *
-   * <code>string agent = 3;</code>
+   * <code>string agent = 3 [json_name = "agent"];</code>
    * @param value The bytes for agent to set.
    */
   private void setAgentBytes(
@@ -292,7 +292,7 @@ public  final class WatchChat extends
 
 
     /**
-     * <code>string node_id = 1;</code>
+     * <code>string node_id = 1 [json_name = "nodeId"];</code>
      * @return The nodeId.
      */
     @java.lang.Override
@@ -300,7 +300,7 @@ public  final class WatchChat extends
       return instance.getNodeId();
     }
     /**
-     * <code>string node_id = 1;</code>
+     * <code>string node_id = 1 [json_name = "nodeId"];</code>
      * @return The bytes for nodeId.
      */
     @java.lang.Override
@@ -309,7 +309,7 @@ public  final class WatchChat extends
       return instance.getNodeIdBytes();
     }
     /**
-     * <code>string node_id = 1;</code>
+     * <code>string node_id = 1 [json_name = "nodeId"];</code>
      * @param value The nodeId to set.
      * @return This builder for chaining.
      */
@@ -320,7 +320,7 @@ public  final class WatchChat extends
       return this;
     }
     /**
-     * <code>string node_id = 1;</code>
+     * <code>string node_id = 1 [json_name = "nodeId"];</code>
      * @return This builder for chaining.
      */
     public Builder clearNodeId() {
@@ -329,7 +329,7 @@ public  final class WatchChat extends
       return this;
     }
     /**
-     * <code>string node_id = 1;</code>
+     * <code>string node_id = 1 [json_name = "nodeId"];</code>
      * @param value The bytes for nodeId to set.
      * @return This builder for chaining.
      */
@@ -341,7 +341,7 @@ public  final class WatchChat extends
     }
 
     /**
-     * <code>string session_id = 2;</code>
+     * <code>string session_id = 2 [json_name = "sessionId"];</code>
      * @return The sessionId.
      */
     @java.lang.Override
@@ -349,7 +349,7 @@ public  final class WatchChat extends
       return instance.getSessionId();
     }
     /**
-     * <code>string session_id = 2;</code>
+     * <code>string session_id = 2 [json_name = "sessionId"];</code>
      * @return The bytes for sessionId.
      */
     @java.lang.Override
@@ -358,7 +358,7 @@ public  final class WatchChat extends
       return instance.getSessionIdBytes();
     }
     /**
-     * <code>string session_id = 2;</code>
+     * <code>string session_id = 2 [json_name = "sessionId"];</code>
      * @param value The sessionId to set.
      * @return This builder for chaining.
      */
@@ -369,7 +369,7 @@ public  final class WatchChat extends
       return this;
     }
     /**
-     * <code>string session_id = 2;</code>
+     * <code>string session_id = 2 [json_name = "sessionId"];</code>
      * @return This builder for chaining.
      */
     public Builder clearSessionId() {
@@ -378,7 +378,7 @@ public  final class WatchChat extends
       return this;
     }
     /**
-     * <code>string session_id = 2;</code>
+     * <code>string session_id = 2 [json_name = "sessionId"];</code>
      * @param value The bytes for sessionId to set.
      * @return This builder for chaining.
      */
@@ -394,7 +394,7 @@ public  final class WatchChat extends
      * a subagent of the session's, "" for its own
      * </pre>
      *
-     * <code>string agent = 3;</code>
+     * <code>string agent = 3 [json_name = "agent"];</code>
      * @return The agent.
      */
     @java.lang.Override
@@ -406,7 +406,7 @@ public  final class WatchChat extends
      * a subagent of the session's, "" for its own
      * </pre>
      *
-     * <code>string agent = 3;</code>
+     * <code>string agent = 3 [json_name = "agent"];</code>
      * @return The bytes for agent.
      */
     @java.lang.Override
@@ -419,7 +419,7 @@ public  final class WatchChat extends
      * a subagent of the session's, "" for its own
      * </pre>
      *
-     * <code>string agent = 3;</code>
+     * <code>string agent = 3 [json_name = "agent"];</code>
      * @param value The agent to set.
      * @return This builder for chaining.
      */
@@ -434,7 +434,7 @@ public  final class WatchChat extends
      * a subagent of the session's, "" for its own
      * </pre>
      *
-     * <code>string agent = 3;</code>
+     * <code>string agent = 3 [json_name = "agent"];</code>
      * @return This builder for chaining.
      */
     public Builder clearAgent() {
@@ -447,7 +447,7 @@ public  final class WatchChat extends
      * a subagent of the session's, "" for its own
      * </pre>
      *
-     * <code>string agent = 3;</code>
+     * <code>string agent = 3 [json_name = "agent"];</code>
      * @param value The bytes for agent to set.
      * @return This builder for chaining.
      */

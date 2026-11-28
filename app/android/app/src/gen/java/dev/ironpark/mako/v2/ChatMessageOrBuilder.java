@@ -15,7 +15,7 @@ public interface ChatMessageOrBuilder extends
    * user, assistant or tool
    * </pre>
    *
-   * <code>string role = 1;</code>
+   * <code>string role = 1 [json_name = "role"];</code>
    * @return The role.
    */
   java.lang.String getRole();
@@ -24,80 +24,80 @@ public interface ChatMessageOrBuilder extends
    * user, assistant or tool
    * </pre>
    *
-   * <code>string role = 1;</code>
+   * <code>string role = 1 [json_name = "role"];</code>
    * @return The bytes for role.
    */
   com.google.protobuf.ByteString
       getRoleBytes();
 
   /**
-   * <code>string text = 2;</code>
+   * <code>string text = 2 [json_name = "text"];</code>
    * @return The text.
    */
   java.lang.String getText();
   /**
-   * <code>string text = 2;</code>
+   * <code>string text = 2 [json_name = "text"];</code>
    * @return The bytes for text.
    */
   com.google.protobuf.ByteString
       getTextBytes();
 
   /**
-   * <code>string id = 3;</code>
+   * <code>string id = 3 [json_name = "id"];</code>
    * @return The id.
    */
   java.lang.String getId();
   /**
-   * <code>string id = 3;</code>
+   * <code>string id = 3 [json_name = "id"];</code>
    * @return The bytes for id.
    */
   com.google.protobuf.ByteString
       getIdBytes();
 
   /**
-   * <code>string tool = 4;</code>
+   * <code>string tool = 4 [json_name = "tool"];</code>
    * @return The tool.
    */
   java.lang.String getTool();
   /**
-   * <code>string tool = 4;</code>
+   * <code>string tool = 4 [json_name = "tool"];</code>
    * @return The bytes for tool.
    */
   com.google.protobuf.ByteString
       getToolBytes();
 
   /**
-   * <code>string detail = 5;</code>
+   * <code>string detail = 5 [json_name = "detail"];</code>
    * @return The detail.
    */
   java.lang.String getDetail();
   /**
-   * <code>string detail = 5;</code>
+   * <code>string detail = 5 [json_name = "detail"];</code>
    * @return The bytes for detail.
    */
   com.google.protobuf.ByteString
       getDetailBytes();
 
   /**
-   * <code>string result = 6;</code>
+   * <code>string result = 6 [json_name = "result"];</code>
    * @return The result.
    */
   java.lang.String getResult();
   /**
-   * <code>string result = 6;</code>
+   * <code>string result = 6 [json_name = "result"];</code>
    * @return The bytes for result.
    */
   com.google.protobuf.ByteString
       getResultBytes();
 
   /**
-   * <code>bool output = 7;</code>
+   * <code>bool output = 7 [json_name = "output"];</code>
    * @return The output.
    */
   boolean getOutput();
 
   /**
-   * <code>bool error = 8;</code>
+   * <code>bool error = 8 [json_name = "error"];</code>
    * @return The error.
    */
   boolean getError();
@@ -107,7 +107,7 @@ public interface ChatMessageOrBuilder extends
    * a call not answered yet
    * </pre>
    *
-   * <code>bool pending = 9;</code>
+   * <code>bool pending = 9 [json_name = "pending"];</code>
    * @return The pending.
    */
   boolean getPending();
@@ -118,7 +118,7 @@ public interface ChatMessageOrBuilder extends
    * protocol's Tool kinds, "" for a tool the agent's driver does not know.
    * </pre>
    *
-   * <code>string kind = 10;</code>
+   * <code>string kind = 10 [json_name = "kind"];</code>
    * @return The kind.
    */
   java.lang.String getKind();
@@ -128,7 +128,7 @@ public interface ChatMessageOrBuilder extends
    * protocol's Tool kinds, "" for a tool the agent's driver does not know.
    * </pre>
    *
-   * <code>string kind = 10;</code>
+   * <code>string kind = 10 [json_name = "kind"];</code>
    * @return The bytes for kind.
    */
   com.google.protobuf.ByteString
@@ -139,7 +139,7 @@ public interface ChatMessageOrBuilder extends
    * a command's, when its agent says
    * </pre>
    *
-   * <code>optional int32 exit_code = 11;</code>
+   * <code>optional int32 exit_code = 11 [json_name = "exitCode"];</code>
    * @return Whether the exitCode field is set.
    */
   boolean hasExitCode();
@@ -148,7 +148,7 @@ public interface ChatMessageOrBuilder extends
    * a command's, when its agent says
    * </pre>
    *
-   * <code>optional int32 exit_code = 11;</code>
+   * <code>optional int32 exit_code = 11 [json_name = "exitCode"];</code>
    * @return The exitCode.
    */
   int getExitCode();
@@ -159,7 +159,7 @@ public interface ChatMessageOrBuilder extends
    * message holds: those its log held inline, kept as files there.
    * </pre>
    *
-   * <code>repeated string images = 12;</code>
+   * <code>repeated string images = 12 [json_name = "images"];</code>
    * @return A list containing the images.
    */
   java.util.List<java.lang.String>
@@ -170,7 +170,7 @@ public interface ChatMessageOrBuilder extends
    * message holds: those its log held inline, kept as files there.
    * </pre>
    *
-   * <code>repeated string images = 12;</code>
+   * <code>repeated string images = 12 [json_name = "images"];</code>
    * @return The count of images.
    */
   int getImagesCount();
@@ -180,7 +180,7 @@ public interface ChatMessageOrBuilder extends
    * message holds: those its log held inline, kept as files there.
    * </pre>
    *
-   * <code>repeated string images = 12;</code>
+   * <code>repeated string images = 12 [json_name = "images"];</code>
    * @param index The index of the element to return.
    * @return The images at the given index.
    */
@@ -191,7 +191,7 @@ public interface ChatMessageOrBuilder extends
    * message holds: those its log held inline, kept as files there.
    * </pre>
    *
-   * <code>repeated string images = 12;</code>
+   * <code>repeated string images = 12 [json_name = "images"];</code>
    * @param index The index of the element to return.
    * @return The images at the given index.
    */
@@ -204,7 +204,7 @@ public interface ChatMessageOrBuilder extends
    * none for other calls.
    * </pre>
    *
-   * <code>repeated .mako.v2.Question questions = 13;</code>
+   * <code>repeated .mako.v2.Question questions = 13 [json_name = "questions"];</code>
    */
   java.util.List<dev.ironpark.mako.v2.Question> 
       getQuestionsList();
@@ -214,7 +214,7 @@ public interface ChatMessageOrBuilder extends
    * none for other calls.
    * </pre>
    *
-   * <code>repeated .mako.v2.Question questions = 13;</code>
+   * <code>repeated .mako.v2.Question questions = 13 [json_name = "questions"];</code>
    */
   dev.ironpark.mako.v2.Question getQuestions(int index);
   /**
@@ -223,7 +223,7 @@ public interface ChatMessageOrBuilder extends
    * none for other calls.
    * </pre>
    *
-   * <code>repeated .mako.v2.Question questions = 13;</code>
+   * <code>repeated .mako.v2.Question questions = 13 [json_name = "questions"];</code>
    */
   int getQuestionsCount();
 }
