@@ -229,6 +229,12 @@ type model struct {
 	RepoTrust   *ggui.StateValue[repoTrustAsk]
 	AgentsSplit *ggui.StateValue[float64] // the agents panel's agents over its messages
 
+	// repoHooksNoted are the repositories' hooks files the node answered
+	// for, by node and file, when; repoHooksAsking those it is asked of
+	// now. See repohooks.go. UI goroutine only.
+	repoHooksNoted  map[string]time.Time
+	repoHooksAsking map[string]bool
+
 	SidebarOpen *ggui.StateValue[bool]
 	SidebarPage *ggui.StateValue[string] // "" for Projects/Agents, or "plugin:<id>/<block>" for a sidebar plugin page
 	DetailsOpen *ggui.StateValue[bool]
@@ -916,6 +922,7 @@ func (m *model) startSession(tab string, f newSession) {
 		if !isShellTarget(f.Agent) {
 			m.lastAgent = f.Agent
 		}
+		m.noteRepoHooks(info)
 		sessions := slices.Clone(ggui.Peek(m.Sessions))
 		m.Sessions.Set(append(sessions, info))
 		m.noteSkippedHooks(info)

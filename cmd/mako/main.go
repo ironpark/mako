@@ -553,6 +553,7 @@ func runAgent(ctx context.Context, c *client.Client, nodeID, project string, use
 	if err != nil {
 		return err
 	}
+	fmt.Fprint(os.Stderr, repoHooksNotice(ctx, c.RepoTrust, nodeID, info))
 	fmt.Fprintf(os.Stderr, "[mako] session %s on %s\r\n", info.GetId(), short(info.GetNodeId()))
 	fmt.Fprint(os.Stderr, skippedHooksNotice(nodeID, info.GetWorktree()))
 	return c.Attach(ctx, &protocol.Attach{SessionId: info.GetId(), NodeId: nodeID, Replay: false})

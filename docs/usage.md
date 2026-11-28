@@ -553,6 +553,91 @@ those given, and a wrong call is not sent. A template not for the session's
 agent is not listed, and a `//` draft naming no template is sent as typed.
 <!-- /prompttmpl:reference -->
 
+### Lifecycle hooks
+
+Lifecycle hooks are shell commands that mako runs on the events of an
+agent's session:
+
+- `on_session_start` runs once, when mako starts a new session. It does
+  not run again when a session wakes from sleep, when mako resumes a
+  saved session (after the daemon restarts, for example), or when you
+  rewind a conversation into a new session.
+- `on_turn_done` runs when the agent ends a turn: once for each turn,
+  even when the agent tells mako of the turn's end more than once. Each
+  agent in the table above, other than the shell, tells mako when a turn
+  ends.
+- `on_session_end` runs when the agent's session ends by itself. Claude,
+  Codex (with its hooks feature), pi, oh-my-pi and OmO tell mako so.
+  Claude also does on `/clear`, which starts a new conversation. For the
+  other agents, agy and opencode among them, and for an agent that
+  crashes, it runs when the agent's program exits. It does not run when
+  you close a session, when mako puts a session to sleep, or when the
+  daemon stops: then mako stops the agent's program itself.
+
+No lifecycle hook runs for a plain shell session. Your own hooks are in
+`hooks.json` beside `config.json`:
+
+```json
+[
+  {"name": "format", "event": "on_turn_done", "command": "gofmt -w .", "agents": ["claude", "codex"]},
+  {"event": "on_session_end", "command": "say done", "timeout_sec": 10, "enabled": false}
+]
+```
+
+A repository can keep its own in `.mako/hooks.toml` at its root:
+
+```toml
+[[hook]]
+event = "on_turn_done"
+command = "make lint"
+```
+
+`agents` limits a hook to those agents' sessions; left out, or with `"*"`,
+it runs for every agent. `enabled = false` keeps a hook without running
+it. A file with a field mako does not know, a hook without a known event
+or a command, a negative `timeout_sec`, or anything after the array runs
+none of its hooks, not even the good ones, and the daemon's log says why.
+
+A hook runs with `sh -c` (`cmd /C` on Windows) in the session's folder.
+Your own hooks run first, one after another. A session's hooks run one
+event at a time, in the order mako hears of its events. Each hook gets
+`AGENT_MAKO_SESSION`, `AGENT_MAKO_AGENT`, `AGENT_MAKO_PROJECT`,
+`AGENT_MAKO_EVENT` and `AGENT_MAKO_BRANCH` in its environment, never in
+its command. The branch is the one checked out in the session's folder
+when the event fired. A hook runs for `timeout_sec` seconds at most: 30
+when not set, and never more than 300. When its command exits or times
+out, mako kills what the command left running. Mako keeps the first 16
+KiB of a hook's output. If the hook fails, the daemon's log shows that
+output. Hooks run in the background: a hook that fails, hangs or times out
+does not stop or hold the session or its agent. When the daemon stops, it
+kills the hooks that are running.
+
+On Windows, two things are different:
+
+- `cmd` puts the value of a variable that the command names as
+  `%AGENT_MAKO_BRANCH%` (or `%NAME:...%`, or `!NAME!`) into the command's
+  text before it runs the command. A branch can be named `x&calc`, so a
+  value with `&`, `|`, `<`, `>`, `^`, `"`, `%`, `!`, `(` or `)` would run
+  as commands. Mako does not run a hook whose command names such a value
+  that way, and the daemon's log says why. A program or script that the
+  command runs can still read the value from its environment.
+- Mako kills only `cmd` when the command exits or times out. The programs
+  that `cmd` started keep running, and mako stops reading their output 2
+  seconds after `cmd` ends.
+
+A repository's hooks run with your permissions, so mako runs them only
+after you trust `.mako/hooks.toml` as it reads (see
+[Repository commands](#repository-commands)). Mako reads the file from
+the main work tree of the repository, also for a session in a folder of
+it or in another worktree of it, so one trust covers them all. A folder
+whose `.git` points into a repository that does not list it as one of
+its worktrees is a repository of its own, and does not run that
+repository's hooks. Until you
+trust it, and again after it changes, mako runs your own hooks but none
+of the file's. The app and `mako run` then tell you so, with the command
+that trusts it. Set `MAKO_NO_LIFECYCLE_HOOKS=1` in the daemon's
+environment to run no hooks at all.
+
 ## Security
 
 - **Vouch with your SSH key.** Each machine vouches with its SSH key,
