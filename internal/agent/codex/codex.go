@@ -286,6 +286,24 @@ func SplitRemoteLaunch(command []string) RemoteLaunchSplit {
 				out.TUIArgs = append(out.TUIArgs, name, v)
 			}
 		default:
+			// Handle attached short flags (-s<val>, -c<val>) so WithoutOwnSandbox
+			// overrides like -sdanger-full-access or -csandbox_mode=... do not
+			// leak into TUIArgs (which `codex --remote ... resume` rejects).
+			// Note: -s=... and -c=... are already handled above since name == "-s"/"-c".
+			if !strings.HasPrefix(arg, "--") && len(arg) > 2 {
+				switch arg[:2] {
+				case "-s":
+					out.Sandbox = arg[2:]
+					continue
+				case "-c":
+					v := arg[2:]
+					out.ServerArgs = append(out.ServerArgs, "-c", v)
+					if tier, ok := parseServiceTierConfig(v); ok {
+						out.ServiceTier = tier
+					}
+					continue
+				}
+			}
 			out.TUIArgs = append(out.TUIArgs, arg)
 		}
 	}

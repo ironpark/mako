@@ -277,6 +277,24 @@ func TestWithoutOwnSandbox(t *testing.T) {
 	if want := []string{"codex", "-s", FullAccess, "-c", full, "--approve-for-me"}; !slices.Equal(got, want) {
 		t.Fatalf("WithoutOwnSandboxTopLevel = %q\nwant %q", got, want)
 	}
+	// Attached -s<val> and -c<val> (no space) rewritten by WithoutOwnSandbox
+	// must be recognized by SplitRemoteLaunch without leaking -sdanger-full-access
+	// into TUIArgs (which `codex --remote ... resume` rejects).
+	attached := SplitRemoteLaunch(WithoutOwnSandboxTopLevel([]string{
+		"codex", "-sread-only", `-csandbox_mode="read-only"`, "resume", "01a1fa9c-4bba-78b2-8feb-b560a85e0978",
+	}))
+	if attached.SkipRemote || attached.Sandbox != FullAccess {
+		t.Fatalf("attached split = %+v, want Sandbox=%q", attached, FullAccess)
+	}
+	if len(attached.TUIArgs) != 0 {
+		t.Fatalf("attached -s/-c leaked into TUIArgs: %q", attached.TUIArgs)
+	}
+	if !slices.Equal(attached.NewTUIArgs, []string{"-s", FullAccess}) {
+		t.Fatalf("attached NewTUIArgs = %q", attached.NewTUIArgs)
+	}
+	if !slices.Contains(attached.ServerArgs, full) {
+		t.Fatalf("attached ServerArgs = %q, want %q", attached.ServerArgs, full)
+	}
 }
 
 func TestOneShotReadsNoLinkOutOfItsFolder(t *testing.T) {
