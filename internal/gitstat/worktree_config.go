@@ -666,7 +666,7 @@ func runWorktreeHook(ctx context.Context, reserve time.Duration, wtPath, repo, b
 
 // cmdSpecial are the characters cmd reads as its own in a line, after it
 // puts in the values of the variables the line names as %NAME%.
-const cmdSpecial = "&|<>^%!\"()"
+const cmdSpecial = "&|<>^%!\"()\r\n"
 
 // cmdSafe refuses a branch, as vals are, with a character cmd reads as its
 // own: a hook that names one as %MAKO_WORKTREE_BRANCH% would run what
@@ -675,7 +675,7 @@ const cmdSpecial = "&|<>^%!\"()"
 func cmdSafe(vals ...string) error {
 	for _, v := range vals {
 		if i := strings.IndexAny(v, cmdSpecial); i >= 0 {
-			return fmt.Errorf("%q has %q, which cmd would read as its own: name the branch without any of %s to run the repository's commands on Windows", v, v[i], cmdSpecial)
+			return fmt.Errorf("%q has %q, which cmd would read as its own: name the branch without any of %s or newlines to run the repository's commands on Windows", v, v[i], strings.TrimRight(cmdSpecial, "\r\n"))
 		}
 	}
 	return nil

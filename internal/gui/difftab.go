@@ -139,6 +139,9 @@ func (m *model) openDiffIn(sw *spaceWindowState, from diffTab, f *protocol.GitFi
 		m.openDiffFrom(from, f, false)
 		return
 	}
+	if sw.sidebarPage != nil && ggui.Peek(sw.sidebarPage) != "" {
+		sw.sidebarPage.Set("")
+	}
 	id := m.putDiff(from, f, false)
 	sw.focusGroup.Set(m.activateTabInKey(sw.peekLayoutKey(), ggui.Peek(sw.focusGroup), id))
 	m.readDiffFrom(id, from)

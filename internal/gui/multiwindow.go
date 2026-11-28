@@ -125,6 +125,10 @@ func (m *model) closeAllSecondaryWindows() {
 			m.unregisterSecondaryWindow(sw.win)
 			sw.win.Close()
 		}
+		if ggui.Peek(m.Races.Owner) == id {
+			m.Races.Open.Set(false)
+			m.Races.Owner.Set("")
+		}
 	}
 	if len(ggui.Peek(m.DetachedPanes)) > 0 {
 		m.DetachedPanes.Set(map[paneRef]bool{})
@@ -841,6 +845,10 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 		if ggui.Peek(m.Confirmation).Owner == spaceID {
 			m.Confirmation.Set(confirmation{})
 		}
+		if ggui.Peek(m.Races.Owner) == spaceID {
+			m.Races.Open.Set(false)
+			m.Races.Owner.Set("")
+		}
 		m.repoTrustClosed(spaceID)
 		sw.toaster.Close()
 		m.dockOwnedPanes(sw)
@@ -917,6 +925,10 @@ func (m *model) closeSpaceWindow(spaceID string) {
 	}
 	if ggui.Peek(m.Confirmation).Owner == spaceID {
 		m.Confirmation.Set(confirmation{})
+	}
+	if ggui.Peek(m.Races.Owner) == spaceID {
+		m.Races.Open.Set(false)
+		m.Races.Owner.Set("")
 	}
 	m.repoTrustClosed(spaceID)
 	sw.toaster.Close()

@@ -343,9 +343,9 @@ func ended(ctx context.Context, err error, timeout time.Duration) error {
 const cmdSyntax = "&|<>^\"%!()\r\n"
 
 // cmdExpandsUnsafe is the variable of env, and its value, that command
-// names as cmd expands it into the command's text (%NAME%, %NAME:…% or
-// !NAME!) while the value holds cmd's syntax; "" when there is none. A
-// branch may be named x&calc, and a folder R&D.
+// names as cmd expands it into the command's text (%NAME%, %NAME:…%,
+// !NAME! or !NAME:…!) while the value holds cmd's syntax; "" when there is
+// none. A branch may be named x&calc, and a folder R&D.
 func cmdExpandsUnsafe(command string, env []string) (name, value string) {
 	upper := strings.ToUpper(command)
 	for _, kv := range env {
@@ -354,7 +354,7 @@ func cmdExpandsUnsafe(command string, env []string) (name, value string) {
 			continue
 		}
 		name = strings.ToUpper(name)
-		for _, ref := range []string{"%" + name + "%", "%" + name + ":", "!" + name + "!"} {
+		for _, ref := range []string{"%" + name + "%", "%" + name + ":", "!" + name + "!", "!" + name + ":"} {
 			if strings.Contains(upper, ref) {
 				return name, value
 			}
