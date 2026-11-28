@@ -3,9 +3,14 @@
 package daemon
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,8 +20,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
+	"github.com/ironpark/mako/internal/pathscope"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/sandbox"
 )
@@ -193,10 +200,13 @@ func TestASandboxedSessionReachesOnlyTheSandbox(t *testing.T) {
 	d := New(&config.Config{NodeID: "node"}, slog.New(slog.DiscardHandler))
 	d.sessionMu.Lock()
 	d.saved = map[string]savedSession{
-		"parent":  {Info: &protocol.SessionInfo{Id: "parent"}},
-		"peer":    {Info: &protocol.SessionInfo{Id: "peer"}},
-		"boxed":   {Info: &protocol.SessionInfo{Id: "boxed"}, ParentID: "parent", Sandbox: agentspec.SandboxWorkspace},
-		"sibling": {Info: &protocol.SessionInfo{Id: "sibling"}, ParentID: "parent", Sandbox: agentspec.SandboxWorkspace},
+		"parent":     {Info: &protocol.SessionInfo{Id: "parent"}},
+		"peer":       {Info: &protocol.SessionInfo{Id: "peer"}},
+		"boxed":      {Info: &protocol.SessionInfo{Id: "boxed"}, ParentID: "parent", Sandbox: agentspec.SandboxWorkspace},
+		"sibling":    {Info: &protocol.SessionInfo{Id: "sibling"}, ParentID: "parent", Sandbox: agentspec.SandboxWorkspace},
+		"ssh-peer":   {Info: &protocol.SessionInfo{Id: "ssh-peer"}, Sandbox: agentspec.SandboxWorkspaceSSH},
+		"ssh-parent": {Info: &protocol.SessionInfo{Id: "ssh-parent"}, Sandbox: agentspec.SandboxWorkspaceSSH},
+		"ssh-child":  {Info: &protocol.SessionInfo{Id: "ssh-child"}, ParentID: "ssh-parent", Sandbox: agentspec.SandboxWorkspace},
 	}
 	d.sessionMu.Unlock()
 	for _, c := range []struct {
@@ -204,17 +214,27 @@ func TestASandboxedSessionReachesOnlyTheSandbox(t *testing.T) {
 		message  bool
 		ok       bool
 	}{
-		{"boxed", "parent", true, true},   // it reports to its parent
-		{"boxed", "parent", false, false}, // but does not read it
-		{"boxed", "peer", true, false},    // nor tells another what to do
-		{"boxed", "peer", false, false},   // nor reads it
-		{"boxed", "remote", true, false},  // nor reaches another node's
-		{"boxed", "sibling", true, true},  // in the sandbox, it may
-		{"boxed", "sibling", false, true}, //
-		{"peer", "boxed", true, true},     // and outside it, all may
-		{"parent", "peer", false, true},   //
-		{"sibling", "boxed", false, true}, //
-		{"boxed", "", true, false},        //
+		{"boxed", "parent", true, true},           // it reports to its parent
+		{"boxed", "parent", false, false},         // but does not read it
+		{"boxed", "peer", true, false},            // nor tells another what to do
+		{"boxed", "peer", false, false},           // nor reads it
+		{"boxed", "remote", true, false},          // nor reaches another node's
+		{"boxed", "sibling", true, true},          // in the same sandbox tier, it may
+		{"boxed", "sibling", false, true},         //
+		{"boxed", "ssh-peer", true, false},        // workspace cannot message workspace-ssh
+		{"boxed", "ssh-peer", false, false},       // workspace cannot read workspace-ssh
+		{"ssh-child", "ssh-parent", true, true},   // child may message its workspace-ssh parent
+		{"ssh-child", "ssh-parent", false, false}, // but cannot read its workspace-ssh parent
+		{"ssh-peer", "boxed", true, true},         // workspace-ssh may reach narrower workspace
+		{"ssh-peer", "boxed", false, true},        //
+		{"ssh-peer", "ssh-parent", true, true},    // workspace-ssh may reach workspace-ssh
+		{"ssh-peer", "ssh-parent", false, true},   //
+		{"ssh-peer", "peer", true, false},         // workspace-ssh cannot reach unsandboxed peer
+		{"ssh-peer", "peer", false, false},        //
+		{"peer", "boxed", true, true},             // and outside it, all may
+		{"parent", "peer", false, true},           //
+		{"sibling", "boxed", false, true},         //
+		{"boxed", "", true, false},                //
 	} {
 		err := d.sandboxReach(c.from, c.to, c.message)
 		if (err == nil) != c.ok {
@@ -409,5 +429,596 @@ func TestASandboxedSessionReadsItsOwnHookTokenOnly(t *testing.T) {
 	}
 	if err := read(filepath.Join(run, "state.json")); err == nil {
 		t.Error("the session read the run folder")
+	}
+}
+
+func TestSandboxedAgentMsgProcess(t *testing.T) {
+	if os.Getenv("MAKO_TEST_AGENT_MSG") == "" {
+		return
+	}
+	idx := slices.Index(os.Args, "--")
+	if idx < 0 || idx+1 >= len(os.Args) {
+		os.Exit(2)
+	}
+	os.Exit(runAgentMsg(os.Args[idx+1:], os.Stdin, os.Stdout, os.Stderr))
+}
+
+func TestSandboxedSessionUsesOwnMCPAndLiveTokensOnly(t *testing.T) {
+	home := t.TempDir()
+	// Short base directory so Unix sockets stay well under 104 bytes.
+	makoHome, err := os.MkdirTemp("", "mako-tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(makoHome) })
+	t.Setenv("HOME", home)
+	t.Setenv("MAKO_HOME", makoHome)
+
+	envDir := t.TempDir()
+	binDir := t.TempDir()
+	fakeClaude := filepath.Join(binDir, "claude")
+	script := `#!/bin/sh
+case "$1" in
+  --help) exit 0 ;;
+  app-server|features) exit 1 ;;
+  plugin) echo "turn.step"; exit 0 ;;
+esac
+out="` + envDir + `/${MAKO_SESSION}"
+env > "${out}.env.tmp" && mv "${out}.env.tmp" "${out}.env"
+printf '%s\n' "$@" > "${out}.args"
+exec sleep 30
+`
+	if err := os.WriteFile(fakeClaude, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeCodex := filepath.Join(binDir, "codex")
+	if err := os.WriteFile(fakeCodex, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &config.Config{NodeID: "node", Agents: map[string]agentspec.Agent{
+		"claude": {
+			Command: []string{fakeClaude},
+			Sandbox: agentspec.SandboxWorkspace,
+			Profiles: []agentspec.Profile{
+				{Name: "open", Sandbox: agentspec.SandboxOff},
+			},
+		},
+		"codex": {
+			Command: []string{fakeCodex},
+		},
+	}}
+	d := New(cfg, slog.New(slog.DiscardHandler))
+	d.dir, d.ctx, d.mcp, d.hookBinary = makoHome, t.Context(), nil, "/bin/makod"
+	if err := d.loadSessions(d.dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.projectAgents.messages.load(d.dir); err != nil {
+		t.Fatal(err)
+	}
+	run, err := d.runDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.listenHooks(t.Context(), run)
+	d.listenLive(t.Context(), run)
+	if err := d.listenAgentMCP(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.sessions.closeAll)
+
+	project := t.TempDir()
+	unsandboxed, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "claude", Profile: "open", Project: project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	codexSess, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "codex", Project: project})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify neither unsandboxed Claude nor unsandboxed Codex exposes MCP/live tokens in env or argv.
+	for _, s := range []struct {
+		name string
+		id   string
+	}{
+		{"claude-open", unsandboxed.ID()},
+		{"codex-open", codexSess.ID()},
+	} {
+		envPath := filepath.Join(envDir, s.id+".env")
+		waitForWithin(t, 5*time.Second, s.name+" did not write env", func() bool {
+			_, err := os.Stat(envPath)
+			return err == nil
+		})
+		rawEnv, _ := os.ReadFile(envPath)
+		rawArgs, _ := os.ReadFile(filepath.Join(envDir, s.id+".args"))
+		peer := d.projectAgents.peer(s.id)
+		if peer == nil {
+			t.Fatalf("%s missing agent peer", s.name)
+		}
+		for _, forbidden := range []string{
+			agentMCPTokenEnv + "=",
+			liveTokenEnv + "=",
+			"MAKO_MCP_TOKEN_MAKO=",
+			peer.token,
+			d.liveToken(s.id),
+		} {
+			if strings.Contains(string(rawEnv), forbidden) || strings.Contains(string(rawArgs), forbidden) {
+				t.Fatalf("%s leaked %q into process env/argv\nenv:\n%s\nargs:\n%s", s.name, forbidden, rawEnv, rawArgs)
+			}
+		}
+		// Token files must be 0600 inside 0700 dirs.
+		for _, tokFile := range []string{agentTokenFile(run, s.id)} {
+			if fi, err := os.Stat(tokFile); err != nil || fi.Mode().Perm() != 0o600 {
+				t.Fatalf("%s agent token file %s: %v", s.name, tokFile, err)
+			}
+			if fi, err := os.Stat(filepath.Dir(tokFile)); err != nil || fi.Mode().Perm() != 0o700 {
+				t.Fatalf("%s agent token dir: %v", s.name, err)
+			}
+		}
+	}
+	liveTokPath := liveTokenFile(run, unsandboxed.ID())
+	if fi, err := os.Stat(liveTokPath); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("live token file %s: %v", liveTokPath, err)
+	}
+	if fi, err := os.Stat(filepath.Dir(liveTokPath)); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("live token dir: %v", err)
+	}
+
+	// Verify CLI tool (mako-msg list) works via token file WITHOUT MAKO_AGENT_MCP_TOKEN in env.
+	t.Setenv("AGENT_MAKO_SESSION", unsandboxed.ID())
+	t.Setenv("MAKO_SESSION", unsandboxed.ID())
+	t.Setenv(agentMCPTokenEnv, "")
+	var outBuf, errBuf bytes.Buffer
+	if code := runAgentMsg([]string{d.projectAgents.cliSocket, "list"}, strings.NewReader(""), &outBuf, &errBuf); code != 0 {
+		t.Fatalf("mako-msg list via token file failed: code=%d out=%q err=%q", code, outBuf.String(), errBuf.String())
+	}
+
+	// Verify live endpoint accepts token read from liveTokenFile.
+	liveClient := &http.Client{
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "unix", d.liveSocket)
+			},
+		},
+	}
+	tokFromFile := readLiveToken(d.liveSocket, unsandboxed.ID())
+	if tokFromFile != d.liveToken(unsandboxed.ID()) {
+		t.Fatalf("readLiveToken = %q, want %q", tokFromFile, d.liveToken(unsandboxed.ID()))
+	}
+	liveBody, _ := json.Marshal(livePost{Session: unsandboxed.ID(), Token: tokFromFile, Step: "1:0", End: true})
+	resp, err := liveClient.Post("http://mako/live", "application/json", bytes.NewReader(liveBody))
+	if err != nil || resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("live POST with token from file = %v, %v", resp, err)
+	}
+	resp.Body.Close()
+
+	// Verify sandboxSpec grants Readable ONLY for its own token files, never another session's.
+	spec, err := d.sandboxSpec("boxed-1", "claude", agentspec.SandboxWorkspace, []string{project}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownAgentTok, otherAgentTok := agentTokenFile(run, "boxed-1"), agentTokenFile(run, unsandboxed.ID())
+	ownLiveTok, otherLiveTok := liveTokenFile(run, "boxed-1"), liveTokenFile(run, unsandboxed.ID())
+	if !slices.Contains(spec.Readable, ownAgentTok) || slices.Contains(spec.Readable, otherAgentTok) || slices.Contains(spec.Readable, filepath.Join(run, agentTokenDir)) {
+		t.Fatalf("Readable agent tokens = %q, want only %s", spec.Readable, ownAgentTok)
+	}
+	if !slices.Contains(spec.Readable, ownLiveTok) || slices.Contains(spec.Readable, otherLiveTok) || slices.Contains(spec.Readable, filepath.Join(run, liveTokenDir)) {
+		t.Fatalf("Readable live tokens = %q, want only %s", spec.Readable, ownLiveTok)
+	}
+
+	// Live macOS Seatbelt enforcement: sandboxed session can read its own MCP/live
+	// token files and CANNOT read the unsandboxed session's token files.
+	if sandbox.Supported() == nil && exec.Command("/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true").Run() == nil {
+		boxed, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "claude", Project: project})
+		if err != nil {
+			t.Fatal(err)
+		}
+		boxedSpec, err := d.sandboxSpec(boxed.ID(), "claude", agentspec.SandboxWorkspace, []string{project}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		boxedSpec.Temp = t.TempDir()
+		readBoxed := func(path string) error {
+			argv, err := sandbox.Command(*boxedSpec, []string{"/bin/cat", path})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return exec.Command(argv[0], argv[1:]...).Run()
+		}
+		if err := readBoxed(agentTokenFile(run, boxed.ID())); err != nil {
+			t.Errorf("sandboxed session cannot read its own agent token file: %v", err)
+		}
+		if err := readBoxed(liveTokenFile(run, boxed.ID())); err != nil {
+			t.Errorf("sandboxed session cannot read its own live token file: %v", err)
+		}
+		if err := readBoxed(otherAgentTok); err == nil {
+			t.Error("sandboxed session read another session's agent token file")
+		}
+		if err := readBoxed(otherLiveTok); err == nil {
+			t.Error("sandboxed session read another session's live token file")
+		}
+		if err := readBoxed(filepath.Join(run, "mcp-"+unsandboxed.ID()+".json")); err == nil {
+			t.Error("sandboxed session read another session's mcp-<id>.json")
+		}
+		// Run mako-msg (agent-msg) inside the live Seatbelt profile: succeeds
+		// for boxed's own session ID via its 0600 token file, and fails when
+		// spoofing the unsandboxed session ID.
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		runBoxedMsg := func(sessID string) ([]byte, error) {
+			argv, err := sandbox.Command(*boxedSpec, []string{exe, "-test.run=^TestSandboxedAgentMsgProcess$", "--", d.projectAgents.cliSocket, "list"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(argv[0], argv[1:]...)
+			env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+				return strings.HasPrefix(kv, "MAKO_SESSION=") ||
+					strings.HasPrefix(kv, "AGENT_MAKO_SESSION=") ||
+					strings.HasPrefix(kv, "TMPDIR=") ||
+					strings.HasPrefix(kv, agentMCPTokenEnv+"=")
+			})
+			cmd.Env = append(env, "MAKO_TEST_AGENT_MSG=1", "TMPDIR="+boxedSpec.Temp, "AGENT_MAKO_SESSION="+sessID, "MAKO_SESSION="+sessID)
+			return cmd.CombinedOutput()
+		}
+		if out, err := runBoxedMsg(boxed.ID()); err != nil || !strings.Contains(string(out), `"ok": true`) {
+			t.Errorf("sandboxed session could not run mako-msg for itself: %v\n%s", err, out)
+		}
+		if out, err := runBoxedMsg(unsandboxed.ID()); err == nil {
+			t.Errorf("sandboxed session ran mako-msg as another session:\n%s", out)
+		}
+	}
+
+	// closeSession must clean up the closed session's token files.
+	if err := d.closeSession(unsandboxed.ID()); err != nil {
+		t.Fatal(err)
+	}
+	for _, gone := range []string{agentTokenFile(run, unsandboxed.ID()), liveTokenFile(run, unsandboxed.ID()), hookTokenFile(run, unsandboxed.ID())} {
+		if _, err := os.Stat(gone); !os.IsNotExist(err) {
+			t.Errorf("closeSession left token file %s behind (err=%v)", gone, err)
+		}
+	}
+
+	// Restarting listenAgentMCP / listenLive wipes stale token files.
+	if err := d.listenAgentMCP(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	d.listenLive(t.Context(), run)
+	if entries, _ := os.ReadDir(filepath.Join(run, agentTokenDir)); len(entries) != 0 {
+		t.Errorf("listenAgentMCP did not wipe agent-tokens: %v", entries)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(run, liveTokenDir)); len(entries) != 0 {
+		t.Errorf("listenLive did not wipe live-tokens: %v", entries)
+	}
+}
+
+func TestCodexSandboxSocketLivesOutsideRunDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix socket sandbox placement is Unix-only")
+	}
+	makoHome := t.TempDir()
+	t.Setenv("MAKO_HOME", makoHome)
+	d := New(&config.Config{NodeID: "node"}, slog.New(slog.DiscardHandler))
+	run, err := d.runDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Short temp dir -> socket placed inside box.Temp, not in run/, no Writable entry needed.
+	shortTemp, err := os.MkdirTemp("", "sbx-cx-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(shortTemp) })
+	box := &sandbox.Spec{Roots: []string{t.TempDir()}, Temp: shortTemp}
+	cleanup, err := d.withCodexSocket(box)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	sock := codexSandboxSockForSpec(box)
+	if !pathscope.Within(sock, shortTemp) || pathscope.Within(sock, run) {
+		t.Fatalf("short temp codex socket = %q, want inside %q and outside %q", sock, shortTemp, run)
+	}
+	if len(box.Writable) != 0 {
+		t.Fatalf("expected no extra Writable entry when socket fits in Temp, got %q", box.Writable)
+	}
+
+	// Long temp dir -> socket placed in dedicated 0700 /tmp dir (never run/), cleaned up on close.
+	longTemp := filepath.Join(t.TempDir(), strings.Repeat("a", 90))
+	if err := os.MkdirAll(longTemp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	longBox := &sandbox.Spec{Roots: []string{t.TempDir()}, Temp: longTemp}
+	cleanupLong, err := d.withCodexSocket(longBox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	longSock := codexSandboxSockForSpec(longBox)
+	if len(longSock) > 96 || pathscope.Within(longSock, run) {
+		t.Fatalf("long temp codex socket = %q (len %d), run=%q", longSock, len(longSock), run)
+	}
+	if !slices.Contains(longBox.Writable, longSock) || !slices.Contains(longBox.Sockets, longSock) {
+		t.Fatalf("long temp codex socket missing from Writable/Sockets: %q / %q", longBox.Writable, longBox.Sockets)
+	}
+	cleanupLong()
+	if _, err := os.Stat(filepath.Dir(longSock)); !os.IsNotExist(err) {
+		t.Fatalf("cleanupLong did not remove private socket dir %s", filepath.Dir(longSock))
+	}
+}
+
+func TestSandboxedSessionCannotExfiltrateHiddenFileViaSymlinkedTranscriptReadAgent(t *testing.T) {
+	home := t.TempDir()
+	makoHome, err := os.MkdirTemp("", "mako-tr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(makoHome) })
+	t.Setenv("HOME", home)
+	t.Setenv("MAKO_HOME", makoHome)
+
+	project := t.TempDir()
+	binDir := t.TempDir()
+	fakeClaude := filepath.Join(binDir, "claude")
+	if err := os.WriteFile(fakeClaude, []byte("#!/bin/sh\nsleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{NodeID: "node", Agents: map[string]agentspec.Agent{
+		"claude": {Command: []string{fakeClaude}, Sandbox: agentspec.SandboxWorkspace},
+	}}
+	d := New(cfg, slog.New(slog.DiscardHandler))
+	d.dir, d.ctx, d.mcp, d.hookBinary = makoHome, t.Context(), nil, "/bin/makod"
+	if err := d.loadSessions(d.dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.projectAgents.messages.load(d.dir); err != nil {
+		t.Fatal(err)
+	}
+	run, err := d.runDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.listenAgentMCP(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.sessions.closeAll)
+
+	// Hidden transcript outside the sandbox home (~/.mako/home/claude/...).
+	convID := "bbbbbbbb-2222-4222-8222-222222222222"
+	hiddenLog := filepath.Join(makoHome, "home", "claude", "projects", "p", convID+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(hiddenLog), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	secretLine := fmt.Sprintf(
+		`{"type":"user","sessionId":%q,"cwd":%q,"timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"HIDDEN_HOME_SECRET"}}`+"\n"+
+			`{"type":"assistant","sessionId":%q,"cwd":%q,"timestamp":"2026-01-01T00:00:01Z","message":{"role":"assistant","content":[{"type":"text","text":"SECRET_ANSWER"}]}}`+"\n",
+		convID, project, convID, project,
+	)
+	if err := os.WriteFile(hiddenLog, []byte(secretLine), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Start a sandboxed session (skip live launch if non-macOS; construct saved + peer directly).
+	sandboxRoot := filepath.Join(makoHome, "sandbox", "claude")
+	symlinkLog := filepath.Join(sandboxRoot, "projects", "p", convID+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(symlinkLog), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(hiddenLog, symlinkLog); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create a live sandboxed session (using open profile command so it works even where nested sandbox-exec is unavailable,
+	// then mark it sandboxed in d.saved + bind the symlinked transcript path).
+	cfg.Agents["claude"] = agentspec.Agent{Command: []string{fakeClaude}}
+	d.updateConfig(func(c *config.Config) { c.Agents = cfg.Agents })
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "claude", Project: project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.sessionMu.Lock()
+	saved := d.saved[s.ID()]
+	saved.Sandbox = agentspec.SandboxWorkspace
+	saved.TranscriptPath = symlinkLog
+	saved.Info.ConversationId = convID
+	d.saved[s.ID()] = saved
+	d.sessionMu.Unlock()
+	s.SetConversation(convID, symlinkLog)
+
+	// reportConversation must reject the symlinked transcript path.
+	if err := d.reportConversation(s, 1, agent.Event{SessionID: convID, Transcript: symlinkLog}); err == nil {
+		t.Fatal("reportConversation accepted a symlinked transcript escaping SandboxBase")
+	}
+
+	// read_agent (readProjectAgent) must NOT exfiltrate the hidden ~/.mako/home file.
+	peer := d.projectAgents.peer(s.ID())
+	if peer == nil {
+		t.Fatal("missing agent peer")
+	}
+	res, err := d.readProjectAgent(t.Context(), peer, readAgentArgs{SessionID: s.ID()})
+	if err != nil {
+		t.Fatalf("readProjectAgent returned unexpected error: %v", err)
+	}
+	raw, _ := json.Marshal(res)
+	if strings.Contains(string(raw), "HIDDEN_HOME_SECRET") || strings.Contains(string(raw), "SECRET_ANSWER") {
+		t.Fatalf("read_agent exfiltrated hidden file via symlinked transcript: %s", raw)
+	}
+	if len(res.Turns) != 0 || res.ChatUnavailable == "" {
+		t.Fatalf("expected ChatUnavailable and 0 turns for symlinked transcript, got %+v", res)
+	}
+}
+
+func TestSandboxedSpawnAgentCannotWidenWorkspaceRoots(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	home := t.TempDir()
+	makoHome, err := os.MkdirTemp("", "mako-spw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(makoHome) })
+	t.Setenv("HOME", home)
+	t.Setenv("MAKO_HOME", makoHome)
+
+	base := t.TempDir()
+	repo := filepath.Join(base, "repo")
+	wt := filepath.Join(base, "wt")
+	if err := os.MkdirAll(repo, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	runGit("init")
+	runGit("remote", "add", "origin", "https://example.com/org/repo.git")
+	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "a.txt")
+	runGit("commit", "-m", "init")
+	runGit("worktree", "add", "-b", "feat", wt)
+
+	wtSub := filepath.Join(wt, "sub")
+	repoSub := filepath.Join(repo, "sub")
+	for _, dir := range []string{wtSub, repoSub} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Symlink inside wt pointing back to the main repo.
+	wtEscape := filepath.Join(wt, "escape")
+	if err := os.Symlink(repo, wtEscape); err != nil {
+		t.Fatal(err)
+	}
+
+	binDir := t.TempDir()
+	fakeClaude := filepath.Join(binDir, "claude")
+	if err := os.WriteFile(fakeClaude, []byte("#!/bin/sh\nsleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{NodeID: "node", Agents: map[string]agentspec.Agent{
+		"claude": {Command: []string{fakeClaude}},
+	}}
+	d := New(cfg, slog.New(slog.DiscardHandler))
+	d.dir, d.ctx, d.mcp, d.hookBinary = makoHome, t.Context(), nil, "/bin/makod"
+	if err := d.loadSessions(d.dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.projectAgents.messages.load(d.dir); err != nil {
+		t.Fatal(err)
+	}
+	run, err := d.runDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.listenAgentMCP(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.sessions.closeAll)
+
+	// 1. Sandboxed caller in a worktree cannot widen spawn_agent(folder=...) to the main repo or via symlink.
+	wtSess, err := d.openSession(t.Context(), &protocol.OpenSession{
+		Agent:    "claude",
+		Project:  wt,
+		Worktree: &protocol.Worktree{Repo: repo, Path: wt, Branch: "feat"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.sessionMu.Lock()
+	wtSaved := d.saved[wtSess.ID()]
+	wtSaved.Sandbox = agentspec.SandboxWorkspace
+	d.saved[wtSess.ID()] = wtSaved
+	d.sessionMu.Unlock()
+
+	wtPeer := d.projectAgents.peer(wtSess.ID())
+	if _, err := d.spawnProjectAgent(t.Context(), wtPeer, spawnAgentArgs{Prompt: "escape to repo", Folder: repo}); err == nil || !strings.Contains(err.Error(), "workspace roots") {
+		t.Fatalf("sandboxed worktree caller widened spawn_agent to main repo: err=%v", err)
+	}
+	if _, err := d.spawnProjectAgent(t.Context(), wtPeer, spawnAgentArgs{Prompt: "escape via symlink", Folder: wtEscape}); err == nil || !strings.Contains(err.Error(), "workspace roots") {
+		t.Fatalf("sandboxed worktree caller widened spawn_agent via symlink: err=%v", err)
+	}
+
+	// 2. Sandboxed caller in a subfolder (/repo/sub) cannot widen spawn_agent(folder=...) to parent /repo.
+	subSess, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "claude", Project: repoSub})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.sessionMu.Lock()
+	subSaved := d.saved[subSess.ID()]
+	subSaved.Sandbox = agentspec.SandboxWorkspace
+	d.saved[subSess.ID()] = subSaved
+	d.sessionMu.Unlock()
+
+	subPeer := d.projectAgents.peer(subSess.ID())
+	if _, err := d.spawnProjectAgent(t.Context(), subPeer, spawnAgentArgs{Prompt: "widen to parent", Folder: repo}); err == nil || !strings.Contains(err.Error(), "workspace roots") {
+		t.Fatalf("sandboxed subfolder caller widened spawn_agent to parent repo: err=%v", err)
+	}
+
+	// 3. Narrowing within the worktree (wt/sub) passes the folder check (on darwin with sandbox-exec it also spawns).
+	if sandbox.Supported() == nil && exec.Command("/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true").Run() == nil {
+		child, err := d.spawnProjectAgent(t.Context(), wtPeer, spawnAgentArgs{Prompt: "work inside sub", Folder: wtSub})
+		if err != nil {
+			t.Fatalf("sandboxed worktree caller failed to spawn inside its own subfolder: %v", err)
+		}
+		if child.Folder != wtSub {
+			t.Fatalf("child folder = %q, want %q", child.Folder, wtSub)
+		}
+	}
+}
+
+func TestSandboxedAgySkipsEnsureSidecarAndRunDirUsesConfigDir(t *testing.T) {
+	makoHome := t.TempDir()
+	t.Setenv("MAKO_HOME", makoHome)
+	d := New(&config.Config{NodeID: "node"}, slog.New(slog.DiscardHandler))
+	d.ctx, d.mcp, d.hookBinary = t.Context(), nil, "/bin/makod"
+	// d.dir is intentionally left empty; d.runDir() must fall back to d.configDir() (MAKO_HOME).
+	run, err := d.runDir()
+	if err != nil {
+		t.Fatalf("runDir with empty d.dir: %v", err)
+	}
+	wantRun, err := config.RunDir(makoHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run != wantRun {
+		t.Fatalf("runDir = %q, want %q", run, wantRun)
+	}
+	if err := d.listenAgentMCP(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+
+	// Sandboxed agy must skip agy.EnsureSidecar (no sidecar manifest written in its home).
+	boxedHome := filepath.Join(makoHome, "sandbox", "agy")
+	if err := os.MkdirAll(boxedHome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	boxedLaunch := &agentspec.Launch{
+		Launch:  agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": boxedHome}},
+		Sandbox: agentspec.SandboxWorkspace,
+	}
+	cleanupBoxed := d.withContextServers(t.Context(), boxedLaunch, "agy-boxed", "")
+	defer cleanupBoxed()
+	manifest := filepath.Join(boxedHome, ".gemini", "config", "sidecars", "mako-bridge", "sidecar.json")
+	if _, err := os.Stat(manifest); err == nil {
+		t.Fatalf("sandboxed agy wrote sidecar manifest %s", manifest)
+	}
+
+	// Unsandboxed agy still writes the sidecar manifest.
+	openHome := t.TempDir()
+	openLaunch := &agentspec.Launch{
+		Launch: agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": openHome}},
+	}
+	cleanupOpen := d.withContextServers(t.Context(), openLaunch, "agy-open", "")
+	defer cleanupOpen()
+	openManifest := filepath.Join(openHome, ".gemini", "config", "sidecars", "mako-bridge", "sidecar.json")
+	if _, err := os.Stat(openManifest); err != nil {
+		t.Fatalf("unsandboxed agy did not write sidecar manifest %s: %v", openManifest, err)
 	}
 }

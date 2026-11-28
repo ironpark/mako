@@ -662,7 +662,16 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 		}
 		if req.GetAgent() == "codex" && len(launch.Command) > 0 && isNative("codex", launch.Command[0]) {
 			launch.Command = codex.WithoutOwnSandboxTopLevel(launch.Command)
-			d.withCodexSocket(box, id)
+			removeCodexSock, err := d.withCodexSocket(box)
+			if err != nil {
+				cleanup()
+				return nil, err
+			}
+			prevCleanup := cleanup
+			cleanup = func() {
+				prevCleanup()
+				removeCodexSock()
+			}
 		}
 	}
 	var codexBridge *codexBridge
@@ -871,7 +880,7 @@ func (d *Daemon) conversationFor(ctx context.Context, req *protocol.OpenSession,
 		if _, ok := driver.(agent.StatusLine); ok && d.statusCommand != "" {
 			status = d.statusCommand + " " + agentspec.CommandLine([]string{req.GetAgent()})
 		}
-		run, err := config.RunDir(d.dir)
+		run, err := d.runDir()
 		if err != nil {
 			d.log.Warn("hooks: no directory for the agent's files", "err", err)
 		}
@@ -933,6 +942,9 @@ func (d *Daemon) closeSession(id string) error {
 	}
 	d.dropCheckpoints(id, root, wtRepo)
 	d.live.forget(id)
+	d.removeLiveToken(id)
+	d.removeHookToken(id)
+	d.projectAgents.removeTokenFile(id)
 	d.loggedCommands.forget(id)
 	d.forgetHost(id)
 	if err := d.projectAgents.messages.remove(id); err != nil {

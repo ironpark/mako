@@ -37,7 +37,9 @@ type codexAppServerTransport struct {
 // nowhere on Windows, where it listens on loopback.
 func codexSocketPath(_, _ string) string { return "" }
 
-func newCodexAppServerTransport(runDir, sessionID string) (*codexAppServerTransport, error) {
+func codexSandboxSocketPath(string) (string, func(), error) { return "", func() {}, nil }
+
+func newCodexAppServerTransport(runDir, _, sessionID string) (*codexAppServerTransport, error) {
 	if err := os.MkdirAll(runDir, 0o700); err != nil {
 		return nil, err
 	}

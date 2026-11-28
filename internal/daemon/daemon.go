@@ -49,6 +49,7 @@ type Daemon struct {
 	live           liveHub        // the replies streaming, by session
 	liveSocket     string         // where they are posted; "" before it listens
 	liveSecret     []byte         // what each session's posts are signed by
+	liveRun        string         // the folder of the live socket and live token files; "" before it listens
 
 	sessionMu   sync.Mutex // protects saved launches and activation
 	saved       map[string]savedSession

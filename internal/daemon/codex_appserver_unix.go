@@ -25,11 +25,23 @@ type codexAppServerTransport struct {
 	extraTUIEnv     map[string]string
 }
 
-func newCodexAppServerTransport(runDir, sessionID string) (*codexAppServerTransport, error) {
-	if err := os.MkdirAll(runDir, 0o700); err != nil {
-		return nil, err
+func newCodexAppServerTransport(runDir, sandboxSockPath, sessionID string) (*codexAppServerTransport, error) {
+	var sockPath string
+	if sandboxSockPath != "" {
+		sockPath = sandboxSockPath
+		dir := filepath.Dir(sockPath)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, err
+		}
+		if info, err := os.Lstat(dir); err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return nil, fmt.Errorf("codex app-server: unsafe socket directory %s", dir)
+		}
+	} else {
+		if err := os.MkdirAll(runDir, 0o700); err != nil {
+			return nil, err
+		}
+		sockPath = codexSocketPath(runDir, sessionID)
 	}
-	sockPath := codexSocketPath(runDir, sessionID)
 	_ = os.Remove(sockPath)
 	uri := "unix://" + sockPath
 	return &codexAppServerTransport{
@@ -37,6 +49,29 @@ func newCodexAppServerTransport(runDir, sessionID string) (*codexAppServerTransp
 		listenArg: uri,
 		remoteArg: uri,
 	}, nil
+}
+
+// codexSandboxSocketPath returns the Unix socket path for a sandboxed Codex
+// session: inside tempDir (the session's own 0700 Temp folder) whenever it
+// fits the Unix socket path limit, or inside a dedicated 0700 temp directory
+// under /tmp (which cleanup removes) when tempDir is too long. It never
+// places the socket inside Mako's run directory.
+func codexSandboxSocketPath(tempDir string) (sockPath string, cleanup func(), err error) {
+	if tempDir != "" {
+		candidate := filepath.Join(tempDir, "codex.sock")
+		if len(candidate) <= 96 {
+			return candidate, func() {}, nil
+		}
+	}
+	dir, err := os.MkdirTemp("/tmp", "mako-cx-")
+	if err != nil {
+		return "", nil, err
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", nil, err
+	}
+	return filepath.Join(dir, "s.sock"), func() { _ = os.RemoveAll(dir) }, nil
 }
 
 // codexSocketPath is where session sessionID's codex app-server listens.

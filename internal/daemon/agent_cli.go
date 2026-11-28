@@ -147,6 +147,11 @@ type agentCLIResponse struct {
 }
 
 func (d *Daemon) listenAgentCLI(ctx context.Context, dir string) error {
+	if d.projectAgents.tokenDir() == "" {
+		if err := d.projectAgents.initTokenDir(dir); err != nil {
+			return fmt.Errorf("agent CLI tokens: %w", err)
+		}
+	}
 	path := filepath.Join(dir, agentCLISock)
 	_ = os.Remove(path)
 	ln, err := net.Listen("unix", path)

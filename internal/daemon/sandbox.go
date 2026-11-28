@@ -7,11 +7,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agents"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
+	"github.com/ironpark/mako/internal/homefs"
 	"github.com/ironpark/mako/internal/pathscope"
 	"github.com/ironpark/mako/internal/sandbox"
 )
@@ -31,6 +33,15 @@ func (d *Daemon) configDir() (string, error) {
 		return dir, nil
 	}
 	return config.Dir()
+}
+
+// runDir is the daemon's private run folder derived from configDir.
+func (d *Daemon) runDir() (string, error) {
+	dir, err := d.configDir()
+	if err != nil {
+		return "", err
+	}
+	return config.RunDir(dir)
 }
 
 // configuredSandbox is the sandbox agent name's profile (or its own
@@ -109,10 +120,10 @@ func (d *Daemon) sandboxSpec(id, agentName, mode string, roots []string, home st
 		filepath.Join(run, "pi-mcp-"+id+".js"),
 		filepath.Join(makoDir, "extensions"),
 		filepath.Join(makoDir, "extension-work"),
-		// Its own hook token, with which its hooks, status line and
-		// clipboard tools, and those its codex app-server runs, report
-		// to the hook socket for it; not another session's.
+		// Its own hook, agent-MCP/CLI, and live tokens — never another session's.
 		hookTokenFile(cmp.Or(d.hookRun, run), id),
+		agentTokenFile(cmp.Or(d.projectAgents.tokenDir(), run), id),
+		liveTokenFile(cmp.Or(d.liveRun, run), id),
 	}
 	for _, pattern := range []string{"opencode-mako-*.js", "*-hooks-*.js"} {
 		matches, _ := filepath.Glob(filepath.Join(run, pattern))
@@ -215,21 +226,53 @@ func sandboxRoots(project string, dirs []string) []string {
 	return roots
 }
 
-// withCodexSocket lets session id's codex app-server, in box, listen on
-// its socket, and its TUI connect to it.
-func (d *Daemon) withCodexSocket(box *sandbox.Spec, id string) {
-	makoDir, err := d.configDir()
-	if err != nil {
-		return
+// withinAnySandboxRoot reports whether dir (both as named and with symlinks
+// resolved) stays within at least one root in roots.
+func withinAnySandboxRoot(dir string, roots []string) bool {
+	resolved := dir
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		resolved = r
 	}
-	run, err := config.RunDir(makoDir)
-	if err != nil {
-		return
+	for _, root := range roots {
+		if homefs.Within(dir, root) && homefs.Within(resolved, root) {
+			return true
+		}
 	}
-	if sock := codexSocketPath(run, id); sock != "" {
+	return false
+}
+
+// withCodexSocket places a sandboxed session's codex app-server socket inside
+// box.Temp (or a dedicated 0700 temp directory when box.Temp is too long for
+// Unix socket limits) rather than Mako's run directory. When the socket falls
+// outside box.Temp, it is granted as a literal writable path and socket target
+// and the returned cleanup removes its private directory.
+func (d *Daemon) withCodexSocket(box *sandbox.Spec) (func(), error) {
+	sock, cleanup, err := codexSandboxSocketPath(box.Temp)
+	if err != nil {
+		return nil, fmt.Errorf("workspace sandbox: codex socket: %w", err)
+	}
+	if sock != "" && (box.Temp == "" || !pathscope.Within(sock, box.Temp)) {
 		box.Writable = append(box.Writable, sock)
 		box.Sockets = append(box.Sockets, sock)
 	}
+	return cleanup, nil
+}
+
+// codexSandboxSockForSpec returns the socket path reserved for a sandboxed
+// Codex session in box, or "" for unsandboxed sessions.
+func codexSandboxSockForSpec(box *sandbox.Spec) string {
+	if box == nil {
+		return ""
+	}
+	for _, w := range box.Writable {
+		if strings.HasSuffix(w, ".sock") {
+			return w
+		}
+	}
+	if box.Temp != "" {
+		return filepath.Join(box.Temp, "codex.sock")
+	}
+	return ""
 }
 
 // isNative reports whether program runs agent name's own CLI.
@@ -257,14 +300,29 @@ var errSandboxRemote = errors.New("a sandboxed session cannot start sessions on 
 var errSandboxPlugins = errors.New("a sandboxed session cannot call plugin tools, which run in the daemon, outside its sandbox")
 
 // errSandboxReach is why a sandboxed session cannot reach another.
-var errSandboxReach = errors.New("a sandboxed session can reach only sessions in the sandbox, and send messages to its parent: an agent outside it would read or act on what it is told outside the sandbox")
+var errSandboxReach = errors.New("a sandboxed session can reach only sessions in the same or narrower sandbox, and send messages to its parent: an agent outside it would read or act on what it is told outside the sandbox")
+
+// sandboxTier orders sandbox privilege levels from strictest (0) to
+// unsandboxed (2). A stricter tier cannot reach a wider tier (except sending
+// messages back to its own parent).
+func sandboxTier(mode string) int {
+	switch mode {
+	case "":
+		return 2
+	case agentspec.SandboxWorkspaceSSH:
+		return 1
+	default:
+		return 0
+	}
+}
 
 // sandboxReach refuses session from, when it runs in the sandbox, a
-// message to (message) or a read of session to outside it: an agent
-// outside the sandbox does what it is told there, and its conversation
-// and terminal hold what the sandbox keeps from the session. A session
-// may message its parent, which started it to report back, and any
-// session in the sandbox; a session of another node is outside it.
+// message to (message) or a read of session to outside its sandbox tier: an
+// agent in a wider tier (unsandboxed, or workspace-ssh from workspace) does
+// what it is told there, and its conversation and terminal hold what the
+// sandbox keeps from the session. A session may message its parent, which
+// started it to report back, and reach any sandboxed session of the same or
+// narrower tier; a session of another node is outside it.
 func (d *Daemon) sandboxReach(from, to string, message bool) error {
 	d.sessionMu.Lock()
 	defer d.sessionMu.Unlock()
@@ -274,7 +332,7 @@ func (d *Daemon) sandboxReach(from, to string, message bool) error {
 		return nil
 	case message && to != "" && to == src.ParentID:
 		return nil
-	case d.sandboxedLocked(to):
+	case to != "" && d.sandboxedLocked(to) && sandboxTier(d.saved[to].Sandbox) <= sandboxTier(src.Sandbox):
 		return nil
 	}
 	return errSandboxReach
