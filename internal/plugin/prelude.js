@@ -516,6 +516,7 @@ function normalizeRow(r) {
   if (r?.tone !== undefined && r.tone !== "") out.tone = String(r.tone);
   if (r?.strong) out.strong = true;
   if (r?.icon !== undefined && r.icon !== "") out.icon = String(r.icon);
+  if (Array.isArray(r?.metaBadges) && r.metaBadges.length > 0) out.metaBadges = normalizeBadges(r.metaBadges);
   return out;
 }
 
@@ -845,7 +846,10 @@ const ui = Object.freeze({
     return node("checkbox", { check: c, text: String(label ?? "") }, o);
   },
   dialog: (title, items, o) => node("dialog", { text: String(title ?? ""), children: children(items) }, o),
-  dag: (rows, o) => node("dag", { rows: normalizeRows(rows) }, o),
+  // A dag's detail is its selected row's, shown beneath it: ui.dag(rows, detail, opts).
+  dag: (rows, detailOrOpts, o) => (Array.isArray(detailOrOpts)
+    ? node("dag", { rows: normalizeRows(rows), children: detailOrOpts }, o)
+    : node("dag", { rows: normalizeRows(rows) }, detailOrOpts)),
   diff: (lines, o) => node("diff", { diffLines: normalizeDiffLines(lines) }, o),
   alert: (title, childrenOrOpts, o) => (Array.isArray(childrenOrOpts)
     ? node("alert", { text: String(title ?? ""), children: childrenOrOpts }, o)

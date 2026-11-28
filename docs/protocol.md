@@ -1612,6 +1612,11 @@ Forge plugin Host APIs:
   would go to), and a `"diff"` with `number` is of that pull request's change
   at `commit`. The window's forge tab (`mako.forge`) is the source control
   tab's (`mako.git`) since: a layout document naming it reads as naming that.
+  The UI vocabulary takes, with it, a `row` of `variant: "segmented"`
+  (controls joined into one), a `card` of `variant: "section"` or `"dashed"`,
+  a `tabs` node's `labels` (counts beside its options, by position), a `dag`
+  node's children (the detail of the row its `value` selects, shown beneath
+  it), and `UiRow.meta_badges` (10: the badges beside a row's `meta`).
 - **UIBlock extensions**: `UiNode` adds fields 34–40: `repeated UiBadge badges`
   (34; `UiBadge{text, tone, variant, icon}` with `variant` in `"soft"`, `"solid"`,
   `"outline"`, `"mono"`), `string check` (35: `""`, `"on"`, `"off"`, `"mixed"`),

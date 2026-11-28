@@ -1,10 +1,11 @@
 // Commit message textarea, Amend checkbox, and primary Commit button.
-// Hidden when not a repo, comparing against a worktree base, or mid-operation.
+// Hidden when not a repo or comparing against a worktree base; while an
+// operation's conflicts stand, it shows but takes no commit.
 
 import { isRepo, pickedCount } from "../state.js";
 
 export function renderCommitBox(s, ui, ctx) {
-  if (!isRepo(s) || s.base || (s.status && s.status.operation)) {
+  if (!isRepo(s) || s.base) {
     return null;
   }
   const t = ctx.t;
@@ -25,7 +26,10 @@ export function renderCommitBox(s, ui, ctx) {
   // Keep the button clickable whenever there is something to commit (or Amend)
   // so users can type a message and immediately click Commit without first
   // blurring the textarea; on.commit reads the live form value and validates.
-  const disabled = busy || (!amend && count === 0);
+  // A merge, rebase, cherry-pick or revert stopped on conflicts takes no
+  // commit until they are resolved.
+  const conflicted = files.some((f) => f.status === "conflicted");
+  const disabled = busy || conflicted || (!amend && count === 0);
 
   return ui.column([
     ui.divider({ key: "commit-div" }),
@@ -39,19 +43,24 @@ export function renderCommitBox(s, ui, ctx) {
         onSubmit: ["commit"],
       }),
       ui.row([
-        ui.checkbox(amend ? "on" : "off", t("Amend"), {
+        ui.checkbox(amend ? "on" : "off", "", {
           key: "commit-amend",
+          tone: "success",
+          size: "small",
+          placeholder: t("Amend"),
           disabled: busy,
-          grow: 1,
           onChange: ["toggleAmend"],
         }),
+        ui.text(t("Amend"), { key: "commit-amend-label", size: "small", tone: "muted", grow: 1 }),
         ui.button(label, {
           key: "commit-btn",
           variant: "primary",
+          tone: "success",
+          weight: "semibold",
           disabled,
           onTap: ["commit"],
         }),
       ], { key: "commit-actions", gap: 8 }),
-    ], { key: "commit-inner", variant: "ghost", gap: 8 }),
+    ], { key: "commit-inner", variant: "section", size: "large", gap: 8 }),
   ], { key: "commit-box", gap: 0 });
 }

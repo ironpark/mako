@@ -64,7 +64,12 @@ func main() {
 		os.Exit(1)
 	}
 	if *renderDir != "" {
-		if err := gui.Preview(cfg, *daemonAddr, *renderDir, 1280, 800); err != nil {
+		// MAKO_PREVIEW_SIZE is the rendered window's size, "1280x800" by default.
+		w, h := 1280, 800
+		if _, err := fmt.Sscanf(os.Getenv("MAKO_PREVIEW_SIZE"), "%dx%d", &w, &h); err != nil || w < 320 || h < 240 || w > 4096 || h > 4096 {
+			w, h = 1280, 800
+		}
+		if err := gui.Preview(cfg, *daemonAddr, *renderDir, w, h); err != nil {
 			fmt.Fprintln(os.Stderr, "mako-gui:", err)
 			stop()
 			os.Exit(1)

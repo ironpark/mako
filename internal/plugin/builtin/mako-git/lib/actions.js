@@ -567,11 +567,17 @@ export function createActions(mako) {
     // History & commit detail ------------------------------------------------
     async selectCommit(s, hash) {
       const h = String(hash || "");
-      if (!h) {
+      s.commitAllFiles = false;
+      // The selected commit, picked again, closes.
+      if (!h || (s.commit && s.commit.hash === h)) {
         s.commit = { hash: "", info: null, loading: false, err: "" };
         return;
       }
       await loadCommitDetail(s, getCtx(), mako, h);
+    },
+
+    showAllCommitFiles(s) {
+      s.commitAllFiles = true;
     },
 
     closeCommit(s) {

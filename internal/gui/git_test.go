@@ -78,6 +78,26 @@ func findUiNodeKindText(n *protocol.UiNode, kind, text string) *protocol.UiNode 
 	})
 }
 
+// changeRow is the row of the changed file named name in the source
+// control panel's tree, and changePick its commit pick.
+func changeRow(n *protocol.UiNode, name string) *protocol.UiNode {
+	return findUiNode(n, func(x *protocol.UiNode) bool {
+		if x.GetKind() != "row" || !x.GetTap() {
+			return false
+		}
+		for _, c := range x.GetChildren() {
+			if strings.HasSuffix(c.GetId(), "/name") && c.GetText() == name {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func changePick(n *protocol.UiNode, name string) *protocol.UiNode {
+	return findUiNodeSuffix(changeRow(n, name), "pick")
+}
+
 func TestGitPanelsCommitAndShowHistory(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	project, git := gitProject(t)
@@ -117,14 +137,12 @@ func TestGitPanelsCommitAndShowHistory(t *testing.T) {
 	}
 	probeUntil(t, p, "changes", func() bool {
 		tr := gitTree()
-		return findUiNodeKindText(tr, "tree_item", "main.go") != nil &&
-			findUiNodeKindText(tr, "tree_item", "made.txt") != nil &&
-			findUiNodeKindText(tr, "tree_item", "notes.txt") != nil
+		return changeRow(tr, "main.go") != nil && changeRow(tr, "made.txt") != nil && changeRow(tr, "notes.txt") != nil
 	})
 	p.Frame()
 
 	// Tap a changed file in the tree to verify opening a worktree diff tab via intent.
-	p.Tap("main.go")
+	m.blockEvent(gitPluginBlock, gitScope(), changeRow(gitTree(), "main.go").GetId(), protocol.UiTap, "", nil)
 	probeUntil(t, p, "worktree diff", func() bool {
 		d, ok := ggui.Peek(m.Diffs)[ggui.Peek(m.Selected)]
 		return ok && !d.Loading && len(d.Diff.GetLines()) > 0
@@ -140,7 +158,7 @@ func TestGitPanelsCommitAndShowHistory(t *testing.T) {
 	p.Tap("Commit notes.txt")
 	probeUntil(t, p, "notes.txt unchecked", func() bool {
 		tr := gitTree()
-		notes := findUiNodeKindText(tr, "tree_item", "notes.txt")
+		notes := changePick(tr, "notes.txt")
 		btn := findUiNodeSuffix(tr, "commit-btn")
 		return notes != nil && notes.GetCheck() == "off" && btn != nil && btn.GetText() == "Commit 2 files"
 	})
@@ -266,7 +284,7 @@ func TestGitPanelsCommitAndShowHistory(t *testing.T) {
 	})
 	m.blockEvent(gitPluginBlock, gitScope(), findUiNodeKindText(gitTree(), "button", "Pop").GetId(), protocol.UiTap, "", nil)
 	probeUntil(t, p, "the pop", func() bool {
-		return findUiNodeKindText(gitTree(), "tree_item", "notes.txt") != nil
+		return changeRow(gitTree(), "notes.txt") != nil
 	})
 
 	// Discarding opens a danger confirm dialog first, then removes notes.txt.

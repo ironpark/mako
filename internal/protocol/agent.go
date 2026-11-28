@@ -35,7 +35,9 @@ const Revision = 57
 // the bundled mako-git plugin's block: PluginOpen kinds new_session and
 // draft_message (with text, worktree and branch), a diff of a pull
 // request's change (number), and a command run with an argument
-// (PluginAction.value).
+// (PluginAction.value). With it the UI vocabulary takes a segmented row,
+// section and dashed cards, a tabs node's labels, a dag's children (its
+// selected row's detail) and UiRow.meta_badges.
 const RevisionSourceControl = 57
 
 // RevisionPolicies adds the cross-agent permission policies' requests:

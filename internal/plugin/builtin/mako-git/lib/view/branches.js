@@ -68,7 +68,7 @@ export function renderBranchesSection(s, ui, ctx) {
   });
 
   if (!open) {
-    return ui.column([head], { key: "branches-section", gap: 2 });
+    return ui.column([head], { key: "branches-section", gap: 0 });
   }
 
   const rows = [];
@@ -128,6 +128,6 @@ export function renderBranchesSection(s, ui, ctx) {
 
   return ui.column([
     head,
-    ui.column(rows, { key: "branches-list", gap: 1 }),
-  ], { key: "branches-section", gap: 2 });
+    ui.card(rows, { key: "branches-list", variant: "ghost", gap: 1 }),
+  ], { key: "branches-section", gap: 0 });
 }

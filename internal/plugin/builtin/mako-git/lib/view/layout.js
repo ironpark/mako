@@ -5,7 +5,7 @@
 // forge's pull requests, issues and Actions runs.
 
 import { FORGE_KINDS, navOptions } from "../forge.js";
-import { isRepo } from "../state.js";
+import { isRepo, stack } from "../state.js";
 import { renderBranchContextMenus, renderBranchesSection } from "./branches.js";
 import { renderChangeContextMenus, renderChangesBody, renderChangesSection, renderConflictsSection } from "./changes.js";
 import { renderCommitBox } from "./commitbox.js";
@@ -19,7 +19,12 @@ import { renderToolbar } from "./toolbar.js";
 function renderNav(s, ui, ctx) {
   const opts = navOptions(s, ctx.t);
   const cur = opts.find((o) => o.view === s.view) || opts[0];
-  return ui.tabs(cur.label, opts.map((o) => o.label), { key: "nav", variant: "underline", onChange: ["setView"] });
+  return ui.tabs(cur.label, opts.map((o) => o.label), {
+    key: "nav",
+    variant: "underline",
+    labels: opts.map((o) => o.count),
+    onChange: ["setView"],
+  });
 }
 
 function renderChangesView(s, ui, ctx, standalone) {
@@ -32,11 +37,13 @@ function renderChangesView(s, ui, ctx, standalone) {
   if (conflicts) sections.push(conflicts);
   sections.push(
     renderChangesSection(s, ui, ctx),
+    ui.divider({ key: "stashes-div" }),
     renderStashesSection(s, ui, ctx),
+    ui.divider({ key: "branches-div" }),
     renderBranchesSection(s, ui, ctx),
   );
   kids.push(ui.scroll([
-    ui.card(sections, { key: "worktree-inner", variant: "ghost", gap: 4 }),
+    stack(ui, sections, { key: "worktree-inner" }),
   ], { key: "worktree-scroll", grow: 1, gap: 0 }));
   const commitBox = renderCommitBox(s, ui, ctx);
   if (commitBox) kids.push(commitBox);

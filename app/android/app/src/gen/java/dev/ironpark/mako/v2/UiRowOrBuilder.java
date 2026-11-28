@@ -126,4 +126,33 @@ public interface UiRowOrBuilder extends
    */
   com.google.protobuf.ByteString
       getIconBytes();
+
+  /**
+   * <pre>
+   * meta_badges are the badges beside meta, on the row's second line
+   * (revision 57).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.UiBadge meta_badges = 10 [json_name = "metaBadges"];</code>
+   */
+  java.util.List<dev.ironpark.mako.v2.UiBadge> 
+      getMetaBadgesList();
+  /**
+   * <pre>
+   * meta_badges are the badges beside meta, on the row's second line
+   * (revision 57).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.UiBadge meta_badges = 10 [json_name = "metaBadges"];</code>
+   */
+  dev.ironpark.mako.v2.UiBadge getMetaBadges(int index);
+  /**
+   * <pre>
+   * meta_badges are the badges beside meta, on the row's second line
+   * (revision 57).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.UiBadge meta_badges = 10 [json_name = "metaBadges"];</code>
+   */
+  int getMetaBadgesCount();
 }

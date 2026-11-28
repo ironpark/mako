@@ -27,6 +27,7 @@ public  final class UiRow extends
     badges_ = emptyProtobufList();
     tone_ = "";
     icon_ = "";
+    metaBadges_ = emptyProtobufList();
   }
   public static final int ID_FIELD_NUMBER = 1;
   private java.lang.String id_;
@@ -521,6 +522,155 @@ public  final class UiRow extends
     checkByteStringIsUtf8(value);
     icon_ = value.toStringUtf8();
 
+  }
+
+  public static final int META_BADGES_FIELD_NUMBER = 10;
+  private com.google.protobuf.Internal.ProtobufList<dev.ironpark.mako.v2.UiBadge> metaBadges_;
+  /**
+   * <pre>
+   * meta_badges are the badges beside meta, on the row's second line
+   * (revision 57).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.UiBadge meta_badges = 10 [json_name = "metaBadges"];</code>
+   */
+  @java.lang.Override
+  public java.util.List<dev.ironpark.mako.v2.UiBadge> getMetaBadgesList() {
+    return metaBadges_;
+  }
+  /**
+   * <pre>
+   * meta_badges are the badges beside meta, on the row's second line
+   * (revision 57).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.UiBadge meta_badges = 10 [json_name = "metaBadges"];</code>
+   */
+  public java.util.List<? extends dev.ironpark.mako.v2.UiBadgeOrBuilder> 
+      getMetaBadgesOrBuilderList() {
+    return metaBadges_;
+  }
+  /**
+   * <pre>
+   * meta_badges are the badges beside meta, on the row's second line
+   * (revision 57).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.UiBadge meta_badges = 10 [json_name = "metaBadges"];</code>
+   */
+  @java.lang.Override
+  public int getMetaBadgesCount() {
+    return metaBadges_.size();
+  }
+  /**
+   * <pre>
+   * meta_badges are the badges beside meta, on the row's second line
+   * (revision 57).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.UiBadge meta_badges = 10 [json_name = "metaBadges"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.UiBadge getMetaBadges(int index) {
+    return metaBadges_.get(index);
+  }
+  /**
+   * <pre>
+   * meta_badges are the badges beside meta, on the row's second line
+   * (revision 57).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.UiBadge meta_badges = 10 [json_name = "metaBadges"];</code>
+   */
+  public dev.ironpark.mako.v2.UiBadgeOrBuilder getMetaBadgesOrBuilder(
+      int index) {
+    return metaBadges_.get(index);
+  }
+  private void ensureMetaBadgesIsMutable() {
+    com.google.protobuf.Internal.ProtobufList<dev.ironpark.mako.v2.UiBadge> tmp = metaBadges_;
+    if (!tmp.isModifiable()) {
+      metaBadges_ =
+          com.google.protobuf.GeneratedMessageLite.mutableCopy(tmp);
+     }
+  }
+
+  /**
+   * <pre>
+   * meta_badges are the badges beside meta, on the row's second line
+   * (revision 57).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.UiBadge meta_badges = 10 [json_name = "metaBadges"];</code>
+   */
+  private void setMetaBadges(
+      int index, dev.ironpark.mako.v2.UiBadge value) {
+    java.util.Objects.requireNonNull(value);
+    ensureMetaBadgesIsMutable();
+    metaBadges_.set(index, value);
+  }
+  /**
+   * <pre>
+   * meta_badges are the badges beside meta, on the row's second line
+   * (revision 57).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.UiBadge meta_badges = 10 [json_name = "metaBadges"];</code>
+   */
+  private void addMetaBadges(dev.ironpark.mako.v2.UiBadge value) {
+    java.util.Objects.requireNonNull(value);
+    ensureMetaBadgesIsMutable();
+    metaBadges_.add(value);
+  }
+  /**
+   * <pre>
+   * meta_badges are the badges beside meta, on the row's second line
+   * (revision 57).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.UiBadge meta_badges = 10 [json_name = "metaBadges"];</code>
+   */
+  private void addMetaBadges(
+      int index, dev.ironpark.mako.v2.UiBadge value) {
+    java.util.Objects.requireNonNull(value);
+    ensureMetaBadgesIsMutable();
+    metaBadges_.add(index, value);
+  }
+  /**
+   * <pre>
+   * meta_badges are the badges beside meta, on the row's second line
+   * (revision 57).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.UiBadge meta_badges = 10 [json_name = "metaBadges"];</code>
+   */
+  private void addAllMetaBadges(
+      java.lang.Iterable<? extends dev.ironpark.mako.v2.UiBadge> values) {
+    ensureMetaBadgesIsMutable();
+    com.google.protobuf.AbstractMessageLite.addAll(
+        values, metaBadges_);
+  }
+  /**
+   * <pre>
+   * meta_badges are the badges beside meta, on the row's second line
+   * (revision 57).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.UiBadge meta_badges = 10 [json_name = "metaBadges"];</code>
+   */
+  private void clearMetaBadges() {
+    metaBadges_ = emptyProtobufList();
+  }
+  /**
+   * <pre>
+   * meta_badges are the badges beside meta, on the row's second line
+   * (revision 57).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.UiBadge meta_badges = 10 [json_name = "metaBadges"];</code>
+   */
+  private void removeMetaBadges(int index) {
+    ensureMetaBadgesIsMutable();
+    metaBadges_.remove(index);
   }
 
   public static dev.ironpark.mako.v2.UiRow parseFrom(
@@ -1140,6 +1290,168 @@ public  final class UiRow extends
       return this;
     }
 
+    /**
+     * <pre>
+     * meta_badges are the badges beside meta, on the row's second line
+     * (revision 57).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.UiBadge meta_badges = 10 [json_name = "metaBadges"];</code>
+     */
+    @java.lang.Override
+    public java.util.List<dev.ironpark.mako.v2.UiBadge> getMetaBadgesList() {
+      return java.util.Collections.unmodifiableList(
+          instance.getMetaBadgesList());
+    }
+    /**
+     * <pre>
+     * meta_badges are the badges beside meta, on the row's second line
+     * (revision 57).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.UiBadge meta_badges = 10 [json_name = "metaBadges"];</code>
+     */
+    @java.lang.Override
+    public int getMetaBadgesCount() {
+      return instance.getMetaBadgesCount();
+    }/**
+     * <pre>
+     * meta_badges are the badges beside meta, on the row's second line
+     * (revision 57).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.UiBadge meta_badges = 10 [json_name = "metaBadges"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.UiBadge getMetaBadges(int index) {
+      return instance.getMetaBadges(index);
+    }
+    /**
+     * <pre>
+     * meta_badges are the badges beside meta, on the row's second line
+     * (revision 57).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.UiBadge meta_badges = 10 [json_name = "metaBadges"];</code>
+     */
+    public Builder setMetaBadges(
+        int index, dev.ironpark.mako.v2.UiBadge value) {
+      copyOnWrite();
+      instance.setMetaBadges(index, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * meta_badges are the badges beside meta, on the row's second line
+     * (revision 57).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.UiBadge meta_badges = 10 [json_name = "metaBadges"];</code>
+     */
+    public Builder setMetaBadges(
+        int index, dev.ironpark.mako.v2.UiBadge.Builder builderForValue) {
+      copyOnWrite();
+      instance.setMetaBadges(index,
+          builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * meta_badges are the badges beside meta, on the row's second line
+     * (revision 57).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.UiBadge meta_badges = 10 [json_name = "metaBadges"];</code>
+     */
+    public Builder addMetaBadges(dev.ironpark.mako.v2.UiBadge value) {
+      copyOnWrite();
+      instance.addMetaBadges(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * meta_badges are the badges beside meta, on the row's second line
+     * (revision 57).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.UiBadge meta_badges = 10 [json_name = "metaBadges"];</code>
+     */
+    public Builder addMetaBadges(
+        int index, dev.ironpark.mako.v2.UiBadge value) {
+      copyOnWrite();
+      instance.addMetaBadges(index, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * meta_badges are the badges beside meta, on the row's second line
+     * (revision 57).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.UiBadge meta_badges = 10 [json_name = "metaBadges"];</code>
+     */
+    public Builder addMetaBadges(
+        dev.ironpark.mako.v2.UiBadge.Builder builderForValue) {
+      copyOnWrite();
+      instance.addMetaBadges(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * meta_badges are the badges beside meta, on the row's second line
+     * (revision 57).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.UiBadge meta_badges = 10 [json_name = "metaBadges"];</code>
+     */
+    public Builder addMetaBadges(
+        int index, dev.ironpark.mako.v2.UiBadge.Builder builderForValue) {
+      copyOnWrite();
+      instance.addMetaBadges(index,
+          builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * meta_badges are the badges beside meta, on the row's second line
+     * (revision 57).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.UiBadge meta_badges = 10 [json_name = "metaBadges"];</code>
+     */
+    public Builder addAllMetaBadges(
+        java.lang.Iterable<? extends dev.ironpark.mako.v2.UiBadge> values) {
+      copyOnWrite();
+      instance.addAllMetaBadges(values);
+      return this;
+    }
+    /**
+     * <pre>
+     * meta_badges are the badges beside meta, on the row's second line
+     * (revision 57).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.UiBadge meta_badges = 10 [json_name = "metaBadges"];</code>
+     */
+    public Builder clearMetaBadges() {
+      copyOnWrite();
+      instance.clearMetaBadges();
+      return this;
+    }
+    /**
+     * <pre>
+     * meta_badges are the badges beside meta, on the row's second line
+     * (revision 57).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.UiBadge meta_badges = 10 [json_name = "metaBadges"];</code>
+     */
+    public Builder removeMetaBadges(int index) {
+      copyOnWrite();
+      instance.removeMetaBadges(index);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.UiRow)
   }
   @java.lang.Override
@@ -1166,10 +1478,12 @@ public  final class UiRow extends
             "tone_",
             "strong_",
             "icon_",
+            "metaBadges_",
+            dev.ironpark.mako.v2.UiBadge.class,
           };
           java.lang.String info =
-              "\u0000\t\u0000\u0000\u0001\t\t\u0000\u0002\u0000\u0001\u0208\u0002\u021a\u0003\u0208" +
-              "\u0004\u0208\u0005\u0208\u0006\u001b\u0007\u0208\b\u0007\t\u0208";
+              "\u0000\n\u0000\u0000\u0001\n\n\u0000\u0003\u0000\u0001\u0208\u0002\u021a\u0003\u0208" +
+              "\u0004\u0208\u0005\u0208\u0006\u001b\u0007\u0208\b\u0007\t\u0208\n\u001b";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

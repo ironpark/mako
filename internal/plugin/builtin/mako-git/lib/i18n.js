@@ -312,7 +312,8 @@ const en = {
   "Repository": "Repository",
   "{count} more files": "{count} more files",
   "{count} selected": "{count} selected",
-  "{first} and {count} more files": "{first} and {count} more files",
+  "{first} and {count} more files": "{first}/ and {count} more files",
+  "{count} files · +{added} −{removed}": "{count} files · +{added} −{removed}",
   "The forge refused it.": "The forge refused it.",
 };
 
@@ -434,9 +435,9 @@ const ko = {
   "A cherry-pick": "체리픽",
   "A revert": "되돌리기",
   "{what} is under way.": "{what} 진행 중입니다.",
-  "{what} stopped on 1 conflict.": "{what} 중 충돌 1개로 멈췄습니다.",
+  "{what} stopped on 1 conflict.": "{what} 중 충돌 1개로 멈췄습니다",
   "{what} stopped on {count} conflicts.": "{what} 중 충돌 {count}개로 멈췄습니다.",
-  "Resolve them, then continue, or abort.": "충돌을 해결한 뒤 계속하거나 중단하세요.",
+  "Resolve them, then continue, or abort.": "충돌을 해결한 뒤 계속하거나 중단하세요",
   "{what} stopped on {count} conflicts. Resolve them, then continue.": "{what} 중 충돌 {count}개로 멈췄습니다. 해결한 뒤 계속하세요.",
   "Abort": "중단",
   "Aborting…": "중단하는 중…",
@@ -626,7 +627,8 @@ const ko = {
   "Repository": "저장소",
   "{count} more files": "외 {count}개 파일 더 보기",
   "{count} selected": "{count}개 선택됨",
-  "{first} and {count} more files": "{first} 외 {count}개 파일 더 보기",
+  "{first} and {count} more files": "{first}/ 외 {count}개 파일 더 보기",
+  "{count} files · +{added} −{removed}": "파일 {count}개 · +{added} −{removed}",
   "The forge refused it.": "포지가 요청을 거절했습니다.",
 };
 
@@ -665,14 +667,6 @@ export function ago(rfc3339, t) {
   const d = new Date(ms);
   if (days < 365) return `${MONTHS[d.getMonth()]} ${d.getDate()}`;
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-}
-
-export function formatDateTime(rfc3339) {
-  if (!rfc3339) return "";
-  const ms = Date.parse(rfc3339);
-  if (!Number.isFinite(ms)) return String(rfc3339);
-  const d = new Date(ms);
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
 export function lastLines(text, n) {

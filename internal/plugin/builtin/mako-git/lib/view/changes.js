@@ -1,10 +1,9 @@
-// Changes section: collapsible header + hierarchical file tree with collapsed
-// single-child directory chains, aggregated +added/-removed badges, tri-state
-// commit pick checkboxes, tap-to-open-diff, and file/dir context menus.
+// Changes section: the changed files gathered by folder, each with its
+// commit pick, its status letter and its added and removed lines, tap to
+// open its diff, and file and folder context menus.
 
 import { lineCount } from "../i18n.js";
-import { pickedCount, safeKey, sanitizeText } from "../state.js";
-import { buildGitTree, countBadges, fileBadges, pickState, statusIcon } from "../tree.js";
+import { pickedCount, safeKey, sanitizeText, stack } from "../state.js";
 
 function makeContextMenu(ui, key, items) {
   if (typeof ui.contextMenu === "function") {
@@ -13,11 +12,13 @@ function makeContextMenu(ui, key, items) {
   return ui.menu("", items, { key, variant: "context" });
 }
 
+// renderSectionHeader is a section's heading: a toggle that opens and
+// closes it, its count beside its name, and an action at the row's end.
 export function renderSectionHeader(ui, { key, title, count, open, toggleSection, action, t }) {
   const toggleName = open
     ? t("Collapse {title}", { title })
     : t("Expand {title}", { title });
-  const btn = ui.button(title, {
+  const btn = ui.button(count > 0 ? `${title}  ${lineCount(count)}` : title, {
     key: `${key}-toggle`,
     icon: open ? "chevron-down" : "chevron-right",
     variant: "ghost",
@@ -28,12 +29,9 @@ export function renderSectionHeader(ui, { key, title, count, open, toggleSection
     placeholder: toggleName,
     onTap: ["toggleSection", toggleSection],
   });
-  if (count > 0) {
-    btn.badges([{ text: lineCount(count), tone: "faint", variant: "soft" }]);
-  }
   const kids = [btn];
   if (action) kids.push(action);
-  return ui.row(kids, { key: `${key}-head`, gap: 2 });
+  return ui.card([ui.row(kids, { key: `${key}-row`, gap: 2 })], { key: `${key}-head`, variant: "ghost", gap: 0 });
 }
 
 export function renderChangeContextMenus(s, ui, t) {
@@ -68,61 +66,118 @@ export function renderChangeContextMenus(s, ui, t) {
   return [fileMenu, dirMenu];
 }
 
-function renderTreeNodes(items, s, ui, t) {
+// statusLetter is a changed file's status as one letter and its tone.
+export function statusLetter(status) {
+  switch (status) {
+    case "added":
+    case "untracked":
+      return { letter: "A", tone: "success" };
+    case "deleted":
+      return { letter: "D", tone: "danger" };
+    case "renamed":
+      return { letter: "R", tone: "warning" };
+    case "conflicted":
+      return { letter: "!", tone: "danger" };
+    default:
+      return { letter: "M", tone: "warning" };
+  }
+}
+
+// countTexts are a file's or a folder's added and removed lines as texts,
+// a count of none left out.
+export function countTexts(ui, key, added, removed) {
+  const out = [];
+  const a = Number(added) || 0;
+  const r = Number(removed) || 0;
+  if (a > 0 || r === 0) out.push(ui.text(`+${lineCount(a)}`, { key: `${key}-add`, variant: "mono", size: "small", tone: "success" }));
+  if (r > 0) out.push(ui.text(`−${lineCount(r)}`, { key: `${key}-del`, variant: "mono", size: "small", tone: "danger" }));
+  return out;
+}
+
+// dirGroups gathers changed files by the folder each is in, folders in
+// path order and the files in each by name: what the list shows, one
+// heading a folder.
+export function dirGroups(files) {
+  const byDir = new Map();
+  for (const f of files || []) {
+    const path = String(f.path || "");
+    if (!path) continue;
+    const slash = path.lastIndexOf("/");
+    const dir = slash >= 0 ? path.slice(0, slash) : "";
+    let g = byDir.get(dir);
+    if (!g) {
+      g = { dir, files: [], added: 0, removed: 0 };
+      byDir.set(dir, g);
+    }
+    g.files.push(f);
+    g.added += Number(f.added) || 0;
+    g.removed += Number(f.removed) || 0;
+  }
+  const groups = Array.from(byDir.values());
+  // The repository's own files come after its folders'.
+  groups.sort((a, b) => (a.dir === "" ? 1 : b.dir === "" ? -1 : a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0));
+  for (const g of groups) g.files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return groups;
+}
+
+// foldGroups keeps the first folders of a long list, whole, as far as
+// CHANGES_SHOWN files go, and at least one: the rest are summed up.
+function foldGroups(groups) {
+  const out = [];
+  let shown = 0;
+  for (const g of groups) {
+    if (out.length > 0 && shown + g.files.length > CHANGES_SHOWN) break;
+    if (g.files.length > CHANGES_SHOWN) {
+      out.push({ ...g, files: g.files.slice(0, CHANGES_SHOWN), cut: true });
+      shown += CHANGES_SHOWN;
+      break;
+    }
+    out.push(g);
+    shown += g.files.length;
+  }
+  return out;
+}
+
+function renderFileRow(s, ui, t, f) {
+  const path = String(f.path || "");
+  const name = sanitizeText(path.slice(path.lastIndexOf("/") + 1));
   const allowPick = !s.base;
-  const closed = s.closed || {};
-  const skip = s.skip || {};
+  const picked = !(s.skip && s.skip[path]);
+  const st = statusLetter(f.status);
+  const kids = [];
+  if (allowPick) {
+    kids.push(ui.checkbox(picked ? "on" : "off", "", {
+      key: "pick",
+      tone: "success",
+      size: "small",
+      placeholder: t("Commit {name}", { name }),
+      onChange: ["pick", path],
+    }));
+  }
+  kids.push(
+    ui.text(st.letter, { key: "st", variant: "mono", size: "small", weight: "medium", tone: st.tone }),
+    ui.text(name, { key: "name", grow: 1, tone: allowPick && !picked ? "muted" : undefined }),
+  );
+  if (f.binary) {
+    kids.push(ui.text(t("binary"), { key: "bin", size: "small", tone: "faint" }));
+  } else {
+    kids.push(...countTexts(ui, "n", f.added, f.removed));
+  }
+  const row = ui.row(kids, { key: safeKey("f", path), size: "small", gap: 9, onTap: ["openFile", path] });
+  if (path.length <= 256) row.contextMenu("change-file", path);
+  return row;
+}
 
-  return items.map((it) => {
-    const label = sanitizeText(it.name);
-    if (it.dir) {
-      const isClosed = Boolean(closed[it.key]);
-      const children = renderTreeNodes(it.children, s, ui, t);
-      const opts = {
-        key: safeKey("d", it.key),
-        icon: isClosed ? "folder" : "folder-open",
-        checked: !isClosed,
-        onChange: ["toggleDir", it.key],
-      };
-      if (allowPick) {
-        opts.placeholder = t("Commit {name}", { name: label });
-      }
-      const node = ui.treeItem(label, children, opts);
-      node.badges(countBadges(it.added, it.removed));
-      if (allowPick) {
-        node
-          .check(pickState(it, skip))
-          .onCheck("pick", it.key);
-      }
-      if (it.key.length <= 256) {
-        node.contextMenu("change-dir", it.key);
-      }
-      return node;
-    }
-
-    const si = statusIcon(it.file && it.file.status);
-    const opts = {
-      key: safeKey("f", it.key),
-      icon: si.icon,
-      tone: si.tone,
-      variant: "badge",
-      onTap: ["openFile", it.key],
-    };
-    if (allowPick) {
-      opts.placeholder = t("Commit {name}", { name: label });
-    }
-    const node = ui.treeItem(label, opts);
-    node.badges(fileBadges(it.file, t));
-    if (allowPick) {
-      node
-        .check(pickState(it, skip))
-        .onCheck("pick", it.key);
-    }
-    if (it.key.length <= 256) {
-      node.contextMenu("change-file", it.key);
-    }
-    return node;
-  });
+function renderGroup(s, ui, t, g) {
+  const head = ui.card([
+    ui.row([
+      ui.icon("folder", { key: "ic", size: "small", tone: "faint" }),
+      ui.text(g.dir ? sanitizeText(g.dir) : "./", { key: "dir", size: "small", tone: "muted", grow: 1 }),
+      ...countTexts(ui, "n", g.added, g.removed).map((n) => n.tone("faint")),
+    ], { key: "row", gap: 7 }),
+  ], { key: "head", variant: "section", size: "small", gap: 0 });
+  if (g.dir && g.dir.length <= 256) head.contextMenu("change-dir", g.dir);
+  return stack(ui, [head, ...g.files.map((f) => renderFileRow(s, ui, t, f))], { key: safeKey("g", g.dir || ".") });
 }
 
 export function renderChangesBody(s, ui, ctx) {
@@ -133,80 +188,87 @@ export function renderChangesBody(s, ui, ctx) {
   if (st && st.notRepo) {
     return ui.card([
       ui.text(t("Not a git repository."), { key: "changes-not-repo", size: "small", tone: "muted" }),
-    ], { key: "changes-not-repo-pad", variant: "ghost", gap: 0 });
+    ], { key: "changes-not-repo-pad", variant: "section", gap: 0 });
   }
   if (s.statusErr && files.length === 0) {
     return ui.card([
       ui.text(sanitizeText(s.statusErr), { key: "changes-err", size: "small", tone: "danger" }),
-    ], { key: "changes-err-pad", variant: "ghost", gap: 0 });
+    ], { key: "changes-err-pad", variant: "section", gap: 0 });
   }
   if (!st) {
     return ui.card([
       ui.progress(0, { key: "changes-loading", variant: "spinner", text: t("Loading…") }),
-    ], { key: "changes-loading-pad", variant: "ghost", gap: 0 });
+    ], { key: "changes-loading-pad", variant: "section", gap: 0 });
   }
-  if (files.length === 0) {
+  // The files a conflict stopped on have their own list, above.
+  const listed = s.base ? files : files.filter((f) => f.status !== "conflicted");
+  if (listed.length === 0) {
+    if (files.length > 0) return stack(ui, [], { key: "changes-list" });
     return ui.card([
       ui.text(t("No changes."), { key: "changes-empty", size: "small", tone: "muted" }),
-    ], { key: "changes-empty-pad", variant: "ghost", gap: 0 });
+    ], { key: "changes-empty-pad", variant: "section", gap: 0 });
   }
 
-  // A long list shows its first files, sorted by path, and sums up the rest
-  // in a row that shows them all: the stashes and branches stay in reach.
-  const capped = files.length > CHANGES_SHOWN && !s.allChanges;
-  const shown = capped
-    ? files.slice().sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)).slice(0, CHANGES_SHOWN)
-    : files;
-  const tree = ui.tree(renderTreeNodes(buildGitTree(shown), s, ui, t), { key: "changes-tree" });
-  if (!capped) return tree;
-  const shownPaths = new Set(shown.map((f) => f.path));
-  let added = 0;
-  let removed = 0;
-  let first = "";
-  for (const f of files) {
-    if (shownPaths.has(f.path)) continue;
-    added += Number(f.added) || 0;
-    removed += Number(f.removed) || 0;
-    if (!first) first = String(f.path || "").split("/")[0];
+  // A long list shows its first folders and sums up the rest in a row that
+  // shows them all: the stashes and branches stay in reach.
+  const groups = dirGroups(listed);
+  const capped = listed.length > CHANGES_FOLD && !s.allChanges;
+  const shown = capped ? foldGroups(groups) : groups;
+  const rows = shown.map((g) => renderGroup(s, ui, t, g));
+  if (capped) {
+    const shownPaths = new Set();
+    for (const g of shown) for (const f of g.files) shownPaths.add(f.path);
+    let added = 0;
+    let removed = 0;
+    let first = "";
+    let rest = 0;
+    for (const g of groups) {
+      for (const f of g.files) {
+        if (shownPaths.has(f.path)) continue;
+        rest++;
+        added += Number(f.added) || 0;
+        removed += Number(f.removed) || 0;
+        if (!first) first = String(f.path || "").split("/")[0];
+      }
+    }
+    if (rest > 0) {
+      rows.push(ui.card([
+        ui.card([
+          ui.row([
+            ui.text(t("{first} and {count} more files", { first: sanitizeText(first), count: rest }), {
+              key: "label", size: "small", tone: "muted", grow: 1,
+            }),
+            ...countTexts(ui, "n", added, removed),
+          ], { key: "row", gap: 8 }),
+        ], { key: "changes-more", variant: "dashed", gap: 0, onTap: ["showAllChanges"] }),
+      ], { key: "changes-more-pad", variant: "ghost", gap: 0 }));
+    }
   }
-  const more = ui.button(t("{first} and {count} more files", { first: sanitizeText(first), count: files.length - shown.length }), {
-    key: "changes-more",
-    icon: "chevron-down",
-    variant: "outline",
-    size: "small",
-    grow: 1,
-    onTap: ["showAllChanges"],
-  });
-  more.badges(countBadges(added, removed));
-  return ui.column([tree, ui.card([more], { key: "changes-more-pad", variant: "ghost", gap: 0 })], { key: "changes-list", gap: 2 });
+  return stack(ui, rows, { key: "changes-list" });
 }
 
-// CHANGES_SHOWN is how many changed files the list shows before summing up
-// the rest.
-const CHANGES_SHOWN = 30;
+// CHANGES_FOLD is how many changed files the list shows whole, and
+// CHANGES_SHOWN how many of a longer list show before the rest are summed up.
+const CHANGES_FOLD = 12;
+const CHANGES_SHOWN = 8;
 
 export function renderChangesSection(s, ui, ctx) {
   const t = ctx.t;
   const files = (s.status && s.status.files) || [];
-  const open = Boolean(s.open && s.open.changes);
-  const picked = s.base ? 0 : pickedCount(files, s.skip);
-  const children = [
-    renderSectionHeader(ui, {
-      key: "sec-changes",
-      title: t("Changes"),
-      count: files.length,
-      open,
-      toggleSection: "changes",
-      action: files.length > 0 && !s.base
-        ? ui.text(t("{count} selected", { count: picked }), { key: "changes-picked", size: "small", tone: "faint" })
-        : null,
-      t,
-    }),
+  const listed = s.base ? files : files.filter((f) => f.status !== "conflicted");
+  const picked = s.base ? 0 : pickedCount(listed, s.skip);
+  const head = [
+    ui.text(t("Changes"), { key: "changes-title", size: "small", weight: "semibold", tone: "muted" }),
   ];
-  if (open) {
-    children.push(renderChangesBody(s, ui, ctx));
+  if (listed.length > 0) head.push(ui.text(String(listed.length), { key: "changes-count", size: "small", tone: "muted" }));
+  head.push(ui.text("", { key: "changes-spacer", grow: 1 }));
+  if (listed.length > 0 && !s.base) {
+    head.push(ui.text(t("{count} selected", { count: picked }), { key: "changes-picked", size: "small", tone: "faint" }));
   }
-  return ui.column(children, { key: "changes-section", gap: 2 });
+  return stack(ui, [
+    ui.card([ui.row(head, { key: "changes-head-row", gap: 8 })], { key: "changes-head", variant: "section", size: "small", gap: 0 }),
+    renderChangesBody(s, ui, ctx),
+  ], { key: "changes-section" });
 }
 
 // renderConflictsSection lists the files a merge, rebase, cherry-pick, or
@@ -220,35 +282,30 @@ export function renderConflictsSection(s, ui, ctx) {
     const slash = path.lastIndexOf("/");
     const name = sanitizeText(slash >= 0 ? path.slice(slash + 1) : path);
     const dir = slash >= 0 ? sanitizeText(path.slice(0, slash)) : "";
-    const kids = [
-      ui.button(name, {
-        key: "open",
-        icon: "shield-alert",
-        tone: "danger",
-        variant: "ghost",
+    const row = ui.row([
+      ui.text("!", { key: "st", variant: "mono", size: "small", weight: "medium", tone: "danger" }),
+      ui.text(name, { key: "name" }),
+      ui.text(dir, { key: "dir", size: "small", tone: "faint", grow: 1 }),
+      ui.button(t("Resolve with agent"), {
+        key: "resolve",
+        icon: "sparkles",
+        tone: "warning",
+        variant: "outline",
         size: "small",
-        grow: 1,
-        placeholder: t("Open diff"),
-        onTap: ["openFileDiff", path],
+        weight: "medium",
+        onTap: ["resolveConflict", path],
       }),
-    ];
-    if (dir) kids.push(ui.text(dir, { key: "dir", size: "small", tone: "faint" }));
-    kids.push(ui.button(t("Resolve with agent"), {
-      key: "resolve",
-      icon: "sparkles",
-      variant: "outline",
-      size: "small",
-      onTap: ["resolveConflict", path],
-    }));
-    return ui.row(kids, { key: safeKey("cfl", path), gap: 6 });
+    ], { key: safeKey("cfl", path), size: "small", gap: 9, onTap: ["openFileDiff", path] });
+    if (path.length <= 256) row.contextMenu("change-file", path);
+    return row;
   });
-  return ui.column([
+  return stack(ui, [
     ui.card([
       ui.row([
         ui.text(t("Conflicts"), { key: "conflicts-title", size: "small", weight: "semibold", tone: "danger" }),
-        ui.text(String(files.length), { key: "conflicts-count", size: "small", tone: "faint" }),
-      ], { key: "conflicts-head-row", gap: 6 }),
-    ], { key: "conflicts-head", variant: "ghost", gap: 0 }),
-    ui.column(rows, { key: "conflicts-list", gap: 1 }),
-  ], { key: "conflicts-section", gap: 2 });
+        ui.text(String(files.length), { key: "conflicts-count", size: "small", tone: "muted" }),
+      ], { key: "conflicts-head-row", gap: 8 }),
+    ], { key: "conflicts-head", variant: "section", size: "small", gap: 0 }),
+    stack(ui, rows, { key: "conflicts-list" }),
+  ], { key: "conflicts-section" });
 }

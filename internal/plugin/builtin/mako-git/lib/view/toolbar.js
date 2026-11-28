@@ -60,15 +60,17 @@ export function renderToolbar(s, ui, ctx) {
   // The folder and its branch, side by side, as one control.
   const folder = folderName((st && st.root) || ctx.folder || "") || fallbackName;
   const leftItems = [
-    ui.menu({ text: sanitizeText(folder), icon: "folder" }, [
-      ui.menuItem(t("Copy path"), { key: "folder-copy", icon: "copy", onTap: ["copyPath", (st && st.root) || ctx.folder || ""] }),
-    ], { key: "folder-menu", variant: "outline", placeholder: t("Repository") }),
-    ui.menu(sanitizeText(branch), branchItems, {
-      key: "branch-menu",
-      icon: "git-branch",
-      variant: "outline",
-      placeholder: t("Branch"),
-    }),
+    ui.row([
+      ui.menu({ text: sanitizeText(folder), icon: "folder" }, [
+        ui.menuItem(t("Copy path"), { key: "folder-copy", icon: "copy", onTap: ["copyPath", (st && st.root) || ctx.folder || ""] }),
+      ], { key: "folder-menu", variant: "outline", weight: "semibold", placeholder: t("Repository") }),
+      ui.menu(sanitizeText(branch), branchItems, {
+        key: "branch-menu",
+        icon: "git-branch",
+        variant: "outline",
+        placeholder: t("Branch"),
+      }),
+    ], { key: "tb-where", variant: "segmented" }),
   ];
 
   // Session worktree base toggle: "vs HEAD" / "since <base>"
@@ -105,9 +107,10 @@ export function renderToolbar(s, ui, ctx) {
   const pushBtn = ui.button(ahead > 0 ? `${t("Push")} ${lineCount(ahead)}` : "", {
     key: "tb-push",
     icon: "arrow-up",
-    variant: ahead > 0 ? "outline" : "ghost",
+    variant: ahead > 0 ? "secondary" : "ghost",
     tone: ahead > 0 ? "success" : undefined,
-    size: "small",
+    weight: ahead > 0 ? "semibold" : undefined,
+    size: ahead > 0 ? undefined : "small",
     placeholder: pushLabel,
     disabled: busy,
     onTap: ["push"],
@@ -168,7 +171,7 @@ export function renderToolbar(s, ui, ctx) {
   });
 
   return makeToolbar(ui, [
-    ui.row(leftItems, { key: "tb-left", gap: 0, grow: 1 }),
+    ui.row(leftItems, { key: "tb-left", gap: 4, grow: 1 }),
     ui.row([pullBtn, pushBtn, moreMenu], { key: "tb-right", gap: 2 }),
   ], { key: "toolbar", gap: 4 });
 }

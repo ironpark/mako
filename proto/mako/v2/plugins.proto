@@ -578,6 +578,9 @@ message UiRow {
   string tone = 7;
   bool strong = 8;
   string icon = 9;
+  // meta_badges are the badges beside meta, on the row's second line
+  // (revision 57).
+  repeated UiBadge meta_badges = 10;
 }
 
 // UiOp is a change of a tree. op "replace" puts node in place of the node

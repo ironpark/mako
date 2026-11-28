@@ -680,13 +680,23 @@ func forgePreview(m *model, dir string, do func(func()) previewStep, until func(
 		until("the daemon", func() bool { return ggui.Peek(m.Conn).OK || ggui.Peek(m.Conn).Err != "" }),
 		do(func() {
 			m.launch("shell", ggui.Peek(m.Conn).Self.GetId(), dir)
-			m.DetailsWidth.Set(420)
+			// MAKO_PREVIEW_FORGE_WIDTH is how wide the tab's panel is.
+			width := 420.0
+			if w, err := strconv.ParseFloat(os.Getenv("MAKO_PREVIEW_FORGE_WIDTH"), 64); err == nil && w >= 280 && w <= 1200 {
+				width = w
+			}
+			m.DetailsWidth.Set(width)
 			m.DetailTab.Set(gitTab)
 		}),
 		until("its session", func() bool { s, ok := m.session(ggui.Peek(m.Selected)); return ok && s.GetProject() == dir }),
 	}
 	steps = append(steps, view("view:changes", "20-source-changes")...)
 	steps = append(steps, view("view:history", "21-source-history")...)
+	// MAKO_PREVIEW_FORGE_COMMIT names a commit, by its whole hash, shown
+	// open in the history.
+	if hash := os.Getenv("MAKO_PREVIEW_FORGE_COMMIT"); hash != "" {
+		steps = append(steps, view("commit:"+hash, "21-source-history-commit")...)
+	}
 	steps = append(steps, view("view:prs", "22-source-prs")...)
 	// MAKO_PREVIEW_FORGE_PR names the pull request shown in full; the
 	// branch's by default.

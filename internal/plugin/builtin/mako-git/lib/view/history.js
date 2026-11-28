@@ -1,8 +1,9 @@
-// Commit history (data-driven `dag` node) and resizable commit detail pane.
+// Commit history (data-driven `dag` node), the selected commit's detail
+// beneath its own row.
 
-import { ago, formatDateTime, shortHash } from "../i18n.js";
+import { checksLook, commitChecks } from "../forge.js";
+import { ago, lineCount, shortHash } from "../i18n.js";
 import { safeKey, sanitizeText, truncateRunes } from "../state.js";
-import { fileBadges, statusIcon } from "../tree.js";
 import { renderSectionHeader } from "./changes.js";
 
 function makeContextMenu(ui, key, items) {
@@ -31,20 +32,16 @@ function refBadges(refs) {
   const list = Array.isArray(refs) ? refs : [];
   const out = [];
   for (let i = 0; i < list.length; i++) {
-    if (i === 2) {
-      out.push({ text: `+${list.length - i}`, tone: "faint", variant: "soft" });
-      break;
-    }
     const raw = sanitizeText(list[i]);
     if (!raw) continue;
     let text = raw;
     let tone = "muted";
-    let icon = "git-branch";
+    let icon;
     if (raw.startsWith("HEAD -> ")) {
       text = raw.slice(8);
-      tone = "accent";
+      tone = "success";
     } else if (raw === "HEAD") {
-      tone = "accent";
+      tone = "success";
     } else if (raw.startsWith("tag: ")) {
       text = raw.slice(5);
       icon = "tag";
@@ -55,10 +52,17 @@ function refBadges(refs) {
   return out;
 }
 
-function commitBadges(c, t, m) {
+// mergedPr is the pull request a merge commit's subject names, or 0.
+function mergedPr(subject) {
+  const m = /^Merge pull request #(\d{1,9})\b/.exec(String(subject || ""));
+  return m ? Number(m[1]) : 0;
+}
+
+function commitBadges(c, m) {
   const out = [];
-  if (m.runs && m.runs.hash === c.hash) out.push({ text: t("CI"), tone: m.runs.tone, variant: "soft", icon: m.runs.icon });
-  if (m.pr && m.pr.hash === c.hash) out.push({ text: `#${m.pr.number}`, tone: "accent", variant: "soft", icon: "git-pull-request" });
+  const merged = mergedPr(c.subject);
+  if (merged > 0) out.push({ text: `#${merged}`, tone: "accent", variant: "soft" });
+  else if (m.pr && m.pr.hash === c.hash) out.push({ text: `#${m.pr.number}`, tone: "accent", variant: "soft" });
   return out.concat(refBadges(c.refs)).slice(0, 6);
 }
 
@@ -66,14 +70,21 @@ function isHeadCommit(refs) {
   return Array.isArray(refs) && refs.some((r) => r === "HEAD" || String(r).startsWith("HEAD -> "));
 }
 
+// headHash is the commit checked out, of those listed: "" when it is not
+// among them.
+function headHash(commits) {
+  const c = (commits || []).find((x) => isHeadCommit(x.refs));
+  return c ? c.hash : "";
+}
+
 // unpushedOf is the commits HEAD is ahead of its upstream by, along its
 // first parents.
-function unpushedOf(commits, current, ahead) {
+function unpushedOf(commits, head, ahead) {
   const out = new Set();
-  if (!current || !(ahead > 0)) return out;
+  if (!head || !(ahead > 0)) return out;
   const byHash = new Map();
   for (const c of commits || []) byHash.set(c.hash, c);
-  let h = current;
+  let h = head;
   while (h && out.size < ahead) {
     const c = byHash.get(h);
     if (!c) break;
@@ -84,24 +95,25 @@ function unpushedOf(commits, current, ahead) {
 }
 
 // marksOf are what the forge and the upstream say of commits: those not
-// pushed yet, the newest commit's runs, and the branch's pull request.
-function marksOf(s) {
+// pushed yet, how each commit's runs went, and the branch's pull request.
+function marksOf(s, t) {
   const h = s.history || {};
   const st = s.status || {};
   const f = s.forge;
-  const marks = { unpushed: unpushedOf(h.commits, h.current, Number(st.ahead) || 0), runs: null, pr: null };
-  if (f && f.runHead) {
-    const roll = { success: ["circle-check", "success"], failure: ["circle-x", "danger"], pending: ["loader-circle", "warning"] }[f.runsState];
-    if (roll) marks.runs = { hash: f.runHead, icon: roll[0], tone: roll[1] };
+  const head = headHash(h.commits);
+  const marks = { unpushed: unpushedOf(h.commits, head, Number(st.ahead) || 0), checks: commitChecks(s, t), pr: null };
+  if (f && f.runHead && !marks.checks.has(f.runHead)) {
+    const look = checksLook(f.runsState, t);
+    if (look) marks.checks.set(f.runHead, look);
   }
-  if (f && f.hasPr && f.prNumber > 0 && h.current) marks.pr = { hash: h.current, number: f.prNumber };
+  if (f && f.hasPr && f.prNumber > 0 && head) marks.pr = { hash: head, number: f.prNumber };
   return marks;
 }
 
 function toDagRows(commits, t, marks) {
   const out = [];
   const seen = new Set();
-  const m = marks || { unpushed: new Set(), runs: null, pr: null };
+  const m = marks || { unpushed: new Set(), checks: new Map(), pr: null };
   for (const c of commits || []) {
     const id = String(c.hash || "").slice(0, 64);
     if (!id || seen.has(id)) continue;
@@ -109,6 +121,12 @@ function toDagRows(commits, t, marks) {
     const when = ago(c.time, t);
     const author = sanitizeText(c.author || "");
     const detail = when ? (author ? `${author} · ${when}` : when) : author;
+    // Beside its hash: that it is not pushed yet, or how its runs went.
+    const metaBadges = [];
+    const unpushed = m.unpushed.has(c.hash);
+    if (unpushed) metaBadges.push({ text: t("Not pushed"), tone: "warning" });
+    const check = m.checks.get(c.hash);
+    if (check) metaBadges.push({ icon: check.icon, tone: check.tone });
     out.push({
       id,
       parents: Array.isArray(c.parents)
@@ -116,10 +134,11 @@ function toDagRows(commits, t, marks) {
         : [],
       text: truncateRunes(sanitizeText(c.subject || ""), 320),
       detail: truncateRunes(detail, 320),
-      // Not pushed yet, it says so beside its hash.
-      meta: m.unpushed.has(c.hash) ? `${t("Not pushed")} · ${shortHash(id)}` : shortHash(id),
-      badges: commitBadges(c, t, m),
-      strong: isHeadCommit(c.refs),
+      meta: shortHash(id),
+      metaBadges,
+      badges: commitBadges(c, m),
+      // A commit not pushed yet is a ring; with none, the one checked out is.
+      strong: m.unpushed.size > 0 ? unpushed : isHeadCommit(c.refs),
     });
   }
   return out;
@@ -137,143 +156,98 @@ export function renderHistoryHeader(s, ui, ctx, standalone) {
   });
 
   if (standalone) {
-    // In its own tab the history needs no title: its branch, and how far
-    // it is from its upstream, say what it is.
-    const st = s.status || {};
-    const ahead = Number(st.ahead) || 0;
-    const behind = Number(st.behind) || 0;
+    // In its own tab the history needs no title: how much of it shows says
+    // what it is.
     const count = ((s.history && s.history.commits) || []).length;
     const title = standalone === "tab" ? t("Showing the newest {count} commits.", { count }) : t("History");
-    const kids = [
-      ui.text(title, { key: "hist-title", size: "small", weight: standalone === "tab" ? "" : "semibold", tone: "muted", grow: 1 }),
-    ];
-    if (standalone === "tab" && (ahead > 0 || behind > 0)) {
-      kids[0].badges([
-        ...(ahead > 0 ? [{ text: `↑${ahead}`, tone: "warning", variant: "soft" }] : []),
-        ...(behind > 0 ? [{ text: `↓${behind}`, tone: "accent", variant: "soft" }] : []),
-      ]);
-    }
-    kids.push(refreshBtn);
     return ui.card([
-      ui.row(kids, { key: "hist-head", gap: 6 }),
+      ui.row([
+        ui.text(title, { key: "hist-title", size: "small", weight: standalone === "tab" ? "" : "semibold", tone: standalone === "tab" ? "faint" : "muted", grow: 1 }),
+        refreshBtn,
+      ], { key: "hist-head", gap: 6 }),
     ], { key: "hist-head-pad", variant: "ghost", gap: 0 });
   }
 
-  return ui.card([
-    renderSectionHeader(ui, {
-      key: "sec-history",
-      title: t("History"),
-      count: 0,
-      open: Boolean(s.open && s.open.history),
-      toggleSection: "history",
-      action: refreshBtn,
-      t,
-    }),
-  ], { key: "hist-head-pad", variant: "ghost", gap: 0 });
+  return renderSectionHeader(ui, {
+    key: "sec-history",
+    title: t("History"),
+    count: 0,
+    open: Boolean(s.open && s.open.history),
+    toggleSection: "history",
+    action: refreshBtn,
+    t,
+  });
 }
 
+// COMMIT_FILES_SHOWN is how many of a commit's files show before the rest
+// are summed up.
+const COMMIT_FILES_SHOWN = 3;
+
+// renderCommitDetail is the selected commit's detail, shown beneath its
+// row: what can be done with it, and the files it changed.
 function renderCommitDetail(s, ui, ctx) {
   const t = ctx.t;
   const cv = s.commit || { hash: "", info: null, loading: false, err: "" };
-
-  const head = ui.card([
-    ui.row([
-      ui.icon("git-commit-horizontal", { key: "cd-icon", size: "small", tone: "muted" }),
-      ui.text(shortHash(cv.hash), { key: "cd-hash", size: "small", weight: "medium", grow: 1 }),
-      ui.button("", {
-        key: "cd-copy",
-        icon: "copy",
-        variant: "ghost",
-        size: "small",
-        placeholder: t("Copy hash"),
-        onTap: ["copyCommitHash", cv.hash],
-      }),
-      ui.button("", {
-        key: "cd-close",
-        icon: "x",
-        variant: "ghost",
-        size: "small",
-        placeholder: t("Close commit"),
-        onTap: ["closeCommit"],
-      }),
-    ], { key: "cd-head", gap: 4 }),
-  ], { key: "cd-head-pad", variant: "ghost", gap: 0 });
-
-  let body;
-  if (cv.loading) {
-    body = ui.card([
-      ui.progress(0, { key: "cd-loading", variant: "spinner", text: t("Loading…") }),
-    ], { key: "cd-loading-pad", variant: "ghost", gap: 0 });
-  } else if (cv.err) {
-    body = ui.card([
-      ui.text(sanitizeText(cv.err), { key: "cd-err", size: "small", tone: "danger" }),
-    ], { key: "cd-err-pad", variant: "ghost", gap: 0 });
-  } else if (cv.info) {
-    const info = cv.info;
-    const cm = info.commit || {};
-    const metaKids = [
-      ui.text(sanitizeText(cm.subject || ""), { key: "cd-subj", weight: "semibold" }),
-    ];
-    if (info.body) {
-      metaKids.push(ui.text(sanitizeText(info.body, true), { key: "cd-body", size: "small", tone: "muted" }));
-    }
-    const authorLine = info.email
-      ? `${sanitizeText(cm.author || "")} <${sanitizeText(info.email)}>`
-      : sanitizeText(cm.author || "");
-    const timeLine = formatDateTime(cm.time);
-    const whoWhen = timeLine ? `${authorLine}\n${timeLine}` : authorLine;
-    if (whoWhen) {
-      metaKids.push(ui.text(whoWhen, { key: "cd-meta", size: "small", tone: "muted" }));
-    }
-
-    // What can be done with the commit, in view rather than only on its
-    // context menu.
-    const busy = Boolean(s.busy);
-    const act = (key, label, handler, variant = "outline") => ui.button(label, {
-      key: `cd-${key}`, variant, size: "small", disabled: busy && key !== "copy", onTap: [handler, cv.hash],
-    });
-    metaKids.push(ui.wrap([
+  const busy = Boolean(s.busy);
+  const act = (key, label, handler, variant = "outline") => ui.button(label, {
+    key: `cd-${key}`, variant, size: "small", tone: variant === "ghost" ? "muted" : undefined,
+    disabled: busy && key !== "copy", onTap: [handler, cv.hash],
+  });
+  const kids = [
+    ui.wrap([
       act("detach", t("Check out"), "askDetach"),
       act("branch", t("Create branch here…"), "askBranch"),
       act("tag", t("Create tag…"), "askTag"),
       act("cherry-pick", t("Cherry-pick"), "cherryPick"),
       act("revert", t("Revert"), "revertCommit"),
       act("copy", t("Copy hash"), "copyCommitHash", "ghost"),
-    ], { key: "cd-actions", gap: 6 }));
+    ], { key: "cd-actions", gap: 5 }),
+  ];
 
+  if (cv.loading) {
+    kids.push(ui.progress(0, { key: "cd-loading", variant: "spinner", text: t("Loading…") }));
+  } else if (cv.err) {
+    kids.push(ui.text(sanitizeText(cv.err), { key: "cd-err", size: "small", tone: "danger" }));
+  } else if (cv.info) {
+    const info = cv.info;
+    // The message's first paragraph, in brief: the files are what the
+    // detail is for.
+    const lead = sanitizeText(String(info.body || "").split(/\n\s*\n/)[0]).replace(/\s+/g, " ").trim();
+    if (lead) {
+      kids.push(ui.text(truncateRunes(lead, 160), { key: "cd-body", size: "small", tone: "muted" }));
+    }
     const files = Array.isArray(info.files) ? info.files : [];
-    const fileNodes = files.length === 0
-      ? [ui.text(t("No files changed."), { key: "cd-no-files", size: "small", tone: "muted" })]
-      : files.map((f) => {
-          const si = statusIcon(f.status);
-          const btn = ui.button(sanitizeText(f.path || ""), {
-            key: safeKey("cf", f.path || ""),
-            icon: si.icon,
-            tone: si.tone,
-            variant: "ghost",
-            size: "small",
-            onTap: ["openCommitFile", f.path || ""],
-          });
-          btn.badges(fileBadges(f, t));
-          return btn;
+    if (files.length === 0) {
+      kids.push(ui.text(t("No files changed."), { key: "cd-no-files", size: "small", tone: "muted" }));
+    } else {
+      let added = 0;
+      let removed = 0;
+      for (const f of files) {
+        added += Number(f.added) || 0;
+        removed += Number(f.removed) || 0;
+      }
+      const shown = s.commitAllFiles ? files.slice(0, 300) : files.slice(0, COMMIT_FILES_SHOWN);
+      const rows = shown.map((f) => {
+        const changed = (Number(f.added) || 0) + (Number(f.removed) || 0);
+        const btn = ui.button(sanitizeText(f.path || ""), {
+          key: safeKey("cf", f.path || ""),
+          variant: "ghost",
+          size: "small",
+          onTap: ["openCommitFile", f.path || ""],
         });
-
-    body = ui.scroll([
-      ui.card([
-        ui.column(metaKids, { key: "cd-meta-col", gap: 6 }),
-        ui.divider({ key: "cd-meta-div" }),
-        ui.column(fileNodes, { key: "cd-files", gap: 2 }),
-      ], { key: "cd-body-pad", variant: "ghost", gap: 8 }),
-    ], { key: "cd-scroll", grow: 1, gap: 0 });
-  } else {
-    body = ui.text("", { key: "cd-empty" });
+        btn.badges([f.binary
+          ? { text: t("binary"), tone: "faint", variant: "mono" }
+          : { text: lineCount(changed), tone: "faint", variant: "mono" }]);
+        return btn;
+      });
+      const sum = t("{count} files · +{added} −{removed}", { count: files.length, added, removed });
+      rows.push(files.length > shown.length
+        ? ui.button(sum, { key: "cd-files-all", variant: "ghost", size: "small", tone: "faint", onTap: ["showAllCommitFiles"] })
+        : ui.button(sum, { key: "cd-files-sum", variant: "ghost", size: "small", tone: "faint", disabled: true }));
+      kids.push(ui.column(rows, { key: "cd-files", gap: 0 }));
+    }
   }
-
-  return ui.column([
-    head,
-    ui.divider({ key: "cd-div" }),
-    body,
-  ], { key: "commit-detail", grow: 1, gap: 0 });
+  return ui.card(kids, { key: "commit-detail", gap: 8 });
 }
 
 export function renderHistoryPane(s, ui, ctx, standalone) {
@@ -286,25 +260,27 @@ export function renderHistoryPane(s, ui, ctx, standalone) {
   if (s.historyErr && commits.length === 0) {
     listContent = ui.card([
       ui.text(sanitizeText(s.historyErr), { key: "hist-err", size: "small", tone: "danger" }),
-    ], { key: "hist-err-pad", variant: "ghost", gap: 0 });
+    ], { key: "hist-err-pad", variant: "section", gap: 0 });
   } else if (!h) {
     listContent = ui.card([
       ui.progress(0, { key: "hist-loading", variant: "spinner", text: t("Loading…") }),
-    ], { key: "hist-loading-pad", variant: "ghost", gap: 0 });
+    ], { key: "hist-loading-pad", variant: "section", gap: 0 });
   } else if (commits.length === 0) {
     listContent = ui.card([
       ui.text(t("No commits yet."), { key: "hist-empty", size: "small", tone: "muted" }),
-    ], { key: "hist-empty-pad", variant: "ghost", gap: 0 });
+    ], { key: "hist-empty-pad", variant: "section", gap: 0 });
   } else {
-    const rows = toDagRows(commits, t, marksOf(s));
+    const rows = toDagRows(commits, t, marksOf(s, t));
     const selHash = (s.commit && s.commit.hash) || "";
     const selectedValid = selHash && rows.some((r) => r.id === selHash);
-    const dag = ui.dag(rows, {
+    const opts = {
       key: "history-dag",
       value: selectedValid ? selHash : "",
       grow: 1,
       onChange: ["selectCommit"],
-    });
+    };
+    // The selected commit opens beneath its own row.
+    const dag = selectedValid ? ui.dag(rows, [renderCommitDetail(s, ui, ctx)], opts) : ui.dag(rows, opts);
     dag.contextMenu("commit");
 
     if (h.more && standalone !== "tab") {
@@ -323,17 +299,5 @@ export function renderHistoryPane(s, ui, ctx, standalone) {
     }
   }
 
-  const listPane = ui.column([head, listContent], { key: "history-list", grow: 1, gap: 0 });
-
-  if (s.commit && s.commit.hash) {
-    return ui.split(listPane, renderCommitDetail(s, ui, ctx), {
-      key: "commit-split",
-      direction: standalone ? "auto" : "vertical",
-      ratio: 0.5,
-      text: t("Commit divider"),
-      grow: 1,
-    });
-  }
-
-  return listPane;
+  return ui.column([head, listContent], { key: "history-list", grow: 1, gap: 0 });
 }

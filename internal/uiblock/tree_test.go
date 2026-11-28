@@ -845,7 +845,12 @@ func TestRev46Rejections(t *testing.T) {
 		"dag-long-text":        {`{"kind":"dag","rows":[{"id":"a","text":"` + strings.Repeat("x", maxDagText+1) + `"}]}`, "over 320 characters"},
 		"dag-too-many-b":       {`{"kind":"dag","rows":[{"id":"a","text":"1","badges":[` + strings.Join(manyRowBadges, ",") + `]}]}`, "at most 6 badges"},
 		"dag-onTap":            {`{"kind":"dag","onTap":["x"],"rows":[]}`, "onChange, not onTap"},
-		"dag-children":         {`{"kind":"dag","rows":[],"children":[{"kind":"text","text":"x"}]}`, "holds no children"},
+		"dag-children":         {`{"kind":"dag","rows":[],"children":[{"kind":"text","text":"x"}]}`, "its selected row's detail: it needs a value"},
+		"dag-many-children":    {`{"kind":"dag","value":"a","rows":[{"id":"a","text":"1"}],"children":[` + strings.Repeat(`{"kind":"divider"},`, 8) + `{"kind":"divider"}]}`, "at most 8 children"},
+		"dag-meta-badge":       {`{"kind":"dag","rows":[{"id":"a","text":"1","metaBadges":[{"text":""}]}]}`, "requires text or icon"},
+		"tabs-labels-many":     {`{"kind":"tabs","options":["a"],"labels":["1","2"]}`, "2 labels for 1 options"},
+		"tabs-label-long":      {`{"kind":"tabs","options":["a"],"labels":["` + strings.Repeat("9", maxBadgeText+1) + `"]}`, "a tab's label is over"},
+		"labels-on-text":       {`{"kind":"text","text":"x","labels":["1"]}`, "only a chart has chart, series or labels"},
 		"rows-on-text":         {`{"kind":"text","text":"x","rows":[{"id":"a","text":"1"}]}`, "only a dag has rows"},
 		"dag-bad-maxHeight":    {`{"kind":"dag","maxHeight":-5,"rows":[]}`, "maxHeight is from 0 to 4000"},
 		"placeholder-too-long": {`{"kind":"button","icon":"plus","placeholder":"` + strings.Repeat("a", maxPlaceholder+1) + `"}`, "placeholder is over 256 characters"},
@@ -1385,5 +1390,49 @@ func TestTimelineM3ValidationAndEvents(t *testing.T) {
 		if _, err := Read([]byte(tc)); err == nil {
 			t.Errorf("%s: expected rejection error, got nil", name)
 		}
+	}
+}
+
+// A panel's joined controls, its tabs' counts, a history's selected row
+// opened beneath it, and the frameless and dashed cards (revision 57).
+func TestRev57PanelVocabulary(t *testing.T) {
+	tree, err := Read([]byte(`{"kind":"column","children":[
+		{"kind":"row","key":"where","variant":"segmented","children":[
+			{"kind":"menu","key":"folder","text":"mako","weight":"semibold","children":[{"kind":"menu_item","key":"copy","text":"Copy path","onTap":["copy"]}]},
+			{"kind":"menu","key":"branch","text":"main","children":[{"kind":"menu_item","key":"new","text":"New branch","onTap":["new"]}]}]},
+		{"kind":"tabs","key":"nav","variant":"underline","value":"Changes","options":["Changes","History"],"labels":["4"],"onChange":["view"]},
+		{"kind":"card","key":"sec","variant":"section","size":"small","children":[{"kind":"text","text":"Files"}]},
+		{"kind":"card","key":"more","variant":"dashed","onTap":["all"],"children":[{"kind":"text","text":"38 more files"}]},
+		{"kind":"button","key":"push","text":"Push 1","variant":"secondary","tone":"success","onTap":["push"]},
+		{"kind":"checkbox","key":"pick","check":"on","tone":"success","size":"small","onChange":["pick","a.go"]},
+		{"kind":"dag","key":"log","value":"b","onChange":["select"],"rows":[
+			{"id":"a","parents":["b"],"text":"second","meta":"aaaaaaa","metaBadges":[{"text":"Not pushed","tone":"warning"},{"icon":"circle-check","tone":"success"}]},
+			{"id":"b","text":"first","meta":"bbbbbbb"}],
+		 "children":[{"kind":"card","key":"detail","children":[{"kind":"button","key":"co","text":"Check out","variant":"outline","onTap":["checkout","b"]}]}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kids := tree.Root.GetChildren()
+	if where := kids[0]; where.GetVariant() != "segmented" || len(where.GetChildren()) != 2 || where.GetChildren()[0].GetWeight() != "semibold" {
+		t.Errorf("segmented row = %v", where)
+	}
+	if nav := kids[1]; len(nav.GetLabels()) != 1 || nav.GetLabels()[0] != "4" {
+		t.Errorf("tabs labels = %q; want the first option's count alone", nav.GetLabels())
+	}
+	if sec, more := kids[2], kids[3]; sec.GetVariant() != "section" || more.GetVariant() != "dashed" || !more.GetTap() {
+		t.Errorf("cards = %v, %v", sec, more)
+	}
+	dag := kids[6]
+	if rows := dag.GetRows(); len(rows) != 2 || len(rows[0].GetMetaBadges()) != 2 || rows[0].GetMetaBadges()[1].GetIcon() != "circle-check" || len(rows[1].GetMetaBadges()) != 0 {
+		t.Errorf("dag rows = %v", rows)
+	}
+	// The detail is the dag's child: a node of the tree as any other, its
+	// button's tap the tree's to carry.
+	if len(dag.GetChildren()) != 1 || dag.GetChildren()[0].GetId() != "/log/detail" {
+		t.Fatalf("dag children = %v", dag.GetChildren())
+	}
+	m, err := tree.Message(&protocol.BlockEvent{Node: "/log/detail/co", Kind: protocol.UiTap})
+	if err != nil || m.Name != "checkout" {
+		t.Errorf("detail tap = %+v, %v", m, err)
 	}
 }

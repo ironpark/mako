@@ -113,10 +113,10 @@ var BadgeVariants = []string{"", "soft", "solid", "outline", "mono"}
 
 // variantsOf says which variant tokens each node kind accepts (excluding "").
 var variantsOf = map[string][]string{
-	KindRow:      {"toolbar"},
+	KindRow:      {"toolbar", "segmented"},
 	KindText:     {"mono", "caption", "heading"},
 	KindButton:   {"primary", "secondary", "outline", "ghost", "danger"},
-	KindCard:     {"primary", "secondary", "outline", "ghost", "danger", "soft"},
+	KindCard:     {"primary", "secondary", "outline", "ghost", "danger", "soft", "section", "dashed"},
 	KindPill:     {"soft", "solid", "outline"},
 	KindChip:     {"soft", "solid", "outline"},
 	KindInput:    {"search", "password"},
@@ -136,7 +136,7 @@ var variantsOf = map[string][]string{
 
 // Variants are every style variant token, for docs; VariantsOf says which a kind takes.
 var Variants = []string{"", "primary", "secondary", "outline", "ghost", "danger", "soft", "solid", "spinner", "ring",
-	"follow", "badge", "cards", "toolbar", "context", "mono", "caption", "heading", "search", "password", "pills", "underline",
+	"follow", "badge", "cards", "toolbar", "segmented", "section", "dashed", "context", "mono", "caption", "heading", "search", "password", "pills", "underline",
 	"compact", "striped", "unified", "split", "text", "rect", "circle"}
 
 // VariantsOf returns the non-empty variant tokens accepted by kind.
@@ -189,18 +189,19 @@ const (
 	minGraphHeight   = 120
 	maxGraphHeight   = 1200
 	// Badges, menus, context menus, and dag bounds (revision 46).
-	maxBadges       = 8
-	maxBadgeText    = 32
-	maxContextArg   = 256
-	maxPlaceholder  = 256
-	maxMenuDepth    = 2
-	maxDagRows      = 1000
-	maxDagID        = 64
-	maxDagParents   = 8
-	maxDagText      = 320
-	maxDagDetail    = 320
-	maxDagMeta      = 128
-	maxDagRowBadges = 6
+	maxBadges        = 8
+	maxBadgeText     = 32
+	maxContextArg    = 256
+	maxPlaceholder   = 256
+	maxMenuDepth     = 2
+	maxDagRows       = 1000
+	maxDagID         = 64
+	maxDagParents    = 8
+	maxDagText       = 320
+	maxDagDetail     = 320
+	maxDagMeta       = 128
+	maxDagRowBadges  = 6
+	maxDagDetailKids = 8
 	// Diff and slider bounds (revision 49).
 	maxDiffLines    = 2000
 	maxDiffLineText = 4 << 10
@@ -403,6 +404,8 @@ type jsRow struct {
 	Tone    string     `json:"tone"`
 	Strong  bool       `json:"strong"`
 	Icon    string     `json:"icon"`
+	// MetaBadges are the badges beside the row's meta, on its second line.
+	MetaBadges []*jsBadge `json:"metaBadges"`
 }
 
 // actions are what a node's events send: each a message, the JSON array
@@ -737,6 +740,22 @@ func (r *treeReader) node(j *jsNode, id string, depth, menuDepth int, ctxMenuKey
 		}
 		n.Labels = j.Labels
 	}
+	if j.Kind == KindTabs && len(j.Labels) > 0 {
+		// A tab's label is a count beside its option, by position; "" is none.
+		if len(j.Labels) > len(j.Options) {
+			return nil, fmt.Errorf("%s: tabs has %d labels for %d options", where(id), len(j.Labels), len(j.Options))
+		}
+		for _, l := range j.Labels {
+			if utf8.RuneCountInString(l) > maxBadgeText || strings.ContainsFunc(l, Spoofing) {
+				return nil, fmt.Errorf("%s: a tab's label is over %d characters or holds control or reordering characters", where(id), maxBadgeText)
+			}
+			r.text += len(l)
+		}
+		if r.text > maxTreeText {
+			return nil, fmt.Errorf("the tree holds more than %d KiB of text", maxTreeText>>10)
+		}
+		n.Labels = j.Labels
+	}
 	if len(j.Badges) > 0 {
 		badges, err := r.badges(j.Badges, maxBadges, where(id))
 		if err != nil {
@@ -914,7 +933,17 @@ func (r *treeReader) node(j *jsNode, id string, depth, menuDepth int, ctxMenuKey
 	container := j.Kind == KindColumn || j.Kind == KindRow || j.Kind == KindStack || j.Kind == KindCard ||
 		j.Kind == KindScroll || j.Kind == KindWrap || j.Kind == KindGrid || j.Kind == KindSplit ||
 		j.Kind == KindCollapsible || j.Kind == KindTree || j.Kind == KindTreeItem || j.Kind == KindList ||
-		j.Kind == KindTable || j.Kind == KindMenu || j.Kind == KindDialog || j.Kind == KindAlert || j.Kind == KindEmpty
+		j.Kind == KindTable || j.Kind == KindMenu || j.Kind == KindDialog || j.Kind == KindAlert || j.Kind == KindEmpty ||
+		j.Kind == KindDag
+	if j.Kind == KindDag && len(j.Children) > 0 {
+		// A dag's children are the detail of its selected row, shown beneath it.
+		if len(j.Children) > maxDagDetailKids {
+			return nil, fmt.Errorf("%s: a dag holds at most %d children, its selected row's detail", where(id), maxDagDetailKids)
+		}
+		if j.Value == "" {
+			return nil, fmt.Errorf("%s: a dag's children are its selected row's detail: it needs a value", where(id))
+		}
+	}
 	if !container && len(j.Children) > 0 {
 		return nil, fmt.Errorf("%s: a %s holds no children", where(id), j.Kind)
 	}
@@ -979,7 +1008,7 @@ func (r *treeReader) node(j *jsNode, id string, depth, menuDepth int, ctxMenuKey
 // points.
 func (r *treeReader) chart(j *jsNode, n *protocol.UiNode, id string) error {
 	if j.Kind != KindChart {
-		if j.Chart != "" || len(j.Series) > 0 || (len(j.Labels) > 0 && j.Kind != KindTable) {
+		if j.Chart != "" || len(j.Series) > 0 || (len(j.Labels) > 0 && j.Kind != KindTable && j.Kind != KindTabs) {
 			return fmt.Errorf("%s: only a chart has chart, series or labels", where(id))
 		}
 		return nil
@@ -1308,13 +1337,21 @@ func (r *treeReader) dag(j *jsNode, n *protocol.UiNode, id string) error {
 				return err
 			}
 		}
+		var metaBadges []*protocol.UiBadge
+		if len(row.MetaBadges) > 0 {
+			var err error
+			metaBadges, err = r.badges(row.MetaBadges, maxDagRowBadges, fmt.Sprintf("%s dag row %q meta", where(id), row.ID))
+			if err != nil {
+				return err
+			}
+		}
 		r.text += len(row.ID) + len(row.Text) + len(row.Detail) + len(row.Meta) + len(row.Icon)
 		if r.text > maxTreeText {
 			return fmt.Errorf("the tree holds more than %d KiB of text", maxTreeText>>10)
 		}
 		n.Rows = append(n.Rows, &protocol.UiRow{
 			Id: row.ID, Parents: row.Parents, Text: row.Text, Detail: row.Detail, Meta: row.Meta,
-			Badges: rowBadges, Tone: row.Tone, Strong: row.Strong, Icon: row.Icon,
+			Badges: rowBadges, Tone: row.Tone, Strong: row.Strong, Icon: row.Icon, MetaBadges: metaBadges,
 		})
 	}
 	return nil

@@ -114,6 +114,12 @@ export function resetForNewRepo(s, nextRoot) {
 }
 
 // pickedCount returns how many changed files are included in the next commit.
+// stack sets children one under another with nothing between them: a
+// column's gap of none is its default, a list's is none.
+export function stack(ui, children, opts) {
+  return ui.list(children, (c) => c, opts);
+}
+
 export function pickedCount(files, skip) {
   const list = files || [];
   const sk = skip || {};

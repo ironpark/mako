@@ -158,12 +158,13 @@ export async function loadPanel(s, ctx, mako) {
     s.autofix = null;
   }
 
+  if (s.status && !s.status.notRepo && s.status.root) {
+    // The forge's list or item the panel shows, read as it goes stale. What
+    // the open command asked for is taken up as it starts, a commit among it.
+    followups.push(loadForge(s, ctx, mako));
+  }
   if (s.commit && s.commit.hash && !s.commit.info && !s.commit.err) {
     followups.push(loadCommitDetail(s, ctx, mako, s.commit.hash));
-  }
-  if (s.status && !s.status.notRepo && s.status.root) {
-    // The forge's list or item the panel shows, read as it goes stale.
-    followups.push(loadForge(s, ctx, mako));
   }
 
   if (followups.length > 0) {

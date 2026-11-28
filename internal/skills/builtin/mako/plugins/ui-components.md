@@ -8,6 +8,7 @@ use tone tokens: `""`, `"muted"`, `"faint"`, `"accent"`, `"success"`, `"warning"
 - `ui.column(children, { gap, fill, ... })` / `ui.row(children, { gap, fill, variant, ... })` / `ui.stack(children)`
   - **`fill: true`** (root `column`/`row`/`split` ONLY): skips the outer frame scroll so you can pin a sticky top toolbar and scroll an inner `ui.scroll([...], { grow: 1 })`!
 - `ui.toolbar(children, opts)` — shorthand for `ui.row(children, { variant: "toolbar", ... })` (Revision 46). Lifted into the window's chrome when it is the root's first child; drawn inline elsewhere.
+- Revision 57 panel pieces: `ui.row(controls, { variant: "segmented" })` joins menus/buttons into one control; `ui.row(children, { onTap, size: "small" })` is a close-set list row; `ui.card(children, { variant: "section" })` is a frameless inset part of a panel (`size: "small"` for a heading) and `variant: "dashed"` a dashed "more" frame; `ui.tabs(value, options, { variant: "underline", labels })` shows a count beside each option; a `primary` button with `tone` is filled in the tone and a `secondary` one washed in it; `ui.checkbox(state, label, { tone, size: "small" })` colours and shrinks the box. A `ui.column`'s `gap: 0` is its default gap: use `ui.list(children, (c) => c)` for children with nothing between them.
 - `ui.wrap(children, { gap })` — flex-wrap container (use for tags, chips, and link pills so they never clip horizontally).
 - `ui.grid(columns, children, { gap })` — 1..6 equal columns per row (great for KPI stat cards).
 - `ui.split(first, second, { direction: "horizontal"|"vertical"|"auto", ratio: 0.35 })` — resizable 2-pane split (`ratio` 0.1..0.9; `direction: "auto"` switches between horizontal at ≥ 640 px and vertical below, Revision 46).
@@ -56,7 +57,8 @@ use tone tokens: `""`, `"muted"`, `"faint"`, `"accent"`, `"success"`, `"warning"
   - `maxHeight`: 120..1200 px.
 - `ui.dag(rows, { key, value, contextMenu, maxHeight, onChange })` (Revision 46):
   - Virtualized commit/DAG graph with topological lanes and Bezier merges (up to 1 000 rows, keeping trees well under the 2 000-node limit!).
-  - `rows`: `[{ id, parents, text, detail?, meta?, badges?, tone?, strong?, icon? }]` (unique `id` ≤ 64 chars, ≤ 8 parents, `text`/`detail` ≤ 320 chars, `meta` ≤ 128 chars, ≤ 6 badges per row).
+  - `rows`: `[{ id, parents, text, detail?, meta?, badges?, metaBadges?, tone?, strong?, icon? }]` (unique `id` ≤ 64 chars, ≤ 8 parents, `text`/`detail` ≤ 320 chars, `meta` ≤ 128 chars, ≤ 6 badges per row; `metaBadges`, Revision 57, stand beside `meta` on the second line).
+  - `ui.dag(rows, detailNodes, opts)` (Revision 57): up to 8 nodes shown beneath the row `value` selects, its detail; requires `value`.
   - `value`: selected row `id`; `onChange` fires with clicked row `id`; `contextMenu` opens with `row.id` as the context argument; `maxHeight` up to 4 000 px.
 
 ## 5. Common Pitfalls & Validation Rules

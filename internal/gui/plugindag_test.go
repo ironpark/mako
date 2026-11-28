@@ -20,12 +20,18 @@ func TestDagGraphBranchesAndMerges(t *testing.T) {
 	}
 	// m merges b into a line from a; d is a second root's tip.
 	rows := dagGraph([]*protocol.UiRow{r("m", "a", "b"), r("d", "x"), r("b", "a"), r("a"), r("x")})
+	// up and down are a lane's halves above and below the dot; join is a
+	// line down its own lane into one another line already runs in.
+	up := func(from, to int) dagGraphLine { return dagGraphLine{From: from, To: to} }
+	down := func(from, to int) dagGraphLine { return dagGraphLine{From: from, To: to, Lower: true} }
+	join := func(from, to int) dagGraphLine { return dagGraphLine{From: from, To: to, Lower: true, Join: true} }
 	want := []dagGraphRow{
-		{Col: 0, Lanes: 2, Lines: []dagGraphLine{{0, 0, true}, {0, 1, true}}},
-		{Col: 2, Lanes: 3, Lines: []dagGraphLine{{0, 0, false}, {0, 0, true}, {1, 1, false}, {1, 1, true}, {2, 2, true}}},
-		{Col: 1, Lanes: 3, Lines: []dagGraphLine{{0, 0, false}, {0, 0, true}, {1, 1, false}, {2, 2, false}, {2, 2, true}, {1, 0, true}}},
-		{Col: 0, Lanes: 3, Lines: []dagGraphLine{{0, 0, false}, {2, 2, false}, {2, 2, true}}},
-		{Col: 2, Lanes: 3, Lines: []dagGraphLine{{2, 2, false}}},
+		{Col: 0, Lanes: 2, Lines: []dagGraphLine{down(0, 0), down(0, 1)}},
+		{Col: 2, Lanes: 3, Lines: []dagGraphLine{up(0, 0), down(0, 0), up(1, 1), down(1, 1), down(2, 2)}},
+		// b's parent a is already awaited in lane 0: b's line joins it.
+		{Col: 1, Lanes: 3, Lines: []dagGraphLine{up(0, 0), down(0, 0), up(1, 1), up(2, 2), down(2, 2), join(1, 0)}},
+		{Col: 0, Lanes: 3, Lines: []dagGraphLine{up(0, 0), up(2, 2), down(2, 2)}},
+		{Col: 2, Lanes: 3, Lines: []dagGraphLine{up(2, 2)}},
 	}
 	if len(rows) != len(want) {
 		t.Fatalf("len(rows) = %d, want %d", len(rows), len(want))
@@ -35,8 +41,54 @@ func TestDagGraphBranchesAndMerges(t *testing.T) {
 			t.Errorf("row %d = %+v\nwant %+v", i, rows[i], want[i])
 		}
 	}
-	if got := dagGraphWidth(rows); got != 3 {
-		t.Fatalf("dagGraphWidth = %d, want 3", got)
+	// A row's graph is as wide as its own lanes: no narrower than two, so
+	// plain histories line up, and no wider than the cap.
+	if got := []int{dagGraphWidth(rows[0]), dagGraphWidth(rows[1]), dagGraphWidth(dagGraphRow{Lanes: 1}), dagGraphWidth(dagGraphRow{Lanes: 40})}; !slices.Equal(got, []int{2, 3, dagMinLanes, dagMaxLanes}) {
+		t.Fatalf("dagGraphWidth = %v, want [2 3 %d %d]", got, dagMinLanes, dagMaxLanes)
+	}
+}
+
+// The selected row's detail, the dag's children, shows beneath that row
+// alone, its controls its own: tapping one is not picking the row.
+func TestPluginDagSelectedRowDetail(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	type ev struct{ node, kind, val string }
+	var got []ev
+	tree := &protocol.UiNode{
+		Id: "/history", Kind: "dag", Change: true, Value: "def5678",
+		Rows: []*protocol.UiRow{
+			// Its second line ends in a note, a mark, and its meta.
+			{Id: "abc1234", Parents: []string{"def5678"}, Text: "Second", Detail: "bob · 1h", Meta: "abc1234",
+				MetaBadges: []*protocol.UiBadge{{Text: "Not pushed", Tone: "warning"}, {Icon: "circle-check", Tone: "success"}}},
+			{Id: "def5678", Text: "First", Detail: "alice · 2h", Meta: "def5678"},
+		},
+		Children: []*protocol.UiNode{{
+			Id: "/history/detail", Kind: "card",
+			Children: []*protocol.UiNode{{Id: "/history/detail/co", Kind: "button", Text: "Check out", Variant: "outline", Tap: true}},
+		}},
+	}
+	form := newBlockForm()
+	v := newTreeView(m, "plugin:mako-git/panel", "", form, tree)
+	v.onEvent = func(_, node, kind, value string, _ map[string]string) { got = append(got, ev{node, kind, value}) }
+	p := ggui.ProbeBuilder(func() ggui.Widget { return v.node(tree, false) }, ggui.Sz(400, 400))
+	defer p.Close()
+	p.Frame()
+
+	first, ok1 := p.FindRole(ggui.RoleButton, "Second")
+	second, ok2 := p.FindRole(ggui.RoleButton, "First")
+	co, ok3 := p.FindRole(ggui.RoleButton, "Check out")
+	if !ok1 || !ok2 || !ok3 {
+		t.Fatalf("rows or the detail's button missing (%v %v %v):\n%s", ok1, ok2, ok3, p.Semantics().String())
+	}
+	// The detail is under the selected row, which is the second.
+	if co.Center().Y <= second.Center().Y || second.Center().Y <= first.Center().Y {
+		t.Fatalf("detail at %v, rows at %v and %v; want it beneath the second", co.Center(), first.Center(), second.Center())
+	}
+	p.Click(co.Center())
+	p.Frame()
+	if len(got) != 1 || got[0] != (ev{"/history/detail/co", protocol.UiTap, ""}) {
+		t.Fatalf("detail tap events = %+v, want the button's tap alone", got)
 	}
 }
 

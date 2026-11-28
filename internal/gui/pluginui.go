@@ -520,6 +520,18 @@ func solidToneColors(tone string) (fill, fg color.Color) {
 	}
 }
 
+// fadedColor is an EnvColor: of, as the theme in force has it, at alpha.
+type fadedColor struct {
+	of    color.Color
+	alpha uint8
+}
+
+func (c *fadedColor) RGBA() (uint32, uint32, uint32, uint32) { return fadeColor(c.of, c.alpha).RGBA() }
+
+func (c *fadedColor) Resolve(env ggui.Env) color.Color {
+	return fadeColor(ggui.ResolveColor(c.of, env), c.alpha)
+}
+
 // contrastInk is an EnvColor that resolves to whichever of white or dark ink
 // yields the higher WCAG contrast ratio against bg in the active theme.
 type contrastInk struct{ bg color.Color }
@@ -573,11 +585,11 @@ func (v *treeView) pillNode(n *protocol.UiNode) ggui.Widget {
 	c := toneColor(cmpTone(n.GetTone(), "muted"))
 	iconName := n.GetIcon()
 	content := func(fg color.Color) ggui.Widget {
-		lbl := widget.Text(n.GetText()).Size(10.5).Weight(ggui.WeightMedium).Color(fg).NoWrap().Ellipsis()
+		lbl := widget.Text(n.GetText()).Size(11.5).Weight(ggui.WeightMedium).Color(fg).NoWrap().Ellipsis()
 		if iconName == "" {
 			return lbl
 		}
-		return widget.Row(pluginIcon(iconName).Size(11).Color(fg), lbl).Gap(4).Align(widget.AlignCenter)
+		return widget.Row(pluginIcon(iconName).Size(11.5).Color(fg), lbl).Gap(4).Align(widget.AlignCenter)
 	}
 	switch n.GetVariant() {
 	case "solid":
@@ -610,33 +622,62 @@ func (v *treeView) chipNode(n *protocol.UiNode) ggui.Widget {
 		lbl := widget.Text(n.GetText()).Size(11.5).Weight(ggui.WeightMedium).Color(fg).NoWrap().Ellipsis()
 		return widget.Box(withIcon(fg, lbl)).Pad(2, 8).Radius(999).Fill(fill).Clip().MaxWidth(200)
 	case "outline":
+		// The tone is the icon's: the label stays the text's, and the
+		// border the theme's, but for a danger chip, which stands out whole.
 		var border color.Color = skin.Border
-		if n.GetTone() != "" {
-			border = toneColor(n.GetTone())
-		}
 		fg := toneColor(cmpTone(n.GetTone(), "muted"))
-		lbl := widget.Text(n.GetText()).Size(11.5).Color(fg).NoWrap().Ellipsis()
-		return widget.Box(withIcon(fg, lbl)).Pad(2, 8).Radius(999).Border(1, border).Clip().MaxWidth(200)
+		var ink color.Color = skin.Fg
+		switch {
+		case iconName == "":
+			ink = fg
+			if n.GetTone() != "" {
+				border = fg
+			}
+		case n.GetTone() == "danger":
+			ink = fg
+			border = &fadedColor{of: fg, alpha: 0x80}
+		}
+		lbl := widget.Text(n.GetText()).Size(12).Color(ink).NoWrap().Ellipsis()
+		var face ggui.Widget = lbl
+		if iconName != "" {
+			face = widget.Row(pluginIcon(iconName).Size(13).Color(fg), lbl).Gap(4).Align(widget.AlignCenter)
+		}
+		return widget.Box(face).Pad(2, 8, 2, pick(iconName != "", 5.0, 8.0)).Radius(999).Border(1, border).Clip().MaxWidth(200)
 	default:
-		lbl := widget.Text(n.GetText()).Size(10.5).Font(ggui.DefaultMonoFont()).Color(skin.Muted).NoWrap().Ellipsis()
-		return widget.Box(withIcon(skin.Muted, lbl)).Pad(1, 5).Radius(4).Fill(skin.Surface2).Clip().MaxWidth(140)
+		lbl := widget.Text(n.GetText()).Size(11).Font(ggui.DefaultMonoFont()).Color(skin.Muted).NoWrap().Ellipsis()
+		return widget.Box(withIcon(skin.Muted, lbl)).Pad(1, 6).Radius(5).Fill(skin.Surface2).Clip().MaxWidth(180)
 	}
 }
 
 // renderBadge renders a single UiBadge matching native styling:
 // "mono" matches counts() (+12/-3), "soft"/"" matches refBadges(),
 // "solid" and "outline" match solid/outline chip tags.
-func renderBadge(b *protocol.UiBadge) ggui.Widget {
+func renderBadge(b *protocol.UiBadge) ggui.Widget { return renderBadgeIn(b, false) }
+
+// renderBadgeIn renders a badge, its text in the mono font when mono is
+// set: a name of the machine's kind, as a commit's refs are.
+func renderBadgeIn(b *protocol.UiBadge, mono bool) ggui.Widget {
 	if b == nil {
 		return widget.Box()
 	}
 	iconName := b.GetIcon()
 	content := func(fg color.Color, w ggui.FontWeight) ggui.Widget {
-		lbl := widget.Box(widget.Text(b.GetText()).Size(10.5).Weight(w).Color(fg).NoWrap().Ellipsis()).MaxWidth(90)
+		if b.GetText() == "" && iconName != "" {
+			return pluginIcon(iconName).Size(13).Color(fg)
+		}
+		txt := widget.Text(b.GetText()).Size(pick(mono, 11.0, 10.5)).Weight(w).Color(fg).NoWrap().Ellipsis()
+		if mono {
+			txt = txt.Font(ggui.DefaultMonoFont())
+		}
+		lbl := widget.Box(txt).MaxWidth(pick(mono, 130.0, 90.0))
 		if iconName == "" {
 			return lbl
 		}
 		return widget.Row(pluginIcon(iconName).Size(10).Color(fg), lbl).Gap(3).Align(widget.AlignCenter)
+	}
+	if b.GetText() == "" && iconName != "" {
+		// An icon alone is a mark, not a tag: no frame.
+		return content(toneColor(cmpTone(b.GetTone(), "muted")), ggui.WeightRegular)
 	}
 	switch b.GetVariant() {
 	case "mono":
@@ -658,7 +699,11 @@ func renderBadge(b *protocol.UiBadge) ggui.Widget {
 		return widget.Box(content(c, ggui.WeightRegular)).Pad(1, 5).Radius(4).Border(1, border).Clip()
 	default: // "" or "soft"
 		fg := toneColor(cmpTone(b.GetTone(), "muted"))
-		return widget.Box(content(fg, ggui.WeightRegular)).Pad(1, 5).Radius(4).Fill(skin.Surface2).Clip()
+		if toneVar(b.GetTone()) != "" {
+			// A colour's badge washes in it, as a pill does.
+			return &washed{child: widget.Box(content(fg, ggui.WeightRegular)).Pad(1, 6).Clip(), color: fg, radius: 5}
+		}
+		return widget.Box(content(fg, ggui.WeightRegular)).Pad(1, 6).Radius(5).Fill(skin.Surface2).Clip()
 	}
 }
 
@@ -713,6 +758,65 @@ func shadeColor(c color.Color, factor float64) color.Color {
 		return uint8(f)
 	}
 	return color.NRGBA{R: scale(n.R), G: scale(n.G), B: scale(n.B), A: n.A}
+}
+
+// toneVar is the theme variable a tone's colour is, by which a button's
+// style finds it under the theme it is drawn in.
+func toneVar(tone string) string {
+	switch tone {
+	case "accent":
+		return "accent-bright"
+	case "success":
+		return "diff-added"
+	case "warning":
+		return "dot-waiting"
+	case "danger":
+		return "diff-removed"
+	}
+	return ""
+}
+
+// themeTone is tone's colour under t, and whether the theme has it.
+func themeTone(t *uitheme.Theme, tone string) (color.Color, bool) {
+	name := toneVar(tone)
+	if name == "" {
+		return nil, false
+	}
+	return t.Get(uitheme.CSSColor(name))
+}
+
+// pluginSolidButtons are a primary button's looks in a tone: the tone its
+// surface, the label whichever ink reads on it.
+var pluginSolidButtons = toneButtons("plugin-solid", func(t *uitheme.Theme, c color.Color) ui.ButtonStyle {
+	return ui.ButtonStyle{Fill: c, Hover: shadeColor(c, 0.9), Label: pickContrastInk(c), Ring: c}
+})
+
+// pluginTintButtons are a secondary button's looks in a tone: the tone its
+// label and its border, a wash of it its surface.
+var pluginTintButtons = toneButtons("plugin-tint", func(t *uitheme.Theme, c color.Color) ui.ButtonStyle {
+	return ui.ButtonStyle{Fill: fadeColor(c, 0x26), Hover: fadeColor(c, 0x3D), Label: c, HoverLabel: c, Border: fadeColor(c, 0x66), Ring: c}
+})
+
+// toneButtons makes a button variant of each tone that colours one.
+func toneButtons(name string, style func(*uitheme.Theme, color.Color) ui.ButtonStyle) map[string]*ui.ButtonVariant {
+	out := map[string]*ui.ButtonVariant{}
+	for _, tone := range []string{"accent", "success", "warning", "danger"} {
+		out[tone] = ui.NewVariant(name+"-"+tone, func(t *uitheme.Theme) ui.ButtonStyle {
+			c, ok := themeTone(t, tone)
+			if !ok {
+				return ui.ButtonStyle{Fill: t.Primary, Hover: t.PrimaryHover, Label: t.PrimaryFg}
+			}
+			return style(t, c)
+		})
+	}
+	return out
+}
+
+// fadeColor is c with alpha a.
+func fadeColor(c color.Color, a uint8) color.Color {
+	n := color.NRGBAModel.Convert(c).(color.NRGBA)
+	n.A = a
+	return n
 }
 
 // leftFill aligns child to the left edge while filling all bounded width so
@@ -791,6 +895,11 @@ func (v *treeView) buttonNode(n *protocol.UiNode, tap func(), bare, fullWidth bo
 		}
 		var iconCol, txtCol color.Color
 		switch {
+		case variant == "primary" && pluginSolidButtons[tone] != nil:
+			ink := contrastInk{bg: toneColor(tone)}
+			iconCol, txtCol = ink, ink
+		case variant == "secondary" && pluginTintButtons[tone] != nil:
+			iconCol, txtCol = toneColor(tone), toneColor(tone)
 		case variant == "primary" || (variant == "" && tone == "accent"):
 			iconCol, txtCol = uitheme.PrimaryFg, uitheme.PrimaryFg
 		case variant == "danger" || (variant == "" && tone == "danger"):
@@ -874,9 +983,17 @@ func (v *treeView) buttonNode(n *protocol.UiNode, tap func(), bare, fullWidth bo
 
 	switch variant {
 	case "primary":
-		// ui.Button defaults to ButtonPrimary.
+		// ui.Button defaults to ButtonPrimary; a tone makes it the surface.
+		if tv := pluginSolidButtons[tone]; tv != nil {
+			b = b.Variant(tv)
+		}
 	case "secondary":
-		b = b.Secondary()
+		// A tone makes it a wash of the tone, its label and border in it.
+		if tv := pluginTintButtons[tone]; tv != nil {
+			b = b.Variant(tv)
+		} else {
+			b = b.Secondary()
+		}
 	case "outline":
 		b = b.Outline()
 	case "ghost":
@@ -923,7 +1040,11 @@ func (v *treeView) menuNode(n *protocol.UiNode, bare bool) ggui.Widget {
 			parts = append(parts, pluginIcon(iconName).Size(14).Color(toneColor(cmpTone(n.GetTone(), "muted"))))
 		}
 		if text != "" {
-			parts = append(parts, widget.Box(widget.Text(text).Size(12.5).Weight(ggui.WeightMedium).Color(toneColor(n.GetTone())).NoWrap().Ellipsis()).MaxWidth(150))
+			w := ggui.WeightMedium
+			if n.GetWeight() != "" {
+				w = textWeight(n.GetWeight())
+			}
+			parts = append(parts, widget.Box(widget.Text(text).Size(13).Weight(w).Color(toneColor(n.GetTone())).NoWrap().Ellipsis()).MaxWidth(150))
 		}
 		if len(badges) > 0 {
 			parts = append(parts, renderBadges(badges)...)
@@ -1117,11 +1238,28 @@ func (v *treeView) checkboxNode(n *protocol.UiNode, bare bool) ggui.Widget {
 	ph := n.GetPlaceholder()
 	name := cmpTone(n.GetText(), cmpTone(ph, T("Checkbox")))
 	cb := ui.Checkbox(on, n.GetText()).BindIndeterminate(ind).Disabled(n.GetDisabled() || bare).Name(name)
-	out := appendBadges(cb, n.GetBadges())
+	out := appendBadges(pluginTonedBox(cb, n.GetTone(), n.GetSize()), n.GetBadges())
 	if ph != "" && !bare {
 		out = ui.Tooltip(out, ph)
 	}
 	return v.maybeDragDrop(out, n, bare)
+}
+
+// pluginTonedBox draws a checkbox's box, checked, in tone rather than the
+// theme's primary, and small at size "small": a row's own box, as a list
+// of picked files has.
+func pluginTonedBox(box ggui.Widget, tone, size string) ggui.Widget {
+	if toneVar(tone) == "" && size != "small" {
+		return box
+	}
+	return uitheme.Override(func(t *uitheme.Theme) {
+		if c, ok := themeTone(t, tone); ok {
+			t.Primary, t.PrimaryFg = c, pickContrastInk(c)
+		}
+		if size == "small" {
+			t.ControlSize = min(t.ControlSize, 15)
+		}
+	}, box)
 }
 
 // pluginQuietBox styles list/tree-row checkboxes compactly with a raised
@@ -1592,7 +1730,7 @@ func (v *treeView) container(n *protocol.UiNode, bare bool) ggui.Widget {
 		if kind == "list" && c.GetTap() {
 			id := c.GetId()
 			inner := appendBadges(v.nodeLayout(c, false, true, true), c.GetBadges())
-			w = listRow(inner, strings.Join(texts(c), " "), func() { v.send(id, protocol.UiTap, "") })
+			w = tapRow(c, inner, strings.Join(texts(c), " "), func() { v.send(id, protocol.UiTap, "") })
 			w = v.dragDrop(w, c)
 			w = v.withContextMenu(w, c, "", "")
 		} else {
@@ -1621,6 +1759,19 @@ func (v *treeView) container(n *protocol.UiNode, bare bool) ggui.Widget {
 	}
 	switch kind {
 	case "row":
+		if n.GetVariant() == "segmented" {
+			// Controls joined into one: a frame around them all, a line
+			// between each two, and none of their own.
+			parts := make([]ggui.Widget, 0, 2*len(kids))
+			for i, k := range kids {
+				if i > 0 {
+					parts = append(parts, widget.Box().Width(1).Fill(skin.Border))
+				}
+				parts = append(parts, segment(k))
+			}
+			strip := widget.Box(widget.Row(parts...).Gap(0).Stretch()).Fill(skin.Surface1).Border(1, skin.Border).Radius(8).Clip()
+			return wrapDialogs(v.maybeDragDrop(strip, n, bare))
+		}
 		if gap == 0 {
 			if toolbar {
 				gap = 4
@@ -1677,6 +1828,19 @@ func (v *treeView) container(n *protocol.UiNode, bare bool) ggui.Widget {
 		switch n.GetVariant() {
 		case "ghost":
 			out = widget.Box(inner).Radius(8).Pad(6, 10)
+		case "section":
+			// A part of a panel: no frame, inset as the panel's rows are.
+			// Small, it is a heading's: close to what it heads.
+			switch n.GetSize() {
+			case "small":
+				out = widget.Box(inner).Pad(10, 14, 4, 14)
+			case "large":
+				out = widget.Box(inner).Pad(14)
+			default:
+				out = widget.Box(inner).Pad(10, 14)
+			}
+		case "dashed":
+			out = &dashedFrame{child: widget.Box(inner).Pad(7, 10), color: skin.Border, radius: 8}
 		case "outline":
 			out = widget.Box(inner).Border(1, border).Radius(8).Pad(8, 10)
 		case "secondary":
@@ -1688,9 +1852,13 @@ func (v *treeView) container(n *protocol.UiNode, bare bool) ggui.Widget {
 		case "primary":
 			out = widget.Box(inner).Fill(skin.Surface2).Border(1, skin.AccentBright).Radius(8).Pad(8, 10)
 		case "soft":
-			if n.GetTone() != "" {
+			switch {
+			case n.GetTone() != "":
 				out = &washed{child: widget.Box(inner).Pad(8, 10), color: toneColor(n.GetTone()), radius: 10}
-			} else {
+			case n.GetSize() == "small":
+				// A quiet strip: a line of a panel set apart, no more.
+				out = widget.Box(inner).Fill(skin.Surface1).Radius(8).Pad(2, 4, 2, 10)
+			default:
 				out = widget.Box(inner).Fill(skin.Surface2).Radius(10).Pad(8, 10)
 			}
 		default:
@@ -1731,6 +1899,16 @@ func (v *treeView) container(n *protocol.UiNode, bare bool) ggui.Widget {
 		gap = 6
 	}
 	return wrapDialogs(v.maybeDragDrop(v.tappableBoxWhen(widget.Column(kids...).Gap(gap).Stretch(), n, !bare), n, bare))
+}
+
+// segment is a control as one of a segmented row's: without a frame or a
+// surface of its own, the row's standing for both.
+func segment(w ggui.Widget) ggui.Widget {
+	return uitheme.Override(func(t *uitheme.Theme) {
+		t.Border = color.Transparent
+		t.InputBorder = color.Transparent
+		t.CardShadow = ggui.ShadowStyle{}
+	}, w)
 }
 
 // tableNode renders a table whose header and every body row share the exact
@@ -1984,7 +2162,69 @@ func (v *treeView) tappableBoxWhen(w ggui.Widget, n *protocol.UiNode, active boo
 		return w
 	}
 	id := n.GetId()
-	return listRow(w, strings.Join(texts(n), " "), func() { v.send(id, protocol.UiTap, "") })
+	return tapRow(n, w, strings.Join(texts(n), " "), func() { v.send(id, protocol.UiTap, "") })
+}
+
+// tapRow is the node n's content w as what answers a tap: a row of a
+// panel's list, close-set when n is small, and a framed card whole.
+func tapRow(n *protocol.UiNode, w ggui.Widget, name string, tap func()) ggui.Widget {
+	switch {
+	case n.GetKind() == "card" && (n.GetVariant() == "dashed" || n.GetVariant() == "outline"):
+		// The frame is the card's: the whole of it answers, without an inset of its own.
+		return ui.ButtonOf(w, tap).Ghost().Pad(0).Radius(6).Name(name)
+	case n.GetSize() == "small":
+		// A row of a close-set list, as a list of files is.
+		return widget.Box(ui.ButtonOf(w, tap).Ghost().Pad(3, 8).Radius(6).Name(name)).Pad(1, 6)
+	}
+	return listRow(w, name, tap)
+}
+
+// dashedFrame draws a dashed line around its child: what stands in for
+// more than is shown.
+type dashedFrame struct {
+	child    ggui.Widget
+	color    color.Color
+	radius   float64
+	resolved color.Color
+}
+
+func (d *dashedFrame) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	d.resolved = ggui.ResolveColor(d.color, env)
+	return d.child.Layout(c, env)
+}
+
+func (d *dashedFrame) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	const dash, gap, w = 4.0, 3.0, 1.0
+	in := ggui.Rct(ggui.Pt(r.Origin.X+w/2, r.Origin.Y+w/2), ggui.Sz(r.Size.W-w, r.Size.H-w))
+	rad := min(d.radius, in.Size.W/2, in.Size.H/2)
+	x0, y0, x1, y1 := in.Origin.X, in.Origin.Y, in.Origin.X+in.Size.W, in.Origin.Y+in.Size.H
+	// The straight sides in dashes, the corners whole.
+	side := func(ax, ay, bx, by float64) {
+		length := math.Hypot(bx-ax, by-ay)
+		if length <= 0 {
+			return
+		}
+		ux, uy := (bx-ax)/length, (by-ay)/length
+		for at := 0.0; at < length; at += dash + gap {
+			end := min(at+dash, length)
+			dst.StrokeLine(ggui.Pt(ax+ux*at, ay+uy*at), ggui.Pt(ax+ux*end, ay+uy*end), w, d.resolved)
+		}
+	}
+	side(x0+rad, y0, x1-rad, y0)
+	side(x1, y0+rad, x1, y1-rad)
+	side(x1-rad, y1, x0+rad, y1)
+	side(x0, y1-rad, x0, y0+rad)
+	corner := func(cx, cy, fromX, fromY, toX, toY float64) {
+		var p ggui.Path
+		p.MoveTo(fromX, fromY)
+		p.QuadTo(cx, cy, toX, toY)
+		dst.StrokePath(&p, w, d.resolved)
+	}
+	corner(x1, y0, x1-rad, y0, x1, y0+rad)
+	corner(x1, y1, x1, y1-rad, x1-rad, y1)
+	corner(x0, y1, x0+rad, y1, x0, y1-rad)
+	corner(x0, y0, x0, y0+rad, x0+rad, y0)
+	dst.Paint(d.child, r)
 }
 
 // texts are a node's text, and its children's, for a row's name.

@@ -162,7 +162,8 @@ func TestSourceControlForgeTabs(t *testing.T) {
 	if name := findByKeySuffix(tree, "forge-name"); name == nil || name.GetText() != "github.com/o/r" {
 		t.Fatalf("forge-name = %+v", name)
 	}
-	if runs := findByKeySuffix(tree, "forge-runs"); runs == nil || runs.GetText() != "Failed" || runs.GetTone() != "danger" {
+	runs := findByKeySuffix(tree, "forge-runs")
+	if label := findByKeySuffix(runs, "label"); runs == nil || !runs.GetTap() || label == nil || label.GetText() != "Failed" || label.GetTone() != "danger" {
 		t.Fatalf("forge-runs = %+v", runs)
 	}
 
@@ -172,24 +173,24 @@ func TestSourceControlForgeTabs(t *testing.T) {
 		return findByKindAndText(n, "text", "run pull request Auto-fix in the daemon") != nil
 	})
 	row := findNode(tree, func(n *protocol.UiNode) bool {
-		return n.GetKind() == "card" && strings.Contains(n.GetId(), "it-pr-43")
+		return n.GetKind() == "row" && n.GetTap() && strings.Contains(n.GetId(), "it-pr-43")
 	})
 	if row == nil || row.GetContextMenu() != "forge-pr" {
 		t.Fatalf("pull request row = %+v", row)
 	}
 	r.sendEvent(scope, row.GetId(), protocol.UiTap, "", nil)
 	tree = w.until("the pull request in full", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
-		return findByKeySuffix(n, "item-title") != nil && findByKindAndText(n, "button", "internal/daemon/plugin_agents.go") != nil
+		return findByKeySuffix(n, "item-title") != nil && rowOf(n, "path", "internal/daemon/plugin_agents.go") != nil
 	})
 	if back := findByKeySuffix(tree, "item-back"); back == nil || back.GetText() != "#43" {
 		t.Fatalf("item-back = %+v", back)
 	}
-	if findByKindAndText(tree, "button", "Go / check") == nil || findByKeySuffix(tree, "act-review") == nil {
+	if rowOf(tree, "name", "Go / check") == nil || findByKeySuffix(tree, "act-review") == nil {
 		t.Fatal("the checks, or sending the review, are missing")
 	}
 
 	// Its file opens as the pull request's diff, at its head.
-	file := findByKindAndText(tree, "button", "internal/daemon/plugin_agents.go")
+	file := rowOf(tree, "path", "internal/daemon/plugin_agents.go")
 	done := r.sendEvent(scope, file.GetId(), protocol.UiTap, "", nil)
 	if o := done.GetOpen(); len(o) != 1 || o[0].GetKind() != "diff" || o[0].GetNumber() != 43 || o[0].GetCommit() != "beef00112233" {
 		t.Fatalf("file intents = %+v", o)
@@ -239,7 +240,7 @@ func TestSourceControlForgeTabs(t *testing.T) {
 	})
 	groups := 0
 	findNode(tree, func(n *protocol.UiNode) bool {
-		if n.GetKind() == "column" && strings.Contains(n.GetId(), "/grp-") && !strings.Contains(n.GetId()[strings.LastIndex(n.GetId(), "/grp-")+1:], "/") {
+		if n.GetKind() == "list" && strings.Contains(n.GetId(), "/grp-") && !strings.Contains(n.GetId()[strings.LastIndex(n.GetId(), "/grp-")+1:], "/") {
 			groups++
 		}
 		return false

@@ -788,6 +788,13 @@ func (f daemonForgeHost) BranchStatus(ctx context.Context, t plugin.GitTarget, b
 			}
 		}
 	}
+	// A branch with neither a pull request nor a run still has its
+	// repository's address: its remote's, when the forge was found for it.
+	if out.URL == "" && out.Forge != "" && local {
+		if host, path := gitstat.RepoPath(gitstat.FetchURL(t.Path)); host != "" && path != "" {
+			out.URL = "https://" + host + "/" + path
+		}
+	}
 	if items := prRes.GetItems(); len(items) > 0 {
 		pr := items[0]
 		out.HasPR = true

@@ -332,6 +332,62 @@ func findByKindAndText(n *protocol.UiNode, kind, text string) *protocol.UiNode {
 	})
 }
 
+// changeRow is the row of the changed file named name, in the changes list
+// or the conflicts': the row to tap for its diff.
+func changeRow(n *protocol.UiNode, name string) *protocol.UiNode {
+	return findNode(n, func(x *protocol.UiNode) bool {
+		if x.GetKind() != "row" || !x.GetTap() {
+			return false
+		}
+		for _, c := range x.GetChildren() {
+			if strings.HasSuffix(c.GetId(), "/name") && c.GetText() == name {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// rowOf is the tappable row with a child keyed key that says text.
+func rowOf(n *protocol.UiNode, key, text string) *protocol.UiNode {
+	return findNode(n, func(x *protocol.UiNode) bool {
+		if x.GetKind() != "row" || !x.GetTap() {
+			return false
+		}
+		for _, c := range x.GetChildren() {
+			if strings.HasSuffix(c.GetId(), "/"+key) && c.GetText() == text {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// changePick is the commit pick of the changed file named name.
+func changePick(n *protocol.UiNode, name string) *protocol.UiNode {
+	row := changeRow(n, name)
+	if row == nil {
+		return nil
+	}
+	return findByKeySuffix(row, "pick")
+}
+
+// changeDir is the heading of the folder dir in the changes list.
+func changeDir(n *protocol.UiNode, dir string) *protocol.UiNode {
+	return findNode(n, func(x *protocol.UiNode) bool {
+		if !strings.HasSuffix(x.GetId(), "/head") || x.GetKind() != "card" {
+			return false
+		}
+		d := findByKeySuffix(x, "dir")
+		return d != nil && d.GetText() == dir
+	})
+}
+
+// pickedText is what the changes' heading says is picked.
+func pickedText(n *protocol.UiNode) string {
+	return findByKeySuffix(n, "changes-picked").GetText()
+}
+
 func findByKeySuffix(n *protocol.UiNode, key string) *protocol.UiNode {
 	suffix := "/" + key
 	return findNode(n, func(x *protocol.UiNode) bool {
@@ -344,10 +400,10 @@ func TestMakoGitCompactStandaloneTreePickAndDiffIntent(t *testing.T) {
 	scope := protocol.FolderScope(protocol.LocalScopeNode, repo)
 	r := startBuiltinRig(t)
 
-	// 1. Compact (tabbed) mode: vertical split, toolbar chrome, collapsed dirs, tri-state pick.
+	// 1. Compact (tabbed) mode: toolbar chrome, the files by folder, each with its pick.
 	wCompact := r.watch(scope, "en", plugin.View{Standalone: false})
-	tree := wCompact.until("changes tree loaded", func(n *protocol.UiNode, u *protocol.BlockUpdate) bool {
-		return u.GetChrome() == "toolbar" && findByKindAndText(n, "tree_item", "app/src/gen") != nil
+	tree := wCompact.until("changes list loaded", func(n *protocol.UiNode, u *protocol.BlockUpdate) bool {
+		return u.GetChrome() == "toolbar" && changeDir(n, "app/src/gen") != nil
 	})
 
 	if !tree.GetFill() || len(tree.GetChildren()) == 0 {
@@ -364,48 +420,55 @@ func TestMakoGitCompactStandaloneTreePickAndDiffIntent(t *testing.T) {
 		t.Fatalf("compact view has main-split %+v; want the changes alone", sp)
 	}
 	nav := findByKeySuffix(tree, "nav")
-	if nav == nil || nav.GetKind() != "tabs" || strings.Join(nav.GetOptions(), "|") != "Changes 4|History|PRs|Issues|Actions" || nav.GetValue() != "Changes 4" {
-		t.Fatalf("nav = %+v; want tabs Changes 4|History|PRs|Issues|Actions on Changes", nav)
+	if nav == nil || nav.GetKind() != "tabs" || strings.Join(nav.GetOptions(), "|") != "Changes|History|PRs|Issues|Actions" || nav.GetValue() != "Changes" {
+		t.Fatalf("nav = %+v; want tabs Changes|History|PRs|Issues|Actions on Changes", nav)
+	}
+	if labels := nav.GetLabels(); len(labels) == 0 || labels[0] != "4" {
+		t.Fatalf("nav labels = %q; want the changes' count, 4, beside the first", labels)
 	}
 
-	// Verify collapsed directory chain "app/src/gen" aggregates +3 -0 from a.txt (+2) and b.txt (+1).
-	dirNode := findByKindAndText(tree, "tree_item", "app/src/gen")
-	if dirNode.GetCheck() != "on" || !dirNode.GetChecks() {
-		t.Fatalf("app/src/gen check = (%q, %v); want (on, true)", dirNode.GetCheck(), dirNode.GetChecks())
+	// The folder "app/src/gen" sums +3 from a.txt (+2) and b.txt (+1), and
+	// says nothing of lines removed, there being none.
+	dirNode := changeDir(tree, "app/src/gen")
+	if add := findByKeySuffix(dirNode, "n-add"); add == nil || add.GetText() != "+3" {
+		t.Fatalf("app/src/gen added = %+v; want +3", add)
 	}
-	if len(dirNode.GetBadges()) < 2 || dirNode.GetBadges()[0].GetText() != "+3" || dirNode.GetBadges()[1].GetText() != "-0" {
-		t.Fatalf("app/src/gen badges = %+v; want +3, -0", dirNode.GetBadges())
+	if del := findByKeySuffix(dirNode, "n-del"); del != nil {
+		t.Fatalf("app/src/gen removed = %+v; want none shown", del)
+	}
+	if dirNode.GetContextMenu() != "change-dir" || dirNode.GetContextArg() != "app/src/gen" {
+		t.Fatalf("app/src/gen context menu = (%q, %q); want (change-dir, app/src/gen)", dirNode.GetContextMenu(), dirNode.GetContextArg())
 	}
 
-	// Tri-state checkbox: uncheck a.txt -> dir becomes "mixed"; uncheck b.txt -> dir becomes "off".
-	fileA := findByKindAndText(tree, "tree_item", "a.txt")
-	fileB := findByKindAndText(tree, "tree_item", "b.txt")
-	if fileA == nil || fileB == nil {
-		t.Fatalf("missing child files under app/src/gen: a=%v b=%v", fileA, fileB)
+	// Each file has its pick: unpicked, the heading counts one fewer.
+	pickA, pickB := changePick(tree, "a.txt"), changePick(tree, "b.txt")
+	if pickA == nil || pickB == nil {
+		t.Fatalf("missing picks under app/src/gen: a=%v b=%v", pickA, pickB)
 	}
-	r.sendEvent(scope, fileA.GetId(), "check", "off", nil)
-	_ = wCompact.until("mixed dir check", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
-		d := findByKindAndText(n, "tree_item", "app/src/gen")
-		return d != nil && d.GetCheck() == "mixed"
+	if pickA.GetCheck() != "on" || pickA.GetTone() != "success" || pickedText(tree) != "4 selected" {
+		t.Fatalf("a.txt pick = (%q, %q), heading %q; want (on, success), 4 selected", pickA.GetCheck(), pickA.GetTone(), pickedText(tree))
+	}
+	r.sendEvent(scope, pickA.GetId(), protocol.UiChange, "off", nil)
+	_ = wCompact.until("a.txt unpicked", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		p := changePick(n, "a.txt")
+		return p != nil && p.GetCheck() == "off" && pickedText(n) == "3 selected"
 	})
-	r.sendEvent(scope, fileB.GetId(), "check", "off", nil)
-	tree = wCompact.until("off dir check", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
-		d := findByKindAndText(n, "tree_item", "app/src/gen")
-		return d != nil && d.GetCheck() == "off"
+	r.sendEvent(scope, pickB.GetId(), protocol.UiChange, "off", nil)
+	_ = wCompact.until("b.txt unpicked", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return pickedText(n) == "2 selected"
 	})
-	// Re-check folder -> both children return to "on".
-	dirNode = findByKindAndText(tree, "tree_item", "app/src/gen")
-	r.sendEvent(scope, dirNode.GetId(), "check", "on", nil)
-	tree = wCompact.until("restored dir check", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
-		a := findByKindAndText(n, "tree_item", "a.txt")
-		b := findByKindAndText(n, "tree_item", "b.txt")
-		return a != nil && b != nil && a.GetCheck() == "on" && b.GetCheck() == "on"
+	// Picked again, both return.
+	r.sendEvent(scope, pickA.GetId(), protocol.UiChange, "on", nil)
+	r.sendEvent(scope, pickB.GetId(), protocol.UiChange, "on", nil)
+	tree = wCompact.until("picks restored", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		a, b := changePick(n, "a.txt"), changePick(n, "b.txt")
+		return a != nil && b != nil && a.GetCheck() == "on" && b.GetCheck() == "on" && pickedText(n) == "4 selected"
 	})
 
-	// Tapping a file tree_item emits an openDiff window intent (preview=true).
-	mainFile := findByKindAndText(tree, "tree_item", "main.go")
+	// Tapping a file's row emits an openDiff window intent (preview=true).
+	mainFile := changeRow(tree, "main.go")
 	if mainFile == nil {
-		t.Fatal("missing main.go tree_item")
+		t.Fatal("missing main.go row")
 	}
 	done := r.sendEvent(scope, mainFile.GetId(), protocol.UiTap, "", nil)
 	if len(done.GetOpen()) != 1 {
@@ -435,12 +498,12 @@ func TestMakoGitCommitBranchStashDiscardHistoryAndKorean(t *testing.T) {
 
 	w := r.watch(scope, "en", plugin.View{Standalone: false})
 	tree := w.until("initial git state", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
-		return findByKindAndText(n, "tree_item", "notes.txt") != nil
+		return changeRow(n, "notes.txt") != nil
 	})
 
 	// 1. Uncheck notes.txt and commit the other 3 files via commit-btn + form values.
-	notesItem := findByKindAndText(tree, "tree_item", "notes.txt")
-	r.sendEvent(scope, notesItem.GetId(), "check", "off", nil)
+	notesItem := changePick(tree, "notes.txt")
+	r.sendEvent(scope, notesItem.GetId(), protocol.UiChange, "off", nil)
 	tree = w.until("commit button reflects 3 files", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
 		btn := findByKeySuffix(n, "commit-btn")
 		return btn != nil && btn.GetText() == "Commit 3 files"
@@ -523,7 +586,7 @@ func TestMakoGitCommitBranchStashDiscardHistoryAndKorean(t *testing.T) {
 	// 4. Stash notes.txt via dialog, expand Stashes section, then Pop it back.
 	r.showView(scope, tree, "Changes")
 	tree = w.until("changes shown again", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
-		return findByKindAndText(n, "tree_item", "notes.txt") != nil
+		return changeRow(n, "notes.txt") != nil
 	})
 	stashMenuItem := findByKeySuffix(tree, "op-stash")
 	r.sendEvent(scope, stashMenuItem.GetId(), protocol.UiTap, "", nil)
@@ -552,7 +615,7 @@ func TestMakoGitCommitBranchStashDiscardHistoryAndKorean(t *testing.T) {
 	popBtn := findByKindAndText(tree, "button", "Pop")
 	r.sendEvent(scope, popBtn.GetId(), protocol.UiTap, "", nil)
 	tree = w.until("stash popped", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
-		return findByKindAndText(n, "tree_item", "notes.txt") != nil
+		return changeRow(n, "notes.txt") != nil
 	})
 
 	// 5. Discard all changes -> danger confirm dialog -> confirm -> notes.txt deleted.
@@ -579,10 +642,11 @@ func TestMakoGitCommitBranchStashDiscardHistoryAndKorean(t *testing.T) {
 	wKo := r.watch(scope, "ko", plugin.View{Standalone: false})
 	koTree := wKo.until("korean labels rendered", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
 		nav := findByKeySuffix(n, "nav")
-		return findByKindAndText(n, "button", "변경 사항") != nil &&
+		branches, stashes := findByKeySuffix(n, "sec-branches-toggle"), findByKeySuffix(n, "sec-stashes-toggle")
+		return findByKindAndText(n, "text", "변경 사항") != nil &&
 			nav != nil && strings.Join(nav.GetOptions(), "|") == "변경|히스토리|PR|이슈|Actions" &&
-			findByKindAndText(n, "button", "브랜치") != nil &&
-			findByKindAndText(n, "button", "스태시") != nil
+			branches != nil && strings.HasPrefix(branches.GetText(), "브랜치") &&
+			stashes != nil && strings.HasPrefix(stashes.GetText(), "스태시")
 	})
 	if findByKindAndText(koTree, "text", "변경 사항이 없습니다.") == nil {
 		t.Fatal("missing Korean empty changes text")
@@ -750,12 +814,17 @@ func TestMakoGitForgeThrottleConflictCopyAndBaseContextMenu(t *testing.T) {
 	if hint := findByKeySuffix(tree, "op-hint"); hint == nil || hint.GetText() != "Resolve them, then continue, or abort." {
 		t.Fatalf("op-hint = %v; want separate wrap-friendly hint", hint)
 	}
-	// Placeholder propagated on icon-only buttons and tree_item checkbox.
+	// Placeholder propagated on icon-only buttons.
 	if pullBtn := findByKeySuffix(tree, "tb-pull"); pullBtn == nil || pullBtn.GetPlaceholder() != "Pull" {
 		t.Fatalf("tb-pull placeholder = %q; want Pull", pullBtn.GetPlaceholder())
 	}
-	if fileItem := findByKindAndText(tree, "tree_item", "a.go"); fileItem == nil || fileItem.GetPlaceholder() != "Commit a.go" {
-		t.Fatalf("a.go placeholder = %q; want Commit a.go", fileItem.GetPlaceholder())
+	// The file the merge stopped on is in the conflicts' list, with a way
+	// to hand it to an agent, and not among the changes to pick.
+	if row := changeRow(findByKeySuffix(tree, "conflicts-list"), "a.go"); row == nil || findByKeySuffix(row, "resolve") == nil {
+		t.Fatalf("a.go conflict row = %+v; want one with Resolve with agent", row)
+	}
+	if pick := changePick(tree, "a.go"); pick != nil {
+		t.Fatalf("a.go has a commit pick %+v while conflicted", pick)
 	}
 
 	ff.mu.Lock()
@@ -824,7 +893,7 @@ func TestMakoGitForgeThrottleConflictCopyAndBaseContextMenu(t *testing.T) {
 		btn := findByKeySuffix(n, "base-toggle")
 		return btn != nil && btn.GetText() == "since main"
 	})
-	fileItem := findByKindAndText(tree, "tree_item", "a.go")
+	fileItem := changeRow(tree, "a.go")
 	if fileItem == nil || fileItem.GetContextMenu() != "change-file" {
 		t.Fatalf("expected read-only change-file contextMenu in since-base mode, got %+v", fileItem)
 	}
@@ -1641,9 +1710,11 @@ func TestMakoGitAutoFixFallbackStartSettingsPauseAndKorean(t *testing.T) {
 	w.cancel()
 	wKo := r.watch(scope, "ko", plugin.View{Standalone: false})
 	treeKo := wKo.until("Korean Auto-fix labels rendered", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
-		btn := findByKeySuffix(n, "forge-autofix")
+		// On, Auto-fix has its strip: the line's button gives way to it.
+		off := findByKeySuffix(n, "af-off")
 		st := findByKeySuffix(n, "af-status")
-		return btn != nil && btn.GetText() == "자동 수정" && st != nil && strings.Contains(st.GetText(), "CI 수정 일시 중지 (1/1)")
+		return findByKeySuffix(n, "forge-autofix") == nil && off != nil && off.GetPlaceholder() == "자동 수정 끄기" &&
+			st != nil && strings.Contains(st.GetText(), "CI 수정 일시 중지 (1/1)")
 	})
 
 	// 6. A passing CI run ends the streak: Auto-fix watches again.

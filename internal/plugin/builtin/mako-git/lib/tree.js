@@ -1,8 +1,6 @@
-// Port of native gitTree (internal/gui/changes.go:122-170):
-// folders first, collapsed single-directory chains ("app/src/gen"), aggregated
-// +added/-removed line counts, and tri-state commit pick helpers.
-
-import { lineCount } from "./i18n.js";
+// The changed files as a tree of folders, single-folder chains collapsed
+// ("app/src/gen"): what a folder's or a file's path names, for the picks
+// and the menus that act on either.
 
 export function buildGitTree(files) {
   const root = { item: null, kids: new Map() };
@@ -97,49 +95,4 @@ export function itemFiles(item, out = []) {
     itemFiles(c, out);
   }
   return out;
-}
-
-// pickState returns "on" (all files included), "off" (all skipped), or "mixed".
-export function pickState(item, skip) {
-  const paths = itemPaths(item, []);
-  if (paths.length === 0) return "off";
-  const sk = skip || {};
-  let skipped = 0;
-  for (const p of paths) {
-    if (sk[p]) skipped++;
-  }
-  if (skipped === 0) return "on";
-  if (skipped === paths.length) return "off";
-  return "mixed";
-}
-
-// statusIcon maps a git file status to a bundled Lucide icon + theme tone,
-// matching native statusIcon (internal/gui/changes.go:182-194).
-export function statusIcon(status) {
-  switch (status) {
-    case "added":
-      return { icon: "square-plus", tone: "success" };
-    case "deleted":
-      return { icon: "square-minus", tone: "danger" };
-    case "renamed":
-      return { icon: "square-arrow-right", tone: "warning" };
-    case "conflicted":
-      return { icon: "shield-alert", tone: "danger" };
-    default:
-      return { icon: "square-dot", tone: "warning" };
-  }
-}
-
-export function countBadges(added, removed) {
-  return [
-    { text: `+${lineCount(added)}`, tone: "success", variant: "mono" },
-    { text: `-${lineCount(removed)}`, tone: "danger", variant: "mono" },
-  ];
-}
-
-export function fileBadges(file, t) {
-  if (file && file.binary) {
-    return [{ text: t("binary"), tone: "muted", variant: "soft" }];
-  }
-  return countBadges(file ? file.added : 0, file ? file.removed : 0);
 }

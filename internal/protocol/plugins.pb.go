@@ -3114,16 +3114,19 @@ func (x *UiBadge) GetIcon() string {
 
 // UiRow is one data-driven row of a dag node (revision 46).
 type UiRow struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Parents       []string               `protobuf:"bytes,2,rep,name=parents,proto3" json:"parents,omitempty"`
-	Text          string                 `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
-	Detail        string                 `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`
-	Meta          string                 `protobuf:"bytes,5,opt,name=meta,proto3" json:"meta,omitempty"`
-	Badges        []*UiBadge             `protobuf:"bytes,6,rep,name=badges,proto3" json:"badges,omitempty"`
-	Tone          string                 `protobuf:"bytes,7,opt,name=tone,proto3" json:"tone,omitempty"`
-	Strong        bool                   `protobuf:"varint,8,opt,name=strong,proto3" json:"strong,omitempty"`
-	Icon          string                 `protobuf:"bytes,9,opt,name=icon,proto3" json:"icon,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Id      string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Parents []string               `protobuf:"bytes,2,rep,name=parents,proto3" json:"parents,omitempty"`
+	Text    string                 `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
+	Detail  string                 `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`
+	Meta    string                 `protobuf:"bytes,5,opt,name=meta,proto3" json:"meta,omitempty"`
+	Badges  []*UiBadge             `protobuf:"bytes,6,rep,name=badges,proto3" json:"badges,omitempty"`
+	Tone    string                 `protobuf:"bytes,7,opt,name=tone,proto3" json:"tone,omitempty"`
+	Strong  bool                   `protobuf:"varint,8,opt,name=strong,proto3" json:"strong,omitempty"`
+	Icon    string                 `protobuf:"bytes,9,opt,name=icon,proto3" json:"icon,omitempty"`
+	// meta_badges are the badges beside meta, on the row's second line
+	// (revision 57).
+	MetaBadges    []*UiBadge `protobuf:"bytes,10,rep,name=meta_badges,json=metaBadges,proto3" json:"meta_badges,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3219,6 +3222,13 @@ func (x *UiRow) GetIcon() string {
 		return x.Icon
 	}
 	return ""
+}
+
+func (x *UiRow) GetMetaBadges() []*UiBadge {
+	if x != nil {
+		return x.MetaBadges
+	}
+	return nil
 }
 
 // UiOp is a change of a tree. op "replace" puts node in place of the node
@@ -4228,7 +4238,7 @@ const file_mako_v2_plugins_proto_rawDesc = "" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x12\n" +
 	"\x04tone\x18\x02 \x01(\tR\x04tone\x12\x18\n" +
 	"\avariant\x18\x03 \x01(\tR\avariant\x12\x12\n" +
-	"\x04icon\x18\x04 \x01(\tR\x04icon\"\xdb\x01\n" +
+	"\x04icon\x18\x04 \x01(\tR\x04icon\"\x8e\x02\n" +
 	"\x05UiRow\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aparents\x18\x02 \x03(\tR\aparents\x12\x12\n" +
@@ -4238,7 +4248,10 @@ const file_mako_v2_plugins_proto_rawDesc = "" +
 	"\x06badges\x18\x06 \x03(\v2\x10.mako.v2.UiBadgeR\x06badges\x12\x12\n" +
 	"\x04tone\x18\a \x01(\tR\x04tone\x12\x16\n" +
 	"\x06strong\x18\b \x01(\bR\x06strong\x12\x12\n" +
-	"\x04icon\x18\t \x01(\tR\x04icon\"y\n" +
+	"\x04icon\x18\t \x01(\tR\x04icon\x121\n" +
+	"\vmeta_badges\x18\n" +
+	" \x03(\v2\x10.mako.v2.UiBadgeR\n" +
+	"metaBadges\"y\n" +
 	"\x04UiOp\x12\x0e\n" +
 	"\x02op\x18\x01 \x01(\tR\x02op\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x16\n" +
@@ -4365,18 +4378,19 @@ var file_mako_v2_plugins_proto_depIdxs = []int32{
 	18, // 21: mako.v2.UiTimelineLane.spans:type_name -> mako.v2.UiTimelineSpan
 	23, // 22: mako.v2.UiGraphNode.badges:type_name -> mako.v2.UiBadge
 	23, // 23: mako.v2.UiRow.badges:type_name -> mako.v2.UiBadge
-	15, // 24: mako.v2.UiOp.node:type_name -> mako.v2.UiNode
-	28, // 25: mako.v2.AgentBlocks.blocks:type_name -> mako.v2.AgentBlock
-	31, // 26: mako.v2.Panels.panels:type_name -> mako.v2.Panel
-	38, // 27: mako.v2.PluginSyncRow.clock:type_name -> mako.v2.HLC
-	32, // 28: mako.v2.PluginSyncBucket.rows:type_name -> mako.v2.PluginSyncRow
-	33, // 29: mako.v2.PluginSyncBundle.buckets:type_name -> mako.v2.PluginSyncBucket
-	34, // 30: mako.v2.SyncPluginDB.bundle:type_name -> mako.v2.PluginSyncBundle
-	31, // [31:31] is the sub-list for method output_type
-	31, // [31:31] is the sub-list for method input_type
-	31, // [31:31] is the sub-list for extension type_name
-	31, // [31:31] is the sub-list for extension extendee
-	0,  // [0:31] is the sub-list for field type_name
+	23, // 24: mako.v2.UiRow.meta_badges:type_name -> mako.v2.UiBadge
+	15, // 25: mako.v2.UiOp.node:type_name -> mako.v2.UiNode
+	28, // 26: mako.v2.AgentBlocks.blocks:type_name -> mako.v2.AgentBlock
+	31, // 27: mako.v2.Panels.panels:type_name -> mako.v2.Panel
+	38, // 28: mako.v2.PluginSyncRow.clock:type_name -> mako.v2.HLC
+	32, // 29: mako.v2.PluginSyncBucket.rows:type_name -> mako.v2.PluginSyncRow
+	33, // 30: mako.v2.PluginSyncBundle.buckets:type_name -> mako.v2.PluginSyncBucket
+	34, // 31: mako.v2.SyncPluginDB.bundle:type_name -> mako.v2.PluginSyncBundle
+	32, // [32:32] is the sub-list for method output_type
+	32, // [32:32] is the sub-list for method input_type
+	32, // [32:32] is the sub-list for extension type_name
+	32, // [32:32] is the sub-list for extension extendee
+	0,  // [0:32] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_plugins_proto_init() }

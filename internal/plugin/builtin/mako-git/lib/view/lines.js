@@ -178,6 +178,16 @@ function renderAutoFixStrip(s, ui, ctx) {
   ], { key: "af-strip", variant: "ghost", gap: 0 });
 }
 
+// statusButton is a status said in its tone, icon and label both, that
+// opens what it is the status of.
+function statusButton(ui, key, look, label, onTap, tip) {
+  const row = ui.row([
+    ui.icon(look.icon, { key: "ic", size: "small", tone: look.tone, placeholder: tip || undefined }),
+    ui.text(label, { key: "label", size: "small", tone: look.tone }),
+  ], { key, size: "small", gap: 4, onTap });
+  return row;
+}
+
 // renderForgeLine is the repository's line on its forge, always in view: the
 // branch's pull request and its checks, with Auto-fix, or, with none, the
 // forge, the branch's runs, and opening a pull request. Each opens in the
@@ -204,14 +214,7 @@ export function renderForgeLine(s, ui, ctx) {
     // One status for the pull request: its checks, opening it.
     const roll = checkRollup(f.prChecks) || checkRollup(f.runsState);
     if (roll) {
-      parts.push(ui.button(t(roll.labelKey), {
-        key: "forge-runs",
-        icon: roll.icon,
-        tone: roll.tone,
-        variant: "ghost",
-        size: "small",
-        onTap: ["openItem", "pr", f.prNumber],
-      }));
+      parts.push(statusButton(ui, "forge-runs", roll, t(roll.labelKey), ["openItem", "pr", f.prNumber]));
     }
   } else {
     const where = String(f.url || "").replace(/^https?:\/\//, "");
@@ -227,15 +230,8 @@ export function renderForgeLine(s, ui, ctx) {
       ? t("{count} runs of {head}", { count: f.runs, head: shortHash(f.runHead) })
       : t("Actions");
     const runId = Number(f.runId || f.runNumber) || 0;
-    parts.push(ui.button(t(roll.labelKey), {
-      key: "forge-runs",
-      icon: roll.icon,
-      tone: roll.tone,
-      variant: "ghost",
-      size: "small",
-      placeholder: tip,
-      onTap: runId > 0 ? ["openItem", "run", runId] : ["setView", t("Actions")],
-    }));
+    parts.push(statusButton(ui, "forge-runs", roll, t(roll.labelKey),
+      runId > 0 ? ["openItem", "run", runId] : ["setView", t("Actions")], tip));
   }
 
   if (!(f.hasPr && f.prNumber > 0)) {
@@ -244,22 +240,24 @@ export function renderForgeLine(s, ui, ctx) {
       icon: "git-pull-request",
       variant: "ghost",
       size: "small",
+      weight: "medium",
       onTap: ["askCreatePR"],
     }));
   }
 
   // Auto-fix sends to this node's sessions: a peer's folder has none here.
   const autoFix = f.hasPr && f.prNumber > 0 && isPrOpen(f.prState) && autoFixAvailable(ctx);
-  if (autoFix) {
+  const strip = autoFix ? renderAutoFixStrip(s, ui, ctx) : null;
+  // Once on, Auto-fix has its strip below; off, the line offers it.
+  if (autoFix && !strip) {
     parts.push(renderAutoFixButton(s.autofix, ui, t));
   }
 
   const colKids = [
     ui.card([
-      ui.card([ui.row(parts, { key: "forge-row", gap: 4 })], { key: "forge-box", variant: "soft", gap: 0 }),
+      ui.card([ui.row(parts, { key: "forge-row", gap: 4 })], { key: "forge-box", variant: "soft", size: "small", gap: 0 }),
     ], { key: "forge-pad", variant: "ghost", gap: 0 }),
   ];
-  const strip = autoFix ? renderAutoFixStrip(s, ui, ctx) : null;
   if (strip) colKids.push(strip);
 
   return ui.column(colKids, { key: "forge-line", gap: 0 });
@@ -330,7 +328,7 @@ export function renderOperationBanner(s, ui, ctx) {
       : t("{what} stopped on {count} conflicts.", { what, count: conflicts }))
     : t("{what} is under way.", { what });
   const msgKids = [
-    ui.text(headline, { key: "op-msg", size: "small", weight: "medium" }),
+    ui.text(headline, { key: "op-msg", weight: "semibold" }),
   ];
   if (conflicts > 0) {
     msgKids.push(ui.text(t("Resolve them, then continue, or abort."), { key: "op-hint", size: "small", tone: "muted" }));
@@ -341,28 +339,26 @@ export function renderOperationBanner(s, ui, ctx) {
     ui.card([
       ui.card([
         ui.row([
-          ui.icon("shield-alert", { key: "op-icon", tone: "warning" }),
-          ui.column(msgKids, { key: "op-msg-col", grow: 1, gap: 2 }),
-        ], { key: "op-head", gap: 8 }),
-        ui.row([
-          ui.text("", { key: "op-spacer", grow: 1 }),
-          ui.button(t("Abort"), {
-            key: "op-abort",
-            variant: "ghost",
-            size: "small",
-            disabled: busy,
-            onTap: ["askAbort"],
-          }),
-          ui.button(t("Continue"), {
-            key: "op-continue",
-            variant: "primary",
-            size: "small",
-            disabled: busy,
-            onTap: ["continueOp"],
-          }),
-        ], { key: "op-actions", gap: 6 }),
-      ], { key: "op-card", variant: "soft", tone: "warning", gap: 8 }),
+          ui.icon("shield-alert", { key: "op-icon", size: "large", tone: "warning" }),
+          ui.column(msgKids, { key: "op-msg-col", grow: 1, gap: 1 }),
+          ui.row([
+            ui.button(t("Abort"), {
+              key: "op-abort",
+              variant: "ghost",
+              weight: "medium",
+              disabled: busy,
+              onTap: ["askAbort"],
+            }),
+            ui.button(t("Continue"), {
+              key: "op-continue",
+              variant: "primary",
+              weight: "semibold",
+              disabled: busy,
+              onTap: ["continueOp"],
+            }),
+          ], { key: "op-actions", gap: 4 }),
+        ], { key: "op-head", gap: 10 }),
+      ], { key: "op-card", variant: "soft", tone: "warning", gap: 0 }),
     ], { key: "op-pad", variant: "ghost", gap: 0 }),
-    ui.divider({ key: "op-div" }),
   ], { key: "op-banner", gap: 0 });
 }

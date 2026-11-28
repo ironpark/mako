@@ -18,6 +18,8 @@ export const FILTERS = ["open", "closed", "all"];
 // shows the forge it loads at least every FORGE_POLL_SECONDS.
 const LIST_TTL_MS = 30_000;
 const ITEM_TTL_MS = 30_000;
+// QUIET_TTL_MS is how long a list another view reads beside its own keeps.
+const QUIET_TTL_MS = 120_000;
 const PENDING_TTL_MS = 25_000;
 export const FORGE_POLL_SECONDS = 30;
 const FORGE_SEEN_MS = 2 * 60_000;
@@ -70,19 +72,20 @@ export function hasForge(s) {
   return Boolean(s.forgeName) || !s.forgeChecked;
 }
 
-// navOptions are the panel's tabs, each its view and label: the changes'
-// count in theirs.
+// navOptions are the panel's tabs, each its view, its label, and the count
+// beside it: the changes' is how many files changed.
 export function navOptions(s, t) {
   const files = (s.status && s.status.files) || [];
   const labels = {
-    changes: files.length > 0 ? `${t("Changes (tab)")} ${files.length}` : t("Changes (tab)"),
+    changes: t("Changes (tab)"),
     history: t("History"),
     prs: t("PRs"),
     issues: t("Issues"),
     actions: t("Actions"),
   };
+  const counts = { changes: files.length > 0 ? String(files.length) : "" };
   const forge = hasForge(s);
-  return VIEWS.filter((v) => forge || !FORGE_KINDS[v]).map((v) => ({ view: v, label: labels[v] }));
+  return VIEWS.filter((v) => forge || !FORGE_KINDS[v]).map((v) => ({ view: v, label: labels[v], count: counts[v] || "" }));
 }
 
 // itemNumber reads a number the forge or an argument gives: a whole number
@@ -151,6 +154,17 @@ export function applyOpen(s, arg) {
         s.listForce = true;
       }
       return;
+    case "commit":
+      // A commit by its whole hash, opened in the history.
+      if (/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(rest)) {
+        s.view = "history";
+        s.item = null;
+        if (!s.commit || s.commit.hash !== rest) {
+          s.commitAllFiles = false;
+          s.commit = { hash: rest, info: null, loading: true, err: "" };
+        }
+      }
+      return;
     case "create_pr":
       s.view = "prs";
       if (!s.dialog || s.dialog.kind !== "pr") openPrDialog(s);
@@ -171,7 +185,13 @@ export async function loadForge(s, ctx, mako) {
     if (Date.now() - asked.at < PENDING_TTL_MS) applyOpen(s, asked.arg);
   }
   const kind = FORGE_KINDS[s.view];
-  if (!kind || !hasForge(s)) return;
+  if (!hasForge(s)) return;
+  if (s.view === "history") {
+    // The history says how each commit's runs went: the runs, quietly.
+    await loadList(s, ctx, mako, "run", true);
+    return;
+  }
+  if (!kind) return;
   forgeSeenAt = Date.now();
   if (s.item && s.item.kind === kind) {
     await loadItem(s, ctx, mako);
@@ -181,13 +201,14 @@ export async function loadForge(s, ctx, mako) {
   }
 }
 
-async function loadList(s, ctx, mako, kind) {
+async function loadList(s, ctx, mako, kind, quiet) {
   const filter = kind === "run" ? "all" : (s.filters && s.filters[kind]) || "open";
   if (!s.lists || typeof s.lists !== "object") s.lists = {};
   const cur = s.lists[kind];
-  const fresh = cur && cur.filter === filter && Date.now() - cur.at < LIST_TTL_MS;
-  if (fresh && !s.listForce) return;
-  s.listForce = false;
+  // What another view shows beside its own is read as seldom as it keeps.
+  const fresh = cur && cur.filter === filter && Date.now() - cur.at < (quiet ? QUIET_TTL_MS : LIST_TTL_MS);
+  if (fresh && (quiet || !s.listForce)) return;
+  if (!quiet) s.listForce = false;
   const at = Date.now();
   try {
     const res = await callForge(ctx, mako, "list", { kind, state: filter, max: kind === "run" ? 40 : 50 });
@@ -672,6 +693,24 @@ export function checkLook(c, t) {
 
 export function isFailedRun(it) {
   return it && it.state === "completed" && !["success", "skipped", "cancelled", "neutral"].includes(it.checks);
+}
+
+// commitChecks is how the runs of each commit went, by its hash: what the
+// history marks its commits with. A commit with a run still under way is
+// pending, one with a failed run failed, and any other passed.
+export function commitChecks(s, t) {
+  const out = new Map();
+  const list = s.lists && s.lists.run;
+  for (const g of runGroups((list && list.items) || [])) {
+    if (!g.headOid) continue;
+    let roll = "success";
+    if (g.runs.some((r) => r.state !== "completed")) roll = "pending";
+    else if (g.runs.some(isFailedRun)) roll = "failure";
+    else if (!g.runs.some((r) => r.checks === "success")) continue;
+    const look = checksLook(roll, t);
+    if (look) out.set(g.headOid, { ...look, number: Number(g.runs[0].number) || 0 });
+  }
+  return out;
 }
 
 // runGroups gathers runs by the commit they ran on, newest first: one row

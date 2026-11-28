@@ -129,11 +129,16 @@ func (v *treeView) tabsNode(n *protocol.UiNode) ggui.Widget {
 	id := n.GetId()
 	field := v.form.field(id, n.GetValue())
 	opts := n.GetOptions()
+	counts := n.GetLabels()
 	variant := n.GetVariant()
 	return ggui.View(field, func(active string) ggui.Widget {
 		btns := make([]ggui.Widget, 0, len(opts))
-		for _, opt := range opts {
+		for i, opt := range opts {
 			o := opt
+			count := ""
+			if i < len(counts) {
+				count = counts[i]
+			}
 			on := o == active
 			onTap := func() {
 				if n.GetDisabled() {
@@ -147,8 +152,13 @@ func (v *treeView) tabsNode(n *protocol.UiNode) ggui.Widget {
 			switch variant {
 			case "underline":
 				fg := pick[color.Color](on, skin.Fg, skin.Muted)
-				lbl := widget.Text(o).Size(12.5).Weight(pick(on, ggui.WeightMedium, ggui.WeightRegular)).Color(fg).NoWrap()
-				btn := ui.ButtonOf(lbl, onTap).Ghost().Pad(6, 10).Radius(4).Disabled(n.GetDisabled()).Name(o)
+				var lbl ggui.Widget = widget.Text(o).Size(13).Weight(pick(on, ggui.WeightSemibold, ggui.WeightMedium)).Color(fg).NoWrap()
+				if count != "" {
+					// A tab's count, beside its name.
+					lbl = widget.Row(lbl, widget.Box(widget.Text(count).Size(11).Weight(ggui.WeightMedium).Color(skin.Muted).NoWrap()).
+						Pad(1, 6).Radius(9).Fill(skin.Surface2)).Gap(6).Align(widget.AlignCenter)
+				}
+				btn := ui.ButtonOf(lbl, onTap).Ghost().Pad(9, 8).Radius(4).Disabled(n.GetDisabled()).Name(o)
 				var cell ggui.Widget = btn
 				if on {
 					cell = &underlined{child: btn, color: skin.AccentBright}
@@ -172,10 +182,10 @@ func (v *treeView) tabsNode(n *protocol.UiNode) ggui.Widget {
 				btns = append(btns, b)
 			}
 		}
-		strip := looseHeight{widget.Scroll(widget.Row(btns...).Gap(4).Align(widget.AlignCenter)).Horizontal().Shrink().Bar(color.Transparent)}
+		strip := looseHeight{widget.Scroll(widget.Row(btns...).Gap(pick(variant == "underline", 2.0, 4.0)).Align(widget.AlignCenter)).Horizontal().Shrink().Bar(color.Transparent)}
 		switch variant {
 		case "underline":
-			return widget.Column(strip, hline()).Stretch()
+			return widget.Column(widget.Padding(strip, 0, 8), hline()).Stretch()
 		case "pills":
 			return strip
 		default:
