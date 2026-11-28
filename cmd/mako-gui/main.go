@@ -5,12 +5,16 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"log/slog"
 	"net/http"
 	_ "net/http/pprof"
 	"os"
+	"os/signal"
 	"runtime/debug"
 	"sync"
+	"syscall"
 
+	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/daemon"
 	"github.com/ironpark/mako/internal/gui"
@@ -24,6 +28,12 @@ const memoryLimit = 192 << 20
 func main() {
 	// The app's own daemon runs this program as its agents' hook.
 	if daemon.HookMain() {
+		return
+	}
+	// Auto mode spawns `<mako-gui> daemon` in a detached OS session so local
+	// and SSH sessions keep running uninterrupted when the desktop app quits.
+	if len(os.Args) > 1 && os.Args[1] == gui.DaemonSubcommand {
+		runDaemon()
 		return
 	}
 	// Opened from the Finder or a desktop's menu, the app and the daemon
@@ -77,9 +87,46 @@ func main() {
 		stop()
 		return
 	}
+	if exe, err := os.Executable(); err == nil {
+		gui.SetDetachedDaemonSpawner(func(ctx context.Context, addr string) error {
+			return gui.SpawnDetachedDaemon(ctx, exe, addr)
+		})
+	}
 	if err := gui.Run(cfg, *daemonAddr); err != nil {
 		stop()
 		exitWith(err)
 	}
 	stop()
+}
+
+func runDaemon() {
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	dirLock, err := daemon.LockDir("")
+	if err != nil {
+		log.Error("daemon stopped", "err", err)
+		os.Exit(1)
+	}
+	defer dirLock.Release()
+
+	shellenv.Load()
+	agent.SanitizeProcessEnv()
+
+	cfg, err := config.Load()
+	if err != nil {
+		log.Error("load config", "err", err)
+		os.Exit(1)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	d := daemon.New(cfg, log)
+	d.HoldLock(dirLock)
+	if path, err := config.Path(); err == nil {
+		d.FollowAgents(path)
+	}
+	if err := d.Run(ctx); err != nil && ctx.Err() == nil {
+		log.Error("daemon stopped", "err", err)
+		os.Exit(1)
+	}
 }

@@ -1,6 +1,12 @@
 package gui
 
 import (
+	"context"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -181,4 +187,110 @@ func TestRestartResumesOnlyVisibleSession(t *testing.T) {
 		s, ok := m.session(first)
 		return ok && s.GetState() == protocol.StateRunning
 	})
+}
+
+func TestAutoShutdownKeepsDetachedDaemonAndSessionsUninterrupted(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell signal trap test")
+	}
+	t.Setenv("MAKO_HOME", t.TempDir())
+	cfg := config.Default()
+	cfg.Name = "detached-host"
+	cfg.P2P.Disabled = true
+	cfg.Discovery = config.Discovery{}
+
+	bg := newEmbeddedDaemon()
+	t.Cleanup(bg.stop)
+	prev := SetDetachedDaemonSpawner(func(_ context.Context, _ string) error {
+		ready := make(chan string, 1)
+		bgCfg := *cfg
+		bg.start(bgCfg, func(a string) { ready <- a }, func(error) {})
+		<-ready
+		return nil
+	})
+	t.Cleanup(func() { SetDetachedDaemonSpawner(prev) })
+
+	// Window 1 starts in default "auto" mode, spawns the detached daemon, and
+	// launches a session that records if it ever receives INT/HUP/TERM.
+	m1 := newModel(cfg, "")
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	p1 := ggui.ProbeBuilder(func() ggui.Widget { return build(m1) }, ggui.Sz(1000, 700))
+	p1.Setup(func() {
+		setup(m1)
+		m1.start(ctx1, p1.Post)
+	})
+
+	probeUntil(t, p1, "detached daemon link", func() bool {
+		s := ggui.Peek(m1.DaemonState)
+		return s.Mode == "external" && !s.Starting && !m1.embedded.running() && ggui.Peek(m1.Conn).OK
+	})
+
+	work := t.TempDir()
+	marker := filepath.Join(work, "state.txt")
+	sess, err := func() (*protocol.SessionInfo, error) {
+		c, err := m1.link.client(ctx1)
+		if err != nil {
+			return nil, err
+		}
+		return c.Open(ctx1, &protocol.OpenSession{
+			Agent:   "shell",
+			Project: work,
+			Args:    []string{"-c", `trap 'echo INTERRUPTED >> ` + marker + `; exit 2' INT HUP TERM; echo READY >> ` + marker + `; sleep 30`},
+			Cols:    80,
+			Rows:    24,
+		})
+	}()
+	if err != nil {
+		t.Fatalf("Open session: %v", err)
+	}
+	m1.selectSession(sess.GetId())
+	probeUntil(t, p1, "session attached and ready", func() bool {
+		b, _ := os.ReadFile(marker)
+		return strings.Contains(string(b), "READY") && m1.conns[sess.GetId()] != nil
+	})
+
+	// Shut down desktop app Window 1 completely.
+	cancel1()
+	p1.Close()
+	m1.shutdown()
+
+	// Give any stray signal/interrupt time to land; the session must remain
+	// alive and uninterrupted.
+	time.Sleep(150 * time.Millisecond)
+	b, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatalf("read marker: %v", err)
+	}
+	if strings.Contains(string(b), "INTERRUPTED") {
+		t.Fatalf("session was interrupted on desktop app shutdown: %q", string(b))
+	}
+
+	// Window 2 opens and reconnects to the still-running detached daemon; the
+	// session is still StateRunning without having restarted.
+	m2 := newModel(cfg, "")
+	ctx2 := t.Context()
+	p2 := ggui.ProbeBuilder(func() ggui.Widget { return build(m2) }, ggui.Sz(1000, 700))
+	p2.Setup(func() {
+		setup(m2)
+		m2.start(ctx2, p2.Post)
+	})
+	defer p2.Close()
+	defer m2.shutdown()
+
+	probeUntil(t, p2, "window 2 sees uninterrupted running session", func() bool {
+		s, ok := m2.session(sess.GetId())
+		return ggui.Peek(m2.Conn).OK && ok && s.GetState() == protocol.StateRunning
+	})
+}
+
+func TestDaemonCommandAndCleanDaemonEnv(t *testing.T) {
+	t.Setenv("GGUI_REMOTE", "")
+	prog, args := daemonCommand("/Applications/mako.app/Contents/MacOS/mako-gui")
+	if prog != "/Applications/mako.app/Contents/MacOS/mako-gui" || !slices.Equal(args, []string{DaemonSubcommand}) {
+		t.Fatalf("daemonCommand = (%q, %v)", prog, args)
+	}
+	cleaned := cleanDaemonEnv([]string{"PATH=/usr/bin", "GGUI_REMOTE=/tmp/v.sock", "GGUI_RECORD=1", "HOME=/Users/me"})
+	if !slices.Equal(cleaned, []string{"PATH=/usr/bin", "HOME=/Users/me"}) {
+		t.Fatalf("cleanDaemonEnv = %v", cleaned)
+	}
 }
