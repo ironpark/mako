@@ -73,8 +73,11 @@ func window(m *model) ggui.Widget {
 		sshHostDialog(m),
 		tunnelDialog(m),
 		forgeDialogs(m),
+		// Below the confirmation, which picking a race's winner asks in.
+		raceDialog(m),
 		confirmDialog(m),
 		rewindDialog(m),
+		repoTrustDialog(m),
 		homeMigrateDialog(m),
 		accountUsageDialog(m),
 		imageViewer(m),
@@ -375,6 +378,7 @@ func sidebarFooter(m *model) ggui.Widget {
 		widget.Expanded(host),
 		devicesMenu(m),
 		tunnelsMenu(m),
+		raceFooterButton(m),
 		accountUsageButton(m),
 		iconButton("settings", T("Settings"), func() { m.openSettings("") }),
 	).Gap(4)).Pad(8, 10, 8, 16).Height(52)
@@ -606,6 +610,7 @@ func composer(m *model, id string, state *chatState) ggui.Widget {
 	// with the message.
 	over := ggui.State(false)
 	content := widget.Column(
+		hostPresence(state),
 		attachmentStrip(m, id, state),
 		ghostComposerField(m, id, state, field, defaultPlaceholder),
 		composerBar(m, id, state, field.Input(), disabled),

@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/sshremote"
 	"github.com/ironpark/mako/internal/transport"
@@ -37,7 +36,7 @@ func (d *Daemon) stageRoot() (string, error) {
 	if cache, err := os.UserCacheDir(); err == nil {
 		return filepath.Join(cache, "mako", "mako-drops"), nil
 	}
-	run, err := config.RunDir(d.dir)
+	run, err := d.runDir()
 	if err != nil {
 		return "", err
 	}

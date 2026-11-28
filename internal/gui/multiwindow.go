@@ -52,6 +52,7 @@ type spaceWindowState struct {
 	sidebarWidth *ggui.StateValue[float64]
 	sidebarSplit *ggui.StateValue[float64]
 	win          *ggui.Window
+	toaster      *ui.ToasterWidget // notices over this window, such as a file trusted
 }
 
 func (sw *spaceWindowState) layoutKey() string {
@@ -123,6 +124,10 @@ func (m *model) closeAllSecondaryWindows() {
 		if sw != nil && sw.win != nil {
 			m.unregisterSecondaryWindow(sw.win)
 			sw.win.Close()
+		}
+		if ggui.Peek(m.Races.Owner) == id {
+			m.Races.Open.Set(false)
+			m.Races.Owner.Set("")
 		}
 	}
 	if len(ggui.Peek(m.DetachedPanes)) > 0 {
@@ -809,6 +814,7 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 		sidebarPage:  ggui.State(""),
 		sidebarWidth: ggui.State(float64(sidebarWidth)),
 		sidebarSplit: ggui.State(ggui.Peek(m.Prefs).SidebarSplit),
+		toaster:      ui.NewToaster(),
 	}
 	m.spaceWindows[spaceID] = sw
 	next := maps.Clone(ggui.Peek(m.SpaceWindows))
@@ -837,6 +843,7 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 			m.SpaceWindows.Set(n)
 		}
 		m.closeSpaceWindowDialogs(spaceID)
+		sw.toaster.Close()
 		m.dockOwnedPanes(sw)
 	}
 	w, err := m.window.App().OpenWindow(ggui.Config{
@@ -910,6 +917,7 @@ func (m *model) closeSpaceWindow(spaceID string) {
 		m.SpaceWindows.Set(n)
 	}
 	m.closeSpaceWindowDialogs(spaceID)
+	sw.toaster.Close()
 	m.dockOwnedPanes(sw)
 }
 
@@ -946,6 +954,11 @@ func (m *model) closeSpaceWindowDialogs(spaceID string) {
 		m.Pick.On.Set(false)
 		m.Pick.Owner.Set("")
 	}
+	if ggui.Peek(m.Races.Owner) == spaceID {
+		m.Races.Open.Set(false)
+		m.Races.Owner.Set("")
+	}
+	m.repoTrustClosed(spaceID)
 }
 
 // Space window actions (scoped strictly to sw, never mutating main window) ---
@@ -1087,13 +1100,20 @@ func spaceWindowView(m *model, sw *spaceWindowState) ggui.Widget {
 		hline(),
 		widget.Expanded(center),
 	).Stretch()
-	return widget.Stack(
+	layers := []ggui.Widget{
 		widget.Row(left, widget.Expanded(right)).Stretch(),
 		folderPickerDialogFor(m, sw.spaceID),
 		addFolderDialogFor(m, sw.spaceID),
 		sshHostDialogFor(m, sw.spaceID),
+		// Below the confirmation, which picking a race's winner asks in.
+		raceDialogFor(m, sw.spaceID),
 		confirmDialogFor(m, sw.spaceID),
-	).Expand()
+		repoTrustDialogFor(m, sw.spaceID),
+	}
+	if sw.toaster != nil {
+		layers = append(layers, sw.toaster)
+	}
+	return widget.Stack(layers...).Expand()
 }
 
 func spaceWindowSidebarEdge(sw *spaceWindowState) ggui.Widget {
@@ -1415,6 +1435,7 @@ func spaceWindowHeader(m *model, sw *spaceWindowState) ggui.Widget {
 	return widget.Box(widget.Row(
 		iconButton("panel-left", T("Toggle sidebar"), func() { ggui.Toggle(sw.sidebarOpen) }),
 		widget.Expanded(title),
+		raceButtonFor(m, sw.spaceID),
 	).Gap(8).Align(widget.AlignCenter)).Pad(0, 10, 0, 8).Height(headerHeight)
 }
 

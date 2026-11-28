@@ -156,6 +156,16 @@ public  final class Envelope extends
     LIST_ROUTINES(167),
     ROUTINES(168),
     ROUTINE_ACTION(169),
+    SUBSCRIBE_SESSION(170),
+    HOST_SUBSCRIBED(171),
+    HOST_EVENT(172),
+    SESSION_ACTION(173),
+    SESSION_ACTION_RESULT(174),
+    LIST_POLICIES(175),
+    SET_POLICIES(176),
+    POLICIES(177),
+    REPO_TRUST(178),
+    REPO_TRUST_INFO(179),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -301,6 +311,16 @@ public  final class Envelope extends
         case 167: return LIST_ROUTINES;
         case 168: return ROUTINES;
         case 169: return ROUTINE_ACTION;
+        case 170: return SUBSCRIBE_SESSION;
+        case 171: return HOST_SUBSCRIBED;
+        case 172: return HOST_EVENT;
+        case 173: return SESSION_ACTION;
+        case 174: return SESSION_ACTION_RESULT;
+        case 175: return LIST_POLICIES;
+        case 176: return SET_POLICIES;
+        case 177: return POLICIES;
+        case 178: return REPO_TRUST;
+        case 179: return REPO_TRUST_INFO;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -7379,6 +7399,571 @@ public  final class Envelope extends
     }
   }
 
+  public static final int SUBSCRIBE_SESSION_FIELD_NUMBER = 170;
+  /**
+   * <pre>
+   * The session host: subscriptions and actions (revision 54).
+   * </pre>
+   *
+   * <code>.mako.v2.SubscribeSession subscribe_session = 170 [json_name = "subscribeSession"];</code>
+   */
+  @java.lang.Override
+  public boolean hasSubscribeSession() {
+    return bodyCase_ == 170;
+  }
+  /**
+   * <pre>
+   * The session host: subscriptions and actions (revision 54).
+   * </pre>
+   *
+   * <code>.mako.v2.SubscribeSession subscribe_session = 170 [json_name = "subscribeSession"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.SubscribeSession getSubscribeSession() {
+    if (bodyCase_ == 170) {
+       return (dev.ironpark.mako.v2.SubscribeSession) body_;
+    }
+    return dev.ironpark.mako.v2.SubscribeSession.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * The session host: subscriptions and actions (revision 54).
+   * </pre>
+   *
+   * <code>.mako.v2.SubscribeSession subscribe_session = 170 [json_name = "subscribeSession"];</code>
+   */
+  private void setSubscribeSession(dev.ironpark.mako.v2.SubscribeSession value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 170;
+  }
+  /**
+   * <pre>
+   * The session host: subscriptions and actions (revision 54).
+   * </pre>
+   *
+   * <code>.mako.v2.SubscribeSession subscribe_session = 170 [json_name = "subscribeSession"];</code>
+   */
+  private void mergeSubscribeSession(dev.ironpark.mako.v2.SubscribeSession value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 170 &&
+        body_ != dev.ironpark.mako.v2.SubscribeSession.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.SubscribeSession.newBuilder((dev.ironpark.mako.v2.SubscribeSession) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 170;
+  }
+  /**
+   * <pre>
+   * The session host: subscriptions and actions (revision 54).
+   * </pre>
+   *
+   * <code>.mako.v2.SubscribeSession subscribe_session = 170 [json_name = "subscribeSession"];</code>
+   */
+  private void clearSubscribeSession() {
+    if (bodyCase_ == 170) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int HOST_SUBSCRIBED_FIELD_NUMBER = 171;
+  /**
+   * <code>.mako.v2.HostSubscribed host_subscribed = 171 [json_name = "hostSubscribed"];</code>
+   */
+  @java.lang.Override
+  public boolean hasHostSubscribed() {
+    return bodyCase_ == 171;
+  }
+  /**
+   * <code>.mako.v2.HostSubscribed host_subscribed = 171 [json_name = "hostSubscribed"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.HostSubscribed getHostSubscribed() {
+    if (bodyCase_ == 171) {
+       return (dev.ironpark.mako.v2.HostSubscribed) body_;
+    }
+    return dev.ironpark.mako.v2.HostSubscribed.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.HostSubscribed host_subscribed = 171 [json_name = "hostSubscribed"];</code>
+   */
+  private void setHostSubscribed(dev.ironpark.mako.v2.HostSubscribed value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 171;
+  }
+  /**
+   * <code>.mako.v2.HostSubscribed host_subscribed = 171 [json_name = "hostSubscribed"];</code>
+   */
+  private void mergeHostSubscribed(dev.ironpark.mako.v2.HostSubscribed value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 171 &&
+        body_ != dev.ironpark.mako.v2.HostSubscribed.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.HostSubscribed.newBuilder((dev.ironpark.mako.v2.HostSubscribed) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 171;
+  }
+  /**
+   * <code>.mako.v2.HostSubscribed host_subscribed = 171 [json_name = "hostSubscribed"];</code>
+   */
+  private void clearHostSubscribed() {
+    if (bodyCase_ == 171) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int HOST_EVENT_FIELD_NUMBER = 172;
+  /**
+   * <code>.mako.v2.HostEvent host_event = 172 [json_name = "hostEvent"];</code>
+   */
+  @java.lang.Override
+  public boolean hasHostEvent() {
+    return bodyCase_ == 172;
+  }
+  /**
+   * <code>.mako.v2.HostEvent host_event = 172 [json_name = "hostEvent"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.HostEvent getHostEvent() {
+    if (bodyCase_ == 172) {
+       return (dev.ironpark.mako.v2.HostEvent) body_;
+    }
+    return dev.ironpark.mako.v2.HostEvent.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.HostEvent host_event = 172 [json_name = "hostEvent"];</code>
+   */
+  private void setHostEvent(dev.ironpark.mako.v2.HostEvent value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 172;
+  }
+  /**
+   * <code>.mako.v2.HostEvent host_event = 172 [json_name = "hostEvent"];</code>
+   */
+  private void mergeHostEvent(dev.ironpark.mako.v2.HostEvent value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 172 &&
+        body_ != dev.ironpark.mako.v2.HostEvent.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.HostEvent.newBuilder((dev.ironpark.mako.v2.HostEvent) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 172;
+  }
+  /**
+   * <code>.mako.v2.HostEvent host_event = 172 [json_name = "hostEvent"];</code>
+   */
+  private void clearHostEvent() {
+    if (bodyCase_ == 172) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int SESSION_ACTION_FIELD_NUMBER = 173;
+  /**
+   * <code>.mako.v2.SessionAction session_action = 173 [json_name = "sessionAction"];</code>
+   */
+  @java.lang.Override
+  public boolean hasSessionAction() {
+    return bodyCase_ == 173;
+  }
+  /**
+   * <code>.mako.v2.SessionAction session_action = 173 [json_name = "sessionAction"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.SessionAction getSessionAction() {
+    if (bodyCase_ == 173) {
+       return (dev.ironpark.mako.v2.SessionAction) body_;
+    }
+    return dev.ironpark.mako.v2.SessionAction.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.SessionAction session_action = 173 [json_name = "sessionAction"];</code>
+   */
+  private void setSessionAction(dev.ironpark.mako.v2.SessionAction value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 173;
+  }
+  /**
+   * <code>.mako.v2.SessionAction session_action = 173 [json_name = "sessionAction"];</code>
+   */
+  private void mergeSessionAction(dev.ironpark.mako.v2.SessionAction value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 173 &&
+        body_ != dev.ironpark.mako.v2.SessionAction.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.SessionAction.newBuilder((dev.ironpark.mako.v2.SessionAction) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 173;
+  }
+  /**
+   * <code>.mako.v2.SessionAction session_action = 173 [json_name = "sessionAction"];</code>
+   */
+  private void clearSessionAction() {
+    if (bodyCase_ == 173) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int SESSION_ACTION_RESULT_FIELD_NUMBER = 174;
+  /**
+   * <code>.mako.v2.SessionActionResult session_action_result = 174 [json_name = "sessionActionResult"];</code>
+   */
+  @java.lang.Override
+  public boolean hasSessionActionResult() {
+    return bodyCase_ == 174;
+  }
+  /**
+   * <code>.mako.v2.SessionActionResult session_action_result = 174 [json_name = "sessionActionResult"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.SessionActionResult getSessionActionResult() {
+    if (bodyCase_ == 174) {
+       return (dev.ironpark.mako.v2.SessionActionResult) body_;
+    }
+    return dev.ironpark.mako.v2.SessionActionResult.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.SessionActionResult session_action_result = 174 [json_name = "sessionActionResult"];</code>
+   */
+  private void setSessionActionResult(dev.ironpark.mako.v2.SessionActionResult value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 174;
+  }
+  /**
+   * <code>.mako.v2.SessionActionResult session_action_result = 174 [json_name = "sessionActionResult"];</code>
+   */
+  private void mergeSessionActionResult(dev.ironpark.mako.v2.SessionActionResult value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 174 &&
+        body_ != dev.ironpark.mako.v2.SessionActionResult.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.SessionActionResult.newBuilder((dev.ironpark.mako.v2.SessionActionResult) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 174;
+  }
+  /**
+   * <code>.mako.v2.SessionActionResult session_action_result = 174 [json_name = "sessionActionResult"];</code>
+   */
+  private void clearSessionActionResult() {
+    if (bodyCase_ == 174) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int LIST_POLICIES_FIELD_NUMBER = 175;
+  /**
+   * <pre>
+   * Cross-agent permission policies and the approvals they decided
+   * (revision 56).
+   * </pre>
+   *
+   * <code>.mako.v2.ListPolicies list_policies = 175 [json_name = "listPolicies"];</code>
+   */
+  @java.lang.Override
+  public boolean hasListPolicies() {
+    return bodyCase_ == 175;
+  }
+  /**
+   * <pre>
+   * Cross-agent permission policies and the approvals they decided
+   * (revision 56).
+   * </pre>
+   *
+   * <code>.mako.v2.ListPolicies list_policies = 175 [json_name = "listPolicies"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ListPolicies getListPolicies() {
+    if (bodyCase_ == 175) {
+       return (dev.ironpark.mako.v2.ListPolicies) body_;
+    }
+    return dev.ironpark.mako.v2.ListPolicies.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * Cross-agent permission policies and the approvals they decided
+   * (revision 56).
+   * </pre>
+   *
+   * <code>.mako.v2.ListPolicies list_policies = 175 [json_name = "listPolicies"];</code>
+   */
+  private void setListPolicies(dev.ironpark.mako.v2.ListPolicies value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 175;
+  }
+  /**
+   * <pre>
+   * Cross-agent permission policies and the approvals they decided
+   * (revision 56).
+   * </pre>
+   *
+   * <code>.mako.v2.ListPolicies list_policies = 175 [json_name = "listPolicies"];</code>
+   */
+  private void mergeListPolicies(dev.ironpark.mako.v2.ListPolicies value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 175 &&
+        body_ != dev.ironpark.mako.v2.ListPolicies.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.ListPolicies.newBuilder((dev.ironpark.mako.v2.ListPolicies) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 175;
+  }
+  /**
+   * <pre>
+   * Cross-agent permission policies and the approvals they decided
+   * (revision 56).
+   * </pre>
+   *
+   * <code>.mako.v2.ListPolicies list_policies = 175 [json_name = "listPolicies"];</code>
+   */
+  private void clearListPolicies() {
+    if (bodyCase_ == 175) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int SET_POLICIES_FIELD_NUMBER = 176;
+  /**
+   * <code>.mako.v2.SetPolicies set_policies = 176 [json_name = "setPolicies"];</code>
+   */
+  @java.lang.Override
+  public boolean hasSetPolicies() {
+    return bodyCase_ == 176;
+  }
+  /**
+   * <code>.mako.v2.SetPolicies set_policies = 176 [json_name = "setPolicies"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.SetPolicies getSetPolicies() {
+    if (bodyCase_ == 176) {
+       return (dev.ironpark.mako.v2.SetPolicies) body_;
+    }
+    return dev.ironpark.mako.v2.SetPolicies.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.SetPolicies set_policies = 176 [json_name = "setPolicies"];</code>
+   */
+  private void setSetPolicies(dev.ironpark.mako.v2.SetPolicies value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 176;
+  }
+  /**
+   * <code>.mako.v2.SetPolicies set_policies = 176 [json_name = "setPolicies"];</code>
+   */
+  private void mergeSetPolicies(dev.ironpark.mako.v2.SetPolicies value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 176 &&
+        body_ != dev.ironpark.mako.v2.SetPolicies.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.SetPolicies.newBuilder((dev.ironpark.mako.v2.SetPolicies) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 176;
+  }
+  /**
+   * <code>.mako.v2.SetPolicies set_policies = 176 [json_name = "setPolicies"];</code>
+   */
+  private void clearSetPolicies() {
+    if (bodyCase_ == 176) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int POLICIES_FIELD_NUMBER = 177;
+  /**
+   * <code>.mako.v2.Policies policies = 177 [json_name = "policies"];</code>
+   */
+  @java.lang.Override
+  public boolean hasPolicies() {
+    return bodyCase_ == 177;
+  }
+  /**
+   * <code>.mako.v2.Policies policies = 177 [json_name = "policies"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.Policies getPolicies() {
+    if (bodyCase_ == 177) {
+       return (dev.ironpark.mako.v2.Policies) body_;
+    }
+    return dev.ironpark.mako.v2.Policies.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.Policies policies = 177 [json_name = "policies"];</code>
+   */
+  private void setPolicies(dev.ironpark.mako.v2.Policies value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 177;
+  }
+  /**
+   * <code>.mako.v2.Policies policies = 177 [json_name = "policies"];</code>
+   */
+  private void mergePolicies(dev.ironpark.mako.v2.Policies value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 177 &&
+        body_ != dev.ironpark.mako.v2.Policies.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.Policies.newBuilder((dev.ironpark.mako.v2.Policies) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 177;
+  }
+  /**
+   * <code>.mako.v2.Policies policies = 177 [json_name = "policies"];</code>
+   */
+  private void clearPolicies() {
+    if (bodyCase_ == 177) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int REPO_TRUST_FIELD_NUMBER = 178;
+  /**
+   * <pre>
+   * The user's trust in repositories' command files (revision 55).
+   * </pre>
+   *
+   * <code>.mako.v2.RepoTrust repo_trust = 178 [json_name = "repoTrust"];</code>
+   */
+  @java.lang.Override
+  public boolean hasRepoTrust() {
+    return bodyCase_ == 178;
+  }
+  /**
+   * <pre>
+   * The user's trust in repositories' command files (revision 55).
+   * </pre>
+   *
+   * <code>.mako.v2.RepoTrust repo_trust = 178 [json_name = "repoTrust"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.RepoTrust getRepoTrust() {
+    if (bodyCase_ == 178) {
+       return (dev.ironpark.mako.v2.RepoTrust) body_;
+    }
+    return dev.ironpark.mako.v2.RepoTrust.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * The user's trust in repositories' command files (revision 55).
+   * </pre>
+   *
+   * <code>.mako.v2.RepoTrust repo_trust = 178 [json_name = "repoTrust"];</code>
+   */
+  private void setRepoTrust(dev.ironpark.mako.v2.RepoTrust value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 178;
+  }
+  /**
+   * <pre>
+   * The user's trust in repositories' command files (revision 55).
+   * </pre>
+   *
+   * <code>.mako.v2.RepoTrust repo_trust = 178 [json_name = "repoTrust"];</code>
+   */
+  private void mergeRepoTrust(dev.ironpark.mako.v2.RepoTrust value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 178 &&
+        body_ != dev.ironpark.mako.v2.RepoTrust.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.RepoTrust.newBuilder((dev.ironpark.mako.v2.RepoTrust) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 178;
+  }
+  /**
+   * <pre>
+   * The user's trust in repositories' command files (revision 55).
+   * </pre>
+   *
+   * <code>.mako.v2.RepoTrust repo_trust = 178 [json_name = "repoTrust"];</code>
+   */
+  private void clearRepoTrust() {
+    if (bodyCase_ == 178) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int REPO_TRUST_INFO_FIELD_NUMBER = 179;
+  /**
+   * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179 [json_name = "repoTrustInfo"];</code>
+   */
+  @java.lang.Override
+  public boolean hasRepoTrustInfo() {
+    return bodyCase_ == 179;
+  }
+  /**
+   * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179 [json_name = "repoTrustInfo"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.RepoTrustInfo getRepoTrustInfo() {
+    if (bodyCase_ == 179) {
+       return (dev.ironpark.mako.v2.RepoTrustInfo) body_;
+    }
+    return dev.ironpark.mako.v2.RepoTrustInfo.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179 [json_name = "repoTrustInfo"];</code>
+   */
+  private void setRepoTrustInfo(dev.ironpark.mako.v2.RepoTrustInfo value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 179;
+  }
+  /**
+   * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179 [json_name = "repoTrustInfo"];</code>
+   */
+  private void mergeRepoTrustInfo(dev.ironpark.mako.v2.RepoTrustInfo value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 179 &&
+        body_ != dev.ironpark.mako.v2.RepoTrustInfo.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.RepoTrustInfo.newBuilder((dev.ironpark.mako.v2.RepoTrustInfo) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 179;
+  }
+  /**
+   * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179 [json_name = "repoTrustInfo"];</code>
+   */
+  private void clearRepoTrustInfo() {
+    if (bodyCase_ == 179) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
   public static dev.ironpark.mako.v2.Envelope parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -14382,6 +14967,564 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <pre>
+     * The session host: subscriptions and actions (revision 54).
+     * </pre>
+     *
+     * <code>.mako.v2.SubscribeSession subscribe_session = 170 [json_name = "subscribeSession"];</code>
+     */
+    @java.lang.Override
+    public boolean hasSubscribeSession() {
+      return instance.hasSubscribeSession();
+    }
+    /**
+     * <pre>
+     * The session host: subscriptions and actions (revision 54).
+     * </pre>
+     *
+     * <code>.mako.v2.SubscribeSession subscribe_session = 170 [json_name = "subscribeSession"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.SubscribeSession getSubscribeSession() {
+      return instance.getSubscribeSession();
+    }
+    /**
+     * <pre>
+     * The session host: subscriptions and actions (revision 54).
+     * </pre>
+     *
+     * <code>.mako.v2.SubscribeSession subscribe_session = 170 [json_name = "subscribeSession"];</code>
+     */
+    public Builder setSubscribeSession(dev.ironpark.mako.v2.SubscribeSession value) {
+      copyOnWrite();
+      instance.setSubscribeSession(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * The session host: subscriptions and actions (revision 54).
+     * </pre>
+     *
+     * <code>.mako.v2.SubscribeSession subscribe_session = 170 [json_name = "subscribeSession"];</code>
+     */
+    public Builder setSubscribeSession(
+        dev.ironpark.mako.v2.SubscribeSession.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSubscribeSession(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * The session host: subscriptions and actions (revision 54).
+     * </pre>
+     *
+     * <code>.mako.v2.SubscribeSession subscribe_session = 170 [json_name = "subscribeSession"];</code>
+     */
+    public Builder mergeSubscribeSession(dev.ironpark.mako.v2.SubscribeSession value) {
+      copyOnWrite();
+      instance.mergeSubscribeSession(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * The session host: subscriptions and actions (revision 54).
+     * </pre>
+     *
+     * <code>.mako.v2.SubscribeSession subscribe_session = 170 [json_name = "subscribeSession"];</code>
+     */
+    public Builder clearSubscribeSession() {
+      copyOnWrite();
+      instance.clearSubscribeSession();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.HostSubscribed host_subscribed = 171 [json_name = "hostSubscribed"];</code>
+     */
+    @java.lang.Override
+    public boolean hasHostSubscribed() {
+      return instance.hasHostSubscribed();
+    }
+    /**
+     * <code>.mako.v2.HostSubscribed host_subscribed = 171 [json_name = "hostSubscribed"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.HostSubscribed getHostSubscribed() {
+      return instance.getHostSubscribed();
+    }
+    /**
+     * <code>.mako.v2.HostSubscribed host_subscribed = 171 [json_name = "hostSubscribed"];</code>
+     */
+    public Builder setHostSubscribed(dev.ironpark.mako.v2.HostSubscribed value) {
+      copyOnWrite();
+      instance.setHostSubscribed(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.HostSubscribed host_subscribed = 171 [json_name = "hostSubscribed"];</code>
+     */
+    public Builder setHostSubscribed(
+        dev.ironpark.mako.v2.HostSubscribed.Builder builderForValue) {
+      copyOnWrite();
+      instance.setHostSubscribed(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.HostSubscribed host_subscribed = 171 [json_name = "hostSubscribed"];</code>
+     */
+    public Builder mergeHostSubscribed(dev.ironpark.mako.v2.HostSubscribed value) {
+      copyOnWrite();
+      instance.mergeHostSubscribed(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.HostSubscribed host_subscribed = 171 [json_name = "hostSubscribed"];</code>
+     */
+    public Builder clearHostSubscribed() {
+      copyOnWrite();
+      instance.clearHostSubscribed();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.HostEvent host_event = 172 [json_name = "hostEvent"];</code>
+     */
+    @java.lang.Override
+    public boolean hasHostEvent() {
+      return instance.hasHostEvent();
+    }
+    /**
+     * <code>.mako.v2.HostEvent host_event = 172 [json_name = "hostEvent"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.HostEvent getHostEvent() {
+      return instance.getHostEvent();
+    }
+    /**
+     * <code>.mako.v2.HostEvent host_event = 172 [json_name = "hostEvent"];</code>
+     */
+    public Builder setHostEvent(dev.ironpark.mako.v2.HostEvent value) {
+      copyOnWrite();
+      instance.setHostEvent(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.HostEvent host_event = 172 [json_name = "hostEvent"];</code>
+     */
+    public Builder setHostEvent(
+        dev.ironpark.mako.v2.HostEvent.Builder builderForValue) {
+      copyOnWrite();
+      instance.setHostEvent(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.HostEvent host_event = 172 [json_name = "hostEvent"];</code>
+     */
+    public Builder mergeHostEvent(dev.ironpark.mako.v2.HostEvent value) {
+      copyOnWrite();
+      instance.mergeHostEvent(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.HostEvent host_event = 172 [json_name = "hostEvent"];</code>
+     */
+    public Builder clearHostEvent() {
+      copyOnWrite();
+      instance.clearHostEvent();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.SessionAction session_action = 173 [json_name = "sessionAction"];</code>
+     */
+    @java.lang.Override
+    public boolean hasSessionAction() {
+      return instance.hasSessionAction();
+    }
+    /**
+     * <code>.mako.v2.SessionAction session_action = 173 [json_name = "sessionAction"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.SessionAction getSessionAction() {
+      return instance.getSessionAction();
+    }
+    /**
+     * <code>.mako.v2.SessionAction session_action = 173 [json_name = "sessionAction"];</code>
+     */
+    public Builder setSessionAction(dev.ironpark.mako.v2.SessionAction value) {
+      copyOnWrite();
+      instance.setSessionAction(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SessionAction session_action = 173 [json_name = "sessionAction"];</code>
+     */
+    public Builder setSessionAction(
+        dev.ironpark.mako.v2.SessionAction.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSessionAction(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SessionAction session_action = 173 [json_name = "sessionAction"];</code>
+     */
+    public Builder mergeSessionAction(dev.ironpark.mako.v2.SessionAction value) {
+      copyOnWrite();
+      instance.mergeSessionAction(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SessionAction session_action = 173 [json_name = "sessionAction"];</code>
+     */
+    public Builder clearSessionAction() {
+      copyOnWrite();
+      instance.clearSessionAction();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.SessionActionResult session_action_result = 174 [json_name = "sessionActionResult"];</code>
+     */
+    @java.lang.Override
+    public boolean hasSessionActionResult() {
+      return instance.hasSessionActionResult();
+    }
+    /**
+     * <code>.mako.v2.SessionActionResult session_action_result = 174 [json_name = "sessionActionResult"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.SessionActionResult getSessionActionResult() {
+      return instance.getSessionActionResult();
+    }
+    /**
+     * <code>.mako.v2.SessionActionResult session_action_result = 174 [json_name = "sessionActionResult"];</code>
+     */
+    public Builder setSessionActionResult(dev.ironpark.mako.v2.SessionActionResult value) {
+      copyOnWrite();
+      instance.setSessionActionResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SessionActionResult session_action_result = 174 [json_name = "sessionActionResult"];</code>
+     */
+    public Builder setSessionActionResult(
+        dev.ironpark.mako.v2.SessionActionResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSessionActionResult(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SessionActionResult session_action_result = 174 [json_name = "sessionActionResult"];</code>
+     */
+    public Builder mergeSessionActionResult(dev.ironpark.mako.v2.SessionActionResult value) {
+      copyOnWrite();
+      instance.mergeSessionActionResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SessionActionResult session_action_result = 174 [json_name = "sessionActionResult"];</code>
+     */
+    public Builder clearSessionActionResult() {
+      copyOnWrite();
+      instance.clearSessionActionResult();
+      return this;
+    }
+
+    /**
+     * <pre>
+     * Cross-agent permission policies and the approvals they decided
+     * (revision 56).
+     * </pre>
+     *
+     * <code>.mako.v2.ListPolicies list_policies = 175 [json_name = "listPolicies"];</code>
+     */
+    @java.lang.Override
+    public boolean hasListPolicies() {
+      return instance.hasListPolicies();
+    }
+    /**
+     * <pre>
+     * Cross-agent permission policies and the approvals they decided
+     * (revision 56).
+     * </pre>
+     *
+     * <code>.mako.v2.ListPolicies list_policies = 175 [json_name = "listPolicies"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ListPolicies getListPolicies() {
+      return instance.getListPolicies();
+    }
+    /**
+     * <pre>
+     * Cross-agent permission policies and the approvals they decided
+     * (revision 56).
+     * </pre>
+     *
+     * <code>.mako.v2.ListPolicies list_policies = 175 [json_name = "listPolicies"];</code>
+     */
+    public Builder setListPolicies(dev.ironpark.mako.v2.ListPolicies value) {
+      copyOnWrite();
+      instance.setListPolicies(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Cross-agent permission policies and the approvals they decided
+     * (revision 56).
+     * </pre>
+     *
+     * <code>.mako.v2.ListPolicies list_policies = 175 [json_name = "listPolicies"];</code>
+     */
+    public Builder setListPolicies(
+        dev.ironpark.mako.v2.ListPolicies.Builder builderForValue) {
+      copyOnWrite();
+      instance.setListPolicies(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Cross-agent permission policies and the approvals they decided
+     * (revision 56).
+     * </pre>
+     *
+     * <code>.mako.v2.ListPolicies list_policies = 175 [json_name = "listPolicies"];</code>
+     */
+    public Builder mergeListPolicies(dev.ironpark.mako.v2.ListPolicies value) {
+      copyOnWrite();
+      instance.mergeListPolicies(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Cross-agent permission policies and the approvals they decided
+     * (revision 56).
+     * </pre>
+     *
+     * <code>.mako.v2.ListPolicies list_policies = 175 [json_name = "listPolicies"];</code>
+     */
+    public Builder clearListPolicies() {
+      copyOnWrite();
+      instance.clearListPolicies();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.SetPolicies set_policies = 176 [json_name = "setPolicies"];</code>
+     */
+    @java.lang.Override
+    public boolean hasSetPolicies() {
+      return instance.hasSetPolicies();
+    }
+    /**
+     * <code>.mako.v2.SetPolicies set_policies = 176 [json_name = "setPolicies"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.SetPolicies getSetPolicies() {
+      return instance.getSetPolicies();
+    }
+    /**
+     * <code>.mako.v2.SetPolicies set_policies = 176 [json_name = "setPolicies"];</code>
+     */
+    public Builder setSetPolicies(dev.ironpark.mako.v2.SetPolicies value) {
+      copyOnWrite();
+      instance.setSetPolicies(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SetPolicies set_policies = 176 [json_name = "setPolicies"];</code>
+     */
+    public Builder setSetPolicies(
+        dev.ironpark.mako.v2.SetPolicies.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSetPolicies(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SetPolicies set_policies = 176 [json_name = "setPolicies"];</code>
+     */
+    public Builder mergeSetPolicies(dev.ironpark.mako.v2.SetPolicies value) {
+      copyOnWrite();
+      instance.mergeSetPolicies(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SetPolicies set_policies = 176 [json_name = "setPolicies"];</code>
+     */
+    public Builder clearSetPolicies() {
+      copyOnWrite();
+      instance.clearSetPolicies();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.Policies policies = 177 [json_name = "policies"];</code>
+     */
+    @java.lang.Override
+    public boolean hasPolicies() {
+      return instance.hasPolicies();
+    }
+    /**
+     * <code>.mako.v2.Policies policies = 177 [json_name = "policies"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.Policies getPolicies() {
+      return instance.getPolicies();
+    }
+    /**
+     * <code>.mako.v2.Policies policies = 177 [json_name = "policies"];</code>
+     */
+    public Builder setPolicies(dev.ironpark.mako.v2.Policies value) {
+      copyOnWrite();
+      instance.setPolicies(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.Policies policies = 177 [json_name = "policies"];</code>
+     */
+    public Builder setPolicies(
+        dev.ironpark.mako.v2.Policies.Builder builderForValue) {
+      copyOnWrite();
+      instance.setPolicies(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.Policies policies = 177 [json_name = "policies"];</code>
+     */
+    public Builder mergePolicies(dev.ironpark.mako.v2.Policies value) {
+      copyOnWrite();
+      instance.mergePolicies(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.Policies policies = 177 [json_name = "policies"];</code>
+     */
+    public Builder clearPolicies() {
+      copyOnWrite();
+      instance.clearPolicies();
+      return this;
+    }
+
+    /**
+     * <pre>
+     * The user's trust in repositories' command files (revision 55).
+     * </pre>
+     *
+     * <code>.mako.v2.RepoTrust repo_trust = 178 [json_name = "repoTrust"];</code>
+     */
+    @java.lang.Override
+    public boolean hasRepoTrust() {
+      return instance.hasRepoTrust();
+    }
+    /**
+     * <pre>
+     * The user's trust in repositories' command files (revision 55).
+     * </pre>
+     *
+     * <code>.mako.v2.RepoTrust repo_trust = 178 [json_name = "repoTrust"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.RepoTrust getRepoTrust() {
+      return instance.getRepoTrust();
+    }
+    /**
+     * <pre>
+     * The user's trust in repositories' command files (revision 55).
+     * </pre>
+     *
+     * <code>.mako.v2.RepoTrust repo_trust = 178 [json_name = "repoTrust"];</code>
+     */
+    public Builder setRepoTrust(dev.ironpark.mako.v2.RepoTrust value) {
+      copyOnWrite();
+      instance.setRepoTrust(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * The user's trust in repositories' command files (revision 55).
+     * </pre>
+     *
+     * <code>.mako.v2.RepoTrust repo_trust = 178 [json_name = "repoTrust"];</code>
+     */
+    public Builder setRepoTrust(
+        dev.ironpark.mako.v2.RepoTrust.Builder builderForValue) {
+      copyOnWrite();
+      instance.setRepoTrust(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * The user's trust in repositories' command files (revision 55).
+     * </pre>
+     *
+     * <code>.mako.v2.RepoTrust repo_trust = 178 [json_name = "repoTrust"];</code>
+     */
+    public Builder mergeRepoTrust(dev.ironpark.mako.v2.RepoTrust value) {
+      copyOnWrite();
+      instance.mergeRepoTrust(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * The user's trust in repositories' command files (revision 55).
+     * </pre>
+     *
+     * <code>.mako.v2.RepoTrust repo_trust = 178 [json_name = "repoTrust"];</code>
+     */
+    public Builder clearRepoTrust() {
+      copyOnWrite();
+      instance.clearRepoTrust();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179 [json_name = "repoTrustInfo"];</code>
+     */
+    @java.lang.Override
+    public boolean hasRepoTrustInfo() {
+      return instance.hasRepoTrustInfo();
+    }
+    /**
+     * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179 [json_name = "repoTrustInfo"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.RepoTrustInfo getRepoTrustInfo() {
+      return instance.getRepoTrustInfo();
+    }
+    /**
+     * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179 [json_name = "repoTrustInfo"];</code>
+     */
+    public Builder setRepoTrustInfo(dev.ironpark.mako.v2.RepoTrustInfo value) {
+      copyOnWrite();
+      instance.setRepoTrustInfo(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179 [json_name = "repoTrustInfo"];</code>
+     */
+    public Builder setRepoTrustInfo(
+        dev.ironpark.mako.v2.RepoTrustInfo.Builder builderForValue) {
+      copyOnWrite();
+      instance.setRepoTrustInfo(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179 [json_name = "repoTrustInfo"];</code>
+     */
+    public Builder mergeRepoTrustInfo(dev.ironpark.mako.v2.RepoTrustInfo value) {
+      copyOnWrite();
+      instance.mergeRepoTrustInfo(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179 [json_name = "repoTrustInfo"];</code>
+     */
+    public Builder clearRepoTrustInfo() {
+      copyOnWrite();
+      instance.clearRepoTrustInfo();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Envelope)
   }
   @java.lang.Override
@@ -14532,9 +15675,19 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.ListRoutines.class,
             dev.ironpark.mako.v2.Routines.class,
             dev.ironpark.mako.v2.RoutineAction.class,
+            dev.ironpark.mako.v2.SubscribeSession.class,
+            dev.ironpark.mako.v2.HostSubscribed.class,
+            dev.ironpark.mako.v2.HostEvent.class,
+            dev.ironpark.mako.v2.SessionAction.class,
+            dev.ironpark.mako.v2.SessionActionResult.class,
+            dev.ironpark.mako.v2.ListPolicies.class,
+            dev.ironpark.mako.v2.SetPolicies.class,
+            dev.ironpark.mako.v2.Policies.class,
+            dev.ironpark.mako.v2.RepoTrust.class,
+            dev.ironpark.mako.v2.RepoTrustInfo.class,
           };
           java.lang.String info =
-              "\u0000\u0084\u0001\u0000\u0001\u00a9\u0084\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u008e\u0001\u0000\u0001\u00b3\u008e\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -14550,7 +15703,9 @@ public  final class Envelope extends
               "<\u0000\u0091<\u0000\u0092<\u0000\u0093<\u0000\u0094<\u0000\u0095<\u0000\u0096<\u0000" +
               "\u0097<\u0000\u0098<\u0000\u0099<\u0000\u009a<\u0000\u009b<\u0000\u009c<\u0000\u009d" +
               "<\u0000\u009e<\u0000\u009f<\u0000\u00a0<\u0000\u00a1<\u0000\u00a2<\u0000\u00a3<\u0000" +
-              "\u00a4<\u0000\u00a5<\u0000\u00a6<\u0000\u00a7<\u0000\u00a8<\u0000\u00a9<\u0000";
+              "\u00a4<\u0000\u00a5<\u0000\u00a6<\u0000\u00a7<\u0000\u00a8<\u0000\u00a9<\u0000\u00aa" +
+              "<\u0000\u00ab<\u0000\u00ac<\u0000\u00ad<\u0000\u00ae<\u0000\u00af<\u0000\u00b0<\u0000" +
+              "\u00b1<\u0000\u00b2<\u0000\u00b3<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

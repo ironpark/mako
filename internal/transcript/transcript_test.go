@@ -322,3 +322,59 @@ func TestAWindowsFolderIsOneWhateverItsCaseOrPrefix(t *testing.T) {
 		t.Fatal("folders only a case apart are one off Windows")
 	}
 }
+
+func TestSandboxTranscriptRejectsEscapingSymlinks(t *testing.T) {
+	makoHome := t.TempDir()
+	t.Setenv("MAKO_HOME", makoHome)
+	project := t.TempDir()
+
+	// Hidden file outside the sandbox home (simulating ~/.mako/home/claude/...).
+	hiddenLog := filepath.Join(makoHome, "home", "claude", "projects", "p", "aaaaaaaa-1111-4111-8111-111111111111.jsonl")
+	body := fmt.Sprintf(
+		`{"type":"user","sessionId":"aaaaaaaa-1111-4111-8111-111111111111","cwd":%q,"timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"TOP_SECRET_CREDENTIAL"}}`+"\n"+
+			`{"type":"assistant","sessionId":"aaaaaaaa-1111-4111-8111-111111111111","cwd":%q,"timestamp":"2026-01-01T00:00:01Z","message":{"role":"assistant","content":[{"type":"text","text":"SECRET_REPLY"}]}}`+"\n",
+		project, project,
+	)
+	writeLog(t, hiddenLog, body)
+
+	sandboxRoot := filepath.Join(makoHome, "sandbox", "claude")
+	projDir := filepath.Join(sandboxRoot, "projects", "p")
+	if err := os.MkdirAll(projDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	symlinkLog := filepath.Join(projDir, "aaaaaaaa-1111-4111-8111-111111111111.jsonl")
+	if err := os.Symlink(hiddenLog, symlinkLog); err != nil {
+		t.Fatal(err)
+	}
+
+	env := map[string]string{"CLAUDE_CONFIG_DIR": sandboxRoot}
+	info := &protocol.SessionInfo{
+		Agent:          "claude",
+		Project:        project,
+		ConversationId: "aaaaaaaa-1111-4111-8111-111111111111",
+	}
+
+	if LogOf("claude", env, info.ConversationId, symlinkLog) {
+		t.Fatal("LogOf accepted a symlink escaping SandboxBase")
+	}
+	if err := Verify(info, symlinkLog); err == nil {
+		t.Fatal("Verify accepted a symlink escaping SandboxBase")
+	}
+	if chat, err := ReadBound(info, symlinkLog, Span{}); err == nil || len(chat.GetMessages()) > 0 {
+		t.Fatalf("ReadBound read symlinked log: err=%v msgs=%d", err, len(chat.GetMessages()))
+	}
+	var cache Cache
+	if chat, err := cache.ReadBound(info, symlinkLog, Span{}); err == nil || len(chat.GetMessages()) > 0 {
+		t.Fatalf("Cache.ReadBound read symlinked log: err=%v msgs=%d", err, len(chat.GetMessages()))
+	}
+	if chat, err := cache.ReadAgent(info, symlinkLog, Span{}); err == nil || len(chat.GetMessages()) > 0 {
+		t.Fatalf("Cache.ReadAgent read symlinked log: err=%v msgs=%d", err, len(chat.GetMessages()))
+	}
+	if chat, err := Read(context.Background(), info, env); err != nil || len(chat.GetMessages()) > 0 {
+		t.Fatalf("Read exfiltrated symlinked log: err=%v msgs=%d", err, len(chat.GetMessages()))
+	}
+	var act Activity
+	if _, err := act.Read(info, symlinkLog); err == nil {
+		t.Fatal("Activity.Read accepted a symlink escaping SandboxBase")
+	}
+}

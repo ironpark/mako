@@ -4,12 +4,12 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/homefs"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -56,8 +56,12 @@ type childScan struct {
 }
 
 func (c *childScan) read(path string) {
-	if stat, err := os.Stat(path); err == nil {
-		c.fileMod = stat.ModTime()
+	if homefs.CheckConfined(path) == nil {
+		if stat, err := homefs.Stat(path); err == nil {
+			c.fileMod = stat.ModTime()
+		} else {
+			c.fileMod = time.Time{}
+		}
 	} else {
 		c.fileMod = time.Time{}
 	}
@@ -233,27 +237,48 @@ func (s *subagents) Read(path string, messages []*protocol.ChatMessage) []*proto
 }
 
 func (s *subagents) list() []string {
-	stat, err := os.Stat(s.subDir)
+	if err := homefs.CheckConfined(s.subDir); err != nil {
+		s.dirMod, s.metaPaths = time.Time{}, nil
+		return nil
+	}
+	stat, err := homefs.Stat(s.subDir)
 	if err != nil {
 		s.dirMod, s.metaPaths = time.Time{}, nil
 		return nil
 	}
 	if !stat.ModTime().Equal(s.dirMod) {
-		s.metaPaths, _ = filepath.Glob(filepath.Join(s.subDir, "*.json"))
+		entries, err := homefs.ReadDir(s.subDir)
+		if err != nil {
+			s.dirMod, s.metaPaths = time.Time{}, nil
+			return nil
+		}
+		var paths []string
+		for _, e := range entries {
+			if strings.HasSuffix(e.Name(), ".json") {
+				p := filepath.Join(s.subDir, e.Name())
+				if homefs.CheckConfined(p) == nil {
+					paths = append(paths, p)
+				}
+			}
+		}
+		s.metaPaths = paths
 		s.dirMod = stat.ModTime()
 	}
 	return s.metaPaths
 }
 
 func (s *subagents) readMeta(path string) (subagentMeta, time.Time, bool) {
-	stat, err := os.Stat(path)
+	if err := homefs.CheckConfined(path); err != nil {
+		return subagentMeta{}, time.Time{}, false
+	}
+	stat, err := homefs.Stat(path)
 	if err != nil {
 		return subagentMeta{}, time.Time{}, false
 	}
 	r := s.metas[path]
 	if r == nil || r.size != stat.Size() || !r.mod.Equal(stat.ModTime()) {
 		r = &subagentMetaRead{size: stat.Size(), mod: stat.ModTime()}
-		if body, err := os.ReadFile(path); err == nil && json.Unmarshal(body, &r.meta) == nil {
+		if body, err := homefs.ReadFile(path); err == nil && json.Unmarshal(body, &r.meta) == nil {
 			r.ok = true
 		}
 		s.metas[path] = r
@@ -262,7 +287,10 @@ func (s *subagents) readMeta(path string) (subagentMeta, time.Time, bool) {
 }
 
 func (s *subagents) inactiveMembers() map[string]bool {
-	stat, err := os.Stat(s.membersLoc)
+	if err := homefs.CheckConfined(s.membersLoc); err != nil {
+		return nil
+	}
+	stat, err := homefs.Stat(s.membersLoc)
 	if err != nil {
 		return nil
 	}
@@ -270,7 +298,7 @@ func (s *subagents) inactiveMembers() map[string]bool {
 		return s.members.inactive
 	}
 	mr := &membersRead{size: stat.Size(), mod: stat.ModTime(), inactive: map[string]bool{}}
-	if body, err := os.ReadFile(s.membersLoc); err == nil {
+	if body, err := homefs.ReadFile(s.membersLoc); err == nil {
 		var doc struct {
 			Members map[string]struct {
 				ConversationID string `json:"conversation_id"`

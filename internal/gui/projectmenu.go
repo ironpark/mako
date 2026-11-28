@@ -611,16 +611,6 @@ func addFolderNodeOptions(nodes []*protocol.Node, sshHosts []config.SSHHost, con
 	return ids, labels
 }
 
-// addFolderNodeIDs returns reachable nodes plus all configured SSH hosts (even
-// while connecting or offline) so users can choose or configure SSH hosts
-// directly inside the Add folder dialog.
-func addFolderNodeIDs(m *model) ggui.Readable[[]string] {
-	return ggui.Derived(func() []string {
-		ids, _ := addFolderNodeOptions(m.Nodes.Get(), m.SSHHosts.Get(), m.Conn.Get(), m.Proj.AddNode.Get())
-		return ids
-	}).WithEqual(slices.Equal)
-}
-
 func addFolderNodeLabel(nodes []*protocol.Node, sshHosts []config.SSHHost, id string) string {
 	for _, h := range sshHosts {
 		if h.NodeID() != id {
