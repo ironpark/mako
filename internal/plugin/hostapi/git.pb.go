@@ -93,7 +93,11 @@ type GitServiceStatusRequest struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Target *GitTarget             `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
 	// base asks for changes since leaving this branch; "" compares against HEAD.
-	Base          string `protobuf:"bytes,2,opt,name=base,proto3" json:"base,omitempty"`
+	Base string `protobuf:"bytes,2,opt,name=base,proto3" json:"base,omitempty"`
+	// fresh reads the work tree anew. Otherwise a read the plugin made a
+	// moment ago may answer, while the repository's watch says nothing
+	// changed since (revision 57).
+	Fresh         bool `protobuf:"varint,3,opt,name=fresh,proto3" json:"fresh,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -140,6 +144,13 @@ func (x *GitServiceStatusRequest) GetBase() string {
 		return x.Base
 	}
 	return ""
+}
+
+func (x *GitServiceStatusRequest) GetFresh() bool {
+	if x != nil {
+		return x.Fresh
+	}
+	return false
 }
 
 // GitServiceStatusResponse reports a work tree's changes, branches, stashes,
@@ -2656,10 +2667,11 @@ const file_mako_plugin_v1_git_proto_rawDesc = "" +
 	"\tGitTarget\x12\x14\n" +
 	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x12\n" +
 	"\x04node\x18\x02 \x01(\tR\x04node\x12\x12\n" +
-	"\x04path\x18\x03 \x01(\tR\x04path\"`\n" +
+	"\x04path\x18\x03 \x01(\tR\x04path\"v\n" +
 	"\x17GitServiceStatusRequest\x121\n" +
 	"\x06target\x18\x01 \x01(\v2\x19.mako.plugin.v1.GitTargetR\x06target\x12\x12\n" +
-	"\x04base\x18\x02 \x01(\tR\x04base\"\xe0\x03\n" +
+	"\x04base\x18\x02 \x01(\tR\x04base\x12\x14\n" +
+	"\x05fresh\x18\x03 \x01(\bR\x05fresh\"\xe0\x03\n" +
 	"\x18GitServiceStatusResponse\x12\x12\n" +
 	"\x04root\x18\x01 \x01(\tR\x04root\x12\x12\n" +
 	"\x04node\x18\x02 \x01(\tR\x04node\x12\x16\n" +

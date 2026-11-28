@@ -12,9 +12,9 @@ import {
   createAutoFixEventHandlers,
 } from "./lib/autofix.js";
 import { loadPanel } from "./lib/data.js";
-import { FORGE_POLL_SECONDS, forgeShown } from "./lib/forge.js";
+import { FORGE_POLL_SECONDS, REVALIDATE_SECONDS, forgeShown } from "./lib/forge.js";
 import { catalog } from "./lib/i18n.js";
-import { initialState } from "./lib/state.js";
+import { forgeRevalidating, initialState } from "./lib/state.js";
 import { renderLayout } from "./lib/view/layout.js";
 
 let gitDoneHandler = null;
@@ -33,11 +33,14 @@ export default {
     mako.blocks.register("panel", {
       state: initialState(),
       // The host reads refresh before each load: the panel polls the pull
-      // request's checks and comments while an Auto-fix is on, and the
-      // forge while a panel shows its tabs, and loads on Git's changes alone
-      // otherwise.
+      // request's checks and comments while an Auto-fix is on, the forge
+      // soon after a click showed it as last read, and while a panel shows
+      // its tabs, and loads on Git's changes alone otherwise.
       get refresh() {
         if (anyAutoFixEnabled()) return POLL_SECONDS;
+        // A click showed the forge as last read: what went stale is read
+        // soon, by a timed load, not while the user waits on the click.
+        if (forgeRevalidating()) return REVALIDATE_SECONDS;
         return forgeShown() ? FORGE_POLL_SECONDS : 0;
       },
       load(s, ctx) {

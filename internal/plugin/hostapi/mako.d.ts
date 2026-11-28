@@ -990,6 +990,12 @@ export interface GitServiceStatusRequest {
   target?: GitTarget | null;
   /** base asks for changes since leaving this branch; "" compares against HEAD. */
   base?: string;
+  /**
+   * fresh reads the work tree anew. Otherwise a read the plugin made a
+   * moment ago may answer, while the repository's watch says nothing
+   * changed since (revision 57).
+   */
+  fresh?: boolean;
 }
 
 /**

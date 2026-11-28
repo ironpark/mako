@@ -19,9 +19,17 @@ import (
 // fakeForge is a repository's forge: a pull request, an issue, and two runs
 // of one commit, one failed, and what was asked of it.
 type fakeForge struct {
-	mu   sync.Mutex
-	runs []*protocol.ForgeRun
-	list []string
+	mu    sync.Mutex
+	runs  []*protocol.ForgeRun
+	list  []string
+	views int
+}
+
+// reads are how many lists and items the forge was asked for.
+func (f *fakeForge) reads() (lists, views int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.list), f.views
 }
 
 var _ plugin.ForgeActions = (*fakeForge)(nil)
@@ -59,6 +67,9 @@ func (f *fakeForge) List(_ context.Context, _ plugin.GitTarget, req *protocol.Fo
 }
 
 func (f *fakeForge) View(_ context.Context, _ plugin.GitTarget, req *protocol.ForgeView) (*protocol.ForgeDetail, error) {
+	f.mu.Lock()
+	f.views++
+	f.mu.Unlock()
 	switch req.GetKind() {
 	case protocol.ForgePR:
 		return &protocol.ForgeDetail{Forge: "github", Ops: []string{protocol.ForgeOpCheckout, protocol.ForgeOpComment}, Item: fakePR, Body: "Runs **Auto-fix** in the daemon.",
@@ -345,5 +356,45 @@ func TestSourceControlConflictsGoToAnAgent(t *testing.T) {
 	done := r.sendEvent(scope, resolve.GetId(), protocol.UiTap, "", nil)
 	if o := done.GetOpen(); len(o) != 1 || o[0].GetKind() != "draft_message" || !strings.Contains(o[0].GetText(), "merge conflict in internal/daemon/plugin_git.go") {
 		t.Fatalf("resolve intents = %+v", o)
+	}
+}
+
+// Going back to a list, or opening again a pull request read a moment ago,
+// shows what was read without asking the forge again: the click does not
+// wait on the network.
+func TestSourceControlClicksShowWhatWasRead(t *testing.T) {
+	repo, _ := initTestRepo(t)
+	scope := protocol.FolderScope(protocol.LocalScopeNode, repo)
+	ff := &fakeForge{}
+	r := startSourceControlRig(t, ff)
+	w := r.watch(scope, "en", plugin.View{Standalone: false})
+	tree := w.until("the panel", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool { return findByKeySuffix(n, "nav") != nil })
+	r.showView(scope, tree, "PRs")
+	prRow := func(n *protocol.UiNode) *protocol.UiNode {
+		return findNode(n, func(x *protocol.UiNode) bool {
+			return x.GetKind() == "row" && x.GetTap() && strings.Contains(x.GetId(), "it-pr-43")
+		})
+	}
+	tree = w.until("the pull requests", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool { return prRow(n) != nil })
+	open := func() {
+		r.sendEvent(scope, prRow(tree).GetId(), protocol.UiTap, "", nil)
+		tree = w.until("the pull request", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+			return findByKeySuffix(n, "item-title") != nil
+		})
+	}
+	back := func() {
+		r.sendEvent(scope, findByKeySuffix(tree, "item-back").GetId(), protocol.UiTap, "", nil)
+		tree = w.until("the list again", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool { return prRow(n) != nil })
+	}
+	open()
+	lists, views := ff.reads()
+	if views != 1 {
+		t.Fatalf("the pull request was read %d times; want once", views)
+	}
+	back()
+	open()
+	back()
+	if l, v := ff.reads(); l != lists || v != views {
+		t.Fatalf("going back and opening again read %d lists and %d items more; want none", l-lists, v-views)
 	}
 }

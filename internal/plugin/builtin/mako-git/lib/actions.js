@@ -16,7 +16,6 @@ import {
   wakeViews,
 } from "./autofix.js";
 import { lastLines, shortHash } from "./i18n.js";
-import { loadCommitDetail } from "./data.js";
 import { createForgeActions, openItem, openPrDialog } from "./forge.js";
 import {
   canCommit,
@@ -26,6 +25,7 @@ import {
   commitPaths,
   isRepo,
   joinRepoPath,
+  lightReload,
   openDialog,
   pickedCount,
   setBusy,
@@ -195,6 +195,7 @@ export function createActions(mako) {
     // Refresh & base toggle --------------------------------------------------
     refresh(s) {
       s.fingerprint = "";
+      s.statusFresh = true;
       s.forgeForce = true;
       s.listForce = true;
       s.itemForce = true;
@@ -331,14 +332,13 @@ export function createActions(mako) {
     createPR(s) {
       s.view = "prs";
       s.item = null;
-      s.listForce = true;
       openPrDialog(s);
-      mako.blocks.reload("panel");
+      lightReload(s, mako);
     },
 
     openForgePR(s, number) {
       openItem(s, "pr", Number(number) || 0);
-      mako.blocks.reload("panel");
+      lightReload(s, mako);
     },
 
     openForgeRuns(s, number) {
@@ -348,9 +348,8 @@ export function createActions(mako) {
       } else {
         s.view = "actions";
         s.item = null;
-        s.listForce = true;
       }
-      mako.blocks.reload("panel");
+      lightReload(s, mako);
     },
 
     // Pull request Auto-fix ---------------------------------------------------
@@ -565,7 +564,7 @@ export function createActions(mako) {
     },
 
     // History & commit detail ------------------------------------------------
-    async selectCommit(s, hash) {
+    selectCommit(s, hash) {
       const h = String(hash || "");
       s.commitAllFiles = false;
       // The selected commit, picked again, closes.
@@ -573,7 +572,9 @@ export function createActions(mako) {
         s.commit = { hash: "", info: null, loading: false, err: "" };
         return;
       }
-      await loadCommitDetail(s, getCtx(), mako, h);
+      // Opened at once, its detail loading: read after it shows.
+      s.commit = { hash: h, info: null, loading: true, err: "" };
+      lightReload(s, mako);
     },
 
     showAllCommitFiles(s) {

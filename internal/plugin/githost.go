@@ -142,6 +142,13 @@ type ForgeActions interface {
 	Run(ctx context.Context, t GitTarget, req *protocol.ForgeRun) (string, error)
 }
 
+// WorkTreeWatcher is a GitHost whose Watch reports a change of the work
+// tree's files too, not only of the repository's refs: what was read of a
+// work tree it watches may be given again until it says so.
+type WorkTreeWatcher interface {
+	WatchesWorkTree() bool
+}
+
 // LocalGit implements GitHost directly via gitstat on this machine, polling
 // gitstat.Stamp every second for Watch. Intended for tests and single-node use.
 type LocalGit struct{}

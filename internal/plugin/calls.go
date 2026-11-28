@@ -285,12 +285,16 @@ func (p *plugin) tick() {
 	}
 }
 
-// afterCall loads the blocks the call asked to be loaded again, and re-renders
-// watched instances matching scopeKey (plus global blocks and extraKeys).
+// afterCall shows what a call did, then loads the blocks it asked to be
+// loaded again and shows them as loaded: re-rendering watched instances
+// matching scopeKey (plus global blocks and extraKeys) before and after. A
+// load waits on git or a forge, and what the call changed (a tab picked, a
+// spinner shown) should not wait with it.
 func (p *plugin) afterCall(scopeKey string, extraKeys ...string) {
 	if p.rt == nil {
 		return
 	}
+	var loads []*instance
 	if out, err := p.invoke("takeReloads", false); err == nil {
 		var reloads []struct {
 			ID    string `json:"id"`
@@ -303,13 +307,25 @@ func (p *plugin) afterCall(scopeKey string, extraKeys ...string) {
 			p.mu.Lock()
 			in, ok := p.inst[k]
 			p.mu.Unlock()
-			if ok && p.rt != nil {
-				p.load(in)
+			if ok && !slices.Contains(loads, in) {
+				loads = append(loads, in)
 				extraKeys = append(extraKeys, k)
 			}
 		}
 	}
 	p.renderMatching(scopeKey, extraKeys...)
+	if len(loads) == 0 {
+		return
+	}
+	for _, in := range loads {
+		if p.rt == nil {
+			return
+		}
+		p.load(in)
+	}
+	if p.rt != nil {
+		p.renderMatching(scopeKey, extraKeys...)
+	}
 }
 
 // bridge answers a call of the Host API from the runtime.
