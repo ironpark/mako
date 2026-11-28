@@ -8,7 +8,6 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/pathscope"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -38,12 +37,21 @@ func (p panelRoots) multi() bool { return len(p.Roots) > 1 }
 // rootFolder is the folder a project root shows when own was placed in it:
 // the deepest location of r on own's node that holds own (so a session
 // started in a subfolder still browses the root whose name it bears), or
-// own itself when own sits outside r's locations (such as a git worktree).
-func rootFolder(r projectRoot, own fileRoot) fileRoot {
+// own itself when own sits outside r's locations or in a nested linked git
+// worktree.
+func rootFolder(r projectRoot, own fileRoot, local bool) fileRoot {
 	best, depth := own, -1
 	for _, l := range r.Locations {
-		if l.Node == own.Node && pathscope.Within(own.Path, l.Path) && len(l.Path) > depth {
+		if l.Node == own.Node && pathWithin(own.Path, l.Path, local) && len(l.Path) > depth {
 			best, depth = l, len(l.Path)
+		}
+	}
+	if depth >= 0 && local {
+		if sameRealOrClean(own.Path, best.Path) {
+			return own
+		}
+		if wt := nestedWorkTreeRoot(own.Path, best.Path); wt != "" {
+			return fileRoot{Node: own.Node, Path: wt}
 		}
 	}
 	return best
@@ -51,9 +59,13 @@ func rootFolder(r projectRoot, own fileRoot) fileRoot {
 
 // projectRoots are the folders of the project own is in, as pl places it:
 // one for each of its roots, own's root folder (or own itself for an external
-// worktree) and, for the others, their folder on own's node, else on one of
-// reachable; own alone outside a project of several.
+// or nested worktree) and, for the others, their folder on own's node, else on
+// one of reachable; own alone outside a project of several.
 func projectRoots(defs []project, nodes []*protocol.Node, own fileRoot, pl placement, reachable func(string) bool) panelRoots {
+	return projectRootsAt(defs, nodes, own, pl, reachable, true, false)
+}
+
+func projectRootsAt(defs []project, nodes []*protocol.Node, own fileRoot, pl placement, reachable func(string) bool, local, keepOwn bool) panelRoots {
 	if own.Path == "" {
 		return panelRoots{}
 	}
@@ -61,7 +73,9 @@ func projectRoots(defs []project, nodes []*protocol.Node, own fileRoot, pl place
 		return panelRoots{Roots: []panelRoot{{fileRoot: own}}}
 	}
 	p := defs[pl.At]
-	own = rootFolder(p.Roots[pl.Root], own)
+	if !keepOwn {
+		own = rootFolder(p.Roots[pl.Root], own, local)
+	}
 	if len(p.Roots) < 2 {
 		return panelRoots{Roots: []panelRoot{{fileRoot: own}}}
 	}
@@ -100,21 +114,24 @@ func projectRoots(defs []project, nodes []*protocol.Node, own fileRoot, pl place
 func (m *model) panelRoots() panelRoots {
 	own := m.filesRoot()
 	defs := m.Spaces.Get().Projects
+	local := m.remoteID(own.Node) == ""
 	var pl placement
+	keepOwn := false
 	// The selected session places the folder only when the folder is its:
 	// a scope's folder, or a tab's, is placed by where it is, or it would
 	// take the session's root and show twice.
 	if s, ok := sessionIn(m.Sessions.Get(), m.Selected.Get()); ok && s.GetNodeId() == own.Node &&
-		(s.GetProject() == own.Path || sessionProjectRoot(s) == own.Path) {
+		(s.GetProject() == own.Path || m.sessionRoot(s) == own.Path) {
 		pl = placeSession(defs, s) // its repository places a worktree
+		keepOwn = s.GetWorktree().GetPath() != "" && sameRealOrClean(own.Path, s.GetWorktree().GetPath())
 	} else {
 		pl = placeIn(defs, own.Node, own.Path, "", "")
 	}
 	nodes := m.Nodes.Get()
-	return projectRoots(defs, nodes, own, pl, func(id string) bool {
+	return projectRootsAt(defs, nodes, own, pl, func(id string) bool {
 		n, ok := nodeIn(nodes, id)
 		return ok && reachable(n)
-	})
+	}, local, keepOwn)
 }
 
 // own is the folder of the selected session, or tab, itself.

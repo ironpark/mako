@@ -324,14 +324,14 @@ func (g *gitea) list(ctx context.Context, r *protocol.ForgeList) (*protocol.Forg
 		if err := g.api(ctx, http.MethodGet, pullsPath(r.GetOrder(), state, limit), nil, &prs); err != nil {
 			return nil, err
 		}
-		for _, p := range prs {
-			// The branch's own, not a fork's of the same name.
-			if branch == "" || p.Head.Ref == branch && g.own(p) {
+		if branch != "" {
+			if p, ok := g.matchBranchPR(r.GetRoot(), branch, prs); ok {
 				out.Items = append(out.Items, g.prItem(p))
 			}
+			break
 		}
-		if branch != "" && len(out.Items) > 1 {
-			out.Items = out.Items[:1]
+		for _, p := range prs {
+			out.Items = append(out.Items, g.prItem(p))
 		}
 	case protocol.ForgeIssue:
 		state, err := listState(r.GetState())
@@ -581,6 +581,144 @@ func (g *gitea) prItem(p gPR) *protocol.ForgeItem {
 // not a fork's.
 func (g *gitea) own(p gPR) bool {
 	return strings.EqualFold(p.Head.Repo.FullName, g.owner+"/"+g.repo)
+}
+
+func (g *gitea) urlOwner(rawURL string) string {
+	host, path := gitstat.RepoPath(rawURL)
+	if httpHost := gitstat.HTTPSHost(rawURL); httpHost != "" {
+		host = httpHost
+	}
+	if !strings.EqualFold(host, g.host) {
+		return ""
+	}
+	if o, _, ok := ownerRepo(path); ok {
+		return o
+	}
+	return ""
+}
+
+func (g *gitea) remoteOwner(root, remote string, push bool) string {
+	return g.urlOwner(remoteConfigURL(root, remote, push))
+}
+
+func (g *gitea) matchBranchPR(root, branch string, prs []gPR) (gPR, bool) {
+	if root == "" {
+		for _, p := range prs {
+			if p.Head.Ref == branch && g.own(p) {
+				return p, true
+			}
+		}
+		return gPR{}, false
+	}
+	if n, ok := pullRef(gitstat.Config(root, "branch", branch, "merge")); ok {
+		for _, p := range prs {
+			if p.Number == n {
+				return p, true
+			}
+		}
+	}
+	lookups := branchHeadLookups(root, branch, g.owner, g.remoteOwner)
+
+	var forkOwners []string
+	for _, u := range gitstat.RemoteURLs(root) {
+		if o := g.urlOwner(u.URL); o != "" && !strings.EqualFold(o, g.owner) && !hasOwner(forkOwners, o) {
+			forkOwners = append(forkOwners, o)
+		}
+	}
+
+	headOwner := func(p gPR) string {
+		if o, _, ok := ownerRepo(p.Head.Repo.FullName); ok {
+			return o
+		}
+		return ""
+	}
+
+	pick := func(pool []gPR, head, explicitOwner string) (gPR, bool) {
+		if len(pool) == 0 {
+			return gPR{}, false
+		}
+		if explicitOwner != "" {
+			if !strings.EqualFold(explicitOwner, g.owner) {
+				for _, p := range pool {
+					if !g.own(p) && strings.EqualFold(headOwner(p), explicitOwner) {
+						return p, true
+					}
+				}
+				return gPR{}, false
+			}
+			for _, p := range pool {
+				if g.own(p) {
+					return p, true
+				}
+			}
+			return gPR{}, false
+		}
+		var trackedForkOwners []string
+		trackedSameRepo := false
+		for _, r := range gitstat.RemoteTrackingRemotes(root, head) {
+			o := g.remoteOwner(root, r, false)
+			if o == "" {
+				continue
+			}
+			if strings.EqualFold(o, g.owner) {
+				trackedSameRepo = true
+			} else if !hasOwner(trackedForkOwners, o) {
+				trackedForkOwners = append(trackedForkOwners, o)
+			}
+		}
+		if len(trackedForkOwners) > 0 {
+			for _, p := range pool {
+				if !g.own(p) && hasOwner(trackedForkOwners, headOwner(p)) {
+					return p, true
+				}
+			}
+		}
+		if trackedSameRepo {
+			for _, p := range pool {
+				if g.own(p) {
+					return p, true
+				}
+			}
+		}
+		for _, p := range pool {
+			if g.own(p) {
+				return p, true
+			}
+		}
+		if len(forkOwners) > 0 {
+			for _, p := range pool {
+				if !g.own(p) && hasOwner(forkOwners, headOwner(p)) {
+					return p, true
+				}
+			}
+		}
+		return gPR{}, false
+	}
+
+	var fallbackClosed gPR
+	hasClosed := false
+	for _, cand := range lookups {
+		var openPRs, otherPRs []gPR
+		for _, p := range prs {
+			if p.Head.Ref != cand.head {
+				continue
+			}
+			if strings.EqualFold(p.State, "open") && !p.Merged {
+				openPRs = append(openPRs, p)
+			} else {
+				otherPRs = append(otherPRs, p)
+			}
+		}
+		if p, ok := pick(openPRs, cand.head, cand.explicitOwner); ok {
+			return p, true
+		}
+		if !hasClosed {
+			if p, ok := pick(otherPRs, cand.head, cand.explicitOwner); ok {
+				fallbackClosed, hasClosed = p, true
+			}
+		}
+	}
+	return fallbackClosed, hasClosed
 }
 
 // fetchHead fetches pull request n's head from the remote, and returns

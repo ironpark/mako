@@ -1,6 +1,9 @@
 package gui
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 
 	"github.com/ironpark/mako/internal/protocol"
@@ -90,5 +93,85 @@ func TestPanelsShowAFolderOnce(t *testing.T) {
 	}
 	if got.own() != own {
 		t.Fatalf("own is %+v", got.own())
+	}
+}
+
+// A linked git worktree nested inside the main repository (such as
+// <repo>/.claude/worktrees/<name>) keeps its own worktree root rather than
+// collapsing back to the main repository folder.
+func TestNestedWorktreeKeepsItsOwnRoot(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	repo := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_CONFIG_GLOBAL=/dev/null",
+			"GIT_AUTHOR_NAME=Tester",
+			"GIT_AUTHOR_EMAIL=tester@example.com",
+			"GIT_COMMITTER_NAME=Tester",
+			"GIT_COMMITTER_EMAIL=tester@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	runGit("init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "a.txt")
+	runGit("commit", "-q", "-m", "init")
+
+	sub := filepath.Join(repo, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	nestedWT := filepath.Join(repo, ".claude", "worktrees", "feat-x")
+	runGit("worktree", "add", "-q", "-b", "feat/x", nestedWT, "main")
+	nestedSub := filepath.Join(nestedWT, "pkg")
+	if err := os.MkdirAll(nestedSub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	realRepo, _ := filepath.EvalSymlinks(repo)
+	realWT, _ := filepath.EvalSymlinks(nestedWT)
+
+	// Plain subfolder collapses to the main repository root.
+	if got := sessionProjectRoot(&protocol.SessionInfo{Project: sub, Repo: realRepo}); got != realRepo {
+		t.Fatalf("sessionProjectRoot(sub) = %q, want %q", got, realRepo)
+	}
+	// Nested linked worktree (and its subfolder) resolves to the worktree root.
+	if got := sessionProjectRoot(&protocol.SessionInfo{Project: nestedWT, Repo: realRepo}); got != realWT {
+		t.Fatalf("sessionProjectRoot(nestedWT) = %q, want %q", got, realWT)
+	}
+	if got := sessionProjectRoot(&protocol.SessionInfo{Project: nestedSub, Repo: realRepo}); got != realWT {
+		t.Fatalf("sessionProjectRoot(nestedSub) = %q, want %q", got, realWT)
+	}
+	// Explicit Worktree metadata keeps its path even for remote sessions (local=false).
+	remoteNested := &protocol.SessionInfo{
+		NodeId:   "remote",
+		Project:  "/srv/mako/.worktrees/feat-y",
+		Repo:     "/srv/mako",
+		Worktree: &protocol.Worktree{Repo: "/srv/mako", Path: "/srv/mako/.worktrees/feat-y", Branch: "feat/y"},
+	}
+	if got := sessionProjectRootFor(remoteNested, false); got != "/srv/mako/.worktrees/feat-y" {
+		t.Fatalf("sessionProjectRootFor(remote nested worktree) = %q", got)
+	}
+
+	// projectRoots also keeps the nested linked worktree rather than collapsing to the project location.
+	defs := []project{{ID: "mako", Name: "Mako", Roots: []projectRoot{
+		{Locations: []fileRoot{{"mac", realRepo}}},
+	}}}
+	pl := placeIn(defs, "mac", nestedWT, realRepo, "")
+	got := projectRoots(defs, nil, fileRoot{"mac", nestedWT}, pl, func(string) bool { return true })
+	if got.own() != (fileRoot{"mac", realWT}) {
+		t.Fatalf("projectRoots(nestedWT).own() = %+v, want %+v", got.own(), fileRoot{"mac", realWT})
+	}
+	gotSub := projectRoots(defs, nil, fileRoot{"mac", sub}, placeIn(defs, "mac", sub, realRepo, ""), func(string) bool { return true })
+	if gotSub.own() != (fileRoot{"mac", realRepo}) {
+		t.Fatalf("projectRoots(sub).own() = %+v, want %+v", gotSub.own(), fileRoot{"mac", realRepo})
 	}
 }
