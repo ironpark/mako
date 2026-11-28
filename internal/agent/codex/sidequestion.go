@@ -77,20 +77,19 @@ func codexPromptEmpty(lines []string, promptIdx int) bool {
 		return false
 	}
 	// Reject multiline unsent drafts immediately below the prompt line.
-	for i := promptIdx + 1; i < len(lines); i++ {
-		s := strings.TrimSpace(lines[i])
-		if s == "" || agent.IsHorizontalBorder(s) {
-			break
+	if promptIdx+1 < len(lines) {
+		s := strings.TrimSpace(lines[promptIdx+1])
+		if s != "" && !agent.IsHorizontalBorder(s) {
+			low := strings.ToLower(s)
+			isFooter := strings.Contains(low, "% context left") ||
+				strings.HasPrefix(low, "? for shortcuts") ||
+				strings.Contains(low, "tab to queue") ||
+				strings.Contains(low, "esc to interrupt") ||
+				strings.Contains(low, "shift+tab")
+			if !isFooter {
+				return false
+			}
 		}
-		low := strings.ToLower(s)
-		if strings.Contains(low, "% context left") ||
-			strings.HasPrefix(low, "? for shortcuts") ||
-			strings.Contains(low, "tab to queue") ||
-			strings.Contains(low, "esc to interrupt") ||
-			strings.Contains(low, "shift+tab") {
-			break
-		}
-		return false
 	}
 	return true
 }
