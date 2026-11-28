@@ -29,7 +29,12 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = 55
+const Revision = 56
+
+// RevisionPolicies adds the cross-agent permission policies' requests:
+// list_policies and set_policies, answered with policies (ListPolicies,
+// SetPolicies and Policies, Envelope 175 to 177).
+const RevisionPolicies = 56
 
 // RevisionRepoTrust adds the user's trust in repositories' command files:
 // RepoTrust and RepoTrustInfo (Envelope 178 and 179), whose trust of a

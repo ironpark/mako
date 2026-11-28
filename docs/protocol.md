@@ -546,6 +546,8 @@ is polled as before.
 | `list_providers` | `ListProviders` | `providers` | Lists the local daemon's decision model providers (`openrouter`, `typesafe`, `openai`, `google`), whether each has a stored or environment key (never raw secrets), secret storage backend, and default provider/model. Local front-ends only. Requires revision 39. |
 | `provider_action` | `ProviderAction` | `providers` | Sets or clears a provider API key (`set_key`, `clear_key`) or updates decision defaults (`set_defaults`) on the local daemon. Local front-ends only. Requires revision 39. |
 | `run_decision` | `RunDecision` | `decision_result` | Evaluates structured decision questions (`request_json` -> `response_json`) on the local daemon using the configured decision provider. Local front-ends only. Requires revision 39. |
+| `list_policies` | `ListPolicies` | `policies` | Lists the local daemon's cross-agent permission policy rules (`PolicyRule`: `id`, `name`, `enabled`, `action` `allow` or `deny`, `agents`, `tool`, `pattern`, `message`), as `policies.json` in its configuration directory keeps them, and the approvals they decided, newest first (`PolicyDecision`); an audit log that cannot be read leaves `decisions` empty and says why in `decisions_error`, the rules listed all the same. Local front-ends only. Requires revision 56. |
+| `set_policies` | `SetPolicies` | `policies` | Replaces the local daemon's permission policy rules with `rules`, each checked first: more than 256 rules, or a rule without a valid `action`, with an empty `tool`, a blank name in `agents`, or a field past its bound, refuses the whole request and changes nothing. Local front-ends only. Requires revision 56. |
 | `attach` | `Attach` | — | Turns the stream into a session pipe; see [Attach streams](#attach-streams). |
 | `resize` | `Resize` | `session_info` | Resizes a local session's window. |
 | `input` | `Input` | — | Writes to a local session's PTY. No reply. |
@@ -1321,7 +1323,7 @@ Within version 2, the protocol changes by addition, as protobuf allows:
   daemon answers one it does not know with code `unsupported`.
 - **Features** (`Node.features`) name extensions a peer must speak before
   they are used on it. None are defined in version 2 yet.
-- **Revision** (`Node.revision`, `protocol.Revision`, currently 55) counts what
+- **Revision** (`Node.revision`, `protocol.Revision`, currently 56) counts what
   a build's daemon reports. A front-end that finds a daemon on a lower
   revision tells the user it is out of date, rather than leaving the newer
   parts blank. Bump it when a daemon starts reporting something a front-end
