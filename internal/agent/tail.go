@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/ironpark/mako/internal/homefs"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -18,6 +19,8 @@ const StaleAgent = 15 * time.Minute
 // Tail reads a log as it grows, a complete record at a time, on from where
 // the last read stopped, and keeps when its records say they were written.
 type Tail struct {
+	path             string
+	confined         bool
 	offset           int64
 	file             os.FileInfo
 	Started, Updated time.Time
@@ -34,19 +37,37 @@ type Tail struct {
 // buffer the next record is read into, which other reads use after, so
 // line copies what it keeps of it.
 func (t *Tail) Read(path string, reset func(), line func([]byte)) {
-	stat, err := os.Stat(path)
+	if t.path != path {
+		t.path, t.confined = path, homefs.InSandbox(path)
+	}
+	var stat os.FileInfo
+	var err error
+	if t.confined {
+		if homefs.CheckConfined(path) != nil {
+			return
+		}
+		stat, err = homefs.Stat(path)
+	} else {
+		stat, err = os.Stat(path)
+	}
 	if err != nil {
 		return
 	}
 	if stat.Size() < t.offset || (t.file != nil && (!os.SameFile(t.file, stat) || (t.file.Size() == stat.Size() && !t.file.ModTime().Equal(stat.ModTime())))) {
-		*t = Tail{}
+		confined := t.confined
+		*t = Tail{path: path, confined: confined}
 		reset()
 	}
 	t.file = stat
 	if stat.Size() == t.offset {
 		return
 	}
-	f, err := os.Open(path)
+	var f *os.File
+	if t.confined {
+		f, err = homefs.Open(path)
+	} else {
+		f, err = os.Open(path)
+	}
 	if err != nil {
 		return
 	}

@@ -26,7 +26,7 @@ public  final class AccountLimit extends
   public static final int ID_FIELD_NUMBER = 1;
   private java.lang.String id_;
   /**
-   * <code>string id = 1 [json_name = "id"];</code>
+   * <code>string id = 1;</code>
    * @return The id.
    */
   @java.lang.Override
@@ -34,7 +34,7 @@ public  final class AccountLimit extends
     return id_;
   }
   /**
-   * <code>string id = 1 [json_name = "id"];</code>
+   * <code>string id = 1;</code>
    * @return The bytes for id.
    */
   @java.lang.Override
@@ -43,7 +43,7 @@ public  final class AccountLimit extends
     return com.google.protobuf.ByteString.copyFromUtf8(id_);
   }
   /**
-   * <code>string id = 1 [json_name = "id"];</code>
+   * <code>string id = 1;</code>
    * @param value The id to set.
    */
   private void setId(
@@ -53,14 +53,14 @@ public  final class AccountLimit extends
     id_ = value;
   }
   /**
-   * <code>string id = 1 [json_name = "id"];</code>
+   * <code>string id = 1;</code>
    */
   private void clearId() {
 
     id_ = getDefaultInstance().getId();
   }
   /**
-   * <code>string id = 1 [json_name = "id"];</code>
+   * <code>string id = 1;</code>
    * @param value The bytes for id to set.
    */
   private void setIdBytes(
@@ -73,7 +73,7 @@ public  final class AccountLimit extends
   public static final int LABEL_FIELD_NUMBER = 2;
   private java.lang.String label_;
   /**
-   * <code>string label = 2 [json_name = "label"];</code>
+   * <code>string label = 2;</code>
    * @return The label.
    */
   @java.lang.Override
@@ -81,7 +81,7 @@ public  final class AccountLimit extends
     return label_;
   }
   /**
-   * <code>string label = 2 [json_name = "label"];</code>
+   * <code>string label = 2;</code>
    * @return The bytes for label.
    */
   @java.lang.Override
@@ -90,7 +90,7 @@ public  final class AccountLimit extends
     return com.google.protobuf.ByteString.copyFromUtf8(label_);
   }
   /**
-   * <code>string label = 2 [json_name = "label"];</code>
+   * <code>string label = 2;</code>
    * @param value The label to set.
    */
   private void setLabel(
@@ -100,14 +100,14 @@ public  final class AccountLimit extends
     label_ = value;
   }
   /**
-   * <code>string label = 2 [json_name = "label"];</code>
+   * <code>string label = 2;</code>
    */
   private void clearLabel() {
 
     label_ = getDefaultInstance().getLabel();
   }
   /**
-   * <code>string label = 2 [json_name = "label"];</code>
+   * <code>string label = 2;</code>
    * @param value The bytes for label to set.
    */
   private void setLabelBytes(
@@ -124,7 +124,7 @@ public  final class AccountLimit extends
    * window length in minutes (0 if unknown)
    * </pre>
    *
-   * <code>int64 minutes = 3 [json_name = "minutes"];</code>
+   * <code>int64 minutes = 3;</code>
    * @return The minutes.
    */
   @java.lang.Override
@@ -136,7 +136,7 @@ public  final class AccountLimit extends
    * window length in minutes (0 if unknown)
    * </pre>
    *
-   * <code>int64 minutes = 3 [json_name = "minutes"];</code>
+   * <code>int64 minutes = 3;</code>
    * @param value The minutes to set.
    */
   private void setMinutes(long value) {
@@ -148,7 +148,7 @@ public  final class AccountLimit extends
    * window length in minutes (0 if unknown)
    * </pre>
    *
-   * <code>int64 minutes = 3 [json_name = "minutes"];</code>
+   * <code>int64 minutes = 3;</code>
    */
   private void clearMinutes() {
 
@@ -162,7 +162,7 @@ public  final class AccountLimit extends
    * percent used (0..100)
    * </pre>
    *
-   * <code>double used = 4 [json_name = "used"];</code>
+   * <code>double used = 4;</code>
    * @return The used.
    */
   @java.lang.Override
@@ -174,7 +174,7 @@ public  final class AccountLimit extends
    * percent used (0..100)
    * </pre>
    *
-   * <code>double used = 4 [json_name = "used"];</code>
+   * <code>double used = 4;</code>
    * @param value The used to set.
    */
   private void setUsed(double value) {
@@ -186,7 +186,7 @@ public  final class AccountLimit extends
    * percent used (0..100)
    * </pre>
    *
-   * <code>double used = 4 [json_name = "used"];</code>
+   * <code>double used = 4;</code>
    */
   private void clearUsed() {
 
@@ -200,7 +200,7 @@ public  final class AccountLimit extends
    * Unix seconds (0 if unknown)
    * </pre>
    *
-   * <code>int64 resets = 5 [json_name = "resets"];</code>
+   * <code>int64 resets = 5;</code>
    * @return The resets.
    */
   @java.lang.Override
@@ -212,7 +212,7 @@ public  final class AccountLimit extends
    * Unix seconds (0 if unknown)
    * </pre>
    *
-   * <code>int64 resets = 5 [json_name = "resets"];</code>
+   * <code>int64 resets = 5;</code>
    * @param value The resets to set.
    */
   private void setResets(long value) {
@@ -224,7 +224,7 @@ public  final class AccountLimit extends
    * Unix seconds (0 if unknown)
    * </pre>
    *
-   * <code>int64 resets = 5 [json_name = "resets"];</code>
+   * <code>int64 resets = 5;</code>
    */
   private void clearResets() {
 
@@ -234,7 +234,7 @@ public  final class AccountLimit extends
   public static final int DISABLED_FIELD_NUMBER = 6;
   private boolean disabled_;
   /**
-   * <code>bool disabled = 6 [json_name = "disabled"];</code>
+   * <code>bool disabled = 6;</code>
    * @return The disabled.
    */
   @java.lang.Override
@@ -242,7 +242,7 @@ public  final class AccountLimit extends
     return disabled_;
   }
   /**
-   * <code>bool disabled = 6 [json_name = "disabled"];</code>
+   * <code>bool disabled = 6;</code>
    * @param value The disabled to set.
    */
   private void setDisabled(boolean value) {
@@ -250,7 +250,7 @@ public  final class AccountLimit extends
     disabled_ = value;
   }
   /**
-   * <code>bool disabled = 6 [json_name = "disabled"];</code>
+   * <code>bool disabled = 6;</code>
    */
   private void clearDisabled() {
 
@@ -264,7 +264,7 @@ public  final class AccountLimit extends
    * optional model/surface group label
    * </pre>
    *
-   * <code>string group = 7 [json_name = "group"];</code>
+   * <code>string group = 7;</code>
    * @return The group.
    */
   @java.lang.Override
@@ -276,7 +276,7 @@ public  final class AccountLimit extends
    * optional model/surface group label
    * </pre>
    *
-   * <code>string group = 7 [json_name = "group"];</code>
+   * <code>string group = 7;</code>
    * @return The bytes for group.
    */
   @java.lang.Override
@@ -289,7 +289,7 @@ public  final class AccountLimit extends
    * optional model/surface group label
    * </pre>
    *
-   * <code>string group = 7 [json_name = "group"];</code>
+   * <code>string group = 7;</code>
    * @param value The group to set.
    */
   private void setGroup(
@@ -303,7 +303,7 @@ public  final class AccountLimit extends
    * optional model/surface group label
    * </pre>
    *
-   * <code>string group = 7 [json_name = "group"];</code>
+   * <code>string group = 7;</code>
    */
   private void clearGroup() {
 
@@ -314,7 +314,7 @@ public  final class AccountLimit extends
    * optional model/surface group label
    * </pre>
    *
-   * <code>string group = 7 [json_name = "group"];</code>
+   * <code>string group = 7;</code>
    * @param value The bytes for group to set.
    */
   private void setGroupBytes(
@@ -426,7 +426,7 @@ public  final class AccountLimit extends
 
 
     /**
-     * <code>string id = 1 [json_name = "id"];</code>
+     * <code>string id = 1;</code>
      * @return The id.
      */
     @java.lang.Override
@@ -434,7 +434,7 @@ public  final class AccountLimit extends
       return instance.getId();
     }
     /**
-     * <code>string id = 1 [json_name = "id"];</code>
+     * <code>string id = 1;</code>
      * @return The bytes for id.
      */
     @java.lang.Override
@@ -443,7 +443,7 @@ public  final class AccountLimit extends
       return instance.getIdBytes();
     }
     /**
-     * <code>string id = 1 [json_name = "id"];</code>
+     * <code>string id = 1;</code>
      * @param value The id to set.
      * @return This builder for chaining.
      */
@@ -454,7 +454,7 @@ public  final class AccountLimit extends
       return this;
     }
     /**
-     * <code>string id = 1 [json_name = "id"];</code>
+     * <code>string id = 1;</code>
      * @return This builder for chaining.
      */
     public Builder clearId() {
@@ -463,7 +463,7 @@ public  final class AccountLimit extends
       return this;
     }
     /**
-     * <code>string id = 1 [json_name = "id"];</code>
+     * <code>string id = 1;</code>
      * @param value The bytes for id to set.
      * @return This builder for chaining.
      */
@@ -475,7 +475,7 @@ public  final class AccountLimit extends
     }
 
     /**
-     * <code>string label = 2 [json_name = "label"];</code>
+     * <code>string label = 2;</code>
      * @return The label.
      */
     @java.lang.Override
@@ -483,7 +483,7 @@ public  final class AccountLimit extends
       return instance.getLabel();
     }
     /**
-     * <code>string label = 2 [json_name = "label"];</code>
+     * <code>string label = 2;</code>
      * @return The bytes for label.
      */
     @java.lang.Override
@@ -492,7 +492,7 @@ public  final class AccountLimit extends
       return instance.getLabelBytes();
     }
     /**
-     * <code>string label = 2 [json_name = "label"];</code>
+     * <code>string label = 2;</code>
      * @param value The label to set.
      * @return This builder for chaining.
      */
@@ -503,7 +503,7 @@ public  final class AccountLimit extends
       return this;
     }
     /**
-     * <code>string label = 2 [json_name = "label"];</code>
+     * <code>string label = 2;</code>
      * @return This builder for chaining.
      */
     public Builder clearLabel() {
@@ -512,7 +512,7 @@ public  final class AccountLimit extends
       return this;
     }
     /**
-     * <code>string label = 2 [json_name = "label"];</code>
+     * <code>string label = 2;</code>
      * @param value The bytes for label to set.
      * @return This builder for chaining.
      */
@@ -528,7 +528,7 @@ public  final class AccountLimit extends
      * window length in minutes (0 if unknown)
      * </pre>
      *
-     * <code>int64 minutes = 3 [json_name = "minutes"];</code>
+     * <code>int64 minutes = 3;</code>
      * @return The minutes.
      */
     @java.lang.Override
@@ -540,7 +540,7 @@ public  final class AccountLimit extends
      * window length in minutes (0 if unknown)
      * </pre>
      *
-     * <code>int64 minutes = 3 [json_name = "minutes"];</code>
+     * <code>int64 minutes = 3;</code>
      * @param value The minutes to set.
      * @return This builder for chaining.
      */
@@ -554,7 +554,7 @@ public  final class AccountLimit extends
      * window length in minutes (0 if unknown)
      * </pre>
      *
-     * <code>int64 minutes = 3 [json_name = "minutes"];</code>
+     * <code>int64 minutes = 3;</code>
      * @return This builder for chaining.
      */
     public Builder clearMinutes() {
@@ -568,7 +568,7 @@ public  final class AccountLimit extends
      * percent used (0..100)
      * </pre>
      *
-     * <code>double used = 4 [json_name = "used"];</code>
+     * <code>double used = 4;</code>
      * @return The used.
      */
     @java.lang.Override
@@ -580,7 +580,7 @@ public  final class AccountLimit extends
      * percent used (0..100)
      * </pre>
      *
-     * <code>double used = 4 [json_name = "used"];</code>
+     * <code>double used = 4;</code>
      * @param value The used to set.
      * @return This builder for chaining.
      */
@@ -594,7 +594,7 @@ public  final class AccountLimit extends
      * percent used (0..100)
      * </pre>
      *
-     * <code>double used = 4 [json_name = "used"];</code>
+     * <code>double used = 4;</code>
      * @return This builder for chaining.
      */
     public Builder clearUsed() {
@@ -608,7 +608,7 @@ public  final class AccountLimit extends
      * Unix seconds (0 if unknown)
      * </pre>
      *
-     * <code>int64 resets = 5 [json_name = "resets"];</code>
+     * <code>int64 resets = 5;</code>
      * @return The resets.
      */
     @java.lang.Override
@@ -620,7 +620,7 @@ public  final class AccountLimit extends
      * Unix seconds (0 if unknown)
      * </pre>
      *
-     * <code>int64 resets = 5 [json_name = "resets"];</code>
+     * <code>int64 resets = 5;</code>
      * @param value The resets to set.
      * @return This builder for chaining.
      */
@@ -634,7 +634,7 @@ public  final class AccountLimit extends
      * Unix seconds (0 if unknown)
      * </pre>
      *
-     * <code>int64 resets = 5 [json_name = "resets"];</code>
+     * <code>int64 resets = 5;</code>
      * @return This builder for chaining.
      */
     public Builder clearResets() {
@@ -644,7 +644,7 @@ public  final class AccountLimit extends
     }
 
     /**
-     * <code>bool disabled = 6 [json_name = "disabled"];</code>
+     * <code>bool disabled = 6;</code>
      * @return The disabled.
      */
     @java.lang.Override
@@ -652,7 +652,7 @@ public  final class AccountLimit extends
       return instance.getDisabled();
     }
     /**
-     * <code>bool disabled = 6 [json_name = "disabled"];</code>
+     * <code>bool disabled = 6;</code>
      * @param value The disabled to set.
      * @return This builder for chaining.
      */
@@ -662,7 +662,7 @@ public  final class AccountLimit extends
       return this;
     }
     /**
-     * <code>bool disabled = 6 [json_name = "disabled"];</code>
+     * <code>bool disabled = 6;</code>
      * @return This builder for chaining.
      */
     public Builder clearDisabled() {
@@ -676,7 +676,7 @@ public  final class AccountLimit extends
      * optional model/surface group label
      * </pre>
      *
-     * <code>string group = 7 [json_name = "group"];</code>
+     * <code>string group = 7;</code>
      * @return The group.
      */
     @java.lang.Override
@@ -688,7 +688,7 @@ public  final class AccountLimit extends
      * optional model/surface group label
      * </pre>
      *
-     * <code>string group = 7 [json_name = "group"];</code>
+     * <code>string group = 7;</code>
      * @return The bytes for group.
      */
     @java.lang.Override
@@ -701,7 +701,7 @@ public  final class AccountLimit extends
      * optional model/surface group label
      * </pre>
      *
-     * <code>string group = 7 [json_name = "group"];</code>
+     * <code>string group = 7;</code>
      * @param value The group to set.
      * @return This builder for chaining.
      */
@@ -716,7 +716,7 @@ public  final class AccountLimit extends
      * optional model/surface group label
      * </pre>
      *
-     * <code>string group = 7 [json_name = "group"];</code>
+     * <code>string group = 7;</code>
      * @return This builder for chaining.
      */
     public Builder clearGroup() {
@@ -729,7 +729,7 @@ public  final class AccountLimit extends
      * optional model/surface group label
      * </pre>
      *
-     * <code>string group = 7 [json_name = "group"];</code>
+     * <code>string group = 7;</code>
      * @param value The bytes for group to set.
      * @return This builder for chaining.
      */

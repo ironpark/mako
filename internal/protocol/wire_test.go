@@ -37,6 +37,9 @@ func TestEveryTypeHasABody(t *testing.T) {
 		TypeReadAccountUsage, TypeAccountUsage, TypeRewindSession,
 		TypeGoalAction,
 		TypeListRoutines, TypeRoutines, TypeRoutineAction,
+		TypeSubscribeSession, TypeHostSubscribed, TypeHostEvent, TypeSessionAction, TypeSessionActionResult,
+		TypeListPolicies, TypeSetPolicies, TypePolicies,
+		TypeRepoTrust, TypeRepoTrustInfo,
 		TypeAskSideQuestion, TypeSideQuestionAnswer,
 	}
 	for _, typ := range types {

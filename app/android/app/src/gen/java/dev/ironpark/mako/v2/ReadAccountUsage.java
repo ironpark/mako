@@ -25,7 +25,7 @@ public  final class ReadAccountUsage extends
   public static final int NODE_ID_FIELD_NUMBER = 1;
   private java.lang.String nodeId_;
   /**
-   * <code>string node_id = 1 [json_name = "nodeId"];</code>
+   * <code>string node_id = 1;</code>
    * @return The nodeId.
    */
   @java.lang.Override
@@ -33,7 +33,7 @@ public  final class ReadAccountUsage extends
     return nodeId_;
   }
   /**
-   * <code>string node_id = 1 [json_name = "nodeId"];</code>
+   * <code>string node_id = 1;</code>
    * @return The bytes for nodeId.
    */
   @java.lang.Override
@@ -42,7 +42,7 @@ public  final class ReadAccountUsage extends
     return com.google.protobuf.ByteString.copyFromUtf8(nodeId_);
   }
   /**
-   * <code>string node_id = 1 [json_name = "nodeId"];</code>
+   * <code>string node_id = 1;</code>
    * @param value The nodeId to set.
    */
   private void setNodeId(
@@ -52,14 +52,14 @@ public  final class ReadAccountUsage extends
     nodeId_ = value;
   }
   /**
-   * <code>string node_id = 1 [json_name = "nodeId"];</code>
+   * <code>string node_id = 1;</code>
    */
   private void clearNodeId() {
 
     nodeId_ = getDefaultInstance().getNodeId();
   }
   /**
-   * <code>string node_id = 1 [json_name = "nodeId"];</code>
+   * <code>string node_id = 1;</code>
    * @param value The bytes for nodeId to set.
    */
   private void setNodeIdBytes(
@@ -76,7 +76,7 @@ public  final class ReadAccountUsage extends
    * bypass cache and re-query immediately
    * </pre>
    *
-   * <code>bool refresh = 2 [json_name = "refresh"];</code>
+   * <code>bool refresh = 2;</code>
    * @return The refresh.
    */
   @java.lang.Override
@@ -88,7 +88,7 @@ public  final class ReadAccountUsage extends
    * bypass cache and re-query immediately
    * </pre>
    *
-   * <code>bool refresh = 2 [json_name = "refresh"];</code>
+   * <code>bool refresh = 2;</code>
    * @param value The refresh to set.
    */
   private void setRefresh(boolean value) {
@@ -100,7 +100,7 @@ public  final class ReadAccountUsage extends
    * bypass cache and re-query immediately
    * </pre>
    *
-   * <code>bool refresh = 2 [json_name = "refresh"];</code>
+   * <code>bool refresh = 2;</code>
    */
   private void clearRefresh() {
 
@@ -210,7 +210,7 @@ public  final class ReadAccountUsage extends
 
 
     /**
-     * <code>string node_id = 1 [json_name = "nodeId"];</code>
+     * <code>string node_id = 1;</code>
      * @return The nodeId.
      */
     @java.lang.Override
@@ -218,7 +218,7 @@ public  final class ReadAccountUsage extends
       return instance.getNodeId();
     }
     /**
-     * <code>string node_id = 1 [json_name = "nodeId"];</code>
+     * <code>string node_id = 1;</code>
      * @return The bytes for nodeId.
      */
     @java.lang.Override
@@ -227,7 +227,7 @@ public  final class ReadAccountUsage extends
       return instance.getNodeIdBytes();
     }
     /**
-     * <code>string node_id = 1 [json_name = "nodeId"];</code>
+     * <code>string node_id = 1;</code>
      * @param value The nodeId to set.
      * @return This builder for chaining.
      */
@@ -238,7 +238,7 @@ public  final class ReadAccountUsage extends
       return this;
     }
     /**
-     * <code>string node_id = 1 [json_name = "nodeId"];</code>
+     * <code>string node_id = 1;</code>
      * @return This builder for chaining.
      */
     public Builder clearNodeId() {
@@ -247,7 +247,7 @@ public  final class ReadAccountUsage extends
       return this;
     }
     /**
-     * <code>string node_id = 1 [json_name = "nodeId"];</code>
+     * <code>string node_id = 1;</code>
      * @param value The bytes for nodeId to set.
      * @return This builder for chaining.
      */
@@ -263,7 +263,7 @@ public  final class ReadAccountUsage extends
      * bypass cache and re-query immediately
      * </pre>
      *
-     * <code>bool refresh = 2 [json_name = "refresh"];</code>
+     * <code>bool refresh = 2;</code>
      * @return The refresh.
      */
     @java.lang.Override
@@ -275,7 +275,7 @@ public  final class ReadAccountUsage extends
      * bypass cache and re-query immediately
      * </pre>
      *
-     * <code>bool refresh = 2 [json_name = "refresh"];</code>
+     * <code>bool refresh = 2;</code>
      * @param value The refresh to set.
      * @return This builder for chaining.
      */
@@ -289,7 +289,7 @@ public  final class ReadAccountUsage extends
      * bypass cache and re-query immediately
      * </pre>
      *
-     * <code>bool refresh = 2 [json_name = "refresh"];</code>
+     * <code>bool refresh = 2;</code>
      * @return This builder for chaining.
      */
     public Builder clearRefresh() {

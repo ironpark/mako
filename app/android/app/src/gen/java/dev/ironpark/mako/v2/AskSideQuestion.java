@@ -9,7 +9,7 @@ package dev.ironpark.mako.v2;
  * <pre>
  * AskSideQuestion asks a quick side question (/btw) about a session without
  * interrupting an active turn or adding the exchange to the session's history
- * (revision 54).
+ * (revision 57).
  * </pre>
  *
  * Protobuf type {@code mako.v2.AskSideQuestion}
@@ -28,7 +28,7 @@ public  final class AskSideQuestion extends
   public static final int NODE_ID_FIELD_NUMBER = 1;
   private java.lang.String nodeId_;
   /**
-   * <code>string node_id = 1 [json_name = "nodeId"];</code>
+   * <code>string node_id = 1;</code>
    * @return The nodeId.
    */
   @java.lang.Override
@@ -36,7 +36,7 @@ public  final class AskSideQuestion extends
     return nodeId_;
   }
   /**
-   * <code>string node_id = 1 [json_name = "nodeId"];</code>
+   * <code>string node_id = 1;</code>
    * @return The bytes for nodeId.
    */
   @java.lang.Override
@@ -45,7 +45,7 @@ public  final class AskSideQuestion extends
     return com.google.protobuf.ByteString.copyFromUtf8(nodeId_);
   }
   /**
-   * <code>string node_id = 1 [json_name = "nodeId"];</code>
+   * <code>string node_id = 1;</code>
    * @param value The nodeId to set.
    */
   private void setNodeId(
@@ -55,14 +55,14 @@ public  final class AskSideQuestion extends
     nodeId_ = value;
   }
   /**
-   * <code>string node_id = 1 [json_name = "nodeId"];</code>
+   * <code>string node_id = 1;</code>
    */
   private void clearNodeId() {
 
     nodeId_ = getDefaultInstance().getNodeId();
   }
   /**
-   * <code>string node_id = 1 [json_name = "nodeId"];</code>
+   * <code>string node_id = 1;</code>
    * @param value The bytes for nodeId to set.
    */
   private void setNodeIdBytes(
@@ -75,7 +75,7 @@ public  final class AskSideQuestion extends
   public static final int SESSION_ID_FIELD_NUMBER = 2;
   private java.lang.String sessionId_;
   /**
-   * <code>string session_id = 2 [json_name = "sessionId"];</code>
+   * <code>string session_id = 2;</code>
    * @return The sessionId.
    */
   @java.lang.Override
@@ -83,7 +83,7 @@ public  final class AskSideQuestion extends
     return sessionId_;
   }
   /**
-   * <code>string session_id = 2 [json_name = "sessionId"];</code>
+   * <code>string session_id = 2;</code>
    * @return The bytes for sessionId.
    */
   @java.lang.Override
@@ -92,7 +92,7 @@ public  final class AskSideQuestion extends
     return com.google.protobuf.ByteString.copyFromUtf8(sessionId_);
   }
   /**
-   * <code>string session_id = 2 [json_name = "sessionId"];</code>
+   * <code>string session_id = 2;</code>
    * @param value The sessionId to set.
    */
   private void setSessionId(
@@ -102,14 +102,14 @@ public  final class AskSideQuestion extends
     sessionId_ = value;
   }
   /**
-   * <code>string session_id = 2 [json_name = "sessionId"];</code>
+   * <code>string session_id = 2;</code>
    */
   private void clearSessionId() {
 
     sessionId_ = getDefaultInstance().getSessionId();
   }
   /**
-   * <code>string session_id = 2 [json_name = "sessionId"];</code>
+   * <code>string session_id = 2;</code>
    * @param value The bytes for sessionId to set.
    */
   private void setSessionIdBytes(
@@ -122,7 +122,7 @@ public  final class AskSideQuestion extends
   public static final int QUESTION_FIELD_NUMBER = 3;
   private java.lang.String question_;
   /**
-   * <code>string question = 3 [json_name = "question"];</code>
+   * <code>string question = 3;</code>
    * @return The question.
    */
   @java.lang.Override
@@ -130,7 +130,7 @@ public  final class AskSideQuestion extends
     return question_;
   }
   /**
-   * <code>string question = 3 [json_name = "question"];</code>
+   * <code>string question = 3;</code>
    * @return The bytes for question.
    */
   @java.lang.Override
@@ -139,7 +139,7 @@ public  final class AskSideQuestion extends
     return com.google.protobuf.ByteString.copyFromUtf8(question_);
   }
   /**
-   * <code>string question = 3 [json_name = "question"];</code>
+   * <code>string question = 3;</code>
    * @param value The question to set.
    */
   private void setQuestion(
@@ -149,14 +149,14 @@ public  final class AskSideQuestion extends
     question_ = value;
   }
   /**
-   * <code>string question = 3 [json_name = "question"];</code>
+   * <code>string question = 3;</code>
    */
   private void clearQuestion() {
 
     question_ = getDefaultInstance().getQuestion();
   }
   /**
-   * <code>string question = 3 [json_name = "question"];</code>
+   * <code>string question = 3;</code>
    * @param value The bytes for question to set.
    */
   private void setQuestionBytes(
@@ -253,7 +253,7 @@ public  final class AskSideQuestion extends
    * <pre>
    * AskSideQuestion asks a quick side question (/btw) about a session without
    * interrupting an active turn or adding the exchange to the session's history
-   * (revision 54).
+   * (revision 57).
    * </pre>
    *
    * Protobuf type {@code mako.v2.AskSideQuestion}
@@ -270,7 +270,7 @@ public  final class AskSideQuestion extends
 
 
     /**
-     * <code>string node_id = 1 [json_name = "nodeId"];</code>
+     * <code>string node_id = 1;</code>
      * @return The nodeId.
      */
     @java.lang.Override
@@ -278,7 +278,7 @@ public  final class AskSideQuestion extends
       return instance.getNodeId();
     }
     /**
-     * <code>string node_id = 1 [json_name = "nodeId"];</code>
+     * <code>string node_id = 1;</code>
      * @return The bytes for nodeId.
      */
     @java.lang.Override
@@ -287,7 +287,7 @@ public  final class AskSideQuestion extends
       return instance.getNodeIdBytes();
     }
     /**
-     * <code>string node_id = 1 [json_name = "nodeId"];</code>
+     * <code>string node_id = 1;</code>
      * @param value The nodeId to set.
      * @return This builder for chaining.
      */
@@ -298,7 +298,7 @@ public  final class AskSideQuestion extends
       return this;
     }
     /**
-     * <code>string node_id = 1 [json_name = "nodeId"];</code>
+     * <code>string node_id = 1;</code>
      * @return This builder for chaining.
      */
     public Builder clearNodeId() {
@@ -307,7 +307,7 @@ public  final class AskSideQuestion extends
       return this;
     }
     /**
-     * <code>string node_id = 1 [json_name = "nodeId"];</code>
+     * <code>string node_id = 1;</code>
      * @param value The bytes for nodeId to set.
      * @return This builder for chaining.
      */
@@ -319,7 +319,7 @@ public  final class AskSideQuestion extends
     }
 
     /**
-     * <code>string session_id = 2 [json_name = "sessionId"];</code>
+     * <code>string session_id = 2;</code>
      * @return The sessionId.
      */
     @java.lang.Override
@@ -327,7 +327,7 @@ public  final class AskSideQuestion extends
       return instance.getSessionId();
     }
     /**
-     * <code>string session_id = 2 [json_name = "sessionId"];</code>
+     * <code>string session_id = 2;</code>
      * @return The bytes for sessionId.
      */
     @java.lang.Override
@@ -336,7 +336,7 @@ public  final class AskSideQuestion extends
       return instance.getSessionIdBytes();
     }
     /**
-     * <code>string session_id = 2 [json_name = "sessionId"];</code>
+     * <code>string session_id = 2;</code>
      * @param value The sessionId to set.
      * @return This builder for chaining.
      */
@@ -347,7 +347,7 @@ public  final class AskSideQuestion extends
       return this;
     }
     /**
-     * <code>string session_id = 2 [json_name = "sessionId"];</code>
+     * <code>string session_id = 2;</code>
      * @return This builder for chaining.
      */
     public Builder clearSessionId() {
@@ -356,7 +356,7 @@ public  final class AskSideQuestion extends
       return this;
     }
     /**
-     * <code>string session_id = 2 [json_name = "sessionId"];</code>
+     * <code>string session_id = 2;</code>
      * @param value The bytes for sessionId to set.
      * @return This builder for chaining.
      */
@@ -368,7 +368,7 @@ public  final class AskSideQuestion extends
     }
 
     /**
-     * <code>string question = 3 [json_name = "question"];</code>
+     * <code>string question = 3;</code>
      * @return The question.
      */
     @java.lang.Override
@@ -376,7 +376,7 @@ public  final class AskSideQuestion extends
       return instance.getQuestion();
     }
     /**
-     * <code>string question = 3 [json_name = "question"];</code>
+     * <code>string question = 3;</code>
      * @return The bytes for question.
      */
     @java.lang.Override
@@ -385,7 +385,7 @@ public  final class AskSideQuestion extends
       return instance.getQuestionBytes();
     }
     /**
-     * <code>string question = 3 [json_name = "question"];</code>
+     * <code>string question = 3;</code>
      * @param value The question to set.
      * @return This builder for chaining.
      */
@@ -396,7 +396,7 @@ public  final class AskSideQuestion extends
       return this;
     }
     /**
-     * <code>string question = 3 [json_name = "question"];</code>
+     * <code>string question = 3;</code>
      * @return This builder for chaining.
      */
     public Builder clearQuestion() {
@@ -405,7 +405,7 @@ public  final class AskSideQuestion extends
       return this;
     }
     /**
-     * <code>string question = 3 [json_name = "question"];</code>
+     * <code>string question = 3;</code>
      * @param value The bytes for question to set.
      * @return This builder for chaining.
      */

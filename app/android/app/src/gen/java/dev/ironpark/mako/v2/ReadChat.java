@@ -26,7 +26,7 @@ public  final class ReadChat extends
   public static final int NODE_ID_FIELD_NUMBER = 1;
   private java.lang.String nodeId_;
   /**
-   * <code>string node_id = 1 [json_name = "nodeId"];</code>
+   * <code>string node_id = 1;</code>
    * @return The nodeId.
    */
   @java.lang.Override
@@ -34,7 +34,7 @@ public  final class ReadChat extends
     return nodeId_;
   }
   /**
-   * <code>string node_id = 1 [json_name = "nodeId"];</code>
+   * <code>string node_id = 1;</code>
    * @return The bytes for nodeId.
    */
   @java.lang.Override
@@ -43,7 +43,7 @@ public  final class ReadChat extends
     return com.google.protobuf.ByteString.copyFromUtf8(nodeId_);
   }
   /**
-   * <code>string node_id = 1 [json_name = "nodeId"];</code>
+   * <code>string node_id = 1;</code>
    * @param value The nodeId to set.
    */
   private void setNodeId(
@@ -53,14 +53,14 @@ public  final class ReadChat extends
     nodeId_ = value;
   }
   /**
-   * <code>string node_id = 1 [json_name = "nodeId"];</code>
+   * <code>string node_id = 1;</code>
    */
   private void clearNodeId() {
 
     nodeId_ = getDefaultInstance().getNodeId();
   }
   /**
-   * <code>string node_id = 1 [json_name = "nodeId"];</code>
+   * <code>string node_id = 1;</code>
    * @param value The bytes for nodeId to set.
    */
   private void setNodeIdBytes(
@@ -73,7 +73,7 @@ public  final class ReadChat extends
   public static final int SESSION_ID_FIELD_NUMBER = 2;
   private java.lang.String sessionId_;
   /**
-   * <code>string session_id = 2 [json_name = "sessionId"];</code>
+   * <code>string session_id = 2;</code>
    * @return The sessionId.
    */
   @java.lang.Override
@@ -81,7 +81,7 @@ public  final class ReadChat extends
     return sessionId_;
   }
   /**
-   * <code>string session_id = 2 [json_name = "sessionId"];</code>
+   * <code>string session_id = 2;</code>
    * @return The bytes for sessionId.
    */
   @java.lang.Override
@@ -90,7 +90,7 @@ public  final class ReadChat extends
     return com.google.protobuf.ByteString.copyFromUtf8(sessionId_);
   }
   /**
-   * <code>string session_id = 2 [json_name = "sessionId"];</code>
+   * <code>string session_id = 2;</code>
    * @param value The sessionId to set.
    */
   private void setSessionId(
@@ -100,14 +100,14 @@ public  final class ReadChat extends
     sessionId_ = value;
   }
   /**
-   * <code>string session_id = 2 [json_name = "sessionId"];</code>
+   * <code>string session_id = 2;</code>
    */
   private void clearSessionId() {
 
     sessionId_ = getDefaultInstance().getSessionId();
   }
   /**
-   * <code>string session_id = 2 [json_name = "sessionId"];</code>
+   * <code>string session_id = 2;</code>
    * @param value The bytes for sessionId to set.
    */
   private void setSessionIdBytes(
@@ -124,7 +124,7 @@ public  final class ReadChat extends
    * the usage alone, without the messages
    * </pre>
    *
-   * <code>bool usage_only = 3 [json_name = "usageOnly"];</code>
+   * <code>bool usage_only = 3;</code>
    * @return The usageOnly.
    */
   @java.lang.Override
@@ -136,7 +136,7 @@ public  final class ReadChat extends
    * the usage alone, without the messages
    * </pre>
    *
-   * <code>bool usage_only = 3 [json_name = "usageOnly"];</code>
+   * <code>bool usage_only = 3;</code>
    * @param value The usageOnly to set.
    */
   private void setUsageOnly(boolean value) {
@@ -148,7 +148,7 @@ public  final class ReadChat extends
    * the usage alone, without the messages
    * </pre>
    *
-   * <code>bool usage_only = 3 [json_name = "usageOnly"];</code>
+   * <code>bool usage_only = 3;</code>
    */
   private void clearUsageOnly() {
 
@@ -166,7 +166,7 @@ public  final class ReadChat extends
    * the latest messages alone.
    * </pre>
    *
-   * <code>int64 before = 4 [json_name = "before"];</code>
+   * <code>int64 before = 4;</code>
    * @return The before.
    */
   @java.lang.Override
@@ -182,7 +182,7 @@ public  final class ReadChat extends
    * the latest messages alone.
    * </pre>
    *
-   * <code>int64 before = 4 [json_name = "before"];</code>
+   * <code>int64 before = 4;</code>
    * @param value The before to set.
    */
   private void setBefore(long value) {
@@ -198,7 +198,7 @@ public  final class ReadChat extends
    * the latest messages alone.
    * </pre>
    *
-   * <code>int64 before = 4 [json_name = "before"];</code>
+   * <code>int64 before = 4;</code>
    */
   private void clearBefore() {
 
@@ -208,7 +208,7 @@ public  final class ReadChat extends
   public static final int AFTER_FIELD_NUMBER = 5;
   private long after_;
   /**
-   * <code>int64 after = 5 [json_name = "after"];</code>
+   * <code>int64 after = 5;</code>
    * @return The after.
    */
   @java.lang.Override
@@ -216,7 +216,7 @@ public  final class ReadChat extends
     return after_;
   }
   /**
-   * <code>int64 after = 5 [json_name = "after"];</code>
+   * <code>int64 after = 5;</code>
    * @param value The after to set.
    */
   private void setAfter(long value) {
@@ -224,7 +224,7 @@ public  final class ReadChat extends
     after_ = value;
   }
   /**
-   * <code>int64 after = 5 [json_name = "after"];</code>
+   * <code>int64 after = 5;</code>
    */
   private void clearAfter() {
 
@@ -239,7 +239,7 @@ public  final class ReadChat extends
    * be the same, it comes back unchanged, without the messages.
    * </pre>
    *
-   * <code>uint64 seen = 6 [json_name = "seen"];</code>
+   * <code>uint64 seen = 6;</code>
    * @return The seen.
    */
   @java.lang.Override
@@ -252,7 +252,7 @@ public  final class ReadChat extends
    * be the same, it comes back unchanged, without the messages.
    * </pre>
    *
-   * <code>uint64 seen = 6 [json_name = "seen"];</code>
+   * <code>uint64 seen = 6;</code>
    * @param value The seen to set.
    */
   private void setSeen(long value) {
@@ -265,7 +265,7 @@ public  final class ReadChat extends
    * be the same, it comes back unchanged, without the messages.
    * </pre>
    *
-   * <code>uint64 seen = 6 [json_name = "seen"];</code>
+   * <code>uint64 seen = 6;</code>
    */
   private void clearSeen() {
 
@@ -281,7 +281,7 @@ public  final class ReadChat extends
    * messages alone, without usage or subagents of its own.
    * </pre>
    *
-   * <code>string agent = 7 [json_name = "agent"];</code>
+   * <code>string agent = 7;</code>
    * @return The agent.
    */
   @java.lang.Override
@@ -295,7 +295,7 @@ public  final class ReadChat extends
    * messages alone, without usage or subagents of its own.
    * </pre>
    *
-   * <code>string agent = 7 [json_name = "agent"];</code>
+   * <code>string agent = 7;</code>
    * @return The bytes for agent.
    */
   @java.lang.Override
@@ -310,7 +310,7 @@ public  final class ReadChat extends
    * messages alone, without usage or subagents of its own.
    * </pre>
    *
-   * <code>string agent = 7 [json_name = "agent"];</code>
+   * <code>string agent = 7;</code>
    * @param value The agent to set.
    */
   private void setAgent(
@@ -326,7 +326,7 @@ public  final class ReadChat extends
    * messages alone, without usage or subagents of its own.
    * </pre>
    *
-   * <code>string agent = 7 [json_name = "agent"];</code>
+   * <code>string agent = 7;</code>
    */
   private void clearAgent() {
 
@@ -339,7 +339,7 @@ public  final class ReadChat extends
    * messages alone, without usage or subagents of its own.
    * </pre>
    *
-   * <code>string agent = 7 [json_name = "agent"];</code>
+   * <code>string agent = 7;</code>
    * @param value The bytes for agent to set.
    */
   private void setAgentBytes(
@@ -358,7 +358,7 @@ public  final class ReadChat extends
    * know the field, or no longer has that Chat, sends the whole of it.
    * </pre>
    *
-   * <code>bool patch = 8 [json_name = "patch"];</code>
+   * <code>bool patch = 8;</code>
    * @return The patch.
    */
   @java.lang.Override
@@ -372,7 +372,7 @@ public  final class ReadChat extends
    * know the field, or no longer has that Chat, sends the whole of it.
    * </pre>
    *
-   * <code>bool patch = 8 [json_name = "patch"];</code>
+   * <code>bool patch = 8;</code>
    * @param value The patch to set.
    */
   private void setPatch(boolean value) {
@@ -386,7 +386,7 @@ public  final class ReadChat extends
    * know the field, or no longer has that Chat, sends the whole of it.
    * </pre>
    *
-   * <code>bool patch = 8 [json_name = "patch"];</code>
+   * <code>bool patch = 8;</code>
    */
   private void clearPatch() {
 
@@ -495,7 +495,7 @@ public  final class ReadChat extends
 
 
     /**
-     * <code>string node_id = 1 [json_name = "nodeId"];</code>
+     * <code>string node_id = 1;</code>
      * @return The nodeId.
      */
     @java.lang.Override
@@ -503,7 +503,7 @@ public  final class ReadChat extends
       return instance.getNodeId();
     }
     /**
-     * <code>string node_id = 1 [json_name = "nodeId"];</code>
+     * <code>string node_id = 1;</code>
      * @return The bytes for nodeId.
      */
     @java.lang.Override
@@ -512,7 +512,7 @@ public  final class ReadChat extends
       return instance.getNodeIdBytes();
     }
     /**
-     * <code>string node_id = 1 [json_name = "nodeId"];</code>
+     * <code>string node_id = 1;</code>
      * @param value The nodeId to set.
      * @return This builder for chaining.
      */
@@ -523,7 +523,7 @@ public  final class ReadChat extends
       return this;
     }
     /**
-     * <code>string node_id = 1 [json_name = "nodeId"];</code>
+     * <code>string node_id = 1;</code>
      * @return This builder for chaining.
      */
     public Builder clearNodeId() {
@@ -532,7 +532,7 @@ public  final class ReadChat extends
       return this;
     }
     /**
-     * <code>string node_id = 1 [json_name = "nodeId"];</code>
+     * <code>string node_id = 1;</code>
      * @param value The bytes for nodeId to set.
      * @return This builder for chaining.
      */
@@ -544,7 +544,7 @@ public  final class ReadChat extends
     }
 
     /**
-     * <code>string session_id = 2 [json_name = "sessionId"];</code>
+     * <code>string session_id = 2;</code>
      * @return The sessionId.
      */
     @java.lang.Override
@@ -552,7 +552,7 @@ public  final class ReadChat extends
       return instance.getSessionId();
     }
     /**
-     * <code>string session_id = 2 [json_name = "sessionId"];</code>
+     * <code>string session_id = 2;</code>
      * @return The bytes for sessionId.
      */
     @java.lang.Override
@@ -561,7 +561,7 @@ public  final class ReadChat extends
       return instance.getSessionIdBytes();
     }
     /**
-     * <code>string session_id = 2 [json_name = "sessionId"];</code>
+     * <code>string session_id = 2;</code>
      * @param value The sessionId to set.
      * @return This builder for chaining.
      */
@@ -572,7 +572,7 @@ public  final class ReadChat extends
       return this;
     }
     /**
-     * <code>string session_id = 2 [json_name = "sessionId"];</code>
+     * <code>string session_id = 2;</code>
      * @return This builder for chaining.
      */
     public Builder clearSessionId() {
@@ -581,7 +581,7 @@ public  final class ReadChat extends
       return this;
     }
     /**
-     * <code>string session_id = 2 [json_name = "sessionId"];</code>
+     * <code>string session_id = 2;</code>
      * @param value The bytes for sessionId to set.
      * @return This builder for chaining.
      */
@@ -597,7 +597,7 @@ public  final class ReadChat extends
      * the usage alone, without the messages
      * </pre>
      *
-     * <code>bool usage_only = 3 [json_name = "usageOnly"];</code>
+     * <code>bool usage_only = 3;</code>
      * @return The usageOnly.
      */
     @java.lang.Override
@@ -609,7 +609,7 @@ public  final class ReadChat extends
      * the usage alone, without the messages
      * </pre>
      *
-     * <code>bool usage_only = 3 [json_name = "usageOnly"];</code>
+     * <code>bool usage_only = 3;</code>
      * @param value The usageOnly to set.
      * @return This builder for chaining.
      */
@@ -623,7 +623,7 @@ public  final class ReadChat extends
      * the usage alone, without the messages
      * </pre>
      *
-     * <code>bool usage_only = 3 [json_name = "usageOnly"];</code>
+     * <code>bool usage_only = 3;</code>
      * @return This builder for chaining.
      */
     public Builder clearUsageOnly() {
@@ -641,7 +641,7 @@ public  final class ReadChat extends
      * the latest messages alone.
      * </pre>
      *
-     * <code>int64 before = 4 [json_name = "before"];</code>
+     * <code>int64 before = 4;</code>
      * @return The before.
      */
     @java.lang.Override
@@ -657,7 +657,7 @@ public  final class ReadChat extends
      * the latest messages alone.
      * </pre>
      *
-     * <code>int64 before = 4 [json_name = "before"];</code>
+     * <code>int64 before = 4;</code>
      * @param value The before to set.
      * @return This builder for chaining.
      */
@@ -675,7 +675,7 @@ public  final class ReadChat extends
      * the latest messages alone.
      * </pre>
      *
-     * <code>int64 before = 4 [json_name = "before"];</code>
+     * <code>int64 before = 4;</code>
      * @return This builder for chaining.
      */
     public Builder clearBefore() {
@@ -685,7 +685,7 @@ public  final class ReadChat extends
     }
 
     /**
-     * <code>int64 after = 5 [json_name = "after"];</code>
+     * <code>int64 after = 5;</code>
      * @return The after.
      */
     @java.lang.Override
@@ -693,7 +693,7 @@ public  final class ReadChat extends
       return instance.getAfter();
     }
     /**
-     * <code>int64 after = 5 [json_name = "after"];</code>
+     * <code>int64 after = 5;</code>
      * @param value The after to set.
      * @return This builder for chaining.
      */
@@ -703,7 +703,7 @@ public  final class ReadChat extends
       return this;
     }
     /**
-     * <code>int64 after = 5 [json_name = "after"];</code>
+     * <code>int64 after = 5;</code>
      * @return This builder for chaining.
      */
     public Builder clearAfter() {
@@ -718,7 +718,7 @@ public  final class ReadChat extends
      * be the same, it comes back unchanged, without the messages.
      * </pre>
      *
-     * <code>uint64 seen = 6 [json_name = "seen"];</code>
+     * <code>uint64 seen = 6;</code>
      * @return The seen.
      */
     @java.lang.Override
@@ -731,7 +731,7 @@ public  final class ReadChat extends
      * be the same, it comes back unchanged, without the messages.
      * </pre>
      *
-     * <code>uint64 seen = 6 [json_name = "seen"];</code>
+     * <code>uint64 seen = 6;</code>
      * @param value The seen to set.
      * @return This builder for chaining.
      */
@@ -746,7 +746,7 @@ public  final class ReadChat extends
      * be the same, it comes back unchanged, without the messages.
      * </pre>
      *
-     * <code>uint64 seen = 6 [json_name = "seen"];</code>
+     * <code>uint64 seen = 6;</code>
      * @return This builder for chaining.
      */
     public Builder clearSeen() {
@@ -762,7 +762,7 @@ public  final class ReadChat extends
      * messages alone, without usage or subagents of its own.
      * </pre>
      *
-     * <code>string agent = 7 [json_name = "agent"];</code>
+     * <code>string agent = 7;</code>
      * @return The agent.
      */
     @java.lang.Override
@@ -776,7 +776,7 @@ public  final class ReadChat extends
      * messages alone, without usage or subagents of its own.
      * </pre>
      *
-     * <code>string agent = 7 [json_name = "agent"];</code>
+     * <code>string agent = 7;</code>
      * @return The bytes for agent.
      */
     @java.lang.Override
@@ -791,7 +791,7 @@ public  final class ReadChat extends
      * messages alone, without usage or subagents of its own.
      * </pre>
      *
-     * <code>string agent = 7 [json_name = "agent"];</code>
+     * <code>string agent = 7;</code>
      * @param value The agent to set.
      * @return This builder for chaining.
      */
@@ -808,7 +808,7 @@ public  final class ReadChat extends
      * messages alone, without usage or subagents of its own.
      * </pre>
      *
-     * <code>string agent = 7 [json_name = "agent"];</code>
+     * <code>string agent = 7;</code>
      * @return This builder for chaining.
      */
     public Builder clearAgent() {
@@ -823,7 +823,7 @@ public  final class ReadChat extends
      * messages alone, without usage or subagents of its own.
      * </pre>
      *
-     * <code>string agent = 7 [json_name = "agent"];</code>
+     * <code>string agent = 7;</code>
      * @param value The bytes for agent to set.
      * @return This builder for chaining.
      */
@@ -841,7 +841,7 @@ public  final class ReadChat extends
      * know the field, or no longer has that Chat, sends the whole of it.
      * </pre>
      *
-     * <code>bool patch = 8 [json_name = "patch"];</code>
+     * <code>bool patch = 8;</code>
      * @return The patch.
      */
     @java.lang.Override
@@ -855,7 +855,7 @@ public  final class ReadChat extends
      * know the field, or no longer has that Chat, sends the whole of it.
      * </pre>
      *
-     * <code>bool patch = 8 [json_name = "patch"];</code>
+     * <code>bool patch = 8;</code>
      * @param value The patch to set.
      * @return This builder for chaining.
      */
@@ -871,7 +871,7 @@ public  final class ReadChat extends
      * know the field, or no longer has that Chat, sends the whole of it.
      * </pre>
      *
-     * <code>bool patch = 8 [json_name = "patch"];</code>
+     * <code>bool patch = 8;</code>
      * @return This builder for chaining.
      */
     public Builder clearPatch() {
