@@ -77,6 +77,7 @@ func window(m *model) ggui.Widget {
 		raceDialog(m),
 		confirmDialog(m),
 		rewindDialog(m),
+		repoTrustDialog(m),
 		homeMigrateDialog(m),
 		accountUsageDialog(m),
 		imageViewer(m),
