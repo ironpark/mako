@@ -9,6 +9,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agy"
+	"github.com/ironpark/mako/internal/agent/codex"
 	"github.com/ironpark/mako/internal/agents"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
@@ -79,17 +80,20 @@ func (d *Daemon) withContextServers(ctx context.Context, launch *agentspec.Launc
 	hasAgentMCP := d.projectAgents.url != "" || d.projectAgents.socket != ""
 	if hasAgentMCP {
 		builtin, release = d.projectAgents.server(d.ctx, d.hookBinary, session, parent)
+		// Codex passes HTTP bearer tokens via process environment variables
+		// (readable across sessions on macOS via KERN_PROCARGS2). Prefer the
+		// stdio bridge, which reads its token from the session's 0600 file.
+		if _, isCodex := takes.(*codex.Agent); isCodex && builtin.Command != "" {
+			builtin.URL, builtin.BearerToken = "", ""
+		}
 		if d.agentMCPEnabled(launch.ContextServers) {
 			servers = append(servers, builtin)
-			// Expose session messaging token and CLI socket so agents (such as
-			// Claude Code via background Bash) can use `mako-msg wait` directly.
-			if builtin.BearerToken != "" {
-				launch.SetEnv(agentMCPTokenEnv, builtin.BearerToken)
-			}
+			// Expose the CLI socket path; helper commands read the session's
+			// bearer token from its 0600 token file rather than process env.
 			if d.projectAgents.cliSocket != "" {
 				launch.SetEnv("AGENT_MAKO_SOCKET", d.projectAgents.cliSocket)
 			}
-			if _, isAgy := takes.(*agy.Agent); isAgy && d.hookBinary != "" && d.projectAgents.cliSocket != "" {
+			if _, isAgy := takes.(*agy.Agent); isAgy && launch.Sandbox == "" && d.hookBinary != "" && d.projectAgents.cliSocket != "" {
 				_ = agy.EnsureSidecar(launch.Env, d.hookBinary, []string{agySidecarArg, d.projectAgents.cliSocket})
 			}
 		}
@@ -97,7 +101,7 @@ func (d *Daemon) withContextServers(ctx context.Context, launch *agentspec.Launc
 	if len(servers) == 0 {
 		return release
 	}
-	run, err := config.RunDir(d.dir)
+	run, err := d.runDir()
 	if err != nil {
 		release()
 		d.log.Warn("mcp: no directory for the agent's configuration", "err", err)

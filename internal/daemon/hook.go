@@ -163,6 +163,13 @@ func (d *Daemon) giveHookToken(session string) error {
 	return err
 }
 
+// removeHookToken removes session's hook token file, if present.
+func (d *Daemon) removeHookToken(session string) {
+	if d.hookRun != "" && session != "" {
+		_ = os.Remove(hookTokenFile(d.hookRun, session))
+	}
+}
+
 // hookProven reports whether msg carries its session's own token.
 func (d *Daemon) hookProven(msg hookMessage) bool {
 	return msg.Session != "" && msg.Token != "" && len(d.hookSecret) > 0 &&

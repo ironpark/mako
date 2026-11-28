@@ -322,9 +322,27 @@ func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spaw
 			return agentSummary{}, errors.New("folder is not in this project")
 		}
 		explicitFolder = true
+		if d.sandboxed(peer.id) {
+			allowed := sandboxRoots(projectDir, d.projectDirs(projectDir))
+			if worktree != nil {
+				// A sandboxed session in a worktree cannot widen a child out of
+				// that worktree (e.g. back into the main repository).
+				allowed = []string{projectDir}
+			}
+			if !withinAnySandboxRoot(folder, allowed) {
+				return agentSummary{}, errors.New("a sandboxed session cannot spawn an agent outside its workspace roots")
+			}
+			for _, childRoot := range sandboxRoots(folder, d.projectDirs(folder)) {
+				if !withinAnySandboxRoot(childRoot, allowed) {
+					return agentSummary{}, errors.New("a sandboxed session cannot spawn an agent with wider workspace roots")
+				}
+			}
+		}
 		if cleanPath(folder) != cleanPath(projectDir) {
 			projectDir = folder
-			worktree = nil
+			if !d.sandboxed(peer.id) || worktree == nil {
+				worktree = nil
+			}
 		}
 	}
 	if in.Worktree || strings.TrimSpace(in.Branch) != "" {

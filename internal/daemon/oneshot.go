@@ -16,7 +16,6 @@ import (
 	"github.com/ironpark/mako/internal/agent/codex"
 	"github.com/ironpark/mako/internal/agents"
 	"github.com/ironpark/mako/internal/agentspec"
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/safeexec"
 	"github.com/ironpark/mako/internal/sandbox"
@@ -178,7 +177,7 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 			launch.Command = codex.WithoutOwnSandboxTopLevel(launch.Command)
 		}
 	} else {
-		runDir, err := config.RunDir(d.dir)
+		runDir, err := d.runDir()
 		if err != nil {
 			return nil, err
 		}

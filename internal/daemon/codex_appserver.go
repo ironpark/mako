@@ -19,7 +19,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/codex"
 	"github.com/ironpark/mako/internal/agents"
 	"github.com/ironpark/mako/internal/agentspec"
-	"github.com/ironpark/mako/internal/config"
+	"github.com/ironpark/mako/internal/homefs"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/safeexec"
 	"github.com/ironpark/mako/internal/sandbox"
@@ -1052,7 +1052,7 @@ func (d *Daemon) startCodexAppServerProcess(ctx context.Context, cfg codexServer
 	)
 	for attempt := 1; attempt <= codexStartupMaxAttempts; attempt++ {
 		var attemptErr error
-		tr, attemptErr = newCodexAppServerTransport(cfg.runDir, cfg.sessionID)
+		tr, attemptErr = newCodexAppServerTransport(cfg.runDir, codexSandboxSockForSpec(cfg.sandbox), cfg.sessionID)
 		if attemptErr != nil {
 			return nil, attemptErr
 		}
@@ -1300,7 +1300,7 @@ func (d *Daemon) prepareCodexAppServer(
 		return nil, noop
 	}
 
-	runDir, err := config.RunDir(d.dir)
+	runDir, err := d.runDir()
 	if err != nil {
 		d.log.Warn("codex app-server: no run dir; falling back to direct PTY", "session", sessionID, "err", err)
 		return nil, noop
@@ -1401,8 +1401,8 @@ func (d *Daemon) prepareCodexAppServer(
 			bridge.initGoal = codex.MapThreadGoal(res.Thread.Goal, threadID, true, true, time.Now())
 		}
 		*conversationID = threadID
-		if threadPath != "" && *transcriptPath == "" {
-			if _, err := os.Stat(threadPath); err == nil {
+		if threadPath != "" && *transcriptPath == "" && homefs.CheckConfined(threadPath) == nil {
+			if _, err := homefs.Stat(threadPath); err == nil {
 				*transcriptPath = threadPath
 			}
 		}
