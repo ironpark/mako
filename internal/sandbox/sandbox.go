@@ -61,6 +61,9 @@ type Spec struct {
 	// Roots, Home and Temp: Mako's hooks and agent tools. Every other
 	// socket is out of reach, Mako's own control socket among them.
 	Sockets []string
+	// DenyLoopbackPorts are loopback TCP ports the process tree may not
+	// connect to, such as Mako's own AHP endpoint.
+	DenyLoopbackPorts []int
 	// UserHome is the user's home folder, which no root may be or hold;
 	// empty for os.UserHomeDir.
 	UserHome string
@@ -254,6 +257,14 @@ func Profile(spec Spec) (string, error) {
 	sockets = append(sockets, own...)
 	sockets = append(sockets, spec.Roots...)
 	p.rule("allow network-outbound", nil, prefixed("remote unix-socket ", p.subpaths(sockets...)))
+	var denyTCP []string
+	for _, port := range spec.DenyLoopbackPorts {
+		rule := fmt.Sprintf(`(remote tcp "localhost:%d")`, port)
+		if !slices.Contains(denyTCP, rule) {
+			denyTCP = append(denyTCP, rule)
+		}
+	}
+	p.rule("deny network-outbound", nil, denyTCP)
 
 	// The ways one program asks another, outside the sandbox, to run
 	// something: opening a file or app, an Apple event, a launchd job.
@@ -284,6 +295,11 @@ const unsafeChars = "\"\\\x00\n\r"
 func check(spec Spec) ([]repo, error) {
 	if len(spec.Roots) == 0 {
 		return nil, errors.New("workspace sandbox: no project folder")
+	}
+	for _, port := range spec.DenyLoopbackPorts {
+		if port < 1 || port > 65535 {
+			return nil, fmt.Errorf("workspace sandbox: invalid denied loopback port %d", port)
+		}
 	}
 	home := spec.UserHome
 	if home == "" {

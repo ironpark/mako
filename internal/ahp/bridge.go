@@ -1,36 +1,34 @@
 // Package ahp serves a node's sessions to Agent Host Protocol clients
-// (docs/ahp.md). It follows each session's host through the daemon's own
-// socket, as any front-end does (subscribe_session), and mirrors it into
-// an AHP host of gosuda/go-ahp: a session there for each mako session,
-// with its conversation as turns. What a client does there goes back to
-// the session as a session_action. AHP types do not leave this package.
+// (docs/ahp.md). It follows each session's host through the daemon, as any
+// front-end does (subscribe_session), and mirrors it into an AHP host of
+// gosuda/go-ahp: a session there for each mako session, with its conversation
+// as turns. What a client does there goes back to the session as a
+// session_action. AHP types do not leave this package.
 package ahp
 
 import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
+	"net"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/gosuda/go-ahp/host"
+	"github.com/gosuda/go-ahp/jsonrpc"
 	"github.com/microsoft/agent-host-protocol/clients/go/ahptypes"
 
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/protocol"
 )
-
-// ClientID names the bridge to the session hosts it follows: its actions
-// carry it, and front-ends show it as ClientName. It is this process's
-// own: a host binds a client_id to where its requests come from, which
-// for the bridge of each node is another place.
-var ClientID = "ahp-" + randomID()
 
 const ClientName = "AHP"
 
@@ -44,6 +42,13 @@ func randomID() string {
 // and remove the ended.
 const listEvery = 2 * time.Second
 
+const (
+	defaultDispatchRate  = 60.0
+	defaultDispatchBurst = 120
+	actionRetryTimeout   = 30 * time.Second
+	draftRetryTimeout    = 5 * time.Second
+)
+
 // Options configure a Bridge.
 type Options struct {
 	// Dial connects to the daemon, as a front-end does.
@@ -53,18 +58,41 @@ type Options struct {
 	EpochFile string
 	// Version is the daemon's, for initialize.
 	Version string
-	Log     *slog.Logger
+	// NodeID, when non-empty, scopes the bridge to sessions belonging to
+	// that node alone (or sessions with an empty NodeId).
+	NodeID string
+	// ClientID names this bridge to the session hosts it follows. Empty
+	// generates a unique ID per Bridge.
+	ClientID string
+	// MaxDispatchPerSec and MaxDispatchBurst rate-limit inbound
+	// dispatchAction notifications per AHP connection. Zero uses defaults.
+	MaxDispatchPerSec float64
+	MaxDispatchBurst  int
+	Log               *slog.Logger
+}
+
+type sessionKey struct {
+	node string
+	id   string
 }
 
 // Bridge is an AHP host mirroring the sessions a daemon reaches.
 type Bridge struct {
-	o    Options
-	log  *slog.Logger
-	host *host.Host
+	o        Options
+	clientID string
+	log      *slog.Logger
+	host     *host.Host
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
 
 	mu       sync.Mutex
+	closed   bool
 	c        *client.Client
-	sessions map[string]*mirror // by AHP session URI
+	sessions map[sessionKey]*mirror // by (nodeID, sessionID)
+	byURI    map[string]*mirror     // by AHP session URI
+	byChat   map[string]*mirror     // by AHP chat URI
 	agents   map[string]bool
 	seq      uint64 // the bridge's session_action client_seq
 }
@@ -74,7 +102,23 @@ func New(o Options) (*Bridge, error) {
 	if o.Dial == nil {
 		return nil, errors.New("ahp: no dial")
 	}
-	b := &Bridge{o: o, log: o.Log, sessions: map[string]*mirror{}, agents: map[string]bool{}, seq: uint64(time.Now().UnixNano())}
+	cid := o.ClientID
+	if cid == "" {
+		cid = "ahp-" + randomID()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	b := &Bridge{
+		o:        o,
+		clientID: cid,
+		log:      o.Log,
+		ctx:      ctx,
+		cancel:   cancel,
+		sessions: map[sessionKey]*mirror{},
+		byURI:    map[string]*mirror{},
+		byChat:   map[string]*mirror{},
+		agents:   map[string]bool{},
+		seq:      uint64(time.Now().UnixNano()),
+	}
 	if b.log == nil {
 		b.log = slog.New(slog.DiscardHandler)
 	}
@@ -89,52 +133,81 @@ func New(o Options) (*Bridge, error) {
 	}
 	h, err := host.New(cfg)
 	if err != nil {
+		cancel()
 		return nil, err
 	}
 	b.host = h
 	return b, nil
 }
 
+// ClientID returns this bridge's unique session-host client identifier.
+func (b *Bridge) ClientID() string { return b.clientID }
+
 // ServeConn serves one AHP connection.
 func (b *Bridge) ServeConn(ctx context.Context, t ahpTransport) error {
-	return b.host.ServeConn(ctx, t)
+	rate := b.o.MaxDispatchPerSec
+	if rate <= 0 {
+		rate = defaultDispatchRate
+	}
+	burst := b.o.MaxDispatchBurst
+	if burst <= 0 {
+		burst = defaultDispatchBurst
+	}
+	return b.host.ServeConn(ctx, newGuardedTransport(t, rate, burst))
 }
 
-// Close stops the host and every mirror.
+// Close stops the host and every mirror, waiting for all background work.
 func (b *Bridge) Close() error {
+	b.cancel()
 	b.mu.Lock()
-	for _, m := range b.sessions {
-		m.stop()
-	}
-	b.sessions = map[string]*mirror{}
+	b.closed = true
+	mirrors := slices.Collect(maps.Values(b.sessions))
+	b.sessions = map[sessionKey]*mirror{}
+	b.byURI = map[string]*mirror{}
+	b.byChat = map[string]*mirror{}
 	c := b.c
 	b.c = nil
 	b.mu.Unlock()
-	if c != nil {
-		c.Close()
+	for _, m := range mirrors {
+		m.stop()
 	}
-	return b.host.Close()
+	if c != nil {
+		_ = c.Close()
+	}
+	err := b.host.Close()
+	b.wg.Wait()
+	return err
 }
 
-// Run mirrors the sessions until ctx ends.
+// Run mirrors the sessions until ctx or the bridge ends.
 func (b *Bridge) Run(ctx context.Context) error {
+	runCtx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(b.ctx, cancel)
+	defer stop()
+	defer cancel()
+
 	t := time.NewTicker(listEvery)
 	defer t.Stop()
 	for {
-		if err := b.reconcile(ctx); err != nil && ctx.Err() == nil {
+		if err := b.reconcile(runCtx); err != nil && runCtx.Err() == nil {
 			b.log.Debug("ahp: sessions not listed", "err", err)
 		}
 		select {
-		case <-ctx.Done():
-			return ctx.Err()
+		case <-runCtx.Done():
+			return runCtx.Err()
 		case <-t.C:
 		}
 	}
 }
 
-// client is the bridge's connection to the daemon, dialed again once lost.
+// client is the bridge's connection to the daemon. Each RPC on client.Client
+// dials its own stream, so transient RPC errors do not poison healthy streams.
 func (b *Bridge) client(ctx context.Context) (*client.Client, error) {
 	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return nil, host.ErrClosed
+	}
 	c := b.c
 	b.mu.Unlock()
 	if c != nil {
@@ -145,25 +218,29 @@ func (b *Bridge) client(ctx context.Context) (*client.Client, error) {
 		return nil, err
 	}
 	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		_ = c.Close()
+		return nil, host.ErrClosed
+	}
 	if b.c == nil {
 		b.c = c
 	} else {
-		c.Close()
+		_ = c.Close()
 		c = b.c
 	}
 	b.mu.Unlock()
 	return c, nil
 }
 
-// dropClient forgets a connection that failed, for the next call to dial
-// again.
-func (b *Bridge) dropClient(c *client.Client) {
+// detachClosedClient forgets a client that was already closed so the next call
+// dials a fresh one, without closing a live client that owns active streams.
+func (b *Bridge) detachClosedClient(c *client.Client) {
 	b.mu.Lock()
 	if b.c == c {
 		b.c = nil
 	}
 	b.mu.Unlock()
-	c.Close()
 }
 
 // mirrored reports whether a session is one AHP clients are shown: an
@@ -177,9 +254,25 @@ func mirrored(s *protocol.SessionInfo) bool {
 	return s.GetAgent() != "" && s.GetAgent() != "shell"
 }
 
+func (b *Bridge) inScope(s *protocol.SessionInfo) bool {
+	if b.o.NodeID == "" {
+		return true
+	}
+	n := s.GetNodeId()
+	return n == "" || n == b.o.NodeID
+}
+
 // SessionURI is the AHP session of a mako session, and ChatURI its chat.
 func SessionURI(id string) string { return "ahp-session:/" + id }
 func ChatURI(id string) string    { return "ahp-chat:/" + id }
+
+func sessionURIFor(node, id string) string {
+	return "ahp-session:/" + url.PathEscape(node) + "/" + url.PathEscape(id)
+}
+
+func chatURIFor(node, id string) string {
+	return "ahp-chat:/" + url.PathEscape(node) + "/" + url.PathEscape(id)
+}
 
 // reconcile adds a mirror for each new session and removes those of the
 // sessions gone.
@@ -192,26 +285,30 @@ func (b *Bridge) reconcile(ctx context.Context) error {
 	list, err := c.Sessions(lctx)
 	cancel()
 	if err != nil {
-		b.dropClient(c)
+		if errors.Is(err, net.ErrClosed) {
+			b.detachClosedClient(c)
+		}
 		return err
 	}
-	live := map[string]*protocol.SessionInfo{}
+	live := map[sessionKey]*protocol.SessionInfo{}
 	for _, s := range list {
-		if mirrored(s) {
-			live[SessionURI(s.GetId())] = s
+		if mirrored(s) && b.inScope(s) {
+			live[sessionKey{node: s.GetNodeId(), id: s.GetId()}] = s
 		}
 	}
 	b.mu.Lock()
 	var gone []*mirror
-	for uri, m := range b.sessions {
-		if live[uri] == nil {
+	for k, m := range b.sessions {
+		if live[k] == nil {
 			gone = append(gone, m)
-			delete(b.sessions, uri)
+			delete(b.sessions, k)
+			delete(b.byURI, m.uri)
+			delete(b.byChat, m.chat)
 		}
 	}
 	var added []*protocol.SessionInfo
-	for uri, s := range live {
-		if b.sessions[uri] == nil {
+	for k, s := range live {
+		if b.sessions[k] == nil {
 			added = append(added, s)
 		}
 	}
@@ -222,10 +319,24 @@ func (b *Bridge) reconcile(ctx context.Context) error {
 			b.log.Debug("ahp: session not removed", "session", m.id, "err", err)
 		}
 	}
-	slices.SortFunc(added, func(a, b *protocol.SessionInfo) int { return strings.Compare(a.GetId(), b.GetId()) })
+	slices.SortFunc(added, func(x, y *protocol.SessionInfo) int {
+		// Prefer local node for short URIs on cross-node ID collision.
+		xl := x.GetNodeId() == "" || x.GetNodeId() == b.o.NodeID
+		yl := y.GetNodeId() == "" || y.GetNodeId() == b.o.NodeID
+		if xl != yl {
+			if xl {
+				return -1
+			}
+			return 1
+		}
+		if c := strings.Compare(x.GetNodeId(), y.GetNodeId()); c != 0 {
+			return c
+		}
+		return strings.Compare(x.GetId(), y.GetId())
+	})
 	for _, s := range added {
 		if err := b.add(ctx, s); err != nil {
-			b.log.Warn("ahp: session not mirrored", "session", s.GetId(), "err", err)
+			b.log.Warn("ahp: session not mirrored", "session", s.GetId(), "node", s.GetNodeId(), "err", err)
 		}
 	}
 	// A session's approvals wait for an AHP client while one is active on
@@ -245,24 +356,57 @@ func (b *Bridge) add(ctx context.Context, s *protocol.SessionInfo) error {
 	if err := b.advertise(s.GetAgent()); err != nil {
 		return err
 	}
+	key := sessionKey{node: s.GetNodeId(), id: s.GetId()}
+	uri, chatURI := SessionURI(s.GetId()), ChatURI(s.GetId())
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return host.ErrClosed
+	}
+	if b.sessions[key] != nil {
+		b.mu.Unlock()
+		return nil
+	}
+	if b.byURI[uri] != nil || b.byChat[chatURI] != nil {
+		uri = sessionURIFor(s.GetNodeId(), s.GetId())
+		chatURI = chatURIFor(s.GetNodeId(), s.GetId())
+	}
+	b.mu.Unlock()
+
 	var dirs []string
 	var project *ahptypes.ProjectInfo
 	if p := s.GetProject(); p != "" {
-		dirs = []string{fileURI(p)}
-		project = &ahptypes.ProjectInfo{Uri: fileURI(p), DisplayName: lastElem(p)}
+		u := fileURI(p)
+		dirs = []string{u}
+		project = &ahptypes.ProjectInfo{Uri: u, DisplayName: lastElem(p)}
 	}
 	chat, err := b.host.AddSession(host.OwnedSession{
-		Session: SessionURI(s.GetId()), Chat: ChatURI(s.GetId()),
+		Session: uri, Chat: chatURI,
 		Provider: s.GetAgent(), Title: title(s), WorkingDirectories: dirs, Project: project,
 	})
 	if err != nil {
 		return err
 	}
-	m := newMirror(b, s, chat)
+	m := newMirror(b, s, key, uri, chat, ctx)
 	b.mu.Lock()
-	b.sessions[m.uri] = m
+	if b.closed || b.sessions[key] != nil {
+		b.mu.Unlock()
+		m.stop()
+		_ = b.host.RemoveSession(uri)
+		if b.closed {
+			return host.ErrClosed
+		}
+		return nil
+	}
+	b.sessions[key] = m
+	b.byURI[uri] = m
+	b.byChat[chat] = m
+	b.wg.Add(1)
 	b.mu.Unlock()
-	go m.run(ctx)
+	go func() {
+		defer b.wg.Done()
+		m.run()
+	}()
 	return nil
 }
 
@@ -296,7 +440,31 @@ func title(s *protocol.SessionInfo) string {
 	return s.GetAgent() + " " + s.GetId()
 }
 
-func fileURI(p string) string { return "file://" + strings.ReplaceAll(p, "\\", "/") }
+func fileURI(p string) string {
+	slash := strings.ReplaceAll(p, "\\", "/")
+	// Windows UNC path: \\server\share\dir -> //server/share/dir
+	if strings.HasPrefix(slash, "//") && !strings.HasPrefix(slash, "///") {
+		rest := slash[2:]
+		hostPart, pathPart, hasPath := strings.Cut(rest, "/")
+		u := url.URL{Scheme: "file", Host: hostPart}
+		if hasPath {
+			u.Path = "/" + pathPart
+		}
+		return u.String()
+	}
+	// Windows drive path: C:/Users/... -> /C:/Users/...
+	if len(slash) >= 2 && isASCIIAlpha(slash[0]) && slash[1] == ':' {
+		slash = "/" + slash
+	} else if !strings.HasPrefix(slash, "/") {
+		slash = "/" + slash
+	}
+	u := url.URL{Scheme: "file", Path: slash}
+	return u.String()
+}
+
+func isASCIIAlpha(b byte) bool {
+	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
+}
 
 func lastElem(p string) string {
 	p = strings.TrimRight(strings.ReplaceAll(p, "\\", "/"), "/")
@@ -310,40 +478,68 @@ func lastElem(p string) string {
 func (b *Bridge) mirrorOf(uri string) *mirror {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.sessions[uri]
+	return b.byURI[uri]
+}
+
+// mirrorByChat is the mirror of AHP chat uri.
+func (b *Bridge) mirrorByChat(uri string) *mirror {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.byChat[uri]
 }
 
 // act sends a session_action for session m, as the bridge's next, until
-// the host answers: a try that fails on the way, which the host may have
-// taken, is made again, the same action, which the host takes once. What
-// the host refused (protocol.CodeNotTaken), or a daemon does not know, is
-// not tried again.
+// the host answers or ctx / bridge / mirror ends.
 func (b *Bridge) act(ctx context.Context, m *mirror, req *protocol.SessionAction) error {
+	return b.actWithTimeout(ctx, m, req, actionRetryTimeout)
+}
+
+func (b *Bridge) actWithTimeout(ctx context.Context, m *mirror, req *protocol.SessionAction, timeout time.Duration) error {
+	actCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	stopBridge := context.AfterFunc(b.ctx, cancel)
+	defer stopBridge()
+	stopMirror := context.AfterFunc(m.ctx, cancel)
+	defer stopMirror()
+	if err := actCtx.Err(); err != nil {
+		return err
+	}
+
 	b.mu.Lock()
 	b.seq++
-	req.ClientId, req.ClientSeq = ClientID, b.seq
+	req.ClientId, req.ClientSeq = b.clientID, b.seq
 	b.mu.Unlock()
 	req.NodeId, req.SessionId = m.node, m.id
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
+
 	wait := 250 * time.Millisecond
 	for {
-		c, err := b.client(ctx)
+		c, err := b.client(actCtx)
 		if err == nil {
-			if _, err = c.SessionAction(ctx, req); err == nil {
+			if _, err = c.SessionAction(actCtx, req); err == nil {
 				return nil
+			}
+			if actCtx.Err() != nil {
+				return actCtx.Err()
 			}
 			if protocol.HasCode(err, protocol.CodeNotTaken) || protocol.HasCode(err, protocol.CodeUnsupported) {
 				return err
 			}
-			if _, answered := errors.AsType[*protocol.CodedError](err); !answered {
-				b.dropClient(c) // no answer of the daemon's: dial again
+			if errors.Is(err, net.ErrClosed) {
+				b.detachClosedClient(c)
 			}
 		}
+		if actCtx.Err() != nil {
+			return actCtx.Err()
+		}
+		timer := time.NewTimer(wait)
 		select {
-		case <-ctx.Done():
-			return err
-		case <-time.After(wait):
+		case <-actCtx.Done():
+			timer.Stop()
+			if err != nil {
+				return err
+			}
+			return actCtx.Err()
+		case <-timer.C:
 		}
 		wait = min(2*wait, 4*time.Second)
 	}
@@ -355,7 +551,22 @@ type backend struct{ b *Bridge }
 var errNotHere = errors.New("ahp: sessions are started in Mako")
 
 func (backend) CreateSession(context.Context, host.SessionInfo) error { return errNotHere }
-func (backend) DisposeSession(context.Context, string)                {}
+
+// DisposeSession cleans up bridge bookkeeping if a session is ever disposed
+// directly on the host, so reconcile can re-mirror it if still running.
+func (be backend) DisposeSession(_ context.Context, uri string) {
+	be.b.mu.Lock()
+	m := be.b.byURI[uri]
+	if m != nil {
+		delete(be.b.sessions, m.key)
+		delete(be.b.byURI, m.uri)
+		delete(be.b.byChat, m.chat)
+	}
+	be.b.mu.Unlock()
+	if m != nil {
+		m.stop()
+	}
+}
 
 func (be backend) StartTurn(ctx context.Context, t *host.Turn) error {
 	m := be.b.mirrorOf(t.Session)
@@ -364,7 +575,12 @@ func (be backend) StartTurn(ctx context.Context, t *host.Turn) error {
 	}
 	m.clientTurn(t)
 	text := t.Message.Text
-	return be.b.act(context.WithoutCancel(ctx), m, &protocol.SessionAction{Action: &protocol.SessionAction_SendPrompt{SendPrompt: &protocol.HostSendPrompt{Text: text}}})
+	err := be.b.act(ctx, m, &protocol.SessionAction{Action: &protocol.SessionAction_SendPrompt{SendPrompt: &protocol.HostSendPrompt{Text: text, ClearDraft: true}}})
+	if err != nil {
+		m.turnEnded(t.ID)
+		return err
+	}
+	return nil
 }
 
 func (be backend) CancelTurn(ctx context.Context, t *host.Turn) {
@@ -373,7 +589,7 @@ func (be backend) CancelTurn(ctx context.Context, t *host.Turn) {
 		return
 	}
 	m.turnEnded(t.ID)
-	if err := be.b.act(context.WithoutCancel(ctx), m, &protocol.SessionAction{Action: &protocol.SessionAction_SendPrompt{SendPrompt: &protocol.HostSendPrompt{Keys: []byte{0x1b}}}}); err != nil {
+	if err := be.b.act(ctx, m, &protocol.SessionAction{Action: &protocol.SessionAction_SendPrompt{SendPrompt: &protocol.HostSendPrompt{Keys: []byte{0x1b}}}}); err != nil && ctx.Err() == nil {
 		be.b.log.Warn("ahp: turn not stopped", "session", m.id, "err", err)
 	}
 }
@@ -384,12 +600,14 @@ func (be backend) ConfirmToolCall(ctx context.Context, t *host.Turn, c *ahptypes
 	if m == nil || !ok {
 		return
 	}
+	if !m.approvalAnswered(id, c.Approved) {
+		return
+	}
 	decision := protocol.DecisionDeny
 	if c.Approved {
 		decision = protocol.DecisionAllow
 	}
-	m.approvalAnswered(id)
-	if err := be.b.act(context.WithoutCancel(ctx), m, &protocol.SessionAction{Action: &protocol.SessionAction_AnswerApproval{AnswerApproval: &protocol.AnswerApproval{ApprovalId: id, Decision: decision}}}); err != nil {
+	if err := be.b.act(ctx, m, &protocol.SessionAction{Action: &protocol.SessionAction_AnswerApproval{AnswerApproval: &protocol.AnswerApproval{ApprovalId: id, Decision: decision}}}); err != nil && ctx.Err() == nil {
 		be.b.log.Warn("ahp: approval not answered", "session", m.id, "err", err)
 	}
 }
@@ -401,20 +619,22 @@ func (be backend) Steer(ctx context.Context, t *host.Turn, msg ahptypes.PendingM
 	if m == nil {
 		return
 	}
-	if err := be.b.act(context.WithoutCancel(ctx), m, &protocol.SessionAction{Action: &protocol.SessionAction_SendPrompt{SendPrompt: &protocol.HostSendPrompt{Text: msg.Message.Text}}}); err != nil {
-		be.b.log.Warn("ahp: steering not sent", "session", m.id, "err", err)
+	if err := be.b.act(ctx, m, &protocol.SessionAction{Action: &protocol.SessionAction_SendPrompt{SendPrompt: &protocol.HostSendPrompt{Text: msg.Message.Text}}}); err != nil {
+		if ctx.Err() == nil {
+			be.b.log.Warn("ahp: steering not sent", "session", m.id, "err", err)
+		}
 		return
 	}
 	_ = m.dispatch(ahptypes.StateAction{Value: &ahptypes.ChatPendingMessageRemovedAction{Kind: ahptypes.PendingMessageKindSteering, Id: msg.Id}})
 }
 
-// ObserveAction takes a client's draft to the session's host.
-func (be backend) ObserveAction(ctx context.Context, e host.ActionEvent) {
+// ObserveAction coalesces client draft changes off go-ahp's serial queue.
+func (be backend) ObserveAction(_ context.Context, e host.ActionEvent) {
 	a, ok := e.Action.Value.(*ahptypes.ChatDraftChangedAction)
 	if !ok {
 		return
 	}
-	m := be.b.mirrorOf(SessionURI(strings.TrimPrefix(e.Channel, "ahp-chat:/")))
+	m := be.b.mirrorByChat(e.Channel)
 	if m == nil {
 		return
 	}
@@ -422,10 +642,103 @@ func (be backend) ObserveAction(ctx context.Context, e host.ActionEvent) {
 	if a.Draft != nil {
 		text = a.Draft.Text
 	}
-	if !m.draftFromClient(text) {
-		return
+	m.queueDraft(text)
+}
+
+var errRateLimited = errors.New("ahp: dispatchAction rate limit exceeded")
+
+// guardedTransport intercepts lifecycle mutations that Mako does not allow
+// AHP clients to invoke (preventing host state corruption and URI squatting)
+// and enforces per-connection dispatchAction rate limiting.
+type guardedTransport struct {
+	inner ahpTransport
+	wmu   sync.Mutex
+	limit tokenBucket
+}
+
+func newGuardedTransport(inner ahpTransport, ratePerSec float64, burst int) *guardedTransport {
+	return &guardedTransport{
+		inner: inner,
+		limit: newTokenBucket(ratePerSec, burst),
 	}
-	if err := be.b.act(context.WithoutCancel(ctx), m, &protocol.SessionAction{Action: &protocol.SessionAction_SetDraft{SetDraft: &protocol.HostSetDraft{Text: text}}}); err != nil {
-		be.b.log.Debug("ahp: draft not set", "session", m.id, "err", err)
+}
+
+type rpcEnvelopePeek struct {
+	ID     json.RawMessage `json:"id"`
+	Method string          `json:"method"`
+}
+
+func (g *guardedTransport) ReadMessage(ctx context.Context) ([]byte, error) {
+	for {
+		data, err := g.inner.ReadMessage(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var peek rpcEnvelopePeek
+		if json.Unmarshal(data, &peek) != nil || peek.Method == "" {
+			return data, nil
+		}
+		switch peek.Method {
+		case "createSession", "disposeSession", "createChat", "disposeChat":
+			if len(peek.ID) > 0 {
+				resp, _ := json.Marshal(struct {
+					JSONRPC string          `json:"jsonrpc"`
+					ID      json.RawMessage `json:"id"`
+					Error   *jsonrpc.Error  `json:"error"`
+				}{
+					JSONRPC: "2.0",
+					ID:      peek.ID,
+					Error:   jsonrpc.Errorf(int64(ahptypes.ErrorCodeInvalidRequest), "ahp: %s is not supported; manage sessions in Mako", peek.Method),
+				})
+				if werr := g.WriteMessage(ctx, resp); werr != nil {
+					return nil, werr
+				}
+			}
+			continue
+		case "dispatchAction":
+			if !g.limit.allow(time.Now()) {
+				_ = g.inner.Close()
+				return nil, errRateLimited
+			}
+		}
+		return data, nil
 	}
+}
+
+func (g *guardedTransport) WriteMessage(ctx context.Context, data []byte) error {
+	g.wmu.Lock()
+	defer g.wmu.Unlock()
+	return g.inner.WriteMessage(ctx, data)
+}
+
+func (g *guardedTransport) Close() error {
+	return g.inner.Close()
+}
+
+type tokenBucket struct {
+	rate   float64
+	burst  float64
+	tokens float64
+	last   time.Time
+}
+
+func newTokenBucket(rate float64, burst int) tokenBucket {
+	return tokenBucket{
+		rate:   rate,
+		burst:  float64(burst),
+		tokens: float64(burst),
+		last:   time.Now(),
+	}
+}
+
+func (b *tokenBucket) allow(now time.Time) bool {
+	if dt := now.Sub(b.last).Seconds(); dt > 0 {
+		b.tokens = min(b.burst, b.tokens+dt*b.rate)
+		b.last = now
+	}
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens--
+	return true
 }

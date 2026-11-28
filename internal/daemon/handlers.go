@@ -29,8 +29,9 @@ func (d *Daemon) handleListSessions(ctx context.Context, stream *transport.Strea
 	}
 	sessions := d.listSessions()
 	// A peer asking is already fanning out itself; answering with local
-	// sessions only keeps a mesh cycle from recursing.
-	if fromPeer {
+	// sessions only keeps a mesh cycle from recursing. A local-scoped AHP
+	// endpoint is likewise restricted to this node's sessions.
+	if fromPeer || isLocalOnlyAHP(ctx) {
 		return stream.Send(protocol.TypeSessions, env.GetId(), &protocol.Sessions{Sessions: sessions})
 	}
 	// A front-end asking a single daemon for sessions expects the whole mesh,
@@ -72,12 +73,17 @@ func (d *Daemon) handleCloseSession(ctx context.Context, stream *transport.Strea
 }
 
 func (d *Daemon) handleAnswerApproval(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, fromPeer bool) error {
+	if isLocalOnlyAHP(ctx) {
+		if req, err := protocol.Body[*protocol.AnswerApproval](env); err == nil && !d.local(req.GetNodeId()) {
+			return fmt.Errorf("ahp scope is local; remote node %q is not allowed", req.GetNodeId())
+		}
+	}
 	return serve(d, ctx, stream, env, protocol.TypeSessionInfo, func(r *protocol.AnswerApproval) (*protocol.SessionInfo, error) {
 		s, ok := d.sessions.get(r.GetSessionId())
 		if !ok {
 			return nil, fmt.Errorf("unknown session %q", r.GetSessionId())
 		}
-		if err := d.answerApproval(s, r, fromPeer); err != nil {
+		if err := d.answerApproval(ctx, s, r, fromPeer); err != nil {
 			return nil, err
 		}
 		return s.Info(), nil
@@ -86,19 +92,25 @@ func (d *Daemon) handleAnswerApproval(ctx context.Context, stream *transport.Str
 
 // answerApproval passes a front-end's answer to the approval of session s
 // it names: a template's, a layout change's, or the agent's own.
-func (d *Daemon) answerApproval(s *session.Session, r *protocol.AnswerApproval, fromPeer bool) error {
+func (d *Daemon) answerApproval(ctx context.Context, s *session.Session, r *protocol.AnswerApproval, fromPeer bool) error {
 	// A template is saved by the window that allows it, on whichever
-	// node that is.
+	// node that is. External (AHP) front-ends cannot save Mako templates.
 	if d.templateAsks.owns(r.GetApprovalId()) {
+		if isExternalFrontEnd(ctx) {
+			return fmt.Errorf("a template is saved in a Mako window")
+		}
 		return d.templateAsks.answer(r.GetApprovalId(), templateAnswer{decision: r.GetDecision(), option: r.GetOption(), message: r.GetMessage()})
 	}
 	// A change of the window layout is shown, and so answered, on its own
-	// node alone.
+	// node's local Mako window alone.
 	if d.layouts.owns(r.GetApprovalId()) {
-		if fromPeer {
+		if fromPeer || isExternalFrontEnd(ctx) {
 			return fmt.Errorf("a layout change is answered on its own node")
 		}
 		return d.layouts.answer(r.GetApprovalId(), layoutAnswer{decision: r.GetDecision(), option: r.GetOption(), message: r.GetMessage()})
+	}
+	if isExternalFrontEnd(ctx) && d.approvals.isQuestion(r.GetApprovalId()) {
+		return fmt.Errorf("questions are answered in Mako")
 	}
 	return d.approvals.answer(s.ID(), r)
 }
