@@ -177,6 +177,11 @@ type Envelope struct {
 	//	*Envelope_HostEvent
 	//	*Envelope_SessionAction
 	//	*Envelope_SessionActionResult
+	//	*Envelope_ListPolicies
+	//	*Envelope_SetPolicies
+	//	*Envelope_Policies
+	//	*Envelope_RepoTrust
+	//	*Envelope_RepoTrustInfo
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1448,6 +1453,51 @@ func (x *Envelope) GetSessionActionResult() *SessionActionResult {
 	return nil
 }
 
+func (x *Envelope) GetListPolicies() *ListPolicies {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ListPolicies); ok {
+			return x.ListPolicies
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetSetPolicies() *SetPolicies {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_SetPolicies); ok {
+			return x.SetPolicies
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetPolicies() *Policies {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_Policies); ok {
+			return x.Policies
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetRepoTrust() *RepoTrust {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_RepoTrust); ok {
+			return x.RepoTrust
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetRepoTrustInfo() *RepoTrustInfo {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_RepoTrustInfo); ok {
+			return x.RepoTrustInfo
+		}
+	}
+	return nil
+}
+
 type isEnvelope_Body interface {
 	isEnvelope_Body()
 }
@@ -2015,6 +2065,29 @@ type Envelope_SessionActionResult struct {
 	SessionActionResult *SessionActionResult `protobuf:"bytes,174,opt,name=session_action_result,json=sessionActionResult,proto3,oneof"`
 }
 
+type Envelope_ListPolicies struct {
+	// Cross-agent permission policies and the approvals they decided
+	// (revision 56).
+	ListPolicies *ListPolicies `protobuf:"bytes,175,opt,name=list_policies,json=listPolicies,proto3,oneof"`
+}
+
+type Envelope_SetPolicies struct {
+	SetPolicies *SetPolicies `protobuf:"bytes,176,opt,name=set_policies,json=setPolicies,proto3,oneof"`
+}
+
+type Envelope_Policies struct {
+	Policies *Policies `protobuf:"bytes,177,opt,name=policies,proto3,oneof"`
+}
+
+type Envelope_RepoTrust struct {
+	// The user's trust in repositories' command files (revision 55).
+	RepoTrust *RepoTrust `protobuf:"bytes,178,opt,name=repo_trust,json=repoTrust,proto3,oneof"`
+}
+
+type Envelope_RepoTrustInfo struct {
+	RepoTrustInfo *RepoTrustInfo `protobuf:"bytes,179,opt,name=repo_trust_info,json=repoTrustInfo,proto3,oneof"`
+}
+
 func (*Envelope_Hello) isEnvelope_Body() {}
 
 func (*Envelope_Welcome) isEnvelope_Body() {}
@@ -2285,6 +2358,16 @@ func (*Envelope_SessionAction) isEnvelope_Body() {}
 
 func (*Envelope_SessionActionResult) isEnvelope_Body() {}
 
+func (*Envelope_ListPolicies) isEnvelope_Body() {}
+
+func (*Envelope_SetPolicies) isEnvelope_Body() {}
+
+func (*Envelope_Policies) isEnvelope_Body() {}
+
+func (*Envelope_RepoTrust) isEnvelope_Body() {}
+
+func (*Envelope_RepoTrustInfo) isEnvelope_Body() {}
+
 // Error reports a failed request, in place of its reply.
 type Error struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -2354,7 +2437,7 @@ var File_mako_v2_envelope_proto protoreflect.FileDescriptor
 
 const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\n" +
-	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x15mako/v2/plugins.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\"\x90=\n" +
+	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\"\xb6?\n" +
 	"\bEnvelope\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\twithin_ms\x18\x02 \x01(\rR\bwithinMs\x12&\n" +
@@ -2517,7 +2600,13 @@ const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\n" +
 	"host_event\x18\xac\x01 \x01(\v2\x12.mako.v2.HostEventH\x00R\thostEvent\x12@\n" +
 	"\x0esession_action\x18\xad\x01 \x01(\v2\x16.mako.v2.SessionActionH\x00R\rsessionAction\x12S\n" +
-	"\x15session_action_result\x18\xae\x01 \x01(\v2\x1c.mako.v2.SessionActionResultH\x00R\x13sessionActionResultB\x06\n" +
+	"\x15session_action_result\x18\xae\x01 \x01(\v2\x1c.mako.v2.SessionActionResultH\x00R\x13sessionActionResult\x12=\n" +
+	"\rlist_policies\x18\xaf\x01 \x01(\v2\x15.mako.v2.ListPoliciesH\x00R\flistPolicies\x12:\n" +
+	"\fset_policies\x18\xb0\x01 \x01(\v2\x14.mako.v2.SetPoliciesH\x00R\vsetPolicies\x120\n" +
+	"\bpolicies\x18\xb1\x01 \x01(\v2\x11.mako.v2.PoliciesH\x00R\bpolicies\x124\n" +
+	"\n" +
+	"repo_trust\x18\xb2\x01 \x01(\v2\x12.mako.v2.RepoTrustH\x00R\trepoTrust\x12A\n" +
+	"\x0frepo_trust_info\x18\xb3\x01 \x01(\v2\x16.mako.v2.RepoTrustInfoH\x00R\rrepoTrustInfoB\x06\n" +
 	"\x04bodyJ\x04\b\x16\x10\x17R\x06gossip\"I\n" +
 	"\x05Error\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
@@ -2674,6 +2763,11 @@ var file_mako_v2_envelope_proto_goTypes = []any{
 	(*HostEvent)(nil),             // 133: mako.v2.HostEvent
 	(*SessionAction)(nil),         // 134: mako.v2.SessionAction
 	(*SessionActionResult)(nil),   // 135: mako.v2.SessionActionResult
+	(*ListPolicies)(nil),          // 136: mako.v2.ListPolicies
+	(*SetPolicies)(nil),           // 137: mako.v2.SetPolicies
+	(*Policies)(nil),              // 138: mako.v2.Policies
+	(*RepoTrust)(nil),             // 139: mako.v2.RepoTrust
+	(*RepoTrustInfo)(nil),         // 140: mako.v2.RepoTrustInfo
 }
 var file_mako_v2_envelope_proto_depIdxs = []int32{
 	2,   // 0: mako.v2.Envelope.hello:type_name -> mako.v2.Hello
@@ -2811,11 +2905,16 @@ var file_mako_v2_envelope_proto_depIdxs = []int32{
 	133, // 132: mako.v2.Envelope.host_event:type_name -> mako.v2.HostEvent
 	134, // 133: mako.v2.Envelope.session_action:type_name -> mako.v2.SessionAction
 	135, // 134: mako.v2.Envelope.session_action_result:type_name -> mako.v2.SessionActionResult
-	135, // [135:135] is the sub-list for method output_type
-	135, // [135:135] is the sub-list for method input_type
-	135, // [135:135] is the sub-list for extension type_name
-	135, // [135:135] is the sub-list for extension extendee
-	0,   // [0:135] is the sub-list for field type_name
+	136, // 135: mako.v2.Envelope.list_policies:type_name -> mako.v2.ListPolicies
+	137, // 136: mako.v2.Envelope.set_policies:type_name -> mako.v2.SetPolicies
+	138, // 137: mako.v2.Envelope.policies:type_name -> mako.v2.Policies
+	139, // 138: mako.v2.Envelope.repo_trust:type_name -> mako.v2.RepoTrust
+	140, // 139: mako.v2.Envelope.repo_trust_info:type_name -> mako.v2.RepoTrustInfo
+	140, // [140:140] is the sub-list for method output_type
+	140, // [140:140] is the sub-list for method input_type
+	140, // [140:140] is the sub-list for extension type_name
+	140, // [140:140] is the sub-list for extension extendee
+	0,   // [0:140] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_envelope_proto_init() }
@@ -2832,7 +2931,9 @@ func file_mako_v2_envelope_proto_init() {
 	file_mako_v2_host_proto_init()
 	file_mako_v2_mesh_proto_init()
 	file_mako_v2_plugins_proto_init()
+	file_mako_v2_policy_proto_init()
 	file_mako_v2_pluginstore_proto_init()
+	file_mako_v2_repotrust_proto_init()
 	file_mako_v2_routines_proto_init()
 	file_mako_v2_session_proto_init()
 	file_mako_v2_sync_proto_init()
@@ -2973,6 +3074,11 @@ func file_mako_v2_envelope_proto_init() {
 		(*Envelope_HostEvent)(nil),
 		(*Envelope_SessionAction)(nil),
 		(*Envelope_SessionActionResult)(nil),
+		(*Envelope_ListPolicies)(nil),
+		(*Envelope_SetPolicies)(nil),
+		(*Envelope_Policies)(nil),
+		(*Envelope_RepoTrust)(nil),
+		(*Envelope_RepoTrustInfo)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

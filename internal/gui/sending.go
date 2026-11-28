@@ -156,7 +156,7 @@ func pendingTurns(pending []pendingMessage) []chatTurnItem {
 // that hosts the session, it goes as the host's action, taken once, and
 // empties the draft there too: tried again until the host answers, and
 // through the terminal only from a host that does not know the action.
-func (m *model) submit(id string, conn *termConn, text string) {
+func (m *model) submit(id string, conn *termConn, draft, text string) {
 	s, ok := m.session(id)
 	enter := conn.enter()
 	if !ok || enter == nil || !m.link.isLinked() {
@@ -166,7 +166,7 @@ func (m *model) submit(id string, conn *termConn, text string) {
 	var hosted *protocol.SessionAction
 	if m.hostable(id) {
 		state := m.chatState(id)
-		m.sendingPrompt(state)
+		m.sendingPrompt(state, text)
 		hosted = &protocol.SessionAction{
 			NodeId: s.GetNodeId(), SessionId: id, ClientId: hostClient.id, ClientSeq: hostClient.seq.Add(1),
 			Action: &protocol.SessionAction_SendPrompt{SendPrompt: &protocol.HostSendPrompt{Text: text, Keys: enter, ClearDraft: true}},
@@ -194,7 +194,12 @@ func (m *model) submit(id string, conn *termConn, text string) {
 		switch {
 		case err == nil:
 			if hosted != nil {
-				m.chatState(id).host.note.Set("")
+				state := m.chatState(id)
+				state.host.setSendNote("")
+				if draft != "" && draft != text && state.host.host.GetClientId() != hostClient.id &&
+					state.host.host.GetText() == draft && m.composerDraft(id) == "" && !state.host.flying {
+					m.commitDraft(id, state, "")
+				}
 			}
 		case hosted == nil || protocol.HasCode(err, protocol.CodeUnsupported):
 			conn.sendText(text)
@@ -203,7 +208,7 @@ func (m *model) submit(id string, conn *termConn, text string) {
 		default:
 			// Lost on the way, after the host may have taken it: not sent
 			// again by another way, which could type it twice.
-			m.chatState(id).host.note.Set(Tf("The message may not have been sent: %s", err.Error()))
+			m.chatState(id).host.setSendNote(Tf("The message may not have been sent: %s", err.Error()))
 		}
 	})
 }
@@ -213,9 +218,16 @@ func (m *model) submit(id string, conn *termConn, text string) {
 // is empty, to be sent again.
 func (m *model) promptRefused(id, text string, err error) {
 	state := m.chatState(id)
-	state.host.note.Set(Tf("The message was not sent: %s", err.Error()))
+	state.host.setSendNote(Tf("The message was not sent: %s", err.Error()))
 	state.pending.Set(slices.DeleteFunc(slices.Clone(ggui.Peek(state.pending)), func(p pendingMessage) bool { return p.Text == text }))
+	if !state.host.flying {
+		state.host.hostText = state.host.host.GetText()
+		if state.host.host != nil {
+			state.host.base, state.host.known = state.host.hostText, true
+		}
+	}
 	if m.composerDraft(id) == "" {
+		m.composerRestored(state, text)
 		m.setComposerDraft(id, text)
 	}
 }

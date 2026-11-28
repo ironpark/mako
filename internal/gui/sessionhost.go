@@ -65,9 +65,10 @@ type hostShare struct {
 	views int
 	stop  func()
 	// others are the session's other front-ends, as its host says, and
-	// note what went wrong with the last draft or message sent to it.
-	others *ggui.StateValue[[]*protocol.HostClient]
-	note   *ggui.StateValue[string]
+	// note what went wrong with the last message or draft sent to it.
+	others              *ggui.StateValue[[]*protocol.HostClient]
+	note                *ggui.StateValue[string]
+	sendNote, draftNote string
 	// host is the draft as the host's state said last, at seq.
 	host *protocol.HostDraft
 	seq  uint64
@@ -91,6 +92,20 @@ type hostShare struct {
 	// next key.
 	send     *time.Timer
 	sendText string
+}
+
+func (h *hostShare) showNote() {
+	h.note.Set(cmp.Or(h.sendNote, h.draftNote))
+}
+
+func (h *hostShare) setSendNote(note string) {
+	h.sendNote = note
+	h.showNote()
+}
+
+func (h *hostShare) setDraftNote(note string) {
+	h.draftNote = note
+	h.showNote()
 }
 
 // hostable reports whether session id's host can be followed: its node,
@@ -362,6 +377,9 @@ func (m *model) draftWritten(id string, state *chatState, text string) {
 			return
 		}
 	}
+	if h.sendNote != "" {
+		h.setSendNote("")
+	}
 	h.edited = time.Now()
 	m.sendDraftSoon(id, state, text)
 }
@@ -440,9 +458,9 @@ func (m *model) commitDraft(id string, state *chatState, text string) {
 func (m *model) draftSent(id string, state *chatState, seq uint64, res *protocol.SessionActionResult, err error) {
 	h := &state.host
 	if err != nil {
-		h.note.Set(Tf("The draft was not shared: %s", err.Error()))
+		h.setDraftNote(Tf("The draft was not shared: %s", err.Error()))
 	} else {
-		h.note.Set("")
+		h.setDraftNote("")
 	}
 	if seq != h.wantSeq || !h.flying {
 		return
@@ -469,15 +487,18 @@ func (m *model) draftSent(id string, state *chatState, seq uint64, res *protocol
 
 // sendingPrompt readies the host's share of session id for the composer's
 // message about to be sent, which empties the host's draft too, if this
-// window wrote it last: the draft due goes no more, and the composer
-// emptied after it is no writing.
-func (m *model) sendingPrompt(state *chatState) {
+// window wrote it last or adopted it unchanged: the draft due goes no more,
+// and the composer emptied after it is no writing.
+func (m *model) sendingPrompt(state *chatState, text string) {
 	h := &state.host
 	if h.send != nil {
 		h.send.Stop()
 		h.send = nil
 	}
-	if h.flying || h.host.GetClientId() == hostClient.id {
+	if h.sendNote != "" {
+		h.setSendNote("")
+	}
+	if h.flying || h.host.GetClientId() == hostClient.id || (h.hostText != "" && h.hostText == text) {
 		h.hostText, h.base, h.known = "", "", true
 	}
 }
@@ -488,6 +509,15 @@ func (m *model) composerCleared(state *chatState) {
 	h := &state.host
 	if h.views > 0 {
 		h.applied, h.applying = "", true
+	}
+}
+
+// composerRestored marks text restored to the composer after a refused send
+// so the watch does not treat it as a user edit or clear the refusal note.
+func (m *model) composerRestored(state *chatState, text string) {
+	h := &state.host
+	if h.views > 0 {
+		h.applied, h.applying = text, true
 	}
 }
 
