@@ -44,7 +44,7 @@ func hook(t *testing.T, d *Daemon, s *session.Session, seq int64, input string) 
 		defer close(done)
 		d.serveHook(t.Context(), server)
 	}()
-	if err := json.NewEncoder(client).Encode(hookMessage{Session: s.ID(), Seq: seq, Input: json.RawMessage(input)}); err != nil {
+	if err := json.NewEncoder(client).Encode(hookMessage{Session: s.ID(), Token: d.hookToken(s.ID()), Seq: seq, Input: json.RawMessage(input)}); err != nil {
 		t.Fatal(err)
 	}
 	var reply hookReply
