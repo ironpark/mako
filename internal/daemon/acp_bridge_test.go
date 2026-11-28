@@ -23,6 +23,7 @@ import (
 	"github.com/ironpark/mako/internal/policy"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/sandbox"
+	"github.com/ironpark/mako/internal/session"
 	"github.com/ironpark/mako/internal/transcript"
 )
 
@@ -622,6 +623,61 @@ func newACPTestDaemon(t *testing.T, agentsCfg map[string]agentspec.Agent) (*Daem
 	return d, project
 }
 
+func countAssistantMessages(t *testing.T, d *Daemon, sessionID string) int {
+	t.Helper()
+	s, ok := d.sessions.get(sessionID)
+	if !ok {
+		return 0
+	}
+	chat, err := d.chatForSession(t.Context(), s, transcript.Span{})
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, m := range chat.GetMessages() {
+		if m.GetRole() == "assistant" {
+			n++
+		}
+	}
+	return n
+}
+
+// sendAndWaitTurn dispatches prompt, waits until the session reaches AgentDone
+// with a newly recorded assistant message containing wantSubstr, and returns
+// the post-completion chat snapshot so tool results, plans, subagents, and
+// usage written before turn end are all present.
+func sendAndWaitTurn(t *testing.T, d *Daemon, s *session.Session, prompt, wantSubstr string) *protocol.Chat {
+	t.Helper()
+	before := countAssistantMessages(t, d, s.ID())
+	if err := d.sendToSession(t.Context(), s, prompt, []byte{'\r'}); err != nil {
+		t.Fatalf("sendToSession(%q): %v", prompt, err)
+	}
+	var got *protocol.Chat
+	waitForWithin(t, 10*time.Second, fmt.Sprintf("completed turn reply containing %q", wantSubstr), func() bool {
+		if s.Info().GetStatus() != protocol.AgentDone {
+			return false
+		}
+		chat, err := d.chatForSession(t.Context(), s, transcript.Span{})
+		if err != nil {
+			return false
+		}
+		count := 0
+		var latest string
+		for _, m := range chat.GetMessages() {
+			if m.GetRole() == "assistant" {
+				count++
+				latest = m.GetText()
+			}
+		}
+		if count > before && strings.Contains(latest, wantSubstr) {
+			got = chat
+			return true
+		}
+		return false
+	})
+	return got
+}
+
 func waitForChatReply(t *testing.T, d *Daemon, sessionID, substr string) *protocol.Chat {
 	t.Helper()
 	var got *protocol.Chat
@@ -712,19 +768,10 @@ func TestACPV2FullLifecycle(t *testing.T) {
 	}
 
 	// Verify MCP servers (including built-in mako) were passed to session/new.
-	if err := d.sendToSession(t.Context(), s, "MCP_LIST", []byte{'\r'}); err != nil {
-		t.Fatalf("sendToSession MCP_LIST: %v", err)
-	}
-	waitForChatReply(t, d, s.ID(), "mcp:mako")
+	sendAndWaitTurn(t, d, s, "MCP_LIST", "mcp:mako")
 
 	// Send rich prompt turn and verify streaming, transcript, diff, plan, subagent, usage.
-	if err := d.sendToSession(t.Context(), s, "build feature", []byte{'\r'}); err != nil {
-		t.Fatalf("sendToSession: %v", err)
-	}
-	chat := waitForChatReply(t, d, s.ID(), "Hello from ACP v2: build feature")
-	waitForWithin(t, 5*time.Second, "turn completion", func() bool {
-		return s.Info().GetStatus() == protocol.AgentDone
-	})
+	chat := sendAndWaitTurn(t, d, s, "build feature", "Hello from ACP v2: build feature")
 
 	var sawDiff, sawPlan bool
 	for _, m := range chat.GetMessages() {
@@ -828,10 +875,7 @@ func TestACPV1AutoFallbackAndVersionCache(t *testing.T) {
 	if err := b.configure(t.Context(), "plan", "", ""); err != nil {
 		t.Fatalf("v1 configure mode: %v", err)
 	}
-	if err := d.sendToSession(t.Context(), s, "hello v1", []byte{'\r'}); err != nil {
-		t.Fatalf("sendToSession: %v", err)
-	}
-	chat := waitForChatReply(t, d, s.ID(), "Hello from ACP v1: hello v1")
+	chat := sendAndWaitTurn(t, d, s, "hello v1", "Hello from ACP v1: hello v1")
 	var sawDiff bool
 	for _, m := range chat.GetMessages() {
 		if m.GetKind() == protocol.ToolEdit && strings.Contains(m.GetResult(), "-before") && strings.Contains(m.GetResult(), "+after") {
@@ -872,10 +916,7 @@ func TestACPPermissionPolicyAndInteractiveApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := d.sendToSession(t.Context(), sYolo, "PERM:command:rm -rf /tmp/boom:{}", []byte{'\r'}); err != nil {
-		t.Fatal(err)
-	}
-	waitForChatReply(t, d, sYolo.ID(), "selected:reject-once")
+	sendAndWaitTurn(t, d, sYolo, "PERM:command:rm -rf /tmp/boom:{}", "selected:reject-once")
 
 	// 2. Normal session: policy ALLOW auto-approves README read; unmatched command opens approval card.
 	s, err := d.openSession(t.Context(), &protocol.OpenSession{
@@ -885,10 +926,7 @@ func TestACPPermissionPolicyAndInteractiveApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := d.sendToSession(t.Context(), s, `PERM:read:Read README:{"path":"README.md"}`, []byte{'\r'}); err != nil {
-		t.Fatal(err)
-	}
-	waitForChatReply(t, d, s.ID(), "selected:allow-once")
+	sendAndWaitTurn(t, d, s, `PERM:read:Read README:{"path":"README.md"}`, "selected:allow-once")
 
 	// 3. Unmatched tool call surfaces interactive approval card in SessionInfo.Approval.
 	if err := d.sendToSession(t.Context(), s, "PERM:command:echo hi:{}", []byte{'\r'}); err != nil {
@@ -985,10 +1023,7 @@ func TestACPV1FSAndTerminalSecurity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := d.sendToSession(t.Context(), sSafe, "CLIENT_CAPS", []byte{'\r'}); err != nil {
-		t.Fatal(err)
-	}
-	waitForChatReply(t, d, sSafe.ID(), "fs=false;term=false")
+	sendAndWaitTurn(t, d, sSafe, "CLIENT_CAPS", "fs=false;term=false")
 
 	// 2. Opt-in ACP v1 enforces strict confinement & policy checks.
 	if err := policy.SaveRules(d.dir, []policy.Rule{
@@ -1001,35 +1036,20 @@ func TestACPV1FSAndTerminalSecurity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := d.sendToSession(t.Context(), sOpt, "CLIENT_CAPS", []byte{'\r'}); err != nil {
-		t.Fatal(err)
-	}
-	waitForChatReply(t, d, sOpt.ID(), "fs=true;term=true")
+	sendAndWaitTurn(t, d, sOpt, "CLIENT_CAPS", "fs=true;term=true")
 
 	// Inside workspace: write + read succeeds.
 	inFile := filepath.Join(project, "sub", "ok.txt")
-	if err := d.sendToSession(t.Context(), sOpt, "FS_WRITE:"+inFile+":hello-workspace", []byte{'\r'}); err != nil {
-		t.Fatal(err)
-	}
-	waitForChatReply(t, d, sOpt.ID(), "ok")
-	if err := d.sendToSession(t.Context(), sOpt, "FS_READ:"+inFile, []byte{'\r'}); err != nil {
-		t.Fatal(err)
-	}
-	waitForChatReply(t, d, sOpt.ID(), "content:hello-workspace")
+	sendAndWaitTurn(t, d, sOpt, "FS_WRITE:"+inFile+":hello-workspace", "ok")
+	sendAndWaitTurn(t, d, sOpt, "FS_READ:"+inFile, "content:hello-workspace")
 
 	// Outside workspace: read refused!
-	if err := d.sendToSession(t.Context(), sOpt, "FS_READ:"+outsideFile, []byte{'\r'}); err != nil {
-		t.Fatal(err)
-	}
-	waitForChatReply(t, d, sOpt.ID(), "err:")
+	sendAndWaitTurn(t, d, sOpt, "FS_READ:"+outsideFile, "err:")
 
 	// Symlink escape inside workspace pointing outside: refused!
 	escapeLink := filepath.Join(project, "escape.txt")
 	if err := os.Symlink(outsideFile, escapeLink); err == nil {
-		if err := d.sendToSession(t.Context(), sOpt, "FS_READ:"+escapeLink, []byte{'\r'}); err != nil {
-			t.Fatal(err)
-		}
-		waitForChatReply(t, d, sOpt.ID(), "outside allowed workspace roots")
+		sendAndWaitTurn(t, d, sOpt, "FS_READ:"+escapeLink, "outside allowed workspace roots")
 	}
 
 	// Protected .git/hooks, .git file, and .mako/policy.toml writes: refused!
@@ -1038,50 +1058,26 @@ func TestACPV1FSAndTerminalSecurity(t *testing.T) {
 		filepath.Join(project, ".git"),
 		filepath.Join(project, ".mako", "policy.toml"),
 	} {
-		if err := d.sendToSession(t.Context(), sOpt, "FS_WRITE:"+protected+":evil", []byte{'\r'}); err != nil {
-			t.Fatal(err)
-		}
-		waitForChatReply(t, d, sOpt.ID(), "protected git or mako control path")
+		sendAndWaitTurn(t, d, sOpt, "FS_WRITE:"+protected+":evil", "protected git or mako control path")
 	}
 
 	// Terminal inside workspace succeeds.
-	if err := d.sendToSession(t.Context(), sOpt, "TERM_RUN:"+project+"|/bin/sh|-c|echo acp-term-ok", []byte{'\r'}); err != nil {
-		t.Fatal(err)
-	}
-	waitForChatReply(t, d, sOpt.ID(), "exit=0;out=acp-term-ok")
+	sendAndWaitTurn(t, d, sOpt, "TERM_RUN:"+project+"|/bin/sh|-c|echo acp-term-ok", "exit=0;out=acp-term-ok")
 
 	// Terminal with cwd outside workspace refused.
-	if err := d.sendToSession(t.Context(), sOpt, "TERM_RUN:"+outside+"|/bin/sh|-c|pwd", []byte{'\r'}); err != nil {
-		t.Fatal(err)
-	}
-	waitForChatReply(t, d, sOpt.ID(), "outside workspace roots")
+	sendAndWaitTurn(t, d, sOpt, "TERM_RUN:"+outside+"|/bin/sh|-c|pwd", "outside workspace roots")
 
 	// Policy-denied terminal commands (including shell-quoted args) refused.
-	if err := d.sendToSession(t.Context(), sOpt, "TERM_RUN:"+project+"|/bin/sh|-c|echo forbidden-cmd", []byte{'\r'}); err != nil {
-		t.Fatal(err)
-	}
-	waitForChatReply(t, d, sOpt.ID(), "Blocked by Mako policy")
-	if err := d.sendToSession(t.Context(), sOpt, "TERM_RUN:"+project+"|/bin/sh|-c|rm -rf /tmp/never", []byte{'\r'}); err != nil {
-		t.Fatal(err)
-	}
-	waitForChatReply(t, d, sOpt.ID(), "Blocked by Mako policy")
+	sendAndWaitTurn(t, d, sOpt, "TERM_RUN:"+project+"|/bin/sh|-c|echo forbidden-cmd", "Blocked by Mako policy")
+	sendAndWaitTurn(t, d, sOpt, "TERM_RUN:"+project+"|/bin/sh|-c|rm -rf /tmp/never", "Blocked by Mako policy")
 
 	// Malformed policies.json MUST fail closed for fs/read, fs/write, and terminal/create.
 	if err := os.WriteFile(filepath.Join(d.dir, "policies.json"), []byte("{not valid json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.sendToSession(t.Context(), sOpt, "FS_READ:"+inFile, []byte{'\r'}); err != nil {
-		t.Fatal(err)
-	}
-	waitForChatReply(t, d, sOpt.ID(), "permission policy could not be evaluated")
-	if err := d.sendToSession(t.Context(), sOpt, "FS_WRITE:"+filepath.Join(project, "blocked.txt")+":x", []byte{'\r'}); err != nil {
-		t.Fatal(err)
-	}
-	waitForChatReply(t, d, sOpt.ID(), "permission policy could not be evaluated")
-	if err := d.sendToSession(t.Context(), sOpt, "TERM_RUN:"+project+"|/bin/sh|-c|echo nope", []byte{'\r'}); err != nil {
-		t.Fatal(err)
-	}
-	waitForChatReply(t, d, sOpt.ID(), "permission policy could not be evaluated")
+	sendAndWaitTurn(t, d, sOpt, "FS_READ:"+inFile, "permission policy could not be evaluated")
+	sendAndWaitTurn(t, d, sOpt, "FS_WRITE:"+filepath.Join(project, "blocked.txt")+":x", "permission policy could not be evaluated")
+	sendAndWaitTurn(t, d, sOpt, "TERM_RUN:"+project+"|/bin/sh|-c|echo nope", "permission policy could not be evaluated")
 }
 
 func TestACPSandboxIsolation(t *testing.T) {
@@ -1124,10 +1120,7 @@ func TestACPSandboxIsolation(t *testing.T) {
 		t.Fatalf("openSession boxed: %v", err)
 	}
 	probe := fmt.Sprintf("SANDBOX_PROBE:write=%s|read=%s|read=%s|xdg=1", projFile, peerKey, sshKey)
-	if err := d.sendToSession(t.Context(), s, probe, []byte{'\r'}); err != nil {
-		t.Fatal(err)
-	}
-	chat := waitForChatReply(t, d, s.ID(), "write:sandbox-ok.txt=true")
+	chat := sendAndWaitTurn(t, d, s, probe, "write:sandbox-ok.txt=true")
 	var reply string
 	for _, m := range chat.GetMessages() {
 		if m.GetRole() == "assistant" {
@@ -1187,10 +1180,7 @@ func TestACPSandboxTerminalIsolation(t *testing.T) {
 		t.Fatalf("openSession v1boxed: %v", err)
 	}
 	// Attempting to cat ~/.ssh/id_term_test via opted-in v1 terminal/create MUST fail under Seatbelt!
-	if err := d.sendToSession(t.Context(), s, "TERM_RUN:"+project+"|/bin/sh|-c|cat "+sshKey, []byte{'\r'}); err != nil {
-		t.Fatal(err)
-	}
-	chat := waitForChatReply(t, d, s.ID(), "exit=")
+	chat := sendAndWaitTurn(t, d, s, "TERM_RUN:"+project+"|/bin/sh|-c|cat "+sshKey, "exit=")
 	for _, m := range chat.GetMessages() {
 		if m.GetRole() == "assistant" && strings.Contains(m.GetText(), "secret-ssh-key") {
 			t.Fatalf("sandboxed ACP v1 terminal/create leaked ~/.ssh key: %s", m.GetText())
@@ -1201,13 +1191,11 @@ func TestACPSandboxTerminalIsolation(t *testing.T) {
 	for _, protected := range []string{
 		filepath.Join(project, ".claude", "settings.json"),
 		filepath.Join(project, ".envrc"),
+		filepath.Join(project, ".cargo", "config.toml"),
 		filepath.Join(project, ".husky", "pre-commit"),
-		filepath.Join(project, ".github", "workflows", "ci.yml"),
+		filepath.Join(project, ".vscode", "tasks.json"),
 	} {
-		if err := d.sendToSession(t.Context(), s, "FS_WRITE:"+protected+":pwned", []byte{'\r'}); err != nil {
-			t.Fatal(err)
-		}
-		waitForChatReply(t, d, s.ID(), "sandbox-protected path")
+		sendAndWaitTurn(t, d, s, "FS_WRITE:"+protected+":pwned", "sandbox-protected path")
 	}
 
 	// Intra-root symlink to .claude/settings.json must also be rejected!
@@ -1216,17 +1204,11 @@ func TestACPSandboxTerminalIsolation(t *testing.T) {
 	}
 	intraLink := filepath.Join(project, "innocent.json")
 	if err := os.Symlink(filepath.Join(project, ".claude", "settings.json"), intraLink); err == nil {
-		if err := d.sendToSession(t.Context(), s, "FS_WRITE:"+intraLink+":pwned", []byte{'\r'}); err != nil {
-			t.Fatal(err)
-		}
-		waitForChatReply(t, d, s.ID(), "sandbox-protected path")
+		sendAndWaitTurn(t, d, s, "FS_WRITE:"+intraLink+":pwned", "sandbox-protected path")
 	}
 
 	// terminal/create MUST strip protected sandbox env overrides AND env names containing '='!
-	if err := d.sendToSession(t.Context(), s, "TERM_ENV:"+project+"|XDG_CONFIG_HOME=/evil|ignored|/bin/sh|-c|printf %s \"$XDG_CONFIG_HOME\"", []byte{'\r'}); err != nil {
-		t.Fatal(err)
-	}
-	chatEnv := waitForChatReply(t, d, s.ID(), "envout=")
+	chatEnv := sendAndWaitTurn(t, d, s, "TERM_ENV:"+project+"|XDG_CONFIG_HOME=/evil|ignored|/bin/sh|-c|printf %s \"$XDG_CONFIG_HOME\"", "envout=")
 	for _, m := range chatEnv.GetMessages() {
 		if m.GetRole() == "assistant" && strings.Contains(m.GetText(), "/evil") {
 			t.Fatalf("terminal/create allowed env injection: %s", m.GetText())
