@@ -1,6 +1,6 @@
 # ggui.toml: how the ggui command (github.com/ironpark/ggui/cmd/ggui) builds
-# and runs the desktop app. `make app` builds it with app.version taken from
-# the latest tag; `ggui build` alone uses the version below.
+# and runs the desktop app. `make app` and `release/repro-build.sh` override
+# app.version from the release tag; `ggui build` alone uses the version below.
 
 [app]
 name = "mako"
@@ -11,3 +11,20 @@ package = "./cmd/mako-gui"
 [build]
 renderer = "zig"
 output = "bin"
+
+[macos]
+category = "public.app-category.developer-tools"
+
+[macos.plist]
+CFBundleLocalizations = ["en", "ko"]
+
+[windows]
+description = "Run coding agents on multiple computers and manage them from one window"
+
+[linux]
+formats = ["tar", "deb", "rpm"]
+description = "Run coding agents on multiple computers and manage them from one window"
+generic_name = "Coding Agent Manager"
+categories = ["Development"]
+maintainer = "ironpark <ironpark@users.noreply.github.com>"
+homepage = "https://github.com/ironpark/mako"

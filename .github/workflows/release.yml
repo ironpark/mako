@@ -1,0 +1,696 @@
+name: Release
+
+# Builds, verifies, attests, and publishes mako desktop app packages and
+# headless CLI/daemon archives.
+#
+# Triggers:
+#   - Push of a vX.Y.Z (or prerelease vX.Y.Z-rc.1) tag: runs unit tests, builds
+#     all targets with pinned toolchains, checks bit-for-bit reproducibility,
+#     signs SLSA v1.0 build provenance via GitHub Artifact Attestations
+#     (actions/attest + Sigstore), and publishes a GitHub Release atomically.
+#   - Pull request touching release files: executes the full test, build,
+#     reproducibility, packaging, and release-note dry-run pipeline with
+#     read-only permissions (no signing secrets, no attestations, no publish).
+#   - Manual workflow_dispatch: always runs as a read-only dry run, even when
+#     dispatched against a tag, so manual runs can never publish accidentally.
+#
+# Toolchain versions (Go, ggui CLI, GOPROXY, GOSUMDB, GOAMD64, GOARM64) are
+# pinned in release/toolchain.env and driven by release/repro-build.sh so CI
+# and local builds produce identical artifacts.
+#
+# Optional macOS signing/notarization secrets (used only on real v* tag pushes):
+#   GGUI_P12_BASE64         Base64-encoded Developer ID Application .p12 bundle
+#   GGUI_P12_PASSWORD       Password for GGUI_P12_BASE64
+#   NOTARY_API_KEY_JSON     App Store Connect API key JSON for Apple notarization
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - 'release/**'
+      - 'ggui.toml'
+      - 'go.mod'
+      - 'go.sum'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Resolves checkout ref, commit SHA, release metadata, SOURCE_DATE_EPOCH, and
+  # pinned toolchain settings once so every downstream job builds the same input.
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      checkout_ref: ${{ steps.meta.outputs.checkout_ref }}
+      commit_sha: ${{ steps.meta.outputs.commit_sha }}
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      app_name: ${{ steps.meta.outputs.app_name }}
+      publish_mode: ${{ steps.meta.outputs.publish_mode }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      source_date_epoch: ${{ steps.meta.outputs.source_date_epoch }}
+      go_version: ${{ steps.meta.outputs.go_version }}
+      ggui_version: ${{ steps.meta.outputs.ggui_version }}
+      goproxy: ${{ steps.meta.outputs.goproxy }}
+      gosumdb: ${{ steps.meta.outputs.gosumdb }}
+      goamd64_linux: ${{ steps.meta.outputs.goamd64_linux }}
+      goamd64_windows: ${{ steps.meta.outputs.goamd64_windows }}
+      goamd64_default: ${{ steps.meta.outputs.goamd64_default }}
+      goarm64_darwin: ${{ steps.meta.outputs.goarm64_darwin }}
+      goarm64_windows: ${{ steps.meta.outputs.goarm64_windows }}
+      goarm64_linux: ${{ steps.meta.outputs.goarm64_linux }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve release metadata
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          FULL_REF: ${{ github.ref }}
+        run: |
+          set -eu
+          publish_mode="dry-run"
+          prerelease="false"
+          target_tag=""
+          commit_sha="$(git rev-parse HEAD)"
+          checkout_ref="$commit_sha"
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            # On pull_request, HEAD is an ephemeral merge commit; downstream
+            # jobs check out the PR ref directly to avoid races if main moves.
+            checkout_ref="$FULL_REF"
+          elif [ "$EVENT_NAME" = "push" ] && [ "${FULL_REF#refs/tags/v}" != "$FULL_REF" ]; then
+            if ! printf '%s' "$REF_NAME" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+              echo "::error::release tags must match vX.Y.Z or vX.Y.Z-prerelease (got $REF_NAME)"
+              exit 1
+            fi
+            target_tag="$REF_NAME"
+            publish_mode="create"
+            case "$target_tag" in
+              *-*) prerelease="true" ;;
+            esac
+          fi
+
+          if [ ! -f release/toolchain.env ] || [ ! -x release/repro-build.sh ]; then
+            echo "::error::revision $commit_sha does not include release/toolchain.env and release/repro-build.sh"
+            exit 1
+          fi
+          . ./release/toolchain.env
+
+          field() {
+            awk -v key="$1" '
+              /^\[app\][[:space:]]*$/ { in_app = 1; next }
+              /^\[/ { in_app = 0 }
+              in_app && index($0, key " = \"") == 1 {
+                sub(/^[^"]*"/, "")
+                sub(/"[[:space:]]*$/, "")
+                print
+                exit
+              }
+            ' ggui.toml
+          }
+
+          configured="$(field version)"
+          app_name="$(field name)"
+          if [ -z "$configured" ] || [ -z "$app_name" ]; then
+            echo "::error::ggui.toml must define [app] name and version"
+            exit 1
+          fi
+
+          if [ -n "$target_tag" ]; then
+            version="${target_tag#v}"
+          else
+            version="${configured}-dryrun"
+            target_tag="v${version}"
+          fi
+
+          epoch="$(git log -1 --format=%ct "$commit_sha")"
+          {
+            echo "checkout_ref=$checkout_ref"
+            echo "commit_sha=$commit_sha"
+            echo "tag=$target_tag"
+            echo "version=$version"
+            echo "app_name=$app_name"
+            echo "publish_mode=$publish_mode"
+            echo "prerelease=$prerelease"
+            echo "source_date_epoch=$epoch"
+            echo "go_version=$GO_VERSION"
+            echo "ggui_version=$GGUI_VERSION"
+            echo "goproxy=$GOPROXY"
+            echo "gosumdb=$GOSUMDB"
+            echo "goamd64_linux=$GOAMD64_LINUX"
+            echo "goamd64_windows=$GOAMD64_WINDOWS"
+            echo "goamd64_default=$GOAMD64_DEFAULT"
+            echo "goarm64_darwin=$GOARM64_DARWIN"
+            echo "goarm64_windows=$GOARM64_WINDOWS"
+            echo "goarm64_linux=$GOARM64_LINUX"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "commit_sha=$commit_sha checkout_ref=$checkout_ref"
+          echo "tag=$target_tag version=$version mode=$publish_mode prerelease=$prerelease epoch=$epoch"
+          echo "toolchain=go$GO_VERSION ggui=$GGUI_VERSION"
+
+  # Runs unit tests with the pinned Go toolchain before packaging so broken
+  # revisions never reach release artifacts or attestation.
+  test:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout target revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_ref }}
+          persist-credentials: false
+      - name: Set up pinned Go toolchain
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ needs.prepare.outputs.go_version }}
+      - name: Run unit tests
+        env:
+          CGO_ENABLED: '0'
+          GO111MODULE: 'on'
+          GOPROXY: ${{ needs.prepare.outputs.goproxy }}
+          GOSUMDB: ${{ needs.prepare.outputs.gosumdb }}
+          GOTOOLCHAIN: go${{ needs.prepare.outputs.go_version }}
+        run: go test -mod=readonly -short ./...
+
+  # Builds standalone headless CLI (mako) and daemon (makod) archives across
+  # Linux, macOS, and Windows (amd64 and arm64) and verifies reproducibility.
+  build-cli:
+    name: build-cli ${{ matrix.goos }}/${{ matrix.goarch }}
+    needs: [prepare, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { goos: linux, goarch: amd64 }
+          - { goos: linux, goarch: arm64 }
+          - { goos: darwin, goarch: amd64 }
+          - { goos: darwin, goarch: arm64 }
+          - { goos: windows, goarch: amd64 }
+          - { goos: windows, goarch: arm64 }
+    steps:
+      - name: Checkout target revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_ref }}
+          persist-credentials: false
+      - name: Set up pinned Go toolchain
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ needs.prepare.outputs.go_version }}
+      - name: Build CLI and daemon archive
+        env:
+          GOOS_TARGET: ${{ matrix.goos }}
+          GOARCH_TARGET: ${{ matrix.goarch }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          SOURCE_DATE_EPOCH: ${{ needs.prepare.outputs.source_date_epoch }}
+        run: |
+          set -eu
+          ./release/repro-build.sh cli "$GOOS_TARGET" "$GOARCH_TARGET" "$TAG" out
+
+          if [ "$GOOS_TARGET/$GOARCH_TARGET" = "linux/amd64" ]; then
+            repro_cache="$(mktemp -d)"
+            repro_out="$(mktemp -d)"
+            trap 'rm -rf "$repro_cache" "$repro_out"' EXIT
+            GOCACHE="$repro_cache" ./release/repro-build.sh cli "$GOOS_TARGET" "$GOARCH_TARGET" "$TAG" "$repro_out"
+            for f in out/*; do
+              base="$(basename "$f")"
+              sum_a="$(sha256sum "$f" | awk '{print $1}')"
+              sum_b="$(sha256sum "$repro_out/$base" | awk '{print $1}')"
+              if [ "$sum_a" != "$sum_b" ]; then
+                echo "::error::CLI archive $base is not reproducible: $sum_a != $sum_b"
+                exit 1
+              fi
+              echo "Reproducibility verified for $base ($sum_a)"
+            done
+          fi
+          ls -lh out/
+      - name: Upload CLI archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-cli-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 7
+
+  # Builds macOS .app bundles and DMGs (arm64 and amd64) on Linux via ggui.
+  # Signs with Developer ID and notarizes only on real v* tag pushes when
+  # signing secrets are configured; otherwise signs ad hoc.
+  build-macos:
+    name: build-macos ${{ matrix.goarch }}
+    needs: [prepare, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: true
+      matrix:
+        goarch: [arm64, amd64]
+    steps:
+      - name: Checkout target revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_ref }}
+          persist-credentials: false
+      - name: Set up pinned Go toolchain
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ needs.prepare.outputs.go_version }}
+      - name: Install pinned ggui CLI
+        env:
+          GGUI_CGO: ${{ needs.prepare.outputs.publish_mode == 'create' && secrets.GGUI_P12_BASE64 != '' && '1' || '0' }}
+        run: |
+          ./release/repro-build.sh install-ggui "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Build and verify macOS bundle and DMG
+        env:
+          GOARCH_TARGET: ${{ matrix.goarch }}
+          PUBLISH_MODE: ${{ needs.prepare.outputs.publish_mode }}
+          GGUI_P12_BASE64: ${{ needs.prepare.outputs.publish_mode == 'create' && secrets.GGUI_P12_BASE64 || '' }}
+          GGUI_P12_PASSWORD: ${{ needs.prepare.outputs.publish_mode == 'create' && secrets.GGUI_P12_PASSWORD || '' }}
+          NOTARY_API_KEY_JSON: ${{ needs.prepare.outputs.publish_mode == 'create' && secrets.NOTARY_API_KEY_JSON || '' }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SOURCE_DATE_EPOCH: ${{ needs.prepare.outputs.source_date_epoch }}
+        run: |
+          set -eu
+          notary_file="$RUNNER_TEMP/notary.json"
+          trap 'rm -f "$notary_file"' EXIT
+
+          set --
+          if [ "$PUBLISH_MODE" = "create" ] && [ -n "$GGUI_P12_BASE64" ]; then
+            set -- "$@" --identity "Developer ID Application"
+            if [ -n "$NOTARY_API_KEY_JSON" ]; then
+              (umask 077 && printf '%s' "$NOTARY_API_KEY_JSON" > "$notary_file")
+              set -- "$@" --notarize --api-key-file "$notary_file"
+            fi
+          fi
+          ./release/repro-build.sh package macos "$GOARCH_TARGET" "$TAG" dist "$@"
+
+          dmg="mako-${VERSION}-macos-${GOARCH_TARGET}.dmg"
+          mkdir -p out
+          mv "dist/$dmg" "out/$dmg"
+          ls -lh "out/$dmg"
+      - name: Upload macOS DMG
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-macos-${{ matrix.goarch }}
+          path: out/mako-*-macos-*.dmg
+          if-no-files-found: error
+          retention-days: 7
+
+  # Builds Windows portable zips and setup installers (amd64 and arm64) and
+  # verifies bit-for-bit reproducibility on windows/amd64.
+  build-windows:
+    needs: [prepare, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout target revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_ref }}
+          persist-credentials: false
+      - name: Set up pinned Go toolchain
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ needs.prepare.outputs.go_version }}
+      - name: Install pinned ggui CLI
+        run: |
+          ./release/repro-build.sh install-ggui "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Build Windows packages and verify reproducibility
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SOURCE_DATE_EPOCH: ${{ needs.prepare.outputs.source_date_epoch }}
+        run: |
+          set -eu
+          mkdir -p out
+          for arch in amd64 arm64; do
+            ./release/repro-build.sh package windows "$arch" "$TAG" "build/$arch"
+            cp "build/$arch/mako-${VERSION}-windows-${arch}.zip" out/
+            cp "build/$arch/mako-${VERSION}-windows-${arch}-setup.exe" out/
+          done
+
+          # Rebuild windows/amd64 with a fresh Go build cache and verify the
+          # portable zip (mako.exe + ggfx_driver.dll) matches bit for bit.
+          # Without a custom ./cmd/installer package, ggui v0.9.2 synthesizes
+          # a random ./.ggui_winsetup_<rand> package path for the setup binary,
+          # so the setup exe is validated by verify-binary instead.
+          repro_cache="$(mktemp -d)"
+          repro_out="$(mktemp -d)"
+          trap 'rm -rf "$repro_cache" "$repro_out"' EXIT
+          GOCACHE="$repro_cache" ./release/repro-build.sh package windows amd64 "$TAG" "$repro_out"
+          f="mako-${VERSION}-windows-amd64.zip"
+          sum_a="$(sha256sum "out/$f" | awk '{print $1}')"
+          sum_b="$(sha256sum "$repro_out/$f" | awk '{print $1}')"
+          if [ "$sum_a" != "$sum_b" ]; then
+            echo "::error::Windows amd64 artifact $f is not reproducible: $sum_a != $sum_b"
+            exit 1
+          fi
+          echo "Reproducibility verified for $f ($sum_a)"
+          ls -lh out/
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-windows
+          path: |
+            out/mako-*-windows-*.zip
+            out/mako-*-windows-*-setup.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  # Builds Linux tarballs, .deb, and .rpm packages (amd64 and arm64), verifies
+  # bit-for-bit reproducibility on linux/amd64, and tests installing the .deb.
+  build-linux:
+    needs: [prepare, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout target revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_ref }}
+          persist-credentials: false
+      - name: Set up pinned Go toolchain
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ needs.prepare.outputs.go_version }}
+      - name: Install pinned ggui CLI
+        run: |
+          ./release/repro-build.sh install-ggui "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Build Linux packages and verify reproducibility
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SOURCE_DATE_EPOCH: ${{ needs.prepare.outputs.source_date_epoch }}
+        run: |
+          set -eu
+          mkdir -p out
+          for arch in amd64 arm64; do
+            ./release/repro-build.sh package linux "$arch" "$TAG" "build/$arch"
+            cp "build/$arch"/*.tar.gz "build/$arch"/*.deb "build/$arch"/*.rpm out/
+          done
+
+          # Rebuild linux/amd64 with a fresh Go build cache and verify the
+          # tarball and Debian package match bit for bit. RPM embeds
+          # os.Hostname() in RPMTAG_BUILDHOST via nfpm, so cross-host RPM
+          # reproducibility awaits upstream ggui support.
+          repro_cache="$(mktemp -d)"
+          repro_out="$(mktemp -d)"
+          trap 'rm -rf "$repro_cache" "$repro_out"' EXIT
+          GOCACHE="$repro_cache" ./release/repro-build.sh package linux amd64 "$TAG" "$repro_out"
+          for f in \
+            "mako-${VERSION}-linux-amd64.tar.gz" \
+            "mako_${VERSION}_amd64.deb"
+          do
+            sum_a="$(sha256sum "out/$f" | awk '{print $1}')"
+            sum_b="$(sha256sum "$repro_out/$f" | awk '{print $1}')"
+            if [ "$sum_a" != "$sum_b" ]; then
+              echo "::error::Linux amd64 artifact $f is not reproducible: $sum_a != $sum_b"
+              exit 1
+            fi
+            echo "Reproducibility verified for $f ($sum_a)"
+          done
+          ls -lh out/
+      - name: Test installing the Debian package
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ./out/mako_*_amd64.deb
+          test -x /usr/bin/mako
+          test -f /usr/lib/mako/libggfx_driver.so
+          test -f /usr/share/applications/dev.ironpark.mako.desktop
+          dpkg -s mako | grep -E '^(Version|Maintainer|Homepage)'
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-linux
+          path: |
+            out/*.tar.gz
+            out/*.deb
+            out/*.rpm
+          if-no-files-found: error
+          retention-days: 7
+
+  # Read-only verification of assembled artifacts and release notes for pull
+  # requests and workflow_dispatch dry runs. Holds no write permissions and
+  # never mints Sigstore/GitHub attestations.
+  verify-dry-run:
+    needs: [prepare, build-cli, build-macos, build-windows, build-linux]
+    if: needs.prepare.outputs.publish_mode == 'dry-run'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout target revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Download release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: Verify assembled artifacts, checksums, and release notes
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          for expected in \
+            "mako-${VERSION}-macos-arm64.dmg" \
+            "mako-${VERSION}-macos-amd64.dmg" \
+            "mako-${VERSION}-windows-amd64.zip" \
+            "mako-${VERSION}-windows-amd64-setup.exe" \
+            "mako-${VERSION}-windows-arm64.zip" \
+            "mako-${VERSION}-windows-arm64-setup.exe" \
+            "mako-${VERSION}-linux-amd64.tar.gz" \
+            "mako_${VERSION}_amd64.deb" \
+            "mako-${VERSION}-1.x86_64.rpm" \
+            "mako-${VERSION}-linux-arm64.tar.gz" \
+            "mako_${VERSION}_arm64.deb" \
+            "mako-${VERSION}-1.aarch64.rpm" \
+            "mako-cli-${VERSION}-linux-amd64.tar.gz" \
+            "mako-cli-${VERSION}-linux-arm64.tar.gz" \
+            "mako-cli-${VERSION}-darwin-amd64.tar.gz" \
+            "mako-cli-${VERSION}-darwin-arm64.tar.gz" \
+            "mako-cli-${VERSION}-windows-amd64.zip" \
+            "mako-cli-${VERSION}-windows-arm64.zip"
+          do
+            test -s "dist/$expected" || { echo "::error::missing expected asset dist/$expected"; exit 1; }
+          done
+
+          (
+            cd dist
+            LC_ALL=C
+            for f in *; do
+              [ -f "$f" ] || continue
+              sha256sum -- "$f"
+            done
+          ) > SHA256SUMS
+          test -s SHA256SUMS
+          cat SHA256SUMS
+
+          prev_tag="$(git -c versionsort.suffix=- tag --list 'v*' --sort=-v:refname | grep -Fxv "$TAG" | head -n 1 || true)"
+          echo "prev_tag=${prev_tag:-<none>}"
+          if [ -n "$prev_tag" ]; then
+            {
+              echo "## What's Changed"
+              echo ""
+              git log --no-merges --pretty=format:'* %s (%h)' "${prev_tag}..HEAD"
+              echo ""
+            } > notes.md
+          else
+            {
+              echo "## What's Changed"
+              echo ""
+              git log -n 20 --no-merges --pretty=format:'* %s (%h)' HEAD
+              echo ""
+            } > notes.md
+          fi
+          test -s notes.md
+          cat notes.md
+
+  # Collects all built artifacts, writes checksums and BUILD_INFO.txt, signs and
+  # verifies SLSA v1.0 build provenance via Sigstore, and publishes the GitHub
+  # Release atomically. Runs strictly on v* tag pushes.
+  publish:
+    needs: [prepare, build-cli, build-macos, build-windows, build-linux]
+    if: >-
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      needs.prepare.outputs.publish_mode == 'create'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout target revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Download release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: Write checksums and build manifest
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          COMMIT_SHA: ${{ needs.prepare.outputs.commit_sha }}
+          SOURCE_DATE_EPOCH: ${{ needs.prepare.outputs.source_date_epoch }}
+          GO_VERSION: ${{ needs.prepare.outputs.go_version }}
+          GGUI_VERSION: ${{ needs.prepare.outputs.ggui_version }}
+          GOPROXY: ${{ needs.prepare.outputs.goproxy }}
+          GOSUMDB: ${{ needs.prepare.outputs.gosumdb }}
+          GOAMD64_LINUX: ${{ needs.prepare.outputs.goamd64_linux }}
+          GOAMD64_WINDOWS: ${{ needs.prepare.outputs.goamd64_windows }}
+          GOAMD64_DEFAULT: ${{ needs.prepare.outputs.goamd64_default }}
+          GOARM64_DARWIN: ${{ needs.prepare.outputs.goarm64_darwin }}
+          GOARM64_WINDOWS: ${{ needs.prepare.outputs.goarm64_windows }}
+          GOARM64_LINUX: ${{ needs.prepare.outputs.goarm64_linux }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -eu
+          mkdir -p meta
+          (
+            cd dist
+            LC_ALL=C
+            for f in *; do
+              [ -f "$f" ] || continue
+              sum="$(sha256sum -- "$f")"
+              printf '%s\n' "$sum" > "../meta/$f.sha256"
+              printf '%s\n' "$sum"
+            done
+          ) > meta/SHA256SUMS
+          test -s meta/SHA256SUMS
+          cat meta/SHA256SUMS
+
+          cat > meta/BUILD_INFO.txt <<EOF
+          repository=$REPOSITORY
+          tag=$TAG
+          version=$VERSION
+          commit=$COMMIT_SHA
+          source_date_epoch=$SOURCE_DATE_EPOCH
+          go_version=$GO_VERSION
+          ggui_version=$GGUI_VERSION
+          goproxy=$GOPROXY
+          gosumdb=$GOSUMDB
+          goamd64_linux=$GOAMD64_LINUX
+          goamd64_windows=$GOAMD64_WINDOWS
+          goamd64_default=$GOAMD64_DEFAULT
+          goarm64_darwin=$GOARM64_DARWIN
+          goarm64_windows=$GOARM64_WINDOWS
+          goarm64_linux=$GOARM64_LINUX
+          workflow_run=$RUN_URL
+
+          # Reproduce release packages from commit $COMMIT_SHA:
+          SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH ./release/repro-build.sh install-ggui
+          SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH ./release/repro-build.sh cli linux amd64 $TAG ./out
+          SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH ./release/repro-build.sh package linux amd64 $TAG ./out
+          SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH ./release/repro-build.sh package windows amd64 $TAG ./out
+          EOF
+          cat meta/BUILD_INFO.txt
+      - name: Generate SLSA v1.0 build provenance attestation
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: meta/SHA256SUMS
+      - name: Verify SLSA build provenance and stage Sigstore bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -eu
+          while IFS= read -r line; do
+            file="${line#*  }"
+            gh attestation verify "dist/$file" \
+              --bundle "$BUNDLE" \
+              --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref "$GITHUB_REF" \
+              --deny-self-hosted-runners
+          done < meta/SHA256SUMS
+          cp "$BUNDLE" "meta/mako-${TAG}.sigstore.json"
+      - name: Generate release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          COMMIT_SHA: ${{ needs.prepare.outputs.commit_sha }}
+          ATTESTATION_URL: ${{ steps.attest.outputs.attestation-url }}
+        run: |
+          set -eu
+          prev_tag="$(git -c versionsort.suffix=- tag --list 'v*' --sort=-v:refname | grep -Fxv "$TAG" | head -n 1 || true)"
+
+          api_args=(-f "tag_name=${TAG}" -f "target_commitish=${COMMIT_SHA}")
+          if [ -n "$prev_tag" ]; then
+            api_args+=(-f "previous_tag_name=${prev_tag}")
+          fi
+
+          if ! gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" "${api_args[@]}" --jq '.body' > notes.md 2>/dev/null || [ ! -s notes.md ]; then
+            if [ -n "$prev_tag" ]; then
+              {
+                echo "## What's Changed"
+                echo ""
+                git log --no-merges --pretty=format:'* %s (%h)' "${prev_tag}..HEAD"
+                echo ""
+              } > notes.md
+            else
+              {
+                echo "## What's Changed"
+                echo ""
+                git log -n 20 --no-merges --pretty=format:'* %s (%h)' HEAD
+                echo ""
+              } > notes.md
+            fi
+          fi
+
+          if [ -n "${ATTESTATION_URL:-}" ]; then
+            printf '\nSLSA v1.0 L2 build provenance: [GitHub Attestation](%s)\n' "$ATTESTATION_URL" >> notes.md
+          fi
+          test -s notes.md
+          cat notes.md
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+        run: |
+          set -eu
+          flags=()
+          if [ "$PRERELEASE" = "true" ]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$TAG" dist/* meta/* \
+            --verify-tag \
+            --title "mako ${VERSION}" \
+            --notes-file notes.md \
+            "${flags[@]}"
