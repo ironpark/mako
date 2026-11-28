@@ -26,15 +26,17 @@ func (d *Daemon) availableAgents() []availableAgent {
 		if len(a.Command) == 0 {
 			continue
 		}
-		driver, ok := agents.ByProgram(a.Command[0])
-		if !ok {
-			continue
-		}
-		if _, ok := driver.Driver.(agent.Servers); !ok {
-			continue
-		}
-		if _, ok := driver.Driver.(agent.Prompter); !ok {
-			continue
+		if !a.IsACP() {
+			driver, ok := agents.ByProgram(a.Command[0])
+			if !ok {
+				continue
+			}
+			if _, ok := driver.Driver.(agent.Servers); !ok {
+				continue
+			}
+			if _, ok := driver.Driver.(agent.Prompter); !ok {
+				continue
+			}
 		}
 		available := availableAgent{Name: name, Spawnable: a.AgentAllowed() && d.agentMCPEnabled(nil), Profiles: []availableProfile{}}
 		for _, p := range a.Profiles {
@@ -55,15 +57,17 @@ func (d *Daemon) spawnablePresets() []spawnablePreset {
 		if len(a.Command) == 0 {
 			continue
 		}
-		driver, ok := agents.ByProgram(a.Command[0])
-		if !ok {
-			continue
-		}
-		if _, ok := driver.Driver.(agent.Servers); !ok {
-			continue
-		}
-		if _, ok := driver.Driver.(agent.Prompter); !ok {
-			continue
+		if !a.IsACP() {
+			driver, ok := agents.ByProgram(a.Command[0])
+			if !ok {
+				continue
+			}
+			if _, ok := driver.Driver.(agent.Servers); !ok {
+				continue
+			}
+			if _, ok := driver.Driver.(agent.Prompter); !ok {
+				continue
+			}
 		}
 		if a.AgentAllowed() && d.agentMCPEnabled(nil) {
 			out = append(out, spawnablePreset{
@@ -365,12 +369,19 @@ func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spaw
 	if !ok || len(configured.Command) == 0 {
 		return agentSummary{}, errors.New("unknown agent; use list_agents for available agents")
 	}
-	driver, ok := agents.ByProgram(configured.Command[0])
-	if !ok {
-		return agentSummary{}, errors.New("this agent cannot receive Mako MCP tools")
-	}
-	if _, ok := driver.Driver.(agent.Servers); !ok {
-		return agentSummary{}, errors.New("this agent cannot receive Mako MCP tools")
+	var prompter agent.Prompter
+	if !configured.IsACP() {
+		driver, ok := agents.ByProgram(configured.Command[0])
+		if !ok {
+			return agentSummary{}, errors.New("this agent cannot receive Mako MCP tools")
+		}
+		if _, ok := driver.Driver.(agent.Servers); !ok {
+			return agentSummary{}, errors.New("this agent cannot receive Mako MCP tools")
+		}
+		prompter, ok = driver.Driver.(agent.Prompter)
+		if !ok {
+			return agentSummary{}, errors.New("this agent has no interactive startup prompt")
+		}
 	}
 	var picks *[]string
 	if in.Profile != "" {
@@ -392,13 +403,21 @@ func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spaw
 		return agentSummary{}, err
 	}
 	prompt := projectTaskPrompt(peer.id, in.Prompt)
-	prompter, ok := driver.Driver.(agent.Prompter)
-	if !ok {
-		return agentSummary{}, errors.New("this agent has no interactive startup prompt")
+	openReq := &protocol.OpenSession{Agent: in.Agent, Profile: in.Profile, Project: projectDir, Worktree: worktree}
+	if !configured.IsACP() {
+		openReq.Args = prompter.PromptArgs(prompt)
 	}
-	child, err := d.startSessionAs(ctx, newSessionID(), &protocol.OpenSession{Agent: in.Agent, Profile: in.Profile, Project: projectDir, Worktree: worktree, Args: prompter.PromptArgs(prompt)}, peer.id)
+	child, err := d.startSessionAs(ctx, newSessionID(), openReq, peer.id)
 	if err != nil {
 		return agentSummary{}, err
+	}
+	if configured.IsACP() {
+		if b := d.acpBridge(child.ID()); b != nil {
+			if err := b.sendPrompt(d.ctx, prompt); err != nil {
+				_ = d.closeSession(child.ID())
+				return agentSummary{}, err
+			}
+		}
 	}
 	if d.projectAgents.peer(child.ID()) == nil {
 		_ = d.closeSession(child.ID())

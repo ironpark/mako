@@ -465,7 +465,7 @@ func anyTools(name string) (agent.Tools, string) {
 // Verify reports whether a bound log is present and carries the session's
 // conversation ID, without reading its messages.
 func Verify(info *protocol.SessionInfo, path string) error {
-	a, ok := logsOf(info.GetAgent())
+	a, ok := logsFor(info.GetAgent(), path)
 	return verify(a, ok, info, path)
 }
 
@@ -487,7 +487,7 @@ func verify(a agent.Logs, ok bool, info *protocol.SessionInfo, path string) erro
 // that carry a separate file ID. A missing or replaced bound log is an
 // error.
 func ReadBound(info *protocol.SessionInfo, path string, span Span) (*protocol.Chat, error) {
-	a, ok := logsOf(info.GetAgent())
+	a, ok := logsFor(info.GetAgent(), path)
 	out := &protocol.Chat{Supported: ok, Conversation: info.GetConversationId()}
 	if err := verify(a, ok, info, path); err != nil {
 		return out, err
@@ -506,7 +506,7 @@ func ReadBound(info *protocol.SessionInfo, path string, span Span) (*protocol.Ch
 // subagents, which the session's own read found: its messages alone, read
 // as the driver reads a subagent's log.
 func ReadAgent(info *protocol.SessionInfo, path string, span Span) (*protocol.Chat, error) {
-	a, ok := logsOf(info.GetAgent())
+	a, ok := logsFor(info.GetAgent(), path)
 	out := &protocol.Chat{Supported: ok, Conversation: info.GetConversationId()}
 	if !ok {
 		return out, nil
@@ -609,7 +609,7 @@ func (c *Cache) ReadAgent(info *protocol.SessionInfo, path string, span Span) (*
 // and the subagents the cache keeps scanning as the log grows: a page read
 // would otherwise scan the whole log and every subagent's again.
 func (c *Cache) readSpan(info *protocol.SessionInfo, path string, span Span) (*protocol.Chat, error) {
-	a, ok := logsOf(info.GetAgent())
+	a, ok := logsFor(info.GetAgent(), path)
 	out := &protocol.Chat{Supported: ok, Conversation: info.GetConversationId()}
 	if err := verify(a, ok, info, path); err != nil {
 		return out, err
@@ -642,7 +642,7 @@ func (c *Cache) ReadBound(info *protocol.SessionInfo, path string, span Span) (*
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	a, ok := logsOf(info.GetAgent())
+	a, ok := logsFor(info.GetAgent(), path)
 	if statErr == nil && c.stat != nil && c.chat.GetConversation() == info.GetConversationId() && os.SameFile(c.stat, stat) &&
 		c.stat.Size() == stat.Size() && c.stat.ModTime().Equal(stat.ModTime()) {
 		// A subagent works in a log of its own while the session's is
@@ -700,7 +700,7 @@ func withAgents(chat *protocol.Chat, agents []*protocol.SubAgent) *protocol.Chat
 // ReadUsage is a daemon-verified log's usage alone, read on from where the
 // cache's last read of it stopped.
 func (c *Cache) ReadUsage(info *protocol.SessionInfo, path string) (*protocol.Usage, error) {
-	a, ok := logsOf(info.GetAgent())
+	a, ok := logsFor(info.GetAgent(), path)
 	if err := verify(a, ok, info, path); err != nil {
 		return nil, err
 	}

@@ -84,6 +84,13 @@ func (d *Daemon) deliverNativeMessage(peer *agentPeer, batch []agentMessage) boo
 		return false
 	}
 	info := s.Info()
+	if b := d.acpBridge(peer.id); b != nil {
+		if err := b.sendPrompt(peer.ctx, d.agentPrompt(batch)); err != nil {
+			d.log.Warn("agent messages: acp delivery failed", "session", peer.id, "err", err)
+			return false
+		}
+		return true
+	}
 	if info.GetAgent() == "codex" {
 		return d.deliverViaCodexBridge(peer.ctx, peer.id, d.agentPrompt(batch))
 	}

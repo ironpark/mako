@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/codex"
 	"github.com/ironpark/mako/internal/agents"
 	"github.com/ironpark/mako/internal/agentspec"
@@ -37,6 +38,7 @@ type savedSession struct {
 	Info           *protocol.SessionInfo
 	Request        *protocol.OpenSession
 	TranscriptPath string
+	ACPSessionID   string
 	ParentID       string
 	ParentNodeID   string
 	PluginID       string
@@ -56,6 +58,7 @@ type savedJSON struct {
 	Info           json.RawMessage `json:"info"`
 	Request        json.RawMessage `json:"request"`
 	TranscriptPath string          `json:"transcript_path,omitempty"`
+	ACPSessionID   string          `json:"acp_session_id,omitempty"`
 	ParentID       string          `json:"parent_session,omitempty"`
 	ParentNodeID   string          `json:"parent_node,omitempty"`
 	PluginID       string          `json:"plugin_id,omitempty"`
@@ -79,7 +82,7 @@ func (e savedSession) MarshalJSON() ([]byte, error) {
 		return nil, err
 	}
 	return json.Marshal(savedJSON{
-		Info: info, Request: req, TranscriptPath: e.TranscriptPath,
+		Info: info, Request: req, TranscriptPath: e.TranscriptPath, ACPSessionID: e.ACPSessionID,
 		ParentID: e.ParentID, ParentNodeID: e.ParentNodeID, PluginID: e.PluginID,
 		PinnedRepo: e.PinnedRepo, PinnedRemote: e.PinnedRemote,
 		Sandbox: e.Sandbox,
@@ -92,6 +95,7 @@ func (e *savedSession) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	e.Info, e.Request, e.TranscriptPath = &protocol.SessionInfo{}, &protocol.OpenSession{}, raw.TranscriptPath
+	e.ACPSessionID = raw.ACPSessionID
 	e.ParentID = raw.ParentID
 	e.ParentNodeID = raw.ParentNodeID
 	e.PluginID = raw.PluginID
@@ -182,7 +186,11 @@ func (d *Daemon) loadSessions(dir string) error {
 		entry.Info.State, entry.Info.Busy, entry.Info.ExitCode = protocol.StateStopped, false, nil
 		entry.Info.Status, entry.Info.StatusAt, entry.Info.Approval, entry.Info.AuthError = "", nil, nil, nil
 		if !config.IsSSHNodeID(entryNode) {
-			entry.Info.Caps = agents.Caps(entry.Info.GetAgent())
+			if acp.IsLogPath(entry.TranscriptPath) || entry.ACPSessionID != "" || agentspec.IsACP(entry.Info.GetAgent(), d.agents()) {
+				entry.Info.Caps = acp.Caps
+			} else {
+				entry.Info.Caps = agents.Caps(entry.Info.GetAgent())
+			}
 		}
 		saved.Sessions[id] = entry
 	}
@@ -316,7 +324,13 @@ func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*s
 		}
 	}
 	if prompt != "" {
-		go d.deliverInitialPrompt(s, prompt)
+		if b := d.acpBridge(s.ID()); b != nil {
+			if err := b.sendPrompt(d.ctx, prompt); err != nil {
+				d.log.Warn("initial acp prompt: not sent", "session", s.ID(), "err", err)
+			}
+		} else {
+			go d.deliverInitialPrompt(s, prompt)
+		}
 	}
 	return s, nil
 }
@@ -548,7 +562,9 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	// one: worked out at each start, so a resumed session has its
 	// project's folders as they are now.
 	extraDirs := d.projectDirs(req.GetProject())
-	launch.Command = withProjectDirs(req.GetAgent(), launch.Command, extraDirs)
+	if !launch.IsACP() {
+		launch.Command = withProjectDirs(req.GetAgent(), launch.Command, extraDirs)
+	}
 
 	d.sessionMu.Lock()
 	previous, existed := d.saved[id]
@@ -616,6 +632,15 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	}
 	if parentNode != "" {
 		launch.SetEnv("AGENT_MAKO_PARENT_NODE", parentNode)
+	}
+
+	if launch.IsACP() {
+		s, err := d.startACPSession(ctx, id, req, &launch, previous, existed, parent, parentNode, pluginID, pinnedRepo, pinnedRemote, extraDirs, sandboxHome)
+		if err != nil {
+			return nil, err
+		}
+		startedOK = true
+		return s, nil
 	}
 
 	conversationID, transcriptPath, err := d.conversationFor(ctx, req, &launch, previous, existed, claimed)
@@ -921,10 +946,10 @@ func (d *Daemon) renameSession(id, name string) (*protocol.SessionInfo, error) {
 
 func (d *Daemon) closeSession(id string) error {
 	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
 	entry, ok := d.saved[id]
 	s, live := d.sessions.get(id)
 	if !ok && !live {
+		d.sessionMu.Unlock()
 		return fmt.Errorf("unknown session %q", id)
 	}
 	delete(d.saved, id)
@@ -932,6 +957,7 @@ func (d *Daemon) closeSession(id string) error {
 		if ok {
 			d.saved[id] = entry
 		}
+		d.sessionMu.Unlock()
 		return err
 	}
 	root := entry.Info.GetProject()
@@ -946,11 +972,15 @@ func (d *Daemon) closeSession(id string) error {
 		if p := info.GetWorktree().GetPath(); p != "" {
 			wtPath = p
 		}
-		_ = s.Close()
 		d.sessions.remove(id)
 	}
 	if entry.Sandbox != "" {
 		d.noteSandboxedWorktreeLocked(cmp.Or(wtPath, root))
+	}
+	d.sessionMu.Unlock()
+
+	if live {
+		_ = s.Close()
 	}
 	d.dropCheckpoints(id, root, wtRepo)
 	d.live.forget(id)
@@ -970,14 +1000,15 @@ func (d *Daemon) closeSession(id string) error {
 // attached. It refuses a session that is not resting (restless).
 func (d *Daemon) sleepSession(id string) (*protocol.SessionInfo, error) {
 	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
 	s, live := d.sessions.get(id)
 	entry, kept := d.saved[id]
 	if !live || !kept {
+		d.sessionMu.Unlock()
 		return nil, fmt.Errorf("session %q is not running", id)
 	}
 	info := s.Info()
-	if why := restless(s, info, d.childAtWorkLocked(id)); why != "" {
+	if why := restless(s, info, d.childAtWorkLocked(id), resumable(info) || d.acpSessionResumable(id)); why != "" {
+		d.sessionMu.Unlock()
 		return nil, fmt.Errorf("session %q is not resting: %s", id, why)
 	}
 	next := entry
@@ -988,9 +1019,12 @@ func (d *Daemon) sleepSession(id string) (*protocol.SessionInfo, error) {
 	d.saved[id] = next
 	if err := d.saveSessionsLocked(); err != nil {
 		d.saved[id] = entry
+		d.sessionMu.Unlock()
 		return nil, err
 	}
 	d.sessions.remove(id)
+	d.sessionMu.Unlock()
+
 	_ = s.Close()
 	d.live.forget(id)
 	d.log.Info("session asleep", "id", id, "agent", info.GetAgent())
@@ -1001,11 +1035,11 @@ func (d *Daemon) sleepSession(id string) (*protocol.SessionInfo, error) {
 // must have a conversation to resume, sit at its prompt with nobody
 // attached, and have nothing at work or asked of the user. child says
 // whether a session it started is at work.
-func restless(s *session.Session, info *protocol.SessionInfo, child bool) string {
+func restless(s *session.Session, info *protocol.SessionInfo, child, canResume bool) string {
 	switch {
 	case info.GetState() != protocol.StateRunning:
 		return "not running"
-	case info.GetConversationId() == "" || !resumable(info):
+	case info.GetConversationId() == "" || !canResume:
 		return "no conversation to resume"
 	case protocol.AtWork(info.GetStatus()) || info.GetBusy():
 		return "at work"

@@ -834,3 +834,98 @@ func TestAgentSandboxSettings(t *testing.T) {
 		t.Fatalf("choosing the sandbox lost fast mode: %+v", after["claude"])
 	}
 }
+
+func TestACPAgentSettingsRoundTripAndUI(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	in := map[string]agentspec.Agent{
+		"copilot": {
+			Protocol: agentspec.ProtocolACP,
+			Command:  []string{"copilot", "--acp"},
+			Sandbox:  agentspec.SandboxWorkspace,
+			ACP: &agentspec.ACPSettings{
+				Version:       agentspec.ACPVersion2,
+				AllowFS:       true,
+				AllowTerminal: true,
+				AuthMethod:    "oauth",
+			},
+		},
+		"plain-acp": {
+			Protocol: agentspec.ProtocolACP,
+			Command:  []string{"my-acp"},
+		},
+	}
+	draft1 := draftAgents(in)
+	got, err := applyAgents(draft1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = nil
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	draft2 := draftAgents(got)
+	if !sameAgents(draft1, draft2) {
+		t.Fatalf("ACP draft did not round-trip:\n1=%+v\n2=%+v", draft1, draft2)
+	}
+	cp := got["copilot"]
+	if !cp.IsACP() || cp.ACP == nil || cp.ACP.Version != agentspec.ACPVersion2 || !cp.ACP.AllowFS || !cp.ACP.AllowTerminal || cp.ACP.AuthMethod != "oauth" {
+		t.Fatalf("copilot round-trip = %+v", cp)
+	}
+	if pa := got["plain-acp"]; !pa.IsACP() || pa.ACP != nil {
+		t.Fatalf("plain-acp should omit empty acp settings, got %+v", pa)
+	}
+
+	// Render a custom agent editor, switch Protocol to ACP, and toggle allow_fs.
+	m := newModel(&config.Config{Agents: map[string]agentspec.Agent{
+		"my-acp": {Command: []string{"my-acp", "--stdio"}},
+	}}, "")
+	var row agentDraft
+	for _, r := range ggui.Peek(m.AgentDraft) {
+		if r.Agent == "my-acp" && !r.IsProfile {
+			row = r
+		}
+	}
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(agentEditor(m, row, nil)) }, ggui.Sz(700, 1800))
+	defer p.Close()
+	p.Frame()
+
+	// Before switching to ACP, ACP-specific toggles are hidden.
+	if _, ok := p.Find(Tf("%s acp allow fs", "my-acp")); ok {
+		t.Fatal("ACP options should be hidden for PTY agents")
+	}
+	protoSel, ok := p.Semantics().Find(ggui.RoleSelect, Tf("%s protocol", "my-acp"))
+	if !ok {
+		t.Fatalf("missing protocol selector:\n%s", p.Semantics().String())
+	}
+	p.PerformAction(protoSel.ID, ggui.Action{Kind: ggui.ActionSelect, Text: T("ACP (Agent Client Protocol)")})
+	p.Frame()
+
+	fsSw, ok := p.Find(Tf("%s acp allow fs", "my-acp"))
+	if !ok {
+		t.Fatalf("missing allow_fs switch after selecting ACP:\n%s", p.Semantics().String())
+	}
+	// Custom ACP agents must expose startup Model, Effort, and Permission controls.
+	for _, want := range []string{
+		Tf("%s model", "my-acp"),
+		Tf("%s effort", "my-acp"),
+		Tf("%s permission", "my-acp"),
+	} {
+		if _, ok := p.Find(want); !ok {
+			t.Fatalf("missing startup control %q for custom ACP agent:\n%s", want, p.Semantics().String())
+		}
+	}
+	p.Click(fsSw.Center())
+	p.Frame()
+
+	after, err := applyAgents(ggui.Peek(m.AgentDraft))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !after["my-acp"].IsACP() || after["my-acp"].ACP == nil || !after["my-acp"].ACP.AllowFS || after["my-acp"].ACP.AllowTerminal {
+		t.Fatalf("after toggling ACP in UI, got %+v", after["my-acp"])
+	}
+}

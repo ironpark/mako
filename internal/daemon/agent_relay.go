@@ -451,12 +451,19 @@ func (d *Daemon) takeRelayedSpawn(ctx context.Context, req *protocol.RelaySpawnA
 	if !ok || len(configured.Command) == 0 {
 		return nil, fmt.Errorf("unknown agent %q on %s; use list_agent_profiles(node=...) for available agents", agentName, d.nodeName(d.config().NodeID))
 	}
-	driver, ok := agents.ByProgram(configured.Command[0])
-	if !ok {
-		return nil, errors.New("this agent cannot receive Mako MCP tools")
-	}
-	if _, ok := driver.Driver.(agent.Servers); !ok {
-		return nil, errors.New("this agent cannot receive Mako MCP tools")
+	var prompter agent.Prompter
+	if !configured.IsACP() {
+		driver, ok := agents.ByProgram(configured.Command[0])
+		if !ok {
+			return nil, errors.New("this agent cannot receive Mako MCP tools")
+		}
+		if _, ok := driver.Driver.(agent.Servers); !ok {
+			return nil, errors.New("this agent cannot receive Mako MCP tools")
+		}
+		prompter, ok = driver.Driver.(agent.Prompter)
+		if !ok {
+			return nil, errors.New("this agent has no interactive startup prompt")
+		}
 	}
 	var picks *[]string
 	profileName := req.GetProfile()
@@ -475,23 +482,30 @@ func (d *Daemon) takeRelayedSpawn(ctx context.Context, req *protocol.RelaySpawnA
 	if !d.agentMCPEnabled(picks) {
 		return nil, errors.New("the mako MCP server is disabled for this profile")
 	}
-	prompter, ok := driver.Driver.(agent.Prompter)
-	if !ok {
-		return nil, errors.New("this agent has no interactive startup prompt")
-	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
 	taskPrompt := projectTaskPromptFromNode(parentID, d.nodeName(parentNodeID), promptText)
-	child, err := d.startSessionWithParent(ctx, newSessionID(), &protocol.OpenSession{
+	openReq := &protocol.OpenSession{
 		Agent:   agentName,
 		Profile: profileName,
 		Project: folder,
-		Args:    prompter.PromptArgs(taskPrompt),
-	}, parentID, parentNodeID)
+	}
+	if !configured.IsACP() {
+		openReq.Args = prompter.PromptArgs(taskPrompt)
+	}
+	child, err := d.startSessionWithParent(ctx, newSessionID(), openReq, parentID, parentNodeID)
 	if err != nil {
 		return nil, err
+	}
+	if configured.IsACP() {
+		if b := d.acpBridge(child.ID()); b != nil {
+			if err := b.sendPrompt(d.ctx, taskPrompt); err != nil {
+				_ = d.closeSession(child.ID())
+				return nil, err
+			}
+		}
 	}
 	if d.projectAgents.peer(child.ID()) == nil {
 		_ = d.closeSession(child.ID())

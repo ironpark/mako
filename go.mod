@@ -12,6 +12,7 @@ require (
 	github.com/godbus/dbus/v5 v5.2.2
 	github.com/gorilla/websocket v1.5.3
 	github.com/grandcat/zeroconf v1.0.0
+	github.com/ironpark/acp-go v0.8.0
 	github.com/ironpark/fswatch v0.4.0
 	github.com/ironpark/ggfx v0.3.2
 	github.com/ironpark/ggui v0.9.3

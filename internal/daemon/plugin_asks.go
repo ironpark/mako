@@ -32,7 +32,9 @@ func (a pluginAsks) Choices() []plugin.AgentChoice {
 		installed := ag.Installed()
 		oneShot := false
 		if len(ag.Command) > 0 {
-			if e, ok := agents.Native(name, ag.Command[0]); ok {
+			if ag.IsACP() {
+				oneShot = true
+			} else if e, ok := agents.Native(name, ag.Command[0]); ok {
 				_, oneShot = e.Driver.(agent.OneShot)
 			}
 		}

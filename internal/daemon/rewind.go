@@ -11,6 +11,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/claude"
 	"github.com/ironpark/mako/internal/agent/codex"
 	"github.com/ironpark/mako/internal/agents"
@@ -73,7 +74,8 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 	}
 
 	agentName := info.GetAgent()
-	if agentName != "claude" && agentName != "codex" {
+	isACP := agentspec.IsACP(agentName, d.agents())
+	if agentName != "claude" && agentName != "codex" && !isACP {
 		return nil, fmt.Errorf("conversation rewind is not supported for %q sessions", agentName)
 	}
 
@@ -106,16 +108,19 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 	ctx = rewinding(ctx)
 
 	var (
-		forkedID   string
-		forkedPath string
-		zeroTurns  bool
-		err        error
+		forkedID           string
+		forkedPath         string
+		forkedACPSessionID string
+		zeroTurns          bool
+		err                error
 	)
 
-	switch agentName {
-	case "claude":
+	switch {
+	case isACP:
+		forkedID, forkedPath, forkedACPSessionID, zeroTurns, err = d.rewindACPSession(tctx, sessionID, info, saved, userTurnIdx)
+	case agentName == "claude":
 		forkedID, forkedPath, zeroTurns, err = d.rewindClaudeSession(tctx, info, saved.Sandbox, transcriptPath, req.GetMessageId(), userTurnIdx)
-	case "codex":
+	case agentName == "codex":
 		forkedID, forkedPath, zeroTurns, err = d.rewindCodexSession(tctx, sessionID, info, nextReq, saved.Sandbox, userTurnIdx)
 	}
 	if err != nil {
@@ -152,7 +157,7 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 
 	// The forked conversation is in the sandbox home of a sandboxed
 	// session, where only a session in the sandbox finds it.
-	s, err := d.openForkedSession(ctx, nextReq, forkedName, forkedID, forkedPath, saved.Sandbox, saved.PinnedRepo, saved.PinnedRemote)
+	s, err := d.openForkedSession(ctx, nextReq, forkedName, forkedID, forkedPath, forkedACPSessionID, saved.Sandbox, saved.PinnedRepo, saved.PinnedRemote)
 	if err != nil {
 		return nil, err
 	}
@@ -293,7 +298,7 @@ func (d *Daemon) rewindCodexSession(
 func (d *Daemon) openForkedSession(
 	ctx context.Context,
 	req *protocol.OpenSession,
-	name, conversationID, transcriptPath, sandboxOf string,
+	name, conversationID, transcriptPath, acpSessionID, sandboxOf string,
 	pinnedRepo, pinnedRemote *string,
 ) (*session.Session, error) {
 	if conversationID == "" {
@@ -301,6 +306,10 @@ func (d *Daemon) openForkedSession(
 	}
 	id := newSessionID()
 	nodeID := d.config().NodeID
+	caps := agents.Caps(req.GetAgent())
+	if acpSessionID != "" || agentspec.IsACP(req.GetAgent(), d.agents()) {
+		caps |= acp.Caps
+	}
 	seed := savedSession{
 		Info: &protocol.SessionInfo{
 			Id:             id,
@@ -311,10 +320,11 @@ func (d *Daemon) openForkedSession(
 			ConversationId: conversationID,
 			Name:           name,
 			State:          protocol.StateStopped,
-			Caps:           agents.Caps(req.GetAgent()),
+			Caps:           caps,
 		},
 		Request:        proto.CloneOf(req),
 		TranscriptPath: transcriptPath,
+		ACPSessionID:   acpSessionID,
 		Sandbox:        sandboxOf,
 		PinnedRepo:     cloneStringPtr(pinnedRepo),
 		PinnedRemote:   cloneStringPtr(pinnedRemote),

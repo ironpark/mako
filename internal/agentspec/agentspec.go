@@ -28,6 +28,67 @@ const (
 	PermissionYOLO = "yolo"
 )
 
+// Protocol modes select how Mako drives an agent process.
+const (
+	// ProtocolPTY drives the agent interactively over a PTY (default).
+	ProtocolPTY = ""
+	// ProtocolACP drives the agent over the Agent Client Protocol (ACP)
+	// via stdio JSON-RPC (v2 with automatic fallback to v1).
+	ProtocolACP = "acp"
+)
+
+// ACP protocol version preferences for ACPSettings.Version.
+const (
+	ACPVersionAuto = "auto"
+	ACPVersion1    = "v1"
+	ACPVersion2    = "v2"
+)
+
+// ACPSettings configures Agent Client Protocol behavior for an agent whose
+// Protocol is ProtocolACP.
+type ACPSettings struct {
+	// Version selects protocol negotiation: "" or "auto" tries v2 then falls
+	// back to v1 (cached per binary mtime); "v1" or "v2" pins a single version.
+	Version string `json:"version,omitempty"`
+	// AllowFS opts in to ACP v1 client fs/read_text_file and fs/write_text_file
+	// callbacks (strictly confined to workspace roots and gated by policies).
+	// Off by default.
+	AllowFS bool `json:"allow_fs,omitempty"`
+	// AllowTerminal opts in to ACP v1 client terminal/* callbacks (wrapped in
+	// the session's workspace sandbox and gated by policies). Off by default.
+	AllowTerminal bool `json:"allow_terminal,omitempty"`
+	// AuthMethod names an optional preferred ACP auth method ID when an agent
+	// advertises authentication methods during initialize.
+	AuthMethod string `json:"auth_method,omitempty"`
+}
+
+// EffectiveVersion returns the normalized ACP version preference
+// ("auto", "v1", or "v2"), or an error for an unrecognized value.
+func (s *ACPSettings) EffectiveVersion() (string, error) {
+	if s == nil {
+		return ACPVersionAuto, nil
+	}
+	switch strings.ToLower(strings.TrimSpace(s.Version)) {
+	case "", ACPVersionAuto:
+		return ACPVersionAuto, nil
+	case ACPVersion1, "1":
+		return ACPVersion1, nil
+	case ACPVersion2, "2":
+		return ACPVersion2, nil
+	default:
+		return "", fmt.Errorf("unknown acp.version %q (want %q, %q or %q)", s.Version, ACPVersionAuto, ACPVersion1, ACPVersion2)
+	}
+}
+
+// Clone returns a shallow copy of s, or nil when s is nil.
+func (s *ACPSettings) Clone() *ACPSettings {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	return &cp
+}
+
 // Sandbox modes shared by Agent and Profile configuration.
 const (
 	// SandboxOff runs sessions without the OS sandbox; on a profile it
@@ -101,6 +162,35 @@ type Agent struct {
 	AllowTemplate *bool `json:"allow_template,omitempty"`
 	// Claude holds Claude Code-specific settings.
 	Claude ClaudeSettings `json:"claude,omitzero"`
+	// Protocol selects how Mako communicates with the agent: "" (default PTY)
+	// or "acp" (Agent Client Protocol via stdio).
+	Protocol string `json:"protocol,omitempty"`
+	// ACP holds Agent Client Protocol settings when Protocol is "acp".
+	ACP *ACPSettings `json:"acp,omitempty"`
+}
+
+// IsACP reports whether this agent uses the Agent Client Protocol.
+func (a Agent) IsACP() bool {
+	return strings.EqualFold(strings.TrimSpace(a.Protocol), ProtocolACP)
+}
+
+// ValidateProtocol checks that Protocol and ACP settings are valid.
+func (a Agent) ValidateProtocol() error {
+	switch strings.ToLower(strings.TrimSpace(a.Protocol)) {
+	case ProtocolPTY:
+		return nil
+	case ProtocolACP:
+		_, err := a.ACP.EffectiveVersion()
+		return err
+	default:
+		return fmt.Errorf("unknown protocol %q (want %q or %q)", a.Protocol, ProtocolPTY, ProtocolACP)
+	}
+}
+
+// IsACP reports whether agent name is configured to use the Agent Client Protocol.
+func IsACP(name string, configured map[string]Agent) bool {
+	a, ok := Lookup(name, configured)
+	return ok && a.IsACP()
 }
 
 // AgentAllowed reports whether models/agents may spawn this agent's default configuration via MCP.
@@ -367,6 +457,20 @@ type Launch struct {
 	// Sandbox is the sandbox the session runs in: SandboxWorkspace or
 	// SandboxWorkspaceSSH, or "" for none.
 	Sandbox string
+	// Protocol is the resolved agent communication protocol ("" or "acp").
+	Protocol string
+	// ACP holds resolved ACP settings when Protocol == ProtocolACP.
+	ACP *ACPSettings
+	// Model, Effort, and Permission record the resolved startup preferences
+	// so protocol-driven agents (such as ACP) can apply them over RPC.
+	Model      string
+	Effort     string
+	Permission string
+}
+
+// IsACP reports whether this launch uses the Agent Client Protocol.
+func (l Launch) IsACP() bool {
+	return strings.EqualFold(strings.TrimSpace(l.Protocol), ProtocolACP)
 }
 
 // ResolveOptions overrides a profile's or agent's model, effort, fast mode,
@@ -406,6 +510,9 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 	if len(a.Command) == 0 {
 		return Launch{}, fmt.Errorf("agent %q has an empty command", name)
 	}
+	if err := a.ValidateProtocol(); err != nil {
+		return Launch{}, fmt.Errorf("agent %q: %w", name, err)
+	}
 	var p Profile
 	if profile != "" {
 		if p, ok = a.Profile(profile); !ok {
@@ -443,25 +550,28 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 
 	effectiveModel := cmp.Or(opts.Model, p.Model, a.Model)
 	effectiveEffort := cmp.Or(opts.Effort, p.Effort, a.Effort)
+	isACP := a.IsACP()
 	var yoloDriver agent.YoloFlag
 	var permDriver agent.PermissionFlag
 	var commitSigDriver agent.CommitSignatureFlag
 	var fastDriver agent.FastFlag
-	if e, ok := agents.Native(name, path); ok {
-		if norm, ok := e.Driver.(agent.ModelEffortNormalizer); ok {
-			effectiveModel, effectiveEffort = norm.NormalizeModelEffort(effectiveModel, effectiveEffort)
-		}
-		if yf, ok := e.Driver.(agent.YoloFlag); ok {
-			yoloDriver = yf
-		}
-		if pf, ok := e.Driver.(agent.PermissionFlag); ok {
-			permDriver = pf
-		}
-		if csf, ok := e.Driver.(agent.CommitSignatureFlag); ok {
-			commitSigDriver = csf
-		}
-		if ff, ok := e.Driver.(agent.FastFlag); ok {
-			fastDriver = ff
+	if !isACP {
+		if e, ok := agents.Native(name, path); ok {
+			if norm, ok := e.Driver.(agent.ModelEffortNormalizer); ok {
+				effectiveModel, effectiveEffort = norm.NormalizeModelEffort(effectiveModel, effectiveEffort)
+			}
+			if yf, ok := e.Driver.(agent.YoloFlag); ok {
+				yoloDriver = yf
+			}
+			if pf, ok := e.Driver.(agent.PermissionFlag); ok {
+				permDriver = pf
+			}
+			if csf, ok := e.Driver.(agent.CommitSignatureFlag); ok {
+				commitSigDriver = csf
+			}
+			if ff, ok := e.Driver.(agent.FastFlag); ok {
+				fastDriver = ff
+			}
 		}
 	}
 	agentArgs, profileArgs := a.Args, p.Args
@@ -498,13 +608,21 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 	for _, arg := range combinedArgs {
 		command = append(command, expand(arg, lookup))
 	}
-	command = append(command, modelArgs(name, path, effectiveModel)...)
-	command = append(command, effortArgs(name, path, effectiveEffort)...)
+	if !isACP {
+		command = append(command, modelArgs(name, path, effectiveModel)...)
+		command = append(command, effortArgs(name, path, effectiveEffort)...)
+	}
 
 	launch := Launch{ContextServers: p.ContextServers,
-		Command: command,
-		Env:     merged,
-		Sandbox: effectiveSandbox}
+		Command:    command,
+		Env:        merged,
+		Sandbox:    effectiveSandbox,
+		Protocol:   strings.ToLower(strings.TrimSpace(a.Protocol)),
+		ACP:        a.ACP.Clone(),
+		Model:      effectiveModel,
+		Effort:     effectiveEffort,
+		Permission: effectivePerm,
+	}
 	if effectivePerm == PermissionYOLO {
 		if yoloDriver != nil {
 			yoloDriver.WithYolo(&launch.Launch)

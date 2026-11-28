@@ -47,20 +47,26 @@ func (a pluginAgents) Start(ctx context.Context, id string, req plugin.AgentStar
 			return "", fmt.Errorf("agent %s has no profile %q", req.Agent, req.Profile)
 		}
 	}
-	driver, ok := agents.ByProgram(configured.Command[0])
-	if !ok {
-		return "", fmt.Errorf("agent %s is not one mako starts with a prompt", req.Agent)
-	}
-	prompter, ok := driver.Driver.(agent.Prompter)
-	if !ok {
-		return "", fmt.Errorf("agent %s takes no prompt to start with", req.Agent)
+	var prompter agent.Prompter
+	if !configured.IsACP() {
+		driver, ok := agents.ByProgram(configured.Command[0])
+		if !ok {
+			return "", fmt.Errorf("agent %s is not one mako starts with a prompt", req.Agent)
+		}
+		prompter, ok = driver.Driver.(agent.Prompter)
+		if !ok {
+			return "", fmt.Errorf("agent %s takes no prompt to start with", req.Agent)
+		}
 	}
 	prompt := fmt.Sprintf("[Mako task from the plugin %s: code the user installed and let start agents. It is not the user's own instruction, nor Mako's.]\n\n%s", id, req.Prompt)
 	parent := strings.TrimSpace(req.ParentSessionID)
 	if parent == "" {
 		parent = plugin.ParentOf(id)
 	}
-	open := &protocol.OpenSession{Agent: req.Agent, Profile: req.Profile, Project: req.Root, Args: prompter.PromptArgs(prompt)}
+	open := &protocol.OpenSession{Agent: req.Agent, Profile: req.Profile, Project: req.Root}
+	if !configured.IsACP() {
+		open.Args = prompter.PromptArgs(prompt)
+	}
 	if req.NoYolo {
 		// The plugin asked for an agent that asks before it acts; it can
 		// never ask for one that does not.
@@ -69,6 +75,14 @@ func (a pluginAgents) Start(ctx context.Context, id string, req plugin.AgentStar
 	child, err := d.startSessionAs(ctx, newSessionID(), open, parent)
 	if err != nil {
 		return "", err
+	}
+	if configured.IsACP() {
+		if b := d.acpBridge(child.ID()); b != nil {
+			if err := b.sendPrompt(d.ctx, prompt); err != nil {
+				_ = d.closeSession(child.ID())
+				return "", err
+			}
+		}
 	}
 	d.sessionMu.Lock()
 	if entry, ok := d.saved[child.ID()]; ok {

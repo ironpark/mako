@@ -165,7 +165,15 @@ func (d *Daemon) checkSandbox(id, agentName, mode string, roots []string) error 
 	if err := sandbox.Supported(); err != nil {
 		return err
 	}
-	_, home, err := agentspec.SandboxHomeEnv(agentName)
+	var (
+		home string
+		err  error
+	)
+	if agentspec.IsACP(agentName, d.agents()) {
+		_, home, err = agentspec.ACPSandboxHomeEnv(agentName)
+	} else {
+		_, home, err = agentspec.SandboxHomeEnv(agentName)
+	}
 	if err != nil {
 		return fmt.Errorf("workspace sandbox: %w", err)
 	}
@@ -289,6 +297,9 @@ func (d *Daemon) withSandboxHome(agentName string, launch *agentspec.Launch) (st
 			return "", agentspec.ApplyIsolatedHome(agentName, launch)
 		}
 		return "", nil
+	}
+	if launch.IsACP() {
+		return agentspec.ApplyACPSandboxHome(agentName, launch)
 	}
 	return agentspec.ApplySandboxHome(agentName, launch)
 }

@@ -280,6 +280,46 @@ func SandboxHomeEnv(name string) (map[string]string, string, error) {
 	return env, dir, nil
 }
 
+// ACPSandboxHomeEnv returns isolated XDG environment variables and the sandbox
+// home directory under SandboxHomeBase for a custom ACP agent named name.
+// It makes nothing; ApplyACPSandboxHome creates the directories.
+func ACPSandboxHomeEnv(name string) (map[string]string, string, error) {
+	if !ValidName(name) || strings.ContainsAny(name, `/\`) || name == "." || name == ".." {
+		return nil, "", fmt.Errorf("invalid agent name %q", name)
+	}
+	base, err := SandboxHomeBase()
+	if err != nil {
+		return nil, "", err
+	}
+	dir := filepath.Join(base, "acp-"+name)
+	env := map[string]string{
+		"XDG_CONFIG_HOME": filepath.Join(dir, ".config"),
+		"XDG_DATA_HOME":   filepath.Join(dir, ".local", "share"),
+		"XDG_STATE_HOME":  filepath.Join(dir, ".local", "state"),
+		"XDG_CACHE_HOME":  filepath.Join(dir, ".cache"),
+	}
+	return env, dir, nil
+}
+
+// ApplyACPSandboxHome creates and applies the sandbox XDG home for a custom
+// ACP agent launch, returning the sandbox home directory.
+func ApplyACPSandboxHome(name string, l *Launch) (string, error) {
+	env, dir, err := ACPSandboxHomeEnv(name)
+	if err != nil || dir == "" {
+		return "", err
+	}
+	for _, sub := range []string{dir, env["XDG_CONFIG_HOME"], env["XDG_DATA_HOME"], env["XDG_STATE_HOME"], env["XDG_CACHE_HOME"]} {
+		if err := homefs.MkdirAll(sub, 0o700); err != nil {
+			return "", fmt.Errorf("agent %q sandbox home: %w", name, err)
+		}
+	}
+	if l.Env == nil {
+		l.Env = map[string]string{}
+	}
+	maps.Copy(l.Env, env)
+	return dir, nil
+}
+
 // ApplySandboxHome points agent name's settings and conversation data at
 // its sandbox home (SandboxHomeEnv), in place of the user's or the
 // isolated one, makes it, and returns it; "" for an agent whose home Mako

@@ -129,7 +129,7 @@ type conversation struct {
 
 // trackConversation follows s's conversation for as long as it runs.
 func (d *Daemon) trackConversation(s *session.Session) {
-	if !transcript.Supported(s.Agent()) {
+	if !transcript.SupportedFor(s.Agent(), s.TranscriptPath()) {
 		return
 	}
 	ctx := d.ctx
@@ -194,6 +194,11 @@ func (c *conversations) due() (due, unseen, live []*session.Session, ok bool) {
 		default:
 		}
 		live = append(live, s)
+		if s.IsHeadless() {
+			// Headless sessions (such as ACP) bind their conversation ID and
+			// Mako-owned JSONL path directly without a PTY process to scan.
+			continue
+		}
 		if conv.seq > 0 {
 			if conv.unseen != "" {
 				unseen = append(unseen, s)
@@ -471,7 +476,7 @@ func (d *Daemon) chatForSession(ctx context.Context, s *session.Session, span tr
 
 // chatForSaved reads span of a stopped or asleep saved session's conversation.
 func (d *Daemon) chatForSaved(ctx context.Context, info *protocol.SessionInfo, saved savedSession, span transcript.Span) (*protocol.Chat, error) {
-	if !transcript.Supported(info.GetAgent()) || config.IsSSHNodeID(info.GetNodeId()) {
+	if !transcript.SupportedFor(info.GetAgent(), saved.TranscriptPath) || config.IsSSHNodeID(info.GetNodeId()) {
 		return &protocol.Chat{Supported: false}, nil
 	}
 	if saved.TranscriptPath != "" {

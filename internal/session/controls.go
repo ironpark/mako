@@ -43,11 +43,23 @@ func (s *Session) controlsLocked() *protocol.AgentControls {
 	if s.state == protocol.StateExited {
 		return c
 	}
+	if len(c.GetModes()) == 0 && len(s.dynamicModes) > 0 {
+		if c == nil {
+			c = &protocol.AgentControls{}
+		}
+		c.Modes = slices.Clone(s.dynamicModes)
+	}
 	if len(c.GetModels()) == 0 && len(s.dynamicModels) > 0 {
 		if c == nil {
 			c = &protocol.AgentControls{}
 		}
 		c.Models = slices.Clone(s.dynamicModels)
+	}
+	if len(c.GetEfforts()) == 0 && len(s.dynamicEfforts) > 0 {
+		if c == nil {
+			c = &protocol.AgentControls{}
+		}
+		c.Efforts = slices.Clone(s.dynamicEfforts)
 	}
 	if s.fastModeSupported {
 		if c == nil {
@@ -65,8 +77,8 @@ func (s *Session) controls() *protocol.AgentControls {
 }
 
 // SetDynamicModels records dynamically discovered model IDs (e.g. from
-// agent.ModelCatalog) for agents whose static Models() list is empty,
-// notifying listeners when the list changes.
+// agent.ModelCatalog or ACP config options) for agents whose static Models()
+// list is empty, notifying listeners when the list changes.
 func (s *Session) SetDynamicModels(models []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -74,6 +86,30 @@ func (s *Session) SetDynamicModels(models []string) {
 		return
 	}
 	s.dynamicModels = slices.Clone(models)
+	s.changedLocked()
+}
+
+// SetDynamicModes records dynamically discovered permission/operating modes
+// (e.g. from ACP session modes/config options), notifying listeners on change.
+func (s *Session) SetDynamicModes(modes []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state == protocol.StateExited || slices.Equal(s.dynamicModes, modes) {
+		return
+	}
+	s.dynamicModes = slices.Clone(modes)
+	s.changedLocked()
+}
+
+// SetDynamicEfforts records dynamically discovered reasoning effort options
+// (e.g. from ACP config options), notifying listeners on change.
+func (s *Session) SetDynamicEfforts(efforts []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state == protocol.StateExited || slices.Equal(s.dynamicEfforts, efforts) {
+		return
+	}
+	s.dynamicEfforts = slices.Clone(efforts)
 	s.changedLocked()
 }
 

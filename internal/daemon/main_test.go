@@ -12,6 +12,10 @@ import (
 // for by the user's SSH key, which would let the tests' daemons in to each
 // other and list keys the tests did not.
 func TestMain(m *testing.M) {
+	if mode := os.Getenv("MAKO_TEST_ACP_SERVER"); mode != "" {
+		runFakeACPTestServer(mode)
+		os.Exit(0)
+	}
 	home, err := os.MkdirTemp("", "mako-daemon-test-")
 	if err != nil {
 		panic(err)

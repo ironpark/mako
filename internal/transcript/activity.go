@@ -52,7 +52,7 @@ type ActivityState struct {
 }
 
 func (a *Activity) Read(info *protocol.SessionInfo, path string) (ActivityState, error) {
-	logs, ok := logsOf(info.GetAgent())
+	logs, ok := logsFor(info.GetAgent(), path)
 	if err := verify(logs, ok, info, path); err != nil {
 		return ActivityState{}, err
 	}
