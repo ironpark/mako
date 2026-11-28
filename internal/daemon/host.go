@@ -1014,10 +1014,14 @@ func (h *sessionHost) draftLocked(origin *protocol.HostOrigin, text string) uint
 	return h.emitLocked(origin, &protocol.HostEvent{Body: &protocol.HostEvent_Draft{Draft: dr}})
 }
 
-// clearDraftLocked empties the draft origin's front-end wrote last.
-func (h *sessionHost) clearDraftLocked(origin *protocol.HostOrigin) uint64 {
+// clearDraftLocked empties the draft origin's front-end wrote last, or an
+// adopted draft matching the prompt text just sent.
+func (h *sessionHost) clearDraftLocked(origin *protocol.HostOrigin, sent string) uint64 {
 	dr := h.state.GetDraft()
-	if dr.GetText() == "" || dr.GetClientId() != origin.GetClientId() {
+	if dr.GetText() == "" {
+		return 0
+	}
+	if dr.GetClientId() != origin.GetClientId() && dr.GetText() != sent {
 		return 0
 	}
 	return h.draftLocked(origin, "")
@@ -1057,7 +1061,7 @@ func (h *sessionHost) sendPrompt(ctx context.Context, origin *protocol.HostOrigi
 	}
 	res := &protocol.SessionActionResult{Seq: h.emitLocked(origin, &protocol.HostEvent{Body: &protocol.HostEvent_Prompt{Prompt: &protocol.HostPrompt{Text: text}}})}
 	if p.GetClearDraft() {
-		if seq := h.clearDraftLocked(origin); seq != 0 {
+		if seq := h.clearDraftLocked(origin, text); seq != 0 {
 			res.Seq = seq
 		}
 	}
@@ -1088,7 +1092,7 @@ func (h *sessionHost) queuePrompt(origin *protocol.HostOrigin, text string, keys
 	h.queue = append(h.queue, hostQueued{item: item, keys: keys})
 	res := &protocol.SessionActionResult{Queued: true, Seq: h.queueChangedLocked(origin)}
 	if clearDraft {
-		if seq := h.clearDraftLocked(origin); seq != 0 {
+		if seq := h.clearDraftLocked(origin, text); seq != 0 {
 			res.Seq = seq
 		}
 	}

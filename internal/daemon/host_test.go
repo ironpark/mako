@@ -470,6 +470,41 @@ func TestSessionHostSubmitsAPromptWithNoKeys(t *testing.T) {
 	})
 }
 
+// Submitting an adopted draft from another client clears the host draft when
+// the text matches, while preserving a newer unrelated draft written by
+// another client.
+func TestSessionHostClearDraftOnAdoptedHandoff(t *testing.T) {
+	d := meshDaemon(t, "host-handoff")
+	addSessionOf(t, d, "agent", "claude")
+	s, _ := d.sessions.get("agent")
+	c := dialDaemon(t, d)
+
+	phone := followHost(t, dialDaemon(t, d), &protocol.SubscribeSession{SessionId: "agent", ClientId: "phone"}, nil)
+	phone.until("initial state", func(st *protocol.HostState) bool { return st.GetInfo().GetId() == "agent" })
+
+	// Phone writes a draft; desktop adopts it and submits without editing.
+	act(t, c, &protocol.SessionAction{SessionId: "agent", ClientId: "phone", ClientSeq: 1, Action: &protocol.SessionAction_SetDraft{SetDraft: &protocol.HostSetDraft{Text: "handoff prompt"}}})
+	phone.until("phone draft", func(st *protocol.HostState) bool { return st.GetDraft().GetText() == "handoff prompt" })
+
+	act(t, c, &protocol.SessionAction{SessionId: "agent", ClientId: "desk", ClientSeq: 1, Action: &protocol.SessionAction_SendPrompt{SendPrompt: &protocol.HostSendPrompt{Text: "handoff prompt", ClearDraft: true}}})
+	phone.until("adopted draft cleared", func(st *protocol.HostState) bool { return st.GetDraft().GetText() == "" })
+
+	// If phone wrote a newer unrelated draft, desktop sending a different
+	// prompt must not clear phone's draft.
+	act(t, c, &protocol.SessionAction{SessionId: "agent", ClientId: "phone", ClientSeq: 2, Action: &protocol.SessionAction_SetDraft{SetDraft: &protocol.HostSetDraft{Text: "phone newer draft"}}})
+	phone.until("phone newer draft", func(st *protocol.HostState) bool { return st.GetDraft().GetText() == "phone newer draft" })
+
+	act(t, c, &protocol.SessionAction{SessionId: "agent", ClientId: "desk", ClientSeq: 2, Action: &protocol.SessionAction_SendPrompt{SendPrompt: &protocol.HostSendPrompt{Text: "other prompt", ClearDraft: true}}})
+	if got := heldHost(t, d, s).snapshot().GetDraft().GetText(); got != "phone newer draft" {
+		t.Fatalf("unrelated phone draft = %q, want %q", got, "phone newer draft")
+	}
+
+	// Queuing an adopted draft with clear_draft also clears it.
+	s.SetStatus(protocol.AgentWorking)
+	act(t, c, &protocol.SessionAction{SessionId: "agent", ClientId: "desk", ClientSeq: 3, Action: &protocol.SessionAction_SendPrompt{SendPrompt: &protocol.HostSendPrompt{Text: "phone newer draft", Queue: true, ClearDraft: true}}})
+	phone.until("queued adopted draft cleared", func(st *protocol.HostState) bool { return st.GetDraft().GetText() == "" })
+}
+
 // A host refuses what it could not take whole or safely: a prompt or keys
 // too long, a queued prompt that would end a paste, a front-end's ID from
 // elsewhere, and an approval of another session.
