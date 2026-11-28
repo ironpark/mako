@@ -12,7 +12,7 @@ import (
 	"sync"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/pkg/fsutil"
+	"github.com/ironpark/mako/internal/homefs"
 )
 
 // agy takes hooks from no command line, only from the hooks.json files of
@@ -129,7 +129,7 @@ func loadSettingsObject(raw string, env map[string]string) (map[string]any, bool
 			}
 		}
 		var err error
-		body, err = os.ReadFile(p)
+		body, err = homefs.ReadFile(p)
 		if err != nil {
 			return nil, false
 		}
@@ -150,7 +150,7 @@ func writeHooks(path, hook string) error {
 	defer hooksMu.Unlock()
 
 	doc := map[string]json.RawMessage{}
-	body, err := os.ReadFile(path)
+	body, err := homefs.ReadFile(path)
 	switch {
 	case err == nil:
 		// agy reads a file saved with a byte-order mark too.
@@ -189,10 +189,10 @@ func writeHooks(path, hook string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := homefs.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return fsutil.Write(path, append(out, '\n'))
+	return homefs.Write(path, append(out, '\n'))
 }
 
 // hookEntry is mako's entry in hooks.json: hook on each event, the event
@@ -311,14 +311,18 @@ func (*Agent) IsSubAgent(parentID, parentLog, childID, childLog string) bool {
 		//    under the parent conversation's brain directory for every subagent
 		//    and swarm worker (including workers inheriting the parent workspace).
 		subMeta := filepath.Join(brainDir, parentID, ".system_generated", "subagents", childID+".json")
-		if _, err := os.Stat(subMeta); err == nil {
-			return true
+		if homefs.CheckConfined(subMeta) == nil {
+			if _, err := homefs.Stat(subMeta); err == nil {
+				return true
+			}
 		}
 		// 2. Secondary signal: swarm/members.json lists every swarm member's
 		//    conversation_id under the parent conversation.
 		membersPath := filepath.Join(brainDir, parentID, ".system_generated", "swarm", "members.json")
-		if body, err := os.ReadFile(membersPath); err == nil && bytes.Contains(body, []byte(`"`+childID+`"`)) {
-			return true
+		if homefs.CheckConfined(membersPath) == nil {
+			if body, err := homefs.ReadFile(membersPath); err == nil && bytes.Contains(body, []byte(`"`+childID+`"`)) {
+				return true
+			}
 		}
 	}
 	// 3. Fallback: a worker/subagent transcript starts with a SYSTEM_MESSAGE
@@ -354,7 +358,10 @@ func brainDirFromLog(logPath string) string {
 }
 
 func firstLineHasParentSender(path, parentID string) bool {
-	f, err := os.Open(path)
+	if homefs.CheckConfined(path) != nil {
+		return false
+	}
+	f, err := homefs.Open(path)
 	if err != nil {
 		return false
 	}

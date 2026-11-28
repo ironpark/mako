@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -18,6 +19,18 @@ import (
 	"github.com/ironpark/mako/internal/protocol"
 )
 
+// agentCLICredentials resolves the calling session's ID and bearer token from
+// an explicit MAKO_AGENT_MCP_TOKEN override (for legacy callers/tests) or from
+// the session's 0600 token file beside socket.
+func agentCLICredentials(socket string) (sessionID, token string) {
+	sessionID = cmp.Or(os.Getenv("AGENT_MAKO_SESSION"), os.Getenv("MAKO_SESSION"))
+	if sessionID == "" {
+		return "", ""
+	}
+	token = cmp.Or(os.Getenv(agentMCPTokenEnv), readAgentToken(socket, sessionID))
+	return sessionID, token
+}
+
 // runAgentMsg implements the `mako-msg` CLI for background message waiting and
 // messaging from any agent's shell (e.g., Claude Code Bash(run_in_background)).
 func runAgentMsg(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -29,13 +42,9 @@ func runAgentMsg(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	sub := args[1]
 	rest := args[2:]
 
-	sessionID := os.Getenv("AGENT_MAKO_SESSION")
-	if sessionID == "" {
-		sessionID = os.Getenv("MAKO_SESSION")
-	}
-	token := os.Getenv(agentMCPTokenEnv)
+	sessionID, token := agentCLICredentials(socket)
 	if sessionID == "" || token == "" {
-		fmt.Fprintln(stderr, "mako-msg: missing AGENT_MAKO_SESSION / MAKO_AGENT_MCP_TOKEN in environment")
+		fmt.Fprintln(stderr, "mako-msg: missing AGENT_MAKO_SESSION or session token")
 		return 1
 	}
 
@@ -254,13 +263,9 @@ func runAgentPlugin(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 		return 0
 	}
 
-	sessionID := os.Getenv("AGENT_MAKO_SESSION")
-	if sessionID == "" {
-		sessionID = os.Getenv("MAKO_SESSION")
-	}
-	token := os.Getenv(agentMCPTokenEnv)
+	sessionID, token := agentCLICredentials(socket)
 	if sessionID == "" || token == "" {
-		fmt.Fprintln(stderr, "mako-plugin: missing AGENT_MAKO_SESSION / MAKO_AGENT_MCP_TOKEN in environment")
+		fmt.Fprintln(stderr, "mako-plugin: missing AGENT_MAKO_SESSION or session token")
 		return 1
 	}
 	allowEnv := pluginEnvFilter()
@@ -597,13 +602,9 @@ func runAgentProject(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	sessionID := os.Getenv("AGENT_MAKO_SESSION")
-	if sessionID == "" {
-		sessionID = os.Getenv("MAKO_SESSION")
-	}
-	token := os.Getenv(agentMCPTokenEnv)
+	sessionID, token := agentCLICredentials(socket)
 	if sessionID == "" || token == "" {
-		fmt.Fprintln(stderr, "mako-project: missing AGENT_MAKO_SESSION / MAKO_AGENT_MCP_TOKEN in environment")
+		fmt.Fprintln(stderr, "mako-project: missing AGENT_MAKO_SESSION or session token")
 		return 1
 	}
 

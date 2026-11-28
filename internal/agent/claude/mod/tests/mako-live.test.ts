@@ -379,3 +379,37 @@ test('a suggestion update the daemon refused goes out again', async ($, on) => {
 
   await $.session.end(END_INPUT)
 })
+
+test('reads session live token from live-tokens/<sha256[:16]> when MAKO_LIVE_TOKEN is unset', async ($, on) => {
+  const clock = mock.clock(on)
+  mock.env(on, {
+    MAKO_SESSION: 'sess-1',
+    MAKO_LIVE_SOCKET: '/var/run/mako/live.sock',
+  })
+
+  const readPaths: string[] = []
+  const tokensSent: string[] = []
+
+  on('session.start', () => ({ cwd: '/work' }))
+  on('session.end', () => ({ sessionId: 'sess-1' }))
+  on('command.register', () => ({ value: undefined }) as any)
+  on('ui.status', () => ({ value: undefined }))
+  on('fs.read', (_$, e) => {
+    readPaths.push(String(e.path))
+    return { value: 'file-secret-tok\n' }
+  })
+  on('http.fetch', (_$, e) => {
+    const body = JSON.parse(String(e.init?.body ?? '{}'))
+    if (body.token) {
+      tokensSent.push(body.token)
+    }
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ has_messages: false }) } }
+  })
+
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  await clock.advance(100)
+  await $.session.end(END_INPUT)
+
+  expect(readPaths).toEqual(['/var/run/mako/live-tokens/abe633f3a47a2758174eabe9160daf36'])
+  expect(tokensSent).toEqual(['file-secret-tok'])
+})

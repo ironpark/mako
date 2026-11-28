@@ -27,6 +27,7 @@ and this document describes how the messages are used.
 - [Routing across the mesh](#routing-across-the-mesh)
 - [Message reference](#message-reference)
 - [Attach streams](#attach-streams)
+- [Session host](#session-host)
 - [Discovery](#discovery)
 - [The mesh over libp2p](#the-mesh-over-libp2p)
 - [Compatibility](#compatibility)
@@ -255,9 +256,10 @@ error { message: "unknown session \"7f3a…\"", code: "" }
 
 | Code | Meaning |
 |---|---|
-| `changed` | A `write_file` was refused because the file changed since the writer read it. |
+| `changed` | A `write_file` was refused because the file changed since the writer read it, or a `repo_trust` `trust` because the file changed since it was shown (revision 55). |
 | `unsupported` | The daemon does not know the request's type; it predates the caller. |
 | `no_plugin` | A `watch_block` or `block_event` of a plugin the node does not have, or a node that runs no plugins: asking again changes nothing until the plugin is installed (revision 31). |
+| `not_taken` | A `session_action` that the session's host refused: it changed nothing, and sending it again changes nothing either (revision 54). Any other error of a `session_action`, as one from a daemon that passed it on, may come after the host took it. |
 
 From revision 34, the plugin store's refusals, and a plugin enabled while
 it is blocked, carry a code and `args`, what its sentence names, in
@@ -527,6 +529,8 @@ is polled as before.
 | `send` | `Send` | `session_info` | Types into the session without attaching: `text` pasted, bracketed when its program asked for that, then `keys` as they are, such as `\r` to submit. A `text` holding a paste's end marker is refused. With `text`, an agent that shows a view over its own prompt (Claude Code's or Codex's subagent, transcript, or agents list) is first taken back to that prompt, as its screen shows, so the text reaches the agent itself. |
 | `configure_agent` | `ConfigureAgent` | `session_info` | Sets what is given of the session's agent, as `SessionInfo.controls` offers: `mode`, by the key that moves its permission mode on, pressed at its prompt until its screen names the mode; `model` and `effort`, by its own commands typed there (Claude Code's `/model` and `/effort`, which it also keeps as the user's defaults); and `fast_mode` (revision 52), toggling session/thread-scoped Codex Fast Mode via its managed app-server bridge without mutating global Codex config. Refused for a value not offered, or a mode the agent does not reach. |
 | `goal_action` | `GoalAction` | `session_info` | Sets, edits, or clears a session's tracked long-running goal (`action`: `set`, `edit`, or `clear`; `objective` for `set`/`edit`). Uses `thread/goal/set` and `thread/goal/clear` on managed Codex app-server sessions and `/goal` commands at an idle prompt on Claude Code sessions. Routed by `node_id`. Revision 51. |
+| `subscribe_session` | `SubscribeSession` | `host_subscribed`, then `host_event`, a stream | Follows the session's host: its info, conversation, draft, queue and front-ends, with what a front-end missed replayed when it comes back. See [Session host](#session-host). Routed by `node_id`. Revision 54. |
+| `session_action` | `SessionAction` | `session_action_result` | Changes the session's host: sets its draft, sends or queues a prompt, cancels a queued one, or answers an approval, each action taken once. See [Session host](#session-host). Routed by `node_id`. Revision 54. |
 | `sleep_session` | `SleepSession` | `session_info` | Stops the program of a session whose agent rests, to free what it holds: running, with a `conversation_id` its agent resumes natively, not at work, waiting on nothing of the user's (`approval`, `dialog`, status `waiting`), with no background task running, no subagent at work and no session it started at work, and nothing attached to its terminal. The session stays, `stopped`, and the next `attach` starts its agent again on its conversation. Refused otherwise, saying why. Revision 21. |
 | `see_session` | `SeeSession` | `session_info` | Says the user has looked at the session's attention up to `seq` (`SessionInfo.attention_seq`), as the front-end showing it saw: its `seen_seq` moves there, never past its `attention_seq`, and never back. Routed by `node_id`. Revision 36. |
 | `answer_dialog` | `AnswerDialog` | `session_info` | Picks `option`, by index, of the dialog `dialog_id` the session's agent shows in its terminal (`SessionInfo.dialog`), as the user would there: the cursor moved with the arrow keys, then Enter. Refused once the screen shows another dialog, or none. |
@@ -542,6 +546,8 @@ is polled as before.
 | `list_providers` | `ListProviders` | `providers` | Lists the local daemon's decision model providers (`openrouter`, `typesafe`, `openai`, `google`), whether each has a stored or environment key (never raw secrets), secret storage backend, and default provider/model. Local front-ends only. Requires revision 39. |
 | `provider_action` | `ProviderAction` | `providers` | Sets or clears a provider API key (`set_key`, `clear_key`) or updates decision defaults (`set_defaults`) on the local daemon. Local front-ends only. Requires revision 39. |
 | `run_decision` | `RunDecision` | `decision_result` | Evaluates structured decision questions (`request_json` -> `response_json`) on the local daemon using the configured decision provider. Local front-ends only. Requires revision 39. |
+| `list_policies` | `ListPolicies` | `policies` | Lists the local daemon's cross-agent permission policy rules (`PolicyRule`: `id`, `name`, `enabled`, `action` `allow` or `deny`, `agents`, `tool`, `pattern`, `message`), as `policies.json` in its configuration directory keeps them, and the approvals they decided, newest first (`PolicyDecision`); an audit log that cannot be read leaves `decisions` empty and says why in `decisions_error`, the rules listed all the same. Local front-ends only. Requires revision 56. |
+| `set_policies` | `SetPolicies` | `policies` | Replaces the local daemon's permission policy rules with `rules`, each checked first: more than 256 rules, or a rule without a valid `action`, with an empty `tool`, a blank name in `agents`, or a field past its bound, refuses the whole request and changes nothing. Local front-ends only. Requires revision 56. |
 | `attach` | `Attach` | — | Turns the stream into a session pipe; see [Attach streams](#attach-streams). |
 | `resize` | `Resize` | `session_info` | Resizes a local session's window. |
 | `input` | `Input` | — | Writes to a local session's PTY. No reply. |
@@ -556,12 +562,21 @@ instead, which is routed.
 for that launch. `project`
 is the working directory; empty starts in the node's home. `args` and `env` add
 to the node's own. `cols` and `rows` size the PTY. With `worktree` set, the
-daemon first makes a git worktree on a new `branch` from `base` (the
-branch checked out when empty), or from the commit `start` when set, in the
-repository `project` is in, and starts there. If `branch` is empty, the
+daemon first makes a git worktree on a new `branch` in the repository
+`project` is in, and starts there. The worktree starts at the commit `start`
+when set, else at `base`. If both are empty, it starts at the repository's
+`base_ref` from `.mako/worktree.toml`, else at `project`'s HEAD. If `base` is
+empty, the daemon sets it to the local branch the worktree came off: `main`
+for a `base_ref` of `origin/main`, or else the branch `project` has checked
+out. If `branch` is empty, the
 daemon names it after the repository's folder and a random 6-character ID,
 for example `mako-k3x9q2`. The session's `worktree` reports that name.
 `base` stays the branch the worktree merges and opens its pull request into.
+The repository's `.mako/worktree.toml` can give a `setup_cmd`. The daemon
+runs it only if the user trusts that file as it reads (Repository trust).
+If not, the daemon makes the worktree without it and sets the worktree's
+`skipped_hooks` to the file's absolute path. A daemon that does not know
+`skipped_hooks` leaves it empty, so it needs no revision.
 
 **`SessionInfo`** is what listings and most replies describe a session with.
 The fields a front-end usually needs:
@@ -831,7 +846,7 @@ leaves the commits out.
 | `stash`, `stash_apply`, `stash_pop`, `stash_drop` | Stash every change, untracked files too, as `message`; or apply, pop or drop stash `stash`. |
 | `detach`, `cherry_pick`, `revert`, `tag` | Of `commit`: check it out on no branch, apply it, undo it as a new commit, or tag it `tag` (annotated with `message`). |
 | `continue`, `abort` | Go on with the `operation` under way, adding what was resolved, or abandon it. |
-| `merge`, `pull_request`, `remove_worktree` | Of a session's `worktree`: merge its branch into its base, push it and open a pull request, or remove it once nothing is left in it. |
+| `merge`, `pull_request`, `remove_worktree` | Of a session's `worktree`: merge its branch into its base, push it and open a pull request, or remove it once nothing is left in it. Removing refuses a `worktree` whose `path` is not a worktree that git lists for the main work tree `repo`, or whose `branch` is not a branch name. It refuses a worktree with changes before it does anything else, unless `force`, which also deletes the branch when it is not merged; a plugin's request is never forced. Then it runs the repository's `teardown_cmd` if the user trusts its file, and takes out the links and unchanged copies the bootstrap made. The `teardown_cmd` has two minutes of the removal's three, so one that runs out of time does not fail the removal. If the `teardown_cmd` did not run or failed, the worktree is still removed, and the output ends with a line that says so. |
 | `list_checkpoints`, `restore_checkpoint` | List turn and pre-restore code checkpoints for session `message` at `root` as JSON, or restore `root` to checkpoint `commit` after capturing a pre-restore safety snapshot returned as JSON (revision 53). |
 
 Diff lines are `{op, text, old, new}`, where `op` is `+`, `-`, a space for
@@ -841,6 +856,41 @@ side, 0 where a line has none.
 A `git_diff` with `pull` set is a file of that pull request's change, read
 from its forge as the Forges section says; `commit` is then the pull request's
 head as the asker saw it.
+
+### Repository trust
+
+A command file is a file in a repository that names commands for mako to
+run for it on its own, such as a command to run in each new worktree or
+on a session's events. Each feature that reads such a file says which
+file it reads. Anyone who can commit to the repository can write one. An
+agent that works in it can write one too. So a node runs these commands
+only while its user trusts the file as it reads now.
+
+A trust is for one file of one repository. The node keeps it by three
+values: the root of the repository's main work tree with its links
+resolved, the path of the file from that root (slash-separated), and the
+SHA-256 of the file's content. On macOS and Windows, whose file systems
+ignore case by default, the node matches the root and the path without
+regard to case. The node keeps these in `repo-trust.json` in its
+configuration directory. When the file changes, it is not trusted. The
+user must trust it again as it reads then. The node reads the file from
+the repository's root, and follows a link in its path only while the
+link stays inside the repository. These requests need revision 55.
+
+| Request | Payload | Reply | |
+|---|---|---|---|
+| `repo_trust` | `RepoTrust` | `repo_trust_info` | Shows, trusts, forgets or lists command files, by `op`. Routed by `node_id`. A direct SSH host keeps no trust. |
+
+| `op` | |
+|---|---|
+| `""` | Show the file at `path` (absolute). Its repository is the main work tree of the git work tree it is in. A file of a linked worktree stands for the same file of the main work tree, which is the one shown and trusted: features read a repository's command files from its main work tree, for a session in any worktree of it. A folder whose `.git` points into a repository that does not list it as a worktree, both ways, is a repository of its own. The reply gives its `root`, `path`, `sha256` and `content` as it reads now, and `trusted` if the user trusts it as it reads now. |
+| `trust` | Trust the file at `path` as it reads now. Its content must hash to `sha256`, the content the user saw. If the file changed, the node refuses with code `changed`, and the front-end shows the file again before it asks again. |
+| `revoke` | Forget the file at `path`, or every file of the repository whose root is `path`, also when the repository is gone. A path in a linked worktree stands for the same path of the main work tree. |
+| `list` | List every file trusted, with the hash it is trusted at. |
+
+A front-end shows the user the whole file before it asks to trust it,
+with its control characters made visible (`protocol.Printable`). The MCP
+tools of agents cannot trust a file.
 
 ### Forges
 
@@ -1018,6 +1068,110 @@ A daemon attaching a front-end to a peer's session opens an attach stream to
 the peer, then copies the bytes between the two streams in both directions
 without reading them: both speak the same frames.
 
+## Session host
+
+The daemon that runs a session is its host. For each session that a
+front-end subscribes to, the host keeps the state that the session's
+front-ends share, and numbers each change. When a front-end that lost its stream comes back,
+it gets what it missed. A front-end that takes over
+from another, on the same node or on another one, starts with the same
+draft, queue and conversation. Revision 54.
+
+A host keeps this state for a session:
+
+| Field | What it holds |
+|---|---|
+| `info` | The session's `SessionInfo`, as `list_sessions` gives it. |
+| `chat` | The latest messages of its conversation, as `read_chat` gives them with no span. |
+| `live` | What streams of the agent's reply and is not yet in its log, as `watch_chat` gives it. |
+| `draft` | The message that a front-end writes to the agent (`HostDraft`: `text`, `client_id` of the front-end that wrote it last, `at`). The last write wins. The daemon saves drafts in `host.json` in its configuration directory, so they outlast a restart. |
+| `queue` | The prompts that wait until the agent is at its prompt (`HostQueued`: `id`, `text`, `origin`, `at`), first first. |
+| `clients` | The front-ends subscribed now (`HostClient`: `id`, `name`, `since`, `approvals`). |
+
+### Subscribing
+
+`subscribe_session` (`SubscribeSession`) turns its stream into a feed of
+one session's host. It is routed by `node_id`, and a daemon passes it on to
+the session's node as it passes on `attach`. The request names the
+front-end:
+
+- `client_id` is the front-end's own ID, at most 128 bytes, with no
+  control characters. The host counts the streams of one `client_id` as
+  one client, and the events of its actions carry it. The first request
+  with a `client_id` binds it to where the request came from: this
+  daemon's socket, or the peer daemon that passed it on. The host refuses
+  a subscription or an action with that `client_id` from anywhere else,
+  until it forgets the front-end, 10 minutes after its last stream ended
+  and its last action.
+- `client_name` is how the other front-ends show it, as `desktop (laptop)`.
+  The host shows it on one line, with control characters escaped, and cuts
+  it to 64 characters.
+- `last_seen_seq` is the `seq` of the last event that the front-end
+  applied, 0 for none.
+- With `approvals`, the front-end shows approvals. While it is subscribed,
+  and for 2 minutes after it leaves, the session's approvals wait for an
+  answer in a window. They do not go to the agent's terminal. A front-end
+  that hands the session to another one does not lose an approval on the
+  way.
+
+The first frame is a `host_subscribed` (`HostSubscribed`). If the host still
+holds every event after `last_seen_seq`, it carries those events in
+`replay`, in order. Otherwise it carries the whole `state`. Then a
+`host_event` (`HostEvent`) comes for each change. A front-end that falls
+too far behind gets a `host_subscribed` with the whole state again, in the
+same stream.
+
+Each event has a `seq`, an `origin` and one body. The `origin` names the
+action that made the event (`client_id`, `client_seq`). It is unset for
+the host's own events.
+
+| Body | Applied as |
+|---|---|
+| `info`, `live`, `draft`, `queue`, `clients` | The new value, whole. |
+| `chat` | A `HostChatPatch`. Keep `keep` of the messages held, from `drop` on, then add `messages`. With `whole`, `messages` are all of them. The other fields of the conversation come whole. |
+| `prompt` | A prompt went to the agent: `text`, and `queued_id` for one from the queue. It changes no state. |
+| `approval_answered` | A front-end answered an approval: `approval_id`, `decision`. It changes no state. |
+
+`protocol.ApplyHostEvent` applies an event to a `HostState`, and
+`client.FollowSession` follows a host and keeps its state. An event that
+is not after the state's `seq`, or a `chat` patch of another conversation
+or outside the messages held, does not apply: the front-end subscribes
+again from nothing.
+
+Seqs grow across all the hosts of a daemon. The high 32 bits number the
+daemon's run, and `HostSubscribed.epoch` is the first seq of the current
+run. A seq from an earlier run is below it, so the front-end gets the whole
+state. If its queue is empty, a host stops 10 minutes after its last
+subscriber leaves and its last action ends. It also stops when its session
+closes, and when its daemon stops. Its replay starts again with the next
+host. A host keeps at
+most 2048 events or 4 MiB. In a replay, the host leaves out each event of
+a whole-value body that a later event of the same body replaces.
+
+### Actions
+
+`session_action` (`SessionAction`) changes a session's host, and its reply
+is a `session_action_result` (`SessionActionResult`). It is routed by
+`node_id`. Each action names its front-end with `client_id`, and a
+`client_seq` that grows with each action. The host takes each
+(`client_id`, `client_seq`) once. If an action comes again, as after a lost
+reply, the host answers with the first result and `duplicate`. A
+`client_seq` of 0 is taken each time. The host remembers the last 256
+actions of each front-end.
+
+| Action | What it does |
+|---|---|
+| `set_draft` | Sets the draft. At most 64 KiB. |
+| `send_prompt` | Sends `text`, then `keys`, as `send` does. `text` is at most 64 KiB and `keys` at most 64 bytes. If `text` is set and `keys` are empty, the keys are `\r`, queued or not. With `queue`, the prompt waits in the queue until the agent is at its prompt, as Mako's own messages to it do. The host refuses a queued prompt that ends a paste (`ESC [201~`), and takes a queued prompt out of the queue after it fails to be typed 5 times. With `clear_draft`, the host also empties the draft that this front-end wrote last, or an adopted draft matching `text`. The queue holds 32 prompts at most. |
+| `cancel_queued` | Takes the queued prompt `id` out of the queue. |
+| `answer_approval` | Answers an approval of this session as `answer_approval` does. The host refuses an approval of another session. |
+
+The result carries `seq`, the seq of the last event that the action made,
+or 0. It sets `queued` for a prompt that went to the queue. A refused action
+gets an error with code `not_taken`, and the host does not remember it. An
+action that gets another error, or no answer, may have been taken: the
+front-end sends it again with the same `client_seq`.
+
 ## Discovery
 
 A daemon learns of its peers these ways, recorded as the node's `source`:
@@ -1169,7 +1323,7 @@ Within version 2, the protocol changes by addition, as protobuf allows:
   daemon answers one it does not know with code `unsupported`.
 - **Features** (`Node.features`) name extensions a peer must speak before
   they are used on it. None are defined in version 2 yet.
-- **Revision** (`Node.revision`, `protocol.Revision`, currently 46) counts what
+- **Revision** (`Node.revision`, `protocol.Revision`, currently 56) counts what
   a build's daemon reports. A front-end that finds a daemon on a lower
   revision tells the user it is out of date, rather than leaving the newer
   parts blank. Bump it when a daemon starts reporting something a front-end
@@ -1503,8 +1657,27 @@ and Codex session hooks that run the daemon's own program as
 JSON object:
 
 ```json
-{"session": "<MAKO_SESSION>", "seq": 1761475200000000000, "kind": "", "input": { ...the agent's own hook input... }}
+{"session": "<MAKO_SESSION>", "token": "<the session's hook token>", "seq": 1761475200000000000, "kind": "", "input": { ...the agent's own hook input... }}
 ```
+
+`token` proves that the connection comes from a process of that session.
+It is HMAC-SHA256 of the session ID under a random 32-byte secret that the
+daemon makes again each time it starts. Before a session starts, the daemon
+writes its token to a file of its own beside the socket,
+`hook-tokens/<first 16 bytes of SHA-256 of the session ID, in hex>`, mode
+0600 in a folder of mode 0700, and empties that folder each time it starts
+to listen. The hook, the status line and the clipboard tools read the file
+for the session in `MAKO_SESSION`, from the folder of the socket they are
+given. The token is not put in the session's environment or on a command
+line: on macOS a process of the same user can read another process's
+environment and arguments, even from inside a Seatbelt sandbox, but a
+sandbox can hide the run folder except for the session's own file. The
+daemon compares the token in constant time and drops a connection whose
+token is missing or is not that session's before it acts on the input, so
+no event, approval, status line or copy of it is taken. It logs such a
+connection at most once a minute, with a count of the ones it did not log.
+The hook commands carry no secret, so the ones the daemon writes into an
+agent's settings stay the same.
 
 `seq` is when the hook ran, in Unix nanoseconds, so a report that arrives
 late changes nothing. `kind` is `statusline` for the status line's input, from
@@ -1521,7 +1694,10 @@ line forwards its input and then prints the user's own status line, so
 mako's does not take its place on screen.
 
 The socket is reachable by the user's own processes only and is not part of
-the network protocol.
+the network protocol. A process of the user's that is not in a session can
+connect to it, but cannot report for a session without that session's token.
+The token is only as private as its file: a process of the same user that is
+not in a sandbox can read it, as it can read the rest of the user's files.
 
 ## Access
 

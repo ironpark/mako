@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/homefs"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -88,8 +89,15 @@ func (s *subagents) find(sessions, day, id string) string {
 	}
 	for _, dir := range dirs {
 		if matches, _ := filepath.Glob(filepath.Join(dir, name)); len(matches) > 0 {
-			s.logs[id] = matches[0]
-			return matches[0]
+			for _, m := range matches {
+				if homefs.CheckConfined(m) != nil {
+					continue
+				}
+				if _, err := homefs.Stat(m); err == nil {
+					s.logs[id] = m
+					return m
+				}
+			}
 		}
 	}
 	return ""
