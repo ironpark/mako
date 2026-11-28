@@ -173,6 +173,8 @@ func (g *github) list(ctx context.Context, r *protocol.ForgeList) (*protocol.For
 		if branch = gitstat.Branch(r.GetRoot()); branch == "" {
 			return &protocol.ForgeItems{}, nil // not a repository
 		}
+	} else if kind == protocol.ForgePR && branch != "" && r.GetRoot() != "" && r.GetState() == "all" {
+		return g.branchPRItems(ctx, r.GetRoot(), branch)
 	}
 	if strings.HasPrefix(branch, "-") {
 		return nil, fmt.Errorf("%q is not a branch", branch)
@@ -363,78 +365,279 @@ func (g *github) item(ctx context.Context, kind string, n int64, noFiles bool) (
 // currentPR lists the pull request of the branch checked out, as branchPR
 // finds it.
 func (g *github) currentPR(ctx context.Context, root string) (*protocol.ForgeItems, error) {
-	pr, err := g.branchPR(ctx, root)
+	return g.branchPRItems(ctx, root, gitstat.Branch(root))
+}
+
+func (g *github) branchPRItems(ctx context.Context, root, branch string) (*protocol.ForgeItems, error) {
+	pr, err := g.branchPRFor(ctx, root, branch)
 	if err != nil || pr == nil {
 		return &protocol.ForgeItems{}, err
 	}
 	return &protocol.ForgeItems{Items: []*protocol.ForgeItem{pr.proto(protocol.ForgePR)}}, nil
 }
 
+// headLookup is a candidate head branch name to query for pull requests, and
+// the remote owner explicitly configured for it when known.
+type headLookup struct {
+	head          string
+	explicitOwner string
+}
+
+// branchHeadLookups derives the ordered head branch / owner candidates for a
+// local branch at root. A worktree created from origin/main auto-tracks
+// refs/heads/main on the base remote; querying the local branch first prevents
+// that base upstream from hiding the worktree branch's own pull request, while
+// still supporting renamed local branches tracking another remote branch.
+func branchHeadLookups(root, branch, baseOwner string, remoteOwner func(root, remote string, push bool) string) []headLookup {
+	merge := gitstat.Config(root, "branch", branch, "merge")
+	mergeBranch, hasMergeBranch := strings.CutPrefix(merge, "refs/heads/")
+	pushRemote := cmp.Or(
+		gitstat.Config(root, "branch", branch, "pushRemote"),
+		gitstat.Config(root, "remote", "", "pushDefault"),
+	)
+	mergeRemote := gitstat.Config(root, "branch", branch, "remote")
+	pushOwner := remoteOwner(root, pushRemote, true)
+	mergeOwner := remoteOwner(root, mergeRemote, false)
+
+	var out []headLookup
+	add := func(head, owner string) {
+		if head == "" {
+			return
+		}
+		for _, existing := range out {
+			if existing.head == head && strings.EqualFold(existing.explicitOwner, owner) {
+				return
+			}
+		}
+		out = append(out, headLookup{head: head, explicitOwner: owner})
+	}
+
+	switch {
+	case pushOwner != "":
+		add(branch, pushOwner)
+		if hasMergeBranch && mergeBranch != "" && mergeBranch != branch && mergeOwner != "" {
+			add(mergeBranch, mergeOwner)
+		}
+	case !hasMergeBranch || mergeBranch == "" || mergeBranch == branch:
+		add(branch, mergeOwner)
+	case mergeOwner != "" && !strings.EqualFold(mergeOwner, baseOwner):
+		add(mergeBranch, mergeOwner)
+		add(branch, "")
+	default:
+		add(branch, "")
+		add(mergeBranch, mergeOwner)
+	}
+	return out
+}
+
+func remoteConfigURL(root, remote string, push bool) string {
+	if remote == "" || remote == "." {
+		return ""
+	}
+	if strings.Contains(remote, ":") { // a URL, not a remote's name
+		return remote
+	}
+	if push {
+		if u := gitstat.Config(root, "remote", remote, "pushurl"); u != "" {
+			return u
+		}
+	}
+	if u := gitstat.Config(root, "remote", remote, "url"); u != "" {
+		return u
+	}
+	return gitstat.Config(root, "remote", remote, "pushurl")
+}
+
+func gitHubRemoteOwner(root, remote string, push bool) string {
+	u := remoteConfigURL(root, remote, push)
+	if o, _, ok := ownerRepo(gitHubRepo(u)); ok {
+		return o
+	}
+	return ""
+}
+
+func hasOwner(owners []string, login string) bool {
+	if login == "" {
+		return false
+	}
+	for _, o := range owners {
+		if strings.EqualFold(o, login) {
+			return true
+		}
+	}
+	return false
+}
+
 // branchPR is the pull request of the branch checked out at root, found as
 // gh pr view finds it: the one its upstream names, refs/pull/n/head, as gh
-// pr checkout sets of a fork's; else of the branch its upstream is, by
-// name, from the repository the upstream's remote is of, or this one, an
+// pr checkout sets of a fork's; else of the branch (including worktree and
+// fork branches without upstream tracking or auto-tracking a base branch), an
 // open one before others. It is nil for none.
 func (g *github) branchPR(ctx context.Context, root string) (*item, error) {
-	branch := gitstat.Branch(root)
+	return g.branchPRFor(ctx, root, gitstat.Branch(root))
+}
+
+func (g *github) branchPRFor(ctx context.Context, root, branch string) (*item, error) {
 	if branch == "" {
 		return nil, nil
 	}
-	head, owner := branch, ""
 	merge := gitstat.Config(root, "branch", branch, "merge")
 	if n, ok := pullRef(merge); ok {
 		it, err := g.item(ctx, protocol.ForgePR, n, true)
 		return &it, err
 	}
-	if b, ok := strings.CutPrefix(merge, "refs/heads/"); ok {
-		head = b
-	}
-	if remote := gitstat.Config(root, "branch", branch, "remote"); remote != "" && remote != "." {
-		u := remote
-		if !strings.Contains(remote, ":") { // a remote's name, not a URL
-			u = gitstat.Config(root, "remote", remote, "url")
+
+	lookups := branchHeadLookups(root, branch, g.owner, gitHubRemoteOwner)
+
+	var forkOwners []string
+	forkOwnersLoaded := false
+	getForkOwners := func() []string {
+		if forkOwnersLoaded {
+			return forkOwners
 		}
-		if o, _, ok := ownerRepo(gitHubRepo(u)); ok {
-			owner = o
-		}
-	}
-	var data struct {
-		Repository struct {
-			PRs nodes[item] `json:"pullRequests"`
-		} `json:"repository"`
-	}
-	err := g.graphql(ctx, `query($owner: String!, $repo: String!, $head: String!) {
-		repository(owner: $owner, name: $repo) {
-			pullRequests(headRefName: $head, first: 30, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { `+prFields+` } }
-		}
-	}`, map[string]any{"owner": g.owner, "repo": g.repo, "head": head}, &data)
-	if err != nil {
-		return nil, err
-	}
-	prs := data.Repository.PRs.Nodes
-	slices.SortStableFunc(prs, func(a, b item) int {
-		return cmp.Compare(b2i(a.State != "OPEN"), b2i(b.State != "OPEN"))
-	})
-	for _, pr := range prs {
-		if pr.HeadRefName != head {
-			continue
-		}
-		if owner != "" && !strings.EqualFold(owner, g.owner) {
-			if strings.EqualFold(pr.HeadRepositoryOwner.Login, owner) {
-				return &pr, nil
+		forkOwnersLoaded = true
+		for _, u := range gitstat.RemoteURLs(root) {
+			if o, _, ok := ownerRepo(gitHubRepo(u.URL)); ok && !strings.EqualFold(o, g.owner) && !hasOwner(forkOwners, o) {
+				forkOwners = append(forkOwners, o)
 			}
-		} else if !pr.IsCrossRepository {
+		}
+		return forkOwners
+	}
+
+	var viewerLogin string
+	viewerLoaded := false
+	getViewer := func() string {
+		if !viewerLoaded {
+			viewerLoaded = true
+			viewerLogin = g.viewer(ctx)
+		}
+		return viewerLogin
+	}
+
+	pick := func(pool []item, head, explicitOwner string) *item {
+		if len(pool) == 0 {
+			return nil
+		}
+		if explicitOwner != "" {
+			if !strings.EqualFold(explicitOwner, g.owner) {
+				for i := range pool {
+					if strings.EqualFold(pool[i].HeadRepositoryOwner.Login, explicitOwner) {
+						return &pool[i]
+					}
+				}
+				return nil
+			}
+			for i := range pool {
+				if !pool[i].IsCrossRepository {
+					return &pool[i]
+				}
+			}
+			return nil
+		}
+
+		// Prefer remotes that locally have refs/remotes/<remote>/<head>.
+		var trackedForkOwners []string
+		trackedSameRepo := false
+		for _, r := range gitstat.RemoteTrackingRemotes(root, head) {
+			o := gitHubRemoteOwner(root, r, false)
+			if o == "" {
+				continue
+			}
+			if strings.EqualFold(o, g.owner) {
+				trackedSameRepo = true
+			} else if !hasOwner(trackedForkOwners, o) {
+				trackedForkOwners = append(trackedForkOwners, o)
+			}
+		}
+		if len(trackedForkOwners) > 0 {
+			for i := range pool {
+				if pool[i].IsCrossRepository && hasOwner(trackedForkOwners, pool[i].HeadRepositoryOwner.Login) {
+					return &pool[i]
+				}
+			}
+		}
+		if trackedSameRepo {
+			for i := range pool {
+				if !pool[i].IsCrossRepository {
+					return &pool[i]
+				}
+			}
+		}
+
+		// Same-repository pull requests before inferred fork matches.
+		for i := range pool {
+			if !pool[i].IsCrossRepository {
+				return &pool[i]
+			}
+		}
+
+		// Configured non-base GitHub remotes (e.g. a fork remote pushed without -u).
+		if forks := getForkOwners(); len(forks) > 0 {
+			for i := range pool {
+				if pool[i].IsCrossRepository && hasOwner(forks, pool[i].HeadRepositoryOwner.Login) {
+					return &pool[i]
+				}
+			}
+		}
+
+		// Fall back to the authenticated viewer's own fork PRs, never a stranger's.
+		hasCross := false
+		for i := range pool {
+			if pool[i].IsCrossRepository {
+				hasCross = true
+				break
+			}
+		}
+		if hasCross {
+			if viewer := getViewer(); viewer != "" {
+				for i := range pool {
+					if pool[i].IsCrossRepository && strings.EqualFold(pool[i].HeadRepositoryOwner.Login, viewer) {
+						return &pool[i]
+					}
+				}
+			}
+		}
+		return nil
+	}
+
+	var fallbackClosed *item
+	for _, cand := range lookups {
+		var data struct {
+			Repository struct {
+				PRs nodes[item] `json:"pullRequests"`
+			} `json:"repository"`
+		}
+		err := g.graphql(ctx, `query($owner: String!, $repo: String!, $head: String!) {
+			repository(owner: $owner, name: $repo) {
+				pullRequests(headRefName: $head, first: 30, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { `+prFields+` } }
+			}
+		}`, map[string]any{"owner": g.owner, "repo": g.repo, "head": cand.head}, &data)
+		if err != nil {
+			return nil, err
+		}
+		var openPRs, otherPRs []item
+		for _, pr := range data.Repository.PRs.Nodes {
+			if pr.HeadRefName != cand.head {
+				continue
+			}
+			if pr.State == "OPEN" {
+				openPRs = append(openPRs, pr)
+			} else {
+				otherPRs = append(otherPRs, pr)
+			}
+		}
+		if matched := pick(openPRs, cand.head, cand.explicitOwner); matched != nil {
+			pr := *matched
 			return &pr, nil
 		}
+		if fallbackClosed == nil {
+			if matched := pick(otherPRs, cand.head, cand.explicitOwner); matched != nil {
+				pr := *matched
+				fallbackClosed = &pr
+			}
+		}
 	}
-	return nil, nil
-}
-
-func b2i(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
+	return fallbackClosed, nil
 }
 
 // pullRef is the number of a pull request's head ref, refs/pull/n/head.

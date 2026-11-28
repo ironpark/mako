@@ -63,6 +63,20 @@ func Repo(dir string) string {
 	return repoOf(gitDir, commonDir(gitDir), top)
 }
 
+// WorkTreeRoot is the top of the work tree dir is in: for a linked work tree,
+// that work tree's own folder rather than the main work tree Repo returns;
+// "" outside a repository. Links in it are resolved, as Repo does.
+func WorkTreeRoot(dir string) string {
+	gitDir, top := findGitDir(dir)
+	if gitDir == "" {
+		return ""
+	}
+	if real, err := filepath.EvalSymlinks(top); err == nil {
+		return real
+	}
+	return top
+}
+
 // originURL is the URL the origin remote in the config of the git
 // directory common fetches from, or without an origin its first remote by
 // name; "" without a remote.

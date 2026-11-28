@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	git "github.com/go-git/go-git/v5"
@@ -328,5 +330,58 @@ func TestParseConfigToleratesRebaseMergesAndNegativeFetchRefspecs(t *testing.T) 
 	}
 	if c1 != c2 {
 		t.Fatal("tolerantStorage.Config() did not return memoized config")
+	}
+}
+
+func TestConfigSectionAndWorktreeConfig(t *testing.T) {
+	root, run := cliRepo(t)
+	write(t, root, "a.txt", "a\n")
+	run("add", "a.txt")
+	run("commit", "-q", "-m", "init")
+	run("config", "remote.pushDefault", "origin")
+	run("config", "extensions.worktreeConfig", "true")
+
+	wt := filepath.Join(t.TempDir(), "wt")
+	run("worktree", "add", "-q", "-b", "feat/cfg", wt)
+	if out, err := Git(t.Context(), wt, "config", "--worktree", "remote.pushDefault", "fork"); err != nil {
+		t.Fatalf("git config --worktree: %v %s", err, out)
+	}
+
+	if got := Config(root, "remote", "", "pushDefault"); got != "origin" {
+		t.Fatalf("main pushDefault = %q, want origin", got)
+	}
+	if got := Config(wt, "remote", "", "pushDefault"); got != "fork" {
+		t.Fatalf("worktree pushDefault = %q, want fork", got)
+	}
+}
+
+func TestRemoteTrackingRemotesFromWorktree(t *testing.T) {
+	root, run := cliRepo(t)
+	write(t, root, "a.txt", "a\n")
+	run("add", "a.txt")
+	run("commit", "-q", "-m", "init")
+	sha := strings.TrimSpace(run("rev-parse", "HEAD"))
+
+	run("update-ref", "refs/remotes/fork/feat/nested", sha)
+	run("update-ref", "refs/remotes/origin/feat/packed", sha)
+	run("pack-refs", "--all")
+	run("update-ref", "refs/remotes/backup/feat/packed", sha)
+
+	wt := filepath.Join(t.TempDir(), "wt")
+	run("worktree", "add", "-q", "-b", "feat/nested", wt)
+
+	for _, dir := range []string{root, wt} {
+		if got := RemoteTrackingRemotes(dir, "feat/nested"); !slices.Equal(got, []string{"fork"}) {
+			t.Errorf("RemoteTrackingRemotes(%s, feat/nested) = %v, want [fork]", dir, got)
+		}
+		if got := RemoteTrackingRemotes(dir, "feat/packed"); !slices.Equal(got, []string{"backup", "origin"}) {
+			t.Errorf("RemoteTrackingRemotes(%s, feat/packed) = %v, want [backup origin]", dir, got)
+		}
+		if got := RemoteTrackingRemotes(dir, "missing"); len(got) != 0 {
+			t.Errorf("RemoteTrackingRemotes(%s, missing) = %v, want empty", dir, got)
+		}
+		if got := RemoteTrackingRemotes(dir, "../escape"); len(got) != 0 {
+			t.Errorf("RemoteTrackingRemotes(%s, ../escape) = %v, want empty", dir, got)
+		}
 	}
 }
