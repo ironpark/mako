@@ -65,6 +65,7 @@ func (e *embeddedDaemon) start(cfg config.Config, ready func(addr string), exite
 	cfg.Agents = maps.Clone(cfg.Agents)
 	log := slog.New(slog.NewTextHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	d := daemon.New(&cfg, log)
+	d.SetEmbedded(true)
 	if path, err := config.Path(); err == nil {
 		d.FollowAgents(path) // the agents page's saves apply to its next session
 	}

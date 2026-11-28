@@ -29,6 +29,8 @@ const commands = new Map();
 const tools = new Map();
 // reloads maps `${id}\0${scopeKey}` -> { id, scope }
 const reloads = new Map();
+let bgSchedule = null;
+let bgDirty = false;
 // i18nCatalogs maps normalized BCP-47 locale tag (e.g. "ko-kr", "ko", "en") -> Map<string, string>
 const i18nCatalogs = new Map();
 let plugin = null;
@@ -407,6 +409,7 @@ function makeContext(ctxJson) {
     folder,
     view,
     tab,
+    embedded: Boolean(raw.embedded),
     roots: Object.freeze(Array.isArray(raw.roots) ? [...raw.roots] : []),
     locale,
     t,
@@ -474,6 +477,18 @@ const mako = Object.freeze({
   i18n: Object.freeze({
     register: (catalog) => registerI18nCatalog(catalog),
     t: (key, params, locale) => translate(key, params, locale),
+  }),
+  background: Object.freeze({
+    set(spec) {
+      const interval = Math.max(0, Math.floor(Number(spec?.interval) || 0));
+      const scopes = Array.isArray(spec?.scopes) ? spec.scopes.map(String).filter(Boolean) : [];
+      bgSchedule = { interval, scopes };
+      bgDirty = true;
+    },
+    clear() {
+      bgSchedule = { interval: 0, scopes: [] };
+      bgDirty = true;
+    },
   }),
 });
 
@@ -1101,6 +1116,17 @@ const R = {
     } finally {
       activeScope = prevScope;
     }
+  },
+  async tick(json) {
+    const ev = json ? JSON.parse(json) : {};
+    const on = (plugin && plugin.on) || {};
+    const h = Object.prototype.hasOwnProperty.call(on, "tick") ? on.tick : undefined;
+    if (typeof h === "function") await h.call(plugin, ev);
+  },
+  takeBackground() {
+    if (!bgDirty) return "";
+    bgDirty = false;
+    return JSON.stringify(bgSchedule || { interval: 0, scopes: [] });
   },
   save(id, scopeKey) {
     const sk = scopeKey || "";

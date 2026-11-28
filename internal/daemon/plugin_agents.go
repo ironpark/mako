@@ -116,6 +116,19 @@ func (a pluginAgents) Running(id string) int {
 	return n
 }
 
+func (a pluginAgents) NotifySession(sessionID, title, body string) {
+	d := a.d
+	s, ok := d.sessions.get(sessionID)
+	if !ok {
+		return
+	}
+	if title != "" || body != "" {
+		s.PostNotice(title, body)
+	}
+	s.MarkAttention()
+	d.changes.fire(false, true)
+}
+
 // fromPlugin is the plugin a message is from, by its sender: "" for an
 // agent's, the window's or mako's.
 func fromPlugin(from string) string {

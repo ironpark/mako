@@ -13,6 +13,9 @@
 import { sanitizeText, truncateRunes } from "./state.js";
 
 const STORAGE_PREFIX = "autofix:pr:";
+// INDEX_KEY keeps the list of enabled, background-ready Auto-fix records in
+// global storage so the daemon can resume polling them with no open panel.
+const INDEX_KEY = "autofix:index";
 // A pending start's record is named, in global storage, under its request,
 // for the event that tells how it went, which may come after the runtime
 // slept and forgot the records.
@@ -51,6 +54,9 @@ const VIEW_STALE_MS = 3 * 60_000;
 // load a little early still reads it.
 export const POLL_SECONDS = 20;
 export const DETAIL_POLL_MS = (POLL_SECONDS - 5) * 1000;
+// Forge errors back off exponentially from 2x the poll interval up to 10m.
+export const FORGE_BACKOFF_BASE_MS = POLL_SECONDS * 2 * 1000;
+export const MAX_FORGE_BACKOFF_MS = 10 * 60_000;
 
 // REPLY_MARKER ends every reply the agent posts, so that its own replies are
 // never taken for new review comments.
@@ -104,12 +110,25 @@ const records = new Map();
 const views = new Map();
 const pendingStarts = new Map();
 const evaluating = new Set();
+const backgroundIndex = new Map();
+let indexLoaded = false;
+let lastPersistedIndex = null;
 // subscribed is whether the plugin is subscribed to session events: null
 // until it subscribes or unsubscribes, as a subscription outlives a restart.
 let subscribed = null;
 
 function recordKey(scopeKey, prNumber) {
   return `${scopeKey || ""}|${Number(prNumber) || 0}`;
+}
+
+function repoPrKey(root, prNumber) {
+  const r = normalizePath(root);
+  const n = Number(prNumber) || 0;
+  return r && n > 0 ? `repo:${r}|${n}` : "";
+}
+
+function isLocalScopeKey(scopeKey) {
+  return String(scopeKey || "").startsWith("folder:local/");
 }
 
 function storageKey(prNumber) {
@@ -136,6 +155,32 @@ export function autoFixAvailable(ctx) {
   return node === "" || node === "local";
 }
 
+// isBackgroundReady says rec carries enough folder, node, branch, and PR
+// metadata for the daemon to keep watching it with no open Git panel. Records
+// saved by older versions without these fields stay panel-driven until opened.
+export function isBackgroundReady(rec) {
+  if (!rec || !rec.enabled) return false;
+  if (!(Number(rec.prNumber) > 0)) return false;
+  if (!rec.scopeKey || !isLocalScopeKey(rec.scopeKey)) return false;
+  if (!rec.root || !rec.branch) return false;
+  return autoFixAvailable({ node: rec.node });
+}
+
+export function isRateLimitError(msg) {
+  const s = String(msg || "").toLowerCase();
+  return s.includes("429")
+    || s.includes("rate limit")
+    || s.includes("too many requests")
+    || s.includes("abuse")
+    || s.includes("called forge more than");
+}
+
+export function forgeBackoffMs(errorCount, msg = "", baseMs = FORGE_BACKOFF_BASE_MS) {
+  const n = Math.max(1, Number(errorCount) || 1);
+  const base = isRateLimitError(msg) ? Math.max(baseMs * 2, baseMs) : baseMs;
+  return Math.min(base * 2 ** (n - 1), MAX_FORGE_BACKOFF_MS);
+}
+
 export function isPrOpen(state) {
   const s = String(state || "").toUpperCase();
   return s === "OPEN" || s === "DRAFT" || s === "";
@@ -145,8 +190,15 @@ export function defaultAutoFix(prNumber = 0) {
   return {
     prNumber: Number(prNumber) || 0,
     scopeKey: "",
+    node: "",
     folder: "",
     root: "",
+    branch: "",
+    projectId: "",
+    forge: "",
+    prTitle: "",
+    runId: 0,
+    runHead: "",
     enabled: false,
     // configured says the pull request's enabled state has been decided (by
     // the user or by autofix_default), so the default does not re-enable one
@@ -193,6 +245,11 @@ export function defaultAutoFix(prNumber = 0) {
     sawBusy: false,
     lastDispatchAt: 0,
     lastCheckAt: 0,
+    forgeErrors: 0,
+    nextCheckAt: 0,
+    lastBgCheckAt: 0,
+    lastBgResult: "",
+    lastBgSummary: "",
     lastSummary: "",
     lastError: "",
     events: [],
@@ -207,8 +264,15 @@ export function normalizeAutoFix(raw, prNumber = 0) {
     ...base,
     prNumber: Number(prNumber || raw.prNumber) || 0,
     scopeKey: String(raw.scopeKey || ""),
+    node: String(raw.node || ""),
     folder: String(raw.folder || ""),
     root: String(raw.root || ""),
+    branch: String(raw.branch || ""),
+    projectId: String(raw.projectId || ""),
+    forge: String(raw.forge || ""),
+    prTitle: String(raw.prTitle || ""),
+    runId: Number(raw.runId) || 0,
+    runHead: String(raw.runHead || ""),
     enabled: Boolean(raw.enabled),
     configured: raw.configured !== undefined ? Boolean(raw.configured) : true,
     fixCi: raw.fixCi !== false,
@@ -242,6 +306,11 @@ export function normalizeAutoFix(raw, prNumber = 0) {
     sawBusy: Boolean(raw.sawBusy),
     lastDispatchAt: Number(raw.lastDispatchAt) || 0,
     lastCheckAt: Number(raw.lastCheckAt) || 0,
+    forgeErrors: Math.max(0, Number(raw.forgeErrors) || 0),
+    nextCheckAt: Number(raw.nextCheckAt) || 0,
+    lastBgCheckAt: Number(raw.lastBgCheckAt) || 0,
+    lastBgResult: String(raw.lastBgResult || ""),
+    lastBgSummary: String(raw.lastBgSummary || ""),
     lastSummary: String(raw.lastSummary || ""),
     lastError: String(raw.lastError || ""),
     events: Array.isArray(raw.events) ? raw.events.slice(-MAX_EVENTS) : [],
@@ -267,6 +336,130 @@ export async function readAutoFixDefault(ctx, mako) {
   }
 }
 
+function updateRecordMetadata(rec, s, ctx) {
+  if (!rec) return false;
+  let changed = false;
+  const set = (field, val) => {
+    if (val !== undefined && val !== "" && val !== 0 && rec[field] !== val) {
+      rec[field] = val;
+      changed = true;
+    }
+  };
+  const scopeKey = (ctx && ctx.scopeKey) || rec.scopeKey || "";
+  if (scopeKey && rec.scopeKey !== scopeKey) {
+    rec.scopeKey = scopeKey;
+    changed = true;
+  }
+  const rawNode = (ctx && ctx.node) || (s && s.status && s.status.node) || "";
+  if (rawNode) {
+    set("node", String(rawNode));
+  } else if (!rec.node && isLocalScopeKey(scopeKey)) {
+    set("node", "local");
+  }
+  const folder = normalizePath((ctx && ctx.folder) || (s && s.status && s.status.root) || "");
+  const root = normalizePath((s && s.status && s.status.root) || folder);
+  set("folder", folder);
+  set("root", root);
+  set("branch", (s && s.status && s.status.branch) || "");
+  set("projectId", (ctx && ctx.projectId) || "");
+  if (s && s.forge) {
+    set("forge", s.forge.forge || "");
+    set("prTitle", s.forge.prTitle || "");
+    if (Number(s.forge.runId) > 0) set("runId", Number(s.forge.runId));
+    set("runHead", s.forge.runHead || "");
+  }
+  return changed;
+}
+
+async function readIndexFromStorage(mako) {
+  if (!mako || !mako.storage || typeof mako.storage.getItem !== "function") return;
+  try {
+    const res = await mako.storage.getItem({ scope: "", key: INDEX_KEY });
+    if (!res || !res.found || !res.value) return;
+    const list = JSON.parse(res.value);
+    if (!Array.isArray(list)) return;
+    for (const item of list) {
+      const scopeKey = String((item && item.scopeKey) || "");
+      const prNumber = Number(item && item.prNumber) || 0;
+      if (!scopeKey || !isLocalScopeKey(scopeKey) || !(prNumber > 0)) continue;
+      const key = recordKey(scopeKey, prNumber);
+      if (!records.has(key) && !backgroundIndex.has(key)) {
+        backgroundIndex.set(key, { scopeKey, prNumber });
+      }
+    }
+  } catch {
+    // Corrupted or unavailable index: rebuild from live records.
+  }
+}
+
+export async function hydrateBackgroundRecords(mako) {
+  if (!indexLoaded) {
+    await readIndexFromStorage(mako);
+    indexLoaded = true;
+  }
+  for (const [key, entry] of [...backgroundIndex.entries()]) {
+    let rec = records.get(key);
+    if (!rec && mako && mako.storage) {
+      try {
+        const res = await mako.storage.getItem({ scope: entry.scopeKey, key: storageKey(entry.prNumber) });
+        if (res && res.found && res.value) {
+          rec = records.get(key);
+          if (!rec) {
+            rec = normalizeAutoFix(JSON.parse(res.value), entry.prNumber);
+            rec.scopeKey = entry.scopeKey;
+            records.set(key, rec);
+          }
+        }
+      } catch {
+        // Ignore unreadable storage entry.
+      }
+    }
+    if (!rec || !isBackgroundReady(rec)) {
+      backgroundIndex.delete(key);
+    }
+  }
+}
+
+export async function syncBackgroundIndex(mako) {
+  if (!mako) return;
+  if (!indexLoaded) {
+    await readIndexFromStorage(mako);
+  }
+  for (const [key, rec] of records) {
+    if (isBackgroundReady(rec)) {
+      backgroundIndex.set(key, { scopeKey: rec.scopeKey, prNumber: rec.prNumber });
+    } else {
+      backgroundIndex.delete(key);
+    }
+  }
+  const entries = [...backgroundIndex.values()]
+    .filter((e) => e && e.scopeKey && isLocalScopeKey(e.scopeKey) && Number(e.prNumber) > 0)
+    .sort((a, b) => a.scopeKey.localeCompare(b.scopeKey) || a.prNumber - b.prNumber);
+  const serialized = JSON.stringify(entries);
+  if (mako.storage && serialized !== lastPersistedIndex) {
+    try {
+      if (entries.length === 0) {
+        if (typeof mako.storage.deleteItem === "function") {
+          await mako.storage.deleteItem({ scope: "", key: INDEX_KEY });
+        }
+      } else if (typeof mako.storage.setItem === "function") {
+        await mako.storage.setItem({ scope: "", key: INDEX_KEY, value: serialized });
+      }
+      lastPersistedIndex = serialized;
+    } catch {
+      // Storage unavailable: keep live schedule in memory.
+    }
+  }
+  if (mako.background) {
+    const scopes = [...new Set(entries.map((e) => e.scopeKey))];
+    if (scopes.length > 0 && typeof mako.background.set === "function") {
+      mako.background.set({ interval: POLL_SECONDS, scopes });
+    } else if (scopes.length === 0 && typeof mako.background.clear === "function") {
+      mako.background.clear();
+    }
+  }
+}
+
 // loadAutoFixState links s.autofix to the shared record of the panel's folder
 // and pull request, reading it from storage the first time. When applyDefault
 // is set and the pull request has not been configured yet, autofix_default
@@ -283,6 +476,7 @@ export async function loadAutoFixState(s, ctx, mako, prNumber, opts = {}) {
   const key = recordKey(scopeKey, num);
   let rec = records.get(key);
   let shouldWake = false;
+  let dirty = false;
   if (!rec) {
     let raw = null;
     try {
@@ -300,19 +494,26 @@ export async function loadAutoFixState(s, ctx, mako, prNumber, opts = {}) {
     rec.scopeKey = scopeKey;
     records.set(key, rec);
   }
+  if (updateRecordMetadata(rec, s, ctx) && rec.enabled) {
+    dirty = true;
+  }
   if (opts.applyDefault && !rec.configured && !rec.enabled) {
     if (await readAutoFixDefault(ctx, mako)) {
       if (!rec.configured && !rec.enabled) {
         enableAutoFix(rec);
-        await persist(rec, mako);
+        dirty = true;
         shouldWake = true;
       }
     }
+  }
+  if (dirty) {
+    await persist(rec, mako);
   }
   const vk = runtimeKey(ctx);
   if (!views.has(key)) views.set(key, new Map());
   views.get(key).set(vk, Date.now());
   s.autofix = rec;
+  await syncBackgroundIndex(mako);
   await syncSessionSubscription(mako);
   if (shouldWake) wakeViews(mako, rec);
   return rec;
@@ -339,10 +540,14 @@ async function persist(rec, mako) {
   }
 }
 
-// saveAutoFixState stores the panel's record, and subscribes to session
-// events while some record needs them, or unsubscribes.
-export async function saveAutoFixState(s, _ctx, mako) {
-  if (s && s.autofix) await persist(s.autofix, mako);
+// saveAutoFixState stores the panel's record, syncs the background poll
+// schedule, and subscribes to session events while some record needs them.
+export async function saveAutoFixState(s, ctx, mako) {
+  if (s && s.autofix) {
+    updateRecordMetadata(s.autofix, s, ctx);
+    await persist(s.autofix, mako);
+  }
+  await syncBackgroundIndex(mako);
   await syncSessionSubscription(mako);
 }
 
@@ -378,6 +583,20 @@ export async function syncSessionSubscription(mako) {
 export function wakeViews(mako, rec) {
   if (!rec || !mako || !mako.blocks) return;
   reloadViewsOf(mako, recordKey(rec.scopeKey, rec.prNumber), false);
+}
+
+function hasActiveView(key) {
+  const shown = views.get(key);
+  if (!shown || shown.size === 0) return false;
+  const now = Date.now();
+  for (const [vk, at] of shown) {
+    if (now - at > VIEW_STALE_MS) {
+      shown.delete(vk);
+      continue;
+    }
+    return true;
+  }
+  return false;
 }
 
 function reloadViewsOf(mako, key, forceForge) {
@@ -419,6 +638,8 @@ export function enableAutoFix(rec) {
     rec.baselinePending = true;
     rec.attempts = 0;
     rec.lastCheckAt = 0;
+    rec.forgeErrors = 0;
+    rec.nextCheckAt = 0;
     clearHold(rec);
   }
   rec.enabled = true;
@@ -437,6 +658,8 @@ export function disableAutoFix(rec) {
   rec.asked = false;
   rec.undo = null;
   rec.hold = false;
+  rec.forgeErrors = 0;
+  rec.nextCheckAt = 0;
   setPhase(rec, "off");
 }
 
@@ -448,6 +671,8 @@ export function resetAutoFix(rec) {
   rec.lastHandledCiKey = "";
   rec.lastCheckAt = 0;
   rec.lastDispatchAt = 0;
+  rec.forgeErrors = 0;
+  rec.nextCheckAt = 0;
   rec.inFlight = false;
   rec.sawBusy = false;
   rec.pendingRequestId = "";
@@ -986,47 +1211,162 @@ function cooldownMs(rec, wantCi) {
   return Math.max(wantCi ? MIN_CI_COOLDOWN_MS : 0, backoff);
 }
 
-// evaluateAutoFix looks at the pull request of the panel's branch and sends
-// a fix when a check failed or a review comment came since the last one.
-// manual (Fix now) sends what fails and every open comment now, past the
-// attempt limits, the cooldown, and a busy session; fresh reads the pull
-// request again now.
+// evaluateAutoFix looks at the pull request of the panel's branch (or of a
+// background-watched record) and sends a fix when a check failed or a review
+// comment came since the last one. manual (Fix now) sends what fails and every
+// open comment now, past the attempt limits, the cooldown, and a busy session;
+// fresh reads the pull request again now.
 export async function evaluateAutoFix(s, ctx, mako, opts = {}) {
   const manual = Boolean(opts.manual);
   const fresh = Boolean(opts.fresh);
+  const background = Boolean(opts.background);
+  const pollMs = Math.max(0, Number(opts.pollMs) || 0);
   const f = s && s.forge;
   if (!f || !f.hasPr || !f.prNumber) return { dispatched: false, reason: "no_pr" };
   if (!autoFixAvailable(ctx)) return { dispatched: false, reason: "remote" };
-  const rec = await loadAutoFixState(s, ctx, mako, f.prNumber);
+  const rec = opts.record || await loadAutoFixState(s, ctx, mako, f.prNumber);
   if (!isPrOpen(f.prState)) {
     if (rec.enabled || rec.inFlight) {
       closeRecord(rec, f.prState);
+      if (background) recordBackgroundOutcome(rec, Date.now(), "pr_closed", rec.lastSummary);
       await persist(rec, mako);
+      await syncBackgroundIndex(mako);
       await syncSessionSubscription(mako);
     }
     return { dispatched: false, reason: "pr_closed" };
   }
   if (!manual && !rec.enabled) return { dispatched: false, reason: "disabled" };
   const key = recordKey(rec.scopeKey, rec.prNumber);
-  if (evaluating.has(key)) return { dispatched: false, reason: "busy" };
+  const root = (s.status && s.status.root) || (ctx && ctx.folder) || rec.root || rec.folder || "";
+  const rKey = repoPrKey(root, rec.prNumber);
+  if (evaluating.has(key) || (rKey && evaluating.has(rKey))) return { dispatched: false, reason: "busy" };
   evaluating.add(key);
+  if (rKey) evaluating.add(rKey);
   const before = JSON.stringify(rec);
   try {
-    return await evaluate(rec, s, ctx, mako, manual, fresh);
+    const res = await evaluate(rec, s, ctx, mako, { manual, fresh, background, pollMs });
+    if (background && res && res.reason !== "throttled" && res.reason !== "busy") {
+      recordBackgroundOutcome(
+        rec,
+        Date.now(),
+        res.dispatched ? "dispatched" : (res.reason || "checked"),
+        res.summary || res.error || (res.reason === "backoff" ? rec.lastBgSummary : ""),
+      );
+      if (res.dispatched && mako && mako.commands && typeof mako.commands.runCommand === "function") {
+        const msg = res.summary
+          ? `PR #${rec.prNumber}: ${res.summary}`
+          : `Auto-fix started for PR #${rec.prNumber}.`;
+        try {
+          await mako.commands.runCommand({ id: "mako.toast", arg: msg });
+        } catch {
+          // Best-effort notice for background dispatch.
+        }
+      }
+    }
+    return res;
   } finally {
-    evaluating.delete(key);
-    if (JSON.stringify(rec) !== before) await persist(rec, mako);
-    await syncSessionSubscription(mako);
+    try {
+      if (JSON.stringify(rec) !== before) {
+        await persist(rec, mako);
+        await propagateToSiblings(rec, mako);
+      }
+      await syncBackgroundIndex(mako);
+      await syncSessionSubscription(mako);
+    } finally {
+      evaluating.delete(key);
+      if (rKey) evaluating.delete(rKey);
+    }
   }
 }
 
-async function evaluate(rec, s, ctx, mako, manual, fresh) {
+function recordBackgroundOutcome(rec, at, result, summary) {
+  rec.lastBgCheckAt = at;
+  rec.lastBgResult = String(result || "");
+  if (summary !== undefined) {
+    rec.lastBgSummary = truncateRunes(sanitizeText(String(summary || "")), 160);
+  }
+}
+
+function siblingRecords(rec) {
+  const rk = repoPrKey(rec && rec.root, rec && rec.prNumber);
+  if (!rk) return [];
+  const out = [];
+  for (const other of records.values()) {
+    if (other !== rec && repoPrKey(other.root, other.prNumber) === rk) {
+      out.push(other);
+    }
+  }
+  return out;
+}
+
+// syncFromSiblings pulls handled CI keys, comments, and in-flight state from
+// any other loaded record targeting the same canonical repository root and PR
+// (for example, when both the repository root and a subdirectory are open).
+function syncFromSiblings(rec) {
+  for (const sib of siblingRecords(rec)) {
+    if (sib.lastHandledCiKey && !rec.lastHandledCiKey) {
+      rec.lastHandledCiKey = sib.lastHandledCiKey;
+    } else if (sib.lastHandledCiKey && sib.lastDispatchAt > rec.lastDispatchAt) {
+      rec.lastHandledCiKey = sib.lastHandledCiKey;
+    }
+    if (Array.isArray(sib.handledCommentKeys) && sib.handledCommentKeys.length > 0) {
+      const merged = new Set(rec.handledCommentKeys || []);
+      for (const k of sib.handledCommentKeys) merged.add(k);
+      rec.handledCommentKeys = [...merged].slice(-MAX_HANDLED_COMMENTS);
+    }
+    if ((sib.inFlight || sib.pendingRequestId) && !rec.inFlight && !rec.pendingRequestId) {
+      rec.inFlight = sib.inFlight;
+      rec.sawBusy = sib.sawBusy;
+      rec.activeSessionId = sib.activeSessionId;
+      rec.activeSessionName = sib.activeSessionName;
+      rec.pendingRequestId = sib.pendingRequestId;
+      rec.asked = sib.asked;
+      rec.lastDispatchAt = Math.max(rec.lastDispatchAt || 0, sib.lastDispatchAt || 0);
+    }
+  }
+}
+
+async function propagateToSiblings(rec, mako) {
+  for (const sib of siblingRecords(rec)) {
+    const before = JSON.stringify(sib);
+    sib.lastHandledCiKey = rec.lastHandledCiKey;
+    const merged = new Set(sib.handledCommentKeys || []);
+    for (const k of rec.handledCommentKeys || []) merged.add(k);
+    sib.handledCommentKeys = [...merged].slice(-MAX_HANDLED_COMMENTS);
+    sib.inFlight = rec.inFlight;
+    sib.sawBusy = rec.sawBusy;
+    sib.activeSessionId = rec.activeSessionId;
+    sib.activeSessionName = rec.activeSessionName;
+    sib.lastDispatchAt = Math.max(sib.lastDispatchAt || 0, rec.lastDispatchAt || 0);
+    sib.lastCheckAt = Math.max(sib.lastCheckAt || 0, rec.lastCheckAt || 0);
+    if (rec.phase === "closed") {
+      closeRecord(sib, rec.lastSummary === "PR merged" ? "MERGED" : "CLOSED");
+    } else if (rec.inFlight && sib.enabled) {
+      setPhase(sib, "fixing");
+    }
+    if (JSON.stringify(sib) !== before) {
+      await persist(sib, mako);
+    }
+  }
+}
+
+async function evaluate(rec, s, ctx, mako, opts = {}) {
+  const manual = Boolean(opts.manual);
+  const fresh = Boolean(opts.fresh);
+  const background = Boolean(opts.background);
+  const pollMs = Math.max(0, Number(opts.pollMs) || 0);
+  const detailPollMs = pollMs > 0 ? Math.max(0, Math.floor(pollMs * 0.75)) : DETAIL_POLL_MS;
+  const backoffBaseMs = pollMs > 0 ? Math.max(pollMs * 2, 100) : FORGE_BACKOFF_BASE_MS;
   const f = s.forge;
   const now = Date.now();
-  const folder = (ctx && ctx.folder) || (s.status && s.status.root) || "";
-  const root = (s.status && s.status.root) || folder;
+  const folder = (ctx && ctx.folder) || (s.status && s.status.root) || rec.folder || rec.root || "";
+  const root = (s.status && s.status.root) || rec.root || folder;
   rec.folder = normalizePath(folder);
   rec.root = normalizePath(root);
+  if (!rec.node && autoFixAvailable(ctx)) rec.node = (ctx && ctx.node) || "local";
+  if (s.status && s.status.branch) rec.branch = s.status.branch;
+  if (ctx && ctx.projectId) rec.projectId = ctx.projectId;
+  syncFromSiblings(rec);
   const sessions = await listLocalSessions(mako);
 
   if (rec.pendingRequestId) {
@@ -1054,11 +1394,17 @@ async function evaluate(rec, s, ctx, mako, manual, fresh) {
   }
   if (rec.hold && !manual) return { dispatched: false, reason: "held" };
 
-  // The pull request's checks and comments are read every DETAIL_POLL_MS, and
+  if (!manual && !fresh && rec.nextCheckAt > now) {
+    return { dispatched: false, reason: "backoff" };
+  }
+
+  // The pull request's checks and comments are read every detailPollMs, and
   // at once when the branch's CI status changes or the panel was refreshed.
-  const hint = `${f.runHead || ""}|${f.runsState || ""}|${f.prChecks || ""}`;
+  const hint = background
+    ? rec.lastHint
+    : `${f.runHead || ""}|${f.runsState || ""}|${f.prChecks || ""}`;
   const due = manual || fresh || rec.baselinePending || !rec.lastCheckAt
-    || now - rec.lastCheckAt >= DETAIL_POLL_MS || hint !== rec.lastHint;
+    || now - rec.lastCheckAt >= detailPollMs || hint !== rec.lastHint;
   if (!due) {
     if (!rec.inFlight && (rec.phase === "fixing" || rec.phase === "starting")) setPhase(rec, idlePhase(rec, null));
     return { dispatched: false, reason: "throttled" };
@@ -1067,25 +1413,33 @@ async function evaluate(rec, s, ctx, mako, manual, fresh) {
   try {
     detail = await callForge(ctx, mako, "pullRequestDetail", { number: f.prNumber });
   } catch (err) {
+    const msg = errMsg(err);
     rec.lastCheckAt = now;
+    rec.forgeErrors = (rec.forgeErrors || 0) + 1;
+    rec.nextCheckAt = now + forgeBackoffMs(rec.forgeErrors, msg, backoffBaseMs);
     if (manual) {
       setPhase(rec, "error");
-      rec.lastError = errMsg(err);
+      rec.lastError = msg;
       appendEvent(rec, { kind: "error", summary: rec.lastError, ok: false });
       return { dispatched: false, reason: "detail_error", error: rec.lastError };
     }
-    return { dispatched: false, reason: "detail_error" };
+    return { dispatched: false, reason: "detail_error", error: msg };
   }
   rec.lastCheckAt = now;
-  rec.lastHint = hint;
+  rec.forgeErrors = 0;
+  rec.nextCheckAt = 0;
+  if (!background) rec.lastHint = hint;
 
   const detailState = String((detail && detail.state) || f.prState || "").toUpperCase();
   if (!isPrOpen(detailState)) {
     closeRecord(rec, detailState);
-    return { dispatched: false, reason: "pr_closed" };
+    return { dispatched: false, reason: "pr_closed", summary: rec.lastSummary };
   }
 
-  const forge = String((detail && detail.forge) || f.forge || "").toLowerCase();
+  const forge = String((detail && detail.forge) || f.forge || rec.forge || "").toLowerCase();
+  if (forge) rec.forge = forge;
+  if (detail && detail.title) rec.prTitle = detail.title;
+  if (detail && detail.head) rec.branch = detail.head;
   const headOid = (detail && detail.headOid) || f.runHead || "";
   rec.lastHeadOid = headOid;
   // Automatic fixes stop after MAX_AUTO_RUNS until the user acts.
@@ -1135,11 +1489,15 @@ async function evaluate(rec, s, ctx, mako, manual, fresh) {
   // Logs of the branch's latest run, when that run is of the head commit:
   // the panel's branch status is read again when it is of an older one.
   let failedLogs = null;
-  let run = { id: Number(f.runId) || 0, head: f.runHead || "" };
+  let run = { id: Number(f.runId || rec.runId) || 0, head: f.runHead || rec.runHead || "" };
   if (wantCi && !sameCommit(run.head, headOid) && detail && detail.head) {
     try {
       const bs = await callForge(ctx, mako, "branchStatus", { branch: detail.head });
       run = { id: Number(bs && (bs.runId || bs.runNumber)) || 0, head: (bs && bs.runHead) || "" };
+      if (run.id > 0) {
+        rec.runId = run.id;
+        rec.runHead = run.head;
+      }
     } catch {
       // Keep the panel's status; the head check below still holds.
     }
@@ -1287,6 +1645,82 @@ function idlePhase(rec, ci) {
   return "watching";
 }
 
+function buildBackgroundEvalArgs(rec, mako) {
+  const node = rec.node || "local";
+  const folder = rec.folder || rec.root;
+  const target = { node, path: folder };
+  const bgForge = {
+    branchStatus: (req) => mako.forge.branchStatus({ target, ...(req || {}) }),
+    pullRequestDetail: (req) => mako.forge.pullRequestDetail({ target, ...(req || {}) }),
+    failedLogs: (req) => mako.forge.failedLogs({ target, ...(req || {}) }),
+  };
+  const bgState = {
+    status: {
+      root: rec.root || folder,
+      node,
+      branch: rec.branch || "",
+      notRepo: false,
+    },
+    forge: {
+      forge: rec.forge || "",
+      hasPr: true,
+      prNumber: rec.prNumber,
+      prTitle: rec.prTitle || "",
+      prState: "OPEN",
+      runId: rec.runId || 0,
+      runHead: rec.runHead || "",
+    },
+    autofix: rec,
+  };
+  const bgCtx = {
+    scope: "folder",
+    scopeKey: rec.scopeKey,
+    node,
+    folder,
+    projectId: rec.projectId || "",
+    sessionId: "",
+    forge: bgForge,
+  };
+  return { bgState, bgCtx };
+}
+
+async function evaluateRecordInBackground(rec, mako, opts = {}) {
+  if (!isBackgroundReady(rec)) return { dispatched: false, reason: "not_ready" };
+  const { bgState, bgCtx } = buildBackgroundEvalArgs(rec, mako);
+  return evaluateAutoFix(bgState, bgCtx, mako, {
+    manual: false,
+    fresh: Boolean(opts.fresh),
+    background: true,
+    pollMs: Number(opts.pollMs) || 0,
+    record: rec,
+  });
+}
+
+// runBackgroundTick runs in the daemon on a schedule even with no Git panel
+// open, calling the same evaluateAutoFix path for every enabled, background-
+// ready pull request record.
+export async function runBackgroundTick(mako, ev = {}) {
+  if (!mako) return;
+  await hydrateBackgroundRecords(mako);
+  const pollMs = Math.max(0, Number(ev && ev.intervalMs) || 0);
+  const seenRepos = new Set();
+  const targets = [];
+  for (const rec of records.values()) {
+    if (!isBackgroundReady(rec)) continue;
+    const rk = repoPrKey(rec.root, rec.prNumber);
+    if (rk) {
+      if (seenRepos.has(rk)) continue;
+      seenRepos.add(rk);
+    }
+    targets.push(rec);
+  }
+  for (const rec of targets) {
+    await evaluateRecordInBackground(rec, mako, { pollMs });
+  }
+  await syncBackgroundIndex(mako);
+  await syncSessionSubscription(mako);
+}
+
 export function createAutoFixEventHandlers(mako) {
   // recordOfRequest is the record whose start reqId is: in memory, or read
   // from storage when the runtime slept since the start.
@@ -1370,6 +1804,7 @@ export function createAutoFixEventHandlers(mako) {
   // or ends. An idle status that comes before the agent picked the message up
   // does not end it.
   async function handleSessionEvent(ev) {
+    await hydrateBackgroundRecords(mako);
     const sess = ev && ev.session;
     if (!sess || !sess.id) {
       await syncSessionSubscription(mako);
@@ -1380,13 +1815,18 @@ export function createAutoFixEventHandlers(mako) {
     const prev = String(ev.previousStatus || "").toLowerCase();
     const wasBusy = prev === "working" || prev === "waiting";
     const idle = status === "idle" || status === "done";
+    const bgFollowups = [];
     for (const [key, rec] of records) {
       if (rec.phase === "waiting_session") {
         // A fix waits for a busy session of its folder: look again now
         // that one is free.
         if ((ended || idle) && inFolder(rec, sess)) {
           rec.lastCheckAt = 0;
-          reloadViewsOf(mako, key, false);
+          if (hasActiveView(key)) {
+            reloadViewsOf(mako, key, false);
+          } else if (isBackgroundReady(rec)) {
+            bgFollowups.push(rec);
+          }
         }
         continue;
       }
@@ -1404,10 +1844,22 @@ export function createAutoFixEventHandlers(mako) {
       rec.lastCheckAt = 0;
       setPhase(rec, idlePhase(rec, null));
       await persist(rec, mako);
-      reloadViewsOf(mako, key, true);
+      if (hasActiveView(key)) {
+        reloadViewsOf(mako, key, true);
+      } else if (isBackgroundReady(rec)) {
+        bgFollowups.push(rec);
+      }
     }
+    for (const rec of bgFollowups) {
+      await evaluateRecordInBackground(rec, mako, { fresh: true });
+    }
+    await syncBackgroundIndex(mako);
     await syncSessionSubscription(mako);
   }
 
-  return { handleAgentStarted, handleAgentRefused, handleSessionEvent };
+  async function handleTick(ev) {
+    return runBackgroundTick(mako, ev);
+  }
+
+  return { handleAgentStarted, handleAgentRefused, handleSessionEvent, handleTick };
 }

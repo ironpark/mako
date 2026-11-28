@@ -4,8 +4,10 @@
 import { MAX_ATTEMPT_CHOICES } from "../autofix.js";
 import { ago, shortHash } from "../i18n.js";
 import { safeKey, sanitizeText } from "../state.js";
+import { formatBackgroundCheck } from "./lines.js";
 
-function renderAutoFixDialog(s, d, ui, t) {
+function renderAutoFixDialog(s, d, ui, ctx) {
+  const t = ctx.t;
   const af = s.autofix || {};
   const agentOptions = Array.isArray(d.agentOptions) && d.agentOptions.length > 0
     ? d.agentOptions
@@ -18,11 +20,21 @@ function renderAutoFixDialog(s, d, ui, t) {
       key: "af-enabled",
       onChange: ["setAutoFixDialogField", "enabled"],
     }),
-    ui.text(t("While the pull request is open, a check that fails or a new review comment goes to the agent session in this folder, or to a new agent. The agent pushes clear fixes and asks you about unclear comments. Mako checks while the Git panel is open."), {
+    ui.text(t("While the pull request is open, a check that fails or a new review comment goes to the agent session in this folder, or to a new agent. The agent pushes clear fixes and asks you about unclear comments. Closing the Git panel does not pause Auto-fix."), {
       key: "af-desc",
       size: "small",
       tone: "muted",
     }),
+    ui.text(
+      ctx && ctx.embedded
+        ? t("This app is using the embedded daemon, so Auto-fix stops when you quit the app. Run a separate makod to keep watching after you close the app.")
+        : t("Auto-fix keeps watching in the daemon with no window open. If you switch to the app's embedded daemon, Auto-fix stops when you quit the app."),
+      {
+        key: "af-daemon-note",
+        size: "small",
+        tone: "faint",
+      },
+    ),
     ui.text(
       d.defaultEnabled
         ? t("Auto-fix is on by default for new pull requests (Settings ▸ Plugins ▸ mako-git).")
@@ -91,6 +103,11 @@ function renderAutoFixDialog(s, d, ui, t) {
     }),
   ];
 
+  const bgCheck = formatBackgroundCheck(af, t);
+  if (bgCheck) {
+    children.push(ui.text(bgCheck, { key: "af-dlg-bg-check", size: "small", tone: "muted" }));
+  }
+
   const events = Array.isArray(af.events) ? af.events.slice(-4).reverse() : [];
   if (events.length > 0) {
     children.push(
@@ -151,7 +168,7 @@ export function renderDialog(s, ui, ctx) {
   const t = ctx.t;
 
   if (d.kind === "autofix") {
-    return renderAutoFixDialog(s, d, ui, t);
+    return renderAutoFixDialog(s, d, ui, ctx);
   }
 
   if (d.kind === "confirm") {

@@ -34,6 +34,41 @@ const (
 // watched block instance. It is a var so unit tests can use a short window.
 var gitWatchDebounce = 300 * time.Millisecond
 
+// forgeCallTimeout bounds a single forge host call so a stalled forge cannot
+// hang a plugin or block daemon shutdown. It is a var so tests can adjust it.
+var forgeCallTimeout = 20 * time.Second
+
+// callForgeWithCancel runs fn under a bounded timeout linked to ctx and stops
+// waiting immediately when ctx cancels (for example on daemon shutdown), even
+// if the underlying ForgeHost ignores context cancellation.
+func callForgeWithCancel[T any](ctx context.Context, fn func(context.Context) (T, error)) (T, error) {
+	var zero T
+	if err := ctx.Err(); err != nil {
+		return zero, err
+	}
+	timeout := forgeCallTimeout
+	if timeout <= 0 {
+		timeout = 20 * time.Second
+	}
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	type result struct {
+		val T
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		v, err := fn(callCtx)
+		ch <- result{val: v, err: err}
+	}()
+	select {
+	case res := <-ch:
+		return res.val, res.err
+	case <-callCtx.Done():
+		return zero, callCtx.Err()
+	}
+}
+
 // allowedGitOps lists every mutating operation GitService.Run accepts.
 // protocol.GitOpDiscard ("discard_hunk") is intentionally omitted (handled by
 // the native diff tab).
@@ -186,7 +221,11 @@ func (h *host) resolveGitTarget(target *hostapi.GitTarget, gh GitHost) (GitTarge
 			return GitTarget{}, "", fmt.Errorf("git target folder %q must not contain \"..\"", folder)
 		}
 		if !h.p.hasWatchedFolder(node, folder) {
-			return GitTarget{}, "", fmt.Errorf("git target scope %q is not an actively watched folder of this plugin", scope)
+			gt := GitTarget{Node: gitHostNode(node), Path: folder}
+			if h.p.bg == nil || !h.p.bg.hasFolder(node, folder) || gh == nil || !gh.Allowed(gt) {
+				return GitTarget{}, "", fmt.Errorf("git target scope %q is not an actively watched folder of this plugin", scope)
+			}
+			return gt, scope, nil
 		}
 		return GitTarget{Node: gitHostNode(node), Path: folder}, scope, nil
 	}
@@ -536,7 +575,9 @@ func (h *host) ForgeBranchStatus(ctx context.Context, req *hostapi.ForgeServiceB
 	if err != nil {
 		return nil, err
 	}
-	fb, err := fh.BranchStatus(ctx, t, req.GetBranch())
+	fb, err := callForgeWithCancel(ctx, func(fctx context.Context) (*ForgeBranch, error) {
+		return fh.BranchStatus(fctx, t, req.GetBranch())
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -594,7 +635,9 @@ func (h *host) ForgePullRequestDetail(ctx context.Context, req *hostapi.ForgeSer
 	if req.GetNumber() < 0 {
 		return nil, errors.New("pull request number must be >= 0")
 	}
-	detail, err := fh.PullRequestDetail(ctx, t, req.GetNumber())
+	detail, err := callForgeWithCancel(ctx, func(fctx context.Context) (*ForgePRDetail, error) {
+		return fh.PullRequestDetail(fctx, t, req.GetNumber())
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -672,7 +715,9 @@ func (h *host) ForgeFailedLogs(ctx context.Context, req *hostapi.ForgeServiceFai
 	if maxLines > 400 {
 		maxLines = 400
 	}
-	fl, err := fh.FailedLogs(ctx, t, int64(runID), maxLines)
+	fl, err := callForgeWithCancel(ctx, func(fctx context.Context) (*ForgeFailedLogs, error) {
+		return fh.FailedLogs(fctx, t, int64(runID), maxLines)
+	})
 	if err != nil {
 		return nil, err
 	}

@@ -60,5 +60,8 @@ export default {
     sessionEnded(ev) {
       if (autoFixHandlers) return autoFixHandlers.handleSessionEvent(ev);
     },
+    tick(ev) {
+      if (autoFixHandlers) return autoFixHandlers.handleTick(ev);
+    },
   },
 };
