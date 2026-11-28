@@ -46,6 +46,23 @@ func TestSearchesAreReadByWhatTheyPick(t *testing.T) {
 	expect(t, env, glob(map[string]any{"pattern": "**/.env", "path": "."}), ActionDeny)
 	expect(t, env, grep(map[string]any{"pattern": "KEY", "glob": ".env*"}), ActionDeny)
 	expect(t, env, grep(map[string]any{"pattern": "KEY", "path": "src"}), "")
+
+	// Comma-joined Includes (as agy emits) and brace globs cannot climb out
+	// past an allow rule, and each branch is still extracted for deny rules.
+	exactEnv := []Rule{rule("env", ActionDeny, "Read", ".env")}
+	etc := []Rule{rule("etc", ActionDeny, "Read", "/etc/*")}
+	expect(t, src, grep(map[string]any{"pattern": "TODO", "path": "src/x", "glob": "*.go,../.env"}), "")
+	expect(t, src, grep(map[string]any{"pattern": "TODO", "path": "src", "glob": "*.go,../.env"}), "")
+	expect(t, exactEnv, grep(map[string]any{"pattern": "TODO", "path": "src", "glob": "*.go,../.env"}), ActionDeny)
+	expect(t, env, grep(map[string]any{"pattern": "TODO", "path": "src/x", "glob": "*.go,../.env"}), ActionDeny)
+	expect(t, src, grep(map[string]any{"pattern": "TODO", "path": "src/x", "glob": "{a,../.env}"}), "")
+	expect(t, src, glob(map[string]any{"pattern": "{a,../.env}", "path": "src"}), "")
+	expect(t, exactEnv, grep(map[string]any{"pattern": "TODO", "path": "src", "glob": "{a,../.env}"}), ActionDeny)
+	expect(t, env, glob(map[string]any{"pattern": "{a,../.env}", "path": "src/x"}), ActionDeny)
+	expect(t, src, grep(map[string]any{"pattern": "TODO", "path": "src/x", "glob": "{a,b}"}), "")
+	expect(t, src, grep(map[string]any{"pattern": "TODO", "path": "src/x", "glob": "*.go,/etc/passwd"}), "")
+	expect(t, etc, grep(map[string]any{"pattern": "TODO", "path": "src/x", "glob": "*.go,/etc/passwd"}), ActionDeny)
+	expect(t, src, grep(map[string]any{"pattern": "TODO", "path": "src/x", "glob": "*.go,*.ts"}), ActionAllow)
 }
 
 // Paths are read cleaned, and relative to the session's project when they
@@ -148,6 +165,25 @@ func TestPatchesAreReadByTheirHeaders(t *testing.T) {
 	// for; a deny rule reads it whole.
 	expect(t, src, patch("src/a.go"), "")
 	expect(t, env, patch("something about .env"), ActionDeny)
+
+	// Quoted diff headers with tab timestamps and quoted diff --git paths
+	// unquote cleanly to their real paths.
+	exactEnv := []Rule{rule("env", ActionDeny, "Edit", ".env")}
+	expect(t, exactEnv, patch("--- \"a/.env\"\t2026-01-01\n+++ \"b/.env\"\t2026-01-01\n@@ -1 +1 @@\n-x\n+y\n"), ActionDeny)
+	expect(t, src, patch("--- \"a/.env\"\t2026-01-01\n+++ \"b/.env\"\t2026-01-01\n@@ -1 +1 @@\n-x\n+y\n"), "")
+	expect(t, src, patch("--- \"a/src/a.go\"\t2026-01-01 00:00:00 +0000\n+++ \"b/src/a.go\"\t2026-01-01 00:00:00 +0000\n@@ -1 +1 @@\n-x\n+y\n"), ActionAllow)
+	expect(t, exactEnv, patch("diff --git \"a/foo bar\" \"b/.env\"\n"), ActionDeny)
+	expect(t, src, patch("diff --git \"a/foo bar\" \"b/.env\"\n"), "")
+	expect(t, exactEnv, patch("diff --git \"a/foo bar\" b/.env\n"), ActionDeny)
+	expect(t, exactEnv, patch("diff --git a/src/a.go \"b/.env\"\n"), ActionDeny)
+	expect(t, src, patch("diff --git \"a/src/foo bar.go\" \"b/src/foo bar.go\"\n"), ActionAllow)
+
+	if got := diffPath("\"a/.env\"\t2026-01-01"); got != ".env" {
+		t.Errorf("diffPath quoted with tab timestamp = %q, want %q", got, ".env")
+	}
+	if a, b := gitDiffPaths(`"a/foo \"b/\" bar" "b/.env"`); a != `foo "b/" bar` || b != ".env" {
+		t.Errorf("gitDiffPaths escaped quotes = (%q, %q), want (%q, %q)", a, b, `foo "b/" bar`, ".env")
+	}
 }
 
 // A call of a known kind is read by its kind's fields alone: a string in
