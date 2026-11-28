@@ -380,3 +380,90 @@ func TestGitRunCommandCheckoutIgnoresOtherWorktrees(t *testing.T) {
 		t.Fatal("expected leading-dash branch to be rejected")
 	}
 }
+
+func TestExpandRemotePath(t *testing.T) {
+	for _, tc := range []struct {
+		in, home, want string
+	}{
+		{"", "/home/ubuntu", "/home/ubuntu"},
+		{"~", "/home/ubuntu", "/home/ubuntu"},
+		{"~/", "/home/ubuntu", "/home/ubuntu"},
+		{"~/projects", "/home/ubuntu", "/home/ubuntu/projects"},
+		{"projects", "/home/ubuntu", "/home/ubuntu/projects"},
+		{"./projects", "/home/ubuntu", "/home/ubuntu/projects"},
+		{"./work/app/", "/home/ubuntu", "/home/ubuntu/work/app"},
+		{".", "/home/ubuntu", "/home/ubuntu"},
+		{"../shared", "/home/ubuntu", "/home/shared"},
+		{"/srv/app", "/home/ubuntu", "/srv/app"},
+		{"projects", "", "projects"},
+		{`C:\work`, `C:\Users\dev`, `C:\work`},
+		{"projects", `C:\Users\dev`, `C:\Users\dev\projects`},
+	} {
+		if got := ExpandRemotePath(tc.in, tc.home); got != tc.want {
+			t.Errorf("ExpandRemotePath(%q, %q) = %q, want %q", tc.in, tc.home, got, tc.want)
+		}
+	}
+}
+
+func TestBuildSessionCommandRelativePaths(t *testing.T) {
+	host := config.SSHHost{ID: "h1", Host: "gpu.local", DefaultDir: "./projects/app"}
+
+	// With RemoteHome, relative DefaultDir resolves cleanly under RemoteHome.
+	argv, _, err := BuildSessionCommand(SessionLaunch{
+		Host:       host,
+		RemoteHome: "/home/dev",
+		Agent:      "shell",
+	})
+	if err != nil {
+		t.Fatalf("BuildSessionCommand with RemoteHome: %v", err)
+	}
+	script := argv[len(argv)-1]
+	if !strings.Contains(script, "/home/dev/projects/app") {
+		t.Fatalf("script = %q, want resolved remote path /home/dev/projects/app", script)
+	}
+
+	// Without RemoteHome, relative path still changes directory relative to $HOME.
+	argv, _, err = BuildSessionCommand(SessionLaunch{
+		Host:  host,
+		Agent: "shell",
+	})
+	if err != nil {
+		t.Fatalf("BuildSessionCommand without RemoteHome: %v", err)
+	}
+	script = argv[len(argv)-1]
+	if !strings.Contains(script, `cd -- "$HOME"/`) || !strings.Contains(script, "projects/app") {
+		t.Fatalf("script = %q, want cd relative to $HOME for projects/app", script)
+	}
+}
+
+func TestBaseArgsRelativeIdentityFile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	sshDir := filepath.Join(home, ".ssh")
+	if err := os.MkdirAll(sshDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(sshDir, "custom_ed25519")
+	if err := os.WriteFile(keyPath, []byte("dummy"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Relative to $HOME (.ssh/custom_ed25519)
+	args, err := BaseArgs(config.SSHHost{Host: "gpu.local", IdentityFile: ".ssh/custom_ed25519"}, Options{})
+	if err != nil {
+		t.Fatalf("BaseArgs(.ssh/...): %v", err)
+	}
+	if !slices.Contains(args, keyPath) {
+		t.Fatalf("BaseArgs(.ssh/...) = %v, want %q", args, keyPath)
+	}
+
+	// Bare filename inside ~/.ssh (custom_ed25519)
+	args, err = BaseArgs(config.SSHHost{Host: "gpu.local", IdentityFile: "custom_ed25519"}, Options{})
+	if err != nil {
+		t.Fatalf("BaseArgs(bare): %v", err)
+	}
+	if !slices.Contains(args, keyPath) {
+		t.Fatalf("BaseArgs(bare) = %v, want %q", args, keyPath)
+	}
+}

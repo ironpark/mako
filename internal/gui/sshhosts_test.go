@@ -175,3 +175,39 @@ func TestSSHHostDialogNameOnlyUsesConfigAlias(t *testing.T) {
 		t.Fatalf("saved hosts = %+v, want one with Name and Host dev-gpu and no User", hosts)
 	}
 }
+
+func TestHomeRelativePathAndIdentityBrowseDir(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"", "~"},
+		{".", "~"},
+		{"~", "~"},
+		{"~/projects", "~/projects"},
+		{"projects", "~/projects"},
+		{"./work/app", "~/work/app"},
+	} {
+		if got := homeRelativePath(tc.in); got != tc.want {
+			t.Errorf("homeRelativePath(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	sshDir := filepath.Join(home, ".ssh")
+	if err := os.MkdirAll(sshDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keyFile := filepath.Join(sshDir, "id_ed25519")
+	if err := os.WriteFile(keyFile, []byte("key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := identityFileBrowseDir(""); got != sshDir {
+		t.Fatalf("identityFileBrowseDir(\"\") = %q, want %q", got, sshDir)
+	}
+	if got := identityFileBrowseDir("~/.ssh/id_ed25519"); got != sshDir {
+		t.Fatalf("identityFileBrowseDir(~/.ssh/id_ed25519) = %q, want %q", got, sshDir)
+	}
+	if got := identityFileBrowseDir(".ssh/id_ed25519"); got != sshDir {
+		t.Fatalf("identityFileBrowseDir(.ssh/id_ed25519) = %q, want %q", got, sshDir)
+	}
+}

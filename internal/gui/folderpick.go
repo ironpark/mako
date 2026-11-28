@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/sshremote"
 )
 
 // The New session dialog picks a working directory on the node the
@@ -90,8 +91,10 @@ func (m *model) pickFolderFor(over *ggui.StateValue[bool], node, start string, f
 		p.Naming.Set(false)
 		m.loadDir(p.Node, home, false) // for the sidebar's places in it
 		start := strings.TrimSpace(start)
-		if !isAbsPath(start) {
+		if start == "" {
 			start = home
+		} else if !isAbsPath(start) {
+			start = sshremote.ExpandRemotePath(start, home)
 		}
 		p.reset(start)
 		p.On.Set(true)

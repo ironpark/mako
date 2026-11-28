@@ -76,14 +76,18 @@ func BuildSessionCommand(spec SessionLaunch) (cmd []string, shown []string, err 
 	if dir == "" {
 		dir = strings.TrimSpace(spec.Host.DefaultDir)
 	}
-	if dir != "" && dir != "~" {
-		if strings.HasPrefix(dir, "~/") {
-			fmt.Fprintf(&script, "cd -- \"$HOME\"/%s && ", ShellQuote(strings.TrimLeft(dir[2:], "/")))
-		} else {
-			fmt.Fprintf(&script, "cd -- %s && ", ShellQuote(dir))
-		}
-	} else {
+	if spec.RemoteHome != "" {
+		dir = ExpandRemotePath(dir, spec.RemoteHome)
+	}
+	switch {
+	case dir == "" || dir == "~" || dir == ".":
 		script.WriteString("cd -- \"$HOME\" && ")
+	case strings.HasPrefix(dir, "~/"):
+		fmt.Fprintf(&script, "cd -- \"$HOME\"/%s && ", ShellQuote(strings.TrimLeft(dir[2:], "/")))
+	case isRemoteAbsPath(dir):
+		fmt.Fprintf(&script, "cd -- %s && ", ShellQuote(dir))
+	default:
+		fmt.Fprintf(&script, "cd -- \"$HOME\"/%s && ", ShellQuote(strings.TrimPrefix(dir, "./")))
 	}
 
 	if spec.Agent == "" || spec.Agent == agentspec.ShellName {

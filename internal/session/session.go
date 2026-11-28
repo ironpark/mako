@@ -52,6 +52,9 @@ type Spec struct {
 	CellWidth, CellHeight uint16
 	// Worktree is the git worktree made for the session, which Project is.
 	Worktree *protocol.Worktree
+	// Remote marks a session whose command runs remotely (such as direct SSH),
+	// so Project is a remote path and must not be used as the local process cwd.
+	Remote bool
 	// OnChange, if set, is called as Changed's channel closes. It is
 	// called with the session locked, so it must not block or call back.
 	OnChange func()
@@ -182,7 +185,11 @@ func Start(spec Spec) (*Session, error) {
 	scope := hex.EncodeToString(token[:])
 	env := sessionEnv(os.Environ(), spec.ID, scope, spec.Env)
 
-	p, err := startProc(spec.Command, spec.Project, env, spec.Cols, spec.Rows)
+	workDir := spec.Project
+	if spec.Remote {
+		workDir = ""
+	}
+	p, err := startProc(spec.Command, workDir, env, spec.Cols, spec.Rows)
 	if err != nil {
 		term.Close()
 		return nil, fmt.Errorf("session: start %s: %w", spec.Command[0], err)
@@ -1331,10 +1338,13 @@ func (s *Session) runRestart(req *restartRequest) error {
 	overrides[scopeEnv] = newScope
 	newEnv := mergeEnv(s.env, overrides)
 	cols, rows := s.spec.Cols, s.spec.Rows
-	project := s.spec.Project
+	workDir := s.spec.Project
+	if s.spec.Remote {
+		workDir = ""
+	}
 	s.mu.Unlock()
 
-	newProc, err := startProc(argv, project, newEnv, cols, rows)
+	newProc, err := startProc(argv, workDir, newEnv, cols, rows)
 	if err != nil {
 		return fmt.Errorf("session: restart %s: %w", argv[0], err)
 	}

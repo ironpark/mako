@@ -37,7 +37,7 @@ func ListDir(ctx context.Context, h config.SSHHost, controlPath, remoteHome, dir
 	// Use python3 when present for exact, fast, NUL-free metadata; otherwise
 	// fall back to portable POSIX sh + ls/stat.
 	script := fmt.Sprintf(`%s; _p=%s
-case "$_p" in '~') _p="$HOME";; '~/'*) _p="$HOME/${_p#~/}";; esac
+case "$_p" in '~') _p="$HOME";; '~/'*) _p="$HOME/${_p#~/}";; /*) ;; *) _p="$HOME/$_p";; esac
 if [ ! -d "$_p" ]; then echo "not a directory: $_p" >&2; exit 1; fi
 _abs="$(cd "$_p" 2>/dev/null && pwd -P)" || _abs="$_p"
 printf 'PATH=%%s\n' "$_abs"
@@ -130,7 +130,7 @@ func ReadFile(ctx context.Context, h config.SSHHost, controlPath, remoteHome str
 
 	// First stat the file to get size and mtime.
 	statScript := fmt.Sprintf(`_p=%s
-case "$_p" in '~') _p="$HOME";; '~/'*) _p="$HOME/${_p#~/}";; esac
+case "$_p" in '~') _p="$HOME";; '~/'*) _p="$HOME/${_p#~/}";; /*) ;; *) _p="$HOME/$_p";; esac
 if [ ! -f "$_p" ]; then echo "file not found: $_p" >&2; exit 1; fi
 if command -v python3 >/dev/null 2>&1; then
   python3 - "$_p" <<'PY'
@@ -175,7 +175,7 @@ fi`, ShellQuote(target))
 		readCount = limit
 	}
 	readScript := fmt.Sprintf(`_p=%s
-case "$_p" in '~') _p="$HOME";; '~/'*) _p="$HOME/${_p#~/}";; esac
+case "$_p" in '~') _p="$HOME";; '~/'*) _p="$HOME/${_p#~/}";; /*) ;; *) _p="$HOME/$_p";; esac
 if [ %d -gt 0 ]; then
   dd if="$_p" bs=1 skip=%d count=%d 2>/dev/null
 else
@@ -232,13 +232,13 @@ func WriteFile(ctx context.Context, h config.SSHHost, controlPath, remoteHome st
 	if req.GetOffset() > 0 {
 		// Append chunk at offset for chunked uploads.
 		script = fmt.Sprintf(`_p=%s
-case "$_p" in '~') _p="$HOME";; '~/'*) _p="$HOME/${_p#~/}";; esac
+case "$_p" in '~') _p="$HOME";; '~/'*) _p="$HOME/${_p#~/}";; /*) ;; *) _p="$HOME/$_p";; esac
 cat >> "$_p"
 _sz="$(wc -c < "$_p" | tr -d ' ')"
 printf '%%s\n' "$_sz"`, ShellQuote(target))
 	} else {
 		script = fmt.Sprintf(`_p=%s
-case "$_p" in '~') _p="$HOME";; '~/'*) _p="$HOME/${_p#~/}";; esac
+case "$_p" in '~') _p="$HOME";; '~/'*) _p="$HOME/${_p#~/}";; /*) ;; *) _p="$HOME/$_p";; esac
 mkdir -p "$(dirname "$_p")"
 _tmp="$_p.mako.tmp.$$"
 cat > "$_tmp" && mv -f "$_tmp" "$_p"

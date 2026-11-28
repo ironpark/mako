@@ -53,7 +53,7 @@ func probeScript(remoteBinary string) string {
 	b.WriteString("printf 'HOME=%s\\n' \"$HOME\"; ")
 	b.WriteString("printf 'SHELL=%s\\n' \"$SHELL\"; ")
 	if bin := strings.TrimSpace(remoteBinary); bin != "" {
-		fmt.Fprintf(&b, "_mb=%s; case \"$_mb\" in '~') _mb=\"$HOME\";; '~/'*) _mb=\"$HOME/${_mb#~/}\";; esac; [ -x \"$_mb\" ] && printf 'MAKOD=%%s\\n' \"$_mb\"; ", ShellQuote(bin))
+		fmt.Fprintf(&b, "_mb=%s; case \"$_mb\" in '~') _mb=\"$HOME\";; '~/'*) _mb=\"$HOME/${_mb#~/}\";; /*) ;; *) _mb=\"$HOME/$_mb\";; esac; [ -x \"$_mb\" ] && printf 'MAKOD=%%s\\n' \"$_mb\"; ", ShellQuote(bin))
 	} else {
 		b.WriteString("_mb=\"$(command -v makod 2>/dev/null || true)\"; ")
 		b.WriteString("[ -n \"$_mb\" ] || { [ -x \"$HOME/.mako/bin/makod\" ] && _mb=\"$HOME/.mako/bin/makod\"; }; ")

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -92,7 +93,7 @@ func BaseArgs(h config.SSHHost, opts Options) ([]string, error) {
 	if h.Port > 0 {
 		args = append(args, "-p", strconv.Itoa(h.Port))
 	}
-	if id := expandLocalHome(strings.TrimSpace(h.IdentityFile)); id != "" {
+	if id := resolveLocalIdentityFile(strings.TrimSpace(h.IdentityFile)); id != "" {
 		args = append(args, "-i", id, "-o", "IdentitiesOnly=yes")
 	}
 	if jump := strings.TrimSpace(h.ProxyJump); jump != "" {
@@ -136,9 +137,11 @@ func ShellJoin(args []string) string {
 	return strings.Join(parts, " ")
 }
 
-// ExpandRemotePath expands a leading "~" or "~/" against remoteHome.
+// ExpandRemotePath resolves empty, leading "~"/"~/", or relative paths against
+// remoteHome. Already-absolute paths are returned as-is.
 func ExpandRemotePath(p, remoteHome string) string {
 	p = strings.TrimSpace(p)
+	remoteHome = strings.TrimSpace(remoteHome)
 	if remoteHome == "" {
 		return p
 	}
@@ -146,7 +149,48 @@ func ExpandRemotePath(p, remoteHome string) string {
 		return remoteHome
 	}
 	if strings.HasPrefix(p, "~/") {
-		return strings.TrimRight(remoteHome, "/") + "/" + strings.TrimLeft(p[2:], "/")
+		return joinRemotePath(remoteHome, p[2:])
+	}
+	if isRemoteAbsPath(p) {
+		return p
+	}
+	return joinRemotePath(remoteHome, p)
+}
+
+func isRemoteAbsPath(p string) bool {
+	return strings.HasPrefix(p, "/") || (len(p) >= 3 && p[1] == ':' && (p[2] == '\\' || p[2] == '/'))
+}
+
+func joinRemotePath(base, rel string) string {
+	if len(base) >= 3 && base[1] == ':' && base[2] == '\\' {
+		rel = strings.ReplaceAll(rel, "/", `\`)
+		rel = strings.TrimLeft(rel, `\`)
+		if rel == "" || rel == "." {
+			return base
+		}
+		return strings.TrimRight(base, `\`) + `\` + rel
+	}
+	return path.Join(base, strings.ReplaceAll(rel, `\`, "/"))
+}
+
+func resolveLocalIdentityFile(p string) string {
+	p = expandLocalHome(strings.TrimSpace(p))
+	if p == "" || filepath.IsAbs(p) {
+		return p
+	}
+	if _, err := os.Stat(p); err == nil {
+		return p
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		inHome := filepath.Join(home, p)
+		if _, err := os.Stat(inHome); err == nil {
+			return inHome
+		}
+		inSSH := filepath.Join(home, ".ssh", p)
+		if _, err := os.Stat(inSSH); err == nil {
+			return inSSH
+		}
+		return inHome
 	}
 	return p
 }

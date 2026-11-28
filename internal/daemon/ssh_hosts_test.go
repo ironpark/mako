@@ -267,6 +267,125 @@ exit 0
 	if err != nil || len(listing.GetEntries()) != 1 || listing.GetEntries()[0].GetName() != "from-remote.txt" {
 		t.Fatalf("forwarded ListDir via SSH daemon tunnel = (%+v, %v)", listing, err)
 	}
+
+	// Relative and ~/ paths resolve against the remote host's probed HOME
+	// (remoteDir in this test) without failing with "the path must be absolute"
+	// or "no such file or directory".
+	relSub := filepath.Join(remoteDir, "projects", "demo")
+	if err := os.MkdirAll(relSub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(relSub, "readme.md"), []byte("hi"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"projects/demo", "./projects/demo", "~/projects/demo"} {
+		dirRes, err := cli.ListDir(ctx, &protocol.ListDir{NodeId: nodeID, Path: p})
+		if err != nil || len(dirRes.GetEntries()) != 1 || dirRes.GetEntries()[0].GetName() != "readme.md" {
+			t.Fatalf("ListDir(%q) via SSH daemon tunnel = (%+v, %v)", p, dirRes, err)
+		}
+	}
+	sess, err := cli.Open(ctx, &protocol.OpenSession{
+		NodeId:  nodeID,
+		Agent:   "shell",
+		Project: "projects/demo",
+		Args:    []string{"-c", "sleep 30"},
+		Cols:    80,
+		Rows:    24,
+	})
+	if err != nil {
+		t.Fatalf("Open via SSH daemon tunnel with relative project: %v", err)
+	}
+	if sess.GetProject() != relSub {
+		t.Fatalf("session project = %q, want %q", sess.GetProject(), relSub)
+	}
+	_ = cli.Kill(ctx, &protocol.CloseSession{NodeId: nodeID, SessionId: sess.GetId()})
+}
+
+func TestDaemonDirectSSHRelativeAndRemoteOnlyDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake ssh test")
+	}
+	// Simulate a remote server whose HOME (/remote/only/home) does not exist on
+	// the local machine, and whose DefaultDir is a relative path ("projects").
+	// Direct SSH sessions must not fail local safeexec.CheckDir on the remote path.
+	fakeBin := filepath.Join(t.TempDir(), "fake-ssh-remote-only")
+	script := `#!/bin/sh
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--" ]; then
+    shift
+    shift # target
+    break
+  fi
+  shift
+done
+case "$*" in
+  *HOSTNAME=*)
+    printf 'OS=Linux\nARCH=x86_64\nHOSTNAME=gpu-box\nHOME=/remote/only/home\nSHELL=/bin/sh\nAGENTS=\n'
+    exit 0
+    ;;
+esac
+# Verify the remote shell command targets /remote/only/home/projects, then sleep.
+case "$*" in
+  *"/remote/only/home/projects"*)
+    sleep 30
+    exit 0
+    ;;
+esac
+echo "unexpected remote command: $*" >&2
+exit 1
+`
+	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := sshremote.SSHBinary
+	sshremote.SSHBinary = fakeBin
+	t.Cleanup(func() { sshremote.SSHBinary = old })
+
+	cfg := config.Default()
+	cfg.NodeID = "local-node"
+	cfg.Name = "laptop"
+	cfg.P2P.Disabled = true
+	cfg.SSHHosts = []config.SSHHost{{
+		ID:         "gpu2",
+		Name:       "GPU Box",
+		Host:       "gpu.local",
+		DefaultDir: "./projects",
+		Mode:       config.SSHModeDirect,
+	}}
+
+	d := New(cfg, nil)
+	d.dir = t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- d.Run(ctx) }()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	<-d.Ready()
+
+	cli, err := client.Dial(ctx, d.Socket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cli.Close()
+
+	nodeID := "ssh:gpu2"
+	waitForSSHNode(t, cli, nodeID, protocol.LinkUp)
+
+	sess, err := cli.Open(ctx, &protocol.OpenSession{
+		NodeId: nodeID,
+		Agent:  "shell",
+		Cols:   80,
+		Rows:   24,
+	})
+	if err != nil {
+		t.Fatalf("Open direct SSH session with remote-only relative DefaultDir: %v", err)
+	}
+	if sess.GetProject() != "/remote/only/home/projects" {
+		t.Fatalf("session project = %q, want /remote/only/home/projects", sess.GetProject())
+	}
+	_ = cli.Kill(ctx, &protocol.CloseSession{NodeId: nodeID, SessionId: sess.GetId()})
 }
 
 // A remote makod asked for its sessions lists the whole mesh it reaches,

@@ -259,7 +259,7 @@ func uploadMakodBinary(ctx context.Context, h config.SSHHost, controlPath, local
 	// next reconnect starts the updated binary, then stream atomically into place.
 	script := fmt.Sprintf(`set -e
 _dst=%s
-case "$_dst" in '~') _dst="$HOME/makod";; '~/'*) _dst="$HOME/${_dst#~/}";; esac
+case "$_dst" in '~') _dst="$HOME/makod";; '~/'*) _dst="$HOME/${_dst#~/}";; /*) ;; *) _dst="$HOME/$_dst";; esac
 _dir="$(dirname -- "$_dst")"
 mkdir -p -- "$_dir"
 if [ -S "$HOME/.mako-ssh/run/daemon.sock" ]; then
@@ -285,7 +285,7 @@ if ! command -v go >/dev/null 2>&1; then
   exit 1
 fi
 _dst=%s
-case "$_dst" in '~') _dst="$HOME/makod";; '~/'*) _dst="$HOME/${_dst#~/}";; esac
+case "$_dst" in '~') _dst="$HOME/makod";; '~/'*) _dst="$HOME/${_dst#~/}";; /*) ;; *) _dst="$HOME/$_dst";; esac
 _dir="$(dirname "$_dst")"
 mkdir -p "$_dir"
 CGO_ENABLED=0 GOBIN="$_dir" go install github.com/ironpark/mako/cmd/makod@latest
@@ -299,7 +299,7 @@ fi`, remotePathPrelude, ShellQuote(remoteDest))
 
 func verifyRemoteMakod(ctx context.Context, h config.SSHHost, controlPath, remoteDest string) (string, error) {
 	script := fmt.Sprintf(`_dst=%s
-case "$_dst" in '~') _dst="$HOME/makod";; '~/'*) _dst="$HOME/${_dst#~/}";; esac
+case "$_dst" in '~') _dst="$HOME/makod";; '~/'*) _dst="$HOME/${_dst#~/}";; /*) ;; *) _dst="$HOME/$_dst";; esac
 [ -x "$_dst" ] || { echo "makod binary not executable at $_dst" >&2; exit 1; }
 "$_dst" -version`, ShellQuote(remoteDest))
 

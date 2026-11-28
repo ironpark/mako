@@ -3,6 +3,8 @@ package gui
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -527,7 +529,7 @@ func sshHostForm(m *model, submitLabel string) ggui.Widget {
 	})
 
 	browseKey := browseButton(a.IdentityFile, func(d runtime.Dialogs) (string, error) {
-		return d.OpenFile(runtime.FileDialog{Title: T("Identity file"), Directory: ggui.Peek(a.IdentityFile)})
+		return d.OpenFile(runtime.FileDialog{Title: T("Identity file"), Directory: identityFileBrowseDir(ggui.Peek(a.IdentityFile))})
 	})
 
 	fieldLabel := func(text string) ggui.Widget {
@@ -834,4 +836,43 @@ func cmpOr(a, b string) string {
 		return a
 	}
 	return b
+}
+
+// identityFileBrowseDir resolves a typed identity file path (which may be a
+// file path, relative path, or start with ~) into a starting directory for the
+// local file picker.
+func identityFileBrowseDir(raw string) string {
+	p := strings.TrimSpace(raw)
+	home, _ := os.UserHomeDir()
+	if p == "" {
+		if home != "" {
+			sshDir := filepath.Join(home, ".ssh")
+			if fi, err := os.Stat(sshDir); err == nil && fi.IsDir() {
+				return sshDir
+			}
+			return home
+		}
+		return ""
+	}
+	if p == "~" {
+		return home
+	}
+	if strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
+		if home != "" {
+			p = filepath.Join(home, p[2:])
+		}
+	} else if !filepath.IsAbs(p) && home != "" {
+		p = filepath.Join(home, p)
+	}
+	if fi, err := os.Stat(p); err == nil {
+		if fi.IsDir() {
+			return p
+		}
+		return filepath.Dir(p)
+	}
+	dir := filepath.Dir(p)
+	if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
+		return dir
+	}
+	return ""
 }
