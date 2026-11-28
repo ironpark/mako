@@ -54,6 +54,7 @@ type sshHostAsk struct {
 	Err         *ggui.StateValue[string]
 
 	onSaved func(nodeID string)
+	onClose func()
 }
 
 func newSSHHostAsk() *sshHostAsk {
@@ -92,6 +93,7 @@ func equalSSHHosts(a, b []config.SSHHost) bool {
 func (m *model) openAddSSHHost(onSaved func(nodeID string)) {
 	a := m.SSH
 	a.onSaved = onSaved
+	a.onClose = nil
 	a.EditingID.Set("")
 	a.Name.Set("")
 	a.Host.Set("")
@@ -136,6 +138,7 @@ func (m *model) scanSSHConfig() {
 func (m *model) openEditSSHHost(h config.SSHHost) {
 	a := m.SSH
 	a.onSaved = nil
+	a.onClose = nil
 	a.EditingID.Set(h.ID)
 	a.Name.Set(h.Name)
 	a.Host.Set(h.Host)
@@ -167,6 +170,31 @@ func (m *model) openEditSSHHost(h config.SSHHost) {
 	a.Err.Set("")
 	a.Open.Set(true)
 	m.scanSSHConfig()
+}
+
+// openAddSSHHostOver opens the Add SSH host modal in place of the dialog
+// controlled by over, restoring over when the SSH host modal closes.
+func (m *model) openAddSSHHostOver(over *ggui.StateValue[bool], onSaved func(nodeID string)) {
+	if over != nil {
+		over.Set(false)
+	}
+	m.openAddSSHHost(onSaved)
+	if over != nil {
+		m.SSH.onClose = func() { over.Set(true) }
+	}
+}
+
+// openEditSSHHostOver opens the Edit SSH host modal in place of the dialog
+// controlled by over, restoring over when the SSH host modal closes.
+func (m *model) openEditSSHHostOver(over *ggui.StateValue[bool], h config.SSHHost, onSaved func(nodeID string)) {
+	if over != nil {
+		over.Set(false)
+	}
+	m.openEditSSHHost(h)
+	m.SSH.onSaved = onSaved
+	if over != nil {
+		m.SSH.onClose = func() { over.Set(true) }
+	}
 }
 
 // sshTarget is the SSH target the dialog connects to: the Host field, or,
@@ -396,9 +424,14 @@ func (m *model) submitSSHHost() {
 	}
 	onSaved := a.onSaved
 	a.onSaved = nil
+	onClose := a.onClose
+	a.onClose = nil
 	a.Open.Set(false)
 	if onSaved != nil {
 		onSaved(h.NodeID())
+	}
+	if onClose != nil {
+		onClose()
 	}
 }
 
@@ -476,6 +509,17 @@ func (m *model) sshHostFor(nodeID string) (config.SSHHost, bool) {
 // sshHostDialog renders the Add / Edit SSH Host modal over the window.
 func sshHostDialog(m *model) ggui.Widget {
 	a := m.SSH
+	was := false
+	ggui.Watch(a.Open, func(on bool) {
+		if was && !on {
+			a.onSaved = nil
+			if fn := a.onClose; fn != nil {
+				a.onClose = nil
+				fn()
+			}
+		}
+		was = on
+	})
 	return ggui.If(a.Open, func() ggui.Widget {
 		title := T("Add SSH host")
 		submitLabel := T("Add host")

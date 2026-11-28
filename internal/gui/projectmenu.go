@@ -11,7 +11,9 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gui/skin"
+	"github.com/ironpark/mako/internal/mcp"
 	"github.com/ironpark/mako/internal/pathscope"
 	"github.com/ironpark/mako/internal/protocol"
 )
@@ -30,10 +32,12 @@ type projectAsk struct {
 	Name     *ggui.StateValue[string]
 	NameErr  *ggui.StateValue[string]
 
-	AddOpen *ggui.StateValue[bool]
-	AddNode *ggui.StateValue[string]
-	AddPath *ggui.StateValue[string]
-	AddErr  *ggui.StateValue[string]
+	AddOpen       *ggui.StateValue[bool]
+	AddStandalone *ggui.StateValue[bool] // true when adding a standalone project folder (from Space +)
+	AddNode       *ggui.StateValue[string]
+	AddPath       *ggui.StateValue[string]
+	AddErr        *ggui.StateValue[string]
+	addSpaceID    string // target space ID when AddStandalone is true
 
 	MergeOpen  *ggui.StateValue[bool]
 	MergeQuery *ggui.StateValue[string]
@@ -53,7 +57,7 @@ type projectAsk struct {
 func newProjectAsk() *projectAsk {
 	return &projectAsk{
 		NameOpen: ggui.State(false), Name: ggui.State(""), NameErr: ggui.State(""),
-		AddOpen: ggui.State(false), AddNode: ggui.State(""), AddPath: ggui.State(""), AddErr: ggui.State(""),
+		AddOpen: ggui.State(false), AddStandalone: ggui.State(false), AddNode: ggui.State(""), AddPath: ggui.State(""), AddErr: ggui.State(""),
 		MergeOpen: ggui.State(false), MergeQuery: ggui.State(""),
 		SettingsOpen: ggui.State(false),
 		Draft:        ggui.State(project{}).WithEqual(deepEqual[project]),
@@ -318,27 +322,88 @@ func (m *model) submitProjectName() {
 func (m *model) askAddFolder(g sessionGroup) {
 	a := m.Proj
 	a.section = g
+	a.addSpaceID = ""
+	a.AddStandalone.Set(false)
 	a.AddNode.Set(cmp.Or(g.NodeID, ggui.Peek(m.Conn).Self.GetId()))
 	a.AddPath.Set("")
 	a.AddErr.Set("")
 	a.AddOpen.Set(true)
 }
 
+// openAddProjectFolder opens the Add folder dialog to add a standalone folder
+// on this machine or a remote/SSH host to the sidebar (and into spaceID when set).
+func (m *model) openAddProjectFolder(spaceID string) {
+	a := m.Proj
+	a.section = sessionGroup{}
+	a.addSpaceID = spaceID
+	a.AddStandalone.Set(true)
+	node := ggui.Peek(m.Conn).Self.GetId()
+	if filtered := ggui.Peek(m.Prefs).ProjectMachine; filtered != "" {
+		if n, ok := nodeIn(ggui.Peek(m.Nodes), filtered); ok && reachable(n) {
+			node = filtered
+		} else if _, ok := m.sshHostFor(filtered); ok {
+			node = filtered
+		}
+	}
+	a.AddNode.Set(node)
+	if h, ok := m.sshHostFor(node); ok && h.DefaultDir != "" {
+		a.AddPath.Set(h.DefaultDir)
+	} else {
+		a.AddPath.Set("")
+	}
+	a.AddErr.Set("")
+	a.AddOpen.Set(true)
+}
+
 func (m *model) submitAddFolder() {
 	a := m.Proj
-	node, dir := ggui.Peek(a.AddNode), strings.TrimRight(strings.TrimSpace(ggui.Peek(a.AddPath)), `/\`)
-	if !isAbsPath(dir) {
+	node := ggui.Peek(a.AddNode)
+	raw := strings.TrimSpace(ggui.Peek(a.AddPath))
+	dir := strings.TrimRight(raw, `/\`)
+	if dir == "" && raw != "" && strings.Trim(raw, `/\`) == "" {
+		dir = "/"
+	}
+	if dir == "" {
 		a.AddErr.Set(T("Choose a folder, by its whole path."))
 		return
 	}
-	for _, r := range a.section.Roots {
-		if r.Node == node && pathscope.Within(dir, r.Path) {
-			a.AddErr.Set(Tf("%s is in the project already.", projectName(dir)))
+	if m.onThisMachine(node) {
+		dir = mcp.ExpandHome(dir)
+	}
+	finish := func(resolved string) {
+		resolved = strings.TrimRight(strings.TrimSpace(resolved), `/\`)
+		if resolved == "" {
+			resolved = "/"
+		}
+		if ggui.Peek(a.AddStandalone) {
+			m.keepProjectFolder(node, resolved, a.addSpaceID)
+			a.AddOpen.Set(false)
 			return
 		}
+		for _, r := range a.section.Roots {
+			if r.Node == node && pathscope.Within(resolved, r.Path) {
+				a.AddErr.Set(Tf("%s is in the project already.", projectName(resolved)))
+				return
+			}
+		}
+		m.addFolder(a.section, node, resolved)
+		a.AddOpen.Set(false)
 	}
-	m.addFolder(a.section, node, dir)
-	a.AddOpen.Set(false)
+	if !isAbsPath(dir) {
+		if !m.onThisMachine(node) && m.post != nil {
+			resolvePath := dir
+			if resolvePath == "." {
+				resolvePath = "~"
+			} else if !strings.HasPrefix(resolvePath, "~") {
+				resolvePath = "~/" + strings.TrimPrefix(resolvePath, "./")
+			}
+			m.resolveHome(node, resolvePath, finish, a.AddErr.Set)
+			return
+		}
+		a.AddErr.Set(T("Choose a folder, by its whole path."))
+		return
+	}
+	finish(dir)
 }
 
 // sections are every project section there is, whatever space shows it.
@@ -409,12 +474,86 @@ func projectDialogs(m *model) ggui.Widget {
 	return widget.Stack(name, addFolderDialog(m), a.merge.dialog(), projectSettingsDialog(m), importProjectsDialog(m), cloneProjectDialog(m))
 }
 
-// addFolderDialog asks for a folder to add to a project: the node it is
-// on, and its path, browsed for in this machine's folder dialog or, on
-// another node, in mako's.
+// addFolderNodeIDs returns reachable nodes plus all configured SSH hosts (even
+// while connecting or offline) so users can choose or configure SSH hosts
+// directly inside the Add folder dialog.
+func addFolderNodeIDs(m *model) ggui.Readable[[]string] {
+	return ggui.Derived(func() []string {
+		nodes := m.Nodes.Get()
+		sshHosts := m.SSHHosts.Get()
+		cur := m.Proj.AddNode.Get()
+		ids := make([]string, 0, len(nodes)+len(sshHosts)+1)
+		seen := make(map[string]bool, len(nodes)+len(sshHosts)+1)
+		add := func(id string) {
+			if id == "" || seen[id] {
+				return
+			}
+			seen[id] = true
+			ids = append(ids, id)
+		}
+		for _, n := range nodes {
+			if reachable(n) {
+				add(n.GetId())
+			}
+		}
+		for _, h := range sshHosts {
+			add(h.NodeID())
+		}
+		add(cur)
+		return ids
+	}).WithEqual(slices.Equal)
+}
+
+func addFolderNodeLabel(nodes []*protocol.Node, sshHosts []config.SSHHost, id string) string {
+	if n, ok := nodeIn(nodes, id); ok {
+		name := nodeName(nodes, id)
+		switch {
+		case n.GetSource() == "self":
+			if len(nodes) > 1 || len(sshHosts) > 0 {
+				return Tf("%s (Local)", name)
+			}
+			return name
+		case n.GetSource() == "ssh":
+			if reachable(n) {
+				return Tf("%s (SSH)", name)
+			}
+		default:
+			return name
+		}
+	}
+	for _, h := range sshHosts {
+		if h.NodeID() != id {
+			continue
+		}
+		status := T("offline")
+		if h.Disabled {
+			status = T("disconnected")
+		} else if n, ok := nodeIn(nodes, id); ok && n.GetLink() == protocol.LinkLinking {
+			status = T("connecting…")
+		}
+		return Tf("%s (SSH · %s)", h.DisplayName(), status)
+	}
+	return nodeName(nodes, id)
+}
+
+// addFolderDialog asks for a folder to add to the sidebar or to a project: the
+// node (local, mesh peer, or SSH host — with quick SSH host setup) and its
+// path, browsed in this machine's folder dialog or, on another node, in mako's.
 func addFolderDialog(m *model) ggui.Widget {
 	a := m.Proj
-	nodeIDs := reachableNodeIDs(m)
+	nodeIDs := addFolderNodeIDs(m)
+	nodeBind := ggui.Bind(a.AddNode.Get, func(id string) {
+		if id == ggui.Peek(a.AddNode) {
+			return
+		}
+		a.AddNode.Set(id)
+		a.AddErr.Set("")
+		if h, ok := m.sshHostFor(id); ok && h.DefaultDir != "" {
+			a.AddPath.Set(h.DefaultDir)
+		} else {
+			a.AddPath.Set("")
+		}
+	})
 	browse := browseButton(a.AddPath, func(d runtime.Dialogs) (string, error) {
 		return d.PickFolder(runtime.FileDialog{Title: T("Add folder"), Directory: ggui.Peek(a.AddPath)})
 	})
@@ -425,13 +564,96 @@ func addFolderDialog(m *model) ggui.Widget {
 			}
 		})
 	}).Outline()
+	addSSHBtn := ui.ButtonOf(
+		widget.Row(icon("server").Size(14), widget.Text(T("Add SSH host…")).Size(12.5).NoWrap()).Gap(6).Align(widget.AlignCenter),
+		func() {
+			m.openAddSSHHostOver(a.AddOpen, func(nodeID string) {
+				a.AddNode.Set(nodeID)
+				a.AddErr.Set("")
+				if h, ok := m.sshHostFor(nodeID); ok && h.DefaultDir != "" {
+					a.AddPath.Set(h.DefaultDir)
+				} else {
+					a.AddPath.Set("")
+				}
+			})
+		},
+	).Outline().Name(T("Add SSH host…"))
+	editSSHBtn := ggui.Reactive(func() ggui.Widget {
+		node := a.AddNode.Get()
+		for _, h := range m.SSHHosts.Get() {
+			if h.NodeID() == node {
+				host := h
+				return iconButton("pencil", T("Edit SSH host"), func() {
+					m.openEditSSHHostOver(a.AddOpen, host, func(nodeID string) {
+						a.AddNode.Set(nodeID)
+						if updated, ok := m.sshHostFor(nodeID); ok && updated.DefaultDir != "" && strings.TrimSpace(ggui.Peek(a.AddPath)) == "" {
+							a.AddPath.Set(updated.DefaultDir)
+						}
+					})
+				})
+			}
+		}
+		return widget.Box()
+	})
+	sshStatusRow := ggui.Reactive(func() ggui.Widget {
+		node := a.AddNode.Get()
+		var host config.SSHHost
+		found := false
+		for _, h := range m.SSHHosts.Get() {
+			if h.NodeID() == node {
+				host = h
+				found = true
+				break
+			}
+		}
+		if !found {
+			return widget.Box()
+		}
+		live, hasLive := nodeIn(m.Nodes.Get(), node)
+		if !host.Disabled && hasLive && reachable(live) {
+			return widget.Box()
+		}
+		var msg string
+		var action ggui.Widget
+		switch {
+		case host.Disabled:
+			msg = T("This SSH host is disconnected.")
+			action = ui.Button(T("Connect"), func() { m.setSSHHostDisabled(host.ID, false) }).Outline()
+		case hasLive && live.GetLink() == protocol.LinkLinking:
+			msg = T("Connecting to this SSH host…")
+		default:
+			msg = T("This SSH host is offline.")
+			if hasLive {
+				n := live
+				action = ui.Button(T("Retry"), func() { m.relink(n) }).Outline()
+			}
+		}
+		parts := []ggui.Widget{widget.Expanded(muted(widget.Text(msg).Size(12)))}
+		if action != nil {
+			parts = append(parts, action)
+		}
+		return widget.Row(parts...).Gap(8).Align(widget.AlignCenter)
+	})
 	local := ggui.Derived(func() bool { return a.AddNode.Get() == m.Conn.Get().Self.GetId() })
 	hasErr := ggui.Map(a.AddErr, func(s string) bool { return s != "" })
+	intro := ggui.View(a.AddStandalone, func(standalone bool) ggui.Widget {
+		if standalone {
+			return muted(widget.Text(T("Add a folder on this machine or a remote node to the sidebar.")).Size(12))
+		}
+		return muted(widget.Text(T("The folder becomes one of the project's: its sessions show in the project's section, marked with the folder's name. A repository's clones on other nodes join it as they show up.")).Size(12))
+	})
 	form := widget.Column(
-		muted(widget.Text(T("The folder becomes one of the project's: its sessions show in the project's section, marked with the folder's name. A repository's clones on other nodes join it as they show up.")).Size(12)),
-		ui.Field(T("Node"), ui.Select(a.AddNode).BindOptions(nodeIDs).Format(func(id string) string {
-			return nodeName(ggui.Peek(m.Nodes), id)
-		}).Name(T("Node"))),
+		intro,
+		ui.Field(T("Node"), widget.Column(
+			widget.Row(
+				widget.Expanded(ui.Select(nodeBind).BindOptions(nodeIDs).Format(func(id string) string {
+					return addFolderNodeLabel(ggui.Peek(m.Nodes), ggui.Peek(m.SSHHosts), id)
+				}).Name(T("Node"))),
+				editSSHBtn,
+				addSSHBtn,
+			).Gap(8).Align(widget.AlignCenter),
+			sshStatusRow,
+		).Gap(6).Stretch()),
 		ui.Field(T("Folder"), widget.Row(
 			widget.Expanded(ui.TextField(a.AddPath).Placeholder(T("Its whole path")).Name(T("Folder")).OnSubmit(func(string) { m.submitAddFolder() })),
 			ggui.If(local, func() ggui.Widget { return browse }).Else(func() ggui.Widget { return browseRemote }),
@@ -442,7 +664,13 @@ func addFolderDialog(m *model) ggui.Widget {
 			ui.Button(T("Add folder"), m.submitAddFolder),
 		).Gap(8).Justify(widget.JustifyEnd),
 	).Gap(16).Stretch()
-	return keyedDialog(a.AddOpen, form).Title(T("Add a folder to the project")).Width(460)
+	return ggui.View(a.AddStandalone, func(standalone bool) ggui.Widget {
+		title := T("Add a folder to the project")
+		if standalone {
+			title = T("Add folder")
+		}
+		return keyedDialog(a.AddOpen, form).Title(title).Width(520)
+	})
 }
 
 // Settings --------------------------------------------------------------------
