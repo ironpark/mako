@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/sshremote"
+	"github.com/ironpark/mako/internal/transport"
 )
 
 func installFakeSSH(t *testing.T, extraHandler string) {
@@ -375,6 +377,86 @@ exit 0
 	}
 	watchCancel()
 	<-watchDone
+
+	// OpenSession over the SSH daemon tunnel must stamp the returned SessionInfo
+	// with "ssh:tun1" (not remoteD's internal "remote-real-node", which is
+	// unreachable when P2P is disabled) so an immediate Attach succeeds.
+	sess, err = cli.Open(ctx, &protocol.OpenSession{
+		NodeId:  nodeID,
+		Agent:   "shell",
+		Project: work,
+		Args:    []string{"-c", "printf 'ATTACH_OK\\n'; sleep 30"},
+		Cols:    80,
+		Rows:    24,
+	})
+	if err != nil {
+		t.Fatalf("Open via SSH daemon tunnel: %v", err)
+	}
+	if sess.GetNodeId() != nodeID {
+		t.Fatalf("tunneled Open node_id = %q, want %q", sess.GetNodeId(), nodeID)
+	}
+	renamed, err := cli.Rename(ctx, &protocol.RenameSession{
+		NodeId:    sess.GetNodeId(),
+		SessionId: sess.GetId(),
+		Name:      "tunneled-shell",
+	})
+	if err != nil || renamed.GetNodeId() != nodeID || renamed.GetName() != "tunneled-shell" {
+		t.Fatalf("tunneled Rename = (%+v, %v)", renamed, err)
+	}
+
+	attCtx, attCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer attCancel()
+	att, err := cli.AttachStream(attCtx, &protocol.Attach{
+		NodeId:    sess.GetNodeId(),
+		SessionId: sess.GetId(),
+		Replay:    true,
+	})
+	if err != nil {
+		t.Fatalf("AttachStream using returned SessionInfo.NodeId %q failed: %v", sess.GetNodeId(), err)
+	}
+	defer att.Close()
+
+	outCh := make(chan string, 1)
+	errCh := make(chan string, 1)
+	go func() {
+		var buf []byte
+		for {
+			ev, err := att.Recv()
+			if err != nil {
+				return
+			}
+			if ev.Kind == protocol.EventError {
+				select {
+				case errCh <- ev.Err:
+				default:
+				}
+				return
+			}
+			buf = append(buf, ev.Data...)
+			if got := string(buf); containsSubstring(got, "ATTACH_OK") {
+				select {
+				case outCh <- got:
+				default:
+				}
+				return
+			}
+		}
+	}()
+	select {
+	case <-outCh:
+	case err := <-errCh:
+		t.Fatalf("AttachStream returned protocol error: %v", err)
+	case <-attCtx.Done():
+		t.Fatal("timed out waiting for ATTACH_OK over tunneled AttachStream")
+	}
+
+	// Simulate a state change and send input while attached: the SSH host must
+	// remain LinkUp and keep the active AttachStream alive.
+	remoteD.changes.fire(true, true)
+	if err := att.Input([]byte("printf 'STILL_CONNECTED\\n'\r")); err != nil {
+		t.Fatalf("AttachStream Input after state change: %v", err)
+	}
+	_ = cli.Kill(ctx, &protocol.CloseSession{NodeId: nodeID, SessionId: sess.GetId()})
 }
 
 func TestPrepareDaemonRequestCoverageAndSafety(t *testing.T) {
@@ -583,6 +665,176 @@ exit 1
 			t.Fatalf("session project (input=%q) = %q, want /remote/only/home/projects", project, sess.GetProject())
 		}
 		_ = cli.Kill(ctx, &protocol.CloseSession{NodeId: nodeID, SessionId: sess.GetId()})
+	}
+}
+
+func containsSubstring(s, sub string) bool {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return true
+		}
+	}
+	return false
+}
+
+func TestDaemonDirectoryLockBlocksSplitBrainEvenAfterSocketRemoved(t *testing.T) {
+	dir := t.TempDir()
+	cfg1 := config.Default()
+	cfg1.NodeID = "singleton-node"
+	cfg1.P2P.Disabled = true
+	d1 := New(cfg1, nil)
+	d1.dir = dir
+
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	done1 := make(chan error, 1)
+	go func() { done1 <- d1.Run(ctx1) }()
+	<-d1.Ready()
+
+	// Remove daemon.sock while d1 is still running (reproducing the stale-socket
+	// unlink race). A second daemon targeting the same MAKO_HOME must still
+	// fail immediately with ErrInUse rather than stealing hooks.sock/peer.key.
+	if err := os.Remove(d1.Socket()); err != nil {
+		t.Fatalf("remove socket: %v", err)
+	}
+
+	d2 := New(cfg1, nil)
+	d2.dir = dir
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel2()
+	err := d2.Run(ctx2)
+	if err == nil || !slices.Contains([]bool{isErrInUse(err)}, true) {
+		t.Fatalf("second Daemon.Run on locked dir = %v, want transport.ErrInUse", err)
+	}
+
+	// Shut down d1; afterwards a fresh daemon can cleanly acquire the lock.
+	cancel1()
+	if err := <-done1; err != nil {
+		t.Fatalf("d1.Run exit: %v", err)
+	}
+
+	d3 := New(cfg1, nil)
+	d3.dir = dir
+	ctx3, cancel3 := context.WithCancel(context.Background())
+	done3 := make(chan error, 1)
+	go func() { done3 <- d3.Run(ctx3) }()
+	<-d3.Ready()
+	cancel3()
+	if err := <-done3; err != nil {
+		t.Fatalf("d3.Run exit: %v", err)
+	}
+}
+
+func isErrInUse(err error) bool {
+	for e := err; e != nil; {
+		if e == transport.ErrInUse {
+			return true
+		}
+		u, ok := e.(interface{ Unwrap() error })
+		if !ok {
+			break
+		}
+		e = u.Unwrap()
+	}
+	return false
+}
+
+func TestMonitorDaemonTunnelSurvivesDroppedWatchStream(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix socket test")
+	}
+	sockDir, err := os.MkdirTemp("/tmp", "mako-tun-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sock := filepath.Join(sockDir, "tun.sock")
+	ln, err := transport.Listen(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	watchCount := make(chan int, 4)
+	var watches atomic.Int32
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				s := transport.NewStream(conn)
+				defer s.Close()
+				helloEnv, err := s.Recv()
+				if err != nil {
+					return
+				}
+				if err := s.Send(protocol.TypeWelcome, helloEnv.GetId(), &protocol.Welcome{
+					Node: &protocol.Node{Id: "remote-id", Name: "remote"},
+				}); err != nil {
+					return
+				}
+				env, err := s.Recv()
+				if err != nil {
+					return
+				}
+				switch env.Type() {
+				case protocol.TypeListSess:
+					_ = s.Send(protocol.TypeSessions, env.GetId(), &protocol.Sessions{
+						Sessions: []*protocol.SessionInfo{{Id: "s1", NodeId: "remote-id"}},
+					})
+				case protocol.TypeWatch:
+					n := int(watches.Add(1))
+					watchCount <- n
+					if n == 1 {
+						// Drop the first Watch stream immediately to simulate a transient reset.
+						return
+					}
+					// Keep the second Watch stream open until the test finishes.
+					_, _ = s.Recv()
+				}
+			}()
+		}
+	}()
+
+	cfg := config.Default()
+	cfg.NodeID = "local-id"
+	cfg.P2P.Disabled = true
+	d := New(cfg, nil)
+	d.dir = t.TempDir()
+
+	entry := &sshEntry{
+		host:   config.SSHHost{ID: "h1", Name: "Remote", Host: "remote.example"},
+		nodeID: "ssh:h1",
+	}
+	tun := &sshremote.DaemonTunnel{LocalSock: sock}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- d.ssh.monitorDaemonTunnel(ctx, entry, tun)
+	}()
+
+	// Wait for Watch #1 (which drops) and then Watch #2 (reopened without tearing down tun).
+	for want := 1; want <= 2; want++ {
+		select {
+		case got := <-watchCount:
+			if got != want {
+				t.Fatalf("watch attempt = %d, want %d", got, want)
+			}
+		case err := <-errCh:
+			t.Fatalf("monitorDaemonTunnel exited early on dropped Watch stream: %v", err)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for Watch #%d", want)
+		}
+	}
+
+	cancel()
+	select {
+	case <-errCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("monitorDaemonTunnel did not exit on ctx cancel")
 	}
 }
 

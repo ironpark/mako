@@ -50,3 +50,46 @@ func TestRecoverOldSessionRequiresOneUnclaimedConversation(t *testing.T) {
 		t.Fatalf("claimed: %q %v", id, err)
 	}
 }
+
+func TestIdentifyAgyFromOpenConversationDB(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	root := filepath.Join(home, ".gemini", "antigravity-cli")
+	project := filepath.Join(home, "work", "app")
+	const mainID = "c0fe7be9-ac27-4977-be08-7dc2e9ca64a8"
+	const subagentID = "35cb044b-3e44-4169-92a1-69bb30142eb8"
+
+	histLine, _ := json.Marshal(map[string]string{
+		"workspace":      project,
+		"conversationId": mainID,
+	})
+	writeLog(t, filepath.Join(root, "history.jsonl"), string(histLine)+"\n")
+
+	mainLog := filepath.Join(root, "brain", mainID, ".system_generated", "logs", "transcript_full.jsonl")
+	subLog := filepath.Join(root, "brain", subagentID, ".system_generated", "logs", "transcript_full.jsonl")
+	stepLine := `{"step_index":0,"type":"USER_INPUT","content":"hi","created_at":"2026-11-29T00:00:00Z"}` + "\n"
+	writeLog(t, mainLog, stepLine)
+	writeLog(t, subLog, stepLine)
+
+	mainDB := filepath.Join(root, "conversations", mainID+".db")
+	subDB := filepath.Join(root, "conversations", subagentID+".db")
+	writeLog(t, mainDB, "sqlite")
+	writeLog(t, subDB, "sqlite")
+
+	// Even when agy has closed transcript_full.jsonl and holds both the main
+	// conversation DB and a subagent DB open, Identify resolves the main
+	// conversation of project cleanly.
+	id, gotPath, err := Identify("agy", project, []string{subDB, mainDB})
+	if err != nil || id != mainID || gotPath != mainLog {
+		t.Fatalf("Identify(open .db) = (%q, %q, %v), want (%q, %q, nil)", id, gotPath, err, mainID, mainLog)
+	}
+
+	// Having both the .db and .jsonl open at the same instant for the same
+	// conversation must deduplicate rather than fail with multiple conversations.
+	id, gotPath, err = Identify("agy", project, []string{mainDB, mainLog})
+	if err != nil || id != mainID || gotPath != mainLog {
+		t.Fatalf("Identify(.db + .jsonl) = (%q, %q, %v)", id, gotPath, err)
+	}
+}

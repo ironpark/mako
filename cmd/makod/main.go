@@ -22,12 +22,6 @@ func main() {
 	if daemon.HookMain() {
 		return
 	}
-	// Started by launchd or systemd rather than a terminal, it takes the
-	// login shell's PATH, to find the agents it runs.
-	shellenv.Load()
-	// Strip session-scoped variables inherited from a parent agent terminal so
-	// they cannot leak into unrelated sessions launched by this daemon.
-	agent.SanitizeProcessEnv()
 	var (
 		listen  = flag.String("listen", "", "libp2p listen address, host:port (default from config)")
 		name    = flag.String("name", "", "node name (default from config)")
@@ -47,6 +41,22 @@ func main() {
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 
+	// Acquire the per-MAKO_HOME lock before running shellenv.Load() so duplicate
+	// invocations exit immediately rather than stalling in an interactive shell.
+	dirLock, err := daemon.LockDir("")
+	if err != nil {
+		log.Error("daemon stopped", "err", err)
+		os.Exit(1)
+	}
+	defer dirLock.Release()
+
+	// Started by launchd or systemd rather than a terminal, it takes the
+	// login shell's PATH, to find the agents it runs.
+	shellenv.Load()
+	// Strip session-scoped variables inherited from a parent agent terminal so
+	// they cannot leak into unrelated sessions launched by this daemon.
+	agent.SanitizeProcessEnv()
+
 	cfg, err := config.Load()
 	if err != nil {
 		log.Error("load config", "err", err)
@@ -63,6 +73,7 @@ func main() {
 	defer stop()
 
 	d := daemon.New(cfg, log)
+	d.HoldLock(dirLock)
 	d.SetAHP(func(ctx context.Context, c daemon.AHPRunConfig) {
 		ahp.ServeDaemon(ctx, ahp.DaemonOptions{
 			Dir: c.Dir, Run: c.Run, Config: c.Config, NodeID: c.NodeID, Log: c.Log, DialConn: c.DialConn, OnListen: c.OnListen,

@@ -41,27 +41,44 @@ func ensureRemoteMakodScript(makodPath string) string {
 	// Resolve remote config/run dir the same way internal/config does on Linux/macOS:
 	// macOS: ~/Library/Application Support/mako/run/daemon.sock (or /tmp/mako-... if long)
 	// Linux: ${XDG_CONFIG_HOME:-$HOME/.config}/mako/run/daemon.sock
-	// We launch makod with MAKO_HOME="$HOME/.mako/remote" when no running makod
-	// is found so its socket path is always short (< 100 bytes) and predictable.
+	// When no running makod is found, launch makod with MAKO_HOME="$HOME/.mako-ssh"
+	// so its socket path is always short (< 100 bytes) and predictable.
+	// Never unlink an existing socket before starting makod: makod itself holds an
+	// exclusive lock on MAKO_HOME and replaces dead sockets inside transport.Listen.
 	var b strings.Builder
 	b.WriteString(remotePathPrelude)
 	b.WriteString("; ")
 	fmt.Fprintf(&b, "_bin=%s; ", ShellQuote(makodPath))
 	b.WriteString(`_os="$(uname -s 2>/dev/null)"; `)
 	b.WriteString(`if [ "$_os" = "Darwin" ]; then _cfg="$HOME/Library/Application Support/mako"; else _cfg="${XDG_CONFIG_HOME:-$HOME/.config}/mako"; fi; `)
-	b.WriteString(`_sock="$_cfg/run/daemon.sock"; `)
-	// Check if an existing makod socket is present and responsive (avoiding stale sockets left after crashes).
+	b.WriteString(`_sock_of() { _r="$1/run"; if [ "${#_r}" -gt 88 ] && command -v python3 >/dev/null 2>&1; then python3 -c 'import hashlib,os,sys,tempfile; d=sys.argv[1]; name=f"mako-{os.getuid()}-{hashlib.sha256(d.encode()).hexdigest()[:12]}"; r=os.path.join(tempfile.gettempdir(),name); r=f"/tmp/{name}" if len(r)>88 else r; print(r+"/daemon.sock")' "$1" 2>/dev/null && return 0; fi; printf '%s/daemon.sock\n' "$_r"; }; `)
+	// Check if an existing makod socket is present and responsive, retrying once so a
+	// brief remote load spike never looks like a dead daemon.
 	b.WriteString(`_sock_alive() { [ -S "$1" ] || return 1; `)
-	b.WriteString(`if command -v python3 >/dev/null 2>&1; then python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.settimeout(1); s.connect(sys.argv[1]); s.close()' "$1" >/dev/null 2>&1; return $?; fi; `)
+	b.WriteString(`if command -v python3 >/dev/null 2>&1; then python3 -c 'import socket,sys,time
+p = sys.argv[1]
+for i in range(2):
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(3)
+    try:
+        s.connect(p)
+        s.close()
+        sys.exit(0)
+    except Exception:
+        s.close()
+        if i == 0:
+            time.sleep(0.2)
+sys.exit(1)
+' "$1" >/dev/null 2>&1; return $?; fi; `)
 	b.WriteString(`if command -v lsof >/dev/null 2>&1; then lsof -U -- "$1" >/dev/null 2>&1; return $?; fi; `)
 	b.WriteString(`return 0; }; `)
+	b.WriteString(`_sock="$(_sock_of "$_cfg")"; `)
 	b.WriteString(`if _sock_alive "$_sock"; then printf 'SOCK=%s\n' "$_sock"; exit 0; fi; `)
-	b.WriteString(`_alt="$HOME/.mako-ssh"; _altsock="$_alt/run/daemon.sock"; `)
+	b.WriteString(`_alt="$HOME/.mako-ssh"; _altsock="$(_sock_of "$_alt")"; `)
 	b.WriteString(`if _sock_alive "$_altsock"; then printf 'SOCK=%s\n' "$_altsock"; exit 0; fi; `)
-	b.WriteString(`rm -f "$_altsock"; `)
-	b.WriteString(`mkdir -p "$_alt/run" && chmod 700 "$_alt" "$_alt/run"; `)
-	b.WriteString(`MAKO_HOME="$_alt" nohup "$_bin" >/dev/null 2>"$_alt/makod.log" </dev/null & `)
-	b.WriteString(`_i=0; while [ $_i -lt 50 ]; do _sock_alive "$_altsock" && { printf 'SOCK=%s\n' "$_altsock"; exit 0; }; sleep 0.1; _i=$((_i + 1)); done; `)
+	b.WriteString(`mkdir -p "$_alt" "$(dirname "$_altsock")" && chmod 700 "$_alt" "$(dirname "$_altsock")"; `)
+	b.WriteString(`MAKO_HOME="$_alt" nohup "$_bin" >>"$_alt/makod.log" 2>&1 </dev/null & _pid=$!; `)
+	b.WriteString(`_i=0; while [ $_i -lt 150 ]; do _sock_alive "$_altsock" && { printf 'SOCK=%s\n' "$_altsock"; exit 0; }; kill -0 "$_pid" 2>/dev/null || { _sock_alive "$_altsock" && { printf 'SOCK=%s\n' "$_altsock"; exit 0; }; break; }; sleep 0.1; _i=$((_i + 1)); done; `)
 	b.WriteString(`echo "remote makod did not open its socket" >&2; [ -f "$_alt/makod.log" ] && tail -n 5 "$_alt/makod.log" >&2; exit 1`)
 	return b.String()
 }

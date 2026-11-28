@@ -87,9 +87,10 @@ type Daemon struct {
 
 	// ln is the socket front-ends reach the daemon on, at socket; only
 	// this user can.
-	ln     net.Listener
-	socket string
-	ready  chan struct{} // closed once the listener is up; see Ready
+	ln      net.Listener
+	socket  string
+	dirLock *DirLock      // exclusive MAKO_HOME lock, when acquired before Run
+	ready   chan struct{} // closed once the listener is up; see Ready
 
 	mu        sync.Mutex
 	ahpRunner AHPRunner // registered by desktop/daemon binaries; nil on mobile
@@ -254,6 +255,12 @@ func (d *Daemon) publicSelf() *protocol.Node {
 	return self
 }
 
+// HoldLock transfers ownership of an already-acquired MAKO_HOME directory lock
+// to the daemon so Run releases it on exit without re-locking.
+func (d *Daemon) HoldLock(l *DirLock) {
+	d.dirLock = l
+}
+
 // Run serves until ctx is cancelled.
 func (d *Daemon) Run(ctx context.Context) error {
 	dir := d.dir
@@ -265,6 +272,17 @@ func (d *Daemon) Run(ctx context.Context) error {
 		// Kept, so what reads d.dir later reads the folder this daemon
 		// runs on, not "", which reads as none.
 		d.dir = dir
+	}
+	if d.dirLock != nil {
+		lock := d.dirLock
+		d.dirLock = nil
+		defer lock.Release()
+	} else {
+		lock, err := LockDir(dir)
+		if err != nil {
+			return err
+		}
+		defer lock.Release()
 	}
 	d.repoTrust = repotrust.Open(dir)
 	run, err := config.RunDir(dir)

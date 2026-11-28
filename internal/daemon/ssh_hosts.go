@@ -312,7 +312,7 @@ func (m *sshManager) connectOnce(ctx context.Context, e *sshEntry, host config.S
 	tryDaemon := mode == config.SSHModeDaemon || (mode == config.SSHModeAuto && probe.MakodPath != "")
 
 	if tryDaemon {
-		tunCtx, tunCancel := context.WithTimeout(ctx, 25*time.Second)
+		tunCtx, tunCancel := context.WithTimeout(ctx, 35*time.Second)
 		tun, tunErr := sshremote.StartDaemonTunnel(tunCtx, host, probe.MakodPath, ctrl, sock, m.d.hello())
 		tunCancel()
 		if tunErr == nil {
@@ -375,6 +375,13 @@ func (m *sshManager) connectOnce(ctx context.Context, e *sshEntry, host config.S
 	}
 }
 
+const (
+	sshTunnelPollInterval     = 10 * time.Second
+	sshTunnelFastRetry        = 2 * time.Second
+	sshTunnelWatchReopenDelay = time.Second
+	maxTunnelRefreshFails     = 3
+)
+
 // monitorDaemonTunnel watches a tunneled remote makod for session and node
 // changes until the tunnel exits or ctx is canceled.
 func (m *sshManager) monitorDaemonTunnel(ctx context.Context, e *sshEntry, tun *sshremote.DaemonTunnel) error {
@@ -413,35 +420,50 @@ func (m *sshManager) monitorDaemonTunnel(ctx context.Context, e *sshEntry, tun *
 
 	watchCtx, watchCancel := context.WithCancel(ctx)
 	defer watchCancel()
-	watchErr := make(chan error, 1)
-	go func() {
-		s, err := m.dialTunnelHailed(watchCtx, tun)
-		if err != nil {
-			watchErr <- err
-			return
-		}
-		defer s.Hangup()
-		stop := context.AfterFunc(watchCtx, func() { _ = s.Hangup() })
-		defer stop()
-		if err := s.Send(protocol.TypeWatch, "", &protocol.Watch{Approvals: m.d.approvals.watchedHere()}); err != nil {
-			watchErr <- err
-			return
-		}
-		for {
-			env, err := s.Recv()
+	startWatch := func() <-chan error {
+		ch := make(chan error, 1)
+		go func() {
+			s, err := m.dialTunnelHailed(watchCtx, tun)
 			if err != nil {
-				watchErr <- err
+				ch <- err
 				return
 			}
-			if _, err := transport.Reply[*protocol.Changed](env); err != nil {
-				watchErr <- err
+			defer s.Hangup()
+			stop := context.AfterFunc(watchCtx, func() { _ = s.Hangup() })
+			defer stop()
+			if err := s.Send(protocol.TypeWatch, "", &protocol.Watch{Approvals: m.d.approvals.watchedHere()}); err != nil {
+				ch <- err
 				return
 			}
-			_ = refresh()
-		}
-	}()
+			for {
+				env, err := s.Recv()
+				if err != nil {
+					ch <- err
+					return
+				}
+				if _, err := transport.Reply[*protocol.Changed](env); err != nil {
+					ch <- err
+					return
+				}
+				_ = refresh()
+			}
+		}()
+		return ch
+	}
 
-	poll := time.NewTicker(10 * time.Second)
+	watchErr := startWatch()
+	var watchRetry <-chan time.Time
+	var fastRetry <-chan time.Time
+	pollFails := 0
+
+	tunnelClosedErr := func() error {
+		if err := tun.Err(); err != nil {
+			return fmt.Errorf("SSH tunnel closed: %w", err)
+		}
+		return errors.New("SSH tunnel closed")
+	}
+
+	poll := time.NewTicker(sshTunnelPollInterval)
 	defer poll.Stop()
 	for {
 		select {
@@ -450,22 +472,78 @@ func (m *sshManager) monitorDaemonTunnel(ctx context.Context, e *sshEntry, tun *
 		case <-e.reconnectCh:
 			return errors.New("reconnecting")
 		case <-tun.Done():
-			if err := tun.Err(); err != nil {
-				return fmt.Errorf("SSH tunnel closed: %w", err)
-			}
-			return errors.New("SSH tunnel closed")
+			return tunnelClosedErr()
 		case err := <-watchErr:
+			watchErr = nil
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			// If watch dropped, verify the tunnel is still alive; reconnect if not.
-			if rerr := refresh(); rerr != nil {
+			select {
+			case <-tun.Done():
+				return tunnelClosedErr()
+			default:
+			}
+			// If watch dropped while the tunnel and remote makod are still responsive,
+			// reopen the watch stream without tearing down tun (which would sever any
+			// active Attach terminal streams).
+			if rerr := refresh(); rerr == nil {
+				pollFails = 0
+				fastRetry = nil
+				m.d.log.Debug("ssh watch stream ended; reopening", "host", e.host.DisplayName(), "err", err)
+				watchRetry = time.After(sshTunnelWatchReopenDelay)
+				continue
+			}
+			pollFails++
+			if pollFails >= maxTunnelRefreshFails {
 				return fmt.Errorf("SSH daemon lost: %w", err)
 			}
-			return fmt.Errorf("SSH watch stream closed: %w", err)
+			m.d.log.Debug("ssh watch dropped and refresh failed; retrying", "host", e.host.DisplayName(), "attempt", pollFails, "err", err)
+			fastRetry = time.After(sshTunnelFastRetry)
+		case <-watchRetry:
+			watchRetry = nil
+			if watchErr == nil {
+				watchErr = startWatch()
+			}
+		case <-fastRetry:
+			fastRetry = nil
+			if err := refresh(); err != nil {
+				select {
+				case <-tun.Done():
+					return tunnelClosedErr()
+				default:
+				}
+				pollFails++
+				if pollFails >= maxTunnelRefreshFails {
+					return fmt.Errorf("SSH daemon lost: %w", err)
+				}
+				fastRetry = time.After(sshTunnelFastRetry)
+				continue
+			}
+			pollFails = 0
+			if watchErr == nil && watchRetry == nil {
+				watchErr = startWatch()
+			}
 		case <-poll.C:
 			if err := refresh(); err != nil {
-				return err
+				select {
+				case <-tun.Done():
+					return tunnelClosedErr()
+				default:
+				}
+				pollFails++
+				if pollFails >= maxTunnelRefreshFails {
+					return err
+				}
+				m.d.log.Debug("ssh daemon poll failed; retrying", "host", e.host.DisplayName(), "attempt", pollFails, "err", err)
+				if fastRetry == nil {
+					fastRetry = time.After(sshTunnelFastRetry)
+				}
+				continue
+			}
+			pollFails = 0
+			fastRetry = nil
+			if watchErr == nil && watchRetry == nil {
+				watchErr = startWatch()
 			}
 		}
 	}
@@ -582,6 +660,18 @@ func (m *sshManager) isDaemonTunnel(nodeID string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.activeMode == sshremote.FeatureSSHDaemon && e.tunnel != nil
+}
+
+// remoteNodeID returns the internal NodeID reported by a tunneled remote makod,
+// or "" if unknown.
+func (m *sshManager) remoteNodeID(nodeID string) string {
+	e, ok := m.entry(nodeID)
+	if !ok {
+		return ""
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.remoteNode.GetId()
 }
 
 // isDirect reports whether nodeID is an SSH host currently operating in direct
