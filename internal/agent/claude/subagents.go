@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/homefs"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -44,6 +45,7 @@ type agentScan struct {
 // that started one are parsed once, and again only if they change.
 type agentScans struct {
 	path, at   string    // the conversation's log, and the subagents folder beside it
+	confined   bool      // whether at lies inside homefs.SandboxBase
 	dir        string    // the subagents folder listed
 	dirMod     time.Time // its time when it was
 	metaPaths  []string
@@ -251,6 +253,7 @@ func (scans *agentScans) Read(path string, messages []*protocol.ChatMessage) []*
 	}
 	if path != scans.path {
 		scans.path, scans.at = path, filepath.Join(strings.TrimSuffix(path, filepath.Ext(path)), "subagents")
+		scans.confined = homefs.InSandbox(scans.at)
 	}
 	now := clock()
 	var out []*protocol.SubAgent
@@ -316,13 +319,41 @@ func parseTask(text string) agent.Task {
 
 // list is the meta files in dir, listed again only once dir has changed.
 func (scans *agentScans) list(dir string) []string {
-	stat, err := os.Stat(dir)
+	var stat os.FileInfo
+	var err error
+	if scans.confined {
+		if homefs.CheckConfined(dir) != nil {
+			scans.dir, scans.metaPaths = "", nil
+			return nil
+		}
+		stat, err = homefs.Stat(dir)
+	} else {
+		stat, err = os.Stat(dir)
+	}
 	if err != nil {
 		scans.dir, scans.metaPaths = "", nil
 		return nil
 	}
 	if dir != scans.dir || !stat.ModTime().Equal(scans.dirMod) {
-		scans.metaPaths, _ = filepath.Glob(filepath.Join(dir, "agent-*.meta.json"))
+		if scans.confined {
+			entries, err := homefs.ReadDir(dir)
+			if err != nil {
+				scans.dir, scans.metaPaths = "", nil
+				return nil
+			}
+			var paths []string
+			for _, e := range entries {
+				if ok, _ := filepath.Match("agent-*.meta.json", e.Name()); ok {
+					p := filepath.Join(dir, e.Name())
+					if homefs.CheckConfined(p) == nil {
+						paths = append(paths, p)
+					}
+				}
+			}
+			scans.metaPaths = paths
+		} else {
+			scans.metaPaths, _ = filepath.Glob(filepath.Join(dir, "agent-*.meta.json"))
+		}
 		scans.dir, scans.dirMod = dir, stat.ModTime()
 	}
 	return scans.metaPaths
@@ -330,14 +361,29 @@ func (scans *agentScans) list(dir string) []string {
 
 // readMeta is the meta file at path, read again only once it has changed.
 func (scans *agentScans) readMeta(path string) (agentMeta, bool) {
-	stat, err := os.Stat(path)
+	var stat os.FileInfo
+	var err error
+	if scans.confined {
+		if homefs.CheckConfined(path) != nil {
+			return agentMeta{}, false
+		}
+		stat, err = homefs.Stat(path)
+	} else {
+		stat, err = os.Stat(path)
+	}
 	if err != nil {
 		return agentMeta{}, false
 	}
 	m := scans.metaByPath[path]
 	if m == nil || m.size != stat.Size() || !m.mod.Equal(stat.ModTime()) {
 		m = &metaRead{size: stat.Size(), mod: stat.ModTime()}
-		if data, err := os.ReadFile(path); err == nil && json.Unmarshal(data, &m.meta) == nil {
+		var data []byte
+		if scans.confined {
+			data, err = homefs.ReadFile(path)
+		} else {
+			data, err = os.ReadFile(path)
+		}
+		if err == nil && json.Unmarshal(data, &m.meta) == nil {
 			m.ok = true
 		}
 		scans.metaByPath[path] = m

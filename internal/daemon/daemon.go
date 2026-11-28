@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -28,6 +29,7 @@ import (
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/plugin/store"
 	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/repotrust"
 	"github.com/ironpark/mako/internal/skills"
 	"github.com/ironpark/mako/internal/transport"
 	"github.com/ironpark/mako/internal/usage"
@@ -47,13 +49,24 @@ type Daemon struct {
 	live           liveHub        // the replies streaming, by session
 	liveSocket     string         // where they are posted; "" before it listens
 	liveSecret     []byte         // what each session's posts are signed by
+	liveRun        string         // the folder of the live socket and live token files; "" before it listens
 
 	sessionMu   sync.Mutex // protects saved launches and activation
 	saved       map[string]savedSession
 	sessionPath string
+	hosts       hostHub // the sessions' hosts, for their subscribers
 	// starting are the sessions whose launch is being made ready, each
 	// closed as its start ends; guarded by sessionMu.
 	starting map[string]chan struct{}
+	// sandboxSeeds are the sandboxes sessions about to start for the
+	// first time run in, at least: a rewind's of the session it rewinds.
+	// Guarded by sessionMu; a start takes its own.
+	sandboxSeeds map[string]string
+	// sandboxedWorktrees remembers canonical paths of worktrees that hosted a
+	// sandboxed session even after closeSession removes it from saved, so
+	// removeWorktreeLocal never runs unsandboxed teardown_cmd in them.
+	// Guarded by sessionMu.
+	sandboxedWorktrees map[string]bool
 
 	sessions      *registry
 	codexMu       sync.Mutex
@@ -119,8 +132,21 @@ type Daemon struct {
 	mcp           *mcp.Resolver    // nil without a configuration directory
 	projectAgents projectAgents
 
+	// repoTrust keeps the command files of repositories the user trusts,
+	// in the configuration directory; see repo_trust.go. nil before Run,
+	// which trusts nothing.
+	repoTrust *repotrust.Store
+	// hookRuns are the sessions' lifecycle hooks waiting and running; see
+	// lifecycle.go.
+	hookRuns hookRuns
+
 	hookBinary  string // the program agents run as their hook; see HookMain
 	hookCommand string // the shell command agents run as their hook; "" for none
+	// hookSecret is what each session's hook token is made from, new each
+	// time the daemon starts; see hookToken.
+	hookSecret   []byte
+	hookRun      string       // the folder of the hook socket and the sessions' token files; "" before it listens
+	hookRefusals hookRefusals // the hook connections refused, logged now and then
 	// statusCommand is the one Claude runs as its status line, which
 	// reports the account's limits; "" for none.
 	statusCommand string
@@ -152,7 +178,9 @@ func New(cfg *config.Config, log *slog.Logger) *Daemon {
 		statusPoke: make(chan struct{}, 1),
 
 		hookBinary: hookProgram,
+		hookSecret: make([]byte, 32),
 	}
+	_, _ = rand.Read(d.hookSecret) // never fails: it crashes the program instead
 	d.cfgSnap.Store(snap)
 	d.ssh = newSSHManager(d)
 	d.agentUI = agentui.New(d.changes.fireAgentBlocks)
@@ -228,6 +256,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		// runs on, not "", which reads as none.
 		d.dir = dir
 	}
+	d.repoTrust = repotrust.Open(dir)
 	run, err := config.RunDir(dir)
 	if err != nil {
 		return err
@@ -242,6 +271,15 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if err := d.loadSessions(dir); err != nil {
 		return err
 	}
+	if err := d.hosts.load(dir, func(id string) bool { _, ok := d.savedEntry(id); return ok }); err != nil {
+		return err
+	}
+	defer func() {
+		d.stopHosts()
+		if err := d.hosts.flush(); err != nil {
+			d.log.Warn("session host: drafts not saved", "err", err)
+		}
+	}()
 	cfg := d.config()
 	d.workspace.load(dir, cfg.NodeID)
 	d.pluginConfigSync.load(dir, cfg.NodeID)
@@ -261,6 +299,11 @@ func (d *Daemon) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	d.ctx = ctx
+	// The lifecycle hooks running end with ctx, and are waited for.
+	defer func() {
+		cancel()
+		d.hookRuns.closeAndWait()
+	}()
 	d.listenHooks(ctx, run)
 	d.listenLive(ctx, run)
 	if err := d.projectAgents.messages.load(dir); err != nil {
@@ -480,6 +523,9 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 	case protocol.TypeGitRun:
 		return d.handleGitRun(ctx, stream, env)
 
+	case protocol.TypeRepoTrust:
+		return d.handleRepoTrust(ctx, stream, env)
+
 	case protocol.TypeForgeList:
 		return d.handleGitHubList(ctx, stream, env)
 
@@ -521,6 +567,10 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		return d.handleListRoutines(ctx, stream, env)
 	case protocol.TypeRoutineAction:
 		return d.handleRoutineAction(ctx, stream, env)
+	case protocol.TypeSubscribeSession:
+		return d.handleSubscribeSession(ctx, stream, env)
+	case protocol.TypeSessionAction:
+		return d.handleSessionAction(ctx, stream, env, fromPeer)
 	case protocol.TypeInspectAgentHome:
 		return d.handleInspectAgentHome(ctx, stream, env)
 	case protocol.TypeMigrateAgentHome:
@@ -533,6 +583,10 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		return d.handleProviderAction(ctx, stream, env, fromPeer)
 	case protocol.TypeRunDecision:
 		return d.handleRunDecision(ctx, stream, env, fromPeer)
+	case protocol.TypeListPolicies:
+		return d.handleListPolicies(stream, env, fromPeer)
+	case protocol.TypeSetPolicies:
+		return d.handleSetPolicies(stream, env, fromPeer)
 
 	case protocol.TypeSearch:
 		return d.handleSearch(ctx, stream, env)

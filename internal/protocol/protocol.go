@@ -146,6 +146,24 @@ const (
 	TypeListRoutines          Type = "list_routines"
 	TypeRoutines              Type = "routines"
 	TypeRoutineAction         Type = "routine_action"
+	TypeSubscribeSession      Type = "subscribe_session"
+	TypeHostSubscribed        Type = "host_subscribed"
+	TypeHostEvent             Type = "host_event"
+	TypeSessionAction         Type = "session_action"
+	TypeSessionActionResult   Type = "session_action_result"
+	TypeListPolicies          Type = "list_policies"
+	TypeSetPolicies           Type = "set_policies"
+	TypePolicies              Type = "policies"
+	TypeRepoTrust             Type = "repo_trust"
+	TypeRepoTrustInfo         Type = "repo_trust_info"
+)
+
+// The ops of a RepoTrust.
+const (
+	RepoTrustShow   = ""       // the file at path, as it reads, and whether it is trusted so
+	RepoTrustAllow  = "trust"  // the file at path as it reads, which must hash to sha256
+	RepoTrustRevoke = "revoke" // the file at path, or every file of the repository there
+	RepoTrustList   = "list"   // every file trusted
 )
 
 // Newer reports whether the edit made at version v on node is newer than
@@ -451,8 +469,8 @@ func WriteError(w io.Writer, id string, err error) error {
 
 // Codes of an Error.
 const (
-	// CodeChanged is a WriteFile refused because the file changed since it
-	// was read.
+	// CodeChanged is a WriteFile, or a RepoTrust that trusts a file,
+	// refused because the file changed since it was read.
 	CodeChanged = "changed"
 	// CodeUnsupported is a request its daemon does not know, being older
 	// than the requester.
@@ -463,6 +481,11 @@ const (
 	// CodeAuthError is a provider authentication failure on the host (e.g.
 	// expired OAuth session), separate from Mako node access.
 	CodeAuthError = "auth_error"
+	// CodeNotTaken is a session action its session's host refused: it
+	// changed nothing, and sending it again changes nothing either. Any
+	// other error of one, as a daemon passing it on fails, may come after
+	// the host took it.
+	CodeNotTaken = "not_taken"
 )
 
 // HasFeature reports whether a node speaks a protocol extension.
@@ -511,7 +534,7 @@ const (
 	GitOpDiscard  = "discard_hunk"
 	GitOpMerge    = "merge"           // a worktree's branch into its base, in the main work tree
 	GitOpPR       = "pull_request"    // pushes a worktree's branch and opens a pull request of it
-	GitOpRemoveWT = "remove_worktree" // a worktree with no changes left, and its merged branch
+	GitOpRemoveWT = "remove_worktree" // a worktree with no changes left, and its merged branch; with Force, changes and an unmerged branch too
 
 	GitOpDiscardFiles = "discard_files" // Paths' changes, and untracked files themselves
 	GitOpIgnore       = "ignore"        // adds Paths to the root's .gitignore

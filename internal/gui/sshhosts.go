@@ -184,12 +184,8 @@ func (m *model) openEditSSHHostIn(owner string, h config.SSHHost) {
 	m.scanSSHConfig()
 }
 
-// openAddSSHHostOver opens the Add SSH host modal in place of the dialog
-// controlled by over, restoring over when the SSH host modal closes.
-func (m *model) openAddSSHHostOver(over *ggui.StateValue[bool], onSaved func(nodeID string)) {
-	m.openAddSSHHostOverIn("", over, onSaved)
-}
-
+// openAddSSHHostOverIn opens the Add SSH host modal in the window matching
+// owner, replacing the dialog controlled by over and restoring over on close.
 func (m *model) openAddSSHHostOverIn(owner string, over *ggui.StateValue[bool], onSaved func(nodeID string)) {
 	if over != nil {
 		over.Set(false)
@@ -200,12 +196,8 @@ func (m *model) openAddSSHHostOverIn(owner string, over *ggui.StateValue[bool], 
 	}
 }
 
-// openEditSSHHostOver opens the Edit SSH host modal in place of the dialog
-// controlled by over, restoring over when the SSH host modal closes.
-func (m *model) openEditSSHHostOver(over *ggui.StateValue[bool], h config.SSHHost, onSaved func(nodeID string)) {
-	m.openEditSSHHostOverIn("", over, h, onSaved)
-}
-
+// openEditSSHHostOverIn opens the Edit SSH host modal in the window matching
+// owner, replacing the dialog controlled by over and restoring over on close.
 func (m *model) openEditSSHHostOverIn(owner string, over *ggui.StateValue[bool], h config.SSHHost, onSaved func(nodeID string)) {
 	if over != nil {
 		over.Set(false)
