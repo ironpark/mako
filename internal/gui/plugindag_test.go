@@ -21,30 +21,59 @@ func TestDagGraphBranchesAndMerges(t *testing.T) {
 	// m merges b into a line from a; d is a second root's tip.
 	rows := dagGraph([]*protocol.UiRow{r("m", "a", "b"), r("d", "x"), r("b", "a"), r("a"), r("x")})
 	// up and down are a lane's halves above and below the dot; join is a
-	// line down its own lane into one another line already runs in.
-	up := func(from, to int) dagGraphLine { return dagGraphLine{From: from, To: to} }
-	down := func(from, to int) dagGraphLine { return dagGraphLine{From: from, To: to, Lower: true} }
-	join := func(from, to int) dagGraphLine { return dagGraphLine{From: from, To: to, Lower: true, Join: true} }
+	// line down its own lane into one another line already runs in; each
+	// in the colour of its line of commits.
+	up := func(from, to, c int) dagGraphLine { return dagGraphLine{From: from, To: to, Color: c} }
+	down := func(from, to, c int) dagGraphLine { return dagGraphLine{From: from, To: to, Lower: true, Color: c} }
+	join := func(from, to, c int) dagGraphLine {
+		return dagGraphLine{From: from, To: to, Lower: true, Join: true, Color: c}
+	}
 	want := []dagGraphRow{
-		{Col: 0, Lanes: 2, Lines: []dagGraphLine{down(0, 0), down(0, 1)}},
-		{Col: 2, Lanes: 3, Lines: []dagGraphLine{up(0, 0), down(0, 0), up(1, 1), down(1, 1), down(2, 2)}},
-		// b's parent a is already awaited in lane 0: b's line joins it.
-		{Col: 1, Lanes: 3, Lines: []dagGraphLine{up(0, 0), down(0, 0), up(1, 1), up(2, 2), down(2, 2), join(1, 0)}},
-		{Col: 0, Lanes: 3, Lines: []dagGraphLine{up(0, 0), up(2, 2), down(2, 2)}},
-		{Col: 2, Lanes: 3, Lines: []dagGraphLine{up(2, 2)}},
+		// m's line is the first colour; the line it merges in, b's, the next.
+		{Col: 0, Color: 0, Lanes: 2, Lines: []dagGraphLine{down(0, 0, 0), down(0, 1, 1)}},
+		// d starts a line of its own, in a colour of its own.
+		{Col: 2, Color: 2, Lanes: 3, Lines: []dagGraphLine{up(0, 0, 0), down(0, 0, 0), up(1, 1, 1), down(1, 1, 1), down(2, 2, 2)}},
+		// b's parent a is already awaited in lane 0: b's line joins it, in b's colour.
+		{Col: 1, Color: 1, Lanes: 3, Lines: []dagGraphLine{up(0, 0, 0), down(0, 0, 0), up(1, 1, 1), up(2, 2, 2), down(2, 2, 2), join(1, 0, 1)}},
+		{Col: 0, Color: 0, Lanes: 3, Lines: []dagGraphLine{up(0, 0, 0), up(2, 2, 2), down(2, 2, 2)}},
+		{Col: 2, Color: 2, Lanes: 3, Lines: []dagGraphLine{up(2, 2, 2)}},
 	}
 	if len(rows) != len(want) {
 		t.Fatalf("len(rows) = %d, want %d", len(rows), len(want))
 	}
 	for i := range want {
-		if rows[i].Col != want[i].Col || rows[i].Lanes != want[i].Lanes || !slices.Equal(rows[i].Lines, want[i].Lines) {
+		if rows[i].Col != want[i].Col || rows[i].Color != want[i].Color || rows[i].Lanes != want[i].Lanes || !slices.Equal(rows[i].Lines, want[i].Lines) {
 			t.Errorf("row %d = %+v\nwant %+v", i, rows[i], want[i])
 		}
 	}
-	// A row's graph is as wide as its own lanes: no narrower than two, so
-	// plain histories line up, and no wider than the cap.
-	if got := []int{dagGraphWidth(rows[0]), dagGraphWidth(rows[1]), dagGraphWidth(dagGraphRow{Lanes: 1}), dagGraphWidth(dagGraphRow{Lanes: 40})}; !slices.Equal(got, []int{2, 3, dagMinLanes, dagMaxLanes}) {
-		t.Fatalf("dagGraphWidth = %v, want [2 3 %d %d]", got, dagMinLanes, dagMaxLanes)
+	// The graph is as wide as its widest row, for every row: no narrower
+	// than two lanes, and no wider than the cap.
+	if got := []int{dagGraphWidth(rows), dagGraphWidth(rows[:1]), dagGraphWidth([]dagGraphRow{{Lanes: 1}}), dagGraphWidth([]dagGraphRow{{Lanes: 40}})}; !slices.Equal(got, []int{3, 2, dagMinLanes, dagMaxLanes}) {
+		t.Fatalf("dagGraphWidth = %v, want [3 2 %d %d]", got, dagMinLanes, dagMaxLanes)
+	}
+}
+
+// A lane opened beside another line takes a colour other than its
+// neighbours', and a long-lived line keeps its colour.
+func TestDagGraphColorsByLine(t *testing.T) {
+	r := func(id string, parents ...string) *protocol.UiRow {
+		return &protocol.UiRow{Id: id, Parents: parents}
+	}
+	var items []*protocol.UiRow
+	// A trunk t0..t7, a branch merged in at each other commit.
+	for i := range 8 {
+		items = append(items, r(fmt.Sprintf("t%d", i), fmt.Sprintf("t%d", i+1), fmt.Sprintf("b%d", i)))
+		items = append(items, r(fmt.Sprintf("b%d", i), fmt.Sprintf("t%d", i+1)))
+	}
+	items = append(items, r("t8"))
+	rows := dagGraph(items)
+	for i, row := range rows {
+		if row.Col == 0 && row.Color != rows[0].Color {
+			t.Errorf("row %d: the trunk's dot is colour %d, want %d", i, row.Color, rows[0].Color)
+		}
+		if row.Col == 1 && row.Color == rows[0].Color {
+			t.Errorf("row %d: a branch beside the trunk shares its colour %d", i, row.Color)
+		}
 	}
 }
 
@@ -654,5 +683,28 @@ func TestPluginPlaceholderNamesDangerContrastAndDagScrollPreserved(t *testing.T)
 	}
 	if dagForm.dags["/hist"] != ds {
 		t.Fatal("expected same dagViewState instance across re-renders")
+	}
+}
+
+// A commit whose first parent a line to its right already waits for keeps
+// its lane and colour: the line on the right turns into it, so a trunk
+// does not wander off into a branch's lane.
+func TestDagGraphTrunkKeepsItsLane(t *testing.T) {
+	r := func(id string, parents ...string) *protocol.UiRow {
+		return &protocol.UiRow{Id: id, Parents: parents}
+	}
+	rows := dagGraph([]*protocol.UiRow{r("t", "u"), r("f", "a"), r("u", "a"), r("a")})
+	u := rows[2]
+	want := []dagGraphLine{
+		{From: 0, To: 0, Color: 0},
+		{From: 1, To: 1, Color: 1},
+		{From: 1, To: 0, Lower: true, Join: true, Color: 1},
+		{From: 0, To: 0, Lower: true, Color: 0},
+	}
+	if u.Col != 0 || u.Color != 0 || !slices.Equal(u.Lines, want) {
+		t.Fatalf("u = %+v\nwant col 0, colour 0, lines %+v", u, want)
+	}
+	if a := rows[3]; a.Col != 0 || a.Color != 0 {
+		t.Fatalf("a = %+v; want the trunk's lane and colour", a)
 	}
 }
