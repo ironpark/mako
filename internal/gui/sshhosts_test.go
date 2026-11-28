@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/protocol"
@@ -173,5 +174,139 @@ func TestSSHHostDialogNameOnlyUsesConfigAlias(t *testing.T) {
 	hosts := ggui.Peek(m.SSHHosts)
 	if len(hosts) != 1 || hosts[0].Name != "dev-gpu" || hosts[0].Host != "dev-gpu" || hosts[0].User != "" {
 		t.Fatalf("saved hosts = %+v, want one with Name and Host dev-gpu and no User", hosts)
+	}
+}
+
+func TestSpaceAddFolderAllowsSSHHostConfigAndSelection(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	cfg := config.Default()
+	if err := config.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(cfg, "")
+	m.post = func(func()) {}
+	self := &protocol.Node{Id: "local-mac", Name: "Mac", Source: "self"}
+	m.Conn.Set(connState{OK: true, Self: self})
+	m.Nodes.Set([]*protocol.Node{self})
+	m.Spaces.Set(spaceList{
+		Spaces: []space{{ID: "sp-1", Name: "Work"}, {ID: "sp-2", Name: "Lab"}},
+	})
+
+	// Clicking Space + -> "Add folder…" opens the Add folder dialog (not a
+	// local-only picker) with target space preserved.
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return widget.Stack(
+			widget.Box(addProjectMenuFor(m, "sp-2")).Pad(8),
+			addFolderDialog(m),
+			sshHostDialog(m),
+			folderPickerDialog(m),
+		).Expand()
+	}, ggui.Sz(840, 640))
+	defer p.Close()
+	p.Frame()
+
+	plusBtn, ok := p.Semantics().Find(ggui.RoleMenu, T("Add a project"))
+	if !ok {
+		t.Fatalf("missing Add a project menu button:\n%s", p.Semantics().String())
+	}
+	p.Click(plusBtn.Rect.Origin.Add(ggui.Pt(plusBtn.Rect.Size.W/2, plusBtn.Rect.Size.H/2)))
+	p.Frame()
+	p.Frame()
+
+	addFolderItem, ok := p.Semantics().Find(ggui.RoleMenuItem, T("Add folder…"))
+	if !ok {
+		t.Fatalf("missing Add folder… menu item:\n%s", p.Semantics().String())
+	}
+	p.Click(addFolderItem.Rect.Origin.Add(ggui.Pt(addFolderItem.Rect.Size.W/2, addFolderItem.Rect.Size.H/2)))
+	p.Frame()
+	p.Frame()
+
+	if !ggui.Peek(m.Proj.AddOpen) || !ggui.Peek(m.Proj.AddStandalone) {
+		t.Fatalf("expected Add folder dialog open in standalone mode, got open=%v standalone=%v",
+			ggui.Peek(m.Proj.AddOpen), ggui.Peek(m.Proj.AddStandalone))
+	}
+
+	// Add folder dialog exposes "Add SSH host…".
+	addSSHBtn, ok := p.Semantics().Find(ggui.RoleButton, T("Add SSH host…"))
+	if !ok {
+		t.Fatalf("Add folder dialog missing 'Add SSH host…' button:\n%s", p.Semantics().String())
+	}
+	p.Click(addSSHBtn.Rect.Origin.Add(ggui.Pt(addSSHBtn.Rect.Size.W/2, addSSHBtn.Rect.Size.H/2)))
+	p.Frame()
+
+	if ggui.Peek(m.Proj.AddOpen) || !ggui.Peek(m.SSH.Open) {
+		t.Fatalf("expected SSH host dialog open over Add folder dialog, got addOpen=%v sshOpen=%v",
+			ggui.Peek(m.Proj.AddOpen), ggui.Peek(m.SSH.Open))
+	}
+
+	// Cancelling SSH host dialog restores the Add folder dialog.
+	m.SSH.Open.Set(false)
+	p.Frame()
+	if !ggui.Peek(m.Proj.AddOpen) {
+		t.Fatal("closing SSH host dialog did not restore Add folder dialog")
+	}
+
+	// Open SSH host dialog again, save a host, and confirm Add folder selects it.
+	addSSHBtn, ok = p.Semantics().Find(ggui.RoleButton, T("Add SSH host…"))
+	if !ok {
+		t.Fatalf("missing 'Add SSH host…' after restoring dialog:\n%s", p.Semantics().String())
+	}
+	p.Click(addSSHBtn.Rect.Origin.Add(ggui.Pt(addSSHBtn.Rect.Size.W/2, addSSHBtn.Rect.Size.H/2)))
+	p.Frame()
+
+	m.SSH.Name.Set("GPU Box")
+	m.SSH.Host.Set("gpu.local")
+	m.SSH.DefaultDir.Set("/srv/ml")
+	m.submitSSHHost()
+	p.Frame()
+
+	if ggui.Peek(m.SSH.Open) || !ggui.Peek(m.Proj.AddOpen) {
+		t.Fatalf("after saving SSH host: sshOpen=%v addOpen=%v err=%q",
+			ggui.Peek(m.SSH.Open), ggui.Peek(m.Proj.AddOpen), ggui.Peek(m.SSH.Err))
+	}
+	hosts := ggui.Peek(m.SSHHosts)
+	if len(hosts) != 1 {
+		t.Fatalf("saved SSHHosts = %+v, want 1", hosts)
+	}
+	wantNode := hosts[0].NodeID()
+	if got := ggui.Peek(m.Proj.AddNode); got != wantNode {
+		t.Fatalf("AddNode = %q, want %q", got, wantNode)
+	}
+	if got := ggui.Peek(m.Proj.AddPath); got != "/srv/ml" {
+		t.Fatalf("AddPath = %q, want /srv/ml", got)
+	}
+	if _, ok := p.Semantics().Find(ggui.RoleButton, T("Edit SSH host")); !ok {
+		t.Fatalf("Add folder dialog missing 'Edit SSH host' button for selected SSH host:\n%s", p.Semantics().String())
+	}
+
+	// Verify the folder picker view (opened via Browse…) has NO SSH config UI.
+	m.Proj.AddOpen.Set(false)
+	m.Pick.Node = wantNode
+	m.Pick.Home = "/home/ubuntu"
+	m.Pick.reset("/srv/ml")
+	m.Pick.On.Set(true)
+	p.Frame()
+	if _, ok := p.Semantics().Find(ggui.RoleButton, T("Add SSH host…")); ok {
+		t.Fatalf("folderPickerDialog must not expose 'Add SSH host…':\n%s", p.Semantics().String())
+	}
+	if _, ok := p.Semantics().Find(ggui.RoleButton, T("Edit SSH host")); ok {
+		t.Fatalf("folderPickerDialog must not expose 'Edit SSH host':\n%s", p.Semantics().String())
+	}
+	m.Pick.On.Set(false)
+	m.Proj.AddOpen.Set(true)
+	p.Frame()
+
+	// Submitting keeps the remote folder in the sidebar under the target space.
+	m.submitAddFolder()
+	if ggui.Peek(m.Proj.AddOpen) {
+		t.Fatalf("Add folder dialog stayed open with err=%q", ggui.Peek(m.Proj.AddErr))
+	}
+	projects := ggui.Peek(m.Prefs).Projects
+	if len(projects) != 1 || projects[0].Node != wantNode || projects[0].Path != "/srv/ml" {
+		t.Fatalf("Prefs.Projects = %+v, want [{%s /srv/ml}]", projects, wantNode)
+	}
+	sp2 := ggui.Peek(m.Spaces).Spaces[1]
+	if len(sp2.Projects) != 1 {
+		t.Fatalf("target space sp-2 projects = %v, want 1 placed project", sp2.Projects)
 	}
 }
