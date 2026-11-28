@@ -22,6 +22,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agents"
+	"github.com/ironpark/mako/internal/homefs"
 	"github.com/ironpark/mako/internal/protocol"
 	"google.golang.org/protobuf/proto"
 )
@@ -126,7 +127,10 @@ type identity struct {
 // scanLog is a log's identity record: its native ID, working directory and
 // creation time.
 func scanLog(path string, a agent.Logs) (string, string, time.Time) {
-	stat, err := os.Stat(path)
+	if err := homefs.CheckConfined(path); err != nil {
+		return "", "", time.Time{}
+	}
+	stat, err := homefs.Stat(path)
 	if err != nil {
 		return "", "", time.Time{}
 	}
@@ -156,7 +160,7 @@ func readIdentity(path string, a agent.Logs) (id, cwd string, created time.Time)
 	if f, ok := a.(agent.Folders); ok {
 		return f.Whose(path)
 	}
-	f, err := os.Open(path)
+	f, err := homefs.Open(path)
 	if err != nil {
 		return "", "", time.Time{}
 	}
@@ -235,7 +239,10 @@ type logRead struct {
 // read reads on to span's end, from where the last read stopped or, the
 // first time, from as far back as a poll can send.
 func (r *logRead) read(path string, span Span) error {
-	f, err := os.Open(path)
+	if err := homefs.CheckConfined(path); err != nil {
+		return err
+	}
+	f, err := homefs.Open(path)
 	if err != nil {
 		return err
 	}
@@ -467,6 +474,9 @@ func verify(a agent.Logs, ok bool, info *protocol.SessionInfo, path string) erro
 	if !ok {
 		return errUnsupported
 	}
+	if err := homefs.CheckConfined(path); err != nil {
+		return err
+	}
 	if id, _ := metadata(path, a); id != info.GetConversationId() {
 		return fmt.Errorf("conversation log identity does not match session")
 	}
@@ -567,10 +577,13 @@ func (c *Cache) Agent(id string) *protocol.SubAgent {
 // be changed.
 func (c *Cache) ReadAgent(info *protocol.SessionInfo, path string, span Span) (*protocol.Chat, error) {
 	c.touch()
+	if err := homefs.CheckConfined(path); err != nil {
+		return nil, err
+	}
 	if span != (Span{}) {
 		return ReadAgent(info, path, span)
 	}
-	stat, err := os.Stat(path)
+	stat, err := homefs.Stat(path)
 	if err != nil {
 		return nil, err
 	}
@@ -623,7 +636,10 @@ func (c *Cache) ReadBound(info *protocol.SessionInfo, path string, span Span) (*
 	if span != (Span{}) {
 		return c.readSpan(info, path, span)
 	}
-	stat, statErr := os.Stat(path)
+	stat, statErr := homefs.Stat(path)
+	if statErr == nil {
+		statErr = homefs.CheckConfined(path)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	a, ok := logsOf(info.GetAgent())
@@ -729,10 +745,13 @@ func LogOf(name string, env map[string]string, id, path string) bool {
 	if resolved, err := filepath.EvalSymlinks(root); err == nil && resolved != root {
 		roots = append(roots, resolved)
 	}
-	return slices.ContainsFunc(roots, func(root string) bool {
+	if !slices.ContainsFunc(roots, func(root string) bool {
 		match, err := filepath.Match(logGlob(a, root, id, a.LogName(id)), path)
 		return err == nil && match
-	})
+	}) {
+		return false
+	}
+	return homefs.CheckConfined(path) == nil
 }
 
 // Locate finds a known native ID without depending on a rollout filename.

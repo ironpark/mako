@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/homefs"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -47,10 +47,10 @@ func (a *Agent) Whose(path string) (id, cwd string, created time.Time) {
 	folder := filepath.Dir(filepath.Dir(logs))
 	id = filepath.Base(folder)
 	root := filepath.Dir(filepath.Dir(folder))
-	if !agent.ValidID.MatchString(id) || a.LogPath(root, id) != filepath.Clean(path) {
+	if !agent.ValidID.MatchString(id) || a.LogPath(root, id) != filepath.Clean(path) || homefs.CheckConfined(path) != nil {
 		return "", "", time.Time{}
 	}
-	if f, err := os.Open(path); err == nil {
+	if f, err := homefs.Open(path); err == nil {
 		var first struct {
 			Created time.Time `json:"created_at"`
 		}
@@ -64,7 +64,10 @@ func (a *Agent) Whose(path string) (id, cwd string, created time.Time) {
 // workspace is where the history at path says conversation id's prompts
 // were typed, "" when it has none of them.
 func workspace(path, id string) string {
-	f, err := os.Open(path)
+	if err := homefs.CheckConfined(path); err != nil {
+		return ""
+	}
+	f, err := homefs.Open(path)
 	if err != nil {
 		return ""
 	}

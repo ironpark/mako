@@ -15,12 +15,14 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/codex"
 	"github.com/ironpark/mako/internal/agents"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gitstat"
 	"github.com/ironpark/mako/internal/mcp"
 	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/sandbox"
 	"github.com/ironpark/mako/internal/session"
 	"github.com/ironpark/mako/internal/skills"
 	"github.com/ironpark/mako/internal/transcript"
@@ -41,6 +43,11 @@ type savedSession struct {
 	PluginID       string
 	PinnedRepo     *string
 	PinnedRemote   *string
+	// Sandbox is the sandbox the session ran in, which it runs in again
+	// whatever its agent's configuration says now: its agent's settings
+	// and conversations are in its sandbox home, and those of what it
+	// starts are in its sandbox too.
+	Sandbox string
 }
 
 // savedJSON is a savedSession as sessions.json has it. The messages are in
@@ -55,6 +62,7 @@ type savedJSON struct {
 	PluginID       string          `json:"plugin_id,omitempty"`
 	PinnedRepo     *string         `json:"pinned_repo,omitempty"`
 	PinnedRemote   *string         `json:"pinned_remote,omitempty"`
+	Sandbox        string          `json:"sandbox,omitempty"`
 }
 
 var (
@@ -75,6 +83,7 @@ func (e savedSession) MarshalJSON() ([]byte, error) {
 		Info: info, Request: req, TranscriptPath: e.TranscriptPath,
 		ParentID: e.ParentID, ParentNodeID: e.ParentNodeID, PluginID: e.PluginID,
 		PinnedRepo: e.PinnedRepo, PinnedRemote: e.PinnedRemote,
+		Sandbox: e.Sandbox,
 	})
 }
 
@@ -89,6 +98,7 @@ func (e *savedSession) UnmarshalJSON(data []byte) error {
 	e.PluginID = raw.PluginID
 	e.PinnedRepo = raw.PinnedRepo
 	e.PinnedRemote = raw.PinnedRemote
+	e.Sandbox = raw.Sandbox
 	if len(raw.Info) > 0 {
 		if err := savedUnmarshal.Unmarshal(raw.Info, e.Info); err != nil {
 			return fmt.Errorf("info: %w", err)
@@ -191,6 +201,14 @@ func (d *Daemon) saveSessionsLocked() error {
 		return err
 	}
 	return fsutil.Write(d.sessionPath, data)
+}
+
+// savedEntry is what the daemon keeps of session id's launch.
+func (d *Daemon) savedEntry(id string) (savedSession, bool) {
+	d.sessionMu.Lock()
+	defer d.sessionMu.Unlock()
+	entry, ok := d.saved[id]
+	return entry, ok
 }
 
 func (d *Daemon) listSessions() []*protocol.SessionInfo {
@@ -442,9 +460,22 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	if err != nil {
 		return nil, err
 	}
-	if d.isolateHome() {
-		if err := agentspec.ApplyIsolatedHome(req.GetAgent(), &launch); err != nil {
-			return nil, err
+	// A session runs in the sandbox it started in, whatever its agent's
+	// configuration says now: its agent's settings and conversation are
+	// in the home of that sandbox, or of none. One that a session in the
+	// sandbox starts, or that rewinds one, runs in it too.
+	d.sessionMu.Lock()
+	prior, resumed := d.saved[id]
+	inherited := cmp.Or(d.saved[cmp.Or(prior.ParentID, parent)].Sandbox, d.sandboxSeeds[id])
+	delete(d.sandboxSeeds, id)
+	d.sessionMu.Unlock()
+	if resumed {
+		launch.Sandbox = prior.Sandbox
+	}
+	launch.Sandbox = agentspec.InheritedSandbox(inherited, launch.Sandbox)
+	if launch.Sandbox != "" {
+		if err := sandbox.Supported(); err != nil {
+			return nil, fmt.Errorf("agent %q runs in the workspace sandbox: %w", agentspec.Target(req.GetAgent(), req.GetProfile()), err)
 		}
 	}
 	project := strings.TrimSpace(req.GetProject())
@@ -471,6 +502,17 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 		project = real
 	}
 	req.Project = project
+	// A sandbox that would be refused is refused before its home, or a
+	// worktree, is made for it.
+	if launch.Sandbox != "" {
+		if err := d.checkSandbox(id, req.GetAgent(), launch.Sandbox, sandboxRoots(project, d.projectDirs(project))); err != nil {
+			return nil, err
+		}
+	}
+	sandboxHome, err := d.withSandboxHome(req.GetAgent(), &launch)
+	if err != nil {
+		return nil, err
+	}
 	// A session of its own worktree gets it made once, when it first
 	// starts; the saved request then names it. If startSessionWithParent
 	// fails before the session starts, roll back the freshly created
@@ -478,23 +520,34 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	var createdWorktree *protocol.Worktree
 	startedOK := false
 	if w := req.GetWorktree(); w != nil && w.GetPath() == "" {
-		if w.GetBase() == "" {
-			w.Base = gitstat.Branch(project)
-		}
-		wtCtx, cancel := context.WithTimeout(ctx, time.Minute)
-		repo, path, branch, err := gitstat.AddWorktree(wtCtx, project, w.GetBranch(), cmp.Or(w.GetStart(), w.GetBase()))
+		wtCtx, cancel := context.WithTimeout(ctx, gitstat.WorktreeTimeout)
+		// It starts at the start or base the request names, or the
+		// repository's base_ref, or the project's HEAD. The repository's
+		// setup_cmd runs only while the user trusts its file as it reads;
+		// the worktree says it was skipped otherwise.
+		made, err := gitstat.AddWorktree(wtCtx, project, gitstat.NewWorktree{Branch: w.GetBranch(), Start: cmp.Or(w.GetStart(), w.GetBase()), Base: w.GetBase(), Trusted: d.repoTrust.Trusted})
 		cancel()
 		if err != nil {
 			return nil, err
 		}
-		w.Repo, w.Path, w.Branch = repo, path, branch
+		w.Repo, w.Path, w.Branch, w.SkippedHooks = made.Repo, made.Path, made.Branch, made.SkippedHooks
+		w.Base = made.Base
+		if w.GetStart() == "" && made.Start != w.GetBase() {
+			w.Start = made.Start // as origin/main, of base main
+		}
 		req.Project = w.GetPath()
 		createdWorktree = proto.CloneOf(w)
 		defer func() {
 			if !startedOK && createdWorktree != nil {
-				rmCtx, rmCancel := context.WithTimeout(context.Background(), 30*time.Second)
+				// Its teardown_cmd undoes what its setup_cmd did; never run
+				// unsandboxed teardown_cmd for a sandboxed session.
+				rmCtx, rmCancel := context.WithTimeout(context.Background(), gitstat.RemoveWorktreeTimeout)
 				defer rmCancel()
-				if _, rmErr := gitstat.RemoveWorktree(rmCtx, createdWorktree); rmErr != nil {
+				var trusted gitstat.HookTrust
+				if launch.Sandbox == "" {
+					trusted = d.repoTrust.Trusted
+				}
+				if _, rmErr := gitstat.RemoveWorktree(rmCtx, createdWorktree, gitstat.RemoveWorktreeOptions{Trusted: trusted}); rmErr != nil {
 					d.log.Warn("failed to roll back worktree after session start error", "path", createdWorktree.GetPath(), "err", rmErr)
 				}
 			}
@@ -551,6 +604,14 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 		mode = "subagent"
 	}
 	launch.SetEnv("AGENT_MAKO_SESSION", id)
+	if d.hookCommand != "" {
+		// What the session's hooks, status line and clipboard tools prove
+		// to the hook socket they are its own with; without it they are
+		// refused, and the daemon watches the agent's files alone.
+		if err := d.giveHookToken(id); err != nil {
+			d.log.Warn("hooks: no token for the session", "id", id, "err", err)
+		}
+	}
 	launch.SetEnv("AGENT_MAKO_PROJECT", req.GetProject())
 	launch.SetEnv("AGENT_MAKO_MODE", mode)
 	if nodeID := d.config().NodeID; nodeID != "" {
@@ -600,15 +661,50 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 		d.log.Warn("failed to sync mako built-in skills", "agent", req.GetAgent(), "err", err)
 	}
 	d.trustLaunchDirs(req.GetAgent(), req.GetProject(), extraDirs, &launch.Launch)
+	var box *sandbox.Spec
+	if launch.Sandbox != "" {
+		spec, removeTemp, err := d.newSandbox(id, req.GetAgent(), launch.Sandbox, sandboxRoots(req.GetProject(), extraDirs), sandboxHome, &launch.Launch)
+		if err != nil {
+			cleanup()
+			return nil, err
+		}
+		box = spec
+		prevCleanup := cleanup
+		cleanup = func() {
+			prevCleanup()
+			removeTemp()
+		}
+		if req.GetAgent() == "codex" && len(launch.Command) > 0 && isNative("codex", launch.Command[0]) {
+			launch.Command = codex.WithoutOwnSandboxTopLevel(launch.Command)
+			removeCodexSock, err := d.withCodexSocket(box)
+			if err != nil {
+				cleanup()
+				return nil, err
+			}
+			prevCleanup := cleanup
+			cleanup = func() {
+				prevCleanup()
+				removeCodexSock()
+			}
+		}
+	}
 	var codexBridge *codexBridge
 	if req.GetAgent() == "codex" {
 		var stopCodex func()
-		codexBridge, stopCodex = d.prepareCodexAppServer(ctx, id, req.GetProject(), &launch, &conversationID, &transcriptPath)
+		codexBridge, stopCodex = d.prepareCodexAppServer(ctx, id, req.GetProject(), &launch, box, &conversationID, &transcriptPath)
 		prevCleanup := cleanup
 		cleanup = func() {
 			stopCodex()
 			prevCleanup()
 		}
+	}
+	if box != nil {
+		wrapped, err := sandbox.Command(*box, launch.Command)
+		if err != nil {
+			cleanup()
+			return nil, err
+		}
+		launch.Command = wrapped
 	}
 
 	d.sessionMu.Lock()
@@ -645,6 +741,7 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 		Info: info, Request: req, TranscriptPath: transcriptPath,
 		ParentID: parent, ParentNodeID: parentNode, PluginID: pluginID,
 		PinnedRepo: pinnedRepo, PinnedRemote: pinnedRemote,
+		Sandbox: launch.Sandbox,
 	}
 	if err := d.saveSessionsLocked(); err != nil {
 		if existed {
@@ -676,7 +773,18 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	}
 	d.log.Info("session started", "id", id, "agent", req.GetAgent(), "project", req.GetProject())
 	startedOK = true
-	go func() { <-s.Done(); d.live.resetSuggestion(id); cleanup(); d.releaseSession(id) }()
+	if startsSession(ctx, existed) && launch.Sandbox == "" {
+		d.sessionStartHooks(s)
+	}
+	go func() {
+		<-s.Done()
+		if launch.Sandbox == "" && s.EndUntold() {
+			d.sessionEndHooks(s)
+		}
+		d.live.resetSuggestion(id)
+		cleanup()
+		d.releaseSession(id)
+	}()
 	return s, nil
 }
 
@@ -786,7 +894,7 @@ func (d *Daemon) conversationFor(ctx context.Context, req *protocol.OpenSession,
 		if _, ok := driver.(agent.StatusLine); ok && d.statusCommand != "" {
 			status = d.statusCommand + " " + agentspec.CommandLine([]string{req.GetAgent()})
 		}
-		run, err := config.RunDir(d.dir)
+		run, err := d.runDir()
 		if err != nil {
 			d.log.Warn("hooks: no directory for the agent's files", "err", err)
 		}
@@ -837,18 +945,29 @@ func (d *Daemon) closeSession(id string) error {
 	}
 	root := entry.Info.GetProject()
 	wtRepo := entry.Info.GetWorktree().GetRepo()
+	wtPath := cmp.Or(entry.Info.GetWorktree().GetPath(), entry.Request.GetWorktree().GetPath())
 	if live {
 		info := s.Info()
 		root = info.GetProject()
 		if r := info.GetWorktree().GetRepo(); r != "" {
 			wtRepo = r
 		}
+		if p := info.GetWorktree().GetPath(); p != "" {
+			wtPath = p
+		}
 		_ = s.Close()
 		d.sessions.remove(id)
 	}
+	if entry.Sandbox != "" {
+		d.noteSandboxedWorktreeLocked(cmp.Or(wtPath, root))
+	}
 	d.dropCheckpoints(id, root, wtRepo)
 	d.live.forget(id)
+	d.removeLiveToken(id)
+	d.removeHookToken(id)
+	d.projectAgents.removeTokenFile(id)
 	d.loggedCommands.forget(id)
+	d.forgetHost(id)
 	if err := d.projectAgents.messages.remove(id); err != nil {
 		d.log.Warn("agent inbox could not be removed", "session", id, "err", err)
 	}

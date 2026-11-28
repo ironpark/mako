@@ -8,15 +8,17 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agents"
-	"github.com/ironpark/mako/internal/config"
+	"github.com/ironpark/mako/internal/homefs"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/session"
 	"github.com/ironpark/mako/internal/transport"
@@ -48,9 +50,34 @@ const liveStale = 10 * time.Second
 // what it does, not a file it writes.
 const liveArgs = 2 << 10
 
-// liveTokenEnv names, in a session's environment, what its posts carry to
-// be taken as its own.
+// liveTokenEnv names an optional environment override for a session's live
+// token (legacy tests/callers). Live sessions read their token from the 0600
+// file in liveTokenDir instead, keeping it out of process environments.
 const liveTokenEnv = "MAKO_LIVE_TOKEN"
+
+// liveTokenDir is the folder, beside live.sock, holding each session's live
+// token in a 0600 file inside a 0700 directory.
+const liveTokenDir = "live-tokens"
+
+// liveTokenFile is the file of session's live token under run.
+func liveTokenFile(run, session string) string {
+	sum := sha256.Sum256([]byte(session))
+	return filepath.Join(run, liveTokenDir, hex.EncodeToString(sum[:16]))
+}
+
+// readLiveToken reads session's live token from the file beside socket.
+func readLiveToken(socket, session string) string {
+	if socket == "" || session == "" {
+		return ""
+	}
+	f, err := os.Open(liveTokenFile(filepath.Dir(socket), session))
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	b, _ := io.ReadAll(io.LimitReader(f, 256))
+	return strings.TrimSpace(string(b))
+}
 
 // livePost is what the mod sends: pieces of a step of the turn of the
 // session's agent, or of its subagent agent, named turn:index, the first
@@ -492,6 +519,14 @@ func (d *Daemon) listenLive(ctx context.Context, dir string) {
 		d.log.Warn("live replies: not listening", "err", err)
 		return
 	}
+	tokens := filepath.Join(dir, liveTokenDir)
+	_ = os.RemoveAll(tokens)
+	if err := os.Mkdir(tokens, 0o700); err != nil {
+		d.log.Warn("live replies: no folder for the sessions' tokens", "err", err)
+		_ = ln.Close()
+		return
+	}
+	d.liveRun = dir
 	mux := http.NewServeMux()
 	mux.HandleFunc("/live", d.serveLive)
 	mux.HandleFunc("/suggestion", d.serveLiveSuggestion)
@@ -552,7 +587,7 @@ func (d *Daemon) serveLiveMessagesPoll(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no such session", http.StatusNotFound)
 		return
 	}
-	if !hmac.Equal([]byte(req.Token), []byte(d.liveToken(req.Session))) {
+	if !d.liveProven(req.Session, req.Token) {
 		http.Error(w, "not this session's", http.StatusForbidden)
 		return
 	}
@@ -677,7 +712,7 @@ func (d *Daemon) serveLiveMakoStatus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no such session", http.StatusNotFound)
 		return
 	}
-	if !hmac.Equal([]byte(req.Token), []byte(d.liveToken(req.Session))) {
+	if !d.liveProven(req.Session, req.Token) {
 		http.Error(w, "not this session's", http.StatusForbidden)
 		return
 	}
@@ -737,7 +772,7 @@ func (d *Daemon) serveLiveMessagesAck(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no such session", http.StatusNotFound)
 		return
 	}
-	if !hmac.Equal([]byte(req.Token), []byte(d.liveToken(req.Session))) {
+	if !d.liveProven(req.Session, req.Token) {
 		http.Error(w, "not this session's", http.StatusForbidden)
 		return
 	}
@@ -766,7 +801,7 @@ func (d *Daemon) serveLiveSuggestion(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no such session", http.StatusNotFound)
 		return
 	}
-	if !hmac.Equal([]byte(req.Token), []byte(d.liveToken(req.Session))) {
+	if !d.liveProven(req.Session, req.Token) {
 		http.Error(w, "not this session's", http.StatusForbidden)
 		return
 	}
@@ -784,7 +819,7 @@ func (d *Daemon) serveLive(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no such session", http.StatusNotFound)
 		return
 	}
-	if !hmac.Equal([]byte(p.Token), []byte(d.liveToken(p.Session))) {
+	if !d.liveProven(p.Session, p.Token) {
 		d.log.Warn("live replies: a post for a session not its own", "session", p.Session)
 		http.Error(w, "not this session's", http.StatusForbidden)
 		return
@@ -798,9 +833,25 @@ func (d *Daemon) serveLive(w http.ResponseWriter, r *http.Request) {
 // liveToken is what session's posts carry: its own, of this daemon's
 // secret, so a process of another session cannot post as it.
 func (d *Daemon) liveToken(session string) string {
-	mac := hmac.New(sha256.New, d.liveSecret)
-	mac.Write([]byte(session))
-	return hex.EncodeToString(mac.Sum(nil))
+	return sessionMAC(d.liveSecret, session)
+}
+
+func (d *Daemon) liveProven(session, token string) bool {
+	return session != "" && token != "" && len(d.liveSecret) > 0 &&
+		hmac.Equal([]byte(token), []byte(d.liveToken(session)))
+}
+
+func (d *Daemon) giveLiveToken(session string) error {
+	if d.liveRun == "" || session == "" {
+		return nil
+	}
+	return writeTokenFile(liveTokenFile(d.liveRun, session), d.liveToken(session))
+}
+
+func (d *Daemon) removeLiveToken(session string) {
+	if d.liveRun != "" && session != "" {
+		_ = os.Remove(liveTokenFile(d.liveRun, session))
+	}
 }
 
 // withLive has session id's launch of an agent that streams its replies
@@ -811,7 +862,7 @@ func (d *Daemon) withLive(ctx context.Context, l *agent.Launch, agentName, id st
 	if !ok || d.liveSocket == "" || len(l.Command) == 0 {
 		return
 	}
-	run, err := config.RunDir(d.dir)
+	run, err := d.runDir()
 	if err != nil {
 		return
 	}
@@ -824,11 +875,12 @@ func (d *Daemon) withLive(ctx context.Context, l *agent.Launch, agentName, id st
 	if !probed(ctx, l.Command[0], args, want, 15*time.Second, func(out string) bool { return strings.Contains(out, want) }) {
 		return
 	}
-	live.WithLive(l, folder)
-	if l.Env == nil {
-		l.Env = map[string]string{}
+	if err := d.giveLiveToken(id); err != nil {
+		d.log.Warn("live replies: no token for the session", "id", id, "err", err)
+		return
 	}
-	l.Env[agent.LiveSocketEnv], l.Env[liveTokenEnv] = d.liveSocket, d.liveToken(id)
+	live.WithLive(l, folder)
+	l.SetEnv(agent.LiveSocketEnv, d.liveSocket)
 }
 
 // liveLog is the log of session s's conversation, or of its subagent
@@ -860,7 +912,7 @@ func (d *Daemon) handleWatchChat(ctx context.Context, stream *transport.Stream, 
 	}
 	key := liveKey(id, subagent)
 	size := func() int64 {
-		fi, err := os.Stat(d.liveLog(s, subagent))
+		fi, err := homefs.Stat(d.liveLog(s, subagent))
 		if err != nil {
 			return 0
 		}
