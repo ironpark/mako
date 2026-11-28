@@ -93,6 +93,12 @@ func (c *Client) Access(ctx context.Context, req *protocol.Access) (*protocol.Ac
 	return request[*protocol.AccessInfo](ctx, c, protocol.TypeAccess, req)
 }
 
+// RepoTrust shows, trusts, forgets or lists the command files of
+// repositories the user of a node trusts; see protocol.RepoTrust.
+func (c *Client) RepoTrust(ctx context.Context, req *protocol.RepoTrust) (*protocol.RepoTrustInfo, error) {
+	return request[*protocol.RepoTrustInfo](ctx, c, protocol.TypeRepoTrust, req)
+}
+
 // Workspace is the workspace the daemon holds, empty for none.
 func (c *Client) Workspace(ctx context.Context) (*protocol.Workspace, error) {
 	return request[*protocol.Workspace](ctx, c, protocol.TypeGetWorkspace, &protocol.GetWorkspace{})
@@ -558,6 +564,17 @@ func (c *Client) ActRoutine(ctx context.Context, req *protocol.RoutineAction) (*
 // ActProvider sets or clears a provider API key or updates decision model defaults.
 func (c *Client) ActProvider(ctx context.Context, req *protocol.ProviderAction) (*protocol.Providers, error) {
 	return request[*protocol.Providers](ctx, c, protocol.TypeProviderAction, req)
+}
+
+// Policies returns the daemon's cross-agent permission policy rules and
+// the approvals they decided.
+func (c *Client) Policies(ctx context.Context) (*protocol.Policies, error) {
+	return request[*protocol.Policies](ctx, c, protocol.TypeListPolicies, &protocol.ListPolicies{})
+}
+
+// SetPolicies replaces the daemon's cross-agent permission policy rules.
+func (c *Client) SetPolicies(ctx context.Context, req *protocol.SetPolicies) (*protocol.Policies, error) {
+	return request[*protocol.Policies](ctx, c, protocol.TypeSetPolicies, req)
 }
 
 // RunDecision evaluates structured decision questions via the daemon's configured decision provider.

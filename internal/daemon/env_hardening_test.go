@@ -108,8 +108,23 @@ func TestOpenSessionHTTPMCPProxyBypassClaudeAndCodex(t *testing.T) {
 		t.Fatalf("claude proxy env: NO_PROXY=%q no_proxy=%q, want %q", gotClaude["NO_PROXY"], gotClaude["no_proxy"], wantMerged)
 	}
 
-	// 2. Codex session receives local HTTP MCP server and merged NO_PROXY + no_proxy.
+	// 2. Codex defaults to the stdio MCP bridge (keeping tokens out of process
+	// env), and when using loopback HTTP MCP (no stdio socket) receives merged
+	// NO_PROXY + no_proxy.
+	sCodexStdio, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "codex", Project: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sCodexStdio.Close()
+	gotCodexStdio := waitForEnvFile(t, filepath.Join(outDir, sCodexStdio.ID()+".env"))
+	if gotCodexStdio["MAKO_MCP_TOKEN_MAKO"] != "" || gotCodexStdio[agentMCPTokenEnv] != "" {
+		t.Fatalf("codex stdio bridge leaked MCP token into env: %v", gotCodexStdio)
+	}
+
+	prevSock := d.projectAgents.socket
+	d.projectAgents.socket = ""
 	sCodex, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "codex", Project: t.TempDir()})
+	d.projectAgents.socket = prevSock
 	if err != nil {
 		t.Fatal(err)
 	}

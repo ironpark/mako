@@ -1,0 +1,429 @@
+package daemon
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agents"
+	"github.com/ironpark/mako/internal/agentspec"
+	"github.com/ironpark/mako/internal/config"
+	"github.com/ironpark/mako/internal/homefs"
+	"github.com/ironpark/mako/internal/pathscope"
+	"github.com/ironpark/mako/internal/sandbox"
+)
+
+// The workspace sandbox (see internal/sandbox) runs a session's agent,
+// its codex app-server, and its one-shot prompts so that they write only
+// to the project, the agent's sandbox home and their own temporary folder.
+// Mako's configuration folder, which holds the node's key and every
+// agent's settings, is hidden from them but for the helpers their hooks
+// and MCP servers run, and Mako's sockets but its hooks and agent tools
+// are out of reach.
+
+// configDir is the daemon's configuration folder, which Run reads from
+// even when New left d.dir empty.
+func (d *Daemon) configDir() (string, error) {
+	if dir := d.syncDir(); dir != "" {
+		return dir, nil
+	}
+	return config.Dir()
+}
+
+// runDir is the daemon's private run folder derived from configDir.
+func (d *Daemon) runDir() (string, error) {
+	dir, err := d.configDir()
+	if err != nil {
+		return "", err
+	}
+	return config.RunDir(dir)
+}
+
+// configuredSandbox is the sandbox agent name's profile (or its own
+// configuration, for "") runs sessions in.
+func (d *Daemon) configuredSandbox(name, profile string) (string, error) {
+	a, ok := agentspec.Lookup(name, d.agents())
+	if !ok {
+		return "", nil
+	}
+	if profile == "" {
+		return a.EffectiveSandbox()
+	}
+	p, ok := a.Profile(profile)
+	if !ok {
+		return "", nil
+	}
+	return p.EffectiveSandbox(a)
+}
+
+// sandboxedLocked reports whether session id runs, or ran, in the
+// sandbox. The caller holds sessionMu.
+func (d *Daemon) sandboxedLocked(id string) bool {
+	return id != "" && d.saved[id].Sandbox != ""
+}
+
+// sandboxed is sandboxedLocked for a caller without sessionMu.
+func (d *Daemon) sandboxed(id string) bool {
+	d.sessionMu.Lock()
+	defer d.sessionMu.Unlock()
+	return d.sandboxedLocked(id)
+}
+
+// sandboxSpec is the sandbox a run named id, of agent agentName in mode,
+// in the project folders roots, works in, with home its agent home ("" for
+// none), but for its temporary folder, which newSandbox makes. It makes
+// nothing else, so that a spec the sandbox would refuse is refused before
+// a home or a worktree is made for it.
+func (d *Daemon) sandboxSpec(id, agentName, mode string, roots []string, home string) (*sandbox.Spec, error) {
+	makoDir, err := d.configDir()
+	if err != nil {
+		return nil, fmt.Errorf("workspace sandbox: %w", err)
+	}
+	run, err := config.RunDir(makoDir)
+	if err != nil {
+		return nil, fmt.Errorf("workspace sandbox: %w", err)
+	}
+	userHome, _ := os.UserHomeDir()
+
+	// Mako's folders, and what of the user's an agent outside the sandbox
+	// runs code from or signs in with: the agents' isolated homes, which
+	// hold their settings and sign-ins, the other agents' sandbox homes,
+	// and the user's SSH keys.
+	hidden := []string{makoDir}
+	if !pathscope.Within(run, makoDir) {
+		hidden = append(hidden, run)
+	}
+	for _, base := range []func() (string, error){agentspec.IsolatedHomeBase, agentspec.SandboxHomeBase} {
+		if dir, err := base(); err == nil && !pathscope.Within(dir, makoDir) {
+			hidden = append(hidden, dir)
+		}
+	}
+	if userHome != "" {
+		hidden = append(hidden, filepath.Join(userHome, ".ssh"))
+	}
+	// What the session runs from Mako's folders: the helpers its hooks
+	// and tools run (mako-msg, mako-plugin, the clipboard tools), Claude's
+	// live-replies mod, its own MCP configuration and hook token, the hook
+	// extensions of
+	// pi, omp, omo and OpenCode, and the MCP servers of the Zed extensions
+	// installed. Not the agy sidecar's token, with which a sandboxed
+	// sidecar would take the messages of every agy session.
+	readable := []string{
+		filepath.Join(run, "clip"),
+		filepath.Join(run, "mako-live"),
+		filepath.Join(run, "mcp-"+id+".json"),
+		filepath.Join(run, "pi-mcp-"+id+".js"),
+		filepath.Join(makoDir, "extensions"),
+		filepath.Join(makoDir, "extension-work"),
+		// Its own hook, agent-MCP/CLI, and live tokens — never another session's.
+		hookTokenFile(cmp.Or(d.hookRun, run), id),
+		agentTokenFile(cmp.Or(d.projectAgents.tokenDir(), run), id),
+		liveTokenFile(cmp.Or(d.liveRun, run), id),
+	}
+	for _, pattern := range []string{"opencode-mako-*.js", "*-hooks-*.js"} {
+		matches, _ := filepath.Glob(filepath.Join(run, pattern))
+		readable = append(readable, matches...)
+	}
+	sockets := []string{
+		filepath.Join(run, "hooks.sock"),
+		filepath.Join(run, agentCLISock),
+		filepath.Join(run, "agents.sock"),
+		filepath.Join(run, "live.sock"),
+	}
+	// The SSH agent signs in to hosts and remotes, where what the session
+	// runs is outside the sandbox: only a sandbox that gives it has it,
+	// with what ssh reads of the user's to know the hosts.
+	if mode == agentspec.SandboxWorkspaceSSH {
+		if sock := os.Getenv("SSH_AUTH_SOCK"); filepath.IsAbs(sock) {
+			sockets = append(sockets, sock)
+		}
+		if userHome != "" {
+			for _, name := range []string{"known_hosts", "known_hosts2", "config", "config.d"} {
+				readable = append(readable, filepath.Join(userHome, ".ssh", name))
+			}
+		}
+	}
+	return &sandbox.Spec{
+		Roots:    roots,
+		Home:     home,
+		Hidden:   hidden,
+		Readable: readable,
+		ReadOnly: []string{run},
+		Sockets:  sockets,
+	}, nil
+}
+
+// checkSandbox refuses, before anything is made for it, a session of
+// agentName in mode in the project folders roots that the sandbox would
+// refuse.
+func (d *Daemon) checkSandbox(id, agentName, mode string, roots []string) error {
+	if err := sandbox.Supported(); err != nil {
+		return err
+	}
+	_, home, err := agentspec.SandboxHomeEnv(agentName)
+	if err != nil {
+		return fmt.Errorf("workspace sandbox: %w", err)
+	}
+	spec, err := d.sandboxSpec(id, agentName, mode, roots, home)
+	if err != nil {
+		return err
+	}
+	return sandbox.Check(*spec)
+}
+
+// newSandbox is sandboxSpec with the run's temporary folder, which it
+// makes and gives l with the caches, and returns what removes it.
+func (d *Daemon) newSandbox(id, agentName, mode string, roots []string, home string, l *agent.Launch) (*sandbox.Spec, func(), error) {
+	if err := sandbox.Supported(); err != nil {
+		return nil, nil, err
+	}
+	spec, err := d.sandboxSpec(id, agentName, mode, roots, home)
+	if err != nil {
+		return nil, nil, err
+	}
+	temp := filepath.Join(os.TempDir(), "mako-sandbox-"+id)
+	_ = os.RemoveAll(temp)
+	if err := os.MkdirAll(temp, 0o700); err != nil {
+		return nil, nil, fmt.Errorf("workspace sandbox: %w", err)
+	}
+	spec.Temp = temp
+	cleanup := func() { _ = os.RemoveAll(temp) }
+	// The system's temporary folders are out of reach: programs that
+	// would write there by default write here.
+	l.SetEnv("TMPDIR", temp)
+	l.SetEnv("TMPPREFIX", filepath.Join(temp, "zsh"))
+	l.SetEnv("CLAUDE_CODE_TMPDIR", temp)
+	// Caches under the user's home are shared with what runs outside the
+	// sandbox, which a poisoned build cache would run code in.
+	cache := filepath.Join(cmp.Or(home, temp), ".cache")
+	for name, value := range map[string]string{"XDG_CACHE_HOME": cache, "GOCACHE": filepath.Join(cache, "go-build")} {
+		if l.Env[name] == "" {
+			l.SetEnv(name, value)
+		}
+	}
+	if mode != agentspec.SandboxWorkspaceSSH {
+		// Out of reach either way; empty, ssh and git say so at once.
+		l.SetEnv("SSH_AUTH_SOCK", "")
+	}
+	return spec, cleanup, nil
+}
+
+// sandboxRoots are the folders a session in project, with its project's
+// other folders dirs, may write to: the project, and those of the others
+// that are there.
+func sandboxRoots(project string, dirs []string) []string {
+	roots := []string{project}
+	for _, dir := range dirs {
+		if dirExists(dir) && !slices.Contains(roots, dir) {
+			roots = append(roots, dir)
+		}
+	}
+	return roots
+}
+
+// withinAnySandboxRoot reports whether dir (both as named and with symlinks
+// resolved) stays within at least one root in roots.
+func withinAnySandboxRoot(dir string, roots []string) bool {
+	resolved := dir
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		resolved = r
+	}
+	for _, root := range roots {
+		if homefs.Within(dir, root) && homefs.Within(resolved, root) {
+			return true
+		}
+	}
+	return false
+}
+
+// withCodexSocket places a sandboxed session's codex app-server socket inside
+// box.Temp (or a dedicated 0700 temp directory when box.Temp is too long for
+// Unix socket limits) rather than Mako's run directory. When the socket falls
+// outside box.Temp, it is granted as a literal writable path and socket target
+// and the returned cleanup removes its private directory.
+func (d *Daemon) withCodexSocket(box *sandbox.Spec) (func(), error) {
+	sock, cleanup, err := codexSandboxSocketPath(box.Temp)
+	if err != nil {
+		return nil, fmt.Errorf("workspace sandbox: codex socket: %w", err)
+	}
+	if sock != "" && (box.Temp == "" || !pathscope.Within(sock, box.Temp)) {
+		box.Writable = append(box.Writable, sock)
+		box.Sockets = append(box.Sockets, sock)
+	}
+	return cleanup, nil
+}
+
+// codexSandboxSockForSpec returns the socket path reserved for a sandboxed
+// Codex session in box, or "" for unsandboxed sessions.
+func codexSandboxSockForSpec(box *sandbox.Spec) string {
+	if box == nil {
+		return ""
+	}
+	for _, w := range box.Writable {
+		if strings.HasSuffix(w, ".sock") {
+			return w
+		}
+	}
+	if box.Temp != "" {
+		return filepath.Join(box.Temp, "codex.sock")
+	}
+	return ""
+}
+
+// isNative reports whether program runs agent name's own CLI.
+func isNative(name, program string) bool {
+	_, ok := agents.Native(name, program)
+	return ok
+}
+
+// withSandboxHome gives a sandboxed launch of agentName its sandbox home,
+// and an unsandboxed one the isolated home when the node isolates them.
+func (d *Daemon) withSandboxHome(agentName string, launch *agentspec.Launch) (string, error) {
+	if launch.Sandbox == "" {
+		if d.isolateHome() {
+			return "", agentspec.ApplyIsolatedHome(agentName, launch)
+		}
+		return "", nil
+	}
+	return agentspec.ApplySandboxHome(agentName, launch)
+}
+
+// errSandboxRemote is why a sandboxed session cannot start one elsewhere.
+var errSandboxRemote = errors.New("a sandboxed session cannot start sessions on other nodes, which would run outside its sandbox")
+
+// errSandboxWorktree is why a sandboxed session cannot ask the daemon to
+// create a new git worktree (which leaves its workspace roots and may run
+// unsandboxed setup_cmd hooks).
+var errSandboxWorktree = errors.New("a sandboxed session cannot spawn an agent in a new worktree")
+
+// canonicalWorktreePath normalizes p with symlinks resolved when possible so
+// worktree tracking matches across path aliases (e.g. /var vs /private/var).
+func canonicalWorktreePath(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		return real
+	}
+	return filepath.Clean(p)
+}
+
+// noteSandboxedWorktreeLocked records that wtPath hosted a sandboxed session
+// so removeWorktreeLocal will not run unsandboxed teardown_cmd in it even
+// after closeSession deletes the saved entry. Caller holds sessionMu.
+func (d *Daemon) noteSandboxedWorktreeLocked(wtPath string) {
+	key := canonicalWorktreePath(wtPath)
+	if key == "" {
+		return
+	}
+	if d.sandboxedWorktrees == nil {
+		d.sandboxedWorktrees = map[string]bool{}
+	}
+	d.sandboxedWorktrees[key] = true
+}
+
+// forgetSandboxedWorktree removes wtPath and any tracked subdirectories under
+// it once the worktree has been removed.
+func (d *Daemon) forgetSandboxedWorktree(wtPath string) {
+	key := canonicalWorktreePath(wtPath)
+	if key == "" {
+		return
+	}
+	d.sessionMu.Lock()
+	for p := range d.sandboxedWorktrees {
+		if p == key || homefs.Within(p, key) {
+			delete(d.sandboxedWorktrees, p)
+		}
+	}
+	d.sessionMu.Unlock()
+}
+
+// worktreeSandboxed reports whether wtPath belongs to (or previously belonged
+// to) any sandboxed session, so unsandboxed teardown_cmd must not run there.
+func (d *Daemon) worktreeSandboxed(wtPath string) bool {
+	key := canonicalWorktreePath(wtPath)
+	if key == "" {
+		return false
+	}
+	matches := func(p string) bool {
+		c := canonicalWorktreePath(p)
+		return c != "" && (c == key || homefs.Within(c, key))
+	}
+	d.sessionMu.Lock()
+	defer d.sessionMu.Unlock()
+	for p := range d.sandboxedWorktrees {
+		if matches(p) {
+			return true
+		}
+	}
+	for _, entry := range d.saved {
+		if entry.Sandbox == "" {
+			continue
+		}
+		if matches(entry.Info.GetWorktree().GetPath()) ||
+			matches(entry.Request.GetWorktree().GetPath()) ||
+			matches(entry.Info.GetProject()) {
+			return true
+		}
+	}
+	for _, info := range d.sessions.list() {
+		if !d.sandboxedLocked(info.GetId()) {
+			continue
+		}
+		if matches(info.GetWorktree().GetPath()) || matches(info.GetProject()) {
+			return true
+		}
+	}
+	return false
+}
+
+// errSandboxPlugins is why a sandboxed session cannot call plugin tools.
+var errSandboxPlugins = errors.New("a sandboxed session cannot call plugin tools, which run in the daemon, outside its sandbox")
+
+// errSandboxReach is why a sandboxed session cannot reach another.
+var errSandboxReach = errors.New("a sandboxed session can reach only sessions in the same or narrower sandbox, and send messages to its parent: an agent outside it would read or act on what it is told outside the sandbox")
+
+// sandboxTier orders sandbox privilege levels from strictest (0) to
+// unsandboxed (2). A stricter tier cannot reach a wider tier (except sending
+// messages back to its own parent).
+func sandboxTier(mode string) int {
+	switch mode {
+	case "":
+		return 2
+	case agentspec.SandboxWorkspaceSSH:
+		return 1
+	default:
+		return 0
+	}
+}
+
+// sandboxReach refuses session from, when it runs in the sandbox, a
+// message to (message) or a read of session to outside its sandbox tier: an
+// agent in a wider tier (unsandboxed, or workspace-ssh from workspace) does
+// what it is told there, and its conversation and terminal hold what the
+// sandbox keeps from the session. A session may message its parent, which
+// started it to report back, and reach any sandboxed session of the same or
+// narrower tier; a session of another node is outside it.
+func (d *Daemon) sandboxReach(from, to string, message bool) error {
+	d.sessionMu.Lock()
+	defer d.sessionMu.Unlock()
+	src := d.saved[from]
+	switch {
+	case src.Sandbox == "":
+		return nil
+	case message && to != "" && to == src.ParentID:
+		return nil
+	case to != "" && d.sandboxedLocked(to) && sandboxTier(d.saved[to].Sandbox) <= sandboxTier(src.Sandbox):
+		return nil
+	}
+	return errSandboxReach
+}

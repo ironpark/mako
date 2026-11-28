@@ -182,9 +182,13 @@ func TestGitReadForgeAndAsyncRun(t *testing.T) {
 	fg := newFakeGitHost()
 	var ranWorktree atomic.Bool
 	var ranOp atomic.Value
+	var forcedRemove atomic.Bool
 	fg.runFn = func(_ context.Context, _ GitTarget, r *protocol.GitRun, wt bool) (string, error) {
 		ranOp.Store(r.GetOp())
 		ranWorktree.Store(wt)
+		if r.GetOp() == protocol.GitOpRemoveWT {
+			forcedRemove.Store(r.GetForce())
+		}
 		if r.GetOp() == protocol.GitOpPush {
 			return "", errors.New("rejected by remote")
 		}
@@ -235,6 +239,7 @@ scope = "folder"
           ui.button("Commit").onTap("commit"),
           ui.button("Push").onTap("push"),
           ui.button("BadOp").onTap("badop"),
+          ui.button("RemoveWT").onTap("removewt"),
         ]);
       },
       on: {
@@ -249,6 +254,10 @@ scope = "folder"
         async badop(state) {
           const ctx = mako.blocks.context("panel");
           await ctx.git.run({ op: "discard_hunk" });
+        },
+        async removewt(state) {
+          const ctx = mako.blocks.context("panel");
+          await ctx.git.run({ op: "remove_worktree", force: true, worktree: true });
         },
       },
     });
@@ -308,6 +317,19 @@ scope = "folder"
 	w.until("gitDone push error", func(tr *protocol.UiNode, _ *protocol.BlockUpdate) bool {
 		return hasText(tr, "done=push:false::rejected by remote")
 	})
+
+	// A plugin's remove_worktree never forces the removal, which would
+	// lose the worktree's work.
+	removeBtn := find(tree, "RemoveWT")
+	if _, err := r.m.Event(ctx, &protocol.BlockEvent{Block: "plugin:gitplug/panel", Scope: scopeKey, Node: removeBtn.GetId(), Kind: "tap"}); err != nil {
+		t.Fatalf("remove tap failed: %v", err)
+	}
+	w.until("gitDone remove_worktree", func(tr *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return hasText(tr, "done=remove_worktree:true:")
+	})
+	if forcedRemove.Load() {
+		t.Fatal("a plugin's remove_worktree was forced")
+	}
 }
 
 func TestGitWatchDebounceDirtyReloadAndCleanup(t *testing.T) {
@@ -734,6 +756,45 @@ func TestGitUnavailableAndLimits(t *testing.T) {
 	if err != nil || logs.GetLogs() != "test failed" {
 		t.Fatalf("ForgeFailedLogs = (%+v, %v)", logs, err)
 	}
+}
+
+// TestPluginCannotForceAWorktreeRemoval keeps a plugin's remove_worktree
+// to a worktree with nothing left in it, while Force still reaches the ops
+// a plugin may force, such as deleting a branch.
+func TestPluginCannotForceAWorktreeRemoval(t *testing.T) {
+	fg := newFakeGitHost()
+	ran := make(chan *protocol.GitRun, 2)
+	fg.runFn = func(_ context.Context, _ GitTarget, r *protocol.GitRun, _ bool) (string, error) {
+		ran <- r
+		return "", nil
+	}
+	m := New(Config{DataDir: t.TempDir(), Git: fg})
+	defer m.shutdown()
+	p := newPlugin(m, "test-force")
+	p.gesture = true
+	h := &host{p: p}
+	fg.allowed[GitTarget{Path: "/tmp/force-repo"}] = true
+	target := &hostapi.GitTarget{Path: "/tmp/force-repo"}
+	for _, tc := range []struct {
+		op    string
+		force bool
+	}{
+		{protocol.GitOpRemoveWT, false},
+		{protocol.GitOpDeleteBranch, true},
+	} {
+		if _, err := h.GitRun(context.Background(), &hostapi.GitServiceRunRequest{Target: target, Op: tc.op, Branch: "b", Force: true, Worktree: true}); err != nil {
+			t.Fatalf("%s: %v", tc.op, err)
+		}
+		select {
+		case r := <-ran:
+			if r.GetOp() != tc.op || r.GetForce() != tc.force {
+				t.Fatalf("%s ran as op=%s force=%v, want force=%v", tc.op, r.GetOp(), r.GetForce(), tc.force)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s never ran", tc.op)
+		}
+	}
+	p.cancelPending("done")
 }
 
 // TestForgeRunIDsPast32Bits keeps a GitHub run ID, past 2^31, exact from
