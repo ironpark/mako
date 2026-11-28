@@ -159,12 +159,19 @@ func readCall(call Call) subjects {
 		}
 		path(root)
 		for _, g := range present(str(in, "glob"), str(in, "pattern")) {
-			canon, all := pl.forms(pl.join(root, g))
-			s.allow, s.deny = append(s.allow, canon...), append(s.deny, append(all, g)...)
-			// A glob that climbs out of its path, as **/.. may, is read
-			// by no allow pattern.
-			if slices.Contains(strings.Split(filepath.ToSlash(g), "/"), "..") {
+			parts, unsafe := splitSearchGlobs(g)
+			// A glob that climbs out of its path or uses brace expansion is
+			// read by no allow pattern, while each target is still extracted
+			// for deny patterns.
+			if unsafe || len(parts) == 0 {
 				s.ok = false
+			}
+			_, all := pl.forms(pl.join(root, g))
+			s.deny = append(s.deny, append(all, g)...)
+			for _, p := range parts {
+				canon, pAll := pl.forms(pl.join(root, p))
+				s.allow = append(s.allow, canon...)
+				s.deny = append(s.deny, append(pAll, p)...)
 			}
 		}
 	case protocol.ToolFetch:
@@ -398,16 +405,20 @@ func readPatch(text string) patch {
 	return p
 }
 
-// diffPath is the file a unified diff's header names: unquoted, its time
-// stamp and git's a/ or b/ gone.
+// diffPath is the file a unified diff's header names: its time stamp gone,
+// unquoted, and git's a/ or b/ gone.
 func diffPath(s string) string {
 	s = strings.TrimSpace(s)
+	if name, _, ok := strings.Cut(s, "\t"); ok {
+		s = strings.TrimSpace(name)
+	}
 	if strings.HasPrefix(s, `"`) {
+		if q, err := strconv.QuotedPrefix(s); err == nil {
+			s = q
+		}
 		if u, err := strconv.Unquote(s); err == nil {
 			s = u
 		}
-	} else if name, _, ok := strings.Cut(s, "\t"); ok {
-		s = name
 	}
 	if s == "/dev/null" {
 		return s
@@ -422,10 +433,125 @@ func diffPath(s string) string {
 
 // gitDiffPaths are the two files a diff --git line names.
 func gitDiffPaths(s string) (a, b string) {
+	s = strings.TrimSpace(s)
+	if strings.HasPrefix(s, `"`) {
+		if q, err := strconv.QuotedPrefix(s); err == nil {
+			return diffPath(q), diffPath(s[len(q):])
+		}
+	}
+	if i := strings.LastIndex(s, ` "b/`); i >= 0 {
+		return diffPath(s[:i]), diffPath(s[i+1:])
+	}
 	if i := strings.LastIndex(s, " b/"); i >= 0 {
 		return diffPath(s[:i]), diffPath(s[i+1:])
 	}
+	if i := strings.Index(s, ` "`); i >= 0 {
+		return diffPath(s[:i]), diffPath(s[i+1:])
+	}
 	return diffPath(s), ""
+}
+
+// splitSearchGlobs splits a search glob on top-level commas (as agy joins
+// Includes) and expands brace groups {a,b} up to a cap so deny rules see every
+// branch. unsafe is true when g contains ".." or braces, which an allow
+// pattern must not vouch for.
+func splitSearchGlobs(g string) (parts []string, unsafe bool) {
+	if strings.Contains(g, "..") || strings.ContainsAny(g, "{}") {
+		unsafe = true
+	}
+	var top []string
+	depth, start := 0, 0
+	for i := 0; i < len(g); i++ {
+		switch g[i] {
+		case '{':
+			depth++
+		case '}':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				top = append(top, g[start:i])
+				start = i + 1
+			}
+		}
+	}
+	top = append(top, g[start:])
+	const maxExpanded = 32
+	for _, item := range top {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		for _, exp := range expandBraces(item, maxExpanded-len(parts)) {
+			if exp = strings.TrimSpace(exp); exp != "" {
+				parts = append(parts, exp)
+			}
+			if len(parts) >= maxExpanded {
+				return parts, true
+			}
+		}
+	}
+	return parts, unsafe
+}
+
+// expandBraces expands brace groups {a,b} in s up to limit results.
+func expandBraces(s string, limit int) []string {
+	if limit <= 0 {
+		return nil
+	}
+	open := strings.IndexByte(s, '{')
+	if open < 0 {
+		return []string{s}
+	}
+	depth := 0
+	var commas []int
+	closeIdx := -1
+	for i := open; i < len(s); i++ {
+		switch s[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				closeIdx = i
+			}
+		case ',':
+			if depth == 1 {
+				commas = append(commas, i)
+			}
+		}
+		if closeIdx >= 0 {
+			break
+		}
+	}
+	if closeIdx < 0 {
+		clean := strings.NewReplacer("{", "", "}", "").Replace(s)
+		var out []string
+		for _, p := range strings.Split(clean, ",") {
+			if len(out) >= limit {
+				break
+			}
+			out = append(out, p)
+		}
+		return out
+	}
+	prefix, suffix := s[:open], s[closeIdx+1:]
+	var alts []string
+	start := open + 1
+	for _, c := range commas {
+		alts = append(alts, s[start:c])
+		start = c + 1
+	}
+	alts = append(alts, s[start:closeIdx])
+	var out []string
+	for _, alt := range alts {
+		if len(out) >= limit {
+			break
+		}
+		out = append(out, expandBraces(prefix+alt+suffix, limit-len(out))...)
+	}
+	return out
 }
 
 // hunkLines are how many old and new lines a unified diff's hunk header

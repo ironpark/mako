@@ -28,10 +28,12 @@ const maxShellDepth = 4
 // simple is false for a line that is more than plain commands joined by
 // newlines, ;, &, &&, || or |, each of plain words: text, or text in single
 // or double quotes. A substitution, an expansion ($'...' among them), an
-// assignment, a redirection, a comment, a control structure or a line
-// either shell cannot read makes it more. An allow pattern vouches only
-// for a simple line; a deny pattern reads the commands found in any line,
-// though it cannot read what an expansion leaves until it runs.
+// assignment, a redirection, a comment, a control structure, an indirect
+// execution (eval, a subshell such as sh/bash/zsh/fish, or a command wrapper
+// such as env/sudo/xargs/timeout/exec) or a line either shell cannot read
+// makes it more. An allow pattern vouches only for a simple line; a deny
+// pattern reads the commands found in any line, though it cannot read what
+// an expansion leaves until it runs.
 func shellCommands(line string) (cmds []string, simple bool) {
 	r := shellReader{seen: map[string]bool{}}
 	simple = r.read(line, 0)
@@ -79,8 +81,9 @@ func (r *shellReader) read(line string, depth int) (simple bool) {
 	return simple
 }
 
-// call adds the command call runs, and those it has eval or a shell run;
-// false when those are not simple, or too deep to read.
+// call adds the command call runs, and those it has wrappers, eval, or a
+// shell run; false for any wrapper, shell, or eval invocation so allow rules
+// never auto-approve indirect execution.
 func (r *shellReader) call(line string, call *syntax.CallExpr, depth int) bool {
 	r.add(source(line, call))
 	argv := make([]string, len(call.Args))
@@ -88,16 +91,60 @@ func (r *shellReader) call(line string, call *syntax.CallExpr, depth int) bool {
 		argv[i] = wordText(line, w)
 	}
 	r.add(strings.Join(argv, " "))
-	argv = unwrap(argv)
-	r.add(strings.Join(argv, " "))
-	script, ok := nestedScript(argv)
-	if !ok {
+	if len(argv) == 0 {
 		return true
 	}
-	if depth >= maxShellDepth {
-		return false
+	base := path.Base(argv[0])
+	_, isWrapper := wrapperSpecs[base]
+	if !isWrapper && !shells[base] && base != "eval" {
+		return true
 	}
-	return r.read(script, depth+1)
+	r.inspectIndirect(argv, depth)
+	return false
+}
+
+// inspectIndirect extracts wrapped commands and nested shell/eval scripts so
+// deny rules see them, even when unrecognized wrapper options appear.
+func (r *shellReader) inspectIndirect(argv []string, depth int) {
+	candidates, unknownOpt := unwrapAll(argv)
+	for _, u := range candidates {
+		if len(u) == 0 {
+			continue
+		}
+		r.add(strings.Join(u, " "))
+		if depth >= maxShellDepth {
+			continue
+		}
+		for _, script := range nestedScripts(u) {
+			r.read(script, depth+1)
+		}
+	}
+	if !unknownOpt || depth >= maxShellDepth {
+		return
+	}
+	// Conservative fallback when an unrecognized wrapper option appeared:
+	// scan remaining arguments for nested shells, eval, or inner wrappers so
+	// deny rules cannot be bypassed by unknown options.
+	for i := 1; i < len(argv); i++ {
+		b := path.Base(argv[i])
+		if b == "eval" || shells[b] {
+			for _, script := range nestedScripts(argv[i:]) {
+				r.read(script, depth+1)
+			}
+			continue
+		}
+		if _, ok := wrapperSpecs[b]; ok {
+			for _, u := range unwrapSingle(argv[i:]) {
+				if len(u) == 0 {
+					continue
+				}
+				r.add(strings.Join(u, " "))
+				for _, script := range nestedScripts(u) {
+					r.read(script, depth+1)
+				}
+			}
+		}
+	}
 }
 
 // plainStmt says st is a plain command, or plain commands joined by &&,
@@ -250,37 +297,316 @@ func isDigit(c byte, base int) bool {
 	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
 }
 
-// wrappers are commands that run the command their words name after their
-// own options.
-var wrappers = map[string]bool{
-	"builtin": true, "command": true, "exec": true, "nohup": true, "time": true,
-	"env": true, "nice": true, "timeout": true, "stdbuf": true, "xargs": true,
-	"sudo": true, "doas": true,
+// wrapperSpec describes the option grammar of a command wrapper that runs
+// another command after its own options.
+type wrapperSpec struct {
+	shortVal  string   // short option letters that take a required argument
+	shortFlag string   // short option letters that take no separate argument
+	longVal   []string // long options (with "--") that take a required argument
+	longFlag  []string // long options (with "--") that take no separate argument
+	assigns   bool     // accepts NAME=value before the wrapped command
+	duration  bool     // takes one positional duration argument before the command (timeout)
 }
 
-// unwrap is argv without the wrappers in front of the command it runs, nor
-// their options.
-func unwrap(argv []string) []string {
-	for len(argv) > 0 && wrappers[path.Base(argv[0])] {
-		w := path.Base(argv[0])
-		argv = argv[1:]
-		for len(argv) > 0 {
-			a := argv[0]
-			if a == "--" {
-				argv = argv[1:]
-				break
-			}
-			if !strings.HasPrefix(a, "-") && !isAssign(a) && (a == "" || !unicode.IsDigit(rune(a[0]))) {
-				break
-			}
-			argv = argv[1:]
-			// sudo's and doas's options that take a value.
-			if (w == "sudo" || w == "doas") && len(argv) > 0 && slices.Contains([]string{"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U"}, a) {
-				argv = argv[1:]
-			}
+// wrapperSpecs are commands that run the command their words name after their
+// own options.
+var wrapperSpecs = map[string]wrapperSpec{
+	"builtin": {},
+	"command": {shortFlag: "pvV"},
+	"exec":    {shortVal: "a", shortFlag: "cl"},
+	"nohup":   {longFlag: []string{"--help", "--version"}},
+	"time": {
+		shortVal:  "fo",
+		shortFlag: "apvhl",
+		longVal:   []string{"--format", "--output"},
+		longFlag:  []string{"--append", "--portability", "--verbose", "--quiet", "--help", "--version"},
+	},
+	"env": {
+		shortVal:  "uCSPa",
+		shortFlag: "iv0",
+		longVal:   []string{"--unset", "--chdir", "--split-string", "--argv0"},
+		longFlag: []string{
+			"--ignore-environment", "--null", "--debug", "--help", "--version",
+			"--block-signal", "--default-signal", "--ignore-signal", "--list-signal-handling",
+		},
+		assigns: true,
+	},
+	"nice": {
+		shortVal: "n",
+		longVal:  []string{"--adjustment"},
+		longFlag: []string{"--help", "--version"},
+	},
+	"timeout": {
+		shortVal:  "ks",
+		shortFlag: "fv",
+		longVal:   []string{"--kill-after", "--signal"},
+		longFlag:  []string{"--foreground", "--preserve-status", "--verbose", "--help", "--version"},
+		duration:  true,
+	},
+	"stdbuf": {
+		shortVal: "ioe",
+		longVal:  []string{"--input", "--output", "--error"},
+		longFlag: []string{"--help", "--version"},
+	},
+	"xargs": {
+		shortVal:  "ILnPdEsaJRS",
+		shortFlag: "0oprtvxiel",
+		longVal:   []string{"--replace", "--max-args", "--max-procs", "--max-lines", "--max-chars", "--delimiter", "--eof", "--arg-file"},
+		longFlag:  []string{"--null", "--open-tty", "--interactive", "--no-run-if-empty", "--verbose", "--exit", "--show-limits", "--process-slot-var", "--help", "--version"},
+	},
+	"sudo": {
+		shortVal:  "ugCDhprtTURac",
+		shortFlag: "AbBEeHhIiKklnPSsvV",
+		longVal: []string{
+			"--user", "--group", "--close-from", "--chdir", "--host", "--prompt",
+			"--role", "--type", "--command-timeout", "--other-user", "--chroot",
+			"--auth-type", "--login-class",
+		},
+		longFlag: []string{
+			"--askpass", "--background", "--bell", "--preserve-env", "--edit",
+			"--set-home", "--help", "--login", "--remove-timestamp", "--reset-timestamp",
+			"--list", "--non-interactive", "--preserve-groups", "--stdin", "--shell",
+			"--validate", "--version",
+		},
+		assigns: true,
+	},
+	"doas": {
+		shortVal:  "uCa",
+		shortFlag: "Lns",
+	},
+}
+
+const (
+	maxEnvSplits      = 8
+	maxUnwrapBranches = 8
+)
+
+// unwrapAll returns the possible underlying commands after stripping wrapper
+// commands and their options from argv. When an unrecognized option without
+// '=' appears, it conservatively explores both 0-arg and 1-arg interpretations
+// (bounded by maxUnwrapBranches) and reports sawUnknown = true.
+func unwrapAll(argv []string) ([][]string, bool) {
+	return unwrapWalk(argv, maxUnwrapBranches)
+}
+
+// unwrapSingle runs unwrapWalk without branching, used by the conservative
+// fallback scan on inner wrappers.
+func unwrapSingle(argv []string) [][]string {
+	out, _ := unwrapWalk(argv, 0)
+	return out
+}
+
+func unwrapWalk(argv []string, branchLimit int) ([][]string, bool) {
+	var out [][]string
+	seen := map[string]bool{}
+	addOut := func(u []string) {
+		key := strings.Join(u, "\x00")
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, u)
 		}
 	}
-	return argv
+	branches := 0
+	sawUnknown := false
+	hitCap := false
+
+	var step func(args []string, envSplits int, greedyUnknown bool)
+	step = func(args []string, envSplits int, greedyUnknown bool) {
+		for len(args) > 0 {
+			w := path.Base(args[0])
+			spec, ok := wrapperSpecs[w]
+			if !ok {
+				break
+			}
+			args = args[1:]
+			for len(args) > 0 {
+				a := args[0]
+				if a == "--" {
+					args = args[1:]
+					break
+				}
+				if w == "env" && a == "-" {
+					args = args[1:]
+					continue
+				}
+				if w == "nice" && len(a) > 1 && (a[0] == '-' || a[0] == '+') && isAllDigits(a[1:]) {
+					args = args[1:]
+					continue
+				}
+				if strings.HasPrefix(a, "--") {
+					args = args[1:]
+					name, val, hasEq := strings.Cut(a, "=")
+					if w == "env" && name == "--split-string" {
+						if !hasEq && len(args) > 0 {
+							val, args = args[0], args[1:]
+						}
+						if envSplits < maxEnvSplits {
+							envSplits++
+							args = slices.Concat(splitEnvString(val), args)
+						}
+						continue
+					}
+					if hasEq {
+						continue
+					}
+					if slices.Contains(spec.longVal, name) {
+						if len(args) > 0 {
+							args = args[1:]
+						}
+						continue
+					}
+					if !slices.Contains(spec.longFlag, name) {
+						sawUnknown = true
+						if len(args) > 0 {
+							if greedyUnknown {
+								args = args[1:]
+							} else if branches < branchLimit {
+								branches++
+								alt := slices.Concat([]string{w}, args[1:])
+								step(alt, envSplits, false)
+							} else {
+								hitCap = true
+							}
+						}
+					}
+					continue
+				}
+				if strings.HasPrefix(a, "-") && len(a) > 1 {
+					args = args[1:]
+					unknownShort := false
+					tookVal := false
+					for j := 1; j < len(a); j++ {
+						ch := a[j]
+						if strings.IndexByte(spec.shortVal, ch) >= 0 {
+							tookVal = true
+							var val string
+							if j+1 < len(a) {
+								val = a[j+1:]
+							} else if len(args) > 0 {
+								val, args = args[0], args[1:]
+							}
+							if w == "env" && ch == 'S' && envSplits < maxEnvSplits {
+								envSplits++
+								args = slices.Concat(splitEnvString(val), args)
+							}
+							break
+						}
+						if strings.IndexByte(spec.shortFlag, ch) < 0 {
+							unknownShort = true
+						}
+					}
+					if unknownShort && !tookVal {
+						sawUnknown = true
+						if len(args) > 0 {
+							if greedyUnknown {
+								args = args[1:]
+							} else if branches < branchLimit {
+								branches++
+								alt := slices.Concat([]string{w}, args[1:])
+								step(alt, envSplits, false)
+							} else {
+								hitCap = true
+							}
+						}
+					}
+					continue
+				}
+				if spec.assigns && isAssign(a) {
+					args = args[1:]
+					continue
+				}
+				break
+			}
+			if spec.duration && len(args) > 0 {
+				args = args[1:]
+			}
+		}
+		addOut(args)
+	}
+
+	step(argv, 0, false)
+	if hitCap {
+		step(argv, 0, true)
+	}
+	return out, sawUnknown
+}
+
+// isAllDigits reports whether s is a non-empty string of ASCII digits.
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// splitEnvString splits the argument to env -S into words, handling single
+// quotes, double quotes, and backslash escapes.
+func splitEnvString(s string) []string {
+	var args []string
+	var cur strings.Builder
+	inWord := false
+	inSingle := false
+	inDouble := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case inSingle:
+			if c == '\'' {
+				inSingle = false
+			} else {
+				cur.WriteByte(c)
+			}
+		case inDouble:
+			if c == '"' {
+				inDouble = false
+			} else if c == '\\' && i+1 < len(s) {
+				i++
+				if s[i] == '_' {
+					cur.WriteByte(' ')
+				} else {
+					cur.WriteByte(s[i])
+				}
+			} else {
+				cur.WriteByte(c)
+			}
+		case c == '\'':
+			inSingle = true
+			inWord = true
+		case c == '"':
+			inDouble = true
+			inWord = true
+		case c == '\\' && i+1 < len(s):
+			i++
+			if s[i] == '_' {
+				if inWord {
+					args = append(args, cur.String())
+					cur.Reset()
+					inWord = false
+				}
+			} else {
+				cur.WriteByte(s[i])
+				inWord = true
+			}
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+			if inWord {
+				args = append(args, cur.String())
+				cur.Reset()
+				inWord = false
+			}
+		default:
+			cur.WriteByte(c)
+			inWord = true
+		}
+	}
+	if inWord {
+		args = append(args, cur.String())
+	}
+	return args
 }
 
 // isAssign says a is NAME=value.
@@ -292,32 +618,149 @@ func isAssign(a string) bool {
 }
 
 // shells are the shells whose -c runs the script after it.
-var shells = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "mksh": true}
+var shells = map[string]bool{
+	"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true,
+	"ksh93": true, "mksh": true, "ash": true, "fish": true, "csh": true,
+	"tcsh": true, "rbash": true, "rksh": true, "rzsh": true,
+}
 
-// nestedScript is the line argv has run as a script of its own: eval's
-// words, or the script a shell's -c names.
-func nestedScript(argv []string) (string, bool) {
-	if len(argv) == 0 {
-		return "", false
+func shellTakesLongVal(sh, name string) bool {
+	switch name {
+	case "--rcfile", "--init-file":
+		return true
 	}
-	if argv[0] == "eval" {
-		return strings.Join(argv[1:], " "), len(argv) > 1
-	}
-	if !shells[path.Base(argv[0])] {
-		return "", false
-	}
-	c := false
-	for i := 1; i < len(argv); i++ {
-		a := argv[i]
-		switch {
-		case a == "-o" || a == "+o" || a == "-O" || a == "+O":
-			i++ // takes an option's name
-		case strings.HasPrefix(a, "--"):
-		case strings.HasPrefix(a, "-") || strings.HasPrefix(a, "+"):
-			c = c || strings.ContainsRune(a[1:], 'c')
-		default:
-			return a, c
+	if sh == "fish" {
+		switch name {
+		case "--profile", "--profile-startup", "--debug", "--debug-output", "--features":
+			return true
 		}
 	}
-	return "", false
+	return false
+}
+
+func shellKnownLongFlag(sh, name string) bool {
+	switch name {
+	case "--debug", "--debugger", "--dump-po-strings", "--dump-strings",
+		"--help", "--login", "--noediting", "--noprofile", "--norc",
+		"--posix", "--pretty-print", "--protected", "--restricted",
+		"--verbose", "--version", "--wordexp":
+		return true
+	}
+	if sh == "fish" {
+		switch name {
+		case "--interactive", "--no-config", "--no-execute", "--private",
+			"--print-rusage-self", "--print-rusage-children":
+			return true
+		}
+	}
+	return false
+}
+
+// nestedScripts are the scripts argv has run as scripts of their own: eval's
+// words, or the script a shell's -c (or fish's --command/-C) names.
+func nestedScripts(argv []string) []string {
+	if len(argv) == 0 {
+		return nil
+	}
+	sh := path.Base(argv[0])
+	if sh == "eval" {
+		args := argv[1:]
+		if len(args) > 0 && (args[0] == "--" || args[0] == "-") {
+			args = args[1:]
+		}
+		if len(args) == 0 {
+			return nil
+		}
+		return []string{strings.Join(args, " ")}
+	}
+	if !shells[sh] {
+		return nil
+	}
+	var scripts []string
+	addScript := func(s string) {
+		if s != "" && !slices.Contains(scripts, s) {
+			scripts = append(scripts, s)
+		}
+	}
+	var walk func(i int, hasC bool, branches *int)
+	walk = func(i int, hasC bool, branches *int) {
+		for ; i < len(argv); i++ {
+			a := argv[i]
+			switch {
+			case a == "--" || a == "-":
+				// Option terminator: the very next arg is the script when -c was given.
+				if hasC && i+1 < len(argv) {
+					addScript(argv[i+1])
+				}
+				return
+			case strings.HasPrefix(a, "--"):
+				name, val, hasEq := strings.Cut(a, "=")
+				if sh == "fish" && (name == "--command" || name == "--init-command") {
+					if hasEq {
+						addScript(val)
+					} else if i+1 < len(argv) {
+						i++
+						addScript(argv[i])
+					}
+					continue
+				}
+				if hasEq {
+					continue
+				}
+				if shellTakesLongVal(sh, name) {
+					i++ // consume option value
+					continue
+				}
+				if !shellKnownLongFlag(sh, name) && *branches < maxUnwrapBranches && i+1 < len(argv) {
+					*branches++
+					walk(i+2, hasC, branches)
+				}
+			case (strings.HasPrefix(a, "-") || strings.HasPrefix(a, "+")) && len(a) > 1:
+				if sh == "fish" && a[0] == '-' {
+					for j := 1; j < len(a); j++ {
+						switch a[j] {
+						case 'c', 'C':
+							if j+1 < len(a) {
+								addScript(a[j+1:])
+								j = len(a)
+							} else if i+1 < len(argv) {
+								i++
+								addScript(argv[i])
+							}
+						case 'p', 'd', 'o', 'f':
+							if j+1 < len(a) {
+								j = len(a)
+							} else {
+								i++
+							}
+						}
+					}
+					continue
+				}
+				if a == "-o" || a == "+o" || a == "-O" || a == "+O" {
+					i++ // takes an option's name
+					continue
+				}
+				for j := 1; j < len(a); j++ {
+					ch := a[j]
+					if ch == 'c' {
+						hasC = true
+					} else if ch == 'o' || ch == 'O' {
+						if sh == "zsh" && j+1 < len(a) {
+							break
+						}
+						i++ // bash/POSIX consumes the next argument
+					}
+				}
+			default:
+				if hasC {
+					addScript(a)
+				}
+				return
+			}
+		}
+	}
+	branches := 0
+	walk(1, false, &branches)
+	return scripts
 }
