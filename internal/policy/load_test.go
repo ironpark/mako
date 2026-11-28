@@ -90,6 +90,7 @@ func TestProjectRulesAreReadFromTheRepository(t *testing.T) {
 	wt := t.TempDir()
 	writeFile(t, filepath.Join(wt, ".git"), "gitdir: "+filepath.Join(main, ".git", "worktrees", "wt")+"\n")
 	writeFile(t, filepath.Join(main, ".git", "worktrees", "wt", "commondir"), "../..\n")
+	writeFile(t, filepath.Join(main, ".git", "worktrees", "wt", "gitdir"), filepath.Join(wt, ".git")+"\n")
 	if rules, err := LoadProjectDenyRules(filepath.Join(wt)); err != nil || len(rules) != 1 {
 		t.Fatalf("from a linked work tree: %+v, %v", rules, err)
 	}
