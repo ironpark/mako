@@ -388,6 +388,9 @@ func (m *model) handleEscape(host ggui.Host) {
 		m.Page.Set("workspace")
 		return
 	}
+	if ggui.Peek(m.Page) == "workspace" && m.handleSideQuestionEscape(m.chatTarget()) {
+		return
+	}
 	if ggui.Peek(m.Page) == "workspace" && m.SidebarPage != nil && ggui.Peek(m.SidebarPage) != "" {
 		m.clearSidebarPage()
 	}

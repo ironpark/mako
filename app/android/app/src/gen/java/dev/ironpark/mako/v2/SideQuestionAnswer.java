@@ -26,7 +26,7 @@ public  final class SideQuestionAnswer extends
   public static final int QUESTION_FIELD_NUMBER = 1;
   private java.lang.String question_;
   /**
-   * <code>string question = 1;</code>
+   * <code>string question = 1 [json_name = "question"];</code>
    * @return The question.
    */
   @java.lang.Override
@@ -34,7 +34,7 @@ public  final class SideQuestionAnswer extends
     return question_;
   }
   /**
-   * <code>string question = 1;</code>
+   * <code>string question = 1 [json_name = "question"];</code>
    * @return The bytes for question.
    */
   @java.lang.Override
@@ -43,7 +43,7 @@ public  final class SideQuestionAnswer extends
     return com.google.protobuf.ByteString.copyFromUtf8(question_);
   }
   /**
-   * <code>string question = 1;</code>
+   * <code>string question = 1 [json_name = "question"];</code>
    * @param value The question to set.
    */
   private void setQuestion(
@@ -53,14 +53,14 @@ public  final class SideQuestionAnswer extends
     question_ = value;
   }
   /**
-   * <code>string question = 1;</code>
+   * <code>string question = 1 [json_name = "question"];</code>
    */
   private void clearQuestion() {
 
     question_ = getDefaultInstance().getQuestion();
   }
   /**
-   * <code>string question = 1;</code>
+   * <code>string question = 1 [json_name = "question"];</code>
    * @param value The bytes for question to set.
    */
   private void setQuestionBytes(
@@ -73,7 +73,7 @@ public  final class SideQuestionAnswer extends
   public static final int ANSWER_FIELD_NUMBER = 2;
   private java.lang.String answer_;
   /**
-   * <code>string answer = 2;</code>
+   * <code>string answer = 2 [json_name = "answer"];</code>
    * @return The answer.
    */
   @java.lang.Override
@@ -81,7 +81,7 @@ public  final class SideQuestionAnswer extends
     return answer_;
   }
   /**
-   * <code>string answer = 2;</code>
+   * <code>string answer = 2 [json_name = "answer"];</code>
    * @return The bytes for answer.
    */
   @java.lang.Override
@@ -90,7 +90,7 @@ public  final class SideQuestionAnswer extends
     return com.google.protobuf.ByteString.copyFromUtf8(answer_);
   }
   /**
-   * <code>string answer = 2;</code>
+   * <code>string answer = 2 [json_name = "answer"];</code>
    * @param value The answer to set.
    */
   private void setAnswer(
@@ -100,14 +100,14 @@ public  final class SideQuestionAnswer extends
     answer_ = value;
   }
   /**
-   * <code>string answer = 2;</code>
+   * <code>string answer = 2 [json_name = "answer"];</code>
    */
   private void clearAnswer() {
 
     answer_ = getDefaultInstance().getAnswer();
   }
   /**
-   * <code>string answer = 2;</code>
+   * <code>string answer = 2 [json_name = "answer"];</code>
    * @param value The bytes for answer to set.
    */
   private void setAnswerBytes(
@@ -126,7 +126,7 @@ public  final class SideQuestionAnswer extends
    * "fallback" (a read-only one-shot call over the session's transcript).
    * </pre>
    *
-   * <code>string mode = 3;</code>
+   * <code>string mode = 3 [json_name = "mode"];</code>
    * @return The mode.
    */
   @java.lang.Override
@@ -140,7 +140,7 @@ public  final class SideQuestionAnswer extends
    * "fallback" (a read-only one-shot call over the session's transcript).
    * </pre>
    *
-   * <code>string mode = 3;</code>
+   * <code>string mode = 3 [json_name = "mode"];</code>
    * @return The bytes for mode.
    */
   @java.lang.Override
@@ -155,7 +155,7 @@ public  final class SideQuestionAnswer extends
    * "fallback" (a read-only one-shot call over the session's transcript).
    * </pre>
    *
-   * <code>string mode = 3;</code>
+   * <code>string mode = 3 [json_name = "mode"];</code>
    * @param value The mode to set.
    */
   private void setMode(
@@ -171,7 +171,7 @@ public  final class SideQuestionAnswer extends
    * "fallback" (a read-only one-shot call over the session's transcript).
    * </pre>
    *
-   * <code>string mode = 3;</code>
+   * <code>string mode = 3 [json_name = "mode"];</code>
    */
   private void clearMode() {
 
@@ -184,7 +184,7 @@ public  final class SideQuestionAnswer extends
    * "fallback" (a read-only one-shot call over the session's transcript).
    * </pre>
    *
-   * <code>string mode = 3;</code>
+   * <code>string mode = 3 [json_name = "mode"];</code>
    * @param value The bytes for mode to set.
    */
   private void setModeBytes(
@@ -296,7 +296,7 @@ public  final class SideQuestionAnswer extends
 
 
     /**
-     * <code>string question = 1;</code>
+     * <code>string question = 1 [json_name = "question"];</code>
      * @return The question.
      */
     @java.lang.Override
@@ -304,7 +304,7 @@ public  final class SideQuestionAnswer extends
       return instance.getQuestion();
     }
     /**
-     * <code>string question = 1;</code>
+     * <code>string question = 1 [json_name = "question"];</code>
      * @return The bytes for question.
      */
     @java.lang.Override
@@ -313,7 +313,7 @@ public  final class SideQuestionAnswer extends
       return instance.getQuestionBytes();
     }
     /**
-     * <code>string question = 1;</code>
+     * <code>string question = 1 [json_name = "question"];</code>
      * @param value The question to set.
      * @return This builder for chaining.
      */
@@ -324,7 +324,7 @@ public  final class SideQuestionAnswer extends
       return this;
     }
     /**
-     * <code>string question = 1;</code>
+     * <code>string question = 1 [json_name = "question"];</code>
      * @return This builder for chaining.
      */
     public Builder clearQuestion() {
@@ -333,7 +333,7 @@ public  final class SideQuestionAnswer extends
       return this;
     }
     /**
-     * <code>string question = 1;</code>
+     * <code>string question = 1 [json_name = "question"];</code>
      * @param value The bytes for question to set.
      * @return This builder for chaining.
      */
@@ -345,7 +345,7 @@ public  final class SideQuestionAnswer extends
     }
 
     /**
-     * <code>string answer = 2;</code>
+     * <code>string answer = 2 [json_name = "answer"];</code>
      * @return The answer.
      */
     @java.lang.Override
@@ -353,7 +353,7 @@ public  final class SideQuestionAnswer extends
       return instance.getAnswer();
     }
     /**
-     * <code>string answer = 2;</code>
+     * <code>string answer = 2 [json_name = "answer"];</code>
      * @return The bytes for answer.
      */
     @java.lang.Override
@@ -362,7 +362,7 @@ public  final class SideQuestionAnswer extends
       return instance.getAnswerBytes();
     }
     /**
-     * <code>string answer = 2;</code>
+     * <code>string answer = 2 [json_name = "answer"];</code>
      * @param value The answer to set.
      * @return This builder for chaining.
      */
@@ -373,7 +373,7 @@ public  final class SideQuestionAnswer extends
       return this;
     }
     /**
-     * <code>string answer = 2;</code>
+     * <code>string answer = 2 [json_name = "answer"];</code>
      * @return This builder for chaining.
      */
     public Builder clearAnswer() {
@@ -382,7 +382,7 @@ public  final class SideQuestionAnswer extends
       return this;
     }
     /**
-     * <code>string answer = 2;</code>
+     * <code>string answer = 2 [json_name = "answer"];</code>
      * @param value The bytes for answer to set.
      * @return This builder for chaining.
      */
@@ -400,7 +400,7 @@ public  final class SideQuestionAnswer extends
      * "fallback" (a read-only one-shot call over the session's transcript).
      * </pre>
      *
-     * <code>string mode = 3;</code>
+     * <code>string mode = 3 [json_name = "mode"];</code>
      * @return The mode.
      */
     @java.lang.Override
@@ -414,7 +414,7 @@ public  final class SideQuestionAnswer extends
      * "fallback" (a read-only one-shot call over the session's transcript).
      * </pre>
      *
-     * <code>string mode = 3;</code>
+     * <code>string mode = 3 [json_name = "mode"];</code>
      * @return The bytes for mode.
      */
     @java.lang.Override
@@ -429,7 +429,7 @@ public  final class SideQuestionAnswer extends
      * "fallback" (a read-only one-shot call over the session's transcript).
      * </pre>
      *
-     * <code>string mode = 3;</code>
+     * <code>string mode = 3 [json_name = "mode"];</code>
      * @param value The mode to set.
      * @return This builder for chaining.
      */
@@ -446,7 +446,7 @@ public  final class SideQuestionAnswer extends
      * "fallback" (a read-only one-shot call over the session's transcript).
      * </pre>
      *
-     * <code>string mode = 3;</code>
+     * <code>string mode = 3 [json_name = "mode"];</code>
      * @return This builder for chaining.
      */
     public Builder clearMode() {
@@ -461,7 +461,7 @@ public  final class SideQuestionAnswer extends
      * "fallback" (a read-only one-shot call over the session's transcript).
      * </pre>
      *
-     * <code>string mode = 3;</code>
+     * <code>string mode = 3 [json_name = "mode"];</code>
      * @param value The bytes for mode to set.
      * @return This builder for chaining.
      */

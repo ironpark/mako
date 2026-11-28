@@ -11,12 +11,12 @@ public interface ReadAccountUsageOrBuilder extends
     com.google.protobuf.MessageLiteOrBuilder {
 
   /**
-   * <code>string node_id = 1;</code>
+   * <code>string node_id = 1 [json_name = "nodeId"];</code>
    * @return The nodeId.
    */
   java.lang.String getNodeId();
   /**
-   * <code>string node_id = 1;</code>
+   * <code>string node_id = 1 [json_name = "nodeId"];</code>
    * @return The bytes for nodeId.
    */
   com.google.protobuf.ByteString
@@ -27,7 +27,7 @@ public interface ReadAccountUsageOrBuilder extends
    * bypass cache and re-query immediately
    * </pre>
    *
-   * <code>bool refresh = 2;</code>
+   * <code>bool refresh = 2 [json_name = "refresh"];</code>
    * @return The refresh.
    */
   boolean getRefresh();

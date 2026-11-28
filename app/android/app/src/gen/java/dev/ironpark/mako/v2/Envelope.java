@@ -353,7 +353,7 @@ public  final class Envelope extends
    * id, when a request sets it, comes back on its reply.
    * </pre>
    *
-   * <code>string id = 1;</code>
+   * <code>string id = 1 [json_name = "id"];</code>
    * @return The id.
    */
   @java.lang.Override
@@ -365,7 +365,7 @@ public  final class Envelope extends
    * id, when a request sets it, comes back on its reply.
    * </pre>
    *
-   * <code>string id = 1;</code>
+   * <code>string id = 1 [json_name = "id"];</code>
    * @return The bytes for id.
    */
   @java.lang.Override
@@ -378,7 +378,7 @@ public  final class Envelope extends
    * id, when a request sets it, comes back on its reply.
    * </pre>
    *
-   * <code>string id = 1;</code>
+   * <code>string id = 1 [json_name = "id"];</code>
    * @param value The id to set.
    */
   private void setId(
@@ -392,7 +392,7 @@ public  final class Envelope extends
    * id, when a request sets it, comes back on its reply.
    * </pre>
    *
-   * <code>string id = 1;</code>
+   * <code>string id = 1 [json_name = "id"];</code>
    */
   private void clearId() {
 
@@ -403,7 +403,7 @@ public  final class Envelope extends
    * id, when a request sets it, comes back on its reply.
    * </pre>
    *
-   * <code>string id = 1;</code>
+   * <code>string id = 1 [json_name = "id"];</code>
    * @param value The bytes for id to set.
    */
   private void setIdBytes(
@@ -424,7 +424,7 @@ public  final class Envelope extends
    * differ.
    * </pre>
    *
-   * <code>uint32 within_ms = 2;</code>
+   * <code>uint32 within_ms = 2 [json_name = "withinMs"];</code>
    * @return The withinMs.
    */
   @java.lang.Override
@@ -440,7 +440,7 @@ public  final class Envelope extends
    * differ.
    * </pre>
    *
-   * <code>uint32 within_ms = 2;</code>
+   * <code>uint32 within_ms = 2 [json_name = "withinMs"];</code>
    * @param value The withinMs to set.
    */
   private void setWithinMs(int value) {
@@ -456,7 +456,7 @@ public  final class Envelope extends
    * differ.
    * </pre>
    *
-   * <code>uint32 within_ms = 2;</code>
+   * <code>uint32 within_ms = 2 [json_name = "withinMs"];</code>
    */
   private void clearWithinMs() {
 
@@ -469,7 +469,7 @@ public  final class Envelope extends
    * The handshake, which opens every stream.
    * </pre>
    *
-   * <code>.mako.v2.Hello hello = 10;</code>
+   * <code>.mako.v2.Hello hello = 10 [json_name = "hello"];</code>
    */
   @java.lang.Override
   public boolean hasHello() {
@@ -480,7 +480,7 @@ public  final class Envelope extends
    * The handshake, which opens every stream.
    * </pre>
    *
-   * <code>.mako.v2.Hello hello = 10;</code>
+   * <code>.mako.v2.Hello hello = 10 [json_name = "hello"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Hello getHello() {
@@ -494,7 +494,7 @@ public  final class Envelope extends
    * The handshake, which opens every stream.
    * </pre>
    *
-   * <code>.mako.v2.Hello hello = 10;</code>
+   * <code>.mako.v2.Hello hello = 10 [json_name = "hello"];</code>
    */
   private void setHello(dev.ironpark.mako.v2.Hello value) {
     java.util.Objects.requireNonNull(value);
@@ -506,7 +506,7 @@ public  final class Envelope extends
    * The handshake, which opens every stream.
    * </pre>
    *
-   * <code>.mako.v2.Hello hello = 10;</code>
+   * <code>.mako.v2.Hello hello = 10 [json_name = "hello"];</code>
    */
   private void mergeHello(dev.ironpark.mako.v2.Hello value) {
     java.util.Objects.requireNonNull(value);
@@ -524,7 +524,7 @@ public  final class Envelope extends
    * The handshake, which opens every stream.
    * </pre>
    *
-   * <code>.mako.v2.Hello hello = 10;</code>
+   * <code>.mako.v2.Hello hello = 10 [json_name = "hello"];</code>
    */
   private void clearHello() {
     if (bodyCase_ == 10) {
@@ -535,14 +535,14 @@ public  final class Envelope extends
 
   public static final int WELCOME_FIELD_NUMBER = 11;
   /**
-   * <code>.mako.v2.Welcome welcome = 11;</code>
+   * <code>.mako.v2.Welcome welcome = 11 [json_name = "welcome"];</code>
    */
   @java.lang.Override
   public boolean hasWelcome() {
     return bodyCase_ == 11;
   }
   /**
-   * <code>.mako.v2.Welcome welcome = 11;</code>
+   * <code>.mako.v2.Welcome welcome = 11 [json_name = "welcome"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Welcome getWelcome() {
@@ -552,7 +552,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Welcome.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Welcome welcome = 11;</code>
+   * <code>.mako.v2.Welcome welcome = 11 [json_name = "welcome"];</code>
    */
   private void setWelcome(dev.ironpark.mako.v2.Welcome value) {
     java.util.Objects.requireNonNull(value);
@@ -560,7 +560,7 @@ public  final class Envelope extends
     bodyCase_ = 11;
   }
   /**
-   * <code>.mako.v2.Welcome welcome = 11;</code>
+   * <code>.mako.v2.Welcome welcome = 11 [json_name = "welcome"];</code>
    */
   private void mergeWelcome(dev.ironpark.mako.v2.Welcome value) {
     java.util.Objects.requireNonNull(value);
@@ -574,7 +574,7 @@ public  final class Envelope extends
     bodyCase_ = 11;
   }
   /**
-   * <code>.mako.v2.Welcome welcome = 11;</code>
+   * <code>.mako.v2.Welcome welcome = 11 [json_name = "welcome"];</code>
    */
   private void clearWelcome() {
     if (bodyCase_ == 11) {
@@ -585,14 +585,14 @@ public  final class Envelope extends
 
   public static final int ERROR_FIELD_NUMBER = 12;
   /**
-   * <code>.mako.v2.Error error = 12;</code>
+   * <code>.mako.v2.Error error = 12 [json_name = "error"];</code>
    */
   @java.lang.Override
   public boolean hasError() {
     return bodyCase_ == 12;
   }
   /**
-   * <code>.mako.v2.Error error = 12;</code>
+   * <code>.mako.v2.Error error = 12 [json_name = "error"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Error getError() {
@@ -602,7 +602,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Error.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Error error = 12;</code>
+   * <code>.mako.v2.Error error = 12 [json_name = "error"];</code>
    */
   private void setError(dev.ironpark.mako.v2.Error value) {
     java.util.Objects.requireNonNull(value);
@@ -610,7 +610,7 @@ public  final class Envelope extends
     bodyCase_ = 12;
   }
   /**
-   * <code>.mako.v2.Error error = 12;</code>
+   * <code>.mako.v2.Error error = 12 [json_name = "error"];</code>
    */
   private void mergeError(dev.ironpark.mako.v2.Error value) {
     java.util.Objects.requireNonNull(value);
@@ -624,7 +624,7 @@ public  final class Envelope extends
     bodyCase_ = 12;
   }
   /**
-   * <code>.mako.v2.Error error = 12;</code>
+   * <code>.mako.v2.Error error = 12 [json_name = "error"];</code>
    */
   private void clearError() {
     if (bodyCase_ == 12) {
@@ -639,7 +639,7 @@ public  final class Envelope extends
    * The mesh.
    * </pre>
    *
-   * <code>.mako.v2.ListNodes list_nodes = 20;</code>
+   * <code>.mako.v2.ListNodes list_nodes = 20 [json_name = "listNodes"];</code>
    */
   @java.lang.Override
   public boolean hasListNodes() {
@@ -650,7 +650,7 @@ public  final class Envelope extends
    * The mesh.
    * </pre>
    *
-   * <code>.mako.v2.ListNodes list_nodes = 20;</code>
+   * <code>.mako.v2.ListNodes list_nodes = 20 [json_name = "listNodes"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.ListNodes getListNodes() {
@@ -664,7 +664,7 @@ public  final class Envelope extends
    * The mesh.
    * </pre>
    *
-   * <code>.mako.v2.ListNodes list_nodes = 20;</code>
+   * <code>.mako.v2.ListNodes list_nodes = 20 [json_name = "listNodes"];</code>
    */
   private void setListNodes(dev.ironpark.mako.v2.ListNodes value) {
     java.util.Objects.requireNonNull(value);
@@ -676,7 +676,7 @@ public  final class Envelope extends
    * The mesh.
    * </pre>
    *
-   * <code>.mako.v2.ListNodes list_nodes = 20;</code>
+   * <code>.mako.v2.ListNodes list_nodes = 20 [json_name = "listNodes"];</code>
    */
   private void mergeListNodes(dev.ironpark.mako.v2.ListNodes value) {
     java.util.Objects.requireNonNull(value);
@@ -694,7 +694,7 @@ public  final class Envelope extends
    * The mesh.
    * </pre>
    *
-   * <code>.mako.v2.ListNodes list_nodes = 20;</code>
+   * <code>.mako.v2.ListNodes list_nodes = 20 [json_name = "listNodes"];</code>
    */
   private void clearListNodes() {
     if (bodyCase_ == 20) {
@@ -705,14 +705,14 @@ public  final class Envelope extends
 
   public static final int NODES_FIELD_NUMBER = 21;
   /**
-   * <code>.mako.v2.Nodes nodes = 21;</code>
+   * <code>.mako.v2.Nodes nodes = 21 [json_name = "nodes"];</code>
    */
   @java.lang.Override
   public boolean hasNodes() {
     return bodyCase_ == 21;
   }
   /**
-   * <code>.mako.v2.Nodes nodes = 21;</code>
+   * <code>.mako.v2.Nodes nodes = 21 [json_name = "nodes"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Nodes getNodes() {
@@ -722,7 +722,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Nodes.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Nodes nodes = 21;</code>
+   * <code>.mako.v2.Nodes nodes = 21 [json_name = "nodes"];</code>
    */
   private void setNodes(dev.ironpark.mako.v2.Nodes value) {
     java.util.Objects.requireNonNull(value);
@@ -730,7 +730,7 @@ public  final class Envelope extends
     bodyCase_ = 21;
   }
   /**
-   * <code>.mako.v2.Nodes nodes = 21;</code>
+   * <code>.mako.v2.Nodes nodes = 21 [json_name = "nodes"];</code>
    */
   private void mergeNodes(dev.ironpark.mako.v2.Nodes value) {
     java.util.Objects.requireNonNull(value);
@@ -744,7 +744,7 @@ public  final class Envelope extends
     bodyCase_ = 21;
   }
   /**
-   * <code>.mako.v2.Nodes nodes = 21;</code>
+   * <code>.mako.v2.Nodes nodes = 21 [json_name = "nodes"];</code>
    */
   private void clearNodes() {
     if (bodyCase_ == 21) {
@@ -755,14 +755,14 @@ public  final class Envelope extends
 
   public static final int WATCH_FIELD_NUMBER = 23;
   /**
-   * <code>.mako.v2.Watch watch = 23;</code>
+   * <code>.mako.v2.Watch watch = 23 [json_name = "watch"];</code>
    */
   @java.lang.Override
   public boolean hasWatch() {
     return bodyCase_ == 23;
   }
   /**
-   * <code>.mako.v2.Watch watch = 23;</code>
+   * <code>.mako.v2.Watch watch = 23 [json_name = "watch"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Watch getWatch() {
@@ -772,7 +772,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Watch.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Watch watch = 23;</code>
+   * <code>.mako.v2.Watch watch = 23 [json_name = "watch"];</code>
    */
   private void setWatch(dev.ironpark.mako.v2.Watch value) {
     java.util.Objects.requireNonNull(value);
@@ -780,7 +780,7 @@ public  final class Envelope extends
     bodyCase_ = 23;
   }
   /**
-   * <code>.mako.v2.Watch watch = 23;</code>
+   * <code>.mako.v2.Watch watch = 23 [json_name = "watch"];</code>
    */
   private void mergeWatch(dev.ironpark.mako.v2.Watch value) {
     java.util.Objects.requireNonNull(value);
@@ -794,7 +794,7 @@ public  final class Envelope extends
     bodyCase_ = 23;
   }
   /**
-   * <code>.mako.v2.Watch watch = 23;</code>
+   * <code>.mako.v2.Watch watch = 23 [json_name = "watch"];</code>
    */
   private void clearWatch() {
     if (bodyCase_ == 23) {
@@ -805,14 +805,14 @@ public  final class Envelope extends
 
   public static final int CHANGED_FIELD_NUMBER = 24;
   /**
-   * <code>.mako.v2.Changed changed = 24;</code>
+   * <code>.mako.v2.Changed changed = 24 [json_name = "changed"];</code>
    */
   @java.lang.Override
   public boolean hasChanged() {
     return bodyCase_ == 24;
   }
   /**
-   * <code>.mako.v2.Changed changed = 24;</code>
+   * <code>.mako.v2.Changed changed = 24 [json_name = "changed"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Changed getChanged() {
@@ -822,7 +822,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Changed.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Changed changed = 24;</code>
+   * <code>.mako.v2.Changed changed = 24 [json_name = "changed"];</code>
    */
   private void setChanged(dev.ironpark.mako.v2.Changed value) {
     java.util.Objects.requireNonNull(value);
@@ -830,7 +830,7 @@ public  final class Envelope extends
     bodyCase_ = 24;
   }
   /**
-   * <code>.mako.v2.Changed changed = 24;</code>
+   * <code>.mako.v2.Changed changed = 24 [json_name = "changed"];</code>
    */
   private void mergeChanged(dev.ironpark.mako.v2.Changed value) {
     java.util.Objects.requireNonNull(value);
@@ -844,7 +844,7 @@ public  final class Envelope extends
     bodyCase_ = 24;
   }
   /**
-   * <code>.mako.v2.Changed changed = 24;</code>
+   * <code>.mako.v2.Changed changed = 24 [json_name = "changed"];</code>
    */
   private void clearChanged() {
     if (bodyCase_ == 24) {
@@ -855,14 +855,14 @@ public  final class Envelope extends
 
   public static final int ACCESS_FIELD_NUMBER = 25;
   /**
-   * <code>.mako.v2.Access access = 25;</code>
+   * <code>.mako.v2.Access access = 25 [json_name = "access"];</code>
    */
   @java.lang.Override
   public boolean hasAccess() {
     return bodyCase_ == 25;
   }
   /**
-   * <code>.mako.v2.Access access = 25;</code>
+   * <code>.mako.v2.Access access = 25 [json_name = "access"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Access getAccess() {
@@ -872,7 +872,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Access.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Access access = 25;</code>
+   * <code>.mako.v2.Access access = 25 [json_name = "access"];</code>
    */
   private void setAccess(dev.ironpark.mako.v2.Access value) {
     java.util.Objects.requireNonNull(value);
@@ -880,7 +880,7 @@ public  final class Envelope extends
     bodyCase_ = 25;
   }
   /**
-   * <code>.mako.v2.Access access = 25;</code>
+   * <code>.mako.v2.Access access = 25 [json_name = "access"];</code>
    */
   private void mergeAccess(dev.ironpark.mako.v2.Access value) {
     java.util.Objects.requireNonNull(value);
@@ -894,7 +894,7 @@ public  final class Envelope extends
     bodyCase_ = 25;
   }
   /**
-   * <code>.mako.v2.Access access = 25;</code>
+   * <code>.mako.v2.Access access = 25 [json_name = "access"];</code>
    */
   private void clearAccess() {
     if (bodyCase_ == 25) {
@@ -905,14 +905,14 @@ public  final class Envelope extends
 
   public static final int ACCESS_INFO_FIELD_NUMBER = 26;
   /**
-   * <code>.mako.v2.AccessInfo access_info = 26;</code>
+   * <code>.mako.v2.AccessInfo access_info = 26 [json_name = "accessInfo"];</code>
    */
   @java.lang.Override
   public boolean hasAccessInfo() {
     return bodyCase_ == 26;
   }
   /**
-   * <code>.mako.v2.AccessInfo access_info = 26;</code>
+   * <code>.mako.v2.AccessInfo access_info = 26 [json_name = "accessInfo"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.AccessInfo getAccessInfo() {
@@ -922,7 +922,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.AccessInfo.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.AccessInfo access_info = 26;</code>
+   * <code>.mako.v2.AccessInfo access_info = 26 [json_name = "accessInfo"];</code>
    */
   private void setAccessInfo(dev.ironpark.mako.v2.AccessInfo value) {
     java.util.Objects.requireNonNull(value);
@@ -930,7 +930,7 @@ public  final class Envelope extends
     bodyCase_ = 26;
   }
   /**
-   * <code>.mako.v2.AccessInfo access_info = 26;</code>
+   * <code>.mako.v2.AccessInfo access_info = 26 [json_name = "accessInfo"];</code>
    */
   private void mergeAccessInfo(dev.ironpark.mako.v2.AccessInfo value) {
     java.util.Objects.requireNonNull(value);
@@ -944,7 +944,7 @@ public  final class Envelope extends
     bodyCase_ = 26;
   }
   /**
-   * <code>.mako.v2.AccessInfo access_info = 26;</code>
+   * <code>.mako.v2.AccessInfo access_info = 26 [json_name = "accessInfo"];</code>
    */
   private void clearAccessInfo() {
     if (bodyCase_ == 26) {
@@ -955,14 +955,14 @@ public  final class Envelope extends
 
   public static final int GET_WORKSPACE_FIELD_NUMBER = 27;
   /**
-   * <code>.mako.v2.GetWorkspace get_workspace = 27;</code>
+   * <code>.mako.v2.GetWorkspace get_workspace = 27 [json_name = "getWorkspace"];</code>
    */
   @java.lang.Override
   public boolean hasGetWorkspace() {
     return bodyCase_ == 27;
   }
   /**
-   * <code>.mako.v2.GetWorkspace get_workspace = 27;</code>
+   * <code>.mako.v2.GetWorkspace get_workspace = 27 [json_name = "getWorkspace"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.GetWorkspace getGetWorkspace() {
@@ -972,7 +972,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.GetWorkspace.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.GetWorkspace get_workspace = 27;</code>
+   * <code>.mako.v2.GetWorkspace get_workspace = 27 [json_name = "getWorkspace"];</code>
    */
   private void setGetWorkspace(dev.ironpark.mako.v2.GetWorkspace value) {
     java.util.Objects.requireNonNull(value);
@@ -980,7 +980,7 @@ public  final class Envelope extends
     bodyCase_ = 27;
   }
   /**
-   * <code>.mako.v2.GetWorkspace get_workspace = 27;</code>
+   * <code>.mako.v2.GetWorkspace get_workspace = 27 [json_name = "getWorkspace"];</code>
    */
   private void mergeGetWorkspace(dev.ironpark.mako.v2.GetWorkspace value) {
     java.util.Objects.requireNonNull(value);
@@ -994,7 +994,7 @@ public  final class Envelope extends
     bodyCase_ = 27;
   }
   /**
-   * <code>.mako.v2.GetWorkspace get_workspace = 27;</code>
+   * <code>.mako.v2.GetWorkspace get_workspace = 27 [json_name = "getWorkspace"];</code>
    */
   private void clearGetWorkspace() {
     if (bodyCase_ == 27) {
@@ -1005,14 +1005,14 @@ public  final class Envelope extends
 
   public static final int WORKSPACE_FIELD_NUMBER = 28;
   /**
-   * <code>.mako.v2.Workspace workspace = 28;</code>
+   * <code>.mako.v2.Workspace workspace = 28 [json_name = "workspace"];</code>
    */
   @java.lang.Override
   public boolean hasWorkspace() {
     return bodyCase_ == 28;
   }
   /**
-   * <code>.mako.v2.Workspace workspace = 28;</code>
+   * <code>.mako.v2.Workspace workspace = 28 [json_name = "workspace"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Workspace getWorkspace() {
@@ -1022,7 +1022,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Workspace.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Workspace workspace = 28;</code>
+   * <code>.mako.v2.Workspace workspace = 28 [json_name = "workspace"];</code>
    */
   private void setWorkspace(dev.ironpark.mako.v2.Workspace value) {
     java.util.Objects.requireNonNull(value);
@@ -1030,7 +1030,7 @@ public  final class Envelope extends
     bodyCase_ = 28;
   }
   /**
-   * <code>.mako.v2.Workspace workspace = 28;</code>
+   * <code>.mako.v2.Workspace workspace = 28 [json_name = "workspace"];</code>
    */
   private void mergeWorkspace(dev.ironpark.mako.v2.Workspace value) {
     java.util.Objects.requireNonNull(value);
@@ -1044,7 +1044,7 @@ public  final class Envelope extends
     bodyCase_ = 28;
   }
   /**
-   * <code>.mako.v2.Workspace workspace = 28;</code>
+   * <code>.mako.v2.Workspace workspace = 28 [json_name = "workspace"];</code>
    */
   private void clearWorkspace() {
     if (bodyCase_ == 28) {
@@ -1055,14 +1055,14 @@ public  final class Envelope extends
 
   public static final int LAYOUT_DECISION_FIELD_NUMBER = 112;
   /**
-   * <code>.mako.v2.LayoutDecision layout_decision = 112;</code>
+   * <code>.mako.v2.LayoutDecision layout_decision = 112 [json_name = "layoutDecision"];</code>
    */
   @java.lang.Override
   public boolean hasLayoutDecision() {
     return bodyCase_ == 112;
   }
   /**
-   * <code>.mako.v2.LayoutDecision layout_decision = 112;</code>
+   * <code>.mako.v2.LayoutDecision layout_decision = 112 [json_name = "layoutDecision"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.LayoutDecision getLayoutDecision() {
@@ -1072,7 +1072,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.LayoutDecision.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.LayoutDecision layout_decision = 112;</code>
+   * <code>.mako.v2.LayoutDecision layout_decision = 112 [json_name = "layoutDecision"];</code>
    */
   private void setLayoutDecision(dev.ironpark.mako.v2.LayoutDecision value) {
     java.util.Objects.requireNonNull(value);
@@ -1080,7 +1080,7 @@ public  final class Envelope extends
     bodyCase_ = 112;
   }
   /**
-   * <code>.mako.v2.LayoutDecision layout_decision = 112;</code>
+   * <code>.mako.v2.LayoutDecision layout_decision = 112 [json_name = "layoutDecision"];</code>
    */
   private void mergeLayoutDecision(dev.ironpark.mako.v2.LayoutDecision value) {
     java.util.Objects.requireNonNull(value);
@@ -1094,7 +1094,7 @@ public  final class Envelope extends
     bodyCase_ = 112;
   }
   /**
-   * <code>.mako.v2.LayoutDecision layout_decision = 112;</code>
+   * <code>.mako.v2.LayoutDecision layout_decision = 112 [json_name = "layoutDecision"];</code>
    */
   private void clearLayoutDecision() {
     if (bodyCase_ == 112) {
@@ -1109,7 +1109,7 @@ public  final class Envelope extends
    * Sessions.
    * </pre>
    *
-   * <code>.mako.v2.ListSessions list_sessions = 30;</code>
+   * <code>.mako.v2.ListSessions list_sessions = 30 [json_name = "listSessions"];</code>
    */
   @java.lang.Override
   public boolean hasListSessions() {
@@ -1120,7 +1120,7 @@ public  final class Envelope extends
    * Sessions.
    * </pre>
    *
-   * <code>.mako.v2.ListSessions list_sessions = 30;</code>
+   * <code>.mako.v2.ListSessions list_sessions = 30 [json_name = "listSessions"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.ListSessions getListSessions() {
@@ -1134,7 +1134,7 @@ public  final class Envelope extends
    * Sessions.
    * </pre>
    *
-   * <code>.mako.v2.ListSessions list_sessions = 30;</code>
+   * <code>.mako.v2.ListSessions list_sessions = 30 [json_name = "listSessions"];</code>
    */
   private void setListSessions(dev.ironpark.mako.v2.ListSessions value) {
     java.util.Objects.requireNonNull(value);
@@ -1146,7 +1146,7 @@ public  final class Envelope extends
    * Sessions.
    * </pre>
    *
-   * <code>.mako.v2.ListSessions list_sessions = 30;</code>
+   * <code>.mako.v2.ListSessions list_sessions = 30 [json_name = "listSessions"];</code>
    */
   private void mergeListSessions(dev.ironpark.mako.v2.ListSessions value) {
     java.util.Objects.requireNonNull(value);
@@ -1164,7 +1164,7 @@ public  final class Envelope extends
    * Sessions.
    * </pre>
    *
-   * <code>.mako.v2.ListSessions list_sessions = 30;</code>
+   * <code>.mako.v2.ListSessions list_sessions = 30 [json_name = "listSessions"];</code>
    */
   private void clearListSessions() {
     if (bodyCase_ == 30) {
@@ -1175,14 +1175,14 @@ public  final class Envelope extends
 
   public static final int SESSIONS_FIELD_NUMBER = 31;
   /**
-   * <code>.mako.v2.Sessions sessions = 31;</code>
+   * <code>.mako.v2.Sessions sessions = 31 [json_name = "sessions"];</code>
    */
   @java.lang.Override
   public boolean hasSessions() {
     return bodyCase_ == 31;
   }
   /**
-   * <code>.mako.v2.Sessions sessions = 31;</code>
+   * <code>.mako.v2.Sessions sessions = 31 [json_name = "sessions"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Sessions getSessions() {
@@ -1192,7 +1192,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Sessions.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Sessions sessions = 31;</code>
+   * <code>.mako.v2.Sessions sessions = 31 [json_name = "sessions"];</code>
    */
   private void setSessions(dev.ironpark.mako.v2.Sessions value) {
     java.util.Objects.requireNonNull(value);
@@ -1200,7 +1200,7 @@ public  final class Envelope extends
     bodyCase_ = 31;
   }
   /**
-   * <code>.mako.v2.Sessions sessions = 31;</code>
+   * <code>.mako.v2.Sessions sessions = 31 [json_name = "sessions"];</code>
    */
   private void mergeSessions(dev.ironpark.mako.v2.Sessions value) {
     java.util.Objects.requireNonNull(value);
@@ -1214,7 +1214,7 @@ public  final class Envelope extends
     bodyCase_ = 31;
   }
   /**
-   * <code>.mako.v2.Sessions sessions = 31;</code>
+   * <code>.mako.v2.Sessions sessions = 31 [json_name = "sessions"];</code>
    */
   private void clearSessions() {
     if (bodyCase_ == 31) {
@@ -1225,14 +1225,14 @@ public  final class Envelope extends
 
   public static final int OPEN_SESSION_FIELD_NUMBER = 32;
   /**
-   * <code>.mako.v2.OpenSession open_session = 32;</code>
+   * <code>.mako.v2.OpenSession open_session = 32 [json_name = "openSession"];</code>
    */
   @java.lang.Override
   public boolean hasOpenSession() {
     return bodyCase_ == 32;
   }
   /**
-   * <code>.mako.v2.OpenSession open_session = 32;</code>
+   * <code>.mako.v2.OpenSession open_session = 32 [json_name = "openSession"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.OpenSession getOpenSession() {
@@ -1242,7 +1242,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.OpenSession.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.OpenSession open_session = 32;</code>
+   * <code>.mako.v2.OpenSession open_session = 32 [json_name = "openSession"];</code>
    */
   private void setOpenSession(dev.ironpark.mako.v2.OpenSession value) {
     java.util.Objects.requireNonNull(value);
@@ -1250,7 +1250,7 @@ public  final class Envelope extends
     bodyCase_ = 32;
   }
   /**
-   * <code>.mako.v2.OpenSession open_session = 32;</code>
+   * <code>.mako.v2.OpenSession open_session = 32 [json_name = "openSession"];</code>
    */
   private void mergeOpenSession(dev.ironpark.mako.v2.OpenSession value) {
     java.util.Objects.requireNonNull(value);
@@ -1264,7 +1264,7 @@ public  final class Envelope extends
     bodyCase_ = 32;
   }
   /**
-   * <code>.mako.v2.OpenSession open_session = 32;</code>
+   * <code>.mako.v2.OpenSession open_session = 32 [json_name = "openSession"];</code>
    */
   private void clearOpenSession() {
     if (bodyCase_ == 32) {
@@ -1275,14 +1275,14 @@ public  final class Envelope extends
 
   public static final int SESSION_INFO_FIELD_NUMBER = 33;
   /**
-   * <code>.mako.v2.SessionInfo session_info = 33;</code>
+   * <code>.mako.v2.SessionInfo session_info = 33 [json_name = "sessionInfo"];</code>
    */
   @java.lang.Override
   public boolean hasSessionInfo() {
     return bodyCase_ == 33;
   }
   /**
-   * <code>.mako.v2.SessionInfo session_info = 33;</code>
+   * <code>.mako.v2.SessionInfo session_info = 33 [json_name = "sessionInfo"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.SessionInfo getSessionInfo() {
@@ -1292,7 +1292,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.SessionInfo.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.SessionInfo session_info = 33;</code>
+   * <code>.mako.v2.SessionInfo session_info = 33 [json_name = "sessionInfo"];</code>
    */
   private void setSessionInfo(dev.ironpark.mako.v2.SessionInfo value) {
     java.util.Objects.requireNonNull(value);
@@ -1300,7 +1300,7 @@ public  final class Envelope extends
     bodyCase_ = 33;
   }
   /**
-   * <code>.mako.v2.SessionInfo session_info = 33;</code>
+   * <code>.mako.v2.SessionInfo session_info = 33 [json_name = "sessionInfo"];</code>
    */
   private void mergeSessionInfo(dev.ironpark.mako.v2.SessionInfo value) {
     java.util.Objects.requireNonNull(value);
@@ -1314,7 +1314,7 @@ public  final class Envelope extends
     bodyCase_ = 33;
   }
   /**
-   * <code>.mako.v2.SessionInfo session_info = 33;</code>
+   * <code>.mako.v2.SessionInfo session_info = 33 [json_name = "sessionInfo"];</code>
    */
   private void clearSessionInfo() {
     if (bodyCase_ == 33) {
@@ -1325,14 +1325,14 @@ public  final class Envelope extends
 
   public static final int CLOSE_SESSION_FIELD_NUMBER = 34;
   /**
-   * <code>.mako.v2.CloseSession close_session = 34;</code>
+   * <code>.mako.v2.CloseSession close_session = 34 [json_name = "closeSession"];</code>
    */
   @java.lang.Override
   public boolean hasCloseSession() {
     return bodyCase_ == 34;
   }
   /**
-   * <code>.mako.v2.CloseSession close_session = 34;</code>
+   * <code>.mako.v2.CloseSession close_session = 34 [json_name = "closeSession"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.CloseSession getCloseSession() {
@@ -1342,7 +1342,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.CloseSession.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.CloseSession close_session = 34;</code>
+   * <code>.mako.v2.CloseSession close_session = 34 [json_name = "closeSession"];</code>
    */
   private void setCloseSession(dev.ironpark.mako.v2.CloseSession value) {
     java.util.Objects.requireNonNull(value);
@@ -1350,7 +1350,7 @@ public  final class Envelope extends
     bodyCase_ = 34;
   }
   /**
-   * <code>.mako.v2.CloseSession close_session = 34;</code>
+   * <code>.mako.v2.CloseSession close_session = 34 [json_name = "closeSession"];</code>
    */
   private void mergeCloseSession(dev.ironpark.mako.v2.CloseSession value) {
     java.util.Objects.requireNonNull(value);
@@ -1364,7 +1364,7 @@ public  final class Envelope extends
     bodyCase_ = 34;
   }
   /**
-   * <code>.mako.v2.CloseSession close_session = 34;</code>
+   * <code>.mako.v2.CloseSession close_session = 34 [json_name = "closeSession"];</code>
    */
   private void clearCloseSession() {
     if (bodyCase_ == 34) {
@@ -1375,14 +1375,14 @@ public  final class Envelope extends
 
   public static final int RENAME_SESSION_FIELD_NUMBER = 35;
   /**
-   * <code>.mako.v2.RenameSession rename_session = 35;</code>
+   * <code>.mako.v2.RenameSession rename_session = 35 [json_name = "renameSession"];</code>
    */
   @java.lang.Override
   public boolean hasRenameSession() {
     return bodyCase_ == 35;
   }
   /**
-   * <code>.mako.v2.RenameSession rename_session = 35;</code>
+   * <code>.mako.v2.RenameSession rename_session = 35 [json_name = "renameSession"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.RenameSession getRenameSession() {
@@ -1392,7 +1392,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.RenameSession.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.RenameSession rename_session = 35;</code>
+   * <code>.mako.v2.RenameSession rename_session = 35 [json_name = "renameSession"];</code>
    */
   private void setRenameSession(dev.ironpark.mako.v2.RenameSession value) {
     java.util.Objects.requireNonNull(value);
@@ -1400,7 +1400,7 @@ public  final class Envelope extends
     bodyCase_ = 35;
   }
   /**
-   * <code>.mako.v2.RenameSession rename_session = 35;</code>
+   * <code>.mako.v2.RenameSession rename_session = 35 [json_name = "renameSession"];</code>
    */
   private void mergeRenameSession(dev.ironpark.mako.v2.RenameSession value) {
     java.util.Objects.requireNonNull(value);
@@ -1414,7 +1414,7 @@ public  final class Envelope extends
     bodyCase_ = 35;
   }
   /**
-   * <code>.mako.v2.RenameSession rename_session = 35;</code>
+   * <code>.mako.v2.RenameSession rename_session = 35 [json_name = "renameSession"];</code>
    */
   private void clearRenameSession() {
     if (bodyCase_ == 35) {
@@ -1425,14 +1425,14 @@ public  final class Envelope extends
 
   public static final int ANSWER_APPROVAL_FIELD_NUMBER = 36;
   /**
-   * <code>.mako.v2.AnswerApproval answer_approval = 36;</code>
+   * <code>.mako.v2.AnswerApproval answer_approval = 36 [json_name = "answerApproval"];</code>
    */
   @java.lang.Override
   public boolean hasAnswerApproval() {
     return bodyCase_ == 36;
   }
   /**
-   * <code>.mako.v2.AnswerApproval answer_approval = 36;</code>
+   * <code>.mako.v2.AnswerApproval answer_approval = 36 [json_name = "answerApproval"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.AnswerApproval getAnswerApproval() {
@@ -1442,7 +1442,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.AnswerApproval.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.AnswerApproval answer_approval = 36;</code>
+   * <code>.mako.v2.AnswerApproval answer_approval = 36 [json_name = "answerApproval"];</code>
    */
   private void setAnswerApproval(dev.ironpark.mako.v2.AnswerApproval value) {
     java.util.Objects.requireNonNull(value);
@@ -1450,7 +1450,7 @@ public  final class Envelope extends
     bodyCase_ = 36;
   }
   /**
-   * <code>.mako.v2.AnswerApproval answer_approval = 36;</code>
+   * <code>.mako.v2.AnswerApproval answer_approval = 36 [json_name = "answerApproval"];</code>
    */
   private void mergeAnswerApproval(dev.ironpark.mako.v2.AnswerApproval value) {
     java.util.Objects.requireNonNull(value);
@@ -1464,7 +1464,7 @@ public  final class Envelope extends
     bodyCase_ = 36;
   }
   /**
-   * <code>.mako.v2.AnswerApproval answer_approval = 36;</code>
+   * <code>.mako.v2.AnswerApproval answer_approval = 36 [json_name = "answerApproval"];</code>
    */
   private void clearAnswerApproval() {
     if (bodyCase_ == 36) {
@@ -1475,14 +1475,14 @@ public  final class Envelope extends
 
   public static final int SEND_FIELD_NUMBER = 37;
   /**
-   * <code>.mako.v2.Send send = 37;</code>
+   * <code>.mako.v2.Send send = 37 [json_name = "send"];</code>
    */
   @java.lang.Override
   public boolean hasSend() {
     return bodyCase_ == 37;
   }
   /**
-   * <code>.mako.v2.Send send = 37;</code>
+   * <code>.mako.v2.Send send = 37 [json_name = "send"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Send getSend() {
@@ -1492,7 +1492,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Send.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Send send = 37;</code>
+   * <code>.mako.v2.Send send = 37 [json_name = "send"];</code>
    */
   private void setSend(dev.ironpark.mako.v2.Send value) {
     java.util.Objects.requireNonNull(value);
@@ -1500,7 +1500,7 @@ public  final class Envelope extends
     bodyCase_ = 37;
   }
   /**
-   * <code>.mako.v2.Send send = 37;</code>
+   * <code>.mako.v2.Send send = 37 [json_name = "send"];</code>
    */
   private void mergeSend(dev.ironpark.mako.v2.Send value) {
     java.util.Objects.requireNonNull(value);
@@ -1514,7 +1514,7 @@ public  final class Envelope extends
     bodyCase_ = 37;
   }
   /**
-   * <code>.mako.v2.Send send = 37;</code>
+   * <code>.mako.v2.Send send = 37 [json_name = "send"];</code>
    */
   private void clearSend() {
     if (bodyCase_ == 37) {
@@ -1525,14 +1525,14 @@ public  final class Envelope extends
 
   public static final int LIST_COMMANDS_FIELD_NUMBER = 38;
   /**
-   * <code>.mako.v2.ListCommands list_commands = 38;</code>
+   * <code>.mako.v2.ListCommands list_commands = 38 [json_name = "listCommands"];</code>
    */
   @java.lang.Override
   public boolean hasListCommands() {
     return bodyCase_ == 38;
   }
   /**
-   * <code>.mako.v2.ListCommands list_commands = 38;</code>
+   * <code>.mako.v2.ListCommands list_commands = 38 [json_name = "listCommands"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.ListCommands getListCommands() {
@@ -1542,7 +1542,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.ListCommands.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.ListCommands list_commands = 38;</code>
+   * <code>.mako.v2.ListCommands list_commands = 38 [json_name = "listCommands"];</code>
    */
   private void setListCommands(dev.ironpark.mako.v2.ListCommands value) {
     java.util.Objects.requireNonNull(value);
@@ -1550,7 +1550,7 @@ public  final class Envelope extends
     bodyCase_ = 38;
   }
   /**
-   * <code>.mako.v2.ListCommands list_commands = 38;</code>
+   * <code>.mako.v2.ListCommands list_commands = 38 [json_name = "listCommands"];</code>
    */
   private void mergeListCommands(dev.ironpark.mako.v2.ListCommands value) {
     java.util.Objects.requireNonNull(value);
@@ -1564,7 +1564,7 @@ public  final class Envelope extends
     bodyCase_ = 38;
   }
   /**
-   * <code>.mako.v2.ListCommands list_commands = 38;</code>
+   * <code>.mako.v2.ListCommands list_commands = 38 [json_name = "listCommands"];</code>
    */
   private void clearListCommands() {
     if (bodyCase_ == 38) {
@@ -1575,14 +1575,14 @@ public  final class Envelope extends
 
   public static final int COMMANDS_FIELD_NUMBER = 39;
   /**
-   * <code>.mako.v2.Commands commands = 39;</code>
+   * <code>.mako.v2.Commands commands = 39 [json_name = "commands"];</code>
    */
   @java.lang.Override
   public boolean hasCommands() {
     return bodyCase_ == 39;
   }
   /**
-   * <code>.mako.v2.Commands commands = 39;</code>
+   * <code>.mako.v2.Commands commands = 39 [json_name = "commands"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Commands getCommands() {
@@ -1592,7 +1592,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Commands.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Commands commands = 39;</code>
+   * <code>.mako.v2.Commands commands = 39 [json_name = "commands"];</code>
    */
   private void setCommands(dev.ironpark.mako.v2.Commands value) {
     java.util.Objects.requireNonNull(value);
@@ -1600,7 +1600,7 @@ public  final class Envelope extends
     bodyCase_ = 39;
   }
   /**
-   * <code>.mako.v2.Commands commands = 39;</code>
+   * <code>.mako.v2.Commands commands = 39 [json_name = "commands"];</code>
    */
   private void mergeCommands(dev.ironpark.mako.v2.Commands value) {
     java.util.Objects.requireNonNull(value);
@@ -1614,7 +1614,7 @@ public  final class Envelope extends
     bodyCase_ = 39;
   }
   /**
-   * <code>.mako.v2.Commands commands = 39;</code>
+   * <code>.mako.v2.Commands commands = 39 [json_name = "commands"];</code>
    */
   private void clearCommands() {
     if (bodyCase_ == 39) {
@@ -1625,14 +1625,14 @@ public  final class Envelope extends
 
   public static final int ANSWER_QUESTION_FIELD_NUMBER = 46;
   /**
-   * <code>.mako.v2.AnswerQuestion answer_question = 46;</code>
+   * <code>.mako.v2.AnswerQuestion answer_question = 46 [json_name = "answerQuestion"];</code>
    */
   @java.lang.Override
   public boolean hasAnswerQuestion() {
     return bodyCase_ == 46;
   }
   /**
-   * <code>.mako.v2.AnswerQuestion answer_question = 46;</code>
+   * <code>.mako.v2.AnswerQuestion answer_question = 46 [json_name = "answerQuestion"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.AnswerQuestion getAnswerQuestion() {
@@ -1642,7 +1642,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.AnswerQuestion.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.AnswerQuestion answer_question = 46;</code>
+   * <code>.mako.v2.AnswerQuestion answer_question = 46 [json_name = "answerQuestion"];</code>
    */
   private void setAnswerQuestion(dev.ironpark.mako.v2.AnswerQuestion value) {
     java.util.Objects.requireNonNull(value);
@@ -1650,7 +1650,7 @@ public  final class Envelope extends
     bodyCase_ = 46;
   }
   /**
-   * <code>.mako.v2.AnswerQuestion answer_question = 46;</code>
+   * <code>.mako.v2.AnswerQuestion answer_question = 46 [json_name = "answerQuestion"];</code>
    */
   private void mergeAnswerQuestion(dev.ironpark.mako.v2.AnswerQuestion value) {
     java.util.Objects.requireNonNull(value);
@@ -1664,7 +1664,7 @@ public  final class Envelope extends
     bodyCase_ = 46;
   }
   /**
-   * <code>.mako.v2.AnswerQuestion answer_question = 46;</code>
+   * <code>.mako.v2.AnswerQuestion answer_question = 46 [json_name = "answerQuestion"];</code>
    */
   private void clearAnswerQuestion() {
     if (bodyCase_ == 46) {
@@ -1675,14 +1675,14 @@ public  final class Envelope extends
 
   public static final int ANSWER_DIALOG_FIELD_NUMBER = 47;
   /**
-   * <code>.mako.v2.AnswerDialog answer_dialog = 47;</code>
+   * <code>.mako.v2.AnswerDialog answer_dialog = 47 [json_name = "answerDialog"];</code>
    */
   @java.lang.Override
   public boolean hasAnswerDialog() {
     return bodyCase_ == 47;
   }
   /**
-   * <code>.mako.v2.AnswerDialog answer_dialog = 47;</code>
+   * <code>.mako.v2.AnswerDialog answer_dialog = 47 [json_name = "answerDialog"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.AnswerDialog getAnswerDialog() {
@@ -1692,7 +1692,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.AnswerDialog.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.AnswerDialog answer_dialog = 47;</code>
+   * <code>.mako.v2.AnswerDialog answer_dialog = 47 [json_name = "answerDialog"];</code>
    */
   private void setAnswerDialog(dev.ironpark.mako.v2.AnswerDialog value) {
     java.util.Objects.requireNonNull(value);
@@ -1700,7 +1700,7 @@ public  final class Envelope extends
     bodyCase_ = 47;
   }
   /**
-   * <code>.mako.v2.AnswerDialog answer_dialog = 47;</code>
+   * <code>.mako.v2.AnswerDialog answer_dialog = 47 [json_name = "answerDialog"];</code>
    */
   private void mergeAnswerDialog(dev.ironpark.mako.v2.AnswerDialog value) {
     java.util.Objects.requireNonNull(value);
@@ -1714,7 +1714,7 @@ public  final class Envelope extends
     bodyCase_ = 47;
   }
   /**
-   * <code>.mako.v2.AnswerDialog answer_dialog = 47;</code>
+   * <code>.mako.v2.AnswerDialog answer_dialog = 47 [json_name = "answerDialog"];</code>
    */
   private void clearAnswerDialog() {
     if (bodyCase_ == 47) {
@@ -1725,14 +1725,14 @@ public  final class Envelope extends
 
   public static final int CONFIGURE_AGENT_FIELD_NUMBER = 48;
   /**
-   * <code>.mako.v2.ConfigureAgent configure_agent = 48;</code>
+   * <code>.mako.v2.ConfigureAgent configure_agent = 48 [json_name = "configureAgent"];</code>
    */
   @java.lang.Override
   public boolean hasConfigureAgent() {
     return bodyCase_ == 48;
   }
   /**
-   * <code>.mako.v2.ConfigureAgent configure_agent = 48;</code>
+   * <code>.mako.v2.ConfigureAgent configure_agent = 48 [json_name = "configureAgent"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.ConfigureAgent getConfigureAgent() {
@@ -1742,7 +1742,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.ConfigureAgent.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.ConfigureAgent configure_agent = 48;</code>
+   * <code>.mako.v2.ConfigureAgent configure_agent = 48 [json_name = "configureAgent"];</code>
    */
   private void setConfigureAgent(dev.ironpark.mako.v2.ConfigureAgent value) {
     java.util.Objects.requireNonNull(value);
@@ -1750,7 +1750,7 @@ public  final class Envelope extends
     bodyCase_ = 48;
   }
   /**
-   * <code>.mako.v2.ConfigureAgent configure_agent = 48;</code>
+   * <code>.mako.v2.ConfigureAgent configure_agent = 48 [json_name = "configureAgent"];</code>
    */
   private void mergeConfigureAgent(dev.ironpark.mako.v2.ConfigureAgent value) {
     java.util.Objects.requireNonNull(value);
@@ -1764,7 +1764,7 @@ public  final class Envelope extends
     bodyCase_ = 48;
   }
   /**
-   * <code>.mako.v2.ConfigureAgent configure_agent = 48;</code>
+   * <code>.mako.v2.ConfigureAgent configure_agent = 48 [json_name = "configureAgent"];</code>
    */
   private void clearConfigureAgent() {
     if (bodyCase_ == 48) {
@@ -1775,14 +1775,14 @@ public  final class Envelope extends
 
   public static final int SLEEP_SESSION_FIELD_NUMBER = 49;
   /**
-   * <code>.mako.v2.SleepSession sleep_session = 49;</code>
+   * <code>.mako.v2.SleepSession sleep_session = 49 [json_name = "sleepSession"];</code>
    */
   @java.lang.Override
   public boolean hasSleepSession() {
     return bodyCase_ == 49;
   }
   /**
-   * <code>.mako.v2.SleepSession sleep_session = 49;</code>
+   * <code>.mako.v2.SleepSession sleep_session = 49 [json_name = "sleepSession"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.SleepSession getSleepSession() {
@@ -1792,7 +1792,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.SleepSession.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.SleepSession sleep_session = 49;</code>
+   * <code>.mako.v2.SleepSession sleep_session = 49 [json_name = "sleepSession"];</code>
    */
   private void setSleepSession(dev.ironpark.mako.v2.SleepSession value) {
     java.util.Objects.requireNonNull(value);
@@ -1800,7 +1800,7 @@ public  final class Envelope extends
     bodyCase_ = 49;
   }
   /**
-   * <code>.mako.v2.SleepSession sleep_session = 49;</code>
+   * <code>.mako.v2.SleepSession sleep_session = 49 [json_name = "sleepSession"];</code>
    */
   private void mergeSleepSession(dev.ironpark.mako.v2.SleepSession value) {
     java.util.Objects.requireNonNull(value);
@@ -1814,7 +1814,7 @@ public  final class Envelope extends
     bodyCase_ = 49;
   }
   /**
-   * <code>.mako.v2.SleepSession sleep_session = 49;</code>
+   * <code>.mako.v2.SleepSession sleep_session = 49 [json_name = "sleepSession"];</code>
    */
   private void clearSleepSession() {
     if (bodyCase_ == 49) {
@@ -1829,7 +1829,7 @@ public  final class Envelope extends
    * An attached session's stream.
    * </pre>
    *
-   * <code>.mako.v2.Attach attach = 40;</code>
+   * <code>.mako.v2.Attach attach = 40 [json_name = "attach"];</code>
    */
   @java.lang.Override
   public boolean hasAttach() {
@@ -1840,7 +1840,7 @@ public  final class Envelope extends
    * An attached session's stream.
    * </pre>
    *
-   * <code>.mako.v2.Attach attach = 40;</code>
+   * <code>.mako.v2.Attach attach = 40 [json_name = "attach"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Attach getAttach() {
@@ -1854,7 +1854,7 @@ public  final class Envelope extends
    * An attached session's stream.
    * </pre>
    *
-   * <code>.mako.v2.Attach attach = 40;</code>
+   * <code>.mako.v2.Attach attach = 40 [json_name = "attach"];</code>
    */
   private void setAttach(dev.ironpark.mako.v2.Attach value) {
     java.util.Objects.requireNonNull(value);
@@ -1866,7 +1866,7 @@ public  final class Envelope extends
    * An attached session's stream.
    * </pre>
    *
-   * <code>.mako.v2.Attach attach = 40;</code>
+   * <code>.mako.v2.Attach attach = 40 [json_name = "attach"];</code>
    */
   private void mergeAttach(dev.ironpark.mako.v2.Attach value) {
     java.util.Objects.requireNonNull(value);
@@ -1884,7 +1884,7 @@ public  final class Envelope extends
    * An attached session's stream.
    * </pre>
    *
-   * <code>.mako.v2.Attach attach = 40;</code>
+   * <code>.mako.v2.Attach attach = 40 [json_name = "attach"];</code>
    */
   private void clearAttach() {
     if (bodyCase_ == 40) {
@@ -1895,14 +1895,14 @@ public  final class Envelope extends
 
   public static final int INPUT_FIELD_NUMBER = 41;
   /**
-   * <code>.mako.v2.Input input = 41;</code>
+   * <code>.mako.v2.Input input = 41 [json_name = "input"];</code>
    */
   @java.lang.Override
   public boolean hasInput() {
     return bodyCase_ == 41;
   }
   /**
-   * <code>.mako.v2.Input input = 41;</code>
+   * <code>.mako.v2.Input input = 41 [json_name = "input"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Input getInput() {
@@ -1912,7 +1912,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Input.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Input input = 41;</code>
+   * <code>.mako.v2.Input input = 41 [json_name = "input"];</code>
    */
   private void setInput(dev.ironpark.mako.v2.Input value) {
     java.util.Objects.requireNonNull(value);
@@ -1920,7 +1920,7 @@ public  final class Envelope extends
     bodyCase_ = 41;
   }
   /**
-   * <code>.mako.v2.Input input = 41;</code>
+   * <code>.mako.v2.Input input = 41 [json_name = "input"];</code>
    */
   private void mergeInput(dev.ironpark.mako.v2.Input value) {
     java.util.Objects.requireNonNull(value);
@@ -1934,7 +1934,7 @@ public  final class Envelope extends
     bodyCase_ = 41;
   }
   /**
-   * <code>.mako.v2.Input input = 41;</code>
+   * <code>.mako.v2.Input input = 41 [json_name = "input"];</code>
    */
   private void clearInput() {
     if (bodyCase_ == 41) {
@@ -1945,14 +1945,14 @@ public  final class Envelope extends
 
   public static final int OUTPUT_FIELD_NUMBER = 42;
   /**
-   * <code>.mako.v2.Output output = 42;</code>
+   * <code>.mako.v2.Output output = 42 [json_name = "output"];</code>
    */
   @java.lang.Override
   public boolean hasOutput() {
     return bodyCase_ == 42;
   }
   /**
-   * <code>.mako.v2.Output output = 42;</code>
+   * <code>.mako.v2.Output output = 42 [json_name = "output"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Output getOutput() {
@@ -1962,7 +1962,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Output.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Output output = 42;</code>
+   * <code>.mako.v2.Output output = 42 [json_name = "output"];</code>
    */
   private void setOutput(dev.ironpark.mako.v2.Output value) {
     java.util.Objects.requireNonNull(value);
@@ -1970,7 +1970,7 @@ public  final class Envelope extends
     bodyCase_ = 42;
   }
   /**
-   * <code>.mako.v2.Output output = 42;</code>
+   * <code>.mako.v2.Output output = 42 [json_name = "output"];</code>
    */
   private void mergeOutput(dev.ironpark.mako.v2.Output value) {
     java.util.Objects.requireNonNull(value);
@@ -1984,7 +1984,7 @@ public  final class Envelope extends
     bodyCase_ = 42;
   }
   /**
-   * <code>.mako.v2.Output output = 42;</code>
+   * <code>.mako.v2.Output output = 42 [json_name = "output"];</code>
    */
   private void clearOutput() {
     if (bodyCase_ == 42) {
@@ -1995,14 +1995,14 @@ public  final class Envelope extends
 
   public static final int RESIZE_FIELD_NUMBER = 43;
   /**
-   * <code>.mako.v2.Resize resize = 43;</code>
+   * <code>.mako.v2.Resize resize = 43 [json_name = "resize"];</code>
    */
   @java.lang.Override
   public boolean hasResize() {
     return bodyCase_ == 43;
   }
   /**
-   * <code>.mako.v2.Resize resize = 43;</code>
+   * <code>.mako.v2.Resize resize = 43 [json_name = "resize"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Resize getResize() {
@@ -2012,7 +2012,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Resize.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Resize resize = 43;</code>
+   * <code>.mako.v2.Resize resize = 43 [json_name = "resize"];</code>
    */
   private void setResize(dev.ironpark.mako.v2.Resize value) {
     java.util.Objects.requireNonNull(value);
@@ -2020,7 +2020,7 @@ public  final class Envelope extends
     bodyCase_ = 43;
   }
   /**
-   * <code>.mako.v2.Resize resize = 43;</code>
+   * <code>.mako.v2.Resize resize = 43 [json_name = "resize"];</code>
    */
   private void mergeResize(dev.ironpark.mako.v2.Resize value) {
     java.util.Objects.requireNonNull(value);
@@ -2034,7 +2034,7 @@ public  final class Envelope extends
     bodyCase_ = 43;
   }
   /**
-   * <code>.mako.v2.Resize resize = 43;</code>
+   * <code>.mako.v2.Resize resize = 43 [json_name = "resize"];</code>
    */
   private void clearResize() {
     if (bodyCase_ == 43) {
@@ -2045,14 +2045,14 @@ public  final class Envelope extends
 
   public static final int SNAPSHOT_FIELD_NUMBER = 44;
   /**
-   * <code>.mako.v2.Snapshot snapshot = 44;</code>
+   * <code>.mako.v2.Snapshot snapshot = 44 [json_name = "snapshot"];</code>
    */
   @java.lang.Override
   public boolean hasSnapshot() {
     return bodyCase_ == 44;
   }
   /**
-   * <code>.mako.v2.Snapshot snapshot = 44;</code>
+   * <code>.mako.v2.Snapshot snapshot = 44 [json_name = "snapshot"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Snapshot getSnapshot() {
@@ -2062,7 +2062,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Snapshot.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Snapshot snapshot = 44;</code>
+   * <code>.mako.v2.Snapshot snapshot = 44 [json_name = "snapshot"];</code>
    */
   private void setSnapshot(dev.ironpark.mako.v2.Snapshot value) {
     java.util.Objects.requireNonNull(value);
@@ -2070,7 +2070,7 @@ public  final class Envelope extends
     bodyCase_ = 44;
   }
   /**
-   * <code>.mako.v2.Snapshot snapshot = 44;</code>
+   * <code>.mako.v2.Snapshot snapshot = 44 [json_name = "snapshot"];</code>
    */
   private void mergeSnapshot(dev.ironpark.mako.v2.Snapshot value) {
     java.util.Objects.requireNonNull(value);
@@ -2084,7 +2084,7 @@ public  final class Envelope extends
     bodyCase_ = 44;
   }
   /**
-   * <code>.mako.v2.Snapshot snapshot = 44;</code>
+   * <code>.mako.v2.Snapshot snapshot = 44 [json_name = "snapshot"];</code>
    */
   private void clearSnapshot() {
     if (bodyCase_ == 44) {
@@ -2095,14 +2095,14 @@ public  final class Envelope extends
 
   public static final int EXITED_FIELD_NUMBER = 45;
   /**
-   * <code>.mako.v2.Exited exited = 45;</code>
+   * <code>.mako.v2.Exited exited = 45 [json_name = "exited"];</code>
    */
   @java.lang.Override
   public boolean hasExited() {
     return bodyCase_ == 45;
   }
   /**
-   * <code>.mako.v2.Exited exited = 45;</code>
+   * <code>.mako.v2.Exited exited = 45 [json_name = "exited"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Exited getExited() {
@@ -2112,7 +2112,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Exited.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Exited exited = 45;</code>
+   * <code>.mako.v2.Exited exited = 45 [json_name = "exited"];</code>
    */
   private void setExited(dev.ironpark.mako.v2.Exited value) {
     java.util.Objects.requireNonNull(value);
@@ -2120,7 +2120,7 @@ public  final class Envelope extends
     bodyCase_ = 45;
   }
   /**
-   * <code>.mako.v2.Exited exited = 45;</code>
+   * <code>.mako.v2.Exited exited = 45 [json_name = "exited"];</code>
    */
   private void mergeExited(dev.ironpark.mako.v2.Exited value) {
     java.util.Objects.requireNonNull(value);
@@ -2134,7 +2134,7 @@ public  final class Envelope extends
     bodyCase_ = 45;
   }
   /**
-   * <code>.mako.v2.Exited exited = 45;</code>
+   * <code>.mako.v2.Exited exited = 45 [json_name = "exited"];</code>
    */
   private void clearExited() {
     if (bodyCase_ == 45) {
@@ -2149,7 +2149,7 @@ public  final class Envelope extends
    * Files.
    * </pre>
    *
-   * <code>.mako.v2.ListDir list_dir = 50;</code>
+   * <code>.mako.v2.ListDir list_dir = 50 [json_name = "listDir"];</code>
    */
   @java.lang.Override
   public boolean hasListDir() {
@@ -2160,7 +2160,7 @@ public  final class Envelope extends
    * Files.
    * </pre>
    *
-   * <code>.mako.v2.ListDir list_dir = 50;</code>
+   * <code>.mako.v2.ListDir list_dir = 50 [json_name = "listDir"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.ListDir getListDir() {
@@ -2174,7 +2174,7 @@ public  final class Envelope extends
    * Files.
    * </pre>
    *
-   * <code>.mako.v2.ListDir list_dir = 50;</code>
+   * <code>.mako.v2.ListDir list_dir = 50 [json_name = "listDir"];</code>
    */
   private void setListDir(dev.ironpark.mako.v2.ListDir value) {
     java.util.Objects.requireNonNull(value);
@@ -2186,7 +2186,7 @@ public  final class Envelope extends
    * Files.
    * </pre>
    *
-   * <code>.mako.v2.ListDir list_dir = 50;</code>
+   * <code>.mako.v2.ListDir list_dir = 50 [json_name = "listDir"];</code>
    */
   private void mergeListDir(dev.ironpark.mako.v2.ListDir value) {
     java.util.Objects.requireNonNull(value);
@@ -2204,7 +2204,7 @@ public  final class Envelope extends
    * Files.
    * </pre>
    *
-   * <code>.mako.v2.ListDir list_dir = 50;</code>
+   * <code>.mako.v2.ListDir list_dir = 50 [json_name = "listDir"];</code>
    */
   private void clearListDir() {
     if (bodyCase_ == 50) {
@@ -2215,14 +2215,14 @@ public  final class Envelope extends
 
   public static final int DIR_FIELD_NUMBER = 51;
   /**
-   * <code>.mako.v2.Dir dir = 51;</code>
+   * <code>.mako.v2.Dir dir = 51 [json_name = "dir"];</code>
    */
   @java.lang.Override
   public boolean hasDir() {
     return bodyCase_ == 51;
   }
   /**
-   * <code>.mako.v2.Dir dir = 51;</code>
+   * <code>.mako.v2.Dir dir = 51 [json_name = "dir"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Dir getDir() {
@@ -2232,7 +2232,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Dir.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Dir dir = 51;</code>
+   * <code>.mako.v2.Dir dir = 51 [json_name = "dir"];</code>
    */
   private void setDir(dev.ironpark.mako.v2.Dir value) {
     java.util.Objects.requireNonNull(value);
@@ -2240,7 +2240,7 @@ public  final class Envelope extends
     bodyCase_ = 51;
   }
   /**
-   * <code>.mako.v2.Dir dir = 51;</code>
+   * <code>.mako.v2.Dir dir = 51 [json_name = "dir"];</code>
    */
   private void mergeDir(dev.ironpark.mako.v2.Dir value) {
     java.util.Objects.requireNonNull(value);
@@ -2254,7 +2254,7 @@ public  final class Envelope extends
     bodyCase_ = 51;
   }
   /**
-   * <code>.mako.v2.Dir dir = 51;</code>
+   * <code>.mako.v2.Dir dir = 51 [json_name = "dir"];</code>
    */
   private void clearDir() {
     if (bodyCase_ == 51) {
@@ -2265,14 +2265,14 @@ public  final class Envelope extends
 
   public static final int READ_FILE_FIELD_NUMBER = 52;
   /**
-   * <code>.mako.v2.ReadFile read_file = 52;</code>
+   * <code>.mako.v2.ReadFile read_file = 52 [json_name = "readFile"];</code>
    */
   @java.lang.Override
   public boolean hasReadFile() {
     return bodyCase_ == 52;
   }
   /**
-   * <code>.mako.v2.ReadFile read_file = 52;</code>
+   * <code>.mako.v2.ReadFile read_file = 52 [json_name = "readFile"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.ReadFile getReadFile() {
@@ -2282,7 +2282,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.ReadFile.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.ReadFile read_file = 52;</code>
+   * <code>.mako.v2.ReadFile read_file = 52 [json_name = "readFile"];</code>
    */
   private void setReadFile(dev.ironpark.mako.v2.ReadFile value) {
     java.util.Objects.requireNonNull(value);
@@ -2290,7 +2290,7 @@ public  final class Envelope extends
     bodyCase_ = 52;
   }
   /**
-   * <code>.mako.v2.ReadFile read_file = 52;</code>
+   * <code>.mako.v2.ReadFile read_file = 52 [json_name = "readFile"];</code>
    */
   private void mergeReadFile(dev.ironpark.mako.v2.ReadFile value) {
     java.util.Objects.requireNonNull(value);
@@ -2304,7 +2304,7 @@ public  final class Envelope extends
     bodyCase_ = 52;
   }
   /**
-   * <code>.mako.v2.ReadFile read_file = 52;</code>
+   * <code>.mako.v2.ReadFile read_file = 52 [json_name = "readFile"];</code>
    */
   private void clearReadFile() {
     if (bodyCase_ == 52) {
@@ -2315,14 +2315,14 @@ public  final class Envelope extends
 
   public static final int FILE_FIELD_NUMBER = 53;
   /**
-   * <code>.mako.v2.File file = 53;</code>
+   * <code>.mako.v2.File file = 53 [json_name = "file"];</code>
    */
   @java.lang.Override
   public boolean hasFile() {
     return bodyCase_ == 53;
   }
   /**
-   * <code>.mako.v2.File file = 53;</code>
+   * <code>.mako.v2.File file = 53 [json_name = "file"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.File getFile() {
@@ -2332,7 +2332,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.File.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.File file = 53;</code>
+   * <code>.mako.v2.File file = 53 [json_name = "file"];</code>
    */
   private void setFile(dev.ironpark.mako.v2.File value) {
     java.util.Objects.requireNonNull(value);
@@ -2340,7 +2340,7 @@ public  final class Envelope extends
     bodyCase_ = 53;
   }
   /**
-   * <code>.mako.v2.File file = 53;</code>
+   * <code>.mako.v2.File file = 53 [json_name = "file"];</code>
    */
   private void mergeFile(dev.ironpark.mako.v2.File value) {
     java.util.Objects.requireNonNull(value);
@@ -2354,7 +2354,7 @@ public  final class Envelope extends
     bodyCase_ = 53;
   }
   /**
-   * <code>.mako.v2.File file = 53;</code>
+   * <code>.mako.v2.File file = 53 [json_name = "file"];</code>
    */
   private void clearFile() {
     if (bodyCase_ == 53) {
@@ -2365,14 +2365,14 @@ public  final class Envelope extends
 
   public static final int WRITE_FILE_FIELD_NUMBER = 54;
   /**
-   * <code>.mako.v2.WriteFile write_file = 54;</code>
+   * <code>.mako.v2.WriteFile write_file = 54 [json_name = "writeFile"];</code>
    */
   @java.lang.Override
   public boolean hasWriteFile() {
     return bodyCase_ == 54;
   }
   /**
-   * <code>.mako.v2.WriteFile write_file = 54;</code>
+   * <code>.mako.v2.WriteFile write_file = 54 [json_name = "writeFile"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.WriteFile getWriteFile() {
@@ -2382,7 +2382,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.WriteFile.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.WriteFile write_file = 54;</code>
+   * <code>.mako.v2.WriteFile write_file = 54 [json_name = "writeFile"];</code>
    */
   private void setWriteFile(dev.ironpark.mako.v2.WriteFile value) {
     java.util.Objects.requireNonNull(value);
@@ -2390,7 +2390,7 @@ public  final class Envelope extends
     bodyCase_ = 54;
   }
   /**
-   * <code>.mako.v2.WriteFile write_file = 54;</code>
+   * <code>.mako.v2.WriteFile write_file = 54 [json_name = "writeFile"];</code>
    */
   private void mergeWriteFile(dev.ironpark.mako.v2.WriteFile value) {
     java.util.Objects.requireNonNull(value);
@@ -2404,7 +2404,7 @@ public  final class Envelope extends
     bodyCase_ = 54;
   }
   /**
-   * <code>.mako.v2.WriteFile write_file = 54;</code>
+   * <code>.mako.v2.WriteFile write_file = 54 [json_name = "writeFile"];</code>
    */
   private void clearWriteFile() {
     if (bodyCase_ == 54) {
@@ -2415,14 +2415,14 @@ public  final class Envelope extends
 
   public static final int FILE_OP_FIELD_NUMBER = 55;
   /**
-   * <code>.mako.v2.FileOp file_op = 55;</code>
+   * <code>.mako.v2.FileOp file_op = 55 [json_name = "fileOp"];</code>
    */
   @java.lang.Override
   public boolean hasFileOp() {
     return bodyCase_ == 55;
   }
   /**
-   * <code>.mako.v2.FileOp file_op = 55;</code>
+   * <code>.mako.v2.FileOp file_op = 55 [json_name = "fileOp"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.FileOp getFileOp() {
@@ -2432,7 +2432,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.FileOp.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.FileOp file_op = 55;</code>
+   * <code>.mako.v2.FileOp file_op = 55 [json_name = "fileOp"];</code>
    */
   private void setFileOp(dev.ironpark.mako.v2.FileOp value) {
     java.util.Objects.requireNonNull(value);
@@ -2440,7 +2440,7 @@ public  final class Envelope extends
     bodyCase_ = 55;
   }
   /**
-   * <code>.mako.v2.FileOp file_op = 55;</code>
+   * <code>.mako.v2.FileOp file_op = 55 [json_name = "fileOp"];</code>
    */
   private void mergeFileOp(dev.ironpark.mako.v2.FileOp value) {
     java.util.Objects.requireNonNull(value);
@@ -2454,7 +2454,7 @@ public  final class Envelope extends
     bodyCase_ = 55;
   }
   /**
-   * <code>.mako.v2.FileOp file_op = 55;</code>
+   * <code>.mako.v2.FileOp file_op = 55 [json_name = "fileOp"];</code>
    */
   private void clearFileOp() {
     if (bodyCase_ == 55) {
@@ -2465,14 +2465,14 @@ public  final class Envelope extends
 
   public static final int SEARCH_FIELD_NUMBER = 56;
   /**
-   * <code>.mako.v2.Search search = 56;</code>
+   * <code>.mako.v2.Search search = 56 [json_name = "search"];</code>
    */
   @java.lang.Override
   public boolean hasSearch() {
     return bodyCase_ == 56;
   }
   /**
-   * <code>.mako.v2.Search search = 56;</code>
+   * <code>.mako.v2.Search search = 56 [json_name = "search"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Search getSearch() {
@@ -2482,7 +2482,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Search.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Search search = 56;</code>
+   * <code>.mako.v2.Search search = 56 [json_name = "search"];</code>
    */
   private void setSearch(dev.ironpark.mako.v2.Search value) {
     java.util.Objects.requireNonNull(value);
@@ -2490,7 +2490,7 @@ public  final class Envelope extends
     bodyCase_ = 56;
   }
   /**
-   * <code>.mako.v2.Search search = 56;</code>
+   * <code>.mako.v2.Search search = 56 [json_name = "search"];</code>
    */
   private void mergeSearch(dev.ironpark.mako.v2.Search value) {
     java.util.Objects.requireNonNull(value);
@@ -2504,7 +2504,7 @@ public  final class Envelope extends
     bodyCase_ = 56;
   }
   /**
-   * <code>.mako.v2.Search search = 56;</code>
+   * <code>.mako.v2.Search search = 56 [json_name = "search"];</code>
    */
   private void clearSearch() {
     if (bodyCase_ == 56) {
@@ -2515,14 +2515,14 @@ public  final class Envelope extends
 
   public static final int SEARCH_RESULT_FIELD_NUMBER = 57;
   /**
-   * <code>.mako.v2.SearchResult search_result = 57;</code>
+   * <code>.mako.v2.SearchResult search_result = 57 [json_name = "searchResult"];</code>
    */
   @java.lang.Override
   public boolean hasSearchResult() {
     return bodyCase_ == 57;
   }
   /**
-   * <code>.mako.v2.SearchResult search_result = 57;</code>
+   * <code>.mako.v2.SearchResult search_result = 57 [json_name = "searchResult"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.SearchResult getSearchResult() {
@@ -2532,7 +2532,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.SearchResult.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.SearchResult search_result = 57;</code>
+   * <code>.mako.v2.SearchResult search_result = 57 [json_name = "searchResult"];</code>
    */
   private void setSearchResult(dev.ironpark.mako.v2.SearchResult value) {
     java.util.Objects.requireNonNull(value);
@@ -2540,7 +2540,7 @@ public  final class Envelope extends
     bodyCase_ = 57;
   }
   /**
-   * <code>.mako.v2.SearchResult search_result = 57;</code>
+   * <code>.mako.v2.SearchResult search_result = 57 [json_name = "searchResult"];</code>
    */
   private void mergeSearchResult(dev.ironpark.mako.v2.SearchResult value) {
     java.util.Objects.requireNonNull(value);
@@ -2554,7 +2554,7 @@ public  final class Envelope extends
     bodyCase_ = 57;
   }
   /**
-   * <code>.mako.v2.SearchResult search_result = 57;</code>
+   * <code>.mako.v2.SearchResult search_result = 57 [json_name = "searchResult"];</code>
    */
   private void clearSearchResult() {
     if (bodyCase_ == 57) {
@@ -2565,14 +2565,14 @@ public  final class Envelope extends
 
   public static final int STAGE_FILE_FIELD_NUMBER = 58;
   /**
-   * <code>.mako.v2.StageFile stage_file = 58;</code>
+   * <code>.mako.v2.StageFile stage_file = 58 [json_name = "stageFile"];</code>
    */
   @java.lang.Override
   public boolean hasStageFile() {
     return bodyCase_ == 58;
   }
   /**
-   * <code>.mako.v2.StageFile stage_file = 58;</code>
+   * <code>.mako.v2.StageFile stage_file = 58 [json_name = "stageFile"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.StageFile getStageFile() {
@@ -2582,7 +2582,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.StageFile.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.StageFile stage_file = 58;</code>
+   * <code>.mako.v2.StageFile stage_file = 58 [json_name = "stageFile"];</code>
    */
   private void setStageFile(dev.ironpark.mako.v2.StageFile value) {
     java.util.Objects.requireNonNull(value);
@@ -2590,7 +2590,7 @@ public  final class Envelope extends
     bodyCase_ = 58;
   }
   /**
-   * <code>.mako.v2.StageFile stage_file = 58;</code>
+   * <code>.mako.v2.StageFile stage_file = 58 [json_name = "stageFile"];</code>
    */
   private void mergeStageFile(dev.ironpark.mako.v2.StageFile value) {
     java.util.Objects.requireNonNull(value);
@@ -2604,7 +2604,7 @@ public  final class Envelope extends
     bodyCase_ = 58;
   }
   /**
-   * <code>.mako.v2.StageFile stage_file = 58;</code>
+   * <code>.mako.v2.StageFile stage_file = 58 [json_name = "stageFile"];</code>
    */
   private void clearStageFile() {
     if (bodyCase_ == 58) {
@@ -2615,14 +2615,14 @@ public  final class Envelope extends
 
   public static final int STAGED_FIELD_NUMBER = 59;
   /**
-   * <code>.mako.v2.Staged staged = 59;</code>
+   * <code>.mako.v2.Staged staged = 59 [json_name = "staged"];</code>
    */
   @java.lang.Override
   public boolean hasStaged() {
     return bodyCase_ == 59;
   }
   /**
-   * <code>.mako.v2.Staged staged = 59;</code>
+   * <code>.mako.v2.Staged staged = 59 [json_name = "staged"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Staged getStaged() {
@@ -2632,7 +2632,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Staged.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Staged staged = 59;</code>
+   * <code>.mako.v2.Staged staged = 59 [json_name = "staged"];</code>
    */
   private void setStaged(dev.ironpark.mako.v2.Staged value) {
     java.util.Objects.requireNonNull(value);
@@ -2640,7 +2640,7 @@ public  final class Envelope extends
     bodyCase_ = 59;
   }
   /**
-   * <code>.mako.v2.Staged staged = 59;</code>
+   * <code>.mako.v2.Staged staged = 59 [json_name = "staged"];</code>
    */
   private void mergeStaged(dev.ironpark.mako.v2.Staged value) {
     java.util.Objects.requireNonNull(value);
@@ -2654,7 +2654,7 @@ public  final class Envelope extends
     bodyCase_ = 59;
   }
   /**
-   * <code>.mako.v2.Staged staged = 59;</code>
+   * <code>.mako.v2.Staged staged = 59 [json_name = "staged"];</code>
    */
   private void clearStaged() {
     if (bodyCase_ == 59) {
@@ -2665,14 +2665,14 @@ public  final class Envelope extends
 
   public static final int TUNNEL_FIELD_NUMBER = 90;
   /**
-   * <code>.mako.v2.Tunnel tunnel = 90;</code>
+   * <code>.mako.v2.Tunnel tunnel = 90 [json_name = "tunnel"];</code>
    */
   @java.lang.Override
   public boolean hasTunnel() {
     return bodyCase_ == 90;
   }
   /**
-   * <code>.mako.v2.Tunnel tunnel = 90;</code>
+   * <code>.mako.v2.Tunnel tunnel = 90 [json_name = "tunnel"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Tunnel getTunnel() {
@@ -2682,7 +2682,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Tunnel.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Tunnel tunnel = 90;</code>
+   * <code>.mako.v2.Tunnel tunnel = 90 [json_name = "tunnel"];</code>
    */
   private void setTunnel(dev.ironpark.mako.v2.Tunnel value) {
     java.util.Objects.requireNonNull(value);
@@ -2690,7 +2690,7 @@ public  final class Envelope extends
     bodyCase_ = 90;
   }
   /**
-   * <code>.mako.v2.Tunnel tunnel = 90;</code>
+   * <code>.mako.v2.Tunnel tunnel = 90 [json_name = "tunnel"];</code>
    */
   private void mergeTunnel(dev.ironpark.mako.v2.Tunnel value) {
     java.util.Objects.requireNonNull(value);
@@ -2704,7 +2704,7 @@ public  final class Envelope extends
     bodyCase_ = 90;
   }
   /**
-   * <code>.mako.v2.Tunnel tunnel = 90;</code>
+   * <code>.mako.v2.Tunnel tunnel = 90 [json_name = "tunnel"];</code>
    */
   private void clearTunnel() {
     if (bodyCase_ == 90) {
@@ -2715,14 +2715,14 @@ public  final class Envelope extends
 
   public static final int TUNNELED_FIELD_NUMBER = 91;
   /**
-   * <code>.mako.v2.Tunneled tunneled = 91;</code>
+   * <code>.mako.v2.Tunneled tunneled = 91 [json_name = "tunneled"];</code>
    */
   @java.lang.Override
   public boolean hasTunneled() {
     return bodyCase_ == 91;
   }
   /**
-   * <code>.mako.v2.Tunneled tunneled = 91;</code>
+   * <code>.mako.v2.Tunneled tunneled = 91 [json_name = "tunneled"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Tunneled getTunneled() {
@@ -2732,7 +2732,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Tunneled.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Tunneled tunneled = 91;</code>
+   * <code>.mako.v2.Tunneled tunneled = 91 [json_name = "tunneled"];</code>
    */
   private void setTunneled(dev.ironpark.mako.v2.Tunneled value) {
     java.util.Objects.requireNonNull(value);
@@ -2740,7 +2740,7 @@ public  final class Envelope extends
     bodyCase_ = 91;
   }
   /**
-   * <code>.mako.v2.Tunneled tunneled = 91;</code>
+   * <code>.mako.v2.Tunneled tunneled = 91 [json_name = "tunneled"];</code>
    */
   private void mergeTunneled(dev.ironpark.mako.v2.Tunneled value) {
     java.util.Objects.requireNonNull(value);
@@ -2754,7 +2754,7 @@ public  final class Envelope extends
     bodyCase_ = 91;
   }
   /**
-   * <code>.mako.v2.Tunneled tunneled = 91;</code>
+   * <code>.mako.v2.Tunneled tunneled = 91 [json_name = "tunneled"];</code>
    */
   private void clearTunneled() {
     if (bodyCase_ == 91) {
@@ -2769,7 +2769,7 @@ public  final class Envelope extends
    * Git.
    * </pre>
    *
-   * <code>.mako.v2.GitStatus git_status = 60;</code>
+   * <code>.mako.v2.GitStatus git_status = 60 [json_name = "gitStatus"];</code>
    */
   @java.lang.Override
   public boolean hasGitStatus() {
@@ -2780,7 +2780,7 @@ public  final class Envelope extends
    * Git.
    * </pre>
    *
-   * <code>.mako.v2.GitStatus git_status = 60;</code>
+   * <code>.mako.v2.GitStatus git_status = 60 [json_name = "gitStatus"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.GitStatus getGitStatus() {
@@ -2794,7 +2794,7 @@ public  final class Envelope extends
    * Git.
    * </pre>
    *
-   * <code>.mako.v2.GitStatus git_status = 60;</code>
+   * <code>.mako.v2.GitStatus git_status = 60 [json_name = "gitStatus"];</code>
    */
   private void setGitStatus(dev.ironpark.mako.v2.GitStatus value) {
     java.util.Objects.requireNonNull(value);
@@ -2806,7 +2806,7 @@ public  final class Envelope extends
    * Git.
    * </pre>
    *
-   * <code>.mako.v2.GitStatus git_status = 60;</code>
+   * <code>.mako.v2.GitStatus git_status = 60 [json_name = "gitStatus"];</code>
    */
   private void mergeGitStatus(dev.ironpark.mako.v2.GitStatus value) {
     java.util.Objects.requireNonNull(value);
@@ -2824,7 +2824,7 @@ public  final class Envelope extends
    * Git.
    * </pre>
    *
-   * <code>.mako.v2.GitStatus git_status = 60;</code>
+   * <code>.mako.v2.GitStatus git_status = 60 [json_name = "gitStatus"];</code>
    */
   private void clearGitStatus() {
     if (bodyCase_ == 60) {
@@ -2835,14 +2835,14 @@ public  final class Envelope extends
 
   public static final int GIT_CHANGES_FIELD_NUMBER = 61;
   /**
-   * <code>.mako.v2.GitChanges git_changes = 61;</code>
+   * <code>.mako.v2.GitChanges git_changes = 61 [json_name = "gitChanges"];</code>
    */
   @java.lang.Override
   public boolean hasGitChanges() {
     return bodyCase_ == 61;
   }
   /**
-   * <code>.mako.v2.GitChanges git_changes = 61;</code>
+   * <code>.mako.v2.GitChanges git_changes = 61 [json_name = "gitChanges"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.GitChanges getGitChanges() {
@@ -2852,7 +2852,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.GitChanges.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.GitChanges git_changes = 61;</code>
+   * <code>.mako.v2.GitChanges git_changes = 61 [json_name = "gitChanges"];</code>
    */
   private void setGitChanges(dev.ironpark.mako.v2.GitChanges value) {
     java.util.Objects.requireNonNull(value);
@@ -2860,7 +2860,7 @@ public  final class Envelope extends
     bodyCase_ = 61;
   }
   /**
-   * <code>.mako.v2.GitChanges git_changes = 61;</code>
+   * <code>.mako.v2.GitChanges git_changes = 61 [json_name = "gitChanges"];</code>
    */
   private void mergeGitChanges(dev.ironpark.mako.v2.GitChanges value) {
     java.util.Objects.requireNonNull(value);
@@ -2874,7 +2874,7 @@ public  final class Envelope extends
     bodyCase_ = 61;
   }
   /**
-   * <code>.mako.v2.GitChanges git_changes = 61;</code>
+   * <code>.mako.v2.GitChanges git_changes = 61 [json_name = "gitChanges"];</code>
    */
   private void clearGitChanges() {
     if (bodyCase_ == 61) {
@@ -2885,14 +2885,14 @@ public  final class Envelope extends
 
   public static final int GIT_DIFF_FIELD_NUMBER = 62;
   /**
-   * <code>.mako.v2.GitDiff git_diff = 62;</code>
+   * <code>.mako.v2.GitDiff git_diff = 62 [json_name = "gitDiff"];</code>
    */
   @java.lang.Override
   public boolean hasGitDiff() {
     return bodyCase_ == 62;
   }
   /**
-   * <code>.mako.v2.GitDiff git_diff = 62;</code>
+   * <code>.mako.v2.GitDiff git_diff = 62 [json_name = "gitDiff"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.GitDiff getGitDiff() {
@@ -2902,7 +2902,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.GitDiff.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.GitDiff git_diff = 62;</code>
+   * <code>.mako.v2.GitDiff git_diff = 62 [json_name = "gitDiff"];</code>
    */
   private void setGitDiff(dev.ironpark.mako.v2.GitDiff value) {
     java.util.Objects.requireNonNull(value);
@@ -2910,7 +2910,7 @@ public  final class Envelope extends
     bodyCase_ = 62;
   }
   /**
-   * <code>.mako.v2.GitDiff git_diff = 62;</code>
+   * <code>.mako.v2.GitDiff git_diff = 62 [json_name = "gitDiff"];</code>
    */
   private void mergeGitDiff(dev.ironpark.mako.v2.GitDiff value) {
     java.util.Objects.requireNonNull(value);
@@ -2924,7 +2924,7 @@ public  final class Envelope extends
     bodyCase_ = 62;
   }
   /**
-   * <code>.mako.v2.GitDiff git_diff = 62;</code>
+   * <code>.mako.v2.GitDiff git_diff = 62 [json_name = "gitDiff"];</code>
    */
   private void clearGitDiff() {
     if (bodyCase_ == 62) {
@@ -2935,14 +2935,14 @@ public  final class Envelope extends
 
   public static final int DIFF_FIELD_NUMBER = 63;
   /**
-   * <code>.mako.v2.Diff diff = 63;</code>
+   * <code>.mako.v2.Diff diff = 63 [json_name = "diff"];</code>
    */
   @java.lang.Override
   public boolean hasDiff() {
     return bodyCase_ == 63;
   }
   /**
-   * <code>.mako.v2.Diff diff = 63;</code>
+   * <code>.mako.v2.Diff diff = 63 [json_name = "diff"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Diff getDiff() {
@@ -2952,7 +2952,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Diff.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Diff diff = 63;</code>
+   * <code>.mako.v2.Diff diff = 63 [json_name = "diff"];</code>
    */
   private void setDiff(dev.ironpark.mako.v2.Diff value) {
     java.util.Objects.requireNonNull(value);
@@ -2960,7 +2960,7 @@ public  final class Envelope extends
     bodyCase_ = 63;
   }
   /**
-   * <code>.mako.v2.Diff diff = 63;</code>
+   * <code>.mako.v2.Diff diff = 63 [json_name = "diff"];</code>
    */
   private void mergeDiff(dev.ironpark.mako.v2.Diff value) {
     java.util.Objects.requireNonNull(value);
@@ -2974,7 +2974,7 @@ public  final class Envelope extends
     bodyCase_ = 63;
   }
   /**
-   * <code>.mako.v2.Diff diff = 63;</code>
+   * <code>.mako.v2.Diff diff = 63 [json_name = "diff"];</code>
    */
   private void clearDiff() {
     if (bodyCase_ == 63) {
@@ -2985,14 +2985,14 @@ public  final class Envelope extends
 
   public static final int GIT_LOG_FIELD_NUMBER = 64;
   /**
-   * <code>.mako.v2.GitLog git_log = 64;</code>
+   * <code>.mako.v2.GitLog git_log = 64 [json_name = "gitLog"];</code>
    */
   @java.lang.Override
   public boolean hasGitLog() {
     return bodyCase_ == 64;
   }
   /**
-   * <code>.mako.v2.GitLog git_log = 64;</code>
+   * <code>.mako.v2.GitLog git_log = 64 [json_name = "gitLog"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.GitLog getGitLog() {
@@ -3002,7 +3002,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.GitLog.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.GitLog git_log = 64;</code>
+   * <code>.mako.v2.GitLog git_log = 64 [json_name = "gitLog"];</code>
    */
   private void setGitLog(dev.ironpark.mako.v2.GitLog value) {
     java.util.Objects.requireNonNull(value);
@@ -3010,7 +3010,7 @@ public  final class Envelope extends
     bodyCase_ = 64;
   }
   /**
-   * <code>.mako.v2.GitLog git_log = 64;</code>
+   * <code>.mako.v2.GitLog git_log = 64 [json_name = "gitLog"];</code>
    */
   private void mergeGitLog(dev.ironpark.mako.v2.GitLog value) {
     java.util.Objects.requireNonNull(value);
@@ -3024,7 +3024,7 @@ public  final class Envelope extends
     bodyCase_ = 64;
   }
   /**
-   * <code>.mako.v2.GitLog git_log = 64;</code>
+   * <code>.mako.v2.GitLog git_log = 64 [json_name = "gitLog"];</code>
    */
   private void clearGitLog() {
     if (bodyCase_ == 64) {
@@ -3035,14 +3035,14 @@ public  final class Envelope extends
 
   public static final int GIT_HISTORY_FIELD_NUMBER = 65;
   /**
-   * <code>.mako.v2.GitHistory git_history = 65;</code>
+   * <code>.mako.v2.GitHistory git_history = 65 [json_name = "gitHistory"];</code>
    */
   @java.lang.Override
   public boolean hasGitHistory() {
     return bodyCase_ == 65;
   }
   /**
-   * <code>.mako.v2.GitHistory git_history = 65;</code>
+   * <code>.mako.v2.GitHistory git_history = 65 [json_name = "gitHistory"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.GitHistory getGitHistory() {
@@ -3052,7 +3052,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.GitHistory.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.GitHistory git_history = 65;</code>
+   * <code>.mako.v2.GitHistory git_history = 65 [json_name = "gitHistory"];</code>
    */
   private void setGitHistory(dev.ironpark.mako.v2.GitHistory value) {
     java.util.Objects.requireNonNull(value);
@@ -3060,7 +3060,7 @@ public  final class Envelope extends
     bodyCase_ = 65;
   }
   /**
-   * <code>.mako.v2.GitHistory git_history = 65;</code>
+   * <code>.mako.v2.GitHistory git_history = 65 [json_name = "gitHistory"];</code>
    */
   private void mergeGitHistory(dev.ironpark.mako.v2.GitHistory value) {
     java.util.Objects.requireNonNull(value);
@@ -3074,7 +3074,7 @@ public  final class Envelope extends
     bodyCase_ = 65;
   }
   /**
-   * <code>.mako.v2.GitHistory git_history = 65;</code>
+   * <code>.mako.v2.GitHistory git_history = 65 [json_name = "gitHistory"];</code>
    */
   private void clearGitHistory() {
     if (bodyCase_ == 65) {
@@ -3085,14 +3085,14 @@ public  final class Envelope extends
 
   public static final int GIT_SHOW_FIELD_NUMBER = 66;
   /**
-   * <code>.mako.v2.GitShow git_show = 66;</code>
+   * <code>.mako.v2.GitShow git_show = 66 [json_name = "gitShow"];</code>
    */
   @java.lang.Override
   public boolean hasGitShow() {
     return bodyCase_ == 66;
   }
   /**
-   * <code>.mako.v2.GitShow git_show = 66;</code>
+   * <code>.mako.v2.GitShow git_show = 66 [json_name = "gitShow"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.GitShow getGitShow() {
@@ -3102,7 +3102,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.GitShow.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.GitShow git_show = 66;</code>
+   * <code>.mako.v2.GitShow git_show = 66 [json_name = "gitShow"];</code>
    */
   private void setGitShow(dev.ironpark.mako.v2.GitShow value) {
     java.util.Objects.requireNonNull(value);
@@ -3110,7 +3110,7 @@ public  final class Envelope extends
     bodyCase_ = 66;
   }
   /**
-   * <code>.mako.v2.GitShow git_show = 66;</code>
+   * <code>.mako.v2.GitShow git_show = 66 [json_name = "gitShow"];</code>
    */
   private void mergeGitShow(dev.ironpark.mako.v2.GitShow value) {
     java.util.Objects.requireNonNull(value);
@@ -3124,7 +3124,7 @@ public  final class Envelope extends
     bodyCase_ = 66;
   }
   /**
-   * <code>.mako.v2.GitShow git_show = 66;</code>
+   * <code>.mako.v2.GitShow git_show = 66 [json_name = "gitShow"];</code>
    */
   private void clearGitShow() {
     if (bodyCase_ == 66) {
@@ -3135,14 +3135,14 @@ public  final class Envelope extends
 
   public static final int GIT_COMMIT_INFO_FIELD_NUMBER = 67;
   /**
-   * <code>.mako.v2.GitCommitInfo git_commit_info = 67;</code>
+   * <code>.mako.v2.GitCommitInfo git_commit_info = 67 [json_name = "gitCommitInfo"];</code>
    */
   @java.lang.Override
   public boolean hasGitCommitInfo() {
     return bodyCase_ == 67;
   }
   /**
-   * <code>.mako.v2.GitCommitInfo git_commit_info = 67;</code>
+   * <code>.mako.v2.GitCommitInfo git_commit_info = 67 [json_name = "gitCommitInfo"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.GitCommitInfo getGitCommitInfo() {
@@ -3152,7 +3152,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.GitCommitInfo.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.GitCommitInfo git_commit_info = 67;</code>
+   * <code>.mako.v2.GitCommitInfo git_commit_info = 67 [json_name = "gitCommitInfo"];</code>
    */
   private void setGitCommitInfo(dev.ironpark.mako.v2.GitCommitInfo value) {
     java.util.Objects.requireNonNull(value);
@@ -3160,7 +3160,7 @@ public  final class Envelope extends
     bodyCase_ = 67;
   }
   /**
-   * <code>.mako.v2.GitCommitInfo git_commit_info = 67;</code>
+   * <code>.mako.v2.GitCommitInfo git_commit_info = 67 [json_name = "gitCommitInfo"];</code>
    */
   private void mergeGitCommitInfo(dev.ironpark.mako.v2.GitCommitInfo value) {
     java.util.Objects.requireNonNull(value);
@@ -3174,7 +3174,7 @@ public  final class Envelope extends
     bodyCase_ = 67;
   }
   /**
-   * <code>.mako.v2.GitCommitInfo git_commit_info = 67;</code>
+   * <code>.mako.v2.GitCommitInfo git_commit_info = 67 [json_name = "gitCommitInfo"];</code>
    */
   private void clearGitCommitInfo() {
     if (bodyCase_ == 67) {
@@ -3185,14 +3185,14 @@ public  final class Envelope extends
 
   public static final int GIT_RUN_FIELD_NUMBER = 68;
   /**
-   * <code>.mako.v2.GitRun git_run = 68;</code>
+   * <code>.mako.v2.GitRun git_run = 68 [json_name = "gitRun"];</code>
    */
   @java.lang.Override
   public boolean hasGitRun() {
     return bodyCase_ == 68;
   }
   /**
-   * <code>.mako.v2.GitRun git_run = 68;</code>
+   * <code>.mako.v2.GitRun git_run = 68 [json_name = "gitRun"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.GitRun getGitRun() {
@@ -3202,7 +3202,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.GitRun.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.GitRun git_run = 68;</code>
+   * <code>.mako.v2.GitRun git_run = 68 [json_name = "gitRun"];</code>
    */
   private void setGitRun(dev.ironpark.mako.v2.GitRun value) {
     java.util.Objects.requireNonNull(value);
@@ -3210,7 +3210,7 @@ public  final class Envelope extends
     bodyCase_ = 68;
   }
   /**
-   * <code>.mako.v2.GitRun git_run = 68;</code>
+   * <code>.mako.v2.GitRun git_run = 68 [json_name = "gitRun"];</code>
    */
   private void mergeGitRun(dev.ironpark.mako.v2.GitRun value) {
     java.util.Objects.requireNonNull(value);
@@ -3224,7 +3224,7 @@ public  final class Envelope extends
     bodyCase_ = 68;
   }
   /**
-   * <code>.mako.v2.GitRun git_run = 68;</code>
+   * <code>.mako.v2.GitRun git_run = 68 [json_name = "gitRun"];</code>
    */
   private void clearGitRun() {
     if (bodyCase_ == 68) {
@@ -3235,14 +3235,14 @@ public  final class Envelope extends
 
   public static final int GIT_RESULT_FIELD_NUMBER = 69;
   /**
-   * <code>.mako.v2.GitResult git_result = 69;</code>
+   * <code>.mako.v2.GitResult git_result = 69 [json_name = "gitResult"];</code>
    */
   @java.lang.Override
   public boolean hasGitResult() {
     return bodyCase_ == 69;
   }
   /**
-   * <code>.mako.v2.GitResult git_result = 69;</code>
+   * <code>.mako.v2.GitResult git_result = 69 [json_name = "gitResult"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.GitResult getGitResult() {
@@ -3252,7 +3252,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.GitResult.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.GitResult git_result = 69;</code>
+   * <code>.mako.v2.GitResult git_result = 69 [json_name = "gitResult"];</code>
    */
   private void setGitResult(dev.ironpark.mako.v2.GitResult value) {
     java.util.Objects.requireNonNull(value);
@@ -3260,7 +3260,7 @@ public  final class Envelope extends
     bodyCase_ = 69;
   }
   /**
-   * <code>.mako.v2.GitResult git_result = 69;</code>
+   * <code>.mako.v2.GitResult git_result = 69 [json_name = "gitResult"];</code>
    */
   private void mergeGitResult(dev.ironpark.mako.v2.GitResult value) {
     java.util.Objects.requireNonNull(value);
@@ -3274,7 +3274,7 @@ public  final class Envelope extends
     bodyCase_ = 69;
   }
   /**
-   * <code>.mako.v2.GitResult git_result = 69;</code>
+   * <code>.mako.v2.GitResult git_result = 69 [json_name = "gitResult"];</code>
    */
   private void clearGitResult() {
     if (bodyCase_ == 69) {
@@ -3289,7 +3289,7 @@ public  final class Envelope extends
    * An agent's conversation.
    * </pre>
    *
-   * <code>.mako.v2.ReadChat read_chat = 70;</code>
+   * <code>.mako.v2.ReadChat read_chat = 70 [json_name = "readChat"];</code>
    */
   @java.lang.Override
   public boolean hasReadChat() {
@@ -3300,7 +3300,7 @@ public  final class Envelope extends
    * An agent's conversation.
    * </pre>
    *
-   * <code>.mako.v2.ReadChat read_chat = 70;</code>
+   * <code>.mako.v2.ReadChat read_chat = 70 [json_name = "readChat"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.ReadChat getReadChat() {
@@ -3314,7 +3314,7 @@ public  final class Envelope extends
    * An agent's conversation.
    * </pre>
    *
-   * <code>.mako.v2.ReadChat read_chat = 70;</code>
+   * <code>.mako.v2.ReadChat read_chat = 70 [json_name = "readChat"];</code>
    */
   private void setReadChat(dev.ironpark.mako.v2.ReadChat value) {
     java.util.Objects.requireNonNull(value);
@@ -3326,7 +3326,7 @@ public  final class Envelope extends
    * An agent's conversation.
    * </pre>
    *
-   * <code>.mako.v2.ReadChat read_chat = 70;</code>
+   * <code>.mako.v2.ReadChat read_chat = 70 [json_name = "readChat"];</code>
    */
   private void mergeReadChat(dev.ironpark.mako.v2.ReadChat value) {
     java.util.Objects.requireNonNull(value);
@@ -3344,7 +3344,7 @@ public  final class Envelope extends
    * An agent's conversation.
    * </pre>
    *
-   * <code>.mako.v2.ReadChat read_chat = 70;</code>
+   * <code>.mako.v2.ReadChat read_chat = 70 [json_name = "readChat"];</code>
    */
   private void clearReadChat() {
     if (bodyCase_ == 70) {
@@ -3355,14 +3355,14 @@ public  final class Envelope extends
 
   public static final int CHAT_FIELD_NUMBER = 71;
   /**
-   * <code>.mako.v2.Chat chat = 71;</code>
+   * <code>.mako.v2.Chat chat = 71 [json_name = "chat"];</code>
    */
   @java.lang.Override
   public boolean hasChat() {
     return bodyCase_ == 71;
   }
   /**
-   * <code>.mako.v2.Chat chat = 71;</code>
+   * <code>.mako.v2.Chat chat = 71 [json_name = "chat"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Chat getChat() {
@@ -3372,7 +3372,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Chat.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Chat chat = 71;</code>
+   * <code>.mako.v2.Chat chat = 71 [json_name = "chat"];</code>
    */
   private void setChat(dev.ironpark.mako.v2.Chat value) {
     java.util.Objects.requireNonNull(value);
@@ -3380,7 +3380,7 @@ public  final class Envelope extends
     bodyCase_ = 71;
   }
   /**
-   * <code>.mako.v2.Chat chat = 71;</code>
+   * <code>.mako.v2.Chat chat = 71 [json_name = "chat"];</code>
    */
   private void mergeChat(dev.ironpark.mako.v2.Chat value) {
     java.util.Objects.requireNonNull(value);
@@ -3394,7 +3394,7 @@ public  final class Envelope extends
     bodyCase_ = 71;
   }
   /**
-   * <code>.mako.v2.Chat chat = 71;</code>
+   * <code>.mako.v2.Chat chat = 71 [json_name = "chat"];</code>
    */
   private void clearChat() {
     if (bodyCase_ == 71) {
@@ -3405,14 +3405,14 @@ public  final class Envelope extends
 
   public static final int READ_PROJECT_AGENTS_FIELD_NUMBER = 72;
   /**
-   * <code>.mako.v2.ReadProjectAgents read_project_agents = 72;</code>
+   * <code>.mako.v2.ReadProjectAgents read_project_agents = 72 [json_name = "readProjectAgents"];</code>
    */
   @java.lang.Override
   public boolean hasReadProjectAgents() {
     return bodyCase_ == 72;
   }
   /**
-   * <code>.mako.v2.ReadProjectAgents read_project_agents = 72;</code>
+   * <code>.mako.v2.ReadProjectAgents read_project_agents = 72 [json_name = "readProjectAgents"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.ReadProjectAgents getReadProjectAgents() {
@@ -3422,7 +3422,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.ReadProjectAgents.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.ReadProjectAgents read_project_agents = 72;</code>
+   * <code>.mako.v2.ReadProjectAgents read_project_agents = 72 [json_name = "readProjectAgents"];</code>
    */
   private void setReadProjectAgents(dev.ironpark.mako.v2.ReadProjectAgents value) {
     java.util.Objects.requireNonNull(value);
@@ -3430,7 +3430,7 @@ public  final class Envelope extends
     bodyCase_ = 72;
   }
   /**
-   * <code>.mako.v2.ReadProjectAgents read_project_agents = 72;</code>
+   * <code>.mako.v2.ReadProjectAgents read_project_agents = 72 [json_name = "readProjectAgents"];</code>
    */
   private void mergeReadProjectAgents(dev.ironpark.mako.v2.ReadProjectAgents value) {
     java.util.Objects.requireNonNull(value);
@@ -3444,7 +3444,7 @@ public  final class Envelope extends
     bodyCase_ = 72;
   }
   /**
-   * <code>.mako.v2.ReadProjectAgents read_project_agents = 72;</code>
+   * <code>.mako.v2.ReadProjectAgents read_project_agents = 72 [json_name = "readProjectAgents"];</code>
    */
   private void clearReadProjectAgents() {
     if (bodyCase_ == 72) {
@@ -3455,14 +3455,14 @@ public  final class Envelope extends
 
   public static final int PROJECT_AGENTS_FIELD_NUMBER = 73;
   /**
-   * <code>.mako.v2.ProjectAgents project_agents = 73;</code>
+   * <code>.mako.v2.ProjectAgents project_agents = 73 [json_name = "projectAgents"];</code>
    */
   @java.lang.Override
   public boolean hasProjectAgents() {
     return bodyCase_ == 73;
   }
   /**
-   * <code>.mako.v2.ProjectAgents project_agents = 73;</code>
+   * <code>.mako.v2.ProjectAgents project_agents = 73 [json_name = "projectAgents"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.ProjectAgents getProjectAgents() {
@@ -3472,7 +3472,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.ProjectAgents.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.ProjectAgents project_agents = 73;</code>
+   * <code>.mako.v2.ProjectAgents project_agents = 73 [json_name = "projectAgents"];</code>
    */
   private void setProjectAgents(dev.ironpark.mako.v2.ProjectAgents value) {
     java.util.Objects.requireNonNull(value);
@@ -3480,7 +3480,7 @@ public  final class Envelope extends
     bodyCase_ = 73;
   }
   /**
-   * <code>.mako.v2.ProjectAgents project_agents = 73;</code>
+   * <code>.mako.v2.ProjectAgents project_agents = 73 [json_name = "projectAgents"];</code>
    */
   private void mergeProjectAgents(dev.ironpark.mako.v2.ProjectAgents value) {
     java.util.Objects.requireNonNull(value);
@@ -3494,7 +3494,7 @@ public  final class Envelope extends
     bodyCase_ = 73;
   }
   /**
-   * <code>.mako.v2.ProjectAgents project_agents = 73;</code>
+   * <code>.mako.v2.ProjectAgents project_agents = 73 [json_name = "projectAgents"];</code>
    */
   private void clearProjectAgents() {
     if (bodyCase_ == 73) {
@@ -3505,14 +3505,14 @@ public  final class Envelope extends
 
   public static final int SET_PROJECTS_FIELD_NUMBER = 74;
   /**
-   * <code>.mako.v2.SetProjects set_projects = 74;</code>
+   * <code>.mako.v2.SetProjects set_projects = 74 [json_name = "setProjects"];</code>
    */
   @java.lang.Override
   public boolean hasSetProjects() {
     return bodyCase_ == 74;
   }
   /**
-   * <code>.mako.v2.SetProjects set_projects = 74;</code>
+   * <code>.mako.v2.SetProjects set_projects = 74 [json_name = "setProjects"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.SetProjects getSetProjects() {
@@ -3522,7 +3522,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.SetProjects.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.SetProjects set_projects = 74;</code>
+   * <code>.mako.v2.SetProjects set_projects = 74 [json_name = "setProjects"];</code>
    */
   private void setSetProjects(dev.ironpark.mako.v2.SetProjects value) {
     java.util.Objects.requireNonNull(value);
@@ -3530,7 +3530,7 @@ public  final class Envelope extends
     bodyCase_ = 74;
   }
   /**
-   * <code>.mako.v2.SetProjects set_projects = 74;</code>
+   * <code>.mako.v2.SetProjects set_projects = 74 [json_name = "setProjects"];</code>
    */
   private void mergeSetProjects(dev.ironpark.mako.v2.SetProjects value) {
     java.util.Objects.requireNonNull(value);
@@ -3544,7 +3544,7 @@ public  final class Envelope extends
     bodyCase_ = 74;
   }
   /**
-   * <code>.mako.v2.SetProjects set_projects = 74;</code>
+   * <code>.mako.v2.SetProjects set_projects = 74 [json_name = "setProjects"];</code>
    */
   private void clearSetProjects() {
     if (bodyCase_ == 74) {
@@ -3555,14 +3555,14 @@ public  final class Envelope extends
 
   public static final int PROJECTS_FIELD_NUMBER = 75;
   /**
-   * <code>.mako.v2.Projects projects = 75;</code>
+   * <code>.mako.v2.Projects projects = 75 [json_name = "projects"];</code>
    */
   @java.lang.Override
   public boolean hasProjects() {
     return bodyCase_ == 75;
   }
   /**
-   * <code>.mako.v2.Projects projects = 75;</code>
+   * <code>.mako.v2.Projects projects = 75 [json_name = "projects"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Projects getProjects() {
@@ -3572,7 +3572,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Projects.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Projects projects = 75;</code>
+   * <code>.mako.v2.Projects projects = 75 [json_name = "projects"];</code>
    */
   private void setProjects(dev.ironpark.mako.v2.Projects value) {
     java.util.Objects.requireNonNull(value);
@@ -3580,7 +3580,7 @@ public  final class Envelope extends
     bodyCase_ = 75;
   }
   /**
-   * <code>.mako.v2.Projects projects = 75;</code>
+   * <code>.mako.v2.Projects projects = 75 [json_name = "projects"];</code>
    */
   private void mergeProjects(dev.ironpark.mako.v2.Projects value) {
     java.util.Objects.requireNonNull(value);
@@ -3594,7 +3594,7 @@ public  final class Envelope extends
     bodyCase_ = 75;
   }
   /**
-   * <code>.mako.v2.Projects projects = 75;</code>
+   * <code>.mako.v2.Projects projects = 75 [json_name = "projects"];</code>
    */
   private void clearProjects() {
     if (bodyCase_ == 75) {
@@ -3605,14 +3605,14 @@ public  final class Envelope extends
 
   public static final int RELAY_AGENT_MESSAGE_FIELD_NUMBER = 76;
   /**
-   * <code>.mako.v2.RelayAgentMessage relay_agent_message = 76;</code>
+   * <code>.mako.v2.RelayAgentMessage relay_agent_message = 76 [json_name = "relayAgentMessage"];</code>
    */
   @java.lang.Override
   public boolean hasRelayAgentMessage() {
     return bodyCase_ == 76;
   }
   /**
-   * <code>.mako.v2.RelayAgentMessage relay_agent_message = 76;</code>
+   * <code>.mako.v2.RelayAgentMessage relay_agent_message = 76 [json_name = "relayAgentMessage"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.RelayAgentMessage getRelayAgentMessage() {
@@ -3622,7 +3622,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.RelayAgentMessage.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.RelayAgentMessage relay_agent_message = 76;</code>
+   * <code>.mako.v2.RelayAgentMessage relay_agent_message = 76 [json_name = "relayAgentMessage"];</code>
    */
   private void setRelayAgentMessage(dev.ironpark.mako.v2.RelayAgentMessage value) {
     java.util.Objects.requireNonNull(value);
@@ -3630,7 +3630,7 @@ public  final class Envelope extends
     bodyCase_ = 76;
   }
   /**
-   * <code>.mako.v2.RelayAgentMessage relay_agent_message = 76;</code>
+   * <code>.mako.v2.RelayAgentMessage relay_agent_message = 76 [json_name = "relayAgentMessage"];</code>
    */
   private void mergeRelayAgentMessage(dev.ironpark.mako.v2.RelayAgentMessage value) {
     java.util.Objects.requireNonNull(value);
@@ -3644,7 +3644,7 @@ public  final class Envelope extends
     bodyCase_ = 76;
   }
   /**
-   * <code>.mako.v2.RelayAgentMessage relay_agent_message = 76;</code>
+   * <code>.mako.v2.RelayAgentMessage relay_agent_message = 76 [json_name = "relayAgentMessage"];</code>
    */
   private void clearRelayAgentMessage() {
     if (bodyCase_ == 76) {
@@ -3655,14 +3655,14 @@ public  final class Envelope extends
 
   public static final int AGENT_MESSAGE_FIELD_NUMBER = 77;
   /**
-   * <code>.mako.v2.AgentMessage agent_message = 77;</code>
+   * <code>.mako.v2.AgentMessage agent_message = 77 [json_name = "agentMessage"];</code>
    */
   @java.lang.Override
   public boolean hasAgentMessage() {
     return bodyCase_ == 77;
   }
   /**
-   * <code>.mako.v2.AgentMessage agent_message = 77;</code>
+   * <code>.mako.v2.AgentMessage agent_message = 77 [json_name = "agentMessage"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.AgentMessage getAgentMessage() {
@@ -3672,7 +3672,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.AgentMessage.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.AgentMessage agent_message = 77;</code>
+   * <code>.mako.v2.AgentMessage agent_message = 77 [json_name = "agentMessage"];</code>
    */
   private void setAgentMessage(dev.ironpark.mako.v2.AgentMessage value) {
     java.util.Objects.requireNonNull(value);
@@ -3680,7 +3680,7 @@ public  final class Envelope extends
     bodyCase_ = 77;
   }
   /**
-   * <code>.mako.v2.AgentMessage agent_message = 77;</code>
+   * <code>.mako.v2.AgentMessage agent_message = 77 [json_name = "agentMessage"];</code>
    */
   private void mergeAgentMessage(dev.ironpark.mako.v2.AgentMessage value) {
     java.util.Objects.requireNonNull(value);
@@ -3694,7 +3694,7 @@ public  final class Envelope extends
     bodyCase_ = 77;
   }
   /**
-   * <code>.mako.v2.AgentMessage agent_message = 77;</code>
+   * <code>.mako.v2.AgentMessage agent_message = 77 [json_name = "agentMessage"];</code>
    */
   private void clearAgentMessage() {
     if (bodyCase_ == 77) {
@@ -3705,14 +3705,14 @@ public  final class Envelope extends
 
   public static final int WATCH_CHAT_FIELD_NUMBER = 78;
   /**
-   * <code>.mako.v2.WatchChat watch_chat = 78;</code>
+   * <code>.mako.v2.WatchChat watch_chat = 78 [json_name = "watchChat"];</code>
    */
   @java.lang.Override
   public boolean hasWatchChat() {
     return bodyCase_ == 78;
   }
   /**
-   * <code>.mako.v2.WatchChat watch_chat = 78;</code>
+   * <code>.mako.v2.WatchChat watch_chat = 78 [json_name = "watchChat"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.WatchChat getWatchChat() {
@@ -3722,7 +3722,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.WatchChat.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.WatchChat watch_chat = 78;</code>
+   * <code>.mako.v2.WatchChat watch_chat = 78 [json_name = "watchChat"];</code>
    */
   private void setWatchChat(dev.ironpark.mako.v2.WatchChat value) {
     java.util.Objects.requireNonNull(value);
@@ -3730,7 +3730,7 @@ public  final class Envelope extends
     bodyCase_ = 78;
   }
   /**
-   * <code>.mako.v2.WatchChat watch_chat = 78;</code>
+   * <code>.mako.v2.WatchChat watch_chat = 78 [json_name = "watchChat"];</code>
    */
   private void mergeWatchChat(dev.ironpark.mako.v2.WatchChat value) {
     java.util.Objects.requireNonNull(value);
@@ -3744,7 +3744,7 @@ public  final class Envelope extends
     bodyCase_ = 78;
   }
   /**
-   * <code>.mako.v2.WatchChat watch_chat = 78;</code>
+   * <code>.mako.v2.WatchChat watch_chat = 78 [json_name = "watchChat"];</code>
    */
   private void clearWatchChat() {
     if (bodyCase_ == 78) {
@@ -3755,14 +3755,14 @@ public  final class Envelope extends
 
   public static final int CHAT_LIVE_FIELD_NUMBER = 79;
   /**
-   * <code>.mako.v2.ChatLive chat_live = 79;</code>
+   * <code>.mako.v2.ChatLive chat_live = 79 [json_name = "chatLive"];</code>
    */
   @java.lang.Override
   public boolean hasChatLive() {
     return bodyCase_ == 79;
   }
   /**
-   * <code>.mako.v2.ChatLive chat_live = 79;</code>
+   * <code>.mako.v2.ChatLive chat_live = 79 [json_name = "chatLive"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.ChatLive getChatLive() {
@@ -3772,7 +3772,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.ChatLive.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.ChatLive chat_live = 79;</code>
+   * <code>.mako.v2.ChatLive chat_live = 79 [json_name = "chatLive"];</code>
    */
   private void setChatLive(dev.ironpark.mako.v2.ChatLive value) {
     java.util.Objects.requireNonNull(value);
@@ -3780,7 +3780,7 @@ public  final class Envelope extends
     bodyCase_ = 79;
   }
   /**
-   * <code>.mako.v2.ChatLive chat_live = 79;</code>
+   * <code>.mako.v2.ChatLive chat_live = 79 [json_name = "chatLive"];</code>
    */
   private void mergeChatLive(dev.ironpark.mako.v2.ChatLive value) {
     java.util.Objects.requireNonNull(value);
@@ -3794,7 +3794,7 @@ public  final class Envelope extends
     bodyCase_ = 79;
   }
   /**
-   * <code>.mako.v2.ChatLive chat_live = 79;</code>
+   * <code>.mako.v2.ChatLive chat_live = 79 [json_name = "chatLive"];</code>
    */
   private void clearChatLive() {
     if (bodyCase_ == 79) {
@@ -3809,7 +3809,7 @@ public  final class Envelope extends
    * A forge: GitHub, Forgejo or Gitea.
    * </pre>
    *
-   * <code>.mako.v2.ForgeList forge_list = 80;</code>
+   * <code>.mako.v2.ForgeList forge_list = 80 [json_name = "forgeList"];</code>
    */
   @java.lang.Override
   public boolean hasForgeList() {
@@ -3820,7 +3820,7 @@ public  final class Envelope extends
    * A forge: GitHub, Forgejo or Gitea.
    * </pre>
    *
-   * <code>.mako.v2.ForgeList forge_list = 80;</code>
+   * <code>.mako.v2.ForgeList forge_list = 80 [json_name = "forgeList"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.ForgeList getForgeList() {
@@ -3834,7 +3834,7 @@ public  final class Envelope extends
    * A forge: GitHub, Forgejo or Gitea.
    * </pre>
    *
-   * <code>.mako.v2.ForgeList forge_list = 80;</code>
+   * <code>.mako.v2.ForgeList forge_list = 80 [json_name = "forgeList"];</code>
    */
   private void setForgeList(dev.ironpark.mako.v2.ForgeList value) {
     java.util.Objects.requireNonNull(value);
@@ -3846,7 +3846,7 @@ public  final class Envelope extends
    * A forge: GitHub, Forgejo or Gitea.
    * </pre>
    *
-   * <code>.mako.v2.ForgeList forge_list = 80;</code>
+   * <code>.mako.v2.ForgeList forge_list = 80 [json_name = "forgeList"];</code>
    */
   private void mergeForgeList(dev.ironpark.mako.v2.ForgeList value) {
     java.util.Objects.requireNonNull(value);
@@ -3864,7 +3864,7 @@ public  final class Envelope extends
    * A forge: GitHub, Forgejo or Gitea.
    * </pre>
    *
-   * <code>.mako.v2.ForgeList forge_list = 80;</code>
+   * <code>.mako.v2.ForgeList forge_list = 80 [json_name = "forgeList"];</code>
    */
   private void clearForgeList() {
     if (bodyCase_ == 80) {
@@ -3875,14 +3875,14 @@ public  final class Envelope extends
 
   public static final int FORGE_ITEMS_FIELD_NUMBER = 81;
   /**
-   * <code>.mako.v2.ForgeItems forge_items = 81;</code>
+   * <code>.mako.v2.ForgeItems forge_items = 81 [json_name = "forgeItems"];</code>
    */
   @java.lang.Override
   public boolean hasForgeItems() {
     return bodyCase_ == 81;
   }
   /**
-   * <code>.mako.v2.ForgeItems forge_items = 81;</code>
+   * <code>.mako.v2.ForgeItems forge_items = 81 [json_name = "forgeItems"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.ForgeItems getForgeItems() {
@@ -3892,7 +3892,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.ForgeItems.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.ForgeItems forge_items = 81;</code>
+   * <code>.mako.v2.ForgeItems forge_items = 81 [json_name = "forgeItems"];</code>
    */
   private void setForgeItems(dev.ironpark.mako.v2.ForgeItems value) {
     java.util.Objects.requireNonNull(value);
@@ -3900,7 +3900,7 @@ public  final class Envelope extends
     bodyCase_ = 81;
   }
   /**
-   * <code>.mako.v2.ForgeItems forge_items = 81;</code>
+   * <code>.mako.v2.ForgeItems forge_items = 81 [json_name = "forgeItems"];</code>
    */
   private void mergeForgeItems(dev.ironpark.mako.v2.ForgeItems value) {
     java.util.Objects.requireNonNull(value);
@@ -3914,7 +3914,7 @@ public  final class Envelope extends
     bodyCase_ = 81;
   }
   /**
-   * <code>.mako.v2.ForgeItems forge_items = 81;</code>
+   * <code>.mako.v2.ForgeItems forge_items = 81 [json_name = "forgeItems"];</code>
    */
   private void clearForgeItems() {
     if (bodyCase_ == 81) {
@@ -3925,14 +3925,14 @@ public  final class Envelope extends
 
   public static final int FORGE_VIEW_FIELD_NUMBER = 82;
   /**
-   * <code>.mako.v2.ForgeView forge_view = 82;</code>
+   * <code>.mako.v2.ForgeView forge_view = 82 [json_name = "forgeView"];</code>
    */
   @java.lang.Override
   public boolean hasForgeView() {
     return bodyCase_ == 82;
   }
   /**
-   * <code>.mako.v2.ForgeView forge_view = 82;</code>
+   * <code>.mako.v2.ForgeView forge_view = 82 [json_name = "forgeView"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.ForgeView getForgeView() {
@@ -3942,7 +3942,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.ForgeView.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.ForgeView forge_view = 82;</code>
+   * <code>.mako.v2.ForgeView forge_view = 82 [json_name = "forgeView"];</code>
    */
   private void setForgeView(dev.ironpark.mako.v2.ForgeView value) {
     java.util.Objects.requireNonNull(value);
@@ -3950,7 +3950,7 @@ public  final class Envelope extends
     bodyCase_ = 82;
   }
   /**
-   * <code>.mako.v2.ForgeView forge_view = 82;</code>
+   * <code>.mako.v2.ForgeView forge_view = 82 [json_name = "forgeView"];</code>
    */
   private void mergeForgeView(dev.ironpark.mako.v2.ForgeView value) {
     java.util.Objects.requireNonNull(value);
@@ -3964,7 +3964,7 @@ public  final class Envelope extends
     bodyCase_ = 82;
   }
   /**
-   * <code>.mako.v2.ForgeView forge_view = 82;</code>
+   * <code>.mako.v2.ForgeView forge_view = 82 [json_name = "forgeView"];</code>
    */
   private void clearForgeView() {
     if (bodyCase_ == 82) {
@@ -3975,14 +3975,14 @@ public  final class Envelope extends
 
   public static final int FORGE_DETAIL_FIELD_NUMBER = 83;
   /**
-   * <code>.mako.v2.ForgeDetail forge_detail = 83;</code>
+   * <code>.mako.v2.ForgeDetail forge_detail = 83 [json_name = "forgeDetail"];</code>
    */
   @java.lang.Override
   public boolean hasForgeDetail() {
     return bodyCase_ == 83;
   }
   /**
-   * <code>.mako.v2.ForgeDetail forge_detail = 83;</code>
+   * <code>.mako.v2.ForgeDetail forge_detail = 83 [json_name = "forgeDetail"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.ForgeDetail getForgeDetail() {
@@ -3992,7 +3992,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.ForgeDetail.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.ForgeDetail forge_detail = 83;</code>
+   * <code>.mako.v2.ForgeDetail forge_detail = 83 [json_name = "forgeDetail"];</code>
    */
   private void setForgeDetail(dev.ironpark.mako.v2.ForgeDetail value) {
     java.util.Objects.requireNonNull(value);
@@ -4000,7 +4000,7 @@ public  final class Envelope extends
     bodyCase_ = 83;
   }
   /**
-   * <code>.mako.v2.ForgeDetail forge_detail = 83;</code>
+   * <code>.mako.v2.ForgeDetail forge_detail = 83 [json_name = "forgeDetail"];</code>
    */
   private void mergeForgeDetail(dev.ironpark.mako.v2.ForgeDetail value) {
     java.util.Objects.requireNonNull(value);
@@ -4014,7 +4014,7 @@ public  final class Envelope extends
     bodyCase_ = 83;
   }
   /**
-   * <code>.mako.v2.ForgeDetail forge_detail = 83;</code>
+   * <code>.mako.v2.ForgeDetail forge_detail = 83 [json_name = "forgeDetail"];</code>
    */
   private void clearForgeDetail() {
     if (bodyCase_ == 83) {
@@ -4025,14 +4025,14 @@ public  final class Envelope extends
 
   public static final int FORGE_RUN_FIELD_NUMBER = 84;
   /**
-   * <code>.mako.v2.ForgeRun forge_run = 84;</code>
+   * <code>.mako.v2.ForgeRun forge_run = 84 [json_name = "forgeRun"];</code>
    */
   @java.lang.Override
   public boolean hasForgeRun() {
     return bodyCase_ == 84;
   }
   /**
-   * <code>.mako.v2.ForgeRun forge_run = 84;</code>
+   * <code>.mako.v2.ForgeRun forge_run = 84 [json_name = "forgeRun"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.ForgeRun getForgeRun() {
@@ -4042,7 +4042,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.ForgeRun.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.ForgeRun forge_run = 84;</code>
+   * <code>.mako.v2.ForgeRun forge_run = 84 [json_name = "forgeRun"];</code>
    */
   private void setForgeRun(dev.ironpark.mako.v2.ForgeRun value) {
     java.util.Objects.requireNonNull(value);
@@ -4050,7 +4050,7 @@ public  final class Envelope extends
     bodyCase_ = 84;
   }
   /**
-   * <code>.mako.v2.ForgeRun forge_run = 84;</code>
+   * <code>.mako.v2.ForgeRun forge_run = 84 [json_name = "forgeRun"];</code>
    */
   private void mergeForgeRun(dev.ironpark.mako.v2.ForgeRun value) {
     java.util.Objects.requireNonNull(value);
@@ -4064,7 +4064,7 @@ public  final class Envelope extends
     bodyCase_ = 84;
   }
   /**
-   * <code>.mako.v2.ForgeRun forge_run = 84;</code>
+   * <code>.mako.v2.ForgeRun forge_run = 84 [json_name = "forgeRun"];</code>
    */
   private void clearForgeRun() {
     if (bodyCase_ == 84) {
@@ -4079,7 +4079,7 @@ public  final class Envelope extends
    * Devices: those attached to a node, and those a node borrows.
    * </pre>
    *
-   * <code>.mako.v2.ListDevices list_devices = 100;</code>
+   * <code>.mako.v2.ListDevices list_devices = 100 [json_name = "listDevices"];</code>
    */
   @java.lang.Override
   public boolean hasListDevices() {
@@ -4090,7 +4090,7 @@ public  final class Envelope extends
    * Devices: those attached to a node, and those a node borrows.
    * </pre>
    *
-   * <code>.mako.v2.ListDevices list_devices = 100;</code>
+   * <code>.mako.v2.ListDevices list_devices = 100 [json_name = "listDevices"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.ListDevices getListDevices() {
@@ -4104,7 +4104,7 @@ public  final class Envelope extends
    * Devices: those attached to a node, and those a node borrows.
    * </pre>
    *
-   * <code>.mako.v2.ListDevices list_devices = 100;</code>
+   * <code>.mako.v2.ListDevices list_devices = 100 [json_name = "listDevices"];</code>
    */
   private void setListDevices(dev.ironpark.mako.v2.ListDevices value) {
     java.util.Objects.requireNonNull(value);
@@ -4116,7 +4116,7 @@ public  final class Envelope extends
    * Devices: those attached to a node, and those a node borrows.
    * </pre>
    *
-   * <code>.mako.v2.ListDevices list_devices = 100;</code>
+   * <code>.mako.v2.ListDevices list_devices = 100 [json_name = "listDevices"];</code>
    */
   private void mergeListDevices(dev.ironpark.mako.v2.ListDevices value) {
     java.util.Objects.requireNonNull(value);
@@ -4134,7 +4134,7 @@ public  final class Envelope extends
    * Devices: those attached to a node, and those a node borrows.
    * </pre>
    *
-   * <code>.mako.v2.ListDevices list_devices = 100;</code>
+   * <code>.mako.v2.ListDevices list_devices = 100 [json_name = "listDevices"];</code>
    */
   private void clearListDevices() {
     if (bodyCase_ == 100) {
@@ -4145,14 +4145,14 @@ public  final class Envelope extends
 
   public static final int DEVICES_FIELD_NUMBER = 101;
   /**
-   * <code>.mako.v2.Devices devices = 101;</code>
+   * <code>.mako.v2.Devices devices = 101 [json_name = "devices"];</code>
    */
   @java.lang.Override
   public boolean hasDevices() {
     return bodyCase_ == 101;
   }
   /**
-   * <code>.mako.v2.Devices devices = 101;</code>
+   * <code>.mako.v2.Devices devices = 101 [json_name = "devices"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Devices getDevices() {
@@ -4162,7 +4162,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Devices.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Devices devices = 101;</code>
+   * <code>.mako.v2.Devices devices = 101 [json_name = "devices"];</code>
    */
   private void setDevices(dev.ironpark.mako.v2.Devices value) {
     java.util.Objects.requireNonNull(value);
@@ -4170,7 +4170,7 @@ public  final class Envelope extends
     bodyCase_ = 101;
   }
   /**
-   * <code>.mako.v2.Devices devices = 101;</code>
+   * <code>.mako.v2.Devices devices = 101 [json_name = "devices"];</code>
    */
   private void mergeDevices(dev.ironpark.mako.v2.Devices value) {
     java.util.Objects.requireNonNull(value);
@@ -4184,7 +4184,7 @@ public  final class Envelope extends
     bodyCase_ = 101;
   }
   /**
-   * <code>.mako.v2.Devices devices = 101;</code>
+   * <code>.mako.v2.Devices devices = 101 [json_name = "devices"];</code>
    */
   private void clearDevices() {
     if (bodyCase_ == 101) {
@@ -4195,14 +4195,14 @@ public  final class Envelope extends
 
   public static final int BORROW_FIELD_NUMBER = 102;
   /**
-   * <code>.mako.v2.Borrow borrow = 102;</code>
+   * <code>.mako.v2.Borrow borrow = 102 [json_name = "borrow"];</code>
    */
   @java.lang.Override
   public boolean hasBorrow() {
     return bodyCase_ == 102;
   }
   /**
-   * <code>.mako.v2.Borrow borrow = 102;</code>
+   * <code>.mako.v2.Borrow borrow = 102 [json_name = "borrow"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Borrow getBorrow() {
@@ -4212,7 +4212,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Borrow.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Borrow borrow = 102;</code>
+   * <code>.mako.v2.Borrow borrow = 102 [json_name = "borrow"];</code>
    */
   private void setBorrow(dev.ironpark.mako.v2.Borrow value) {
     java.util.Objects.requireNonNull(value);
@@ -4220,7 +4220,7 @@ public  final class Envelope extends
     bodyCase_ = 102;
   }
   /**
-   * <code>.mako.v2.Borrow borrow = 102;</code>
+   * <code>.mako.v2.Borrow borrow = 102 [json_name = "borrow"];</code>
    */
   private void mergeBorrow(dev.ironpark.mako.v2.Borrow value) {
     java.util.Objects.requireNonNull(value);
@@ -4234,7 +4234,7 @@ public  final class Envelope extends
     bodyCase_ = 102;
   }
   /**
-   * <code>.mako.v2.Borrow borrow = 102;</code>
+   * <code>.mako.v2.Borrow borrow = 102 [json_name = "borrow"];</code>
    */
   private void clearBorrow() {
     if (bodyCase_ == 102) {
@@ -4245,14 +4245,14 @@ public  final class Envelope extends
 
   public static final int LEASE_FIELD_NUMBER = 103;
   /**
-   * <code>.mako.v2.Lease lease = 103;</code>
+   * <code>.mako.v2.Lease lease = 103 [json_name = "lease"];</code>
    */
   @java.lang.Override
   public boolean hasLease() {
     return bodyCase_ == 103;
   }
   /**
-   * <code>.mako.v2.Lease lease = 103;</code>
+   * <code>.mako.v2.Lease lease = 103 [json_name = "lease"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Lease getLease() {
@@ -4262,7 +4262,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Lease.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Lease lease = 103;</code>
+   * <code>.mako.v2.Lease lease = 103 [json_name = "lease"];</code>
    */
   private void setLease(dev.ironpark.mako.v2.Lease value) {
     java.util.Objects.requireNonNull(value);
@@ -4270,7 +4270,7 @@ public  final class Envelope extends
     bodyCase_ = 103;
   }
   /**
-   * <code>.mako.v2.Lease lease = 103;</code>
+   * <code>.mako.v2.Lease lease = 103 [json_name = "lease"];</code>
    */
   private void mergeLease(dev.ironpark.mako.v2.Lease value) {
     java.util.Objects.requireNonNull(value);
@@ -4284,7 +4284,7 @@ public  final class Envelope extends
     bodyCase_ = 103;
   }
   /**
-   * <code>.mako.v2.Lease lease = 103;</code>
+   * <code>.mako.v2.Lease lease = 103 [json_name = "lease"];</code>
    */
   private void clearLease() {
     if (bodyCase_ == 103) {
@@ -4295,14 +4295,14 @@ public  final class Envelope extends
 
   public static final int GIVE_BACK_FIELD_NUMBER = 104;
   /**
-   * <code>.mako.v2.GiveBack give_back = 104;</code>
+   * <code>.mako.v2.GiveBack give_back = 104 [json_name = "giveBack"];</code>
    */
   @java.lang.Override
   public boolean hasGiveBack() {
     return bodyCase_ == 104;
   }
   /**
-   * <code>.mako.v2.GiveBack give_back = 104;</code>
+   * <code>.mako.v2.GiveBack give_back = 104 [json_name = "giveBack"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.GiveBack getGiveBack() {
@@ -4312,7 +4312,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.GiveBack.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.GiveBack give_back = 104;</code>
+   * <code>.mako.v2.GiveBack give_back = 104 [json_name = "giveBack"];</code>
    */
   private void setGiveBack(dev.ironpark.mako.v2.GiveBack value) {
     java.util.Objects.requireNonNull(value);
@@ -4320,7 +4320,7 @@ public  final class Envelope extends
     bodyCase_ = 104;
   }
   /**
-   * <code>.mako.v2.GiveBack give_back = 104;</code>
+   * <code>.mako.v2.GiveBack give_back = 104 [json_name = "giveBack"];</code>
    */
   private void mergeGiveBack(dev.ironpark.mako.v2.GiveBack value) {
     java.util.Objects.requireNonNull(value);
@@ -4334,7 +4334,7 @@ public  final class Envelope extends
     bodyCase_ = 104;
   }
   /**
-   * <code>.mako.v2.GiveBack give_back = 104;</code>
+   * <code>.mako.v2.GiveBack give_back = 104 [json_name = "giveBack"];</code>
    */
   private void clearGiveBack() {
     if (bodyCase_ == 104) {
@@ -4345,14 +4345,14 @@ public  final class Envelope extends
 
   public static final int LIST_LEASES_FIELD_NUMBER = 105;
   /**
-   * <code>.mako.v2.ListLeases list_leases = 105;</code>
+   * <code>.mako.v2.ListLeases list_leases = 105 [json_name = "listLeases"];</code>
    */
   @java.lang.Override
   public boolean hasListLeases() {
     return bodyCase_ == 105;
   }
   /**
-   * <code>.mako.v2.ListLeases list_leases = 105;</code>
+   * <code>.mako.v2.ListLeases list_leases = 105 [json_name = "listLeases"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.ListLeases getListLeases() {
@@ -4362,7 +4362,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.ListLeases.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.ListLeases list_leases = 105;</code>
+   * <code>.mako.v2.ListLeases list_leases = 105 [json_name = "listLeases"];</code>
    */
   private void setListLeases(dev.ironpark.mako.v2.ListLeases value) {
     java.util.Objects.requireNonNull(value);
@@ -4370,7 +4370,7 @@ public  final class Envelope extends
     bodyCase_ = 105;
   }
   /**
-   * <code>.mako.v2.ListLeases list_leases = 105;</code>
+   * <code>.mako.v2.ListLeases list_leases = 105 [json_name = "listLeases"];</code>
    */
   private void mergeListLeases(dev.ironpark.mako.v2.ListLeases value) {
     java.util.Objects.requireNonNull(value);
@@ -4384,7 +4384,7 @@ public  final class Envelope extends
     bodyCase_ = 105;
   }
   /**
-   * <code>.mako.v2.ListLeases list_leases = 105;</code>
+   * <code>.mako.v2.ListLeases list_leases = 105 [json_name = "listLeases"];</code>
    */
   private void clearListLeases() {
     if (bodyCase_ == 105) {
@@ -4395,14 +4395,14 @@ public  final class Envelope extends
 
   public static final int LEASES_FIELD_NUMBER = 106;
   /**
-   * <code>.mako.v2.Leases leases = 106;</code>
+   * <code>.mako.v2.Leases leases = 106 [json_name = "leases"];</code>
    */
   @java.lang.Override
   public boolean hasLeases() {
     return bodyCase_ == 106;
   }
   /**
-   * <code>.mako.v2.Leases leases = 106;</code>
+   * <code>.mako.v2.Leases leases = 106 [json_name = "leases"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Leases getLeases() {
@@ -4412,7 +4412,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Leases.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Leases leases = 106;</code>
+   * <code>.mako.v2.Leases leases = 106 [json_name = "leases"];</code>
    */
   private void setLeases(dev.ironpark.mako.v2.Leases value) {
     java.util.Objects.requireNonNull(value);
@@ -4420,7 +4420,7 @@ public  final class Envelope extends
     bodyCase_ = 106;
   }
   /**
-   * <code>.mako.v2.Leases leases = 106;</code>
+   * <code>.mako.v2.Leases leases = 106 [json_name = "leases"];</code>
    */
   private void mergeLeases(dev.ironpark.mako.v2.Leases value) {
     java.util.Objects.requireNonNull(value);
@@ -4434,7 +4434,7 @@ public  final class Envelope extends
     bodyCase_ = 106;
   }
   /**
-   * <code>.mako.v2.Leases leases = 106;</code>
+   * <code>.mako.v2.Leases leases = 106 [json_name = "leases"];</code>
    */
   private void clearLeases() {
     if (bodyCase_ == 106) {
@@ -4445,14 +4445,14 @@ public  final class Envelope extends
 
   public static final int CLAIM_FIELD_NUMBER = 107;
   /**
-   * <code>.mako.v2.Claim claim = 107;</code>
+   * <code>.mako.v2.Claim claim = 107 [json_name = "claim"];</code>
    */
   @java.lang.Override
   public boolean hasClaim() {
     return bodyCase_ == 107;
   }
   /**
-   * <code>.mako.v2.Claim claim = 107;</code>
+   * <code>.mako.v2.Claim claim = 107 [json_name = "claim"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Claim getClaim() {
@@ -4462,7 +4462,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Claim.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Claim claim = 107;</code>
+   * <code>.mako.v2.Claim claim = 107 [json_name = "claim"];</code>
    */
   private void setClaim(dev.ironpark.mako.v2.Claim value) {
     java.util.Objects.requireNonNull(value);
@@ -4470,7 +4470,7 @@ public  final class Envelope extends
     bodyCase_ = 107;
   }
   /**
-   * <code>.mako.v2.Claim claim = 107;</code>
+   * <code>.mako.v2.Claim claim = 107 [json_name = "claim"];</code>
    */
   private void mergeClaim(dev.ironpark.mako.v2.Claim value) {
     java.util.Objects.requireNonNull(value);
@@ -4484,7 +4484,7 @@ public  final class Envelope extends
     bodyCase_ = 107;
   }
   /**
-   * <code>.mako.v2.Claim claim = 107;</code>
+   * <code>.mako.v2.Claim claim = 107 [json_name = "claim"];</code>
    */
   private void clearClaim() {
     if (bodyCase_ == 107) {
@@ -4495,14 +4495,14 @@ public  final class Envelope extends
 
   public static final int CLAIMED_FIELD_NUMBER = 108;
   /**
-   * <code>.mako.v2.Claimed claimed = 108;</code>
+   * <code>.mako.v2.Claimed claimed = 108 [json_name = "claimed"];</code>
    */
   @java.lang.Override
   public boolean hasClaimed() {
     return bodyCase_ == 108;
   }
   /**
-   * <code>.mako.v2.Claimed claimed = 108;</code>
+   * <code>.mako.v2.Claimed claimed = 108 [json_name = "claimed"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Claimed getClaimed() {
@@ -4512,7 +4512,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Claimed.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Claimed claimed = 108;</code>
+   * <code>.mako.v2.Claimed claimed = 108 [json_name = "claimed"];</code>
    */
   private void setClaimed(dev.ironpark.mako.v2.Claimed value) {
     java.util.Objects.requireNonNull(value);
@@ -4520,7 +4520,7 @@ public  final class Envelope extends
     bodyCase_ = 108;
   }
   /**
-   * <code>.mako.v2.Claimed claimed = 108;</code>
+   * <code>.mako.v2.Claimed claimed = 108 [json_name = "claimed"];</code>
    */
   private void mergeClaimed(dev.ironpark.mako.v2.Claimed value) {
     java.util.Objects.requireNonNull(value);
@@ -4534,7 +4534,7 @@ public  final class Envelope extends
     bodyCase_ = 108;
   }
   /**
-   * <code>.mako.v2.Claimed claimed = 108;</code>
+   * <code>.mako.v2.Claimed claimed = 108 [json_name = "claimed"];</code>
    */
   private void clearClaimed() {
     if (bodyCase_ == 108) {
@@ -4545,14 +4545,14 @@ public  final class Envelope extends
 
   public static final int DEVICE_CONN_FIELD_NUMBER = 109;
   /**
-   * <code>.mako.v2.DeviceConn device_conn = 109;</code>
+   * <code>.mako.v2.DeviceConn device_conn = 109 [json_name = "deviceConn"];</code>
    */
   @java.lang.Override
   public boolean hasDeviceConn() {
     return bodyCase_ == 109;
   }
   /**
-   * <code>.mako.v2.DeviceConn device_conn = 109;</code>
+   * <code>.mako.v2.DeviceConn device_conn = 109 [json_name = "deviceConn"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.DeviceConn getDeviceConn() {
@@ -4562,7 +4562,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.DeviceConn.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.DeviceConn device_conn = 109;</code>
+   * <code>.mako.v2.DeviceConn device_conn = 109 [json_name = "deviceConn"];</code>
    */
   private void setDeviceConn(dev.ironpark.mako.v2.DeviceConn value) {
     java.util.Objects.requireNonNull(value);
@@ -4570,7 +4570,7 @@ public  final class Envelope extends
     bodyCase_ = 109;
   }
   /**
-   * <code>.mako.v2.DeviceConn device_conn = 109;</code>
+   * <code>.mako.v2.DeviceConn device_conn = 109 [json_name = "deviceConn"];</code>
    */
   private void mergeDeviceConn(dev.ironpark.mako.v2.DeviceConn value) {
     java.util.Objects.requireNonNull(value);
@@ -4584,7 +4584,7 @@ public  final class Envelope extends
     bodyCase_ = 109;
   }
   /**
-   * <code>.mako.v2.DeviceConn device_conn = 109;</code>
+   * <code>.mako.v2.DeviceConn device_conn = 109 [json_name = "deviceConn"];</code>
    */
   private void clearDeviceConn() {
     if (bodyCase_ == 109) {
@@ -4595,14 +4595,14 @@ public  final class Envelope extends
 
   public static final int DEVICE_LISTEN_FIELD_NUMBER = 110;
   /**
-   * <code>.mako.v2.DeviceListen device_listen = 110;</code>
+   * <code>.mako.v2.DeviceListen device_listen = 110 [json_name = "deviceListen"];</code>
    */
   @java.lang.Override
   public boolean hasDeviceListen() {
     return bodyCase_ == 110;
   }
   /**
-   * <code>.mako.v2.DeviceListen device_listen = 110;</code>
+   * <code>.mako.v2.DeviceListen device_listen = 110 [json_name = "deviceListen"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.DeviceListen getDeviceListen() {
@@ -4612,7 +4612,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.DeviceListen.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.DeviceListen device_listen = 110;</code>
+   * <code>.mako.v2.DeviceListen device_listen = 110 [json_name = "deviceListen"];</code>
    */
   private void setDeviceListen(dev.ironpark.mako.v2.DeviceListen value) {
     java.util.Objects.requireNonNull(value);
@@ -4620,7 +4620,7 @@ public  final class Envelope extends
     bodyCase_ = 110;
   }
   /**
-   * <code>.mako.v2.DeviceListen device_listen = 110;</code>
+   * <code>.mako.v2.DeviceListen device_listen = 110 [json_name = "deviceListen"];</code>
    */
   private void mergeDeviceListen(dev.ironpark.mako.v2.DeviceListen value) {
     java.util.Objects.requireNonNull(value);
@@ -4634,7 +4634,7 @@ public  final class Envelope extends
     bodyCase_ = 110;
   }
   /**
-   * <code>.mako.v2.DeviceListen device_listen = 110;</code>
+   * <code>.mako.v2.DeviceListen device_listen = 110 [json_name = "deviceListen"];</code>
    */
   private void clearDeviceListen() {
     if (bodyCase_ == 110) {
@@ -4645,14 +4645,14 @@ public  final class Envelope extends
 
   public static final int DEVICE_ACCEPT_FIELD_NUMBER = 111;
   /**
-   * <code>.mako.v2.DeviceAccept device_accept = 111;</code>
+   * <code>.mako.v2.DeviceAccept device_accept = 111 [json_name = "deviceAccept"];</code>
    */
   @java.lang.Override
   public boolean hasDeviceAccept() {
     return bodyCase_ == 111;
   }
   /**
-   * <code>.mako.v2.DeviceAccept device_accept = 111;</code>
+   * <code>.mako.v2.DeviceAccept device_accept = 111 [json_name = "deviceAccept"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.DeviceAccept getDeviceAccept() {
@@ -4662,7 +4662,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.DeviceAccept.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.DeviceAccept device_accept = 111;</code>
+   * <code>.mako.v2.DeviceAccept device_accept = 111 [json_name = "deviceAccept"];</code>
    */
   private void setDeviceAccept(dev.ironpark.mako.v2.DeviceAccept value) {
     java.util.Objects.requireNonNull(value);
@@ -4670,7 +4670,7 @@ public  final class Envelope extends
     bodyCase_ = 111;
   }
   /**
-   * <code>.mako.v2.DeviceAccept device_accept = 111;</code>
+   * <code>.mako.v2.DeviceAccept device_accept = 111 [json_name = "deviceAccept"];</code>
    */
   private void mergeDeviceAccept(dev.ironpark.mako.v2.DeviceAccept value) {
     java.util.Objects.requireNonNull(value);
@@ -4684,7 +4684,7 @@ public  final class Envelope extends
     bodyCase_ = 111;
   }
   /**
-   * <code>.mako.v2.DeviceAccept device_accept = 111;</code>
+   * <code>.mako.v2.DeviceAccept device_accept = 111 [json_name = "deviceAccept"];</code>
    */
   private void clearDeviceAccept() {
     if (bodyCase_ == 111) {
@@ -4699,7 +4699,7 @@ public  final class Envelope extends
    * Plugins, a node's own (revision 26).
    * </pre>
    *
-   * <code>.mako.v2.ListPlugins list_plugins = 120;</code>
+   * <code>.mako.v2.ListPlugins list_plugins = 120 [json_name = "listPlugins"];</code>
    */
   @java.lang.Override
   public boolean hasListPlugins() {
@@ -4710,7 +4710,7 @@ public  final class Envelope extends
    * Plugins, a node's own (revision 26).
    * </pre>
    *
-   * <code>.mako.v2.ListPlugins list_plugins = 120;</code>
+   * <code>.mako.v2.ListPlugins list_plugins = 120 [json_name = "listPlugins"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.ListPlugins getListPlugins() {
@@ -4724,7 +4724,7 @@ public  final class Envelope extends
    * Plugins, a node's own (revision 26).
    * </pre>
    *
-   * <code>.mako.v2.ListPlugins list_plugins = 120;</code>
+   * <code>.mako.v2.ListPlugins list_plugins = 120 [json_name = "listPlugins"];</code>
    */
   private void setListPlugins(dev.ironpark.mako.v2.ListPlugins value) {
     java.util.Objects.requireNonNull(value);
@@ -4736,7 +4736,7 @@ public  final class Envelope extends
    * Plugins, a node's own (revision 26).
    * </pre>
    *
-   * <code>.mako.v2.ListPlugins list_plugins = 120;</code>
+   * <code>.mako.v2.ListPlugins list_plugins = 120 [json_name = "listPlugins"];</code>
    */
   private void mergeListPlugins(dev.ironpark.mako.v2.ListPlugins value) {
     java.util.Objects.requireNonNull(value);
@@ -4754,7 +4754,7 @@ public  final class Envelope extends
    * Plugins, a node's own (revision 26).
    * </pre>
    *
-   * <code>.mako.v2.ListPlugins list_plugins = 120;</code>
+   * <code>.mako.v2.ListPlugins list_plugins = 120 [json_name = "listPlugins"];</code>
    */
   private void clearListPlugins() {
     if (bodyCase_ == 120) {
@@ -4765,14 +4765,14 @@ public  final class Envelope extends
 
   public static final int PLUGINS_FIELD_NUMBER = 121;
   /**
-   * <code>.mako.v2.Plugins plugins = 121;</code>
+   * <code>.mako.v2.Plugins plugins = 121 [json_name = "plugins"];</code>
    */
   @java.lang.Override
   public boolean hasPlugins() {
     return bodyCase_ == 121;
   }
   /**
-   * <code>.mako.v2.Plugins plugins = 121;</code>
+   * <code>.mako.v2.Plugins plugins = 121 [json_name = "plugins"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Plugins getPlugins() {
@@ -4782,7 +4782,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Plugins.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Plugins plugins = 121;</code>
+   * <code>.mako.v2.Plugins plugins = 121 [json_name = "plugins"];</code>
    */
   private void setPlugins(dev.ironpark.mako.v2.Plugins value) {
     java.util.Objects.requireNonNull(value);
@@ -4790,7 +4790,7 @@ public  final class Envelope extends
     bodyCase_ = 121;
   }
   /**
-   * <code>.mako.v2.Plugins plugins = 121;</code>
+   * <code>.mako.v2.Plugins plugins = 121 [json_name = "plugins"];</code>
    */
   private void mergePlugins(dev.ironpark.mako.v2.Plugins value) {
     java.util.Objects.requireNonNull(value);
@@ -4804,7 +4804,7 @@ public  final class Envelope extends
     bodyCase_ = 121;
   }
   /**
-   * <code>.mako.v2.Plugins plugins = 121;</code>
+   * <code>.mako.v2.Plugins plugins = 121 [json_name = "plugins"];</code>
    */
   private void clearPlugins() {
     if (bodyCase_ == 121) {
@@ -4815,14 +4815,14 @@ public  final class Envelope extends
 
   public static final int PLUGIN_ACTION_FIELD_NUMBER = 122;
   /**
-   * <code>.mako.v2.PluginAction plugin_action = 122;</code>
+   * <code>.mako.v2.PluginAction plugin_action = 122 [json_name = "pluginAction"];</code>
    */
   @java.lang.Override
   public boolean hasPluginAction() {
     return bodyCase_ == 122;
   }
   /**
-   * <code>.mako.v2.PluginAction plugin_action = 122;</code>
+   * <code>.mako.v2.PluginAction plugin_action = 122 [json_name = "pluginAction"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.PluginAction getPluginAction() {
@@ -4832,7 +4832,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.PluginAction.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.PluginAction plugin_action = 122;</code>
+   * <code>.mako.v2.PluginAction plugin_action = 122 [json_name = "pluginAction"];</code>
    */
   private void setPluginAction(dev.ironpark.mako.v2.PluginAction value) {
     java.util.Objects.requireNonNull(value);
@@ -4840,7 +4840,7 @@ public  final class Envelope extends
     bodyCase_ = 122;
   }
   /**
-   * <code>.mako.v2.PluginAction plugin_action = 122;</code>
+   * <code>.mako.v2.PluginAction plugin_action = 122 [json_name = "pluginAction"];</code>
    */
   private void mergePluginAction(dev.ironpark.mako.v2.PluginAction value) {
     java.util.Objects.requireNonNull(value);
@@ -4854,7 +4854,7 @@ public  final class Envelope extends
     bodyCase_ = 122;
   }
   /**
-   * <code>.mako.v2.PluginAction plugin_action = 122;</code>
+   * <code>.mako.v2.PluginAction plugin_action = 122 [json_name = "pluginAction"];</code>
    */
   private void clearPluginAction() {
     if (bodyCase_ == 122) {
@@ -4865,14 +4865,14 @@ public  final class Envelope extends
 
   public static final int PLUGIN_DONE_FIELD_NUMBER = 123;
   /**
-   * <code>.mako.v2.PluginDone plugin_done = 123;</code>
+   * <code>.mako.v2.PluginDone plugin_done = 123 [json_name = "pluginDone"];</code>
    */
   @java.lang.Override
   public boolean hasPluginDone() {
     return bodyCase_ == 123;
   }
   /**
-   * <code>.mako.v2.PluginDone plugin_done = 123;</code>
+   * <code>.mako.v2.PluginDone plugin_done = 123 [json_name = "pluginDone"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.PluginDone getPluginDone() {
@@ -4882,7 +4882,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.PluginDone.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.PluginDone plugin_done = 123;</code>
+   * <code>.mako.v2.PluginDone plugin_done = 123 [json_name = "pluginDone"];</code>
    */
   private void setPluginDone(dev.ironpark.mako.v2.PluginDone value) {
     java.util.Objects.requireNonNull(value);
@@ -4890,7 +4890,7 @@ public  final class Envelope extends
     bodyCase_ = 123;
   }
   /**
-   * <code>.mako.v2.PluginDone plugin_done = 123;</code>
+   * <code>.mako.v2.PluginDone plugin_done = 123 [json_name = "pluginDone"];</code>
    */
   private void mergePluginDone(dev.ironpark.mako.v2.PluginDone value) {
     java.util.Objects.requireNonNull(value);
@@ -4904,7 +4904,7 @@ public  final class Envelope extends
     bodyCase_ = 123;
   }
   /**
-   * <code>.mako.v2.PluginDone plugin_done = 123;</code>
+   * <code>.mako.v2.PluginDone plugin_done = 123 [json_name = "pluginDone"];</code>
    */
   private void clearPluginDone() {
     if (bodyCase_ == 123) {
@@ -4915,14 +4915,14 @@ public  final class Envelope extends
 
   public static final int WATCH_BLOCK_FIELD_NUMBER = 124;
   /**
-   * <code>.mako.v2.WatchBlock watch_block = 124;</code>
+   * <code>.mako.v2.WatchBlock watch_block = 124 [json_name = "watchBlock"];</code>
    */
   @java.lang.Override
   public boolean hasWatchBlock() {
     return bodyCase_ == 124;
   }
   /**
-   * <code>.mako.v2.WatchBlock watch_block = 124;</code>
+   * <code>.mako.v2.WatchBlock watch_block = 124 [json_name = "watchBlock"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.WatchBlock getWatchBlock() {
@@ -4932,7 +4932,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.WatchBlock.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.WatchBlock watch_block = 124;</code>
+   * <code>.mako.v2.WatchBlock watch_block = 124 [json_name = "watchBlock"];</code>
    */
   private void setWatchBlock(dev.ironpark.mako.v2.WatchBlock value) {
     java.util.Objects.requireNonNull(value);
@@ -4940,7 +4940,7 @@ public  final class Envelope extends
     bodyCase_ = 124;
   }
   /**
-   * <code>.mako.v2.WatchBlock watch_block = 124;</code>
+   * <code>.mako.v2.WatchBlock watch_block = 124 [json_name = "watchBlock"];</code>
    */
   private void mergeWatchBlock(dev.ironpark.mako.v2.WatchBlock value) {
     java.util.Objects.requireNonNull(value);
@@ -4954,7 +4954,7 @@ public  final class Envelope extends
     bodyCase_ = 124;
   }
   /**
-   * <code>.mako.v2.WatchBlock watch_block = 124;</code>
+   * <code>.mako.v2.WatchBlock watch_block = 124 [json_name = "watchBlock"];</code>
    */
   private void clearWatchBlock() {
     if (bodyCase_ == 124) {
@@ -4965,14 +4965,14 @@ public  final class Envelope extends
 
   public static final int BLOCK_UPDATE_FIELD_NUMBER = 125;
   /**
-   * <code>.mako.v2.BlockUpdate block_update = 125;</code>
+   * <code>.mako.v2.BlockUpdate block_update = 125 [json_name = "blockUpdate"];</code>
    */
   @java.lang.Override
   public boolean hasBlockUpdate() {
     return bodyCase_ == 125;
   }
   /**
-   * <code>.mako.v2.BlockUpdate block_update = 125;</code>
+   * <code>.mako.v2.BlockUpdate block_update = 125 [json_name = "blockUpdate"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.BlockUpdate getBlockUpdate() {
@@ -4982,7 +4982,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.BlockUpdate.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.BlockUpdate block_update = 125;</code>
+   * <code>.mako.v2.BlockUpdate block_update = 125 [json_name = "blockUpdate"];</code>
    */
   private void setBlockUpdate(dev.ironpark.mako.v2.BlockUpdate value) {
     java.util.Objects.requireNonNull(value);
@@ -4990,7 +4990,7 @@ public  final class Envelope extends
     bodyCase_ = 125;
   }
   /**
-   * <code>.mako.v2.BlockUpdate block_update = 125;</code>
+   * <code>.mako.v2.BlockUpdate block_update = 125 [json_name = "blockUpdate"];</code>
    */
   private void mergeBlockUpdate(dev.ironpark.mako.v2.BlockUpdate value) {
     java.util.Objects.requireNonNull(value);
@@ -5004,7 +5004,7 @@ public  final class Envelope extends
     bodyCase_ = 125;
   }
   /**
-   * <code>.mako.v2.BlockUpdate block_update = 125;</code>
+   * <code>.mako.v2.BlockUpdate block_update = 125 [json_name = "blockUpdate"];</code>
    */
   private void clearBlockUpdate() {
     if (bodyCase_ == 125) {
@@ -5015,14 +5015,14 @@ public  final class Envelope extends
 
   public static final int BLOCK_EVENT_FIELD_NUMBER = 126;
   /**
-   * <code>.mako.v2.BlockEvent block_event = 126;</code>
+   * <code>.mako.v2.BlockEvent block_event = 126 [json_name = "blockEvent"];</code>
    */
   @java.lang.Override
   public boolean hasBlockEvent() {
     return bodyCase_ == 126;
   }
   /**
-   * <code>.mako.v2.BlockEvent block_event = 126;</code>
+   * <code>.mako.v2.BlockEvent block_event = 126 [json_name = "blockEvent"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.BlockEvent getBlockEvent() {
@@ -5032,7 +5032,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.BlockEvent.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.BlockEvent block_event = 126;</code>
+   * <code>.mako.v2.BlockEvent block_event = 126 [json_name = "blockEvent"];</code>
    */
   private void setBlockEvent(dev.ironpark.mako.v2.BlockEvent value) {
     java.util.Objects.requireNonNull(value);
@@ -5040,7 +5040,7 @@ public  final class Envelope extends
     bodyCase_ = 126;
   }
   /**
-   * <code>.mako.v2.BlockEvent block_event = 126;</code>
+   * <code>.mako.v2.BlockEvent block_event = 126 [json_name = "blockEvent"];</code>
    */
   private void mergeBlockEvent(dev.ironpark.mako.v2.BlockEvent value) {
     java.util.Objects.requireNonNull(value);
@@ -5054,7 +5054,7 @@ public  final class Envelope extends
     bodyCase_ = 126;
   }
   /**
-   * <code>.mako.v2.BlockEvent block_event = 126;</code>
+   * <code>.mako.v2.BlockEvent block_event = 126 [json_name = "blockEvent"];</code>
    */
   private void clearBlockEvent() {
     if (bodyCase_ == 126) {
@@ -5065,14 +5065,14 @@ public  final class Envelope extends
 
   public static final int LIST_AGENT_BLOCKS_FIELD_NUMBER = 127;
   /**
-   * <code>.mako.v2.ListAgentBlocks list_agent_blocks = 127;</code>
+   * <code>.mako.v2.ListAgentBlocks list_agent_blocks = 127 [json_name = "listAgentBlocks"];</code>
    */
   @java.lang.Override
   public boolean hasListAgentBlocks() {
     return bodyCase_ == 127;
   }
   /**
-   * <code>.mako.v2.ListAgentBlocks list_agent_blocks = 127;</code>
+   * <code>.mako.v2.ListAgentBlocks list_agent_blocks = 127 [json_name = "listAgentBlocks"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.ListAgentBlocks getListAgentBlocks() {
@@ -5082,7 +5082,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.ListAgentBlocks.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.ListAgentBlocks list_agent_blocks = 127;</code>
+   * <code>.mako.v2.ListAgentBlocks list_agent_blocks = 127 [json_name = "listAgentBlocks"];</code>
    */
   private void setListAgentBlocks(dev.ironpark.mako.v2.ListAgentBlocks value) {
     java.util.Objects.requireNonNull(value);
@@ -5090,7 +5090,7 @@ public  final class Envelope extends
     bodyCase_ = 127;
   }
   /**
-   * <code>.mako.v2.ListAgentBlocks list_agent_blocks = 127;</code>
+   * <code>.mako.v2.ListAgentBlocks list_agent_blocks = 127 [json_name = "listAgentBlocks"];</code>
    */
   private void mergeListAgentBlocks(dev.ironpark.mako.v2.ListAgentBlocks value) {
     java.util.Objects.requireNonNull(value);
@@ -5104,7 +5104,7 @@ public  final class Envelope extends
     bodyCase_ = 127;
   }
   /**
-   * <code>.mako.v2.ListAgentBlocks list_agent_blocks = 127;</code>
+   * <code>.mako.v2.ListAgentBlocks list_agent_blocks = 127 [json_name = "listAgentBlocks"];</code>
    */
   private void clearListAgentBlocks() {
     if (bodyCase_ == 127) {
@@ -5115,14 +5115,14 @@ public  final class Envelope extends
 
   public static final int AGENT_BLOCKS_FIELD_NUMBER = 128;
   /**
-   * <code>.mako.v2.AgentBlocks agent_blocks = 128;</code>
+   * <code>.mako.v2.AgentBlocks agent_blocks = 128 [json_name = "agentBlocks"];</code>
    */
   @java.lang.Override
   public boolean hasAgentBlocks() {
     return bodyCase_ == 128;
   }
   /**
-   * <code>.mako.v2.AgentBlocks agent_blocks = 128;</code>
+   * <code>.mako.v2.AgentBlocks agent_blocks = 128 [json_name = "agentBlocks"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.AgentBlocks getAgentBlocks() {
@@ -5132,7 +5132,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.AgentBlocks.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.AgentBlocks agent_blocks = 128;</code>
+   * <code>.mako.v2.AgentBlocks agent_blocks = 128 [json_name = "agentBlocks"];</code>
    */
   private void setAgentBlocks(dev.ironpark.mako.v2.AgentBlocks value) {
     java.util.Objects.requireNonNull(value);
@@ -5140,7 +5140,7 @@ public  final class Envelope extends
     bodyCase_ = 128;
   }
   /**
-   * <code>.mako.v2.AgentBlocks agent_blocks = 128;</code>
+   * <code>.mako.v2.AgentBlocks agent_blocks = 128 [json_name = "agentBlocks"];</code>
    */
   private void mergeAgentBlocks(dev.ironpark.mako.v2.AgentBlocks value) {
     java.util.Objects.requireNonNull(value);
@@ -5154,7 +5154,7 @@ public  final class Envelope extends
     bodyCase_ = 128;
   }
   /**
-   * <code>.mako.v2.AgentBlocks agent_blocks = 128;</code>
+   * <code>.mako.v2.AgentBlocks agent_blocks = 128 [json_name = "agentBlocks"];</code>
    */
   private void clearAgentBlocks() {
     if (bodyCase_ == 128) {
@@ -5169,7 +5169,7 @@ public  final class Envelope extends
    * Registries and the plugins installed from them (revision 29).
    * </pre>
    *
-   * <code>.mako.v2.ListRegistries list_registries = 130;</code>
+   * <code>.mako.v2.ListRegistries list_registries = 130 [json_name = "listRegistries"];</code>
    */
   @java.lang.Override
   public boolean hasListRegistries() {
@@ -5180,7 +5180,7 @@ public  final class Envelope extends
    * Registries and the plugins installed from them (revision 29).
    * </pre>
    *
-   * <code>.mako.v2.ListRegistries list_registries = 130;</code>
+   * <code>.mako.v2.ListRegistries list_registries = 130 [json_name = "listRegistries"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.ListRegistries getListRegistries() {
@@ -5194,7 +5194,7 @@ public  final class Envelope extends
    * Registries and the plugins installed from them (revision 29).
    * </pre>
    *
-   * <code>.mako.v2.ListRegistries list_registries = 130;</code>
+   * <code>.mako.v2.ListRegistries list_registries = 130 [json_name = "listRegistries"];</code>
    */
   private void setListRegistries(dev.ironpark.mako.v2.ListRegistries value) {
     java.util.Objects.requireNonNull(value);
@@ -5206,7 +5206,7 @@ public  final class Envelope extends
    * Registries and the plugins installed from them (revision 29).
    * </pre>
    *
-   * <code>.mako.v2.ListRegistries list_registries = 130;</code>
+   * <code>.mako.v2.ListRegistries list_registries = 130 [json_name = "listRegistries"];</code>
    */
   private void mergeListRegistries(dev.ironpark.mako.v2.ListRegistries value) {
     java.util.Objects.requireNonNull(value);
@@ -5224,7 +5224,7 @@ public  final class Envelope extends
    * Registries and the plugins installed from them (revision 29).
    * </pre>
    *
-   * <code>.mako.v2.ListRegistries list_registries = 130;</code>
+   * <code>.mako.v2.ListRegistries list_registries = 130 [json_name = "listRegistries"];</code>
    */
   private void clearListRegistries() {
     if (bodyCase_ == 130) {
@@ -5235,14 +5235,14 @@ public  final class Envelope extends
 
   public static final int REGISTRIES_FIELD_NUMBER = 131;
   /**
-   * <code>.mako.v2.Registries registries = 131;</code>
+   * <code>.mako.v2.Registries registries = 131 [json_name = "registries"];</code>
    */
   @java.lang.Override
   public boolean hasRegistries() {
     return bodyCase_ == 131;
   }
   /**
-   * <code>.mako.v2.Registries registries = 131;</code>
+   * <code>.mako.v2.Registries registries = 131 [json_name = "registries"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Registries getRegistries() {
@@ -5252,7 +5252,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Registries.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Registries registries = 131;</code>
+   * <code>.mako.v2.Registries registries = 131 [json_name = "registries"];</code>
    */
   private void setRegistries(dev.ironpark.mako.v2.Registries value) {
     java.util.Objects.requireNonNull(value);
@@ -5260,7 +5260,7 @@ public  final class Envelope extends
     bodyCase_ = 131;
   }
   /**
-   * <code>.mako.v2.Registries registries = 131;</code>
+   * <code>.mako.v2.Registries registries = 131 [json_name = "registries"];</code>
    */
   private void mergeRegistries(dev.ironpark.mako.v2.Registries value) {
     java.util.Objects.requireNonNull(value);
@@ -5274,7 +5274,7 @@ public  final class Envelope extends
     bodyCase_ = 131;
   }
   /**
-   * <code>.mako.v2.Registries registries = 131;</code>
+   * <code>.mako.v2.Registries registries = 131 [json_name = "registries"];</code>
    */
   private void clearRegistries() {
     if (bodyCase_ == 131) {
@@ -5285,14 +5285,14 @@ public  final class Envelope extends
 
   public static final int REGISTRY_ACTION_FIELD_NUMBER = 132;
   /**
-   * <code>.mako.v2.RegistryAction registry_action = 132;</code>
+   * <code>.mako.v2.RegistryAction registry_action = 132 [json_name = "registryAction"];</code>
    */
   @java.lang.Override
   public boolean hasRegistryAction() {
     return bodyCase_ == 132;
   }
   /**
-   * <code>.mako.v2.RegistryAction registry_action = 132;</code>
+   * <code>.mako.v2.RegistryAction registry_action = 132 [json_name = "registryAction"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.RegistryAction getRegistryAction() {
@@ -5302,7 +5302,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.RegistryAction.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.RegistryAction registry_action = 132;</code>
+   * <code>.mako.v2.RegistryAction registry_action = 132 [json_name = "registryAction"];</code>
    */
   private void setRegistryAction(dev.ironpark.mako.v2.RegistryAction value) {
     java.util.Objects.requireNonNull(value);
@@ -5310,7 +5310,7 @@ public  final class Envelope extends
     bodyCase_ = 132;
   }
   /**
-   * <code>.mako.v2.RegistryAction registry_action = 132;</code>
+   * <code>.mako.v2.RegistryAction registry_action = 132 [json_name = "registryAction"];</code>
    */
   private void mergeRegistryAction(dev.ironpark.mako.v2.RegistryAction value) {
     java.util.Objects.requireNonNull(value);
@@ -5324,7 +5324,7 @@ public  final class Envelope extends
     bodyCase_ = 132;
   }
   /**
-   * <code>.mako.v2.RegistryAction registry_action = 132;</code>
+   * <code>.mako.v2.RegistryAction registry_action = 132 [json_name = "registryAction"];</code>
    */
   private void clearRegistryAction() {
     if (bodyCase_ == 132) {
@@ -5335,14 +5335,14 @@ public  final class Envelope extends
 
   public static final int SEARCH_PLUGINS_FIELD_NUMBER = 133;
   /**
-   * <code>.mako.v2.SearchPlugins search_plugins = 133;</code>
+   * <code>.mako.v2.SearchPlugins search_plugins = 133 [json_name = "searchPlugins"];</code>
    */
   @java.lang.Override
   public boolean hasSearchPlugins() {
     return bodyCase_ == 133;
   }
   /**
-   * <code>.mako.v2.SearchPlugins search_plugins = 133;</code>
+   * <code>.mako.v2.SearchPlugins search_plugins = 133 [json_name = "searchPlugins"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.SearchPlugins getSearchPlugins() {
@@ -5352,7 +5352,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.SearchPlugins.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.SearchPlugins search_plugins = 133;</code>
+   * <code>.mako.v2.SearchPlugins search_plugins = 133 [json_name = "searchPlugins"];</code>
    */
   private void setSearchPlugins(dev.ironpark.mako.v2.SearchPlugins value) {
     java.util.Objects.requireNonNull(value);
@@ -5360,7 +5360,7 @@ public  final class Envelope extends
     bodyCase_ = 133;
   }
   /**
-   * <code>.mako.v2.SearchPlugins search_plugins = 133;</code>
+   * <code>.mako.v2.SearchPlugins search_plugins = 133 [json_name = "searchPlugins"];</code>
    */
   private void mergeSearchPlugins(dev.ironpark.mako.v2.SearchPlugins value) {
     java.util.Objects.requireNonNull(value);
@@ -5374,7 +5374,7 @@ public  final class Envelope extends
     bodyCase_ = 133;
   }
   /**
-   * <code>.mako.v2.SearchPlugins search_plugins = 133;</code>
+   * <code>.mako.v2.SearchPlugins search_plugins = 133 [json_name = "searchPlugins"];</code>
    */
   private void clearSearchPlugins() {
     if (bodyCase_ == 133) {
@@ -5385,14 +5385,14 @@ public  final class Envelope extends
 
   public static final int PLUGIN_LISTINGS_FIELD_NUMBER = 134;
   /**
-   * <code>.mako.v2.PluginListings plugin_listings = 134;</code>
+   * <code>.mako.v2.PluginListings plugin_listings = 134 [json_name = "pluginListings"];</code>
    */
   @java.lang.Override
   public boolean hasPluginListings() {
     return bodyCase_ == 134;
   }
   /**
-   * <code>.mako.v2.PluginListings plugin_listings = 134;</code>
+   * <code>.mako.v2.PluginListings plugin_listings = 134 [json_name = "pluginListings"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.PluginListings getPluginListings() {
@@ -5402,7 +5402,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.PluginListings.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.PluginListings plugin_listings = 134;</code>
+   * <code>.mako.v2.PluginListings plugin_listings = 134 [json_name = "pluginListings"];</code>
    */
   private void setPluginListings(dev.ironpark.mako.v2.PluginListings value) {
     java.util.Objects.requireNonNull(value);
@@ -5410,7 +5410,7 @@ public  final class Envelope extends
     bodyCase_ = 134;
   }
   /**
-   * <code>.mako.v2.PluginListings plugin_listings = 134;</code>
+   * <code>.mako.v2.PluginListings plugin_listings = 134 [json_name = "pluginListings"];</code>
    */
   private void mergePluginListings(dev.ironpark.mako.v2.PluginListings value) {
     java.util.Objects.requireNonNull(value);
@@ -5424,7 +5424,7 @@ public  final class Envelope extends
     bodyCase_ = 134;
   }
   /**
-   * <code>.mako.v2.PluginListings plugin_listings = 134;</code>
+   * <code>.mako.v2.PluginListings plugin_listings = 134 [json_name = "pluginListings"];</code>
    */
   private void clearPluginListings() {
     if (bodyCase_ == 134) {
@@ -5435,14 +5435,14 @@ public  final class Envelope extends
 
   public static final int INSTALL_PLUGIN_FIELD_NUMBER = 135;
   /**
-   * <code>.mako.v2.InstallPlugin install_plugin = 135;</code>
+   * <code>.mako.v2.InstallPlugin install_plugin = 135 [json_name = "installPlugin"];</code>
    */
   @java.lang.Override
   public boolean hasInstallPlugin() {
     return bodyCase_ == 135;
   }
   /**
-   * <code>.mako.v2.InstallPlugin install_plugin = 135;</code>
+   * <code>.mako.v2.InstallPlugin install_plugin = 135 [json_name = "installPlugin"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.InstallPlugin getInstallPlugin() {
@@ -5452,7 +5452,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.InstallPlugin.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.InstallPlugin install_plugin = 135;</code>
+   * <code>.mako.v2.InstallPlugin install_plugin = 135 [json_name = "installPlugin"];</code>
    */
   private void setInstallPlugin(dev.ironpark.mako.v2.InstallPlugin value) {
     java.util.Objects.requireNonNull(value);
@@ -5460,7 +5460,7 @@ public  final class Envelope extends
     bodyCase_ = 135;
   }
   /**
-   * <code>.mako.v2.InstallPlugin install_plugin = 135;</code>
+   * <code>.mako.v2.InstallPlugin install_plugin = 135 [json_name = "installPlugin"];</code>
    */
   private void mergeInstallPlugin(dev.ironpark.mako.v2.InstallPlugin value) {
     java.util.Objects.requireNonNull(value);
@@ -5474,7 +5474,7 @@ public  final class Envelope extends
     bodyCase_ = 135;
   }
   /**
-   * <code>.mako.v2.InstallPlugin install_plugin = 135;</code>
+   * <code>.mako.v2.InstallPlugin install_plugin = 135 [json_name = "installPlugin"];</code>
    */
   private void clearInstallPlugin() {
     if (bodyCase_ == 135) {
@@ -5485,14 +5485,14 @@ public  final class Envelope extends
 
   public static final int PLUGIN_INSTALLED_FIELD_NUMBER = 136;
   /**
-   * <code>.mako.v2.PluginInstalled plugin_installed = 136;</code>
+   * <code>.mako.v2.PluginInstalled plugin_installed = 136 [json_name = "pluginInstalled"];</code>
    */
   @java.lang.Override
   public boolean hasPluginInstalled() {
     return bodyCase_ == 136;
   }
   /**
-   * <code>.mako.v2.PluginInstalled plugin_installed = 136;</code>
+   * <code>.mako.v2.PluginInstalled plugin_installed = 136 [json_name = "pluginInstalled"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.PluginInstalled getPluginInstalled() {
@@ -5502,7 +5502,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.PluginInstalled.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.PluginInstalled plugin_installed = 136;</code>
+   * <code>.mako.v2.PluginInstalled plugin_installed = 136 [json_name = "pluginInstalled"];</code>
    */
   private void setPluginInstalled(dev.ironpark.mako.v2.PluginInstalled value) {
     java.util.Objects.requireNonNull(value);
@@ -5510,7 +5510,7 @@ public  final class Envelope extends
     bodyCase_ = 136;
   }
   /**
-   * <code>.mako.v2.PluginInstalled plugin_installed = 136;</code>
+   * <code>.mako.v2.PluginInstalled plugin_installed = 136 [json_name = "pluginInstalled"];</code>
    */
   private void mergePluginInstalled(dev.ironpark.mako.v2.PluginInstalled value) {
     java.util.Objects.requireNonNull(value);
@@ -5524,7 +5524,7 @@ public  final class Envelope extends
     bodyCase_ = 136;
   }
   /**
-   * <code>.mako.v2.PluginInstalled plugin_installed = 136;</code>
+   * <code>.mako.v2.PluginInstalled plugin_installed = 136 [json_name = "pluginInstalled"];</code>
    */
   private void clearPluginInstalled() {
     if (bodyCase_ == 136) {
@@ -5539,7 +5539,7 @@ public  final class Envelope extends
    * A node's panels' names and titles, for a peer (revision 35).
    * </pre>
    *
-   * <code>.mako.v2.ListPanels list_panels = 137;</code>
+   * <code>.mako.v2.ListPanels list_panels = 137 [json_name = "listPanels"];</code>
    */
   @java.lang.Override
   public boolean hasListPanels() {
@@ -5550,7 +5550,7 @@ public  final class Envelope extends
    * A node's panels' names and titles, for a peer (revision 35).
    * </pre>
    *
-   * <code>.mako.v2.ListPanels list_panels = 137;</code>
+   * <code>.mako.v2.ListPanels list_panels = 137 [json_name = "listPanels"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.ListPanels getListPanels() {
@@ -5564,7 +5564,7 @@ public  final class Envelope extends
    * A node's panels' names and titles, for a peer (revision 35).
    * </pre>
    *
-   * <code>.mako.v2.ListPanels list_panels = 137;</code>
+   * <code>.mako.v2.ListPanels list_panels = 137 [json_name = "listPanels"];</code>
    */
   private void setListPanels(dev.ironpark.mako.v2.ListPanels value) {
     java.util.Objects.requireNonNull(value);
@@ -5576,7 +5576,7 @@ public  final class Envelope extends
    * A node's panels' names and titles, for a peer (revision 35).
    * </pre>
    *
-   * <code>.mako.v2.ListPanels list_panels = 137;</code>
+   * <code>.mako.v2.ListPanels list_panels = 137 [json_name = "listPanels"];</code>
    */
   private void mergeListPanels(dev.ironpark.mako.v2.ListPanels value) {
     java.util.Objects.requireNonNull(value);
@@ -5594,7 +5594,7 @@ public  final class Envelope extends
    * A node's panels' names and titles, for a peer (revision 35).
    * </pre>
    *
-   * <code>.mako.v2.ListPanels list_panels = 137;</code>
+   * <code>.mako.v2.ListPanels list_panels = 137 [json_name = "listPanels"];</code>
    */
   private void clearListPanels() {
     if (bodyCase_ == 137) {
@@ -5605,14 +5605,14 @@ public  final class Envelope extends
 
   public static final int PANELS_FIELD_NUMBER = 138;
   /**
-   * <code>.mako.v2.Panels panels = 138;</code>
+   * <code>.mako.v2.Panels panels = 138 [json_name = "panels"];</code>
    */
   @java.lang.Override
   public boolean hasPanels() {
     return bodyCase_ == 138;
   }
   /**
-   * <code>.mako.v2.Panels panels = 138;</code>
+   * <code>.mako.v2.Panels panels = 138 [json_name = "panels"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Panels getPanels() {
@@ -5622,7 +5622,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Panels.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Panels panels = 138;</code>
+   * <code>.mako.v2.Panels panels = 138 [json_name = "panels"];</code>
    */
   private void setPanels(dev.ironpark.mako.v2.Panels value) {
     java.util.Objects.requireNonNull(value);
@@ -5630,7 +5630,7 @@ public  final class Envelope extends
     bodyCase_ = 138;
   }
   /**
-   * <code>.mako.v2.Panels panels = 138;</code>
+   * <code>.mako.v2.Panels panels = 138 [json_name = "panels"];</code>
    */
   private void mergePanels(dev.ironpark.mako.v2.Panels value) {
     java.util.Objects.requireNonNull(value);
@@ -5644,7 +5644,7 @@ public  final class Envelope extends
     bodyCase_ = 138;
   }
   /**
-   * <code>.mako.v2.Panels panels = 138;</code>
+   * <code>.mako.v2.Panels panels = 138 [json_name = "panels"];</code>
    */
   private void clearPanels() {
     if (bodyCase_ == 138) {
@@ -5659,7 +5659,7 @@ public  final class Envelope extends
    * What the user has looked at of a session (revision 36).
    * </pre>
    *
-   * <code>.mako.v2.SeeSession see_session = 139;</code>
+   * <code>.mako.v2.SeeSession see_session = 139 [json_name = "seeSession"];</code>
    */
   @java.lang.Override
   public boolean hasSeeSession() {
@@ -5670,7 +5670,7 @@ public  final class Envelope extends
    * What the user has looked at of a session (revision 36).
    * </pre>
    *
-   * <code>.mako.v2.SeeSession see_session = 139;</code>
+   * <code>.mako.v2.SeeSession see_session = 139 [json_name = "seeSession"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.SeeSession getSeeSession() {
@@ -5684,7 +5684,7 @@ public  final class Envelope extends
    * What the user has looked at of a session (revision 36).
    * </pre>
    *
-   * <code>.mako.v2.SeeSession see_session = 139;</code>
+   * <code>.mako.v2.SeeSession see_session = 139 [json_name = "seeSession"];</code>
    */
   private void setSeeSession(dev.ironpark.mako.v2.SeeSession value) {
     java.util.Objects.requireNonNull(value);
@@ -5696,7 +5696,7 @@ public  final class Envelope extends
    * What the user has looked at of a session (revision 36).
    * </pre>
    *
-   * <code>.mako.v2.SeeSession see_session = 139;</code>
+   * <code>.mako.v2.SeeSession see_session = 139 [json_name = "seeSession"];</code>
    */
   private void mergeSeeSession(dev.ironpark.mako.v2.SeeSession value) {
     java.util.Objects.requireNonNull(value);
@@ -5714,7 +5714,7 @@ public  final class Envelope extends
    * What the user has looked at of a session (revision 36).
    * </pre>
    *
-   * <code>.mako.v2.SeeSession see_session = 139;</code>
+   * <code>.mako.v2.SeeSession see_session = 139 [json_name = "seeSession"];</code>
    */
   private void clearSeeSession() {
     if (bodyCase_ == 139) {
@@ -5729,7 +5729,7 @@ public  final class Envelope extends
    * Changes to a node's files, as they come (revision 37).
    * </pre>
    *
-   * <code>.mako.v2.WatchFiles watch_files = 140;</code>
+   * <code>.mako.v2.WatchFiles watch_files = 140 [json_name = "watchFiles"];</code>
    */
   @java.lang.Override
   public boolean hasWatchFiles() {
@@ -5740,7 +5740,7 @@ public  final class Envelope extends
    * Changes to a node's files, as they come (revision 37).
    * </pre>
    *
-   * <code>.mako.v2.WatchFiles watch_files = 140;</code>
+   * <code>.mako.v2.WatchFiles watch_files = 140 [json_name = "watchFiles"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.WatchFiles getWatchFiles() {
@@ -5754,7 +5754,7 @@ public  final class Envelope extends
    * Changes to a node's files, as they come (revision 37).
    * </pre>
    *
-   * <code>.mako.v2.WatchFiles watch_files = 140;</code>
+   * <code>.mako.v2.WatchFiles watch_files = 140 [json_name = "watchFiles"];</code>
    */
   private void setWatchFiles(dev.ironpark.mako.v2.WatchFiles value) {
     java.util.Objects.requireNonNull(value);
@@ -5766,7 +5766,7 @@ public  final class Envelope extends
    * Changes to a node's files, as they come (revision 37).
    * </pre>
    *
-   * <code>.mako.v2.WatchFiles watch_files = 140;</code>
+   * <code>.mako.v2.WatchFiles watch_files = 140 [json_name = "watchFiles"];</code>
    */
   private void mergeWatchFiles(dev.ironpark.mako.v2.WatchFiles value) {
     java.util.Objects.requireNonNull(value);
@@ -5784,7 +5784,7 @@ public  final class Envelope extends
    * Changes to a node's files, as they come (revision 37).
    * </pre>
    *
-   * <code>.mako.v2.WatchFiles watch_files = 140;</code>
+   * <code>.mako.v2.WatchFiles watch_files = 140 [json_name = "watchFiles"];</code>
    */
   private void clearWatchFiles() {
     if (bodyCase_ == 140) {
@@ -5795,14 +5795,14 @@ public  final class Envelope extends
 
   public static final int FILES_CHANGED_FIELD_NUMBER = 141;
   /**
-   * <code>.mako.v2.FilesChanged files_changed = 141;</code>
+   * <code>.mako.v2.FilesChanged files_changed = 141 [json_name = "filesChanged"];</code>
    */
   @java.lang.Override
   public boolean hasFilesChanged() {
     return bodyCase_ == 141;
   }
   /**
-   * <code>.mako.v2.FilesChanged files_changed = 141;</code>
+   * <code>.mako.v2.FilesChanged files_changed = 141 [json_name = "filesChanged"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.FilesChanged getFilesChanged() {
@@ -5812,7 +5812,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.FilesChanged.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.FilesChanged files_changed = 141;</code>
+   * <code>.mako.v2.FilesChanged files_changed = 141 [json_name = "filesChanged"];</code>
    */
   private void setFilesChanged(dev.ironpark.mako.v2.FilesChanged value) {
     java.util.Objects.requireNonNull(value);
@@ -5820,7 +5820,7 @@ public  final class Envelope extends
     bodyCase_ = 141;
   }
   /**
-   * <code>.mako.v2.FilesChanged files_changed = 141;</code>
+   * <code>.mako.v2.FilesChanged files_changed = 141 [json_name = "filesChanged"];</code>
    */
   private void mergeFilesChanged(dev.ironpark.mako.v2.FilesChanged value) {
     java.util.Objects.requireNonNull(value);
@@ -5834,7 +5834,7 @@ public  final class Envelope extends
     bodyCase_ = 141;
   }
   /**
-   * <code>.mako.v2.FilesChanged files_changed = 141;</code>
+   * <code>.mako.v2.FilesChanged files_changed = 141 [json_name = "filesChanged"];</code>
    */
   private void clearFilesChanged() {
     if (bodyCase_ == 141) {
@@ -5849,7 +5849,7 @@ public  final class Envelope extends
    * Agent dynamic models and home isolation migration (revision 38).
    * </pre>
    *
-   * <code>.mako.v2.ListAgentModels list_agent_models = 142;</code>
+   * <code>.mako.v2.ListAgentModels list_agent_models = 142 [json_name = "listAgentModels"];</code>
    */
   @java.lang.Override
   public boolean hasListAgentModels() {
@@ -5860,7 +5860,7 @@ public  final class Envelope extends
    * Agent dynamic models and home isolation migration (revision 38).
    * </pre>
    *
-   * <code>.mako.v2.ListAgentModels list_agent_models = 142;</code>
+   * <code>.mako.v2.ListAgentModels list_agent_models = 142 [json_name = "listAgentModels"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.ListAgentModels getListAgentModels() {
@@ -5874,7 +5874,7 @@ public  final class Envelope extends
    * Agent dynamic models and home isolation migration (revision 38).
    * </pre>
    *
-   * <code>.mako.v2.ListAgentModels list_agent_models = 142;</code>
+   * <code>.mako.v2.ListAgentModels list_agent_models = 142 [json_name = "listAgentModels"];</code>
    */
   private void setListAgentModels(dev.ironpark.mako.v2.ListAgentModels value) {
     java.util.Objects.requireNonNull(value);
@@ -5886,7 +5886,7 @@ public  final class Envelope extends
    * Agent dynamic models and home isolation migration (revision 38).
    * </pre>
    *
-   * <code>.mako.v2.ListAgentModels list_agent_models = 142;</code>
+   * <code>.mako.v2.ListAgentModels list_agent_models = 142 [json_name = "listAgentModels"];</code>
    */
   private void mergeListAgentModels(dev.ironpark.mako.v2.ListAgentModels value) {
     java.util.Objects.requireNonNull(value);
@@ -5904,7 +5904,7 @@ public  final class Envelope extends
    * Agent dynamic models and home isolation migration (revision 38).
    * </pre>
    *
-   * <code>.mako.v2.ListAgentModels list_agent_models = 142;</code>
+   * <code>.mako.v2.ListAgentModels list_agent_models = 142 [json_name = "listAgentModels"];</code>
    */
   private void clearListAgentModels() {
     if (bodyCase_ == 142) {
@@ -5915,14 +5915,14 @@ public  final class Envelope extends
 
   public static final int AGENT_MODELS_FIELD_NUMBER = 143;
   /**
-   * <code>.mako.v2.AgentModels agent_models = 143;</code>
+   * <code>.mako.v2.AgentModels agent_models = 143 [json_name = "agentModels"];</code>
    */
   @java.lang.Override
   public boolean hasAgentModels() {
     return bodyCase_ == 143;
   }
   /**
-   * <code>.mako.v2.AgentModels agent_models = 143;</code>
+   * <code>.mako.v2.AgentModels agent_models = 143 [json_name = "agentModels"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.AgentModels getAgentModels() {
@@ -5932,7 +5932,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.AgentModels.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.AgentModels agent_models = 143;</code>
+   * <code>.mako.v2.AgentModels agent_models = 143 [json_name = "agentModels"];</code>
    */
   private void setAgentModels(dev.ironpark.mako.v2.AgentModels value) {
     java.util.Objects.requireNonNull(value);
@@ -5940,7 +5940,7 @@ public  final class Envelope extends
     bodyCase_ = 143;
   }
   /**
-   * <code>.mako.v2.AgentModels agent_models = 143;</code>
+   * <code>.mako.v2.AgentModels agent_models = 143 [json_name = "agentModels"];</code>
    */
   private void mergeAgentModels(dev.ironpark.mako.v2.AgentModels value) {
     java.util.Objects.requireNonNull(value);
@@ -5954,7 +5954,7 @@ public  final class Envelope extends
     bodyCase_ = 143;
   }
   /**
-   * <code>.mako.v2.AgentModels agent_models = 143;</code>
+   * <code>.mako.v2.AgentModels agent_models = 143 [json_name = "agentModels"];</code>
    */
   private void clearAgentModels() {
     if (bodyCase_ == 143) {
@@ -5965,14 +5965,14 @@ public  final class Envelope extends
 
   public static final int INSPECT_AGENT_HOME_FIELD_NUMBER = 144;
   /**
-   * <code>.mako.v2.InspectAgentHome inspect_agent_home = 144;</code>
+   * <code>.mako.v2.InspectAgentHome inspect_agent_home = 144 [json_name = "inspectAgentHome"];</code>
    */
   @java.lang.Override
   public boolean hasInspectAgentHome() {
     return bodyCase_ == 144;
   }
   /**
-   * <code>.mako.v2.InspectAgentHome inspect_agent_home = 144;</code>
+   * <code>.mako.v2.InspectAgentHome inspect_agent_home = 144 [json_name = "inspectAgentHome"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.InspectAgentHome getInspectAgentHome() {
@@ -5982,7 +5982,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.InspectAgentHome.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.InspectAgentHome inspect_agent_home = 144;</code>
+   * <code>.mako.v2.InspectAgentHome inspect_agent_home = 144 [json_name = "inspectAgentHome"];</code>
    */
   private void setInspectAgentHome(dev.ironpark.mako.v2.InspectAgentHome value) {
     java.util.Objects.requireNonNull(value);
@@ -5990,7 +5990,7 @@ public  final class Envelope extends
     bodyCase_ = 144;
   }
   /**
-   * <code>.mako.v2.InspectAgentHome inspect_agent_home = 144;</code>
+   * <code>.mako.v2.InspectAgentHome inspect_agent_home = 144 [json_name = "inspectAgentHome"];</code>
    */
   private void mergeInspectAgentHome(dev.ironpark.mako.v2.InspectAgentHome value) {
     java.util.Objects.requireNonNull(value);
@@ -6004,7 +6004,7 @@ public  final class Envelope extends
     bodyCase_ = 144;
   }
   /**
-   * <code>.mako.v2.InspectAgentHome inspect_agent_home = 144;</code>
+   * <code>.mako.v2.InspectAgentHome inspect_agent_home = 144 [json_name = "inspectAgentHome"];</code>
    */
   private void clearInspectAgentHome() {
     if (bodyCase_ == 144) {
@@ -6015,14 +6015,14 @@ public  final class Envelope extends
 
   public static final int AGENT_HOME_INFO_FIELD_NUMBER = 145;
   /**
-   * <code>.mako.v2.AgentHomeInfo agent_home_info = 145;</code>
+   * <code>.mako.v2.AgentHomeInfo agent_home_info = 145 [json_name = "agentHomeInfo"];</code>
    */
   @java.lang.Override
   public boolean hasAgentHomeInfo() {
     return bodyCase_ == 145;
   }
   /**
-   * <code>.mako.v2.AgentHomeInfo agent_home_info = 145;</code>
+   * <code>.mako.v2.AgentHomeInfo agent_home_info = 145 [json_name = "agentHomeInfo"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.AgentHomeInfo getAgentHomeInfo() {
@@ -6032,7 +6032,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.AgentHomeInfo.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.AgentHomeInfo agent_home_info = 145;</code>
+   * <code>.mako.v2.AgentHomeInfo agent_home_info = 145 [json_name = "agentHomeInfo"];</code>
    */
   private void setAgentHomeInfo(dev.ironpark.mako.v2.AgentHomeInfo value) {
     java.util.Objects.requireNonNull(value);
@@ -6040,7 +6040,7 @@ public  final class Envelope extends
     bodyCase_ = 145;
   }
   /**
-   * <code>.mako.v2.AgentHomeInfo agent_home_info = 145;</code>
+   * <code>.mako.v2.AgentHomeInfo agent_home_info = 145 [json_name = "agentHomeInfo"];</code>
    */
   private void mergeAgentHomeInfo(dev.ironpark.mako.v2.AgentHomeInfo value) {
     java.util.Objects.requireNonNull(value);
@@ -6054,7 +6054,7 @@ public  final class Envelope extends
     bodyCase_ = 145;
   }
   /**
-   * <code>.mako.v2.AgentHomeInfo agent_home_info = 145;</code>
+   * <code>.mako.v2.AgentHomeInfo agent_home_info = 145 [json_name = "agentHomeInfo"];</code>
    */
   private void clearAgentHomeInfo() {
     if (bodyCase_ == 145) {
@@ -6065,14 +6065,14 @@ public  final class Envelope extends
 
   public static final int MIGRATE_AGENT_HOME_FIELD_NUMBER = 146;
   /**
-   * <code>.mako.v2.MigrateAgentHome migrate_agent_home = 146;</code>
+   * <code>.mako.v2.MigrateAgentHome migrate_agent_home = 146 [json_name = "migrateAgentHome"];</code>
    */
   @java.lang.Override
   public boolean hasMigrateAgentHome() {
     return bodyCase_ == 146;
   }
   /**
-   * <code>.mako.v2.MigrateAgentHome migrate_agent_home = 146;</code>
+   * <code>.mako.v2.MigrateAgentHome migrate_agent_home = 146 [json_name = "migrateAgentHome"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.MigrateAgentHome getMigrateAgentHome() {
@@ -6082,7 +6082,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.MigrateAgentHome.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.MigrateAgentHome migrate_agent_home = 146;</code>
+   * <code>.mako.v2.MigrateAgentHome migrate_agent_home = 146 [json_name = "migrateAgentHome"];</code>
    */
   private void setMigrateAgentHome(dev.ironpark.mako.v2.MigrateAgentHome value) {
     java.util.Objects.requireNonNull(value);
@@ -6090,7 +6090,7 @@ public  final class Envelope extends
     bodyCase_ = 146;
   }
   /**
-   * <code>.mako.v2.MigrateAgentHome migrate_agent_home = 146;</code>
+   * <code>.mako.v2.MigrateAgentHome migrate_agent_home = 146 [json_name = "migrateAgentHome"];</code>
    */
   private void mergeMigrateAgentHome(dev.ironpark.mako.v2.MigrateAgentHome value) {
     java.util.Objects.requireNonNull(value);
@@ -6104,7 +6104,7 @@ public  final class Envelope extends
     bodyCase_ = 146;
   }
   /**
-   * <code>.mako.v2.MigrateAgentHome migrate_agent_home = 146;</code>
+   * <code>.mako.v2.MigrateAgentHome migrate_agent_home = 146 [json_name = "migrateAgentHome"];</code>
    */
   private void clearMigrateAgentHome() {
     if (bodyCase_ == 146) {
@@ -6115,14 +6115,14 @@ public  final class Envelope extends
 
   public static final int AGENT_HOME_MIGRATED_FIELD_NUMBER = 147;
   /**
-   * <code>.mako.v2.AgentHomeMigrated agent_home_migrated = 147;</code>
+   * <code>.mako.v2.AgentHomeMigrated agent_home_migrated = 147 [json_name = "agentHomeMigrated"];</code>
    */
   @java.lang.Override
   public boolean hasAgentHomeMigrated() {
     return bodyCase_ == 147;
   }
   /**
-   * <code>.mako.v2.AgentHomeMigrated agent_home_migrated = 147;</code>
+   * <code>.mako.v2.AgentHomeMigrated agent_home_migrated = 147 [json_name = "agentHomeMigrated"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.AgentHomeMigrated getAgentHomeMigrated() {
@@ -6132,7 +6132,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.AgentHomeMigrated.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.AgentHomeMigrated agent_home_migrated = 147;</code>
+   * <code>.mako.v2.AgentHomeMigrated agent_home_migrated = 147 [json_name = "agentHomeMigrated"];</code>
    */
   private void setAgentHomeMigrated(dev.ironpark.mako.v2.AgentHomeMigrated value) {
     java.util.Objects.requireNonNull(value);
@@ -6140,7 +6140,7 @@ public  final class Envelope extends
     bodyCase_ = 147;
   }
   /**
-   * <code>.mako.v2.AgentHomeMigrated agent_home_migrated = 147;</code>
+   * <code>.mako.v2.AgentHomeMigrated agent_home_migrated = 147 [json_name = "agentHomeMigrated"];</code>
    */
   private void mergeAgentHomeMigrated(dev.ironpark.mako.v2.AgentHomeMigrated value) {
     java.util.Objects.requireNonNull(value);
@@ -6154,7 +6154,7 @@ public  final class Envelope extends
     bodyCase_ = 147;
   }
   /**
-   * <code>.mako.v2.AgentHomeMigrated agent_home_migrated = 147;</code>
+   * <code>.mako.v2.AgentHomeMigrated agent_home_migrated = 147 [json_name = "agentHomeMigrated"];</code>
    */
   private void clearAgentHomeMigrated() {
     if (bodyCase_ == 147) {
@@ -6169,7 +6169,7 @@ public  final class Envelope extends
    * One-shot agent prompts and decision model providers (revision 39).
    * </pre>
    *
-   * <code>.mako.v2.RunAgentPrompt run_agent_prompt = 148;</code>
+   * <code>.mako.v2.RunAgentPrompt run_agent_prompt = 148 [json_name = "runAgentPrompt"];</code>
    */
   @java.lang.Override
   public boolean hasRunAgentPrompt() {
@@ -6180,7 +6180,7 @@ public  final class Envelope extends
    * One-shot agent prompts and decision model providers (revision 39).
    * </pre>
    *
-   * <code>.mako.v2.RunAgentPrompt run_agent_prompt = 148;</code>
+   * <code>.mako.v2.RunAgentPrompt run_agent_prompt = 148 [json_name = "runAgentPrompt"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.RunAgentPrompt getRunAgentPrompt() {
@@ -6194,7 +6194,7 @@ public  final class Envelope extends
    * One-shot agent prompts and decision model providers (revision 39).
    * </pre>
    *
-   * <code>.mako.v2.RunAgentPrompt run_agent_prompt = 148;</code>
+   * <code>.mako.v2.RunAgentPrompt run_agent_prompt = 148 [json_name = "runAgentPrompt"];</code>
    */
   private void setRunAgentPrompt(dev.ironpark.mako.v2.RunAgentPrompt value) {
     java.util.Objects.requireNonNull(value);
@@ -6206,7 +6206,7 @@ public  final class Envelope extends
    * One-shot agent prompts and decision model providers (revision 39).
    * </pre>
    *
-   * <code>.mako.v2.RunAgentPrompt run_agent_prompt = 148;</code>
+   * <code>.mako.v2.RunAgentPrompt run_agent_prompt = 148 [json_name = "runAgentPrompt"];</code>
    */
   private void mergeRunAgentPrompt(dev.ironpark.mako.v2.RunAgentPrompt value) {
     java.util.Objects.requireNonNull(value);
@@ -6224,7 +6224,7 @@ public  final class Envelope extends
    * One-shot agent prompts and decision model providers (revision 39).
    * </pre>
    *
-   * <code>.mako.v2.RunAgentPrompt run_agent_prompt = 148;</code>
+   * <code>.mako.v2.RunAgentPrompt run_agent_prompt = 148 [json_name = "runAgentPrompt"];</code>
    */
   private void clearRunAgentPrompt() {
     if (bodyCase_ == 148) {
@@ -6235,14 +6235,14 @@ public  final class Envelope extends
 
   public static final int AGENT_PROMPT_RESULT_FIELD_NUMBER = 149;
   /**
-   * <code>.mako.v2.AgentPromptResult agent_prompt_result = 149;</code>
+   * <code>.mako.v2.AgentPromptResult agent_prompt_result = 149 [json_name = "agentPromptResult"];</code>
    */
   @java.lang.Override
   public boolean hasAgentPromptResult() {
     return bodyCase_ == 149;
   }
   /**
-   * <code>.mako.v2.AgentPromptResult agent_prompt_result = 149;</code>
+   * <code>.mako.v2.AgentPromptResult agent_prompt_result = 149 [json_name = "agentPromptResult"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.AgentPromptResult getAgentPromptResult() {
@@ -6252,7 +6252,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.AgentPromptResult.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.AgentPromptResult agent_prompt_result = 149;</code>
+   * <code>.mako.v2.AgentPromptResult agent_prompt_result = 149 [json_name = "agentPromptResult"];</code>
    */
   private void setAgentPromptResult(dev.ironpark.mako.v2.AgentPromptResult value) {
     java.util.Objects.requireNonNull(value);
@@ -6260,7 +6260,7 @@ public  final class Envelope extends
     bodyCase_ = 149;
   }
   /**
-   * <code>.mako.v2.AgentPromptResult agent_prompt_result = 149;</code>
+   * <code>.mako.v2.AgentPromptResult agent_prompt_result = 149 [json_name = "agentPromptResult"];</code>
    */
   private void mergeAgentPromptResult(dev.ironpark.mako.v2.AgentPromptResult value) {
     java.util.Objects.requireNonNull(value);
@@ -6274,7 +6274,7 @@ public  final class Envelope extends
     bodyCase_ = 149;
   }
   /**
-   * <code>.mako.v2.AgentPromptResult agent_prompt_result = 149;</code>
+   * <code>.mako.v2.AgentPromptResult agent_prompt_result = 149 [json_name = "agentPromptResult"];</code>
    */
   private void clearAgentPromptResult() {
     if (bodyCase_ == 149) {
@@ -6285,14 +6285,14 @@ public  final class Envelope extends
 
   public static final int LIST_PROVIDERS_FIELD_NUMBER = 150;
   /**
-   * <code>.mako.v2.ListProviders list_providers = 150;</code>
+   * <code>.mako.v2.ListProviders list_providers = 150 [json_name = "listProviders"];</code>
    */
   @java.lang.Override
   public boolean hasListProviders() {
     return bodyCase_ == 150;
   }
   /**
-   * <code>.mako.v2.ListProviders list_providers = 150;</code>
+   * <code>.mako.v2.ListProviders list_providers = 150 [json_name = "listProviders"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.ListProviders getListProviders() {
@@ -6302,7 +6302,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.ListProviders.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.ListProviders list_providers = 150;</code>
+   * <code>.mako.v2.ListProviders list_providers = 150 [json_name = "listProviders"];</code>
    */
   private void setListProviders(dev.ironpark.mako.v2.ListProviders value) {
     java.util.Objects.requireNonNull(value);
@@ -6310,7 +6310,7 @@ public  final class Envelope extends
     bodyCase_ = 150;
   }
   /**
-   * <code>.mako.v2.ListProviders list_providers = 150;</code>
+   * <code>.mako.v2.ListProviders list_providers = 150 [json_name = "listProviders"];</code>
    */
   private void mergeListProviders(dev.ironpark.mako.v2.ListProviders value) {
     java.util.Objects.requireNonNull(value);
@@ -6324,7 +6324,7 @@ public  final class Envelope extends
     bodyCase_ = 150;
   }
   /**
-   * <code>.mako.v2.ListProviders list_providers = 150;</code>
+   * <code>.mako.v2.ListProviders list_providers = 150 [json_name = "listProviders"];</code>
    */
   private void clearListProviders() {
     if (bodyCase_ == 150) {
@@ -6335,14 +6335,14 @@ public  final class Envelope extends
 
   public static final int PROVIDERS_FIELD_NUMBER = 151;
   /**
-   * <code>.mako.v2.Providers providers = 151;</code>
+   * <code>.mako.v2.Providers providers = 151 [json_name = "providers"];</code>
    */
   @java.lang.Override
   public boolean hasProviders() {
     return bodyCase_ == 151;
   }
   /**
-   * <code>.mako.v2.Providers providers = 151;</code>
+   * <code>.mako.v2.Providers providers = 151 [json_name = "providers"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Providers getProviders() {
@@ -6352,7 +6352,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Providers.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Providers providers = 151;</code>
+   * <code>.mako.v2.Providers providers = 151 [json_name = "providers"];</code>
    */
   private void setProviders(dev.ironpark.mako.v2.Providers value) {
     java.util.Objects.requireNonNull(value);
@@ -6360,7 +6360,7 @@ public  final class Envelope extends
     bodyCase_ = 151;
   }
   /**
-   * <code>.mako.v2.Providers providers = 151;</code>
+   * <code>.mako.v2.Providers providers = 151 [json_name = "providers"];</code>
    */
   private void mergeProviders(dev.ironpark.mako.v2.Providers value) {
     java.util.Objects.requireNonNull(value);
@@ -6374,7 +6374,7 @@ public  final class Envelope extends
     bodyCase_ = 151;
   }
   /**
-   * <code>.mako.v2.Providers providers = 151;</code>
+   * <code>.mako.v2.Providers providers = 151 [json_name = "providers"];</code>
    */
   private void clearProviders() {
     if (bodyCase_ == 151) {
@@ -6385,14 +6385,14 @@ public  final class Envelope extends
 
   public static final int PROVIDER_ACTION_FIELD_NUMBER = 152;
   /**
-   * <code>.mako.v2.ProviderAction provider_action = 152;</code>
+   * <code>.mako.v2.ProviderAction provider_action = 152 [json_name = "providerAction"];</code>
    */
   @java.lang.Override
   public boolean hasProviderAction() {
     return bodyCase_ == 152;
   }
   /**
-   * <code>.mako.v2.ProviderAction provider_action = 152;</code>
+   * <code>.mako.v2.ProviderAction provider_action = 152 [json_name = "providerAction"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.ProviderAction getProviderAction() {
@@ -6402,7 +6402,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.ProviderAction.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.ProviderAction provider_action = 152;</code>
+   * <code>.mako.v2.ProviderAction provider_action = 152 [json_name = "providerAction"];</code>
    */
   private void setProviderAction(dev.ironpark.mako.v2.ProviderAction value) {
     java.util.Objects.requireNonNull(value);
@@ -6410,7 +6410,7 @@ public  final class Envelope extends
     bodyCase_ = 152;
   }
   /**
-   * <code>.mako.v2.ProviderAction provider_action = 152;</code>
+   * <code>.mako.v2.ProviderAction provider_action = 152 [json_name = "providerAction"];</code>
    */
   private void mergeProviderAction(dev.ironpark.mako.v2.ProviderAction value) {
     java.util.Objects.requireNonNull(value);
@@ -6424,7 +6424,7 @@ public  final class Envelope extends
     bodyCase_ = 152;
   }
   /**
-   * <code>.mako.v2.ProviderAction provider_action = 152;</code>
+   * <code>.mako.v2.ProviderAction provider_action = 152 [json_name = "providerAction"];</code>
    */
   private void clearProviderAction() {
     if (bodyCase_ == 152) {
@@ -6435,14 +6435,14 @@ public  final class Envelope extends
 
   public static final int RUN_DECISION_FIELD_NUMBER = 153;
   /**
-   * <code>.mako.v2.RunDecision run_decision = 153;</code>
+   * <code>.mako.v2.RunDecision run_decision = 153 [json_name = "runDecision"];</code>
    */
   @java.lang.Override
   public boolean hasRunDecision() {
     return bodyCase_ == 153;
   }
   /**
-   * <code>.mako.v2.RunDecision run_decision = 153;</code>
+   * <code>.mako.v2.RunDecision run_decision = 153 [json_name = "runDecision"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.RunDecision getRunDecision() {
@@ -6452,7 +6452,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.RunDecision.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.RunDecision run_decision = 153;</code>
+   * <code>.mako.v2.RunDecision run_decision = 153 [json_name = "runDecision"];</code>
    */
   private void setRunDecision(dev.ironpark.mako.v2.RunDecision value) {
     java.util.Objects.requireNonNull(value);
@@ -6460,7 +6460,7 @@ public  final class Envelope extends
     bodyCase_ = 153;
   }
   /**
-   * <code>.mako.v2.RunDecision run_decision = 153;</code>
+   * <code>.mako.v2.RunDecision run_decision = 153 [json_name = "runDecision"];</code>
    */
   private void mergeRunDecision(dev.ironpark.mako.v2.RunDecision value) {
     java.util.Objects.requireNonNull(value);
@@ -6474,7 +6474,7 @@ public  final class Envelope extends
     bodyCase_ = 153;
   }
   /**
-   * <code>.mako.v2.RunDecision run_decision = 153;</code>
+   * <code>.mako.v2.RunDecision run_decision = 153 [json_name = "runDecision"];</code>
    */
   private void clearRunDecision() {
     if (bodyCase_ == 153) {
@@ -6485,14 +6485,14 @@ public  final class Envelope extends
 
   public static final int DECISION_RESULT_FIELD_NUMBER = 154;
   /**
-   * <code>.mako.v2.DecisionResult decision_result = 154;</code>
+   * <code>.mako.v2.DecisionResult decision_result = 154 [json_name = "decisionResult"];</code>
    */
   @java.lang.Override
   public boolean hasDecisionResult() {
     return bodyCase_ == 154;
   }
   /**
-   * <code>.mako.v2.DecisionResult decision_result = 154;</code>
+   * <code>.mako.v2.DecisionResult decision_result = 154 [json_name = "decisionResult"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.DecisionResult getDecisionResult() {
@@ -6502,7 +6502,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.DecisionResult.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.DecisionResult decision_result = 154;</code>
+   * <code>.mako.v2.DecisionResult decision_result = 154 [json_name = "decisionResult"];</code>
    */
   private void setDecisionResult(dev.ironpark.mako.v2.DecisionResult value) {
     java.util.Objects.requireNonNull(value);
@@ -6510,7 +6510,7 @@ public  final class Envelope extends
     bodyCase_ = 154;
   }
   /**
-   * <code>.mako.v2.DecisionResult decision_result = 154;</code>
+   * <code>.mako.v2.DecisionResult decision_result = 154 [json_name = "decisionResult"];</code>
    */
   private void mergeDecisionResult(dev.ironpark.mako.v2.DecisionResult value) {
     java.util.Objects.requireNonNull(value);
@@ -6524,7 +6524,7 @@ public  final class Envelope extends
     bodyCase_ = 154;
   }
   /**
-   * <code>.mako.v2.DecisionResult decision_result = 154;</code>
+   * <code>.mako.v2.DecisionResult decision_result = 154 [json_name = "decisionResult"];</code>
    */
   private void clearDecisionResult() {
     if (bodyCase_ == 154) {
@@ -6539,7 +6539,7 @@ public  final class Envelope extends
    * Peer-to-peer plugin SQLite CRDT sync (revision 43).
    * </pre>
    *
-   * <code>.mako.v2.SyncPluginDB sync_plugin_db = 155;</code>
+   * <code>.mako.v2.SyncPluginDB sync_plugin_db = 155 [json_name = "syncPluginDb"];</code>
    */
   @java.lang.Override
   public boolean hasSyncPluginDb() {
@@ -6550,7 +6550,7 @@ public  final class Envelope extends
    * Peer-to-peer plugin SQLite CRDT sync (revision 43).
    * </pre>
    *
-   * <code>.mako.v2.SyncPluginDB sync_plugin_db = 155;</code>
+   * <code>.mako.v2.SyncPluginDB sync_plugin_db = 155 [json_name = "syncPluginDb"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.SyncPluginDB getSyncPluginDb() {
@@ -6564,7 +6564,7 @@ public  final class Envelope extends
    * Peer-to-peer plugin SQLite CRDT sync (revision 43).
    * </pre>
    *
-   * <code>.mako.v2.SyncPluginDB sync_plugin_db = 155;</code>
+   * <code>.mako.v2.SyncPluginDB sync_plugin_db = 155 [json_name = "syncPluginDb"];</code>
    */
   private void setSyncPluginDb(dev.ironpark.mako.v2.SyncPluginDB value) {
     java.util.Objects.requireNonNull(value);
@@ -6576,7 +6576,7 @@ public  final class Envelope extends
    * Peer-to-peer plugin SQLite CRDT sync (revision 43).
    * </pre>
    *
-   * <code>.mako.v2.SyncPluginDB sync_plugin_db = 155;</code>
+   * <code>.mako.v2.SyncPluginDB sync_plugin_db = 155 [json_name = "syncPluginDb"];</code>
    */
   private void mergeSyncPluginDb(dev.ironpark.mako.v2.SyncPluginDB value) {
     java.util.Objects.requireNonNull(value);
@@ -6594,7 +6594,7 @@ public  final class Envelope extends
    * Peer-to-peer plugin SQLite CRDT sync (revision 43).
    * </pre>
    *
-   * <code>.mako.v2.SyncPluginDB sync_plugin_db = 155;</code>
+   * <code>.mako.v2.SyncPluginDB sync_plugin_db = 155 [json_name = "syncPluginDb"];</code>
    */
   private void clearSyncPluginDb() {
     if (bodyCase_ == 155) {
@@ -6605,14 +6605,14 @@ public  final class Envelope extends
 
   public static final int PLUGIN_SYNC_BUNDLE_FIELD_NUMBER = 156;
   /**
-   * <code>.mako.v2.PluginSyncBundle plugin_sync_bundle = 156;</code>
+   * <code>.mako.v2.PluginSyncBundle plugin_sync_bundle = 156 [json_name = "pluginSyncBundle"];</code>
    */
   @java.lang.Override
   public boolean hasPluginSyncBundle() {
     return bodyCase_ == 156;
   }
   /**
-   * <code>.mako.v2.PluginSyncBundle plugin_sync_bundle = 156;</code>
+   * <code>.mako.v2.PluginSyncBundle plugin_sync_bundle = 156 [json_name = "pluginSyncBundle"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.PluginSyncBundle getPluginSyncBundle() {
@@ -6622,7 +6622,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.PluginSyncBundle.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.PluginSyncBundle plugin_sync_bundle = 156;</code>
+   * <code>.mako.v2.PluginSyncBundle plugin_sync_bundle = 156 [json_name = "pluginSyncBundle"];</code>
    */
   private void setPluginSyncBundle(dev.ironpark.mako.v2.PluginSyncBundle value) {
     java.util.Objects.requireNonNull(value);
@@ -6630,7 +6630,7 @@ public  final class Envelope extends
     bodyCase_ = 156;
   }
   /**
-   * <code>.mako.v2.PluginSyncBundle plugin_sync_bundle = 156;</code>
+   * <code>.mako.v2.PluginSyncBundle plugin_sync_bundle = 156 [json_name = "pluginSyncBundle"];</code>
    */
   private void mergePluginSyncBundle(dev.ironpark.mako.v2.PluginSyncBundle value) {
     java.util.Objects.requireNonNull(value);
@@ -6644,7 +6644,7 @@ public  final class Envelope extends
     bodyCase_ = 156;
   }
   /**
-   * <code>.mako.v2.PluginSyncBundle plugin_sync_bundle = 156;</code>
+   * <code>.mako.v2.PluginSyncBundle plugin_sync_bundle = 156 [json_name = "pluginSyncBundle"];</code>
    */
   private void clearPluginSyncBundle() {
     if (bodyCase_ == 156) {
@@ -6659,7 +6659,7 @@ public  final class Envelope extends
    * Peer-to-peer plugin config and agent config CRDT sync (revision 47).
    * </pre>
    *
-   * <code>.mako.v2.SyncPluginConfig sync_plugin_config = 157;</code>
+   * <code>.mako.v2.SyncPluginConfig sync_plugin_config = 157 [json_name = "syncPluginConfig"];</code>
    */
   @java.lang.Override
   public boolean hasSyncPluginConfig() {
@@ -6670,7 +6670,7 @@ public  final class Envelope extends
    * Peer-to-peer plugin config and agent config CRDT sync (revision 47).
    * </pre>
    *
-   * <code>.mako.v2.SyncPluginConfig sync_plugin_config = 157;</code>
+   * <code>.mako.v2.SyncPluginConfig sync_plugin_config = 157 [json_name = "syncPluginConfig"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.SyncPluginConfig getSyncPluginConfig() {
@@ -6684,7 +6684,7 @@ public  final class Envelope extends
    * Peer-to-peer plugin config and agent config CRDT sync (revision 47).
    * </pre>
    *
-   * <code>.mako.v2.SyncPluginConfig sync_plugin_config = 157;</code>
+   * <code>.mako.v2.SyncPluginConfig sync_plugin_config = 157 [json_name = "syncPluginConfig"];</code>
    */
   private void setSyncPluginConfig(dev.ironpark.mako.v2.SyncPluginConfig value) {
     java.util.Objects.requireNonNull(value);
@@ -6696,7 +6696,7 @@ public  final class Envelope extends
    * Peer-to-peer plugin config and agent config CRDT sync (revision 47).
    * </pre>
    *
-   * <code>.mako.v2.SyncPluginConfig sync_plugin_config = 157;</code>
+   * <code>.mako.v2.SyncPluginConfig sync_plugin_config = 157 [json_name = "syncPluginConfig"];</code>
    */
   private void mergeSyncPluginConfig(dev.ironpark.mako.v2.SyncPluginConfig value) {
     java.util.Objects.requireNonNull(value);
@@ -6714,7 +6714,7 @@ public  final class Envelope extends
    * Peer-to-peer plugin config and agent config CRDT sync (revision 47).
    * </pre>
    *
-   * <code>.mako.v2.SyncPluginConfig sync_plugin_config = 157;</code>
+   * <code>.mako.v2.SyncPluginConfig sync_plugin_config = 157 [json_name = "syncPluginConfig"];</code>
    */
   private void clearSyncPluginConfig() {
     if (bodyCase_ == 157) {
@@ -6725,14 +6725,14 @@ public  final class Envelope extends
 
   public static final int PLUGIN_CONFIG_SYNC_STATE_FIELD_NUMBER = 158;
   /**
-   * <code>.mako.v2.PluginConfigSyncState plugin_config_sync_state = 158;</code>
+   * <code>.mako.v2.PluginConfigSyncState plugin_config_sync_state = 158 [json_name = "pluginConfigSyncState"];</code>
    */
   @java.lang.Override
   public boolean hasPluginConfigSyncState() {
     return bodyCase_ == 158;
   }
   /**
-   * <code>.mako.v2.PluginConfigSyncState plugin_config_sync_state = 158;</code>
+   * <code>.mako.v2.PluginConfigSyncState plugin_config_sync_state = 158 [json_name = "pluginConfigSyncState"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.PluginConfigSyncState getPluginConfigSyncState() {
@@ -6742,7 +6742,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.PluginConfigSyncState.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.PluginConfigSyncState plugin_config_sync_state = 158;</code>
+   * <code>.mako.v2.PluginConfigSyncState plugin_config_sync_state = 158 [json_name = "pluginConfigSyncState"];</code>
    */
   private void setPluginConfigSyncState(dev.ironpark.mako.v2.PluginConfigSyncState value) {
     java.util.Objects.requireNonNull(value);
@@ -6750,7 +6750,7 @@ public  final class Envelope extends
     bodyCase_ = 158;
   }
   /**
-   * <code>.mako.v2.PluginConfigSyncState plugin_config_sync_state = 158;</code>
+   * <code>.mako.v2.PluginConfigSyncState plugin_config_sync_state = 158 [json_name = "pluginConfigSyncState"];</code>
    */
   private void mergePluginConfigSyncState(dev.ironpark.mako.v2.PluginConfigSyncState value) {
     java.util.Objects.requireNonNull(value);
@@ -6764,7 +6764,7 @@ public  final class Envelope extends
     bodyCase_ = 158;
   }
   /**
-   * <code>.mako.v2.PluginConfigSyncState plugin_config_sync_state = 158;</code>
+   * <code>.mako.v2.PluginConfigSyncState plugin_config_sync_state = 158 [json_name = "pluginConfigSyncState"];</code>
    */
   private void clearPluginConfigSyncState() {
     if (bodyCase_ == 158) {
@@ -6775,14 +6775,14 @@ public  final class Envelope extends
 
   public static final int SYNC_AGENT_CONFIG_FIELD_NUMBER = 159;
   /**
-   * <code>.mako.v2.SyncAgentConfig sync_agent_config = 159;</code>
+   * <code>.mako.v2.SyncAgentConfig sync_agent_config = 159 [json_name = "syncAgentConfig"];</code>
    */
   @java.lang.Override
   public boolean hasSyncAgentConfig() {
     return bodyCase_ == 159;
   }
   /**
-   * <code>.mako.v2.SyncAgentConfig sync_agent_config = 159;</code>
+   * <code>.mako.v2.SyncAgentConfig sync_agent_config = 159 [json_name = "syncAgentConfig"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.SyncAgentConfig getSyncAgentConfig() {
@@ -6792,7 +6792,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.SyncAgentConfig.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.SyncAgentConfig sync_agent_config = 159;</code>
+   * <code>.mako.v2.SyncAgentConfig sync_agent_config = 159 [json_name = "syncAgentConfig"];</code>
    */
   private void setSyncAgentConfig(dev.ironpark.mako.v2.SyncAgentConfig value) {
     java.util.Objects.requireNonNull(value);
@@ -6800,7 +6800,7 @@ public  final class Envelope extends
     bodyCase_ = 159;
   }
   /**
-   * <code>.mako.v2.SyncAgentConfig sync_agent_config = 159;</code>
+   * <code>.mako.v2.SyncAgentConfig sync_agent_config = 159 [json_name = "syncAgentConfig"];</code>
    */
   private void mergeSyncAgentConfig(dev.ironpark.mako.v2.SyncAgentConfig value) {
     java.util.Objects.requireNonNull(value);
@@ -6814,7 +6814,7 @@ public  final class Envelope extends
     bodyCase_ = 159;
   }
   /**
-   * <code>.mako.v2.SyncAgentConfig sync_agent_config = 159;</code>
+   * <code>.mako.v2.SyncAgentConfig sync_agent_config = 159 [json_name = "syncAgentConfig"];</code>
    */
   private void clearSyncAgentConfig() {
     if (bodyCase_ == 159) {
@@ -6825,14 +6825,14 @@ public  final class Envelope extends
 
   public static final int AGENT_SYNC_STATE_FIELD_NUMBER = 160;
   /**
-   * <code>.mako.v2.AgentSyncState agent_sync_state = 160;</code>
+   * <code>.mako.v2.AgentSyncState agent_sync_state = 160 [json_name = "agentSyncState"];</code>
    */
   @java.lang.Override
   public boolean hasAgentSyncState() {
     return bodyCase_ == 160;
   }
   /**
-   * <code>.mako.v2.AgentSyncState agent_sync_state = 160;</code>
+   * <code>.mako.v2.AgentSyncState agent_sync_state = 160 [json_name = "agentSyncState"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.AgentSyncState getAgentSyncState() {
@@ -6842,7 +6842,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.AgentSyncState.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.AgentSyncState agent_sync_state = 160;</code>
+   * <code>.mako.v2.AgentSyncState agent_sync_state = 160 [json_name = "agentSyncState"];</code>
    */
   private void setAgentSyncState(dev.ironpark.mako.v2.AgentSyncState value) {
     java.util.Objects.requireNonNull(value);
@@ -6850,7 +6850,7 @@ public  final class Envelope extends
     bodyCase_ = 160;
   }
   /**
-   * <code>.mako.v2.AgentSyncState agent_sync_state = 160;</code>
+   * <code>.mako.v2.AgentSyncState agent_sync_state = 160 [json_name = "agentSyncState"];</code>
    */
   private void mergeAgentSyncState(dev.ironpark.mako.v2.AgentSyncState value) {
     java.util.Objects.requireNonNull(value);
@@ -6864,7 +6864,7 @@ public  final class Envelope extends
     bodyCase_ = 160;
   }
   /**
-   * <code>.mako.v2.AgentSyncState agent_sync_state = 160;</code>
+   * <code>.mako.v2.AgentSyncState agent_sync_state = 160 [json_name = "agentSyncState"];</code>
    */
   private void clearAgentSyncState() {
     if (bodyCase_ == 160) {
@@ -6879,7 +6879,7 @@ public  final class Envelope extends
    * Cross-node project agent spawning and stopping (revision 48).
    * </pre>
    *
-   * <code>.mako.v2.RelaySpawnAgent relay_spawn_agent = 161;</code>
+   * <code>.mako.v2.RelaySpawnAgent relay_spawn_agent = 161 [json_name = "relaySpawnAgent"];</code>
    */
   @java.lang.Override
   public boolean hasRelaySpawnAgent() {
@@ -6890,7 +6890,7 @@ public  final class Envelope extends
    * Cross-node project agent spawning and stopping (revision 48).
    * </pre>
    *
-   * <code>.mako.v2.RelaySpawnAgent relay_spawn_agent = 161;</code>
+   * <code>.mako.v2.RelaySpawnAgent relay_spawn_agent = 161 [json_name = "relaySpawnAgent"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.RelaySpawnAgent getRelaySpawnAgent() {
@@ -6904,7 +6904,7 @@ public  final class Envelope extends
    * Cross-node project agent spawning and stopping (revision 48).
    * </pre>
    *
-   * <code>.mako.v2.RelaySpawnAgent relay_spawn_agent = 161;</code>
+   * <code>.mako.v2.RelaySpawnAgent relay_spawn_agent = 161 [json_name = "relaySpawnAgent"];</code>
    */
   private void setRelaySpawnAgent(dev.ironpark.mako.v2.RelaySpawnAgent value) {
     java.util.Objects.requireNonNull(value);
@@ -6916,7 +6916,7 @@ public  final class Envelope extends
    * Cross-node project agent spawning and stopping (revision 48).
    * </pre>
    *
-   * <code>.mako.v2.RelaySpawnAgent relay_spawn_agent = 161;</code>
+   * <code>.mako.v2.RelaySpawnAgent relay_spawn_agent = 161 [json_name = "relaySpawnAgent"];</code>
    */
   private void mergeRelaySpawnAgent(dev.ironpark.mako.v2.RelaySpawnAgent value) {
     java.util.Objects.requireNonNull(value);
@@ -6934,7 +6934,7 @@ public  final class Envelope extends
    * Cross-node project agent spawning and stopping (revision 48).
    * </pre>
    *
-   * <code>.mako.v2.RelaySpawnAgent relay_spawn_agent = 161;</code>
+   * <code>.mako.v2.RelaySpawnAgent relay_spawn_agent = 161 [json_name = "relaySpawnAgent"];</code>
    */
   private void clearRelaySpawnAgent() {
     if (bodyCase_ == 161) {
@@ -6945,14 +6945,14 @@ public  final class Envelope extends
 
   public static final int RELAY_STOP_AGENT_FIELD_NUMBER = 162;
   /**
-   * <code>.mako.v2.RelayStopAgent relay_stop_agent = 162;</code>
+   * <code>.mako.v2.RelayStopAgent relay_stop_agent = 162 [json_name = "relayStopAgent"];</code>
    */
   @java.lang.Override
   public boolean hasRelayStopAgent() {
     return bodyCase_ == 162;
   }
   /**
-   * <code>.mako.v2.RelayStopAgent relay_stop_agent = 162;</code>
+   * <code>.mako.v2.RelayStopAgent relay_stop_agent = 162 [json_name = "relayStopAgent"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.RelayStopAgent getRelayStopAgent() {
@@ -6962,7 +6962,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.RelayStopAgent.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.RelayStopAgent relay_stop_agent = 162;</code>
+   * <code>.mako.v2.RelayStopAgent relay_stop_agent = 162 [json_name = "relayStopAgent"];</code>
    */
   private void setRelayStopAgent(dev.ironpark.mako.v2.RelayStopAgent value) {
     java.util.Objects.requireNonNull(value);
@@ -6970,7 +6970,7 @@ public  final class Envelope extends
     bodyCase_ = 162;
   }
   /**
-   * <code>.mako.v2.RelayStopAgent relay_stop_agent = 162;</code>
+   * <code>.mako.v2.RelayStopAgent relay_stop_agent = 162 [json_name = "relayStopAgent"];</code>
    */
   private void mergeRelayStopAgent(dev.ironpark.mako.v2.RelayStopAgent value) {
     java.util.Objects.requireNonNull(value);
@@ -6984,7 +6984,7 @@ public  final class Envelope extends
     bodyCase_ = 162;
   }
   /**
-   * <code>.mako.v2.RelayStopAgent relay_stop_agent = 162;</code>
+   * <code>.mako.v2.RelayStopAgent relay_stop_agent = 162 [json_name = "relayStopAgent"];</code>
    */
   private void clearRelayStopAgent() {
     if (bodyCase_ == 162) {
@@ -6999,7 +6999,7 @@ public  final class Envelope extends
    * Session-independent account usage/quotas and conversation rewind (revision 50).
    * </pre>
    *
-   * <code>.mako.v2.ReadAccountUsage read_account_usage = 163;</code>
+   * <code>.mako.v2.ReadAccountUsage read_account_usage = 163 [json_name = "readAccountUsage"];</code>
    */
   @java.lang.Override
   public boolean hasReadAccountUsage() {
@@ -7010,7 +7010,7 @@ public  final class Envelope extends
    * Session-independent account usage/quotas and conversation rewind (revision 50).
    * </pre>
    *
-   * <code>.mako.v2.ReadAccountUsage read_account_usage = 163;</code>
+   * <code>.mako.v2.ReadAccountUsage read_account_usage = 163 [json_name = "readAccountUsage"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.ReadAccountUsage getReadAccountUsage() {
@@ -7024,7 +7024,7 @@ public  final class Envelope extends
    * Session-independent account usage/quotas and conversation rewind (revision 50).
    * </pre>
    *
-   * <code>.mako.v2.ReadAccountUsage read_account_usage = 163;</code>
+   * <code>.mako.v2.ReadAccountUsage read_account_usage = 163 [json_name = "readAccountUsage"];</code>
    */
   private void setReadAccountUsage(dev.ironpark.mako.v2.ReadAccountUsage value) {
     java.util.Objects.requireNonNull(value);
@@ -7036,7 +7036,7 @@ public  final class Envelope extends
    * Session-independent account usage/quotas and conversation rewind (revision 50).
    * </pre>
    *
-   * <code>.mako.v2.ReadAccountUsage read_account_usage = 163;</code>
+   * <code>.mako.v2.ReadAccountUsage read_account_usage = 163 [json_name = "readAccountUsage"];</code>
    */
   private void mergeReadAccountUsage(dev.ironpark.mako.v2.ReadAccountUsage value) {
     java.util.Objects.requireNonNull(value);
@@ -7054,7 +7054,7 @@ public  final class Envelope extends
    * Session-independent account usage/quotas and conversation rewind (revision 50).
    * </pre>
    *
-   * <code>.mako.v2.ReadAccountUsage read_account_usage = 163;</code>
+   * <code>.mako.v2.ReadAccountUsage read_account_usage = 163 [json_name = "readAccountUsage"];</code>
    */
   private void clearReadAccountUsage() {
     if (bodyCase_ == 163) {
@@ -7065,14 +7065,14 @@ public  final class Envelope extends
 
   public static final int ACCOUNT_USAGE_FIELD_NUMBER = 164;
   /**
-   * <code>.mako.v2.AccountUsage account_usage = 164;</code>
+   * <code>.mako.v2.AccountUsage account_usage = 164 [json_name = "accountUsage"];</code>
    */
   @java.lang.Override
   public boolean hasAccountUsage() {
     return bodyCase_ == 164;
   }
   /**
-   * <code>.mako.v2.AccountUsage account_usage = 164;</code>
+   * <code>.mako.v2.AccountUsage account_usage = 164 [json_name = "accountUsage"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.AccountUsage getAccountUsage() {
@@ -7082,7 +7082,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.AccountUsage.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.AccountUsage account_usage = 164;</code>
+   * <code>.mako.v2.AccountUsage account_usage = 164 [json_name = "accountUsage"];</code>
    */
   private void setAccountUsage(dev.ironpark.mako.v2.AccountUsage value) {
     java.util.Objects.requireNonNull(value);
@@ -7090,7 +7090,7 @@ public  final class Envelope extends
     bodyCase_ = 164;
   }
   /**
-   * <code>.mako.v2.AccountUsage account_usage = 164;</code>
+   * <code>.mako.v2.AccountUsage account_usage = 164 [json_name = "accountUsage"];</code>
    */
   private void mergeAccountUsage(dev.ironpark.mako.v2.AccountUsage value) {
     java.util.Objects.requireNonNull(value);
@@ -7104,7 +7104,7 @@ public  final class Envelope extends
     bodyCase_ = 164;
   }
   /**
-   * <code>.mako.v2.AccountUsage account_usage = 164;</code>
+   * <code>.mako.v2.AccountUsage account_usage = 164 [json_name = "accountUsage"];</code>
    */
   private void clearAccountUsage() {
     if (bodyCase_ == 164) {
@@ -7115,14 +7115,14 @@ public  final class Envelope extends
 
   public static final int REWIND_SESSION_FIELD_NUMBER = 165;
   /**
-   * <code>.mako.v2.RewindSession rewind_session = 165;</code>
+   * <code>.mako.v2.RewindSession rewind_session = 165 [json_name = "rewindSession"];</code>
    */
   @java.lang.Override
   public boolean hasRewindSession() {
     return bodyCase_ == 165;
   }
   /**
-   * <code>.mako.v2.RewindSession rewind_session = 165;</code>
+   * <code>.mako.v2.RewindSession rewind_session = 165 [json_name = "rewindSession"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.RewindSession getRewindSession() {
@@ -7132,7 +7132,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.RewindSession.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.RewindSession rewind_session = 165;</code>
+   * <code>.mako.v2.RewindSession rewind_session = 165 [json_name = "rewindSession"];</code>
    */
   private void setRewindSession(dev.ironpark.mako.v2.RewindSession value) {
     java.util.Objects.requireNonNull(value);
@@ -7140,7 +7140,7 @@ public  final class Envelope extends
     bodyCase_ = 165;
   }
   /**
-   * <code>.mako.v2.RewindSession rewind_session = 165;</code>
+   * <code>.mako.v2.RewindSession rewind_session = 165 [json_name = "rewindSession"];</code>
    */
   private void mergeRewindSession(dev.ironpark.mako.v2.RewindSession value) {
     java.util.Objects.requireNonNull(value);
@@ -7154,7 +7154,7 @@ public  final class Envelope extends
     bodyCase_ = 165;
   }
   /**
-   * <code>.mako.v2.RewindSession rewind_session = 165;</code>
+   * <code>.mako.v2.RewindSession rewind_session = 165 [json_name = "rewindSession"];</code>
    */
   private void clearRewindSession() {
     if (bodyCase_ == 165) {
@@ -7169,7 +7169,7 @@ public  final class Envelope extends
    * Unified agent goal status control (revision 51).
    * </pre>
    *
-   * <code>.mako.v2.GoalAction goal_action = 166;</code>
+   * <code>.mako.v2.GoalAction goal_action = 166 [json_name = "goalAction"];</code>
    */
   @java.lang.Override
   public boolean hasGoalAction() {
@@ -7180,7 +7180,7 @@ public  final class Envelope extends
    * Unified agent goal status control (revision 51).
    * </pre>
    *
-   * <code>.mako.v2.GoalAction goal_action = 166;</code>
+   * <code>.mako.v2.GoalAction goal_action = 166 [json_name = "goalAction"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.GoalAction getGoalAction() {
@@ -7194,7 +7194,7 @@ public  final class Envelope extends
    * Unified agent goal status control (revision 51).
    * </pre>
    *
-   * <code>.mako.v2.GoalAction goal_action = 166;</code>
+   * <code>.mako.v2.GoalAction goal_action = 166 [json_name = "goalAction"];</code>
    */
   private void setGoalAction(dev.ironpark.mako.v2.GoalAction value) {
     java.util.Objects.requireNonNull(value);
@@ -7206,7 +7206,7 @@ public  final class Envelope extends
    * Unified agent goal status control (revision 51).
    * </pre>
    *
-   * <code>.mako.v2.GoalAction goal_action = 166;</code>
+   * <code>.mako.v2.GoalAction goal_action = 166 [json_name = "goalAction"];</code>
    */
   private void mergeGoalAction(dev.ironpark.mako.v2.GoalAction value) {
     java.util.Objects.requireNonNull(value);
@@ -7224,7 +7224,7 @@ public  final class Envelope extends
    * Unified agent goal status control (revision 51).
    * </pre>
    *
-   * <code>.mako.v2.GoalAction goal_action = 166;</code>
+   * <code>.mako.v2.GoalAction goal_action = 166 [json_name = "goalAction"];</code>
    */
   private void clearGoalAction() {
     if (bodyCase_ == 166) {
@@ -7239,7 +7239,7 @@ public  final class Envelope extends
    * A node's routines: scheduled and Forge-triggered runs (revision 53).
    * </pre>
    *
-   * <code>.mako.v2.ListRoutines list_routines = 167;</code>
+   * <code>.mako.v2.ListRoutines list_routines = 167 [json_name = "listRoutines"];</code>
    */
   @java.lang.Override
   public boolean hasListRoutines() {
@@ -7250,7 +7250,7 @@ public  final class Envelope extends
    * A node's routines: scheduled and Forge-triggered runs (revision 53).
    * </pre>
    *
-   * <code>.mako.v2.ListRoutines list_routines = 167;</code>
+   * <code>.mako.v2.ListRoutines list_routines = 167 [json_name = "listRoutines"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.ListRoutines getListRoutines() {
@@ -7264,7 +7264,7 @@ public  final class Envelope extends
    * A node's routines: scheduled and Forge-triggered runs (revision 53).
    * </pre>
    *
-   * <code>.mako.v2.ListRoutines list_routines = 167;</code>
+   * <code>.mako.v2.ListRoutines list_routines = 167 [json_name = "listRoutines"];</code>
    */
   private void setListRoutines(dev.ironpark.mako.v2.ListRoutines value) {
     java.util.Objects.requireNonNull(value);
@@ -7276,7 +7276,7 @@ public  final class Envelope extends
    * A node's routines: scheduled and Forge-triggered runs (revision 53).
    * </pre>
    *
-   * <code>.mako.v2.ListRoutines list_routines = 167;</code>
+   * <code>.mako.v2.ListRoutines list_routines = 167 [json_name = "listRoutines"];</code>
    */
   private void mergeListRoutines(dev.ironpark.mako.v2.ListRoutines value) {
     java.util.Objects.requireNonNull(value);
@@ -7294,7 +7294,7 @@ public  final class Envelope extends
    * A node's routines: scheduled and Forge-triggered runs (revision 53).
    * </pre>
    *
-   * <code>.mako.v2.ListRoutines list_routines = 167;</code>
+   * <code>.mako.v2.ListRoutines list_routines = 167 [json_name = "listRoutines"];</code>
    */
   private void clearListRoutines() {
     if (bodyCase_ == 167) {
@@ -7305,14 +7305,14 @@ public  final class Envelope extends
 
   public static final int ROUTINES_FIELD_NUMBER = 168;
   /**
-   * <code>.mako.v2.Routines routines = 168;</code>
+   * <code>.mako.v2.Routines routines = 168 [json_name = "routines"];</code>
    */
   @java.lang.Override
   public boolean hasRoutines() {
     return bodyCase_ == 168;
   }
   /**
-   * <code>.mako.v2.Routines routines = 168;</code>
+   * <code>.mako.v2.Routines routines = 168 [json_name = "routines"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Routines getRoutines() {
@@ -7322,7 +7322,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Routines.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Routines routines = 168;</code>
+   * <code>.mako.v2.Routines routines = 168 [json_name = "routines"];</code>
    */
   private void setRoutines(dev.ironpark.mako.v2.Routines value) {
     java.util.Objects.requireNonNull(value);
@@ -7330,7 +7330,7 @@ public  final class Envelope extends
     bodyCase_ = 168;
   }
   /**
-   * <code>.mako.v2.Routines routines = 168;</code>
+   * <code>.mako.v2.Routines routines = 168 [json_name = "routines"];</code>
    */
   private void mergeRoutines(dev.ironpark.mako.v2.Routines value) {
     java.util.Objects.requireNonNull(value);
@@ -7344,7 +7344,7 @@ public  final class Envelope extends
     bodyCase_ = 168;
   }
   /**
-   * <code>.mako.v2.Routines routines = 168;</code>
+   * <code>.mako.v2.Routines routines = 168 [json_name = "routines"];</code>
    */
   private void clearRoutines() {
     if (bodyCase_ == 168) {
@@ -7355,14 +7355,14 @@ public  final class Envelope extends
 
   public static final int ROUTINE_ACTION_FIELD_NUMBER = 169;
   /**
-   * <code>.mako.v2.RoutineAction routine_action = 169;</code>
+   * <code>.mako.v2.RoutineAction routine_action = 169 [json_name = "routineAction"];</code>
    */
   @java.lang.Override
   public boolean hasRoutineAction() {
     return bodyCase_ == 169;
   }
   /**
-   * <code>.mako.v2.RoutineAction routine_action = 169;</code>
+   * <code>.mako.v2.RoutineAction routine_action = 169 [json_name = "routineAction"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.RoutineAction getRoutineAction() {
@@ -7372,7 +7372,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.RoutineAction.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.RoutineAction routine_action = 169;</code>
+   * <code>.mako.v2.RoutineAction routine_action = 169 [json_name = "routineAction"];</code>
    */
   private void setRoutineAction(dev.ironpark.mako.v2.RoutineAction value) {
     java.util.Objects.requireNonNull(value);
@@ -7380,7 +7380,7 @@ public  final class Envelope extends
     bodyCase_ = 169;
   }
   /**
-   * <code>.mako.v2.RoutineAction routine_action = 169;</code>
+   * <code>.mako.v2.RoutineAction routine_action = 169 [json_name = "routineAction"];</code>
    */
   private void mergeRoutineAction(dev.ironpark.mako.v2.RoutineAction value) {
     java.util.Objects.requireNonNull(value);
@@ -7394,7 +7394,7 @@ public  final class Envelope extends
     bodyCase_ = 169;
   }
   /**
-   * <code>.mako.v2.RoutineAction routine_action = 169;</code>
+   * <code>.mako.v2.RoutineAction routine_action = 169 [json_name = "routineAction"];</code>
    */
   private void clearRoutineAction() {
     if (bodyCase_ == 169) {
@@ -7409,7 +7409,7 @@ public  final class Envelope extends
    * The session host: subscriptions and actions (revision 54).
    * </pre>
    *
-   * <code>.mako.v2.SubscribeSession subscribe_session = 170;</code>
+   * <code>.mako.v2.SubscribeSession subscribe_session = 170 [json_name = "subscribeSession"];</code>
    */
   @java.lang.Override
   public boolean hasSubscribeSession() {
@@ -7420,7 +7420,7 @@ public  final class Envelope extends
    * The session host: subscriptions and actions (revision 54).
    * </pre>
    *
-   * <code>.mako.v2.SubscribeSession subscribe_session = 170;</code>
+   * <code>.mako.v2.SubscribeSession subscribe_session = 170 [json_name = "subscribeSession"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.SubscribeSession getSubscribeSession() {
@@ -7434,7 +7434,7 @@ public  final class Envelope extends
    * The session host: subscriptions and actions (revision 54).
    * </pre>
    *
-   * <code>.mako.v2.SubscribeSession subscribe_session = 170;</code>
+   * <code>.mako.v2.SubscribeSession subscribe_session = 170 [json_name = "subscribeSession"];</code>
    */
   private void setSubscribeSession(dev.ironpark.mako.v2.SubscribeSession value) {
     java.util.Objects.requireNonNull(value);
@@ -7446,7 +7446,7 @@ public  final class Envelope extends
    * The session host: subscriptions and actions (revision 54).
    * </pre>
    *
-   * <code>.mako.v2.SubscribeSession subscribe_session = 170;</code>
+   * <code>.mako.v2.SubscribeSession subscribe_session = 170 [json_name = "subscribeSession"];</code>
    */
   private void mergeSubscribeSession(dev.ironpark.mako.v2.SubscribeSession value) {
     java.util.Objects.requireNonNull(value);
@@ -7464,7 +7464,7 @@ public  final class Envelope extends
    * The session host: subscriptions and actions (revision 54).
    * </pre>
    *
-   * <code>.mako.v2.SubscribeSession subscribe_session = 170;</code>
+   * <code>.mako.v2.SubscribeSession subscribe_session = 170 [json_name = "subscribeSession"];</code>
    */
   private void clearSubscribeSession() {
     if (bodyCase_ == 170) {
@@ -7475,14 +7475,14 @@ public  final class Envelope extends
 
   public static final int HOST_SUBSCRIBED_FIELD_NUMBER = 171;
   /**
-   * <code>.mako.v2.HostSubscribed host_subscribed = 171;</code>
+   * <code>.mako.v2.HostSubscribed host_subscribed = 171 [json_name = "hostSubscribed"];</code>
    */
   @java.lang.Override
   public boolean hasHostSubscribed() {
     return bodyCase_ == 171;
   }
   /**
-   * <code>.mako.v2.HostSubscribed host_subscribed = 171;</code>
+   * <code>.mako.v2.HostSubscribed host_subscribed = 171 [json_name = "hostSubscribed"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.HostSubscribed getHostSubscribed() {
@@ -7492,7 +7492,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.HostSubscribed.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.HostSubscribed host_subscribed = 171;</code>
+   * <code>.mako.v2.HostSubscribed host_subscribed = 171 [json_name = "hostSubscribed"];</code>
    */
   private void setHostSubscribed(dev.ironpark.mako.v2.HostSubscribed value) {
     java.util.Objects.requireNonNull(value);
@@ -7500,7 +7500,7 @@ public  final class Envelope extends
     bodyCase_ = 171;
   }
   /**
-   * <code>.mako.v2.HostSubscribed host_subscribed = 171;</code>
+   * <code>.mako.v2.HostSubscribed host_subscribed = 171 [json_name = "hostSubscribed"];</code>
    */
   private void mergeHostSubscribed(dev.ironpark.mako.v2.HostSubscribed value) {
     java.util.Objects.requireNonNull(value);
@@ -7514,7 +7514,7 @@ public  final class Envelope extends
     bodyCase_ = 171;
   }
   /**
-   * <code>.mako.v2.HostSubscribed host_subscribed = 171;</code>
+   * <code>.mako.v2.HostSubscribed host_subscribed = 171 [json_name = "hostSubscribed"];</code>
    */
   private void clearHostSubscribed() {
     if (bodyCase_ == 171) {
@@ -7525,14 +7525,14 @@ public  final class Envelope extends
 
   public static final int HOST_EVENT_FIELD_NUMBER = 172;
   /**
-   * <code>.mako.v2.HostEvent host_event = 172;</code>
+   * <code>.mako.v2.HostEvent host_event = 172 [json_name = "hostEvent"];</code>
    */
   @java.lang.Override
   public boolean hasHostEvent() {
     return bodyCase_ == 172;
   }
   /**
-   * <code>.mako.v2.HostEvent host_event = 172;</code>
+   * <code>.mako.v2.HostEvent host_event = 172 [json_name = "hostEvent"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.HostEvent getHostEvent() {
@@ -7542,7 +7542,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.HostEvent.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.HostEvent host_event = 172;</code>
+   * <code>.mako.v2.HostEvent host_event = 172 [json_name = "hostEvent"];</code>
    */
   private void setHostEvent(dev.ironpark.mako.v2.HostEvent value) {
     java.util.Objects.requireNonNull(value);
@@ -7550,7 +7550,7 @@ public  final class Envelope extends
     bodyCase_ = 172;
   }
   /**
-   * <code>.mako.v2.HostEvent host_event = 172;</code>
+   * <code>.mako.v2.HostEvent host_event = 172 [json_name = "hostEvent"];</code>
    */
   private void mergeHostEvent(dev.ironpark.mako.v2.HostEvent value) {
     java.util.Objects.requireNonNull(value);
@@ -7564,7 +7564,7 @@ public  final class Envelope extends
     bodyCase_ = 172;
   }
   /**
-   * <code>.mako.v2.HostEvent host_event = 172;</code>
+   * <code>.mako.v2.HostEvent host_event = 172 [json_name = "hostEvent"];</code>
    */
   private void clearHostEvent() {
     if (bodyCase_ == 172) {
@@ -7575,14 +7575,14 @@ public  final class Envelope extends
 
   public static final int SESSION_ACTION_FIELD_NUMBER = 173;
   /**
-   * <code>.mako.v2.SessionAction session_action = 173;</code>
+   * <code>.mako.v2.SessionAction session_action = 173 [json_name = "sessionAction"];</code>
    */
   @java.lang.Override
   public boolean hasSessionAction() {
     return bodyCase_ == 173;
   }
   /**
-   * <code>.mako.v2.SessionAction session_action = 173;</code>
+   * <code>.mako.v2.SessionAction session_action = 173 [json_name = "sessionAction"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.SessionAction getSessionAction() {
@@ -7592,7 +7592,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.SessionAction.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.SessionAction session_action = 173;</code>
+   * <code>.mako.v2.SessionAction session_action = 173 [json_name = "sessionAction"];</code>
    */
   private void setSessionAction(dev.ironpark.mako.v2.SessionAction value) {
     java.util.Objects.requireNonNull(value);
@@ -7600,7 +7600,7 @@ public  final class Envelope extends
     bodyCase_ = 173;
   }
   /**
-   * <code>.mako.v2.SessionAction session_action = 173;</code>
+   * <code>.mako.v2.SessionAction session_action = 173 [json_name = "sessionAction"];</code>
    */
   private void mergeSessionAction(dev.ironpark.mako.v2.SessionAction value) {
     java.util.Objects.requireNonNull(value);
@@ -7614,7 +7614,7 @@ public  final class Envelope extends
     bodyCase_ = 173;
   }
   /**
-   * <code>.mako.v2.SessionAction session_action = 173;</code>
+   * <code>.mako.v2.SessionAction session_action = 173 [json_name = "sessionAction"];</code>
    */
   private void clearSessionAction() {
     if (bodyCase_ == 173) {
@@ -7625,14 +7625,14 @@ public  final class Envelope extends
 
   public static final int SESSION_ACTION_RESULT_FIELD_NUMBER = 174;
   /**
-   * <code>.mako.v2.SessionActionResult session_action_result = 174;</code>
+   * <code>.mako.v2.SessionActionResult session_action_result = 174 [json_name = "sessionActionResult"];</code>
    */
   @java.lang.Override
   public boolean hasSessionActionResult() {
     return bodyCase_ == 174;
   }
   /**
-   * <code>.mako.v2.SessionActionResult session_action_result = 174;</code>
+   * <code>.mako.v2.SessionActionResult session_action_result = 174 [json_name = "sessionActionResult"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.SessionActionResult getSessionActionResult() {
@@ -7642,7 +7642,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.SessionActionResult.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.SessionActionResult session_action_result = 174;</code>
+   * <code>.mako.v2.SessionActionResult session_action_result = 174 [json_name = "sessionActionResult"];</code>
    */
   private void setSessionActionResult(dev.ironpark.mako.v2.SessionActionResult value) {
     java.util.Objects.requireNonNull(value);
@@ -7650,7 +7650,7 @@ public  final class Envelope extends
     bodyCase_ = 174;
   }
   /**
-   * <code>.mako.v2.SessionActionResult session_action_result = 174;</code>
+   * <code>.mako.v2.SessionActionResult session_action_result = 174 [json_name = "sessionActionResult"];</code>
    */
   private void mergeSessionActionResult(dev.ironpark.mako.v2.SessionActionResult value) {
     java.util.Objects.requireNonNull(value);
@@ -7664,7 +7664,7 @@ public  final class Envelope extends
     bodyCase_ = 174;
   }
   /**
-   * <code>.mako.v2.SessionActionResult session_action_result = 174;</code>
+   * <code>.mako.v2.SessionActionResult session_action_result = 174 [json_name = "sessionActionResult"];</code>
    */
   private void clearSessionActionResult() {
     if (bodyCase_ == 174) {
@@ -7680,7 +7680,7 @@ public  final class Envelope extends
    * (revision 56).
    * </pre>
    *
-   * <code>.mako.v2.ListPolicies list_policies = 175;</code>
+   * <code>.mako.v2.ListPolicies list_policies = 175 [json_name = "listPolicies"];</code>
    */
   @java.lang.Override
   public boolean hasListPolicies() {
@@ -7692,7 +7692,7 @@ public  final class Envelope extends
    * (revision 56).
    * </pre>
    *
-   * <code>.mako.v2.ListPolicies list_policies = 175;</code>
+   * <code>.mako.v2.ListPolicies list_policies = 175 [json_name = "listPolicies"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.ListPolicies getListPolicies() {
@@ -7707,7 +7707,7 @@ public  final class Envelope extends
    * (revision 56).
    * </pre>
    *
-   * <code>.mako.v2.ListPolicies list_policies = 175;</code>
+   * <code>.mako.v2.ListPolicies list_policies = 175 [json_name = "listPolicies"];</code>
    */
   private void setListPolicies(dev.ironpark.mako.v2.ListPolicies value) {
     java.util.Objects.requireNonNull(value);
@@ -7720,7 +7720,7 @@ public  final class Envelope extends
    * (revision 56).
    * </pre>
    *
-   * <code>.mako.v2.ListPolicies list_policies = 175;</code>
+   * <code>.mako.v2.ListPolicies list_policies = 175 [json_name = "listPolicies"];</code>
    */
   private void mergeListPolicies(dev.ironpark.mako.v2.ListPolicies value) {
     java.util.Objects.requireNonNull(value);
@@ -7739,7 +7739,7 @@ public  final class Envelope extends
    * (revision 56).
    * </pre>
    *
-   * <code>.mako.v2.ListPolicies list_policies = 175;</code>
+   * <code>.mako.v2.ListPolicies list_policies = 175 [json_name = "listPolicies"];</code>
    */
   private void clearListPolicies() {
     if (bodyCase_ == 175) {
@@ -7750,14 +7750,14 @@ public  final class Envelope extends
 
   public static final int SET_POLICIES_FIELD_NUMBER = 176;
   /**
-   * <code>.mako.v2.SetPolicies set_policies = 176;</code>
+   * <code>.mako.v2.SetPolicies set_policies = 176 [json_name = "setPolicies"];</code>
    */
   @java.lang.Override
   public boolean hasSetPolicies() {
     return bodyCase_ == 176;
   }
   /**
-   * <code>.mako.v2.SetPolicies set_policies = 176;</code>
+   * <code>.mako.v2.SetPolicies set_policies = 176 [json_name = "setPolicies"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.SetPolicies getSetPolicies() {
@@ -7767,7 +7767,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.SetPolicies.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.SetPolicies set_policies = 176;</code>
+   * <code>.mako.v2.SetPolicies set_policies = 176 [json_name = "setPolicies"];</code>
    */
   private void setSetPolicies(dev.ironpark.mako.v2.SetPolicies value) {
     java.util.Objects.requireNonNull(value);
@@ -7775,7 +7775,7 @@ public  final class Envelope extends
     bodyCase_ = 176;
   }
   /**
-   * <code>.mako.v2.SetPolicies set_policies = 176;</code>
+   * <code>.mako.v2.SetPolicies set_policies = 176 [json_name = "setPolicies"];</code>
    */
   private void mergeSetPolicies(dev.ironpark.mako.v2.SetPolicies value) {
     java.util.Objects.requireNonNull(value);
@@ -7789,7 +7789,7 @@ public  final class Envelope extends
     bodyCase_ = 176;
   }
   /**
-   * <code>.mako.v2.SetPolicies set_policies = 176;</code>
+   * <code>.mako.v2.SetPolicies set_policies = 176 [json_name = "setPolicies"];</code>
    */
   private void clearSetPolicies() {
     if (bodyCase_ == 176) {
@@ -7800,14 +7800,14 @@ public  final class Envelope extends
 
   public static final int POLICIES_FIELD_NUMBER = 177;
   /**
-   * <code>.mako.v2.Policies policies = 177;</code>
+   * <code>.mako.v2.Policies policies = 177 [json_name = "policies"];</code>
    */
   @java.lang.Override
   public boolean hasPolicies() {
     return bodyCase_ == 177;
   }
   /**
-   * <code>.mako.v2.Policies policies = 177;</code>
+   * <code>.mako.v2.Policies policies = 177 [json_name = "policies"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Policies getPolicies() {
@@ -7817,7 +7817,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.Policies.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.Policies policies = 177;</code>
+   * <code>.mako.v2.Policies policies = 177 [json_name = "policies"];</code>
    */
   private void setPolicies(dev.ironpark.mako.v2.Policies value) {
     java.util.Objects.requireNonNull(value);
@@ -7825,7 +7825,7 @@ public  final class Envelope extends
     bodyCase_ = 177;
   }
   /**
-   * <code>.mako.v2.Policies policies = 177;</code>
+   * <code>.mako.v2.Policies policies = 177 [json_name = "policies"];</code>
    */
   private void mergePolicies(dev.ironpark.mako.v2.Policies value) {
     java.util.Objects.requireNonNull(value);
@@ -7839,7 +7839,7 @@ public  final class Envelope extends
     bodyCase_ = 177;
   }
   /**
-   * <code>.mako.v2.Policies policies = 177;</code>
+   * <code>.mako.v2.Policies policies = 177 [json_name = "policies"];</code>
    */
   private void clearPolicies() {
     if (bodyCase_ == 177) {
@@ -7854,7 +7854,7 @@ public  final class Envelope extends
    * The user's trust in repositories' command files (revision 55).
    * </pre>
    *
-   * <code>.mako.v2.RepoTrust repo_trust = 178;</code>
+   * <code>.mako.v2.RepoTrust repo_trust = 178 [json_name = "repoTrust"];</code>
    */
   @java.lang.Override
   public boolean hasRepoTrust() {
@@ -7865,7 +7865,7 @@ public  final class Envelope extends
    * The user's trust in repositories' command files (revision 55).
    * </pre>
    *
-   * <code>.mako.v2.RepoTrust repo_trust = 178;</code>
+   * <code>.mako.v2.RepoTrust repo_trust = 178 [json_name = "repoTrust"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.RepoTrust getRepoTrust() {
@@ -7879,7 +7879,7 @@ public  final class Envelope extends
    * The user's trust in repositories' command files (revision 55).
    * </pre>
    *
-   * <code>.mako.v2.RepoTrust repo_trust = 178;</code>
+   * <code>.mako.v2.RepoTrust repo_trust = 178 [json_name = "repoTrust"];</code>
    */
   private void setRepoTrust(dev.ironpark.mako.v2.RepoTrust value) {
     java.util.Objects.requireNonNull(value);
@@ -7891,7 +7891,7 @@ public  final class Envelope extends
    * The user's trust in repositories' command files (revision 55).
    * </pre>
    *
-   * <code>.mako.v2.RepoTrust repo_trust = 178;</code>
+   * <code>.mako.v2.RepoTrust repo_trust = 178 [json_name = "repoTrust"];</code>
    */
   private void mergeRepoTrust(dev.ironpark.mako.v2.RepoTrust value) {
     java.util.Objects.requireNonNull(value);
@@ -7909,7 +7909,7 @@ public  final class Envelope extends
    * The user's trust in repositories' command files (revision 55).
    * </pre>
    *
-   * <code>.mako.v2.RepoTrust repo_trust = 178;</code>
+   * <code>.mako.v2.RepoTrust repo_trust = 178 [json_name = "repoTrust"];</code>
    */
   private void clearRepoTrust() {
     if (bodyCase_ == 178) {
@@ -7920,14 +7920,14 @@ public  final class Envelope extends
 
   public static final int REPO_TRUST_INFO_FIELD_NUMBER = 179;
   /**
-   * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179;</code>
+   * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179 [json_name = "repoTrustInfo"];</code>
    */
   @java.lang.Override
   public boolean hasRepoTrustInfo() {
     return bodyCase_ == 179;
   }
   /**
-   * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179;</code>
+   * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179 [json_name = "repoTrustInfo"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.RepoTrustInfo getRepoTrustInfo() {
@@ -7937,7 +7937,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.RepoTrustInfo.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179;</code>
+   * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179 [json_name = "repoTrustInfo"];</code>
    */
   private void setRepoTrustInfo(dev.ironpark.mako.v2.RepoTrustInfo value) {
     java.util.Objects.requireNonNull(value);
@@ -7945,7 +7945,7 @@ public  final class Envelope extends
     bodyCase_ = 179;
   }
   /**
-   * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179;</code>
+   * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179 [json_name = "repoTrustInfo"];</code>
    */
   private void mergeRepoTrustInfo(dev.ironpark.mako.v2.RepoTrustInfo value) {
     java.util.Objects.requireNonNull(value);
@@ -7959,7 +7959,7 @@ public  final class Envelope extends
     bodyCase_ = 179;
   }
   /**
-   * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179;</code>
+   * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179 [json_name = "repoTrustInfo"];</code>
    */
   private void clearRepoTrustInfo() {
     if (bodyCase_ == 179) {
@@ -7974,7 +7974,7 @@ public  final class Envelope extends
    * Side questions (/btw) asked without interrupting a turn (revision 57).
    * </pre>
    *
-   * <code>.mako.v2.AskSideQuestion ask_side_question = 180;</code>
+   * <code>.mako.v2.AskSideQuestion ask_side_question = 180 [json_name = "askSideQuestion"];</code>
    */
   @java.lang.Override
   public boolean hasAskSideQuestion() {
@@ -7985,7 +7985,7 @@ public  final class Envelope extends
    * Side questions (/btw) asked without interrupting a turn (revision 57).
    * </pre>
    *
-   * <code>.mako.v2.AskSideQuestion ask_side_question = 180;</code>
+   * <code>.mako.v2.AskSideQuestion ask_side_question = 180 [json_name = "askSideQuestion"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.AskSideQuestion getAskSideQuestion() {
@@ -7999,7 +7999,7 @@ public  final class Envelope extends
    * Side questions (/btw) asked without interrupting a turn (revision 57).
    * </pre>
    *
-   * <code>.mako.v2.AskSideQuestion ask_side_question = 180;</code>
+   * <code>.mako.v2.AskSideQuestion ask_side_question = 180 [json_name = "askSideQuestion"];</code>
    */
   private void setAskSideQuestion(dev.ironpark.mako.v2.AskSideQuestion value) {
     java.util.Objects.requireNonNull(value);
@@ -8011,7 +8011,7 @@ public  final class Envelope extends
    * Side questions (/btw) asked without interrupting a turn (revision 57).
    * </pre>
    *
-   * <code>.mako.v2.AskSideQuestion ask_side_question = 180;</code>
+   * <code>.mako.v2.AskSideQuestion ask_side_question = 180 [json_name = "askSideQuestion"];</code>
    */
   private void mergeAskSideQuestion(dev.ironpark.mako.v2.AskSideQuestion value) {
     java.util.Objects.requireNonNull(value);
@@ -8029,7 +8029,7 @@ public  final class Envelope extends
    * Side questions (/btw) asked without interrupting a turn (revision 57).
    * </pre>
    *
-   * <code>.mako.v2.AskSideQuestion ask_side_question = 180;</code>
+   * <code>.mako.v2.AskSideQuestion ask_side_question = 180 [json_name = "askSideQuestion"];</code>
    */
   private void clearAskSideQuestion() {
     if (bodyCase_ == 180) {
@@ -8040,14 +8040,14 @@ public  final class Envelope extends
 
   public static final int SIDE_QUESTION_ANSWER_FIELD_NUMBER = 181;
   /**
-   * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181;</code>
+   * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181 [json_name = "sideQuestionAnswer"];</code>
    */
   @java.lang.Override
   public boolean hasSideQuestionAnswer() {
     return bodyCase_ == 181;
   }
   /**
-   * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181;</code>
+   * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181 [json_name = "sideQuestionAnswer"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.SideQuestionAnswer getSideQuestionAnswer() {
@@ -8057,7 +8057,7 @@ public  final class Envelope extends
     return dev.ironpark.mako.v2.SideQuestionAnswer.getDefaultInstance();
   }
   /**
-   * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181;</code>
+   * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181 [json_name = "sideQuestionAnswer"];</code>
    */
   private void setSideQuestionAnswer(dev.ironpark.mako.v2.SideQuestionAnswer value) {
     java.util.Objects.requireNonNull(value);
@@ -8065,7 +8065,7 @@ public  final class Envelope extends
     bodyCase_ = 181;
   }
   /**
-   * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181;</code>
+   * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181 [json_name = "sideQuestionAnswer"];</code>
    */
   private void mergeSideQuestionAnswer(dev.ironpark.mako.v2.SideQuestionAnswer value) {
     java.util.Objects.requireNonNull(value);
@@ -8079,7 +8079,7 @@ public  final class Envelope extends
     bodyCase_ = 181;
   }
   /**
-   * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181;</code>
+   * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181 [json_name = "sideQuestionAnswer"];</code>
    */
   private void clearSideQuestionAnswer() {
     if (bodyCase_ == 181) {
@@ -8207,7 +8207,7 @@ public  final class Envelope extends
      * id, when a request sets it, comes back on its reply.
      * </pre>
      *
-     * <code>string id = 1;</code>
+     * <code>string id = 1 [json_name = "id"];</code>
      * @return The id.
      */
     @java.lang.Override
@@ -8219,7 +8219,7 @@ public  final class Envelope extends
      * id, when a request sets it, comes back on its reply.
      * </pre>
      *
-     * <code>string id = 1;</code>
+     * <code>string id = 1 [json_name = "id"];</code>
      * @return The bytes for id.
      */
     @java.lang.Override
@@ -8232,7 +8232,7 @@ public  final class Envelope extends
      * id, when a request sets it, comes back on its reply.
      * </pre>
      *
-     * <code>string id = 1;</code>
+     * <code>string id = 1 [json_name = "id"];</code>
      * @param value The id to set.
      * @return This builder for chaining.
      */
@@ -8247,7 +8247,7 @@ public  final class Envelope extends
      * id, when a request sets it, comes back on its reply.
      * </pre>
      *
-     * <code>string id = 1;</code>
+     * <code>string id = 1 [json_name = "id"];</code>
      * @return This builder for chaining.
      */
     public Builder clearId() {
@@ -8260,7 +8260,7 @@ public  final class Envelope extends
      * id, when a request sets it, comes back on its reply.
      * </pre>
      *
-     * <code>string id = 1;</code>
+     * <code>string id = 1 [json_name = "id"];</code>
      * @param value The bytes for id to set.
      * @return This builder for chaining.
      */
@@ -8280,7 +8280,7 @@ public  final class Envelope extends
      * differ.
      * </pre>
      *
-     * <code>uint32 within_ms = 2;</code>
+     * <code>uint32 within_ms = 2 [json_name = "withinMs"];</code>
      * @return The withinMs.
      */
     @java.lang.Override
@@ -8296,7 +8296,7 @@ public  final class Envelope extends
      * differ.
      * </pre>
      *
-     * <code>uint32 within_ms = 2;</code>
+     * <code>uint32 within_ms = 2 [json_name = "withinMs"];</code>
      * @param value The withinMs to set.
      * @return This builder for chaining.
      */
@@ -8314,7 +8314,7 @@ public  final class Envelope extends
      * differ.
      * </pre>
      *
-     * <code>uint32 within_ms = 2;</code>
+     * <code>uint32 within_ms = 2 [json_name = "withinMs"];</code>
      * @return This builder for chaining.
      */
     public Builder clearWithinMs() {
@@ -8328,7 +8328,7 @@ public  final class Envelope extends
      * The handshake, which opens every stream.
      * </pre>
      *
-     * <code>.mako.v2.Hello hello = 10;</code>
+     * <code>.mako.v2.Hello hello = 10 [json_name = "hello"];</code>
      */
     @java.lang.Override
     public boolean hasHello() {
@@ -8339,7 +8339,7 @@ public  final class Envelope extends
      * The handshake, which opens every stream.
      * </pre>
      *
-     * <code>.mako.v2.Hello hello = 10;</code>
+     * <code>.mako.v2.Hello hello = 10 [json_name = "hello"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Hello getHello() {
@@ -8350,7 +8350,7 @@ public  final class Envelope extends
      * The handshake, which opens every stream.
      * </pre>
      *
-     * <code>.mako.v2.Hello hello = 10;</code>
+     * <code>.mako.v2.Hello hello = 10 [json_name = "hello"];</code>
      */
     public Builder setHello(dev.ironpark.mako.v2.Hello value) {
       copyOnWrite();
@@ -8362,7 +8362,7 @@ public  final class Envelope extends
      * The handshake, which opens every stream.
      * </pre>
      *
-     * <code>.mako.v2.Hello hello = 10;</code>
+     * <code>.mako.v2.Hello hello = 10 [json_name = "hello"];</code>
      */
     public Builder setHello(
         dev.ironpark.mako.v2.Hello.Builder builderForValue) {
@@ -8375,7 +8375,7 @@ public  final class Envelope extends
      * The handshake, which opens every stream.
      * </pre>
      *
-     * <code>.mako.v2.Hello hello = 10;</code>
+     * <code>.mako.v2.Hello hello = 10 [json_name = "hello"];</code>
      */
     public Builder mergeHello(dev.ironpark.mako.v2.Hello value) {
       copyOnWrite();
@@ -8387,7 +8387,7 @@ public  final class Envelope extends
      * The handshake, which opens every stream.
      * </pre>
      *
-     * <code>.mako.v2.Hello hello = 10;</code>
+     * <code>.mako.v2.Hello hello = 10 [json_name = "hello"];</code>
      */
     public Builder clearHello() {
       copyOnWrite();
@@ -8396,21 +8396,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Welcome welcome = 11;</code>
+     * <code>.mako.v2.Welcome welcome = 11 [json_name = "welcome"];</code>
      */
     @java.lang.Override
     public boolean hasWelcome() {
       return instance.hasWelcome();
     }
     /**
-     * <code>.mako.v2.Welcome welcome = 11;</code>
+     * <code>.mako.v2.Welcome welcome = 11 [json_name = "welcome"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Welcome getWelcome() {
       return instance.getWelcome();
     }
     /**
-     * <code>.mako.v2.Welcome welcome = 11;</code>
+     * <code>.mako.v2.Welcome welcome = 11 [json_name = "welcome"];</code>
      */
     public Builder setWelcome(dev.ironpark.mako.v2.Welcome value) {
       copyOnWrite();
@@ -8418,7 +8418,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Welcome welcome = 11;</code>
+     * <code>.mako.v2.Welcome welcome = 11 [json_name = "welcome"];</code>
      */
     public Builder setWelcome(
         dev.ironpark.mako.v2.Welcome.Builder builderForValue) {
@@ -8427,7 +8427,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Welcome welcome = 11;</code>
+     * <code>.mako.v2.Welcome welcome = 11 [json_name = "welcome"];</code>
      */
     public Builder mergeWelcome(dev.ironpark.mako.v2.Welcome value) {
       copyOnWrite();
@@ -8435,7 +8435,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Welcome welcome = 11;</code>
+     * <code>.mako.v2.Welcome welcome = 11 [json_name = "welcome"];</code>
      */
     public Builder clearWelcome() {
       copyOnWrite();
@@ -8444,21 +8444,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Error error = 12;</code>
+     * <code>.mako.v2.Error error = 12 [json_name = "error"];</code>
      */
     @java.lang.Override
     public boolean hasError() {
       return instance.hasError();
     }
     /**
-     * <code>.mako.v2.Error error = 12;</code>
+     * <code>.mako.v2.Error error = 12 [json_name = "error"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Error getError() {
       return instance.getError();
     }
     /**
-     * <code>.mako.v2.Error error = 12;</code>
+     * <code>.mako.v2.Error error = 12 [json_name = "error"];</code>
      */
     public Builder setError(dev.ironpark.mako.v2.Error value) {
       copyOnWrite();
@@ -8466,7 +8466,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Error error = 12;</code>
+     * <code>.mako.v2.Error error = 12 [json_name = "error"];</code>
      */
     public Builder setError(
         dev.ironpark.mako.v2.Error.Builder builderForValue) {
@@ -8475,7 +8475,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Error error = 12;</code>
+     * <code>.mako.v2.Error error = 12 [json_name = "error"];</code>
      */
     public Builder mergeError(dev.ironpark.mako.v2.Error value) {
       copyOnWrite();
@@ -8483,7 +8483,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Error error = 12;</code>
+     * <code>.mako.v2.Error error = 12 [json_name = "error"];</code>
      */
     public Builder clearError() {
       copyOnWrite();
@@ -8496,7 +8496,7 @@ public  final class Envelope extends
      * The mesh.
      * </pre>
      *
-     * <code>.mako.v2.ListNodes list_nodes = 20;</code>
+     * <code>.mako.v2.ListNodes list_nodes = 20 [json_name = "listNodes"];</code>
      */
     @java.lang.Override
     public boolean hasListNodes() {
@@ -8507,7 +8507,7 @@ public  final class Envelope extends
      * The mesh.
      * </pre>
      *
-     * <code>.mako.v2.ListNodes list_nodes = 20;</code>
+     * <code>.mako.v2.ListNodes list_nodes = 20 [json_name = "listNodes"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.ListNodes getListNodes() {
@@ -8518,7 +8518,7 @@ public  final class Envelope extends
      * The mesh.
      * </pre>
      *
-     * <code>.mako.v2.ListNodes list_nodes = 20;</code>
+     * <code>.mako.v2.ListNodes list_nodes = 20 [json_name = "listNodes"];</code>
      */
     public Builder setListNodes(dev.ironpark.mako.v2.ListNodes value) {
       copyOnWrite();
@@ -8530,7 +8530,7 @@ public  final class Envelope extends
      * The mesh.
      * </pre>
      *
-     * <code>.mako.v2.ListNodes list_nodes = 20;</code>
+     * <code>.mako.v2.ListNodes list_nodes = 20 [json_name = "listNodes"];</code>
      */
     public Builder setListNodes(
         dev.ironpark.mako.v2.ListNodes.Builder builderForValue) {
@@ -8543,7 +8543,7 @@ public  final class Envelope extends
      * The mesh.
      * </pre>
      *
-     * <code>.mako.v2.ListNodes list_nodes = 20;</code>
+     * <code>.mako.v2.ListNodes list_nodes = 20 [json_name = "listNodes"];</code>
      */
     public Builder mergeListNodes(dev.ironpark.mako.v2.ListNodes value) {
       copyOnWrite();
@@ -8555,7 +8555,7 @@ public  final class Envelope extends
      * The mesh.
      * </pre>
      *
-     * <code>.mako.v2.ListNodes list_nodes = 20;</code>
+     * <code>.mako.v2.ListNodes list_nodes = 20 [json_name = "listNodes"];</code>
      */
     public Builder clearListNodes() {
       copyOnWrite();
@@ -8564,21 +8564,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Nodes nodes = 21;</code>
+     * <code>.mako.v2.Nodes nodes = 21 [json_name = "nodes"];</code>
      */
     @java.lang.Override
     public boolean hasNodes() {
       return instance.hasNodes();
     }
     /**
-     * <code>.mako.v2.Nodes nodes = 21;</code>
+     * <code>.mako.v2.Nodes nodes = 21 [json_name = "nodes"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Nodes getNodes() {
       return instance.getNodes();
     }
     /**
-     * <code>.mako.v2.Nodes nodes = 21;</code>
+     * <code>.mako.v2.Nodes nodes = 21 [json_name = "nodes"];</code>
      */
     public Builder setNodes(dev.ironpark.mako.v2.Nodes value) {
       copyOnWrite();
@@ -8586,7 +8586,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Nodes nodes = 21;</code>
+     * <code>.mako.v2.Nodes nodes = 21 [json_name = "nodes"];</code>
      */
     public Builder setNodes(
         dev.ironpark.mako.v2.Nodes.Builder builderForValue) {
@@ -8595,7 +8595,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Nodes nodes = 21;</code>
+     * <code>.mako.v2.Nodes nodes = 21 [json_name = "nodes"];</code>
      */
     public Builder mergeNodes(dev.ironpark.mako.v2.Nodes value) {
       copyOnWrite();
@@ -8603,7 +8603,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Nodes nodes = 21;</code>
+     * <code>.mako.v2.Nodes nodes = 21 [json_name = "nodes"];</code>
      */
     public Builder clearNodes() {
       copyOnWrite();
@@ -8612,21 +8612,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Watch watch = 23;</code>
+     * <code>.mako.v2.Watch watch = 23 [json_name = "watch"];</code>
      */
     @java.lang.Override
     public boolean hasWatch() {
       return instance.hasWatch();
     }
     /**
-     * <code>.mako.v2.Watch watch = 23;</code>
+     * <code>.mako.v2.Watch watch = 23 [json_name = "watch"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Watch getWatch() {
       return instance.getWatch();
     }
     /**
-     * <code>.mako.v2.Watch watch = 23;</code>
+     * <code>.mako.v2.Watch watch = 23 [json_name = "watch"];</code>
      */
     public Builder setWatch(dev.ironpark.mako.v2.Watch value) {
       copyOnWrite();
@@ -8634,7 +8634,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Watch watch = 23;</code>
+     * <code>.mako.v2.Watch watch = 23 [json_name = "watch"];</code>
      */
     public Builder setWatch(
         dev.ironpark.mako.v2.Watch.Builder builderForValue) {
@@ -8643,7 +8643,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Watch watch = 23;</code>
+     * <code>.mako.v2.Watch watch = 23 [json_name = "watch"];</code>
      */
     public Builder mergeWatch(dev.ironpark.mako.v2.Watch value) {
       copyOnWrite();
@@ -8651,7 +8651,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Watch watch = 23;</code>
+     * <code>.mako.v2.Watch watch = 23 [json_name = "watch"];</code>
      */
     public Builder clearWatch() {
       copyOnWrite();
@@ -8660,21 +8660,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Changed changed = 24;</code>
+     * <code>.mako.v2.Changed changed = 24 [json_name = "changed"];</code>
      */
     @java.lang.Override
     public boolean hasChanged() {
       return instance.hasChanged();
     }
     /**
-     * <code>.mako.v2.Changed changed = 24;</code>
+     * <code>.mako.v2.Changed changed = 24 [json_name = "changed"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Changed getChanged() {
       return instance.getChanged();
     }
     /**
-     * <code>.mako.v2.Changed changed = 24;</code>
+     * <code>.mako.v2.Changed changed = 24 [json_name = "changed"];</code>
      */
     public Builder setChanged(dev.ironpark.mako.v2.Changed value) {
       copyOnWrite();
@@ -8682,7 +8682,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Changed changed = 24;</code>
+     * <code>.mako.v2.Changed changed = 24 [json_name = "changed"];</code>
      */
     public Builder setChanged(
         dev.ironpark.mako.v2.Changed.Builder builderForValue) {
@@ -8691,7 +8691,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Changed changed = 24;</code>
+     * <code>.mako.v2.Changed changed = 24 [json_name = "changed"];</code>
      */
     public Builder mergeChanged(dev.ironpark.mako.v2.Changed value) {
       copyOnWrite();
@@ -8699,7 +8699,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Changed changed = 24;</code>
+     * <code>.mako.v2.Changed changed = 24 [json_name = "changed"];</code>
      */
     public Builder clearChanged() {
       copyOnWrite();
@@ -8708,21 +8708,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Access access = 25;</code>
+     * <code>.mako.v2.Access access = 25 [json_name = "access"];</code>
      */
     @java.lang.Override
     public boolean hasAccess() {
       return instance.hasAccess();
     }
     /**
-     * <code>.mako.v2.Access access = 25;</code>
+     * <code>.mako.v2.Access access = 25 [json_name = "access"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Access getAccess() {
       return instance.getAccess();
     }
     /**
-     * <code>.mako.v2.Access access = 25;</code>
+     * <code>.mako.v2.Access access = 25 [json_name = "access"];</code>
      */
     public Builder setAccess(dev.ironpark.mako.v2.Access value) {
       copyOnWrite();
@@ -8730,7 +8730,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Access access = 25;</code>
+     * <code>.mako.v2.Access access = 25 [json_name = "access"];</code>
      */
     public Builder setAccess(
         dev.ironpark.mako.v2.Access.Builder builderForValue) {
@@ -8739,7 +8739,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Access access = 25;</code>
+     * <code>.mako.v2.Access access = 25 [json_name = "access"];</code>
      */
     public Builder mergeAccess(dev.ironpark.mako.v2.Access value) {
       copyOnWrite();
@@ -8747,7 +8747,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Access access = 25;</code>
+     * <code>.mako.v2.Access access = 25 [json_name = "access"];</code>
      */
     public Builder clearAccess() {
       copyOnWrite();
@@ -8756,21 +8756,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.AccessInfo access_info = 26;</code>
+     * <code>.mako.v2.AccessInfo access_info = 26 [json_name = "accessInfo"];</code>
      */
     @java.lang.Override
     public boolean hasAccessInfo() {
       return instance.hasAccessInfo();
     }
     /**
-     * <code>.mako.v2.AccessInfo access_info = 26;</code>
+     * <code>.mako.v2.AccessInfo access_info = 26 [json_name = "accessInfo"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.AccessInfo getAccessInfo() {
       return instance.getAccessInfo();
     }
     /**
-     * <code>.mako.v2.AccessInfo access_info = 26;</code>
+     * <code>.mako.v2.AccessInfo access_info = 26 [json_name = "accessInfo"];</code>
      */
     public Builder setAccessInfo(dev.ironpark.mako.v2.AccessInfo value) {
       copyOnWrite();
@@ -8778,7 +8778,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AccessInfo access_info = 26;</code>
+     * <code>.mako.v2.AccessInfo access_info = 26 [json_name = "accessInfo"];</code>
      */
     public Builder setAccessInfo(
         dev.ironpark.mako.v2.AccessInfo.Builder builderForValue) {
@@ -8787,7 +8787,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AccessInfo access_info = 26;</code>
+     * <code>.mako.v2.AccessInfo access_info = 26 [json_name = "accessInfo"];</code>
      */
     public Builder mergeAccessInfo(dev.ironpark.mako.v2.AccessInfo value) {
       copyOnWrite();
@@ -8795,7 +8795,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AccessInfo access_info = 26;</code>
+     * <code>.mako.v2.AccessInfo access_info = 26 [json_name = "accessInfo"];</code>
      */
     public Builder clearAccessInfo() {
       copyOnWrite();
@@ -8804,21 +8804,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.GetWorkspace get_workspace = 27;</code>
+     * <code>.mako.v2.GetWorkspace get_workspace = 27 [json_name = "getWorkspace"];</code>
      */
     @java.lang.Override
     public boolean hasGetWorkspace() {
       return instance.hasGetWorkspace();
     }
     /**
-     * <code>.mako.v2.GetWorkspace get_workspace = 27;</code>
+     * <code>.mako.v2.GetWorkspace get_workspace = 27 [json_name = "getWorkspace"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.GetWorkspace getGetWorkspace() {
       return instance.getGetWorkspace();
     }
     /**
-     * <code>.mako.v2.GetWorkspace get_workspace = 27;</code>
+     * <code>.mako.v2.GetWorkspace get_workspace = 27 [json_name = "getWorkspace"];</code>
      */
     public Builder setGetWorkspace(dev.ironpark.mako.v2.GetWorkspace value) {
       copyOnWrite();
@@ -8826,7 +8826,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GetWorkspace get_workspace = 27;</code>
+     * <code>.mako.v2.GetWorkspace get_workspace = 27 [json_name = "getWorkspace"];</code>
      */
     public Builder setGetWorkspace(
         dev.ironpark.mako.v2.GetWorkspace.Builder builderForValue) {
@@ -8835,7 +8835,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GetWorkspace get_workspace = 27;</code>
+     * <code>.mako.v2.GetWorkspace get_workspace = 27 [json_name = "getWorkspace"];</code>
      */
     public Builder mergeGetWorkspace(dev.ironpark.mako.v2.GetWorkspace value) {
       copyOnWrite();
@@ -8843,7 +8843,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GetWorkspace get_workspace = 27;</code>
+     * <code>.mako.v2.GetWorkspace get_workspace = 27 [json_name = "getWorkspace"];</code>
      */
     public Builder clearGetWorkspace() {
       copyOnWrite();
@@ -8852,21 +8852,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Workspace workspace = 28;</code>
+     * <code>.mako.v2.Workspace workspace = 28 [json_name = "workspace"];</code>
      */
     @java.lang.Override
     public boolean hasWorkspace() {
       return instance.hasWorkspace();
     }
     /**
-     * <code>.mako.v2.Workspace workspace = 28;</code>
+     * <code>.mako.v2.Workspace workspace = 28 [json_name = "workspace"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Workspace getWorkspace() {
       return instance.getWorkspace();
     }
     /**
-     * <code>.mako.v2.Workspace workspace = 28;</code>
+     * <code>.mako.v2.Workspace workspace = 28 [json_name = "workspace"];</code>
      */
     public Builder setWorkspace(dev.ironpark.mako.v2.Workspace value) {
       copyOnWrite();
@@ -8874,7 +8874,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Workspace workspace = 28;</code>
+     * <code>.mako.v2.Workspace workspace = 28 [json_name = "workspace"];</code>
      */
     public Builder setWorkspace(
         dev.ironpark.mako.v2.Workspace.Builder builderForValue) {
@@ -8883,7 +8883,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Workspace workspace = 28;</code>
+     * <code>.mako.v2.Workspace workspace = 28 [json_name = "workspace"];</code>
      */
     public Builder mergeWorkspace(dev.ironpark.mako.v2.Workspace value) {
       copyOnWrite();
@@ -8891,7 +8891,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Workspace workspace = 28;</code>
+     * <code>.mako.v2.Workspace workspace = 28 [json_name = "workspace"];</code>
      */
     public Builder clearWorkspace() {
       copyOnWrite();
@@ -8900,21 +8900,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.LayoutDecision layout_decision = 112;</code>
+     * <code>.mako.v2.LayoutDecision layout_decision = 112 [json_name = "layoutDecision"];</code>
      */
     @java.lang.Override
     public boolean hasLayoutDecision() {
       return instance.hasLayoutDecision();
     }
     /**
-     * <code>.mako.v2.LayoutDecision layout_decision = 112;</code>
+     * <code>.mako.v2.LayoutDecision layout_decision = 112 [json_name = "layoutDecision"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.LayoutDecision getLayoutDecision() {
       return instance.getLayoutDecision();
     }
     /**
-     * <code>.mako.v2.LayoutDecision layout_decision = 112;</code>
+     * <code>.mako.v2.LayoutDecision layout_decision = 112 [json_name = "layoutDecision"];</code>
      */
     public Builder setLayoutDecision(dev.ironpark.mako.v2.LayoutDecision value) {
       copyOnWrite();
@@ -8922,7 +8922,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.LayoutDecision layout_decision = 112;</code>
+     * <code>.mako.v2.LayoutDecision layout_decision = 112 [json_name = "layoutDecision"];</code>
      */
     public Builder setLayoutDecision(
         dev.ironpark.mako.v2.LayoutDecision.Builder builderForValue) {
@@ -8931,7 +8931,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.LayoutDecision layout_decision = 112;</code>
+     * <code>.mako.v2.LayoutDecision layout_decision = 112 [json_name = "layoutDecision"];</code>
      */
     public Builder mergeLayoutDecision(dev.ironpark.mako.v2.LayoutDecision value) {
       copyOnWrite();
@@ -8939,7 +8939,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.LayoutDecision layout_decision = 112;</code>
+     * <code>.mako.v2.LayoutDecision layout_decision = 112 [json_name = "layoutDecision"];</code>
      */
     public Builder clearLayoutDecision() {
       copyOnWrite();
@@ -8952,7 +8952,7 @@ public  final class Envelope extends
      * Sessions.
      * </pre>
      *
-     * <code>.mako.v2.ListSessions list_sessions = 30;</code>
+     * <code>.mako.v2.ListSessions list_sessions = 30 [json_name = "listSessions"];</code>
      */
     @java.lang.Override
     public boolean hasListSessions() {
@@ -8963,7 +8963,7 @@ public  final class Envelope extends
      * Sessions.
      * </pre>
      *
-     * <code>.mako.v2.ListSessions list_sessions = 30;</code>
+     * <code>.mako.v2.ListSessions list_sessions = 30 [json_name = "listSessions"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.ListSessions getListSessions() {
@@ -8974,7 +8974,7 @@ public  final class Envelope extends
      * Sessions.
      * </pre>
      *
-     * <code>.mako.v2.ListSessions list_sessions = 30;</code>
+     * <code>.mako.v2.ListSessions list_sessions = 30 [json_name = "listSessions"];</code>
      */
     public Builder setListSessions(dev.ironpark.mako.v2.ListSessions value) {
       copyOnWrite();
@@ -8986,7 +8986,7 @@ public  final class Envelope extends
      * Sessions.
      * </pre>
      *
-     * <code>.mako.v2.ListSessions list_sessions = 30;</code>
+     * <code>.mako.v2.ListSessions list_sessions = 30 [json_name = "listSessions"];</code>
      */
     public Builder setListSessions(
         dev.ironpark.mako.v2.ListSessions.Builder builderForValue) {
@@ -8999,7 +8999,7 @@ public  final class Envelope extends
      * Sessions.
      * </pre>
      *
-     * <code>.mako.v2.ListSessions list_sessions = 30;</code>
+     * <code>.mako.v2.ListSessions list_sessions = 30 [json_name = "listSessions"];</code>
      */
     public Builder mergeListSessions(dev.ironpark.mako.v2.ListSessions value) {
       copyOnWrite();
@@ -9011,7 +9011,7 @@ public  final class Envelope extends
      * Sessions.
      * </pre>
      *
-     * <code>.mako.v2.ListSessions list_sessions = 30;</code>
+     * <code>.mako.v2.ListSessions list_sessions = 30 [json_name = "listSessions"];</code>
      */
     public Builder clearListSessions() {
       copyOnWrite();
@@ -9020,21 +9020,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Sessions sessions = 31;</code>
+     * <code>.mako.v2.Sessions sessions = 31 [json_name = "sessions"];</code>
      */
     @java.lang.Override
     public boolean hasSessions() {
       return instance.hasSessions();
     }
     /**
-     * <code>.mako.v2.Sessions sessions = 31;</code>
+     * <code>.mako.v2.Sessions sessions = 31 [json_name = "sessions"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Sessions getSessions() {
       return instance.getSessions();
     }
     /**
-     * <code>.mako.v2.Sessions sessions = 31;</code>
+     * <code>.mako.v2.Sessions sessions = 31 [json_name = "sessions"];</code>
      */
     public Builder setSessions(dev.ironpark.mako.v2.Sessions value) {
       copyOnWrite();
@@ -9042,7 +9042,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Sessions sessions = 31;</code>
+     * <code>.mako.v2.Sessions sessions = 31 [json_name = "sessions"];</code>
      */
     public Builder setSessions(
         dev.ironpark.mako.v2.Sessions.Builder builderForValue) {
@@ -9051,7 +9051,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Sessions sessions = 31;</code>
+     * <code>.mako.v2.Sessions sessions = 31 [json_name = "sessions"];</code>
      */
     public Builder mergeSessions(dev.ironpark.mako.v2.Sessions value) {
       copyOnWrite();
@@ -9059,7 +9059,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Sessions sessions = 31;</code>
+     * <code>.mako.v2.Sessions sessions = 31 [json_name = "sessions"];</code>
      */
     public Builder clearSessions() {
       copyOnWrite();
@@ -9068,21 +9068,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.OpenSession open_session = 32;</code>
+     * <code>.mako.v2.OpenSession open_session = 32 [json_name = "openSession"];</code>
      */
     @java.lang.Override
     public boolean hasOpenSession() {
       return instance.hasOpenSession();
     }
     /**
-     * <code>.mako.v2.OpenSession open_session = 32;</code>
+     * <code>.mako.v2.OpenSession open_session = 32 [json_name = "openSession"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.OpenSession getOpenSession() {
       return instance.getOpenSession();
     }
     /**
-     * <code>.mako.v2.OpenSession open_session = 32;</code>
+     * <code>.mako.v2.OpenSession open_session = 32 [json_name = "openSession"];</code>
      */
     public Builder setOpenSession(dev.ironpark.mako.v2.OpenSession value) {
       copyOnWrite();
@@ -9090,7 +9090,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.OpenSession open_session = 32;</code>
+     * <code>.mako.v2.OpenSession open_session = 32 [json_name = "openSession"];</code>
      */
     public Builder setOpenSession(
         dev.ironpark.mako.v2.OpenSession.Builder builderForValue) {
@@ -9099,7 +9099,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.OpenSession open_session = 32;</code>
+     * <code>.mako.v2.OpenSession open_session = 32 [json_name = "openSession"];</code>
      */
     public Builder mergeOpenSession(dev.ironpark.mako.v2.OpenSession value) {
       copyOnWrite();
@@ -9107,7 +9107,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.OpenSession open_session = 32;</code>
+     * <code>.mako.v2.OpenSession open_session = 32 [json_name = "openSession"];</code>
      */
     public Builder clearOpenSession() {
       copyOnWrite();
@@ -9116,21 +9116,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.SessionInfo session_info = 33;</code>
+     * <code>.mako.v2.SessionInfo session_info = 33 [json_name = "sessionInfo"];</code>
      */
     @java.lang.Override
     public boolean hasSessionInfo() {
       return instance.hasSessionInfo();
     }
     /**
-     * <code>.mako.v2.SessionInfo session_info = 33;</code>
+     * <code>.mako.v2.SessionInfo session_info = 33 [json_name = "sessionInfo"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.SessionInfo getSessionInfo() {
       return instance.getSessionInfo();
     }
     /**
-     * <code>.mako.v2.SessionInfo session_info = 33;</code>
+     * <code>.mako.v2.SessionInfo session_info = 33 [json_name = "sessionInfo"];</code>
      */
     public Builder setSessionInfo(dev.ironpark.mako.v2.SessionInfo value) {
       copyOnWrite();
@@ -9138,7 +9138,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SessionInfo session_info = 33;</code>
+     * <code>.mako.v2.SessionInfo session_info = 33 [json_name = "sessionInfo"];</code>
      */
     public Builder setSessionInfo(
         dev.ironpark.mako.v2.SessionInfo.Builder builderForValue) {
@@ -9147,7 +9147,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SessionInfo session_info = 33;</code>
+     * <code>.mako.v2.SessionInfo session_info = 33 [json_name = "sessionInfo"];</code>
      */
     public Builder mergeSessionInfo(dev.ironpark.mako.v2.SessionInfo value) {
       copyOnWrite();
@@ -9155,7 +9155,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SessionInfo session_info = 33;</code>
+     * <code>.mako.v2.SessionInfo session_info = 33 [json_name = "sessionInfo"];</code>
      */
     public Builder clearSessionInfo() {
       copyOnWrite();
@@ -9164,21 +9164,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.CloseSession close_session = 34;</code>
+     * <code>.mako.v2.CloseSession close_session = 34 [json_name = "closeSession"];</code>
      */
     @java.lang.Override
     public boolean hasCloseSession() {
       return instance.hasCloseSession();
     }
     /**
-     * <code>.mako.v2.CloseSession close_session = 34;</code>
+     * <code>.mako.v2.CloseSession close_session = 34 [json_name = "closeSession"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.CloseSession getCloseSession() {
       return instance.getCloseSession();
     }
     /**
-     * <code>.mako.v2.CloseSession close_session = 34;</code>
+     * <code>.mako.v2.CloseSession close_session = 34 [json_name = "closeSession"];</code>
      */
     public Builder setCloseSession(dev.ironpark.mako.v2.CloseSession value) {
       copyOnWrite();
@@ -9186,7 +9186,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.CloseSession close_session = 34;</code>
+     * <code>.mako.v2.CloseSession close_session = 34 [json_name = "closeSession"];</code>
      */
     public Builder setCloseSession(
         dev.ironpark.mako.v2.CloseSession.Builder builderForValue) {
@@ -9195,7 +9195,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.CloseSession close_session = 34;</code>
+     * <code>.mako.v2.CloseSession close_session = 34 [json_name = "closeSession"];</code>
      */
     public Builder mergeCloseSession(dev.ironpark.mako.v2.CloseSession value) {
       copyOnWrite();
@@ -9203,7 +9203,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.CloseSession close_session = 34;</code>
+     * <code>.mako.v2.CloseSession close_session = 34 [json_name = "closeSession"];</code>
      */
     public Builder clearCloseSession() {
       copyOnWrite();
@@ -9212,21 +9212,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.RenameSession rename_session = 35;</code>
+     * <code>.mako.v2.RenameSession rename_session = 35 [json_name = "renameSession"];</code>
      */
     @java.lang.Override
     public boolean hasRenameSession() {
       return instance.hasRenameSession();
     }
     /**
-     * <code>.mako.v2.RenameSession rename_session = 35;</code>
+     * <code>.mako.v2.RenameSession rename_session = 35 [json_name = "renameSession"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.RenameSession getRenameSession() {
       return instance.getRenameSession();
     }
     /**
-     * <code>.mako.v2.RenameSession rename_session = 35;</code>
+     * <code>.mako.v2.RenameSession rename_session = 35 [json_name = "renameSession"];</code>
      */
     public Builder setRenameSession(dev.ironpark.mako.v2.RenameSession value) {
       copyOnWrite();
@@ -9234,7 +9234,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.RenameSession rename_session = 35;</code>
+     * <code>.mako.v2.RenameSession rename_session = 35 [json_name = "renameSession"];</code>
      */
     public Builder setRenameSession(
         dev.ironpark.mako.v2.RenameSession.Builder builderForValue) {
@@ -9243,7 +9243,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.RenameSession rename_session = 35;</code>
+     * <code>.mako.v2.RenameSession rename_session = 35 [json_name = "renameSession"];</code>
      */
     public Builder mergeRenameSession(dev.ironpark.mako.v2.RenameSession value) {
       copyOnWrite();
@@ -9251,7 +9251,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.RenameSession rename_session = 35;</code>
+     * <code>.mako.v2.RenameSession rename_session = 35 [json_name = "renameSession"];</code>
      */
     public Builder clearRenameSession() {
       copyOnWrite();
@@ -9260,21 +9260,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.AnswerApproval answer_approval = 36;</code>
+     * <code>.mako.v2.AnswerApproval answer_approval = 36 [json_name = "answerApproval"];</code>
      */
     @java.lang.Override
     public boolean hasAnswerApproval() {
       return instance.hasAnswerApproval();
     }
     /**
-     * <code>.mako.v2.AnswerApproval answer_approval = 36;</code>
+     * <code>.mako.v2.AnswerApproval answer_approval = 36 [json_name = "answerApproval"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.AnswerApproval getAnswerApproval() {
       return instance.getAnswerApproval();
     }
     /**
-     * <code>.mako.v2.AnswerApproval answer_approval = 36;</code>
+     * <code>.mako.v2.AnswerApproval answer_approval = 36 [json_name = "answerApproval"];</code>
      */
     public Builder setAnswerApproval(dev.ironpark.mako.v2.AnswerApproval value) {
       copyOnWrite();
@@ -9282,7 +9282,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AnswerApproval answer_approval = 36;</code>
+     * <code>.mako.v2.AnswerApproval answer_approval = 36 [json_name = "answerApproval"];</code>
      */
     public Builder setAnswerApproval(
         dev.ironpark.mako.v2.AnswerApproval.Builder builderForValue) {
@@ -9291,7 +9291,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AnswerApproval answer_approval = 36;</code>
+     * <code>.mako.v2.AnswerApproval answer_approval = 36 [json_name = "answerApproval"];</code>
      */
     public Builder mergeAnswerApproval(dev.ironpark.mako.v2.AnswerApproval value) {
       copyOnWrite();
@@ -9299,7 +9299,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AnswerApproval answer_approval = 36;</code>
+     * <code>.mako.v2.AnswerApproval answer_approval = 36 [json_name = "answerApproval"];</code>
      */
     public Builder clearAnswerApproval() {
       copyOnWrite();
@@ -9308,21 +9308,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Send send = 37;</code>
+     * <code>.mako.v2.Send send = 37 [json_name = "send"];</code>
      */
     @java.lang.Override
     public boolean hasSend() {
       return instance.hasSend();
     }
     /**
-     * <code>.mako.v2.Send send = 37;</code>
+     * <code>.mako.v2.Send send = 37 [json_name = "send"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Send getSend() {
       return instance.getSend();
     }
     /**
-     * <code>.mako.v2.Send send = 37;</code>
+     * <code>.mako.v2.Send send = 37 [json_name = "send"];</code>
      */
     public Builder setSend(dev.ironpark.mako.v2.Send value) {
       copyOnWrite();
@@ -9330,7 +9330,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Send send = 37;</code>
+     * <code>.mako.v2.Send send = 37 [json_name = "send"];</code>
      */
     public Builder setSend(
         dev.ironpark.mako.v2.Send.Builder builderForValue) {
@@ -9339,7 +9339,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Send send = 37;</code>
+     * <code>.mako.v2.Send send = 37 [json_name = "send"];</code>
      */
     public Builder mergeSend(dev.ironpark.mako.v2.Send value) {
       copyOnWrite();
@@ -9347,7 +9347,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Send send = 37;</code>
+     * <code>.mako.v2.Send send = 37 [json_name = "send"];</code>
      */
     public Builder clearSend() {
       copyOnWrite();
@@ -9356,21 +9356,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.ListCommands list_commands = 38;</code>
+     * <code>.mako.v2.ListCommands list_commands = 38 [json_name = "listCommands"];</code>
      */
     @java.lang.Override
     public boolean hasListCommands() {
       return instance.hasListCommands();
     }
     /**
-     * <code>.mako.v2.ListCommands list_commands = 38;</code>
+     * <code>.mako.v2.ListCommands list_commands = 38 [json_name = "listCommands"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.ListCommands getListCommands() {
       return instance.getListCommands();
     }
     /**
-     * <code>.mako.v2.ListCommands list_commands = 38;</code>
+     * <code>.mako.v2.ListCommands list_commands = 38 [json_name = "listCommands"];</code>
      */
     public Builder setListCommands(dev.ironpark.mako.v2.ListCommands value) {
       copyOnWrite();
@@ -9378,7 +9378,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ListCommands list_commands = 38;</code>
+     * <code>.mako.v2.ListCommands list_commands = 38 [json_name = "listCommands"];</code>
      */
     public Builder setListCommands(
         dev.ironpark.mako.v2.ListCommands.Builder builderForValue) {
@@ -9387,7 +9387,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ListCommands list_commands = 38;</code>
+     * <code>.mako.v2.ListCommands list_commands = 38 [json_name = "listCommands"];</code>
      */
     public Builder mergeListCommands(dev.ironpark.mako.v2.ListCommands value) {
       copyOnWrite();
@@ -9395,7 +9395,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ListCommands list_commands = 38;</code>
+     * <code>.mako.v2.ListCommands list_commands = 38 [json_name = "listCommands"];</code>
      */
     public Builder clearListCommands() {
       copyOnWrite();
@@ -9404,21 +9404,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Commands commands = 39;</code>
+     * <code>.mako.v2.Commands commands = 39 [json_name = "commands"];</code>
      */
     @java.lang.Override
     public boolean hasCommands() {
       return instance.hasCommands();
     }
     /**
-     * <code>.mako.v2.Commands commands = 39;</code>
+     * <code>.mako.v2.Commands commands = 39 [json_name = "commands"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Commands getCommands() {
       return instance.getCommands();
     }
     /**
-     * <code>.mako.v2.Commands commands = 39;</code>
+     * <code>.mako.v2.Commands commands = 39 [json_name = "commands"];</code>
      */
     public Builder setCommands(dev.ironpark.mako.v2.Commands value) {
       copyOnWrite();
@@ -9426,7 +9426,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Commands commands = 39;</code>
+     * <code>.mako.v2.Commands commands = 39 [json_name = "commands"];</code>
      */
     public Builder setCommands(
         dev.ironpark.mako.v2.Commands.Builder builderForValue) {
@@ -9435,7 +9435,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Commands commands = 39;</code>
+     * <code>.mako.v2.Commands commands = 39 [json_name = "commands"];</code>
      */
     public Builder mergeCommands(dev.ironpark.mako.v2.Commands value) {
       copyOnWrite();
@@ -9443,7 +9443,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Commands commands = 39;</code>
+     * <code>.mako.v2.Commands commands = 39 [json_name = "commands"];</code>
      */
     public Builder clearCommands() {
       copyOnWrite();
@@ -9452,21 +9452,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.AnswerQuestion answer_question = 46;</code>
+     * <code>.mako.v2.AnswerQuestion answer_question = 46 [json_name = "answerQuestion"];</code>
      */
     @java.lang.Override
     public boolean hasAnswerQuestion() {
       return instance.hasAnswerQuestion();
     }
     /**
-     * <code>.mako.v2.AnswerQuestion answer_question = 46;</code>
+     * <code>.mako.v2.AnswerQuestion answer_question = 46 [json_name = "answerQuestion"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.AnswerQuestion getAnswerQuestion() {
       return instance.getAnswerQuestion();
     }
     /**
-     * <code>.mako.v2.AnswerQuestion answer_question = 46;</code>
+     * <code>.mako.v2.AnswerQuestion answer_question = 46 [json_name = "answerQuestion"];</code>
      */
     public Builder setAnswerQuestion(dev.ironpark.mako.v2.AnswerQuestion value) {
       copyOnWrite();
@@ -9474,7 +9474,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AnswerQuestion answer_question = 46;</code>
+     * <code>.mako.v2.AnswerQuestion answer_question = 46 [json_name = "answerQuestion"];</code>
      */
     public Builder setAnswerQuestion(
         dev.ironpark.mako.v2.AnswerQuestion.Builder builderForValue) {
@@ -9483,7 +9483,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AnswerQuestion answer_question = 46;</code>
+     * <code>.mako.v2.AnswerQuestion answer_question = 46 [json_name = "answerQuestion"];</code>
      */
     public Builder mergeAnswerQuestion(dev.ironpark.mako.v2.AnswerQuestion value) {
       copyOnWrite();
@@ -9491,7 +9491,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AnswerQuestion answer_question = 46;</code>
+     * <code>.mako.v2.AnswerQuestion answer_question = 46 [json_name = "answerQuestion"];</code>
      */
     public Builder clearAnswerQuestion() {
       copyOnWrite();
@@ -9500,21 +9500,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.AnswerDialog answer_dialog = 47;</code>
+     * <code>.mako.v2.AnswerDialog answer_dialog = 47 [json_name = "answerDialog"];</code>
      */
     @java.lang.Override
     public boolean hasAnswerDialog() {
       return instance.hasAnswerDialog();
     }
     /**
-     * <code>.mako.v2.AnswerDialog answer_dialog = 47;</code>
+     * <code>.mako.v2.AnswerDialog answer_dialog = 47 [json_name = "answerDialog"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.AnswerDialog getAnswerDialog() {
       return instance.getAnswerDialog();
     }
     /**
-     * <code>.mako.v2.AnswerDialog answer_dialog = 47;</code>
+     * <code>.mako.v2.AnswerDialog answer_dialog = 47 [json_name = "answerDialog"];</code>
      */
     public Builder setAnswerDialog(dev.ironpark.mako.v2.AnswerDialog value) {
       copyOnWrite();
@@ -9522,7 +9522,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AnswerDialog answer_dialog = 47;</code>
+     * <code>.mako.v2.AnswerDialog answer_dialog = 47 [json_name = "answerDialog"];</code>
      */
     public Builder setAnswerDialog(
         dev.ironpark.mako.v2.AnswerDialog.Builder builderForValue) {
@@ -9531,7 +9531,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AnswerDialog answer_dialog = 47;</code>
+     * <code>.mako.v2.AnswerDialog answer_dialog = 47 [json_name = "answerDialog"];</code>
      */
     public Builder mergeAnswerDialog(dev.ironpark.mako.v2.AnswerDialog value) {
       copyOnWrite();
@@ -9539,7 +9539,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AnswerDialog answer_dialog = 47;</code>
+     * <code>.mako.v2.AnswerDialog answer_dialog = 47 [json_name = "answerDialog"];</code>
      */
     public Builder clearAnswerDialog() {
       copyOnWrite();
@@ -9548,21 +9548,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.ConfigureAgent configure_agent = 48;</code>
+     * <code>.mako.v2.ConfigureAgent configure_agent = 48 [json_name = "configureAgent"];</code>
      */
     @java.lang.Override
     public boolean hasConfigureAgent() {
       return instance.hasConfigureAgent();
     }
     /**
-     * <code>.mako.v2.ConfigureAgent configure_agent = 48;</code>
+     * <code>.mako.v2.ConfigureAgent configure_agent = 48 [json_name = "configureAgent"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.ConfigureAgent getConfigureAgent() {
       return instance.getConfigureAgent();
     }
     /**
-     * <code>.mako.v2.ConfigureAgent configure_agent = 48;</code>
+     * <code>.mako.v2.ConfigureAgent configure_agent = 48 [json_name = "configureAgent"];</code>
      */
     public Builder setConfigureAgent(dev.ironpark.mako.v2.ConfigureAgent value) {
       copyOnWrite();
@@ -9570,7 +9570,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ConfigureAgent configure_agent = 48;</code>
+     * <code>.mako.v2.ConfigureAgent configure_agent = 48 [json_name = "configureAgent"];</code>
      */
     public Builder setConfigureAgent(
         dev.ironpark.mako.v2.ConfigureAgent.Builder builderForValue) {
@@ -9579,7 +9579,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ConfigureAgent configure_agent = 48;</code>
+     * <code>.mako.v2.ConfigureAgent configure_agent = 48 [json_name = "configureAgent"];</code>
      */
     public Builder mergeConfigureAgent(dev.ironpark.mako.v2.ConfigureAgent value) {
       copyOnWrite();
@@ -9587,7 +9587,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ConfigureAgent configure_agent = 48;</code>
+     * <code>.mako.v2.ConfigureAgent configure_agent = 48 [json_name = "configureAgent"];</code>
      */
     public Builder clearConfigureAgent() {
       copyOnWrite();
@@ -9596,21 +9596,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.SleepSession sleep_session = 49;</code>
+     * <code>.mako.v2.SleepSession sleep_session = 49 [json_name = "sleepSession"];</code>
      */
     @java.lang.Override
     public boolean hasSleepSession() {
       return instance.hasSleepSession();
     }
     /**
-     * <code>.mako.v2.SleepSession sleep_session = 49;</code>
+     * <code>.mako.v2.SleepSession sleep_session = 49 [json_name = "sleepSession"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.SleepSession getSleepSession() {
       return instance.getSleepSession();
     }
     /**
-     * <code>.mako.v2.SleepSession sleep_session = 49;</code>
+     * <code>.mako.v2.SleepSession sleep_session = 49 [json_name = "sleepSession"];</code>
      */
     public Builder setSleepSession(dev.ironpark.mako.v2.SleepSession value) {
       copyOnWrite();
@@ -9618,7 +9618,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SleepSession sleep_session = 49;</code>
+     * <code>.mako.v2.SleepSession sleep_session = 49 [json_name = "sleepSession"];</code>
      */
     public Builder setSleepSession(
         dev.ironpark.mako.v2.SleepSession.Builder builderForValue) {
@@ -9627,7 +9627,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SleepSession sleep_session = 49;</code>
+     * <code>.mako.v2.SleepSession sleep_session = 49 [json_name = "sleepSession"];</code>
      */
     public Builder mergeSleepSession(dev.ironpark.mako.v2.SleepSession value) {
       copyOnWrite();
@@ -9635,7 +9635,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SleepSession sleep_session = 49;</code>
+     * <code>.mako.v2.SleepSession sleep_session = 49 [json_name = "sleepSession"];</code>
      */
     public Builder clearSleepSession() {
       copyOnWrite();
@@ -9648,7 +9648,7 @@ public  final class Envelope extends
      * An attached session's stream.
      * </pre>
      *
-     * <code>.mako.v2.Attach attach = 40;</code>
+     * <code>.mako.v2.Attach attach = 40 [json_name = "attach"];</code>
      */
     @java.lang.Override
     public boolean hasAttach() {
@@ -9659,7 +9659,7 @@ public  final class Envelope extends
      * An attached session's stream.
      * </pre>
      *
-     * <code>.mako.v2.Attach attach = 40;</code>
+     * <code>.mako.v2.Attach attach = 40 [json_name = "attach"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Attach getAttach() {
@@ -9670,7 +9670,7 @@ public  final class Envelope extends
      * An attached session's stream.
      * </pre>
      *
-     * <code>.mako.v2.Attach attach = 40;</code>
+     * <code>.mako.v2.Attach attach = 40 [json_name = "attach"];</code>
      */
     public Builder setAttach(dev.ironpark.mako.v2.Attach value) {
       copyOnWrite();
@@ -9682,7 +9682,7 @@ public  final class Envelope extends
      * An attached session's stream.
      * </pre>
      *
-     * <code>.mako.v2.Attach attach = 40;</code>
+     * <code>.mako.v2.Attach attach = 40 [json_name = "attach"];</code>
      */
     public Builder setAttach(
         dev.ironpark.mako.v2.Attach.Builder builderForValue) {
@@ -9695,7 +9695,7 @@ public  final class Envelope extends
      * An attached session's stream.
      * </pre>
      *
-     * <code>.mako.v2.Attach attach = 40;</code>
+     * <code>.mako.v2.Attach attach = 40 [json_name = "attach"];</code>
      */
     public Builder mergeAttach(dev.ironpark.mako.v2.Attach value) {
       copyOnWrite();
@@ -9707,7 +9707,7 @@ public  final class Envelope extends
      * An attached session's stream.
      * </pre>
      *
-     * <code>.mako.v2.Attach attach = 40;</code>
+     * <code>.mako.v2.Attach attach = 40 [json_name = "attach"];</code>
      */
     public Builder clearAttach() {
       copyOnWrite();
@@ -9716,21 +9716,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Input input = 41;</code>
+     * <code>.mako.v2.Input input = 41 [json_name = "input"];</code>
      */
     @java.lang.Override
     public boolean hasInput() {
       return instance.hasInput();
     }
     /**
-     * <code>.mako.v2.Input input = 41;</code>
+     * <code>.mako.v2.Input input = 41 [json_name = "input"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Input getInput() {
       return instance.getInput();
     }
     /**
-     * <code>.mako.v2.Input input = 41;</code>
+     * <code>.mako.v2.Input input = 41 [json_name = "input"];</code>
      */
     public Builder setInput(dev.ironpark.mako.v2.Input value) {
       copyOnWrite();
@@ -9738,7 +9738,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Input input = 41;</code>
+     * <code>.mako.v2.Input input = 41 [json_name = "input"];</code>
      */
     public Builder setInput(
         dev.ironpark.mako.v2.Input.Builder builderForValue) {
@@ -9747,7 +9747,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Input input = 41;</code>
+     * <code>.mako.v2.Input input = 41 [json_name = "input"];</code>
      */
     public Builder mergeInput(dev.ironpark.mako.v2.Input value) {
       copyOnWrite();
@@ -9755,7 +9755,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Input input = 41;</code>
+     * <code>.mako.v2.Input input = 41 [json_name = "input"];</code>
      */
     public Builder clearInput() {
       copyOnWrite();
@@ -9764,21 +9764,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Output output = 42;</code>
+     * <code>.mako.v2.Output output = 42 [json_name = "output"];</code>
      */
     @java.lang.Override
     public boolean hasOutput() {
       return instance.hasOutput();
     }
     /**
-     * <code>.mako.v2.Output output = 42;</code>
+     * <code>.mako.v2.Output output = 42 [json_name = "output"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Output getOutput() {
       return instance.getOutput();
     }
     /**
-     * <code>.mako.v2.Output output = 42;</code>
+     * <code>.mako.v2.Output output = 42 [json_name = "output"];</code>
      */
     public Builder setOutput(dev.ironpark.mako.v2.Output value) {
       copyOnWrite();
@@ -9786,7 +9786,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Output output = 42;</code>
+     * <code>.mako.v2.Output output = 42 [json_name = "output"];</code>
      */
     public Builder setOutput(
         dev.ironpark.mako.v2.Output.Builder builderForValue) {
@@ -9795,7 +9795,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Output output = 42;</code>
+     * <code>.mako.v2.Output output = 42 [json_name = "output"];</code>
      */
     public Builder mergeOutput(dev.ironpark.mako.v2.Output value) {
       copyOnWrite();
@@ -9803,7 +9803,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Output output = 42;</code>
+     * <code>.mako.v2.Output output = 42 [json_name = "output"];</code>
      */
     public Builder clearOutput() {
       copyOnWrite();
@@ -9812,21 +9812,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Resize resize = 43;</code>
+     * <code>.mako.v2.Resize resize = 43 [json_name = "resize"];</code>
      */
     @java.lang.Override
     public boolean hasResize() {
       return instance.hasResize();
     }
     /**
-     * <code>.mako.v2.Resize resize = 43;</code>
+     * <code>.mako.v2.Resize resize = 43 [json_name = "resize"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Resize getResize() {
       return instance.getResize();
     }
     /**
-     * <code>.mako.v2.Resize resize = 43;</code>
+     * <code>.mako.v2.Resize resize = 43 [json_name = "resize"];</code>
      */
     public Builder setResize(dev.ironpark.mako.v2.Resize value) {
       copyOnWrite();
@@ -9834,7 +9834,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Resize resize = 43;</code>
+     * <code>.mako.v2.Resize resize = 43 [json_name = "resize"];</code>
      */
     public Builder setResize(
         dev.ironpark.mako.v2.Resize.Builder builderForValue) {
@@ -9843,7 +9843,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Resize resize = 43;</code>
+     * <code>.mako.v2.Resize resize = 43 [json_name = "resize"];</code>
      */
     public Builder mergeResize(dev.ironpark.mako.v2.Resize value) {
       copyOnWrite();
@@ -9851,7 +9851,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Resize resize = 43;</code>
+     * <code>.mako.v2.Resize resize = 43 [json_name = "resize"];</code>
      */
     public Builder clearResize() {
       copyOnWrite();
@@ -9860,21 +9860,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Snapshot snapshot = 44;</code>
+     * <code>.mako.v2.Snapshot snapshot = 44 [json_name = "snapshot"];</code>
      */
     @java.lang.Override
     public boolean hasSnapshot() {
       return instance.hasSnapshot();
     }
     /**
-     * <code>.mako.v2.Snapshot snapshot = 44;</code>
+     * <code>.mako.v2.Snapshot snapshot = 44 [json_name = "snapshot"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Snapshot getSnapshot() {
       return instance.getSnapshot();
     }
     /**
-     * <code>.mako.v2.Snapshot snapshot = 44;</code>
+     * <code>.mako.v2.Snapshot snapshot = 44 [json_name = "snapshot"];</code>
      */
     public Builder setSnapshot(dev.ironpark.mako.v2.Snapshot value) {
       copyOnWrite();
@@ -9882,7 +9882,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Snapshot snapshot = 44;</code>
+     * <code>.mako.v2.Snapshot snapshot = 44 [json_name = "snapshot"];</code>
      */
     public Builder setSnapshot(
         dev.ironpark.mako.v2.Snapshot.Builder builderForValue) {
@@ -9891,7 +9891,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Snapshot snapshot = 44;</code>
+     * <code>.mako.v2.Snapshot snapshot = 44 [json_name = "snapshot"];</code>
      */
     public Builder mergeSnapshot(dev.ironpark.mako.v2.Snapshot value) {
       copyOnWrite();
@@ -9899,7 +9899,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Snapshot snapshot = 44;</code>
+     * <code>.mako.v2.Snapshot snapshot = 44 [json_name = "snapshot"];</code>
      */
     public Builder clearSnapshot() {
       copyOnWrite();
@@ -9908,21 +9908,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Exited exited = 45;</code>
+     * <code>.mako.v2.Exited exited = 45 [json_name = "exited"];</code>
      */
     @java.lang.Override
     public boolean hasExited() {
       return instance.hasExited();
     }
     /**
-     * <code>.mako.v2.Exited exited = 45;</code>
+     * <code>.mako.v2.Exited exited = 45 [json_name = "exited"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Exited getExited() {
       return instance.getExited();
     }
     /**
-     * <code>.mako.v2.Exited exited = 45;</code>
+     * <code>.mako.v2.Exited exited = 45 [json_name = "exited"];</code>
      */
     public Builder setExited(dev.ironpark.mako.v2.Exited value) {
       copyOnWrite();
@@ -9930,7 +9930,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Exited exited = 45;</code>
+     * <code>.mako.v2.Exited exited = 45 [json_name = "exited"];</code>
      */
     public Builder setExited(
         dev.ironpark.mako.v2.Exited.Builder builderForValue) {
@@ -9939,7 +9939,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Exited exited = 45;</code>
+     * <code>.mako.v2.Exited exited = 45 [json_name = "exited"];</code>
      */
     public Builder mergeExited(dev.ironpark.mako.v2.Exited value) {
       copyOnWrite();
@@ -9947,7 +9947,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Exited exited = 45;</code>
+     * <code>.mako.v2.Exited exited = 45 [json_name = "exited"];</code>
      */
     public Builder clearExited() {
       copyOnWrite();
@@ -9960,7 +9960,7 @@ public  final class Envelope extends
      * Files.
      * </pre>
      *
-     * <code>.mako.v2.ListDir list_dir = 50;</code>
+     * <code>.mako.v2.ListDir list_dir = 50 [json_name = "listDir"];</code>
      */
     @java.lang.Override
     public boolean hasListDir() {
@@ -9971,7 +9971,7 @@ public  final class Envelope extends
      * Files.
      * </pre>
      *
-     * <code>.mako.v2.ListDir list_dir = 50;</code>
+     * <code>.mako.v2.ListDir list_dir = 50 [json_name = "listDir"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.ListDir getListDir() {
@@ -9982,7 +9982,7 @@ public  final class Envelope extends
      * Files.
      * </pre>
      *
-     * <code>.mako.v2.ListDir list_dir = 50;</code>
+     * <code>.mako.v2.ListDir list_dir = 50 [json_name = "listDir"];</code>
      */
     public Builder setListDir(dev.ironpark.mako.v2.ListDir value) {
       copyOnWrite();
@@ -9994,7 +9994,7 @@ public  final class Envelope extends
      * Files.
      * </pre>
      *
-     * <code>.mako.v2.ListDir list_dir = 50;</code>
+     * <code>.mako.v2.ListDir list_dir = 50 [json_name = "listDir"];</code>
      */
     public Builder setListDir(
         dev.ironpark.mako.v2.ListDir.Builder builderForValue) {
@@ -10007,7 +10007,7 @@ public  final class Envelope extends
      * Files.
      * </pre>
      *
-     * <code>.mako.v2.ListDir list_dir = 50;</code>
+     * <code>.mako.v2.ListDir list_dir = 50 [json_name = "listDir"];</code>
      */
     public Builder mergeListDir(dev.ironpark.mako.v2.ListDir value) {
       copyOnWrite();
@@ -10019,7 +10019,7 @@ public  final class Envelope extends
      * Files.
      * </pre>
      *
-     * <code>.mako.v2.ListDir list_dir = 50;</code>
+     * <code>.mako.v2.ListDir list_dir = 50 [json_name = "listDir"];</code>
      */
     public Builder clearListDir() {
       copyOnWrite();
@@ -10028,21 +10028,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Dir dir = 51;</code>
+     * <code>.mako.v2.Dir dir = 51 [json_name = "dir"];</code>
      */
     @java.lang.Override
     public boolean hasDir() {
       return instance.hasDir();
     }
     /**
-     * <code>.mako.v2.Dir dir = 51;</code>
+     * <code>.mako.v2.Dir dir = 51 [json_name = "dir"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Dir getDir() {
       return instance.getDir();
     }
     /**
-     * <code>.mako.v2.Dir dir = 51;</code>
+     * <code>.mako.v2.Dir dir = 51 [json_name = "dir"];</code>
      */
     public Builder setDir(dev.ironpark.mako.v2.Dir value) {
       copyOnWrite();
@@ -10050,7 +10050,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Dir dir = 51;</code>
+     * <code>.mako.v2.Dir dir = 51 [json_name = "dir"];</code>
      */
     public Builder setDir(
         dev.ironpark.mako.v2.Dir.Builder builderForValue) {
@@ -10059,7 +10059,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Dir dir = 51;</code>
+     * <code>.mako.v2.Dir dir = 51 [json_name = "dir"];</code>
      */
     public Builder mergeDir(dev.ironpark.mako.v2.Dir value) {
       copyOnWrite();
@@ -10067,7 +10067,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Dir dir = 51;</code>
+     * <code>.mako.v2.Dir dir = 51 [json_name = "dir"];</code>
      */
     public Builder clearDir() {
       copyOnWrite();
@@ -10076,21 +10076,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.ReadFile read_file = 52;</code>
+     * <code>.mako.v2.ReadFile read_file = 52 [json_name = "readFile"];</code>
      */
     @java.lang.Override
     public boolean hasReadFile() {
       return instance.hasReadFile();
     }
     /**
-     * <code>.mako.v2.ReadFile read_file = 52;</code>
+     * <code>.mako.v2.ReadFile read_file = 52 [json_name = "readFile"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.ReadFile getReadFile() {
       return instance.getReadFile();
     }
     /**
-     * <code>.mako.v2.ReadFile read_file = 52;</code>
+     * <code>.mako.v2.ReadFile read_file = 52 [json_name = "readFile"];</code>
      */
     public Builder setReadFile(dev.ironpark.mako.v2.ReadFile value) {
       copyOnWrite();
@@ -10098,7 +10098,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ReadFile read_file = 52;</code>
+     * <code>.mako.v2.ReadFile read_file = 52 [json_name = "readFile"];</code>
      */
     public Builder setReadFile(
         dev.ironpark.mako.v2.ReadFile.Builder builderForValue) {
@@ -10107,7 +10107,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ReadFile read_file = 52;</code>
+     * <code>.mako.v2.ReadFile read_file = 52 [json_name = "readFile"];</code>
      */
     public Builder mergeReadFile(dev.ironpark.mako.v2.ReadFile value) {
       copyOnWrite();
@@ -10115,7 +10115,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ReadFile read_file = 52;</code>
+     * <code>.mako.v2.ReadFile read_file = 52 [json_name = "readFile"];</code>
      */
     public Builder clearReadFile() {
       copyOnWrite();
@@ -10124,21 +10124,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.File file = 53;</code>
+     * <code>.mako.v2.File file = 53 [json_name = "file"];</code>
      */
     @java.lang.Override
     public boolean hasFile() {
       return instance.hasFile();
     }
     /**
-     * <code>.mako.v2.File file = 53;</code>
+     * <code>.mako.v2.File file = 53 [json_name = "file"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.File getFile() {
       return instance.getFile();
     }
     /**
-     * <code>.mako.v2.File file = 53;</code>
+     * <code>.mako.v2.File file = 53 [json_name = "file"];</code>
      */
     public Builder setFile(dev.ironpark.mako.v2.File value) {
       copyOnWrite();
@@ -10146,7 +10146,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.File file = 53;</code>
+     * <code>.mako.v2.File file = 53 [json_name = "file"];</code>
      */
     public Builder setFile(
         dev.ironpark.mako.v2.File.Builder builderForValue) {
@@ -10155,7 +10155,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.File file = 53;</code>
+     * <code>.mako.v2.File file = 53 [json_name = "file"];</code>
      */
     public Builder mergeFile(dev.ironpark.mako.v2.File value) {
       copyOnWrite();
@@ -10163,7 +10163,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.File file = 53;</code>
+     * <code>.mako.v2.File file = 53 [json_name = "file"];</code>
      */
     public Builder clearFile() {
       copyOnWrite();
@@ -10172,21 +10172,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.WriteFile write_file = 54;</code>
+     * <code>.mako.v2.WriteFile write_file = 54 [json_name = "writeFile"];</code>
      */
     @java.lang.Override
     public boolean hasWriteFile() {
       return instance.hasWriteFile();
     }
     /**
-     * <code>.mako.v2.WriteFile write_file = 54;</code>
+     * <code>.mako.v2.WriteFile write_file = 54 [json_name = "writeFile"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.WriteFile getWriteFile() {
       return instance.getWriteFile();
     }
     /**
-     * <code>.mako.v2.WriteFile write_file = 54;</code>
+     * <code>.mako.v2.WriteFile write_file = 54 [json_name = "writeFile"];</code>
      */
     public Builder setWriteFile(dev.ironpark.mako.v2.WriteFile value) {
       copyOnWrite();
@@ -10194,7 +10194,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.WriteFile write_file = 54;</code>
+     * <code>.mako.v2.WriteFile write_file = 54 [json_name = "writeFile"];</code>
      */
     public Builder setWriteFile(
         dev.ironpark.mako.v2.WriteFile.Builder builderForValue) {
@@ -10203,7 +10203,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.WriteFile write_file = 54;</code>
+     * <code>.mako.v2.WriteFile write_file = 54 [json_name = "writeFile"];</code>
      */
     public Builder mergeWriteFile(dev.ironpark.mako.v2.WriteFile value) {
       copyOnWrite();
@@ -10211,7 +10211,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.WriteFile write_file = 54;</code>
+     * <code>.mako.v2.WriteFile write_file = 54 [json_name = "writeFile"];</code>
      */
     public Builder clearWriteFile() {
       copyOnWrite();
@@ -10220,21 +10220,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.FileOp file_op = 55;</code>
+     * <code>.mako.v2.FileOp file_op = 55 [json_name = "fileOp"];</code>
      */
     @java.lang.Override
     public boolean hasFileOp() {
       return instance.hasFileOp();
     }
     /**
-     * <code>.mako.v2.FileOp file_op = 55;</code>
+     * <code>.mako.v2.FileOp file_op = 55 [json_name = "fileOp"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.FileOp getFileOp() {
       return instance.getFileOp();
     }
     /**
-     * <code>.mako.v2.FileOp file_op = 55;</code>
+     * <code>.mako.v2.FileOp file_op = 55 [json_name = "fileOp"];</code>
      */
     public Builder setFileOp(dev.ironpark.mako.v2.FileOp value) {
       copyOnWrite();
@@ -10242,7 +10242,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.FileOp file_op = 55;</code>
+     * <code>.mako.v2.FileOp file_op = 55 [json_name = "fileOp"];</code>
      */
     public Builder setFileOp(
         dev.ironpark.mako.v2.FileOp.Builder builderForValue) {
@@ -10251,7 +10251,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.FileOp file_op = 55;</code>
+     * <code>.mako.v2.FileOp file_op = 55 [json_name = "fileOp"];</code>
      */
     public Builder mergeFileOp(dev.ironpark.mako.v2.FileOp value) {
       copyOnWrite();
@@ -10259,7 +10259,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.FileOp file_op = 55;</code>
+     * <code>.mako.v2.FileOp file_op = 55 [json_name = "fileOp"];</code>
      */
     public Builder clearFileOp() {
       copyOnWrite();
@@ -10268,21 +10268,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Search search = 56;</code>
+     * <code>.mako.v2.Search search = 56 [json_name = "search"];</code>
      */
     @java.lang.Override
     public boolean hasSearch() {
       return instance.hasSearch();
     }
     /**
-     * <code>.mako.v2.Search search = 56;</code>
+     * <code>.mako.v2.Search search = 56 [json_name = "search"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Search getSearch() {
       return instance.getSearch();
     }
     /**
-     * <code>.mako.v2.Search search = 56;</code>
+     * <code>.mako.v2.Search search = 56 [json_name = "search"];</code>
      */
     public Builder setSearch(dev.ironpark.mako.v2.Search value) {
       copyOnWrite();
@@ -10290,7 +10290,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Search search = 56;</code>
+     * <code>.mako.v2.Search search = 56 [json_name = "search"];</code>
      */
     public Builder setSearch(
         dev.ironpark.mako.v2.Search.Builder builderForValue) {
@@ -10299,7 +10299,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Search search = 56;</code>
+     * <code>.mako.v2.Search search = 56 [json_name = "search"];</code>
      */
     public Builder mergeSearch(dev.ironpark.mako.v2.Search value) {
       copyOnWrite();
@@ -10307,7 +10307,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Search search = 56;</code>
+     * <code>.mako.v2.Search search = 56 [json_name = "search"];</code>
      */
     public Builder clearSearch() {
       copyOnWrite();
@@ -10316,21 +10316,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.SearchResult search_result = 57;</code>
+     * <code>.mako.v2.SearchResult search_result = 57 [json_name = "searchResult"];</code>
      */
     @java.lang.Override
     public boolean hasSearchResult() {
       return instance.hasSearchResult();
     }
     /**
-     * <code>.mako.v2.SearchResult search_result = 57;</code>
+     * <code>.mako.v2.SearchResult search_result = 57 [json_name = "searchResult"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.SearchResult getSearchResult() {
       return instance.getSearchResult();
     }
     /**
-     * <code>.mako.v2.SearchResult search_result = 57;</code>
+     * <code>.mako.v2.SearchResult search_result = 57 [json_name = "searchResult"];</code>
      */
     public Builder setSearchResult(dev.ironpark.mako.v2.SearchResult value) {
       copyOnWrite();
@@ -10338,7 +10338,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SearchResult search_result = 57;</code>
+     * <code>.mako.v2.SearchResult search_result = 57 [json_name = "searchResult"];</code>
      */
     public Builder setSearchResult(
         dev.ironpark.mako.v2.SearchResult.Builder builderForValue) {
@@ -10347,7 +10347,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SearchResult search_result = 57;</code>
+     * <code>.mako.v2.SearchResult search_result = 57 [json_name = "searchResult"];</code>
      */
     public Builder mergeSearchResult(dev.ironpark.mako.v2.SearchResult value) {
       copyOnWrite();
@@ -10355,7 +10355,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SearchResult search_result = 57;</code>
+     * <code>.mako.v2.SearchResult search_result = 57 [json_name = "searchResult"];</code>
      */
     public Builder clearSearchResult() {
       copyOnWrite();
@@ -10364,21 +10364,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.StageFile stage_file = 58;</code>
+     * <code>.mako.v2.StageFile stage_file = 58 [json_name = "stageFile"];</code>
      */
     @java.lang.Override
     public boolean hasStageFile() {
       return instance.hasStageFile();
     }
     /**
-     * <code>.mako.v2.StageFile stage_file = 58;</code>
+     * <code>.mako.v2.StageFile stage_file = 58 [json_name = "stageFile"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.StageFile getStageFile() {
       return instance.getStageFile();
     }
     /**
-     * <code>.mako.v2.StageFile stage_file = 58;</code>
+     * <code>.mako.v2.StageFile stage_file = 58 [json_name = "stageFile"];</code>
      */
     public Builder setStageFile(dev.ironpark.mako.v2.StageFile value) {
       copyOnWrite();
@@ -10386,7 +10386,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.StageFile stage_file = 58;</code>
+     * <code>.mako.v2.StageFile stage_file = 58 [json_name = "stageFile"];</code>
      */
     public Builder setStageFile(
         dev.ironpark.mako.v2.StageFile.Builder builderForValue) {
@@ -10395,7 +10395,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.StageFile stage_file = 58;</code>
+     * <code>.mako.v2.StageFile stage_file = 58 [json_name = "stageFile"];</code>
      */
     public Builder mergeStageFile(dev.ironpark.mako.v2.StageFile value) {
       copyOnWrite();
@@ -10403,7 +10403,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.StageFile stage_file = 58;</code>
+     * <code>.mako.v2.StageFile stage_file = 58 [json_name = "stageFile"];</code>
      */
     public Builder clearStageFile() {
       copyOnWrite();
@@ -10412,21 +10412,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Staged staged = 59;</code>
+     * <code>.mako.v2.Staged staged = 59 [json_name = "staged"];</code>
      */
     @java.lang.Override
     public boolean hasStaged() {
       return instance.hasStaged();
     }
     /**
-     * <code>.mako.v2.Staged staged = 59;</code>
+     * <code>.mako.v2.Staged staged = 59 [json_name = "staged"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Staged getStaged() {
       return instance.getStaged();
     }
     /**
-     * <code>.mako.v2.Staged staged = 59;</code>
+     * <code>.mako.v2.Staged staged = 59 [json_name = "staged"];</code>
      */
     public Builder setStaged(dev.ironpark.mako.v2.Staged value) {
       copyOnWrite();
@@ -10434,7 +10434,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Staged staged = 59;</code>
+     * <code>.mako.v2.Staged staged = 59 [json_name = "staged"];</code>
      */
     public Builder setStaged(
         dev.ironpark.mako.v2.Staged.Builder builderForValue) {
@@ -10443,7 +10443,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Staged staged = 59;</code>
+     * <code>.mako.v2.Staged staged = 59 [json_name = "staged"];</code>
      */
     public Builder mergeStaged(dev.ironpark.mako.v2.Staged value) {
       copyOnWrite();
@@ -10451,7 +10451,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Staged staged = 59;</code>
+     * <code>.mako.v2.Staged staged = 59 [json_name = "staged"];</code>
      */
     public Builder clearStaged() {
       copyOnWrite();
@@ -10460,21 +10460,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Tunnel tunnel = 90;</code>
+     * <code>.mako.v2.Tunnel tunnel = 90 [json_name = "tunnel"];</code>
      */
     @java.lang.Override
     public boolean hasTunnel() {
       return instance.hasTunnel();
     }
     /**
-     * <code>.mako.v2.Tunnel tunnel = 90;</code>
+     * <code>.mako.v2.Tunnel tunnel = 90 [json_name = "tunnel"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Tunnel getTunnel() {
       return instance.getTunnel();
     }
     /**
-     * <code>.mako.v2.Tunnel tunnel = 90;</code>
+     * <code>.mako.v2.Tunnel tunnel = 90 [json_name = "tunnel"];</code>
      */
     public Builder setTunnel(dev.ironpark.mako.v2.Tunnel value) {
       copyOnWrite();
@@ -10482,7 +10482,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Tunnel tunnel = 90;</code>
+     * <code>.mako.v2.Tunnel tunnel = 90 [json_name = "tunnel"];</code>
      */
     public Builder setTunnel(
         dev.ironpark.mako.v2.Tunnel.Builder builderForValue) {
@@ -10491,7 +10491,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Tunnel tunnel = 90;</code>
+     * <code>.mako.v2.Tunnel tunnel = 90 [json_name = "tunnel"];</code>
      */
     public Builder mergeTunnel(dev.ironpark.mako.v2.Tunnel value) {
       copyOnWrite();
@@ -10499,7 +10499,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Tunnel tunnel = 90;</code>
+     * <code>.mako.v2.Tunnel tunnel = 90 [json_name = "tunnel"];</code>
      */
     public Builder clearTunnel() {
       copyOnWrite();
@@ -10508,21 +10508,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Tunneled tunneled = 91;</code>
+     * <code>.mako.v2.Tunneled tunneled = 91 [json_name = "tunneled"];</code>
      */
     @java.lang.Override
     public boolean hasTunneled() {
       return instance.hasTunneled();
     }
     /**
-     * <code>.mako.v2.Tunneled tunneled = 91;</code>
+     * <code>.mako.v2.Tunneled tunneled = 91 [json_name = "tunneled"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Tunneled getTunneled() {
       return instance.getTunneled();
     }
     /**
-     * <code>.mako.v2.Tunneled tunneled = 91;</code>
+     * <code>.mako.v2.Tunneled tunneled = 91 [json_name = "tunneled"];</code>
      */
     public Builder setTunneled(dev.ironpark.mako.v2.Tunneled value) {
       copyOnWrite();
@@ -10530,7 +10530,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Tunneled tunneled = 91;</code>
+     * <code>.mako.v2.Tunneled tunneled = 91 [json_name = "tunneled"];</code>
      */
     public Builder setTunneled(
         dev.ironpark.mako.v2.Tunneled.Builder builderForValue) {
@@ -10539,7 +10539,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Tunneled tunneled = 91;</code>
+     * <code>.mako.v2.Tunneled tunneled = 91 [json_name = "tunneled"];</code>
      */
     public Builder mergeTunneled(dev.ironpark.mako.v2.Tunneled value) {
       copyOnWrite();
@@ -10547,7 +10547,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Tunneled tunneled = 91;</code>
+     * <code>.mako.v2.Tunneled tunneled = 91 [json_name = "tunneled"];</code>
      */
     public Builder clearTunneled() {
       copyOnWrite();
@@ -10560,7 +10560,7 @@ public  final class Envelope extends
      * Git.
      * </pre>
      *
-     * <code>.mako.v2.GitStatus git_status = 60;</code>
+     * <code>.mako.v2.GitStatus git_status = 60 [json_name = "gitStatus"];</code>
      */
     @java.lang.Override
     public boolean hasGitStatus() {
@@ -10571,7 +10571,7 @@ public  final class Envelope extends
      * Git.
      * </pre>
      *
-     * <code>.mako.v2.GitStatus git_status = 60;</code>
+     * <code>.mako.v2.GitStatus git_status = 60 [json_name = "gitStatus"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.GitStatus getGitStatus() {
@@ -10582,7 +10582,7 @@ public  final class Envelope extends
      * Git.
      * </pre>
      *
-     * <code>.mako.v2.GitStatus git_status = 60;</code>
+     * <code>.mako.v2.GitStatus git_status = 60 [json_name = "gitStatus"];</code>
      */
     public Builder setGitStatus(dev.ironpark.mako.v2.GitStatus value) {
       copyOnWrite();
@@ -10594,7 +10594,7 @@ public  final class Envelope extends
      * Git.
      * </pre>
      *
-     * <code>.mako.v2.GitStatus git_status = 60;</code>
+     * <code>.mako.v2.GitStatus git_status = 60 [json_name = "gitStatus"];</code>
      */
     public Builder setGitStatus(
         dev.ironpark.mako.v2.GitStatus.Builder builderForValue) {
@@ -10607,7 +10607,7 @@ public  final class Envelope extends
      * Git.
      * </pre>
      *
-     * <code>.mako.v2.GitStatus git_status = 60;</code>
+     * <code>.mako.v2.GitStatus git_status = 60 [json_name = "gitStatus"];</code>
      */
     public Builder mergeGitStatus(dev.ironpark.mako.v2.GitStatus value) {
       copyOnWrite();
@@ -10619,7 +10619,7 @@ public  final class Envelope extends
      * Git.
      * </pre>
      *
-     * <code>.mako.v2.GitStatus git_status = 60;</code>
+     * <code>.mako.v2.GitStatus git_status = 60 [json_name = "gitStatus"];</code>
      */
     public Builder clearGitStatus() {
       copyOnWrite();
@@ -10628,21 +10628,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.GitChanges git_changes = 61;</code>
+     * <code>.mako.v2.GitChanges git_changes = 61 [json_name = "gitChanges"];</code>
      */
     @java.lang.Override
     public boolean hasGitChanges() {
       return instance.hasGitChanges();
     }
     /**
-     * <code>.mako.v2.GitChanges git_changes = 61;</code>
+     * <code>.mako.v2.GitChanges git_changes = 61 [json_name = "gitChanges"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.GitChanges getGitChanges() {
       return instance.getGitChanges();
     }
     /**
-     * <code>.mako.v2.GitChanges git_changes = 61;</code>
+     * <code>.mako.v2.GitChanges git_changes = 61 [json_name = "gitChanges"];</code>
      */
     public Builder setGitChanges(dev.ironpark.mako.v2.GitChanges value) {
       copyOnWrite();
@@ -10650,7 +10650,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GitChanges git_changes = 61;</code>
+     * <code>.mako.v2.GitChanges git_changes = 61 [json_name = "gitChanges"];</code>
      */
     public Builder setGitChanges(
         dev.ironpark.mako.v2.GitChanges.Builder builderForValue) {
@@ -10659,7 +10659,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GitChanges git_changes = 61;</code>
+     * <code>.mako.v2.GitChanges git_changes = 61 [json_name = "gitChanges"];</code>
      */
     public Builder mergeGitChanges(dev.ironpark.mako.v2.GitChanges value) {
       copyOnWrite();
@@ -10667,7 +10667,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GitChanges git_changes = 61;</code>
+     * <code>.mako.v2.GitChanges git_changes = 61 [json_name = "gitChanges"];</code>
      */
     public Builder clearGitChanges() {
       copyOnWrite();
@@ -10676,21 +10676,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.GitDiff git_diff = 62;</code>
+     * <code>.mako.v2.GitDiff git_diff = 62 [json_name = "gitDiff"];</code>
      */
     @java.lang.Override
     public boolean hasGitDiff() {
       return instance.hasGitDiff();
     }
     /**
-     * <code>.mako.v2.GitDiff git_diff = 62;</code>
+     * <code>.mako.v2.GitDiff git_diff = 62 [json_name = "gitDiff"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.GitDiff getGitDiff() {
       return instance.getGitDiff();
     }
     /**
-     * <code>.mako.v2.GitDiff git_diff = 62;</code>
+     * <code>.mako.v2.GitDiff git_diff = 62 [json_name = "gitDiff"];</code>
      */
     public Builder setGitDiff(dev.ironpark.mako.v2.GitDiff value) {
       copyOnWrite();
@@ -10698,7 +10698,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GitDiff git_diff = 62;</code>
+     * <code>.mako.v2.GitDiff git_diff = 62 [json_name = "gitDiff"];</code>
      */
     public Builder setGitDiff(
         dev.ironpark.mako.v2.GitDiff.Builder builderForValue) {
@@ -10707,7 +10707,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GitDiff git_diff = 62;</code>
+     * <code>.mako.v2.GitDiff git_diff = 62 [json_name = "gitDiff"];</code>
      */
     public Builder mergeGitDiff(dev.ironpark.mako.v2.GitDiff value) {
       copyOnWrite();
@@ -10715,7 +10715,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GitDiff git_diff = 62;</code>
+     * <code>.mako.v2.GitDiff git_diff = 62 [json_name = "gitDiff"];</code>
      */
     public Builder clearGitDiff() {
       copyOnWrite();
@@ -10724,21 +10724,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Diff diff = 63;</code>
+     * <code>.mako.v2.Diff diff = 63 [json_name = "diff"];</code>
      */
     @java.lang.Override
     public boolean hasDiff() {
       return instance.hasDiff();
     }
     /**
-     * <code>.mako.v2.Diff diff = 63;</code>
+     * <code>.mako.v2.Diff diff = 63 [json_name = "diff"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Diff getDiff() {
       return instance.getDiff();
     }
     /**
-     * <code>.mako.v2.Diff diff = 63;</code>
+     * <code>.mako.v2.Diff diff = 63 [json_name = "diff"];</code>
      */
     public Builder setDiff(dev.ironpark.mako.v2.Diff value) {
       copyOnWrite();
@@ -10746,7 +10746,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Diff diff = 63;</code>
+     * <code>.mako.v2.Diff diff = 63 [json_name = "diff"];</code>
      */
     public Builder setDiff(
         dev.ironpark.mako.v2.Diff.Builder builderForValue) {
@@ -10755,7 +10755,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Diff diff = 63;</code>
+     * <code>.mako.v2.Diff diff = 63 [json_name = "diff"];</code>
      */
     public Builder mergeDiff(dev.ironpark.mako.v2.Diff value) {
       copyOnWrite();
@@ -10763,7 +10763,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Diff diff = 63;</code>
+     * <code>.mako.v2.Diff diff = 63 [json_name = "diff"];</code>
      */
     public Builder clearDiff() {
       copyOnWrite();
@@ -10772,21 +10772,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.GitLog git_log = 64;</code>
+     * <code>.mako.v2.GitLog git_log = 64 [json_name = "gitLog"];</code>
      */
     @java.lang.Override
     public boolean hasGitLog() {
       return instance.hasGitLog();
     }
     /**
-     * <code>.mako.v2.GitLog git_log = 64;</code>
+     * <code>.mako.v2.GitLog git_log = 64 [json_name = "gitLog"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.GitLog getGitLog() {
       return instance.getGitLog();
     }
     /**
-     * <code>.mako.v2.GitLog git_log = 64;</code>
+     * <code>.mako.v2.GitLog git_log = 64 [json_name = "gitLog"];</code>
      */
     public Builder setGitLog(dev.ironpark.mako.v2.GitLog value) {
       copyOnWrite();
@@ -10794,7 +10794,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GitLog git_log = 64;</code>
+     * <code>.mako.v2.GitLog git_log = 64 [json_name = "gitLog"];</code>
      */
     public Builder setGitLog(
         dev.ironpark.mako.v2.GitLog.Builder builderForValue) {
@@ -10803,7 +10803,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GitLog git_log = 64;</code>
+     * <code>.mako.v2.GitLog git_log = 64 [json_name = "gitLog"];</code>
      */
     public Builder mergeGitLog(dev.ironpark.mako.v2.GitLog value) {
       copyOnWrite();
@@ -10811,7 +10811,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GitLog git_log = 64;</code>
+     * <code>.mako.v2.GitLog git_log = 64 [json_name = "gitLog"];</code>
      */
     public Builder clearGitLog() {
       copyOnWrite();
@@ -10820,21 +10820,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.GitHistory git_history = 65;</code>
+     * <code>.mako.v2.GitHistory git_history = 65 [json_name = "gitHistory"];</code>
      */
     @java.lang.Override
     public boolean hasGitHistory() {
       return instance.hasGitHistory();
     }
     /**
-     * <code>.mako.v2.GitHistory git_history = 65;</code>
+     * <code>.mako.v2.GitHistory git_history = 65 [json_name = "gitHistory"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.GitHistory getGitHistory() {
       return instance.getGitHistory();
     }
     /**
-     * <code>.mako.v2.GitHistory git_history = 65;</code>
+     * <code>.mako.v2.GitHistory git_history = 65 [json_name = "gitHistory"];</code>
      */
     public Builder setGitHistory(dev.ironpark.mako.v2.GitHistory value) {
       copyOnWrite();
@@ -10842,7 +10842,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GitHistory git_history = 65;</code>
+     * <code>.mako.v2.GitHistory git_history = 65 [json_name = "gitHistory"];</code>
      */
     public Builder setGitHistory(
         dev.ironpark.mako.v2.GitHistory.Builder builderForValue) {
@@ -10851,7 +10851,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GitHistory git_history = 65;</code>
+     * <code>.mako.v2.GitHistory git_history = 65 [json_name = "gitHistory"];</code>
      */
     public Builder mergeGitHistory(dev.ironpark.mako.v2.GitHistory value) {
       copyOnWrite();
@@ -10859,7 +10859,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GitHistory git_history = 65;</code>
+     * <code>.mako.v2.GitHistory git_history = 65 [json_name = "gitHistory"];</code>
      */
     public Builder clearGitHistory() {
       copyOnWrite();
@@ -10868,21 +10868,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.GitShow git_show = 66;</code>
+     * <code>.mako.v2.GitShow git_show = 66 [json_name = "gitShow"];</code>
      */
     @java.lang.Override
     public boolean hasGitShow() {
       return instance.hasGitShow();
     }
     /**
-     * <code>.mako.v2.GitShow git_show = 66;</code>
+     * <code>.mako.v2.GitShow git_show = 66 [json_name = "gitShow"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.GitShow getGitShow() {
       return instance.getGitShow();
     }
     /**
-     * <code>.mako.v2.GitShow git_show = 66;</code>
+     * <code>.mako.v2.GitShow git_show = 66 [json_name = "gitShow"];</code>
      */
     public Builder setGitShow(dev.ironpark.mako.v2.GitShow value) {
       copyOnWrite();
@@ -10890,7 +10890,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GitShow git_show = 66;</code>
+     * <code>.mako.v2.GitShow git_show = 66 [json_name = "gitShow"];</code>
      */
     public Builder setGitShow(
         dev.ironpark.mako.v2.GitShow.Builder builderForValue) {
@@ -10899,7 +10899,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GitShow git_show = 66;</code>
+     * <code>.mako.v2.GitShow git_show = 66 [json_name = "gitShow"];</code>
      */
     public Builder mergeGitShow(dev.ironpark.mako.v2.GitShow value) {
       copyOnWrite();
@@ -10907,7 +10907,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GitShow git_show = 66;</code>
+     * <code>.mako.v2.GitShow git_show = 66 [json_name = "gitShow"];</code>
      */
     public Builder clearGitShow() {
       copyOnWrite();
@@ -10916,21 +10916,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.GitCommitInfo git_commit_info = 67;</code>
+     * <code>.mako.v2.GitCommitInfo git_commit_info = 67 [json_name = "gitCommitInfo"];</code>
      */
     @java.lang.Override
     public boolean hasGitCommitInfo() {
       return instance.hasGitCommitInfo();
     }
     /**
-     * <code>.mako.v2.GitCommitInfo git_commit_info = 67;</code>
+     * <code>.mako.v2.GitCommitInfo git_commit_info = 67 [json_name = "gitCommitInfo"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.GitCommitInfo getGitCommitInfo() {
       return instance.getGitCommitInfo();
     }
     /**
-     * <code>.mako.v2.GitCommitInfo git_commit_info = 67;</code>
+     * <code>.mako.v2.GitCommitInfo git_commit_info = 67 [json_name = "gitCommitInfo"];</code>
      */
     public Builder setGitCommitInfo(dev.ironpark.mako.v2.GitCommitInfo value) {
       copyOnWrite();
@@ -10938,7 +10938,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GitCommitInfo git_commit_info = 67;</code>
+     * <code>.mako.v2.GitCommitInfo git_commit_info = 67 [json_name = "gitCommitInfo"];</code>
      */
     public Builder setGitCommitInfo(
         dev.ironpark.mako.v2.GitCommitInfo.Builder builderForValue) {
@@ -10947,7 +10947,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GitCommitInfo git_commit_info = 67;</code>
+     * <code>.mako.v2.GitCommitInfo git_commit_info = 67 [json_name = "gitCommitInfo"];</code>
      */
     public Builder mergeGitCommitInfo(dev.ironpark.mako.v2.GitCommitInfo value) {
       copyOnWrite();
@@ -10955,7 +10955,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GitCommitInfo git_commit_info = 67;</code>
+     * <code>.mako.v2.GitCommitInfo git_commit_info = 67 [json_name = "gitCommitInfo"];</code>
      */
     public Builder clearGitCommitInfo() {
       copyOnWrite();
@@ -10964,21 +10964,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.GitRun git_run = 68;</code>
+     * <code>.mako.v2.GitRun git_run = 68 [json_name = "gitRun"];</code>
      */
     @java.lang.Override
     public boolean hasGitRun() {
       return instance.hasGitRun();
     }
     /**
-     * <code>.mako.v2.GitRun git_run = 68;</code>
+     * <code>.mako.v2.GitRun git_run = 68 [json_name = "gitRun"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.GitRun getGitRun() {
       return instance.getGitRun();
     }
     /**
-     * <code>.mako.v2.GitRun git_run = 68;</code>
+     * <code>.mako.v2.GitRun git_run = 68 [json_name = "gitRun"];</code>
      */
     public Builder setGitRun(dev.ironpark.mako.v2.GitRun value) {
       copyOnWrite();
@@ -10986,7 +10986,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GitRun git_run = 68;</code>
+     * <code>.mako.v2.GitRun git_run = 68 [json_name = "gitRun"];</code>
      */
     public Builder setGitRun(
         dev.ironpark.mako.v2.GitRun.Builder builderForValue) {
@@ -10995,7 +10995,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GitRun git_run = 68;</code>
+     * <code>.mako.v2.GitRun git_run = 68 [json_name = "gitRun"];</code>
      */
     public Builder mergeGitRun(dev.ironpark.mako.v2.GitRun value) {
       copyOnWrite();
@@ -11003,7 +11003,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GitRun git_run = 68;</code>
+     * <code>.mako.v2.GitRun git_run = 68 [json_name = "gitRun"];</code>
      */
     public Builder clearGitRun() {
       copyOnWrite();
@@ -11012,21 +11012,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.GitResult git_result = 69;</code>
+     * <code>.mako.v2.GitResult git_result = 69 [json_name = "gitResult"];</code>
      */
     @java.lang.Override
     public boolean hasGitResult() {
       return instance.hasGitResult();
     }
     /**
-     * <code>.mako.v2.GitResult git_result = 69;</code>
+     * <code>.mako.v2.GitResult git_result = 69 [json_name = "gitResult"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.GitResult getGitResult() {
       return instance.getGitResult();
     }
     /**
-     * <code>.mako.v2.GitResult git_result = 69;</code>
+     * <code>.mako.v2.GitResult git_result = 69 [json_name = "gitResult"];</code>
      */
     public Builder setGitResult(dev.ironpark.mako.v2.GitResult value) {
       copyOnWrite();
@@ -11034,7 +11034,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GitResult git_result = 69;</code>
+     * <code>.mako.v2.GitResult git_result = 69 [json_name = "gitResult"];</code>
      */
     public Builder setGitResult(
         dev.ironpark.mako.v2.GitResult.Builder builderForValue) {
@@ -11043,7 +11043,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GitResult git_result = 69;</code>
+     * <code>.mako.v2.GitResult git_result = 69 [json_name = "gitResult"];</code>
      */
     public Builder mergeGitResult(dev.ironpark.mako.v2.GitResult value) {
       copyOnWrite();
@@ -11051,7 +11051,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GitResult git_result = 69;</code>
+     * <code>.mako.v2.GitResult git_result = 69 [json_name = "gitResult"];</code>
      */
     public Builder clearGitResult() {
       copyOnWrite();
@@ -11064,7 +11064,7 @@ public  final class Envelope extends
      * An agent's conversation.
      * </pre>
      *
-     * <code>.mako.v2.ReadChat read_chat = 70;</code>
+     * <code>.mako.v2.ReadChat read_chat = 70 [json_name = "readChat"];</code>
      */
     @java.lang.Override
     public boolean hasReadChat() {
@@ -11075,7 +11075,7 @@ public  final class Envelope extends
      * An agent's conversation.
      * </pre>
      *
-     * <code>.mako.v2.ReadChat read_chat = 70;</code>
+     * <code>.mako.v2.ReadChat read_chat = 70 [json_name = "readChat"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.ReadChat getReadChat() {
@@ -11086,7 +11086,7 @@ public  final class Envelope extends
      * An agent's conversation.
      * </pre>
      *
-     * <code>.mako.v2.ReadChat read_chat = 70;</code>
+     * <code>.mako.v2.ReadChat read_chat = 70 [json_name = "readChat"];</code>
      */
     public Builder setReadChat(dev.ironpark.mako.v2.ReadChat value) {
       copyOnWrite();
@@ -11098,7 +11098,7 @@ public  final class Envelope extends
      * An agent's conversation.
      * </pre>
      *
-     * <code>.mako.v2.ReadChat read_chat = 70;</code>
+     * <code>.mako.v2.ReadChat read_chat = 70 [json_name = "readChat"];</code>
      */
     public Builder setReadChat(
         dev.ironpark.mako.v2.ReadChat.Builder builderForValue) {
@@ -11111,7 +11111,7 @@ public  final class Envelope extends
      * An agent's conversation.
      * </pre>
      *
-     * <code>.mako.v2.ReadChat read_chat = 70;</code>
+     * <code>.mako.v2.ReadChat read_chat = 70 [json_name = "readChat"];</code>
      */
     public Builder mergeReadChat(dev.ironpark.mako.v2.ReadChat value) {
       copyOnWrite();
@@ -11123,7 +11123,7 @@ public  final class Envelope extends
      * An agent's conversation.
      * </pre>
      *
-     * <code>.mako.v2.ReadChat read_chat = 70;</code>
+     * <code>.mako.v2.ReadChat read_chat = 70 [json_name = "readChat"];</code>
      */
     public Builder clearReadChat() {
       copyOnWrite();
@@ -11132,21 +11132,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Chat chat = 71;</code>
+     * <code>.mako.v2.Chat chat = 71 [json_name = "chat"];</code>
      */
     @java.lang.Override
     public boolean hasChat() {
       return instance.hasChat();
     }
     /**
-     * <code>.mako.v2.Chat chat = 71;</code>
+     * <code>.mako.v2.Chat chat = 71 [json_name = "chat"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Chat getChat() {
       return instance.getChat();
     }
     /**
-     * <code>.mako.v2.Chat chat = 71;</code>
+     * <code>.mako.v2.Chat chat = 71 [json_name = "chat"];</code>
      */
     public Builder setChat(dev.ironpark.mako.v2.Chat value) {
       copyOnWrite();
@@ -11154,7 +11154,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Chat chat = 71;</code>
+     * <code>.mako.v2.Chat chat = 71 [json_name = "chat"];</code>
      */
     public Builder setChat(
         dev.ironpark.mako.v2.Chat.Builder builderForValue) {
@@ -11163,7 +11163,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Chat chat = 71;</code>
+     * <code>.mako.v2.Chat chat = 71 [json_name = "chat"];</code>
      */
     public Builder mergeChat(dev.ironpark.mako.v2.Chat value) {
       copyOnWrite();
@@ -11171,7 +11171,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Chat chat = 71;</code>
+     * <code>.mako.v2.Chat chat = 71 [json_name = "chat"];</code>
      */
     public Builder clearChat() {
       copyOnWrite();
@@ -11180,21 +11180,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.ReadProjectAgents read_project_agents = 72;</code>
+     * <code>.mako.v2.ReadProjectAgents read_project_agents = 72 [json_name = "readProjectAgents"];</code>
      */
     @java.lang.Override
     public boolean hasReadProjectAgents() {
       return instance.hasReadProjectAgents();
     }
     /**
-     * <code>.mako.v2.ReadProjectAgents read_project_agents = 72;</code>
+     * <code>.mako.v2.ReadProjectAgents read_project_agents = 72 [json_name = "readProjectAgents"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.ReadProjectAgents getReadProjectAgents() {
       return instance.getReadProjectAgents();
     }
     /**
-     * <code>.mako.v2.ReadProjectAgents read_project_agents = 72;</code>
+     * <code>.mako.v2.ReadProjectAgents read_project_agents = 72 [json_name = "readProjectAgents"];</code>
      */
     public Builder setReadProjectAgents(dev.ironpark.mako.v2.ReadProjectAgents value) {
       copyOnWrite();
@@ -11202,7 +11202,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ReadProjectAgents read_project_agents = 72;</code>
+     * <code>.mako.v2.ReadProjectAgents read_project_agents = 72 [json_name = "readProjectAgents"];</code>
      */
     public Builder setReadProjectAgents(
         dev.ironpark.mako.v2.ReadProjectAgents.Builder builderForValue) {
@@ -11211,7 +11211,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ReadProjectAgents read_project_agents = 72;</code>
+     * <code>.mako.v2.ReadProjectAgents read_project_agents = 72 [json_name = "readProjectAgents"];</code>
      */
     public Builder mergeReadProjectAgents(dev.ironpark.mako.v2.ReadProjectAgents value) {
       copyOnWrite();
@@ -11219,7 +11219,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ReadProjectAgents read_project_agents = 72;</code>
+     * <code>.mako.v2.ReadProjectAgents read_project_agents = 72 [json_name = "readProjectAgents"];</code>
      */
     public Builder clearReadProjectAgents() {
       copyOnWrite();
@@ -11228,21 +11228,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.ProjectAgents project_agents = 73;</code>
+     * <code>.mako.v2.ProjectAgents project_agents = 73 [json_name = "projectAgents"];</code>
      */
     @java.lang.Override
     public boolean hasProjectAgents() {
       return instance.hasProjectAgents();
     }
     /**
-     * <code>.mako.v2.ProjectAgents project_agents = 73;</code>
+     * <code>.mako.v2.ProjectAgents project_agents = 73 [json_name = "projectAgents"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.ProjectAgents getProjectAgents() {
       return instance.getProjectAgents();
     }
     /**
-     * <code>.mako.v2.ProjectAgents project_agents = 73;</code>
+     * <code>.mako.v2.ProjectAgents project_agents = 73 [json_name = "projectAgents"];</code>
      */
     public Builder setProjectAgents(dev.ironpark.mako.v2.ProjectAgents value) {
       copyOnWrite();
@@ -11250,7 +11250,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ProjectAgents project_agents = 73;</code>
+     * <code>.mako.v2.ProjectAgents project_agents = 73 [json_name = "projectAgents"];</code>
      */
     public Builder setProjectAgents(
         dev.ironpark.mako.v2.ProjectAgents.Builder builderForValue) {
@@ -11259,7 +11259,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ProjectAgents project_agents = 73;</code>
+     * <code>.mako.v2.ProjectAgents project_agents = 73 [json_name = "projectAgents"];</code>
      */
     public Builder mergeProjectAgents(dev.ironpark.mako.v2.ProjectAgents value) {
       copyOnWrite();
@@ -11267,7 +11267,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ProjectAgents project_agents = 73;</code>
+     * <code>.mako.v2.ProjectAgents project_agents = 73 [json_name = "projectAgents"];</code>
      */
     public Builder clearProjectAgents() {
       copyOnWrite();
@@ -11276,21 +11276,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.SetProjects set_projects = 74;</code>
+     * <code>.mako.v2.SetProjects set_projects = 74 [json_name = "setProjects"];</code>
      */
     @java.lang.Override
     public boolean hasSetProjects() {
       return instance.hasSetProjects();
     }
     /**
-     * <code>.mako.v2.SetProjects set_projects = 74;</code>
+     * <code>.mako.v2.SetProjects set_projects = 74 [json_name = "setProjects"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.SetProjects getSetProjects() {
       return instance.getSetProjects();
     }
     /**
-     * <code>.mako.v2.SetProjects set_projects = 74;</code>
+     * <code>.mako.v2.SetProjects set_projects = 74 [json_name = "setProjects"];</code>
      */
     public Builder setSetProjects(dev.ironpark.mako.v2.SetProjects value) {
       copyOnWrite();
@@ -11298,7 +11298,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SetProjects set_projects = 74;</code>
+     * <code>.mako.v2.SetProjects set_projects = 74 [json_name = "setProjects"];</code>
      */
     public Builder setSetProjects(
         dev.ironpark.mako.v2.SetProjects.Builder builderForValue) {
@@ -11307,7 +11307,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SetProjects set_projects = 74;</code>
+     * <code>.mako.v2.SetProjects set_projects = 74 [json_name = "setProjects"];</code>
      */
     public Builder mergeSetProjects(dev.ironpark.mako.v2.SetProjects value) {
       copyOnWrite();
@@ -11315,7 +11315,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SetProjects set_projects = 74;</code>
+     * <code>.mako.v2.SetProjects set_projects = 74 [json_name = "setProjects"];</code>
      */
     public Builder clearSetProjects() {
       copyOnWrite();
@@ -11324,21 +11324,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Projects projects = 75;</code>
+     * <code>.mako.v2.Projects projects = 75 [json_name = "projects"];</code>
      */
     @java.lang.Override
     public boolean hasProjects() {
       return instance.hasProjects();
     }
     /**
-     * <code>.mako.v2.Projects projects = 75;</code>
+     * <code>.mako.v2.Projects projects = 75 [json_name = "projects"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Projects getProjects() {
       return instance.getProjects();
     }
     /**
-     * <code>.mako.v2.Projects projects = 75;</code>
+     * <code>.mako.v2.Projects projects = 75 [json_name = "projects"];</code>
      */
     public Builder setProjects(dev.ironpark.mako.v2.Projects value) {
       copyOnWrite();
@@ -11346,7 +11346,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Projects projects = 75;</code>
+     * <code>.mako.v2.Projects projects = 75 [json_name = "projects"];</code>
      */
     public Builder setProjects(
         dev.ironpark.mako.v2.Projects.Builder builderForValue) {
@@ -11355,7 +11355,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Projects projects = 75;</code>
+     * <code>.mako.v2.Projects projects = 75 [json_name = "projects"];</code>
      */
     public Builder mergeProjects(dev.ironpark.mako.v2.Projects value) {
       copyOnWrite();
@@ -11363,7 +11363,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Projects projects = 75;</code>
+     * <code>.mako.v2.Projects projects = 75 [json_name = "projects"];</code>
      */
     public Builder clearProjects() {
       copyOnWrite();
@@ -11372,21 +11372,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.RelayAgentMessage relay_agent_message = 76;</code>
+     * <code>.mako.v2.RelayAgentMessage relay_agent_message = 76 [json_name = "relayAgentMessage"];</code>
      */
     @java.lang.Override
     public boolean hasRelayAgentMessage() {
       return instance.hasRelayAgentMessage();
     }
     /**
-     * <code>.mako.v2.RelayAgentMessage relay_agent_message = 76;</code>
+     * <code>.mako.v2.RelayAgentMessage relay_agent_message = 76 [json_name = "relayAgentMessage"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.RelayAgentMessage getRelayAgentMessage() {
       return instance.getRelayAgentMessage();
     }
     /**
-     * <code>.mako.v2.RelayAgentMessage relay_agent_message = 76;</code>
+     * <code>.mako.v2.RelayAgentMessage relay_agent_message = 76 [json_name = "relayAgentMessage"];</code>
      */
     public Builder setRelayAgentMessage(dev.ironpark.mako.v2.RelayAgentMessage value) {
       copyOnWrite();
@@ -11394,7 +11394,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.RelayAgentMessage relay_agent_message = 76;</code>
+     * <code>.mako.v2.RelayAgentMessage relay_agent_message = 76 [json_name = "relayAgentMessage"];</code>
      */
     public Builder setRelayAgentMessage(
         dev.ironpark.mako.v2.RelayAgentMessage.Builder builderForValue) {
@@ -11403,7 +11403,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.RelayAgentMessage relay_agent_message = 76;</code>
+     * <code>.mako.v2.RelayAgentMessage relay_agent_message = 76 [json_name = "relayAgentMessage"];</code>
      */
     public Builder mergeRelayAgentMessage(dev.ironpark.mako.v2.RelayAgentMessage value) {
       copyOnWrite();
@@ -11411,7 +11411,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.RelayAgentMessage relay_agent_message = 76;</code>
+     * <code>.mako.v2.RelayAgentMessage relay_agent_message = 76 [json_name = "relayAgentMessage"];</code>
      */
     public Builder clearRelayAgentMessage() {
       copyOnWrite();
@@ -11420,21 +11420,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.AgentMessage agent_message = 77;</code>
+     * <code>.mako.v2.AgentMessage agent_message = 77 [json_name = "agentMessage"];</code>
      */
     @java.lang.Override
     public boolean hasAgentMessage() {
       return instance.hasAgentMessage();
     }
     /**
-     * <code>.mako.v2.AgentMessage agent_message = 77;</code>
+     * <code>.mako.v2.AgentMessage agent_message = 77 [json_name = "agentMessage"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.AgentMessage getAgentMessage() {
       return instance.getAgentMessage();
     }
     /**
-     * <code>.mako.v2.AgentMessage agent_message = 77;</code>
+     * <code>.mako.v2.AgentMessage agent_message = 77 [json_name = "agentMessage"];</code>
      */
     public Builder setAgentMessage(dev.ironpark.mako.v2.AgentMessage value) {
       copyOnWrite();
@@ -11442,7 +11442,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AgentMessage agent_message = 77;</code>
+     * <code>.mako.v2.AgentMessage agent_message = 77 [json_name = "agentMessage"];</code>
      */
     public Builder setAgentMessage(
         dev.ironpark.mako.v2.AgentMessage.Builder builderForValue) {
@@ -11451,7 +11451,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AgentMessage agent_message = 77;</code>
+     * <code>.mako.v2.AgentMessage agent_message = 77 [json_name = "agentMessage"];</code>
      */
     public Builder mergeAgentMessage(dev.ironpark.mako.v2.AgentMessage value) {
       copyOnWrite();
@@ -11459,7 +11459,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AgentMessage agent_message = 77;</code>
+     * <code>.mako.v2.AgentMessage agent_message = 77 [json_name = "agentMessage"];</code>
      */
     public Builder clearAgentMessage() {
       copyOnWrite();
@@ -11468,21 +11468,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.WatchChat watch_chat = 78;</code>
+     * <code>.mako.v2.WatchChat watch_chat = 78 [json_name = "watchChat"];</code>
      */
     @java.lang.Override
     public boolean hasWatchChat() {
       return instance.hasWatchChat();
     }
     /**
-     * <code>.mako.v2.WatchChat watch_chat = 78;</code>
+     * <code>.mako.v2.WatchChat watch_chat = 78 [json_name = "watchChat"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.WatchChat getWatchChat() {
       return instance.getWatchChat();
     }
     /**
-     * <code>.mako.v2.WatchChat watch_chat = 78;</code>
+     * <code>.mako.v2.WatchChat watch_chat = 78 [json_name = "watchChat"];</code>
      */
     public Builder setWatchChat(dev.ironpark.mako.v2.WatchChat value) {
       copyOnWrite();
@@ -11490,7 +11490,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.WatchChat watch_chat = 78;</code>
+     * <code>.mako.v2.WatchChat watch_chat = 78 [json_name = "watchChat"];</code>
      */
     public Builder setWatchChat(
         dev.ironpark.mako.v2.WatchChat.Builder builderForValue) {
@@ -11499,7 +11499,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.WatchChat watch_chat = 78;</code>
+     * <code>.mako.v2.WatchChat watch_chat = 78 [json_name = "watchChat"];</code>
      */
     public Builder mergeWatchChat(dev.ironpark.mako.v2.WatchChat value) {
       copyOnWrite();
@@ -11507,7 +11507,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.WatchChat watch_chat = 78;</code>
+     * <code>.mako.v2.WatchChat watch_chat = 78 [json_name = "watchChat"];</code>
      */
     public Builder clearWatchChat() {
       copyOnWrite();
@@ -11516,21 +11516,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.ChatLive chat_live = 79;</code>
+     * <code>.mako.v2.ChatLive chat_live = 79 [json_name = "chatLive"];</code>
      */
     @java.lang.Override
     public boolean hasChatLive() {
       return instance.hasChatLive();
     }
     /**
-     * <code>.mako.v2.ChatLive chat_live = 79;</code>
+     * <code>.mako.v2.ChatLive chat_live = 79 [json_name = "chatLive"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.ChatLive getChatLive() {
       return instance.getChatLive();
     }
     /**
-     * <code>.mako.v2.ChatLive chat_live = 79;</code>
+     * <code>.mako.v2.ChatLive chat_live = 79 [json_name = "chatLive"];</code>
      */
     public Builder setChatLive(dev.ironpark.mako.v2.ChatLive value) {
       copyOnWrite();
@@ -11538,7 +11538,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ChatLive chat_live = 79;</code>
+     * <code>.mako.v2.ChatLive chat_live = 79 [json_name = "chatLive"];</code>
      */
     public Builder setChatLive(
         dev.ironpark.mako.v2.ChatLive.Builder builderForValue) {
@@ -11547,7 +11547,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ChatLive chat_live = 79;</code>
+     * <code>.mako.v2.ChatLive chat_live = 79 [json_name = "chatLive"];</code>
      */
     public Builder mergeChatLive(dev.ironpark.mako.v2.ChatLive value) {
       copyOnWrite();
@@ -11555,7 +11555,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ChatLive chat_live = 79;</code>
+     * <code>.mako.v2.ChatLive chat_live = 79 [json_name = "chatLive"];</code>
      */
     public Builder clearChatLive() {
       copyOnWrite();
@@ -11568,7 +11568,7 @@ public  final class Envelope extends
      * A forge: GitHub, Forgejo or Gitea.
      * </pre>
      *
-     * <code>.mako.v2.ForgeList forge_list = 80;</code>
+     * <code>.mako.v2.ForgeList forge_list = 80 [json_name = "forgeList"];</code>
      */
     @java.lang.Override
     public boolean hasForgeList() {
@@ -11579,7 +11579,7 @@ public  final class Envelope extends
      * A forge: GitHub, Forgejo or Gitea.
      * </pre>
      *
-     * <code>.mako.v2.ForgeList forge_list = 80;</code>
+     * <code>.mako.v2.ForgeList forge_list = 80 [json_name = "forgeList"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.ForgeList getForgeList() {
@@ -11590,7 +11590,7 @@ public  final class Envelope extends
      * A forge: GitHub, Forgejo or Gitea.
      * </pre>
      *
-     * <code>.mako.v2.ForgeList forge_list = 80;</code>
+     * <code>.mako.v2.ForgeList forge_list = 80 [json_name = "forgeList"];</code>
      */
     public Builder setForgeList(dev.ironpark.mako.v2.ForgeList value) {
       copyOnWrite();
@@ -11602,7 +11602,7 @@ public  final class Envelope extends
      * A forge: GitHub, Forgejo or Gitea.
      * </pre>
      *
-     * <code>.mako.v2.ForgeList forge_list = 80;</code>
+     * <code>.mako.v2.ForgeList forge_list = 80 [json_name = "forgeList"];</code>
      */
     public Builder setForgeList(
         dev.ironpark.mako.v2.ForgeList.Builder builderForValue) {
@@ -11615,7 +11615,7 @@ public  final class Envelope extends
      * A forge: GitHub, Forgejo or Gitea.
      * </pre>
      *
-     * <code>.mako.v2.ForgeList forge_list = 80;</code>
+     * <code>.mako.v2.ForgeList forge_list = 80 [json_name = "forgeList"];</code>
      */
     public Builder mergeForgeList(dev.ironpark.mako.v2.ForgeList value) {
       copyOnWrite();
@@ -11627,7 +11627,7 @@ public  final class Envelope extends
      * A forge: GitHub, Forgejo or Gitea.
      * </pre>
      *
-     * <code>.mako.v2.ForgeList forge_list = 80;</code>
+     * <code>.mako.v2.ForgeList forge_list = 80 [json_name = "forgeList"];</code>
      */
     public Builder clearForgeList() {
       copyOnWrite();
@@ -11636,21 +11636,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.ForgeItems forge_items = 81;</code>
+     * <code>.mako.v2.ForgeItems forge_items = 81 [json_name = "forgeItems"];</code>
      */
     @java.lang.Override
     public boolean hasForgeItems() {
       return instance.hasForgeItems();
     }
     /**
-     * <code>.mako.v2.ForgeItems forge_items = 81;</code>
+     * <code>.mako.v2.ForgeItems forge_items = 81 [json_name = "forgeItems"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.ForgeItems getForgeItems() {
       return instance.getForgeItems();
     }
     /**
-     * <code>.mako.v2.ForgeItems forge_items = 81;</code>
+     * <code>.mako.v2.ForgeItems forge_items = 81 [json_name = "forgeItems"];</code>
      */
     public Builder setForgeItems(dev.ironpark.mako.v2.ForgeItems value) {
       copyOnWrite();
@@ -11658,7 +11658,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ForgeItems forge_items = 81;</code>
+     * <code>.mako.v2.ForgeItems forge_items = 81 [json_name = "forgeItems"];</code>
      */
     public Builder setForgeItems(
         dev.ironpark.mako.v2.ForgeItems.Builder builderForValue) {
@@ -11667,7 +11667,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ForgeItems forge_items = 81;</code>
+     * <code>.mako.v2.ForgeItems forge_items = 81 [json_name = "forgeItems"];</code>
      */
     public Builder mergeForgeItems(dev.ironpark.mako.v2.ForgeItems value) {
       copyOnWrite();
@@ -11675,7 +11675,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ForgeItems forge_items = 81;</code>
+     * <code>.mako.v2.ForgeItems forge_items = 81 [json_name = "forgeItems"];</code>
      */
     public Builder clearForgeItems() {
       copyOnWrite();
@@ -11684,21 +11684,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.ForgeView forge_view = 82;</code>
+     * <code>.mako.v2.ForgeView forge_view = 82 [json_name = "forgeView"];</code>
      */
     @java.lang.Override
     public boolean hasForgeView() {
       return instance.hasForgeView();
     }
     /**
-     * <code>.mako.v2.ForgeView forge_view = 82;</code>
+     * <code>.mako.v2.ForgeView forge_view = 82 [json_name = "forgeView"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.ForgeView getForgeView() {
       return instance.getForgeView();
     }
     /**
-     * <code>.mako.v2.ForgeView forge_view = 82;</code>
+     * <code>.mako.v2.ForgeView forge_view = 82 [json_name = "forgeView"];</code>
      */
     public Builder setForgeView(dev.ironpark.mako.v2.ForgeView value) {
       copyOnWrite();
@@ -11706,7 +11706,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ForgeView forge_view = 82;</code>
+     * <code>.mako.v2.ForgeView forge_view = 82 [json_name = "forgeView"];</code>
      */
     public Builder setForgeView(
         dev.ironpark.mako.v2.ForgeView.Builder builderForValue) {
@@ -11715,7 +11715,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ForgeView forge_view = 82;</code>
+     * <code>.mako.v2.ForgeView forge_view = 82 [json_name = "forgeView"];</code>
      */
     public Builder mergeForgeView(dev.ironpark.mako.v2.ForgeView value) {
       copyOnWrite();
@@ -11723,7 +11723,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ForgeView forge_view = 82;</code>
+     * <code>.mako.v2.ForgeView forge_view = 82 [json_name = "forgeView"];</code>
      */
     public Builder clearForgeView() {
       copyOnWrite();
@@ -11732,21 +11732,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.ForgeDetail forge_detail = 83;</code>
+     * <code>.mako.v2.ForgeDetail forge_detail = 83 [json_name = "forgeDetail"];</code>
      */
     @java.lang.Override
     public boolean hasForgeDetail() {
       return instance.hasForgeDetail();
     }
     /**
-     * <code>.mako.v2.ForgeDetail forge_detail = 83;</code>
+     * <code>.mako.v2.ForgeDetail forge_detail = 83 [json_name = "forgeDetail"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.ForgeDetail getForgeDetail() {
       return instance.getForgeDetail();
     }
     /**
-     * <code>.mako.v2.ForgeDetail forge_detail = 83;</code>
+     * <code>.mako.v2.ForgeDetail forge_detail = 83 [json_name = "forgeDetail"];</code>
      */
     public Builder setForgeDetail(dev.ironpark.mako.v2.ForgeDetail value) {
       copyOnWrite();
@@ -11754,7 +11754,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ForgeDetail forge_detail = 83;</code>
+     * <code>.mako.v2.ForgeDetail forge_detail = 83 [json_name = "forgeDetail"];</code>
      */
     public Builder setForgeDetail(
         dev.ironpark.mako.v2.ForgeDetail.Builder builderForValue) {
@@ -11763,7 +11763,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ForgeDetail forge_detail = 83;</code>
+     * <code>.mako.v2.ForgeDetail forge_detail = 83 [json_name = "forgeDetail"];</code>
      */
     public Builder mergeForgeDetail(dev.ironpark.mako.v2.ForgeDetail value) {
       copyOnWrite();
@@ -11771,7 +11771,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ForgeDetail forge_detail = 83;</code>
+     * <code>.mako.v2.ForgeDetail forge_detail = 83 [json_name = "forgeDetail"];</code>
      */
     public Builder clearForgeDetail() {
       copyOnWrite();
@@ -11780,21 +11780,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.ForgeRun forge_run = 84;</code>
+     * <code>.mako.v2.ForgeRun forge_run = 84 [json_name = "forgeRun"];</code>
      */
     @java.lang.Override
     public boolean hasForgeRun() {
       return instance.hasForgeRun();
     }
     /**
-     * <code>.mako.v2.ForgeRun forge_run = 84;</code>
+     * <code>.mako.v2.ForgeRun forge_run = 84 [json_name = "forgeRun"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.ForgeRun getForgeRun() {
       return instance.getForgeRun();
     }
     /**
-     * <code>.mako.v2.ForgeRun forge_run = 84;</code>
+     * <code>.mako.v2.ForgeRun forge_run = 84 [json_name = "forgeRun"];</code>
      */
     public Builder setForgeRun(dev.ironpark.mako.v2.ForgeRun value) {
       copyOnWrite();
@@ -11802,7 +11802,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ForgeRun forge_run = 84;</code>
+     * <code>.mako.v2.ForgeRun forge_run = 84 [json_name = "forgeRun"];</code>
      */
     public Builder setForgeRun(
         dev.ironpark.mako.v2.ForgeRun.Builder builderForValue) {
@@ -11811,7 +11811,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ForgeRun forge_run = 84;</code>
+     * <code>.mako.v2.ForgeRun forge_run = 84 [json_name = "forgeRun"];</code>
      */
     public Builder mergeForgeRun(dev.ironpark.mako.v2.ForgeRun value) {
       copyOnWrite();
@@ -11819,7 +11819,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ForgeRun forge_run = 84;</code>
+     * <code>.mako.v2.ForgeRun forge_run = 84 [json_name = "forgeRun"];</code>
      */
     public Builder clearForgeRun() {
       copyOnWrite();
@@ -11832,7 +11832,7 @@ public  final class Envelope extends
      * Devices: those attached to a node, and those a node borrows.
      * </pre>
      *
-     * <code>.mako.v2.ListDevices list_devices = 100;</code>
+     * <code>.mako.v2.ListDevices list_devices = 100 [json_name = "listDevices"];</code>
      */
     @java.lang.Override
     public boolean hasListDevices() {
@@ -11843,7 +11843,7 @@ public  final class Envelope extends
      * Devices: those attached to a node, and those a node borrows.
      * </pre>
      *
-     * <code>.mako.v2.ListDevices list_devices = 100;</code>
+     * <code>.mako.v2.ListDevices list_devices = 100 [json_name = "listDevices"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.ListDevices getListDevices() {
@@ -11854,7 +11854,7 @@ public  final class Envelope extends
      * Devices: those attached to a node, and those a node borrows.
      * </pre>
      *
-     * <code>.mako.v2.ListDevices list_devices = 100;</code>
+     * <code>.mako.v2.ListDevices list_devices = 100 [json_name = "listDevices"];</code>
      */
     public Builder setListDevices(dev.ironpark.mako.v2.ListDevices value) {
       copyOnWrite();
@@ -11866,7 +11866,7 @@ public  final class Envelope extends
      * Devices: those attached to a node, and those a node borrows.
      * </pre>
      *
-     * <code>.mako.v2.ListDevices list_devices = 100;</code>
+     * <code>.mako.v2.ListDevices list_devices = 100 [json_name = "listDevices"];</code>
      */
     public Builder setListDevices(
         dev.ironpark.mako.v2.ListDevices.Builder builderForValue) {
@@ -11879,7 +11879,7 @@ public  final class Envelope extends
      * Devices: those attached to a node, and those a node borrows.
      * </pre>
      *
-     * <code>.mako.v2.ListDevices list_devices = 100;</code>
+     * <code>.mako.v2.ListDevices list_devices = 100 [json_name = "listDevices"];</code>
      */
     public Builder mergeListDevices(dev.ironpark.mako.v2.ListDevices value) {
       copyOnWrite();
@@ -11891,7 +11891,7 @@ public  final class Envelope extends
      * Devices: those attached to a node, and those a node borrows.
      * </pre>
      *
-     * <code>.mako.v2.ListDevices list_devices = 100;</code>
+     * <code>.mako.v2.ListDevices list_devices = 100 [json_name = "listDevices"];</code>
      */
     public Builder clearListDevices() {
       copyOnWrite();
@@ -11900,21 +11900,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Devices devices = 101;</code>
+     * <code>.mako.v2.Devices devices = 101 [json_name = "devices"];</code>
      */
     @java.lang.Override
     public boolean hasDevices() {
       return instance.hasDevices();
     }
     /**
-     * <code>.mako.v2.Devices devices = 101;</code>
+     * <code>.mako.v2.Devices devices = 101 [json_name = "devices"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Devices getDevices() {
       return instance.getDevices();
     }
     /**
-     * <code>.mako.v2.Devices devices = 101;</code>
+     * <code>.mako.v2.Devices devices = 101 [json_name = "devices"];</code>
      */
     public Builder setDevices(dev.ironpark.mako.v2.Devices value) {
       copyOnWrite();
@@ -11922,7 +11922,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Devices devices = 101;</code>
+     * <code>.mako.v2.Devices devices = 101 [json_name = "devices"];</code>
      */
     public Builder setDevices(
         dev.ironpark.mako.v2.Devices.Builder builderForValue) {
@@ -11931,7 +11931,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Devices devices = 101;</code>
+     * <code>.mako.v2.Devices devices = 101 [json_name = "devices"];</code>
      */
     public Builder mergeDevices(dev.ironpark.mako.v2.Devices value) {
       copyOnWrite();
@@ -11939,7 +11939,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Devices devices = 101;</code>
+     * <code>.mako.v2.Devices devices = 101 [json_name = "devices"];</code>
      */
     public Builder clearDevices() {
       copyOnWrite();
@@ -11948,21 +11948,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Borrow borrow = 102;</code>
+     * <code>.mako.v2.Borrow borrow = 102 [json_name = "borrow"];</code>
      */
     @java.lang.Override
     public boolean hasBorrow() {
       return instance.hasBorrow();
     }
     /**
-     * <code>.mako.v2.Borrow borrow = 102;</code>
+     * <code>.mako.v2.Borrow borrow = 102 [json_name = "borrow"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Borrow getBorrow() {
       return instance.getBorrow();
     }
     /**
-     * <code>.mako.v2.Borrow borrow = 102;</code>
+     * <code>.mako.v2.Borrow borrow = 102 [json_name = "borrow"];</code>
      */
     public Builder setBorrow(dev.ironpark.mako.v2.Borrow value) {
       copyOnWrite();
@@ -11970,7 +11970,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Borrow borrow = 102;</code>
+     * <code>.mako.v2.Borrow borrow = 102 [json_name = "borrow"];</code>
      */
     public Builder setBorrow(
         dev.ironpark.mako.v2.Borrow.Builder builderForValue) {
@@ -11979,7 +11979,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Borrow borrow = 102;</code>
+     * <code>.mako.v2.Borrow borrow = 102 [json_name = "borrow"];</code>
      */
     public Builder mergeBorrow(dev.ironpark.mako.v2.Borrow value) {
       copyOnWrite();
@@ -11987,7 +11987,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Borrow borrow = 102;</code>
+     * <code>.mako.v2.Borrow borrow = 102 [json_name = "borrow"];</code>
      */
     public Builder clearBorrow() {
       copyOnWrite();
@@ -11996,21 +11996,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Lease lease = 103;</code>
+     * <code>.mako.v2.Lease lease = 103 [json_name = "lease"];</code>
      */
     @java.lang.Override
     public boolean hasLease() {
       return instance.hasLease();
     }
     /**
-     * <code>.mako.v2.Lease lease = 103;</code>
+     * <code>.mako.v2.Lease lease = 103 [json_name = "lease"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Lease getLease() {
       return instance.getLease();
     }
     /**
-     * <code>.mako.v2.Lease lease = 103;</code>
+     * <code>.mako.v2.Lease lease = 103 [json_name = "lease"];</code>
      */
     public Builder setLease(dev.ironpark.mako.v2.Lease value) {
       copyOnWrite();
@@ -12018,7 +12018,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Lease lease = 103;</code>
+     * <code>.mako.v2.Lease lease = 103 [json_name = "lease"];</code>
      */
     public Builder setLease(
         dev.ironpark.mako.v2.Lease.Builder builderForValue) {
@@ -12027,7 +12027,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Lease lease = 103;</code>
+     * <code>.mako.v2.Lease lease = 103 [json_name = "lease"];</code>
      */
     public Builder mergeLease(dev.ironpark.mako.v2.Lease value) {
       copyOnWrite();
@@ -12035,7 +12035,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Lease lease = 103;</code>
+     * <code>.mako.v2.Lease lease = 103 [json_name = "lease"];</code>
      */
     public Builder clearLease() {
       copyOnWrite();
@@ -12044,21 +12044,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.GiveBack give_back = 104;</code>
+     * <code>.mako.v2.GiveBack give_back = 104 [json_name = "giveBack"];</code>
      */
     @java.lang.Override
     public boolean hasGiveBack() {
       return instance.hasGiveBack();
     }
     /**
-     * <code>.mako.v2.GiveBack give_back = 104;</code>
+     * <code>.mako.v2.GiveBack give_back = 104 [json_name = "giveBack"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.GiveBack getGiveBack() {
       return instance.getGiveBack();
     }
     /**
-     * <code>.mako.v2.GiveBack give_back = 104;</code>
+     * <code>.mako.v2.GiveBack give_back = 104 [json_name = "giveBack"];</code>
      */
     public Builder setGiveBack(dev.ironpark.mako.v2.GiveBack value) {
       copyOnWrite();
@@ -12066,7 +12066,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GiveBack give_back = 104;</code>
+     * <code>.mako.v2.GiveBack give_back = 104 [json_name = "giveBack"];</code>
      */
     public Builder setGiveBack(
         dev.ironpark.mako.v2.GiveBack.Builder builderForValue) {
@@ -12075,7 +12075,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GiveBack give_back = 104;</code>
+     * <code>.mako.v2.GiveBack give_back = 104 [json_name = "giveBack"];</code>
      */
     public Builder mergeGiveBack(dev.ironpark.mako.v2.GiveBack value) {
       copyOnWrite();
@@ -12083,7 +12083,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.GiveBack give_back = 104;</code>
+     * <code>.mako.v2.GiveBack give_back = 104 [json_name = "giveBack"];</code>
      */
     public Builder clearGiveBack() {
       copyOnWrite();
@@ -12092,21 +12092,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.ListLeases list_leases = 105;</code>
+     * <code>.mako.v2.ListLeases list_leases = 105 [json_name = "listLeases"];</code>
      */
     @java.lang.Override
     public boolean hasListLeases() {
       return instance.hasListLeases();
     }
     /**
-     * <code>.mako.v2.ListLeases list_leases = 105;</code>
+     * <code>.mako.v2.ListLeases list_leases = 105 [json_name = "listLeases"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.ListLeases getListLeases() {
       return instance.getListLeases();
     }
     /**
-     * <code>.mako.v2.ListLeases list_leases = 105;</code>
+     * <code>.mako.v2.ListLeases list_leases = 105 [json_name = "listLeases"];</code>
      */
     public Builder setListLeases(dev.ironpark.mako.v2.ListLeases value) {
       copyOnWrite();
@@ -12114,7 +12114,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ListLeases list_leases = 105;</code>
+     * <code>.mako.v2.ListLeases list_leases = 105 [json_name = "listLeases"];</code>
      */
     public Builder setListLeases(
         dev.ironpark.mako.v2.ListLeases.Builder builderForValue) {
@@ -12123,7 +12123,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ListLeases list_leases = 105;</code>
+     * <code>.mako.v2.ListLeases list_leases = 105 [json_name = "listLeases"];</code>
      */
     public Builder mergeListLeases(dev.ironpark.mako.v2.ListLeases value) {
       copyOnWrite();
@@ -12131,7 +12131,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ListLeases list_leases = 105;</code>
+     * <code>.mako.v2.ListLeases list_leases = 105 [json_name = "listLeases"];</code>
      */
     public Builder clearListLeases() {
       copyOnWrite();
@@ -12140,21 +12140,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Leases leases = 106;</code>
+     * <code>.mako.v2.Leases leases = 106 [json_name = "leases"];</code>
      */
     @java.lang.Override
     public boolean hasLeases() {
       return instance.hasLeases();
     }
     /**
-     * <code>.mako.v2.Leases leases = 106;</code>
+     * <code>.mako.v2.Leases leases = 106 [json_name = "leases"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Leases getLeases() {
       return instance.getLeases();
     }
     /**
-     * <code>.mako.v2.Leases leases = 106;</code>
+     * <code>.mako.v2.Leases leases = 106 [json_name = "leases"];</code>
      */
     public Builder setLeases(dev.ironpark.mako.v2.Leases value) {
       copyOnWrite();
@@ -12162,7 +12162,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Leases leases = 106;</code>
+     * <code>.mako.v2.Leases leases = 106 [json_name = "leases"];</code>
      */
     public Builder setLeases(
         dev.ironpark.mako.v2.Leases.Builder builderForValue) {
@@ -12171,7 +12171,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Leases leases = 106;</code>
+     * <code>.mako.v2.Leases leases = 106 [json_name = "leases"];</code>
      */
     public Builder mergeLeases(dev.ironpark.mako.v2.Leases value) {
       copyOnWrite();
@@ -12179,7 +12179,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Leases leases = 106;</code>
+     * <code>.mako.v2.Leases leases = 106 [json_name = "leases"];</code>
      */
     public Builder clearLeases() {
       copyOnWrite();
@@ -12188,21 +12188,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Claim claim = 107;</code>
+     * <code>.mako.v2.Claim claim = 107 [json_name = "claim"];</code>
      */
     @java.lang.Override
     public boolean hasClaim() {
       return instance.hasClaim();
     }
     /**
-     * <code>.mako.v2.Claim claim = 107;</code>
+     * <code>.mako.v2.Claim claim = 107 [json_name = "claim"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Claim getClaim() {
       return instance.getClaim();
     }
     /**
-     * <code>.mako.v2.Claim claim = 107;</code>
+     * <code>.mako.v2.Claim claim = 107 [json_name = "claim"];</code>
      */
     public Builder setClaim(dev.ironpark.mako.v2.Claim value) {
       copyOnWrite();
@@ -12210,7 +12210,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Claim claim = 107;</code>
+     * <code>.mako.v2.Claim claim = 107 [json_name = "claim"];</code>
      */
     public Builder setClaim(
         dev.ironpark.mako.v2.Claim.Builder builderForValue) {
@@ -12219,7 +12219,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Claim claim = 107;</code>
+     * <code>.mako.v2.Claim claim = 107 [json_name = "claim"];</code>
      */
     public Builder mergeClaim(dev.ironpark.mako.v2.Claim value) {
       copyOnWrite();
@@ -12227,7 +12227,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Claim claim = 107;</code>
+     * <code>.mako.v2.Claim claim = 107 [json_name = "claim"];</code>
      */
     public Builder clearClaim() {
       copyOnWrite();
@@ -12236,21 +12236,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Claimed claimed = 108;</code>
+     * <code>.mako.v2.Claimed claimed = 108 [json_name = "claimed"];</code>
      */
     @java.lang.Override
     public boolean hasClaimed() {
       return instance.hasClaimed();
     }
     /**
-     * <code>.mako.v2.Claimed claimed = 108;</code>
+     * <code>.mako.v2.Claimed claimed = 108 [json_name = "claimed"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Claimed getClaimed() {
       return instance.getClaimed();
     }
     /**
-     * <code>.mako.v2.Claimed claimed = 108;</code>
+     * <code>.mako.v2.Claimed claimed = 108 [json_name = "claimed"];</code>
      */
     public Builder setClaimed(dev.ironpark.mako.v2.Claimed value) {
       copyOnWrite();
@@ -12258,7 +12258,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Claimed claimed = 108;</code>
+     * <code>.mako.v2.Claimed claimed = 108 [json_name = "claimed"];</code>
      */
     public Builder setClaimed(
         dev.ironpark.mako.v2.Claimed.Builder builderForValue) {
@@ -12267,7 +12267,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Claimed claimed = 108;</code>
+     * <code>.mako.v2.Claimed claimed = 108 [json_name = "claimed"];</code>
      */
     public Builder mergeClaimed(dev.ironpark.mako.v2.Claimed value) {
       copyOnWrite();
@@ -12275,7 +12275,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Claimed claimed = 108;</code>
+     * <code>.mako.v2.Claimed claimed = 108 [json_name = "claimed"];</code>
      */
     public Builder clearClaimed() {
       copyOnWrite();
@@ -12284,21 +12284,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.DeviceConn device_conn = 109;</code>
+     * <code>.mako.v2.DeviceConn device_conn = 109 [json_name = "deviceConn"];</code>
      */
     @java.lang.Override
     public boolean hasDeviceConn() {
       return instance.hasDeviceConn();
     }
     /**
-     * <code>.mako.v2.DeviceConn device_conn = 109;</code>
+     * <code>.mako.v2.DeviceConn device_conn = 109 [json_name = "deviceConn"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.DeviceConn getDeviceConn() {
       return instance.getDeviceConn();
     }
     /**
-     * <code>.mako.v2.DeviceConn device_conn = 109;</code>
+     * <code>.mako.v2.DeviceConn device_conn = 109 [json_name = "deviceConn"];</code>
      */
     public Builder setDeviceConn(dev.ironpark.mako.v2.DeviceConn value) {
       copyOnWrite();
@@ -12306,7 +12306,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.DeviceConn device_conn = 109;</code>
+     * <code>.mako.v2.DeviceConn device_conn = 109 [json_name = "deviceConn"];</code>
      */
     public Builder setDeviceConn(
         dev.ironpark.mako.v2.DeviceConn.Builder builderForValue) {
@@ -12315,7 +12315,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.DeviceConn device_conn = 109;</code>
+     * <code>.mako.v2.DeviceConn device_conn = 109 [json_name = "deviceConn"];</code>
      */
     public Builder mergeDeviceConn(dev.ironpark.mako.v2.DeviceConn value) {
       copyOnWrite();
@@ -12323,7 +12323,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.DeviceConn device_conn = 109;</code>
+     * <code>.mako.v2.DeviceConn device_conn = 109 [json_name = "deviceConn"];</code>
      */
     public Builder clearDeviceConn() {
       copyOnWrite();
@@ -12332,21 +12332,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.DeviceListen device_listen = 110;</code>
+     * <code>.mako.v2.DeviceListen device_listen = 110 [json_name = "deviceListen"];</code>
      */
     @java.lang.Override
     public boolean hasDeviceListen() {
       return instance.hasDeviceListen();
     }
     /**
-     * <code>.mako.v2.DeviceListen device_listen = 110;</code>
+     * <code>.mako.v2.DeviceListen device_listen = 110 [json_name = "deviceListen"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.DeviceListen getDeviceListen() {
       return instance.getDeviceListen();
     }
     /**
-     * <code>.mako.v2.DeviceListen device_listen = 110;</code>
+     * <code>.mako.v2.DeviceListen device_listen = 110 [json_name = "deviceListen"];</code>
      */
     public Builder setDeviceListen(dev.ironpark.mako.v2.DeviceListen value) {
       copyOnWrite();
@@ -12354,7 +12354,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.DeviceListen device_listen = 110;</code>
+     * <code>.mako.v2.DeviceListen device_listen = 110 [json_name = "deviceListen"];</code>
      */
     public Builder setDeviceListen(
         dev.ironpark.mako.v2.DeviceListen.Builder builderForValue) {
@@ -12363,7 +12363,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.DeviceListen device_listen = 110;</code>
+     * <code>.mako.v2.DeviceListen device_listen = 110 [json_name = "deviceListen"];</code>
      */
     public Builder mergeDeviceListen(dev.ironpark.mako.v2.DeviceListen value) {
       copyOnWrite();
@@ -12371,7 +12371,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.DeviceListen device_listen = 110;</code>
+     * <code>.mako.v2.DeviceListen device_listen = 110 [json_name = "deviceListen"];</code>
      */
     public Builder clearDeviceListen() {
       copyOnWrite();
@@ -12380,21 +12380,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.DeviceAccept device_accept = 111;</code>
+     * <code>.mako.v2.DeviceAccept device_accept = 111 [json_name = "deviceAccept"];</code>
      */
     @java.lang.Override
     public boolean hasDeviceAccept() {
       return instance.hasDeviceAccept();
     }
     /**
-     * <code>.mako.v2.DeviceAccept device_accept = 111;</code>
+     * <code>.mako.v2.DeviceAccept device_accept = 111 [json_name = "deviceAccept"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.DeviceAccept getDeviceAccept() {
       return instance.getDeviceAccept();
     }
     /**
-     * <code>.mako.v2.DeviceAccept device_accept = 111;</code>
+     * <code>.mako.v2.DeviceAccept device_accept = 111 [json_name = "deviceAccept"];</code>
      */
     public Builder setDeviceAccept(dev.ironpark.mako.v2.DeviceAccept value) {
       copyOnWrite();
@@ -12402,7 +12402,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.DeviceAccept device_accept = 111;</code>
+     * <code>.mako.v2.DeviceAccept device_accept = 111 [json_name = "deviceAccept"];</code>
      */
     public Builder setDeviceAccept(
         dev.ironpark.mako.v2.DeviceAccept.Builder builderForValue) {
@@ -12411,7 +12411,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.DeviceAccept device_accept = 111;</code>
+     * <code>.mako.v2.DeviceAccept device_accept = 111 [json_name = "deviceAccept"];</code>
      */
     public Builder mergeDeviceAccept(dev.ironpark.mako.v2.DeviceAccept value) {
       copyOnWrite();
@@ -12419,7 +12419,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.DeviceAccept device_accept = 111;</code>
+     * <code>.mako.v2.DeviceAccept device_accept = 111 [json_name = "deviceAccept"];</code>
      */
     public Builder clearDeviceAccept() {
       copyOnWrite();
@@ -12432,7 +12432,7 @@ public  final class Envelope extends
      * Plugins, a node's own (revision 26).
      * </pre>
      *
-     * <code>.mako.v2.ListPlugins list_plugins = 120;</code>
+     * <code>.mako.v2.ListPlugins list_plugins = 120 [json_name = "listPlugins"];</code>
      */
     @java.lang.Override
     public boolean hasListPlugins() {
@@ -12443,7 +12443,7 @@ public  final class Envelope extends
      * Plugins, a node's own (revision 26).
      * </pre>
      *
-     * <code>.mako.v2.ListPlugins list_plugins = 120;</code>
+     * <code>.mako.v2.ListPlugins list_plugins = 120 [json_name = "listPlugins"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.ListPlugins getListPlugins() {
@@ -12454,7 +12454,7 @@ public  final class Envelope extends
      * Plugins, a node's own (revision 26).
      * </pre>
      *
-     * <code>.mako.v2.ListPlugins list_plugins = 120;</code>
+     * <code>.mako.v2.ListPlugins list_plugins = 120 [json_name = "listPlugins"];</code>
      */
     public Builder setListPlugins(dev.ironpark.mako.v2.ListPlugins value) {
       copyOnWrite();
@@ -12466,7 +12466,7 @@ public  final class Envelope extends
      * Plugins, a node's own (revision 26).
      * </pre>
      *
-     * <code>.mako.v2.ListPlugins list_plugins = 120;</code>
+     * <code>.mako.v2.ListPlugins list_plugins = 120 [json_name = "listPlugins"];</code>
      */
     public Builder setListPlugins(
         dev.ironpark.mako.v2.ListPlugins.Builder builderForValue) {
@@ -12479,7 +12479,7 @@ public  final class Envelope extends
      * Plugins, a node's own (revision 26).
      * </pre>
      *
-     * <code>.mako.v2.ListPlugins list_plugins = 120;</code>
+     * <code>.mako.v2.ListPlugins list_plugins = 120 [json_name = "listPlugins"];</code>
      */
     public Builder mergeListPlugins(dev.ironpark.mako.v2.ListPlugins value) {
       copyOnWrite();
@@ -12491,7 +12491,7 @@ public  final class Envelope extends
      * Plugins, a node's own (revision 26).
      * </pre>
      *
-     * <code>.mako.v2.ListPlugins list_plugins = 120;</code>
+     * <code>.mako.v2.ListPlugins list_plugins = 120 [json_name = "listPlugins"];</code>
      */
     public Builder clearListPlugins() {
       copyOnWrite();
@@ -12500,21 +12500,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Plugins plugins = 121;</code>
+     * <code>.mako.v2.Plugins plugins = 121 [json_name = "plugins"];</code>
      */
     @java.lang.Override
     public boolean hasPlugins() {
       return instance.hasPlugins();
     }
     /**
-     * <code>.mako.v2.Plugins plugins = 121;</code>
+     * <code>.mako.v2.Plugins plugins = 121 [json_name = "plugins"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Plugins getPlugins() {
       return instance.getPlugins();
     }
     /**
-     * <code>.mako.v2.Plugins plugins = 121;</code>
+     * <code>.mako.v2.Plugins plugins = 121 [json_name = "plugins"];</code>
      */
     public Builder setPlugins(dev.ironpark.mako.v2.Plugins value) {
       copyOnWrite();
@@ -12522,7 +12522,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Plugins plugins = 121;</code>
+     * <code>.mako.v2.Plugins plugins = 121 [json_name = "plugins"];</code>
      */
     public Builder setPlugins(
         dev.ironpark.mako.v2.Plugins.Builder builderForValue) {
@@ -12531,7 +12531,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Plugins plugins = 121;</code>
+     * <code>.mako.v2.Plugins plugins = 121 [json_name = "plugins"];</code>
      */
     public Builder mergePlugins(dev.ironpark.mako.v2.Plugins value) {
       copyOnWrite();
@@ -12539,7 +12539,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Plugins plugins = 121;</code>
+     * <code>.mako.v2.Plugins plugins = 121 [json_name = "plugins"];</code>
      */
     public Builder clearPlugins() {
       copyOnWrite();
@@ -12548,21 +12548,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.PluginAction plugin_action = 122;</code>
+     * <code>.mako.v2.PluginAction plugin_action = 122 [json_name = "pluginAction"];</code>
      */
     @java.lang.Override
     public boolean hasPluginAction() {
       return instance.hasPluginAction();
     }
     /**
-     * <code>.mako.v2.PluginAction plugin_action = 122;</code>
+     * <code>.mako.v2.PluginAction plugin_action = 122 [json_name = "pluginAction"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.PluginAction getPluginAction() {
       return instance.getPluginAction();
     }
     /**
-     * <code>.mako.v2.PluginAction plugin_action = 122;</code>
+     * <code>.mako.v2.PluginAction plugin_action = 122 [json_name = "pluginAction"];</code>
      */
     public Builder setPluginAction(dev.ironpark.mako.v2.PluginAction value) {
       copyOnWrite();
@@ -12570,7 +12570,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.PluginAction plugin_action = 122;</code>
+     * <code>.mako.v2.PluginAction plugin_action = 122 [json_name = "pluginAction"];</code>
      */
     public Builder setPluginAction(
         dev.ironpark.mako.v2.PluginAction.Builder builderForValue) {
@@ -12579,7 +12579,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.PluginAction plugin_action = 122;</code>
+     * <code>.mako.v2.PluginAction plugin_action = 122 [json_name = "pluginAction"];</code>
      */
     public Builder mergePluginAction(dev.ironpark.mako.v2.PluginAction value) {
       copyOnWrite();
@@ -12587,7 +12587,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.PluginAction plugin_action = 122;</code>
+     * <code>.mako.v2.PluginAction plugin_action = 122 [json_name = "pluginAction"];</code>
      */
     public Builder clearPluginAction() {
       copyOnWrite();
@@ -12596,21 +12596,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.PluginDone plugin_done = 123;</code>
+     * <code>.mako.v2.PluginDone plugin_done = 123 [json_name = "pluginDone"];</code>
      */
     @java.lang.Override
     public boolean hasPluginDone() {
       return instance.hasPluginDone();
     }
     /**
-     * <code>.mako.v2.PluginDone plugin_done = 123;</code>
+     * <code>.mako.v2.PluginDone plugin_done = 123 [json_name = "pluginDone"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.PluginDone getPluginDone() {
       return instance.getPluginDone();
     }
     /**
-     * <code>.mako.v2.PluginDone plugin_done = 123;</code>
+     * <code>.mako.v2.PluginDone plugin_done = 123 [json_name = "pluginDone"];</code>
      */
     public Builder setPluginDone(dev.ironpark.mako.v2.PluginDone value) {
       copyOnWrite();
@@ -12618,7 +12618,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.PluginDone plugin_done = 123;</code>
+     * <code>.mako.v2.PluginDone plugin_done = 123 [json_name = "pluginDone"];</code>
      */
     public Builder setPluginDone(
         dev.ironpark.mako.v2.PluginDone.Builder builderForValue) {
@@ -12627,7 +12627,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.PluginDone plugin_done = 123;</code>
+     * <code>.mako.v2.PluginDone plugin_done = 123 [json_name = "pluginDone"];</code>
      */
     public Builder mergePluginDone(dev.ironpark.mako.v2.PluginDone value) {
       copyOnWrite();
@@ -12635,7 +12635,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.PluginDone plugin_done = 123;</code>
+     * <code>.mako.v2.PluginDone plugin_done = 123 [json_name = "pluginDone"];</code>
      */
     public Builder clearPluginDone() {
       copyOnWrite();
@@ -12644,21 +12644,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.WatchBlock watch_block = 124;</code>
+     * <code>.mako.v2.WatchBlock watch_block = 124 [json_name = "watchBlock"];</code>
      */
     @java.lang.Override
     public boolean hasWatchBlock() {
       return instance.hasWatchBlock();
     }
     /**
-     * <code>.mako.v2.WatchBlock watch_block = 124;</code>
+     * <code>.mako.v2.WatchBlock watch_block = 124 [json_name = "watchBlock"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.WatchBlock getWatchBlock() {
       return instance.getWatchBlock();
     }
     /**
-     * <code>.mako.v2.WatchBlock watch_block = 124;</code>
+     * <code>.mako.v2.WatchBlock watch_block = 124 [json_name = "watchBlock"];</code>
      */
     public Builder setWatchBlock(dev.ironpark.mako.v2.WatchBlock value) {
       copyOnWrite();
@@ -12666,7 +12666,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.WatchBlock watch_block = 124;</code>
+     * <code>.mako.v2.WatchBlock watch_block = 124 [json_name = "watchBlock"];</code>
      */
     public Builder setWatchBlock(
         dev.ironpark.mako.v2.WatchBlock.Builder builderForValue) {
@@ -12675,7 +12675,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.WatchBlock watch_block = 124;</code>
+     * <code>.mako.v2.WatchBlock watch_block = 124 [json_name = "watchBlock"];</code>
      */
     public Builder mergeWatchBlock(dev.ironpark.mako.v2.WatchBlock value) {
       copyOnWrite();
@@ -12683,7 +12683,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.WatchBlock watch_block = 124;</code>
+     * <code>.mako.v2.WatchBlock watch_block = 124 [json_name = "watchBlock"];</code>
      */
     public Builder clearWatchBlock() {
       copyOnWrite();
@@ -12692,21 +12692,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.BlockUpdate block_update = 125;</code>
+     * <code>.mako.v2.BlockUpdate block_update = 125 [json_name = "blockUpdate"];</code>
      */
     @java.lang.Override
     public boolean hasBlockUpdate() {
       return instance.hasBlockUpdate();
     }
     /**
-     * <code>.mako.v2.BlockUpdate block_update = 125;</code>
+     * <code>.mako.v2.BlockUpdate block_update = 125 [json_name = "blockUpdate"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.BlockUpdate getBlockUpdate() {
       return instance.getBlockUpdate();
     }
     /**
-     * <code>.mako.v2.BlockUpdate block_update = 125;</code>
+     * <code>.mako.v2.BlockUpdate block_update = 125 [json_name = "blockUpdate"];</code>
      */
     public Builder setBlockUpdate(dev.ironpark.mako.v2.BlockUpdate value) {
       copyOnWrite();
@@ -12714,7 +12714,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.BlockUpdate block_update = 125;</code>
+     * <code>.mako.v2.BlockUpdate block_update = 125 [json_name = "blockUpdate"];</code>
      */
     public Builder setBlockUpdate(
         dev.ironpark.mako.v2.BlockUpdate.Builder builderForValue) {
@@ -12723,7 +12723,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.BlockUpdate block_update = 125;</code>
+     * <code>.mako.v2.BlockUpdate block_update = 125 [json_name = "blockUpdate"];</code>
      */
     public Builder mergeBlockUpdate(dev.ironpark.mako.v2.BlockUpdate value) {
       copyOnWrite();
@@ -12731,7 +12731,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.BlockUpdate block_update = 125;</code>
+     * <code>.mako.v2.BlockUpdate block_update = 125 [json_name = "blockUpdate"];</code>
      */
     public Builder clearBlockUpdate() {
       copyOnWrite();
@@ -12740,21 +12740,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.BlockEvent block_event = 126;</code>
+     * <code>.mako.v2.BlockEvent block_event = 126 [json_name = "blockEvent"];</code>
      */
     @java.lang.Override
     public boolean hasBlockEvent() {
       return instance.hasBlockEvent();
     }
     /**
-     * <code>.mako.v2.BlockEvent block_event = 126;</code>
+     * <code>.mako.v2.BlockEvent block_event = 126 [json_name = "blockEvent"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.BlockEvent getBlockEvent() {
       return instance.getBlockEvent();
     }
     /**
-     * <code>.mako.v2.BlockEvent block_event = 126;</code>
+     * <code>.mako.v2.BlockEvent block_event = 126 [json_name = "blockEvent"];</code>
      */
     public Builder setBlockEvent(dev.ironpark.mako.v2.BlockEvent value) {
       copyOnWrite();
@@ -12762,7 +12762,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.BlockEvent block_event = 126;</code>
+     * <code>.mako.v2.BlockEvent block_event = 126 [json_name = "blockEvent"];</code>
      */
     public Builder setBlockEvent(
         dev.ironpark.mako.v2.BlockEvent.Builder builderForValue) {
@@ -12771,7 +12771,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.BlockEvent block_event = 126;</code>
+     * <code>.mako.v2.BlockEvent block_event = 126 [json_name = "blockEvent"];</code>
      */
     public Builder mergeBlockEvent(dev.ironpark.mako.v2.BlockEvent value) {
       copyOnWrite();
@@ -12779,7 +12779,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.BlockEvent block_event = 126;</code>
+     * <code>.mako.v2.BlockEvent block_event = 126 [json_name = "blockEvent"];</code>
      */
     public Builder clearBlockEvent() {
       copyOnWrite();
@@ -12788,21 +12788,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.ListAgentBlocks list_agent_blocks = 127;</code>
+     * <code>.mako.v2.ListAgentBlocks list_agent_blocks = 127 [json_name = "listAgentBlocks"];</code>
      */
     @java.lang.Override
     public boolean hasListAgentBlocks() {
       return instance.hasListAgentBlocks();
     }
     /**
-     * <code>.mako.v2.ListAgentBlocks list_agent_blocks = 127;</code>
+     * <code>.mako.v2.ListAgentBlocks list_agent_blocks = 127 [json_name = "listAgentBlocks"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.ListAgentBlocks getListAgentBlocks() {
       return instance.getListAgentBlocks();
     }
     /**
-     * <code>.mako.v2.ListAgentBlocks list_agent_blocks = 127;</code>
+     * <code>.mako.v2.ListAgentBlocks list_agent_blocks = 127 [json_name = "listAgentBlocks"];</code>
      */
     public Builder setListAgentBlocks(dev.ironpark.mako.v2.ListAgentBlocks value) {
       copyOnWrite();
@@ -12810,7 +12810,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ListAgentBlocks list_agent_blocks = 127;</code>
+     * <code>.mako.v2.ListAgentBlocks list_agent_blocks = 127 [json_name = "listAgentBlocks"];</code>
      */
     public Builder setListAgentBlocks(
         dev.ironpark.mako.v2.ListAgentBlocks.Builder builderForValue) {
@@ -12819,7 +12819,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ListAgentBlocks list_agent_blocks = 127;</code>
+     * <code>.mako.v2.ListAgentBlocks list_agent_blocks = 127 [json_name = "listAgentBlocks"];</code>
      */
     public Builder mergeListAgentBlocks(dev.ironpark.mako.v2.ListAgentBlocks value) {
       copyOnWrite();
@@ -12827,7 +12827,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ListAgentBlocks list_agent_blocks = 127;</code>
+     * <code>.mako.v2.ListAgentBlocks list_agent_blocks = 127 [json_name = "listAgentBlocks"];</code>
      */
     public Builder clearListAgentBlocks() {
       copyOnWrite();
@@ -12836,21 +12836,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.AgentBlocks agent_blocks = 128;</code>
+     * <code>.mako.v2.AgentBlocks agent_blocks = 128 [json_name = "agentBlocks"];</code>
      */
     @java.lang.Override
     public boolean hasAgentBlocks() {
       return instance.hasAgentBlocks();
     }
     /**
-     * <code>.mako.v2.AgentBlocks agent_blocks = 128;</code>
+     * <code>.mako.v2.AgentBlocks agent_blocks = 128 [json_name = "agentBlocks"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.AgentBlocks getAgentBlocks() {
       return instance.getAgentBlocks();
     }
     /**
-     * <code>.mako.v2.AgentBlocks agent_blocks = 128;</code>
+     * <code>.mako.v2.AgentBlocks agent_blocks = 128 [json_name = "agentBlocks"];</code>
      */
     public Builder setAgentBlocks(dev.ironpark.mako.v2.AgentBlocks value) {
       copyOnWrite();
@@ -12858,7 +12858,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AgentBlocks agent_blocks = 128;</code>
+     * <code>.mako.v2.AgentBlocks agent_blocks = 128 [json_name = "agentBlocks"];</code>
      */
     public Builder setAgentBlocks(
         dev.ironpark.mako.v2.AgentBlocks.Builder builderForValue) {
@@ -12867,7 +12867,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AgentBlocks agent_blocks = 128;</code>
+     * <code>.mako.v2.AgentBlocks agent_blocks = 128 [json_name = "agentBlocks"];</code>
      */
     public Builder mergeAgentBlocks(dev.ironpark.mako.v2.AgentBlocks value) {
       copyOnWrite();
@@ -12875,7 +12875,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AgentBlocks agent_blocks = 128;</code>
+     * <code>.mako.v2.AgentBlocks agent_blocks = 128 [json_name = "agentBlocks"];</code>
      */
     public Builder clearAgentBlocks() {
       copyOnWrite();
@@ -12888,7 +12888,7 @@ public  final class Envelope extends
      * Registries and the plugins installed from them (revision 29).
      * </pre>
      *
-     * <code>.mako.v2.ListRegistries list_registries = 130;</code>
+     * <code>.mako.v2.ListRegistries list_registries = 130 [json_name = "listRegistries"];</code>
      */
     @java.lang.Override
     public boolean hasListRegistries() {
@@ -12899,7 +12899,7 @@ public  final class Envelope extends
      * Registries and the plugins installed from them (revision 29).
      * </pre>
      *
-     * <code>.mako.v2.ListRegistries list_registries = 130;</code>
+     * <code>.mako.v2.ListRegistries list_registries = 130 [json_name = "listRegistries"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.ListRegistries getListRegistries() {
@@ -12910,7 +12910,7 @@ public  final class Envelope extends
      * Registries and the plugins installed from them (revision 29).
      * </pre>
      *
-     * <code>.mako.v2.ListRegistries list_registries = 130;</code>
+     * <code>.mako.v2.ListRegistries list_registries = 130 [json_name = "listRegistries"];</code>
      */
     public Builder setListRegistries(dev.ironpark.mako.v2.ListRegistries value) {
       copyOnWrite();
@@ -12922,7 +12922,7 @@ public  final class Envelope extends
      * Registries and the plugins installed from them (revision 29).
      * </pre>
      *
-     * <code>.mako.v2.ListRegistries list_registries = 130;</code>
+     * <code>.mako.v2.ListRegistries list_registries = 130 [json_name = "listRegistries"];</code>
      */
     public Builder setListRegistries(
         dev.ironpark.mako.v2.ListRegistries.Builder builderForValue) {
@@ -12935,7 +12935,7 @@ public  final class Envelope extends
      * Registries and the plugins installed from them (revision 29).
      * </pre>
      *
-     * <code>.mako.v2.ListRegistries list_registries = 130;</code>
+     * <code>.mako.v2.ListRegistries list_registries = 130 [json_name = "listRegistries"];</code>
      */
     public Builder mergeListRegistries(dev.ironpark.mako.v2.ListRegistries value) {
       copyOnWrite();
@@ -12947,7 +12947,7 @@ public  final class Envelope extends
      * Registries and the plugins installed from them (revision 29).
      * </pre>
      *
-     * <code>.mako.v2.ListRegistries list_registries = 130;</code>
+     * <code>.mako.v2.ListRegistries list_registries = 130 [json_name = "listRegistries"];</code>
      */
     public Builder clearListRegistries() {
       copyOnWrite();
@@ -12956,21 +12956,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Registries registries = 131;</code>
+     * <code>.mako.v2.Registries registries = 131 [json_name = "registries"];</code>
      */
     @java.lang.Override
     public boolean hasRegistries() {
       return instance.hasRegistries();
     }
     /**
-     * <code>.mako.v2.Registries registries = 131;</code>
+     * <code>.mako.v2.Registries registries = 131 [json_name = "registries"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Registries getRegistries() {
       return instance.getRegistries();
     }
     /**
-     * <code>.mako.v2.Registries registries = 131;</code>
+     * <code>.mako.v2.Registries registries = 131 [json_name = "registries"];</code>
      */
     public Builder setRegistries(dev.ironpark.mako.v2.Registries value) {
       copyOnWrite();
@@ -12978,7 +12978,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Registries registries = 131;</code>
+     * <code>.mako.v2.Registries registries = 131 [json_name = "registries"];</code>
      */
     public Builder setRegistries(
         dev.ironpark.mako.v2.Registries.Builder builderForValue) {
@@ -12987,7 +12987,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Registries registries = 131;</code>
+     * <code>.mako.v2.Registries registries = 131 [json_name = "registries"];</code>
      */
     public Builder mergeRegistries(dev.ironpark.mako.v2.Registries value) {
       copyOnWrite();
@@ -12995,7 +12995,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Registries registries = 131;</code>
+     * <code>.mako.v2.Registries registries = 131 [json_name = "registries"];</code>
      */
     public Builder clearRegistries() {
       copyOnWrite();
@@ -13004,21 +13004,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.RegistryAction registry_action = 132;</code>
+     * <code>.mako.v2.RegistryAction registry_action = 132 [json_name = "registryAction"];</code>
      */
     @java.lang.Override
     public boolean hasRegistryAction() {
       return instance.hasRegistryAction();
     }
     /**
-     * <code>.mako.v2.RegistryAction registry_action = 132;</code>
+     * <code>.mako.v2.RegistryAction registry_action = 132 [json_name = "registryAction"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.RegistryAction getRegistryAction() {
       return instance.getRegistryAction();
     }
     /**
-     * <code>.mako.v2.RegistryAction registry_action = 132;</code>
+     * <code>.mako.v2.RegistryAction registry_action = 132 [json_name = "registryAction"];</code>
      */
     public Builder setRegistryAction(dev.ironpark.mako.v2.RegistryAction value) {
       copyOnWrite();
@@ -13026,7 +13026,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.RegistryAction registry_action = 132;</code>
+     * <code>.mako.v2.RegistryAction registry_action = 132 [json_name = "registryAction"];</code>
      */
     public Builder setRegistryAction(
         dev.ironpark.mako.v2.RegistryAction.Builder builderForValue) {
@@ -13035,7 +13035,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.RegistryAction registry_action = 132;</code>
+     * <code>.mako.v2.RegistryAction registry_action = 132 [json_name = "registryAction"];</code>
      */
     public Builder mergeRegistryAction(dev.ironpark.mako.v2.RegistryAction value) {
       copyOnWrite();
@@ -13043,7 +13043,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.RegistryAction registry_action = 132;</code>
+     * <code>.mako.v2.RegistryAction registry_action = 132 [json_name = "registryAction"];</code>
      */
     public Builder clearRegistryAction() {
       copyOnWrite();
@@ -13052,21 +13052,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.SearchPlugins search_plugins = 133;</code>
+     * <code>.mako.v2.SearchPlugins search_plugins = 133 [json_name = "searchPlugins"];</code>
      */
     @java.lang.Override
     public boolean hasSearchPlugins() {
       return instance.hasSearchPlugins();
     }
     /**
-     * <code>.mako.v2.SearchPlugins search_plugins = 133;</code>
+     * <code>.mako.v2.SearchPlugins search_plugins = 133 [json_name = "searchPlugins"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.SearchPlugins getSearchPlugins() {
       return instance.getSearchPlugins();
     }
     /**
-     * <code>.mako.v2.SearchPlugins search_plugins = 133;</code>
+     * <code>.mako.v2.SearchPlugins search_plugins = 133 [json_name = "searchPlugins"];</code>
      */
     public Builder setSearchPlugins(dev.ironpark.mako.v2.SearchPlugins value) {
       copyOnWrite();
@@ -13074,7 +13074,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SearchPlugins search_plugins = 133;</code>
+     * <code>.mako.v2.SearchPlugins search_plugins = 133 [json_name = "searchPlugins"];</code>
      */
     public Builder setSearchPlugins(
         dev.ironpark.mako.v2.SearchPlugins.Builder builderForValue) {
@@ -13083,7 +13083,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SearchPlugins search_plugins = 133;</code>
+     * <code>.mako.v2.SearchPlugins search_plugins = 133 [json_name = "searchPlugins"];</code>
      */
     public Builder mergeSearchPlugins(dev.ironpark.mako.v2.SearchPlugins value) {
       copyOnWrite();
@@ -13091,7 +13091,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SearchPlugins search_plugins = 133;</code>
+     * <code>.mako.v2.SearchPlugins search_plugins = 133 [json_name = "searchPlugins"];</code>
      */
     public Builder clearSearchPlugins() {
       copyOnWrite();
@@ -13100,21 +13100,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.PluginListings plugin_listings = 134;</code>
+     * <code>.mako.v2.PluginListings plugin_listings = 134 [json_name = "pluginListings"];</code>
      */
     @java.lang.Override
     public boolean hasPluginListings() {
       return instance.hasPluginListings();
     }
     /**
-     * <code>.mako.v2.PluginListings plugin_listings = 134;</code>
+     * <code>.mako.v2.PluginListings plugin_listings = 134 [json_name = "pluginListings"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.PluginListings getPluginListings() {
       return instance.getPluginListings();
     }
     /**
-     * <code>.mako.v2.PluginListings plugin_listings = 134;</code>
+     * <code>.mako.v2.PluginListings plugin_listings = 134 [json_name = "pluginListings"];</code>
      */
     public Builder setPluginListings(dev.ironpark.mako.v2.PluginListings value) {
       copyOnWrite();
@@ -13122,7 +13122,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.PluginListings plugin_listings = 134;</code>
+     * <code>.mako.v2.PluginListings plugin_listings = 134 [json_name = "pluginListings"];</code>
      */
     public Builder setPluginListings(
         dev.ironpark.mako.v2.PluginListings.Builder builderForValue) {
@@ -13131,7 +13131,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.PluginListings plugin_listings = 134;</code>
+     * <code>.mako.v2.PluginListings plugin_listings = 134 [json_name = "pluginListings"];</code>
      */
     public Builder mergePluginListings(dev.ironpark.mako.v2.PluginListings value) {
       copyOnWrite();
@@ -13139,7 +13139,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.PluginListings plugin_listings = 134;</code>
+     * <code>.mako.v2.PluginListings plugin_listings = 134 [json_name = "pluginListings"];</code>
      */
     public Builder clearPluginListings() {
       copyOnWrite();
@@ -13148,21 +13148,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.InstallPlugin install_plugin = 135;</code>
+     * <code>.mako.v2.InstallPlugin install_plugin = 135 [json_name = "installPlugin"];</code>
      */
     @java.lang.Override
     public boolean hasInstallPlugin() {
       return instance.hasInstallPlugin();
     }
     /**
-     * <code>.mako.v2.InstallPlugin install_plugin = 135;</code>
+     * <code>.mako.v2.InstallPlugin install_plugin = 135 [json_name = "installPlugin"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.InstallPlugin getInstallPlugin() {
       return instance.getInstallPlugin();
     }
     /**
-     * <code>.mako.v2.InstallPlugin install_plugin = 135;</code>
+     * <code>.mako.v2.InstallPlugin install_plugin = 135 [json_name = "installPlugin"];</code>
      */
     public Builder setInstallPlugin(dev.ironpark.mako.v2.InstallPlugin value) {
       copyOnWrite();
@@ -13170,7 +13170,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.InstallPlugin install_plugin = 135;</code>
+     * <code>.mako.v2.InstallPlugin install_plugin = 135 [json_name = "installPlugin"];</code>
      */
     public Builder setInstallPlugin(
         dev.ironpark.mako.v2.InstallPlugin.Builder builderForValue) {
@@ -13179,7 +13179,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.InstallPlugin install_plugin = 135;</code>
+     * <code>.mako.v2.InstallPlugin install_plugin = 135 [json_name = "installPlugin"];</code>
      */
     public Builder mergeInstallPlugin(dev.ironpark.mako.v2.InstallPlugin value) {
       copyOnWrite();
@@ -13187,7 +13187,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.InstallPlugin install_plugin = 135;</code>
+     * <code>.mako.v2.InstallPlugin install_plugin = 135 [json_name = "installPlugin"];</code>
      */
     public Builder clearInstallPlugin() {
       copyOnWrite();
@@ -13196,21 +13196,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.PluginInstalled plugin_installed = 136;</code>
+     * <code>.mako.v2.PluginInstalled plugin_installed = 136 [json_name = "pluginInstalled"];</code>
      */
     @java.lang.Override
     public boolean hasPluginInstalled() {
       return instance.hasPluginInstalled();
     }
     /**
-     * <code>.mako.v2.PluginInstalled plugin_installed = 136;</code>
+     * <code>.mako.v2.PluginInstalled plugin_installed = 136 [json_name = "pluginInstalled"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.PluginInstalled getPluginInstalled() {
       return instance.getPluginInstalled();
     }
     /**
-     * <code>.mako.v2.PluginInstalled plugin_installed = 136;</code>
+     * <code>.mako.v2.PluginInstalled plugin_installed = 136 [json_name = "pluginInstalled"];</code>
      */
     public Builder setPluginInstalled(dev.ironpark.mako.v2.PluginInstalled value) {
       copyOnWrite();
@@ -13218,7 +13218,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.PluginInstalled plugin_installed = 136;</code>
+     * <code>.mako.v2.PluginInstalled plugin_installed = 136 [json_name = "pluginInstalled"];</code>
      */
     public Builder setPluginInstalled(
         dev.ironpark.mako.v2.PluginInstalled.Builder builderForValue) {
@@ -13227,7 +13227,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.PluginInstalled plugin_installed = 136;</code>
+     * <code>.mako.v2.PluginInstalled plugin_installed = 136 [json_name = "pluginInstalled"];</code>
      */
     public Builder mergePluginInstalled(dev.ironpark.mako.v2.PluginInstalled value) {
       copyOnWrite();
@@ -13235,7 +13235,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.PluginInstalled plugin_installed = 136;</code>
+     * <code>.mako.v2.PluginInstalled plugin_installed = 136 [json_name = "pluginInstalled"];</code>
      */
     public Builder clearPluginInstalled() {
       copyOnWrite();
@@ -13248,7 +13248,7 @@ public  final class Envelope extends
      * A node's panels' names and titles, for a peer (revision 35).
      * </pre>
      *
-     * <code>.mako.v2.ListPanels list_panels = 137;</code>
+     * <code>.mako.v2.ListPanels list_panels = 137 [json_name = "listPanels"];</code>
      */
     @java.lang.Override
     public boolean hasListPanels() {
@@ -13259,7 +13259,7 @@ public  final class Envelope extends
      * A node's panels' names and titles, for a peer (revision 35).
      * </pre>
      *
-     * <code>.mako.v2.ListPanels list_panels = 137;</code>
+     * <code>.mako.v2.ListPanels list_panels = 137 [json_name = "listPanels"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.ListPanels getListPanels() {
@@ -13270,7 +13270,7 @@ public  final class Envelope extends
      * A node's panels' names and titles, for a peer (revision 35).
      * </pre>
      *
-     * <code>.mako.v2.ListPanels list_panels = 137;</code>
+     * <code>.mako.v2.ListPanels list_panels = 137 [json_name = "listPanels"];</code>
      */
     public Builder setListPanels(dev.ironpark.mako.v2.ListPanels value) {
       copyOnWrite();
@@ -13282,7 +13282,7 @@ public  final class Envelope extends
      * A node's panels' names and titles, for a peer (revision 35).
      * </pre>
      *
-     * <code>.mako.v2.ListPanels list_panels = 137;</code>
+     * <code>.mako.v2.ListPanels list_panels = 137 [json_name = "listPanels"];</code>
      */
     public Builder setListPanels(
         dev.ironpark.mako.v2.ListPanels.Builder builderForValue) {
@@ -13295,7 +13295,7 @@ public  final class Envelope extends
      * A node's panels' names and titles, for a peer (revision 35).
      * </pre>
      *
-     * <code>.mako.v2.ListPanels list_panels = 137;</code>
+     * <code>.mako.v2.ListPanels list_panels = 137 [json_name = "listPanels"];</code>
      */
     public Builder mergeListPanels(dev.ironpark.mako.v2.ListPanels value) {
       copyOnWrite();
@@ -13307,7 +13307,7 @@ public  final class Envelope extends
      * A node's panels' names and titles, for a peer (revision 35).
      * </pre>
      *
-     * <code>.mako.v2.ListPanels list_panels = 137;</code>
+     * <code>.mako.v2.ListPanels list_panels = 137 [json_name = "listPanels"];</code>
      */
     public Builder clearListPanels() {
       copyOnWrite();
@@ -13316,21 +13316,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Panels panels = 138;</code>
+     * <code>.mako.v2.Panels panels = 138 [json_name = "panels"];</code>
      */
     @java.lang.Override
     public boolean hasPanels() {
       return instance.hasPanels();
     }
     /**
-     * <code>.mako.v2.Panels panels = 138;</code>
+     * <code>.mako.v2.Panels panels = 138 [json_name = "panels"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Panels getPanels() {
       return instance.getPanels();
     }
     /**
-     * <code>.mako.v2.Panels panels = 138;</code>
+     * <code>.mako.v2.Panels panels = 138 [json_name = "panels"];</code>
      */
     public Builder setPanels(dev.ironpark.mako.v2.Panels value) {
       copyOnWrite();
@@ -13338,7 +13338,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Panels panels = 138;</code>
+     * <code>.mako.v2.Panels panels = 138 [json_name = "panels"];</code>
      */
     public Builder setPanels(
         dev.ironpark.mako.v2.Panels.Builder builderForValue) {
@@ -13347,7 +13347,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Panels panels = 138;</code>
+     * <code>.mako.v2.Panels panels = 138 [json_name = "panels"];</code>
      */
     public Builder mergePanels(dev.ironpark.mako.v2.Panels value) {
       copyOnWrite();
@@ -13355,7 +13355,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Panels panels = 138;</code>
+     * <code>.mako.v2.Panels panels = 138 [json_name = "panels"];</code>
      */
     public Builder clearPanels() {
       copyOnWrite();
@@ -13368,7 +13368,7 @@ public  final class Envelope extends
      * What the user has looked at of a session (revision 36).
      * </pre>
      *
-     * <code>.mako.v2.SeeSession see_session = 139;</code>
+     * <code>.mako.v2.SeeSession see_session = 139 [json_name = "seeSession"];</code>
      */
     @java.lang.Override
     public boolean hasSeeSession() {
@@ -13379,7 +13379,7 @@ public  final class Envelope extends
      * What the user has looked at of a session (revision 36).
      * </pre>
      *
-     * <code>.mako.v2.SeeSession see_session = 139;</code>
+     * <code>.mako.v2.SeeSession see_session = 139 [json_name = "seeSession"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.SeeSession getSeeSession() {
@@ -13390,7 +13390,7 @@ public  final class Envelope extends
      * What the user has looked at of a session (revision 36).
      * </pre>
      *
-     * <code>.mako.v2.SeeSession see_session = 139;</code>
+     * <code>.mako.v2.SeeSession see_session = 139 [json_name = "seeSession"];</code>
      */
     public Builder setSeeSession(dev.ironpark.mako.v2.SeeSession value) {
       copyOnWrite();
@@ -13402,7 +13402,7 @@ public  final class Envelope extends
      * What the user has looked at of a session (revision 36).
      * </pre>
      *
-     * <code>.mako.v2.SeeSession see_session = 139;</code>
+     * <code>.mako.v2.SeeSession see_session = 139 [json_name = "seeSession"];</code>
      */
     public Builder setSeeSession(
         dev.ironpark.mako.v2.SeeSession.Builder builderForValue) {
@@ -13415,7 +13415,7 @@ public  final class Envelope extends
      * What the user has looked at of a session (revision 36).
      * </pre>
      *
-     * <code>.mako.v2.SeeSession see_session = 139;</code>
+     * <code>.mako.v2.SeeSession see_session = 139 [json_name = "seeSession"];</code>
      */
     public Builder mergeSeeSession(dev.ironpark.mako.v2.SeeSession value) {
       copyOnWrite();
@@ -13427,7 +13427,7 @@ public  final class Envelope extends
      * What the user has looked at of a session (revision 36).
      * </pre>
      *
-     * <code>.mako.v2.SeeSession see_session = 139;</code>
+     * <code>.mako.v2.SeeSession see_session = 139 [json_name = "seeSession"];</code>
      */
     public Builder clearSeeSession() {
       copyOnWrite();
@@ -13440,7 +13440,7 @@ public  final class Envelope extends
      * Changes to a node's files, as they come (revision 37).
      * </pre>
      *
-     * <code>.mako.v2.WatchFiles watch_files = 140;</code>
+     * <code>.mako.v2.WatchFiles watch_files = 140 [json_name = "watchFiles"];</code>
      */
     @java.lang.Override
     public boolean hasWatchFiles() {
@@ -13451,7 +13451,7 @@ public  final class Envelope extends
      * Changes to a node's files, as they come (revision 37).
      * </pre>
      *
-     * <code>.mako.v2.WatchFiles watch_files = 140;</code>
+     * <code>.mako.v2.WatchFiles watch_files = 140 [json_name = "watchFiles"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.WatchFiles getWatchFiles() {
@@ -13462,7 +13462,7 @@ public  final class Envelope extends
      * Changes to a node's files, as they come (revision 37).
      * </pre>
      *
-     * <code>.mako.v2.WatchFiles watch_files = 140;</code>
+     * <code>.mako.v2.WatchFiles watch_files = 140 [json_name = "watchFiles"];</code>
      */
     public Builder setWatchFiles(dev.ironpark.mako.v2.WatchFiles value) {
       copyOnWrite();
@@ -13474,7 +13474,7 @@ public  final class Envelope extends
      * Changes to a node's files, as they come (revision 37).
      * </pre>
      *
-     * <code>.mako.v2.WatchFiles watch_files = 140;</code>
+     * <code>.mako.v2.WatchFiles watch_files = 140 [json_name = "watchFiles"];</code>
      */
     public Builder setWatchFiles(
         dev.ironpark.mako.v2.WatchFiles.Builder builderForValue) {
@@ -13487,7 +13487,7 @@ public  final class Envelope extends
      * Changes to a node's files, as they come (revision 37).
      * </pre>
      *
-     * <code>.mako.v2.WatchFiles watch_files = 140;</code>
+     * <code>.mako.v2.WatchFiles watch_files = 140 [json_name = "watchFiles"];</code>
      */
     public Builder mergeWatchFiles(dev.ironpark.mako.v2.WatchFiles value) {
       copyOnWrite();
@@ -13499,7 +13499,7 @@ public  final class Envelope extends
      * Changes to a node's files, as they come (revision 37).
      * </pre>
      *
-     * <code>.mako.v2.WatchFiles watch_files = 140;</code>
+     * <code>.mako.v2.WatchFiles watch_files = 140 [json_name = "watchFiles"];</code>
      */
     public Builder clearWatchFiles() {
       copyOnWrite();
@@ -13508,21 +13508,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.FilesChanged files_changed = 141;</code>
+     * <code>.mako.v2.FilesChanged files_changed = 141 [json_name = "filesChanged"];</code>
      */
     @java.lang.Override
     public boolean hasFilesChanged() {
       return instance.hasFilesChanged();
     }
     /**
-     * <code>.mako.v2.FilesChanged files_changed = 141;</code>
+     * <code>.mako.v2.FilesChanged files_changed = 141 [json_name = "filesChanged"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.FilesChanged getFilesChanged() {
       return instance.getFilesChanged();
     }
     /**
-     * <code>.mako.v2.FilesChanged files_changed = 141;</code>
+     * <code>.mako.v2.FilesChanged files_changed = 141 [json_name = "filesChanged"];</code>
      */
     public Builder setFilesChanged(dev.ironpark.mako.v2.FilesChanged value) {
       copyOnWrite();
@@ -13530,7 +13530,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.FilesChanged files_changed = 141;</code>
+     * <code>.mako.v2.FilesChanged files_changed = 141 [json_name = "filesChanged"];</code>
      */
     public Builder setFilesChanged(
         dev.ironpark.mako.v2.FilesChanged.Builder builderForValue) {
@@ -13539,7 +13539,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.FilesChanged files_changed = 141;</code>
+     * <code>.mako.v2.FilesChanged files_changed = 141 [json_name = "filesChanged"];</code>
      */
     public Builder mergeFilesChanged(dev.ironpark.mako.v2.FilesChanged value) {
       copyOnWrite();
@@ -13547,7 +13547,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.FilesChanged files_changed = 141;</code>
+     * <code>.mako.v2.FilesChanged files_changed = 141 [json_name = "filesChanged"];</code>
      */
     public Builder clearFilesChanged() {
       copyOnWrite();
@@ -13560,7 +13560,7 @@ public  final class Envelope extends
      * Agent dynamic models and home isolation migration (revision 38).
      * </pre>
      *
-     * <code>.mako.v2.ListAgentModels list_agent_models = 142;</code>
+     * <code>.mako.v2.ListAgentModels list_agent_models = 142 [json_name = "listAgentModels"];</code>
      */
     @java.lang.Override
     public boolean hasListAgentModels() {
@@ -13571,7 +13571,7 @@ public  final class Envelope extends
      * Agent dynamic models and home isolation migration (revision 38).
      * </pre>
      *
-     * <code>.mako.v2.ListAgentModels list_agent_models = 142;</code>
+     * <code>.mako.v2.ListAgentModels list_agent_models = 142 [json_name = "listAgentModels"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.ListAgentModels getListAgentModels() {
@@ -13582,7 +13582,7 @@ public  final class Envelope extends
      * Agent dynamic models and home isolation migration (revision 38).
      * </pre>
      *
-     * <code>.mako.v2.ListAgentModels list_agent_models = 142;</code>
+     * <code>.mako.v2.ListAgentModels list_agent_models = 142 [json_name = "listAgentModels"];</code>
      */
     public Builder setListAgentModels(dev.ironpark.mako.v2.ListAgentModels value) {
       copyOnWrite();
@@ -13594,7 +13594,7 @@ public  final class Envelope extends
      * Agent dynamic models and home isolation migration (revision 38).
      * </pre>
      *
-     * <code>.mako.v2.ListAgentModels list_agent_models = 142;</code>
+     * <code>.mako.v2.ListAgentModels list_agent_models = 142 [json_name = "listAgentModels"];</code>
      */
     public Builder setListAgentModels(
         dev.ironpark.mako.v2.ListAgentModels.Builder builderForValue) {
@@ -13607,7 +13607,7 @@ public  final class Envelope extends
      * Agent dynamic models and home isolation migration (revision 38).
      * </pre>
      *
-     * <code>.mako.v2.ListAgentModels list_agent_models = 142;</code>
+     * <code>.mako.v2.ListAgentModels list_agent_models = 142 [json_name = "listAgentModels"];</code>
      */
     public Builder mergeListAgentModels(dev.ironpark.mako.v2.ListAgentModels value) {
       copyOnWrite();
@@ -13619,7 +13619,7 @@ public  final class Envelope extends
      * Agent dynamic models and home isolation migration (revision 38).
      * </pre>
      *
-     * <code>.mako.v2.ListAgentModels list_agent_models = 142;</code>
+     * <code>.mako.v2.ListAgentModels list_agent_models = 142 [json_name = "listAgentModels"];</code>
      */
     public Builder clearListAgentModels() {
       copyOnWrite();
@@ -13628,21 +13628,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.AgentModels agent_models = 143;</code>
+     * <code>.mako.v2.AgentModels agent_models = 143 [json_name = "agentModels"];</code>
      */
     @java.lang.Override
     public boolean hasAgentModels() {
       return instance.hasAgentModels();
     }
     /**
-     * <code>.mako.v2.AgentModels agent_models = 143;</code>
+     * <code>.mako.v2.AgentModels agent_models = 143 [json_name = "agentModels"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.AgentModels getAgentModels() {
       return instance.getAgentModels();
     }
     /**
-     * <code>.mako.v2.AgentModels agent_models = 143;</code>
+     * <code>.mako.v2.AgentModels agent_models = 143 [json_name = "agentModels"];</code>
      */
     public Builder setAgentModels(dev.ironpark.mako.v2.AgentModels value) {
       copyOnWrite();
@@ -13650,7 +13650,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AgentModels agent_models = 143;</code>
+     * <code>.mako.v2.AgentModels agent_models = 143 [json_name = "agentModels"];</code>
      */
     public Builder setAgentModels(
         dev.ironpark.mako.v2.AgentModels.Builder builderForValue) {
@@ -13659,7 +13659,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AgentModels agent_models = 143;</code>
+     * <code>.mako.v2.AgentModels agent_models = 143 [json_name = "agentModels"];</code>
      */
     public Builder mergeAgentModels(dev.ironpark.mako.v2.AgentModels value) {
       copyOnWrite();
@@ -13667,7 +13667,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AgentModels agent_models = 143;</code>
+     * <code>.mako.v2.AgentModels agent_models = 143 [json_name = "agentModels"];</code>
      */
     public Builder clearAgentModels() {
       copyOnWrite();
@@ -13676,21 +13676,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.InspectAgentHome inspect_agent_home = 144;</code>
+     * <code>.mako.v2.InspectAgentHome inspect_agent_home = 144 [json_name = "inspectAgentHome"];</code>
      */
     @java.lang.Override
     public boolean hasInspectAgentHome() {
       return instance.hasInspectAgentHome();
     }
     /**
-     * <code>.mako.v2.InspectAgentHome inspect_agent_home = 144;</code>
+     * <code>.mako.v2.InspectAgentHome inspect_agent_home = 144 [json_name = "inspectAgentHome"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.InspectAgentHome getInspectAgentHome() {
       return instance.getInspectAgentHome();
     }
     /**
-     * <code>.mako.v2.InspectAgentHome inspect_agent_home = 144;</code>
+     * <code>.mako.v2.InspectAgentHome inspect_agent_home = 144 [json_name = "inspectAgentHome"];</code>
      */
     public Builder setInspectAgentHome(dev.ironpark.mako.v2.InspectAgentHome value) {
       copyOnWrite();
@@ -13698,7 +13698,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.InspectAgentHome inspect_agent_home = 144;</code>
+     * <code>.mako.v2.InspectAgentHome inspect_agent_home = 144 [json_name = "inspectAgentHome"];</code>
      */
     public Builder setInspectAgentHome(
         dev.ironpark.mako.v2.InspectAgentHome.Builder builderForValue) {
@@ -13707,7 +13707,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.InspectAgentHome inspect_agent_home = 144;</code>
+     * <code>.mako.v2.InspectAgentHome inspect_agent_home = 144 [json_name = "inspectAgentHome"];</code>
      */
     public Builder mergeInspectAgentHome(dev.ironpark.mako.v2.InspectAgentHome value) {
       copyOnWrite();
@@ -13715,7 +13715,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.InspectAgentHome inspect_agent_home = 144;</code>
+     * <code>.mako.v2.InspectAgentHome inspect_agent_home = 144 [json_name = "inspectAgentHome"];</code>
      */
     public Builder clearInspectAgentHome() {
       copyOnWrite();
@@ -13724,21 +13724,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.AgentHomeInfo agent_home_info = 145;</code>
+     * <code>.mako.v2.AgentHomeInfo agent_home_info = 145 [json_name = "agentHomeInfo"];</code>
      */
     @java.lang.Override
     public boolean hasAgentHomeInfo() {
       return instance.hasAgentHomeInfo();
     }
     /**
-     * <code>.mako.v2.AgentHomeInfo agent_home_info = 145;</code>
+     * <code>.mako.v2.AgentHomeInfo agent_home_info = 145 [json_name = "agentHomeInfo"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.AgentHomeInfo getAgentHomeInfo() {
       return instance.getAgentHomeInfo();
     }
     /**
-     * <code>.mako.v2.AgentHomeInfo agent_home_info = 145;</code>
+     * <code>.mako.v2.AgentHomeInfo agent_home_info = 145 [json_name = "agentHomeInfo"];</code>
      */
     public Builder setAgentHomeInfo(dev.ironpark.mako.v2.AgentHomeInfo value) {
       copyOnWrite();
@@ -13746,7 +13746,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AgentHomeInfo agent_home_info = 145;</code>
+     * <code>.mako.v2.AgentHomeInfo agent_home_info = 145 [json_name = "agentHomeInfo"];</code>
      */
     public Builder setAgentHomeInfo(
         dev.ironpark.mako.v2.AgentHomeInfo.Builder builderForValue) {
@@ -13755,7 +13755,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AgentHomeInfo agent_home_info = 145;</code>
+     * <code>.mako.v2.AgentHomeInfo agent_home_info = 145 [json_name = "agentHomeInfo"];</code>
      */
     public Builder mergeAgentHomeInfo(dev.ironpark.mako.v2.AgentHomeInfo value) {
       copyOnWrite();
@@ -13763,7 +13763,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AgentHomeInfo agent_home_info = 145;</code>
+     * <code>.mako.v2.AgentHomeInfo agent_home_info = 145 [json_name = "agentHomeInfo"];</code>
      */
     public Builder clearAgentHomeInfo() {
       copyOnWrite();
@@ -13772,21 +13772,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.MigrateAgentHome migrate_agent_home = 146;</code>
+     * <code>.mako.v2.MigrateAgentHome migrate_agent_home = 146 [json_name = "migrateAgentHome"];</code>
      */
     @java.lang.Override
     public boolean hasMigrateAgentHome() {
       return instance.hasMigrateAgentHome();
     }
     /**
-     * <code>.mako.v2.MigrateAgentHome migrate_agent_home = 146;</code>
+     * <code>.mako.v2.MigrateAgentHome migrate_agent_home = 146 [json_name = "migrateAgentHome"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.MigrateAgentHome getMigrateAgentHome() {
       return instance.getMigrateAgentHome();
     }
     /**
-     * <code>.mako.v2.MigrateAgentHome migrate_agent_home = 146;</code>
+     * <code>.mako.v2.MigrateAgentHome migrate_agent_home = 146 [json_name = "migrateAgentHome"];</code>
      */
     public Builder setMigrateAgentHome(dev.ironpark.mako.v2.MigrateAgentHome value) {
       copyOnWrite();
@@ -13794,7 +13794,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.MigrateAgentHome migrate_agent_home = 146;</code>
+     * <code>.mako.v2.MigrateAgentHome migrate_agent_home = 146 [json_name = "migrateAgentHome"];</code>
      */
     public Builder setMigrateAgentHome(
         dev.ironpark.mako.v2.MigrateAgentHome.Builder builderForValue) {
@@ -13803,7 +13803,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.MigrateAgentHome migrate_agent_home = 146;</code>
+     * <code>.mako.v2.MigrateAgentHome migrate_agent_home = 146 [json_name = "migrateAgentHome"];</code>
      */
     public Builder mergeMigrateAgentHome(dev.ironpark.mako.v2.MigrateAgentHome value) {
       copyOnWrite();
@@ -13811,7 +13811,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.MigrateAgentHome migrate_agent_home = 146;</code>
+     * <code>.mako.v2.MigrateAgentHome migrate_agent_home = 146 [json_name = "migrateAgentHome"];</code>
      */
     public Builder clearMigrateAgentHome() {
       copyOnWrite();
@@ -13820,21 +13820,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.AgentHomeMigrated agent_home_migrated = 147;</code>
+     * <code>.mako.v2.AgentHomeMigrated agent_home_migrated = 147 [json_name = "agentHomeMigrated"];</code>
      */
     @java.lang.Override
     public boolean hasAgentHomeMigrated() {
       return instance.hasAgentHomeMigrated();
     }
     /**
-     * <code>.mako.v2.AgentHomeMigrated agent_home_migrated = 147;</code>
+     * <code>.mako.v2.AgentHomeMigrated agent_home_migrated = 147 [json_name = "agentHomeMigrated"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.AgentHomeMigrated getAgentHomeMigrated() {
       return instance.getAgentHomeMigrated();
     }
     /**
-     * <code>.mako.v2.AgentHomeMigrated agent_home_migrated = 147;</code>
+     * <code>.mako.v2.AgentHomeMigrated agent_home_migrated = 147 [json_name = "agentHomeMigrated"];</code>
      */
     public Builder setAgentHomeMigrated(dev.ironpark.mako.v2.AgentHomeMigrated value) {
       copyOnWrite();
@@ -13842,7 +13842,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AgentHomeMigrated agent_home_migrated = 147;</code>
+     * <code>.mako.v2.AgentHomeMigrated agent_home_migrated = 147 [json_name = "agentHomeMigrated"];</code>
      */
     public Builder setAgentHomeMigrated(
         dev.ironpark.mako.v2.AgentHomeMigrated.Builder builderForValue) {
@@ -13851,7 +13851,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AgentHomeMigrated agent_home_migrated = 147;</code>
+     * <code>.mako.v2.AgentHomeMigrated agent_home_migrated = 147 [json_name = "agentHomeMigrated"];</code>
      */
     public Builder mergeAgentHomeMigrated(dev.ironpark.mako.v2.AgentHomeMigrated value) {
       copyOnWrite();
@@ -13859,7 +13859,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AgentHomeMigrated agent_home_migrated = 147;</code>
+     * <code>.mako.v2.AgentHomeMigrated agent_home_migrated = 147 [json_name = "agentHomeMigrated"];</code>
      */
     public Builder clearAgentHomeMigrated() {
       copyOnWrite();
@@ -13872,7 +13872,7 @@ public  final class Envelope extends
      * One-shot agent prompts and decision model providers (revision 39).
      * </pre>
      *
-     * <code>.mako.v2.RunAgentPrompt run_agent_prompt = 148;</code>
+     * <code>.mako.v2.RunAgentPrompt run_agent_prompt = 148 [json_name = "runAgentPrompt"];</code>
      */
     @java.lang.Override
     public boolean hasRunAgentPrompt() {
@@ -13883,7 +13883,7 @@ public  final class Envelope extends
      * One-shot agent prompts and decision model providers (revision 39).
      * </pre>
      *
-     * <code>.mako.v2.RunAgentPrompt run_agent_prompt = 148;</code>
+     * <code>.mako.v2.RunAgentPrompt run_agent_prompt = 148 [json_name = "runAgentPrompt"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.RunAgentPrompt getRunAgentPrompt() {
@@ -13894,7 +13894,7 @@ public  final class Envelope extends
      * One-shot agent prompts and decision model providers (revision 39).
      * </pre>
      *
-     * <code>.mako.v2.RunAgentPrompt run_agent_prompt = 148;</code>
+     * <code>.mako.v2.RunAgentPrompt run_agent_prompt = 148 [json_name = "runAgentPrompt"];</code>
      */
     public Builder setRunAgentPrompt(dev.ironpark.mako.v2.RunAgentPrompt value) {
       copyOnWrite();
@@ -13906,7 +13906,7 @@ public  final class Envelope extends
      * One-shot agent prompts and decision model providers (revision 39).
      * </pre>
      *
-     * <code>.mako.v2.RunAgentPrompt run_agent_prompt = 148;</code>
+     * <code>.mako.v2.RunAgentPrompt run_agent_prompt = 148 [json_name = "runAgentPrompt"];</code>
      */
     public Builder setRunAgentPrompt(
         dev.ironpark.mako.v2.RunAgentPrompt.Builder builderForValue) {
@@ -13919,7 +13919,7 @@ public  final class Envelope extends
      * One-shot agent prompts and decision model providers (revision 39).
      * </pre>
      *
-     * <code>.mako.v2.RunAgentPrompt run_agent_prompt = 148;</code>
+     * <code>.mako.v2.RunAgentPrompt run_agent_prompt = 148 [json_name = "runAgentPrompt"];</code>
      */
     public Builder mergeRunAgentPrompt(dev.ironpark.mako.v2.RunAgentPrompt value) {
       copyOnWrite();
@@ -13931,7 +13931,7 @@ public  final class Envelope extends
      * One-shot agent prompts and decision model providers (revision 39).
      * </pre>
      *
-     * <code>.mako.v2.RunAgentPrompt run_agent_prompt = 148;</code>
+     * <code>.mako.v2.RunAgentPrompt run_agent_prompt = 148 [json_name = "runAgentPrompt"];</code>
      */
     public Builder clearRunAgentPrompt() {
       copyOnWrite();
@@ -13940,21 +13940,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.AgentPromptResult agent_prompt_result = 149;</code>
+     * <code>.mako.v2.AgentPromptResult agent_prompt_result = 149 [json_name = "agentPromptResult"];</code>
      */
     @java.lang.Override
     public boolean hasAgentPromptResult() {
       return instance.hasAgentPromptResult();
     }
     /**
-     * <code>.mako.v2.AgentPromptResult agent_prompt_result = 149;</code>
+     * <code>.mako.v2.AgentPromptResult agent_prompt_result = 149 [json_name = "agentPromptResult"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.AgentPromptResult getAgentPromptResult() {
       return instance.getAgentPromptResult();
     }
     /**
-     * <code>.mako.v2.AgentPromptResult agent_prompt_result = 149;</code>
+     * <code>.mako.v2.AgentPromptResult agent_prompt_result = 149 [json_name = "agentPromptResult"];</code>
      */
     public Builder setAgentPromptResult(dev.ironpark.mako.v2.AgentPromptResult value) {
       copyOnWrite();
@@ -13962,7 +13962,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AgentPromptResult agent_prompt_result = 149;</code>
+     * <code>.mako.v2.AgentPromptResult agent_prompt_result = 149 [json_name = "agentPromptResult"];</code>
      */
     public Builder setAgentPromptResult(
         dev.ironpark.mako.v2.AgentPromptResult.Builder builderForValue) {
@@ -13971,7 +13971,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AgentPromptResult agent_prompt_result = 149;</code>
+     * <code>.mako.v2.AgentPromptResult agent_prompt_result = 149 [json_name = "agentPromptResult"];</code>
      */
     public Builder mergeAgentPromptResult(dev.ironpark.mako.v2.AgentPromptResult value) {
       copyOnWrite();
@@ -13979,7 +13979,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AgentPromptResult agent_prompt_result = 149;</code>
+     * <code>.mako.v2.AgentPromptResult agent_prompt_result = 149 [json_name = "agentPromptResult"];</code>
      */
     public Builder clearAgentPromptResult() {
       copyOnWrite();
@@ -13988,21 +13988,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.ListProviders list_providers = 150;</code>
+     * <code>.mako.v2.ListProviders list_providers = 150 [json_name = "listProviders"];</code>
      */
     @java.lang.Override
     public boolean hasListProviders() {
       return instance.hasListProviders();
     }
     /**
-     * <code>.mako.v2.ListProviders list_providers = 150;</code>
+     * <code>.mako.v2.ListProviders list_providers = 150 [json_name = "listProviders"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.ListProviders getListProviders() {
       return instance.getListProviders();
     }
     /**
-     * <code>.mako.v2.ListProviders list_providers = 150;</code>
+     * <code>.mako.v2.ListProviders list_providers = 150 [json_name = "listProviders"];</code>
      */
     public Builder setListProviders(dev.ironpark.mako.v2.ListProviders value) {
       copyOnWrite();
@@ -14010,7 +14010,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ListProviders list_providers = 150;</code>
+     * <code>.mako.v2.ListProviders list_providers = 150 [json_name = "listProviders"];</code>
      */
     public Builder setListProviders(
         dev.ironpark.mako.v2.ListProviders.Builder builderForValue) {
@@ -14019,7 +14019,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ListProviders list_providers = 150;</code>
+     * <code>.mako.v2.ListProviders list_providers = 150 [json_name = "listProviders"];</code>
      */
     public Builder mergeListProviders(dev.ironpark.mako.v2.ListProviders value) {
       copyOnWrite();
@@ -14027,7 +14027,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ListProviders list_providers = 150;</code>
+     * <code>.mako.v2.ListProviders list_providers = 150 [json_name = "listProviders"];</code>
      */
     public Builder clearListProviders() {
       copyOnWrite();
@@ -14036,21 +14036,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Providers providers = 151;</code>
+     * <code>.mako.v2.Providers providers = 151 [json_name = "providers"];</code>
      */
     @java.lang.Override
     public boolean hasProviders() {
       return instance.hasProviders();
     }
     /**
-     * <code>.mako.v2.Providers providers = 151;</code>
+     * <code>.mako.v2.Providers providers = 151 [json_name = "providers"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Providers getProviders() {
       return instance.getProviders();
     }
     /**
-     * <code>.mako.v2.Providers providers = 151;</code>
+     * <code>.mako.v2.Providers providers = 151 [json_name = "providers"];</code>
      */
     public Builder setProviders(dev.ironpark.mako.v2.Providers value) {
       copyOnWrite();
@@ -14058,7 +14058,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Providers providers = 151;</code>
+     * <code>.mako.v2.Providers providers = 151 [json_name = "providers"];</code>
      */
     public Builder setProviders(
         dev.ironpark.mako.v2.Providers.Builder builderForValue) {
@@ -14067,7 +14067,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Providers providers = 151;</code>
+     * <code>.mako.v2.Providers providers = 151 [json_name = "providers"];</code>
      */
     public Builder mergeProviders(dev.ironpark.mako.v2.Providers value) {
       copyOnWrite();
@@ -14075,7 +14075,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Providers providers = 151;</code>
+     * <code>.mako.v2.Providers providers = 151 [json_name = "providers"];</code>
      */
     public Builder clearProviders() {
       copyOnWrite();
@@ -14084,21 +14084,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.ProviderAction provider_action = 152;</code>
+     * <code>.mako.v2.ProviderAction provider_action = 152 [json_name = "providerAction"];</code>
      */
     @java.lang.Override
     public boolean hasProviderAction() {
       return instance.hasProviderAction();
     }
     /**
-     * <code>.mako.v2.ProviderAction provider_action = 152;</code>
+     * <code>.mako.v2.ProviderAction provider_action = 152 [json_name = "providerAction"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.ProviderAction getProviderAction() {
       return instance.getProviderAction();
     }
     /**
-     * <code>.mako.v2.ProviderAction provider_action = 152;</code>
+     * <code>.mako.v2.ProviderAction provider_action = 152 [json_name = "providerAction"];</code>
      */
     public Builder setProviderAction(dev.ironpark.mako.v2.ProviderAction value) {
       copyOnWrite();
@@ -14106,7 +14106,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ProviderAction provider_action = 152;</code>
+     * <code>.mako.v2.ProviderAction provider_action = 152 [json_name = "providerAction"];</code>
      */
     public Builder setProviderAction(
         dev.ironpark.mako.v2.ProviderAction.Builder builderForValue) {
@@ -14115,7 +14115,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ProviderAction provider_action = 152;</code>
+     * <code>.mako.v2.ProviderAction provider_action = 152 [json_name = "providerAction"];</code>
      */
     public Builder mergeProviderAction(dev.ironpark.mako.v2.ProviderAction value) {
       copyOnWrite();
@@ -14123,7 +14123,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.ProviderAction provider_action = 152;</code>
+     * <code>.mako.v2.ProviderAction provider_action = 152 [json_name = "providerAction"];</code>
      */
     public Builder clearProviderAction() {
       copyOnWrite();
@@ -14132,21 +14132,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.RunDecision run_decision = 153;</code>
+     * <code>.mako.v2.RunDecision run_decision = 153 [json_name = "runDecision"];</code>
      */
     @java.lang.Override
     public boolean hasRunDecision() {
       return instance.hasRunDecision();
     }
     /**
-     * <code>.mako.v2.RunDecision run_decision = 153;</code>
+     * <code>.mako.v2.RunDecision run_decision = 153 [json_name = "runDecision"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.RunDecision getRunDecision() {
       return instance.getRunDecision();
     }
     /**
-     * <code>.mako.v2.RunDecision run_decision = 153;</code>
+     * <code>.mako.v2.RunDecision run_decision = 153 [json_name = "runDecision"];</code>
      */
     public Builder setRunDecision(dev.ironpark.mako.v2.RunDecision value) {
       copyOnWrite();
@@ -14154,7 +14154,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.RunDecision run_decision = 153;</code>
+     * <code>.mako.v2.RunDecision run_decision = 153 [json_name = "runDecision"];</code>
      */
     public Builder setRunDecision(
         dev.ironpark.mako.v2.RunDecision.Builder builderForValue) {
@@ -14163,7 +14163,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.RunDecision run_decision = 153;</code>
+     * <code>.mako.v2.RunDecision run_decision = 153 [json_name = "runDecision"];</code>
      */
     public Builder mergeRunDecision(dev.ironpark.mako.v2.RunDecision value) {
       copyOnWrite();
@@ -14171,7 +14171,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.RunDecision run_decision = 153;</code>
+     * <code>.mako.v2.RunDecision run_decision = 153 [json_name = "runDecision"];</code>
      */
     public Builder clearRunDecision() {
       copyOnWrite();
@@ -14180,21 +14180,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.DecisionResult decision_result = 154;</code>
+     * <code>.mako.v2.DecisionResult decision_result = 154 [json_name = "decisionResult"];</code>
      */
     @java.lang.Override
     public boolean hasDecisionResult() {
       return instance.hasDecisionResult();
     }
     /**
-     * <code>.mako.v2.DecisionResult decision_result = 154;</code>
+     * <code>.mako.v2.DecisionResult decision_result = 154 [json_name = "decisionResult"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.DecisionResult getDecisionResult() {
       return instance.getDecisionResult();
     }
     /**
-     * <code>.mako.v2.DecisionResult decision_result = 154;</code>
+     * <code>.mako.v2.DecisionResult decision_result = 154 [json_name = "decisionResult"];</code>
      */
     public Builder setDecisionResult(dev.ironpark.mako.v2.DecisionResult value) {
       copyOnWrite();
@@ -14202,7 +14202,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.DecisionResult decision_result = 154;</code>
+     * <code>.mako.v2.DecisionResult decision_result = 154 [json_name = "decisionResult"];</code>
      */
     public Builder setDecisionResult(
         dev.ironpark.mako.v2.DecisionResult.Builder builderForValue) {
@@ -14211,7 +14211,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.DecisionResult decision_result = 154;</code>
+     * <code>.mako.v2.DecisionResult decision_result = 154 [json_name = "decisionResult"];</code>
      */
     public Builder mergeDecisionResult(dev.ironpark.mako.v2.DecisionResult value) {
       copyOnWrite();
@@ -14219,7 +14219,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.DecisionResult decision_result = 154;</code>
+     * <code>.mako.v2.DecisionResult decision_result = 154 [json_name = "decisionResult"];</code>
      */
     public Builder clearDecisionResult() {
       copyOnWrite();
@@ -14232,7 +14232,7 @@ public  final class Envelope extends
      * Peer-to-peer plugin SQLite CRDT sync (revision 43).
      * </pre>
      *
-     * <code>.mako.v2.SyncPluginDB sync_plugin_db = 155;</code>
+     * <code>.mako.v2.SyncPluginDB sync_plugin_db = 155 [json_name = "syncPluginDb"];</code>
      */
     @java.lang.Override
     public boolean hasSyncPluginDb() {
@@ -14243,7 +14243,7 @@ public  final class Envelope extends
      * Peer-to-peer plugin SQLite CRDT sync (revision 43).
      * </pre>
      *
-     * <code>.mako.v2.SyncPluginDB sync_plugin_db = 155;</code>
+     * <code>.mako.v2.SyncPluginDB sync_plugin_db = 155 [json_name = "syncPluginDb"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.SyncPluginDB getSyncPluginDb() {
@@ -14254,7 +14254,7 @@ public  final class Envelope extends
      * Peer-to-peer plugin SQLite CRDT sync (revision 43).
      * </pre>
      *
-     * <code>.mako.v2.SyncPluginDB sync_plugin_db = 155;</code>
+     * <code>.mako.v2.SyncPluginDB sync_plugin_db = 155 [json_name = "syncPluginDb"];</code>
      */
     public Builder setSyncPluginDb(dev.ironpark.mako.v2.SyncPluginDB value) {
       copyOnWrite();
@@ -14266,7 +14266,7 @@ public  final class Envelope extends
      * Peer-to-peer plugin SQLite CRDT sync (revision 43).
      * </pre>
      *
-     * <code>.mako.v2.SyncPluginDB sync_plugin_db = 155;</code>
+     * <code>.mako.v2.SyncPluginDB sync_plugin_db = 155 [json_name = "syncPluginDb"];</code>
      */
     public Builder setSyncPluginDb(
         dev.ironpark.mako.v2.SyncPluginDB.Builder builderForValue) {
@@ -14279,7 +14279,7 @@ public  final class Envelope extends
      * Peer-to-peer plugin SQLite CRDT sync (revision 43).
      * </pre>
      *
-     * <code>.mako.v2.SyncPluginDB sync_plugin_db = 155;</code>
+     * <code>.mako.v2.SyncPluginDB sync_plugin_db = 155 [json_name = "syncPluginDb"];</code>
      */
     public Builder mergeSyncPluginDb(dev.ironpark.mako.v2.SyncPluginDB value) {
       copyOnWrite();
@@ -14291,7 +14291,7 @@ public  final class Envelope extends
      * Peer-to-peer plugin SQLite CRDT sync (revision 43).
      * </pre>
      *
-     * <code>.mako.v2.SyncPluginDB sync_plugin_db = 155;</code>
+     * <code>.mako.v2.SyncPluginDB sync_plugin_db = 155 [json_name = "syncPluginDb"];</code>
      */
     public Builder clearSyncPluginDb() {
       copyOnWrite();
@@ -14300,21 +14300,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.PluginSyncBundle plugin_sync_bundle = 156;</code>
+     * <code>.mako.v2.PluginSyncBundle plugin_sync_bundle = 156 [json_name = "pluginSyncBundle"];</code>
      */
     @java.lang.Override
     public boolean hasPluginSyncBundle() {
       return instance.hasPluginSyncBundle();
     }
     /**
-     * <code>.mako.v2.PluginSyncBundle plugin_sync_bundle = 156;</code>
+     * <code>.mako.v2.PluginSyncBundle plugin_sync_bundle = 156 [json_name = "pluginSyncBundle"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.PluginSyncBundle getPluginSyncBundle() {
       return instance.getPluginSyncBundle();
     }
     /**
-     * <code>.mako.v2.PluginSyncBundle plugin_sync_bundle = 156;</code>
+     * <code>.mako.v2.PluginSyncBundle plugin_sync_bundle = 156 [json_name = "pluginSyncBundle"];</code>
      */
     public Builder setPluginSyncBundle(dev.ironpark.mako.v2.PluginSyncBundle value) {
       copyOnWrite();
@@ -14322,7 +14322,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.PluginSyncBundle plugin_sync_bundle = 156;</code>
+     * <code>.mako.v2.PluginSyncBundle plugin_sync_bundle = 156 [json_name = "pluginSyncBundle"];</code>
      */
     public Builder setPluginSyncBundle(
         dev.ironpark.mako.v2.PluginSyncBundle.Builder builderForValue) {
@@ -14331,7 +14331,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.PluginSyncBundle plugin_sync_bundle = 156;</code>
+     * <code>.mako.v2.PluginSyncBundle plugin_sync_bundle = 156 [json_name = "pluginSyncBundle"];</code>
      */
     public Builder mergePluginSyncBundle(dev.ironpark.mako.v2.PluginSyncBundle value) {
       copyOnWrite();
@@ -14339,7 +14339,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.PluginSyncBundle plugin_sync_bundle = 156;</code>
+     * <code>.mako.v2.PluginSyncBundle plugin_sync_bundle = 156 [json_name = "pluginSyncBundle"];</code>
      */
     public Builder clearPluginSyncBundle() {
       copyOnWrite();
@@ -14352,7 +14352,7 @@ public  final class Envelope extends
      * Peer-to-peer plugin config and agent config CRDT sync (revision 47).
      * </pre>
      *
-     * <code>.mako.v2.SyncPluginConfig sync_plugin_config = 157;</code>
+     * <code>.mako.v2.SyncPluginConfig sync_plugin_config = 157 [json_name = "syncPluginConfig"];</code>
      */
     @java.lang.Override
     public boolean hasSyncPluginConfig() {
@@ -14363,7 +14363,7 @@ public  final class Envelope extends
      * Peer-to-peer plugin config and agent config CRDT sync (revision 47).
      * </pre>
      *
-     * <code>.mako.v2.SyncPluginConfig sync_plugin_config = 157;</code>
+     * <code>.mako.v2.SyncPluginConfig sync_plugin_config = 157 [json_name = "syncPluginConfig"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.SyncPluginConfig getSyncPluginConfig() {
@@ -14374,7 +14374,7 @@ public  final class Envelope extends
      * Peer-to-peer plugin config and agent config CRDT sync (revision 47).
      * </pre>
      *
-     * <code>.mako.v2.SyncPluginConfig sync_plugin_config = 157;</code>
+     * <code>.mako.v2.SyncPluginConfig sync_plugin_config = 157 [json_name = "syncPluginConfig"];</code>
      */
     public Builder setSyncPluginConfig(dev.ironpark.mako.v2.SyncPluginConfig value) {
       copyOnWrite();
@@ -14386,7 +14386,7 @@ public  final class Envelope extends
      * Peer-to-peer plugin config and agent config CRDT sync (revision 47).
      * </pre>
      *
-     * <code>.mako.v2.SyncPluginConfig sync_plugin_config = 157;</code>
+     * <code>.mako.v2.SyncPluginConfig sync_plugin_config = 157 [json_name = "syncPluginConfig"];</code>
      */
     public Builder setSyncPluginConfig(
         dev.ironpark.mako.v2.SyncPluginConfig.Builder builderForValue) {
@@ -14399,7 +14399,7 @@ public  final class Envelope extends
      * Peer-to-peer plugin config and agent config CRDT sync (revision 47).
      * </pre>
      *
-     * <code>.mako.v2.SyncPluginConfig sync_plugin_config = 157;</code>
+     * <code>.mako.v2.SyncPluginConfig sync_plugin_config = 157 [json_name = "syncPluginConfig"];</code>
      */
     public Builder mergeSyncPluginConfig(dev.ironpark.mako.v2.SyncPluginConfig value) {
       copyOnWrite();
@@ -14411,7 +14411,7 @@ public  final class Envelope extends
      * Peer-to-peer plugin config and agent config CRDT sync (revision 47).
      * </pre>
      *
-     * <code>.mako.v2.SyncPluginConfig sync_plugin_config = 157;</code>
+     * <code>.mako.v2.SyncPluginConfig sync_plugin_config = 157 [json_name = "syncPluginConfig"];</code>
      */
     public Builder clearSyncPluginConfig() {
       copyOnWrite();
@@ -14420,21 +14420,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.PluginConfigSyncState plugin_config_sync_state = 158;</code>
+     * <code>.mako.v2.PluginConfigSyncState plugin_config_sync_state = 158 [json_name = "pluginConfigSyncState"];</code>
      */
     @java.lang.Override
     public boolean hasPluginConfigSyncState() {
       return instance.hasPluginConfigSyncState();
     }
     /**
-     * <code>.mako.v2.PluginConfigSyncState plugin_config_sync_state = 158;</code>
+     * <code>.mako.v2.PluginConfigSyncState plugin_config_sync_state = 158 [json_name = "pluginConfigSyncState"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.PluginConfigSyncState getPluginConfigSyncState() {
       return instance.getPluginConfigSyncState();
     }
     /**
-     * <code>.mako.v2.PluginConfigSyncState plugin_config_sync_state = 158;</code>
+     * <code>.mako.v2.PluginConfigSyncState plugin_config_sync_state = 158 [json_name = "pluginConfigSyncState"];</code>
      */
     public Builder setPluginConfigSyncState(dev.ironpark.mako.v2.PluginConfigSyncState value) {
       copyOnWrite();
@@ -14442,7 +14442,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.PluginConfigSyncState plugin_config_sync_state = 158;</code>
+     * <code>.mako.v2.PluginConfigSyncState plugin_config_sync_state = 158 [json_name = "pluginConfigSyncState"];</code>
      */
     public Builder setPluginConfigSyncState(
         dev.ironpark.mako.v2.PluginConfigSyncState.Builder builderForValue) {
@@ -14451,7 +14451,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.PluginConfigSyncState plugin_config_sync_state = 158;</code>
+     * <code>.mako.v2.PluginConfigSyncState plugin_config_sync_state = 158 [json_name = "pluginConfigSyncState"];</code>
      */
     public Builder mergePluginConfigSyncState(dev.ironpark.mako.v2.PluginConfigSyncState value) {
       copyOnWrite();
@@ -14459,7 +14459,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.PluginConfigSyncState plugin_config_sync_state = 158;</code>
+     * <code>.mako.v2.PluginConfigSyncState plugin_config_sync_state = 158 [json_name = "pluginConfigSyncState"];</code>
      */
     public Builder clearPluginConfigSyncState() {
       copyOnWrite();
@@ -14468,21 +14468,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.SyncAgentConfig sync_agent_config = 159;</code>
+     * <code>.mako.v2.SyncAgentConfig sync_agent_config = 159 [json_name = "syncAgentConfig"];</code>
      */
     @java.lang.Override
     public boolean hasSyncAgentConfig() {
       return instance.hasSyncAgentConfig();
     }
     /**
-     * <code>.mako.v2.SyncAgentConfig sync_agent_config = 159;</code>
+     * <code>.mako.v2.SyncAgentConfig sync_agent_config = 159 [json_name = "syncAgentConfig"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.SyncAgentConfig getSyncAgentConfig() {
       return instance.getSyncAgentConfig();
     }
     /**
-     * <code>.mako.v2.SyncAgentConfig sync_agent_config = 159;</code>
+     * <code>.mako.v2.SyncAgentConfig sync_agent_config = 159 [json_name = "syncAgentConfig"];</code>
      */
     public Builder setSyncAgentConfig(dev.ironpark.mako.v2.SyncAgentConfig value) {
       copyOnWrite();
@@ -14490,7 +14490,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SyncAgentConfig sync_agent_config = 159;</code>
+     * <code>.mako.v2.SyncAgentConfig sync_agent_config = 159 [json_name = "syncAgentConfig"];</code>
      */
     public Builder setSyncAgentConfig(
         dev.ironpark.mako.v2.SyncAgentConfig.Builder builderForValue) {
@@ -14499,7 +14499,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SyncAgentConfig sync_agent_config = 159;</code>
+     * <code>.mako.v2.SyncAgentConfig sync_agent_config = 159 [json_name = "syncAgentConfig"];</code>
      */
     public Builder mergeSyncAgentConfig(dev.ironpark.mako.v2.SyncAgentConfig value) {
       copyOnWrite();
@@ -14507,7 +14507,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SyncAgentConfig sync_agent_config = 159;</code>
+     * <code>.mako.v2.SyncAgentConfig sync_agent_config = 159 [json_name = "syncAgentConfig"];</code>
      */
     public Builder clearSyncAgentConfig() {
       copyOnWrite();
@@ -14516,21 +14516,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.AgentSyncState agent_sync_state = 160;</code>
+     * <code>.mako.v2.AgentSyncState agent_sync_state = 160 [json_name = "agentSyncState"];</code>
      */
     @java.lang.Override
     public boolean hasAgentSyncState() {
       return instance.hasAgentSyncState();
     }
     /**
-     * <code>.mako.v2.AgentSyncState agent_sync_state = 160;</code>
+     * <code>.mako.v2.AgentSyncState agent_sync_state = 160 [json_name = "agentSyncState"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.AgentSyncState getAgentSyncState() {
       return instance.getAgentSyncState();
     }
     /**
-     * <code>.mako.v2.AgentSyncState agent_sync_state = 160;</code>
+     * <code>.mako.v2.AgentSyncState agent_sync_state = 160 [json_name = "agentSyncState"];</code>
      */
     public Builder setAgentSyncState(dev.ironpark.mako.v2.AgentSyncState value) {
       copyOnWrite();
@@ -14538,7 +14538,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AgentSyncState agent_sync_state = 160;</code>
+     * <code>.mako.v2.AgentSyncState agent_sync_state = 160 [json_name = "agentSyncState"];</code>
      */
     public Builder setAgentSyncState(
         dev.ironpark.mako.v2.AgentSyncState.Builder builderForValue) {
@@ -14547,7 +14547,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AgentSyncState agent_sync_state = 160;</code>
+     * <code>.mako.v2.AgentSyncState agent_sync_state = 160 [json_name = "agentSyncState"];</code>
      */
     public Builder mergeAgentSyncState(dev.ironpark.mako.v2.AgentSyncState value) {
       copyOnWrite();
@@ -14555,7 +14555,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AgentSyncState agent_sync_state = 160;</code>
+     * <code>.mako.v2.AgentSyncState agent_sync_state = 160 [json_name = "agentSyncState"];</code>
      */
     public Builder clearAgentSyncState() {
       copyOnWrite();
@@ -14568,7 +14568,7 @@ public  final class Envelope extends
      * Cross-node project agent spawning and stopping (revision 48).
      * </pre>
      *
-     * <code>.mako.v2.RelaySpawnAgent relay_spawn_agent = 161;</code>
+     * <code>.mako.v2.RelaySpawnAgent relay_spawn_agent = 161 [json_name = "relaySpawnAgent"];</code>
      */
     @java.lang.Override
     public boolean hasRelaySpawnAgent() {
@@ -14579,7 +14579,7 @@ public  final class Envelope extends
      * Cross-node project agent spawning and stopping (revision 48).
      * </pre>
      *
-     * <code>.mako.v2.RelaySpawnAgent relay_spawn_agent = 161;</code>
+     * <code>.mako.v2.RelaySpawnAgent relay_spawn_agent = 161 [json_name = "relaySpawnAgent"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.RelaySpawnAgent getRelaySpawnAgent() {
@@ -14590,7 +14590,7 @@ public  final class Envelope extends
      * Cross-node project agent spawning and stopping (revision 48).
      * </pre>
      *
-     * <code>.mako.v2.RelaySpawnAgent relay_spawn_agent = 161;</code>
+     * <code>.mako.v2.RelaySpawnAgent relay_spawn_agent = 161 [json_name = "relaySpawnAgent"];</code>
      */
     public Builder setRelaySpawnAgent(dev.ironpark.mako.v2.RelaySpawnAgent value) {
       copyOnWrite();
@@ -14602,7 +14602,7 @@ public  final class Envelope extends
      * Cross-node project agent spawning and stopping (revision 48).
      * </pre>
      *
-     * <code>.mako.v2.RelaySpawnAgent relay_spawn_agent = 161;</code>
+     * <code>.mako.v2.RelaySpawnAgent relay_spawn_agent = 161 [json_name = "relaySpawnAgent"];</code>
      */
     public Builder setRelaySpawnAgent(
         dev.ironpark.mako.v2.RelaySpawnAgent.Builder builderForValue) {
@@ -14615,7 +14615,7 @@ public  final class Envelope extends
      * Cross-node project agent spawning and stopping (revision 48).
      * </pre>
      *
-     * <code>.mako.v2.RelaySpawnAgent relay_spawn_agent = 161;</code>
+     * <code>.mako.v2.RelaySpawnAgent relay_spawn_agent = 161 [json_name = "relaySpawnAgent"];</code>
      */
     public Builder mergeRelaySpawnAgent(dev.ironpark.mako.v2.RelaySpawnAgent value) {
       copyOnWrite();
@@ -14627,7 +14627,7 @@ public  final class Envelope extends
      * Cross-node project agent spawning and stopping (revision 48).
      * </pre>
      *
-     * <code>.mako.v2.RelaySpawnAgent relay_spawn_agent = 161;</code>
+     * <code>.mako.v2.RelaySpawnAgent relay_spawn_agent = 161 [json_name = "relaySpawnAgent"];</code>
      */
     public Builder clearRelaySpawnAgent() {
       copyOnWrite();
@@ -14636,21 +14636,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.RelayStopAgent relay_stop_agent = 162;</code>
+     * <code>.mako.v2.RelayStopAgent relay_stop_agent = 162 [json_name = "relayStopAgent"];</code>
      */
     @java.lang.Override
     public boolean hasRelayStopAgent() {
       return instance.hasRelayStopAgent();
     }
     /**
-     * <code>.mako.v2.RelayStopAgent relay_stop_agent = 162;</code>
+     * <code>.mako.v2.RelayStopAgent relay_stop_agent = 162 [json_name = "relayStopAgent"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.RelayStopAgent getRelayStopAgent() {
       return instance.getRelayStopAgent();
     }
     /**
-     * <code>.mako.v2.RelayStopAgent relay_stop_agent = 162;</code>
+     * <code>.mako.v2.RelayStopAgent relay_stop_agent = 162 [json_name = "relayStopAgent"];</code>
      */
     public Builder setRelayStopAgent(dev.ironpark.mako.v2.RelayStopAgent value) {
       copyOnWrite();
@@ -14658,7 +14658,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.RelayStopAgent relay_stop_agent = 162;</code>
+     * <code>.mako.v2.RelayStopAgent relay_stop_agent = 162 [json_name = "relayStopAgent"];</code>
      */
     public Builder setRelayStopAgent(
         dev.ironpark.mako.v2.RelayStopAgent.Builder builderForValue) {
@@ -14667,7 +14667,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.RelayStopAgent relay_stop_agent = 162;</code>
+     * <code>.mako.v2.RelayStopAgent relay_stop_agent = 162 [json_name = "relayStopAgent"];</code>
      */
     public Builder mergeRelayStopAgent(dev.ironpark.mako.v2.RelayStopAgent value) {
       copyOnWrite();
@@ -14675,7 +14675,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.RelayStopAgent relay_stop_agent = 162;</code>
+     * <code>.mako.v2.RelayStopAgent relay_stop_agent = 162 [json_name = "relayStopAgent"];</code>
      */
     public Builder clearRelayStopAgent() {
       copyOnWrite();
@@ -14688,7 +14688,7 @@ public  final class Envelope extends
      * Session-independent account usage/quotas and conversation rewind (revision 50).
      * </pre>
      *
-     * <code>.mako.v2.ReadAccountUsage read_account_usage = 163;</code>
+     * <code>.mako.v2.ReadAccountUsage read_account_usage = 163 [json_name = "readAccountUsage"];</code>
      */
     @java.lang.Override
     public boolean hasReadAccountUsage() {
@@ -14699,7 +14699,7 @@ public  final class Envelope extends
      * Session-independent account usage/quotas and conversation rewind (revision 50).
      * </pre>
      *
-     * <code>.mako.v2.ReadAccountUsage read_account_usage = 163;</code>
+     * <code>.mako.v2.ReadAccountUsage read_account_usage = 163 [json_name = "readAccountUsage"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.ReadAccountUsage getReadAccountUsage() {
@@ -14710,7 +14710,7 @@ public  final class Envelope extends
      * Session-independent account usage/quotas and conversation rewind (revision 50).
      * </pre>
      *
-     * <code>.mako.v2.ReadAccountUsage read_account_usage = 163;</code>
+     * <code>.mako.v2.ReadAccountUsage read_account_usage = 163 [json_name = "readAccountUsage"];</code>
      */
     public Builder setReadAccountUsage(dev.ironpark.mako.v2.ReadAccountUsage value) {
       copyOnWrite();
@@ -14722,7 +14722,7 @@ public  final class Envelope extends
      * Session-independent account usage/quotas and conversation rewind (revision 50).
      * </pre>
      *
-     * <code>.mako.v2.ReadAccountUsage read_account_usage = 163;</code>
+     * <code>.mako.v2.ReadAccountUsage read_account_usage = 163 [json_name = "readAccountUsage"];</code>
      */
     public Builder setReadAccountUsage(
         dev.ironpark.mako.v2.ReadAccountUsage.Builder builderForValue) {
@@ -14735,7 +14735,7 @@ public  final class Envelope extends
      * Session-independent account usage/quotas and conversation rewind (revision 50).
      * </pre>
      *
-     * <code>.mako.v2.ReadAccountUsage read_account_usage = 163;</code>
+     * <code>.mako.v2.ReadAccountUsage read_account_usage = 163 [json_name = "readAccountUsage"];</code>
      */
     public Builder mergeReadAccountUsage(dev.ironpark.mako.v2.ReadAccountUsage value) {
       copyOnWrite();
@@ -14747,7 +14747,7 @@ public  final class Envelope extends
      * Session-independent account usage/quotas and conversation rewind (revision 50).
      * </pre>
      *
-     * <code>.mako.v2.ReadAccountUsage read_account_usage = 163;</code>
+     * <code>.mako.v2.ReadAccountUsage read_account_usage = 163 [json_name = "readAccountUsage"];</code>
      */
     public Builder clearReadAccountUsage() {
       copyOnWrite();
@@ -14756,21 +14756,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.AccountUsage account_usage = 164;</code>
+     * <code>.mako.v2.AccountUsage account_usage = 164 [json_name = "accountUsage"];</code>
      */
     @java.lang.Override
     public boolean hasAccountUsage() {
       return instance.hasAccountUsage();
     }
     /**
-     * <code>.mako.v2.AccountUsage account_usage = 164;</code>
+     * <code>.mako.v2.AccountUsage account_usage = 164 [json_name = "accountUsage"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.AccountUsage getAccountUsage() {
       return instance.getAccountUsage();
     }
     /**
-     * <code>.mako.v2.AccountUsage account_usage = 164;</code>
+     * <code>.mako.v2.AccountUsage account_usage = 164 [json_name = "accountUsage"];</code>
      */
     public Builder setAccountUsage(dev.ironpark.mako.v2.AccountUsage value) {
       copyOnWrite();
@@ -14778,7 +14778,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AccountUsage account_usage = 164;</code>
+     * <code>.mako.v2.AccountUsage account_usage = 164 [json_name = "accountUsage"];</code>
      */
     public Builder setAccountUsage(
         dev.ironpark.mako.v2.AccountUsage.Builder builderForValue) {
@@ -14787,7 +14787,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AccountUsage account_usage = 164;</code>
+     * <code>.mako.v2.AccountUsage account_usage = 164 [json_name = "accountUsage"];</code>
      */
     public Builder mergeAccountUsage(dev.ironpark.mako.v2.AccountUsage value) {
       copyOnWrite();
@@ -14795,7 +14795,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.AccountUsage account_usage = 164;</code>
+     * <code>.mako.v2.AccountUsage account_usage = 164 [json_name = "accountUsage"];</code>
      */
     public Builder clearAccountUsage() {
       copyOnWrite();
@@ -14804,21 +14804,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.RewindSession rewind_session = 165;</code>
+     * <code>.mako.v2.RewindSession rewind_session = 165 [json_name = "rewindSession"];</code>
      */
     @java.lang.Override
     public boolean hasRewindSession() {
       return instance.hasRewindSession();
     }
     /**
-     * <code>.mako.v2.RewindSession rewind_session = 165;</code>
+     * <code>.mako.v2.RewindSession rewind_session = 165 [json_name = "rewindSession"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.RewindSession getRewindSession() {
       return instance.getRewindSession();
     }
     /**
-     * <code>.mako.v2.RewindSession rewind_session = 165;</code>
+     * <code>.mako.v2.RewindSession rewind_session = 165 [json_name = "rewindSession"];</code>
      */
     public Builder setRewindSession(dev.ironpark.mako.v2.RewindSession value) {
       copyOnWrite();
@@ -14826,7 +14826,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.RewindSession rewind_session = 165;</code>
+     * <code>.mako.v2.RewindSession rewind_session = 165 [json_name = "rewindSession"];</code>
      */
     public Builder setRewindSession(
         dev.ironpark.mako.v2.RewindSession.Builder builderForValue) {
@@ -14835,7 +14835,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.RewindSession rewind_session = 165;</code>
+     * <code>.mako.v2.RewindSession rewind_session = 165 [json_name = "rewindSession"];</code>
      */
     public Builder mergeRewindSession(dev.ironpark.mako.v2.RewindSession value) {
       copyOnWrite();
@@ -14843,7 +14843,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.RewindSession rewind_session = 165;</code>
+     * <code>.mako.v2.RewindSession rewind_session = 165 [json_name = "rewindSession"];</code>
      */
     public Builder clearRewindSession() {
       copyOnWrite();
@@ -14856,7 +14856,7 @@ public  final class Envelope extends
      * Unified agent goal status control (revision 51).
      * </pre>
      *
-     * <code>.mako.v2.GoalAction goal_action = 166;</code>
+     * <code>.mako.v2.GoalAction goal_action = 166 [json_name = "goalAction"];</code>
      */
     @java.lang.Override
     public boolean hasGoalAction() {
@@ -14867,7 +14867,7 @@ public  final class Envelope extends
      * Unified agent goal status control (revision 51).
      * </pre>
      *
-     * <code>.mako.v2.GoalAction goal_action = 166;</code>
+     * <code>.mako.v2.GoalAction goal_action = 166 [json_name = "goalAction"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.GoalAction getGoalAction() {
@@ -14878,7 +14878,7 @@ public  final class Envelope extends
      * Unified agent goal status control (revision 51).
      * </pre>
      *
-     * <code>.mako.v2.GoalAction goal_action = 166;</code>
+     * <code>.mako.v2.GoalAction goal_action = 166 [json_name = "goalAction"];</code>
      */
     public Builder setGoalAction(dev.ironpark.mako.v2.GoalAction value) {
       copyOnWrite();
@@ -14890,7 +14890,7 @@ public  final class Envelope extends
      * Unified agent goal status control (revision 51).
      * </pre>
      *
-     * <code>.mako.v2.GoalAction goal_action = 166;</code>
+     * <code>.mako.v2.GoalAction goal_action = 166 [json_name = "goalAction"];</code>
      */
     public Builder setGoalAction(
         dev.ironpark.mako.v2.GoalAction.Builder builderForValue) {
@@ -14903,7 +14903,7 @@ public  final class Envelope extends
      * Unified agent goal status control (revision 51).
      * </pre>
      *
-     * <code>.mako.v2.GoalAction goal_action = 166;</code>
+     * <code>.mako.v2.GoalAction goal_action = 166 [json_name = "goalAction"];</code>
      */
     public Builder mergeGoalAction(dev.ironpark.mako.v2.GoalAction value) {
       copyOnWrite();
@@ -14915,7 +14915,7 @@ public  final class Envelope extends
      * Unified agent goal status control (revision 51).
      * </pre>
      *
-     * <code>.mako.v2.GoalAction goal_action = 166;</code>
+     * <code>.mako.v2.GoalAction goal_action = 166 [json_name = "goalAction"];</code>
      */
     public Builder clearGoalAction() {
       copyOnWrite();
@@ -14928,7 +14928,7 @@ public  final class Envelope extends
      * A node's routines: scheduled and Forge-triggered runs (revision 53).
      * </pre>
      *
-     * <code>.mako.v2.ListRoutines list_routines = 167;</code>
+     * <code>.mako.v2.ListRoutines list_routines = 167 [json_name = "listRoutines"];</code>
      */
     @java.lang.Override
     public boolean hasListRoutines() {
@@ -14939,7 +14939,7 @@ public  final class Envelope extends
      * A node's routines: scheduled and Forge-triggered runs (revision 53).
      * </pre>
      *
-     * <code>.mako.v2.ListRoutines list_routines = 167;</code>
+     * <code>.mako.v2.ListRoutines list_routines = 167 [json_name = "listRoutines"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.ListRoutines getListRoutines() {
@@ -14950,7 +14950,7 @@ public  final class Envelope extends
      * A node's routines: scheduled and Forge-triggered runs (revision 53).
      * </pre>
      *
-     * <code>.mako.v2.ListRoutines list_routines = 167;</code>
+     * <code>.mako.v2.ListRoutines list_routines = 167 [json_name = "listRoutines"];</code>
      */
     public Builder setListRoutines(dev.ironpark.mako.v2.ListRoutines value) {
       copyOnWrite();
@@ -14962,7 +14962,7 @@ public  final class Envelope extends
      * A node's routines: scheduled and Forge-triggered runs (revision 53).
      * </pre>
      *
-     * <code>.mako.v2.ListRoutines list_routines = 167;</code>
+     * <code>.mako.v2.ListRoutines list_routines = 167 [json_name = "listRoutines"];</code>
      */
     public Builder setListRoutines(
         dev.ironpark.mako.v2.ListRoutines.Builder builderForValue) {
@@ -14975,7 +14975,7 @@ public  final class Envelope extends
      * A node's routines: scheduled and Forge-triggered runs (revision 53).
      * </pre>
      *
-     * <code>.mako.v2.ListRoutines list_routines = 167;</code>
+     * <code>.mako.v2.ListRoutines list_routines = 167 [json_name = "listRoutines"];</code>
      */
     public Builder mergeListRoutines(dev.ironpark.mako.v2.ListRoutines value) {
       copyOnWrite();
@@ -14987,7 +14987,7 @@ public  final class Envelope extends
      * A node's routines: scheduled and Forge-triggered runs (revision 53).
      * </pre>
      *
-     * <code>.mako.v2.ListRoutines list_routines = 167;</code>
+     * <code>.mako.v2.ListRoutines list_routines = 167 [json_name = "listRoutines"];</code>
      */
     public Builder clearListRoutines() {
       copyOnWrite();
@@ -14996,21 +14996,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Routines routines = 168;</code>
+     * <code>.mako.v2.Routines routines = 168 [json_name = "routines"];</code>
      */
     @java.lang.Override
     public boolean hasRoutines() {
       return instance.hasRoutines();
     }
     /**
-     * <code>.mako.v2.Routines routines = 168;</code>
+     * <code>.mako.v2.Routines routines = 168 [json_name = "routines"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Routines getRoutines() {
       return instance.getRoutines();
     }
     /**
-     * <code>.mako.v2.Routines routines = 168;</code>
+     * <code>.mako.v2.Routines routines = 168 [json_name = "routines"];</code>
      */
     public Builder setRoutines(dev.ironpark.mako.v2.Routines value) {
       copyOnWrite();
@@ -15018,7 +15018,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Routines routines = 168;</code>
+     * <code>.mako.v2.Routines routines = 168 [json_name = "routines"];</code>
      */
     public Builder setRoutines(
         dev.ironpark.mako.v2.Routines.Builder builderForValue) {
@@ -15027,7 +15027,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Routines routines = 168;</code>
+     * <code>.mako.v2.Routines routines = 168 [json_name = "routines"];</code>
      */
     public Builder mergeRoutines(dev.ironpark.mako.v2.Routines value) {
       copyOnWrite();
@@ -15035,7 +15035,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Routines routines = 168;</code>
+     * <code>.mako.v2.Routines routines = 168 [json_name = "routines"];</code>
      */
     public Builder clearRoutines() {
       copyOnWrite();
@@ -15044,21 +15044,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.RoutineAction routine_action = 169;</code>
+     * <code>.mako.v2.RoutineAction routine_action = 169 [json_name = "routineAction"];</code>
      */
     @java.lang.Override
     public boolean hasRoutineAction() {
       return instance.hasRoutineAction();
     }
     /**
-     * <code>.mako.v2.RoutineAction routine_action = 169;</code>
+     * <code>.mako.v2.RoutineAction routine_action = 169 [json_name = "routineAction"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.RoutineAction getRoutineAction() {
       return instance.getRoutineAction();
     }
     /**
-     * <code>.mako.v2.RoutineAction routine_action = 169;</code>
+     * <code>.mako.v2.RoutineAction routine_action = 169 [json_name = "routineAction"];</code>
      */
     public Builder setRoutineAction(dev.ironpark.mako.v2.RoutineAction value) {
       copyOnWrite();
@@ -15066,7 +15066,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.RoutineAction routine_action = 169;</code>
+     * <code>.mako.v2.RoutineAction routine_action = 169 [json_name = "routineAction"];</code>
      */
     public Builder setRoutineAction(
         dev.ironpark.mako.v2.RoutineAction.Builder builderForValue) {
@@ -15075,7 +15075,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.RoutineAction routine_action = 169;</code>
+     * <code>.mako.v2.RoutineAction routine_action = 169 [json_name = "routineAction"];</code>
      */
     public Builder mergeRoutineAction(dev.ironpark.mako.v2.RoutineAction value) {
       copyOnWrite();
@@ -15083,7 +15083,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.RoutineAction routine_action = 169;</code>
+     * <code>.mako.v2.RoutineAction routine_action = 169 [json_name = "routineAction"];</code>
      */
     public Builder clearRoutineAction() {
       copyOnWrite();
@@ -15096,7 +15096,7 @@ public  final class Envelope extends
      * The session host: subscriptions and actions (revision 54).
      * </pre>
      *
-     * <code>.mako.v2.SubscribeSession subscribe_session = 170;</code>
+     * <code>.mako.v2.SubscribeSession subscribe_session = 170 [json_name = "subscribeSession"];</code>
      */
     @java.lang.Override
     public boolean hasSubscribeSession() {
@@ -15107,7 +15107,7 @@ public  final class Envelope extends
      * The session host: subscriptions and actions (revision 54).
      * </pre>
      *
-     * <code>.mako.v2.SubscribeSession subscribe_session = 170;</code>
+     * <code>.mako.v2.SubscribeSession subscribe_session = 170 [json_name = "subscribeSession"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.SubscribeSession getSubscribeSession() {
@@ -15118,7 +15118,7 @@ public  final class Envelope extends
      * The session host: subscriptions and actions (revision 54).
      * </pre>
      *
-     * <code>.mako.v2.SubscribeSession subscribe_session = 170;</code>
+     * <code>.mako.v2.SubscribeSession subscribe_session = 170 [json_name = "subscribeSession"];</code>
      */
     public Builder setSubscribeSession(dev.ironpark.mako.v2.SubscribeSession value) {
       copyOnWrite();
@@ -15130,7 +15130,7 @@ public  final class Envelope extends
      * The session host: subscriptions and actions (revision 54).
      * </pre>
      *
-     * <code>.mako.v2.SubscribeSession subscribe_session = 170;</code>
+     * <code>.mako.v2.SubscribeSession subscribe_session = 170 [json_name = "subscribeSession"];</code>
      */
     public Builder setSubscribeSession(
         dev.ironpark.mako.v2.SubscribeSession.Builder builderForValue) {
@@ -15143,7 +15143,7 @@ public  final class Envelope extends
      * The session host: subscriptions and actions (revision 54).
      * </pre>
      *
-     * <code>.mako.v2.SubscribeSession subscribe_session = 170;</code>
+     * <code>.mako.v2.SubscribeSession subscribe_session = 170 [json_name = "subscribeSession"];</code>
      */
     public Builder mergeSubscribeSession(dev.ironpark.mako.v2.SubscribeSession value) {
       copyOnWrite();
@@ -15155,7 +15155,7 @@ public  final class Envelope extends
      * The session host: subscriptions and actions (revision 54).
      * </pre>
      *
-     * <code>.mako.v2.SubscribeSession subscribe_session = 170;</code>
+     * <code>.mako.v2.SubscribeSession subscribe_session = 170 [json_name = "subscribeSession"];</code>
      */
     public Builder clearSubscribeSession() {
       copyOnWrite();
@@ -15164,21 +15164,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.HostSubscribed host_subscribed = 171;</code>
+     * <code>.mako.v2.HostSubscribed host_subscribed = 171 [json_name = "hostSubscribed"];</code>
      */
     @java.lang.Override
     public boolean hasHostSubscribed() {
       return instance.hasHostSubscribed();
     }
     /**
-     * <code>.mako.v2.HostSubscribed host_subscribed = 171;</code>
+     * <code>.mako.v2.HostSubscribed host_subscribed = 171 [json_name = "hostSubscribed"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.HostSubscribed getHostSubscribed() {
       return instance.getHostSubscribed();
     }
     /**
-     * <code>.mako.v2.HostSubscribed host_subscribed = 171;</code>
+     * <code>.mako.v2.HostSubscribed host_subscribed = 171 [json_name = "hostSubscribed"];</code>
      */
     public Builder setHostSubscribed(dev.ironpark.mako.v2.HostSubscribed value) {
       copyOnWrite();
@@ -15186,7 +15186,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.HostSubscribed host_subscribed = 171;</code>
+     * <code>.mako.v2.HostSubscribed host_subscribed = 171 [json_name = "hostSubscribed"];</code>
      */
     public Builder setHostSubscribed(
         dev.ironpark.mako.v2.HostSubscribed.Builder builderForValue) {
@@ -15195,7 +15195,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.HostSubscribed host_subscribed = 171;</code>
+     * <code>.mako.v2.HostSubscribed host_subscribed = 171 [json_name = "hostSubscribed"];</code>
      */
     public Builder mergeHostSubscribed(dev.ironpark.mako.v2.HostSubscribed value) {
       copyOnWrite();
@@ -15203,7 +15203,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.HostSubscribed host_subscribed = 171;</code>
+     * <code>.mako.v2.HostSubscribed host_subscribed = 171 [json_name = "hostSubscribed"];</code>
      */
     public Builder clearHostSubscribed() {
       copyOnWrite();
@@ -15212,21 +15212,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.HostEvent host_event = 172;</code>
+     * <code>.mako.v2.HostEvent host_event = 172 [json_name = "hostEvent"];</code>
      */
     @java.lang.Override
     public boolean hasHostEvent() {
       return instance.hasHostEvent();
     }
     /**
-     * <code>.mako.v2.HostEvent host_event = 172;</code>
+     * <code>.mako.v2.HostEvent host_event = 172 [json_name = "hostEvent"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.HostEvent getHostEvent() {
       return instance.getHostEvent();
     }
     /**
-     * <code>.mako.v2.HostEvent host_event = 172;</code>
+     * <code>.mako.v2.HostEvent host_event = 172 [json_name = "hostEvent"];</code>
      */
     public Builder setHostEvent(dev.ironpark.mako.v2.HostEvent value) {
       copyOnWrite();
@@ -15234,7 +15234,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.HostEvent host_event = 172;</code>
+     * <code>.mako.v2.HostEvent host_event = 172 [json_name = "hostEvent"];</code>
      */
     public Builder setHostEvent(
         dev.ironpark.mako.v2.HostEvent.Builder builderForValue) {
@@ -15243,7 +15243,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.HostEvent host_event = 172;</code>
+     * <code>.mako.v2.HostEvent host_event = 172 [json_name = "hostEvent"];</code>
      */
     public Builder mergeHostEvent(dev.ironpark.mako.v2.HostEvent value) {
       copyOnWrite();
@@ -15251,7 +15251,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.HostEvent host_event = 172;</code>
+     * <code>.mako.v2.HostEvent host_event = 172 [json_name = "hostEvent"];</code>
      */
     public Builder clearHostEvent() {
       copyOnWrite();
@@ -15260,21 +15260,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.SessionAction session_action = 173;</code>
+     * <code>.mako.v2.SessionAction session_action = 173 [json_name = "sessionAction"];</code>
      */
     @java.lang.Override
     public boolean hasSessionAction() {
       return instance.hasSessionAction();
     }
     /**
-     * <code>.mako.v2.SessionAction session_action = 173;</code>
+     * <code>.mako.v2.SessionAction session_action = 173 [json_name = "sessionAction"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.SessionAction getSessionAction() {
       return instance.getSessionAction();
     }
     /**
-     * <code>.mako.v2.SessionAction session_action = 173;</code>
+     * <code>.mako.v2.SessionAction session_action = 173 [json_name = "sessionAction"];</code>
      */
     public Builder setSessionAction(dev.ironpark.mako.v2.SessionAction value) {
       copyOnWrite();
@@ -15282,7 +15282,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SessionAction session_action = 173;</code>
+     * <code>.mako.v2.SessionAction session_action = 173 [json_name = "sessionAction"];</code>
      */
     public Builder setSessionAction(
         dev.ironpark.mako.v2.SessionAction.Builder builderForValue) {
@@ -15291,7 +15291,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SessionAction session_action = 173;</code>
+     * <code>.mako.v2.SessionAction session_action = 173 [json_name = "sessionAction"];</code>
      */
     public Builder mergeSessionAction(dev.ironpark.mako.v2.SessionAction value) {
       copyOnWrite();
@@ -15299,7 +15299,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SessionAction session_action = 173;</code>
+     * <code>.mako.v2.SessionAction session_action = 173 [json_name = "sessionAction"];</code>
      */
     public Builder clearSessionAction() {
       copyOnWrite();
@@ -15308,21 +15308,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.SessionActionResult session_action_result = 174;</code>
+     * <code>.mako.v2.SessionActionResult session_action_result = 174 [json_name = "sessionActionResult"];</code>
      */
     @java.lang.Override
     public boolean hasSessionActionResult() {
       return instance.hasSessionActionResult();
     }
     /**
-     * <code>.mako.v2.SessionActionResult session_action_result = 174;</code>
+     * <code>.mako.v2.SessionActionResult session_action_result = 174 [json_name = "sessionActionResult"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.SessionActionResult getSessionActionResult() {
       return instance.getSessionActionResult();
     }
     /**
-     * <code>.mako.v2.SessionActionResult session_action_result = 174;</code>
+     * <code>.mako.v2.SessionActionResult session_action_result = 174 [json_name = "sessionActionResult"];</code>
      */
     public Builder setSessionActionResult(dev.ironpark.mako.v2.SessionActionResult value) {
       copyOnWrite();
@@ -15330,7 +15330,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SessionActionResult session_action_result = 174;</code>
+     * <code>.mako.v2.SessionActionResult session_action_result = 174 [json_name = "sessionActionResult"];</code>
      */
     public Builder setSessionActionResult(
         dev.ironpark.mako.v2.SessionActionResult.Builder builderForValue) {
@@ -15339,7 +15339,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SessionActionResult session_action_result = 174;</code>
+     * <code>.mako.v2.SessionActionResult session_action_result = 174 [json_name = "sessionActionResult"];</code>
      */
     public Builder mergeSessionActionResult(dev.ironpark.mako.v2.SessionActionResult value) {
       copyOnWrite();
@@ -15347,7 +15347,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SessionActionResult session_action_result = 174;</code>
+     * <code>.mako.v2.SessionActionResult session_action_result = 174 [json_name = "sessionActionResult"];</code>
      */
     public Builder clearSessionActionResult() {
       copyOnWrite();
@@ -15361,7 +15361,7 @@ public  final class Envelope extends
      * (revision 56).
      * </pre>
      *
-     * <code>.mako.v2.ListPolicies list_policies = 175;</code>
+     * <code>.mako.v2.ListPolicies list_policies = 175 [json_name = "listPolicies"];</code>
      */
     @java.lang.Override
     public boolean hasListPolicies() {
@@ -15373,7 +15373,7 @@ public  final class Envelope extends
      * (revision 56).
      * </pre>
      *
-     * <code>.mako.v2.ListPolicies list_policies = 175;</code>
+     * <code>.mako.v2.ListPolicies list_policies = 175 [json_name = "listPolicies"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.ListPolicies getListPolicies() {
@@ -15385,7 +15385,7 @@ public  final class Envelope extends
      * (revision 56).
      * </pre>
      *
-     * <code>.mako.v2.ListPolicies list_policies = 175;</code>
+     * <code>.mako.v2.ListPolicies list_policies = 175 [json_name = "listPolicies"];</code>
      */
     public Builder setListPolicies(dev.ironpark.mako.v2.ListPolicies value) {
       copyOnWrite();
@@ -15398,7 +15398,7 @@ public  final class Envelope extends
      * (revision 56).
      * </pre>
      *
-     * <code>.mako.v2.ListPolicies list_policies = 175;</code>
+     * <code>.mako.v2.ListPolicies list_policies = 175 [json_name = "listPolicies"];</code>
      */
     public Builder setListPolicies(
         dev.ironpark.mako.v2.ListPolicies.Builder builderForValue) {
@@ -15412,7 +15412,7 @@ public  final class Envelope extends
      * (revision 56).
      * </pre>
      *
-     * <code>.mako.v2.ListPolicies list_policies = 175;</code>
+     * <code>.mako.v2.ListPolicies list_policies = 175 [json_name = "listPolicies"];</code>
      */
     public Builder mergeListPolicies(dev.ironpark.mako.v2.ListPolicies value) {
       copyOnWrite();
@@ -15425,7 +15425,7 @@ public  final class Envelope extends
      * (revision 56).
      * </pre>
      *
-     * <code>.mako.v2.ListPolicies list_policies = 175;</code>
+     * <code>.mako.v2.ListPolicies list_policies = 175 [json_name = "listPolicies"];</code>
      */
     public Builder clearListPolicies() {
       copyOnWrite();
@@ -15434,21 +15434,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.SetPolicies set_policies = 176;</code>
+     * <code>.mako.v2.SetPolicies set_policies = 176 [json_name = "setPolicies"];</code>
      */
     @java.lang.Override
     public boolean hasSetPolicies() {
       return instance.hasSetPolicies();
     }
     /**
-     * <code>.mako.v2.SetPolicies set_policies = 176;</code>
+     * <code>.mako.v2.SetPolicies set_policies = 176 [json_name = "setPolicies"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.SetPolicies getSetPolicies() {
       return instance.getSetPolicies();
     }
     /**
-     * <code>.mako.v2.SetPolicies set_policies = 176;</code>
+     * <code>.mako.v2.SetPolicies set_policies = 176 [json_name = "setPolicies"];</code>
      */
     public Builder setSetPolicies(dev.ironpark.mako.v2.SetPolicies value) {
       copyOnWrite();
@@ -15456,7 +15456,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SetPolicies set_policies = 176;</code>
+     * <code>.mako.v2.SetPolicies set_policies = 176 [json_name = "setPolicies"];</code>
      */
     public Builder setSetPolicies(
         dev.ironpark.mako.v2.SetPolicies.Builder builderForValue) {
@@ -15465,7 +15465,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SetPolicies set_policies = 176;</code>
+     * <code>.mako.v2.SetPolicies set_policies = 176 [json_name = "setPolicies"];</code>
      */
     public Builder mergeSetPolicies(dev.ironpark.mako.v2.SetPolicies value) {
       copyOnWrite();
@@ -15473,7 +15473,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SetPolicies set_policies = 176;</code>
+     * <code>.mako.v2.SetPolicies set_policies = 176 [json_name = "setPolicies"];</code>
      */
     public Builder clearSetPolicies() {
       copyOnWrite();
@@ -15482,21 +15482,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.Policies policies = 177;</code>
+     * <code>.mako.v2.Policies policies = 177 [json_name = "policies"];</code>
      */
     @java.lang.Override
     public boolean hasPolicies() {
       return instance.hasPolicies();
     }
     /**
-     * <code>.mako.v2.Policies policies = 177;</code>
+     * <code>.mako.v2.Policies policies = 177 [json_name = "policies"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Policies getPolicies() {
       return instance.getPolicies();
     }
     /**
-     * <code>.mako.v2.Policies policies = 177;</code>
+     * <code>.mako.v2.Policies policies = 177 [json_name = "policies"];</code>
      */
     public Builder setPolicies(dev.ironpark.mako.v2.Policies value) {
       copyOnWrite();
@@ -15504,7 +15504,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Policies policies = 177;</code>
+     * <code>.mako.v2.Policies policies = 177 [json_name = "policies"];</code>
      */
     public Builder setPolicies(
         dev.ironpark.mako.v2.Policies.Builder builderForValue) {
@@ -15513,7 +15513,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Policies policies = 177;</code>
+     * <code>.mako.v2.Policies policies = 177 [json_name = "policies"];</code>
      */
     public Builder mergePolicies(dev.ironpark.mako.v2.Policies value) {
       copyOnWrite();
@@ -15521,7 +15521,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.Policies policies = 177;</code>
+     * <code>.mako.v2.Policies policies = 177 [json_name = "policies"];</code>
      */
     public Builder clearPolicies() {
       copyOnWrite();
@@ -15534,7 +15534,7 @@ public  final class Envelope extends
      * The user's trust in repositories' command files (revision 55).
      * </pre>
      *
-     * <code>.mako.v2.RepoTrust repo_trust = 178;</code>
+     * <code>.mako.v2.RepoTrust repo_trust = 178 [json_name = "repoTrust"];</code>
      */
     @java.lang.Override
     public boolean hasRepoTrust() {
@@ -15545,7 +15545,7 @@ public  final class Envelope extends
      * The user's trust in repositories' command files (revision 55).
      * </pre>
      *
-     * <code>.mako.v2.RepoTrust repo_trust = 178;</code>
+     * <code>.mako.v2.RepoTrust repo_trust = 178 [json_name = "repoTrust"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.RepoTrust getRepoTrust() {
@@ -15556,7 +15556,7 @@ public  final class Envelope extends
      * The user's trust in repositories' command files (revision 55).
      * </pre>
      *
-     * <code>.mako.v2.RepoTrust repo_trust = 178;</code>
+     * <code>.mako.v2.RepoTrust repo_trust = 178 [json_name = "repoTrust"];</code>
      */
     public Builder setRepoTrust(dev.ironpark.mako.v2.RepoTrust value) {
       copyOnWrite();
@@ -15568,7 +15568,7 @@ public  final class Envelope extends
      * The user's trust in repositories' command files (revision 55).
      * </pre>
      *
-     * <code>.mako.v2.RepoTrust repo_trust = 178;</code>
+     * <code>.mako.v2.RepoTrust repo_trust = 178 [json_name = "repoTrust"];</code>
      */
     public Builder setRepoTrust(
         dev.ironpark.mako.v2.RepoTrust.Builder builderForValue) {
@@ -15581,7 +15581,7 @@ public  final class Envelope extends
      * The user's trust in repositories' command files (revision 55).
      * </pre>
      *
-     * <code>.mako.v2.RepoTrust repo_trust = 178;</code>
+     * <code>.mako.v2.RepoTrust repo_trust = 178 [json_name = "repoTrust"];</code>
      */
     public Builder mergeRepoTrust(dev.ironpark.mako.v2.RepoTrust value) {
       copyOnWrite();
@@ -15593,7 +15593,7 @@ public  final class Envelope extends
      * The user's trust in repositories' command files (revision 55).
      * </pre>
      *
-     * <code>.mako.v2.RepoTrust repo_trust = 178;</code>
+     * <code>.mako.v2.RepoTrust repo_trust = 178 [json_name = "repoTrust"];</code>
      */
     public Builder clearRepoTrust() {
       copyOnWrite();
@@ -15602,21 +15602,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179;</code>
+     * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179 [json_name = "repoTrustInfo"];</code>
      */
     @java.lang.Override
     public boolean hasRepoTrustInfo() {
       return instance.hasRepoTrustInfo();
     }
     /**
-     * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179;</code>
+     * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179 [json_name = "repoTrustInfo"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.RepoTrustInfo getRepoTrustInfo() {
       return instance.getRepoTrustInfo();
     }
     /**
-     * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179;</code>
+     * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179 [json_name = "repoTrustInfo"];</code>
      */
     public Builder setRepoTrustInfo(dev.ironpark.mako.v2.RepoTrustInfo value) {
       copyOnWrite();
@@ -15624,7 +15624,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179;</code>
+     * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179 [json_name = "repoTrustInfo"];</code>
      */
     public Builder setRepoTrustInfo(
         dev.ironpark.mako.v2.RepoTrustInfo.Builder builderForValue) {
@@ -15633,7 +15633,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179;</code>
+     * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179 [json_name = "repoTrustInfo"];</code>
      */
     public Builder mergeRepoTrustInfo(dev.ironpark.mako.v2.RepoTrustInfo value) {
       copyOnWrite();
@@ -15641,7 +15641,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179;</code>
+     * <code>.mako.v2.RepoTrustInfo repo_trust_info = 179 [json_name = "repoTrustInfo"];</code>
      */
     public Builder clearRepoTrustInfo() {
       copyOnWrite();
@@ -15654,7 +15654,7 @@ public  final class Envelope extends
      * Side questions (/btw) asked without interrupting a turn (revision 57).
      * </pre>
      *
-     * <code>.mako.v2.AskSideQuestion ask_side_question = 180;</code>
+     * <code>.mako.v2.AskSideQuestion ask_side_question = 180 [json_name = "askSideQuestion"];</code>
      */
     @java.lang.Override
     public boolean hasAskSideQuestion() {
@@ -15665,7 +15665,7 @@ public  final class Envelope extends
      * Side questions (/btw) asked without interrupting a turn (revision 57).
      * </pre>
      *
-     * <code>.mako.v2.AskSideQuestion ask_side_question = 180;</code>
+     * <code>.mako.v2.AskSideQuestion ask_side_question = 180 [json_name = "askSideQuestion"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.AskSideQuestion getAskSideQuestion() {
@@ -15676,7 +15676,7 @@ public  final class Envelope extends
      * Side questions (/btw) asked without interrupting a turn (revision 57).
      * </pre>
      *
-     * <code>.mako.v2.AskSideQuestion ask_side_question = 180;</code>
+     * <code>.mako.v2.AskSideQuestion ask_side_question = 180 [json_name = "askSideQuestion"];</code>
      */
     public Builder setAskSideQuestion(dev.ironpark.mako.v2.AskSideQuestion value) {
       copyOnWrite();
@@ -15688,7 +15688,7 @@ public  final class Envelope extends
      * Side questions (/btw) asked without interrupting a turn (revision 57).
      * </pre>
      *
-     * <code>.mako.v2.AskSideQuestion ask_side_question = 180;</code>
+     * <code>.mako.v2.AskSideQuestion ask_side_question = 180 [json_name = "askSideQuestion"];</code>
      */
     public Builder setAskSideQuestion(
         dev.ironpark.mako.v2.AskSideQuestion.Builder builderForValue) {
@@ -15701,7 +15701,7 @@ public  final class Envelope extends
      * Side questions (/btw) asked without interrupting a turn (revision 57).
      * </pre>
      *
-     * <code>.mako.v2.AskSideQuestion ask_side_question = 180;</code>
+     * <code>.mako.v2.AskSideQuestion ask_side_question = 180 [json_name = "askSideQuestion"];</code>
      */
     public Builder mergeAskSideQuestion(dev.ironpark.mako.v2.AskSideQuestion value) {
       copyOnWrite();
@@ -15713,7 +15713,7 @@ public  final class Envelope extends
      * Side questions (/btw) asked without interrupting a turn (revision 57).
      * </pre>
      *
-     * <code>.mako.v2.AskSideQuestion ask_side_question = 180;</code>
+     * <code>.mako.v2.AskSideQuestion ask_side_question = 180 [json_name = "askSideQuestion"];</code>
      */
     public Builder clearAskSideQuestion() {
       copyOnWrite();
@@ -15722,21 +15722,21 @@ public  final class Envelope extends
     }
 
     /**
-     * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181;</code>
+     * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181 [json_name = "sideQuestionAnswer"];</code>
      */
     @java.lang.Override
     public boolean hasSideQuestionAnswer() {
       return instance.hasSideQuestionAnswer();
     }
     /**
-     * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181;</code>
+     * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181 [json_name = "sideQuestionAnswer"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.SideQuestionAnswer getSideQuestionAnswer() {
       return instance.getSideQuestionAnswer();
     }
     /**
-     * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181;</code>
+     * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181 [json_name = "sideQuestionAnswer"];</code>
      */
     public Builder setSideQuestionAnswer(dev.ironpark.mako.v2.SideQuestionAnswer value) {
       copyOnWrite();
@@ -15744,7 +15744,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181;</code>
+     * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181 [json_name = "sideQuestionAnswer"];</code>
      */
     public Builder setSideQuestionAnswer(
         dev.ironpark.mako.v2.SideQuestionAnswer.Builder builderForValue) {
@@ -15753,7 +15753,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181;</code>
+     * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181 [json_name = "sideQuestionAnswer"];</code>
      */
     public Builder mergeSideQuestionAnswer(dev.ironpark.mako.v2.SideQuestionAnswer value) {
       copyOnWrite();
@@ -15761,7 +15761,7 @@ public  final class Envelope extends
       return this;
     }
     /**
-     * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181;</code>
+     * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181 [json_name = "sideQuestionAnswer"];</code>
      */
     public Builder clearSideQuestionAnswer() {
       copyOnWrite();

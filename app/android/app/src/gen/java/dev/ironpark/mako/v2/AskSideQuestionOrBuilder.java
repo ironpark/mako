@@ -11,36 +11,36 @@ public interface AskSideQuestionOrBuilder extends
     com.google.protobuf.MessageLiteOrBuilder {
 
   /**
-   * <code>string node_id = 1;</code>
+   * <code>string node_id = 1 [json_name = "nodeId"];</code>
    * @return The nodeId.
    */
   java.lang.String getNodeId();
   /**
-   * <code>string node_id = 1;</code>
+   * <code>string node_id = 1 [json_name = "nodeId"];</code>
    * @return The bytes for nodeId.
    */
   com.google.protobuf.ByteString
       getNodeIdBytes();
 
   /**
-   * <code>string session_id = 2;</code>
+   * <code>string session_id = 2 [json_name = "sessionId"];</code>
    * @return The sessionId.
    */
   java.lang.String getSessionId();
   /**
-   * <code>string session_id = 2;</code>
+   * <code>string session_id = 2 [json_name = "sessionId"];</code>
    * @return The bytes for sessionId.
    */
   com.google.protobuf.ByteString
       getSessionIdBytes();
 
   /**
-   * <code>string question = 3;</code>
+   * <code>string question = 3 [json_name = "question"];</code>
    * @return The question.
    */
   java.lang.String getQuestion();
   /**
-   * <code>string question = 3;</code>
+   * <code>string question = 3 [json_name = "question"];</code>
    * @return The bytes for question.
    */
   com.google.protobuf.ByteString

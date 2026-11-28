@@ -11,24 +11,24 @@ public interface AccountLimitOrBuilder extends
     com.google.protobuf.MessageLiteOrBuilder {
 
   /**
-   * <code>string id = 1;</code>
+   * <code>string id = 1 [json_name = "id"];</code>
    * @return The id.
    */
   java.lang.String getId();
   /**
-   * <code>string id = 1;</code>
+   * <code>string id = 1 [json_name = "id"];</code>
    * @return The bytes for id.
    */
   com.google.protobuf.ByteString
       getIdBytes();
 
   /**
-   * <code>string label = 2;</code>
+   * <code>string label = 2 [json_name = "label"];</code>
    * @return The label.
    */
   java.lang.String getLabel();
   /**
-   * <code>string label = 2;</code>
+   * <code>string label = 2 [json_name = "label"];</code>
    * @return The bytes for label.
    */
   com.google.protobuf.ByteString
@@ -39,7 +39,7 @@ public interface AccountLimitOrBuilder extends
    * window length in minutes (0 if unknown)
    * </pre>
    *
-   * <code>int64 minutes = 3;</code>
+   * <code>int64 minutes = 3 [json_name = "minutes"];</code>
    * @return The minutes.
    */
   long getMinutes();
@@ -49,7 +49,7 @@ public interface AccountLimitOrBuilder extends
    * percent used (0..100)
    * </pre>
    *
-   * <code>double used = 4;</code>
+   * <code>double used = 4 [json_name = "used"];</code>
    * @return The used.
    */
   double getUsed();
@@ -59,13 +59,13 @@ public interface AccountLimitOrBuilder extends
    * Unix seconds (0 if unknown)
    * </pre>
    *
-   * <code>int64 resets = 5;</code>
+   * <code>int64 resets = 5 [json_name = "resets"];</code>
    * @return The resets.
    */
   long getResets();
 
   /**
-   * <code>bool disabled = 6;</code>
+   * <code>bool disabled = 6 [json_name = "disabled"];</code>
    * @return The disabled.
    */
   boolean getDisabled();
@@ -75,7 +75,7 @@ public interface AccountLimitOrBuilder extends
    * optional model/surface group label
    * </pre>
    *
-   * <code>string group = 7;</code>
+   * <code>string group = 7 [json_name = "group"];</code>
    * @return The group.
    */
   java.lang.String getGroup();
@@ -84,7 +84,7 @@ public interface AccountLimitOrBuilder extends
    * optional model/surface group label
    * </pre>
    *
-   * <code>string group = 7;</code>
+   * <code>string group = 7 [json_name = "group"];</code>
    * @return The bytes for group.
    */
   com.google.protobuf.ByteString

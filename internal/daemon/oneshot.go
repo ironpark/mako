@@ -59,6 +59,7 @@ type oneShotOptions struct {
 	stripYolo        bool
 	noTools          bool
 	skipTemplateGate bool
+	minSandbox       string
 }
 
 func (d *Daemon) runAgentPrompt(ctx context.Context, req *protocol.RunAgentPrompt) (*protocol.AgentPromptResult, error) {
@@ -96,10 +97,15 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 			}
 		}
 	}
+	yolo := req.Yolo
+	if opts.stripYolo {
+		f := false
+		yolo = &f
+	}
 	launch, err := agentspec.ResolveWith(agentName, req.GetProfile(), nil, nil, agentspec.ResolveOptions{
 		Model:  req.GetModel(),
 		Effort: req.GetEffort(),
-		Yolo:   req.Yolo,
+		Yolo:   yolo,
 	}, configured)
 	if err != nil {
 		return nil, err
@@ -110,8 +116,15 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 	}
 	// What a session in the sandbox asks runs in it too.
 	d.sessionMu.Lock()
-	launch.Sandbox = agentspec.InheritedSandbox(d.saved[strings.TrimSpace(req.GetParentSessionId())].Sandbox, launch.Sandbox)
+	parentSandbox := d.saved[strings.TrimSpace(req.GetParentSessionId())].Sandbox
 	d.sessionMu.Unlock()
+	if opts.minSandbox != "" {
+		parentSandbox = agentspec.InheritedSandbox(opts.minSandbox, parentSandbox)
+	}
+	launch.Sandbox = agentspec.InheritedSandbox(parentSandbox, launch.Sandbox)
+	if opts.noTools && launch.Sandbox == agentspec.SandboxWorkspaceSSH {
+		launch.Sandbox = agentspec.SandboxWorkspace
+	}
 	if launch.Sandbox != "" {
 		if err := sandbox.Supported(); err != nil {
 			return nil, fmt.Errorf("agent %q runs in the workspace sandbox: %w", agentspec.Target(agentName, req.GetProfile()), err)
@@ -143,8 +156,11 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 	if parentID := strings.TrimSpace(req.GetParentSessionId()); parentID != "" {
 		launch.SetEnv("AGENT_MAKO_PARENT", parentID)
 	}
-	extraDirs := d.projectDirs(workDir)
-	launch.Command = withProjectDirs(agentName, launch.Command, extraDirs)
+	var extraDirs []string
+	if !opts.noTools {
+		extraDirs = d.projectDirs(workDir)
+		launch.Command = withProjectDirs(agentName, launch.Command, extraDirs)
+	}
 	runID := "oneshot-" + newSessionID()
 	if launch.Sandbox != "" {
 		if err := d.checkSandbox(runID, agentName, launch.Sandbox, sandboxRoots(workDir, extraDirs)); err != nil {
@@ -199,6 +215,9 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 		NoTools:    opts.noTools,
 	}, workDir, tempDir)
 	if err != nil {
+		if errors.Is(err, agent.ErrNoToolsUnsupported) {
+			return nil, &protocol.CodedError{Code: protocol.CodeUnsupported, Message: err.Error()}
+		}
 		return nil, err
 	}
 	if prep.Cleanup != nil {

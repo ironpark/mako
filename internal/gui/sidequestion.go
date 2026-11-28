@@ -114,6 +114,38 @@ func (m *model) openSideQuestion(id string) {
 	sq.focus.Focus()
 }
 
+func (sq *sideQuestionState) close() {
+	if sq == nil {
+		return
+	}
+	sq.gen++
+	if sq.cancel != nil {
+		sq.cancel()
+		sq.cancel = nil
+	}
+}
+
+// handleSideQuestionEscape handles Escape for session id's side-question card:
+// when the inline input is open over an existing answer/error/loading state it
+// collapses the input back to the card; when the answer card (or empty input)
+// is open it dismisses the card and cancels any in-flight request.
+func (m *model) handleSideQuestionEscape(id string) bool {
+	if id == "" {
+		return false
+	}
+	state, ok := m.chats[id]
+	if !ok || state == nil || state.side == nil || !ggui.Peek(state.side.open) {
+		return false
+	}
+	sq := state.side
+	if ggui.Peek(sq.asking) && (ggui.Peek(sq.answer) != "" || ggui.Peek(sq.err) != "" || ggui.Peek(sq.loading)) {
+		sq.asking.Set(false)
+		return true
+	}
+	m.dismissSideQuestion(id)
+	return true
+}
+
 // dismissSideQuestion closes the side-question card for session id and cancels
 // any in-flight request.
 func (m *model) dismissSideQuestion(id string) {
@@ -122,11 +154,7 @@ func (m *model) dismissSideQuestion(id string) {
 		return
 	}
 	sq := state.side
-	sq.gen++
-	if sq.cancel != nil {
-		sq.cancel()
-		sq.cancel = nil
-	}
+	sq.close()
 	sq.loading.Set(false)
 	sq.open.Set(false)
 	sq.asking.Set(false)
@@ -159,6 +187,9 @@ func (m *model) askSideQuestion(id, question string) {
 	}
 	info, ok := m.session(id)
 	if !ok {
+		return
+	}
+	if capable, _ := m.sideQuestionCapable(id); !capable {
 		return
 	}
 	state := m.chatState(id)
@@ -324,12 +355,7 @@ func sideQuestionCard(m *model, id string, state *chatState) ggui.Widget {
 					}
 					switch {
 					case ev.Key == ggui.KeyEscape:
-						if answer == "" && errText == "" && !loading {
-							m.dismissSideQuestion(id)
-						} else {
-							sq.asking.Set(false)
-						}
-						return true
+						return m.handleSideQuestionEscape(id)
 					case (ev.Key == ggui.KeyEnter || ev.Key == ggui.KeyNumpadEnter) && !ev.Mods.Shift && !ev.Mods.Alt:
 						m.submitSideQuestion(id)
 						return true

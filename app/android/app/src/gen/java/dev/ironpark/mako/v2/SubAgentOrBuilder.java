@@ -11,12 +11,12 @@ public interface SubAgentOrBuilder extends
     com.google.protobuf.MessageLiteOrBuilder {
 
   /**
-   * <code>string id = 1;</code>
+   * <code>string id = 1 [json_name = "id"];</code>
    * @return The id.
    */
   java.lang.String getId();
   /**
-   * <code>string id = 1;</code>
+   * <code>string id = 1 [json_name = "id"];</code>
    * @return The bytes for id.
    */
   com.google.protobuf.ByteString
@@ -27,7 +27,7 @@ public interface SubAgentOrBuilder extends
    * the call that started it, if it is known
    * </pre>
    *
-   * <code>string call_id = 2;</code>
+   * <code>string call_id = 2 [json_name = "callId"];</code>
    * @return The callId.
    */
   java.lang.String getCallId();
@@ -36,7 +36,7 @@ public interface SubAgentOrBuilder extends
    * the call that started it, if it is known
    * </pre>
    *
-   * <code>string call_id = 2;</code>
+   * <code>string call_id = 2 [json_name = "callId"];</code>
    * @return The bytes for callId.
    */
   com.google.protobuf.ByteString
@@ -47,7 +47,7 @@ public interface SubAgentOrBuilder extends
    * the sort of agent, as Explore
    * </pre>
    *
-   * <code>string kind = 3;</code>
+   * <code>string kind = 3 [json_name = "kind"];</code>
    * @return The kind.
    */
   java.lang.String getKind();
@@ -56,26 +56,26 @@ public interface SubAgentOrBuilder extends
    * the sort of agent, as Explore
    * </pre>
    *
-   * <code>string kind = 3;</code>
+   * <code>string kind = 3 [json_name = "kind"];</code>
    * @return The bytes for kind.
    */
   com.google.protobuf.ByteString
       getKindBytes();
 
   /**
-   * <code>string description = 4;</code>
+   * <code>string description = 4 [json_name = "description"];</code>
    * @return The description.
    */
   java.lang.String getDescription();
   /**
-   * <code>string description = 4;</code>
+   * <code>string description = 4 [json_name = "description"];</code>
    * @return The bytes for description.
    */
   com.google.protobuf.ByteString
       getDescriptionBytes();
 
   /**
-   * <code>bool running = 5;</code>
+   * <code>bool running = 5 [json_name = "running"];</code>
    * @return The running.
    */
   boolean getRunning();
@@ -85,7 +85,7 @@ public interface SubAgentOrBuilder extends
    * how many calls it has made
    * </pre>
    *
-   * <code>int32 tool_calls = 6;</code>
+   * <code>int32 tool_calls = 6 [json_name = "toolCalls"];</code>
    * @return The toolCalls.
    */
   int getToolCalls();
@@ -95,7 +95,7 @@ public interface SubAgentOrBuilder extends
    * its latest call
    * </pre>
    *
-   * <code>string tool = 7;</code>
+   * <code>string tool = 7 [json_name = "tool"];</code>
    * @return The tool.
    */
   java.lang.String getTool();
@@ -104,19 +104,19 @@ public interface SubAgentOrBuilder extends
    * its latest call
    * </pre>
    *
-   * <code>string tool = 7;</code>
+   * <code>string tool = 7 [json_name = "tool"];</code>
    * @return The bytes for tool.
    */
   com.google.protobuf.ByteString
       getToolBytes();
 
   /**
-   * <code>string detail = 8;</code>
+   * <code>string detail = 8 [json_name = "detail"];</code>
    * @return The detail.
    */
   java.lang.String getDetail();
   /**
-   * <code>string detail = 8;</code>
+   * <code>string detail = 8 [json_name = "detail"];</code>
    * @return The bytes for detail.
    */
   com.google.protobuf.ByteString
@@ -127,7 +127,7 @@ public interface SubAgentOrBuilder extends
    * Unix seconds
    * </pre>
    *
-   * <code>int64 started = 9;</code>
+   * <code>int64 started = 9 [json_name = "started"];</code>
    * @return The started.
    */
   long getStarted();
@@ -137,7 +137,7 @@ public interface SubAgentOrBuilder extends
    * Unix seconds, when it last wrote
    * </pre>
    *
-   * <code>int64 updated = 10;</code>
+   * <code>int64 updated = 10 [json_name = "updated"];</code>
    * @return The updated.
    */
   long getUpdated();
@@ -147,7 +147,7 @@ public interface SubAgentOrBuilder extends
    * what its latest call does, as ChatMessage.kind
    * </pre>
    *
-   * <code>string tool_kind = 11;</code>
+   * <code>string tool_kind = 11 [json_name = "toolKind"];</code>
    * @return The toolKind.
    */
   java.lang.String getToolKind();
@@ -156,7 +156,7 @@ public interface SubAgentOrBuilder extends
    * what its latest call does, as ChatMessage.kind
    * </pre>
    *
-   * <code>string tool_kind = 11;</code>
+   * <code>string tool_kind = 11 [json_name = "toolKind"];</code>
    * @return The bytes for toolKind.
    */
   com.google.protobuf.ByteString
@@ -168,7 +168,7 @@ public interface SubAgentOrBuilder extends
    * naming the agent reads.
    * </pre>
    *
-   * <code>string log = 12;</code>
+   * <code>string log = 12 [json_name = "log"];</code>
    * @return The log.
    */
   java.lang.String getLog();
@@ -178,7 +178,7 @@ public interface SubAgentOrBuilder extends
    * naming the agent reads.
    * </pre>
    *
-   * <code>string log = 12;</code>
+   * <code>string log = 12 [json_name = "log"];</code>
    * @return The bytes for log.
    */
   com.google.protobuf.ByteString

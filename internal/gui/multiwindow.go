@@ -868,10 +868,13 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 			if m.closeOpenGraphCtxPopupIn(sw) {
 				return
 			}
-			if ggui.Peek(sw.sidebarPage) == "" {
+			if sem := w.Semantics(); sem != nil && escapeCapturedInSemantics(sem) {
 				return
 			}
-			if sem := w.Semantics(); sem != nil && escapeCapturedInSemantics(sem) {
+			if id := m.spaceWindowActiveTab(sw); id != "" && isSessionTab(id) && m.chatOn(id) && m.handleSideQuestionEscape(id) {
+				return
+			}
+			if ggui.Peek(sw.sidebarPage) == "" {
 				return
 			}
 			sw.sidebarPage.Set("")
@@ -880,7 +883,7 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 			if m.isRecordingShortcut() {
 				return
 			}
-			if id := m.spaceWindowActiveTab(sw); id != "" && isSessionTab(id) {
+			if id := m.spaceWindowActiveTab(sw); id != "" && isSessionTab(id) && m.chatOn(id) {
 				m.openSideQuestion(id)
 			}
 		})

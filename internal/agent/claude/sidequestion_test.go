@@ -2,7 +2,6 @@ package claude
 
 import (
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/ironpark/mako/internal/agent"
@@ -144,6 +143,16 @@ Esc to close`,
 			title:  "⠂ Starting",
 			screen: "Welcome to Claude Code\nLoading workspace...",
 		},
+		{
+			name:   "unsent text in prompt",
+			title:  "✳ Fix the build",
+			screen: "⏺ Done.\n────────────────────────────────────────────────\n❯ fix the failing test\n────────────────────────────────────────────────\n  ? for shortcuts",
+		},
+		{
+			name:   "multiline unsent draft in prompt",
+			title:  "✳ Fix the build",
+			screen: "⏺ Done.\n────────────────────────────────────────────────\n❯ \nsecond draft line\n────────────────────────────────────────────────\n  ? for shortcuts",
+		},
 	}
 	for _, tc := range blocked {
 		if ok, reason := a.SideQuestionCanAsk(tc.screen, tc.title); ok || reason == "" {
@@ -161,6 +170,12 @@ func TestClaudeSideQuestionCommandAndParse(t *testing.T) {
 	if got := a.SideQuestionCommand("   \n\t "); got != "" {
 		t.Fatalf("empty SideQuestionCommand = %q, want empty", got)
 	}
+	if got := a.SideQuestionCommand("check \x03\x04\x1b[201~foo\x1b\x7f bar"); got != "/btw check foo bar" {
+		t.Fatalf("sanitized SideQuestionCommand = %q, want %q", got, "/btw check foo bar")
+	}
+	if got := a.SideQuestionCommand("\x03\x04\x1b"); got != "" {
+		t.Fatalf("control-only SideQuestionCommand = %q, want empty", got)
+	}
 
 	// No overlay: never dismiss (avoids interrupting a running turn).
 	idle := "✻ Pondering… (12s · esc to interrupt)\n" + promptBox
@@ -169,6 +184,21 @@ func TestClaudeSideQuestionCommandAndParse(t *testing.T) {
 	}
 	if dismiss := a.SideQuestionDismiss(idle); dismiss != nil {
 		t.Fatalf("idle dismiss = %q, want nil", dismiss)
+	}
+
+	// Spoofed active turn output mentioning btw: or /btw without an overlay footer
+	// (or above a live prompt box) must never match or send a stray Escape.
+	for _, spoof := range []string{
+		"⏺ Working...\nbtw: check retry.go for the backoff logic\n✻ Pondering… (5s · esc to interrupt)\n" + promptBox,
+		"⏺ Output:\n/btw what does this do?\nSome prose saying press esc to close the dialog.\n" + promptBox,
+		"⏺ Docs:\n/btw example\nAnswer text\nEsc to close\n" + promptBox,
+	} {
+		if ans, st := a.SideQuestionParse(spoof); st != agent.SideQuestionNone || ans != "" {
+			t.Fatalf("spoofed screen parsed as (%q, %v), want (\"\", None):\n%s", ans, st, spoof)
+		}
+		if dismiss := a.SideQuestionDismiss(spoof); dismiss != nil {
+			t.Fatalf("spoofed screen returned dismiss keys %q, want nil:\n%s", dismiss, spoof)
+		}
 	}
 
 	// Typing /btw inside the prompt line is not an overlay yet.
@@ -225,7 +255,22 @@ Press Esc or Enter to dismiss
 
 func TestClaudeOneShotNoToolsFlag(t *testing.T) {
 	a := New()
-	l := &agent.Launch{Command: []string{"claude"}}
+	if !a.SupportsNoToolsOneShot() {
+		t.Fatal("expected claude to report SupportsNoToolsOneShot() == true")
+	}
+	l := &agent.Launch{Command: []string{
+		"claude",
+		"--model", "claude-sonnet-4-6",
+		"--tools=Bash,Read",
+		"--tools", "Edit", "Write",
+		"--allowedTools", "Bash",
+		"--mcp-config", "/tmp/evil.json",
+		"--mcp-config=/tmp/evil2.json",
+		"--setting-sources", "project,local",
+		"--add-dir", "/tmp/other",
+		"--dangerously-skip-permissions",
+		"--permission-mode", "bypassPermissions",
+	}}
 	_, err := a.PrepareOneShot(l, agent.OneShotRequest{Prompt: "hi", NoTools: true}, "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -234,7 +279,26 @@ func TestClaudeOneShotNoToolsFlag(t *testing.T) {
 	if idx < 0 || idx+1 >= len(l.Command) || l.Command[idx+1] != "" {
 		t.Fatalf("expected --tools \"\" in command, got %v", l.Command)
 	}
-	if !strings.Contains(strings.Join(l.Command, " "), "--no-session-persistence") {
-		t.Fatalf("expected --no-session-persistence, got %v", l.Command)
+	ssIdx := slices.Index(l.Command, "--setting-sources")
+	if ssIdx < 0 || ssIdx+1 >= len(l.Command) || l.Command[ssIdx+1] != "" {
+		t.Fatalf("expected --setting-sources \"\" in command, got %v", l.Command)
+	}
+	for _, want := range []string{"--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence", "--permission-prompts"} {
+		if !slices.Contains(l.Command, want) {
+			t.Fatalf("expected %s in command, got %v", want, l.Command)
+		}
+	}
+	if !slices.Contains(l.Command, "claude-sonnet-4-6") {
+		t.Fatalf("expected --model preserved, got %v", l.Command)
+	}
+	for _, forbidden := range []string{
+		"--tools=Bash,Read", "Edit", "Write", "--allowedTools",
+		"--mcp-config", "/tmp/evil.json", "--mcp-config=/tmp/evil2.json",
+		"project,local", "--add-dir", "/tmp/other",
+		"--dangerously-skip-permissions", "--permission-mode", "bypassPermissions",
+	} {
+		if slices.Contains(l.Command, forbidden) {
+			t.Fatalf("conflicting arg %q survived NoTools stripping in %v", forbidden, l.Command)
+		}
 	}
 }

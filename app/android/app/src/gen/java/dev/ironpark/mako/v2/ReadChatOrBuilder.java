@@ -11,24 +11,24 @@ public interface ReadChatOrBuilder extends
     com.google.protobuf.MessageLiteOrBuilder {
 
   /**
-   * <code>string node_id = 1;</code>
+   * <code>string node_id = 1 [json_name = "nodeId"];</code>
    * @return The nodeId.
    */
   java.lang.String getNodeId();
   /**
-   * <code>string node_id = 1;</code>
+   * <code>string node_id = 1 [json_name = "nodeId"];</code>
    * @return The bytes for nodeId.
    */
   com.google.protobuf.ByteString
       getNodeIdBytes();
 
   /**
-   * <code>string session_id = 2;</code>
+   * <code>string session_id = 2 [json_name = "sessionId"];</code>
    * @return The sessionId.
    */
   java.lang.String getSessionId();
   /**
-   * <code>string session_id = 2;</code>
+   * <code>string session_id = 2 [json_name = "sessionId"];</code>
    * @return The bytes for sessionId.
    */
   com.google.protobuf.ByteString
@@ -39,7 +39,7 @@ public interface ReadChatOrBuilder extends
    * the usage alone, without the messages
    * </pre>
    *
-   * <code>bool usage_only = 3;</code>
+   * <code>bool usage_only = 3 [json_name = "usageOnly"];</code>
    * @return The usageOnly.
    */
   boolean getUsageOnly();
@@ -53,13 +53,13 @@ public interface ReadChatOrBuilder extends
    * the latest messages alone.
    * </pre>
    *
-   * <code>int64 before = 4;</code>
+   * <code>int64 before = 4 [json_name = "before"];</code>
    * @return The before.
    */
   long getBefore();
 
   /**
-   * <code>int64 after = 5;</code>
+   * <code>int64 after = 5 [json_name = "after"];</code>
    * @return The after.
    */
   long getAfter();
@@ -70,7 +70,7 @@ public interface ReadChatOrBuilder extends
    * be the same, it comes back unchanged, without the messages.
    * </pre>
    *
-   * <code>uint64 seen = 6;</code>
+   * <code>uint64 seen = 6 [json_name = "seen"];</code>
    * @return The seen.
    */
   long getSeen();
@@ -82,7 +82,7 @@ public interface ReadChatOrBuilder extends
    * messages alone, without usage or subagents of its own.
    * </pre>
    *
-   * <code>string agent = 7;</code>
+   * <code>string agent = 7 [json_name = "agent"];</code>
    * @return The agent.
    */
   java.lang.String getAgent();
@@ -93,7 +93,7 @@ public interface ReadChatOrBuilder extends
    * messages alone, without usage or subagents of its own.
    * </pre>
    *
-   * <code>string agent = 7;</code>
+   * <code>string agent = 7 [json_name = "agent"];</code>
    * @return The bytes for agent.
    */
   com.google.protobuf.ByteString
@@ -106,7 +106,7 @@ public interface ReadChatOrBuilder extends
    * know the field, or no longer has that Chat, sends the whole of it.
    * </pre>
    *
-   * <code>bool patch = 8;</code>
+   * <code>bool patch = 8 [json_name = "patch"];</code>
    * @return The patch.
    */
   boolean getPatch();

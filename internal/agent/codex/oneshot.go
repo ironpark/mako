@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -41,6 +42,9 @@ func (*Agent) WithPermission(l *agent.Launch, mode string) {
 
 // PrepareOneShot configures Codex for a single non-interactive exec run.
 func (*Agent) PrepareOneShot(l *agent.Launch, req agent.OneShotRequest, _, tempDir string) (agent.OneShotPrepared, error) {
+	if req.NoTools {
+		return agent.OneShotPrepared{}, fmt.Errorf("codex: %w", agent.ErrNoToolsUnsupported)
+	}
 	ownDir := false
 	if tempDir == "" {
 		var err error
@@ -54,9 +58,6 @@ func (*Agent) PrepareOneShot(l *agent.Launch, req agent.OneShotRequest, _, tempD
 	var schemaPath string
 	prompt := req.Prompt
 	cmd := append(slices.Clone(l.Command), "exec", "--ephemeral", "--skip-git-repo-check", "-o", outPath)
-	if req.NoTools && !slices.Contains(cmd, "--sandbox") && !slices.Contains(cmd, "-s") {
-		cmd = append(cmd, "--sandbox", "read-only")
-	}
 	if req.Format == "json" {
 		if schema := strings.TrimSpace(req.JSONSchema); schema != "" {
 			schemaPath = filepath.Join(tempDir, "codex-schema.json")

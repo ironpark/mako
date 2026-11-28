@@ -9,9 +9,10 @@ import (
 )
 
 var (
-	claudeBtwHeader = regexp.MustCompile(`(?i)^(?:/btw(?:\s|$)|btw\s*[:·])`)
-	claudeBtwFooter = regexp.MustCompile(`(?i)(?:press\s+)?(?:esc(?:\s*(?:or|/)\s*(?:enter|space))?|enter(?:\s*(?:or|/)\s*esc)?)\s+to\s+(?:close|dismiss)`)
-	claudePromptRow = regexp.MustCompile(`^\s*❯(?:\s|$)`)
+	claudeBtwSlashHeader  = regexp.MustCompile(`(?i)^/btw(?:\s|$)`)
+	claudeBtwFramedHeader = regexp.MustCompile(`(?i)^(?:/btw(?:\s|$)|btw\s*[:·])`)
+	claudeBtwFooter       = regexp.MustCompile(`(?i)^\s*(?:[│┃║]\s*)?(?:press\s+)?(?:esc(?:\s*(?:or|/)\s*(?:enter|space))?|enter(?:\s*(?:or|/)\s*esc)?)\s+to\s+(?:close|dismiss)(?:\s*[│┃║])?\s*$`)
+	claudePromptRow       = regexp.MustCompile(`^\s*❯(?:\s|$)`)
 )
 
 // SideQuestionCanAsk reports whether Claude Code's terminal screen can safely
@@ -48,13 +49,17 @@ func (a *Agent) SideQuestionCanAsk(screen, title string) (bool, string) {
 	if agent.ScreenShowsCompacting(trimmed) {
 		return false, "the agent is compacting the conversation"
 	}
-	if !hasClaudePromptBox(trimmed) {
+	ready, empty := claudePromptBoxState(trimmed)
+	if !ready {
 		return false, "the agent prompt is not ready"
+	}
+	if !empty {
+		return false, "the agent prompt has unsent text"
 	}
 	return true, ""
 }
 
-func hasClaudePromptBox(screen string) bool {
+func claudePromptBoxState(screen string) (ready, empty bool) {
 	// Reject if the prompt area contains picker/dialog navigation cues.
 	pb := strings.ToLower(detect.PromptBox(detect.Input{Screen: screen}))
 	for _, blocked := range []string{
@@ -68,17 +73,43 @@ func hasClaudePromptBox(screen string) bool {
 		"waiting for permission",
 	} {
 		if strings.Contains(pb, blocked) {
-			return false
+			return false, false
 		}
 	}
 	lines := strings.Split(screen, "\n")
 	start := max(len(lines)-12, 0)
-	for _, l := range lines[start:] {
-		if claudePromptRow.MatchString(l) {
-			return true
+	promptIdx := -1
+	for i := len(lines) - 1; i >= start; i-- {
+		if claudePromptRow.MatchString(lines[i]) {
+			promptIdx = i
+			break
 		}
 	}
-	return false
+	if promptIdx < 0 {
+		return false, false
+	}
+	// Require an empty prompt line so pasting `/btw ...` never concatenates with
+	// unsent user text and submits it as a regular turn.
+	after := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(lines[promptIdx]), "❯"))
+	after = strings.Trim(after, "\u00a0 ")
+	if after != "" {
+		return true, false
+	}
+	// Also reject multiline unsent drafts inside the prompt box before its closing rule.
+	for i := promptIdx + 1; i < len(lines); i++ {
+		if agent.IsHorizontalBorder(lines[i]) {
+			break
+		}
+		if strings.TrimSpace(strings.Trim(lines[i], "\u00a0")) != "" {
+			// Stop before status footer if there was no bottom rule.
+			low := strings.ToLower(strings.TrimSpace(lines[i]))
+			if strings.HasPrefix(low, "? for shortcuts") || strings.Contains(low, "shift+tab") || strings.Contains(low, "esc to interrupt") {
+				break
+			}
+			return true, false
+		}
+	}
+	return true, true
 }
 
 // SideQuestionCommand formats question as Claude Code's native `/btw` command.
@@ -92,6 +123,9 @@ func (*Agent) SideQuestionCommand(question string) string {
 
 // SideQuestionParse reads Claude Code's `/btw` overlay from screen, returning
 // the extracted answer and whether the overlay is absent, loading, or done.
+// It requires an explicit anchored overlay footer near the bottom of the screen
+// and structural overlay framing (or `/btw` command header) so scrollback or
+// active turn output can never spoof an overlay or trigger a stray Escape.
 func (*Agent) SideQuestionParse(screen string) (string, agent.SideQuestionState) {
 	trimmed := strings.TrimRight(screen, " \t\r\n")
 	if trimmed == "" {
@@ -100,16 +134,50 @@ func (*Agent) SideQuestionParse(screen string) (string, agent.SideQuestionState)
 	lines := strings.Split(trimmed, "\n")
 	// Scan from the bottom within a bounded window so old scrollback lines
 	// mentioning "/btw" do not masquerade as an active overlay.
-	scanStart := max(len(lines)-40, 0)
-	headerIdx := -1
+	scanStart := max(len(lines)-28, 0)
+	footerIdx := -1
 	for i := len(lines) - 1; i >= scanStart; i-- {
+		if claudeBtwFooter.MatchString(lines[i]) {
+			footerIdx = i
+			break
+		}
+	}
+	if footerIdx < 0 {
+		return "", agent.SideQuestionNone
+	}
+	// Trailing lines below the overlay footer may only be closing borders or
+	// status-bar chrome, never a live prompt box or subsequent turn output.
+	for i := footerIdx + 1; i < len(lines); i++ {
+		if claudePromptRow.MatchString(lines[i]) {
+			return "", agent.SideQuestionNone
+		}
+		if agent.IsHorizontalBorder(lines[i]) || strings.TrimSpace(lines[i]) == "" {
+			continue
+		}
+		low := strings.ToLower(strings.TrimSpace(lines[i]))
+		if strings.HasPrefix(low, "? for shortcuts") || strings.Contains(low, "esc to interrupt") || strings.Contains(low, "shift+tab") {
+			continue
+		}
+		return "", agent.SideQuestionNone
+	}
+
+	footerFramed := agent.HasSideOverlayFrame(lines[footerIdx])
+	headerIdx := -1
+	for i := footerIdx - 1; i >= scanStart; i-- {
+		if claudePromptRow.MatchString(lines[i]) {
+			continue
+		}
+		framed := agent.HasSideOverlayFrame(lines[i])
+		if footerFramed && !framed {
+			continue
+		}
 		clean := agent.StripSideOverlayBorders(lines[i])
-		if claudeBtwHeader.MatchString(clean) {
-			// Skip if this is just the user still typing "/btw ..." inside the
-			// prompt line ("❯ /btw ...").
-			if claudePromptRow.MatchString(lines[i]) {
-				continue
+		if framed {
+			if claudeBtwFramedHeader.MatchString(clean) {
+				headerIdx = i
+				break
 			}
+		} else if claudeBtwSlashHeader.MatchString(clean) {
 			headerIdx = i
 			break
 		}
@@ -117,31 +185,18 @@ func (*Agent) SideQuestionParse(screen string) (string, agent.SideQuestionState)
 	if headerIdx < 0 {
 		return "", agent.SideQuestionNone
 	}
-
-	footerIdx := -1
-	for i := headerIdx + 1; i < len(lines); i++ {
-		clean := agent.StripSideOverlayBorders(lines[i])
-		if claudeBtwFooter.MatchString(clean) {
-			footerIdx = i
-			break
-		}
-	}
-
-	end := len(lines)
-	if footerIdx >= 0 {
-		end = footerIdx
-	} else {
-		// Stop before an underlying prompt box if no close footer is shown yet.
-		for i := headerIdx + 1; i < len(lines); i++ {
-			if claudePromptRow.MatchString(lines[i]) {
-				end = i
-				break
-			}
+	if !footerFramed {
+		// Unframed `/btw` overlays either have an adjacent horizontal rule
+		// framing them or sit directly at the bottom of the screen.
+		hasRule := (headerIdx > 0 && agent.IsHorizontalBorder(lines[headerIdx-1])) ||
+			(footerIdx+1 < len(lines) && agent.IsHorizontalBorder(lines[footerIdx+1]))
+		if !hasRule && (len(lines)-headerIdx > 12 || len(lines)-1-footerIdx > 2) {
+			return "", agent.SideQuestionNone
 		}
 	}
 
 	var body []string
-	for _, raw := range lines[headerIdx+1 : end] {
+	for _, raw := range lines[headerIdx+1 : footerIdx] {
 		low := strings.ToLower(strings.TrimSpace(raw))
 		if strings.HasPrefix(low, "? for shortcuts") || strings.Contains(low, "esc to interrupt") {
 			continue
@@ -150,7 +205,7 @@ func (*Agent) SideQuestionParse(screen string) (string, agent.SideQuestionState)
 	}
 
 	answer, loadingOnly := agent.CleanSideAnswer(body)
-	if footerIdx >= 0 && answer != "" && !loadingOnly {
+	if answer != "" && !loadingOnly {
 		return answer, agent.SideQuestionDone
 	}
 	return answer, agent.SideQuestionPending

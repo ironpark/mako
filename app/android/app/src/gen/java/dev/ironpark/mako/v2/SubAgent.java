@@ -32,7 +32,7 @@ public  final class SubAgent extends
   public static final int ID_FIELD_NUMBER = 1;
   private java.lang.String id_;
   /**
-   * <code>string id = 1;</code>
+   * <code>string id = 1 [json_name = "id"];</code>
    * @return The id.
    */
   @java.lang.Override
@@ -40,7 +40,7 @@ public  final class SubAgent extends
     return id_;
   }
   /**
-   * <code>string id = 1;</code>
+   * <code>string id = 1 [json_name = "id"];</code>
    * @return The bytes for id.
    */
   @java.lang.Override
@@ -49,7 +49,7 @@ public  final class SubAgent extends
     return com.google.protobuf.ByteString.copyFromUtf8(id_);
   }
   /**
-   * <code>string id = 1;</code>
+   * <code>string id = 1 [json_name = "id"];</code>
    * @param value The id to set.
    */
   private void setId(
@@ -59,14 +59,14 @@ public  final class SubAgent extends
     id_ = value;
   }
   /**
-   * <code>string id = 1;</code>
+   * <code>string id = 1 [json_name = "id"];</code>
    */
   private void clearId() {
 
     id_ = getDefaultInstance().getId();
   }
   /**
-   * <code>string id = 1;</code>
+   * <code>string id = 1 [json_name = "id"];</code>
    * @param value The bytes for id to set.
    */
   private void setIdBytes(
@@ -83,7 +83,7 @@ public  final class SubAgent extends
    * the call that started it, if it is known
    * </pre>
    *
-   * <code>string call_id = 2;</code>
+   * <code>string call_id = 2 [json_name = "callId"];</code>
    * @return The callId.
    */
   @java.lang.Override
@@ -95,7 +95,7 @@ public  final class SubAgent extends
    * the call that started it, if it is known
    * </pre>
    *
-   * <code>string call_id = 2;</code>
+   * <code>string call_id = 2 [json_name = "callId"];</code>
    * @return The bytes for callId.
    */
   @java.lang.Override
@@ -108,7 +108,7 @@ public  final class SubAgent extends
    * the call that started it, if it is known
    * </pre>
    *
-   * <code>string call_id = 2;</code>
+   * <code>string call_id = 2 [json_name = "callId"];</code>
    * @param value The callId to set.
    */
   private void setCallId(
@@ -122,7 +122,7 @@ public  final class SubAgent extends
    * the call that started it, if it is known
    * </pre>
    *
-   * <code>string call_id = 2;</code>
+   * <code>string call_id = 2 [json_name = "callId"];</code>
    */
   private void clearCallId() {
 
@@ -133,7 +133,7 @@ public  final class SubAgent extends
    * the call that started it, if it is known
    * </pre>
    *
-   * <code>string call_id = 2;</code>
+   * <code>string call_id = 2 [json_name = "callId"];</code>
    * @param value The bytes for callId to set.
    */
   private void setCallIdBytes(
@@ -150,7 +150,7 @@ public  final class SubAgent extends
    * the sort of agent, as Explore
    * </pre>
    *
-   * <code>string kind = 3;</code>
+   * <code>string kind = 3 [json_name = "kind"];</code>
    * @return The kind.
    */
   @java.lang.Override
@@ -162,7 +162,7 @@ public  final class SubAgent extends
    * the sort of agent, as Explore
    * </pre>
    *
-   * <code>string kind = 3;</code>
+   * <code>string kind = 3 [json_name = "kind"];</code>
    * @return The bytes for kind.
    */
   @java.lang.Override
@@ -175,7 +175,7 @@ public  final class SubAgent extends
    * the sort of agent, as Explore
    * </pre>
    *
-   * <code>string kind = 3;</code>
+   * <code>string kind = 3 [json_name = "kind"];</code>
    * @param value The kind to set.
    */
   private void setKind(
@@ -189,7 +189,7 @@ public  final class SubAgent extends
    * the sort of agent, as Explore
    * </pre>
    *
-   * <code>string kind = 3;</code>
+   * <code>string kind = 3 [json_name = "kind"];</code>
    */
   private void clearKind() {
 
@@ -200,7 +200,7 @@ public  final class SubAgent extends
    * the sort of agent, as Explore
    * </pre>
    *
-   * <code>string kind = 3;</code>
+   * <code>string kind = 3 [json_name = "kind"];</code>
    * @param value The bytes for kind to set.
    */
   private void setKindBytes(
@@ -213,7 +213,7 @@ public  final class SubAgent extends
   public static final int DESCRIPTION_FIELD_NUMBER = 4;
   private java.lang.String description_;
   /**
-   * <code>string description = 4;</code>
+   * <code>string description = 4 [json_name = "description"];</code>
    * @return The description.
    */
   @java.lang.Override
@@ -221,7 +221,7 @@ public  final class SubAgent extends
     return description_;
   }
   /**
-   * <code>string description = 4;</code>
+   * <code>string description = 4 [json_name = "description"];</code>
    * @return The bytes for description.
    */
   @java.lang.Override
@@ -230,7 +230,7 @@ public  final class SubAgent extends
     return com.google.protobuf.ByteString.copyFromUtf8(description_);
   }
   /**
-   * <code>string description = 4;</code>
+   * <code>string description = 4 [json_name = "description"];</code>
    * @param value The description to set.
    */
   private void setDescription(
@@ -240,14 +240,14 @@ public  final class SubAgent extends
     description_ = value;
   }
   /**
-   * <code>string description = 4;</code>
+   * <code>string description = 4 [json_name = "description"];</code>
    */
   private void clearDescription() {
 
     description_ = getDefaultInstance().getDescription();
   }
   /**
-   * <code>string description = 4;</code>
+   * <code>string description = 4 [json_name = "description"];</code>
    * @param value The bytes for description to set.
    */
   private void setDescriptionBytes(
@@ -260,7 +260,7 @@ public  final class SubAgent extends
   public static final int RUNNING_FIELD_NUMBER = 5;
   private boolean running_;
   /**
-   * <code>bool running = 5;</code>
+   * <code>bool running = 5 [json_name = "running"];</code>
    * @return The running.
    */
   @java.lang.Override
@@ -268,7 +268,7 @@ public  final class SubAgent extends
     return running_;
   }
   /**
-   * <code>bool running = 5;</code>
+   * <code>bool running = 5 [json_name = "running"];</code>
    * @param value The running to set.
    */
   private void setRunning(boolean value) {
@@ -276,7 +276,7 @@ public  final class SubAgent extends
     running_ = value;
   }
   /**
-   * <code>bool running = 5;</code>
+   * <code>bool running = 5 [json_name = "running"];</code>
    */
   private void clearRunning() {
 
@@ -290,7 +290,7 @@ public  final class SubAgent extends
    * how many calls it has made
    * </pre>
    *
-   * <code>int32 tool_calls = 6;</code>
+   * <code>int32 tool_calls = 6 [json_name = "toolCalls"];</code>
    * @return The toolCalls.
    */
   @java.lang.Override
@@ -302,7 +302,7 @@ public  final class SubAgent extends
    * how many calls it has made
    * </pre>
    *
-   * <code>int32 tool_calls = 6;</code>
+   * <code>int32 tool_calls = 6 [json_name = "toolCalls"];</code>
    * @param value The toolCalls to set.
    */
   private void setToolCalls(int value) {
@@ -314,7 +314,7 @@ public  final class SubAgent extends
    * how many calls it has made
    * </pre>
    *
-   * <code>int32 tool_calls = 6;</code>
+   * <code>int32 tool_calls = 6 [json_name = "toolCalls"];</code>
    */
   private void clearToolCalls() {
 
@@ -328,7 +328,7 @@ public  final class SubAgent extends
    * its latest call
    * </pre>
    *
-   * <code>string tool = 7;</code>
+   * <code>string tool = 7 [json_name = "tool"];</code>
    * @return The tool.
    */
   @java.lang.Override
@@ -340,7 +340,7 @@ public  final class SubAgent extends
    * its latest call
    * </pre>
    *
-   * <code>string tool = 7;</code>
+   * <code>string tool = 7 [json_name = "tool"];</code>
    * @return The bytes for tool.
    */
   @java.lang.Override
@@ -353,7 +353,7 @@ public  final class SubAgent extends
    * its latest call
    * </pre>
    *
-   * <code>string tool = 7;</code>
+   * <code>string tool = 7 [json_name = "tool"];</code>
    * @param value The tool to set.
    */
   private void setTool(
@@ -367,7 +367,7 @@ public  final class SubAgent extends
    * its latest call
    * </pre>
    *
-   * <code>string tool = 7;</code>
+   * <code>string tool = 7 [json_name = "tool"];</code>
    */
   private void clearTool() {
 
@@ -378,7 +378,7 @@ public  final class SubAgent extends
    * its latest call
    * </pre>
    *
-   * <code>string tool = 7;</code>
+   * <code>string tool = 7 [json_name = "tool"];</code>
    * @param value The bytes for tool to set.
    */
   private void setToolBytes(
@@ -391,7 +391,7 @@ public  final class SubAgent extends
   public static final int DETAIL_FIELD_NUMBER = 8;
   private java.lang.String detail_;
   /**
-   * <code>string detail = 8;</code>
+   * <code>string detail = 8 [json_name = "detail"];</code>
    * @return The detail.
    */
   @java.lang.Override
@@ -399,7 +399,7 @@ public  final class SubAgent extends
     return detail_;
   }
   /**
-   * <code>string detail = 8;</code>
+   * <code>string detail = 8 [json_name = "detail"];</code>
    * @return The bytes for detail.
    */
   @java.lang.Override
@@ -408,7 +408,7 @@ public  final class SubAgent extends
     return com.google.protobuf.ByteString.copyFromUtf8(detail_);
   }
   /**
-   * <code>string detail = 8;</code>
+   * <code>string detail = 8 [json_name = "detail"];</code>
    * @param value The detail to set.
    */
   private void setDetail(
@@ -418,14 +418,14 @@ public  final class SubAgent extends
     detail_ = value;
   }
   /**
-   * <code>string detail = 8;</code>
+   * <code>string detail = 8 [json_name = "detail"];</code>
    */
   private void clearDetail() {
 
     detail_ = getDefaultInstance().getDetail();
   }
   /**
-   * <code>string detail = 8;</code>
+   * <code>string detail = 8 [json_name = "detail"];</code>
    * @param value The bytes for detail to set.
    */
   private void setDetailBytes(
@@ -442,7 +442,7 @@ public  final class SubAgent extends
    * Unix seconds
    * </pre>
    *
-   * <code>int64 started = 9;</code>
+   * <code>int64 started = 9 [json_name = "started"];</code>
    * @return The started.
    */
   @java.lang.Override
@@ -454,7 +454,7 @@ public  final class SubAgent extends
    * Unix seconds
    * </pre>
    *
-   * <code>int64 started = 9;</code>
+   * <code>int64 started = 9 [json_name = "started"];</code>
    * @param value The started to set.
    */
   private void setStarted(long value) {
@@ -466,7 +466,7 @@ public  final class SubAgent extends
    * Unix seconds
    * </pre>
    *
-   * <code>int64 started = 9;</code>
+   * <code>int64 started = 9 [json_name = "started"];</code>
    */
   private void clearStarted() {
 
@@ -480,7 +480,7 @@ public  final class SubAgent extends
    * Unix seconds, when it last wrote
    * </pre>
    *
-   * <code>int64 updated = 10;</code>
+   * <code>int64 updated = 10 [json_name = "updated"];</code>
    * @return The updated.
    */
   @java.lang.Override
@@ -492,7 +492,7 @@ public  final class SubAgent extends
    * Unix seconds, when it last wrote
    * </pre>
    *
-   * <code>int64 updated = 10;</code>
+   * <code>int64 updated = 10 [json_name = "updated"];</code>
    * @param value The updated to set.
    */
   private void setUpdated(long value) {
@@ -504,7 +504,7 @@ public  final class SubAgent extends
    * Unix seconds, when it last wrote
    * </pre>
    *
-   * <code>int64 updated = 10;</code>
+   * <code>int64 updated = 10 [json_name = "updated"];</code>
    */
   private void clearUpdated() {
 
@@ -518,7 +518,7 @@ public  final class SubAgent extends
    * what its latest call does, as ChatMessage.kind
    * </pre>
    *
-   * <code>string tool_kind = 11;</code>
+   * <code>string tool_kind = 11 [json_name = "toolKind"];</code>
    * @return The toolKind.
    */
   @java.lang.Override
@@ -530,7 +530,7 @@ public  final class SubAgent extends
    * what its latest call does, as ChatMessage.kind
    * </pre>
    *
-   * <code>string tool_kind = 11;</code>
+   * <code>string tool_kind = 11 [json_name = "toolKind"];</code>
    * @return The bytes for toolKind.
    */
   @java.lang.Override
@@ -543,7 +543,7 @@ public  final class SubAgent extends
    * what its latest call does, as ChatMessage.kind
    * </pre>
    *
-   * <code>string tool_kind = 11;</code>
+   * <code>string tool_kind = 11 [json_name = "toolKind"];</code>
    * @param value The toolKind to set.
    */
   private void setToolKind(
@@ -557,7 +557,7 @@ public  final class SubAgent extends
    * what its latest call does, as ChatMessage.kind
    * </pre>
    *
-   * <code>string tool_kind = 11;</code>
+   * <code>string tool_kind = 11 [json_name = "toolKind"];</code>
    */
   private void clearToolKind() {
 
@@ -568,7 +568,7 @@ public  final class SubAgent extends
    * what its latest call does, as ChatMessage.kind
    * </pre>
    *
-   * <code>string tool_kind = 11;</code>
+   * <code>string tool_kind = 11 [json_name = "toolKind"];</code>
    * @param value The bytes for toolKind to set.
    */
   private void setToolKindBytes(
@@ -586,7 +586,7 @@ public  final class SubAgent extends
    * naming the agent reads.
    * </pre>
    *
-   * <code>string log = 12;</code>
+   * <code>string log = 12 [json_name = "log"];</code>
    * @return The log.
    */
   @java.lang.Override
@@ -599,7 +599,7 @@ public  final class SubAgent extends
    * naming the agent reads.
    * </pre>
    *
-   * <code>string log = 12;</code>
+   * <code>string log = 12 [json_name = "log"];</code>
    * @return The bytes for log.
    */
   @java.lang.Override
@@ -613,7 +613,7 @@ public  final class SubAgent extends
    * naming the agent reads.
    * </pre>
    *
-   * <code>string log = 12;</code>
+   * <code>string log = 12 [json_name = "log"];</code>
    * @param value The log to set.
    */
   private void setLog(
@@ -628,7 +628,7 @@ public  final class SubAgent extends
    * naming the agent reads.
    * </pre>
    *
-   * <code>string log = 12;</code>
+   * <code>string log = 12 [json_name = "log"];</code>
    */
   private void clearLog() {
 
@@ -640,7 +640,7 @@ public  final class SubAgent extends
    * naming the agent reads.
    * </pre>
    *
-   * <code>string log = 12;</code>
+   * <code>string log = 12 [json_name = "log"];</code>
    * @param value The bytes for log to set.
    */
   private void setLogBytes(
@@ -753,7 +753,7 @@ public  final class SubAgent extends
 
 
     /**
-     * <code>string id = 1;</code>
+     * <code>string id = 1 [json_name = "id"];</code>
      * @return The id.
      */
     @java.lang.Override
@@ -761,7 +761,7 @@ public  final class SubAgent extends
       return instance.getId();
     }
     /**
-     * <code>string id = 1;</code>
+     * <code>string id = 1 [json_name = "id"];</code>
      * @return The bytes for id.
      */
     @java.lang.Override
@@ -770,7 +770,7 @@ public  final class SubAgent extends
       return instance.getIdBytes();
     }
     /**
-     * <code>string id = 1;</code>
+     * <code>string id = 1 [json_name = "id"];</code>
      * @param value The id to set.
      * @return This builder for chaining.
      */
@@ -781,7 +781,7 @@ public  final class SubAgent extends
       return this;
     }
     /**
-     * <code>string id = 1;</code>
+     * <code>string id = 1 [json_name = "id"];</code>
      * @return This builder for chaining.
      */
     public Builder clearId() {
@@ -790,7 +790,7 @@ public  final class SubAgent extends
       return this;
     }
     /**
-     * <code>string id = 1;</code>
+     * <code>string id = 1 [json_name = "id"];</code>
      * @param value The bytes for id to set.
      * @return This builder for chaining.
      */
@@ -806,7 +806,7 @@ public  final class SubAgent extends
      * the call that started it, if it is known
      * </pre>
      *
-     * <code>string call_id = 2;</code>
+     * <code>string call_id = 2 [json_name = "callId"];</code>
      * @return The callId.
      */
     @java.lang.Override
@@ -818,7 +818,7 @@ public  final class SubAgent extends
      * the call that started it, if it is known
      * </pre>
      *
-     * <code>string call_id = 2;</code>
+     * <code>string call_id = 2 [json_name = "callId"];</code>
      * @return The bytes for callId.
      */
     @java.lang.Override
@@ -831,7 +831,7 @@ public  final class SubAgent extends
      * the call that started it, if it is known
      * </pre>
      *
-     * <code>string call_id = 2;</code>
+     * <code>string call_id = 2 [json_name = "callId"];</code>
      * @param value The callId to set.
      * @return This builder for chaining.
      */
@@ -846,7 +846,7 @@ public  final class SubAgent extends
      * the call that started it, if it is known
      * </pre>
      *
-     * <code>string call_id = 2;</code>
+     * <code>string call_id = 2 [json_name = "callId"];</code>
      * @return This builder for chaining.
      */
     public Builder clearCallId() {
@@ -859,7 +859,7 @@ public  final class SubAgent extends
      * the call that started it, if it is known
      * </pre>
      *
-     * <code>string call_id = 2;</code>
+     * <code>string call_id = 2 [json_name = "callId"];</code>
      * @param value The bytes for callId to set.
      * @return This builder for chaining.
      */
@@ -875,7 +875,7 @@ public  final class SubAgent extends
      * the sort of agent, as Explore
      * </pre>
      *
-     * <code>string kind = 3;</code>
+     * <code>string kind = 3 [json_name = "kind"];</code>
      * @return The kind.
      */
     @java.lang.Override
@@ -887,7 +887,7 @@ public  final class SubAgent extends
      * the sort of agent, as Explore
      * </pre>
      *
-     * <code>string kind = 3;</code>
+     * <code>string kind = 3 [json_name = "kind"];</code>
      * @return The bytes for kind.
      */
     @java.lang.Override
@@ -900,7 +900,7 @@ public  final class SubAgent extends
      * the sort of agent, as Explore
      * </pre>
      *
-     * <code>string kind = 3;</code>
+     * <code>string kind = 3 [json_name = "kind"];</code>
      * @param value The kind to set.
      * @return This builder for chaining.
      */
@@ -915,7 +915,7 @@ public  final class SubAgent extends
      * the sort of agent, as Explore
      * </pre>
      *
-     * <code>string kind = 3;</code>
+     * <code>string kind = 3 [json_name = "kind"];</code>
      * @return This builder for chaining.
      */
     public Builder clearKind() {
@@ -928,7 +928,7 @@ public  final class SubAgent extends
      * the sort of agent, as Explore
      * </pre>
      *
-     * <code>string kind = 3;</code>
+     * <code>string kind = 3 [json_name = "kind"];</code>
      * @param value The bytes for kind to set.
      * @return This builder for chaining.
      */
@@ -940,7 +940,7 @@ public  final class SubAgent extends
     }
 
     /**
-     * <code>string description = 4;</code>
+     * <code>string description = 4 [json_name = "description"];</code>
      * @return The description.
      */
     @java.lang.Override
@@ -948,7 +948,7 @@ public  final class SubAgent extends
       return instance.getDescription();
     }
     /**
-     * <code>string description = 4;</code>
+     * <code>string description = 4 [json_name = "description"];</code>
      * @return The bytes for description.
      */
     @java.lang.Override
@@ -957,7 +957,7 @@ public  final class SubAgent extends
       return instance.getDescriptionBytes();
     }
     /**
-     * <code>string description = 4;</code>
+     * <code>string description = 4 [json_name = "description"];</code>
      * @param value The description to set.
      * @return This builder for chaining.
      */
@@ -968,7 +968,7 @@ public  final class SubAgent extends
       return this;
     }
     /**
-     * <code>string description = 4;</code>
+     * <code>string description = 4 [json_name = "description"];</code>
      * @return This builder for chaining.
      */
     public Builder clearDescription() {
@@ -977,7 +977,7 @@ public  final class SubAgent extends
       return this;
     }
     /**
-     * <code>string description = 4;</code>
+     * <code>string description = 4 [json_name = "description"];</code>
      * @param value The bytes for description to set.
      * @return This builder for chaining.
      */
@@ -989,7 +989,7 @@ public  final class SubAgent extends
     }
 
     /**
-     * <code>bool running = 5;</code>
+     * <code>bool running = 5 [json_name = "running"];</code>
      * @return The running.
      */
     @java.lang.Override
@@ -997,7 +997,7 @@ public  final class SubAgent extends
       return instance.getRunning();
     }
     /**
-     * <code>bool running = 5;</code>
+     * <code>bool running = 5 [json_name = "running"];</code>
      * @param value The running to set.
      * @return This builder for chaining.
      */
@@ -1007,7 +1007,7 @@ public  final class SubAgent extends
       return this;
     }
     /**
-     * <code>bool running = 5;</code>
+     * <code>bool running = 5 [json_name = "running"];</code>
      * @return This builder for chaining.
      */
     public Builder clearRunning() {
@@ -1021,7 +1021,7 @@ public  final class SubAgent extends
      * how many calls it has made
      * </pre>
      *
-     * <code>int32 tool_calls = 6;</code>
+     * <code>int32 tool_calls = 6 [json_name = "toolCalls"];</code>
      * @return The toolCalls.
      */
     @java.lang.Override
@@ -1033,7 +1033,7 @@ public  final class SubAgent extends
      * how many calls it has made
      * </pre>
      *
-     * <code>int32 tool_calls = 6;</code>
+     * <code>int32 tool_calls = 6 [json_name = "toolCalls"];</code>
      * @param value The toolCalls to set.
      * @return This builder for chaining.
      */
@@ -1047,7 +1047,7 @@ public  final class SubAgent extends
      * how many calls it has made
      * </pre>
      *
-     * <code>int32 tool_calls = 6;</code>
+     * <code>int32 tool_calls = 6 [json_name = "toolCalls"];</code>
      * @return This builder for chaining.
      */
     public Builder clearToolCalls() {
@@ -1061,7 +1061,7 @@ public  final class SubAgent extends
      * its latest call
      * </pre>
      *
-     * <code>string tool = 7;</code>
+     * <code>string tool = 7 [json_name = "tool"];</code>
      * @return The tool.
      */
     @java.lang.Override
@@ -1073,7 +1073,7 @@ public  final class SubAgent extends
      * its latest call
      * </pre>
      *
-     * <code>string tool = 7;</code>
+     * <code>string tool = 7 [json_name = "tool"];</code>
      * @return The bytes for tool.
      */
     @java.lang.Override
@@ -1086,7 +1086,7 @@ public  final class SubAgent extends
      * its latest call
      * </pre>
      *
-     * <code>string tool = 7;</code>
+     * <code>string tool = 7 [json_name = "tool"];</code>
      * @param value The tool to set.
      * @return This builder for chaining.
      */
@@ -1101,7 +1101,7 @@ public  final class SubAgent extends
      * its latest call
      * </pre>
      *
-     * <code>string tool = 7;</code>
+     * <code>string tool = 7 [json_name = "tool"];</code>
      * @return This builder for chaining.
      */
     public Builder clearTool() {
@@ -1114,7 +1114,7 @@ public  final class SubAgent extends
      * its latest call
      * </pre>
      *
-     * <code>string tool = 7;</code>
+     * <code>string tool = 7 [json_name = "tool"];</code>
      * @param value The bytes for tool to set.
      * @return This builder for chaining.
      */
@@ -1126,7 +1126,7 @@ public  final class SubAgent extends
     }
 
     /**
-     * <code>string detail = 8;</code>
+     * <code>string detail = 8 [json_name = "detail"];</code>
      * @return The detail.
      */
     @java.lang.Override
@@ -1134,7 +1134,7 @@ public  final class SubAgent extends
       return instance.getDetail();
     }
     /**
-     * <code>string detail = 8;</code>
+     * <code>string detail = 8 [json_name = "detail"];</code>
      * @return The bytes for detail.
      */
     @java.lang.Override
@@ -1143,7 +1143,7 @@ public  final class SubAgent extends
       return instance.getDetailBytes();
     }
     /**
-     * <code>string detail = 8;</code>
+     * <code>string detail = 8 [json_name = "detail"];</code>
      * @param value The detail to set.
      * @return This builder for chaining.
      */
@@ -1154,7 +1154,7 @@ public  final class SubAgent extends
       return this;
     }
     /**
-     * <code>string detail = 8;</code>
+     * <code>string detail = 8 [json_name = "detail"];</code>
      * @return This builder for chaining.
      */
     public Builder clearDetail() {
@@ -1163,7 +1163,7 @@ public  final class SubAgent extends
       return this;
     }
     /**
-     * <code>string detail = 8;</code>
+     * <code>string detail = 8 [json_name = "detail"];</code>
      * @param value The bytes for detail to set.
      * @return This builder for chaining.
      */
@@ -1179,7 +1179,7 @@ public  final class SubAgent extends
      * Unix seconds
      * </pre>
      *
-     * <code>int64 started = 9;</code>
+     * <code>int64 started = 9 [json_name = "started"];</code>
      * @return The started.
      */
     @java.lang.Override
@@ -1191,7 +1191,7 @@ public  final class SubAgent extends
      * Unix seconds
      * </pre>
      *
-     * <code>int64 started = 9;</code>
+     * <code>int64 started = 9 [json_name = "started"];</code>
      * @param value The started to set.
      * @return This builder for chaining.
      */
@@ -1205,7 +1205,7 @@ public  final class SubAgent extends
      * Unix seconds
      * </pre>
      *
-     * <code>int64 started = 9;</code>
+     * <code>int64 started = 9 [json_name = "started"];</code>
      * @return This builder for chaining.
      */
     public Builder clearStarted() {
@@ -1219,7 +1219,7 @@ public  final class SubAgent extends
      * Unix seconds, when it last wrote
      * </pre>
      *
-     * <code>int64 updated = 10;</code>
+     * <code>int64 updated = 10 [json_name = "updated"];</code>
      * @return The updated.
      */
     @java.lang.Override
@@ -1231,7 +1231,7 @@ public  final class SubAgent extends
      * Unix seconds, when it last wrote
      * </pre>
      *
-     * <code>int64 updated = 10;</code>
+     * <code>int64 updated = 10 [json_name = "updated"];</code>
      * @param value The updated to set.
      * @return This builder for chaining.
      */
@@ -1245,7 +1245,7 @@ public  final class SubAgent extends
      * Unix seconds, when it last wrote
      * </pre>
      *
-     * <code>int64 updated = 10;</code>
+     * <code>int64 updated = 10 [json_name = "updated"];</code>
      * @return This builder for chaining.
      */
     public Builder clearUpdated() {
@@ -1259,7 +1259,7 @@ public  final class SubAgent extends
      * what its latest call does, as ChatMessage.kind
      * </pre>
      *
-     * <code>string tool_kind = 11;</code>
+     * <code>string tool_kind = 11 [json_name = "toolKind"];</code>
      * @return The toolKind.
      */
     @java.lang.Override
@@ -1271,7 +1271,7 @@ public  final class SubAgent extends
      * what its latest call does, as ChatMessage.kind
      * </pre>
      *
-     * <code>string tool_kind = 11;</code>
+     * <code>string tool_kind = 11 [json_name = "toolKind"];</code>
      * @return The bytes for toolKind.
      */
     @java.lang.Override
@@ -1284,7 +1284,7 @@ public  final class SubAgent extends
      * what its latest call does, as ChatMessage.kind
      * </pre>
      *
-     * <code>string tool_kind = 11;</code>
+     * <code>string tool_kind = 11 [json_name = "toolKind"];</code>
      * @param value The toolKind to set.
      * @return This builder for chaining.
      */
@@ -1299,7 +1299,7 @@ public  final class SubAgent extends
      * what its latest call does, as ChatMessage.kind
      * </pre>
      *
-     * <code>string tool_kind = 11;</code>
+     * <code>string tool_kind = 11 [json_name = "toolKind"];</code>
      * @return This builder for chaining.
      */
     public Builder clearToolKind() {
@@ -1312,7 +1312,7 @@ public  final class SubAgent extends
      * what its latest call does, as ChatMessage.kind
      * </pre>
      *
-     * <code>string tool_kind = 11;</code>
+     * <code>string tool_kind = 11 [json_name = "toolKind"];</code>
      * @param value The bytes for toolKind to set.
      * @return This builder for chaining.
      */
@@ -1329,7 +1329,7 @@ public  final class SubAgent extends
      * naming the agent reads.
      * </pre>
      *
-     * <code>string log = 12;</code>
+     * <code>string log = 12 [json_name = "log"];</code>
      * @return The log.
      */
     @java.lang.Override
@@ -1342,7 +1342,7 @@ public  final class SubAgent extends
      * naming the agent reads.
      * </pre>
      *
-     * <code>string log = 12;</code>
+     * <code>string log = 12 [json_name = "log"];</code>
      * @return The bytes for log.
      */
     @java.lang.Override
@@ -1356,7 +1356,7 @@ public  final class SubAgent extends
      * naming the agent reads.
      * </pre>
      *
-     * <code>string log = 12;</code>
+     * <code>string log = 12 [json_name = "log"];</code>
      * @param value The log to set.
      * @return This builder for chaining.
      */
@@ -1372,7 +1372,7 @@ public  final class SubAgent extends
      * naming the agent reads.
      * </pre>
      *
-     * <code>string log = 12;</code>
+     * <code>string log = 12 [json_name = "log"];</code>
      * @return This builder for chaining.
      */
     public Builder clearLog() {
@@ -1386,7 +1386,7 @@ public  final class SubAgent extends
      * naming the agent reads.
      * </pre>
      *
-     * <code>string log = 12;</code>
+     * <code>string log = 12 [json_name = "log"];</code>
      * @param value The bytes for log to set.
      * @return This builder for chaining.
      */

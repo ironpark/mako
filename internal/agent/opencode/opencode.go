@@ -6,6 +6,7 @@ package opencode
 
 import (
 	"encoding/json"
+	"fmt"
 	"image/color"
 	"maps"
 	"net/url"
@@ -52,6 +53,9 @@ func (*Agent) YoloFlags() []string {
 
 // PrepareOneShot runs opencode non-interactively via the `run` subcommand.
 func (*Agent) PrepareOneShot(l *agent.Launch, req agent.OneShotRequest, _, _ string) (agent.OneShotPrepared, error) {
+	if req.NoTools {
+		return agent.OneShotPrepared{}, fmt.Errorf("opencode: %w", agent.ErrNoToolsUnsupported)
+	}
 	prompt := agent.JSONPromptSuffix(req.Prompt, req.Format, req.JSONSchema)
 	cmd := make([]string, 0, len(l.Command)+2)
 	cmd = append(cmd, l.Command[0], "run")

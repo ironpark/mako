@@ -30,11 +30,13 @@ var transcriptViewer = detect.Rule{
 }
 
 // sideOverlay is Codex's ephemeral /side (or /btw) overlay over the prompt.
+// Its priority stays strictly below all Blocked dialog/question rules so an
+// overlay (or stale scrollback) can never mask a real approval or dialog.
 var sideOverlay = detect.Rule{
-	ID: "side_overlay", Priority: 920, Region: detect.Whole, Hold: true,
+	ID: "side_overlay", Priority: 550, Region: detect.Bottom(20), Hold: true,
 	Lines: []string{
-		`(?i)^\s*(?:[│┃]\s*)?(?:/side(?:\s|$)|/btw(?:\s|$)|side\s+conversation\b)`,
-		`(?i)esc\s+to\s+(?:close|dismiss|return)\b`,
+		`(?i)^\s*(?:[│┃║]\s*(?:/side(?:\s|$)|/btw(?:\s|$)|side\s+conversation\b)|(?:/side\s+\S|side\s+conversation\s*$))`,
+		`(?i)^\s*(?:[│┃║]\s*)?(?:press\s+)?esc\s+to\s+(?:close|dismiss|return)(?:\s*[│┃║])?\s*$`,
 	},
 }
 

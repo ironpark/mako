@@ -37,7 +37,7 @@ public  final class ChatMessage extends
    * user, assistant or tool
    * </pre>
    *
-   * <code>string role = 1;</code>
+   * <code>string role = 1 [json_name = "role"];</code>
    * @return The role.
    */
   @java.lang.Override
@@ -49,7 +49,7 @@ public  final class ChatMessage extends
    * user, assistant or tool
    * </pre>
    *
-   * <code>string role = 1;</code>
+   * <code>string role = 1 [json_name = "role"];</code>
    * @return The bytes for role.
    */
   @java.lang.Override
@@ -62,7 +62,7 @@ public  final class ChatMessage extends
    * user, assistant or tool
    * </pre>
    *
-   * <code>string role = 1;</code>
+   * <code>string role = 1 [json_name = "role"];</code>
    * @param value The role to set.
    */
   private void setRole(
@@ -76,7 +76,7 @@ public  final class ChatMessage extends
    * user, assistant or tool
    * </pre>
    *
-   * <code>string role = 1;</code>
+   * <code>string role = 1 [json_name = "role"];</code>
    */
   private void clearRole() {
 
@@ -87,7 +87,7 @@ public  final class ChatMessage extends
    * user, assistant or tool
    * </pre>
    *
-   * <code>string role = 1;</code>
+   * <code>string role = 1 [json_name = "role"];</code>
    * @param value The bytes for role to set.
    */
   private void setRoleBytes(
@@ -100,7 +100,7 @@ public  final class ChatMessage extends
   public static final int TEXT_FIELD_NUMBER = 2;
   private java.lang.String text_;
   /**
-   * <code>string text = 2;</code>
+   * <code>string text = 2 [json_name = "text"];</code>
    * @return The text.
    */
   @java.lang.Override
@@ -108,7 +108,7 @@ public  final class ChatMessage extends
     return text_;
   }
   /**
-   * <code>string text = 2;</code>
+   * <code>string text = 2 [json_name = "text"];</code>
    * @return The bytes for text.
    */
   @java.lang.Override
@@ -117,7 +117,7 @@ public  final class ChatMessage extends
     return com.google.protobuf.ByteString.copyFromUtf8(text_);
   }
   /**
-   * <code>string text = 2;</code>
+   * <code>string text = 2 [json_name = "text"];</code>
    * @param value The text to set.
    */
   private void setText(
@@ -127,14 +127,14 @@ public  final class ChatMessage extends
     text_ = value;
   }
   /**
-   * <code>string text = 2;</code>
+   * <code>string text = 2 [json_name = "text"];</code>
    */
   private void clearText() {
 
     text_ = getDefaultInstance().getText();
   }
   /**
-   * <code>string text = 2;</code>
+   * <code>string text = 2 [json_name = "text"];</code>
    * @param value The bytes for text to set.
    */
   private void setTextBytes(
@@ -147,7 +147,7 @@ public  final class ChatMessage extends
   public static final int ID_FIELD_NUMBER = 3;
   private java.lang.String id_;
   /**
-   * <code>string id = 3;</code>
+   * <code>string id = 3 [json_name = "id"];</code>
    * @return The id.
    */
   @java.lang.Override
@@ -155,7 +155,7 @@ public  final class ChatMessage extends
     return id_;
   }
   /**
-   * <code>string id = 3;</code>
+   * <code>string id = 3 [json_name = "id"];</code>
    * @return The bytes for id.
    */
   @java.lang.Override
@@ -164,7 +164,7 @@ public  final class ChatMessage extends
     return com.google.protobuf.ByteString.copyFromUtf8(id_);
   }
   /**
-   * <code>string id = 3;</code>
+   * <code>string id = 3 [json_name = "id"];</code>
    * @param value The id to set.
    */
   private void setId(
@@ -174,14 +174,14 @@ public  final class ChatMessage extends
     id_ = value;
   }
   /**
-   * <code>string id = 3;</code>
+   * <code>string id = 3 [json_name = "id"];</code>
    */
   private void clearId() {
 
     id_ = getDefaultInstance().getId();
   }
   /**
-   * <code>string id = 3;</code>
+   * <code>string id = 3 [json_name = "id"];</code>
    * @param value The bytes for id to set.
    */
   private void setIdBytes(
@@ -194,7 +194,7 @@ public  final class ChatMessage extends
   public static final int TOOL_FIELD_NUMBER = 4;
   private java.lang.String tool_;
   /**
-   * <code>string tool = 4;</code>
+   * <code>string tool = 4 [json_name = "tool"];</code>
    * @return The tool.
    */
   @java.lang.Override
@@ -202,7 +202,7 @@ public  final class ChatMessage extends
     return tool_;
   }
   /**
-   * <code>string tool = 4;</code>
+   * <code>string tool = 4 [json_name = "tool"];</code>
    * @return The bytes for tool.
    */
   @java.lang.Override
@@ -211,7 +211,7 @@ public  final class ChatMessage extends
     return com.google.protobuf.ByteString.copyFromUtf8(tool_);
   }
   /**
-   * <code>string tool = 4;</code>
+   * <code>string tool = 4 [json_name = "tool"];</code>
    * @param value The tool to set.
    */
   private void setTool(
@@ -221,14 +221,14 @@ public  final class ChatMessage extends
     tool_ = value;
   }
   /**
-   * <code>string tool = 4;</code>
+   * <code>string tool = 4 [json_name = "tool"];</code>
    */
   private void clearTool() {
 
     tool_ = getDefaultInstance().getTool();
   }
   /**
-   * <code>string tool = 4;</code>
+   * <code>string tool = 4 [json_name = "tool"];</code>
    * @param value The bytes for tool to set.
    */
   private void setToolBytes(
@@ -241,7 +241,7 @@ public  final class ChatMessage extends
   public static final int DETAIL_FIELD_NUMBER = 5;
   private java.lang.String detail_;
   /**
-   * <code>string detail = 5;</code>
+   * <code>string detail = 5 [json_name = "detail"];</code>
    * @return The detail.
    */
   @java.lang.Override
@@ -249,7 +249,7 @@ public  final class ChatMessage extends
     return detail_;
   }
   /**
-   * <code>string detail = 5;</code>
+   * <code>string detail = 5 [json_name = "detail"];</code>
    * @return The bytes for detail.
    */
   @java.lang.Override
@@ -258,7 +258,7 @@ public  final class ChatMessage extends
     return com.google.protobuf.ByteString.copyFromUtf8(detail_);
   }
   /**
-   * <code>string detail = 5;</code>
+   * <code>string detail = 5 [json_name = "detail"];</code>
    * @param value The detail to set.
    */
   private void setDetail(
@@ -268,14 +268,14 @@ public  final class ChatMessage extends
     detail_ = value;
   }
   /**
-   * <code>string detail = 5;</code>
+   * <code>string detail = 5 [json_name = "detail"];</code>
    */
   private void clearDetail() {
 
     detail_ = getDefaultInstance().getDetail();
   }
   /**
-   * <code>string detail = 5;</code>
+   * <code>string detail = 5 [json_name = "detail"];</code>
    * @param value The bytes for detail to set.
    */
   private void setDetailBytes(
@@ -288,7 +288,7 @@ public  final class ChatMessage extends
   public static final int RESULT_FIELD_NUMBER = 6;
   private java.lang.String result_;
   /**
-   * <code>string result = 6;</code>
+   * <code>string result = 6 [json_name = "result"];</code>
    * @return The result.
    */
   @java.lang.Override
@@ -296,7 +296,7 @@ public  final class ChatMessage extends
     return result_;
   }
   /**
-   * <code>string result = 6;</code>
+   * <code>string result = 6 [json_name = "result"];</code>
    * @return The bytes for result.
    */
   @java.lang.Override
@@ -305,7 +305,7 @@ public  final class ChatMessage extends
     return com.google.protobuf.ByteString.copyFromUtf8(result_);
   }
   /**
-   * <code>string result = 6;</code>
+   * <code>string result = 6 [json_name = "result"];</code>
    * @param value The result to set.
    */
   private void setResult(
@@ -315,14 +315,14 @@ public  final class ChatMessage extends
     result_ = value;
   }
   /**
-   * <code>string result = 6;</code>
+   * <code>string result = 6 [json_name = "result"];</code>
    */
   private void clearResult() {
 
     result_ = getDefaultInstance().getResult();
   }
   /**
-   * <code>string result = 6;</code>
+   * <code>string result = 6 [json_name = "result"];</code>
    * @param value The bytes for result to set.
    */
   private void setResultBytes(
@@ -335,7 +335,7 @@ public  final class ChatMessage extends
   public static final int OUTPUT_FIELD_NUMBER = 7;
   private boolean output_;
   /**
-   * <code>bool output = 7;</code>
+   * <code>bool output = 7 [json_name = "output"];</code>
    * @return The output.
    */
   @java.lang.Override
@@ -343,7 +343,7 @@ public  final class ChatMessage extends
     return output_;
   }
   /**
-   * <code>bool output = 7;</code>
+   * <code>bool output = 7 [json_name = "output"];</code>
    * @param value The output to set.
    */
   private void setOutput(boolean value) {
@@ -351,7 +351,7 @@ public  final class ChatMessage extends
     output_ = value;
   }
   /**
-   * <code>bool output = 7;</code>
+   * <code>bool output = 7 [json_name = "output"];</code>
    */
   private void clearOutput() {
 
@@ -361,7 +361,7 @@ public  final class ChatMessage extends
   public static final int ERROR_FIELD_NUMBER = 8;
   private boolean error_;
   /**
-   * <code>bool error = 8;</code>
+   * <code>bool error = 8 [json_name = "error"];</code>
    * @return The error.
    */
   @java.lang.Override
@@ -369,7 +369,7 @@ public  final class ChatMessage extends
     return error_;
   }
   /**
-   * <code>bool error = 8;</code>
+   * <code>bool error = 8 [json_name = "error"];</code>
    * @param value The error to set.
    */
   private void setError(boolean value) {
@@ -377,7 +377,7 @@ public  final class ChatMessage extends
     error_ = value;
   }
   /**
-   * <code>bool error = 8;</code>
+   * <code>bool error = 8 [json_name = "error"];</code>
    */
   private void clearError() {
 
@@ -391,7 +391,7 @@ public  final class ChatMessage extends
    * a call not answered yet
    * </pre>
    *
-   * <code>bool pending = 9;</code>
+   * <code>bool pending = 9 [json_name = "pending"];</code>
    * @return The pending.
    */
   @java.lang.Override
@@ -403,7 +403,7 @@ public  final class ChatMessage extends
    * a call not answered yet
    * </pre>
    *
-   * <code>bool pending = 9;</code>
+   * <code>bool pending = 9 [json_name = "pending"];</code>
    * @param value The pending to set.
    */
   private void setPending(boolean value) {
@@ -415,7 +415,7 @@ public  final class ChatMessage extends
    * a call not answered yet
    * </pre>
    *
-   * <code>bool pending = 9;</code>
+   * <code>bool pending = 9 [json_name = "pending"];</code>
    */
   private void clearPending() {
 
@@ -430,7 +430,7 @@ public  final class ChatMessage extends
    * protocol's Tool kinds, "" for a tool the agent's driver does not know.
    * </pre>
    *
-   * <code>string kind = 10;</code>
+   * <code>string kind = 10 [json_name = "kind"];</code>
    * @return The kind.
    */
   @java.lang.Override
@@ -443,7 +443,7 @@ public  final class ChatMessage extends
    * protocol's Tool kinds, "" for a tool the agent's driver does not know.
    * </pre>
    *
-   * <code>string kind = 10;</code>
+   * <code>string kind = 10 [json_name = "kind"];</code>
    * @return The bytes for kind.
    */
   @java.lang.Override
@@ -457,7 +457,7 @@ public  final class ChatMessage extends
    * protocol's Tool kinds, "" for a tool the agent's driver does not know.
    * </pre>
    *
-   * <code>string kind = 10;</code>
+   * <code>string kind = 10 [json_name = "kind"];</code>
    * @param value The kind to set.
    */
   private void setKind(
@@ -472,7 +472,7 @@ public  final class ChatMessage extends
    * protocol's Tool kinds, "" for a tool the agent's driver does not know.
    * </pre>
    *
-   * <code>string kind = 10;</code>
+   * <code>string kind = 10 [json_name = "kind"];</code>
    */
   private void clearKind() {
 
@@ -484,7 +484,7 @@ public  final class ChatMessage extends
    * protocol's Tool kinds, "" for a tool the agent's driver does not know.
    * </pre>
    *
-   * <code>string kind = 10;</code>
+   * <code>string kind = 10 [json_name = "kind"];</code>
    * @param value The bytes for kind to set.
    */
   private void setKindBytes(
@@ -501,7 +501,7 @@ public  final class ChatMessage extends
    * a command's, when its agent says
    * </pre>
    *
-   * <code>optional int32 exit_code = 11;</code>
+   * <code>optional int32 exit_code = 11 [json_name = "exitCode"];</code>
    * @return Whether the exitCode field is set.
    */
   @java.lang.Override
@@ -513,7 +513,7 @@ public  final class ChatMessage extends
    * a command's, when its agent says
    * </pre>
    *
-   * <code>optional int32 exit_code = 11;</code>
+   * <code>optional int32 exit_code = 11 [json_name = "exitCode"];</code>
    * @return The exitCode.
    */
   @java.lang.Override
@@ -525,7 +525,7 @@ public  final class ChatMessage extends
    * a command's, when its agent says
    * </pre>
    *
-   * <code>optional int32 exit_code = 11;</code>
+   * <code>optional int32 exit_code = 11 [json_name = "exitCode"];</code>
    * @param value The exitCode to set.
    */
   private void setExitCode(int value) {
@@ -537,7 +537,7 @@ public  final class ChatMessage extends
    * a command's, when its agent says
    * </pre>
    *
-   * <code>optional int32 exit_code = 11;</code>
+   * <code>optional int32 exit_code = 11 [json_name = "exitCode"];</code>
    */
   private void clearExitCode() {
     bitField0_ = (bitField0_ & ~0x00000001);
@@ -552,7 +552,7 @@ public  final class ChatMessage extends
    * message holds: those its log held inline, kept as files there.
    * </pre>
    *
-   * <code>repeated string images = 12;</code>
+   * <code>repeated string images = 12 [json_name = "images"];</code>
    * @return A list containing the images.
    */
   @java.lang.Override
@@ -565,7 +565,7 @@ public  final class ChatMessage extends
    * message holds: those its log held inline, kept as files there.
    * </pre>
    *
-   * <code>repeated string images = 12;</code>
+   * <code>repeated string images = 12 [json_name = "images"];</code>
    * @return The count of images.
    */
   @java.lang.Override
@@ -578,7 +578,7 @@ public  final class ChatMessage extends
    * message holds: those its log held inline, kept as files there.
    * </pre>
    *
-   * <code>repeated string images = 12;</code>
+   * <code>repeated string images = 12 [json_name = "images"];</code>
    * @param index The index of the element to return.
    * @return The images at the given index.
    */
@@ -592,7 +592,7 @@ public  final class ChatMessage extends
    * message holds: those its log held inline, kept as files there.
    * </pre>
    *
-   * <code>repeated string images = 12;</code>
+   * <code>repeated string images = 12 [json_name = "images"];</code>
    * @param index The index of the value to return.
    * @return The bytes of the images at the given index.
    */
@@ -615,7 +615,7 @@ public  final class ChatMessage extends
    * message holds: those its log held inline, kept as files there.
    * </pre>
    *
-   * <code>repeated string images = 12;</code>
+   * <code>repeated string images = 12 [json_name = "images"];</code>
    * @param index The index to set the value at.
    * @param value The images to set.
    */
@@ -631,7 +631,7 @@ public  final class ChatMessage extends
    * message holds: those its log held inline, kept as files there.
    * </pre>
    *
-   * <code>repeated string images = 12;</code>
+   * <code>repeated string images = 12 [json_name = "images"];</code>
    * @param value The images to add.
    */
   private void addImages(
@@ -646,7 +646,7 @@ public  final class ChatMessage extends
    * message holds: those its log held inline, kept as files there.
    * </pre>
    *
-   * <code>repeated string images = 12;</code>
+   * <code>repeated string images = 12 [json_name = "images"];</code>
    * @param values The images to add.
    */
   private void addAllImages(
@@ -661,7 +661,7 @@ public  final class ChatMessage extends
    * message holds: those its log held inline, kept as files there.
    * </pre>
    *
-   * <code>repeated string images = 12;</code>
+   * <code>repeated string images = 12 [json_name = "images"];</code>
    */
   private void clearImages() {
     images_ = emptyProtobufList();
@@ -672,7 +672,7 @@ public  final class ChatMessage extends
    * message holds: those its log held inline, kept as files there.
    * </pre>
    *
-   * <code>repeated string images = 12;</code>
+   * <code>repeated string images = 12 [json_name = "images"];</code>
    * @param value The bytes of the images to add.
    */
   private void addImagesBytes(
@@ -690,7 +690,7 @@ public  final class ChatMessage extends
    * none for other calls.
    * </pre>
    *
-   * <code>repeated .mako.v2.Question questions = 13;</code>
+   * <code>repeated .mako.v2.Question questions = 13 [json_name = "questions"];</code>
    */
   @java.lang.Override
   public java.util.List<dev.ironpark.mako.v2.Question> getQuestionsList() {
@@ -702,7 +702,7 @@ public  final class ChatMessage extends
    * none for other calls.
    * </pre>
    *
-   * <code>repeated .mako.v2.Question questions = 13;</code>
+   * <code>repeated .mako.v2.Question questions = 13 [json_name = "questions"];</code>
    */
   public java.util.List<? extends dev.ironpark.mako.v2.QuestionOrBuilder> 
       getQuestionsOrBuilderList() {
@@ -714,7 +714,7 @@ public  final class ChatMessage extends
    * none for other calls.
    * </pre>
    *
-   * <code>repeated .mako.v2.Question questions = 13;</code>
+   * <code>repeated .mako.v2.Question questions = 13 [json_name = "questions"];</code>
    */
   @java.lang.Override
   public int getQuestionsCount() {
@@ -726,7 +726,7 @@ public  final class ChatMessage extends
    * none for other calls.
    * </pre>
    *
-   * <code>repeated .mako.v2.Question questions = 13;</code>
+   * <code>repeated .mako.v2.Question questions = 13 [json_name = "questions"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Question getQuestions(int index) {
@@ -738,7 +738,7 @@ public  final class ChatMessage extends
    * none for other calls.
    * </pre>
    *
-   * <code>repeated .mako.v2.Question questions = 13;</code>
+   * <code>repeated .mako.v2.Question questions = 13 [json_name = "questions"];</code>
    */
   public dev.ironpark.mako.v2.QuestionOrBuilder getQuestionsOrBuilder(
       int index) {
@@ -758,7 +758,7 @@ public  final class ChatMessage extends
    * none for other calls.
    * </pre>
    *
-   * <code>repeated .mako.v2.Question questions = 13;</code>
+   * <code>repeated .mako.v2.Question questions = 13 [json_name = "questions"];</code>
    */
   private void setQuestions(
       int index, dev.ironpark.mako.v2.Question value) {
@@ -772,7 +772,7 @@ public  final class ChatMessage extends
    * none for other calls.
    * </pre>
    *
-   * <code>repeated .mako.v2.Question questions = 13;</code>
+   * <code>repeated .mako.v2.Question questions = 13 [json_name = "questions"];</code>
    */
   private void addQuestions(dev.ironpark.mako.v2.Question value) {
     java.util.Objects.requireNonNull(value);
@@ -785,7 +785,7 @@ public  final class ChatMessage extends
    * none for other calls.
    * </pre>
    *
-   * <code>repeated .mako.v2.Question questions = 13;</code>
+   * <code>repeated .mako.v2.Question questions = 13 [json_name = "questions"];</code>
    */
   private void addQuestions(
       int index, dev.ironpark.mako.v2.Question value) {
@@ -799,7 +799,7 @@ public  final class ChatMessage extends
    * none for other calls.
    * </pre>
    *
-   * <code>repeated .mako.v2.Question questions = 13;</code>
+   * <code>repeated .mako.v2.Question questions = 13 [json_name = "questions"];</code>
    */
   private void addAllQuestions(
       java.lang.Iterable<? extends dev.ironpark.mako.v2.Question> values) {
@@ -813,7 +813,7 @@ public  final class ChatMessage extends
    * none for other calls.
    * </pre>
    *
-   * <code>repeated .mako.v2.Question questions = 13;</code>
+   * <code>repeated .mako.v2.Question questions = 13 [json_name = "questions"];</code>
    */
   private void clearQuestions() {
     questions_ = emptyProtobufList();
@@ -824,7 +824,7 @@ public  final class ChatMessage extends
    * none for other calls.
    * </pre>
    *
-   * <code>repeated .mako.v2.Question questions = 13;</code>
+   * <code>repeated .mako.v2.Question questions = 13 [json_name = "questions"];</code>
    */
   private void removeQuestions(int index) {
     ensureQuestionsIsMutable();
@@ -937,7 +937,7 @@ public  final class ChatMessage extends
      * user, assistant or tool
      * </pre>
      *
-     * <code>string role = 1;</code>
+     * <code>string role = 1 [json_name = "role"];</code>
      * @return The role.
      */
     @java.lang.Override
@@ -949,7 +949,7 @@ public  final class ChatMessage extends
      * user, assistant or tool
      * </pre>
      *
-     * <code>string role = 1;</code>
+     * <code>string role = 1 [json_name = "role"];</code>
      * @return The bytes for role.
      */
     @java.lang.Override
@@ -962,7 +962,7 @@ public  final class ChatMessage extends
      * user, assistant or tool
      * </pre>
      *
-     * <code>string role = 1;</code>
+     * <code>string role = 1 [json_name = "role"];</code>
      * @param value The role to set.
      * @return This builder for chaining.
      */
@@ -977,7 +977,7 @@ public  final class ChatMessage extends
      * user, assistant or tool
      * </pre>
      *
-     * <code>string role = 1;</code>
+     * <code>string role = 1 [json_name = "role"];</code>
      * @return This builder for chaining.
      */
     public Builder clearRole() {
@@ -990,7 +990,7 @@ public  final class ChatMessage extends
      * user, assistant or tool
      * </pre>
      *
-     * <code>string role = 1;</code>
+     * <code>string role = 1 [json_name = "role"];</code>
      * @param value The bytes for role to set.
      * @return This builder for chaining.
      */
@@ -1002,7 +1002,7 @@ public  final class ChatMessage extends
     }
 
     /**
-     * <code>string text = 2;</code>
+     * <code>string text = 2 [json_name = "text"];</code>
      * @return The text.
      */
     @java.lang.Override
@@ -1010,7 +1010,7 @@ public  final class ChatMessage extends
       return instance.getText();
     }
     /**
-     * <code>string text = 2;</code>
+     * <code>string text = 2 [json_name = "text"];</code>
      * @return The bytes for text.
      */
     @java.lang.Override
@@ -1019,7 +1019,7 @@ public  final class ChatMessage extends
       return instance.getTextBytes();
     }
     /**
-     * <code>string text = 2;</code>
+     * <code>string text = 2 [json_name = "text"];</code>
      * @param value The text to set.
      * @return This builder for chaining.
      */
@@ -1030,7 +1030,7 @@ public  final class ChatMessage extends
       return this;
     }
     /**
-     * <code>string text = 2;</code>
+     * <code>string text = 2 [json_name = "text"];</code>
      * @return This builder for chaining.
      */
     public Builder clearText() {
@@ -1039,7 +1039,7 @@ public  final class ChatMessage extends
       return this;
     }
     /**
-     * <code>string text = 2;</code>
+     * <code>string text = 2 [json_name = "text"];</code>
      * @param value The bytes for text to set.
      * @return This builder for chaining.
      */
@@ -1051,7 +1051,7 @@ public  final class ChatMessage extends
     }
 
     /**
-     * <code>string id = 3;</code>
+     * <code>string id = 3 [json_name = "id"];</code>
      * @return The id.
      */
     @java.lang.Override
@@ -1059,7 +1059,7 @@ public  final class ChatMessage extends
       return instance.getId();
     }
     /**
-     * <code>string id = 3;</code>
+     * <code>string id = 3 [json_name = "id"];</code>
      * @return The bytes for id.
      */
     @java.lang.Override
@@ -1068,7 +1068,7 @@ public  final class ChatMessage extends
       return instance.getIdBytes();
     }
     /**
-     * <code>string id = 3;</code>
+     * <code>string id = 3 [json_name = "id"];</code>
      * @param value The id to set.
      * @return This builder for chaining.
      */
@@ -1079,7 +1079,7 @@ public  final class ChatMessage extends
       return this;
     }
     /**
-     * <code>string id = 3;</code>
+     * <code>string id = 3 [json_name = "id"];</code>
      * @return This builder for chaining.
      */
     public Builder clearId() {
@@ -1088,7 +1088,7 @@ public  final class ChatMessage extends
       return this;
     }
     /**
-     * <code>string id = 3;</code>
+     * <code>string id = 3 [json_name = "id"];</code>
      * @param value The bytes for id to set.
      * @return This builder for chaining.
      */
@@ -1100,7 +1100,7 @@ public  final class ChatMessage extends
     }
 
     /**
-     * <code>string tool = 4;</code>
+     * <code>string tool = 4 [json_name = "tool"];</code>
      * @return The tool.
      */
     @java.lang.Override
@@ -1108,7 +1108,7 @@ public  final class ChatMessage extends
       return instance.getTool();
     }
     /**
-     * <code>string tool = 4;</code>
+     * <code>string tool = 4 [json_name = "tool"];</code>
      * @return The bytes for tool.
      */
     @java.lang.Override
@@ -1117,7 +1117,7 @@ public  final class ChatMessage extends
       return instance.getToolBytes();
     }
     /**
-     * <code>string tool = 4;</code>
+     * <code>string tool = 4 [json_name = "tool"];</code>
      * @param value The tool to set.
      * @return This builder for chaining.
      */
@@ -1128,7 +1128,7 @@ public  final class ChatMessage extends
       return this;
     }
     /**
-     * <code>string tool = 4;</code>
+     * <code>string tool = 4 [json_name = "tool"];</code>
      * @return This builder for chaining.
      */
     public Builder clearTool() {
@@ -1137,7 +1137,7 @@ public  final class ChatMessage extends
       return this;
     }
     /**
-     * <code>string tool = 4;</code>
+     * <code>string tool = 4 [json_name = "tool"];</code>
      * @param value The bytes for tool to set.
      * @return This builder for chaining.
      */
@@ -1149,7 +1149,7 @@ public  final class ChatMessage extends
     }
 
     /**
-     * <code>string detail = 5;</code>
+     * <code>string detail = 5 [json_name = "detail"];</code>
      * @return The detail.
      */
     @java.lang.Override
@@ -1157,7 +1157,7 @@ public  final class ChatMessage extends
       return instance.getDetail();
     }
     /**
-     * <code>string detail = 5;</code>
+     * <code>string detail = 5 [json_name = "detail"];</code>
      * @return The bytes for detail.
      */
     @java.lang.Override
@@ -1166,7 +1166,7 @@ public  final class ChatMessage extends
       return instance.getDetailBytes();
     }
     /**
-     * <code>string detail = 5;</code>
+     * <code>string detail = 5 [json_name = "detail"];</code>
      * @param value The detail to set.
      * @return This builder for chaining.
      */
@@ -1177,7 +1177,7 @@ public  final class ChatMessage extends
       return this;
     }
     /**
-     * <code>string detail = 5;</code>
+     * <code>string detail = 5 [json_name = "detail"];</code>
      * @return This builder for chaining.
      */
     public Builder clearDetail() {
@@ -1186,7 +1186,7 @@ public  final class ChatMessage extends
       return this;
     }
     /**
-     * <code>string detail = 5;</code>
+     * <code>string detail = 5 [json_name = "detail"];</code>
      * @param value The bytes for detail to set.
      * @return This builder for chaining.
      */
@@ -1198,7 +1198,7 @@ public  final class ChatMessage extends
     }
 
     /**
-     * <code>string result = 6;</code>
+     * <code>string result = 6 [json_name = "result"];</code>
      * @return The result.
      */
     @java.lang.Override
@@ -1206,7 +1206,7 @@ public  final class ChatMessage extends
       return instance.getResult();
     }
     /**
-     * <code>string result = 6;</code>
+     * <code>string result = 6 [json_name = "result"];</code>
      * @return The bytes for result.
      */
     @java.lang.Override
@@ -1215,7 +1215,7 @@ public  final class ChatMessage extends
       return instance.getResultBytes();
     }
     /**
-     * <code>string result = 6;</code>
+     * <code>string result = 6 [json_name = "result"];</code>
      * @param value The result to set.
      * @return This builder for chaining.
      */
@@ -1226,7 +1226,7 @@ public  final class ChatMessage extends
       return this;
     }
     /**
-     * <code>string result = 6;</code>
+     * <code>string result = 6 [json_name = "result"];</code>
      * @return This builder for chaining.
      */
     public Builder clearResult() {
@@ -1235,7 +1235,7 @@ public  final class ChatMessage extends
       return this;
     }
     /**
-     * <code>string result = 6;</code>
+     * <code>string result = 6 [json_name = "result"];</code>
      * @param value The bytes for result to set.
      * @return This builder for chaining.
      */
@@ -1247,7 +1247,7 @@ public  final class ChatMessage extends
     }
 
     /**
-     * <code>bool output = 7;</code>
+     * <code>bool output = 7 [json_name = "output"];</code>
      * @return The output.
      */
     @java.lang.Override
@@ -1255,7 +1255,7 @@ public  final class ChatMessage extends
       return instance.getOutput();
     }
     /**
-     * <code>bool output = 7;</code>
+     * <code>bool output = 7 [json_name = "output"];</code>
      * @param value The output to set.
      * @return This builder for chaining.
      */
@@ -1265,7 +1265,7 @@ public  final class ChatMessage extends
       return this;
     }
     /**
-     * <code>bool output = 7;</code>
+     * <code>bool output = 7 [json_name = "output"];</code>
      * @return This builder for chaining.
      */
     public Builder clearOutput() {
@@ -1275,7 +1275,7 @@ public  final class ChatMessage extends
     }
 
     /**
-     * <code>bool error = 8;</code>
+     * <code>bool error = 8 [json_name = "error"];</code>
      * @return The error.
      */
     @java.lang.Override
@@ -1283,7 +1283,7 @@ public  final class ChatMessage extends
       return instance.getError();
     }
     /**
-     * <code>bool error = 8;</code>
+     * <code>bool error = 8 [json_name = "error"];</code>
      * @param value The error to set.
      * @return This builder for chaining.
      */
@@ -1293,7 +1293,7 @@ public  final class ChatMessage extends
       return this;
     }
     /**
-     * <code>bool error = 8;</code>
+     * <code>bool error = 8 [json_name = "error"];</code>
      * @return This builder for chaining.
      */
     public Builder clearError() {
@@ -1307,7 +1307,7 @@ public  final class ChatMessage extends
      * a call not answered yet
      * </pre>
      *
-     * <code>bool pending = 9;</code>
+     * <code>bool pending = 9 [json_name = "pending"];</code>
      * @return The pending.
      */
     @java.lang.Override
@@ -1319,7 +1319,7 @@ public  final class ChatMessage extends
      * a call not answered yet
      * </pre>
      *
-     * <code>bool pending = 9;</code>
+     * <code>bool pending = 9 [json_name = "pending"];</code>
      * @param value The pending to set.
      * @return This builder for chaining.
      */
@@ -1333,7 +1333,7 @@ public  final class ChatMessage extends
      * a call not answered yet
      * </pre>
      *
-     * <code>bool pending = 9;</code>
+     * <code>bool pending = 9 [json_name = "pending"];</code>
      * @return This builder for chaining.
      */
     public Builder clearPending() {
@@ -1348,7 +1348,7 @@ public  final class ChatMessage extends
      * protocol's Tool kinds, "" for a tool the agent's driver does not know.
      * </pre>
      *
-     * <code>string kind = 10;</code>
+     * <code>string kind = 10 [json_name = "kind"];</code>
      * @return The kind.
      */
     @java.lang.Override
@@ -1361,7 +1361,7 @@ public  final class ChatMessage extends
      * protocol's Tool kinds, "" for a tool the agent's driver does not know.
      * </pre>
      *
-     * <code>string kind = 10;</code>
+     * <code>string kind = 10 [json_name = "kind"];</code>
      * @return The bytes for kind.
      */
     @java.lang.Override
@@ -1375,7 +1375,7 @@ public  final class ChatMessage extends
      * protocol's Tool kinds, "" for a tool the agent's driver does not know.
      * </pre>
      *
-     * <code>string kind = 10;</code>
+     * <code>string kind = 10 [json_name = "kind"];</code>
      * @param value The kind to set.
      * @return This builder for chaining.
      */
@@ -1391,7 +1391,7 @@ public  final class ChatMessage extends
      * protocol's Tool kinds, "" for a tool the agent's driver does not know.
      * </pre>
      *
-     * <code>string kind = 10;</code>
+     * <code>string kind = 10 [json_name = "kind"];</code>
      * @return This builder for chaining.
      */
     public Builder clearKind() {
@@ -1405,7 +1405,7 @@ public  final class ChatMessage extends
      * protocol's Tool kinds, "" for a tool the agent's driver does not know.
      * </pre>
      *
-     * <code>string kind = 10;</code>
+     * <code>string kind = 10 [json_name = "kind"];</code>
      * @param value The bytes for kind to set.
      * @return This builder for chaining.
      */
@@ -1421,7 +1421,7 @@ public  final class ChatMessage extends
      * a command's, when its agent says
      * </pre>
      *
-     * <code>optional int32 exit_code = 11;</code>
+     * <code>optional int32 exit_code = 11 [json_name = "exitCode"];</code>
      * @return Whether the exitCode field is set.
      */
     @java.lang.Override
@@ -1433,7 +1433,7 @@ public  final class ChatMessage extends
      * a command's, when its agent says
      * </pre>
      *
-     * <code>optional int32 exit_code = 11;</code>
+     * <code>optional int32 exit_code = 11 [json_name = "exitCode"];</code>
      * @return The exitCode.
      */
     @java.lang.Override
@@ -1445,7 +1445,7 @@ public  final class ChatMessage extends
      * a command's, when its agent says
      * </pre>
      *
-     * <code>optional int32 exit_code = 11;</code>
+     * <code>optional int32 exit_code = 11 [json_name = "exitCode"];</code>
      * @param value The exitCode to set.
      * @return This builder for chaining.
      */
@@ -1459,7 +1459,7 @@ public  final class ChatMessage extends
      * a command's, when its agent says
      * </pre>
      *
-     * <code>optional int32 exit_code = 11;</code>
+     * <code>optional int32 exit_code = 11 [json_name = "exitCode"];</code>
      * @return This builder for chaining.
      */
     public Builder clearExitCode() {
@@ -1474,7 +1474,7 @@ public  final class ChatMessage extends
      * message holds: those its log held inline, kept as files there.
      * </pre>
      *
-     * <code>repeated string images = 12;</code>
+     * <code>repeated string images = 12 [json_name = "images"];</code>
      * @return A list containing the images.
      */
     @java.lang.Override
@@ -1489,7 +1489,7 @@ public  final class ChatMessage extends
      * message holds: those its log held inline, kept as files there.
      * </pre>
      *
-     * <code>repeated string images = 12;</code>
+     * <code>repeated string images = 12 [json_name = "images"];</code>
      * @return The count of images.
      */
     @java.lang.Override
@@ -1502,7 +1502,7 @@ public  final class ChatMessage extends
      * message holds: those its log held inline, kept as files there.
      * </pre>
      *
-     * <code>repeated string images = 12;</code>
+     * <code>repeated string images = 12 [json_name = "images"];</code>
      * @param index The index of the element to return.
      * @return The images at the given index.
      */
@@ -1516,7 +1516,7 @@ public  final class ChatMessage extends
      * message holds: those its log held inline, kept as files there.
      * </pre>
      *
-     * <code>repeated string images = 12;</code>
+     * <code>repeated string images = 12 [json_name = "images"];</code>
      * @param index The index of the value to return.
      * @return The bytes of the images at the given index.
      */
@@ -1531,7 +1531,7 @@ public  final class ChatMessage extends
      * message holds: those its log held inline, kept as files there.
      * </pre>
      *
-     * <code>repeated string images = 12;</code>
+     * <code>repeated string images = 12 [json_name = "images"];</code>
      * @param index The index to set the value at.
      * @param value The images to set.
      * @return This builder for chaining.
@@ -1548,7 +1548,7 @@ public  final class ChatMessage extends
      * message holds: those its log held inline, kept as files there.
      * </pre>
      *
-     * <code>repeated string images = 12;</code>
+     * <code>repeated string images = 12 [json_name = "images"];</code>
      * @param value The images to add.
      * @return This builder for chaining.
      */
@@ -1564,7 +1564,7 @@ public  final class ChatMessage extends
      * message holds: those its log held inline, kept as files there.
      * </pre>
      *
-     * <code>repeated string images = 12;</code>
+     * <code>repeated string images = 12 [json_name = "images"];</code>
      * @param values The images to add.
      * @return This builder for chaining.
      */
@@ -1580,7 +1580,7 @@ public  final class ChatMessage extends
      * message holds: those its log held inline, kept as files there.
      * </pre>
      *
-     * <code>repeated string images = 12;</code>
+     * <code>repeated string images = 12 [json_name = "images"];</code>
      * @return This builder for chaining.
      */
     public Builder clearImages() {
@@ -1594,7 +1594,7 @@ public  final class ChatMessage extends
      * message holds: those its log held inline, kept as files there.
      * </pre>
      *
-     * <code>repeated string images = 12;</code>
+     * <code>repeated string images = 12 [json_name = "images"];</code>
      * @param value The bytes of the images to add.
      * @return This builder for chaining.
      */
@@ -1611,7 +1611,7 @@ public  final class ChatMessage extends
      * none for other calls.
      * </pre>
      *
-     * <code>repeated .mako.v2.Question questions = 13;</code>
+     * <code>repeated .mako.v2.Question questions = 13 [json_name = "questions"];</code>
      */
     @java.lang.Override
     public java.util.List<dev.ironpark.mako.v2.Question> getQuestionsList() {
@@ -1624,7 +1624,7 @@ public  final class ChatMessage extends
      * none for other calls.
      * </pre>
      *
-     * <code>repeated .mako.v2.Question questions = 13;</code>
+     * <code>repeated .mako.v2.Question questions = 13 [json_name = "questions"];</code>
      */
     @java.lang.Override
     public int getQuestionsCount() {
@@ -1635,7 +1635,7 @@ public  final class ChatMessage extends
      * none for other calls.
      * </pre>
      *
-     * <code>repeated .mako.v2.Question questions = 13;</code>
+     * <code>repeated .mako.v2.Question questions = 13 [json_name = "questions"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Question getQuestions(int index) {
@@ -1647,7 +1647,7 @@ public  final class ChatMessage extends
      * none for other calls.
      * </pre>
      *
-     * <code>repeated .mako.v2.Question questions = 13;</code>
+     * <code>repeated .mako.v2.Question questions = 13 [json_name = "questions"];</code>
      */
     public Builder setQuestions(
         int index, dev.ironpark.mako.v2.Question value) {
@@ -1661,7 +1661,7 @@ public  final class ChatMessage extends
      * none for other calls.
      * </pre>
      *
-     * <code>repeated .mako.v2.Question questions = 13;</code>
+     * <code>repeated .mako.v2.Question questions = 13 [json_name = "questions"];</code>
      */
     public Builder setQuestions(
         int index, dev.ironpark.mako.v2.Question.Builder builderForValue) {
@@ -1676,7 +1676,7 @@ public  final class ChatMessage extends
      * none for other calls.
      * </pre>
      *
-     * <code>repeated .mako.v2.Question questions = 13;</code>
+     * <code>repeated .mako.v2.Question questions = 13 [json_name = "questions"];</code>
      */
     public Builder addQuestions(dev.ironpark.mako.v2.Question value) {
       copyOnWrite();
@@ -1689,7 +1689,7 @@ public  final class ChatMessage extends
      * none for other calls.
      * </pre>
      *
-     * <code>repeated .mako.v2.Question questions = 13;</code>
+     * <code>repeated .mako.v2.Question questions = 13 [json_name = "questions"];</code>
      */
     public Builder addQuestions(
         int index, dev.ironpark.mako.v2.Question value) {
@@ -1703,7 +1703,7 @@ public  final class ChatMessage extends
      * none for other calls.
      * </pre>
      *
-     * <code>repeated .mako.v2.Question questions = 13;</code>
+     * <code>repeated .mako.v2.Question questions = 13 [json_name = "questions"];</code>
      */
     public Builder addQuestions(
         dev.ironpark.mako.v2.Question.Builder builderForValue) {
@@ -1717,7 +1717,7 @@ public  final class ChatMessage extends
      * none for other calls.
      * </pre>
      *
-     * <code>repeated .mako.v2.Question questions = 13;</code>
+     * <code>repeated .mako.v2.Question questions = 13 [json_name = "questions"];</code>
      */
     public Builder addQuestions(
         int index, dev.ironpark.mako.v2.Question.Builder builderForValue) {
@@ -1732,7 +1732,7 @@ public  final class ChatMessage extends
      * none for other calls.
      * </pre>
      *
-     * <code>repeated .mako.v2.Question questions = 13;</code>
+     * <code>repeated .mako.v2.Question questions = 13 [json_name = "questions"];</code>
      */
     public Builder addAllQuestions(
         java.lang.Iterable<? extends dev.ironpark.mako.v2.Question> values) {
@@ -1746,7 +1746,7 @@ public  final class ChatMessage extends
      * none for other calls.
      * </pre>
      *
-     * <code>repeated .mako.v2.Question questions = 13;</code>
+     * <code>repeated .mako.v2.Question questions = 13 [json_name = "questions"];</code>
      */
     public Builder clearQuestions() {
       copyOnWrite();
@@ -1759,7 +1759,7 @@ public  final class ChatMessage extends
      * none for other calls.
      * </pre>
      *
-     * <code>repeated .mako.v2.Question questions = 13;</code>
+     * <code>repeated .mako.v2.Question questions = 13 [json_name = "questions"];</code>
      */
     public Builder removeQuestions(int index) {
       copyOnWrite();

@@ -35,9 +35,59 @@ func (*Agent) WithPermission(l *agent.Launch, mode string) {
 	}
 }
 
+// SupportsNoToolsOneShot reports that Claude Code can genuinely disable all
+// built-in tools, slash commands, project settings, and MCP servers in
+// one-shot print mode.
+func (*Agent) SupportsNoToolsOneShot() bool { return true }
+
+// stripClaudeNoToolsConflicts removes any pre-existing tool, MCP, settings
+// source, add-dir, or permission flags that could re-enable tools or MCP
+// servers during a zero-tool one-shot run.
+func stripClaudeNoToolsConflicts(cmd []string) []string {
+	if len(cmd) <= 1 {
+		return slices.Clone(cmd)
+	}
+	variadic := []string{"--tools", "--allowedTools", "--allowed-tools", "--mcp-config", "--add-dir"}
+	valued := []string{"--setting-sources", "--permission-mode"}
+	boolFlags := []string{"--dangerously-skip-permissions", "--strict-mcp-config", "--disable-slash-commands"}
+
+	out := make([]string, 0, len(cmd))
+	out = append(out, cmd[0])
+	for i := 1; i < len(cmd); i++ {
+		arg := cmd[i]
+		if arg == "--" {
+			out = append(out, cmd[i:]...)
+			break
+		}
+		name, _, hasEq := strings.Cut(arg, "=")
+		switch {
+		case slices.Contains(boolFlags, arg):
+			continue
+		case slices.Contains(valued, name):
+			if !hasEq && i+1 < len(cmd) {
+				i++
+			}
+			continue
+		case slices.Contains(variadic, name):
+			if !hasEq {
+				for i+1 < len(cmd) && !strings.HasPrefix(cmd[i+1], "-") {
+					i++
+				}
+			}
+			continue
+		default:
+			out = append(out, arg)
+		}
+	}
+	return out
+}
+
 // PrepareOneShot configures Claude Code for a single non-interactive print run.
 func (*Agent) PrepareOneShot(l *agent.Launch, req agent.OneShotRequest, _, _ string) (agent.OneShotPrepared, error) {
 	cmd := slices.Clone(l.Command)
+	if req.NoTools {
+		cmd = stripClaudeNoToolsConflicts(cmd)
+	}
 	cmd = append(cmd, "--print", "--no-session-persistence")
 	// Internal one-shot runs (agents:ask, templates, summaries) must not trigger
 	// heavy user or project lifecycle hooks.
@@ -49,8 +99,13 @@ func (*Agent) PrepareOneShot(l *agent.Launch, req agent.OneShotRequest, _, _ str
 	if !slices.Contains(cmd, "--dangerously-skip-permissions") && !slices.Contains(cmd, "--permission-prompts") {
 		cmd = append(cmd, "--permission-prompts", "none")
 	}
-	if req.NoTools && !slices.Contains(cmd, "--tools") {
-		cmd = append(cmd, "--tools", "")
+	if req.NoTools {
+		cmd = append(cmd,
+			"--tools", "",
+			"--strict-mcp-config",
+			"--setting-sources", "",
+			"--disable-slash-commands",
+		)
 	}
 	prompt := req.Prompt
 	if req.Format == "json" {

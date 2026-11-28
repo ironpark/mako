@@ -27,7 +27,7 @@ public  final class Chat extends
   public static final int SUPPORTED_FIELD_NUMBER = 1;
   private boolean supported_;
   /**
-   * <code>bool supported = 1;</code>
+   * <code>bool supported = 1 [json_name = "supported"];</code>
    * @return The supported.
    */
   @java.lang.Override
@@ -35,7 +35,7 @@ public  final class Chat extends
     return supported_;
   }
   /**
-   * <code>bool supported = 1;</code>
+   * <code>bool supported = 1 [json_name = "supported"];</code>
    * @param value The supported to set.
    */
   private void setSupported(boolean value) {
@@ -43,7 +43,7 @@ public  final class Chat extends
     supported_ = value;
   }
   /**
-   * <code>bool supported = 1;</code>
+   * <code>bool supported = 1 [json_name = "supported"];</code>
    */
   private void clearSupported() {
 
@@ -53,7 +53,7 @@ public  final class Chat extends
   public static final int CONVERSATION_FIELD_NUMBER = 2;
   private java.lang.String conversation_;
   /**
-   * <code>string conversation = 2;</code>
+   * <code>string conversation = 2 [json_name = "conversation"];</code>
    * @return The conversation.
    */
   @java.lang.Override
@@ -61,7 +61,7 @@ public  final class Chat extends
     return conversation_;
   }
   /**
-   * <code>string conversation = 2;</code>
+   * <code>string conversation = 2 [json_name = "conversation"];</code>
    * @return The bytes for conversation.
    */
   @java.lang.Override
@@ -70,7 +70,7 @@ public  final class Chat extends
     return com.google.protobuf.ByteString.copyFromUtf8(conversation_);
   }
   /**
-   * <code>string conversation = 2;</code>
+   * <code>string conversation = 2 [json_name = "conversation"];</code>
    * @param value The conversation to set.
    */
   private void setConversation(
@@ -80,14 +80,14 @@ public  final class Chat extends
     conversation_ = value;
   }
   /**
-   * <code>string conversation = 2;</code>
+   * <code>string conversation = 2 [json_name = "conversation"];</code>
    */
   private void clearConversation() {
 
     conversation_ = getDefaultInstance().getConversation();
   }
   /**
-   * <code>string conversation = 2;</code>
+   * <code>string conversation = 2 [json_name = "conversation"];</code>
    * @param value The bytes for conversation to set.
    */
   private void setConversationBytes(
@@ -100,35 +100,35 @@ public  final class Chat extends
   public static final int MESSAGES_FIELD_NUMBER = 3;
   private com.google.protobuf.Internal.ProtobufList<dev.ironpark.mako.v2.ChatMessage> messages_;
   /**
-   * <code>repeated .mako.v2.ChatMessage messages = 3;</code>
+   * <code>repeated .mako.v2.ChatMessage messages = 3 [json_name = "messages"];</code>
    */
   @java.lang.Override
   public java.util.List<dev.ironpark.mako.v2.ChatMessage> getMessagesList() {
     return messages_;
   }
   /**
-   * <code>repeated .mako.v2.ChatMessage messages = 3;</code>
+   * <code>repeated .mako.v2.ChatMessage messages = 3 [json_name = "messages"];</code>
    */
   public java.util.List<? extends dev.ironpark.mako.v2.ChatMessageOrBuilder> 
       getMessagesOrBuilderList() {
     return messages_;
   }
   /**
-   * <code>repeated .mako.v2.ChatMessage messages = 3;</code>
+   * <code>repeated .mako.v2.ChatMessage messages = 3 [json_name = "messages"];</code>
    */
   @java.lang.Override
   public int getMessagesCount() {
     return messages_.size();
   }
   /**
-   * <code>repeated .mako.v2.ChatMessage messages = 3;</code>
+   * <code>repeated .mako.v2.ChatMessage messages = 3 [json_name = "messages"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.ChatMessage getMessages(int index) {
     return messages_.get(index);
   }
   /**
-   * <code>repeated .mako.v2.ChatMessage messages = 3;</code>
+   * <code>repeated .mako.v2.ChatMessage messages = 3 [json_name = "messages"];</code>
    */
   public dev.ironpark.mako.v2.ChatMessageOrBuilder getMessagesOrBuilder(
       int index) {
@@ -143,7 +143,7 @@ public  final class Chat extends
   }
 
   /**
-   * <code>repeated .mako.v2.ChatMessage messages = 3;</code>
+   * <code>repeated .mako.v2.ChatMessage messages = 3 [json_name = "messages"];</code>
    */
   private void setMessages(
       int index, dev.ironpark.mako.v2.ChatMessage value) {
@@ -152,7 +152,7 @@ public  final class Chat extends
     messages_.set(index, value);
   }
   /**
-   * <code>repeated .mako.v2.ChatMessage messages = 3;</code>
+   * <code>repeated .mako.v2.ChatMessage messages = 3 [json_name = "messages"];</code>
    */
   private void addMessages(dev.ironpark.mako.v2.ChatMessage value) {
     java.util.Objects.requireNonNull(value);
@@ -160,7 +160,7 @@ public  final class Chat extends
     messages_.add(value);
   }
   /**
-   * <code>repeated .mako.v2.ChatMessage messages = 3;</code>
+   * <code>repeated .mako.v2.ChatMessage messages = 3 [json_name = "messages"];</code>
    */
   private void addMessages(
       int index, dev.ironpark.mako.v2.ChatMessage value) {
@@ -169,7 +169,7 @@ public  final class Chat extends
     messages_.add(index, value);
   }
   /**
-   * <code>repeated .mako.v2.ChatMessage messages = 3;</code>
+   * <code>repeated .mako.v2.ChatMessage messages = 3 [json_name = "messages"];</code>
    */
   private void addAllMessages(
       java.lang.Iterable<? extends dev.ironpark.mako.v2.ChatMessage> values) {
@@ -178,13 +178,13 @@ public  final class Chat extends
         values, messages_);
   }
   /**
-   * <code>repeated .mako.v2.ChatMessage messages = 3;</code>
+   * <code>repeated .mako.v2.ChatMessage messages = 3 [json_name = "messages"];</code>
    */
   private void clearMessages() {
     messages_ = emptyProtobufList();
   }
   /**
-   * <code>repeated .mako.v2.ChatMessage messages = 3;</code>
+   * <code>repeated .mako.v2.ChatMessage messages = 3 [json_name = "messages"];</code>
    */
   private void removeMessages(int index) {
     ensureMessagesIsMutable();
@@ -194,7 +194,7 @@ public  final class Chat extends
   public static final int TRUNCATED_FIELD_NUMBER = 4;
   private boolean truncated_;
   /**
-   * <code>bool truncated = 4;</code>
+   * <code>bool truncated = 4 [json_name = "truncated"];</code>
    * @return The truncated.
    */
   @java.lang.Override
@@ -202,7 +202,7 @@ public  final class Chat extends
     return truncated_;
   }
   /**
-   * <code>bool truncated = 4;</code>
+   * <code>bool truncated = 4 [json_name = "truncated"];</code>
    * @param value The truncated to set.
    */
   private void setTruncated(boolean value) {
@@ -210,7 +210,7 @@ public  final class Chat extends
     truncated_ = value;
   }
   /**
-   * <code>bool truncated = 4;</code>
+   * <code>bool truncated = 4 [json_name = "truncated"];</code>
    */
   private void clearTruncated() {
 
@@ -220,21 +220,21 @@ public  final class Chat extends
   public static final int USAGE_FIELD_NUMBER = 5;
   private dev.ironpark.mako.v2.Usage usage_;
   /**
-   * <code>.mako.v2.Usage usage = 5;</code>
+   * <code>.mako.v2.Usage usage = 5 [json_name = "usage"];</code>
    */
   @java.lang.Override
   public boolean hasUsage() {
     return ((bitField0_ & 0x00000001) != 0);
   }
   /**
-   * <code>.mako.v2.Usage usage = 5;</code>
+   * <code>.mako.v2.Usage usage = 5 [json_name = "usage"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.Usage getUsage() {
     return usage_ == null ? dev.ironpark.mako.v2.Usage.getDefaultInstance() : usage_;
   }
   /**
-   * <code>.mako.v2.Usage usage = 5;</code>
+   * <code>.mako.v2.Usage usage = 5 [json_name = "usage"];</code>
    */
   private void setUsage(dev.ironpark.mako.v2.Usage value) {
     java.util.Objects.requireNonNull(value);
@@ -242,7 +242,7 @@ public  final class Chat extends
     bitField0_ |= 0x00000001;
   }
   /**
-   * <code>.mako.v2.Usage usage = 5;</code>
+   * <code>.mako.v2.Usage usage = 5 [json_name = "usage"];</code>
    */
   @java.lang.SuppressWarnings("ReferenceEquality")
   private void mergeUsage(dev.ironpark.mako.v2.Usage value) {
@@ -257,7 +257,7 @@ public  final class Chat extends
     bitField0_ |= 0x00000001;
   }
   /**
-   * <code>.mako.v2.Usage usage = 5;</code>
+   * <code>.mako.v2.Usage usage = 5 [json_name = "usage"];</code>
    */
   private void clearUsage() {
     usage_ = null;
@@ -271,7 +271,7 @@ public  final class Chat extends
    * the subagents its calls started, oldest first
    * </pre>
    *
-   * <code>repeated .mako.v2.SubAgent agents = 6;</code>
+   * <code>repeated .mako.v2.SubAgent agents = 6 [json_name = "agents"];</code>
    */
   @java.lang.Override
   public java.util.List<dev.ironpark.mako.v2.SubAgent> getAgentsList() {
@@ -282,7 +282,7 @@ public  final class Chat extends
    * the subagents its calls started, oldest first
    * </pre>
    *
-   * <code>repeated .mako.v2.SubAgent agents = 6;</code>
+   * <code>repeated .mako.v2.SubAgent agents = 6 [json_name = "agents"];</code>
    */
   public java.util.List<? extends dev.ironpark.mako.v2.SubAgentOrBuilder> 
       getAgentsOrBuilderList() {
@@ -293,7 +293,7 @@ public  final class Chat extends
    * the subagents its calls started, oldest first
    * </pre>
    *
-   * <code>repeated .mako.v2.SubAgent agents = 6;</code>
+   * <code>repeated .mako.v2.SubAgent agents = 6 [json_name = "agents"];</code>
    */
   @java.lang.Override
   public int getAgentsCount() {
@@ -304,7 +304,7 @@ public  final class Chat extends
    * the subagents its calls started, oldest first
    * </pre>
    *
-   * <code>repeated .mako.v2.SubAgent agents = 6;</code>
+   * <code>repeated .mako.v2.SubAgent agents = 6 [json_name = "agents"];</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.SubAgent getAgents(int index) {
@@ -315,7 +315,7 @@ public  final class Chat extends
    * the subagents its calls started, oldest first
    * </pre>
    *
-   * <code>repeated .mako.v2.SubAgent agents = 6;</code>
+   * <code>repeated .mako.v2.SubAgent agents = 6 [json_name = "agents"];</code>
    */
   public dev.ironpark.mako.v2.SubAgentOrBuilder getAgentsOrBuilder(
       int index) {
@@ -334,7 +334,7 @@ public  final class Chat extends
    * the subagents its calls started, oldest first
    * </pre>
    *
-   * <code>repeated .mako.v2.SubAgent agents = 6;</code>
+   * <code>repeated .mako.v2.SubAgent agents = 6 [json_name = "agents"];</code>
    */
   private void setAgents(
       int index, dev.ironpark.mako.v2.SubAgent value) {
@@ -347,7 +347,7 @@ public  final class Chat extends
    * the subagents its calls started, oldest first
    * </pre>
    *
-   * <code>repeated .mako.v2.SubAgent agents = 6;</code>
+   * <code>repeated .mako.v2.SubAgent agents = 6 [json_name = "agents"];</code>
    */
   private void addAgents(dev.ironpark.mako.v2.SubAgent value) {
     java.util.Objects.requireNonNull(value);
@@ -359,7 +359,7 @@ public  final class Chat extends
    * the subagents its calls started, oldest first
    * </pre>
    *
-   * <code>repeated .mako.v2.SubAgent agents = 6;</code>
+   * <code>repeated .mako.v2.SubAgent agents = 6 [json_name = "agents"];</code>
    */
   private void addAgents(
       int index, dev.ironpark.mako.v2.SubAgent value) {
@@ -372,7 +372,7 @@ public  final class Chat extends
    * the subagents its calls started, oldest first
    * </pre>
    *
-   * <code>repeated .mako.v2.SubAgent agents = 6;</code>
+   * <code>repeated .mako.v2.SubAgent agents = 6 [json_name = "agents"];</code>
    */
   private void addAllAgents(
       java.lang.Iterable<? extends dev.ironpark.mako.v2.SubAgent> values) {
@@ -385,7 +385,7 @@ public  final class Chat extends
    * the subagents its calls started, oldest first
    * </pre>
    *
-   * <code>repeated .mako.v2.SubAgent agents = 6;</code>
+   * <code>repeated .mako.v2.SubAgent agents = 6 [json_name = "agents"];</code>
    */
   private void clearAgents() {
     agents_ = emptyProtobufList();
@@ -395,7 +395,7 @@ public  final class Chat extends
    * the subagents its calls started, oldest first
    * </pre>
    *
-   * <code>repeated .mako.v2.SubAgent agents = 6;</code>
+   * <code>repeated .mako.v2.SubAgent agents = 6 [json_name = "agents"];</code>
    */
   private void removeAgents(int index) {
     ensureAgentsIsMutable();
@@ -410,7 +410,7 @@ public  final class Chat extends
    * nothing comes before them, else the before of a read that finds more.
    * </pre>
    *
-   * <code>int64 start = 7;</code>
+   * <code>int64 start = 7 [json_name = "start"];</code>
    * @return The start.
    */
   @java.lang.Override
@@ -423,7 +423,7 @@ public  final class Chat extends
    * nothing comes before them, else the before of a read that finds more.
    * </pre>
    *
-   * <code>int64 start = 7;</code>
+   * <code>int64 start = 7 [json_name = "start"];</code>
    * @param value The start to set.
    */
   private void setStart(long value) {
@@ -436,7 +436,7 @@ public  final class Chat extends
    * nothing comes before them, else the before of a read that finds more.
    * </pre>
    *
-   * <code>int64 start = 7;</code>
+   * <code>int64 start = 7 [json_name = "start"];</code>
    */
   private void clearStart() {
 
@@ -450,7 +450,7 @@ public  final class Chat extends
    * digest names this reply, for the next read's seen.
    * </pre>
    *
-   * <code>uint64 digest = 8;</code>
+   * <code>uint64 digest = 8 [json_name = "digest"];</code>
    * @return The digest.
    */
   @java.lang.Override
@@ -462,7 +462,7 @@ public  final class Chat extends
    * digest names this reply, for the next read's seen.
    * </pre>
    *
-   * <code>uint64 digest = 8;</code>
+   * <code>uint64 digest = 8 [json_name = "digest"];</code>
    * @param value The digest to set.
    */
   private void setDigest(long value) {
@@ -474,7 +474,7 @@ public  final class Chat extends
    * digest names this reply, for the next read's seen.
    * </pre>
    *
-   * <code>uint64 digest = 8;</code>
+   * <code>uint64 digest = 8 [json_name = "digest"];</code>
    */
   private void clearDigest() {
 
@@ -488,7 +488,7 @@ public  final class Chat extends
    * unchanged says the reply is the one seen named; only digest is set.
    * </pre>
    *
-   * <code>bool unchanged = 9;</code>
+   * <code>bool unchanged = 9 [json_name = "unchanged"];</code>
    * @return The unchanged.
    */
   @java.lang.Override
@@ -500,7 +500,7 @@ public  final class Chat extends
    * unchanged says the reply is the one seen named; only digest is set.
    * </pre>
    *
-   * <code>bool unchanged = 9;</code>
+   * <code>bool unchanged = 9 [json_name = "unchanged"];</code>
    * @param value The unchanged to set.
    */
   private void setUnchanged(boolean value) {
@@ -512,7 +512,7 @@ public  final class Chat extends
    * unchanged says the reply is the one seen named; only digest is set.
    * </pre>
    *
-   * <code>bool unchanged = 9;</code>
+   * <code>bool unchanged = 9 [json_name = "unchanged"];</code>
    */
   private void clearUnchanged() {
 
@@ -529,7 +529,7 @@ public  final class Chat extends
    * kept, followed by messages. Every other field is whole.
    * </pre>
    *
-   * <code>uint64 base = 10;</code>
+   * <code>uint64 base = 10 [json_name = "base"];</code>
    * @return The base.
    */
   @java.lang.Override
@@ -544,7 +544,7 @@ public  final class Chat extends
    * kept, followed by messages. Every other field is whole.
    * </pre>
    *
-   * <code>uint64 base = 10;</code>
+   * <code>uint64 base = 10 [json_name = "base"];</code>
    * @param value The base to set.
    */
   private void setBase(long value) {
@@ -559,7 +559,7 @@ public  final class Chat extends
    * kept, followed by messages. Every other field is whole.
    * </pre>
    *
-   * <code>uint64 base = 10;</code>
+   * <code>uint64 base = 10 [json_name = "base"];</code>
    */
   private void clearBase() {
 
@@ -569,7 +569,7 @@ public  final class Chat extends
   public static final int DROP_FIELD_NUMBER = 11;
   private int drop_;
   /**
-   * <code>int32 drop = 11;</code>
+   * <code>int32 drop = 11 [json_name = "drop"];</code>
    * @return The drop.
    */
   @java.lang.Override
@@ -577,7 +577,7 @@ public  final class Chat extends
     return drop_;
   }
   /**
-   * <code>int32 drop = 11;</code>
+   * <code>int32 drop = 11 [json_name = "drop"];</code>
    * @param value The drop to set.
    */
   private void setDrop(int value) {
@@ -585,7 +585,7 @@ public  final class Chat extends
     drop_ = value;
   }
   /**
-   * <code>int32 drop = 11;</code>
+   * <code>int32 drop = 11 [json_name = "drop"];</code>
    */
   private void clearDrop() {
 
@@ -595,7 +595,7 @@ public  final class Chat extends
   public static final int KEEP_FIELD_NUMBER = 12;
   private int keep_;
   /**
-   * <code>int32 keep = 12;</code>
+   * <code>int32 keep = 12 [json_name = "keep"];</code>
    * @return The keep.
    */
   @java.lang.Override
@@ -603,7 +603,7 @@ public  final class Chat extends
     return keep_;
   }
   /**
-   * <code>int32 keep = 12;</code>
+   * <code>int32 keep = 12 [json_name = "keep"];</code>
    * @param value The keep to set.
    */
   private void setKeep(int value) {
@@ -611,7 +611,7 @@ public  final class Chat extends
     keep_ = value;
   }
   /**
-   * <code>int32 keep = 12;</code>
+   * <code>int32 keep = 12 [json_name = "keep"];</code>
    */
   private void clearKeep() {
 
@@ -720,7 +720,7 @@ public  final class Chat extends
 
 
     /**
-     * <code>bool supported = 1;</code>
+     * <code>bool supported = 1 [json_name = "supported"];</code>
      * @return The supported.
      */
     @java.lang.Override
@@ -728,7 +728,7 @@ public  final class Chat extends
       return instance.getSupported();
     }
     /**
-     * <code>bool supported = 1;</code>
+     * <code>bool supported = 1 [json_name = "supported"];</code>
      * @param value The supported to set.
      * @return This builder for chaining.
      */
@@ -738,7 +738,7 @@ public  final class Chat extends
       return this;
     }
     /**
-     * <code>bool supported = 1;</code>
+     * <code>bool supported = 1 [json_name = "supported"];</code>
      * @return This builder for chaining.
      */
     public Builder clearSupported() {
@@ -748,7 +748,7 @@ public  final class Chat extends
     }
 
     /**
-     * <code>string conversation = 2;</code>
+     * <code>string conversation = 2 [json_name = "conversation"];</code>
      * @return The conversation.
      */
     @java.lang.Override
@@ -756,7 +756,7 @@ public  final class Chat extends
       return instance.getConversation();
     }
     /**
-     * <code>string conversation = 2;</code>
+     * <code>string conversation = 2 [json_name = "conversation"];</code>
      * @return The bytes for conversation.
      */
     @java.lang.Override
@@ -765,7 +765,7 @@ public  final class Chat extends
       return instance.getConversationBytes();
     }
     /**
-     * <code>string conversation = 2;</code>
+     * <code>string conversation = 2 [json_name = "conversation"];</code>
      * @param value The conversation to set.
      * @return This builder for chaining.
      */
@@ -776,7 +776,7 @@ public  final class Chat extends
       return this;
     }
     /**
-     * <code>string conversation = 2;</code>
+     * <code>string conversation = 2 [json_name = "conversation"];</code>
      * @return This builder for chaining.
      */
     public Builder clearConversation() {
@@ -785,7 +785,7 @@ public  final class Chat extends
       return this;
     }
     /**
-     * <code>string conversation = 2;</code>
+     * <code>string conversation = 2 [json_name = "conversation"];</code>
      * @param value The bytes for conversation to set.
      * @return This builder for chaining.
      */
@@ -797,7 +797,7 @@ public  final class Chat extends
     }
 
     /**
-     * <code>repeated .mako.v2.ChatMessage messages = 3;</code>
+     * <code>repeated .mako.v2.ChatMessage messages = 3 [json_name = "messages"];</code>
      */
     @java.lang.Override
     public java.util.List<dev.ironpark.mako.v2.ChatMessage> getMessagesList() {
@@ -805,20 +805,20 @@ public  final class Chat extends
           instance.getMessagesList());
     }
     /**
-     * <code>repeated .mako.v2.ChatMessage messages = 3;</code>
+     * <code>repeated .mako.v2.ChatMessage messages = 3 [json_name = "messages"];</code>
      */
     @java.lang.Override
     public int getMessagesCount() {
       return instance.getMessagesCount();
     }/**
-     * <code>repeated .mako.v2.ChatMessage messages = 3;</code>
+     * <code>repeated .mako.v2.ChatMessage messages = 3 [json_name = "messages"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.ChatMessage getMessages(int index) {
       return instance.getMessages(index);
     }
     /**
-     * <code>repeated .mako.v2.ChatMessage messages = 3;</code>
+     * <code>repeated .mako.v2.ChatMessage messages = 3 [json_name = "messages"];</code>
      */
     public Builder setMessages(
         int index, dev.ironpark.mako.v2.ChatMessage value) {
@@ -827,7 +827,7 @@ public  final class Chat extends
       return this;
     }
     /**
-     * <code>repeated .mako.v2.ChatMessage messages = 3;</code>
+     * <code>repeated .mako.v2.ChatMessage messages = 3 [json_name = "messages"];</code>
      */
     public Builder setMessages(
         int index, dev.ironpark.mako.v2.ChatMessage.Builder builderForValue) {
@@ -837,7 +837,7 @@ public  final class Chat extends
       return this;
     }
     /**
-     * <code>repeated .mako.v2.ChatMessage messages = 3;</code>
+     * <code>repeated .mako.v2.ChatMessage messages = 3 [json_name = "messages"];</code>
      */
     public Builder addMessages(dev.ironpark.mako.v2.ChatMessage value) {
       copyOnWrite();
@@ -845,7 +845,7 @@ public  final class Chat extends
       return this;
     }
     /**
-     * <code>repeated .mako.v2.ChatMessage messages = 3;</code>
+     * <code>repeated .mako.v2.ChatMessage messages = 3 [json_name = "messages"];</code>
      */
     public Builder addMessages(
         int index, dev.ironpark.mako.v2.ChatMessage value) {
@@ -854,7 +854,7 @@ public  final class Chat extends
       return this;
     }
     /**
-     * <code>repeated .mako.v2.ChatMessage messages = 3;</code>
+     * <code>repeated .mako.v2.ChatMessage messages = 3 [json_name = "messages"];</code>
      */
     public Builder addMessages(
         dev.ironpark.mako.v2.ChatMessage.Builder builderForValue) {
@@ -863,7 +863,7 @@ public  final class Chat extends
       return this;
     }
     /**
-     * <code>repeated .mako.v2.ChatMessage messages = 3;</code>
+     * <code>repeated .mako.v2.ChatMessage messages = 3 [json_name = "messages"];</code>
      */
     public Builder addMessages(
         int index, dev.ironpark.mako.v2.ChatMessage.Builder builderForValue) {
@@ -873,7 +873,7 @@ public  final class Chat extends
       return this;
     }
     /**
-     * <code>repeated .mako.v2.ChatMessage messages = 3;</code>
+     * <code>repeated .mako.v2.ChatMessage messages = 3 [json_name = "messages"];</code>
      */
     public Builder addAllMessages(
         java.lang.Iterable<? extends dev.ironpark.mako.v2.ChatMessage> values) {
@@ -882,7 +882,7 @@ public  final class Chat extends
       return this;
     }
     /**
-     * <code>repeated .mako.v2.ChatMessage messages = 3;</code>
+     * <code>repeated .mako.v2.ChatMessage messages = 3 [json_name = "messages"];</code>
      */
     public Builder clearMessages() {
       copyOnWrite();
@@ -890,7 +890,7 @@ public  final class Chat extends
       return this;
     }
     /**
-     * <code>repeated .mako.v2.ChatMessage messages = 3;</code>
+     * <code>repeated .mako.v2.ChatMessage messages = 3 [json_name = "messages"];</code>
      */
     public Builder removeMessages(int index) {
       copyOnWrite();
@@ -899,7 +899,7 @@ public  final class Chat extends
     }
 
     /**
-     * <code>bool truncated = 4;</code>
+     * <code>bool truncated = 4 [json_name = "truncated"];</code>
      * @return The truncated.
      */
     @java.lang.Override
@@ -907,7 +907,7 @@ public  final class Chat extends
       return instance.getTruncated();
     }
     /**
-     * <code>bool truncated = 4;</code>
+     * <code>bool truncated = 4 [json_name = "truncated"];</code>
      * @param value The truncated to set.
      * @return This builder for chaining.
      */
@@ -917,7 +917,7 @@ public  final class Chat extends
       return this;
     }
     /**
-     * <code>bool truncated = 4;</code>
+     * <code>bool truncated = 4 [json_name = "truncated"];</code>
      * @return This builder for chaining.
      */
     public Builder clearTruncated() {
@@ -927,21 +927,21 @@ public  final class Chat extends
     }
 
     /**
-     * <code>.mako.v2.Usage usage = 5;</code>
+     * <code>.mako.v2.Usage usage = 5 [json_name = "usage"];</code>
      */
     @java.lang.Override
     public boolean hasUsage() {
       return instance.hasUsage();
     }
     /**
-     * <code>.mako.v2.Usage usage = 5;</code>
+     * <code>.mako.v2.Usage usage = 5 [json_name = "usage"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.Usage getUsage() {
       return instance.getUsage();
     }
     /**
-     * <code>.mako.v2.Usage usage = 5;</code>
+     * <code>.mako.v2.Usage usage = 5 [json_name = "usage"];</code>
      */
     public Builder setUsage(dev.ironpark.mako.v2.Usage value) {
       copyOnWrite();
@@ -949,7 +949,7 @@ public  final class Chat extends
       return this;
       }
     /**
-     * <code>.mako.v2.Usage usage = 5;</code>
+     * <code>.mako.v2.Usage usage = 5 [json_name = "usage"];</code>
      */
     public Builder setUsage(
         dev.ironpark.mako.v2.Usage.Builder builderForValue) {
@@ -958,7 +958,7 @@ public  final class Chat extends
       return this;
     }
     /**
-     * <code>.mako.v2.Usage usage = 5;</code>
+     * <code>.mako.v2.Usage usage = 5 [json_name = "usage"];</code>
      */
     public Builder mergeUsage(dev.ironpark.mako.v2.Usage value) {
       copyOnWrite();
@@ -966,7 +966,7 @@ public  final class Chat extends
       return this;
     }
     /**
-     * <code>.mako.v2.Usage usage = 5;</code>
+     * <code>.mako.v2.Usage usage = 5 [json_name = "usage"];</code>
      */
     public Builder clearUsage() {  copyOnWrite();
       instance.clearUsage();
@@ -978,7 +978,7 @@ public  final class Chat extends
      * the subagents its calls started, oldest first
      * </pre>
      *
-     * <code>repeated .mako.v2.SubAgent agents = 6;</code>
+     * <code>repeated .mako.v2.SubAgent agents = 6 [json_name = "agents"];</code>
      */
     @java.lang.Override
     public java.util.List<dev.ironpark.mako.v2.SubAgent> getAgentsList() {
@@ -990,7 +990,7 @@ public  final class Chat extends
      * the subagents its calls started, oldest first
      * </pre>
      *
-     * <code>repeated .mako.v2.SubAgent agents = 6;</code>
+     * <code>repeated .mako.v2.SubAgent agents = 6 [json_name = "agents"];</code>
      */
     @java.lang.Override
     public int getAgentsCount() {
@@ -1000,7 +1000,7 @@ public  final class Chat extends
      * the subagents its calls started, oldest first
      * </pre>
      *
-     * <code>repeated .mako.v2.SubAgent agents = 6;</code>
+     * <code>repeated .mako.v2.SubAgent agents = 6 [json_name = "agents"];</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.SubAgent getAgents(int index) {
@@ -1011,7 +1011,7 @@ public  final class Chat extends
      * the subagents its calls started, oldest first
      * </pre>
      *
-     * <code>repeated .mako.v2.SubAgent agents = 6;</code>
+     * <code>repeated .mako.v2.SubAgent agents = 6 [json_name = "agents"];</code>
      */
     public Builder setAgents(
         int index, dev.ironpark.mako.v2.SubAgent value) {
@@ -1024,7 +1024,7 @@ public  final class Chat extends
      * the subagents its calls started, oldest first
      * </pre>
      *
-     * <code>repeated .mako.v2.SubAgent agents = 6;</code>
+     * <code>repeated .mako.v2.SubAgent agents = 6 [json_name = "agents"];</code>
      */
     public Builder setAgents(
         int index, dev.ironpark.mako.v2.SubAgent.Builder builderForValue) {
@@ -1038,7 +1038,7 @@ public  final class Chat extends
      * the subagents its calls started, oldest first
      * </pre>
      *
-     * <code>repeated .mako.v2.SubAgent agents = 6;</code>
+     * <code>repeated .mako.v2.SubAgent agents = 6 [json_name = "agents"];</code>
      */
     public Builder addAgents(dev.ironpark.mako.v2.SubAgent value) {
       copyOnWrite();
@@ -1050,7 +1050,7 @@ public  final class Chat extends
      * the subagents its calls started, oldest first
      * </pre>
      *
-     * <code>repeated .mako.v2.SubAgent agents = 6;</code>
+     * <code>repeated .mako.v2.SubAgent agents = 6 [json_name = "agents"];</code>
      */
     public Builder addAgents(
         int index, dev.ironpark.mako.v2.SubAgent value) {
@@ -1063,7 +1063,7 @@ public  final class Chat extends
      * the subagents its calls started, oldest first
      * </pre>
      *
-     * <code>repeated .mako.v2.SubAgent agents = 6;</code>
+     * <code>repeated .mako.v2.SubAgent agents = 6 [json_name = "agents"];</code>
      */
     public Builder addAgents(
         dev.ironpark.mako.v2.SubAgent.Builder builderForValue) {
@@ -1076,7 +1076,7 @@ public  final class Chat extends
      * the subagents its calls started, oldest first
      * </pre>
      *
-     * <code>repeated .mako.v2.SubAgent agents = 6;</code>
+     * <code>repeated .mako.v2.SubAgent agents = 6 [json_name = "agents"];</code>
      */
     public Builder addAgents(
         int index, dev.ironpark.mako.v2.SubAgent.Builder builderForValue) {
@@ -1090,7 +1090,7 @@ public  final class Chat extends
      * the subagents its calls started, oldest first
      * </pre>
      *
-     * <code>repeated .mako.v2.SubAgent agents = 6;</code>
+     * <code>repeated .mako.v2.SubAgent agents = 6 [json_name = "agents"];</code>
      */
     public Builder addAllAgents(
         java.lang.Iterable<? extends dev.ironpark.mako.v2.SubAgent> values) {
@@ -1103,7 +1103,7 @@ public  final class Chat extends
      * the subagents its calls started, oldest first
      * </pre>
      *
-     * <code>repeated .mako.v2.SubAgent agents = 6;</code>
+     * <code>repeated .mako.v2.SubAgent agents = 6 [json_name = "agents"];</code>
      */
     public Builder clearAgents() {
       copyOnWrite();
@@ -1115,7 +1115,7 @@ public  final class Chat extends
      * the subagents its calls started, oldest first
      * </pre>
      *
-     * <code>repeated .mako.v2.SubAgent agents = 6;</code>
+     * <code>repeated .mako.v2.SubAgent agents = 6 [json_name = "agents"];</code>
      */
     public Builder removeAgents(int index) {
       copyOnWrite();
@@ -1129,7 +1129,7 @@ public  final class Chat extends
      * nothing comes before them, else the before of a read that finds more.
      * </pre>
      *
-     * <code>int64 start = 7;</code>
+     * <code>int64 start = 7 [json_name = "start"];</code>
      * @return The start.
      */
     @java.lang.Override
@@ -1142,7 +1142,7 @@ public  final class Chat extends
      * nothing comes before them, else the before of a read that finds more.
      * </pre>
      *
-     * <code>int64 start = 7;</code>
+     * <code>int64 start = 7 [json_name = "start"];</code>
      * @param value The start to set.
      * @return This builder for chaining.
      */
@@ -1157,7 +1157,7 @@ public  final class Chat extends
      * nothing comes before them, else the before of a read that finds more.
      * </pre>
      *
-     * <code>int64 start = 7;</code>
+     * <code>int64 start = 7 [json_name = "start"];</code>
      * @return This builder for chaining.
      */
     public Builder clearStart() {
@@ -1171,7 +1171,7 @@ public  final class Chat extends
      * digest names this reply, for the next read's seen.
      * </pre>
      *
-     * <code>uint64 digest = 8;</code>
+     * <code>uint64 digest = 8 [json_name = "digest"];</code>
      * @return The digest.
      */
     @java.lang.Override
@@ -1183,7 +1183,7 @@ public  final class Chat extends
      * digest names this reply, for the next read's seen.
      * </pre>
      *
-     * <code>uint64 digest = 8;</code>
+     * <code>uint64 digest = 8 [json_name = "digest"];</code>
      * @param value The digest to set.
      * @return This builder for chaining.
      */
@@ -1197,7 +1197,7 @@ public  final class Chat extends
      * digest names this reply, for the next read's seen.
      * </pre>
      *
-     * <code>uint64 digest = 8;</code>
+     * <code>uint64 digest = 8 [json_name = "digest"];</code>
      * @return This builder for chaining.
      */
     public Builder clearDigest() {
@@ -1211,7 +1211,7 @@ public  final class Chat extends
      * unchanged says the reply is the one seen named; only digest is set.
      * </pre>
      *
-     * <code>bool unchanged = 9;</code>
+     * <code>bool unchanged = 9 [json_name = "unchanged"];</code>
      * @return The unchanged.
      */
     @java.lang.Override
@@ -1223,7 +1223,7 @@ public  final class Chat extends
      * unchanged says the reply is the one seen named; only digest is set.
      * </pre>
      *
-     * <code>bool unchanged = 9;</code>
+     * <code>bool unchanged = 9 [json_name = "unchanged"];</code>
      * @param value The unchanged to set.
      * @return This builder for chaining.
      */
@@ -1237,7 +1237,7 @@ public  final class Chat extends
      * unchanged says the reply is the one seen named; only digest is set.
      * </pre>
      *
-     * <code>bool unchanged = 9;</code>
+     * <code>bool unchanged = 9 [json_name = "unchanged"];</code>
      * @return This builder for chaining.
      */
     public Builder clearUnchanged() {
@@ -1254,7 +1254,7 @@ public  final class Chat extends
      * kept, followed by messages. Every other field is whole.
      * </pre>
      *
-     * <code>uint64 base = 10;</code>
+     * <code>uint64 base = 10 [json_name = "base"];</code>
      * @return The base.
      */
     @java.lang.Override
@@ -1269,7 +1269,7 @@ public  final class Chat extends
      * kept, followed by messages. Every other field is whole.
      * </pre>
      *
-     * <code>uint64 base = 10;</code>
+     * <code>uint64 base = 10 [json_name = "base"];</code>
      * @param value The base to set.
      * @return This builder for chaining.
      */
@@ -1286,7 +1286,7 @@ public  final class Chat extends
      * kept, followed by messages. Every other field is whole.
      * </pre>
      *
-     * <code>uint64 base = 10;</code>
+     * <code>uint64 base = 10 [json_name = "base"];</code>
      * @return This builder for chaining.
      */
     public Builder clearBase() {
@@ -1296,7 +1296,7 @@ public  final class Chat extends
     }
 
     /**
-     * <code>int32 drop = 11;</code>
+     * <code>int32 drop = 11 [json_name = "drop"];</code>
      * @return The drop.
      */
     @java.lang.Override
@@ -1304,7 +1304,7 @@ public  final class Chat extends
       return instance.getDrop();
     }
     /**
-     * <code>int32 drop = 11;</code>
+     * <code>int32 drop = 11 [json_name = "drop"];</code>
      * @param value The drop to set.
      * @return This builder for chaining.
      */
@@ -1314,7 +1314,7 @@ public  final class Chat extends
       return this;
     }
     /**
-     * <code>int32 drop = 11;</code>
+     * <code>int32 drop = 11 [json_name = "drop"];</code>
      * @return This builder for chaining.
      */
     public Builder clearDrop() {
@@ -1324,7 +1324,7 @@ public  final class Chat extends
     }
 
     /**
-     * <code>int32 keep = 12;</code>
+     * <code>int32 keep = 12 [json_name = "keep"];</code>
      * @return The keep.
      */
     @java.lang.Override
@@ -1332,7 +1332,7 @@ public  final class Chat extends
       return instance.getKeep();
     }
     /**
-     * <code>int32 keep = 12;</code>
+     * <code>int32 keep = 12 [json_name = "keep"];</code>
      * @param value The keep to set.
      * @return This builder for chaining.
      */
@@ -1342,7 +1342,7 @@ public  final class Chat extends
       return this;
     }
     /**
-     * <code>int32 keep = 12;</code>
+     * <code>int32 keep = 12 [json_name = "keep"];</code>
      * @return This builder for chaining.
      */
     public Builder clearKeep() {

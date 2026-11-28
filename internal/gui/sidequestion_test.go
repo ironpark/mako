@@ -205,3 +205,52 @@ func TestSideQuestionWorksInSpaceWindowAndHidesForUnsupported(t *testing.T) {
 		t.Fatalf("sideQuestionCapable(shell) = (%v, %q), want (false, reason)", ok, reason)
 	}
 }
+
+func TestSideQuestionGatingEscapeAndTabCloseCancel(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	useEnglish(t)
+
+	m := newModel(&config.Config{NodeID: "n1"}, "")
+	m.Nodes.Set([]*protocol.Node{
+		{Id: "n-old", Revision: protocol.RevisionSideQuestion - 1},
+		{Id: "n-new", Revision: protocol.RevisionSideQuestion},
+	})
+	m.Sessions.Set([]*protocol.SessionInfo{
+		{Id: "s-old", NodeId: "n-old", Agent: "claude", Project: "/work", State: protocol.StateRunning, Caps: protocol.CapChat | protocol.CapSideQuestion},
+		{Id: "s-new", NodeId: "n-new", Agent: "claude", Project: "/work", State: protocol.StateRunning, Caps: protocol.CapChat | protocol.CapSideQuestion},
+	})
+
+	// 1. Outdated daemon must NOT intercept /btw in sendComposer or clear the draft.
+	m.setComposerDraft("s-old", "/btw hello?")
+	m.sendComposer("s-old")
+	if got := m.composerDraft("s-old"); got != "/btw hello?" {
+		t.Fatalf("outdated daemon cleared /btw draft to %q", got)
+	}
+	if ggui.Peek(m.chatState("s-old").side.open) {
+		t.Fatal("outdated daemon opened side-question card")
+	}
+
+	// 2. Escape dismisses an open answer card (asking == false) via handleEscape.
+	m.setChatMode("s-new", true)
+	m.Selected.Set("s-new")
+	m.Page.Set("workspace")
+	sq := m.chatState("s-new").side
+	sq.open.Set(true)
+	sq.asking.Set(false)
+	sq.question.Set("q")
+	sq.answer.Set("a")
+	m.handleEscape(nil)
+	if ggui.Peek(sq.open) {
+		t.Fatal("handleEscape did not dismiss open side-question answer card")
+	}
+
+	// 3. Closing/forgetting a session tab cancels an in-flight side-question request.
+	cancelled := false
+	sq.open.Set(true)
+	sq.loading.Set(true)
+	sq.cancel = func() { cancelled = true }
+	m.forgetTab("s-new")
+	if !cancelled {
+		t.Fatal("forgetTab did not cancel in-flight side-question request")
+	}
+}

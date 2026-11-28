@@ -11,24 +11,24 @@ public interface RewindSessionOrBuilder extends
     com.google.protobuf.MessageLiteOrBuilder {
 
   /**
-   * <code>string node_id = 1;</code>
+   * <code>string node_id = 1 [json_name = "nodeId"];</code>
    * @return The nodeId.
    */
   java.lang.String getNodeId();
   /**
-   * <code>string node_id = 1;</code>
+   * <code>string node_id = 1 [json_name = "nodeId"];</code>
    * @return The bytes for nodeId.
    */
   com.google.protobuf.ByteString
       getNodeIdBytes();
 
   /**
-   * <code>string session_id = 2;</code>
+   * <code>string session_id = 2 [json_name = "sessionId"];</code>
    * @return The sessionId.
    */
   java.lang.String getSessionId();
   /**
-   * <code>string session_id = 2;</code>
+   * <code>string session_id = 2 [json_name = "sessionId"];</code>
    * @return The bytes for sessionId.
    */
   com.google.protobuf.ByteString
@@ -39,7 +39,7 @@ public interface RewindSessionOrBuilder extends
    * message_id is the target user message's native ID (Claude record UUID, etc.).
    * </pre>
    *
-   * <code>string message_id = 3;</code>
+   * <code>string message_id = 3 [json_name = "messageId"];</code>
    * @return The messageId.
    */
   java.lang.String getMessageId();
@@ -48,7 +48,7 @@ public interface RewindSessionOrBuilder extends
    * message_id is the target user message's native ID (Claude record UUID, etc.).
    * </pre>
    *
-   * <code>string message_id = 3;</code>
+   * <code>string message_id = 3 [json_name = "messageId"];</code>
    * @return The bytes for messageId.
    */
   com.google.protobuf.ByteString
@@ -60,7 +60,7 @@ public interface RewindSessionOrBuilder extends
    * conversation (used by Codex and as a fallback when message_id is empty).
    * </pre>
    *
-   * <code>int32 user_turn_index = 4;</code>
+   * <code>int32 user_turn_index = 4 [json_name = "userTurnIndex"];</code>
    * @return The userTurnIndex.
    */
   int getUserTurnIndex();
