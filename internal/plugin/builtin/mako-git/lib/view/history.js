@@ -144,6 +144,30 @@ function toDagRows(commits, t, marks) {
   return out;
 }
 
+// rowsKept are the history's rows as last made, by the history read: made
+// again only when what marks them changes too. A history of hundreds of
+// commits is most of what drawing the panel costs.
+const rowsKept = new WeakMap();
+
+function dagRowsOf(s, h, commits, t) {
+  const marks = marksOf(s, t);
+  const checks = [];
+  for (const [hash, c] of marks.checks) checks.push(`${hash}:${c.icon}:${c.tone}`);
+  const key = [
+    t("Not pushed"),
+    Array.from(marks.unpushed).join(","),
+    checks.join(","),
+    marks.pr ? `${marks.pr.hash}#${marks.pr.number}` : "",
+    // How long ago each commit was moves with the clock: a minute's rows.
+    Math.floor(Date.now() / 60_000),
+  ].join("|");
+  const kept = rowsKept.get(h);
+  if (kept && kept.key === key && kept.commits === commits) return kept.rows;
+  const rows = toDagRows(commits, t, marks);
+  rowsKept.set(h, { key, commits, rows });
+  return rows;
+}
+
 export function renderHistoryHeader(s, ui, ctx, standalone) {
   const t = ctx.t;
   const refreshBtn = ui.button("", {
@@ -270,7 +294,7 @@ export function renderHistoryPane(s, ui, ctx, standalone) {
       ui.text(t("No commits yet."), { key: "hist-empty", size: "small", tone: "muted" }),
     ], { key: "hist-empty-pad", variant: "section", gap: 0 });
   } else {
-    const rows = toDagRows(commits, t, marksOf(s, t));
+    const rows = dagRowsOf(s, h, commits, t);
     const selHash = (s.commit && s.commit.hash) || "";
     const selectedValid = selHash && rows.some((r) => r.id === selHash);
     const opts = {

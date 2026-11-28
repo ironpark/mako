@@ -62,6 +62,10 @@ message GitServiceStatusRequest {
   GitTarget target = 1;
   // base asks for changes since leaving this branch; "" compares against HEAD.
   string base = 2;
+  // fresh reads the work tree anew. Otherwise a read the plugin made a
+  // moment ago may answer, while the repository's watch says nothing
+  // changed since (revision 57).
+  bool fresh = 3;
 }
 
 // GitServiceStatusResponse reports a work tree's changes, branches, stashes,

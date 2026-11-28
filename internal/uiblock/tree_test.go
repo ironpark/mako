@@ -1,11 +1,15 @@
 package uiblock
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -1434,5 +1438,54 @@ func TestRev57PanelVocabulary(t *testing.T) {
 	m, err := tree.Message(&protocol.BlockEvent{Node: "/log/detail/co", Kind: protocol.UiTap})
 	if err != nil || m.Name != "checkout" {
 		t.Errorf("detail tap = %+v, %v", m, err)
+	}
+}
+
+// Follow sends a few changes in a row at once, then keeps to one an
+// interval while they keep coming.
+func TestFollowBurstThenThrottle(t *testing.T) {
+	type state struct {
+		tree    *protocol.UiNode
+		changed chan struct{}
+	}
+	cur := state{tree: &protocol.UiNode{Kind: "text", Text: "0"}, changed: make(chan struct{})}
+	var mu sync.Mutex
+	set := func(i int) {
+		mu.Lock()
+		defer mu.Unlock()
+		old := cur.changed
+		cur = state{tree: &protocol.UiNode{Kind: "text", Text: strconv.Itoa(i)}, changed: make(chan struct{})}
+		close(old)
+	}
+	sent := make(chan time.Time, 64)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	const every = 200 * time.Millisecond
+	go Follow(ctx, "b", every, func() View {
+		mu.Lock()
+		defer mu.Unlock()
+		return View{Tree: cur.tree, Changed: cur.changed}
+	}, func(*protocol.BlockUpdate) error { sent <- time.Now(); return nil })
+	start := <-sent // the tree whole
+	next := func(i int) time.Duration {
+		set(i)
+		select {
+		case at := <-sent:
+			return at.Sub(start)
+		case <-time.After(2 * time.Second):
+			t.Fatalf("update %d never sent", i)
+			return 0
+		}
+	}
+	// Two more go at once, after the first: the burst is three.
+	if d := next(1); d > every/2 {
+		t.Fatalf("second update after %v; want at once", d)
+	}
+	if d := next(2); d > every/2 {
+		t.Fatalf("third update after %v; want at once", d)
+	}
+	// The fourth waits for a token.
+	if d := next(3); d < every/2 {
+		t.Fatalf("fourth update after %v; want it held to the interval", d)
 	}
 }

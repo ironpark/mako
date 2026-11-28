@@ -25,6 +25,17 @@ function errMsg(err) {
 }
 
 export async function loadPanel(s, ctx, mako) {
+  const light = Boolean(s.lightLoad) && Boolean(s.status) && !s.status.notRepo;
+  s.lightLoad = false;
+  if (light) {
+    const asked = [loadForge(s, ctx, mako, true)];
+    if (s.commit && s.commit.hash && !s.commit.info && !s.commit.err) {
+      asked.push(loadCommitDetail(s, ctx, mako, s.commit.hash));
+    }
+    await Promise.all(asked);
+    return;
+  }
+
   // Register an idempotent instance-bound watch so worktree/HEAD/index changes
   // automatically trigger a reload from the host.
   try {
@@ -35,9 +46,12 @@ export async function loadPanel(s, ctx, mako) {
 
   const requestedBase = s.base || "";
   const knownFingerprint = s.fingerprint || "";
+  // Refreshed by hand, the work tree is read anew, not as last read.
+  const fresh = Boolean(s.statusFresh);
+  s.statusFresh = false;
 
   const [statusRes, historyRes] = await Promise.allSettled([
-    callGit(ctx, mako, "status", { base: requestedBase }),
+    callGit(ctx, mako, "status", fresh ? { base: requestedBase, fresh: true } : { base: requestedBase }),
     callGit(ctx, mako, "history", { max: 500, known: knownFingerprint }),
   ]);
 

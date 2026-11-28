@@ -31,14 +31,30 @@ func (v View) sameAs(o View) bool {
 		v.State == o.State && v.Err == o.Err && v.Chrome == o.Chrome && v.Stale == o.Stale
 }
 
+// followBurst is how many updates Follow sends one after another before it
+// keeps to one an interval: a call that shows what it did, then what it
+// loaded, goes at once, while a stream of changes is still held down.
+const followBurst = 3
+
 // Follow sends a block of the name to send, as view tells it: its tree
-// whole, then the ops from each tree to the next, no more often than
-// every, so that a burst of changes goes as one. It ends when ctx does,
-// send fails, or the block goes, after it says so.
+// whole, then the ops from each tree to the next, on average no more often
+// than every, so that a burst of changes goes as one; a few in a row after
+// a quiet spell go at once. It ends when ctx does, send fails, or the block
+// goes, after it says so.
 func Follow(ctx context.Context, name string, every time.Duration, view func() View, send func(*protocol.BlockUpdate) error) error {
 	var last View
 	var seq uint64
-	var sent time.Time
+	// tokens are the updates that may go at once, refilled one an every.
+	tokens, filled := float64(followBurst), time.Now()
+	refill := func() {
+		if every <= 0 {
+			tokens = followBurst
+			return
+		}
+		now := time.Now()
+		tokens = min(followBurst, tokens+float64(now.Sub(filled))/float64(every))
+		filled = now
+	}
 	for {
 		v := view()
 		upd := &protocol.BlockUpdate{Block: name, Plugin: v.Plugin, SessionId: v.Session, Agent: v.Agent,
@@ -55,7 +71,9 @@ func Follow(ctx context.Context, name string, every time.Duration, view func() V
 			if err := send(upd); err != nil {
 				return err
 			}
-			last, sent = v, time.Now()
+			last = v
+			refill()
+			tokens--
 		}
 		if v.Gone {
 			return ErrGone
@@ -65,7 +83,9 @@ func Follow(ctx context.Context, name string, every time.Duration, view func() V
 		case <-ctx.Done():
 			return ctx.Err()
 		}
-		if wait := every - time.Since(sent); wait > 0 {
+		refill()
+		if tokens < 1 {
+			wait := time.Duration((1 - tokens) * float64(every))
 			select {
 			case <-time.After(wait):
 			case <-ctx.Done():

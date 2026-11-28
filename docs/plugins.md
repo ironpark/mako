@@ -558,7 +558,7 @@ plugin lacks the permission. The schema, with every field, is
 | `agents.listAgents()` | `agents:ask` | `{agents}`: lists this node's agents and profiles with `installed`, `askable`, `reason`, and `alwaysAllowed`. Prelude exposes `mako.agents.list()`. |
 | `agents.askAgent({agent, profile, project, root, prompt, format, jsonSchema, timeoutMs, title, tag})` | `agents:ask` | `{requestId, asked}`: asks an agent a non-interactive, one-shot question without YOLO in a project folder (up to 96 KiB prompt, 64 KiB output); when a waiting ask is approved, `on.agentAskStarted` fires as it starts, and results arrive at `on.agentAnswered` or `on.agentAskFailed`. Prelude exposes `mako.agents.ask(...)` and `ctx.agents.ask(...)`. |
 | `agents.cancelAsk({requestId})` | `agents:ask` | `{found}`: cancels a waiting or running agent question. Prelude exposes `mako.agents.cancel(requestId)`. |
-| `git.status({target, base})` | `git:read` | `{root, node, branch, notRepo, files, upstream, ahead, behind, branches, remoteBranches, stashes, operation, worktree, base}`: reads a work tree's changes, branches, stashes, in-progress operation, and session worktree (revision 46). See [Git and Forge](#git-and-forge). |
+| `git.status({target, base, fresh})` | `git:read` | `{root, node, branch, notRepo, files, upstream, ahead, behind, branches, remoteBranches, stashes, operation, worktree, base}`: reads a work tree's changes, branches, stashes, in-progress operation, and session worktree (revision 46). From revision 57, while a `git.watch` of the repository runs and has seen no change, and no git or forge job of the plugin's has ended, a read of the last 15 seconds may answer again; `fresh: true` reads anew. A `git.history` that passes the fingerprint it holds as `known` is likewise answered `unchanged` without reading the repository. See [Git and Forge](#git-and-forge). |
 | `git.history({target, max, known})` | `git:read` | `{commits, current, more, fingerprint, unchanged}`: lists up to 500 recent commits, skipping `commits` when `fingerprint` matches `known` (revision 46). |
 | `git.showCommit({target, hash})` | `git:read` | `{commit, email, body, files}`: reads one commit's metadata, body, and changed files (revision 46). |
 | `git.watch({target})` | `git:read` | `{root}`: binds a repository watcher to the calling block instance (up to 16 watches per plugin; idempotent), reloading the instance after a 300 ms debounce on changes (revision 46). |
@@ -792,7 +792,7 @@ request is logged with the plugin's name, host, path and status.
 | Secrets | 32 kept through `secrets`, a value 2 048 bytes (a secret setting's too), names of letters, digits and `._-`, at most 64; 60 calls of `secrets` a minute |
 | HTTP | 60 requests a minute; a body sent 256 KiB, received 1 MiB; 10 s |
 | Events | 20 a second from the window; more are dropped |
-| Updates | a block is sent to the window at most every 100 ms |
+| Updates | a block is sent to the window at most every 100 ms on average: up to three in a row go at once after a quiet spell |
 | Code | 64 modules, 2 MiB (JS) or 8 MiB (`.wasm`), 8 folders deep |
 
 A plugin stopped for going over a limit stays stopped, the reason in its

@@ -1359,7 +1359,7 @@ Within version 2, the protocol changes by addition, as protobuf allows:
 | Peer expiry | 5 minutes unseen |
 | Hook report | 1 MiB |
 | A plugin block's tree | 2 000 nodes, 24 deep, 512 KiB of JSON, 256 KiB of text (8 KiB a node, 32 KiB a markdown or code node) |
-| A plugin block's updates | one each 100 ms on a stream, the renders between sent as one change |
+| A plugin block's updates | one each 100 ms on a stream on average (up to three in a row at once after a quiet spell), the renders between sent as one change |
 | A plugin's events | 20 a second from the front-ends, a value 8 KiB |
 | An agent's blocks | 4 a session, updated 10 times a second, 20 events a second each; an event's values 32 KiB |
 | A registry's index | 4 MiB, 20 s to read; 5 000 plugins, 64 versions each, 5 000 blocklist entries; 32 registries a node |
@@ -1652,8 +1652,9 @@ siblings is moved, not drawn again. An update with neither `tree` nor
 `ops` changes only how the block stands: `plugin` and `title`, which the
 front-end frames the block with, `state`, `error` and `stale`, as in
 `list_plugins`. A front-end that cannot apply an op starts the stream
-again, for a whole tree. Updates come at most every 100 ms; renders in
-between go as one change. A front-end of another node watches and acts
+again, for a whole tree. Updates come at most every 100 ms on average,
+up to three in a row at once after a quiet spell; renders in between go
+as one change. A front-end of another node watches and acts
 on a block with `node_id` set, through its own daemon (revision 30); the
 Android app applies the ops with a port of the daemon's own
 (`protocol.ApplyUi`), checked against what the Go makes.

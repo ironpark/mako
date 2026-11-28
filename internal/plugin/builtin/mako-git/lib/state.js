@@ -203,3 +203,26 @@ export function sanitizeText(str, allowNewline = false) {
   }
   return out;
 }
+
+// lightReload loads the panel again for what only the panel's own view
+// asks, its forge's list or item or a commit's detail: the work tree and
+// the history are left as they were read, the watch reloading them when
+// they change. A full load still comes first for a panel not yet read.
+export function lightReload(s, mako, scopeKey) {
+  if (s) s.lightLoad = true;
+  forgeRevalidate = true;
+  if (scopeKey) mako.blocks.reload("panel", scopeKey);
+  else mako.blocks.reload("panel");
+}
+
+// forgeRevalidate is that a click showed the forge as it was last read:
+// the panel's next timed load comes soon, and reads what went stale.
+let forgeRevalidate = false;
+
+export function forgeRevalidating() {
+  return forgeRevalidate;
+}
+
+export function forgeRevalidated() {
+  forgeRevalidate = false;
+}

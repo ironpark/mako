@@ -330,6 +330,11 @@ func (g daemonGitHost) Run(ctx context.Context, t plugin.GitTarget, r *protocol.
 	return res.GetOutput(), err
 }
 
+// WatchesWorkTree says the daemon's watches see the work tree's files, as
+// they see its refs: what a plugin read of a repository it watches may be
+// given again until they say it changed.
+func (g daemonGitHost) WatchesWorkTree() bool { return true }
+
 func (g daemonGitHost) Watch(ctx context.Context, t plugin.GitTarget, changed func()) error {
 	if g.d.isLocalGitNode(t.Node) {
 		return g.watchLocal(ctx, t, changed)

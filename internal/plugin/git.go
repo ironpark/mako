@@ -73,8 +73,9 @@ type gitWatchKey struct {
 }
 
 type gitWatch struct {
-	cancel context.CancelFunc
-	root   string
+	cancel  context.CancelFunc
+	root    string
+	started time.Time
 }
 
 type gitDoneEvent struct {
@@ -265,6 +266,13 @@ func (h *host) GitStatus(ctx context.Context, req *hostapi.GitServiceStatusReque
 	if err != nil {
 		return nil, err
 	}
+	key := gitStatusKey{repo: cacheRepo(t), base: req.GetBase()}
+	if !req.GetFresh() {
+		if resp := h.p.gitCache.getStatus(key, h.p.watchedSince(key.repo)); resp != nil {
+			return resp, nil
+		}
+	}
+	stamp := h.p.gitCache.stamp(key.repo)
 	ch, err := gh.Status(ctx, t, req.GetBase())
 	if err != nil {
 		return nil, err
@@ -282,6 +290,7 @@ func (h *host) GitStatus(ctx context.Context, req *hostapi.GitServiceStatusReque
 		Operation:      ch.GetOperation(),
 		Base:           req.GetBase(),
 	}
+	defer h.p.gitCache.putStatus(key, stamp, resp)
 	for _, f := range ch.GetFiles() {
 		resp.Files = append(resp.Files, toHostFile(f))
 	}
@@ -320,10 +329,16 @@ func (h *host) GitHistory(ctx context.Context, req *hostapi.GitServiceHistoryReq
 	if maxCommits <= 0 || maxCommits > maxGitHistory {
 		maxCommits = maxGitHistory
 	}
+	repo := cacheRepo(t)
+	if resp := h.p.gitCache.unchangedHistory(repo, req.GetKnown(), h.p.watchedSince(repo)); resp != nil {
+		return resp, nil
+	}
+	stamp := h.p.gitCache.stamp(repo)
 	hist, err := gh.Log(ctx, t, maxCommits, req.GetKnown())
 	if err != nil {
 		return nil, err
 	}
+	h.p.gitCache.putHistory(repo, stamp, hist.GetFingerprint(), hist.GetCurrent())
 	resp := &hostapi.GitServiceHistoryResponse{
 		Current:     hist.GetCurrent(),
 		More:        hist.GetMore(),
@@ -400,7 +415,7 @@ func (h *host) GitWatch(_ context.Context, req *hostapi.GitServiceWatchRequest) 
 		return nil, fmt.Errorf("the plugin called git reads more than %d times a minute", gitReadsPerMin)
 	}
 	wctx, cancel := context.WithCancel(h.p.m.ctx)
-	w := &gitWatch{cancel: cancel, root: t.Path}
+	w := &gitWatch{cancel: cancel, root: t.Path, started: time.Now()}
 	h.p.gitWatches[key] = w
 	h.p.gitWatchMu.Unlock()
 
@@ -724,6 +739,7 @@ func (p *plugin) runGitJob(jobID, scopeKey string, t GitTarget, runReq *protocol
 	default:
 	}
 	out, err := p.m.cfg.Git.Run(ctx, t, runReq, worktree)
+	p.gitCache.jobEnded()
 	trimmed, _ := cut(out, maxGitOutput)
 	ev := gitDoneEvent{
 		Job:      jobID,
@@ -760,6 +776,8 @@ func (p *plugin) runGitWatch(ctx context.Context, key gitWatchKey, t GitTarget, 
 	var mu sync.Mutex
 	var timer *time.Timer
 	trigger := func() {
+		// What was read of the repository is read again, from now.
+		p.gitCache.changed(gitCacheRepo{node: key.node, path: key.path})
 		mu.Lock()
 		defer mu.Unlock()
 		if ctx.Err() != nil {

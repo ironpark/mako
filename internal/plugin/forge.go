@@ -344,6 +344,7 @@ func (p *plugin) runForgeJob(fa ForgeActions, jobID, scopeKey string, t GitTarge
 	default:
 	}
 	out, err := fa.Run(ctx, t, run)
+	p.gitCache.jobEnded() // a checkout moves the work tree
 	trimmed, _ := cut(out, maxGitOutput)
 	ev := forgeDoneEvent{Job: jobID, ScopeKey: scopeKey, Op: run.GetOp(), Number: number, OK: err == nil, Output: trimmed}
 	if err != nil {

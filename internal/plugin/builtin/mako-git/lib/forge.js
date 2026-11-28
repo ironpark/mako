@@ -6,7 +6,7 @@
 
 import { headUtf8, tailUtf8, utf8Length } from "./autofix.js";
 import { lastLines, shortHash } from "./i18n.js";
-import { clearNote, closeDialog, openDialog, setBusy, setNote, truncateRunes } from "./state.js";
+import { clearNote, closeDialog, forgeRevalidated, lightReload, openDialog, setBusy, setNote, truncateRunes } from "./state.js";
 
 // The panel's tabs, in order; those of the forge list a kind of item.
 export const VIEWS = ["changes", "history", "prs", "issues", "actions"];
@@ -22,6 +22,16 @@ const ITEM_TTL_MS = 30_000;
 const QUIET_TTL_MS = 120_000;
 const PENDING_TTL_MS = 25_000;
 export const FORGE_POLL_SECONDS = 30;
+// REVALIDATE_SECONDS is how soon the timed load after a click that showed
+// the forge as last read comes: the host's soonest.
+export const REVALIDATE_SECONDS = 15;
+// CLICK_STALE_MS is how old a list or an item a click shows as it was last
+// read, the next timed load reading it again: the network is not waited on
+// while the user is at the panel. Older than that, the click reads it.
+const CLICK_STALE_MS = 2 * 60_000;
+// ITEMS_KEPT is how many pull requests, issues and runs read in full a
+// panel keeps, to show again at once when opened again.
+const ITEMS_KEPT = 20;
 const FORGE_SEEN_MS = 2 * 60_000;
 
 // How much of what the forge wrote the panel shows.
@@ -106,23 +116,41 @@ function itemOf(fields) {
   return unsaved({ ...fields }, { kind: fields.kind, number: fields.number, detail: null, err: "", at: 0 });
 }
 
+// keptItems are the items a panel read in full, newest last, kept with the
+// panel's state but not saved with it.
+function keptItems(s) {
+  if (!s.keptItems || !Array.isArray(s.keptItems.list)) s.keptItems = unsaved({ list: [] }, undefined);
+  return s.keptItems.list;
+}
+
+function keepItem(s, it) {
+  if (!it.detail || it.err || it.number <= 0) return;
+  const list = keptItems(s);
+  const i = list.findIndex((x) => x.kind === it.kind && x.number === it.number);
+  if (i >= 0) list.splice(i, 1);
+  list.push({ kind: it.kind, number: it.number, detail: it.detail, at: it.at });
+  if (list.length > ITEMS_KEPT) list.splice(0, list.length - ITEMS_KEPT);
+}
+
 export function openItem(s, kind, number) {
   const n = itemNumber(number);
   if (!FORGE_KINDS[KIND_VIEWS[kind]] || n < 0) return;
   s.view = KIND_VIEWS[kind];
   if (!s.item || s.item.kind !== kind || s.item.number !== n) {
-    s.item = itemOf({ kind, number: n, detail: null, err: "", at: 0 });
+    // One read before shows at once, read again as it goes stale.
+    const kept = n > 0 ? keptItems(s).find((x) => x.kind === kind && x.number === n) : null;
+    s.item = itemOf(kept
+      ? { kind, number: n, detail: kept.detail, err: "", at: kept.at }
+      : { kind, number: n, detail: null, err: "", at: 0 });
     s.comment = "";
     s.descOpen = null;
     s.allPrFiles = false;
   }
-  s.itemForce = true;
 }
 
 export function closeItem(s) {
   s.item = null;
   s.comment = "";
-  s.listForce = true;
 }
 
 export function openPrDialog(s) {
@@ -177,7 +205,10 @@ export function queueOpen(scopeKey, arg) {
   pending.set(String(scopeKey || ""), { arg: String(arg || ""), at: Date.now() });
 }
 
-export async function loadForge(s, ctx, mako) {
+// loadForge reads what the panel's view shows of the forge as it goes
+// stale. A click's load (click) reads only what it has not read yet, or
+// read long ago, and leaves the rest to the next timed load.
+export async function loadForge(s, ctx, mako, click) {
   const key = (ctx && ctx.scopeKey) || "";
   const asked = pending.get(key);
   if (asked) {
@@ -185,29 +216,31 @@ export async function loadForge(s, ctx, mako) {
     if (Date.now() - asked.at < PENDING_TTL_MS) applyOpen(s, asked.arg);
   }
   const kind = FORGE_KINDS[s.view];
+  if (!click) forgeRevalidated();
   if (!hasForge(s)) return;
   if (s.view === "history") {
     // The history says how each commit's runs went: the runs, quietly.
-    await loadList(s, ctx, mako, "run", true);
+    await loadList(s, ctx, mako, "run", true, click);
     return;
   }
   if (!kind) return;
   forgeSeenAt = Date.now();
   if (s.item && s.item.kind === kind) {
-    await loadItem(s, ctx, mako);
+    await loadItem(s, ctx, mako, click);
   } else {
     if (s.item) s.item = null;
-    await loadList(s, ctx, mako, kind);
+    await loadList(s, ctx, mako, kind, false, click);
   }
 }
 
-async function loadList(s, ctx, mako, kind, quiet) {
+async function loadList(s, ctx, mako, kind, quiet, click) {
   const filter = kind === "run" ? "all" : (s.filters && s.filters[kind]) || "open";
   if (!s.lists || typeof s.lists !== "object") s.lists = {};
   const cur = s.lists[kind];
+  const age = cur && cur.filter === filter ? Date.now() - cur.at : Infinity;
   // What another view shows beside its own is read as seldom as it keeps.
-  const fresh = cur && cur.filter === filter && Date.now() - cur.at < (quiet ? QUIET_TTL_MS : LIST_TTL_MS);
-  if (fresh && (quiet || !s.listForce)) return;
+  if (age < (quiet ? QUIET_TTL_MS : LIST_TTL_MS) && (quiet || !s.listForce)) return;
+  if (click && age < CLICK_STALE_MS && (quiet || !s.listForce)) return;
   if (!quiet) s.listForce = false;
   const at = Date.now();
   try {
@@ -227,9 +260,11 @@ async function loadList(s, ctx, mako, kind, quiet) {
   }
 }
 
-async function loadItem(s, ctx, mako) {
+async function loadItem(s, ctx, mako, click) {
   const it = s.item;
-  if (it.detail && !s.itemForce && Date.now() - it.at < ITEM_TTL_MS) return;
+  const age = it.detail ? Date.now() - it.at : Infinity;
+  if (age < ITEM_TTL_MS && !s.itemForce) return;
+  if (click && age < CLICK_STALE_MS && !s.itemForce) return;
   s.itemForce = false;
   const at = Date.now();
   try {
@@ -241,6 +276,7 @@ async function loadItem(s, ctx, mako) {
       next.number = Number(res.item.number);
     }
     s.item = next;
+    keepItem(s, next);
   } catch (err) {
     if (s.item !== it) return;
     s.item = itemOf({ ...it, err: errMsg(err), at });
@@ -322,8 +358,9 @@ function shownItem(s, kind, number) {
 }
 
 export function createForgeActions(mako, getCtx) {
-  function reload() {
-    mako.blocks.reload("panel");
+  // What the forge's tabs show is read without the work tree again.
+  function reload(s) {
+    lightReload(s, mako);
   }
 
   async function runForge(s, req, label, meta = {}) {
@@ -349,25 +386,27 @@ export function createForgeActions(mako, getCtx) {
       s.view = opt.view;
       s.item = null;
       s.comment = "";
-      if (FORGE_KINDS[opt.view]) s.listForce = true;
-      reload();
+      // The changes are read already; another tab's list is read as it
+      // goes stale, shown meanwhile as it was.
+      if (opt.view !== "changes") reload(s);
     },
 
     openItem(s, kind, number) {
       openItem(s, String(kind || ""), number);
-      reload();
+      reload(s);
     },
 
     closeItem(s) {
       closeItem(s);
-      reload();
+      reload(s);
     },
 
     refreshForge(s) {
       s.listForce = true;
       s.itemForce = true;
       s.forgeForce = true;
-      reload();
+      // The branch's status is read with the work tree's: a full load.
+      mako.blocks.reload("panel");
     },
 
     setFilter(s, kind, filter) {
@@ -375,7 +414,7 @@ export function createForgeActions(mako, getCtx) {
       if (!s.filters || typeof s.filters !== "object") s.filters = { pr: "open", issue: "open" };
       s.filters[kind] = filter;
       s.listForce = true;
-      reload();
+      reload(s);
     },
 
     async openUrl(_s, url) {
@@ -619,7 +658,7 @@ export function createForgeActions(mako, getCtx) {
     const s = mako.blocks.state("panel", scopeKey);
     if (s) applyOpen(s, arg);
     queueOpen(scopeKey, arg);
-    mako.blocks.reload("panel", scopeKey);
+    lightReload(s, mako, scopeKey);
   }
 
   return { on, handleForgeDone, openCommand };

@@ -82,6 +82,7 @@ type plugin struct {
 	gitJobs       map[string]context.CancelFunc
 	gitWatchMu    sync.Mutex
 	gitWatches    map[gitWatchKey]*gitWatch
+	gitCache      gitCache // what was read of repositories, while unchanged
 
 	mu      sync.Mutex
 	folder  string // the folder's fingerprint last seen
