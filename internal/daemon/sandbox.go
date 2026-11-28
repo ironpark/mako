@@ -296,6 +296,89 @@ func (d *Daemon) withSandboxHome(agentName string, launch *agentspec.Launch) (st
 // errSandboxRemote is why a sandboxed session cannot start one elsewhere.
 var errSandboxRemote = errors.New("a sandboxed session cannot start sessions on other nodes, which would run outside its sandbox")
 
+// errSandboxWorktree is why a sandboxed session cannot ask the daemon to
+// create a new git worktree (which leaves its workspace roots and may run
+// unsandboxed setup_cmd hooks).
+var errSandboxWorktree = errors.New("a sandboxed session cannot spawn an agent in a new worktree")
+
+// canonicalWorktreePath normalizes p with symlinks resolved when possible so
+// worktree tracking matches across path aliases (e.g. /var vs /private/var).
+func canonicalWorktreePath(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		return real
+	}
+	return filepath.Clean(p)
+}
+
+// noteSandboxedWorktreeLocked records that wtPath hosted a sandboxed session
+// so removeWorktreeLocal will not run unsandboxed teardown_cmd in it even
+// after closeSession deletes the saved entry. Caller holds sessionMu.
+func (d *Daemon) noteSandboxedWorktreeLocked(wtPath string) {
+	key := canonicalWorktreePath(wtPath)
+	if key == "" {
+		return
+	}
+	if d.sandboxedWorktrees == nil {
+		d.sandboxedWorktrees = map[string]bool{}
+	}
+	d.sandboxedWorktrees[key] = true
+}
+
+// forgetSandboxedWorktree removes wtPath once its worktree has been removed.
+func (d *Daemon) forgetSandboxedWorktree(wtPath string) {
+	key := canonicalWorktreePath(wtPath)
+	if key == "" {
+		return
+	}
+	d.sessionMu.Lock()
+	delete(d.sandboxedWorktrees, key)
+	d.sessionMu.Unlock()
+}
+
+// worktreeSandboxed reports whether wtPath belongs to (or previously belonged
+// to) any sandboxed session, so unsandboxed teardown_cmd must not run there.
+func (d *Daemon) worktreeSandboxed(wtPath string) bool {
+	key := canonicalWorktreePath(wtPath)
+	if key == "" {
+		return false
+	}
+	matches := func(p string) bool {
+		c := canonicalWorktreePath(p)
+		return c != "" && (c == key || homefs.Within(c, key))
+	}
+	d.sessionMu.Lock()
+	defer d.sessionMu.Unlock()
+	if d.sandboxedWorktrees[key] {
+		return true
+	}
+	for _, entry := range d.saved {
+		if entry.Sandbox == "" {
+			continue
+		}
+		if matches(entry.Info.GetWorktree().GetPath()) ||
+			matches(entry.Request.GetWorktree().GetPath()) ||
+			matches(entry.Info.GetProject()) {
+			return true
+		}
+	}
+	for _, info := range d.sessions.list() {
+		if !d.sandboxedLocked(info.GetId()) {
+			continue
+		}
+		if matches(info.GetWorktree().GetPath()) || matches(info.GetProject()) {
+			return true
+		}
+	}
+	return false
+}
+
 // errSandboxPlugins is why a sandboxed session cannot call plugin tools.
 var errSandboxPlugins = errors.New("a sandboxed session cannot call plugin tools, which run in the daemon, outside its sandbox")
 

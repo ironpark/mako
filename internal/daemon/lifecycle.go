@@ -43,9 +43,23 @@ const maxQueuedHookEvents = 16
 
 // sessionStartHooks runs the hooks of s's start; turnDoneHooks of its
 // agent's turn ending; sessionEndHooks of its agent's session ending.
+// Sandboxed sessions skip unsandboxed daemon lifecycle hooks so commands
+// never execute outside the sandbox inside a sandbox-writable workspace.
 func (d *Daemon) sessionStartHooks(s *session.Session) { d.fireLifecycle(lifecycle.SessionStart, s) }
-func (d *Daemon) turnDoneHooks(s *session.Session)     { d.fireLifecycle(lifecycle.TurnDone, s) }
-func (d *Daemon) sessionEndHooks(s *session.Session)   { d.fireLifecycle(lifecycle.SessionEnd, s) }
+func (d *Daemon) turnDoneHooks(s *session.Session) {
+	if d.sandboxed(s.ID()) {
+		d.log.Debug("lifecycle hooks: skipped for sandboxed session", "event", lifecycle.TurnDone, "session", s.ID())
+		return
+	}
+	d.fireLifecycle(lifecycle.TurnDone, s)
+}
+func (d *Daemon) sessionEndHooks(s *session.Session) {
+	if d.sandboxed(s.ID()) {
+		d.log.Debug("lifecycle hooks: skipped for sandboxed session", "event", lifecycle.SessionEnd, "session", s.ID())
+		return
+	}
+	d.fireLifecycle(lifecycle.SessionEnd, s)
+}
 
 // rewindStart marks the context a rewind starts its new session under:
 // that session goes on with the conversation it was rewound from, which
@@ -87,6 +101,10 @@ func (d *Daemon) fireLifecycle(event string, s *session.Session) {
 // the user trusts its file as it reads.
 func (d *Daemon) runLifecycle(ctx context.Context, ev lifecycle.Event) {
 	if ctx.Err() != nil {
+		return
+	}
+	if d.sandboxed(ev.SessionID) {
+		d.log.Debug("lifecycle hooks: skipped for sandboxed session", "event", ev.Name, "session", ev.SessionID)
 		return
 	}
 	// As the session's folder is checked out now, worktree or not: the

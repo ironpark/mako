@@ -530,10 +530,15 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 		createdWorktree = proto.CloneOf(w)
 		defer func() {
 			if !startedOK && createdWorktree != nil {
-				// Its teardown_cmd undoes what its setup_cmd did.
+				// Its teardown_cmd undoes what its setup_cmd did; never run
+				// unsandboxed teardown_cmd for a sandboxed session.
 				rmCtx, rmCancel := context.WithTimeout(context.Background(), gitstat.RemoveWorktreeTimeout)
 				defer rmCancel()
-				if _, rmErr := gitstat.RemoveWorktree(rmCtx, createdWorktree, gitstat.RemoveWorktreeOptions{Trusted: d.repoTrust.Trusted}); rmErr != nil {
+				var trusted gitstat.HookTrust
+				if launch.Sandbox == "" {
+					trusted = d.repoTrust.Trusted
+				}
+				if _, rmErr := gitstat.RemoveWorktree(rmCtx, createdWorktree, gitstat.RemoveWorktreeOptions{Trusted: trusted}); rmErr != nil {
 					d.log.Warn("failed to roll back worktree after session start error", "path", createdWorktree.GetPath(), "err", rmErr)
 				}
 			}
@@ -759,7 +764,7 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	}
 	d.log.Info("session started", "id", id, "agent", req.GetAgent(), "project", req.GetProject())
 	startedOK = true
-	if startsSession(ctx, existed) {
+	if startsSession(ctx, existed) && launch.Sandbox == "" {
 		d.sessionStartHooks(s)
 	}
 	go func() {
@@ -931,14 +936,21 @@ func (d *Daemon) closeSession(id string) error {
 	}
 	root := entry.Info.GetProject()
 	wtRepo := entry.Info.GetWorktree().GetRepo()
+	wtPath := cmp.Or(entry.Info.GetWorktree().GetPath(), entry.Request.GetWorktree().GetPath())
 	if live {
 		info := s.Info()
 		root = info.GetProject()
 		if r := info.GetWorktree().GetRepo(); r != "" {
 			wtRepo = r
 		}
+		if p := info.GetWorktree().GetPath(); p != "" {
+			wtPath = p
+		}
 		_ = s.Close()
 		d.sessions.remove(id)
+	}
+	if entry.Sandbox != "" {
+		d.noteSandboxedWorktreeLocked(cmp.Or(wtPath, root))
 	}
 	d.dropCheckpoints(id, root, wtRepo)
 	d.live.forget(id)
