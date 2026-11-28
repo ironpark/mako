@@ -31,6 +31,14 @@ type bgAutoFixAgents struct {
 
 	noticeMu sync.Mutex
 	notices  []bgNotice
+	yolo     map[string]bool
+	sandbox  map[string]string
+}
+
+func (a *bgAutoFixAgents) SessionSecurity(sessionID string) (bool, string) {
+	a.noticeMu.Lock()
+	defer a.noticeMu.Unlock()
+	return a.yolo[sessionID], a.sandbox[sessionID]
 }
 
 func (a *bgAutoFixAgents) NotifySession(sessionID, title, body string) {
@@ -978,7 +986,8 @@ func TestMakoGitAutoFixDisableStopsBackgroundPollAndSameRepoSubdirDedup(t *testi
 		t.Fatalf("reopening subdir panel duplicated CI fix: sent=%d (want 1)", n)
 	}
 
-	// Reopen both panels and turn Auto-fix OFF -> background.json disappears and background polls stop.
+	// Reopen root panel and turn Auto-fix OFF -> sibling propagation disables subScope
+	// as well, background.json disappears immediately, and background polls stop.
 	wRoot2 := r.watch(rootScope, "en", plugin.View{Standalone: false})
 	tR2 := wRoot2.until("root af-off", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
 		return findByKeySuffix(n, "af-off") != nil
@@ -989,24 +998,573 @@ func TestMakoGitAutoFixDisableStopsBackgroundPollAndSameRepoSubdirDedup(t *testi
 	})
 	wRoot2.cancel()
 
-	wSub2 := r.watch(subScope, "en", plugin.View{Standalone: false})
-	tS2 := wSub2.until("sub af-off", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
-		return findByKeySuffix(n, "af-off") != nil
-	})
-	r.sendEvent(subScope, findByKeySuffix(tS2, "af-off").GetId(), protocol.UiTap, "", nil)
-	wSub2.until("sub af disabled", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
-		return findByKeySuffix(n, "af-strip") == nil
-	})
-	wSub2.cancel()
-
 	bgFile := filepath.Join(dataDir, "mako-git", "background.json")
-	waitUntil(t, 3*time.Second, "background.json deleted after disabling Auto-fix", func() bool {
+	waitUntil(t, 3*time.Second, "background.json deleted after disabling root Auto-fix", func() bool {
 		_, err := os.Stat(bgFile)
 		return os.IsNotExist(err)
 	})
+
+	// Reopening subScope confirms the sibling record was disabled too.
+	wSub2 := r.watch(subScope, "en", plugin.View{Standalone: false})
+	wSub2.until("sub af already disabled via sibling propagation", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "forge-autofix") != nil && findByKeySuffix(n, "af-strip") == nil
+	})
+	wSub2.cancel()
 	before := ff.calls()
 	time.Sleep(300 * time.Millisecond)
 	if after := ff.calls(); after != before {
 		t.Fatalf("background polling continued after turning Auto-fix off: before=%d after=%d", before, after)
 	}
+}
+
+func TestMakoGitBackgroundVerifiesCheckedOutBranchAndPrunesUnavailableRepo(t *testing.T) {
+	repoPath := t.TempDir()
+	dataDir := filepath.Join(t.TempDir(), "plugin-data")
+	fg := &fakeGitScenarioHost{
+		status: &protocol.GitChanges{
+			Root:     repoPath,
+			Branch:   "feat/pr-41",
+			Branches: []string{"main", "feat/pr-41"},
+		},
+		history: &protocol.GitHistory{
+			Current:     "sha-br-1",
+			Fingerprint: "fp-br-1",
+			Commits:     []*protocol.GitCommit{{Hash: "sha-br-1", Author: "Ada", Subject: "Initial"}},
+		},
+	}
+	ff := &bgForgeHost{
+		branch: &plugin.ForgeBranch{
+			Forge: "github", HasPR: true, PRNumber: 41, PRTitle: "Branch check", PRState: "OPEN",
+			PRChecks: "success", Runs: 1, RunsState: "success", RunID: 9001, RunHead: "sha-br-1",
+		},
+		detail: &plugin.ForgePRDetail{
+			Forge: "github", Number: 41, Title: "Branch check", State: "OPEN",
+			Head: "feat/pr-41", Base: "main", HeadOID: "sha-br-1", Viewer: "ada", Checks: "success",
+			CheckItems: []plugin.ForgeCheck{{Name: "unit", Workflow: "CI", Status: "completed", Conclusion: "success"}},
+		},
+	}
+	fa := &bgAutoFixAgents{
+		fakeAutoFixAgents: fakeAutoFixAgents{
+			sessions: []*protocol.SessionInfo{
+				{Id: "sess-br", Name: "Claude", Agent: "claude", Project: repoPath, State: protocol.StateRunning, Status: "idle"},
+			},
+		},
+	}
+
+	r := startBackgroundRig(t, dataDir, false, fg, ff, fa, "")
+	scope := protocol.FolderScope(protocol.LocalScopeNode, repoPath)
+
+	// Enable Auto-fix on feat/pr-41, then close the panel.
+	w := r.watch(scope, "en", plugin.View{Standalone: false})
+	tree := w.until("PR rendered", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "forge-autofix") != nil
+	})
+	r.sendEvent(scope, findByKeySuffix(tree, "forge-autofix").GetId(), protocol.UiTap, "", nil)
+	w.until("Auto-fix on", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "af-off") != nil
+	})
+	w.cancel()
+	time.Sleep(60 * time.Millisecond)
+
+	// Fail CI on PR #41, BUT switch working tree to "main" (wrong branch).
+	fg.mu.Lock()
+	fg.status.Branch = "main"
+	fg.mu.Unlock()
+	ff.mu.Lock()
+	ff.detail.HeadOID = "sha-br-2"
+	ff.detail.Checks = "failure"
+	ff.detail.CheckItems = []plugin.ForgeCheck{{Name: "unit", Workflow: "CI", Status: "completed", Conclusion: "failure"}}
+	ff.mu.Unlock()
+
+	callsBefore := ff.calls()
+	time.Sleep(300 * time.Millisecond)
+	if fa.sentCount() != 0 {
+		t.Fatalf("background Auto-fix dispatched on wrong branch 'main': sent=%d", fa.sentCount())
+	}
+	if ff.calls() != callsBefore {
+		t.Fatalf("background Auto-fix polled forge while on wrong branch: before=%d after=%d", callsBefore, ff.calls())
+	}
+
+	// Detached HEAD (7-char SHA not in Branches) must also be skipped without forge calls or dispatch.
+	fg.mu.Lock()
+	fg.status.Branch = "deadbee"
+	fg.mu.Unlock()
+	time.Sleep(250 * time.Millisecond)
+	if fa.sentCount() != 0 || ff.calls() != callsBefore {
+		t.Fatalf("background Auto-fix ran on detached HEAD: sent=%d forgeCalls=%d/%d", fa.sentCount(), callsBefore, ff.calls())
+	}
+
+	// Switching back to feat/pr-41 resumes polling and dispatches the fix.
+	fg.mu.Lock()
+	fg.status.Branch = "feat/pr-41"
+	fg.mu.Unlock()
+	waitUntil(t, 5*time.Second, "fix dispatched after switching back to PR branch", func() bool {
+		return fa.sentCount() >= 1
+	})
+
+	// When the folder ceases to be a git repo, background tick prunes it and removes background.json.
+	fg.mu.Lock()
+	fg.status.NotRepo = true
+	fg.status.Root = ""
+	fg.mu.Unlock()
+	bgFile := filepath.Join(dataDir, "mako-git", "background.json")
+	waitUntil(t, 5*time.Second, "notRepo scope pruned from background.json", func() bool {
+		_, err := os.Stat(bgFile)
+		return os.IsNotExist(err)
+	})
+}
+
+func TestMakoGitBackgroundSkipsYoloExternalPrAndRespectsGlobalCap(t *testing.T) {
+	// Part 1: YOLO session in folder must never receive background prompts without allowYolo.
+	repoYolo := t.TempDir()
+	dataDir := filepath.Join(t.TempDir(), "plugin-data")
+	fg := &fakeGitScenarioHost{
+		status: &protocol.GitChanges{
+			Root:     repoYolo,
+			Branch:   "feat/yolo-guard",
+			Branches: []string{"main", "feat/yolo-guard"},
+		},
+		history: &protocol.GitHistory{
+			Current:     "sha-y1",
+			Fingerprint: "fp-y1",
+			Commits:     []*protocol.GitCommit{{Hash: "sha-y1", Author: "Ada", Subject: "Initial"}},
+		},
+	}
+	ff := &bgForgeHost{
+		branch: &plugin.ForgeBranch{
+			Forge: "github", HasPR: true, PRNumber: 55, PRTitle: "YOLO test", PRState: "OPEN",
+			PRAuthor: "ada", PRAssociation: "OWNER",
+			PRChecks: "success", Runs: 1, RunsState: "success", RunID: 9101, RunHead: "sha-y1",
+		},
+		detail: &plugin.ForgePRDetail{
+			Forge: "github", Number: 55, Title: "YOLO test", State: "OPEN",
+			Head: "feat/yolo-guard", Base: "main", HeadOID: "sha-y1",
+			Viewer: "ada", Author: "ada", Association: "OWNER", Checks: "success",
+			CheckItems: []plugin.ForgeCheck{{Name: "test", Workflow: "CI", Status: "completed", Conclusion: "success"}},
+		},
+	}
+	fa := &bgAutoFixAgents{
+		fakeAutoFixAgents: fakeAutoFixAgents{
+			sessions: []*protocol.SessionInfo{
+				{Id: "sess-yolo", Name: "Claude YOLO", Agent: "claude", Project: repoYolo, State: protocol.StateRunning, Status: "idle"},
+			},
+		},
+		yolo: map[string]bool{"sess-yolo": true},
+	}
+
+	r := startBackgroundRig(t, dataDir, false, fg, ff, fa, "")
+	scope := protocol.FolderScope(protocol.LocalScopeNode, repoYolo)
+	w := r.watch(scope, "en", plugin.View{Standalone: false})
+	tree := w.until("PR rendered", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "forge-autofix") != nil
+	})
+	r.sendEvent(scope, findByKeySuffix(tree, "forge-autofix").GetId(), protocol.UiTap, "", nil)
+	w.until("Auto-fix on", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "af-off") != nil
+	})
+	w.cancel()
+	time.Sleep(60 * time.Millisecond)
+
+	ff.mu.Lock()
+	ff.detail.HeadOID = "sha-y2"
+	ff.detail.Checks = "failure"
+	ff.detail.CheckItems = []plugin.ForgeCheck{{Name: "test", Workflow: "CI", Status: "completed", Conclusion: "failure"}}
+	ff.mu.Unlock()
+
+	callsBefore := ff.calls()
+	waitUntil(t, 4*time.Second, "background tick polled forge", func() bool {
+		return ff.calls() > callsBefore
+	})
+	time.Sleep(200 * time.Millisecond)
+	if fa.sentCount() != 0 || fa.startedCount() != 0 {
+		t.Fatalf("background Auto-fix dispatched to YOLO session or spawned unexpectedly: sent=%d started=%d", fa.sentCount(), fa.startedCount())
+	}
+
+	// Part 2: autofix_default must NOT auto-enable on external/fork PRs.
+	repoExt := t.TempDir()
+	fgExt := &fakeGitScenarioHost{
+		status: &protocol.GitChanges{
+			Root:     repoExt,
+			Branch:   "feat/ext-pr",
+			Branches: []string{"main", "feat/ext-pr"},
+		},
+		history: &protocol.GitHistory{
+			Current:     "sha-e1",
+			Fingerprint: "fp-e1",
+			Commits:     []*protocol.GitCommit{{Hash: "sha-e1", Author: "Outsider", Subject: "Fork change"}},
+		},
+	}
+	ffExt := &bgForgeHost{
+		branch: &plugin.ForgeBranch{
+			Forge: "github", HasPR: true, PRNumber: 77, PRTitle: "External fork PR", PRState: "OPEN",
+			PRAuthor: "outsider", PRFork: true, PRAssociation: "CONTRIBUTOR",
+			PRChecks: "failure", Runs: 1, RunsState: "failure", RunID: 9201, RunHead: "sha-e1",
+		},
+		detail: &plugin.ForgePRDetail{
+			Forge: "github", Number: 77, Title: "External fork PR", State: "OPEN",
+			Head: "feat/ext-pr", Base: "main", HeadOID: "sha-e1",
+			Viewer: "ada", Author: "outsider", Fork: true, Association: "CONTRIBUTOR", Checks: "failure",
+			CheckItems: []plugin.ForgeCheck{{Name: "test", Workflow: "CI", Status: "completed", Conclusion: "failure"}},
+		},
+	}
+	faExt := &bgAutoFixAgents{
+		fakeAutoFixAgents: fakeAutoFixAgents{
+			sessions: []*protocol.SessionInfo{
+				{Id: "sess-ext", Name: "Claude", Agent: "claude", Project: repoExt, State: protocol.StateRunning, Status: "idle"},
+			},
+		},
+	}
+	extData := filepath.Join(t.TempDir(), "plugin-data-ext")
+	rExt := startBackgroundRig(t, extData, false, fgExt, ffExt, faExt, "")
+	if _, err := rExt.m.Act(context.Background(), &protocol.PluginAction{
+		PluginId: "mako-git", Op: protocol.PluginSet, Key: "autofix_default", Value: "true",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	extScope := protocol.FolderScope(protocol.LocalScopeNode, repoExt)
+	wExt := rExt.watch(extScope, "en", plugin.View{Standalone: false})
+	treeExt := wExt.until("external PR rendered", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "forge-autofix") != nil
+	})
+	if findByKeySuffix(treeExt, "af-off") != nil {
+		t.Fatal("autofix_default unexpectedly enabled Auto-fix on an external fork PR")
+	}
+	if faExt.sentCount() != 0 {
+		t.Fatalf("external fork PR dispatched prompt: sent=%d", faExt.sentCount())
+	}
+	wExt.cancel()
+
+	// Part 3: Global PR cap (MAX_BACKGROUND_PRS = 16) blocks enabling a 17th PR.
+	capData := filepath.Join(t.TempDir(), "plugin-data-cap")
+	capRepo := t.TempDir()
+	capScope := protocol.FolderScope(protocol.LocalScopeNode, capRepo)
+	// Pre-populate storage.json with 16 active background PR records in autofix:index.
+	type indexItem struct {
+		ScopeKey string `json:"scopeKey"`
+		PrNumber int    `json:"prNumber"`
+	}
+	idxList := make([]indexItem, 0, 16)
+	storageMap := map[string]string{}
+	for i := 1; i <= 16; i++ {
+		otherRepo := filepath.Join(t.TempDir(), fmt.Sprintf("repo-%d", i))
+		otherScope := protocol.FolderScope(protocol.LocalScopeNode, otherRepo)
+		idxList = append(idxList, indexItem{ScopeKey: otherScope, PrNumber: i})
+		recJSON, _ := json.Marshal(map[string]any{
+			"prNumber": i, "scopeKey": otherScope, "node": "local",
+			"folder": otherRepo, "root": otherRepo, "branch": "feat/cap",
+			"enabled": true, "configured": true,
+		})
+		storageMap["@scope/"+otherScope+"@autofix:pr:"+fmt.Sprint(i)] = string(recJSON)
+	}
+	idxRaw, _ := json.Marshal(idxList)
+	storageMap["autofix:index"] = string(idxRaw)
+	if err := os.MkdirAll(filepath.Join(capData, "mako-git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	storageRaw, _ := json.Marshal(storageMap)
+	if err := os.WriteFile(filepath.Join(capData, "mako-git", "storage.json"), storageRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	fgCap := &fakeGitScenarioHost{
+		status:  &protocol.GitChanges{Root: capRepo, Branch: "feat/pr-17", Branches: []string{"main", "feat/pr-17"}},
+		history: &protocol.GitHistory{Current: "sha-c17", Fingerprint: "fp-c17"},
+	}
+	ffCap := &bgForgeHost{
+		branch: &plugin.ForgeBranch{Forge: "github", HasPR: true, PRNumber: 17, PRTitle: "17th PR", PRState: "OPEN"},
+		detail: &plugin.ForgePRDetail{Forge: "github", Number: 17, Title: "17th PR", State: "OPEN", Head: "feat/pr-17", HeadOID: "sha-c17"},
+	}
+	rCap := startBackgroundRig(t, capData, false, fgCap, ffCap, &bgAutoFixAgents{}, "")
+	wCap := rCap.watch(capScope, "en", plugin.View{Standalone: false})
+	treeCap := wCap.until("17th PR rendered", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "forge-autofix") != nil
+	})
+	rCap.sendEvent(capScope, findByKeySuffix(treeCap, "forge-autofix").GetId(), protocol.UiTap, "", nil)
+	wCap.until("cap limit note shown", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		note := findByKeySuffix(n, "note-text")
+		return note != nil && strings.Contains(note.GetText(), "16")
+	})
+	wCap.cancel()
+}
+
+type multiRepoGitHost struct {
+	mu    sync.Mutex
+	repos map[string]*protocol.GitChanges
+}
+
+func (g *multiRepoGitHost) Allowed(t plugin.GitTarget) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	_, ok := g.repos[filepath.Clean(t.Path)]
+	return ok
+}
+
+func (g *multiRepoGitHost) Status(_ context.Context, t plugin.GitTarget, _ string) (*protocol.GitChanges, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	st, ok := g.repos[filepath.Clean(t.Path)]
+	if !ok {
+		return &protocol.GitChanges{NotRepo: true}, nil
+	}
+	return st, nil
+}
+
+func (g *multiRepoGitHost) Log(_ context.Context, _ plugin.GitTarget, _ int, _ string) (*protocol.GitHistory, error) {
+	return &protocol.GitHistory{Current: "sha-m1", Fingerprint: "fp-m1"}, nil
+}
+func (g *multiRepoGitHost) Show(_ context.Context, _ plugin.GitTarget, _ string) (*protocol.GitCommitInfo, error) {
+	return &protocol.GitCommitInfo{}, nil
+}
+func (g *multiRepoGitHost) Run(_ context.Context, _ plugin.GitTarget, _ *protocol.GitRun, _ bool) (string, error) {
+	return "", nil
+}
+func (g *multiRepoGitHost) Watch(ctx context.Context, _ plugin.GitTarget, _ func()) error {
+	<-ctx.Done()
+	return nil
+}
+
+type multiRepoForgeHost struct {
+	mu      sync.Mutex
+	delay   time.Duration
+	prByDir map[string]int32
+	polled  map[string]int
+}
+
+func (f *multiRepoForgeHost) BranchStatus(_ context.Context, t plugin.GitTarget, _ string) (*plugin.ForgeBranch, error) {
+	f.mu.Lock()
+	pr := f.prByDir[filepath.Clean(t.Path)]
+	f.mu.Unlock()
+	return &plugin.ForgeBranch{Forge: "github", HasPR: true, PRNumber: pr, PRTitle: fmt.Sprintf("PR #%d", pr), PRState: "OPEN"}, nil
+}
+
+func (f *multiRepoForgeHost) PullRequestDetail(ctx context.Context, t plugin.GitTarget, number int32) (*plugin.ForgePRDetail, error) {
+	f.mu.Lock()
+	delay := f.delay
+	dir := filepath.Clean(t.Path)
+	f.polled[dir]++
+	f.mu.Unlock()
+	if delay > 0 {
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return &plugin.ForgePRDetail{
+		Forge: "github", Number: number, Title: fmt.Sprintf("PR #%d", number),
+		State: "OPEN", Head: fmt.Sprintf("feat/pr-%d", number), Base: "main", HeadOID: "sha-m1", Checks: "success",
+	}, nil
+}
+
+func (f *multiRepoForgeHost) FailedLogs(_ context.Context, _ plugin.GitTarget, _ int64, _ int32) (*plugin.ForgeFailedLogs, error) {
+	return &plugin.ForgeFailedLogs{}, nil
+}
+
+func (f *multiRepoForgeHost) countFor(dir string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.polled[filepath.Clean(dir)]
+}
+
+func TestMakoGitBackgroundRoundRobinUnderWallBudgetAndSkipsWatchedScope(t *testing.T) {
+	// 1. Open panel on repo0 must NOT be double-polled by background ticks while watched.
+	// 2. Five enabled repos with slow forge responses must round-robin across ticks
+	//    without exceeding Limits.Wall or killing mako-git.
+	mg := &multiRepoGitHost{repos: map[string]*protocol.GitChanges{}}
+	mf := &multiRepoForgeHost{delay: 0, prByDir: map[string]int32{}, polled: map[string]int{}}
+	dirs := make([]string, 5)
+	scopes := make([]string, 5)
+	for i := range 5 {
+		d := filepath.Join(t.TempDir(), fmt.Sprintf("rr-repo-%d", i))
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		branch := fmt.Sprintf("feat/pr-%d", i+1)
+		dirs[i] = d
+		scopes[i] = protocol.FolderScope(protocol.LocalScopeNode, d)
+		mg.repos[d] = &protocol.GitChanges{Root: d, Branch: branch, Branches: []string{"main", branch}}
+		mf.prByDir[d] = int32(i + 1)
+	}
+
+	dataDir := filepath.Join(t.TempDir(), "plugin-data")
+	pluginsDir := filepath.Join(t.TempDir(), "plugins")
+	if err := os.MkdirAll(pluginsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logs := &syncBuffer{}
+	fa := &bgAutoFixAgents{}
+	m := plugin.New(plugin.Config{
+		Dir:     pluginsDir,
+		DataDir: dataDir,
+		Poll:    30 * time.Millisecond,
+		Log:     slog.New(slog.NewTextHandler(io.MultiWriter(logs), &slog.HandlerOptions{Level: slog.LevelDebug})),
+		Limits: plugin.Limits{
+			CPU:                10 * time.Second,
+			Wall:               1500 * time.Millisecond, // Tight wall limit: round-robin + per-tick budget stay well inside it.
+			Memory:             32 << 20,
+			Updates:            20 * time.Millisecond,
+			TickInterval:       25 * time.Millisecond,
+			BackgroundInterval: 200 * time.Millisecond,
+		},
+		Bundled:  builtin.FS,
+		Git:      mg,
+		Forge:    mf,
+		Agents:   fa,
+		Sessions: fa.listSessions,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); m.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	r := &testRig{t: t, m: m, cancel: cancel, done: done, logs: logs}
+	r.waitPlugin("mako-git", func(p *protocol.PluginInfo) bool {
+		return p.GetBundled() && (p.GetState() == protocol.PluginReady || p.GetState() == protocol.PluginRunning)
+	})
+
+	// Enable Auto-fix on all 5 repos while all 5 panels stay open so background ticks
+	// do not race setup, then enable slow forge latency and close panels 1..4 (keeping panel 0 open).
+	cancels := make([]func(), 5)
+	for i := range 5 {
+		w := r.watch(scopes[i], "en", plugin.View{Standalone: false})
+		cancels[i] = w.cancel
+		tree := w.until("PR rendered", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+			return findByKeySuffix(n, "forge-autofix") != nil
+		})
+		r.sendEvent(scopes[i], findByKeySuffix(tree, "forge-autofix").GetId(), protocol.UiTap, "", nil)
+		w.until("Auto-fix on", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+			return findByKeySuffix(n, "af-off") != nil
+		})
+	}
+	defer cancels[0]()
+
+	// Snapshot counts before closing panels 1..4 and turning on slow forge delay.
+	repo0Before := mf.countFor(dirs[0])
+	initialCounts := make([]int, 5)
+	for i := range 5 {
+		initialCounts[i] = mf.countFor(dirs[i])
+	}
+	mf.mu.Lock()
+	mf.delay = 120 * time.Millisecond
+	mf.mu.Unlock()
+	for i := 1; i < 5; i++ {
+		cancels[i]()
+	}
+
+	// All 4 unwatched repos (dirs[1..4]) must be polled via round-robin across ticks.
+	waitUntil(t, 8*time.Second, "all 4 unwatched repos round-robin polled", func() bool {
+		for i := 1; i < 5; i++ {
+			if mf.countFor(dirs[i]) <= initialCounts[i] {
+				return false
+			}
+		}
+		return true
+	})
+
+	// Watched repo 0 must NOT have been double-polled by background ticks while its panel remained open.
+	if after := mf.countFor(dirs[0]); after != repo0Before {
+		t.Fatalf("watched repo 0 was double-polled by background ticks: before=%d after=%d", repo0Before, after)
+	}
+
+	// mako-git must still be alive (never killed by errWall).
+	r.waitPlugin("mako-git", func(p *protocol.PluginInfo) bool {
+		return p.GetState() == protocol.PluginRunning || p.GetState() == protocol.PluginReady
+	})
+}
+
+func TestMakoGitSiblingSyncForAgentStartedAndRefused(t *testing.T) {
+	repoPath := t.TempDir()
+	subDir := filepath.Join(repoPath, "pkg", "api")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dataDir := filepath.Join(t.TempDir(), "plugin-data")
+	fg := &fakeGitScenarioHost{
+		status: &protocol.GitChanges{
+			Root:     repoPath,
+			Branch:   "feat/sib-start",
+			Branches: []string{"main", "feat/sib-start"},
+		},
+		history: &protocol.GitHistory{Current: "sha-s1", Fingerprint: "fp-s1"},
+	}
+	ff := &bgForgeHost{
+		branch: &plugin.ForgeBranch{
+			Forge: "github", HasPR: true, PRNumber: 122, PRTitle: "Sibling start sync", PRState: "OPEN",
+			PRChecks: "failure", Runs: 1, RunsState: "failure", RunID: 9501, RunHead: "sha-s1",
+		},
+		detail: &plugin.ForgePRDetail{
+			Forge: "github", Number: 122, Title: "Sibling start sync", State: "OPEN",
+			Head: "feat/sib-start", Base: "main", HeadOID: "sha-s1", Viewer: "ada", Checks: "failure",
+			CheckItems: []plugin.ForgeCheck{{Name: "test", Workflow: "CI", Status: "completed", Conclusion: "failure"}},
+		},
+	}
+	// No existing session so enabling triggers startAgent (which asks the user first).
+	fa := &bgAutoFixAgents{}
+	r := startBackgroundRig(t, dataDir, false, fg, ff, fa, "")
+	rootScope := protocol.FolderScope(protocol.LocalScopeNode, repoPath)
+	subScope := protocol.FolderScope(protocol.LocalScopeNode, subDir)
+
+	wRoot := r.watch(rootScope, "en", plugin.View{Standalone: false})
+	defer wRoot.cancel()
+	wSub := r.watch(subScope, "en", plugin.View{Standalone: false})
+	defer wSub.cancel()
+	tRoot := wRoot.until("root PR rendered", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "forge-autofix") != nil
+	})
+	tSub := wSub.until("sub PR rendered", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "forge-autofix") != nil
+	})
+
+	// Enable on both scopes: root triggers startAgent ask.
+	r.sendEvent(subScope, findByKeySuffix(tSub, "forge-autofix").GetId(), protocol.UiTap, "", nil)
+	r.sendEvent(rootScope, findByKeySuffix(tRoot, "forge-autofix").GetId(), protocol.UiTap, "", nil)
+
+	// Wait for the agent start ask to appear on mako-git, then refuse it.
+	var askID string
+	r.waitPlugin("mako-git", func(p *protocol.PluginInfo) bool {
+		if a := p.GetAgentAsk(); a != nil && a.GetId() != "" {
+			askID = a.GetId()
+			return true
+		}
+		return false
+	})
+	if _, err := r.m.Act(context.Background(), &protocol.PluginAction{
+		PluginId: "mako-git", Op: protocol.PluginDenyAgent, Key: askID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Both root and sub panels must reflect the refused/error state via sibling propagation.
+	wRoot.until("root shows error after agentRefused", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		st := findByKeySuffix(n, "af-status")
+		return st != nil && strings.Contains(st.GetText(), "needs attention")
+	})
+	wSub.until("sub shows error after agentRefused", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		st := findByKeySuffix(n, "af-status")
+		return st != nil && strings.Contains(st.GetText(), "needs attention")
+	})
+
+	// Reset on root and allow the next start -> both root and sub must reflect fixing with active session.
+	tRootErr := wRoot.until("root has af-reset", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "af-reset") != nil
+	})
+	r.sendEvent(rootScope, findByKeySuffix(tRootErr, "af-reset").GetId(), protocol.UiTap, "", nil)
+	var askID2 string
+	r.waitPlugin("mako-git", func(p *protocol.PluginInfo) bool {
+		if a := p.GetAgentAsk(); a != nil && a.GetId() != "" && a.GetId() != askID {
+			askID2 = a.GetId()
+			return true
+		}
+		return false
+	})
+	if _, err := r.m.Act(context.Background(), &protocol.PluginAction{
+		PluginId: "mako-git", Op: protocol.PluginAllowAgent, Key: askID2, Value: protocol.AgentOnce,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wRoot.until("root shows active session after agentStarted", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "af-session") != nil
+	})
+	wSub.until("sub shows active session after agentStarted", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "af-session") != nil
+	})
 }

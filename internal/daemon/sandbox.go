@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/mako/internal/agents"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
+	"github.com/ironpark/mako/internal/gitstat"
 	"github.com/ironpark/mako/internal/homefs"
 	"github.com/ironpark/mako/internal/pathscope"
 	"github.com/ironpark/mako/internal/sandbox"
@@ -384,6 +385,69 @@ func (d *Daemon) worktreeSandboxed(wtPath string) bool {
 		}
 	}
 	return false
+}
+
+// folderSandbox returns the strictest workspace sandbox mode associated with
+// dir (or its git worktree top) across sandboxed worktrees, saved sessions,
+// and live sessions, or "" if no sandboxed session used that folder.
+func (d *Daemon) folderSandbox(dir string) string {
+	candidates := make([]string, 0, 2)
+	if key := canonicalWorktreePath(dir); key != "" {
+		candidates = append(candidates, key)
+	}
+	if top, _ := gitstat.WorkTree(dir); top != "" {
+		if key := canonicalWorktreePath(top); key != "" && !slices.Contains(candidates, key) {
+			candidates = append(candidates, key)
+		}
+	}
+	if len(candidates) == 0 {
+		return ""
+	}
+	overlaps := func(p string) bool {
+		c := canonicalWorktreePath(p)
+		if c == "" {
+			return false
+		}
+		for _, key := range candidates {
+			if c == key || homefs.Within(c, key) || homefs.Within(key, c) {
+				return true
+			}
+		}
+		return false
+	}
+	d.sessionMu.Lock()
+	defer d.sessionMu.Unlock()
+	mode := ""
+	take := func(m string) {
+		if m == "" {
+			return
+		}
+		mode = agentspec.InheritedSandbox(mode, m)
+	}
+	for p := range d.sandboxedWorktrees {
+		if overlaps(p) {
+			take(agentspec.SandboxWorkspace)
+		}
+	}
+	for _, entry := range d.saved {
+		if entry.Sandbox == "" {
+			continue
+		}
+		if overlaps(entry.Info.GetWorktree().GetPath()) ||
+			overlaps(entry.Request.GetWorktree().GetPath()) ||
+			overlaps(entry.Info.GetProject()) {
+			take(entry.Sandbox)
+		}
+	}
+	for _, info := range d.sessions.list() {
+		if !d.sandboxedLocked(info.GetId()) {
+			continue
+		}
+		if overlaps(info.GetWorktree().GetPath()) || overlaps(info.GetProject()) {
+			take(d.saved[info.GetId()].Sandbox)
+		}
+	}
+	return mode
 }
 
 // errSandboxPlugins is why a sandboxed session cannot call plugin tools.

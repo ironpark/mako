@@ -245,6 +245,12 @@ message ForgeServiceBranchStatusResponse {
   string run_head = 10;
   // run_id is the run's ID, exact past 32 bits (GitHub's are).
   double run_id = 11;
+  // pr_author is the pull request author's login, when the forge tells it.
+  string pr_author = 12;
+  // pr_fork says the pull request comes from a fork rather than this repository.
+  bool pr_fork = 13;
+  // pr_association is the PR author's tie to the repository (OWNER, MEMBER, ...).
+  string pr_association = 14;
 }
 
 // ForgeServicePullRequestDetailRequest asks for a pull request's checks and
@@ -274,6 +280,12 @@ message ForgeServicePullRequestDetailResponse {
   // viewer is the forge account the node reads it as, which the user's
   // own comments carry; "" when the forge does not tell.
   string viewer = 13;
+  // author is the pull request author's login, when the forge tells it.
+  string author = 14;
+  // fork says the pull request comes from a fork rather than this repository.
+  bool fork = 15;
+  // association is the PR author's tie to the repository (OWNER, MEMBER, ...).
+  string association = 16;
 }
 
 // ForgeCheckEntry is one CI check run or commit status on a pull request.

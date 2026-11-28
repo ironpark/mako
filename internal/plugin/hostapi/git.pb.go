@@ -1295,7 +1295,13 @@ type ForgeServiceBranchStatusResponse struct {
 	RunNumber int32  `protobuf:"varint,9,opt,name=run_number,json=runNumber,proto3" json:"run_number,omitempty"`
 	RunHead   string `protobuf:"bytes,10,opt,name=run_head,json=runHead,proto3" json:"run_head,omitempty"`
 	// run_id is the run's ID, exact past 32 bits (GitHub's are).
-	RunId         float64 `protobuf:"fixed64,11,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	RunId float64 `protobuf:"fixed64,11,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	// pr_author is the pull request author's login, when the forge tells it.
+	PrAuthor string `protobuf:"bytes,12,opt,name=pr_author,json=prAuthor,proto3" json:"pr_author,omitempty"`
+	// pr_fork says the pull request comes from a fork rather than this repository.
+	PrFork bool `protobuf:"varint,13,opt,name=pr_fork,json=prFork,proto3" json:"pr_fork,omitempty"`
+	// pr_association is the PR author's tie to the repository (OWNER, MEMBER, ...).
+	PrAssociation string `protobuf:"bytes,14,opt,name=pr_association,json=prAssociation,proto3" json:"pr_association,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1407,6 +1413,27 @@ func (x *ForgeServiceBranchStatusResponse) GetRunId() float64 {
 	return 0
 }
 
+func (x *ForgeServiceBranchStatusResponse) GetPrAuthor() string {
+	if x != nil {
+		return x.PrAuthor
+	}
+	return ""
+}
+
+func (x *ForgeServiceBranchStatusResponse) GetPrFork() bool {
+	if x != nil {
+		return x.PrFork
+	}
+	return false
+}
+
+func (x *ForgeServiceBranchStatusResponse) GetPrAssociation() string {
+	if x != nil {
+		return x.PrAssociation
+	}
+	return ""
+}
+
 // ForgeServicePullRequestDetailRequest asks for a pull request's checks and
 // review comments.
 type ForgeServicePullRequestDetailRequest struct {
@@ -1481,7 +1508,13 @@ type ForgeServicePullRequestDetailResponse struct {
 	Comments []*ForgeCommentEntry `protobuf:"bytes,12,rep,name=comments,proto3" json:"comments,omitempty"`
 	// viewer is the forge account the node reads it as, which the user's
 	// own comments carry; "" when the forge does not tell.
-	Viewer        string `protobuf:"bytes,13,opt,name=viewer,proto3" json:"viewer,omitempty"`
+	Viewer string `protobuf:"bytes,13,opt,name=viewer,proto3" json:"viewer,omitempty"`
+	// author is the pull request author's login, when the forge tells it.
+	Author string `protobuf:"bytes,14,opt,name=author,proto3" json:"author,omitempty"`
+	// fork says the pull request comes from a fork rather than this repository.
+	Fork bool `protobuf:"varint,15,opt,name=fork,proto3" json:"fork,omitempty"`
+	// association is the PR author's tie to the repository (OWNER, MEMBER, ...).
+	Association   string `protobuf:"bytes,16,opt,name=association,proto3" json:"association,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1603,6 +1636,27 @@ func (x *ForgeServicePullRequestDetailResponse) GetComments() []*ForgeCommentEnt
 func (x *ForgeServicePullRequestDetailResponse) GetViewer() string {
 	if x != nil {
 		return x.Viewer
+	}
+	return ""
+}
+
+func (x *ForgeServicePullRequestDetailResponse) GetAuthor() string {
+	if x != nil {
+		return x.Author
+	}
+	return ""
+}
+
+func (x *ForgeServicePullRequestDetailResponse) GetFork() bool {
+	if x != nil {
+		return x.Fork
+	}
+	return false
+}
+
+func (x *ForgeServicePullRequestDetailResponse) GetAssociation() string {
+	if x != nil {
+		return x.Association
 	}
 	return ""
 }
@@ -2029,7 +2083,7 @@ const file_mako_plugin_v1_git_proto_rawDesc = "" +
 	"\x03job\x18\x01 \x01(\tR\x03job\"l\n" +
 	"\x1fForgeServiceBranchStatusRequest\x121\n" +
 	"\x06target\x18\x01 \x01(\v2\x19.mako.plugin.v1.GitTargetR\x06target\x12\x16\n" +
-	"\x06branch\x18\x02 \x01(\tR\x06branch\"\xc3\x02\n" +
+	"\x06branch\x18\x02 \x01(\tR\x06branch\"\xa0\x03\n" +
 	" ForgeServiceBranchStatusResponse\x12\x14\n" +
 	"\x05forge\x18\x01 \x01(\tR\x05forge\x12\x15\n" +
 	"\x06has_pr\x18\x02 \x01(\bR\x05hasPr\x12\x1b\n" +
@@ -2044,10 +2098,13 @@ const file_mako_plugin_v1_git_proto_rawDesc = "" +
 	"run_number\x18\t \x01(\x05R\trunNumber\x12\x19\n" +
 	"\brun_head\x18\n" +
 	" \x01(\tR\arunHead\x12\x15\n" +
-	"\x06run_id\x18\v \x01(\x01R\x05runId\"q\n" +
+	"\x06run_id\x18\v \x01(\x01R\x05runId\x12\x1b\n" +
+	"\tpr_author\x18\f \x01(\tR\bprAuthor\x12\x17\n" +
+	"\apr_fork\x18\r \x01(\bR\x06prFork\x12%\n" +
+	"\x0epr_association\x18\x0e \x01(\tR\rprAssociation\"q\n" +
 	"$ForgeServicePullRequestDetailRequest\x121\n" +
 	"\x06target\x18\x01 \x01(\v2\x19.mako.plugin.v1.GitTargetR\x06target\x12\x16\n" +
-	"\x06number\x18\x02 \x01(\x05R\x06number\"\x9b\x03\n" +
+	"\x06number\x18\x02 \x01(\x05R\x06number\"\xe9\x03\n" +
 	"%ForgeServicePullRequestDetailResponse\x12\x14\n" +
 	"\x05forge\x18\x01 \x01(\tR\x05forge\x12\x16\n" +
 	"\x06number\x18\x02 \x01(\x05R\x06number\x12\x14\n" +
@@ -2063,7 +2120,10 @@ const file_mako_plugin_v1_git_proto_rawDesc = "" +
 	"\vcheck_items\x18\v \x03(\v2\x1f.mako.plugin.v1.ForgeCheckEntryR\n" +
 	"checkItems\x12=\n" +
 	"\bcomments\x18\f \x03(\v2!.mako.plugin.v1.ForgeCommentEntryR\bcomments\x12\x16\n" +
-	"\x06viewer\x18\r \x01(\tR\x06viewer\"\x8b\x01\n" +
+	"\x06viewer\x18\r \x01(\tR\x06viewer\x12\x16\n" +
+	"\x06author\x18\x0e \x01(\tR\x06author\x12\x12\n" +
+	"\x04fork\x18\x0f \x01(\bR\x04fork\x12 \n" +
+	"\vassociation\x18\x10 \x01(\tR\vassociation\"\x8b\x01\n" +
 	"\x0fForgeCheckEntry\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1a\n" +
 	"\bworkflow\x18\x02 \x01(\tR\bworkflow\x12\x16\n" +

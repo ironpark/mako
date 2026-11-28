@@ -788,6 +788,9 @@ func (f daemonForgeHost) BranchStatus(ctx context.Context, t plugin.GitTarget, b
 		out.PRTitle = pr.GetTitle()
 		out.PRState = pr.GetState()
 		out.PRChecks = pr.GetChecks()
+		out.PRAuthor = pr.GetAuthor()
+		out.PRFork = pr.GetFork()
+		out.PRAssociation = pr.GetAssociation()
 	}
 	if runs := runsRes.GetItems(); len(runs) > 0 {
 		sha := runs[0].GetHeadOid()
@@ -858,17 +861,20 @@ func (f daemonForgeHost) PullRequestDetail(ctx context.Context, t plugin.GitTarg
 	}
 	it := det.GetItem()
 	out := &plugin.ForgePRDetail{
-		Forge:   det.GetForge(),
-		Number:  int32(it.GetNumber()),
-		Title:   it.GetTitle(),
-		State:   it.GetState(),
-		URL:     it.GetUrl(),
-		Head:    it.GetHead(),
-		Base:    it.GetBase(),
-		HeadOID: it.GetHeadOid(),
-		Checks:  it.GetChecks(),
-		Body:    det.GetBody(),
-		Viewer:  det.GetViewer(),
+		Forge:       det.GetForge(),
+		Number:      int32(it.GetNumber()),
+		Title:       it.GetTitle(),
+		State:       it.GetState(),
+		URL:         it.GetUrl(),
+		Head:        it.GetHead(),
+		Base:        it.GetBase(),
+		HeadOID:     it.GetHeadOid(),
+		Checks:      it.GetChecks(),
+		Body:        det.GetBody(),
+		Viewer:      det.GetViewer(),
+		Author:      it.GetAuthor(),
+		Fork:        it.GetFork(),
+		Association: it.GetAssociation(),
 	}
 	for _, c := range det.GetChecks() {
 		out.CheckItems = append(out.CheckItems, plugin.ForgeCheck{

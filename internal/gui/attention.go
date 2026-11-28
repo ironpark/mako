@@ -126,6 +126,11 @@ func (m *model) noteStatus(next []*protocol.SessionInfo) {
 			set(id, false)
 		}
 	}
+	for id := range m.toastedNotices {
+		if s, ok := sessionIn(next, id); !ok || s.GetState() == protocol.StateExited {
+			delete(m.toastedNotices, id)
+		}
+	}
 	m.pruneInboxDrafts(next)
 	if changed {
 		m.Unread.Set(unread)
@@ -171,9 +176,14 @@ func (m *model) noteAttention(old *protocol.SessionInfo, known bool, s *protocol
 	}
 }
 
+type toastedNotice struct {
+	startedAt time.Time
+	seq       uint64
+}
+
 // toastSessionNotice surfaces a daemon-generated session notice (such as a
-// background Auto-fix started while no window was open) as a toast once per
-// notice sequence number.
+// background plugin dispatch while no window was open) as a toast once per
+// session start and notice sequence number.
 func (m *model) toastSessionNotice(s *protocol.SessionInfo) {
 	if m.toaster == nil || s == nil {
 		return
@@ -188,12 +198,13 @@ func (m *model) toastSessionNotice(s *protocol.SessionInfo) {
 		return
 	}
 	if m.toastedNotices == nil {
-		m.toastedNotices = map[string]uint64{}
+		m.toastedNotices = map[string]toastedNotice{}
 	}
-	if m.toastedNotices[s.GetId()] >= n.GetSeq() {
+	startedAt := s.GetStartedAt().AsTime()
+	if prev, ok := m.toastedNotices[s.GetId()]; ok && prev.startedAt.Equal(startedAt) && prev.seq >= n.GetSeq() {
 		return
 	}
-	m.toastedNotices[s.GetId()] = n.GetSeq()
+	m.toastedNotices[s.GetId()] = toastedNotice{startedAt: startedAt, seq: n.GetSeq()}
 	if title == "" {
 		title = sessionTitle(s, ggui.Peek(m.Titles)[s.GetId()])
 	}
@@ -267,7 +278,7 @@ func (m *model) announce(s *protocol.SessionInfo) {
 	case s.GetStatus() == protocol.AgentWaiting:
 		body = T("Waiting for your answer")
 	default:
-		if n := s.GetNotice(); n != nil && strings.TrimSpace(n.GetBody()) != "" && s.GetStatus() != protocol.AgentDone {
+		if n := s.GetNotice(); n != nil && strings.TrimSpace(n.GetBody()) != "" {
 			body = strings.TrimSpace(n.GetBody())
 		} else {
 			body = T("Finished its turn")

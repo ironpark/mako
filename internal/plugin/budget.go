@@ -23,24 +23,31 @@ type budget struct {
 	parent context.Context
 	done   chan struct{}
 
-	mu      sync.Mutex
-	err     error
-	left    time.Duration // the CPU time left, when paused
-	started time.Time     // when the clock last ran on
-	paused  int           // the host calls under way
-	timer   *time.Timer
-	wall    *time.Timer
-	stop    func() bool
+	mu           sync.Mutex
+	err          error
+	left         time.Duration // the CPU time left, when paused
+	started      time.Time     // when the clock last ran on
+	wallDeadline time.Time     // when the wall timer expires
+	paused       int           // the host calls under way
+	timer        *time.Timer
+	wall         *time.Timer
+	stop         func() bool
 }
 
 // newBudget is a context done after cpu of the JavaScript's time, or wall
 // of any, or when parent is.
 func newBudget(parent context.Context, cpu, wall time.Duration) *budget {
-	b := &budget{parent: parent, done: make(chan struct{}), left: cpu, started: time.Now()}
+	now := time.Now()
+	b := &budget{parent: parent, done: make(chan struct{}), left: cpu, started: now, wallDeadline: now.Add(wall)}
 	b.timer = time.AfterFunc(cpu, func() { b.end(errCPU) })
 	b.wall = time.AfterFunc(wall, func() { b.end(errWall) })
 	b.stop = context.AfterFunc(parent, func() { b.end(parent.Err()) })
 	return b
+}
+
+// wallLeft reports how much of the call's wall budget remains.
+func (b *budget) wallLeft() time.Duration {
+	return time.Until(b.wallDeadline)
 }
 
 func (b *budget) end(err error) {

@@ -209,7 +209,7 @@ func (m *Manager) SessionsChanged(list []*protocol.SessionInfo) {
 	}
 	var out []*hostapi.SessionEvent
 	ev := func(kind string, s *protocol.SessionInfo, prev string) {
-		out = append(out, &hostapi.SessionEvent{Kind: kind, Session: session(s), PreviousStatus: prev})
+		out = append(out, &hostapi.SessionEvent{Kind: kind, Session: m.sessionProto(s), PreviousStatus: prev})
 	}
 	ids := make([]string, 0, len(now)+len(last))
 	for id := range now {
@@ -265,7 +265,7 @@ func (m *Manager) AgentMessage(id uint64, from, to, text string, note bool) {
 func (m *Manager) sessionOf(id string) *hostapi.Session {
 	for _, s := range m.cfg.Sessions() {
 		if s.GetId() == id {
-			return session(s)
+			return m.sessionProto(s)
 		}
 	}
 	return nil
@@ -306,8 +306,20 @@ func (p *plugin) deliver(ev *hostapi.SessionEvent, perm string) {
 	if err != nil {
 		return
 	}
-	if _, err := p.invoke("sessionEvent", false, string(b)); err != nil {
+	bg := !p.watched()
+	prevBg := p.inBackground
+	p.inBackground = bg
+	p.bgDispatches = nil
+	_, err = p.invoke("sessionEvent", false, string(b))
+	p.inBackground = prevBg
+	dispatches := p.bgDispatches
+	p.bgDispatches = nil
+	done := p.drainEffects()
+	if err != nil {
 		p.m.cfg.Log.Debug("plugin's event handler failed", "plugin", p.id, "kind", ev.GetKind(), "err", err)
+	}
+	if bg {
+		p.notifyBackgroundDispatches(dispatches, done.GetToast())
 	}
 	p.afterCall("")
 }

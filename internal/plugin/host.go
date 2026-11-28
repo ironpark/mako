@@ -161,10 +161,20 @@ func session(s *protocol.SessionInfo) *hostapi.Session {
 	}
 }
 
+func (m *Manager) sessionProto(s *protocol.SessionInfo) *hostapi.Session {
+	out := session(s)
+	if out != nil && m != nil {
+		if inspector, ok := m.cfg.Agents.(SessionInspector); ok {
+			out.Yolo, out.Sandbox = inspector.SessionSecurity(s.GetId())
+		}
+	}
+	return out
+}
+
 func (h *host) SessionsListSessions(context.Context, *hostapi.ListSessionsRequest) (*hostapi.ListSessionsResponse, error) {
 	out := &hostapi.ListSessionsResponse{}
 	for _, s := range h.p.m.cfg.Sessions() {
-		out.Sessions = append(out.Sessions, session(s))
+		out.Sessions = append(out.Sessions, h.p.m.sessionProto(s))
 	}
 	return out, nil
 }
@@ -172,7 +182,7 @@ func (h *host) SessionsListSessions(context.Context, *hostapi.ListSessionsReques
 func (h *host) SessionsGetSession(_ context.Context, req *hostapi.GetSessionRequest) (*hostapi.GetSessionResponse, error) {
 	for _, s := range h.p.m.cfg.Sessions() {
 		if s.GetId() == req.GetId() {
-			return &hostapi.GetSessionResponse{Found: true, Session: session(s)}, nil
+			return &hostapi.GetSessionResponse{Found: true, Session: h.p.m.sessionProto(s)}, nil
 		}
 	}
 	return &hostapi.GetSessionResponse{}, nil
@@ -211,7 +221,7 @@ func (h *host) MeshListNodes(context.Context, *hostapi.ListNodesRequest) (*hosta
 func (h *host) MeshListSessions(context.Context, *hostapi.MeshServiceListSessionsRequest) (*hostapi.MeshServiceListSessionsResponse, error) {
 	out := &hostapi.MeshServiceListSessionsResponse{}
 	for _, s := range h.p.m.cfg.MeshSessions() {
-		out.Sessions = append(out.Sessions, session(s))
+		out.Sessions = append(out.Sessions, h.p.m.sessionProto(s))
 	}
 	return out, nil
 }

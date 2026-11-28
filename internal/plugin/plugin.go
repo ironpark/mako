@@ -64,6 +64,7 @@ type plugin struct {
 	gitReadRate   *rateLimit
 	gitRunRate    *rateLimit
 	forgeReadRate *rateLimit
+	forgeSem      chan struct{}
 	subRate       *rateLimit
 	dropLog       *rateLimit
 	subs          *subscriptions
@@ -243,6 +244,7 @@ func newPlugin(m *Manager, id string) *plugin {
 		gitReadRate:   newRateLimit(gitReadsPerMin, time.Minute),
 		gitRunRate:    newRateLimit(gitRunsPerMin, time.Minute),
 		forgeReadRate: newRateLimit(forgeReadsPerMin, time.Minute),
+		forgeSem:      make(chan struct{}, maxConcurrentForgeCalls),
 		subRate:       newRateLimit(eventsPerSecond, time.Second),
 		dropLog:       newRateLimit(1, time.Minute),
 		msgRate:       newRateLimit(messagesPerMin, time.Minute),

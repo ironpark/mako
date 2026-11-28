@@ -3,6 +3,7 @@ package plugin
 import (
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -59,21 +60,26 @@ func (b *backgroundSchedule) loadLocked() {
 	if err := json.Unmarshal(raw, &spec); err != nil {
 		return
 	}
-	if spec.Interval <= 0 {
+	if spec.Interval <= 0 || len(spec.Scopes) == 0 {
 		return
 	}
-	b.spec.Interval = spec.Interval
+	var scopes []string
 	for _, sc := range spec.Scopes {
-		if len(b.spec.Scopes) >= maxBackgroundScopes {
+		if len(scopes) >= maxBackgroundScopes {
 			break
 		}
 		if kind, _, err := parseScopeKey(sc); err == nil && kind == protocol.ScopeFolder {
-			if node, _, ok := protocol.ParseFolderScope(sc); ok && sameGitNode(node, protocol.LocalScopeNode) && !slices.Contains(b.spec.Scopes, sc) {
-				b.spec.Scopes = append(b.spec.Scopes, sc)
+			if node, _, ok := protocol.ParseFolderScope(sc); ok && sameGitNode(node, protocol.LocalScopeNode) && !slices.Contains(scopes, sc) {
+				scopes = append(scopes, sc)
 			}
 		}
 	}
-	slices.Sort(b.spec.Scopes)
+	if len(scopes) == 0 {
+		return
+	}
+	slices.Sort(scopes)
+	b.spec.Interval = spec.Interval
+	b.spec.Scopes = scopes
 }
 
 func (b *backgroundSchedule) get() backgroundSpec {
@@ -91,18 +97,19 @@ func (b *backgroundSchedule) get() backgroundSpec {
 }
 
 func (b *backgroundSchedule) active() bool {
-	return b.get().Interval > 0
+	s := b.get()
+	return s.Interval > 0 && len(s.Scopes) > 0
 }
 
 func (b *backgroundSchedule) interval(override time.Duration) time.Duration {
-	sec := b.get().Interval
-	if sec <= 0 {
+	s := b.get()
+	if s.Interval <= 0 || len(s.Scopes) == 0 {
 		return 0
 	}
 	if override > 0 {
 		return override
 	}
-	d := min(time.Duration(sec)*time.Second, maxBackgroundInterval)
+	d := min(time.Duration(s.Interval)*time.Second, maxBackgroundInterval)
 	return max(d, minBackgroundInterval)
 }
 
@@ -133,8 +140,7 @@ func (b *backgroundSchedule) update(interval int, scopes []string) (bool, error)
 	defer b.mu.Unlock()
 	b.loadLocked()
 	var next backgroundSpec
-	if interval > 0 {
-		next.Interval = interval
+	if interval > 0 && len(scopes) > 0 {
 		for _, sc := range scopes {
 			if len(next.Scopes) >= maxBackgroundScopes {
 				break
@@ -143,13 +149,16 @@ func (b *backgroundSchedule) update(interval int, scopes []string) (bool, error)
 				next.Scopes = append(next.Scopes, sc)
 			}
 		}
-		slices.Sort(next.Scopes)
+		if len(next.Scopes) > 0 {
+			next.Interval = interval
+			slices.Sort(next.Scopes)
+		}
 	}
 	if next.Interval == b.spec.Interval && slices.Equal(next.Scopes, b.spec.Scopes) {
 		return false, nil
 	}
 	if b.path != "" {
-		if next.Interval <= 0 {
+		if next.Interval <= 0 || len(next.Scopes) == 0 {
 			if err := os.Remove(b.path); err != nil && !os.IsNotExist(err) {
 				return false, err
 			}
@@ -174,19 +183,102 @@ func (b *backgroundSchedule) reset() {
 	b.spec = backgroundSpec{}
 }
 
-// bgInterval returns the effective background tick interval for p, or 0 when
-// no background polling is scheduled.
-func (p *plugin) bgInterval() time.Duration {
+// clearBackground removes any persisted background schedule for p.
+func (p *plugin) clearBackground() {
 	if p.bg == nil {
+		return
+	}
+	if _, err := p.bg.update(0, nil); err != nil {
+		p.m.cfg.Log.Warn("plugin background schedule clear failed", "plugin", p.id, "err", err)
+	}
+}
+
+// bgInterval returns the effective background tick interval for p, or 0 when
+// no background polling is scheduled. Only bundled first-party plugins may
+// schedule background ticks.
+func (p *plugin) bgInterval() time.Duration {
+	if !p.bundled || p.bg == nil {
 		return 0
 	}
 	return p.bg.interval(p.m.lim.BackgroundInterval)
 }
 
-// syncBackground pulls any pending background schedule update from a JS
+// watchedFolderScopes returns the sorted canonical folder scopes currently
+// watched by open block instances of p.
+func (p *plugin) watchedFolderScopes() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var out []string
+	for _, in := range p.inst {
+		if in.subs <= 0 {
+			continue
+		}
+		if kind, _, err := parseScopeKey(in.scopeKey); err == nil && kind == protocol.ScopeFolder {
+			if !slices.Contains(out, in.scopeKey) {
+				out = append(out, in.scopeKey)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// hasUnwatchedBackgroundScope reports whether p has at least one persisted
+// background folder scope not currently watched by an open block panel.
+func (p *plugin) hasUnwatchedBackgroundScope() bool {
+	if !p.bundled || p.bg == nil {
+		return false
+	}
+	spec := p.bg.get()
+	if spec.Interval <= 0 || len(spec.Scopes) == 0 {
+		return false
+	}
+	for _, sc := range spec.Scopes {
+		node, folder, ok := protocol.ParseFolderScope(sc)
+		if !ok || !p.hasWatchedFolder(node, folder) {
+			return true
+		}
+	}
+	return false
+}
+
+// pruneBackground drops any persisted scopes that are no longer allowed by
+// GitHost (for example removed projects or deleted workspaces), updating or
+// removing background.json when the set shrinks.
+func (p *plugin) pruneBackground() []string {
+	if !p.bundled || p.bg == nil {
+		return nil
+	}
+	spec := p.bg.get()
+	if spec.Interval <= 0 || len(spec.Scopes) == 0 {
+		return nil
+	}
+	gh := p.m.cfg.Git
+	var kept []string
+	for _, sc := range spec.Scopes {
+		node, folder, ok := protocol.ParseFolderScope(sc)
+		if !ok || hasDotDotSegment(folder) || !sameGitNode(node, protocol.LocalScopeNode) {
+			continue
+		}
+		if gh != nil && gh.Allowed(GitTarget{Node: gitHostNode(node), Path: folder}) {
+			kept = append(kept, sc)
+		}
+	}
+	if len(kept) != len(spec.Scopes) {
+		if len(kept) == 0 {
+			p.clearBackground()
+			p.lastBgTick = time.Time{}
+		} else if _, err := p.bg.update(spec.Interval, kept); err != nil {
+			p.m.cfg.Log.Warn("plugin background schedule prune failed", "plugin", p.id, "err", err)
+		}
+	}
+	return kept
+}
+
+// syncBackground pulls any pending background schedule update from a bundled JS
 // plugin runtime, validates authorized folder scopes, and persists it.
 func (p *plugin) syncBackground() {
-	if p.rt == nil || p.bg == nil {
+	if !p.bundled || p.rt == nil || p.bg == nil {
 		return
 	}
 	if _, isJS := p.rt.(*jsRuntime); !isJS {
@@ -201,10 +293,8 @@ func (p *plugin) syncBackground() {
 		return
 	}
 	wasActive := p.bg.active()
-	if raw.Interval <= 0 {
-		if _, err := p.bg.update(0, nil); err != nil {
-			p.m.cfg.Log.Warn("plugin background schedule clear failed", "plugin", p.id, "err", err)
-		}
+	if raw.Interval <= 0 || len(raw.Scopes) == 0 {
+		p.clearBackground()
 		p.lastBgTick = time.Time{}
 		return
 	}
@@ -222,10 +312,18 @@ func (p *plugin) syncBackground() {
 		if !ok || hasDotDotSegment(folder) || !sameGitNode(node, protocol.LocalScopeNode) {
 			continue
 		}
-		if p.hasWatchedFolder(node, folder) || p.bg.hasFolder(node, folder) ||
-			(gh != nil && gh.Allowed(GitTarget{Node: gitHostNode(node), Path: folder})) {
+		gt := GitTarget{Node: gitHostNode(node), Path: folder}
+		if gh == nil || !gh.Allowed(gt) {
+			continue
+		}
+		if p.hasWatchedFolder(node, folder) || p.bg.hasFolder(node, folder) {
 			allowed = append(allowed, sc)
 		}
+	}
+	if len(allowed) == 0 {
+		p.clearBackground()
+		p.lastBgTick = time.Time{}
+		return
 	}
 	changed, err := p.bg.update(raw.Interval, allowed)
 	if err != nil {
@@ -245,9 +343,36 @@ type bgDispatch struct {
 	body      string
 }
 
+// notifyBackgroundDispatches surfaces notices for messages sent to sessions
+// while a bundled plugin ran in the background, using generic plugin metadata
+// rather than hardcoding any plugin-specific label.
+func (p *plugin) notifyBackgroundDispatches(dispatches []bgDispatch, toast string) {
+	if len(dispatches) == 0 || p.m.ctx.Err() != nil {
+		return
+	}
+	notifier, ok := p.m.cfg.Agents.(SessionNotifier)
+	if !ok {
+		return
+	}
+	title := p.id
+	fallback := fmt.Sprintf("%s sent a message in the background.", title)
+	for _, d := range dispatches {
+		body := cmp.Or(d.body, toast, fallback)
+		notifier.NotifySession(d.sessionID, title, body)
+	}
+}
+
+const (
+	// maxBackgroundTickItems caps how many records one tick evaluates so a
+	// multi-PR schedule round-robins across ticks without approaching Limits.Wall.
+	maxBackgroundTickItems = 3
+	// maxBackgroundTickBudget caps the per-tick soft wall budget passed to JS.
+	maxBackgroundTickBudget = 12 * time.Second
+)
+
 // runBackgroundTick wakes the plugin if needed and runs its on.tick handler.
 func (p *plugin) runBackgroundTick(interval time.Duration) {
-	if p.m.ctx.Err() != nil {
+	if !p.bundled || p.m.ctx.Err() != nil {
 		return
 	}
 	if p.installStatus().Blocked != "" {
@@ -259,6 +384,22 @@ func (p *plugin) runBackgroundTick(interval time.Duration) {
 	if state, _ := p.state(); state != protocol.PluginReady && state != protocol.PluginRunning {
 		return
 	}
+	scopes := p.pruneBackground()
+	if len(scopes) == 0 {
+		return
+	}
+	watchedScopes := p.watchedFolderScopes()
+	hasUnwatched := false
+	for _, sc := range scopes {
+		node, folder, ok := protocol.ParseFolderScope(sc)
+		if !ok || !p.hasWatchedFolder(node, folder) {
+			hasUnwatched = true
+			break
+		}
+	}
+	if !hasUnwatched {
+		return
+	}
 	p.lastBgTick = time.Now()
 	if err := p.ensure(); err != nil {
 		return
@@ -266,14 +407,24 @@ func (p *plugin) runBackgroundTick(interval time.Duration) {
 	if p.m.ctx.Err() != nil {
 		return
 	}
+	budgetDur := min(max(p.m.lim.Wall/2, time.Second), maxBackgroundTickBudget)
+	if p.m.lim.Wall > 0 && budgetDur >= p.m.lim.Wall {
+		budgetDur = p.m.lim.Wall / 2
+	}
 	payload, _ := json.Marshal(struct {
-		IntervalMs int64 `json:"intervalMs"`
-		Watched    bool  `json:"watched"`
-		Embedded   bool  `json:"embedded"`
+		IntervalMs    int64    `json:"intervalMs"`
+		Watched       bool     `json:"watched"`
+		Embedded      bool     `json:"embedded"`
+		BudgetMs      int64    `json:"budgetMs"`
+		MaxPerTick    int      `json:"maxPerTick"`
+		WatchedScopes []string `json:"watchedScopes,omitempty"`
 	}{
-		IntervalMs: interval.Milliseconds(),
-		Watched:    p.watched(),
-		Embedded:   p.m.cfg.Embedded,
+		IntervalMs:    interval.Milliseconds(),
+		Watched:       p.watched(),
+		Embedded:      p.m.cfg.Embedded,
+		BudgetMs:      budgetDur.Milliseconds(),
+		MaxPerTick:    maxBackgroundTickItems,
+		WatchedScopes: watchedScopes,
 	})
 	p.inBackground = true
 	p.bgDispatches = nil
@@ -288,13 +439,6 @@ func (p *plugin) runBackgroundTick(interval time.Duration) {
 	if p.m.ctx.Err() != nil {
 		return
 	}
-	if len(dispatches) > 0 && !p.watched() {
-		if notifier, ok := p.m.cfg.Agents.(SessionNotifier); ok {
-			for _, d := range dispatches {
-				body := cmp.Or(d.body, done.GetToast(), "Auto-fix started a fix in the background.")
-				notifier.NotifySession(d.sessionID, "Auto-fix", body)
-			}
-		}
-	}
+	p.notifyBackgroundDispatches(dispatches, done.GetToast())
 	p.afterCall("")
 }

@@ -178,6 +178,12 @@ interface types {
     run-head: string,
     /// run_id is the run's ID, exact past 32 bits (GitHub's are).
     run-id: f64,
+    /// pr_author is the pull request author's login, when the forge tells it.
+    pr-author: string,
+    /// pr_fork says the pull request comes from a fork rather than this repository.
+    pr-fork: bool,
+    /// pr_association is the PR author's tie to the repository (OWNER, MEMBER, ...).
+    pr-association: string,
   }
 
   /// ForgeServicePullRequestDetailRequest asks for a pull request's checks and
@@ -207,6 +213,12 @@ interface types {
     /// viewer is the forge account the node reads it as, which the user's
     /// own comments carry; "" when the forge does not tell.
     viewer: string,
+    /// author is the pull request author's login, when the forge tells it.
+    author: string,
+    /// fork says the pull request comes from a fork rather than this repository.
+    fork: bool,
+    /// association is the PR author's tie to the repository (OWNER, MEMBER, ...).
+    association: string,
   }
 
   /// ForgeCheckEntry is one CI check run or commit status on a pull request.
@@ -539,6 +551,10 @@ interface types {
     started-at: f64,
     last-activity-at: f64,
     parent-node-id: string,
+    /// yolo says the session runs in YOLO mode (skipping permission prompts).
+    yolo: bool,
+    /// sandbox is the workspace sandbox mode the session runs under, or "" for none.
+    sandbox: string,
   }
 
   /// ListNodesResponse holds this node and known mesh peers.
@@ -808,6 +824,10 @@ interface types {
     session-id: string,
     /// text is at most 32 KiB.
     text: string,
+    /// no_yolo refuses to deliver the message if the target session runs in YOLO mode.
+    no-yolo: bool,
+    /// allow_yolo explicitly opts in to delivering a background message to a YOLO session.
+    allow-yolo: bool,
   }
 
   /// SendMessageResponse says it was left.
