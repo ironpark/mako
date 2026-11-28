@@ -1116,7 +1116,7 @@ actions of each front-end.
 | Action | What it does |
 |---|---|
 | `set_draft` | Sets the draft. At most 64 KiB. |
-| `send_prompt` | Sends `text`, then `keys`, as `send` does. `text` is at most 64 KiB and `keys` at most 64 bytes. If `text` is set and `keys` are empty, the keys are `\r`, queued or not. With `queue`, the prompt waits in the queue until the agent is at its prompt, as Mako's own messages to it do. The host refuses a queued prompt that ends a paste (`ESC [201~`), and takes a queued prompt out of the queue after it fails to be typed 5 times. With `clear_draft`, the host also empties the draft that this front-end wrote last. The queue holds 32 prompts at most. |
+| `send_prompt` | Sends `text`, then `keys`, as `send` does. `text` is at most 64 KiB and `keys` at most 64 bytes. If `text` is set and `keys` are empty, the keys are `\r`, queued or not. With `queue`, the prompt waits in the queue until the agent is at its prompt, as Mako's own messages to it do. The host refuses a queued prompt that ends a paste (`ESC [201~`), and takes a queued prompt out of the queue after it fails to be typed 5 times. With `clear_draft`, the host also empties the draft that this front-end wrote last, or an adopted draft matching `text`. The queue holds 32 prompts at most. |
 | `cancel_queued` | Takes the queued prompt `id` out of the queue. |
 | `answer_approval` | Answers an approval of this session as `answer_approval` does. The host refuses an approval of another session. |
 
