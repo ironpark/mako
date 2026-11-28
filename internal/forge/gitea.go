@@ -414,7 +414,7 @@ func (g *gitea) view(ctx context.Context, r *protocol.ForgeView) (*protocol.Forg
 	if err != nil {
 		return nil, err
 	}
-	d := &protocol.ForgeDetail{Item: pr.proto(protocol.ForgePR), Body: pr.Body}
+	d := &protocol.ForgeDetail{Item: g.prItem(pr), Body: pr.Body}
 	d.Comments = gComments(comments)
 	// The reviews, and their comments on lines, and the checks of the
 	// head, read side by side.

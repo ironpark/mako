@@ -21,13 +21,14 @@ import (
 )
 
 const (
-	gitReadsPerMin   = 120
-	gitRunsPerMin    = 30
-	forgeReadsPerMin = 30
-	maxGitWatches    = 16
-	maxGitHistory    = 500
-	maxGitOutput     = 64 << 10
-	gitRunTimeout    = 2 * time.Minute
+	gitReadsPerMin          = 120
+	gitRunsPerMin           = 30
+	forgeReadsPerMin        = 30
+	maxGitWatches           = 16
+	maxGitHistory           = 500
+	maxGitOutput            = 64 << 10
+	gitRunTimeout           = 2 * time.Minute
+	maxConcurrentForgeCalls = 4
 )
 
 // gitWatchDebounce coalesces rapid filesystem notifications before reloading a
@@ -38,10 +39,18 @@ var gitWatchDebounce = 300 * time.Millisecond
 // hang a plugin or block daemon shutdown. It is a var so tests can adjust it.
 var forgeCallTimeout = 20 * time.Second
 
+// bgForgeCallTimeout bounds a single forge host call during background ticks
+// so one slow forge call cannot exhaust Limits.Wall.
+var bgForgeCallTimeout = 6 * time.Second
+
 // callForgeWithCancel runs fn under a bounded timeout linked to ctx and stops
 // waiting immediately when ctx cancels (for example on daemon shutdown), even
 // if the underlying ForgeHost ignores context cancellation.
 func callForgeWithCancel[T any](ctx context.Context, fn func(context.Context) (T, error)) (T, error) {
+	return callForgeBounded(ctx, nil, false, fn)
+}
+
+func callForgeBounded[T any](ctx context.Context, sem chan struct{}, background bool, fn func(context.Context) (T, error)) (T, error) {
 	var zero T
 	if err := ctx.Err(); err != nil {
 		return zero, err
@@ -50,14 +59,47 @@ func callForgeWithCancel[T any](ctx context.Context, fn func(context.Context) (T
 	if timeout <= 0 {
 		timeout = 20 * time.Second
 	}
+	if background && bgForgeCallTimeout > 0 && timeout > bgForgeCallTimeout {
+		timeout = bgForgeCallTimeout
+	}
+	if b, ok := ctx.(*budget); ok {
+		left := b.wallLeft()
+		if left <= 50*time.Millisecond {
+			return zero, context.DeadlineExceeded
+		}
+		margin := min(2*time.Second, left/4)
+		if avail := left - margin; avail < timeout {
+			timeout = max(avail, 50*time.Millisecond)
+		}
+	}
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	if sem != nil {
+		select {
+		case sem <- struct{}{}:
+		default:
+			wait := min(50*time.Millisecond, timeout)
+			timer := time.NewTimer(wait)
+			select {
+			case sem <- struct{}{}:
+				timer.Stop()
+			case <-callCtx.Done():
+				timer.Stop()
+				return zero, callCtx.Err()
+			case <-timer.C:
+				return zero, errors.New("forge: too many stalled requests in flight")
+			}
+		}
+	}
 	type result struct {
 		val T
 		err error
 	}
 	ch := make(chan result, 1)
 	go func() {
+		if sem != nil {
+			defer func() { <-sem }()
+		}
 		v, err := fn(callCtx)
 		ch <- result{val: v, err: err}
 	}()
@@ -222,7 +264,7 @@ func (h *host) resolveGitTarget(target *hostapi.GitTarget, gh GitHost) (GitTarge
 		}
 		if !h.p.hasWatchedFolder(node, folder) {
 			gt := GitTarget{Node: gitHostNode(node), Path: folder}
-			if h.p.bg == nil || !h.p.bg.hasFolder(node, folder) || gh == nil || !gh.Allowed(gt) {
+			if !h.p.bundled || h.p.bg == nil || !h.p.bg.hasFolder(node, folder) || gh == nil || !gh.Allowed(gt) {
 				return GitTarget{}, "", fmt.Errorf("git target scope %q is not an actively watched folder of this plugin", scope)
 			}
 			return gt, scope, nil
@@ -575,7 +617,7 @@ func (h *host) ForgeBranchStatus(ctx context.Context, req *hostapi.ForgeServiceB
 	if err != nil {
 		return nil, err
 	}
-	fb, err := callForgeWithCancel(ctx, func(fctx context.Context) (*ForgeBranch, error) {
+	fb, err := callForgeBounded(ctx, h.p.forgeSem, h.p.inBackground, func(fctx context.Context) (*ForgeBranch, error) {
 		return fh.BranchStatus(fctx, t, req.GetBranch())
 	})
 	if err != nil {
@@ -585,17 +627,20 @@ func (h *host) ForgeBranchStatus(ctx context.Context, req *hostapi.ForgeServiceB
 		return &hostapi.ForgeServiceBranchStatusResponse{}, nil
 	}
 	return &hostapi.ForgeServiceBranchStatusResponse{
-		Forge:     fb.Forge,
-		HasPr:     fb.HasPR,
-		PrNumber:  fb.PRNumber,
-		PrTitle:   fb.PRTitle,
-		PrState:   fb.PRState,
-		PrChecks:  fb.PRChecks,
-		Runs:      fb.Runs,
-		RunsState: fb.RunsState,
-		RunNumber: runNumber32(fb.RunID),
-		RunHead:   fb.RunHead,
-		RunId:     float64(fb.RunID),
+		Forge:         fb.Forge,
+		HasPr:         fb.HasPR,
+		PrNumber:      fb.PRNumber,
+		PrTitle:       fb.PRTitle,
+		PrState:       fb.PRState,
+		PrChecks:      fb.PRChecks,
+		PrAuthor:      fb.PRAuthor,
+		PrFork:        fb.PRFork,
+		PrAssociation: fb.PRAssociation,
+		Runs:          fb.Runs,
+		RunsState:     fb.RunsState,
+		RunNumber:     runNumber32(fb.RunID),
+		RunHead:       fb.RunHead,
+		RunId:         float64(fb.RunID),
 	}, nil
 }
 
@@ -635,7 +680,7 @@ func (h *host) ForgePullRequestDetail(ctx context.Context, req *hostapi.ForgeSer
 	if req.GetNumber() < 0 {
 		return nil, errors.New("pull request number must be >= 0")
 	}
-	detail, err := callForgeWithCancel(ctx, func(fctx context.Context) (*ForgePRDetail, error) {
+	detail, err := callForgeBounded(ctx, h.p.forgeSem, h.p.inBackground, func(fctx context.Context) (*ForgePRDetail, error) {
 		return fh.PullRequestDetail(fctx, t, req.GetNumber())
 	})
 	if err != nil {
@@ -646,17 +691,20 @@ func (h *host) ForgePullRequestDetail(ctx context.Context, req *hostapi.ForgeSer
 	}
 	body, _ := cut(detail.Body, maxGitOutput)
 	resp := &hostapi.ForgeServicePullRequestDetailResponse{
-		Forge:   detail.Forge,
-		Number:  detail.Number,
-		Title:   detail.Title,
-		State:   detail.State,
-		Url:     detail.URL,
-		Head:    detail.Head,
-		Base:    detail.Base,
-		HeadOid: detail.HeadOID,
-		Checks:  detail.Checks,
-		Body:    body,
-		Viewer:  detail.Viewer,
+		Forge:       detail.Forge,
+		Number:      detail.Number,
+		Title:       detail.Title,
+		State:       detail.State,
+		Url:         detail.URL,
+		Head:        detail.Head,
+		Base:        detail.Base,
+		HeadOid:     detail.HeadOID,
+		Checks:      detail.Checks,
+		Body:        body,
+		Viewer:      detail.Viewer,
+		Author:      detail.Author,
+		Fork:        detail.Fork,
+		Association: detail.Association,
 	}
 	for _, c := range detail.CheckItems {
 		resp.CheckItems = append(resp.CheckItems, &hostapi.ForgeCheckEntry{
@@ -715,7 +763,7 @@ func (h *host) ForgeFailedLogs(ctx context.Context, req *hostapi.ForgeServiceFai
 	if maxLines > 400 {
 		maxLines = 400
 	}
-	fl, err := callForgeWithCancel(ctx, func(fctx context.Context) (*ForgeFailedLogs, error) {
+	fl, err := callForgeBounded(ctx, h.p.forgeSem, h.p.inBackground, func(fctx context.Context) (*ForgeFailedLogs, error) {
 		return fh.FailedLogs(fctx, t, int64(runID), maxLines)
 	})
 	if err != nil {
@@ -797,6 +845,7 @@ func (p *plugin) deliverGitDone(ev gitDoneEvent) {
 	if _, err := p.invoke("gitDone", false, string(b)); err != nil {
 		p.m.cfg.Log.Debug("plugin's gitDone handler failed", "plugin", p.id, "op", ev.Op, "err", err)
 	}
+	p.drainEffects()
 	p.afterCall(ev.ScopeKey)
 }
 

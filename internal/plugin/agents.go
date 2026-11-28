@@ -57,10 +57,13 @@ const (
 
 // AgentStart is an agent a plugin starts: the agent and profile, in a
 // folder of a project of this node's, with a prompt and a name. NoYolo
-// starts it with YOLO off, whatever its profile says.
+// starts it with YOLO off, whatever its profile says. Background says the
+// start was triggered unattended (for example from on.tick or a background
+// session event).
 type AgentStart struct {
 	Agent, Profile, Project, Root, Prompt, Name, ParentSessionID string
 	NoYolo                                                       bool
+	Background                                                   bool
 }
 
 // AgentHost is the daemon's side of sessions:write.
@@ -81,6 +84,12 @@ type AgentHost interface {
 // future windows show it in Needs You and toasts.
 type SessionNotifier interface {
 	NotifySession(sessionID, title, body string)
+}
+
+// SessionInspector is an optional extension of AgentHost that reports whether
+// a local session runs in YOLO mode and under which workspace sandbox.
+type SessionInspector interface {
+	SessionSecurity(sessionID string) (yolo bool, sandbox string)
 }
 
 // ParentOf is the parent a session a plugin started is saved with: no
@@ -159,6 +168,19 @@ func (h *host) MessagesSendMessage(ctx context.Context, req *hostapi.SendMessage
 	agents := h.p.m.cfg.Agents
 	if agents == nil {
 		return nil, errors.New("this node takes no messages from plugins")
+	}
+	if inspector, ok := agents.(SessionInspector); ok {
+		if yolo, _ := inspector.SessionSecurity(req.GetSessionId()); yolo {
+			if req.GetNoYolo() {
+				return nil, errors.New("refusing to send a message to a YOLO session (noYolo)")
+			}
+			if h.p.inBackground && !req.GetAllowYolo() {
+				return nil, errors.New("background plugin dispatch refuses YOLO sessions without explicit opt-in")
+			}
+			if !h.p.bundled && !h.p.m.grant.get(h.p.id).AgentsAllowed {
+				return nil, errors.New("plugin is not allowed to message a YOLO session without agent permission")
+			}
+		}
 	}
 	id, err := agents.Send(h.p.id, req.GetSessionId(), text)
 	if err != nil {
@@ -248,7 +270,7 @@ func (h *host) MessagesStartAgent(ctx context.Context, req *hostapi.StartAgentRe
 	}
 	ask := &agentAsk{id: "a" + nonce(), name: project.Name, since: time.Now(), background: p.inBackground,
 		req: AgentStart{Agent: req.GetAgent(), Profile: req.GetProfile(), Project: req.GetProject(), Root: req.GetRoot(), Prompt: prompt, Name: name,
-			ParentSessionID: parentID, NoYolo: req.GetNoYolo()}}
+			ParentSessionID: parentID, NoYolo: req.GetNoYolo(), Background: p.inBackground}}
 	if p.m.grant.get(p.id).AgentsAllowed {
 		go p.startAgent(ask)
 		return &hostapi.StartAgentResponse{RequestId: ask.id}, nil
@@ -361,7 +383,8 @@ func (p *plugin) startAgent(ask *agentAsk) {
 	p.m.cfg.Log.Info("plugin started an agent", "plugin", p.id, "session", sid)
 	if ask.background && !p.watched() && p.m.ctx.Err() == nil {
 		if notifier, ok := p.m.cfg.Agents.(SessionNotifier); ok {
-			notifier.NotifySession(sid, cmp.Or(ask.req.Name, "Auto-fix"), "Started a fix in the background.")
+			title := cmp.Or(ask.req.Name, p.id)
+			notifier.NotifySession(sid, title, fmt.Sprintf("%s started a session in the background.", p.id))
 		}
 	}
 	p.tellAsk(ask, sid, "")

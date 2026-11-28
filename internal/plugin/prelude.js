@@ -478,18 +478,20 @@ const mako = Object.freeze({
     register: (catalog) => registerI18nCatalog(catalog),
     t: (key, params, locale) => translate(key, params, locale),
   }),
-  background: Object.freeze({
-    set(spec) {
-      const interval = Math.max(0, Math.floor(Number(spec?.interval) || 0));
-      const scopes = Array.isArray(spec?.scopes) ? spec.scopes.map(String).filter(Boolean) : [];
-      bgSchedule = { interval, scopes };
-      bgDirty = true;
-    },
-    clear() {
-      bgSchedule = { interval: 0, scopes: [] };
-      bgDirty = true;
-    },
-  }),
+  ...(declared.bundled ? {
+    background: Object.freeze({
+      set(spec) {
+        const interval = Math.max(0, Math.floor(Number(spec?.interval) || 0));
+        const scopes = Array.isArray(spec?.scopes) ? spec.scopes.map(String).filter(Boolean) : [];
+        bgSchedule = { interval, scopes };
+        bgDirty = true;
+      },
+      clear() {
+        bgSchedule = { interval: 0, scopes: [] };
+        bgDirty = true;
+      },
+    }),
+  } : {}),
 });
 
 function normalizeCheck(v) {

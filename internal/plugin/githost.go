@@ -58,14 +58,17 @@ type GitHost interface {
 // ForgeBranch is the pull request and CI status summary of a branch on its
 // forge, backing ForgeService.BranchStatus.
 type ForgeBranch struct {
-	Forge     string
-	HasPR     bool
-	PRNumber  int32
-	PRTitle   string
-	PRState   string
-	PRChecks  string
-	Runs      int32
-	RunsState string
+	Forge         string
+	HasPR         bool
+	PRNumber      int32
+	PRTitle       string
+	PRState       string
+	PRChecks      string
+	PRAuthor      string
+	PRFork        bool
+	PRAssociation string
+	Runs          int32
+	RunsState     string
 	// RunID is the run's ID, past 32 bits on GitHub.
 	RunID   int64
 	RunHead string
@@ -111,6 +114,10 @@ type ForgePRDetail struct {
 	Comments   []ForgeComment
 	// Viewer is the forge account the node reads as, "" when unknown.
 	Viewer string
+	// Author, Fork, and Association describe who opened the pull request.
+	Author      string
+	Fork        bool
+	Association string
 }
 
 // ForgeFailedLogs holds a failed CI run's trailing error logs, backing

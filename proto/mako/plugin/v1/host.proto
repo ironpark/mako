@@ -380,6 +380,10 @@ message Session {
   double started_at = 12;
   double last_activity_at = 13;
   string parent_node_id = 14;
+  // yolo says the session runs in YOLO mode (skipping permission prompts).
+  bool yolo = 15;
+  // sandbox is the workspace sandbox mode the session runs under, or "" for none.
+  string sandbox = 16;
 }
 
 // MeshService exposes the node's P2P mesh topology and sessions across this

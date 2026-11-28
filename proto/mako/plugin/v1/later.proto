@@ -43,6 +43,10 @@ message SendMessageRequest {
   string session_id = 1;
   // text is at most 32 KiB.
   string text = 2;
+  // no_yolo refuses to deliver the message if the target session runs in YOLO mode.
+  bool no_yolo = 3;
+  // allow_yolo explicitly opts in to delivering a background message to a YOLO session.
+  bool allow_yolo = 4;
 }
 
 // SendMessageResponse says it was left.

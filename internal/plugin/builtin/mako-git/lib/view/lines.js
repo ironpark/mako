@@ -124,6 +124,20 @@ export function formatBackgroundCheck(af, t) {
     case "backoff":
       result = t("backing off after forge error");
       break;
+    case "wrong_branch":
+      result = summary ? t("skipped ({summary})", { summary: truncateRunes(summary, 80) }) : t("different branch checked out");
+      break;
+    case "not_repo":
+    case "repo_unavailable":
+      result = t("repository unavailable");
+      break;
+    case "external_pr":
+      result = t("skipped external PR");
+      break;
+    case "yolo_skipped":
+      result = t("skipped YOLO session");
+      break;
+    case "git_error":
     case "detail_error":
     case "error":
       result = summary ? t("forge error ({error})", { error: truncateRunes(summary, 80) }) : t("forge error");
