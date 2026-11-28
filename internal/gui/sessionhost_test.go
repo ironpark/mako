@@ -190,13 +190,87 @@ func TestASentDraftDoesNotComeBack(t *testing.T) {
 	}
 
 	ht.typed("send me")
-	ht.m.sendingPrompt(ht.state) // Enter, before the draft was due
+	ht.m.sendingPrompt(ht.state, "send me") // Enter, before the draft was due
 	ht.m.composerCleared(ht.state)
 	ht.m.setComposerDraft("s", "")
 	ht.m.draftWritten("s", ht.state, "")
 	ht.drain()
 	if got := ht.drafts(); len(got) != 2 {
 		t.Fatalf("drafts sent %q after the message", got)
+	}
+}
+
+// A refusal banner stays up across draft syncs (whether they succeed or fail)
+// and when the refused text is restored to the composer, clearing once the
+// user edits or sends again.
+func TestRefusedPromptNoteSurvivesDraftSyncs(t *testing.T) {
+	ht := newHostTest(t)
+	ht.typed("bad prompt")
+	ht.drain()
+	ht.took("bad prompt", hostClient.id, false)
+
+	ht.m.sendingPrompt(ht.state, "bad prompt")
+	ht.m.composerCleared(ht.state)
+	ht.m.setComposerDraft("s", "")
+	ht.m.draftWritten("s", ht.state, "")
+
+	refused := &protocol.CodedError{Code: protocol.CodeNotTaken, Message: "the text ends a paste"}
+	want := Tf("The message was not sent: %s", refused.Error())
+	ht.m.promptRefused("s", "bad prompt", refused)
+	// Simulating the draft watcher seeing the restored draft.
+	ht.m.draftWritten("s", ht.state, "bad prompt")
+	ht.composer("bad prompt")
+	if got := ggui.Peek(ht.state.host.note); got != want {
+		t.Fatalf("after promptRefused: note %q, want %q", got, want)
+	}
+
+	// A draft sync completing (succeeding or failing) must not wipe or overwrite the send error.
+	ht.m.draftSent("s", ht.state, 0, &protocol.SessionActionResult{}, nil)
+	if got := ggui.Peek(ht.state.host.note); got != want {
+		t.Fatalf("after successful draftSent: note %q, want %q", got, want)
+	}
+	ht.m.draftSent("s", ht.state, 0, nil, errors.New("too long"))
+	if got := ggui.Peek(ht.state.host.note); got != want {
+		t.Fatalf("after failed draftSent: note %q, want %q", got, want)
+	}
+
+	// Editing the composer clears the refusal note (revealing any draft note).
+	ht.typed("fixed prompt")
+	ht.drain()
+	if got := ggui.Peek(ht.state.host.note); got != "" {
+		t.Fatalf("after user edit and successful draft sync: note %q, want empty", got)
+	}
+
+	// Sending again also clears a refusal note.
+	ht.m.promptRefused("s", "fixed prompt", refused)
+	if got := ggui.Peek(ht.state.host.note); got != want {
+		t.Fatalf("before resend: note %q, want %q", got, want)
+	}
+	ht.m.sendingPrompt(ht.state, "fixed prompt")
+	if got := ggui.Peek(ht.state.host.note); got != "" {
+		t.Fatalf("after resend start: note %q, want empty", got)
+	}
+}
+
+// Submitting a draft adopted from another client clears the local host-draft
+// tracker so subsequent typing is not suppressed as matching the old draft.
+func TestSendingAdoptedDraftClearsTrackedHostText(t *testing.T) {
+	ht := newHostTest(t)
+	ht.took("from the phone", "phone", true)
+	ht.composer("from the phone")
+
+	ht.m.sendingPrompt(ht.state, "from the phone")
+	ht.m.composerCleared(ht.state)
+	ht.m.setComposerDraft("s", "")
+	ht.m.draftWritten("s", ht.state, "")
+	if ht.state.host.hostText != "" {
+		t.Fatalf("hostText after sending adopted draft = %q, want empty", ht.state.host.hostText)
+	}
+	// Typing the same text again later must be synced to the host.
+	ht.typed("from the phone")
+	ht.drain()
+	if got := ht.drafts(); len(got) != 1 || got[0] != "from the phone" {
+		t.Fatalf("drafts sent %q, want [from the phone]", got)
 	}
 }
 

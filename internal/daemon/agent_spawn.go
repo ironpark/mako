@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/mako/internal/agents"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/repotrust"
 	"github.com/ironpark/mako/internal/session"
 )
 
@@ -302,12 +303,16 @@ func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spaw
 			return agentSummary{}, err
 		}
 		if !pn.Local {
+			if d.sandboxed(peer.id) {
+				return agentSummary{}, errSandboxRemote
+			}
 			return d.spawnRemoteProjectAgent(ctx, peer, caller, scope, pn, rawNode, in)
 		}
 	}
 
 	projectDir := info.GetProject()
 	worktree := info.GetWorktree()
+	explicitFolder := false
 	if folder := strings.TrimSpace(in.Folder); folder != "" {
 		if !filepath.IsAbs(folder) || !dirExists(folder) {
 			return agentSummary{}, fmt.Errorf("folder %q does not exist", folder)
@@ -316,9 +321,40 @@ func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spaw
 		if d.projectScope(&protocol.SessionInfo{Project: folder}) != scope {
 			return agentSummary{}, errors.New("folder is not in this project")
 		}
+		explicitFolder = true
+		if d.sandboxed(peer.id) {
+			allowed := sandboxRoots(projectDir, d.projectDirs(projectDir))
+			if worktree != nil {
+				// A sandboxed session in a worktree cannot widen a child out of
+				// that worktree (e.g. back into the main repository).
+				allowed = []string{projectDir}
+			}
+			if !withinAnySandboxRoot(folder, allowed) {
+				return agentSummary{}, errors.New("a sandboxed session cannot spawn an agent outside its workspace roots")
+			}
+			for _, childRoot := range sandboxRoots(folder, d.projectDirs(folder)) {
+				if !withinAnySandboxRoot(childRoot, allowed) {
+					return agentSummary{}, errors.New("a sandboxed session cannot spawn an agent with wider workspace roots")
+				}
+			}
+		}
 		if cleanPath(folder) != cleanPath(projectDir) {
 			projectDir = folder
-			worktree = nil
+			if !d.sandboxed(peer.id) || worktree == nil {
+				worktree = nil
+			}
+		}
+	}
+	if in.Worktree || strings.TrimSpace(in.Branch) != "" {
+		if d.sandboxed(peer.id) {
+			return agentSummary{}, errSandboxWorktree
+		}
+		if !explicitFolder && info.GetWorktree().GetRepo() != "" {
+			projectDir = info.GetWorktree().GetRepo()
+		}
+		worktree = &protocol.Worktree{
+			Branch: strings.TrimSpace(in.Branch),
+			Start:  strings.TrimSpace(in.Base),
 		}
 	}
 
@@ -376,10 +412,16 @@ func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spaw
 	info = child.Info()
 	summary := summarizeAgent(info, peer.id, d.takesMessages(info))
 	summary.Hint = "Spawned asynchronously. Continue other work or end your turn—Mako will push its reply automatically (or use non-blocking watch_agent to get a note when its turn ends)."
+	if f := info.GetWorktree().GetSkippedHooks(); f != "" {
+		summary.Hint += " Its worktree's setup_cmd from " + f + " did not run, because the user has not trusted that file. Tell the user: they can review and trust it with `" + repotrust.AllowCommand("", f) + "`. You cannot trust it for them."
+	}
 	return summary, nil
 }
 
 func (d *Daemon) spawnRemoteProjectAgent(ctx context.Context, peer *agentPeer, caller *session.Session, scope string, pn projectNode, rawNode *protocol.Node, in spawnAgentArgs) (agentSummary, error) {
+	if in.Worktree || strings.TrimSpace(in.Branch) != "" {
+		return agentSummary{}, errors.New("isolated worktree spawning is currently supported on the local node only")
+	}
 	if !shared(scope) {
 		return agentSummary{}, errors.New("this project is local to this node; remote spawning requires a shared project or repository")
 	}

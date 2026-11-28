@@ -2,8 +2,10 @@ package daemon
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
@@ -31,11 +33,39 @@ const agentMCPName = "mako"
 const agentMCPArg = "agent-mcp"
 const agentMCPTokenEnv = "MAKO_AGENT_MCP_TOKEN"
 
+// agentTokenDir is the folder, beside agents.sock and agent-cli.sock, holding
+// each session's agent-MCP / CLI bearer token in a 0600 file rather than in
+// the agent's process environment (which any process of the same user can read
+// on macOS via KERN_PROCARGS2 even from inside a sandbox).
+const agentTokenDir = "agent-tokens"
+
+// agentTokenFile is the file of session's agent-MCP / CLI token under run.
+func agentTokenFile(run, session string) string {
+	sum := sha256.Sum256([]byte(session))
+	return filepath.Join(run, agentTokenDir, hex.EncodeToString(sum[:16]))
+}
+
+// readAgentToken reads session's agent-MCP / CLI token from the token file
+// beside socket; "" when unreadable.
+func readAgentToken(socket, session string) string {
+	if socket == "" || session == "" {
+		return ""
+	}
+	f, err := os.Open(agentTokenFile(filepath.Dir(socket), session))
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	b, _ := io.ReadAll(io.LimitReader(f, 256))
+	return strings.TrimSpace(string(b))
+}
+
 type projectAgents struct {
 	syncMu         sync.Mutex // serializes live MCP tool and file sync across peers
 	mu             sync.Mutex
 	socket         string // the stdio bridge's, for an agent that cannot reach url
 	cliSocket      string // agent-cli.sock for mako-msg CLI & agy-sidecar
+	tokenRun       string // run dir holding agent-tokens/ for per-session token files
 	sidecarToken   string // shared secret required for sidecar_subscribe on agent-cli.sock
 	url            string // where the agents reach the server over HTTP
 	peers          map[string]*agentPeer
@@ -222,6 +252,51 @@ type agentPeer struct {
 	refresh                       func(context.Context, *protocol.SessionInfo) // rewrites per-session MCP files on config change; guarded by projectAgents.mu
 }
 
+func (p *projectAgents) initTokenDir(dir string) error {
+	tokens := filepath.Join(dir, agentTokenDir)
+	_ = os.RemoveAll(tokens)
+	if err := os.MkdirAll(tokens, 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(tokens, 0o700); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	p.tokenRun = dir
+	p.mu.Unlock()
+	return nil
+}
+
+func (p *projectAgents) tokenDir() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.tokenRun
+}
+
+func writeTokenFile(path, token string) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".token-*") // 0600
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(token)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+	}
+	return err
+}
+
+func (p *projectAgents) removeTokenFile(id string) {
+	if run := p.tokenDir(); run != "" && id != "" {
+		_ = os.Remove(agentTokenFile(run, id))
+	}
+}
+
 func (p *projectAgents) server(ctx context.Context, binary, id, parent string) (agent.Server, func()) {
 	var secret [32]byte
 	_, _ = rand.Read(secret[:])
@@ -235,19 +310,29 @@ func (p *projectAgents) server(ctx context.Context, binary, id, parent string) (
 		old.cancel()
 	}
 	p.peers[id] = peer
+	tokenRun := p.tokenRun
 	p.mu.Unlock()
+	if tokenRun != "" {
+		_ = writeTokenFile(agentTokenFile(tokenRun, id), peer.token)
+	}
 	server := agent.Server{ID: agentMCPName, URL: p.url, BearerToken: peer.token}
 	if p.socket != "" && binary != "" {
 		server.Command, server.Args = binary, []string{agentMCPArg, p.socket}
-		server.Env = map[string]string{"MAKO_SESSION": id, agentMCPTokenEnv: peer.token}
+		server.Env = map[string]string{"MAKO_SESSION": id}
 	}
 	return server, func() {
 		cancel()
+		var remove bool
 		p.mu.Lock()
 		if p.peers[id] == peer {
 			delete(p.peers, id)
+			remove = true
 		}
+		run := p.tokenRun
 		p.mu.Unlock()
+		if remove && run != "" {
+			_ = os.Remove(agentTokenFile(run, id))
+		}
 	}
 }
 
@@ -308,7 +393,12 @@ func (p *projectAgents) byToken(token string) *agentPeer {
 // The stdio child only bridges MCP bytes. Session identity is authenticated
 // once on the private socket and cannot be supplied in a tool argument.
 func runAgentMCP(args []string, stdin io.Reader, stdout io.Writer) error {
-	if len(args) != 1 || os.Getenv("MAKO_SESSION") == "" || os.Getenv(agentMCPTokenEnv) == "" {
+	if len(args) != 1 {
+		return errors.New("expected the session's MCP socket and credentials")
+	}
+	sessionID := cmp.Or(os.Getenv("MAKO_SESSION"), os.Getenv("AGENT_MAKO_SESSION"))
+	token := cmp.Or(os.Getenv(agentMCPTokenEnv), readAgentToken(args[0], sessionID))
+	if sessionID == "" || token == "" {
 		return errors.New("expected the session's MCP socket and credentials")
 	}
 	conn, err := net.DialTimeout("unix", args[0], 2*time.Second)
@@ -316,7 +406,7 @@ func runAgentMCP(args []string, stdin io.Reader, stdout io.Writer) error {
 		return err
 	}
 	defer conn.Close()
-	if err := json.NewEncoder(conn).Encode(agentMCPHello{Session: os.Getenv("MAKO_SESSION"), Token: os.Getenv(agentMCPTokenEnv)}); err != nil {
+	if err := json.NewEncoder(conn).Encode(agentMCPHello{Session: sessionID, Token: token}); err != nil {
 		return err
 	}
 	go func() { _, _ = io.Copy(conn, stdin); _ = conn.Close() }()
@@ -337,6 +427,9 @@ type agentMCPHello struct {
 // where this program can run as the bridge, on agents.sock, for agents
 // that run their servers.
 func (d *Daemon) listenAgentMCP(ctx context.Context, dir string) error {
+	if err := d.projectAgents.initTokenDir(dir); err != nil {
+		return fmt.Errorf("agent MCP tokens: %w", err)
+	}
 	if err := d.listenAgentMCPHTTP(ctx); err != nil {
 		return err
 	}
@@ -556,5 +649,21 @@ func (d *Daemon) inProject(scope string, info *protocol.SessionInfo) bool {
 // summarizeAgent is a session as list_agents lists it; messaging says
 // whether its agent takes messages.
 func summarizeAgent(info *protocol.SessionInfo, parent string, messaging bool) agentSummary {
-	return agentSummary{ID: info.GetId(), Agent: info.GetAgent(), Profile: info.GetProfile(), Name: info.GetName(), State: info.GetState(), Status: info.GetStatus(), ParentID: parent, Messaging: messaging, Folder: info.GetProject()}
+	branch := info.GetBranch()
+	if wb := info.GetWorktree().GetBranch(); wb != "" {
+		branch = wb
+	}
+	return agentSummary{
+		ID:        info.GetId(),
+		Agent:     info.GetAgent(),
+		Profile:   info.GetProfile(),
+		Name:      info.GetName(),
+		State:     info.GetState(),
+		Status:    info.GetStatus(),
+		ParentID:  parent,
+		Messaging: messaging,
+		Folder:    info.GetProject(),
+		Worktree:  info.GetWorktree().GetPath(),
+		Branch:    branch,
+	}
 }

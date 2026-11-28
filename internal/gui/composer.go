@@ -100,7 +100,7 @@ func (m *model) sendPrompt(id string, state *chatState, draft, prompt string) {
 	}
 	s, _ := m.session(id)
 	text := composed(prompt, ggui.Peek(state.attached), s.GetProject())
-	m.submit(id, conn, text)
+	m.submit(id, conn, draft, text)
 	m.notePending(id, text)
 	m.draftReviewSent(id, text)
 	if strings.TrimSpace(text) != "" && (len(state.sent) == 0 || state.sent[len(state.sent)-1] != text) {

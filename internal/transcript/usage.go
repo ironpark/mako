@@ -2,11 +2,11 @@ package transcript
 
 import (
 	"io"
-	"os"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/homefs"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -22,7 +22,10 @@ type usageScan struct {
 // read brings the scan up to the end of path's complete records, and
 // returns a copy of the usage, nil while nothing was counted.
 func (u *usageScan) read(path string, a agent.Logs) *protocol.Usage {
-	f, err := os.Open(path)
+	if err := homefs.CheckConfined(path); err != nil {
+		return u.result()
+	}
+	f, err := homefs.Open(path)
 	if err != nil {
 		return u.result()
 	}

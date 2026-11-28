@@ -38,6 +38,8 @@ func TestEveryTypeHasABody(t *testing.T) {
 		TypeGoalAction,
 		TypeListRoutines, TypeRoutines, TypeRoutineAction,
 		TypeSubscribeSession, TypeHostSubscribed, TypeHostEvent, TypeSessionAction, TypeSessionActionResult,
+		TypeListPolicies, TypeSetPolicies, TypePolicies,
+		TypeRepoTrust, TypeRepoTrustInfo,
 	}
 	for _, typ := range types {
 		if _, ok := bodyFields[typ]; !ok {
