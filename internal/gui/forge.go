@@ -49,14 +49,20 @@ type forgeOpen struct {
 }
 
 // forgeBranch is the branch checked out's pull request, and the runs of its
-// newest commit.
+// newest commit. PR is the one picked for the branch; PRs are every pull
+// request of the branch, that one first, or that one alone from a daemon
+// that lists only it.
 type forgeBranch struct {
 	Root  fileRoot
 	Forge string
 	PR    *protocol.ForgeItem
+	PRs   []*protocol.ForgeItem
 	Runs  []*protocol.ForgeItem
 	Err   string
 }
+
+// maxBranchPRs is how many pull requests of the branch are read.
+const maxBranchPRs = 10
 
 // forgeLabel names a forge as its users do.
 func forgeLabel(forge string) string {
@@ -366,7 +372,7 @@ func (m *model) loadForgeBranch(root fileRoot) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			r.pr, prErr = c.ForgeList(ctx, &protocol.ForgeList{NodeId: node, Root: root.Path, Kind: protocol.ForgePR, Current: true})
+			r.pr, prErr = c.ForgeList(ctx, &protocol.ForgeList{NodeId: node, Root: root.Path, Kind: protocol.ForgePR, Current: true, AllPrs: true, Max: maxBranchPRs})
 		}()
 		runs, err := c.ForgeList(ctx, &protocol.ForgeList{NodeId: node, Root: root.Path, Kind: protocol.ForgeRuns, Current: true, Max: 20})
 		<-done
@@ -392,6 +398,7 @@ func (m *model) loadForgeBranch(root fileRoot) {
 		}
 		if items := r.pr.GetItems(); len(items) > 0 {
 			b.PR = items[0]
+			b.PRs = items[:min(len(items), maxBranchPRs)]
 		}
 		// The newest commit's runs: those of the commit the newest run is
 		// of.
@@ -702,10 +709,102 @@ func forgeListView(m *model, root ggui.Readable[fileRoot], withHeader bool) ggui
 		}
 		return widget.Scroll(widget.Box(widget.Column(rows...).Stretch()).Pad(5, 0)).Bar(skin.Surface3)
 	})
+	branch := forgeBranchPRs(m, root)
 	if !withHeader {
-		return widget.Column(statusLine(m.Forge.Busy, m.Forge.Note), widget.Expanded(body)).Stretch()
+		return widget.Column(branch, statusLine(m.Forge.Busy, m.Forge.Note), widget.Expanded(body)).Stretch()
 	}
-	return widget.Column(header, hline(), statusLine(m.Forge.Busy, m.Forge.Note), widget.Expanded(body)).Stretch()
+	return widget.Column(header, hline(), branch, statusLine(m.Forge.Busy, m.Forge.Note), widget.Expanded(body)).Stretch()
+}
+
+// maxBranchChips is how many of the branch's pull requests show as chips;
+// past it, the rest are in a menu.
+const maxBranchChips = 3
+
+// forgeBranchPRs is the line above the list of pull requests that names the
+// pull requests of the branch checked out: how many, each a chip that opens
+// it with what it is in its tooltip, and those past maxBranchChips in a
+// menu. Nothing shows while the branch has none, or issues or runs are
+// listed.
+func forgeBranchPRs(m *model, root ggui.Readable[fileRoot]) ggui.Widget {
+	return ggui.Reactive(func() ggui.Widget {
+		r, b := root.Get(), m.Forge.Branch.Get()
+		if m.Forge.Kind.Get() != protocol.ForgePR || b.Root != r || len(b.PRs) == 0 {
+			return widget.Box()
+		}
+		return branchPRsLine(m, r, b.PRs)
+	})
+}
+
+func branchPRsLine(m *model, root fileRoot, prs []*protocol.ForgeItem) ggui.Widget {
+	label := T("This branch's pull request")
+	if len(prs) > 1 {
+		label = Tf("This branch's %d pull requests", len(prs))
+	}
+	row := []ggui.Widget{
+		icon("git-branch").Size(13).Color(skin.ExtraMuted),
+		muted(widget.Text(label).Size(12).NoWrap()),
+	}
+	shown := prs
+	if len(prs) > maxBranchChips {
+		shown = prs[:maxBranchChips-1]
+	}
+	for _, pr := range shown {
+		n := pr.GetNumber()
+		face := widget.Box(widget.Row(
+			itemIcon(pr),
+			widget.Text(fmt.Sprintf("#%d", n)).Size(12).Font(ggui.DefaultMonoFont()).NoWrap(),
+		).Gap(4).Align(widget.AlignCenter)).Pad(2, 6).Radius(6).Fill(skin.Surface2)
+		btn := ui.ButtonOf(face, func() { m.openForge(root, protocol.ForgePR, n) }).Ghost().Pad(0).Radius(6).Name(Tf("Open pull request #%d", n))
+		row = append(row, ui.Tooltip(btn, branchPRTip(pr)))
+	}
+	if rest := prs[len(shown):]; len(rest) > 0 {
+		items := make([]ggui.Widget, 0, len(rest))
+		for _, pr := range rest {
+			n := pr.GetNumber()
+			items = append(items, ui.MenuItem(fmt.Sprintf("#%d %s", n, pr.GetTitle()), func() { m.openForge(root, protocol.ForgePR, n) }))
+		}
+		face := widget.Row(muted(widget.Text(fmt.Sprintf("+%d", len(rest))).Size(12).NoWrap()), icon("chevron-down").Size(12).Color(skin.ExtraMuted)).Gap(3)
+		row = append(row, borderless(ui.MenuOf(face, items...).Name(T("More pull requests of this branch"))))
+	}
+	return widget.Box(widget.Row(row...).Gap(6).Align(widget.AlignCenter)).Pad(5, 12)
+}
+
+// branchPRTip says what a pull request of the branch is: its number and
+// title, its state, the branch it goes into, whose it is, and its checks
+// and review.
+func branchPRTip(pr *protocol.ForgeItem) string {
+	parts := []string{fmt.Sprintf("#%d %s", pr.GetNumber(), pr.GetTitle())}
+	switch {
+	case pr.GetState() == "MERGED":
+		parts = append(parts, T("Merged"))
+	case pr.GetState() == "CLOSED":
+		parts = append(parts, T("Closed"))
+	case pr.GetDraft():
+		parts = append(parts, T("Draft"))
+	}
+	if pr.GetBase() != "" {
+		parts = append(parts, Tf("into %s", pr.GetBase()))
+	}
+	if who := cmp.Or(pick(pr.GetFork(), pr.GetHeadOwner(), ""), pr.GetAuthor()); who != "" {
+		parts = append(parts, Tf("from %s", who))
+	}
+	switch pr.GetChecks() {
+	case "success":
+		parts = append(parts, T("Checks passed"))
+	case "failure":
+		parts = append(parts, T("Checks failed"))
+	case "pending":
+		parts = append(parts, T("Checks running"))
+	}
+	switch pr.GetReview() {
+	case "APPROVED":
+		parts = append(parts, T("Approved"))
+	case "CHANGES_REQUESTED":
+		parts = append(parts, T("Changes requested"))
+	case "REVIEW_REQUIRED":
+		parts = append(parts, T("Review required"))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // forgeKindLabel names what the forge tab lists.

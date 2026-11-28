@@ -2,8 +2,15 @@
 // history (fingerprint-deduplicated), forge branch status, and selected commit
 // details in parallel while preserving previous view data on transient errors.
 
-import { POLL_SECONDS, autoFixAvailable, evaluateAutoFix, isPrOpen, loadAutoFixState } from "./autofix.js";
-import { resetForNewRepo } from "./state.js";
+import {
+  POLL_SECONDS,
+  autoFixAvailable,
+  evaluateAutoFix,
+  evaluateOtherPRs,
+  isPrOpen,
+  loadAutoFixState,
+} from "./autofix.js";
+import { applyPRPick, normalizePRs, resetForNewRepo } from "./state.js";
 
 function callGit(ctx, mako, method, req) {
   if (ctx && ctx.git && typeof ctx.git[method] === "function") {
@@ -118,9 +125,11 @@ export async function loadPanel(s, ctx, mako) {
       followups.push(
         callForge(ctx, mako, { branch })
           .then((res) => {
+            if (s.forgeBranch !== branch) s.prPick = 0;
             s.forgeKey = forgeKey;
             s.forgeBranch = branch;
             s.forgeAt = askedAt;
+            const prs = res && res.forge ? normalizePRs(res) : [];
             s.forge = res && res.forge ? {
               forge: res.forge || "",
               hasPr: Boolean(res.hasPr),
@@ -128,6 +137,11 @@ export async function loadPanel(s, ctx, mako) {
               prTitle: res.prTitle || "",
               prState: res.prState || "",
               prChecks: res.prChecks || "",
+              // prs are every pull request of the branch, the one the forge
+              // picked for it (primaryNumber) first; the pr fields above are
+              // of the one the user picked of them (applyPRPick).
+              prs,
+              primaryNumber: prs.length > 0 ? prs[0].number : 0,
               runs: Number(res.runs) || 0,
               runsState: res.runsState || "",
               runNumber: Number(res.runNumber) || 0,
@@ -135,6 +149,7 @@ export async function loadPanel(s, ctx, mako) {
               runId: Number(res.runId) || Number(res.runNumber) || 0,
               runHead: res.runHead || "",
             } : null;
+            applyPRPick(s);
           })
           .catch(() => {
             s.forgeAt = askedAt;
@@ -151,6 +166,7 @@ export async function loadPanel(s, ctx, mako) {
     s.forgeBranch = "";
     s.forgeAt = 0;
     s.forgeForce = false;
+    s.prPick = 0;
     s.autofix = null;
   }
 
@@ -165,13 +181,16 @@ export async function loadPanel(s, ctx, mako) {
   // Link the pull request's Auto-fix record, and send a fix when it is on and
   // a check failed or a review comment came. A forced refresh reads the pull
   // request's checks and comments again too.
+  // Of the branch's other pull requests, each keeps its own Auto-fix
+  // record: those on are looked at too, though the panel shows another.
   if (s.forge && s.forge.hasPr && s.forge.prNumber > 0 && autoFixAvailable(ctx)) {
     const af = await loadAutoFixState(s, ctx, mako, s.forge.prNumber, {
-      applyDefault: isPrOpen(s.forge.prState),
+      applyDefault: isPrOpen(s.forge.prState) && s.forge.prNumber === s.forge.primaryNumber,
     });
     if (af && af.enabled) {
       await evaluateAutoFix(s, ctx, mako, { manual: false, fresh: forcedForge });
     }
+    await evaluateOtherPRs(s, ctx, mako, { fresh: forcedForge });
   } else {
     s.autofix = null;
   }

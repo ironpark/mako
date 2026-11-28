@@ -25,6 +25,12 @@ message ForgeList {
   // order is "created" for the newest opened first; "" for the most
   // recently active first. Pull requests and issues (revision 53).
   string order = 8;
+  // all_prs asks, of pull requests with current or a branch, for every
+  // pull request of the branch rather than the one picked for it: that
+  // one first, then the other open ones, the drafts, and the merged or
+  // closed ones, the most recently active first, up to max (10 when 0).
+  // A daemon that does not know it answers with the one alone.
+  bool all_prs = 9;
 }
 
 // ForgeItems answers ForgeList.
@@ -62,6 +68,13 @@ message ForgeItem {
   // association is a pull request's author's tie to the repository, as
   // ForgeComment.association; "" when the forge does not tell (revision 53).
   string association = 21;
+  // review is a pull request's review decision as GitHub names it:
+  // APPROVED, CHANGES_REQUESTED or REVIEW_REQUIRED; "" when there is none
+  // or the forge does not tell.
+  string review = 22;
+  // head_owner is the account a pull request's head branch is of, a
+  // fork's owner for a fork's; "" when the forge does not tell.
+  string head_owner = 23;
 }
 
 // ForgeView asks for one pull request, issue or run in full. A pull

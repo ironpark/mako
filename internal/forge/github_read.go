@@ -116,6 +116,7 @@ type item struct {
 	IsCrossRepository   bool   `json:"isCrossRepository"`
 	HeadRepositoryOwner user   `json:"headRepositoryOwner"`
 	Association         string `json:"authorAssociation"`
+	ReviewDecision      string `json:"reviewDecision"`
 
 	Body     string         `json:"body"`
 	Comments nodes[comment] `json:"comments"`
@@ -143,7 +144,7 @@ func (it item) checks() []check {
 // the more a view adds.
 const (
 	issueFields = `number title state url updatedAt author { login } labels(first: 100) { nodes { name } }`
-	prFields    = issueFields + ` isDraft headRefName baseRefName headRefOid isCrossRepository headRepositoryOwner { login } authorAssociation
+	prFields    = issueFields + ` isDraft headRefName baseRefName headRefOid isCrossRepository headRepositoryOwner { login } authorAssociation reviewDecision
 		statusCheckRollup: commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
 			__typename
 			... on StatusContext { context state targetUrl }
@@ -168,13 +169,13 @@ func (g *github) list(ctx context.Context, r *protocol.ForgeList) (*protocol.For
 	branch := r.GetBranch()
 	if r.GetCurrent() {
 		if kind == protocol.ForgePR {
-			return g.currentPR(ctx, r.GetRoot())
+			return g.branchPRItems(ctx, r.GetRoot(), gitstat.Branch(r.GetRoot()), r.GetAllPrs(), r.GetMax())
 		}
 		if branch = gitstat.Branch(r.GetRoot()); branch == "" {
 			return &protocol.ForgeItems{}, nil // not a repository
 		}
-	} else if kind == protocol.ForgePR && branch != "" && r.GetRoot() != "" && r.GetState() == "all" {
-		return g.branchPRItems(ctx, r.GetRoot(), branch)
+	} else if kind == protocol.ForgePR && branch != "" && r.GetRoot() != "" && (r.GetState() == "all" || r.GetAllPrs()) {
+		return g.branchPRItems(ctx, r.GetRoot(), branch, r.GetAllPrs(), r.GetMax())
 	}
 	if strings.HasPrefix(branch, "-") {
 		return nil, fmt.Errorf("%q is not a branch", branch)
@@ -362,18 +363,22 @@ func (g *github) item(ctx context.Context, kind string, n int64, noFiles bool) (
 	return *it, nil
 }
 
-// currentPR lists the pull request of the branch checked out, as branchPR
-// finds it.
-func (g *github) currentPR(ctx context.Context, root string) (*protocol.ForgeItems, error) {
-	return g.branchPRItems(ctx, root, gitstat.Branch(root))
-}
-
-func (g *github) branchPRItems(ctx context.Context, root, branch string) (*protocol.ForgeItems, error) {
-	pr, err := g.branchPRFor(ctx, root, branch)
+// branchPRItems lists the pull request of branch at root, as branchPRFor
+// finds it; with all, every pull request of the branch, that one first, as
+// branchPRList orders them, at most max.
+func (g *github) branchPRItems(ctx context.Context, root, branch string, all bool, max int64) (*protocol.ForgeItems, error) {
+	pr, linked, err := g.branchPRsFor(ctx, root, branch, all)
 	if err != nil || pr == nil {
 		return &protocol.ForgeItems{}, err
 	}
-	return &protocol.ForgeItems{Items: []*protocol.ForgeItem{pr.proto(protocol.ForgePR)}}, nil
+	if !all {
+		return &protocol.ForgeItems{Items: []*protocol.ForgeItem{pr.proto(protocol.ForgePR)}}, nil
+	}
+	others := make([]*protocol.ForgeItem, 0, len(linked))
+	for _, it := range linked {
+		others = append(others, it.proto(protocol.ForgePR))
+	}
+	return &protocol.ForgeItems{Items: branchPRList(pr.proto(protocol.ForgePR), others, max)}, nil
 }
 
 // headLookup is a candidate head branch name to query for pull requests, and
@@ -478,13 +483,26 @@ func (g *github) branchPR(ctx context.Context, root string) (*item, error) {
 }
 
 func (g *github) branchPRFor(ctx context.Context, root, branch string) (*item, error) {
+	pr, _, err := g.branchPRsFor(ctx, root, branch, false)
+	return pr, err
+}
+
+// branchPRsFor is the pull request of branch at root, as branchPRFor finds
+// it, and, with all, every pull request linked to the branch the same way:
+// of each head branch the branch may be pushed as, those of this repository
+// and of the forks the branch is tracked on, configured as a remote, or of
+// the viewer's, never a stranger's. The pull request picked is among them.
+func (g *github) branchPRsFor(ctx context.Context, root, branch string, all bool) (*item, []item, error) {
 	if branch == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	merge := gitstat.Config(root, "branch", branch, "merge")
 	if n, ok := pullRef(merge); ok {
 		it, err := g.item(ctx, protocol.ForgePR, n, true)
-		return &it, err
+		if err != nil {
+			return nil, nil, err
+		}
+		return &it, nil, nil
 	}
 
 	lookups := branchHeadLookups(root, branch, g.owner, gitHubRemoteOwner)
@@ -514,6 +532,39 @@ func (g *github) branchPRFor(ctx context.Context, root, branch string) (*item, e
 		return viewerLogin
 	}
 
+	tracked := func(head string) (forkOwners []string, sameRepo bool) {
+		for _, r := range gitstat.RemoteTrackingRemotes(root, head) {
+			o := gitHubRemoteOwner(root, r, false)
+			if o == "" {
+				continue
+			}
+			if strings.EqualFold(o, g.owner) {
+				sameRepo = true
+			} else if !hasOwner(forkOwners, o) {
+				forkOwners = append(forkOwners, o)
+			}
+		}
+		return forkOwners, sameRepo
+	}
+
+	// linkedTo says pr is of the branch as pick would take it, were it the
+	// only one: of the owner configured for head, else of this
+	// repository, or of a fork tracked, configured or the viewer's.
+	linkedTo := func(pr item, head, explicitOwner string) bool {
+		owner := pr.HeadRepositoryOwner.Login
+		switch {
+		case explicitOwner != "" && !strings.EqualFold(explicitOwner, g.owner):
+			return strings.EqualFold(owner, explicitOwner)
+		case explicitOwner != "" || !pr.IsCrossRepository:
+			return !pr.IsCrossRepository
+		}
+		if forks, _ := tracked(head); hasOwner(forks, owner) || hasOwner(getForkOwners(), owner) {
+			return true
+		}
+		viewer := getViewer()
+		return viewer != "" && strings.EqualFold(owner, viewer)
+	}
+
 	pick := func(pool []item, head, explicitOwner string) *item {
 		if len(pool) == 0 {
 			return nil
@@ -536,19 +587,7 @@ func (g *github) branchPRFor(ctx context.Context, root, branch string) (*item, e
 		}
 
 		// Prefer remotes that locally have refs/remotes/<remote>/<head>.
-		var trackedForkOwners []string
-		trackedSameRepo := false
-		for _, r := range gitstat.RemoteTrackingRemotes(root, head) {
-			o := gitHubRemoteOwner(root, r, false)
-			if o == "" {
-				continue
-			}
-			if strings.EqualFold(o, g.owner) {
-				trackedSameRepo = true
-			} else if !hasOwner(trackedForkOwners, o) {
-				trackedForkOwners = append(trackedForkOwners, o)
-			}
-		}
+		trackedForkOwners, trackedSameRepo := tracked(head)
 		if len(trackedForkOwners) > 0 {
 			for i := range pool {
 				if pool[i].IsCrossRepository && hasOwner(trackedForkOwners, pool[i].HeadRepositoryOwner.Login) {
@@ -600,7 +639,10 @@ func (g *github) branchPRFor(ctx context.Context, root, branch string) (*item, e
 		return nil
 	}
 
-	var fallbackClosed *item
+	var (
+		fallbackClosed, picked *item
+		linked                 []item
+	)
 	for _, cand := range lookups {
 		var data struct {
 			Repository struct {
@@ -613,7 +655,7 @@ func (g *github) branchPRFor(ctx context.Context, root, branch string) (*item, e
 			}
 		}`, map[string]any{"owner": g.owner, "repo": g.repo, "head": cand.head}, &data)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		var openPRs, otherPRs []item
 		for _, pr := range data.Repository.PRs.Nodes {
@@ -626,9 +668,21 @@ func (g *github) branchPRFor(ctx context.Context, root, branch string) (*item, e
 				otherPRs = append(otherPRs, pr)
 			}
 		}
-		if matched := pick(openPRs, cand.head, cand.explicitOwner); matched != nil {
-			pr := *matched
-			return &pr, nil
+		if all {
+			for _, pr := range slices.Concat(openPRs, otherPRs) {
+				if linkedTo(pr, cand.head, cand.explicitOwner) {
+					linked = append(linked, pr)
+				}
+			}
+		}
+		if picked == nil {
+			if matched := pick(openPRs, cand.head, cand.explicitOwner); matched != nil {
+				pr := *matched
+				picked = &pr
+				if !all {
+					break
+				}
+			}
 		}
 		if fallbackClosed == nil {
 			if matched := pick(otherPRs, cand.head, cand.explicitOwner); matched != nil {
@@ -637,7 +691,7 @@ func (g *github) branchPRFor(ctx context.Context, root, branch string) (*item, e
 			}
 		}
 	}
-	return fallbackClosed, nil
+	return cmp.Or(picked, fallbackClosed), linked, nil
 }
 
 // pullRef is the number of a pull request's head ref, refs/pull/n/head.
@@ -710,6 +764,7 @@ func (it item) proto(kind string) *protocol.ForgeItem {
 		Kind: kind, Number: it.Number, Title: it.Title, Author: it.Author.Login, State: it.State, Url: it.URL,
 		Updated: protocol.Time(it.UpdatedAt), Draft: it.IsDraft, Head: it.HeadRefName, Base: it.BaseRefName, HeadOid: it.HeadRefOid,
 		Checks: rollup(checks), Fork: it.IsCrossRepository, Association: it.Association,
+		Review: it.ReviewDecision, HeadOwner: it.HeadRepositoryOwner.Login,
 	}
 	for _, l := range it.Labels.Nodes {
 		p.Labels = append(p.Labels, l.Name)

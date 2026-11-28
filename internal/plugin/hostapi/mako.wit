@@ -178,6 +178,34 @@ interface types {
     run-head: string,
     /// run_id is the run's ID, exact past 32 bits (GitHub's are).
     run-id: f64,
+    /// prs are every pull request of the branch, at most 10: the one the
+    /// pr_ fields above describe first, then the other open ones, the
+    /// drafts, and the merged or closed ones. Empty with no pull request;
+    /// a node whose daemon lists only one gives that one.
+    prs: list<forge-branch-pull-request>,
+  }
+
+  /// ForgeBranchPullRequest is one pull request of a branch, as BranchStatus
+  /// lists it.
+  record forge-branch-pull-request {
+    number: s32,
+    title: string,
+    /// state is "OPEN", "CLOSED" or "MERGED".
+    state: string,
+    /// checks are the head's checks rolled up: "success", "failure",
+    /// "pending", or "" with none.
+    checks: string,
+    draft: bool,
+    base: string,
+    head: string,
+    author: string,
+    /// fork says the head branch is a fork's, head_owner's.
+    fork: bool,
+    head-owner: string,
+    url: string,
+    /// review is the review decision: "APPROVED", "CHANGES_REQUESTED",
+    /// "REVIEW_REQUIRED", or "" for none or when the forge does not tell.
+    review: string,
   }
 
   /// ForgeServicePullRequestDetailRequest asks for a pull request's checks and

@@ -532,7 +532,7 @@ func (h *host) ForgeBranchStatus(ctx context.Context, req *hostapi.ForgeServiceB
 	if fb == nil {
 		return &hostapi.ForgeServiceBranchStatusResponse{}, nil
 	}
-	return &hostapi.ForgeServiceBranchStatusResponse{
+	res := &hostapi.ForgeServiceBranchStatusResponse{
 		Forge:     fb.Forge,
 		HasPr:     fb.HasPR,
 		PrNumber:  fb.PRNumber,
@@ -544,7 +544,19 @@ func (h *host) ForgeBranchStatus(ctx context.Context, req *hostapi.ForgeServiceB
 		RunNumber: runNumber32(fb.RunID),
 		RunHead:   fb.RunHead,
 		RunId:     float64(fb.RunID),
-	}, nil
+	}
+	for _, pr := range fb.PRs {
+		res.Prs = append(res.Prs, &hostapi.ForgeBranchPullRequest{
+			Number: pr.Number, Title: pr.Title, State: pr.State, Checks: pr.Checks, Draft: pr.Draft,
+			Base: pr.Base, Head: pr.Head, Author: pr.Author, Fork: pr.Fork, HeadOwner: pr.HeadOwner,
+			Url: pr.URL, Review: pr.Review,
+		})
+	}
+	// A host that lists none still names the one it picked.
+	if len(res.Prs) == 0 && fb.HasPR && fb.PRNumber > 0 {
+		res.Prs = []*hostapi.ForgeBranchPullRequest{{Number: fb.PRNumber, Title: fb.PRTitle, State: fb.PRState, Checks: fb.PRChecks}}
+	}
+	return res, nil
 }
 
 // runNumber32 is a run's ID as the 32-bit run_number carries it: 0 when it

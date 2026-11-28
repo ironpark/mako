@@ -1020,6 +1020,32 @@ export async function evaluateAutoFix(s, ctx, mako, opts = {}) {
   }
 }
 
+// evaluateOtherPRs looks at the branch's pull requests other than the one
+// the panel acts on, each through its own Auto-fix record, as
+// evaluateAutoFix looks at that one: those on are fixed, and closed once
+// merged or closed. The one the forge picked for the branch is turned on by
+// autofix_default as when the panel shows it. The panel's own record stays
+// the one it shows.
+export async function evaluateOtherPRs(s, ctx, mako, opts = {}) {
+  const f = s && s.forge;
+  const prs = f && Array.isArray(f.prs) ? f.prs : [];
+  if (prs.length < 2 || !autoFixAvailable(ctx)) return;
+  for (const pr of prs) {
+    if (!pr || !pr.number || pr.number === f.prNumber) continue;
+    const other = {
+      status: s.status,
+      forge: { ...f, hasPr: true, prNumber: pr.number, prTitle: pr.title, prState: pr.state, prChecks: pr.checks },
+      autofix: null,
+    };
+    const rec = await loadAutoFixState(other, ctx, mako, pr.number, {
+      applyDefault: isPrOpen(pr.state) && pr.number === f.primaryNumber,
+    });
+    if (rec && (rec.enabled || rec.inFlight)) {
+      await evaluateAutoFix(other, ctx, mako, { manual: false, fresh: Boolean(opts.fresh) });
+    }
+  }
+}
+
 async function evaluate(rec, s, ctx, mako, manual, fresh) {
   const f = s.forge;
   const now = Date.now();

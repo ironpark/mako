@@ -259,6 +259,9 @@ func (p gPR) proto(kind string) *protocol.ForgeItem {
 		Updated: protocol.Time(p.Updated), Head: p.Head.Ref, Base: p.Base.Ref, HeadOid: p.Head.SHA,
 		Draft: p.Draft, // titled as the server takes a draft's
 	}
+	if o, _, ok := ownerRepo(p.Head.Repo.FullName); ok {
+		it.HeadOwner = o
+	}
 	for _, l := range p.Labels {
 		it.Labels = append(it.Labels, l.Name)
 	}
@@ -325,7 +328,16 @@ func (g *gitea) list(ctx context.Context, r *protocol.ForgeList) (*protocol.Forg
 			return nil, err
 		}
 		if branch != "" {
-			if p, ok := g.matchBranchPR(r.GetRoot(), branch, prs); ok {
+			p, linked, ok := g.matchBranchPRs(r.GetRoot(), branch, prs, r.GetAllPrs())
+			switch {
+			case !ok:
+			case r.GetAllPrs():
+				others := make([]*protocol.ForgeItem, 0, len(linked))
+				for _, l := range linked {
+					others = append(others, g.prItem(l))
+				}
+				out.Items = branchPRList(g.prItem(p), others, r.GetMax())
+			default:
 				out.Items = append(out.Items, g.prItem(p))
 			}
 			break
@@ -601,19 +613,32 @@ func (g *gitea) remoteOwner(root, remote string, push bool) string {
 	return g.urlOwner(remoteConfigURL(root, remote, push))
 }
 
-func (g *gitea) matchBranchPR(root, branch string, prs []gPR) (gPR, bool) {
+// matchBranchPRs is the pull request of branch among prs: the one of its
+// pull ref, else, of each head branch the branch may be pushed as, an open
+// one before others, of the remote configured for it, tracked, this
+// repository's, or a configured fork's. With all, it is also every one
+// linked to the branch the same way, never a stranger's.
+func (g *gitea) matchBranchPRs(root, branch string, prs []gPR, all bool) (gPR, []gPR, bool) {
 	if root == "" {
+		var (
+			picked gPR
+			found  bool
+			linked []gPR
+		)
 		for _, p := range prs {
 			if p.Head.Ref == branch && g.own(p) {
-				return p, true
+				if !found {
+					picked, found = p, true
+				}
+				linked = append(linked, p)
 			}
 		}
-		return gPR{}, false
+		return picked, linked, found
 	}
 	if n, ok := pullRef(gitstat.Config(root, "branch", branch, "merge")); ok {
 		for _, p := range prs {
 			if p.Number == n {
-				return p, true
+				return p, nil, true
 			}
 		}
 	}
@@ -631,6 +656,34 @@ func (g *gitea) matchBranchPR(root, branch string, prs []gPR) (gPR, bool) {
 			return o
 		}
 		return ""
+	}
+
+	tracked := func(head string) (forks []string, sameRepo bool) {
+		for _, r := range gitstat.RemoteTrackingRemotes(root, head) {
+			o := g.remoteOwner(root, r, false)
+			if o == "" {
+				continue
+			}
+			if strings.EqualFold(o, g.owner) {
+				sameRepo = true
+			} else if !hasOwner(forks, o) {
+				forks = append(forks, o)
+			}
+		}
+		return forks, sameRepo
+	}
+
+	// linkedTo says p is of the branch as pick would take it, were it the
+	// only one.
+	linkedTo := func(p gPR, head, explicitOwner string) bool {
+		switch {
+		case explicitOwner != "" && !strings.EqualFold(explicitOwner, g.owner):
+			return !g.own(p) && strings.EqualFold(headOwner(p), explicitOwner)
+		case explicitOwner != "" || g.own(p):
+			return g.own(p)
+		}
+		forks, _ := tracked(head)
+		return hasOwner(forks, headOwner(p)) || hasOwner(forkOwners, headOwner(p))
 	}
 
 	pick := func(pool []gPR, head, explicitOwner string) (gPR, bool) {
@@ -653,19 +706,7 @@ func (g *gitea) matchBranchPR(root, branch string, prs []gPR) (gPR, bool) {
 			}
 			return gPR{}, false
 		}
-		var trackedForkOwners []string
-		trackedSameRepo := false
-		for _, r := range gitstat.RemoteTrackingRemotes(root, head) {
-			o := g.remoteOwner(root, r, false)
-			if o == "" {
-				continue
-			}
-			if strings.EqualFold(o, g.owner) {
-				trackedSameRepo = true
-			} else if !hasOwner(trackedForkOwners, o) {
-				trackedForkOwners = append(trackedForkOwners, o)
-			}
-		}
+		trackedForkOwners, trackedSameRepo := tracked(head)
 		if len(trackedForkOwners) > 0 {
 			for _, p := range pool {
 				if !g.own(p) && hasOwner(trackedForkOwners, headOwner(p)) {
@@ -695,8 +736,11 @@ func (g *gitea) matchBranchPR(root, branch string, prs []gPR) (gPR, bool) {
 		return gPR{}, false
 	}
 
-	var fallbackClosed gPR
-	hasClosed := false
+	var (
+		fallbackClosed, picked gPR
+		hasClosed, hasPicked   bool
+		linked                 []gPR
+	)
 	for _, cand := range lookups {
 		var openPRs, otherPRs []gPR
 		for _, p := range prs {
@@ -709,8 +753,20 @@ func (g *gitea) matchBranchPR(root, branch string, prs []gPR) (gPR, bool) {
 				otherPRs = append(otherPRs, p)
 			}
 		}
-		if p, ok := pick(openPRs, cand.head, cand.explicitOwner); ok {
-			return p, true
+		if all {
+			for _, p := range slices.Concat(openPRs, otherPRs) {
+				if linkedTo(p, cand.head, cand.explicitOwner) {
+					linked = append(linked, p)
+				}
+			}
+		}
+		if !hasPicked {
+			if p, ok := pick(openPRs, cand.head, cand.explicitOwner); ok {
+				picked, hasPicked = p, true
+				if !all {
+					break
+				}
+			}
 		}
 		if !hasClosed {
 			if p, ok := pick(otherPRs, cand.head, cand.explicitOwner); ok {
@@ -718,7 +774,10 @@ func (g *gitea) matchBranchPR(root, branch string, prs []gPR) (gPR, bool) {
 			}
 		}
 	}
-	return fallbackClosed, hasClosed
+	if hasPicked {
+		return picked, linked, true
+	}
+	return fallbackClosed, linked, hasClosed
 }
 
 // fetchHead fetches pull request n's head from the remote, and returns

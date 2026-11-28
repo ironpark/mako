@@ -56,7 +56,9 @@ type GitHost interface {
 }
 
 // ForgeBranch is the pull request and CI status summary of a branch on its
-// forge, backing ForgeService.BranchStatus.
+// forge, backing ForgeService.BranchStatus. The PR fields are of the pull
+// request picked for the branch; PRs are every pull request of the branch,
+// that one first.
 type ForgeBranch struct {
 	Forge     string
 	HasPR     bool
@@ -64,11 +66,28 @@ type ForgeBranch struct {
 	PRTitle   string
 	PRState   string
 	PRChecks  string
+	PRs       []ForgeBranchPR
 	Runs      int32
 	RunsState string
 	// RunID is the run's ID, past 32 bits on GitHub.
 	RunID   int64
 	RunHead string
+}
+
+// ForgeBranchPR is one pull request of a branch, as ForgeBranch lists it.
+type ForgeBranchPR struct {
+	Number    int32
+	Title     string
+	State     string // OPEN, CLOSED or MERGED
+	Checks    string // success, failure, pending or ""
+	Draft     bool
+	Base      string
+	Head      string
+	Author    string
+	Fork      bool
+	HeadOwner string
+	URL       string
+	Review    string // APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED or ""
 }
 
 // ForgeCheck is one CI check run or commit status on a pull request.

@@ -14,6 +14,11 @@ export function initialState() {
     forgeBranch: "",
     forgeAt: 0,
     forgeForce: false,
+    // prPick is the number of the branch's pull request the user picked
+    // to act on, 0 for the one the forge picked for the branch; prsOpen
+    // shows the list of the branch's pull requests when it has several.
+    prPick: 0,
+    prsOpen: true,
     // autofix is the pull request's Auto-fix record, shared with the other
     // panels of the folder (autofix.js).
     autofix: null,
@@ -88,9 +93,74 @@ export function resetForNewRepo(s, nextRoot) {
   s.forgeBranch = "";
   s.forgeAt = 0;
   s.forgeForce = false;
+  s.prPick = 0;
   s.autofix = null;
   s.commit = { hash: "", info: null, loading: false, err: "" };
   s.dialog = null;
+}
+
+// normalizePRs is the pull requests of a branch status, the one picked for
+// the branch first: its prs, or, from a host that lists none, the one its
+// pr fields describe.
+export function normalizePRs(res) {
+  const out = [];
+  const list = res && Array.isArray(res.prs) ? res.prs : [];
+  for (const p of list) {
+    const number = Number(p && p.number) || 0;
+    if (!number || out.some((x) => x.number === number)) continue;
+    out.push({
+      number,
+      title: String(p.title || ""),
+      state: String(p.state || "").toUpperCase(),
+      checks: String(p.checks || ""),
+      draft: Boolean(p.draft),
+      base: String(p.base || ""),
+      head: String(p.head || ""),
+      author: String(p.author || ""),
+      fork: Boolean(p.fork),
+      headOwner: String(p.headOwner || ""),
+      url: String(p.url || ""),
+      review: String(p.review || "").toUpperCase(),
+    });
+  }
+  const primary = Number(res && res.prNumber) || 0;
+  if (res && res.hasPr && primary > 0 && !out.some((x) => x.number === primary)) {
+    out.unshift({
+      number: primary,
+      title: String(res.prTitle || ""),
+      state: String(res.prState || "").toUpperCase(),
+      checks: String(res.prChecks || ""),
+      draft: false,
+      base: "",
+      head: "",
+      author: "",
+      fork: false,
+      headOwner: "",
+      url: "",
+      review: "",
+    });
+  }
+  return out;
+}
+
+// applyPRPick points the forge status's pr fields at the pull request the
+// user picked, while the branch still has it; else at the one picked for
+// the branch, and forgets the pick.
+export function applyPRPick(s) {
+  const f = s && s.forge;
+  if (!f) return;
+  const prs = Array.isArray(f.prs) ? f.prs : [];
+  let pr = prs.find((p) => p.number === s.prPick);
+  if (!pr) {
+    s.prPick = 0;
+    pr = prs[0];
+  }
+  if (!pr) return;
+  f.hasPr = true;
+  f.prNumber = pr.number;
+  f.prTitle = pr.title;
+  f.prState = pr.state;
+  f.prChecks = pr.checks;
 }
 
 // pickedCount returns how many changed files are included in the next commit.
