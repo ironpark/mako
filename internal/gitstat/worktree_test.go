@@ -19,13 +19,14 @@ func TestWorktreeLifecycle(t *testing.T) {
 	run("add", "-A")
 	run("commit", "-q", "-m", "first")
 
-	if _, _, _, err := AddWorktree(ctx, root, "-x", ""); err == nil {
+	if _, err := AddWorktree(ctx, root, NewWorktree{Branch: "-x"}); err == nil {
 		t.Fatal("an option taken for a branch")
 	}
-	repo, path, made, err := AddWorktree(ctx, root, "feat/x", "main")
+	wt, err := AddWorktree(ctx, root, NewWorktree{Branch: "feat/x", Start: "main"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	repo, path, made := wt.Repo, wt.Path, wt.Branch
 	if made != "feat/x" || repo != root && !sameDir(repo, root) || filepath.Base(path) != "feat-x" || filepath.Base(filepath.Dir(path)) != filepath.Base(root)+".worktrees" {
 		t.Fatalf("repo %s path %s branch %s", repo, path, made)
 	}
@@ -83,10 +84,11 @@ func TestForcedRemoveTakesChangesAndUnmergedBranch(t *testing.T) {
 	write(t, root, "a.txt", "one\n")
 	run("add", "-A")
 	run("commit", "-q", "-m", "first")
-	repo, path, made, err := AddWorktree(ctx, root, "race/lost", "main")
+	wt, err := AddWorktree(ctx, root, NewWorktree{Branch: "race/lost", Start: "main"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	repo, path, made := wt.Repo, wt.Path, wt.Branch
 	t.Cleanup(func() { os.RemoveAll(filepath.Dir(path)) })
 
 	// A commit main does not have, an edit and a new file left in it.
@@ -120,10 +122,11 @@ func TestWorktreeWithoutBranchIsNamedAfterRepo(t *testing.T) {
 	named := regexp.MustCompile(`^` + regexp.QuoteMeta(branchStem(filepath.Base(root))) + `-[0-9a-z]{6}$`)
 	seen := map[string]bool{}
 	for range 2 {
-		_, path, made, err := AddWorktree(ctx, root, "", "main")
+		wt, err := AddWorktree(ctx, root, NewWorktree{Start: "main"})
 		if err != nil {
 			t.Fatal(err)
 		}
+		path, made := wt.Path, wt.Branch
 		t.Cleanup(func() { os.RemoveAll(filepath.Dir(path)) })
 		if !named.MatchString(made) || filepath.Base(path) != made || Branch(path) != made || seen[made] {
 			t.Fatalf("branch %q path %s", made, path)
