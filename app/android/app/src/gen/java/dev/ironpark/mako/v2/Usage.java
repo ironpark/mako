@@ -28,7 +28,7 @@ public  final class Usage extends
   public static final int INPUT_FIELD_NUMBER = 1;
   private long input_;
   /**
-   * <code>int64 input = 1 [json_name = "input"];</code>
+   * <code>int64 input = 1;</code>
    * @return The input.
    */
   @java.lang.Override
@@ -36,7 +36,7 @@ public  final class Usage extends
     return input_;
   }
   /**
-   * <code>int64 input = 1 [json_name = "input"];</code>
+   * <code>int64 input = 1;</code>
    * @param value The input to set.
    */
   private void setInput(long value) {
@@ -44,7 +44,7 @@ public  final class Usage extends
     input_ = value;
   }
   /**
-   * <code>int64 input = 1 [json_name = "input"];</code>
+   * <code>int64 input = 1;</code>
    */
   private void clearInput() {
 
@@ -54,7 +54,7 @@ public  final class Usage extends
   public static final int CACHED_INPUT_FIELD_NUMBER = 2;
   private long cachedInput_;
   /**
-   * <code>int64 cached_input = 2 [json_name = "cachedInput"];</code>
+   * <code>int64 cached_input = 2;</code>
    * @return The cachedInput.
    */
   @java.lang.Override
@@ -62,7 +62,7 @@ public  final class Usage extends
     return cachedInput_;
   }
   /**
-   * <code>int64 cached_input = 2 [json_name = "cachedInput"];</code>
+   * <code>int64 cached_input = 2;</code>
    * @param value The cachedInput to set.
    */
   private void setCachedInput(long value) {
@@ -70,7 +70,7 @@ public  final class Usage extends
     cachedInput_ = value;
   }
   /**
-   * <code>int64 cached_input = 2 [json_name = "cachedInput"];</code>
+   * <code>int64 cached_input = 2;</code>
    */
   private void clearCachedInput() {
 
@@ -80,7 +80,7 @@ public  final class Usage extends
   public static final int OUTPUT_FIELD_NUMBER = 3;
   private long output_;
   /**
-   * <code>int64 output = 3 [json_name = "output"];</code>
+   * <code>int64 output = 3;</code>
    * @return The output.
    */
   @java.lang.Override
@@ -88,7 +88,7 @@ public  final class Usage extends
     return output_;
   }
   /**
-   * <code>int64 output = 3 [json_name = "output"];</code>
+   * <code>int64 output = 3;</code>
    * @param value The output to set.
    */
   private void setOutput(long value) {
@@ -96,7 +96,7 @@ public  final class Usage extends
     output_ = value;
   }
   /**
-   * <code>int64 output = 3 [json_name = "output"];</code>
+   * <code>int64 output = 3;</code>
    */
   private void clearOutput() {
 
@@ -106,7 +106,7 @@ public  final class Usage extends
   public static final int CONTEXT_FIELD_NUMBER = 4;
   private long context_;
   /**
-   * <code>int64 context = 4 [json_name = "context"];</code>
+   * <code>int64 context = 4;</code>
    * @return The context.
    */
   @java.lang.Override
@@ -114,7 +114,7 @@ public  final class Usage extends
     return context_;
   }
   /**
-   * <code>int64 context = 4 [json_name = "context"];</code>
+   * <code>int64 context = 4;</code>
    * @param value The context to set.
    */
   private void setContext(long value) {
@@ -122,7 +122,7 @@ public  final class Usage extends
     context_ = value;
   }
   /**
-   * <code>int64 context = 4 [json_name = "context"];</code>
+   * <code>int64 context = 4;</code>
    */
   private void clearContext() {
 
@@ -132,7 +132,7 @@ public  final class Usage extends
   public static final int WINDOW_FIELD_NUMBER = 5;
   private long window_;
   /**
-   * <code>int64 window = 5 [json_name = "window"];</code>
+   * <code>int64 window = 5;</code>
    * @return The window.
    */
   @java.lang.Override
@@ -140,7 +140,7 @@ public  final class Usage extends
     return window_;
   }
   /**
-   * <code>int64 window = 5 [json_name = "window"];</code>
+   * <code>int64 window = 5;</code>
    * @param value The window to set.
    */
   private void setWindow(long value) {
@@ -148,7 +148,7 @@ public  final class Usage extends
     window_ = value;
   }
   /**
-   * <code>int64 window = 5 [json_name = "window"];</code>
+   * <code>int64 window = 5;</code>
    */
   private void clearWindow() {
 
@@ -162,7 +162,7 @@ public  final class Usage extends
    * the shortest window first
    * </pre>
    *
-   * <code>repeated .mako.v2.RateLimit limits = 6 [json_name = "limits"];</code>
+   * <code>repeated .mako.v2.RateLimit limits = 6;</code>
    */
   @java.lang.Override
   public java.util.List<dev.ironpark.mako.v2.RateLimit> getLimitsList() {
@@ -173,7 +173,7 @@ public  final class Usage extends
    * the shortest window first
    * </pre>
    *
-   * <code>repeated .mako.v2.RateLimit limits = 6 [json_name = "limits"];</code>
+   * <code>repeated .mako.v2.RateLimit limits = 6;</code>
    */
   public java.util.List<? extends dev.ironpark.mako.v2.RateLimitOrBuilder> 
       getLimitsOrBuilderList() {
@@ -184,7 +184,7 @@ public  final class Usage extends
    * the shortest window first
    * </pre>
    *
-   * <code>repeated .mako.v2.RateLimit limits = 6 [json_name = "limits"];</code>
+   * <code>repeated .mako.v2.RateLimit limits = 6;</code>
    */
   @java.lang.Override
   public int getLimitsCount() {
@@ -195,7 +195,7 @@ public  final class Usage extends
    * the shortest window first
    * </pre>
    *
-   * <code>repeated .mako.v2.RateLimit limits = 6 [json_name = "limits"];</code>
+   * <code>repeated .mako.v2.RateLimit limits = 6;</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.RateLimit getLimits(int index) {
@@ -206,7 +206,7 @@ public  final class Usage extends
    * the shortest window first
    * </pre>
    *
-   * <code>repeated .mako.v2.RateLimit limits = 6 [json_name = "limits"];</code>
+   * <code>repeated .mako.v2.RateLimit limits = 6;</code>
    */
   public dev.ironpark.mako.v2.RateLimitOrBuilder getLimitsOrBuilder(
       int index) {
@@ -225,7 +225,7 @@ public  final class Usage extends
    * the shortest window first
    * </pre>
    *
-   * <code>repeated .mako.v2.RateLimit limits = 6 [json_name = "limits"];</code>
+   * <code>repeated .mako.v2.RateLimit limits = 6;</code>
    */
   private void setLimits(
       int index, dev.ironpark.mako.v2.RateLimit value) {
@@ -238,7 +238,7 @@ public  final class Usage extends
    * the shortest window first
    * </pre>
    *
-   * <code>repeated .mako.v2.RateLimit limits = 6 [json_name = "limits"];</code>
+   * <code>repeated .mako.v2.RateLimit limits = 6;</code>
    */
   private void addLimits(dev.ironpark.mako.v2.RateLimit value) {
     java.util.Objects.requireNonNull(value);
@@ -250,7 +250,7 @@ public  final class Usage extends
    * the shortest window first
    * </pre>
    *
-   * <code>repeated .mako.v2.RateLimit limits = 6 [json_name = "limits"];</code>
+   * <code>repeated .mako.v2.RateLimit limits = 6;</code>
    */
   private void addLimits(
       int index, dev.ironpark.mako.v2.RateLimit value) {
@@ -263,7 +263,7 @@ public  final class Usage extends
    * the shortest window first
    * </pre>
    *
-   * <code>repeated .mako.v2.RateLimit limits = 6 [json_name = "limits"];</code>
+   * <code>repeated .mako.v2.RateLimit limits = 6;</code>
    */
   private void addAllLimits(
       java.lang.Iterable<? extends dev.ironpark.mako.v2.RateLimit> values) {
@@ -276,7 +276,7 @@ public  final class Usage extends
    * the shortest window first
    * </pre>
    *
-   * <code>repeated .mako.v2.RateLimit limits = 6 [json_name = "limits"];</code>
+   * <code>repeated .mako.v2.RateLimit limits = 6;</code>
    */
   private void clearLimits() {
     limits_ = emptyProtobufList();
@@ -286,7 +286,7 @@ public  final class Usage extends
    * the shortest window first
    * </pre>
    *
-   * <code>repeated .mako.v2.RateLimit limits = 6 [json_name = "limits"];</code>
+   * <code>repeated .mako.v2.RateLimit limits = 6;</code>
    */
   private void removeLimits(int index) {
     ensureLimitsIsMutable();
@@ -301,7 +301,7 @@ public  final class Usage extends
    * agent names them: "claude-opus-5-5", "high"; "" where it says none.
    * </pre>
    *
-   * <code>string model = 7 [json_name = "model"];</code>
+   * <code>string model = 7;</code>
    * @return The model.
    */
   @java.lang.Override
@@ -314,7 +314,7 @@ public  final class Usage extends
    * agent names them: "claude-opus-5-5", "high"; "" where it says none.
    * </pre>
    *
-   * <code>string model = 7 [json_name = "model"];</code>
+   * <code>string model = 7;</code>
    * @return The bytes for model.
    */
   @java.lang.Override
@@ -328,7 +328,7 @@ public  final class Usage extends
    * agent names them: "claude-opus-5-5", "high"; "" where it says none.
    * </pre>
    *
-   * <code>string model = 7 [json_name = "model"];</code>
+   * <code>string model = 7;</code>
    * @param value The model to set.
    */
   private void setModel(
@@ -343,7 +343,7 @@ public  final class Usage extends
    * agent names them: "claude-opus-5-5", "high"; "" where it says none.
    * </pre>
    *
-   * <code>string model = 7 [json_name = "model"];</code>
+   * <code>string model = 7;</code>
    */
   private void clearModel() {
 
@@ -355,7 +355,7 @@ public  final class Usage extends
    * agent names them: "claude-opus-5-5", "high"; "" where it says none.
    * </pre>
    *
-   * <code>string model = 7 [json_name = "model"];</code>
+   * <code>string model = 7;</code>
    * @param value The bytes for model to set.
    */
   private void setModelBytes(
@@ -368,7 +368,7 @@ public  final class Usage extends
   public static final int EFFORT_FIELD_NUMBER = 8;
   private java.lang.String effort_;
   /**
-   * <code>string effort = 8 [json_name = "effort"];</code>
+   * <code>string effort = 8;</code>
    * @return The effort.
    */
   @java.lang.Override
@@ -376,7 +376,7 @@ public  final class Usage extends
     return effort_;
   }
   /**
-   * <code>string effort = 8 [json_name = "effort"];</code>
+   * <code>string effort = 8;</code>
    * @return The bytes for effort.
    */
   @java.lang.Override
@@ -385,7 +385,7 @@ public  final class Usage extends
     return com.google.protobuf.ByteString.copyFromUtf8(effort_);
   }
   /**
-   * <code>string effort = 8 [json_name = "effort"];</code>
+   * <code>string effort = 8;</code>
    * @param value The effort to set.
    */
   private void setEffort(
@@ -395,14 +395,14 @@ public  final class Usage extends
     effort_ = value;
   }
   /**
-   * <code>string effort = 8 [json_name = "effort"];</code>
+   * <code>string effort = 8;</code>
    */
   private void clearEffort() {
 
     effort_ = getDefaultInstance().getEffort();
   }
   /**
-   * <code>string effort = 8 [json_name = "effort"];</code>
+   * <code>string effort = 8;</code>
    * @param value The bytes for effort to set.
    */
   private void setEffortBytes(
@@ -421,7 +421,7 @@ public  final class Usage extends
    * "bypassPermissions"; "" where it says none.
    * </pre>
    *
-   * <code>string permission_mode = 9 [json_name = "permissionMode"];</code>
+   * <code>string permission_mode = 9;</code>
    * @return The permissionMode.
    */
   @java.lang.Override
@@ -435,7 +435,7 @@ public  final class Usage extends
    * "bypassPermissions"; "" where it says none.
    * </pre>
    *
-   * <code>string permission_mode = 9 [json_name = "permissionMode"];</code>
+   * <code>string permission_mode = 9;</code>
    * @return The bytes for permissionMode.
    */
   @java.lang.Override
@@ -450,7 +450,7 @@ public  final class Usage extends
    * "bypassPermissions"; "" where it says none.
    * </pre>
    *
-   * <code>string permission_mode = 9 [json_name = "permissionMode"];</code>
+   * <code>string permission_mode = 9;</code>
    * @param value The permissionMode to set.
    */
   private void setPermissionMode(
@@ -466,7 +466,7 @@ public  final class Usage extends
    * "bypassPermissions"; "" where it says none.
    * </pre>
    *
-   * <code>string permission_mode = 9 [json_name = "permissionMode"];</code>
+   * <code>string permission_mode = 9;</code>
    */
   private void clearPermissionMode() {
 
@@ -479,7 +479,7 @@ public  final class Usage extends
    * "bypassPermissions"; "" where it says none.
    * </pre>
    *
-   * <code>string permission_mode = 9 [json_name = "permissionMode"];</code>
+   * <code>string permission_mode = 9;</code>
    * @param value The bytes for permissionMode to set.
    */
   private void setPermissionModeBytes(
@@ -496,7 +496,7 @@ public  final class Usage extends
    * cost_usd is the estimated spend in US dollars when the agent reports one.
    * </pre>
    *
-   * <code>double cost_usd = 10 [json_name = "costUsd"];</code>
+   * <code>double cost_usd = 10;</code>
    * @return The costUsd.
    */
   @java.lang.Override
@@ -508,7 +508,7 @@ public  final class Usage extends
    * cost_usd is the estimated spend in US dollars when the agent reports one.
    * </pre>
    *
-   * <code>double cost_usd = 10 [json_name = "costUsd"];</code>
+   * <code>double cost_usd = 10;</code>
    * @param value The costUsd to set.
    */
   private void setCostUsd(double value) {
@@ -520,7 +520,7 @@ public  final class Usage extends
    * cost_usd is the estimated spend in US dollars when the agent reports one.
    * </pre>
    *
-   * <code>double cost_usd = 10 [json_name = "costUsd"];</code>
+   * <code>double cost_usd = 10;</code>
    */
   private void clearCostUsd() {
 
@@ -535,7 +535,7 @@ public  final class Usage extends
    * known (revision 52).
    * </pre>
    *
-   * <code>optional bool fast_mode = 11 [json_name = "fastMode"];</code>
+   * <code>optional bool fast_mode = 11;</code>
    * @return Whether the fastMode field is set.
    */
   @java.lang.Override
@@ -548,7 +548,7 @@ public  final class Usage extends
    * known (revision 52).
    * </pre>
    *
-   * <code>optional bool fast_mode = 11 [json_name = "fastMode"];</code>
+   * <code>optional bool fast_mode = 11;</code>
    * @return The fastMode.
    */
   @java.lang.Override
@@ -561,7 +561,7 @@ public  final class Usage extends
    * known (revision 52).
    * </pre>
    *
-   * <code>optional bool fast_mode = 11 [json_name = "fastMode"];</code>
+   * <code>optional bool fast_mode = 11;</code>
    * @param value The fastMode to set.
    */
   private void setFastMode(boolean value) {
@@ -574,7 +574,7 @@ public  final class Usage extends
    * known (revision 52).
    * </pre>
    *
-   * <code>optional bool fast_mode = 11 [json_name = "fastMode"];</code>
+   * <code>optional bool fast_mode = 11;</code>
    */
   private void clearFastMode() {
     bitField0_ = (bitField0_ & ~0x00000001);
@@ -683,7 +683,7 @@ public  final class Usage extends
 
 
     /**
-     * <code>int64 input = 1 [json_name = "input"];</code>
+     * <code>int64 input = 1;</code>
      * @return The input.
      */
     @java.lang.Override
@@ -691,7 +691,7 @@ public  final class Usage extends
       return instance.getInput();
     }
     /**
-     * <code>int64 input = 1 [json_name = "input"];</code>
+     * <code>int64 input = 1;</code>
      * @param value The input to set.
      * @return This builder for chaining.
      */
@@ -701,7 +701,7 @@ public  final class Usage extends
       return this;
     }
     /**
-     * <code>int64 input = 1 [json_name = "input"];</code>
+     * <code>int64 input = 1;</code>
      * @return This builder for chaining.
      */
     public Builder clearInput() {
@@ -711,7 +711,7 @@ public  final class Usage extends
     }
 
     /**
-     * <code>int64 cached_input = 2 [json_name = "cachedInput"];</code>
+     * <code>int64 cached_input = 2;</code>
      * @return The cachedInput.
      */
     @java.lang.Override
@@ -719,7 +719,7 @@ public  final class Usage extends
       return instance.getCachedInput();
     }
     /**
-     * <code>int64 cached_input = 2 [json_name = "cachedInput"];</code>
+     * <code>int64 cached_input = 2;</code>
      * @param value The cachedInput to set.
      * @return This builder for chaining.
      */
@@ -729,7 +729,7 @@ public  final class Usage extends
       return this;
     }
     /**
-     * <code>int64 cached_input = 2 [json_name = "cachedInput"];</code>
+     * <code>int64 cached_input = 2;</code>
      * @return This builder for chaining.
      */
     public Builder clearCachedInput() {
@@ -739,7 +739,7 @@ public  final class Usage extends
     }
 
     /**
-     * <code>int64 output = 3 [json_name = "output"];</code>
+     * <code>int64 output = 3;</code>
      * @return The output.
      */
     @java.lang.Override
@@ -747,7 +747,7 @@ public  final class Usage extends
       return instance.getOutput();
     }
     /**
-     * <code>int64 output = 3 [json_name = "output"];</code>
+     * <code>int64 output = 3;</code>
      * @param value The output to set.
      * @return This builder for chaining.
      */
@@ -757,7 +757,7 @@ public  final class Usage extends
       return this;
     }
     /**
-     * <code>int64 output = 3 [json_name = "output"];</code>
+     * <code>int64 output = 3;</code>
      * @return This builder for chaining.
      */
     public Builder clearOutput() {
@@ -767,7 +767,7 @@ public  final class Usage extends
     }
 
     /**
-     * <code>int64 context = 4 [json_name = "context"];</code>
+     * <code>int64 context = 4;</code>
      * @return The context.
      */
     @java.lang.Override
@@ -775,7 +775,7 @@ public  final class Usage extends
       return instance.getContext();
     }
     /**
-     * <code>int64 context = 4 [json_name = "context"];</code>
+     * <code>int64 context = 4;</code>
      * @param value The context to set.
      * @return This builder for chaining.
      */
@@ -785,7 +785,7 @@ public  final class Usage extends
       return this;
     }
     /**
-     * <code>int64 context = 4 [json_name = "context"];</code>
+     * <code>int64 context = 4;</code>
      * @return This builder for chaining.
      */
     public Builder clearContext() {
@@ -795,7 +795,7 @@ public  final class Usage extends
     }
 
     /**
-     * <code>int64 window = 5 [json_name = "window"];</code>
+     * <code>int64 window = 5;</code>
      * @return The window.
      */
     @java.lang.Override
@@ -803,7 +803,7 @@ public  final class Usage extends
       return instance.getWindow();
     }
     /**
-     * <code>int64 window = 5 [json_name = "window"];</code>
+     * <code>int64 window = 5;</code>
      * @param value The window to set.
      * @return This builder for chaining.
      */
@@ -813,7 +813,7 @@ public  final class Usage extends
       return this;
     }
     /**
-     * <code>int64 window = 5 [json_name = "window"];</code>
+     * <code>int64 window = 5;</code>
      * @return This builder for chaining.
      */
     public Builder clearWindow() {
@@ -827,7 +827,7 @@ public  final class Usage extends
      * the shortest window first
      * </pre>
      *
-     * <code>repeated .mako.v2.RateLimit limits = 6 [json_name = "limits"];</code>
+     * <code>repeated .mako.v2.RateLimit limits = 6;</code>
      */
     @java.lang.Override
     public java.util.List<dev.ironpark.mako.v2.RateLimit> getLimitsList() {
@@ -839,7 +839,7 @@ public  final class Usage extends
      * the shortest window first
      * </pre>
      *
-     * <code>repeated .mako.v2.RateLimit limits = 6 [json_name = "limits"];</code>
+     * <code>repeated .mako.v2.RateLimit limits = 6;</code>
      */
     @java.lang.Override
     public int getLimitsCount() {
@@ -849,7 +849,7 @@ public  final class Usage extends
      * the shortest window first
      * </pre>
      *
-     * <code>repeated .mako.v2.RateLimit limits = 6 [json_name = "limits"];</code>
+     * <code>repeated .mako.v2.RateLimit limits = 6;</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.RateLimit getLimits(int index) {
@@ -860,7 +860,7 @@ public  final class Usage extends
      * the shortest window first
      * </pre>
      *
-     * <code>repeated .mako.v2.RateLimit limits = 6 [json_name = "limits"];</code>
+     * <code>repeated .mako.v2.RateLimit limits = 6;</code>
      */
     public Builder setLimits(
         int index, dev.ironpark.mako.v2.RateLimit value) {
@@ -873,7 +873,7 @@ public  final class Usage extends
      * the shortest window first
      * </pre>
      *
-     * <code>repeated .mako.v2.RateLimit limits = 6 [json_name = "limits"];</code>
+     * <code>repeated .mako.v2.RateLimit limits = 6;</code>
      */
     public Builder setLimits(
         int index, dev.ironpark.mako.v2.RateLimit.Builder builderForValue) {
@@ -887,7 +887,7 @@ public  final class Usage extends
      * the shortest window first
      * </pre>
      *
-     * <code>repeated .mako.v2.RateLimit limits = 6 [json_name = "limits"];</code>
+     * <code>repeated .mako.v2.RateLimit limits = 6;</code>
      */
     public Builder addLimits(dev.ironpark.mako.v2.RateLimit value) {
       copyOnWrite();
@@ -899,7 +899,7 @@ public  final class Usage extends
      * the shortest window first
      * </pre>
      *
-     * <code>repeated .mako.v2.RateLimit limits = 6 [json_name = "limits"];</code>
+     * <code>repeated .mako.v2.RateLimit limits = 6;</code>
      */
     public Builder addLimits(
         int index, dev.ironpark.mako.v2.RateLimit value) {
@@ -912,7 +912,7 @@ public  final class Usage extends
      * the shortest window first
      * </pre>
      *
-     * <code>repeated .mako.v2.RateLimit limits = 6 [json_name = "limits"];</code>
+     * <code>repeated .mako.v2.RateLimit limits = 6;</code>
      */
     public Builder addLimits(
         dev.ironpark.mako.v2.RateLimit.Builder builderForValue) {
@@ -925,7 +925,7 @@ public  final class Usage extends
      * the shortest window first
      * </pre>
      *
-     * <code>repeated .mako.v2.RateLimit limits = 6 [json_name = "limits"];</code>
+     * <code>repeated .mako.v2.RateLimit limits = 6;</code>
      */
     public Builder addLimits(
         int index, dev.ironpark.mako.v2.RateLimit.Builder builderForValue) {
@@ -939,7 +939,7 @@ public  final class Usage extends
      * the shortest window first
      * </pre>
      *
-     * <code>repeated .mako.v2.RateLimit limits = 6 [json_name = "limits"];</code>
+     * <code>repeated .mako.v2.RateLimit limits = 6;</code>
      */
     public Builder addAllLimits(
         java.lang.Iterable<? extends dev.ironpark.mako.v2.RateLimit> values) {
@@ -952,7 +952,7 @@ public  final class Usage extends
      * the shortest window first
      * </pre>
      *
-     * <code>repeated .mako.v2.RateLimit limits = 6 [json_name = "limits"];</code>
+     * <code>repeated .mako.v2.RateLimit limits = 6;</code>
      */
     public Builder clearLimits() {
       copyOnWrite();
@@ -964,7 +964,7 @@ public  final class Usage extends
      * the shortest window first
      * </pre>
      *
-     * <code>repeated .mako.v2.RateLimit limits = 6 [json_name = "limits"];</code>
+     * <code>repeated .mako.v2.RateLimit limits = 6;</code>
      */
     public Builder removeLimits(int index) {
       copyOnWrite();
@@ -978,7 +978,7 @@ public  final class Usage extends
      * agent names them: "claude-opus-5-5", "high"; "" where it says none.
      * </pre>
      *
-     * <code>string model = 7 [json_name = "model"];</code>
+     * <code>string model = 7;</code>
      * @return The model.
      */
     @java.lang.Override
@@ -991,7 +991,7 @@ public  final class Usage extends
      * agent names them: "claude-opus-5-5", "high"; "" where it says none.
      * </pre>
      *
-     * <code>string model = 7 [json_name = "model"];</code>
+     * <code>string model = 7;</code>
      * @return The bytes for model.
      */
     @java.lang.Override
@@ -1005,7 +1005,7 @@ public  final class Usage extends
      * agent names them: "claude-opus-5-5", "high"; "" where it says none.
      * </pre>
      *
-     * <code>string model = 7 [json_name = "model"];</code>
+     * <code>string model = 7;</code>
      * @param value The model to set.
      * @return This builder for chaining.
      */
@@ -1021,7 +1021,7 @@ public  final class Usage extends
      * agent names them: "claude-opus-5-5", "high"; "" where it says none.
      * </pre>
      *
-     * <code>string model = 7 [json_name = "model"];</code>
+     * <code>string model = 7;</code>
      * @return This builder for chaining.
      */
     public Builder clearModel() {
@@ -1035,7 +1035,7 @@ public  final class Usage extends
      * agent names them: "claude-opus-5-5", "high"; "" where it says none.
      * </pre>
      *
-     * <code>string model = 7 [json_name = "model"];</code>
+     * <code>string model = 7;</code>
      * @param value The bytes for model to set.
      * @return This builder for chaining.
      */
@@ -1047,7 +1047,7 @@ public  final class Usage extends
     }
 
     /**
-     * <code>string effort = 8 [json_name = "effort"];</code>
+     * <code>string effort = 8;</code>
      * @return The effort.
      */
     @java.lang.Override
@@ -1055,7 +1055,7 @@ public  final class Usage extends
       return instance.getEffort();
     }
     /**
-     * <code>string effort = 8 [json_name = "effort"];</code>
+     * <code>string effort = 8;</code>
      * @return The bytes for effort.
      */
     @java.lang.Override
@@ -1064,7 +1064,7 @@ public  final class Usage extends
       return instance.getEffortBytes();
     }
     /**
-     * <code>string effort = 8 [json_name = "effort"];</code>
+     * <code>string effort = 8;</code>
      * @param value The effort to set.
      * @return This builder for chaining.
      */
@@ -1075,7 +1075,7 @@ public  final class Usage extends
       return this;
     }
     /**
-     * <code>string effort = 8 [json_name = "effort"];</code>
+     * <code>string effort = 8;</code>
      * @return This builder for chaining.
      */
     public Builder clearEffort() {
@@ -1084,7 +1084,7 @@ public  final class Usage extends
       return this;
     }
     /**
-     * <code>string effort = 8 [json_name = "effort"];</code>
+     * <code>string effort = 8;</code>
      * @param value The bytes for effort to set.
      * @return This builder for chaining.
      */
@@ -1102,7 +1102,7 @@ public  final class Usage extends
      * "bypassPermissions"; "" where it says none.
      * </pre>
      *
-     * <code>string permission_mode = 9 [json_name = "permissionMode"];</code>
+     * <code>string permission_mode = 9;</code>
      * @return The permissionMode.
      */
     @java.lang.Override
@@ -1116,7 +1116,7 @@ public  final class Usage extends
      * "bypassPermissions"; "" where it says none.
      * </pre>
      *
-     * <code>string permission_mode = 9 [json_name = "permissionMode"];</code>
+     * <code>string permission_mode = 9;</code>
      * @return The bytes for permissionMode.
      */
     @java.lang.Override
@@ -1131,7 +1131,7 @@ public  final class Usage extends
      * "bypassPermissions"; "" where it says none.
      * </pre>
      *
-     * <code>string permission_mode = 9 [json_name = "permissionMode"];</code>
+     * <code>string permission_mode = 9;</code>
      * @param value The permissionMode to set.
      * @return This builder for chaining.
      */
@@ -1148,7 +1148,7 @@ public  final class Usage extends
      * "bypassPermissions"; "" where it says none.
      * </pre>
      *
-     * <code>string permission_mode = 9 [json_name = "permissionMode"];</code>
+     * <code>string permission_mode = 9;</code>
      * @return This builder for chaining.
      */
     public Builder clearPermissionMode() {
@@ -1163,7 +1163,7 @@ public  final class Usage extends
      * "bypassPermissions"; "" where it says none.
      * </pre>
      *
-     * <code>string permission_mode = 9 [json_name = "permissionMode"];</code>
+     * <code>string permission_mode = 9;</code>
      * @param value The bytes for permissionMode to set.
      * @return This builder for chaining.
      */
@@ -1179,7 +1179,7 @@ public  final class Usage extends
      * cost_usd is the estimated spend in US dollars when the agent reports one.
      * </pre>
      *
-     * <code>double cost_usd = 10 [json_name = "costUsd"];</code>
+     * <code>double cost_usd = 10;</code>
      * @return The costUsd.
      */
     @java.lang.Override
@@ -1191,7 +1191,7 @@ public  final class Usage extends
      * cost_usd is the estimated spend in US dollars when the agent reports one.
      * </pre>
      *
-     * <code>double cost_usd = 10 [json_name = "costUsd"];</code>
+     * <code>double cost_usd = 10;</code>
      * @param value The costUsd to set.
      * @return This builder for chaining.
      */
@@ -1205,7 +1205,7 @@ public  final class Usage extends
      * cost_usd is the estimated spend in US dollars when the agent reports one.
      * </pre>
      *
-     * <code>double cost_usd = 10 [json_name = "costUsd"];</code>
+     * <code>double cost_usd = 10;</code>
      * @return This builder for chaining.
      */
     public Builder clearCostUsd() {
@@ -1220,7 +1220,7 @@ public  final class Usage extends
      * known (revision 52).
      * </pre>
      *
-     * <code>optional bool fast_mode = 11 [json_name = "fastMode"];</code>
+     * <code>optional bool fast_mode = 11;</code>
      * @return Whether the fastMode field is set.
      */
     @java.lang.Override
@@ -1233,7 +1233,7 @@ public  final class Usage extends
      * known (revision 52).
      * </pre>
      *
-     * <code>optional bool fast_mode = 11 [json_name = "fastMode"];</code>
+     * <code>optional bool fast_mode = 11;</code>
      * @return The fastMode.
      */
     @java.lang.Override
@@ -1246,7 +1246,7 @@ public  final class Usage extends
      * known (revision 52).
      * </pre>
      *
-     * <code>optional bool fast_mode = 11 [json_name = "fastMode"];</code>
+     * <code>optional bool fast_mode = 11;</code>
      * @param value The fastMode to set.
      * @return This builder for chaining.
      */
@@ -1261,7 +1261,7 @@ public  final class Usage extends
      * known (revision 52).
      * </pre>
      *
-     * <code>optional bool fast_mode = 11 [json_name = "fastMode"];</code>
+     * <code>optional bool fast_mode = 11;</code>
      * @return This builder for chaining.
      */
     public Builder clearFastMode() {

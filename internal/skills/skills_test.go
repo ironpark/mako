@@ -116,6 +116,10 @@ func TestSyncToDirInstallsUpdatesPreservesUserOverridesAndPrunesLegacy(t *testin
 
 func TestEnsureAgentSkillsResolvesPerAgentEnv(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
+	// opencode reads XDG_CONFIG_HOME first, from the session or the
+	// daemon's own environment (set on CI runners): clear it so the HOME
+	// cases below hold everywhere.
+	t.Setenv("XDG_CONFIG_HOME", "")
 	agyHome := t.TempDir()
 	claudeDir := t.TempDir()
 	codexDir := t.TempDir()
@@ -289,5 +293,20 @@ func TestSyncAndSaveOverrideConcurrent(t *testing.T) {
 		if e.Name() != "SKILL.md" {
 			t.Fatalf("unexpected leftover temp file %q", e.Name())
 		}
+	}
+}
+
+// opencode's skills go under XDG_CONFIG_HOME when it is set, from the
+// session's environment first and then the daemon's, as opencode reads it.
+func TestOpenCodeSkillsFollowXDGConfigHome(t *testing.T) {
+	home, xdg, sessionXDG := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	want := filepath.Join(xdg, "opencode", "skills")
+	if got := AgentSkillsDirs("opencode", map[string]string{"HOME": home}); len(got) != 1 || got[0] != want {
+		t.Fatalf("daemon XDG_CONFIG_HOME: dirs = %v, want [%s]", got, want)
+	}
+	want = filepath.Join(sessionXDG, "opencode", "skills")
+	if got := AgentSkillsDirs("opencode", map[string]string{"HOME": home, "XDG_CONFIG_HOME": sessionXDG}); len(got) != 1 || got[0] != want {
+		t.Fatalf("session XDG_CONFIG_HOME: dirs = %v, want [%s]", got, want)
 	}
 }

@@ -11,50 +11,50 @@ public interface ChatOrBuilder extends
     com.google.protobuf.MessageLiteOrBuilder {
 
   /**
-   * <code>bool supported = 1 [json_name = "supported"];</code>
+   * <code>bool supported = 1;</code>
    * @return The supported.
    */
   boolean getSupported();
 
   /**
-   * <code>string conversation = 2 [json_name = "conversation"];</code>
+   * <code>string conversation = 2;</code>
    * @return The conversation.
    */
   java.lang.String getConversation();
   /**
-   * <code>string conversation = 2 [json_name = "conversation"];</code>
+   * <code>string conversation = 2;</code>
    * @return The bytes for conversation.
    */
   com.google.protobuf.ByteString
       getConversationBytes();
 
   /**
-   * <code>repeated .mako.v2.ChatMessage messages = 3 [json_name = "messages"];</code>
+   * <code>repeated .mako.v2.ChatMessage messages = 3;</code>
    */
   java.util.List<dev.ironpark.mako.v2.ChatMessage> 
       getMessagesList();
   /**
-   * <code>repeated .mako.v2.ChatMessage messages = 3 [json_name = "messages"];</code>
+   * <code>repeated .mako.v2.ChatMessage messages = 3;</code>
    */
   dev.ironpark.mako.v2.ChatMessage getMessages(int index);
   /**
-   * <code>repeated .mako.v2.ChatMessage messages = 3 [json_name = "messages"];</code>
+   * <code>repeated .mako.v2.ChatMessage messages = 3;</code>
    */
   int getMessagesCount();
 
   /**
-   * <code>bool truncated = 4 [json_name = "truncated"];</code>
+   * <code>bool truncated = 4;</code>
    * @return The truncated.
    */
   boolean getTruncated();
 
   /**
-   * <code>.mako.v2.Usage usage = 5 [json_name = "usage"];</code>
+   * <code>.mako.v2.Usage usage = 5;</code>
    * @return Whether the usage field is set.
    */
   boolean hasUsage();
   /**
-   * <code>.mako.v2.Usage usage = 5 [json_name = "usage"];</code>
+   * <code>.mako.v2.Usage usage = 5;</code>
    * @return The usage.
    */
   dev.ironpark.mako.v2.Usage getUsage();
@@ -64,7 +64,7 @@ public interface ChatOrBuilder extends
    * the subagents its calls started, oldest first
    * </pre>
    *
-   * <code>repeated .mako.v2.SubAgent agents = 6 [json_name = "agents"];</code>
+   * <code>repeated .mako.v2.SubAgent agents = 6;</code>
    */
   java.util.List<dev.ironpark.mako.v2.SubAgent> 
       getAgentsList();
@@ -73,7 +73,7 @@ public interface ChatOrBuilder extends
    * the subagents its calls started, oldest first
    * </pre>
    *
-   * <code>repeated .mako.v2.SubAgent agents = 6 [json_name = "agents"];</code>
+   * <code>repeated .mako.v2.SubAgent agents = 6;</code>
    */
   dev.ironpark.mako.v2.SubAgent getAgents(int index);
   /**
@@ -81,7 +81,7 @@ public interface ChatOrBuilder extends
    * the subagents its calls started, oldest first
    * </pre>
    *
-   * <code>repeated .mako.v2.SubAgent agents = 6 [json_name = "agents"];</code>
+   * <code>repeated .mako.v2.SubAgent agents = 6;</code>
    */
   int getAgentsCount();
 
@@ -91,7 +91,7 @@ public interface ChatOrBuilder extends
    * nothing comes before them, else the before of a read that finds more.
    * </pre>
    *
-   * <code>int64 start = 7 [json_name = "start"];</code>
+   * <code>int64 start = 7;</code>
    * @return The start.
    */
   long getStart();
@@ -101,7 +101,7 @@ public interface ChatOrBuilder extends
    * digest names this reply, for the next read's seen.
    * </pre>
    *
-   * <code>uint64 digest = 8 [json_name = "digest"];</code>
+   * <code>uint64 digest = 8;</code>
    * @return The digest.
    */
   long getDigest();
@@ -111,7 +111,7 @@ public interface ChatOrBuilder extends
    * unchanged says the reply is the one seen named; only digest is set.
    * </pre>
    *
-   * <code>bool unchanged = 9 [json_name = "unchanged"];</code>
+   * <code>bool unchanged = 9;</code>
    * @return The unchanged.
    */
   boolean getUnchanged();
@@ -124,19 +124,19 @@ public interface ChatOrBuilder extends
    * kept, followed by messages. Every other field is whole.
    * </pre>
    *
-   * <code>uint64 base = 10 [json_name = "base"];</code>
+   * <code>uint64 base = 10;</code>
    * @return The base.
    */
   long getBase();
 
   /**
-   * <code>int32 drop = 11 [json_name = "drop"];</code>
+   * <code>int32 drop = 11;</code>
    * @return The drop.
    */
   int getDrop();
 
   /**
-   * <code>int32 keep = 12 [json_name = "keep"];</code>
+   * <code>int32 keep = 12;</code>
    * @return The keep.
    */
   int getKeep();

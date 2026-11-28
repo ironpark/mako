@@ -11,24 +11,24 @@ public interface SideQuestionAnswerOrBuilder extends
     com.google.protobuf.MessageLiteOrBuilder {
 
   /**
-   * <code>string question = 1 [json_name = "question"];</code>
+   * <code>string question = 1;</code>
    * @return The question.
    */
   java.lang.String getQuestion();
   /**
-   * <code>string question = 1 [json_name = "question"];</code>
+   * <code>string question = 1;</code>
    * @return The bytes for question.
    */
   com.google.protobuf.ByteString
       getQuestionBytes();
 
   /**
-   * <code>string answer = 2 [json_name = "answer"];</code>
+   * <code>string answer = 2;</code>
    * @return The answer.
    */
   java.lang.String getAnswer();
   /**
-   * <code>string answer = 2 [json_name = "answer"];</code>
+   * <code>string answer = 2;</code>
    * @return The bytes for answer.
    */
   com.google.protobuf.ByteString
@@ -41,7 +41,7 @@ public interface SideQuestionAnswerOrBuilder extends
    * "fallback" (a read-only one-shot call over the session's transcript).
    * </pre>
    *
-   * <code>string mode = 3 [json_name = "mode"];</code>
+   * <code>string mode = 3;</code>
    * @return The mode.
    */
   java.lang.String getMode();
@@ -52,7 +52,7 @@ public interface SideQuestionAnswerOrBuilder extends
    * "fallback" (a read-only one-shot call over the session's transcript).
    * </pre>
    *
-   * <code>string mode = 3 [json_name = "mode"];</code>
+   * <code>string mode = 3;</code>
    * @return The bytes for mode.
    */
   com.google.protobuf.ByteString

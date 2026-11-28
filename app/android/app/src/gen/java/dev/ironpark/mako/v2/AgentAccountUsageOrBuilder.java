@@ -15,7 +15,7 @@ public interface AgentAccountUsageOrBuilder extends
    * "claude", "codex", "agy"
    * </pre>
    *
-   * <code>string agent = 1 [json_name = "agent"];</code>
+   * <code>string agent = 1;</code>
    * @return The agent.
    */
   java.lang.String getAgent();
@@ -24,7 +24,7 @@ public interface AgentAccountUsageOrBuilder extends
    * "claude", "codex", "agy"
    * </pre>
    *
-   * <code>string agent = 1 [json_name = "agent"];</code>
+   * <code>string agent = 1;</code>
    * @return The bytes for agent.
    */
   com.google.protobuf.ByteString
@@ -35,7 +35,7 @@ public interface AgentAccountUsageOrBuilder extends
    * "available", "unavailable", "error"
    * </pre>
    *
-   * <code>string status = 2 [json_name = "status"];</code>
+   * <code>string status = 2;</code>
    * @return The status.
    */
   java.lang.String getStatus();
@@ -44,7 +44,7 @@ public interface AgentAccountUsageOrBuilder extends
    * "available", "unavailable", "error"
    * </pre>
    *
-   * <code>string status = 2 [json_name = "status"];</code>
+   * <code>string status = 2;</code>
    * @return The bytes for status.
    */
   com.google.protobuf.ByteString
@@ -55,7 +55,7 @@ public interface AgentAccountUsageOrBuilder extends
    * optional subscription plan label (e.g. "Max 5x", "Plus")
    * </pre>
    *
-   * <code>string plan = 3 [json_name = "plan"];</code>
+   * <code>string plan = 3;</code>
    * @return The plan.
    */
   java.lang.String getPlan();
@@ -64,7 +64,7 @@ public interface AgentAccountUsageOrBuilder extends
    * optional subscription plan label (e.g. "Max 5x", "Plus")
    * </pre>
    *
-   * <code>string plan = 3 [json_name = "plan"];</code>
+   * <code>string plan = 3;</code>
    * @return The bytes for plan.
    */
   com.google.protobuf.ByteString
@@ -75,7 +75,7 @@ public interface AgentAccountUsageOrBuilder extends
    * optional error, reason, or sign-in diagnostic
    * </pre>
    *
-   * <code>string detail = 4 [json_name = "detail"];</code>
+   * <code>string detail = 4;</code>
    * @return The detail.
    */
   java.lang.String getDetail();
@@ -84,23 +84,23 @@ public interface AgentAccountUsageOrBuilder extends
    * optional error, reason, or sign-in diagnostic
    * </pre>
    *
-   * <code>string detail = 4 [json_name = "detail"];</code>
+   * <code>string detail = 4;</code>
    * @return The bytes for detail.
    */
   com.google.protobuf.ByteString
       getDetailBytes();
 
   /**
-   * <code>repeated .mako.v2.AccountLimit limits = 5 [json_name = "limits"];</code>
+   * <code>repeated .mako.v2.AccountLimit limits = 5;</code>
    */
   java.util.List<dev.ironpark.mako.v2.AccountLimit> 
       getLimitsList();
   /**
-   * <code>repeated .mako.v2.AccountLimit limits = 5 [json_name = "limits"];</code>
+   * <code>repeated .mako.v2.AccountLimit limits = 5;</code>
    */
   dev.ironpark.mako.v2.AccountLimit getLimits(int index);
   /**
-   * <code>repeated .mako.v2.AccountLimit limits = 5 [json_name = "limits"];</code>
+   * <code>repeated .mako.v2.AccountLimit limits = 5;</code>
    */
   int getLimitsCount();
 
@@ -109,7 +109,7 @@ public interface AgentAccountUsageOrBuilder extends
    * remaining credits balance when reported
    * </pre>
    *
-   * <code>optional double credits = 6 [json_name = "credits"];</code>
+   * <code>optional double credits = 6;</code>
    * @return Whether the credits field is set.
    */
   boolean hasCredits();
@@ -118,7 +118,7 @@ public interface AgentAccountUsageOrBuilder extends
    * remaining credits balance when reported
    * </pre>
    *
-   * <code>optional double credits = 6 [json_name = "credits"];</code>
+   * <code>optional double credits = 6;</code>
    * @return The credits.
    */
   double getCredits();
@@ -128,7 +128,7 @@ public interface AgentAccountUsageOrBuilder extends
    * Unix seconds
    * </pre>
    *
-   * <code>int64 fetched_at = 7 [json_name = "fetchedAt"];</code>
+   * <code>int64 fetched_at = 7;</code>
    * @return The fetchedAt.
    */
   long getFetchedAt();

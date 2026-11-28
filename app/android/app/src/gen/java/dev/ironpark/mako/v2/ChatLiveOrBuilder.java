@@ -15,7 +15,7 @@ public interface ChatLiveOrBuilder extends
    * the log grew: what a ReadChat finds changed
    * </pre>
    *
-   * <code>bool logged = 1 [json_name = "logged"];</code>
+   * <code>bool logged = 1;</code>
    * @return The logged.
    */
   boolean getLogged();
@@ -27,7 +27,7 @@ public interface ChatLiveOrBuilder extends
    * the agent has one, comes first and is no part of the reply.
    * </pre>
    *
-   * <code>repeated .mako.v2.LiveBlock blocks = 2 [json_name = "blocks"];</code>
+   * <code>repeated .mako.v2.LiveBlock blocks = 2;</code>
    */
   java.util.List<dev.ironpark.mako.v2.LiveBlock> 
       getBlocksList();
@@ -38,7 +38,7 @@ public interface ChatLiveOrBuilder extends
    * the agent has one, comes first and is no part of the reply.
    * </pre>
    *
-   * <code>repeated .mako.v2.LiveBlock blocks = 2 [json_name = "blocks"];</code>
+   * <code>repeated .mako.v2.LiveBlock blocks = 2;</code>
    */
   dev.ironpark.mako.v2.LiveBlock getBlocks(int index);
   /**
@@ -48,7 +48,7 @@ public interface ChatLiveOrBuilder extends
    * the agent has one, comes first and is no part of the reply.
    * </pre>
    *
-   * <code>repeated .mako.v2.LiveBlock blocks = 2 [json_name = "blocks"];</code>
+   * <code>repeated .mako.v2.LiveBlock blocks = 2;</code>
    */
   int getBlocksCount();
 }

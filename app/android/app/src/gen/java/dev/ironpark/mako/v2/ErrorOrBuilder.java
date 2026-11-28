@@ -11,12 +11,12 @@ public interface ErrorOrBuilder extends
     com.google.protobuf.MessageLiteOrBuilder {
 
   /**
-   * <code>string message = 1 [json_name = "message"];</code>
+   * <code>string message = 1;</code>
    * @return The message.
    */
   java.lang.String getMessage();
   /**
-   * <code>string message = 1 [json_name = "message"];</code>
+   * <code>string message = 1;</code>
    * @return The bytes for message.
    */
   com.google.protobuf.ByteString
@@ -27,7 +27,7 @@ public interface ErrorOrBuilder extends
    * code is for programs: "changed", "unsupported".
    * </pre>
    *
-   * <code>string code = 2 [json_name = "code"];</code>
+   * <code>string code = 2;</code>
    * @return The code.
    */
   java.lang.String getCode();
@@ -36,7 +36,7 @@ public interface ErrorOrBuilder extends
    * code is for programs: "changed", "unsupported".
    * </pre>
    *
-   * <code>string code = 2 [json_name = "code"];</code>
+   * <code>string code = 2;</code>
    * @return The bytes for code.
    */
   com.google.protobuf.ByteString
@@ -49,7 +49,7 @@ public interface ErrorOrBuilder extends
    * message kept for one that does not know the code (revision 34).
    * </pre>
    *
-   * <code>repeated string args = 3 [json_name = "args"];</code>
+   * <code>repeated string args = 3;</code>
    * @return A list containing the args.
    */
   java.util.List<java.lang.String>
@@ -61,7 +61,7 @@ public interface ErrorOrBuilder extends
    * message kept for one that does not know the code (revision 34).
    * </pre>
    *
-   * <code>repeated string args = 3 [json_name = "args"];</code>
+   * <code>repeated string args = 3;</code>
    * @return The count of args.
    */
   int getArgsCount();
@@ -72,7 +72,7 @@ public interface ErrorOrBuilder extends
    * message kept for one that does not know the code (revision 34).
    * </pre>
    *
-   * <code>repeated string args = 3 [json_name = "args"];</code>
+   * <code>repeated string args = 3;</code>
    * @param index The index of the element to return.
    * @return The args at the given index.
    */
@@ -84,7 +84,7 @@ public interface ErrorOrBuilder extends
    * message kept for one that does not know the code (revision 34).
    * </pre>
    *
-   * <code>repeated string args = 3 [json_name = "args"];</code>
+   * <code>repeated string args = 3;</code>
    * @param index The index of the element to return.
    * @return The args at the given index.
    */

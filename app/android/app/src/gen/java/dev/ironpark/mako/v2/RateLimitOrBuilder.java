@@ -15,7 +15,7 @@ public interface RateLimitOrBuilder extends
    * the window it spans
    * </pre>
    *
-   * <code>int64 minutes = 1 [json_name = "minutes"];</code>
+   * <code>int64 minutes = 1;</code>
    * @return The minutes.
    */
   long getMinutes();
@@ -25,7 +25,7 @@ public interface RateLimitOrBuilder extends
    * percent
    * </pre>
    *
-   * <code>double used = 2 [json_name = "used"];</code>
+   * <code>double used = 2;</code>
    * @return The used.
    */
   double getUsed();
@@ -35,7 +35,7 @@ public interface RateLimitOrBuilder extends
    * Unix seconds
    * </pre>
    *
-   * <code>int64 resets = 3 [json_name = "resets"];</code>
+   * <code>int64 resets = 3;</code>
    * @return The resets.
    */
   long getResets();

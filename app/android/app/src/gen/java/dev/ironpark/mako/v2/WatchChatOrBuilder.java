@@ -11,24 +11,24 @@ public interface WatchChatOrBuilder extends
     com.google.protobuf.MessageLiteOrBuilder {
 
   /**
-   * <code>string node_id = 1 [json_name = "nodeId"];</code>
+   * <code>string node_id = 1;</code>
    * @return The nodeId.
    */
   java.lang.String getNodeId();
   /**
-   * <code>string node_id = 1 [json_name = "nodeId"];</code>
+   * <code>string node_id = 1;</code>
    * @return The bytes for nodeId.
    */
   com.google.protobuf.ByteString
       getNodeIdBytes();
 
   /**
-   * <code>string session_id = 2 [json_name = "sessionId"];</code>
+   * <code>string session_id = 2;</code>
    * @return The sessionId.
    */
   java.lang.String getSessionId();
   /**
-   * <code>string session_id = 2 [json_name = "sessionId"];</code>
+   * <code>string session_id = 2;</code>
    * @return The bytes for sessionId.
    */
   com.google.protobuf.ByteString
@@ -39,7 +39,7 @@ public interface WatchChatOrBuilder extends
    * a subagent of the session's, "" for its own
    * </pre>
    *
-   * <code>string agent = 3 [json_name = "agent"];</code>
+   * <code>string agent = 3;</code>
    * @return The agent.
    */
   java.lang.String getAgent();
@@ -48,7 +48,7 @@ public interface WatchChatOrBuilder extends
    * a subagent of the session's, "" for its own
    * </pre>
    *
-   * <code>string agent = 3 [json_name = "agent"];</code>
+   * <code>string agent = 3;</code>
    * @return The bytes for agent.
    */
   com.google.protobuf.ByteString

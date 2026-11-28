@@ -28,7 +28,7 @@ public  final class RewindSession extends
   public static final int NODE_ID_FIELD_NUMBER = 1;
   private java.lang.String nodeId_;
   /**
-   * <code>string node_id = 1 [json_name = "nodeId"];</code>
+   * <code>string node_id = 1;</code>
    * @return The nodeId.
    */
   @java.lang.Override
@@ -36,7 +36,7 @@ public  final class RewindSession extends
     return nodeId_;
   }
   /**
-   * <code>string node_id = 1 [json_name = "nodeId"];</code>
+   * <code>string node_id = 1;</code>
    * @return The bytes for nodeId.
    */
   @java.lang.Override
@@ -45,7 +45,7 @@ public  final class RewindSession extends
     return com.google.protobuf.ByteString.copyFromUtf8(nodeId_);
   }
   /**
-   * <code>string node_id = 1 [json_name = "nodeId"];</code>
+   * <code>string node_id = 1;</code>
    * @param value The nodeId to set.
    */
   private void setNodeId(
@@ -55,14 +55,14 @@ public  final class RewindSession extends
     nodeId_ = value;
   }
   /**
-   * <code>string node_id = 1 [json_name = "nodeId"];</code>
+   * <code>string node_id = 1;</code>
    */
   private void clearNodeId() {
 
     nodeId_ = getDefaultInstance().getNodeId();
   }
   /**
-   * <code>string node_id = 1 [json_name = "nodeId"];</code>
+   * <code>string node_id = 1;</code>
    * @param value The bytes for nodeId to set.
    */
   private void setNodeIdBytes(
@@ -75,7 +75,7 @@ public  final class RewindSession extends
   public static final int SESSION_ID_FIELD_NUMBER = 2;
   private java.lang.String sessionId_;
   /**
-   * <code>string session_id = 2 [json_name = "sessionId"];</code>
+   * <code>string session_id = 2;</code>
    * @return The sessionId.
    */
   @java.lang.Override
@@ -83,7 +83,7 @@ public  final class RewindSession extends
     return sessionId_;
   }
   /**
-   * <code>string session_id = 2 [json_name = "sessionId"];</code>
+   * <code>string session_id = 2;</code>
    * @return The bytes for sessionId.
    */
   @java.lang.Override
@@ -92,7 +92,7 @@ public  final class RewindSession extends
     return com.google.protobuf.ByteString.copyFromUtf8(sessionId_);
   }
   /**
-   * <code>string session_id = 2 [json_name = "sessionId"];</code>
+   * <code>string session_id = 2;</code>
    * @param value The sessionId to set.
    */
   private void setSessionId(
@@ -102,14 +102,14 @@ public  final class RewindSession extends
     sessionId_ = value;
   }
   /**
-   * <code>string session_id = 2 [json_name = "sessionId"];</code>
+   * <code>string session_id = 2;</code>
    */
   private void clearSessionId() {
 
     sessionId_ = getDefaultInstance().getSessionId();
   }
   /**
-   * <code>string session_id = 2 [json_name = "sessionId"];</code>
+   * <code>string session_id = 2;</code>
    * @param value The bytes for sessionId to set.
    */
   private void setSessionIdBytes(
@@ -126,7 +126,7 @@ public  final class RewindSession extends
    * message_id is the target user message's native ID (Claude record UUID, etc.).
    * </pre>
    *
-   * <code>string message_id = 3 [json_name = "messageId"];</code>
+   * <code>string message_id = 3;</code>
    * @return The messageId.
    */
   @java.lang.Override
@@ -138,7 +138,7 @@ public  final class RewindSession extends
    * message_id is the target user message's native ID (Claude record UUID, etc.).
    * </pre>
    *
-   * <code>string message_id = 3 [json_name = "messageId"];</code>
+   * <code>string message_id = 3;</code>
    * @return The bytes for messageId.
    */
   @java.lang.Override
@@ -151,7 +151,7 @@ public  final class RewindSession extends
    * message_id is the target user message's native ID (Claude record UUID, etc.).
    * </pre>
    *
-   * <code>string message_id = 3 [json_name = "messageId"];</code>
+   * <code>string message_id = 3;</code>
    * @param value The messageId to set.
    */
   private void setMessageId(
@@ -165,7 +165,7 @@ public  final class RewindSession extends
    * message_id is the target user message's native ID (Claude record UUID, etc.).
    * </pre>
    *
-   * <code>string message_id = 3 [json_name = "messageId"];</code>
+   * <code>string message_id = 3;</code>
    */
   private void clearMessageId() {
 
@@ -176,7 +176,7 @@ public  final class RewindSession extends
    * message_id is the target user message's native ID (Claude record UUID, etc.).
    * </pre>
    *
-   * <code>string message_id = 3 [json_name = "messageId"];</code>
+   * <code>string message_id = 3;</code>
    * @param value The bytes for messageId to set.
    */
   private void setMessageIdBytes(
@@ -194,7 +194,7 @@ public  final class RewindSession extends
    * conversation (used by Codex and as a fallback when message_id is empty).
    * </pre>
    *
-   * <code>int32 user_turn_index = 4 [json_name = "userTurnIndex"];</code>
+   * <code>int32 user_turn_index = 4;</code>
    * @return The userTurnIndex.
    */
   @java.lang.Override
@@ -207,7 +207,7 @@ public  final class RewindSession extends
    * conversation (used by Codex and as a fallback when message_id is empty).
    * </pre>
    *
-   * <code>int32 user_turn_index = 4 [json_name = "userTurnIndex"];</code>
+   * <code>int32 user_turn_index = 4;</code>
    * @param value The userTurnIndex to set.
    */
   private void setUserTurnIndex(int value) {
@@ -220,7 +220,7 @@ public  final class RewindSession extends
    * conversation (used by Codex and as a fallback when message_id is empty).
    * </pre>
    *
-   * <code>int32 user_turn_index = 4 [json_name = "userTurnIndex"];</code>
+   * <code>int32 user_turn_index = 4;</code>
    */
   private void clearUserTurnIndex() {
 
@@ -331,7 +331,7 @@ public  final class RewindSession extends
 
 
     /**
-     * <code>string node_id = 1 [json_name = "nodeId"];</code>
+     * <code>string node_id = 1;</code>
      * @return The nodeId.
      */
     @java.lang.Override
@@ -339,7 +339,7 @@ public  final class RewindSession extends
       return instance.getNodeId();
     }
     /**
-     * <code>string node_id = 1 [json_name = "nodeId"];</code>
+     * <code>string node_id = 1;</code>
      * @return The bytes for nodeId.
      */
     @java.lang.Override
@@ -348,7 +348,7 @@ public  final class RewindSession extends
       return instance.getNodeIdBytes();
     }
     /**
-     * <code>string node_id = 1 [json_name = "nodeId"];</code>
+     * <code>string node_id = 1;</code>
      * @param value The nodeId to set.
      * @return This builder for chaining.
      */
@@ -359,7 +359,7 @@ public  final class RewindSession extends
       return this;
     }
     /**
-     * <code>string node_id = 1 [json_name = "nodeId"];</code>
+     * <code>string node_id = 1;</code>
      * @return This builder for chaining.
      */
     public Builder clearNodeId() {
@@ -368,7 +368,7 @@ public  final class RewindSession extends
       return this;
     }
     /**
-     * <code>string node_id = 1 [json_name = "nodeId"];</code>
+     * <code>string node_id = 1;</code>
      * @param value The bytes for nodeId to set.
      * @return This builder for chaining.
      */
@@ -380,7 +380,7 @@ public  final class RewindSession extends
     }
 
     /**
-     * <code>string session_id = 2 [json_name = "sessionId"];</code>
+     * <code>string session_id = 2;</code>
      * @return The sessionId.
      */
     @java.lang.Override
@@ -388,7 +388,7 @@ public  final class RewindSession extends
       return instance.getSessionId();
     }
     /**
-     * <code>string session_id = 2 [json_name = "sessionId"];</code>
+     * <code>string session_id = 2;</code>
      * @return The bytes for sessionId.
      */
     @java.lang.Override
@@ -397,7 +397,7 @@ public  final class RewindSession extends
       return instance.getSessionIdBytes();
     }
     /**
-     * <code>string session_id = 2 [json_name = "sessionId"];</code>
+     * <code>string session_id = 2;</code>
      * @param value The sessionId to set.
      * @return This builder for chaining.
      */
@@ -408,7 +408,7 @@ public  final class RewindSession extends
       return this;
     }
     /**
-     * <code>string session_id = 2 [json_name = "sessionId"];</code>
+     * <code>string session_id = 2;</code>
      * @return This builder for chaining.
      */
     public Builder clearSessionId() {
@@ -417,7 +417,7 @@ public  final class RewindSession extends
       return this;
     }
     /**
-     * <code>string session_id = 2 [json_name = "sessionId"];</code>
+     * <code>string session_id = 2;</code>
      * @param value The bytes for sessionId to set.
      * @return This builder for chaining.
      */
@@ -433,7 +433,7 @@ public  final class RewindSession extends
      * message_id is the target user message's native ID (Claude record UUID, etc.).
      * </pre>
      *
-     * <code>string message_id = 3 [json_name = "messageId"];</code>
+     * <code>string message_id = 3;</code>
      * @return The messageId.
      */
     @java.lang.Override
@@ -445,7 +445,7 @@ public  final class RewindSession extends
      * message_id is the target user message's native ID (Claude record UUID, etc.).
      * </pre>
      *
-     * <code>string message_id = 3 [json_name = "messageId"];</code>
+     * <code>string message_id = 3;</code>
      * @return The bytes for messageId.
      */
     @java.lang.Override
@@ -458,7 +458,7 @@ public  final class RewindSession extends
      * message_id is the target user message's native ID (Claude record UUID, etc.).
      * </pre>
      *
-     * <code>string message_id = 3 [json_name = "messageId"];</code>
+     * <code>string message_id = 3;</code>
      * @param value The messageId to set.
      * @return This builder for chaining.
      */
@@ -473,7 +473,7 @@ public  final class RewindSession extends
      * message_id is the target user message's native ID (Claude record UUID, etc.).
      * </pre>
      *
-     * <code>string message_id = 3 [json_name = "messageId"];</code>
+     * <code>string message_id = 3;</code>
      * @return This builder for chaining.
      */
     public Builder clearMessageId() {
@@ -486,7 +486,7 @@ public  final class RewindSession extends
      * message_id is the target user message's native ID (Claude record UUID, etc.).
      * </pre>
      *
-     * <code>string message_id = 3 [json_name = "messageId"];</code>
+     * <code>string message_id = 3;</code>
      * @param value The bytes for messageId to set.
      * @return This builder for chaining.
      */
@@ -503,7 +503,7 @@ public  final class RewindSession extends
      * conversation (used by Codex and as a fallback when message_id is empty).
      * </pre>
      *
-     * <code>int32 user_turn_index = 4 [json_name = "userTurnIndex"];</code>
+     * <code>int32 user_turn_index = 4;</code>
      * @return The userTurnIndex.
      */
     @java.lang.Override
@@ -516,7 +516,7 @@ public  final class RewindSession extends
      * conversation (used by Codex and as a fallback when message_id is empty).
      * </pre>
      *
-     * <code>int32 user_turn_index = 4 [json_name = "userTurnIndex"];</code>
+     * <code>int32 user_turn_index = 4;</code>
      * @param value The userTurnIndex to set.
      * @return This builder for chaining.
      */
@@ -531,7 +531,7 @@ public  final class RewindSession extends
      * conversation (used by Codex and as a fallback when message_id is empty).
      * </pre>
      *
-     * <code>int32 user_turn_index = 4 [json_name = "userTurnIndex"];</code>
+     * <code>int32 user_turn_index = 4;</code>
      * @return This builder for chaining.
      */
     public Builder clearUserTurnIndex() {

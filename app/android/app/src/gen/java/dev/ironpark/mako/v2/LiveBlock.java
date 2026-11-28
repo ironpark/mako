@@ -31,7 +31,7 @@ public  final class LiveBlock extends
    * the block's, within the model's response; -1 for a suggestion
    * </pre>
    *
-   * <code>int32 index = 1 [json_name = "index"];</code>
+   * <code>int32 index = 1;</code>
    * @return The index.
    */
   @java.lang.Override
@@ -43,7 +43,7 @@ public  final class LiveBlock extends
    * the block's, within the model's response; -1 for a suggestion
    * </pre>
    *
-   * <code>int32 index = 1 [json_name = "index"];</code>
+   * <code>int32 index = 1;</code>
    * @param value The index to set.
    */
   private void setIndex(int value) {
@@ -55,7 +55,7 @@ public  final class LiveBlock extends
    * the block's, within the model's response; -1 for a suggestion
    * </pre>
    *
-   * <code>int32 index = 1 [json_name = "index"];</code>
+   * <code>int32 index = 1;</code>
    */
   private void clearIndex() {
 
@@ -72,7 +72,7 @@ public  final class LiveBlock extends
    * composer to show while the agent waits.
    * </pre>
    *
-   * <code>string kind = 2 [json_name = "kind"];</code>
+   * <code>string kind = 2;</code>
    * @return The kind.
    */
   @java.lang.Override
@@ -87,7 +87,7 @@ public  final class LiveBlock extends
    * composer to show while the agent waits.
    * </pre>
    *
-   * <code>string kind = 2 [json_name = "kind"];</code>
+   * <code>string kind = 2;</code>
    * @return The bytes for kind.
    */
   @java.lang.Override
@@ -103,7 +103,7 @@ public  final class LiveBlock extends
    * composer to show while the agent waits.
    * </pre>
    *
-   * <code>string kind = 2 [json_name = "kind"];</code>
+   * <code>string kind = 2;</code>
    * @param value The kind to set.
    */
   private void setKind(
@@ -120,7 +120,7 @@ public  final class LiveBlock extends
    * composer to show while the agent waits.
    * </pre>
    *
-   * <code>string kind = 2 [json_name = "kind"];</code>
+   * <code>string kind = 2;</code>
    */
   private void clearKind() {
 
@@ -134,7 +134,7 @@ public  final class LiveBlock extends
    * composer to show while the agent waits.
    * </pre>
    *
-   * <code>string kind = 2 [json_name = "kind"];</code>
+   * <code>string kind = 2;</code>
    * @param value The bytes for kind to set.
    */
   private void setKindBytes(
@@ -147,7 +147,7 @@ public  final class LiveBlock extends
   public static final int TEXT_FIELD_NUMBER = 3;
   private java.lang.String text_;
   /**
-   * <code>string text = 3 [json_name = "text"];</code>
+   * <code>string text = 3;</code>
    * @return The text.
    */
   @java.lang.Override
@@ -155,7 +155,7 @@ public  final class LiveBlock extends
     return text_;
   }
   /**
-   * <code>string text = 3 [json_name = "text"];</code>
+   * <code>string text = 3;</code>
    * @return The bytes for text.
    */
   @java.lang.Override
@@ -164,7 +164,7 @@ public  final class LiveBlock extends
     return com.google.protobuf.ByteString.copyFromUtf8(text_);
   }
   /**
-   * <code>string text = 3 [json_name = "text"];</code>
+   * <code>string text = 3;</code>
    * @param value The text to set.
    */
   private void setText(
@@ -174,14 +174,14 @@ public  final class LiveBlock extends
     text_ = value;
   }
   /**
-   * <code>string text = 3 [json_name = "text"];</code>
+   * <code>string text = 3;</code>
    */
   private void clearText() {
 
     text_ = getDefaultInstance().getText();
   }
   /**
-   * <code>string text = 3 [json_name = "text"];</code>
+   * <code>string text = 3;</code>
    * @param value The bytes for text to set.
    */
   private void setTextBytes(
@@ -198,7 +198,7 @@ public  final class LiveBlock extends
    * a tool call's tool
    * </pre>
    *
-   * <code>string tool = 4 [json_name = "tool"];</code>
+   * <code>string tool = 4;</code>
    * @return The tool.
    */
   @java.lang.Override
@@ -210,7 +210,7 @@ public  final class LiveBlock extends
    * a tool call's tool
    * </pre>
    *
-   * <code>string tool = 4 [json_name = "tool"];</code>
+   * <code>string tool = 4;</code>
    * @return The bytes for tool.
    */
   @java.lang.Override
@@ -223,7 +223,7 @@ public  final class LiveBlock extends
    * a tool call's tool
    * </pre>
    *
-   * <code>string tool = 4 [json_name = "tool"];</code>
+   * <code>string tool = 4;</code>
    * @param value The tool to set.
    */
   private void setTool(
@@ -237,7 +237,7 @@ public  final class LiveBlock extends
    * a tool call's tool
    * </pre>
    *
-   * <code>string tool = 4 [json_name = "tool"];</code>
+   * <code>string tool = 4;</code>
    */
   private void clearTool() {
 
@@ -248,7 +248,7 @@ public  final class LiveBlock extends
    * a tool call's tool
    * </pre>
    *
-   * <code>string tool = 4 [json_name = "tool"];</code>
+   * <code>string tool = 4;</code>
    * @param value The bytes for tool to set.
    */
   private void setToolBytes(
@@ -365,7 +365,7 @@ public  final class LiveBlock extends
      * the block's, within the model's response; -1 for a suggestion
      * </pre>
      *
-     * <code>int32 index = 1 [json_name = "index"];</code>
+     * <code>int32 index = 1;</code>
      * @return The index.
      */
     @java.lang.Override
@@ -377,7 +377,7 @@ public  final class LiveBlock extends
      * the block's, within the model's response; -1 for a suggestion
      * </pre>
      *
-     * <code>int32 index = 1 [json_name = "index"];</code>
+     * <code>int32 index = 1;</code>
      * @param value The index to set.
      * @return This builder for chaining.
      */
@@ -391,7 +391,7 @@ public  final class LiveBlock extends
      * the block's, within the model's response; -1 for a suggestion
      * </pre>
      *
-     * <code>int32 index = 1 [json_name = "index"];</code>
+     * <code>int32 index = 1;</code>
      * @return This builder for chaining.
      */
     public Builder clearIndex() {
@@ -408,7 +408,7 @@ public  final class LiveBlock extends
      * composer to show while the agent waits.
      * </pre>
      *
-     * <code>string kind = 2 [json_name = "kind"];</code>
+     * <code>string kind = 2;</code>
      * @return The kind.
      */
     @java.lang.Override
@@ -423,7 +423,7 @@ public  final class LiveBlock extends
      * composer to show while the agent waits.
      * </pre>
      *
-     * <code>string kind = 2 [json_name = "kind"];</code>
+     * <code>string kind = 2;</code>
      * @return The bytes for kind.
      */
     @java.lang.Override
@@ -439,7 +439,7 @@ public  final class LiveBlock extends
      * composer to show while the agent waits.
      * </pre>
      *
-     * <code>string kind = 2 [json_name = "kind"];</code>
+     * <code>string kind = 2;</code>
      * @param value The kind to set.
      * @return This builder for chaining.
      */
@@ -457,7 +457,7 @@ public  final class LiveBlock extends
      * composer to show while the agent waits.
      * </pre>
      *
-     * <code>string kind = 2 [json_name = "kind"];</code>
+     * <code>string kind = 2;</code>
      * @return This builder for chaining.
      */
     public Builder clearKind() {
@@ -473,7 +473,7 @@ public  final class LiveBlock extends
      * composer to show while the agent waits.
      * </pre>
      *
-     * <code>string kind = 2 [json_name = "kind"];</code>
+     * <code>string kind = 2;</code>
      * @param value The bytes for kind to set.
      * @return This builder for chaining.
      */
@@ -485,7 +485,7 @@ public  final class LiveBlock extends
     }
 
     /**
-     * <code>string text = 3 [json_name = "text"];</code>
+     * <code>string text = 3;</code>
      * @return The text.
      */
     @java.lang.Override
@@ -493,7 +493,7 @@ public  final class LiveBlock extends
       return instance.getText();
     }
     /**
-     * <code>string text = 3 [json_name = "text"];</code>
+     * <code>string text = 3;</code>
      * @return The bytes for text.
      */
     @java.lang.Override
@@ -502,7 +502,7 @@ public  final class LiveBlock extends
       return instance.getTextBytes();
     }
     /**
-     * <code>string text = 3 [json_name = "text"];</code>
+     * <code>string text = 3;</code>
      * @param value The text to set.
      * @return This builder for chaining.
      */
@@ -513,7 +513,7 @@ public  final class LiveBlock extends
       return this;
     }
     /**
-     * <code>string text = 3 [json_name = "text"];</code>
+     * <code>string text = 3;</code>
      * @return This builder for chaining.
      */
     public Builder clearText() {
@@ -522,7 +522,7 @@ public  final class LiveBlock extends
       return this;
     }
     /**
-     * <code>string text = 3 [json_name = "text"];</code>
+     * <code>string text = 3;</code>
      * @param value The bytes for text to set.
      * @return This builder for chaining.
      */
@@ -538,7 +538,7 @@ public  final class LiveBlock extends
      * a tool call's tool
      * </pre>
      *
-     * <code>string tool = 4 [json_name = "tool"];</code>
+     * <code>string tool = 4;</code>
      * @return The tool.
      */
     @java.lang.Override
@@ -550,7 +550,7 @@ public  final class LiveBlock extends
      * a tool call's tool
      * </pre>
      *
-     * <code>string tool = 4 [json_name = "tool"];</code>
+     * <code>string tool = 4;</code>
      * @return The bytes for tool.
      */
     @java.lang.Override
@@ -563,7 +563,7 @@ public  final class LiveBlock extends
      * a tool call's tool
      * </pre>
      *
-     * <code>string tool = 4 [json_name = "tool"];</code>
+     * <code>string tool = 4;</code>
      * @param value The tool to set.
      * @return This builder for chaining.
      */
@@ -578,7 +578,7 @@ public  final class LiveBlock extends
      * a tool call's tool
      * </pre>
      *
-     * <code>string tool = 4 [json_name = "tool"];</code>
+     * <code>string tool = 4;</code>
      * @return This builder for chaining.
      */
     public Builder clearTool() {
@@ -591,7 +591,7 @@ public  final class LiveBlock extends
      * a tool call's tool
      * </pre>
      *
-     * <code>string tool = 4 [json_name = "tool"];</code>
+     * <code>string tool = 4;</code>
      * @param value The bytes for tool to set.
      * @return This builder for chaining.
      */

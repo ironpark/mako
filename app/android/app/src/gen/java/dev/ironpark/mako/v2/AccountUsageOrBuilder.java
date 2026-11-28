@@ -11,16 +11,16 @@ public interface AccountUsageOrBuilder extends
     com.google.protobuf.MessageLiteOrBuilder {
 
   /**
-   * <code>repeated .mako.v2.AgentAccountUsage accounts = 1 [json_name = "accounts"];</code>
+   * <code>repeated .mako.v2.AgentAccountUsage accounts = 1;</code>
    */
   java.util.List<dev.ironpark.mako.v2.AgentAccountUsage> 
       getAccountsList();
   /**
-   * <code>repeated .mako.v2.AgentAccountUsage accounts = 1 [json_name = "accounts"];</code>
+   * <code>repeated .mako.v2.AgentAccountUsage accounts = 1;</code>
    */
   dev.ironpark.mako.v2.AgentAccountUsage getAccounts(int index);
   /**
-   * <code>repeated .mako.v2.AgentAccountUsage accounts = 1 [json_name = "accounts"];</code>
+   * <code>repeated .mako.v2.AgentAccountUsage accounts = 1;</code>
    */
   int getAccountsCount();
 }

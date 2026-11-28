@@ -28,7 +28,7 @@ public  final class ChatLive extends
    * the log grew: what a ReadChat finds changed
    * </pre>
    *
-   * <code>bool logged = 1 [json_name = "logged"];</code>
+   * <code>bool logged = 1;</code>
    * @return The logged.
    */
   @java.lang.Override
@@ -40,7 +40,7 @@ public  final class ChatLive extends
    * the log grew: what a ReadChat finds changed
    * </pre>
    *
-   * <code>bool logged = 1 [json_name = "logged"];</code>
+   * <code>bool logged = 1;</code>
    * @param value The logged to set.
    */
   private void setLogged(boolean value) {
@@ -52,7 +52,7 @@ public  final class ChatLive extends
    * the log grew: what a ReadChat finds changed
    * </pre>
    *
-   * <code>bool logged = 1 [json_name = "logged"];</code>
+   * <code>bool logged = 1;</code>
    */
   private void clearLogged() {
 
@@ -68,7 +68,7 @@ public  final class ChatLive extends
    * the agent has one, comes first and is no part of the reply.
    * </pre>
    *
-   * <code>repeated .mako.v2.LiveBlock blocks = 2 [json_name = "blocks"];</code>
+   * <code>repeated .mako.v2.LiveBlock blocks = 2;</code>
    */
   @java.lang.Override
   public java.util.List<dev.ironpark.mako.v2.LiveBlock> getBlocksList() {
@@ -81,7 +81,7 @@ public  final class ChatLive extends
    * the agent has one, comes first and is no part of the reply.
    * </pre>
    *
-   * <code>repeated .mako.v2.LiveBlock blocks = 2 [json_name = "blocks"];</code>
+   * <code>repeated .mako.v2.LiveBlock blocks = 2;</code>
    */
   public java.util.List<? extends dev.ironpark.mako.v2.LiveBlockOrBuilder> 
       getBlocksOrBuilderList() {
@@ -94,7 +94,7 @@ public  final class ChatLive extends
    * the agent has one, comes first and is no part of the reply.
    * </pre>
    *
-   * <code>repeated .mako.v2.LiveBlock blocks = 2 [json_name = "blocks"];</code>
+   * <code>repeated .mako.v2.LiveBlock blocks = 2;</code>
    */
   @java.lang.Override
   public int getBlocksCount() {
@@ -107,7 +107,7 @@ public  final class ChatLive extends
    * the agent has one, comes first and is no part of the reply.
    * </pre>
    *
-   * <code>repeated .mako.v2.LiveBlock blocks = 2 [json_name = "blocks"];</code>
+   * <code>repeated .mako.v2.LiveBlock blocks = 2;</code>
    */
   @java.lang.Override
   public dev.ironpark.mako.v2.LiveBlock getBlocks(int index) {
@@ -120,7 +120,7 @@ public  final class ChatLive extends
    * the agent has one, comes first and is no part of the reply.
    * </pre>
    *
-   * <code>repeated .mako.v2.LiveBlock blocks = 2 [json_name = "blocks"];</code>
+   * <code>repeated .mako.v2.LiveBlock blocks = 2;</code>
    */
   public dev.ironpark.mako.v2.LiveBlockOrBuilder getBlocksOrBuilder(
       int index) {
@@ -141,7 +141,7 @@ public  final class ChatLive extends
    * the agent has one, comes first and is no part of the reply.
    * </pre>
    *
-   * <code>repeated .mako.v2.LiveBlock blocks = 2 [json_name = "blocks"];</code>
+   * <code>repeated .mako.v2.LiveBlock blocks = 2;</code>
    */
   private void setBlocks(
       int index, dev.ironpark.mako.v2.LiveBlock value) {
@@ -156,7 +156,7 @@ public  final class ChatLive extends
    * the agent has one, comes first and is no part of the reply.
    * </pre>
    *
-   * <code>repeated .mako.v2.LiveBlock blocks = 2 [json_name = "blocks"];</code>
+   * <code>repeated .mako.v2.LiveBlock blocks = 2;</code>
    */
   private void addBlocks(dev.ironpark.mako.v2.LiveBlock value) {
     java.util.Objects.requireNonNull(value);
@@ -170,7 +170,7 @@ public  final class ChatLive extends
    * the agent has one, comes first and is no part of the reply.
    * </pre>
    *
-   * <code>repeated .mako.v2.LiveBlock blocks = 2 [json_name = "blocks"];</code>
+   * <code>repeated .mako.v2.LiveBlock blocks = 2;</code>
    */
   private void addBlocks(
       int index, dev.ironpark.mako.v2.LiveBlock value) {
@@ -185,7 +185,7 @@ public  final class ChatLive extends
    * the agent has one, comes first and is no part of the reply.
    * </pre>
    *
-   * <code>repeated .mako.v2.LiveBlock blocks = 2 [json_name = "blocks"];</code>
+   * <code>repeated .mako.v2.LiveBlock blocks = 2;</code>
    */
   private void addAllBlocks(
       java.lang.Iterable<? extends dev.ironpark.mako.v2.LiveBlock> values) {
@@ -200,7 +200,7 @@ public  final class ChatLive extends
    * the agent has one, comes first and is no part of the reply.
    * </pre>
    *
-   * <code>repeated .mako.v2.LiveBlock blocks = 2 [json_name = "blocks"];</code>
+   * <code>repeated .mako.v2.LiveBlock blocks = 2;</code>
    */
   private void clearBlocks() {
     blocks_ = emptyProtobufList();
@@ -212,7 +212,7 @@ public  final class ChatLive extends
    * the agent has one, comes first and is no part of the reply.
    * </pre>
    *
-   * <code>repeated .mako.v2.LiveBlock blocks = 2 [json_name = "blocks"];</code>
+   * <code>repeated .mako.v2.LiveBlock blocks = 2;</code>
    */
   private void removeBlocks(int index) {
     ensureBlocksIsMutable();
@@ -325,7 +325,7 @@ public  final class ChatLive extends
      * the log grew: what a ReadChat finds changed
      * </pre>
      *
-     * <code>bool logged = 1 [json_name = "logged"];</code>
+     * <code>bool logged = 1;</code>
      * @return The logged.
      */
     @java.lang.Override
@@ -337,7 +337,7 @@ public  final class ChatLive extends
      * the log grew: what a ReadChat finds changed
      * </pre>
      *
-     * <code>bool logged = 1 [json_name = "logged"];</code>
+     * <code>bool logged = 1;</code>
      * @param value The logged to set.
      * @return This builder for chaining.
      */
@@ -351,7 +351,7 @@ public  final class ChatLive extends
      * the log grew: what a ReadChat finds changed
      * </pre>
      *
-     * <code>bool logged = 1 [json_name = "logged"];</code>
+     * <code>bool logged = 1;</code>
      * @return This builder for chaining.
      */
     public Builder clearLogged() {
@@ -367,7 +367,7 @@ public  final class ChatLive extends
      * the agent has one, comes first and is no part of the reply.
      * </pre>
      *
-     * <code>repeated .mako.v2.LiveBlock blocks = 2 [json_name = "blocks"];</code>
+     * <code>repeated .mako.v2.LiveBlock blocks = 2;</code>
      */
     @java.lang.Override
     public java.util.List<dev.ironpark.mako.v2.LiveBlock> getBlocksList() {
@@ -381,7 +381,7 @@ public  final class ChatLive extends
      * the agent has one, comes first and is no part of the reply.
      * </pre>
      *
-     * <code>repeated .mako.v2.LiveBlock blocks = 2 [json_name = "blocks"];</code>
+     * <code>repeated .mako.v2.LiveBlock blocks = 2;</code>
      */
     @java.lang.Override
     public int getBlocksCount() {
@@ -393,7 +393,7 @@ public  final class ChatLive extends
      * the agent has one, comes first and is no part of the reply.
      * </pre>
      *
-     * <code>repeated .mako.v2.LiveBlock blocks = 2 [json_name = "blocks"];</code>
+     * <code>repeated .mako.v2.LiveBlock blocks = 2;</code>
      */
     @java.lang.Override
     public dev.ironpark.mako.v2.LiveBlock getBlocks(int index) {
@@ -406,7 +406,7 @@ public  final class ChatLive extends
      * the agent has one, comes first and is no part of the reply.
      * </pre>
      *
-     * <code>repeated .mako.v2.LiveBlock blocks = 2 [json_name = "blocks"];</code>
+     * <code>repeated .mako.v2.LiveBlock blocks = 2;</code>
      */
     public Builder setBlocks(
         int index, dev.ironpark.mako.v2.LiveBlock value) {
@@ -421,7 +421,7 @@ public  final class ChatLive extends
      * the agent has one, comes first and is no part of the reply.
      * </pre>
      *
-     * <code>repeated .mako.v2.LiveBlock blocks = 2 [json_name = "blocks"];</code>
+     * <code>repeated .mako.v2.LiveBlock blocks = 2;</code>
      */
     public Builder setBlocks(
         int index, dev.ironpark.mako.v2.LiveBlock.Builder builderForValue) {
@@ -437,7 +437,7 @@ public  final class ChatLive extends
      * the agent has one, comes first and is no part of the reply.
      * </pre>
      *
-     * <code>repeated .mako.v2.LiveBlock blocks = 2 [json_name = "blocks"];</code>
+     * <code>repeated .mako.v2.LiveBlock blocks = 2;</code>
      */
     public Builder addBlocks(dev.ironpark.mako.v2.LiveBlock value) {
       copyOnWrite();
@@ -451,7 +451,7 @@ public  final class ChatLive extends
      * the agent has one, comes first and is no part of the reply.
      * </pre>
      *
-     * <code>repeated .mako.v2.LiveBlock blocks = 2 [json_name = "blocks"];</code>
+     * <code>repeated .mako.v2.LiveBlock blocks = 2;</code>
      */
     public Builder addBlocks(
         int index, dev.ironpark.mako.v2.LiveBlock value) {
@@ -466,7 +466,7 @@ public  final class ChatLive extends
      * the agent has one, comes first and is no part of the reply.
      * </pre>
      *
-     * <code>repeated .mako.v2.LiveBlock blocks = 2 [json_name = "blocks"];</code>
+     * <code>repeated .mako.v2.LiveBlock blocks = 2;</code>
      */
     public Builder addBlocks(
         dev.ironpark.mako.v2.LiveBlock.Builder builderForValue) {
@@ -481,7 +481,7 @@ public  final class ChatLive extends
      * the agent has one, comes first and is no part of the reply.
      * </pre>
      *
-     * <code>repeated .mako.v2.LiveBlock blocks = 2 [json_name = "blocks"];</code>
+     * <code>repeated .mako.v2.LiveBlock blocks = 2;</code>
      */
     public Builder addBlocks(
         int index, dev.ironpark.mako.v2.LiveBlock.Builder builderForValue) {
@@ -497,7 +497,7 @@ public  final class ChatLive extends
      * the agent has one, comes first and is no part of the reply.
      * </pre>
      *
-     * <code>repeated .mako.v2.LiveBlock blocks = 2 [json_name = "blocks"];</code>
+     * <code>repeated .mako.v2.LiveBlock blocks = 2;</code>
      */
     public Builder addAllBlocks(
         java.lang.Iterable<? extends dev.ironpark.mako.v2.LiveBlock> values) {
@@ -512,7 +512,7 @@ public  final class ChatLive extends
      * the agent has one, comes first and is no part of the reply.
      * </pre>
      *
-     * <code>repeated .mako.v2.LiveBlock blocks = 2 [json_name = "blocks"];</code>
+     * <code>repeated .mako.v2.LiveBlock blocks = 2;</code>
      */
     public Builder clearBlocks() {
       copyOnWrite();
@@ -526,7 +526,7 @@ public  final class ChatLive extends
      * the agent has one, comes first and is no part of the reply.
      * </pre>
      *
-     * <code>repeated .mako.v2.LiveBlock blocks = 2 [json_name = "blocks"];</code>
+     * <code>repeated .mako.v2.LiveBlock blocks = 2;</code>
      */
     public Builder removeBlocks(int index) {
       copyOnWrite();

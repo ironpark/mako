@@ -14,9 +14,12 @@ import "mako/v2/devices.proto";
 import "mako/v2/files.proto";
 import "mako/v2/git.proto";
 import "mako/v2/forge.proto";
+import "mako/v2/host.proto";
 import "mako/v2/mesh.proto";
 import "mako/v2/plugins.proto";
+import "mako/v2/policy.proto";
 import "mako/v2/pluginstore.proto";
+import "mako/v2/repotrust.proto";
 import "mako/v2/routines.proto";
 import "mako/v2/session.proto";
 import "mako/v2/sync.proto";
@@ -213,9 +216,26 @@ message Envelope {
     Routines routines = 168;
     RoutineAction routine_action = 169;
 
-    // Side questions (/btw) asked without interrupting a turn (revision 54).
-    AskSideQuestion ask_side_question = 170;
-    SideQuestionAnswer side_question_answer = 171;
+    // The session host: subscriptions and actions (revision 54).
+    SubscribeSession subscribe_session = 170;
+    HostSubscribed host_subscribed = 171;
+    HostEvent host_event = 172;
+    SessionAction session_action = 173;
+    SessionActionResult session_action_result = 174;
+
+    // Cross-agent permission policies and the approvals they decided
+    // (revision 56).
+    ListPolicies list_policies = 175;
+    SetPolicies set_policies = 176;
+    Policies policies = 177;
+
+    // The user's trust in repositories' command files (revision 55).
+    RepoTrust repo_trust = 178;
+    RepoTrustInfo repo_trust_info = 179;
+
+    // Side questions (/btw) asked without interrupting a turn (revision 57).
+    AskSideQuestion ask_side_question = 180;
+    SideQuestionAnswer side_question_answer = 181;
   }
 }
 
