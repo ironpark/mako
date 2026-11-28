@@ -149,12 +149,13 @@ func (d *Daemon) sandboxSpec(id, agentName, mode string, roots []string, home st
 		}
 	}
 	return &sandbox.Spec{
-		Roots:    roots,
-		Home:     home,
-		Hidden:   hidden,
-		Readable: readable,
-		ReadOnly: []string{run},
-		Sockets:  sockets,
+		Roots:             roots,
+		Home:              home,
+		Hidden:            hidden,
+		Readable:          readable,
+		ReadOnly:          []string{run},
+		Sockets:           sockets,
+		DenyLoopbackPorts: d.ahpDenyPorts(),
 	}, nil
 }
 

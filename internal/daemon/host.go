@@ -748,12 +748,13 @@ func (h *sessionHost) follow(ctx context.Context, s *session.Session) {
 		case <-ctx.Done():
 			return
 		case <-s.Done():
+			if ctx.Err() == nil {
+				h.refreshChat(ctx, s)
+			}
 			h.refreshInfo(s)
 			return
 		case <-changed:
-			if h.refreshInfo(s) {
-				h.refreshChat(ctx, s)
-			}
+			h.refreshOnChange(ctx, s)
 		case l := <-feed:
 			if l.GetLogged() {
 				h.refreshChat(ctx, s)
@@ -767,6 +768,37 @@ func (h *sessionHost) follow(ctx context.Context, s *session.Session) {
 			h.mu.Unlock()
 		}
 	}
+}
+
+// refreshOnChange refreshes chat before emitting HostEvent_Info whenever a
+// turn ended or the conversation switched, so subscribers see final replies
+// and tool results before the idle/done status transition.
+func (h *sessionHost) refreshOnChange(ctx context.Context, s *session.Session) {
+	if h.infoNeedsChat(s) {
+		h.refreshChat(ctx, s)
+	}
+	if h.refreshInfo(s) {
+		h.refreshChat(ctx, s)
+	}
+}
+
+func (h *sessionHost) infoNeedsChat(s *session.Session) bool {
+	info := s.Info()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.shut {
+		return false
+	}
+	prev := h.state.GetInfo()
+	if prev == nil {
+		return true
+	}
+	if prev.GetConversationId() != info.GetConversationId() || prev.GetTurns() != info.GetTurns() {
+		return true
+	}
+	prevWork := protocol.AtWork(prev.GetStatus()) || prev.GetStatus() == protocol.AgentWaiting || prev.GetApproval() != nil
+	curWork := protocol.AtWork(info.GetStatus()) || info.GetStatus() == protocol.AgentWaiting || info.GetApproval() != nil
+	return prevWork && !curWork
 }
 
 // refreshInfo sends s's info if it changed, and reports whether its
@@ -967,7 +999,7 @@ func (h *sessionHost) act(ctx context.Context, r *protocol.SessionAction, fromPe
 	case *protocol.SessionAction_CancelQueued:
 		res, err = h.cancelQueued(by, a.CancelQueued.GetId())
 	case *protocol.SessionAction_AnswerApproval:
-		res, err = h.answerApproval(by, a.AnswerApproval, fromPeer)
+		res, err = h.answerApproval(ctx, by, a.AnswerApproval, fromPeer)
 	default:
 		err = errors.New("a session action names what to do")
 	}
@@ -1118,12 +1150,12 @@ func (h *sessionHost) cancelQueued(origin *protocol.HostOrigin, id string) (*pro
 
 // answerApproval answers an approval of the host's session: one of
 // another's is refused, as answer_approval refuses it for that session.
-func (h *sessionHost) answerApproval(origin *protocol.HostOrigin, r *protocol.AnswerApproval, fromPeer bool) (*protocol.SessionActionResult, error) {
+func (h *sessionHost) answerApproval(ctx context.Context, origin *protocol.HostOrigin, r *protocol.AnswerApproval, fromPeer bool) (*protocol.SessionActionResult, error) {
 	if sid, ok := h.d.approvalSession(r.GetApprovalId()); !ok || sid != h.id {
 		return nil, errors.New("the approval was answered or withdrawn, or is not this session's")
 	}
 	s := h.session()
-	if err := h.d.answerApproval(s, r, fromPeer); err != nil {
+	if err := h.d.answerApproval(ctx, s, r, fromPeer); err != nil {
 		return nil, err
 	}
 	h.mu.Lock()
@@ -1143,8 +1175,13 @@ func (d *Daemon) handleSubscribeSession(ctx context.Context, stream *transport.S
 	if err != nil {
 		return err
 	}
-	if !d.local(req.GetNodeId()) && !d.isDirectSSH(req.GetNodeId()) {
-		return d.relayToPeer(ctx, protocol.TypeSubscribeSession, req, stream)
+	if !d.local(req.GetNodeId()) {
+		if isLocalOnlyAHP(ctx) {
+			return fmt.Errorf("ahp scope is local; remote node %q is not allowed", req.GetNodeId())
+		}
+		if !d.isDirectSSH(req.GetNodeId()) {
+			return d.relayToPeer(ctx, protocol.TypeSubscribeSession, req, stream)
+		}
 	}
 	if err := checkClient(req.GetClientId()); err != nil {
 		return err
@@ -1165,7 +1202,11 @@ func (d *Daemon) handleSubscribeSession(ctx context.Context, stream *transport.S
 	}
 	defer h.unsubscribe(sub, req.GetApprovals())
 	if req.GetApprovals() {
-		defer d.approvals.holdSession(s.ID(), hostApprovalGrace)()
+		if isExternalFrontEnd(ctx) {
+			defer d.approvals.holdSessionExternal(s.ID(), hostApprovalGrace)()
+		} else {
+			defer d.approvals.holdSession(s.ID(), hostApprovalGrace)()
+		}
 	}
 	hang := watchStreamHangup(stream, nil)
 	defer func() {
@@ -1202,6 +1243,11 @@ func (d *Daemon) handleSubscribeSession(ctx context.Context, stream *transport.S
 // the host refuses is said so (protocol.CodeNotTaken), for the front-end to
 // tell it from a failure on the way, after which it sends the action again.
 func (d *Daemon) handleSessionAction(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, fromPeer bool) error {
+	if isLocalOnlyAHP(ctx) {
+		if req, err := protocol.Body[*protocol.SessionAction](env); err == nil && !d.local(req.GetNodeId()) {
+			return &protocol.CodedError{Code: protocol.CodeNotTaken, Message: fmt.Sprintf("ahp scope is local; remote node %q is not allowed", req.GetNodeId())}
+		}
+	}
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeSessionActionResult, func(r *protocol.SessionAction) (*protocol.SessionActionResult, error) {
 		res, err := d.sessionAction(ctx, r, fromPeer)
 		if err != nil {

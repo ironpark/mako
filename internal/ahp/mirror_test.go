@@ -2,13 +2,19 @@ package ahp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"github.com/gosuda/go-ahp/host"
+	"github.com/gosuda/go-ahp/jsonrpc"
 	"github.com/microsoft/agent-host-protocol/clients/go/ahptypes"
 
 	"github.com/ironpark/mako/internal/client"
+	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -23,12 +29,16 @@ func testMirror(t *testing.T) (*Bridge, *mirror) {
 	if err := b.advertise("claude"); err != nil {
 		t.Fatal(err)
 	}
-	chat, err := b.host.AddSession(host.OwnedSession{Session: SessionURI("s"), Chat: ChatURI("s"), Provider: "claude"})
+	uri, chatURI := SessionURI("s"), ChatURI("s")
+	chat, err := b.host.AddSession(host.OwnedSession{Session: uri, Chat: chatURI, Provider: "claude"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := newMirror(b, info, chat)
-	b.sessions[m.uri] = m
+	key := sessionKey{node: info.GetNodeId(), id: info.GetId()}
+	m := newMirror(b, info, key, uri, chat, b.ctx)
+	b.sessions[key] = m
+	b.byURI[uri] = m
+	b.byChat[chat] = m
 	return b, m
 }
 
@@ -52,7 +62,11 @@ func toolCalls(c ahptypes.ChatState) map[string]any {
 			switch v := tc.ToolCall.Value.(type) {
 			case *ahptypes.ToolCallPendingConfirmationState:
 				out[v.ToolCallId] = v
+			case *ahptypes.ToolCallRunningState:
+				out[v.ToolCallId] = v
 			case *ahptypes.ToolCallCompletedState:
+				out[v.ToolCallId] = v
+			case *ahptypes.ToolCallCancelledState:
 				out[v.ToolCallId] = v
 			default:
 				out["other"] = v
@@ -62,9 +76,21 @@ func toolCalls(c ahptypes.ChatState) map[string]any {
 	return out
 }
 
+func waitCond(t *testing.T, timeout time.Duration, what string, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if ok() {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
 // An approval the agent waits on is a tool call waiting for a client's
-// confirmation, closed once it is answered anywhere; the agent's calls are
-// tool calls that complete with their results.
+// confirmation, closed with its actual decision once answered; the agent's
+// calls are tool calls that complete with their results.
 func TestMirrorShowsApprovalsAndCalls(t *testing.T) {
 	b, m := testMirror(t)
 	user := &protocol.ChatMessage{Role: "user", Text: "Clean up", Id: "u1"}
@@ -80,14 +106,18 @@ func TestMirrorShowsApprovalsAndCalls(t *testing.T) {
 		t.Fatalf("no approval waiting for confirmation: %+v", toolCalls(c))
 	}
 
-	// Answered in the window: the call closes, and the agent's own
-	// completes with its result.
+	// Allowed in Mako: HostEvent_ApprovalAnswered records the allow decision,
+	// so closing the approval marks it Completed (not falsely Cancelled).
+	stAllow := state(protocol.AgentWaiting, approval, user, call)
+	m.applyEvent(stAllow, &protocol.HostEvent{Body: &protocol.HostEvent_ApprovalAnswered{
+		ApprovalAnswered: &protocol.HostApprovalAnswered{ApprovalId: "a1", Decision: protocol.DecisionAllow},
+	}})
 	done := &protocol.ChatMessage{Role: "tool", Id: "c1", Tool: "Bash", Detail: "rm -rf build", Result: "removed"}
 	m.apply(state(protocol.AgentWorking, nil, user, done))
 	c, _ = b.host.ChatState(m.chat)
 	calls := toolCalls(c)
 	if _, ok := calls[approvalPrefix+"a1"].(*ahptypes.ToolCallCompletedState); !ok {
-		t.Fatalf("the answered approval is not closed: %+v", calls)
+		t.Fatalf("the allowed approval is not completed: %+v", calls)
 	}
 	if _, ok := calls["c1"].(*ahptypes.ToolCallCompletedState); !ok {
 		t.Fatalf("the call is not complete: %+v", calls)
@@ -100,8 +130,77 @@ func TestMirrorShowsApprovalsAndCalls(t *testing.T) {
 	}
 }
 
-// Turns are keyed by their user messages: messages that leave the window
-// are not turns again, and a text that grows is sent as more of it.
+// Denied or withdrawn approvals do not falsely report Approved: true.
+func TestMirrorApprovalDeniedAndWithdrawn(t *testing.T) {
+	b, m := testMirror(t)
+	user := &protocol.ChatMessage{Role: "user", Text: "Run", Id: "u1"}
+
+	// Denied in Mako -> ToolCallCancelledState with reason "denied".
+	a1 := &protocol.Approval{Id: "deny1", Tool: "Bash", Detail: "rm -rf /"}
+	m.apply(state(protocol.AgentWaiting, a1, user))
+	m.applyEvent(state(protocol.AgentWaiting, a1, user), &protocol.HostEvent{Body: &protocol.HostEvent_ApprovalAnswered{
+		ApprovalAnswered: &protocol.HostApprovalAnswered{ApprovalId: "deny1", Decision: protocol.DecisionDeny},
+	}})
+	m.apply(state(protocol.AgentWorking, nil, user))
+	c, _ := b.host.ChatState(m.chat)
+	cancelled, ok := toolCalls(c)[approvalPrefix+"deny1"].(*ahptypes.ToolCallCancelledState)
+	if !ok || cancelled.Reason != ahptypes.ToolCallCancellationReasonDenied {
+		t.Fatalf("denied approval state = %#v, want cancelled/denied", toolCalls(c)[approvalPrefix+"deny1"])
+	}
+
+	// Disappeared without explicit allow -> ToolCallCancelledState with reason "skipped".
+	a2 := &protocol.Approval{Id: "skip1", Tool: "Bash", Detail: "ls"}
+	m.apply(state(protocol.AgentWaiting, a2, user))
+	m.apply(state(protocol.AgentWorking, nil, user))
+	c, _ = b.host.ChatState(m.chat)
+	skipped, ok := toolCalls(c)[approvalPrefix+"skip1"].(*ahptypes.ToolCallCancelledState)
+	if !ok || skipped.Reason != ahptypes.ToolCallCancellationReasonSkipped {
+		t.Fatalf("withdrawn approval state = %#v, want cancelled/skipped", toolCalls(c)[approvalPrefix+"skip1"])
+	}
+}
+
+// Non-mirrorable approvals (layout, template, question) are not exposed as
+// generic allow/deny tool calls; mirrorable approvals with m.active == nil
+// still surface instead of hanging indefinitely.
+func TestMirrorApprovalFilteringAndNoActiveTurn(t *testing.T) {
+	b, m := testMirror(t)
+	user := &protocol.ChatMessage{Role: "user", Text: "Help", Id: "u1"}
+	m.apply(state(protocol.AgentWorking, nil, user))
+
+	for _, a := range []*protocol.Approval{
+		{Id: "lay1", Tool: "set_layout", Kind: protocol.ToolLayout},
+		{Id: "tmpl1", Tool: "save_template", Kind: protocol.ToolTemplate},
+		{Id: "q1", Tool: "AskUserQuestion", Kind: protocol.ToolQuestion},
+		{Id: "q2", Tool: "Ask", Questions: []*protocol.Question{{Question: "Pick one"}}},
+	} {
+		m.apply(state(protocol.AgentWaiting, a, user))
+		c, _ := b.host.ChatState(m.chat)
+		if _, found := toolCalls(c)[approvalPrefix+a.Id]; found {
+			t.Fatalf("non-mirrorable approval %s (%s) was exposed as a tool call", a.Id, a.Kind)
+		}
+	}
+
+	// Now finish the turn so m.active == nil, then present a mirrorable approval
+	// with no user message in the chat yet: syncApproval must open a turn and
+	// expose it so the approval cannot hang indefinitely.
+	m.apply(state(protocol.AgentIdle, nil, user))
+	c, _ := b.host.ChatState(m.chat)
+	if c.ActiveTurn != nil {
+		t.Fatalf("expected no active turn before approval: %+v", c.ActiveTurn)
+	}
+	a3 := &protocol.Approval{Id: "early1", Tool: "Bash", Detail: "echo hi"}
+	m.apply(state(protocol.AgentWaiting, a3, user))
+	c, _ = b.host.ChatState(m.chat)
+	if c.ActiveTurn == nil {
+		t.Fatal("expected synthetic active turn for approval when m.active was nil")
+	}
+	if _, ok := toolCalls(c)[approvalPrefix+"early1"].(*ahptypes.ToolCallPendingConfirmationState); !ok {
+		t.Fatalf("approval not exposed when m.active was nil: %+v", toolCalls(c))
+	}
+}
+
+// Turns are keyed across sliding windows, including repeated ID-less prompts
+// ("continue", "yes") once earlier occurrences slide out of the window.
 func TestMirrorKeepsTurnsAcrossTheWindow(t *testing.T) {
 	b, m := testMirror(t)
 	u1 := &protocol.ChatMessage{Role: "user", Text: "one"}
@@ -116,5 +215,379 @@ func TestMirrorKeepsTurnsAcrossTheWindow(t *testing.T) {
 	md, ok := c.ActiveTurn.ResponseParts[0].Value.(*ahptypes.MarkdownResponsePart)
 	if !ok || md.Content != "Three." {
 		t.Fatalf("parts: %+v", c.ActiveTurn.ResponseParts)
+	}
+}
+
+func TestMirrorRepeatedIDLessPromptsSlidingWindow(t *testing.T) {
+	t.Run("distinct replies on snapshot slide", func(t *testing.T) {
+		b, m := testMirror(t)
+		m.apply(state(protocol.AgentIdle, nil,
+			&protocol.ChatMessage{Role: "user", Text: "continue"},
+			&protocol.ChatMessage{Role: "assistant", Text: "step 1"},
+			&protocol.ChatMessage{Role: "user", Text: "continue"},
+			&protocol.ChatMessage{Role: "assistant", Text: "step 2"},
+		))
+		// Turn 1 slides out of the window and a 3rd "continue" arrives.
+		m.apply(state(protocol.AgentIdle, nil,
+			&protocol.ChatMessage{Role: "user", Text: "continue"},
+			&protocol.ChatMessage{Role: "assistant", Text: "step 2"},
+			&protocol.ChatMessage{Role: "user", Text: "continue"},
+			&protocol.ChatMessage{Role: "assistant", Text: "step 3"},
+		))
+		c, _ := b.host.ChatState(m.chat)
+		if len(c.Turns) != 3 {
+			t.Fatalf("turns = %d, want 3 (3rd repeated prompt must not collide): %+v", len(c.Turns), c.Turns)
+		}
+		md, ok := c.Turns[2].ResponseParts[0].Value.(*ahptypes.MarkdownResponsePart)
+		if !ok || md.Content != "step 3" {
+			t.Fatalf("3rd turn reply = %+v, want step 3", c.Turns[2].ResponseParts)
+		}
+	})
+
+	t.Run("identical replies on incremental HostEvent_Chat Drop", func(t *testing.T) {
+		b, m := testMirror(t)
+		m.turnEndGrace = 20 * time.Millisecond
+		m.apply(state(protocol.AgentIdle, nil,
+			&protocol.ChatMessage{Role: "user", Text: "yes"},
+			&protocol.ChatMessage{Role: "assistant", Text: "ok"},
+			&protocol.ChatMessage{Role: "user", Text: "yes"},
+			&protocol.ChatMessage{Role: "assistant", Text: "ok"},
+		))
+		// Drop the first two messages (turn 1) and append a 3rd identical turn.
+		st := state(protocol.AgentWorking, nil,
+			&protocol.ChatMessage{Role: "user", Text: "yes"},
+			&protocol.ChatMessage{Role: "assistant", Text: "ok"},
+			&protocol.ChatMessage{Role: "user", Text: "yes"},
+			&protocol.ChatMessage{Role: "assistant", Text: "ok"},
+		)
+		m.applyEvent(st, &protocol.HostEvent{Body: &protocol.HostEvent_Chat{
+			Chat: &protocol.HostChatPatch{Conversation: "c", Drop: 2, Keep: 2},
+		}})
+		c, _ := b.host.ChatState(m.chat)
+		if len(c.Turns) != 2 || c.ActiveTurn == nil || c.ActiveTurn.Message.Text != "yes" {
+			t.Fatalf("expected 3rd identical turn active; turns=%d active=%+v", len(c.Turns), c.ActiveTurn)
+		}
+	})
+}
+
+// HostEvent_Info (done/idle) arriving before HostEvent_Chat must not drop
+// final assistant text or tool results; AgentCompacting must keep the turn open.
+func TestMirrorInfoBeforeChatAndCompacting(t *testing.T) {
+	b, m := testMirror(t)
+	m.turnEndGrace = 50 * time.Millisecond
+
+	user := &protocol.ChatMessage{Role: "user", Text: "Ship it", Id: "u1"}
+	pendingTool := &protocol.ChatMessage{Role: "tool", Id: "t1", Tool: "Bash", Detail: "go test", Pending: true}
+	m.applyEvent(state(protocol.AgentWorking, nil, user, pendingTool), &protocol.HostEvent{
+		Body: &protocol.HostEvent_Chat{Chat: &protocol.HostChatPatch{Conversation: "c", Whole: true}},
+	})
+
+	// Compacting must keep the turn active without scheduling completion.
+	m.applyEvent(state(protocol.AgentCompacting, nil, user, pendingTool), &protocol.HostEvent{
+		Body: &protocol.HostEvent_Info{Info: &protocol.SessionInfo{Id: "s", Agent: "claude", Status: protocol.AgentCompacting}},
+	})
+	time.Sleep(120 * time.Millisecond)
+	c, _ := b.host.ChatState(m.chat)
+	if c.ActiveTurn == nil {
+		t.Fatal("AgentCompacting ended the turn prematurely")
+	}
+
+	// Info(done) arrives BEFORE Chat flushes the tool result and final text.
+	m.applyEvent(state(protocol.AgentDone, nil, user, pendingTool), &protocol.HostEvent{
+		Body: &protocol.HostEvent_Info{Info: &protocol.SessionInfo{Id: "s", Agent: "claude", Status: protocol.AgentDone}},
+	})
+	doneTool := &protocol.ChatMessage{Role: "tool", Id: "t1", Tool: "Bash", Detail: "go test", Result: "PASS"}
+	finalReply := &protocol.ChatMessage{Role: "assistant", Text: "All tests pass."}
+	m.applyEvent(state(protocol.AgentDone, nil, user, doneTool, finalReply), &protocol.HostEvent{
+		Body: &protocol.HostEvent_Chat{Chat: &protocol.HostChatPatch{Conversation: "c", Keep: 1}},
+	})
+
+	waitCond(t, 2*time.Second, "turn completed with final parts", func() bool {
+		st, _ := b.host.ChatState(m.chat)
+		return st.ActiveTurn == nil && len(st.Turns) == 1
+	})
+	c, _ = b.host.ChatState(m.chat)
+	calls := toolCalls(c)
+	tc, ok := calls["t1"].(*ahptypes.ToolCallCompletedState)
+	if !ok || len(tc.Content) == 0 {
+		t.Fatalf("final tool result dropped: %#v", calls["t1"])
+	}
+	foundText := false
+	for _, p := range c.Turns[0].ResponseParts {
+		if md, ok := p.Value.(*ahptypes.MarkdownResponsePart); ok && md.Content == "All tests pass." {
+			foundText = true
+		}
+	}
+	if !foundText {
+		t.Fatalf("final assistant text dropped: %+v", c.Turns[0].ResponseParts)
+	}
+}
+
+// An idle client turn times out and completes after clientTurnWait even when
+// no HostEvent arrives, and a StartTurn failure clears m.pending so the next
+// user turn is not dropped.
+func TestMirrorClientTurnTimeoutAndStartFailure(t *testing.T) {
+	t.Run("idle timer completes without events", func(t *testing.T) {
+		b, m := testMirror(t)
+		m.pendingWait = 40 * time.Millisecond
+		if err := m.dispatch(ahptypes.StateAction{Value: &ahptypes.ChatTurnStartedAction{
+			TurnId: "t-timeout", StartedAt: now(), Message: userMessage("hello"),
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		m.clientTurn(&host.Turn{Session: m.uri, Chat: m.chat, ID: "t-timeout", Message: userMessage("hello")})
+		waitCond(t, 2*time.Second, "idle pending turn timeout", func() bool {
+			c, _ := b.host.ChatState(m.chat)
+			return c.ActiveTurn == nil && len(c.Turns) == 1 && c.Turns[0].Id == "t-timeout"
+		})
+	})
+
+	t.Run("StartTurn failure clears m.pending", func(t *testing.T) {
+		b, m := testMirror(t)
+		be := backend{b}
+		// Dial always fails -> act fails immediately when ctx is cancelled.
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		err := be.StartTurn(ctx, &host.Turn{Session: m.uri, Chat: m.chat, ID: "dead-turn", Message: userMessage("bad")})
+		if err == nil {
+			t.Fatal("expected StartTurn error")
+		}
+		m.mu.Lock()
+		pending := m.pending
+		m.mu.Unlock()
+		if pending != nil {
+			t.Fatalf("m.pending leaked after StartTurn error: %+v", pending)
+		}
+		// Next user message in the log starts a fresh turn instead of reusing dead-turn.
+		m.apply(state(protocol.AgentWorking, nil, &protocol.ChatMessage{Role: "user", Text: "fresh", Id: "u-fresh"}, &protocol.ChatMessage{Role: "assistant", Text: "hi"}))
+		c, _ := b.host.ChatState(m.chat)
+		if c.ActiveTurn == nil || c.ActiveTurn.Id == "dead-turn" {
+			t.Fatalf("expected fresh active turn, got %+v", c.ActiveTurn)
+		}
+	})
+}
+
+func TestTruncateUTF8AndFileURI(t *testing.T) {
+	// Multi-byte UTF-8 truncation must never split a rune.
+	s := strings.Repeat("한", 3000) // 9000 bytes (> resultMax = 8192)
+	got := truncateUTF8(s, resultMax)
+	if !utf8.ValidString(got) {
+		t.Fatalf("truncateUTF8 produced invalid UTF-8")
+	}
+	if !strings.HasSuffix(got, "\n…") {
+		t.Fatalf("expected ellipsis suffix, got %q", got[len(got)-10:])
+	}
+
+	// fileURI must percent-encode special characters and produce RFC 8089 Windows URIs.
+	cases := []struct {
+		in, want string
+	}{
+		{"/Users/lee/repo", "file:///Users/lee/repo"},
+		{"/Users/lee/My Project/100% #1?x", "file:///Users/lee/My%20Project/100%25%20%231%3Fx"},
+		{`C:\Users\me\My Repo`, "file:///C:/Users/me/My%20Repo"},
+		{`\\fileserver\share\dir name`, "file://fileserver/share/dir%20name"},
+	}
+	for _, tc := range cases {
+		if got := fileURI(tc.in); got != tc.want {
+			t.Errorf("fileURI(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestPerBridgeClientID(t *testing.T) {
+	dial := func(context.Context) (*client.Client, error) { return nil, errors.New("no daemon") }
+	b1, err := New(Options{Dial: dial})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b1.Close()
+	b2, err := New(Options{Dial: dial})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b2.Close()
+	if b1.ClientID() == "" || b2.ClientID() == "" || b1.ClientID() == b2.ClientID() {
+		t.Fatalf("expected distinct per-bridge ClientIDs, got %q and %q", b1.ClientID(), b2.ClientID())
+	}
+}
+
+// Guarded transport refuses createSession/disposeSession/createChat/disposeChat
+// without mutating go-ahp host state, and enforces dispatchAction rate limits.
+func TestGuardedTransportRefusesLifecycleAndRateLimits(t *testing.T) {
+	b, _ := New(Options{
+		Dial:              func(context.Context) (*client.Client, error) { return nil, errors.New("no daemon") },
+		MaxDispatchPerSec: 1,
+		MaxDispatchBurst:  3,
+	})
+	defer b.Close()
+	if err := b.advertise("claude"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.host.AddSession(host.OwnedSession{Session: SessionURI("s1"), Chat: ChatURI("s1"), Provider: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+
+	cSide, sSide := jsonrpc.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		done <- b.ServeConn(t.Context(), sSide)
+	}()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	// Lifecycle mutation methods must return JSON-RPC errors without adding/removing sessions.
+	for i, method := range []string{"createSession", "disposeSession", "createChat", "disposeChat"} {
+		req, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      i + 1,
+			"method":  method,
+			"params":  map[string]any{"channel": SessionURI("s1")},
+		})
+		if err := cSide.WriteMessage(ctx, req); err != nil {
+			t.Fatalf("%s write: %v", method, err)
+		}
+		raw, err := cSide.ReadMessage(ctx)
+		if err != nil {
+			t.Fatalf("%s read: %v", method, err)
+		}
+		var resp struct {
+			Error *jsonrpc.Error `json:"error"`
+		}
+		if err := json.Unmarshal(raw, &resp); err != nil || resp.Error == nil {
+			t.Fatalf("%s expected error response, got %s", method, raw)
+		}
+	}
+	if _, ok := b.host.SessionState(SessionURI("s1")); !ok {
+		t.Fatal("disposeSession removed Mako-owned session from host")
+	}
+	if got := len(b.host.RootState().Agents); got == 0 {
+		t.Fatal("unexpected root state")
+	}
+
+	// Flooding dispatchAction past burst closes the connection with rate limit.
+	for range 10 {
+		msg, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"method":  "dispatchAction",
+			"params":  map[string]any{"channel": ChatURI("s1"), "clientSeq": 1, "action": map[string]any{}},
+		})
+		_ = cSide.WriteMessage(ctx, msg)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, errRateLimited) {
+			t.Fatalf("ServeConn err = %v, want %v", err, errRateLimited)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("expected connection to close after exceeding dispatchAction rate limit")
+	}
+}
+
+// Rapid draft changes are coalesced off go-ahp's serial queue and Bridge.Close
+// aborts retrying actions immediately without hanging for 30s.
+func TestDraftCoalescingAndImmediateShutdown(t *testing.T) {
+	b, m := testMirror(t)
+	be := backend{b}
+
+	// Enqueue 50 rapid draft changes while Dial always fails; ObserveAction
+	// must return immediately without blocking on retries.
+	start := time.Now()
+	for i := range 50 {
+		msg := userMessage(strings.Repeat("x", i+1))
+		be.ObserveAction(b.ctx, host.ActionEvent{
+			Channel: m.chat,
+			Action:  ahptypes.StateAction{Value: &ahptypes.ChatDraftChangedAction{Draft: &msg}},
+		})
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("ObserveAction blocked for %v on failing daemon", elapsed)
+	}
+
+	// Start a blocking StartTurn retry on a goroutine and verify Bridge.Close
+	// aborts it immediately instead of waiting 30s.
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- be.StartTurn(b.ctx, &host.Turn{Session: m.uri, Chat: m.chat, ID: "t1", Message: userMessage("hi")})
+	}()
+	time.Sleep(30 * time.Millisecond)
+
+	closeStart := time.Now()
+	if err := b.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if elapsed := time.Since(closeStart); elapsed > 2*time.Second {
+		t.Fatalf("Close took %v, want immediate shutdown", elapsed)
+	}
+	select {
+	case err := <-errCh:
+		if err == nil {
+			t.Fatal("expected StartTurn to abort on Close")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("StartTurn did not abort when Bridge closed")
+	}
+}
+
+// Multi-node sessions with colliding session IDs are keyed by (nodeID, id)
+// and disambiguated cleanly; NodeID scoping filters out other nodes.
+func TestMultiNodeKeyingAndScope(t *testing.T) {
+	b, err := New(Options{Dial: func(context.Context) (*client.Client, error) { return nil, errors.New("no daemon") }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+
+	sA := &protocol.SessionInfo{Id: "same", NodeId: "node-a", Agent: "claude", State: protocol.StateRunning}
+	sB := &protocol.SessionInfo{Id: "same", NodeId: "node-b", Agent: "claude", State: protocol.StateRunning}
+	if err := b.add(b.ctx, sA); err != nil {
+		t.Fatalf("add node-a: %v", err)
+	}
+	if err := b.add(b.ctx, sB); err != nil {
+		t.Fatalf("add node-b: %v", err)
+	}
+	b.mu.Lock()
+	mA := b.sessions[sessionKey{node: "node-a", id: "same"}]
+	mB := b.sessions[sessionKey{node: "node-b", id: "same"}]
+	b.mu.Unlock()
+	if mA == nil || mB == nil {
+		t.Fatalf("expected both nodes mirrored, got mA=%v mB=%v", mA, mB)
+	}
+	if mA.uri == mB.uri || mA.chat == mB.chat {
+		t.Fatalf("expected distinct URIs on collision: A=(%s,%s) B=(%s,%s)", mA.uri, mA.chat, mB.uri, mB.chat)
+	}
+
+	// Verify NodeID scoping.
+	scoped, err := New(Options{
+		Dial:   func(context.Context) (*client.Client, error) { return nil, errors.New("no daemon") },
+		NodeID: "node-a",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer scoped.Close()
+	if !scoped.inScope(sA) || scoped.inScope(sB) {
+		t.Fatalf("inScope mismatch: A=%v B=%v", scoped.inScope(sA), scoped.inScope(sB))
+	}
+}
+
+// ServeDaemon exits promptly without leaking b.Run if Serve fails on startup.
+func TestServeDaemonExitsCleanlyOnStartupError(t *testing.T) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ServeDaemon(t.Context(), DaemonOptions{
+			Dir: t.TempDir(),
+			Run: t.TempDir(),
+			Config: config.AHP{
+				Listen: "0.0.0.0:8787", // refused by loopback check
+			},
+			Dial: func(context.Context) (*client.Client, error) { return nil, errors.New("no daemon") },
+		})
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("ServeDaemon hung after Serve startup failure")
 	}
 }

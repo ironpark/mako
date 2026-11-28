@@ -163,9 +163,14 @@ type AHP struct {
 	// Listen is a loopback host:port, as 127.0.0.1:8787. "" leaves the
 	// endpoint off.
 	Listen string `json:"listen,omitempty"`
-	// Origins are the browser origins, as path.Match patterns of
-	// host:port, that may connect besides the endpoint's own.
+	// Origins are the browser origins, with scheme (http:// or https://)
+	// and a path.Match host:port pattern, that may connect besides the
+	// endpoint's own.
 	Origins []string `json:"origins,omitempty"`
+	// Scope controls which sessions the endpoint mirrors: "local" (default)
+	// mirrors only this node's sessions; "mesh" mirrors sessions across
+	// every node the daemon reaches.
+	Scope string `json:"scope,omitempty"`
 }
 
 // P2P configures the daemon's libp2p host, which its peers reach it on.

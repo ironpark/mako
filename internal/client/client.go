@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"time"
 
 	"golang.org/x/term"
 	"google.golang.org/protobuf/proto"
@@ -22,6 +23,7 @@ import (
 // its own to the daemon's socket, which Close hangs up.
 type Client struct {
 	path   string
+	dial   func(context.Context) (net.Conn, error)
 	ctx    context.Context // done once the client is closed
 	cancel context.CancelFunc
 
@@ -38,7 +40,18 @@ func Dial(ctx context.Context, path string) (*Client, error) {
 			return nil, err
 		}
 	}
-	c := &Client{path: path}
+	return dialClient(ctx, &Client{path: path})
+}
+
+// DialFunc reaches a daemon using dial to open each greeted stream.
+func DialFunc(ctx context.Context, dial func(context.Context) (net.Conn, error)) (*Client, error) {
+	if dial == nil {
+		return nil, fmt.Errorf("client: nil dialer")
+	}
+	return dialClient(ctx, &Client{dial: dial})
+}
+
+func dialClient(ctx context.Context, c *Client) (*Client, error) {
 	c.ctx, c.cancel = context.WithCancel(context.Background())
 	s, err := c.stream(ctx)
 	if err != nil {
@@ -68,9 +81,32 @@ func (c *Client) stream(ctx context.Context) (*transport.Stream, error) {
 	if err := c.ctx.Err(); err != nil {
 		return nil, net.ErrClosed
 	}
-	s, node, err := transport.Dial(ctx, c.path, &protocol.Hello{Name: "mako-cli", Version: config.Version})
-	if err != nil {
-		return nil, err
+	hello := &protocol.Hello{Name: "mako-cli", Version: config.Version}
+	var (
+		s    *transport.Stream
+		node *protocol.Node
+		err  error
+	)
+	if c.dial != nil {
+		conn, derr := c.dial(ctx)
+		if derr != nil {
+			return nil, derr
+		}
+		s = transport.NewStream(conn)
+		if deadline, ok := ctx.Deadline(); ok {
+			_ = conn.SetDeadline(deadline)
+		}
+		node, err = transport.Greet(s, hello)
+		_ = conn.SetDeadline(time.Time{})
+		if err != nil {
+			conn.Close()
+			return nil, err
+		}
+	} else {
+		s, node, err = transport.Dial(ctx, c.path, hello)
+		if err != nil {
+			return nil, err
+		}
 	}
 	c.mu.Lock()
 	c.node = node

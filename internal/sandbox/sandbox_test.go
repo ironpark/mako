@@ -211,9 +211,18 @@ func TestCommandRefusesWithoutASafeSandbox(t *testing.T) {
 	}
 }
 
-// TestHelperProcess connects to the Unix socket in SANDBOX_DIAL when the
-// sandboxed tests run this test binary as their client.
+// TestHelperProcess connects to the Unix socket in SANDBOX_DIAL or TCP address
+// in SANDBOX_DIAL_TCP when the sandboxed tests run this test binary as their
+// client.
 func TestHelperProcess(t *testing.T) {
+	if addr := os.Getenv("SANDBOX_DIAL_TCP"); addr != "" {
+		conn, err := net.Dial("tcp", addr)
+		if err != nil {
+			os.Exit(3)
+		}
+		_ = conn.Close()
+		os.Exit(0)
+	}
 	path := os.Getenv("SANDBOX_DIAL")
 	if path == "" {
 		return
@@ -673,5 +682,64 @@ func TestFormsResolveThroughTheDeepestFolderMade(t *testing.T) {
 	got = forms(filepath.Join(dangling, "x"))
 	if want := filepath.Join(real, "later", "x"); len(got) != 2 || got[1] != want {
 		t.Fatalf("forms = %q, want the second %q", got, want)
+	}
+}
+
+func TestSandboxDeniesConfiguredLoopbackPorts(t *testing.T) {
+	f := newFixture(t)
+	spec := f.spec(f.repo)
+
+	// Invalid ports are rejected.
+	bad := spec
+	bad.DenyLoopbackPorts = []int{0}
+	if _, err := Profile(bad); err == nil {
+		t.Fatal("Profile accepted port 0")
+	}
+	bad.DenyLoopbackPorts = []int{70000}
+	if _, err := Profile(bad); err == nil {
+		t.Fatal("Profile accepted port 70000")
+	}
+
+	deniedLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer deniedLn.Close()
+	allowedLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer allowedLn.Close()
+
+	deniedPort := deniedLn.Addr().(*net.TCPAddr).Port
+	spec.DenyLoopbackPorts = []int{deniedPort}
+	prof, err := Profile(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `(remote tcp "localhost:` + strings.Split(deniedLn.Addr().String(), ":")[1] + `")`; !strings.Contains(prof, want) {
+		t.Fatalf("profile missing %s:\n%s", want, prof)
+	}
+
+	canSandbox(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dialInSandbox := func(addr string) error {
+		argv, err := Command(spec, []string{exe, "-test.run=^TestHelperProcess$"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(argv[0], argv[1:]...)
+		cmd.Dir = f.repo
+		cmd.Env = append(os.Environ(), "SANDBOX_DIAL_TCP="+addr)
+		return cmd.Run()
+	}
+	if err := dialInSandbox(deniedLn.Addr().String()); err == nil {
+		t.Fatalf("sandboxed process connected to denied loopback TCP port %s", deniedLn.Addr())
+	}
+	if err := dialInSandbox(allowedLn.Addr().String()); err != nil {
+		t.Fatalf("sandboxed process was blocked from allowed loopback TCP port %s: %v", allowedLn.Addr(), err)
 	}
 }
