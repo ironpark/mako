@@ -133,6 +133,19 @@ func (d *Daemon) handleSend(ctx context.Context, stream *transport.Stream, env *
 // then keys. A bare interrupt goes to an agent that stops its turn itself,
 // and a prompt to one that takes prompts itself, the terminal otherwise.
 func (d *Daemon) sendToSession(ctx context.Context, s *session.Session, text string, keys []byte) error {
+	if b := d.acpBridge(s.ID()); b != nil {
+		if text == "" && isInterruptKeys(keys) {
+			b.cancelTurn(ctx)
+			return nil
+		}
+		if strings.TrimSpace(text) != "" {
+			if err := b.sendPrompt(ctx, text); err != nil {
+				return err
+			}
+			s.ClearAuthErrorNow()
+		}
+		return nil
+	}
 	if d.abortNativeTurn(ctx, s, text, keys) {
 		return nil
 	}
@@ -307,6 +320,14 @@ func (d *Daemon) handleConfigureAgent(ctx context.Context, stream *transport.Str
 		if !ok {
 			return nil, fmt.Errorf("unknown session %q", r.GetSessionId())
 		}
+		if b := d.acpBridge(s.ID()); b != nil {
+			if r.GetMode() != "" || r.GetModel() != "" || r.GetEffort() != "" {
+				if err := b.configure(ctx, r.GetMode(), r.GetModel(), r.GetEffort()); err != nil {
+					return nil, err
+				}
+			}
+			return s.Info(), nil
+		}
 		if r.FastMode != nil {
 			if b := d.codexBridge(s.ID()); b != nil {
 				if err := b.setFastMode(ctx, s, r.GetFastMode()); err != nil {
@@ -474,6 +495,9 @@ func (d *Daemon) handleListCommands(ctx context.Context, stream *transport.Strea
 		s, ok := d.sessions.get(r.GetSessionId())
 		if !ok {
 			return nil, fmt.Errorf("unknown session %s", r.GetSessionId())
+		}
+		if b := d.acpBridge(s.ID()); b != nil {
+			return b.availableCommands(), nil
 		}
 		info := s.Info()
 		out := &protocol.Commands{}

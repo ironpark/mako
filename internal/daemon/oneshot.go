@@ -100,9 +100,14 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 	if err != nil {
 		return nil, err
 	}
-	if opts.stripYolo && len(launch.Command) > 1 {
-		rest, _ := agentspec.LiftYoloArgs(agentName, launch.Command[1:])
-		launch.Command = append(launch.Command[:1:1], rest...)
+	if opts.stripYolo {
+		if launch.Permission == agentspec.PermissionYOLO {
+			launch.Permission = ""
+		}
+		if len(launch.Command) > 1 {
+			rest, _ := agentspec.LiftYoloArgs(agentName, launch.Command[1:])
+			launch.Command = append(launch.Command[:1:1], rest...)
+		}
 	}
 	// What a session in the sandbox asks runs in it too.
 	d.sessionMu.Lock()
@@ -140,7 +145,9 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 		launch.SetEnv("AGENT_MAKO_PARENT", parentID)
 	}
 	extraDirs := d.projectDirs(workDir)
-	launch.Command = withProjectDirs(agentName, launch.Command, extraDirs)
+	if !launch.IsACP() {
+		launch.Command = withProjectDirs(agentName, launch.Command, extraDirs)
+	}
 	runID := "oneshot-" + newSessionID()
 	if launch.Sandbox != "" {
 		if err := d.checkSandbox(runID, agentName, launch.Sandbox, sandboxRoots(workDir, extraDirs)); err != nil {
@@ -150,6 +157,10 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 	sandboxHome, err := d.withSandboxHome(agentName, &launch)
 	if err != nil {
 		return nil, err
+	}
+
+	if launch.IsACP() {
+		return d.runACPOneShot(ctx, req, agentName, format, &launch, workDir, extraDirs, runID, sandboxHome)
 	}
 
 	if len(launch.Command) == 0 {

@@ -72,6 +72,8 @@ type Daemon struct {
 	codexMu       sync.Mutex
 	codexBridges  map[string]*codexBridge
 	codexStartup  codexStartupCoordinator
+	acpMu         sync.Mutex
+	acpBridges    map[string]*acpBridge
 	goalActions   goalActionGuard
 	conversations conversations
 	approvals     approvals
@@ -295,6 +297,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	defer d.uiWatched.stopAndWait()
 	defer d.sessions.closeAll()
 	defer d.closeAllCodexBridges()
+	defer d.closeAllACPBridges()
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

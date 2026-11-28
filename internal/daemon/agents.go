@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agy"
 	"github.com/ironpark/mako/internal/agents"
 	"github.com/ironpark/mako/internal/agentspec"
@@ -49,6 +50,7 @@ func cloneAgent(a agentspec.Agent) agentspec.Agent {
 	a.Enabled = cloneBoolPtr(a.Enabled)
 	a.AllowAgent = cloneBoolPtr(a.AllowAgent)
 	a.AllowTemplate = cloneBoolPtr(a.AllowTemplate)
+	a.ACP = a.ACP.Clone()
 	if a.Profiles != nil {
 		profiles := make([]agentspec.Profile, len(a.Profiles))
 		for i, p := range a.Profiles {
@@ -408,7 +410,12 @@ func (d *Daemon) agentInfo() []*protocol.AgentInfo {
 			AllowTemplate: &allowTemplate,
 		}
 		var hasServers, hasPrompter bool
-		if e, ok := agents.Lookup(name); ok {
+		if a.IsACP() {
+			acpInfo := acp.Default().Info()
+			c := acpInfo.Color
+			info.Icon, info.Caps, info.Color = acpInfo.Icon, acp.Caps, protocol.RGBA(c.R, c.G, c.B, c.A)
+			hasServers, hasPrompter = true, true
+		} else if e, ok := agents.Lookup(name); ok {
 			c := e.Info.Color
 			info.Icon, info.Caps, info.Color = e.Info.Icon, e.Caps, protocol.RGBA(c.R, c.G, c.B, c.A)
 			_, hasServers = e.Driver.(agent.Servers)
@@ -462,6 +469,9 @@ func (d *Daemon) supportsAgentMCP(agentName, profileName string) bool {
 	a, ok := agentspec.Lookup(agentName, d.agents())
 	if !ok || len(a.Command) == 0 {
 		return false
+	}
+	if a.IsACP() {
+		return d.agentMCPEnabled(profileContextServers(a, profileName))
 	}
 	drv, ok := agents.ByProgram(a.Command[0])
 	if !ok {

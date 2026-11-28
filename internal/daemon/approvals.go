@@ -259,6 +259,84 @@ func (a *approvals) ask(ctx context.Context, s *session.Session, name string, ev
 	}
 }
 
+// acpApprovalAnswer is the result of waiting for a user decision on an ACP
+// RequestPermission prompt.
+type acpApprovalAnswer struct {
+	Decision  string
+	Option    string
+	Message   string
+	Cancelled bool
+}
+
+// askACP surfaces an ACP permission request as a Mako approval card and waits
+// until the user answers it, the request context is cancelled, the approval is
+// superseded, or the session exits. Unlike hook-based ask, it does not drop
+// back to a PTY terminal when no front-end is watching because ACP sessions
+// have no interactive terminal prompt.
+func (a *approvals) askACP(
+	ctx context.Context,
+	s *session.Session,
+	tool, kind, detail string,
+	input json.RawMessage,
+	options []*protocol.ApprovalOption,
+) acpApprovalAnswer {
+	if s == nil {
+		return acpApprovalAnswer{Cancelled: true}
+	}
+	id := approvalID()
+	p := &pendingApproval{session: s, reply: make(chan *protocol.AnswerApproval, 1)}
+	a.mu.Lock()
+	if a.pending == nil {
+		a.pending = map[string]*pendingApproval{}
+	}
+	a.pending[id] = p
+	a.mu.Unlock()
+
+	seq, changed, ok := s.HoldApproval(&protocol.Approval{
+		Id:      id,
+		Tool:    tool,
+		Detail:  detail,
+		Input:   indentInput(input),
+		Since:   timestamppb.Now(),
+		Kind:    kind,
+		Options: options,
+	})
+	status := protocol.AgentWorking
+	defer func() {
+		a.mu.Lock()
+		delete(a.pending, id)
+		a.mu.Unlock()
+		if ok {
+			s.FinishApproval(seq, id, status)
+		}
+	}()
+	if !ok {
+		return acpApprovalAnswer{Cancelled: true}
+	}
+
+	select {
+	case r := <-p.reply:
+		if r == nil || r.GetDecision() == "" {
+			status = protocol.AgentIdle
+			return acpApprovalAnswer{Cancelled: true}
+		}
+		return acpApprovalAnswer{
+			Decision: r.GetDecision(),
+			Option:   r.GetOption(),
+			Message:  r.GetMessage(),
+		}
+	case <-s.Done():
+		status = protocol.AgentIdle
+		return acpApprovalAnswer{Cancelled: true}
+	case <-changed:
+		status = protocol.AgentIdle
+		return acpApprovalAnswer{Cancelled: true}
+	case <-ctx.Done():
+		status = protocol.AgentIdle
+		return acpApprovalAnswer{Cancelled: true}
+	}
+}
+
 // answer passes the user's decision to the approval sessionID's agent waits
 // for.
 func (a *approvals) answer(sessionID string, req *protocol.AnswerApproval) error {
@@ -301,6 +379,25 @@ func (a *approvals) abortSession(sessionID string) {
 			Decision:   protocol.DecisionDeny,
 			Message:    "The user interrupted the turn.",
 		}:
+		default:
+		}
+	}
+}
+
+// cancelSession cancels all pending approvals belonging to sessionID with an
+// empty decision so ACP permission waits return the ACP cancelled outcome.
+func (a *approvals) cancelSession(sessionID string) {
+	a.mu.Lock()
+	var targets []*pendingApproval
+	for _, p := range a.pending {
+		if p.session != nil && p.session.ID() == sessionID {
+			targets = append(targets, p)
+		}
+	}
+	a.mu.Unlock()
+	for _, p := range targets {
+		select {
+		case p.reply <- nil:
 		default:
 		}
 	}
