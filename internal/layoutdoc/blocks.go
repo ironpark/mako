@@ -24,9 +24,16 @@ const (
 	BlockFiles   = "mako.files"
 	BlockGit     = "mako.git"
 	BlockAgents  = "mako.agents"
-	BlockForge   = "mako.forge"
 	BlockAvatar  = "mako.avatar"
+
+	// BlockForge was the forge's tab, its pull requests, issues and runs,
+	// which the source control tab, BlockGit, shows now.
+	BlockForge = "mako.forge"
 )
+
+// Retired maps a block the window no longer has to the one that took it
+// over: a document naming it is read with that one in its place.
+var Retired = map[string]string{BlockForge: BlockGit}
 
 // Block declares a block: its name, its title in English, and the JSON
 // Schema of its props, an object schema whose properties each give a type.
@@ -43,9 +50,8 @@ func Builtin() []Block {
 		{Name: BlockSidebar, Title: "Sidebar", Props: NoProps()},
 		{Name: BlockHeader, Title: "Session header", Props: NoProps()},
 		{Name: BlockFiles, Title: "Files", Props: NoProps()},
-		{Name: BlockGit, Title: "Git", Props: NoProps()},
+		{Name: BlockGit, Title: "Source Control", Props: NoProps()},
 		{Name: BlockAgents, Title: "Agents", Props: NoProps()},
-		{Name: BlockForge, Title: "Forge", Props: NoProps()},
 		{Name: BlockAvatar, Title: "Bot avatar", Props: NoProps()},
 	}
 }

@@ -19,14 +19,12 @@ import (
 // oldWindowMain is the window's main area as view.go built it before the
 // layout document, kept to hold the default document to it.
 func oldWindowMain(m *model) ggui.Widget {
-	tabs := []string{filesTab, gitTab, agentsTab, forgeTab}
+	tabs := []string{filesTab, agentsTab, gitTab}
 	tab := ggui.Map(m.DetailTab, func(s string) int { return slices.Index(tabs, s) })
 	details := func() ggui.Widget {
-		pages := []ggui.Widget{filesPanel(m), makoViews[gitTab].Build(m, nil, blockPlace{Solo: false}).Body, projectAgentsPanel(m), forgePanel(m)}
+		pages := []ggui.Widget{filesPanel(m), projectAgentsPanel(m), makoViews[gitTab].Build(m, nil, blockPlace{Solo: false}).Body}
 		return widget.Box(widget.Column(
-			ggui.View(ggui.Derived(m.forgeOf), func(f string) ggui.Widget {
-				return panelTabs(tab, func(i int) { m.DetailTab.Set(tabs[i]) }, T("Files"), T("Git"), T("Agents"), forgeLabel(f))
-			}),
+			panelTabs(tab, func(i int) { m.DetailTab.Set(tabs[i]) }, T("Files"), T("Agents"), T("Source Control")),
 			hline(),
 			widget.Expanded(ggui.Key(tab, func(i int) ggui.Widget { return pages[min(max(i, 0), len(pages)-1)] })),
 		).Stretch()).Fill(skin.Surface0)
@@ -102,7 +100,6 @@ func TestTheDefaultDocumentDrawsTheWindowAsBefore(t *testing.T) {
 		{"as it starts", nil},
 		{"resized", func(m *model) { m.SidebarWidth.Set(321); m.DetailsWidth.Set(440) }},
 		{"the git tab", func(m *model) { m.DetailTab.Set(gitTab) }},
-		{"the forge tab", func(m *model) { m.DetailTab.Set(forgeTab) }},
 		{"closed", func(m *model) { m.SidebarOpen.Set(false); m.DetailsOpen.Set(false) }},
 	} {
 		_, before := windowProbe(t, oldWindowMain, c.change)
@@ -168,8 +165,8 @@ func TestABlockMovedUnderThePanesIsDrawnThere(t *testing.T) {
 	if git.Origin.Y < 800-200 || git.Origin.X < 272 || git.Origin.X > 1280-324 {
 		t.Fatalf("the git block at %v", git)
 	}
-	if !ggui.Untrack(func() bool { return m.blockShown(gitTab) }) || ggui.Untrack(func() bool { return m.blockShown(forgeTab) }) {
-		t.Fatal("the git block is not shown, or the forge's is")
+	if !ggui.Untrack(func() bool { return m.blockShown(gitTab) }) || ggui.Untrack(func() bool { return m.blockShown(agentsTab) }) {
+		t.Fatal("the git block is not shown, or the agents' is")
 	}
 	bottom := m.nodeState(ggui.Peek(m.WinDoc).Node("bottom"))
 	bottom.open.Set(false)
@@ -206,10 +203,10 @@ func TestTheRightPanelFollowsTheModelsState(t *testing.T) {
 		t.Fatalf("the panel starts on %q", ggui.Peek(m.DetailTab))
 	}
 	for _, open := range []bool{true, false} {
-		for _, tab := range []string{filesTab, gitTab, agentsTab, forgeTab} {
+		for _, tab := range []string{filesTab, gitTab, agentsTab} {
 			m.DetailsOpen.Set(open)
 			m.DetailTab.Set(tab)
-			for _, b := range []string{filesTab, gitTab, agentsTab, forgeTab} {
+			for _, b := range []string{filesTab, gitTab, agentsTab} {
 				got := ggui.Untrack(func() bool { return m.blockShown(b) })
 				if want := open && tab == b; got != want {
 					t.Errorf("open %v on %s: %s shown %v", open, tab, b, got)

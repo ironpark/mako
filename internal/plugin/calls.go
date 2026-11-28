@@ -34,7 +34,7 @@ func (p *plugin) invoke(method string, gesture bool, args ...any) (string, error
 	switch {
 	case errors.As(err, &over):
 		p.kill(over.msg)
-	case method == "load" || method == "event" || method == "command" || method == "sessionEvent" || method == "callTool" || method == "gitDone":
+	case method == "load" || method == "event" || method == "command" || method == "sessionEvent" || method == "callTool" || method == "gitDone" || method == "forgeDone":
 		p.count(&p.failures, "calls", err)
 	}
 	return out, err

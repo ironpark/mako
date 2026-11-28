@@ -246,6 +246,8 @@ func permissionText(p string) string {
 		return T("Run git commands such as commit, checkout, pull, push, and stash in this node's repositories")
 	case "forge:read":
 		return T("Read pull requests and CI workflow status for this node's repositories")
+	case "forge:write":
+		return T("Open, check out, comment on and review pull requests, comment on issues, and run CI workflows again in this node's repositories")
 	}
 	return p
 }

@@ -69,6 +69,8 @@ type ForgeBranch struct {
 	// RunID is the run's ID, past 32 bits on GitHub.
 	RunID   int64
 	RunHead string
+	// URL is the repository's address on its forge, "" when unknown.
+	URL string
 }
 
 // ForgeCheck is one CI check run or commit status on a pull request.
@@ -128,6 +130,16 @@ type ForgeHost interface {
 	BranchStatus(ctx context.Context, t GitTarget, branch string) (*ForgeBranch, error)
 	PullRequestDetail(ctx context.Context, t GitTarget, number int32) (*ForgePRDetail, error)
 	FailedLogs(ctx context.Context, t GitTarget, runID int64, maxLines int32) (*ForgeFailedLogs, error)
+}
+
+// ForgeActions is the rest of the daemon's side of the Forge group, which a
+// ForgeHost may also be: ForgeService.List and View (forge:read), and Run
+// (forge:write). Each reads or acts on the forge of the work tree at t, on
+// its node; the request's NodeId and Root are the host's to set.
+type ForgeActions interface {
+	List(ctx context.Context, t GitTarget, req *protocol.ForgeList) (*protocol.ForgeItems, error)
+	View(ctx context.Context, t GitTarget, req *protocol.ForgeView) (*protocol.ForgeDetail, error)
+	Run(ctx context.Context, t GitTarget, req *protocol.ForgeRun) (string, error)
 }
 
 // LocalGit implements GitHost directly via gitstat on this machine, polling

@@ -219,6 +219,22 @@ func (w *blockWatcher) until(what string, cond func(tree *protocol.UiNode, u *pr
 	}
 }
 
+// showView picks the panel's tab whose label starts with prefix.
+func (r *testRig) showView(scope string, tree *protocol.UiNode, prefix string) {
+	r.t.Helper()
+	nav := findByKeySuffix(tree, "nav")
+	if nav == nil {
+		r.t.Fatal("the panel has no tabs")
+	}
+	for _, o := range nav.GetOptions() {
+		if strings.HasPrefix(o, prefix) {
+			r.sendEvent(scope, nav.GetId(), protocol.UiChange, o, nil)
+			return
+		}
+	}
+	r.t.Fatalf("no tab %q among %v", prefix, nav.GetOptions())
+}
+
 func (r *testRig) sendEvent(scope, nodeID, kind, value string, values map[string]string) *protocol.PluginDone {
 	r.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -342,9 +358,14 @@ func TestMakoGitCompactStandaloneTreePickAndDiffIntent(t *testing.T) {
 		t.Fatalf("root child 0 = (%s, %q); want (row, toolbar)", tb.GetKind(), tb.GetVariant())
 	}
 
-	mainSplit := findByKeySuffix(tree, "main-split")
-	if mainSplit == nil || mainSplit.GetDirection() != "vertical" {
-		t.Fatalf("compact main-split = %+v; want direction=vertical", mainSplit)
+	// Tabbed, the panel's own tabs pick its view: the changes first, the
+	// history a tab of its own.
+	if sp := findByKeySuffix(tree, "main-split"); sp != nil {
+		t.Fatalf("compact view has main-split %+v; want the changes alone", sp)
+	}
+	nav := findByKeySuffix(tree, "nav")
+	if nav == nil || nav.GetKind() != "tabs" || strings.Join(nav.GetOptions(), "|") != "Changes 4|History|PRs|Issues|Actions" || nav.GetValue() != "Changes 4" {
+		t.Fatalf("nav = %+v; want tabs Changes 4|History|PRs|Issues|Actions on Changes", nav)
 	}
 
 	// Verify collapsed directory chain "app/src/gen" aggregates +3 -0 from a.txt (+2) and b.txt (+1).
@@ -414,8 +435,7 @@ func TestMakoGitCommitBranchStashDiscardHistoryAndKorean(t *testing.T) {
 
 	w := r.watch(scope, "en", plugin.View{Standalone: false})
 	tree := w.until("initial git state", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
-		return findByKindAndText(n, "tree_item", "notes.txt") != nil &&
-			findByKeySuffix(n, "history-dag") != nil
+		return findByKindAndText(n, "tree_item", "notes.txt") != nil
 	})
 
 	// 1. Uncheck notes.txt and commit the other 3 files via commit-btn + form values.
@@ -433,6 +453,11 @@ func TestMakoGitCommitBranchStashDiscardHistoryAndKorean(t *testing.T) {
 	})
 
 	tree = w.until("commit completed and reloaded", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		btn := findByKeySuffix(n, "commit-btn")
+		return btn != nil && btn.GetText() == "Commit 1 file"
+	})
+	r.showView(scope, tree, "History")
+	tree = w.until("history shows the commit", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
 		dag := findByKeySuffix(n, "history-dag")
 		return dag != nil && len(dag.GetRows()) == 5 && dag.GetRows()[0].GetText() == "Fill in main"
 	})
@@ -496,6 +521,10 @@ func TestMakoGitCommitBranchStashDiscardHistoryAndKorean(t *testing.T) {
 	})
 
 	// 4. Stash notes.txt via dialog, expand Stashes section, then Pop it back.
+	r.showView(scope, tree, "Changes")
+	tree = w.until("changes shown again", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKindAndText(n, "tree_item", "notes.txt") != nil
+	})
 	stashMenuItem := findByKeySuffix(tree, "op-stash")
 	r.sendEvent(scope, stashMenuItem.GetId(), protocol.UiTap, "", nil)
 	tree = w.until("stash dialog open", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
@@ -549,8 +578,9 @@ func TestMakoGitCommitBranchStashDiscardHistoryAndKorean(t *testing.T) {
 	w.cancel()
 	wKo := r.watch(scope, "ko", plugin.View{Standalone: false})
 	koTree := wKo.until("korean labels rendered", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		nav := findByKeySuffix(n, "nav")
 		return findByKindAndText(n, "button", "변경 사항") != nil &&
-			findByKindAndText(n, "button", "히스토리") != nil &&
+			nav != nil && strings.Join(nav.GetOptions(), "|") == "변경|히스토리|PR|이슈|Actions" &&
 			findByKindAndText(n, "button", "브랜치") != nil &&
 			findByKindAndText(n, "button", "스태시") != nil
 	})

@@ -13,7 +13,9 @@ public interface PluginOpenOrBuilder extends
   /**
    * <pre>
    * kind is the intent kind: "diff", "file", "pr", "runs", "create_pr",
-   * "tab", or "close_tab".
+   * "tab", "close_tab", "new_session", or "draft_message" (revision 57).
+   * A "diff" with number is of that pull request's change at commit, its
+   * head (revision 57).
    * </pre>
    *
    * <code>string kind = 1 [json_name = "kind"];</code>
@@ -23,7 +25,9 @@ public interface PluginOpenOrBuilder extends
   /**
    * <pre>
    * kind is the intent kind: "diff", "file", "pr", "runs", "create_pr",
-   * "tab", or "close_tab".
+   * "tab", "close_tab", "new_session", or "draft_message" (revision 57).
+   * A "diff" with number is of that pull request's change at commit, its
+   * head (revision 57).
    * </pre>
    *
    * <code>string kind = 1 [json_name = "kind"];</code>
@@ -243,4 +247,51 @@ public interface PluginOpenOrBuilder extends
    */
   com.google.protobuf.ByteString
       getScopeBytes();
+
+  /**
+   * <pre>
+   * text is a new session's first message ("new_session"), or the message
+   * to draft in the chat box of the session a message would go to
+   * ("draft_message"), revision 57.
+   * </pre>
+   *
+   * <code>string text = 22 [json_name = "text"];</code>
+   * @return The text.
+   */
+  java.lang.String getText();
+  /**
+   * <pre>
+   * text is a new session's first message ("new_session"), or the message
+   * to draft in the chat box of the session a message would go to
+   * ("draft_message"), revision 57.
+   * </pre>
+   *
+   * <code>string text = 22 [json_name = "text"];</code>
+   * @return The bytes for text.
+   */
+  com.google.protobuf.ByteString
+      getTextBytes();
+
+  /**
+   * <pre>
+   * worktree starts a new session in a worktree of its own, on branch,
+   * merging into base, from commit when set ("new_session", revision 57).
+   * </pre>
+   *
+   * <code>bool worktree = 23 [json_name = "worktree"];</code>
+   * @return The worktree.
+   */
+  boolean getWorktree();
+
+  /**
+   * <code>string branch = 24 [json_name = "branch"];</code>
+   * @return The branch.
+   */
+  java.lang.String getBranch();
+  /**
+   * <code>string branch = 24 [json_name = "branch"];</code>
+   * @return The bytes for branch.
+   */
+  com.google.protobuf.ByteString
+      getBranchBytes();
 }

@@ -1,0 +1,348 @@
+package builtin_test
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ironpark/mako/internal/plugin"
+	"github.com/ironpark/mako/internal/plugin/builtin"
+	"github.com/ironpark/mako/internal/protocol"
+)
+
+// fakeForge is a repository's forge: a pull request, an issue, and two runs
+// of one commit, one failed, and what was asked of it.
+type fakeForge struct {
+	mu   sync.Mutex
+	runs []*protocol.ForgeRun
+	list []string
+}
+
+var _ plugin.ForgeActions = (*fakeForge)(nil)
+
+func (f *fakeForge) BranchStatus(context.Context, plugin.GitTarget, string) (*plugin.ForgeBranch, error) {
+	return &plugin.ForgeBranch{Forge: "github", Runs: 2, RunsState: "failure", RunID: 9001, RunHead: "c0ffee1234", URL: "https://github.com/o/r"}, nil
+}
+
+func (f *fakeForge) PullRequestDetail(context.Context, plugin.GitTarget, int32) (*plugin.ForgePRDetail, error) {
+	return &plugin.ForgePRDetail{Forge: "github"}, nil
+}
+
+func (f *fakeForge) FailedLogs(context.Context, plugin.GitTarget, int64, int32) (*plugin.ForgeFailedLogs, error) {
+	return &plugin.ForgeFailedLogs{Logs: "--- FAIL: TestThing\nexpected 1, got 2", Workflow: "Android", Head: "main", URL: "https://github.com/o/r/actions/runs/9002"}, nil
+}
+
+var fakePR = &protocol.ForgeItem{Kind: protocol.ForgePR, Number: 43, Title: "run pull request Auto-fix in the daemon", Author: "DPS0340",
+	State: "OPEN", Url: "https://github.com/o/r/pull/43", Head: "feat/daemon-autofix", Base: "main", HeadOid: "beef00112233", Checks: "pending"}
+
+func (f *fakeForge) List(_ context.Context, _ plugin.GitTarget, req *protocol.ForgeList) (*protocol.ForgeItems, error) {
+	f.mu.Lock()
+	f.list = append(f.list, req.GetKind()+":"+req.GetState())
+	f.mu.Unlock()
+	ops := []string{protocol.ForgeOpCreatePR, protocol.ForgeOpCheckout, protocol.ForgeOpComment, protocol.ForgeOpReview, protocol.ForgeOpRerun, protocol.ForgeOpCancel, protocol.ForgeOpFailedLogs}
+	switch req.GetKind() {
+	case protocol.ForgePR:
+		return &protocol.ForgeItems{Forge: "github", Ops: ops, Items: []*protocol.ForgeItem{fakePR}}, nil
+	case protocol.ForgeIssue:
+		return &protocol.ForgeItems{Forge: "github", Ops: ops, Items: []*protocol.ForgeItem{{Kind: protocol.ForgeIssue, Number: 39, Title: "ask a side question", Author: "DPS0340", State: "OPEN"}}}, nil
+	}
+	return &protocol.ForgeItems{Forge: "github", Ops: ops, Items: []*protocol.ForgeItem{
+		{Kind: protocol.ForgeRuns, Number: 9001, Title: "chore: move to fswatch", Workflow: "Go", State: "completed", Checks: "success", Head: "main", HeadOid: "c0ffee1234", Event: "push"},
+		{Kind: protocol.ForgeRuns, Number: 9002, Title: "chore: move to fswatch", Workflow: "Android", State: "completed", Checks: "failure", Head: "main", HeadOid: "c0ffee1234", Event: "push"},
+	}}, nil
+}
+
+func (f *fakeForge) View(_ context.Context, _ plugin.GitTarget, req *protocol.ForgeView) (*protocol.ForgeDetail, error) {
+	switch req.GetKind() {
+	case protocol.ForgePR:
+		return &protocol.ForgeDetail{Forge: "github", Ops: []string{protocol.ForgeOpCheckout, protocol.ForgeOpComment}, Item: fakePR, Body: "Runs **Auto-fix** in the daemon.",
+			Files:    []*protocol.GitFile{{Path: "internal/daemon/plugin_agents.go", Status: "modified", Added: 108, Removed: 1}},
+			Checks:   []*protocol.ForgeCheck{{Name: "check", Workflow: "Go", Status: "completed", Conclusion: "success", Url: "https://github.com/o/r/runs/1"}},
+			Comments: []*protocol.ForgeComment{{Author: "rev", Body: "Split this.", Review: "CHANGES_REQUESTED"}, {Author: "rev", Body: "Off by one.", Path: "x.go", Line: 12}}}, nil
+	case protocol.ForgeRuns:
+		return &protocol.ForgeDetail{Forge: "github", Ops: []string{protocol.ForgeOpRerun, protocol.ForgeOpCancel},
+			Item:   &protocol.ForgeItem{Kind: protocol.ForgeRuns, Number: req.GetNumber(), Title: "chore: move to fswatch", Workflow: "Android", State: "completed", Checks: "failure", Head: "main"},
+			Checks: []*protocol.ForgeCheck{{Name: "build", Status: "completed", Conclusion: "failure"}}}, nil
+	}
+	return &protocol.ForgeDetail{Forge: "github", Item: &protocol.ForgeItem{Kind: protocol.ForgeIssue, Number: 39, Title: "ask a side question", State: "OPEN", Url: "https://github.com/o/r/issues/39"}, Body: "Ask without interrupting."}, nil
+}
+
+func (f *fakeForge) Run(_ context.Context, _ plugin.GitTarget, req *protocol.ForgeRun) (string, error) {
+	f.mu.Lock()
+	f.runs = append(f.runs, req)
+	f.mu.Unlock()
+	if req.GetOp() == protocol.ForgeOpCreatePR {
+		return "https://github.com/o/r/pull/44\n", nil
+	}
+	return "done", nil
+}
+
+func (f *fakeForge) ran() []*protocol.ForgeRun {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]*protocol.ForgeRun(nil), f.runs...)
+}
+
+func startSourceControlRig(t *testing.T, ff *fakeForge) *testRig {
+	t.Helper()
+	base := t.TempDir()
+	dir := filepath.Join(base, "plugins")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logs := &syncBuffer{}
+	m := plugin.New(plugin.Config{
+		Dir:     dir,
+		DataDir: filepath.Join(base, "plugin-data"),
+		Poll:    50 * time.Millisecond,
+		Log:     slog.New(slog.NewTextHandler(io.MultiWriter(logs), &slog.HandlerOptions{Level: slog.LevelDebug})),
+		Limits:  plugin.Limits{CPU: 10 * time.Second, Wall: 20 * time.Second, Memory: 32 << 20, Updates: 20 * time.Millisecond},
+		Bundled: builtin.FS,
+		Git:     plugin.LocalGit{},
+		Forge:   ff,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); m.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+		if t.Failed() {
+			t.Logf("plugin manager log:\n%s", logs.String())
+		}
+	})
+	r := &testRig{t: t, m: m, cancel: cancel, done: done, logs: logs}
+	r.waitPlugin("mako-git", func(p *protocol.PluginInfo) bool {
+		return p.GetBundled() && (p.GetState() == protocol.PluginReady || p.GetState() == protocol.PluginRunning)
+	})
+	return r
+}
+
+func waitRun(t *testing.T, ff *fakeForge, op string) *protocol.ForgeRun {
+	t.Helper()
+	return waitRunWhere(t, ff, func(r *protocol.ForgeRun) bool { return r.GetOp() == op })
+}
+
+func waitRunWhere(t *testing.T, ff *fakeForge, match func(*protocol.ForgeRun) bool) *protocol.ForgeRun {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, r := range ff.ran() {
+			if match(r) {
+				return r
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("the forge was never asked that; it was asked %v", ff.ran())
+	return nil
+}
+
+// The source control panel lists the forge's pull requests, shows one in
+// full, and acts on it; groups runs by commit, handing a failed one's logs
+// to a session; opens what the window asks; and opens a pull request.
+func TestSourceControlForgeTabs(t *testing.T) {
+	repo, _ := initTestRepo(t)
+	scope := protocol.FolderScope(protocol.LocalScopeNode, repo)
+	ff := &fakeForge{}
+	r := startSourceControlRig(t, ff)
+	w := r.watch(scope, "en", plugin.View{Standalone: false})
+	tree := w.until("the panel", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "nav") != nil && findByKeySuffix(n, "forge-create-pr") != nil
+	})
+
+	// The forge line, with no pull request: the forge, its failed runs,
+	// and opening a pull request.
+	if name := findByKeySuffix(tree, "forge-name"); name == nil || name.GetText() != "github.com/o/r" {
+		t.Fatalf("forge-name = %+v", name)
+	}
+	if runs := findByKeySuffix(tree, "forge-runs"); runs == nil || runs.GetText() != "Failed" || runs.GetTone() != "danger" {
+		t.Fatalf("forge-runs = %+v", runs)
+	}
+
+	// 1. Pull requests, listed, and one opened in full.
+	r.showView(scope, tree, "PRs")
+	tree = w.until("the pull requests", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKindAndText(n, "text", "run pull request Auto-fix in the daemon") != nil
+	})
+	row := findNode(tree, func(n *protocol.UiNode) bool {
+		return n.GetKind() == "card" && strings.Contains(n.GetId(), "it-pr-43")
+	})
+	if row == nil || row.GetContextMenu() != "forge-pr" {
+		t.Fatalf("pull request row = %+v", row)
+	}
+	r.sendEvent(scope, row.GetId(), protocol.UiTap, "", nil)
+	tree = w.until("the pull request in full", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "item-title") != nil && findByKindAndText(n, "button", "internal/daemon/plugin_agents.go") != nil
+	})
+	if back := findByKeySuffix(tree, "item-back"); back == nil || back.GetText() != "#43" {
+		t.Fatalf("item-back = %+v", back)
+	}
+	if findByKindAndText(tree, "button", "Go / check") == nil || findByKeySuffix(tree, "act-review") == nil {
+		t.Fatal("the checks, or sending the review, are missing")
+	}
+
+	// Its file opens as the pull request's diff, at its head.
+	file := findByKindAndText(tree, "button", "internal/daemon/plugin_agents.go")
+	done := r.sendEvent(scope, file.GetId(), protocol.UiTap, "", nil)
+	if o := done.GetOpen(); len(o) != 1 || o[0].GetKind() != "diff" || o[0].GetNumber() != 43 || o[0].GetCommit() != "beef00112233" {
+		t.Fatalf("file intents = %+v", o)
+	}
+
+	// The review goes to a session as a draft, its line comments in it.
+	done = r.sendEvent(scope, findByKeySuffix(tree, "act-review").GetId(), protocol.UiTap, "", nil)
+	if o := done.GetOpen(); len(o) != 1 || o[0].GetKind() != "draft_message" ||
+		!strings.Contains(o[0].GetText(), "- x.go:12 (rev): Off by one.") || strings.Contains(o[0].GetText(), "Thanks") {
+		t.Fatalf("review intents = %+v", o)
+	}
+
+	// A new session in a worktree, at the pull request's head.
+	done = r.sendEvent(scope, findByKeySuffix(tree, "act-session").GetId(), protocol.UiTap, "", nil)
+	if o := done.GetOpen(); len(o) != 1 || o[0].GetKind() != "new_session" || !o[0].GetWorktree() || o[0].GetBranch() != "pr-43" || o[0].GetNumber() != 43 {
+		t.Fatalf("session intents = %+v", o)
+	}
+
+	// Checking it out, and commenting.
+	r.sendEvent(scope, findByKeySuffix(tree, "act-checkout").GetId(), protocol.UiTap, "", nil)
+	if run := waitRun(t, ff, protocol.ForgeOpCheckout); run.GetNumber() != 43 {
+		t.Fatalf("checkout = %+v", run)
+	}
+	tree = w.until("the checkout done", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		c := findByKeySuffix(n, "cmp-comment")
+		return c != nil && !c.GetDisabled()
+	})
+	cmp := findByKeySuffix(tree, "forge-comment")
+	r.sendEvent(scope, findByKeySuffix(tree, "cmp-comment").GetId(), protocol.UiTap, "", map[string]string{cmp.GetId(): "Looks good"})
+	if run := waitRun(t, ff, protocol.ForgeOpComment); run.GetBody() != "Looks good" || run.GetKind() != protocol.ForgePR || run.GetNumber() != 43 {
+		t.Fatalf("comment = %+v", run)
+	}
+
+	// 2. Actions: one row a commit, its workflows chips; the failed run's
+	// logs go to a session.
+	tree = w.until("back to the list", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		b := findByKeySuffix(n, "item-back")
+		return b != nil
+	})
+	r.sendEvent(scope, findByKeySuffix(tree, "item-back").GetId(), protocol.UiTap, "", nil)
+	tree = w.until("the list again", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "list-new-pr") != nil
+	})
+	r.showView(scope, tree, "Actions")
+	tree = w.until("the runs", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKindAndText(n, "chip", "Android") != nil
+	})
+	groups := 0
+	findNode(tree, func(n *protocol.UiNode) bool {
+		if n.GetKind() == "column" && strings.Contains(n.GetId(), "/grp-") && !strings.Contains(n.GetId()[strings.LastIndex(n.GetId(), "/grp-")+1:], "/") {
+			groups++
+		}
+		return false
+	})
+	if groups != 1 {
+		t.Fatalf("%d run groups, want the commit's one", groups)
+	}
+	if c := findByKindAndText(tree, "chip", "Android"); c.GetTone() != "danger" || c.GetContextMenu() != "forge-run" {
+		t.Fatalf("Android chip = %+v", c)
+	}
+	logs := findNode(tree, func(n *protocol.UiNode) bool { return strings.HasSuffix(n.GetId(), "/logs") && n.GetKind() == "button" })
+	done = r.sendEvent(scope, logs.GetId(), protocol.UiTap, "", nil)
+	if o := done.GetOpen(); len(o) != 1 || o[0].GetKind() != "draft_message" || !strings.Contains(o[0].GetText(), "expected 1, got 2") || !strings.Contains(o[0].GetText(), "Android") {
+		t.Fatalf("logs intents = %+v", o)
+	}
+
+	// A run's context menu runs it again, the run its argument.
+	rerun := findNode(tree, func(n *protocol.UiNode) bool { return strings.HasSuffix(n.GetId(), "/forge-run/rerun") })
+	r.sendEvent(scope, rerun.GetId(), protocol.UiTap, "9001", nil)
+	if run := waitRun(t, ff, protocol.ForgeOpRerun); run.GetNumber() != 9001 || run.GetFailed() {
+		t.Fatalf("rerun from the menu = %+v", run)
+	}
+
+	// 3. The window asks the panel to open a run, and a new pull request.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := r.m.Act(ctx, &protocol.PluginAction{PluginId: "mako-git", Op: protocol.PluginRun, Command: "open", Scope: scope, Value: "run:9002"}); err != nil {
+		t.Fatal(err)
+	}
+	tree = w.until("the run in full", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		b := findByKeySuffix(n, "item-back")
+		return b != nil && b.GetText() == "Android" && findByKeySuffix(n, "act-rerun-failed") != nil
+	})
+	r.sendEvent(scope, findByKeySuffix(tree, "act-rerun-failed").GetId(), protocol.UiTap, "", nil)
+	if run := waitRunWhere(t, ff, func(r *protocol.ForgeRun) bool { return r.GetOp() == protocol.ForgeOpRerun && r.GetNumber() == 9002 }); !run.GetFailed() {
+		t.Fatalf("rerun = %+v", run)
+	}
+	if _, err := r.m.Act(ctx, &protocol.PluginAction{PluginId: "mako-git", Op: protocol.PluginRun, Command: "open", Scope: scope, Value: "create_pr"}); err != nil {
+		t.Fatal(err)
+	}
+	tree = w.until("the new pull request dialog", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		d := findByKeySuffix(n, "git-dialog")
+		return d != nil && d.GetText() == "New pull request"
+	})
+	title, base := findByKeySuffix(tree, "pr-title"), findByKeySuffix(tree, "pr-base")
+	r.sendEvent(scope, findByKeySuffix(tree, "dlg-submit").GetId(), protocol.UiTap, "", map[string]string{title.GetId(): "Merge the panels", base.GetId(): "main"})
+	if run := waitRun(t, ff, protocol.ForgeOpCreatePR); run.GetTitle() != "Merge the panels" || run.GetBase() != "main" || run.GetNumber() != 0 {
+		t.Fatalf("pr_create = %+v", run)
+	}
+	// The new pull request, as the forge answered with it, opens.
+	w.until("the new pull request opened", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		b := findByKeySuffix(n, "item-back")
+		return b != nil && b.GetText() == "#44" && findByKeySuffix(n, "git-dialog") == nil
+	})
+
+	// 4. The command is the window's alone, never in its palette.
+	for _, p := range r.m.List() {
+		if p.GetId() == "mako-git" && len(p.GetCommands()) != 0 {
+			t.Fatalf("listed commands %v", p.GetCommands())
+		}
+	}
+}
+
+// A conflicted file is listed apart, to hand to an agent.
+func TestSourceControlConflictsGoToAnAgent(t *testing.T) {
+	fg := &fakeGitScenarioHost{
+		status: &protocol.GitChanges{
+			Root:      "/tmp/fake-repo",
+			Branch:    "main",
+			Files:     []*protocol.GitFile{{Path: "internal/daemon/plugin_git.go", Status: "conflicted"}},
+			Operation: "merge",
+		},
+		history: &protocol.GitHistory{Current: "abc1234", Fingerprint: "fp", Commits: []*protocol.GitCommit{{Hash: "abc1234", Subject: "Start"}}},
+	}
+	base := t.TempDir()
+	m := plugin.New(plugin.Config{
+		Dir:     filepath.Join(base, "plugins"),
+		DataDir: filepath.Join(base, "data"),
+		Poll:    50 * time.Millisecond,
+		Log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Limits:  plugin.Limits{CPU: 10 * time.Second, Wall: 20 * time.Second, Memory: 32 << 20, Updates: 20 * time.Millisecond},
+		Bundled: builtin.FS,
+		Git:     fg,
+	})
+	if err := os.MkdirAll(filepath.Join(base, "plugins"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	doneCh := make(chan struct{})
+	go func() { defer close(doneCh); m.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-doneCh })
+	r := &testRig{t: t, m: m, cancel: cancel, done: doneCh, logs: &syncBuffer{}}
+	r.waitPlugin("mako-git", func(p *protocol.PluginInfo) bool {
+		return p.GetState() == protocol.PluginReady || p.GetState() == protocol.PluginRunning
+	})
+	scope := protocol.FolderScope(protocol.LocalScopeNode, "/tmp/fake-repo")
+	w := r.watch(scope, "en", plugin.View{})
+	tree := w.until("the conflicts", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "conflicts-section") != nil
+	})
+	resolve := findNode(tree, func(n *protocol.UiNode) bool { return strings.HasSuffix(n.GetId(), "/resolve") })
+	done := r.sendEvent(scope, resolve.GetId(), protocol.UiTap, "", nil)
+	if o := done.GetOpen(); len(o) != 1 || o[0].GetKind() != "draft_message" || !strings.Contains(o[0].GetText(), "merge conflict in internal/daemon/plugin_git.go") {
+		t.Fatalf("resolve intents = %+v", o)
+	}
+}

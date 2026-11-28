@@ -14,6 +14,7 @@ const (
 	PermDecision       = "decision"
 	PermExec           = "exec"
 	PermForgeRead      = "forge:read"
+	PermForgeWrite     = "forge:write"
 	PermFsData         = "fs:data"
 	PermFsProject      = "fs:project"
 	PermFsProjectWrite = "fs:project:write"
@@ -28,7 +29,7 @@ const (
 )
 
 // Permissions are those a manifest may ask for, by the names above.
-var Permissions = []string{PermAgentsAsk, PermDb, PermDbSync, PermDecision, PermExec, PermForgeRead, PermFsData, PermFsProject, PermFsProjectWrite, PermGitRead, PermGitWrite, PermLayoutWrite, PermNet, PermSecrets, PermSessionsRead, PermSessionsWrite, PermStorage}
+var Permissions = []string{PermAgentsAsk, PermDb, PermDbSync, PermDecision, PermExec, PermForgeRead, PermForgeWrite, PermFsData, PermFsProject, PermFsProjectWrite, PermGitRead, PermGitWrite, PermLayoutWrite, PermNet, PermSecrets, PermSessionsRead, PermSessionsWrite, PermStorage}
 
 // Handler carries out the Host API's methods that are available; Dispatch
 // calls one only once the caller's permission for it is checked.
@@ -67,6 +68,22 @@ type Handler interface {
 	// ForgeFailedLogs carries out forge.failedLogs.
 	// FailedLogs reads the tail of a failed CI run's failed step logs.
 	ForgeFailedLogs(ctx context.Context, req *ForgeServiceFailedLogsRequest) (*ForgeServiceFailedLogsResponse, error)
+	// ForgeList carries out forge.list.
+	// List lists a repository's pull requests, issues, or Actions runs, the
+	// most recently active first.
+	ForgeList(ctx context.Context, req *ForgeServiceListRequest) (*ForgeServiceListResponse, error)
+	// ForgeView carries out forge.view.
+	// View reads one pull request, issue, or Actions run in full: its body,
+	// conversation, changed files, and checks or jobs. A pull request numbered
+	// 0 is the one of the branch checked out.
+	ForgeView(ctx context.Context, req *ForgeServiceViewRequest) (*ForgeServiceViewResponse, error)
+	// ForgeRun carries out forge.run.
+	// Run acts on the repository's forge asynchronously, only in answer to a
+	// user gesture: opens, checks out, comments on, or reviews a pull request,
+	// comments on an issue, or runs a run again or cancels it. The outcome
+	// arrives at the default export's on.forgeDone({job, scopeKey, op, ok,
+	// output, error, number}). Runs: 30/min.
+	ForgeRun(ctx context.Context, req *ForgeServiceRunRequest) (*ForgeServiceRunResponse, error)
 	// LogWrite carries out log.write.
 	// Write puts a line in the daemon's log.
 	LogWrite(ctx context.Context, req *WriteRequest) (*WriteResponse, error)
@@ -262,6 +279,9 @@ var Methods = []Method{
 	{Name: "forge.branchStatus", Permission: PermForgeRead},
 	{Name: "forge.pullRequestDetail", Permission: PermForgeRead},
 	{Name: "forge.failedLogs", Permission: PermForgeRead},
+	{Name: "forge.list", Permission: PermForgeRead},
+	{Name: "forge.view", Permission: PermForgeRead},
+	{Name: "forge.run", Permission: PermForgeWrite},
 	{Name: "log.write", Permission: PermNone},
 	{Name: "settings.getSetting", Permission: PermNone},
 	{Name: "settings.listSettings", Permission: PermNone},
@@ -365,6 +385,21 @@ func Dispatch(ctx context.Context, grants Grants, h Handler, name string, req []
 			return nil, &DeniedError{Method: name, Permission: PermForgeRead}
 		}
 		return call(ctx, req, new(ForgeServiceFailedLogsRequest), h.ForgeFailedLogs)
+	case "forge.list":
+		if !grants.Has(PermForgeRead) {
+			return nil, &DeniedError{Method: name, Permission: PermForgeRead}
+		}
+		return call(ctx, req, new(ForgeServiceListRequest), h.ForgeList)
+	case "forge.view":
+		if !grants.Has(PermForgeRead) {
+			return nil, &DeniedError{Method: name, Permission: PermForgeRead}
+		}
+		return call(ctx, req, new(ForgeServiceViewRequest), h.ForgeView)
+	case "forge.run":
+		if !grants.Has(PermForgeWrite) {
+			return nil, &DeniedError{Method: name, Permission: PermForgeWrite}
+		}
+		return call(ctx, req, new(ForgeServiceRunRequest), h.ForgeRun)
 	case "log.write":
 		return call(ctx, req, new(WriteRequest), h.LogWrite)
 	case "settings.getSetting":

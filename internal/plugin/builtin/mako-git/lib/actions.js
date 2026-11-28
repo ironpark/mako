@@ -17,6 +17,7 @@ import {
 } from "./autofix.js";
 import { lastLines, shortHash } from "./i18n.js";
 import { loadCommitDetail } from "./data.js";
+import { createForgeActions, openItem, openPrDialog } from "./forge.js";
 import {
   canCommit,
   changedPaths,
@@ -114,6 +115,7 @@ export function createActions(mako) {
   function getCtx() {
     return mako.blocks.context("panel");
   }
+  const forge = createForgeActions(mako, getCtx);
 
   async function runGit(s, req, label, meta = {}) {
     if (!isRepo(s) || s.busy) return;
@@ -176,6 +178,10 @@ export function createActions(mako) {
       }
     },
 
+    showAllChanges(s) {
+      s.allChanges = true;
+    },
+
     toggleDir(s, key, expanded) {
       if (!s.closed || typeof s.closed !== "object") s.closed = {};
       const isOpen = typeof expanded === "boolean" ? expanded : Boolean(s.closed[key]);
@@ -190,6 +196,8 @@ export function createActions(mako) {
     refresh(s) {
       s.fingerprint = "";
       s.forgeForce = true;
+      s.listForce = true;
+      s.itemForce = true;
       mako.blocks.reload("panel");
     },
 
@@ -319,36 +327,30 @@ export function createActions(mako) {
       await runGit(s, { op: String(op), worktree: true }, labels[op] || t("Loading…"), { worktree: true });
     },
 
-    // Forge intents ----------------------------------------------------------
-    async createPR(s) {
-      const ctx = getCtx();
-      const loc = repoLocation(s, ctx);
-      await sendIntent(ctx, mako, "createPullRequest", "mako.createPullRequest", {
-        node: loc.node,
-        folder: loc.folder,
-      });
+    // The forge, in the panel's own tabs ------------------------------------
+    createPR(s) {
+      s.view = "prs";
+      s.item = null;
+      s.listForce = true;
+      openPrDialog(s);
+      mako.blocks.reload("panel");
     },
 
-    async openForgePR(s, number) {
-      const ctx = getCtx();
-      const loc = repoLocation(s, ctx);
-      await sendIntent(ctx, mako, "openForge", "mako.openForge", {
-        node: loc.node,
-        folder: loc.folder,
-        kind: "pr",
-        number: Number(number) || 0,
-      });
+    openForgePR(s, number) {
+      openItem(s, "pr", Number(number) || 0);
+      mako.blocks.reload("panel");
     },
 
-    async openForgeRuns(s, number) {
-      const ctx = getCtx();
-      const loc = repoLocation(s, ctx);
-      await sendIntent(ctx, mako, "openForge", "mako.openForge", {
-        node: loc.node,
-        folder: loc.folder,
-        kind: "runs",
-        number: Number(number) || 0,
-      });
+    openForgeRuns(s, number) {
+      const n = Number(number) || 0;
+      if (n > 0) {
+        openItem(s, "run", n);
+      } else {
+        s.view = "actions";
+        s.item = null;
+        s.listForce = true;
+      }
+      mako.blocks.reload("panel");
     },
 
     // Pull request Auto-fix ---------------------------------------------------
@@ -933,5 +935,9 @@ export function createActions(mako) {
     mako.blocks.reload("panel", scopeKey);
   }
 
-  return { on, handleGitDone };
+  for (const [name, h] of Object.entries(forge.on)) {
+    if (Object.prototype.hasOwnProperty.call(on, name)) throw new Error(`handler ${name} twice`);
+    on[name] = h;
+  }
+  return { on, handleGitDone, handleForgeDone: forge.handleForgeDone, openCommand: forge.openCommand };
 }

@@ -57,11 +57,16 @@ export function renderToolbar(s, ui, ctx) {
     onTap: ["askBranch", ""],
   }));
 
+  // The folder and its branch, side by side, as one control.
+  const folder = folderName((st && st.root) || ctx.folder || "") || fallbackName;
   const leftItems = [
+    ui.menu({ text: sanitizeText(folder), icon: "folder" }, [
+      ui.menuItem(t("Copy path"), { key: "folder-copy", icon: "copy", onTap: ["copyPath", (st && st.root) || ctx.folder || ""] }),
+    ], { key: "folder-menu", variant: "outline", placeholder: t("Repository") }),
     ui.menu(sanitizeText(branch), branchItems, {
       key: "branch-menu",
       icon: "git-branch",
-      variant: "ghost",
+      variant: "outline",
       placeholder: t("Branch"),
     }),
   ];
@@ -95,18 +100,19 @@ export function renderToolbar(s, ui, ctx) {
     pullBtn.badges([{ text: lineCount(st.behind), tone: "muted", variant: "soft" }]);
   }
 
-  const pushBtn = ui.button("", {
+  // With commits to push, the push stands out, saying how many.
+  const ahead = Number(st.ahead) || 0;
+  const pushBtn = ui.button(ahead > 0 ? `${t("Push")} ${lineCount(ahead)}` : "", {
     key: "tb-push",
     icon: "arrow-up",
-    variant: "ghost",
+    variant: ahead > 0 ? "outline" : "ghost",
+    tone: ahead > 0 ? "success" : undefined,
     size: "small",
     placeholder: pushLabel,
     disabled: busy,
     onTap: ["push"],
   });
-  if (st.ahead > 0) {
-    pushBtn.badges([{ text: lineCount(st.ahead), tone: "muted", variant: "soft" }]);
-  }
+
 
   // Overflow ⋯ menu
   const moreItems = [
@@ -162,7 +168,7 @@ export function renderToolbar(s, ui, ctx) {
   });
 
   return makeToolbar(ui, [
-    ui.row(leftItems, { key: "tb-left", gap: 4, grow: 1 }),
+    ui.row(leftItems, { key: "tb-left", gap: 0, grow: 1 }),
     ui.row([pullBtn, pushBtn, moreMenu], { key: "tb-right", gap: 2 }),
   ], { key: "toolbar", gap: 4 });
 }

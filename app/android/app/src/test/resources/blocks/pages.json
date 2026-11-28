@@ -9,22 +9,18 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
   {
     "name": "default",
-    "doc": "{\"version\":1,\"root\":{\"id\":\"window\",\"row\":[{\"id\":\"sidebar\",\"block\":\"mako.sidebar\",\"size\":272,\"collapsible\":true},{\"id\":\"workspace\",\"column\":[{\"id\":\"header\",\"block\":\"mako.header\"},{\"id\":\"main\",\"panes\":\"main\",\"grow\":1}],\"grow\":1},{\"id\":\"details\",\"stack\":[\"mako.files\",\"mako.git\",\"mako.agents\",\"mako.forge\"],\"size\":320,\"collapsible\":true}]}}",
+    "doc": "{\"version\":1,\"root\":{\"id\":\"window\",\"row\":[{\"id\":\"sidebar\",\"block\":\"mako.sidebar\",\"size\":272,\"collapsible\":true},{\"id\":\"workspace\",\"column\":[{\"id\":\"header\",\"block\":\"mako.header\"},{\"id\":\"main\",\"panes\":\"main\",\"grow\":1}],\"grow\":1},{\"id\":\"details\",\"stack\":[\"mako.files\",\"mako.agents\",\"mako.git\"],\"size\":320,\"collapsible\":true}]}}",
     "refused": false,
     "pages": [
       {
@@ -32,16 +28,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -97,8 +89,8 @@
         "block": "plugin:a/three"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -190,16 +182,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -228,16 +216,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -251,16 +235,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -274,16 +254,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -297,16 +273,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -320,16 +292,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -343,16 +311,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -366,16 +330,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -389,16 +349,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -412,16 +368,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -435,16 +387,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -458,16 +406,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -481,16 +425,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -504,16 +444,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -527,16 +463,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -550,16 +482,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -573,16 +501,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -596,16 +520,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -619,16 +539,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -642,16 +558,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -665,16 +577,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -688,16 +596,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -711,16 +615,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -734,16 +634,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -757,16 +653,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -780,16 +672,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -803,16 +691,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -826,16 +710,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -849,16 +729,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -872,16 +748,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -895,16 +767,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -918,16 +786,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -941,16 +805,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -964,16 +824,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -987,16 +843,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -1010,16 +862,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -1033,16 +881,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -1056,16 +900,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -1079,16 +919,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -1124,16 +960,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -1169,16 +1001,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -1192,16 +1020,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -1226,16 +1050,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -1249,16 +1069,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -1272,16 +1088,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -1295,16 +1107,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -1329,16 +1137,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -1352,16 +1156,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -1386,16 +1186,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -1424,16 +1220,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -1447,16 +1239,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -1481,16 +1269,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -1504,16 +1288,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -1527,16 +1307,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -1550,16 +1326,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -1573,16 +1345,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   },
@@ -1596,16 +1364,12 @@
         "block": "mako.files"
       },
       {
-        "id": "mako.git",
-        "block": "mako.git"
-      },
-      {
         "id": "mako.agents",
         "block": "mako.agents"
       },
       {
-        "id": "mako.forge",
-        "block": "mako.forge"
+        "id": "mako.git",
+        "block": "mako.git"
       }
     ]
   }

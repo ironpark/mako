@@ -1,15 +1,22 @@
 id = "mako-git"
-version = "1.0.0"
+version = "2.0.0"
 publisher = "mako"
 api = 1
 entry = "main.js"
-permissions = ["git:read", "git:write", "forge:read", "storage", "sessions:read", "sessions:write", "agents:ask"]
+permissions = ["git:read", "git:write", "forge:read", "forge:write", "storage", "sessions:read", "sessions:write", "agents:ask"]
 
 [[contributes.block]]
 id = "panel"
-title = "Git"
+title = "Source Control"
 scope = "folder"
 chrome = "toolbar"
+hidden = true
+
+# open shows what the window asks of the panel of a folder: "pr:<n>",
+# "run:<id>", "issue:<n>", "create_pr", or "view:<changes|history|prs|issues|actions>".
+[[contributes.command]]
+id = "open"
+title = "Open in Source Control"
 hidden = true
 
 [contributes.settings.autofix_default]

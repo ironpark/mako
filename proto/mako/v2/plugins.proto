@@ -178,6 +178,9 @@ message PluginAction {
   string op = 2;
   string command = 3;
   string key = 4;
+  // value is a setting's new value (set), or the argument a command runs
+  // with (run, revision 57), which its handler takes as its second
+  // argument, at most 8 KiB.
   string value = 5;
   // scope is the optional canonical scope key ("" for global, "space:<id>",
   // "project:<id>", "session:<id>") for scoped settings or commands (revision 42).
@@ -207,7 +210,9 @@ message PluginDone {
 // gesture (revision 46; extended with custom plugin tabs in revision 49).
 message PluginOpen {
   // kind is the intent kind: "diff", "file", "pr", "runs", "create_pr",
-  // "tab", or "close_tab".
+  // "tab", "close_tab", "new_session", or "draft_message" (revision 57).
+  // A "diff" with number is of that pull request's change at commit, its
+  // head (revision 57).
   string kind = 1;
   string node = 2;
   string folder = 3;
@@ -230,6 +235,14 @@ message PluginOpen {
   string icon = 19;
   string params = 20;
   string scope = 21;
+  // text is a new session's first message ("new_session"), or the message
+  // to draft in the chat box of the session a message would go to
+  // ("draft_message"), revision 57.
+  string text = 22;
+  // worktree starts a new session in a worktree of its own, on branch,
+  // merging into base, from commit when set ("new_session", revision 57).
+  bool worktree = 23;
+  string branch = 24;
 }
 
 // WatchBlock follows a plugin's block, plugin:<id>/<block>: the daemon

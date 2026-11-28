@@ -72,7 +72,6 @@ func window(m *model) ggui.Widget {
 		fileDialogs(m),
 		sshHostDialog(m),
 		tunnelDialog(m),
-		forgeDialogs(m),
 		// Below the confirmation, which picking a race's winner asks in.
 		raceDialog(m),
 		confirmDialog(m),
@@ -736,7 +735,11 @@ func panelTabs(chosen ggui.Readable[int], choose func(int), labels ...string) gg
 			if i == current {
 				fg, line = skin.Fg, skin.AccentBright
 			}
-			btn := ui.ButtonOf(widget.Box(widget.Row(widget.Text(label).Size(13).Color(fg).NoWrap())).Height(headerHeight),
+			content := []ggui.Widget{widget.Text(label).Size(13).Color(fg).NoWrap()}
+			if label == T("Source Control") {
+				content = append([]ggui.Widget{tabGlyph(gitTab, i == current)}, content...)
+			}
+			btn := ui.ButtonOf(widget.Box(widget.Row(content...).Gap(5).Align(widget.AlignCenter)).Height(headerHeight),
 				func() { choose(i) }).Ghost().Pad(0, 9).Radius(0).Name(label)
 			cells[i] = &underlined{child: btn, color: line}
 		}

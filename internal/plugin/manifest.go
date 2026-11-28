@@ -73,10 +73,12 @@ type BlockDecl struct {
 	Hidden bool
 }
 
-// CommandDecl is a command a manifest contributes.
+// CommandDecl is a command a manifest contributes. A hidden one, of a
+// bundled plugin, is run by the window alone, never listed in its palette.
 type CommandDecl struct {
-	ID    string
-	Title string
+	ID     string
+	Title  string
+	Hidden bool
 }
 
 // SettingDecl is a setting a manifest declares. Default is a string, a
@@ -152,8 +154,9 @@ type rawManifest struct {
 			Hidden bool     `toml:"hidden"`
 		} `toml:"block"`
 		Command []struct {
-			ID    string `toml:"id"`
-			Title string `toml:"title"`
+			ID     string `toml:"id"`
+			Title  string `toml:"title"`
+			Hidden bool   `toml:"hidden"`
 		} `toml:"command"`
 		Tool []struct {
 			ID          string `toml:"id"`
@@ -270,7 +273,10 @@ func parseManifest(data []byte, bundled bool) (*Manifest, error) {
 		if err := checkText("command "+c.ID+" title", c.Title, maxTitle, true); err != nil {
 			return nil, err
 		}
-		m.Commands = append(m.Commands, CommandDecl{ID: c.ID, Title: c.Title})
+		if c.Hidden && !bundled {
+			return nil, fmt.Errorf("command %s: hidden is only for bundled plugins", c.ID)
+		}
+		m.Commands = append(m.Commands, CommandDecl{ID: c.ID, Title: c.Title, Hidden: c.Hidden})
 	}
 	if len(raw.Contributes.Tool) > maxTools {
 		return nil, fmt.Errorf("more than %d tools", maxTools)

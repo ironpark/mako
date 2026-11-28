@@ -35,13 +35,17 @@ public  final class PluginOpen extends
     icon_ = "";
     params_ = "";
     scope_ = "";
+    text_ = "";
+    branch_ = "";
   }
   public static final int KIND_FIELD_NUMBER = 1;
   private java.lang.String kind_;
   /**
    * <pre>
    * kind is the intent kind: "diff", "file", "pr", "runs", "create_pr",
-   * "tab", or "close_tab".
+   * "tab", "close_tab", "new_session", or "draft_message" (revision 57).
+   * A "diff" with number is of that pull request's change at commit, its
+   * head (revision 57).
    * </pre>
    *
    * <code>string kind = 1 [json_name = "kind"];</code>
@@ -54,7 +58,9 @@ public  final class PluginOpen extends
   /**
    * <pre>
    * kind is the intent kind: "diff", "file", "pr", "runs", "create_pr",
-   * "tab", or "close_tab".
+   * "tab", "close_tab", "new_session", or "draft_message" (revision 57).
+   * A "diff" with number is of that pull request's change at commit, its
+   * head (revision 57).
    * </pre>
    *
    * <code>string kind = 1 [json_name = "kind"];</code>
@@ -68,7 +74,9 @@ public  final class PluginOpen extends
   /**
    * <pre>
    * kind is the intent kind: "diff", "file", "pr", "runs", "create_pr",
-   * "tab", or "close_tab".
+   * "tab", "close_tab", "new_session", or "draft_message" (revision 57).
+   * A "diff" with number is of that pull request's change at commit, its
+   * head (revision 57).
    * </pre>
    *
    * <code>string kind = 1 [json_name = "kind"];</code>
@@ -83,7 +91,9 @@ public  final class PluginOpen extends
   /**
    * <pre>
    * kind is the intent kind: "diff", "file", "pr", "runs", "create_pr",
-   * "tab", or "close_tab".
+   * "tab", "close_tab", "new_session", or "draft_message" (revision 57).
+   * A "diff" with number is of that pull request's change at commit, its
+   * head (revision 57).
    * </pre>
    *
    * <code>string kind = 1 [json_name = "kind"];</code>
@@ -95,7 +105,9 @@ public  final class PluginOpen extends
   /**
    * <pre>
    * kind is the intent kind: "diff", "file", "pr", "runs", "create_pr",
-   * "tab", or "close_tab".
+   * "tab", "close_tab", "new_session", or "draft_message" (revision 57).
+   * A "diff" with number is of that pull request's change at commit, its
+   * head (revision 57).
    * </pre>
    *
    * <code>string kind = 1 [json_name = "kind"];</code>
@@ -942,6 +954,171 @@ public  final class PluginOpen extends
 
   }
 
+  public static final int TEXT_FIELD_NUMBER = 22;
+  private java.lang.String text_;
+  /**
+   * <pre>
+   * text is a new session's first message ("new_session"), or the message
+   * to draft in the chat box of the session a message would go to
+   * ("draft_message"), revision 57.
+   * </pre>
+   *
+   * <code>string text = 22 [json_name = "text"];</code>
+   * @return The text.
+   */
+  @java.lang.Override
+  public java.lang.String getText() {
+    return text_;
+  }
+  /**
+   * <pre>
+   * text is a new session's first message ("new_session"), or the message
+   * to draft in the chat box of the session a message would go to
+   * ("draft_message"), revision 57.
+   * </pre>
+   *
+   * <code>string text = 22 [json_name = "text"];</code>
+   * @return The bytes for text.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getTextBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(text_);
+  }
+  /**
+   * <pre>
+   * text is a new session's first message ("new_session"), or the message
+   * to draft in the chat box of the session a message would go to
+   * ("draft_message"), revision 57.
+   * </pre>
+   *
+   * <code>string text = 22 [json_name = "text"];</code>
+   * @param value The text to set.
+   */
+  private void setText(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    text_ = value;
+  }
+  /**
+   * <pre>
+   * text is a new session's first message ("new_session"), or the message
+   * to draft in the chat box of the session a message would go to
+   * ("draft_message"), revision 57.
+   * </pre>
+   *
+   * <code>string text = 22 [json_name = "text"];</code>
+   */
+  private void clearText() {
+
+    text_ = getDefaultInstance().getText();
+  }
+  /**
+   * <pre>
+   * text is a new session's first message ("new_session"), or the message
+   * to draft in the chat box of the session a message would go to
+   * ("draft_message"), revision 57.
+   * </pre>
+   *
+   * <code>string text = 22 [json_name = "text"];</code>
+   * @param value The bytes for text to set.
+   */
+  private void setTextBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    text_ = value.toStringUtf8();
+
+  }
+
+  public static final int WORKTREE_FIELD_NUMBER = 23;
+  private boolean worktree_;
+  /**
+   * <pre>
+   * worktree starts a new session in a worktree of its own, on branch,
+   * merging into base, from commit when set ("new_session", revision 57).
+   * </pre>
+   *
+   * <code>bool worktree = 23 [json_name = "worktree"];</code>
+   * @return The worktree.
+   */
+  @java.lang.Override
+  public boolean getWorktree() {
+    return worktree_;
+  }
+  /**
+   * <pre>
+   * worktree starts a new session in a worktree of its own, on branch,
+   * merging into base, from commit when set ("new_session", revision 57).
+   * </pre>
+   *
+   * <code>bool worktree = 23 [json_name = "worktree"];</code>
+   * @param value The worktree to set.
+   */
+  private void setWorktree(boolean value) {
+    
+    worktree_ = value;
+  }
+  /**
+   * <pre>
+   * worktree starts a new session in a worktree of its own, on branch,
+   * merging into base, from commit when set ("new_session", revision 57).
+   * </pre>
+   *
+   * <code>bool worktree = 23 [json_name = "worktree"];</code>
+   */
+  private void clearWorktree() {
+
+    worktree_ = false;
+  }
+
+  public static final int BRANCH_FIELD_NUMBER = 24;
+  private java.lang.String branch_;
+  /**
+   * <code>string branch = 24 [json_name = "branch"];</code>
+   * @return The branch.
+   */
+  @java.lang.Override
+  public java.lang.String getBranch() {
+    return branch_;
+  }
+  /**
+   * <code>string branch = 24 [json_name = "branch"];</code>
+   * @return The bytes for branch.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getBranchBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(branch_);
+  }
+  /**
+   * <code>string branch = 24 [json_name = "branch"];</code>
+   * @param value The branch to set.
+   */
+  private void setBranch(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    branch_ = value;
+  }
+  /**
+   * <code>string branch = 24 [json_name = "branch"];</code>
+   */
+  private void clearBranch() {
+
+    branch_ = getDefaultInstance().getBranch();
+  }
+  /**
+   * <code>string branch = 24 [json_name = "branch"];</code>
+   * @param value The bytes for branch to set.
+   */
+  private void setBranchBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    branch_ = value.toStringUtf8();
+
+  }
+
   public static dev.ironpark.mako.v2.PluginOpen parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -1047,7 +1224,9 @@ public  final class PluginOpen extends
     /**
      * <pre>
      * kind is the intent kind: "diff", "file", "pr", "runs", "create_pr",
-     * "tab", or "close_tab".
+     * "tab", "close_tab", "new_session", or "draft_message" (revision 57).
+     * A "diff" with number is of that pull request's change at commit, its
+     * head (revision 57).
      * </pre>
      *
      * <code>string kind = 1 [json_name = "kind"];</code>
@@ -1060,7 +1239,9 @@ public  final class PluginOpen extends
     /**
      * <pre>
      * kind is the intent kind: "diff", "file", "pr", "runs", "create_pr",
-     * "tab", or "close_tab".
+     * "tab", "close_tab", "new_session", or "draft_message" (revision 57).
+     * A "diff" with number is of that pull request's change at commit, its
+     * head (revision 57).
      * </pre>
      *
      * <code>string kind = 1 [json_name = "kind"];</code>
@@ -1074,7 +1255,9 @@ public  final class PluginOpen extends
     /**
      * <pre>
      * kind is the intent kind: "diff", "file", "pr", "runs", "create_pr",
-     * "tab", or "close_tab".
+     * "tab", "close_tab", "new_session", or "draft_message" (revision 57).
+     * A "diff" with number is of that pull request's change at commit, its
+     * head (revision 57).
      * </pre>
      *
      * <code>string kind = 1 [json_name = "kind"];</code>
@@ -1090,7 +1273,9 @@ public  final class PluginOpen extends
     /**
      * <pre>
      * kind is the intent kind: "diff", "file", "pr", "runs", "create_pr",
-     * "tab", or "close_tab".
+     * "tab", "close_tab", "new_session", or "draft_message" (revision 57).
+     * A "diff" with number is of that pull request's change at commit, its
+     * head (revision 57).
      * </pre>
      *
      * <code>string kind = 1 [json_name = "kind"];</code>
@@ -1104,7 +1289,9 @@ public  final class PluginOpen extends
     /**
      * <pre>
      * kind is the intent kind: "diff", "file", "pr", "runs", "create_pr",
-     * "tab", or "close_tab".
+     * "tab", "close_tab", "new_session", or "draft_message" (revision 57).
+     * A "diff" with number is of that pull request's change at commit, its
+     * head (revision 57).
      * </pre>
      *
      * <code>string kind = 1 [json_name = "kind"];</code>
@@ -1992,6 +2179,177 @@ public  final class PluginOpen extends
       return this;
     }
 
+    /**
+     * <pre>
+     * text is a new session's first message ("new_session"), or the message
+     * to draft in the chat box of the session a message would go to
+     * ("draft_message"), revision 57.
+     * </pre>
+     *
+     * <code>string text = 22 [json_name = "text"];</code>
+     * @return The text.
+     */
+    @java.lang.Override
+    public java.lang.String getText() {
+      return instance.getText();
+    }
+    /**
+     * <pre>
+     * text is a new session's first message ("new_session"), or the message
+     * to draft in the chat box of the session a message would go to
+     * ("draft_message"), revision 57.
+     * </pre>
+     *
+     * <code>string text = 22 [json_name = "text"];</code>
+     * @return The bytes for text.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getTextBytes() {
+      return instance.getTextBytes();
+    }
+    /**
+     * <pre>
+     * text is a new session's first message ("new_session"), or the message
+     * to draft in the chat box of the session a message would go to
+     * ("draft_message"), revision 57.
+     * </pre>
+     *
+     * <code>string text = 22 [json_name = "text"];</code>
+     * @param value The text to set.
+     * @return This builder for chaining.
+     */
+    public Builder setText(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setText(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * text is a new session's first message ("new_session"), or the message
+     * to draft in the chat box of the session a message would go to
+     * ("draft_message"), revision 57.
+     * </pre>
+     *
+     * <code>string text = 22 [json_name = "text"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearText() {
+      copyOnWrite();
+      instance.clearText();
+      return this;
+    }
+    /**
+     * <pre>
+     * text is a new session's first message ("new_session"), or the message
+     * to draft in the chat box of the session a message would go to
+     * ("draft_message"), revision 57.
+     * </pre>
+     *
+     * <code>string text = 22 [json_name = "text"];</code>
+     * @param value The bytes for text to set.
+     * @return This builder for chaining.
+     */
+    public Builder setTextBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setTextBytes(value);
+      return this;
+    }
+
+    /**
+     * <pre>
+     * worktree starts a new session in a worktree of its own, on branch,
+     * merging into base, from commit when set ("new_session", revision 57).
+     * </pre>
+     *
+     * <code>bool worktree = 23 [json_name = "worktree"];</code>
+     * @return The worktree.
+     */
+    @java.lang.Override
+    public boolean getWorktree() {
+      return instance.getWorktree();
+    }
+    /**
+     * <pre>
+     * worktree starts a new session in a worktree of its own, on branch,
+     * merging into base, from commit when set ("new_session", revision 57).
+     * </pre>
+     *
+     * <code>bool worktree = 23 [json_name = "worktree"];</code>
+     * @param value The worktree to set.
+     * @return This builder for chaining.
+     */
+    public Builder setWorktree(boolean value) {
+      copyOnWrite();
+      instance.setWorktree(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * worktree starts a new session in a worktree of its own, on branch,
+     * merging into base, from commit when set ("new_session", revision 57).
+     * </pre>
+     *
+     * <code>bool worktree = 23 [json_name = "worktree"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearWorktree() {
+      copyOnWrite();
+      instance.clearWorktree();
+      return this;
+    }
+
+    /**
+     * <code>string branch = 24 [json_name = "branch"];</code>
+     * @return The branch.
+     */
+    @java.lang.Override
+    public java.lang.String getBranch() {
+      return instance.getBranch();
+    }
+    /**
+     * <code>string branch = 24 [json_name = "branch"];</code>
+     * @return The bytes for branch.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getBranchBytes() {
+      return instance.getBranchBytes();
+    }
+    /**
+     * <code>string branch = 24 [json_name = "branch"];</code>
+     * @param value The branch to set.
+     * @return This builder for chaining.
+     */
+    public Builder setBranch(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setBranch(value);
+      return this;
+    }
+    /**
+     * <code>string branch = 24 [json_name = "branch"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearBranch() {
+      copyOnWrite();
+      instance.clearBranch();
+      return this;
+    }
+    /**
+     * <code>string branch = 24 [json_name = "branch"];</code>
+     * @param value The bytes for branch to set.
+     * @return This builder for chaining.
+     */
+    public Builder setBranchBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setBranchBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.PluginOpen)
   }
   @java.lang.Override
@@ -2029,12 +2387,15 @@ public  final class PluginOpen extends
             "icon_",
             "params_",
             "scope_",
+            "text_",
+            "worktree_",
+            "branch_",
           };
           java.lang.String info =
-              "\u0000\u0015\u0000\u0000\u0001\u0015\u0015\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
+              "\u0000\u0018\u0000\u0000\u0001\u0018\u0018\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
               "\u0003\u0208\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u0208\b\u0002\t\u0002\n\u0007" +
               "\u000b\u0208\f\u0208\r\u0002\u000e\u0007\u000f\u0004\u0010\u0208\u0011\u0208\u0012" +
-              "\u0208\u0013\u0208\u0014\u0208\u0015\u0208";
+              "\u0208\u0013\u0208\u0014\u0208\u0015\u0208\u0016\u0208\u0017\u0007\u0018\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

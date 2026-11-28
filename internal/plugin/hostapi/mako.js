@@ -16,6 +16,9 @@ export function hostApi(call) {
       branchStatus: (req) => call("forge.branchStatus", req),
       pullRequestDetail: (req) => call("forge.pullRequestDetail", req),
       failedLogs: (req) => call("forge.failedLogs", req),
+      list: (req) => call("forge.list", req),
+      view: (req) => call("forge.view", req),
+      run: (req) => call("forge.run", req),
     }),
     log: Object.freeze({
       write: (req) => call("log.write", req),

@@ -913,7 +913,10 @@ type PluginAction struct {
 	Op       string                 `protobuf:"bytes,2,opt,name=op,proto3" json:"op,omitempty"`
 	Command  string                 `protobuf:"bytes,3,opt,name=command,proto3" json:"command,omitempty"`
 	Key      string                 `protobuf:"bytes,4,opt,name=key,proto3" json:"key,omitempty"`
-	Value    string                 `protobuf:"bytes,5,opt,name=value,proto3" json:"value,omitempty"`
+	// value is a setting's new value (set), or the argument a command runs
+	// with (run, revision 57), which its handler takes as its second
+	// argument, at most 8 KiB.
+	Value string `protobuf:"bytes,5,opt,name=value,proto3" json:"value,omitempty"`
 	// scope is the optional canonical scope key ("" for global, "space:<id>",
 	// "project:<id>", "session:<id>") for scoped settings or commands (revision 42).
 	Scope string `protobuf:"bytes,6,opt,name=scope,proto3" json:"scope,omitempty"`
@@ -1085,7 +1088,9 @@ func (x *PluginDone) GetOpen() []*PluginOpen {
 type PluginOpen struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// kind is the intent kind: "diff", "file", "pr", "runs", "create_pr",
-	// "tab", or "close_tab".
+	// "tab", "close_tab", "new_session", or "draft_message" (revision 57).
+	// A "diff" with number is of that pull request's change at commit, its
+	// head (revision 57).
 	Kind    string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
 	Node    string `protobuf:"bytes,2,opt,name=node,proto3" json:"node,omitempty"`
 	Folder  string `protobuf:"bytes,3,opt,name=folder,proto3" json:"folder,omitempty"`
@@ -1102,12 +1107,20 @@ type PluginOpen struct {
 	Preview bool   `protobuf:"varint,14,opt,name=preview,proto3" json:"preview,omitempty"`
 	Line    int32  `protobuf:"varint,15,opt,name=line,proto3" json:"line,omitempty"`
 	// Custom plugin tab fields (kind "tab" or "close_tab", revision 49).
-	Block         string `protobuf:"bytes,16,opt,name=block,proto3" json:"block,omitempty"`
-	Key           string `protobuf:"bytes,17,opt,name=key,proto3" json:"key,omitempty"`
-	Title         string `protobuf:"bytes,18,opt,name=title,proto3" json:"title,omitempty"`
-	Icon          string `protobuf:"bytes,19,opt,name=icon,proto3" json:"icon,omitempty"`
-	Params        string `protobuf:"bytes,20,opt,name=params,proto3" json:"params,omitempty"`
-	Scope         string `protobuf:"bytes,21,opt,name=scope,proto3" json:"scope,omitempty"`
+	Block  string `protobuf:"bytes,16,opt,name=block,proto3" json:"block,omitempty"`
+	Key    string `protobuf:"bytes,17,opt,name=key,proto3" json:"key,omitempty"`
+	Title  string `protobuf:"bytes,18,opt,name=title,proto3" json:"title,omitempty"`
+	Icon   string `protobuf:"bytes,19,opt,name=icon,proto3" json:"icon,omitempty"`
+	Params string `protobuf:"bytes,20,opt,name=params,proto3" json:"params,omitempty"`
+	Scope  string `protobuf:"bytes,21,opt,name=scope,proto3" json:"scope,omitempty"`
+	// text is a new session's first message ("new_session"), or the message
+	// to draft in the chat box of the session a message would go to
+	// ("draft_message"), revision 57.
+	Text string `protobuf:"bytes,22,opt,name=text,proto3" json:"text,omitempty"`
+	// worktree starts a new session in a worktree of its own, on branch,
+	// merging into base, from commit when set ("new_session", revision 57).
+	Worktree      bool   `protobuf:"varint,23,opt,name=worktree,proto3" json:"worktree,omitempty"`
+	Branch        string `protobuf:"bytes,24,opt,name=branch,proto3" json:"branch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1285,6 +1298,27 @@ func (x *PluginOpen) GetParams() string {
 func (x *PluginOpen) GetScope() string {
 	if x != nil {
 		return x.Scope
+	}
+	return ""
+}
+
+func (x *PluginOpen) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *PluginOpen) GetWorktree() bool {
+	if x != nil {
+		return x.Worktree
+	}
+	return false
+}
+
+func (x *PluginOpen) GetBranch() string {
+	if x != nil {
+		return x.Branch
 	}
 	return ""
 }
@@ -3976,7 +4010,7 @@ const file_mako_v2_plugins_proto_rawDesc = "" +
 	"\bopen_url\x18\x01 \x01(\tR\aopenUrl\x12\x14\n" +
 	"\x05toast\x18\x02 \x01(\tR\x05toast\x12\x1b\n" +
 	"\tcopy_text\x18\x03 \x01(\tR\bcopyText\x12'\n" +
-	"\x04open\x18\x04 \x03(\v2\x13.mako.v2.PluginOpenR\x04open\"\xda\x03\n" +
+	"\x04open\x18\x04 \x03(\v2\x13.mako.v2.PluginOpenR\x04open\"\xa2\x04\n" +
 	"\n" +
 	"PluginOpen\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
@@ -4000,7 +4034,10 @@ const file_mako_v2_plugins_proto_rawDesc = "" +
 	"\x05title\x18\x12 \x01(\tR\x05title\x12\x12\n" +
 	"\x04icon\x18\x13 \x01(\tR\x04icon\x12\x16\n" +
 	"\x06params\x18\x14 \x01(\tR\x06params\x12\x14\n" +
-	"\x05scope\x18\x15 \x01(\tR\x05scope\"\xbd\x01\n" +
+	"\x05scope\x18\x15 \x01(\tR\x05scope\x12\x12\n" +
+	"\x04text\x18\x16 \x01(\tR\x04text\x12\x1a\n" +
+	"\bworktree\x18\x17 \x01(\bR\bworktree\x12\x16\n" +
+	"\x06branch\x18\x18 \x01(\tR\x06branch\"\xbd\x01\n" +
 	"\n" +
 	"WatchBlock\x12\x14\n" +
 	"\x05block\x18\x01 \x01(\tR\x05block\x12\x17\n" +

@@ -55,13 +55,53 @@ function refBadges(refs) {
   return out;
 }
 
+function commitBadges(c, t, m) {
+  const out = [];
+  if (m.runs && m.runs.hash === c.hash) out.push({ text: t("CI"), tone: m.runs.tone, variant: "soft", icon: m.runs.icon });
+  if (m.pr && m.pr.hash === c.hash) out.push({ text: `#${m.pr.number}`, tone: "accent", variant: "soft", icon: "git-pull-request" });
+  return out.concat(refBadges(c.refs)).slice(0, 6);
+}
+
 function isHeadCommit(refs) {
   return Array.isArray(refs) && refs.some((r) => r === "HEAD" || String(r).startsWith("HEAD -> "));
 }
 
-function toDagRows(commits, t) {
+// unpushedOf is the commits HEAD is ahead of its upstream by, along its
+// first parents.
+function unpushedOf(commits, current, ahead) {
+  const out = new Set();
+  if (!current || !(ahead > 0)) return out;
+  const byHash = new Map();
+  for (const c of commits || []) byHash.set(c.hash, c);
+  let h = current;
+  while (h && out.size < ahead) {
+    const c = byHash.get(h);
+    if (!c) break;
+    out.add(h);
+    h = Array.isArray(c.parents) ? c.parents[0] : "";
+  }
+  return out;
+}
+
+// marksOf are what the forge and the upstream say of commits: those not
+// pushed yet, the newest commit's runs, and the branch's pull request.
+function marksOf(s) {
+  const h = s.history || {};
+  const st = s.status || {};
+  const f = s.forge;
+  const marks = { unpushed: unpushedOf(h.commits, h.current, Number(st.ahead) || 0), runs: null, pr: null };
+  if (f && f.runHead) {
+    const roll = { success: ["circle-check", "success"], failure: ["circle-x", "danger"], pending: ["loader-circle", "warning"] }[f.runsState];
+    if (roll) marks.runs = { hash: f.runHead, icon: roll[0], tone: roll[1] };
+  }
+  if (f && f.hasPr && f.prNumber > 0 && h.current) marks.pr = { hash: h.current, number: f.prNumber };
+  return marks;
+}
+
+function toDagRows(commits, t, marks) {
   const out = [];
   const seen = new Set();
+  const m = marks || { unpushed: new Set(), runs: null, pr: null };
   for (const c of commits || []) {
     const id = String(c.hash || "").slice(0, 64);
     if (!id || seen.has(id)) continue;
@@ -76,8 +116,9 @@ function toDagRows(commits, t) {
         : [],
       text: truncateRunes(sanitizeText(c.subject || ""), 320),
       detail: truncateRunes(detail, 320),
-      meta: shortHash(id),
-      badges: refBadges(c.refs),
+      // Not pushed yet, it says so beside its hash.
+      meta: m.unpushed.has(c.hash) ? `${t("Not pushed")} · ${shortHash(id)}` : shortHash(id),
+      badges: commitBadges(c, t, m),
       strong: isHeadCommit(c.refs),
     });
   }
@@ -96,11 +137,25 @@ export function renderHistoryHeader(s, ui, ctx, standalone) {
   });
 
   if (standalone) {
+    // In its own tab the history needs no title: its branch, and how far
+    // it is from its upstream, say what it is.
+    const st = s.status || {};
+    const ahead = Number(st.ahead) || 0;
+    const behind = Number(st.behind) || 0;
+    const count = ((s.history && s.history.commits) || []).length;
+    const title = standalone === "tab" ? t("Showing the newest {count} commits.", { count }) : t("History");
+    const kids = [
+      ui.text(title, { key: "hist-title", size: "small", weight: standalone === "tab" ? "" : "semibold", tone: "muted", grow: 1 }),
+    ];
+    if (standalone === "tab" && (ahead > 0 || behind > 0)) {
+      kids[0].badges([
+        ...(ahead > 0 ? [{ text: `↑${ahead}`, tone: "warning", variant: "soft" }] : []),
+        ...(behind > 0 ? [{ text: `↓${behind}`, tone: "accent", variant: "soft" }] : []),
+      ]);
+    }
+    kids.push(refreshBtn);
     return ui.card([
-      ui.row([
-        ui.text(t("History"), { key: "hist-title", size: "small", weight: "semibold", tone: "muted", grow: 1 }),
-        refreshBtn,
-      ], { key: "hist-head", gap: 4 }),
+      ui.row(kids, { key: "hist-head", gap: 6 }),
     ], { key: "hist-head-pad", variant: "ghost", gap: 0 });
   }
 
@@ -171,6 +226,21 @@ function renderCommitDetail(s, ui, ctx) {
       metaKids.push(ui.text(whoWhen, { key: "cd-meta", size: "small", tone: "muted" }));
     }
 
+    // What can be done with the commit, in view rather than only on its
+    // context menu.
+    const busy = Boolean(s.busy);
+    const act = (key, label, handler, variant = "outline") => ui.button(label, {
+      key: `cd-${key}`, variant, size: "small", disabled: busy && key !== "copy", onTap: [handler, cv.hash],
+    });
+    metaKids.push(ui.wrap([
+      act("detach", t("Check out"), "askDetach"),
+      act("branch", t("Create branch here…"), "askBranch"),
+      act("tag", t("Create tag…"), "askTag"),
+      act("cherry-pick", t("Cherry-pick"), "cherryPick"),
+      act("revert", t("Revert"), "revertCommit"),
+      act("copy", t("Copy hash"), "copyCommitHash", "ghost"),
+    ], { key: "cd-actions", gap: 6 }));
+
     const files = Array.isArray(info.files) ? info.files : [];
     const fileNodes = files.length === 0
       ? [ui.text(t("No files changed."), { key: "cd-no-files", size: "small", tone: "muted" })]
@@ -226,7 +296,7 @@ export function renderHistoryPane(s, ui, ctx, standalone) {
       ui.text(t("No commits yet."), { key: "hist-empty", size: "small", tone: "muted" }),
     ], { key: "hist-empty-pad", variant: "ghost", gap: 0 });
   } else {
-    const rows = toDagRows(commits, t);
+    const rows = toDagRows(commits, t, marksOf(s));
     const selHash = (s.commit && s.commit.hash) || "";
     const selectedValid = selHash && rows.some((r) => r.id === selHash);
     const dag = ui.dag(rows, {
@@ -237,7 +307,7 @@ export function renderHistoryPane(s, ui, ctx, standalone) {
     });
     dag.contextMenu("commit");
 
-    if (h.more) {
+    if (h.more && standalone !== "tab") {
       listContent = ui.column([
         dag,
         ui.card([

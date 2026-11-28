@@ -494,47 +494,28 @@ func TestPluginIntentsAndPermissions(t *testing.T) {
 		t.Fatalf("doc line = %+v, want 42", doc)
 	}
 
-	// 4. openForge PR & runs intents -> m.Forge.Open updated.
-	m.handlePluginDone(&protocol.PluginDone{
-		Open: []*protocol.PluginOpen{{
-			Kind:   "pr",
-			Node:   "local",
-			Folder: "/repo",
-			Number: 17,
-		}},
-	})
-	if o := ggui.Peek(m.Forge.Open); o.Kind != protocol.ForgePR || o.Number != 17 || o.Root != (fileRoot{Node: "node-self", Path: "/repo"}) {
-		t.Fatalf("Forge.Open (pr) = %+v", o)
-	}
-	m.handlePluginDone(&protocol.PluginDone{
-		Open: []*protocol.PluginOpen{{
-			Kind:   "runs",
-			Node:   "local",
-			Folder: "/repo",
-			Number: 99,
-		}},
-	})
-	if o := ggui.Peek(m.Forge.Open); o.Kind != protocol.ForgeRuns || o.Number != 99 {
-		t.Fatalf("Forge.Open (runs) = %+v", o)
+	// 4. openForge PR & runs intents, and create_pr, -> the source control
+	// tab shown on the folder, which its plugin is asked to open them in.
+	for _, kind := range []string{"pr", "runs", "create_pr"} {
+		m.DetailTab.Set(filesTab)
+		m.handlePluginDone(&protocol.PluginDone{
+			Open: []*protocol.PluginOpen{{
+				Kind:   kind,
+				Node:   "local",
+				Folder: "/repo-b",
+				Number: 17,
+			}},
+		})
+		if tab := ggui.Peek(m.DetailTab); tab != gitTab {
+			t.Fatalf("%s: the details show %q, want the source control tab", kind, tab)
+		}
+		if rp := ggui.Peek(m.RepoPick); rp.At != (fileRoot{Node: "node-self", Path: "/repo-b"}) {
+			t.Fatalf("%s: RepoPick = %+v, want /repo-b", kind, rp)
+		}
 	}
 
-	// 5. create_pr intent -> sets RepoPick and opens PR dialog.
-	m.handlePluginDone(&protocol.PluginDone{
-		Open: []*protocol.PluginOpen{{
-			Kind:   "create_pr",
-			Node:   "local",
-			Folder: "/repo-b",
-		}},
-	})
-	if !ggui.Peek(m.Forge.PROpen) {
-		t.Fatal("expected Forge.PROpen to be true after create_pr intent")
-	}
-	if rp := ggui.Peek(m.RepoPick); rp.At != (fileRoot{Node: "node-self", Path: "/repo-b"}) {
-		t.Fatalf("RepoPick = %+v, want /repo-b", rp)
-	}
-
-	// 6. Permission descriptions for git:read, git:write, forge:read.
-	for _, perm := range []string{"git:read", "git:write", "forge:read"} {
+	// 6. Permission descriptions for git:read, git:write, forge:read, forge:write.
+	for _, perm := range []string{"git:read", "git:write", "forge:read", "forge:write"} {
 		if got := permissionText(perm); got == "" || got == perm {
 			t.Fatalf("permissionText(%q) = %q, want descriptive string", perm, got)
 		}

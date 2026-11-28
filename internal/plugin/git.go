@@ -555,6 +555,7 @@ func (h *host) ForgeBranchStatus(ctx context.Context, req *hostapi.ForgeServiceB
 		RunNumber: runNumber32(fb.RunID),
 		RunHead:   fb.RunHead,
 		RunId:     float64(fb.RunID),
+		Url:       fb.URL,
 	}, nil
 }
 

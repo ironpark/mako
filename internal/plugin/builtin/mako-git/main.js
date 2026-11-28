@@ -1,7 +1,9 @@
-// Bundled first-party Git plugin (mako-git).
-// Replaces the native Git panel with a folder-scoped Mako plugin supporting
-// both tabbed compact and standalone wide layouts, full English + Korean i18n,
-// async git operations, and window intents.
+// Bundled first-party source control plugin (mako-git).
+// The window's source control tab: a folder's work tree (changes, commit,
+// stashes, branches, history) and its repository's forge (pull requests,
+// issues, Actions runs, and pull request Auto-fix) in one panel, tabbed
+// compact or standalone wide, in English and Korean, its git and forge
+// operations asynchronous.
 
 import { createActions } from "./lib/actions.js";
 import {
@@ -10,27 +12,33 @@ import {
   createAutoFixEventHandlers,
 } from "./lib/autofix.js";
 import { loadPanel } from "./lib/data.js";
+import { FORGE_POLL_SECONDS, forgeShown } from "./lib/forge.js";
 import { catalog } from "./lib/i18n.js";
 import { initialState } from "./lib/state.js";
 import { renderLayout } from "./lib/view/layout.js";
 
 let gitDoneHandler = null;
+let forgeDoneHandler = null;
 let autoFixHandlers = null;
 
 export default {
   activate(mako) {
     mako.i18n.register(catalog);
-    const { on, handleGitDone } = createActions(mako);
+    const { on, handleGitDone, handleForgeDone, openCommand } = createActions(mako);
     gitDoneHandler = handleGitDone;
+    forgeDoneHandler = handleForgeDone;
     autoFixHandlers = createAutoFixEventHandlers(mako);
+    mako.commands.register("open", openCommand);
 
     mako.blocks.register("panel", {
       state: initialState(),
       // The host reads refresh before each load: the panel polls the pull
-      // request's checks and comments only while an Auto-fix is on, and
-      // loads on Git's changes alone otherwise.
+      // request's checks and comments while an Auto-fix is on, and the
+      // forge while a panel shows its tabs, and loads on Git's changes alone
+      // otherwise.
       get refresh() {
-        return anyAutoFixEnabled() ? POLL_SECONDS : 0;
+        if (anyAutoFixEnabled()) return POLL_SECONDS;
+        return forgeShown() ? FORGE_POLL_SECONDS : 0;
       },
       load(s, ctx) {
         return loadPanel(s, ctx, mako);
@@ -46,6 +54,11 @@ export default {
     gitDone(ev) {
       if (typeof gitDoneHandler === "function") {
         gitDoneHandler(ev);
+      }
+    },
+    forgeDone(ev) {
+      if (typeof forgeDoneHandler === "function") {
+        forgeDoneHandler(ev);
       }
     },
     agentStarted(ev) {

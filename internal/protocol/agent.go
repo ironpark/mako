@@ -29,7 +29,14 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = 56
+const Revision = 57
+
+// RevisionSourceControl merges the forge's tab into the source control tab,
+// the bundled mako-git plugin's block: PluginOpen kinds new_session and
+// draft_message (with text, worktree and branch), a diff of a pull
+// request's change (number), and a command run with an argument
+// (PluginAction.value).
+const RevisionSourceControl = 57
 
 // RevisionPolicies adds the cross-agent permission policies' requests:
 // list_policies and set_policies, answered with policies (ListPolicies,

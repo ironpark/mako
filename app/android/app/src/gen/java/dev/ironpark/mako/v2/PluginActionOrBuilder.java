@@ -59,11 +59,23 @@ public interface PluginActionOrBuilder extends
       getKeyBytes();
 
   /**
+   * <pre>
+   * value is a setting's new value (set), or the argument a command runs
+   * with (run, revision 57), which its handler takes as its second
+   * argument, at most 8 KiB.
+   * </pre>
+   *
    * <code>string value = 5 [json_name = "value"];</code>
    * @return The value.
    */
   java.lang.String getValue();
   /**
+   * <pre>
+   * value is a setting's new value (set), or the argument a command runs
+   * with (run, revision 57), which its handler takes as its second
+   * argument, at most 8 KiB.
+   * </pre>
+   *
    * <code>string value = 5 [json_name = "value"];</code>
    * @return The bytes for value.
    */

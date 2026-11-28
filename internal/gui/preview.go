@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"image"
@@ -664,32 +665,15 @@ func layoutPreview(m *model, shown bool, do func(func()) previewStep, frames fun
 	}
 }
 
-// forgePreview renders the forge tab of the repository cloned in dir:
-// its lists, a pull request, issue and run in full, a pull request's
-// diff, the Git tab's line for the branch, and the new pull request
-// dialog.
+// forgePreview renders the source control tab of the repository cloned in
+// dir: its changes, history, pull requests, a pull request in full, its
+// issues, Actions, and the new pull request dialog. The tab is a plugin's
+// block, which reads the forge as it pleases: each view is given time.
 func forgePreview(m *model, dir string, do func(func()) previewStep, until func(string, func() bool) previewStep,
 	frames func(int) previewStep, shot func(string) previewStep) []previewStep {
-	listed := func() bool {
-		v := ggui.Peek(m.Forge.List)
-		return v.Root.Path == dir && v.Kind == ggui.Peek(m.Forge.Kind) && !v.Loading
-	}
-	// A list with nothing in it has nothing to open.
-	opened := func() bool {
-		o := ggui.Peek(m.Forge.Open)
-		return len(ggui.Peek(m.Forge.List).Items) == 0 || o.Kind != "" && !o.Loading
-	}
-	openFirst := func() {
-		if items := ggui.Peek(m.Forge.List).Items; len(items) > 0 {
-			m.openForge(ggui.Peek(m.Forge.List).Root, items[0].GetKind(), items[0].GetNumber())
-		}
-	}
-	list := func(kind, name string) []previewStep {
-		return []previewStep{
-			do(func() { m.Forge.Open.Set(forgeOpen{}); m.Forge.Kind.Set(kind) }),
-			until("the "+kind+" list", listed), frames(5), shot("20-github-" + name + "s"),
-			do(openFirst), until("the "+kind, opened), frames(20), shot("21-github-" + name),
-		}
+	root := func() fileRoot { return fileRoot{Node: ggui.Peek(m.Conn).Self.GetId(), Path: dir} }
+	view := func(what, name string) []previewStep {
+		return []previewStep{do(func() { m.openSourceControl(root(), what) }), frames(240), shot(name)}
 	}
 	steps := []previewStep{
 		do(func() { m.Prefs.Update(func(p prefs) prefs { p.Theme = "dark"; return p }) }),
@@ -697,29 +681,19 @@ func forgePreview(m *model, dir string, do func(func()) previewStep, until func(
 		do(func() {
 			m.launch("shell", ggui.Peek(m.Conn).Self.GetId(), dir)
 			m.DetailsWidth.Set(420)
-			m.DetailTab.Set(forgeTab)
+			m.DetailTab.Set(gitTab)
 		}),
 		until("its session", func() bool { s, ok := m.session(ggui.Peek(m.Selected)); return ok && s.GetProject() == dir }),
 	}
-	steps = append(steps, list(protocol.ForgePR, "pr")...)
-	steps = append(steps,
-		do(func() {
-			if o := ggui.Peek(m.Forge.Open); len(o.Detail.GetFiles()) > 0 {
-				m.openDiffFrom(o.diffFrom(), o.Detail.GetFiles()[0], true)
-			}
-		}),
-		until("the diff", func() bool { d, ok := ggui.Peek(m.Diffs)[ggui.Peek(m.Selected)]; return !ok || !d.Loading }),
-		frames(20), shot("22-github-pr-diff"),
-	)
-	steps = append(steps, list(protocol.ForgeIssue, "issue")...)
-	steps = append(steps, list(protocol.ForgeRuns, "run")...)
-	return append(steps,
-		do(func() { m.DetailTab.Set(gitTab) }),
-		until("the branch", func() bool { return ggui.Peek(m.Forge.Branch).Root.Path == dir }),
-		frames(30), shot("23-github-branch"),
-		do(m.askPR), frames(5), shot("24-github-new-pr"),
-		do(func() { m.Forge.PROpen.Set(false) }),
-	)
+	steps = append(steps, view("view:changes", "20-source-changes")...)
+	steps = append(steps, view("view:history", "21-source-history")...)
+	steps = append(steps, view("view:prs", "22-source-prs")...)
+	// MAKO_PREVIEW_FORGE_PR names the pull request shown in full; the
+	// branch's by default.
+	steps = append(steps, view("pr:"+cmp.Or(os.Getenv("MAKO_PREVIEW_FORGE_PR"), "0"), "23-source-pr")...)
+	steps = append(steps, view("view:issues", "24-source-issues")...)
+	steps = append(steps, view("view:actions", "25-source-actions")...)
+	return append(steps, view("create_pr", "26-source-new-pr")...)
 }
 
 // tabsPreview renders a pane's tabs of a project merged of the folders

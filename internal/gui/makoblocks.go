@@ -17,7 +17,6 @@ const (
 	filesTab  = layoutdoc.BlockFiles
 	gitTab    = layoutdoc.BlockGit
 	agentsTab = layoutdoc.BlockAgents
-	forgeTab  = layoutdoc.BlockForge
 
 	// gitPluginBlock is the bundled Git plugin block aliased by mako.git.
 	gitPluginBlock = "plugin:mako-git/panel"
@@ -41,16 +40,15 @@ var makoViews = map[string]blockDef{
 	}},
 	layoutdoc.BlockHeader: {Build: func(m *model, _ map[string]any, _ blockPlace) blockView { return blockView{Body: workspaceHeader(m)} }},
 	filesTab:              {Chrome: chromePanel, Icon: "folder", Build: func(m *model, _ map[string]any, at blockPlace) blockView { return filesPanelView(m, at) }},
-	gitTab: {Chrome: chromePanel, Icon: "git-branch",
+	// The source control tab: the work tree's changes and history, and its
+	// repository's pull requests, issues and runs on its forge.
+	gitTab: {Chrome: chromePanel, Icon: "git-fork", Label: func(*model) string { return T("Source Control") },
 		Build: func(m *model, _ map[string]any, at blockPlace) blockView {
-			bv := treeBlockView(m, gitPluginBlock, blockOrigin{plugin: "mako-git"}, T("Git"), protocol.ScopeFolder, nil, at)
+			bv := treeBlockView(m, gitPluginBlock, blockOrigin{plugin: sourceControlPlugin}, T("Source Control"), protocol.ScopeFolder, nil, at)
 			bv.Body = withRootPicker(m, bv.Body)
 			return bv
 		}},
-	agentsTab: {Chrome: chromePanel, Icon: "users", Build: func(m *model, _ map[string]any, at blockPlace) blockView { return projectAgentsPanelView(m, at) }},
-	// The forge's tab is named for the project's forge.
-	forgeTab: {Chrome: chromePanel, Icon: "git-pull-request", Label: func(m *model) string { return forgeLabel(m.forgeOf()) },
-		Build: func(m *model, _ map[string]any, at blockPlace) blockView { return forgePanelView(m, at) }},
+	agentsTab:             {Chrome: chromePanel, Icon: "users", Build: func(m *model, _ map[string]any, at blockPlace) blockView { return projectAgentsPanelView(m, at) }},
 	layoutdoc.BlockAvatar: {Chrome: chromePanel, Icon: "bot", Build: func(m *model, _ map[string]any, _ blockPlace) blockView { return blockView{Body: avatarBlockPanel(m)} }},
 }
 

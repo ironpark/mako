@@ -1,18 +1,58 @@
-// Top-level layout composition: adapts between compact (tabbed) vertical split
-// and standalone (solo) responsive `split(direction: "auto")` layout.
+// The source control panel's layout: the toolbar (lifted into the dock's
+// header when the panel shows alone), the repository's line on its forge,
+// what is under way, the panel's tabs, and the tab shown: the work tree's
+// changes with the commit box pinned below them, the history, or the
+// forge's pull requests, issues and Actions runs.
 
+import { FORGE_KINDS, navOptions } from "../forge.js";
 import { isRepo } from "../state.js";
 import { renderBranchContextMenus, renderBranchesSection } from "./branches.js";
-import { renderChangeContextMenus, renderChangesBody, renderChangesSection } from "./changes.js";
+import { renderChangeContextMenus, renderChangesBody, renderChangesSection, renderConflictsSection } from "./changes.js";
 import { renderCommitBox } from "./commitbox.js";
 import { renderDialog } from "./dialogs.js";
-import { renderCommitContextMenu, renderHistoryHeader, renderHistoryPane } from "./history.js";
+import { renderForgeContextMenus, renderForgeView } from "./forge.js";
+import { renderCommitContextMenu, renderHistoryPane } from "./history.js";
 import { renderForgeLine, renderOperationBanner, renderStatusLine } from "./lines.js";
 import { renderStashContextMenu, renderStashesSection } from "./stashes.js";
 import { renderToolbar } from "./toolbar.js";
 
-export function renderLayout(s, ui, ctx) {
+function renderNav(s, ui, ctx) {
+  const opts = navOptions(s, ctx.t);
+  const cur = opts.find((o) => o.view === s.view) || opts[0];
+  return ui.tabs(cur.label, opts.map((o) => o.label), { key: "nav", variant: "underline", onChange: ["setView"] });
+}
+
+function renderChangesView(s, ui, ctx, standalone) {
   const t = ctx.t;
+  const kids = [];
+  const opBanner = renderOperationBanner(s, ui, ctx);
+  if (opBanner) kids.push(opBanner);
+  const conflicts = renderConflictsSection(s, ui, ctx);
+  const sections = [];
+  if (conflicts) sections.push(conflicts);
+  sections.push(
+    renderChangesSection(s, ui, ctx),
+    renderStashesSection(s, ui, ctx),
+    renderBranchesSection(s, ui, ctx),
+  );
+  kids.push(ui.scroll([
+    ui.card(sections, { key: "worktree-inner", variant: "ghost", gap: 4 }),
+  ], { key: "worktree-scroll", grow: 1, gap: 0 }));
+  const commitBox = renderCommitBox(s, ui, ctx);
+  if (commitBox) kids.push(commitBox);
+  const worktreePane = ui.column(kids, { key: "worktree-pane", grow: 1, gap: 0 });
+  if (!standalone) return worktreePane;
+  // Alone and wide, the history stands beside the changes.
+  return ui.split(worktreePane, renderHistoryPane(s, ui, ctx, true), {
+    key: "main-split",
+    direction: "auto",
+    ratio: 0.45,
+    text: t("History divider"),
+    grow: 1,
+  });
+}
+
+export function renderLayout(s, ui, ctx) {
   const standalone = Boolean(ctx && ctx.view && ctx.view.standalone);
   const repo = isRepo(s);
 
@@ -23,10 +63,11 @@ export function renderLayout(s, ui, ctx) {
   // Context menu declarations (not drawn visually; referenced by key).
   if (repo) {
     rootChildren.push(
-      ...renderChangeContextMenus(s, ui, t),
-      renderStashContextMenu(s, ui, t),
-      ...renderBranchContextMenus(s, ui, t),
-      renderCommitContextMenu(s, ui, t),
+      ...renderChangeContextMenus(s, ui, ctx.t),
+      renderStashContextMenu(s, ui, ctx.t),
+      ...renderBranchContextMenus(s, ui, ctx.t),
+      renderCommitContextMenu(s, ui, ctx.t),
+      ...renderForgeContextMenus(s, ui, ctx),
     );
   }
 
@@ -36,9 +77,6 @@ export function renderLayout(s, ui, ctx) {
   const statusLine = renderStatusLine(s, ui, ctx);
   if (statusLine) rootChildren.push(statusLine);
 
-  const opBanner = renderOperationBanner(s, ui, ctx);
-  if (opBanner) rootChildren.push(opBanner);
-
   if (!repo) {
     rootChildren.push(ui.scroll([renderChangesBody(s, ui, ctx)], {
       key: "non-repo-scroll",
@@ -46,46 +84,16 @@ export function renderLayout(s, ui, ctx) {
       gap: 0,
     }));
   } else {
-    const sections = [
-      renderChangesSection(s, ui, ctx),
-      renderStashesSection(s, ui, ctx),
-      renderBranchesSection(s, ui, ctx),
-    ];
-    const worktreeKids = [
-      ui.scroll([
-        ui.card(sections, { key: "worktree-inner", variant: "ghost", gap: 4 }),
-      ], { key: "worktree-scroll", grow: 1, gap: 0 }),
-    ];
-    const commitBox = renderCommitBox(s, ui, ctx);
-    if (commitBox) worktreeKids.push(commitBox);
-
-    const worktreePane = ui.column(worktreeKids, { key: "worktree-pane", grow: 1, gap: 0 });
-
-    if (standalone) {
-      const historyPane = renderHistoryPane(s, ui, ctx, true);
-      rootChildren.push(ui.split(worktreePane, historyPane, {
-        key: "main-split",
-        direction: "auto",
-        ratio: 0.45,
-        text: t("History divider"),
-        grow: 1,
-      }));
-    } else if (s.open && s.open.history) {
-      const historyPane = renderHistoryPane(s, ui, ctx, false);
-      rootChildren.push(ui.split(worktreePane, historyPane, {
-        key: "main-split",
-        direction: "vertical",
-        ratio: 0.55,
-        text: t("History divider"),
-        grow: 1,
-      }));
+    rootChildren.push(renderNav(s, ui, ctx));
+    let body;
+    if (FORGE_KINDS[s.view] && navOptions(s, ctx.t).some((o) => o.view === s.view)) {
+      body = renderForgeView(s, ui, ctx);
+    } else if (s.view === "history") {
+      body = renderHistoryPane(s, ui, ctx, "tab");
     } else {
-      rootChildren.push(ui.column([
-        worktreePane,
-        ui.divider({ key: "hist-fold-div" }),
-        renderHistoryHeader(s, ui, ctx, false),
-      ], { key: "main-col", grow: 1, gap: 0 }));
+      body = renderChangesView(s, ui, ctx, standalone);
     }
+    rootChildren.push(body);
   }
 
   const dialog = renderDialog(s, ui, ctx);

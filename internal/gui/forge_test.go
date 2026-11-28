@@ -47,27 +47,6 @@ func TestRunsSeenAreKeptForTheNewestCommit(t *testing.T) {
 	}
 }
 
-// A review handed to an agent names each line comment where it is, and
-// leaves the conversation out.
-func TestReviewPrompt(t *testing.T) {
-	got := reviewPrompt(&protocol.ForgeDetail{
-		Item: &protocol.ForgeItem{Number: 7, Title: "Fix it", Url: "https://github.com/o/r/pull/7"},
-		Comments: []*protocol.ForgeComment{
-			{Author: "a", Body: "Thanks!"},
-			{Author: "b", Body: "Please split this.", Review: "CHANGES_REQUESTED"},
-			{Author: "c", Body: "Off by one.", Path: "x.go", Line: 12},
-		},
-	})
-	for _, want := range []string{"#7: Fix it", "- CHANGES_REQUESTED (b): Please split this.", "- x.go:12 (c): Off by one."} {
-		if !strings.Contains(got, want) {
-			t.Errorf("no %q in\n%s", want, got)
-		}
-	}
-	if strings.Contains(got, "Thanks!") {
-		t.Errorf("the conversation is in\n%s", got)
-	}
-}
-
 // Each kind of editor is told the line as it takes it.
 func TestEditorsOpenAtALine(t *testing.T) {
 	if got := atColon("-g")("/a.go", 3); strings.Join(got, " ") != "-g /a.go:3" {

@@ -145,6 +145,48 @@ function renderAutoFixDialog(s, d, ui, t) {
   });
 }
 
+// renderPullRequestDialog opens a pull request of the branch checked out.
+function renderPullRequestDialog(s, d, ui, t) {
+  const branch = (s.status && s.status.branch) || "";
+  const kids = [
+    ui.text(t("Title"), { key: "pr-title-lbl", size: "small", weight: "medium" }),
+    ui.input(d.title || "", {
+      key: "pr-title",
+      placeholder: t("From the commits, when left empty"),
+      onChange: ["setPrDialogField", "title"],
+      onSubmit: ["submitPrDialog"],
+    }),
+    ui.text(t("Description"), { key: "pr-body-lbl", size: "small", weight: "medium" }),
+    ui.textarea(d.body || "", {
+      key: "pr-body",
+      size: "small",
+      placeholder: t("Optional"),
+      onChange: ["setPrDialogField", "body"],
+    }),
+    ui.text(t("Base branch"), { key: "pr-base-lbl", size: "small", weight: "medium" }),
+    ui.input(d.base || "", {
+      key: "pr-base",
+      placeholder: t("The repository's default branch"),
+      onChange: ["setPrDialogField", "base"],
+      onSubmit: ["submitPrDialog"],
+    }),
+    ui.checkbox(d.draft ? "on" : "off", t("Open as a draft"), {
+      key: "pr-draft",
+      onChange: ["setPrDialogField", "draft"],
+    }),
+    ui.text(branch
+      ? t("{branch} is pushed first, its upstream set if it has none.", { branch: sanitizeText(branch) })
+      : t("The branch is pushed first, its upstream set if it has none."), { key: "pr-note", size: "small", tone: "muted" }),
+  ];
+  if (d.err) kids.push(ui.text(sanitizeText(d.err), { key: "dlg-err", size: "small", tone: "danger" }));
+  kids.push(ui.row([
+    ui.text("", { key: "dlg-spacer", grow: 1 }),
+    ui.button(t("Cancel"), { key: "dlg-cancel", variant: "outline", onTap: ["closeDialog"] }),
+    ui.button(t("Create pull request"), { key: "dlg-submit", variant: "primary", disabled: Boolean(s.busy), onTap: ["submitPrDialog"] }),
+  ], { key: "dlg-actions", gap: 8 }));
+  return ui.dialog(t("New pull request"), kids, { key: "git-dialog", onChange: ["closeDialog"] });
+}
+
 export function renderDialog(s, ui, ctx) {
   const d = s.dialog;
   if (!d) return null;
@@ -152,6 +194,10 @@ export function renderDialog(s, ui, ctx) {
 
   if (d.kind === "autofix") {
     return renderAutoFixDialog(s, d, ui, t);
+  }
+
+  if (d.kind === "pr") {
+    return renderPullRequestDialog(s, d, ui, t);
   }
 
   if (d.kind === "confirm") {

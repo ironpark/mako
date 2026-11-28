@@ -15,22 +15,22 @@ func TestStackTabReorderAndVerticalSplitAndMerge(t *testing.T) {
 	dispose := ggui.Root(func() { followWindowLayout(m) })
 	t.Cleanup(dispose)
 
-	// Start with default details stack: [mako.files, mako.git, mako.agents, mako.forge].
+	// Start with default details stack: [mako.files, mako.git, mako.agents].
 	doc := ggui.Peek(m.WinDoc)
 	det := doc.Node(layoutdoc.DetailsNode)
-	if det == nil || det.Kind != layoutdoc.KindStack || len(det.Children) != 4 {
+	if det == nil || det.Kind != layoutdoc.KindStack || len(det.Children) != 3 {
 		t.Fatalf("unexpected initial details node: %+v", det)
 	}
 
-	// 1. Reorder: drag mako.forge (index 3) before mako.files (index 0).
-	m.moveStackBlock(layoutdoc.DetailsNode, forgeTab, layoutdoc.DetailsNode, 0)
+	// 1. Reorder: drag mako.agents (index 2) before mako.files (index 0).
+	m.moveStackBlock(layoutdoc.DetailsNode, agentsTab, layoutdoc.DetailsNode, 0)
 	doc = ggui.Peek(m.WinDoc)
 	det = doc.Node(layoutdoc.DetailsNode)
-	if det.Kind != layoutdoc.KindStack || det.Children[0].Block != forgeTab || det.Children[1].Block != filesTab {
+	if det.Kind != layoutdoc.KindStack || det.Children[0].Block != agentsTab || det.Children[1].Block != filesTab {
 		t.Fatalf("reorder failed: got %+v", det.Children)
 	}
-	if ggui.Peek(m.DetailTab) != forgeTab {
-		t.Fatalf("expected active tab %q after reorder, got %q", forgeTab, ggui.Peek(m.DetailTab))
+	if ggui.Peek(m.DetailTab) != agentsTab {
+		t.Fatalf("expected active tab %q after reorder, got %q", agentsTab, ggui.Peek(m.DetailTab))
 	}
 
 	// 2. Vertical split: drag mako.git to the bottom of details.
@@ -50,15 +50,15 @@ func TestStackTabReorderAndVerticalSplitAndMerge(t *testing.T) {
 	if top.Grow <= 0 || bottom.Size <= 0 {
 		t.Fatalf("expected top grow>0 (%v) and bottom size>0 (%v) for horizontal divider", top.Grow, bottom.Size)
 	}
-	if len(top.Children) != 3 || len(bottom.Children) != 1 || bottom.Children[0].Block != gitTab {
+	if len(top.Children) != 2 || len(bottom.Children) != 1 || bottom.Children[0].Block != gitTab {
 		t.Fatalf("unexpected split contents: top=%d bottom=%+v", len(top.Children), bottom.Children)
 	}
 	// Both the surviving active tab on top and git on bottom are shown at the same time.
 	if !ggui.Untrack(func() bool { return m.blockShown(gitTab) }) {
 		t.Fatal("git tab in bottom split stack should be shown")
 	}
-	if !ggui.Untrack(func() bool { return m.blockShown(forgeTab) }) {
-		t.Fatal("forge tab in top split stack should remain shown")
+	if !ggui.Untrack(func() bool { return m.blockShown(agentsTab) }) {
+		t.Fatal("agents tab in top split stack should remain shown")
 	}
 
 	// 3. Cross-stack move: move mako.agents into the bottom stack.
@@ -66,7 +66,7 @@ func TestStackTabReorderAndVerticalSplitAndMerge(t *testing.T) {
 	doc = ggui.Peek(m.WinDoc)
 	det = doc.Node(layoutdoc.DetailsNode)
 	top, bottom = det.Children[0], det.Children[1]
-	if len(top.Children) != 2 || len(bottom.Children) != 2 || bottom.Children[1].Block != agentsTab {
+	if len(top.Children) != 1 || len(bottom.Children) != 2 || bottom.Children[1].Block != agentsTab {
 		t.Fatalf("cross-stack move failed: top=%d bottom=%d", len(top.Children), len(bottom.Children))
 	}
 
@@ -79,7 +79,7 @@ func TestStackTabReorderAndVerticalSplitAndMerge(t *testing.T) {
 
 	doc = ggui.Peek(m.WinDoc)
 	det = doc.Node(layoutdoc.DetailsNode)
-	if det == nil || det.Kind != layoutdoc.KindStack || !det.Collapsible || len(det.Children) != 4 {
+	if det == nil || det.Kind != layoutdoc.KindStack || !det.Collapsible || len(det.Children) != 3 {
 		t.Fatalf("expected split column to collapse back to single details stack, got %+v", det)
 	}
 }

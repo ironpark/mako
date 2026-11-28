@@ -77,9 +77,11 @@ func Parse(data []byte, cat Catalog) (*Doc, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &Doc{Version: version, Root: root}
+	d := &Doc{Version: version, Root: retireTree(root)}
 	if raw, ok := top["variants"]; ok && version >= VersionVariants {
-		if d.Compact, err = p.variants(raw); err != nil {
+		if d.Compact, err = p.variants(raw); err == nil {
+			d.Compact = retireTree(d.Compact)
+		} else {
 			if !p.lenient {
 				return nil, err
 			}
@@ -202,6 +204,103 @@ func (p *parser) node(raw json.RawMessage, depth int) (*Node, error) {
 		}
 	}
 	return n, nil
+}
+
+// retireTree puts the blocks of Retired in root's tree in the place of
+// those that took them over: one whose successor is in the tree already
+// goes, a stack's chosen child moving with what it was, and a container it
+// leaves empty goes too; another becomes its successor.
+func retireTree(root *Node) *Node {
+	if root == nil {
+		return nil
+	}
+	present := map[string]bool{}
+	retired := false
+	root.Walk(nil, func(path []*Node) bool {
+		n := path[len(path)-1]
+		if n.Kind == KindBlock {
+			present[n.Block] = true
+			_, old := Retired[n.Block]
+			retired = retired || old
+		}
+		return true
+	})
+	if !retired {
+		return root
+	}
+	if out := retireNode(root, present); out != nil {
+		return out
+	}
+	// Nothing left of the root: its retired block becomes its successor.
+	if next, ok := Retired[root.Block]; ok && root.Kind == KindBlock {
+		renameBlock(root, next)
+	}
+	return root
+}
+
+func renameBlock(n *Node, next string) {
+	if n.ID == n.Block {
+		n.ID = next
+	}
+	n.Block = next
+}
+
+// retireNode is n with the retired blocks under it put away, nil when
+// nothing is left of it; present holds the blocks of the tree.
+func retireNode(n *Node, present map[string]bool) *Node {
+	if n.Kind == KindBlock {
+		next, ok := Retired[n.Block]
+		switch {
+		case !ok:
+			return n
+		case present[next]:
+			return nil
+		}
+		renameBlock(n, next)
+		present[next] = true
+		return n
+	}
+	if len(n.Children) == 0 {
+		return n
+	}
+	chosen := n.Active
+	var chosenBlock string
+	if chosen >= 0 && chosen < len(n.Children) {
+		if c := n.Children[chosen]; c.Kind == KindBlock {
+			chosenBlock = c.Block
+			if next, ok := Retired[c.Block]; ok {
+				chosenBlock = next
+			}
+		}
+	}
+	kids := make([]*Node, 0, len(n.Children))
+	active, gone := -1, 0
+	for i, c := range n.Children {
+		r := retireNode(c, present)
+		if r == nil {
+			if i < chosen {
+				gone++
+			}
+			continue
+		}
+		if i == chosen {
+			active = len(kids)
+		}
+		kids = append(kids, r)
+	}
+	if len(kids) == 0 {
+		return nil
+	}
+	if active < 0 {
+		// The chosen child went: what took it over, if it is here, else
+		// the one in its place.
+		active = slices.IndexFunc(kids, func(k *Node) bool { return k.Kind == KindBlock && k.Block == chosenBlock })
+		if active < 0 {
+			active = min(max(chosen-gone, 0), len(kids)-1)
+		}
+	}
+	n.Children, n.Active = kids, active
+	return n
 }
 
 // unknown reads a node of a later version's kind: a leaf of that kind,

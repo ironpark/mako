@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"fmt"
 	"path"
 	"path/filepath"
 	"strings"
@@ -73,6 +74,11 @@ func (m *model) dispatchPluginOpenIn(sw *spaceWindowState, o *protocol.PluginOpe
 			Removed: o.GetRemoved(),
 			Binary:  o.GetBinary(),
 		}
+		if o.GetNumber() > 0 && o.GetCommit() != "" {
+			// A pull request's change, at its head.
+			m.openDiffFrom(diffTab{Root: fileRoot{Node: node, Path: folder}, Repo: repo, Commit: o.GetCommit(), Pull: o.GetNumber()}, f, o.GetPreview())
+			return
+		}
 		m.openDiffTab(fileRoot{Node: node, Path: folder}, repo, o.GetCommit(), o.GetBase(), f, o.GetPreview())
 
 	case "file":
@@ -102,41 +108,51 @@ func (m *model) dispatchPluginOpenIn(sw *spaceWindowState, o *protocol.PluginOpe
 			m.openFile(it)
 		}
 
-	case "pr":
+	case "pr", "runs", "run", "create_pr":
+		// The source control tab shows the forge: it opens what was asked.
 		if folder == "" {
 			folder = repo
 		}
-		if folder == "" {
-			folder = ggui.Untrack(m.repoFolder).Path
+		what := "create_pr"
+		switch o.GetKind() {
+		case "pr":
+			what = fmt.Sprintf("pr:%d", o.GetNumber())
+		case "runs", "run":
+			what = fmt.Sprintf("run:%d", o.GetNumber())
 		}
-		if folder == "" {
-			return
-		}
-		m.openForge(fileRoot{Node: node, Path: folder}, protocol.ForgePR, o.GetNumber())
-
-	case "runs", "run":
-		if folder == "" {
-			folder = repo
-		}
-		if folder == "" {
-			folder = ggui.Untrack(m.repoFolder).Path
-		}
-		if folder == "" {
-			return
-		}
-		m.openForge(fileRoot{Node: node, Path: folder}, protocol.ForgeRuns, o.GetNumber())
-
-	case "create_pr":
-		if folder == "" {
-			folder = repo
-		}
+		var root fileRoot
 		if folder != "" {
-			target := fileRoot{Node: node, Path: folder}
-			if ggui.Untrack(m.repoFolder) != target {
-				m.RepoPick.Set(repoPick{For: ggui.Peek(m.Roots).own(), At: target})
-			}
+			root = fileRoot{Node: node, Path: folder}
 		}
-		m.askPR()
+		m.openSourceControl(root, what)
+
+	case "new_session":
+		// A new session's dialog, filled in as the plugin asked: the user
+		// starts it, or not.
+		if folder == "" {
+			return
+		}
+		open := func(start string) {
+			m.openNew(node, folder).Form.Update(func(f newSession) newSession {
+				f.Prompt = o.GetText()
+				if o.GetWorktree() {
+					f.Worktree, f.Branch, f.Base, f.Start = true, o.GetBranch(), o.GetBase(), start
+				}
+				return f
+			})
+		}
+		if n := o.GetNumber(); n > 0 && o.GetWorktree() {
+			// A pull request's head is fetched first, for the worktree to
+			// start at.
+			m.fetchPullHead(fileRoot{Node: node, Path: folder}, n, open)
+			return
+		}
+		open(o.GetCommit())
+
+	case "draft_message":
+		if o.GetText() != "" {
+			m.sendToSession(o.GetText())
+		}
 
 	case "tab":
 		if o.GetBlock() == "" {

@@ -361,6 +361,11 @@ function makeContext(ctxJson) {
     failedLogs: (req) => host.forge.failedLogs(
       typeof req === "number" ? { target: defaultTarget(), runId: req } : withTarget(req),
     ),
+    list: (req) => host.forge.list(
+      typeof req === "string" ? { target: defaultTarget(), kind: req } : withTarget(req),
+    ),
+    view: (req) => host.forge.view(withTarget(req)),
+    run: (req) => host.forge.run(withTarget(req)),
   });
   const withFolder = (o) => {
     const r = { ...(o || {}) };
@@ -392,6 +397,8 @@ function makeContext(ctxJson) {
     copy: (text) => host.commands.runCommand({ id: "mako.copyText", arg: String(text ?? "") }),
     openForge: (o) => host.commands.runCommand({ id: "mako.openForge", arg: JSON.stringify(withFolder(o)) }),
     createPullRequest: (o) => host.commands.runCommand({ id: "mako.createPullRequest", arg: JSON.stringify(withFolder(o)) }),
+    newSession: (o) => host.commands.runCommand({ id: "mako.newSession", arg: JSON.stringify(withFolder(o)) }),
+    draftMessage: (text) => host.commands.runCommand({ id: "mako.draftMessage", arg: String(text ?? "") }),
     toast: (msg) => host.commands.runCommand({ id: "mako.toast", arg: String(msg ?? "") }),
     openUrl: (url) => host.commands.runCommand({ id: "mako.openUrl", arg: String(url ?? "") }),
   });
@@ -1038,7 +1045,7 @@ const R = {
       else blockContexts.set(id, prevBlockCtx);
     }
   },
-  async command(id, ctxJson) {
+  async command(id, ctxJson, arg) {
     const run = commands.get(id);
     if (!run) throw new Error(`the plugin registered nothing for command ${id}`);
     const ctx = makeContext(ctxJson);
@@ -1049,7 +1056,7 @@ const R = {
     activeStateKey = ctx.scopeKey;
     activeCtx = ctx;
     try {
-      await run(ctx);
+      await run(ctx, typeof arg === "string" ? arg : "");
     } finally {
       activeScope = prevScope;
       activeStateKey = prevStateKey;
@@ -1093,6 +1100,19 @@ const R = {
     const ev = JSON.parse(json);
     const on = (plugin && plugin.on) || {};
     const h = Object.prototype.hasOwnProperty.call(on, "gitDone") ? on.gitDone : undefined;
+    if (typeof h !== "function") return;
+    const prevScope = activeScope;
+    activeScope = (ev && typeof ev.scopeKey === "string") ? ev.scopeKey : "";
+    try {
+      await h.call(plugin, ev);
+    } finally {
+      activeScope = prevScope;
+    }
+  },
+  async forgeDone(json) {
+    const ev = JSON.parse(json);
+    const on = (plugin && plugin.on) || {};
+    const h = Object.prototype.hasOwnProperty.call(on, "forgeDone") ? on.forgeDone : undefined;
     if (typeof h !== "function") return;
     const prevScope = activeScope;
     activeScope = (ev && typeof ev.scopeKey === "string") ? ev.scopeKey : "";

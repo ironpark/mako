@@ -475,6 +475,31 @@ export interface ForgeApi {
    * Needs forge:read.
    */
   failedLogs(req?: ForgeServiceFailedLogsRequest): Promise<ForgeServiceFailedLogsResponse>;
+  /**
+   * List lists a repository's pull requests, issues, or Actions runs, the
+   * most recently active first.
+   *
+   * Needs forge:read.
+   */
+  list(req?: ForgeServiceListRequest): Promise<ForgeServiceListResponse>;
+  /**
+   * View reads one pull request, issue, or Actions run in full: its body,
+   * conversation, changed files, and checks or jobs. A pull request numbered
+   * 0 is the one of the branch checked out.
+   *
+   * Needs forge:read.
+   */
+  view(req?: ForgeServiceViewRequest): Promise<ForgeServiceViewResponse>;
+  /**
+   * Run acts on the repository's forge asynchronously, only in answer to a
+   * user gesture: opens, checks out, comments on, or reviews a pull request,
+   * comments on an issue, or runs a run again or cancels it. The outcome
+   * arrives at the default export's on.forgeDone({job, scopeKey, op, ok,
+   * output, error, number}). Runs: 30/min.
+   *
+   * Needs forge:write.
+   */
+  run(req?: ForgeServiceRunRequest): Promise<ForgeServiceRunResponse>;
 }
 
 /** LogService writes to the daemon's log, under the plugin's name. */
@@ -1142,6 +1167,11 @@ export interface ForgeServiceBranchStatusResponse {
   runHead?: string;
   /** run_id is the run's ID, exact past 32 bits (GitHub's are). */
   runId?: number;
+  /**
+   * url is the repository's address on its forge, as its pull requests'
+   * and runs' addresses give it; "" when the branch has neither yet.
+   */
+  url?: string;
 }
 
 /**
@@ -1233,6 +1263,151 @@ export interface ForgeServiceFailedLogsResponse {
   workflow?: string;
   head?: string;
   url?: string;
+}
+
+/**
+ * ForgeServiceListRequest asks for a repository's pull requests, issues, or
+ * Actions runs.
+ */
+export interface ForgeServiceListRequest {
+  target?: GitTarget | null;
+  /** kind is "pr", "issue", or "run". */
+  kind?: string;
+  /**
+   * state is "open", "closed", or "all" for pull requests and issues;
+   * ignored for runs. "" lists the open ones.
+   */
+  state?: string;
+  /** branch lists only pull requests from, or runs of, this branch. */
+  branch?: string;
+  /** max caps the items listed, at most 100 (default 50). */
+  max?: number;
+  /** current lists those of the branch checked out, in place of branch. */
+  current?: boolean;
+}
+
+/** ForgeServiceListResponse holds the items listed and what the forge can do. */
+export interface ForgeServiceListResponse {
+  /** forge is which answered: "github", "forgejo", or "gitea". */
+  forge?: string;
+  /** ops are the ForgeService.Run operations this forge can do. */
+  ops?: string[];
+  items?: ForgeItemEntry[];
+}
+
+/**
+ * ForgeItemEntry is a pull request, an issue, or an Actions run as a list
+ * shows it.
+ */
+export interface ForgeItemEntry {
+  /** kind is "pr", "issue", or "run". */
+  kind?: string;
+  /**
+   * number is a pull request's or issue's number, or a run's ID, exact past
+   * 32 bits (GitHub's run IDs are).
+   */
+  number?: number;
+  title?: string;
+  author?: string;
+  /**
+   * state is a pull request's OPEN, CLOSED, or MERGED; an issue's OPEN or
+   * CLOSED; a run's queued, in_progress, or completed.
+   */
+  state?: string;
+  url?: string;
+  /** updated is RFC 3339 formatted. */
+  updated?: string;
+  draft?: boolean;
+  /** head is a pull request's branch, or the branch a run is of. */
+  head?: string;
+  base?: string;
+  headOid?: string;
+  /**
+   * checks is a pull request's checks rolled up ("success", "failure",
+   * "pending", or "" with none), or a completed run's conclusion.
+   */
+  checks?: string;
+  labels?: string[];
+  /** workflow is a run's workflow name. */
+  workflow?: string;
+  /** event is what started a run: "push", "pull_request", and the like. */
+  event?: string;
+  /** fork says the pull request or run is of another repository's branch. */
+  fork?: boolean;
+  /**
+   * association is a pull request's author's tie to the repository, as
+   * ForgeCommentEntry.association.
+   */
+  association?: string;
+}
+
+/** ForgeServiceViewRequest asks for one pull request, issue, or run in full. */
+export interface ForgeServiceViewRequest {
+  target?: GitTarget | null;
+  /** kind is "pr", "issue", or "run". */
+  kind?: string;
+  /**
+   * number is the pull request's or issue's number, or the run's ID; a pull
+   * request numbered 0 is the one of the branch checked out.
+   */
+  number?: number;
+  /** no_files leaves a pull request's changed files out. */
+  noFiles?: boolean;
+}
+
+/** ForgeServiceViewResponse holds one pull request, issue, or run in full. */
+export interface ForgeServiceViewResponse {
+  forge?: string;
+  /** ops are the ForgeService.Run operations this forge can do. */
+  ops?: string[];
+  /** none says the branch checked out has no pull request (number 0). */
+  none?: boolean;
+  item?: ForgeItemEntry | null;
+  body?: string;
+  /** comments are oldest first, the latest 300 at most. */
+  comments?: ForgeCommentEntry[];
+  /** files are a pull request's changed files, 300 at most. */
+  files?: GitFileEntry[];
+  /** checks are a pull request's checks, or a run's jobs. */
+  checks?: ForgeCheckEntry[];
+  /**
+   * viewer is the forge account the node reads it as; "" when the forge
+   * does not tell.
+   */
+  viewer?: string;
+}
+
+/**
+ * ForgeServiceRunRequest acts on a repository's forge.
+ * op is one of: pr_create (pushes the branch checked out and opens a pull
+ * request of it into base, with title, body, and draft), pr_checkout (checks
+ * out pull request number), comment (body on the pull request or issue
+ * number, as kind says), review (reviews pull request number as review says:
+ * "approve", "request_changes", or "comment", with body), pr_fetch (fetches
+ * pull request number's head; its commit is the output), run_rerun (runs run
+ * number again, only its failed jobs with failed), or run_cancel.
+ */
+export interface ForgeServiceRunRequest {
+  target?: GitTarget | null;
+  op?: string;
+  /** number is the pull request, issue, or run acted on. */
+  number?: number;
+  /** kind is "pr" or "issue", which a comment goes on. */
+  kind?: string;
+  title?: string;
+  body?: string;
+  base?: string;
+  draft?: boolean;
+  review?: string;
+  failed?: boolean;
+}
+
+/**
+ * ForgeServiceRunResponse identifies the asynchronous forge job; its outcome
+ * arrives at on.forgeDone({job, scopeKey, op, ok, output, error, number}).
+ */
+export interface ForgeServiceRunResponse {
+  job?: string;
 }
 
 /** WriteRequest is a line for the log. */

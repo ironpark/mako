@@ -75,7 +75,8 @@ api_token = { type = "secret", label = "API Token" }
 - `agents:ask` — list and ask one-shot questions of installed, `allow_template`-enabled agents without YOLO (`mako.agents`: `list`, `ask`, `cancel`; `ctx.agents.ask`; events `on.agentAskStarted` / `on.agentAnswered` / `on.agentAskFailed`, user-approved per agent/profile pair)
 - `git:read` — read repository status/history/commits and watch work trees across the mesh (`mako.git` / `ctx.git`: `status`, `history`, `showCommit`, `watch`, `unwatch`; 120 reads/min, 16 watches; Revision 46)
 - `git:write` — run gesture-gated asynchronous git mutations (`mako.git.run` / `ctx.git.run`, 30/min, 2 min timeout; outcomes arrive at default export's `on.gitDone({ job, scopeKey, op, ok, output, error })`; Revision 46)
-- `forge:read` — read pull request and CI status for a branch (`mako.forge.branchStatus` / `ctx.forge.branchStatus`, 30/min; Revision 46)
+- `forge:read` — read pull request and CI status for a branch (`mako.forge.branchStatus` / `ctx.forge.branchStatus`, 30/min; Revision 46), and list and read a repository's pull requests, issues and Actions runs (`ctx.forge.list({ kind: "pr"|"issue"|"run", state })`, `ctx.forge.view({ kind, number })`, 30/min together; Revision 57)
+- `forge:write` — act on the forge in answer to a user gesture (`ctx.forge.run({ op, number, ... })`: `pr_create`, `pr_checkout`, `pr_fetch`, `comment`, `review`, `run_rerun`, `run_cancel`; 30/min, asynchronous; outcomes at the default export's `on.forgeDone({ job, scopeKey, op, number, ok, output, error })`; Revision 57)
 
 **Important**: Tool parameter types MUST be `"string"`, `"number"`, or `"boolean"` (never `"integer"` or `"array"`).
 
@@ -92,8 +93,10 @@ Every scoped block `load(s, ctx)`, `render(s, ui, ctx)`, command `(ctx)`, and to
   - `ctx.ui.openDiff({ path, repo?, from?, status?, added?, removed?, binary?, commit?, base?, preview? })`
   - `ctx.ui.openFile({ path, line?, node? })` (or `ctx.ui.openFile(path)`)
   - `ctx.ui.copy(text)` (UTF-8 ≤ 64 KiB)
-  - `ctx.ui.openForge({ kind: "pr"|"runs", number })`
+  - `ctx.ui.openForge({ kind: "pr"|"runs", number })` — opens it in the source control tab
   - `ctx.ui.createPullRequest()`
+  - `ctx.ui.newSession({ prompt?, worktree?, branch?, base?, start?, pull? })` — the new session dialog, filled in (Revision 57)
+  - `ctx.ui.draftMessage(text)` — drafts a message in the chat of the session a message would go to (Revision 57)
   - `ctx.ui.toast(msg)` / `ctx.ui.openUrl(url)`
 - **Panel chrome**: When the root's first child is `ui.toolbar([...])` (`row` with `variant: "toolbar"`), the window lifts it into the dock header (solo) or tools row (tabbed) instead of drawing a double header. Declare `chrome = "toolbar"` on `[[contributes.block]]` to let that toolbar replace the solo dock title.
 - **Async Git jobs (`on.gitDone`)**: Register `on: { gitDone(ev) { ... } }` on the plugin's default export to handle `{ job, scopeKey, op, ok, output, error }` from `ctx.git.run(...)` (`activeScope` is set to `ev.scopeKey` during the callback, so `mako.blocks.state("panel")` and `mako.blocks.reload("panel")` target the right folder).

@@ -3,6 +3,7 @@ package layoutdoc
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -17,7 +18,7 @@ func TestTheDefaultDocumentReadsBackAsWritten(t *testing.T) {
 	want := `{"version":1,"root":{"id":"window","row":[` +
 		`{"id":"sidebar","block":"mako.sidebar","size":272,"collapsible":true},` +
 		`{"id":"workspace","column":[{"id":"header","block":"mako.header"},{"id":"main","panes":"main","grow":1}],"grow":1},` +
-		`{"id":"details","stack":["mako.files","mako.git","mako.agents","mako.forge"],"size":320,"collapsible":true}]}}`
+		`{"id":"details","stack":["mako.files","mako.agents","mako.git"],"size":320,"collapsible":true}]}}`
 	if string(data) != want {
 		t.Fatalf("default document:\n%s\nwant\n%s", data, want)
 	}
@@ -194,5 +195,52 @@ func TestPropsAreCheckedAgainstTheSchema(t *testing.T) {
 	schema["additionalProperties"] = true
 	if err := CheckProps(schema, map[string]any{"session": "a", "other": "x"}); err != nil {
 		t.Errorf("others allowed: %v", err)
+	}
+}
+
+func TestRetiredForgeBlock(t *testing.T) {
+	for _, tc := range []struct {
+		name, doc string
+		want      []string
+		active    int
+	}{
+		{"beside git", `{"version":1,"root":{"id":"w","row":[{"panes":"main"},{"id":"s","stack":["mako.files","mako.git","mako.agents","mako.forge"],"active":3}]}}`, []string{"mako.files", "mako.git", "mako.agents"}, 1},
+		{"before chosen", `{"version":1,"root":{"id":"w","row":[{"panes":"main"},{"id":"s","stack":["mako.forge","mako.files","mako.git"],"active":2}]}}`, []string{"mako.files", "mako.git"}, 1},
+		{"git in another stack", `{"version":1,"root":{"id":"w","row":[{"panes":"main"},{"id":"s","stack":["mako.files","mako.forge","mako.agents"],"active":1},{"id":"t","stack":["mako.git"]}]}}`, []string{"mako.files", "mako.agents"}, 1},
+		{"alone", `{"version":1,"root":{"id":"w","row":[{"panes":"main"},{"id":"s","stack":["mako.files","mako.forge"],"active":1}]}}`, []string{"mako.files", "mako.git"}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, err := Parse([]byte(tc.doc), BuiltinCatalog())
+			if err != nil {
+				t.Fatal(err)
+			}
+			stack := d.Root.Children[1]
+			var got []string
+			for _, c := range stack.Children {
+				got = append(got, c.Block)
+			}
+			if !slices.Equal(got, tc.want) || stack.Active != tc.active {
+				t.Fatalf("stack = %v active %d, want %v active %d", got, stack.Active, tc.want, tc.active)
+			}
+		})
+	}
+}
+
+// A retired block alone in a container whose successor is elsewhere takes
+// the container with it, and a root of one becomes its successor.
+func TestRetiredForgeBlockElsewhere(t *testing.T) {
+	d, err := Parse([]byte(`{"version":1,"root":{"id":"w","row":[{"panes":"main"},{"id":"a","stack":["mako.forge"]},{"id":"s","stack":["mako.git","mako.agents"]}]}}`), BuiltinCatalog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Node("a") != nil || d.Node("mako.forge") != nil || len(d.BlockPath(BlockGit)) == 0 {
+		t.Fatalf("read as %s", mustJSON(t, d))
+	}
+	d, err = Parse([]byte(`{"version":2,"root":{"id":"w","row":[{"panes":"main"},"mako.git"]},"variants":{"compact":"mako.forge"}}`), BuiltinCatalog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Compact == nil || d.Compact.Block != BlockGit {
+		t.Fatalf("compact root %+v", d.Compact)
 	}
 }

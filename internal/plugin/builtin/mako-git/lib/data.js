@@ -3,6 +3,7 @@
 // details in parallel while preserving previous view data on transient errors.
 
 import { POLL_SECONDS, autoFixAvailable, evaluateAutoFix, isPrOpen, loadAutoFixState } from "./autofix.js";
+import { loadForge } from "./forge.js";
 import { resetForNewRepo } from "./state.js";
 
 function callGit(ctx, mako, method, req) {
@@ -121,6 +122,8 @@ export async function loadPanel(s, ctx, mako) {
             s.forgeKey = forgeKey;
             s.forgeBranch = branch;
             s.forgeAt = askedAt;
+            s.forgeName = (res && res.forge) || "";
+            s.forgeChecked = true;
             s.forge = res && res.forge ? {
               forge: res.forge || "",
               hasPr: Boolean(res.hasPr),
@@ -134,6 +137,7 @@ export async function loadPanel(s, ctx, mako) {
               // runId is exact past 32 bits, as GitHub's run IDs are.
               runId: Number(res.runId) || Number(res.runNumber) || 0,
               runHead: res.runHead || "",
+              url: res.url || "",
             } : null;
           })
           .catch(() => {
@@ -156,6 +160,10 @@ export async function loadPanel(s, ctx, mako) {
 
   if (s.commit && s.commit.hash && !s.commit.info && !s.commit.err) {
     followups.push(loadCommitDetail(s, ctx, mako, s.commit.hash));
+  }
+  if (s.status && !s.status.notRepo && s.status.root) {
+    // The forge's list or item the panel shows, read as it goes stale.
+    followups.push(loadForge(s, ctx, mako));
   }
 
   if (followups.length > 0) {

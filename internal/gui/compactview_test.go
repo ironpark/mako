@@ -34,7 +34,7 @@ func pagesOf(t *testing.T, m *model, name string) ([]string, *layoutdoc.Doc) {
 func TestThePhonesPagesAreTheUsersToOrder(t *testing.T) {
 	m, p := windowProbe(t, func(m *model) ggui.Widget { return compactSection(m) }, nil)
 	sem := p.Semantics().String()
-	for _, want := range []string{"Files", "Git", "Agents", "mako.files"} {
+	for _, want := range []string{"Files", "Source Control", "Agents", "mako.files"} {
 		if !strings.Contains(sem, want) {
 			t.Fatalf("no %q in:\n%s", want, sem)
 		}
@@ -67,7 +67,7 @@ func TestThePhonesPagesAreTheUsersToOrder(t *testing.T) {
 	for range 3 {
 		p.Frame()
 	}
-	if sem := p.Semantics().String(); strings.Count(sem, "Git") != 1 {
+	if sem := p.Semantics().String(); strings.Count(sem, "Source Control") != 1 {
 		t.Fatalf("the hand-written compact root's block listed twice:\n%s", sem)
 	}
 	m.setCompactPages(layoutdoc.DefaultName, doc, folded)

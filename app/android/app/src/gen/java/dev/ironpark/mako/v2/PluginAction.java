@@ -225,6 +225,12 @@ public  final class PluginAction extends
   public static final int VALUE_FIELD_NUMBER = 5;
   private java.lang.String value_;
   /**
+   * <pre>
+   * value is a setting's new value (set), or the argument a command runs
+   * with (run, revision 57), which its handler takes as its second
+   * argument, at most 8 KiB.
+   * </pre>
+   *
    * <code>string value = 5 [json_name = "value"];</code>
    * @return The value.
    */
@@ -233,6 +239,12 @@ public  final class PluginAction extends
     return value_;
   }
   /**
+   * <pre>
+   * value is a setting's new value (set), or the argument a command runs
+   * with (run, revision 57), which its handler takes as its second
+   * argument, at most 8 KiB.
+   * </pre>
+   *
    * <code>string value = 5 [json_name = "value"];</code>
    * @return The bytes for value.
    */
@@ -242,6 +254,12 @@ public  final class PluginAction extends
     return com.google.protobuf.ByteString.copyFromUtf8(value_);
   }
   /**
+   * <pre>
+   * value is a setting's new value (set), or the argument a command runs
+   * with (run, revision 57), which its handler takes as its second
+   * argument, at most 8 KiB.
+   * </pre>
+   *
    * <code>string value = 5 [json_name = "value"];</code>
    * @param value The value to set.
    */
@@ -252,6 +270,12 @@ public  final class PluginAction extends
     value_ = value;
   }
   /**
+   * <pre>
+   * value is a setting's new value (set), or the argument a command runs
+   * with (run, revision 57), which its handler takes as its second
+   * argument, at most 8 KiB.
+   * </pre>
+   *
    * <code>string value = 5 [json_name = "value"];</code>
    */
   private void clearValue() {
@@ -259,6 +283,12 @@ public  final class PluginAction extends
     value_ = getDefaultInstance().getValue();
   }
   /**
+   * <pre>
+   * value is a setting's new value (set), or the argument a command runs
+   * with (run, revision 57), which its handler takes as its second
+   * argument, at most 8 KiB.
+   * </pre>
+   *
    * <code>string value = 5 [json_name = "value"];</code>
    * @param value The bytes for value to set.
    */
@@ -718,6 +748,12 @@ public  final class PluginAction extends
     }
 
     /**
+     * <pre>
+     * value is a setting's new value (set), or the argument a command runs
+     * with (run, revision 57), which its handler takes as its second
+     * argument, at most 8 KiB.
+     * </pre>
+     *
      * <code>string value = 5 [json_name = "value"];</code>
      * @return The value.
      */
@@ -726,6 +762,12 @@ public  final class PluginAction extends
       return instance.getValue();
     }
     /**
+     * <pre>
+     * value is a setting's new value (set), or the argument a command runs
+     * with (run, revision 57), which its handler takes as its second
+     * argument, at most 8 KiB.
+     * </pre>
+     *
      * <code>string value = 5 [json_name = "value"];</code>
      * @return The bytes for value.
      */
@@ -735,6 +777,12 @@ public  final class PluginAction extends
       return instance.getValueBytes();
     }
     /**
+     * <pre>
+     * value is a setting's new value (set), or the argument a command runs
+     * with (run, revision 57), which its handler takes as its second
+     * argument, at most 8 KiB.
+     * </pre>
+     *
      * <code>string value = 5 [json_name = "value"];</code>
      * @param value The value to set.
      * @return This builder for chaining.
@@ -746,6 +794,12 @@ public  final class PluginAction extends
       return this;
     }
     /**
+     * <pre>
+     * value is a setting's new value (set), or the argument a command runs
+     * with (run, revision 57), which its handler takes as its second
+     * argument, at most 8 KiB.
+     * </pre>
+     *
      * <code>string value = 5 [json_name = "value"];</code>
      * @return This builder for chaining.
      */
@@ -755,6 +809,12 @@ public  final class PluginAction extends
       return this;
     }
     /**
+     * <pre>
+     * value is a setting's new value (set), or the argument a command runs
+     * with (run, revision 57), which its handler takes as its second
+     * argument, at most 8 KiB.
+     * </pre>
+     *
      * <code>string value = 5 [json_name = "value"];</code>
      * @param value The bytes for value to set.
      * @return This builder for chaining.

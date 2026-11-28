@@ -26,17 +26,17 @@ func TestEachChangeOfAPatch(t *testing.T) {
 		then func(d *Doc) string
 	}{
 		{"insert at the end", []Op{{Op: "insert", Parent: "workspace", Node: json.RawMessage(`{"id":"bottom","block":"mako.git","size":200,"collapsible":true}`)}},
-			"window sidebar workspace header main bottom details mako.files mako.git mako.agents mako.forge", nil},
+			"window sidebar workspace header main bottom details mako.files mako.agents mako.git", nil},
 		{"insert at an index", []Op{{Op: "insert", Parent: "window", Index: new(0), Node: json.RawMessage(`{"id":"left","block":"mako.agents","size":200}`)}},
-			"window left sidebar workspace header main details mako.files mako.git mako.agents mako.forge", nil},
-		{"remove", []Op{{Op: "remove", ID: "mako.forge"}},
-			"window sidebar workspace header main details mako.files mako.git mako.agents", nil},
+			"window left sidebar workspace header main details mako.files mako.agents mako.git", nil},
+		{"remove", []Op{{Op: "remove", ID: "mako.agents"}},
+			"window sidebar workspace header main details mako.files mako.git", nil},
 		{"move left of the panes", []Op{{Op: "move", ID: "details", Parent: "window", Index: new(1)}},
-			"window sidebar details mako.files mako.git mako.agents mako.forge workspace header main", nil},
+			"window sidebar details mako.files mako.agents mako.git workspace header main", nil},
 		{"move out of a stack, and size it", []Op{
 			{Op: "move", ID: "mako.git", Parent: "workspace"},
 			{Op: "resize", ID: "mako.git", Size: new(240.0)},
-		}, "window sidebar workspace header main mako.git details mako.files mako.agents mako.forge", func(d *Doc) string {
+		}, "window sidebar workspace header main mako.git details mako.files mako.agents", func(d *Doc) string {
 			if n := d.Node("mako.git"); n.Size != 240 {
 				return "not sized"
 			}
@@ -52,14 +52,14 @@ func TestEachChangeOfAPatch(t *testing.T) {
 			return ""
 		}},
 		{"select by block", []Op{{Op: "select", ID: "details", Block: "mako.git"}}, "", func(d *Doc) string {
-			if d.Node("details").Active != 1 {
+			if d.Node("details").Active != 2 {
 				return "not on git"
 			}
 			return ""
 		}},
-		{"select by index", []Op{{Op: "select", ID: "details", Active: new(3)}}, "", func(d *Doc) string {
-			if d.Node("details").ActiveBlock() != "mako.forge" {
-				return "not on forge"
+		{"select by index", []Op{{Op: "select", ID: "details", Active: new(1)}}, "", func(d *Doc) string {
+			if d.Node("details").ActiveBlock() != "mako.agents" {
+				return "not on agents"
 			}
 			return ""
 		}},
@@ -123,7 +123,6 @@ func TestAPatchThatBreaksTheDocumentIsRefused(t *testing.T) {
 			{Op: "remove", ID: "mako.files"},
 			{Op: "remove", ID: "mako.git"},
 			{Op: "remove", ID: "mako.agents"},
-			{Op: "remove", ID: "mako.forge"},
 			{Op: "select", ID: "details", Block: "mako.header"},
 		}, "holds no"},
 		{"select by block after out-of-range active", []Op{

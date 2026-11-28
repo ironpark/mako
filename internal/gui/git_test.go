@@ -119,8 +119,7 @@ func TestGitPanelsCommitAndShowHistory(t *testing.T) {
 		tr := gitTree()
 		return findUiNodeKindText(tr, "tree_item", "main.go") != nil &&
 			findUiNodeKindText(tr, "tree_item", "made.txt") != nil &&
-			findUiNodeKindText(tr, "tree_item", "notes.txt") != nil &&
-			findUiNodeSuffix(tr, "history-dag") != nil
+			findUiNodeKindText(tr, "tree_item", "notes.txt") != nil
 	})
 	p.Frame()
 
@@ -159,6 +158,11 @@ func TestGitPanelsCommitAndShowHistory(t *testing.T) {
 	m.blockEvent(gitPluginBlock, gitScope(), btnNode.GetId(), protocol.UiTap, "", map[string]string{
 		msgNode.GetId(): "Fill in main",
 	})
+	probeUntil(t, p, "the commit", func() bool {
+		btn := findUiNodeSuffix(gitTree(), "commit-btn")
+		return btn != nil && btn.GetText() == "Commit 1 file"
+	})
+	showGitView(t, m, p, gitScope, "History")
 	probeUntil(t, p, "the commit in history", func() bool {
 		dag := findUiNodeSuffix(gitTree(), "history-dag")
 		return dag != nil && len(dag.GetRows()) == 5 && dag.GetRows()[0].GetText() == "Fill in main"
@@ -240,6 +244,7 @@ func TestGitPanelsCommitAndShowHistory(t *testing.T) {
 	})
 
 	// Stash notes.txt under a message, expand Stashes, then pop it back.
+	showGitView(t, m, p, gitScope, "Changes")
 	m.blockEvent(gitPluginBlock, gitScope(), findUiNodeSuffix(gitTree(), "op-stash").GetId(), protocol.UiTap, "", nil)
 	probeUntil(t, p, "stash dialog", func() bool {
 		dlg := findUiNodeSuffix(gitTree(), "git-dialog")
@@ -294,15 +299,42 @@ func TestGitPanelFollowsSelectedRepository(t *testing.T) {
 
 	m.DetailTab.Set(gitTab)
 	m.launch("shell", "", first)
+	scope := func() string {
+		return ggui.Untrack(func() string { return m.resolveActiveScope(protocol.ScopeFolder) })
+	}
+	showGitView(t, m, p, scope, "History")
 	probeUntil(t, p, "first project's history", func() bool {
 		dag := findUiNodeSuffix(m.blockTreeFor(gitPluginBlock), "history-dag")
 		return dag != nil && len(dag.GetRows()) == 4 && dag.GetRows()[0].GetText() == "Merge the feature"
 	})
 
 	m.launch("shell", "", second)
+	probeUntil(t, p, "the second project's panel", func() bool {
+		tr := m.blockTreeFor(gitPluginBlock, scope())
+		return strings.Contains(scope(), "folder:") && findUiNodeSuffix(tr, "nav") != nil && findUiNodeSuffix(tr, "history-dag") == nil
+	})
+	showGitView(t, m, p, scope, "History")
 	probeUntil(t, p, "second project's history", func() bool {
 		scope := ggui.Untrack(func() string { return m.resolveActiveScope(protocol.ScopeFolder) })
 		dag := findUiNodeSuffix(m.blockTreeFor(gitPluginBlock, scope), "history-dag")
 		return dag != nil && len(dag.GetRows()) == 5 && dag.GetRows()[0].GetText() == "One more"
 	})
+}
+
+// showGitView picks the source control tab's own tab whose label starts
+// with prefix, once the panel of scope shows its tabs.
+func showGitView(t *testing.T, m *model, p *ggui.Probe, scope func() string, prefix string) {
+	t.Helper()
+	var nav *protocol.UiNode
+	probeUntil(t, p, "the source control tabs", func() bool {
+		nav = findUiNodeSuffix(m.blockTreeFor(gitPluginBlock, scope()), "nav")
+		return nav != nil
+	})
+	for _, o := range nav.GetOptions() {
+		if strings.HasPrefix(o, prefix) {
+			m.blockEvent(gitPluginBlock, scope(), nav.GetId(), protocol.UiChange, o, nil)
+			return
+		}
+	}
+	t.Fatalf("no tab %q among %v", prefix, nav.GetOptions())
 }

@@ -113,7 +113,7 @@ func Default() *Doc {
 			{Kind: KindPanes, ID: MainPanes, Panes: MainPanes, Grow: 1},
 		}},
 		{Kind: KindStack, ID: DetailsNode, Size: DefaultDetailsSize, Collapsible: true, Children: []*Node{
-			Short(BlockFiles), Short(BlockGit), Short(BlockAgents), Short(BlockForge),
+			Short(BlockFiles), Short(BlockAgents), Short(BlockGit),
 		}},
 	}}}
 }

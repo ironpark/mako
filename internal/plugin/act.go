@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/protocol"
 )
@@ -106,6 +107,9 @@ func (m *Manager) Act(ctx context.Context, a *protocol.PluginAction) (*protocol.
 		if _, _, err := parseScopeKey(scopeKey); err != nil {
 			return nil, err
 		}
+		if len(a.GetValue()) > maxCommandArg || !utf8.ValidString(a.GetValue()) {
+			return nil, fmt.Errorf("a command's argument is UTF-8 text of at most %d KiB", maxCommandArg>>10)
+		}
 		sc := m.resolveScope(scopeKey)
 		sc.Locale = normalizeLocale(a.GetLocale())
 		ctxJSON := marshalScopeContext(sc)
@@ -114,7 +118,7 @@ func (m *Manager) Act(ctx context.Context, a *protocol.PluginAction) (*protocol.
 			if err := p.ensure(); err != nil {
 				return err
 			}
-			_, err := p.invoke("command", true, a.GetCommand(), ctxJSON)
+			_, err := p.invoke("command", true, a.GetCommand(), ctxJSON, a.GetValue())
 			done = p.drainEffects()
 			p.afterCall(scopeKey)
 			return err

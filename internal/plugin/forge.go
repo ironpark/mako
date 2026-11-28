@@ -1,0 +1,371 @@
+package plugin
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/ironpark/mako/internal/plugin/hostapi"
+	"github.com/ironpark/mako/internal/protocol"
+)
+
+// The bounds of ForgeService.List, View and Run.
+const (
+	forgeListsPerMin = 30
+	forgeRunsPerMin  = 30
+	maxForgeItems    = 100
+	maxForgeFiles    = 300
+	maxForgeTitle    = 1 << 10
+	maxForgeBody     = 64 << 10
+	maxForgeBranch   = 255
+	// maxCommandArg bounds the argument a command runs with.
+	maxCommandArg = 8 << 10
+)
+
+// allowedForgeOps are the operations ForgeService.Run carries out. The logs
+// of a failed run are read with ForgeService.FailedLogs.
+var allowedForgeOps = map[string]bool{
+	protocol.ForgeOpCreatePR: true,
+	protocol.ForgeOpCheckout: true,
+	protocol.ForgeOpFetchPR:  true,
+	protocol.ForgeOpComment:  true,
+	protocol.ForgeOpReview:   true,
+	protocol.ForgeOpRerun:    true,
+	protocol.ForgeOpCancel:   true,
+}
+
+// forgeKinds are what the forge lists and shows.
+var forgeKinds = map[string]bool{protocol.ForgePR: true, protocol.ForgeIssue: true, protocol.ForgeRuns: true}
+
+// forgeDoneEvent is what on.forgeDone receives once a ForgeService.Run job
+// is done.
+type forgeDoneEvent struct {
+	Job      string  `json:"job"`
+	ScopeKey string  `json:"scopeKey"`
+	Op       string  `json:"op"`
+	Number   float64 `json:"number"`
+	OK       bool    `json:"ok"`
+	Output   string  `json:"output"`
+	Error    string  `json:"error"`
+}
+
+// forgeActions is the daemon's ForgeActions, nil when its forge host has
+// none.
+func (h *host) forgeActions() (ForgeActions, error) {
+	fh := h.p.m.cfg.Forge
+	if fh == nil {
+		return nil, ErrForgeUnavailable
+	}
+	fa, ok := fh.(ForgeActions)
+	if !ok {
+		return nil, ErrForgeUnavailable
+	}
+	return fa, nil
+}
+
+// forgeNumber is a whole item number or run ID a JavaScript number carries
+// exactly.
+func forgeNumber(n float64, zeroOK bool) (int64, error) {
+	if n != math.Trunc(n) || n < 0 || n > maxRunID || (n == 0 && !zeroOK) {
+		return 0, errors.New("number must be a whole number above 0")
+	}
+	return int64(n), nil
+}
+
+func toHostForgeItem(it *protocol.ForgeItem) *hostapi.ForgeItemEntry {
+	if it == nil {
+		return nil
+	}
+	return &hostapi.ForgeItemEntry{
+		Kind:        it.GetKind(),
+		Number:      float64(it.GetNumber()),
+		Title:       it.GetTitle(),
+		Author:      it.GetAuthor(),
+		State:       it.GetState(),
+		Url:         it.GetUrl(),
+		Updated:     formatProtoTime(it.GetUpdated()),
+		Draft:       it.GetDraft(),
+		Head:        it.GetHead(),
+		Base:        it.GetBase(),
+		HeadOid:     it.GetHeadOid(),
+		Checks:      it.GetChecks(),
+		Labels:      slices.Clone(it.GetLabels()),
+		Workflow:    it.GetWorkflow(),
+		Event:       it.GetEvent(),
+		Fork:        it.GetFork(),
+		Association: it.GetAssociation(),
+	}
+}
+
+func toHostForgeCheck(c *protocol.ForgeCheck) *hostapi.ForgeCheckEntry {
+	return &hostapi.ForgeCheckEntry{
+		Name:       c.GetName(),
+		Workflow:   c.GetWorkflow(),
+		Status:     c.GetStatus(),
+		Conclusion: c.GetConclusion(),
+		Url:        c.GetUrl(),
+	}
+}
+
+// latestComments are the latest of comments within the bounds a
+// pull request's are read with, oldest first.
+func latestComments(comments []*protocol.ForgeComment) []*hostapi.ForgeCommentEntry {
+	budget := maxForgeCommentBytes
+	var latest []*hostapi.ForgeCommentEntry
+	for _, c := range slices.Backward(comments) {
+		body, _ := cut(c.GetBody(), maxForgeComment)
+		if len(latest) == maxForgeComments || len(body) > budget {
+			break
+		}
+		budget -= len(body)
+		latest = append(latest, &hostapi.ForgeCommentEntry{
+			Author:      c.GetAuthor(),
+			Body:        body,
+			Time:        formatProtoTime(c.GetTime()),
+			Review:      c.GetReview(),
+			Path:        c.GetPath(),
+			Line:        clampInt32(c.GetLine()),
+			Association: c.GetAssociation(),
+			Bot:         c.GetBot(),
+		})
+	}
+	slices.Reverse(latest)
+	return latest
+}
+
+func (h *host) ForgeList(ctx context.Context, req *hostapi.ForgeServiceListRequest) (*hostapi.ForgeServiceListResponse, error) {
+	fa, err := h.forgeActions()
+	if err != nil {
+		return nil, err
+	}
+	if !forgeKinds[req.GetKind()] {
+		return nil, fmt.Errorf("kind %q must be \"pr\", \"issue\", or \"run\"", req.GetKind())
+	}
+	state := req.GetState()
+	switch state {
+	case "":
+		state = "open"
+	case "open", "closed", "all":
+	default:
+		return nil, fmt.Errorf("state %q must be \"open\", \"closed\", or \"all\"", state)
+	}
+	if len(req.GetBranch()) > maxForgeBranch || strings.ContainsRune(req.GetBranch(), 0) {
+		return nil, errors.New("branch is not a branch name")
+	}
+	if !h.p.forgeListRate.take() {
+		return nil, fmt.Errorf("the plugin listed or read forge items more than %d times a minute", forgeListsPerMin)
+	}
+	t, _, err := h.resolveGitTarget(req.GetTarget(), h.p.m.cfg.Git)
+	if err != nil {
+		return nil, err
+	}
+	n := int64(req.GetMax())
+	if n <= 0 {
+		n = 50
+	}
+	n = min(n, maxForgeItems)
+	items, err := fa.List(ctx, t, &protocol.ForgeList{
+		Root:    t.Path,
+		Kind:    req.GetKind(),
+		State:   state,
+		Branch:  req.GetBranch(),
+		Max:     n,
+		Current: req.GetCurrent(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	resp := &hostapi.ForgeServiceListResponse{Forge: items.GetForge(), Ops: forgeOps(items.GetOps())}
+	for i, it := range items.GetItems() {
+		if int64(i) == n {
+			break
+		}
+		resp.Items = append(resp.Items, toHostForgeItem(it))
+	}
+	return resp, nil
+}
+
+// forgeOps are the operations of ops ForgeService.Run carries out.
+func forgeOps(ops []string) []string {
+	var out []string
+	for _, op := range ops {
+		if allowedForgeOps[op] {
+			out = append(out, op)
+		}
+	}
+	return out
+}
+
+func (h *host) ForgeView(ctx context.Context, req *hostapi.ForgeServiceViewRequest) (*hostapi.ForgeServiceViewResponse, error) {
+	fa, err := h.forgeActions()
+	if err != nil {
+		return nil, err
+	}
+	if !forgeKinds[req.GetKind()] {
+		return nil, fmt.Errorf("kind %q must be \"pr\", \"issue\", or \"run\"", req.GetKind())
+	}
+	number, err := forgeNumber(req.GetNumber(), req.GetKind() == protocol.ForgePR)
+	if err != nil {
+		return nil, err
+	}
+	if !h.p.forgeListRate.take() {
+		return nil, fmt.Errorf("the plugin listed or read forge items more than %d times a minute", forgeListsPerMin)
+	}
+	t, _, err := h.resolveGitTarget(req.GetTarget(), h.p.m.cfg.Git)
+	if err != nil {
+		return nil, err
+	}
+	det, err := fa.View(ctx, t, &protocol.ForgeView{Root: t.Path, Kind: req.GetKind(), Number: number, NoFiles: req.GetNoFiles()})
+	if err != nil {
+		return nil, err
+	}
+	body, _ := cut(det.GetBody(), maxGitOutput)
+	resp := &hostapi.ForgeServiceViewResponse{
+		Forge:    det.GetForge(),
+		Ops:      forgeOps(det.GetOps()),
+		None:     det.GetNone(),
+		Item:     toHostForgeItem(det.GetItem()),
+		Body:     body,
+		Comments: latestComments(det.GetComments()),
+		Viewer:   det.GetViewer(),
+	}
+	for i, f := range det.GetFiles() {
+		if i == maxForgeFiles {
+			break
+		}
+		resp.Files = append(resp.Files, toHostFile(f))
+	}
+	for _, c := range det.GetChecks() {
+		resp.Checks = append(resp.Checks, toHostForgeCheck(c))
+	}
+	return resp, nil
+}
+
+// checkForgeText refuses text a forge run cannot carry.
+func checkForgeText(what, s string, most int) error {
+	if len(s) > most || !utf8.ValidString(s) || strings.ContainsRune(s, 0) {
+		return fmt.Errorf("%s must be UTF-8 text of at most %d bytes", what, most)
+	}
+	return nil
+}
+
+func (h *host) ForgeRun(_ context.Context, req *hostapi.ForgeServiceRunRequest) (*hostapi.ForgeServiceRunResponse, error) {
+	fa, err := h.forgeActions()
+	if err != nil {
+		return nil, err
+	}
+	if !h.p.gesture {
+		return nil, errors.New("forge.run runs only in answer to a user gesture")
+	}
+	op := req.GetOp()
+	if !allowedForgeOps[op] {
+		return nil, fmt.Errorf("forge operation %q is not allowed", op)
+	}
+	number, err := forgeNumber(req.GetNumber(), op == protocol.ForgeOpCreatePR)
+	if err != nil {
+		return nil, err
+	}
+	run := &protocol.ForgeRun{Op: op, Number: number}
+	switch op {
+	case protocol.ForgeOpCreatePR:
+		if err := cmpErr(
+			checkForgeText("title", req.GetTitle(), maxForgeTitle),
+			checkForgeText("body", req.GetBody(), maxForgeBody),
+			checkForgeText("base", req.GetBase(), maxForgeBranch),
+		); err != nil {
+			return nil, err
+		}
+		run.Number = 0
+		run.Title, run.Body, run.Base, run.Draft = strings.TrimSpace(req.GetTitle()), req.GetBody(), strings.TrimSpace(req.GetBase()), req.GetDraft()
+	case protocol.ForgeOpComment:
+		if req.GetKind() != protocol.ForgePR && req.GetKind() != protocol.ForgeIssue {
+			return nil, fmt.Errorf("a comment goes on kind \"pr\" or \"issue\", not %q", req.GetKind())
+		}
+		if strings.TrimSpace(req.GetBody()) == "" {
+			return nil, errors.New("a comment needs a body")
+		}
+		if err := checkForgeText("body", req.GetBody(), maxForgeBody); err != nil {
+			return nil, err
+		}
+		run.Kind, run.Body = req.GetKind(), req.GetBody()
+	case protocol.ForgeOpReview:
+		switch req.GetReview() {
+		case "approve", "request_changes", "comment":
+		default:
+			return nil, fmt.Errorf("review %q must be \"approve\", \"request_changes\", or \"comment\"", req.GetReview())
+		}
+		if err := checkForgeText("body", req.GetBody(), maxForgeBody); err != nil {
+			return nil, err
+		}
+		run.Kind, run.Review, run.Body = protocol.ForgePR, req.GetReview(), req.GetBody()
+	case protocol.ForgeOpRerun:
+		run.Failed = req.GetFailed()
+	}
+	if !h.p.forgeRunRate.take() {
+		return nil, fmt.Errorf("the plugin ran forge operations more than %d times a minute", forgeRunsPerMin)
+	}
+	t, scopeKey, err := h.resolveGitTarget(req.GetTarget(), h.p.m.cfg.Git)
+	if err != nil {
+		return nil, err
+	}
+	run.Root = t.Path
+	jobID := "f" + nonce()
+	jobCtx, cancel := context.WithTimeout(h.p.m.ctx, gitRunTimeout)
+	h.p.pendingMu.Lock()
+	h.p.gitJobs[jobID] = cancel
+	h.p.pendingMu.Unlock()
+	go h.p.runForgeJob(fa, jobID, scopeKey, t, run, req.GetNumber(), jobCtx, cancel)
+	return &hostapi.ForgeServiceRunResponse{Job: jobID}, nil
+}
+
+// cmpErr is the first of errs that is not nil.
+func cmpErr(errs ...error) error {
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *plugin) runForgeJob(fa ForgeActions, jobID, scopeKey string, t GitTarget, run *protocol.ForgeRun, number float64, ctx context.Context, cancel context.CancelFunc) {
+	defer func() {
+		cancel()
+		p.delGitJob(jobID)
+	}()
+	select {
+	case <-p.done:
+		return
+	default:
+	}
+	out, err := fa.Run(ctx, t, run)
+	trimmed, _ := cut(out, maxGitOutput)
+	ev := forgeDoneEvent{Job: jobID, ScopeKey: scopeKey, Op: run.GetOp(), Number: number, OK: err == nil, Output: trimmed}
+	if err != nil {
+		ev.Error = err.Error()
+	}
+	select {
+	case p.jobs <- func() { p.deliverForgeDone(ev) }:
+	case <-p.done:
+	case <-p.m.ctx.Done():
+	}
+}
+
+func (p *plugin) deliverForgeDone(ev forgeDoneEvent) {
+	if !p.hasGrant(hostapi.PermForgeWrite) || p.ensure() != nil {
+		return
+	}
+	b, err := json.Marshal(ev)
+	if err != nil {
+		return
+	}
+	if _, err := p.invoke("forgeDone", false, string(b)); err != nil {
+		p.m.cfg.Log.Debug("plugin's forgeDone handler failed", "plugin", p.id, "op", ev.Op, "err", err)
+	}
+	p.afterCall(ev.ScopeKey)
+}

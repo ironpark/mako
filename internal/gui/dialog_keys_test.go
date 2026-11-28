@@ -292,43 +292,6 @@ func TestAddFolderDialogSelectAndKeys(t *testing.T) {
 	}
 }
 
-func TestForgeDialogKeyboardNav(t *testing.T) {
-	t.Setenv("MAKO_HOME", t.TempDir())
-	m := newModel(config.Default(), "")
-
-	p := ggui.ProbeBuilder(func() ggui.Widget { return forgeDialogs(m) }, ggui.Sz(800, 600))
-	defer p.Close()
-	p.Frame()
-
-	m.askPR()
-	// Title -> Tab -> Description -> Tab -> Base branch -> Tab -> Draft checkbox -> Space toggles Draft.
-	p.Text("My PR")
-	p.Type(ggui.Mods{}, ggui.KeyTab)
-	p.Text("Details")
-	p.Type(ggui.Mods{}, ggui.KeyTab)
-	p.Text("main")
-	p.Type(ggui.Mods{}, ggui.KeyTab, ggui.KeySpace)
-
-	if got := ggui.Peek(m.Forge.PRTitle); got != "My PR" {
-		t.Fatalf("PRTitle = %q, want %q", got, "My PR")
-	}
-	if got := ggui.Peek(m.Forge.PRBody); got != "Details" {
-		t.Fatalf("PRBody = %q, want %q", got, "Details")
-	}
-	if got := ggui.Peek(m.Forge.PRBase); got != "main" {
-		t.Fatalf("PRBase = %q, want %q", got, "main")
-	}
-	if !ggui.Peek(m.Forge.PRDraft) {
-		t.Fatal("Space on Draft checkbox did not toggle PRDraft")
-	}
-
-	// ArrowDown from Draft moves to Cancel; Enter closes.
-	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyEnter)
-	if ggui.Peek(m.Forge.PROpen) {
-		t.Fatal("ArrowDown+Enter on Cancel did not close forgeDialogs")
-	}
-}
-
 func TestFileDeleteDialogKeyboardNav(t *testing.T) {
 	ops := newFileOps()
 	submitted := 0

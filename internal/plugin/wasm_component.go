@@ -272,7 +272,7 @@ func (w *wasmComponentRuntime) invoke(ctx context.Context, method string, args .
 	fn := w.findExport(witName)
 	if fn == nil {
 		switch method {
-		case "activate", "load", "restore", "evict", "sessionEvent", "dbSyncEvent", "gitDone":
+		case "activate", "load", "restore", "evict", "sessionEvent", "dbSyncEvent", "gitDone", "forgeDone":
 			return "", nil
 		case "refresh", "save", "blocks":
 			return defaultWasmReturn(method, ""), nil

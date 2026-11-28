@@ -1,0 +1,707 @@
+// The forge's side of the source control panel: the repository's pull
+// requests, issues and Actions runs on GitHub, Forgejo or Gitea, listed, and
+// one of them shown in full, to read, comment on, review, check out, run
+// again, or hand to an agent. What the window asks the panel to show comes
+// through the hidden open command.
+
+import { headUtf8, tailUtf8, utf8Length } from "./autofix.js";
+import { lastLines, shortHash } from "./i18n.js";
+import { clearNote, closeDialog, openDialog, setBusy, setNote, truncateRunes } from "./state.js";
+
+// The panel's tabs, in order; those of the forge list a kind of item.
+export const VIEWS = ["changes", "history", "prs", "issues", "actions"];
+export const FORGE_KINDS = { prs: "pr", issues: "issue", actions: "run" };
+const KIND_VIEWS = { pr: "prs", issue: "issues", run: "actions" };
+export const FILTERS = ["open", "closed", "all"];
+
+// A list or an item is read again once it is this old, and while the panel
+// shows the forge it loads at least every FORGE_POLL_SECONDS.
+const LIST_TTL_MS = 30_000;
+const ITEM_TTL_MS = 30_000;
+const PENDING_TTL_MS = 25_000;
+export const FORGE_POLL_SECONDS = 30;
+const FORGE_SEEN_MS = 2 * 60_000;
+
+// How much of what the forge wrote the panel shows.
+const MAX_BODY_RUNES = 16_000;
+const MAX_COMMENT_RUNES = 4_000;
+
+// forgeSeenAt is when a panel last showed the forge; pending maps a folder
+// scope to what the open command asked of its panel, which the panel's next
+// load takes up.
+let forgeSeenAt = 0;
+const pending = new Map();
+
+export function forgeShown() {
+  return Date.now() - forgeSeenAt < FORGE_SEEN_MS;
+}
+
+function callForge(ctx, mako, method, req) {
+  if (ctx && ctx.forge && typeof ctx.forge[method] === "function") {
+    return ctx.forge[method](req || {});
+  }
+  return mako.forge[method]({ target: { scope: ctx ? ctx.scopeKey : "" }, ...(req || {}) });
+}
+
+function errMsg(err) {
+  return err && err.message ? String(err.message) : String(err || "");
+}
+
+// forgeLabel names a forge as its users do.
+export function forgeLabel(forge) {
+  switch (forge) {
+    case "forgejo":
+      return "Forgejo";
+    case "gitea":
+      return "Gitea";
+    default:
+      return "GitHub";
+  }
+}
+
+// forgeIcon is a forge's icon.
+export function forgeIcon(forge) {
+  return !forge || forge === "github" ? "github" : "git-merge";
+}
+
+// hasForge says the panel's repository is on a forge, or may be: its tabs
+// show until the branch's status says there is none.
+export function hasForge(s) {
+  return Boolean(s.forgeName) || !s.forgeChecked;
+}
+
+// navOptions are the panel's tabs, each its view and label: the changes'
+// count in theirs.
+export function navOptions(s, t) {
+  const files = (s.status && s.status.files) || [];
+  const labels = {
+    changes: files.length > 0 ? `${t("Changes (tab)")} ${files.length}` : t("Changes (tab)"),
+    history: t("History"),
+    prs: t("PRs"),
+    issues: t("Issues"),
+    actions: t("Actions"),
+  };
+  const forge = hasForge(s);
+  return VIEWS.filter((v) => forge || !FORGE_KINDS[v]).map((v) => ({ view: v, label: labels[v] }));
+}
+
+// itemNumber reads a number the forge or an argument gives: a whole number
+// at least 0, or -1.
+function itemNumber(v) {
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 && n === Math.trunc(n) ? n : -1;
+}
+
+// unsaved marks what the forge said as not kept with the panel's saved
+// state, which is bounded: a panel woken again reads it anew.
+function unsaved(obj, saved) {
+  Object.defineProperty(obj, "toJSON", { value: () => saved, enumerable: false });
+  return obj;
+}
+
+function itemOf(fields) {
+  return unsaved({ ...fields }, { kind: fields.kind, number: fields.number, detail: null, err: "", at: 0 });
+}
+
+export function openItem(s, kind, number) {
+  const n = itemNumber(number);
+  if (!FORGE_KINDS[KIND_VIEWS[kind]] || n < 0) return;
+  s.view = KIND_VIEWS[kind];
+  if (!s.item || s.item.kind !== kind || s.item.number !== n) {
+    s.item = itemOf({ kind, number: n, detail: null, err: "", at: 0 });
+    s.comment = "";
+    s.descOpen = null;
+    s.allPrFiles = false;
+  }
+  s.itemForce = true;
+}
+
+export function closeItem(s) {
+  s.item = null;
+  s.comment = "";
+  s.listForce = true;
+}
+
+export function openPrDialog(s) {
+  openDialog(s, { kind: "pr", title: "", body: "", base: "", draft: false, err: "" });
+}
+
+// applyOpen shows what the open command's argument names.
+export function applyOpen(s, arg) {
+  const raw = String(arg || "").trim();
+  const [what, rest] = raw.includes(":") ? [raw.slice(0, raw.indexOf(":")), raw.slice(raw.indexOf(":") + 1)] : [raw, ""];
+  switch (what) {
+    case "view":
+      if (VIEWS.includes(rest)) {
+        s.view = rest;
+        s.item = null;
+        if (FORGE_KINDS[rest]) s.listForce = true;
+      }
+      return;
+    case "pr":
+    case "issue":
+      openItem(s, what, rest || 0);
+      return;
+    case "run":
+      if (itemNumber(rest) > 0) {
+        openItem(s, "run", rest);
+      } else {
+        s.view = "actions";
+        s.item = null;
+        s.listForce = true;
+      }
+      return;
+    case "create_pr":
+      s.view = "prs";
+      if (!s.dialog || s.dialog.kind !== "pr") openPrDialog(s);
+  }
+}
+
+// queueOpen keeps what the open command asked for the folder's panel, for
+// its next load, should the panel not be showing yet.
+export function queueOpen(scopeKey, arg) {
+  pending.set(String(scopeKey || ""), { arg: String(arg || ""), at: Date.now() });
+}
+
+export async function loadForge(s, ctx, mako) {
+  const key = (ctx && ctx.scopeKey) || "";
+  const asked = pending.get(key);
+  if (asked) {
+    pending.delete(key);
+    if (Date.now() - asked.at < PENDING_TTL_MS) applyOpen(s, asked.arg);
+  }
+  const kind = FORGE_KINDS[s.view];
+  if (!kind || !hasForge(s)) return;
+  forgeSeenAt = Date.now();
+  if (s.item && s.item.kind === kind) {
+    await loadItem(s, ctx, mako);
+  } else {
+    if (s.item) s.item = null;
+    await loadList(s, ctx, mako, kind);
+  }
+}
+
+async function loadList(s, ctx, mako, kind) {
+  const filter = kind === "run" ? "all" : (s.filters && s.filters[kind]) || "open";
+  if (!s.lists || typeof s.lists !== "object") s.lists = {};
+  const cur = s.lists[kind];
+  const fresh = cur && cur.filter === filter && Date.now() - cur.at < LIST_TTL_MS;
+  if (fresh && !s.listForce) return;
+  s.listForce = false;
+  const at = Date.now();
+  try {
+    const res = await callForge(ctx, mako, "list", { kind, state: filter, max: kind === "run" ? 40 : 50 });
+    s.lists[kind] = unsaved({
+      filter,
+      forge: (res && res.forge) || "",
+      ops: (res && Array.isArray(res.ops)) ? res.ops : [],
+      items: (res && Array.isArray(res.items)) ? res.items : [],
+      err: "",
+      at,
+    }, undefined);
+    if (res && res.forge) s.forgeName = res.forge;
+  } catch (err) {
+    const keep = cur && cur.filter === filter ? cur : { filter, forge: "", ops: [], items: [] };
+    s.lists[kind] = unsaved({ ...keep, err: errMsg(err), at }, undefined);
+  }
+}
+
+async function loadItem(s, ctx, mako) {
+  const it = s.item;
+  if (it.detail && !s.itemForce && Date.now() - it.at < ITEM_TTL_MS) return;
+  s.itemForce = false;
+  const at = Date.now();
+  try {
+    const res = await callForge(ctx, mako, "view", { kind: it.kind, number: it.number });
+    if (s.item !== it) return;
+    const next = itemOf({ ...it, detail: res || {}, err: "", at });
+    // The branch's pull request, asked for as number 0, goes by its own.
+    if (it.kind === "pr" && it.number === 0 && res && res.item && Number(res.item.number) > 0) {
+      next.number = Number(res.item.number);
+    }
+    s.item = next;
+  } catch (err) {
+    if (s.item !== it) return;
+    s.item = itemOf({ ...it, err: errMsg(err), at });
+  }
+}
+
+// Prompts handed to agents ---------------------------------------------------
+
+function where(c) {
+  if (!c.path) return "";
+  return c.line > 0 ? `${c.path}:${c.line}` : c.path;
+}
+
+// A message drafted for a session, or a session's first, is at most
+// MAX_PROMPT_BYTES of UTF-8, as the window takes them: a little under its
+// 32 KiB.
+const MAX_PROMPT_BYTES = 30 * 1024;
+
+function fitPrompt(text) {
+  return utf8Length(text) <= MAX_PROMPT_BYTES ? text : headUtf8(text, MAX_PROMPT_BYTES - 4) + "\n…";
+}
+
+// reviewPrompt asks an agent to address a pull request's review: its
+// reviews' bodies and its comments on lines, the conversation left out.
+export function reviewPrompt(detail) {
+  const it = (detail && detail.item) || {};
+  const lines = [`Address the review of pull request #${it.number}: ${it.title || ""}`, it.url || ""];
+  for (const c of (detail && detail.comments) || []) {
+    if (!c.path && !c.review) continue;
+    lines.push(`- ${where(c) || c.review} (${c.author}): ${String(c.body || "").trim()}`);
+  }
+  return fitPrompt(lines.join("\n").trim());
+}
+
+// issuePrompt asks an agent to resolve an issue.
+export function issuePrompt(detail) {
+  const it = (detail && detail.item) || {};
+  return fitPrompt(`Resolve issue #${it.number}: ${it.title || ""}\n${it.url || ""}\n\n${(detail && detail.body) || ""}`.trim());
+}
+
+// conflictPrompt asks an agent to resolve a conflicted file.
+export function conflictPrompt(path, operation) {
+  const op = operation || "merge";
+  return `Resolve the ${op} conflict in ${path}: keep what both sides meant, remove the conflict markers, and run the tests. Do not continue or abort the ${op} yourself.`;
+}
+
+// logsPrompt asks an agent to fix a failed run, its failed steps' logs
+// given.
+export function logsPrompt(run, logs) {
+  const head = `The ${run.workflow || "CI"} run on ${run.head || "the branch"} failed: ${run.url || ""}\nFix what failed. The failed steps' logs end:\n\`\`\`\n`;
+  const tail = "\n```";
+  // The logs keep their end, where the failure is.
+  const room = MAX_PROMPT_BYTES - utf8Length(head) - utf8Length(tail);
+  return head + tailUtf8(logs, Math.max(room, 0)) + tail;
+}
+
+// Handlers -------------------------------------------------------------------
+
+function sendIntent(ctx, mako, uiMethod, cmdId, arg) {
+  if (ctx && ctx.ui && typeof ctx.ui[uiMethod] === "function") {
+    return ctx.ui[uiMethod](arg);
+  }
+  const encoded = typeof arg === "string" ? arg : JSON.stringify(arg || {});
+  return mako.commands.runCommand({ id: cmdId, arg: encoded });
+}
+
+function findListItem(s, kind, number) {
+  const list = s.lists && s.lists[kind];
+  const n = Number(number);
+  return ((list && list.items) || []).find((it) => Number(it.number) === n) || null;
+}
+
+function shownItem(s, kind, number) {
+  const n = Number(number);
+  if (s.item && s.item.kind === kind && s.item.detail && s.item.detail.item && Number(s.item.detail.item.number) === n) {
+    return s.item.detail.item;
+  }
+  return findListItem(s, kind, n);
+}
+
+export function createForgeActions(mako, getCtx) {
+  function reload() {
+    mako.blocks.reload("panel");
+  }
+
+  async function runForge(s, req, label, meta = {}) {
+    if (s.busy) return;
+    const ctx = getCtx();
+    setBusy(s, label);
+    clearNote(s);
+    try {
+      const res = await callForge(ctx, mako, "run", req);
+      const job = res && res.job ? String(res.job) : "";
+      if (!s.jobs || typeof s.jobs !== "object") s.jobs = {};
+      if (job) s.jobs[job] = { op: req.op, forge: true, ...meta };
+    } catch (err) {
+      setBusy(s, "");
+      setNote(s, errMsg(err), true);
+    }
+  }
+
+  const on = {
+    setView(s, label) {
+      const opt = navOptions(s, getCtx().t).find((o) => o.label === String(label || ""));
+      if (!opt || opt.view === s.view) return;
+      s.view = opt.view;
+      s.item = null;
+      s.comment = "";
+      if (FORGE_KINDS[opt.view]) s.listForce = true;
+      reload();
+    },
+
+    openItem(s, kind, number) {
+      openItem(s, String(kind || ""), number);
+      reload();
+    },
+
+    closeItem(s) {
+      closeItem(s);
+      reload();
+    },
+
+    refreshForge(s) {
+      s.listForce = true;
+      s.itemForce = true;
+      s.forgeForce = true;
+      reload();
+    },
+
+    setFilter(s, kind, filter) {
+      if (!FILTERS.includes(filter) || (kind !== "pr" && kind !== "issue")) return;
+      if (!s.filters || typeof s.filters !== "object") s.filters = { pr: "open", issue: "open" };
+      s.filters[kind] = filter;
+      s.listForce = true;
+      reload();
+    },
+
+    async openUrl(_s, url) {
+      const u = String(url || "");
+      if (!/^https?:\/\//.test(u)) return;
+      await sendIntent(getCtx(), mako, "openUrl", "mako.openUrl", u);
+    },
+
+    async copyLink(_s, url) {
+      if (!url) return;
+      await sendIntent(getCtx(), mako, "copy", "mako.copyText", String(url));
+    },
+
+    // Opens a pull request's or run's URL, found by its number, from a row's
+    // context menu.
+    async openItemOnForge(s, kind, number) {
+      const it = shownItem(s, String(kind || ""), number);
+      if (it && it.url) await on.openUrl(s, it.url);
+    },
+
+    async copyItemLink(s, kind, number) {
+      const it = shownItem(s, String(kind || ""), number);
+      if (it && it.url) await on.copyLink(s, it.url);
+    },
+
+    async openPrFile(s, path) {
+      const d = s.item && s.item.kind === "pr" && s.item.detail;
+      const it = d && d.item;
+      const f = ((d && d.files) || []).find((x) => x.path === path);
+      if (!it || !f || !it.headOid) return;
+      const ctx = getCtx();
+      const repo = (s.status && s.status.root) || ctx.folder || "";
+      await sendIntent(ctx, mako, "openDiff", "mako.openDiff", {
+        repo,
+        path: f.path || "",
+        from: f.from || "",
+        status: f.status || "",
+        added: Number(f.added) || 0,
+        removed: Number(f.removed) || 0,
+        binary: Boolean(f.binary),
+        commit: it.headOid,
+        pull: Number(it.number) || 0,
+        preview: true,
+      });
+    },
+
+    async checkoutPr(s, number) {
+      const n = itemNumber(number);
+      if (n <= 0) return;
+      await runForge(s, { op: "pr_checkout", number: n }, getCtx().t("Checking out…"));
+    },
+
+    async newPrSession(s, number) {
+      const it = shownItem(s, "pr", number);
+      if (!it) return;
+      await sendIntent(getCtx(), mako, "newSession", "mako.newSession", {
+        worktree: true,
+        branch: `pr-${it.number}`,
+        base: it.base || "",
+        pull: Number(it.number) || 0,
+      });
+    },
+
+    async sendReview(s) {
+      const d = s.item && s.item.kind === "pr" && s.item.detail;
+      if (!d || !d.item) return;
+      await sendIntent(getCtx(), mako, "draftMessage", "mako.draftMessage", reviewPrompt(d));
+    },
+
+    async startOnIssue(s) {
+      const d = s.item && s.item.kind === "issue" && s.item.detail;
+      if (!d || !d.item) return;
+      await sendIntent(getCtx(), mako, "newSession", "mako.newSession", { prompt: issuePrompt(d) });
+    },
+
+    async resolveConflict(s, path) {
+      if (!path) return;
+      const op = (s.status && s.status.operation) || "merge";
+      await sendIntent(getCtx(), mako, "draftMessage", "mako.draftMessage", conflictPrompt(String(path), op));
+    },
+
+    showAllPrFiles(s) {
+      s.allPrFiles = true;
+    },
+
+    async startOnIssueRow(s, number) {
+      const it = shownItem(s, "issue", number);
+      if (!it) return;
+      await sendIntent(getCtx(), mako, "newSession", "mako.newSession", { prompt: issuePrompt({ item: it, body: "" }) });
+    },
+
+    toggleDesc(s, open) {
+      s.descOpen = Boolean(open);
+    },
+
+    setComment(s, val) {
+      s.comment = String(val ?? "");
+    },
+
+    async comment(s, submitted) {
+      const it = s.item;
+      if (!it || (it.kind !== "pr" && it.kind !== "issue") || !(it.number > 0)) return;
+      const vals = mako.blocks.values("panel") || {};
+      const body = String(submitted !== undefined ? submitted : (vals["forge-comment"] !== undefined ? vals["forge-comment"] : s.comment) || "");
+      s.comment = body;
+      if (!body.trim()) {
+        setNote(s, getCtx().t("Write a comment first."), true);
+        return;
+      }
+      await runForge(s, { op: "comment", kind: it.kind, number: it.number, body }, getCtx().t("Commenting…"), { clearComment: true });
+    },
+
+    async review(s, verdict) {
+      const it = s.item;
+      if (!it || it.kind !== "pr" || !(it.number > 0)) return;
+      if (!["approve", "request_changes", "comment"].includes(verdict)) return;
+      const vals = mako.blocks.values("panel") || {};
+      const body = String((vals["forge-comment"] !== undefined ? vals["forge-comment"] : s.comment) || "");
+      s.comment = body;
+      if (verdict !== "approve" && !body.trim()) {
+        setNote(s, getCtx().t("Write a comment first."), true);
+        return;
+      }
+      await runForge(s, { op: "review", number: it.number, review: verdict, body }, getCtx().t("Reviewing…"), { clearComment: true });
+    },
+
+    // From a run's context menu, its ID comes last.
+    async rerunFromMenu(s, failed, number) {
+      await on.rerunRun(s, number, failed);
+    },
+
+    async rerunRun(s, number, failed) {
+      const n = itemNumber(number);
+      if (n <= 0) return;
+      await runForge(s, { op: "run_rerun", number: n, failed: Boolean(failed) }, getCtx().t("Starting the run again…"));
+    },
+
+    async cancelRun(s, number) {
+      const n = itemNumber(number);
+      if (n <= 0) return;
+      await runForge(s, { op: "run_cancel", number: n }, getCtx().t("Cancelling…"));
+    },
+
+    async sendFailedLogs(s, number) {
+      const n = itemNumber(number);
+      if (n <= 0 || s.busy) return;
+      const ctx = getCtx();
+      const run = shownItem(s, "run", n) || { number: n };
+      setBusy(s, ctx.t("Reading the logs…"));
+      clearNote(s);
+      let res;
+      try {
+        res = await callForge(ctx, mako, "failedLogs", { runId: n });
+      } catch (err) {
+        setBusy(s, "");
+        setNote(s, errMsg(err), true);
+        return;
+      }
+      setBusy(s, "");
+      const logs = String((res && res.logs) || "").trim();
+      if (!logs) {
+        setNote(s, ctx.t("The run left no logs of failed steps."), true);
+        return;
+      }
+      await sendIntent(ctx, mako, "draftMessage", "mako.draftMessage", logsPrompt({
+        workflow: (res && res.workflow) || run.workflow,
+        head: (res && res.head) || run.head,
+        url: (res && res.url) || run.url,
+      }, logs));
+    },
+
+    askCreatePR(s) {
+      openPrDialog(s);
+    },
+
+    setPrDialogField(s, field, val) {
+      if (!s.dialog || s.dialog.kind !== "pr") return;
+      if (field === "draft") {
+        s.dialog.draft = val === "on" || val === true || val === "true";
+      } else if (field === "title" || field === "body" || field === "base") {
+        s.dialog[field] = String(val ?? "");
+      }
+    },
+
+    async submitPrDialog(s) {
+      if (!s.dialog || s.dialog.kind !== "pr") return;
+      const d = s.dialog;
+      const vals = mako.blocks.values("panel") || {};
+      const pick = (key, fallback) => String(vals[key] !== undefined ? vals[key] : fallback || "");
+      const req = {
+        op: "pr_create",
+        title: pick("pr-title", d.title).trim(),
+        body: pick("pr-body", d.body),
+        base: pick("pr-base", d.base).trim(),
+        draft: vals["pr-draft"] !== undefined ? vals["pr-draft"] === "on" : Boolean(d.draft),
+      };
+      closeDialog(s);
+      await runForge(s, req, getCtx().t("Opening the pull request…"));
+    },
+  };
+
+  // handleForgeDone takes up a forge job's outcome, in the panel of its
+  // folder.
+  function handleForgeDone(ev) {
+    const scopeKey = (ev && ev.scopeKey) || "";
+    const s = mako.blocks.state("panel", scopeKey);
+    if (!s) return;
+    const job = ev && ev.job ? String(ev.job) : "";
+    const meta = (job && s.jobs && s.jobs[job]) || {};
+    if (job && s.jobs) delete s.jobs[job];
+    if (!s.jobs || Object.keys(s.jobs).length === 0) setBusy(s, "");
+    const op = (ev && ev.op) || meta.op || "";
+    if (!ev || !ev.ok) {
+      const t = mako.blocks.context("panel").t;
+      setNote(s, (ev && ev.error) || t("The forge refused it."), true);
+    } else {
+      setNote(s, lastLines(ev.output || "", 2), false);
+      if (meta.clearComment) s.comment = "";
+      if (op === "pr_create") {
+        // The forge answers with the new pull request's address,
+        // …/pull/n or …/pulls/n, last.
+        const addr = lastLines(ev.output || "", 1);
+        const n = Number(addr.slice(addr.lastIndexOf("/") + 1));
+        if (Number.isFinite(n) && n > 0) openItem(s, "pr", n);
+        s.forgeForce = true;
+      }
+      if (op === "pr_checkout") s.fingerprint = "";
+    }
+    s.listForce = true;
+    s.itemForce = true;
+    mako.blocks.reload("panel", scopeKey);
+  }
+
+  // open is the hidden command the window runs to show something of the
+  // folder's forge in its panel.
+  function openCommand(ctx, arg) {
+    const scopeKey = (ctx && ctx.scopeKey) || "";
+    if (!scopeKey.startsWith("folder:")) return;
+    // Shown at once by a panel already loaded, and again by the panel's
+    // next load, which a panel only now opening may restore its state for.
+    const s = mako.blocks.state("panel", scopeKey);
+    if (s) applyOpen(s, arg);
+    queueOpen(scopeKey, arg);
+    mako.blocks.reload("panel", scopeKey);
+  }
+
+  return { on, handleForgeDone, openCommand };
+}
+
+// What lists and items show of themselves ------------------------------------
+
+// stateLook is how an item's state is said and toned.
+export function stateLook(it, t) {
+  if (!it) return { label: "", tone: "muted", icon: "circle" };
+  if (it.kind === "run") {
+    if (it.state !== "completed") {
+      return it.state === "queued"
+        ? { label: t("Queued"), tone: "warning", icon: "clock" }
+        : { label: t("Running"), tone: "warning", icon: "loader-circle" };
+    }
+    switch (it.checks) {
+      case "success":
+        return { label: t("Succeeded"), tone: "success", icon: "circle-check" };
+      case "cancelled":
+        return { label: t("Cancelled"), tone: "muted", icon: "circle-slash" };
+      case "skipped":
+        return { label: t("Skipped"), tone: "muted", icon: "circle-slash" };
+      default:
+        return { label: t("Failed"), tone: "danger", icon: "circle-x" };
+    }
+  }
+  const state = String(it.state || "").toUpperCase();
+  if (it.kind === "issue") {
+    return state === "OPEN"
+      ? { label: t("Open"), tone: "success", icon: "circle-dot" }
+      : { label: t("Closed"), tone: "accent", icon: "circle-check" };
+  }
+  if (it.draft && state === "OPEN") return { label: t("Draft"), tone: "muted", icon: "git-pull-request" };
+  if (state === "OPEN") return { label: t("Open"), tone: "success", icon: "git-pull-request" };
+  if (state === "MERGED") return { label: t("Merged"), tone: "accent", icon: "git-merge" };
+  return { label: t("Closed"), tone: "danger", icon: "git-pull-request" };
+}
+
+// checksLook is how a pull request's rolled up checks are said, or null.
+export function checksLook(checks, t) {
+  switch (String(checks || "").toLowerCase()) {
+    case "success":
+      return { label: t("Passed"), tone: "success", icon: "circle-check" };
+    case "failure":
+      return { label: t("Failed"), tone: "danger", icon: "circle-x" };
+    case "pending":
+      return { label: t("Running"), tone: "warning", icon: "clock" };
+    default:
+      return null;
+  }
+}
+
+// checkLook is how one check or job is said.
+export function checkLook(c, t) {
+  if (c.status && c.status !== "completed") {
+    return { label: t("Running"), tone: "warning", icon: "clock" };
+  }
+  switch (c.conclusion) {
+    case "success":
+      return { label: t("Passed"), tone: "success", icon: "circle-check" };
+    case "skipped":
+    case "neutral":
+      return { label: t("Skipped"), tone: "muted", icon: "circle-slash" };
+    case "cancelled":
+      return { label: t("Cancelled"), tone: "muted", icon: "circle-slash" };
+    default:
+      return { label: t("Failed"), tone: "danger", icon: "circle-x" };
+  }
+}
+
+export function isFailedRun(it) {
+  return it && it.state === "completed" && !["success", "skipped", "cancelled", "neutral"].includes(it.checks);
+}
+
+// runGroups gathers runs by the commit they ran on, newest first: one row
+// a commit, its workflows its chips.
+export function runGroups(items) {
+  const groups = [];
+  const byHead = new Map();
+  for (const it of items || []) {
+    const key = it.headOid || `run-${it.number}`;
+    let g = byHead.get(key);
+    if (!g) {
+      g = { key, head: it.head || "", headOid: it.headOid || "", title: it.title || "", event: it.event || "", updated: it.updated || "", runs: [] };
+      byHead.set(key, g);
+      groups.push(g);
+    }
+    g.runs.push(it);
+  }
+  return groups;
+}
+
+export function clip(text, max) {
+  return truncateRunes(String(text || ""), max);
+}
+
+export function clipBody(text) {
+  return clip(text, MAX_BODY_RUNES);
+}
+
+export function clipComment(text) {
+  return clip(text, MAX_COMMENT_RUNES);
+}
+
+export { shortHash };

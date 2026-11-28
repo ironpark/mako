@@ -87,7 +87,22 @@ export function renderBranchesSection(s, ui, ctx) {
     if (name.length <= 256) {
       btn.contextMenu(isCur ? "branch-current" : "branch-local", name);
     }
-    rows.push(btn);
+    btn.grow(1);
+    const items = isCur
+      ? [ui.menuItem(t("Copy name"), { key: "copy", onTap: ["copyBranch", name] })]
+      : [
+        ui.menuItem(t("Switch to branch"), { key: "switch", disabled: busy, onTap: ["checkout", name] }),
+        ui.menuItem(t("Merge into {branch}", { branch: current }), { key: "merge", disabled: busy, onTap: ["mergeBranch", name] }),
+        ui.menuItem(t("Rebase {branch} onto this", { branch: current }), { key: "rebase", disabled: busy, onTap: ["rebaseBranch", name] }),
+        ui.divider({ key: "div-1" }),
+        ui.menuItem(t("Delete…"), { key: "del", tone: "danger", disabled: busy, onTap: ["askDeleteBranch", name] }),
+        ui.divider({ key: "div-2" }),
+        ui.menuItem(t("Copy name"), { key: "copy", onTap: ["copyBranch", name] }),
+      ];
+    rows.push(ui.row([
+      btn,
+      ui.menu("", items, { key: "more", icon: "ellipsis", variant: "ghost", placeholder: t("Branch actions") }),
+    ], { key: safeKey("blr", name), gap: 2 }));
   }
 
   if (remote.length > 0) {

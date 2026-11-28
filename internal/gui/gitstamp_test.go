@@ -49,6 +49,7 @@ func TestTheGitTabFollowsItsRepositorysSessions(t *testing.T) {
 	scope := func() string {
 		return ggui.Untrack(func() string { return m.resolveActiveScope(protocol.ScopeFolder) })
 	}
+	showGitView(t, m, p, scope, "History")
 	probeUntil(t, p, "initial history", func() bool {
 		dag := findUiNodeSuffix(m.blockTreeFor(gitPluginBlock, scope()), "history-dag")
 		return dag != nil && len(dag.GetRows()) == 4

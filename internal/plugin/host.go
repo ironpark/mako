@@ -232,8 +232,13 @@ const (
 	cmdOpenTab           = "mako.openTab"
 	cmdCloseTab          = "mako.closeTab"
 	cmdOpenSession       = "mako.openSession"
+	cmdNewSession        = "mako.newSession"
+	cmdDraftMessage      = "mako.draftMessage"
 
-	maxCopyText      = 64 << 10
+	maxCopyText = 64 << 10
+	// maxDraftText bounds a message a plugin drafts, or starts a session
+	// with: what a session's message box holds.
+	maxDraftText     = 32 << 10
 	maxPluginIntents = 8
 )
 
@@ -286,9 +291,15 @@ func (h *host) CommandsRunCommand(_ context.Context, req *hostapi.RunCommandRequ
 			Commit  string `json:"commit"`
 			Base    string `json:"base"`
 			Preview bool   `json:"preview"`
+			// Pull is the pull request whose change at Commit, its
+			// head, the diff is of.
+			Pull int64 `json:"pull"`
 		}
 		if err := json.Unmarshal([]byte(req.GetArg()), &a); err != nil {
 			return nil, fmt.Errorf("%s: invalid JSON argument: %w", cmdOpenDiff, err)
+		}
+		if a.Pull < 0 || (a.Pull > 0 && a.Commit == "") {
+			return nil, fmt.Errorf("%s: a pull request's diff needs its number and head commit", cmdOpenDiff)
 		}
 		if a.Folder == "" {
 			if node, folder, ok := h.activeFolder(); ok {
@@ -326,6 +337,7 @@ func (h *host) CommandsRunCommand(_ context.Context, req *hostapi.RunCommandRequ
 			Commit:  a.Commit,
 			Base:    a.Base,
 			Preview: a.Preview,
+			Number:  a.Pull,
 		})
 		return &hostapi.RunCommandResponse{}, nil
 	case cmdOpenFile:
@@ -595,6 +607,85 @@ func (h *host) CommandsRunCommand(_ context.Context, req *hostapi.RunCommandRequ
 			Key:  sid,
 			Node: intentNode(node),
 		})
+		return &hostapi.RunCommandResponse{}, nil
+	case cmdNewSession:
+		if !h.p.gesture {
+			return nil, fmt.Errorf("%s runs only in answer to the user's tap or command", cmdNewSession)
+		}
+		if len(h.p.intents) >= maxPluginIntents {
+			return nil, fmt.Errorf("at most %d window intents may be queued per gesture", maxPluginIntents)
+		}
+		var a struct {
+			Node     string `json:"node"`
+			Folder   string `json:"folder"`
+			Prompt   string `json:"prompt"`
+			Worktree bool   `json:"worktree"`
+			Branch   string `json:"branch"`
+			Base     string `json:"base"`
+			Start    string `json:"start"`
+			// Pull starts the worktree at that pull request's head, which
+			// the window fetches first.
+			Pull int64 `json:"pull"`
+		}
+		if err := json.Unmarshal([]byte(req.GetArg()), &a); err != nil {
+			return nil, fmt.Errorf("%s: invalid JSON argument: %w", cmdNewSession, err)
+		}
+		if a.Folder == "" {
+			if node, folder, ok := h.activeFolder(); ok {
+				if a.Node == "" {
+					a.Node = node
+				}
+				a.Folder = folder
+			}
+		}
+		if err := h.allowIntentPath(a.Node, a.Folder); err != nil {
+			return nil, fmt.Errorf("%s: %w", cmdNewSession, err)
+		}
+		if a.Pull > 0 {
+			// The window fetches the pull request's head: a forge read the
+			// plugin asks for.
+			if !(pluginGrants{p: h.p}).Has(hostapi.PermForgeRead) {
+				return nil, fmt.Errorf("%s: pull requires %s permission", cmdNewSession, hostapi.PermForgeRead)
+			}
+			if !h.p.forgeListRate.take() {
+				return nil, fmt.Errorf("the plugin listed or read forge items more than %d times a minute", forgeListsPerMin)
+			}
+		}
+		if len(a.Prompt) > maxDraftText || !utf8.ValidString(a.Prompt) {
+			return nil, fmt.Errorf("%s: prompt must be UTF-8 text of at most %d KiB", cmdNewSession, maxDraftText>>10)
+		}
+		for _, f := range []string{a.Branch, a.Base, a.Start} {
+			if len(f) > 255 || strings.ContainsFunc(f, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+				return nil, fmt.Errorf("%s: branch, base and start are names of at most 255 bytes", cmdNewSession)
+			}
+		}
+		h.p.intents = append(h.p.intents, &protocol.PluginOpen{
+			Kind:     "new_session",
+			Node:     intentNode(a.Node),
+			Folder:   a.Folder,
+			Text:     a.Prompt,
+			Worktree: a.Worktree,
+			Branch:   a.Branch,
+			Base:     a.Base,
+			Commit:   a.Start,
+			Number:   max(a.Pull, 0),
+		})
+		return &hostapi.RunCommandResponse{}, nil
+	case cmdDraftMessage:
+		if !h.p.gesture {
+			return nil, fmt.Errorf("%s runs only in answer to the user's tap or command", cmdDraftMessage)
+		}
+		if len(h.p.intents) >= maxPluginIntents {
+			return nil, fmt.Errorf("at most %d window intents may be queued per gesture", maxPluginIntents)
+		}
+		if !(pluginGrants{p: h.p}).Has(hostapi.PermSessionsWrite) {
+			return nil, fmt.Errorf("%s requires %s permission", cmdDraftMessage, hostapi.PermSessionsWrite)
+		}
+		text := req.GetArg()
+		if strings.TrimSpace(text) == "" || len(text) > maxDraftText || !utf8.ValidString(text) {
+			return nil, fmt.Errorf("%s takes UTF-8 text of 1 byte to %d KiB", cmdDraftMessage, maxDraftText>>10)
+		}
+		h.p.intents = append(h.p.intents, &protocol.PluginOpen{Kind: "draft_message", Text: text})
 		return &hostapi.RunCommandResponse{}, nil
 	}
 	return nil, fmt.Errorf("command %q is not one a plugin may run", req.GetId())

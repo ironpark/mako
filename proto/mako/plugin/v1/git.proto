@@ -220,6 +220,25 @@ service ForgeService {
   rpc FailedLogs(ForgeServiceFailedLogsRequest) returns (ForgeServiceFailedLogsResponse) {
     option (permission) = "forge:read";
   }
+  // List lists a repository's pull requests, issues, or Actions runs, the
+  // most recently active first.
+  rpc List(ForgeServiceListRequest) returns (ForgeServiceListResponse) {
+    option (permission) = "forge:read";
+  }
+  // View reads one pull request, issue, or Actions run in full: its body,
+  // conversation, changed files, and checks or jobs. A pull request numbered
+  // 0 is the one of the branch checked out.
+  rpc View(ForgeServiceViewRequest) returns (ForgeServiceViewResponse) {
+    option (permission) = "forge:read";
+  }
+  // Run acts on the repository's forge asynchronously, only in answer to a
+  // user gesture: opens, checks out, comments on, or reviews a pull request,
+  // comments on an issue, or runs a run again or cancels it. The outcome
+  // arrives at the default export's on.forgeDone({job, scopeKey, op, ok,
+  // output, error, number}). Runs: 30/min.
+  rpc Run(ForgeServiceRunRequest) returns (ForgeServiceRunResponse) {
+    option (permission) = "forge:write";
+  }
 }
 
 // ForgeServiceBranchStatusRequest asks for the forge status of a branch.
@@ -245,6 +264,9 @@ message ForgeServiceBranchStatusResponse {
   string run_head = 10;
   // run_id is the run's ID, exact past 32 bits (GitHub's are).
   double run_id = 11;
+  // url is the repository's address on its forge, as its pull requests'
+  // and runs' addresses give it; "" when the branch has neither yet.
+  string url = 12;
 }
 
 // ForgeServicePullRequestDetailRequest asks for a pull request's checks and
@@ -322,4 +344,127 @@ message ForgeServiceFailedLogsResponse {
   string workflow = 3;
   string head = 4;
   string url = 5;
+}
+
+// ForgeServiceListRequest asks for a repository's pull requests, issues, or
+// Actions runs.
+message ForgeServiceListRequest {
+  GitTarget target = 1;
+  // kind is "pr", "issue", or "run".
+  string kind = 2;
+  // state is "open", "closed", or "all" for pull requests and issues;
+  // ignored for runs. "" lists the open ones.
+  string state = 3;
+  // branch lists only pull requests from, or runs of, this branch.
+  string branch = 4;
+  // max caps the items listed, at most 100 (default 50).
+  int32 max = 5;
+  // current lists those of the branch checked out, in place of branch.
+  bool current = 6;
+}
+
+// ForgeServiceListResponse holds the items listed and what the forge can do.
+message ForgeServiceListResponse {
+  // forge is which answered: "github", "forgejo", or "gitea".
+  string forge = 1;
+  // ops are the ForgeService.Run operations this forge can do.
+  repeated string ops = 2;
+  repeated ForgeItemEntry items = 3;
+}
+
+// ForgeItemEntry is a pull request, an issue, or an Actions run as a list
+// shows it.
+message ForgeItemEntry {
+  // kind is "pr", "issue", or "run".
+  string kind = 1;
+  // number is a pull request's or issue's number, or a run's ID, exact past
+  // 32 bits (GitHub's run IDs are).
+  double number = 2;
+  string title = 3;
+  string author = 4;
+  // state is a pull request's OPEN, CLOSED, or MERGED; an issue's OPEN or
+  // CLOSED; a run's queued, in_progress, or completed.
+  string state = 5;
+  string url = 6;
+  // updated is RFC 3339 formatted.
+  string updated = 7;
+  bool draft = 8;
+  // head is a pull request's branch, or the branch a run is of.
+  string head = 9;
+  string base = 10;
+  string head_oid = 11;
+  // checks is a pull request's checks rolled up ("success", "failure",
+  // "pending", or "" with none), or a completed run's conclusion.
+  string checks = 12;
+  repeated string labels = 13;
+  // workflow is a run's workflow name.
+  string workflow = 14;
+  // event is what started a run: "push", "pull_request", and the like.
+  string event = 15;
+  // fork says the pull request or run is of another repository's branch.
+  bool fork = 16;
+  // association is a pull request's author's tie to the repository, as
+  // ForgeCommentEntry.association.
+  string association = 17;
+}
+
+// ForgeServiceViewRequest asks for one pull request, issue, or run in full.
+message ForgeServiceViewRequest {
+  GitTarget target = 1;
+  // kind is "pr", "issue", or "run".
+  string kind = 2;
+  // number is the pull request's or issue's number, or the run's ID; a pull
+  // request numbered 0 is the one of the branch checked out.
+  double number = 3;
+  // no_files leaves a pull request's changed files out.
+  bool no_files = 4;
+}
+
+// ForgeServiceViewResponse holds one pull request, issue, or run in full.
+message ForgeServiceViewResponse {
+  string forge = 1;
+  // ops are the ForgeService.Run operations this forge can do.
+  repeated string ops = 2;
+  // none says the branch checked out has no pull request (number 0).
+  bool none = 3;
+  ForgeItemEntry item = 4;
+  string body = 5;
+  // comments are oldest first, the latest 300 at most.
+  repeated ForgeCommentEntry comments = 6;
+  // files are a pull request's changed files, 300 at most.
+  repeated GitFileEntry files = 7;
+  // checks are a pull request's checks, or a run's jobs.
+  repeated ForgeCheckEntry checks = 8;
+  // viewer is the forge account the node reads it as; "" when the forge
+  // does not tell.
+  string viewer = 9;
+}
+
+// ForgeServiceRunRequest acts on a repository's forge.
+// op is one of: pr_create (pushes the branch checked out and opens a pull
+// request of it into base, with title, body, and draft), pr_checkout (checks
+// out pull request number), comment (body on the pull request or issue
+// number, as kind says), review (reviews pull request number as review says:
+// "approve", "request_changes", or "comment", with body), pr_fetch (fetches
+// pull request number's head; its commit is the output), run_rerun (runs run
+// number again, only its failed jobs with failed), or run_cancel.
+message ForgeServiceRunRequest {
+  GitTarget target = 1;
+  string op = 2;
+  // number is the pull request, issue, or run acted on.
+  double number = 3;
+  // kind is "pr" or "issue", which a comment goes on.
+  string kind = 4;
+  string title = 5;
+  string body = 6;
+  string base = 7;
+  bool draft = 8;
+  string review = 9;
+  bool failed = 10;
+}
+
+// ForgeServiceRunResponse identifies the asynchronous forge job; its outcome
+// arrives at on.forgeDone({job, scopeKey, op, ok, output, error, number}).
+message ForgeServiceRunResponse {
+  string job = 1;
 }

@@ -89,6 +89,9 @@ internal class LayoutDoc(val root: LNode, val compact: LNode?) {
         /** The window's own blocks, which take no props. */
         private val BUILTIN = setOf("mako.sidebar", "mako.header", "mako.files", "mako.git", "mako.agents", "mako.forge")
 
+        /** Blocks the window no longer has, to the one that took each over (layoutdoc.Retired). */
+        private val RETIRED = mapOf("mako.forge" to "mako.git")
+
         private fun short(name: String) = LNode("block", name, block = name)
 
         /** The built-in document (layoutdoc.Default), which has no compact root. */
@@ -99,7 +102,7 @@ internal class LayoutDoc(val root: LNode, val compact: LNode?) {
                 LNode("panes", "main", panes = "main", grow = 1.0),
             )),
             LNode("stack", "details", size = 320.0, collapsible = true,
-                children = listOf("mako.files", "mako.git", "mako.agents", "mako.forge").map(::short)),
+                children = listOf("mako.files", "mako.agents", "mako.git").map(::short)),
         ))
 
         /**
@@ -116,11 +119,11 @@ internal class LayoutDoc(val root: LNode, val compact: LNode?) {
             if (!r.lenient) top.keys.forEach { k ->
                 if (k != "version" && k != "root" && (k != "variants" || version < 2)) fail("unknown field $k")
             }
-            val root = r.node(top["root"] ?: fail("no root"), 1)
+            val root = retireTree(r.node(top["root"] ?: fail("no root"), 1))
             var compact: LNode? = null
             if (version >= 2 && top.containsKey("variants")) {
                 compact = try {
-                    r.variants(top.getValue("variants"))
+                    r.variants(top.getValue("variants"))?.let(::retireTree)
                 } catch (e: IllegalArgumentException) {
                     if (!r.lenient) throw e
                     null // a later version's, which this cannot read, left out
@@ -140,6 +143,57 @@ internal class LayoutDoc(val root: LNode, val compact: LNode?) {
         }
 
         private fun fail(why: String): Nothing = throw IllegalArgumentException(why)
+
+        /**
+         * The tree of root with the blocks of RETIRED put in the place of those
+         * that took them over, as layoutdoc's retireTree does: one whose
+         * successor is in the tree already goes, a stack's chosen child moving
+         * with what it was, and a container it leaves empty goes too; another
+         * becomes its successor.
+         */
+        private fun retireTree(root: LNode): LNode {
+            val present = mutableSetOf<String>()
+            fun scan(n: LNode) {
+                if (n.kind == "block") present += n.block
+                n.children.forEach(::scan)
+            }
+            scan(root)
+            if (present.none { it in RETIRED }) return root
+            return retireNode(root, present) ?: RETIRED[root.block]?.let { renamed(root, it) } ?: root
+        }
+
+        private fun renamed(n: LNode, next: String) = LNode("block", if (n.id == n.block) next else n.id, block = next,
+            size = n.size, grow = n.grow, collapsible = n.collapsible, props = n.props)
+
+        private fun retireNode(n: LNode, present: MutableSet<String>): LNode? {
+            if (n.kind == "block") {
+                val next = RETIRED[n.block] ?: return n
+                if (next in present) return null
+                present += next
+                return renamed(n, next)
+            }
+            if (n.children.isEmpty()) return n
+            val chosen = n.active
+            val chosenBlock = n.children.getOrNull(chosen)?.takeIf { it.kind == "block" }?.let { RETIRED[it.block] ?: it.block }
+            val kids = mutableListOf<LNode>()
+            var active = -1
+            var gone = 0
+            n.children.forEachIndexed { i, c ->
+                val r = retireNode(c, present)
+                if (r == null) {
+                    if (i < chosen) gone++
+                } else {
+                    if (i == chosen) active = kids.size
+                    kids += r
+                }
+            }
+            if (kids.isEmpty()) return null
+            if (active < 0) {
+                active = kids.indexOfFirst { it.kind == "block" && it.block == chosenBlock }
+                if (active < 0) active = (chosen - gone).coerceIn(0, kids.size - 1)
+            }
+            return LNode(n.kind, n.id, children = kids, size = n.size, grow = n.grow, gap = n.gap, collapsible = n.collapsible, active = active)
+        }
 
         private fun count(n: LNode): Int = 1 + n.children.sumOf(::count)
 
@@ -229,6 +283,7 @@ internal class LayoutDoc(val root: LNode, val compact: LNode?) {
                     else -> LNode(kind, id, children = children, size = size, grow = grow, gap = gap, collapsible = collapsible, active = active)
                 }
             }
+
         }
 
         /** Checks a root as layoutdoc's Check does, with panes nodes among it. */

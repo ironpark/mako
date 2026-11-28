@@ -27,6 +27,21 @@ export function initialState() {
     closed: {},
     dialog: null,
     jobs: {},
+    // view is the panel's tab: changes, history, prs, issues, or actions.
+    view: "changes",
+    // forgeName is the forge the branch status found ("" for none) once
+    // forgeChecked; lists hold each kind's list (pr, issue, run), filters
+    // which of pull requests and issues are listed.
+    forgeName: "",
+    forgeChecked: false,
+    lists: {},
+    filters: { pr: "open", issue: "open" },
+    listForce: false,
+    // item is the pull request, issue, or run shown in full: { kind,
+    // number, detail, err, at }, or null.
+    item: null,
+    itemForce: false,
+    comment: "",
   };
 }
 
@@ -91,6 +106,11 @@ export function resetForNewRepo(s, nextRoot) {
   s.autofix = null;
   s.commit = { hash: "", info: null, loading: false, err: "" };
   s.dialog = null;
+  s.forgeName = "";
+  s.forgeChecked = false;
+  s.lists = {};
+  s.item = null;
+  s.comment = "";
 }
 
 // pickedCount returns how many changed files are included in the next commit.

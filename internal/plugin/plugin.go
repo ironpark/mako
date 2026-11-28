@@ -64,6 +64,8 @@ type plugin struct {
 	gitReadRate   *rateLimit
 	gitRunRate    *rateLimit
 	forgeReadRate *rateLimit
+	forgeListRate *rateLimit
+	forgeRunRate  *rateLimit
 	subRate       *rateLimit
 	dropLog       *rateLimit
 	subs          *subscriptions
@@ -239,6 +241,8 @@ func newPlugin(m *Manager, id string) *plugin {
 		gitReadRate:   newRateLimit(gitReadsPerMin, time.Minute),
 		gitRunRate:    newRateLimit(gitRunsPerMin, time.Minute),
 		forgeReadRate: newRateLimit(forgeReadsPerMin, time.Minute),
+		forgeListRate: newRateLimit(forgeListsPerMin, time.Minute),
+		forgeRunRate:  newRateLimit(forgeRunsPerMin, time.Minute),
 		subRate:       newRateLimit(eventsPerSecond, time.Second),
 		dropLog:       newRateLimit(1, time.Minute),
 		msgRate:       newRateLimit(messagesPerMin, time.Minute),
@@ -468,6 +472,9 @@ func (p *plugin) info() *protocol.PluginInfo {
 		out.Blocks = append(out.Blocks, &protocol.PluginBlock{Name: blockName(p.id, b.ID), Title: b.Title, Icon: b.Icon, Slots: b.Slots, Scope: b.Scope})
 	}
 	for _, c := range man.Commands {
+		if c.Hidden {
+			continue
+		}
 		out.Commands = append(out.Commands, &protocol.PluginCommand{Id: c.ID, Title: c.Title})
 	}
 	for _, tl := range man.Tools {

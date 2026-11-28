@@ -52,8 +52,8 @@ func TestLayoutDocTier1(t *testing.T) {
 			{Op: "insert", Parent: layoutdoc.DetailsNode, Index: &idx0, Node: layoutdoc.BlockAvatar},
 			{Op: "select", ID: layoutdoc.DetailsNode, Block: layoutdoc.BlockAvatar},
 			{Op: "resize", ID: layoutdoc.SidebarNode, Size: &newSize},
-			{Op: "move", ID: layoutdoc.BlockForge, Parent: layoutdoc.DetailsNode, Index: &idx0},
-			{Op: "remove", ID: layoutdoc.BlockForge},
+			{Op: "move", ID: layoutdoc.BlockAgents, Parent: layoutdoc.DetailsNode, Index: &idx0},
+			{Op: "remove", ID: layoutdoc.BlockAgents},
 		}
 		next, err := layoutdoc.Apply(orig, ops, cat)
 		if err != nil {
@@ -65,8 +65,8 @@ func TestLayoutDocTier1(t *testing.T) {
 		if next.Node(layoutdoc.SidebarNode).Size != newSize {
 			t.Fatalf("sidebar size = %v, want %v", next.Node(layoutdoc.SidebarNode).Size, newSize)
 		}
-		if next.Node(layoutdoc.BlockForge) != nil {
-			t.Fatal("expected BlockForge to be removed")
+		if next.Node(layoutdoc.BlockAgents) != nil {
+			t.Fatal("expected BlockAgents to be removed")
 		}
 
 		// Verify input Doc was not mutated by Apply.
@@ -125,7 +125,6 @@ func TestLayoutDocTier2SelectPanicsB8(t *testing.T) {
 			{Op: "remove", ID: layoutdoc.BlockFiles},
 			{Op: "remove", ID: layoutdoc.BlockGit},
 			{Op: "remove", ID: layoutdoc.BlockAgents},
-			{Op: "remove", ID: layoutdoc.BlockForge},
 			{Op: "select", ID: layoutdoc.DetailsNode, Block: layoutdoc.BlockFiles},
 		}
 		_, err := safeApply(t, layoutdoc.Default(), ops)

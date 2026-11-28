@@ -155,10 +155,10 @@ func TestWrapInStackDragToTabbedAndCloseLayoutBlock(t *testing.T) {
 	}
 
 	// closeLayoutBlock removes a built-in block cleanly.
-	m.closeLayoutBlock(forgeTab)
+	m.closeLayoutBlock(agentsTab)
 	doc = ggui.Peek(m.WinDoc)
-	if doc.BlockPath(forgeTab) != nil {
-		t.Fatal("expected forgeTab to be removed by closeLayoutBlock")
+	if doc.BlockPath(agentsTab) != nil {
+		t.Fatal("expected agentsTab to be removed by closeLayoutBlock")
 	}
 }
 
@@ -408,9 +408,9 @@ func TestLiftToolbarInSoloVsTabbedChromeAndWatchBlockStandalone(t *testing.T) {
 		t.Fatalf("tabbed watch call = %+v, want block=%q standalone=false", second, gitPluginBlock)
 	}
 	sem2 := p2.Semantics().String()
-	tabBtn, ok := p2.Semantics().Find(ggui.RoleButton, "Git")
+	tabBtn, ok := p2.Semantics().Find(ggui.RoleButton, "Source Control")
 	if !ok {
-		t.Fatalf("missing Git tab button in tabbed stack:\n%s", sem2)
+		t.Fatalf("missing Source Control tab button in tabbed stack:\n%s", sem2)
 	}
 	branchBtn2, ok := p2.Semantics().Find(ggui.RoleButton, "main")
 	if !ok {

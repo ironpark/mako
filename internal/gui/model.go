@@ -251,7 +251,7 @@ type model struct {
 	lastScopeSync scopeSync        // last (space, tab) synced to Scope
 	revealedScope map[int]scopeKey // last scope each space's project tree scrolled into view
 	// DetailTab is the block the right panel, the details stack, shows:
-	// one of filesTab, gitTab, agentsTab and forgeTab in the default
+	// one of filesTab, agentsTab and gitTab, the source control tab, in the default
 	// layout.
 	DetailTab *ggui.StateValue[string]
 	// WinDoc is the window's layout document: the one the space shown

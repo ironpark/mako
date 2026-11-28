@@ -781,6 +781,13 @@ func (f daemonForgeHost) BranchStatus(ctx context.Context, t plugin.GitTarget, b
 	out := &plugin.ForgeBranch{
 		Forge: cmp.Or(runsRes.GetForge(), prRes.GetForge()),
 	}
+	for _, res := range []*protocol.ForgeItems{prRes, runsRes} {
+		for _, it := range res.GetItems() {
+			if out.URL == "" {
+				out.URL = forgeRepoURL(it.GetUrl())
+			}
+		}
+	}
 	if items := prRes.GetItems(); len(items) > 0 {
 		pr := items[0]
 		out.HasPR = true
@@ -812,6 +819,17 @@ func (f daemonForgeHost) BranchStatus(ctx context.Context, t plugin.GitTarget, b
 		}
 	}
 	return out, nil
+}
+
+// forgeRepoURL is the repository's address a pull request's or run's
+// address is under, "" when it is neither's.
+func forgeRepoURL(itemURL string) string {
+	for _, sep := range []string{"/pull/", "/pulls/", "/actions/runs/", "/issues/"} {
+		if i := strings.Index(itemURL, sep); i > 0 {
+			return itemURL[:i]
+		}
+	}
+	return ""
 }
 
 func forgeRunsState(runs []*protocol.ForgeItem) string {
@@ -970,4 +988,54 @@ func (f daemonForgeHost) FailedLogs(ctx context.Context, t plugin.GitTarget, run
 		out.URL = it.GetUrl()
 	}
 	return out, nil
+}
+
+var _ plugin.ForgeActions = daemonForgeHost{}
+
+// List lists the pull requests, issues or runs of the forge of the work
+// tree at t, locally or forwarded to its node.
+func (f daemonForgeHost) List(ctx context.Context, t plugin.GitTarget, req *protocol.ForgeList) (*protocol.ForgeItems, error) {
+	d := f.d
+	r := proto.CloneOf(req)
+	r.Root = t.Path
+	if d.isLocalGitNode(t.Node) {
+		r.NodeId = ""
+		return d.forgeListLocal(ctx, r)
+	}
+	r.NodeId = t.Node
+	return forward[*protocol.ForgeItems](ctx, d, protocol.TypeForgeList, r)
+}
+
+// View reads one pull request, issue or run of the forge of the work tree
+// at t in full, locally or forwarded to its node.
+func (f daemonForgeHost) View(ctx context.Context, t plugin.GitTarget, req *protocol.ForgeView) (*protocol.ForgeDetail, error) {
+	d := f.d
+	r := proto.CloneOf(req)
+	r.Root = t.Path
+	if d.isLocalGitNode(t.Node) {
+		r.NodeId = ""
+		return d.forgeViewLocal(ctx, r)
+	}
+	r.NodeId = t.Node
+	return forward[*protocol.ForgeDetail](ctx, d, protocol.TypeForgeView, r)
+}
+
+// Run acts on the forge of the work tree at t, locally or forwarded to its
+// node, and answers with what the forge said.
+func (f daemonForgeHost) Run(ctx context.Context, t plugin.GitTarget, req *protocol.ForgeRun) (string, error) {
+	d := f.d
+	r := proto.CloneOf(req)
+	r.Root = t.Path
+	var (
+		res *protocol.GitResult
+		err error
+	)
+	if d.isLocalGitNode(t.Node) {
+		r.NodeId = ""
+		res, err = d.forgeRunLocal(ctx, r)
+	} else {
+		r.NodeId = t.Node
+		res, err = forward[*protocol.GitResult](ctx, d, protocol.TypeForgeRun, r)
+	}
+	return res.GetOutput(), err
 }

@@ -4,6 +4,7 @@
 // - Conflict / in-progress operation banner (matching gitactions.go:345-392)
 
 import { MAX_AUTO_RUNS, autoFixAvailable, isPrOpen } from "../autofix.js";
+import { forgeIcon, forgeLabel } from "../forge.js";
 import { shortHash } from "../i18n.js";
 import { isRepo, sanitizeText, truncateRunes } from "../state.js";
 
@@ -164,6 +165,12 @@ function renderAutoFixStrip(s, ui, ctx) {
       size: "small",
       tone: "muted",
     }));
+  } else if (af.enabled) {
+    cardKids.push(ui.text(t("A failing check or a new review comment goes to this folder's agent session."), {
+      key: "af-detail",
+      size: "small",
+      tone: "muted",
+    }));
   }
 
   return ui.card([
@@ -171,6 +178,10 @@ function renderAutoFixStrip(s, ui, ctx) {
   ], { key: "af-strip", variant: "ghost", gap: 0 });
 }
 
+// renderForgeLine is the repository's line on its forge, always in view: the
+// branch's pull request and its checks, with Auto-fix, or, with none, the
+// forge, the branch's runs, and opening a pull request. Each opens in the
+// panel's forge tabs.
 export function renderForgeLine(s, ui, ctx) {
   if (!isRepo(s) || !s.forge || !s.forge.forge) return null;
   const t = ctx.t;
@@ -187,29 +198,35 @@ export function renderForgeLine(s, ui, ctx) {
       variant: "ghost",
       size: "small",
       grow: 1,
-      onTap: ["openForgePR", f.prNumber],
+      onTap: ["openItem", "pr", f.prNumber],
     });
-    const roll = checkRollup(f.prChecks);
-    if (roll) {
-      prBtn.badges([{ text: t(roll.labelKey), tone: roll.tone, variant: "soft", icon: roll.icon }]);
-    }
     parts.push(prBtn);
+    // One status for the pull request: its checks, opening it.
+    const roll = checkRollup(f.prChecks) || checkRollup(f.runsState);
+    if (roll) {
+      parts.push(ui.button(t(roll.labelKey), {
+        key: "forge-runs",
+        icon: roll.icon,
+        tone: roll.tone,
+        variant: "ghost",
+        size: "small",
+        onTap: ["openItem", "pr", f.prNumber],
+      }));
+    }
   } else {
-    parts.push(ui.button(t("Create pull request"), {
-      key: "forge-create-pr",
-      icon: "git-pull-request",
-      variant: "ghost",
-      size: "small",
-      grow: 1,
-      onTap: ["createPR"],
-    }));
+    const where = String(f.url || "").replace(/^https?:\/\//, "");
+    parts.push(
+      ui.icon(where ? "globe" : forgeIcon(f.forge), { key: "forge-icon", size: "small", tone: "muted" }),
+      ui.text(where ? sanitizeText(where) : forgeLabel(f.forge), { key: "forge-name", size: "small", tone: "muted", grow: 1 }),
+    );
   }
 
-  if (f.runs > 0) {
+  if (f.runs > 0 && !(f.hasPr && f.prNumber > 0)) {
     const roll = checkRollup(f.runsState) || { icon: "circle-slash", tone: "muted", labelKey: "Actions" };
     const tip = f.runHead
       ? t("{count} runs of {head}", { count: f.runs, head: shortHash(f.runHead) })
       : t("Actions");
+    const runId = Number(f.runId || f.runNumber) || 0;
     parts.push(ui.button(t(roll.labelKey), {
       key: "forge-runs",
       icon: roll.icon,
@@ -217,7 +234,17 @@ export function renderForgeLine(s, ui, ctx) {
       variant: "ghost",
       size: "small",
       placeholder: tip,
-      onTap: ["openForgeRuns", f.runId || f.runNumber],
+      onTap: runId > 0 ? ["openItem", "run", runId] : ["setView", t("Actions")],
+    }));
+  }
+
+  if (!(f.hasPr && f.prNumber > 0)) {
+    parts.push(ui.button(t("Create pull request"), {
+      key: "forge-create-pr",
+      icon: "git-pull-request",
+      variant: "ghost",
+      size: "small",
+      onTap: ["askCreatePR"],
     }));
   }
 
@@ -228,11 +255,12 @@ export function renderForgeLine(s, ui, ctx) {
   }
 
   const colKids = [
-    ui.card([ui.row(parts, { key: "forge-row", gap: 4 })], { key: "forge-pad", variant: "ghost", gap: 0 }),
+    ui.card([
+      ui.card([ui.row(parts, { key: "forge-row", gap: 4 })], { key: "forge-box", variant: "soft", gap: 0 }),
+    ], { key: "forge-pad", variant: "ghost", gap: 0 }),
   ];
   const strip = autoFix ? renderAutoFixStrip(s, ui, ctx) : null;
   if (strip) colKids.push(strip);
-  colKids.push(ui.divider({ key: "forge-div" }));
 
   return ui.column(colKids, { key: "forge-line", gap: 0 });
 }

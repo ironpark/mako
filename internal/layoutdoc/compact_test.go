@@ -129,7 +129,7 @@ func TestPagesFoldTheDocument(t *testing.T) {
 		}
 		return strings.Join(out, " ")
 	}
-	if got := ids(Pages(Default())); got != "mako.files=mako.files mako.git=mako.git mako.agents=mako.agents mako.forge=mako.forge" {
+	if got := ids(Pages(Default())); got != "mako.files=mako.files mako.agents=mako.agents mako.git=mako.git" {
 		t.Errorf("the default's: %s", got)
 	}
 	d, _ := Parse([]byte(withCompact), BuiltinCatalog())

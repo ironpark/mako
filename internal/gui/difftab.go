@@ -258,10 +258,7 @@ func (m *model) closeDiff(id string) {
 // or the commit's files.
 func (m *model) siblings(d diffTab) []*protocol.GitFile {
 	if d.Pull > 0 {
-		if o := ggui.Peek(m.Forge.Open); o.Root == d.Root && o.Number == d.Pull {
-			return o.Detail.GetFiles()
-		}
-		return nil
+		return nil // the source control tab lists a pull request's files
 	}
 	if d.Commit != "" {
 		return ggui.Peek(m.diffChanges.Commits)[d.commitKey()]
@@ -363,9 +360,6 @@ func diffTabView(m *model, id string) ggui.Widget {
 	sibs := ggui.Derived(func() int {
 		cur := d.Get()
 		if cur.Pull > 0 {
-			if o := m.Forge.Open.Get(); o.Root == cur.Root && o.Number == cur.Pull {
-				return len(o.Detail.GetFiles())
-			}
 			return 0
 		}
 		if cur.Commit != "" {
