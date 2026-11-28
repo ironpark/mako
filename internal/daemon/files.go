@@ -290,13 +290,14 @@ func (d *Daemon) removeWorktreeLocal(ctx context.Context, r *protocol.GitRun) (*
 	}
 	ctx, cancel := context.WithTimeout(ctx, gitstat.RemoveWorktreeTimeout)
 	defer cancel()
+	wtKey := canonicalWorktreePath(r.GetWorktree().GetPath())
 	var trusted gitstat.HookTrust
-	if !d.worktreeSandboxed(r.GetWorktree().GetPath()) {
+	if !d.worktreeSandboxed(wtKey) {
 		trusted = d.repoTrust.Trusted
 	}
 	out, err := gitstat.RemoveWorktree(ctx, r.GetWorktree(), gitstat.RemoveWorktreeOptions{Force: r.GetForce(), Trusted: trusted})
 	if err == nil {
-		d.forgetSandboxedWorktree(r.GetWorktree().GetPath())
+		d.forgetSandboxedWorktree(wtKey)
 	}
 	return &protocol.GitResult{Output: out}, err
 }
