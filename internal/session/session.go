@@ -55,6 +55,15 @@ type Spec struct {
 	// OnChange, if set, is called as Changed's channel closes. It is
 	// called with the session locked, so it must not block or call back.
 	OnChange func()
+	// Headless starts the session without a PTY child process (used for
+	// structured protocol bridges such as ACP).
+	Headless bool
+	// Caps adds explicit protocol.Cap* capability bits on top of any static
+	// driver capabilities looked up by Agent name.
+	Caps uint32
+	// OnClose, if set on a Headless session, is called once when Close begins
+	// to tear down the protocol bridge before the session exits.
+	OnClose func() error
 }
 
 type restartRequest struct {
@@ -67,6 +76,9 @@ type Session struct {
 	spec Spec
 
 	proc           *proc           // the agent's process, on its terminal; guarded by mu
+	headless       bool            // true when started via StartHeadless (no PTY process)
+	exitOnce       sync.Once       // ensures ExitHeadless finishes once
+	closeHookOnce  sync.Once       // ensures Spec.OnClose runs at most once
 	env            []string        // the process's environment; guarded by mu
 	scope          string          // scopeEnv's value, which every process it starts inherits; guarded by mu
 	closing        bool            // Close was called; guarded by mu
@@ -145,11 +157,13 @@ type Session struct {
 	// and live state (e.g. Codex app-server priority service tier); guarded by mu.
 	fastModeSupported bool
 	fastMode          bool
-	// dynamicModels and dynamicModelVariants hold runtime-discovered models
-	// (such as agy's ModelCatalog) for agents whose static Models() is empty;
-	// guarded by mu.
+	// dynamicModels, dynamicModes, and dynamicEfforts hold runtime-discovered
+	// controls (such as agy's ModelCatalog or ACP session modes/config options)
+	// for agents whose static driver lists are empty; guarded by mu.
 	dynamicModels        []string
 	dynamicModelVariants map[string]bool
+	dynamicModes         []string
+	dynamicEfforts       []string
 }
 
 // staleWork is how long an agent said to be working may print nothing
@@ -220,6 +234,103 @@ func Start(spec Spec) (*Session, error) {
 	return s, nil
 }
 
+// StartHeadless creates a running Session without launching a PTY process,
+// used for structured protocol-driven agents (such as ACP) whose lifecycle,
+// turns, streaming output, and approvals are managed by a daemon bridge.
+// A lightweight virtual terminal is still maintained so Attach, Snapshot, and
+// Resize work cleanly across desktop, CLI, and mobile clients.
+func StartHeadless(spec Spec) (*Session, error) {
+	spec.Headless = true
+	if spec.Cols == 0 {
+		spec.Cols = 80
+	}
+	if spec.Rows == 0 {
+		spec.Rows = 24
+	}
+	term, err := gostty.New(spec.Cols, spec.Rows)
+	if err != nil {
+		return nil, fmt.Errorf("session: terminal: %w", err)
+	}
+	var token [16]byte
+	_, _ = rand.Read(token[:])
+	scope := hex.EncodeToString(token[:])
+	env := sessionEnv(os.Environ(), spec.ID, scope, spec.Env)
+	now := time.Now()
+	s := &Session{
+		spec:     spec,
+		headless: true,
+		env:      env,
+		scope:    scope,
+		closeCh:  make(chan struct{}),
+		term:     term,
+		state:    protocol.StateRunning,
+		status:   protocol.AgentIdle,
+		statusAt: now,
+		subs:     map[int]*Subscription{},
+		started:  now,
+		done:     make(chan struct{}),
+	}
+	s.recomputeLocked(now)
+	return s, nil
+}
+
+// IsHeadless reports whether the session runs without a PTY child process.
+func (s *Session) IsHeadless() bool { return s.headless }
+
+// FeedVirtual writes diagnostic or mirrored output bytes into a headless
+// session's virtual terminal and attached subscribers. No-op once exited.
+func (s *Session) FeedVirtual(chunk []byte) {
+	if !s.headless || len(chunk) == 0 {
+		return
+	}
+	s.mu.Lock()
+	if s.state == protocol.StateExited {
+		s.mu.Unlock()
+		return
+	}
+	s.outputs.Add(1)
+	s.lastOutput.Store(time.Now().UnixNano())
+	if _, err := s.term.Write(chunk); err != nil && !errors.Is(err, io.ErrClosedPipe) {
+		_ = err
+	}
+	s.pushLocked(chunk)
+	s.mu.Unlock()
+}
+
+// ExitHeadless transitions a headless session cleanly to StateExited with the
+// given exit code and closes Done(). Safe to call multiple times.
+func (s *Session) ExitHeadless(code int64) {
+	if !s.headless {
+		return
+	}
+	s.exitOnce.Do(func() {
+		defer close(s.done)
+		s.mu.Lock()
+		s.state = protocol.StateExited
+		s.clearApprovalLocked()
+		s.goal = nil
+		s.fastModeSupported = false
+		s.fastMode = false
+		s.dynamicModels = nil
+		s.dynamicModelVariants = nil
+		s.dynamicModes = nil
+		s.dynamicEfforts = nil
+		exitCode := code
+		s.exitCode = &exitCode
+		s.progress = activity.Progress{}
+		for id, sub := range s.subs {
+			delete(s.subs, id)
+			sub.closeLocked()
+		}
+		s.finalPlain, _ = s.snapshotLocked(false)
+		s.finalStyled, _ = s.snapshotLocked(true)
+		s.term.Close()
+		s.recomputeLocked(time.Now())
+		s.changedLocked()
+		s.mu.Unlock()
+	})
+}
+
 // ID reports the session identifier.
 func (s *Session) ID() string { return s.spec.ID }
 
@@ -250,11 +361,15 @@ func (s *Session) Info() *protocol.SessionInfo {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	status, statusAt := s.pub.status, s.pub.at
+	idle := s.state == protocol.StateRunning && s.proc != nil && s.proc.idle()
+	if s.headless {
+		idle = s.state == protocol.StateRunning && (status == protocol.AgentIdle || status == protocol.AgentDone)
+	}
 	return &protocol.SessionInfo{
 		Id:             s.spec.ID,
 		NodeId:         s.spec.NodeID,
 		Agent:          s.spec.Agent,
-		Caps:           agents.Caps(s.spec.Agent),
+		Caps:           s.spec.Caps | agents.Caps(s.spec.Agent),
 		Profile:        s.spec.Profile,
 		Name:           s.name,
 		ConversationId: s.conversationID,
@@ -267,7 +382,7 @@ func (s *Session) Info() *protocol.SessionInfo {
 		StartedAt:      protocol.Time(s.started),
 		ExitCode:       s.exitCode,
 		Busy:           s.state != protocol.StateExited && s.progress.Busy(time.Now()),
-		Idle:           s.state == protocol.StateRunning && s.proc != nil && s.proc.idle(),
+		Idle:           idle,
 		Status:         status,
 		StatusAt:       protocol.Time(statusAt),
 		LastOutput:     protocol.Time(s.LastOutput()),
@@ -834,6 +949,9 @@ func (s *Session) PostNotice(title, body string) {
 
 // Write sends input to the agent.
 func (s *Session) Write(p []byte) (int, error) {
+	if s.headless {
+		return 0, errors.New("session: headless protocol session does not accept raw terminal input")
+	}
 	s.lastInput.Store(time.Now().UnixNano())
 	proc := s.currentProc()
 	if proc == nil {
@@ -1211,6 +1329,9 @@ var terminalResetSeq = []byte("\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?1006l\x1b[
 // session's current dimensions. If prepare fails or the replacement fails to
 // start, the session transitions cleanly to exited.
 func (s *Session) Restart(prepare func(ctx context.Context) (argv []string, envOverrides map[string]string, err error)) error {
+	if s.headless {
+		return errors.New("session: headless session cannot restart PTY")
+	}
 	if prepare == nil {
 		return errors.New("session: nil restart prepare function")
 	}
@@ -1247,6 +1368,17 @@ func (s *Session) Close() error {
 	}
 	p := s.proc
 	s.mu.Unlock()
+	if s.headless {
+		var err error
+		s.closeHookOnce.Do(func() {
+			if s.spec.OnClose != nil {
+				err = s.spec.OnClose()
+			}
+		})
+		s.ExitHeadless(0)
+		<-s.done
+		return err
+	}
 	var err error
 	if p != nil {
 		p.kill()
@@ -1522,7 +1654,7 @@ const replyQueue = 64
 // queueRepliesLocked takes what the terminal has answered and queues it
 // for writeReplies.
 func (s *Session) queueRepliesLocked(stream *gostty.Stream) {
-	if !stream.HasReplies() {
+	if s.headless || !stream.HasReplies() {
 		return
 	}
 	var b bytes.Buffer

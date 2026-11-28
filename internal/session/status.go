@@ -84,7 +84,7 @@ func (s *Session) recomputeLocked(now time.Time) {
 	if s.screen != nil {
 		s.screenEndsTurnLocked(now)
 	}
-	if !s.agentsWorking && protocol.AtWork(s.status) && now.Sub(s.LastOutput()) > staleWork && now.Sub(s.statusAt) > staleWork {
+	if !s.headless && !s.agentsWorking && protocol.AtWork(s.status) && now.Sub(s.LastOutput()) > staleWork && now.Sub(s.statusAt) > staleWork {
 		s.endWorkLocked(now)
 	}
 	status, at := s.deriveLocked(now, true)
