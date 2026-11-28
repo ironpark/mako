@@ -456,3 +456,26 @@ func TestAuthErrorLifecycleAndOrdering(t *testing.T) {
 		t.Fatal("Info() returned uncloned AuthError pointer")
 	}
 }
+
+func TestMarkAttentionAdvancesSeqAndIgnoresExited(t *testing.T) {
+	s := &Session{state: protocol.StateRunning}
+	ch := s.Changed()
+	s.MarkAttention()
+	select {
+	case <-ch:
+	default:
+		t.Fatal("MarkAttention did not notify Changed channel")
+	}
+	pub := pubOf(s)
+	if pub.seq != 1 || pub.attention != 1 || pub.seen != 0 {
+		t.Fatalf("after MarkAttention: %+v", pub)
+	}
+	if !s.See(1) || pubOf(s).seen != 1 {
+		t.Fatal("See did not clear MarkAttention")
+	}
+	s.state = protocol.StateExited
+	s.MarkAttention()
+	if pubOf(s).attention != 1 {
+		t.Fatalf("exited session advanced attention: %+v", pubOf(s))
+	}
+}

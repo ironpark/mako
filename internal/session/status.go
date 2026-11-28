@@ -164,3 +164,17 @@ func (s *Session) See(seq uint64) bool {
 	s.changedLocked()
 	return true
 }
+
+// MarkAttention records a daemon-initiated event on the session (such as a
+// background Auto-fix dispatch) as needing the user's attention so open and
+// newly opened windows surface it in Needs You until viewed.
+func (s *Session) MarkAttention() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state == protocol.StateExited {
+		return
+	}
+	s.pub.seq++
+	s.pub.attention = s.pub.seq
+	s.changedLocked()
+}

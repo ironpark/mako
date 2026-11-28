@@ -224,3 +224,36 @@ func TestNotificationsOpenTheirSession(t *testing.T) {
 		t.Fatalf("a click opened %q, %q", ggui.Peek(m.Page), ggui.Peek(m.Selected))
 	}
 }
+
+func TestFreshWindowSurfacesBackgroundAutoFixNoticeInInboxAndToast(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	m.Prefs.Update(func(p prefs) prefs { p.Notify = false; return p })
+
+	// Simulate a session that received a background Auto-fix notice while no window was open.
+	s := &protocol.SessionInfo{
+		Id:           "bg-fix-1",
+		Name:         "Auto-fix PR #41",
+		Agent:        "claude",
+		Project:      "/tmp/repo",
+		State:        protocol.StateRunning,
+		Status:       protocol.AgentWorking,
+		StateSeq:     2,
+		AttentionSeq: 2,
+		SeenSeq:      0,
+		Notice: &protocol.Notice{
+			Title: "Auto-fix",
+			Body:  "PR #41: CI / unit",
+			Seq:   1,
+		},
+	}
+	m.noteStatus([]*protocol.SessionInfo{s})
+	m.Sessions.Set([]*protocol.SessionInfo{s})
+	if !ggui.Peek(m.Unread)["bg-fix-1"] {
+		t.Fatal("background Auto-fix session was not marked unread on fresh window open")
+	}
+	items := collectInboxItems(ggui.Peek(m.Sessions), ggui.Peek(m.Unread))
+	if len(items) != 1 || items[0].Session.GetId() != "bg-fix-1" || items[0].Kind != inboxUnread {
+		t.Fatalf("Needs You items = %+v; want 1 unread item for bg-fix-1", items)
+	}
+}

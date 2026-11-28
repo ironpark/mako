@@ -90,3 +90,17 @@ func TestPluginAgentsStartWithoutYolo(t *testing.T) {
 		t.Fatal("an agent started with NoYolo runs in YOLO mode")
 	}
 }
+
+func TestPluginAgentsNotifySessionMarksAttentionAndNotice(t *testing.T) {
+	d, s := projectMCPDaemon(t)
+	beforeAtt := s.Info().GetAttentionSeq()
+	a := pluginAgents{d}
+	a.NotifySession(s.ID(), "Auto-fix", "PR #41: CI / unit")
+	info := s.Info()
+	if info.GetAttentionSeq() <= beforeAtt {
+		t.Fatalf("AttentionSeq did not advance: before=%d after=%d", beforeAtt, info.GetAttentionSeq())
+	}
+	if n := info.GetNotice(); n == nil || n.GetTitle() != "Auto-fix" || n.GetBody() != "PR #41: CI / unit" {
+		t.Fatalf("Notice = %+v; want Auto-fix / PR #41: CI / unit", n)
+	}
+}

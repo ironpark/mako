@@ -216,6 +216,9 @@ func classify(b *budget, err error) error {
 	if err == nil {
 		return nil
 	}
+	if b != nil && b.parent != nil && b.parent.Err() != nil {
+		return b.parent.Err()
+	}
 	if over := b.exceeded(); over != nil || errors.Is(err, qngg.ErrInterrupted) {
 		if over == nil {
 			over = errCPU

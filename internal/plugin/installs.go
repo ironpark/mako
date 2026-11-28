@@ -199,6 +199,7 @@ func (p *plugin) disown() error {
 	p.vault.reset()
 	p.datafs.reset()
 	p.subs.reset()
+	p.bg.reset()
 	p.m.subsChanged()
 	p.status(func() { p.running = false })
 	return err

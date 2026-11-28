@@ -35,21 +35,23 @@ import (
 // Limits bound what a plugin may use. The zero value of a field takes its
 // default (DefaultLimits).
 type Limits struct {
-	Memory        int           // its JavaScript heap, in bytes
-	Stack         int           // its JavaScript stack, in bytes
-	CPU           time.Duration // a call's JavaScript time
-	Wall          time.Duration // a call's time in all, host work included
-	Idle          time.Duration // with nothing shown or run, until it is stopped
-	Failures      int           // calls failed in a row, after which it is stopped
-	Storage       int           // its store's bytes
-	DBQuota       int           // its SQLite databases' bytes across all scopes
-	DataFSQuota   int           // its private data files' bytes across all scopes
-	Events        int           // events a second from the front-ends, beyond which they are refused
-	Updates       time.Duration // between two updates of a block on a stream
-	HTTPTimeout   time.Duration // an HTTP request's
-	HTTPBody      int           // an HTTP response's bytes
-	HTTPPerMinute int           // HTTP requests a minute
-	Logs          int           // log lines a minute
+	Memory             int           // its JavaScript heap, in bytes
+	Stack              int           // its JavaScript stack, in bytes
+	CPU                time.Duration // a call's JavaScript time
+	Wall               time.Duration // a call's time in all, host work included
+	Idle               time.Duration // with nothing shown or run, until it is stopped
+	Failures           int           // calls failed in a row, after which it is stopped
+	Storage            int           // its store's bytes
+	DBQuota            int           // its SQLite databases' bytes across all scopes
+	DataFSQuota        int           // its private data files' bytes across all scopes
+	Events             int           // events a second from the front-ends, beyond which they are refused
+	Updates            time.Duration // between two updates of a block on a stream
+	HTTPTimeout        time.Duration // an HTTP request's
+	HTTPBody           int           // an HTTP response's bytes
+	HTTPPerMinute      int           // HTTP requests a minute
+	Logs               int           // log lines a minute
+	TickInterval       time.Duration // actor ticker cadence (default 1s; tests may shorten)
+	BackgroundInterval time.Duration // overrides scheduled background tick interval when > 0 (for tests)
 }
 
 // DefaultLimits are the limits a plugin runs under.
@@ -168,6 +170,10 @@ type Config struct {
 	// server on loopback (internal/testhooks). The host must still be
 	// granted. It is for tests alone.
 	NetTest map[string]string
+	// Embedded reports that this manager runs inside the desktop app's
+	// embedded daemon (which stops when the app quits), rather than a
+	// standalone makod process.
+	Embedded bool
 }
 
 // Manager runs the plugins of a folder.

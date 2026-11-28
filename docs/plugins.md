@@ -168,7 +168,10 @@ form field values (keyed by full node path and, when unique, by the node's
 trailing `key`). `mako.tools.register(id, fn)` registers the handler for a
 `[[contributes.tool]]` declared in the manifest: it receives `(args, ctx)` and
 returns any JSON-serializable value (or a Promise of one). There are no timers:
-a block that wants to be read again every so often says `refresh`. Its types,
+a block that wants to be read again every so often says `refresh`, and a
+plugin that needs periodic background work in the daemon when no block is
+shown schedules `on.tick` with `mako.background.set({ interval, scopes })`
+(and clears it with `mako.background.clear()`). Its types,
 with every method's, are in
 [mako.d.ts](../internal/plugin/hostapi/mako.d.ts), generated from the schema:
 point your editor at it.

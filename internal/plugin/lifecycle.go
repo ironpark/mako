@@ -196,6 +196,7 @@ func (p *plugin) ensure() error {
 		return restoreErr
 	}
 	p.saved = map[string]string{}
+	p.syncBackground()
 	p.status(func() { p.running = true })
 	p.m.cfg.Log.Info("plugin started", "plugin", p.id)
 	return nil

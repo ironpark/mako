@@ -4,7 +4,7 @@
 // - Conflict / in-progress operation banner (matching gitactions.go:345-392)
 
 import { MAX_AUTO_RUNS, autoFixAvailable, isPrOpen } from "../autofix.js";
-import { shortHash } from "../i18n.js";
+import { ago, shortHash } from "../i18n.js";
 import { isRepo, sanitizeText, truncateRunes } from "../state.js";
 
 function prIconInfo(state) {
@@ -92,6 +92,51 @@ function renderAutoFixButton(af, ui, t) {
   return btn;
 }
 
+export function formatBackgroundCheck(af, t) {
+  if (!af || !(Number(af.lastBgCheckAt) > 0)) return "";
+  const when = ago(new Date(Number(af.lastBgCheckAt)).toISOString(), t);
+  const summary = sanitizeText(af.lastBgSummary || "");
+  let result = "";
+  switch (af.lastBgResult) {
+    case "dispatched":
+      result = summary ? t("sent fix ({summary})", { summary }) : t("sent a fix");
+      break;
+    case "nothing_to_fix":
+      result = t("no new issues");
+      break;
+    case "ci_pending":
+      result = t("waiting for CI");
+      break;
+    case "session_busy":
+      result = t("waiting for agent");
+      break;
+    case "in_flight":
+    case "starting":
+      result = t("fix in progress");
+      break;
+    case "paused":
+    case "held":
+      result = t("paused");
+      break;
+    case "pr_closed":
+      result = summary || t("PR closed");
+      break;
+    case "backoff":
+      result = t("backing off after forge error");
+      break;
+    case "detail_error":
+    case "error":
+      result = summary ? t("forge error ({error})", { error: truncateRunes(summary, 80) }) : t("forge error");
+      break;
+    default:
+      result = t("checked");
+      break;
+  }
+  return when
+    ? t("Background check ({when}): {result}", { when, result })
+    : t("Background check: {result}", { result });
+}
+
 function renderAutoFixStrip(s, ui, ctx) {
   const f = s.forge;
   const af = s.autofix;
@@ -164,6 +209,10 @@ function renderAutoFixStrip(s, ui, ctx) {
       size: "small",
       tone: "muted",
     }));
+  }
+  const bgCheck = formatBackgroundCheck(af, t);
+  if (bgCheck) {
+    cardKids.push(ui.text(bgCheck, { key: "af-bg-check", size: "small", tone: "faint" }));
   }
 
   return ui.card([

@@ -151,7 +151,13 @@ func (m *model) noteAttention(old *protocol.SessionInfo, known bool, s *protocol
 	case !known || s.GetSeenSeq() > old.GetSeenSeq():
 		mark(false) // seen, here or in another window
 	}
-	if !known || !unseen {
+	if !known {
+		if unseen {
+			m.toastSessionNotice(s)
+		}
+		return
+	}
+	if !unseen {
 		return
 	}
 	// The numbers start again with the session's program.
@@ -160,8 +166,38 @@ func (m *model) noteAttention(old *protocol.SessionInfo, known bool, s *protocol
 		before = 0
 	}
 	if s.GetAttentionSeq() > before {
+		m.toastSessionNotice(s)
 		m.announce(s)
 	}
+}
+
+// toastSessionNotice surfaces a daemon-generated session notice (such as a
+// background Auto-fix started while no window was open) as a toast once per
+// notice sequence number.
+func (m *model) toastSessionNotice(s *protocol.SessionInfo) {
+	if m.toaster == nil || s == nil {
+		return
+	}
+	n := s.GetNotice()
+	if n == nil || n.GetSeq() == 0 {
+		return
+	}
+	body := strings.TrimSpace(n.GetBody())
+	title := strings.TrimSpace(n.GetTitle())
+	if title == "" && body == "" {
+		return
+	}
+	if m.toastedNotices == nil {
+		m.toastedNotices = map[string]uint64{}
+	}
+	if m.toastedNotices[s.GetId()] >= n.GetSeq() {
+		return
+	}
+	m.toastedNotices[s.GetId()] = n.GetSeq()
+	if title == "" {
+		title = sessionTitle(s, ggui.Peek(m.Titles)[s.GetId()])
+	}
+	m.toaster.Push(ui.Toast(title, body))
 }
 
 // see tells the daemon running s that the user has looked at its
@@ -231,7 +267,11 @@ func (m *model) announce(s *protocol.SessionInfo) {
 	case s.GetStatus() == protocol.AgentWaiting:
 		body = T("Waiting for your answer")
 	default:
-		body = T("Finished its turn")
+		if n := s.GetNotice(); n != nil && strings.TrimSpace(n.GetBody()) != "" && s.GetStatus() != protocol.AgentDone {
+			body = strings.TrimSpace(n.GetBody())
+		} else {
+			body = T("Finished its turn")
+		}
 	}
 	m.notify(title, projectName(s.GetProject())+" · "+body, sessionTarget(s.GetId()))
 }
