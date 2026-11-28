@@ -24,9 +24,10 @@ import (
 
 // folderPick is the folder picker, while it shows.
 type folderPick struct {
-	On   *ggui.StateValue[bool]
-	Node string
-	Home string // the node's home folder, as it writes it
+	On    *ggui.StateValue[bool]
+	Owner *ggui.StateValue[string] // "" for main window, or a Space window's spaceID
+	Node  string
+	Home  string // the node's home folder, as it writes it
 	*navigator
 	Sel     *ggui.StateValue[string] // the folder chosen, by key
 	Address *ggui.StateValue[string] // the path typed in the address field
@@ -34,6 +35,7 @@ type folderPick struct {
 	Naming  *ggui.StateValue[bool]   // a new folder's name is being typed
 	NewName *ggui.StateValue[string] // and the name
 	taps    taps
+	pickGen uint64
 	// done takes the folder chosen, "" for none, once the picker closes:
 	// back to the dialog it was opened over.
 	done func(dir string)
@@ -42,6 +44,7 @@ type folderPick struct {
 func newFolderPick(m *model) *folderPick {
 	p := &folderPick{
 		On:      ggui.State(false),
+		Owner:   ggui.State(""),
 		Sel:     ggui.State(""),
 		Address: ggui.State(""),
 		Err:     ggui.State(""),
@@ -70,8 +73,18 @@ func (m *model) pickFolder(l *launchState) {
 // closes; done takes the folder chosen, "" for none. Why it cannot open
 // goes to fail.
 func (m *model) pickFolderFor(over *ggui.StateValue[bool], node, start string, fail func(string), done func(dir string)) {
+	m.pickFolderForIn("", over, node, start, fail, done)
+}
+
+func (m *model) pickFolderForIn(owner string, over *ggui.StateValue[bool], node, start string, fail func(string), done func(dir string)) {
+	p := m.Pick
+	p.pickGen++
+	gen := p.pickGen
 	abort := func(why string) {
-		m.Pick.done = nil
+		if p.pickGen != gen {
+			return
+		}
+		p.done = nil
 		fail(why)
 		over.Set(true)
 	}
@@ -79,13 +92,16 @@ func (m *model) pickFolderFor(over *ggui.StateValue[bool], node, start string, f
 		abort(nodeErr(err))
 		return
 	}
+	p.Owner.Set(owner)
 	over.Set(false)
-	m.Pick.done = func(dir string) {
+	p.done = func(dir string) {
 		done(dir)
 		over.Set(true)
 	}
 	m.resolveHome(node, "~", func(home string) {
-		p := m.Pick
+		if p.pickGen != gen {
+			return
+		}
 		p.Node, p.Home = node, home
 		p.Naming.Set(false)
 		m.loadDir(p.Node, home, false) // for the sidebar's places in it
@@ -177,20 +193,33 @@ func (m *model) places(p *folderPick) (favorites, recent, locations []place) {
 	return favorites, recent, locations
 }
 
-// folderPickerDialog is the picker, over the window.
+// folderPickerDialog is the picker, over the main window.
 func folderPickerDialog(m *model) ggui.Widget {
+	return folderPickerDialogFor(m, "")
+}
+
+// folderPickerDialogFor renders the folder picker only in the window matching
+// owner ("" for the main window, or sw.spaceID for a Space window).
+func folderPickerDialogFor(m *model, owner string) ggui.Widget {
 	p := m.Pick
+	open := ggui.Bind(func() bool {
+		return p.On.Get() && p.Owner.Get() == owner
+	}, func(v bool) {
+		if !v && ggui.Peek(p.Owner) == owner {
+			m.closePicker("")
+		}
+	})
 	// Closed by Escape or a tap outside, it goes back to the dialog it was
 	// opened over, as its buttons do.
 	was := false
-	ggui.Watch(p.On, func(on bool) {
-		if was && !on && p.done != nil {
+	ggui.Watch(open, func(on bool) {
+		if was && !on && ggui.Peek(p.Owner) == owner && !ggui.Peek(p.On) && p.done != nil {
 			m.closePicker("")
 		}
 		was = on
 	})
-	return ggui.If(p.On, func() ggui.Widget {
-		return keyedDialog(p.On, folderPicker(m)).
+	return ggui.If(open, func() ggui.Widget {
+		return keyedDialog(open, folderPicker(m)).
 			Title(Tf("Choose a folder on %s", nodeName(ggui.Peek(m.Nodes), p.Node))).Width(760)
 	})
 }
