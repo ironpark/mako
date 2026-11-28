@@ -23,8 +23,11 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
+	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/lifecycle"
 	"github.com/ironpark/mako/internal/pathscope"
 	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/repotrust"
 	"github.com/ironpark/mako/internal/sandbox"
 )
 
@@ -1020,5 +1023,172 @@ func TestSandboxedAgySkipsEnsureSidecarAndRunDirUsesConfigDir(t *testing.T) {
 	openManifest := filepath.Join(openHome, ".gemini", "config", "sidecars", "mako-bridge", "sidecar.json")
 	if _, err := os.Stat(openManifest); err != nil {
 		t.Fatalf("unsandboxed agy did not write sidecar manifest %s: %v", openManifest, err)
+	}
+}
+
+// Cross-PR sandbox guards (#8 × #18 and #21 × #18):
+//  1. A sandboxed session cannot ask spawn_agent to create a new git worktree
+//     (worktree=true or branch=...).
+//  2. Sandboxed sessions skip unsandboxed daemon lifecycle hooks (both global
+//     hooks.json and trusted .mako/hooks.toml) across all lifecycle events.
+//  3. Removing a worktree that belongs to (or belonged to before closeSession)
+//     a sandboxed session does not run unsandboxed teardown_cmd, whereas an
+//     unsandboxed session's worktree still runs trusted teardown_cmd.
+func TestCrossPRSandboxGuardsWorktreeAndLifecycleHooks(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	home := t.TempDir()
+	makoHome, err := os.MkdirTemp("", "mako-xpr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(makoHome) })
+	t.Setenv("HOME", home)
+	t.Setenv("MAKO_HOME", makoHome)
+
+	repo := filepath.Join(t.TempDir(), "repo")
+	if err := os.MkdirAll(filepath.Join(repo, ".mako"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	runGit("init")
+	runGit("remote", "add", "origin", "https://example.com/org/repo.git")
+	teardownMarker := filepath.Join(t.TempDir(), "teardown.log")
+	wtToml := fmt.Sprintf("teardown_cmd = '''echo \"$MAKO_WORKTREE_BRANCH\" >> %s'''\n", teardownMarker)
+	if err := os.WriteFile(filepath.Join(repo, ".mako", "worktree.toml"), []byte(wtToml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hookMarker := filepath.Join(t.TempDir(), "hooks.log")
+	repoHooksToml := fmt.Sprintf("[[hook]]\nevent = \"on_session_start\"\ncommand = '''echo \"repo:$AGENT_MAKO_EVENT:$AGENT_MAKO_SESSION\" >> %s'''\n[[hook]]\nevent = \"on_turn_done\"\ncommand = '''echo \"repo:$AGENT_MAKO_EVENT:$AGENT_MAKO_SESSION\" >> %s'''\n[[hook]]\nevent = \"on_session_end\"\ncommand = '''echo \"repo:$AGENT_MAKO_EVENT:$AGENT_MAKO_SESSION\" >> %s'''\n", hookMarker, hookMarker, hookMarker)
+	if err := os.WriteFile(filepath.Join(repo, ".mako", "hooks.toml"), []byte(repoHooksToml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "-A")
+	runGit("commit", "-m", "init")
+
+	binDir := t.TempDir()
+	fakeClaude := filepath.Join(binDir, "claude")
+	if err := os.WriteFile(fakeClaude, []byte("#!/bin/sh\nsleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{NodeID: "node", Agents: map[string]agentspec.Agent{
+		"claude": {Command: []string{fakeClaude}},
+	}}
+	d := New(cfg, slog.New(slog.DiscardHandler))
+	d.dir, d.ctx, d.mcp, d.hookBinary = makoHome, t.Context(), nil, "/bin/makod"
+	d.repoTrust = repotrust.Open(d.dir)
+	if err := d.loadSessions(d.dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.projectAgents.messages.load(d.dir); err != nil {
+		t.Fatal(err)
+	}
+	run, err := d.runDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.listenAgentMCP(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.sessions.closeAll)
+
+	// Trust both .mako/worktree.toml and .mako/hooks.toml, and install global hooks.json.
+	if _, err := d.repoTrust.Trust(repo, gitstat.WorktreeConfigFile, repotrust.Hash([]byte(wtToml))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.repoTrust.Trust(repo, lifecycle.ProjectFile, repotrust.Hash([]byte(repoHooksToml))); err != nil {
+		t.Fatal(err)
+	}
+	globalHooks := []lifecycle.Hook{
+		{Event: lifecycle.SessionStart, Command: `echo "global:$AGENT_MAKO_EVENT:$AGENT_MAKO_SESSION" >> ` + sh(hookMarker)},
+		{Event: lifecycle.TurnDone, Command: `echo "global:$AGENT_MAKO_EVENT:$AGENT_MAKO_SESSION" >> ` + sh(hookMarker)},
+		{Event: lifecycle.SessionEnd, Command: `echo "global:$AGENT_MAKO_EVENT:$AGENT_MAKO_SESSION" >> ` + sh(hookMarker)},
+	}
+	writeHooks(t, d.dir, globalHooks...)
+
+	// Create two worktrees: one for a sandboxed session, one for an unsandboxed session.
+	boxedWT, err := gitstat.AddWorktree(t.Context(), repo, gitstat.NewWorktree{Branch: "feat/boxed", Start: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(boxedWT.Path)) })
+	openWT, err := gitstat.AddWorktree(t.Context(), repo, gitstat.NewWorktree{Branch: "feat/open", Start: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	boxedSess, err := d.openSession(t.Context(), &protocol.OpenSession{
+		Agent:    "claude",
+		Project:  boxedWT.Path,
+		Worktree: &protocol.Worktree{Repo: boxedWT.Repo, Path: boxedWT.Path, Branch: boxedWT.Branch, Base: "main"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Mark boxedSess as sandboxed (works on any platform regardless of nested sandbox-exec).
+	d.sessionMu.Lock()
+	saved := d.saved[boxedSess.ID()]
+	saved.Sandbox = agentspec.SandboxWorkspace
+	d.saved[boxedSess.ID()] = saved
+	d.sessionMu.Unlock()
+
+	// 1. Sandboxed spawn_agent(worktree=true) and spawn_agent(branch=...) are refused.
+	boxedPeer := d.projectAgents.peer(boxedSess.ID())
+	if boxedPeer == nil {
+		t.Fatal("missing boxed peer")
+	}
+	if _, err := d.spawnProjectAgent(t.Context(), boxedPeer, spawnAgentArgs{Prompt: "escape via wt", Worktree: true}); !errors.Is(err, errSandboxWorktree) {
+		t.Fatalf("spawn_agent(worktree=true) err = %v, want %v", err, errSandboxWorktree)
+	}
+	if _, err := d.spawnProjectAgent(t.Context(), boxedPeer, spawnAgentArgs{Prompt: "escape via branch", Branch: "feat/escape"}); !errors.Is(err, errSandboxWorktree) {
+		t.Fatalf("spawn_agent(branch=...) err = %v, want %v", err, errSandboxWorktree)
+	}
+
+	// 2. Sandboxed session skips all unsandboxed lifecycle hooks.
+	_ = os.Remove(hookMarker)
+	d.sessionStartHooks(boxedSess)
+	d.turnDoneHooks(boxedSess)
+	d.sessionEndHooks(boxedSess)
+	d.runLifecycle(t.Context(), lifecycle.Event{Name: lifecycle.TurnDone, SessionID: boxedSess.ID(), Agent: "claude", Project: boxedWT.Path})
+	d.hookRuns.closeAndWait()
+	if data, err := os.ReadFile(hookMarker); err == nil && strings.Contains(string(data), boxedSess.ID()) {
+		t.Fatalf("sandboxed session executed lifecycle hooks:\n%s", data)
+	}
+
+	// 3. Removing the sandboxed session's worktree (even after closeSession!)
+	// must NOT execute unsandboxed teardown_cmd.
+	if err := d.closeSession(boxedSess.ID()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.removeWorktreeLocal(t.Context(), &protocol.GitRun{
+		Root:     boxedWT.Repo,
+		Op:       protocol.GitOpRemoveWT,
+		Worktree: &protocol.Worktree{Repo: boxedWT.Repo, Path: boxedWT.Path, Branch: boxedWT.Branch, Base: "main"},
+		Force:    true,
+	}); err != nil {
+		t.Fatalf("removeWorktreeLocal(boxed): %v", err)
+	}
+	if data, err := os.ReadFile(teardownMarker); err == nil && strings.Contains(string(data), "feat/boxed") {
+		t.Fatalf("teardown_cmd ran for sandboxed worktree:\n%s", data)
+	}
+
+	// Control: removing an unsandboxed worktree still runs trusted teardown_cmd.
+	if _, err := d.removeWorktreeLocal(t.Context(), &protocol.GitRun{
+		Root:     openWT.Repo,
+		Op:       protocol.GitOpRemoveWT,
+		Worktree: &protocol.Worktree{Repo: openWT.Repo, Path: openWT.Path, Branch: openWT.Branch, Base: "main"},
+		Force:    true,
+	}); err != nil {
+		t.Fatalf("removeWorktreeLocal(open): %v", err)
+	}
+	if data, err := os.ReadFile(teardownMarker); err != nil || !strings.Contains(string(data), "feat/open") {
+		t.Fatalf("trusted teardown_cmd did not run for unsandboxed worktree: err=%v data=%q", err, data)
 	}
 }

@@ -346,6 +346,9 @@ func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spaw
 		}
 	}
 	if in.Worktree || strings.TrimSpace(in.Branch) != "" {
+		if d.sandboxed(peer.id) {
+			return agentSummary{}, errSandboxWorktree
+		}
 		if !explicitFolder && info.GetWorktree().GetRepo() != "" {
 			projectDir = info.GetWorktree().GetRepo()
 		}
