@@ -291,6 +291,24 @@ func (m *model) addProjectFolderIn(spaceID string) {
 	m.openAddProjectFolder(spaceID)
 }
 
+// selectProjectScope selects k in the window responsible for targetSpaceID:
+// the main window when targetSpaceID is empty or matches its active space, or
+// the detached Space window when targetSpaceID is open in one.
+func (m *model) selectProjectScope(targetSpaceID string, k scopeKey) {
+	if targetSpaceID == "" {
+		m.setScope(k)
+		return
+	}
+	if sw := m.spaceWindows[targetSpaceID]; sw != nil {
+		m.spaceWindowSetScope(sw, k)
+		return
+	}
+	set := m.spacesNow()
+	if set.spaceID(set.Space) == targetSpaceID {
+		m.setScope(k)
+	}
+}
+
 // keepProjectFolder keeps dir on node in the sidebar as a project of its own
 // (unless a project holds it already), assigns it a random look, places it into
 // targetSpaceID (or the current space when empty), and selects its scope.
@@ -307,7 +325,7 @@ func (m *model) keepProjectFolder(node, dir, targetSpaceID string) {
 	})
 	defs := m.projectsNow()
 	if pl := placeKept(defs, r); pl.At >= 0 {
-		m.setScope(scopeKey{Section: defs[pl.At].ID})
+		m.selectProjectScope(targetSpaceID, scopeKey{Section: defs[pl.At].ID})
 		return
 	}
 	key := sectionKey(defs, implicitKey(node, dir, ""))
@@ -327,7 +345,7 @@ func (m *model) keepProjectFolder(node, dir, targetSpaceID string) {
 			m.moveToSpace(sp.ID, key)
 		}
 	}
-	m.setScope(scopeKey{Section: key})
+	m.selectProjectScope(targetSpaceID, scopeKey{Section: key})
 }
 
 func sidebarFooter(m *model) ggui.Widget {
