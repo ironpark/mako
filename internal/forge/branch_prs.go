@@ -19,12 +19,15 @@ const (
 // gives them: primary, the one picked for the branch, first; then the
 // other open ones, the drafts, and the merged or closed ones, each the most
 // recently active first; each once, and at most max of them (defaultBranchPRs
-// when 0).
+// when <= 0).
 func branchPRList(primary *protocol.ForgeItem, linked []*protocol.ForgeItem, max int64) []*protocol.ForgeItem {
 	if primary == nil {
 		return nil
 	}
-	limit := int(min(cmp.Or(max, defaultBranchPRs), maxBranchPRs))
+	if max <= 0 {
+		max = defaultBranchPRs
+	}
+	limit := int(min(max, maxBranchPRs))
 	out := []*protocol.ForgeItem{primary}
 	seen := map[int64]bool{primary.GetNumber(): true}
 	var rest []*protocol.ForgeItem

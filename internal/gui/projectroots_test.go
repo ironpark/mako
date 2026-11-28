@@ -175,3 +175,81 @@ func TestNestedWorktreeKeepsItsOwnRoot(t *testing.T) {
 		t.Fatalf("projectRoots(sub).own() = %+v, want %+v", gotSub.own(), fileRoot{"mac", realRepo})
 	}
 }
+
+func TestMonorepoSubfolderProjectRootDoesNotEscape(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	mono := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", mono}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_CONFIG_GLOBAL=/dev/null",
+			"GIT_AUTHOR_NAME=Tester",
+			"GIT_AUTHOR_EMAIL=tester@example.com",
+			"GIT_COMMITTER_NAME=Tester",
+			"GIT_COMMITTER_EMAIL=tester@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	runGit("init", "-q", "-b", "main")
+	webSrc := filepath.Join(mono, "web", "src")
+	if err := os.MkdirAll(webSrc, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(webSrc, "index.ts"), []byte("export {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", ".")
+	runGit("commit", "-q", "-m", "init")
+
+	webRoot := filepath.Join(mono, "web")
+	realWeb, _ := filepath.EvalSymlinks(webRoot)
+	realWebSrc := filepath.Join(realWeb, "src")
+
+	// nestedWorkTreeRoot must not escape upward to the monorepo ancestor.
+	if wt := nestedWorkTreeRoot(realWebSrc, realWeb); wt != "" {
+		t.Fatalf("nestedWorkTreeRoot(%s, %s) = %q, want empty", realWebSrc, realWeb, wt)
+	}
+
+	defs := []project{{ID: "web", Name: "Web", Roots: []projectRoot{
+		{Locations: []fileRoot{{"mac", realWeb}}},
+	}}}
+	got := projectRoots(defs, nil, fileRoot{"mac", realWebSrc}, placeIn(defs, "mac", realWebSrc, "", ""), func(string) bool { return true })
+	if got.own() != (fileRoot{"mac", realWeb}) {
+		t.Fatalf("projectRoots(monorepo subfolder).own() = %+v, want %+v", got.own(), fileRoot{"mac", realWeb})
+	}
+
+	// A linked worktree genuinely nested beneath the monorepo subfolder still resolves to itself.
+	nestedWT := filepath.Join(webRoot, ".worktrees", "feat-web")
+	runGit("worktree", "add", "-q", "-b", "feat/web", nestedWT, "main")
+	realNestedWT, _ := filepath.EvalSymlinks(nestedWT)
+	if wt := nestedWorkTreeRoot(nestedWT, realWeb); wt != realNestedWT {
+		t.Fatalf("nestedWorkTreeRoot(nestedWT, web) = %q, want %q", wt, realNestedWT)
+	}
+}
+
+func TestSameRealOrCleanRespectsLocalFlag(t *testing.T) {
+	base := t.TempDir()
+	realDir := filepath.Join(base, "real")
+	if err := os.MkdirAll(realDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkDir := filepath.Join(base, "link")
+	if err := os.Symlink(realDir, linkDir); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+
+	if !sameRealOrClean(linkDir, realDir, true) {
+		t.Fatal("sameRealOrClean(local=true) should resolve local symlink")
+	}
+	if sameRealOrClean(linkDir, realDir, false) {
+		t.Fatal("sameRealOrClean(local=false) must not run local EvalSymlinks on remote paths")
+	}
+	if !sameRealOrClean(realDir+"/.", realDir, false) {
+		t.Fatal("sameRealOrClean(local=false) should still match cleaned identical paths")
+	}
+}

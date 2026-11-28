@@ -490,3 +490,366 @@ func TestGiteaBranchPRsListsEveryLinkedPullRequest(t *testing.T) {
 		t.Fatalf("last = %+v; want the merged one", it)
 	}
 }
+
+func TestGiteaBranchPRFetchKeepsLimit50AndSlicesMax(t *testing.T) {
+	repo, runGit := initForgeWorktreeRepo(t)
+	var limits []string
+	var mu sync.Mutex
+
+	// Build 15 repo PRs: 12 recent PRs for other branches first, then 3 PRs for
+	// feat/older so a limit=10 upstream fetch would miss all 3.
+	var payload []map[string]any
+	for i := 0; i < 12; i++ {
+		payload = append(payload, map[string]any{
+			"number":     int64(100 - i),
+			"title":      "Other PR",
+			"state":      "open",
+			"updated_at": time.Date(2026, 11, 20, 12, i, 0, 0, time.UTC).Format(time.RFC3339),
+			"head":       map[string]any{"ref": "feat/other", "repo": map[string]any{"full_name": "upstream/app"}},
+			"base":       map[string]any{"ref": "main"},
+		})
+	}
+	payload = append(payload,
+		map[string]any{
+			"number":     int64(23),
+			"title":      "Old merged",
+			"state":      "closed",
+			"merged":     true,
+			"updated_at": "2026-11-05T00:00:00Z",
+			"head":       map[string]any{"ref": "feat/older", "repo": map[string]any{"full_name": "upstream/app"}},
+			"base":       map[string]any{"ref": "main"},
+		},
+		map[string]any{
+			"number":     int64(22),
+			"title":      "Draft backport",
+			"state":      "open",
+			"draft":      true,
+			"updated_at": "2026-11-04T00:00:00Z",
+			"head":       map[string]any{"ref": "feat/older", "repo": map[string]any{"full_name": "upstream/app"}},
+			"base":       map[string]any{"ref": "release"},
+		},
+		map[string]any{
+			"number":     int64(21),
+			"title":      "Primary open",
+			"state":      "open",
+			"updated_at": "2026-11-03T00:00:00Z",
+			"head":       map[string]any{"ref": "feat/older", "repo": map[string]any{"full_name": "me/app"}},
+			"base":       map[string]any{"ref": "main"},
+		},
+	)
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/version":
+			w.Write([]byte(`{"version":"1.22.0"}`))
+		case "/api/forgejo/v1/version":
+			w.Write([]byte(`{"version":"9.0.0"}`))
+		case "/api/v1/repos/upstream/app/pulls":
+			limStr := r.URL.Query().Get("limit")
+			mu.Lock()
+			limits = append(limits, limStr)
+			mu.Unlock()
+			lim := len(payload)
+			if limStr == "10" && lim > 10 {
+				lim = 10
+			} else if limStr == "2" && lim > 2 {
+				lim = 2
+			}
+			_ = json.NewEncoder(w).Encode(payload[:lim])
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	origClient := hostClient
+	hostClient = srv.Client()
+	t.Cleanup(func() {
+		hostClient = origClient
+		gitstat.ClearHTTPSCredential(srv.URL)
+	})
+	if err := gitstat.SetHTTPSCredential(srv.URL, gitstat.HTTPSCredential{Password: "forgejo-pat-lim"}); err != nil {
+		t.Fatal(err)
+	}
+	runGit(repo, "remote", "add", "origin", srv.URL+"/upstream/app.git")
+	runGit(repo, "remote", "add", "fork", srv.URL+"/me/app.git")
+	headSHA := runGit(repo, "rev-parse", "HEAD")
+	runGit(repo, "update-ref", "refs/remotes/fork/feat/older", headSHA)
+	wt := filepath.Join(t.TempDir(), "wt-gitea-lim")
+	runGit(repo, "worktree", "add", "-q", "-b", "feat/older", wt, "main")
+
+	// Max: 10 (as GUI and mako-git send) must still fetch limit=50 upstream and find all 3 PRs.
+	res, err := List(t.Context(), &protocol.ForgeList{Root: wt, Kind: protocol.ForgePR, Current: true, AllPrs: true, Max: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := prNumbers(res.GetItems()); !slices.Equal(got, []int64{21, 22, 23}) {
+		t.Fatalf("Max=10: got %v, want [21 22 23]", got)
+	}
+
+	// Max: 2 must still fetch limit=50 upstream and slice client-side to 2.
+	res, err = List(t.Context(), &protocol.ForgeList{Root: wt, Kind: protocol.ForgePR, Current: true, AllPrs: true, Max: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := prNumbers(res.GetItems()); !slices.Equal(got, []int64{21, 22}) {
+		t.Fatalf("Max=2: got %v, want [21 22]", got)
+	}
+
+	// Negative Max must not panic and still find all 3 PRs.
+	res, err = List(t.Context(), &protocol.ForgeList{Root: wt, Kind: protocol.ForgePR, Current: true, AllPrs: true, Max: -5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := prNumbers(res.GetItems()); !slices.Equal(got, []int64{21, 22, 23}) {
+		t.Fatalf("Max=-5: got %v, want [21 22 23]", got)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	for i, lim := range limits {
+		if lim != "50" {
+			t.Fatalf("upstream pull request fetch #%d used limit=%q, want 50 (all=%v)", i, lim, limits)
+		}
+	}
+}
+
+func TestBranchHeadLookupsAvoidDefaultBranchLeak(t *testing.T) {
+	t.Run("worktree_tracking_origin_main_and_custom_head", func(t *testing.T) {
+		repo, runGit := initForgeWorktreeRepo(t)
+		runGit(repo, "remote", "add", "origin", "https://github.com/upstream-org/mako.git")
+		runGit(repo, "remote", "add", "fork", "https://github.com/me/mako.git")
+		headSHA := runGit(repo, "rev-parse", "HEAD")
+		runGit(repo, "update-ref", "refs/remotes/origin/main", headSHA)
+		runGit(repo, "update-ref", "refs/remotes/origin/develop", headSHA)
+		runGit(repo, "update-ref", "refs/remotes/origin/release-v2", headSHA)
+		runGit(repo, "update-ref", "refs/remotes/origin/feat/part1", headSHA)
+		runGit(repo, "update-ref", "refs/remotes/fork/feat/x", headSHA)
+		runGit(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+
+		wtMain := filepath.Join(t.TempDir(), "wt-main")
+		runGit(repo, "worktree", "add", "-q", "-b", "feat/x", wtMain, "origin/main")
+
+		wtUnpushed := filepath.Join(t.TempDir(), "wt-unpushed")
+		runGit(repo, "worktree", "add", "-q", "-b", "feat/unpushed", wtUnpushed, "origin/main")
+
+		wtDevelop := filepath.Join(t.TempDir(), "wt-develop")
+		runGit(repo, "worktree", "add", "-q", "-b", "feat/from-dev", wtDevelop, "origin/develop")
+
+		wtPushTarget := filepath.Join(t.TempDir(), "wt-push-target")
+		runGit(repo, "worktree", "add", "-q", "-b", "feat/tri", wtPushTarget, "origin/release-v2")
+		runGit(wtPushTarget, "config", "branch.feat/tri.pushRemote", "fork")
+
+		wtStacked := filepath.Join(t.TempDir(), "wt-stacked")
+		runGit(repo, "worktree", "add", "-q", "-b", "feat/part2", wtStacked, "origin/feat/part1")
+
+		// Main branch itself tracking origin/main should still detect main -> release PRs.
+		runGit(repo, "branch", "--set-upstream-to=origin/main", "main")
+
+		api := &fakeBranchPRAPI{
+			viewer: "me",
+			byHead: map[string][]item{
+				"main": {
+					prItem(1, "main", "OPEN", "upstream-org", false),
+				},
+				"develop": {
+					prItem(2, "develop", "OPEN", "upstream-org", false),
+				},
+				"release-v2": {
+					prItem(3, "release-v2", "OPEN", "upstream-org", false),
+				},
+				"feat/x": {
+					prItem(40, "feat/x", "OPEN", "me", true),
+				},
+				"feat/part1": {
+					prItem(79, "feat/part1", "OPEN", "upstream-org", false),
+				},
+				"feat/part2": {
+					prItem(81, "feat/part2", "OPEN", "upstream-org", false),
+					prItem(80, "feat/part2", "CLOSED", "upstream-org", false),
+				},
+			},
+		}
+		setupFakeGitHub(t, api)
+
+		check := func(name, dir string, all bool, wantNums []int64, wantHeads []string) {
+			t.Helper()
+			api.mu.Lock()
+			api.heads = nil
+			api.mu.Unlock()
+			res, err := List(t.Context(), &protocol.ForgeList{Root: dir, Kind: protocol.ForgePR, Current: true, AllPrs: all})
+			if err != nil {
+				t.Fatalf("%s: List: %v", name, err)
+			}
+			if got := prNumbers(res.GetItems()); !slices.Equal(got, wantNums) {
+				t.Fatalf("%s: got PRs %v, want %v", name, got, wantNums)
+			}
+			api.mu.Lock()
+			gotHeads := slices.Clone(api.heads)
+			api.mu.Unlock()
+			if !slices.Equal(gotHeads, wantHeads) {
+				t.Fatalf("%s: queried heads %v, want %v", name, gotHeads, wantHeads)
+			}
+		}
+
+		// Worktree tracking origin/main must not leak main -> release PR or double GraphQL queries.
+		check("feat/x_all", wtMain, true, []int64{40}, []string{"feat/x"})
+		check("feat/x_one", wtMain, false, []int64{40}, []string{"feat/x"})
+
+		// Fresh unpushed worktree tracking origin/main must not pick main's PR.
+		check("unpushed_all", wtUnpushed, true, nil, []string{"feat/unpushed"})
+
+		// Worktree tracking origin/develop (remote HEAD symref) must not leak develop's PR.
+		check("custom_head_all", wtDevelop, true, nil, []string{"feat/from-dev"})
+
+		// Triangular pushRemote must not fall back to mergeBranch (release-v2).
+		check("push_remote_all", wtPushTarget, true, nil, []string{"feat/tri"})
+
+		// Stacked branch where cand[0] matches must not query cand[1] or merge cand[1] into linked.
+		check("stacked_all", wtStacked, true, []int64{81, 80}, []string{"feat/part2"})
+
+		// Checked-out main branch itself still sees its own main -> release PR.
+		check("main_itself", repo, true, []int64{1}, []string{"main"})
+	})
+
+	t.Run("fork_as_origin_plus_upstream_tracking_origin_main", func(t *testing.T) {
+		repo, runGit := initForgeWorktreeRepo(t)
+		// Fork-as-origin + upstream layout: gitHubOf picks upstream (upstream-org/mako).
+		runGit(repo, "remote", "add", "origin", "https://github.com/me/mako.git")
+		runGit(repo, "remote", "add", "upstream", "https://github.com/upstream-org/mako.git")
+		headSHA := runGit(repo, "rev-parse", "HEAD")
+		runGit(repo, "update-ref", "refs/remotes/origin/main", headSHA)
+		runGit(repo, "update-ref", "refs/remotes/origin/feat/fork-wt", headSHA)
+
+		wt := filepath.Join(t.TempDir(), "wt-fork-origin")
+		runGit(repo, "worktree", "add", "-q", "-b", "feat/fork-wt", wt, "origin/main")
+
+		api := &fakeBranchPRAPI{
+			viewer: "me",
+			byHead: map[string][]item{
+				"main": {
+					prItem(5, "main", "OPEN", "me", true),
+				},
+				"feat/fork-wt": {
+					prItem(55, "feat/fork-wt", "OPEN", "me", true),
+				},
+			},
+		}
+		setupFakeGitHub(t, api)
+
+		res, err := List(t.Context(), &protocol.ForgeList{Root: wt, Kind: protocol.ForgePR, Current: true, AllPrs: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := prNumbers(res.GetItems()); !slices.Equal(got, []int64{55}) {
+			t.Fatalf("got PRs %v, want [55]", got)
+		}
+		api.mu.Lock()
+		gotHeads := slices.Clone(api.heads)
+		api.mu.Unlock()
+		if !slices.Equal(gotHeads, []string{"feat/fork-wt"}) {
+			t.Fatalf("queried heads %v, want [feat/fork-wt]", gotHeads)
+		}
+	})
+
+	t.Run("gitea_does_not_leak_main_or_merge_secondary_candidate", func(t *testing.T) {
+		repo, runGit := initForgeWorktreeRepo(t)
+		runGit(repo, "remote", "add", "origin", "https://git.example.test/upstream/app.git")
+		headSHA := runGit(repo, "rev-parse", "HEAD")
+		runGit(repo, "update-ref", "refs/remotes/origin/main", headSHA)
+		runGit(repo, "update-ref", "refs/remotes/origin/feat/part1", headSHA)
+
+		wtUnpushed := filepath.Join(t.TempDir(), "wt-gitea-unpushed")
+		runGit(repo, "worktree", "add", "-q", "-b", "feat/unpushed", wtUnpushed, "origin/main")
+
+		wtStacked := filepath.Join(t.TempDir(), "wt-gitea-stacked")
+		runGit(repo, "worktree", "add", "-q", "-b", "feat/part2", wtStacked, "origin/feat/part1")
+
+		g := &gitea{flavor: "gitea", host: "git.example.test", owner: "upstream", repo: "app"}
+		mkPR := func(num int64, head, state string) gPR {
+			p := gPR{Number: num, Title: head, State: state}
+			p.Head.Ref = head
+			p.Head.Repo.FullName = "upstream/app"
+			p.Base.Ref = "main"
+			return p
+		}
+		prs := []gPR{
+			mkPR(1, "main", "open"),
+			mkPR(79, "feat/part1", "open"),
+			mkPR(81, "feat/part2", "open"),
+			mkPR(80, "feat/part2", "closed"),
+		}
+		if _, _, ok := g.matchBranchPRs(wtUnpushed, "feat/unpushed", prs, true); ok {
+			t.Fatal("unpushed worktree tracking origin/main matched main's PR")
+		}
+		primary, linked, ok := g.matchBranchPRs(wtStacked, "feat/part2", prs, true)
+		if !ok || primary.Number != 81 {
+			t.Fatalf("stacked primary = %+v, ok=%v; want #81", primary, ok)
+		}
+		var nums []int64
+		for _, p := range linked {
+			nums = append(nums, p.Number)
+		}
+		if !slices.Equal(nums, []int64{81, 80}) {
+			t.Fatalf("stacked linked = %v, want [81 80] (without secondary #79)", nums)
+		}
+	})
+}
+
+func TestBranchPRListNegativeMax(t *testing.T) {
+	primary := &protocol.ForgeItem{Number: 1, State: "OPEN"}
+	linked := make([]*protocol.ForgeItem, 0, 15)
+	for i := int64(2); i <= 15; i++ {
+		linked = append(linked, &protocol.ForgeItem{Number: i, State: "OPEN"})
+	}
+	got := branchPRList(primary, linked, -1)
+	if len(got) != defaultBranchPRs {
+		t.Fatalf("branchPRList(max=-1) len = %d, want %d", len(got), defaultBranchPRs)
+	}
+	if got[0].GetNumber() != 1 {
+		t.Fatalf("primary = #%d, want #1", got[0].GetNumber())
+	}
+}
+
+func TestTrackedLookupMemoizesPerHead(t *testing.T) {
+	var trackingCalls, ownerCalls int
+	tracked := trackedLookup(
+		"/repo",
+		"upstream",
+		func(_ string, remote string, _ bool) string {
+			ownerCalls++
+			switch remote {
+			case "origin":
+				return "upstream"
+			case "fork":
+				return "me"
+			}
+			return ""
+		},
+		func(_ string, head string) []string {
+			trackingCalls++
+			if head == "feat/a" {
+				return []string{"fork", "origin"}
+			}
+			return []string{"fork"}
+		},
+	)
+	for range 5 {
+		forks, same := tracked("feat/a")
+		if !same || !slices.Equal(forks, []string{"me"}) {
+			t.Fatalf("tracked(feat/a) = (%v, %v), want ([me], true)", forks, same)
+		}
+	}
+	for range 3 {
+		forks, same := tracked("feat/b")
+		if same || !slices.Equal(forks, []string{"me"}) {
+			t.Fatalf("tracked(feat/b) = (%v, %v), want ([me], false)", forks, same)
+		}
+	}
+	if trackingCalls != 2 {
+		t.Fatalf("trackingRemotes called %d times, want 2 (once per distinct head)", trackingCalls)
+	}
+	if ownerCalls != 3 {
+		t.Fatalf("remoteOwner called %d times, want 3 (2 remotes for feat/a + 1 for feat/b)", ownerCalls)
+	}
+}
