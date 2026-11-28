@@ -560,12 +560,21 @@ instead, which is routed.
 for that launch. `project`
 is the working directory; empty starts in the node's home. `args` and `env` add
 to the node's own. `cols` and `rows` size the PTY. With `worktree` set, the
-daemon first makes a git worktree on a new `branch` from `base` (the
-branch checked out when empty), or from the commit `start` when set, in the
-repository `project` is in, and starts there. If `branch` is empty, the
+daemon first makes a git worktree on a new `branch` in the repository
+`project` is in, and starts there. The worktree starts at the commit `start`
+when set, else at `base`. If both are empty, it starts at the repository's
+`base_ref` from `.mako/worktree.toml`, else at `project`'s HEAD. If `base` is
+empty, the daemon sets it to the local branch the worktree came off: `main`
+for a `base_ref` of `origin/main`, or else the branch `project` has checked
+out. If `branch` is empty, the
 daemon names it after the repository's folder and a random 6-character ID,
 for example `mako-k3x9q2`. The session's `worktree` reports that name.
 `base` stays the branch the worktree merges and opens its pull request into.
+The repository's `.mako/worktree.toml` can give a `setup_cmd`. The daemon
+runs it only if the user trusts that file as it reads (Repository trust).
+If not, the daemon makes the worktree without it and sets the worktree's
+`skipped_hooks` to the file's absolute path. A daemon that does not know
+`skipped_hooks` leaves it empty, so it needs no revision.
 
 **`SessionInfo`** is what listings and most replies describe a session with.
 The fields a front-end usually needs:
@@ -835,7 +844,7 @@ leaves the commits out.
 | `stash`, `stash_apply`, `stash_pop`, `stash_drop` | Stash every change, untracked files too, as `message`; or apply, pop or drop stash `stash`. |
 | `detach`, `cherry_pick`, `revert`, `tag` | Of `commit`: check it out on no branch, apply it, undo it as a new commit, or tag it `tag` (annotated with `message`). |
 | `continue`, `abort` | Go on with the `operation` under way, adding what was resolved, or abandon it. |
-| `merge`, `pull_request`, `remove_worktree` | Of a session's `worktree`: merge its branch into its base, push it and open a pull request, or remove it once nothing is left in it (with `force`, with its changes and its branch, merged or not). |
+| `merge`, `pull_request`, `remove_worktree` | Of a session's `worktree`: merge its branch into its base, push it and open a pull request, or remove it once nothing is left in it. Removing refuses a `worktree` whose `path` is not a worktree that git lists for the main work tree `repo`, or whose `branch` is not a branch name. It refuses a worktree with changes before it does anything else, unless `force`, which also deletes the branch when it is not merged; a plugin's request is never forced. Then it runs the repository's `teardown_cmd` if the user trusts its file, and takes out the links and unchanged copies the bootstrap made. The `teardown_cmd` has two minutes of the removal's three, so one that runs out of time does not fail the removal. If the `teardown_cmd` did not run or failed, the worktree is still removed, and the output ends with a line that says so. |
 | `list_checkpoints`, `restore_checkpoint` | List turn and pre-restore code checkpoints for session `message` at `root` as JSON, or restore `root` to checkpoint `commit` after capturing a pre-restore safety snapshot returned as JSON (revision 53). |
 
 Diff lines are `{op, text, old, new}`, where `op` is `+`, `-`, a space for

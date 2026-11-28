@@ -133,6 +133,7 @@ type model struct {
 	AccessNote  *ggui.StateValue[string] // the last access change's outcome
 	AccessKey   *ggui.StateValue[string] // a key being let in, as typed
 	asked       map[string]ui.ToastID    // requests told of, by their toasts; UI goroutine only
+	hooksNoted  map[string]time.Time     // command files told of as skipped, when; see worktreehooks.go
 	ws          *wsState                 // how the workspace is kept and written down; see wsstate.go
 	prefsWriter *fileWriter              // writes gui.json
 	titleCache  *titleCache              // titles.json; see titlecache.go
@@ -898,8 +899,9 @@ func (m *model) startSession(tab string, f newSession) {
 		// Without a branch the node names one after the repository.
 		req.Worktree = &protocol.Worktree{Branch: strings.TrimSpace(f.Branch), Base: f.Base, Start: f.Start}
 	}
+	wait := openTimeout(req, 10*time.Second)
 	ggui.Async(func() (*protocol.SessionInfo, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), wait)
 		defer cancel()
 		c, err := m.link.client(ctx)
 		if err != nil {
@@ -916,6 +918,7 @@ func (m *model) startSession(tab string, f newSession) {
 		}
 		sessions := slices.Clone(ggui.Peek(m.Sessions))
 		m.Sessions.Set(append(sessions, info))
+		m.noteSkippedHooks(info)
 		m.showStarted(tab, info)
 		if len(team.Members) > 0 {
 			m.startTeam(info.GetId(), team, prompt)
