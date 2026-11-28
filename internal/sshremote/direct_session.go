@@ -81,11 +81,23 @@ func BuildSessionCommand(spec SessionLaunch) (cmd []string, shown []string, err 
 		dir = ExpandRemotePath(dir, spec.RemoteHome)
 	}
 	switch {
-	case dir == "" || dir == "~" || dir == ".":
+	case dir == "" || dir == "~" || dir == "~/" || dir == `~\` || dir == ".":
 		script.WriteString("cd -- \"$HOME\" && ")
 	case strings.HasPrefix(dir, "~/"):
-		fmt.Fprintf(&script, "cd -- \"$HOME\"/%s && ", ShellQuote(strings.TrimLeft(dir[2:], "/")))
-	case isRemoteAbsPath(dir):
+		rest := strings.TrimLeft(dir[2:], "/")
+		if rest == "" {
+			script.WriteString("cd -- \"$HOME\" && ")
+		} else {
+			fmt.Fprintf(&script, "cd -- \"$HOME\"/%s && ", ShellQuote(rest))
+		}
+	case strings.HasPrefix(dir, `~\`):
+		rest := strings.TrimLeft(dir[2:], `/\`)
+		if rest == "" {
+			script.WriteString("cd -- \"$HOME\" && ")
+		} else {
+			fmt.Fprintf(&script, "cd -- \"$HOME\"/%s && ", ShellQuote(rest))
+		}
+	case IsRemoteAbsPath(dir):
 		fmt.Fprintf(&script, "cd -- %s && ", ShellQuote(dir))
 	default:
 		fmt.Fprintf(&script, "cd -- \"$HOME\"/%s && ", ShellQuote(strings.TrimPrefix(dir, "./")))
@@ -204,7 +216,7 @@ func AddWorktree(ctx context.Context, h config.SSHHost, controlPath, repoDir, br
 	var b strings.Builder
 	b.WriteString(remotePathPrelude)
 	b.WriteString("; set -e; ")
-	fmt.Fprintf(&b, "_dir=%s; ", ShellQuote(repoDir))
+	fmt.Fprintf(&b, "_dir=%s; %s; ", ShellQuote(repoDir), shellExpandRemotePath("_dir", `"$HOME"`))
 	b.WriteString(`_root="$(git -C "$_dir" rev-parse --show-toplevel)"; `)
 	b.WriteString(`_parent="$(dirname "$_root")"; _base="$(basename "$_root")"; `)
 	if branch != "" {

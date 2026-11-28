@@ -2246,4 +2246,5 @@ var catalogKo = map[string]string{
 	"An agent's name cannot be blank.":                          "에이전트 이름은 비워 둘 수 없습니다.",
 	"A field of this rule is too long.":                         "이 규칙의 항목 중 너무 긴 것이 있습니다.",
 	"A node keeps at most %d rules.":                            "한 노드에는 규칙을 최대 %d개까지 둘 수 있습니다.",
+	"The node did not return an absolute folder path.":          "노드가 절대 폴더 경로를 반환하지 않았습니다.",
 }

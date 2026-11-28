@@ -103,7 +103,7 @@ func (m *model) pickFolderFor(over *ggui.StateValue[bool], node, start string, f
 
 // isAbsPath reports whether p is absolute on a node of either kind.
 func isAbsPath(p string) bool {
-	return strings.HasPrefix(p, "/") || len(p) >= 3 && p[1] == ':' && (p[2] == '\\' || p[2] == '/')
+	return sshremote.IsRemoteAbsPath(p)
 }
 
 // closePicker goes back to the dialog it was opened over, with dir in it

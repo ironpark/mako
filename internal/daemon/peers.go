@@ -94,7 +94,7 @@ func (d *Daemon) relayToPeer(ctx context.Context, typ protocol.Type, req routed,
 	}
 	wireReq := req
 	if d.ssh != nil && d.ssh.isDaemonTunnel(node.GetId()) {
-		wireReq = clearRoutedNodeID(req)
+		wireReq = d.ssh.prepareDaemonRequest(node.GetId(), req)
 	}
 	if err := peer.Send(typ, "", wireReq); err != nil {
 		peer.Close()

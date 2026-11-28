@@ -840,7 +840,8 @@ func cmpOr(a, b string) string {
 
 // identityFileBrowseDir resolves a typed identity file path (which may be a
 // file path, relative path, or start with ~) into a starting directory for the
-// local file picker.
+// local file picker, aligned with sshremote.ResolveLocalIdentityFile (never
+// reading the process working directory).
 func identityFileBrowseDir(raw string) string {
 	p := strings.TrimSpace(raw)
 	home, _ := os.UserHomeDir()
@@ -857,20 +858,24 @@ func identityFileBrowseDir(raw string) string {
 	if p == "~" {
 		return home
 	}
-	if strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
-		if home != "" {
-			p = filepath.Join(home, p[2:])
-		}
-	} else if !filepath.IsAbs(p) && home != "" {
-		p = filepath.Join(home, p)
+	resolved := sshremote.ResolveLocalIdentityFile(p)
+	if !filepath.IsAbs(resolved) {
+		return ""
 	}
-	if fi, err := os.Stat(p); err == nil {
+	if fi, err := os.Stat(resolved); err == nil {
 		if fi.IsDir() {
-			return p
+			return resolved
 		}
-		return filepath.Dir(p)
+		return filepath.Dir(resolved)
 	}
-	dir := filepath.Dir(p)
+	if !filepath.IsAbs(p) && !strings.HasPrefix(p, "~/") && !strings.HasPrefix(p, `~\`) && home != "" {
+		for _, cand := range []string{filepath.Join(home, ".ssh", p), filepath.Join(home, p)} {
+			if fi, err := os.Stat(cand); err == nil && fi.IsDir() {
+				return cand
+			}
+		}
+	}
+	dir := filepath.Dir(resolved)
 	if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
 		return dir
 	}

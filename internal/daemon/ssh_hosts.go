@@ -769,59 +769,69 @@ func (m *sshManager) prepareDaemonRequest(nodeID string, req routed) routed {
 	remoteHome := e.probe.Home
 	e.mu.Unlock()
 
+	expand := func(p string) string {
+		if strings.TrimSpace(p) == "" || remoteHome == "" {
+			return p
+		}
+		return sshremote.ExpandRemotePath(p, remoteHome)
+	}
+	expandWorktree := func(w *protocol.Worktree) {
+		if w == nil || remoteHome == "" {
+			return
+		}
+		w.Repo = expand(w.GetRepo())
+		w.Path = expand(w.GetPath())
+	}
+
 	switch r := any(cp).(type) {
 	case *protocol.OpenSession:
 		if strings.TrimSpace(r.GetProject()) == "" && host.DefaultDir != "" {
 			r.Project = host.DefaultDir
 		}
-		if r.GetProject() != "" && remoteHome != "" {
-			r.Project = sshremote.ExpandRemotePath(r.GetProject(), remoteHome)
-		}
+		r.Project = expand(r.GetProject())
+		expandWorktree(r.GetWorktree())
 	case *protocol.ListDir:
 		if remoteHome != "" {
 			r.Path = sshremote.ExpandRemotePath(r.GetPath(), remoteHome)
 		}
 	case *protocol.ReadFile:
-		if r.GetPath() != "" && remoteHome != "" {
-			r.Path = sshremote.ExpandRemotePath(r.GetPath(), remoteHome)
+		r.Path = expand(r.GetPath())
+	case *protocol.WatchFiles:
+		for i, p := range r.Paths {
+			r.Paths[i] = expand(p)
 		}
-	case *protocol.WriteFile:
-		if r.GetPath() != "" && remoteHome != "" {
-			r.Path = sshremote.ExpandRemotePath(r.GetPath(), remoteHome)
+		for i, t := range r.Trees {
+			r.Trees[i] = expand(t)
 		}
-	case *protocol.FileOp:
-		if remoteHome != "" {
-			if r.GetPath() != "" {
-				r.Path = sshremote.ExpandRemotePath(r.GetPath(), remoteHome)
-			}
-			if r.GetTo() != "" {
-				r.To = sshremote.ExpandRemotePath(r.GetTo(), remoteHome)
-			}
-		}
+	case *protocol.StageFile:
+		r.Path = expand(r.GetPath())
 	case *protocol.Search:
-		if r.GetRoot() != "" && remoteHome != "" {
-			r.Root = sshremote.ExpandRemotePath(r.GetRoot(), remoteHome)
-		}
+		r.Root = expand(r.GetRoot())
 	case *protocol.GitStatus:
-		if r.GetPath() != "" && remoteHome != "" {
-			r.Path = sshremote.ExpandRemotePath(r.GetPath(), remoteHome)
-		}
+		r.Path = expand(r.GetPath())
 	case *protocol.GitDiff:
-		if r.GetRoot() != "" && remoteHome != "" {
-			r.Root = sshremote.ExpandRemotePath(r.GetRoot(), remoteHome)
-		}
+		r.Root = expand(r.GetRoot())
 	case *protocol.GitLog:
-		if r.GetRoot() != "" && remoteHome != "" {
-			r.Root = sshremote.ExpandRemotePath(r.GetRoot(), remoteHome)
-		}
+		r.Root = expand(r.GetRoot())
 	case *protocol.GitShow:
-		if r.GetRoot() != "" && remoteHome != "" {
-			r.Root = sshremote.ExpandRemotePath(r.GetRoot(), remoteHome)
-		}
+		r.Root = expand(r.GetRoot())
 	case *protocol.GitRun:
-		if r.GetRoot() != "" && remoteHome != "" {
-			r.Root = sshremote.ExpandRemotePath(r.GetRoot(), remoteHome)
-		}
+		r.Root = expand(r.GetRoot())
+		expandWorktree(r.GetWorktree())
+	case *protocol.ForgeList:
+		r.Root = expand(r.GetRoot())
+	case *protocol.ForgeView:
+		r.Root = expand(r.GetRoot())
+	case *protocol.ForgeRun:
+		r.Root = expand(r.GetRoot())
+	case *protocol.RepoTrust:
+		r.Path = expand(r.GetPath())
+	case *protocol.ReadProjectAgents:
+		r.Path = expand(r.GetPath())
+	case *protocol.RunAgentPrompt:
+		r.Project = expand(r.GetProject())
+	case *protocol.RelaySpawnAgent:
+		r.Folder = expand(r.GetFolder())
 	}
 	return cp
 }

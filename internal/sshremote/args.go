@@ -93,7 +93,7 @@ func BaseArgs(h config.SSHHost, opts Options) ([]string, error) {
 	if h.Port > 0 {
 		args = append(args, "-p", strconv.Itoa(h.Port))
 	}
-	if id := resolveLocalIdentityFile(strings.TrimSpace(h.IdentityFile)); id != "" {
+	if id := ResolveLocalIdentityFile(strings.TrimSpace(h.IdentityFile)); id != "" {
 		args = append(args, "-i", id, "-o", "IdentitiesOnly=yes")
 	}
 	if jump := strings.TrimSpace(h.ProxyJump); jump != "" {
@@ -137,8 +137,8 @@ func ShellJoin(args []string) string {
 	return strings.Join(parts, " ")
 }
 
-// ExpandRemotePath resolves empty, leading "~"/"~/", or relative paths against
-// remoteHome. Already-absolute paths are returned as-is.
+// ExpandRemotePath resolves empty, leading "~"/"~/"/"~\", or relative paths
+// against remoteHome. Already-absolute paths are returned as-is.
 func ExpandRemotePath(p, remoteHome string) string {
 	p = strings.TrimSpace(p)
 	remoteHome = strings.TrimSpace(remoteHome)
@@ -148,51 +148,164 @@ func ExpandRemotePath(p, remoteHome string) string {
 	if p == "" || p == "~" {
 		return remoteHome
 	}
-	if strings.HasPrefix(p, "~/") {
+	if strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
 		return joinRemotePath(remoteHome, p[2:])
 	}
-	if isRemoteAbsPath(p) {
+	if IsRemoteAbsPath(p) {
 		return p
 	}
 	return joinRemotePath(remoteHome, p)
 }
 
-func isRemoteAbsPath(p string) bool {
-	return strings.HasPrefix(p, "/") || (len(p) >= 3 && p[1] == ':' && (p[2] == '\\' || p[2] == '/'))
+// IsRemoteAbsPath reports whether p is an absolute path on either a POSIX host
+// ("/...") or a Windows host ("C:\...", "C:/...", or UNC "\\server\share...").
+func IsRemoteAbsPath(p string) bool {
+	if strings.HasPrefix(p, "/") || isWindowsDriveAbs(p) {
+		return true
+	}
+	_, _, ok := splitWindowsUNC(p)
+	return ok
+}
+
+func isWindowsDriveAbs(p string) bool {
+	return len(p) >= 3 &&
+		((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) &&
+		p[1] == ':' && (p[2] == '\\' || p[2] == '/')
+}
+
+// splitWindowsUNC splits a Windows UNC path ("\\server\share" or
+// "\\server\share\rest") into its volume ("\\server\share") and remaining path.
+func splitWindowsUNC(p string) (vol, rest string, ok bool) {
+	if !strings.HasPrefix(p, `\\`) {
+		return "", "", false
+	}
+	s := p[2:]
+	if s == "" || s[0] == '\\' || s[0] == '/' {
+		return "", "", false
+	}
+	i := strings.IndexAny(s, `\/`)
+	if i <= 0 {
+		return "", "", false
+	}
+	host := s[:i]
+	s2 := s[i+1:]
+	if s2 == "" || s2[0] == '\\' || s2[0] == '/' {
+		return "", "", false
+	}
+	j := strings.IndexAny(s2, `\/`)
+	if j < 0 {
+		return `\\` + host + `\` + s2, "", true
+	}
+	return `\\` + host + `\` + s2[:j], s2[j:], true
 }
 
 func joinRemotePath(base, rel string) string {
-	if len(base) >= 3 && base[1] == ':' && base[2] == '\\' {
-		rel = strings.ReplaceAll(rel, "/", `\`)
-		rel = strings.TrimLeft(rel, `\`)
-		if rel == "" || rel == "." {
-			return base
+	if isWindowsDriveAbs(base) {
+		sep := base[2]
+		cleaned := path.Clean("/" + strings.ReplaceAll(base[2:], `\`, "/") + "/" + strings.ReplaceAll(rel, `\`, "/"))
+		if cleaned == "/" {
+			return base[:2] + string(sep)
 		}
-		return strings.TrimRight(base, `\`) + `\` + rel
+		if sep == '\\' {
+			return base[:2] + strings.ReplaceAll(cleaned, "/", `\`)
+		}
+		return base[:2] + cleaned
 	}
-	return path.Join(base, strings.ReplaceAll(rel, `\`, "/"))
+	if vol, rest, ok := splitWindowsUNC(base); ok {
+		cleaned := path.Clean("/" + strings.ReplaceAll(rest, `\`, "/") + "/" + strings.ReplaceAll(rel, `\`, "/"))
+		if cleaned == "/" {
+			return vol
+		}
+		return vol + strings.ReplaceAll(cleaned, "/", `\`)
+	}
+	return path.Join(base, rel)
 }
 
-func resolveLocalIdentityFile(p string) string {
+func cleanRemotePath(p string) string {
+	if isWindowsDriveAbs(p) {
+		sep := p[2]
+		cleaned := path.Clean("/" + strings.ReplaceAll(p[2:], `\`, "/"))
+		if cleaned == "/" {
+			return p[:2] + string(sep)
+		}
+		if sep == '\\' {
+			return p[:2] + strings.ReplaceAll(cleaned, "/", `\`)
+		}
+		return p[:2] + cleaned
+	}
+	if vol, rest, ok := splitWindowsUNC(p); ok {
+		cleaned := path.Clean("/" + strings.ReplaceAll(rest, `\`, "/"))
+		if cleaned == "/" {
+			return vol
+		}
+		return vol + strings.ReplaceAll(cleaned, "/", `\`)
+	}
+	return path.Clean(p)
+}
+
+func isRemoteRootPath(cleaned string) bool {
+	if cleaned == "" || cleaned == "/" {
+		return true
+	}
+	if isWindowsDriveAbs(cleaned) && len(cleaned) == 3 {
+		return true
+	}
+	if _, rest, ok := splitWindowsUNC(cleaned); ok && (rest == "" || rest == `\` || rest == "/") {
+		return true
+	}
+	return false
+}
+
+func validateRemoteFileOpPath(raw string) (string, error) {
+	if !IsRemoteAbsPath(raw) {
+		return "", fmt.Errorf("the path must be absolute")
+	}
+	clean := cleanRemotePath(raw)
+	if isRemoteRootPath(clean) {
+		return "", fmt.Errorf("not the root of the file system")
+	}
+	return clean, nil
+}
+
+// shellExpandRemotePath returns a POSIX sh case block that expands varName
+// against $HOME when empty, "~"/"~/"/"~\", or relative, while keeping POSIX
+// absolute ("/..."), Windows drive ("C:/...", "C:\..."), and UNC ("\\...")
+// paths untouched.
+func shellExpandRemotePath(varName, tildeValue string) string {
+	if tildeValue == "" {
+		tildeValue = `"$HOME"`
+	}
+	return fmt.Sprintf(
+		`case "$%s" in ''|'~'|'~/'|'~\') %s=%s;; '~/'*|'~\'*) %s="$HOME/${%s#??}";; /*|[A-Za-z]:/*|[A-Za-z]:\\*|\\\\*) ;; *) %s="$HOME/$%s";; esac`,
+		varName, varName, tildeValue, varName, varName, varName, varName,
+	)
+}
+
+// ResolveLocalIdentityFile resolves a local SSH IdentityFile path. Leading
+// "~"/"~/"/"~\" is expanded against the user's home directory, and relative
+// paths are resolved exclusively under ~/.ssh and $HOME (never process CWD),
+// requiring existing matches to be non-directory files.
+func ResolveLocalIdentityFile(p string) string {
 	p = expandLocalHome(strings.TrimSpace(p))
 	if p == "" || filepath.IsAbs(p) {
 		return p
 	}
-	if _, err := os.Stat(p); err == nil {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
 		return p
 	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		inHome := filepath.Join(home, p)
-		if _, err := os.Stat(inHome); err == nil {
-			return inHome
-		}
-		inSSH := filepath.Join(home, ".ssh", p)
-		if _, err := os.Stat(inSSH); err == nil {
-			return inSSH
-		}
+	inSSH := filepath.Join(home, ".ssh", p)
+	if fi, err := os.Stat(inSSH); err == nil && !fi.IsDir() {
+		return inSSH
+	}
+	inHome := filepath.Join(home, p)
+	if fi, err := os.Stat(inHome); err == nil && !fi.IsDir() {
 		return inHome
 	}
-	return p
+	if !strings.ContainsAny(p, `/\`) && p != "." && p != ".." {
+		return inSSH
+	}
+	return inHome
 }
 
 func expandLocalHome(p string) string {
@@ -204,7 +317,11 @@ func expandLocalHome(p string) string {
 			if p == "~" {
 				return home
 			}
-			return filepath.Join(home, p[2:])
+			rest := p[2:]
+			if strings.HasPrefix(p, `~\`) {
+				rest = filepath.FromSlash(strings.ReplaceAll(rest, `\`, "/"))
+			}
+			return filepath.Join(home, rest)
 		}
 	}
 	return p
