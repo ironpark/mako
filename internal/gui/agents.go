@@ -51,6 +51,14 @@ type agentDraft struct {
 	// Sandbox is the workspace sandbox sessions run in: "" for none (agent)
 	// or the agent's (profile), "workspace", or "off" (profile).
 	Sandbox string
+	// Protocol selects how Mako communicates with the agent: "" (PTY) or "acp".
+	Protocol string
+	// ACPVersion, ACPAllowFS, ACPAllowTerminal, and ACPAuthMethod configure
+	// ACP agents when Protocol is "acp".
+	ACPVersion       string
+	ACPAllowFS       bool
+	ACPAllowTerminal bool
+	ACPAuthMethod    string
 }
 
 // draftAgents lays out cfg's agents for editing: every agent the node can
@@ -74,6 +82,16 @@ func draftAgents(configured map[string]agentspec.Agent) []agentDraft {
 			AllowAgent: a.AgentAllowed(), AllowTemplate: a.TemplateAllowed(),
 			ClaudeCommitSignature: a.Claude.CommitSignature,
 			Sandbox:               strings.TrimSpace(a.Sandbox),
+			Protocol:              strings.ToLower(strings.TrimSpace(a.Protocol)),
+		}
+		if a.ACP != nil {
+			d.ACPVersion = strings.ToLower(strings.TrimSpace(a.ACP.Version))
+			if d.ACPVersion == agentspec.ACPVersionAuto {
+				d.ACPVersion = ""
+			}
+			d.ACPAllowFS = a.ACP.AllowFS
+			d.ACPAllowTerminal = a.ACP.AllowTerminal
+			d.ACPAuthMethod = strings.TrimSpace(a.ACP.AuthMethod)
 		}
 		if d.Sandbox == agentspec.SandboxOff {
 			d.Sandbox = ""
@@ -166,6 +184,25 @@ func applyAgents(rows []agentDraft) (map[string]agentspec.Agent, error) {
 			Yolo:       perm == agentspec.PermissionYOLO,
 			Claude:     agentspec.ClaudeSettings{CommitSignature: r.ClaudeCommitSignature},
 			Sandbox:    strings.TrimSpace(r.Sandbox),
+			Protocol:   strings.ToLower(strings.TrimSpace(r.Protocol)),
+		}
+		if a.IsACP() {
+			ver := strings.ToLower(strings.TrimSpace(r.ACPVersion))
+			if ver == agentspec.ACPVersionAuto {
+				ver = ""
+			}
+			authMethod := strings.TrimSpace(r.ACPAuthMethod)
+			if ver != "" || r.ACPAllowFS || r.ACPAllowTerminal || authMethod != "" {
+				a.ACP = &agentspec.ACPSettings{
+					Version:       ver,
+					AllowFS:       r.ACPAllowFS,
+					AllowTerminal: r.ACPAllowTerminal,
+					AuthMethod:    authMethod,
+				}
+			}
+		}
+		if err := a.ValidateProtocol(); err != nil {
+			return nil, fmt.Errorf(T("%s, protocol: %v"), r.Agent, err)
 		}
 		if a.Sandbox == agentspec.SandboxOff {
 			a.Sandbox = ""
@@ -573,6 +610,9 @@ func agentItem(m *model, open *ggui.StateValue[string], shown ggui.Readable[stri
 	summary := ggui.Reactive(func() ggui.Widget {
 		d := m.agentRow(a.ID)
 		var parts []string
+		if d.Protocol == agentspec.ProtocolACP {
+			parts = append(parts, "ACP")
+		}
 		if d.Model != "" {
 			parts = append(parts, modelName(d.Model))
 		}
@@ -731,6 +771,9 @@ func agentBaseBody(m *model, a agentDraft, mono ggui.TextStyle, showCommand bool
 	}
 	if claudeCtrl := claudeSettingsSection(m, a.ID, a.Agent, a.Agent); claudeCtrl != nil {
 		children = append(children, claudeCtrl)
+	}
+	if showCommand || a.Protocol == agentspec.ProtocolACP {
+		children = append(children, acpProtocolSection(m, a.ID, a.Agent, mono))
 	}
 	children = append(children,
 		sandboxSection(m, a.ID, a.Agent, false),
@@ -1026,6 +1069,90 @@ func claudeSettingsSection(m *model, id int, agentName, target string) ggui.Widg
 		hline(),
 		commitSigSwitch,
 	).Gap(8).Stretch()).
+		Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(10, 12)
+}
+
+// acpProtocolSection chooses between standard PTY execution and Agent Client
+// Protocol (ACP) stdio JSON-RPC, revealing ACP-specific options when selected.
+func acpProtocolSection(m *model, id int, target string, mono ggui.TextStyle) ggui.Widget {
+	protoBind := m.agentField(id, func(d *agentDraft) *string { return &d.Protocol })
+	protoSelect := ui.Select(protoBind).Options([]string{agentspec.ProtocolPTY, agentspec.ProtocolACP}).Format(func(v string) string {
+		if v == agentspec.ProtocolACP {
+			return T("ACP (Agent Client Protocol)")
+		}
+		return T("Terminal (PTY)")
+	}).Name(Tf("%s protocol", target))
+
+	head := widget.Row(
+		widget.Expanded(widget.Column(
+			widget.Text(T("Protocol")).Size(12.5).Weight(ggui.WeightMedium),
+			muted(widget.Text(T("How Mako talks to this agent: interactive terminal (PTY) or structured Agent Client Protocol (ACP) over stdio.")).Size(11.5)),
+		).Gap(2).Stretch()),
+		widget.Box(protoSelect).Width(200),
+	).Gap(10).Align(widget.AlignCenter)
+
+	acpDetails := ggui.Reactive(func() ggui.Widget {
+		if m.agentRow(id).Protocol != agentspec.ProtocolACP {
+			return widget.Box()
+		}
+		verBind := m.agentField(id, func(d *agentDraft) *string { return &d.ACPVersion })
+		verSelect := ui.Select(verBind).Options([]string{"", agentspec.ACPVersion2, agentspec.ACPVersion1}).Format(func(v string) string {
+			switch v {
+			case agentspec.ACPVersion2:
+				return T("ACP v2")
+			case agentspec.ACPVersion1:
+				return T("ACP v1")
+			default:
+				return T("Auto (v2 → v1)")
+			}
+		}).Name(Tf("%s acp version", target))
+
+		verRow := widget.Row(
+			widget.Expanded(widget.Column(
+				widget.Text(T("ACP version")).Size(12).Weight(ggui.WeightMedium),
+				muted(widget.Text(T("Auto negotiates v2 and falls back to v1 automatically.")).Size(11.5)),
+			).Gap(2).Stretch()),
+			widget.Box(verSelect).Width(164),
+		).Gap(10).Align(widget.AlignCenter)
+
+		fsRow := widget.Row(
+			widget.Expanded(widget.Column(
+				widget.Text(T("Allow client file access (v1)")).Size(12).Weight(ggui.WeightMedium),
+				muted(widget.Text(T("Handle ACP v1 fs/read_text_file and fs/write_text_file callbacks inside workspace roots, checked by Mako policies. Off by default.")).Size(11.5)),
+			).Gap(2).Stretch()),
+			ui.Switch(m.agentBoolField(id, func(d *agentDraft) *bool { return &d.ACPAllowFS }), "").
+				Name(Tf("%s acp allow fs", target)),
+		).Gap(10).Align(widget.AlignCenter)
+
+		termRow := widget.Row(
+			widget.Expanded(widget.Column(
+				widget.Text(T("Allow client terminals (v1)")).Size(12).Weight(ggui.WeightMedium),
+				muted(widget.Text(T("Handle ACP v1 terminal/* callbacks, wrapped in the session's workspace sandbox and checked by Mako policies. Off by default.")).Size(11.5)),
+			).Gap(2).Stretch()),
+			ui.Switch(m.agentBoolField(id, func(d *agentDraft) *bool { return &d.ACPAllowTerminal }), "").
+				Name(Tf("%s acp allow terminal", target)),
+		).Gap(10).Align(widget.AlignCenter)
+
+		authRow := compactField(
+			T("ACP auth method"),
+			T("Optional authentication method ID advertised by the ACP agent during initialization."),
+			ui.TextField(m.agentField(id, func(d *agentDraft) *string { return &d.ACPAuthMethod })).
+				Style(mono).Placeholder(T("Optional")).Name(Tf("%s acp auth method", target)),
+		)
+
+		return widget.Column(
+			hline(),
+			verRow,
+			hline(),
+			fsRow,
+			hline(),
+			termRow,
+			hline(),
+			authRow,
+		).Gap(8).Stretch()
+	})
+
+	return widget.Box(widget.Column(head, acpDetails).Gap(8).Stretch()).
 		Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(10, 12)
 }
 
@@ -1372,25 +1499,37 @@ func fastOptionLabel(mode string, isProfile bool) string {
 	}
 }
 
+// isDraftACP reports whether the base agent row for agentName is configured
+// with Protocol == "acp". Reactive.
+func (m *model) isDraftACP(agentName string) bool {
+	for _, r := range m.AgentDraft.Get() {
+		if !r.IsProfile && r.Agent == agentName {
+			return r.Protocol == agentspec.ProtocolACP
+		}
+	}
+	return false
+}
+
 // modelEffortPermissionRow lays out Model, Effort, and Permission (including
 // YOLO) in a single aligned horizontal row.
 func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono ggui.TextStyle, isProfile bool) ggui.Widget {
-	entry, _ := agents.Lookup(rowDraft.Agent)
+	entry, hasDriver := agents.Lookup(rowDraft.Agent)
 	modelFlag, okModel := entry.Driver.(agent.ModelFlag)
-	hasModel := okModel && modelFlag.ModelArgs("x") != nil
+	driverModel := okModel && modelFlag.ModelArgs("x") != nil
 	effortFlag, okEffort := entry.Driver.(agent.EffortFlag)
-	hasEffort := okEffort && effortFlag.EffortArgs("high") != nil
+	driverEffort := okEffort && effortFlag.EffortArgs("high") != nil
 	permFlag, okPerm := entry.Driver.(agent.PermissionFlag)
 	var permModes []string
 	if okPerm {
 		permModes = permFlag.PermissionModes()
 	}
-	_, hasYolo := entry.Driver.(agent.YoloFlag)
-	hasPerm := len(permModes) > 0 || hasYolo
-	if !hasModel && !hasEffort && !hasPerm {
+	_, driverYolo := entry.Driver.(agent.YoloFlag)
+	_, hasCatalog := entry.Driver.(agent.ModelCatalog)
+
+	// Static check for non-ACP built-in agents that expose none of these controls.
+	if hasDriver && !driverModel && !driverEffort && len(permModes) == 0 && !driverYolo && rowDraft.Protocol != agentspec.ProtocolACP {
 		return nil
 	}
-	_, hasCatalog := entry.Driver.(agent.ModelCatalog)
 
 	defaultLabel := T("The agent's default")
 	if isProfile {
@@ -1406,6 +1545,14 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 	}
 
 	return ggui.Reactive(func() ggui.Widget {
+		isACP := m.isDraftACP(rowDraft.Agent)
+		hasModel := driverModel || isACP
+		hasEffort := driverEffort || isACP
+		hasYolo := driverYolo || isACP
+		hasPerm := len(permModes) > 0 || hasYolo
+		if !hasModel && !hasEffort && !hasPerm {
+			return widget.Box()
+		}
 		catalog := m.AgentCatalogs.Get()[rowDraft.Agent]
 		loading := m.AgentCatalogLoading.Get()[rowDraft.Agent]
 		row := m.agentRow(rowDraft.ID)
@@ -1413,7 +1560,7 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 			return widget.Box()
 		}
 		models := catalog
-		if len(models) == 0 {
+		if len(models) == 0 && !isACP {
 			if known, ok := entry.Driver.(agent.Models); ok {
 				efforts := known.Efforts()
 				for _, id := range known.Models() {
@@ -1489,7 +1636,7 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 				ui.Tooltip(widget.Text(T("Model")).Size(12).Color(skin.Muted), hint),
 				widget.Spacer(),
 			}
-			if hasCatalog {
+			if hasCatalog && !isACP {
 				refreshBtn := ui.Tooltip(ui.ButtonOf(icon("refresh-cw").Size(12).Color(skin.Muted), func() {
 					m.loadAgentCatalog(rowDraft.Agent, true)
 				}).Ghost().Pad(2, 4).Radius(5).BindDisabled(ggui.Const(loading)).Name(Tf("Refresh %s models", rowDraft.Agent)), T("Refresh models"))
@@ -1504,31 +1651,37 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 		}
 
 		if hasEffort {
-			effortModel := row.Model
-			if isProfile && effortModel == "" {
-				for _, r := range m.AgentDraft.Get() {
-					if !r.IsProfile && r.Agent == rowDraft.Agent {
-						effortModel = r.Model
-						break
-					}
-				}
-			}
-			efforts := effortChoices(models, effortModel, entry.Driver)
-			if len(efforts) > 0 || row.Effort != "" {
-				options := append([]string{""}, efforts...)
-				if row.Effort != "" && !slices.Contains(options, row.Effort) {
-					options = append(options, row.Effort)
-				}
+			effortHint := T("The reasoning effort its sessions start with, over the agent's default.")
+			effortLabel := widget.Row(ui.Tooltip(widget.Text(T("Effort")).Size(12).Color(skin.Muted), effortHint)).Align(widget.AlignCenter)
+			if isACP {
 				effortBind := m.agentField(rowDraft.ID, func(d *agentDraft) *string { return &d.Effort })
-				effortHint := T("The reasoning effort its sessions start with, over the agent's default.")
-				effortCtrl := ui.Select(effortBind).Options(options).Format(func(s string) string {
-					if s == "" {
-						return defaultLabel
-					}
-					return capitalized(s)
-				}).Name(Tf("%s effort", target))
-				effortLabel := widget.Row(ui.Tooltip(widget.Text(T("Effort")).Size(12).Color(skin.Muted), effortHint)).Align(widget.AlignCenter)
+				effortCtrl := ui.TextField(effortBind).Style(mono).Placeholder(defaultLabel).Name(Tf("%s effort", target))
 				cols = append(cols, widget.Box(fieldCol(effortLabel, effortCtrl)).Width(132))
+			} else {
+				effortModel := row.Model
+				if isProfile && effortModel == "" {
+					for _, r := range m.AgentDraft.Get() {
+						if !r.IsProfile && r.Agent == rowDraft.Agent {
+							effortModel = r.Model
+							break
+						}
+					}
+				}
+				efforts := effortChoices(models, effortModel, entry.Driver)
+				if len(efforts) > 0 || row.Effort != "" {
+					options := append([]string{""}, efforts...)
+					if row.Effort != "" && !slices.Contains(options, row.Effort) {
+						options = append(options, row.Effort)
+					}
+					effortBind := m.agentField(rowDraft.ID, func(d *agentDraft) *string { return &d.Effort })
+					effortCtrl := ui.Select(effortBind).Options(options).Format(func(s string) string {
+						if s == "" {
+							return defaultLabel
+						}
+						return capitalized(s)
+					}).Name(Tf("%s effort", target))
+					cols = append(cols, widget.Box(fieldCol(effortLabel, effortCtrl)).Width(132))
+				}
 			}
 		}
 

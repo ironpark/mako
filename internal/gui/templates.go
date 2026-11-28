@@ -604,7 +604,9 @@ func (h *guiTemplateHost) localAgentInfos() []*protocol.AgentInfo {
 			AllowTemplate: &allowTemplate,
 		}
 		var hasServers, hasPrompter bool
-		if e, ok := agents.Lookup(name); ok {
+		if a.IsACP() {
+			hasServers, hasPrompter = true, true
+		} else if e, ok := agents.Lookup(name); ok {
 			_, hasServers = e.Driver.(agent.Servers)
 			_, hasPrompter = e.Driver.(agent.Prompter)
 		}
@@ -614,6 +616,7 @@ func (h *guiTemplateHost) localAgentInfos() []*protocol.AgentInfo {
 				_, hasPrompter = drv.Driver.(agent.Prompter)
 			}
 		}
+		info.Spawnable = len(a.Command) > 0 && hasServers && hasPrompter && agentMCPEnabled(nil) && allowAgent
 		for _, p := range a.Profiles {
 			y := p.EffectiveYolo(name, a)
 			allowAgent := p.AgentAllowed()
@@ -664,8 +667,17 @@ func (h *guiTemplateHost) Agents(ctx context.Context, agentName string, refresh 
 			AllowAgent:    ai.AllowAgent == nil || ai.GetAllowAgent(),
 			AllowTemplate: ai.AllowTemplate == nil || ai.GetAllowTemplate(),
 		}
-		if a, ok := agentspec.Lookup(name, h.cfgAgents); ok && len(a.Command) > 0 {
-			ae.Command = a.Command[0]
+		if a, ok := agentspec.Lookup(name, h.cfgAgents); ok {
+			if len(a.Command) > 0 {
+				ae.Command = a.Command[0]
+			}
+			if a.IsACP() {
+				ae.SupportsYolo = true
+				ae.SupportsModel = true
+				ae.SupportsEffort = true
+				ae.SupportsOneShot = true
+				ae.SupportsSpawn = true
+			}
 		}
 		if _, ok := agents.As[agent.YoloFlag](name); ok {
 			ae.SupportsYolo = true
