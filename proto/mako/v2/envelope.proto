@@ -236,6 +236,9 @@ message Envelope {
     // Side questions (/btw) asked without interrupting a turn (revision 59).
     AskSideQuestion ask_side_question = 180;
     SideQuestionAnswer side_question_answer = 181;
+
+    // Restart an exited or stopped session in place (revision 60).
+    ResumeSession resume_session = 182;
   }
 }
 

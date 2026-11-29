@@ -512,6 +512,23 @@ func (d *Daemon) handleSleepSession(ctx context.Context, stream *transport.Strea
 	})
 }
 
+// handleResumeSession restarts an exited or stopped session in place, keeping
+// its session ID, saved launch inputs, and native conversation when available.
+func (d *Daemon) handleResumeSession(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
+	return serveWithDirect(d, ctx, stream, env, protocol.TypeSessionInfo, func(r *protocol.ResumeSession) (*protocol.SessionInfo, error) {
+		s, err := d.resumeSession(ctx, r.GetSessionId())
+		if err != nil {
+			return nil, err
+		}
+		info := s.Info()
+		if saved, ok := d.savedEntry(s.ID()); ok {
+			info.ParentSessionId = saved.ParentID
+			info.ParentNodeId = saved.ParentNodeID
+		}
+		return d.withHead(info), nil
+	})
+}
+
 // handleListCommands lists the slash commands a session's agent takes, as
 // its driver finds them on this node and its log names them.
 func (d *Daemon) handleListCommands(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {

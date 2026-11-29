@@ -29,7 +29,12 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = 59
+const Revision = 60
+
+// RevisionResumeSession adds ResumeSession (Envelope 182) to restart an
+// exited or stopped session in place, keeping its ID, saved launch inputs,
+// and native conversation when available.
+const RevisionResumeSession = 60
 
 // RevisionSideQuestion adds AskSideQuestion and SideQuestionAnswer (Envelope
 // 180 and 181) and CapSideQuestion for asking a quick side question (/btw)

@@ -557,6 +557,12 @@ func (c *Client) Sleep(ctx context.Context, req *protocol.SleepSession) (*protoc
 	return request[*protocol.SessionInfo](ctx, c, protocol.TypeSleepSession, req)
 }
 
+// Resume restarts an exited or stopped session in place, keeping its ID and
+// native conversation when available, and returns the session as it is now.
+func (c *Client) Resume(ctx context.Context, req *protocol.ResumeSession) (*protocol.SessionInfo, error) {
+	return request[*protocol.SessionInfo](ctx, c, protocol.TypeResumeSession, req)
+}
+
 // WatchFiles follows the files and folders req names on its node, calling
 // fn with each FilesChanged until ctx ends or the stream does, the first
 // once the node watches; each WatchFiles from more takes req's place.

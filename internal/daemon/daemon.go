@@ -58,6 +58,11 @@ type Daemon struct {
 	// starting are the sessions whose launch is being made ready, each
 	// closed as its start ends; guarded by sessionMu.
 	starting map[string]chan struct{}
+	// sessionCleanups tracks the exit-cleanup goroutine of a session by ID
+	// so an in-place resume waits for the previous process's teardown
+	// (temporary MCP configs, sandbox paths, leased devices) to finish
+	// before launching its replacement. Guarded by sessionMu.
+	sessionCleanups map[string]chan struct{}
 	// sandboxSeeds are the sandboxes sessions about to start for the
 	// first time run in, at least: a rewind's of the session it rewinds.
 	// Guarded by sessionMu; a start takes its own.
@@ -571,6 +576,8 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		return d.handleConfigureAgent(ctx, stream, env)
 	case protocol.TypeSleepSession:
 		return d.handleSleepSession(ctx, stream, env)
+	case protocol.TypeResumeSession:
+		return d.handleResumeSession(ctx, stream, env)
 	case protocol.TypeListAgentModels:
 		return d.handleListAgentModels(ctx, stream, env)
 	case protocol.TypeReadAccountUsage:
