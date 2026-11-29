@@ -352,13 +352,22 @@ func tabbedPage(bv blockView) ggui.Widget {
 	if bv.Accessory != nil {
 		items = append(items, bv.Accessory)
 	}
-	bar := widget.Box(widget.Row(items...).Gap(6).Align(widget.AlignCenter)).
-		Height(tabBarHeight).Pad(0, 6, 0, 12)
-	if bv.hasTools != nil {
-		header := ggui.If(bv.hasTools, func() ggui.Widget {
-			return widget.Column(bar, hline()).Stretch()
-		})
-		return widget.Column(header, widget.Expanded(bv.Body)).Stretch()
+	row := widget.Row(items...).Gap(6).Align(widget.AlignCenter)
+	titleInTools := bv.titleInToolsOf
+	if titleInTools == nil {
+		titleInTools = ggui.Const(bv.TitleInTools)
 	}
-	return widget.Column(bar, hline(), widget.Expanded(bv.Body)).Stretch()
+	header := func() ggui.Widget {
+		if titleInTools.Get() {
+			// The plugin's own toolbar heads its page: room above it
+			// under the tab strip, its sides those of the body's lines
+			// below, and no line between them, the two one header.
+			return widget.Box(row).Height(tabBarHeight+8).Pad(10, 10, 4, 10)
+		}
+		return widget.Column(widget.Box(row).Height(tabBarHeight).Pad(0, 6, 0, 12), hline()).Stretch()
+	}
+	if bv.hasTools != nil {
+		return widget.Column(ggui.If(bv.hasTools, func() ggui.Widget { return ggui.Reactive(header) }), widget.Expanded(bv.Body)).Stretch()
+	}
+	return widget.Column(ggui.Reactive(header), widget.Expanded(bv.Body)).Stretch()
 }
