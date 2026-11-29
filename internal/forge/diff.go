@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/gitstat"
 	"github.com/ironpark/mako/internal/protocol"
@@ -163,4 +164,27 @@ func hunkStart(line string) (old, cur int64) {
 		return n
 	}
 	return num(f[1]), num(f[2])
+}
+
+// CutDiff is the start of a unified diff, at most most bytes of it, cut
+// at the start of a file's diff or else of a hunk's where one falls past
+// its first half; else at a line's end; and whether it was cut.
+func CutDiff(diff string, most int) (string, bool) {
+	if len(diff) <= most {
+		return diff, false
+	}
+	n := max(most, 0)
+	for n > 0 && !utf8.RuneStart(diff[n]) {
+		n--
+	}
+	head := diff[:n]
+	for _, mark := range []string{"\ndiff --git ", "\n@@ "} {
+		if i := strings.LastIndex(head, mark); i > len(head)/2 {
+			return head[:i+1], true
+		}
+	}
+	if i := strings.LastIndexByte(head, '\n'); i > 0 {
+		return head[:i+1], true
+	}
+	return head, true
 }

@@ -12,6 +12,31 @@ import { note, sectionTitle } from "./parts.js";
 // before the rest are summed up.
 const PR_FILES_SHOWN = 4;
 
+// FILE_ROWS bounds the rows of files a pull request's detail shows, its
+// files, those viewed and its guide's together: each row is a few nodes of
+// a tree the window takes 2,000 of at most. What is folded is not built.
+const FILE_ROWS = 200;
+
+// rowBudget is what a detail's renderers take their rows of files from.
+export function rowBudget() {
+  return { left: FILE_ROWS };
+}
+
+// take is as many of list as budget has room for left, taken from it.
+function take(budget, list) {
+  const n = Math.min(list.length, Math.max(budget.left, 0));
+  budget.left -= n;
+  return list.slice(0, n);
+}
+
+function moreRow(ui, t, key, count, onTap) {
+  const opts = { key, size: "small" };
+  if (onTap) opts.onTap = onTap;
+  return ui.row([
+    ui.text(t("{count} more files", { count }), { key: "label", size: "small", tone: "muted", grow: 1 }),
+  ], opts);
+}
+
 // Files -----------------------------------------------------------------------
 
 function fileRow(s, ui, t, n, f, canMark) {
@@ -42,7 +67,7 @@ function fileRow(s, ui, t, n, f, canMark) {
 // renderPrFiles are a pull request's files: those the reader has not
 // viewed first, the first few and the rest summed up, then those viewed,
 // folded. A file a push changed since it was viewed is not viewed again.
-export function renderPrFiles(s, ui, ctx, detail) {
+export function renderPrFiles(s, ui, ctx, detail, budget = rowBudget()) {
   const t = ctx.t;
   const files = Array.isArray(detail.files) ? detail.files : [];
   if (files.length === 0) return [];
@@ -75,18 +100,21 @@ export function renderPrFiles(s, ui, ctx, detail) {
     }));
   }
   const rows = [ui.divider({ key: "files-div" }), sectionTitle(ui, "files-head", t("Files"), files.length, trailing)];
-  const shown = s.allPrFiles ? left.slice(0, 300) : left.slice(0, PR_FILES_SHOWN);
+  const shown = take(budget, s.allPrFiles ? left : left.slice(0, PR_FILES_SHOWN));
   const fileRows = shown.map((f) => fileRow(s, ui, t, n, f, canMark));
   if (left.length > shown.length) {
-    fileRows.push(ui.row([
-      ui.text(t("{count} more files", { count: left.length - shown.length }), { key: "label", size: "small", tone: "muted", grow: 1 }),
-    ], { key: "pr-files-more", size: "small", onTap: ["showAllPrFiles"] }));
+    fileRows.push(moreRow(ui, t, "pr-files-more", left.length - shown.length, s.allPrFiles ? null : ["showAllPrFiles"]));
   }
   if (fileRows.length > 0) rows.push(stack(ui, fileRows, { key: "pr-files" }));
   if (viewed.length > 0) {
-    rows.push(ui.collapsible(t("Viewed {count}", { count: viewed.length }), [
-      stack(ui, viewed.slice(0, 300).map((f) => fileRow(s, ui, t, n, f, canMark)), { key: "pr-viewed-rows" }),
-    ], {
+    // Built only while open.
+    const open = s.viewedOpen === true;
+    const some = open ? take(budget, viewed) : [];
+    const kids = some.map((f) => fileRow(s, ui, t, n, f, canMark));
+    if (open && viewed.length > some.length) kids.push(moreRow(ui, t, "pr-viewed-more", viewed.length - some.length, null));
+    rows.push(ui.collapsible(t("Viewed {count}", { count: viewed.length }), open ? [
+      stack(ui, kids, { key: "pr-viewed-rows" }),
+    ] : [], {
       key: "pr-viewed",
       icon: "check",
       checked: s.viewedOpen === true,
@@ -163,7 +191,8 @@ const KIND_LOOK = {
 // FOLDED are the kinds of section a guide shows folded: skimmed.
 const FOLDED = new Set(["mechanical", "docs", "config"]);
 
-function guideSection(s, ui, t, detail, sec, i) {
+function guideSection(s, ui, t, detail, sec, i, budget) {
+  const open = s.guideOpen && typeof s.guideOpen[String(i)] === "boolean" ? s.guideOpen[String(i)] : !FOLDED.has(sec.kind) && !sec.other;
   const n = Number(detail.item.number) || 0;
   const look = KIND_LOOK[sec.kind] || KIND_LOOK.core;
   const files = new Map((detail.files || []).map((f) => [f.path, f]));
@@ -175,8 +204,9 @@ function guideSection(s, ui, t, detail, sec, i) {
   if (sec.focus && sec.focus.length > 0) {
     kids.push(ui.markdown(sec.focus.map((f) => `- ${f}`).join("\n"), { key: "focus" }));
   }
-  if (sec.files.length > 0) {
-    kids.push(stack(ui, sec.files.slice(0, 100).map((path) => {
+  const some = open ? take(budget, sec.files) : [];
+  if (some.length > 0 || sec.files.length > 0) {
+    const fileRows = some.map((path) => {
       const f = files.get(path) || { path };
       const viewed = f.viewed !== undefined && isViewed(s, n, f);
       const rowKids = [
@@ -185,15 +215,17 @@ function guideSection(s, ui, t, detail, sec, i) {
       ];
       if (files.has(path)) rowKids.push(...countTexts(ui, "n", f.added, f.removed));
       return ui.row(rowKids, { key: safeKey("gf", path), size: "small", gap: 8, onTap: ["openPrFile", path] });
-    }), { key: "files" }));
+    });
+    if (sec.files.length > some.length) fileRows.push(moreRow(ui, t, "files-more", sec.files.length - some.length, null));
+    kids.push(stack(ui, fileRows, { key: "files" }));
   }
   kids.push(ui.row([
     ui.text("", { key: "sp", grow: 1 }),
     ui.button(t("Ask in a session…"), { key: "ask", variant: "ghost", size: "small", icon: "sparkles", onTap: ["askAboutSection", i] }),
   ], { key: "acts", gap: 6 }));
-  const open = s.guideOpen && typeof s.guideOpen[String(i)] === "boolean" ? s.guideOpen[String(i)] : !FOLDED.has(sec.kind) && !sec.other;
   const title = sec.other ? t("Other files") : sec.title;
-  return ui.collapsible(`${i + 1}. ${title}`, [ui.column(kids, { key: "body", gap: 8 })], {
+  // Built only while open.
+  return ui.collapsible(`${i + 1}. ${title}`, open ? [ui.column(kids, { key: "body", gap: 8 })] : [], {
     key: safeKey("gs", `${i}`),
     icon: look.icon,
     tone: look.tone === "muted" ? undefined : look.tone,
@@ -204,7 +236,7 @@ function guideSection(s, ui, t, detail, sec, i) {
 
 // renderGuide is the review guide of the pull request detail shows: being
 // written, failed, or written, at the head it was written at.
-export function renderGuide(s, ui, ctx, detail) {
+export function renderGuide(s, ui, ctx, detail, budget = rowBudget()) {
   const t = ctx.t;
   const n = Number(detail.item && detail.item.number) || 0;
   const g = s.guide && s.guide.pr === n ? s.guide : null;
@@ -248,6 +280,6 @@ export function renderGuide(s, ui, ctx, detail) {
   top.push(ui.row(meta, { key: "guide-meta", gap: 6 }));
   if (rec.guide.summary) top.push(ui.markdown(rec.guide.summary, { key: "guide-summary" }));
   rows.push(ui.card(top, { key: "guide-top", variant: "section", gap: 6 }));
-  rows.push(ui.card(rec.guide.sections.map((sec, i) => guideSection(s, ui, t, detail, sec, i)), { key: "guide-sections", variant: "section", gap: 4 }));
+  rows.push(ui.card(rec.guide.sections.map((sec, i) => guideSection(s, ui, t, detail, sec, i, budget)), { key: "guide-sections", variant: "section", gap: 4 }));
   return rows;
 }

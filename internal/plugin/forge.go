@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/ironpark/mako/internal/forge"
 	"github.com/ironpark/mako/internal/plugin/hostapi"
 	"github.com/ironpark/mako/internal/protocol"
 )
@@ -247,6 +248,7 @@ func (h *host) ForgeView(ctx context.Context, req *hostapi.ForgeServiceViewReque
 		Body:     body,
 		Comments: latestComments(det.GetComments()),
 		Viewer:   det.GetViewer(),
+		Remote:   det.GetRemote(),
 	}
 	for i, f := range det.GetFiles() {
 		if i == maxForgeFiles {
@@ -284,31 +286,20 @@ func (h *host) ForgeDiff(ctx context.Context, req *hostapi.ForgeServiceDiffReque
 	if err != nil {
 		return nil, err
 	}
+	if differ, ok := fa.(ForgeDiffer); ok {
+		diff, truncated, err := differ.Diff(ctx, t, number, most)
+		if err != nil {
+			return nil, err
+		}
+		diff, cut := forge.CutDiff(diff, most)
+		return &hostapi.ForgeServiceDiffResponse{Diff: diff, Truncated: truncated || cut}, nil
+	}
 	diff, err := fa.Run(ctx, t, &protocol.ForgeRun{Root: t.Path, Op: protocol.ForgeOpDiff, Number: number})
 	if err != nil {
 		return nil, err
 	}
-	diff, truncated := cutDiff(diff, most)
+	diff, truncated := forge.CutDiff(diff, most)
 	return &hostapi.ForgeServiceDiffResponse{Diff: diff, Truncated: truncated}, nil
-}
-
-// cutDiff is the start of a unified diff, at most most bytes of it, cut
-// at the start of a file's diff or else of a hunk's where one falls past
-// its first half; else at a line's end; and whether it was cut.
-func cutDiff(diff string, most int) (string, bool) {
-	if len(diff) <= most {
-		return diff, false
-	}
-	head, _ := cut(diff, most)
-	for _, mark := range []string{"\ndiff --git ", "\n@@ "} {
-		if i := strings.LastIndex(head, mark); i > len(head)/2 {
-			return head[:i+1], true
-		}
-	}
-	if i := strings.LastIndexByte(head, '\n'); i > 0 {
-		return head[:i+1], true
-	}
-	return head, true
 }
 
 // checkForgeText refuses text a forge run cannot carry.
@@ -395,11 +386,32 @@ func (h *host) ForgeRun(_ context.Context, req *hostapi.ForgeServiceRunRequest) 
 			return nil, fmt.Errorf("method %q must be \"merge\", \"squash\", or \"rebase\"", req.GetMethod())
 		}
 		run.Method = req.GetMethod()
+		heads := req.GetHeads()
+		for _, h := range heads {
+			if !commitPattern.MatchString(h) {
+				return nil, fmt.Errorf("%q is not a commit", h)
+			}
+		}
+		run.Heads = slices.Clone(heads)
+		if op == protocol.ForgeOpMerge && len(heads) > 1 {
+			return nil, errors.New("pr_merge names one head commit at most")
+		}
 		if op == protocol.ForgeOpMergeStack {
 			nums := req.GetNumbers()
 			if len(nums) == 0 || len(nums) > maxStackBranches {
 				return nil, fmt.Errorf("a stack is 1 to %d pull requests", maxStackBranches)
 			}
+			if len(nums) > 1 && req.GetMethod() != protocol.ForgeMergeCommit {
+				return nil, errors.New("a stack of more than one pull request merges by \"merge\" only")
+			}
+			if len(heads) != len(nums) {
+				return nil, errors.New("stack_merge needs heads, the head commit confirmed of each of numbers")
+			}
+			base := strings.TrimSpace(req.GetBase())
+			if err := checkForgeText("base", base, maxForgeBranch); err != nil || base == "" || strings.HasPrefix(base, "-") {
+				return nil, cmp.Or(err, fmt.Errorf("stack_merge needs base, the branch its bottom merges into, not %q", base))
+			}
+			run.Base = base
 			for _, f := range nums {
 				n, err := forgeNumber(f, false)
 				if err != nil {

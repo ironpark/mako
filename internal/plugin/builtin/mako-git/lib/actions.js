@@ -30,6 +30,7 @@ import {
   pickedCount,
   setBusy,
   setNote,
+  settleBusy,
 } from "./state.js";
 import { buildGitTree, findTreeItem, itemFiles, itemPaths } from "./tree.js";
 
@@ -907,9 +908,7 @@ export function createActions(mako) {
     const job = ev && ev.job ? String(ev.job) : "";
     const meta = (job && s.jobs && s.jobs[job]) || {};
     if (job && s.jobs) delete s.jobs[job];
-    if (!s.jobs || Object.keys(s.jobs).length === 0) {
-      setBusy(s, "");
-    }
+    settleBusy(s);
     if (!ev || !ev.ok) {
       const errText = (ev && ev.error) || "Git operation failed";
       const op = (ev && ev.op) || meta.op || "";

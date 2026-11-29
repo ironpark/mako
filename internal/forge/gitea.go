@@ -145,17 +145,23 @@ func getJSON(ctx context.Context, u, tok string, v any) error {
 
 // call makes a request of an API, its body JSON, and returns the reply's.
 func call(ctx context.Context, method, u, tok string, body any) ([]byte, error) {
+	out, _, err := callStatus(ctx, method, u, tok, body)
+	return out, err
+}
+
+// callStatus is call, saying too the status the API answered with.
+func callStatus(ctx context.Context, method, u, tok string, body any) ([]byte, int, error) {
 	var in io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		in = bytes.NewReader(b)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u, in)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
@@ -166,21 +172,21 @@ func call(ctx context.Context, method, u, tok string, body any) ([]byte, error) 
 	}
 	resp, err := hostClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer resp.Body.Close()
 	out, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if resp.StatusCode >= 300 {
 		var e struct {
 			Message string `json:"message"`
 		}
 		_ = json.Unmarshal(out, &e)
-		return nil, fmt.Errorf("%s answered %s: %s", req.URL.Host, resp.Status, cmp.Or(e.Message, strings.TrimSpace(string(out))))
+		return nil, resp.StatusCode, fmt.Errorf("%s answered %s: %s", req.URL.Host, resp.Status, cmp.Or(e.Message, strings.TrimSpace(string(out))))
 	}
-	return out, nil
+	return out, resp.StatusCode, nil
 }
 
 // api makes a request of the repository's API, at path under it.
@@ -415,7 +421,7 @@ func (g *gitea) view(ctx context.Context, r *protocol.ForgeView) (*protocol.Forg
 	if err != nil {
 		return nil, err
 	}
-	d := &protocol.ForgeDetail{Item: pr.proto(protocol.ForgePR), Body: pr.Body}
+	d := &protocol.ForgeDetail{Item: g.prItem(pr), Body: pr.Body}
 	d.Comments = gComments(comments)
 	// The reviews, and their comments on lines, and the checks of the
 	// head, read side by side.
@@ -535,7 +541,16 @@ func (g *gitea) run(ctx context.Context, r *protocol.ForgeRun) (string, error) {
 	case protocol.ForgeOpBase:
 		return "", g.api(ctx, http.MethodPatch, fmt.Sprintf("/pulls/%d", n), map[string]string{"base": r.GetBase()}, nil)
 	case protocol.ForgeOpMerge:
-		return "", g.api(ctx, http.MethodPost, fmt.Sprintf("/pulls/%d/merge", n), map[string]string{"Do": r.GetMethod()}, nil)
+		body := map[string]string{"Do": r.GetMethod()}
+		if h := r.GetHeads(); len(h) == 1 {
+			body["head_commit_id"] = h[0] // refused if the head has moved since
+		}
+		_, status, err := callStatus(ctx, http.MethodPost, g.apiURL(fmt.Sprintf("/pulls/%d/merge", n)), token(ctx, g.host), body)
+		if err == nil && status == http.StatusCreated {
+			// Put on the merge queue, not merged yet.
+			return mergeQueued, nil
+		}
+		return "", err
 	case protocol.ForgeOpDiff:
 		return g.diff(ctx, r.GetRoot(), n)
 	}

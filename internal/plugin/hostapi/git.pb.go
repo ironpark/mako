@@ -2415,7 +2415,11 @@ type ForgeServiceViewResponse struct {
 	Checks []*ForgeCheckEntry `protobuf:"bytes,8,rep,name=checks,proto3" json:"checks,omitempty"`
 	// viewer is the forge account the node reads it as; "" when the forge
 	// does not tell.
-	Viewer        string `protobuf:"bytes,9,opt,name=viewer,proto3" json:"viewer,omitempty"`
+	Viewer string `protobuf:"bytes,9,opt,name=viewer,proto3" json:"viewer,omitempty"`
+	// remote is the work tree's git remote that fetches from the forge's
+	// repository, as "origin" or "upstream": its remote branches,
+	// "<remote>/<base>", are what a pull request is based on. "" for none.
+	Remote        string `protobuf:"bytes,10,opt,name=remote,proto3" json:"remote,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2513,6 +2517,13 @@ func (x *ForgeServiceViewResponse) GetViewer() string {
 	return ""
 }
 
+func (x *ForgeServiceViewResponse) GetRemote() string {
+	if x != nil {
+		return x.Remote
+	}
+	return ""
+}
+
 // ForgeServiceRunRequest acts on a repository's forge.
 // op is one of: pr_create (pushes the branch checked out and opens a pull
 // request of it into base, with title, body, and draft), pr_checkout (checks
@@ -2525,8 +2536,12 @@ func (x *ForgeServiceViewResponse) GetViewer() string {
 // viewed on the forge, or not), pr_base (moves pull request number onto
 // base), pr_merge (merges pull request number by method: "merge",
 // "squash", or "rebase"), and stack_merge (merges numbers, a stack bottom
-// first, by method, each moved onto the bottom's base before it is
-// merged; it stops at the first the forge refuses).
+// first, each moved onto the bottom's base before it is merged; it stops
+// at the first the forge refuses). A stack of more than one merges by
+// "merge" only: squashing or rebasing a pull request rewrites what the one
+// above it was based on. stack_merge needs base, the branch the bottom
+// was confirmed to merge into, and heads; it checks the whole stack, each
+// based on the branch of the one below, before it changes anything.
 type ForgeServiceRunRequest struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Target *GitTarget             `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
@@ -2546,7 +2561,11 @@ type ForgeServiceRunRequest struct {
 	// method is pr_merge's and stack_merge's.
 	Method string `protobuf:"bytes,12,opt,name=method,proto3" json:"method,omitempty"`
 	// numbers are stack_merge's pull requests, bottom first, at most 16.
-	Numbers       []float64 `protobuf:"fixed64,13,rep,packed,name=numbers,proto3" json:"numbers,omitempty"`
+	Numbers []float64 `protobuf:"fixed64,13,rep,packed,name=numbers,proto3" json:"numbers,omitempty"`
+	// heads are the head commits the person confirmed: pr_merge's pull
+	// request's (optional), or each of stack_merge's numbers in turn
+	// (required). One whose head has moved since is not merged.
+	Heads         []string `protobuf:"bytes,14,rep,name=heads,proto3" json:"heads,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2668,6 +2687,13 @@ func (x *ForgeServiceRunRequest) GetMethod() string {
 func (x *ForgeServiceRunRequest) GetNumbers() []float64 {
 	if x != nil {
 		return x.Numbers
+	}
+	return nil
+}
+
+func (x *ForgeServiceRunRequest) GetHeads() []string {
+	if x != nil {
+		return x.Heads
 	}
 	return nil
 }
@@ -3030,7 +3056,7 @@ const file_mako_plugin_v1_git_proto_rawDesc = "" +
 	"\x06target\x18\x01 \x01(\v2\x19.mako.plugin.v1.GitTargetR\x06target\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x16\n" +
 	"\x06number\x18\x03 \x01(\x01R\x06number\x12\x19\n" +
-	"\bno_files\x18\x04 \x01(\bR\anoFiles\"\xe2\x02\n" +
+	"\bno_files\x18\x04 \x01(\bR\anoFiles\"\xfa\x02\n" +
 	"\x18ForgeServiceViewResponse\x12\x14\n" +
 	"\x05forge\x18\x01 \x01(\tR\x05forge\x12\x10\n" +
 	"\x03ops\x18\x02 \x03(\tR\x03ops\x12\x12\n" +
@@ -3040,7 +3066,9 @@ const file_mako_plugin_v1_git_proto_rawDesc = "" +
 	"\bcomments\x18\x06 \x03(\v2!.mako.plugin.v1.ForgeCommentEntryR\bcomments\x122\n" +
 	"\x05files\x18\a \x03(\v2\x1c.mako.plugin.v1.GitFileEntryR\x05files\x127\n" +
 	"\x06checks\x18\b \x03(\v2\x1f.mako.plugin.v1.ForgeCheckEntryR\x06checks\x12\x16\n" +
-	"\x06viewer\x18\t \x01(\tR\x06viewer\"\xd3\x02\n" +
+	"\x06viewer\x18\t \x01(\tR\x06viewer\x12\x16\n" +
+	"\x06remote\x18\n" +
+	" \x01(\tR\x06remote\"\xe9\x02\n" +
 	"\x16ForgeServiceRunRequest\x121\n" +
 	"\x06target\x18\x01 \x01(\v2\x19.mako.plugin.v1.GitTargetR\x06target\x12\x0e\n" +
 	"\x02op\x18\x02 \x01(\tR\x02op\x12\x16\n" +
@@ -3055,7 +3083,8 @@ const file_mako_plugin_v1_git_proto_rawDesc = "" +
 	" \x01(\bR\x06failed\x12\x14\n" +
 	"\x05paths\x18\v \x03(\tR\x05paths\x12\x16\n" +
 	"\x06method\x18\f \x01(\tR\x06method\x12\x18\n" +
-	"\anumbers\x18\r \x03(\x01R\anumbers\"v\n" +
+	"\anumbers\x18\r \x03(\x01R\anumbers\x12\x14\n" +
+	"\x05heads\x18\x0e \x03(\tR\x05heads\"v\n" +
 	"\x17ForgeServiceDiffRequest\x121\n" +
 	"\x06target\x18\x01 \x01(\v2\x19.mako.plugin.v1.GitTargetR\x06target\x12\x16\n" +
 	"\x06number\x18\x02 \x01(\x01R\x06number\x12\x10\n" +

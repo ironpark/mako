@@ -18,7 +18,7 @@ import { ago, shortHash } from "../i18n.js";
 import { stackPlaces } from "../review.js";
 import { safeKey, sanitizeText, stack } from "../state.js";
 import { note, sectionTitle } from "./parts.js";
-import { renderGuide, renderPrFiles, renderStack } from "./review.js";
+import { renderGuide, renderPrFiles, renderStack, rowBudget } from "./review.js";
 
 function makeContextMenu(ui, key, items) {
   if (typeof ui.contextMenu === "function") return ui.contextMenu(key, items);
@@ -426,10 +426,11 @@ function renderItem(s, ui, ctx) {
     }
 
     if (it.kind === "pr") {
-      rows.push(...renderGuide(s, ui, ctx, detail));
+      const budget = rowBudget();
+      rows.push(...renderGuide(s, ui, ctx, detail, budget));
       const st = prStack(s);
       if (st) rows.push(...renderStack(s, ui, ctx, detail, st));
-      rows.push(...renderPrFiles(s, ui, ctx, detail));
+      rows.push(...renderPrFiles(s, ui, ctx, detail, budget));
     }
 
     // The description follows what is checked and changed, open while it

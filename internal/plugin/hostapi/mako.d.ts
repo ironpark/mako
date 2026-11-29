@@ -1402,6 +1402,12 @@ export interface ForgeServiceViewResponse {
    * does not tell.
    */
   viewer?: string;
+  /**
+   * remote is the work tree's git remote that fetches from the forge's
+   * repository, as "origin" or "upstream": its remote branches,
+   * "<remote>/<base>", are what a pull request is based on. "" for none.
+   */
+  remote?: string;
 }
 
 /**
@@ -1417,8 +1423,12 @@ export interface ForgeServiceViewResponse {
  * viewed on the forge, or not), pr_base (moves pull request number onto
  * base), pr_merge (merges pull request number by method: "merge",
  * "squash", or "rebase"), and stack_merge (merges numbers, a stack bottom
- * first, by method, each moved onto the bottom's base before it is
- * merged; it stops at the first the forge refuses).
+ * first, each moved onto the bottom's base before it is merged; it stops
+ * at the first the forge refuses). A stack of more than one merges by
+ * "merge" only: squashing or rebasing a pull request rewrites what the one
+ * above it was based on. stack_merge needs base, the branch the bottom
+ * was confirmed to merge into, and heads; it checks the whole stack, each
+ * based on the branch of the one below, before it changes anything.
  */
 export interface ForgeServiceRunRequest {
   target?: GitTarget | null;
@@ -1439,6 +1449,12 @@ export interface ForgeServiceRunRequest {
   method?: string;
   /** numbers are stack_merge's pull requests, bottom first, at most 16. */
   numbers?: number[];
+  /**
+   * heads are the head commits the person confirmed: pr_merge's pull
+   * request's (optional), or each of stack_merge's numbers in turn
+   * (required). One whose head has moved since is not merged.
+   */
+  heads?: string[];
 }
 
 /** ForgeServiceDiffRequest asks for a pull request's change. */

@@ -2,6 +2,7 @@ package builtin_test
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -21,7 +22,11 @@ import (
 // s2 on s1 and s3 on s2, the middle one's files viewed in part.
 type reviewForge struct {
 	fakeForge
-	head string // the commit pull request 52's head is at, here
+	head    string            // the commit pull request 52's head is at, here
+	viewed  map[string]string // files' viewed state since marked
+	dismiss bool              // a file marked viewed is pushed to at once
+	many    int               // files more, all viewed
+	fetched chan struct{}     // when set, a pr_fetch waits on it
 }
 
 func (f *reviewForge) stack() []*protocol.ForgeItem {
@@ -47,22 +52,49 @@ func (f *reviewForge) List(_ context.Context, _ plugin.GitTarget, req *protocol.
 
 func (f *reviewForge) View(_ context.Context, _ plugin.GitTarget, req *protocol.ForgeView) (*protocol.ForgeDetail, error) {
 	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.views++
-	f.mu.Unlock()
-	return &protocol.ForgeDetail{Forge: "github", Ops: reviewOps, Item: f.stack()[1], Body: "Wires the shapes in.",
-		Files: []*protocol.GitFile{
-			{Path: "shapes.go", Status: "modified", Added: 10, Removed: 2, Viewed: "VIEWED"},
-			{Path: "panel.go", Status: "modified", Added: 40, Removed: 5, Viewed: "DISMISSED"},
-			{Path: "panel_test.go", Status: "added", Added: 30, Viewed: "UNVIEWED"},
-		}}, nil
+	files := []*protocol.GitFile{
+		{Path: "shapes.go", Status: "modified", Added: 10, Removed: 2, Viewed: "VIEWED"},
+		{Path: "panel.go", Status: "modified", Added: 40, Removed: 5, Viewed: "DISMISSED"},
+		{Path: "panel_test.go", Status: "added", Added: 30, Viewed: "UNVIEWED"},
+	}
+	for i := range f.many {
+		files = append(files, &protocol.GitFile{Path: fmt.Sprintf("gen/file%03d.go", i), Status: "added", Added: 1, Viewed: "VIEWED"})
+	}
+	for _, file := range files {
+		if v, ok := f.viewed[file.Path]; ok {
+			file.Viewed = v
+		}
+	}
+	return &protocol.ForgeDetail{Forge: "github", Ops: reviewOps, Item: f.stack()[1], Body: "Wires the shapes in.", Remote: "origin", Files: files}, nil
 }
 
 func (f *reviewForge) Run(_ context.Context, _ plugin.GitTarget, req *protocol.ForgeRun) (string, error) {
 	f.mu.Lock()
 	f.runs = append(f.runs, req)
+	if op := req.GetOp(); op == protocol.ForgeOpViewed || op == protocol.ForgeOpUnviewed {
+		if f.viewed == nil {
+			f.viewed = map[string]string{}
+		}
+		for _, p := range req.GetPaths() {
+			switch {
+			case op == protocol.ForgeOpUnviewed:
+				f.viewed[p] = "UNVIEWED"
+			case f.dismiss:
+				f.viewed[p] = "DISMISSED"
+			default:
+				f.viewed[p] = "VIEWED"
+			}
+		}
+	}
+	wait := f.fetched
 	f.mu.Unlock()
 	switch req.GetOp() {
 	case protocol.ForgeOpFetchPR:
+		if wait != nil {
+			<-wait
+		}
 		return f.head, nil
 	case protocol.ForgeOpDiff:
 		return "diff --git a/panel.go b/panel.go\n+func Panel() {}\n", nil
@@ -235,19 +267,19 @@ func TestSourceControlReviewsAPullRequest(t *testing.T) {
 		return findNode(n, func(x *protocol.UiNode) bool { return strings.Contains(x.GetText(), "The stack is up to date.") }) != nil
 	})
 
-	// Merging up to here merges the two below and this, by the way chosen.
+	// Merging up to here merges the one below and this by merge commits,
+	// as confirmed: their heads, into main.
 	r.sendEvent(scope, findByKeySuffix(tree, "stack-merge").GetId(), protocol.UiTap, "", nil)
 	tree = w.until("the merge's question", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
 		d := findByKeySuffix(n, "git-dialog")
 		return d != nil && d.GetText() == "Merge 2 pull requests?"
 	})
-	r.sendEvent(scope, findByKeySuffix(tree, "merge-method").GetId(), protocol.UiChange, "Squash", nil)
-	tree = w.until("squash chosen", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
-		m := findByKeySuffix(n, "merge-method")
-		return m != nil && m.GetValue() == "Squash"
-	})
+	if findByKeySuffix(tree, "merge-method") != nil {
+		t.Fatal("a stack's merge offers to squash or rebase")
+	}
 	r.sendEvent(scope, findByKeySuffix(tree, "dlg-submit").GetId(), protocol.UiTap, "", nil)
-	if run := waitRun(t, &ff.fakeForge, protocol.ForgeOpMergeStack); !slices.Equal(run.GetNumbers(), []int64{51, 52}) || run.GetMethod() != "squash" {
+	if run := waitRun(t, &ff.fakeForge, protocol.ForgeOpMergeStack); !slices.Equal(run.GetNumbers(), []int64{51, 52}) || run.GetMethod() != "merge" ||
+		!slices.Equal(run.GetHeads(), []string{"aaaa111", ff.head}) || run.GetBase() != "main" {
 		t.Fatalf("stack_merge = %+v", run)
 	}
 
@@ -301,5 +333,73 @@ func TestSourceControlReviewsAPullRequest(t *testing.T) {
 	done = r.sendEvent(scope, ask.GetId(), protocol.UiTap, "", nil)
 	if o := done.GetOpen(); len(o) != 1 || o[0].GetKind() != "draft_message" || !strings.Contains(o[0].GetText(), "## The panel's new state") {
 		t.Fatalf("ask intents = %+v", o)
+	}
+}
+
+// A pull request's guide cancelled as its head is fetched is not asked for;
+// a file pushed to as it was marked viewed shows changed since; and a pull
+// request of many files viewed shows them in a tree the window takes.
+func TestSourceControlReviewEdges(t *testing.T) {
+	repo, git := initTestRepo(t)
+	ff := &reviewForge{head: strings.TrimSpace(git("rev-parse", "HEAD")), dismiss: true, many: 400, fetched: make(chan struct{})}
+	asks := &guideAsks{}
+	scope := protocol.FolderScope(protocol.LocalScopeNode, repo)
+	r := startReviewRig(t, ff, asks, repo)
+	w := r.watch(scope, "en", plugin.View{Standalone: false})
+	w.until("the panel", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool { return findByKeySuffix(n, "nav") != nil })
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if _, err := r.m.Act(ctx, &protocol.PluginAction{PluginId: "mako-git", Op: protocol.PluginRun, Command: "open", Scope: scope, Value: "pr:52"}); err != nil {
+		t.Fatal(err)
+	}
+	tree := w.until("the pull request", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return rowOf(n, "path", "panel_test.go") != nil
+	})
+
+	// Marked viewed, and pushed to at once: changed since, not viewed.
+	r.sendEvent(scope, findByKeySuffix(rowOf(tree, "path", "panel_test.go"), "vw").GetId(), protocol.UiChange, "on", nil)
+	waitRun(t, &ff.fakeForge, protocol.ForgeOpViewed)
+	w.until("the file changed since it was viewed", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		row := rowOf(n, "path", "panel_test.go")
+		box := findByKeySuffix(row, "vw")
+		return box != nil && box.GetCheck() == "off" && findByKindAndText(row, "pill", "Changed since viewed") != nil
+	})
+
+	// The viewed files, opened, show as many as the tree has room for.
+	tree = w.until("the viewed files", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool { return findByKeySuffix(n, "pr-viewed") != nil })
+	r.sendEvent(scope, findByKeySuffix(tree, "pr-viewed").GetId(), protocol.UiChange, "true", nil)
+	tree = w.until("the viewed files opened", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "pr-viewed-more") != nil
+	})
+	rows := 0
+	findNode(tree, func(n *protocol.UiNode) bool {
+		if strings.Contains(n.GetId(), "/pf-") && n.GetKind() == "row" {
+			rows++
+		}
+		return false
+	})
+	if rows == 0 || rows > 200 {
+		t.Fatalf("%d rows of files", rows)
+	}
+
+	// The guide cancelled as the head is fetched: no agent is asked.
+	r.sendEvent(scope, findByKeySuffix(tree, "act-guide").GetId(), protocol.UiTap, "", nil)
+	waitRun(t, &ff.fakeForge, protocol.ForgeOpFetchPR)
+	tree = w.until("the guide being written", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "guide-busy") != nil
+	})
+	stop := findNode(tree, func(n *protocol.UiNode) bool { return strings.HasSuffix(n.GetId(), "/guide-busy-row/cancel") })
+	r.sendEvent(scope, stop.GetId(), protocol.UiTap, "", nil)
+	w.until("the guide cancelled", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "guide-busy") == nil
+	})
+	close(ff.fetched)
+	w.until("the fetch done", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		b := findByKeySuffix(n, "act-guide")
+		return b != nil && !b.GetDisabled()
+	})
+	time.Sleep(300 * time.Millisecond)
+	if info := r.waitPlugin("mako-git", func(*protocol.PluginInfo) bool { return true }); info.GetAgentAsk() != nil || len(asks.questions()) > 0 {
+		t.Fatalf("an agent was asked for a guide cancelled: %+v", info.GetAgentAsk())
 	}
 }

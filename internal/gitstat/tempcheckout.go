@@ -3,6 +3,7 @@ package gitstat
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"time"
@@ -32,9 +33,13 @@ func TempCheckout(ctx context.Context, root, commit string) (dir string, remove 
 		// Not the asker's context, which may be done already.
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		_, _ = gitOut(ctx, root, nil, "worktree", "remove", "--force", dir)
+		// Only this work tree's: a prune would take away too what git
+		// keeps of others whose folders are gone a while, on a drive not
+		// plugged in, say.
+		if _, err := gitOut(ctx, root, nil, "worktree", "remove", "--force", dir); err != nil {
+			slog.Warn("cannot remove a temporary checkout", "dir", dir, "err", err)
+		}
 		_ = os.RemoveAll(dir)
-		_, _ = gitOut(ctx, root, nil, "worktree", "prune")
 	}
 	return dir, remove, nil
 }

@@ -1127,8 +1127,11 @@ func (x *GitRun) GetBranches() []string {
 
 // GitResult answers GitRun: what git printed.
 type GitResult struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Output        string                 `protobuf:"bytes,1,opt,name=output,proto3" json:"output,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Output string                 `protobuf:"bytes,1,opt,name=output,proto3" json:"output,omitempty"`
+	// truncated says a pr_diff's output was cut at ForgeRun.max
+	// (revision 58).
+	Truncated     bool `protobuf:"varint,2,opt,name=truncated,proto3" json:"truncated,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1168,6 +1171,13 @@ func (x *GitResult) GetOutput() string {
 		return x.Output
 	}
 	return ""
+}
+
+func (x *GitResult) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
 }
 
 var File_mako_v2_git_proto protoreflect.FileDescriptor
@@ -1268,9 +1278,10 @@ const file_mako_v2_git_proto_rawDesc = "" +
 	"\x06rebase\x18\f \x01(\bR\x06rebase\x12\x14\n" +
 	"\x05force\x18\r \x01(\bR\x05force\x12\x10\n" +
 	"\x03tag\x18\x0e \x01(\tR\x03tag\x12\x1a\n" +
-	"\bbranches\x18\x0f \x03(\tR\bbranches\"#\n" +
+	"\bbranches\x18\x0f \x03(\tR\bbranches\"A\n" +
 	"\tGitResult\x12\x16\n" +
-	"\x06output\x18\x01 \x01(\tR\x06outputB,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
+	"\x06output\x18\x01 \x01(\tR\x06output\x12\x1c\n" +
+	"\ttruncated\x18\x02 \x01(\bR\ttruncatedB,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
 
 var (
 	file_mako_v2_git_proto_rawDescOnce sync.Once

@@ -80,6 +80,13 @@ export function setBusy(s, label) {
   s.busy = String(label || "");
 }
 
+// settleBusy ends the panel's spinner once no job it waits on is left: the
+// quiet ones, as a file marked viewed, it never waited on.
+export function settleBusy(s) {
+  const jobs = s.jobs && typeof s.jobs === "object" ? Object.values(s.jobs) : [];
+  if (!jobs.some((j) => j && !j.quiet)) setBusy(s, "");
+}
+
 export function setNote(s, text, err = false, authRetry = null) {
   s.note = { text: String(text || ""), err: Boolean(err), authRetry: authRetry || null };
 }

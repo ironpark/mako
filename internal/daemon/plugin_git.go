@@ -1032,9 +1032,23 @@ func (f daemonForgeHost) View(ctx context.Context, t plugin.GitTarget, req *prot
 	return forward[*protocol.ForgeDetail](ctx, d, protocol.TypeForgeView, r)
 }
 
+var _ plugin.ForgeDiffer = daemonForgeHost{}
+
+// Diff reads pull request number's diff, cut at most bytes where it is
+// served, locally or on the work tree's node.
+func (f daemonForgeHost) Diff(ctx context.Context, t plugin.GitTarget, number int64, most int) (string, bool, error) {
+	res, err := f.run(ctx, t, &protocol.ForgeRun{Op: protocol.ForgeOpDiff, Number: number, Max: int64(most)})
+	return res.GetOutput(), res.GetTruncated(), err
+}
+
 // Run acts on the forge of the work tree at t, locally or forwarded to its
 // node, and answers with what the forge said.
 func (f daemonForgeHost) Run(ctx context.Context, t plugin.GitTarget, req *protocol.ForgeRun) (string, error) {
+	res, err := f.run(ctx, t, req)
+	return res.GetOutput(), err
+}
+
+func (f daemonForgeHost) run(ctx context.Context, t plugin.GitTarget, req *protocol.ForgeRun) (*protocol.GitResult, error) {
 	d := f.d
 	r := proto.CloneOf(req)
 	r.Root = t.Path
@@ -1049,5 +1063,5 @@ func (f daemonForgeHost) Run(ctx context.Context, t plugin.GitTarget, req *proto
 		r.NodeId = t.Node
 		res, err = forward[*protocol.GitResult](ctx, d, protocol.TypeForgeRun, r)
 	}
-	return res.GetOutput(), err
+	return res, err
 }

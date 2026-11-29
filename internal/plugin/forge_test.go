@@ -196,6 +196,11 @@ func TestForgeReviewOperations(t *testing.T) {
 		{Target: target, Op: protocol.ForgeOpMergeStack, Method: "merge"},
 		{Target: target, Op: protocol.ForgeOpMergeStack, Method: "merge", Numbers: []float64{1, 1.5}},
 		{Target: target, Op: protocol.ForgeOpMergeStack, Method: "merge", Numbers: make([]float64, maxStackBranches+1)},
+		{Target: target, Op: protocol.ForgeOpMergeStack, Method: "squash", Base: "main", Numbers: []float64{3, 4}, Heads: []string{"aaaaaaa", "bbbbbbb"}},
+		{Target: target, Op: protocol.ForgeOpMergeStack, Method: "merge", Numbers: []float64{3, 4}, Heads: []string{"aaaaaaa", "bbbbbbb"}},
+		{Target: target, Op: protocol.ForgeOpMergeStack, Method: "merge", Base: "main", Numbers: []float64{3, 4}, Heads: []string{"aaaaaaa"}},
+		{Target: target, Op: protocol.ForgeOpMerge, Number: 7, Method: "merge", Heads: []string{"not a commit"}},
+		{Target: target, Op: protocol.ForgeOpMerge, Number: 7, Method: "merge", Heads: []string{"aaaaaaa", "bbbbbbb"}},
 	} {
 		if _, err := h.ForgeRun(ctx, bad); err == nil {
 			t.Errorf("ran %+v", bad)
@@ -204,14 +209,15 @@ func TestForgeReviewOperations(t *testing.T) {
 	for _, ok := range []*hostapi.ForgeServiceRunRequest{
 		{Target: target, Op: protocol.ForgeOpViewed, Number: 7, Paths: []string{"a.go", "b.go"}, Base: "ignored"},
 		{Target: target, Op: protocol.ForgeOpBase, Number: 8, Base: " main "},
-		{Target: target, Op: protocol.ForgeOpMergeStack, Number: 3, Method: "squash", Numbers: []float64{3, 4, 1 << 40}},
+		{Target: target, Op: protocol.ForgeOpMergeStack, Number: 3, Method: "merge", Base: "main", Numbers: []float64{3, 4, 1 << 40}, Heads: []string{"aaaaaaa", "bbbbbbb", "ccccccc"}},
+		{Target: target, Op: protocol.ForgeOpMerge, Number: 9, Method: "squash", Heads: []string{"ddddddd"}},
 	} {
 		if _, err := h.ForgeRun(ctx, ok); err != nil {
 			t.Fatalf("%s: %v", ok.GetOp(), err)
 		}
 	}
 	byOp := map[string]*protocol.ForgeRun{}
-	for _, r := range ff.waitRuns(t, 3) {
+	for _, r := range ff.waitRuns(t, 4) {
 		byOp[r.GetOp()] = r
 	}
 	if r := byOp[protocol.ForgeOpViewed]; strings.Join(r.GetPaths(), ",") != "a.go,b.go" || r.GetNumber() != 7 || r.GetBase() != "" {
@@ -220,8 +226,12 @@ func TestForgeReviewOperations(t *testing.T) {
 	if r := byOp[protocol.ForgeOpBase]; r.GetBase() != "main" {
 		t.Fatalf("pr_base ran as %+v", r)
 	}
-	if r := byOp[protocol.ForgeOpMergeStack]; r.GetNumber() != 0 || r.GetMethod() != "squash" || !slices.Equal(r.GetNumbers(), []int64{3, 4, 1 << 40}) {
+	if r := byOp[protocol.ForgeOpMergeStack]; r.GetNumber() != 0 || r.GetMethod() != "merge" || r.GetBase() != "main" ||
+		!slices.Equal(r.GetNumbers(), []int64{3, 4, 1 << 40}) || !slices.Equal(r.GetHeads(), []string{"aaaaaaa", "bbbbbbb", "ccccccc"}) {
 		t.Fatalf("stack_merge ran as %+v", r)
+	}
+	if r := byOp[protocol.ForgeOpMerge]; r.GetNumber() != 9 || !slices.Equal(r.GetHeads(), []string{"ddddddd"}) {
+		t.Fatalf("pr_merge ran as %+v", r)
 	}
 
 	ff.diff = "diff --git a/a b/a\n" + strings.Repeat("+a\n", 400) + "diff --git a/b b/b\n" + strings.Repeat("+b\n", 400)

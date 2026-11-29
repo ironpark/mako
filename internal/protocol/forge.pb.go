@@ -463,7 +463,11 @@ type ForgeDetail struct {
 	Ops      []string               `protobuf:"bytes,8,rep,name=ops,proto3" json:"ops,omitempty"`           // the forge_run operations it can do
 	// viewer is the account the forge answered for, as a pull request's
 	// comments name it; "" when the forge does not tell.
-	Viewer        string `protobuf:"bytes,9,opt,name=viewer,proto3" json:"viewer,omitempty"`
+	Viewer string `protobuf:"bytes,9,opt,name=viewer,proto3" json:"viewer,omitempty"`
+	// remote is the work tree's git remote that fetches from the forge's
+	// repository, whose branches a pull request's base and head are; "" for
+	// none (revision 58).
+	Remote        string `protobuf:"bytes,10,opt,name=remote,proto3" json:"remote,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -557,6 +561,13 @@ func (x *ForgeDetail) GetOps() []string {
 func (x *ForgeDetail) GetViewer() string {
 	if x != nil {
 		return x.Viewer
+	}
+	return ""
+}
+
+func (x *ForgeDetail) GetRemote() string {
+	if x != nil {
+		return x.Remote
 	}
 	return ""
 }
@@ -753,11 +764,13 @@ type ForgeRun struct {
 	Number int64                  `protobuf:"varint,4,opt,name=number,proto3" json:"number,omitempty"` // the pull request, issue or run acted on
 	Title  string                 `protobuf:"bytes,5,opt,name=title,proto3" json:"title,omitempty"`
 	Body   string                 `protobuf:"bytes,6,opt,name=body,proto3" json:"body,omitempty"`
-	Base   string                 `protobuf:"bytes,7,opt,name=base,proto3" json:"base,omitempty"` // a new pull request's base branch
-	Draft  bool                   `protobuf:"varint,8,opt,name=draft,proto3" json:"draft,omitempty"`
-	Review string                 `protobuf:"bytes,9,opt,name=review,proto3" json:"review,omitempty"`   // approve, request_changes or comment
-	Kind   string                 `protobuf:"bytes,10,opt,name=kind,proto3" json:"kind,omitempty"`      // pr or issue, which a comment goes on
-	Failed bool                   `protobuf:"varint,11,opt,name=failed,proto3" json:"failed,omitempty"` // a run is run again for its failed jobs only
+	// base is a new pull request's base branch, pr_base's new one, or the
+	// branch a stack_merge's bottom was confirmed to merge into.
+	Base   string `protobuf:"bytes,7,opt,name=base,proto3" json:"base,omitempty"`
+	Draft  bool   `protobuf:"varint,8,opt,name=draft,proto3" json:"draft,omitempty"`
+	Review string `protobuf:"bytes,9,opt,name=review,proto3" json:"review,omitempty"`   // approve, request_changes or comment
+	Kind   string `protobuf:"bytes,10,opt,name=kind,proto3" json:"kind,omitempty"`      // pr or issue, which a comment goes on
+	Failed bool   `protobuf:"varint,11,opt,name=failed,proto3" json:"failed,omitempty"` // a run is run again for its failed jobs only
 	// paths are the files of pull request number a file_viewed or
 	// file_unviewed marks (revision 58).
 	Paths []string `protobuf:"bytes,12,rep,name=paths,proto3" json:"paths,omitempty"`
@@ -766,7 +779,14 @@ type ForgeRun struct {
 	// numbers are a stack_merge's pull requests, bottom first: each merged
 	// into the bottom's base in turn, those above it moved onto that base
 	// first (revision 58).
-	Numbers       []int64 `protobuf:"varint,14,rep,packed,name=numbers,proto3" json:"numbers,omitempty"`
+	Numbers []int64 `protobuf:"varint,14,rep,packed,name=numbers,proto3" json:"numbers,omitempty"`
+	// heads are the head commits the reader confirmed: pr_merge's pull
+	// request's, or each of a stack_merge's numbers in turn. One whose head
+	// has moved since is not merged (revision 58).
+	Heads []string `protobuf:"bytes,15,rep,name=heads,proto3" json:"heads,omitempty"`
+	// max bounds the bytes of a pr_diff's diff, cut at a file's or a hunk's
+	// start where it can be; 0 for no bound (revision 58).
+	Max           int64 `protobuf:"varint,16,opt,name=max,proto3" json:"max,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -899,6 +919,20 @@ func (x *ForgeRun) GetNumbers() []int64 {
 	return nil
 }
 
+func (x *ForgeRun) GetHeads() []string {
+	if x != nil {
+		return x.Heads
+	}
+	return nil
+}
+
+func (x *ForgeRun) GetMax() int64 {
+	if x != nil {
+		return x.Max
+	}
+	return 0
+}
+
 var File_mako_v2_forge_proto protoreflect.FileDescriptor
 
 const file_mako_v2_forge_proto_rawDesc = "" +
@@ -942,7 +976,7 @@ const file_mako_v2_forge_proto_rawDesc = "" +
 	"\x04root\x18\x02 \x01(\tR\x04root\x12\x12\n" +
 	"\x04kind\x18\x03 \x01(\tR\x04kind\x12\x16\n" +
 	"\x06number\x18\x04 \x01(\x03R\x06number\x12\x19\n" +
-	"\bno_files\x18\x05 \x01(\bR\anoFiles\"\xa5\x02\n" +
+	"\bno_files\x18\x05 \x01(\bR\anoFiles\"\xbd\x02\n" +
 	"\vForgeDetail\x12&\n" +
 	"\x04item\x18\x01 \x01(\v2\x12.mako.v2.ForgeItemR\x04item\x12\x12\n" +
 	"\x04body\x18\x02 \x01(\tR\x04body\x121\n" +
@@ -952,7 +986,9 @@ const file_mako_v2_forge_proto_rawDesc = "" +
 	"\x04none\x18\x06 \x01(\bR\x04none\x12\x14\n" +
 	"\x05forge\x18\a \x01(\tR\x05forge\x12\x10\n" +
 	"\x03ops\x18\b \x03(\tR\x03ops\x12\x16\n" +
-	"\x06viewer\x18\t \x01(\tR\x06viewer\"\xde\x01\n" +
+	"\x06viewer\x18\t \x01(\tR\x06viewer\x12\x16\n" +
+	"\x06remote\x18\n" +
+	" \x01(\tR\x06remote\"\xde\x01\n" +
 	"\fForgeComment\x12\x16\n" +
 	"\x06author\x18\x01 \x01(\tR\x06author\x12\x12\n" +
 	"\x04body\x18\x02 \x01(\tR\x04body\x12.\n" +
@@ -970,7 +1006,7 @@ const file_mako_v2_forge_proto_rawDesc = "" +
 	"\n" +
 	"conclusion\x18\x04 \x01(\tR\n" +
 	"conclusion\x12\x10\n" +
-	"\x03url\x18\x05 \x01(\tR\x03url\"\xbf\x02\n" +
+	"\x03url\x18\x05 \x01(\tR\x03url\"\xe7\x02\n" +
 	"\bForgeRun\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
 	"\x04root\x18\x02 \x01(\tR\x04root\x12\x0e\n" +
@@ -986,7 +1022,9 @@ const file_mako_v2_forge_proto_rawDesc = "" +
 	"\x06failed\x18\v \x01(\bR\x06failed\x12\x14\n" +
 	"\x05paths\x18\f \x03(\tR\x05paths\x12\x16\n" +
 	"\x06method\x18\r \x01(\tR\x06method\x12\x18\n" +
-	"\anumbers\x18\x0e \x03(\x03R\anumbersB,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
+	"\anumbers\x18\x0e \x03(\x03R\anumbers\x12\x14\n" +
+	"\x05heads\x18\x0f \x03(\tR\x05heads\x12\x10\n" +
+	"\x03max\x18\x10 \x01(\x03R\x03maxB,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
 
 var (
 	file_mako_v2_forge_proto_rawDescOnce sync.Once

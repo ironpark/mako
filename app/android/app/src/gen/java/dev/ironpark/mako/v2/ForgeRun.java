@@ -31,6 +31,7 @@ public  final class ForgeRun extends
     paths_ = emptyProtobufList();
     method_ = "";
     numbers_ = emptyLongList();
+    heads_ = emptyProtobufList();
   }
   public static final int NODE_ID_FIELD_NUMBER = 1;
   private java.lang.String nodeId_;
@@ -309,7 +310,8 @@ public  final class ForgeRun extends
   private java.lang.String base_;
   /**
    * <pre>
-   * a new pull request's base branch
+   * base is a new pull request's base branch, pr_base's new one, or the
+   * branch a stack_merge's bottom was confirmed to merge into.
    * </pre>
    *
    * <code>string base = 7 [json_name = "base"];</code>
@@ -321,7 +323,8 @@ public  final class ForgeRun extends
   }
   /**
    * <pre>
-   * a new pull request's base branch
+   * base is a new pull request's base branch, pr_base's new one, or the
+   * branch a stack_merge's bottom was confirmed to merge into.
    * </pre>
    *
    * <code>string base = 7 [json_name = "base"];</code>
@@ -334,7 +337,8 @@ public  final class ForgeRun extends
   }
   /**
    * <pre>
-   * a new pull request's base branch
+   * base is a new pull request's base branch, pr_base's new one, or the
+   * branch a stack_merge's bottom was confirmed to merge into.
    * </pre>
    *
    * <code>string base = 7 [json_name = "base"];</code>
@@ -348,7 +352,8 @@ public  final class ForgeRun extends
   }
   /**
    * <pre>
-   * a new pull request's base branch
+   * base is a new pull request's base branch, pr_base's new one, or the
+   * branch a stack_merge's bottom was confirmed to merge into.
    * </pre>
    *
    * <code>string base = 7 [json_name = "base"];</code>
@@ -359,7 +364,8 @@ public  final class ForgeRun extends
   }
   /**
    * <pre>
-   * a new pull request's base branch
+   * base is a new pull request's base branch, pr_base's new one, or the
+   * branch a stack_merge's bottom was confirmed to merge into.
    * </pre>
    *
    * <code>string base = 7 [json_name = "base"];</code>
@@ -888,6 +894,194 @@ public  final class ForgeRun extends
     numbers_ = emptyLongList();
   }
 
+  public static final int HEADS_FIELD_NUMBER = 15;
+  private com.google.protobuf.Internal.ProtobufList<java.lang.String> heads_;
+  /**
+   * <pre>
+   * heads are the head commits the reader confirmed: pr_merge's pull
+   * request's, or each of a stack_merge's numbers in turn. One whose head
+   * has moved since is not merged (revision 58).
+   * </pre>
+   *
+   * <code>repeated string heads = 15 [json_name = "heads"];</code>
+   * @return A list containing the heads.
+   */
+  @java.lang.Override
+  public java.util.List<java.lang.String> getHeadsList() {
+    return heads_;
+  }
+  /**
+   * <pre>
+   * heads are the head commits the reader confirmed: pr_merge's pull
+   * request's, or each of a stack_merge's numbers in turn. One whose head
+   * has moved since is not merged (revision 58).
+   * </pre>
+   *
+   * <code>repeated string heads = 15 [json_name = "heads"];</code>
+   * @return The count of heads.
+   */
+  @java.lang.Override
+  public int getHeadsCount() {
+    return heads_.size();
+  }
+  /**
+   * <pre>
+   * heads are the head commits the reader confirmed: pr_merge's pull
+   * request's, or each of a stack_merge's numbers in turn. One whose head
+   * has moved since is not merged (revision 58).
+   * </pre>
+   *
+   * <code>repeated string heads = 15 [json_name = "heads"];</code>
+   * @param index The index of the element to return.
+   * @return The heads at the given index.
+   */
+  @java.lang.Override
+  public java.lang.String getHeads(int index) {
+    return heads_.get(index);
+  }
+  /**
+   * <pre>
+   * heads are the head commits the reader confirmed: pr_merge's pull
+   * request's, or each of a stack_merge's numbers in turn. One whose head
+   * has moved since is not merged (revision 58).
+   * </pre>
+   *
+   * <code>repeated string heads = 15 [json_name = "heads"];</code>
+   * @param index The index of the value to return.
+   * @return The bytes of the heads at the given index.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getHeadsBytes(int index) {
+    return com.google.protobuf.ByteString.copyFromUtf8(
+        heads_.get(index));
+  }
+  private void ensureHeadsIsMutable() {
+    com.google.protobuf.Internal.ProtobufList<java.lang.String> tmp =
+        heads_;  if (!tmp.isModifiable()) {
+      heads_ =
+          com.google.protobuf.GeneratedMessageLite.mutableCopy(tmp);
+     }
+  }
+  /**
+   * <pre>
+   * heads are the head commits the reader confirmed: pr_merge's pull
+   * request's, or each of a stack_merge's numbers in turn. One whose head
+   * has moved since is not merged (revision 58).
+   * </pre>
+   *
+   * <code>repeated string heads = 15 [json_name = "heads"];</code>
+   * @param index The index to set the value at.
+   * @param value The heads to set.
+   */
+  private void setHeads(
+      int index, java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+    ensureHeadsIsMutable();
+    heads_.set(index, value);
+  }
+  /**
+   * <pre>
+   * heads are the head commits the reader confirmed: pr_merge's pull
+   * request's, or each of a stack_merge's numbers in turn. One whose head
+   * has moved since is not merged (revision 58).
+   * </pre>
+   *
+   * <code>repeated string heads = 15 [json_name = "heads"];</code>
+   * @param value The heads to add.
+   */
+  private void addHeads(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+    ensureHeadsIsMutable();
+    heads_.add(value);
+  }
+  /**
+   * <pre>
+   * heads are the head commits the reader confirmed: pr_merge's pull
+   * request's, or each of a stack_merge's numbers in turn. One whose head
+   * has moved since is not merged (revision 58).
+   * </pre>
+   *
+   * <code>repeated string heads = 15 [json_name = "heads"];</code>
+   * @param values The heads to add.
+   */
+  private void addAllHeads(
+      java.lang.Iterable<java.lang.String> values) {
+    ensureHeadsIsMutable();
+    com.google.protobuf.AbstractMessageLite.addAll(
+        values, heads_);
+  }
+  /**
+   * <pre>
+   * heads are the head commits the reader confirmed: pr_merge's pull
+   * request's, or each of a stack_merge's numbers in turn. One whose head
+   * has moved since is not merged (revision 58).
+   * </pre>
+   *
+   * <code>repeated string heads = 15 [json_name = "heads"];</code>
+   */
+  private void clearHeads() {
+    heads_ = emptyProtobufList();
+  }
+  /**
+   * <pre>
+   * heads are the head commits the reader confirmed: pr_merge's pull
+   * request's, or each of a stack_merge's numbers in turn. One whose head
+   * has moved since is not merged (revision 58).
+   * </pre>
+   *
+   * <code>repeated string heads = 15 [json_name = "heads"];</code>
+   * @param value The bytes of the heads to add.
+   */
+  private void addHeadsBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    ensureHeadsIsMutable();
+    heads_.add(value.toStringUtf8());
+  }
+
+  public static final int MAX_FIELD_NUMBER = 16;
+  private long max_;
+  /**
+   * <pre>
+   * max bounds the bytes of a pr_diff's diff, cut at a file's or a hunk's
+   * start where it can be; 0 for no bound (revision 58).
+   * </pre>
+   *
+   * <code>int64 max = 16 [json_name = "max"];</code>
+   * @return The max.
+   */
+  @java.lang.Override
+  public long getMax() {
+    return max_;
+  }
+  /**
+   * <pre>
+   * max bounds the bytes of a pr_diff's diff, cut at a file's or a hunk's
+   * start where it can be; 0 for no bound (revision 58).
+   * </pre>
+   *
+   * <code>int64 max = 16 [json_name = "max"];</code>
+   * @param value The max to set.
+   */
+  private void setMax(long value) {
+    
+    max_ = value;
+  }
+  /**
+   * <pre>
+   * max bounds the bytes of a pr_diff's diff, cut at a file's or a hunk's
+   * start where it can be; 0 for no bound (revision 58).
+   * </pre>
+   *
+   * <code>int64 max = 16 [json_name = "max"];</code>
+   */
+  private void clearMax() {
+
+    max_ = 0L;
+  }
+
   public static dev.ironpark.mako.v2.ForgeRun parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -1277,7 +1471,8 @@ public  final class ForgeRun extends
 
     /**
      * <pre>
-     * a new pull request's base branch
+     * base is a new pull request's base branch, pr_base's new one, or the
+     * branch a stack_merge's bottom was confirmed to merge into.
      * </pre>
      *
      * <code>string base = 7 [json_name = "base"];</code>
@@ -1289,7 +1484,8 @@ public  final class ForgeRun extends
     }
     /**
      * <pre>
-     * a new pull request's base branch
+     * base is a new pull request's base branch, pr_base's new one, or the
+     * branch a stack_merge's bottom was confirmed to merge into.
      * </pre>
      *
      * <code>string base = 7 [json_name = "base"];</code>
@@ -1302,7 +1498,8 @@ public  final class ForgeRun extends
     }
     /**
      * <pre>
-     * a new pull request's base branch
+     * base is a new pull request's base branch, pr_base's new one, or the
+     * branch a stack_merge's bottom was confirmed to merge into.
      * </pre>
      *
      * <code>string base = 7 [json_name = "base"];</code>
@@ -1317,7 +1514,8 @@ public  final class ForgeRun extends
     }
     /**
      * <pre>
-     * a new pull request's base branch
+     * base is a new pull request's base branch, pr_base's new one, or the
+     * branch a stack_merge's bottom was confirmed to merge into.
      * </pre>
      *
      * <code>string base = 7 [json_name = "base"];</code>
@@ -1330,7 +1528,8 @@ public  final class ForgeRun extends
     }
     /**
      * <pre>
-     * a new pull request's base branch
+     * base is a new pull request's base branch, pr_base's new one, or the
+     * branch a stack_merge's bottom was confirmed to merge into.
      * </pre>
      *
      * <code>string base = 7 [json_name = "base"];</code>
@@ -1867,6 +2066,195 @@ public  final class ForgeRun extends
       return this;
     }
 
+    /**
+     * <pre>
+     * heads are the head commits the reader confirmed: pr_merge's pull
+     * request's, or each of a stack_merge's numbers in turn. One whose head
+     * has moved since is not merged (revision 58).
+     * </pre>
+     *
+     * <code>repeated string heads = 15 [json_name = "heads"];</code>
+     * @return A list containing the heads.
+     */
+    @java.lang.Override
+    public java.util.List<java.lang.String>
+        getHeadsList() {
+      return java.util.Collections.unmodifiableList(
+          instance.getHeadsList());
+    }
+    /**
+     * <pre>
+     * heads are the head commits the reader confirmed: pr_merge's pull
+     * request's, or each of a stack_merge's numbers in turn. One whose head
+     * has moved since is not merged (revision 58).
+     * </pre>
+     *
+     * <code>repeated string heads = 15 [json_name = "heads"];</code>
+     * @return The count of heads.
+     */
+    @java.lang.Override
+    public int getHeadsCount() {
+      return instance.getHeadsCount();
+    }
+    /**
+     * <pre>
+     * heads are the head commits the reader confirmed: pr_merge's pull
+     * request's, or each of a stack_merge's numbers in turn. One whose head
+     * has moved since is not merged (revision 58).
+     * </pre>
+     *
+     * <code>repeated string heads = 15 [json_name = "heads"];</code>
+     * @param index The index of the element to return.
+     * @return The heads at the given index.
+     */
+    @java.lang.Override
+    public java.lang.String getHeads(int index) {
+      return instance.getHeads(index);
+    }
+    /**
+     * <pre>
+     * heads are the head commits the reader confirmed: pr_merge's pull
+     * request's, or each of a stack_merge's numbers in turn. One whose head
+     * has moved since is not merged (revision 58).
+     * </pre>
+     *
+     * <code>repeated string heads = 15 [json_name = "heads"];</code>
+     * @param index The index of the value to return.
+     * @return The bytes of the heads at the given index.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getHeadsBytes(int index) {
+      return instance.getHeadsBytes(index);
+    }
+    /**
+     * <pre>
+     * heads are the head commits the reader confirmed: pr_merge's pull
+     * request's, or each of a stack_merge's numbers in turn. One whose head
+     * has moved since is not merged (revision 58).
+     * </pre>
+     *
+     * <code>repeated string heads = 15 [json_name = "heads"];</code>
+     * @param index The index to set the value at.
+     * @param value The heads to set.
+     * @return This builder for chaining.
+     */
+    public Builder setHeads(
+        int index, java.lang.String value) {
+      copyOnWrite();
+      instance.setHeads(index, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * heads are the head commits the reader confirmed: pr_merge's pull
+     * request's, or each of a stack_merge's numbers in turn. One whose head
+     * has moved since is not merged (revision 58).
+     * </pre>
+     *
+     * <code>repeated string heads = 15 [json_name = "heads"];</code>
+     * @param value The heads to add.
+     * @return This builder for chaining.
+     */
+    public Builder addHeads(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.addHeads(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * heads are the head commits the reader confirmed: pr_merge's pull
+     * request's, or each of a stack_merge's numbers in turn. One whose head
+     * has moved since is not merged (revision 58).
+     * </pre>
+     *
+     * <code>repeated string heads = 15 [json_name = "heads"];</code>
+     * @param values The heads to add.
+     * @return This builder for chaining.
+     */
+    public Builder addAllHeads(
+        java.lang.Iterable<java.lang.String> values) {
+      copyOnWrite();
+      instance.addAllHeads(values);
+      return this;
+    }
+    /**
+     * <pre>
+     * heads are the head commits the reader confirmed: pr_merge's pull
+     * request's, or each of a stack_merge's numbers in turn. One whose head
+     * has moved since is not merged (revision 58).
+     * </pre>
+     *
+     * <code>repeated string heads = 15 [json_name = "heads"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearHeads() {
+      copyOnWrite();
+      instance.clearHeads();
+      return this;
+    }
+    /**
+     * <pre>
+     * heads are the head commits the reader confirmed: pr_merge's pull
+     * request's, or each of a stack_merge's numbers in turn. One whose head
+     * has moved since is not merged (revision 58).
+     * </pre>
+     *
+     * <code>repeated string heads = 15 [json_name = "heads"];</code>
+     * @param value The bytes of the heads to add.
+     * @return This builder for chaining.
+     */
+    public Builder addHeadsBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.addHeadsBytes(value);
+      return this;
+    }
+
+    /**
+     * <pre>
+     * max bounds the bytes of a pr_diff's diff, cut at a file's or a hunk's
+     * start where it can be; 0 for no bound (revision 58).
+     * </pre>
+     *
+     * <code>int64 max = 16 [json_name = "max"];</code>
+     * @return The max.
+     */
+    @java.lang.Override
+    public long getMax() {
+      return instance.getMax();
+    }
+    /**
+     * <pre>
+     * max bounds the bytes of a pr_diff's diff, cut at a file's or a hunk's
+     * start where it can be; 0 for no bound (revision 58).
+     * </pre>
+     *
+     * <code>int64 max = 16 [json_name = "max"];</code>
+     * @param value The max to set.
+     * @return This builder for chaining.
+     */
+    public Builder setMax(long value) {
+      copyOnWrite();
+      instance.setMax(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * max bounds the bytes of a pr_diff's diff, cut at a file's or a hunk's
+     * start where it can be; 0 for no bound (revision 58).
+     * </pre>
+     *
+     * <code>int64 max = 16 [json_name = "max"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearMax() {
+      copyOnWrite();
+      instance.clearMax();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.ForgeRun)
   }
   @java.lang.Override
@@ -1897,11 +2285,13 @@ public  final class ForgeRun extends
             "paths_",
             "method_",
             "numbers_",
+            "heads_",
+            "max_",
           };
           java.lang.String info =
-              "\u0000\u000e\u0000\u0000\u0001\u000e\u000e\u0000\u0002\u0000\u0001\u0208\u0002\u0208" +
+              "\u0000\u0010\u0000\u0000\u0001\u0010\u0010\u0000\u0003\u0000\u0001\u0208\u0002\u0208" +
               "\u0003\u0208\u0004\u0002\u0005\u0208\u0006\u0208\u0007\u0208\b\u0007\t\u0208\n\u0208" +
-              "\u000b\u0007\f\u021a\r\u0208\u000e%";
+              "\u000b\u0007\f\u021a\r\u0208\u000e%\u000f\u021a\u0010\u0002";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

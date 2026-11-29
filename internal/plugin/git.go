@@ -29,8 +29,10 @@ const (
 	maxGitOutput     = 64 << 10
 	gitRunTimeout    = 2 * time.Minute
 	// stackRunTimeout bounds what moves a stack of branches or pull
-	// requests, one after another: a restack, a stack_merge.
-	stackRunTimeout = 5 * time.Minute
+	// requests, one after another: a restack, a stack_merge. A little more
+	// than the daemon gives it, so that its error, saying what was done,
+	// comes back first.
+	stackRunTimeout = gitstat.StackTimeout + 15*time.Second
 	// maxStackBranches bounds a stack's branches or pull requests.
 	maxStackBranches = 16
 )

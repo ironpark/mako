@@ -89,6 +89,10 @@ message ForgeDetail {
   // viewer is the account the forge answered for, as a pull request's
   // comments name it; "" when the forge does not tell.
   string viewer = 9;
+  // remote is the work tree's git remote that fetches from the forge's
+  // repository, whose branches a pull request's base and head are; "" for
+  // none (revision 58).
+  string remote = 10;
 }
 
 // ForgeComment is a comment of an issue or pull request, a review, or a
@@ -125,7 +129,9 @@ message ForgeRun {
   int64 number = 4; // the pull request, issue or run acted on
   string title = 5;
   string body = 6;
-  string base = 7; // a new pull request's base branch
+  // base is a new pull request's base branch, pr_base's new one, or the
+  // branch a stack_merge's bottom was confirmed to merge into.
+  string base = 7;
   bool draft = 8;
   string review = 9; // approve, request_changes or comment
   string kind = 10; // pr or issue, which a comment goes on
@@ -139,4 +145,11 @@ message ForgeRun {
   // into the bottom's base in turn, those above it moved onto that base
   // first (revision 58).
   repeated int64 numbers = 14;
+  // heads are the head commits the reader confirmed: pr_merge's pull
+  // request's, or each of a stack_merge's numbers in turn. One whose head
+  // has moved since is not merged (revision 58).
+  repeated string heads = 15;
+  // max bounds the bytes of a pr_diff's diff, cut at a file's or a hunk's
+  // start where it can be; 0 for no bound (revision 58).
+  int64 max = 16;
 }

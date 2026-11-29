@@ -317,6 +317,11 @@ const en = {
   "The forge refused it.": "The forge refused it.",
   // Reviewing: viewed files, stacks, review guides
   "Check out {branch} here first: a restack moves the stack's branches in this work tree.": "Check out {branch} here first: a restack moves the stack's branches in this work tree.",
+  "There are too many open pull requests to be sure of the whole stack.": "There are too many open pull requests to be sure of the whole stack.",
+  "This pull request is no longer one of a stack.": "This pull request is no longer one of a stack.",
+  "The forge did not say the head of each pull request of the stack.": "The forge did not say the head of each pull request of the stack.",
+  "The pull request got new commits as its guide was starting: write it again.": "The pull request got new commits as its guide was starting: write it again.",
+  "Review guides are written in this folder, on this computer: {error}": "Review guides are written in this folder, on this computer: {error}",
   "Merge commit": "Merge commit",
   "Squash": "Squash",
   "Rebase": "Rebase",
@@ -328,7 +333,7 @@ const en = {
   "No agent on this node may be asked for a review guide.": "No agent on this node may be asked for a review guide.",
   "Write a review guide to pull request #{number}": "Write a review guide to pull request #{number}",
   "The agent's answer was not a guide.": "The agent's answer was not a guide.",
-  "Bottom first, each is moved onto {base}, then merged there. It stops at the first the forge will not merge.": "Bottom first, each is moved onto {base}, then merged there. It stops at the first the forge will not merge.",
+  "Bottom first, each is moved onto {base}, then merged there by a merge commit: squashing or rebasing one would rewrite what the one above it was made on. It stops at the first the forge will not merge, or any with new commits since.": "Bottom first, each is moved onto {base}, then merged there by a merge commit: squashing or rebasing one would rewrite what the one above it was made on. It stops at the first the forge will not merge, or any with new commits since.",
   "Merged into {base} on the forge.": "Merged into {base} on the forge.",
   "Merge {count}": "Merge {count}",
   "Merge": "Merge",
@@ -368,7 +373,7 @@ const en = {
   "Restack {count} branches?": "Restack {count} branches?",
   "Restack and push {count} branches?": "Restack and push {count} branches?",
   "Each branch is rebased onto the one below it, the bottom onto {base}. Their commits are rewritten; push them after.": "Each branch is rebased onto the one below it, the bottom onto {base}. Their commits are rewritten; push them after.",
-  "Each branch is rebased onto the one below it, the bottom onto {base}, and those that moved are pushed with --force-with-lease. Their commits are rewritten.": "Each branch is rebased onto the one below it, the bottom onto {base}, and those that moved are pushed with --force-with-lease. Their commits are rewritten.",
+  "Each branch is rebased onto the one below it, the bottom onto {base}, and each is pushed to its own branch on the remote with --force-with-lease, unless the remote has commits of it not taken in here. Their commits are rewritten.": "Each branch is rebased onto the one below it, the bottom onto {base}, and each is pushed to its own branch on the remote with --force-with-lease, unless the remote has commits of it not taken in here. Their commits are rewritten.",
   "Restacking…": "Restacking…",
 };
 
@@ -687,6 +692,11 @@ const ko = {
   "The forge refused it.": "포지가 요청을 거절했습니다.",
 
   // Reviewing: viewed files, stacks, review guides
+  "There are too many open pull requests to be sure of the whole stack.": "열린 풀 리퀘스트가 너무 많아 스택 전체를 확인할 수 없습니다.",
+  "This pull request is no longer one of a stack.": "이 풀 리퀘스트는 더 이상 스택에 속하지 않습니다.",
+  "The forge did not say the head of each pull request of the stack.": "포지가 스택의 각 풀 리퀘스트 헤드를 알려주지 않았습니다.",
+  "The pull request got new commits as its guide was starting: write it again.": "가이드를 시작하는 동안 풀 리퀘스트에 새 커밋이 생겼습니다. 다시 작성하세요.",
+  "Review guides are written in this folder, on this computer: {error}": "리뷰 가이드는 이 컴퓨터의 이 폴더에서 작성됩니다: {error}",
   "Check out {branch} here first: a restack moves the stack's branches in this work tree.": "먼저 여기서 {branch}을(를) 체크아웃하세요. 리스택은 이 작업 트리에서 스택의 브랜치를 옮깁니다.",
   "Merge commit": "병합 커밋",
   "Squash": "스쿼시",
@@ -699,7 +709,7 @@ const ko = {
   "No agent on this node may be asked for a review guide.": "이 노드에는 리뷰 가이드를 요청할 수 있는 에이전트가 없습니다.",
   "Write a review guide to pull request #{number}": "풀 리퀘스트 #{number}의 리뷰 가이드 작성",
   "The agent's answer was not a guide.": "에이전트의 답이 가이드 형식이 아닙니다.",
-  "Bottom first, each is moved onto {base}, then merged there. It stops at the first the forge will not merge.": "아래부터 차례로 각 풀 리퀘스트를 {base}(으)로 옮긴 뒤 병합합니다. 포지가 병합을 거부하면 거기서 멈춥니다.",
+  "Bottom first, each is moved onto {base}, then merged there by a merge commit: squashing or rebasing one would rewrite what the one above it was made on. It stops at the first the forge will not merge, or any with new commits since.": "아래부터 차례로 각 풀 리퀘스트를 {base}(으)로 옮긴 뒤 머지 커밋으로 병합합니다. 스쿼시나 리베이스는 위 풀 리퀘스트가 기반한 커밋을 다시 쓰기 때문입니다. 포지가 병합을 거부하거나 확인 후 새 커밋이 생긴 풀 리퀘스트에서 멈춥니다.",
   "Merged into {base} on the forge.": "포지에서 {base}(으)로 병합합니다.",
   "Merge {count}": "{count}개 병합",
   "Merge": "병합",
@@ -739,7 +749,7 @@ const ko = {
   "Restack {count} branches?": "브랜치 {count}개를 리스택할까요?",
   "Restack and push {count} branches?": "브랜치 {count}개를 리스택하고 푸시할까요?",
   "Each branch is rebased onto the one below it, the bottom onto {base}. Their commits are rewritten; push them after.": "각 브랜치를 아래 브랜치 위로, 맨 아래 브랜치는 {base} 위로 리베이스합니다. 커밋이 다시 쓰이니, 끝나면 푸시하세요.",
-  "Each branch is rebased onto the one below it, the bottom onto {base}, and those that moved are pushed with --force-with-lease. Their commits are rewritten.": "각 브랜치를 아래 브랜치 위로, 맨 아래 브랜치는 {base} 위로 리베이스하고, 옮겨진 브랜치는 --force-with-lease로 푸시합니다. 커밋이 다시 쓰입니다.",
+  "Each branch is rebased onto the one below it, the bottom onto {base}, and each is pushed to its own branch on the remote with --force-with-lease, unless the remote has commits of it not taken in here. Their commits are rewritten.": "각 브랜치를 아래 브랜치 위로, 맨 아래 브랜치는 {base} 위로 리베이스하고, 각 브랜치를 원격의 같은 이름 브랜치로 --force-with-lease 푸시합니다. 원격에 여기서 받지 않은 커밋이 있으면 푸시하지 않습니다. 커밋이 다시 쓰입니다.",
   "Restacking…": "리스택하는 중…",
 };
 

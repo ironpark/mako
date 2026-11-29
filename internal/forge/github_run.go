@@ -53,7 +53,11 @@ func (g *github) run(ctx context.Context, r *protocol.ForgeRun) (string, error) 
 		var m struct {
 			Message string `json:"message"`
 		}
-		err := g.rest(ctx, http.MethodPut, g.path(fmt.Sprintf("/pulls/%d/merge", n)), map[string]string{"merge_method": r.GetMethod()}, &m)
+		body := map[string]string{"merge_method": r.GetMethod()}
+		if h := r.GetHeads(); len(h) == 1 {
+			body["sha"] = h[0] // refused if the head has moved since
+		}
+		err := g.rest(ctx, http.MethodPut, g.path(fmt.Sprintf("/pulls/%d/merge", n)), body, &m)
 		return m.Message, err
 	case protocol.ForgeOpDiff:
 		return g.diff(ctx, root, n)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -130,11 +131,14 @@ func (f *restOrGraphQL) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 // fakeStack is a forge of pull requests by number, which merges and moves
-// them as asked, refusing a merge refuse times first.
+// them as asked, refusing a merge refuse times first, and only queueing
+// those in queue.
 type fakeStack struct {
 	prs    map[int64]*protocol.ForgeItem
 	ran    []string
 	refuse map[int64]int
+	queue  map[int64]bool
+	merged []string // the heads each merge was asked to be of
 }
 
 func (f *fakeStack) name() string { return "fake" }
@@ -154,7 +158,7 @@ func (f *fakeStack) view(_ context.Context, r *protocol.ForgeView) (*protocol.Fo
 	if !ok {
 		return nil, fmt.Errorf("no pull request %d", r.GetNumber())
 	}
-	return &protocol.ForgeDetail{Item: &protocol.ForgeItem{Number: it.GetNumber(), Base: it.GetBase(), State: it.GetState()}}, nil
+	return &protocol.ForgeDetail{Item: &protocol.ForgeItem{Number: it.GetNumber(), Head: it.GetHead(), HeadOid: it.GetHeadOid(), Base: it.GetBase(), State: it.GetState()}}, nil
 }
 
 func (f *fakeStack) run(_ context.Context, r *protocol.ForgeRun) (string, error) {
@@ -170,59 +174,141 @@ func (f *fakeStack) run(_ context.Context, r *protocol.ForgeRun) (string, error)
 			f.ran = append(f.ran, fmt.Sprintf("refused #%d", n))
 			return "", errors.New("not mergeable yet")
 		}
+		f.merged = append(f.merged, strings.Join(r.GetHeads(), ","))
+		if f.queue[n] {
+			f.ran = append(f.ran, fmt.Sprintf("queued #%d", n))
+			return mergeQueued, nil
+		}
 		f.ran = append(f.ran, fmt.Sprintf("merge #%d %s", n, r.GetMethod()))
 		it.State = "MERGED"
 	}
 	return "", nil
 }
 
+// stack3 is a stack of #1 on main, #2 on a and #3 on b, open.
+func stack3() map[int64]*protocol.ForgeItem {
+	return map[int64]*protocol.ForgeItem{
+		1: {Number: 1, Head: "a", HeadOid: "aaaaaaaa11", Base: "main", State: "OPEN"},
+		2: {Number: 2, Head: "b", HeadOid: "bbbbbbbb22", Base: "a", State: "OPEN"},
+		3: {Number: 3, Head: "c", HeadOid: "cccccccc33", Base: "b", State: "OPEN"},
+	}
+}
+
+func stackMerge(nums ...int64) *protocol.ForgeRun {
+	heads := map[int64]string{1: "aaaaaaaa11", 2: "bbbbbbbb22", 3: "cccccccc33"}
+	r := &protocol.ForgeRun{Op: protocol.ForgeOpMergeStack, Numbers: nums, Method: "merge", Base: "main"}
+	for _, n := range nums {
+		r.Heads = append(r.Heads, heads[n])
+	}
+	return r
+}
+
 func TestMergeStackMovesEachOntoTheBaseFirst(t *testing.T) {
 	stackSettle = time.Millisecond
 	t.Cleanup(func() { stackSettle = 3 * time.Second })
-	f := &fakeStack{
-		prs: map[int64]*protocol.ForgeItem{
-			1: {Number: 1, Base: "main", State: "OPEN"},
-			2: {Number: 2, Base: "a", State: "OPEN"},
-			3: {Number: 3, Base: "b", State: "OPEN"},
-		},
-		refuse: map[int64]int{3: 1}, // just moved: the forge sees to it first
-	}
-	out, err := mergeStack(t.Context(), f, &protocol.ForgeRun{Op: protocol.ForgeOpMergeStack, Numbers: []int64{1, 2, 3}, Method: "squash"})
+	f := &fakeStack{prs: stack3(), refuse: map[int64]int{3: 1}} // just moved: the forge sees to it first
+	out, err := mergeStack(t.Context(), f, stackMerge(1, 2, 3))
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	want := []string{"merge #1 squash", "base #2 main", "merge #2 squash", "base #3 main", "refused #3", "merge #3 squash"}
+	want := []string{"merge #1 merge", "base #2 main", "merge #2 merge", "base #3 main", "refused #3", "merge #3 merge"}
 	if !slices.Equal(f.ran, want) {
 		t.Fatalf("ran %q\nwant %q", f.ran, want)
 	}
 	if !strings.Contains(out, "Merged #3 into main.") {
 		t.Fatalf("output %q", out)
 	}
-
-	// Merged already: passed over. One the forge will not merge: stopped at.
-	f = &fakeStack{
-		prs: map[int64]*protocol.ForgeItem{
-			1: {Number: 1, Base: "main", State: "MERGED"},
-			2: {Number: 2, Base: "a", State: "OPEN"},
-			3: {Number: 3, Base: "b", State: "OPEN"},
-		},
-		refuse: map[int64]int{2: 99},
+	if !slices.Equal(f.merged, []string{"aaaaaaaa11", "bbbbbbbb22", "cccccccc33"}) {
+		t.Fatalf("merges were not of the heads confirmed: %q", f.merged)
 	}
-	out, err = mergeStack(t.Context(), f, &protocol.ForgeRun{Op: protocol.ForgeOpMergeStack, Numbers: []int64{1, 2, 3}, Method: "merge"})
+
+	// Merged already: passed over. One the forge will not merge: stopped
+	// at, the error saying what was done before.
+	f = &fakeStack{prs: stack3(), refuse: map[int64]int{2: 99}}
+	f.prs[1].State = "MERGED"
+	out, err = mergeStack(t.Context(), f, stackMerge(1, 2, 3))
 	if err == nil || !strings.Contains(err.Error(), "#2") {
 		t.Fatalf("merged past a refusal: %v", err)
 	}
-	if !strings.Contains(out, "#1 was merged already.") || slices.Contains(f.ran, "base #3 main") {
-		t.Fatalf("output %q, ran %q", out, f.ran)
+	if !strings.Contains(out, "#1 was merged already.") || !strings.Contains(err.Error(), "Moved #2 onto main.") || slices.Contains(f.ran, "base #3 main") {
+		t.Fatalf("output %q, error %v, ran %q", out, err, f.ran)
 	}
 
 	for _, r := range []*protocol.ForgeRun{
-		{Numbers: []int64{1, 1}, Method: "merge"},
-		{Numbers: []int64{1}, Method: "octopus"},
-		{Method: "merge"},
+		{Numbers: []int64{1, 1}, Method: "merge", Base: "main", Heads: []string{"aaaaaaaa11", "aaaaaaaa11"}},
+		{Numbers: []int64{1}, Method: "octopus", Base: "main", Heads: []string{"aaaaaaaa11"}},
+		{Method: "merge", Base: "main"},
+		{Numbers: []int64{1}, Method: "merge", Heads: []string{"aaaaaaaa11"}},
+		{Numbers: []int64{1}, Method: "merge", Base: "main"},
+		{Numbers: []int64{1}, Method: "merge", Base: "main", Heads: []string{"--x"}},
 	} {
-		if _, err := mergeStack(t.Context(), f, r); err == nil {
+		if _, err := mergeStack(t.Context(), &fakeStack{prs: stack3()}, r); err == nil {
 			t.Errorf("merged %v by %q", r.GetNumbers(), r.GetMethod())
 		}
+	}
+}
+
+// TestMergeStackMergesAsConfirmed refuses a stack of more than one by
+// squash or rebase, and one changed since it was confirmed, before it
+// changes anything; and stops at a merge only queued.
+func TestMergeStackMergesAsConfirmed(t *testing.T) {
+	stackSettle = time.Millisecond
+	t.Cleanup(func() { stackSettle = 3 * time.Second })
+	for _, method := range []string{"squash", "rebase"} {
+		r := stackMerge(1, 2)
+		r.Method = method
+		f := &fakeStack{prs: stack3()}
+		if _, err := mergeStack(t.Context(), f, r); err == nil || len(f.ran) > 0 {
+			t.Errorf("merged a stack by %s: %v %q", method, err, f.ran)
+		}
+	}
+	r := stackMerge(1)
+	r.Method = "squash"
+	if _, err := mergeStack(t.Context(), &fakeStack{prs: stack3()}, r); err != nil {
+		t.Errorf("a stack of one is not squashed: %v", err)
+	}
+
+	for name, change := range map[string]func(map[int64]*protocol.ForgeItem){
+		"a push to #3":             func(p map[int64]*protocol.ForgeItem) { p[3].HeadOid = "dddddddd44" },
+		"#1 moved onto release":    func(p map[int64]*protocol.ForgeItem) { p[1].Base = "release" },
+		"#3 moved to a stack else": func(p map[int64]*protocol.ForgeItem) { p[3].Base = "x" },
+		"#2 closed":                func(p map[int64]*protocol.ForgeItem) { p[2].State = "CLOSED" },
+	} {
+		f := &fakeStack{prs: stack3()}
+		change(f.prs)
+		if _, err := mergeStack(t.Context(), f, stackMerge(1, 2, 3)); err == nil || len(f.ran) > 0 {
+			t.Errorf("%s: merged %q (%v)", name, f.ran, err)
+		}
+	}
+
+	f := &fakeStack{prs: stack3(), queue: map[int64]bool{1: true}}
+	_, err := mergeStack(t.Context(), f, stackMerge(1, 2, 3))
+	if err == nil || !strings.Contains(err.Error(), "queued") || slices.Contains(f.ran, "base #2 main") {
+		t.Fatalf("went on past a merge only queued: %v %q", err, f.ran)
+	}
+}
+
+// TestRemoteNameIsTheForgesRepository names the remote a fork's upstream
+// pull requests are of, not origin.
+func TestRemoteNameIsTheForgesRepository(t *testing.T) {
+	root := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"remote", "add", "origin", "git@github.com:me/app.git"},
+		{"remote", "add", "upstream", "https://github.com/up/app.git"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	g := gitHubOf(root)
+	if g == nil || g.full() != "up/app" {
+		t.Fatalf("the repository is %+v", g)
+	}
+	if got := remoteName(g, root); got != "upstream" {
+		t.Fatalf("remote %q, want upstream", got)
+	}
+	if got := remoteName(&github{owner: "else", repo: "where"}, root); got != "" {
+		t.Fatalf("remote %q of a repository no remote fetches", got)
 	}
 }

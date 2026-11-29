@@ -193,3 +193,186 @@ func TestTempCheckout(t *testing.T) {
 		t.Fatal("checked out what is not a commit")
 	}
 }
+
+// pushedStack is stackRepo with each branch pushed to a bare remote,
+// tracked: the remote's folder.
+func pushedStack(t *testing.T, root string, git func(args ...string) string) string {
+	t.Helper()
+	remote := t.TempDir()
+	if out, err := exec.Command("git", "init", "-q", "--bare", remote).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	git("remote", "add", "origin", remote)
+	for _, b := range []string{"main", "a", "b", "c"} {
+		git("push", "-q", "-u", "origin", b)
+	}
+	return remote
+}
+
+func remoteRev(t *testing.T, remote, ref string) string {
+	t.Helper()
+	out, err := exec.Command("git", "-C", remote, "rev-parse", ref).Output()
+	if err != nil {
+		t.Fatalf("rev-parse %s in the remote: %v", ref, err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// TestRestackPushesEachToItsNamesake pushes a branch tracking another, as
+// one made from origin/main does, to its own name, the pull request's.
+func TestRestackPushesEachToItsNamesake(t *testing.T) {
+	root, git := stackRepo(t)
+	remote := pushedStack(t, root, git)
+	mainBefore := remoteRev(t, remote, "main")
+	git("config", "branch.a.merge", "refs/heads/main")
+	git("commit", "-q", "--allow-empty", "-m", "m3") // main moves on: a is moved
+	out, err := Run(t.Context(), &protocol.GitRun{Root: root, Op: protocol.GitOpRestack, Branch: "main", Branches: []string{"a", "b", "c"}, Force: true})
+	if err != nil {
+		t.Fatalf("restack: %v\n%s", err, out)
+	}
+	if got := remoteRev(t, remote, "main"); got != mainBefore {
+		t.Fatal("a was pushed onto the remote's main")
+	}
+	if remoteRev(t, remote, "a") != strings.TrimSpace(git("rev-parse", "a")) {
+		t.Fatal("a was not pushed to its namesake")
+	}
+}
+
+// TestRestackKeepsWhatTheRemoteHasAlone refuses to push over commits of the
+// remote's the work tree never took in, before it moves anything.
+func TestRestackKeepsWhatTheRemoteHasAlone(t *testing.T) {
+	root, git := stackRepo(t)
+	remote := pushedStack(t, root, git)
+	// A colleague's commit on b, fetched but not taken in.
+	other := t.TempDir()
+	if out, err := exec.Command("git", "clone", "-q", "-b", "b", remote, other).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	for _, args := range [][]string{
+		{"-c", "user.name=o", "-c", "user.email=o@example.com", "commit", "-q", "--allow-empty", "-m", "theirs"},
+		{"push", "-q", "origin", "b"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", other}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	git("fetch", "-q", "origin")
+	theirs := remoteRev(t, remote, "b")
+	before := strings.TrimSpace(git("rev-parse", "a"))
+	git("commit", "-q", "--allow-empty", "-m", "m3")
+	_, err := Run(t.Context(), &protocol.GitRun{Root: root, Op: protocol.GitOpRestack, Branch: "main", Branches: []string{"a", "b", "c"}, Force: true})
+	if err == nil || !strings.Contains(err.Error(), "origin/b") {
+		t.Fatalf("restack pushed over origin/b's commit: %v", err)
+	}
+	if remoteRev(t, remote, "b") != theirs || strings.TrimSpace(git("rev-parse", "a")) != before {
+		t.Fatal("restack changed something before refusing")
+	}
+}
+
+// TestRestackPushesWhatAnEarlierOneMoved pushes, after a conflict is
+// resolved and the restack run again, the branches the first run moved.
+func TestRestackPushesWhatAnEarlierOneMoved(t *testing.T) {
+	root, git := cliRepo(t)
+	write(t, root, "f.txt", "base\n")
+	git("add", ".")
+	git("commit", "-qm", "base")
+	git("switch", "-qc", "a")
+	write(t, root, "a.txt", "a\n")
+	git("add", ".")
+	git("commit", "-qm", "a1")
+	git("switch", "-qc", "b")
+	write(t, root, "f.txt", "b\n")
+	git("commit", "-qam", "b1")
+	git("switch", "-q", "main")
+	remote := t.TempDir()
+	if out, err := exec.Command("git", "init", "-q", "--bare", remote).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	git("remote", "add", "origin", remote)
+	for _, b := range []string{"main", "a", "b"} {
+		git("push", "-q", "-u", "origin", b)
+	}
+	write(t, root, "f.txt", "main\n")
+	git("commit", "-qam", "m2") // b conflicts with it
+	req := &protocol.GitRun{Root: root, Op: protocol.GitOpRestack, Branch: "main", Branches: []string{"a", "b"}, Force: true}
+	_, err := Run(t.Context(), req)
+	if err == nil || !strings.Contains(err.Error(), "Moved a onto main.") || !strings.Contains(err.Error(), "Stopped at b") {
+		t.Fatalf("the error does not say what was done and where it stopped: %v", err)
+	}
+	write(t, root, "f.txt", "b, on main\n")
+	git("add", "f.txt")
+	git("-c", "core.editor=true", "rebase", "--continue")
+	git("switch", "-q", "main")
+	out, err := Run(t.Context(), req)
+	if err != nil {
+		t.Fatalf("restack again: %v\n%s", err, out)
+	}
+	for _, b := range []string{"a", "b"} {
+		if remoteRev(t, remote, b) != strings.TrimSpace(git("rev-parse", b)) {
+			t.Errorf("%s was not pushed: %s", b, out)
+		}
+	}
+}
+
+// TestRestackMovesTheStackAlone moves no other branch, with
+// rebase.updateRefs set, and refuses changes in the work tree and a branch
+// another work tree has checked out.
+func TestRestackMovesTheStackAlone(t *testing.T) {
+	root, git := stackRepo(t)
+	git("config", "rebase.updateRefs", "true")
+	git("branch", "side", "a")
+	side := strings.TrimSpace(git("rev-parse", "side"))
+	if out, err := Run(t.Context(), &protocol.GitRun{Root: root, Op: protocol.GitOpRestack, Branch: "main", Branches: []string{"a", "b", "c"}}); err != nil {
+		t.Fatalf("restack: %v\n%s", err, out)
+	}
+	if got := strings.TrimSpace(git("rev-parse", "side")); got != side {
+		t.Fatal("restack moved side, a branch of no stack")
+	}
+
+	write(t, root, "f.txt", "changed\n")
+	if _, err := Run(t.Context(), &protocol.GitRun{Root: root, Op: protocol.GitOpRestack, Branch: "main", Branches: []string{"a"}}); err == nil || !strings.Contains(err.Error(), "changes") {
+		t.Fatalf("restacked with changes in the work tree: %v", err)
+	}
+	git("checkout", "--", "f.txt")
+
+	elsewhere := filepath.Join(t.TempDir(), "wt")
+	git("worktree", "add", "-q", elsewhere, "b")
+	if _, err := Run(t.Context(), &protocol.GitRun{Root: root, Op: protocol.GitOpRestack, Branch: "main", Branches: []string{"a", "b"}}); err == nil || !strings.Contains(err.Error(), "checked out") {
+		t.Fatalf("restacked a branch another work tree has checked out: %v", err)
+	}
+	if cur := strings.TrimSpace(git("branch", "--show-current")); cur != "main" {
+		t.Fatalf("checked out %q, want main", cur)
+	}
+}
+
+// TestRestackRemembersWhereEachStarts replays only a branch's own commits
+// though the one below it was rewritten where no reflog says how.
+func TestRestackRemembersWhereEachStarts(t *testing.T) {
+	root, git := cliRepo(t)
+	write(t, root, "f.txt", "base\n")
+	git("add", ".")
+	git("commit", "-qm", "base")
+	git("switch", "-qc", "a")
+	for _, c := range []string{"a1", "a2"} {
+		write(t, root, c+".txt", c+"\n")
+		git("add", ".")
+		git("commit", "-qm", c)
+	}
+	git("switch", "-qc", "b")
+	write(t, root, "b.txt", "b\n")
+	git("add", ".")
+	git("commit", "-qm", "b1")
+	git("switch", "-q", "main")
+	if out, err := Run(t.Context(), &protocol.GitRun{Root: root, Op: protocol.GitOpRestack, Branch: "main", Branches: []string{"a", "b"}}); err != nil {
+		t.Fatalf("restack: %v\n%s", err, out)
+	}
+	// a2 dropped, and no reflog left to tell.
+	git("branch", "-f", "a", "a~1")
+	git("reflog", "expire", "--expire=now", "--all")
+	if out, err := Run(t.Context(), &protocol.GitRun{Root: root, Op: protocol.GitOpRestack, Branch: "main", Branches: []string{"a", "b"}}); err != nil {
+		t.Fatalf("restack again: %v\n%s", err, out)
+	}
+	if got := strings.Join(subjects(git, "main..b"), ","); got != "a1,b1" {
+		t.Fatalf("main..b = %s, want a1, b1: a2, dropped, came back", got)
+	}
+}

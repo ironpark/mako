@@ -68,6 +68,47 @@ public  final class GitResult extends
 
   }
 
+  public static final int TRUNCATED_FIELD_NUMBER = 2;
+  private boolean truncated_;
+  /**
+   * <pre>
+   * truncated says a pr_diff's output was cut at ForgeRun.max
+   * (revision 58).
+   * </pre>
+   *
+   * <code>bool truncated = 2 [json_name = "truncated"];</code>
+   * @return The truncated.
+   */
+  @java.lang.Override
+  public boolean getTruncated() {
+    return truncated_;
+  }
+  /**
+   * <pre>
+   * truncated says a pr_diff's output was cut at ForgeRun.max
+   * (revision 58).
+   * </pre>
+   *
+   * <code>bool truncated = 2 [json_name = "truncated"];</code>
+   * @param value The truncated to set.
+   */
+  private void setTruncated(boolean value) {
+    
+    truncated_ = value;
+  }
+  /**
+   * <pre>
+   * truncated says a pr_diff's output was cut at ForgeRun.max
+   * (revision 58).
+   * </pre>
+   *
+   * <code>bool truncated = 2 [json_name = "truncated"];</code>
+   */
+  private void clearTruncated() {
+
+    truncated_ = false;
+  }
+
   public static dev.ironpark.mako.v2.GitResult parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -218,6 +259,49 @@ public  final class GitResult extends
       return this;
     }
 
+    /**
+     * <pre>
+     * truncated says a pr_diff's output was cut at ForgeRun.max
+     * (revision 58).
+     * </pre>
+     *
+     * <code>bool truncated = 2 [json_name = "truncated"];</code>
+     * @return The truncated.
+     */
+    @java.lang.Override
+    public boolean getTruncated() {
+      return instance.getTruncated();
+    }
+    /**
+     * <pre>
+     * truncated says a pr_diff's output was cut at ForgeRun.max
+     * (revision 58).
+     * </pre>
+     *
+     * <code>bool truncated = 2 [json_name = "truncated"];</code>
+     * @param value The truncated to set.
+     * @return This builder for chaining.
+     */
+    public Builder setTruncated(boolean value) {
+      copyOnWrite();
+      instance.setTruncated(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * truncated says a pr_diff's output was cut at ForgeRun.max
+     * (revision 58).
+     * </pre>
+     *
+     * <code>bool truncated = 2 [json_name = "truncated"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearTruncated() {
+      copyOnWrite();
+      instance.clearTruncated();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.GitResult)
   }
   @java.lang.Override
@@ -235,9 +319,11 @@ public  final class GitResult extends
       case BUILD_MESSAGE_INFO: {
           java.lang.Object[] objects = new java.lang.Object[] {
             "output_",
+            "truncated_",
           };
           java.lang.String info =
-              "\u0000\u0001\u0000\u0000\u0001\u0001\u0001\u0000\u0000\u0000\u0001\u0208";
+              "\u0000\u0002\u0000\u0000\u0001\u0002\u0002\u0000\u0000\u0000\u0001\u0208\u0002\u0007" +
+              "";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

@@ -145,4 +145,7 @@ message GitRun {
 // GitResult answers GitRun: what git printed.
 message GitResult {
   string output = 1;
+  // truncated says a pr_diff's output was cut at ForgeRun.max
+  // (revision 58).
+  bool truncated = 2;
 }

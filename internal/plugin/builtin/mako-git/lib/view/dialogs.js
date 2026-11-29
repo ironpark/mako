@@ -198,9 +198,11 @@ function renderMergeDialog(s, d, ui, t) {
       ui.text(`#${n}`, { key: "num", variant: "mono", size: "small", tone: "muted" }),
       ui.text(sanitizeText(d.titles[i] || ""), { key: "title", size: "small", grow: 1 }),
     ], { key: safeKey("mg", String(n)), gap: 8 })), { key: "merge-prs", gap: 4 }),
-    ui.tabs(cur, methods.map((m) => m[1]), { key: "merge-method", variant: "pills", onChange: ["setMergeMethod"] }),
+    // A stack merges by merge commits: squashing or rebasing one would
+    // rewrite what the one above it was made on.
+    many ? null : ui.tabs(cur, methods.map((m) => m[1]), { key: "merge-method", variant: "pills", onChange: ["setMergeMethod"] }),
     ui.text(many
-      ? t("Bottom first, each is moved onto {base}, then merged there. It stops at the first the forge will not merge.", { base: sanitizeText(d.base) })
+      ? t("Bottom first, each is moved onto {base}, then merged there by a merge commit: squashing or rebasing one would rewrite what the one above it was made on. It stops at the first the forge will not merge, or any with new commits since.", { base: sanitizeText(d.base) })
       : t("Merged into {base} on the forge.", { base: sanitizeText(d.base) }), { key: "merge-note", size: "small", tone: "muted" }),
     ui.row([
       ui.text("", { key: "dlg-spacer", grow: 1 }),
@@ -213,7 +215,7 @@ function renderMergeDialog(s, d, ui, t) {
         onTap: ["submitMerge"],
       }),
     ], { key: "dlg-actions", gap: 8 }),
-  ];
+  ].filter(Boolean);
   const title = many
     ? t("Merge {count} pull requests?", { count: d.numbers.length })
     : t("Merge pull request #{number}?", { number: d.numbers[0] });
