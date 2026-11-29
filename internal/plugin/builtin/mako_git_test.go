@@ -420,8 +420,8 @@ func TestMakoGitCompactStandaloneTreePickAndDiffIntent(t *testing.T) {
 		t.Fatalf("compact view has main-split %+v; want the changes alone", sp)
 	}
 	nav := findByKeySuffix(tree, "nav")
-	if nav == nil || nav.GetKind() != "tabs" || strings.Join(nav.GetOptions(), "|") != "Changes|History|PRs|Issues|Actions" || nav.GetValue() != "Changes" {
-		t.Fatalf("nav = %+v; want tabs Changes|History|PRs|Issues|Actions on Changes", nav)
+	if nav == nil || nav.GetKind() != "tabs" || strings.Join(nav.GetOptions(), "|") != "Changes|History|Issues|PRs|Actions" || nav.GetValue() != "Changes" {
+		t.Fatalf("nav = %+v; want tabs Changes|History|Issues|PRs|Actions on Changes", nav)
 	}
 	if labels := nav.GetLabels(); len(labels) == 0 || labels[0] != "4" {
 		t.Fatalf("nav labels = %q; want the changes' count, 4, beside the first", labels)
@@ -644,7 +644,7 @@ func TestMakoGitCommitBranchStashDiscardHistoryAndKorean(t *testing.T) {
 		nav := findByKeySuffix(n, "nav")
 		branches, stashes := findByKeySuffix(n, "sec-branches-toggle"), findByKeySuffix(n, "sec-stashes-toggle")
 		return findByKindAndText(n, "text", "변경 사항") != nil &&
-			nav != nil && strings.Join(nav.GetOptions(), "|") == "변경|히스토리|PR|이슈|Actions" &&
+			nav != nil && strings.Join(nav.GetOptions(), "|") == "변경|히스토리|이슈|PR|Actions" &&
 			branches != nil && strings.HasPrefix(branches.GetText(), "브랜치") &&
 			stashes != nil && strings.HasPrefix(stashes.GetText(), "스태시")
 	})
