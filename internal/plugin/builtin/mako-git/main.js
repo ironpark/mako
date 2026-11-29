@@ -11,7 +11,11 @@ import {
   anyAutoFixEnabled,
   createAutoFixEventHandlers,
 } from "./lib/autofix.js";
-import { loadPanel } from "./lib/data.js";
+import {
+  BRANCH_PENDING_POLL_SECONDS,
+  anyPendingBranchChecks,
+  loadPanel,
+} from "./lib/data.js";
 import { FORGE_POLL_SECONDS, REVALIDATE_SECONDS, forgeShown } from "./lib/forge.js";
 import { catalog } from "./lib/i18n.js";
 import { forgeRevalidating, initialState } from "./lib/state.js";
@@ -40,6 +44,7 @@ export default {
       // soon after a click showed it as last read, and while a panel shows
       // its tabs, and loads on Git's changes alone otherwise.
       get refresh() {
+        if (anyPendingBranchChecks()) return BRANCH_PENDING_POLL_SECONDS;
         if (anyAutoFixEnabled()) return POLL_SECONDS;
         // A click showed the forge as last read: what went stale is read
         // soon, by a timed load, not while the user waits on the click.

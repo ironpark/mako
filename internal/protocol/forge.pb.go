@@ -142,10 +142,13 @@ func (x *ForgeList) GetAllPrs() bool {
 
 // ForgeItems answers ForgeList.
 type ForgeItems struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Items         []*ForgeItem           `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
-	Forge         string                 `protobuf:"bytes,2,opt,name=forge,proto3" json:"forge,omitempty"` // which answered: github, forgejo or gitea
-	Ops           []string               `protobuf:"bytes,3,rep,name=ops,proto3" json:"ops,omitempty"`     // the forge_run operations it can do
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Items []*ForgeItem           `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	Forge string                 `protobuf:"bytes,2,opt,name=forge,proto3" json:"forge,omitempty"` // which answered: github, forgejo or gitea
+	Ops   []string               `protobuf:"bytes,3,rep,name=ops,proto3" json:"ops,omitempty"`     // the forge_run operations it can do
+	// branch_matched says items were matched to the requested branch (by
+	// current or all_prs) rather than returned from an ordinary list.
+	BranchMatched bool `protobuf:"varint,4,opt,name=branch_matched,json=branchMatched,proto3" json:"branch_matched,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -199,6 +202,13 @@ func (x *ForgeItems) GetOps() []string {
 		return x.Ops
 	}
 	return nil
+}
+
+func (x *ForgeItems) GetBranchMatched() bool {
+	if x != nil {
+		return x.BranchMatched
+	}
+	return false
 }
 
 // ForgeItem is a pull request, an issue or a workflow run as a list shows
@@ -981,12 +991,13 @@ const file_mako_v2_forge_proto_rawDesc = "" +
 	"\x03max\x18\x06 \x01(\x03R\x03max\x12\x18\n" +
 	"\acurrent\x18\a \x01(\bR\acurrent\x12\x14\n" +
 	"\x05order\x18\b \x01(\tR\x05order\x12\x17\n" +
-	"\aall_prs\x18\t \x01(\bR\x06allPrs\"^\n" +
+	"\aall_prs\x18\t \x01(\bR\x06allPrs\"\x85\x01\n" +
 	"\n" +
 	"ForgeItems\x12(\n" +
 	"\x05items\x18\x01 \x03(\v2\x12.mako.v2.ForgeItemR\x05items\x12\x14\n" +
 	"\x05forge\x18\x02 \x01(\tR\x05forge\x12\x10\n" +
-	"\x03ops\x18\x03 \x03(\tR\x03ops\"\xeb\x03\n" +
+	"\x03ops\x18\x03 \x03(\tR\x03ops\x12%\n" +
+	"\x0ebranch_matched\x18\x04 \x01(\bR\rbranchMatched\"\xeb\x03\n" +
 	"\tForgeItem\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x16\n" +
 	"\x06number\x18\x02 \x01(\x03R\x06number\x12\x14\n" +

@@ -438,3 +438,127 @@ export default JSON.stringify({
 		t.Fatalf("forgePollTTL results = %s, want %s", got, want)
 	}
 }
+
+// Finding 9: In the Changes tab with Auto-fix off, main.js schedules a timed
+// refresh while any PR on the branch has pending checks, and clears it once
+// checks complete.
+func TestMakoGitRefreshScheduledForPendingBranchChecksWithoutAutoFix(t *testing.T) {
+	rt, err := qngg.New(qngg.Config{})
+	if err != nil {
+		t.Fatalf("qngg.New: %v", err)
+	}
+	defer rt.Close()
+
+	ctx := t.Context()
+	modules := []string{
+		"lib/i18n.js",
+		"lib/state.js",
+		"lib/tree.js",
+		"lib/autofix.js",
+		"lib/review.js",
+		"lib/forge.js",
+		"lib/data.js",
+		"lib/actions.js",
+		"lib/view/parts.js",
+		"lib/view/commitbox.js",
+		"lib/view/changes.js",
+		"lib/view/branches.js",
+		"lib/view/stashes.js",
+		"lib/view/history.js",
+		"lib/view/lines.js",
+		"lib/view/toolbar.js",
+		"lib/view/dialogs.js",
+		"lib/view/review.js",
+		"lib/view/forge.js",
+		"lib/view/layout.js",
+		"main.js",
+	}
+	for _, rel := range modules {
+		src, err := fs.ReadFile(builtin.FS, "mako-git/"+rel)
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		if err := rt.LoadModule(ctx, rel, string(src)); err != nil {
+			t.Fatalf("LoadModule(%s): %v", rel, err)
+		}
+	}
+
+	script := `
+import plugin from "./main.js";
+import { catalog } from "./lib/i18n.js";
+
+let registered = null;
+let secondaryChecks = "pending";
+const fakeMako = {
+  i18n: { register: () => {} },
+  commands: { register: () => {} },
+  storage: { getItem: async () => ({ found: false }), setItem: async () => ({}) },
+  sessions: { subscribe: async () => ({}), unsubscribe: async () => ({}) },
+  blocks: {
+    register: (_name, def) => { registered = def; },
+    state: () => null,
+    reload: () => {},
+  },
+  git: {
+    watch: async () => ({ root: "/repo" }),
+    status: async () => ({ root: "/repo", node: "local", branch: "feat/multi", files: [], branches: ["main", "feat/multi"] }),
+    history: async () => ({ commits: [], current: "abc1234", fingerprint: "fp1", unchanged: false }),
+  },
+  forge: {
+    branchStatus: async () => ({
+      forge: "github",
+      hasPr: true,
+      prNumber: 42,
+      prTitle: "Primary",
+      prState: "OPEN",
+      prChecks: "success",
+      prs: [
+        { number: 42, title: "Primary", state: "OPEN", checks: "success", base: "main" },
+        { number: 45, title: "Secondary", state: "OPEN", checks: secondaryChecks, base: "release" },
+      ],
+      runs: 0,
+      runsState: "",
+    }),
+  },
+};
+
+plugin.activate(fakeMako);
+const s = registered.state;
+const scopeCtx = { scopeKey: "folder:local:/repo", node: "local", folder: "/repo" };
+
+const beforeLoad = registered.refresh;
+await registered.load(s, scopeCtx);
+const whilePending = registered.refresh;
+
+secondaryChecks = "success";
+s.forgeForce = true;
+await registered.load(s, scopeCtx);
+const afterComplete = registered.refresh;
+
+export default JSON.stringify({
+  beforeLoad,
+  whilePending,
+  afterComplete,
+  enMerged: catalog.en.Merged,
+  koMerged: catalog.ko.Merged,
+});
+`
+	val, err := rt.Eval(ctx, "test_refresh.js", script, qngg.AsModule())
+	if err != nil {
+		t.Fatalf("Eval: %v", err)
+	}
+	defer val.Free()
+	if val.IsPromise() {
+		done, err := val.Await(ctx)
+		if err != nil {
+			t.Fatalf("Await: %v", err)
+		}
+		defer done.Free()
+		val = done
+	}
+	got := val.String()
+	want := `{"beforeLoad":0,"whilePending":15,"afterComplete":0,"enMerged":"Merged","koMerged":"병합됨"}`
+	if got != want {
+		t.Fatalf("refresh results = %s, want %s", got, want)
+	}
+}

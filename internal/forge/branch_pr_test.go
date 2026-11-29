@@ -228,6 +228,8 @@ func TestWorktreeBranchPRDetection(t *testing.T) {
 			} else {
 				req.Branch = tc.branch
 				req.State = "all"
+				req.AllPrs = true
+				req.Max = 1
 			}
 			res, err := List(t.Context(), req)
 			if err != nil {

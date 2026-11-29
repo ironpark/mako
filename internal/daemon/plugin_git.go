@@ -787,6 +787,10 @@ func (f daemonForgeHost) BranchStatus(ctx context.Context, t plugin.GitTarget, b
 		return nil, err
 	}
 
+	return buildForgeBranch(prRes, runsRes, local, t.Path), nil
+}
+
+func buildForgeBranch(prRes, runsRes *protocol.ForgeItems, local bool, repoPath string) *plugin.ForgeBranch {
 	out := &plugin.ForgeBranch{
 		Forge: cmp.Or(runsRes.GetForge(), prRes.GetForge()),
 	}
@@ -800,7 +804,7 @@ func (f daemonForgeHost) BranchStatus(ctx context.Context, t plugin.GitTarget, b
 	// A branch with neither a pull request nor a run still has its
 	// repository's address: its remote's, when the forge was found for it.
 	if out.URL == "" && out.Forge != "" && local {
-		if host, path := gitstat.RepoPath(gitstat.FetchURL(t.Path)); host != "" && path != "" {
+		if host, path := gitstat.RepoPath(gitstat.FetchURL(repoPath)); host != "" && path != "" {
 			out.URL = "https://" + host + "/" + path
 		}
 	}
@@ -811,7 +815,14 @@ func (f daemonForgeHost) BranchStatus(ctx context.Context, t plugin.GitTarget, b
 		out.PRTitle = pr.GetTitle()
 		out.PRState = pr.GetState()
 		out.PRChecks = pr.GetChecks()
-		for _, it := range items[:min(len(items), maxBranchPRs)] {
+		limit := min(len(items), maxBranchPRs)
+		if !prRes.GetBranchMatched() {
+			// A legacy peer that ignores all_prs returns an ordinary list on
+			// an explicit-branch query; expose only its single primary entry
+			// instead of treating unverified list items as branch PRs.
+			limit = 1
+		}
+		for _, it := range items[:limit] {
 			out.PRs = append(out.PRs, plugin.ForgeBranchPR{
 				Number: int32(it.GetNumber()), Title: it.GetTitle(), State: it.GetState(), Checks: it.GetChecks(),
 				Draft: it.GetDraft(), Base: it.GetBase(), Head: it.GetHead(), Author: it.GetAuthor(),
@@ -841,7 +852,7 @@ func (f daemonForgeHost) BranchStatus(ctx context.Context, t plugin.GitTarget, b
 			out.RunHead = first.GetHeadOid()
 		}
 	}
-	return out, nil
+	return out
 }
 
 // maxBranchPRs is how many pull requests of a branch BranchStatus lists.

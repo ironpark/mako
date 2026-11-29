@@ -195,7 +195,11 @@ func (m *model) loadForgeBranch(root fileRoot) {
 		}
 		if items := r.pr.GetItems(); len(items) > 0 {
 			b.PR = items[0]
-			b.PRs = items[:min(len(items), maxBranchPRs)]
+			limit := min(len(items), maxBranchPRs)
+			if !r.pr.GetBranchMatched() {
+				limit = 1
+			}
+			b.PRs = items[:limit]
 		}
 		// The newest commit's runs: those of the commit the newest run is
 		// of.

@@ -4,10 +4,11 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"io"
 	"net"
 	"net/url"
 	"os"
-	"path/filepath"
+	"path"
 	"slices"
 	"strings"
 
@@ -39,11 +40,11 @@ func readConfig(dir string) *config.Config {
 // refs/pull/n/head, that gh pr checkout sets, is read without it, not
 // the config refused whole.
 func configAt(common string) *config.Config {
-	return configAtFile(filepath.Join(common, "config"))
+	return configInDir(common, "config")
 }
 
-func configAtFile(path string) *config.Config {
-	b, err := os.ReadFile(path)
+func configInDir(dir, name string) *config.Config {
+	b, err := readRegularInDir(dir, name, maxGitConfigBytes)
 	if err != nil {
 		return nil
 	}
@@ -153,7 +154,7 @@ func Config(dir, section, subsection, key string) string {
 		return ""
 	}
 	if strings.EqualFold(rawConfigValue(cfg, "extensions", "", "worktreeConfig"), "true") {
-		if wtCfg := configAtFile(filepath.Join(gitDir, "config.worktree")); wtCfg != nil {
+		if wtCfg := configInDir(gitDir, "config.worktree"); wtCfg != nil {
 			if v := rawConfigValue(wtCfg, section, subsection, key); v != "" {
 				return v
 			}
@@ -184,7 +185,7 @@ func RemoteDefaultBranch(dir, remote string) string {
 	if !ok {
 		return ""
 	}
-	b, err := os.ReadFile(filepath.Join(common, "refs", "remotes", filepath.FromSlash(remote), "HEAD"))
+	b, err := readRegularInDir(common, path.Join("refs/remotes", remote, "HEAD"), maxGitPointerBytes)
 	if err != nil {
 		return ""
 	}
@@ -211,24 +212,32 @@ func RemoteTrackingRemotes(dir, branch string) []string {
 	if !ok {
 		return nil
 	}
-	seen := map[string]bool{}
-	relBranch := filepath.FromSlash(branch)
+	root, err := os.OpenRoot(common)
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
 
-	if entries, err := os.ReadDir(filepath.Join(common, "refs", "remotes")); err == nil {
-		for _, e := range entries {
-			if !e.IsDir() {
-				continue
-			}
-			p := filepath.Join(common, "refs", "remotes", e.Name(), relBranch)
-			if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
-				seen[e.Name()] = true
+	seen := map[string]bool{}
+
+	if remotesDir, err := openDirInRoot(root, "refs/remotes"); err == nil {
+		entries, err := remotesDir.ReadDir(-1)
+		remotesDir.Close()
+		if err == nil {
+			for _, e := range entries {
+				if e.Type()&os.ModeSymlink != 0 || !e.IsDir() {
+					continue
+				}
+				if statRegularInRoot(root, path.Join("refs/remotes", e.Name(), branch)) {
+					seen[e.Name()] = true
+				}
 			}
 		}
 	}
 
-	if f, err := os.Open(filepath.Join(common, "packed-refs")); err == nil {
+	if f, err := openRegularInRoot(root, "packed-refs"); err == nil {
 		defer f.Close()
-		sc := bufio.NewScanner(f)
+		sc := bufio.NewScanner(io.LimitReader(f, maxPackedRefsBytes))
 		for sc.Scan() {
 			line := strings.TrimSpace(sc.Text())
 			if line == "" || line[0] == '#' || line[0] == '^' {

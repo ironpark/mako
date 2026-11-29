@@ -38,6 +38,9 @@ message ForgeItems {
   repeated ForgeItem items = 1;
   string forge = 2; // which answered: github, forgejo or gitea
   repeated string ops = 3; // the forge_run operations it can do
+  // branch_matched says items were matched to the requested branch (by
+  // current or all_prs) rather than returned from an ordinary list.
+  bool branch_matched = 4;
 }
 
 // ForgeItem is a pull request, an issue or a workflow run as a list shows

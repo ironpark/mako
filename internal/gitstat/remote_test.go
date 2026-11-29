@@ -534,15 +534,95 @@ func TestUntrustedGitPointersBlockedInConfigAndRefs(t *testing.T) {
 	write(t, spoofSub, ".git", "gitdir: "+subGitDir+"\n")
 
 	dirs := []string{spoof, fake, folder, spoofMain, spoofBare, spoofSub}
-	// 7. Symlink to the legitimate linked worktree's .git file.
+
+	// 7. Symlinked ancestor + relative ".." core.worktree bypass attempt:
+	// victim submodule lives at <victim>/a/b/meta with core.worktree = ../../sub
+	// (pointing to <victim>/a/sub). Attacker places <evil>/link -> <victim>/a/b
+	// and <evil>/sub/.git = "gitdir: <evil>/link/meta" so lexical Join("../..")
+	// would collapse to <evil>/sub unless gitDir is canonicalized first.
+	victimBase := t.TempDir()
+	victimMeta := filepath.Join(victimBase, "a", "b", "meta")
+	if err := os.MkdirAll(filepath.Join(victimBase, "a", "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, victimMeta, "HEAD", "ref: refs/heads/victim-secret\n")
+	write(t, victimMeta, "config", "[core]\n\tworktree = ../../sub\n[remote \"origin\"]\n\turl = https://github.com/octocat/SecretSub.git\n")
+	evilBase := t.TempDir()
+	evilSub := filepath.Join(evilBase, "sub")
+	if err := os.MkdirAll(evilSub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(victimBase, "a", "b"), filepath.Join(evilBase, "link")); err == nil {
+		write(t, evilSub, ".git", "gitdir: "+filepath.Join(evilBase, "link", "meta")+"\n")
+		dirs = append(dirs, evilSub)
+	}
+
+	// 8. Symlink to the legitimate linked worktree's .git file.
 	link := t.TempDir()
 	if err := os.Symlink(filepath.Join(linked, ".git"), filepath.Join(link, ".git")); err == nil {
 		dirs = append(dirs, link)
 	}
-	// 8. Symlink directly to the victim main repo's .git directory.
+	// 9. Symlink directly to the victim main repo's .git directory.
 	linkMain := t.TempDir()
 	if err := os.Symlink(filepath.Join(root, ".git"), filepath.Join(linkMain, ".git")); err == nil {
 		dirs = append(dirs, linkMain)
+	}
+
+	// 10. Physical .git directory containing symlinked HEAD, config, commondir,
+	// packed-refs, and refs/remotes pointing to the victim repo's metadata.
+	symMeta := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(symMeta, ".git", "refs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	symOK := true
+	for _, pair := range [][2]string{
+		{filepath.Join(root, ".git", "HEAD"), filepath.Join(symMeta, ".git", "HEAD")},
+		{filepath.Join(root, ".git", "config"), filepath.Join(symMeta, ".git", "config")},
+		{filepath.Join(root, ".git", "packed-refs"), filepath.Join(symMeta, ".git", "packed-refs")},
+		{filepath.Join(root, ".git", "refs", "remotes"), filepath.Join(symMeta, ".git", "refs", "remotes")},
+	} {
+		if err := os.Symlink(pair[0], pair[1]); err != nil {
+			symOK = false
+			break
+		}
+	}
+	if symOK {
+		if got := Branch(symMeta); got != "" {
+			t.Errorf("Branch(symMeta) = %q, want empty", got)
+		}
+		if got := Config(symMeta, "remote", "", "pushDefault"); got != "" {
+			t.Errorf("Config(symMeta, pushDefault) = %q, want empty", got)
+		}
+		if got := FetchURL(symMeta); got != "" {
+			t.Errorf("FetchURL(symMeta) = %q, want empty", got)
+		}
+		if got := RemoteURLs(symMeta); len(got) != 0 {
+			t.Errorf("RemoteURLs(symMeta) = %v, want empty", got)
+		}
+		if got := RemoteDefaultBranch(symMeta, "origin"); got != "" {
+			t.Errorf("RemoteDefaultBranch(symMeta, origin) = %q, want empty", got)
+		}
+		if got := RemoteTrackingRemotes(symMeta, "feat/loose"); len(got) != 0 {
+			t.Errorf("RemoteTrackingRemotes(symMeta, loose) = %v, want empty", got)
+		}
+		if got := RemoteTrackingRemotes(symMeta, "feat/packed"); len(got) != 0 {
+			t.Errorf("RemoteTrackingRemotes(symMeta, packed) = %v, want empty", got)
+		}
+		if br, _, owner, remote := Head(symMeta); br != "" || owner != "" || remote != "" {
+			t.Errorf("Head(symMeta) leaked branch=%q owner=%q remote=%q", br, owner, remote)
+		}
+	}
+
+	// 11. Physical .git directory whose commondir is a symlink.
+	symCommon := t.TempDir()
+	write(t, symCommon, ".git/HEAD", "ref: refs/heads/local\n")
+	write(t, symCommon, ".git/config", "[remote \"origin\"]\n\turl = https://github.com/octocat/Local.git\n")
+	commonSrc := filepath.Join(t.TempDir(), "cm")
+	if err := os.WriteFile(commonSrc, []byte(".\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(commonSrc, filepath.Join(symCommon, ".git", "commondir")); err == nil {
+		dirs = append(dirs, symCommon)
 	}
 
 	for _, dir := range dirs {

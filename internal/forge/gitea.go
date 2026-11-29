@@ -331,16 +331,12 @@ func (g *gitea) list(ctx context.Context, r *protocol.ForgeList) (*protocol.Forg
 		if err != nil {
 			return nil, err
 		}
-		pullLimit := limit
-		if branch != "" {
-			state = "all" // the branch's, whatever became of it
-			pullLimit = "50"
-		}
-		var prs []gPR
-		if err := g.api(ctx, http.MethodGet, pullsPath(r.GetOrder(), state, pullLimit), nil, &prs); err != nil {
-			return nil, err
-		}
-		if branch != "" {
+		if branch != "" && (r.GetCurrent() || r.GetAllPrs()) {
+			prs, err := g.fetchBranchPRs(ctx, r.GetOrder())
+			if err != nil {
+				return nil, err
+			}
+			out.BranchMatched = true
 			p, linked, ok := g.matchBranchPRs(r.GetRoot(), branch, prs, r.GetAllPrs())
 			switch {
 			case !ok:
@@ -355,8 +351,14 @@ func (g *gitea) list(ctx context.Context, r *protocol.ForgeList) (*protocol.Forg
 			}
 			break
 		}
+		var prs []gPR
+		if err := g.api(ctx, http.MethodGet, pullsPath(r.GetOrder(), state, limit), nil, &prs); err != nil {
+			return nil, err
+		}
 		for _, p := range prs {
-			out.Items = append(out.Items, g.prItem(p))
+			if branch == "" || p.Head.Ref == branch {
+				out.Items = append(out.Items, g.prItem(p))
+			}
 		}
 	case protocol.ForgeIssue:
 		state, err := listState(r.GetState())
@@ -641,12 +643,43 @@ func (g *gitea) remoteOwner(root, remote string, push bool) string {
 	return g.urlOwner(remoteConfigURL(root, remote, push))
 }
 
+const (
+	giteaBranchPRPageSize = 50
+	giteaMaxBranchPRPages = 4
+)
+
+func (g *gitea) fetchBranchPRs(ctx context.Context, order string) ([]gPR, error) {
+	var all []gPR
+	base := pullsPath(order, "all", strconv.Itoa(giteaBranchPRPageSize))
+	for page := 1; page <= giteaMaxBranchPRPages; page++ {
+		var batch []gPR
+		p := base
+		if page > 1 {
+			p += "&page=" + strconv.Itoa(page)
+		}
+		if err := g.api(ctx, http.MethodGet, p, nil, &batch); err != nil {
+			return nil, err
+		}
+		all = append(all, batch...)
+		if len(batch) < giteaBranchPRPageSize {
+			break
+		}
+	}
+	return all, nil
+}
+
 // matchBranchPRs is the pull request of branch among prs: the one of its
 // pull ref, else, of each head branch the branch may be pushed as, an open
 // one before others, of the remote configured for it, tracked, this
 // repository's, or a configured fork's. With all, it is also every one
 // linked to the branch the same way, never a stranger's.
 func (g *gitea) matchBranchPRs(root, branch string, prs []gPR, all bool) (gPR, []gPR, bool) {
+	headOwner := func(p gPR) string {
+		if o, _, ok := ownerRepo(p.Head.Repo.FullName); ok {
+			return o
+		}
+		return ""
+	}
 	if root == "" {
 		var (
 			picked gPR
@@ -665,9 +698,24 @@ func (g *gitea) matchBranchPRs(root, branch string, prs []gPR, all bool) (gPR, [
 	}
 	if n, ok := pullRef(gitstat.Config(root, "branch", branch, "merge")); ok {
 		for _, p := range prs {
-			if p.Number == n {
-				return p, nil, true
+			if p.Number != n {
+				continue
 			}
+			var linked []gPR
+			if all && p.Head.Ref != "" {
+				ownP := g.own(p)
+				ownerP := headOwner(p)
+				for _, cand := range prs {
+					if cand.Head.Ref != p.Head.Ref || g.own(cand) != ownP {
+						continue
+					}
+					if !ownP && (ownerP == "" || !strings.EqualFold(headOwner(cand), ownerP)) {
+						continue
+					}
+					linked = append(linked, cand)
+				}
+			}
+			return p, linked, true
 		}
 	}
 	lookups := branchHeadLookups(root, branch, g.owner, g.remoteOwner)
@@ -677,13 +725,6 @@ func (g *gitea) matchBranchPRs(root, branch string, prs []gPR, all bool) (gPR, [
 		if o := g.urlOwner(u.URL); o != "" && !strings.EqualFold(o, g.owner) && !hasOwner(forkOwners, o) {
 			forkOwners = append(forkOwners, o)
 		}
-	}
-
-	headOwner := func(p gPR) string {
-		if o, _, ok := ownerRepo(p.Head.Repo.FullName); ok {
-			return o
-		}
-		return ""
 	}
 
 	tracked := trackedLookup(root, g.owner, g.remoteOwner, gitstat.RemoteTrackingRemotes)

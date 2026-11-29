@@ -179,8 +179,8 @@ func (g *github) list(ctx context.Context, r *protocol.ForgeList) (*protocol.For
 		if branch = gitstat.Branch(r.GetRoot()); branch == "" {
 			return &protocol.ForgeItems{}, nil // not a repository
 		}
-	} else if kind == protocol.ForgePR && branch != "" && r.GetRoot() != "" && (r.GetState() == "all" || r.GetAllPrs()) {
-		return g.branchPRItems(ctx, r.GetRoot(), branch, r.GetAllPrs(), r.GetMax())
+	} else if kind == protocol.ForgePR && branch != "" && r.GetRoot() != "" && r.GetAllPrs() {
+		return g.branchPRItems(ctx, r.GetRoot(), branch, true, r.GetMax())
 	}
 	if strings.HasPrefix(branch, "-") {
 		return nil, fmt.Errorf("%q is not a branch", branch)
@@ -373,17 +373,26 @@ func (g *github) item(ctx context.Context, kind string, n int64, noFiles bool) (
 // branchPRList orders them, at most max.
 func (g *github) branchPRItems(ctx context.Context, root, branch string, all bool, max int64) (*protocol.ForgeItems, error) {
 	pr, linked, err := g.branchPRsFor(ctx, root, branch, all)
-	if err != nil || pr == nil {
+	if err != nil {
 		return &protocol.ForgeItems{}, err
 	}
+	if pr == nil {
+		return &protocol.ForgeItems{BranchMatched: true}, nil
+	}
 	if !all {
-		return &protocol.ForgeItems{Items: []*protocol.ForgeItem{pr.proto(protocol.ForgePR)}}, nil
+		return &protocol.ForgeItems{
+			Items:         []*protocol.ForgeItem{pr.proto(protocol.ForgePR)},
+			BranchMatched: true,
+		}, nil
 	}
 	others := make([]*protocol.ForgeItem, 0, len(linked))
 	for _, it := range linked {
 		others = append(others, it.proto(protocol.ForgePR))
 	}
-	return &protocol.ForgeItems{Items: branchPRList(pr.proto(protocol.ForgePR), others, max)}, nil
+	return &protocol.ForgeItems{
+		Items:         branchPRList(pr.proto(protocol.ForgePR), others, max),
+		BranchMatched: true,
+	}, nil
 }
 
 // headLookup is a candidate head branch name to query for pull requests, and
@@ -428,6 +437,11 @@ func branchHeadLookups(root, branch, baseOwner string, remoteOwner func(root, re
 	switch {
 	case pushOwner != "":
 		add(branch, pushOwner)
+		// Preserve the tracked fork branch fallback when pushDefault/pushRemote
+		// points at the same fork and a renamed local branch has no PR yet.
+		if useMergeBranch && mergeOwner != "" && strings.EqualFold(mergeOwner, pushOwner) {
+			add(mergeBranch, mergeOwner)
+		}
 	case !hasMergeBranch || mergeBranch == "" || mergeBranch == branch:
 		add(branch, mergeOwner)
 	case !useMergeBranch:
@@ -437,11 +451,15 @@ func branchHeadLookups(root, branch, baseOwner string, remoteOwner func(root, re
 		add(branch, "")
 	case mergeOwner != "" && !strings.EqualFold(mergeOwner, baseOwner):
 		// A stacked fork branch (e.g. feat/part2 tracking origin/feat/part1)
-		// that already has its own remote-tracking ref queries its own branch
-		// first so the parent branch's PR does not shadow it; an unpushed
-		// renamed local branch still queries its tracked fork branch first.
-		if len(gitstat.RemoteTrackingRemotes(root, branch)) > 0 {
-			add(branch, "")
+		// that already has a local remote-tracking ref on that fork queries
+		// its own branch on that fork first so the parent branch's PR does
+		// not shadow it; an unpushed renamed local branch (or one tracked
+		// only on the base repo) still queries the tracked fork branch first.
+		trackedOnFork := slices.ContainsFunc(gitstat.RemoteTrackingRemotes(root, branch), func(r string) bool {
+			return r == mergeRemote || strings.EqualFold(remoteOwner(root, r, false), mergeOwner)
+		})
+		if trackedOnFork {
+			add(branch, mergeOwner)
 			add(mergeBranch, mergeOwner)
 		} else {
 			add(mergeBranch, mergeOwner)
@@ -456,7 +474,8 @@ func branchHeadLookups(root, branch, baseOwner string, remoteOwner func(root, re
 
 // isRemoteDefaultBranch reports whether branch is remote's default/integration
 // branch (main/master or the branch named by refs/remotes/<remote>/HEAD, falling
-// back to origin/HEAD and upstream/HEAD when remote has no HEAD symref of its own).
+// back to origin/HEAD and upstream/HEAD only when remote has no HEAD symref of
+// its own).
 func isRemoteDefaultBranch(root, remote, branch string) bool {
 	if branch == "" {
 		return false
@@ -464,8 +483,8 @@ func isRemoteDefaultBranch(root, remote, branch string) bool {
 	if branch == "main" || branch == "master" {
 		return true
 	}
-	if def := gitstat.RemoteDefaultBranch(root, remote); def != "" && branch == def {
-		return true
+	if def := gitstat.RemoteDefaultBranch(root, remote); def != "" {
+		return branch == def
 	}
 	if remote != "origin" {
 		if def := gitstat.RemoteDefaultBranch(root, "origin"); def != "" && branch == def {
@@ -562,6 +581,40 @@ func (g *github) branchPRFor(ctx context.Context, root, branch string) (*item, e
 	return pr, err
 }
 
+const maxBranchPRPages = 3
+
+// fetchBranchPRs fetches up to maxBranchPRPages pages of pull requests for
+// head (50 per page, newest created first).
+func (g *github) fetchBranchPRs(ctx context.Context, head string) ([]item, error) {
+	var all []item
+	var after any
+	for page := 0; page < maxBranchPRPages; page++ {
+		var data struct {
+			Repository struct {
+				PRs nodes[item] `json:"pullRequests"`
+			} `json:"repository"`
+		}
+		err := g.graphql(ctx, `query($owner: String!, $repo: String!, $head: String!, $after: String) {
+			repository(owner: $owner, name: $repo) {
+				pullRequests(headRefName: $head, first: 50, after: $after, orderBy: {field: CREATED_AT, direction: DESC}) {
+					nodes { `+prFields+` }
+					pageInfo { hasNextPage endCursor }
+				}
+			}
+		}`, map[string]any{"owner": g.owner, "repo": g.repo, "head": head, "after": after}, &data)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, data.Repository.PRs.Nodes...)
+		pi := data.Repository.PRs.PageInfo
+		if !pi.HasNextPage || pi.EndCursor == "" {
+			break
+		}
+		after = pi.EndCursor
+	}
+	return all, nil
+}
+
 // branchPRsFor is the pull request of branch at root, as branchPRFor finds
 // it, and, with all, every pull request linked to the branch the same way:
 // of each head branch the branch may be pushed as, those of this repository
@@ -577,7 +630,23 @@ func (g *github) branchPRsFor(ctx context.Context, root, branch string, all bool
 		if err != nil {
 			return nil, nil, err
 		}
-		return &it, nil, nil
+		var linked []item
+		if all && it.HeadRefName != "" {
+			prs, err := g.fetchBranchPRs(ctx, it.HeadRefName)
+			if err != nil {
+				return nil, nil, err
+			}
+			for _, p := range prs {
+				if p.HeadRefName != it.HeadRefName || p.IsCrossRepository != it.IsCrossRepository {
+					continue
+				}
+				if it.IsCrossRepository && (it.HeadRepositoryOwner.Login == "" || !strings.EqualFold(p.HeadRepositoryOwner.Login, it.HeadRepositoryOwner.Login)) {
+					continue
+				}
+				linked = append(linked, p)
+			}
+		}
+		return &it, linked, nil
 	}
 
 	lookups := branchHeadLookups(root, branch, g.owner, gitHubRemoteOwner)
@@ -702,21 +771,12 @@ func (g *github) branchPRsFor(ctx context.Context, root, branch string, all bool
 	}
 
 	for _, cand := range lookups {
-		var data struct {
-			Repository struct {
-				PRs nodes[item] `json:"pullRequests"`
-			} `json:"repository"`
-		}
-		err := g.graphql(ctx, `query($owner: String!, $repo: String!, $head: String!) {
-			repository(owner: $owner, name: $repo) {
-				pullRequests(headRefName: $head, first: 30, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { `+prFields+` } }
-			}
-		}`, map[string]any{"owner": g.owner, "repo": g.repo, "head": cand.head}, &data)
+		prs, err := g.fetchBranchPRs(ctx, cand.head)
 		if err != nil {
 			return nil, nil, err
 		}
 		var openPRs, otherPRs []item
-		for _, pr := range data.Repository.PRs.Nodes {
+		for _, pr := range prs {
 			if pr.HeadRefName != cand.head {
 				continue
 			}

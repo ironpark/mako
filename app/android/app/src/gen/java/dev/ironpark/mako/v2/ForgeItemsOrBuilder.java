@@ -84,4 +84,15 @@ public interface ForgeItemsOrBuilder extends
    */
   com.google.protobuf.ByteString
       getOpsBytes(int index);
+
+  /**
+   * <pre>
+   * branch_matched says items were matched to the requested branch (by
+   * current or all_prs) rather than returned from an ordinary list.
+   * </pre>
+   *
+   * <code>bool branch_matched = 4 [json_name = "branchMatched"];</code>
+   * @return The branchMatched.
+   */
+  boolean getBranchMatched();
 }

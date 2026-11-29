@@ -32,16 +32,48 @@ function errMsg(err) {
   return err && err.message ? String(err.message) : String(err || "");
 }
 
+// BRANCH_PENDING_POLL_SECONDS is how often the host reloads while any check
+// or run of a branch is pending (matching the host's minimum refresh cadence).
+export const BRANCH_PENDING_POLL_SECONDS = 15;
+const PENDING_BRANCH_SEEN_MS = 2 * 60_000;
+const pendingBranchScopes = new Map();
+
+export function hasPendingBranchChecks(s) {
+  const f = s && s.forge;
+  if (!f) return false;
+  return Boolean(
+    f.runsState === "running"
+    || f.runsState === "pending"
+    || f.prChecks === "pending"
+    || (Array.isArray(f.prs) && f.prs.some((p) => p && p.checks === "pending")),
+  );
+}
+
+export function anyPendingBranchChecks() {
+  const now = Date.now();
+  let active = false;
+  for (const [key, at] of pendingBranchScopes) {
+    if (now - at < PENDING_BRANCH_SEEN_MS) {
+      active = true;
+    } else {
+      pendingBranchScopes.delete(key);
+    }
+  }
+  return active;
+}
+
+function recordPendingBranchChecks(s, ctx) {
+  const key = (ctx && ctx.scopeKey) || "";
+  if (!key) return;
+  if (hasPendingBranchChecks(s)) {
+    pendingBranchScopes.set(key, Date.now());
+  } else {
+    pendingBranchScopes.delete(key);
+  }
+}
+
 export function forgePollTTL(s, ctx) {
-  const prChecksPending = Boolean(
-    s && s.forge && (
-      s.forge.prChecks === "pending"
-      || (Array.isArray(s.forge.prs) && s.forge.prs.some((p) => p && p.checks === "pending"))
-    ),
-  );
-  const runsActive = Boolean(
-    s && s.forge && (s.forge.runsState === "running" || s.forge.runsState === "pending" || prChecksPending),
-  );
+  const runsActive = hasPendingBranchChecks(s);
   // While Auto-fix polls, each load reads the branch again: the time is
   // a little shorter than the polling, and taken before the read.
   const autoFixActive = Boolean(
@@ -60,6 +92,7 @@ export async function loadPanel(s, ctx, mako) {
       asked.push(loadCommitDetail(s, ctx, mako, s.commit.hash));
     }
     await Promise.all(asked);
+    recordPendingBranchChecks(s, ctx);
     return;
   }
 
@@ -214,6 +247,7 @@ export async function loadPanel(s, ctx, mako) {
   if (followups.length > 0) {
     await Promise.all(followups);
   }
+  recordPendingBranchChecks(s, ctx);
 
   // Link the pull request's Auto-fix record, and send a fix when it is on and
   // a check failed or a review comment came. A forced refresh reads the pull
