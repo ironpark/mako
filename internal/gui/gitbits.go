@@ -108,12 +108,6 @@ func nodeErr(err error) string {
 	return err.Error()
 }
 
-// lastLines is the end of a command's output, which says how an operation went.
-func lastLines(s string, n int) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
-	return strings.Join(lines[max(len(lines)-n, 0):], "\n")
-}
-
 // repoStamp is the stamps of the sessions on root's node in its
 // repository, top being the top of its work tree once known: "" for none.
 // A session is in it by its folder, or by the repository it is of, as a

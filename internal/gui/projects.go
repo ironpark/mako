@@ -341,12 +341,6 @@ func localLocationOf(self, nodeID, project, repo, remote string, defs []project,
 	return nodeID, project
 }
 
-// preferLocalLocation is localLocationOf against the model's current state.
-func (m *model) preferLocalLocation(nodeID, project, repo, remote string) (string, string) {
-	self := cmp.Or(ggui.Peek(m.Conn).Self.GetId(), selfNode(ggui.Peek(m.Nodes)))
-	return localLocationOf(self, nodeID, project, repo, remote, m.projectsNow(), ggui.Peek(m.Sessions), ggui.Peek(m.Prefs).Projects)
-}
-
 // groupName is how a section is named and sorted: its project's name, or
 // its folder's.
 func groupName(g sessionGroup) string { return cmp.Or(g.Name, projectName(g.Project)) }
