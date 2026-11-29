@@ -106,7 +106,7 @@ func addProjectMenu(m *model) ggui.Widget {
 
 func addProjectMenuFor(m *model, spaceID string) ggui.Widget {
 	return iconMenu(ui.MenuOf(icon("plus"),
-		ui.MenuItem(T("Add folder…"), m.addProjectFolder).Icon(icon("folder-plus").Size(14)),
+		ui.MenuItem(T("Add folder…"), func() { m.addProjectFolderIn(spaceID) }).Icon(icon("folder-plus").Size(14)),
 		ui.MenuItem(T("Clone from Git URL…"), func() { m.openCloneProjectIn(spaceID) }).Icon(icon("git-branch").Size(14)),
 		ui.MenuItem(T("Import git projects…"), func() { m.openImportProjectsIn(spaceID) }).Icon(icon("lang-git").Size(14)),
 	).Name(T("Add a project")), 6)

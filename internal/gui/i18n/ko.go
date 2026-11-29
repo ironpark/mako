@@ -2047,6 +2047,11 @@ var catalogKo = map[string]string{
 	"Install makod to ~/.mako/bin/makod on the remote host for full chat, hooks, approvals, MCP, and persistent sessions.": "원격 호스트의 ~/.mako/bin/makod에 makod를 설치하면 챗, 훅, 승인, MCP 및 영구 세션을 모두 사용할 수 있습니다.",
 	"Probing remote host…": "원격 호스트를 확인하는 중…",
 	"Installed %s at %s":   "%[2]s에 %[1]s 설치 완료",
+	"Add a folder on this machine or a remote node to the sidebar.": "이 기기나 원격 노드의 폴더를 사이드바에 추가합니다.",
+	"Adding…":                        "추가하는 중…",
+	"This SSH host is disconnected.": "이 SSH 호스트의 연결이 해제되어 있습니다.",
+	"Connecting to this SSH host…":   "이 SSH 호스트에 연결하는 중…",
+	"This SSH host is offline.":      "이 SSH 호스트가 오프라인입니다.",
 
 	// mako-git plugin settings
 	"Auto-fix pull requests by default":                                                  "풀 리퀘스트 자동 수정 기본으로 켜기",

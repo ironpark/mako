@@ -283,41 +283,71 @@ func sidebarGrip(m *model) ggui.Widget {
 		})
 }
 
-// addProjectFolder asks for a folder on this machine and keeps it in the
-// sidebar, a project of its own, given a look at random, unless a project
-// holds it already; either is picked.
+// addProjectFolder opens the Add folder dialog to keep a folder on this
+// machine or a remote/SSH node in the sidebar.
 func (m *model) addProjectFolder() {
-	self := ggui.Peek(m.Conn).Self.GetId()
-	fail := func(why string) { m.toaster.Push(ui.Toast(T("Could not open the folder picker"), why).Destructive()) }
-	m.pickFolderFor(ggui.State(false), self, "", fail, func(dir string) {
-		if dir == "" {
-			return
+	m.addProjectFolderIn("")
+}
+
+func (m *model) addProjectFolderIn(spaceID string) {
+	m.openAddProjectFolder(spaceID)
+}
+
+// selectProjectScope selects k in the window responsible for targetSpaceID:
+// the main window when targetSpaceID is empty or matches its active space, or
+// the detached Space window when targetSpaceID is open in one.
+func (m *model) selectProjectScope(targetSpaceID string, k scopeKey) {
+	if targetSpaceID == "" {
+		m.setScope(k)
+		return
+	}
+	if sw := m.spaceWindows[targetSpaceID]; sw != nil {
+		m.spaceWindowSetScope(sw, k)
+		return
+	}
+	set := m.spacesNow()
+	if set.spaceID(set.Space) == targetSpaceID {
+		m.setScope(k)
+	}
+}
+
+// keepProjectFolder keeps dir on node in the sidebar as a project of its own
+// (unless a project holds it already), assigns it a random look, places it into
+// targetSpaceID (or the current space when empty), and selects its scope.
+func (m *model) keepProjectFolder(node, dir, targetSpaceID string) {
+	if dir == "" {
+		return
+	}
+	r := keptProject{fileRoot: fileRoot{Node: node, Path: dir}}
+	m.Prefs.Update(func(p prefs) prefs {
+		if !slices.ContainsFunc(p.Projects, func(o keptProject) bool { return o.fileRoot == r.fileRoot }) {
+			p.Projects = append(slices.Clone(p.Projects), r)
 		}
-		r := keptProject{Node: self, Path: dir}
-		m.Prefs.Update(func(p prefs) prefs {
-			if !slices.ContainsFunc(p.Projects, func(o keptProject) bool { return o.fileRoot == r.fileRoot }) {
-				p.Projects = append(slices.Clone(p.Projects), r)
-			}
-			return p
-		})
-		defs := m.projectsNow()
-		if pl := placeKept(defs, r); pl.At >= 0 {
-			m.setScope(scopeKey{Section: defs[pl.At].ID})
-			return
-		}
-		key := sectionKey(defs, implicitKey(self, dir, ""))
-		if _, ok := ggui.Peek(m.Spaces).Looks[key]; !ok {
-			m.setLook(key, randomLook())
-		}
-		// Added in a space, it goes in that one, unless it was moved before.
-		set := m.spacesNow()
-		if sp, ok := set.spaceOf(set.Space); ok {
-			if _, why := set.placeOf(key, nil); why != byProject {
-				m.moveToSpace(sp.ID, key)
-			}
-		}
-		m.setScope(scopeKey{Section: key})
+		return p
 	})
+	defs := m.projectsNow()
+	if pl := placeKept(defs, r); pl.At >= 0 {
+		m.selectProjectScope(targetSpaceID, scopeKey{Section: defs[pl.At].ID})
+		return
+	}
+	key := sectionKey(defs, implicitKey(node, dir, ""))
+	if _, ok := ggui.Peek(m.Spaces).Looks[key]; !ok {
+		m.setLook(key, randomLook())
+	}
+	// Added in a space, it goes in that one, unless it was moved before.
+	set := m.spacesNow()
+	targetIdx := set.Space
+	if targetSpaceID != "" {
+		if idx, _, ok := spaceIndexInSet(set, targetSpaceID); ok {
+			targetIdx = idx
+		}
+	}
+	if sp, ok := set.spaceOf(targetIdx); ok {
+		if _, why := set.placeOf(key, nil); why != byProject {
+			m.moveToSpace(sp.ID, key)
+		}
+	}
+	m.selectProjectScope(targetSpaceID, scopeKey{Section: key})
 }
 
 func sidebarFooter(m *model) ggui.Widget {

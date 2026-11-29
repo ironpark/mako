@@ -842,14 +842,7 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 			delete(n, spaceID)
 			m.SpaceWindows.Set(n)
 		}
-		if ggui.Peek(m.Confirmation).Owner == spaceID {
-			m.Confirmation.Set(confirmation{})
-		}
-		if ggui.Peek(m.Races.Owner) == spaceID {
-			m.Races.Open.Set(false)
-			m.Races.Owner.Set("")
-		}
-		m.repoTrustClosed(spaceID)
+		m.closeSpaceWindowDialogs(spaceID)
 		sw.toaster.Close()
 		m.dockOwnedPanes(sw)
 	}
@@ -923,26 +916,59 @@ func (m *model) closeSpaceWindow(spaceID string) {
 		delete(n, spaceID)
 		m.SpaceWindows.Set(n)
 	}
+	m.closeSpaceWindowDialogs(spaceID)
+	sw.toaster.Close()
+	m.dockOwnedPanes(sw)
+}
+
+// dialogOwnerForSpace returns the dialog owner key for an action launched from
+// spaceID: the detached Space window's spaceID when that window is open, or ""
+// for the main window.
+func (m *model) dialogOwnerForSpace(spaceID string) string {
+	if spaceID != "" && m.spaceWindows[spaceID] != nil {
+		return spaceID
+	}
+	return ""
+}
+
+func (m *model) closeSpaceWindowDialogs(spaceID string) {
+	if spaceID == "" {
+		return
+	}
 	if ggui.Peek(m.Confirmation).Owner == spaceID {
 		m.Confirmation.Set(confirmation{})
+	}
+	if ggui.Peek(m.Proj.AddOwner) == spaceID {
+		m.cancelAddFolder()
+		m.Proj.AddOwner.Set("")
+	}
+	if ggui.Peek(m.SSH.Owner) == spaceID {
+		m.SSH.onSaved = nil
+		m.SSH.onClose = nil
+		m.SSH.Open.Set(false)
+		m.SSH.Owner.Set("")
+	}
+	if ggui.Peek(m.Pick.Owner) == spaceID {
+		m.Pick.pickGen++
+		m.Pick.done = nil
+		m.Pick.On.Set(false)
+		m.Pick.Owner.Set("")
 	}
 	if ggui.Peek(m.Races.Owner) == spaceID {
 		m.Races.Open.Set(false)
 		m.Races.Owner.Set("")
 	}
 	m.repoTrustClosed(spaceID)
-	sw.toaster.Close()
-	m.dockOwnedPanes(sw)
 }
 
 // Space window actions (scoped strictly to sw, never mutating main window) ---
 
-func (m *model) spaceWindowPickScope(sw *spaceWindowState, k scopeKey) {
+func (m *model) spaceWindowSetScope(sw *spaceWindowState, k scopeKey) {
+	if sw == nil {
+		return
+	}
 	if sw.sidebarPage != nil && ggui.Peek(sw.sidebarPage) != "" {
 		sw.sidebarPage.Set("")
-	}
-	if ggui.Peek(sw.scope) == k {
-		k = scopeKey{}
 	}
 	sw.scope.Set(k)
 	if k.Section != "" {
@@ -955,6 +981,13 @@ func (m *model) spaceWindowPickScope(sw *spaceWindowState, k scopeKey) {
 		}
 		m.spaceWindowActivateScopedSession(sw, k)
 	}
+}
+
+func (m *model) spaceWindowPickScope(sw *spaceWindowState, k scopeKey) {
+	if ggui.Peek(sw.scope) == k {
+		k = scopeKey{}
+	}
+	m.spaceWindowSetScope(sw, k)
 }
 
 func (m *model) spaceWindowActivateScopedSession(sw *spaceWindowState, k scopeKey) {
@@ -1069,6 +1102,9 @@ func spaceWindowView(m *model, sw *spaceWindowState) ggui.Widget {
 	).Stretch()
 	layers := []ggui.Widget{
 		widget.Row(left, widget.Expanded(right)).Stretch(),
+		folderPickerDialogFor(m, sw.spaceID),
+		addFolderDialogFor(m, sw.spaceID),
+		sshHostDialogFor(m, sw.spaceID),
 		// Below the confirmation, which picking a race's winner asks in.
 		raceDialogFor(m, sw.spaceID),
 		confirmDialogFor(m, sw.spaceID),
