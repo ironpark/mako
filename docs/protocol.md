@@ -1118,6 +1118,10 @@ front-end:
   answer in a window. They do not go to the agent's terminal. A front-end
   that hands the session to another one does not lose an approval on the
   way.
+- With `external`, the subscriber is an external front-end (such as AHP)
+  that can answer tool approvals but not Mako's structured questions, so
+  the host holds tool approvals while leaving structured questions to the
+  agent's terminal.
 
 The first frame is a `host_subscribed` (`HostSubscribed`). If the host still
 holds every event after `last_seen_seq`, it carries those events in

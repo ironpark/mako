@@ -31,6 +31,7 @@ import (
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/sandbox"
+	"github.com/ironpark/mako/internal/session"
 )
 
 // ahpChat is an AHP client's copy of one chat, kept by the official
@@ -746,5 +747,120 @@ except OSError:
 		if got[k] != v {
 			t.Errorf("sandbox probe %s = %q, want %q (all: %v)", k, got[k], v, got)
 		}
+	}
+}
+
+// In mesh scope, an AHP client subscribing to a remote peer's session relays
+// External=true so the remote daemon holds tool approvals without holding
+// structured questions off the agent's terminal.
+func TestAHPMeshScopeMarksRelayedSubscriptionExternal(t *testing.T) {
+	a := meshDaemon(t, "ahp-mesh-a")
+	b := meshDaemon(t, "ahp-mesh-b", p2pAddr(a))
+	letIn(t, b, a)
+	letIn(t, a, b)
+	addSessionOf(t, b, "agent", "claude")
+	waitFor(t, "peer session visible", func() bool { return lists(t.Context(), dialDaemon(t, a), "agent") })
+
+	ahpClient, err := client.DialFunc(t.Context(), func(ctx context.Context) (net.Conn, error) {
+		return a.DialAHPConn(ctx, false)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ahpClient.Close()
+
+	subCtx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	subscribed := make(chan struct{}, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- ahpClient.SubscribeSession(subCtx, &protocol.SubscribeSession{
+			NodeId:     b.config().NodeID,
+			SessionId:  "agent",
+			ClientId:   "ahp-mesh-client",
+			ClientName: "AHP",
+			Approvals:  true,
+		}, func(first *protocol.HostSubscribed, _ *protocol.HostEvent) error {
+			if first != nil {
+				select {
+				case subscribed <- struct{}{}:
+				default:
+				}
+			}
+			return nil
+		})
+	}()
+
+	select {
+	case <-subscribed:
+	case err := <-done:
+		t.Fatalf("SubscribeSession ended early: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for relayed AHP SubscribeSession")
+	}
+
+	waitFor(t, "remote peer holds tool approvals for mesh AHP", func() bool {
+		return b.approvals.watchingSession("agent")
+	})
+	if b.approvals.watchingQuestions("agent") {
+		t.Fatal("remote peer held structured questions for an external (AHP) mesh subscriber")
+	}
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("SubscribeSession did not stop after cancel")
+	}
+}
+
+// Local-scoped AHP omits direct-SSH sessions stored locally in d.sessions from
+// ListSessions and refuses SubscribeSession, SessionAction, and AnswerApproval
+// targeting them even if NodeId is omitted.
+func TestAHPLocalScopeBlocksDirectSSHSessions(t *testing.T) {
+	d := meshDaemon(t, "ahp-local-ssh")
+	addSessionOf(t, d, "local-1", "claude")
+
+	sshSess, err := session.Start(session.Spec{
+		ID: "ssh-1", NodeID: "ssh:box1", Agent: "claude", Project: t.TempDir(),
+		Command: []string{"sh", "-c", "sleep 30"}, Cols: 40, Rows: 6,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sshSess.Close() })
+	d.sessions.add(sshSess)
+
+	ahpClient, err := client.DialFunc(t.Context(), func(ctx context.Context) (net.Conn, error) {
+		return d.DialAHPConn(ctx, true)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ahpClient.Close()
+
+	list, err := ahpClient.ListSessions(t.Context(), &protocol.ListSessions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].GetId() != "local-1" {
+		t.Fatalf("local-scoped AHP ListSessions = %v, want only [local-1]", list)
+	}
+
+	if err := ahpClient.SubscribeSession(t.Context(), &protocol.SubscribeSession{
+		SessionId: "ssh-1", ClientId: "ahp-local",
+	}, func(*protocol.HostSubscribed, *protocol.HostEvent) error { return nil }); err == nil {
+		t.Fatal("local-scoped AHP allowed SubscribeSession on direct-SSH session with empty NodeId")
+	}
+	if _, err := ahpClient.SessionAction(t.Context(), &protocol.SessionAction{
+		SessionId: "ssh-1", ClientId: "ahp-local", ClientSeq: 1,
+		Action: &protocol.SessionAction_SetDraft{SetDraft: &protocol.HostSetDraft{Text: "hi"}},
+	}); err == nil {
+		t.Fatal("local-scoped AHP allowed SessionAction on direct-SSH session with empty NodeId")
+	}
+	if _, err := ahpClient.AnswerApproval(t.Context(), &protocol.AnswerApproval{
+		SessionId: "ssh-1", ApprovalId: "a1", Decision: protocol.DecisionAllow,
+	}); err == nil {
+		t.Fatal("local-scoped AHP allowed AnswerApproval on direct-SSH session with empty NodeId")
 	}
 }

@@ -35,6 +35,10 @@ message SubscribeSession {
   // and for a while after, the session's approvals wait for an answer
   // rather than going to the agent's terminal.
   bool approvals = 6;
+  // external marks an external front-end (such as AHP) that can answer tool
+  // approvals but not Mako's structured questions, so a remote host holds tool
+  // approvals without keeping questions off the agent's terminal.
+  bool external = 7;
 }
 
 // HostSubscribed is the first frame of a subscription: the host's whole

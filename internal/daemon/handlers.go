@@ -32,6 +32,15 @@ func (d *Daemon) handleListSessions(ctx context.Context, stream *transport.Strea
 	// sessions only keeps a mesh cycle from recursing. A local-scoped AHP
 	// endpoint is likewise restricted to this node's sessions.
 	if fromPeer || isLocalOnlyAHP(ctx) {
+		if isLocalOnlyAHP(ctx) {
+			localOnly := make([]*protocol.SessionInfo, 0, len(sessions))
+			for _, info := range sessions {
+				if d.local(info.GetNodeId()) {
+					localOnly = append(localOnly, info)
+				}
+			}
+			sessions = localOnly
+		}
 		return stream.Send(protocol.TypeSessions, env.GetId(), &protocol.Sessions{Sessions: sessions})
 	}
 	// A front-end asking a single daemon for sessions expects the whole mesh,
@@ -82,6 +91,9 @@ func (d *Daemon) handleAnswerApproval(ctx context.Context, stream *transport.Str
 		s, ok := d.sessions.get(r.GetSessionId())
 		if !ok {
 			return nil, fmt.Errorf("unknown session %q", r.GetSessionId())
+		}
+		if isLocalOnlyAHP(ctx) && !d.local(s.Info().GetNodeId()) {
+			return nil, fmt.Errorf("ahp scope is local; remote node %q is not allowed", s.Info().GetNodeId())
 		}
 		if err := d.answerApproval(ctx, s, r, fromPeer); err != nil {
 			return nil, err

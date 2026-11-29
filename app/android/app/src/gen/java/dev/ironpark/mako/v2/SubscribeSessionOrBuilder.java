@@ -101,4 +101,16 @@ public interface SubscribeSessionOrBuilder extends
    * @return The approvals.
    */
   boolean getApprovals();
+
+  /**
+   * <pre>
+   * external marks an external front-end (such as AHP) that can answer tool
+   * approvals but not Mako's structured questions, so a remote host holds tool
+   * approvals without keeping questions off the agent's terminal.
+   * </pre>
+   *
+   * <code>bool external = 7 [json_name = "external"];</code>
+   * @return The external.
+   */
+  boolean getExternal();
 }

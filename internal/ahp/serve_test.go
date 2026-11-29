@@ -77,12 +77,55 @@ func TestEndpointIsLocal(t *testing.T) {
 }
 
 func TestParseOriginPatternsRequiresScheme(t *testing.T) {
-	if _, err := parseOriginPatterns([]string{"https://app.example.com", "http://localhost:*"}); err != nil {
+	if _, err := parseOriginPatterns([]string{
+		"https://app.example.com",
+		"http://localhost:*",
+		"http://[::1]:*",
+		"http://[::1]:3000",
+		"https://[2001:db8::1]:8443",
+		"http://[::ffff:127.0.0.1]:5173",
+	}); err != nil {
 		t.Fatalf("valid origins rejected: %v", err)
 	}
-	for _, bad := range []string{"localhost:*", "example.com", "ws://localhost:3000", "https://example.com/path", "https://user@example.com"} {
+	for _, bad := range []string{
+		"localhost:*",
+		"example.com",
+		"ws://localhost:3000",
+		"https://example.com/path",
+		"https://user@example.com",
+		"http://[::1:3000",
+		"http://[127.0.0.1]:3000",
+		"http://[not-an-ip]:3000",
+		"http://foo[a-z].example",
+		`http://local\host:3000`,
+		"http://[::1]extra",
+	} {
 		if _, err := parseOriginPatterns([]string{bad}); err == nil {
 			t.Errorf("bad origin %q was accepted", bad)
+		}
+	}
+
+	pats, err := parseOriginPatterns([]string{"http://[::1]:*", "https://[2001:DB8::1]:8443"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &wsHandler{origins: pats, checkHost: false}
+	for _, tc := range []struct {
+		origin string
+		want   bool
+	}{
+		{"http://[::1]:5173", true},
+		{"http://[::1]:3000", true},
+		{"https://[2001:db8::1]:8443", true},
+		{"http://1:5173", false},
+		{"http://::5173", false},
+		{"https://[::1]:5173", false},
+		{"https://[2001:db8::1]:8444", false},
+	} {
+		req, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:8787"+Path, nil)
+		req.Header.Set("Origin", tc.origin)
+		if got := h.originAllowed(req); got != tc.want {
+			t.Errorf("originAllowed(%q) = %v, want %v", tc.origin, got, tc.want)
 		}
 	}
 }

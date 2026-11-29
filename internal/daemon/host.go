@@ -761,7 +761,7 @@ func (h *sessionHost) follow(ctx context.Context, s *session.Session) {
 			}
 			h.setLive(l)
 		case <-tick.C:
-			h.refreshInfo(s)
+			h.refreshOnChange(ctx, s)
 			h.deliver(ctx, s)
 			h.mu.Lock()
 			h.forgetLocked(time.Now())
@@ -1180,7 +1180,12 @@ func (d *Daemon) handleSubscribeSession(ctx context.Context, stream *transport.S
 			return fmt.Errorf("ahp scope is local; remote node %q is not allowed", req.GetNodeId())
 		}
 		if !d.isDirectSSH(req.GetNodeId()) {
-			return d.relayToPeer(ctx, protocol.TypeSubscribeSession, req, stream)
+			wireReq := req
+			if isExternalFrontEnd(ctx) && !req.GetExternal() {
+				wireReq = proto.CloneOf(req)
+				wireReq.External = true
+			}
+			return d.relayToPeer(ctx, protocol.TypeSubscribeSession, wireReq, stream)
 		}
 	}
 	if err := checkClient(req.GetClientId()); err != nil {
@@ -1189,6 +1194,9 @@ func (d *Daemon) handleSubscribeSession(ctx context.Context, stream *transport.S
 	s, ok := d.sessions.get(req.GetSessionId())
 	if !ok {
 		return fmt.Errorf("unknown session %s", req.GetSessionId())
+	}
+	if isLocalOnlyAHP(ctx) && !d.local(s.Info().GetNodeId()) {
+		return fmt.Errorf("ahp scope is local; remote node %q is not allowed", s.Info().GetNodeId())
 	}
 	h, let, err := d.host(ctx, s)
 	if err != nil {
@@ -1202,7 +1210,7 @@ func (d *Daemon) handleSubscribeSession(ctx context.Context, stream *transport.S
 	}
 	defer h.unsubscribe(sub, req.GetApprovals())
 	if req.GetApprovals() {
-		if isExternalFrontEnd(ctx) {
+		if isExternalFrontEnd(ctx) || req.GetExternal() {
 			defer d.approvals.holdSessionExternal(s.ID(), hostApprovalGrace)()
 		} else {
 			defer d.approvals.holdSession(s.ID(), hostApprovalGrace)()
@@ -1261,6 +1269,9 @@ func (d *Daemon) sessionAction(ctx context.Context, r *protocol.SessionAction, f
 	s, ok := d.sessions.get(r.GetSessionId())
 	if !ok {
 		return nil, fmt.Errorf("unknown session %q", r.GetSessionId())
+	}
+	if isLocalOnlyAHP(ctx) && !d.local(s.Info().GetNodeId()) {
+		return nil, fmt.Errorf("ahp scope is local; remote node %q is not allowed", s.Info().GetNodeId())
 	}
 	h, let, err := d.host(ctx, s)
 	if err != nil {
