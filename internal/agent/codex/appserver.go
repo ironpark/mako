@@ -207,6 +207,8 @@ type ThreadForkParams struct {
 	ServiceTier            string `json:"serviceTier,omitempty"`
 	ApprovalPolicy         string `json:"approvalPolicy,omitempty"`
 	Sandbox                string `json:"sandbox,omitempty"`
+	DeveloperInstructions  string `json:"developerInstructions,omitempty"`
+	Ephemeral              *bool  `json:"ephemeral,omitempty"`
 	ExcludeTurns           bool   `json:"excludeTurns,omitempty"`
 	PersistExtendedHistory bool   `json:"persistExtendedHistory,omitempty"`
 }
@@ -548,6 +550,9 @@ type AppServerClient struct {
 	notifs    chan Notification
 	done      chan struct{}
 	closeOnce sync.Once
+
+	reqHandlerMu sync.RWMutex
+	reqHandler   func(id json.RawMessage, method string, params json.RawMessage) (handled bool, result any, rpcErr *RPCError)
 }
 
 // DialAppServerUnix connects to a codex app-server listening on unix://<sockPath>.
@@ -598,6 +603,16 @@ func (c *AppServerClient) Notifications() <-chan Notification { return c.notifs 
 
 // Done is closed when the underlying connection terminates.
 func (c *AppServerClient) Done() <-chan struct{} { return c.done }
+
+// SetServerRequestHandler registers an optional handler for JSON-RPC server
+// requests (messages carrying both id and method). When fn returns handled=true,
+// the client replies with result or rpcErr; otherwise the request is left
+// passive for the connected TUI and hooks.
+func (c *AppServerClient) SetServerRequestHandler(fn func(id json.RawMessage, method string, params json.RawMessage) (handled bool, result any, rpcErr *RPCError)) {
+	c.reqHandlerMu.Lock()
+	c.reqHandler = fn
+	c.reqHandlerMu.Unlock()
+}
 
 // Close closes the WebSocket connection and cancels all pending RPC calls.
 func (c *AppServerClient) Close() error {
@@ -679,8 +694,41 @@ func (c *AppServerClient) readLoop() {
 				}
 			}
 		default:
-			// ServerRequest (hasID && msg.Method != ""): intentionally passive so
-			// the connected --remote TUI and Mako's PermissionRequest hook handle approvals.
+			// ServerRequest (hasID && msg.Method != ""): passive by default so
+			// the connected --remote TUI and Mako's PermissionRequest hook handle
+			// main-thread approvals, while registered side-thread handlers can
+			// reject unsolicited tool/approval requests immediately.
+			c.reqHandlerMu.RLock()
+			handler := c.reqHandler
+			c.reqHandlerMu.RUnlock()
+			if handler != nil {
+				reqID := slices.Clone(msg.ID)
+				method := msg.Method
+				params := slices.Clone(msg.Params)
+				go func() {
+					handled, result, rpcErr := handler(reqID, method, params)
+					if !handled {
+						return
+					}
+					var resp any
+					if rpcErr != nil {
+						resp = struct {
+							JSONRPC string          `json:"jsonrpc"`
+							ID      json.RawMessage `json:"id"`
+							Error   *RPCError       `json:"error"`
+						}{JSONRPC: "2.0", ID: reqID, Error: rpcErr}
+					} else {
+						resp = struct {
+							JSONRPC string          `json:"jsonrpc"`
+							ID      json.RawMessage `json:"id"`
+							Result  any             `json:"result"`
+						}{JSONRPC: "2.0", ID: reqID, Result: result}
+					}
+					if payload, err := json.Marshal(resp); err == nil {
+						_ = c.writeJSON(payload)
+					}
+				}()
+			}
 		}
 	}
 }
@@ -831,6 +879,12 @@ func (c *AppServerClient) ThreadFork(ctx context.Context, params ThreadForkParam
 	var res ThreadForkResult
 	err := c.Call(ctx, "thread/fork", params, &res)
 	return res, err
+}
+
+func (c *AppServerClient) ThreadUnsubscribe(ctx context.Context, threadID string) error {
+	return c.Call(ctx, "thread/unsubscribe", struct {
+		ThreadID string `json:"threadId"`
+	}{ThreadID: threadID}, nil)
 }
 
 func (c *AppServerClient) ThreadRollback(ctx context.Context, threadID string, numTurns int) (ThreadRollbackResult, error) {

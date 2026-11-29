@@ -2212,7 +2212,6 @@ var catalogKo = map[string]string{
 	"Sessions at work at once":                "동시에 작업하는 세션 수",
 	"Also run for pull requests and CI runs from forks or outside contributors":                          "포크나 외부 기여자의 풀 리퀘스트와 CI 실행에도 실행",
 	"The event's title, branch and author are given to the agent after the prompt, marked as untrusted.": "이벤트의 제목, 브랜치, 작성자는 프롬프트 뒤에 신뢰할 수 없는 데이터로 표시되어 에이전트에 전달됩니다.",
-
 	// Revision 54: the session host
 	"Also open on %s":                        "%s에서도 열려 있음",
 	"The draft was not shared: %s":           "초안을 공유하지 못했습니다: %s",
@@ -2276,4 +2275,22 @@ var catalogKo = map[string]string{
 	"ACP auth method":    "ACP 인증 방식",
 	"%s acp auth method": "%s ACP 인증 방식",
 	"Optional authentication method ID advertised by the ACP agent during initialization.": "초기화 시 ACP 에이전트가 알리는 인증 방식 ID(선택 사항).",
+
+	// Side questions (/btw)
+	"Ask a side question": "사이드 질문하기",
+	"Ask a side question (/btw) without interrupting the turn": "현재 턴을 중단하지 않고 사이드 질문(/btw)하기",
+	"Side question":                                            "사이드 질문",
+	"Side question unavailable":                                "사이드 질문을 사용할 수 없음",
+	"This agent does not support side questions.":              "이 에이전트는 사이드 질문을 지원하지 않습니다.",
+	"Update this node's daemon to ask side questions.":         "사이드 질문을 사용하려면 이 노드의 데몬을 업데이트하세요.",
+	"Not added to session history":                             "세션 기록에 추가되지 않음",
+	"Dismiss side question":                                    "사이드 질문 닫기",
+	"Ask a quick side question without interrupting the turn…": "턴을 중단하지 않고 간단한 사이드 질문을 입력하세요…",
+	"Ask":                   "질문",
+	"Asking side question…": "사이드 질문 답변 중…",
+	"Try again":             "다시 시도",
+	"Ask another":           "다시 질문",
+	"Send to composer":      "입력창으로 보내기",
+	"Read-only fallback":    "읽기 전용 대체",
+	"Ephemeral thread":      "임시 스레드",
 }

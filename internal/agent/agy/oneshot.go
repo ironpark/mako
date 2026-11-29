@@ -3,6 +3,7 @@ package agy
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -57,6 +58,9 @@ func HasYoloFlag(cmd []string) bool {
 
 // PrepareOneShot configures agy for a single non-interactive print run.
 func (*Agent) PrepareOneShot(l *agent.Launch, req agent.OneShotRequest, _, _ string) (agent.OneShotPrepared, error) {
+	if req.NoTools {
+		return agent.OneShotPrepared{}, fmt.Errorf("agy: %w", agent.ErrNoToolsUnsupported)
+	}
 	cmd := slices.Clone(l.Command)
 	prompt := req.Prompt
 	if req.Format == "json" {

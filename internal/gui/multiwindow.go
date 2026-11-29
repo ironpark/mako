@@ -861,13 +861,24 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 			if m.closeOpenGraphCtxPopupIn(sw) {
 				return
 			}
-			if ggui.Peek(sw.sidebarPage) == "" {
-				return
-			}
 			if sem := w.Semantics(); sem != nil && escapeCapturedInSemantics(sem) {
 				return
 			}
+			if id := m.spaceWindowActiveTab(sw); id != "" && isSessionTab(id) && m.chatOn(id) && m.handleSideQuestionEscape(id) {
+				return
+			}
+			if ggui.Peek(sw.sidebarPage) == "" {
+				return
+			}
 			sw.sidebarPage.Set("")
+		})
+		hSide := w.Shortcut(m.shortcutChord("side_question"), func() {
+			if m.isRecordingShortcut() {
+				return
+			}
+			if id := m.spaceWindowActiveTab(sw); id != "" && isSessionTab(id) && m.chatOn(id) {
+				m.openSideQuestion(id)
+			}
 		})
 		title := ggui.Derived(func() string { return m.spaceTitleByIDReactive(spaceID) + " — mako" })
 		ggui.Watch(title, func(t string) { w.SetTitle(t) })
@@ -883,6 +894,9 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 		ggui.OnCleanup(func() {
 			if hEsc != nil {
 				hEsc.Remove()
+			}
+			if hSide != nil {
+				hSide.Remove()
 			}
 			closed()
 		})

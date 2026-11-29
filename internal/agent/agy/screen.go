@@ -39,6 +39,18 @@ var overlayView = detect.Rule{
 	},
 }
 
+// btwOverlay matches agy's /btw side-question overlay so opening it never
+// misclassifies the session as blocked on a dialog. Its priority stays
+// strictly below all Blocked dialog/permission/trust rules so it can never
+// mask a real approval or prompt.
+var btwOverlay = detect.Rule{
+	ID: "btw_overlay", Priority: 250, Region: detect.Bottom(16), Hold: true,
+	Lines: []string{
+		`(?i)^\s*[│┃║]\s*(?:/btw(?:\s|$)|btw\s*[:·]|side\s+question\b)`,
+		`(?i)^\s*[│┃║]\s*(?:press\s+)?esc\s+to\s+(?:dismiss|close)(?:\s*[│┃║])?\s*$`,
+	},
+}
+
 // questionPromptGates match agy's ask_question choice dialog footers
 // (single-select, multi-select, write-in selection, and final Submit All).
 var questionPromptGates = []detect.Gate{
@@ -50,6 +62,7 @@ var questionPromptGates = []detect.Gate{
 }
 
 var screenRules = detect.MustCompile([]detect.Rule{
+	btwOverlay,
 	overlayView,
 	{
 		ID: "permission_prompt", State: detect.Blocked, Priority: 300, Region: detect.Bottom(5),

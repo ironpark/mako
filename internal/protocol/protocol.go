@@ -156,6 +156,8 @@ const (
 	TypePolicies              Type = "policies"
 	TypeRepoTrust             Type = "repo_trust"
 	TypeRepoTrustInfo         Type = "repo_trust_info"
+	TypeAskSideQuestion       Type = "ask_side_question"
+	TypeSideQuestionAnswer    Type = "side_question_answer"
 )
 
 // The ops of a RepoTrust.

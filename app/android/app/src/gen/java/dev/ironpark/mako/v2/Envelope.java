@@ -166,6 +166,8 @@ public  final class Envelope extends
     POLICIES(177),
     REPO_TRUST(178),
     REPO_TRUST_INFO(179),
+    ASK_SIDE_QUESTION(180),
+    SIDE_QUESTION_ANSWER(181),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -321,6 +323,8 @@ public  final class Envelope extends
         case 177: return POLICIES;
         case 178: return REPO_TRUST;
         case 179: return REPO_TRUST_INFO;
+        case 180: return ASK_SIDE_QUESTION;
+        case 181: return SIDE_QUESTION_ANSWER;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -7964,6 +7968,126 @@ public  final class Envelope extends
     }
   }
 
+  public static final int ASK_SIDE_QUESTION_FIELD_NUMBER = 180;
+  /**
+   * <pre>
+   * Side questions (/btw) asked without interrupting a turn (revision 57).
+   * </pre>
+   *
+   * <code>.mako.v2.AskSideQuestion ask_side_question = 180 [json_name = "askSideQuestion"];</code>
+   */
+  @java.lang.Override
+  public boolean hasAskSideQuestion() {
+    return bodyCase_ == 180;
+  }
+  /**
+   * <pre>
+   * Side questions (/btw) asked without interrupting a turn (revision 57).
+   * </pre>
+   *
+   * <code>.mako.v2.AskSideQuestion ask_side_question = 180 [json_name = "askSideQuestion"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.AskSideQuestion getAskSideQuestion() {
+    if (bodyCase_ == 180) {
+       return (dev.ironpark.mako.v2.AskSideQuestion) body_;
+    }
+    return dev.ironpark.mako.v2.AskSideQuestion.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * Side questions (/btw) asked without interrupting a turn (revision 57).
+   * </pre>
+   *
+   * <code>.mako.v2.AskSideQuestion ask_side_question = 180 [json_name = "askSideQuestion"];</code>
+   */
+  private void setAskSideQuestion(dev.ironpark.mako.v2.AskSideQuestion value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 180;
+  }
+  /**
+   * <pre>
+   * Side questions (/btw) asked without interrupting a turn (revision 57).
+   * </pre>
+   *
+   * <code>.mako.v2.AskSideQuestion ask_side_question = 180 [json_name = "askSideQuestion"];</code>
+   */
+  private void mergeAskSideQuestion(dev.ironpark.mako.v2.AskSideQuestion value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 180 &&
+        body_ != dev.ironpark.mako.v2.AskSideQuestion.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.AskSideQuestion.newBuilder((dev.ironpark.mako.v2.AskSideQuestion) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 180;
+  }
+  /**
+   * <pre>
+   * Side questions (/btw) asked without interrupting a turn (revision 57).
+   * </pre>
+   *
+   * <code>.mako.v2.AskSideQuestion ask_side_question = 180 [json_name = "askSideQuestion"];</code>
+   */
+  private void clearAskSideQuestion() {
+    if (bodyCase_ == 180) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int SIDE_QUESTION_ANSWER_FIELD_NUMBER = 181;
+  /**
+   * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181 [json_name = "sideQuestionAnswer"];</code>
+   */
+  @java.lang.Override
+  public boolean hasSideQuestionAnswer() {
+    return bodyCase_ == 181;
+  }
+  /**
+   * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181 [json_name = "sideQuestionAnswer"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.SideQuestionAnswer getSideQuestionAnswer() {
+    if (bodyCase_ == 181) {
+       return (dev.ironpark.mako.v2.SideQuestionAnswer) body_;
+    }
+    return dev.ironpark.mako.v2.SideQuestionAnswer.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181 [json_name = "sideQuestionAnswer"];</code>
+   */
+  private void setSideQuestionAnswer(dev.ironpark.mako.v2.SideQuestionAnswer value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 181;
+  }
+  /**
+   * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181 [json_name = "sideQuestionAnswer"];</code>
+   */
+  private void mergeSideQuestionAnswer(dev.ironpark.mako.v2.SideQuestionAnswer value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 181 &&
+        body_ != dev.ironpark.mako.v2.SideQuestionAnswer.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.SideQuestionAnswer.newBuilder((dev.ironpark.mako.v2.SideQuestionAnswer) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 181;
+  }
+  /**
+   * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181 [json_name = "sideQuestionAnswer"];</code>
+   */
+  private void clearSideQuestionAnswer() {
+    if (bodyCase_ == 181) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
   public static dev.ironpark.mako.v2.Envelope parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -15525,6 +15649,126 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Side questions (/btw) asked without interrupting a turn (revision 57).
+     * </pre>
+     *
+     * <code>.mako.v2.AskSideQuestion ask_side_question = 180 [json_name = "askSideQuestion"];</code>
+     */
+    @java.lang.Override
+    public boolean hasAskSideQuestion() {
+      return instance.hasAskSideQuestion();
+    }
+    /**
+     * <pre>
+     * Side questions (/btw) asked without interrupting a turn (revision 57).
+     * </pre>
+     *
+     * <code>.mako.v2.AskSideQuestion ask_side_question = 180 [json_name = "askSideQuestion"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.AskSideQuestion getAskSideQuestion() {
+      return instance.getAskSideQuestion();
+    }
+    /**
+     * <pre>
+     * Side questions (/btw) asked without interrupting a turn (revision 57).
+     * </pre>
+     *
+     * <code>.mako.v2.AskSideQuestion ask_side_question = 180 [json_name = "askSideQuestion"];</code>
+     */
+    public Builder setAskSideQuestion(dev.ironpark.mako.v2.AskSideQuestion value) {
+      copyOnWrite();
+      instance.setAskSideQuestion(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Side questions (/btw) asked without interrupting a turn (revision 57).
+     * </pre>
+     *
+     * <code>.mako.v2.AskSideQuestion ask_side_question = 180 [json_name = "askSideQuestion"];</code>
+     */
+    public Builder setAskSideQuestion(
+        dev.ironpark.mako.v2.AskSideQuestion.Builder builderForValue) {
+      copyOnWrite();
+      instance.setAskSideQuestion(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Side questions (/btw) asked without interrupting a turn (revision 57).
+     * </pre>
+     *
+     * <code>.mako.v2.AskSideQuestion ask_side_question = 180 [json_name = "askSideQuestion"];</code>
+     */
+    public Builder mergeAskSideQuestion(dev.ironpark.mako.v2.AskSideQuestion value) {
+      copyOnWrite();
+      instance.mergeAskSideQuestion(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Side questions (/btw) asked without interrupting a turn (revision 57).
+     * </pre>
+     *
+     * <code>.mako.v2.AskSideQuestion ask_side_question = 180 [json_name = "askSideQuestion"];</code>
+     */
+    public Builder clearAskSideQuestion() {
+      copyOnWrite();
+      instance.clearAskSideQuestion();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181 [json_name = "sideQuestionAnswer"];</code>
+     */
+    @java.lang.Override
+    public boolean hasSideQuestionAnswer() {
+      return instance.hasSideQuestionAnswer();
+    }
+    /**
+     * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181 [json_name = "sideQuestionAnswer"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.SideQuestionAnswer getSideQuestionAnswer() {
+      return instance.getSideQuestionAnswer();
+    }
+    /**
+     * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181 [json_name = "sideQuestionAnswer"];</code>
+     */
+    public Builder setSideQuestionAnswer(dev.ironpark.mako.v2.SideQuestionAnswer value) {
+      copyOnWrite();
+      instance.setSideQuestionAnswer(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181 [json_name = "sideQuestionAnswer"];</code>
+     */
+    public Builder setSideQuestionAnswer(
+        dev.ironpark.mako.v2.SideQuestionAnswer.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSideQuestionAnswer(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181 [json_name = "sideQuestionAnswer"];</code>
+     */
+    public Builder mergeSideQuestionAnswer(dev.ironpark.mako.v2.SideQuestionAnswer value) {
+      copyOnWrite();
+      instance.mergeSideQuestionAnswer(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SideQuestionAnswer side_question_answer = 181 [json_name = "sideQuestionAnswer"];</code>
+     */
+    public Builder clearSideQuestionAnswer() {
+      copyOnWrite();
+      instance.clearSideQuestionAnswer();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Envelope)
   }
   @java.lang.Override
@@ -15685,9 +15929,11 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.Policies.class,
             dev.ironpark.mako.v2.RepoTrust.class,
             dev.ironpark.mako.v2.RepoTrustInfo.class,
+            dev.ironpark.mako.v2.AskSideQuestion.class,
+            dev.ironpark.mako.v2.SideQuestionAnswer.class,
           };
           java.lang.String info =
-              "\u0000\u008e\u0001\u0000\u0001\u00b3\u008e\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u0090\u0001\u0000\u0001\u00b5\u0090\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -15705,7 +15951,7 @@ public  final class Envelope extends
               "<\u0000\u009e<\u0000\u009f<\u0000\u00a0<\u0000\u00a1<\u0000\u00a2<\u0000\u00a3<\u0000" +
               "\u00a4<\u0000\u00a5<\u0000\u00a6<\u0000\u00a7<\u0000\u00a8<\u0000\u00a9<\u0000\u00aa" +
               "<\u0000\u00ab<\u0000\u00ac<\u0000\u00ad<\u0000\u00ae<\u0000\u00af<\u0000\u00b0<\u0000" +
-              "\u00b1<\u0000\u00b2<\u0000\u00b3<\u0000";
+              "\u00b1<\u0000\u00b2<\u0000\u00b3<\u0000\u00b4<\u0000\u00b5<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

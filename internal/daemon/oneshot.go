@@ -56,7 +56,10 @@ func (d *Daemon) handleRunAgentPrompt(ctx context.Context, stream *transport.Str
 }
 
 type oneShotOptions struct {
-	stripYolo bool
+	stripYolo        bool
+	noTools          bool
+	skipTemplateGate bool
+	minSandbox       string
 }
 
 func (d *Daemon) runAgentPrompt(ctx context.Context, req *protocol.RunAgentPrompt) (*protocol.AgentPromptResult, error) {
@@ -83,19 +86,26 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 		return nil, errors.New("agent is required")
 	}
 	configured := d.agents()
-	if a, ok := agentspec.Lookup(agentName, configured); ok {
-		if profName := strings.TrimSpace(req.GetProfile()); profName != "" {
-			if p, ok := a.Profile(profName); ok && !p.TemplateAllowed() {
-				return nil, fmt.Errorf("profile %q is not enabled for prompt templates", profName)
+	if !opts.skipTemplateGate {
+		if a, ok := agentspec.Lookup(agentName, configured); ok {
+			if profName := strings.TrimSpace(req.GetProfile()); profName != "" {
+				if p, ok := a.Profile(profName); ok && !p.TemplateAllowed() {
+					return nil, fmt.Errorf("profile %q is not enabled for prompt templates", profName)
+				}
+			} else if !a.TemplateAllowed() {
+				return nil, fmt.Errorf("agent %q default configuration is not enabled for prompt templates", agentName)
 			}
-		} else if !a.TemplateAllowed() {
-			return nil, fmt.Errorf("agent %q default configuration is not enabled for prompt templates", agentName)
 		}
+	}
+	yolo := req.Yolo
+	if opts.stripYolo {
+		f := false
+		yolo = &f
 	}
 	launch, err := agentspec.ResolveWith(agentName, req.GetProfile(), nil, nil, agentspec.ResolveOptions{
 		Model:  req.GetModel(),
 		Effort: req.GetEffort(),
-		Yolo:   req.Yolo,
+		Yolo:   yolo,
 	}, configured)
 	if err != nil {
 		return nil, err
@@ -111,8 +121,15 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 	}
 	// What a session in the sandbox asks runs in it too.
 	d.sessionMu.Lock()
-	launch.Sandbox = agentspec.InheritedSandbox(d.saved[strings.TrimSpace(req.GetParentSessionId())].Sandbox, launch.Sandbox)
+	parentSandbox := d.saved[strings.TrimSpace(req.GetParentSessionId())].Sandbox
 	d.sessionMu.Unlock()
+	if opts.minSandbox != "" {
+		parentSandbox = agentspec.InheritedSandbox(opts.minSandbox, parentSandbox)
+	}
+	launch.Sandbox = agentspec.InheritedSandbox(parentSandbox, launch.Sandbox)
+	if opts.noTools && launch.Sandbox == agentspec.SandboxWorkspaceSSH {
+		launch.Sandbox = agentspec.SandboxWorkspace
+	}
 	if launch.Sandbox != "" {
 		if err := sandbox.Supported(); err != nil {
 			return nil, fmt.Errorf("agent %q runs in the workspace sandbox: %w", agentspec.Target(agentName, req.GetProfile()), err)
@@ -144,9 +161,12 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 	if parentID := strings.TrimSpace(req.GetParentSessionId()); parentID != "" {
 		launch.SetEnv("AGENT_MAKO_PARENT", parentID)
 	}
-	extraDirs := d.projectDirs(workDir)
-	if !launch.IsACP() {
-		launch.Command = withProjectDirs(agentName, launch.Command, extraDirs)
+	var extraDirs []string
+	if !opts.noTools {
+		extraDirs = d.projectDirs(workDir)
+		if !launch.IsACP() {
+			launch.Command = withProjectDirs(agentName, launch.Command, extraDirs)
+		}
 	}
 	runID := "oneshot-" + newSessionID()
 	if launch.Sandbox != "" {
@@ -160,6 +180,12 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 	}
 
 	if launch.IsACP() {
+		if opts.noTools {
+			return nil, &protocol.CodedError{
+				Code:    protocol.CodeUnsupported,
+				Message: fmt.Sprintf("agent %q: %v", agentName, agent.ErrNoToolsUnsupported),
+			}
+		}
 		return d.runACPOneShot(ctx, req, agentName, format, &launch, workDir, extraDirs, runID, sandboxHome)
 	}
 
@@ -203,8 +229,12 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 		Prompt:     req.GetPrompt(),
 		Format:     format,
 		JSONSchema: req.GetJsonSchema(),
+		NoTools:    opts.noTools,
 	}, workDir, tempDir)
 	if err != nil {
+		if errors.Is(err, agent.ErrNoToolsUnsupported) {
+			return nil, &protocol.CodedError{Code: protocol.CodeUnsupported, Message: err.Error()}
+		}
 		return nil, err
 	}
 	if prep.Cleanup != nil {

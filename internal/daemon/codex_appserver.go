@@ -302,6 +302,78 @@ type codexBridge struct {
 	bgTimer             *time.Timer
 	bgStarted           map[string]int64
 	bgHasTasks          bool
+	sideWaiters         map[string]*codexSideWaiter
+	sideForking         int
+	sideForkDone        chan struct{}
+}
+
+type codexSideWaiter struct {
+	mu     sync.Mutex
+	turnID string
+	chunks strings.Builder
+	final  string
+	err    error
+	done   chan struct{}
+	closed bool
+}
+
+func newCodexSideWaiter() *codexSideWaiter {
+	return &codexSideWaiter{done: make(chan struct{})}
+}
+
+func (w *codexSideWaiter) setTurnID(id string) {
+	if id == "" {
+		return
+	}
+	w.mu.Lock()
+	if w.turnID == "" {
+		w.turnID = id
+	}
+	w.mu.Unlock()
+}
+
+func (w *codexSideWaiter) getTurnID() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.turnID
+}
+
+func (w *codexSideWaiter) appendDelta(delta string) {
+	w.mu.Lock()
+	if !w.closed {
+		w.chunks.WriteString(delta)
+	}
+	w.mu.Unlock()
+}
+
+func (w *codexSideWaiter) setFinal(text string) {
+	w.mu.Lock()
+	if !w.closed && strings.TrimSpace(text) != "" {
+		w.final = text
+	}
+	w.mu.Unlock()
+}
+
+func (w *codexSideWaiter) finish(err error) {
+	w.mu.Lock()
+	if !w.closed {
+		w.err = err
+		w.closed = true
+		close(w.done)
+	}
+	w.mu.Unlock()
+}
+
+func (w *codexSideWaiter) result() (string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.err != nil {
+		return "", w.err
+	}
+	if s := strings.TrimSpace(w.final); s != "" {
+		return s, nil
+	}
+	return strings.TrimSpace(w.chunks.String()), nil
 }
 
 func newCodexBridge(parent context.Context, sessionID string, client *codex.AppServerClient, cmd *exec.Cmd, exited chan struct{}, cleanupFiles func()) *codexBridge {
@@ -327,10 +399,12 @@ func newCodexBridge(parent context.Context, sessionID string, client *codex.AppS
 		fgItems:        map[string]bool{},
 		fgProcesses:    map[string]bool{},
 		bgStarted:      map[string]int64{},
+		sideWaiters:    map[string]*codexSideWaiter{},
 	}
 	if exited != nil {
 		b.watchProcessExit(exited, 1)
 	}
+	b.attachSideRequestHandler(client)
 	return b
 }
 
@@ -387,6 +461,7 @@ func (b *codexBridge) onProcessExit(gen uint64) {
 		return
 	}
 	b.settleTurnLocked()
+	b.failSideWaitersLocked(errors.New("codex app-server: exited"))
 }
 
 func (b *codexBridge) signalSwapLocked() {
@@ -564,6 +639,7 @@ func (b *codexBridge) Close() {
 			b.bgTimer = nil
 		}
 		b.settleTurnLocked()
+		b.failSideWaitersLocked(errors.New("codex app-server: disconnected"))
 		client := b.client
 		cmd := b.cmd
 		exited := b.exited
@@ -1760,6 +1836,7 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 	b.restarting = true
 	b.settleTurnLocked()
 	b.resetTurnLocked("")
+	b.failSideWaitersLocked(errors.New("codex app-server: restarting"))
 	b.completedTurns = map[string]bool{}
 	b.bgStarted = map[string]int64{}
 	b.bgHasTasks = false
@@ -1839,6 +1916,7 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 			return nil, nil, context.Canceled
 		}
 		b.client = outcome.client
+		b.attachSideRequestHandler(outcome.client)
 		b.cmd = outcome.cmd
 		b.exited = outcome.exited
 		b.cleanupFiles = outcome.cleanupFiles
@@ -1971,6 +2049,7 @@ func (d *Daemon) runCodexBridge(s *session.Session, b *codexBridge) {
 					if b.shouldContinueAfterEOF(epoch) {
 						goto nextClient
 					}
+					b.failSideWaiters(errors.New("codex app-server: disconnected"))
 					return
 				}
 				if !b.isCurrentEpoch(epoch) {
@@ -2012,8 +2091,9 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n c
 			b.mu.Unlock()
 			return
 		}
+		b.waitSideFork(epoch)
 		b.mu.Lock()
-		if b.epoch != epoch {
+		if b.epoch != epoch || b.ignored[p.Thread.ID] {
 			b.mu.Unlock()
 			return
 		}
@@ -2073,6 +2153,18 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n c
 		// Detect in-TUI /resume to another top-level thread, verifying it is neither
 		// ephemeral nor a subagent before switching, and never re-switching back to
 		// an abandoned previous thread merely because it went idle.
+		if p.ThreadID != curTID {
+			b.waitSideFork(epoch)
+			b.mu.Lock()
+			sameEpoch := b.epoch == epoch
+			curTID = b.tid
+			ignored = b.ignored[p.ThreadID]
+			abandoned = b.abandoned[p.ThreadID]
+			b.mu.Unlock()
+			if !sameEpoch || ignored {
+				return
+			}
+		}
 		if p.ThreadID != curTID {
 			if p.Status.Type != "active" && (p.Status.Type != "idle" || abandoned) {
 				return
@@ -2145,7 +2237,14 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n c
 
 	case "turn/started":
 		var p codex.TurnNotification
-		if json.Unmarshal(n.Params, &p) != nil || p.ThreadID != b.threadID() {
+		if json.Unmarshal(n.Params, &p) != nil {
+			return
+		}
+		if w := b.sideWaiter(p.ThreadID); w != nil {
+			w.setTurnID(p.Turn.ID)
+			return
+		}
+		if p.ThreadID != b.threadID() {
 			return
 		}
 		step := cmp.Or(p.Turn.ID, "turn")
@@ -2163,7 +2262,28 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n c
 
 	case "item/started":
 		var p codex.ItemNotification
-		if json.Unmarshal(n.Params, &p) != nil || p.ThreadID != b.threadID() || p.Item.ID == "" {
+		if json.Unmarshal(n.Params, &p) != nil || p.Item.ID == "" {
+			return
+		}
+		if w := b.sideWaiter(p.ThreadID); w != nil {
+			switch p.Item.Type {
+			case "", "userMessage", "agentMessage", "reasoning":
+			default:
+				w.finish(errors.New("codex side question attempted tool execution (" + p.Item.Type + ")"))
+				if c := b.currentClient(); c != nil {
+					turnID := cmp.Or(p.TurnID, w.getTurnID())
+					if turnID != "" {
+						go func(tid, turn string) {
+							ictx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+							defer cancel()
+							_ = c.TurnInterrupt(ictx, codex.TurnInterruptParams{ThreadID: tid, TurnID: turn})
+						}(p.ThreadID, turnID)
+					}
+				}
+			}
+			return
+		}
+		if p.ThreadID != b.threadID() {
 			return
 		}
 		b.mu.Lock()
@@ -2208,7 +2328,14 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n c
 
 	case "item/agentMessage/delta":
 		var p codex.AgentMessageDeltaNotification
-		if json.Unmarshal(n.Params, &p) != nil || p.ThreadID != b.threadID() || p.Delta == "" {
+		if json.Unmarshal(n.Params, &p) != nil || p.Delta == "" {
+			return
+		}
+		if w := b.sideWaiter(p.ThreadID); w != nil {
+			w.appendDelta(p.Delta)
+			return
+		}
+		if p.ThreadID != b.threadID() {
 			return
 		}
 		b.mu.Lock()
@@ -2248,7 +2375,16 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n c
 
 	case "item/completed":
 		var p codex.ItemNotification
-		if json.Unmarshal(n.Params, &p) != nil || p.ThreadID != b.threadID() {
+		if json.Unmarshal(n.Params, &p) != nil {
+			return
+		}
+		if w := b.sideWaiter(p.ThreadID); w != nil {
+			if p.Item.Type == "agentMessage" && p.Item.Text != "" {
+				w.setFinal(p.Item.Text)
+			}
+			return
+		}
+		if p.ThreadID != b.threadID() {
 			return
 		}
 		if p.Item.Type == "commandExecution" {
@@ -2265,7 +2401,18 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n c
 
 	case "turn/completed":
 		var p codex.TurnNotification
-		if json.Unmarshal(n.Params, &p) != nil || p.ThreadID != b.threadID() {
+		if json.Unmarshal(n.Params, &p) != nil {
+			return
+		}
+		if w := b.sideWaiter(p.ThreadID); w != nil {
+			if p.Turn.Status != "" && p.Turn.Status != "completed" {
+				w.finish(errors.New("codex side turn ended with status " + p.Turn.Status))
+			} else {
+				w.finish(nil)
+			}
+			return
+		}
+		if p.ThreadID != b.threadID() {
 			return
 		}
 		d.completeCodexTurn(s, b, epoch, p.Turn.ID, p.Turn.Status == "completed", n.EmittedAtMs)

@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -41,6 +42,9 @@ func (*Agent) WithPermission(l *agent.Launch, mode string) {
 
 // PrepareOneShot configures Codex for a single non-interactive exec run.
 func (*Agent) PrepareOneShot(l *agent.Launch, req agent.OneShotRequest, _, tempDir string) (agent.OneShotPrepared, error) {
+	if req.NoTools {
+		return agent.OneShotPrepared{}, fmt.Errorf("codex: %w", agent.ErrNoToolsUnsupported)
+	}
 	ownDir := false
 	if tempDir == "" {
 		var err error

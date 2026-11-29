@@ -597,6 +597,8 @@ func composer(m *model, id string, state *chatState) ggui.Widget {
 			case (ev.Key == ggui.KeyEnter || ev.Key == ggui.KeyNumpadEnter) && !ev.Mods.Shift && !ev.Mods.Alt:
 				m.sendComposer(id)
 				return true
+			case ev.Key == ggui.KeyEscape && plain:
+				return m.handleSideQuestionEscape(id)
 			case ev.Key == ggui.KeyArrowUp && plain:
 				return m.recallComposer(id, -1)
 			case ev.Key == ggui.KeyArrowDown && plain:
