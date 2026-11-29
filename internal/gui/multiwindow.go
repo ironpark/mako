@@ -233,6 +233,7 @@ func (m *model) activateTabInKey(key string, groupID int, tabID string) int {
 	if tabID == "" {
 		return groupID
 	}
+	delete(m.detachedTabs, tabID)
 	focus := m.editLayoutForKey(key, func(root *layoutNode) int {
 		g := root.groupOf(tabID)
 		if g == nil {
@@ -267,6 +268,11 @@ func (m *model) closeTabInKey(key, tabID string) {
 	root := m.ws.layouts[key]
 	if root == nil || root.groupOf(tabID) == nil {
 		return
+	}
+	if isSessionTab(tabID) {
+		if s, ok := m.session(tabID); ok {
+			m.markDetachedTab(tabID, s.GetNodeId())
+		}
 	}
 	m.editLayoutForKey(key, func(r *layoutNode) int {
 		r.remove(tabID)

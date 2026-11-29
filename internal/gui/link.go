@@ -522,14 +522,16 @@ func (m *model) poll(ctx context.Context) {
 		m.keepProjects(sessions)
 		m.joinClones(sessions)
 		m.pushProjects(nodes)
-		// A restarted daemon restores IDs as stopped. Discard their old
-		// terminal links, including hidden tabs, before displaying them again.
+		// A restarted daemon restores IDs as stopped, and an in-place resume
+		// moves an exited session back to running. Discard old terminal links,
+		// including hidden tabs, before displaying or re-attaching them.
 		for _, info := range sessions {
 			previous, known := m.session(info.GetId())
-			if info.GetState() == protocol.StateStopped && known && previous.GetState() != protocol.StateStopped {
+			if known && shouldDropConnOnTransition(previous.GetState(), info.GetState()) {
 				if m.dropConn(info.GetId()) {
 					m.Attached.Set(slices.DeleteFunc(slices.Clone(ggui.Peek(m.Attached)), func(id string) bool { return id == info.GetId() }))
 				}
+				delete(m.redials, info.GetId())
 			}
 		}
 		sessions = m.dropKilled(sessions, time.Now())
@@ -545,6 +547,9 @@ func (m *model) poll(ctx context.Context) {
 		m.syncTitles()
 		if ws != nil && m.link.generation() == gen {
 			m.takeWorkspace(ws) // not of a daemon the window has left
+		}
+		if m.link.generation() == gen {
+			m.adoptExternalSessions(sessions, live)
 		}
 		if plugins != nil && m.link.generation() == gen {
 			m.setPluginList(plugins)

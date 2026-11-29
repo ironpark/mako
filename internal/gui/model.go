@@ -141,6 +141,12 @@ type model struct {
 	// session went missing from the list; see leftover.go.
 	tabNodes map[string]string
 	missing  map[string]time.Time
+	// External session tab adoption state; see external_tabs.go. UI goroutine only.
+	seenSessions   map[string]bool
+	seenNodes      map[string]bool
+	detachedTabs   map[string]string // session ID -> node ID explicitly detached by the user
+	sessionsPolled bool
+	wsAdopted      bool
 	// Devices are the mesh's devices, and those the daemon borrows;
 	// devicesAt is when the poll last asked for them, on its goroutine.
 	Devices   *ggui.StateValue[deviceList]
@@ -148,17 +154,18 @@ type model struct {
 	Sessions  *ggui.StateValue[[]*protocol.SessionInfo]
 	Agents    *ggui.StateValue[[]string] // what this node can launch, as agent:profile targets
 
-	Selected      *ggui.StateValue[string]      // the tab the current pane shows
-	Tabs          *ggui.StateValue[[]string]    // every pane's tabs, in order
-	Layout        *ggui.StateValue[*layoutNode] // the panes; see layout.go
-	FocusGroup    *ggui.StateValue[int]         // the current pane
-	Dragging      *ggui.StateValue[bool]        // a tab is being dragged
-	StackDragging *ggui.StateValue[bool]        // a right-panel / stack tab is being dragged
-	DragItem      *ggui.StateValue[tabDrag]     // tab or project chip currently dragged from a tab bar
-	DragGhost     *ggui.StateValue[*dragGhost]  // floating preview of the dragged tab or chip
-	ChipHeld      *ggui.StateValue[string]      // foldKey of a project chip currently held down
-	TabHint       *ggui.StateValue[tabHint]     // where in a tab bar it would drop
-	Attached      *ggui.StateValue[[]string]    // tabs whose terminal is connected
+	Selected      *ggui.StateValue[string]          // the tab the current pane shows
+	Tabs          *ggui.StateValue[[]string]        // every pane's tabs, in order
+	Layout        *ggui.StateValue[*layoutNode]     // the panes; see layout.go
+	FocusGroup    *ggui.StateValue[int]             // the current pane
+	Dragging      *ggui.StateValue[bool]            // a tab is being dragged
+	StackDragging *ggui.StateValue[bool]            // a right-panel / stack tab is being dragged
+	DragItem      *ggui.StateValue[tabDrag]         // tab or project chip currently dragged from a tab bar
+	DragGhost     *ggui.StateValue[*dragGhost]      // floating preview of the dragged tab or chip
+	ChipHeld      *ggui.StateValue[string]          // foldKey of a project chip currently held down
+	TabHint       *ggui.StateValue[tabHint]         // where in a tab bar it would drop
+	Attached      *ggui.StateValue[[]string]        // tabs whose terminal is connected
+	Resuming      *ggui.StateValue[map[string]bool] // sessions with a ResumeSession RPC in flight
 	Titles        *ggui.StateValue[map[string]string]
 	// Unread are the sessions that finished or asked out of view; see
 	// attention.go.
@@ -394,6 +401,9 @@ func newModel(cfg *config.Config, addr string) *model {
 		toaster:             ui.NewToaster(),
 		tabNodes:            map[string]string{},
 		missing:             map[string]time.Time{},
+		seenSessions:        map[string]bool{},
+		seenNodes:           map[string]bool{},
+		detachedTabs:        map[string]string{},
 		Conn:                ggui.State(connState{}).WithEqual(deepEqual),
 		Nodes:               ggui.State([]*protocol.Node(nil)).WithEqual(protocol.Equal),
 		Access:              ggui.State((*protocol.AccessInfo)(nil)).WithEqual(func(a, b *protocol.AccessInfo) bool { return proto.Equal(a, b) }),
@@ -414,6 +424,7 @@ func newModel(cfg *config.Config, addr string) *model {
 		ChipHeld:            ggui.State(""),
 		TabHint:             ggui.State(tabHint{}),
 		Attached:            ggui.State([]string(nil)).WithEqual(slices.Equal),
+		Resuming:            ggui.State(map[string]bool{}).WithEqual(maps.Equal),
 		Titles:              ggui.State(map[string]string{}).WithEqual(func(a, b map[string]string) bool { return reflect.DeepEqual(a, b) }),
 		Unread:              ggui.State(map[string]bool{}).WithEqual(maps.Equal),
 		Printed:             ggui.State(map[string]time.Time{}).WithEqual(func(a, b map[string]time.Time) bool { return reflect.DeepEqual(a, b) }),
@@ -697,6 +708,11 @@ func (m *model) attach(id string) {
 func (m *model) closeTab(id string) {
 	if !slices.Contains(ggui.Peek(m.Tabs), id) {
 		return
+	}
+	if isSessionTab(id) {
+		if s, ok := m.session(id); ok {
+			m.markDetachedTab(id, s.GetNodeId())
+		}
 	}
 	m.editLayout(func(root *layoutNode) int {
 		root.remove(id)

@@ -2294,4 +2294,14 @@ var catalogKo = map[string]string{
 	"Read-only fallback":    "읽기 전용 대체",
 	"Ephemeral thread":      "임시 스레드",
 	"The node did not return an absolute folder path.": "노드가 절대 폴더 경로를 반환하지 않았습니다.",
+
+	// Revision 60: in-place resume of exited sessions
+	"Session exited":           "세션이 종료되었습니다",
+	"Resume session":           "세션 재개",
+	"Restart session":          "세션 다시 시작",
+	"Resuming…":                "재개하는 중…",
+	"Restarting…":              "다시 시작하는 중…",
+	"Could not resume session": "세션을 재개하지 못했습니다",
+	"Resume to continue this conversation in the same tab.": "재개하면 이 탭에서 기존 대화를 그대로 이어갑니다.",
+	"Restart to start a fresh process in the same tab.":     "다시 시작하면 이 탭에서 새 프로세스를 실행합니다.",
 }

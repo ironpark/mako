@@ -411,14 +411,20 @@ func workspaceHeader(m *model) ggui.Widget {
 		if tasks := tasksMenu(m, s); tasks != nil {
 			row = append(row, tasks)
 		}
+		var menuItems []ggui.Widget
+		if s.GetState() == protocol.StateExited && nodeSupportsRevision(m.Conn.Get(), m.Nodes.Get(), s.GetNodeId(), protocol.RevisionResumeSession) {
+			resuming := m.Resuming.Get()[id]
+			menuItems = append(menuItems, ui.MenuItem(resumeActionLabel(s, resuming), func() { m.resumeSession(id) }).Disabled(resuming))
+		}
+		menuItems = append(menuItems,
+			ui.MenuItem(T("Rename…"), func() { m.askRename(id) }),
+			ui.MenuItem(T("Detach tab"), func() { m.closeTab(id) }),
+			ui.MenuItem(T("Show details"), func() { m.DetailsOpen.Set(true) }),
+			ui.MenuDivider(),
+			ui.MenuItem(T("Kill session"), func() { m.askKill(id) }),
+		)
 		return widget.Row(append(row,
-			iconMenu(ui.MenuOf(icon("ellipsis"),
-				ui.MenuItem(T("Rename…"), func() { m.askRename(id) }),
-				ui.MenuItem(T("Detach tab"), func() { m.closeTab(id) }),
-				ui.MenuItem(T("Show details"), func() { m.DetailsOpen.Set(true) }),
-				ui.MenuDivider(),
-				ui.MenuItem(T("Kill session"), func() { m.askKill(id) }),
-			).Name(T("Session actions")), 6))...,
+			iconMenu(ui.MenuOf(icon("ellipsis"), menuItems...).Name(T("Session actions")), 6))...,
 		).Gap(10)
 	})
 	// With the sidebar closed, the header runs from the window's edge, and

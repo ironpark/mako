@@ -106,7 +106,12 @@ func sessionMenu(m *model, w ggui.Widget, id, label string, isTab bool) ggui.Wid
 		if m.pinned(id) {
 			pin = T("Unpin")
 		}
-		items := []ggui.Widget{ui.MenuItem(T("Rename…"), func() { m.askRename(id) }), ui.MenuItem(pin, func() { m.togglePin(id) })}
+		var items []ggui.Widget
+		if s, ok := m.session(id); ok && m.canResume(id) {
+			resuming := ggui.Peek(m.Resuming)[id]
+			items = append(items, ui.MenuItem(resumeActionLabel(s, resuming), func() { m.resumeSession(id) }).Disabled(resuming))
+		}
+		items = append(items, ui.MenuItem(T("Rename…"), func() { m.askRename(id) }), ui.MenuItem(pin, func() { m.togglePin(id) }))
 		if isTab {
 			items = append(items, ui.MenuItem(T("Detach tab"), func() { m.closeTab(id) }))
 		}
