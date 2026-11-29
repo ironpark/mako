@@ -1908,6 +1908,9 @@ func segment(w ggui.Widget) ggui.Widget {
 		t.Border = color.Transparent
 		t.InputBorder = color.Transparent
 		t.CardShadow = ggui.ShadowStyle{}
+		// 30 tall inside the frame's line, 32 in all: a small button's
+		// height, as the controls beside the strip have.
+		t.ButtonPad = ggui.Insets(5, t.ButtonPad.Left-1)
 	}, w)
 }
 

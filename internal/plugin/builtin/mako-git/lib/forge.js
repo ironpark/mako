@@ -26,7 +26,7 @@ import {
 import { clearNote, closeDialog, forgeRevalidated, lightReload, openDialog, setBusy, setNote, settleBusy, truncateRunes } from "./state.js";
 
 // The panel's tabs, in order; those of the forge list a kind of item.
-export const VIEWS = ["changes", "history", "prs", "issues", "actions"];
+export const VIEWS = ["changes", "history", "issues", "prs", "actions"];
 export const FORGE_KINDS = { prs: "pr", issues: "issue", actions: "run" };
 const KIND_VIEWS = { pr: "prs", issue: "issues", run: "actions" };
 export const FILTERS = ["open", "closed", "all"];
