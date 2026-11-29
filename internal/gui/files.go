@@ -22,6 +22,7 @@ import (
 	_ "golang.org/x/image/webp"
 
 	"github.com/ironpark/mako/internal/client"
+	"github.com/ironpark/mako/internal/gitstat"
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/gui/svgdraw"
 	"github.com/ironpark/mako/internal/pathscope"
@@ -142,13 +143,67 @@ func (m *model) remoteID(node string) string {
 	return node
 }
 
+func sameRealOrClean(a, b string, local bool) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	if !local {
+		return false
+	}
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	return errA == nil && errB == nil && ra == rb
+}
+
+func pathWithin(target, base string, local bool) bool {
+	if pathscope.Within(target, base) {
+		return true
+	}
+	if !local {
+		return false
+	}
+	rt, errT := filepath.EvalSymlinks(target)
+	rb, errB := filepath.EvalSymlinks(base)
+	return errT == nil && errB == nil && pathscope.Within(rt, rb)
+}
+
+// nestedWorkTreeRoot returns dir's git work tree root when dir sits inside a
+// linked work tree nested beneath container (such as <repo>/.claude/worktrees/x),
+// or "" when dir is a plain subfolder of container or not a local git work tree.
+func nestedWorkTreeRoot(dir, container string) string {
+	if dir == "" || container == "" || sameRealOrClean(dir, container, true) {
+		return ""
+	}
+	wt := gitstat.WorkTreeRoot(dir)
+	if wt == "" || sameRealOrClean(wt, container, true) || !pathWithin(wt, container, true) {
+		return ""
+	}
+	return wt
+}
+
 // sessionProjectRoot is the project folder a session's panels browse: the
 // repository's main work tree when the session runs inside a subfolder of it,
-// else its own working directory (such as a standalone folder or an external
-// git worktree).
+// else its own working directory (such as a standalone folder or a linked git
+// worktree, whether external or nested inside the main repository).
 func sessionProjectRoot(s *protocol.SessionInfo) string {
+	return sessionProjectRootFor(s, true)
+}
+
+func (m *model) sessionRoot(s *protocol.SessionInfo) string {
+	return sessionProjectRootFor(s, m.remoteID(s.GetNodeId()) == "")
+}
+
+func sessionProjectRootFor(s *protocol.SessionInfo, local bool) string {
+	if wt := s.GetWorktree().GetPath(); wt != "" {
+		return wt
+	}
 	dir, repo := s.GetProject(), s.GetRepo()
-	if repo != "" && pathscope.Within(dir, repo) {
+	if repo != "" && !sameRealOrClean(dir, repo, local) && pathWithin(dir, repo, local) {
+		if local {
+			if wt := nestedWorkTreeRoot(dir, repo); wt != "" {
+				return wt
+			}
+		}
 		return repo
 	}
 	return dir
@@ -173,14 +228,14 @@ func (m *model) filesRoot() fileRoot {
 	defs := m.Spaces.Get().Projects
 	if s, ok := sessionIn(m.Sessions.Get(), m.Selected.Get()); ok {
 		if curScope.Section == "" || curScope.holds(sessionScope(defs, s)) {
-			return fileRoot{Node: s.GetNodeId(), Path: sessionProjectRoot(s)}
+			return fileRoot{Node: s.GetNodeId(), Path: m.sessionRoot(s)}
 		}
 	}
 	if node, dir, ok := m.scopeLocation(); ok && dir != "" {
 		return fileRoot{Node: node, Path: dir}
 	}
 	if s, ok := sessionIn(m.Sessions.Get(), m.Selected.Get()); ok {
-		return fileRoot{Node: s.GetNodeId(), Path: sessionProjectRoot(s)}
+		return fileRoot{Node: s.GetNodeId(), Path: m.sessionRoot(s)}
 	}
 	return fileRoot{}
 }

@@ -742,10 +742,14 @@ func (f daemonForgeHost) BranchStatus(ctx context.Context, t plugin.GitTarget, b
 		}
 	}
 
+	// Every pull request of the branch, the one picked for it first; a peer
+	// whose daemon does not list them all answers with that one alone.
 	prReq := &protocol.ForgeList{
 		Root:    t.Path,
 		Kind:    protocol.ForgePR,
 		Current: useCurrent,
+		AllPrs:  true,
+		Max:     maxBranchPRs,
 	}
 	runsReq := &protocol.ForgeList{
 		Root:    t.Path,
@@ -807,6 +811,13 @@ func (f daemonForgeHost) BranchStatus(ctx context.Context, t plugin.GitTarget, b
 		out.PRTitle = pr.GetTitle()
 		out.PRState = pr.GetState()
 		out.PRChecks = pr.GetChecks()
+		for _, it := range items[:min(len(items), maxBranchPRs)] {
+			out.PRs = append(out.PRs, plugin.ForgeBranchPR{
+				Number: int32(it.GetNumber()), Title: it.GetTitle(), State: it.GetState(), Checks: it.GetChecks(),
+				Draft: it.GetDraft(), Base: it.GetBase(), Head: it.GetHead(), Author: it.GetAuthor(),
+				Fork: it.GetFork(), HeadOwner: it.GetHeadOwner(), URL: it.GetUrl(), Review: it.GetReview(),
+			})
+		}
 	}
 	if runs := runsRes.GetItems(); len(runs) > 0 {
 		sha := runs[0].GetHeadOid()
@@ -832,6 +843,9 @@ func (f daemonForgeHost) BranchStatus(ctx context.Context, t plugin.GitTarget, b
 	}
 	return out, nil
 }
+
+// maxBranchPRs is how many pull requests of a branch BranchStatus lists.
+const maxBranchPRs = 10
 
 // forgeRepoURL is the repository's address a pull request's or run's
 // address is under, "" when it is neither's.

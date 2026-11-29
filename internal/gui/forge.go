@@ -21,14 +21,20 @@ import (
 // notification opens the run in that tab.
 
 // forgeBranch is the branch checked out's pull request, and the runs of its
-// newest commit.
+// newest commit. PR is the one picked for the branch; PRs are every pull
+// request of the branch, that one first, or that one alone from a daemon
+// that lists only it.
 type forgeBranch struct {
 	Root  fileRoot
 	Forge string
 	PR    *protocol.ForgeItem
+	PRs   []*protocol.ForgeItem
 	Runs  []*protocol.ForgeItem
 	Err   string
 }
+
+// maxBranchPRs is how many pull requests of the branch are read.
+const maxBranchPRs = 10
 
 // runsState sums runs up: pending while any is not done, else failure if
 // any failed, else success; "" for none.
@@ -113,20 +119,36 @@ func watchForge(m *model) {
 		m.loadForgeBranch(r)
 		return m.every(forgeTick, func() {
 			b := ggui.Peek(m.Forge.Branch)
-			wait := forgeIdle
-			switch {
-			case b.Root != r:
-				wait = 0
-			case b.Err != "":
-				wait = forgeBackoff
-			case runsState(b.Runs) == "pending" || b.PR.GetChecks() == "pending" || time.Since(moved) < forgeEager:
-				wait = forgeBusy
-			}
+			wait := branchPollWait(b, r, moved, time.Now())
 			if time.Since(m.Forge.branchAt) >= wait {
 				m.loadForgeBranch(r)
 			}
 		})
 	})
+}
+
+func branchPRPending(b forgeBranch) bool {
+	if b.PR.GetChecks() == "pending" {
+		return true
+	}
+	for _, pr := range b.PRs {
+		if pr.GetChecks() == "pending" {
+			return true
+		}
+	}
+	return false
+}
+
+func branchPollWait(b forgeBranch, r fileRoot, moved, now time.Time) time.Duration {
+	switch {
+	case b.Root != r:
+		return 0
+	case b.Err != "":
+		return forgeBackoff
+	case runsState(b.Runs) == "pending" || branchPRPending(b) || now.Sub(moved) < forgeEager:
+		return forgeBusy
+	}
+	return forgeIdle
 }
 
 // loadForgeBranch reads the branch's pull request and its newest commit's
@@ -147,7 +169,7 @@ func (m *model) loadForgeBranch(root fileRoot) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			r.pr, prErr = c.ForgeList(ctx, &protocol.ForgeList{NodeId: node, Root: root.Path, Kind: protocol.ForgePR, Current: true})
+			r.pr, prErr = c.ForgeList(ctx, &protocol.ForgeList{NodeId: node, Root: root.Path, Kind: protocol.ForgePR, Current: true, AllPrs: true, Max: maxBranchPRs})
 		}()
 		runs, err := c.ForgeList(ctx, &protocol.ForgeList{NodeId: node, Root: root.Path, Kind: protocol.ForgeRuns, Current: true, Max: 20})
 		<-done
@@ -173,6 +195,7 @@ func (m *model) loadForgeBranch(root fileRoot) {
 		}
 		if items := r.pr.GetItems(); len(items) > 0 {
 			b.PR = items[0]
+			b.PRs = items[:min(len(items), maxBranchPRs)]
 		}
 		// The newest commit's runs: those of the commit the newest run is
 		// of.

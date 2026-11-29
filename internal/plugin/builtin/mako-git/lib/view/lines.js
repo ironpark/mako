@@ -77,10 +77,12 @@ function autoFixLook(af, t) {
   }
 }
 
-function renderAutoFixButton(af, ui, t) {
+function renderAutoFixButton(af, ui, t, number = 0) {
   const on = Boolean(af && af.enabled);
   const look = on ? autoFixLook(af, t) : null;
-  const btn = ui.button(t("Auto-fix"), {
+  // Of a branch with several pull requests, the button names the one it is
+  // for.
+  const btn = ui.button(number > 0 ? t("Auto-fix #{number}", { number }) : t("Auto-fix"), {
     key: "forge-autofix",
     icon: look ? look.icon : "sparkles",
     tone: look ? look.tone : "muted",
@@ -188,6 +190,65 @@ function statusButton(ui, key, look, label, onTap, tip) {
   return row;
 }
 
+// reviewLook is how a pull request's review decision shows, null for none.
+function reviewLook(review) {
+  switch (String(review || "").toUpperCase()) {
+    case "APPROVED":
+      return { icon: "check", tone: "success", labelKey: "Approved" };
+    case "CHANGES_REQUESTED":
+      return { icon: "file-diff", tone: "danger", labelKey: "Changes requested" };
+    case "REVIEW_REQUIRED":
+      return { icon: "clock", tone: "warning", labelKey: "Review required" };
+    default:
+      return null;
+  }
+}
+
+// renderPRRow is one of a branch's several pull requests: tapped, the panel
+// acts on it; its open button opens it.
+function renderPRRow(pr, picked, ui, t) {
+  const n = pr.number;
+  const pi = prIconInfo(pr.draft && pr.state === "OPEN" ? "DRAFT" : pr.state);
+  const title = truncateRunes(sanitizeText(pr.title || ""), 60);
+  const btn = ui.button(`#${n} ${title}`.trim(), {
+    key: `forge-pr-${n}`,
+    icon: pi.icon,
+    tone: pi.tone,
+    variant: picked ? "secondary" : "ghost",
+    weight: picked ? "medium" : undefined,
+    size: "small",
+    grow: 1,
+    placeholder: t("Use #{number} for Auto-fix and checks", { number: n }),
+    onTap: ["pickPR", n],
+  });
+  const badges = [];
+  if (pr.state === "MERGED") badges.push({ text: t("Merged"), tone: "accent", variant: "soft" });
+  else if (pr.state === "CLOSED") badges.push({ text: t("Closed"), tone: "danger", variant: "soft" });
+  else if (pr.draft) badges.push({ text: t("Draft"), tone: "muted", variant: "soft" });
+  if (pr.base) badges.push({ text: t("into {base}", { base: truncateRunes(sanitizeText(pr.base), 24) }), tone: "muted", variant: "soft" });
+  if (pr.fork && pr.headOwner) {
+    badges.push({ text: truncateRunes(sanitizeText(pr.headOwner), 24), tone: "muted", variant: "soft", icon: "git-fork" });
+  } else if (pr.author) {
+    badges.push({ text: truncateRunes(sanitizeText(pr.author), 24), tone: "muted", variant: "soft", icon: "user" });
+  }
+  const roll = checkRollup(pr.checks);
+  if (roll) badges.push({ text: t(roll.labelKey), tone: roll.tone, variant: "soft", icon: roll.icon });
+  const rv = reviewLook(pr.review);
+  if (rv) badges.push({ text: t(rv.labelKey), tone: rv.tone, variant: "soft", icon: rv.icon });
+  if (badges.length > 0) btn.badges(badges);
+  return ui.row([
+    btn,
+    ui.button("", {
+      key: `forge-pr-open-${n}`,
+      icon: "external-link",
+      variant: "ghost",
+      size: "small",
+      placeholder: t("Open #{number}", { number: n }),
+      onTap: ["openForgePR", n],
+    }),
+  ], { key: `forge-pr-row-${n}`, gap: 2 });
+}
+
 // renderForgeLine is the repository's line on its forge, always in view: the
 // branch's pull request and its checks, with Auto-fix, or, with none, the
 // forge, the branch's runs, and opening a pull request. Each opens in the
@@ -197,8 +258,22 @@ export function renderForgeLine(s, ui, ctx) {
   const t = ctx.t;
   const f = s.forge;
   const parts = [];
+  const prs = Array.isArray(f.prs) ? f.prs : [];
+  const several = f.hasPr && f.prNumber > 0 && prs.length > 1;
 
-  if (f.hasPr && f.prNumber > 0) {
+  if (several) {
+    // A branch with several pull requests: their count folds the list of
+    // them below, where each is picked to act on, or opened.
+    parts.push(ui.button(t("{count} pull requests", { count: prs.length }), {
+      key: "forge-prs-toggle",
+      icon: s.prsOpen ? "chevron-down" : "chevron-right",
+      variant: "ghost",
+      size: "small",
+      grow: 1,
+      placeholder: t("Show or hide the branch's pull requests"),
+      onTap: ["togglePRList"],
+    }));
+  } else if (f.hasPr && f.prNumber > 0) {
     const pi = prIconInfo(f.prState);
     const title = truncateRunes(sanitizeText(f.prTitle || ""), 60);
     const prBtn = ui.button(`#${f.prNumber} ${title}`.trim(), {
@@ -250,12 +325,16 @@ export function renderForgeLine(s, ui, ctx) {
   const strip = autoFix ? renderAutoFixStrip(s, ui, ctx) : null;
   // Once on, Auto-fix has its strip below; off, the line offers it.
   if (autoFix && !strip) {
-    parts.push(renderAutoFixButton(s.autofix, ui, t));
+    parts.push(renderAutoFixButton(s.autofix, ui, t, several ? f.prNumber : 0));
   }
 
+  const rows = [ui.row(parts, { key: "forge-row", gap: 4 })];
+  if (several && s.prsOpen) {
+    rows.push(ui.column(prs.map((pr) => renderPRRow(pr, pr.number === f.prNumber, ui, t)), { key: "forge-prs", gap: 1 }));
+  }
   const colKids = [
     ui.card([
-      ui.card([ui.row(parts, { key: "forge-row", gap: 4 })], { key: "forge-box", variant: "soft", size: "small", gap: 0 }),
+      ui.card(rows, { key: "forge-box", variant: "soft", size: "small", gap: several && s.prsOpen ? 2 : 0 }),
     ], { key: "forge-pad", variant: "ghost", gap: 0 }),
   ];
   if (strip) colKids.push(strip);

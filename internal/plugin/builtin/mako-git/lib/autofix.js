@@ -129,6 +129,20 @@ export function anyAutoFixEnabled() {
   return false;
 }
 
+// hasEnabledAutoFixForPRs reports whether any pull request in prs has an
+// enabled Auto-fix record for ctx's scope.
+export function hasEnabledAutoFixForPRs(ctx, prs) {
+  if (!Array.isArray(prs) || prs.length === 0) return false;
+  const scopeKey = (ctx && ctx.scopeKey) || "";
+  for (const pr of prs) {
+    const num = Number(pr && pr.number) || 0;
+    if (!num) continue;
+    const rec = records.get(recordKey(scopeKey, num));
+    if (rec && rec.enabled) return true;
+  }
+  return false;
+}
+
 // autoFixAvailable says Auto-fix can work for the panel's folder: one of
 // this node's, whose sessions it lists and sends to.
 export function autoFixAvailable(ctx) {
@@ -1017,6 +1031,32 @@ export async function evaluateAutoFix(s, ctx, mako, opts = {}) {
     evaluating.delete(key);
     if (JSON.stringify(rec) !== before) await persist(rec, mako);
     await syncSessionSubscription(mako);
+  }
+}
+
+// evaluateOtherPRs looks at the branch's pull requests other than the one
+// the panel acts on, each through its own Auto-fix record, as
+// evaluateAutoFix looks at that one: those on are fixed, and closed once
+// merged or closed. The one the forge picked for the branch is turned on by
+// autofix_default as when the panel shows it. The panel's own record stays
+// the one it shows.
+export async function evaluateOtherPRs(s, ctx, mako, opts = {}) {
+  const f = s && s.forge;
+  const prs = f && Array.isArray(f.prs) ? f.prs : [];
+  if (prs.length < 2 || !autoFixAvailable(ctx)) return;
+  for (const pr of prs) {
+    if (!pr || !pr.number || pr.number === f.prNumber) continue;
+    const other = {
+      status: s.status,
+      forge: { ...f, hasPr: true, prNumber: pr.number, prTitle: pr.title, prState: pr.state, prChecks: pr.checks },
+      autofix: null,
+    };
+    const rec = await loadAutoFixState(other, ctx, mako, pr.number, {
+      applyDefault: isPrOpen(pr.state) && pr.number === f.primaryNumber,
+    });
+    if (rec && (rec.enabled || rec.inFlight)) {
+      await evaluateAutoFix(other, ctx, mako, { manual: false, fresh: Boolean(opts.fresh) });
+    }
   }
 }
 

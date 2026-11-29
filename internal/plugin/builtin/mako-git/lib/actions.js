@@ -18,6 +18,7 @@ import {
 import { lastLines, shortHash } from "./i18n.js";
 import { createForgeActions, openItem, openPrDialog } from "./forge.js";
 import {
+  applyPRPick,
   canCommit,
   changedPaths,
   clearNote,
@@ -348,6 +349,26 @@ export function createActions(mako) {
     openForgePR(s, number) {
       openItem(s, "pr", Number(number) || 0);
       lightReload(s, mako);
+    },
+
+    // pickPR has the panel act on the branch's pull request number: its
+    // checks, Auto-fix and settings. Each keeps its own Auto-fix record.
+    async pickPR(s, number) {
+      const n = Number(number) || 0;
+      const prs = s.forge && Array.isArray(s.forge.prs) ? s.forge.prs : [];
+      if (!n || !prs.some((p) => p.number === n)) return;
+      s.prPick = n === s.forge.primaryNumber ? 0 : n;
+      applyPRPick(s);
+      const ctx = getCtx();
+      if (hasAutoFixPr(s, ctx)) {
+        await loadAutoFixState(s, ctx, mako, s.forge.prNumber);
+      } else {
+        s.autofix = null;
+      }
+    },
+
+    togglePRList(s) {
+      s.prsOpen = !s.prsOpen;
     },
 
     openForgeRuns(s, number) {

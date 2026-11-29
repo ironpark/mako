@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/protocol"
@@ -57,5 +58,36 @@ func TestEditorsOpenAtALine(t *testing.T) {
 	}
 	if got := jetBrains("/a.go", 7); strings.Join(got, " ") != "--line 7 /a.go" {
 		t.Errorf("JetBrains %q", got)
+	}
+}
+
+func TestBranchPollWaitChecksAllPRs(t *testing.T) {
+	root := fileRoot{Node: "n", Path: "/p"}
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	oldMoved := now.Add(-10 * time.Minute)
+
+	idleBranch := forgeBranch{
+		Root: root,
+		PR:   &protocol.ForgeItem{Number: 42, Checks: "success"},
+		PRs: []*protocol.ForgeItem{
+			{Number: 42, Checks: "success"},
+			{Number: 45, Checks: "failure"},
+		},
+	}
+	if got := branchPollWait(idleBranch, root, oldMoved, now); got != forgeIdle {
+		t.Fatalf("idle branch wait = %v, want %v", got, forgeIdle)
+	}
+
+	// Secondary PR pending checks must trigger the faster forgeBusy poll cadence.
+	secondaryPending := forgeBranch{
+		Root: root,
+		PR:   &protocol.ForgeItem{Number: 42, Checks: "success"},
+		PRs: []*protocol.ForgeItem{
+			{Number: 42, Checks: "success"},
+			{Number: 45, Checks: "pending"},
+		},
+	}
+	if got := branchPollWait(secondaryPending, root, oldMoved, now); got != forgeBusy {
+		t.Fatalf("secondary pending PR wait = %v, want %v", got, forgeBusy)
 	}
 }
