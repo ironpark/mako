@@ -49,7 +49,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -62,7 +61,7 @@ jobs:
           target="${GOOS}-${GOARCH}"
           version="dryrun"
           name="mako-dryrun-${target}"
-          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             version="$GITHUB_REF_NAME"
             name="mako-${GITHUB_REF_NAME}-${target}"
           fi
@@ -107,9 +106,70 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  verify:
+    name: verify (dry run)
+    needs: [build]
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Download archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Write and verify checksums
+        run: |
+          set -eu
+          cd dist
+          sha256sum -- * > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          cat SHA256SUMS
+      - name: Generate release notes (dry run)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag="v0.0.0-dryrun"
+          prev_tag=$(git -c versionsort.suffix=- tag --list 'v*' --sort=-v:refname | grep -Fxv "$tag" | head -n 1 || true)
+
+          api_args=(-f "tag_name=${tag}" -f "target_commitish=${GITHUB_SHA}")
+          if [ -n "$prev_tag" ]; then
+            api_args+=(-f "previous_tag_name=${prev_tag}")
+          fi
+
+          if ! gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" "${api_args[@]}" --jq '.body' > notes.md 2>/dev/null || [ ! -s notes.md ]; then
+            if [ -n "$prev_tag" ]; then
+              {
+                echo "## What's Changed"
+                echo ""
+                git log --no-merges --pretty=format:'* %s (%h)' "${prev_tag}..HEAD"
+                echo ""
+              } > notes.md
+            else
+              {
+                echo "## What's Changed"
+                echo ""
+                git log -n 20 --no-merges --pretty=format:'* %s (%h)' HEAD
+                echo ""
+              } > notes.md
+            fi
+          fi
+
+          test -s notes.md
+          cat notes.md
+
   publish:
     name: publish
     needs: [build]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -133,23 +193,18 @@ jobs:
           cd dist
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
-      # Fork pull requests do not receive an OIDC token, so attestation steps
-      # only run when the token is available.
       - name: Attest build provenance
         id: attest
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: dist/mako-*
       - name: Verify provenance and attach bundle
-        if: steps.attest.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
           BUNDLE: ${{ steps.attest.outputs.bundle-path }}
         run: |
           set -eu
-          prefix="mako-dryrun"
-          [ "$GITHUB_REF_TYPE" = "tag" ] && prefix="mako-${GITHUB_REF_NAME}"
+          prefix="mako-${GITHUB_REF_NAME}"
           for archive in dist/mako-*; do
             gh attestation verify "$archive" --bundle "$BUNDLE" --repo "$GITHUB_REPOSITORY" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
@@ -162,9 +217,8 @@ jobs:
           ATTESTATION_URL: ${{ steps.attest.outputs.attestation-url }}
         run: |
           set -eu
-          tag="v0.0.0-dryrun"
-          [ "$GITHUB_REF_TYPE" = "tag" ] && tag="$GITHUB_REF_NAME"
-          prev_tag=$(git tag --list 'v*' --sort=-v:refname | grep -Fxv "$tag" | head -n 1 || true)
+          tag="$GITHUB_REF_NAME"
+          prev_tag=$(git -c versionsort.suffix=- tag --list 'v*' --sort=-v:refname | grep -Fxv "$tag" | head -n 1 || true)
 
           api_args=(-f "tag_name=${tag}" -f "target_commitish=${GITHUB_SHA}")
           if [ -n "$prev_tag" ]; then
@@ -195,7 +249,6 @@ jobs:
           test -s notes.md
           cat notes.md
       - name: Publish release
-        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
