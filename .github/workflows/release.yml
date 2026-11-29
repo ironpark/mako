@@ -129,7 +129,7 @@ jobs:
         run: |
           set -eu
           cd dist
-          sha256sum -- * > SHA256SUMS
+          sha256sum -- mako-* > SHA256SUMS
           sha256sum -c SHA256SUMS
           cat SHA256SUMS
       - name: Generate release notes (dry run)
@@ -138,7 +138,14 @@ jobs:
         run: |
           set -eu
           tag="v0.0.0-dryrun"
-          prev_tag=$(git -c versionsort.suffix=- tag --list 'v*' --sort=-v:refname | grep -Fxv "$tag" | head -n 1 || true)
+          case "$tag" in
+            *-*)
+              prev_tag=$(git -c versionsort.suffix=- tag --merged HEAD --list 'v*' --sort=-v:refname | grep -Fxv "$tag" | head -n 1 || true)
+              ;;
+            *)
+              prev_tag=$(git -c versionsort.suffix=- tag --merged HEAD --list 'v*' --sort=-v:refname | grep -Fxv "$tag" | grep -v -- '-' | head -n 1 || true)
+              ;;
+          esac
 
           api_args=(-f "tag_name=${tag}" -f "target_commitish=${GITHUB_SHA}")
           if [ -n "$prev_tag" ]; then
@@ -191,7 +198,7 @@ jobs:
         run: |
           set -eu
           cd dist
-          sha256sum -- * > SHA256SUMS
+          sha256sum -- mako-* > SHA256SUMS
           cat SHA256SUMS
       - name: Attest build provenance
         id: attest
@@ -218,7 +225,14 @@ jobs:
         run: |
           set -eu
           tag="$GITHUB_REF_NAME"
-          prev_tag=$(git -c versionsort.suffix=- tag --list 'v*' --sort=-v:refname | grep -Fxv "$tag" | head -n 1 || true)
+          case "$tag" in
+            *-*)
+              prev_tag=$(git -c versionsort.suffix=- tag --merged HEAD --list 'v*' --sort=-v:refname | grep -Fxv "$tag" | head -n 1 || true)
+              ;;
+            *)
+              prev_tag=$(git -c versionsort.suffix=- tag --merged HEAD --list 'v*' --sort=-v:refname | grep -Fxv "$tag" | grep -v -- '-' | head -n 1 || true)
+              ;;
+          esac
 
           api_args=(-f "tag_name=${tag}" -f "target_commitish=${GITHUB_SHA}")
           if [ -n "$prev_tag" ]; then
