@@ -3,7 +3,6 @@ package claude
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -189,12 +188,35 @@ func mergeSettings(l *agent.Launch, mutate func(doc map[string]any)) bool {
 	return true
 }
 
-// mergeAllSettings updates every --settings JSON document in l.Command in
-// place, or appends a new --settings flag when none is present. Unlike
-// mergeSettings, it fails closed with an error if any --settings flag is
-// missing its value or cannot be read or parsed as a JSON object, ensuring
-// no unsanitized settings file can remain active on a zero-tool run.
-func mergeAllSettings(l *agent.Launch, mutate func(doc map[string]any)) error {
+// claudeCommandHelperSettingsKeys are Claude Code --settings keys that execute
+// host commands to supply credentials or headers. Under zero-tool mode they
+// must fail closed with an actionable error instead of running commands or
+// silently breaking authentication.
+var claudeCommandHelperSettingsKeys = []string{
+	"apiKeyHelper",
+	"awsCredentialExport",
+	"awsAuthRefresh",
+	"otelHeadersHelper",
+}
+
+// claudeNoToolsAllowedSettingsKeys is the strict allowlist of pure inference /
+// non-executing --settings keys preserved under zero-tool one-shot mode.
+var claudeNoToolsAllowedSettingsKeys = []string{
+	"model",
+	"alwaysThinkingEnabled",
+	"effortLevel",
+	"language",
+	"fastMode",
+	"outputStyle",
+}
+
+// sanitizeNoToolsSettings validates and rewrites every --settings JSON document
+// in l.Command using a strict allowlist of non-executing inference keys plus
+// disableAllHooks=true, or appends --settings {"disableAllHooks":true} when
+// none is present. It fails closed on missing values, unreadable/invalid JSON
+// (without echoing raw inline content that may contain secrets), or
+// command-bearing credential helper keys.
+func sanitizeNoToolsSettings(l *agent.Launch) error {
 	found := false
 	for i := 1; i < len(l.Command); i++ {
 		arg := l.Command[i]
@@ -206,7 +228,7 @@ func mergeAllSettings(l *agent.Launch, mutate func(doc map[string]any)) error {
 		switch {
 		case arg == settingsFlag:
 			if i+1 >= len(l.Command) {
-				return errors.New("claude: --settings requires a value")
+				return fmt.Errorf("claude: --settings at arg %d is missing a value", i)
 			}
 			raw = l.Command[i+1]
 		case strings.HasPrefix(arg, settingsFlag+"="):
@@ -215,14 +237,26 @@ func mergeAllSettings(l *agent.Launch, mutate func(doc map[string]any)) error {
 		default:
 			continue
 		}
-		doc, ok := loadSettingsJSON(raw, l.Env)
-		if !ok {
-			return fmt.Errorf("claude: cannot read or parse --settings %q for zero-tool run", raw)
+		doc, reason := loadSettingsJSONClassified(raw, l.Env)
+		if reason != "" {
+			return fmt.Errorf("claude: --settings at arg %d failed validation (%s)", i, reason)
 		}
-		mutate(doc)
-		merged, err := json.Marshal(doc)
+		for _, helperKey := range claudeCommandHelperSettingsKeys {
+			if v, ok := doc[helperKey]; ok && v != nil && v != "" {
+				return fmt.Errorf("claude: --settings at arg %d configures command-bearing credential helper %q, which cannot run in zero-tool mode", i, helperKey)
+			}
+		}
+		sanitized := map[string]any{
+			"disableAllHooks": true,
+		}
+		for _, allowedKey := range claudeNoToolsAllowedSettingsKeys {
+			if v, ok := doc[allowedKey]; ok {
+				sanitized[allowedKey] = v
+			}
+		}
+		merged, err := json.Marshal(sanitized)
 		if err != nil {
-			return fmt.Errorf("claude: marshal --settings: %w", err)
+			return fmt.Errorf("claude: --settings at arg %d could not be serialized", i)
 		}
 		if inlineEq {
 			l.Command[i] = settingsFlag + "=" + string(merged)
@@ -235,23 +269,30 @@ func mergeAllSettings(l *agent.Launch, mutate func(doc map[string]any)) error {
 	if found {
 		return nil
 	}
-	doc := map[string]any{}
-	mutate(doc)
-	settings, err := json.Marshal(doc)
+	settings, err := json.Marshal(map[string]any{"disableAllHooks": true})
 	if err != nil {
-		return fmt.Errorf("claude: marshal --settings: %w", err)
+		return fmt.Errorf("claude: marshal default --settings: %w", err)
 	}
 	l.Command = append(l.Command, settingsFlag, string(settings))
 	return nil
 }
 
 func loadSettingsJSON(raw string, env map[string]string) (map[string]any, bool) {
+	doc, reason := loadSettingsJSONClassified(raw, env)
+	return doc, reason == ""
+}
+
+// loadSettingsJSONClassified parses a --settings value (inline JSON object or
+// file path) and returns a redacted error category on failure, never echoing
+// raw inline content or paths.
+func loadSettingsJSONClassified(raw string, env map[string]string) (map[string]any, string) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return nil, false
+		return nil, "empty value"
 	}
 	var body []byte
-	if strings.HasPrefix(trimmed, "{") {
+	isInline := strings.HasPrefix(trimmed, "{")
+	if isInline {
 		body = []byte(trimmed)
 	} else {
 		p := trimmed
@@ -267,14 +308,17 @@ func loadSettingsJSON(raw string, env map[string]string) (map[string]any, bool) 
 		var err error
 		body, err = os.ReadFile(p)
 		if err != nil {
-			return nil, false
+			return nil, "unreadable file"
 		}
 	}
 	var doc map[string]any
 	if err := json.Unmarshal(bytes.TrimPrefix(body, []byte("\xef\xbb\xbf")), &doc); err != nil || doc == nil {
-		return nil, false
+		if isInline {
+			return nil, "invalid inline JSON object"
+		}
+		return nil, "invalid JSON object"
 	}
-	return doc, true
+	return doc, ""
 }
 
 // hookInput extends agent.HookInput with Claude-specific StopFailure fields.

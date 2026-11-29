@@ -66,6 +66,12 @@ func (g *sideQuestionGuard) acquire(sessionID string) (func(), bool) {
 // must return this error directly without falling back to the live PTY.
 var errCodexSideToolAttempt = errors.New("codex side question attempted tool execution")
 
+// errCodexSideFallback marks pre-turn Codex app-server failures (disconnected
+// bridge, unbound thread, or unsupported/failed thread/fork) where falling back
+// to step 2 (native PTY /side) or step 3 (transcript) is still safe. Once
+// turn/start is dispatched, all errors are terminal and never wrap this error.
+var errCodexSideFallback = errors.New("codex app-server side question unavailable")
+
 // testSideFallbackRunner lets unit tests intercept read-only one-shot fallback
 // runs without spawning an external agent binary.
 var testSideFallbackRunner func(ctx context.Context, agentName, project, prompt string) (string, error)
@@ -130,8 +136,11 @@ func (d *Daemon) askSideQuestion(ctx context.Context, req *protocol.AskSideQuest
 					Mode:     protocol.SideQuestionModeAppServer,
 				}, nil
 			}
-			if errors.Is(err, errCodexSideToolAttempt) {
-				return nil, err
+			if !errors.Is(err, errCodexSideFallback) {
+				if err != nil {
+					return nil, err
+				}
+				return nil, errors.New("codex side turn returned an empty answer")
 			}
 			if runCtx.Err() != nil {
 				return nil, runCtx.Err()
@@ -231,7 +240,7 @@ func (d *Daemon) askSideQuestionNative(ctx context.Context, s *session.Session, 
 	}
 	// Re-verify that no approval, dialog, form, or compaction popped up during
 	// pasteGap before pressing Enter so `\r` can never confirm a dialog.
-	if err := d.verifySideQuestionSubmitSafe(s, sq); err != nil {
+	if err := d.verifySideQuestionSubmitSafe(s, sq, cmd); err != nil {
 		return "", err
 	}
 	if _, err := s.Write([]byte{'\r'}); err != nil {
@@ -317,8 +326,10 @@ func (d *Daemon) askSideQuestionNative(ctx context.Context, s *session.Session, 
 // verifySideQuestionSubmitSafe re-checks that no approval, dialog, form, modal
 // overlay, or compaction appeared between pasting the `/btw` command and
 // sending `\r`. Unlike SideQuestionCanAsk, it does not require the prompt line
-// to be empty because the pasted `/btw ...` text now occupies the prompt.
-func (d *Daemon) verifySideQuestionSubmitSafe(s *session.Session, sq agent.SideQuestion) error {
+// to be empty because the pasted `/btw ...` text now occupies the prompt;
+// submittedCmd is excluded from the bottom-line permission-cue substring scan
+// so questions that mention cue text do not abort themselves.
+func (d *Daemon) verifySideQuestionSubmitSafe(s *session.Session, sq agent.SideQuestion, submittedCmd string) error {
 	info := s.Info()
 	if info.GetState() != protocol.StateRunning {
 		return errors.New("session is not running")
@@ -368,7 +379,7 @@ func (d *Daemon) verifySideQuestionSubmitSafe(s *session.Session, sq agent.SideQ
 		return errors.New("cannot submit side question: another view is open over the main prompt")
 	}
 	lines := strings.Split(trimmed, "\n")
-	tail := strings.ToLower(strings.Join(lines[max(len(lines)-12, 0):], "\n"))
+	tail := stripEchoedSideCommandLower(lines[max(len(lines)-12, 0):], submittedCmd)
 	for _, blocked := range []string{
 		"do you want to proceed?",
 		"do you want to allow this connection?",
@@ -389,6 +400,60 @@ func (d *Daemon) verifySideQuestionSubmitSafe(s *session.Session, sq agent.SideQ
 		}
 	}
 	return nil
+}
+
+// stripEchoedSideCommandLower returns lines joined with "\n" in lowercase after
+// removing one occurrence of the echoed submittedCmd (single-line or wrapped
+// across consecutive lines) so a side question quoting a UI cue phrase cannot
+// trigger a false positive while any real dialog footer below stays intact.
+func stripEchoedSideCommandLower(lines []string, submittedCmd string) string {
+	lowerCmd := strings.ToLower(strings.TrimSpace(submittedCmd))
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = strings.ToLower(l)
+	}
+	if lowerCmd == "" {
+		return strings.Join(out, "\n")
+	}
+	remaining := ""
+	consumed := false
+	for i, line := range out {
+		if !consumed && remaining == "" {
+			if idx := strings.Index(line, lowerCmd); idx >= 0 {
+				out[i] = line[:idx] + line[idx+len(lowerCmd):]
+				consumed = true
+				continue
+			}
+			trimmed := strings.TrimLeft(line, " \t│❯›>")
+			trimmedEnd := strings.TrimSpace(trimmed)
+			if len(trimmedEnd) >= 5 &&
+				(strings.HasPrefix(trimmedEnd, "/btw ") || strings.HasPrefix(trimmedEnd, "/side ")) &&
+				strings.HasPrefix(lowerCmd, trimmedEnd) {
+				out[i] = line[:len(line)-len(trimmed)]
+				remaining = strings.TrimLeft(lowerCmd[len(trimmedEnd):], " ")
+				continue
+			}
+		} else if remaining != "" {
+			trimmed := strings.TrimSpace(strings.TrimLeft(line, " \t│"))
+			if trimmed != "" && strings.HasPrefix(remaining, trimmed) {
+				out[i] = ""
+				remaining = strings.TrimLeft(remaining[len(trimmed):], " ")
+				if remaining == "" {
+					consumed = true
+				}
+				continue
+			}
+			if idx := strings.Index(line, remaining); idx >= 0 {
+				out[i] = line[:idx] + line[idx+len(remaining):]
+				remaining = ""
+				consumed = true
+				continue
+			}
+			remaining = ""
+			consumed = true
+		}
+	}
+	return strings.Join(out, "\n")
 }
 
 func (d *Daemon) askSideQuestionFallback(ctx context.Context, sessionID string, info *protocol.SessionInfo, s *session.Session, hasLive bool, saved savedSession, hasSaved bool, question string) (string, error) {
@@ -722,10 +787,108 @@ func extractCodexThreadID(params json.RawMessage) string {
 	return cmp.Or(p.ThreadID, p.ThreadIDSnake, p.ConversationID, p.ConvIDSnake)
 }
 
+func isCodexSideAllowedItemType(itemType string) bool {
+	switch itemType {
+	case "", "userMessage", "agentMessage", "reasoning":
+		return true
+	default:
+		return false
+	}
+}
+
+func (b *codexBridge) hasSideWaiters() bool {
+	if b == nil {
+		return false
+	}
+	b.mu.Lock()
+	n := len(b.sideWaiters)
+	b.mu.Unlock()
+	return n > 0
+}
+
+func (b *codexBridge) failSideToolAttempt(client *codex.AppServerClient, w *codexSideWaiter, tid, turnID, reason string) {
+	w.finish(fmt.Errorf("%w (%s)", errCodexSideToolAttempt, reason))
+	if client == nil {
+		client = b.currentClient()
+	}
+	if client != nil {
+		if turnID == "" {
+			turnID = w.getTurnID()
+		}
+		if turnID != "" {
+			go func(c *codex.AppServerClient, threadID, tID string) {
+				ictx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				_ = c.TurnInterrupt(ictx, codex.TurnInterruptParams{ThreadID: threadID, TurnID: tID})
+			}(client, tid, turnID)
+		}
+	}
+}
+
+// handleSideNotification inspects an incoming Codex server notification
+// synchronously in AppServerClient.readLoop so side-thread tool refusals and
+// completion events are never dropped even if the bounded UI notification
+// channel overflows.
+func (b *codexBridge) handleSideNotification(client *codex.AppServerClient, n codex.Notification) bool {
+	if !b.hasSideWaiters() {
+		return false
+	}
+	tid := extractCodexThreadID(n.Params)
+	if tid == "" {
+		return false
+	}
+	w := b.sideWaiter(tid)
+	if w == nil {
+		return false
+	}
+	switch n.Method {
+	case "turn/started":
+		var p codex.TurnNotification
+		if json.Unmarshal(n.Params, &p) == nil {
+			w.setTurnID(p.Turn.ID)
+		}
+	case "item/started":
+		var p codex.ItemNotification
+		if json.Unmarshal(n.Params, &p) == nil && !isCodexSideAllowedItemType(p.Item.Type) {
+			b.failSideToolAttempt(client, w, p.ThreadID, p.TurnID, p.Item.Type)
+		}
+	case "item/agentMessage/delta":
+		var p codex.AgentMessageDeltaNotification
+		if json.Unmarshal(n.Params, &p) == nil && p.Delta != "" {
+			w.appendDelta(p.Delta)
+		}
+	case "item/completed":
+		var p codex.ItemNotification
+		if json.Unmarshal(n.Params, &p) == nil {
+			switch {
+			case p.Item.Type == "agentMessage":
+				if p.Item.Text != "" {
+					w.setFinal(p.Item.Text)
+				}
+			case !isCodexSideAllowedItemType(p.Item.Type):
+				b.failSideToolAttempt(client, w, p.ThreadID, p.TurnID, p.Item.Type)
+			}
+		}
+	case "turn/completed":
+		var p codex.TurnNotification
+		if json.Unmarshal(n.Params, &p) == nil {
+			if p.Turn.Status != "" && p.Turn.Status != "completed" {
+				w.finish(errors.New("codex side turn ended with status " + p.Turn.Status))
+			} else {
+				w.finish(nil)
+			}
+		}
+	}
+	return true
+}
+
 func (b *codexBridge) attachSideRequestHandler(client *codex.AppServerClient) {
 	if b == nil || client == nil {
 		return
 	}
+	client.SetNotificationInterceptor(func(n codex.Notification) bool {
+		return b.handleSideNotification(client, n)
+	})
 	client.SetServerRequestHandler(func(_ json.RawMessage, method string, params json.RawMessage) (bool, any, *codex.RPCError) {
 		tid := extractCodexThreadID(params)
 		if tid == "" {
@@ -735,14 +898,7 @@ func (b *codexBridge) attachSideRequestHandler(client *codex.AppServerClient) {
 		if w == nil {
 			return false, nil, nil
 		}
-		w.finish(fmt.Errorf("%w: tool or approval request (%s)", errCodexSideToolAttempt, method))
-		if turnID := w.getTurnID(); turnID != "" {
-			go func() {
-				ictx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-				defer cancel()
-				_ = client.TurnInterrupt(ictx, codex.TurnInterruptParams{ThreadID: tid, TurnID: turnID})
-			}()
-		}
+		b.failSideToolAttempt(client, w, tid, "", "tool or approval request: "+method)
 		return true, nil, &codex.RPCError{
 			Code:    -32000,
 			Message: "side question is read-only; tool and approval requests are denied",
@@ -755,28 +911,32 @@ func (b *codexBridge) attachSideRequestHandler(client *codex.AppServerClient) {
 // without interrupting or mutating the active main thread.
 func (b *codexBridge) askSideQuestion(ctx context.Context, question string) (string, error) {
 	if b == nil {
-		return "", errors.New("codex app-server: unavailable")
+		return "", fmt.Errorf("%w: unavailable", errCodexSideFallback)
 	}
 	if ctx == nil {
 		ctx = b.ctx
 	}
 	client := b.currentClient()
 	if client == nil {
-		return "", errors.New("codex app-server: disconnected")
+		return "", fmt.Errorf("%w: disconnected", errCodexSideFallback)
 	}
 	tid, err := b.resolveThreadID(ctx, client)
 	if err != nil {
-		return "", err
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", fmt.Errorf("%w: %w", errCodexSideFallback, err)
 	}
 
 	finishFork, finishForkLocked, err := b.beginSideFork()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", errCodexSideFallback, err)
 	}
 	defer finishFork()
 
-	// Avoid requesting nested macOS Seatbelt inside Mako's workspace sandbox
-	// (codex.WithoutOwnSandbox); never auto-approve tools ("untrusted").
+	// Avoid requesting nested macOS Seatbelt inside Mako's active workspace
+	// sandbox (codex.WithoutOwnSandbox); outside Mako's sandbox use "read-only".
+	// Never auto-approve tools ("untrusted").
 	sandboxMode := "read-only"
 	if b.launchCfg != nil && b.launchCfg.sandbox != nil {
 		sandboxMode = codex.FullAccess
@@ -792,11 +952,14 @@ func (b *codexBridge) askSideQuestion(ctx context.Context, question string) (str
 		DeveloperInstructions: "Answer the user's brief side question (/btw) using only the existing conversation context. Do not invoke tools, MCP servers, shell commands, or modify files.",
 	})
 	if err != nil {
-		return "", fmt.Errorf("codex side fork: %w", err)
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", fmt.Errorf("%w: codex side fork: %w", errCodexSideFallback, err)
 	}
 	sideTID := forked.Thread.ID
 	if sideTID == "" {
-		return "", errors.New("codex side fork: empty thread id")
+		return "", fmt.Errorf("%w: codex side fork: empty thread id", errCodexSideFallback)
 	}
 
 	waiter := newCodexSideWaiter()
@@ -804,7 +967,7 @@ func (b *codexBridge) askSideQuestion(ctx context.Context, question string) (str
 	if b.closed {
 		finishForkLocked()
 		b.mu.Unlock()
-		return "", errors.New("codex app-server: disconnected")
+		return "", fmt.Errorf("%w: disconnected", errCodexSideFallback)
 	}
 	b.ensureInitLocked()
 	if b.sideWaiters == nil {
@@ -838,11 +1001,18 @@ func (b *codexBridge) askSideQuestion(ctx context.Context, question string) (str
 		b.mu.Unlock()
 	}()
 
+	// Once turn/start is dispatched, every subsequent error is terminal (never
+	// wrapped with errCodexSideFallback) so we never fall back to typing /side
+	// into the live PTY. Preserve any errCodexSideToolAttempt recorded before
+	// turn/start returned an error or disconnected.
 	turnRes, err := client.TurnStart(ctx, codex.TurnStartParams{
 		ThreadID: sideTID,
 		Input:    []codex.UserInput{{Type: "text", Text: question}},
 	})
 	if err != nil {
+		if recErr := waiter.recordedErr(); errors.Is(recErr, errCodexSideToolAttempt) {
+			return "", recErr
+		}
 		return "", fmt.Errorf("codex side turn/start: %w", err)
 	}
 	waiter.setTurnID(turnRes.Turn.ID)
@@ -859,6 +1029,9 @@ func (b *codexBridge) askSideQuestion(ctx context.Context, question string) (str
 		}
 		return ans, nil
 	case <-ctx.Done():
+		if recErr := waiter.recordedErr(); errors.Is(recErr, errCodexSideToolAttempt) {
+			return "", recErr
+		}
 		return "", ctx.Err()
 	}
 }

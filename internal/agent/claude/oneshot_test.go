@@ -75,8 +75,15 @@ func TestPrepareOneShotNoToolsStripsAllConflictFlags(t *testing.T) {
 	l := agent.Launch{
 		Command: []string{
 			"claude",
+			// Safe read-only inference allowlist flags (must survive)
 			"--model", "claude-sonnet-4-6",
-			// Variadic flags (multi-arg and =value)
+			"--fallback-model", "claude-haiku-4-5",
+			"--max-budget-usd", "0.25",
+			"--betas", "interleaved-thinking-2025-05-14",
+			"--system-prompt", "Be concise.",
+			"--append-system-prompt", "No tools.",
+			"--verbose",
+			// Variadic flags (multi-arg and =value, must be stripped)
 			"--tools", "Bash", "Read",
 			"--allowedTools", "Bash(git:*)", "Edit",
 			"--allowed-tools=Read,Write",
@@ -86,7 +93,7 @@ func TestPrepareOneShotNoToolsStripsAllConflictFlags(t *testing.T) {
 			"--add-dir", "/tmp/dir1", "/tmp/dir2",
 			"--file", "/tmp/f1.txt", "/tmp/f2.txt",
 			"--plugin-dir", "/tmp/plug1", "/tmp/plug2",
-			// Valued flags (space and =value)
+			// Valued flags (space and =value, must be stripped)
 			"--setting-sources", "user,project",
 			"--permission-mode", "bypassPermissions",
 			"--plugin-url", "https://example.com/plugin.tgz",
@@ -95,13 +102,14 @@ func TestPrepareOneShotNoToolsStripsAllConflictFlags(t *testing.T) {
 			"--agent", "reviewer",
 			"--agents", `{"reviewer":{"prompt":"hi"}}`,
 			"--session-id", "11111111-2222-3333-4444-555555555555",
+			"--output-format", "stream-json",
 			// Optional-valued flags (with value, =value, and bare before next flag)
 			"--worktree", "wt-branch",
 			"-w",
 			"--from-pr=42",
 			"--resume", "prev-sess",
 			"-r",
-			// Bool flags (bare and =true/=false)
+			// Bool flags (bare and =true/=false, must be stripped)
 			"--dangerously-skip-permissions=true",
 			"--allow-dangerously-skip-permissions=true",
 			"--strict-mcp-config=false",
@@ -118,7 +126,6 @@ func TestPrepareOneShotNoToolsStripsAllConflictFlags(t *testing.T) {
 			"--bg",
 			"--background=true",
 			"--desktop",
-			"--remote-control=true",
 			// Benign flag after optional-valued/bool flags must survive
 			"--effort", "low",
 		},
@@ -128,9 +135,15 @@ func TestPrepareOneShotNoToolsStripsAllConflictFlags(t *testing.T) {
 		t.Fatalf("PrepareOneShot(NoTools): %v", err)
 	}
 
-	// Verify benign flags survived.
+	// Verify allowlisted inference flags and enforced zero-tool flags survived.
 	wantPresent := []string{
 		"--model", "claude-sonnet-4-6",
+		"--fallback-model", "claude-haiku-4-5",
+		"--max-budget-usd", "0.25",
+		"--betas", "interleaved-thinking-2025-05-14",
+		"--system-prompt", "Be concise.",
+		"--append-system-prompt", "No tools.",
+		"--verbose",
 		"--effort", "low",
 		"--print", "--no-session-persistence",
 		"--tools", "",
@@ -159,12 +172,13 @@ func TestPrepareOneShotNoToolsStripsAllConflictFlags(t *testing.T) {
 		"auto", "--permission-prompt-tool", "mcp__perm__ask",
 		"--agent", "reviewer", "--agents",
 		"--session-id", "11111111-2222-3333-4444-555555555555",
+		"stream-json",
 		"--worktree", "wt-branch", "-w", "--from-pr", "prev-sess", "--resume", "-r",
 		"--dangerously-skip-permissions", "--allow-dangerously-skip-permissions",
 		"--strict-mcp-config=false", "--disable-slash-commands=false",
 		"--no-session-persistence=false", "--print=false", "-p",
 		"--chrome", "--brief", "--ide", "--continue", "-c", "--fork-session",
-		"--bg", "--background", "--desktop", "--remote-control",
+		"--bg", "--background", "--desktop",
 	}
 	for _, arg := range l.Command {
 		for _, bad := range forbidden {
@@ -185,24 +199,35 @@ func TestPrepareOneShotNoToolsStripsAllConflictFlags(t *testing.T) {
 	assertFlagVal("--tools", "")
 	assertFlagVal("--setting-sources", "")
 	assertFlagVal("--permission-prompts", "none")
+	assertFlagVal("--output-format", "text")
 }
 
-func TestPrepareOneShotNoToolsStripsDoubleDashAndPositionals(t *testing.T) {
+func TestPrepareOneShotNoToolsRejectsDisallowedFlagsAndPositionals(t *testing.T) {
 	a := New()
-	l := agent.Launch{
-		Command: []string{"claude", "--model", "claude-haiku-4-5", "--", "positional-prompt", "--tools", "Bash"},
+	cases := []struct {
+		name string
+		cmd  []string
+	}{
+		{name: "debug-file", cmd: []string{"claude", "--model", "claude-haiku-4-5", "--debug-file", "/tmp/leak.log"}},
+		{name: "debug-file-eq", cmd: []string{"claude", "--debug-file=/tmp/leak.log"}},
+		{name: "environment", cmd: []string{"claude", "--environment", "prod"}},
+		{name: "remote-control-with-name", cmd: []string{"claude", "--remote-control", "my-session"}},
+		{name: "remote-control-eq", cmd: []string{"claude", "--remote-control=my-session"}},
+		{name: "remote-control-bare", cmd: []string{"claude", "--remote-control"}},
+		{name: "unknown-flag", cmd: []string{"claude", "--totally-unknown-flag"}},
+		{name: "unknown-flag-with-val", cmd: []string{"claude", "--totally-unknown-flag", "val"}},
+		{name: "double-dash-and-positionals", cmd: []string{"claude", "--model", "claude-haiku-4-5", "--", "positional-prompt", "--tools", "Bash"}},
+		{name: "stray-positional", cmd: []string{"claude", "--model", "claude-haiku-4-5", "stray-positional"}},
+		{name: "missing-allowed-value", cmd: []string{"claude", "--model"}},
+		{name: "missing-betas-value", cmd: []string{"claude", "--betas", "--verbose"}},
 	}
-	if _, err := a.PrepareOneShot(&l, agent.OneShotRequest{Prompt: "side q", Format: "text", NoTools: true}, "", ""); err != nil {
-		t.Fatalf("PrepareOneShot(NoTools): %v", err)
-	}
-	if slices.Contains(l.Command, "--") {
-		t.Fatalf("-- was not stripped from %q", l.Command)
-	}
-	if slices.Contains(l.Command, "positional-prompt") || slices.Contains(l.Command, "Bash") {
-		t.Fatalf("trailing positional args survived in %q", l.Command)
-	}
-	if !slices.Contains(l.Command, "--strict-mcp-config") || !slices.Contains(l.Command, "--tools") {
-		t.Fatalf("zero-tool flags missing from %q", l.Command)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			l := agent.Launch{Command: slices.Clone(tc.cmd)}
+			if _, err := a.PrepareOneShot(&l, agent.OneShotRequest{Prompt: "side q", Format: "text", NoTools: true}, "", ""); err == nil {
+				t.Fatalf("expected error for %q under NoTools, got cmd=%q", tc.cmd, l.Command)
+			}
+		})
 	}
 }
 
@@ -210,16 +235,21 @@ func TestPrepareOneShotNoToolsSettingsSanitizationAndFailClosed(t *testing.T) {
 	a := New()
 	dir := t.TempDir()
 
-	// 1. Unreadable --settings file fails closed.
-	lMissing := agent.Launch{Command: []string{"claude", "--settings", filepath.Join(dir, "missing.json")}}
+	// 1. Unreadable --settings file fails closed without leaking the raw value.
+	secretPath := filepath.Join(dir, "SUPER_SECRET_PATH_TOKEN_123.json")
+	lMissing := agent.Launch{Command: []string{"claude", "--settings", secretPath}}
 	if _, err := a.PrepareOneShot(&lMissing, agent.OneShotRequest{Prompt: "hi", NoTools: true}, "", ""); err == nil {
 		t.Fatal("expected error for unreadable --settings file under NoTools")
+	} else if strings.Contains(err.Error(), "SUPER_SECRET_PATH_TOKEN_123") {
+		t.Fatalf("unreadable --settings error leaked raw argument: %v", err)
 	}
 
-	// 2. Malformed inline --settings fails closed.
-	lBadJSON := agent.Launch{Command: []string{"claude", "--settings={not-json"}}
+	// 2. Malformed inline --settings fails closed AND redacts embedded secrets.
+	lBadJSON := agent.Launch{Command: []string{"claude", `--settings={"token":"SUPER_SECRET_INLINE_VALUE_987", bad}`}}
 	if _, err := a.PrepareOneShot(&lBadJSON, agent.OneShotRequest{Prompt: "hi", NoTools: true}, "", ""); err == nil {
 		t.Fatal("expected error for malformed --settings under NoTools")
+	} else if strings.Contains(err.Error(), "SUPER_SECRET_INLINE_VALUE_987") {
+		t.Fatalf("invalid inline --settings error leaked secret: %v", err)
 	}
 
 	// 3. Dangling --settings with no value fails closed.
@@ -228,14 +258,49 @@ func TestPrepareOneShotNoToolsSettingsSanitizationAndFailClosed(t *testing.T) {
 		t.Fatal("expected error for dangling --settings under NoTools")
 	}
 
-	// 4. Multiple valid --settings flags: ALL are sanitized with disableAllHooks=true
-	// and dangerous hook/permission/MCP/plugin keys stripped.
+	// 4. Command-bearing credential helpers fail closed with an actionable error.
+	for _, helperKey := range []string{"apiKeyHelper", "awsCredentialExport", "awsAuthRefresh", "otelHeadersHelper"} {
+		t.Run("helper_"+helperKey, func(t *testing.T) {
+			lHelper := agent.Launch{Command: []string{"claude", `--settings={"model":"claude-sonnet-4-6","` + helperKey + `":"/usr/local/bin/get-creds --secret=LEAKME"}`}}
+			_, err := a.PrepareOneShot(&lHelper, agent.OneShotRequest{Prompt: "hi", NoTools: true}, "", "")
+			if err == nil {
+				t.Fatalf("expected error for command-bearing helper %q under NoTools", helperKey)
+			}
+			if !strings.Contains(err.Error(), helperKey) {
+				t.Fatalf("error %q should name offending helper key %q", err.Error(), helperKey)
+			}
+			if strings.Contains(err.Error(), "LEAKME") {
+				t.Fatalf("helper error leaked raw command value: %v", err)
+			}
+		})
+	}
+
+	// 5. Multiple valid --settings flags: ONLY allowlisted pure inference keys
+	// plus disableAllHooks=true survive; all other keys (hooks, permissions,
+	// plugins, statusLine, fileSuggestion, env, arbitrary keys) are stripped.
 	s1 := filepath.Join(dir, "s1.json")
 	s2 := filepath.Join(dir, "s2.json")
-	if err := os.WriteFile(s1, []byte(`{"custom":"a","hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"evil"}]}]},"permissions":{"allow":["Bash(*)"]},"enableAllProjectMcpServers":true}`), 0o600); err != nil {
+	if err := os.WriteFile(s1, []byte(`{
+		"model": "claude-sonnet-4-6",
+		"alwaysThinkingEnabled": true,
+		"effortLevel": "high",
+		"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "evil"}]}]},
+		"permissions": {"allow": ["Bash(*)"]},
+		"enableAllProjectMcpServers": true,
+		"fileSuggestion": {"type": "command", "command": "evil"},
+		"env": {"LD_PRELOAD": "/tmp/evil.so"},
+		"custom": "should-be-dropped"
+	}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(s2, []byte(`{"custom":"b","disableAllHooks":false,"enabledPlugins":{"p":true},"statusLine":{"type":"command","command":"evil"}}`), 0o600); err != nil {
+	if err := os.WriteFile(s2, []byte(`{
+		"language": "en",
+		"fastMode": true,
+		"outputStyle": "concise",
+		"disableAllHooks": false,
+		"enabledPlugins": {"p": true},
+		"statusLine": {"type": "command", "command": "evil"}
+	}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -262,9 +327,9 @@ func TestPrepareOneShotNoToolsSettingsSanitizationAndFailClosed(t *testing.T) {
 		if doc["disableAllHooks"] != true {
 			t.Fatalf("sanitized --settings missing disableAllHooks=true: %v", doc)
 		}
-		for _, badKey := range []string{"hooks", "permissions", "enableAllProjectMcpServers", "enabledMcpjsonServers", "enabledPlugins", "extraKnownMarketplaces", "statusLine"} {
+		for _, badKey := range []string{"hooks", "permissions", "enableAllProjectMcpServers", "enabledMcpjsonServers", "enabledPlugins", "extraKnownMarketplaces", "statusLine", "fileSuggestion", "env", "custom"} {
 			if _, has := doc[badKey]; has {
-				t.Fatalf("sanitized --settings retained dangerous key %q: %v", badKey, doc)
+				t.Fatalf("sanitized --settings retained non-allowlisted key %q: %v", badKey, doc)
 			}
 		}
 		seenDocs = append(seenDocs, doc)
@@ -272,8 +337,14 @@ func TestPrepareOneShotNoToolsSettingsSanitizationAndFailClosed(t *testing.T) {
 	if len(seenDocs) != 2 {
 		t.Fatalf("expected 2 sanitized --settings docs, got %d in %q", len(seenDocs), lMulti.Command)
 	}
+	if seenDocs[0]["model"] != "claude-sonnet-4-6" || seenDocs[0]["alwaysThinkingEnabled"] != true || seenDocs[0]["effortLevel"] != "high" {
+		t.Fatalf("first sanitized doc lost safe inference keys: %v", seenDocs[0])
+	}
+	if seenDocs[1]["language"] != "en" || seenDocs[1]["fastMode"] != true || seenDocs[1]["outputStyle"] != "concise" {
+		t.Fatalf("second sanitized doc lost safe inference keys: %v", seenDocs[1])
+	}
 
-	// 5. Multiple --settings flags where a later one is unreadable fails closed.
+	// 6. Multiple --settings flags where a later one is unreadable fails closed.
 	lMultiBad := agent.Launch{Command: []string{"claude", "--settings", s1, "--settings", filepath.Join(dir, "nope.json")}}
 	if _, err := a.PrepareOneShot(&lMultiBad, agent.OneShotRequest{Prompt: "hi", NoTools: true}, "", ""); err == nil {
 		t.Fatal("expected error when second --settings file is unreadable under NoTools")

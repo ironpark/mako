@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"maps"
 	"os"
@@ -363,6 +362,12 @@ func (w *codexSideWaiter) finish(err error) {
 		close(w.done)
 	}
 	w.mu.Unlock()
+}
+
+func (w *codexSideWaiter) recordedErr() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.err
 }
 
 func (w *codexSideWaiter) result() (string, error) {
@@ -2267,20 +2272,8 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n c
 			return
 		}
 		if w := b.sideWaiter(p.ThreadID); w != nil {
-			switch p.Item.Type {
-			case "", "userMessage", "agentMessage", "reasoning":
-			default:
-				w.finish(fmt.Errorf("%w (%s)", errCodexSideToolAttempt, p.Item.Type))
-				if c := b.currentClient(); c != nil {
-					turnID := cmp.Or(p.TurnID, w.getTurnID())
-					if turnID != "" {
-						go func(tid, turn string) {
-							ictx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-							defer cancel()
-							_ = c.TurnInterrupt(ictx, codex.TurnInterruptParams{ThreadID: tid, TurnID: turn})
-						}(p.ThreadID, turnID)
-					}
-				}
+			if !isCodexSideAllowedItemType(p.Item.Type) {
+				b.failSideToolAttempt(b.currentClient(), w, p.ThreadID, p.TurnID, p.Item.Type)
 			}
 			return
 		}
@@ -2380,8 +2373,13 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n c
 			return
 		}
 		if w := b.sideWaiter(p.ThreadID); w != nil {
-			if p.Item.Type == "agentMessage" && p.Item.Text != "" {
-				w.setFinal(p.Item.Text)
+			switch {
+			case p.Item.Type == "agentMessage":
+				if p.Item.Text != "" {
+					w.setFinal(p.Item.Text)
+				}
+			case !isCodexSideAllowedItemType(p.Item.Type):
+				b.failSideToolAttempt(b.currentClient(), w, p.ThreadID, p.TurnID, p.Item.Type)
 			}
 			return
 		}

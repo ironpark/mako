@@ -110,6 +110,12 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 	if err != nil {
 		return nil, err
 	}
+	if opts.noTools && launch.IsACP() {
+		return nil, &protocol.CodedError{
+			Code:    protocol.CodeUnsupported,
+			Message: fmt.Sprintf("agent %q: %v", agentName, agent.ErrNoToolsUnsupported),
+		}
+	}
 	if opts.stripYolo {
 		if launch.Permission == agentspec.PermissionYOLO {
 			launch.Permission = ""
@@ -180,12 +186,6 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 	}
 
 	if launch.IsACP() {
-		if opts.noTools {
-			return nil, &protocol.CodedError{
-				Code:    protocol.CodeUnsupported,
-				Message: fmt.Sprintf("agent %q: %v", agentName, agent.ErrNoToolsUnsupported),
-			}
-		}
 		return d.runACPOneShot(ctx, req, agentName, format, &launch, workDir, extraDirs, runID, sandboxHome)
 	}
 

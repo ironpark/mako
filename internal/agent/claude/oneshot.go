@@ -3,6 +3,7 @@ package claude
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -40,28 +41,44 @@ func (*Agent) WithPermission(l *agent.Launch, mode string) {
 // one-shot print mode.
 func (*Agent) SupportsNoToolsOneShot() bool { return true }
 
-// stripClaudeNoToolsConflicts removes any pre-existing tool, plugin, MCP,
-// settings source, add-dir, session, side-effect, or permission flags (as well
-// as "--" and any trailing positional arguments) that could re-enable tools,
-// MCP servers, or side effects during a zero-tool one-shot run.
-func stripClaudeNoToolsConflicts(cmd []string) []string {
+// filterClaudeNoToolsArgs validates and rebuilds cmd for a zero-tool one-shot
+// run using an explicit allowlist of safe read-only inference options, while
+// stripping known interactive/session/tool flags that standard Mako Claude
+// profiles carry and rejecting unrecognized/ambiguous flags, "--", and
+// positional arguments.
+func filterClaudeNoToolsArgs(cmd []string) ([]string, error) {
 	if len(cmd) <= 1 {
-		return slices.Clone(cmd)
+		return slices.Clone(cmd), nil
 	}
-	variadic := []string{
+	allowedValued := []string{
+		"--model",
+		"--fallback-model",
+		"--effort",
+		"--max-budget-usd",
+		"--system-prompt",
+		"--append-system-prompt",
+		"--settings",
+	}
+	allowedVariadic := []string{
+		"--betas",
+	}
+	allowedBool := []string{
+		"--verbose",
+	}
+	strippedVariadic := []string{
 		"--tools", "--allowedTools", "--allowed-tools",
 		"--disallowedTools", "--disallowed-tools",
 		"--mcp-config", "--add-dir", "--file", "--plugin-dir",
 	}
-	valued := []string{
+	strippedValued := []string{
 		"--setting-sources", "--permission-mode",
 		"--plugin-url", "--permission-prompts", "--permission-prompt-tool",
-		"--agent", "--agents", "--session-id",
+		"--agent", "--agents", "--session-id", "--output-format",
 	}
-	optionalValued := []string{
+	strippedOptionalValued := []string{
 		"--worktree", "-w", "--from-pr", "--resume", "-r",
 	}
-	boolFlags := []string{
+	strippedBool := []string{
 		"--dangerously-skip-permissions",
 		"--allow-dangerously-skip-permissions",
 		"--strict-mcp-config",
@@ -70,7 +87,7 @@ func stripClaudeNoToolsConflicts(cmd []string) []string {
 		"--chrome", "--brief", "--ide",
 		"--continue", "-c", "--fork-session",
 		"--print", "-p",
-		"--bg", "--background", "--desktop", "--remote-control",
+		"--bg", "--background", "--desktop",
 	}
 
 	out := make([]string, 0, len(cmd))
@@ -78,25 +95,52 @@ func stripClaudeNoToolsConflicts(cmd []string) []string {
 	for i := 1; i < len(cmd); i++ {
 		arg := cmd[i]
 		if arg == "--" {
-			// Strip "--" and any trailing positional arguments so appended
-			// zero-tool flags are never parsed as positional arguments.
-			break
+			return nil, errors.New("claude: \"--\" and positional arguments are not permitted in zero-tool one-shot mode")
+		}
+		if !strings.HasPrefix(arg, "-") {
+			return nil, fmt.Errorf("claude: positional argument at arg %d is not permitted in zero-tool one-shot mode", i)
 		}
 		name, _, hasEq := strings.Cut(arg, "=")
 		switch {
-		case slices.Contains(boolFlags, name):
+		case slices.Contains(allowedBool, name):
+			out = append(out, arg)
+		case slices.Contains(allowedValued, name):
+			if hasEq {
+				out = append(out, arg)
+				continue
+			}
+			if i+1 >= len(cmd) {
+				return nil, fmt.Errorf("claude: flag %s requires a value", name)
+			}
+			out = append(out, arg, cmd[i+1])
+			i++
+		case slices.Contains(allowedVariadic, name):
+			if hasEq {
+				out = append(out, arg)
+				continue
+			}
+			start := i + 1
+			for i+1 < len(cmd) && !strings.HasPrefix(cmd[i+1], "-") {
+				i++
+			}
+			if i < start {
+				return nil, fmt.Errorf("claude: flag %s requires at least one value", name)
+			}
+			out = append(out, arg)
+			out = append(out, cmd[start:i+1]...)
+		case slices.Contains(strippedBool, name):
 			continue
-		case slices.Contains(valued, name):
+		case slices.Contains(strippedValued, name):
 			if !hasEq && i+1 < len(cmd) && cmd[i+1] != "--" {
 				i++
 			}
 			continue
-		case slices.Contains(optionalValued, name):
+		case slices.Contains(strippedOptionalValued, name):
 			if !hasEq && i+1 < len(cmd) && !strings.HasPrefix(cmd[i+1], "-") {
 				i++
 			}
 			continue
-		case slices.Contains(variadic, name):
+		case slices.Contains(strippedVariadic, name):
 			if !hasEq {
 				for i+1 < len(cmd) && !strings.HasPrefix(cmd[i+1], "-") {
 					i++
@@ -104,30 +148,25 @@ func stripClaudeNoToolsConflicts(cmd []string) []string {
 			}
 			continue
 		default:
-			out = append(out, arg)
+			return nil, fmt.Errorf("claude: flag %s is not permitted in zero-tool one-shot mode", name)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // PrepareOneShot configures Claude Code for a single non-interactive print run.
 func (*Agent) PrepareOneShot(l *agent.Launch, req agent.OneShotRequest, _, _ string) (agent.OneShotPrepared, error) {
 	cmd := slices.Clone(l.Command)
 	if req.NoTools {
-		cmd = stripClaudeNoToolsConflicts(cmd)
-		// Sanitize every caller-supplied --settings flag and fail closed if any
-		// cannot be read or merged, so no unsanitized settings file remains active.
-		tmp := agent.Launch{Command: cmd, Env: l.Env}
-		if err := mergeAllSettings(&tmp, func(doc map[string]any) {
-			doc["disableAllHooks"] = true
-			delete(doc, "hooks")
-			delete(doc, "permissions")
-			delete(doc, "enableAllProjectMcpServers")
-			delete(doc, "enabledMcpjsonServers")
-			delete(doc, "enabledPlugins")
-			delete(doc, "extraKnownMarketplaces")
-			delete(doc, "statusLine")
-		}); err != nil {
+		filtered, err := filterClaudeNoToolsArgs(cmd)
+		if err != nil {
+			return agent.OneShotPrepared{}, err
+		}
+		// Sanitize every caller-supplied --settings flag against the strict
+		// safe-key allowlist and fail closed on unreadable/invalid JSON or
+		// command-bearing credential helpers.
+		tmp := agent.Launch{Command: filtered, Env: l.Env}
+		if err := sanitizeNoToolsSettings(&tmp); err != nil {
 			return agent.OneShotPrepared{}, err
 		}
 		cmd = append(tmp.Command,

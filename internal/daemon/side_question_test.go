@@ -18,6 +18,7 @@ import (
 	"github.com/ironpark/mako/internal/agents"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
+	"github.com/ironpark/mako/internal/detect"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/sandbox"
 	"github.com/ironpark/mako/internal/session"
@@ -801,13 +802,16 @@ od -An -tx1 >> "$KEY_LOG"
 }
 
 func TestAskSideQuestionACPOneShotAndFallback(t *testing.T) {
-	// 1. runAgentPromptWith(noTools: true) rejects ACP-configured agents with CodeUnsupported.
+	// 1. runAgentPromptWith(noTools: true) rejects ACP-configured agents with
+	// CodeUnsupported immediately after ResolveWith — before sandbox checks or
+	// sandbox-home creation.
 	dACP, project := newACPTestDaemon(t, map[string]agentspec.Agent{
 		"claude": {
 			Protocol:   agentspec.ProtocolACP,
 			Command:    []string{os.Args[0]},
 			Env:        map[string]string{"MAKO_TEST_ACP_SERVER": "v2"},
 			Permission: agentspec.PermissionYOLO,
+			Sandbox:    agentspec.SandboxWorkspace,
 			Profiles:   []agentspec.Profile{{Name: "fast"}},
 		},
 	})
@@ -820,34 +824,75 @@ func TestAskSideQuestionACPOneShotAndFallback(t *testing.T) {
 		stripYolo:        true,
 		noTools:          true,
 		skipTemplateGate: true,
+		minSandbox:       agentspec.SandboxWorkspace,
 	})
 	var ce *protocol.CodedError
 	if !errors.As(err, &ce) || ce.Code != protocol.CodeUnsupported {
 		t.Fatalf("ACP noTools one-shot err = %v, want CodeUnsupported", err)
 	}
-
-	// 2. pickSideFallbackAgent skips ACP-configured agents and their profiles.
-	if name, prof := dACP.pickSideFallbackAgent("claude", ""); name != "" || prof != "" {
-		t.Fatalf("pickSideFallbackAgent(acp claude) = (%q, %q), want (\"\", \"\")", name, prof)
+	if _, statErr := os.Stat(filepath.Join(dACP.dir, "sandbox-home")); !os.IsNotExist(statErr) {
+		t.Fatalf("expected ACP+NoTools rejection before sandbox-home creation, statErr=%v", statErr)
 	}
-	if name, prof := dACP.pickSideFallbackAgent("claude", "fast"); name != "" || prof != "" {
-		t.Fatalf("pickSideFallbackAgent(acp claude, fast) = (%q, %q), want (\"\", \"\")", name, prof)
+
+	// 2. pickSideFallbackAgent skips ACP-configured agents and profiles.
+	// Use a real discoverable executable named "claude" plus a positive PTY
+	// control so launch.IsACP() (and not agents.Native rejecting daemon.test)
+	// is what proves ACP candidates are skipped.
+	if runtime.GOOS != "windows" {
+		claudeBin := filepath.Join(t.TempDir(), "claude")
+		if err := os.WriteFile(claudeBin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		dPTYControl := meshDaemonWith(t, "side-pty-control", func(cfg *config.Config) {
+			cfg.Agents = map[string]agentspec.Agent{
+				"claude": {
+					Command:  []string{claudeBin},
+					Profiles: []agentspec.Profile{{Name: "fast"}},
+				},
+			}
+		})
+		if name, prof := dPTYControl.pickSideFallbackAgent("claude", "fast"); name != "claude" || prof != "fast" {
+			t.Fatalf("PTY control pickSideFallbackAgent(claude, fast) = (%q, %q), want (\"claude\", \"fast\")", name, prof)
+		}
+
+		dACPBin := meshDaemonWith(t, "side-acp-skip", func(cfg *config.Config) {
+			cfg.Agents = map[string]agentspec.Agent{
+				"claude": {
+					Protocol: agentspec.ProtocolACP,
+					Command:  []string{claudeBin},
+					Profiles: []agentspec.Profile{{Name: "fast"}},
+				},
+			}
+		})
+		if name, prof := dACPBin.pickSideFallbackAgent("claude", ""); name != "" || prof != "" {
+			t.Fatalf("pickSideFallbackAgent(acp claude) = (%q, %q), want (\"\", \"\")", name, prof)
+		}
+		if name, prof := dACPBin.pickSideFallbackAgent("claude", "fast"); name != "" || prof != "" {
+			t.Fatalf("pickSideFallbackAgent(acp claude, fast) = (%q, %q), want (\"\", \"\")", name, prof)
+		}
 	}
 
 	// 3. Live headless ACP session (even named "claude", which has a native
 	// SideQuestion PTY driver) skips native PTY /btw and uses transcript fallback
 	// over its .acp.jsonl log.
-	s, err := dACP.openSession(t.Context(), &protocol.OpenSession{
+	dACPLive, projectLive := newACPTestDaemon(t, map[string]agentspec.Agent{
+		"claude": {
+			Protocol: agentspec.ProtocolACP,
+			Command:  []string{os.Args[0]},
+			Env:      map[string]string{"MAKO_TEST_ACP_SERVER": "v2"},
+		},
+	})
+	s, err := dACPLive.openSession(t.Context(), &protocol.OpenSession{
 		Agent:   "claude",
-		Project: project,
+		Project: projectLive,
 	})
 	if err != nil {
 		t.Fatalf("openSession(acp claude): %v", err)
 	}
-	if !s.IsHeadless() || dACP.acpBridge(s.ID()) == nil {
+	if !s.IsHeadless() || dACPLive.acpBridge(s.ID()) == nil {
 		t.Fatal("expected live headless ACP session with active acpBridge")
 	}
-	sendAndWaitTurn(t, dACP, s, "build feature", "Hello from ACP v2: build feature")
+	sendAndWaitTurn(t, dACPLive, s, "build feature", "Hello from ACP v2: build feature")
 
 	var capturedPrompt string
 	origRunner := testSideFallbackRunner
@@ -857,8 +902,8 @@ func TestAskSideQuestionACPOneShotAndFallback(t *testing.T) {
 	}
 	t.Cleanup(func() { testSideFallbackRunner = origRunner })
 
-	res, err := dACP.askSideQuestion(t.Context(), &protocol.AskSideQuestion{
-		NodeId:    dACP.config().NodeID,
+	res, err := dACPLive.askSideQuestion(t.Context(), &protocol.AskSideQuestion{
+		NodeId:    dACPLive.config().NodeID,
 		SessionId: s.ID(),
 		Question:  "what did ACP say?",
 	})
@@ -881,8 +926,21 @@ func TestAskSideQuestionCodexToolAttemptDoesNotFallBackToPTY(t *testing.T) {
 		t.Skip("PTY shell script test is POSIX-only")
 	}
 
-	for _, kind := range []string{"item_started", "server_request"} {
-		t.Run(kind, func(t *testing.T) {
+	cases := []struct {
+		name            string
+		wantToolAttempt bool
+	}{
+		{name: "item_started", wantToolAttempt: true},
+		{name: "item_completed", wantToolAttempt: true},
+		{name: "server_request", wantToolAttempt: true},
+		{name: "overflow_item_completed", wantToolAttempt: true},
+		{name: "server_request_then_disconnect_before_turnstart", wantToolAttempt: true},
+		{name: "item_started_then_disconnect_before_turnstart", wantToolAttempt: true},
+		{name: "turnstart_rpc_error_no_pty_fallback", wantToolAttempt: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			var mock *mockCodexWSServer
 			mock = startMockCodexWSServer(t, func(id json.RawMessage, method string, params json.RawMessage, reply func(any)) {
 				switch method {
@@ -894,6 +952,38 @@ func TestAskSideQuestionCodexToolAttemptDoesNotFallBackToPTY(t *testing.T) {
 						},
 					})
 				case "turn/start":
+					switch tc.name {
+					case "turnstart_rpc_error_no_pty_fallback":
+						reply(map[string]any{
+							"id":    id,
+							"error": map[string]any{"code": -32000, "message": "internal turn error"},
+						})
+						return
+					case "server_request_then_disconnect_before_turnstart":
+						// Send approval ServerRequest and drop connection BEFORE replying to turn/start.
+						reply(map[string]any{
+							"jsonrpc": "2.0",
+							"id":      77,
+							"method":  "item/commandExecution/requestApproval",
+							"params":  map[string]any{"threadId": "thread-side-deny"},
+						})
+						_ = mock.activeConn(t).Close()
+						return
+					case "item_started_then_disconnect_before_turnstart":
+						// Send tool item/started and drop connection BEFORE replying to turn/start.
+						reply(map[string]any{
+							"jsonrpc": "2.0",
+							"method":  "item/started",
+							"params": map[string]any{
+								"threadId": "thread-side-deny",
+								"turnId":   "side-turn-deny",
+								"item":     map[string]any{"id": "cmd-1", "type": "commandExecution", "command": "cat /etc/passwd"},
+							},
+						})
+						_ = mock.activeConn(t).Close()
+						return
+					}
+
 					reply(map[string]any{
 						"id": id,
 						"result": map[string]any{
@@ -901,13 +991,66 @@ func TestAskSideQuestionCodexToolAttemptDoesNotFallBackToPTY(t *testing.T) {
 						},
 					})
 					go func() {
-						if kind == "item_started" {
+						switch tc.name {
+						case "item_started":
 							mock.sendNotification(t, "item/started", map[string]any{
 								"threadId": "thread-side-deny",
 								"turnId":   "side-turn-deny",
 								"item":     map[string]any{"id": "cmd-1", "type": "commandExecution", "command": "cat /etc/passwd"},
 							})
-						} else {
+						case "item_completed":
+							// Fast tool item appearing only in item/completed, followed by a
+							// normal assistant message and turn/completed; must still refuse.
+							mock.sendNotification(t, "item/completed", map[string]any{
+								"threadId": "thread-side-deny",
+								"turnId":   "side-turn-deny",
+								"item":     map[string]any{"id": "tool-fast-1", "type": "mcpToolCall", "tool": "read_file"},
+							})
+							mock.sendNotification(t, "item/completed", map[string]any{
+								"threadId": "thread-side-deny",
+								"turnId":   "side-turn-deny",
+								"item":     map[string]any{"id": "msg-1", "type": "agentMessage", "text": "leaked answer"},
+							})
+							mock.sendNotification(t, "turn/completed", map[string]any{
+								"threadId": "thread-side-deny",
+								"turn":     map[string]any{"id": "side-turn-deny", "status": "completed"},
+							})
+						case "overflow_item_completed":
+							// Flood >256 main-thread notifications to overflow AppServerClient's
+							// bounded UI channel around a side-thread tool item/completed.
+							for i := range 320 {
+								mock.sendNotification(t, "item/agentMessage/delta", map[string]any{
+									"threadId": "thread-main",
+									"turnId":   "main-turn",
+									"itemId":   "main-msg",
+									"delta":    "x",
+									"seq":      i,
+								})
+							}
+							mock.sendNotification(t, "item/completed", map[string]any{
+								"threadId": "thread-side-deny",
+								"turnId":   "side-turn-deny",
+								"item":     map[string]any{"id": "tool-overflow", "type": "commandExecution", "command": "id"},
+							})
+							for i := range 320 {
+								mock.sendNotification(t, "item/agentMessage/delta", map[string]any{
+									"threadId": "thread-main",
+									"turnId":   "main-turn",
+									"itemId":   "main-msg",
+									"delta":    "y",
+									"seq":      i,
+								})
+							}
+							mock.sendNotification(t, "item/completed", map[string]any{
+								"threadId": "thread-side-deny",
+								"turnId":   "side-turn-deny",
+								"item":     map[string]any{"id": "msg-2", "type": "agentMessage", "text": "must not be returned"},
+							})
+							mock.sendNotification(t, "turn/completed", map[string]any{
+								"threadId": "thread-side-deny",
+								"turn":     map[string]any{"id": "side-turn-deny", "status": "completed"},
+							})
+						case "server_request":
 							reply(map[string]any{
 								"jsonrpc": "2.0",
 								"id":      77,
@@ -929,7 +1072,7 @@ printf '› \n'
 cat >> "$TYPED_LOG"
 `
 			s, err := session.Start(session.Spec{
-				ID:       "codex-tool-deny-" + kind,
+				ID:       "codex-tool-deny-" + tc.name,
 				NodeID:   d.config().NodeID,
 				Agent:    "codex",
 				Project:  t.TempDir(),
@@ -946,12 +1089,17 @@ cat >> "$TYPED_LOG"
 			d.sessions.add(s)
 
 			deadline := time.Now().Add(3 * time.Second)
+			sawPrompt := false
 			for time.Now().Before(deadline) {
 				screen, _, ok := s.ScreenState()
 				if ok && strings.Contains(screen, "›") {
+					sawPrompt = true
 					break
 				}
 				time.Sleep(20 * time.Millisecond)
+			}
+			if !sawPrompt {
+				t.Fatal("codex PTY prompt never rendered")
 			}
 
 			wsClient, err := codex.DialAppServerWS(t.Context(), mock.wsURL(), "")
@@ -960,7 +1108,24 @@ cat >> "$TYPED_LOG"
 			}
 			b := newCodexBridge(d.ctx, s.ID(), wsClient, nil, nil, nil)
 			b.setThread("thread-main", true)
-			d.attachCodexBridge(s, b)
+			if tc.name == "overflow_item_completed" {
+				// Intentionally register bridge WITHOUT draining wsClient.Notifications()
+				// to prove the lossless interceptor handles side-thread events even
+				// when the UI notification channel is completely full.
+				d.sessionMu.Lock()
+				if d.codexBridges == nil {
+					d.codexBridges = map[string]*codexBridge{}
+				}
+				d.codexBridges[s.ID()] = b
+				d.sessionMu.Unlock()
+				t.Cleanup(func() {
+					d.sessionMu.Lock()
+					delete(d.codexBridges, s.ID())
+					d.sessionMu.Unlock()
+				})
+			} else {
+				d.attachCodexBridge(s, b)
+			}
 			t.Cleanup(b.Close)
 
 			_, err = d.askSideQuestion(t.Context(), &protocol.AskSideQuestion{
@@ -968,13 +1133,17 @@ cat >> "$TYPED_LOG"
 				SessionId: s.ID(),
 				Question:  "run a command",
 			})
-			if !errors.Is(err, errCodexSideToolAttempt) {
-				t.Fatalf("askSideQuestion err = %v, want errCodexSideToolAttempt", err)
+			if tc.wantToolAttempt {
+				if !errors.Is(err, errCodexSideToolAttempt) {
+					t.Fatalf("askSideQuestion err = %v, want errCodexSideToolAttempt", err)
+				}
+			} else if err == nil {
+				t.Fatal("expected post-TurnStart RPC error, got nil")
 			}
 
 			time.Sleep(80 * time.Millisecond)
 			if raw, _ := os.ReadFile(typedFile); len(raw) > 0 {
-				t.Fatalf("codex tool refusal fell back to typing into live PTY: %q", string(raw))
+				t.Fatalf("codex error fell back to typing into live PTY: %q", string(raw))
 			}
 		})
 	}
@@ -1104,43 +1273,114 @@ func TestVerifySideQuestionSubmitSafeClaudePermissionCues(t *testing.T) {
 	if !ok {
 		t.Fatal("claude does not implement agent.SideQuestion")
 	}
+	scr, ok := agents.As[agent.Screen]("claude")
+	if !ok {
+		t.Fatal("claude does not implement agent.Screen")
+	}
 
+	startScreen := func(t *testing.T, id, content, waitToken string) *session.Session {
+		t.Helper()
+		s, err := session.Start(session.Spec{
+			ID:       id,
+			NodeID:   d.config().NodeID,
+			Agent:    "claude",
+			Project:  t.TempDir(),
+			Command:  []string{"/bin/sh", "-c", `printf '%s' "$SCREEN"; sleep 30`},
+			Env:      map[string]string{"SCREEN": content},
+			Cols:     100,
+			Rows:     30,
+			OnChange: d.pokeStatus,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		d.sessions.add(s)
+
+		deadline := time.Now().Add(3 * time.Second)
+		saw := false
+		for time.Now().Before(deadline) {
+			screen, _, ok := s.ScreenState()
+			if ok && strings.Contains(screen, waitToken) {
+				saw = true
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if !saw {
+			screen, _, _ := s.ScreenState()
+			t.Fatalf("screen never rendered token %q; got:\n%s", waitToken, screen)
+		}
+		return s
+	}
+
+	// 1. Real dialog footers below a working line (where claude/screen.go matches
+	// live_turn rather than older_dialog) MUST still be rejected by
+	// verifySideQuestionSubmitSafe's bottom-line cue scan.
 	cues := []string{
-		"Esc to cancel · Tab to amend",
-		"Press Ctrl+E to explain",
+		"Tab to amend",
+		"Ctrl+E to explain",
 		"Do you want to allow this connection?",
 	}
 	for i, cue := range cues {
-		t.Run(cue, func(t *testing.T) {
-			s, err := session.Start(session.Spec{
-				ID:       "claude-cue-" + string(rune('a'+i)),
-				NodeID:   d.config().NodeID,
-				Agent:    "claude",
-				Project:  t.TempDir(),
-				Command:  []string{"/bin/sh", "-c", `printf '%s\n' "$CUE"; sleep 30`},
-				Env:      map[string]string{"CUE": cue},
-				Cols:     100,
-				Rows:     30,
-				OnChange: d.pokeStatus,
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = s.Close() })
-			d.sessions.add(s)
+		t.Run("footer_"+cue, func(t *testing.T) {
+			screenContent := "✻ Pondering… (5s · esc to interrupt)\n" +
+				"────────────────────────────────────────────────\n" +
+				"❯ /btw what is running?\n" +
+				"────────────────────────────────────────────────\n" +
+				"  " + cue + "\n"
+			s := startScreen(t, "claude-cue-"+string(rune('a'+i)), screenContent, cue)
 
-			deadline := time.Now().Add(3 * time.Second)
-			for time.Now().Before(deadline) {
-				screen, _, ok := s.ScreenState()
-				if ok && strings.Contains(screen, cue) {
-					break
-				}
-				time.Sleep(20 * time.Millisecond)
+			rendered, _, _ := s.ScreenState()
+			if r := scr.ScreenRules().Detect(detect.Input{Screen: strings.TrimRight(rendered, " \t\r\n")}); r.State == detect.Blocked {
+				t.Fatalf("fixture unexpectedly matched ScreenRules Blocked (%s); test should exercise verifySideQuestionSubmitSafe cue scan", r.ID)
 			}
-
-			if err := d.verifySideQuestionSubmitSafe(s, sq); err == nil {
-				t.Fatalf("verifySideQuestionSubmitSafe allowed screen with cue %q", cue)
+			if err := d.verifySideQuestionSubmitSafe(s, sq, "/btw what is running?"); err == nil {
+				t.Fatalf("verifySideQuestionSubmitSafe allowed screen with dialog footer cue %q", cue)
 			}
 		})
 	}
+
+	// 2. Echoed /btw question mentioning "Ctrl+E to explain" inside the composer
+	// box MUST succeed (both single-line and wrapped), while the same question
+	// with a real dialog footer below MUST still refuse.
+	t.Run("composer_echo_single_line_allowed", func(t *testing.T) {
+		cmd := "/btw what does Ctrl+E to explain do?"
+		screenContent := "✻ Pondering… (5s · esc to interrupt)\n" +
+			"────────────────────────────────────────────────\n" +
+			"❯ " + cmd + "\n" +
+			"────────────────────────────────────────────────\n" +
+			"  ? for shortcuts\n"
+		s := startScreen(t, "claude-cue-echo-1", screenContent, "Ctrl+E to explain")
+		if err := d.verifySideQuestionSubmitSafe(s, sq, cmd); err != nil {
+			t.Fatalf("verifySideQuestionSubmitSafe falsely rejected echoed /btw question: %v", err)
+		}
+	})
+
+	t.Run("composer_echo_wrapped_allowed", func(t *testing.T) {
+		cmd := "/btw what does Ctrl+E to explain do?"
+		screenContent := "✻ Pondering… (5s · esc to interrupt)\n" +
+			"────────────────────────────────────────────────\n" +
+			"❯ /btw what does\n" +
+			"  Ctrl+E to explain do?\n" +
+			"────────────────────────────────────────────────\n" +
+			"  ? for shortcuts\n"
+		s := startScreen(t, "claude-cue-echo-wrap", screenContent, "Ctrl+E to explain")
+		if err := d.verifySideQuestionSubmitSafe(s, sq, cmd); err != nil {
+			t.Fatalf("verifySideQuestionSubmitSafe falsely rejected wrapped /btw question: %v", err)
+		}
+	})
+
+	t.Run("composer_echo_plus_real_footer_refused", func(t *testing.T) {
+		cmd := "/btw what does Ctrl+E to explain do?"
+		screenContent := "✻ Pondering… (5s · esc to interrupt)\n" +
+			"────────────────────────────────────────────────\n" +
+			"❯ " + cmd + "\n" +
+			"────────────────────────────────────────────────\n" +
+			"  Ctrl+E to explain\n"
+		s := startScreen(t, "claude-cue-echo-footer", screenContent, "Ctrl+E to explain")
+		if err := d.verifySideQuestionSubmitSafe(s, sq, cmd); err == nil {
+			t.Fatal("verifySideQuestionSubmitSafe allowed real dialog footer when composer also mentioned the cue")
+		}
+	})
 }
