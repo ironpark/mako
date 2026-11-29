@@ -12,6 +12,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/ahp"
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/daemon"
@@ -65,6 +66,11 @@ func (e *embeddedDaemon) start(cfg config.Config, ready func(addr string), exite
 	cfg.Agents = maps.Clone(cfg.Agents)
 	log := slog.New(slog.NewTextHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	d := daemon.New(&cfg, log)
+	d.SetAHP(func(ctx context.Context, c daemon.AHPRunConfig) {
+		ahp.ServeDaemon(ctx, ahp.DaemonOptions{
+			Dir: c.Dir, Run: c.Run, Config: c.Config, NodeID: c.NodeID, Log: c.Log, DialConn: c.DialConn, OnListen: c.OnListen,
+		})
+	})
 	if path, err := config.Path(); err == nil {
 		d.FollowAgents(path) // the agents page's saves apply to its next session
 	}

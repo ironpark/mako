@@ -1,0 +1,291 @@
+package ahp
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/ironpark/mako/internal/client"
+	"github.com/ironpark/mako/internal/transport"
+)
+
+// The endpoint listens on loopback alone, and its token is made atomically
+// with mode 0600, verifying existing permissions and supporting rotation.
+func TestEndpointIsLocal(t *testing.T) {
+	for _, addr := range []string{"127.0.0.1:8787", "[::1]:8787", "localhost:0"} {
+		if err := loopback(addr); err != nil {
+			t.Errorf("%s: %v", addr, err)
+		}
+	}
+	for _, addr := range []string{"0.0.0.0:8787", ":8787", "192.168.1.2:8787", "example.com:80", "nonsense"} {
+		if loopback(addr) == nil {
+			t.Errorf("%s was taken as loopback", addr)
+		}
+	}
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ahp-token")
+	first, err := Token(path)
+	if err != nil || len(first) != 64 {
+		t.Fatalf("Token = %q, %v", first, err)
+	}
+	if again, err := Token(path); err != nil || again != first {
+		t.Fatalf("Token changed: %q, %v", again, err)
+	}
+	if runtime.GOOS != "windows" {
+		fi, err := os.Stat(path)
+		if err != nil || fi.Mode().Perm() != 0o600 {
+			t.Fatalf("token mode: %v, %v", fi.Mode(), err)
+		}
+		// Loose permissions must be rejected.
+		if err := os.Chmod(path, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Token(path); err == nil {
+			t.Fatal("Token accepted 0644 file")
+		}
+		if err := os.Chmod(path, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// Symlinks must be rejected.
+		link := filepath.Join(dir, "token-link")
+		if err := os.Symlink(path, link); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Token(link); err == nil {
+			t.Fatal("Token accepted symlink")
+		}
+	}
+
+	// RotateToken produces a fresh 0600 token atomically.
+	rotated, err := RotateToken(path)
+	if err != nil || len(rotated) != 64 || rotated == first {
+		t.Fatalf("RotateToken = %q, %v", rotated, err)
+	}
+	if read, err := Token(path); err != nil || read != rotated {
+		t.Fatalf("Token after rotate = %q, %v", read, err)
+	}
+}
+
+func TestParseOriginPatternsRequiresScheme(t *testing.T) {
+	if _, err := parseOriginPatterns([]string{"https://app.example.com", "http://localhost:*"}); err != nil {
+		t.Fatalf("valid origins rejected: %v", err)
+	}
+	for _, bad := range []string{"localhost:*", "example.com", "ws://localhost:3000", "https://example.com/path", "https://user@example.com"} {
+		if _, err := parseOriginPatterns([]string{bad}); err == nil {
+			t.Errorf("bad origin %q was accepted", bad)
+		}
+	}
+}
+
+func TestServeAuthOriginsHostRotationAndSocket(t *testing.T) {
+	b, err := New(Options{Dial: func(context.Context) (*client.Client, error) { return nil, errors.New("no daemon") }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+
+	// Use /tmp for short Unix socket path on macOS.
+	sockDir, err := os.MkdirTemp("", "ahp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockPath := filepath.Join(sockDir, "ahp.sock")
+	tokenPath := filepath.Join(t.TempDir(), "ahp-token")
+	tok1, err := Token(tokenPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	addrCh := make(chan string, 1)
+	serveDone := make(chan error, 1)
+	go func() {
+		serveDone <- Serve(ctx, b, Endpoint{
+			Listen:    "127.0.0.1:0",
+			Socket:    sockPath,
+			TokenFile: tokenPath,
+			Origins:   []string{"https://trusted.example"},
+			MaxConns:  2,
+			ReadLimit: 4096,
+			OnListen:  func(addr string) { addrCh <- addr },
+		})
+	}()
+
+	var addr string
+	select {
+	case addr = <-addrCh:
+	case err := <-serveDone:
+		t.Fatalf("Serve exited early: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for Serve to listen")
+	}
+
+	wsURL := "ws://" + addr + Path
+
+	// 1. Query-param ?token= is ALWAYS rejected (even with valid token).
+	_, resp, err := websocket.Dial(ctx, wsURL+"?token="+tok1, nil)
+	if err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("?token= auth: err=%v resp=%v, want 401", err, resp)
+	}
+	// Even alongside a valid Authorization header, ?token= is refused.
+	_, resp, err = websocket.Dial(ctx, wsURL+"?token="+tok1, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + tok1}},
+	})
+	if err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("?token= with header: err=%v resp=%v, want 401", err, resp)
+	}
+
+	// 2. DNS rebinding Host header is rejected with 403.
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+Path, nil)
+	req.Host = "evil.example:8787"
+	req.Header.Set("Origin", "http://evil.example:8787")
+	req.Header.Set("Authorization", "Bearer "+tok1)
+	httpResp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpResp.Body.Close()
+	if httpResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("DNS rebinding Host status = %d, want 403", httpResp.StatusCode)
+	}
+
+	// 3. Scheme mismatch on Origin is rejected with 403; matching scheme succeeds.
+	_, resp, err = websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{
+			"Authorization": {"Bearer " + tok1},
+			"Origin":        {"http://trusted.example"}, // wrong scheme
+		},
+	})
+	if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("wrong origin scheme: err=%v resp=%v, want 403", err, resp)
+	}
+
+	// 4. WebSocket subprotocol auth (Sec-WebSocket-Protocol: ahp, ahp-bearer.<tok>)
+	// works and negotiates "ahp" without echoing the token.
+	cSub, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+		Subprotocols: []string{Subprotocol, BearerSubprotocolPrefix + tok1},
+		HTTPHeader:   http.Header{"Origin": {"https://trusted.example"}},
+	})
+	if err != nil {
+		t.Fatalf("subprotocol auth failed: %v", err)
+	}
+	if got := cSub.Subprotocol(); got != Subprotocol {
+		t.Fatalf("negotiated subprotocol = %q, want %q", got, Subprotocol)
+	}
+	_ = cSub.Close(websocket.StatusNormalClosure, "")
+
+	// 5. Live token rotation: old token fails, new token succeeds immediately.
+	tok2, err := RotateToken(tokenPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, resp, err = websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + tok1}},
+	})
+	if err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("old token after rotate: err=%v resp=%v, want 401", err, resp)
+	}
+	c1, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + tok2}},
+	})
+	if err != nil {
+		t.Fatalf("rotated token failed: %v", err)
+	}
+	defer c1.CloseNow()
+
+	// 6. Unix socket (ahp.sock) connects without a token and respects MaxConns=2.
+	unixHTTP := &http.Client{
+		Transport: &http.Transport{
+			DialContext: func(dctx context.Context, _, _ string) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(dctx, "unix", sockPath)
+			},
+		},
+	}
+	c2, _, err := websocket.Dial(ctx, "ws://localhost"+Path, &websocket.DialOptions{HTTPClient: unixHTTP})
+	if err != nil {
+		t.Fatalf("ahp.sock dial failed: %v", err)
+	}
+	defer c2.CloseNow()
+
+	// 3rd concurrent connection exceeds MaxConns=2 -> 503.
+	_, resp, err = websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + tok2}},
+	})
+	if err == nil || resp == nil || resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("MaxConns exceeded: err=%v resp=%v, want 503", err, resp)
+	}
+
+	// 7. Cancelling ctx cancels BaseContext, closing active connections cleanly.
+	cancel()
+	select {
+	case err := <-serveDone:
+		if err != nil {
+			t.Fatalf("Serve error on shutdown: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve did not shut down promptly")
+	}
+}
+
+// OwnListener prevents a shutting-down Serve from unlinking a newer daemon's
+// socket at the same path.
+func TestServeDoesNotUnlinkNewerSocket(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix socket test")
+	}
+	b, err := New(Options{Dial: func(context.Context) (*client.Client, error) { return nil, errors.New("no daemon") }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+
+	sockDir, err := os.MkdirTemp("", "ahpown")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockPath := filepath.Join(sockDir, "ahp.sock")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	addrCh := make(chan string, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- Serve(ctx, b, Endpoint{
+			Listen:   "127.0.0.1:0",
+			Socket:   sockPath,
+			Token:    strings.Repeat("a", 64),
+			OnListen: func(addr string) { addrCh <- addr },
+		})
+	}()
+	<-addrCh
+
+	// Simulate a newer daemon replacing ahp.sock before the older one finishes shutdown.
+	if err := os.Remove(sockPath); err != nil {
+		t.Fatal(err)
+	}
+	newer, err := transport.Listen(sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer newer.Close()
+
+	cancel()
+	<-done
+
+	if _, err := os.Lstat(sockPath); err != nil {
+		t.Fatalf("older Serve unlinked newer daemon's socket: %v", err)
+	}
+}

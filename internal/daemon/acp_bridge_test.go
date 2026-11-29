@@ -940,7 +940,7 @@ func TestACPPermissionPolicyAndInteractiveApproval(t *testing.T) {
 		}
 		return false
 	})
-	if err := d.answerApproval(s, &protocol.AnswerApproval{
+	if err := d.answerApproval(t.Context(), s, &protocol.AnswerApproval{
 		SessionId:  s.ID(),
 		ApprovalId: approvalID,
 		Decision:   protocol.DecisionAllow,

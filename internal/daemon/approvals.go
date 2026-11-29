@@ -45,13 +45,16 @@ type approvals struct {
 }
 
 type sessionWatch struct {
-	held  int
-	until time.Time
+	held      int
+	until     time.Time
+	richHeld  int
+	richUntil time.Time
 }
 
 type pendingApproval struct {
-	session *session.Session
-	reply   chan *protocol.AnswerApproval
+	session      *session.Session
+	reply        chan *protocol.AnswerApproval
+	hasQuestions bool
 }
 
 // watch notes a listing by a front-end that shows approvals: one of this
@@ -97,6 +100,16 @@ func (a *approvals) watching() bool {
 // holdSession counts session id's approvals as shown until release is
 // called, and for grace after.
 func (a *approvals) holdSession(id string, grace time.Duration) (release func()) {
+	return a.holdSessionFor(id, grace, true)
+}
+
+// holdSessionExternal counts session id's tool approvals as shown for an
+// external front-end (such as AHP) that cannot answer structured questions.
+func (a *approvals) holdSessionExternal(id string, grace time.Duration) (release func()) {
+	return a.holdSessionFor(id, grace, false)
+}
+
+func (a *approvals) holdSessionFor(id string, grace time.Duration, rich bool) (release func()) {
 	a.mu.Lock()
 	a.pruneLocked(time.Now())
 	if a.sessions == nil {
@@ -108,6 +121,9 @@ func (a *approvals) holdSession(id string, grace time.Duration) (release func())
 		a.sessions[id] = w
 	}
 	w.held++
+	if rich {
+		w.richHeld++
+	}
 	a.mu.Unlock()
 	var once sync.Once
 	return func() {
@@ -116,6 +132,10 @@ func (a *approvals) holdSession(id string, grace time.Duration) (release func())
 			defer a.mu.Unlock()
 			w.held--
 			w.until = time.Now().Add(grace)
+			if rich {
+				w.richHeld--
+				w.richUntil = time.Now().Add(grace)
+			}
 		})
 	}
 }
@@ -130,14 +150,34 @@ func (a *approvals) watchingSession(id string) bool {
 	return held || a.watching()
 }
 
+// watchingQuestions reports whether a front-end that can answer structured
+// questions is watching session id.
+func (a *approvals) watchingQuestions(id string) bool {
+	now := time.Now()
+	a.mu.Lock()
+	a.pruneLocked(now)
+	w := a.sessions[id]
+	rich := w != nil && (w.richHeld > 0 || now.Before(w.richUntil))
+	a.mu.Unlock()
+	return rich || a.watching()
+}
+
 // pruneLocked forgets the sessions no subscriber shows the approvals of
 // any longer, their grace over.
 func (a *approvals) pruneLocked(now time.Time) {
 	for id, w := range a.sessions {
-		if w.held <= 0 && !now.Before(w.until) {
+		if w.held <= 0 && !now.Before(w.until) && w.richHeld <= 0 && !now.Before(w.richUntil) {
 			delete(a.sessions, id)
 		}
 	}
+}
+
+// isQuestion reports whether pending approval id asks structured questions.
+func (a *approvals) isQuestion(id string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	p := a.pending[id]
+	return p != nil && p.hasQuestions
 }
 
 // forgetSession forgets session id, closed: a subscriber still holding it
@@ -182,7 +222,11 @@ func (a *approvals) ask(ctx context.Context, s *session.Session, name string, ev
 			return hookReply{}
 		}
 	}
-	if !a.watchingSession(s.ID()) {
+	if questions != nil {
+		if !a.watchingQuestions(s.ID()) {
+			return hookReply{}
+		}
+	} else if !a.watchingSession(s.ID()) {
 		return hookReply{}
 	}
 	var options []*protocol.ApprovalOption
@@ -191,7 +235,7 @@ func (a *approvals) ask(ctx context.Context, s *session.Session, name string, ev
 		options = optioner.Options(kind, ev)
 	}
 	id := approvalID()
-	p := &pendingApproval{session: s, reply: make(chan *protocol.AnswerApproval, 1)}
+	p := &pendingApproval{session: s, reply: make(chan *protocol.AnswerApproval, 1), hasQuestions: len(questions) > 0}
 	a.mu.Lock()
 	if a.pending == nil {
 		a.pending = map[string]*pendingApproval{}
@@ -245,7 +289,7 @@ func (a *approvals) ask(ctx context.Context, s *session.Session, name string, ev
 			status = protocol.AgentWorking
 			return reply
 		case <-tick.C:
-			if !a.watchingSession(s.ID()) {
+			if (questions != nil && !a.watchingQuestions(s.ID())) || (questions == nil && !a.watchingSession(s.ID())) {
 				status = protocol.AgentWaiting
 				return hookReply{}
 			}

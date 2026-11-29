@@ -90,7 +90,9 @@ type Daemon struct {
 	socket string
 	ready  chan struct{} // closed once the listener is up; see Ready
 
-	mu sync.Mutex
+	mu        sync.Mutex
+	ahpRunner AHPRunner // registered by desktop/daemon binaries; nil on mobile
+	ahpAddr   string    // bound loopback TCP address of AHP endpoint, "" when off
 
 	// p2p links this daemon to its peers over libp2p; nil when it is off
 	// or could not start, leaving the daemon to itself.
@@ -350,8 +352,13 @@ func (d *Daemon) Run(ctx context.Context) error {
 	wg.Go(func() { d.maintain(ctx) })
 	wg.Go(func() { d.watchState(ctx) })
 	wg.Go(func() { d.runRoutines(ctx) })
+	var ahpWG sync.WaitGroup
+	if cfg.AHP.Listen != "" {
+		ahpWG.Go(func() { d.serveAHP(ctx, dir, run, cfg.AHP) })
+	}
 
 	<-ctx.Done()
+	ahpWG.Wait()
 	_ = d.ln.Close()
 	wg.Wait()
 	return nil
