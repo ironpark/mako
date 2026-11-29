@@ -264,6 +264,7 @@ tool handlers `(args, ctx)` receive a frozen `ScopeContext`:
 | `ctx.spaceId`, `ctx.spaceName` | Resolved space ID and human-readable name (when applicable). |
 | `ctx.projectId`, `ctx.projectName` | Resolved project ID and human-readable name (when applicable). |
 | `ctx.roots` | Read-only array of project root directories on this node (for `folder` scope, `[ctx.folder]`). |
+| `ctx.folders` | For `folder` scope, the folders of the project the folder is in, on its node, when it has several; empty otherwise (revision 58). `ctx.ui.showRepository(folder)` has the source control tab show one of them instead. |
 | `ctx.sessionId` | Resolved session ID (when applicable). |
 | `ctx.node`, `ctx.folder` | Resolved node ID (or `"local"`) and absolute folder path for `folder`-scoped calls (revision 46). |
 | `ctx.view` | Frozen `{ standalone: boolean }` (revision 46). `true` when every active viewer displays the block solo (AND across viewers) rather than as one tab of a multi-tab stack; re-renders automatically when the aggregate flips. Combine with `ui.split(..., { direction: "auto" })` to adapt layout to panel width. |
@@ -272,7 +273,7 @@ tool handlers `(args, ctx)` receive a frozen `ScopeContext`:
 | `ctx.settings` | Bound settings helper (`getSetting(key)`, `listSettings()`) auto-forwarding `{ scope: ctx.scopeKey }`. |
 | `ctx.db`, `ctx.datafs`, `ctx.agents` | Scoped helpers for SQLite (`query`, `exec`, `batch`, `stats`, `syncEnable`, `syncPut`, `syncDelete`), private files (`read`, `write`, `list`, `stat`, `mkdir`, `delete`, `move`, `stats`), and agent asks (`list`, `ask`, `cancel`). |
 | `ctx.git`, `ctx.forge` | Scoped Git (`status`, `history`, `showCommit`, `watch`, `unwatch`, `run`) and Forge (`branchStatus`, `pullRequestDetail`, `failedLogs`, and from revision 57 `list`, `view`, `run`) helpers auto-filling `target` from `ctx.scopeKey` (or `{ node, path }`) (revision 46). |
-| `ctx.ui` | Window-intent helpers (`openDiff`, `openFile`, `openTab`, `closeTab`, `copy`, `openForge`, `createPullRequest`, `newSession`, `draftMessage`, `toast`, `openUrl`) forwarding gesture-gated `commands.runCommand` calls with `ctx.node`/`ctx.folder` filled by default (revisions 46, 49 & 57). |
+| `ctx.ui` | Window-intent helpers (`openDiff`, `openFile`, `openTab`, `closeTab`, `copy`, `openForge`, `showRepository`, `createPullRequest`, `newSession`, `draftMessage`, `toast`, `openUrl`) forwarding gesture-gated `commands.runCommand` calls with `ctx.node`/`ctx.folder` filled by default (revisions 46, 49 & 57). |
 
 Inside a block's `on` event handlers, call `mako.blocks.context(blockId)` to
 retrieve the active `ScopeContext`. `mako.blocks.state(id, scopeKey?)`,
@@ -539,7 +540,7 @@ plugin lacks the permission. The schema, with every field, is
 | `mesh.listNodes()` | `sessions:read` | `{nodes}`: this node and known mesh peers (`id`, `name`, `os`, `arch`, `link`, `self`, `trusted`, `projects`). |
 | `mesh.listSessions()` | `sessions:read` | `{sessions}`: sessions across this node and reachable trusted peers. |
 | `http.fetch({url, method, headers, body})` | `net:<host>` | `{status, headers, body}`; see [Permissions](#permissions). |
-| `commands.runCommand({id, arg})` | none | Runs a window intent command: `mako.openUrl` (http/https URL), `mako.toast` (notice ≤ 240 runes), `mako.copyText` (UTF-8 text ≤ 64 KiB), `mako.openDiff`, `mako.openFile`, `mako.openForge`, `mako.createPullRequest` (revision 46), `mako.openTab` / `mako.closeTab` (revision 49), and `mako.newSession` / `mako.draftMessage` (revision 57). All except `mako.toast` require a user gesture (at most 8 intents per gesture); prelude exposes `ctx.ui.*` helpers. See [Window intents](#window-intents). |
+| `commands.runCommand({id, arg})` | none | Runs a window intent command: `mako.openUrl` (http/https URL), `mako.toast` (notice ≤ 240 runes), `mako.copyText` (UTF-8 text ≤ 64 KiB), `mako.openDiff`, `mako.openFile`, `mako.openForge`, `mako.createPullRequest` (revision 46), `mako.showRepository` (revision 58), `mako.openTab` / `mako.closeTab` (revision 49), and `mako.newSession` / `mako.draftMessage` (revision 57). All except `mako.toast` require a user gesture (at most 8 intents per gesture); prelude exposes `ctx.ui.*` helpers. See [Window intents](#window-intents). |
 | `messages.sendMessage({sessionId, text})` | `sessions:write` | `{id}`: leaves a message for a session's agent, headed as the plugin's; see [Agents](#agents). |
 | `messages.startAgent({agent, profile, project, root, prompt, name, parentSessionId, noYolo})` | `sessions:write` | `{requestId, asked}`: asks to start an agent; its outcome comes to `on.agentStarted` or `on.agentRefused`. `noYolo` starts it in its normal permission mode even when its settings turn YOLO on. |
 | `messages.stopAgent({sessionId})` | `sessions:write` | Stops an agent the plugin started. |
@@ -729,6 +730,7 @@ Plugins trigger window actions in answer to a user gesture via `commands.runComm
 - `mako.openTab` (`ctx.ui.openTab({ block, key, title?, icon?, params?, scope?, preview? })`): opens (or focuses) a custom workspace tab for one of this plugin's `"tab"`-slotted blocks (`params` is optional JSON ≤ 16 KiB delivered as `ctx.tab.params`; revision 49).
 - `mako.closeTab` (`ctx.ui.closeTab({ block, key })`): closes a previously opened custom workspace tab of this plugin (revision 49).
 - `mako.openForge` (`ctx.ui.openForge({ node?, folder?, kind: "pr"|"runs", number })`): opens a pull request or workflow run in the source control tab (revision 57; the Forge panel before).
+- `mako.showRepository` (`ctx.ui.showRepository(folder)` or `({ node?, folder })`): has the source control tab show `folder`, one of the project's folders (`ctx.folders`) or a folder the plugin may name, while the window follows the folder it does now; `folder` `""` shows the followed folder again (revision 58).
 - `mako.createPullRequest` (`ctx.ui.createPullRequest({ node?, folder? })`): opens the new pull request dialog of the source control tab for the repository.
 - `mako.newSession` (`ctx.ui.newSession({ node?, folder?, prompt?, worktree?, branch?, base?, start?, pull? })`): opens the new session dialog in the folder, its first message `prompt` (≤ 32 KiB); with `worktree`, in a worktree of its own on `branch`, merging into `base`, from commit `start`, or from pull request `pull`'s head, which the window fetches first (`pull` needs `forge:read`, and counts as a forge read). The user starts the session, or not (revision 57).
 - `mako.draftMessage` (`ctx.ui.draftMessage(text)`): puts `text` (≤ 32 KiB) in the message box of the session a message would go to, or of the session shown, for the user to send; needs `sessions:write` (revision 57).

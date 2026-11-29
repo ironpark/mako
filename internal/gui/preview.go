@@ -534,7 +534,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 			// MAKO_PREVIEW_FORGE names a clone of a repository on a forge,
 			// whose forge tab is rendered in place of the rest.
 			if dir := os.Getenv("MAKO_PREVIEW_FORGE"); dir != "" {
-				steps = forgePreview(m, dir, do, until, frames, shot)
+				steps = forgePreview(m, func() *ggui.Probe { return p }, dir, do, until, frames, shot)
 			}
 			if mdSrc != "" {
 				steps = []previewStep{
@@ -669,7 +669,7 @@ func layoutPreview(m *model, shown bool, do func(func()) previewStep, frames fun
 // dir: its changes, history, pull requests, a pull request in full, its
 // issues, Actions, and the new pull request dialog. The tab is a plugin's
 // block, which reads the forge as it pleases: each view is given time.
-func forgePreview(m *model, dir string, do func(func()) previewStep, until func(string, func() bool) previewStep,
+func forgePreview(m *model, probe func() *ggui.Probe, dir string, do func(func()) previewStep, until func(string, func() bool) previewStep,
 	frames func(int) previewStep, shot func(string) previewStep) []previewStep {
 	root := func() fileRoot { return fileRoot{Node: ggui.Peek(m.Conn).Self.GetId(), Path: dir} }
 	view := func(what, name string) []previewStep {
@@ -690,6 +690,18 @@ func forgePreview(m *model, dir string, do func(func()) previewStep, until func(
 		}),
 		until("its session", func() bool { s, ok := m.session(ggui.Peek(m.Selected)); return ok && s.GetProject() == dir }),
 	}
+	// MAKO_PREVIEW_FORGE_FOLDERS names more folders, split by the path
+	// list separator, of a project the repository is one folder of.
+	if more := filepath.SplitList(os.Getenv("MAKO_PREVIEW_FORGE_FOLDERS")); len(more) > 0 {
+		steps = append(steps[:2:2], append([]previewStep{do(func() {
+			self := ggui.Peek(m.Conn).Self.GetId()
+			p := project{ID: "preview-forge", Name: "forge"}
+			for _, d := range append([]string{dir}, more...) {
+				p.Roots = append(p.Roots, projectRoot{Locations: []fileRoot{{Node: self, Path: d}}})
+			}
+			m.Spaces.Update(func(l spaceList) spaceList { l.Projects = setProject(l.Projects, p); return l })
+		}), frames(30)}, steps[2:]...)...)
+	}
 	steps = append(steps, view("view:changes", "20-source-changes")...)
 	steps = append(steps, view("view:history", "21-source-history")...)
 	// MAKO_PREVIEW_FORGE_COMMIT names a commit, by its whole hash, shown
@@ -703,6 +715,29 @@ func forgePreview(m *model, dir string, do func(func()) previewStep, until func(
 	steps = append(steps, view("pr:"+cmp.Or(os.Getenv("MAKO_PREVIEW_FORGE_PR"), "0"), "23-source-pr")...)
 	steps = append(steps, view("view:issues", "24-source-issues")...)
 	steps = append(steps, view("view:actions", "25-source-actions")...)
+	if more := filepath.SplitList(os.Getenv("MAKO_PREVIEW_FORGE_FOLDERS")); len(more) > 0 {
+		// The folder's menu open, the project's folders in it; another
+		// picked, and the first again.
+		steps = append(steps, view("view:changes", "27-source-folders")[:2]...)
+		tap := func(label string) previewStep {
+			return do(func() {
+				// The panel's, rightmost of those named so.
+				var at *ggui.Found
+				for _, f := range probe().FindAll("") {
+					if f.Label == label && (at == nil || f.Rect.Origin.X > at.Rect.Origin.X) {
+						at = &f
+					}
+				}
+				if at != nil {
+					probe().Click(at.Center())
+				}
+			})
+		}
+		other := filepath.Base(more[0])
+		steps = append(steps, tap(filepath.Base(dir)), frames(30), shot("27-source-folders"),
+			tap(other), frames(240), shot("28-source-other-folder"),
+			tap(other), frames(30), tap(filepath.Base(dir)), frames(240))
+	}
 	return append(steps, view("create_pr", "26-source-new-pr")...)
 }
 

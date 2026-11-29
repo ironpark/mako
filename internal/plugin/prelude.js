@@ -400,6 +400,11 @@ function makeContext(ctxJson) {
     },
     copy: (text) => host.commands.runCommand({ id: "mako.copyText", arg: String(text ?? "") }),
     openForge: (o) => host.commands.runCommand({ id: "mako.openForge", arg: JSON.stringify(withFolder(o)) }),
+    showRepository: (o) => {
+      const r = typeof o === "string" ? { folder: o } : { ...(o || {}) };
+      if (r.node === undefined || r.node === "") r.node = node;
+      return host.commands.runCommand({ id: "mako.showRepository", arg: JSON.stringify(r) });
+    },
     createPullRequest: (o) => host.commands.runCommand({ id: "mako.createPullRequest", arg: JSON.stringify(withFolder(o)) }),
     newSession: (o) => host.commands.runCommand({ id: "mako.newSession", arg: JSON.stringify(withFolder(o)) }),
     draftMessage: (text) => host.commands.runCommand({ id: "mako.draftMessage", arg: String(text ?? "") }),
@@ -419,6 +424,7 @@ function makeContext(ctxJson) {
     view,
     tab,
     roots: Object.freeze(Array.isArray(raw.roots) ? [...raw.roots] : []),
+    folders: Object.freeze(Array.isArray(raw.folders) ? [...raw.folders] : []),
     locale,
     t,
     storage: scopedStorage,

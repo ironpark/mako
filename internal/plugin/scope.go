@@ -20,19 +20,24 @@ type TabContext struct {
 // ScopeContext describes the active workspace scope passed into plugin blocks,
 // commands, and scoped MCP tools.
 type ScopeContext struct {
-	Scope       string      `json:"scope"`
-	ScopeKey    string      `json:"scopeKey"`
-	SpaceID     string      `json:"spaceId"`
-	SpaceName   string      `json:"spaceName"`
-	ProjectID   string      `json:"projectId"`
-	ProjectName string      `json:"projectName"`
-	SessionID   string      `json:"sessionId"`
-	Node        string      `json:"node"`
-	Folder      string      `json:"folder"`
-	Roots       []string    `json:"roots"`
-	Locale      string      `json:"locale"`
-	View        View        `json:"view"`
-	Tab         *TabContext `json:"tab,omitempty"`
+	Scope       string   `json:"scope"`
+	ScopeKey    string   `json:"scopeKey"`
+	SpaceID     string   `json:"spaceId"`
+	SpaceName   string   `json:"spaceName"`
+	ProjectID   string   `json:"projectId"`
+	ProjectName string   `json:"projectName"`
+	SessionID   string   `json:"sessionId"`
+	Node        string   `json:"node"`
+	Folder      string   `json:"folder"`
+	Roots       []string `json:"roots"`
+	// Folders are, for a folder scope, the folders of the project the
+	// folder is in on its node, when it has several: those a folder's
+	// block, as the source control tab, may be shown on instead
+	// (revision 58).
+	Folders []string    `json:"folders,omitempty"`
+	Locale  string      `json:"locale"`
+	View    View        `json:"view"`
+	Tab     *TabContext `json:"tab,omitempty"`
 }
 
 // localeRe validates a safe BCP-47 language tag (e.g. "en", "ko", "ko-KR", "zh-Hans-CN").
@@ -287,6 +292,9 @@ func (m *Manager) resolveScope(scopeKey string) ScopeContext {
 		}
 		if len(r.Roots) > 0 {
 			sc.Roots = slices.Clone(r.Roots)
+		}
+		if kind == protocol.ScopeFolder && len(r.Folders) > 1 {
+			sc.Folders = slices.Clone(r.Folders)
 		}
 		// Keep canonical scope kind and primary ID intact.
 		sc.Scope = kind

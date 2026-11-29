@@ -4,10 +4,7 @@ import (
 	"slices"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/ui"
-	"github.com/ironpark/ggui/widget"
 
-	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/pathscope"
 	"github.com/ironpark/mako/internal/protocol"
 )
@@ -141,30 +138,14 @@ func (m *model) repoFolder() fileRoot {
 // follow the folder For.
 type repoPick struct{ For, At fileRoot }
 
-// withRootPicker is a Git or forge tab under the picker of the project's
-// folder it shows, for a project of several.
-func withRootPicker(m *model, tab ggui.Widget) ggui.Widget {
-	shown := ggui.Bind(func() panelRoot {
-		at := m.repoFolder()
-		for _, r := range m.Roots.Get().Roots {
-			if r.fileRoot == at {
-				return r
-			}
-		}
-		return panelRoot{}
-	}, func(r panelRoot) {
-		m.RepoPick.Set(repoPick{For: ggui.Peek(m.Roots).own(), At: r.fileRoot})
-	})
-	options := ggui.Map(m.Roots, func(p panelRoots) []panelRoot { return p.Roots })
-	picker := ggui.View(ggui.Map(m.Roots, panelRoots.multi), func(multi bool) ggui.Widget {
-		if !multi {
-			return widget.Box()
-		}
-		pick := ui.Select(shown).BindOptions(options).Format(func(r panelRoot) string { return r.Label }).Name(T("Repository"))
-		return widget.Column(
-			widget.Box(widget.Row(icon("folder").Size(14).Color(skin.Muted), widget.Expanded(pick)).Gap(8).Align(widget.AlignCenter)).Pad(6, 10, 6, 12),
-			hline(),
-		).Stretch()
-	})
-	return widget.Column(picker, widget.Expanded(tab)).Stretch()
+// showRepoFolder has the Git and forge tabs show at, one of the project's
+// folders, while they follow the folder they do now; the one they follow
+// for at "" or that folder.
+func (m *model) showRepoFolder(at fileRoot) {
+	own := ggui.Peek(m.Roots).own()
+	if at.Path == "" || at == own {
+		m.RepoPick.Set(repoPick{})
+		return
+	}
+	m.RepoPick.Set(repoPick{For: own, At: at})
 }

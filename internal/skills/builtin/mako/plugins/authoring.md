@@ -84,7 +84,7 @@ api_token = { type = "secret", label = "API Token" }
 
 Every scoped block `load(s, ctx)`, `render(s, ui, ctx)`, command `(ctx)`, and tool `(args, ctx)` receives a frozen `ScopeContext`:
 - `ctx.scope` (`"global" | "space" | "project" | "session" | "folder"`), `ctx.scopeKey` (e.g. `"project:<id>"`, `"folder:<node>/<base64url-nopad(path)>"`, or `""`)
-- `ctx.spaceId`, `ctx.spaceName`, `ctx.projectId`, `ctx.projectName`, `ctx.roots` (array of project folder paths), `ctx.sessionId`
+- `ctx.spaceId`, `ctx.spaceName`, `ctx.projectId`, `ctx.projectName`, `ctx.roots` (array of project folder paths), `ctx.folders` (folder scope: the project's folders when it has several, revision 58), `ctx.sessionId`
 - `ctx.node`, `ctx.folder` — resolved node token (`"local"` or peer node ID) and absolute folder path for `folder` scope (Revision 46)
 - `ctx.view` — `{ standalone: boolean }` (Revision 46): `true` when every active viewer displays the block solo rather than tabbed (logical AND across viewers). Pair `ctx.view.standalone` (what to show) with `ui.split(..., { direction: "auto" })` (how to arrange panes at ≥ 640 px vs narrow).
 - `ctx.storage`, `ctx.settings`, `ctx.db`, `ctx.datafs`, `ctx.agents` — automatically bound to `ctx.scopeKey`!
@@ -94,6 +94,7 @@ Every scoped block `load(s, ctx)`, `render(s, ui, ctx)`, command `(ctx)`, and to
   - `ctx.ui.openFile({ path, line?, node? })` (or `ctx.ui.openFile(path)`)
   - `ctx.ui.copy(text)` (UTF-8 ≤ 64 KiB)
   - `ctx.ui.openForge({ kind: "pr"|"runs", number })` — opens it in the source control tab
+  - `ctx.ui.showRepository(folder)` — has the source control tab show another of `ctx.folders` (revision 58)
   - `ctx.ui.createPullRequest()`
   - `ctx.ui.newSession({ prompt?, worktree?, branch?, base?, start?, pull? })` — the new session dialog, filled in (Revision 57)
   - `ctx.ui.draftMessage(text)` — drafts a message in the chat of the session a message would go to (Revision 57)

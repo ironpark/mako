@@ -126,6 +126,11 @@ func (m *model) dispatchPluginOpenIn(sw *spaceWindowState, o *protocol.PluginOpe
 		}
 		m.openSourceControl(root, what)
 
+	case "repo":
+		// The source control tab shows another of the project's folders,
+		// or again the one it follows.
+		m.showRepoFolder(fileRoot{Node: node, Path: folder})
+
 	case "new_session":
 		// A new session's dialog, filled in as the plugin asked: the user
 		// starts it, or not.

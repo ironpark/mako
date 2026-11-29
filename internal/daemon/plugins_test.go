@@ -1105,6 +1105,12 @@ func TestResolvePluginScopeFolder(t *testing.T) {
 							workspace.LocationKey(remoteNode, "/srv/gamma"): {AddedAt: mark()},
 						},
 					},
+					"r-rem2": {
+						CreatedAt: mark(),
+						Locations: map[string]*protocol.ElementMeta{
+							workspace.LocationKey(remoteNode, "/srv/gamma-docs"): {AddedAt: mark()},
+						},
+					},
 				},
 			},
 		},
@@ -1130,7 +1136,7 @@ func TestResolvePluginScopeFolder(t *testing.T) {
 		!slices.Equal(scA.Roots, []string{dirA}) ||
 		scA.ProjectID != "p1" || scA.ProjectName != "Alpha" ||
 		scA.SpaceID != "sp1" || scA.SpaceName != "Engineering" ||
-		scA.SessionID != "sess-folder-a" {
+		scA.SessionID != "sess-folder-a" || len(scA.Folders) != 0 {
 		t.Fatalf("folder scope A = %+v", scA)
 	}
 
@@ -1148,7 +1154,8 @@ func TestResolvePluginScopeFolder(t *testing.T) {
 	if scRem.Scope != protocol.ScopeFolder || scRem.Node != remoteNode ||
 		scRem.Folder != "/srv/gamma/api" || !slices.Equal(scRem.Roots, []string{"/srv/gamma/api"}) ||
 		scRem.ProjectID != "p-rem" || scRem.ProjectName != "Gamma" ||
-		scRem.SpaceID != "sp-rem" || scRem.SpaceName != "RemoteSpace" {
+		scRem.SpaceID != "sp-rem" || scRem.SpaceName != "RemoteSpace" ||
+		len(scRem.Folders) != 2 || !slices.Contains(scRem.Folders, "/srv/gamma") || !slices.Contains(scRem.Folders, "/srv/gamma-docs") {
 		t.Fatalf("remote folder scope = %+v", scRem)
 	}
 

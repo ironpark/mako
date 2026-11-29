@@ -350,6 +350,7 @@ func (d *Daemon) resolvePluginScope(scopeKey string) plugin.ScopeContext {
 func (d *Daemon) enrichFolderScope(sc *plugin.ScopeContext, st *protocol.WorkspaceState, node, folder string) {
 	local := d.isLocalGitNode(node)
 	nodeID := d.canonicalGitNode(node)
+	defer func() { sc.Folders = d.projectFolders(st, sc.ProjectID, nodeID, local) }()
 
 	var sessionRepo string
 	if local {
@@ -412,6 +413,31 @@ func (d *Daemon) enrichFolderScope(sc *plugin.ScopeContext, st *protocol.Workspa
 		sc.ProjectName = cmp.Or(best.GetName(), name)
 		sc.SpaceID, sc.SpaceName = d.spaceForProject(st, best.GetId())
 	}
+}
+
+// projectFolders are the folders of project id on node, in its order, when
+// it has several: on this node, its own paths if the workspace has none
+// there.
+func (d *Daemon) projectFolders(st *protocol.WorkspaceState, id, node string, local bool) []string {
+	if id == "" {
+		return nil
+	}
+	var out []string
+	if st != nil && node != "" {
+		for _, p := range workspace.Scopes(st, node) {
+			if p.GetId() == id {
+				out = slices.Clone(p.GetPaths())
+				break
+			}
+		}
+	}
+	if len(out) == 0 && local {
+		_, out = d.projectMeta(st, id)
+	}
+	if len(out) < 2 {
+		return nil
+	}
+	return out
 }
 
 // sessionScopeContext derives a strict ScopeContext for a session from its

@@ -12,14 +12,39 @@ function makeToolbar(ui, children, opts) {
   return ui.row(children, { ...(opts || {}), variant: "toolbar" });
 }
 
+// folderItems are the project's other folders, when it has several, for
+// the panel to show instead: the one it shows checked, the project's
+// folder it is in or is.
+function folderItems(ui, ctx) {
+  const folders = Array.isArray(ctx.folders) ? ctx.folders : [];
+  if (folders.length < 2) return [];
+  const here = String(ctx.folder || "");
+  let shown = "";
+  for (const f of folders) {
+    if ((here === f || here.startsWith(f.replace(/[/\\]+$/, "") + "/")) && f.length > shown.length) shown = f;
+  }
+  return [
+    ...folders.map((f) => ui.menuItem(sanitizeText(folderName(f) || f), {
+      key: safeKey("repo", f),
+      icon: "folder",
+      checked: f === shown,
+      onTap: ["showRepository", f],
+    })),
+    ui.divider({ key: "repo-div" }),
+  ];
+}
+
 export function renderToolbar(s, ui, ctx) {
   const t = ctx.t;
   const fallbackName = folderName(ctx.folder || (ctx.roots && ctx.roots[0]) || ctx.projectName || "") || t("Git");
 
   if (!isRepo(s)) {
+    const others = folderItems(ui, ctx);
     return makeToolbar(ui, [
-      ui.icon("git-branch", { key: "tb-icon", tone: "muted" }),
-      ui.text(fallbackName, { key: "tb-title", weight: "medium", grow: 1 }),
+      others.length > 0
+        ? ui.menu({ text: sanitizeText(fallbackName), icon: "folder" }, others.slice(0, -1), { key: "folder-menu", variant: "outline", weight: "semibold", placeholder: t("Repository") })
+        : ui.icon("git-branch", { key: "tb-icon", tone: "muted" }),
+      ui.text(others.length > 0 ? "" : fallbackName, { key: "tb-title", weight: "medium", grow: 1 }),
       ui.button("", {
         key: "tb-refresh",
         icon: "refresh-cw",
@@ -62,6 +87,7 @@ export function renderToolbar(s, ui, ctx) {
   const leftItems = [
     ui.row([
       ui.menu({ text: sanitizeText(folder), icon: "folder" }, [
+        ...folderItems(ui, ctx),
         ui.menuItem(t("Copy path"), { key: "folder-copy", icon: "copy", onTap: ["copyPath", (st && st.root) || ctx.folder || ""] }),
       ], { key: "folder-menu", variant: "outline", weight: "semibold", placeholder: t("Repository") }),
       ui.menu(sanitizeText(branch), branchItems, {

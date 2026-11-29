@@ -228,6 +228,7 @@ const (
 	cmdOpenDiff          = "mako.openDiff"
 	cmdOpenFile          = "mako.openFile"
 	cmdOpenForge         = "mako.openForge"
+	cmdShowRepository    = "mako.showRepository"
 	cmdCreatePullRequest = "mako.createPullRequest"
 	cmdOpenTab           = "mako.openTab"
 	cmdCloseTab          = "mako.closeTab"
@@ -411,6 +412,33 @@ func (h *host) CommandsRunCommand(_ context.Context, req *hostapi.RunCommandRequ
 			Node:   intentNode(a.Node),
 			Folder: a.Folder,
 			Number: a.Number,
+		})
+		return &hostapi.RunCommandResponse{}, nil
+	case cmdShowRepository:
+		// The source control tab shows folder, of the project's folders,
+		// or the one it follows for "".
+		if !h.p.gesture {
+			return nil, fmt.Errorf("%s runs only in answer to the user's tap or command", cmdShowRepository)
+		}
+		if len(h.p.intents) >= maxPluginIntents {
+			return nil, fmt.Errorf("at most %d window intents may be queued per gesture", maxPluginIntents)
+		}
+		var a struct {
+			Node   string `json:"node"`
+			Folder string `json:"folder"`
+		}
+		if err := json.Unmarshal([]byte(req.GetArg()), &a); err != nil {
+			return nil, fmt.Errorf("%s: invalid JSON argument: %w", cmdShowRepository, err)
+		}
+		if a.Folder != "" {
+			if err := h.allowIntentPath(a.Node, a.Folder); err != nil && !h.isScopeFolder(a.Node, a.Folder) {
+				return nil, fmt.Errorf("%s: %w", cmdShowRepository, err)
+			}
+		}
+		h.p.intents = append(h.p.intents, &protocol.PluginOpen{
+			Kind:   "repo",
+			Node:   intentNode(a.Node),
+			Folder: a.Folder,
 		})
 		return &hostapi.RunCommandResponse{}, nil
 	case cmdCreatePullRequest:
@@ -710,6 +738,20 @@ func (h *host) activeFolder() (node, folder string, ok bool) {
 	}
 	_, scopeKey := splitInstanceKey(h.p.activeInstance)
 	return protocol.ParseFolderScope(scopeKey)
+}
+
+// isScopeFolder says whether folder on node is one of the project's
+// folders the active folder scope offers its block, ctx.folders.
+func (h *host) isScopeFolder(node, folder string) bool {
+	if h.p.activeInstance == "" || h.p.m.cfg.ResolveScope == nil {
+		return false
+	}
+	_, scopeKey := splitInstanceKey(h.p.activeInstance)
+	instNode, _, ok := protocol.ParseFolderScope(scopeKey)
+	if !ok || !sameGitNode(node, instNode) {
+		return false
+	}
+	return slices.Contains(h.p.m.cfg.ResolveScope(scopeKey).Folders, folder)
 }
 
 func (h *host) allowIntentPath(node, p string) error {

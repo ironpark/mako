@@ -44,9 +44,8 @@ var makoViews = map[string]blockDef{
 	// repository's pull requests, issues and runs on its forge.
 	gitTab: {Chrome: chromePanel, Icon: "git-fork", Label: func(*model) string { return T("Source Control") },
 		Build: func(m *model, _ map[string]any, at blockPlace) blockView {
-			bv := treeBlockView(m, gitPluginBlock, blockOrigin{plugin: sourceControlPlugin}, T("Source Control"), protocol.ScopeFolder, nil, at)
-			bv.Body = withRootPicker(m, bv.Body)
-			return bv
+			// The plugin's toolbar picks among the project's folders.
+			return treeBlockView(m, gitPluginBlock, blockOrigin{plugin: sourceControlPlugin}, T("Source Control"), protocol.ScopeFolder, nil, at)
 		}},
 	agentsTab:             {Chrome: chromePanel, Icon: "users", Build: func(m *model, _ map[string]any, at blockPlace) blockView { return projectAgentsPanelView(m, at) }},
 	layoutdoc.BlockAvatar: {Chrome: chromePanel, Icon: "bot", Build: func(m *model, _ map[string]any, _ blockPlace) blockView { return blockView{Body: avatarBlockPanel(m)} }},

@@ -595,6 +595,17 @@ func TestPluginIntentsAndPermissions(t *testing.T) {
 		}
 	}
 
+	// 5. repo intents -> the source control tab shows that folder, or the
+	// one it follows again for none.
+	m.handlePluginDone(&protocol.PluginDone{Open: []*protocol.PluginOpen{{Kind: "repo", Node: "local", Folder: "/repo-c"}}})
+	if rp := ggui.Peek(m.RepoPick); rp.At != (fileRoot{Node: "node-self", Path: "/repo-c"}) {
+		t.Fatalf("repo: RepoPick = %+v, want /repo-c", rp)
+	}
+	m.handlePluginDone(&protocol.PluginDone{Open: []*protocol.PluginOpen{{Kind: "repo", Node: "local"}}})
+	if rp := ggui.Peek(m.RepoPick); rp != (repoPick{}) {
+		t.Fatalf("repo of no folder: RepoPick = %+v, want none", rp)
+	}
+
 	// 6. Permission descriptions for git:read, git:write, forge:read, forge:write.
 	for _, perm := range []string{"git:read", "git:write", "forge:read", "forge:write"} {
 		if got := permissionText(perm); got == "" || got == perm {

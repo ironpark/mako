@@ -136,7 +136,7 @@ func (a *guideAsks) questions() []plugin.AgentQuestion {
 	return slices.Clone(a.asked)
 }
 
-func startReviewRig(t *testing.T, ff plugin.ForgeHost, asks plugin.AskHost, repo string) *testRig {
+func startReviewRig(t *testing.T, ff plugin.ForgeHost, asks plugin.AskHost, repo string, folders ...string) *testRig {
 	t.Helper()
 	base := t.TempDir()
 	dir := filepath.Join(base, "plugins")
@@ -157,7 +157,9 @@ func startReviewRig(t *testing.T, ff plugin.ForgeHost, asks plugin.AskHost, repo
 		Projects: func() []plugin.ProjectRoots {
 			return []plugin.ProjectRoots{{ID: "p1", Name: "Repo", Roots: []string{repo}}}
 		},
-		ResolveScope: func(string) plugin.ScopeContext { return plugin.ScopeContext{ProjectID: "p1", ProjectName: "Repo"} },
+		ResolveScope: func(string) plugin.ScopeContext {
+			return plugin.ScopeContext{ProjectID: "p1", ProjectName: "Repo", Folders: folders}
+		},
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -401,5 +403,34 @@ func TestSourceControlReviewEdges(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if info := r.waitPlugin("mako-git", func(*protocol.PluginInfo) bool { return true }); info.GetAgentAsk() != nil || len(asks.questions()) > 0 {
 		t.Fatalf("an agent was asked for a guide cancelled: %+v", info.GetAgentAsk())
+	}
+}
+
+// The folder's menu, in a project of several folders, lists them, the one
+// shown checked; one tapped asks the window to show it instead.
+func TestSourceControlPicksAmongTheProjectsFolders(t *testing.T) {
+	repo, git := initTestRepo(t)
+	other := filepath.Join(t.TempDir(), "docs-site")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ff := &reviewForge{head: strings.TrimSpace(git("rev-parse", "HEAD"))}
+	scope := protocol.FolderScope(protocol.LocalScopeNode, repo)
+	r := startReviewRig(t, ff, &guideAsks{}, repo, repo, other)
+	w := r.watch(scope, "en", plugin.View{Standalone: false})
+	tree := w.until("the folder's menu", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "folder-menu") != nil
+	})
+	menu := findByKeySuffix(tree, "folder-menu")
+	item := func(name string) *protocol.UiNode {
+		return findNode(menu, func(n *protocol.UiNode) bool { return n.GetKind() == "menu_item" && n.GetText() == name })
+	}
+	here, there := item(filepath.Base(repo)), item("docs-site")
+	if here == nil || there == nil || !here.GetChecked() || there.GetChecked() {
+		t.Fatalf("the folder's menu: %+v", menu)
+	}
+	done := r.sendEvent(scope, there.GetId(), protocol.UiTap, "", nil)
+	if o := done.GetOpen(); len(o) != 1 || o[0].GetKind() != "repo" || o[0].GetFolder() != other {
+		t.Fatalf("intents %+v", o)
 	}
 }

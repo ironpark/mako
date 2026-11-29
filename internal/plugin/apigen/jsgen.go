@@ -296,6 +296,8 @@ export interface ScopeContext {
   readonly projectName: string;
   readonly sessionId: string;
   readonly roots: readonly string[];
+  /** For a folder scope, the project's folders on its node when it has several (revision 58). */
+  readonly folders: readonly string[];
   /** Active BCP-47 language tag from the front-end (defaults to "en"). */
   readonly locale: string;
   /** Translates a key using the context's locale with {name} placeholder interpolation. */

@@ -265,6 +265,14 @@ export function createActions(mako) {
       await runGit(s, { op: "ignore", paths: [String(key)] }, t("Ignoring…"));
     },
 
+    // showRepository has the window show another of the project's folders
+    // in this panel.
+    async showRepository(_s, folder) {
+      const ctx = getCtx();
+      if (!folder || folder === ctx.folder) return;
+      await sendIntent(ctx, mako, "showRepository", "mako.showRepository", { node: ctx.node || "", folder: String(folder) });
+    },
+
     async copyPath(_s, key) {
       if (!key) return;
       await sendIntent(getCtx(), mako, "copy", "mako.copyText", String(key));
