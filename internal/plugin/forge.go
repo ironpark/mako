@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/ironpark/mako/internal/forge"
 	"github.com/ironpark/mako/internal/plugin/hostapi"
 	"github.com/ironpark/mako/internal/protocol"
 )
@@ -23,6 +25,8 @@ const (
 	maxForgeTitle    = 1 << 10
 	maxForgeBody     = 64 << 10
 	maxForgeBranch   = 255
+	// maxForgePath bounds a file's path a forge run names.
+	maxForgePath = 4 << 10
 	// maxCommandArg bounds the argument a command runs with.
 	maxCommandArg = 8 << 10
 )
@@ -30,14 +34,25 @@ const (
 // allowedForgeOps are the operations ForgeService.Run carries out. The logs
 // of a failed run are read with ForgeService.FailedLogs.
 var allowedForgeOps = map[string]bool{
-	protocol.ForgeOpCreatePR: true,
-	protocol.ForgeOpCheckout: true,
-	protocol.ForgeOpFetchPR:  true,
-	protocol.ForgeOpComment:  true,
-	protocol.ForgeOpReview:   true,
-	protocol.ForgeOpRerun:    true,
-	protocol.ForgeOpCancel:   true,
+	protocol.ForgeOpCreatePR:   true,
+	protocol.ForgeOpCheckout:   true,
+	protocol.ForgeOpFetchPR:    true,
+	protocol.ForgeOpComment:    true,
+	protocol.ForgeOpReview:     true,
+	protocol.ForgeOpRerun:      true,
+	protocol.ForgeOpCancel:     true,
+	protocol.ForgeOpViewed:     true,
+	protocol.ForgeOpUnviewed:   true,
+	protocol.ForgeOpBase:       true,
+	protocol.ForgeOpMerge:      true,
+	protocol.ForgeOpMergeStack: true,
 }
+
+// The bounds of ForgeService.Diff.
+const (
+	forgeDiffDefault = 256 << 10
+	forgeDiffMost    = 1 << 20
+)
 
 // forgeKinds are what the forge lists and shows.
 var forgeKinds = map[string]bool{protocol.ForgePR: true, protocol.ForgeIssue: true, protocol.ForgeRuns: true}
@@ -233,6 +248,7 @@ func (h *host) ForgeView(ctx context.Context, req *hostapi.ForgeServiceViewReque
 		Body:     body,
 		Comments: latestComments(det.GetComments()),
 		Viewer:   det.GetViewer(),
+		Remote:   det.GetRemote(),
 	}
 	for i, f := range det.GetFiles() {
 		if i == maxForgeFiles {
@@ -244,6 +260,46 @@ func (h *host) ForgeView(ctx context.Context, req *hostapi.ForgeServiceViewReque
 		resp.Checks = append(resp.Checks, toHostForgeCheck(c))
 	}
 	return resp, nil
+}
+
+func (h *host) ForgeDiff(ctx context.Context, req *hostapi.ForgeServiceDiffRequest) (*hostapi.ForgeServiceDiffResponse, error) {
+	fa, err := h.forgeActions()
+	if err != nil {
+		return nil, err
+	}
+	number, err := forgeNumber(req.GetNumber(), false)
+	if err != nil {
+		return nil, err
+	}
+	most := int(req.GetMax())
+	switch {
+	case most < 0:
+		return nil, errors.New("max must not be below 0")
+	case most == 0:
+		most = forgeDiffDefault
+	}
+	most = min(most, forgeDiffMost)
+	if !h.p.forgeListRate.take() {
+		return nil, fmt.Errorf("the plugin listed or read forge items more than %d times a minute", forgeListsPerMin)
+	}
+	t, _, err := h.resolveGitTarget(req.GetTarget(), h.p.m.cfg.Git)
+	if err != nil {
+		return nil, err
+	}
+	if differ, ok := fa.(ForgeDiffer); ok {
+		diff, truncated, err := differ.Diff(ctx, t, number, most)
+		if err != nil {
+			return nil, err
+		}
+		diff, cut := forge.CutDiff(diff, most)
+		return &hostapi.ForgeServiceDiffResponse{Diff: diff, Truncated: truncated || cut}, nil
+	}
+	diff, err := fa.Run(ctx, t, &protocol.ForgeRun{Root: t.Path, Op: protocol.ForgeOpDiff, Number: number})
+	if err != nil {
+		return nil, err
+	}
+	diff, truncated := forge.CutDiff(diff, most)
+	return &hostapi.ForgeServiceDiffResponse{Diff: diff, Truncated: truncated}, nil
 }
 
 // checkForgeText refuses text a forge run cannot carry.
@@ -266,11 +322,12 @@ func (h *host) ForgeRun(_ context.Context, req *hostapi.ForgeServiceRunRequest) 
 	if !allowedForgeOps[op] {
 		return nil, fmt.Errorf("forge operation %q is not allowed", op)
 	}
-	number, err := forgeNumber(req.GetNumber(), op == protocol.ForgeOpCreatePR)
+	number, err := forgeNumber(req.GetNumber(), op == protocol.ForgeOpCreatePR || op == protocol.ForgeOpMergeStack)
 	if err != nil {
 		return nil, err
 	}
 	run := &protocol.ForgeRun{Op: op, Number: number}
+	timeout := gitRunTimeout
 	switch op {
 	case protocol.ForgeOpCreatePR:
 		if err := cmpErr(
@@ -305,6 +362,65 @@ func (h *host) ForgeRun(_ context.Context, req *hostapi.ForgeServiceRunRequest) 
 		run.Kind, run.Review, run.Body = protocol.ForgePR, req.GetReview(), req.GetBody()
 	case protocol.ForgeOpRerun:
 		run.Failed = req.GetFailed()
+	case protocol.ForgeOpViewed, protocol.ForgeOpUnviewed:
+		paths := req.GetPaths()
+		if len(paths) == 0 || len(paths) > maxForgeFiles {
+			return nil, fmt.Errorf("name 1 to %d files to mark", maxForgeFiles)
+		}
+		for _, p := range paths {
+			if err := checkForgeText("path", p, maxForgePath); err != nil || p == "" {
+				return nil, cmp.Or(err, errors.New("a path is empty"))
+			}
+		}
+		run.Paths = slices.Clone(paths)
+	case protocol.ForgeOpBase:
+		base := strings.TrimSpace(req.GetBase())
+		if err := checkForgeText("base", base, maxForgeBranch); err != nil || base == "" || strings.HasPrefix(base, "-") {
+			return nil, cmp.Or(err, fmt.Errorf("%q is not a branch name", base))
+		}
+		run.Base = base
+	case protocol.ForgeOpMerge, protocol.ForgeOpMergeStack:
+		switch req.GetMethod() {
+		case protocol.ForgeMergeCommit, protocol.ForgeMergeSquash, protocol.ForgeMergeRebase:
+		default:
+			return nil, fmt.Errorf("method %q must be \"merge\", \"squash\", or \"rebase\"", req.GetMethod())
+		}
+		run.Method = req.GetMethod()
+		heads := req.GetHeads()
+		for _, h := range heads {
+			if !commitPattern.MatchString(h) {
+				return nil, fmt.Errorf("%q is not a commit", h)
+			}
+		}
+		run.Heads = slices.Clone(heads)
+		if op == protocol.ForgeOpMerge && len(heads) > 1 {
+			return nil, errors.New("pr_merge names one head commit at most")
+		}
+		if op == protocol.ForgeOpMergeStack {
+			nums := req.GetNumbers()
+			if len(nums) == 0 || len(nums) > maxStackBranches {
+				return nil, fmt.Errorf("a stack is 1 to %d pull requests", maxStackBranches)
+			}
+			if len(nums) > 1 && req.GetMethod() != protocol.ForgeMergeCommit {
+				return nil, errors.New("a stack of more than one pull request merges by \"merge\" only")
+			}
+			if len(heads) != len(nums) {
+				return nil, errors.New("stack_merge needs heads, the head commit confirmed of each of numbers")
+			}
+			base := strings.TrimSpace(req.GetBase())
+			if err := checkForgeText("base", base, maxForgeBranch); err != nil || base == "" || strings.HasPrefix(base, "-") {
+				return nil, cmp.Or(err, fmt.Errorf("stack_merge needs base, the branch its bottom merges into, not %q", base))
+			}
+			run.Base = base
+			for _, f := range nums {
+				n, err := forgeNumber(f, false)
+				if err != nil {
+					return nil, err
+				}
+				run.Numbers = append(run.Numbers, n)
+			}
+			run.Number, timeout = 0, stackRunTimeout
+		}
 	}
 	if !h.p.forgeRunRate.take() {
 		return nil, fmt.Errorf("the plugin ran forge operations more than %d times a minute", forgeRunsPerMin)
@@ -315,7 +431,7 @@ func (h *host) ForgeRun(_ context.Context, req *hostapi.ForgeServiceRunRequest) 
 	}
 	run.Root = t.Path
 	jobID := "f" + nonce()
-	jobCtx, cancel := context.WithTimeout(h.p.m.ctx, gitRunTimeout)
+	jobCtx, cancel := context.WithTimeout(h.p.m.ctx, timeout)
 	h.p.pendingMu.Lock()
 	h.p.gitJobs[jobID] = cancel
 	h.p.pendingMu.Unlock()

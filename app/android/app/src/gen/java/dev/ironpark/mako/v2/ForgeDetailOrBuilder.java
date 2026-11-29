@@ -203,4 +203,28 @@ public interface ForgeDetailOrBuilder extends
    */
   com.google.protobuf.ByteString
       getViewerBytes();
+
+  /**
+   * <pre>
+   * remote is the work tree's git remote that fetches from the forge's
+   * repository, whose branches a pull request's base and head are; "" for
+   * none (revision 58).
+   * </pre>
+   *
+   * <code>string remote = 10 [json_name = "remote"];</code>
+   * @return The remote.
+   */
+  java.lang.String getRemote();
+  /**
+   * <pre>
+   * remote is the work tree's git remote that fetches from the forge's
+   * repository, whose branches a pull request's base and head are; "" for
+   * none (revision 58).
+   * </pre>
+   *
+   * <code>string remote = 10 [json_name = "remote"];</code>
+   * @return The bytes for remote.
+   */
+  com.google.protobuf.ByteString
+      getRemoteBytes();
 }

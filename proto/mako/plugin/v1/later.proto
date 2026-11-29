@@ -472,6 +472,11 @@ message AskAgentRequest {
   string title = 9;
   // tag is the plugin's own, at most 512 bytes, given back in the event.
   string tag = 10;
+  // checkout is a commit of root's repository the agent runs at instead:
+  // a temporary checkout of it, detached, made before the run and removed
+  // after (revision 58). The commit must be there already, as pr_fetch
+  // leaves a pull request's head.
+  string checkout = 11;
 }
 
 // AskAgentResponse says the ask was accepted.

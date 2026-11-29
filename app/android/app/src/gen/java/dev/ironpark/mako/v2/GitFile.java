@@ -22,6 +22,7 @@ public  final class GitFile extends
     path_ = "";
     from_ = "";
     status_ = "";
+    viewed_ = "";
   }
   public static final int PATH_FIELD_NUMBER = 1;
   private java.lang.String path_;
@@ -300,6 +301,83 @@ public  final class GitFile extends
   private void clearBinary() {
 
     binary_ = false;
+  }
+
+  public static final int VIEWED_FIELD_NUMBER = 7;
+  private java.lang.String viewed_;
+  /**
+   * <pre>
+   * viewed is how a pull request's file stands with the reader on its
+   * forge: VIEWED, UNVIEWED, or DISMISSED (viewed, then changed by a push);
+   * "" where the forge does not tell (revision 58).
+   * </pre>
+   *
+   * <code>string viewed = 7 [json_name = "viewed"];</code>
+   * @return The viewed.
+   */
+  @java.lang.Override
+  public java.lang.String getViewed() {
+    return viewed_;
+  }
+  /**
+   * <pre>
+   * viewed is how a pull request's file stands with the reader on its
+   * forge: VIEWED, UNVIEWED, or DISMISSED (viewed, then changed by a push);
+   * "" where the forge does not tell (revision 58).
+   * </pre>
+   *
+   * <code>string viewed = 7 [json_name = "viewed"];</code>
+   * @return The bytes for viewed.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getViewedBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(viewed_);
+  }
+  /**
+   * <pre>
+   * viewed is how a pull request's file stands with the reader on its
+   * forge: VIEWED, UNVIEWED, or DISMISSED (viewed, then changed by a push);
+   * "" where the forge does not tell (revision 58).
+   * </pre>
+   *
+   * <code>string viewed = 7 [json_name = "viewed"];</code>
+   * @param value The viewed to set.
+   */
+  private void setViewed(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    viewed_ = value;
+  }
+  /**
+   * <pre>
+   * viewed is how a pull request's file stands with the reader on its
+   * forge: VIEWED, UNVIEWED, or DISMISSED (viewed, then changed by a push);
+   * "" where the forge does not tell (revision 58).
+   * </pre>
+   *
+   * <code>string viewed = 7 [json_name = "viewed"];</code>
+   */
+  private void clearViewed() {
+
+    viewed_ = getDefaultInstance().getViewed();
+  }
+  /**
+   * <pre>
+   * viewed is how a pull request's file stands with the reader on its
+   * forge: VIEWED, UNVIEWED, or DISMISSED (viewed, then changed by a push);
+   * "" where the forge does not tell (revision 58).
+   * </pre>
+   *
+   * <code>string viewed = 7 [json_name = "viewed"];</code>
+   * @param value The bytes for viewed to set.
+   */
+  private void setViewedBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    viewed_ = value.toStringUtf8();
+
   }
 
   public static dev.ironpark.mako.v2.GitFile parseFrom(
@@ -694,6 +772,85 @@ public  final class GitFile extends
       return this;
     }
 
+    /**
+     * <pre>
+     * viewed is how a pull request's file stands with the reader on its
+     * forge: VIEWED, UNVIEWED, or DISMISSED (viewed, then changed by a push);
+     * "" where the forge does not tell (revision 58).
+     * </pre>
+     *
+     * <code>string viewed = 7 [json_name = "viewed"];</code>
+     * @return The viewed.
+     */
+    @java.lang.Override
+    public java.lang.String getViewed() {
+      return instance.getViewed();
+    }
+    /**
+     * <pre>
+     * viewed is how a pull request's file stands with the reader on its
+     * forge: VIEWED, UNVIEWED, or DISMISSED (viewed, then changed by a push);
+     * "" where the forge does not tell (revision 58).
+     * </pre>
+     *
+     * <code>string viewed = 7 [json_name = "viewed"];</code>
+     * @return The bytes for viewed.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getViewedBytes() {
+      return instance.getViewedBytes();
+    }
+    /**
+     * <pre>
+     * viewed is how a pull request's file stands with the reader on its
+     * forge: VIEWED, UNVIEWED, or DISMISSED (viewed, then changed by a push);
+     * "" where the forge does not tell (revision 58).
+     * </pre>
+     *
+     * <code>string viewed = 7 [json_name = "viewed"];</code>
+     * @param value The viewed to set.
+     * @return This builder for chaining.
+     */
+    public Builder setViewed(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setViewed(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * viewed is how a pull request's file stands with the reader on its
+     * forge: VIEWED, UNVIEWED, or DISMISSED (viewed, then changed by a push);
+     * "" where the forge does not tell (revision 58).
+     * </pre>
+     *
+     * <code>string viewed = 7 [json_name = "viewed"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearViewed() {
+      copyOnWrite();
+      instance.clearViewed();
+      return this;
+    }
+    /**
+     * <pre>
+     * viewed is how a pull request's file stands with the reader on its
+     * forge: VIEWED, UNVIEWED, or DISMISSED (viewed, then changed by a push);
+     * "" where the forge does not tell (revision 58).
+     * </pre>
+     *
+     * <code>string viewed = 7 [json_name = "viewed"];</code>
+     * @param value The bytes for viewed to set.
+     * @return This builder for chaining.
+     */
+    public Builder setViewedBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setViewedBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.GitFile)
   }
   @java.lang.Override
@@ -716,10 +873,11 @@ public  final class GitFile extends
             "added_",
             "removed_",
             "binary_",
+            "viewed_",
           };
           java.lang.String info =
-              "\u0000\u0006\u0000\u0000\u0001\u0006\u0006\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u0208\u0004\u0002\u0005\u0002\u0006\u0007";
+              "\u0000\u0007\u0000\u0000\u0001\u0007\u0007\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u0208\u0004\u0002\u0005\u0002\u0006\u0007\u0007\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

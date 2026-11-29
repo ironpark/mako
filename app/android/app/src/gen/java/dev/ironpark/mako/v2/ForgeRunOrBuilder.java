@@ -82,7 +82,8 @@ public interface ForgeRunOrBuilder extends
 
   /**
    * <pre>
-   * a new pull request's base branch
+   * base is a new pull request's base branch, pr_base's new one, or the
+   * branch a stack_merge's bottom was confirmed to merge into.
    * </pre>
    *
    * <code>string base = 7 [json_name = "base"];</code>
@@ -91,7 +92,8 @@ public interface ForgeRunOrBuilder extends
   java.lang.String getBase();
   /**
    * <pre>
-   * a new pull request's base branch
+   * base is a new pull request's base branch, pr_base's new one, or the
+   * branch a stack_merge's bottom was confirmed to merge into.
    * </pre>
    *
    * <code>string base = 7 [json_name = "base"];</code>
@@ -155,4 +157,164 @@ public interface ForgeRunOrBuilder extends
    * @return The failed.
    */
   boolean getFailed();
+
+  /**
+   * <pre>
+   * paths are the files of pull request number a file_viewed or
+   * file_unviewed marks (revision 58).
+   * </pre>
+   *
+   * <code>repeated string paths = 12 [json_name = "paths"];</code>
+   * @return A list containing the paths.
+   */
+  java.util.List<java.lang.String>
+      getPathsList();
+  /**
+   * <pre>
+   * paths are the files of pull request number a file_viewed or
+   * file_unviewed marks (revision 58).
+   * </pre>
+   *
+   * <code>repeated string paths = 12 [json_name = "paths"];</code>
+   * @return The count of paths.
+   */
+  int getPathsCount();
+  /**
+   * <pre>
+   * paths are the files of pull request number a file_viewed or
+   * file_unviewed marks (revision 58).
+   * </pre>
+   *
+   * <code>repeated string paths = 12 [json_name = "paths"];</code>
+   * @param index The index of the element to return.
+   * @return The paths at the given index.
+   */
+  java.lang.String getPaths(int index);
+  /**
+   * <pre>
+   * paths are the files of pull request number a file_viewed or
+   * file_unviewed marks (revision 58).
+   * </pre>
+   *
+   * <code>repeated string paths = 12 [json_name = "paths"];</code>
+   * @param index The index of the element to return.
+   * @return The paths at the given index.
+   */
+  com.google.protobuf.ByteString
+      getPathsBytes(int index);
+
+  /**
+   * <pre>
+   * method is how pr_merge and stack_merge merge: merge, squash or rebase.
+   * </pre>
+   *
+   * <code>string method = 13 [json_name = "method"];</code>
+   * @return The method.
+   */
+  java.lang.String getMethod();
+  /**
+   * <pre>
+   * method is how pr_merge and stack_merge merge: merge, squash or rebase.
+   * </pre>
+   *
+   * <code>string method = 13 [json_name = "method"];</code>
+   * @return The bytes for method.
+   */
+  com.google.protobuf.ByteString
+      getMethodBytes();
+
+  /**
+   * <pre>
+   * numbers are a stack_merge's pull requests, bottom first: each merged
+   * into the bottom's base in turn, those above it moved onto that base
+   * first (revision 58).
+   * </pre>
+   *
+   * <code>repeated int64 numbers = 14 [json_name = "numbers"];</code>
+   * @return A list containing the numbers.
+   */
+  java.util.List<java.lang.Long> getNumbersList();
+  /**
+   * <pre>
+   * numbers are a stack_merge's pull requests, bottom first: each merged
+   * into the bottom's base in turn, those above it moved onto that base
+   * first (revision 58).
+   * </pre>
+   *
+   * <code>repeated int64 numbers = 14 [json_name = "numbers"];</code>
+   * @return The count of numbers.
+   */
+  int getNumbersCount();
+  /**
+   * <pre>
+   * numbers are a stack_merge's pull requests, bottom first: each merged
+   * into the bottom's base in turn, those above it moved onto that base
+   * first (revision 58).
+   * </pre>
+   *
+   * <code>repeated int64 numbers = 14 [json_name = "numbers"];</code>
+   * @param index The index of the element to return.
+   * @return The numbers at the given index.
+   */
+  long getNumbers(int index);
+
+  /**
+   * <pre>
+   * heads are the head commits the reader confirmed: pr_merge's pull
+   * request's, or each of a stack_merge's numbers in turn. One whose head
+   * has moved since is not merged (revision 58).
+   * </pre>
+   *
+   * <code>repeated string heads = 15 [json_name = "heads"];</code>
+   * @return A list containing the heads.
+   */
+  java.util.List<java.lang.String>
+      getHeadsList();
+  /**
+   * <pre>
+   * heads are the head commits the reader confirmed: pr_merge's pull
+   * request's, or each of a stack_merge's numbers in turn. One whose head
+   * has moved since is not merged (revision 58).
+   * </pre>
+   *
+   * <code>repeated string heads = 15 [json_name = "heads"];</code>
+   * @return The count of heads.
+   */
+  int getHeadsCount();
+  /**
+   * <pre>
+   * heads are the head commits the reader confirmed: pr_merge's pull
+   * request's, or each of a stack_merge's numbers in turn. One whose head
+   * has moved since is not merged (revision 58).
+   * </pre>
+   *
+   * <code>repeated string heads = 15 [json_name = "heads"];</code>
+   * @param index The index of the element to return.
+   * @return The heads at the given index.
+   */
+  java.lang.String getHeads(int index);
+  /**
+   * <pre>
+   * heads are the head commits the reader confirmed: pr_merge's pull
+   * request's, or each of a stack_merge's numbers in turn. One whose head
+   * has moved since is not merged (revision 58).
+   * </pre>
+   *
+   * <code>repeated string heads = 15 [json_name = "heads"];</code>
+   * @param index The index of the element to return.
+   * @return The heads at the given index.
+   */
+  com.google.protobuf.ByteString
+      getHeadsBytes(int index);
+
+  /**
+   * <pre>
+   * max bounds the bytes of a pr_diff's diff, cut at a file's or a hunk's
+   * start where it can be; 0 for no bound (revision 58).
+   * </pre>
+   *
+   * <code>int64 max = 16 [json_name = "max"];</code>
+   * @return The max.
+   */
+  long getMax();
 }

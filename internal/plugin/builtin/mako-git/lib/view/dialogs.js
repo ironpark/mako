@@ -187,6 +187,41 @@ function renderPullRequestDialog(s, d, ui, t) {
   return ui.dialog(t("New pull request"), kids, { key: "git-dialog", onChange: ["closeDialog"] });
 }
 
+// renderMergeDialog asks how to merge a pull request, or a stack of them
+// bottom first.
+function renderMergeDialog(s, d, ui, t) {
+  const methods = [["merge", t("Merge commit")], ["squash", t("Squash")], ["rebase", t("Rebase")]];
+  const cur = (methods.find((m) => m[0] === d.method) || methods[0])[1];
+  const many = d.numbers.length > 1;
+  const kids = [
+    ui.column(d.numbers.map((n, i) => ui.row([
+      ui.text(`#${n}`, { key: "num", variant: "mono", size: "small", tone: "muted" }),
+      ui.text(sanitizeText(d.titles[i] || ""), { key: "title", size: "small", grow: 1 }),
+    ], { key: safeKey("mg", String(n)), gap: 8 })), { key: "merge-prs", gap: 4 }),
+    // A stack merges by merge commits: squashing or rebasing one would
+    // rewrite what the one above it was made on.
+    many ? null : ui.tabs(cur, methods.map((m) => m[1]), { key: "merge-method", variant: "pills", onChange: ["setMergeMethod"] }),
+    ui.text(many
+      ? t("Bottom first, each is moved onto {base}, then merged there by a merge commit: squashing or rebasing one would rewrite what the one above it was made on. It stops at the first the forge will not merge, or any with new commits since.", { base: sanitizeText(d.base) })
+      : t("Merged into {base} on the forge.", { base: sanitizeText(d.base) }), { key: "merge-note", size: "small", tone: "muted" }),
+    ui.row([
+      ui.text("", { key: "dlg-spacer", grow: 1 }),
+      ui.button(t("Cancel"), { key: "dlg-cancel", variant: "outline", onTap: ["closeDialog"] }),
+      ui.button(many ? t("Merge {count}", { count: d.numbers.length }) : t("Merge"), {
+        key: "dlg-submit",
+        variant: "primary",
+        tone: "success",
+        disabled: Boolean(s.busy),
+        onTap: ["submitMerge"],
+      }),
+    ], { key: "dlg-actions", gap: 8 }),
+  ].filter(Boolean);
+  const title = many
+    ? t("Merge {count} pull requests?", { count: d.numbers.length })
+    : t("Merge pull request #{number}?", { number: d.numbers[0] });
+  return ui.dialog(title, kids, { key: "git-dialog", onChange: ["closeDialog"] });
+}
+
 export function renderDialog(s, ui, ctx) {
   const d = s.dialog;
   if (!d) return null;
@@ -198,6 +233,10 @@ export function renderDialog(s, ui, ctx) {
 
   if (d.kind === "pr") {
     return renderPullRequestDialog(s, d, ui, t);
+  }
+
+  if (d.kind === "merge") {
+    return renderMergeDialog(s, d, ui, t);
   }
 
   if (d.kind === "confirm") {

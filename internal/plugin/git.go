@@ -28,6 +28,13 @@ const (
 	maxGitHistory    = 500
 	maxGitOutput     = 64 << 10
 	gitRunTimeout    = 2 * time.Minute
+	// stackRunTimeout bounds what moves a stack of branches or pull
+	// requests, one after another: a restack, a stack_merge. A little more
+	// than the daemon gives it, so that its error, saying what was done,
+	// comes back first.
+	stackRunTimeout = gitstat.StackTimeout + 15*time.Second
+	// maxStackBranches bounds a stack's branches or pull requests.
+	maxStackBranches = 16
 )
 
 // gitWatchDebounce coalesces rapid filesystem notifications before reloading a
@@ -57,6 +64,7 @@ var allowedGitOps = map[string]bool{
 	protocol.GitOpDeleteBranch: true,
 	protocol.GitOpMergeBranch:  true,
 	protocol.GitOpRebase:       true,
+	protocol.GitOpRestack:      true,
 	protocol.GitOpDetach:       true,
 	protocol.GitOpCherryPick:   true,
 	protocol.GitOpRevert:       true,
@@ -237,6 +245,7 @@ func toHostFile(f *protocol.GitFile) *hostapi.GitFileEntry {
 		Added:   clampInt32(f.GetAdded()),
 		Removed: clampInt32(f.GetRemoved()),
 		Binary:  f.GetBinary(),
+		Viewed:  f.GetViewed(),
 	}
 }
 
@@ -492,6 +501,17 @@ func (h *host) GitRun(_ context.Context, req *hostapi.GitServiceRunRequest) (*ho
 		Force:   req.GetForce(),
 		Tag:     req.GetTag(),
 	}
+	if op == protocol.GitOpRestack {
+		if n := len(req.GetBranches()); n == 0 || n > maxStackBranches {
+			return nil, fmt.Errorf("a restack is of 1 to %d branches", maxStackBranches)
+		}
+		for _, b := range req.GetBranches() {
+			if len(b) > maxForgeBranch || b == "" || strings.HasPrefix(b, "-") || strings.ContainsRune(b, 0) {
+				return nil, fmt.Errorf("%q is not a branch name", b)
+			}
+		}
+		runReq.Branches = slices.Clone(req.GetBranches())
+	}
 	if op == protocol.GitOpRemoveWT {
 		// A forced removal deletes a worktree's changes and its unmerged
 		// branch, which only the user, asked in Mako's own window, may let
@@ -526,6 +546,9 @@ func (h *host) GitRun(_ context.Context, req *hostapi.GitServiceRunRequest) (*ho
 	}
 	jobID := "g" + nonce()
 	timeout := gitRunTimeout
+	if op == protocol.GitOpRestack {
+		timeout = stackRunTimeout
+	}
 	if op == protocol.GitOpRemoveWT {
 		// The repository's teardown_cmd has time of its own in it.
 		timeout = max(timeout, gitstat.RemoveWorktreeTimeout)

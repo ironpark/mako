@@ -3,6 +3,7 @@
 
 import {
   FILTERS,
+  prStack,
   checkLook,
   checksLook,
   clip,
@@ -14,29 +15,14 @@ import {
   stateLook,
 } from "../forge.js";
 import { ago, shortHash } from "../i18n.js";
+import { stackPlaces } from "../review.js";
 import { safeKey, sanitizeText, stack } from "../state.js";
-import { countTexts, statusLetter } from "./changes.js";
-
-// PR_FILES_SHOWN is how many of a pull request's files show before the
-// rest are summed up.
-const PR_FILES_SHOWN = 4;
+import { note, sectionTitle } from "./parts.js";
+import { renderGuide, renderPrFiles, renderStack, rowBudget } from "./review.js";
 
 function makeContextMenu(ui, key, items) {
   if (typeof ui.contextMenu === "function") return ui.contextMenu(key, items);
   return ui.menu("", items, { key, variant: "context" });
-}
-
-function note(ui, key, text, tone = "muted") {
-  return ui.card([ui.text(text, { key: `${key}-text`, size: "small", tone })], { key, variant: "section", gap: 0 });
-}
-
-// sectionTitle is a section's heading: its name, its count, and whatever
-// stands at the row's end.
-function sectionTitle(ui, key, title, count, trailing) {
-  const kids = [ui.text(title, { key: `${key}-title`, size: "small", weight: "semibold", tone: "muted" })];
-  if (count > 0) kids.push(ui.text(String(count), { key: `${key}-count`, size: "small", tone: "muted" }));
-  if (trailing && trailing.length > 0) kids.push(ui.text("", { key: `${key}-spacer`, grow: 1 }), ...trailing);
-  return ui.card([ui.row(kids, { key: `${key}-row`, gap: 6 })], { key, variant: "section", size: "small", gap: 0 });
 }
 
 const KIND_OF_VIEW = { prs: "pr", issues: "issue", actions: "run" };
@@ -111,7 +97,7 @@ function renderListHeader(s, ui, ctx, kind) {
   return ui.card([ui.row(kids, { key: "list-head-row", gap: 2 })], { key: "list-head", variant: "ghost", gap: 0 });
 }
 
-function itemRow(s, ui, ctx, it) {
+function itemRow(s, ui, ctx, it, place) {
   const t = ctx.t;
   const look = stateLook(it, t);
   const n = Number(it.number) || 0;
@@ -123,6 +109,7 @@ function itemRow(s, ui, ctx, it) {
   if (roll) titleRow.push(ui.icon(roll.icon, { key: "checks", size: "small", tone: roll.tone, placeholder: roll.label }));
   const meta = [ui.chip(`#${n}`, { key: "num" })];
   if (it.draft && String(it.state).toUpperCase() === "OPEN") meta.push(ui.pill(t("Draft"), { key: "draft", variant: "outline", tone: "muted" }));
+  if (place) meta.push(ui.pill(t("Stack {at}/{of}", place), { key: "stack", icon: "layers", variant: "outline", tone: "muted" }));
   const about = it.kind === "pr" ? [it.author, it.head].filter(Boolean).join(" · ") : it.author || "";
   meta.push(ui.text(sanitizeText(about), { key: "about", size: "small", tone: "muted", grow: 1 }));
   if (it.kind === "issue" && String(it.state).toUpperCase() === "OPEN") {
@@ -226,7 +213,8 @@ function renderList(s, ui, ctx, kind) {
     if (kind === "run") {
       runGroups(list.items).forEach((g, i) => rows.push(runGroupRow(s, ui, ctx, g, i)));
     } else {
-      for (const it of list.items) rows.push(itemRow(s, ui, ctx, it));
+      const places = kind === "pr" ? stackPlaces(list.items) : new Map();
+      for (const it of list.items) rows.push(itemRow(s, ui, ctx, it, places.get(Number(it.number) || 0)));
     }
     body = stack(ui, rows, { key: "list-rows" });
   }
@@ -271,6 +259,10 @@ function renderItemHeader(s, ui, ctx, it, detail) {
     ];
     if (it.kind === "pr") {
       menu.unshift(ui.menuItem(t("New session in a worktree…"), { key: "session", onTap: ["newPrSession", Number(item.number) || 0] }));
+      const ops = Array.isArray(detail.ops) ? detail.ops : [];
+      if (ops.includes("pr_merge") && String(item.state).toUpperCase() === "OPEN") {
+        menu.unshift(ui.menuItem(t("Merge…"), { key: "merge", disabled: Boolean(s.busy), onTap: ["askMerge", false] }));
+      }
     }
     kids.push(ui.menu("", menu, { key: "item-more", icon: "ellipsis", variant: "ghost", placeholder: t("More") }));
   } else {
@@ -299,6 +291,20 @@ function itemActions(s, ui, ctx, it, detail) {
     const reviewed = (detail.comments || []).some((c) => c.path || c.review === "CHANGES_REQUESTED");
     if (reviewed) {
       btns.push(ui.button(t("Send review to session"), { key: "act-review", variant: "outline", size: "small", weight: "medium", onTap: ["sendReview"] }));
+    }
+    const g = s.guide && s.guide.pr === n ? s.guide : null;
+    const writing = g && (g.status === "fetching" || g.status === "asking");
+    if (!g || (!g.rec && g.status !== "error")) {
+      btns.push(ui.button(t("Review guide"), {
+        key: "act-guide",
+        icon: "sparkles",
+        variant: "outline",
+        size: "small",
+        weight: "medium",
+        disabled: busy || Boolean(writing),
+        placeholder: t("An agent reads the change in a checkout of it and writes the order to review it in"),
+        onTap: ["reviewGuide"],
+      }));
     }
   } else if (it.kind === "issue") {
     btns.push(ui.button(t("Start a session on it…"), { key: "act-start", variant: "primary", tone: "success", weight: "semibold", size: "small", onTap: ["startOnIssue"] }));
@@ -419,37 +425,12 @@ function renderItem(s, ui, ctx) {
       rows.push(ui.text("", { key: "checks-end", size: "small" }));
     }
 
-    const files = Array.isArray(detail.files) ? detail.files : [];
-    if (files.length > 0) {
-      let added = 0;
-      let removed = 0;
-      for (const f of files) {
-        added += Number(f.added) || 0;
-        removed += Number(f.removed) || 0;
-      }
-      rows.push(ui.divider({ key: "files-div" }), sectionTitle(ui, "files-head", t("Files"), files.length, [
-        ui.text(`+${added}`, { key: "files-added", variant: "mono", size: "small", tone: "success" }),
-        ui.text(`−${removed}`, { key: "files-removed", variant: "mono", size: "small", tone: "danger" }),
-      ]));
-      // The first files, the rest summed up in a row that shows them.
-      const shown = s.allPrFiles ? files.slice(0, 300) : files.slice(0, PR_FILES_SHOWN);
-      const fileRows = shown.map((f) => {
-        const st = statusLetter(f.status);
-        const kids = [
-          ui.text(st.letter, { key: "st", variant: "mono", size: "small", tone: st.tone }),
-          ui.text(sanitizeText(f.path || ""), { key: "path", grow: 1 }),
-        ];
-        if (f.binary) kids.push(ui.text(t("binary"), { key: "bin", size: "small", tone: "faint" }));
-        else kids.push(...countTexts(ui, "n", f.added, f.removed));
-        return ui.row(kids, { key: safeKey("pf", f.path || ""), size: "small", gap: 8, onTap: ["openPrFile", f.path || ""] });
-      });
-      if (files.length > shown.length) {
-        fileRows.push(ui.row([
-          ui.text(t("{count} more files", { count: files.length - shown.length }), { key: "label", size: "small", tone: "muted", grow: 1 }),
-        ], { key: "pr-files-more", size: "small", onTap: ["showAllPrFiles"] }));
-      }
-      rows.push(stack(ui, fileRows, { key: "pr-files" }));
-      rows.push(ui.text("", { key: "files-end", size: "small" }));
+    if (it.kind === "pr") {
+      const budget = rowBudget();
+      rows.push(...renderGuide(s, ui, ctx, detail, budget));
+      const st = prStack(s);
+      if (st) rows.push(...renderStack(s, ui, ctx, detail, st));
+      rows.push(...renderPrFiles(s, ui, ctx, detail, budget));
     }
 
     // The description follows what is checked and changed, open while it

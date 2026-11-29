@@ -84,6 +84,10 @@ type Handler interface {
 	// arrives at the default export's on.forgeDone({job, scopeKey, op, ok,
 	// output, error, number}). Runs: 30/min.
 	ForgeRun(ctx context.Context, req *ForgeServiceRunRequest) (*ForgeServiceRunResponse, error)
+	// ForgeDiff carries out forge.diff.
+	// Diff reads a pull request's change whole, as a unified diff
+	// (revision 58).
+	ForgeDiff(ctx context.Context, req *ForgeServiceDiffRequest) (*ForgeServiceDiffResponse, error)
 	// LogWrite carries out log.write.
 	// Write puts a line in the daemon's log.
 	LogWrite(ctx context.Context, req *WriteRequest) (*WriteResponse, error)
@@ -282,6 +286,7 @@ var Methods = []Method{
 	{Name: "forge.list", Permission: PermForgeRead},
 	{Name: "forge.view", Permission: PermForgeRead},
 	{Name: "forge.run", Permission: PermForgeWrite},
+	{Name: "forge.diff", Permission: PermForgeRead},
 	{Name: "log.write", Permission: PermNone},
 	{Name: "settings.getSetting", Permission: PermNone},
 	{Name: "settings.listSettings", Permission: PermNone},
@@ -400,6 +405,11 @@ func Dispatch(ctx context.Context, grants Grants, h Handler, name string, req []
 			return nil, &DeniedError{Method: name, Permission: PermForgeWrite}
 		}
 		return call(ctx, req, new(ForgeServiceRunRequest), h.ForgeRun)
+	case "forge.diff":
+		if !grants.Has(PermForgeRead) {
+			return nil, &DeniedError{Method: name, Permission: PermForgeRead}
+		}
+		return call(ctx, req, new(ForgeServiceDiffRequest), h.ForgeDiff)
 	case "log.write":
 		return call(ctx, req, new(WriteRequest), h.LogWrite)
 	case "settings.getSetting":

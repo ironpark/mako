@@ -26,6 +26,7 @@ public  final class ForgeDetail extends
     forge_ = "";
     ops_ = emptyProtobufList();
     viewer_ = "";
+    remote_ = "";
   }
   private int bitField0_;
   public static final int ITEM_FIELD_NUMBER = 1;
@@ -839,6 +840,83 @@ public  final class ForgeDetail extends
       com.google.protobuf.ByteString value) {
     checkByteStringIsUtf8(value);
     viewer_ = value.toStringUtf8();
+
+  }
+
+  public static final int REMOTE_FIELD_NUMBER = 10;
+  private java.lang.String remote_;
+  /**
+   * <pre>
+   * remote is the work tree's git remote that fetches from the forge's
+   * repository, whose branches a pull request's base and head are; "" for
+   * none (revision 58).
+   * </pre>
+   *
+   * <code>string remote = 10 [json_name = "remote"];</code>
+   * @return The remote.
+   */
+  @java.lang.Override
+  public java.lang.String getRemote() {
+    return remote_;
+  }
+  /**
+   * <pre>
+   * remote is the work tree's git remote that fetches from the forge's
+   * repository, whose branches a pull request's base and head are; "" for
+   * none (revision 58).
+   * </pre>
+   *
+   * <code>string remote = 10 [json_name = "remote"];</code>
+   * @return The bytes for remote.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getRemoteBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(remote_);
+  }
+  /**
+   * <pre>
+   * remote is the work tree's git remote that fetches from the forge's
+   * repository, whose branches a pull request's base and head are; "" for
+   * none (revision 58).
+   * </pre>
+   *
+   * <code>string remote = 10 [json_name = "remote"];</code>
+   * @param value The remote to set.
+   */
+  private void setRemote(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    remote_ = value;
+  }
+  /**
+   * <pre>
+   * remote is the work tree's git remote that fetches from the forge's
+   * repository, whose branches a pull request's base and head are; "" for
+   * none (revision 58).
+   * </pre>
+   *
+   * <code>string remote = 10 [json_name = "remote"];</code>
+   */
+  private void clearRemote() {
+
+    remote_ = getDefaultInstance().getRemote();
+  }
+  /**
+   * <pre>
+   * remote is the work tree's git remote that fetches from the forge's
+   * repository, whose branches a pull request's base and head are; "" for
+   * none (revision 58).
+   * </pre>
+   *
+   * <code>string remote = 10 [json_name = "remote"];</code>
+   * @param value The bytes for remote to set.
+   */
+  private void setRemoteBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    remote_ = value.toStringUtf8();
 
   }
 
@@ -1800,6 +1878,85 @@ public  final class ForgeDetail extends
       return this;
     }
 
+    /**
+     * <pre>
+     * remote is the work tree's git remote that fetches from the forge's
+     * repository, whose branches a pull request's base and head are; "" for
+     * none (revision 58).
+     * </pre>
+     *
+     * <code>string remote = 10 [json_name = "remote"];</code>
+     * @return The remote.
+     */
+    @java.lang.Override
+    public java.lang.String getRemote() {
+      return instance.getRemote();
+    }
+    /**
+     * <pre>
+     * remote is the work tree's git remote that fetches from the forge's
+     * repository, whose branches a pull request's base and head are; "" for
+     * none (revision 58).
+     * </pre>
+     *
+     * <code>string remote = 10 [json_name = "remote"];</code>
+     * @return The bytes for remote.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getRemoteBytes() {
+      return instance.getRemoteBytes();
+    }
+    /**
+     * <pre>
+     * remote is the work tree's git remote that fetches from the forge's
+     * repository, whose branches a pull request's base and head are; "" for
+     * none (revision 58).
+     * </pre>
+     *
+     * <code>string remote = 10 [json_name = "remote"];</code>
+     * @param value The remote to set.
+     * @return This builder for chaining.
+     */
+    public Builder setRemote(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setRemote(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * remote is the work tree's git remote that fetches from the forge's
+     * repository, whose branches a pull request's base and head are; "" for
+     * none (revision 58).
+     * </pre>
+     *
+     * <code>string remote = 10 [json_name = "remote"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearRemote() {
+      copyOnWrite();
+      instance.clearRemote();
+      return this;
+    }
+    /**
+     * <pre>
+     * remote is the work tree's git remote that fetches from the forge's
+     * repository, whose branches a pull request's base and head are; "" for
+     * none (revision 58).
+     * </pre>
+     *
+     * <code>string remote = 10 [json_name = "remote"];</code>
+     * @param value The bytes for remote to set.
+     * @return This builder for chaining.
+     */
+    public Builder setRemoteBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setRemoteBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.ForgeDetail)
   }
   @java.lang.Override
@@ -1829,10 +1986,11 @@ public  final class ForgeDetail extends
             "forge_",
             "ops_",
             "viewer_",
+            "remote_",
           };
           java.lang.String info =
-              "\u0000\t\u0000\u0001\u0001\t\t\u0000\u0004\u0000\u0001\u1009\u0000\u0002\u0208\u0003" +
-              "\u001b\u0004\u001b\u0005\u001b\u0006\u0007\u0007\u0208\b\u021a\t\u0208";
+              "\u0000\n\u0000\u0001\u0001\n\n\u0000\u0004\u0000\u0001\u1009\u0000\u0002\u0208\u0003" +
+              "\u001b\u0004\u001b\u0005\u001b\u0006\u0007\u0007\u0208\b\u021a\t\u0208\n\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

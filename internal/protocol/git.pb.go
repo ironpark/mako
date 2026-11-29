@@ -279,13 +279,17 @@ func (x *GitStash) GetTime() *timestamppb.Timestamp {
 
 // GitFile is one changed file.
 type GitFile struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`     // slash-separated, from the root
-	From          string                 `protobuf:"bytes,2,opt,name=from,proto3" json:"from,omitempty"`     // a rename's old path
-	Status        string                 `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"` // added, modified, deleted, renamed or conflicted
-	Added         int64                  `protobuf:"varint,4,opt,name=added,proto3" json:"added,omitempty"`
-	Removed       int64                  `protobuf:"varint,5,opt,name=removed,proto3" json:"removed,omitempty"`
-	Binary        bool                   `protobuf:"varint,6,opt,name=binary,proto3" json:"binary,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Path    string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`     // slash-separated, from the root
+	From    string                 `protobuf:"bytes,2,opt,name=from,proto3" json:"from,omitempty"`     // a rename's old path
+	Status  string                 `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"` // added, modified, deleted, renamed or conflicted
+	Added   int64                  `protobuf:"varint,4,opt,name=added,proto3" json:"added,omitempty"`
+	Removed int64                  `protobuf:"varint,5,opt,name=removed,proto3" json:"removed,omitempty"`
+	Binary  bool                   `protobuf:"varint,6,opt,name=binary,proto3" json:"binary,omitempty"`
+	// viewed is how a pull request's file stands with the reader on its
+	// forge: VIEWED, UNVIEWED, or DISMISSED (viewed, then changed by a push);
+	// "" where the forge does not tell (revision 58).
+	Viewed        string `protobuf:"bytes,7,opt,name=viewed,proto3" json:"viewed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -360,6 +364,13 @@ func (x *GitFile) GetBinary() bool {
 		return x.Binary
 	}
 	return false
+}
+
+func (x *GitFile) GetViewed() string {
+	if x != nil {
+		return x.Viewed
+	}
+	return ""
 }
 
 // GitDiff asks for one file's hunks.
@@ -957,21 +968,24 @@ func (x *GitCommitInfo) GetFiles() []*GitFile {
 
 // GitRun runs a git operation on a work tree.
 type GitRun struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
-	Root          string                 `protobuf:"bytes,2,opt,name=root,proto3" json:"root,omitempty"`
-	Op            string                 `protobuf:"bytes,3,opt,name=op,proto3" json:"op,omitempty"`
-	Message       string                 `protobuf:"bytes,4,opt,name=message,proto3" json:"message,omitempty"`
-	Paths         []string               `protobuf:"bytes,5,rep,name=paths,proto3" json:"paths,omitempty"`
-	Amend         bool                   `protobuf:"varint,6,opt,name=amend,proto3" json:"amend,omitempty"`
-	Branch        string                 `protobuf:"bytes,7,opt,name=branch,proto3" json:"branch,omitempty"`
-	Hunk          []*DiffLine            `protobuf:"bytes,8,rep,name=hunk,proto3" json:"hunk,omitempty"`
-	Worktree      *Worktree              `protobuf:"bytes,9,opt,name=worktree,proto3" json:"worktree,omitempty"`
-	Commit        string                 `protobuf:"bytes,10,opt,name=commit,proto3" json:"commit,omitempty"`  // the commit an operation is of, or a branch starts at
-	Stash         int64                  `protobuf:"varint,11,opt,name=stash,proto3" json:"stash,omitempty"`   // the stash an operation is of
-	Rebase        bool                   `protobuf:"varint,12,opt,name=rebase,proto3" json:"rebase,omitempty"` // a pull rebases rather than fast-forwards
-	Force         bool                   `protobuf:"varint,13,opt,name=force,proto3" json:"force,omitempty"`   // a branch is deleted though not merged
-	Tag           string                 `protobuf:"bytes,14,opt,name=tag,proto3" json:"tag,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	NodeId   string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	Root     string                 `protobuf:"bytes,2,opt,name=root,proto3" json:"root,omitempty"`
+	Op       string                 `protobuf:"bytes,3,opt,name=op,proto3" json:"op,omitempty"`
+	Message  string                 `protobuf:"bytes,4,opt,name=message,proto3" json:"message,omitempty"`
+	Paths    []string               `protobuf:"bytes,5,rep,name=paths,proto3" json:"paths,omitempty"`
+	Amend    bool                   `protobuf:"varint,6,opt,name=amend,proto3" json:"amend,omitempty"`
+	Branch   string                 `protobuf:"bytes,7,opt,name=branch,proto3" json:"branch,omitempty"`
+	Hunk     []*DiffLine            `protobuf:"bytes,8,rep,name=hunk,proto3" json:"hunk,omitempty"`
+	Worktree *Worktree              `protobuf:"bytes,9,opt,name=worktree,proto3" json:"worktree,omitempty"`
+	Commit   string                 `protobuf:"bytes,10,opt,name=commit,proto3" json:"commit,omitempty"`  // the commit an operation is of, or a branch starts at
+	Stash    int64                  `protobuf:"varint,11,opt,name=stash,proto3" json:"stash,omitempty"`   // the stash an operation is of
+	Rebase   bool                   `protobuf:"varint,12,opt,name=rebase,proto3" json:"rebase,omitempty"` // a pull rebases rather than fast-forwards
+	Force    bool                   `protobuf:"varint,13,opt,name=force,proto3" json:"force,omitempty"`   // a branch is deleted though not merged
+	Tag      string                 `protobuf:"bytes,14,opt,name=tag,proto3" json:"tag,omitempty"`
+	// branches are a stack's, bottom first, that a restack rebases each onto
+	// the one below it, the bottom onto branch (revision 58).
+	Branches      []string `protobuf:"bytes,15,rep,name=branches,proto3" json:"branches,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1104,10 +1118,20 @@ func (x *GitRun) GetTag() string {
 	return ""
 }
 
+func (x *GitRun) GetBranches() []string {
+	if x != nil {
+		return x.Branches
+	}
+	return nil
+}
+
 // GitResult answers GitRun: what git printed.
 type GitResult struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Output        string                 `protobuf:"bytes,1,opt,name=output,proto3" json:"output,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Output string                 `protobuf:"bytes,1,opt,name=output,proto3" json:"output,omitempty"`
+	// truncated says a pr_diff's output was cut at ForgeRun.max
+	// (revision 58).
+	Truncated     bool `protobuf:"varint,2,opt,name=truncated,proto3" json:"truncated,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1149,6 +1173,13 @@ func (x *GitResult) GetOutput() string {
 	return ""
 }
 
+func (x *GitResult) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
+}
+
 var File_mako_v2_git_proto protoreflect.FileDescriptor
 
 const file_mako_v2_git_proto_rawDesc = "" +
@@ -1176,14 +1207,15 @@ const file_mako_v2_git_proto_rawDesc = "" +
 	"\bGitStash\x12\x14\n" +
 	"\x05index\x18\x01 \x01(\x03R\x05index\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12.\n" +
-	"\x04time\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\"\x91\x01\n" +
+	"\x04time\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\"\xa9\x01\n" +
 	"\aGitFile\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
 	"\x04from\x18\x02 \x01(\tR\x04from\x12\x16\n" +
 	"\x06status\x18\x03 \x01(\tR\x06status\x12\x14\n" +
 	"\x05added\x18\x04 \x01(\x03R\x05added\x12\x18\n" +
 	"\aremoved\x18\x05 \x01(\x03R\aremoved\x12\x16\n" +
-	"\x06binary\x18\x06 \x01(\bR\x06binary\"\x9e\x01\n" +
+	"\x06binary\x18\x06 \x01(\bR\x06binary\x12\x16\n" +
+	"\x06viewed\x18\a \x01(\tR\x06viewed\"\x9e\x01\n" +
 	"\aGitDiff\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
 	"\x04root\x18\x02 \x01(\tR\x04root\x12\x12\n" +
@@ -1229,7 +1261,7 @@ const file_mako_v2_git_proto_rawDesc = "" +
 	"\x06commit\x18\x01 \x01(\v2\x12.mako.v2.GitCommitR\x06commit\x12\x14\n" +
 	"\x05email\x18\x02 \x01(\tR\x05email\x12\x12\n" +
 	"\x04body\x18\x03 \x01(\tR\x04body\x12&\n" +
-	"\x05files\x18\x04 \x03(\v2\x10.mako.v2.GitFileR\x05files\"\xe7\x02\n" +
+	"\x05files\x18\x04 \x03(\v2\x10.mako.v2.GitFileR\x05files\"\x83\x03\n" +
 	"\x06GitRun\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
 	"\x04root\x18\x02 \x01(\tR\x04root\x12\x0e\n" +
@@ -1245,9 +1277,11 @@ const file_mako_v2_git_proto_rawDesc = "" +
 	"\x05stash\x18\v \x01(\x03R\x05stash\x12\x16\n" +
 	"\x06rebase\x18\f \x01(\bR\x06rebase\x12\x14\n" +
 	"\x05force\x18\r \x01(\bR\x05force\x12\x10\n" +
-	"\x03tag\x18\x0e \x01(\tR\x03tag\"#\n" +
+	"\x03tag\x18\x0e \x01(\tR\x03tag\x12\x1a\n" +
+	"\bbranches\x18\x0f \x03(\tR\bbranches\"A\n" +
 	"\tGitResult\x12\x16\n" +
-	"\x06output\x18\x01 \x01(\tR\x06outputB,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
+	"\x06output\x18\x01 \x01(\tR\x06output\x12\x1c\n" +
+	"\ttruncated\x18\x02 \x01(\bR\ttruncatedB,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
 
 var (
 	file_mako_v2_git_proto_rawDescOnce sync.Once

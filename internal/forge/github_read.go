@@ -91,6 +91,7 @@ type file struct {
 	Additions  int64  `json:"additions"`
 	Deletions  int64  `json:"deletions"`
 	ChangeType string `json:"changeType"`
+	Viewed     string `json:"viewerViewedState"`
 }
 
 // item is a pull request or an issue, whichever fields it has.
@@ -154,8 +155,8 @@ const (
 	prTalkFields = prFields + ` ` + commentFields + `
 		reviews(last: 100) { nodes { author { __typename login } authorAssociation body state submittedAt } }`
 	prViewFields = prTalkFields + `
-		files(first: 100) { nodes { path additions deletions changeType } pageInfo { hasNextPage endCursor } }`
-	fileFields = `files(first: 100, after: $after) { nodes { path additions deletions changeType } pageInfo { hasNextPage endCursor } }`
+		files(first: 100) { nodes { path additions deletions changeType viewerViewedState } pageInfo { hasNextPage endCursor } }`
+	fileFields = `files(first: 100, after: $after) { nodes { path additions deletions changeType viewerViewedState } pageInfo { hasNextPage endCursor } }`
 )
 
 // maxPages bounds what is read a page at a time: a list's items, a pull
@@ -306,7 +307,7 @@ func (g *github) view(ctx context.Context, r *protocol.ForgeView) (*protocol.For
 		return protocol.TimeOf(a.GetTime()).Compare(protocol.TimeOf(b.GetTime()))
 	})
 	for _, f := range it.Files.Nodes {
-		d.Files = append(d.Files, &protocol.GitFile{Path: f.Path, Status: changeStatus(f.ChangeType), Added: f.Additions, Removed: f.Deletions})
+		d.Files = append(d.Files, &protocol.GitFile{Path: f.Path, Status: changeStatus(f.ChangeType), Added: f.Additions, Removed: f.Deletions, Viewed: f.Viewed})
 	}
 	for _, c := range it.checks() {
 		d.Checks = append(d.Checks, c.proto())

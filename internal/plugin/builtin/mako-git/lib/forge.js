@@ -4,9 +4,26 @@
 // again, or hand to an agent. What the window asks the panel to show comes
 // through the hidden open command.
 
-import { headUtf8, tailUtf8, utf8Length } from "./autofix.js";
+import { headUtf8, listAvailableAgents, selectFallbackAgent, tailUtf8, utf8Length } from "./autofix.js";
 import { lastLines, shortHash } from "./i18n.js";
-import { clearNote, closeDialog, forgeRevalidated, lightReload, openDialog, setBusy, setNote, truncateRunes } from "./state.js";
+import {
+  GUIDE_SCHEMA,
+  GUIDE_TIMEOUT_MS,
+  baseRef,
+  guidePrompt,
+  isViewed,
+  loadGuide,
+  markViewed,
+  missingBranches,
+  readGuide,
+  saveGuide,
+  sectionPrompt,
+  settleViewed,
+  stackOf,
+  viewedDone,
+  viewedPending,
+} from "./review.js";
+import { clearNote, closeDialog, forgeRevalidated, lightReload, openDialog, setBusy, setNote, settleBusy, truncateRunes } from "./state.js";
 
 // The panel's tabs, in order; those of the forge list a kind of item.
 export const VIEWS = ["changes", "history", "prs", "issues", "actions"];
@@ -227,6 +244,11 @@ export async function loadForge(s, ctx, mako, click) {
   forgeSeenAt = Date.now();
   if (s.item && s.item.kind === kind) {
     await loadItem(s, ctx, mako, click);
+    if (kind === "pr") {
+      // The stack it is one of is told from the open pull requests.
+      await loadStackPrs(s, ctx, mako, click);
+      await loadPrGuide(s, ctx, mako);
+    }
   } else {
     if (s.item) s.item = null;
     await loadList(s, ctx, mako, kind, false, click);
@@ -260,6 +282,67 @@ async function loadList(s, ctx, mako, kind, quiet, click) {
   }
 }
 
+// loadStackPrs reads the open pull requests, which a pull request's stack is
+// told from, as seldom as another view's list: the list shown, when it
+// lists the open ones.
+async function loadStackPrs(s, ctx, mako, click) {
+  const shown = s.lists && s.lists.pr;
+  if (shown && shown.filter === "open" && !shown.err && Date.now() - shown.at < QUIET_TTL_MS) return;
+  const cur = s.stackPrs;
+  const age = cur ? Date.now() - Math.max(cur.at || 0, cur.triedAt || 0) : Infinity;
+  if (age < QUIET_TTL_MS || (click && cur)) return;
+  try {
+    await readStackPrs(s, ctx, mako);
+  } catch {
+    // Read when it was, tried again only as seldom.
+    s.stackPrs = unsaved({ items: cur ? cur.items : [], at: cur ? cur.at : 0, full: Boolean(cur && cur.full), triedAt: Date.now() }, undefined);
+  }
+}
+
+// STACK_LIST_MAX is how many open pull requests a stack is told among: a
+// list as long may have left out a part of one.
+const STACK_LIST_MAX = 100;
+
+async function readStackPrs(s, ctx, mako) {
+  const res = await callForge(ctx, mako, "list", { kind: "pr", state: "open", max: STACK_LIST_MAX });
+  const items = (res && Array.isArray(res.items)) ? res.items : [];
+  s.stackPrs = unsaved({ items, at: Date.now(), full: items.length >= STACK_LIST_MAX }, undefined);
+  return s.stackPrs;
+}
+
+// openPrs are the open pull requests the panel read last: the list shown
+// of them, or the one read beside it, whichever is newer.
+export function openPrs(s) {
+  const shown = s.lists && s.lists.pr;
+  const a = shown && shown.filter === "open" && !shown.err && Array.isArray(shown.items) ? shown : null;
+  const b = s.stackPrs && Array.isArray(s.stackPrs.items) ? s.stackPrs : null;
+  if (a && (!b || (Number(a.at) || 0) >= (Number(b.at) || 0))) return a.items;
+  return b ? b.items : [];
+}
+
+// prStack is the stack of the pull request shown, null for none.
+export function prStack(s) {
+  const d = s.item && s.item.kind === "pr" && s.item.detail;
+  if (!d || !d.item) return null;
+  return stackOf(openPrs(s), d.item);
+}
+
+// loadPrGuide reads the review guide kept of the pull request shown, once.
+async function loadPrGuide(s, ctx, mako) {
+  const n = s.item && s.item.number;
+  if (!(n > 0) || (s.guide && s.guide.pr === n)) return;
+  // One being written still, which the panel went away from and back.
+  const run = s.guideRuns && s.guideRuns[n];
+  if (run) {
+    s.guide = run;
+    return;
+  }
+  const rec = await loadGuide(ctx, mako, (ctx && ctx.scopeKey) || "", n);
+  if (s.item && s.item.number === n && !(s.guide && s.guide.pr === n)) {
+    s.guide = unsaved({ pr: n, status: rec ? "done" : "", rec, err: "" }, undefined);
+  }
+}
+
 async function loadItem(s, ctx, mako, click) {
   const it = s.item;
   const age = it.detail ? Date.now() - it.at : Infinity;
@@ -277,6 +360,7 @@ async function loadItem(s, ctx, mako, click) {
     }
     s.item = next;
     keepItem(s, next);
+    if (next.kind === "pr") settleViewed(s, next.number, at);
   } catch (err) {
     if (s.item !== it) return;
     s.item = itemOf({ ...it, err: errMsg(err), at });
@@ -377,6 +461,65 @@ export function createForgeActions(mako, getCtx) {
       setBusy(s, "");
       setNote(s, errMsg(err), true);
     }
+  }
+
+  // runForgeQuiet runs what needs no spinner, as marking a file viewed: the
+  // panel shows it done at once, and says so only if the forge refuses.
+  async function runForgeQuiet(s, req, meta = {}) {
+    try {
+      const res = await callForge(getCtx(), mako, "run", req);
+      const job = res && res.job ? String(res.job) : "";
+      if (!s.jobs || typeof s.jobs !== "object") s.jobs = {};
+      if (job) s.jobs[job] = { op: req.op, forge: true, quiet: true, ...meta };
+      return true;
+    } catch (err) {
+      setNote(s, errMsg(err), true);
+      return false;
+    }
+  }
+
+  function prDetail(s) {
+    const d = s.item && s.item.kind === "pr" && s.item.detail;
+    return d && d.item && Number(d.item.number) > 0 ? d : null;
+  }
+
+  // stackToMove reads the open pull requests again and is the stack of the
+  // one shown among them as they are now, before what moves it; null,
+  // saying why, when it cannot tell the whole stack.
+  async function stackToMove(s) {
+    const d = prDetail(s);
+    if (!d) return null;
+    const t = getCtx().t;
+    let read;
+    try {
+      read = await readStackPrs(s, getCtx(), mako);
+    } catch (err) {
+      setNote(s, errMsg(err), true);
+      return null;
+    }
+    if (read.full) {
+      setNote(s, t("There are too many open pull requests to be sure of the whole stack."), true);
+      return null;
+    }
+    const st = stackOf(read.items, d.item);
+    if (!st) setNote(s, t("This pull request is no longer one of a stack."), true);
+    return st;
+  }
+
+  // endGuide ends guide run g, its status and error as said: whatever of
+  // it comes back after is dropped.
+  function endGuide(s, g, status, err) {
+    g.status = status;
+    g.err = err;
+    g.requestId = "";
+    if (s.guideRuns && s.guideRuns[g.pr] === g) delete s.guideRuns[g.pr];
+  }
+
+  // liveGuide is the guide run of pull request n that gen started, while it
+  // has not ended: null for one ended, or another's.
+  function liveGuide(s, n, gen) {
+    const g = s && s.guideRuns && s.guideRuns[n];
+    return g && g.gen === gen ? g : null;
   }
 
   const on = {
@@ -500,6 +643,171 @@ export function createForgeActions(mako, getCtx) {
       s.allPrFiles = true;
     },
 
+    // Viewed files ------------------------------------------------------
+
+    toggleViewedFiles(s, open) {
+      s.viewedOpen = Boolean(open);
+    },
+
+    async toggleViewed(s, path, val) {
+      const d = prDetail(s);
+      if (!d) return;
+      const n = Number(d.item.number);
+      const f = (d.files || []).find((x) => x.path === path);
+      if (!f) return;
+      const viewed = val === "on" || val === true || val === "true";
+      const seqs = markViewed(s, n, [path], viewed);
+      const ok = await runForgeQuiet(s, { op: viewed ? "file_viewed" : "file_unviewed", number: n, paths: [path] }, { viewed: { n, seqs } });
+      if (!ok) viewedDone(s, n, seqs, false);
+    },
+
+    async markAllViewed(s) {
+      const d = prDetail(s);
+      if (!d) return;
+      const n = Number(d.item.number);
+      const paths = (d.files || []).filter((f) => !isViewed(s, n, f)).map((f) => f.path).slice(0, 300);
+      if (paths.length === 0) return;
+      const seqs = markViewed(s, n, paths, true);
+      const ok = await runForgeQuiet(s, { op: "file_viewed", number: n, paths }, { viewed: { n, seqs } });
+      if (!ok) viewedDone(s, n, seqs, false);
+    },
+
+    // Stacks -----------------------------------------------------------
+
+    async askRestack(s, push) {
+      const st = await stackToMove(s);
+      if (!st) return;
+      const t = getCtx().t;
+      const missing = missingBranches(s.status, st.prs);
+      if (missing.length > 0) {
+        setNote(s, t("Check out {branch} here first: a restack moves the stack's branches in this work tree.", { branch: missing[0] }), true);
+        return;
+      }
+      const d = prDetail(s);
+      const base = baseRef(s.status, st.base, (d && d.remote) || "");
+      openDialog(s, {
+        kind: "confirm",
+        op: "restack",
+        branches: st.prs.map((p) => p.head),
+        branch: base,
+        force: Boolean(push),
+        variant: "",
+        titleKey: push ? "Restack and push {count} branches?" : "Restack {count} branches?",
+        titleParams: { count: st.prs.length },
+        bodyKey: push
+          ? "Each branch is rebased onto the one below it, the bottom onto {base}, and each is pushed to its own branch on the remote with --force-with-lease, unless the remote has commits of it not taken in here. Their commits are rewritten."
+          : "Each branch is rebased onto the one below it, the bottom onto {base}. Their commits are rewritten; push them after.",
+        bodyParams: { base },
+        actionKey: push ? "Restack and push" : "Restack",
+        busyKey: "Restacking…",
+      });
+    },
+
+    // askMerge asks how to merge the pull request shown, or its stack up to
+    // it, bottom first.
+    async askMerge(s, whole) {
+      const d = prDetail(s);
+      if (!d) return;
+      const st = whole ? await stackToMove(s) : null;
+      if (whole && !st) return;
+      const prs = st ? st.prs.slice(0, st.index + 1) : [d.item];
+      const heads = prs.map((p) => String(p.headOid || ""));
+      if (whole && heads.some((h) => !/^[0-9a-f]{7,64}$/.test(h))) {
+        setNote(s, getCtx().t("The forge did not say the head of each pull request of the stack."), true);
+        return;
+      }
+      openDialog(s, {
+        kind: "merge",
+        numbers: prs.map((p) => Number(p.number)),
+        titles: prs.map((p) => String(p.title || "")),
+        heads,
+        base: st ? st.base : String(d.item.base || ""),
+        method: "merge",
+      });
+    },
+
+    setMergeMethod(s, label) {
+      if (!s.dialog || s.dialog.kind !== "merge" || s.dialog.numbers.length > 1) return;
+      const t = getCtx().t;
+      const m = { [t("Merge commit")]: "merge", [t("Squash")]: "squash", [t("Rebase")]: "rebase" }[String(label || "")];
+      if (m) s.dialog.method = m;
+    },
+
+    async submitMerge(s) {
+      if (!s.dialog || s.dialog.kind !== "merge") return;
+      const d = s.dialog;
+      closeDialog(s);
+      const t = getCtx().t;
+      const heads = Array.isArray(d.heads) ? d.heads : [];
+      if (d.numbers.length === 1) {
+        const req = { op: "pr_merge", number: d.numbers[0], method: d.method };
+        if (/^[0-9a-f]{7,64}$/.test(heads[0] || "")) req.heads = [heads[0]];
+        await runForge(s, req, t("Merging…"));
+      } else {
+        // A stack merges by merge commits only, as the dialog says.
+        await runForge(s, { op: "stack_merge", numbers: d.numbers, heads, base: d.base, method: "merge" }, t("Merging the stack…"));
+      }
+    },
+
+    // Review guides ----------------------------------------------------
+
+    // reviewGuide has an agent write a guide to the pull request shown, in a
+    // checkout of its head, fetched first.
+    async reviewGuide(s) {
+      const d = prDetail(s);
+      if (!d || s.busy) return;
+      const ctx = getCtx();
+      const t = ctx.t;
+      const n = Number(d.item.number);
+      if (!ctx.projectId) {
+        setNote(s, t("Add this folder to a project to have an agent write a review guide."), true);
+        return;
+      }
+      if (!s.guideRuns || typeof s.guideRuns !== "object") s.guideRuns = unsaved({}, undefined);
+      if (s.guideRuns[n]) return; // being written already
+      const prev = s.guide && s.guide.pr === n ? s.guide.rec : null;
+      const gen = (Number(s.guideGen) || 0) + 1;
+      s.guideGen = gen;
+      const g = unsaved({
+        pr: n, gen, status: "fetching", rec: prev, err: "", requestId: "",
+        project: ctx.projectId, root: ctx.folder || "", scopeKey: ctx.scopeKey || "",
+      }, undefined);
+      s.guide = g;
+      s.guideRuns[n] = g;
+      s.guideOpen = {};
+      await runForge(s, { op: "pr_fetch", number: n }, t("Fetching the pull request…"), { guide: n, gen });
+      const waiting = Object.values(s.jobs || {}).some((j) => j && j.guide === n && j.gen === gen);
+      if (!waiting && g.status === "fetching") endGuide(s, g, "error", (s.note && s.note.text) || "");
+    },
+
+    // cancelGuide stops the guide being written of the pull request shown:
+    // at once in the panel, whatever of it comes back after dropped.
+    async cancelGuide(s) {
+      const g = s.guide;
+      if (!g || !s.guideRuns || s.guideRuns[g.pr] !== g) return;
+      const requestId = g.requestId;
+      endGuide(s, g, g.rec ? "done" : "", "");
+      if (!requestId) return;
+      try {
+        await mako.agents.cancelAsk({ requestId });
+      } catch {
+        // Gone already.
+      }
+    },
+
+    toggleGuideSection(s, i, open) {
+      if (!s.guideOpen || typeof s.guideOpen !== "object") s.guideOpen = {};
+      s.guideOpen[String(i)] = Boolean(open);
+    },
+
+    async askAboutSection(s, i) {
+      const d = prDetail(s);
+      const g = s.guide && s.guide.rec && s.guide.rec.guide;
+      const sec = g && g.sections[Number(i)];
+      if (!d || !sec) return;
+      await sendIntent(getCtx(), mako, "draftMessage", "mako.draftMessage", sectionPrompt(d, sec));
+    },
+
     async startOnIssueRow(s, number) {
       const it = shownItem(s, "issue", number);
       if (!it) return;
@@ -618,15 +926,36 @@ export function createForgeActions(mako, getCtx) {
 
   // handleForgeDone takes up a forge job's outcome, in the panel of its
   // folder.
-  function handleForgeDone(ev) {
+  async function handleForgeDone(ev) {
     const scopeKey = (ev && ev.scopeKey) || "";
     const s = mako.blocks.state("panel", scopeKey);
     if (!s) return;
     const job = ev && ev.job ? String(ev.job) : "";
     const meta = (job && s.jobs && s.jobs[job]) || {};
     if (job && s.jobs) delete s.jobs[job];
-    if (!s.jobs || Object.keys(s.jobs).length === 0) setBusy(s, "");
+    settleBusy(s);
+    if (meta.quiet) {
+      // A file marked viewed shows so already; only a refusal is told.
+      // Once none is on its way, what the forge has is read again.
+      const v = meta.viewed;
+      if (v) viewedDone(s, v.n, v.seqs, Boolean(ev && ev.ok));
+      if (!ev || !ev.ok) setNote(s, (ev && ev.error) || mako.blocks.context("panel").t("The forge refused it."), true);
+      if (v && !viewedPending(s)) s.itemForce = true;
+      mako.blocks.reload("panel", scopeKey);
+      return;
+    }
     const op = (ev && ev.op) || meta.op || "";
+    if (meta.guide) {
+      const g = liveGuide(s, meta.guide, meta.gen);
+      if (g && ev && ev.ok) {
+        clearNote(s);
+        await startGuide(s, scopeKey, g, lastLines(ev.output || "", 1).trim());
+      } else if (g) {
+        endGuide(s, g, "error", (ev && ev.error) || "");
+      }
+      lightReload(s, mako, scopeKey);
+      return;
+    }
     if (!ev || !ev.ok) {
       const t = mako.blocks.context("panel").t;
       setNote(s, (ev && ev.error) || t("The forge refused it."), true);
@@ -642,6 +971,10 @@ export function createForgeActions(mako, getCtx) {
         s.forgeForce = true;
       }
       if (op === "pr_checkout") s.fingerprint = "";
+      if (op === "pr_merge" || op === "stack_merge" || op === "pr_base") {
+        s.forgeForce = true;
+        s.stackPrs = null;
+      }
     }
     s.listForce = true;
     s.itemForce = true;
@@ -661,7 +994,145 @@ export function createForgeActions(mako, getCtx) {
     lightReload(s, mako, scopeKey);
   }
 
-  return { on, handleForgeDone, openCommand };
+  // startGuide asks an agent for the guide of pull request g.pr, at commit
+  // head, fetched: the pull request read again and its change read whole,
+  // each of head, and the agent run in a checkout of head, in the folder
+  // the head was fetched in.
+  async function startGuide(s, scopeKey, g, head) {
+    const t = mako.blocks.context("panel").t;
+    const live = () => liveGuide(s, g.pr, g.gen) === g;
+    const fail = (why) => {
+      if (!live()) return;
+      endGuide(s, g, "error", why);
+      mako.blocks.reload("panel", scopeKey);
+    };
+    if (!/^[0-9a-f]{7,64}$/.test(head)) return fail(t("The forge did not say the pull request's head."));
+    const moved = t("The pull request got new commits as its guide was starting: write it again.");
+    const at = { scopeKey };
+    g.status = "asking";
+    g.head = head;
+    let d;
+    let diff = "";
+    let truncated = false;
+    try {
+      // The files, the diff and the checkout all of head.
+      d = await callForge(at, mako, "view", { kind: "pr", number: g.pr });
+      if (!d || !d.item || d.item.headOid !== head) return fail(moved);
+      const res = await mako.forge.diff({ target: { scope: scopeKey }, number: g.pr, max: 512 * 1024 });
+      diff = String((res && res.diff) || "");
+      truncated = Boolean(res && res.truncated);
+      const after = await callForge(at, mako, "view", { kind: "pr", number: g.pr, noFiles: true });
+      if (!after || !after.item || after.item.headOid !== head) return fail(moved);
+    } catch (err) {
+      return fail(errMsg(err));
+    }
+    if (!live()) return;
+    g.files = (d.files || []).map((f) => String(f.path || ""));
+    const agents = (await listAvailableAgents(mako)).filter((a) => a.askable !== false);
+    const chosen = selectFallbackAgent(agents, "");
+    if (!chosen) return fail(t("No agent on this node may be asked for a review guide."));
+    g.agent = chosen.label || chosen.agent;
+    // In the folder itself, whose repository has head: never in another
+    // folder of the project, which may be another repository.
+    let res;
+    try {
+      res = await mako.agents.askAgent({
+        agent: chosen.agent,
+        profile: chosen.profile || "",
+        project: g.project,
+        root: g.root,
+        prompt: guidePrompt(d, diff, truncated),
+        format: "json",
+        jsonSchema: JSON.stringify(GUIDE_SCHEMA),
+        timeoutMs: GUIDE_TIMEOUT_MS,
+        title: t("Write a review guide to pull request #{number}", { number: g.pr }),
+        tag: JSON.stringify({ guide: g.pr, gen: g.gen, scope: scopeKey, head }),
+        checkout: head,
+      });
+    } catch (err) {
+      return fail(t("Review guides are written in this folder, on this computer: {error}", { error: errMsg(err) }));
+    }
+    const requestId = (res && res.requestId) || "";
+    if (!live()) {
+      // Cancelled as it was being asked.
+      if (requestId) mako.agents.cancelAsk({ requestId }).catch(() => {});
+      return;
+    }
+    g.requestId = requestId;
+    g.asked = Boolean(res && res.asked);
+    mako.blocks.reload("panel", scopeKey);
+  }
+
+  function guideTag(ev) {
+    try {
+      const tag = JSON.parse((ev && ev.tag) || "");
+      return tag && Number(tag.guide) > 0 ? tag : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // guideOfEvent is the live guide run an agent's event is of, null for one
+  // ended or superseded; and the panel's state, null when the folder's
+  // panel has none.
+  function guideOfEvent(ev, tag) {
+    const s = mako.blocks.state("panel", tag.scope);
+    let g = s ? liveGuide(s, tag.guide, tag.gen) : null;
+    if (g && g.requestId && ev && ev.requestId && g.requestId !== ev.requestId) g = null;
+    return { s, g };
+  }
+
+  // handleAgentAnswered takes a guide an agent wrote, kept with the folder
+  // whether or not its panel still shows the pull request, unless the run
+  // was cancelled or another started since.
+  async function handleAgentAnswered(ev) {
+    const tag = guideTag(ev);
+    if (!tag) return false;
+    const { s, g } = guideOfEvent(ev, tag);
+    if (s && !g) return true;
+    const guide = readGuide(ev.output, g && Array.isArray(g.files) ? g.files : null);
+    const t = mako.blocks.context("panel").t;
+    if (!guide) {
+      if (g) {
+        endGuide(s, g, "error", t("The agent's answer was not a guide."));
+        mako.blocks.reload("panel", tag.scope);
+      }
+      return true;
+    }
+    const rec = { head: tag.head, at: Date.now(), agent: (g && g.agent) || "", guide };
+    await saveGuide(null, mako, tag.scope, tag.guide, rec);
+    if (g) {
+      g.rec = rec;
+      endGuide(s, g, "done", "");
+      mako.blocks.reload("panel", tag.scope);
+    }
+    return true;
+  }
+
+  function handleAgentAskFailed(ev) {
+    const tag = guideTag(ev);
+    if (!tag) return false;
+    const { s, g } = guideOfEvent(ev, tag);
+    if (g) {
+      const canceled = ev.code === "canceled";
+      endGuide(s, g, canceled ? (g.rec ? "done" : "") : "error", canceled ? "" : String(ev.error || ev.code || ""));
+      mako.blocks.reload("panel", tag.scope);
+    }
+    return true;
+  }
+
+  function handleAgentAskStarted(ev) {
+    const tag = guideTag(ev);
+    if (!tag) return false;
+    const { g } = guideOfEvent(ev, tag);
+    if (g) {
+      g.asked = false;
+      mako.blocks.reload("panel", tag.scope);
+    }
+    return true;
+  }
+
+  return { on, handleForgeDone, openCommand, handleAgentAnswered, handleAgentAskFailed, handleAgentAskStarted };
 }
 
 // What lists and items show of themselves ------------------------------------

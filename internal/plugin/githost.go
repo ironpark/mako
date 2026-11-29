@@ -142,6 +142,13 @@ type ForgeActions interface {
 	Run(ctx context.Context, t GitTarget, req *protocol.ForgeRun) (string, error)
 }
 
+// ForgeDiffer is ForgeActions that reads a pull request's diff cut at most
+// bytes on the node serving it, as a peer's reply can carry, saying
+// whether it was cut. ForgeActions without it read the whole diff by Run.
+type ForgeDiffer interface {
+	Diff(ctx context.Context, t GitTarget, number int64, most int) (string, bool, error)
+}
+
 // WorkTreeWatcher is a GitHost whose Watch reports a change of the work
 // tree's files too, not only of the repository's refs: what was read of a
 // work tree it watches may be given again until it says so.

@@ -21,4 +21,15 @@ public interface GitResultOrBuilder extends
    */
   com.google.protobuf.ByteString
       getOutputBytes();
+
+  /**
+   * <pre>
+   * truncated says a pr_diff's output was cut at ForgeRun.max
+   * (revision 58).
+   * </pre>
+   *
+   * <code>bool truncated = 2 [json_name = "truncated"];</code>
+   * @return The truncated.
+   */
+  boolean getTruncated();
 }

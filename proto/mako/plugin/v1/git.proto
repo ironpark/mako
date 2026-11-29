@@ -97,6 +97,10 @@ message GitFileEntry {
   int32 added = 4;
   int32 removed = 5;
   bool binary = 6;
+  // viewed is how a pull request's file stands with the reader on its
+  // forge: "VIEWED", "UNVIEWED", or "DISMISSED" (viewed, then changed by a
+  // push); "" where the forge does not tell (revision 58).
+  string viewed = 7;
 }
 
 // GitStashEntry is one stashed change.
@@ -182,7 +186,13 @@ message GitServiceUnwatchResponse {}
 // op is one of: commit, push, pull, fetch, checkout, branch, merge (worktree),
 // pull_request (worktree), remove_worktree, discard_files, ignore, stash,
 // stash_apply, stash_pop, stash_drop, track, delete_branch, merge_branch,
-// rebase, detach, cherry_pick, revert, tag, continue, abort.
+// rebase, detach, cherry_pick, revert, tag, continue, abort, restack.
+// restack (revision 58) rebases a stack of branches, branches bottom first,
+// each onto the one below it and the bottom onto branch (a remote one, as
+// origin/main, fetched first), then pushes those it moved with
+// --force-with-lease when force is set. It leaves the branch checked out
+// as it was; a conflict stops it in the middle of a rebase, which continue
+// or abort ends, and restack again takes up the rest.
 message GitServiceRunRequest {
   GitTarget target = 1;
   string op = 2;
@@ -199,6 +209,8 @@ message GitServiceRunRequest {
   // remove_worktree); the daemon looks it up itself rather than trusting a
   // caller-supplied Worktree.
   bool worktree = 12;
+  // branches are a restack's, bottom first, at most 16.
+  repeated string branches = 13;
 }
 
 // GitServiceRunResponse identifies the asynchronous git job; its outcome
@@ -242,6 +254,11 @@ service ForgeService {
   // output, error, number}). Runs: 30/min.
   rpc Run(ForgeServiceRunRequest) returns (ForgeServiceRunResponse) {
     option (permission) = "forge:write";
+  }
+  // Diff reads a pull request's change whole, as a unified diff
+  // (revision 58).
+  rpc Diff(ForgeServiceDiffRequest) returns (ForgeServiceDiffResponse) {
+    option (permission) = "forge:read";
   }
 }
 
@@ -442,6 +459,10 @@ message ForgeServiceViewResponse {
   // viewer is the forge account the node reads it as; "" when the forge
   // does not tell.
   string viewer = 9;
+  // remote is the work tree's git remote that fetches from the forge's
+  // repository, as "origin" or "upstream": its remote branches,
+  // "<remote>/<base>", are what a pull request is based on. "" for none.
+  string remote = 10;
 }
 
 // ForgeServiceRunRequest acts on a repository's forge.
@@ -451,7 +472,17 @@ message ForgeServiceViewResponse {
 // number, as kind says), review (reviews pull request number as review says:
 // "approve", "request_changes", or "comment", with body), pr_fetch (fetches
 // pull request number's head; its commit is the output), run_rerun (runs run
-// number again, only its failed jobs with failed), or run_cancel.
+// number again, only its failed jobs with failed), or run_cancel. Revision
+// 58 adds file_viewed and file_unviewed (marks paths of pull request number
+// viewed on the forge, or not), pr_base (moves pull request number onto
+// base), pr_merge (merges pull request number by method: "merge",
+// "squash", or "rebase"), and stack_merge (merges numbers, a stack bottom
+// first, each moved onto the bottom's base before it is merged; it stops
+// at the first the forge refuses). A stack of more than one merges by
+// "merge" only: squashing or rebasing a pull request rewrites what the one
+// above it was based on. stack_merge needs base, the branch the bottom
+// was confirmed to merge into, and heads; it checks the whole stack, each
+// based on the branch of the one below, before it changes anything.
 message ForgeServiceRunRequest {
   GitTarget target = 1;
   string op = 2;
@@ -465,6 +496,32 @@ message ForgeServiceRunRequest {
   bool draft = 8;
   string review = 9;
   bool failed = 10;
+  // paths are file_viewed's and file_unviewed's files, at most 300.
+  repeated string paths = 11;
+  // method is pr_merge's and stack_merge's.
+  string method = 12;
+  // numbers are stack_merge's pull requests, bottom first, at most 16.
+  repeated double numbers = 13;
+  // heads are the head commits the person confirmed: pr_merge's pull
+  // request's (optional), or each of stack_merge's numbers in turn
+  // (required). One whose head has moved since is not merged.
+  repeated string heads = 14;
+}
+
+// ForgeServiceDiffRequest asks for a pull request's change.
+message ForgeServiceDiffRequest {
+  GitTarget target = 1;
+  double number = 2;
+  // max caps the diff's bytes: 0 for 256 KiB, at most 1 MiB.
+  int32 max = 3;
+}
+
+// ForgeServiceDiffResponse holds a pull request's change as a unified diff.
+message ForgeServiceDiffResponse {
+  string diff = 1;
+  // truncated says the diff was cut at max, at a file's or hunk's start
+  // where one falls.
+  bool truncated = 2;
 }
 
 // ForgeServiceRunResponse identifies the asynchronous forge job; its outcome

@@ -89,7 +89,10 @@ type agentAsk struct {
 	tag     string
 	project string
 	name    string // the project's
-	since   time.Time
+	// checkout is the commit an ask runs at, in a temporary checkout of
+	// its root's repository; "" for the root itself.
+	checkout string
+	since    time.Time
 }
 
 // asks are a plugin's starts or questions waiting for the user: one at a time.

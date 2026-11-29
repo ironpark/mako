@@ -45,6 +45,10 @@ message GitFile {
   int64 added = 4;
   int64 removed = 5;
   bool binary = 6;
+  // viewed is how a pull request's file stands with the reader on its
+  // forge: VIEWED, UNVIEWED, or DISMISSED (viewed, then changed by a push);
+  // "" where the forge does not tell (revision 58).
+  string viewed = 7;
 }
 
 // GitDiff asks for one file's hunks.
@@ -133,9 +137,15 @@ message GitRun {
   bool rebase = 12; // a pull rebases rather than fast-forwards
   bool force = 13; // a branch is deleted though not merged
   string tag = 14;
+  // branches are a stack's, bottom first, that a restack rebases each onto
+  // the one below it, the bottom onto branch (revision 58).
+  repeated string branches = 15;
 }
 
 // GitResult answers GitRun: what git printed.
 message GitResult {
   string output = 1;
+  // truncated says a pr_diff's output was cut at ForgeRun.max
+  // (revision 58).
+  bool truncated = 2;
 }

@@ -2153,7 +2153,12 @@ type AskAgentRequest struct {
 	// title is what the user is shown when asked, at most 200 bytes.
 	Title string `protobuf:"bytes,9,opt,name=title,proto3" json:"title,omitempty"`
 	// tag is the plugin's own, at most 512 bytes, given back in the event.
-	Tag           string `protobuf:"bytes,10,opt,name=tag,proto3" json:"tag,omitempty"`
+	Tag string `protobuf:"bytes,10,opt,name=tag,proto3" json:"tag,omitempty"`
+	// checkout is a commit of root's repository the agent runs at instead:
+	// a temporary checkout of it, detached, made before the run and removed
+	// after (revision 58). The commit must be there already, as pr_fetch
+	// leaves a pull request's head.
+	Checkout      string `protobuf:"bytes,11,opt,name=checkout,proto3" json:"checkout,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2254,6 +2259,13 @@ func (x *AskAgentRequest) GetTitle() string {
 func (x *AskAgentRequest) GetTag() string {
 	if x != nil {
 		return x.Tag
+	}
+	return ""
+}
+
+func (x *AskAgentRequest) GetCheckout() string {
+	if x != nil {
+		return x.Checkout
 	}
 	return ""
 }
@@ -2537,7 +2549,7 @@ const file_mako_plugin_v1_later_proto_rawDesc = "" +
 	"\aaskable\x18\b \x01(\bR\aaskable\x12\x16\n" +
 	"\x06reason\x18\t \x01(\tR\x06reason\x12%\n" +
 	"\x0ealways_allowed\x18\n" +
-	" \x01(\bR\ralwaysAllowed\"\x87\x02\n" +
+	" \x01(\bR\ralwaysAllowed\"\xa3\x02\n" +
 	"\x0fAskAgentRequest\x12\x14\n" +
 	"\x05agent\x18\x01 \x01(\tR\x05agent\x12\x18\n" +
 	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x18\n" +
@@ -2551,7 +2563,8 @@ const file_mako_plugin_v1_later_proto_rawDesc = "" +
 	"timeout_ms\x18\b \x01(\rR\ttimeoutMs\x12\x14\n" +
 	"\x05title\x18\t \x01(\tR\x05title\x12\x10\n" +
 	"\x03tag\x18\n" +
-	" \x01(\tR\x03tag\"G\n" +
+	" \x01(\tR\x03tag\x12\x1a\n" +
+	"\bcheckout\x18\v \x01(\tR\bcheckout\"G\n" +
 	"\x10AskAgentResponse\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x14\n" +

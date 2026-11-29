@@ -176,13 +176,28 @@ const gitTimeout = 2 * time.Minute
 // inRepo runs work on the repository at root, an absolute path, within
 // gitTimeout.
 func inRepo[T any](ctx context.Context, root string, work func(context.Context) (T, error)) (T, error) {
+	return inRepoWithin(ctx, root, gitTimeout, work)
+}
+
+// inRepoWithin runs work on the repository at root, an absolute path,
+// within timeout.
+func inRepoWithin[T any](ctx context.Context, root string, timeout time.Duration, work func(context.Context) (T, error)) (T, error) {
 	if err := absolute(root); err != nil {
 		var zero T
 		return zero, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	return work(ctx)
+}
+
+// opTimeout is how long a git or forge operation op is given: a stack's
+// moves, one after another, longer than one.
+func opTimeout(op string) time.Duration {
+	if op == protocol.GitOpRestack || op == protocol.ForgeOpMergeStack {
+		return gitstat.StackTimeout
+	}
+	return gitTimeout
 }
 
 func (d *Daemon) handleGitLog(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
@@ -259,7 +274,7 @@ func (d *Daemon) gitRunLocal(ctx context.Context, r *protocol.GitRun) (*protocol
 	if r.GetOp() == protocol.GitOpRemoveWT {
 		return d.removeWorktreeLocal(ctx, r)
 	}
-	return inRepo(ctx, r.GetRoot(), func(ctx context.Context) (*protocol.GitResult, error) {
+	return inRepoWithin(ctx, r.GetRoot(), opTimeout(r.GetOp()), func(ctx context.Context) (*protocol.GitResult, error) {
 		run := gitstat.Run
 		if r.GetOp() == protocol.GitOpPR {
 			// A pull request is opened through GitHub's CLI.
@@ -366,9 +381,15 @@ func (d *Daemon) handleGitHubRun(ctx context.Context, stream *transport.Stream, 
 }
 
 func (d *Daemon) forgeRunLocal(ctx context.Context, r *protocol.ForgeRun) (*protocol.GitResult, error) {
-	return inRepo(ctx, r.GetRoot(), func(ctx context.Context) (*protocol.GitResult, error) {
+	return inRepoWithin(ctx, r.GetRoot(), opTimeout(r.GetOp()), func(ctx context.Context) (*protocol.GitResult, error) {
 		out, err := forge.Run(ctx, r)
-		return &protocol.GitResult{Output: out}, err
+		res := &protocol.GitResult{Output: out}
+		if err == nil && r.GetOp() == protocol.ForgeOpDiff && r.GetMax() > 0 {
+			// Cut here, on the node serving it: a whole diff may not fit
+			// a reply across to a peer's asker.
+			res.Output, res.Truncated = forge.CutDiff(out, int(r.GetMax()))
+		}
+		return res, err
 	})
 }
 
