@@ -510,7 +510,14 @@ jobs:
           test -s SHA256SUMS
           cat SHA256SUMS
 
-          prev_tag="$(git -c versionsort.suffix=- tag --list 'v*' --sort=-v:refname | grep -Fxv "$TAG" | head -n 1 || true)"
+          case "$TAG" in
+            *-*)
+              prev_tag="$(git -c versionsort.suffix=- tag --merged HEAD --list 'v*' --sort=-v:refname | grep -Fxv "$TAG" | head -n 1 || true)"
+              ;;
+            *)
+              prev_tag="$(git -c versionsort.suffix=- tag --merged HEAD --list 'v*' --sort=-v:refname | grep -Fxv "$TAG" | grep -v -- '-' | head -n 1 || true)"
+              ;;
+          esac
           echo "prev_tag=${prev_tag:-<none>}"
           if [ -n "$prev_tag" ]; then
             {
@@ -647,7 +654,14 @@ jobs:
           ATTESTATION_URL: ${{ steps.attest.outputs.attestation-url }}
         run: |
           set -eu
-          prev_tag="$(git -c versionsort.suffix=- tag --list 'v*' --sort=-v:refname | grep -Fxv "$TAG" | head -n 1 || true)"
+          case "$TAG" in
+            *-*)
+              prev_tag="$(git -c versionsort.suffix=- tag --merged HEAD --list 'v*' --sort=-v:refname | grep -Fxv "$TAG" | head -n 1 || true)"
+              ;;
+            *)
+              prev_tag="$(git -c versionsort.suffix=- tag --merged HEAD --list 'v*' --sort=-v:refname | grep -Fxv "$TAG" | grep -v -- '-' | head -n 1 || true)"
+              ;;
+          esac
 
           api_args=(-f "tag_name=${TAG}" -f "target_commitish=${COMMIT_SHA}")
           if [ -n "$prev_tag" ]; then
