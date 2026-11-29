@@ -7,7 +7,7 @@ package dev.ironpark.mako.v2;
 
 /**
  * <pre>
- * SideQuestionAnswer answers AskSideQuestion (revision 57).
+ * SideQuestionAnswer answers AskSideQuestion (revision 59).
  * </pre>
  *
  * Protobuf type {@code mako.v2.SideQuestionAnswer}
@@ -279,7 +279,7 @@ public  final class SideQuestionAnswer extends
 
   /**
    * <pre>
-   * SideQuestionAnswer answers AskSideQuestion (revision 57).
+   * SideQuestionAnswer answers AskSideQuestion (revision 59).
    * </pre>
    *
    * Protobuf type {@code mako.v2.SideQuestionAnswer}

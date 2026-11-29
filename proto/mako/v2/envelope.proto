@@ -233,7 +233,7 @@ message Envelope {
     RepoTrust repo_trust = 178;
     RepoTrustInfo repo_trust_info = 179;
 
-    // Side questions (/btw) asked without interrupting a turn (revision 57).
+    // Side questions (/btw) asked without interrupting a turn (revision 59).
     AskSideQuestion ask_side_question = 180;
     SideQuestionAnswer side_question_answer = 181;
   }

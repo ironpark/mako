@@ -208,14 +208,14 @@ message RewindSession {
 
 // AskSideQuestion asks a quick side question (/btw) about a session without
 // interrupting an active turn or adding the exchange to the session's history
-// (revision 57).
+// (revision 59).
 message AskSideQuestion {
   string node_id = 1;
   string session_id = 2;
   string question = 3;
 }
 
-// SideQuestionAnswer answers AskSideQuestion (revision 57).
+// SideQuestionAnswer answers AskSideQuestion (revision 59).
 message SideQuestionAnswer {
   string question = 1;
   string answer = 2;

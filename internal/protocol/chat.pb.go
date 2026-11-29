@@ -1308,7 +1308,7 @@ func (x *RewindSession) GetUserTurnIndex() int32 {
 
 // AskSideQuestion asks a quick side question (/btw) about a session without
 // interrupting an active turn or adding the exchange to the session's history
-// (revision 57).
+// (revision 59).
 type AskSideQuestion struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
@@ -1369,7 +1369,7 @@ func (x *AskSideQuestion) GetQuestion() string {
 	return ""
 }
 
-// SideQuestionAnswer answers AskSideQuestion (revision 57).
+// SideQuestionAnswer answers AskSideQuestion (revision 59).
 type SideQuestionAnswer struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Question string                 `protobuf:"bytes,1,opt,name=question,proto3" json:"question,omitempty"`

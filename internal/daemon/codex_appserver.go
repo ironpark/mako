@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"os"
@@ -2269,7 +2270,7 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n c
 			switch p.Item.Type {
 			case "", "userMessage", "agentMessage", "reasoning":
 			default:
-				w.finish(errors.New("codex side question attempted tool execution (" + p.Item.Type + ")"))
+				w.finish(fmt.Errorf("%w (%s)", errCodexSideToolAttempt, p.Item.Type))
 				if c := b.currentClient(); c != nil {
 					turnID := cmp.Or(p.TurnID, w.getTurnID())
 					if turnID != "" {

@@ -1037,12 +1037,6 @@ func (s *Session) Send(text string, keys []byte) error {
 // (such as Enter) are written to the terminal.
 func (*Session) PasteGap(n int) time.Duration { return pasteGap(n) }
 
-// SendDirect pastes text and types keys directly into the terminal without
-// running recall first. Callers are responsible for verifying the screen state.
-func (s *Session) SendDirect(text string, keys []byte) error {
-	return s.send(text, keys)
-}
-
 // send is Send as typed, wherever the screen is.
 func (s *Session) send(text string, keys []byte) error {
 	if text != "" {

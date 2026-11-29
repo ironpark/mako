@@ -1788,7 +1788,7 @@ public interface EnvelopeOrBuilder extends
 
   /**
    * <pre>
-   * Side questions (/btw) asked without interrupting a turn (revision 57).
+   * Side questions (/btw) asked without interrupting a turn (revision 59).
    * </pre>
    *
    * <code>.mako.v2.AskSideQuestion ask_side_question = 180 [json_name = "askSideQuestion"];</code>
@@ -1797,7 +1797,7 @@ public interface EnvelopeOrBuilder extends
   boolean hasAskSideQuestion();
   /**
    * <pre>
-   * Side questions (/btw) asked without interrupting a turn (revision 57).
+   * Side questions (/btw) asked without interrupting a turn (revision 59).
    * </pre>
    *
    * <code>.mako.v2.AskSideQuestion ask_side_question = 180 [json_name = "askSideQuestion"];</code>

@@ -2109,7 +2109,7 @@ type Envelope_RepoTrustInfo struct {
 }
 
 type Envelope_AskSideQuestion struct {
-	// Side questions (/btw) asked without interrupting a turn (revision 57).
+	// Side questions (/btw) asked without interrupting a turn (revision 59).
 	AskSideQuestion *AskSideQuestion `protobuf:"bytes,180,opt,name=ask_side_question,json=askSideQuestion,proto3,oneof"`
 }
 

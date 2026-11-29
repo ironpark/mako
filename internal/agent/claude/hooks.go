@@ -3,6 +3,8 @@ package claude
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -185,6 +187,62 @@ func mergeSettings(l *agent.Launch, mutate func(doc map[string]any)) bool {
 	}
 	l.Command = append(l.Command, settingsFlag, string(settings))
 	return true
+}
+
+// mergeAllSettings updates every --settings JSON document in l.Command in
+// place, or appends a new --settings flag when none is present. Unlike
+// mergeSettings, it fails closed with an error if any --settings flag is
+// missing its value or cannot be read or parsed as a JSON object, ensuring
+// no unsanitized settings file can remain active on a zero-tool run.
+func mergeAllSettings(l *agent.Launch, mutate func(doc map[string]any)) error {
+	found := false
+	for i := 1; i < len(l.Command); i++ {
+		arg := l.Command[i]
+		if arg == "--" {
+			break
+		}
+		var raw string
+		inlineEq := false
+		switch {
+		case arg == settingsFlag:
+			if i+1 >= len(l.Command) {
+				return errors.New("claude: --settings requires a value")
+			}
+			raw = l.Command[i+1]
+		case strings.HasPrefix(arg, settingsFlag+"="):
+			raw = strings.TrimPrefix(arg, settingsFlag+"=")
+			inlineEq = true
+		default:
+			continue
+		}
+		doc, ok := loadSettingsJSON(raw, l.Env)
+		if !ok {
+			return fmt.Errorf("claude: cannot read or parse --settings %q for zero-tool run", raw)
+		}
+		mutate(doc)
+		merged, err := json.Marshal(doc)
+		if err != nil {
+			return fmt.Errorf("claude: marshal --settings: %w", err)
+		}
+		if inlineEq {
+			l.Command[i] = settingsFlag + "=" + string(merged)
+		} else {
+			l.Command[i+1] = string(merged)
+			i++
+		}
+		found = true
+	}
+	if found {
+		return nil
+	}
+	doc := map[string]any{}
+	mutate(doc)
+	settings, err := json.Marshal(doc)
+	if err != nil {
+		return fmt.Errorf("claude: marshal --settings: %w", err)
+	}
+	l.Command = append(l.Command, settingsFlag, string(settings))
+	return nil
 }
 
 func loadSettingsJSON(raw string, env map[string]string) (map[string]any, bool) {

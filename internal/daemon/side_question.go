@@ -61,6 +61,11 @@ func (g *sideQuestionGuard) acquire(sessionID string) (func(), bool) {
 	}, true
 }
 
+// errCodexSideToolAttempt signals that a Codex app-server side-question thread
+// attempted a tool call or approval request and was denied/interrupted. Callers
+// must return this error directly without falling back to the live PTY.
+var errCodexSideToolAttempt = errors.New("codex side question attempted tool execution")
+
 // testSideFallbackRunner lets unit tests intercept read-only one-shot fallback
 // runs without spawning an external agent binary.
 var testSideFallbackRunner func(ctx context.Context, agentName, project, prompt string) (string, error)
@@ -125,6 +130,9 @@ func (d *Daemon) askSideQuestion(ctx context.Context, req *protocol.AskSideQuest
 					Mode:     protocol.SideQuestionModeAppServer,
 				}, nil
 			}
+			if errors.Is(err, errCodexSideToolAttempt) {
+				return nil, err
+			}
 			if runCtx.Err() != nil {
 				return nil, runCtx.Err()
 			}
@@ -133,7 +141,9 @@ func (d *Daemon) askSideQuestion(ctx context.Context, req *protocol.AskSideQuest
 	}
 
 	// 2. Native terminal driver (/btw or /side overlay).
-	if running {
+	// Headless / ACP sessions have no interactive PTY screen and fall through
+	// directly to step 3 (read-only transcript fallback over .acp.jsonl).
+	if running && !s.IsHeadless() && d.acpBridge(sessionID) == nil {
 		if sq, ok := agents.As[agent.SideQuestion](agentName); ok {
 			ans, err := d.askSideQuestionNative(runCtx, s, sq, question)
 			if err != nil {
@@ -361,12 +371,15 @@ func (d *Daemon) verifySideQuestionSubmitSafe(s *session.Session, sq agent.SideQ
 	tail := strings.ToLower(strings.Join(lines[max(len(lines)-12, 0):], "\n"))
 	for _, blocked := range []string{
 		"do you want to proceed?",
+		"do you want to allow this connection?",
 		"waiting for permission",
 		"allow command?",
 		"enter to confirm",
 		"enter to select",
 		"enter to submit",
 		"tab amend",
+		"tab to amend",
+		"ctrl+e to explain",
 		"esc skip",
 		"do you trust the contents",
 		"keyboard:",
@@ -381,9 +394,11 @@ func (d *Daemon) verifySideQuestionSubmitSafe(s *session.Session, sq agent.SideQ
 func (d *Daemon) askSideQuestionFallback(ctx context.Context, sessionID string, info *protocol.SessionInfo, s *session.Session, hasLive bool, saved savedSession, hasSaved bool, question string) (string, error) {
 	parentSandbox := saved.Sandbox
 	if parentSandbox == "" && !hasSaved {
-		if cfgBox, err := d.configuredSandbox(info.GetAgent(), info.GetProfile()); err == nil {
-			parentSandbox = cfgBox
+		cfgBox, err := d.configuredSandbox(info.GetAgent(), info.GetProfile())
+		if err != nil {
+			return "", fmt.Errorf("resolve sandbox for side question fallback: %w", err)
 		}
+		parentSandbox = cfgBox
 	}
 	if parentSandbox != "" {
 		if err := sandbox.Supported(); err != nil {
@@ -485,7 +500,7 @@ func (d *Daemon) pickSideFallbackAgent(preferredAgent, preferredProfile string) 
 			continue
 		}
 		launch, err := agentspec.Resolve(c.name, c.profile, nil, nil, configured)
-		if err != nil || len(launch.Command) == 0 {
+		if err != nil || launch.IsACP() || len(launch.Command) == 0 {
 			continue
 		}
 		if _, ok := agents.Native(c.name, launch.Command[0]); !ok {
@@ -634,11 +649,11 @@ func (b *codexBridge) failSideWaiters(err error) {
 	b.mu.Unlock()
 }
 
-func (b *codexBridge) beginSideFork() (func(), error) {
+func (b *codexBridge) beginSideFork() (finish func(), finishLocked func(), err error) {
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()
-		return nil, errors.New("codex app-server: disconnected")
+		return nil, nil, errors.New("codex app-server: disconnected")
 	}
 	b.ensureInitLocked()
 	b.sideForking++
@@ -647,15 +662,20 @@ func (b *codexBridge) beginSideFork() (func(), error) {
 	}
 	b.mu.Unlock()
 
-	var once sync.Once
-	finish := func() {
-		once.Do(func() {
-			b.mu.Lock()
-			b.finishSideForkLocked()
-			b.mu.Unlock()
-		})
+	done := false
+	finishLocked = func() {
+		if done {
+			return
+		}
+		done = true
+		b.finishSideForkLocked()
 	}
-	return finish, nil
+	finish = func() {
+		b.mu.Lock()
+		finishLocked()
+		b.mu.Unlock()
+	}
+	return finish, finishLocked, nil
 }
 
 func (b *codexBridge) finishSideForkLocked() {
@@ -715,7 +735,7 @@ func (b *codexBridge) attachSideRequestHandler(client *codex.AppServerClient) {
 		if w == nil {
 			return false, nil, nil
 		}
-		w.finish(errors.New("codex side question attempted tool or approval request (" + method + ")"))
+		w.finish(fmt.Errorf("%w: tool or approval request (%s)", errCodexSideToolAttempt, method))
 		if turnID := w.getTurnID(); turnID != "" {
 			go func() {
 				ictx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -749,7 +769,7 @@ func (b *codexBridge) askSideQuestion(ctx context.Context, question string) (str
 		return "", err
 	}
 
-	finishFork, err := b.beginSideFork()
+	finishFork, finishForkLocked, err := b.beginSideFork()
 	if err != nil {
 		return "", err
 	}
@@ -782,7 +802,7 @@ func (b *codexBridge) askSideQuestion(ctx context.Context, question string) (str
 	waiter := newCodexSideWaiter()
 	b.mu.Lock()
 	if b.closed {
-		b.finishSideForkLocked()
+		finishForkLocked()
 		b.mu.Unlock()
 		return "", errors.New("codex app-server: disconnected")
 	}
@@ -792,7 +812,7 @@ func (b *codexBridge) askSideQuestion(ctx context.Context, question string) (str
 	}
 	b.ignored[sideTID] = true
 	b.sideWaiters[sideTID] = waiter
-	b.finishSideForkLocked()
+	finishForkLocked()
 	b.mu.Unlock()
 
 	completed := false

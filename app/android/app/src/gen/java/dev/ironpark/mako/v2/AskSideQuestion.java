@@ -9,7 +9,7 @@ package dev.ironpark.mako.v2;
  * <pre>
  * AskSideQuestion asks a quick side question (/btw) about a session without
  * interrupting an active turn or adding the exchange to the session's history
- * (revision 57).
+ * (revision 59).
  * </pre>
  *
  * Protobuf type {@code mako.v2.AskSideQuestion}
@@ -253,7 +253,7 @@ public  final class AskSideQuestion extends
    * <pre>
    * AskSideQuestion asks a quick side question (/btw) about a session without
    * interrupting an active turn or adding the exchange to the session's history
-   * (revision 57).
+   * (revision 59).
    * </pre>
    *
    * Protobuf type {@code mako.v2.AskSideQuestion}
