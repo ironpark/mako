@@ -210,71 +210,44 @@ var claudeNoToolsAllowedSettingsKeys = []string{
 	"outputStyle",
 }
 
-// sanitizeNoToolsSettings validates and rewrites every --settings JSON document
-// in l.Command using a strict allowlist of non-executing inference keys plus
-// disableAllHooks=true, or appends --settings {"disableAllHooks":true} when
-// none is present. It fails closed on missing values, unreadable/invalid JSON
-// (without echoing raw inline content that may contain secrets), or
-// command-bearing credential helper keys.
-func sanitizeNoToolsSettings(l *agent.Launch) error {
-	found := false
-	for i := 1; i < len(l.Command); i++ {
-		arg := l.Command[i]
-		if arg == "--" {
-			break
-		}
-		var raw string
-		inlineEq := false
-		switch {
-		case arg == settingsFlag:
-			if i+1 >= len(l.Command) {
-				return fmt.Errorf("claude: --settings at arg %d is missing a value", i)
-			}
-			raw = l.Command[i+1]
-		case strings.HasPrefix(arg, settingsFlag+"="):
-			raw = strings.TrimPrefix(arg, settingsFlag+"=")
-			inlineEq = true
-		default:
-			continue
-		}
-		doc, reason := loadSettingsJSONClassified(raw, l.Env)
+// claudeSettingsOperand captures a single --settings flag operand parsed during
+// the single-pass NoTools argv scan so value operands of other flags (such as
+// "--system-prompt --" or "--system-prompt --settings") are never re-parsed.
+type claudeSettingsOperand struct {
+	argIdx int
+	raw    string
+}
+
+// sanitizeNoToolsSettingsOperands validates and merges every --settings
+// operand collected during the single-pass NoTools argv parse into a single
+// sanitized JSON object containing only allowlisted pure inference keys plus
+// disableAllHooks=true. It fails closed on unreadable/invalid JSON (without
+// echoing raw inline content or paths) or command-bearing credential helpers.
+func sanitizeNoToolsSettingsOperands(operands []claudeSettingsOperand, env map[string]string) (string, error) {
+	sanitized := map[string]any{
+		"disableAllHooks": true,
+	}
+	for _, op := range operands {
+		doc, reason := loadSettingsJSONClassified(op.raw, env)
 		if reason != "" {
-			return fmt.Errorf("claude: --settings at arg %d failed validation (%s)", i, reason)
+			return "", fmt.Errorf("claude: --settings at arg %d failed validation (%s)", op.argIdx, reason)
 		}
 		for _, helperKey := range claudeCommandHelperSettingsKeys {
 			if v, ok := doc[helperKey]; ok && v != nil && v != "" {
-				return fmt.Errorf("claude: --settings at arg %d configures command-bearing credential helper %q, which cannot run in zero-tool mode", i, helperKey)
+				return "", fmt.Errorf("claude: --settings at arg %d configures command-bearing credential helper %q, which cannot run in zero-tool mode", op.argIdx, helperKey)
 			}
-		}
-		sanitized := map[string]any{
-			"disableAllHooks": true,
 		}
 		for _, allowedKey := range claudeNoToolsAllowedSettingsKeys {
 			if v, ok := doc[allowedKey]; ok {
 				sanitized[allowedKey] = v
 			}
 		}
-		merged, err := json.Marshal(sanitized)
-		if err != nil {
-			return fmt.Errorf("claude: --settings at arg %d could not be serialized", i)
-		}
-		if inlineEq {
-			l.Command[i] = settingsFlag + "=" + string(merged)
-		} else {
-			l.Command[i+1] = string(merged)
-			i++
-		}
-		found = true
 	}
-	if found {
-		return nil
-	}
-	settings, err := json.Marshal(map[string]any{"disableAllHooks": true})
+	merged, err := json.Marshal(sanitized)
 	if err != nil {
-		return fmt.Errorf("claude: marshal default --settings: %w", err)
+		return "", fmt.Errorf("claude: marshal sanitized --settings: %w", err)
 	}
-	l.Command = append(l.Command, settingsFlag, string(settings))
-	return nil
+	return string(merged), nil
 }
 
 func loadSettingsJSON(raw string, env map[string]string) (map[string]any, bool) {

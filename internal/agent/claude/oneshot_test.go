@@ -334,19 +334,43 @@ func TestPrepareOneShotNoToolsSettingsSanitizationAndFailClosed(t *testing.T) {
 		}
 		seenDocs = append(seenDocs, doc)
 	}
-	if len(seenDocs) != 2 {
-		t.Fatalf("expected 2 sanitized --settings docs, got %d in %q", len(seenDocs), lMulti.Command)
+	if len(seenDocs) != 1 {
+		t.Fatalf("expected 1 merged sanitized --settings doc, got %d in %q", len(seenDocs), lMulti.Command)
 	}
-	if seenDocs[0]["model"] != "claude-sonnet-4-6" || seenDocs[0]["alwaysThinkingEnabled"] != true || seenDocs[0]["effortLevel"] != "high" {
-		t.Fatalf("first sanitized doc lost safe inference keys: %v", seenDocs[0])
-	}
-	if seenDocs[1]["language"] != "en" || seenDocs[1]["fastMode"] != true || seenDocs[1]["outputStyle"] != "concise" {
-		t.Fatalf("second sanitized doc lost safe inference keys: %v", seenDocs[1])
+	merged := seenDocs[0]
+	if merged["model"] != "claude-sonnet-4-6" || merged["alwaysThinkingEnabled"] != true || merged["effortLevel"] != "high" ||
+		merged["language"] != "en" || merged["fastMode"] != true || merged["outputStyle"] != "concise" {
+		t.Fatalf("merged sanitized doc lost safe inference keys: %v", merged)
 	}
 
 	// 6. Multiple --settings flags where a later one is unreadable fails closed.
 	lMultiBad := agent.Launch{Command: []string{"claude", "--settings", s1, "--settings", filepath.Join(dir, "nope.json")}}
 	if _, err := a.PrepareOneShot(&lMultiBad, agent.OneShotRequest{Prompt: "hi", NoTools: true}, "", ""); err == nil {
 		t.Fatal("expected error when second --settings file is unreadable under NoTools")
+	}
+
+	// 7. Single-pass parsing: a literal "--" as the value of --system-prompt
+	// MUST NOT terminate --settings validation of a subsequent malformed --settings.
+	lDashPrompt := agent.Launch{Command: []string{"claude", "--system-prompt", "--", "--settings", "{invalid}"}}
+	if _, err := a.PrepareOneShot(&lDashPrompt, agent.OneShotRequest{Prompt: "hi", NoTools: true}, "", ""); err == nil {
+		t.Fatal("expected malformed --settings after '--system-prompt --' to fail closed")
+	}
+
+	// 8. Single-pass parsing: a literal "--settings" as the value of --system-prompt
+	// MUST NOT suppress appending the default --settings {"disableAllHooks":true}.
+	lSettingsPrompt := agent.Launch{Command: []string{"claude", "--system-prompt", "--settings"}}
+	if _, err := a.PrepareOneShot(&lSettingsPrompt, agent.OneShotRequest{Prompt: "hi", NoTools: true}, "", ""); err != nil {
+		t.Fatalf("PrepareOneShot('--system-prompt --settings'): %v", err)
+	}
+	// Verify --system-prompt kept its literal "--settings" operand AND a real
+	// --settings {"disableAllHooks":true} flag was still appended after it.
+	spIdx := slices.Index(lSettingsPrompt.Command, "--system-prompt")
+	if spIdx < 0 || spIdx+1 >= len(lSettingsPrompt.Command) || lSettingsPrompt.Command[spIdx+1] != "--settings" {
+		t.Fatalf("expected --system-prompt value '--settings' preserved in %q", lSettingsPrompt.Command)
+	}
+	rest := lSettingsPrompt.Command[spIdx+2:]
+	sIdx := slices.Index(rest, "--settings")
+	if sIdx < 0 || sIdx+1 >= len(rest) || rest[sIdx+1] != `{"disableAllHooks":true}` {
+		t.Fatalf("expected appended --settings {\"disableAllHooks\":true} after --system-prompt, got %q", lSettingsPrompt.Command)
 	}
 }

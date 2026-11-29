@@ -41,14 +41,15 @@ func (*Agent) WithPermission(l *agent.Launch, mode string) {
 // one-shot print mode.
 func (*Agent) SupportsNoToolsOneShot() bool { return true }
 
-// filterClaudeNoToolsArgs validates and rebuilds cmd for a zero-tool one-shot
-// run using an explicit allowlist of safe read-only inference options, while
-// stripping known interactive/session/tool flags that standard Mako Claude
-// profiles carry and rejecting unrecognized/ambiguous flags, "--", and
-// positional arguments.
-func filterClaudeNoToolsArgs(cmd []string) ([]string, error) {
+// filterClaudeNoToolsArgs validates and rebuilds cmd in a SINGLE pass for a
+// zero-tool one-shot run using an explicit allowlist of safe read-only
+// inference options, collecting all --settings operands directly (omitted from
+// out so argv is never scanned twice), stripping known interactive/session/tool
+// flags that standard Mako Claude profiles carry, and rejecting unrecognized or
+// disallowed flags, "--", and positional arguments.
+func filterClaudeNoToolsArgs(cmd []string) ([]string, []claudeSettingsOperand, error) {
 	if len(cmd) <= 1 {
-		return slices.Clone(cmd), nil
+		return slices.Clone(cmd), nil, nil
 	}
 	allowedValued := []string{
 		"--model",
@@ -57,7 +58,6 @@ func filterClaudeNoToolsArgs(cmd []string) ([]string, error) {
 		"--max-budget-usd",
 		"--system-prompt",
 		"--append-system-prompt",
-		"--settings",
 	}
 	allowedVariadic := []string{
 		"--betas",
@@ -92,16 +92,27 @@ func filterClaudeNoToolsArgs(cmd []string) ([]string, error) {
 
 	out := make([]string, 0, len(cmd))
 	out = append(out, cmd[0])
+	var settingsOps []claudeSettingsOperand
 	for i := 1; i < len(cmd); i++ {
 		arg := cmd[i]
 		if arg == "--" {
-			return nil, errors.New("claude: \"--\" and positional arguments are not permitted in zero-tool one-shot mode")
+			return nil, nil, errors.New("claude: \"--\" and positional arguments are not permitted in zero-tool one-shot mode")
 		}
 		if !strings.HasPrefix(arg, "-") {
-			return nil, fmt.Errorf("claude: positional argument at arg %d is not permitted in zero-tool one-shot mode", i)
+			return nil, nil, fmt.Errorf("claude: positional argument at arg %d is not permitted in zero-tool one-shot mode", i)
 		}
-		name, _, hasEq := strings.Cut(arg, "=")
+		name, val, hasEq := strings.Cut(arg, "=")
 		switch {
+		case name == settingsFlag:
+			if hasEq {
+				settingsOps = append(settingsOps, claudeSettingsOperand{argIdx: i, raw: val})
+				continue
+			}
+			if i+1 >= len(cmd) {
+				return nil, nil, fmt.Errorf("claude: --settings at arg %d is missing a value", i)
+			}
+			settingsOps = append(settingsOps, claudeSettingsOperand{argIdx: i, raw: cmd[i+1]})
+			i++
 		case slices.Contains(allowedBool, name):
 			out = append(out, arg)
 		case slices.Contains(allowedValued, name):
@@ -110,7 +121,7 @@ func filterClaudeNoToolsArgs(cmd []string) ([]string, error) {
 				continue
 			}
 			if i+1 >= len(cmd) {
-				return nil, fmt.Errorf("claude: flag %s requires a value", name)
+				return nil, nil, fmt.Errorf("claude: flag %s requires a value", name)
 			}
 			out = append(out, arg, cmd[i+1])
 			i++
@@ -124,7 +135,7 @@ func filterClaudeNoToolsArgs(cmd []string) ([]string, error) {
 				i++
 			}
 			if i < start {
-				return nil, fmt.Errorf("claude: flag %s requires at least one value", name)
+				return nil, nil, fmt.Errorf("claude: flag %s requires at least one value", name)
 			}
 			out = append(out, arg)
 			out = append(out, cmd[start:i+1]...)
@@ -148,28 +159,29 @@ func filterClaudeNoToolsArgs(cmd []string) ([]string, error) {
 			}
 			continue
 		default:
-			return nil, fmt.Errorf("claude: flag %s is not permitted in zero-tool one-shot mode", name)
+			return nil, nil, fmt.Errorf("claude: flag %s is not permitted in zero-tool one-shot mode", name)
 		}
 	}
-	return out, nil
+	return out, settingsOps, nil
 }
 
 // PrepareOneShot configures Claude Code for a single non-interactive print run.
 func (*Agent) PrepareOneShot(l *agent.Launch, req agent.OneShotRequest, _, _ string) (agent.OneShotPrepared, error) {
 	cmd := slices.Clone(l.Command)
 	if req.NoTools {
-		filtered, err := filterClaudeNoToolsArgs(cmd)
+		filtered, settingsOps, err := filterClaudeNoToolsArgs(cmd)
 		if err != nil {
 			return agent.OneShotPrepared{}, err
 		}
-		// Sanitize every caller-supplied --settings flag against the strict
-		// safe-key allowlist and fail closed on unreadable/invalid JSON or
-		// command-bearing credential helpers.
-		tmp := agent.Launch{Command: filtered, Env: l.Env}
-		if err := sanitizeNoToolsSettings(&tmp); err != nil {
+		// Sanitize and merge every collected --settings operand against the
+		// strict safe-key allowlist and fail closed on unreadable/invalid JSON
+		// or command-bearing credential helpers.
+		sanitizedSettings, err := sanitizeNoToolsSettingsOperands(settingsOps, l.Env)
+		if err != nil {
 			return agent.OneShotPrepared{}, err
 		}
-		cmd = append(tmp.Command,
+		cmd = append(filtered,
+			"--settings", sanitizedSettings,
 			"--print",
 			"--no-session-persistence",
 			"--tools", "",

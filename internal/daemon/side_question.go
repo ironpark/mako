@@ -357,7 +357,8 @@ func (d *Daemon) verifySideQuestionSubmitSafe(s *session.Session, sq agent.SideQ
 	if _, st := sq.SideQuestionParse(trimmed); st != agent.SideQuestionNone {
 		return errors.New("a side question overlay is already open")
 	}
-	if agent.ScreenShowsCompacting(trimmed) {
+	maskedLower := maskVerifiedComposerEchoLower(trimmed, submittedCmd)
+	if agent.ScreenShowsCompacting(maskedLower) {
 		return errors.New("the agent is compacting the conversation")
 	}
 	agentName := info.GetAgent()
@@ -378,8 +379,8 @@ func (d *Daemon) verifySideQuestionSubmitSafe(s *session.Session, sq agent.SideQ
 	if rc, ok := agents.As[agent.Recaller](agentName); ok && rc.Recall(trimmed) != nil {
 		return errors.New("cannot submit side question: another view is open over the main prompt")
 	}
-	lines := strings.Split(trimmed, "\n")
-	tail := stripEchoedSideCommandLower(lines[max(len(lines)-12, 0):], submittedCmd)
+	maskedLines := strings.Split(maskedLower, "\n")
+	tail := strings.Join(maskedLines[max(len(maskedLines)-12, 0):], "\n")
 	for _, blocked := range []string{
 		"do you want to proceed?",
 		"do you want to allow this connection?",
@@ -402,58 +403,202 @@ func (d *Daemon) verifySideQuestionSubmitSafe(s *session.Session, sq agent.SideQ
 	return nil
 }
 
-// stripEchoedSideCommandLower returns lines joined with "\n" in lowercase after
-// removing one occurrence of the echoed submittedCmd (single-line or wrapped
-// across consecutive lines) so a side question quoting a UI cue phrase cannot
-// trigger a false positive while any real dialog footer below stays intact.
-func stripEchoedSideCommandLower(lines []string, submittedCmd string) string {
-	lowerCmd := strings.ToLower(strings.TrimSpace(submittedCmd))
-	out := make([]string, len(lines))
-	for i, l := range lines {
-		out[i] = strings.ToLower(l)
+// isComposerBorderLine reports whether line is a horizontal rule or box border
+// that bounds the agent's composer box (e.g. "────────", "╭───╮", "╰───╯").
+func isComposerBorderLine(line string) bool {
+	s := strings.TrimSpace(line)
+	if s == "" {
+		return false
 	}
-	if lowerCmd == "" {
-		return strings.Join(out, "\n")
-	}
-	remaining := ""
-	consumed := false
-	for i, line := range out {
-		if !consumed && remaining == "" {
-			if idx := strings.Index(line, lowerCmd); idx >= 0 {
-				out[i] = line[:idx] + line[idx+len(lowerCmd):]
-				consumed = true
-				continue
+	borderCount := 0
+	for _, r := range s {
+		switch r {
+		case '─', '━', '═', '-', '╭', '╮', '╰', '╯', '┌', '┐', '└', '┘', '├', '┤', '┬', '┴', '┼', ' ':
+			if r != ' ' {
+				borderCount++
 			}
-			trimmed := strings.TrimLeft(line, " \t│❯›>")
-			trimmedEnd := strings.TrimSpace(trimmed)
-			if len(trimmedEnd) >= 5 &&
-				(strings.HasPrefix(trimmedEnd, "/btw ") || strings.HasPrefix(trimmedEnd, "/side ")) &&
-				strings.HasPrefix(lowerCmd, trimmedEnd) {
-				out[i] = line[:len(line)-len(trimmed)]
-				remaining = strings.TrimLeft(lowerCmd[len(trimmedEnd):], " ")
-				continue
-			}
-		} else if remaining != "" {
-			trimmed := strings.TrimSpace(strings.TrimLeft(line, " \t│"))
-			if trimmed != "" && strings.HasPrefix(remaining, trimmed) {
-				out[i] = ""
-				remaining = strings.TrimLeft(remaining[len(trimmed):], " ")
-				if remaining == "" {
-					consumed = true
-				}
-				continue
-			}
-			if idx := strings.Index(line, remaining); idx >= 0 {
-				out[i] = line[:idx] + line[idx+len(remaining):]
-				remaining = ""
-				consumed = true
-				continue
-			}
-			remaining = ""
-			consumed = true
+		default:
+			return false
 		}
 	}
-	return strings.Join(out, "\n")
+	return borderCount >= 3
+}
+
+// composerPromptInner locates a composer prompt glyph (❯, ›, or >) near the
+// start of line (after optional spaces and box-border characters) and returns
+// the byte span [start, end) of the editable text inside the composer on that
+// line. ok is false if line is not a composer prompt line.
+func composerPromptInner(line string) (start, end int, ok bool) {
+	i := 0
+	for i < len(line) {
+		switch {
+		case line[i] == ' ' || line[i] == '\t':
+			i++
+		case strings.HasPrefix(line[i:], "│"):
+			i += len("│")
+		case strings.HasPrefix(line[i:], "┃"):
+			i += len("┃")
+		default:
+			goto checkPrompt
+		}
+	}
+checkPrompt:
+	switch {
+	case strings.HasPrefix(line[i:], "❯"):
+		i += len("❯")
+	case strings.HasPrefix(line[i:], "›"):
+		i += len("›")
+	case strings.HasPrefix(line[i:], ">"):
+		i += len(">")
+	default:
+		return 0, 0, false
+	}
+	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+		i++
+	}
+	end = composerLineEnd(line)
+	if i > end {
+		return 0, 0, false
+	}
+	return i, end, true
+}
+
+// composerContinuationInner returns the byte span [start, end) of wrapped
+// composer content on a continuation line (after optional spaces and box-border
+// characters).
+func composerContinuationInner(line string) (start, end int) {
+	i := 0
+	for i < len(line) {
+		switch {
+		case line[i] == ' ' || line[i] == '\t':
+			i++
+		case strings.HasPrefix(line[i:], "│"):
+			i += len("│")
+		case strings.HasPrefix(line[i:], "┃"):
+			i += len("┃")
+		default:
+			goto done
+		}
+	}
+done:
+	end = composerLineEnd(line)
+	if i > end {
+		return end, end
+	}
+	return i, end
+}
+
+// composerLineEnd trims trailing whitespace and a right-hand box border
+// character (│/┃) from line and returns the resulting end byte offset.
+func composerLineEnd(line string) int {
+	end := len(line)
+	for end > 0 && (line[end-1] == ' ' || line[end-1] == '\t') {
+		end--
+	}
+	if strings.HasSuffix(line[:end], "│") {
+		end -= len("│")
+	} else if strings.HasSuffix(line[:end], "┃") {
+		end -= len("┃")
+	}
+	for end > 0 && (line[end-1] == ' ' || line[end-1] == '\t') {
+		end--
+	}
+	return end
+}
+
+// maskVerifiedComposerEchoLower returns screen in lowercase with ONLY the
+// verified, complete, composer-bounded echo of submittedCmd replaced by spaces.
+// If the complete command cannot be verified contiguously starting at an agent
+// prompt glyph (❯/›/>) inside the bottom composer region (without crossing any
+// border, blank line, or new prompt), it fails closed and masks nothing.
+func maskVerifiedComposerEchoLower(screen, submittedCmd string) string {
+	lowerScreen := strings.ToLower(screen)
+	target := strings.ToLower(strings.TrimSpace(submittedCmd))
+	if target == "" {
+		return lowerScreen
+	}
+	lines := strings.Split(lowerScreen, "\n")
+	regionStart := max(len(lines)-12, 0)
+
+	type span struct {
+		lineIdx int
+		start   int
+		end     int
+	}
+
+	// Search bottom-up in the bottom composer region for the active prompt line
+	// whose contiguous composer lines contain the complete submitted command.
+	for i := len(lines) - 1; i >= regionStart; i-- {
+		colStart, colEnd, ok := composerPromptInner(lines[i])
+		if !ok {
+			continue
+		}
+		seg := lines[i][colStart:colEnd]
+		if seg == "" {
+			continue
+		}
+
+		// Case 1: Complete command appears on the prompt line itself.
+		if strings.HasPrefix(seg, target) {
+			rest := seg[len(target):]
+			if rest == "" || rest[0] == ' ' || rest[0] == '\t' {
+				lines[i] = lines[i][:colStart] + strings.Repeat(" ", len(target)) + lines[i][colStart+len(target):]
+				return strings.Join(lines, "\n")
+			}
+			continue
+		}
+
+		// Case 2: Command wraps contiguously across subsequent composer lines.
+		if !strings.HasPrefix(target, seg) {
+			continue
+		}
+		spans := []span{{lineIdx: i, start: colStart, end: colStart + len(seg)}}
+		pos := len(seg)
+		matched := false
+		for j := i + 1; j < len(lines); j++ {
+			if isComposerBorderLine(lines[j]) {
+				break
+			}
+			if _, _, isPrompt := composerPromptInner(lines[j]); isPrompt {
+				break
+			}
+			cStart, cEnd := composerContinuationInner(lines[j])
+			cont := lines[j][cStart:cEnd]
+			if cont == "" {
+				break
+			}
+			if pos < len(target) && target[pos] == ' ' {
+				pos++
+			}
+			rem := target[pos:]
+			if rem == "" {
+				break
+			}
+			if strings.HasPrefix(cont, rem) {
+				after := cont[len(rem):]
+				if after == "" || after[0] == ' ' || after[0] == '\t' {
+					spans = append(spans, span{lineIdx: j, start: cStart, end: cStart + len(rem)})
+					matched = true
+				}
+				break
+			}
+			if strings.HasPrefix(rem, cont) {
+				spans = append(spans, span{lineIdx: j, start: cStart, end: cStart + len(cont)})
+				pos += len(cont)
+				continue
+			}
+			break
+		}
+		if matched {
+			for _, sp := range spans {
+				lines[sp.lineIdx] = lines[sp.lineIdx][:sp.start] + strings.Repeat(" ", sp.end-sp.start) + lines[sp.lineIdx][sp.end:]
+			}
+			return strings.Join(lines, "\n")
+		}
+	}
+
+	// Fail closed: complete composer-bounded echo was not verified; mask nothing.
+	return lowerScreen
 }
 
 func (d *Daemon) askSideQuestionFallback(ctx context.Context, sessionID string, info *protocol.SessionInfo, s *session.Session, hasLive bool, saved savedSession, hasSaved bool, question string) (string, error) {
@@ -944,11 +1089,16 @@ func (b *codexBridge) askSideQuestion(ctx context.Context, question string) (str
 
 	ephemeral := true
 	forked, err := client.ThreadFork(ctx, codex.ThreadForkParams{
-		ThreadID:              tid,
-		Ephemeral:             &ephemeral,
-		ExcludeTurns:          true,
-		ApprovalPolicy:        "untrusted",
-		Sandbox:               sandboxMode,
+		ThreadID:          tid,
+		Ephemeral:         &ephemeral,
+		ExcludeTurns:      true,
+		ApprovalPolicy:    "untrusted",
+		ApprovalsReviewer: "user",
+		Sandbox:           sandboxMode,
+		Config: map[string]any{
+			"mcp_servers": map[string]any{},
+			"web_search":  "disabled",
+		},
 		DeveloperInstructions: "Answer the user's brief side question (/btw) using only the existing conversation context. Do not invoke tools, MCP servers, shell commands, or modify files.",
 	})
 	if err != nil {
@@ -980,10 +1130,9 @@ func (b *codexBridge) askSideQuestion(ctx context.Context, question string) (str
 
 	completed := false
 	defer func() {
-		b.mu.Lock()
-		delete(b.sideWaiters, sideTID)
-		b.mu.Unlock()
-
+		// Keep b.sideWaiters[sideTID] registered until TurnInterrupt and
+		// ThreadUnsubscribe finish so ServerRequestHandler continues denying
+		// any late approval requests on the side thread during teardown.
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cleanupCancel()
 		if !completed {
@@ -997,6 +1146,7 @@ func (b *codexBridge) askSideQuestion(ctx context.Context, question string) (str
 		_ = client.ThreadUnsubscribe(cleanupCtx, sideTID)
 
 		b.mu.Lock()
+		delete(b.sideWaiters, sideTID)
 		delete(b.ignored, sideTID)
 		b.mu.Unlock()
 	}()

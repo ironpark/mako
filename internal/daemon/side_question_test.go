@@ -366,8 +366,14 @@ func TestAskSideQuestionCodexAppServerEphemeralFork(t *testing.T) {
 	if forkParams.Ephemeral == nil || !*forkParams.Ephemeral {
 		t.Fatalf("expected ephemeral=true on thread/fork, got %+v", forkParams)
 	}
-	if forkParams.ApprovalPolicy != "untrusted" || forkParams.Sandbox != "read-only" {
-		t.Fatalf("expected untrusted read-only fork, got policy=%q sandbox=%q", forkParams.ApprovalPolicy, forkParams.Sandbox)
+	if forkParams.ApprovalPolicy != "untrusted" || forkParams.ApprovalsReviewer != "user" || forkParams.Sandbox != "read-only" {
+		t.Fatalf("expected untrusted/user read-only fork, got policy=%q reviewer=%q sandbox=%q", forkParams.ApprovalPolicy, forkParams.ApprovalsReviewer, forkParams.Sandbox)
+	}
+	if forkParams.Config["web_search"] != "disabled" {
+		t.Fatalf("expected web_search=disabled in fork config, got %+v", forkParams.Config)
+	}
+	if mcps, ok := forkParams.Config["mcp_servers"].(map[string]any); !ok || len(mcps) != 0 {
+		t.Fatalf("expected empty mcp_servers map in fork config, got %+v", forkParams.Config)
 	}
 	if turnParams.ThreadID != "thread-side-ephemeral" {
 		t.Fatalf("turn/start threadId = %q, want thread-side-ephemeral", turnParams.ThreadID)
@@ -804,7 +810,12 @@ od -An -tx1 >> "$KEY_LOG"
 func TestAskSideQuestionACPOneShotAndFallback(t *testing.T) {
 	// 1. runAgentPromptWith(noTools: true) rejects ACP-configured agents with
 	// CodeUnsupported immediately after ResolveWith — before sandbox checks or
-	// sandbox-home creation.
+	// ACP sandbox-home creation.
+	t.Setenv("MAKO_HOME", t.TempDir())
+	_, acpSandboxHome, err := agentspec.ACPSandboxHomeEnv("claude")
+	if err != nil {
+		t.Fatalf("ACPSandboxHomeEnv: %v", err)
+	}
 	dACP, project := newACPTestDaemon(t, map[string]agentspec.Agent{
 		"claude": {
 			Protocol:   agentspec.ProtocolACP,
@@ -815,7 +826,7 @@ func TestAskSideQuestionACPOneShotAndFallback(t *testing.T) {
 			Profiles:   []agentspec.Profile{{Name: "fast"}},
 		},
 	})
-	_, err := dACP.runAgentPromptWith(t.Context(), &protocol.RunAgentPrompt{
+	_, err = dACP.runAgentPromptWith(t.Context(), &protocol.RunAgentPrompt{
 		Agent:   "claude",
 		Project: project,
 		Prompt:  "answer without tools",
@@ -830,8 +841,8 @@ func TestAskSideQuestionACPOneShotAndFallback(t *testing.T) {
 	if !errors.As(err, &ce) || ce.Code != protocol.CodeUnsupported {
 		t.Fatalf("ACP noTools one-shot err = %v, want CodeUnsupported", err)
 	}
-	if _, statErr := os.Stat(filepath.Join(dACP.dir, "sandbox-home")); !os.IsNotExist(statErr) {
-		t.Fatalf("expected ACP+NoTools rejection before sandbox-home creation, statErr=%v", statErr)
+	if _, statErr := os.Stat(acpSandboxHome); !os.IsNotExist(statErr) {
+		t.Fatalf("expected ACP+NoTools rejection before creating %q, statErr=%v", acpSandboxHome, statErr)
 	}
 
 	// 2. pickSideFallbackAgent skips ACP-configured agents and profiles.
@@ -1112,17 +1123,13 @@ cat >> "$TYPED_LOG"
 				// Intentionally register bridge WITHOUT draining wsClient.Notifications()
 				// to prove the lossless interceptor handles side-thread events even
 				// when the UI notification channel is completely full.
-				d.sessionMu.Lock()
+				d.codexMu.Lock()
 				if d.codexBridges == nil {
 					d.codexBridges = map[string]*codexBridge{}
 				}
 				d.codexBridges[s.ID()] = b
-				d.sessionMu.Unlock()
-				t.Cleanup(func() {
-					d.sessionMu.Lock()
-					delete(d.codexBridges, s.ID())
-					d.sessionMu.Unlock()
-				})
+				d.codexMu.Unlock()
+				t.Cleanup(func() { d.removeCodexBridge(s.ID(), b) })
 			} else {
 				d.attachCodexBridge(s, b)
 			}
@@ -1383,4 +1390,132 @@ func TestVerifySideQuestionSubmitSafeClaudePermissionCues(t *testing.T) {
 			t.Fatal("verifySideQuestionSubmitSafe allowed real dialog footer when composer also mentioned the cue")
 		}
 	})
+
+	// 3. Partial / unverified echo (crossing a composer border or mismatched
+	// continuation) MUST fail closed and mask NOTHING so a dialog footer is kept.
+	t.Run("partial_unverified_echo_with_footer_refused", func(t *testing.T) {
+		cmd := "/btw what does Ctrl+E to explain do?"
+		screenContent := "✻ Pondering… (5s · esc to interrupt)\n" +
+			"────────────────────────────────────────────────\n" +
+			"❯ /btw what does\n" +
+			"────────────────────────────────────────────────\n" +
+			"  Ctrl+E to explain\n"
+		s := startScreen(t, "claude-cue-partial", screenContent, "Ctrl+E to explain")
+		if err := d.verifySideQuestionSubmitSafe(s, sq, cmd); err == nil {
+			t.Fatal("verifySideQuestionSubmitSafe masked an unverified partial echo across border")
+		}
+	})
+
+	// 4. Compacting cue inside verified composer echo succeeds, while a genuine
+	// external compacting status line outside the composer still refuses.
+	t.Run("composer_compacting_question_allowed", func(t *testing.T) {
+		cmd := "/btw What does compacting mean?"
+		screenContent := "✻ Pondering… (5s · esc to interrupt)\n" +
+			"────────────────────────────────────────────────\n" +
+			"❯ " + cmd + "\n" +
+			"────────────────────────────────────────────────\n" +
+			"  ? for shortcuts\n"
+		s := startScreen(t, "claude-cue-compact-ok", screenContent, "compacting mean?")
+		if err := d.verifySideQuestionSubmitSafe(s, sq, cmd); err != nil {
+			t.Fatalf("verifySideQuestionSubmitSafe falsely rejected compacting question in composer: %v", err)
+		}
+	})
+
+	t.Run("composer_compacting_question_with_external_compacting_refused", func(t *testing.T) {
+		cmd := "/btw What does compacting mean?"
+		screenContent := "✻ Compacting conversation…\n" +
+			"────────────────────────────────────────────────\n" +
+			"❯ " + cmd + "\n" +
+			"────────────────────────────────────────────────\n" +
+			"  ? for shortcuts\n"
+		s := startScreen(t, "claude-cue-compact-real", screenContent, "Compacting conversation")
+		if err := d.verifySideQuestionSubmitSafe(s, sq, cmd); err == nil {
+			t.Fatal("verifySideQuestionSubmitSafe allowed submission while external Compacting status line was visible")
+		}
+	})
+}
+
+func TestCodexBridgeLateServerRequestDeniedDuringCleanup(t *testing.T) {
+	// Proves b.sideWaiters[sideTID] stays registered until AFTER TurnInterrupt
+	// and ThreadUnsubscribe complete, so late approval ServerRequests arriving
+	// during teardown are still actively denied with JSON-RPC error -32000.
+	denied := make(chan int, 1)
+	mock := startMockCodexWSServer(t, func(id json.RawMessage, method string, params json.RawMessage, reply func(any)) {
+		if method == "" && string(id) == "88" {
+			// Client's error reply to our late ServerRequest!
+			return
+		}
+		switch method {
+		case "thread/fork":
+			reply(map[string]any{
+				"id": id,
+				"result": map[string]any{
+					"thread": map[string]any{"id": "thread-side-cleanup", "ephemeral": true},
+				},
+			})
+		case "turn/start":
+			reply(map[string]any{
+				"id": id,
+				"result": map[string]any{
+					"turn": map[string]any{"id": "side-turn-cleanup", "status": "inProgress"},
+				},
+			})
+		case "turn/interrupt":
+			// While TurnInterrupt is in flight (during defer cleanup), send a
+			// late approval ServerRequest on the side thread.
+			reply(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      88,
+				"method":  "item/commandExecution/requestApproval",
+				"params":  map[string]any{"threadId": "thread-side-cleanup"},
+			})
+			time.Sleep(40 * time.Millisecond)
+			reply(map[string]any{"id": id, "result": map[string]any{}})
+		case "thread/unsubscribe":
+			reply(map[string]any{"id": id, "result": map[string]any{}})
+		}
+	})
+
+	wsClient, err := codex.DialAppServerWS(t.Context(), mock.wsURL(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := newCodexBridge(t.Context(), "codex-late-req", wsClient, nil, nil, nil)
+	b.setThread("thread-main", true)
+	t.Cleanup(b.Close)
+
+	// Wrap the ServerRequestHandler to observe whether the late request during
+	// TurnInterrupt was still matched and denied by b.sideWaiters.
+	b.attachSideRequestHandler(wsClient)
+	wsClient.SetServerRequestHandler(func(reqID json.RawMessage, method string, params json.RawMessage) (bool, any, *codex.RPCError) {
+		tid := extractCodexThreadID(params)
+		w := b.sideWaiter(tid)
+		if w == nil {
+			return false, nil, nil
+		}
+		select {
+		case denied <- -32000:
+		default:
+		}
+		return true, nil, &codex.RPCError{Code: -32000, Message: "denied"}
+	})
+
+	cctx, cancel := context.WithTimeout(t.Context(), 80*time.Millisecond)
+	defer cancel()
+	_, err = b.askSideQuestion(cctx, "slow question")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected DeadlineExceeded, got %v", err)
+	}
+	select {
+	case code := <-denied:
+		if code != -32000 {
+			t.Fatalf("unexpected deny code %d", code)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("late ServerRequest during TurnInterrupt/ThreadUnsubscribe was NOT denied (sideWaiters cleared too early)")
+	}
+	// After askSideQuestion returns (cleanup finished), waiter must be removed.
+	if b.sideWaiter("thread-side-cleanup") != nil {
+		t.Fatal("expected sideWaiters entry deleted after cleanup completed")
+	}
 }
