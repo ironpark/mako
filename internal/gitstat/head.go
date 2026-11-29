@@ -15,7 +15,10 @@ import (
 // its HEAD file alone so it is cheap to ask for often: the short hash when
 // HEAD is detached, "" outside a repository.
 func Branch(dir string) string {
-	gitDir, _ := findGitDir(dir)
+	gitDir, _, _, ok := trustedGitDirs(dir)
+	if !ok {
+		return ""
+	}
 	return branchOf(gitDir)
 }
 
@@ -30,10 +33,10 @@ func Head(dir string) (branch, repo, owner, remote string) {
 		return "", "", "", ""
 	}
 	common := commonDir(gitDir)
-	var url string
-	if filepath.Clean(common) == filepath.Clean(gitDir) || registered(gitDir, common, top) {
-		url = originURL(common)
+	if !trustedGitDir(gitDir, common, top) {
+		return "", repoOf(gitDir, common, top), "", ""
 	}
+	url := originURL(common)
 	return branchOf(gitDir), repoOf(gitDir, common, top), urlOwner(url), urlRemote(url)
 }
 
@@ -186,20 +189,71 @@ func repoOf(gitDir, common, top string) string {
 }
 
 // trustedGitDirs resolves the git directory, common git directory, and work
-// tree top for dir. Whenever common differs from gitDir, the common
-// repository must list top back as a registered linked work tree so a
-// crafted .git or commondir file cannot redirect reads into another
-// repository.
+// tree top for dir. A symlinked .git, a .git folder with an external
+// commondir, or a .git file that is neither a registered linked worktree nor
+// a submodule pointing back to top is rejected so a crafted .git or commondir
+// file cannot redirect reads into another repository.
 func trustedGitDirs(dir string) (gitDir, common, top string, ok bool) {
 	gitDir, top = findGitDir(dir)
 	if gitDir == "" {
 		return "", "", "", false
 	}
 	common = commonDir(gitDir)
-	if filepath.Clean(common) != filepath.Clean(gitDir) && !registered(gitDir, common, top) {
+	if !trustedGitDir(gitDir, common, top) {
 		return "", "", "", false
 	}
 	return gitDir, common, top, true
+}
+
+func trustedGitDir(gitDir, common, top string) bool {
+	fi, err := os.Lstat(filepath.Join(top, ".git"))
+	if err != nil || fi.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	same := filepath.Clean(common) == filepath.Clean(gitDir)
+	if fi.IsDir() {
+		return same
+	}
+	if !fi.Mode().IsRegular() {
+		return false
+	}
+	if !same {
+		return registered(gitDir, common, top)
+	}
+	return registeredSubmodule(gitDir, top)
+}
+
+// registeredSubmodule reports whether gitDir is a real git directory whose
+// own config names top back via core.worktree, as git submodule records one.
+// Rejecting symlinks on gitDir and its config prevents a crafted .git file
+// pointing at another repository's .git or bare repository from passing.
+func registeredSubmodule(gitDir, top string) bool {
+	gdi, err := os.Lstat(gitDir)
+	if err != nil || gdi.Mode()&os.ModeSymlink != 0 || !gdi.IsDir() {
+		return false
+	}
+	cfgPath := filepath.Join(gitDir, "config")
+	cfi, err := os.Lstat(cfgPath)
+	if err != nil || cfi.Mode()&os.ModeSymlink != 0 || !cfi.Mode().IsRegular() {
+		return false
+	}
+	cfg := configAtFile(cfgPath)
+	if cfg == nil {
+		return false
+	}
+	wt := strings.TrimSpace(cfg.Raw.Section("core").Option("worktree"))
+	if wt == "" {
+		return false
+	}
+	if !filepath.IsAbs(wt) {
+		wt = filepath.Join(gitDir, wt)
+	}
+	want, err := os.Stat(top)
+	if err != nil {
+		return false
+	}
+	got, err := os.Stat(wt)
+	return err == nil && os.SameFile(want, got)
 }
 
 // registered reports whether the repository whose git directory is common

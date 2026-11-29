@@ -436,8 +436,17 @@ func branchHeadLookups(root, branch, baseOwner string, remoteOwner func(root, re
 		// branch name without restricting to the base remote's owner.
 		add(branch, "")
 	case mergeOwner != "" && !strings.EqualFold(mergeOwner, baseOwner):
-		add(mergeBranch, mergeOwner)
-		add(branch, "")
+		// A stacked fork branch (e.g. feat/part2 tracking origin/feat/part1)
+		// that already has its own remote-tracking ref queries its own branch
+		// first so the parent branch's PR does not shadow it; an unpushed
+		// renamed local branch still queries its tracked fork branch first.
+		if len(gitstat.RemoteTrackingRemotes(root, branch)) > 0 {
+			add(branch, "")
+			add(mergeBranch, mergeOwner)
+		} else {
+			add(mergeBranch, mergeOwner)
+			add(branch, "")
+		}
 	default:
 		add(branch, "")
 		add(mergeBranch, mergeOwner)
@@ -447,7 +456,7 @@ func branchHeadLookups(root, branch, baseOwner string, remoteOwner func(root, re
 
 // isRemoteDefaultBranch reports whether branch is remote's default/integration
 // branch (main/master or the branch named by refs/remotes/<remote>/HEAD, falling
-// back to origin/HEAD when remote has no HEAD symref of its own).
+// back to origin/HEAD and upstream/HEAD when remote has no HEAD symref of its own).
 func isRemoteDefaultBranch(root, remote, branch string) bool {
 	if branch == "" {
 		return false
@@ -460,6 +469,11 @@ func isRemoteDefaultBranch(root, remote, branch string) bool {
 	}
 	if remote != "origin" {
 		if def := gitstat.RemoteDefaultBranch(root, "origin"); def != "" && branch == def {
+			return true
+		}
+	}
+	if remote != "upstream" {
+		if def := gitstat.RemoteDefaultBranch(root, "upstream"); def != "" && branch == def {
 			return true
 		}
 	}

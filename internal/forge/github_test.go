@@ -2,9 +2,13 @@ package forge
 
 import (
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ironpark/mako/internal/protocol"
 )
 
 // A GitHub repository is found as gh finds it: the remote set-default
@@ -84,5 +88,87 @@ func TestPullRef(t *testing.T) {
 		if _, ok := pullRef(r); ok {
 			t.Errorf("%q read as a pull request", r)
 		}
+	}
+}
+
+func TestBranchHeadLookupsUpstreamDefaultAndStackedFork(t *testing.T) {
+	repo, runGit := initForgeWorktreeRepo(t)
+	runGit(repo, "remote", "add", "origin", "https://github.com/me/mako.git")
+	runGit(repo, "remote", "add", "upstream", "https://github.com/upstream-org/mako.git")
+	headSHA := runGit(repo, "rev-parse", "HEAD")
+
+	// Fork-as-origin with non-main default branch defined on upstream/HEAD -> develop.
+	runGit(repo, "update-ref", "refs/remotes/upstream/develop", headSHA)
+	runGit(repo, "symbolic-ref", "refs/remotes/upstream/HEAD", "refs/remotes/upstream/develop")
+	runGit(repo, "update-ref", "refs/remotes/origin/develop", headSHA)
+
+	wtFromForkDevelop := filepath.Join(t.TempDir(), "wt-develop")
+	runGit(repo, "worktree", "add", "-q", "-b", "feat/from-develop", wtFromForkDevelop, "origin/develop")
+
+	if !isRemoteDefaultBranch(wtFromForkDevelop, "origin", "develop") {
+		t.Fatal("isRemoteDefaultBranch(origin, develop) = false, want true via upstream/HEAD")
+	}
+	if got, want := branchHeadLookups(wtFromForkDevelop, "feat/from-develop", "upstream-org", gitHubRemoteOwner),
+		[]headLookup{{head: "feat/from-develop", explicitOwner: ""}}; !slices.Equal(got, want) {
+		t.Fatalf("upstream/HEAD develop lookups = %+v, want %+v", got, want)
+	}
+
+	// Stacked fork branch feat/part2 tracking origin/feat/part1 where feat/part2
+	// has been pushed (refs/remotes/origin/feat/part2 exists).
+	runGit(repo, "update-ref", "refs/remotes/origin/feat/part1", headSHA)
+	runGit(repo, "update-ref", "refs/remotes/origin/feat/part2", headSHA)
+	wtStacked := filepath.Join(t.TempDir(), "wt-stacked")
+	runGit(repo, "worktree", "add", "-q", "-b", "feat/part2", wtStacked, "origin/feat/part1")
+
+	if got, want := branchHeadLookups(wtStacked, "feat/part2", "upstream-org", gitHubRemoteOwner),
+		[]headLookup{
+			{head: "feat/part2", explicitOwner: ""},
+			{head: "feat/part1", explicitOwner: "me"},
+		}; !slices.Equal(got, want) {
+		t.Fatalf("stacked fork lookups = %+v, want %+v", got, want)
+	}
+
+	// Unpushed renamed local branch tracking origin/feat/part1 still prefers feat/part1.
+	wtRenamed := filepath.Join(t.TempDir(), "wt-renamed")
+	runGit(repo, "worktree", "add", "-q", "-b", "local-part1", wtRenamed, "origin/feat/part1")
+	if got, want := branchHeadLookups(wtRenamed, "local-part1", "upstream-org", gitHubRemoteOwner),
+		[]headLookup{
+			{head: "feat/part1", explicitOwner: "me"},
+			{head: "local-part1", explicitOwner: ""},
+		}; !slices.Equal(got, want) {
+		t.Fatalf("unpushed renamed fork lookups = %+v, want %+v", got, want)
+	}
+
+	// End-to-end PR detection verifies feat/part1's PR does not shadow feat/part2's PR,
+	// develop's PR does not shadow feat/from-develop's PR, and local-part1 still finds feat/part1.
+	api := &fakeBranchPRAPI{
+		viewer: "me",
+		byHead: map[string][]item{
+			"develop":           {prItem(100, "develop", "OPEN", "me", true)},
+			"feat/from-develop": {prItem(101, "feat/from-develop", "OPEN", "me", true)},
+			"feat/part1":        {prItem(201, "feat/part1", "OPEN", "me", true)},
+			"feat/part2":        {prItem(202, "feat/part2", "OPEN", "me", true)},
+		},
+	}
+	setupFakeGitHub(t, api)
+
+	for _, tc := range []struct {
+		name    string
+		root    string
+		wantNum int64
+	}{
+		{name: "upstream_head_develop", root: wtFromForkDevelop, wantNum: 101},
+		{name: "stacked_fork_part2", root: wtStacked, wantNum: 202},
+		{name: "unpushed_renamed_fork_part1", root: wtRenamed, wantNum: 201},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := List(t.Context(), &protocol.ForgeList{Root: tc.root, Kind: protocol.ForgePR, Current: true})
+			if err != nil {
+				t.Fatalf("List: %v", err)
+			}
+			if len(res.GetItems()) != 1 || res.GetItems()[0].GetNumber() != tc.wantNum {
+				t.Fatalf("got items %+v, want #%d", res.GetItems(), tc.wantNum)
+			}
+		})
 	}
 }

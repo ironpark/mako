@@ -448,6 +448,59 @@ func TestUntrustedGitPointersBlockedInConfigAndRefs(t *testing.T) {
 		t.Fatalf("linked RemoteTrackingRemotes(packed) = %v, want [origin]", got)
 	}
 
+	// Legitimate bare repository target for .git pointer tests.
+	bare := filepath.Join(t.TempDir(), "victim-bare.git")
+	if out, err := Git(t.Context(), root, "clone", "--bare", "-q", root, bare); err != nil {
+		t.Fatalf("git clone --bare: %v %s", err, out)
+	}
+	if out, err := Git(t.Context(), bare, "config", "remote.origin.url", "https://github.com/octocat/Bare-Victim.git"); err != nil {
+		t.Fatalf("bare config origin.url: %v %s", err, out)
+	}
+	if out, err := Git(t.Context(), bare, "config", "remote.pushDefault", "origin"); err != nil {
+		t.Fatalf("bare config pushDefault: %v %s", err, out)
+	}
+	if out, err := Git(t.Context(), bare, "update-ref", "refs/remotes/fork/feat/loose", sha); err != nil {
+		t.Fatalf("bare update-ref loose: %v %s", err, out)
+	}
+	if out, err := Git(t.Context(), bare, "update-ref", "refs/remotes/origin/feat/packed", sha); err != nil {
+		t.Fatalf("bare update-ref packed: %v %s", err, out)
+	}
+	if out, err := Git(t.Context(), bare, "pack-refs", "--all"); err != nil {
+		t.Fatalf("bare pack-refs: %v %s", err, out)
+	}
+	if out, err := Git(t.Context(), bare, "update-ref", "refs/remotes/origin/main", sha); err != nil {
+		t.Fatalf("bare update-ref main: %v %s", err, out)
+	}
+	if out, err := Git(t.Context(), bare, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"); err != nil {
+		t.Fatalf("bare symbolic-ref: %v %s", err, out)
+	}
+
+	// Legitimate submodule (gitdir file with bidirectional core.worktree) still works.
+	subMod := filepath.Join(root, "submod")
+	subGitDir := filepath.Join(root, ".git", "modules", "submod")
+	if err := os.MkdirAll(subMod, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(subGitDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, subMod, ".git", "gitdir: ../.git/modules/submod\n")
+	write(t, subGitDir, "HEAD", "ref: refs/heads/sub-main\n")
+	write(t, subGitDir, "config", "[core]\n\tworktree = ../../../submod\n[remote \"origin\"]\n\turl = https://github.com/octocat/SubMod.git\n")
+	if got := FetchURL(subMod); got != "https://github.com/octocat/SubMod.git" {
+		t.Fatalf("submodule FetchURL = %q, want SubMod URL", got)
+	}
+	if got := Branch(subMod); got != "sub-main" {
+		t.Fatalf("submodule Branch = %q, want sub-main", got)
+	}
+	if br, _, owner, remote := Head(subMod); br != "sub-main" || owner != "github.com/octocat" || remote != "github.com/octocat/submod" {
+		t.Fatalf("submodule Head = (%q, _, %q, %q)", br, owner, remote)
+	}
+	wantSub, _ := filepath.EvalSymlinks(subMod)
+	if got := WorkTreeRoot(subMod); got != wantSub {
+		t.Fatalf("submodule WorkTreeRoot = %q, want %q", got, wantSub)
+	}
+
 	gitDir := filepath.Join(root, ".git", "worktrees", "linked")
 
 	// 1. Crafted .git file naming another repo's linked worktree gitdir.
@@ -468,14 +521,34 @@ func TestUntrustedGitPointersBlockedInConfigAndRefs(t *testing.T) {
 	write(t, folder, ".git/commondir", filepath.Join(root, ".git")+"\n")
 	write(t, folder, ".git/config.worktree", "[remote]\n\tpushDefault = evil\n")
 
-	dirs := []string{spoof, fake, folder}
-	// 4. Symlink to the legitimate linked worktree's .git file.
+	// 4. Crafted .git file pointing directly to a victim main repo's .git directory (common == gitDir).
+	spoofMain := t.TempDir()
+	write(t, spoofMain, ".git", "gitdir: "+filepath.Join(root, ".git")+"\n")
+
+	// 5. Crafted .git file pointing directly to a victim bare repository (common == gitDir).
+	spoofBare := t.TempDir()
+	write(t, spoofBare, ".git", "gitdir: "+bare+"\n")
+
+	// 6. Crafted .git file pointing to a victim's legitimate submodule gitdir (core.worktree points elsewhere).
+	spoofSub := t.TempDir()
+	write(t, spoofSub, ".git", "gitdir: "+subGitDir+"\n")
+
+	dirs := []string{spoof, fake, folder, spoofMain, spoofBare, spoofSub}
+	// 7. Symlink to the legitimate linked worktree's .git file.
 	link := t.TempDir()
 	if err := os.Symlink(filepath.Join(linked, ".git"), filepath.Join(link, ".git")); err == nil {
 		dirs = append(dirs, link)
 	}
+	// 8. Symlink directly to the victim main repo's .git directory.
+	linkMain := t.TempDir()
+	if err := os.Symlink(filepath.Join(root, ".git"), filepath.Join(linkMain, ".git")); err == nil {
+		dirs = append(dirs, linkMain)
+	}
 
 	for _, dir := range dirs {
+		if got := Branch(dir); got != "" {
+			t.Errorf("Branch(%s) = %q, want empty", dir, got)
+		}
 		if got := Config(dir, "remote", "", "pushDefault"); got != "" {
 			t.Errorf("Config(%s, pushDefault) = %q, want empty", dir, got)
 		}
@@ -500,8 +573,8 @@ func TestUntrustedGitPointersBlockedInConfigAndRefs(t *testing.T) {
 		if got := WorkTreeRoot(dir); got != "" {
 			t.Errorf("WorkTreeRoot(%s) = %q, want empty", dir, got)
 		}
-		if _, _, owner, remote := Head(dir); owner != "" || remote != "" {
-			t.Errorf("Head(%s) leaked owner=%q remote=%q", dir, owner, remote)
+		if br, _, owner, remote := Head(dir); br != "" || owner != "" || remote != "" {
+			t.Errorf("Head(%s) leaked branch=%q owner=%q remote=%q", dir, br, owner, remote)
 		}
 	}
 }
