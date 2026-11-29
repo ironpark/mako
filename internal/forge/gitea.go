@@ -42,7 +42,8 @@ func (g *gitea) name() string { return g.flavor }
 // ops leaves out what the API cannot do: run a workflow again, cancel it,
 // or give its logs.
 func (g *gitea) ops() []string {
-	return []string{protocol.ForgeOpCheckout, protocol.ForgeOpFetchPR, protocol.ForgeOpComment, protocol.ForgeOpReview}
+	return []string{protocol.ForgeOpCheckout, protocol.ForgeOpFetchPR, protocol.ForgeOpComment, protocol.ForgeOpReview,
+		protocol.ForgeOpBase, protocol.ForgeOpMerge, protocol.ForgeOpMergeStack, protocol.ForgeOpDiff}
 }
 
 // hostClient asks the forges, a read asked again by the ETag it was
@@ -531,6 +532,12 @@ func (g *gitea) run(ctx context.Context, r *protocol.ForgeRun) (string, error) {
 	case protocol.ForgeOpFetchPR:
 		pr, err := g.fetchHead(ctx, r.GetRoot(), n)
 		return pr.Head.SHA, err
+	case protocol.ForgeOpBase:
+		return "", g.api(ctx, http.MethodPatch, fmt.Sprintf("/pulls/%d", n), map[string]string{"base": r.GetBase()}, nil)
+	case protocol.ForgeOpMerge:
+		return "", g.api(ctx, http.MethodPost, fmt.Sprintf("/pulls/%d/merge", n), map[string]string{"Do": r.GetMethod()}, nil)
+	case protocol.ForgeOpDiff:
+		return g.diff(ctx, r.GetRoot(), n)
 	}
 	return "", fmt.Errorf("%s's API cannot do %s", g.flavor, r.GetOp())
 }

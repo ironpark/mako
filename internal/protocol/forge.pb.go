@@ -746,18 +746,27 @@ func (x *ForgeCheck) GetUrl() string {
 // ForgeRun acts on a repository on its forge. The reply is a git_result,
 // what the forge said.
 type ForgeRun struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
-	Root          string                 `protobuf:"bytes,2,opt,name=root,proto3" json:"root,omitempty"`
-	Op            string                 `protobuf:"bytes,3,opt,name=op,proto3" json:"op,omitempty"`
-	Number        int64                  `protobuf:"varint,4,opt,name=number,proto3" json:"number,omitempty"` // the pull request, issue or run acted on
-	Title         string                 `protobuf:"bytes,5,opt,name=title,proto3" json:"title,omitempty"`
-	Body          string                 `protobuf:"bytes,6,opt,name=body,proto3" json:"body,omitempty"`
-	Base          string                 `protobuf:"bytes,7,opt,name=base,proto3" json:"base,omitempty"` // a new pull request's base branch
-	Draft         bool                   `protobuf:"varint,8,opt,name=draft,proto3" json:"draft,omitempty"`
-	Review        string                 `protobuf:"bytes,9,opt,name=review,proto3" json:"review,omitempty"`   // approve, request_changes or comment
-	Kind          string                 `protobuf:"bytes,10,opt,name=kind,proto3" json:"kind,omitempty"`      // pr or issue, which a comment goes on
-	Failed        bool                   `protobuf:"varint,11,opt,name=failed,proto3" json:"failed,omitempty"` // a run is run again for its failed jobs only
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	NodeId string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	Root   string                 `protobuf:"bytes,2,opt,name=root,proto3" json:"root,omitempty"`
+	Op     string                 `protobuf:"bytes,3,opt,name=op,proto3" json:"op,omitempty"`
+	Number int64                  `protobuf:"varint,4,opt,name=number,proto3" json:"number,omitempty"` // the pull request, issue or run acted on
+	Title  string                 `protobuf:"bytes,5,opt,name=title,proto3" json:"title,omitempty"`
+	Body   string                 `protobuf:"bytes,6,opt,name=body,proto3" json:"body,omitempty"`
+	Base   string                 `protobuf:"bytes,7,opt,name=base,proto3" json:"base,omitempty"` // a new pull request's base branch
+	Draft  bool                   `protobuf:"varint,8,opt,name=draft,proto3" json:"draft,omitempty"`
+	Review string                 `protobuf:"bytes,9,opt,name=review,proto3" json:"review,omitempty"`   // approve, request_changes or comment
+	Kind   string                 `protobuf:"bytes,10,opt,name=kind,proto3" json:"kind,omitempty"`      // pr or issue, which a comment goes on
+	Failed bool                   `protobuf:"varint,11,opt,name=failed,proto3" json:"failed,omitempty"` // a run is run again for its failed jobs only
+	// paths are the files of pull request number a file_viewed or
+	// file_unviewed marks (revision 58).
+	Paths []string `protobuf:"bytes,12,rep,name=paths,proto3" json:"paths,omitempty"`
+	// method is how pr_merge and stack_merge merge: merge, squash or rebase.
+	Method string `protobuf:"bytes,13,opt,name=method,proto3" json:"method,omitempty"`
+	// numbers are a stack_merge's pull requests, bottom first: each merged
+	// into the bottom's base in turn, those above it moved onto that base
+	// first (revision 58).
+	Numbers       []int64 `protobuf:"varint,14,rep,packed,name=numbers,proto3" json:"numbers,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -869,6 +878,27 @@ func (x *ForgeRun) GetFailed() bool {
 	return false
 }
 
+func (x *ForgeRun) GetPaths() []string {
+	if x != nil {
+		return x.Paths
+	}
+	return nil
+}
+
+func (x *ForgeRun) GetMethod() string {
+	if x != nil {
+		return x.Method
+	}
+	return ""
+}
+
+func (x *ForgeRun) GetNumbers() []int64 {
+	if x != nil {
+		return x.Numbers
+	}
+	return nil
+}
+
 var File_mako_v2_forge_proto protoreflect.FileDescriptor
 
 const file_mako_v2_forge_proto_rawDesc = "" +
@@ -940,7 +970,7 @@ const file_mako_v2_forge_proto_rawDesc = "" +
 	"\n" +
 	"conclusion\x18\x04 \x01(\tR\n" +
 	"conclusion\x12\x10\n" +
-	"\x03url\x18\x05 \x01(\tR\x03url\"\xf7\x01\n" +
+	"\x03url\x18\x05 \x01(\tR\x03url\"\xbf\x02\n" +
 	"\bForgeRun\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
 	"\x04root\x18\x02 \x01(\tR\x04root\x12\x0e\n" +
@@ -953,7 +983,10 @@ const file_mako_v2_forge_proto_rawDesc = "" +
 	"\x06review\x18\t \x01(\tR\x06review\x12\x12\n" +
 	"\x04kind\x18\n" +
 	" \x01(\tR\x04kind\x12\x16\n" +
-	"\x06failed\x18\v \x01(\bR\x06failedB,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
+	"\x06failed\x18\v \x01(\bR\x06failed\x12\x14\n" +
+	"\x05paths\x18\f \x03(\tR\x05paths\x12\x16\n" +
+	"\x06method\x18\r \x01(\tR\x06method\x12\x18\n" +
+	"\anumbers\x18\x0e \x03(\x03R\anumbersB,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
 
 var (
 	file_mako_v2_forge_proto_rawDescOnce sync.Once

@@ -29,7 +29,14 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = 57
+const Revision = 58
+
+// RevisionForgeReview adds what reviewing a pull request takes: a pull
+// request's files' viewed state (GitFile.viewed) and the forge operations
+// file_viewed and file_unviewed; stacked pull requests' pr_base, pr_merge
+// and stack_merge (ForgeRun.method and numbers), and the git operation
+// restack (GitRun.branches); and pr_diff, a pull request's change whole.
+const RevisionForgeReview = 58
 
 // RevisionSourceControl merges the forge's tab into the source control tab,
 // the bundled mako-git plugin's block: PluginOpen kinds new_session and

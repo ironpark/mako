@@ -155,4 +155,104 @@ public interface ForgeRunOrBuilder extends
    * @return The failed.
    */
   boolean getFailed();
+
+  /**
+   * <pre>
+   * paths are the files of pull request number a file_viewed or
+   * file_unviewed marks (revision 58).
+   * </pre>
+   *
+   * <code>repeated string paths = 12 [json_name = "paths"];</code>
+   * @return A list containing the paths.
+   */
+  java.util.List<java.lang.String>
+      getPathsList();
+  /**
+   * <pre>
+   * paths are the files of pull request number a file_viewed or
+   * file_unviewed marks (revision 58).
+   * </pre>
+   *
+   * <code>repeated string paths = 12 [json_name = "paths"];</code>
+   * @return The count of paths.
+   */
+  int getPathsCount();
+  /**
+   * <pre>
+   * paths are the files of pull request number a file_viewed or
+   * file_unviewed marks (revision 58).
+   * </pre>
+   *
+   * <code>repeated string paths = 12 [json_name = "paths"];</code>
+   * @param index The index of the element to return.
+   * @return The paths at the given index.
+   */
+  java.lang.String getPaths(int index);
+  /**
+   * <pre>
+   * paths are the files of pull request number a file_viewed or
+   * file_unviewed marks (revision 58).
+   * </pre>
+   *
+   * <code>repeated string paths = 12 [json_name = "paths"];</code>
+   * @param index The index of the element to return.
+   * @return The paths at the given index.
+   */
+  com.google.protobuf.ByteString
+      getPathsBytes(int index);
+
+  /**
+   * <pre>
+   * method is how pr_merge and stack_merge merge: merge, squash or rebase.
+   * </pre>
+   *
+   * <code>string method = 13 [json_name = "method"];</code>
+   * @return The method.
+   */
+  java.lang.String getMethod();
+  /**
+   * <pre>
+   * method is how pr_merge and stack_merge merge: merge, squash or rebase.
+   * </pre>
+   *
+   * <code>string method = 13 [json_name = "method"];</code>
+   * @return The bytes for method.
+   */
+  com.google.protobuf.ByteString
+      getMethodBytes();
+
+  /**
+   * <pre>
+   * numbers are a stack_merge's pull requests, bottom first: each merged
+   * into the bottom's base in turn, those above it moved onto that base
+   * first (revision 58).
+   * </pre>
+   *
+   * <code>repeated int64 numbers = 14 [json_name = "numbers"];</code>
+   * @return A list containing the numbers.
+   */
+  java.util.List<java.lang.Long> getNumbersList();
+  /**
+   * <pre>
+   * numbers are a stack_merge's pull requests, bottom first: each merged
+   * into the bottom's base in turn, those above it moved onto that base
+   * first (revision 58).
+   * </pre>
+   *
+   * <code>repeated int64 numbers = 14 [json_name = "numbers"];</code>
+   * @return The count of numbers.
+   */
+  int getNumbersCount();
+  /**
+   * <pre>
+   * numbers are a stack_merge's pull requests, bottom first: each merged
+   * into the bottom's base in turn, those above it moved onto that base
+   * first (revision 58).
+   * </pre>
+   *
+   * <code>repeated int64 numbers = 14 [json_name = "numbers"];</code>
+   * @param index The index of the element to return.
+   * @return The numbers at the given index.
+   */
+  long getNumbers(int index);
 }

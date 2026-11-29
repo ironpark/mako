@@ -19,6 +19,7 @@ export function hostApi(call) {
       list: (req) => call("forge.list", req),
       view: (req) => call("forge.view", req),
       run: (req) => call("forge.run", req),
+      diff: (req) => call("forge.diff", req),
     }),
     log: Object.freeze({
       write: (req) => call("log.write", req),

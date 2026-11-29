@@ -892,6 +892,7 @@ export function createActions(mako) {
       const req = { op: d.op };
       if (d.paths) req.paths = d.paths;
       if (d.branch) req.branch = d.branch;
+      if (Array.isArray(d.branches)) req.branches = d.branches;
       if (d.commit) req.commit = d.commit;
       if (d.stash !== undefined) req.stash = Number(d.stash) || 0;
       if (d.force) req.force = true;
@@ -937,6 +938,12 @@ export function createActions(mako) {
         s.amend = false;
         s.skip = {};
       }
+      if (ev.op === "restack") {
+        // The pull requests of the branches moved say so once read again.
+        s.itemForce = true;
+        s.listForce = true;
+        s.stackPrs = null;
+      }
     }
     s.fingerprint = "";
     mako.blocks.reload("panel", scopeKey);
@@ -946,5 +953,13 @@ export function createActions(mako) {
     if (Object.prototype.hasOwnProperty.call(on, name)) throw new Error(`handler ${name} twice`);
     on[name] = h;
   }
-  return { on, handleGitDone, handleForgeDone: forge.handleForgeDone, openCommand: forge.openCommand };
+  return {
+    on,
+    handleGitDone,
+    handleForgeDone: forge.handleForgeDone,
+    openCommand: forge.openCommand,
+    handleAgentAnswered: forge.handleAgentAnswered,
+    handleAgentAskFailed: forge.handleAgentAskFailed,
+    handleAgentAskStarted: forge.handleAgentAskStarted,
+  };
 }

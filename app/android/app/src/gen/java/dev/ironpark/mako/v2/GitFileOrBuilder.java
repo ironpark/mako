@@ -87,4 +87,28 @@ public interface GitFileOrBuilder extends
    * @return The binary.
    */
   boolean getBinary();
+
+  /**
+   * <pre>
+   * viewed is how a pull request's file stands with the reader on its
+   * forge: VIEWED, UNVIEWED, or DISMISSED (viewed, then changed by a push);
+   * "" where the forge does not tell (revision 58).
+   * </pre>
+   *
+   * <code>string viewed = 7 [json_name = "viewed"];</code>
+   * @return The viewed.
+   */
+  java.lang.String getViewed();
+  /**
+   * <pre>
+   * viewed is how a pull request's file stands with the reader on its
+   * forge: VIEWED, UNVIEWED, or DISMISSED (viewed, then changed by a push);
+   * "" where the forge does not tell (revision 58).
+   * </pre>
+   *
+   * <code>string viewed = 7 [json_name = "viewed"];</code>
+   * @return The bytes for viewed.
+   */
+  com.google.protobuf.ByteString
+      getViewedBytes();
 }

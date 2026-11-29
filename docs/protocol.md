@@ -840,6 +840,7 @@ leaves the commits out.
 | `checkout`, `branch` | Check out `branch`, or create it at `commit` (HEAD when empty) and check it out. |
 | `track` | Check out the remote `branch` (`origin/name`) as a local branch tracking it. |
 | `delete_branch`, `merge_branch`, `rebase` | Delete `branch` (unmerged too with `force`), merge it into the branch checked out, or rebase that branch onto it. |
+| `restack` | Rebase a stack of branches, `branches` bottom first, each onto the one below it and the bottom onto `branch` (a remote's branch, as `origin/main`, is fetched first). Each takes only its own commits, those since where it forked from the one below as that was before (its fork point by the reflog, else their merge base). With `force` the branches that moved are pushed to their upstreams with `--force-with-lease`. The branch checked out is checked out again; a conflict leaves the rebase under way and says which branch it stopped at, for `continue` or `abort`, after which a `restack` again does the rest (revision 58). |
 | `discard_hunk` | Undo `hunk` in `paths[0]`, as the diff showed it. |
 | `discard_files` | Put `paths` back as HEAD has them; files HEAD lacks are deleted. |
 | `ignore` | Add `paths` to the root's `.gitignore`, anchored. |
@@ -924,6 +925,10 @@ A run's `number` is its ID. `forge_run` operations (`op`):
 | `review` | Review pull request `number`: `review` `approve`, `request_changes` or `comment`, with `body`. |
 | `run_rerun`, `run_cancel` | Run `number` again, only its failed jobs with `failed`; or cancel it. GitHub only. |
 | `run_log` | Reply with the logs of run `number`'s failed steps, their last 256 KiB. GitHub only. |
+| `pr_diff` | Reply with pull request `number`'s change whole, as a unified diff (revision 58). |
+| `file_viewed`, `file_unviewed` | Mark `paths` of pull request `number` viewed by the reader, or not, as the forge's own "Viewed" box does. A `forge_detail`'s files say how each stands in `viewed`: `VIEWED`, `UNVIEWED`, or `DISMISSED`, viewed and then changed by a push. GitHub only (revision 58). |
+| `pr_base`, `pr_merge` | Move pull request `number` onto `base`, or merge it as `method` says: `merge`, `squash` or `rebase` (revision 58). |
+| `stack_merge` | Merge a stack of pull requests, `numbers` bottom first, as `method` says: each moved onto the bottom's base first, so that merging the one below, whose branch it was on, leaves it whole, then merged, its merge asked again for a few seconds while the forge sees to the move. One merged already is passed over; it stops at the first the forge will not merge, and replies with what it did (revision 58). |
 
 On a Forgejo or Gitea a run has no jobs, a pull request in a list no
 checks, and a draft is one titled `WIP:`.

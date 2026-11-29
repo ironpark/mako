@@ -28,6 +28,7 @@ public  final class GitRun extends
     hunk_ = emptyProtobufList();
     commit_ = "";
     tag_ = "";
+    branches_ = emptyProtobufList();
   }
   private int bitField0_;
   public static final int NODE_ID_FIELD_NUMBER = 1;
@@ -751,6 +752,144 @@ public  final class GitRun extends
     checkByteStringIsUtf8(value);
     tag_ = value.toStringUtf8();
 
+  }
+
+  public static final int BRANCHES_FIELD_NUMBER = 15;
+  private com.google.protobuf.Internal.ProtobufList<java.lang.String> branches_;
+  /**
+   * <pre>
+   * branches are a stack's, bottom first, that a restack rebases each onto
+   * the one below it, the bottom onto branch (revision 58).
+   * </pre>
+   *
+   * <code>repeated string branches = 15 [json_name = "branches"];</code>
+   * @return A list containing the branches.
+   */
+  @java.lang.Override
+  public java.util.List<java.lang.String> getBranchesList() {
+    return branches_;
+  }
+  /**
+   * <pre>
+   * branches are a stack's, bottom first, that a restack rebases each onto
+   * the one below it, the bottom onto branch (revision 58).
+   * </pre>
+   *
+   * <code>repeated string branches = 15 [json_name = "branches"];</code>
+   * @return The count of branches.
+   */
+  @java.lang.Override
+  public int getBranchesCount() {
+    return branches_.size();
+  }
+  /**
+   * <pre>
+   * branches are a stack's, bottom first, that a restack rebases each onto
+   * the one below it, the bottom onto branch (revision 58).
+   * </pre>
+   *
+   * <code>repeated string branches = 15 [json_name = "branches"];</code>
+   * @param index The index of the element to return.
+   * @return The branches at the given index.
+   */
+  @java.lang.Override
+  public java.lang.String getBranches(int index) {
+    return branches_.get(index);
+  }
+  /**
+   * <pre>
+   * branches are a stack's, bottom first, that a restack rebases each onto
+   * the one below it, the bottom onto branch (revision 58).
+   * </pre>
+   *
+   * <code>repeated string branches = 15 [json_name = "branches"];</code>
+   * @param index The index of the value to return.
+   * @return The bytes of the branches at the given index.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getBranchesBytes(int index) {
+    return com.google.protobuf.ByteString.copyFromUtf8(
+        branches_.get(index));
+  }
+  private void ensureBranchesIsMutable() {
+    com.google.protobuf.Internal.ProtobufList<java.lang.String> tmp =
+        branches_;  if (!tmp.isModifiable()) {
+      branches_ =
+          com.google.protobuf.GeneratedMessageLite.mutableCopy(tmp);
+     }
+  }
+  /**
+   * <pre>
+   * branches are a stack's, bottom first, that a restack rebases each onto
+   * the one below it, the bottom onto branch (revision 58).
+   * </pre>
+   *
+   * <code>repeated string branches = 15 [json_name = "branches"];</code>
+   * @param index The index to set the value at.
+   * @param value The branches to set.
+   */
+  private void setBranches(
+      int index, java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+    ensureBranchesIsMutable();
+    branches_.set(index, value);
+  }
+  /**
+   * <pre>
+   * branches are a stack's, bottom first, that a restack rebases each onto
+   * the one below it, the bottom onto branch (revision 58).
+   * </pre>
+   *
+   * <code>repeated string branches = 15 [json_name = "branches"];</code>
+   * @param value The branches to add.
+   */
+  private void addBranches(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+    ensureBranchesIsMutable();
+    branches_.add(value);
+  }
+  /**
+   * <pre>
+   * branches are a stack's, bottom first, that a restack rebases each onto
+   * the one below it, the bottom onto branch (revision 58).
+   * </pre>
+   *
+   * <code>repeated string branches = 15 [json_name = "branches"];</code>
+   * @param values The branches to add.
+   */
+  private void addAllBranches(
+      java.lang.Iterable<java.lang.String> values) {
+    ensureBranchesIsMutable();
+    com.google.protobuf.AbstractMessageLite.addAll(
+        values, branches_);
+  }
+  /**
+   * <pre>
+   * branches are a stack's, bottom first, that a restack rebases each onto
+   * the one below it, the bottom onto branch (revision 58).
+   * </pre>
+   *
+   * <code>repeated string branches = 15 [json_name = "branches"];</code>
+   */
+  private void clearBranches() {
+    branches_ = emptyProtobufList();
+  }
+  /**
+   * <pre>
+   * branches are a stack's, bottom first, that a restack rebases each onto
+   * the one below it, the bottom onto branch (revision 58).
+   * </pre>
+   *
+   * <code>repeated string branches = 15 [json_name = "branches"];</code>
+   * @param value The bytes of the branches to add.
+   */
+  private void addBranchesBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    ensureBranchesIsMutable();
+    branches_.add(value.toStringUtf8());
   }
 
   public static dev.ironpark.mako.v2.GitRun parseFrom(
@@ -1606,6 +1745,143 @@ public  final class GitRun extends
       return this;
     }
 
+    /**
+     * <pre>
+     * branches are a stack's, bottom first, that a restack rebases each onto
+     * the one below it, the bottom onto branch (revision 58).
+     * </pre>
+     *
+     * <code>repeated string branches = 15 [json_name = "branches"];</code>
+     * @return A list containing the branches.
+     */
+    @java.lang.Override
+    public java.util.List<java.lang.String>
+        getBranchesList() {
+      return java.util.Collections.unmodifiableList(
+          instance.getBranchesList());
+    }
+    /**
+     * <pre>
+     * branches are a stack's, bottom first, that a restack rebases each onto
+     * the one below it, the bottom onto branch (revision 58).
+     * </pre>
+     *
+     * <code>repeated string branches = 15 [json_name = "branches"];</code>
+     * @return The count of branches.
+     */
+    @java.lang.Override
+    public int getBranchesCount() {
+      return instance.getBranchesCount();
+    }
+    /**
+     * <pre>
+     * branches are a stack's, bottom first, that a restack rebases each onto
+     * the one below it, the bottom onto branch (revision 58).
+     * </pre>
+     *
+     * <code>repeated string branches = 15 [json_name = "branches"];</code>
+     * @param index The index of the element to return.
+     * @return The branches at the given index.
+     */
+    @java.lang.Override
+    public java.lang.String getBranches(int index) {
+      return instance.getBranches(index);
+    }
+    /**
+     * <pre>
+     * branches are a stack's, bottom first, that a restack rebases each onto
+     * the one below it, the bottom onto branch (revision 58).
+     * </pre>
+     *
+     * <code>repeated string branches = 15 [json_name = "branches"];</code>
+     * @param index The index of the value to return.
+     * @return The bytes of the branches at the given index.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getBranchesBytes(int index) {
+      return instance.getBranchesBytes(index);
+    }
+    /**
+     * <pre>
+     * branches are a stack's, bottom first, that a restack rebases each onto
+     * the one below it, the bottom onto branch (revision 58).
+     * </pre>
+     *
+     * <code>repeated string branches = 15 [json_name = "branches"];</code>
+     * @param index The index to set the value at.
+     * @param value The branches to set.
+     * @return This builder for chaining.
+     */
+    public Builder setBranches(
+        int index, java.lang.String value) {
+      copyOnWrite();
+      instance.setBranches(index, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * branches are a stack's, bottom first, that a restack rebases each onto
+     * the one below it, the bottom onto branch (revision 58).
+     * </pre>
+     *
+     * <code>repeated string branches = 15 [json_name = "branches"];</code>
+     * @param value The branches to add.
+     * @return This builder for chaining.
+     */
+    public Builder addBranches(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.addBranches(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * branches are a stack's, bottom first, that a restack rebases each onto
+     * the one below it, the bottom onto branch (revision 58).
+     * </pre>
+     *
+     * <code>repeated string branches = 15 [json_name = "branches"];</code>
+     * @param values The branches to add.
+     * @return This builder for chaining.
+     */
+    public Builder addAllBranches(
+        java.lang.Iterable<java.lang.String> values) {
+      copyOnWrite();
+      instance.addAllBranches(values);
+      return this;
+    }
+    /**
+     * <pre>
+     * branches are a stack's, bottom first, that a restack rebases each onto
+     * the one below it, the bottom onto branch (revision 58).
+     * </pre>
+     *
+     * <code>repeated string branches = 15 [json_name = "branches"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearBranches() {
+      copyOnWrite();
+      instance.clearBranches();
+      return this;
+    }
+    /**
+     * <pre>
+     * branches are a stack's, bottom first, that a restack rebases each onto
+     * the one below it, the bottom onto branch (revision 58).
+     * </pre>
+     *
+     * <code>repeated string branches = 15 [json_name = "branches"];</code>
+     * @param value The bytes of the branches to add.
+     * @return This builder for chaining.
+     */
+    public Builder addBranchesBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.addBranchesBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.GitRun)
   }
   @java.lang.Override
@@ -1638,11 +1914,12 @@ public  final class GitRun extends
             "rebase_",
             "force_",
             "tag_",
+            "branches_",
           };
           java.lang.String info =
-              "\u0000\u000e\u0000\u0001\u0001\u000e\u000e\u0000\u0002\u0000\u0001\u0208\u0002\u0208" +
+              "\u0000\u000f\u0000\u0001\u0001\u000f\u000f\u0000\u0003\u0000\u0001\u0208\u0002\u0208" +
               "\u0003\u0208\u0004\u0208\u0005\u021a\u0006\u0007\u0007\u0208\b\u001b\t\u1009\u0000" +
-              "\n\u0208\u000b\u0002\f\u0007\r\u0007\u000e\u0208";
+              "\n\u0208\u000b\u0002\f\u0007\r\u0007\u000e\u0208\u000f\u021a";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

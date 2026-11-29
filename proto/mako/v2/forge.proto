@@ -130,4 +130,13 @@ message ForgeRun {
   string review = 9; // approve, request_changes or comment
   string kind = 10; // pr or issue, which a comment goes on
   bool failed = 11; // a run is run again for its failed jobs only
+  // paths are the files of pull request number a file_viewed or
+  // file_unviewed marks (revision 58).
+  repeated string paths = 12;
+  // method is how pr_merge and stack_merge merge: merge, squash or rebase.
+  string method = 13;
+  // numbers are a stack_merge's pull requests, bottom first: each merged
+  // into the bottom's base in turn, those above it moved onto that base
+  // first (revision 58).
+  repeated int64 numbers = 14;
 }

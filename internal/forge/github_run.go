@@ -45,8 +45,56 @@ func (g *github) run(ctx context.Context, r *protocol.ForgeRun) (string, error) 
 		return "", g.rest(ctx, http.MethodPost, g.path(fmt.Sprintf("/actions/runs/%d/cancel", n)), nil, nil)
 	case protocol.ForgeOpFailedLogs:
 		return g.failedLogs(ctx, n)
+	case protocol.ForgeOpViewed, protocol.ForgeOpUnviewed:
+		return "", g.markViewed(ctx, n, r.GetPaths(), r.GetOp() == protocol.ForgeOpViewed)
+	case protocol.ForgeOpBase:
+		return "", g.rest(ctx, http.MethodPatch, g.path(fmt.Sprintf("/pulls/%d", n)), map[string]string{"base": r.GetBase()}, nil)
+	case protocol.ForgeOpMerge:
+		var m struct {
+			Message string `json:"message"`
+		}
+		err := g.rest(ctx, http.MethodPut, g.path(fmt.Sprintf("/pulls/%d/merge", n)), map[string]string{"merge_method": r.GetMethod()}, &m)
+		return m.Message, err
+	case protocol.ForgeOpDiff:
+		return g.diff(ctx, root, n)
 	}
 	return "", fmt.Errorf("unknown forge operation %q", r.GetOp())
+}
+
+// markViewed marks paths of pull request n viewed by the reader, or not,
+// as GitHub's "Viewed" box of a file does: in one request, a mutation of
+// each path's.
+func (g *github) markViewed(ctx context.Context, n int64, paths []string, viewed bool) error {
+	var pr struct {
+		Repository struct {
+			PullRequest *struct {
+				ID string `json:"id"`
+			} `json:"pullRequest"`
+		} `json:"repository"`
+	}
+	err := g.graphql(ctx, `query($owner: String!, $repo: String!, $n: Int!) {
+		repository(owner: $owner, name: $repo) { pullRequest(number: $n) { id } }
+	}`, map[string]any{"owner": g.owner, "repo": g.repo, "n": n}, &pr)
+	if err != nil {
+		return err
+	}
+	if pr.Repository.PullRequest == nil {
+		return fmt.Errorf("no pull request numbered %d", n)
+	}
+	mutation := "markFileAsViewed"
+	if !viewed {
+		mutation = "unmarkFileAsViewed"
+	}
+	vars := map[string]any{"id": pr.Repository.PullRequest.ID}
+	var params, fields strings.Builder
+	params.WriteString("$id: ID!")
+	for i, p := range paths {
+		vars[fmt.Sprintf("p%d", i)] = p
+		fmt.Fprintf(&params, ", $p%d: String!", i)
+		fmt.Fprintf(&fields, " m%d: %s(input: {pullRequestId: $id, path: $p%d}) { clientMutationId }", i, mutation, i)
+	}
+	var out map[string]any
+	return g.graphql(ctx, "mutation("+params.String()+") {"+fields.String()+" }", vars, &out)
 }
 
 // pull is a pull request as the REST API gives it.

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ironpark/mako/internal/gitstat"
 	"github.com/ironpark/mako/internal/protocol"
@@ -139,6 +140,12 @@ func Run(ctx context.Context, r *protocol.ForgeRun) (string, error) {
 		}
 		return openPR(ctx, b, r.GetRoot(), branch, r.GetBase(), r.GetTitle(), r.GetBody(), r.GetDraft())
 	}
+	if r.GetOp() == protocol.ForgeOpMergeStack {
+		if !slices.Contains(b.ops(), r.GetOp()) {
+			return "", fmt.Errorf("%s cannot do %q", b.name(), r.GetOp())
+		}
+		return mergeStack(ctx, b, r)
+	}
 	if r.GetNumber() <= 0 {
 		return "", errors.New("no pull request, issue or run named")
 	}
@@ -163,8 +170,124 @@ func Run(ctx context.Context, r *protocol.ForgeRun) (string, error) {
 		default:
 			return "", fmt.Errorf("%q is not a review", r.GetReview())
 		}
+	case protocol.ForgeOpViewed, protocol.ForgeOpUnviewed:
+		if len(r.GetPaths()) == 0 || len(r.GetPaths()) > maxViewedPaths {
+			return "", fmt.Errorf("name 1 to %d files to mark", maxViewedPaths)
+		}
+		for _, p := range r.GetPaths() {
+			if p == "" || strings.ContainsRune(p, 0) {
+				return "", fmt.Errorf("%q is not a file's path", p)
+			}
+		}
+	case protocol.ForgeOpBase:
+		if base := r.GetBase(); base == "" || strings.HasPrefix(base, "-") || strings.ContainsAny(base, " \x00") {
+			return "", fmt.Errorf("%q is not a branch", base)
+		}
+	case protocol.ForgeOpMerge:
+		if err := checkMethod(r.GetMethod()); err != nil {
+			return "", err
+		}
 	}
 	return b.run(ctx, r)
+}
+
+// maxViewedPaths bounds the files one file_viewed marks.
+const maxViewedPaths = 300
+
+// checkMethod refuses what is not a way to merge.
+func checkMethod(m string) error {
+	switch m {
+	case protocol.ForgeMergeCommit, protocol.ForgeMergeSquash, protocol.ForgeMergeRebase:
+		return nil
+	}
+	return fmt.Errorf("%q is not merge, squash or rebase", m)
+}
+
+// maxStackPRs bounds the pull requests one stack_merge merges.
+const maxStackPRs = 16
+
+// stackSettle is how long a forge is given to see a pull request moved
+// onto another base before its merge is asked again, and how often.
+var (
+	stackSettle = 3 * time.Second
+	stackTries  = 4
+)
+
+// mergeStack merges a stack's pull requests, r.Numbers bottom first, as
+// r.Method says: each but the bottom moved onto the bottom's base first,
+// so that merging the one below, whose branch it was based on, leaves it
+// whole. One merged already is passed over. It stops at the first the
+// forge will not merge, saying what it merged before.
+func mergeStack(ctx context.Context, b backend, r *protocol.ForgeRun) (string, error) {
+	nums := r.GetNumbers()
+	if len(nums) == 0 || len(nums) > maxStackPRs {
+		return "", fmt.Errorf("a stack is 1 to %d pull requests", maxStackPRs)
+	}
+	if err := checkMethod(r.GetMethod()); err != nil {
+		return "", err
+	}
+	for i, n := range nums {
+		if n <= 0 || slices.Contains(nums[:i], n) {
+			return "", fmt.Errorf("%d is not a pull request of the stack", n)
+		}
+	}
+	pr := func(n int64) (*protocol.ForgeItem, error) {
+		d, err := b.view(ctx, &protocol.ForgeView{Root: r.GetRoot(), Kind: protocol.ForgePR, Number: n, NoFiles: true})
+		if err != nil {
+			return nil, err
+		}
+		return d.GetItem(), nil
+	}
+	bottom, err := pr(nums[0])
+	if err != nil {
+		return "", err
+	}
+	base := bottom.GetBase()
+	if base == "" {
+		return "", fmt.Errorf("cannot tell pull request #%d's base", nums[0])
+	}
+	var log []string
+	done := func(err error) (string, error) { return strings.Join(log, "\n"), err }
+	for i, n := range nums {
+		it := bottom
+		if i > 0 {
+			if it, err = pr(n); err != nil {
+				return done(err)
+			}
+		}
+		switch strings.ToUpper(it.GetState()) {
+		case "MERGED":
+			log = append(log, fmt.Sprintf("#%d was merged already.", n))
+			continue
+		case "CLOSED":
+			return done(fmt.Errorf("#%d is closed", n))
+		}
+		if it.GetBase() != base {
+			if _, err := b.run(ctx, &protocol.ForgeRun{Root: r.GetRoot(), Op: protocol.ForgeOpBase, Number: n, Base: base}); err != nil {
+				return done(fmt.Errorf("cannot move #%d onto %s: %w", n, base, err))
+			}
+			log = append(log, fmt.Sprintf("Moved #%d onto %s.", n, base))
+		}
+		merge := &protocol.ForgeRun{Root: r.GetRoot(), Op: protocol.ForgeOpMerge, Number: n, Method: r.GetMethod()}
+		for try := 1; ; try++ {
+			_, err = b.run(ctx, merge)
+			// A pull request just moved, or whose base just took the one
+			// below, is merged once the forge has seen to it.
+			if err == nil || i == 0 || try == stackTries {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return done(ctx.Err())
+			case <-time.After(stackSettle):
+			}
+		}
+		if err != nil {
+			return done(fmt.Errorf("cannot merge #%d: %w", n, err))
+		}
+		log = append(log, fmt.Sprintf("Merged #%d into %s.", n, base))
+	}
+	return done(nil)
 }
 
 // WorktreePR pushes a session's branch and opens a pull request of it into

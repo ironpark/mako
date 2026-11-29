@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +19,7 @@ type fakeForgeActions struct {
 	mu    sync.Mutex
 	lists []*protocol.ForgeList
 	runs  []*protocol.ForgeRun
+	diff  string // what pr_diff answers
 }
 
 func (f *fakeForgeActions) List(_ context.Context, _ GitTarget, req *protocol.ForgeList) (*protocol.ForgeItems, error) {
@@ -39,7 +41,26 @@ func (f *fakeForgeActions) Run(_ context.Context, _ GitTarget, req *protocol.For
 	f.mu.Lock()
 	f.runs = append(f.runs, req)
 	f.mu.Unlock()
+	if req.GetOp() == protocol.ForgeOpDiff {
+		return f.diff, nil
+	}
 	return "ok", nil
+}
+
+// waitRuns waits for n forge runs, and returns them.
+func (f *fakeForgeActions) waitRuns(t *testing.T, n int) []*protocol.ForgeRun {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		f.mu.Lock()
+		got := slices.Clone(f.runs)
+		f.mu.Unlock()
+		if len(got) >= n {
+			return got
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d of %d forge runs carried out", len(got), n)
+		}
+	}
 }
 
 // ForgeService.List, View and Run check what they are asked, cap what they
@@ -148,5 +169,74 @@ func TestForgeActionsUnavailable(t *testing.T) {
 	h := &host{p: newPlugin(m, "test-forge-none")}
 	if _, err := h.ForgeList(context.Background(), &hostapi.ForgeServiceListRequest{Target: &hostapi.GitTarget{Path: "/repo"}, Kind: protocol.ForgePR}); err != ErrForgeUnavailable {
 		t.Fatalf("list: %v", err)
+	}
+}
+
+// The review's operations: files marked viewed, a pull request moved and
+// merged, a stack merged bottom first; and a pull request's change read
+// whole, cut at a file's start.
+func TestForgeReviewOperations(t *testing.T) {
+	ff := &fakeForgeActions{}
+	fg := newFakeGitHost()
+	fg.allowed[GitTarget{Path: "/repo"}] = true
+	m := New(Config{DataDir: t.TempDir(), Git: fg, Forge: ff})
+	defer m.shutdown()
+	p := newPlugin(m, "test-forge-review")
+	h := &host{p: p}
+	ctx := context.Background()
+	target := &hostapi.GitTarget{Path: "/repo"}
+	p.gesture = true
+
+	for _, bad := range []*hostapi.ForgeServiceRunRequest{
+		{Target: target, Op: protocol.ForgeOpViewed, Number: 7},
+		{Target: target, Op: protocol.ForgeOpViewed, Number: 7, Paths: []string{""}},
+		{Target: target, Op: protocol.ForgeOpViewed, Number: 7, Paths: make([]string, maxForgeFiles+1)},
+		{Target: target, Op: protocol.ForgeOpBase, Number: 7, Base: "-x"},
+		{Target: target, Op: protocol.ForgeOpMerge, Number: 7, Method: "octopus"},
+		{Target: target, Op: protocol.ForgeOpMergeStack, Method: "merge"},
+		{Target: target, Op: protocol.ForgeOpMergeStack, Method: "merge", Numbers: []float64{1, 1.5}},
+		{Target: target, Op: protocol.ForgeOpMergeStack, Method: "merge", Numbers: make([]float64, maxStackBranches+1)},
+	} {
+		if _, err := h.ForgeRun(ctx, bad); err == nil {
+			t.Errorf("ran %+v", bad)
+		}
+	}
+	for _, ok := range []*hostapi.ForgeServiceRunRequest{
+		{Target: target, Op: protocol.ForgeOpViewed, Number: 7, Paths: []string{"a.go", "b.go"}, Base: "ignored"},
+		{Target: target, Op: protocol.ForgeOpBase, Number: 8, Base: " main "},
+		{Target: target, Op: protocol.ForgeOpMergeStack, Number: 3, Method: "squash", Numbers: []float64{3, 4, 1 << 40}},
+	} {
+		if _, err := h.ForgeRun(ctx, ok); err != nil {
+			t.Fatalf("%s: %v", ok.GetOp(), err)
+		}
+	}
+	byOp := map[string]*protocol.ForgeRun{}
+	for _, r := range ff.waitRuns(t, 3) {
+		byOp[r.GetOp()] = r
+	}
+	if r := byOp[protocol.ForgeOpViewed]; strings.Join(r.GetPaths(), ",") != "a.go,b.go" || r.GetNumber() != 7 || r.GetBase() != "" {
+		t.Fatalf("file_viewed ran as %+v", r)
+	}
+	if r := byOp[protocol.ForgeOpBase]; r.GetBase() != "main" {
+		t.Fatalf("pr_base ran as %+v", r)
+	}
+	if r := byOp[protocol.ForgeOpMergeStack]; r.GetNumber() != 0 || r.GetMethod() != "squash" || !slices.Equal(r.GetNumbers(), []int64{3, 4, 1 << 40}) {
+		t.Fatalf("stack_merge ran as %+v", r)
+	}
+
+	ff.diff = "diff --git a/a b/a\n" + strings.Repeat("+a\n", 400) + "diff --git a/b b/b\n" + strings.Repeat("+b\n", 400)
+	d, err := h.ForgeDiff(ctx, &hostapi.ForgeServiceDiffRequest{Target: target, Number: 7})
+	if err != nil || d.GetTruncated() || d.GetDiff() != ff.diff {
+		t.Fatalf("whole diff: %v truncated=%v", err, d.GetTruncated())
+	}
+	d, err = h.ForgeDiff(ctx, &hostapi.ForgeServiceDiffRequest{Target: target, Number: 7, Max: int32(len(ff.diff) - 10)})
+	if err != nil || !d.GetTruncated() || !strings.HasSuffix(d.GetDiff(), "+a\n") || strings.Contains(d.GetDiff(), "a/b") {
+		t.Fatalf("cut diff: %v truncated=%v ends %q", err, d.GetTruncated(), d.GetDiff()[max(len(d.GetDiff())-20, 0):])
+	}
+	if _, err := h.ForgeDiff(ctx, &hostapi.ForgeServiceDiffRequest{Target: target}); err == nil {
+		t.Fatal("read the diff of no pull request")
+	}
+	if _, err := h.ForgeDiff(ctx, &hostapi.ForgeServiceDiffRequest{Target: target, Number: 7, Max: -1}); err == nil {
+		t.Fatal("read a diff of a negative size")
 	}
 }

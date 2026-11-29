@@ -88,6 +88,8 @@ func runOp(ctx context.Context, r *protocol.GitRun) (string, bool, error) {
 		if b, err = branchArg(ctx, root, r.GetBranch()); err == nil {
 			out, err = run(ctx, root, nil, "rebase", b)
 		}
+	case protocol.GitOpRestack:
+		out, err = restack(ctx, r)
 	case protocol.GitOpDetach, protocol.GitOpCherryPick, protocol.GitOpRevert:
 		var c string
 		if c, err = commitArg(r.GetCommit()); err == nil {

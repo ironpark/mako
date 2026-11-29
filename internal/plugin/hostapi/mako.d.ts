@@ -500,6 +500,13 @@ export interface ForgeApi {
    * Needs forge:write.
    */
   run(req?: ForgeServiceRunRequest): Promise<ForgeServiceRunResponse>;
+  /**
+   * Diff reads a pull request's change whole, as a unified diff
+   * (revision 58).
+   *
+   * Needs forge:read.
+   */
+  diff(req?: ForgeServiceDiffRequest): Promise<ForgeServiceDiffResponse>;
 }
 
 /** LogService writes to the daemon's log, under the plugin's name. */
@@ -1029,6 +1036,12 @@ export interface GitFileEntry {
   added?: number;
   removed?: number;
   binary?: boolean;
+  /**
+   * viewed is how a pull request's file stands with the reader on its
+   * forge: "VIEWED", "UNVIEWED", or "DISMISSED" (viewed, then changed by a
+   * push); "" where the forge does not tell (revision 58).
+   */
+  viewed?: string;
 }
 
 /** GitStashEntry is one stashed change. */
@@ -1116,7 +1129,13 @@ export interface GitServiceUnwatchResponse {
  * op is one of: commit, push, pull, fetch, checkout, branch, merge (worktree),
  * pull_request (worktree), remove_worktree, discard_files, ignore, stash,
  * stash_apply, stash_pop, stash_drop, track, delete_branch, merge_branch,
- * rebase, detach, cherry_pick, revert, tag, continue, abort.
+ * rebase, detach, cherry_pick, revert, tag, continue, abort, restack.
+ * restack (revision 58) rebases a stack of branches, branches bottom first,
+ * each onto the one below it and the bottom onto branch (a remote one, as
+ * origin/main, fetched first), then pushes those it moved with
+ * --force-with-lease when force is set. It leaves the branch checked out
+ * as it was; a conflict stops it in the middle of a rebase, which continue
+ * or abort ends, and restack again takes up the rest.
  */
 export interface GitServiceRunRequest {
   target?: GitTarget | null;
@@ -1136,6 +1155,8 @@ export interface GitServiceRunRequest {
    * caller-supplied Worktree.
    */
   worktree?: boolean;
+  /** branches are a restack's, bottom first, at most 16. */
+  branches?: string[];
 }
 
 /**
@@ -1391,7 +1412,13 @@ export interface ForgeServiceViewResponse {
  * number, as kind says), review (reviews pull request number as review says:
  * "approve", "request_changes", or "comment", with body), pr_fetch (fetches
  * pull request number's head; its commit is the output), run_rerun (runs run
- * number again, only its failed jobs with failed), or run_cancel.
+ * number again, only its failed jobs with failed), or run_cancel. Revision
+ * 58 adds file_viewed and file_unviewed (marks paths of pull request number
+ * viewed on the forge, or not), pr_base (moves pull request number onto
+ * base), pr_merge (merges pull request number by method: "merge",
+ * "squash", or "rebase"), and stack_merge (merges numbers, a stack bottom
+ * first, by method, each moved onto the bottom's base before it is
+ * merged; it stops at the first the forge refuses).
  */
 export interface ForgeServiceRunRequest {
   target?: GitTarget | null;
@@ -1406,6 +1433,30 @@ export interface ForgeServiceRunRequest {
   draft?: boolean;
   review?: string;
   failed?: boolean;
+  /** paths are file_viewed's and file_unviewed's files, at most 300. */
+  paths?: string[];
+  /** method is pr_merge's and stack_merge's. */
+  method?: string;
+  /** numbers are stack_merge's pull requests, bottom first, at most 16. */
+  numbers?: number[];
+}
+
+/** ForgeServiceDiffRequest asks for a pull request's change. */
+export interface ForgeServiceDiffRequest {
+  target?: GitTarget | null;
+  number?: number;
+  /** max caps the diff's bytes: 0 for 256 KiB, at most 1 MiB. */
+  max?: number;
+}
+
+/** ForgeServiceDiffResponse holds a pull request's change as a unified diff. */
+export interface ForgeServiceDiffResponse {
+  diff?: string;
+  /**
+   * truncated says the diff was cut at max, at a file's or hunk's start
+   * where one falls.
+   */
+  truncated?: boolean;
 }
 
 /**
@@ -2384,6 +2435,13 @@ export interface AskAgentRequest {
   title?: string;
   /** tag is the plugin's own, at most 512 bytes, given back in the event. */
   tag?: string;
+  /**
+   * checkout is a commit of root's repository the agent runs at instead:
+   * a temporary checkout of it, detached, made before the run and removed
+   * after (revision 58). The commit must be there already, as pr_fetch
+   * leaves a pull request's head.
+   */
+  checkout?: string;
 }
 
 /** AskAgentResponse says the ask was accepted. */

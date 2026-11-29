@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/ironpark/mako/internal/gitstat"
 	"github.com/ironpark/mako/internal/plugin/hostapi"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/uiblock"
@@ -33,6 +35,13 @@ const (
 	askDefaultFor     = 120 * time.Second
 	askMaxFor         = 300 * time.Second
 )
+
+// tempCheckout makes the folder an ask with a checkout runs in (a var so
+// unit tests can do without git).
+var tempCheckout = gitstat.TempCheckout
+
+// commitPattern is a commit's hash, abbreviated or whole.
+var commitPattern = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
 
 // askMinFor is the shortest ask timeout (a var so unit tests can exercise timeout quickly).
 var askMinFor = 15 * time.Second
@@ -119,6 +128,10 @@ func (h *host) AgentsAskAgent(_ context.Context, req *hostapi.AskAgentRequest) (
 			return nil, fmt.Errorf("json_schema must be valid JSON of at most %d KiB", maxAskSchema>>10)
 		}
 	}
+	checkout := strings.ToLower(strings.TrimSpace(req.GetCheckout()))
+	if checkout != "" && !commitPattern.MatchString(checkout) {
+		return nil, fmt.Errorf("checkout %q is not a commit", req.GetCheckout())
+	}
 	title := strings.Join(strings.Fields(req.GetTitle()), " ")
 	if len(title) > maxAskTitleBytes || strings.ContainsFunc(title, uiblock.Spoofing) {
 		return nil, fmt.Errorf("a title is at most %d bytes, without control or reordering characters", maxAskTitleBytes)
@@ -164,13 +177,14 @@ func (h *host) AgentsAskAgent(_ context.Context, req *hostapi.AskAgentRequest) (
 	}
 
 	ask := &agentAsk{
-		id:      "q" + nonce(),
-		kind:    "ask",
-		name:    proj.Name,
-		project: req.GetProject(),
-		title:   title,
-		tag:     tag,
-		since:   time.Now(),
+		id:       "q" + nonce(),
+		kind:     "ask",
+		name:     proj.Name,
+		project:  req.GetProject(),
+		title:    title,
+		tag:      tag,
+		checkout: checkout,
+		since:    time.Now(),
 		q: AgentQuestion{
 			Agent:      agentName,
 			Profile:    profile,
@@ -312,7 +326,17 @@ func (p *plugin) runAsk(ask *agentAsk, ctx context.Context, cancel context.Cance
 	default:
 	}
 	start := time.Now()
-	out, err := p.m.cfg.Asks.Ask(ctx, p.id, ask.q)
+	q := ask.q
+	if ask.checkout != "" {
+		dir, remove, err := tempCheckout(ctx, q.Root, ask.checkout)
+		if err != nil {
+			p.tellAskFailed(ask, "failed", "cannot check out "+ask.checkout+": "+err.Error(), elapsedMillis(start))
+			return
+		}
+		defer remove()
+		q.Root = dir
+	}
+	out, err := p.m.cfg.Asks.Ask(ctx, p.id, q)
 	elapsed := elapsedMillis(start)
 	if err != nil {
 		code := "failed"

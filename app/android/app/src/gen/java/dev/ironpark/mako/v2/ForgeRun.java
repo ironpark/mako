@@ -28,6 +28,9 @@ public  final class ForgeRun extends
     base_ = "";
     review_ = "";
     kind_ = "";
+    paths_ = emptyProtobufList();
+    method_ = "";
+    numbers_ = emptyLongList();
   }
   public static final int NODE_ID_FIELD_NUMBER = 1;
   private java.lang.String nodeId_;
@@ -565,6 +568,324 @@ public  final class ForgeRun extends
   private void clearFailed() {
 
     failed_ = false;
+  }
+
+  public static final int PATHS_FIELD_NUMBER = 12;
+  private com.google.protobuf.Internal.ProtobufList<java.lang.String> paths_;
+  /**
+   * <pre>
+   * paths are the files of pull request number a file_viewed or
+   * file_unviewed marks (revision 58).
+   * </pre>
+   *
+   * <code>repeated string paths = 12 [json_name = "paths"];</code>
+   * @return A list containing the paths.
+   */
+  @java.lang.Override
+  public java.util.List<java.lang.String> getPathsList() {
+    return paths_;
+  }
+  /**
+   * <pre>
+   * paths are the files of pull request number a file_viewed or
+   * file_unviewed marks (revision 58).
+   * </pre>
+   *
+   * <code>repeated string paths = 12 [json_name = "paths"];</code>
+   * @return The count of paths.
+   */
+  @java.lang.Override
+  public int getPathsCount() {
+    return paths_.size();
+  }
+  /**
+   * <pre>
+   * paths are the files of pull request number a file_viewed or
+   * file_unviewed marks (revision 58).
+   * </pre>
+   *
+   * <code>repeated string paths = 12 [json_name = "paths"];</code>
+   * @param index The index of the element to return.
+   * @return The paths at the given index.
+   */
+  @java.lang.Override
+  public java.lang.String getPaths(int index) {
+    return paths_.get(index);
+  }
+  /**
+   * <pre>
+   * paths are the files of pull request number a file_viewed or
+   * file_unviewed marks (revision 58).
+   * </pre>
+   *
+   * <code>repeated string paths = 12 [json_name = "paths"];</code>
+   * @param index The index of the value to return.
+   * @return The bytes of the paths at the given index.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getPathsBytes(int index) {
+    return com.google.protobuf.ByteString.copyFromUtf8(
+        paths_.get(index));
+  }
+  private void ensurePathsIsMutable() {
+    com.google.protobuf.Internal.ProtobufList<java.lang.String> tmp =
+        paths_;  if (!tmp.isModifiable()) {
+      paths_ =
+          com.google.protobuf.GeneratedMessageLite.mutableCopy(tmp);
+     }
+  }
+  /**
+   * <pre>
+   * paths are the files of pull request number a file_viewed or
+   * file_unviewed marks (revision 58).
+   * </pre>
+   *
+   * <code>repeated string paths = 12 [json_name = "paths"];</code>
+   * @param index The index to set the value at.
+   * @param value The paths to set.
+   */
+  private void setPaths(
+      int index, java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+    ensurePathsIsMutable();
+    paths_.set(index, value);
+  }
+  /**
+   * <pre>
+   * paths are the files of pull request number a file_viewed or
+   * file_unviewed marks (revision 58).
+   * </pre>
+   *
+   * <code>repeated string paths = 12 [json_name = "paths"];</code>
+   * @param value The paths to add.
+   */
+  private void addPaths(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+    ensurePathsIsMutable();
+    paths_.add(value);
+  }
+  /**
+   * <pre>
+   * paths are the files of pull request number a file_viewed or
+   * file_unviewed marks (revision 58).
+   * </pre>
+   *
+   * <code>repeated string paths = 12 [json_name = "paths"];</code>
+   * @param values The paths to add.
+   */
+  private void addAllPaths(
+      java.lang.Iterable<java.lang.String> values) {
+    ensurePathsIsMutable();
+    com.google.protobuf.AbstractMessageLite.addAll(
+        values, paths_);
+  }
+  /**
+   * <pre>
+   * paths are the files of pull request number a file_viewed or
+   * file_unviewed marks (revision 58).
+   * </pre>
+   *
+   * <code>repeated string paths = 12 [json_name = "paths"];</code>
+   */
+  private void clearPaths() {
+    paths_ = emptyProtobufList();
+  }
+  /**
+   * <pre>
+   * paths are the files of pull request number a file_viewed or
+   * file_unviewed marks (revision 58).
+   * </pre>
+   *
+   * <code>repeated string paths = 12 [json_name = "paths"];</code>
+   * @param value The bytes of the paths to add.
+   */
+  private void addPathsBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    ensurePathsIsMutable();
+    paths_.add(value.toStringUtf8());
+  }
+
+  public static final int METHOD_FIELD_NUMBER = 13;
+  private java.lang.String method_;
+  /**
+   * <pre>
+   * method is how pr_merge and stack_merge merge: merge, squash or rebase.
+   * </pre>
+   *
+   * <code>string method = 13 [json_name = "method"];</code>
+   * @return The method.
+   */
+  @java.lang.Override
+  public java.lang.String getMethod() {
+    return method_;
+  }
+  /**
+   * <pre>
+   * method is how pr_merge and stack_merge merge: merge, squash or rebase.
+   * </pre>
+   *
+   * <code>string method = 13 [json_name = "method"];</code>
+   * @return The bytes for method.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getMethodBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(method_);
+  }
+  /**
+   * <pre>
+   * method is how pr_merge and stack_merge merge: merge, squash or rebase.
+   * </pre>
+   *
+   * <code>string method = 13 [json_name = "method"];</code>
+   * @param value The method to set.
+   */
+  private void setMethod(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    method_ = value;
+  }
+  /**
+   * <pre>
+   * method is how pr_merge and stack_merge merge: merge, squash or rebase.
+   * </pre>
+   *
+   * <code>string method = 13 [json_name = "method"];</code>
+   */
+  private void clearMethod() {
+
+    method_ = getDefaultInstance().getMethod();
+  }
+  /**
+   * <pre>
+   * method is how pr_merge and stack_merge merge: merge, squash or rebase.
+   * </pre>
+   *
+   * <code>string method = 13 [json_name = "method"];</code>
+   * @param value The bytes for method to set.
+   */
+  private void setMethodBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    method_ = value.toStringUtf8();
+
+  }
+
+  public static final int NUMBERS_FIELD_NUMBER = 14;
+  private com.google.protobuf.Internal.LongList numbers_;
+  /**
+   * <pre>
+   * numbers are a stack_merge's pull requests, bottom first: each merged
+   * into the bottom's base in turn, those above it moved onto that base
+   * first (revision 58).
+   * </pre>
+   *
+   * <code>repeated int64 numbers = 14 [json_name = "numbers"];</code>
+   * @return A list containing the numbers.
+   */
+  @java.lang.Override
+  public java.util.List<java.lang.Long>
+      getNumbersList() {
+    return numbers_;
+  }
+  /**
+   * <pre>
+   * numbers are a stack_merge's pull requests, bottom first: each merged
+   * into the bottom's base in turn, those above it moved onto that base
+   * first (revision 58).
+   * </pre>
+   *
+   * <code>repeated int64 numbers = 14 [json_name = "numbers"];</code>
+   * @return The count of numbers.
+   */
+  @java.lang.Override
+  public int getNumbersCount() {
+    return numbers_.size();
+  }
+  /**
+   * <pre>
+   * numbers are a stack_merge's pull requests, bottom first: each merged
+   * into the bottom's base in turn, those above it moved onto that base
+   * first (revision 58).
+   * </pre>
+   *
+   * <code>repeated int64 numbers = 14 [json_name = "numbers"];</code>
+   * @param index The index of the element to return.
+   * @return The numbers at the given index.
+   */
+  @java.lang.Override
+  public long getNumbers(int index) {
+    return numbers_.getLong(index);
+  }
+  private int numbersMemoizedSerializedSize = -1;
+  private void ensureNumbersIsMutable() {
+    com.google.protobuf.Internal.LongList tmp = numbers_;
+    if (!tmp.isModifiable()) {
+      numbers_ =
+          com.google.protobuf.GeneratedMessageLite.mutableCopy(tmp);
+     }
+  }
+  /**
+   * <pre>
+   * numbers are a stack_merge's pull requests, bottom first: each merged
+   * into the bottom's base in turn, those above it moved onto that base
+   * first (revision 58).
+   * </pre>
+   *
+   * <code>repeated int64 numbers = 14 [json_name = "numbers"];</code>
+   * @param index The index to set the value at.
+   * @param value The numbers to set.
+   */
+  private void setNumbers(
+      int index, long value) {
+    ensureNumbersIsMutable();
+    numbers_.setLong(index, value);
+  }
+  /**
+   * <pre>
+   * numbers are a stack_merge's pull requests, bottom first: each merged
+   * into the bottom's base in turn, those above it moved onto that base
+   * first (revision 58).
+   * </pre>
+   *
+   * <code>repeated int64 numbers = 14 [json_name = "numbers"];</code>
+   * @param value The numbers to add.
+   */
+  private void addNumbers(long value) {
+    ensureNumbersIsMutable();
+    numbers_.addLong(value);
+  }
+  /**
+   * <pre>
+   * numbers are a stack_merge's pull requests, bottom first: each merged
+   * into the bottom's base in turn, those above it moved onto that base
+   * first (revision 58).
+   * </pre>
+   *
+   * <code>repeated int64 numbers = 14 [json_name = "numbers"];</code>
+   * @param values The numbers to add.
+   */
+  private void addAllNumbers(
+      java.lang.Iterable<? extends java.lang.Long> values) {
+    ensureNumbersIsMutable();
+    com.google.protobuf.AbstractMessageLite.addAll(
+        values, numbers_);
+  }
+  /**
+   * <pre>
+   * numbers are a stack_merge's pull requests, bottom first: each merged
+   * into the bottom's base in turn, those above it moved onto that base
+   * first (revision 58).
+   * </pre>
+   *
+   * <code>repeated int64 numbers = 14 [json_name = "numbers"];</code>
+   */
+  private void clearNumbers() {
+    numbers_ = emptyLongList();
   }
 
   public static dev.ironpark.mako.v2.ForgeRun parseFrom(
@@ -1229,6 +1550,323 @@ public  final class ForgeRun extends
       return this;
     }
 
+    /**
+     * <pre>
+     * paths are the files of pull request number a file_viewed or
+     * file_unviewed marks (revision 58).
+     * </pre>
+     *
+     * <code>repeated string paths = 12 [json_name = "paths"];</code>
+     * @return A list containing the paths.
+     */
+    @java.lang.Override
+    public java.util.List<java.lang.String>
+        getPathsList() {
+      return java.util.Collections.unmodifiableList(
+          instance.getPathsList());
+    }
+    /**
+     * <pre>
+     * paths are the files of pull request number a file_viewed or
+     * file_unviewed marks (revision 58).
+     * </pre>
+     *
+     * <code>repeated string paths = 12 [json_name = "paths"];</code>
+     * @return The count of paths.
+     */
+    @java.lang.Override
+    public int getPathsCount() {
+      return instance.getPathsCount();
+    }
+    /**
+     * <pre>
+     * paths are the files of pull request number a file_viewed or
+     * file_unviewed marks (revision 58).
+     * </pre>
+     *
+     * <code>repeated string paths = 12 [json_name = "paths"];</code>
+     * @param index The index of the element to return.
+     * @return The paths at the given index.
+     */
+    @java.lang.Override
+    public java.lang.String getPaths(int index) {
+      return instance.getPaths(index);
+    }
+    /**
+     * <pre>
+     * paths are the files of pull request number a file_viewed or
+     * file_unviewed marks (revision 58).
+     * </pre>
+     *
+     * <code>repeated string paths = 12 [json_name = "paths"];</code>
+     * @param index The index of the value to return.
+     * @return The bytes of the paths at the given index.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getPathsBytes(int index) {
+      return instance.getPathsBytes(index);
+    }
+    /**
+     * <pre>
+     * paths are the files of pull request number a file_viewed or
+     * file_unviewed marks (revision 58).
+     * </pre>
+     *
+     * <code>repeated string paths = 12 [json_name = "paths"];</code>
+     * @param index The index to set the value at.
+     * @param value The paths to set.
+     * @return This builder for chaining.
+     */
+    public Builder setPaths(
+        int index, java.lang.String value) {
+      copyOnWrite();
+      instance.setPaths(index, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * paths are the files of pull request number a file_viewed or
+     * file_unviewed marks (revision 58).
+     * </pre>
+     *
+     * <code>repeated string paths = 12 [json_name = "paths"];</code>
+     * @param value The paths to add.
+     * @return This builder for chaining.
+     */
+    public Builder addPaths(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.addPaths(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * paths are the files of pull request number a file_viewed or
+     * file_unviewed marks (revision 58).
+     * </pre>
+     *
+     * <code>repeated string paths = 12 [json_name = "paths"];</code>
+     * @param values The paths to add.
+     * @return This builder for chaining.
+     */
+    public Builder addAllPaths(
+        java.lang.Iterable<java.lang.String> values) {
+      copyOnWrite();
+      instance.addAllPaths(values);
+      return this;
+    }
+    /**
+     * <pre>
+     * paths are the files of pull request number a file_viewed or
+     * file_unviewed marks (revision 58).
+     * </pre>
+     *
+     * <code>repeated string paths = 12 [json_name = "paths"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearPaths() {
+      copyOnWrite();
+      instance.clearPaths();
+      return this;
+    }
+    /**
+     * <pre>
+     * paths are the files of pull request number a file_viewed or
+     * file_unviewed marks (revision 58).
+     * </pre>
+     *
+     * <code>repeated string paths = 12 [json_name = "paths"];</code>
+     * @param value The bytes of the paths to add.
+     * @return This builder for chaining.
+     */
+    public Builder addPathsBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.addPathsBytes(value);
+      return this;
+    }
+
+    /**
+     * <pre>
+     * method is how pr_merge and stack_merge merge: merge, squash or rebase.
+     * </pre>
+     *
+     * <code>string method = 13 [json_name = "method"];</code>
+     * @return The method.
+     */
+    @java.lang.Override
+    public java.lang.String getMethod() {
+      return instance.getMethod();
+    }
+    /**
+     * <pre>
+     * method is how pr_merge and stack_merge merge: merge, squash or rebase.
+     * </pre>
+     *
+     * <code>string method = 13 [json_name = "method"];</code>
+     * @return The bytes for method.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getMethodBytes() {
+      return instance.getMethodBytes();
+    }
+    /**
+     * <pre>
+     * method is how pr_merge and stack_merge merge: merge, squash or rebase.
+     * </pre>
+     *
+     * <code>string method = 13 [json_name = "method"];</code>
+     * @param value The method to set.
+     * @return This builder for chaining.
+     */
+    public Builder setMethod(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setMethod(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * method is how pr_merge and stack_merge merge: merge, squash or rebase.
+     * </pre>
+     *
+     * <code>string method = 13 [json_name = "method"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearMethod() {
+      copyOnWrite();
+      instance.clearMethod();
+      return this;
+    }
+    /**
+     * <pre>
+     * method is how pr_merge and stack_merge merge: merge, squash or rebase.
+     * </pre>
+     *
+     * <code>string method = 13 [json_name = "method"];</code>
+     * @param value The bytes for method to set.
+     * @return This builder for chaining.
+     */
+    public Builder setMethodBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setMethodBytes(value);
+      return this;
+    }
+
+    /**
+     * <pre>
+     * numbers are a stack_merge's pull requests, bottom first: each merged
+     * into the bottom's base in turn, those above it moved onto that base
+     * first (revision 58).
+     * </pre>
+     *
+     * <code>repeated int64 numbers = 14 [json_name = "numbers"];</code>
+     * @return A list containing the numbers.
+     */
+    @java.lang.Override
+    public java.util.List<java.lang.Long>
+        getNumbersList() {
+      return java.util.Collections.unmodifiableList(
+          instance.getNumbersList());
+    }
+    /**
+     * <pre>
+     * numbers are a stack_merge's pull requests, bottom first: each merged
+     * into the bottom's base in turn, those above it moved onto that base
+     * first (revision 58).
+     * </pre>
+     *
+     * <code>repeated int64 numbers = 14 [json_name = "numbers"];</code>
+     * @return The count of numbers.
+     */
+    @java.lang.Override
+    public int getNumbersCount() {
+      return instance.getNumbersCount();
+    }
+    /**
+     * <pre>
+     * numbers are a stack_merge's pull requests, bottom first: each merged
+     * into the bottom's base in turn, those above it moved onto that base
+     * first (revision 58).
+     * </pre>
+     *
+     * <code>repeated int64 numbers = 14 [json_name = "numbers"];</code>
+     * @param index The index of the element to return.
+     * @return The numbers at the given index.
+     */
+    @java.lang.Override
+    public long getNumbers(int index) {
+      return instance.getNumbers(index);
+    }
+    /**
+     * <pre>
+     * numbers are a stack_merge's pull requests, bottom first: each merged
+     * into the bottom's base in turn, those above it moved onto that base
+     * first (revision 58).
+     * </pre>
+     *
+     * <code>repeated int64 numbers = 14 [json_name = "numbers"];</code>
+     * @param value The numbers to set.
+     * @return This builder for chaining.
+     */
+    public Builder setNumbers(
+        int index, long value) {
+      copyOnWrite();
+      instance.setNumbers(index, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * numbers are a stack_merge's pull requests, bottom first: each merged
+     * into the bottom's base in turn, those above it moved onto that base
+     * first (revision 58).
+     * </pre>
+     *
+     * <code>repeated int64 numbers = 14 [json_name = "numbers"];</code>
+     * @param value The numbers to add.
+     * @return This builder for chaining.
+     */
+    public Builder addNumbers(long value) {
+      copyOnWrite();
+      instance.addNumbers(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * numbers are a stack_merge's pull requests, bottom first: each merged
+     * into the bottom's base in turn, those above it moved onto that base
+     * first (revision 58).
+     * </pre>
+     *
+     * <code>repeated int64 numbers = 14 [json_name = "numbers"];</code>
+     * @param values The numbers to add.
+     * @return This builder for chaining.
+     */
+    public Builder addAllNumbers(
+        java.lang.Iterable<? extends java.lang.Long> values) {
+      copyOnWrite();
+      instance.addAllNumbers(values);
+      return this;
+    }
+    /**
+     * <pre>
+     * numbers are a stack_merge's pull requests, bottom first: each merged
+     * into the bottom's base in turn, those above it moved onto that base
+     * first (revision 58).
+     * </pre>
+     *
+     * <code>repeated int64 numbers = 14 [json_name = "numbers"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearNumbers() {
+      copyOnWrite();
+      instance.clearNumbers();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.ForgeRun)
   }
   @java.lang.Override
@@ -1256,11 +1894,14 @@ public  final class ForgeRun extends
             "review_",
             "kind_",
             "failed_",
+            "paths_",
+            "method_",
+            "numbers_",
           };
           java.lang.String info =
-              "\u0000\u000b\u0000\u0000\u0001\u000b\u000b\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
+              "\u0000\u000e\u0000\u0000\u0001\u000e\u000e\u0000\u0002\u0000\u0001\u0208\u0002\u0208" +
               "\u0003\u0208\u0004\u0002\u0005\u0208\u0006\u0208\u0007\u0208\b\u0007\t\u0208\n\u0208" +
-              "\u000b\u0007";
+              "\u000b\u0007\f\u021a\r\u0208\u000e%";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

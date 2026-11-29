@@ -52,6 +52,10 @@ interface types {
     added: s32,
     removed: s32,
     binary: bool,
+    /// viewed is how a pull request's file stands with the reader on its
+    /// forge: "VIEWED", "UNVIEWED", or "DISMISSED" (viewed, then changed by a
+    /// push); "" where the forge does not tell (revision 58).
+    viewed: string,
   }
 
   /// GitStashEntry is one stashed change.
@@ -134,7 +138,13 @@ interface types {
   /// op is one of: commit, push, pull, fetch, checkout, branch, merge (worktree),
   /// pull_request (worktree), remove_worktree, discard_files, ignore, stash,
   /// stash_apply, stash_pop, stash_drop, track, delete_branch, merge_branch,
-  /// rebase, detach, cherry_pick, revert, tag, continue, abort.
+  /// rebase, detach, cherry_pick, revert, tag, continue, abort, restack.
+  /// restack (revision 58) rebases a stack of branches, branches bottom first,
+  /// each onto the one below it and the bottom onto branch (a remote one, as
+  /// origin/main, fetched first), then pushes those it moved with
+  /// --force-with-lease when force is set. It leaves the branch checked out
+  /// as it was; a conflict stops it in the middle of a rebase, which continue
+  /// or abort ends, and restack again takes up the rest.
   record git-service-run-request {
     target: option<git-target>,
     op: string,
@@ -151,6 +161,8 @@ interface types {
     /// remove_worktree); the daemon looks it up itself rather than trusting a
     /// caller-supplied Worktree.
     worktree: bool,
+    /// branches are a restack's, bottom first, at most 16.
+    branches: list<string>,
   }
 
   /// GitServiceRunResponse identifies the asynchronous git job; its outcome
@@ -365,7 +377,13 @@ interface types {
   /// number, as kind says), review (reviews pull request number as review says:
   /// "approve", "request_changes", or "comment", with body), pr_fetch (fetches
   /// pull request number's head; its commit is the output), run_rerun (runs run
-  /// number again, only its failed jobs with failed), or run_cancel.
+  /// number again, only its failed jobs with failed), or run_cancel. Revision
+  /// 58 adds file_viewed and file_unviewed (marks paths of pull request number
+  /// viewed on the forge, or not), pr_base (moves pull request number onto
+  /// base), pr_merge (merges pull request number by method: "merge",
+  /// "squash", or "rebase"), and stack_merge (merges numbers, a stack bottom
+  /// first, by method, each moved onto the bottom's base before it is
+  /// merged; it stops at the first the forge refuses).
   record forge-service-run-request {
     target: option<git-target>,
     op: string,
@@ -379,6 +397,28 @@ interface types {
     draft: bool,
     review: string,
     failed: bool,
+    /// paths are file_viewed's and file_unviewed's files, at most 300.
+    paths: list<string>,
+    /// method is pr_merge's and stack_merge's.
+    method: string,
+    /// numbers are stack_merge's pull requests, bottom first, at most 16.
+    numbers: list<f64>,
+  }
+
+  /// ForgeServiceDiffRequest asks for a pull request's change.
+  record forge-service-diff-request {
+    target: option<git-target>,
+    number: f64,
+    /// max caps the diff's bytes: 0 for 256 KiB, at most 1 MiB.
+    max: s32,
+  }
+
+  /// ForgeServiceDiffResponse holds a pull request's change as a unified diff.
+  record forge-service-diff-response {
+    diff: string,
+    /// truncated says the diff was cut at max, at a file's or hunk's start
+    /// where one falls.
+    truncated: bool,
   }
 
   /// ForgeServiceRunResponse identifies the asynchronous forge job; its outcome
@@ -1219,6 +1259,11 @@ interface types {
     title: string,
     /// tag is the plugin's own, at most 512 bytes, given back in the event.
     tag: string,
+    /// checkout is a commit of root's repository the agent runs at instead:
+    /// a temporary checkout of it, detached, made before the run and removed
+    /// after (revision 58). The commit must be there already, as pr_fetch
+    /// leaves a pull request's head.
+    checkout: string,
   }
 
   /// AskAgentResponse says the ask was accepted.
@@ -1282,7 +1327,7 @@ interface git {
 /// ForgeService reads pull request, review, and CI status/logs for a repository.
 /// Rate limit: 30/min.
 interface forge {
-  use types.{forge-service-branch-status-request, forge-service-branch-status-response, forge-service-pull-request-detail-request, forge-service-pull-request-detail-response, forge-service-failed-logs-request, forge-service-failed-logs-response, forge-service-list-request, forge-service-list-response, forge-service-view-request, forge-service-view-response, forge-service-run-request, forge-service-run-response};
+  use types.{forge-service-branch-status-request, forge-service-branch-status-response, forge-service-pull-request-detail-request, forge-service-pull-request-detail-response, forge-service-failed-logs-request, forge-service-failed-logs-response, forge-service-list-request, forge-service-list-response, forge-service-view-request, forge-service-view-response, forge-service-run-request, forge-service-run-response, forge-service-diff-request, forge-service-diff-response};
 
   /// BranchStatus returns the pull request and CI runs of a branch, as the
   /// Git panel's forge line shows them.
@@ -1316,6 +1361,11 @@ interface forge {
   /// output, error, number}). Runs: 30/min.
   /// Needs the permission forge:write.
   run: func(req: forge-service-run-request) -> result<forge-service-run-response, string>;
+
+  /// Diff reads a pull request's change whole, as a unified diff
+  /// (revision 58).
+  /// Needs the permission forge:read.
+  diff: func(req: forge-service-diff-request) -> result<forge-service-diff-response, string>;
 }
 
 /// LogService writes to the daemon's log, under the plugin's name.

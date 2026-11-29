@@ -185,6 +185,7 @@ const agentsApi = Object.freeze({
       timeoutMs: Number(r.timeoutMs || 0),
       title: String(r.title || ""),
       tag: String(r.tag || ""),
+      checkout: String(r.checkout || ""),
     });
   },
   cancel(requestId) {
@@ -366,6 +367,9 @@ function makeContext(ctxJson) {
     ),
     view: (req) => host.forge.view(withTarget(req)),
     run: (req) => host.forge.run(withTarget(req)),
+    diff: (req) => host.forge.diff(
+      typeof req === "number" ? { target: defaultTarget(), number: req } : withTarget(req),
+    ),
   });
   const withFolder = (o) => {
     const r = { ...(o || {}) };

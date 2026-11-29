@@ -546,6 +546,7 @@ const (
 	GitOpDeleteBranch = "delete_branch" // Branch, unmerged too with Force
 	GitOpMergeBranch  = "merge_branch"  // Branch into the one checked out
 	GitOpRebase       = "rebase"        // the branch checked out onto Branch
+	GitOpRestack      = "restack"       // Branches, a stack bottom first, each onto the one below, the bottom onto Branch; pushed with Force
 	GitOpDetach       = "detach"        // checks out Commit, on no branch
 	GitOpCherryPick   = "cherry_pick"   // Commit onto the branch checked out
 	GitOpRevert       = "revert"        // Commit, as a new commit
@@ -574,14 +575,27 @@ const ForgeOrderCreated = "created"
 
 // Operations of a ForgeRun.
 const (
-	ForgeOpCreatePR   = "pr_create"   // pushes the branch checked out and opens a pull request of it into Base
-	ForgeOpCheckout   = "pr_checkout" // checks out pull request Number's branch
-	ForgeOpFetchPR    = "pr_fetch"    // fetches pull request Number's head; replies with its commit
-	ForgeOpComment    = "comment"     // Body on pull request or issue Number, as Kind says
-	ForgeOpReview     = "review"      // reviews pull request Number as Review says, with Body
-	ForgeOpRerun      = "run_rerun"   // runs run Number again, only its failed jobs with Failed
-	ForgeOpCancel     = "run_cancel"  // cancels run Number
-	ForgeOpFailedLogs = "run_log"     // replies with the logs of run Number's failed steps
+	ForgeOpCreatePR   = "pr_create"     // pushes the branch checked out and opens a pull request of it into Base
+	ForgeOpCheckout   = "pr_checkout"   // checks out pull request Number's branch
+	ForgeOpFetchPR    = "pr_fetch"      // fetches pull request Number's head; replies with its commit
+	ForgeOpComment    = "comment"       // Body on pull request or issue Number, as Kind says
+	ForgeOpReview     = "review"        // reviews pull request Number as Review says, with Body
+	ForgeOpRerun      = "run_rerun"     // runs run Number again, only its failed jobs with Failed
+	ForgeOpCancel     = "run_cancel"    // cancels run Number
+	ForgeOpFailedLogs = "run_log"       // replies with the logs of run Number's failed steps
+	ForgeOpViewed     = "file_viewed"   // marks Paths of pull request Number viewed by the reader
+	ForgeOpUnviewed   = "file_unviewed" // marks Paths of pull request Number not viewed
+	ForgeOpBase       = "pr_base"       // moves pull request Number onto Base
+	ForgeOpMerge      = "pr_merge"      // merges pull request Number as Method says
+	ForgeOpMergeStack = "stack_merge"   // merges Numbers, a stack bottom first, each onto the bottom's base first
+	ForgeOpDiff       = "pr_diff"       // replies with pull request Number's change, a unified diff
+)
+
+// How a pr_merge or stack_merge merges.
+const (
+	ForgeMergeCommit = "merge"
+	ForgeMergeSquash = "squash"
+	ForgeMergeRebase = "rebase"
 )
 
 // Failed reports whether a forge check or run's conclusion is a failure.

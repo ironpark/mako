@@ -20,13 +20,16 @@ import { renderLayout } from "./lib/view/layout.js";
 let gitDoneHandler = null;
 let forgeDoneHandler = null;
 let autoFixHandlers = null;
+let askHandlers = null;
 
 export default {
   activate(mako) {
     mako.i18n.register(catalog);
-    const { on, handleGitDone, handleForgeDone, openCommand } = createActions(mako);
+    const actions = createActions(mako);
+    const { on, handleGitDone, handleForgeDone, openCommand } = actions;
     gitDoneHandler = handleGitDone;
     forgeDoneHandler = handleForgeDone;
+    askHandlers = actions;
     autoFixHandlers = createAutoFixEventHandlers(mako);
     mako.commands.register("open", openCommand);
 
@@ -61,7 +64,7 @@ export default {
     },
     forgeDone(ev) {
       if (typeof forgeDoneHandler === "function") {
-        forgeDoneHandler(ev);
+        return forgeDoneHandler(ev);
       }
     },
     agentStarted(ev) {
@@ -75,6 +78,16 @@ export default {
     },
     sessionEnded(ev) {
       if (autoFixHandlers) return autoFixHandlers.handleSessionEvent(ev);
+    },
+    // A review guide's agent: its answer, or why none.
+    agentAskStarted(ev) {
+      if (askHandlers) askHandlers.handleAgentAskStarted(ev);
+    },
+    agentAnswered(ev) {
+      if (askHandlers) return askHandlers.handleAgentAnswered(ev);
+    },
+    agentAskFailed(ev) {
+      if (askHandlers) askHandlers.handleAgentAskFailed(ev);
     },
   },
 };
