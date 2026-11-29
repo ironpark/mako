@@ -540,6 +540,9 @@ func TestTrimFolderPathAndWindowsDriveRoots(t *testing.T) {
 		{"   ", ""},
 		{"/", "/"},
 		{"///", "/"},
+		{`\`, ""},
+		{`\\\`, ""},
+		{`/\`, ""},
 		{"/srv/ml/", "/srv/ml"},
 		{`C:\`, `C:\`},
 		{"C:/", "C:/"},
@@ -579,14 +582,16 @@ func TestTrimFolderPathAndWindowsDriveRoots(t *testing.T) {
 		t.Fatalf("Prefs.Projects = %+v, want C:\\ and C:/", got)
 	}
 
-	// Drive-relative "C:" (without trailing separator) is still rejected on local node.
-	m.openAddProjectFolder("")
-	m.Proj.AddNode.Set("local-mac")
-	m.Proj.AddPath.Set("C:")
-	m.submitAddFolder()
-	if !ggui.Peek(m.Proj.AddOpen) || ggui.Peek(m.Proj.AddErr) == "" {
-		t.Fatalf("expected drive-relative C: to be rejected, open=%v err=%q",
-			ggui.Peek(m.Proj.AddOpen), ggui.Peek(m.Proj.AddErr))
+	// Drive-relative "C:" and bare "\" are rejected on local node.
+	for _, bad := range []string{"C:", `\`} {
+		m.openAddProjectFolder("")
+		m.Proj.AddNode.Set("local-mac")
+		m.Proj.AddPath.Set(bad)
+		m.submitAddFolder()
+		if !ggui.Peek(m.Proj.AddOpen) || ggui.Peek(m.Proj.AddErr) == "" {
+			t.Fatalf("expected %q to be rejected, open=%v err=%q",
+				bad, ggui.Peek(m.Proj.AddOpen), ggui.Peek(m.Proj.AddErr))
+		}
 	}
 }
 
@@ -699,5 +704,298 @@ func TestAddFolderNodeSelectRefreshesLabelsAndFallsBackOnDelete(t *testing.T) {
 	}
 	if _, ok := p.Semantics().Find(ggui.RoleOption, "ssh:gpu1"); ok {
 		t.Fatalf("deleted SSH host ID remained selectable in dropdown:\n%s", p.Semantics().String())
+	}
+}
+
+// TestPickFolderCrossWindowPreemption verifies that:
+//  1. A failing canTransfer check in Window B leaves Window A's active folder
+//     picker (Owner, On, and done/restore callbacks) completely untouched.
+//  2. Starting a new remote folder pick in Window B hides Window A's picker
+//     immediately before switching Owner (preventing stale picker flashes),
+//     and keeps it hidden if resolveHome fails.
+func TestPickFolderCrossWindowPreemption(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	useEnglish(t)
+
+	var (
+		mu      sync.Mutex
+		blockCh chan struct{}
+		failReq bool
+	)
+	fd := startFakeListDirDaemon(t, func(req *protocol.ListDir) (*protocol.Dir, *protocol.CodedError) {
+		mu.Lock()
+		ch := blockCh
+		shouldFail := failReq
+		mu.Unlock()
+		if ch != nil {
+			<-ch
+		}
+		if shouldFail {
+			return nil, &protocol.CodedError{Code: "unavailable", Message: "remote list failed"}
+		}
+		path := req.GetPath()
+		if path == "~" {
+			path = "/home/ubuntu"
+		}
+		return &protocol.Dir{Path: path}, nil
+	})
+
+	m := newModel(config.Default(), "")
+	m.link.setDaemon(fd.sock)
+	m.link.setLinked(true)
+	t.Cleanup(func() { m.link.hangUp() })
+
+	self := &protocol.Node{Id: "local-mac", Name: "Mac", Source: "self", Revision: protocol.Revision}
+	nodeA := &protocol.Node{
+		Id: "ssh:gpu1", Name: "GPU Box", Source: "ssh",
+		TrustsUs: true, Link: protocol.LinkUp, Revision: protocol.Revision,
+		Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDaemon},
+	}
+	nodeOld := &protocol.Node{
+		Id: "ssh:old", Name: "Old Box", Source: "ssh",
+		TrustsUs: true, Link: protocol.LinkUp, Revision: protocol.RevisionTransfers - 1,
+	}
+	m.Conn.Set(connState{OK: true, Self: self})
+	m.Nodes.Set([]*protocol.Node{self, nodeA, nodeOld})
+
+	p := ggui.ProbeBuilder(func() ggui.Widget { return folderPickerDialogFor(m, "sp-lab") }, ggui.Sz(800, 600))
+	defer p.Close()
+	m.post = p.Post
+
+	// Window A opens the remote folder picker.
+	var (
+		restoredA int
+		pickedA   string
+	)
+	m.pickFolderOver("sp-lab", nil, func() { restoredA++ }, "ssh:gpu1", "", func(why string) {
+		t.Errorf("unexpected window A fail: %s", why)
+	}, func(dir string) {
+		pickedA = dir
+	})
+	probeUntil(t, p, "window A picker opens", func() bool {
+		return ggui.Peek(m.Pick.On) && ggui.Peek(m.Pick.Owner) == "sp-lab"
+	})
+
+	// 1. Window B attempts to open for an older daemon: canTransfer fails
+	// without disturbing Window A's open picker or its done callback.
+	var (
+		failedB string
+		hidB    bool
+	)
+	m.pickFolderOver("", func() { hidB = true }, func() {
+		t.Error("window B restore should not run on immediate canTransfer failure")
+	}, "ssh:old", "", func(why string) {
+		failedB = why
+	}, func(string) {
+		t.Error("window B done should not run on canTransfer failure")
+	})
+	if failedB == "" {
+		t.Fatal("expected canTransfer error for window B")
+	}
+	if hidB {
+		t.Fatal("window B hide must not run when canTransfer fails")
+	}
+	if !ggui.Peek(m.Pick.On) || ggui.Peek(m.Pick.Owner) != "sp-lab" {
+		t.Fatalf("window A picker disturbed: On=%v Owner=%q, want (true, sp-lab)",
+			ggui.Peek(m.Pick.On), ggui.Peek(m.Pick.Owner))
+	}
+
+	// Closing Window A's picker still fires Window A's done and restore callbacks.
+	m.closePicker("/srv/ml")
+	if pickedA != "/srv/ml" || restoredA != 1 {
+		t.Fatalf("after closing window A picker: pickedA=%q restoredA=%d, want (/srv/ml, 1)", pickedA, restoredA)
+	}
+
+	// Re-open Window A's picker for part 2.
+	m.pickFolderOver("sp-lab", nil, func() { restoredA++ }, "ssh:gpu1", "", func(why string) {
+		t.Errorf("unexpected window A fail on reopen: %s", why)
+	}, func(string) {})
+	probeUntil(t, p, "window A picker reopens", func() bool {
+		return ggui.Peek(m.Pick.On) && ggui.Peek(m.Pick.Owner) == "sp-lab"
+	})
+
+	// 2. Window B preempts with a reachable node whose resolveHome blocks and
+	// then fails: Pick.On must become false immediately before Owner changes
+	// so Window B never flashes Window A's picker, and stay false on abort.
+	ch := make(chan struct{})
+	mu.Lock()
+	blockCh = ch
+	failReq = true
+	mu.Unlock()
+
+	var (
+		failedB2  string
+		restoredB int
+	)
+	m.pickFolderOver("", nil, func() { restoredB++ }, "ssh:gpu1", "", func(why string) {
+		failedB2 = why
+	}, func(string) {
+		t.Error("window B done should not run on resolveHome error")
+	})
+
+	if ggui.Peek(m.Pick.On) {
+		t.Fatal("Pick.On must be cleared before switching Owner for a new pick")
+	}
+	if ggui.Peek(m.Pick.Owner) != "" {
+		t.Fatalf("Pick.Owner = %q, want main window \"\"", ggui.Peek(m.Pick.Owner))
+	}
+	close(ch)
+
+	probeUntil(t, p, "window B resolveHome failure", func() bool {
+		return failedB2 != ""
+	})
+	if ggui.Peek(m.Pick.On) {
+		t.Fatal("Pick.On must stay false after resolveHome abort")
+	}
+	if restoredB != 1 {
+		t.Fatalf("restoredB = %d, want 1", restoredB)
+	}
+	if restoredA != 1 {
+		t.Fatalf("window A restore should not have fired again on preemption: got %d, want 1", restoredA)
+	}
+}
+
+// TestAddFolderCrossWindowNestedModalIsolation verifies that if Space window A
+// opens Add folder and then a nested modal (Add SSH host, Edit SSH host, or
+// remote Browse…), and main window B subsequently opens (or cancels) Add folder,
+// saving or closing Space window A's nested modal never mutates or reopens
+// main window B's Add folder dialog.
+func TestAddFolderCrossWindowNestedModalIsolation(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	useEnglish(t)
+	cfg := config.Default()
+	if err := config.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	fd := startFakeListDirDaemon(t, func(req *protocol.ListDir) (*protocol.Dir, *protocol.CodedError) {
+		path := req.GetPath()
+		if path == "~" {
+			path = "/home/ubuntu"
+		}
+		return &protocol.Dir{Path: path}, nil
+	})
+
+	m := newModel(cfg, "")
+	m.link.setDaemon(fd.sock)
+	m.link.setLinked(true)
+	t.Cleanup(func() { m.link.hangUp() })
+
+	self := &protocol.Node{Id: "local-mac", Name: "Mac", Source: "self", Revision: protocol.Revision}
+	gpuNode := &protocol.Node{
+		Id: "ssh:gpu1", Name: "GPU Box", Source: "ssh",
+		TrustsUs: true, Link: protocol.LinkUp, Revision: protocol.Revision,
+		Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDaemon},
+	}
+	m.Conn.Set(connState{OK: true, Self: self})
+	m.Nodes.Set([]*protocol.Node{self, gpuNode})
+	m.SSHHosts.Set([]config.SSHHost{
+		{ID: "gpu1", Name: "GPU Box", Host: "gpu.local", DefaultDir: "/srv/ml"},
+	})
+	m.Spaces.Set(spaceList{Spaces: []space{{ID: "sp-lab", Name: "Lab"}}})
+	sw := m.openSpaceWindow("sp-lab")
+	if sw == nil {
+		t.Fatal("openSpaceWindow returned nil")
+	}
+
+	mainProbe := ggui.ProbeBuilder(func() ggui.Widget { return window(m) }, ggui.Sz(1000, 640))
+	defer mainProbe.Close()
+	spaceProbe := ggui.ProbeBuilder(func() ggui.Widget { return spaceWindowView(m, sw) }, ggui.Sz(1000, 640))
+	defer spaceProbe.Close()
+	m.post = spaceProbe.Post
+	mainProbe.Frame()
+	spaceProbe.Frame()
+
+	// Case 1: Space window opens Add folder -> Add SSH host…; main window opens
+	// Add folder before Space window saves the SSH host.
+	m.openAddProjectFolder("sp-lab")
+	spaceProbe.Frame()
+	addSSHBtn, ok := spaceProbe.Semantics().Find(ggui.RoleButton, T("Add SSH host…"))
+	if !ok {
+		t.Fatalf("missing Add SSH host… in space window:\n%s", spaceProbe.Semantics().String())
+	}
+	spaceProbe.Click(addSSHBtn.Rect.Origin.Add(ggui.Pt(addSSHBtn.Rect.Size.W/2, addSSHBtn.Rect.Size.H/2)))
+	spaceProbe.Frame()
+	if !ggui.Peek(m.SSH.Open) || ggui.Peek(m.SSH.Owner) != "sp-lab" {
+		t.Fatalf("expected Add SSH host in sp-lab, open=%v owner=%q", ggui.Peek(m.SSH.Open), ggui.Peek(m.SSH.Owner))
+	}
+
+	// Main window preempts Add folder.
+	m.openAddProjectFolder("")
+	m.Proj.AddNode.Set("local-mac")
+	m.Proj.AddPath.Set("/local/work")
+	mainProbe.Frame()
+
+	// Space window saves a new SSH host; main window's Add folder must stay untouched.
+	m.SSH.Name.Set("New Box")
+	m.SSH.Host.Set("new.local")
+	m.SSH.DefaultDir.Set("/srv/new")
+	m.submitSSHHost()
+	spaceProbe.Frame()
+	mainProbe.Frame()
+
+	if len(ggui.Peek(m.SSHHosts)) != 2 {
+		t.Fatalf("expected new SSH host to be saved, got %d hosts", len(ggui.Peek(m.SSHHosts)))
+	}
+	if !ggui.Peek(m.Proj.AddOpen) || ggui.Peek(m.Proj.AddOwner) != "" ||
+		ggui.Peek(m.Proj.AddNode) != "local-mac" || ggui.Peek(m.Proj.AddPath) != "/local/work" {
+		t.Fatalf("main window Add folder mutated by stale space SSH save: open=%v owner=%q node=%q path=%q",
+			ggui.Peek(m.Proj.AddOpen), ggui.Peek(m.Proj.AddOwner), ggui.Peek(m.Proj.AddNode), ggui.Peek(m.Proj.AddPath))
+	}
+
+	// Case 2: Space window opens Add folder -> Edit SSH host; main window opens
+	// and then cancels Add folder; closing Space window's Edit SSH host must NOT
+	// pop Add folder back open in the main window.
+	m.openAddProjectFolder("sp-lab")
+	m.Proj.AddNode.Set("ssh:gpu1")
+	spaceProbe.Frame()
+	editSSHBtn, ok := spaceProbe.Semantics().Find(ggui.RoleButton, T("Edit SSH host"))
+	if !ok {
+		t.Fatalf("missing Edit SSH host in space window:\n%s", spaceProbe.Semantics().String())
+	}
+	spaceProbe.Click(editSSHBtn.Rect.Origin.Add(ggui.Pt(editSSHBtn.Rect.Size.W/2, editSSHBtn.Rect.Size.H/2)))
+	spaceProbe.Frame()
+
+	m.openAddProjectFolder("")
+	m.cancelAddFolder()
+	mainProbe.Frame()
+	spaceProbe.Frame()
+
+	m.SSH.Open.Set(false)
+	spaceProbe.Frame()
+	mainProbe.Frame()
+	if ggui.Peek(m.Proj.AddOpen) {
+		t.Fatal("closing stale space Edit SSH host reopened main window's cancelled Add folder dialog")
+	}
+
+	// Case 3: Space window opens Add folder -> Browse…; main window opens and
+	// cancels Add folder; choosing a folder in Space window's picker must neither
+	// mutate AddPath nor reopen Add folder.
+	m.openAddProjectFolder("sp-lab")
+	m.Proj.AddNode.Set("ssh:gpu1")
+	spaceProbe.Frame()
+	browseBtn, ok := spaceProbe.Semantics().Find(ggui.RoleButton, T("Browse…"))
+	if !ok || browseBtn.Disabled {
+		t.Fatalf("expected enabled Browse… in space window, ok=%v disabled=%v", ok, browseBtn.Disabled)
+	}
+	spaceProbe.Click(browseBtn.Rect.Origin.Add(ggui.Pt(browseBtn.Rect.Size.W/2, browseBtn.Rect.Size.H/2)))
+	probeUntil(t, spaceProbe, "space window remote picker opens", func() bool {
+		return ggui.Peek(m.Pick.On) && ggui.Peek(m.Pick.Owner) == "sp-lab"
+	})
+
+	m.openAddProjectFolder("")
+	m.Proj.AddPath.Set("/local/keep")
+	m.cancelAddFolder()
+	mainProbe.Frame()
+
+	m.closePicker("/srv/from-space")
+	spaceProbe.Frame()
+	mainProbe.Frame()
+
+	if ggui.Peek(m.Proj.AddOpen) {
+		t.Fatal("closing stale space folder picker reopened main window's cancelled Add folder dialog")
+	}
+	if ggui.Peek(m.Proj.AddPath) != "/local/keep" {
+		t.Fatalf("AddPath = %q, want /local/keep (stale space picker must not overwrite)", ggui.Peek(m.Proj.AddPath))
 	}
 }

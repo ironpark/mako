@@ -41,6 +41,7 @@ type projectAsk struct {
 	AddBusy       *ggui.StateValue[bool] // true while resolving a remote relative path
 	addSpaceID    string                 // target space ID when AddStandalone is true
 	addGen        uint64                 // incremented on open/cancel/submit to discard stale async results
+	addSession    uint64                 // incremented on open/cancel/finish (not child modal hide) to guard nested callbacks
 
 	MergeOpen  *ggui.StateValue[bool]
 	MergeQuery *ggui.StateValue[string]
@@ -329,7 +330,10 @@ func trimFolderPath(raw string) string {
 	}
 	trimmed := strings.TrimRight(s, `/\`)
 	if trimmed == "" {
-		return "/"
+		if strings.TrimLeft(s, "/") == "" {
+			return "/"
+		}
+		return ""
 	}
 	if len(trimmed) == 2 && trimmed[1] == ':' && len(s) >= 3 && (s[2] == '\\' || s[2] == '/') {
 		return s[:3]
@@ -357,6 +361,7 @@ func addFolderHomeRelativePath(dir string) string {
 func (m *model) askAddFolder(g sessionGroup) {
 	a := m.Proj
 	a.addGen++
+	a.addSession++
 	a.AddBusy.Set(false)
 	a.section = g
 	a.addSpaceID = ""
@@ -373,6 +378,7 @@ func (m *model) askAddFolder(g sessionGroup) {
 func (m *model) openAddProjectFolder(spaceID string) {
 	a := m.Proj
 	a.addGen++
+	a.addSession++
 	a.AddBusy.Set(false)
 	a.section = sessionGroup{}
 	a.addSpaceID = spaceID
@@ -401,6 +407,7 @@ func (m *model) openAddProjectFolder(spaceID string) {
 func (m *model) cancelAddFolder() {
 	a := m.Proj
 	a.addGen++
+	a.addSession++
 	a.AddBusy.Set(false)
 	a.AddOpen.Set(false)
 }
@@ -440,6 +447,7 @@ func (m *model) submitAddFolder() {
 		}
 		if standalone {
 			m.keepProjectFolder(node, resolved, spaceID)
+			a.addSession++
 			a.AddOpen.Set(false)
 			return
 		}
@@ -450,6 +458,7 @@ func (m *model) submitAddFolder() {
 			}
 		}
 		m.addFolder(section, node, resolved)
+		a.addSession++
 		a.AddOpen.Set(false)
 	}
 	if !isAbsPath(dir) {
@@ -779,12 +788,31 @@ func addFolderForm(m *model) ggui.Widget {
 		}
 		return false
 	})
+	childModal := func() (owner string, hide, restore func(), sameSession func() bool) {
+		owner = ggui.Peek(a.AddOwner)
+		session := a.addSession
+		sameSession = func() bool {
+			return a.addSession == session && ggui.Peek(a.AddOwner) == owner
+		}
+		hide = func() { a.AddOpen.Set(false) }
+		restore = func() {
+			if sameSession() {
+				a.AddOpen.Set(true)
+			}
+		}
+		return owner, hide, restore, sameSession
+	}
 	browseRemote := ui.Button(T("Browse…"), func() {
 		if ggui.Peek(browseRemoteDisabled) {
 			return
 		}
-		m.pickFolderForIn(ggui.Peek(a.AddOwner), a.AddOpen, ggui.Untrack(effectiveNode.Get), ggui.Peek(a.AddPath), a.AddErr.Set, func(dir string) {
-			if dir != "" {
+		owner, hide, restore, sameSession := childModal()
+		m.pickFolderOver(owner, hide, restore, ggui.Untrack(effectiveNode.Get), ggui.Peek(a.AddPath), func(why string) {
+			if sameSession() {
+				a.AddErr.Set(why)
+			}
+		}, func(dir string) {
+			if sameSession() && dir != "" {
 				a.AddPath.Set(dir)
 			}
 		})
@@ -792,7 +820,11 @@ func addFolderForm(m *model) ggui.Widget {
 	addSSHBtn := ui.ButtonOf(
 		widget.Row(icon("server").Size(14), widget.Text(T("Add SSH host…")).Size(12.5).NoWrap()).Gap(6).Align(widget.AlignCenter),
 		func() {
-			m.openAddSSHHostOverIn(ggui.Peek(a.AddOwner), a.AddOpen, func(nodeID string) {
+			owner, hide, restore, sameSession := childModal()
+			m.openAddSSHHostOverIn(owner, hide, restore, func(nodeID string) {
+				if !sameSession() {
+					return
+				}
 				a.AddNode.Set(nodeID)
 				a.AddErr.Set("")
 				if h, ok := m.sshHostFor(nodeID); ok && h.DefaultDir != "" {
@@ -809,7 +841,11 @@ func addFolderForm(m *model) ggui.Widget {
 			if h.NodeID() == node {
 				host := h
 				btn := ui.ButtonOf(icon("pencil"), func() {
-					m.openEditSSHHostOverIn(ggui.Peek(a.AddOwner), a.AddOpen, host, func(nodeID string) {
+					owner, hide, restore, sameSession := childModal()
+					m.openEditSSHHostOverIn(owner, hide, restore, host, func(nodeID string) {
+						if !sameSession() {
+							return
+						}
 						a.AddNode.Set(nodeID)
 						if updated, ok := m.sshHostFor(nodeID); ok && updated.DefaultDir != "" && strings.TrimSpace(ggui.Peek(a.AddPath)) == "" {
 							a.AddPath.Set(updated.DefaultDir)

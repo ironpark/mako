@@ -73,30 +73,33 @@ func (m *model) pickFolder(l *launchState) {
 // closes; done takes the folder chosen, "" for none. Why it cannot open
 // goes to fail.
 func (m *model) pickFolderFor(over *ggui.StateValue[bool], node, start string, fail func(string), done func(dir string)) {
-	m.pickFolderForIn("", over, node, start, fail, done)
+	m.pickFolderOver("", func() { over.Set(false) }, func() { over.Set(true) }, node, start, fail, done)
 }
 
-func (m *model) pickFolderForIn(owner string, over *ggui.StateValue[bool], node, start string, fail func(string), done func(dir string)) {
+func (m *model) pickFolderOver(owner string, hide, restore func(), node, start string, fail func(string), done func(dir string)) {
 	p := m.Pick
+	if err := m.canTransfer(node); err != nil { // its ListDir does not read ~
+		fail(nodeErr(err))
+		return
+	}
 	p.pickGen++
 	gen := p.pickGen
+	p.done = nil
+	p.On.Set(false)
+	p.Owner.Set(owner)
+	if hide != nil {
+		hide()
+	}
 	abort := func(why string) {
 		if p.pickGen != gen {
 			return
 		}
 		p.done = nil
+		p.On.Set(false)
 		fail(why)
-		over.Set(true)
-	}
-	if err := m.canTransfer(node); err != nil { // its ListDir does not read ~
-		abort(nodeErr(err))
-		return
-	}
-	p.Owner.Set(owner)
-	over.Set(false)
-	p.done = func(dir string) {
-		done(dir)
-		over.Set(true)
+		if restore != nil {
+			restore()
+		}
 	}
 	m.resolveHome(node, "~", func(home string) {
 		if p.pickGen != gen {
@@ -110,6 +113,12 @@ func (m *model) pickFolderForIn(owner string, over *ggui.StateValue[bool], node,
 			start = home
 		}
 		p.reset(start)
+		p.done = func(dir string) {
+			done(dir)
+			if restore != nil {
+				restore()
+			}
+		}
 		p.On.Set(true)
 	}, abort)
 }
