@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="status_compacting">압축 중</string>
+    <string name="clear">지우기</string>
+    <string name="copied">복사됨</string>
+    <string name="disabled">비활성화됨</string>
+    <string name="dismiss">닫기</string>
+    <string name="loading">불러오는 중…</string>
+    <string name="menu">메뉴</string>
+    <string name="reload">다시 불러오기</string>
+    <string name="diff">변경 내용</string>
+
+    <!-- Fast mode (rev 52) -->
+    <string name="fast_mode">빠른 모드</string>
+    <string name="fast_mode_on">빠른 모드 켜짐</string>
+    <string name="fast_mode_off">빠른 모드 꺼짐</string>
+
+    <!-- Unified goal tracking (rev 51) -->
+    <string name="goal_label">목표</string>
+    <string name="goal_paused">일시 정지</string>
+    <string name="goal_blocked">차단됨</string>
+    <string name="goal_usage_limited">사용량 제한</string>
+    <string name="goal_budget_limited">예산 제한</string>
+    <string name="goal_set">목표 설정</string>
+    <string name="goal_edit">목표 편집</string>
+    <string name="goal_clear">목표 지우기</string>
+    <string name="goal_hint">달성할 목표를 입력하세요</string>
+    <string name="goal_save">저장</string>
+
+    <!-- Prompt suggestions / ghost text -->
+    <string name="prompt_suggestion">프롬프트 제안</string>
+
+    <!-- Session host prompt queue (rev 54) -->
+    <string name="queue_prompt">대기열에 추가</string>
+    <string name="queued_prompts_header">대기 중인 프롬프트 (%1$d)</string>
+    <string name="queued_prompt_cancel">대기 중인 프롬프트 취소</string>
+
+    <!-- Side questions /btw (rev 59) -->
+    <string name="side_question_title">사이드 질문</string>
+    <string name="side_question_menu">사이드 질문 (/btw)</string>
+    <string name="side_question_not_logged">세션 기록에 추가되지 않습니다</string>
+    <string name="side_question_hint">진행 중인 작업을 방해하지 않고 질문…</string>
+    <string name="side_question_ask">질문</string>
+    <string name="side_question_ask_another">다른 질문</string>
+    <string name="side_question_loading">사이드 질문 응답 대기 중…</string>
+    <string name="side_question_to_composer">입력창에 넣기</string>
+    <string name="side_question_mode_appserver">임시 스레드</string>
+    <string name="side_question_mode_fallback">읽기 전용 폴백</string>
+
+    <!-- Conversation & code checkpoint rewind (rev 50, 53) -->
+    <string name="rewind_title">이 시점으로 되돌리기</string>
+    <string name="rewind_body">선택한 메시지 이전 시점으로 대화를 분기하거나, 저장된 코드 체크포인트로 파일을 복원합니다.</string>
+    <string name="rewind_conversation">대화만 되돌리기</string>
+    <string name="rewind_both">코드와 대화 함께 되돌리기</string>
+    <string name="rewind_code_only">코드만 복원</string>
+    <string name="rewind_code_checkpoints">코드 체크포인트</string>
+    <string name="rewind_loading_checkpoints">코드 체크포인트를 불러오는 중…</string>
+    <string name="rewind_no_checkpoints">이 세션에 저장된 코드 체크포인트가 없습니다.</string>
+    <string name="rewind_turn_checkpoint">턴 체크포인트</string>
+    <string name="rewind_safety_snapshot">복원 전 안전 스냅샷</string>
+    <string name="rewind_forked">되돌린 새 세션을 열었습니다</string>
+    <string name="rewind_code_restored">코드를 복원했습니다 (안전 스냅샷 %1$s)</string>
+
+    <!-- Repository trust (rev 55) -->
+    <string name="repo_trust_skipped_title">워크트리 설정 명령을 건너뛰었습니다</string>
+    <string name="repo_trust_dialog_title">저장소 명령 파일 검토</string>
+    <string name="repo_trust_dialog_body">Mako는 아래 표시된 내용과 일치하는 신뢰된 저장소 명령 파일만 실행합니다.</string>
+    <string name="repo_trust_allow">이 파일 신뢰</string>
+    <string name="repo_trust_already">이미 신뢰됨</string>
+    <string name="repo_trust_changed">불러온 뒤 파일이 변경되었습니다. 신뢰하기 전에 변경된 내용을 다시 불러와 검토하세요.</string>
+    <string name="repo_trust_trusted">저장소 명령 파일을 신뢰했습니다</string>
+
+    <!-- Account usage (rev 50) -->
+    <string name="account_usage">계정 사용량</string>
+    <string name="account_usage_summary">에이전트별 할당량 및 한도</string>
+    <string name="account_usage_unsupported">계정 사용량을 보려면 연결된 컴퓨터의 Mako 데몬을 업데이트하세요.</string>
+    <string name="account_usage_empty">계정 사용량 정보가 없습니다</string>
+    <string name="account_usage_empty_body">컴퓨터에서 Claude, Codex 또는 Antigravity에 로그인하면 할당량이 여기에 표시됩니다.</string>
+
+    <!-- Routines (rev 53) -->
+    <string name="routines">루틴</string>
+    <string name="routines_summary">예약 및 Forge 트리거 자동 실행</string>
+    <string name="routines_unsupported">루틴을 관리하려면 연결된 컴퓨터의 Mako 데몬을 업데이트하세요.</string>
+    <string name="routines_empty">설정된 루틴이 없습니다</string>
+    <string name="routines_empty_body">컴퓨터에서 예약 또는 Forge 트리거 루틴을 만들면 여기에서 실행하고 확인할 수 있습니다.</string>
+    <string name="routines_recent_runs">최근 실행 기록</string>
+    <string name="routine_run_now">지금 실행</string>
+    <string name="routine_started">루틴 %1$s 시작됨</string>
+    <string name="routine_trigger_cron">크론 예약</string>
+    <string name="routine_trigger_pr">새 Pull Request</string>
+    <string name="routine_trigger_ci">CI 실행 실패</string>
+
+    <!-- Plugin UIBlock extensions (rev 46-57) -->
+    <string name="block_scope_folder">폴더</string>
+    <string name="block_scope_needs_folder">%1$s에 폴더가 없습니다</string>
+    <string name="block_scope_needs_folder_detail">폴더 범위 패널을 보려면 이 컴퓨터에서 프로젝트 폴더를 열거나 세션을 시작하세요.</string>
+    <string name="timeline">타임라인</string>
+    <string name="timeline_empty">타임라인 레인이 없습니다</string>
+</resources>

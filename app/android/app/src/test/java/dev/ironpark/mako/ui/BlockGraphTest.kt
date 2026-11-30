@@ -97,4 +97,43 @@ class BlockGraphTest {
         val miss = hitTestGraphNode(layout, Offset(-500f, -500f), size, zoom, pan, baseRadiusPx = 12f, minHitRadiusPx = 20f)
         assertNull(miss)
     }
+
+    @Test
+    fun supportsHierarchyRadialAndPrePositionedLayoutsAndActiveEdges() {
+        val hierarchyRaw = UiNode.newBuilder()
+            .setId("/gh")
+            .setKind("graph")
+            .setGraphLayout("hierarchy")
+            .addGraphNodes(node("root", "Root"))
+            .addGraphNodes(node("child1", "Child 1"))
+            .addGraphNodes(node("child2", "Child 2"))
+            .addGraphNodes(node("leaf", "Leaf"))
+            .addGraphEdges(UiGraphEdge.newBuilder().setFrom("root").setTo("child1").setActive(true).build())
+            .addGraphEdges(edge("root", "child2"))
+            .addGraphEdges(edge("child1", "leaf"))
+            .build()
+        val hm = graphModel(hierarchyRaw)
+        assertEquals("hierarchy", hm.layoutMode)
+        assertTrue(hm.edges[0].active)
+        val hl = computeGraphLayout(hm)
+        assertTrue(hl.byId["root"]!!.y < hl.byId["child1"]!!.y)
+        assertTrue(hl.byId["child1"]!!.y < hl.byId["leaf"]!!.y)
+
+        val radialRaw = hierarchyRaw.toBuilder().setGraphLayout("radial").build()
+        val rl = computeGraphLayout(graphModel(radialRaw))
+        for (p in rl.nodes) {
+            assertTrue("radial x out of bounds: ${p.x}", p.x in 0.1f..0.9f)
+            assertTrue("radial y out of bounds: ${p.y}", p.y in 0.1f..0.9f)
+        }
+
+        val fixedRaw = UiNode.newBuilder()
+            .setId("/gf")
+            .setKind("graph")
+            .addGraphNodes(UiGraphNode.newBuilder().setId("a").setLabel("A").setX(0.0).setY(0.0).setHasPos(true).build())
+            .addGraphNodes(UiGraphNode.newBuilder().setId("b").setLabel("B").setX(100.0).setY(200.0).setHasPos(true).build())
+            .build()
+        val fl = computeGraphLayout(graphModel(fixedRaw))
+        assertTrue(fl.byId["a"]!!.x < fl.byId["b"]!!.x)
+        assertTrue(fl.byId["a"]!!.y < fl.byId["b"]!!.y)
+    }
 }

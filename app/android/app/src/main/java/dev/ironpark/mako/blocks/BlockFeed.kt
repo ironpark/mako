@@ -33,8 +33,13 @@ fun followBlock(
     block: String,
     scope: String = "",
     locale: String = currentLocaleTag(),
+    standalone: Boolean = false,
+    instance: String = "",
+    params: String = "",
     from: BlockState = BlockState(),
-): Flow<BlockState> = followUpdates(from) { daemon.watchBlock(node, block, scope, locale) }
+): Flow<BlockState> = followUpdates(from) {
+    daemon.watchBlock(node, block, scope, locale, standalone, instance, params)
+}
 
 /** followBlock of the streams watch opens. */
 internal fun followUpdates(from: BlockState, watch: () -> Flow<BlockUpdate>): Flow<BlockState> = flow {
@@ -73,7 +78,7 @@ private const val RETRY = 1_000L
 private const val MAX_RETRY = 15_000L
 
 /** The kinds of node whose values a block's events carry. */
-private val FIELDS = setOf("input", "textarea", "toggle", "select", "tabs")
+private val FIELDS = setOf("input", "textarea", "toggle", "checkbox", "radio", "slider", "select", "tabs")
 
 /**
  * BlockForm is what the user set in a block's inputs, toggles and selects,
@@ -152,7 +157,11 @@ class BlockForm {
         return out
     }
 
-    private fun given(n: UiNode): String = if (n.kind == "toggle") n.checked.toString() else n.value
+    private fun given(n: UiNode): String = when (n.kind) {
+        "toggle" -> n.checked.toString()
+        "checkbox" -> n.check.ifEmpty { if (n.checked) "on" else "off" }
+        else -> n.value
+    }
 
     private fun isExpandable(n: UiNode): Boolean =
         n.kind == "collapsible" || (n.kind == "tree_item" && (n.childrenCount > 0 || n.change))

@@ -30,6 +30,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FitScreen
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.QuestionAnswer
 import androidx.compose.material.icons.outlined.StopCircle
+import androidx.compose.material.icons.outlined.TrackChanges
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -69,6 +71,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -79,15 +82,28 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.google.protobuf.ByteString
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
+import dev.ironpark.mako.net.HostFrame
+import dev.ironpark.mako.net.applyHostEvent
+import dev.ironpark.mako.net.applyHostSubscribed
 import dev.ironpark.mako.term.TermSession
 import dev.ironpark.mako.v2.AuthError
 import dev.ironpark.mako.v2.ChatMessage
+import dev.ironpark.mako.v2.HostCancelQueued
+import dev.ironpark.mako.v2.HostSendPrompt
+import dev.ironpark.mako.v2.HostSetDraft
+import dev.ironpark.mako.v2.HostState
 import dev.ironpark.mako.v2.Question
 import dev.ironpark.mako.v2.ScreenDialog
+import dev.ironpark.mako.v2.SessionAction
 import dev.ironpark.mako.v2.SessionInfo
+import dev.ironpark.mako.v2.SubscribeSession
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -110,6 +126,7 @@ internal fun SessionScreen(
     onView: (terminal: Boolean) -> Unit = {},
     family: List<SessionInfo> = emptyList(),
     onSelectMember: (String) -> Unit = {},
+    onOpenSession: (SessionInfo) -> Unit = {},
     footer: @Composable (SessionMenu) -> Unit = {},
 ) {
     val sessions by mesh.sessions.collectAsState()
@@ -117,6 +134,7 @@ internal fun SessionScreen(
     val session = sessions.firstOrNull { it.id == id }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val resources = LocalResources.current
     val lifecycle = LocalLifecycleOwner.current
     val term = remember(node, id) {
         TermSession(mesh.daemon, id, node, scope, onCopy = { text ->
@@ -140,6 +158,13 @@ internal fun SessionScreen(
     val canSend = remember(nodes, node) { mesh.canSend(node) }
     val canSee = remember(nodes, node) { mesh.seesSession(node) }
     val canSleep = remember(nodes, node) { mesh.sleepsSession(node) }
+    val canGoal = remember(nodes, node) { mesh.supportsGoal(node) }
+    val canRewind = remember(nodes, node) { mesh.supportsRewind(node) }
+    val canSideQuestion = remember(nodes, node, session?.caps) {
+        session != null && mesh.supportsSideQuestion(node) && session.supportsSideQuestion()
+    }
+    val canSessionHost = remember(nodes, node) { mesh.supportsSessionHost(node) }
+    val canRepoTrust = remember(nodes, node) { mesh.supportsRepoTrust(node) }
 
     // Mark session attention as seen across the mesh while this screen is visible.
     LaunchedEffect(lifecycle, session?.id, session?.attentionSeq, session?.seenSeq, canSee) {
@@ -164,6 +189,140 @@ internal fun SessionScreen(
     // What was typed and not sent outlasts this screen and the app.
     val drafts = rememberDrafts()
     val draft = drafts[node, id]
+
+    // Session host subscription (rev 54): sync shared draft and prompt queue across devices.
+    val clientId = remember(mesh) { mesh.clientId() }
+    val clientName = remember(mesh) { mesh.clientName() }
+    var hostState by remember(node, id) { mutableStateOf<HostState?>(null) }
+    var hostClientSeq by remember(node, id) { mutableLongStateOf(0L) }
+    var lastAdoptedHostDraft by remember(node, id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(lifecycle, node, id, session?.state, canSessionHost) {
+        if (!canSessionHost || session?.state != "running") {
+            hostState = null
+            return@LaunchedEffect
+        }
+        lifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var backoffMs = 1_000L
+            while (isActive) {
+                try {
+                    val lastSeq = hostState?.seq ?: 0L
+                    val req = SubscribeSession.newBuilder()
+                        .setNodeId(node)
+                        .setSessionId(id)
+                        .setClientId(clientId)
+                        .setClientName(clientName)
+                        .setLastSeenSeq(lastSeq)
+                        .setApprovals(false)
+                        .build()
+                    mesh.daemon.subscribeSession(req).collect { frame ->
+                        backoffMs = 1_000L
+                        val next = when (frame) {
+                            is HostFrame.Subscribed -> applyHostSubscribed(hostState, frame.value)
+                            is HostFrame.Event -> hostState?.let { applyHostEvent(it, frame.value) }
+                        }
+                        if (next == null) {
+                            hostState = null
+                            throw IllegalStateException("host state diverged")
+                        }
+                        hostState = next
+                        if (next.hasDraft() && next.draft.clientId != clientId) {
+                            val remoteText = next.draft.text
+                            if (remoteText != drafts[node, id]) {
+                                lastAdoptedHostDraft = remoteText
+                                drafts[node, id] = remoteText
+                            }
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Reconnect silently; WatchChat/Send remain functional fallback.
+                }
+                delay(backoffMs)
+                backoffMs = (backoffMs * 2L).coerceAtMost(10_000L)
+            }
+        }
+    }
+    LaunchedEffect(draft, canSessionHost, session?.state) {
+        if (!canSessionHost || session?.state != "running") return@LaunchedEffect
+        if (lastAdoptedHostDraft == draft) {
+            lastAdoptedHostDraft = null
+            return@LaunchedEffect
+        }
+        if (hostState?.hasDraft() == true && hostState?.draft?.text == draft) return@LaunchedEffect
+        delay(350L)
+        runCatching {
+            val seq = ++hostClientSeq
+            mesh.daemon.sessionAction(
+                SessionAction.newBuilder()
+                    .setNodeId(node)
+                    .setSessionId(id)
+                    .setClientId(clientId)
+                    .setClientSeq(seq)
+                    .setSetDraft(HostSetDraft.newBuilder().setText(draft).build())
+                    .build(),
+            )
+        }
+    }
+
+    // New rev 50-59 session features state.
+    var goalEditorOpen by remember(node, id) { mutableStateOf(false) }
+    var promptSuggestion by remember(node, id) { mutableStateOf("") }
+    var dismissedSuggestion by remember(node, id) { mutableStateOf("") }
+    var sideQuestion by remember(node, id) { mutableStateOf(SideQuestionUiState()) }
+    var sideQuestionJob by remember(node, id) { mutableStateOf<Job?>(null) }
+    var rewindTarget by remember(node, id) { mutableStateOf<RewindTarget?>(null) }
+    var skippedHooksDismissed by remember(node, id) { mutableStateOf(false) }
+    var repoTrustPath by remember(node, id) { mutableStateOf("") }
+
+    fun dismissSideQuestion() {
+        sideQuestionJob?.cancel()
+        sideQuestionJob = null
+        sideQuestion = SideQuestionUiState()
+    }
+
+    fun submitSideQuestion(q: String) {
+        val currentSession = session ?: return
+        val clean = q.trim()
+        if (clean.isEmpty()) return
+        sideQuestionJob?.cancel()
+        sideQuestion = sideQuestion.copy(
+            open = true,
+            asking = false,
+            draft = "",
+            loading = true,
+            question = clean,
+            answer = "",
+            mode = "",
+            error = "",
+        )
+        sideQuestionJob = scope.launch {
+            try {
+                val res = mesh.askSideQuestion(currentSession, clean)
+                sideQuestion = sideQuestion.copy(
+                    loading = false,
+                    answer = res.answer.trim(),
+                    mode = res.mode,
+                    error = "",
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                sideQuestion = sideQuestion.copy(
+                    loading = false,
+                    error = e.message ?: e.toString(),
+                )
+            }
+        }
+    }
+
+    fun openSideQuestion(initialQuestion: String = "") {
+        if (initialQuestion.isNotBlank()) {
+            submitSideQuestion(initialQuestion)
+        } else {
+            sideQuestion = sideQuestion.copy(open = true, asking = true, error = "")
+        }
+    }
     var question by rememberSaveable(node, id) { mutableStateOf(false) }
     var request by remember(node, id) { mutableStateOf("") }
     // Questions answered in a form: those of the approval, or those the
@@ -228,6 +387,23 @@ internal fun SessionScreen(
         DropdownMenuItem(text = { Text(stringResource(R.string.answer_agent)) },
             leadingIcon = { Icon(Icons.Outlined.QuestionAnswer, null) },
             enabled = session?.state == "running", onClick = { close(); question = true })
+        if (canSideQuestion) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.side_question_menu)) },
+                leadingIcon = { Icon(Icons.Outlined.AutoAwesome, null) },
+                enabled = session?.state == "running",
+                onClick = { close(); openSideQuestion() },
+            )
+        }
+        if (canGoal) {
+            val activeGoal = session?.goal.isActiveGoal()
+            DropdownMenuItem(
+                text = { Text(stringResource(if (activeGoal) R.string.goal_edit else R.string.goal_set)) },
+                leadingIcon = { Icon(Icons.Outlined.TrackChanges, null) },
+                enabled = session?.state == "running",
+                onClick = { close(); goalEditorOpen = true },
+            )
+        }
         DropdownMenuItem(text = { Text(stringResource(R.string.fit_screen)) },
             leadingIcon = { Icon(Icons.Outlined.FitScreen, null) }, onClick = {
                 close()
@@ -292,6 +468,41 @@ internal fun SessionScreen(
                             { onAgents(session.project) }
                         } else null,
                     )
+                }
+                val showSkippedHooks = canRepoTrust &&
+                    !skippedHooksDismissed &&
+                    session != null &&
+                    session.hasWorktree() &&
+                    session.worktree.skippedHooks.isNotEmpty()
+                AnimatedVisibility(
+                    visible = showSkippedHooks,
+                    enter = MakoMotion.cardEnter,
+                    exit = MakoMotion.cardExit,
+                ) {
+                    val skippedPath = session?.worktree?.skippedHooks.orEmpty()
+                    if (skippedPath.isNotEmpty()) {
+                        SkippedHooksBanner(
+                            path = skippedPath,
+                            onReview = { repoTrustPath = skippedPath },
+                            onDismiss = { skippedHooksDismissed = true },
+                        )
+                    }
+                }
+                val showGoal = session != null && session.state == "running" && session.goal.isActiveGoal()
+                AnimatedVisibility(
+                    visible = showGoal,
+                    enter = MakoMotion.cardEnter,
+                    exit = MakoMotion.cardExit,
+                ) {
+                    if (showGoal) {
+                        GoalBanner(
+                            goal = session.goal,
+                            onEdit = if (canGoal && session.goal.canEdit) ({ goalEditorOpen = true }) else null,
+                            onClear = if (canGoal && session.goal.canClear) ({
+                                act { mesh.goalAction(session, GOAL_ACTION_CLEAR) }
+                            }) else null,
+                        )
+                    }
                 }
                 val showAuthError = session != null && session.hasAuthError()
                 AnimatedVisibility(
@@ -390,6 +601,14 @@ internal fun SessionScreen(
                             latestMessages = msgs
                             pendingMessages = settlePending(pendingMessages, msgs, System.currentTimeMillis())
                         },
+                        onSuggestion = { s ->
+                            promptSuggestion = s
+                            if (s.isEmpty() || s != dismissedSuggestion) dismissedSuggestion = ""
+                        },
+                        onRewindUserTurn = if (canRewind && session.caps and CAP_CHAT != 0) ({ msg, idx ->
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            rewindTarget = RewindTarget(msg, idx)
+                        }) else null,
                         extraWorkingSubagents = if (family.firstOrNull()?.id == session.id) {
                             family.drop(1).count { it.working() }
                         } else 0,
@@ -397,6 +616,34 @@ internal fun SessionScreen(
                     else if (pageTab == 1) TerminalTab(term, fits, Modifier.fillMaxSize())
                 }
                 if (pageTab == 0 && session != null) {
+                    val links = rememberLinkOpener(mesh, session, onFile)
+                    AnimatedVisibility(
+                        visible = sideQuestion.open,
+                        enter = MakoMotion.cardEnter,
+                        exit = MakoMotion.cardExit,
+                    ) {
+                        if (sideQuestion.open) {
+                            SideQuestionCard(
+                                state = sideQuestion,
+                                onDraftChange = { sideQuestion = sideQuestion.copy(draft = it) },
+                                onSubmit = ::submitSideQuestion,
+                                onAskAnother = { sideQuestion = sideQuestion.copy(asking = true, error = "") },
+                                onCopy = { answer ->
+                                    context.getSystemService(ClipboardManager::class.java)
+                                        ?.setPrimaryClip(ClipData.newPlainText("mako", answer))
+                                    Toast.makeText(context, R.string.copied, Toast.LENGTH_SHORT).show()
+                                },
+                                onSendToComposer = { answer ->
+                                    val cur = drafts[node, id].trimEnd()
+                                    drafts[node, id] = if (cur.isEmpty()) answer else "$cur\n\n$answer"
+                                },
+                                onDismiss = ::dismissSideQuestion,
+                                onLink = links,
+                            )
+                        }
+                    }
+                    val activeSuggestion = if (promptSuggestion.isNotEmpty() && promptSuggestion != dismissedSuggestion) promptSuggestion else ""
+                    val queued = hostState?.queue?.itemsList.orEmpty()
                     Composer(
                         mesh = mesh, session = session, text = draft, onText = { drafts[node, id] = it },
                         onSend = { text ->
@@ -404,7 +651,29 @@ internal fun SessionScreen(
                             val msgId = ++pendingSeq
                             pendingMessages = notePending(pendingMessages, latestMessages, text, nowMs = now, id = msgId)
                             try {
-                                if (canSend) mesh.send(session, text, keys = "\r") else term.submit(text)
+                                if (canSessionHost) {
+                                    val seq = ++hostClientSeq
+                                    mesh.daemon.sessionAction(
+                                        SessionAction.newBuilder()
+                                            .setNodeId(node)
+                                            .setSessionId(id)
+                                            .setClientId(clientId)
+                                            .setClientSeq(seq)
+                                            .setSendPrompt(
+                                                HostSendPrompt.newBuilder()
+                                                    .setText(text)
+                                                    .setQueue(false)
+                                                    .setClearDraft(true)
+                                                    .setKeys(ByteString.copyFromUtf8("\r"))
+                                                    .build(),
+                                            )
+                                            .build(),
+                                    )
+                                } else if (canSend) {
+                                    mesh.send(session, text, keys = "\r")
+                                } else {
+                                    term.submit(text)
+                                }
                             } catch (e: Throwable) {
                                 pendingMessages = pendingMessages.filterNot { it.id == msgId }
                                 throw e
@@ -412,6 +681,45 @@ internal fun SessionScreen(
                         },
                         onInterrupt = { if (canSend) act { mesh.send(session, keys = "\u001b") } else term.send("\u001b") },
                         onOpen = { path -> onFile(ChatLink.File(path)) },
+                        suggestion = activeSuggestion,
+                        onDismissSuggestion = { dismissedSuggestion = promptSuggestion },
+                        queuedPrompts = queued,
+                        onCancelQueued = if (canSessionHost) ({ qid ->
+                            act {
+                                val seq = ++hostClientSeq
+                                mesh.daemon.sessionAction(
+                                    SessionAction.newBuilder()
+                                        .setNodeId(node)
+                                        .setSessionId(id)
+                                        .setClientId(clientId)
+                                        .setClientSeq(seq)
+                                        .setCancelQueued(HostCancelQueued.newBuilder().setId(qid).build())
+                                        .build(),
+                                )
+                            }
+                        }) else null,
+                        canQueue = canSessionHost,
+                        onQueue = if (canSessionHost) ({ text ->
+                            val seq = ++hostClientSeq
+                            mesh.daemon.sessionAction(
+                                SessionAction.newBuilder()
+                                    .setNodeId(node)
+                                    .setSessionId(id)
+                                    .setClientId(clientId)
+                                    .setClientSeq(seq)
+                                    .setSendPrompt(
+                                        HostSendPrompt.newBuilder()
+                                            .setText(text)
+                                            .setQueue(true)
+                                            .setClearDraft(true)
+                                            .setKeys(ByteString.copyFromUtf8("\r"))
+                                            .build(),
+                                    )
+                                    .build(),
+                            )
+                        }) else null,
+                        canSideQuestion = canSideQuestion,
+                        onSideQuestion = if (canSideQuestion) ({ q -> openSideQuestion(q) }) else null,
                     )
                 }
             }
@@ -493,6 +801,49 @@ internal fun SessionScreen(
 
     if (renaming && session != null) RenameDialog(mesh, session, onDismiss = { renaming = false })
     if (stopping && session != null) StopDialog(session, onDismiss = { stopping = false }) { act { mesh.closeSession(session) } }
+    if (goalEditorOpen && session != null) {
+        val active = session.goal.isActiveGoal()
+        GoalEditorDialog(
+            initial = if (active) session.goal.text else "",
+            isActive = active,
+            onDismiss = { goalEditorOpen = false },
+            onSave = { objective ->
+                goalEditorOpen = false
+                act {
+                    mesh.goalAction(session, if (active) GOAL_ACTION_EDIT else GOAL_ACTION_SET, objective)
+                }
+            },
+        )
+    }
+    val activeRewind = rewindTarget
+    if (activeRewind != null && session != null) {
+        RewindSessionDialog(
+            mesh = mesh,
+            session = session,
+            target = activeRewind,
+            messages = latestMessages,
+            onDismiss = { rewindTarget = null },
+            onForked = { forked ->
+                Toast.makeText(context, R.string.rewind_forked, Toast.LENGTH_SHORT).show()
+                onOpenSession(forked)
+            },
+            onCodeRestored = { commit ->
+                Toast.makeText(context, resources.getString(R.string.rewind_code_restored, commit), Toast.LENGTH_SHORT).show()
+            },
+        )
+    }
+    if (repoTrustPath.isNotEmpty()) {
+        RepoTrustDialog(
+            mesh = mesh,
+            node = node,
+            path = repoTrustPath,
+            onDismiss = { repoTrustPath = "" },
+            onTrusted = {
+                skippedHooksDismissed = true
+                Toast.makeText(context, R.string.repo_trust_trusted, Toast.LENGTH_SHORT).show()
+            },
+        )
+    }
 }
 
 /**

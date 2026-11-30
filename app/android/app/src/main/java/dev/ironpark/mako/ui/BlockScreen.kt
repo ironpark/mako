@@ -1,5 +1,7 @@
 package dev.ironpark.mako.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -61,8 +63,10 @@ import dev.ironpark.mako.R
 import dev.ironpark.mako.blocks.BlockForm
 import dev.ironpark.mako.blocks.BlockScopeKind
 import dev.ironpark.mako.blocks.BlockState
+import dev.ironpark.mako.blocks.LOCAL_SCOPE_NODE
 import dev.ironpark.mako.blocks.ScopeOption
 import dev.ironpark.mako.blocks.followBlock
+import dev.ironpark.mako.blocks.folderScopeKey
 import dev.ironpark.mako.blocks.parseScopeKey
 import dev.ironpark.mako.blocks.pinnedScopeKey
 import dev.ironpark.mako.blocks.resolveInitialScope
@@ -71,6 +75,7 @@ import dev.ironpark.mako.blocks.scopeKindOf
 import dev.ironpark.mako.blocks.scopeOptions
 import dev.ironpark.mako.mako
 import dev.ironpark.mako.v2.BlockEvent
+import dev.ironpark.mako.v2.PluginOpen
 import dev.ironpark.mako.workspace.view
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -116,6 +121,9 @@ internal fun BlockScreen(
     activeSpace: String = "",
     activeProject: String = "",
     activeSession: String = "",
+    instance: String = "",
+    params: String = "",
+    onPluginOpen: (PluginOpen) -> Unit = {},
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -145,6 +153,10 @@ internal fun BlockScreen(
         BlockScopeKind.SPACE -> activeSpace
         BlockScopeKind.PROJECT -> activeProject
         BlockScopeKind.SESSION -> activeSession
+        BlockScopeKind.FOLDER -> sessions.firstOrNull { it.id == activeSession }?.project
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { folderScopeKey(LOCAL_SCOPE_NODE, it).removePrefix("${BlockScopeKind.FOLDER}:") }
+            .orEmpty()
         else -> ""
     }
     var userScope by remember(node, block, effectiveScopeKind, validPinned) { mutableStateOf<String?>(null) }
@@ -164,11 +176,21 @@ internal fun BlockScreen(
         primary?.toLanguageTag().orEmpty().takeUnless { it == "und" }.orEmpty()
     }
 
-    var state by remember(node, block, activeScope) { mutableStateOf(BlockState()) }
-    val form = remember(node, block, activeScope) { BlockForm() }
-    LaunchedEffect(node, block, activeScope, locale, needsScopeTarget, shown) {
+    var state by remember(node, block, activeScope, instance) { mutableStateOf(BlockState()) }
+    val form = remember(node, block, activeScope, instance) { BlockForm() }
+    LaunchedEffect(node, block, activeScope, locale, instance, params, needsScopeTarget, shown) {
         if (!shown || needsScopeTarget) return@LaunchedEffect
-        followBlock(mesh.daemon, node, block, scope = activeScope, locale = locale, from = state).collect {
+        followBlock(
+            daemon = mesh.daemon,
+            node = node,
+            block = block,
+            scope = activeScope,
+            locale = locale,
+            standalone = true,
+            instance = instance,
+            params = params,
+            from = state,
+        ).collect {
             val uScope = it.update?.scope.orEmpty()
             if (uScope.isNotEmpty() && effectiveScopeKind.isEmpty()) {
                 parseScopeKey(uScope)?.first?.let { k -> inferredScopeKind = k }
@@ -180,7 +202,8 @@ internal fun BlockScreen(
     val uri = LocalUriHandler.current
     val coroutineScope = rememberCoroutineScope()
     val tree by rememberUpdatedState(state.tree)
-    val events = remember(node, block, activeScope, locale) {
+    val openHandler by rememberUpdatedState(onPluginOpen)
+    val events = remember(node, block, activeScope, locale, instance) {
         BlockEvents { id, kind, value ->
             coroutineScope.launch {
                 try {
@@ -193,11 +216,23 @@ internal fun BlockScreen(
                         .putAllValues(form.values(tree))
                     if (activeScope.isNotEmpty()) req.setScope(activeScope)
                     if (locale.isNotEmpty()) req.setLocale(locale)
+                    if (instance.isNotEmpty()) req.setInstance(instance)
                     val done = mesh.daemon.blockEvent(req.build())
                     // A link the plugin asked, in answer, to open: a web page alone.
                     val link = done.openUrl
                     if (link.startsWith("https://") || link.startsWith("http://")) runCatching { uri.openUri(link) }
+                    if (done.copyText.isNotEmpty()) {
+                        context.getSystemService(ClipboardManager::class.java)
+                            ?.setPrimaryClip(ClipData.newPlainText("mako", done.copyText))
+                        if (done.toast.isEmpty()) {
+                            Toast.makeText(context, R.string.copied, Toast.LENGTH_SHORT).show()
+                        }
+                    }
                     if (done.toast.isNotEmpty()) Toast.makeText(context, done.toast, Toast.LENGTH_SHORT).show()
+                    for (intent in done.openList) {
+                        if (intent.kind == "close_tab") onBack()
+                        else openHandler(intent)
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -308,12 +343,13 @@ private fun ScopeChip(
         when (scopeKind) {
             BlockScopeKind.SPACE -> R.string.block_scope_space
             BlockScopeKind.PROJECT -> R.string.block_scope_project
+            BlockScopeKind.FOLDER -> R.string.block_scope_folder
             else -> R.string.block_scope_session
         }
     )
     val icon = when (scopeKind) {
         BlockScopeKind.SPACE -> Icons.Outlined.Dashboard
-        BlockScopeKind.PROJECT -> Icons.Outlined.Folder
+        BlockScopeKind.PROJECT, BlockScopeKind.FOLDER -> Icons.Outlined.Folder
         else -> Icons.Outlined.Terminal
     }
     Box {
@@ -400,6 +436,10 @@ private fun BlockBody(
         missingScopeKind == BlockScopeKind.PROJECT -> Note(
             stringResource(R.string.block_scope_needs_project, computer),
             stringResource(R.string.block_scope_needs_project_detail),
+        )
+        missingScopeKind == BlockScopeKind.FOLDER -> Note(
+            stringResource(R.string.block_scope_needs_folder, computer),
+            stringResource(R.string.block_scope_needs_folder_detail),
         )
         missingScopeKind == BlockScopeKind.SESSION -> Note(
             stringResource(R.string.block_scope_needs_session, computer),

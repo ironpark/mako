@@ -34,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.CallMerge
 import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.Label
@@ -42,15 +43,22 @@ import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Commit
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.CropSquare
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.ExpandMore
@@ -60,24 +68,35 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.RadioButtonChecked
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.Upload
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -86,6 +105,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -112,6 +132,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ironpark.mako.R
@@ -186,6 +208,26 @@ private val blockIcons: Map<String, ImageVector> = mapOf(
     "list" to Icons.AutoMirrored.Outlined.FormatListBulleted,
     "grid" to Icons.Outlined.GridView,
     "layout-grid" to Icons.Outlined.GridView,
+    "git-commit" to Icons.Outlined.Commit,
+    "git-commit-horizontal" to Icons.Outlined.Commit,
+    "git-merge" to Icons.AutoMirrored.Outlined.CallMerge,
+    "git-pull-request" to Icons.AutoMirrored.Outlined.CallMerge,
+    "copy" to Icons.Outlined.ContentCopy,
+    "inbox" to Icons.Outlined.Inbox,
+    "archive" to Icons.Outlined.Archive,
+    "upload" to Icons.Outlined.Upload,
+    "download" to Icons.Outlined.Download,
+    "eye" to Icons.Outlined.Visibility,
+    "eye-off" to Icons.Outlined.VisibilityOff,
+    "shield" to Icons.Outlined.Shield,
+    "terminal" to Icons.Outlined.Terminal,
+    "bug" to Icons.Outlined.BugReport,
+    "zap" to Icons.Outlined.Bolt,
+    "more-vertical" to Icons.Outlined.MoreVert,
+    "more-horizontal" to Icons.Outlined.MoreHoriz,
+    "check-square" to Icons.Outlined.CheckBox,
+    "circle-dot" to Icons.Outlined.RadioButtonChecked,
+    "file-diff" to Icons.Outlined.Description,
 )
 
 /** The icon of the name, a plain square for one the app does not have. */
@@ -314,21 +356,68 @@ private fun UiNodeView(n: UiNode, form: BlockForm, events: BlockEvents, inLine: 
         "tree" -> UiTreeContainer(n, form, events, modifier)
         "tree_item" -> UiTreeItem(n, form, events, depth = 0, modifier = modifier)
         "table" -> UiTable(n, form, events, modifier)
-        "text" -> Text(
-            n.text, mod, color = toneColor(n.tone), style = textStyle(n.size), fontWeight = weight(n.weight),
-            maxLines = if (inLine) 1 else Int.MAX_VALUE, overflow = if (inLine) TextOverflow.Ellipsis else TextOverflow.Clip,
-        )
+        "dag" -> UiDag(n, form, events, modifier)
+        "canvas" -> UiCanvas(n, events, modifier)
+        "timeline" -> UiTimeline(n, events, modifier)
+        "diff" -> UiDiff(n, events, modifier)
+        "slider" -> UiSlider(n, form, events, modifier)
+        "radio" -> UiRadio(n, form, events, modifier)
+        "checkbox" -> UiCheckbox(n, form, events, modifier)
+        "menu" -> if (n.variant != "context") UiMenu(n, events, modifier)
+        "menu_item" -> Unit
+        "dialog" -> UiDialog(n, form, events)
+        "alert" -> UiAlert(n, form, events, modifier)
+        "empty" -> UiEmpty(n, form, events, modifier)
+        "stat" -> UiStat(n, events, modifier)
+        "kbd" -> UiKbd(n, modifier)
+        "skeleton" -> UiSkeleton(n, modifier)
+        "spacer" -> UiSpacer(n, modifier)
+        "text" -> {
+            val baseStyle = when (n.variant) {
+                "caption" -> MaterialTheme.typography.labelSmall
+                "heading" -> when (n.size) {
+                    "large" -> MaterialTheme.typography.titleLarge
+                    "small" -> MaterialTheme.typography.titleSmall
+                    else -> MaterialTheme.typography.titleMedium
+                }
+                else -> textStyle(n.size)
+            }
+            val effectiveWeight = weight(n.weight) ?: if (n.variant == "heading") FontWeight.SemiBold else null
+            val effectiveTone = n.tone.ifEmpty { if (n.variant == "caption") "muted" else "" }
+            val txt = @Composable { m: Modifier ->
+                Text(
+                    n.text, m, color = toneColor(effectiveTone), style = baseStyle,
+                    fontFamily = if (n.variant == "mono") FontFamily.Monospace else null,
+                    fontWeight = effectiveWeight,
+                    maxLines = if (inLine) 1 else Int.MAX_VALUE, overflow = if (inLine) TextOverflow.Ellipsis else TextOverflow.Clip,
+                )
+            }
+            if (n.badgesCount > 0) {
+                Row(mod, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    txt(Modifier.weight(1f, fill = false))
+                    UiBadgesRow(n.badgesList)
+                }
+            } else txt(mod)
+        }
         // A tappable icon is named, by its text or else its icon's name, for
         // a screen reader to say what is tapped.
-        "icon" -> Icon(blockIcon(n.icon), if (tap == null) null else n.text.ifEmpty { n.icon },
+        "icon" -> Icon(blockIcon(n.icon), if (tap == null) null else n.placeholder.ifEmpty { n.text.ifEmpty { n.icon } },
             mod.size(if (n.size == "large") 22.dp else if (n.size == "small") 14.dp else 18.dp),
             tint = toneColor(n.tone.ifEmpty { "muted" }))
-        "pill" -> Pill(n.text, toneColor(n.tone.ifEmpty { "muted" }), mod)
-        "chip" -> Surface(
-            mod, shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.surfaceVariant,
-        ) {
-            Text(n.text, Modifier.padding(horizontal = 6.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        "pill" -> if (n.badgesCount > 0) {
+            Row(mod, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Pill(n.text, toneColor(n.tone.ifEmpty { "muted" }))
+                UiBadgesRow(n.badgesList)
+            }
+        } else Pill(n.text, toneColor(n.tone.ifEmpty { "muted" }), mod)
+        "chip" -> Row(mod, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Surface(
+                shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.surfaceVariant,
+            ) {
+                Text(n.text, Modifier.padding(horizontal = 6.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (n.badgesCount > 0) UiBadgesRow(n.badgesList)
         }
         "button" -> UiButton(n, modifier, tap)
         "input" -> UiInput(n, form, events, modifier)
@@ -354,7 +443,26 @@ private fun UiNodeView(n: UiNode, form: BlockForm, events: BlockEvents, inLine: 
             Text(n.text, Modifier.horizontalScroll(rememberScrollState()).padding(10.dp),
                 style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, softWrap = false)
         }
-        "progress" -> LinearProgressIndicator(progress = { n.progress.toFloat() }, modifier = modifier.fillMaxWidth().padding(vertical = 4.dp))
+        "progress" -> when (n.variant) {
+            "spinner" -> Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = toneColor(n.tone.ifEmpty { "accent" }))
+                if (n.text.isNotEmpty()) Text(n.text, style = MaterialTheme.typography.bodySmall, color = toneColor(n.tone.ifEmpty { "muted" }))
+            }
+            "ring" -> Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val sz = when (n.size) { "small" -> 20.dp; "large" -> 36.dp; else -> 26.dp }
+                CircularProgressIndicator(progress = { n.progress.toFloat().coerceIn(0f, 1f) }, modifier = Modifier.size(sz), strokeWidth = 3.dp, color = toneColor(n.tone.ifEmpty { "accent" }))
+                if (n.text.isNotEmpty()) Text(n.text, style = MaterialTheme.typography.bodySmall, color = toneColor(n.tone.ifEmpty { "muted" }))
+            }
+            else -> Column(modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (n.text.isNotEmpty()) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(n.text, style = MaterialTheme.typography.labelSmall, color = toneColor(n.tone.ifEmpty { "muted" }), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${(n.progress.coerceIn(0.0, 1.0) * 100.0).toInt()}%", style = MaterialTheme.typography.labelSmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                LinearProgressIndicator(progress = { n.progress.toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+            }
+        }
         "divider" -> HorizontalDivider(modifier.padding(vertical = 2.dp))
         "chart" -> UiChart(n, modifier)
         "graph" -> UiGraph(n, events, modifier)
@@ -383,11 +491,24 @@ private fun UiContainer(n: UiNode, form: BlockForm, events: BlockEvents, modifie
                 val hasColumn = n.childrenList.any {
                     it.kind in setOf("column", "list", "card", "scroll", "grid", "split", "tree", "collapsible")
                 }
-                Row(
-                    m.fillMaxWidth().then(if (n.tap) Modifier.padding(vertical = 6.dp) else Modifier),
-                    horizontalArrangement = Arrangement.spacedBy((if (n.gap > 0) n.gap else 8.0).dp),
-                    verticalAlignment = if (hasColumn) Alignment.Top else Alignment.CenterVertically,
-                ) { n.childrenList.forEach { c -> key(c.id) { RowChild(c, form, events) } } }
+                val isSegmented = n.variant == "segmented"
+                val rowContent = @Composable { rowMod: Modifier ->
+                    Row(
+                        rowMod.fillMaxWidth().then(if (n.tap) Modifier.padding(vertical = 6.dp) else Modifier),
+                        horizontalArrangement = Arrangement.spacedBy((if (n.gap > 0) n.gap else if (isSegmented) 2.0 else 8.0).dp),
+                        verticalAlignment = if (hasColumn) Alignment.Top else Alignment.CenterVertically,
+                    ) { n.childrenList.forEach { c -> key(c.id) { RowChild(c, form, events) } } }
+                }
+                if (isSegmented) {
+                    Surface(
+                        modifier = m.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = MakoColors.cardBorderStroke,
+                    ) {
+                        rowContent(Modifier.padding(3.dp))
+                    }
+                } else rowContent(m)
             }
             "stack" -> Box(m) { n.childrenList.forEach { c -> key(c.id) { UiNodeView(c, form, events, false, Modifier) } } }
             "scroll" -> {
@@ -439,13 +560,14 @@ private fun UiContainer(n: UiNode, form: BlockForm, events: BlockEvents, modifie
             n.kind == "card" && n.variant == "ghost" -> null
             n.kind == "card" && n.variant == "primary" -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
             n.kind == "card" && n.variant == "danger" -> BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f))
+            n.kind == "card" && n.variant == "dashed" -> BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
             else -> MakoColors.cardBorderStroke
         }
         val bg = when {
             canDrop -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
             picked -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.16f)
-            n.kind == "card" && (n.variant == "ghost" || n.variant == "outline") -> Color.Transparent
-            n.kind == "card" && n.variant == "secondary" -> MaterialTheme.colorScheme.surfaceContainerHigh
+            n.kind == "card" && (n.variant == "ghost" || n.variant == "outline" || n.variant == "dashed") -> Color.Transparent
+            n.kind == "card" && (n.variant == "secondary" || n.variant == "section") -> MaterialTheme.colorScheme.surfaceContainerHigh
             n.kind == "card" && n.variant == "primary" -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
             n.kind == "card" && n.variant == "danger" -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
             else -> MaterialTheme.colorScheme.surfaceContainerLow
@@ -648,6 +770,7 @@ private fun UiCollapsible(n: UiNode, form: BlockForm, events: BlockEvents, modif
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (n.badgesCount > 0) UiBadgesRow(n.badgesList)
             }
             if (expanded && n.childrenCount > 0) {
                 HorizontalDivider(color = MakoColors.subtleDivider)
@@ -800,6 +923,17 @@ private fun UiTreeItem(n: UiNode, form: BlockForm, events: BlockEvents, depth: I
                 } else {
                     Spacer(Modifier.width(22.dp))
                 }
+                if (n.check.isNotEmpty() || n.checks) {
+                    val state = checkToToggleState(n.check, n.checked)
+                    TriStateCheckbox(
+                        state = state,
+                        onClick = if (!n.disabled) ({
+                            events.send(n.id, "check", nextCheckState(state))
+                        }) else null,
+                        enabled = !n.disabled,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
                 if (n.icon.isNotEmpty()) {
                     Icon(
                         blockIcon(n.icon),
@@ -819,6 +953,7 @@ private fun UiTreeItem(n: UiNode, form: BlockForm, events: BlockEvents, depth: I
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (n.badgesCount > 0) UiBadgesRow(n.badgesList)
                 if (n.value.isNotEmpty()) {
                     Text(
                         n.value,
@@ -945,21 +1080,35 @@ private fun UiButton(n: UiNode, modifier: Modifier, tap: (() -> Unit)?) {
  */
 @Composable
 private fun UiInput(n: UiNode, form: BlockForm, events: BlockEvents, modifier: Modifier) {
+    val placeholder = n.placeholder.ifEmpty { n.text }
+    val value = form.value(n)
+    val isSearch = n.variant == "search"
+    val isPassword = n.variant == "password"
+    val leadIcon = n.icon.ifEmpty { if (isSearch) "search" else "" }
     OutlinedTextField(
-        value = form.value(n),
+        value = value,
         onValueChange = { form.set(n.id, it) },
         modifier = modifier.fillMaxWidth()
-            .then(if (n.text.isEmpty()) Modifier else Modifier.semantics { contentDescription = n.text })
+            .then(if (placeholder.isEmpty()) Modifier else Modifier.semantics { contentDescription = placeholder })
             .onFocusChanged { f ->
                 if (!f.isFocused && n.change) form.leave(n)?.let { events.send(n.id, "change", it) }
             },
         enabled = !n.disabled,
         singleLine = true,
-        placeholder = if (n.text.isEmpty()) null else ({ Text(n.text) }),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = {
-            if (n.change) events.send(n.id, "submit", form.submit(n))
-        }),
+        visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
+        leadingIcon = if (leadIcon.isNotEmpty()) ({ Icon(blockIcon(leadIcon), null, Modifier.size(18.dp)) }) else null,
+        trailingIcon = if (isSearch && value.isNotEmpty() && !n.disabled) ({
+            IconButton(onClick = {
+                form.set(n.id, "")
+                if (n.change) events.send(n.id, "change", "")
+            }) { Icon(Icons.Outlined.Close, stringResource(R.string.clear), Modifier.size(16.dp)) }
+        }) else null,
+        placeholder = if (placeholder.isEmpty()) null else ({ Text(placeholder) }),
+        keyboardOptions = KeyboardOptions(imeAction = if (isSearch) ImeAction.Search else ImeAction.Done),
+        keyboardActions = KeyboardActions(
+            onDone = { if (n.change) events.send(n.id, "submit", form.submit(n)) },
+            onSearch = { if (n.change) events.send(n.id, "submit", form.submit(n)) },
+        ),
     )
 }
 
@@ -999,11 +1148,12 @@ private fun UiTextarea(n: UiNode, form: BlockForm, events: BlockEvents, modifier
         "large" -> 5 to 10
         else -> 3 to 6
     }
+    val placeholder = n.placeholder.ifEmpty { n.text }
     OutlinedTextField(
         value = form.value(n),
         onValueChange = { form.set(n.id, it) },
         modifier = modifier.fillMaxWidth()
-            .then(if (n.text.isEmpty()) Modifier else Modifier.semantics { contentDescription = n.text })
+            .then(if (placeholder.isEmpty()) Modifier else Modifier.semantics { contentDescription = placeholder })
             .onFocusChanged { f ->
                 if (!f.isFocused && n.change) form.leave(n)?.let { events.send(n.id, "change", it) }
             },
@@ -1011,7 +1161,8 @@ private fun UiTextarea(n: UiNode, form: BlockForm, events: BlockEvents, modifier
         singleLine = false,
         minLines = minL,
         maxLines = maxL,
-        placeholder = if (n.text.isEmpty()) null else ({ Text(n.text) }),
+        textStyle = if (n.variant == "mono") MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace) else MaterialTheme.typography.bodyMedium,
+        placeholder = if (placeholder.isEmpty()) null else ({ Text(placeholder) }),
     )
 }
 
@@ -1019,31 +1170,51 @@ private fun UiTextarea(n: UiNode, form: BlockForm, events: BlockEvents, modifier
 @Composable
 private fun UiTabs(n: UiNode, form: BlockForm, events: BlockEvents, modifier: Modifier) {
     val current = form.value(n)
+    val shape = if (n.variant == "pills") RoundedCornerShape(50) else RoundedCornerShape(8.dp)
     Row(
         modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        n.optionsList.forEach { opt ->
+        n.optionsList.forEachIndexed { idx, opt ->
             val selected = opt == current
+            val countLabel = n.labelsList.getOrNull(idx).orEmpty()
             Surface(
                 modifier = if (n.disabled) Modifier else Modifier.clickable {
                     form.set(n.id, opt)
                     if (n.change) events.send(n.id, "change", opt)
                 },
-                shape = RoundedCornerShape(8.dp),
+                shape = shape,
                 color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
                 border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else MakoColors.cardBorderStroke,
             ) {
-                Text(
-                    opt,
+                Row(
                     Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        opt,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (countLabel.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        ) {
+                            Text(
+                                countLabel,
+                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
     }

@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="status_compacting">Compacting</string>
+    <string name="clear">Clear</string>
+    <string name="copied">Copied</string>
+    <string name="disabled">Disabled</string>
+    <string name="dismiss">Dismiss</string>
+    <string name="loading">Loading…</string>
+    <string name="menu">Menu</string>
+    <string name="reload">Reload</string>
+    <string name="diff">Diff</string>
+
+    <!-- Fast mode (rev 52) -->
+    <string name="fast_mode">Fast</string>
+    <string name="fast_mode_on">Fast mode on</string>
+    <string name="fast_mode_off">Fast mode off</string>
+
+    <!-- Unified goal tracking (rev 51) -->
+    <string name="goal_label">Goal</string>
+    <string name="goal_paused">Paused</string>
+    <string name="goal_blocked">Blocked</string>
+    <string name="goal_usage_limited">Usage limited</string>
+    <string name="goal_budget_limited">Budget limited</string>
+    <string name="goal_set">Set goal</string>
+    <string name="goal_edit">Edit goal</string>
+    <string name="goal_clear">Clear goal</string>
+    <string name="goal_hint">Describe the objective to work toward</string>
+    <string name="goal_save">Save</string>
+
+    <!-- Prompt suggestions / ghost text -->
+    <string name="prompt_suggestion">Prompt suggestion</string>
+
+    <!-- Session host prompt queue (rev 54) -->
+    <string name="queue_prompt">Queue prompt</string>
+    <string name="queued_prompts_header">Queued (%1$d)</string>
+    <string name="queued_prompt_cancel">Cancel queued prompt</string>
+
+    <!-- Side questions /btw (rev 59) -->
+    <string name="side_question_title">Side question</string>
+    <string name="side_question_menu">Side question (/btw)</string>
+    <string name="side_question_not_logged">Not added to session history</string>
+    <string name="side_question_hint">Ask without interrupting the turn…</string>
+    <string name="side_question_ask">Ask</string>
+    <string name="side_question_ask_another">Ask another</string>
+    <string name="side_question_loading">Asking side question…</string>
+    <string name="side_question_to_composer">To composer</string>
+    <string name="side_question_mode_appserver">Ephemeral thread</string>
+    <string name="side_question_mode_fallback">Read-only fallback</string>
+
+    <!-- Conversation & code checkpoint rewind (rev 50, 53) -->
+    <string name="rewind_title">Rewind from turn</string>
+    <string name="rewind_body">Fork this conversation before the chosen message, or restore files to a captured code checkpoint.</string>
+    <string name="rewind_conversation">Rewind conversation</string>
+    <string name="rewind_both">Rewind code &amp; conversation</string>
+    <string name="rewind_code_only">Restore code only</string>
+    <string name="rewind_code_checkpoints">Code checkpoints</string>
+    <string name="rewind_loading_checkpoints">Loading code checkpoints…</string>
+    <string name="rewind_no_checkpoints">No code checkpoints captured for this session.</string>
+    <string name="rewind_turn_checkpoint">Turn checkpoint</string>
+    <string name="rewind_safety_snapshot">Pre-restore safety snapshot</string>
+    <string name="rewind_forked">Opened rewound session</string>
+    <string name="rewind_code_restored">Code restored (safety snapshot %1$s)</string>
+
+    <!-- Repository trust (rev 55) -->
+    <string name="repo_trust_skipped_title">Worktree setup commands skipped</string>
+    <string name="repo_trust_dialog_title">Review repository command file</string>
+    <string name="repo_trust_dialog_body">Mako runs commands from repository files only while you trust the exact file content shown below.</string>
+    <string name="repo_trust_allow">Trust this file</string>
+    <string name="repo_trust_already">Already trusted</string>
+    <string name="repo_trust_changed">This file changed on disk since it was loaded. Reload to review the updated content before trusting.</string>
+    <string name="repo_trust_trusted">Repository command file trusted</string>
+
+    <!-- Account usage (rev 50) -->
+    <string name="account_usage">Account usage</string>
+    <string name="account_usage_summary">Quotas and limits across agents</string>
+    <string name="account_usage_unsupported">Update a linked computer’s Mako daemon to view account usage.</string>
+    <string name="account_usage_empty">No account usage available</string>
+    <string name="account_usage_empty_body">Sign in to Claude, Codex, or Antigravity on this computer to inspect quotas here.</string>
+
+    <!-- Routines (rev 53) -->
+    <string name="routines">Routines</string>
+    <string name="routines_summary">Scheduled and Forge-triggered runs</string>
+    <string name="routines_unsupported">Update a linked computer’s Mako daemon to manage routines.</string>
+    <string name="routines_empty">No routines configured</string>
+    <string name="routines_empty_body">Create scheduled or Forge-triggered routines on your computer to run and monitor them here.</string>
+    <string name="routines_recent_runs">Recent runs</string>
+    <string name="routine_run_now">Run now</string>
+    <string name="routine_started">Started routine %1$s</string>
+    <string name="routine_trigger_cron">Cron schedule</string>
+    <string name="routine_trigger_pr">New pull request</string>
+    <string name="routine_trigger_ci">Failed CI run</string>
+
+    <!-- Plugin UIBlock extensions (rev 46-57) -->
+    <string name="block_scope_folder">Folder</string>
+    <string name="block_scope_needs_folder">No folders on %1$s</string>
+    <string name="block_scope_needs_folder_detail">Open a project folder or start a session on this computer to view folder-scoped panels.</string>
+    <string name="timeline">Timeline</string>
+    <string name="timeline_empty">No timeline lanes</string>
+</resources>

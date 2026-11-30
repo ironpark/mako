@@ -7,14 +7,24 @@ import dev.ironpark.mako.core.mobile.Mobile
 import dev.ironpark.mako.net.Daemon
 import dev.ironpark.mako.v2.Access
 import dev.ironpark.mako.v2.AccessInfo
+import dev.ironpark.mako.v2.AccountUsage
 import dev.ironpark.mako.v2.AnswerApproval
 import dev.ironpark.mako.v2.AnswerDialog
 import dev.ironpark.mako.v2.ConfigureAgent
 import dev.ironpark.mako.v2.AnswerQuestion
+import dev.ironpark.mako.v2.GitResult
+import dev.ironpark.mako.v2.GitRun
+import dev.ironpark.mako.v2.GoalAction
 import dev.ironpark.mako.v2.Question
 import dev.ironpark.mako.v2.QuestionAnswer
 import dev.ironpark.mako.v2.Node
+import dev.ironpark.mako.v2.RepoTrust
+import dev.ironpark.mako.v2.RepoTrustInfo
+import dev.ironpark.mako.v2.RewindSession
+import dev.ironpark.mako.v2.RoutineAction
+import dev.ironpark.mako.v2.Routines
 import dev.ironpark.mako.v2.SessionInfo
+import dev.ironpark.mako.v2.SideQuestionAnswer
 import dev.ironpark.mako.v2.WorkspaceState
 import dev.ironpark.mako.workspace.Scope
 import dev.ironpark.mako.workspace.ShownWorkspace
@@ -368,19 +378,107 @@ class Mesh(
         refreshSessions()
     }
 
-    /** Sets the session's agent's permission mode, model or effort: those given, not empty. */
-    suspend fun configure(s: SessionInfo, mode: String = "", model: String = "", effort: String = "") {
-        daemon.configure(
-            ConfigureAgent.newBuilder()
-                .setNodeId(s.nodeId)
-                .setSessionId(s.id)
-                .setMode(mode)
-                .setModel(model)
-                .setEffort(effort)
-                .build()
-        )
+    /** Sets the session's agent's permission mode, model, effort, or fast mode. */
+    suspend fun configure(
+        s: SessionInfo,
+        mode: String = "",
+        model: String = "",
+        effort: String = "",
+        fastMode: Boolean? = null,
+    ) {
+        val req = ConfigureAgent.newBuilder()
+            .setNodeId(s.nodeId)
+            .setSessionId(s.id)
+            .setMode(mode)
+            .setModel(model)
+            .setEffort(effort)
+        if (fastMode != null) req.setFastMode(fastMode)
+        val updated = daemon.configure(req.build())
+        if (updated.id.isNotEmpty()) replaceSession(updated)
         refreshSessions()
     }
+
+    /** Sets, edits, or clears a session's tracked long-running goal (revision 51). */
+    suspend fun goalAction(s: SessionInfo, action: String, objective: String = ""): SessionInfo {
+        val updated = daemon.goalAction(
+            GoalAction.newBuilder()
+                .setNodeId(s.nodeId)
+                .setSessionId(s.id)
+                .setAction(action)
+                .setObjective(objective)
+                .build(),
+        )
+        if (updated.id.isNotEmpty()) replaceSession(updated)
+        refreshSessions()
+        return updated
+    }
+
+    /** Reads session-independent account usage/quotas on [node] (revision 50). */
+    suspend fun accountUsage(node: String, refresh: Boolean = false): AccountUsage =
+        daemon.accountUsage(node, refresh)
+
+    /** Non-destructively forks a session's conversation before a chosen user turn (revision 50). */
+    suspend fun rewindSession(s: SessionInfo, messageId: String, userTurnIndex: Int): SessionInfo {
+        val forked = daemon.rewindSession(
+            RewindSession.newBuilder()
+                .setNodeId(s.nodeId)
+                .setSessionId(s.id)
+                .setMessageId(messageId)
+                .setUserTurnIndex(userTurnIndex)
+                .build(),
+        )
+        refreshSessions()
+        return forked
+    }
+
+    /** Lists code checkpoints for session [s] at its project root (revision 53). */
+    suspend fun listCheckpoints(s: SessionInfo): GitResult =
+        daemon.gitRun(
+            GitRun.newBuilder()
+                .setNodeId(s.nodeId)
+                .setRoot(s.project)
+                .setOp("list_checkpoints")
+                .setMessage(s.id)
+                .build(),
+        )
+
+    /** Restores code at session [s]'s project root to checkpoint [commit] (revision 53). */
+    suspend fun restoreCheckpoint(s: SessionInfo, commit: String): GitResult =
+        daemon.gitRun(
+            GitRun.newBuilder()
+                .setNodeId(s.nodeId)
+                .setRoot(s.project)
+                .setOp("restore_checkpoint")
+                .setCommit(commit)
+                .build(),
+        )
+
+    /** Asks a quick side question (/btw) without interrupting an active turn (revision 59). */
+    suspend fun askSideQuestion(s: SessionInfo, question: String): SideQuestionAnswer =
+        daemon.askSideQuestion(s.nodeId, s.id, question)
+
+    /** Lists routines and recent runs on [node] (revision 53). */
+    suspend fun listRoutines(node: String, runs: Int = 20): Routines =
+        daemon.listRoutines(node, runs)
+
+    /** Acts on a routine on its node (revision 53). */
+    suspend fun routineAction(req: RoutineAction): Routines {
+        val result = daemon.routineAction(req)
+        if (result.hasSession() && result.session.id.isNotEmpty()) refreshSessions()
+        return result
+    }
+
+    /** Shows, trusts, revokes, or lists trusted repository command files (revision 55). */
+    suspend fun repoTrust(req: RepoTrust): RepoTrustInfo = daemon.repoTrust(req)
+
+    /** Stable client ID for this Android device's session host subscriptions and actions. */
+    fun clientId(): String {
+        val selfId = _self.value?.id.orEmpty()
+        return if (selfId.isNotEmpty()) "android:$selfId" else "android:${deviceName().replace(Regex("[^A-Za-z0-9._-]"), "_")}"
+    }
+
+    /** Human-readable front-end name shown to other session host clients. */
+    fun clientName(): String = "android (${_self.value?.name?.ifEmpty { null } ?: deviceName()})"
 
     /** Picks option, by its index, of the dialog the session's agent shows in its terminal. */
     suspend fun answerDialog(s: SessionInfo, option: Int) {
@@ -459,6 +557,33 @@ class Mesh(
 
     /** Whether node supports scoped plugin blocks, tools and settings (protocol.RevisionPluginScope). */
     fun supportsPluginScope(node: String): Boolean = revision(node) >= REVISION_PLUGIN_SCOPE
+
+    /** Whether node supports session-independent account usage and conversation rewind (protocol.RevisionAccountUsageAndRewind). */
+    fun supportsAccountUsage(node: String): Boolean = revision(node) >= REVISION_ACCOUNT_USAGE_REWIND
+
+    /** Whether node supports non-destructive conversation rewind (protocol.RevisionAccountUsageAndRewind). */
+    fun supportsRewind(node: String): Boolean = revision(node) >= REVISION_ACCOUNT_USAGE_REWIND
+
+    /** Whether node supports tracked long-running goals (protocol.RevisionGoalStatus). */
+    fun supportsGoal(node: String): Boolean = revision(node) >= REVISION_GOAL_STATUS
+
+    /** Whether node supports session-scoped fast mode (protocol.RevisionCodexFastMode). */
+    fun supportsFastMode(node: String): Boolean = revision(node) >= REVISION_FAST_MODE
+
+    /** Whether node supports scheduled and Forge-triggered routines (protocol.RevisionRoutines). */
+    fun supportsRoutines(node: String): Boolean = revision(node) >= REVISION_ROUTINES
+
+    /** Whether node supports code checkpoint listing and restore (protocol.RevisionCodeCheckpoints). */
+    fun supportsCodeCheckpoints(node: String): Boolean = revision(node) >= REVISION_CODE_CHECKPOINTS
+
+    /** Whether node supports the session host (shared drafts, prompt queue, replayable streams) (protocol.RevisionSessionHost). */
+    fun supportsSessionHost(node: String): Boolean = revision(node) >= REVISION_SESSION_HOST
+
+    /** Whether node supports repository command file trust management (protocol.RevisionRepoTrust). */
+    fun supportsRepoTrust(node: String): Boolean = revision(node) >= REVISION_REPO_TRUST
+
+    /** Whether node supports side questions (/btw) (protocol.RevisionSideQuestion). */
+    fun supportsSideQuestion(node: String): Boolean = revision(node) >= REVISION_SIDE_QUESTION
 
     /** Types into a session: text pasted as its program asked for pastes, then keys as they are. */
     suspend fun send(s: SessionInfo, text: String = "", keys: String = "") = daemon.send(s.nodeId, s.id, text, keys)
@@ -628,6 +753,43 @@ class Mesh(
 
         /** The first protocol revision whose daemon supports rich UI v2 components and plugin locale (protocol.RevisionPluginRichUIv2). */
         const val REVISION_PLUGIN_RICH_UI_V2 = 44L
+
+        /** Cross-node project agent spawning and parent_node_id (protocol.RevisionRemoteAgentSpawn). */
+        const val REVISION_REMOTE_AGENT_SPAWN = 48L
+
+        /** Sidebar/tab plugin surfaces, instance/params, slider/diff/alert/stat/radio UI kinds (protocol.RevisionPluginSurfacesAndWasm). */
+        const val REVISION_PLUGIN_SURFACES = 49L
+
+        /** Account usage/quotas, conversation rewind/fork, and sign_in_note (protocol.RevisionAccountUsageAndRewind). */
+        const val REVISION_ACCOUNT_USAGE_REWIND = 50L
+
+        /** AuthError and unified GoalStatus/GoalAction (protocol.RevisionGoalStatus). */
+        const val REVISION_GOAL_STATUS = 51L
+
+        /** Session-scoped Fast Mode toggle (protocol.RevisionCodexFastMode). */
+        const val REVISION_FAST_MODE = 52L
+
+        /** Scheduled/Forge routines and turn code checkpoints (protocol.RevisionRoutines / RevisionCodeCheckpoints). */
+        const val REVISION_ROUTINES = 53L
+        const val REVISION_CODE_CHECKPOINTS = 53L
+
+        /** Session host: SubscribeSession, SessionAction, shared drafts, prompt queue (protocol.RevisionSessionHost). */
+        const val REVISION_SESSION_HOST = 54L
+
+        /** Repository command file trust (protocol.RevisionRepoTrust). */
+        const val REVISION_REPO_TRUST = 55L
+
+        /** Cross-agent permission policies (protocol.RevisionPolicies). */
+        const val REVISION_POLICIES = 56L
+
+        /** Source control panel merge & UI extensions (protocol.RevisionSourceControl). */
+        const val REVISION_SOURCE_CONTROL = 57L
+
+        /** Forge review tools & stacked PRs (protocol.RevisionForgeReview). */
+        const val REVISION_FORGE_REVIEW = 58L
+
+        /** Side questions (/btw) without interrupting turns (protocol.RevisionSideQuestion). */
+        const val REVISION_SIDE_QUESTION = 59L
 
         /** How a node's link stands, as Node.link says (protocol.Link*). */
         const val LINK_LINKING = "linking"

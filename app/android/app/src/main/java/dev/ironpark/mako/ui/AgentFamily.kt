@@ -48,6 +48,7 @@ import dev.ironpark.mako.v2.SessionInfo
  */
 internal class SessionFamilyIndex(sessions: List<SessionInfo>) {
     private val byID: Map<String, SessionInfo> = sessions.associateBy { it.id }
+    private val byNodeAndID: Map<Pair<String, String>, SessionInfo> = sessions.associateBy { it.nodeId to it.id }
     private val kids: Map<String, List<SessionInfo>>
 
     init {
@@ -59,11 +60,14 @@ internal class SessionFamilyIndex(sessions: List<SessionInfo>) {
         kids = grouped
     }
 
-    /** The session that spawned [s] on the same node, or null when none is known. */
+    /**
+     * The session that spawned [s], on its parent's node (or [s]'s own node
+     * when `parentNodeId` is unset), or null when none is known.
+     */
     fun parent(s: SessionInfo?): SessionInfo? {
         if (s == null || s.parentSessionId.isEmpty()) return null
-        val p = byID[s.parentSessionId] ?: return null
-        return if (p.nodeId == s.nodeId) p else null
+        val wantNode = s.parentNodeId.ifEmpty { s.nodeId }
+        return byNodeAndID[wantNode to s.parentSessionId]
     }
 
     /** Ancestors that spawned [id], nearest first, stopping on cycles. */

@@ -237,6 +237,10 @@ internal fun ProjectScreen(
                     enterFrom = 0
                     current = memberId
                 },
+                onOpenSession = { forked ->
+                    enterFrom = 0
+                    current = forked.id
+                },
                 footer = { menu ->
                     TabBar(
                         topTabs, tabs, shown, activeHostId, activeFamily.drop(1), nodes, elsewhere,

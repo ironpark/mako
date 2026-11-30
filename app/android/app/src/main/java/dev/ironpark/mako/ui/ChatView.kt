@@ -9,7 +9,9 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -135,6 +137,8 @@ fun ChatView(
     onFile: (ChatLink.File) -> Unit = {},
     pending: List<PendingMessage> = emptyList(),
     onMessages: (List<ChatMessage>) -> Unit = {},
+    onSuggestion: (String) -> Unit = {},
+    onRewindUserTurn: ((ChatMessage, Int) -> Unit)? = null,
     extraWorkingSubagents: Int = 0,
 ) {
     var selectedAgent by rememberSaveable(session.id, agent) { mutableStateOf("") }
@@ -296,9 +300,17 @@ fun ChatView(
     val latest = chat?.messagesList.orEmpty()
     val messages = remember(older, latest) { joinMessages(older, latest) }
     val turns = remember(messages) { chatTurns(messages) }
+    val userTurnIndices = remember(messages) {
+        var uIdx = 0
+        messages.associateWith { m -> if (m.role == "user") uIdx++ else -1 }
+    }
     LaunchedEffect(messages) { messagesChanged(messages) }
 
     val activeLiveBlocks = if (session.state == "running") liveBlocks else emptyList()
+    val promptSuggestion = remember(activeLiveBlocks) { extractPromptSuggestion(activeLiveBlocks) }
+    LaunchedEffect(promptSuggestion, agent) {
+        if (agent.isEmpty()) onSuggestion(promptSuggestion)
+    }
     val streamBlocks = remember(activeLiveBlocks) {
         activeLiveBlocks.filter { (it.kind == "text" && it.text.isNotBlank()) || (it.kind == "tool" && it.tool.isNotBlank()) }
     }
@@ -382,8 +394,19 @@ fun ChatView(
 
     Column(modifier) {
         chat?.takeIf { it.hasUsage() }?.let { UsageStrip(it.usage) }
-        if (session.hasControls()) AgentControlsRow(session.controls, chat?.usage, catalog = modelCatalog) { mode, model, effort ->
-            scope.launch { runCatching { mesh.configure(session, mode, model, effort) }.onFailure { error = it.message } }
+        if (session.hasControls()) {
+            val fastModeActive = session.fastMode || (chat?.usage?.hasFastMode() == true && chat?.usage?.fastMode == true)
+            AgentControlsRow(
+                c = session.controls,
+                usage = chat?.usage,
+                catalog = modelCatalog,
+                fastMode = fastModeActive,
+                onSetFastMode = if (session.controls.fastMode) ({ on ->
+                    scope.launch { runCatching { mesh.configure(session, fastMode = on) }.onFailure { error = it.message } }
+                }) else null,
+            ) { mode, model, effort ->
+                scope.launch { runCatching { mesh.configure(session, mode, model, effort) }.onFailure { error = it.message } }
+            }
         }
         AnimatedVisibility(
             visible = error != null,
@@ -438,7 +461,18 @@ fun ChatView(
                                 placementSpec = MakoMotion.SnappyIntOffsetSpring,
                             )
                             if (t.tools) ToolRun(t, itemMod)
-                            else MessageItem(t.messages.first(), mesh, session, links, openImage, onAnchor = { follow = false }, modifier = itemMod)
+                            else {
+                                val msg = t.messages.first()
+                                val uIdx = userTurnIndices[msg] ?: -1
+                                MessageItem(
+                                    msg, mesh, session, links, openImage,
+                                    onAnchor = { follow = false },
+                                    onRewind = if (agent.isEmpty() && msg.role == "user" && uIdx >= 0 && onRewindUserTurn != null) ({
+                                        onRewindUserTurn(msg, uIdx)
+                                    }) else null,
+                                    modifier = itemMod,
+                                )
+                            }
                         }
                         if (agent.isEmpty() && pending.isNotEmpty()) {
                             items(pending, key = { "pending:${it.id}" }, contentType = { "pending_user" }) { p ->
@@ -1032,11 +1066,12 @@ private fun BackgroundTaskRow(task: BackgroundTask) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun MessageItem(
     m: ChatMessage, mesh: Mesh, session: SessionInfo, onLink: (String) -> Unit, onImage: (String) -> Unit,
     onAnchor: () -> Unit = {},
+    onRewind: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     when {
@@ -1054,7 +1089,15 @@ private fun MessageItem(
             if (m.text.isNotBlank()) Surface(
                 color = MaterialTheme.colorScheme.primaryContainer,
                 shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp),
-                modifier = Modifier.widthIn(max = 320.dp),
+                modifier = Modifier
+                    .widthIn(max = 320.dp)
+                    .then(
+                        if (onRewind != null) Modifier.combinedClickable(
+                            onClick = {},
+                            onLongClick = onRewind,
+                            onLongClickLabel = stringResource(R.string.rewind_title),
+                        ) else Modifier,
+                    ),
             ) {
                 Text(
                     m.text, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),

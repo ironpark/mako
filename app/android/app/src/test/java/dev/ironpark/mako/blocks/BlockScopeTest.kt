@@ -175,4 +175,24 @@ class BlockScopeTest {
         assertEquals("Fix bug", scopeDisplayLabel("session:s1", emptyList(), view, sessions))
         assertEquals("unknown-id", scopeDisplayLabel("project:unknown-id", emptyList(), view, sessions))
     }
+
+    @Test
+    fun encodesParsesAndListsFolderScopes() {
+        assertEquals("folder", normalizeScopeKind("folder"))
+        val key = folderScopeKey("mac", "/src/mako")
+        assertEquals("folder:mac/L3NyYy9tYWtv", key)
+        assertEquals("mac" to "/src/mako", parseFolderScopeKey(key))
+        assertEquals("folder" to "mac/L3NyYy9tYWtv", parseScopeKey(key))
+        assertNull(parseFolderScopeKey("project:p1"))
+        assertNull(parseFolderScopeKey("folder:mac/"))
+        assertNull(parseFolderScopeKey("folder:/L3NyYy9tYWtv"))
+
+        val macFolders = scopeOptions(BlockScopeKind.FOLDER, "mac", view, emptyList())
+        assertEquals(
+            listOf(folderScopeKey(LOCAL_SCOPE_NODE, "/src/mako"), folderScopeKey(LOCAL_SCOPE_NODE, "/src/tools")),
+            macFolders.map { it.key },
+        )
+        assertEquals(listOf("mako", "tools"), macFolders.map { it.label })
+        assertEquals("mako", scopeDisplayLabel(key, emptyList(), view, emptyList()))
+    }
 }

@@ -132,6 +132,8 @@ fun MakoNav(mesh: Mesh, target: MutableStateFlow<SessionRef?>, pairing: MutableS
                         onSettings = { nav.navigate("settings") },
                         onScan = { nav.navigate("scan") },
                         onPanels = { node -> nav.navigate("panels/${Uri.encode(node)}") },
+                        onUsage = { node -> nav.navigate("usage?node=${Uri.encode(node)}") },
+                        onRoutines = { node -> nav.navigate("routines?node=${Uri.encode(node)}") },
                         last = last,
                         onLast = { last?.let { openProject(lastSeen.substringBefore('\n'), it.id) } },
                         state = homeState,
@@ -212,19 +214,103 @@ fun MakoNav(mesh: Mesh, target: MutableStateFlow<SessionRef?>, pairing: MutableS
                         nav.navigate(blockRoute(node, p, space = homeState.space.value))
                     })
                 }
-                screen("block/{node}/{block}?title={title}&scope={scope}&scopeKind={scopeKind}&space={space}&project={project}&session={session}") { entry ->
+                screen("block/{node}/{block}?title={title}&scope={scope}&scopeKind={scopeKind}&space={space}&project={project}&session={session}&instance={instance}&params={params}") { entry ->
                     val a = entry.arguments
+                    val blockNode = a?.getString("node").orEmpty()
+                    val activeSession = a?.getString("session").orEmpty()
+                    val drafts = rememberDrafts()
                     BlockScreen(
                         mesh = mesh,
-                        node = a?.getString("node").orEmpty(),
+                        node = blockNode,
                         block = a?.getString("block").orEmpty(),
                         title = a?.getString("title").orEmpty(),
                         pinnedScope = a?.getString("scope").orEmpty(),
                         declaredScope = a?.getString("scopeKind").orEmpty(),
                         activeSpace = a?.getString("space").orEmpty(),
                         activeProject = a?.getString("project").orEmpty(),
-                        activeSession = a?.getString("session").orEmpty(),
+                        activeSession = activeSession,
+                        instance = a?.getString("instance").orEmpty(),
+                        params = a?.getString("params").orEmpty(),
+                        onPluginOpen = { intent ->
+                            val targetNode = intent.node.takeIf { it.isNotEmpty() && it != "local" } ?: blockNode
+                            val folder = intent.folder.ifEmpty { intent.repo }
+                            when (intent.kind) {
+                                "file" -> if (intent.path.isNotEmpty()) {
+                                    val fullPath = if (folder.isNotEmpty() && !intent.path.startsWith("/") && !intent.path.contains(":\\")) {
+                                        folder.trimEnd('/') + "/" + intent.path.trimStart('/')
+                                    } else intent.path
+                                    val root = folder.ifEmpty { remoteParent(fullPath) }
+                                    nav.navigate("file/${Uri.encode(targetNode)}/${Uri.encode(root)}/${Uri.encode(fullPath)}?line=${intent.line}")
+                                }
+                                "diff" -> if (intent.path.isNotEmpty() && folder.isNotEmpty()) {
+                                    val fullPath = if (!intent.path.startsWith("/") && !intent.path.contains(":\\")) {
+                                        folder.trimEnd('/') + "/" + intent.path.trimStart('/')
+                                    } else intent.path
+                                    nav.navigate("file/${Uri.encode(targetNode)}/${Uri.encode(folder)}/${Uri.encode(fullPath)}?line=0")
+                                }
+                                "session" -> if (intent.key.isNotEmpty()) {
+                                    openProject("", intent.key)
+                                }
+                                "draft_message" -> if (intent.text.isNotEmpty()) {
+                                    val sid = activeSession.ifEmpty { lastSeen.substringAfter('\n') }
+                                    if (sid.isNotEmpty()) {
+                                        val s = sessions.firstOrNull { it.id == sid }
+                                        val sNode = s?.nodeId ?: targetNode
+                                        val cur = drafts[sNode, sid].trimEnd()
+                                        drafts[sNode, sid] = if (cur.isEmpty()) intent.text else "$cur\n\n${intent.text}"
+                                        openProject("", sid)
+                                    }
+                                }
+                                "new_session" -> if (folder.isNotEmpty()) {
+                                    val route = buildString {
+                                        append("new?project=")
+                                        append("&node=${Uri.encode(targetNode)}")
+                                        append("&folder=${Uri.encode(folder)}")
+                                        append("&prompt=${Uri.encode(intent.text)}")
+                                        append("&worktree=${if (intent.worktree) "1" else "0"}")
+                                        append("&branch=${Uri.encode(intent.branch)}")
+                                        append("&base=${Uri.encode(intent.base)}")
+                                        append("&start=${Uri.encode(intent.commit)}")
+                                    }
+                                    nav.navigate(route)
+                                }
+                                "tab" -> if (intent.block.isNotEmpty()) {
+                                    val p = Panel(
+                                        block = intent.block,
+                                        title = intent.title.ifEmpty { intent.block.substringAfterLast('/') },
+                                        detail = "",
+                                        pinnedScope = intent.scope,
+                                    )
+                                    nav.navigate(
+                                        blockRoute(
+                                            node = targetNode,
+                                            panel = p,
+                                            space = homeState.space.value,
+                                            project = a?.getString("project").orEmpty(),
+                                            session = activeSession,
+                                            instance = intent.key,
+                                            params = intent.params,
+                                        ),
+                                    )
+                                }
+                            }
+                        },
                         onBack = { nav.popBackStack() },
+                    )
+                }
+                screen("usage?node={node}") { entry ->
+                    AccountUsageScreen(
+                        mesh = mesh,
+                        initialNode = entry.arguments?.getString("node").orEmpty(),
+                        onBack = { nav.popBackStack() },
+                    )
+                }
+                screen("routines?node={node}") { entry ->
+                    RoutinesScreen(
+                        mesh = mesh,
+                        initialNode = entry.arguments?.getString("node").orEmpty(),
+                        onBack = { nav.popBackStack() },
+                        onOpenSession = { s -> openProject("", s.id) },
                     )
                 }
                 screen("settings") {
@@ -241,20 +327,32 @@ fun MakoNav(mesh: Mesh, target: MutableStateFlow<SessionRef?>, pairing: MutableS
                 screen("scan", enter = modalEnter, exit = modalExit, popEnter = modalEnter, popExit = modalExit) {
                     ScanScreen(mesh, onBack = { nav.popBackStack() })
                 }
-                screen("new?project={project}", enter = modalEnter, exit = modalExit, popEnter = modalEnter, popExit = modalExit) { entry ->
+                screen("new?project={project}&node={node}&folder={folder}&prompt={prompt}&worktree={worktree}&branch={branch}&base={base}&start={start}", enter = modalEnter, exit = modalExit, popEnter = modalEnter, popExit = modalExit) { entry ->
                     val key = keyOfRoute(entry.arguments?.getString("project").orEmpty())
                     val workspace by mesh.workspace.collectAsState()
                     val view = remember(workspace.state) { workspace.state.view() }
                     val project = remember(view, sessions, key) {
                         if (key.isEmpty()) null else projectIndex(view, sessions, mesh::nodeName).firstOrNull { it.key == key }
                     }
-                    NewSessionScreen(mesh, project, onBack = { nav.popBackStack() }, onStarted = { s ->
-                        nav.popBackStack()
-                        // Back in its project, the new session is the tab shown; from home, its project opens on it.
-                        val back = nav.currentBackStackEntry
-                        if (back?.destination?.route?.startsWith("project") == true) back.savedStateHandle["tab"] = s.id
-                        else openProject(project?.key.orEmpty(), s.id)
-                    })
+                    NewSessionScreen(
+                        mesh = mesh,
+                        project = project,
+                        initialNode = entry.arguments?.getString("node").orEmpty(),
+                        initialFolder = entry.arguments?.getString("folder").orEmpty(),
+                        initialPrompt = entry.arguments?.getString("prompt").orEmpty(),
+                        initialWorktree = entry.arguments?.getString("worktree") == "1",
+                        initialBranch = entry.arguments?.getString("branch").orEmpty(),
+                        initialBase = entry.arguments?.getString("base").orEmpty(),
+                        initialStart = entry.arguments?.getString("start").orEmpty(),
+                        onBack = { nav.popBackStack() },
+                        onStarted = { s ->
+                            nav.popBackStack()
+                            // Back in its project, the new session is the tab shown; from home, its project opens on it.
+                            val back = nav.currentBackStackEntry
+                            if (back?.destination?.route?.startsWith("project") == true) back.savedStateHandle["tab"] = s.id
+                            else openProject(project?.key.orEmpty(), s.id)
+                        },
+                    )
                 }
             }
         }
@@ -267,6 +365,8 @@ private fun blockRoute(
     space: String = "",
     project: String = "",
     session: String = "",
+    instance: String = "",
+    params: String = "",
 ): String = buildString {
     append("block/${Uri.encode(node)}/${Uri.encode(panel.block)}")
     append("?title=${Uri.encode(panel.title)}")
@@ -275,6 +375,8 @@ private fun blockRoute(
     append("&space=${Uri.encode(space)}")
     append("&project=${Uri.encode(project)}")
     append("&session=${Uri.encode(session)}")
+    append("&instance=${Uri.encode(instance)}")
+    append("&params=${Uri.encode(params)}")
 }
 
 /** A destination whose content knows the transition it is in, for the elements it shares. */

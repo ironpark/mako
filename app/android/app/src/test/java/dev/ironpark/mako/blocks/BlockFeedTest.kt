@@ -53,6 +53,23 @@ class BlockFeedTest {
     }
 
     @Test
+    fun checkboxRadioAndSliderValuesAreTrackedInBlockForm() {
+        val cb = UiNode.newBuilder().setId("/cb").setKind("checkbox").setCheck("off").setValue("off").build()
+        val radio = UiNode.newBuilder().setId("/rad").setKind("radio").setValue("A").addOptions("A").addOptions("B").build()
+        val slider = UiNode.newBuilder().setId("/sl").setKind("slider").setValue("10").setMin(0.0).setMax(100.0).build()
+        val root = UiNode.newBuilder().setId("").setKind("column").addChildren(cb).addChildren(radio).addChildren(slider).build()
+        val form = BlockForm()
+        form.sync(root)
+        form.set("/cb", "on")
+        form.set("/rad", "B")
+        form.set("/sl", "42")
+        val vals = form.values(root)
+        assertEquals("on", vals["/cb"])
+        assertEquals("B", vals["/rad"])
+        assertEquals("42", vals["/sl"])
+    }
+
+    @Test
     fun collapsibleAndTreeItemExpansionIsTrackedOutsideFormValues() {
         val leaf = UiNode.newBuilder().setId("/tree/d1/n1").setKind("tree_item").setText("Intro").setChecked(true).build()
         val folder = UiNode.newBuilder().setId("/tree/d1").setKind("tree_item").setText("Docs").setChecked(true).addChildren(leaf).build()

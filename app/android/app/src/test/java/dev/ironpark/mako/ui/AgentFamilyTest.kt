@@ -13,6 +13,7 @@ class AgentFamilyTest {
         id: String,
         node: String = "n1",
         parent: String = "",
+        parentNode: String = "",
         state: String = "running",
         status: String = "idle",
         approvalId: String = "",
@@ -21,6 +22,7 @@ class AgentFamilyTest {
         .setNodeId(node)
         .setAgent("claude")
         .setParentSessionId(parent)
+        .setParentNodeId(parentNode)
         .setState(state)
         .setStatus(status)
         .apply {
@@ -81,5 +83,20 @@ class AgentFamilyTest {
 
         val ordered = orderedFamilyMarks(listOf(exited, idle, done, working, waiting))
         assertEquals(listOf("waiting", "working", "done", "exited", "idle"), ordered.map { it.id })
+    }
+
+    @Test
+    fun resolvesCrossNodeParentViaParentNodeId() {
+        val lead = session("lead", node = "mac")
+        val remoteChild = session("worker", node = "linux", parent = "lead", parentNode = "mac", status = "working")
+        val sameIdDifferentNode = session("lead", node = "linux")
+
+        val all = listOf(lead, remoteChild, sameIdDifferentNode)
+        val index = SessionFamilyIndex(all)
+
+        assertEquals("mac", index.parent(remoteChild)?.nodeId)
+        assertEquals("lead", index.parent(remoteChild)?.id)
+        assertEquals(listOf("lead"), index.ancestors("worker"))
+        assertEquals(listOf("worker"), index.spawned("lead").map { it.id })
     }
 }

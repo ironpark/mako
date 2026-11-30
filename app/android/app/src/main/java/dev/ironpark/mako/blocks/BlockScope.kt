@@ -2,6 +2,7 @@ package dev.ironpark.mako.blocks
 
 import dev.ironpark.mako.v2.SessionInfo
 import dev.ironpark.mako.workspace.WorkspaceView
+import java.util.Base64
 
 /** Manifest-declared scope kinds (protocol.Scope*). */
 object BlockScopeKind {
@@ -9,7 +10,11 @@ object BlockScopeKind {
     const val SPACE = "space"
     const val PROJECT = "project"
     const val SESSION = "session"
+    const val FOLDER = "folder"
 }
+
+/** Node token used in canonical folder scope keys for local folders on the target node. */
+const val LOCAL_SCOPE_NODE = "local"
 
 /** One selectable target for a scoped plugin block on a computer. */
 data class ScopeOption(
@@ -20,16 +25,49 @@ data class ScopeOption(
 
 /** Matches internal/plugin's scopeIDRe: 1..256 safe ASCII identifier chars (including `:` and `/` for repo: project IDs), no `@` or whitespace. */
 private val SCOPE_ID_RE = Regex("^[A-Za-z0-9_][A-Za-z0-9._:/+-]{0,255}$")
-private val SCOPED_KINDS = setOf(BlockScopeKind.SPACE, BlockScopeKind.PROJECT, BlockScopeKind.SESSION)
+private val FOLDER_NODE_RE = Regex("^[A-Za-z0-9_][A-Za-z0-9._+-]{0,127}$")
+private val SCOPED_KINDS = setOf(BlockScopeKind.SPACE, BlockScopeKind.PROJECT, BlockScopeKind.SESSION, BlockScopeKind.FOLDER)
+
+/**
+ * Builds the canonical folder scope key matching `protocol.FolderScope`:
+ * `folder:<node>/<base64url-nopad(path)>`.
+ */
+fun folderScopeKey(node: String, path: String): String {
+    if (path.isEmpty() || '\u0000' in path) return ""
+    val n = node.ifEmpty { LOCAL_SCOPE_NODE }
+    if (".." in n || !FOLDER_NODE_RE.matches(n)) return ""
+    val enc = Base64.getUrlEncoder().withoutPadding().encodeToString(path.toByteArray(Charsets.UTF_8))
+    return "${BlockScopeKind.FOLDER}:$n/$enc"
+}
+
+/**
+ * Decodes a canonical folder scope key created by [folderScopeKey] into `(node, path)`, or null.
+ */
+fun parseFolderScopeKey(key: String): Pair<String, String>? {
+    if (!key.startsWith("${BlockScopeKind.FOLDER}:")) return null
+    val rest = key.removePrefix("${BlockScopeKind.FOLDER}:")
+    val slash = rest.indexOf('/')
+    if (slash <= 0 || slash == rest.lastIndex) return null
+    val n = rest.substring(0, slash)
+    val enc = rest.substring(slash + 1)
+    if (".." in n || !FOLDER_NODE_RE.matches(n) || '/' in enc || '\r' in enc || '\n' in enc) return null
+    val raw = runCatching { Base64.getUrlDecoder().decode(enc) }.getOrNull() ?: return null
+    if (raw.isEmpty()) return null
+    if (Base64.getUrlEncoder().withoutPadding().encodeToString(raw) != enc) return null
+    val decoded = String(raw, Charsets.UTF_8)
+    if ('\u0000' in decoded) return null
+    return n to decoded
+}
 
 /**
  * Normalizes a declared scope kind: "" or "global" (or any unknown value) becomes "",
- * while "space", "project", and "session" are returned as-is.
+ * while "space", "project", "session", and "folder" are returned as-is.
  */
 fun normalizeScopeKind(raw: String): String = when (raw.trim()) {
     BlockScopeKind.SPACE -> BlockScopeKind.SPACE
     BlockScopeKind.PROJECT -> BlockScopeKind.PROJECT
     BlockScopeKind.SESSION -> BlockScopeKind.SESSION
+    BlockScopeKind.FOLDER -> BlockScopeKind.FOLDER
     else -> ""
 }
 
@@ -37,11 +75,15 @@ fun normalizeScopeKind(raw: String): String = when (raw.trim()) {
 fun isValidScopeId(id: String): Boolean = SCOPE_ID_RE.matches(id) && ".." !in id
 
 /**
- * Parses a canonical scope key ("space:<id>", "project:<id>", "session:<id>") into
- * (kind, id), or null when empty or malformed.
+ * Parses a canonical scope key ("space:<id>", "project:<id>", "session:<id>",
+ * "folder:<node>/<b64>") into (kind, id), or null when empty or malformed.
  */
 fun parseScopeKey(scopeKey: String): Pair<String, String>? {
     if (scopeKey.isEmpty()) return null
+    if (scopeKey.startsWith("${BlockScopeKind.FOLDER}:")) {
+        parseFolderScopeKey(scopeKey) ?: return null
+        return BlockScopeKind.FOLDER to scopeKey.removePrefix("${BlockScopeKind.FOLDER}:")
+    }
     val colon = scopeKey.indexOf(':')
     if (colon <= 0 || colon == scopeKey.lastIndex) return null
     val kind = scopeKey.substring(0, colon)
@@ -123,6 +165,28 @@ fun scopeOptions(
                 ScopeOption(key = key, label = title.ifEmpty { s.id.take(8) }, detail = s.agent)
             }
         }
+    BlockScopeKind.FOLDER -> {
+        val seen = LinkedHashSet<String>()
+        val out = ArrayList<ScopeOption>()
+        fun addFolder(path: String) {
+            if (path.isBlank() || !seen.add(path)) return
+            val key = folderScopeKey(LOCAL_SCOPE_NODE, path)
+            if (key.isEmpty()) return
+            val label = path.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').ifEmpty { path }
+            out += ScopeOption(key = key, label = label, detail = path)
+        }
+        for (p in view.projects) {
+            for (r in p.roots) {
+                for (loc in r.locations) {
+                    if (loc.node == node) addFolder(loc.path)
+                }
+            }
+        }
+        for (s in sessions) {
+            if (s.nodeId == node && s.project.isNotEmpty()) addFolder(s.project)
+        }
+        out
+    }
     else -> emptyList()
 }
 
@@ -168,6 +232,9 @@ fun scopeDisplayLabel(
         BlockScopeKind.SESSION -> sessions.firstOrNull { it.id == id }?.let { s ->
             s.name.ifEmpty { s.title.ifEmpty { s.agent } }.trimStart('✳', '◐', '◑', '◒', '◓', ' ').ifEmpty { null }
         } ?: id.take(8)
+        BlockScopeKind.FOLDER -> parseFolderScopeKey(scopeKey)?.second?.let { p ->
+            p.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').ifEmpty { p }
+        } ?: id
         else -> id
     }
 }

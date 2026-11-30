@@ -1,0 +1,154 @@
+package dev.ironpark.mako.ui
+
+import dev.ironpark.mako.v2.AccountLimit
+import dev.ironpark.mako.v2.AgentAccountUsage
+import dev.ironpark.mako.v2.Approval
+import dev.ironpark.mako.v2.ChatMessage
+import dev.ironpark.mako.v2.GoalStatus
+import dev.ironpark.mako.v2.LiveBlock
+import dev.ironpark.mako.v2.Routine
+import dev.ironpark.mako.v2.SessionInfo
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SessionFeaturesTest {
+    @Test
+    fun ghostSuffixMatchesCaseInsensitiveUnicodePrefixes() {
+        assertEquals("run tests", ghostSuffix("", "  run tests  "))
+        assertEquals(" tests", ghostSuffix("RUN", "run tests"))
+        assertEquals("", ghostSuffix("run tests", "run tests"))
+        assertEquals("", ghostSuffix("run tests extra", "run tests"))
+        assertEquals("", ghostSuffix("build", "run tests"))
+        assertEquals(" 테스트 실행", ghostSuffix("유닛", "유닛 테스트 실행"))
+        assertEquals("", ghostSuffix("abc", "   "))
+    }
+
+    @Test
+    fun extractPromptSuggestionAndRestsAtPrompt() {
+        val blocks = listOf(
+            LiveBlock.newBuilder().setKind("thinking").setText("hmm").build(),
+            LiveBlock.newBuilder().setKind(LIVE_KIND_SUGGESTION).setText("  Add unit tests  ").build(),
+        )
+        assertEquals("Add unit tests", extractPromptSuggestion(blocks))
+        assertEquals("", extractPromptSuggestion(emptyList()))
+
+        val idle = SessionInfo.newBuilder().setState("running").setStatus("idle").build()
+        assertTrue(restsAtPrompt(idle))
+
+        val compacting = idle.toBuilder().setStatus("compacting").build()
+        assertTrue(compacting.working())
+        assertFalse(restsAtPrompt(compacting))
+
+        val withApproval = idle.toBuilder()
+            .setApproval(Approval.newBuilder().setId("a1").build())
+            .build()
+        assertFalse(restsAtPrompt(withApproval))
+
+        val exited = idle.toBuilder().setState("exited").build()
+        assertFalse(restsAtPrompt(exited))
+    }
+
+    @Test
+    fun parseSideQuestionCommandHandlesBtwAndCodexSide() {
+        assertEquals(SideQuestionCommand(""), parseSideQuestionCommand("claude", "/btw"))
+        assertEquals(SideQuestionCommand("what port is used?"), parseSideQuestionCommand("claude", "  /BTW   what port is used? "))
+        assertEquals(SideQuestionCommand("check this"), parseSideQuestionCommand("codex", "/side check this"))
+        assertNull(parseSideQuestionCommand("claude", "/side check this"))
+        assertNull(parseSideQuestionCommand("claude", "/compact"))
+        assertNull(parseSideQuestionCommand("claude", "btw hello"))
+        assertNull(parseSideQuestionCommand("claude", ""))
+    }
+
+    @Test
+    fun checkpointPromptKeyAndMatchingHandlesDuplicates() {
+        val k1 = checkpointPromptKey("fix bug\r\n")
+        val k2 = checkpointPromptKey("  fix bug  ")
+        assertEquals(16, k1.length)
+        assertEquals(k1, k2)
+        assertEquals("", checkpointPromptKey("   "))
+
+        // list_checkpoints returns newest-first with prompt = 16-hex SHA-256 prompt key.
+        val parsed = parseCheckpointsJson(
+            """
+            [
+              {"key":"turn-$k1-2","kind":"turn","commit":"bbb222","session_id":"s1","prompt":"$k1","created_at":2000},
+              {"key":"turn-$k1-1","kind":"turn","commit":"aaa111","session_id":"s1","prompt":"$k1","created_at":1000},
+              {"key":"","commit":"ignored"}
+            ]
+            """.trimIndent(),
+        )
+        assertEquals(2, parsed.size)
+        assertEquals("turn-$k1-2", parsed[0].key)
+        assertEquals("aaa111", parsed[1].commit)
+        assertEquals("snap999", parseSafetySnapshotCommit("""{"commit":"snap999"}"""))
+        assertEquals("", parseSafetySnapshotCommit("not json"))
+
+        val messages = listOf(
+            ChatMessage.newBuilder().setRole("user").setText("fix bug").build(),
+            ChatMessage.newBuilder().setRole("assistant").setText("done 1").build(),
+            ChatMessage.newBuilder().setRole("user").setText("fix bug").build(),
+            ChatMessage.newBuilder().setRole("assistant").setText("done 2").build(),
+        )
+        assertEquals("turn-$k1-1", findTurnCheckpointKey(messages, 0, parsed))
+        assertEquals("turn-$k1-2", findTurnCheckpointKey(messages, 1, parsed))
+        assertEquals("", findTurnCheckpointKey(messages, 5, parsed))
+    }
+
+    @Test
+    fun printableRepoContentEscapesControlAndBidiChars() {
+        val raw = "echo ok\r\n\t\u001b[31m\u202ehidden"
+        val clean = printableRepoContent(raw)
+        assertEquals("echo ok\\r\n\t\\u001b[31m\\u202ehidden", clean)
+    }
+
+    @Test
+    fun accountUsageCalculationsRespectResetAndDisabledLimits() {
+        val nowMs = 1_700_000_000_000L
+        val active = AccountLimit.newBuilder().setUsed(72.5).setResets((nowMs / 1000L) + 3600L).build()
+        val expired = AccountLimit.newBuilder().setUsed(99.0).setResets((nowMs / 1000L) - 10L).build()
+        val disabled = AccountLimit.newBuilder().setUsed(100.0).setDisabled(true).build()
+
+        assertEquals(0.725f, effectiveLimitUsedFraction(active, nowMs), 0.001f)
+        assertEquals(0f, effectiveLimitUsedFraction(expired, nowMs), 0.001f)
+        assertEquals(0f, effectiveLimitUsedFraction(disabled, nowMs), 0.001f)
+
+        val account = AgentAccountUsage.newBuilder()
+            .setAgent("claude")
+            .setStatus("available")
+            .addLimits(active)
+            .addLimits(expired)
+            .addLimits(disabled)
+            .build()
+        val peak = peakAccountUsagePercent(account, nowMs)
+        assertNotNull(peak)
+        assertEquals(72.5, peak!!, 0.001)
+
+        val unavailable = account.toBuilder().setStatus("unavailable").build()
+        assertNull(peakAccountUsagePercent(unavailable, nowMs))
+    }
+
+    @Test
+    fun routineTriggerSummaryAndGoalStatus() {
+        val cron = Routine.newBuilder().setTrigger("cron").setSchedule("0 9 * * *").build()
+        assertEquals("0 9 * * *", routineTriggerSummary(cron, "Cron", "PR opened", "CI failed"))
+
+        val cronBlank = Routine.newBuilder().setTrigger("cron").build()
+        assertEquals("Cron", routineTriggerSummary(cronBlank, "Cron", "PR opened", "CI failed"))
+
+        val pr = Routine.newBuilder().setTrigger("forge_pr_opened").build()
+        assertEquals("PR opened", routineTriggerSummary(pr, "Cron", "PR opened", "CI failed"))
+
+        val ci = Routine.newBuilder().setTrigger("forge_ci_failed").build()
+        assertEquals("CI failed", routineTriggerSummary(ci, "Cron", "PR opened", "CI failed"))
+
+        val activeGoal = GoalStatus.newBuilder().setStatus(GOAL_STATUS_ACTIVE).setText("Ship v1").build()
+        assertTrue(activeGoal.isActiveGoal())
+        assertFalse(GoalStatus.newBuilder().setStatus("cleared").setText("Ship v1").build().isActiveGoal())
+        assertFalse(GoalStatus.newBuilder().setStatus(GOAL_STATUS_ACTIVE).setText("   ").build().isActiveGoal())
+        assertFalse((null as GoalStatus?).isActiveGoal())
+    }
+}

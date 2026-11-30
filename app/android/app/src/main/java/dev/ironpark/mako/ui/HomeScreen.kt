@@ -39,12 +39,14 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Lan
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -173,6 +175,8 @@ internal fun HomeScreen(
     onSettings: () -> Unit,
     onScan: () -> Unit = onMesh,
     onPanels: ((String) -> Unit)? = null,
+    onUsage: ((String) -> Unit)? = null,
+    onRoutines: ((String) -> Unit)? = null,
     last: SessionInfo? = null, onLast: () -> Unit = {},
     state: HomeState = rememberHomeState(),
 ) {
@@ -307,7 +311,7 @@ internal fun HomeScreen(
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         ProjectList(mesh, nodes, sessions, view, spaceAt, state, onProject, onNew.takeIf { linked.isNotEmpty() },
-                            onPanels = onPanels, workspaceEditable = workspace.editable)
+                            onPanels = onPanels, onUsage = onUsage, onRoutines = onRoutines, workspaceEditable = workspace.editable)
                     }
                 }
             }
@@ -327,6 +331,8 @@ private fun ProjectList(
     onProject: (ProjectItem, String?) -> Unit,
     onNew: ((ProjectItem?) -> Unit)?,
     onPanels: ((String) -> Unit)?,
+    onUsage: ((String) -> Unit)?,
+    onRoutines: ((String) -> Unit)?,
     workspaceEditable: Boolean,
 ) {
     // Times shown as "ago" move on with the clock.
@@ -602,6 +608,79 @@ private fun ProjectList(
                             )
                         }
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.outline)
+                    }
+                }
+            }
+        }
+        val usageNode = nodes.firstOrNull { it.id == panelsNode && it.trustsUs && it.revision >= Mesh.REVISION_ACCOUNT_USAGE_REWIND }?.id
+            ?: nodes.firstOrNull { it.trustsUs && it.revision >= Mesh.REVISION_ACCOUNT_USAGE_REWIND }?.id
+        val routinesNode = nodes.firstOrNull { it.id == panelsNode && it.trustsUs && it.revision >= Mesh.REVISION_ROUTINES }?.id
+            ?: nodes.firstOrNull { it.trustsUs && it.revision >= Mesh.REVISION_ROUTINES }?.id
+        if (filter == Filter.All && ((onUsage != null && usageNode != null) || (onRoutines != null && routinesNode != null))) {
+            item(key = "computer-tools") {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = MakoColors.cardBorderStroke,
+                    modifier = Modifier
+                        .animateItem(
+                            fadeInSpec = MakoMotion.standardTween(),
+                            placementSpec = MakoMotion.SnappyIntOffsetSpring,
+                            fadeOutSpec = MakoMotion.fastTween(),
+                        )
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .fillMaxWidth(),
+                ) {
+                    Column {
+                        if (onUsage != null && usageNode != null) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onUsage(usageNode) }
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Outlined.Analytics, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.width(16.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(stringResource(R.string.account_usage), style = MaterialTheme.typography.bodyLarge)
+                                    Text(
+                                        stringResource(R.string.account_usage_summary),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.outline)
+                            }
+                        }
+                        if (onUsage != null && usageNode != null && onRoutines != null && routinesNode != null) {
+                            HorizontalDivider(Modifier.padding(start = 56.dp), color = subtleDivider)
+                        }
+                        if (onRoutines != null && routinesNode != null) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onRoutines(routinesNode) }
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Outlined.Schedule, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.width(16.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(stringResource(R.string.routines), style = MaterialTheme.typography.bodyLarge)
+                                    Text(
+                                        stringResource(R.string.routines_summary),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.outline)
+                            }
+                        }
                     }
                 }
             }

@@ -23,6 +23,18 @@ class MakoException(message: String, val code: String = "") : IOException(messag
          * does not have (protocol.CodeNoPlugin), which waiting does not mend.
          */
         const val NO_PLUGIN = "no_plugin"
+
+        /**
+         * The code of a WriteFile, or a RepoTrust that trusts a file,
+         * refused because the file changed since it was read (protocol.CodeChanged).
+         */
+        const val CHANGED = "changed"
+
+        /**
+         * The code of a SessionAction refused by the session host without
+         * changing anything (protocol.CodeNotTaken).
+         */
+        const val NOT_TAKEN = "not_taken"
     }
 }
 

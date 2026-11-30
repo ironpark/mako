@@ -92,6 +92,11 @@ internal data class GraphNodeModel(
     val tone: String,
     val subtitle: String,
     val weight: Double,
+    val status: String = "",
+    val shape: String = "",
+    val hasPos: Boolean = false,
+    val x: Double = 0.0,
+    val y: Double = 0.0,
 )
 
 internal data class GraphEdgeModel(
@@ -100,6 +105,7 @@ internal data class GraphEdgeModel(
     val label: String,
     val tone: String,
     val dashed: Boolean,
+    val active: Boolean = false,
 )
 
 internal data class GraphModel(
@@ -108,6 +114,8 @@ internal data class GraphModel(
     val caption: String,
     val selectedId: String,
     val heightDp: Double,
+    val layoutMode: String = "force",
+    val doubleTap: Boolean = false,
 )
 
 internal data class GraphPositionedNode(
@@ -138,7 +146,20 @@ internal fun graphModel(n: UiNode): GraphModel {
         val tone = gn.tone.takeIf { it in GRAPH_TONES }.orEmpty()
         val subtitle = cleanText(gn.subtitle, MAX_GRAPH_SUBTITLE)
         val w = if (gn.weight.isFinite() && gn.weight > 0.0 && gn.weight <= MAX_GRAPH_WEIGHT) gn.weight else 1.0
-        nodes += GraphNodeModel(id, label, group, tone, subtitle, w)
+        val hasPos = gn.hasPos && gn.x.isFinite() && gn.y.isFinite()
+        nodes += GraphNodeModel(
+            id = id,
+            label = label,
+            group = group,
+            tone = tone,
+            subtitle = subtitle,
+            weight = w,
+            status = cleanText(gn.status, 32),
+            shape = cleanText(gn.shape, 32),
+            hasPos = hasPos,
+            x = if (hasPos) gn.x else 0.0,
+            y = if (hasPos) gn.y else 0.0,
+        )
     }
     val edges = ArrayList<GraphEdgeModel>(min(n.graphEdgesCount, MAX_GRAPH_EDGES))
     for (ge in n.graphEdgesList) {
@@ -152,6 +173,7 @@ internal fun graphModel(n: UiNode): GraphModel {
             label = cleanText(ge.label, MAX_GRAPH_LABEL),
             tone = ge.tone.takeIf { it in GRAPH_TONES }.orEmpty(),
             dashed = ge.dashed,
+            active = ge.active,
         )
     }
     val selected = cleanText(n.value, MAX_GRAPH_ID).takeIf { it in seen }.orEmpty()
@@ -160,7 +182,11 @@ internal fun graphModel(n: UiNode): GraphModel {
     } else {
         DEFAULT_GRAPH_HEIGHT
     }
-    return GraphModel(nodes, edges, cleanText(n.text, 512), selected, height)
+    val layoutMode = when (n.graphLayout) {
+        "hierarchy", "radial" -> n.graphLayout
+        else -> "force"
+    }
+    return GraphModel(nodes, edges, cleanText(n.text, 512), selected, height, layoutMode = layoutMode, doubleTap = n.doubleTap)
 }
 
 /** Deterministic 64-bit FNV-1a hash used to seed initial node placement. */
@@ -190,86 +216,134 @@ internal fun computeGraphLayout(model: GraphModel): GraphLayout {
     val py = DoubleArray(count)
     val goldenAngle = 2.399963229728653
 
-    for (i in 0 until count) {
-        val node = model.nodes[i]
-        indexOf[node.id] = i
-        val h = fnv1a64(node.id)
-        val u = ((h ushr 16) and 0xFFFFL).toDouble() / 65535.0
-        val angle = i * goldenAngle + (u - 0.5) * 0.45
-        val radius = 0.25 + 0.65 * sqrt((i + 0.5) / count.toDouble())
-        px[i] = cos(angle) * radius
-        py[i] = sin(angle) * radius
-    }
-
-    val edgePairs = model.edges.mapNotNull { e ->
-        val a = indexOf[e.from]
-        val b = indexOf[e.to]
-        if (a != null && b != null && a != b) a to b else null
-    }
-
-    val k = sqrt(2.2 / count.toDouble()).coerceAtLeast(0.18)
-    val dx = DoubleArray(count)
-    val dy = DoubleArray(count)
-    val iterations = if (count <= 40) 90 else 65
-    var temp = 0.35
-
-    repeat(iterations) {
+    if (model.nodes.all { it.hasPos }) {
         for (i in 0 until count) {
-            dx[i] = 0.0
-            dy[i] = 0.0
+            indexOf[model.nodes[i].id] = i
+            px[i] = model.nodes[i].x
+            py[i] = model.nodes[i].y
         }
-        // Pairwise repulsion + gentle same-group cohesion.
+    } else if (model.layoutMode == "radial") {
         for (i in 0 until count) {
-            val gi = model.nodes[i].group
-            for (j in i + 1 until count) {
-                var vx = px[i] - px[j]
-                var vy = py[i] - py[j]
-                val distSq = vx * vx + vy * vy + 1e-4
-                val dist = sqrt(distSq)
-                val rep = (k * k) / dist
-                val rx = (vx / dist) * rep
-                val ry = (vy / dist) * rep
-                dx[i] += rx
-                dy[i] += ry
-                dx[j] -= rx
-                dy[j] -= ry
-
-                if (gi.isNotEmpty() && gi == model.nodes[j].group) {
-                    val pull = dist * 0.04
-                    val gx = (vx / dist) * pull
-                    val gy = (vy / dist) * pull
-                    dx[i] -= gx
-                    dy[i] -= gy
-                    dx[j] += gx
-                    dy[j] += gy
+            indexOf[model.nodes[i].id] = i
+            val angle = (2.0 * PI * i) / count.toDouble()
+            px[i] = cos(angle)
+            py[i] = sin(angle)
+        }
+    } else if (model.layoutMode == "hierarchy") {
+        for (i in 0 until count) indexOf[model.nodes[i].id] = i
+        val inDeg = IntArray(count)
+        val adj = Array(count) { mutableListOf<Int>() }
+        for (e in model.edges) {
+            val a = indexOf[e.from] ?: continue
+            val b = indexOf[e.to] ?: continue
+            if (a != b) {
+                adj[a] += b
+                inDeg[b]++
+            }
+        }
+        val depth = IntArray(count) { -1 }
+        val q = ArrayDeque<Int>()
+        for (i in 0 until count) if (inDeg[i] == 0) { depth[i] = 0; q.addLast(i) }
+        if (q.isEmpty()) { depth[0] = 0; q.addLast(0) }
+        while (q.isNotEmpty()) {
+            val u = q.removeFirst()
+            for (v in adj[u]) {
+                if (depth[v] < 0) {
+                    depth[v] = depth[u] + 1
+                    q.addLast(v)
                 }
             }
         }
-        // Edge spring attraction.
-        for ((a, b) in edgePairs) {
-            val vx = px[a] - px[b]
-            val vy = py[a] - py[b]
-            val dist = sqrt(vx * vx + vy * vy + 1e-4)
-            val attract = (dist * dist) / (k * 1.15)
-            val ax = (vx / dist) * attract
-            val ay = (vy / dist) * attract
-            dx[a] -= ax
-            dy[a] -= ay
-            dx[b] += ax
-            dy[b] += ay
-        }
-        // Center gravity + clamped step.
-        for (i in 0 until count) {
-            dx[i] -= px[i] * 0.14
-            dy[i] -= py[i] * 0.14
-            val disp = sqrt(dx[i] * dx[i] + dy[i] * dy[i])
-            if (disp > 1e-6) {
-                val step = min(disp, temp)
-                px[i] += (dx[i] / disp) * step
-                py[i] += (dy[i] / disp) * step
+        for (i in 0 until count) if (depth[i] < 0) depth[i] = 0
+        val byLayer = (0 until count).groupBy { depth[it] }
+        for ((d, list) in byLayer) {
+            list.forEachIndexed { col, idx ->
+                px[idx] = (col + 0.5) / list.size.toDouble()
+                py[idx] = d.toDouble()
             }
         }
-        temp *= 0.94
+    } else {
+        for (i in 0 until count) {
+            val node = model.nodes[i]
+            indexOf[node.id] = i
+            val h = fnv1a64(node.id)
+            val u = ((h ushr 16) and 0xFFFFL).toDouble() / 65535.0
+            val angle = i * goldenAngle + (u - 0.5) * 0.45
+            val radius = 0.25 + 0.65 * sqrt((i + 0.5) / count.toDouble())
+            px[i] = cos(angle) * radius
+            py[i] = sin(angle) * radius
+        }
+
+        val edgePairs = model.edges.mapNotNull { e ->
+            val a = indexOf[e.from]
+            val b = indexOf[e.to]
+            if (a != null && b != null && a != b) a to b else null
+        }
+
+        val k = sqrt(2.2 / count.toDouble()).coerceAtLeast(0.18)
+        val dx = DoubleArray(count)
+        val dy = DoubleArray(count)
+        val iterations = if (count <= 40) 90 else 65
+        var temp = 0.35
+
+        repeat(iterations) {
+            for (i in 0 until count) {
+                dx[i] = 0.0
+                dy[i] = 0.0
+            }
+            // Pairwise repulsion + gentle same-group cohesion.
+            for (i in 0 until count) {
+                val gi = model.nodes[i].group
+                for (j in i + 1 until count) {
+                    val vx = px[i] - px[j]
+                    val vy = py[i] - py[j]
+                    val distSq = vx * vx + vy * vy + 1e-4
+                    val dist = sqrt(distSq)
+                    val rep = (k * k) / dist
+                    val rx = (vx / dist) * rep
+                    val ry = (vy / dist) * rep
+                    dx[i] += rx
+                    dy[i] += ry
+                    dx[j] -= rx
+                    dy[j] -= ry
+
+                    if (gi.isNotEmpty() && gi == model.nodes[j].group) {
+                        val pull = dist * 0.04
+                        val gx = (vx / dist) * pull
+                        val gy = (vy / dist) * pull
+                        dx[i] -= gx
+                        dy[i] -= gy
+                        dx[j] += gx
+                        dy[j] += gy
+                    }
+                }
+            }
+            // Edge spring attraction.
+            for ((a, b) in edgePairs) {
+                val vx = px[a] - px[b]
+                val vy = py[a] - py[b]
+                val dist = sqrt(vx * vx + vy * vy + 1e-4)
+                val attract = (dist * dist) / (k * 1.15)
+                val ax = (vx / dist) * attract
+                val ay = (vy / dist) * attract
+                dx[a] -= ax
+                dy[a] -= ay
+                dx[b] += ax
+                dy[b] += ay
+            }
+            // Center gravity + clamped step.
+            for (i in 0 until count) {
+                dx[i] -= px[i] * 0.14
+                dy[i] -= py[i] * 0.14
+                val disp = sqrt(dx[i] * dx[i] + dy[i] * dy[i])
+                if (disp > 1e-6) {
+                    val step = min(disp, temp)
+                    px[i] += (dx[i] / disp) * step
+                    py[i] += (dy[i] / disp) * step
+                }
+            }
+            temp *= 0.94
+        }
     }
 
     var minX = px[0]
@@ -440,17 +514,26 @@ internal fun UiGraph(n: UiNode, events: BlockEvents, modifier: Modifier = Modifi
                                     zoom = newZoom
                                 }
                             }
-                            .pointerInput(layout, n.id, n.change, n.disabled) {
-                                detectTapGestures { tap ->
-                                    val sz = Size(canvasIntSize.width.toFloat(), canvasIntSize.height.toFloat())
-                                    val hit = hitTestGraphNode(layout, tap, sz, zoom, pan, baseRadiusPx, minHitRadiusPx)
-                                    if (hit != null) {
-                                        localSelected = hit.id
-                                        if (!n.disabled && n.change) {
-                                            events.send(n.id, "change", hit.id)
+                            .pointerInput(layout, n.id, n.change, n.doubleTap, n.disabled) {
+                                detectTapGestures(
+                                    onTap = { tap ->
+                                        val sz = Size(canvasIntSize.width.toFloat(), canvasIntSize.height.toFloat())
+                                        val hit = hitTestGraphNode(layout, tap, sz, zoom, pan, baseRadiusPx, minHitRadiusPx)
+                                        if (hit != null) {
+                                            localSelected = hit.id
+                                            if (!n.disabled && n.change) {
+                                                events.send(n.id, "change", hit.id)
+                                            }
                                         }
-                                    }
-                                }
+                                    },
+                                    onDoubleTap = if (n.doubleTap) ({ tap ->
+                                        val sz = Size(canvasIntSize.width.toFloat(), canvasIntSize.height.toFloat())
+                                        val hit = hitTestGraphNode(layout, tap, sz, zoom, pan, baseRadiusPx, minHitRadiusPx)
+                                        if (hit != null && !n.disabled) {
+                                            events.send(n.id, "double_tap", hit.id)
+                                        }
+                                    }) else null,
+                                )
                             },
                     ) {
                         Canvas(Modifier.fillMaxSize()) {
@@ -594,8 +677,8 @@ private fun DrawScope.drawGraphCanvas(
         val p1 = Offset(start.x + ux * (rStart + 2f), start.y + uy * (rStart + 2f))
         val p2 = Offset(end.x - ux * (rEnd + 3f), end.y - uy * (rEnd + 3f))
 
-        val incident = selectedId.isNotEmpty() && (edge.from == selectedId || edge.to == selectedId)
-        val baseColor = edgeColors[i]
+        val incident = edge.active || (selectedId.isNotEmpty() && (edge.from == selectedId || edge.to == selectedId))
+        val baseColor = if (edge.active && edge.tone.isEmpty()) accentColor else edgeColors[i]
         val strokeColor = if (incident) baseColor.copy(alpha = 0.92f) else baseColor.copy(alpha = 0.52f)
         val strokeWidth = (if (incident) 2.2f else 1.4f).dp.toPx()
 

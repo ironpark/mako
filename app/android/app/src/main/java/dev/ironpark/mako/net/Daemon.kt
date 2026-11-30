@@ -3,8 +3,10 @@ package dev.ironpark.mako.net
 import com.google.protobuf.ByteString
 import dev.ironpark.mako.v2.Access
 import dev.ironpark.mako.v2.AccessInfo
+import dev.ironpark.mako.v2.AccountUsage
 import dev.ironpark.mako.v2.AnswerApproval
 import dev.ironpark.mako.v2.AnswerDialog
+import dev.ironpark.mako.v2.AskSideQuestion
 import dev.ironpark.mako.v2.ConfigureAgent
 import dev.ironpark.mako.v2.AnswerQuestion
 import dev.ironpark.mako.v2.AgentBlock
@@ -16,22 +18,38 @@ import dev.ironpark.mako.v2.ChatLive
 import dev.ironpark.mako.v2.CloseSession
 import dev.ironpark.mako.v2.Envelope
 import dev.ironpark.mako.v2.GetWorkspace
+import dev.ironpark.mako.v2.GitResult
+import dev.ironpark.mako.v2.GitRun
+import dev.ironpark.mako.v2.GoalAction
+import dev.ironpark.mako.v2.HostEvent
+import dev.ironpark.mako.v2.HostSubscribed
 import dev.ironpark.mako.v2.ListAgentBlocks
 import dev.ironpark.mako.v2.ListNodes
+import dev.ironpark.mako.v2.ListRoutines
 import dev.ironpark.mako.v2.ListSessions
 import dev.ironpark.mako.v2.Node
 import dev.ironpark.mako.v2.OpenSession
 import dev.ironpark.mako.v2.PluginAction
 import dev.ironpark.mako.v2.PluginDone
 import dev.ironpark.mako.v2.ProjectAgents
+import dev.ironpark.mako.v2.ReadAccountUsage
 import dev.ironpark.mako.v2.ReadProjectAgents
 import dev.ironpark.mako.v2.ReadChat
 import dev.ironpark.mako.v2.RenameSession
+import dev.ironpark.mako.v2.RepoTrust
+import dev.ironpark.mako.v2.RepoTrustInfo
+import dev.ironpark.mako.v2.RewindSession
+import dev.ironpark.mako.v2.RoutineAction
+import dev.ironpark.mako.v2.Routines
 import dev.ironpark.mako.v2.SeeSession
 import dev.ironpark.mako.v2.Send
+import dev.ironpark.mako.v2.SessionAction
+import dev.ironpark.mako.v2.SessionActionResult
+import dev.ironpark.mako.v2.SideQuestionAnswer
 import dev.ironpark.mako.v2.SleepSession
 import dev.ironpark.mako.v2.StageFile
 import dev.ironpark.mako.v2.SessionInfo
+import dev.ironpark.mako.v2.SubscribeSession
 import dev.ironpark.mako.v2.Watch
 import dev.ironpark.mako.v2.WatchBlock
 import dev.ironpark.mako.v2.WatchChat
@@ -118,10 +136,65 @@ class Daemon(private val socket: () -> String?) {
         call(envelope { answerQuestion = req })
     }
 
-    /** Sets a session's agent's permission mode, model or effort. */
-    suspend fun configure(req: ConfigureAgent) {
-        call(envelope { configureAgent = req })
-    }
+    /** Sets a session's agent's permission mode, model, effort, or fast mode. */
+    suspend fun configure(req: ConfigureAgent): SessionInfo =
+        call(envelope { configureAgent = req }).sessionInfo
+
+    /** Sets, edits, or clears a session's tracked long-running goal (revision 51). */
+    suspend fun goalAction(req: GoalAction): SessionInfo =
+        call(envelope { goalAction = req }).sessionInfo
+
+    /** Reads session-independent account usage/quotas on [node] (revision 50). */
+    suspend fun accountUsage(node: String, refresh: Boolean = false): AccountUsage =
+        call(envelope {
+            readAccountUsage = ReadAccountUsage.newBuilder()
+                .setNodeId(node)
+                .setRefresh(refresh)
+                .build()
+        }).accountUsage
+
+    /** Non-destructively forks a session's conversation before a chosen user turn (revision 50). */
+    suspend fun rewindSession(req: RewindSession): SessionInfo =
+        call(envelope { rewindSession = req }).sessionInfo
+
+    /** Asks a quick side question (/btw) without interrupting an active turn (revision 59). */
+    suspend fun askSideQuestion(node: String, sessionId: String, question: String): SideQuestionAnswer =
+        call(envelope {
+            askSideQuestion = AskSideQuestion.newBuilder()
+                .setNodeId(node)
+                .setSessionId(sessionId)
+                .setQuestion(question)
+                .build()
+        }).sideQuestionAnswer
+
+    /** Runs a git operation on a node (including code checkpoint listing/restoring, revision 53). */
+    suspend fun gitRun(req: GitRun): GitResult =
+        call(envelope { gitRun = req }).gitResult
+
+    /** Lists scheduled and Forge-triggered routines on [node] (revision 53). */
+    suspend fun listRoutines(node: String, runs: Int = 20): Routines =
+        call(envelope {
+            listRoutines = ListRoutines.newBuilder()
+                .setNodeId(node)
+                .setRuns(runs)
+                .build()
+        }).routines
+
+    /** Acts on a routine (enable, disable, run, remove, add, update) on its node (revision 53). */
+    suspend fun routineAction(req: RoutineAction): Routines =
+        call(envelope { routineAction = req }).routines
+
+    /** Shows, trusts, revokes, or lists trusted repository command files (revision 55). */
+    suspend fun repoTrust(req: RepoTrust): RepoTrustInfo =
+        call(envelope { repoTrust = req }).repoTrustInfo
+
+    /** Sends an idempotent session host action (shared draft, prompt/queue, cancel queued, approval) (revision 54). */
+    suspend fun sessionAction(req: SessionAction): SessionActionResult =
+        call(envelope { sessionAction = req }).sessionActionResult
+
+    /** Subscribes to a session host stream for replayable state, shared drafts, and prompt queue (revision 54). */
+    fun subscribeSession(req: SubscribeSession): Flow<HostFrame> =
+        subscribeSessionFlow(open = ::open, send = Stream::send, recv = Stream::recv, req = req)
 
     /** Picks an option of the dialog a session's agent shows in its terminal, as the user would there. */
     suspend fun answer(req: AnswerDialog) {
@@ -237,6 +310,9 @@ class Daemon(private val socket: () -> String?) {
         block: String,
         scope: String = "",
         locale: String = currentLocaleTag(),
+        standalone: Boolean = false,
+        instance: String = "",
+        params: String = "",
     ): Flow<BlockUpdate> =
         watchBlockFlow(
             open = ::open,
@@ -246,6 +322,9 @@ class Daemon(private val socket: () -> String?) {
             block = block,
             scope = scope,
             locale = locale,
+            standalone = standalone,
+            instance = instance,
+            params = params,
         )
 
     /**
@@ -292,6 +371,31 @@ class Daemon(private val socket: () -> String?) {
 internal fun currentLocaleTag(): String =
     Locale.getDefault().toLanguageTag().takeUnless { it.isBlank() || it == "und" }.orEmpty()
 
+/** One frame received on a [SubscribeSession] stream (revision 54). */
+sealed interface HostFrame {
+    data class Subscribed(val value: HostSubscribed) : HostFrame
+    data class Event(val value: HostEvent) : HostFrame
+}
+
+internal fun <S : Closeable> subscribeSessionFlow(
+    open: () -> S,
+    send: (S, Envelope) -> Unit,
+    recv: (S) -> Envelope,
+    req: SubscribeSession,
+): Flow<HostFrame> = readFlow(
+    open = {
+        open().also { send(it, envelope { subscribeSession = req }) }
+    },
+    read = { s ->
+        val env = recv(s)
+        when {
+            env.hasHostSubscribed() -> HostFrame.Subscribed(env.hostSubscribed)
+            env.hasHostEvent() -> HostFrame.Event(env.hostEvent)
+            else -> throw MakoException("unexpected session host frame: ${env.bodyCase}")
+        }
+    },
+)
+
 internal fun <S : Closeable> watchBlockFlow(
     open: () -> S,
     send: (S, Envelope) -> Unit,
@@ -300,12 +404,18 @@ internal fun <S : Closeable> watchBlockFlow(
     block: String,
     scope: String = "",
     locale: String = "",
+    standalone: Boolean = false,
+    instance: String = "",
+    params: String = "",
 ): Flow<BlockUpdate> = readFlow(
     open = {
         open().also {
             val req = WatchBlock.newBuilder().setNodeId(node).setBlock(block)
             if (scope.isNotEmpty()) req.setScope(scope)
             if (locale.isNotEmpty()) req.setLocale(locale)
+            if (standalone) req.setStandalone(true)
+            if (instance.isNotEmpty()) req.setInstance(instance)
+            if (params.isNotEmpty()) req.setParams(params)
             send(it, envelope { watchBlock = req.build() })
         }
     },

@@ -61,6 +61,13 @@ const val CAP_CHAT = 1
 /** CapAnswerKeys is the bit of SessionInfo.caps saying its questions are answered by AnswerQuestion. */
 const val CAP_ANSWER_KEYS = 8
 
+/** CapSideQuestion is the bit of SessionInfo.caps saying side questions (/btw) are answered natively. */
+const val CAP_SIDE_QUESTION = 16
+
+/** Whether the session can answer side questions natively or through a read-only chat fallback. */
+fun SessionInfo.supportsSideQuestion(): Boolean =
+    (caps and CAP_SIDE_QUESTION) != 0 || (caps and CAP_CHAT) != 0
+
 /** Whether the session's approval is questions its agent asks, answered rather than allowed. */
 fun SessionInfo.asks(): Boolean = hasApproval() && approval.questionsCount > 0
 
@@ -82,13 +89,14 @@ fun SessionInfo.needsYou(): Boolean = (hasAuthError() && !ended()) || hasApprova
 /** Whether the session's program has ended, or not begun again. */
 fun SessionInfo.ended(): Boolean = state == "exited" || state == "stopped"
 
-/** Whether the session's agent is at work. */
-fun SessionInfo.working(): Boolean = status == "working" && state == "running"
+/** Whether the session's agent is at work (on a turn or compacting). */
+fun SessionInfo.working(): Boolean = (status == "working" || status == "compacting") && state == "running"
 
 fun SessionInfo.statusColor(): Color = when {
     hasAuthError() && !ended() -> StatusColors.Approval
     hasApproval() -> StatusColors.Approval
     ended() -> StatusColors.Idle
+    status == "compacting" -> StatusColors.Compacting
     status == "working" -> StatusColors.Working
     status == "waiting" -> StatusColors.Waiting
     status == "done" -> StatusColors.Done
@@ -102,6 +110,7 @@ fun SessionInfo.statusText(): String = when {
     state == "exited" -> stringResource(R.string.status_exited)
     state == "stopped" -> stringResource(R.string.status_stopped)
     state == "starting" -> stringResource(R.string.status_starting)
+    status == "compacting" -> stringResource(R.string.status_compacting)
     status == "working" -> stringResource(R.string.status_working)
     status == "waiting" -> stringResource(R.string.status_waiting)
     status == "done" -> stringResource(R.string.status_done)

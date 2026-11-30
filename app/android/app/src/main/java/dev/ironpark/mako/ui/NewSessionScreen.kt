@@ -99,6 +99,13 @@ import java.util.Locale
 internal fun NewSessionScreen(
     mesh: Mesh,
     project: ProjectItem? = null,
+    initialNode: String = "",
+    initialFolder: String = "",
+    initialPrompt: String = "",
+    initialWorktree: Boolean = false,
+    initialBranch: String = "",
+    initialBase: String = "",
+    initialStart: String = "",
     onBack: () -> Unit,
     onStarted: (SessionInfo) -> Unit,
 ) {
@@ -106,7 +113,8 @@ internal fun NewSessionScreen(
     val sessions by mesh.sessions.collectAsState()
     val usable = nodes.filter { it.trustsUs && it.agentsCount > 0 }
     // In a project, on the computer of its first folder that can run one.
-    val home = project?.folders?.map { it.node }?.firstOrNull { n -> usable.any { it.id == n } }
+    val home = initialNode.takeIf { id -> id.isNotEmpty() && usable.any { it.id == id } }
+        ?: project?.folders?.map { it.node }?.firstOrNull { n -> usable.any { it.id == n } }
     var nodeId by rememberSaveable { mutableStateOf(home ?: usable.firstOrNull()?.id.orEmpty()) }
     val node = usable.firstOrNull { it.id == nodeId } ?: usable.firstOrNull()
     // The agent last started on the computer, else its first.
@@ -117,7 +125,12 @@ internal fun NewSessionScreen(
     var profile by rememberSaveable(node?.id, agent) { mutableStateOf("") }
     // A project's folders on the computer, its first chosen.
     val own = project?.folders.orEmpty().filter { it.node == node?.id }.map { it.path }
-    var folder by rememberSaveable(node?.id) { mutableStateOf(own.firstOrNull().orEmpty()) }
+    var folder by rememberSaveable(node?.id) {
+        mutableStateOf(
+            if (initialFolder.isNotEmpty() && (initialNode.isEmpty() || initialNode == node?.id)) initialFolder
+            else own.firstOrNull().orEmpty(),
+        )
+    }
 
     val isShell = agent == SHELL_AGENT
     val supportsOverrides = (node?.revision ?: 0L) >= REVISION_OPEN_OVERRIDES
@@ -131,12 +144,12 @@ internal fun NewSessionScreen(
     var showOverflowModels by rememberSaveable(node?.id, agent) { mutableStateOf(false) }
 
     // First prompt and expandable launch options.
-    var prompt by rememberSaveable { mutableStateOf("") }
-    var optionsExpanded by rememberSaveable { mutableStateOf(false) }
+    var prompt by rememberSaveable { mutableStateOf(initialPrompt) }
+    var optionsExpanded by rememberSaveable { mutableStateOf(initialWorktree || initialBranch.isNotEmpty()) }
     var sessionName by rememberSaveable { mutableStateOf("") }
     var yolo by rememberSaveable(node?.id, agent, profile) { mutableStateOf(defaultYolo) }
-    var useWorktree by rememberSaveable { mutableStateOf(false) }
-    var branch by rememberSaveable { mutableStateOf("") }
+    var useWorktree by rememberSaveable { mutableStateOf(initialWorktree) }
+    var branch by rememberSaveable { mutableStateOf(initialBranch) }
 
     // Dynamic model catalog fetched per (nodeId, agent) for daemons >= Revision 39.
     val catalogCache = remember { mutableStateMapOf<Pair<String, String>, List<AgentModel>>() }
@@ -239,17 +252,22 @@ internal fun NewSessionScreen(
                                             req.setPrompt(prompt.trim())
                                         }
                                         if (useWorktree) {
-                                            val wtBranch = resolveWorktreeBranch(
-                                                branchInput = branch,
-                                                agent = agent,
-                                                sessionName = sessionName,
-                                            )
-                                            req.setWorktree(
-                                                Worktree.newBuilder()
-                                                    .setRepo(folder.trim())
-                                                    .setBranch(wtBranch)
-                                                    .build(),
-                                            )
+                                            // Newer daemons name an empty worktree branch after the repository + random ID.
+                                            val wtBranch = if (branch.isBlank() && (node.revision >= Mesh.REVISION_ACCOUNT_USAGE_REWIND)) {
+                                                ""
+                                            } else {
+                                                resolveWorktreeBranch(
+                                                    branchInput = branch,
+                                                    agent = agent,
+                                                    sessionName = sessionName,
+                                                )
+                                            }
+                                            val wt = Worktree.newBuilder()
+                                                .setRepo(folder.trim())
+                                                .setBranch(wtBranch)
+                                            if (initialBase.isNotEmpty()) wt.setBase(initialBase)
+                                            if (initialStart.isNotEmpty()) wt.setStart(initialStart)
+                                            req.setWorktree(wt.build())
                                         }
                                         if (supportsOverrides && !isShell) {
                                             if (selectedModel.isNotEmpty()) {
@@ -355,6 +373,16 @@ internal fun NewSessionScreen(
                             leadingIcon = { AgentAvatar(a.name, agentColor(nodes, node.id, a.name), null, size = 22.dp) },
                         )
                     }
+                }
+
+                val signInNote = agentInfo?.signInNote.orEmpty().trim()
+                AnimatedVisibility(visible = signInNote.isNotEmpty()) {
+                    Text(
+                        signInNote,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
                 }
 
                 val profiles = remember(agentInfo) {

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.rounded.Check
@@ -273,6 +274,8 @@ internal fun AgentControlsRow(
     c: AgentControls,
     usage: Usage?,
     catalog: List<AgentModel> = emptyList(),
+    fastMode: Boolean = false,
+    onSetFastMode: ((Boolean) -> Unit)? = null,
     onSet: (mode: String, model: String, effort: String) -> Unit,
 ) {
     val mode = usage?.permissionMode.orEmpty()
@@ -283,45 +286,55 @@ internal fun AgentControlsRow(
     }
     val hasModeMenu = c.modesCount > 0
     val hasModelOrEffortMenu = c.modelsCount > 0 || efforts.isNotEmpty()
-    if (!hasModeMenu && !hasModelOrEffortMenu) return
+    val hasFastMode = c.fastMode && onSetFastMode != null
+    if (!hasModeMenu && !hasModelOrEffortMenu && !hasFastMode) return
 
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (hasModeMenu) {
-            Box {
-                var open by remember { mutableStateOf(false) }
-                val activeMode = mode.ifEmpty { "default" }
-                ControlPill(
-                    label = modeName(mode),
-                    icon = Icons.Outlined.Shield,
-                    expanded = open,
-                    contentDescription = stringResource(R.string.controls_permission_mode),
-                    onClick = { open = true },
-                )
-                DropdownMenu(open, onDismissRequest = { open = false }) {
-                    c.modesList.forEach { m ->
-                        val selected = m == activeMode
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    modeName(m),
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                )
-                            },
-                            trailingIcon = if (selected) {
-                                { Icon(Icons.Rounded.Check, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary) }
-                            } else null,
-                            onClick = { open = false; onSet(m, "", "") },
-                        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (hasModeMenu) {
+                Box {
+                    var open by remember { mutableStateOf(false) }
+                    val activeMode = mode.ifEmpty { "default" }
+                    ControlPill(
+                        label = modeName(mode),
+                        icon = Icons.Outlined.Shield,
+                        expanded = open,
+                        contentDescription = stringResource(R.string.controls_permission_mode),
+                        onClick = { open = true },
+                    )
+                    DropdownMenu(open, onDismissRequest = { open = false }) {
+                        c.modesList.forEach { m ->
+                            val selected = m == activeMode
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        modeName(m),
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    )
+                                },
+                                trailingIcon = if (selected) {
+                                    { Icon(Icons.Rounded.Check, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary) }
+                                } else null,
+                                onClick = { open = false; onSet(m, "", "") },
+                            )
+                        }
                     }
                 }
             }
-        } else {
-            Spacer(Modifier.width(1.dp))
+            if (hasFastMode) {
+                FastModePill(
+                    enabled = fastMode,
+                    onClick = { onSetFastMode(!fastMode) },
+                )
+            }
+            if (!hasModeMenu && !hasFastMode) {
+                Spacer(Modifier.width(1.dp))
+            }
         }
 
         if (hasModelOrEffortMenu) {
@@ -463,6 +476,53 @@ private fun ControlPill(
                 contentDescription = null,
                 modifier = Modifier.size(16.dp).rotate(chevronRotation),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FastModePill(
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val containerColor by animateColorAsState(
+        targetValue = if (enabled) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+        animationSpec = tween(160),
+        label = "fastModeBg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (enabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant,
+        animationSpec = tween(160),
+        label = "fastModeBorder",
+    )
+    val contentColor = if (enabled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+    val desc = stringResource(if (enabled) R.string.fast_mode_on else R.string.fast_mode_off)
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier.semantics { contentDescription = desc },
+    ) {
+        Row(
+            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                Icons.Outlined.Bolt,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+                tint = if (enabled) MaterialTheme.colorScheme.primary else contentColor,
+            )
+            Text(
+                stringResource(R.string.fast_mode),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (enabled) FontWeight.SemiBold else FontWeight.Medium,
+                color = contentColor,
+                maxLines = 1,
             )
         }
     }
