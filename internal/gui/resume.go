@@ -26,11 +26,15 @@ func shouldDropConnOnTransition(prev, next protocol.SessionState) bool {
 	return prev == protocol.StateExited && next != protocol.StateExited
 }
 
-// nodeSupportsRevision reports whether nodeID's daemon advertises at least
-// revision, using reactive snapshots of Conn and Nodes.
+// nodeSupportsRevision reports whether both the local daemon (which forwards
+// RPCs to peers) and nodeID's daemon advertise at least revision, using
+// reactive snapshots of Conn and Nodes.
 func nodeSupportsRevision(conn connState, nodes []*protocol.Node, nodeID string, revision int64) bool {
-	if self := conn.Self; self != nil && self.GetId() == nodeID {
-		return self.GetRevision() >= revision
+	if conn.Self == nil || conn.Self.GetRevision() < revision {
+		return false
+	}
+	if conn.Self.GetId() == nodeID {
+		return true
 	}
 	for _, n := range nodes {
 		if n.GetId() == nodeID {
@@ -40,11 +44,16 @@ func nodeSupportsRevision(conn connState, nodes []*protocol.Node, nodeID string,
 	return false
 }
 
-// canResume reports whether session id is exited and hosted on a daemon that
-// supports in-place ResumeSession.
+func (m *model) canResumeSession(s *protocol.SessionInfo) bool {
+	return s != nil && s.GetState() == protocol.StateExited &&
+		nodeSupportsRevision(ggui.Peek(m.Conn), ggui.Peek(m.Nodes), s.GetNodeId(), protocol.RevisionResumeSession)
+}
+
+// canResume reports whether session id is exited and both the local daemon and
+// the session's host daemon support in-place ResumeSession.
 func (m *model) canResume(id string) bool {
 	s, ok := m.session(id)
-	return ok && s.GetState() == protocol.StateExited && m.nodeHas(id, protocol.RevisionResumeSession)
+	return ok && m.canResumeSession(s)
 }
 
 func (m *model) setResuming(id string, active bool) {
@@ -66,7 +75,7 @@ func (m *model) setResuming(id string, active bool) {
 // its session ID, tab, worktree, sandbox, and native conversation when available.
 func (m *model) resumeSession(id string) {
 	s, ok := m.session(id)
-	if !ok || s.GetState() != protocol.StateExited || !m.nodeHas(id, protocol.RevisionResumeSession) {
+	if !ok || !m.canResumeSession(s) {
 		return
 	}
 	if ggui.Peek(m.Resuming)[id] {
@@ -146,7 +155,12 @@ type exitedViewState struct {
 func (m *model) exitedViewOfSession(id string) ggui.Readable[exitedViewState] {
 	return ggui.Derived(func() exitedViewState {
 		s, ok := sessionIn(m.Sessions.Get(), id)
-		if !ok || s.GetState() != protocol.StateExited {
+		if !ok {
+			return exitedViewState{}
+		}
+		resuming := m.Resuming.Get()[id]
+		st := s.GetState()
+		if st != protocol.StateExited && !(resuming && st == protocol.StateStopped) {
 			return exitedViewState{}
 		}
 		return exitedViewState{
@@ -155,7 +169,7 @@ func (m *model) exitedViewOfSession(id string) ggui.Readable[exitedViewState] {
 			exitCode:    s.GetExitCode(),
 			hasConv:     s.GetConversationId() != "",
 			canResume:   nodeSupportsRevision(m.Conn.Get(), m.Nodes.Get(), s.GetNodeId(), protocol.RevisionResumeSession),
-			resuming:    m.Resuming.Get()[id],
+			resuming:    resuming,
 		}
 	})
 }

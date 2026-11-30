@@ -299,3 +299,313 @@ func TestAdoptExternalSessionsRoutesNamedSpacesAndResetsOnLeaveWorkspace(t *test
 			m.sessionsPolled, m.wsAdopted, len(m.seenSessions), len(m.seenNodes), len(m.detachedTabs))
 	}
 }
+
+func TestReplaceTabDeduplicates(t *testing.T) {
+	t.Run("duplicate_after_old_same_group", func(t *testing.T) {
+		t.Setenv("MAKO_HOME", t.TempDir())
+		m := newModel(config.Default(), "")
+		m.Layout.Set(&layoutNode{
+			ID: 1,
+			Group: &tabGroup{
+				ID:     1,
+				Tabs:   []string{"s0", launchPrefix + "1", "s1"},
+				Active: launchPrefix + "1",
+			},
+		})
+		m.replaceTab(launchPrefix+"1", "s1")
+		if got := ggui.Peek(m.Tabs); !slices.Equal(got, []string{"s0", "s1"}) {
+			t.Fatalf("Tabs = %v, want [s0 s1]", got)
+		}
+		if got := ggui.Peek(m.Selected); got != "s1" {
+			t.Fatalf("Selected = %q, want s1", got)
+		}
+	})
+
+	t.Run("duplicate_before_old_same_group", func(t *testing.T) {
+		t.Setenv("MAKO_HOME", t.TempDir())
+		m := newModel(config.Default(), "")
+		m.Layout.Set(&layoutNode{
+			ID: 1,
+			Group: &tabGroup{
+				ID:     1,
+				Tabs:   []string{"s1", "s0", launchPrefix + "1"},
+				Active: launchPrefix + "1",
+			},
+		})
+		m.replaceTab(launchPrefix+"1", "s1")
+		if got := ggui.Peek(m.Tabs); !slices.Equal(got, []string{"s0", "s1"}) {
+			t.Fatalf("Tabs = %v, want [s0 s1]", got)
+		}
+		if got := ggui.Peek(m.Selected); got != "s1" {
+			t.Fatalf("Selected = %q, want s1", got)
+		}
+	})
+
+	t.Run("duplicate_in_other_group_prunes_empty_pane", func(t *testing.T) {
+		t.Setenv("MAKO_HOME", t.TempDir())
+		m := newModel(config.Default(), "")
+		m.Layout.Set(&layoutNode{
+			ID:    1,
+			Ratio: 0.5,
+			First: &layoutNode{
+				ID:    2,
+				Group: &tabGroup{ID: 1, Tabs: []string{"s0", launchPrefix + "1"}, Active: launchPrefix + "1"},
+			},
+			Second: &layoutNode{
+				ID:    3,
+				Group: &tabGroup{ID: 2, Tabs: []string{"s1"}, Active: "s1"},
+			},
+		})
+		m.replaceTab(launchPrefix+"1", "s1")
+		groups := ggui.Peek(m.Layout).groups()
+		if len(groups) != 1 {
+			t.Fatalf("groups count = %d, want 1 after pruning empty pane", len(groups))
+		}
+		if got := groups[0].Tabs; !slices.Equal(got, []string{"s0", "s1"}) {
+			t.Fatalf("Tabs = %v, want [s0 s1]", got)
+		}
+		if got := ggui.Peek(m.Selected); got != "s1" {
+			t.Fatalf("Selected = %q, want s1", got)
+		}
+	})
+
+	t.Run("duplicate_in_other_group_keeps_sibling_tabs", func(t *testing.T) {
+		t.Setenv("MAKO_HOME", t.TempDir())
+		m := newModel(config.Default(), "")
+		m.Layout.Set(&layoutNode{
+			ID:    1,
+			Ratio: 0.5,
+			First: &layoutNode{
+				ID:    2,
+				Group: &tabGroup{ID: 1, Tabs: []string{launchPrefix + "1"}, Active: launchPrefix + "1"},
+			},
+			Second: &layoutNode{
+				ID:    3,
+				Group: &tabGroup{ID: 2, Tabs: []string{"s0", "s1"}, Active: "s1"},
+			},
+		})
+		m.replaceTab(launchPrefix+"1", "s1")
+		groups := ggui.Peek(m.Layout).groups()
+		if len(groups) != 2 {
+			t.Fatalf("groups count = %d, want 2", len(groups))
+		}
+		if got := groups[0].Tabs; !slices.Equal(got, []string{"s1"}) {
+			t.Fatalf("group 0 Tabs = %v, want [s1]", got)
+		}
+		if got := groups[1].Tabs; !slices.Equal(got, []string{"s0"}) {
+			t.Fatalf("group 1 Tabs = %v, want [s0]", got)
+		}
+		if got := groups[1].Active; got != "s0" {
+			t.Fatalf("group 1 Active = %q, want s0", got)
+		}
+		if got := ggui.Peek(m.Selected); got != "s1" {
+			t.Fatalf("Selected = %q, want s1", got)
+		}
+	})
+}
+
+func TestShowStartedDeduplicatesAfterAdoptExternal(t *testing.T) {
+	t.Run("main_layout_adopted_after_launch", func(t *testing.T) {
+		t.Setenv("MAKO_HOME", t.TempDir())
+		m := newModel(config.Default(), "")
+		proj := "/work/app"
+		s0 := &protocol.SessionInfo{Id: "s0", NodeId: "n1", Agent: "agy", Project: proj, State: protocol.StateRunning}
+		sNew := &protocol.SessionInfo{Id: "s-new", NodeId: "n1", Agent: "agy", Project: proj, State: protocol.StateRunning}
+		key := layoutKey(allSpaceID, projectContext(sectionID(m.projectsNow(), s0)))
+		m.ws.layoutKey = key
+		m.Sessions.Set([]*protocol.SessionInfo{s0})
+
+		launchTab := launchPrefix + "1"
+		m.launchOf(launchTab)
+		m.editLayout(func(root *layoutNode) int {
+			g := root.groups()[0]
+			g.Tabs = []string{"s0", launchTab}
+			g.Active = launchTab
+			return g.ID
+		})
+
+		live := map[string]bool{"n1": true}
+		m.adoptExternalSessions([]*protocol.SessionInfo{s0}, live)
+
+		// Race: Watch/poll adopts s-new before c.Open's showStarted callback runs.
+		m.Sessions.Set([]*protocol.SessionInfo{s0, sNew})
+		m.adoptExternalSessions([]*protocol.SessionInfo{s0, sNew}, live)
+		if got := ggui.Peek(m.Tabs); !slices.Equal(got, []string{"s0", launchTab, "s-new"}) {
+			t.Fatalf("precondition Tabs = %v, want [s0 %s s-new]", got, launchTab)
+		}
+
+		m.showStarted(launchTab, sNew)
+
+		if got := ggui.Peek(m.Tabs); !slices.Equal(got, []string{"s0", "s-new"}) {
+			t.Fatalf("Tabs = %v, want [s0 s-new]", got)
+		}
+		if got := ggui.Peek(m.Selected); got != "s-new" {
+			t.Fatalf("Selected = %q, want s-new", got)
+		}
+		if _, exists := m.launches[launchTab]; exists {
+			t.Fatalf("launch state for %q was not cleaned up", launchTab)
+		}
+	})
+
+	t.Run("main_layout_duplicate_before_launch", func(t *testing.T) {
+		t.Setenv("MAKO_HOME", t.TempDir())
+		m := newModel(config.Default(), "")
+		proj := "/work/app"
+		s0 := &protocol.SessionInfo{Id: "s0", NodeId: "n1", Agent: "agy", Project: proj, State: protocol.StateRunning}
+		sNew := &protocol.SessionInfo{Id: "s-new", NodeId: "n1", Agent: "agy", Project: proj, State: protocol.StateRunning}
+		key := layoutKey(allSpaceID, projectContext(sectionID(m.projectsNow(), sNew)))
+		m.ws.layoutKey = key
+		m.Sessions.Set([]*protocol.SessionInfo{s0, sNew})
+
+		launchTab := launchPrefix + "1"
+		m.launchOf(launchTab)
+		m.editLayout(func(root *layoutNode) int {
+			g := root.groups()[0]
+			g.Tabs = []string{"s-new", "s0", launchTab}
+			g.Active = launchTab
+			return g.ID
+		})
+
+		m.showStarted(launchTab, sNew)
+
+		if got := ggui.Peek(m.Tabs); !slices.Equal(got, []string{"s0", "s-new"}) {
+			t.Fatalf("Tabs = %v, want [s0 s-new]", got)
+		}
+		if got := ggui.Peek(m.Selected); got != "s-new" {
+			t.Fatalf("Selected = %q, want s-new", got)
+		}
+	})
+
+	t.Run("otherKey_layout_duplicate_after_and_before_launch", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			layout   *layoutNode
+			wantTabs []string
+		}{
+			{
+				name: "adopted_after_launch",
+				layout: &layoutNode{
+					ID:    1,
+					Group: &tabGroup{ID: 1, Tabs: []string{"s0", launchPrefix + "1"}, Active: launchPrefix + "1"},
+				},
+				wantTabs: []string{"s0", "s-new"},
+			},
+			{
+				name: "duplicate_before_launch",
+				layout: &layoutNode{
+					ID:    1,
+					Group: &tabGroup{ID: 1, Tabs: []string{"s-new", "s0", launchPrefix + "1"}, Active: launchPrefix + "1"},
+				},
+				wantTabs: []string{"s0", "s-new"},
+			},
+			{
+				name: "duplicate_in_split_pane",
+				layout: &layoutNode{
+					ID:    1,
+					Ratio: 0.5,
+					First: &layoutNode{
+						ID:    2,
+						Group: &tabGroup{ID: 1, Tabs: []string{"s0", launchPrefix + "1"}, Active: launchPrefix + "1"},
+					},
+					Second: &layoutNode{
+						ID:    3,
+						Group: &tabGroup{ID: 2, Tabs: []string{"s-new"}, Active: "s-new"},
+					},
+				},
+				wantTabs: []string{"s0", "s-new"},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Setenv("MAKO_HOME", t.TempDir())
+				m := newModel(config.Default(), "")
+				projMain, projOther := "/work/main", "/work/other"
+				sMain := &protocol.SessionInfo{Id: "s-main", NodeId: "n1", Agent: "agy", Project: projMain, State: protocol.StateRunning}
+				s0 := &protocol.SessionInfo{Id: "s0", NodeId: "n1", Agent: "agy", Project: projOther, State: protocol.StateRunning}
+				sNew := &protocol.SessionInfo{Id: "s-new", NodeId: "n1", Agent: "agy", Project: projOther, State: protocol.StateRunning}
+
+				mainKey := layoutKey(allSpaceID, projectContext(sectionID(m.projectsNow(), sMain)))
+				otherKey := layoutKey(allSpaceID, projectContext(sectionID(m.projectsNow(), s0)))
+				m.ws.layoutKey = mainKey
+				m.Sessions.Set([]*protocol.SessionInfo{sMain, s0})
+				m.showTab("s-main")
+
+				launchTab := launchPrefix + "1"
+				m.launchOf(launchTab)
+				m.ws.layouts[otherKey] = tc.layout
+
+				live := map[string]bool{"n1": true}
+				m.adoptExternalSessions([]*protocol.SessionInfo{sMain, s0}, live)
+
+				// Simulate adoption racing before showStarted when s-new is not yet in otherKey.
+				m.Sessions.Set([]*protocol.SessionInfo{sMain, s0, sNew})
+				m.adoptExternalSessions([]*protocol.SessionInfo{sMain, s0, sNew}, live)
+
+				m.showStarted(launchTab, sNew)
+
+				root := m.ws.layouts[otherKey]
+				if root == nil {
+					t.Fatalf("otherKey layout %q missing", otherKey)
+				}
+				if got := len(root.groups()); got != 1 {
+					t.Fatalf("otherKey groups = %d, want 1", got)
+				}
+				if got := root.groups()[0].Tabs; !slices.Equal(got, tc.wantTabs) {
+					t.Fatalf("otherKey Tabs = %v, want %v", got, tc.wantTabs)
+				}
+				if got := root.groups()[0].Active; got != "s-new" {
+					t.Fatalf("otherKey Active = %q, want s-new", got)
+				}
+				if got := ggui.Peek(m.Tabs); !slices.Equal(got, []string{"s-main"}) {
+					t.Fatalf("main Tabs changed unexpectedly: %v", got)
+				}
+				if _, exists := m.launches[launchTab]; exists {
+					t.Fatalf("launch state for %q was not cleaned up", launchTab)
+				}
+			})
+		}
+	})
+
+	t.Run("main_layout_different_target_key_no_duplicate", func(t *testing.T) {
+		t.Setenv("MAKO_HOME", t.TempDir())
+		m := newModel(config.Default(), "")
+		projA, projB := "/work/alpha", "/work/beta"
+		sA := &protocol.SessionInfo{Id: "sA", NodeId: "n1", Agent: "agy", Project: projA, State: protocol.StateRunning}
+		sB := &protocol.SessionInfo{Id: "sB", NodeId: "n1", Agent: "agy", Project: projB, State: protocol.StateRunning}
+
+		keyA := layoutKey(allSpaceID, projectContext(sectionID(m.projectsNow(), sA)))
+		keyB := layoutKey(allSpaceID, projectContext(sectionID(m.projectsNow(), sB)))
+		m.ws.layoutKey = keyA
+		m.Sessions.Set([]*protocol.SessionInfo{sA})
+
+		launchTab := launchPrefix + "1"
+		m.launchOf(launchTab)
+		m.editLayout(func(root *layoutNode) int {
+			g := root.groups()[0]
+			g.Tabs = []string{"sA", launchTab}
+			g.Active = launchTab
+			return g.ID
+		})
+
+		live := map[string]bool{"n1": true}
+		m.adoptExternalSessions([]*protocol.SessionInfo{sA}, live)
+
+		// Race: adoptExternalSessions places sB into background layout keyB before showStarted runs.
+		m.Sessions.Set([]*protocol.SessionInfo{sA, sB})
+		m.adoptExternalSessions([]*protocol.SessionInfo{sA, sB}, live)
+
+		m.showStarted(launchTab, sB)
+
+		if m.ws.layoutKey != keyB {
+			t.Fatalf("layoutKey = %q, want %q", m.ws.layoutKey, keyB)
+		}
+		if got := ggui.Peek(m.Tabs); !slices.Equal(got, []string{"sB"}) {
+			t.Fatalf("target Tabs = %v, want [sB]", got)
+		}
+		if got := ggui.Peek(m.Selected); got != "sB" {
+			t.Fatalf("Selected = %q, want sB", got)
+		}
+		if rootA := m.ws.layouts[keyA]; rootA == nil || !slices.Equal(rootA.groups()[0].Tabs, []string{"sA"}) {
+			t.Fatalf("original layout Tabs = %+v, want [sA] with launch tab closed", rootA)
+		}
+	})
+}

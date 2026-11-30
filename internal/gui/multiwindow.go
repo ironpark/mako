@@ -1823,8 +1823,9 @@ func newKeyedDropZones(m *model, key string, group int) *dropZones {
 // attachVisibleMultiWindow attaches active session tabs across all detached
 // pane windows and open Space windows.
 func (m *model) attachVisibleMultiWindow() {
+	resuming := ggui.Peek(m.Resuming)
 	attachActive := func(id string) {
-		if id == "" {
+		if id == "" || resuming[id] {
 			return
 		}
 		conn := m.conns[id]

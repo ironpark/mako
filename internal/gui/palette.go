@@ -151,7 +151,7 @@ func (m *model) commands() []command {
 	d, onDoc := docs[selected]
 	cmds := []command{
 		{ID: "New session…", Category: "Session", Keys: []string{"terminal", "agent"}, Shortcut: m.shortcutChord("new_session"), Run: func() { m.openNew("", "") }},
-		{ID: "Resume session", Category: "Session", Keys: []string{"restart", "recover", "exited"}, Disabled: !m.canResume(selected), Run: func() { m.resumeSession(selected) }},
+		{ID: "Resume session", Category: "Session", Keys: []string{"restart", "recover", "exited"}, Disabled: !m.canResume(selected) || ggui.Peek(m.Resuming)[selected], Run: func() { m.resumeSession(selected) }},
 		{ID: "Rename session…", Category: "Session", Keys: []string{"name", "title"}, Disabled: !isSessionTab(selected), Run: func() { m.askRename(selected) }},
 		{ID: pick(m.pinned(selected), "Unpin session", "Pin session to the top"), Category: "Session", Keys: []string{"pin", "favorite"},
 			Disabled: !isSessionTab(selected), Run: func() { m.togglePin(selected) }},

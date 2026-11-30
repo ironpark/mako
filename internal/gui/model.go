@@ -587,9 +587,10 @@ func (m *model) selectSession(id string) {
 // every stream, and those tabs would otherwise stay disconnected until
 // each is clicked.
 func (m *model) attachVisible() {
+	resuming := ggui.Peek(m.Resuming)
 	for _, group := range ggui.Peek(m.Layout).groups() {
 		id := group.Active
-		if id == "" {
+		if id == "" || resuming[id] {
 			continue
 		}
 		conn := m.conns[id]
@@ -977,14 +978,7 @@ func (m *model) showStarted(tab string, info *protocol.SessionInfo) {
 	}
 	if otherKey != "" {
 		m.editLayoutForKey(otherKey, func(root *layoutNode) int {
-			g := root.groupOf(tab)
-			if g == nil {
-				return 0
-			}
-			i := slices.Index(g.Tabs, tab)
-			g.Tabs[i] = info.GetId()
-			g.Active = info.GetId()
-			return g.ID
+			return root.replace(tab, info.GetId())
 		})
 		delete(m.launches, tab)
 		m.attach(info.GetId())
