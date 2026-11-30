@@ -787,8 +787,19 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 			).Gap(8).Align(widget.AlignCenter))
 		}
 	case inboxUnread:
+		bodyText := T("Finished its turn")
+		if n := s.GetNotice(); n != nil && (strings.TrimSpace(n.GetTitle()) != "" || strings.TrimSpace(n.GetBody()) != "") {
+			parts := make([]string, 0, 2)
+			if title := strings.TrimSpace(n.GetTitle()); title != "" {
+				parts = append(parts, title)
+			}
+			if body := strings.TrimSpace(n.GetBody()); body != "" {
+				parts = append(parts, body)
+			}
+			bodyText = strings.Join(parts, " — ")
+		}
 		rows = append(rows,
-			muted(widget.Text(T("Finished its turn")).Size(13)),
+			muted(widget.Text(bodyText).Size(13)),
 			widget.Row(
 				ui.Button(T("Review in Chat"), openChat).Outline(),
 				ui.Button(T("Dismiss"), func() { m.markSessionSeen(id) }).Ghost(),

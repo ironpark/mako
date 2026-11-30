@@ -28,13 +28,18 @@ func (p *plugin) invoke(method string, gesture bool, args ...any) (string, error
 	p.gesture = gesture
 	out, err := p.rt.invoke(b, method, args...)
 	p.gesture = false
-	p.lastUsed = time.Now()
+	if !p.inBackground {
+		p.lastUsed = time.Now()
+	}
 	err = classify(b, err)
+	if p.m.ctx.Err() != nil {
+		return out, err
+	}
 	var over *limitError
 	switch {
 	case errors.As(err, &over):
 		p.kill(over.msg)
-	case method == "load" || method == "event" || method == "command" || method == "sessionEvent" || method == "callTool" || method == "gitDone" || method == "forgeDone":
+	case method == "load" || method == "event" || method == "command" || method == "sessionEvent" || method == "callTool" || method == "gitDone" || method == "forgeDone" || method == "tick":
 		p.count(&p.failures, "calls", err)
 	}
 	return out, err
@@ -328,12 +333,19 @@ func (p *plugin) load(in *instance) {
 	in.err = ""
 	in.lastLoad = time.Now()
 	p.mu.Unlock()
+	p.syncBackground()
 }
 
-// tick stops an idle runtime, and loads again the blocks that showing
-// ask to be loaded every so often.
+// tick stops an idle runtime, runs scheduled background ticks, and loads again
+// the blocks that showing ask to be loaded every so often.
 func (p *plugin) tick() {
 	p.expireAsk(time.Now())
+	if p.m.ctx.Err() != nil {
+		return
+	}
+	if bgInt := p.bgInterval(); bgInt > 0 && p.hasUnwatchedBackgroundScope() && (p.lastBgTick.IsZero() || time.Since(p.lastBgTick) >= bgInt) {
+		p.runBackgroundTick(bgInt)
+	}
 	if p.rt == nil {
 		return
 	}
@@ -372,6 +384,10 @@ func (p *plugin) tick() {
 // load waits on git or a forge, and what the call changed (a tab picked, a
 // spinner shown) should not wait with it.
 func (p *plugin) afterCall(scopeKey string, extraKeys ...string) {
+	if p.rt == nil {
+		return
+	}
+	p.syncBackground()
 	if p.rt == nil {
 		return
 	}

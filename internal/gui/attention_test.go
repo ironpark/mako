@@ -224,3 +224,118 @@ func TestNotificationsOpenTheirSession(t *testing.T) {
 		t.Fatalf("a click opened %q, %q", ggui.Peek(m.Page), ggui.Peek(m.Selected))
 	}
 }
+
+func TestFreshWindowSurfacesBackgroundAutoFixNoticeInInboxAndToast(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	m.Prefs.Update(func(p prefs) prefs { p.Notify = false; return p })
+
+	// Simulate a session that received a background Auto-fix notice while no window was open.
+	s := &protocol.SessionInfo{
+		Id:           "bg-fix-1",
+		Name:         "Auto-fix PR #41",
+		Agent:        "claude",
+		Project:      "/tmp/repo",
+		State:        protocol.StateRunning,
+		Status:       protocol.AgentWorking,
+		StateSeq:     2,
+		AttentionSeq: 2,
+		SeenSeq:      0,
+		Notice: &protocol.Notice{
+			Title: "Auto-fix",
+			Body:  "PR #41: CI / unit",
+			Seq:   1,
+		},
+	}
+	m.noteStatus([]*protocol.SessionInfo{s})
+	m.Sessions.Set([]*protocol.SessionInfo{s})
+	if !ggui.Peek(m.Unread)["bg-fix-1"] {
+		t.Fatal("background Auto-fix session was not marked unread on fresh window open")
+	}
+	items := collectInboxItems(ggui.Peek(m.Sessions), ggui.Peek(m.Unread))
+	if len(items) != 1 || items[0].Session.GetId() != "bg-fix-1" || items[0].Kind != inboxUnread {
+		t.Fatalf("Needs You items = %+v; want 1 unread item for bg-fix-1", items)
+	}
+}
+
+func TestAnnounceUsesNoticeOnAgentDoneAndToastedNoticesResetAndPrune(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Box() }, ggui.Sz(200, 100))
+	defer m.shutdown()
+	defer p.Close()
+	p.Setup(func() { setup(m) })
+	p.Frame()
+
+	// 1. announce() must surface Notice.Body even when Status == AgentDone
+	// (an idle session that just received a background plugin dispatch).
+	s := &protocol.SessionInfo{
+		Id:      "idle-done",
+		Project: "/tmp/repo",
+		State:   protocol.StateRunning,
+		Status:  protocol.AgentDone,
+		Notice:  &protocol.Notice{Title: "mako-git", Body: "PR #43: CI / unit", Seq: 1},
+	}
+	m.announce(s)
+	shown := p.Notifications()
+	if len(shown) != 1 || shown[0].Body != "repo · PR #43: CI / unit" {
+		t.Fatalf("announce on AgentDone with notice = %+v, want body with notice text", shown)
+	}
+
+	// Once notice is cleared, a subsequent AgentDone announces "Finished its turn".
+	s2 := &protocol.SessionInfo{
+		Id:      "idle-done-2",
+		Project: "/tmp/repo",
+		State:   protocol.StateRunning,
+		Status:  protocol.AgentDone,
+	}
+	m.announce(s2)
+	shown = p.Notifications()
+	if len(shown) != 2 || shown[1].Body != "repo · Finished its turn" {
+		t.Fatalf("announce on AgentDone without notice = %+v", shown)
+	}
+
+	// 2. toastedNotices must reset when StartedAt changes (after session restart)
+	// and be pruned when a session exits or disappears.
+	t1 := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
+	t2 := t1.Add(5 * time.Minute)
+	run1 := &protocol.SessionInfo{
+		Id:           "restart-me",
+		State:        protocol.StateRunning,
+		Status:       protocol.AgentDone,
+		StartedAt:    timestamppb.New(t1),
+		StateSeq:     2,
+		AttentionSeq: 2,
+		SeenSeq:      1,
+		Notice:       &protocol.Notice{Title: "mako-git", Body: "first run", Seq: 1},
+	}
+	m.noteStatus([]*protocol.SessionInfo{run1})
+	m.Sessions.Set([]*protocol.SessionInfo{run1})
+	got, ok := m.toastedNotices["restart-me"]
+	if !ok || !got.startedAt.Equal(t1) || got.seq != 1 {
+		t.Fatalf("toastedNotices after run1 = %+v (ok=%v)", got, ok)
+	}
+
+	// Restarting the session gives a new StartedAt and resets Notice.Seq to 1;
+	// toastSessionNotice must accept seq 1 for the new StartedAt.
+	run2 := proto.CloneOf(run1)
+	run2.StartedAt = timestamppb.New(t2)
+	run2.StateSeq = 1
+	run2.AttentionSeq = 1
+	run2.SeenSeq = 0
+	run2.Notice = &protocol.Notice{Title: "mako-git", Body: "second run", Seq: 1}
+	m.noteStatus([]*protocol.SessionInfo{run2})
+	m.Sessions.Set([]*protocol.SessionInfo{run2})
+	got, ok = m.toastedNotices["restart-me"]
+	if !ok || !got.startedAt.Equal(t2) || got.seq != 1 {
+		t.Fatalf("toastedNotices did not update on StartedAt change: %+v (ok=%v)", got, ok)
+	}
+
+	// Exiting or disappearing prunes m.toastedNotices.
+	exited := proto.CloneOf(run2)
+	exited.State = protocol.StateExited
+	m.noteStatus([]*protocol.SessionInfo{exited})
+	if _, ok := m.toastedNotices["restart-me"]; ok {
+		t.Fatal("exited session was not pruned from toastedNotices")
+	}
+}

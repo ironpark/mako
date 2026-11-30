@@ -456,3 +456,72 @@ func TestAuthErrorLifecycleAndOrdering(t *testing.T) {
 		t.Fatal("Info() returned uncloned AuthError pointer")
 	}
 }
+
+func TestMarkAttentionAdvancesSeqAndIgnoresExited(t *testing.T) {
+	s := &Session{state: protocol.StateRunning}
+	ch := s.Changed()
+	s.MarkAttention()
+	select {
+	case <-ch:
+	default:
+		t.Fatal("MarkAttention did not notify Changed channel")
+	}
+	pub := pubOf(s)
+	if pub.seq != 1 || pub.attention != 1 || pub.seen != 0 {
+		t.Fatalf("after MarkAttention: %+v", pub)
+	}
+	if !s.See(1) || pubOf(s).seen != 1 {
+		t.Fatal("See did not clear MarkAttention")
+	}
+	s.state = protocol.StateExited
+	s.MarkAttention()
+	if pubOf(s).attention != 1 {
+		t.Fatalf("exited session advanced attention: %+v", pubOf(s))
+	}
+}
+
+func TestNoticeClearsOnSeeAndNewAttentionPreservingMonotonicSeq(t *testing.T) {
+	s := &Session{state: protocol.StateRunning}
+
+	// Background notice on a running session sets seq 1 and clears once seen.
+	s.PostNotice("mako-git", "PR #43: CI failed")
+	s.MarkAttention()
+	info := s.Info()
+	if n := info.GetNotice(); n == nil || n.GetSeq() != 1 || n.GetBody() != "PR #43: CI failed" {
+		t.Fatalf("initial notice = %+v, want seq 1", n)
+	}
+	// Mutating the Info() snapshot must not mutate session state.
+	info.GetNotice().Body = "mutated"
+	if got := s.Info().GetNotice().GetBody(); got != "PR #43: CI failed" {
+		t.Fatalf("Info() returned uncloned Notice: %q", got)
+	}
+
+	if !s.See(info.GetAttentionSeq()) {
+		t.Fatal("See returned false for unseen attention")
+	}
+	if n := s.Info().GetNotice(); n != nil {
+		t.Fatalf("notice survived See(): %+v", n)
+	}
+
+	// Next PostNotice advances seq monotonically to 2 even after clearing.
+	s.PostNotice("mako-git", "PR #43: new comment")
+	s.MarkAttention()
+	if n := s.Info().GetNotice(); n == nil || n.GetSeq() != 2 {
+		t.Fatalf("second notice = %+v, want seq 2", n)
+	}
+
+	// Without calling See(), a new turn finishing supersedes the stale notice.
+	s.ReportStatus(protocol.AgentWorking, 10)
+	s.ReportStatus(protocol.AgentDone, 20)
+	if n := s.Info().GetNotice(); n != nil {
+		t.Fatalf("stale notice survived subsequent AgentDone: %+v", n)
+	}
+
+	// A notice posted AFTER AgentDone (e.g. background dispatch to an idle
+	// AgentDone session) stays intact until viewed or the next turn completes.
+	s.PostNotice("mako-git", "PR #43: follow-up")
+	s.MarkAttention()
+	if n := s.Info().GetNotice(); n == nil || n.GetSeq() != 3 || n.GetBody() != "PR #43: follow-up" {
+		t.Fatalf("post-AgentDone notice = %+v, want seq 3", n)
+	}
+}

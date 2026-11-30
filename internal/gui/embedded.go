@@ -71,6 +71,7 @@ func (e *embeddedDaemon) start(cfg config.Config, ready func(addr string), exite
 			Dir: c.Dir, Run: c.Run, Config: c.Config, NodeID: c.NodeID, Log: c.Log, DialConn: c.DialConn, OnListen: c.OnListen,
 		})
 	})
+	d.SetEmbedded(true)
 	if path, err := config.Path(); err == nil {
 		d.FollowAgents(path) // the agents page's saves apply to its next session
 	}

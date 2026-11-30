@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -56,10 +57,13 @@ const (
 
 // AgentStart is an agent a plugin starts: the agent and profile, in a
 // folder of a project of this node's, with a prompt and a name. NoYolo
-// starts it with YOLO off, whatever its profile says.
+// starts it with YOLO off, whatever its profile says. Background says the
+// start was triggered unattended (for example from on.tick or a background
+// session event).
 type AgentStart struct {
 	Agent, Profile, Project, Root, Prompt, Name, ParentSessionID string
 	NoYolo                                                       bool
+	Background                                                   bool
 }
 
 // AgentHost is the daemon's side of sessions:write.
@@ -73,6 +77,19 @@ type AgentHost interface {
 	Stop(plugin, session string) error
 	// Running counts the plugin's sessions that run.
 	Running(plugin string) int
+}
+
+// SessionNotifier is an optional extension of AgentHost that lets a background
+// plugin action surface a notice and attention mark on a session so open and
+// future windows show it in Needs You and toasts.
+type SessionNotifier interface {
+	NotifySession(sessionID, title, body string)
+}
+
+// SessionInspector is an optional extension of AgentHost that reports whether
+// a local session runs in YOLO mode and under which workspace sandbox.
+type SessionInspector interface {
+	SessionSecurity(sessionID string) (yolo bool, sandbox string)
 }
 
 // ParentOf is the parent a session a plugin started is saved with: no
@@ -91,8 +108,9 @@ type agentAsk struct {
 	name    string // the project's
 	// checkout is the commit an ask runs at, in a temporary checkout of
 	// its root's repository; "" for the root itself.
-	checkout string
-	since    time.Time
+	checkout   string
+	since      time.Time
+	background bool
 }
 
 // asks are a plugin's starts or questions waiting for the user: one at a time.
@@ -131,7 +149,18 @@ func (a *asks) takeKind(id, kind string) *agentAsk {
 	return ask
 }
 
-func (h *host) MessagesSendMessage(_ context.Context, req *hostapi.SendMessageRequest) (*hostapi.SendMessageResponse, error) {
+func (h *host) MessagesSendMessage(ctx context.Context, req *hostapi.SendMessageRequest) (*hostapi.SendMessageResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := h.p.m.ctx.Err(); err != nil {
+		return nil, err
+	}
+	select {
+	case <-h.p.done:
+		return nil, errGone
+	default:
+	}
 	if !h.p.msgRate.take() {
 		return nil, fmt.Errorf("the plugin sent more than %d messages a minute", messagesPerMin)
 	}
@@ -143,15 +172,42 @@ func (h *host) MessagesSendMessage(_ context.Context, req *hostapi.SendMessageRe
 	if agents == nil {
 		return nil, errors.New("this node takes no messages from plugins")
 	}
+	if inspector, ok := agents.(SessionInspector); ok {
+		if yolo, _ := inspector.SessionSecurity(req.GetSessionId()); yolo {
+			if req.GetNoYolo() {
+				return nil, errors.New("refusing to send a message to a YOLO session (noYolo)")
+			}
+			if h.p.inBackground && !req.GetAllowYolo() {
+				return nil, errors.New("background plugin dispatch refuses YOLO sessions without explicit opt-in")
+			}
+			if !h.p.bundled && !h.p.m.grant.get(h.p.id).AgentsAllowed {
+				return nil, errors.New("plugin is not allowed to message a YOLO session without agent permission")
+			}
+		}
+	}
 	id, err := agents.Send(h.p.id, req.GetSessionId(), text)
 	if err != nil {
 		return nil, err
 	}
+	if h.p.inBackground {
+		h.p.bgDispatches = append(h.p.bgDispatches, bgDispatch{sessionID: req.GetSessionId()})
+	}
 	return &hostapi.SendMessageResponse{Id: strconv.FormatUint(id, 10)}, nil
 }
 
-func (h *host) MessagesStartAgent(_ context.Context, req *hostapi.StartAgentRequest) (*hostapi.StartAgentResponse, error) {
+func (h *host) MessagesStartAgent(ctx context.Context, req *hostapi.StartAgentRequest) (*hostapi.StartAgentResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	p := h.p
+	if err := p.m.ctx.Err(); err != nil {
+		return nil, err
+	}
+	select {
+	case <-p.done:
+		return nil, errGone
+	default:
+	}
 	agents := p.m.cfg.Agents
 	if agents == nil {
 		return nil, errors.New("this node starts no agents for plugins")
@@ -168,11 +224,12 @@ func (h *host) MessagesStartAgent(_ context.Context, req *hostapi.StartAgentRequ
 		return nil, errors.New("name the agent to start, and its profile if any")
 	}
 	project, ok := p.m.project(req.GetProject(), req.GetRoot())
-	if !ok && p.bundled && p.m.cfg.Git != nil && p.showsLocalFolderHolding(req.GetRoot()) &&
+	if !ok && p.bundled && p.m.cfg.Git != nil &&
+		(p.showsLocalFolderHolding(req.GetRoot()) || p.hasBackgroundLocalFolderHolding(req.GetRoot())) &&
 		p.m.cfg.Git.Allowed(GitTarget{Path: req.GetRoot()}) {
 		// A bundled plugin (mako-git) may start an agent in a folder of a
-		// project's that it shows, such as an agent's worktree, which is
-		// not a root of the project's itself.
+		// project's that it shows or watches in the background, such as an
+		// agent's worktree, which is not a root of the project's itself.
 		project = ProjectRoots{ID: req.GetProject(), Name: req.GetProject(), Roots: []string{req.GetRoot()}}
 		ok = true
 	}
@@ -214,9 +271,9 @@ func (h *host) MessagesStartAgent(_ context.Context, req *hostapi.StartAgentRequ
 			return nil, fmt.Errorf("parentSessionId %q matches no known session", parentID)
 		}
 	}
-	ask := &agentAsk{id: "a" + nonce(), name: project.Name, since: time.Now(),
+	ask := &agentAsk{id: "a" + nonce(), name: project.Name, since: time.Now(), background: p.inBackground,
 		req: AgentStart{Agent: req.GetAgent(), Profile: req.GetProfile(), Project: req.GetProject(), Root: req.GetRoot(), Prompt: prompt, Name: name,
-			ParentSessionID: parentID, NoYolo: req.GetNoYolo()}}
+			ParentSessionID: parentID, NoYolo: req.GetNoYolo(), Background: p.inBackground}}
 	if p.m.grant.get(p.id).AgentsAllowed {
 		go p.startAgent(ask)
 		return &hostapi.StartAgentResponse{RequestId: ask.id}, nil
@@ -245,16 +302,6 @@ func (h *host) MessagesStopAgent(_ context.Context, req *hostapi.StopAgentReques
 // symbolic links, so that a link inside a shown repository that points out
 // of it does not pass.
 func (p *plugin) showsLocalFolderHolding(root string) bool {
-	if root == "" || !utf8.ValidString(root) || strings.ContainsRune(root, 0) || !filepath.IsAbs(root) {
-		return false
-	}
-	real, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return false
-	}
-	if fi, err := os.Stat(real); err != nil || !fi.IsDir() {
-		return false
-	}
 	var folders []string
 	p.mu.Lock()
 	for _, in := range p.inst {
@@ -266,6 +313,29 @@ func (p *plugin) showsLocalFolderHolding(root string) bool {
 		}
 	}
 	p.mu.Unlock()
+	return localDirWithinAny(root, folders)
+}
+
+// hasBackgroundLocalFolderHolding says root is an existing local directory
+// within one of the plugin's persisted background folder scopes.
+func (p *plugin) hasBackgroundLocalFolderHolding(root string) bool {
+	if p.bg == nil {
+		return false
+	}
+	return localDirWithinAny(root, p.bg.localFolders())
+}
+
+func localDirWithinAny(root string, folders []string) bool {
+	if root == "" || len(folders) == 0 || !utf8.ValidString(root) || strings.ContainsRune(root, 0) || !filepath.IsAbs(root) {
+		return false
+	}
+	real, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return false
+	}
+	if fi, err := os.Stat(real); err != nil || !fi.IsDir() {
+		return false
+	}
 	for _, f := range folders {
 		if rf, err := filepath.EvalSymlinks(f); err == nil && pathscope.Within(real, rf) {
 			return true
@@ -301,6 +371,8 @@ func (p *plugin) startAgent(ask *agentAsk) {
 	select {
 	case <-p.done:
 		return
+	case <-p.m.ctx.Done():
+		return
 	default:
 	}
 	ctx, cancel := context.WithTimeout(p.m.ctx, agentStartFor)
@@ -312,6 +384,12 @@ func (p *plugin) startAgent(ask *agentAsk) {
 		return
 	}
 	p.m.cfg.Log.Info("plugin started an agent", "plugin", p.id, "session", sid)
+	if ask.background && !p.watched() && p.m.ctx.Err() == nil {
+		if notifier, ok := p.m.cfg.Agents.(SessionNotifier); ok {
+			title := cmp.Or(ask.req.Name, p.id)
+			notifier.NotifySession(sid, title, fmt.Sprintf("%s started a session in the background.", p.id))
+		}
+	}
 	p.tellAsk(ask, sid, "")
 }
 

@@ -815,6 +815,9 @@ func buildForgeBranch(prRes, runsRes *protocol.ForgeItems, local bool, repoPath 
 		out.PRTitle = pr.GetTitle()
 		out.PRState = pr.GetState()
 		out.PRChecks = pr.GetChecks()
+		out.PRAuthor = pr.GetAuthor()
+		out.PRFork = pr.GetFork()
+		out.PRAssociation = pr.GetAssociation()
 		limit := min(len(items), maxBranchPRs)
 		if !prRes.GetBranchMatched() {
 			// A legacy peer that ignores all_prs returns an ordinary list on
@@ -827,6 +830,7 @@ func buildForgeBranch(prRes, runsRes *protocol.ForgeItems, local bool, repoPath 
 				Number: int32(it.GetNumber()), Title: it.GetTitle(), State: it.GetState(), Checks: it.GetChecks(),
 				Draft: it.GetDraft(), Base: it.GetBase(), Head: it.GetHead(), Author: it.GetAuthor(),
 				Fork: it.GetFork(), HeadOwner: it.GetHeadOwner(), URL: it.GetUrl(), Review: it.GetReview(),
+				Association: it.GetAssociation(),
 			})
 		}
 	}
@@ -913,17 +917,20 @@ func (f daemonForgeHost) PullRequestDetail(ctx context.Context, t plugin.GitTarg
 	}
 	it := det.GetItem()
 	out := &plugin.ForgePRDetail{
-		Forge:   det.GetForge(),
-		Number:  int32(it.GetNumber()),
-		Title:   it.GetTitle(),
-		State:   it.GetState(),
-		URL:     it.GetUrl(),
-		Head:    it.GetHead(),
-		Base:    it.GetBase(),
-		HeadOID: it.GetHeadOid(),
-		Checks:  it.GetChecks(),
-		Body:    det.GetBody(),
-		Viewer:  det.GetViewer(),
+		Forge:       det.GetForge(),
+		Number:      int32(it.GetNumber()),
+		Title:       it.GetTitle(),
+		State:       it.GetState(),
+		URL:         it.GetUrl(),
+		Head:        it.GetHead(),
+		Base:        it.GetBase(),
+		HeadOID:     it.GetHeadOid(),
+		Checks:      it.GetChecks(),
+		Body:        det.GetBody(),
+		Viewer:      det.GetViewer(),
+		Author:      it.GetAuthor(),
+		Fork:        it.GetFork(),
+		Association: it.GetAssociation(),
 	}
 	for _, c := range det.GetChecks() {
 		out.CheckItems = append(out.CheckItems, plugin.ForgeCheck{

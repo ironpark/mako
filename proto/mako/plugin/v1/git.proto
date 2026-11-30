@@ -293,6 +293,12 @@ message ForgeServiceBranchStatusResponse {
   // drafts, and the merged or closed ones. Empty with no pull request;
   // a node whose daemon lists only one gives that one.
   repeated ForgeBranchPullRequest prs = 13;
+  // pr_author is the pull request author's login, when the forge tells it.
+  string pr_author = 14;
+  // pr_fork says the pull request comes from a fork rather than this repository.
+  bool pr_fork = 15;
+  // pr_association is the PR author's tie to the repository (OWNER, MEMBER, ...).
+  string pr_association = 16;
 }
 
 // ForgeBranchPullRequest is one pull request of a branch, as BranchStatus
@@ -316,6 +322,8 @@ message ForgeBranchPullRequest {
   // review is the review decision: "APPROVED", "CHANGES_REQUESTED",
   // "REVIEW_REQUIRED", or "" for none or when the forge does not tell.
   string review = 12;
+  // association is the PR author's tie to the repository (OWNER, MEMBER, ...).
+  string association = 13;
 }
 
 // ForgeServicePullRequestDetailRequest asks for a pull request's checks and
@@ -345,6 +353,12 @@ message ForgeServicePullRequestDetailResponse {
   // viewer is the forge account the node reads it as, which the user's
   // own comments carry; "" when the forge does not tell.
   string viewer = 13;
+  // author is the pull request author's login, when the forge tells it.
+  string author = 14;
+  // fork says the pull request comes from a fork rather than this repository.
+  bool fork = 15;
+  // association is the PR author's tie to the repository (OWNER, MEMBER, ...).
+  string association = 16;
 }
 
 // ForgeCheckEntry is one CI check run or commit status on a pull request.

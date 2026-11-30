@@ -166,6 +166,9 @@ type model struct {
 	// seeing is the attention, by session, the window last told a daemon
 	// the user saw, so it tells each once; UI goroutine only.
 	seeing map[string]uint64
+	// toastedNotices tracks the latest session Notice (by session start time
+	// and seq) already surfaced as a toast in this window; UI goroutine only.
+	toastedNotices map[string]toastedNotice
 	// Printed is when each session last said something, its conversation's
 	// last message or else its last print, to the minute, kept apart
 	// from Sessions so a busy program does not redraw every list of them;

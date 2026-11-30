@@ -1,11 +1,19 @@
 package daemon
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/ironpark/mako/internal/agentspec"
+	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/lifecycle"
 	"github.com/ironpark/mako/internal/plugin"
+	"github.com/ironpark/mako/internal/repotrust"
+	"github.com/ironpark/mako/internal/sandbox"
 )
 
 // A plugin's message is headed as the plugin's, never a session's, the
@@ -88,5 +96,146 @@ func TestPluginAgentsStartWithoutYolo(t *testing.T) {
 	}
 	if yolo(true) {
 		t.Fatal("an agent started with NoYolo runs in YOLO mode")
+	}
+}
+
+func TestPluginAgentsNotifySessionMarksAttentionAndNotice(t *testing.T) {
+	d, s := projectMCPDaemon(t)
+	beforeAtt := s.Info().GetAttentionSeq()
+	a := pluginAgents{d}
+	a.NotifySession(s.ID(), "Auto-fix", "PR #41: CI / unit")
+	info := s.Info()
+	if info.GetAttentionSeq() <= beforeAtt {
+		t.Fatalf("AttentionSeq did not advance: before=%d after=%d", beforeAtt, info.GetAttentionSeq())
+	}
+	if n := info.GetNotice(); n == nil || n.GetTitle() != "Auto-fix" || n.GetBody() != "PR #41: CI / unit" {
+		t.Fatalf("Notice = %+v; want Auto-fix / PR #41: CI / unit", n)
+	}
+}
+
+func TestPluginAgentsBackgroundChecksRepoTrustAndSessionSecurity(t *testing.T) {
+	d, s := projectMCPDaemon(t)
+	d.repoTrust = repotrust.Open(d.dir)
+	a := pluginAgents{d}
+
+	// Non-YOLO session reports yolo=false; a YOLO session reports yolo=true.
+	if yolo, _ := a.SessionSecurity(s.ID()); yolo {
+		t.Fatal("normal session unexpectedly reported yolo=true")
+	}
+	d.agentFile.mu.Lock()
+	claude := d.agentFile.agents["claude"]
+	claude.Yolo = true
+	d.agentFile.agents["claude"] = claude
+	d.agentFile.mu.Unlock()
+	yoloID, err := a.Start(t.Context(), "ci", plugin.AgentStart{Agent: "claude", Root: t.TempDir(), Prompt: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if yolo, _ := a.SessionSecurity(yoloID); !yolo {
+		t.Fatal("YOLO session did not report yolo=true")
+	}
+	_ = a.Stop("ci", yoloID)
+
+	// Reset claude to non-YOLO for the repo-trust checks.
+	d.agentFile.mu.Lock()
+	claude = d.agentFile.agents["claude"]
+	claude.Yolo = false
+	d.agentFile.agents["claude"] = claude
+	d.agentFile.mu.Unlock()
+
+	// Create a git repository containing an untrusted .mako/hooks.toml.
+	repo := filepath.Join(t.TempDir(), "repo")
+	if err := os.MkdirAll(filepath.Join(repo, ".mako"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gitCmd := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	gitCmd("init")
+	hooksContent := []byte("[[hook]]\nevent = \"on_session_start\"\ncommand = \"true\"\n")
+	hooksPath := filepath.Join(repo, filepath.FromSlash(lifecycle.ProjectFile))
+	if err := os.WriteFile(hooksPath, hooksContent, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitCmd("add", "-A")
+	gitCmd("commit", "-m", "init")
+
+	// Unattended background start must refuse when .mako/hooks.toml is untrusted.
+	_, err = a.Start(t.Context(), "mako-git", plugin.AgentStart{
+		Agent: "claude", Root: repo, Prompt: "fix", NoYolo: true, Background: true,
+	})
+	if err == nil || !strings.Contains(err.Error(), "not trusted") || !strings.Contains(err.Error(), "mako repo-trust allow") {
+		t.Fatalf("untrusted repo hooks did not block background start: err=%v", err)
+	}
+
+	// Trusting .mako/hooks.toml unblocks the background start.
+	if _, err := d.repoTrust.Trust(repo, lifecycle.ProjectFile, repotrust.Hash(hooksContent)); err != nil {
+		t.Fatal(err)
+	}
+	sid, err := a.Start(t.Context(), "mako-git", plugin.AgentStart{
+		Agent: "claude", Root: repo, Prompt: "fix", NoYolo: true, Background: true,
+	})
+	if err != nil {
+		t.Fatalf("trusted repo hooks still blocked background start: %v", err)
+	}
+	_ = a.Stop("mako-git", sid)
+
+	// Adding an untrusted .mako/worktree.toml must also block background starts.
+	wtContent := []byte("setup_cmd = \"true\"\n")
+	if err := os.WriteFile(filepath.Join(repo, filepath.FromSlash(gitstat.WorktreeConfigFile)), wtContent, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Start(t.Context(), "mako-git", plugin.AgentStart{
+		Agent: "claude", Root: repo, Prompt: "fix", NoYolo: true, Background: true,
+	}); err == nil || !strings.Contains(err.Error(), "not trusted") {
+		t.Fatalf("untrusted worktree.toml did not block background start: err=%v", err)
+	}
+}
+
+func TestPluginAgentsInheritsSandboxedFolderOnFallbackSpawn(t *testing.T) {
+	d, _ := projectMCPDaemon(t)
+	wtDir := filepath.Join(t.TempDir(), "boxed-wt")
+	subDir := filepath.Join(wtDir, "sub")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate a worktree that previously hosted a sandboxed session (now closed).
+	d.sessionMu.Lock()
+	d.noteSandboxedWorktreeLocked(wtDir)
+	d.sessionMu.Unlock()
+
+	if got := d.folderSandbox(wtDir); got != agentspec.SandboxWorkspace {
+		t.Fatalf("folderSandbox(wtDir) = %q, want %q", got, agentspec.SandboxWorkspace)
+	}
+	if got := d.folderSandbox(subDir); got != agentspec.SandboxWorkspace {
+		t.Fatalf("folderSandbox(subDir) = %q, want %q", got, agentspec.SandboxWorkspace)
+	}
+
+	if err := sandbox.Supported(); err != nil {
+		t.Skipf("workspace sandbox unsupported on this host: %v", err)
+	}
+
+	// Default claude profile has Sandbox == ""; pluginAgents.Start in wtDir must
+	// still inherit SandboxWorkspace instead of spawning unsandboxed.
+	a := pluginAgents{d}
+	child, err := a.Start(t.Context(), "mako-git", plugin.AgentStart{
+		Agent: "claude", Root: subDir, Prompt: "fix ci", NoYolo: true, Background: true,
+	})
+	if err != nil {
+		t.Fatalf("sandboxed fallback Start failed: %v", err)
+	}
+	defer func() { _ = a.Stop("mako-git", child) }()
+
+	if !d.sandboxed(child) {
+		t.Fatal("fallback agent spawned in a sandboxed worktree ran unsandboxed")
+	}
+	_, sb := a.SessionSecurity(child)
+	if sb != agentspec.SandboxWorkspace {
+		t.Fatalf("SessionSecurity sandbox = %q, want %q", sb, agentspec.SandboxWorkspace)
 	}
 }

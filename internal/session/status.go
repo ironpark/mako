@@ -104,6 +104,9 @@ func (s *Session) recomputeLocked(now time.Time) {
 	switch {
 	case protocol.AtWork(status):
 		p.inTurn = true
+		if p.seen >= p.attention {
+			s.notice = nil
+		}
 	case status != protocol.AgentWaiting && p.inTurn:
 		p.turns++
 		p.inTurn = false
@@ -112,6 +115,9 @@ func (s *Session) recomputeLocked(now time.Time) {
 	if asks := status == protocol.AgentWaiting && (prev != protocol.AgentWaiting || approval != prevApproval && approval != ""); asks ||
 		status == protocol.AgentDone && prev != protocol.AgentDone || authAttention {
 		p.attention = p.seq
+		// A new status/approval/auth attention event supersedes any earlier
+		// notice so subsequent finished turns do not keep displaying stale text.
+		s.notice = nil
 	}
 	s.changedLocked()
 }
@@ -161,6 +167,23 @@ func (s *Session) See(seq uint64) bool {
 		return false
 	}
 	s.pub.seen = seq
+	if s.pub.seen >= s.pub.attention {
+		s.notice = nil
+	}
 	s.changedLocked()
 	return true
+}
+
+// MarkAttention records a daemon-initiated event on the session (such as a
+// background Auto-fix dispatch) as needing the user's attention so open and
+// newly opened windows surface it in Needs You until viewed.
+func (s *Session) MarkAttention() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state == protocol.StateExited {
+		return
+	}
+	s.pub.seq++
+	s.pub.attention = s.pub.seq
+	s.changedLocked()
 }

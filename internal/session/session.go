@@ -102,6 +102,7 @@ type Session struct {
 	name           string              // guarded by mu
 	title          string              // latest terminal title, guarded by mu
 	notice         *protocol.Notice    // the program's last notification, guarded by mu
+	noticeSeq      uint64              // monotonic notice sequence, survives notice clearing; guarded by mu
 	scheme         *gostty.ColorScheme // the front-end's, once one said; guarded by mu
 	bells          uint64              // bells the program rang, guarded by mu
 	started        time.Time
@@ -394,7 +395,7 @@ func (s *Session) Info() *protocol.SessionInfo {
 		StateSeq:       s.pub.seq,
 		AttentionSeq:   s.pub.attention,
 		SeenSeq:        s.pub.seen,
-		Notice:         s.notice,
+		Notice:         proto.CloneOf(s.notice),
 		Bells:          s.bells,
 		Dialog:         s.dialogLocked(),
 		Controls:       s.controlsLocked(),
@@ -943,7 +944,8 @@ func (s *Session) PostNotice(title, body string) {
 	if s.state == protocol.StateExited {
 		return
 	}
-	s.notice = &protocol.Notice{Title: title, Body: body, Seq: s.notice.GetSeq() + 1}
+	s.noticeSeq++
+	s.notice = &protocol.Notice{Title: title, Body: body, Seq: s.noticeSeq}
 	s.changedLocked()
 }
 
@@ -1650,7 +1652,8 @@ func (s *Session) feed(chunk []byte) {
 			s.bells++
 			s.changedLocked()
 		case gostty.StreamEventDesktopNotification:
-			s.notice = &protocol.Notice{Title: ev.Title, Body: ev.Body, Seq: s.notice.GetSeq() + 1}
+			s.noticeSeq++
+			s.notice = &protocol.Notice{Title: ev.Title, Body: ev.Body, Seq: s.noticeSeq}
 			s.changedLocked()
 		}
 		s.progress.Report(ev, now)

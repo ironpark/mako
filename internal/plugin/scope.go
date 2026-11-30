@@ -34,10 +34,11 @@ type ScopeContext struct {
 	// folder is in on its node, when it has several: those a folder's
 	// block, as the source control tab, may be shown on instead
 	// (revision 58).
-	Folders []string    `json:"folders,omitempty"`
-	Locale  string      `json:"locale"`
-	View    View        `json:"view"`
-	Tab     *TabContext `json:"tab,omitempty"`
+	Folders  []string    `json:"folders,omitempty"`
+	Locale   string      `json:"locale"`
+	View     View        `json:"view"`
+	Tab      *TabContext `json:"tab,omitempty"`
+	Embedded bool        `json:"embedded,omitempty"`
 }
 
 // localeRe validates a safe BCP-47 language tag (e.g. "en", "ko", "ko-KR", "zh-Hans-CN").
@@ -236,6 +237,7 @@ func (m *Manager) resolveScope(scopeKey string) ScopeContext {
 			Scope:    protocol.ScopeGlobal,
 			ScopeKey: "",
 			Roots:    []string{},
+			Embedded: m.cfg.Embedded,
 		}
 	}
 	kind, id, err := parseScopeKey(scopeKey)
@@ -244,12 +246,14 @@ func (m *Manager) resolveScope(scopeKey string) ScopeContext {
 			Scope:    protocol.ScopeGlobal,
 			ScopeKey: "",
 			Roots:    []string{},
+			Embedded: m.cfg.Embedded,
 		}
 	}
 	sc := ScopeContext{
 		Scope:    kind,
 		ScopeKey: scopeKey,
 		Roots:    []string{},
+		Embedded: m.cfg.Embedded,
 	}
 	var folderNode, folderPath string
 	switch kind {

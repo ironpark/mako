@@ -94,5 +94,8 @@ export default {
     agentAskFailed(ev) {
       if (askHandlers) askHandlers.handleAgentAskFailed(ev);
     },
+    tick(ev) {
+      if (autoFixHandlers) return autoFixHandlers.handleTick(ev);
+    },
   },
 };

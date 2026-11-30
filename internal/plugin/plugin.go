@@ -66,9 +66,11 @@ type plugin struct {
 	forgeReadRate *rateLimit
 	forgeListRate *rateLimit
 	forgeRunRate  *rateLimit
+	forgeSem      chan struct{}
 	subRate       *rateLimit
 	dropLog       *rateLimit
 	subs          *subscriptions
+	bg            *backgroundSchedule
 	asks          asks
 	msgRate       *rateLimit
 	startRate     *rateLimit
@@ -103,6 +105,9 @@ type plugin struct {
 	// renderFailures are the renders failed in a row.
 	renderFailures int
 	lastUsed       time.Time
+	lastBgTick     time.Time
+	inBackground   bool
+	bgDispatches   []bgDispatch
 	gesture        bool                   // the call under way answers the user
 	activeInstance string                 // block instance key during load, render, or event
 	openURL        string                 // a link the call asked to open
@@ -244,6 +249,7 @@ func newPlugin(m *Manager, id string) *plugin {
 		forgeReadRate: newRateLimit(forgeReadsPerMin, time.Minute),
 		forgeListRate: newRateLimit(forgeListsPerMin, time.Minute),
 		forgeRunRate:  newRateLimit(forgeRunsPerMin, time.Minute),
+		forgeSem:      make(chan struct{}, maxConcurrentForgeCalls),
 		subRate:       newRateLimit(eventsPerSecond, time.Second),
 		dropLog:       newRateLimit(1, time.Minute),
 		msgRate:       newRateLimit(messagesPerMin, time.Minute),
@@ -256,6 +262,7 @@ func newPlugin(m *Manager, id string) *plugin {
 		gitJobs:       map[string]context.CancelFunc{},
 		gitWatches:    map[gitWatchKey]*gitWatch{},
 		subs:          &subscriptions{path: filepath.Join(data, "subscriptions.json")},
+		bg:            &backgroundSchedule{path: filepath.Join(data, "background.json")},
 		inst:          map[string]*instance{},
 		changed:       make(chan struct{}),
 		saved:         map[string]string{},
@@ -266,7 +273,8 @@ func newPlugin(m *Manager, id string) *plugin {
 // manager stops, and stops an idle runtime and reloads blocks on time.
 func (p *plugin) run(ctx context.Context) {
 	defer close(p.exited)
-	tick := time.NewTicker(time.Second)
+	tickEvery := cmp.Or(p.m.lim.TickInterval, time.Second)
+	tick := time.NewTicker(tickEvery)
 	defer tick.Stop()
 	defer p.closeRuntime()
 	defer p.db.closeAll()

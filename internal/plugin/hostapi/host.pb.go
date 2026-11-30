@@ -1753,8 +1753,12 @@ type Session struct {
 	StartedAt      float64 `protobuf:"fixed64,12,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
 	LastActivityAt float64 `protobuf:"fixed64,13,opt,name=last_activity_at,json=lastActivityAt,proto3" json:"last_activity_at,omitempty"`
 	ParentNodeId   string  `protobuf:"bytes,14,opt,name=parent_node_id,json=parentNodeId,proto3" json:"parent_node_id,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// yolo says the session runs in YOLO mode (skipping permission prompts).
+	Yolo bool `protobuf:"varint,15,opt,name=yolo,proto3" json:"yolo,omitempty"`
+	// sandbox is the workspace sandbox mode the session runs under, or "" for none.
+	Sandbox       string `protobuf:"bytes,16,opt,name=sandbox,proto3" json:"sandbox,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Session) Reset() {
@@ -1881,6 +1885,20 @@ func (x *Session) GetLastActivityAt() float64 {
 func (x *Session) GetParentNodeId() string {
 	if x != nil {
 		return x.ParentNodeId
+	}
+	return ""
+}
+
+func (x *Session) GetYolo() bool {
+	if x != nil {
+		return x.Yolo
+	}
+	return false
+}
+
+func (x *Session) GetSandbox() string {
+	if x != nil {
+		return x.Sandbox
 	}
 	return ""
 }
@@ -4375,7 +4393,7 @@ const file_mako_plugin_v1_host_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"]\n" +
 	"\x12GetSessionResponse\x12\x14\n" +
 	"\x05found\x18\x01 \x01(\bR\x05found\x121\n" +
-	"\asession\x18\x02 \x01(\v2\x17.mako.plugin.v1.SessionR\asession\"\x96\x03\n" +
+	"\asession\x18\x02 \x01(\v2\x17.mako.plugin.v1.SessionR\asession\"\xc4\x03\n" +
 	"\aSession\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
@@ -4392,7 +4410,9 @@ const file_mako_plugin_v1_host_proto_rawDesc = "" +
 	"\n" +
 	"started_at\x18\f \x01(\x01R\tstartedAt\x12(\n" +
 	"\x10last_activity_at\x18\r \x01(\x01R\x0elastActivityAt\x12$\n" +
-	"\x0eparent_node_id\x18\x0e \x01(\tR\fparentNodeId\"\x12\n" +
+	"\x0eparent_node_id\x18\x0e \x01(\tR\fparentNodeId\x12\x12\n" +
+	"\x04yolo\x18\x0f \x01(\bR\x04yolo\x12\x18\n" +
+	"\asandbox\x18\x10 \x01(\tR\asandbox\"\x12\n" +
 	"\x10ListNodesRequest\"?\n" +
 	"\x11ListNodesResponse\x12*\n" +
 	"\x05nodes\x18\x01 \x03(\v2\x14.mako.plugin.v1.NodeR\x05nodes\" \n" +

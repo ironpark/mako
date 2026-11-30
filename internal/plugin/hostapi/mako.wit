@@ -202,6 +202,12 @@ interface types {
     /// drafts, and the merged or closed ones. Empty with no pull request;
     /// a node whose daemon lists only one gives that one.
     prs: list<forge-branch-pull-request>,
+    /// pr_author is the pull request author's login, when the forge tells it.
+    pr-author: string,
+    /// pr_fork says the pull request comes from a fork rather than this repository.
+    pr-fork: bool,
+    /// pr_association is the PR author's tie to the repository (OWNER, MEMBER, ...).
+    pr-association: string,
   }
 
   /// ForgeBranchPullRequest is one pull request of a branch, as BranchStatus
@@ -225,6 +231,8 @@ interface types {
     /// review is the review decision: "APPROVED", "CHANGES_REQUESTED",
     /// "REVIEW_REQUIRED", or "" for none or when the forge does not tell.
     review: string,
+    /// association is the PR author's tie to the repository (OWNER, MEMBER, ...).
+    association: string,
   }
 
   /// ForgeServicePullRequestDetailRequest asks for a pull request's checks and
@@ -254,6 +262,12 @@ interface types {
     /// viewer is the forge account the node reads it as, which the user's
     /// own comments carry; "" when the forge does not tell.
     viewer: string,
+    /// author is the pull request author's login, when the forge tells it.
+    author: string,
+    /// fork says the pull request comes from a fork rather than this repository.
+    fork: bool,
+    /// association is the PR author's tie to the repository (OWNER, MEMBER, ...).
+    association: string,
   }
 
   /// ForgeCheckEntry is one CI check run or commit status on a pull request.
@@ -749,6 +763,10 @@ interface types {
     started-at: f64,
     last-activity-at: f64,
     parent-node-id: string,
+    /// yolo says the session runs in YOLO mode (skipping permission prompts).
+    yolo: bool,
+    /// sandbox is the workspace sandbox mode the session runs under, or "" for none.
+    sandbox: string,
   }
 
   /// ListNodesResponse holds this node and known mesh peers.
@@ -1018,6 +1036,10 @@ interface types {
     session-id: string,
     /// text is at most 32 KiB.
     text: string,
+    /// no_yolo refuses to deliver the message if the target session runs in YOLO mode.
+    no-yolo: bool,
+    /// allow_yolo explicitly opts in to delivering a background message to a YOLO session.
+    allow-yolo: bool,
   }
 
   /// SendMessageResponse says it was left.

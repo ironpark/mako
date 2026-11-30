@@ -90,7 +90,7 @@ func (p *plugin) wasmCacheDir() string {
 func (p *plugin) check(v *version) error {
 	b := newBudget(p.m.ctx, p.m.lim.CPU, p.m.lim.Wall)
 	defer b.release()
-	rt, err := startPluginRuntime(b, v, p.m.lim, p.wasmCacheDir(), func(context.Context, string, []byte) ([]byte, error) {
+	rt, err := startPluginRuntime(b, v, p.m.lim, p.wasmCacheDir(), p.bundled, func(context.Context, string, []byte) ([]byte, error) {
 		return nil, errors.New("the plugin is being checked")
 	})
 	if err != nil {
@@ -161,7 +161,7 @@ func (p *plugin) ensure() error {
 	v := p.current()
 	b := newBudget(p.m.ctx, p.m.lim.CPU, p.m.lim.Wall)
 	defer b.release()
-	rt, err := startPluginRuntime(b, v, p.m.lim, p.wasmCacheDir(), p.bridge)
+	rt, err := startPluginRuntime(b, v, p.m.lim, p.wasmCacheDir(), p.bundled, p.bridge)
 	if err == nil {
 		p.rt = rt
 		_, err = rt.invoke(b, "activate")
@@ -196,6 +196,7 @@ func (p *plugin) ensure() error {
 		return restoreErr
 	}
 	p.saved = map[string]string{}
+	p.syncBackground()
 	p.status(func() { p.running = true })
 	p.m.cfg.Log.Info("plugin started", "plugin", p.id)
 	return nil

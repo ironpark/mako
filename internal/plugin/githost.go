@@ -60,15 +60,18 @@ type GitHost interface {
 // request picked for the branch; PRs are every pull request of the branch,
 // that one first.
 type ForgeBranch struct {
-	Forge     string
-	HasPR     bool
-	PRNumber  int32
-	PRTitle   string
-	PRState   string
-	PRChecks  string
-	PRs       []ForgeBranchPR
-	Runs      int32
-	RunsState string
+	Forge         string
+	HasPR         bool
+	PRNumber      int32
+	PRTitle       string
+	PRState       string
+	PRChecks      string
+	PRAuthor      string
+	PRFork        bool
+	PRAssociation string
+	PRs           []ForgeBranchPR
+	Runs          int32
+	RunsState     string
 	// RunID is the run's ID, past 32 bits on GitHub.
 	RunID   int64
 	RunHead string
@@ -78,18 +81,19 @@ type ForgeBranch struct {
 
 // ForgeBranchPR is one pull request of a branch, as ForgeBranch lists it.
 type ForgeBranchPR struct {
-	Number    int32
-	Title     string
-	State     string // OPEN, CLOSED or MERGED
-	Checks    string // success, failure, pending or ""
-	Draft     bool
-	Base      string
-	Head      string
-	Author    string
-	Fork      bool
-	HeadOwner string
-	URL       string
-	Review    string // APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED or ""
+	Number      int32
+	Title       string
+	State       string // OPEN, CLOSED or MERGED
+	Checks      string // success, failure, pending or ""
+	Draft       bool
+	Base        string
+	Head        string
+	Author      string
+	Fork        bool
+	HeadOwner   string
+	URL         string
+	Review      string // APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED or ""
+	Association string // OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR, NONE or ""
 }
 
 // ForgeCheck is one CI check run or commit status on a pull request.
@@ -132,6 +136,10 @@ type ForgePRDetail struct {
 	Comments   []ForgeComment
 	// Viewer is the forge account the node reads as, "" when unknown.
 	Viewer string
+	// Author, Fork, and Association describe who opened the pull request.
+	Author      string
+	Fork        bool
+	Association string
 }
 
 // ForgeFailedLogs holds a failed CI run's trailing error logs, backing

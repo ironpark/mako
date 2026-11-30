@@ -148,6 +148,7 @@ export function normalizePRs(res) {
       headOwner: String(p.headOwner || ""),
       url: String(p.url || ""),
       review: String(p.review || "").toUpperCase(),
+      association: String(p.association || ""),
     });
   }
   const primary = Number(res && res.prNumber) || 0;
@@ -160,11 +161,12 @@ export function normalizePRs(res) {
       draft: false,
       base: "",
       head: "",
-      author: "",
-      fork: false,
+      author: String(res.prAuthor || ""),
+      fork: Boolean(res.prFork),
       headOwner: "",
       url: "",
       review: "",
+      association: String(res.prAssociation || ""),
     });
   }
   return out;
@@ -188,6 +190,9 @@ export function applyPRPick(s) {
   f.prTitle = pr.title;
   f.prState = pr.state;
   f.prChecks = pr.checks;
+  f.prAuthor = pr.author || "";
+  f.prFork = Boolean(pr.fork);
+  f.prAssociation = pr.association || "";
 }
 
 // pickedCount returns how many changed files are included in the next commit.

@@ -32,7 +32,11 @@ type SendMessageRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	// text is at most 32 KiB.
-	Text          string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	Text string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	// no_yolo refuses to deliver the message if the target session runs in YOLO mode.
+	NoYolo bool `protobuf:"varint,3,opt,name=no_yolo,json=noYolo,proto3" json:"no_yolo,omitempty"`
+	// allow_yolo explicitly opts in to delivering a background message to a YOLO session.
+	AllowYolo     bool `protobuf:"varint,4,opt,name=allow_yolo,json=allowYolo,proto3" json:"allow_yolo,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -79,6 +83,20 @@ func (x *SendMessageRequest) GetText() string {
 		return x.Text
 	}
 	return ""
+}
+
+func (x *SendMessageRequest) GetNoYolo() bool {
+	if x != nil {
+		return x.NoYolo
+	}
+	return false
+}
+
+func (x *SendMessageRequest) GetAllowYolo() bool {
+	if x != nil {
+		return x.AllowYolo
+	}
+	return false
 }
 
 // SendMessageResponse says it was left.
@@ -2418,11 +2436,14 @@ var File_mako_plugin_v1_later_proto protoreflect.FileDescriptor
 
 const file_mako_plugin_v1_later_proto_rawDesc = "" +
 	"\n" +
-	"\x1amako/plugin/v1/later.proto\x12\x0emako.plugin.v1\x1a\x1cmako/plugin/v1/options.proto\"G\n" +
+	"\x1amako/plugin/v1/later.proto\x12\x0emako.plugin.v1\x1a\x1cmako/plugin/v1/options.proto\"\x7f\n" +
 	"\x12SendMessageRequest\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x12\n" +
-	"\x04text\x18\x02 \x01(\tR\x04text\"%\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\x12\x17\n" +
+	"\ano_yolo\x18\x03 \x01(\bR\x06noYolo\x12\x1d\n" +
+	"\n" +
+	"allow_yolo\x18\x04 \x01(\bR\tallowYolo\"%\n" +
 	"\x13SendMessageResponse\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"\xe2\x01\n" +
 	"\x11StartAgentRequest\x12\x14\n" +

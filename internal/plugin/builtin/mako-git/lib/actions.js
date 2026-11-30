@@ -2,11 +2,14 @@
 
 import {
   MAX_ATTEMPT_CHOICES,
+  MAX_BACKGROUND_PRS,
   autoFixAvailable,
+  canEnableAnotherPr,
   disableAutoFix as turnOffAutoFix,
   enableAutoFix as turnOnAutoFix,
   evaluateAutoFix,
   formatAgentChoice,
+  hydrateBackgroundRecords,
   isPrOpen,
   listAvailableAgents,
   loadAutoFixState,
@@ -393,6 +396,11 @@ export function createActions(mako) {
         await saveAutoFixState(s, ctx, mako);
         return;
       }
+      await hydrateBackgroundRecords(mako);
+      if (!canEnableAnotherPr(af)) {
+        setNote(s, t("Auto-fix limit reached ({max} pull requests).", { max: MAX_BACKGROUND_PRS }), true);
+        return;
+      }
       turnOnAutoFix(af);
       await saveAutoFixState(s, ctx, mako);
       wakeViews(mako, af);
@@ -510,6 +518,14 @@ export function createActions(mako) {
       af.instructions = instructions.trim();
       const wasOn = af.enabled;
       if (d.enabled) {
+        if (!wasOn) {
+          await hydrateBackgroundRecords(mako);
+          if (!canEnableAnotherPr(af)) {
+            closeDialog(s);
+            setNote(s, ctx.t("Auto-fix limit reached ({max} pull requests).", { max: MAX_BACKGROUND_PRS }), true);
+            return;
+          }
+        }
         turnOnAutoFix(af);
       } else {
         turnOffAutoFix(af);

@@ -206,6 +206,9 @@ export async function loadPanel(s, ctx, mako) {
               // of the one the user picked of them (applyPRPick).
               prs,
               primaryNumber: prs.length > 0 ? prs[0].number : 0,
+              prAuthor: res.prAuthor || "",
+              prFork: Boolean(res.prFork),
+              prAssociation: res.prAssociation || "",
               runs: Number(res.runs) || 0,
               runsState: res.runsState || "",
               runNumber: Number(res.runNumber) || 0,

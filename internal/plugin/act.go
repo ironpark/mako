@@ -68,6 +68,7 @@ func (m *Manager) Act(ctx context.Context, a *protocol.PluginAction) (*protocol.
 			return nil, err
 		}
 		p.cancelPending("the user refused the plugin's permissions")
+		p.clearBackground()
 		if m.cfg.Layout != nil {
 			m.cfg.Layout.Forget(p.id)
 		}
@@ -92,6 +93,7 @@ func (m *Manager) Act(ctx context.Context, a *protocol.PluginAction) (*protocol.
 		}
 		if off {
 			p.cancelPending("the plugin was disabled")
+			p.clearBackground()
 		}
 		p.signalRecheck()
 		if m.cfg.ConfigSyncChanged != nil {

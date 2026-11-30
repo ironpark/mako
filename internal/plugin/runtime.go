@@ -47,11 +47,11 @@ type pluginRuntime interface {
 }
 
 // startPluginRuntime starts either the JS or WebAssembly runtime matching v.
-func startPluginRuntime(ctx context.Context, v *version, lim Limits, cacheDir string, bridge bridgeFunc) (pluginRuntime, error) {
+func startPluginRuntime(ctx context.Context, v *version, lim Limits, cacheDir string, bundled bool, bridge bridgeFunc) (pluginRuntime, error) {
 	if v.isWasm() {
 		return startWasmRuntime(ctx, v, lim, cacheDir, bridge)
 	}
-	return startRuntime(ctx, v, lim, bridge)
+	return startJSRuntime(ctx, v, lim, bundled, bridge)
 }
 
 // jsRuntime is a plugin's runtime: one version of its code, started. It
@@ -67,9 +67,15 @@ type limitError struct{ msg string }
 
 func (e *limitError) Error() string { return e.msg }
 
-// startRuntime makes a runtime for a version of a plugin and loads its
+// startRuntime makes a runtime for a version of a non-bundled plugin and loads
+// its modules, without running activate.
+func startRuntime(ctx context.Context, v *version, lim Limits, bridge bridgeFunc) (*jsRuntime, error) {
+	return startJSRuntime(ctx, v, lim, false, bridge)
+}
+
+// startJSRuntime makes a runtime for a version of a plugin and loads its
 // modules, without running activate.
-func startRuntime(ctx context.Context, v *version, lim Limits, bridge bridgeFunc) (_ *jsRuntime, err error) {
+func startJSRuntime(ctx context.Context, v *version, lim Limits, bundled bool, bridge bridgeFunc) (_ *jsRuntime, err error) {
 	defer trapped(&err)
 	// Making the runtime and loading mako's own modules is the host's
 	// work, not the plugin's: the first runtime of a process compiles
@@ -99,15 +105,23 @@ func startRuntime(ctx context.Context, v *version, lim Limits, bridge bridgeFunc
 			closeQuietly(rt)
 		}
 	}()
-	declared := map[string][]string{"blocks": {}, "commands": {}, "tools": {}}
+	blocks := make([]string, 0, len(v.man.Blocks))
 	for _, b := range v.man.Blocks {
-		declared["blocks"] = append(declared["blocks"], b.ID)
+		blocks = append(blocks, b.ID)
 	}
+	commands := make([]string, 0, len(v.man.Commands))
 	for _, c := range v.man.Commands {
-		declared["commands"] = append(declared["commands"], c.ID)
+		commands = append(commands, c.ID)
 	}
+	tools := make([]string, 0, len(v.man.Tools))
 	for _, tl := range v.man.Tools {
-		declared["tools"] = append(declared["tools"], tl.ID)
+		tools = append(tools, tl.ID)
+	}
+	declared := map[string]any{
+		"blocks":   blocks,
+		"commands": commands,
+		"tools":    tools,
+		"bundled":  bundled,
 	}
 	decl, _ := json.Marshal(declared)
 	if err := rt.Set("__makoDeclared", string(decl)); err != nil {
@@ -215,6 +229,9 @@ func (j *jsRuntime) invoke(ctx context.Context, method string, args ...any) (_ s
 func classify(b *budget, err error) error {
 	if err == nil {
 		return nil
+	}
+	if b != nil && b.parent != nil && b.parent.Err() != nil {
+		return b.parent.Err()
 	}
 	if over := b.exceeded(); over != nil || errors.Is(err, qngg.ErrInterrupted) {
 		if over == nil {

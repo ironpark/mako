@@ -152,9 +152,13 @@ export interface ScopeContext {
   readonly projectId: string;
   readonly projectName: string;
   readonly sessionId: string;
+  readonly node: string;
+  readonly folder: string;
   readonly roots: readonly string[];
   /** For a folder scope, the project's folders on its node when it has several (revision 58). */
   readonly folders: readonly string[];
+  /** True when the app runs against an embedded in-process daemon. */
+  readonly embedded: boolean;
   /** Active BCP-47 language tag from the front-end (defaults to "en"). */
   readonly locale: string;
   /** Translates a key using the context's locale with {name} placeholder interpolation. */
@@ -1208,6 +1212,12 @@ export interface ForgeServiceBranchStatusResponse {
    * a node whose daemon lists only one gives that one.
    */
   prs?: ForgeBranchPullRequest[];
+  /** pr_author is the pull request author's login, when the forge tells it. */
+  prAuthor?: string;
+  /** pr_fork says the pull request comes from a fork rather than this repository. */
+  prFork?: boolean;
+  /** pr_association is the PR author's tie to the repository (OWNER, MEMBER, ...). */
+  prAssociation?: string;
 }
 
 /**
@@ -1237,6 +1247,8 @@ export interface ForgeBranchPullRequest {
    * "REVIEW_REQUIRED", or "" for none or when the forge does not tell.
    */
   review?: string;
+  /** association is the PR author's tie to the repository (OWNER, MEMBER, ...). */
+  association?: string;
 }
 
 /**
@@ -1272,6 +1284,12 @@ export interface ForgeServicePullRequestDetailResponse {
    * own comments carry; "" when the forge does not tell.
    */
   viewer?: string;
+  /** author is the pull request author's login, when the forge tells it. */
+  author?: string;
+  /** fork says the pull request comes from a fork rather than this repository. */
+  fork?: boolean;
+  /** association is the PR author's tie to the repository (OWNER, MEMBER, ...). */
+  association?: string;
 }
 
 /** ForgeCheckEntry is one CI check run or commit status on a pull request. */
@@ -1857,6 +1875,10 @@ export interface Session {
   startedAt?: number;
   lastActivityAt?: number;
   parentNodeId?: string;
+  /** yolo says the session runs in YOLO mode (skipping permission prompts). */
+  yolo?: boolean;
+  /** sandbox is the workspace sandbox mode the session runs under, or "" for none. */
+  sandbox?: string;
 }
 
 /** ListNodesRequest asks for known mesh nodes. */
@@ -2150,6 +2172,10 @@ export interface SendMessageRequest {
   sessionId?: string;
   /** text is at most 32 KiB. */
   text?: string;
+  /** no_yolo refuses to deliver the message if the target session runs in YOLO mode. */
+  noYolo?: boolean;
+  /** allow_yolo explicitly opts in to delivering a background message to a YOLO session. */
+  allowYolo?: boolean;
 }
 
 /** SendMessageResponse says it was left. */
