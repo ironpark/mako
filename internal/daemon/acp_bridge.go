@@ -2715,6 +2715,11 @@ func (d *Daemon) startACPSession(
 	}
 	d.setACPBridge(id, bridge)
 	bridge.attach(s)
+	cleanupDone := make(chan struct{})
+	if d.sessionCleanups == nil {
+		d.sessionCleanups = map[string]chan struct{}{}
+	}
+	d.sessionCleanups[id] = cleanupDone
 	d.sessionMu.Unlock()
 
 	// Apply startup model/effort/mode RPCs strictly OUTSIDE d.sessionMu.
@@ -2734,6 +2739,14 @@ func (d *Daemon) startACPSession(
 		d.sessionStartHooks(s)
 	}
 	go func() {
+		defer func() {
+			d.sessionMu.Lock()
+			if d.sessionCleanups[id] == cleanupDone {
+				delete(d.sessionCleanups, id)
+			}
+			d.sessionMu.Unlock()
+			close(cleanupDone)
+		}()
 		<-s.Done()
 		if launch.Sandbox == "" && s.EndUntold() {
 			d.sessionEndHooks(s)

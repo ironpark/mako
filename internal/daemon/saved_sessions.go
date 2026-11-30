@@ -1097,6 +1097,7 @@ func (d *Daemon) resumeSession(ctx context.Context, id string) (*session.Session
 	d.sessionMu.Lock()
 	s, live := d.sessions.get(id)
 	entry, kept := d.saved[id]
+	transitionedToStopped := false
 	if live {
 		info := s.Info()
 		if info.GetState() != protocol.StateExited {
@@ -1129,21 +1130,35 @@ func (d *Daemon) resumeSession(ctx context.Context, id string) (*session.Session
 		d.sessionMu.Unlock()
 		_ = s.Close()
 		d.live.forget(id)
-		d.pokeStatus()
 		entry = next
+		transitionedToStopped = true
 	} else {
 		d.sessionMu.Unlock()
 		if !kept {
 			return nil, fmt.Errorf("unknown session %q", id)
 		}
 	}
+	var (
+		resumed *session.Session
+		err     error
+	)
 	if nodeID := entry.Request.GetNodeId(); config.IsSSHNodeID(nodeID) {
 		if !d.isDirectSSH(nodeID) {
-			return nil, fmt.Errorf("SSH host %q is no longer available in direct SSH mode", nodeID)
+			err = fmt.Errorf("SSH host %q is no longer available in direct SSH mode", nodeID)
+		} else {
+			resumed, err = d.startDirectSSHSession(ctx, id, entry.Request, entry.ParentID)
 		}
-		return d.startDirectSSHSession(ctx, id, entry.Request, entry.ParentID)
+	} else {
+		resumed, err = d.startSession(ctx, id, entry.Request)
 	}
-	return d.startSession(ctx, id, entry.Request)
+	if err != nil {
+		if transitionedToStopped {
+			d.pokeStatus()
+		}
+		return nil, err
+	}
+	d.pokeStatus()
+	return resumed, nil
 }
 
 // restless says why a session's agent is not resting, "" when it is: it

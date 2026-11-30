@@ -326,3 +326,240 @@ func TestResumeSessionRPC(t *testing.T) {
 		t.Fatalf("Resume RPC returned %+v", resumed)
 	}
 }
+
+func waitCleanupCleared(t *testing.T, d *Daemon, id string) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		d.sessionMu.Lock()
+		ch := d.sessionCleanups[id]
+		d.sessionMu.Unlock()
+		if ch == nil {
+			return
+		}
+	}
+	t.Fatalf("session %s cleanup channel was not cleared", id)
+}
+
+func drainStatusPoke(d *Daemon) {
+	for {
+		select {
+		case <-d.statusPoke:
+		default:
+			return
+		}
+	}
+}
+
+func TestResumeACPSessionCleanupTracking(t *testing.T) {
+	d, project := newACPTestDaemon(t, map[string]agentspec.Agent{
+		"mockv2": {
+			Protocol: agentspec.ProtocolACP,
+			Command:  []string{os.Args[0]},
+			Env:      map[string]string{"MAKO_TEST_ACP_SERVER": "v2"},
+		},
+	})
+
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{
+		Agent:   "mockv2",
+		Project: project,
+		Name:    "ACP Agent",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	d.sessionMu.Lock()
+	firstCleanup := d.sessionCleanups[s.ID()]
+	d.sessionMu.Unlock()
+	if firstCleanup == nil {
+		t.Fatal("startACPSession did not register sessionCleanups entry")
+	}
+	select {
+	case <-firstCleanup:
+		t.Fatal("sessionCleanups channel closed while ACP session is still running")
+	default:
+	}
+
+	// Simulate an ACP session exit; cleanup goroutine must close and remove the entry.
+	s.ExitHeadless(1)
+	select {
+	case <-firstCleanup:
+	case <-time.After(5 * time.Second):
+		t.Fatal("ACP session cleanup channel did not close after exit")
+	}
+	d.sessionMu.Lock()
+	afterExit := d.sessionCleanups[s.ID()]
+	d.sessionMu.Unlock()
+	if afterExit != nil {
+		t.Fatal("sessionCleanups entry remained registered after ACP cleanup finished")
+	}
+	if b := d.acpBridge(s.ID()); b != nil {
+		t.Fatal("ACP bridge remained registered after cleanup finished")
+	}
+
+	// Resuming the exited ACP session in place must register a fresh cleanup channel.
+	resumed, err := d.resumeSession(t.Context(), s.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resumed == s || resumed.ID() != s.ID() || resumed.Info().GetState() != protocol.StateRunning {
+		t.Fatalf("resumed ACP session = %+v", resumed.Info())
+	}
+	d.sessionMu.Lock()
+	secondCleanup := d.sessionCleanups[s.ID()]
+	d.sessionMu.Unlock()
+	if secondCleanup == nil || secondCleanup == firstCleanup {
+		t.Fatal("resumed ACP session did not register a distinct sessionCleanups entry")
+	}
+
+	resumed.ExitHeadless(0)
+	select {
+	case <-secondCleanup:
+	case <-time.After(5 * time.Second):
+		t.Fatal("resumed ACP session cleanup channel did not close after exit")
+	}
+	waitCleanupCleared(t, d, s.ID())
+}
+
+func TestResumeStatusPokeDeferredUntilOutcome(t *testing.T) {
+	setupExited := func(t *testing.T) (*Daemon, *session.Session, string, string) {
+		t.Helper()
+		project, bin := t.TempDir(), t.TempDir()
+		crashOnce := filepath.Join(project, "crash-once")
+		if err := os.WriteFile(crashOnce, []byte("1"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		script := "#!/bin/sh\n" +
+			"if [ -f " + crashOnce + " ]; then rm -f " + crashOnce + "; exit 7; fi\n" +
+			"exec cat\n"
+		prog := filepath.Join(bin, "prog")
+		if err := os.WriteFile(prog, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		d := New(&config.Config{NodeID: "node", Agents: map[string]agentspec.Agent{
+			"plain": {Command: []string{prog}},
+		}}, nil)
+		d.mcp = nil
+		if err := d.loadSessions(t.TempDir()); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(d.sessions.closeAll)
+
+		s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "plain", Project: project})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitSessionState(t, s, protocol.StateExited)
+		<-s.Done()
+		waitCleanupCleared(t, d, s.ID())
+		drainStatusPoke(d)
+		return d, s, prog, crashOnce
+	}
+
+	waitStoppedListed := func(t *testing.T, d *Daemon, id string) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if stateOf(d.listSessions(), id) == string(protocol.StateStopped) {
+				return
+			}
+		}
+		t.Fatalf("session %s did not transition to %q while paused in resume", id, protocol.StateStopped)
+	}
+
+	t.Run("success", func(t *testing.T) {
+		d, s, _, _ := setupExited(t)
+
+		gate := make(chan struct{})
+		d.sessionMu.Lock()
+		if d.sessionCleanups == nil {
+			d.sessionCleanups = map[string]chan struct{}{}
+		}
+		d.sessionCleanups[s.ID()] = gate
+		d.sessionMu.Unlock()
+
+		type result struct {
+			s   *session.Session
+			err error
+		}
+		resCh := make(chan result, 1)
+		go func() {
+			rs, err := d.resumeSession(t.Context(), s.ID())
+			resCh <- result{s: rs, err: err}
+		}()
+
+		// Once resumeSession has moved the exited session to StateStopped and
+		// blocked before starting its replacement, it must NOT poke status.
+		waitStoppedListed(t, d, s.ID())
+		select {
+		case <-d.statusPoke:
+			t.Fatal("resumeSession emitted premature status poke while StateStopped mid-resume")
+		case <-time.After(100 * time.Millisecond):
+		}
+
+		d.sessionMu.Lock()
+		delete(d.sessionCleanups, s.ID())
+		d.sessionMu.Unlock()
+		close(gate)
+
+		res := <-resCh
+		if res.err != nil {
+			t.Fatalf("resumeSession failed: %v", res.err)
+		}
+		if res.s.Info().GetState() != protocol.StateRunning {
+			t.Fatalf("resumed state = %q, want %q", res.s.Info().GetState(), protocol.StateRunning)
+		}
+		select {
+		case <-d.statusPoke:
+		case <-time.After(time.Second):
+			t.Fatal("resumeSession did not poke status after successful restart")
+		}
+	})
+
+	t.Run("failure", func(t *testing.T) {
+		d, s, prog, _ := setupExited(t)
+
+		gate := make(chan struct{})
+		d.sessionMu.Lock()
+		if d.sessionCleanups == nil {
+			d.sessionCleanups = map[string]chan struct{}{}
+		}
+		d.sessionCleanups[s.ID()] = gate
+		d.sessionMu.Unlock()
+
+		// Remove the binary so restart fails once the cleanup gate opens.
+		if err := os.Remove(prog); err != nil {
+			t.Fatal(err)
+		}
+
+		errCh := make(chan error, 1)
+		go func() {
+			_, err := d.resumeSession(t.Context(), s.ID())
+			errCh <- err
+		}()
+
+		waitStoppedListed(t, d, s.ID())
+		select {
+		case <-d.statusPoke:
+			t.Fatal("resumeSession emitted premature status poke before restart attempt")
+		case <-time.After(100 * time.Millisecond):
+		}
+
+		d.sessionMu.Lock()
+		delete(d.sessionCleanups, s.ID())
+		d.sessionMu.Unlock()
+		close(gate)
+
+		if err := <-errCh; err == nil {
+			t.Fatal("expected resumeSession to fail when binary is missing")
+		}
+		if st := stateOf(d.listSessions(), s.ID()); st != string(protocol.StateStopped) {
+			t.Fatalf("listed state after failed resume = %q, want %q", st, protocol.StateStopped)
+		}
+		select {
+		case <-d.statusPoke:
+		case <-time.After(time.Second):
+			t.Fatal("resumeSession did not poke status after failed restart left session StateStopped")
+		}
+	})
+}
