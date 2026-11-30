@@ -571,6 +571,47 @@ func TestMultiNodeKeyingAndScope(t *testing.T) {
 	}
 }
 
+// Each agent is listed with the one model its session runs: VS Code sends
+// no message for an agent with no model to pick.
+func TestAgentsListTheSessionModel(t *testing.T) {
+	b, err := New(Options{Dial: func(context.Context) (*client.Client, error) { return nil, errors.New("no daemon") }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	for _, s := range []*protocol.SessionInfo{
+		{Id: "a", Agent: "claude", State: protocol.StateRunning},
+		{Id: "b", Agent: "codex", State: protocol.StateRunning},
+		{Id: "c", Agent: "claude", State: protocol.StateRunning},
+	} {
+		if err := b.add(b.ctx, s); err != nil {
+			t.Fatalf("add %s: %v", s.GetId(), err)
+		}
+	}
+
+	agents := b.host.RootState().Agents
+	if len(agents) != 2 {
+		t.Fatalf("agents = %+v, want claude and codex", agents)
+	}
+	for _, a := range agents {
+		if len(a.Models) != 1 {
+			t.Fatalf("%s models = %+v, want one", a.Provider, a.Models)
+		}
+		m := a.Models[0]
+		if m.Id != sessionModelID || m.Provider != a.Provider || m.Name == "" {
+			t.Fatalf("%s model = %+v, want id %q of provider %q with a name", a.Provider, m, sessionModelID, a.Provider)
+		}
+	}
+
+	raw, err := json.Marshal(b.host.RootState())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"models":[{"id":"session","provider":"claude","name":"Session model"}]`) {
+		t.Fatalf("root state on the wire lacks claude's session model: %s", raw)
+	}
+}
+
 // ServeDaemon exits promptly without leaking b.Run if Serve fails on startup.
 func TestServeDaemonExitsCleanlyOnStartupError(t *testing.T) {
 	done := make(chan struct{})
