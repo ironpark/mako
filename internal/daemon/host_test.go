@@ -116,6 +116,21 @@ func (l *claudeLog) add(role, text string) {
 	} else {
 		rec["message"] = map[string]any{"id": fmt.Sprintf("m%d", l.n), "role": "assistant", "content": []map[string]any{{"type": "text", "text": text}}}
 	}
+	l.write(rec)
+}
+
+// queue appends a prompt the agent took in while it worked, as Claude Code
+// logs one: an attachment record, not a user's turn.
+func (l *claudeLog) queue(text string) {
+	l.t.Helper()
+	l.at = l.at.Add(time.Second)
+	l.n++
+	l.write(map[string]any{"type": "attachment", "sessionId": "c", "cwd": l.s.Info().GetProject(), "timestamp": l.at.Format(time.RFC3339Nano), "uuid": fmt.Sprintf("u%d", l.n),
+		"attachment": map[string]any{"type": "queued_command", "prompt": text, "source_uuid": fmt.Sprintf("q%d", l.n), "commandMode": "prompt", "origin": map[string]any{"kind": "human"}}})
+}
+
+func (l *claudeLog) write(rec map[string]any) {
+	l.t.Helper()
 	data, err := json.Marshal(rec)
 	if err != nil {
 		l.t.Fatal(err)

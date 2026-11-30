@@ -3,6 +3,7 @@ package claude
 import (
 	"cmp"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/ironpark/mako/internal/agent"
@@ -60,9 +61,39 @@ func inner(s, name string) (string, bool) {
 	return strings.TrimSpace(body), true
 }
 
+// steered pairs the two records a message sent mid-turn may leave: the
+// reminder Claude Code hands the agent it in, kept with a tool's result or
+// a turn, and the queued command it logs of it. The message shows once,
+// from whichever is read first. Unpaired are those read of one record and
+// not yet of the other, the latest alone.
+type steered struct{ unpaired []steer }
+
+type steer struct {
+	text   string
+	queued bool
+}
+
+// steeredKept is how many unpaired messages steered keeps.
+const steeredKept = 16
+
+// first reports whether text, sent mid-turn and read of a queued command
+// or else of a reminder, has not been read of the other record already.
+func (s *steered) first(text string, queued bool) bool {
+	if i := slices.Index(s.unpaired, steer{text, !queued}); i >= 0 {
+		s.unpaired = slices.Delete(s.unpaired, i, i+1)
+		return false
+	}
+	s.unpaired = append(s.unpaired, steer{text, queued})
+	if len(s.unpaired) > steeredKept {
+		s.unpaired = slices.Delete(s.unpaired, 0, 1)
+	}
+	return true
+}
+
 // midTurnMessages are the messages the user or a plugin sent while the agent
-// worked, which Claude Code hands it in reminders.
-func midTurnMessages(s string) []*protocol.ChatMessage {
+// worked, which Claude Code hands it in reminders, those of them steered
+// has not read of a queued command.
+func midTurnMessages(s string, steered *steered) []*protocol.ChatMessage {
 	var out []*protocol.ChatMessage
 	for {
 		_, rest, ok := strings.Cut(s, "<system-reminder>")
@@ -83,7 +114,7 @@ func midTurnMessages(s string) []*protocol.ChatMessage {
 				text = text[:end]
 			}
 			text = strings.TrimSpace(text)
-			if text != "" {
+			if text != "" && steered.first(text, false) {
 				out = append(out, &protocol.ChatMessage{Role: "user", Text: text})
 			}
 		}
@@ -93,17 +124,17 @@ func midTurnMessages(s string) []*protocol.ChatMessage {
 
 // unwrap turns the tagged parts of the messages read from a record into
 // what the user saw. command is the last slash command typed, whose output
-// a later record holds.
-func unwrap(messages []*protocol.ChatMessage, command *string, pluginText string) []*protocol.ChatMessage {
+// a later record holds; steered, the messages sent mid-turn read so far.
+func unwrap(messages []*protocol.ChatMessage, command *string, pluginText string, steered *steered) []*protocol.ChatMessage {
 	var out []*protocol.ChatMessage
 	for _, m := range messages {
 		switch m.GetRole() {
 		case "user":
-			out = append(out, userTurn(m.GetText(), command, pluginText)...)
+			out = append(out, userTurn(m.GetText(), command, pluginText, steered)...)
 		case "tool":
 			out = append(out, m)
 			if m.GetOutput() {
-				out = append(out, midTurnMessages(m.GetText())...)
+				out = append(out, midTurnMessages(m.GetText(), steered)...)
 			}
 		default:
 			out = append(out, m)
@@ -113,8 +144,8 @@ func unwrap(messages []*protocol.ChatMessage, command *string, pluginText string
 }
 
 // userTurn is a user's turn as the user saw it.
-func userTurn(text string, command *string, pluginText string) []*protocol.ChatMessage {
-	out := midTurnMessages(text)
+func userTurn(text string, command *string, pluginText string, steered *steered) []*protocol.ChatMessage {
+	out := midTurnMessages(text, steered)
 	text = agent.DropTags(text, hidden...)
 	text = strings.TrimSpace(pasted.ReplaceAllString(text, ""))
 	if pluginTurn.MatchString(text) {

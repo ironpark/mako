@@ -129,3 +129,62 @@ func TestPluginPromptEnvelopeStripped(t *testing.T) {
 		}
 	}
 }
+
+// Claude Code logs a message the user sends while it works, and a
+// background task's notice that comes in then, as a queued command: an
+// attachment record, not a user turn.
+func TestQueuedCommandsReadAsMidTurnMessages(t *testing.T) {
+	line := func(fields map[string]any) string {
+		b, _ := json.Marshal(fields)
+		return string(b) + "\n"
+	}
+	queued := func(uuid string, attachment map[string]any) string {
+		attachment["type"] = "queued_command"
+		return line(map[string]any{"type": "attachment", "uuid": uuid, "attachment": attachment})
+	}
+	notice := "<task-notification>\n<task-id>b1</task-id>\n<status>failed</status>\n<summary>Background command \"Run the logger\" failed with exit code 1</summary>\n</task-notification>"
+	body := line(map[string]any{"type": "user", "uuid": "u1", "message": map[string]any{"role": "user", "content": "start"}}) +
+		line(map[string]any{"type": "assistant", "uuid": "a1", "message": map[string]any{"role": "assistant", "content": []map[string]any{{"type": "tool_use", "id": "t1", "name": "Bash", "input": map[string]any{"command": "ls"}}}}}) +
+		queued("q1", map[string]any{"prompt": "also this", "source_uuid": "s1", "commandMode": "prompt", "origin": map[string]any{"kind": "human"}, "humanTurn": true}) +
+		queued("q2", map[string]any{"prompt": notice, "commandMode": "task-notification", "origin": map[string]any{"kind": "task-notification"}}) +
+		queued("q3", map[string]any{"prompt": "origin/main moved", "origin": map[string]any{"kind": "coordinator"}, "isMeta": true}) +
+		queued("q4", map[string]any{"prompt": []map[string]any{{"type": "text", "text": "and blocks"}}, "commandMode": "prompt"}) +
+		// The same message once more, as a reminder in a tool's result.
+		line(map[string]any{"type": "user", "uuid": "r1", "message": map[string]any{"role": "user", "content": []map[string]any{
+			{"type": "tool_result", "tool_use_id": "t1", "content": "ok\n<system-reminder>\n" + midTurn + "also this\n\nThis is how Claude Code surfaces messages.\n</system-reminder>"},
+		}}}) +
+		// Sent twice, so shown twice.
+		queued("q5", map[string]any{"prompt": "again", "source_uuid": "s5", "commandMode": "prompt"}) +
+		queued("q6", map[string]any{"prompt": "again", "source_uuid": "s6", "commandMode": "prompt"})
+	type row struct{ id, role, tool, detail, text string }
+	want := []row{
+		{"u1", "user", "", "", "start"},
+		{"t1", "tool", "Bash", "ls", ""},
+		{"s1", "user", "", "", "also this"},
+		{"q2", "tool", "Task", `Background command "Run the logger" failed with exit code 1`, `Background command "Run the logger" failed with exit code 1`},
+		{"q4", "user", "", "", "and blocks"},
+		{"t1", "tool", "", "", "ok\n<system-reminder>\n" + midTurn + "also this\n\nThis is how Claude Code surfaces messages.\n</system-reminder>"},
+		{"s5", "user", "", "", "again"},
+		{"s6", "user", "", "", "again"},
+	}
+	messages := decode(body)
+	var got []row
+	for _, m := range messages {
+		text := m.GetText()
+		if m.GetTool() == "Bash" {
+			text = ""
+		}
+		got = append(got, row{m.GetId(), m.GetRole(), m.GetTool(), m.GetDetail(), text})
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d messages, want %d: %q", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("message %d: got %q, want %q", i, got[i], want[i])
+		}
+	}
+	if !messages[3].GetError() {
+		t.Error("a failed task's notice is not an error")
+	}
+}

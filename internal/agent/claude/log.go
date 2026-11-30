@@ -2,6 +2,7 @@ package claude
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"strings"
 	"time"
@@ -32,6 +33,32 @@ type record struct {
 	UUID         string          `json:"uuid"`
 	Message      json.RawMessage `json:"message"`
 	PluginPrompt *pluginPrompt   `json:"pluginPrompt"`
+	Attachment   *queued         `json:"attachment"`
+}
+
+// queued is an attachment record; of type "queued_command", a prompt that
+// came in while Claude worked and that it read in the same turn: a message
+// the user sent, or a background task's notice. Claude Code logs it so
+// alone, never as a user turn. SourceUUID names the message as it was
+// typed, and a rewind finds it by that.
+type queued struct {
+	Type       string          `json:"type"`
+	Prompt     json.RawMessage `json:"prompt"`
+	SourceUUID string          `json:"source_uuid"`
+	Meta       bool            `json:"isMeta"`
+}
+
+// message is the queued prompt as a user's message, or nil when the record
+// holds none or one for the model alone.
+func (q *queued) message() json.RawMessage {
+	if q == nil || q.Type != "queued_command" || q.Meta || len(q.Prompt) == 0 {
+		return nil
+	}
+	msg, _ := json.Marshal(struct {
+		Role    string          `json:"role"`
+		Content json.RawMessage `json:"content"`
+	}{"user", q.Prompt})
+	return msg
 }
 
 // pluginPrompt is the unwrapped prompt Claude Code attaches alongside a
@@ -70,17 +97,30 @@ type decoder struct {
 	// last is the latest message read, a summary aside: a command
 	// written again after it is not shown twice.
 	last *protocol.ChatMessage
+	// steered pairs the two records a message sent mid-turn may leave.
+	steered steered
 }
 
 func (d *decoder) Line(line []byte) []*protocol.ChatMessage {
 	var r record
-	if json.Unmarshal(line, &r) != nil || r.Sidechain != d.sidechain || r.Meta || r.Type != "user" && r.Type != "assistant" {
+	if json.Unmarshal(line, &r) != nil || r.Sidechain != d.sidechain || r.Meta {
+		return nil
+	}
+	message, id := r.Message, r.UUID
+	switch r.Type {
+	case "user", "assistant":
+	case "attachment":
+		if message = r.Attachment.message(); message == nil {
+			return nil
+		}
+		id = cmp.Or(r.Attachment.SourceUUID, r.UUID)
+	default:
 		return nil
 	}
 	if r.UUID != "" && !d.seen.Add(r.UUID) {
 		return nil
 	}
-	parsed := agent.ParseMessage(r.Message, d.tools)
+	parsed := agent.ParseMessage(message, d.tools)
 	if r.Summary {
 		for i, m := range parsed {
 			parsed[i] = agent.Summary(m.GetText())
@@ -92,12 +132,15 @@ func (d *decoder) Line(line []byte) []*protocol.ChatMessage {
 		pluginText = r.PluginPrompt.Text
 	}
 	out := parsed[:0]
-	for _, m := range unwrap(parsed, &d.command, pluginText) {
+	for _, m := range unwrap(parsed, &d.command, pluginText, &d.steered) {
 		if d.retyped(m) {
 			continue
 		}
-		if r.Type == "user" && r.UUID != "" && m.GetId() == "" {
-			m.Id = r.UUID
+		if r.Type == "attachment" && m.GetRole() == "user" && !d.steered.first(m.GetText(), true) {
+			continue
+		}
+		if r.Type != "assistant" && id != "" && m.GetId() == "" {
+			m.Id = id
 		}
 		d.last = m
 		out = append(out, m)
