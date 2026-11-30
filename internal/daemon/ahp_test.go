@@ -215,9 +215,35 @@ func TestAHPMirrorsASession(t *testing.T) {
 	a.until(ctx, "the reply in the client's turn", func(c *ahptypes.ChatState) bool {
 		return c.ActiveTurn != nil && c.ActiveTurn.Id == "mine" && turnText(c.ActiveTurn.ResponseParts) == "All pass."
 	})
+
+	// The client steers the turn: the agent takes the message in while it
+	// works, and the log has it as a queued command. It starts a turn of its
+	// own, and the reply to it goes there.
+	if _, err := c.Dispatch(ctx, chatURI, ahptypes.StateAction{Value: &ahptypes.ChatPendingMessageSetAction{
+		Type: ahptypes.ActionTypeChatPendingMessageSet, Kind: ahptypes.PendingMessageKindSteering, Id: "steer-1",
+		Message: ahptypes.Message{Text: "Also lint", Origin: ahptypes.MessageOrigin{Kind: ahptypes.MessageKindUser}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the steering typed", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		for _, ev := range h.ring {
+			if ev.GetPrompt().GetText() == "Also lint" {
+				return true
+			}
+		}
+		return false
+	})
+	log.queue("Also lint")
+	log.add("assistant", "Lint clean.")
+	a.until(ctx, "the reply to the steering", func(c *ahptypes.ChatState) bool {
+		return c.ActiveTurn != nil && c.ActiveTurn.Message.Text == "Also lint" && turnText(c.ActiveTurn.ResponseParts) == "Lint clean."
+	})
 	s.SetStatus(protocol.AgentIdle)
 	a.until(ctx, "the client's turn done", func(c *ahptypes.ChatState) bool {
-		return c.ActiveTurn == nil && len(c.Turns) == 3 && c.Turns[2].Id == "mine"
+		return c.ActiveTurn == nil && len(c.Turns) == 4 && c.Turns[2].Id == "mine" && turnText(c.Turns[2].ResponseParts) == "All pass." &&
+			c.Turns[3].Message.Text == "Also lint"
 	})
 
 	// A draft written in AHP is the session's, and one written in Mako is
