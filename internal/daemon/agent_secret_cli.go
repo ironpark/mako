@@ -27,6 +27,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/secretseal"
+	"github.com/ironpark/mako/pkg/fsutil"
 )
 
 // mako-secret, in every session's PATH, is how an agent asks the user for
@@ -75,10 +76,10 @@ func writeAgentSecretTool(dir, program, socket string) error {
 	}
 	if runtime.GOOS == "windows" {
 		script := fmt.Sprintf("@echo off\r\n\"%s\" %s \"%s\" %%*\r\n", program, agentSecretArg, socket)
-		return os.WriteFile(filepath.Join(dir, "mako-secret.cmd"), []byte(script), 0o700)
+		return fsutil.WriteMode(filepath.Join(dir, "mako-secret.cmd"), []byte(script), 0o700)
 	}
 	script := "#!/bin/sh\nexec " + agentspec.JoinArgs([]string{program, agentSecretArg, socket}) + " \"$@\"\n"
-	return os.WriteFile(filepath.Join(dir, "mako-secret"), []byte(script), 0o700)
+	return fsutil.WriteMode(filepath.Join(dir, "mako-secret"), []byte(script), 0o700)
 }
 
 // runAgentSecret is `mako-secret`: <socket> <request|exec|drop> ...

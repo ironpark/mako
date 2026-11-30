@@ -135,3 +135,23 @@ func TestWriteConcurrent(t *testing.T) {
 		t.Fatalf("leftover temp files after concurrent Write: %v", entries)
 	}
 }
+
+func TestWriteModeSetsPermOverExistingFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "helper.sh")
+
+	// Simulate a pre-existing non-executable file (e.g. 0600 or 0644).
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteMode(path, []byte("#!/bin/sh\necho ok\n"), 0o700); err != nil {
+		t.Fatalf("WriteMode: %v", err)
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := fi.Mode().Perm(); mode != 0o700 {
+		t.Fatalf("mode = %o, want 0700", mode)
+	}
+}

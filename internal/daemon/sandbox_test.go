@@ -1230,3 +1230,28 @@ func TestCrossPRSandboxGuardsWorktreeAndLifecycleHooks(t *testing.T) {
 		t.Fatalf("trusted teardown_cmd did not run for unsandboxed worktree: err=%v data=%q", err, data)
 	}
 }
+
+func TestSandboxSpecAllowsHookBinaryInsideMakoDir(t *testing.T) {
+	makoHome := t.TempDir()
+	t.Setenv("MAKO_HOME", makoHome)
+	binDir := filepath.Join(makoHome, "bin")
+	if err := os.MkdirAll(binDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	hookBin := filepath.Join(binDir, "makod")
+	if err := os.WriteFile(hookBin, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	d := New(&config.Config{NodeID: "node"}, slog.New(slog.DiscardHandler))
+	d.dir = makoHome
+	d.hookBinary = hookBin
+
+	spec, err := d.sandboxSpec("sess-1", "claude", agentspec.SandboxWorkspace, []string{t.TempDir()}, "")
+	if err != nil {
+		t.Fatalf("sandboxSpec: %v", err)
+	}
+	if !slices.Contains(spec.Readable, filepath.Clean(hookBin)) {
+		t.Fatalf("expected hookBinary %q in spec.Readable=%v", hookBin, spec.Readable)
+	}
+}

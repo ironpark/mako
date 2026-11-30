@@ -15,6 +15,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/safeexec"
+	"github.com/ironpark/mako/pkg/fsutil"
 )
 
 // A program of a session that copies with its node's clipboard tools, as
@@ -46,7 +47,7 @@ func writeClipTools(dir, program, socket string) (string, error) {
 	}
 	script := "#!/bin/sh\nexec " + agentspec.JoinArgs([]string{program, clipArg, socket}) + " \"$0\" \"$@\"\n"
 	for _, tool := range clipTools {
-		if err := os.WriteFile(filepath.Join(folder, tool), []byte(script), 0o700); err != nil {
+		if err := fsutil.WriteMode(filepath.Join(folder, tool), []byte(script), 0o700); err != nil {
 			return "", err
 		}
 	}

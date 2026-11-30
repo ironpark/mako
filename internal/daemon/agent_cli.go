@@ -43,10 +43,10 @@ func writeAgentMsgTool(dir, program, socket string) error {
 	}
 	if runtime.GOOS == "windows" {
 		script := fmt.Sprintf("@echo off\r\n\"%s\" %s \"%s\" %%*\r\n", program, agentMsgArg, socket)
-		return os.WriteFile(filepath.Join(dir, "mako-msg.cmd"), []byte(script), 0o700)
+		return fsutil.WriteMode(filepath.Join(dir, "mako-msg.cmd"), []byte(script), 0o700)
 	}
 	script := "#!/bin/sh\nexec " + agentspec.JoinArgs([]string{program, agentMsgArg, socket}) + " \"$@\"\n"
-	return os.WriteFile(filepath.Join(dir, "mako-msg"), []byte(script), 0o700)
+	return fsutil.WriteMode(filepath.Join(dir, "mako-msg"), []byte(script), 0o700)
 }
 
 // writeAgentPluginTool writes the `mako-plugin` helper script into dir
@@ -61,10 +61,10 @@ func writeAgentPluginTool(dir, program, socket string) error {
 	}
 	if runtime.GOOS == "windows" {
 		script := fmt.Sprintf("@echo off\r\n\"%s\" %s \"%s\" %%*\r\n", program, agentPluginArg, socket)
-		return os.WriteFile(filepath.Join(dir, "mako-plugin.cmd"), []byte(script), 0o700)
+		return fsutil.WriteMode(filepath.Join(dir, "mako-plugin.cmd"), []byte(script), 0o700)
 	}
 	script := "#!/bin/sh\nexec " + agentspec.JoinArgs([]string{program, agentPluginArg, socket}) + " \"$@\"\n"
-	return os.WriteFile(filepath.Join(dir, "mako-plugin"), []byte(script), 0o700)
+	return fsutil.WriteMode(filepath.Join(dir, "mako-plugin"), []byte(script), 0o700)
 }
 
 // writeAgentProjectTool writes the `mako-project` helper script into dir
@@ -79,10 +79,10 @@ func writeAgentProjectTool(dir, program, socket string) error {
 	}
 	if runtime.GOOS == "windows" {
 		script := fmt.Sprintf("@echo off\r\n\"%s\" %s \"%s\" %%*\r\n", program, agentProjectArg, socket)
-		return os.WriteFile(filepath.Join(dir, "mako-project.cmd"), []byte(script), 0o700)
+		return fsutil.WriteMode(filepath.Join(dir, "mako-project.cmd"), []byte(script), 0o700)
 	}
 	script := "#!/bin/sh\nexec " + agentspec.JoinArgs([]string{program, agentProjectArg, socket}) + " \"$@\"\n"
-	return os.WriteFile(filepath.Join(dir, "mako-project"), []byte(script), 0o700)
+	return fsutil.WriteMode(filepath.Join(dir, "mako-project"), []byte(script), 0o700)
 }
 
 type agentCLIRequest struct {
@@ -190,10 +190,19 @@ func (d *Daemon) listenAgentCLI(ctx context.Context, dir string) error {
 	d.projectAgents.mu.Unlock()
 
 	if d.clipTools != "" && d.hookBinary != "" {
-		_ = writeAgentMsgTool(d.clipTools, d.hookBinary, path)
-		_ = writeAgentPluginTool(d.clipTools, d.hookBinary, path)
-		_ = writeAgentProjectTool(d.clipTools, d.hookBinary, path)
-		_ = writeAgentSecretTool(d.clipTools, d.hookBinary, path)
+		for _, tool := range []struct {
+			name string
+			fn   func(string, string, string) error
+		}{
+			{"mako-msg", writeAgentMsgTool},
+			{"mako-plugin", writeAgentPluginTool},
+			{"mako-project", writeAgentProjectTool},
+			{"mako-secret", writeAgentSecretTool},
+		} {
+			if err := tool.fn(d.clipTools, d.hookBinary, path); err != nil {
+				d.log.Warn("agent-cli: failed to write helper script", "tool", tool.name, "err", err)
+			}
+		}
 	}
 	context.AfterFunc(ctx, func() {
 		_ = ln.Close()

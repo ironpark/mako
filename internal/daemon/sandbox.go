@@ -130,6 +130,26 @@ func (d *Daemon) sandboxSpec(id, agentName, mode string, roots []string, home st
 		matches, _ := filepath.Glob(filepath.Join(run, pattern))
 		readable = append(readable, matches...)
 	}
+	// If the daemon's own hook/helper executable lives inside a hidden folder
+	// (e.g., MAKO_HOME=~/.mako with ~/.mako/bin/makod), re-expose the binary
+	// itself read-only so sandboxed hooks and CLI helpers can exec it.
+	if d.hookBinary != "" && filepath.IsAbs(d.hookBinary) {
+		cands := []string{filepath.Clean(d.hookBinary)}
+		if real, err := filepath.EvalSymlinks(d.hookBinary); err == nil && filepath.IsAbs(real) {
+			real = filepath.Clean(real)
+			if !slices.Contains(cands, real) {
+				cands = append(cands, real)
+			}
+		}
+		for _, cand := range cands {
+			for _, h := range hidden {
+				if pathscope.Within(cand, h) && !slices.Contains(readable, cand) {
+					readable = append(readable, cand)
+					break
+				}
+			}
+		}
+	}
 	sockets := []string{
 		filepath.Join(run, "hooks.sock"),
 		filepath.Join(run, agentCLISock),

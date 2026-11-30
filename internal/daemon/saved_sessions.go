@@ -981,7 +981,9 @@ func (d *Daemon) conversationFor(ctx context.Context, req *protocol.OpenSession,
 		if err != nil {
 			d.log.Warn("hooks: no directory for the agent's files", "err", err)
 		}
-		hooks.WithHooks(&launch.Launch, d.hookCommand, status, run)
+		if !hooks.WithHooks(&launch.Launch, d.hookCommand, status, run) {
+			d.log.Warn("hooks: could not attach agent hooks; check config file permissions", "agent", req.GetAgent())
+		}
 	}
 	return conversationID, transcriptPath, nil
 }

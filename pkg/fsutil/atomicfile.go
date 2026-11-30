@@ -3,6 +3,7 @@
 package fsutil
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -10,6 +11,13 @@ import (
 // Write replaces the file at path with data, through a file of its own
 // beside it (mode 0600) renamed over path once written and synced.
 func Write(path string, data []byte) error {
+	return WriteMode(path, data, 0o600)
+}
+
+// WriteMode replaces the file at path with data atomically and sets its mode
+// to perm via Chmod before renaming, so the mode applies regardless of umask
+// or any pre-existing file's permissions.
+func WriteMode(path string, data []byte, perm fs.FileMode) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
 	if err != nil {
 		return err
@@ -18,6 +26,11 @@ func Write(path string, data []byte) error {
 	defer tmp.Close()
 	if _, err := tmp.Write(data); err != nil {
 		return err
+	}
+	if perm != 0o600 {
+		if err := tmp.Chmod(perm); err != nil {
+			return err
+		}
 	}
 	if err := tmp.Sync(); err != nil {
 		return err
