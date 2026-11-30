@@ -90,6 +90,10 @@ type mirror struct {
 	approvals bool
 	restart   context.CancelFunc
 	restarted bool
+	// queueFirst is set on a session an AHP client started: its first
+	// message is queued in the session, to be typed once the agent is at
+	// its prompt.
+	queueFirst bool
 }
 
 type mTurn struct {
@@ -874,6 +878,17 @@ func (m *mirror) clientTurn(t *host.Turn) {
 	} else {
 		m.stopPendingTimerLocked()
 	}
+}
+
+// takeQueueFirst reports whether the message of the turn a client starts
+// is to be queued in the session, which only the first of a session a
+// client started is.
+func (m *mirror) takeQueueFirst() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	q := m.queueFirst
+	m.queueFirst = false
+	return q
 }
 
 // turnEnded notes a turn a client cancelled or that failed to start.

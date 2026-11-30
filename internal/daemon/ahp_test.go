@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -261,6 +262,140 @@ func TestAHPMirrorsASession(t *testing.T) {
 	act(t, dialDaemon(t, d), &protocol.SessionAction{SessionId: "agent", ClientId: "desk", ClientSeq: 2, Action: &protocol.SessionAction_SetDraft{SetDraft: &protocol.HostSetDraft{Text: "from Mako"}}})
 	a.until(ctx, "the Mako draft in AHP", func(c *ahptypes.ChatState) bool {
 		return c.Draft != nil && c.Draft.Text == "from Mako"
+	})
+}
+
+// A client's createSession starts a Mako session of the agent it names, in
+// its working directory, mirrored as the session the client named; the
+// node's agents are listed for it though none runs, and the first message
+// waits in the session's queue for the agent's prompt.
+func TestAHPCreatesASession(t *testing.T) {
+	d := meshDaemonWith(t, "ahp-create", func(c *config.Config) {
+		c.Agents["tester"] = agentspec.Agent{Command: []string{"sh", "-c", "exec cat"}}
+	})
+	project := t.TempDir()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	b, err := ahp.New(ahp.Options{Dial: func(ctx context.Context) (*client.Client, error) { return client.Dial(ctx, d.Socket()) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	go func() { _ = b.Run(ctx) }()
+	ws, err := wstransport.NewHandler(b.ServeConn, wstransport.Options{Token: "secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(ws)
+	defer srv.Close()
+	tr, err := ahpws.Connect(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), ahpws.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer secret"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := ahpclient.Connect(ctx, tr, ahpclient.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Shutdown(context.Background())
+	if _, err := c.Initialize(ctx, "ahp-test", []string{ahptypes.ProtocolVersion}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// VS Code resolves the session's options before it creates one.
+	provider := "tester"
+	var cfg ahptypes.ResolveSessionConfigResult
+	if err := c.Request(ctx, "resolveSessionConfig", ahptypes.ResolveSessionConfigParams{Channel: ahptypes.RootResourceURI, Provider: &provider}, &cfg); err != nil {
+		t.Fatalf("resolveSessionConfig: %v", err)
+	}
+	if len(cfg.Schema.Properties) != 0 || len(cfg.Values) != 0 {
+		t.Fatalf("resolveSessionConfig = %+v, want no options", cfg)
+	}
+
+	// tester has no session yet, but the node can start it.
+	uri := "ahp-session:/from-vscode"
+	dir := (&url.URL{Scheme: "file", Path: project}).String()
+	waitFor(t, "a session of tester created", func() bool {
+		var out json.RawMessage
+		return c.Request(ctx, "createSession", ahptypes.CreateSessionParams{Channel: uri, Provider: &provider, WorkingDirectories: []string{dir}}, &out) == nil
+	})
+	res, sub, err := c.Subscribe(ctx, uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := *res.Snapshot.State.Session
+	for st.Lifecycle != ahptypes.SessionLifecycleReady {
+		select {
+		case ev := <-sub.Events():
+			if act, ok := ev.(ahpclient.SubscriptionEventAction); ok && act.Envelope.RejectionReason == nil {
+				ahpclient.ApplyActionToSession(&st, act.Envelope.Action)
+			}
+		case <-ctx.Done():
+			t.Fatalf("the created session is not ready: %+v", st)
+		}
+	}
+	if st.DefaultChat == nil {
+		t.Fatal("the created session has no chat")
+	}
+
+	// It is a Mako session of tester in the client's folder, mirrored once.
+	var made *protocol.SessionInfo
+	waitFor(t, "the Mako session listed", func() bool {
+		list, err := dialDaemon(t, d).Sessions(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range list {
+			if x.GetAgent() == "tester" {
+				made = x
+				return true
+			}
+		}
+		return false
+	})
+	wantDir, _ := filepath.EvalSymlinks(project)
+	if gotDir, _ := filepath.EvalSymlinks(made.GetProject()); gotDir != wantDir {
+		t.Fatalf("the session's project = %q, want %q", made.GetProject(), project)
+	}
+	waitFor(t, "the session titled as the Mako session", func() bool {
+		var list ahptypes.ListSessionsResult
+		if err := c.Request(ctx, "listSessions", ahptypes.ListSessionsParams{Channel: ahptypes.RootResourceURI}, &list); err != nil {
+			t.Fatal(err)
+		}
+		var mine int
+		for _, x := range list.Items {
+			if x.Provider == "tester" {
+				mine++
+				if x.Resource != uri || x.Title == "" {
+					return false
+				}
+			}
+		}
+		return mine == 1
+	})
+
+	// The first message waits in the session's queue until the agent is at
+	// its prompt.
+	if _, err := c.Dispatch(ctx, *st.DefaultChat, ahptypes.StateAction{Value: &ahptypes.ChatTurnStartedAction{
+		Type: ahptypes.ActionTypeChatTurnStarted, TurnId: "first", StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		Message: ahptypes.Message{Text: "Look at the build", Origin: ahptypes.MessageOrigin{Kind: ahptypes.MessageKindUser}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	s, ok := d.sessions.get(made.GetId())
+	if !ok {
+		t.Fatal("no session")
+	}
+	h := heldHost(t, d, s)
+	waitFor(t, "the first message queued", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		for _, q := range h.queue {
+			if q.item.GetText() == "Look at the build" && q.item.GetOrigin().GetClientId() == b.ClientID() {
+				return true
+			}
+		}
+		return false
 	})
 }
 

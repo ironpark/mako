@@ -339,6 +339,9 @@ func (b *Bridge) reconcile(ctx context.Context) error {
 			b.log.Warn("ahp: session not mirrored", "session", s.GetId(), "node", s.GetNodeId(), "err", err)
 		}
 	}
+	if err := b.advertiseLaunchable(ctx); err != nil && ctx.Err() == nil {
+		b.log.Debug("ahp: agents not listed", "err", err)
+	}
 	// A session's approvals wait for an AHP client while one is active on
 	// it (session/activeClientSet), and go to the terminal otherwise.
 	b.mu.Lock()
@@ -358,6 +361,8 @@ func (b *Bridge) add(ctx context.Context, s *protocol.SessionInfo) error {
 	}
 	key := sessionKey{node: s.GetNodeId(), id: s.GetId()}
 	uri, chatURI := SessionURI(s.GetId()), ChatURI(s.GetId())
+	// A client can have made a session of the short URI with createSession.
+	_, clientMade := b.host.SessionState(uri)
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()
@@ -367,7 +372,7 @@ func (b *Bridge) add(ctx context.Context, s *protocol.SessionInfo) error {
 		b.mu.Unlock()
 		return nil
 	}
-	if b.byURI[uri] != nil || b.byChat[chatURI] != nil {
+	if clientMade || b.byURI[uri] != nil || b.byChat[chatURI] != nil {
 		uri = sessionURIFor(s.GetNodeId(), s.GetId())
 		chatURI = chatURIFor(s.GetNodeId(), s.GetId())
 	}
@@ -557,9 +562,10 @@ func (b *Bridge) actWithTimeout(ctx context.Context, m *mirror, req *protocol.Se
 // backend takes what AHP clients do on the mirrored sessions to them.
 type backend struct{ b *Bridge }
 
-var errNotHere = errors.New("ahp: sessions are started in Mako")
-
-func (backend) CreateSession(context.Context, host.SessionInfo) error { return errNotHere }
+// CreateSession starts a Mako session for a client's createSession.
+func (be backend) CreateSession(ctx context.Context, s host.SessionInfo) error {
+	return be.b.create(ctx, s)
+}
 
 // DisposeSession cleans up bridge bookkeeping if a session is ever disposed
 // directly on the host, so reconcile can re-mirror it if still running.
@@ -584,7 +590,8 @@ func (be backend) StartTurn(ctx context.Context, t *host.Turn) error {
 	}
 	m.clientTurn(t)
 	text := t.Message.Text
-	err := be.b.act(ctx, m, &protocol.SessionAction{Action: &protocol.SessionAction_SendPrompt{SendPrompt: &protocol.HostSendPrompt{Text: text, ClearDraft: true}}})
+	queue := m.takeQueueFirst()
+	err := be.b.act(ctx, m, &protocol.SessionAction{Action: &protocol.SessionAction_SendPrompt{SendPrompt: &protocol.HostSendPrompt{Text: text, ClearDraft: true, Queue: queue}}})
 	if err != nil {
 		m.turnEnded(t.ID)
 		return err
@@ -657,8 +664,10 @@ func (be backend) ObserveAction(_ context.Context, e host.ActionEvent) {
 var errRateLimited = errors.New("ahp: dispatchAction rate limit exceeded")
 
 // guardedTransport intercepts lifecycle mutations that Mako does not allow
-// AHP clients to invoke (preventing host state corruption and URI squatting)
-// and enforces per-connection dispatchAction rate limiting.
+// AHP clients to invoke (disposing a session, making or disposing a chat),
+// answers the session configuration commands that go-ahp does not know,
+// and enforces per-connection dispatchAction rate limiting. A session that
+// a client creates is a Mako session that the bridge starts (create).
 type guardedTransport struct {
 	inner ahpTransport
 	wmu   sync.Mutex
@@ -688,20 +697,25 @@ func (g *guardedTransport) ReadMessage(ctx context.Context) ([]byte, error) {
 			return data, nil
 		}
 		switch peek.Method {
-		case "createSession", "disposeSession", "createChat", "disposeChat":
-			if len(peek.ID) > 0 {
-				resp, _ := json.Marshal(struct {
-					JSONRPC string          `json:"jsonrpc"`
-					ID      json.RawMessage `json:"id"`
-					Error   *jsonrpc.Error  `json:"error"`
-				}{
-					JSONRPC: "2.0",
-					ID:      peek.ID,
-					Error:   jsonrpc.Errorf(int64(ahptypes.ErrorCodeInvalidRequest), "ahp: %s is not supported; manage sessions in Mako", peek.Method),
-				})
-				if werr := g.WriteMessage(ctx, resp); werr != nil {
-					return nil, werr
-				}
+		case "disposeSession", "createChat", "disposeChat":
+			if err := g.reply(ctx, peek.ID, nil, jsonrpc.Errorf(int64(ahptypes.ErrorCodeInvalidRequest), "ahp: %s is not supported; manage sessions in Mako", peek.Method)); err != nil {
+				return nil, err
+			}
+			continue
+		case "resolveSessionConfig":
+			// A Mako session takes no options at its start: the agent's
+			// own configuration in Mako applies.
+			res := ahptypes.ResolveSessionConfigResult{
+				Schema: ahptypes.SessionConfigSchema{Type: "object", Properties: map[string]ahptypes.SessionConfigPropertySchema{}},
+				Values: map[string]json.RawMessage{},
+			}
+			if err := g.reply(ctx, peek.ID, res, nil); err != nil {
+				return nil, err
+			}
+			continue
+		case "sessionConfigCompletions":
+			if err := g.reply(ctx, peek.ID, ahptypes.SessionConfigCompletionsResult{Items: []ahptypes.SessionConfigValueItem{}}, nil); err != nil {
+				return nil, err
 			}
 			continue
 		case "dispatchAction":
@@ -712,6 +726,25 @@ func (g *guardedTransport) ReadMessage(ctx context.Context) ([]byte, error) {
 		}
 		return data, nil
 	}
+}
+
+// reply answers the request id with result, or with rpcErr when it is
+// not nil. A notification, with no id, is not answered.
+func (g *guardedTransport) reply(ctx context.Context, id json.RawMessage, result any, rpcErr *jsonrpc.Error) error {
+	if len(id) == 0 {
+		return nil
+	}
+	resp := struct {
+		JSONRPC string          `json:"jsonrpc"`
+		ID      json.RawMessage `json:"id"`
+		Result  any             `json:"result,omitempty"`
+		Error   *jsonrpc.Error  `json:"error,omitempty"`
+	}{JSONRPC: "2.0", ID: id, Result: result, Error: rpcErr}
+	data, err := json.Marshal(resp)
+	if err != nil {
+		return err
+	}
+	return g.WriteMessage(ctx, data)
 }
 
 func (g *guardedTransport) WriteMessage(ctx context.Context, data []byte) error {

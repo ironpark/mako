@@ -79,10 +79,21 @@ The conversation is the window of latest messages that `read_chat` gives. Older 
 
 The bridge follows each session as a front-end called `AHP`, so other front-ends show it among the session's clients. While an AHP client is active on a session (`session/activeClientSet`), the session's tool approvals wait for an answer in a window or in AHP. With no active client, they go to the agent's terminal, unless a Mako window holds them.
 
-`createSession`, `disposeSession`, `createChat`, and `disposeChat` are refused. Manage sessions in Mako.
+## Start a session from a client
+
+A client can start a Mako session with `createSession`:
+
+1. The client calls `resolveSessionConfig`. makod answers with no options, because the configuration of the agent in Mako applies.
+2. The client calls `createSession` with a provider and a working directory. makod starts a Mako session of that agent in that folder, on the node of the endpoint. The working directory must be a `file:` URI of that machine.
+3. makod mirrors the new session as the AHP session that the client named. The session is ready when the Mako session runs.
+4. The first message of the session waits in the session's queue. makod types it when the agent shows its prompt.
+
+The root state lists each agent that the node can start, so a client can start an agent that has no session yet. The shell is not listed.
+
+`disposeSession`, `createChat`, and `disposeChat` are refused. Stop a session in Mako.
 
 ## Limits
 
 - Input requests (`chat/inputRequested`), terminals, resources and changesets are not mapped yet.
 - A text that the agent rewrites, rather than extends, keeps the first version in AHP.
-- A turn that a client started ends empty if its message does not reach the log within 20 seconds of the agent going idle.
+- A turn that a client started ends empty if its message does not reach the log within 20 seconds of the agent going idle. For a session that a client started, the limit is 90 seconds, because its agent can take a while to show its prompt.
