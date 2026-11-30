@@ -370,3 +370,81 @@ func TestDaemonCommandAndCleanDaemonEnv(t *testing.T) {
 		t.Fatalf("cleanDaemonEnv = %v", cleaned)
 	}
 }
+
+func TestDetachedDaemonControlsAndLogsInSettings(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("MAKO_HOME", home)
+	if err := os.WriteFile(filepath.Join(home, "makod.log"), []byte("level=INFO msg=\"detached booted\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := config.Default()
+	cfg.Name = "detached-ctl"
+	cfg.P2P.Disabled = true
+	cfg.Discovery = config.Discovery{}
+
+	bg := newEmbeddedDaemon()
+	t.Cleanup(bg.stop)
+	var spawns, stops atomic.Int32
+	prevSpawn := SetDetachedDaemonSpawner(func(_ context.Context, _ string) error {
+		spawns.Add(1)
+		ready := make(chan string, 1)
+		bg.start(*cfg, func(a string) { ready <- a }, func(error) {})
+		<-ready
+		return nil
+	})
+	t.Cleanup(func() { SetDetachedDaemonSpawner(prevSpawn) })
+	prevStop := SetDetachedDaemonStopper(func(_ context.Context, _ string) error {
+		stops.Add(1)
+		bg.stop()
+		return nil
+	})
+	t.Cleanup(func() { SetDetachedDaemonStopper(prevStop) })
+
+	m := newModel(cfg, "")
+	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
+	p.Setup(func() {
+		setup(m)
+		m.start(t.Context(), p.Post)
+	})
+	defer p.Close()
+	defer m.shutdown()
+
+	probeUntil(t, p, "detached daemon connected and log loaded", func() bool {
+		s := ggui.Peek(m.DaemonState)
+		logs := ggui.Peek(m.DaemonLog)
+		return s.Mode == "external" && !s.Starting && ggui.Peek(m.Conn).OK &&
+			len(logs) > 0 && strings.Contains(logs[len(logs)-1], "detached booted")
+	})
+
+	// Start a session so guardStop asks confirmation before stopping the detached daemon.
+	m.launch("shell", "", t.TempDir())
+	probeUntil(t, p, "session running", func() bool {
+		return len(ggui.Peek(m.Sessions)) == 1 && ggui.Peek(m.Sessions)[0].GetState() == protocol.StateRunning
+	})
+
+	m.guardStop(m.stopExternal)
+	if got := ggui.Peek(m.Confirmation).Title; got != T("Stop the daemon?") {
+		t.Fatalf("confirmation title = %q, want %q", got, T("Stop the daemon?"))
+	}
+	answerConfirm(m)
+
+	probeUntil(t, p, "detached daemon stopped", func() bool {
+		s := ggui.Peek(m.DaemonState)
+		return s.Mode == "external" && s.Stopped && !s.Starting && !ggui.Peek(m.Conn).OK && stops.Load() == 1
+	})
+
+	// Explicit start brings the detached daemon back and reconnects.
+	m.startExternal()
+	probeUntil(t, p, "detached daemon restarted via Start", func() bool {
+		s := ggui.Peek(m.DaemonState)
+		return s.Mode == "external" && !s.Stopped && !s.Starting && ggui.Peek(m.Conn).OK && spawns.Load() == 2
+	})
+
+	// Restart stops and starts again cleanly.
+	m.restartLocalDaemon()
+	probeUntil(t, p, "detached daemon restarted via Restart", func() bool {
+		s := ggui.Peek(m.DaemonState)
+		return s.Mode == "external" && !s.Stopped && !s.Starting && ggui.Peek(m.Conn).OK && stops.Load() == 2 && spawns.Load() == 3
+	})
+}

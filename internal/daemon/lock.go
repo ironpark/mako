@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/ironpark/mako/internal/config"
@@ -85,6 +87,29 @@ func DirLockHeld(dir string) bool {
 		return false
 	}
 	return true
+}
+
+// LockPID returns the PID written to dir/makod.lock (using config.Dir() when
+// dir is empty) if and only if another process currently holds the lock.
+func LockPID(dir string) (int, bool) {
+	if dir == "" {
+		var err error
+		if dir, err = config.Dir(); err != nil {
+			return 0, false
+		}
+	}
+	if !DirLockHeld(dir) {
+		return 0, false
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "makod.lock"))
+	if err != nil {
+		return 0, false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || pid <= 0 {
+		return 0, false
+	}
+	return pid, true
 }
 
 // Release unlocks and closes the lock file while leaving makod.lock in place

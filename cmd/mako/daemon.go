@@ -1,0 +1,195 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"github.com/ironpark/mako/internal/daemonctl"
+)
+
+const daemonCmdUsage = `Usage:
+  mako daemon [status]               show local daemon status, PID, socket, and log path
+  mako daemon start                  start the local daemon in the background
+  mako daemon stop [-force]          stop the local daemon gracefully
+  mako daemon restart [-force]       restart the local daemon
+  mako daemon logs [-n 100] [-f]     show or follow the local daemon log (makod.log)
+`
+
+// daemonStartOptionsHook is set by tests to inject a test daemon binary.
+var daemonStartOptionsHook func(addr string) daemonctl.StartOptions
+
+func localDaemonStartOptions(addr string) daemonctl.StartOptions {
+	if daemonStartOptionsHook != nil {
+		return daemonStartOptionsHook(addr)
+	}
+	return daemonctl.StartOptions{Addr: addr}
+}
+
+func daemonCmd(args []string, daemonAddr string, stdout, stderr io.Writer) error {
+	sub := "status"
+	var rest []string
+	if len(args) > 0 {
+		sub, rest = args[0], args[1:]
+	}
+	if sub == "-h" || sub == "--help" || sub == "help" {
+		_, _ = io.WriteString(stdout, daemonCmdUsage)
+		return nil
+	}
+
+	switch sub {
+	case "status":
+		if len(rest) > 0 {
+			return fmt.Errorf("daemon status takes no arguments")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		st, err := daemonctl.Inspect(ctx, "", daemonAddr)
+		if err != nil {
+			return err
+		}
+		w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+		state := "stopped"
+		switch {
+		case st.Reachable:
+			state = "running"
+		case st.LockHeld:
+			state = "starting"
+		}
+		fmt.Fprintf(w, "status:\t%s\n", state)
+		if st.PID > 0 {
+			fmt.Fprintf(w, "pid:\t%d\n", st.PID)
+		}
+		if st.NodeID != "" {
+			if st.NodeName != "" {
+				fmt.Fprintf(w, "node:\t%s (%s)\n", st.NodeName, st.NodeID)
+			} else {
+				fmt.Fprintf(w, "node:\t%s\n", st.NodeID)
+			}
+		}
+		fmt.Fprintf(w, "socket:\t%s\n", st.Addr)
+		fmt.Fprintf(w, "log:\t%s\n", st.LogPath)
+		return w.Flush()
+
+	case "start":
+		if len(rest) > 0 {
+			return fmt.Errorf("daemon start takes no arguments")
+		}
+		if err := requireLocalSocket(daemonAddr, "start"); err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		res, err := daemonctl.Start(ctx, localDaemonStartOptions(daemonAddr))
+		if err != nil {
+			return err
+		}
+		if res.AlreadyRunning {
+			fmt.Fprintf(stdout, "daemon already running (%s)\n", res.Addr)
+			return nil
+		}
+		fmt.Fprintf(stdout, "daemon started (pid %d, socket %s)\n", res.PID, res.Addr)
+		return nil
+
+	case "stop":
+		fs := flag.NewFlagSet("daemon stop", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		force := fs.Bool("force", false, "force-kill if graceful shutdown does not finish")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		if fs.NArg() > 0 {
+			return fmt.Errorf("daemon stop takes no positional arguments")
+		}
+		if err := requireLocalSocket(daemonAddr, "stop"); err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		stopped, err := daemonctl.Stop(ctx, daemonctl.StopOptions{Addr: daemonAddr, Force: *force})
+		if err != nil {
+			return err
+		}
+		if !stopped {
+			fmt.Fprintln(stdout, "daemon is not running")
+			return nil
+		}
+		fmt.Fprintln(stdout, "daemon stopped")
+		return nil
+
+	case "restart":
+		fs := flag.NewFlagSet("daemon restart", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		force := fs.Bool("force", false, "force-kill if graceful shutdown does not finish")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		if fs.NArg() > 0 {
+			return fmt.Errorf("daemon restart takes no positional arguments")
+		}
+		if err := requireLocalSocket(daemonAddr, "restart"); err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		res, err := daemonctl.Restart(ctx, daemonctl.StopOptions{Addr: daemonAddr, Force: *force}, localDaemonStartOptions(daemonAddr))
+		if err != nil {
+			return err
+		}
+		if res.AlreadyRunning {
+			fmt.Fprintf(stdout, "daemon running (%s)\n", res.Addr)
+			return nil
+		}
+		fmt.Fprintf(stdout, "daemon restarted (pid %d, socket %s)\n", res.PID, res.Addr)
+		return nil
+
+	case "logs":
+		fs := flag.NewFlagSet("daemon logs", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		lines := fs.Int("n", 100, "number of trailing lines to show")
+		follow := fs.Bool("f", false, "follow new log lines until interrupted")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		if fs.NArg() > 0 {
+			return fmt.Errorf("daemon logs takes no positional arguments")
+		}
+		if *lines < 0 {
+			return errors.New("-n must be >= 0")
+		}
+		logPath, err := daemonctl.LogPath("")
+		if err != nil {
+			return err
+		}
+		if !*follow {
+			out, err := daemonctl.TailLog(logPath, *lines)
+			if err != nil {
+				return err
+			}
+			for _, line := range out {
+				fmt.Fprintln(stdout, line)
+			}
+			return nil
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return daemonctl.FollowLog(ctx, logPath, *lines, stdout)
+
+	default:
+		return fmt.Errorf("unknown daemon subcommand %q (expected status, start, stop, restart, or logs)", sub)
+	}
+}
+
+func requireLocalSocket(daemonAddr, op string) error {
+	if !daemonctl.IsDefaultSocket(daemonAddr) {
+		return fmt.Errorf("daemon %s only manages the local daemon socket, not custom -daemon %q", op, daemonAddr)
+	}
+	return nil
+}

@@ -16,6 +16,7 @@ import (
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/daemon"
+	"github.com/ironpark/mako/internal/daemonctl"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/transport"
 )
@@ -37,6 +38,7 @@ type daemonState struct {
 	Mode     string // what is in use: "embedded", "external", or "" while deciding
 	Running  bool   // the app's own daemon is listening
 	Starting bool
+	Stopped  bool   // local external/detached daemon was stopped explicitly from Settings
 	Addr     string // the address the window talks through
 	Err      string
 	InUse    bool // another makod runs on this configuration
@@ -216,7 +218,7 @@ func (m *model) fallbackToEmbedded(err error, show func()) {
 		return
 	}
 	s := ggui.Peek(m.DaemonState)
-	if s.Mode != "external" || s.Starting {
+	if s.Mode != "external" || s.Starting || s.Stopped {
 		show()
 		return
 	}
@@ -320,10 +322,158 @@ func (m *model) restartEmbedded() {
 	m.startEmbedded()
 }
 
-// embeddedSessions counts the running sessions the app's daemon owns, which
+// canControlExternal reports whether s refers to a local external/detached
+// daemon on the default MAKO_HOME socket that Settings can start, stop,
+// restart, and inspect logs for.
+func canControlExternal(s daemonState) bool {
+	return s.Mode == "external" && isDefaultDaemonSocket(s.Addr)
+}
+
+// stopExternal stops the local detached/external daemon and marks it stopped
+// so auto mode does not immediately respawn it until the user clicks Start.
+func (m *model) stopExternal() {
+	addr := m.externalAddr()
+	if !isDefaultDaemonSocket(addr) {
+		return
+	}
+	m.link.setPending()
+	m.setDaemonState(func(s *daemonState) {
+		*s = daemonState{Mode: "external", Starting: true, Addr: addr}
+	})
+	m.link.hangUp()
+	m.daemonGen++
+	gen := m.daemonGen
+	post := m.post
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		err := stopDetachedDaemon(ctx, addr)
+		post(func() {
+			if m.daemonGen != gen {
+				return
+			}
+			if err != nil {
+				m.setDaemonState(func(s *daemonState) {
+					s.Starting = false
+					s.Err = err.Error()
+				})
+				m.useExternal()
+				return
+			}
+			m.unlink(T("The daemon is stopped."))
+			m.setDaemonState(func(s *daemonState) {
+				*s = daemonState{Mode: "external", Stopped: true, Addr: addr}
+			})
+		})
+	}()
+}
+
+// startExternal starts a detached local daemon on the default socket and links
+// the window to it.
+func (m *model) startExternal() {
+	addr := m.externalAddr()
+	if !isDefaultDaemonSocket(addr) {
+		return
+	}
+	m.link.setPending()
+	m.setDaemonState(func(s *daemonState) {
+		*s = daemonState{Mode: "external", Starting: true, Addr: addr}
+	})
+	m.link.hangUp()
+	m.daemonGen++
+	gen := m.daemonGen
+	post := m.post
+	spawner := getDetachedDaemonSpawner()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		var err error
+		if spawner != nil {
+			err = spawner(ctx, addr)
+		} else {
+			_, err = daemonctl.Start(ctx, daemonctl.StartOptions{Addr: addr})
+		}
+		post(func() {
+			if m.daemonGen != gen {
+				return
+			}
+			if err != nil {
+				m.setDaemonState(func(s *daemonState) {
+					*s = daemonState{Mode: "external", Stopped: true, Addr: addr, Err: err.Error()}
+				})
+				return
+			}
+			m.useExternal()
+		})
+	}()
+}
+
+// restartExternal stops the local detached/external daemon and launches a new
+// one in its place.
+func (m *model) restartExternal() {
+	addr := m.externalAddr()
+	if !isDefaultDaemonSocket(addr) {
+		return
+	}
+	m.link.setPending()
+	m.setDaemonState(func(s *daemonState) {
+		*s = daemonState{Mode: "external", Starting: true, Addr: addr}
+	})
+	m.link.hangUp()
+	m.daemonGen++
+	gen := m.daemonGen
+	post := m.post
+	spawner := getDetachedDaemonSpawner()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if err := stopDetachedDaemon(ctx, addr); err != nil {
+			post(func() {
+				if m.daemonGen != gen {
+					return
+				}
+				m.setDaemonState(func(s *daemonState) {
+					s.Starting = false
+					s.Err = err.Error()
+				})
+				m.useExternal()
+			})
+			return
+		}
+		var err error
+		if spawner != nil {
+			err = spawner(ctx, addr)
+		} else {
+			_, err = daemonctl.Start(ctx, daemonctl.StartOptions{Addr: addr})
+		}
+		post(func() {
+			if m.daemonGen != gen {
+				return
+			}
+			if err != nil {
+				m.setDaemonState(func(s *daemonState) {
+					*s = daemonState{Mode: "external", Stopped: true, Addr: addr, Err: err.Error()}
+				})
+				return
+			}
+			m.useExternal()
+		})
+	}()
+}
+
+func (m *model) restartLocalDaemon() {
+	if ggui.Peek(m.DaemonState).Mode == "embedded" {
+		m.restartEmbedded()
+		return
+	}
+	m.restartExternal()
+}
+
+// embeddedSessions counts the running sessions the local daemon owns, which
 // stopping it would end.
 func (m *model) embeddedSessions() int {
-	if !ggui.Peek(m.DaemonState).Running {
+	s := ggui.Peek(m.DaemonState)
+	if !s.Running && !(canControlExternal(s) && ggui.Peek(m.Conn).OK) {
 		return 0
 	}
 	self := ggui.Peek(m.Conn).Self.GetId()
@@ -336,15 +486,19 @@ func (m *model) embeddedSessions() int {
 	return n
 }
 
-// guardStop runs fn, which stops the app's daemon, after confirming when
+// guardStop runs fn, which stops the local daemon, after confirming when
 // that would end running sessions.
 func (m *model) guardStop(fn func()) {
 	if m.embeddedSessions() == 0 {
 		fn()
 		return
 	}
+	title := T("Stop the app's daemon?")
+	if !ggui.Peek(m.DaemonState).Running {
+		title = T("Stop the daemon?")
+	}
 	m.askConfirm(confirmation{
-		Title:  T("Stop the app's daemon?"),
+		Title:  title,
 		Body:   T("The sessions running in it end with it."),
 		Action: T("Stop daemon"),
 		Run:    fn,

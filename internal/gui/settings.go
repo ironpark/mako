@@ -11,6 +11,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/config"
+	"github.com/ironpark/mako/internal/daemonctl"
 	"github.com/ironpark/mako/internal/gui/i18n"
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/protocol"
@@ -480,11 +481,14 @@ func saveBar(m *model) ggui.Widget {
 		}
 		return widget.Text(s).Size(12).Color(skin.AccentBright)
 	})
-	embedded := ggui.Map(m.DaemonState, func(s daemonState) bool { return s.Running })
+	canRestart := ggui.Derived(func() bool {
+		s := m.DaemonState.Get()
+		return s.Running || (canControlExternal(s) && m.Conn.Get().OK)
+	})
 	return widget.Row(
 		widget.Expanded(note),
-		ggui.If(embedded, func() ggui.Widget {
-			return ui.Button(T("Restart daemon"), func() { m.guardStop(m.restartEmbedded) }).Outline()
+		ggui.If(canRestart, func() ggui.Widget {
+			return ui.Button(T("Restart daemon"), func() { m.guardStop(m.restartLocalDaemon) }).Outline()
 		}),
 		ui.Button(T("Revert"), m.revertHost).Outline().BindDisabled(ggui.Not(dirty)),
 		ui.Button(T("Save"), m.saveHost).BindDisabled(ggui.Not(dirty)),
@@ -501,7 +505,10 @@ func daemonSettings(m *model) ggui.Widget {
 	)).Options([]string{"auto", "embedded", "external"}).
 		Format(func(s string) string { return T(daemonModeLabels[s]) }).Name(T("Daemon mode"))
 
-	status := ggui.View(m.DaemonState, func(s daemonState) ggui.Widget {
+	status := ggui.Reactive(func() ggui.Widget {
+		s := m.DaemonState.Get()
+		conn := m.Conn.Get()
+		localExt := canControlExternal(s)
 		var title, hint string
 		ok := true
 		switch {
@@ -510,6 +517,9 @@ func daemonSettings(m *model) ggui.Widget {
 			hint = Tf("Listening on %s. Its sessions end when it stops or the app quits.", s.Addr)
 		case s.Starting:
 			title, hint = T("Starting…"), ""
+		case s.Mode == "external" && (s.Stopped || (localExt && !conn.OK)):
+			title, ok = T("Stopped"), false
+			hint = s.Addr
 		case s.Mode == "external":
 			title = T("Using an external daemon")
 			hint = Tf("%s. Sessions keep running after the app quits.", s.Addr)
@@ -531,7 +541,8 @@ func daemonSettings(m *model) ggui.Widget {
 			text = append(text, widget.Box(muted(widget.Text(hint).Size(12))).Pad(0, 0, 0, 15))
 		}
 		var actions ggui.Widget = widget.Box()
-		if s.Mode == "embedded" {
+		switch {
+		case s.Mode == "embedded":
 			if s.Running {
 				actions = widget.Row(
 					ui.Button(T("Restart"), func() { m.guardStop(m.restartEmbedded) }).Outline(),
@@ -539,6 +550,15 @@ func daemonSettings(m *model) ggui.Widget {
 				).Gap(8)
 			} else if !s.Starting {
 				actions = ui.Button(T("Start"), m.startEmbedded)
+			}
+		case localExt && !s.Starting:
+			if conn.OK && !s.Stopped {
+				actions = widget.Row(
+					ui.Button(T("Restart"), func() { m.guardStop(m.restartExternal) }).Outline(),
+					ui.Button(T("Stop"), func() { m.guardStop(m.stopExternal) }).Outline(),
+				).Gap(8)
+			} else {
+				actions = ui.Button(T("Start"), m.startExternal)
 			}
 		}
 		return widget.Box(widget.Row(widget.Expanded(widget.Column(text...).Gap(4).Stretch()), actions).Gap(16)).Pad(14, 16)
@@ -601,7 +621,8 @@ func daemonSettings(m *model) ggui.Widget {
 		mono := ggui.TextStyle{Font: ggui.DefaultMonoFont(), Size: 11.5}
 		return widget.Text(strings.Join(lines, "\n")).Style(mono).Color(skin.Muted).Selectable()
 	})
-	inApp := ggui.Map(m.DaemonState, func(s daemonState) bool { return s.Mode == "embedded" })
+	showLog := ggui.Map(m.DaemonState, func(s daemonState) bool { return s.Mode == "embedded" || canControlExternal(s) })
+	logPath, _ := daemonctl.LogPath("")
 
 	return widePage(T("Daemon"), T("Where this node's daemon runs, how it is identified on the mesh, and how it finds other nodes."),
 		responsiveGrid(settingsTwoCol, 2, settingsColumnGap, pageGap,
@@ -619,11 +640,15 @@ func daemonSettings(m *model) ggui.Widget {
 		),
 		discovery,
 		saveBar(m),
-		ggui.If(inApp, func() ggui.Widget {
-			return section(T("Log"),
+		ggui.If(showLog, func() ggui.Widget {
+			rows := []ggui.Widget{
 				widget.Box(widget.Scroll(widget.Padding(logs, 12, 14)).FollowEnd().Bar(skin.Surface3)).
 					Height(320).Fill(skin.Surface1).Border(1, skin.Border).Radius(10),
-			)
+			}
+			if logPath != "" && ggui.Peek(m.DaemonState).Mode != "embedded" {
+				rows = append(rows, widget.Text(logPath).Size(11.5).Font(ggui.DefaultMonoFont()).Color(skin.ExtraMuted).Selectable())
+			}
+			return section(T("Log"), rows...)
 		}),
 	)
 }

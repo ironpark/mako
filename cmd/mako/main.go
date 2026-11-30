@@ -6,6 +6,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/config"
+	"github.com/ironpark/mako/internal/daemonctl"
 	"github.com/ironpark/mako/internal/gitstat"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/repotrust"
@@ -38,6 +40,13 @@ Usage:
   mako goal <session-id> [set <objective...>|clear]
                                      view, set, or clear a session's goal
   mako agents                       list agents and profiles this node can launch
+
+Daemon (local background daemon lifecycle):
+  mako daemon [status]              show local daemon status, PID, socket, and log path
+  mako daemon start                 start the local daemon in the background
+  mako daemon stop [-force]         stop the local daemon gracefully
+  mako daemon restart [-force]      restart the local daemon
+  mako daemon logs [-n 100] [-f]    show or follow the local daemon log (makod.log)
 
 Projects:
   mako projects [list]              list workspace projects
@@ -151,6 +160,7 @@ Publishing plugins (no daemon needed; docs/plugins.md, "Publishing"):
 
 Flags:
   -daemon <path>   the daemon's socket (default: the configuration directory's)
+  -no-autostart    do not start the local daemon automatically when unreachable
   -node <id>       run on / target this node instead of the local one
   -project <dir>   working directory for a new session (default: cwd)
   -worktree        with run, start the session in a new git worktree
@@ -161,6 +171,7 @@ Flags:
 
 func main() {
 	daemonAddr := flag.String("daemon", "", "the daemon's socket")
+	noAutostart := flag.Bool("no-autostart", false, "do not start the local daemon automatically when unreachable")
 	nodeID := flag.String("node", "", "target node ID")
 	project := flag.String("project", "", "project directory")
 	worktree := flag.Bool("worktree", false, "start run session in a new git worktree")
@@ -176,13 +187,16 @@ func main() {
 		os.Exit(2)
 	}
 
-	if err := run(args, *daemonAddr, *nodeID, *project, *worktree || strings.TrimSpace(*branch) != "", strings.TrimSpace(*branch), devices); err != nil {
+	if err := run(args, *daemonAddr, !*noAutostart, *nodeID, *project, *worktree || strings.TrimSpace(*branch) != "", strings.TrimSpace(*branch), devices); err != nil {
 		fmt.Fprintln(os.Stderr, "mako:", protocol.Printable(err.Error()))
 		os.Exit(1)
 	}
 }
 
-func run(args []string, daemonAddr, nodeID, project string, useWorktree bool, branch string, devices []string) error {
+func run(args []string, daemonAddr string, autoStart bool, nodeID, project string, useWorktree bool, branch string, devices []string) error {
+	if args[0] == "daemon" {
+		return daemonCmd(args[1:], daemonAddr, os.Stdout, os.Stderr)
+	}
 	if args[0] == "plugins" && len(args) > 1 && publishOps[args[1]] {
 		return publish(args[1], args[2:])
 	}
@@ -214,11 +228,9 @@ func run(args []string, daemonAddr, nodeID, project string, useWorktree bool, br
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	dialCtx, dialCancel := context.WithTimeout(ctx, 5*time.Second)
-	defer dialCancel()
-	c, err := client.Dial(dialCtx, daemonAddr)
+	c, err := dialOrStartDaemon(ctx, daemonAddr, autoStart, os.Stderr)
 	if err != nil {
-		return fmt.Errorf("cannot reach daemon (is makod running?): %w", err)
+		return err
 	}
 	defer c.Close()
 
@@ -331,6 +343,32 @@ func run(args []string, daemonAddr, nodeID, project string, useWorktree bool, br
 	default:
 		return fmt.Errorf("unknown command %q", args[0])
 	}
+}
+
+func dialOrStartDaemon(ctx context.Context, daemonAddr string, autoStart bool, stderr io.Writer) (*client.Client, error) {
+	dialCtx, dialCancel := context.WithTimeout(ctx, 5*time.Second)
+	c, err := client.Dial(dialCtx, daemonAddr)
+	dialCancel()
+	if err == nil {
+		return c, nil
+	}
+	if !autoStart || daemonAddr != "" || os.Getenv("MAKO_NO_AUTOSTART") == "1" {
+		return nil, fmt.Errorf("cannot reach daemon (start it with `mako daemon start` or `makod`): %w", err)
+	}
+	fmt.Fprintln(stderr, "mako: starting local daemon...")
+	startCtx, startCancel := context.WithTimeout(ctx, 15*time.Second)
+	_, startErr := daemonctl.Start(startCtx, localDaemonStartOptions(""))
+	startCancel()
+	if startErr != nil {
+		return nil, fmt.Errorf("cannot reach daemon (%v) and failed to start local daemon: %w", err, startErr)
+	}
+	retryCtx, retryCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer retryCancel()
+	c, retryErr := client.Dial(retryCtx, daemonAddr)
+	if retryErr != nil {
+		return nil, fmt.Errorf("daemon started, but could not connect: %w", retryErr)
+	}
+	return c, nil
 }
 
 // sessionNode finds the node that owns sessionID when -node was not given, so

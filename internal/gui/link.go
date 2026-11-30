@@ -10,6 +10,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/mako/internal/client"
+	"github.com/ironpark/mako/internal/daemonctl"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -399,7 +400,14 @@ func (m *model) setLink(embedAddr string) {
 
 // poll fetches the mesh view on a worker and publishes it on the UI thread.
 func (m *model) poll(ctx context.Context) {
-	logs := m.embedded.logs.snapshot()
+	var logs []string
+	if m.embedded.running() {
+		logs = m.embedded.logs.snapshot()
+	} else if isDefaultDaemonSocket(m.externalAddr()) {
+		if logPath, err := daemonctl.LogPath(""); err == nil {
+			logs, _ = daemonctl.TailLog(logPath, 400)
+		}
+	}
 	m.post(func() { m.DaemonLog.Set(logs) })
 	if !m.link.isLinked() {
 		return // still deciding, or starting, which daemon to talk to

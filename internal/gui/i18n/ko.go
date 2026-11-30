@@ -81,6 +81,8 @@ var catalogKo = map[string]string{
 	"The program is stopped on its node. Its output is lost.": "노드에서 프로그램이 중지되고, 출력은 사라집니다.",
 	"Kill session":                            "세션 종료",
 	"Stop the app's daemon?":                  "앱의 데몬을 중지할까요?",
+	"Stop the daemon?":                        "데몬을 중지할까요?",
+	"The daemon is stopped.":                  "데몬이 중지되었습니다.",
 	"The sessions running in it end with it.": "그 안에서 실행 중인 세션도 함께 종료됩니다.",
 	"Stop daemon":                             "데몬 중지",
 	"Agent":                                   "에이전트",
