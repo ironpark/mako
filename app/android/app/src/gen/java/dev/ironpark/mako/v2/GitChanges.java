@@ -27,6 +27,7 @@ public  final class GitChanges extends
     stashes_ = emptyProtobufList();
     remoteBranches_ = emptyProtobufList();
     operation_ = "";
+    defaultBranch_ = "";
   }
   private int bitField0_;
   public static final int ROOT_FIELD_NUMBER = 1;
@@ -790,6 +791,83 @@ public  final class GitChanges extends
   private void clearWorktree() {
     worktree_ = null;
     bitField0_ = (bitField0_ & ~0x00000001);
+  }
+
+  public static final int DEFAULT_BRANCH_FIELD_NUMBER = 13;
+  private java.lang.String defaultBranch_;
+  /**
+   * <pre>
+   * default_branch is the default branch of the upstream's remote, or of
+   * origin with none, as its HEAD names it: where pull requests go; ""
+   * when the clone does not know it.
+   * </pre>
+   *
+   * <code>string default_branch = 13 [json_name = "defaultBranch"];</code>
+   * @return The defaultBranch.
+   */
+  @java.lang.Override
+  public java.lang.String getDefaultBranch() {
+    return defaultBranch_;
+  }
+  /**
+   * <pre>
+   * default_branch is the default branch of the upstream's remote, or of
+   * origin with none, as its HEAD names it: where pull requests go; ""
+   * when the clone does not know it.
+   * </pre>
+   *
+   * <code>string default_branch = 13 [json_name = "defaultBranch"];</code>
+   * @return The bytes for defaultBranch.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getDefaultBranchBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(defaultBranch_);
+  }
+  /**
+   * <pre>
+   * default_branch is the default branch of the upstream's remote, or of
+   * origin with none, as its HEAD names it: where pull requests go; ""
+   * when the clone does not know it.
+   * </pre>
+   *
+   * <code>string default_branch = 13 [json_name = "defaultBranch"];</code>
+   * @param value The defaultBranch to set.
+   */
+  private void setDefaultBranch(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    defaultBranch_ = value;
+  }
+  /**
+   * <pre>
+   * default_branch is the default branch of the upstream's remote, or of
+   * origin with none, as its HEAD names it: where pull requests go; ""
+   * when the clone does not know it.
+   * </pre>
+   *
+   * <code>string default_branch = 13 [json_name = "defaultBranch"];</code>
+   */
+  private void clearDefaultBranch() {
+
+    defaultBranch_ = getDefaultInstance().getDefaultBranch();
+  }
+  /**
+   * <pre>
+   * default_branch is the default branch of the upstream's remote, or of
+   * origin with none, as its HEAD names it: where pull requests go; ""
+   * when the clone does not know it.
+   * </pre>
+   *
+   * <code>string default_branch = 13 [json_name = "defaultBranch"];</code>
+   * @param value The bytes for defaultBranch to set.
+   */
+  private void setDefaultBranchBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    defaultBranch_ = value.toStringUtf8();
+
   }
 
   public static dev.ironpark.mako.v2.GitChanges parseFrom(
@@ -1688,6 +1766,85 @@ public  final class GitChanges extends
       return this;
     }
 
+    /**
+     * <pre>
+     * default_branch is the default branch of the upstream's remote, or of
+     * origin with none, as its HEAD names it: where pull requests go; ""
+     * when the clone does not know it.
+     * </pre>
+     *
+     * <code>string default_branch = 13 [json_name = "defaultBranch"];</code>
+     * @return The defaultBranch.
+     */
+    @java.lang.Override
+    public java.lang.String getDefaultBranch() {
+      return instance.getDefaultBranch();
+    }
+    /**
+     * <pre>
+     * default_branch is the default branch of the upstream's remote, or of
+     * origin with none, as its HEAD names it: where pull requests go; ""
+     * when the clone does not know it.
+     * </pre>
+     *
+     * <code>string default_branch = 13 [json_name = "defaultBranch"];</code>
+     * @return The bytes for defaultBranch.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getDefaultBranchBytes() {
+      return instance.getDefaultBranchBytes();
+    }
+    /**
+     * <pre>
+     * default_branch is the default branch of the upstream's remote, or of
+     * origin with none, as its HEAD names it: where pull requests go; ""
+     * when the clone does not know it.
+     * </pre>
+     *
+     * <code>string default_branch = 13 [json_name = "defaultBranch"];</code>
+     * @param value The defaultBranch to set.
+     * @return This builder for chaining.
+     */
+    public Builder setDefaultBranch(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setDefaultBranch(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * default_branch is the default branch of the upstream's remote, or of
+     * origin with none, as its HEAD names it: where pull requests go; ""
+     * when the clone does not know it.
+     * </pre>
+     *
+     * <code>string default_branch = 13 [json_name = "defaultBranch"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearDefaultBranch() {
+      copyOnWrite();
+      instance.clearDefaultBranch();
+      return this;
+    }
+    /**
+     * <pre>
+     * default_branch is the default branch of the upstream's remote, or of
+     * origin with none, as its HEAD names it: where pull requests go; ""
+     * when the clone does not know it.
+     * </pre>
+     *
+     * <code>string default_branch = 13 [json_name = "defaultBranch"];</code>
+     * @param value The bytes for defaultBranch to set.
+     * @return This builder for chaining.
+     */
+    public Builder setDefaultBranchBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setDefaultBranchBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.GitChanges)
   }
   @java.lang.Override
@@ -1719,11 +1876,12 @@ public  final class GitChanges extends
             "remoteBranches_",
             "operation_",
             "worktree_",
+            "defaultBranch_",
           };
           java.lang.String info =
-              "\u0000\f\u0000\u0001\u0001\f\f\u0000\u0004\u0000\u0001\u0208\u0002\u0208\u0003\u0007" +
+              "\u0000\r\u0000\u0001\u0001\r\r\u0000\u0004\u0000\u0001\u0208\u0002\u0208\u0003\u0007" +
               "\u0004\u001b\u0005\u0208\u0006\u0002\u0007\u0002\b\u021a\t\u001b\n\u021a\u000b\u0208" +
-              "\f\u1009\u0000";
+              "\f\u1009\u0000\r\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

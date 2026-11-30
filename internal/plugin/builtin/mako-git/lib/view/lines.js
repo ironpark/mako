@@ -6,7 +6,7 @@
 import { MAX_AUTO_RUNS, autoFixAvailable, isPrOpen } from "../autofix.js";
 import { forgeIcon, forgeLabel } from "../forge.js";
 import { ago, shortHash } from "../i18n.js";
-import { isRepo, sanitizeText, truncateRunes } from "../state.js";
+import { isDefaultBranch, isRepo, sanitizeText, truncateRunes } from "../state.js";
 
 function prIconInfo(state) {
   switch (String(state || "").toUpperCase()) {
@@ -374,7 +374,8 @@ export function renderForgeLine(s, ui, ctx) {
       runId > 0 ? ["openItem", "run", runId] : ["setView", t("Actions")], tip));
   }
 
-  if (!(f.hasPr && f.prNumber > 0)) {
+  // The default branch is where pull requests go, not one to open them from.
+  if (!(f.hasPr && f.prNumber > 0) && !isDefaultBranch(s.status)) {
     parts.push(ui.button(t("Create pull request"), {
       key: "forge-create-pr",
       icon: "git-pull-request",
@@ -420,14 +421,17 @@ export function renderStatusLine(s, ui, ctx) {
     ], { key: "status-line", gap: 0 });
   }
   if (!s.note || !s.note.text) return null;
-  const noteRow = [
-    ui.text(sanitizeText(s.note.text, true), {
-      key: "note-text",
-      size: "small",
-      tone: s.note.err ? "danger" : "muted",
-      grow: 1,
-    }),
-  ];
+  const ok = !s.note.err && !s.note.authRetry;
+  const noteRow = [];
+  // What went well is said in a line under the header, and goes soon;
+  // what failed stays, as git said it, until dismissed.
+  if (ok) noteRow.push(ui.icon("check", { key: "note-ok", size: "small", tone: "success" }));
+  noteRow.push(ui.text(sanitizeText(s.note.text, true), {
+    key: "note-text",
+    size: "small",
+    tone: s.note.err ? "danger" : "muted",
+    grow: 1,
+  }));
   if (s.note.authRetry) {
     noteRow.push(ui.button(t("Authenticate…"), {
       key: "note-auth",
@@ -445,12 +449,10 @@ export function renderStatusLine(s, ui, ctx) {
     placeholder: t("Dismiss"),
     onTap: ["dismissNote"],
   }));
-  return ui.column([
-    ui.card([
-      ui.row(noteRow, { key: "note-row", gap: 6 }),
-    ], { key: "note-pad", variant: "ghost", gap: 0 }),
-    ui.divider({ key: "note-div" }),
-  ], { key: "status-line", gap: 0 });
+  const line = ui.card([
+    ui.row(noteRow, { key: "note-row", gap: 6 }),
+  ], { key: "note-pad", variant: "ghost", gap: 0 });
+  return ui.column(ok ? [line] : [line, ui.divider({ key: "note-div" })], { key: "status-line", gap: 0 });
 }
 
 export function renderOperationBanner(s, ui, ctx) {

@@ -717,3 +717,32 @@ func TestTrustedGitDirsRetainsOpenedRoots(t *testing.T) {
 		t.Fatalf("originURLRoot after path swap = %q, want original URL", got)
 	}
 }
+
+// Status names the default branch of the remote the branch tracks, or of
+// origin, as its HEAD names it: where pull requests go.
+func TestStatusNamesTheRemotesDefaultBranch(t *testing.T) {
+	root, run := cliRepo(t)
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "a.txt")
+	run("commit", "-q", "-m", "a")
+	st, err := Status(t.Context(), root)
+	if err != nil || st.GetDefaultBranch() != "" {
+		t.Fatalf("with no remote: %q, %v", st.GetDefaultBranch(), err)
+	}
+	run("remote", "add", "origin", "https://github.com/octocat/Hello-World.git")
+	run("update-ref", "refs/remotes/origin/trunk", "HEAD")
+	run("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+	if st, err = Status(t.Context(), root); err != nil || st.GetDefaultBranch() != "trunk" {
+		t.Fatalf("origin's HEAD at trunk: %q, %v", st.GetDefaultBranch(), err)
+	}
+	// The branch's upstream's remote is the one asked.
+	run("remote", "add", "upstream", "https://github.com/octocat/Spoon-Knife.git")
+	run("update-ref", "refs/remotes/upstream/develop", "HEAD")
+	run("symbolic-ref", "refs/remotes/upstream/HEAD", "refs/remotes/upstream/develop")
+	run("branch", "-q", "--set-upstream-to=upstream/develop")
+	if st, err = Status(t.Context(), root); err != nil || st.GetDefaultBranch() != "develop" {
+		t.Fatalf("tracking upstream: %q (upstream %q), %v", st.GetDefaultBranch(), st.GetUpstream(), err)
+	}
+}

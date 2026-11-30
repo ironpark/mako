@@ -1032,6 +1032,12 @@ export interface GitServiceStatusResponse {
   worktree?: GitWorktreeInfo | null;
   /** base is the base branch as asked in the request. */
   base?: string;
+  /**
+   * default_branch is the default branch of the upstream's remote, or of
+   * origin with none: where pull requests go; "" when the clone does not
+   * know it.
+   */
+  defaultBranch?: string;
 }
 
 /** GitFileEntry is one changed file in a work tree or commit. */
@@ -1299,6 +1305,29 @@ export interface ForgeCheckEntry {
   status?: string;
   conclusion?: string;
   url?: string;
+  /**
+   * started and completed are a run's job's times, RFC 3339 formatted; ""
+   * until it starts or ends, or when the forge does not tell.
+   */
+  started?: string;
+  completed?: string;
+  /**
+   * steps are a run's job's steps, in order; none for a pull request's
+   * checks.
+   */
+  steps?: ForgeStepEntry[];
+}
+
+/** ForgeStepEntry is a step of a run's job. */
+export interface ForgeStepEntry {
+  name?: string;
+  /** status is queued, in_progress, or completed. */
+  status?: string;
+  /** conclusion is, once completed, success, failure, skipped, and the like. */
+  conclusion?: string;
+  /** started and completed are RFC 3339 formatted, "" until set. */
+  started?: string;
+  completed?: string;
 }
 
 /**
@@ -1422,6 +1451,11 @@ export interface ForgeItemEntry {
    * ForgeCommentEntry.association.
    */
   association?: string;
+  /**
+   * started is when a run started, RFC 3339 formatted; "" for the rest, or
+   * when the forge does not tell.
+   */
+  started?: string;
 }
 
 /** ForgeServiceViewRequest asks for one pull request, issue, or run in full. */

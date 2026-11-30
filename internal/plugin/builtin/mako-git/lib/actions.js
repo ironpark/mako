@@ -97,6 +97,46 @@ function isHTTPSAuthError(msg) {
   ].some((needle) => s.includes(needle));
 }
 
+// refUpdates are the refs git says a push or fetch moved, as
+// "   f3164b37..94c34e3d  main -> main".
+function refUpdates(output) {
+  const out = [];
+  for (const line of String(output || "").split(/\r?\n/)) {
+    const m = /^\s*[+*=!-]?\s*(\S+\.\.\.?\S+|\[[a-z ]+\])\s+(\S+)\s+->\s+(\S+)/.exec(line);
+    if (m) out.push({ range: m[1], from: m[2], to: m[3] });
+  }
+  return out;
+}
+
+// shortRange is a "a..b" range with its hashes cut to seven.
+function shortRange(range) {
+  return String(range).replace(/\b[0-9a-f]{8,40}\b/g, (h) => h.slice(0, 7));
+}
+
+// syncSummary is a push's or pull's output said in a line, or "" for
+// what is said as git said it.
+export function syncSummary(op, output, upstream, t) {
+  const text = String(output || "");
+  if (op === "push") {
+    if (/Everything up-to-date/i.test(text)) return t("Nothing to push.");
+    const ups = refUpdates(text);
+    if (ups.length === 0) return "";
+    const u = ups[0];
+    const [remote, ...rest] = String(upstream || "").split("/");
+    const to = remote && rest.join("/") === u.to ? `${remote}/${u.to}` : u.to;
+    const what = u.range.startsWith("[") ? t("new branch") : shortRange(u.range);
+    return `${t("Pushed {from} → {to}", { from: u.from, to })} · ${what}`;
+  }
+  if (op === "pull") {
+    if (/Already up.to.date/i.test(text)) return t("Already up to date.");
+    const updating = /Updating\s+(\S+)/.exec(text);
+    if (!updating) return "";
+    const changed = /\d+ files? changed[^\n]*/.exec(text);
+    return [t("Pulled {range}", { range: shortRange(updating[1]) }), changed ? changed[0].trim() : ""].filter(Boolean).join(" · ");
+  }
+  return "";
+}
+
 function isRemoteSyncOp(op) {
   return op === "fetch" || op === "pull" || op === "push" || op === "pull_request";
 }
@@ -976,7 +1016,9 @@ export function createActions(mako) {
         setNote(s, errText, true);
       }
     } else {
-      setNote(s, lastLines(ev.output || "", 4), false);
+      const op = (ev && ev.op) || meta.op || "";
+      const upstream = (s.status && s.status.upstream) || "";
+      setNote(s, syncSummary(op, ev.output, upstream, getCtx().t) || lastLines(ev.output || "", 4), false);
       if (meta.clearCommit || ev.op === "commit") {
         s.message = "";
         s.amend = false;

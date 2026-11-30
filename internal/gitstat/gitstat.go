@@ -60,6 +60,11 @@ func Status(ctx context.Context, dir string) (*protocol.GitChanges, error) {
 		return nil, err
 	}
 	out.Upstream, out.Ahead, out.Behind = track.upstream, int64(track.ahead), int64(track.behind)
+	remote := "origin"
+	if r, _, ok := strings.Cut(out.Upstream, "/"); ok && r != "" {
+		remote = r
+	}
+	out.DefaultBranch = RemoteDefaultBranch(out.GetRoot(), remote)
 	if refs, err := repo.Branches(); err == nil {
 		_ = refs.ForEach(func(r *plumbing.Reference) error {
 			out.Branches = append(out.Branches, r.Name().Short())

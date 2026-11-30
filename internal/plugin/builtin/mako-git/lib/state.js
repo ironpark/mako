@@ -93,7 +93,40 @@ export function settleBusy(s) {
 }
 
 export function setNote(s, text, err = false, authRetry = null) {
-  s.note = { text: String(text || ""), err: Boolean(err), authRetry: authRetry || null };
+  const at = Date.now();
+  s.note = { text: String(text || ""), err: Boolean(err), authRetry: authRetry || null, at };
+  if (!err && !authRetry) lastOkNote = at;
+}
+
+// NOTE_KEEP_SECONDS is how long a note of what went well stays at the
+// least: the panel's first load after it clears it, the host loading a
+// block again 15 seconds apart at the most often. One of what failed stays
+// until dismissed.
+export const NOTE_KEEP_SECONDS = 15;
+const NOTE_KEEP_MS = NOTE_KEEP_SECONDS * 1000;
+
+let lastOkNote = 0;
+
+// noteExpiring is that a note of what went well is up, for the panel to
+// load again once it is due to go.
+export function noteExpiring(now = Date.now()) {
+  return lastOkNote > 0 && now - lastOkNote < 2 * NOTE_KEEP_MS;
+}
+
+export function expireNote(s, now = Date.now()) {
+  const n = s && s.note;
+  // A second's slack: the host's timed load comes 15 seconds after the
+  // load the note was set before, a moment before it is 15 seconds old.
+  if (n && n.text && !n.err && !n.authRetry && n.at && now - n.at >= NOTE_KEEP_MS - 1000) clearNote(s);
+}
+
+// isDefaultBranch is that branch is one pull requests go into: the
+// remote's default as the clone knows it, or main or master, a clone's
+// idea of the default being as old as its clone or last set-head.
+export function isDefaultBranch(st) {
+  const b = (st && st.branch) || "";
+  if (!b) return false;
+  return b === st.defaultBranch || b === "main" || b === "master";
 }
 
 export function clearNote(s) {

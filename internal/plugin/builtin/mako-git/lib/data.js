@@ -12,7 +12,7 @@ import {
   loadAutoFixState,
 } from "./autofix.js";
 import { loadForge } from "./forge.js";
-import { applyPRPick, normalizePRs, resetForNewRepo } from "./state.js";
+import { applyPRPick, expireNote, normalizePRs, resetForNewRepo } from "./state.js";
 
 function callGit(ctx, mako, method, req) {
   if (ctx && ctx.git && typeof ctx.git[method] === "function") {
@@ -84,6 +84,7 @@ export function forgePollTTL(s, ctx) {
 }
 
 export async function loadPanel(s, ctx, mako) {
+  expireNote(s);
   const light = Boolean(s.lightLoad) && Boolean(s.status) && !s.status.notRepo;
   s.lightLoad = false;
   if (light) {
@@ -138,6 +139,7 @@ export async function loadPanel(s, ctx, mako) {
       operation: st.operation || "",
       worktree: st.worktree || null,
       base: st.base || "",
+      defaultBranch: st.defaultBranch || "",
     };
     s.statusErr = "";
     // Prune skipped paths that are no longer in the changed file list.

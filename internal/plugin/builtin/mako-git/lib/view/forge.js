@@ -14,7 +14,7 @@ import {
   runGroups,
   stateLook,
 } from "../forge.js";
-import { ago, shortHash } from "../i18n.js";
+import { ago, shortHash, took } from "../i18n.js";
 import { stackPlaces } from "../review.js";
 import { safeKey, sanitizeText, stack } from "../state.js";
 import { note, sectionTitle } from "./parts.js";
@@ -131,8 +131,10 @@ function itemRow(s, ui, ctx, it, place) {
   return row;
 }
 
-function runGroupRow(s, ui, ctx, g, idx) {
+function runGroupRow(s, ui, ctx, g, idx, latestFail) {
   const t = ctx.t;
+  // The commit's workflows, in a steady order, at the row's end.
+  const runs = g.runs.slice().sort((a, b) => String(a.workflow || "").localeCompare(String(b.workflow || "")));
   const head = [
     ui.text(clip(sanitizeText(g.title), 200), { key: "title", weight: "semibold", grow: 1 }),
   ];
@@ -140,49 +142,50 @@ function runGroupRow(s, ui, ctx, g, idx) {
   if (when) head.push(ui.text(when, { key: "when", size: "small", tone: "faint" }));
   const meta = [];
   if (g.head) meta.push(ui.chip(clip(sanitizeText(g.head), 32), { key: "branch" }));
-  if (g.event) meta.push(ui.text(sanitizeText(g.event), { key: "event", size: "small", tone: "faint" }));
+  const about = [g.event, shortHash(g.headOid)].filter(Boolean).map((x) => sanitizeText(x)).join(" · ");
+  if (about) meta.push(ui.text(about, { key: "event", size: "small", tone: "faint" }));
   meta.push(ui.text("", { key: "meta-spacer", grow: 1 }));
-  // The commit's workflows, in a steady order, at the row's end.
-  const runs = g.runs.slice().sort((a, b) => String(a.workflow || "").localeCompare(String(b.workflow || "")));
-  const chips = runs.map((r) => {
+  // Each workflow said by its icon and name alone, in color only when it
+  // failed or runs.
+  const jobs = runs.map((r) => {
     const look = stateLook(r, t);
-    const chip = ui.chip(clip(sanitizeText(r.workflow || r.title), 32), {
-      key: safeKey("run", String(r.number)),
-      icon: look.icon,
-      tone: look.tone,
-      variant: "outline",
-      placeholder: look.label,
-      onTap: ["openItem", "run", Number(r.number) || 0],
-    });
-    chip.contextMenu("forge-run", String(Number(r.number) || 0));
-    return chip;
+    const id = Number(r.number) || 0;
+    const row = ui.row([
+      ui.icon(look.icon, { key: "ic", size: "small", tone: look.tone, placeholder: look.label }),
+      ui.text(clip(sanitizeText(r.workflow || r.title), 32), { key: "name", size: "small", tone: look.tone === "success" ? "muted" : look.tone }),
+    ], { key: safeKey("run", String(r.number)), size: "small", gap: 4, onTap: ["openItem", "run", id] });
+    row.contextMenu("forge-run", String(id));
+    return row;
   });
   const kids = [
     ui.row(head, { key: "head", gap: 8 }),
-    ui.row(meta.concat(chips), { key: "meta", gap: 6 }),
+    ui.row(meta.concat(jobs), { key: "meta", gap: 6 }),
   ];
-  const failed = g.runs.find(isFailedRun);
+  // What to do about a failure is offered on the latest commit that
+  // failed alone; an older one is told by its red.
+  const failed = latestFail ? runs.find(isFailedRun) : null;
   if (failed) {
     const id = Number(failed.number) || 0;
-    kids.push(ui.card([
-      ui.wrap([
-        ui.button(t("Send failed logs to session"), {
-          key: "logs",
-          variant: "outline",
-          size: "small",
-          weight: "medium",
-          disabled: Boolean(s.busy),
-          onTap: ["sendFailedLogs", id],
-        }),
-        ui.button(t("Run failed jobs again"), {
-          key: "rerun",
-          variant: "ghost",
-          size: "small",
-          disabled: Boolean(s.busy),
-          onTap: ["rerunRun", id, true],
-        }),
-      ], { key: "fail-actions", gap: 6 }),
-    ], { key: "fail", variant: "soft", tone: "danger", gap: 0 }));
+    kids.push(ui.wrap([
+      ui.button(t("Send failed logs to session"), {
+        key: "logs",
+        icon: "sparkles",
+        variant: "outline",
+        size: "small",
+        weight: "medium",
+        disabled: Boolean(s.busy),
+        onTap: ["sendFailedLogs", id],
+      }),
+      ui.button(t("Run failed jobs again"), {
+        key: "rerun",
+        icon: "refresh-cw",
+        variant: "outline",
+        size: "small",
+        weight: "medium",
+        disabled: Boolean(s.busy),
+        onTap: ["rerunRun", id, true],
+      }),
+    ], { key: "fail-actions", gap: 6 }));
   }
   return stack(ui, [
     ui.card(kids, { key: "body", variant: "section", gap: 6 }),
@@ -211,7 +214,9 @@ function renderList(s, ui, ctx, kind) {
     const rows = [];
     if (list.err) rows.push(note(ui, "list-err", sanitizeText(list.err), "danger"));
     if (kind === "run") {
-      runGroups(list.items).forEach((g, i) => rows.push(runGroupRow(s, ui, ctx, g, i)));
+      const groups = runGroups(list.items);
+      const latestFail = groups.findIndex((g) => g.runs.some(isFailedRun));
+      groups.forEach((g, i) => rows.push(runGroupRow(s, ui, ctx, g, i, i === latestFail)));
     } else {
       const places = kind === "pr" ? stackPlaces(list.items) : new Map();
       for (const it of list.items) rows.push(itemRow(s, ui, ctx, it, places.get(Number(it.number) || 0)));
@@ -243,6 +248,10 @@ function renderItemHeader(s, ui, ctx, it, detail) {
     ui.text("", { key: "item-spacer", grow: 1 }),
   ];
   const item = detail && detail.item;
+  // A run's one action is at hand in its header: stopping it while it
+  // runs, running it again once done.
+  const runAct = it.kind === "run" && item ? runHeaderAction(s, ui, t, item, detail) : null;
+  if (runAct) kids.push(runAct);
   if (item && item.url) {
     kids.push(ui.button("", {
       key: "item-open",
@@ -278,6 +287,73 @@ function renderItemHeader(s, ui, ctx, it, detail) {
   return ui.card([ui.row(kids, { key: "item-head-row", gap: 2 })], { key: "item-head", variant: "ghost", gap: 0 });
 }
 
+// runHeaderAction is the action a run's header offers, or null.
+function runHeaderAction(s, ui, t, item, detail) {
+  const ops = Array.isArray(detail.ops) ? detail.ops : [];
+  if (!ops.includes("run_rerun")) return null;
+  const n = Number(item.number) || 0;
+  const busy = Boolean(s.busy);
+  if (item.state !== "completed") {
+    return ui.button(t("Cancel run"), { key: "act-cancel", icon: "square", variant: "outline", size: "small", weight: "medium", disabled: busy, onTap: ["cancelRun", n] });
+  }
+  const failed = isFailedRun(item);
+  return ui.button(failed ? t("Run failed jobs again") : t("Run again"), {
+    key: failed ? "act-rerun-failed" : "act-rerun",
+    icon: "refresh-cw",
+    variant: "outline",
+    size: "small",
+    weight: "medium",
+    disabled: busy,
+    onTap: ["rerunRun", n, failed],
+  });
+}
+
+// runJobs are a run's jobs, each with how long it took or has run, and
+// the steps of one not passed: where it is, or where it failed.
+function runJobs(ui, t, checks) {
+  const rows = [];
+  for (const [i, c] of checks.slice(0, 100).entries()) {
+    const look = checkLook(c, t);
+    const time = took(c.started, c.status === "completed" ? c.completed : "", t);
+    const passed = c.status === "completed" && look.tone !== "danger";
+    rows.push(ui.row([
+      ui.icon(look.icon, { key: "ic", tone: look.tone, placeholder: look.label }),
+      ui.text(clip(sanitizeText(c.name), 120), { key: "name", weight: passed ? "" : "medium", grow: 1 }),
+      ui.text(time || look.label, { key: "state", size: "small", tone: look.tone === "success" ? "muted" : look.tone }),
+    ], { key: safeKey("ck", `${i}-${c.name}`), size: "small", gap: 8, onTap: ["openUrl", c.url || ""] }));
+    const steps = Array.isArray(c.steps) ? c.steps : [];
+    if (passed || steps.length === 0) continue;
+    // Inset under the job, as its own.
+    rows.push(ui.card(steps.slice(0, 100).map((st, k) => {
+      const sl = stepLook(st, t);
+      // A step skipped took no time to tell.
+      const stTime = st.conclusion === "skipped" ? "" : took(st.started, st.status === "completed" ? st.completed : "", t);
+      return ui.row([
+        ui.icon(sl.icon, { key: "ic", size: "small", tone: sl.tone, placeholder: sl.label }),
+        ui.text(clip(sanitizeText(st.name), 120), { key: "name", size: "small", tone: sl.tone === "faint" ? "faint" : sl.tone === "danger" ? "danger" : "", grow: 1 }),
+        ui.text(stTime, { key: "time", size: "small", tone: "faint" }),
+      ], { key: safeKey("st", `${k}-${st.name}`), gap: 8 });
+    }), { key: safeKey("steps", `${i}-${c.name}`), variant: "ghost", gap: 4 }));
+  }
+  return rows;
+}
+
+// stepLook is how a job's step is shown: done, under way, waiting, or
+// failed.
+function stepLook(st, t) {
+  if (st.status === "in_progress") return { icon: "loader-circle", tone: "warning", label: t("Running") };
+  if (st.status !== "completed") return { icon: "circle", tone: "faint", label: t("Queued") };
+  switch (st.conclusion) {
+    case "success":
+      return { icon: "check", tone: "success", label: t("Passed") };
+    case "skipped":
+    case "cancelled":
+      return { icon: "circle-slash", tone: "faint", label: st.conclusion === "skipped" ? t("Skipped") : t("Cancelled") };
+    default:
+      return { icon: "x", tone: "danger", label: t("Failed") };
+  }
+}
+
 function itemActions(s, ui, ctx, it, detail) {
   const t = ctx.t;
   const item = detail.item || {};
@@ -308,15 +384,10 @@ function itemActions(s, ui, ctx, it, detail) {
     }
   } else if (it.kind === "issue") {
     btns.push(ui.button(t("Start a session on it…"), { key: "act-start", variant: "primary", tone: "success", weight: "semibold", size: "small", onTap: ["startOnIssue"] }));
-  } else if (it.kind === "run" && ops.includes("run_rerun")) {
-    if (item.state !== "completed") {
-      btns.push(ui.button(t("Cancel run"), { key: "act-cancel", variant: "outline", size: "small", disabled: busy, onTap: ["cancelRun", n] }));
-    } else if (isFailedRun(item)) {
-      btns.push(ui.button(t("Send failed logs to session"), { key: "act-logs", variant: "primary", tone: "success", weight: "semibold", size: "small", disabled: busy, onTap: ["sendFailedLogs", n] }));
-      btns.push(ui.button(t("Run failed jobs again"), { key: "act-rerun-failed", variant: "outline", size: "small", disabled: busy, onTap: ["rerunRun", n, true] }));
-    } else {
-      btns.push(ui.button(t("Run again"), { key: "act-rerun", variant: "outline", size: "small", disabled: busy, onTap: ["rerunRun", n, false] }));
-    }
+  } else if (it.kind === "run" && ops.includes("run_rerun") && item.state === "completed" && isFailedRun(item)) {
+    // Cancelling and running again are in the header; a failure's logs
+    // going to a session is what its page leads with.
+    btns.push(ui.button(t("Send failed logs to session"), { key: "act-logs", icon: "sparkles", variant: "primary", tone: "success", weight: "semibold", size: "small", disabled: busy, onTap: ["sendFailedLogs", n] }));
   }
   return btns.length > 0 ? ui.wrap(btns, { key: "item-actions", gap: 6 }) : null;
 }
@@ -386,7 +457,9 @@ function renderItem(s, ui, ctx) {
   } else {
     const item = detail.item || {};
     const look = stateLook(item, t);
-    const meta = [ui.pill(look.label, { key: "state", tone: look.tone, variant: "soft" })];
+    // A run says how long it has run, or ran.
+    const ran = it.kind === "run" ? took(item.started, item.state === "completed" ? item.updated : "", t) : "";
+    const meta = [ui.pill(ran ? `${look.label} · ${ran}` : look.label, { key: "state", icon: it.kind === "run" ? look.icon : undefined, tone: look.tone, variant: "soft" })];
     if (it.kind === "pr") {
       if (item.head) meta.push(ui.chip(clip(sanitizeText(item.head), 32), { key: "head" }));
       if (item.base) {
@@ -396,10 +469,10 @@ function renderItem(s, ui, ctx) {
     } else if (it.kind === "run" && item.head) {
       meta.push(ui.chip(clip(sanitizeText(item.head), 32), { key: "head" }));
     }
-    const about = it.kind === "run" ? [item.event, shortHash(item.headOid)] : [item.author, ago(item.updated, t)];
+    const about = it.kind === "run" ? [item.event, shortHash(item.headOid), item.author] : [item.author, ago(item.updated, t)];
     meta.push(ui.text(about.filter(Boolean).map((x) => sanitizeText(x)).join(" · "), { key: "about", size: "small", tone: "muted" }));
     const top = [
-      ui.text(clip(sanitizeText(item.title), 400), { key: "item-title", size: "large", weight: "semibold" }),
+      ui.text(clip(sanitizeText(item.title), 400), { key: "item-title", size: it.kind === "run" ? "" : "large", weight: "semibold" }),
       ui.wrap(meta, { key: "item-meta", gap: 6 }),
     ];
     const labels = Array.isArray(item.labels) ? item.labels.slice(0, 12) : [];
@@ -413,7 +486,9 @@ function renderItem(s, ui, ctx) {
     const checks = Array.isArray(detail.checks) ? detail.checks : [];
     if (checks.length > 0) {
       rows.push(ui.divider({ key: "checks-div" }), sectionTitle(ui, "checks-head", it.kind === "run" ? t("Jobs") : t("Checks"), checks.length));
-      rows.push(stack(ui, checks.slice(0, 100).map((c, i) => {
+      if (it.kind === "run") {
+        rows.push(ui.card(runJobs(ui, t, checks), { key: "checks", variant: "section", gap: 6 }));
+      } else rows.push(stack(ui, checks.slice(0, 100).map((c, i) => {
         const look = checkLook(c, t);
         const name = c.workflow && it.kind !== "run" ? `${c.workflow} / ${c.name}` : c.name;
         return ui.row([

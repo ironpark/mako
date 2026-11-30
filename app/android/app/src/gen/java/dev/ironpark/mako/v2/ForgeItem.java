@@ -1130,6 +1130,78 @@ public  final class ForgeItem extends
 
   }
 
+  public static final int STARTED_FIELD_NUMBER = 24;
+  private com.google.protobuf.Timestamp started_;
+  /**
+   * <pre>
+   * started is when a run started, its latest attempt; unset for the
+   * rest, or when the forge does not tell.
+   * </pre>
+   *
+   * <code>.google.protobuf.Timestamp started = 24 [json_name = "started"];</code>
+   */
+  @java.lang.Override
+  public boolean hasStarted() {
+    return ((bitField0_ & 0x00000002) != 0);
+  }
+  /**
+   * <pre>
+   * started is when a run started, its latest attempt; unset for the
+   * rest, or when the forge does not tell.
+   * </pre>
+   *
+   * <code>.google.protobuf.Timestamp started = 24 [json_name = "started"];</code>
+   */
+  @java.lang.Override
+  public com.google.protobuf.Timestamp getStarted() {
+    return started_ == null ? com.google.protobuf.Timestamp.getDefaultInstance() : started_;
+  }
+  /**
+   * <pre>
+   * started is when a run started, its latest attempt; unset for the
+   * rest, or when the forge does not tell.
+   * </pre>
+   *
+   * <code>.google.protobuf.Timestamp started = 24 [json_name = "started"];</code>
+   */
+  private void setStarted(com.google.protobuf.Timestamp value) {
+    java.util.Objects.requireNonNull(value);
+    started_ = value;
+    bitField0_ |= 0x00000002;
+  }
+  /**
+   * <pre>
+   * started is when a run started, its latest attempt; unset for the
+   * rest, or when the forge does not tell.
+   * </pre>
+   *
+   * <code>.google.protobuf.Timestamp started = 24 [json_name = "started"];</code>
+   */
+  @java.lang.SuppressWarnings("ReferenceEquality")
+  private void mergeStarted(com.google.protobuf.Timestamp value) {
+    java.util.Objects.requireNonNull(value);
+    if (started_ != null &&
+        started_ != com.google.protobuf.Timestamp.getDefaultInstance()) {
+      started_ =
+        com.google.protobuf.Timestamp.newBuilder(started_).mergeFrom(value).buildPartial();
+    } else {
+      started_ = value;
+    }
+    bitField0_ |= 0x00000002;
+  }
+  /**
+   * <pre>
+   * started is when a run started, its latest attempt; unset for the
+   * rest, or when the forge does not tell.
+   * </pre>
+   *
+   * <code>.google.protobuf.Timestamp started = 24 [json_name = "started"];</code>
+   */
+  private void clearStarted() {
+    started_ = null;
+    bitField0_ = (bitField0_ & ~0x00000002);
+  }
+
   public static dev.ironpark.mako.v2.ForgeItem parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -2358,6 +2430,83 @@ public  final class ForgeItem extends
       return this;
     }
 
+    /**
+     * <pre>
+     * started is when a run started, its latest attempt; unset for the
+     * rest, or when the forge does not tell.
+     * </pre>
+     *
+     * <code>.google.protobuf.Timestamp started = 24 [json_name = "started"];</code>
+     */
+    @java.lang.Override
+    public boolean hasStarted() {
+      return instance.hasStarted();
+    }
+    /**
+     * <pre>
+     * started is when a run started, its latest attempt; unset for the
+     * rest, or when the forge does not tell.
+     * </pre>
+     *
+     * <code>.google.protobuf.Timestamp started = 24 [json_name = "started"];</code>
+     */
+    @java.lang.Override
+    public com.google.protobuf.Timestamp getStarted() {
+      return instance.getStarted();
+    }
+    /**
+     * <pre>
+     * started is when a run started, its latest attempt; unset for the
+     * rest, or when the forge does not tell.
+     * </pre>
+     *
+     * <code>.google.protobuf.Timestamp started = 24 [json_name = "started"];</code>
+     */
+    public Builder setStarted(com.google.protobuf.Timestamp value) {
+      copyOnWrite();
+      instance.setStarted(value);
+      return this;
+      }
+    /**
+     * <pre>
+     * started is when a run started, its latest attempt; unset for the
+     * rest, or when the forge does not tell.
+     * </pre>
+     *
+     * <code>.google.protobuf.Timestamp started = 24 [json_name = "started"];</code>
+     */
+    public Builder setStarted(
+        com.google.protobuf.Timestamp.Builder builderForValue) {
+      copyOnWrite();
+      instance.setStarted(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * started is when a run started, its latest attempt; unset for the
+     * rest, or when the forge does not tell.
+     * </pre>
+     *
+     * <code>.google.protobuf.Timestamp started = 24 [json_name = "started"];</code>
+     */
+    public Builder mergeStarted(com.google.protobuf.Timestamp value) {
+      copyOnWrite();
+      instance.mergeStarted(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * started is when a run started, its latest attempt; unset for the
+     * rest, or when the forge does not tell.
+     * </pre>
+     *
+     * <code>.google.protobuf.Timestamp started = 24 [json_name = "started"];</code>
+     */
+    public Builder clearStarted() {  copyOnWrite();
+      instance.clearStarted();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.ForgeItem)
   }
   @java.lang.Override
@@ -2394,12 +2543,13 @@ public  final class ForgeItem extends
             "association_",
             "review_",
             "headOwner_",
+            "started_",
           };
           java.lang.String info =
-              "\u0000\u0013\u0000\u0001\u0001\u0017\u0013\u0000\u0001\u0000\u0001\u0208\u0002\u0002" +
+              "\u0000\u0014\u0000\u0001\u0001\u0018\u0014\u0000\u0001\u0000\u0001\u0208\u0002\u0002" +
               "\u0003\u0208\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u1009\u0000\b\u0007\t\u0208" +
               "\n\u0208\u000b\u0208\f\u0208\u000e\u021a\u0012\u0208\u0013\u0208\u0014\u0007\u0015" +
-              "\u0208\u0016\u0208\u0017\u0208";
+              "\u0208\u0016\u0208\u0017\u0208\u0018\u1009\u0001";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

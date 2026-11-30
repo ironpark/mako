@@ -316,4 +316,25 @@ public interface ForgeItemOrBuilder extends
    */
   com.google.protobuf.ByteString
       getHeadOwnerBytes();
+
+  /**
+   * <pre>
+   * started is when a run started, its latest attempt; unset for the
+   * rest, or when the forge does not tell.
+   * </pre>
+   *
+   * <code>.google.protobuf.Timestamp started = 24 [json_name = "started"];</code>
+   * @return Whether the started field is set.
+   */
+  boolean hasStarted();
+  /**
+   * <pre>
+   * started is when a run started, its latest attempt; unset for the
+   * rest, or when the forge does not tell.
+   * </pre>
+   *
+   * <code>.google.protobuf.Timestamp started = 24 [json_name = "started"];</code>
+   * @return The started.
+   */
+  com.google.protobuf.Timestamp getStarted();
 }

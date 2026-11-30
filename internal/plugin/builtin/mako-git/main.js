@@ -18,7 +18,7 @@ import {
 } from "./lib/data.js";
 import { FORGE_POLL_SECONDS, REVALIDATE_SECONDS, forgeShown } from "./lib/forge.js";
 import { catalog } from "./lib/i18n.js";
-import { forgeRevalidating, initialState } from "./lib/state.js";
+import { NOTE_KEEP_SECONDS, forgeRevalidating, initialState, noteExpiring } from "./lib/state.js";
 import { renderLayout } from "./lib/view/layout.js";
 
 let gitDoneHandler = null;
@@ -44,6 +44,9 @@ export default {
       // soon after a click showed it as last read, and while a panel shows
       // its tabs, and loads on Git's changes alone otherwise.
       get refresh() {
+        // A note of what went well goes on the next load, as soon as the
+        // host loads again (15 seconds at the least).
+        if (noteExpiring()) return NOTE_KEEP_SECONDS;
         if (anyPendingBranchChecks()) return BRANCH_PENDING_POLL_SECONDS;
         if (anyAutoFixEnabled()) return POLL_SECONDS;
         // A click showed the forge as last read: what went stale is read

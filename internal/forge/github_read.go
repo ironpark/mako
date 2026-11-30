@@ -906,6 +906,8 @@ type run struct {
 	Conclusion string    `json:"conclusion"`
 	URL        string    `json:"html_url"`
 	UpdatedAt  time.Time `json:"updated_at"`
+	StartedAt  time.Time `json:"run_started_at"`
+	Actor      user      `json:"actor"` // who started it
 	HeadBranch string    `json:"head_branch"`
 	HeadSha    string    `json:"head_sha"`
 	Event      string    `json:"event"`
@@ -921,17 +923,20 @@ type runRepo struct {
 
 // job is a job of a run, with its steps.
 type job struct {
-	ID         int64  `json:"id"`
-	Name       string `json:"name"`
-	Status     string `json:"status"`
-	Conclusion string `json:"conclusion"`
-	URL        string `json:"html_url"`
-	Steps      []step `json:"steps"`
+	ID          int64     `json:"id"`
+	Name        string    `json:"name"`
+	Status      string    `json:"status"`
+	Conclusion  string    `json:"conclusion"`
+	URL         string    `json:"html_url"`
+	StartedAt   time.Time `json:"started_at"`
+	CompletedAt time.Time `json:"completed_at"`
+	Steps       []step    `json:"steps"`
 }
 
 type step struct {
 	Name        string    `json:"name"`
 	Number      int64     `json:"number"`
+	Status      string    `json:"status"`
 	Conclusion  string    `json:"conclusion"`
 	StartedAt   time.Time `json:"started_at"`
 	CompletedAt time.Time `json:"completed_at"`
@@ -939,10 +944,24 @@ type step struct {
 
 func (r run) proto() *protocol.ForgeItem {
 	return &protocol.ForgeItem{
-		Kind: protocol.ForgeRuns, Number: r.ID, Title: r.Title, State: r.Status, Checks: r.Conclusion, Url: r.URL,
+		Kind: protocol.ForgeRuns, Number: r.ID, Title: r.Title, Author: r.Actor.Login, State: r.Status, Checks: r.Conclusion, Url: r.URL,
 		Updated: protocol.Time(r.UpdatedAt), Head: r.HeadBranch, HeadOid: r.HeadSha, Workflow: r.Name, Event: r.Event,
-		Fork: r.Repository.FullName != "" && !strings.EqualFold(r.HeadRepository.FullName, r.Repository.FullName),
+		Fork:    r.Repository.FullName != "" && !strings.EqualFold(r.HeadRepository.FullName, r.Repository.FullName),
+		Started: protocol.Time(r.StartedAt),
 	}
+}
+
+// proto is a run's job as a run shows it, with its steps and times.
+func (j job) proto() *protocol.ForgeCheck {
+	c := check{Name: j.Name, Status: j.Status, Conclusion: j.Conclusion, URL: j.URL}.proto()
+	c.Started, c.Completed = protocol.Time(j.StartedAt), protocol.Time(j.CompletedAt)
+	for _, st := range j.Steps {
+		c.Steps = append(c.Steps, &protocol.ForgeStep{
+			Name: st.Name, Status: strings.ToLower(st.Status), Conclusion: strings.ToLower(st.Conclusion),
+			Started: protocol.Time(st.StartedAt), Completed: protocol.Time(st.CompletedAt),
+		})
+	}
+	return c
 }
 
 func (g *github) listRuns(ctx context.Context, branch string, limit int) (*protocol.ForgeItems, error) {
@@ -988,7 +1007,7 @@ func (g *github) viewRun(ctx context.Context, n int64) (*protocol.ForgeDetail, e
 	}
 	d := &protocol.ForgeDetail{Item: r.proto()}
 	for _, j := range jobs {
-		d.Checks = append(d.Checks, check{Name: j.Name, Status: j.Status, Conclusion: j.Conclusion, URL: j.URL}.proto())
+		d.Checks = append(d.Checks, j.proto())
 	}
 	return d, nil
 }

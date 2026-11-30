@@ -408,6 +408,15 @@ const en = {
   "Each branch is rebased onto the one below it, the bottom onto {base}. Their commits are rewritten; push them after.": "Each branch is rebased onto the one below it, the bottom onto {base}. Their commits are rewritten; push them after.",
   "Each branch is rebased onto the one below it, the bottom onto {base}, and each is pushed to its own branch on the remote with --force-with-lease, unless the remote has commits of it not taken in here. Their commits are rewritten.": "Each branch is rebased onto the one below it, the bottom onto {base}, and each is pushed to its own branch on the remote with --force-with-lease, unless the remote has commits of it not taken in here. Their commits are rewritten.",
   "Restacking…": "Restacking…",
+  // A push or pull said in a line, and how long a run or step took
+  "Pushed {from} → {to}": "Pushed {from} → {to}",
+  "new branch": "new branch",
+  "Nothing to push.": "Nothing to push.",
+  "Already up to date.": "Already up to date.",
+  "Pulled {range}": "Pulled {range}",
+  "{m}m {s}s": "{m}m {s}s",
+  "{s}s": "{s}s",
+  "{h}h {m}m": "{h}h {m}m",
 };
 
 const ko = {
@@ -817,6 +826,14 @@ const ko = {
   "Each branch is rebased onto the one below it, the bottom onto {base}. Their commits are rewritten; push them after.": "각 브랜치를 아래 브랜치 위로, 맨 아래 브랜치는 {base} 위로 리베이스합니다. 커밋이 다시 쓰이니, 끝나면 푸시하세요.",
   "Each branch is rebased onto the one below it, the bottom onto {base}, and each is pushed to its own branch on the remote with --force-with-lease, unless the remote has commits of it not taken in here. Their commits are rewritten.": "각 브랜치를 아래 브랜치 위로, 맨 아래 브랜치는 {base} 위로 리베이스하고, 각 브랜치를 원격의 같은 이름 브랜치로 --force-with-lease 푸시합니다. 원격에 여기서 받지 않은 커밋이 있으면 푸시하지 않습니다. 커밋이 다시 쓰입니다.",
   "Restacking…": "리스택하는 중…",
+  "Pushed {from} → {to}": "{from} → {to} 푸시함",
+  "new branch": "새 브랜치",
+  "Nothing to push.": "푸시할 커밋이 없습니다.",
+  "Already up to date.": "이미 최신입니다.",
+  "Pulled {range}": "풀 받음 {range}",
+  "{m}m {s}s": "{m}분 {s}초",
+  "{s}s": "{s}초",
+  "{h}h {m}m": "{h}시간 {m}분",
 };
 
 export const catalog = { en, ko };
@@ -854,6 +871,20 @@ export function ago(rfc3339, t) {
   const d = new Date(ms);
   if (days < 365) return `${MONTHS[d.getMonth()]} ${d.getDate()}`;
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+// took is how long from start to end, RFC 3339 times, or to now with no
+// end: "2m 14s"; "" when start is unknown or after end.
+export function took(start, end, t, now = Date.now()) {
+  const from = Date.parse(start || "");
+  if (!Number.isFinite(from)) return "";
+  const to = end ? Date.parse(end) : now;
+  if (!Number.isFinite(to) || to < from) return "";
+  const sec = Math.floor((to - from) / 1000);
+  if (sec < 60) return t("{s}s", { s: sec });
+  const mins = Math.floor(sec / 60);
+  if (mins < 60) return t("{m}m {s}s", { m: mins, s: sec % 60 });
+  return t("{h}h {m}m", { h: Math.floor(mins / 60), m: mins % 60 });
 }
 
 export function lastLines(text, n) {
