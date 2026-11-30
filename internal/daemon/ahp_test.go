@@ -546,6 +546,52 @@ func TestAHPServeEndToEndActionsAndOrdering(t *testing.T) {
 	}
 }
 
+// VS Code connects to a remote agent host as its desktop renderer does: the
+// token in the tkn query parameter, Origin vscode-file://vscode-app, no
+// Authorization header and no subprotocol. It offers the protocol versions of
+// VS Code 1.148, then lists the sessions for its Agent Sessions view.
+func TestAHPServesVSCode(t *testing.T) {
+	d, dir, _, _, _ := startAHPDaemon(t, "ahp-vscode", config.AHP{Listen: "127.0.0.1:0"})
+	addSessionOf(t, d, "agent", "claude")
+	waitForWithin(t, 10*time.Second, "AHP listening", func() bool { return d.AHPAddr() != "" })
+	tok, err := ahp.Token(filepath.Join(dir, "ahp-token"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	wsURL := "ws://" + d.AHPAddr() + ahp.Path
+	vscode := http.Header{"Origin": {"vscode-file://vscode-app"}}
+	if _, resp, err := websocket.Dial(ctx, wsURL+"?tkn=wrong", &websocket.DialOptions{HTTPHeader: vscode}); err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("a wrong tkn must be refused: err=%v resp=%v", err, resp)
+	}
+	tr, err := ahpws.Connect(ctx, wsURL+"?tkn="+tok, ahpws.DialOptions{HTTPHeader: vscode})
+	if err != nil {
+		t.Fatalf("VS Code handshake refused: %v", err)
+	}
+	c, err := ahpclient.Connect(ctx, tr, ahpclient.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Shutdown(context.Background())
+	if _, err := c.Initialize(ctx, "vscode", []string{"1.0.0", "0.10.0", "0.9.0"}, []string{ahptypes.RootResourceURI}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the session listed", func() bool {
+		var res ahptypes.ListSessionsResult
+		if err := c.Request(ctx, "listSessions", ahptypes.ListSessionsParams{Channel: ahptypes.RootResourceURI}, &res); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range res.Items {
+			if s.Resource == ahp.SessionURI("agent") && s.Provider == "claude" {
+				return true
+			}
+		}
+		return false
+	})
+}
+
 // External (AHP) daemon streams cannot approve local-window-only layout,
 // template, or structured question approvals, and local scope blocks remote
 // mesh nodes.

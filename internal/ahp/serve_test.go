@@ -121,6 +121,9 @@ func TestParseOriginPatternsRequiresScheme(t *testing.T) {
 		{"http://::5173", false},
 		{"https://[::1]:5173", false},
 		{"https://[2001:db8::1]:8444", false},
+		{"vscode-file://vscode-app", true},
+		{"vscode-file://other-app", false},
+		{"vscode-webview://vscode-app", false},
 	} {
 		req, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:8787"+Path, nil)
 		req.Header.Set("Origin", tc.origin)
@@ -189,6 +192,17 @@ func TestServeAuthOriginsHostRotationAndSocket(t *testing.T) {
 	if err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("?token= with header: err=%v resp=%v, want 401", err, resp)
 	}
+
+	// The VS Code ?tkn= parameter counts only when it is given once.
+	_, resp, err = websocket.Dial(ctx, wsURL+"?tkn="+tok1+"&tkn="+tok1, nil)
+	if err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("repeated ?tkn=: err=%v resp=%v, want 401", err, resp)
+	}
+	cTkn, _, err := websocket.Dial(ctx, wsURL+"?tkn="+tok1, nil)
+	if err != nil {
+		t.Fatalf("?tkn= auth failed: %v", err)
+	}
+	_ = cTkn.Close(websocket.StatusNormalClosure, "")
 
 	// 2. DNS rebinding Host header is rejected with 403.
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+Path, nil)
