@@ -341,21 +341,6 @@ func trimFolderPath(raw string) string {
 	return trimmed
 }
 
-// addFolderHomeRelativePath normalizes a non-absolute remote folder path into a
-// ~-relative path for ListDir home expansion.
-func addFolderHomeRelativePath(dir string) string {
-	switch {
-	case dir == ".":
-		return "~"
-	case dir == "~", strings.HasPrefix(dir, "~/"), strings.HasPrefix(dir, `~\`):
-		return dir
-	default:
-		dir = strings.TrimPrefix(dir, "./")
-		dir = strings.TrimPrefix(dir, `.\`)
-		return "~/" + dir
-	}
-}
-
 // askAddFolder opens the dialog adding a folder to section g, on the node
 // it starts in.
 func (m *model) askAddFolder(g sessionGroup) {
@@ -467,7 +452,7 @@ func (m *model) submitAddFolder() {
 				a.AddErr.Set(nodeErr(err))
 				return
 			}
-			resolvePath := addFolderHomeRelativePath(dir)
+			resolvePath := homeRelativePath(dir)
 			a.AddBusy.Set(true)
 			m.resolveHome(node, resolvePath, func(resolved string) {
 				if a.addGen != gen || !ggui.Peek(a.AddOpen) {

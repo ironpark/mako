@@ -314,15 +314,21 @@ exit 0
 		t.Fatalf("remote files damaged after rejected FileDelete: %v", err)
 	}
 
-	// WatchFiles relayed through relayToPeer normalizes relative paths against remoteHome.
+	// WatchFiles relayed through relayToPeer normalizes both initial and
+	// subsequent update frames against remoteHome.
+	relSub2 := filepath.Join(remoteDir, "projects", "second")
+	if err := os.MkdirAll(relSub2, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	watchCtx, watchCancel := context.WithCancel(ctx)
-	changedCh := make(chan *protocol.FilesChanged, 4)
+	changedCh := make(chan *protocol.FilesChanged, 8)
+	watchMore := make(chan *protocol.WatchFiles, 2)
 	watchDone := make(chan error, 1)
 	go func() {
 		watchDone <- cli.WatchFiles(watchCtx, &protocol.WatchFiles{
 			NodeId: nodeID,
 			Paths:  []string{"projects/demo"},
-		}, nil, func(ch *protocol.FilesChanged) {
+		}, watchMore, func(ch *protocol.FilesChanged) {
 			changedCh <- ch
 		})
 	}()
@@ -343,6 +349,29 @@ exit 0
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for relayed WatchFiles notification on normalized relative path")
+	}
+	// Send a subsequent WatchFiles update with a new relative path on the same stream.
+	watchMore <- &protocol.WatchFiles{
+		NodeId: nodeID,
+		Paths:  []string{"./projects/second"},
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	touched2 := filepath.Join(relSub2, "second.txt")
+	matchedSecond := false
+	for !matchedSecond && time.Now().Before(deadline) {
+		if err := os.WriteFile(touched2, []byte(time.Now().String()), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case ch := <-changedCh:
+			if slices.Contains(ch.GetPaths(), relSub2) || slices.Contains(ch.GetPaths(), touched2) {
+				matchedSecond = true
+			}
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+	if !matchedSecond {
+		t.Fatalf("timed out waiting for relayed WatchFiles notification after relative update to %q", relSub2)
 	}
 	watchCancel()
 	<-watchDone
@@ -455,6 +484,16 @@ func TestPrepareDaemonRequestCoverageAndSafety(t *testing.T) {
 	if rsa := m.prepareDaemonRequest(nodeID, &protocol.RelaySpawnAgent{NodeId: nodeID, Folder: "proj"}).(*protocol.RelaySpawnAgent); rsa.GetFolder() != "/home/dev/proj" {
 		t.Fatalf("RelaySpawnAgent = %q", rsa.GetFolder())
 	}
+	if ra := m.prepareDaemonRequest(nodeID, &protocol.RoutineAction{
+		NodeId: nodeID,
+		Op:     "add",
+		Spec:   &protocol.Routine{Name: "nightly", Project: "./proj"},
+	}).(*protocol.RoutineAction); ra.GetSpec().GetProject() != "/home/dev/proj" {
+		t.Fatalf("RoutineAction add = %q", ra.GetSpec().GetProject())
+	}
+	if ra := m.prepareDaemonRequest(nodeID, &protocol.RoutineAction{NodeId: nodeID, Op: "remove", Routine: "r1"}).(*protocol.RoutineAction); ra.GetNodeId() != "" || ra.GetSpec() != nil {
+		t.Fatalf("RoutineAction remove = %+v", ra)
+	}
 }
 
 func TestDaemonDirectSSHRelativeAndRemoteOnlyDir(t *testing.T) {
@@ -529,19 +568,22 @@ exit 1
 	nodeID := "ssh:gpu2"
 	waitForSSHNode(t, cli, nodeID, protocol.LinkUp)
 
-	sess, err := cli.Open(ctx, &protocol.OpenSession{
-		NodeId: nodeID,
-		Agent:  "shell",
-		Cols:   80,
-		Rows:   24,
-	})
-	if err != nil {
-		t.Fatalf("Open direct SSH session with remote-only relative DefaultDir: %v", err)
+	for _, project := range []string{"", "   "} {
+		sess, err := cli.Open(ctx, &protocol.OpenSession{
+			NodeId:  nodeID,
+			Agent:   "shell",
+			Project: project,
+			Cols:    80,
+			Rows:    24,
+		})
+		if err != nil {
+			t.Fatalf("Open direct SSH session (project=%q) with remote-only relative DefaultDir: %v", project, err)
+		}
+		if sess.GetProject() != "/remote/only/home/projects" {
+			t.Fatalf("session project (input=%q) = %q, want /remote/only/home/projects", project, sess.GetProject())
+		}
+		_ = cli.Kill(ctx, &protocol.CloseSession{NodeId: nodeID, SessionId: sess.GetId()})
 	}
-	if sess.GetProject() != "/remote/only/home/projects" {
-		t.Fatalf("session project = %q, want /remote/only/home/projects", sess.GetProject())
-	}
-	_ = cli.Kill(ctx, &protocol.CloseSession{NodeId: nodeID, SessionId: sess.GetId()})
 }
 
 // A remote makod asked for its sessions lists the whole mesh it reaches,

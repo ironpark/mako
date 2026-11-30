@@ -832,6 +832,10 @@ func (m *sshManager) prepareDaemonRequest(nodeID string, req routed) routed {
 		r.Project = expand(r.GetProject())
 	case *protocol.RelaySpawnAgent:
 		r.Folder = expand(r.GetFolder())
+	case *protocol.RoutineAction:
+		if spec := r.GetSpec(); spec != nil {
+			spec.Project = expand(spec.GetProject())
+		}
 	}
 	return cp
 }
@@ -875,9 +879,9 @@ func (d *Daemon) startDirectSSHSession(ctx context.Context, id string, req *prot
 	if err != nil {
 		return nil, err
 	}
-	project := req.GetProject()
+	project := strings.TrimSpace(req.GetProject())
 	if project == "" {
-		project = host.DefaultDir
+		project = strings.TrimSpace(host.DefaultDir)
 	}
 	project = sshremote.ExpandRemotePath(project, remoteHome)
 	if project == "" {

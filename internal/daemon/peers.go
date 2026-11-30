@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/p2p"
@@ -93,7 +94,8 @@ func (d *Daemon) relayToPeer(ctx context.Context, typ protocol.Type, req routed,
 		return err
 	}
 	wireReq := req
-	if d.ssh != nil && d.ssh.isDaemonTunnel(node.GetId()) {
+	isTunnel := d.ssh != nil && d.ssh.isDaemonTunnel(node.GetId())
+	if isTunnel {
 		wireReq = d.ssh.prepareDaemonRequest(node.GetId(), req)
 	}
 	if err := peer.Send(typ, "", wireReq); err != nil {
@@ -106,6 +108,12 @@ func (d *Daemon) relayToPeer(ctx context.Context, typ protocol.Type, req routed,
 		peer.Close()
 		return err
 	}
+	if isTunnel && typ == protocol.TypeWatchFiles {
+		if err := d.relayTunneledWatchFiles(ctx, node.GetId(), client, peer); err != nil && !isClosed(err) {
+			d.log.Debug("relay ended", "node", node.GetName(), "type", typ, "err", err)
+		}
+		return nil
+	}
 	splice := transport.Splice
 	if (typ == protocol.TypeAttach || typ == protocol.TypeWatchBlock) && !client.Packs() {
 		// The socket carries frames plain. An attached session's and a
@@ -117,4 +125,46 @@ func (d *Daemon) relayToPeer(ctx context.Context, typ protocol.Type, req routed,
 		d.log.Debug("relay ended", "node", node.GetName(), "type", typ, "err", err)
 	}
 	return nil
+}
+
+// relayTunneledWatchFiles relays a WatchFiles stream to a tunneled remote
+// makod while normalizing subsequent WatchFiles update frames against the
+// SSH host's probed home directory.
+func (d *Daemon) relayTunneledWatchFiles(ctx context.Context, nodeID string, client, peer *transport.Stream) error {
+	closeBoth := func() {
+		client.Close()
+		peer.Close()
+	}
+	defer closeBoth()
+	stop := context.AfterFunc(ctx, closeBoth)
+	defer stop()
+
+	errs := make(chan error, 2)
+	go func() {
+		defer closeBoth()
+		_, err := io.Copy(client, peer)
+		errs <- err
+	}()
+	go func() {
+		defer closeBoth()
+		for {
+			env, err := client.Recv()
+			if err != nil {
+				errs <- err
+				return
+			}
+			if r, err := protocol.Body[*protocol.WatchFiles](env); err == nil {
+				if err := peer.Send(protocol.TypeWatchFiles, env.GetId(), d.ssh.prepareDaemonRequest(nodeID, r)); err != nil {
+					errs <- err
+					return
+				}
+				continue
+			}
+			if err := protocol.WriteFrame(peer, env, peer.Packs()); err != nil {
+				errs <- err
+				return
+			}
+		}
+	}()
+	return errors.Join(<-errs, <-errs)
 }

@@ -256,6 +256,52 @@ func isRemoteRootPath(cleaned string) bool {
 	return false
 }
 
+func isWindowsRemotePath(p string) bool {
+	if isWindowsDriveAbs(p) {
+		return true
+	}
+	_, _, ok := splitWindowsUNC(p)
+	return ok
+}
+
+func canonicalRemoteCompareKey(p string) (key string, windows bool) {
+	clean := cleanRemotePath(p)
+	if isWindowsRemotePath(clean) {
+		return strings.ReplaceAll(clean, `\`, "/"), true
+	}
+	return clean, false
+}
+
+// sameRemotePath reports whether two remote paths refer to the same location,
+// comparing Windows drive/UNC paths case- and separator-insensitively while
+// keeping POSIX paths exact.
+func sameRemotePath(a, b string) bool {
+	ka, winA := canonicalRemoteCompareKey(a)
+	kb, winB := canonicalRemoteCompareKey(b)
+	if winA || winB {
+		return strings.EqualFold(ka, kb)
+	}
+	return ka == kb
+}
+
+// isRemoteSubPath reports whether child equals parent or lies beneath parent.
+func isRemoteSubPath(child, parent string) bool {
+	kc, winC := canonicalRemoteCompareKey(child)
+	kp, winP := canonicalRemoteCompareKey(parent)
+	if winC || winP {
+		if strings.EqualFold(kc, kp) {
+			return true
+		}
+		prefix := strings.TrimRight(kp, "/") + "/"
+		return len(kc) >= len(prefix) && strings.EqualFold(kc[:len(prefix)], prefix)
+	}
+	if kc == kp {
+		return true
+	}
+	prefix := strings.TrimRight(kp, "/") + "/"
+	return strings.HasPrefix(kc, prefix)
+}
+
 func validateRemoteFileOpPath(raw string) (string, error) {
 	if !IsRemoteAbsPath(raw) {
 		return "", fmt.Errorf("the path must be absolute")

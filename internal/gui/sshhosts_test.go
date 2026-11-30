@@ -315,6 +315,8 @@ func TestHomeRelativePathAndIdentityBrowseDir(t *testing.T) {
 	for _, tc := range []struct{ in, want string }{
 		{"", "~"},
 		{".", "~"},
+		{"./", "~"},
+		{`.\`, "~"},
 		{"~", "~"},
 		{"~/", "~"},
 		{`~\`, "~"},
@@ -323,6 +325,7 @@ func TestHomeRelativePathAndIdentityBrowseDir(t *testing.T) {
 		{`~\work\app`, "~/work/app"},
 		{"projects", "~/projects"},
 		{"./work/app", "~/work/app"},
+		{`.\work\app`, "~/work/app"},
 		{`a\b`, `~/a\b`},
 	} {
 		if got := homeRelativePath(tc.in); got != tc.want {

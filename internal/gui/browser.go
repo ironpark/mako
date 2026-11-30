@@ -131,13 +131,13 @@ func (m *model) resolveBrowserPath(node, path string, resolve func(node, path st
 // path that resolveHome can resolve on a remote node.
 func homeRelativePath(p string) string {
 	p = strings.TrimSpace(p)
-	if p == "" || p == "." || p == "~" || p == "~/" || p == `~\` {
+	if p == "" || p == "." || p == "./" || p == `.\` || p == "~" || p == "~/" || p == `~\` {
 		return "~"
 	}
 	if strings.HasPrefix(p, "~/") {
 		return p
 	}
-	if strings.HasPrefix(p, `~\`) {
+	if strings.HasPrefix(p, `~\`) || strings.HasPrefix(p, `.\`) {
 		return "~/" + strings.ReplaceAll(p[2:], `\`, "/")
 	}
 	return "~/" + strings.TrimPrefix(p, "./")

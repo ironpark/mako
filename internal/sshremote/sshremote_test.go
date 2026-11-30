@@ -642,12 +642,18 @@ func TestDirectFileOpAndWriteFileRejectUnsafePaths(t *testing.T) {
 			t.Errorf("WriteFile(%q) succeeded, want error", p)
 		}
 	}
-	// Deleting remoteHome itself must be refused both with known and unknown remoteHome.
+	// Deleting remoteHome itself must be refused both with known and unknown remoteHome,
+	// including Windows case- and separator-insensitive variants.
 	if _, err := FileOp(ctx, host, "", home, &protocol.FileOp{Op: protocol.FileDelete, Path: home}); err == nil {
 		t.Errorf("FileDelete(remoteHome) succeeded, want error")
 	}
 	if _, err := FileOp(ctx, host, "", "", &protocol.FileOp{Op: protocol.FileDelete, Path: home}); err == nil {
 		t.Errorf("FileDelete($HOME with empty remoteHome) succeeded, want error")
+	}
+	for _, winHome := range []string{`c:\users\dev`, "C:/Users/dev", "c:/USERS/DEV/"} {
+		if _, err := FileOp(ctx, host, "", `C:\Users\dev`, &protocol.FileOp{Op: protocol.FileDelete, Path: winHome}); err == nil {
+			t.Errorf("FileDelete(%q against Windows remoteHome) succeeded, want error", winHome)
+		}
 	}
 	// Rename / Copy must also reject invalid destinations and self-copy.
 	if _, err := FileOp(ctx, host, "", home, &protocol.FileOp{Op: protocol.FileRename, Path: sentinel, To: "."}); err == nil {
@@ -662,6 +668,15 @@ func TestDirectFileOpAndWriteFileRejectUnsafePaths(t *testing.T) {
 	}
 	if _, err := FileOp(ctx, host, "", home, &protocol.FileOp{Op: protocol.FileCopy, Path: sub, To: filepath.Join(sub, "inside")}); err == nil {
 		t.Errorf("FileCopy into itself succeeded, want error")
+	}
+	for _, tc := range []struct{ from, to string }{
+		{`C:\Work`, "c:/work/inside"},
+		{"C:/Work", `c:\WORK`},
+		{`\\server\share\dir`, `\\SERVER\SHARE\dir/inside`},
+	} {
+		if _, err := FileOp(ctx, host, "", `C:\Users\dev`, &protocol.FileOp{Op: protocol.FileCopy, Path: tc.from, To: tc.to}); err == nil {
+			t.Errorf("FileCopy(%q -> %q) succeeded, want self-copy error", tc.from, tc.to)
+		}
 	}
 	// Verify nothing deleted $HOME or keep.txt.
 	if data, err := os.ReadFile(sentinel); err != nil || string(data) != "safe" {

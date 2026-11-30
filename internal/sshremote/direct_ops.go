@@ -275,7 +275,7 @@ func FileOp(ctx context.Context, h config.SSHHost, controlPath, remoteHome strin
 		}
 		script = fmt.Sprintf(`_p=%s; _to=%s; [ ! -e "$_to" ] || { echo "destination exists" >&2; exit 1; }; mkdir -p -- "$(dirname -- "$_to")" && mv -- "$_p" "$_to"`, ShellQuote(p), ShellQuote(to))
 	case protocol.FileDelete:
-		if home := strings.TrimSpace(remoteHome); home != "" && IsRemoteAbsPath(home) && p == cleanRemotePath(home) {
+		if home := strings.TrimSpace(remoteHome); home != "" && IsRemoteAbsPath(home) && sameRemotePath(p, home) {
 			return nil, errors.New("not the home directory")
 		}
 		script = fmt.Sprintf(`_p=%s; _h="${HOME%%/}"; [ -n "$_h" ] && [ "$_p" = "$_h" ] && { echo "not the home directory" >&2; exit 1; }; rm -rf -- "$_p"`, ShellQuote(p))
@@ -284,7 +284,7 @@ func FileOp(ctx context.Context, h config.SSHHost, controlPath, remoteHome strin
 		if err != nil {
 			return nil, err
 		}
-		if to == p || strings.HasPrefix(to, p+"/") || strings.HasPrefix(to, p+`\`) {
+		if isRemoteSubPath(to, p) {
 			return nil, errors.New("a folder cannot be copied into itself")
 		}
 		script = fmt.Sprintf(`_p=%s; _to=%s; [ ! -e "$_to" ] || { echo "destination exists" >&2; exit 1; }; mkdir -p -- "$(dirname -- "$_to")" && cp -R -- "$_p" "$_to"`, ShellQuote(p), ShellQuote(to))
@@ -321,7 +321,7 @@ func StageFile(ctx context.Context, h config.SSHHost, controlPath, remoteHome st
 	if req.GetOffset() > 0 {
 		script = fmt.Sprintf(`_p=%s; %s; cat >> "$_p" && printf '%%s\t%%s\n' "$(wc -c < "$_p" | tr -d ' ')" "$_p"`, ShellQuote(remotePath), shellExpandRemotePath("_p", `"$HOME"`))
 	} else {
-		script = fmt.Sprintf(`_p=%s; %s; _d="$(dirname -- "$_p")"; mkdir -p -- "$_d" && chmod 700 -- "$_d" && cat > "$_p" && chmod 600 -- "$_p" && printf '%%s\t%%s\n' "$(wc -c < "$_p" | tr -d ' ')" "$_p"`, ShellQuote(remotePath), shellExpandRemotePath("_p", `"$HOME"`))
+		script = fmt.Sprintf(`_p=%s; %s; _d="$(dirname -- "$_p")"; mkdir -p -- "$_d" && chmod 700 "$_d" && cat > "$_p" && chmod 600 "$_p" && printf '%%s\t%%s\n' "$(wc -c < "$_p" | tr -d ' ')" "$_p"`, ShellQuote(remotePath), shellExpandRemotePath("_p", `"$HOME"`))
 	}
 	out, err := runSSHStdin(ctx, h, controlPath, script, bytes.NewReader(req.GetData()))
 	if err != nil {
