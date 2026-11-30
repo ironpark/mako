@@ -407,7 +407,7 @@ type headLookup struct {
 // refs/heads/main on the base remote; querying the local branch first prevents
 // that base upstream from hiding the worktree branch's own pull request, while
 // still supporting renamed local branches tracking another remote branch.
-func branchHeadLookups(root, branch, baseOwner string, remoteOwner func(root, remote string, push bool) string) []headLookup {
+func branchHeadLookups(root, branch, baseOwner string, remoteRepo func(root, remote string, push bool) string) []headLookup {
 	merge := gitstat.Config(root, "branch", branch, "merge")
 	mergeBranch, hasMergeBranch := strings.CutPrefix(merge, "refs/heads/")
 	pushRemote := cmp.Or(
@@ -415,8 +415,10 @@ func branchHeadLookups(root, branch, baseOwner string, remoteOwner func(root, re
 		gitstat.Config(root, "remote", "", "pushDefault"),
 	)
 	mergeRemote := gitstat.Config(root, "branch", branch, "remote")
-	pushOwner := remoteOwner(root, pushRemote, true)
-	mergeOwner := remoteOwner(root, mergeRemote, false)
+	pushRepo := remoteRepo(root, pushRemote, true)
+	mergeRepo := remoteRepo(root, mergeRemote, false)
+	pushOwner := repoOwner(pushRepo)
+	mergeOwner := repoOwner(mergeRepo)
 
 	var out []headLookup
 	add := func(head, owner string) {
@@ -439,7 +441,7 @@ func branchHeadLookups(root, branch, baseOwner string, remoteOwner func(root, re
 		add(branch, pushOwner)
 		// Preserve the tracked fork branch fallback when pushDefault/pushRemote
 		// points at the same fork and a renamed local branch has no PR yet.
-		if useMergeBranch && mergeOwner != "" && strings.EqualFold(mergeOwner, pushOwner) {
+		if useMergeBranch && mergeOwner != "" && (mergeRemote == pushRemote || (mergeRepo != "" && strings.EqualFold(mergeRepo, pushRepo))) {
 			add(mergeBranch, mergeOwner)
 		}
 	case !hasMergeBranch || mergeBranch == "" || mergeBranch == branch:
@@ -454,9 +456,10 @@ func branchHeadLookups(root, branch, baseOwner string, remoteOwner func(root, re
 		// that already has a local remote-tracking ref on that fork queries
 		// its own branch on that fork first so the parent branch's PR does
 		// not shadow it; an unpushed renamed local branch (or one tracked
-		// only on the base repo) still queries the tracked fork branch first.
+		// only on the base repo or a different repository) still queries the
+		// tracked fork branch first.
 		trackedOnFork := slices.ContainsFunc(gitstat.RemoteTrackingRemotes(root, branch), func(r string) bool {
-			return r == mergeRemote || strings.EqualFold(remoteOwner(root, r, false), mergeOwner)
+			return r == mergeRemote || (mergeRepo != "" && strings.EqualFold(remoteRepo(root, r, false), mergeRepo))
 		})
 		if trackedOnFork {
 			add(branch, mergeOwner)
@@ -547,12 +550,19 @@ func remoteConfigURL(root, remote string, push bool) string {
 	return gitstat.Config(root, "remote", remote, "pushurl")
 }
 
-func gitHubRemoteOwner(root, remote string, push bool) string {
-	u := remoteConfigURL(root, remote, push)
-	if o, _, ok := ownerRepo(gitHubRepo(u)); ok {
+func repoOwner(full string) string {
+	if o, _, ok := ownerRepo(full); ok {
 		return o
 	}
 	return ""
+}
+
+func gitHubRemoteRepo(root, remote string, push bool) string {
+	return gitHubRepo(remoteConfigURL(root, remote, push))
+}
+
+func gitHubRemoteOwner(root, remote string, push bool) string {
+	return repoOwner(gitHubRemoteRepo(root, remote, push))
 }
 
 func hasOwner(owners []string, login string) bool {
@@ -649,7 +659,7 @@ func (g *github) branchPRsFor(ctx context.Context, root, branch string, all bool
 		return &it, linked, nil
 	}
 
-	lookups := branchHeadLookups(root, branch, g.owner, gitHubRemoteOwner)
+	lookups := branchHeadLookups(root, branch, g.owner, gitHubRemoteRepo)
 
 	var forkOwners []string
 	forkOwnersLoaded := false

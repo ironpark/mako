@@ -24,11 +24,12 @@ const (
 // its HEAD file alone so it is cheap to ask for often: the short hash when
 // HEAD is detached, "" outside a repository.
 func Branch(dir string) string {
-	gitDir, _, _, ok := trustedGitDirs(dir)
+	tg, ok := trustedGitDirs(dir)
 	if !ok {
 		return ""
 	}
-	return branchOf(gitDir)
+	defer tg.close()
+	return branchOfRoot(tg.gitRoot)
 }
 
 // Head is the branch checked out where dir is, as Branch says, its
@@ -37,9 +38,10 @@ func Branch(dir string) string {
 // the repository it names, "github.com/ironpark/mako", finding the
 // repository once. All are "" outside a repository.
 func Head(dir string) (branch, repo, owner, remote string) {
-	if gitDir, common, top, ok := trustedGitDirs(dir); ok {
-		url := originURL(common)
-		return branchOf(gitDir), repoOf(gitDir, common, top), urlOwner(url), urlRemote(url)
+	if tg, ok := trustedGitDirs(dir); ok {
+		defer tg.close()
+		url := originURLRoot(tg.commonRoot)
+		return branchOfRoot(tg.gitRoot), tg.repo(), urlOwner(url), urlRemote(url)
 	}
 	gitDir, top := findGitDir(dir)
 	if gitDir == "" {
@@ -48,12 +50,12 @@ func Head(dir string) (branch, repo, owner, remote string) {
 	return "", repoOf(gitDir, commonDir(gitDir), top), "", ""
 }
 
-// branchOf is Branch for the git directory gitDir, "" for none.
-func branchOf(gitDir string) string {
-	if gitDir == "" {
+// branchOfRoot is Branch for an opened git directory root, "" for none.
+func branchOfRoot(gitRoot *os.Root) string {
+	if gitRoot == nil {
 		return ""
 	}
-	b, err := readRegularInDir(gitDir, "HEAD", maxGitPointerBytes)
+	b, err := readRegularInRoot(gitRoot, "HEAD", maxGitPointerBytes)
 	if err != nil {
 		return ""
 	}
@@ -89,14 +91,15 @@ func Repo(dir string) string {
 // "" outside a repository or when a linked work tree is not registered by its
 // common repository. Links in it are resolved, as Repo does.
 func WorkTreeRoot(dir string) string {
-	_, _, top, ok := trustedGitDirs(dir)
+	tg, ok := trustedGitDirs(dir)
 	if !ok {
 		return ""
 	}
-	if real, err := filepath.EvalSymlinks(top); err == nil {
+	defer tg.close()
+	if real, err := filepath.EvalSymlinks(tg.top); err == nil {
 		return real
 	}
-	return top
+	return tg.top
 }
 
 // WorkTree is the top of the work tree dir is in, linked or not, and the
@@ -115,6 +118,14 @@ func WorkTree(dir string) (top, repo string) {
 // name; "" without a remote.
 func originURL(common string) string {
 	cfg := configAt(common)
+	if cfg == nil {
+		return ""
+	}
+	return fetchURL(cfg)
+}
+
+func originURLRoot(commonRoot *os.Root) string {
+	cfg := configInRoot(commonRoot, "config")
 	if cfg == nil {
 		return ""
 	}
@@ -331,11 +342,83 @@ func parseGitDirPointer(b []byte, top string) (string, bool) {
 	return filepath.Clean(to), true
 }
 
-// readCommonDir reads gitDir/commondir as a bounded regular file confined to
-// gitDir. Missing commondir returns (gitDir, false, true); an invalid,
+// trustedGit holds verified, confined *os.Root handles for a repository's git
+// directory and common git directory so subsequent metadata reads stay pinned
+// to the verified directories without reopening by path.
+type trustedGit struct {
+	gitDir     string
+	common     string
+	top        string
+	gitRoot    *os.Root
+	commonRoot *os.Root
+}
+
+func (g *trustedGit) close() {
+	if g == nil {
+		return
+	}
+	if g.gitRoot != nil {
+		_ = g.gitRoot.Close()
+	}
+	if g.commonRoot != nil && g.commonRoot != g.gitRoot {
+		_ = g.commonRoot.Close()
+	}
+	g.gitRoot = nil
+	g.commonRoot = nil
+}
+
+func (g *trustedGit) repo() string {
+	top := g.top
+	if g.common != g.gitDir && filepath.Base(g.common) == ".git" {
+		top = filepath.Dir(g.common)
+	}
+	if real, err := filepath.EvalSymlinks(top); err == nil {
+		return real
+	}
+	return top
+}
+
+// openTrustedDirRoot verifies p is a non-symlink directory, resolves its
+// canonical path, opens an *os.Root on that canonical path, and verifies the
+// opened root handle matches the canonical directory identity.
+func openTrustedDirRoot(p string, expect os.FileInfo) (string, *os.Root, os.FileInfo, error) {
+	lfi := expect
+	if lfi == nil {
+		var err error
+		lfi, err = os.Lstat(p)
+		if err != nil {
+			return "", nil, nil, err
+		}
+	}
+	if lfi.Mode()&os.ModeSymlink != 0 || !lfi.IsDir() {
+		return "", nil, nil, os.ErrInvalid
+	}
+	canon, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	canon = filepath.Clean(canon)
+	cfi, err := os.Lstat(canon)
+	if err != nil || cfi.Mode()&os.ModeSymlink != 0 || !cfi.IsDir() || !os.SameFile(lfi, cfi) {
+		return "", nil, nil, os.ErrInvalid
+	}
+	root, err := os.OpenRoot(canon)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	rfi, err := root.Stat(".")
+	if err != nil || !rfi.IsDir() || !os.SameFile(cfi, rfi) {
+		_ = root.Close()
+		return "", nil, nil, os.ErrInvalid
+	}
+	return canon, root, rfi, nil
+}
+
+// readCommonDirRoot reads gitRoot/commondir as a bounded regular file confined
+// to gitRoot. Missing commondir returns (gitDir, false, true); an invalid,
 // symlinked, special, empty, or oversized commondir returns ok=false.
-func readCommonDir(gitDir string) (common string, hasCommon bool, ok bool) {
-	b, err := readRegularInDir(gitDir, "commondir", maxGitPointerBytes)
+func readCommonDirRoot(gitRoot *os.Root, gitDir string) (common string, hasCommon bool, ok bool) {
+	b, err := readRegularInRoot(gitRoot, "commondir", maxGitPointerBytes)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return gitDir, false, true
@@ -352,15 +435,15 @@ func readCommonDir(gitDir string) (common string, hasCommon bool, ok bool) {
 	return filepath.Clean(c), true, true
 }
 
-// trustedGitDirs resolves the canonical git directory, canonical common git
-// directory, and work tree top for dir. A symlinked .git, a .git folder with
-// an external or invalid commondir, or a .git file that is neither a
-// registered linked worktree nor a submodule pointing back to top is rejected
-// so a crafted .git or commondir file cannot redirect reads into another
-// repository.
-func trustedGitDirs(dir string) (gitDir, common, top string, ok bool) {
+// trustedGitDirs resolves and opens verified *os.Root handles for the
+// canonical git directory and canonical common git directory of dir. A
+// symlinked .git, a .git folder with an external or invalid commondir, or a
+// .git file that is neither a registered linked worktree nor a submodule
+// pointing back to top is rejected so a crafted .git or commondir file cannot
+// redirect reads into another repository.
+func trustedGitDirs(dir string) (*trustedGit, bool) {
 	if dir == "" {
-		return "", "", "", false
+		return nil, false
 	}
 	for cur := filepath.Clean(dir); cur != ""; {
 		p := filepath.Join(cur, ".git")
@@ -369,88 +452,89 @@ func trustedGitDirs(dir string) (gitDir, common, top string, ok bool) {
 			if errors.Is(err, os.ErrNotExist) {
 				up := filepath.Dir(cur)
 				if up == cur {
-					return "", "", "", false
+					return nil, false
 				}
 				cur = up
 				continue
 			}
-			return "", "", "", false
+			return nil, false
 		}
 		if fi.Mode()&os.ModeSymlink != 0 {
-			return "", "", "", false
+			return nil, false
 		}
 		if fi.IsDir() {
-			canon, err := filepath.EvalSymlinks(p)
+			canon, root, _, err := openTrustedDirRoot(p, fi)
 			if err != nil {
-				return "", "", "", false
+				return nil, false
 			}
-			c, hasCommon, ok := readCommonDir(canon)
+			c, hasCommon, ok := readCommonDirRoot(root, canon)
 			if !ok {
-				return "", "", "", false
+				_ = root.Close()
+				return nil, false
 			}
-			if hasCommon && filepath.Clean(c) != filepath.Clean(canon) {
-				return "", "", "", false
+			if hasCommon && filepath.Clean(c) != canon {
+				_ = root.Close()
+				return nil, false
 			}
-			return canon, canon, cur, true
+			return &trustedGit{gitDir: canon, common: canon, top: cur, gitRoot: root, commonRoot: root}, true
 		}
 		if !fi.Mode().IsRegular() {
-			return "", "", "", false
+			return nil, false
 		}
 		b, err := readRegularInDir(cur, ".git", maxGitPointerBytes)
 		if err != nil {
-			return "", "", "", false
+			return nil, false
 		}
 		target, ok := parseGitDirPointer(b, cur)
 		if !ok {
-			return "", "", "", false
+			return nil, false
 		}
-		gdi, err := os.Lstat(target)
-		if err != nil || gdi.Mode()&os.ModeSymlink != 0 || !gdi.IsDir() {
-			return "", "", "", false
-		}
-		canonGitDir, err := filepath.EvalSymlinks(target)
+		canonGitDir, gitRoot, gitInfo, err := openTrustedDirRoot(target, nil)
 		if err != nil {
-			return "", "", "", false
+			return nil, false
 		}
-		rawCommon, hasCommon, ok := readCommonDir(canonGitDir)
+		rawCommon, hasCommon, ok := readCommonDirRoot(gitRoot, canonGitDir)
 		if !ok {
-			return "", "", "", false
+			_ = gitRoot.Close()
+			return nil, false
 		}
 		if !hasCommon {
-			if !registeredSubmodule(canonGitDir, cur) {
-				return "", "", "", false
+			if !registeredSubmoduleRoot(gitRoot, canonGitDir, cur) {
+				_ = gitRoot.Close()
+				return nil, false
 			}
-			return canonGitDir, canonGitDir, cur, true
+			return &trustedGit{gitDir: canonGitDir, common: canonGitDir, top: cur, gitRoot: gitRoot, commonRoot: gitRoot}, true
 		}
-		cdi, err := os.Lstat(rawCommon)
-		if err != nil || cdi.Mode()&os.ModeSymlink != 0 || !cdi.IsDir() {
-			return "", "", "", false
-		}
-		canonCommon, err := filepath.EvalSymlinks(rawCommon)
+		canonCommon, commonRoot, commonInfo, err := openTrustedDirRoot(rawCommon, nil)
 		if err != nil {
-			return "", "", "", false
+			_ = gitRoot.Close()
+			return nil, false
 		}
-		if filepath.Clean(canonCommon) == filepath.Clean(canonGitDir) {
-			if !registeredSubmodule(canonGitDir, cur) {
-				return "", "", "", false
+		if canonCommon == canonGitDir || os.SameFile(gitInfo, commonInfo) {
+			_ = commonRoot.Close()
+			if !registeredSubmoduleRoot(gitRoot, canonGitDir, cur) {
+				_ = gitRoot.Close()
+				return nil, false
 			}
-			return canonGitDir, canonCommon, cur, true
+			return &trustedGit{gitDir: canonGitDir, common: canonGitDir, top: cur, gitRoot: gitRoot, commonRoot: gitRoot}, true
 		}
-		if !registered(canonGitDir, canonCommon, cur) {
-			return "", "", "", false
+		if !registeredRoots(gitRoot, commonRoot, canonGitDir, cur) {
+			_ = commonRoot.Close()
+			_ = gitRoot.Close()
+			return nil, false
 		}
-		return canonGitDir, canonCommon, cur, true
+		return &trustedGit{gitDir: canonGitDir, common: canonCommon, top: cur, gitRoot: gitRoot, commonRoot: commonRoot}, true
 	}
-	return "", "", "", false
+	return nil, false
 }
 
-// registeredSubmodule reports whether the canonical gitDir is a real git
-// directory whose own non-symlink config names top back via core.worktree, as
-// git submodule records one. Resolving relative core.worktree against the
-// canonical gitDir prevents a symlinked ancestor from collapsing ".." into an
-// attacker-controlled worktree.
-func registeredSubmodule(canonGitDir, top string) bool {
-	b, err := readRegularInDir(canonGitDir, "config", maxGitConfigBytes)
+// registeredSubmoduleRoot reports whether gitRoot (opened at canonGitDir) is a
+// real git directory whose own non-symlink config names top back via
+// core.worktree, as git submodule records one. Resolving relative
+// core.worktree against canonGitDir prevents a symlinked ancestor from
+// collapsing ".." into an attacker-controlled worktree.
+func registeredSubmoduleRoot(gitRoot *os.Root, canonGitDir, top string) bool {
+	b, err := readRegularInRoot(gitRoot, "config", maxGitConfigBytes)
 	if err != nil {
 		return false
 	}
@@ -471,6 +555,41 @@ func registeredSubmodule(canonGitDir, top string) bool {
 	}
 	got, err := os.Stat(wt)
 	return err == nil && os.SameFile(want, got)
+}
+
+// registeredRoots verifies linked-worktree bidirectional registration using
+// the already-opened gitRoot and commonRoot handles.
+func registeredRoots(gitRoot, commonRoot *os.Root, canonGitDir, top string) bool {
+	worktrees, err := commonRoot.Lstat("worktrees")
+	if err != nil || worktrees.Mode()&os.ModeSymlink != 0 || !worktrees.IsDir() {
+		return false
+	}
+	gitInfo, err := gitRoot.Stat(".")
+	if err != nil || !gitInfo.IsDir() {
+		return false
+	}
+	wtEntry, err := commonRoot.Lstat(filepath.Join("worktrees", filepath.Base(canonGitDir)))
+	if err != nil || wtEntry.Mode()&os.ModeSymlink != 0 || !wtEntry.IsDir() || !os.SameFile(wtEntry, gitInfo) {
+		return false
+	}
+	b, err := readRegularInRoot(gitRoot, "gitdir", maxGitPointerBytes)
+	if err != nil {
+		return false
+	}
+	back := strings.TrimSpace(string(b))
+	if back == "" {
+		return false
+	}
+	if !filepath.IsAbs(back) {
+		// As git writes it with worktree.useRelativePaths: from gitDir.
+		back = filepath.Join(canonGitDir, back)
+	}
+	want, err := os.Lstat(filepath.Join(top, ".git"))
+	if err != nil || want.Mode()&os.ModeSymlink != 0 || !want.Mode().IsRegular() {
+		return false
+	}
+	got, err := os.Lstat(back)
+	return err == nil && got.Mode()&os.ModeSymlink == 0 && got.Mode().IsRegular() && os.SameFile(want, got)
 }
 
 // registered reports whether the repository whose git directory is common

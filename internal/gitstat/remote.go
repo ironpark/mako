@@ -28,11 +28,12 @@ type RemoteURL struct {
 
 // readConfig is the config of the repository dir is in, nil outside one.
 func readConfig(dir string) *config.Config {
-	_, common, _, ok := trustedGitDirs(dir)
+	tg, ok := trustedGitDirs(dir)
 	if !ok {
 		return nil
 	}
-	return configAt(common)
+	defer tg.close()
+	return configInRoot(tg.commonRoot, "config")
 }
 
 // configAt is the config of the git directory common, nil without one.
@@ -45,6 +46,17 @@ func configAt(common string) *config.Config {
 
 func configInDir(dir, name string) *config.Config {
 	b, err := readRegularInDir(dir, name, maxGitConfigBytes)
+	if err != nil {
+		return nil
+	}
+	return parseConfigBytes(b)
+}
+
+func configInRoot(root *os.Root, name string) *config.Config {
+	if root == nil {
+		return nil
+	}
+	b, err := readRegularInRoot(root, name, maxGitConfigBytes)
 	if err != nil {
 		return nil
 	}
@@ -145,16 +157,17 @@ func RemoteURLs(dir string) []RemoteURL {
 // section.subsection.key: "" when it is unset. When extensions.worktreeConfig
 // is enabled, a worktree's config.worktree overrides the shared config.
 func Config(dir, section, subsection, key string) string {
-	gitDir, common, _, ok := trustedGitDirs(dir)
+	tg, ok := trustedGitDirs(dir)
 	if !ok {
 		return ""
 	}
-	cfg := configAt(common)
+	defer tg.close()
+	cfg := configInRoot(tg.commonRoot, "config")
 	if cfg == nil {
 		return ""
 	}
 	if strings.EqualFold(rawConfigValue(cfg, "extensions", "", "worktreeConfig"), "true") {
-		if wtCfg := configInDir(gitDir, "config.worktree"); wtCfg != nil {
+		if wtCfg := configInRoot(tg.gitRoot, "config.worktree"); wtCfg != nil {
 			if v := rawConfigValue(wtCfg, section, subsection, key); v != "" {
 				return v
 			}
@@ -181,11 +194,12 @@ func RemoteDefaultBranch(dir, remote string) string {
 	if remote == "" || remote == "." || strings.ContainsAny(remote, `:\`) || strings.HasPrefix(remote, "/") || strings.Contains(remote, "..") {
 		return ""
 	}
-	_, common, _, ok := trustedGitDirs(dir)
+	tg, ok := trustedGitDirs(dir)
 	if !ok {
 		return ""
 	}
-	b, err := readRegularInDir(common, path.Join("refs/remotes", remote, "HEAD"), maxGitPointerBytes)
+	defer tg.close()
+	b, err := readRegularInRoot(tg.commonRoot, path.Join("refs/remotes", remote, "HEAD"), maxGitPointerBytes)
 	if err != nil {
 		return ""
 	}
@@ -208,15 +222,12 @@ func RemoteTrackingRemotes(dir, branch string) []string {
 	if branch == "" || strings.HasPrefix(branch, "/") || strings.Contains(branch, "..") || strings.Contains(branch, `\`) {
 		return nil
 	}
-	_, common, _, ok := trustedGitDirs(dir)
+	tg, ok := trustedGitDirs(dir)
 	if !ok {
 		return nil
 	}
-	root, err := os.OpenRoot(common)
-	if err != nil {
-		return nil
-	}
-	defer root.Close()
+	defer tg.close()
+	root := tg.commonRoot
 
 	seen := map[string]bool{}
 

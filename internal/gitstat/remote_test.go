@@ -658,3 +658,62 @@ func TestUntrustedGitPointersBlockedInConfigAndRefs(t *testing.T) {
 		}
 	}
 }
+
+// trustedGitDirs retains opened *os.Root handles pinned to the verified
+// directories so subsequent metadata reads do not reopen by path, and close()
+// safely handles shared handles (gitRoot == commonRoot) as well as distinct
+// linked-worktree handles.
+func TestTrustedGitDirsRetainsOpenedRoots(t *testing.T) {
+	root, run := cliRepo(t)
+	write(t, root, "a.txt", "a\n")
+	run("add", "a.txt")
+	run("commit", "-q", "-m", "init")
+	run("remote", "add", "origin", "https://github.com/octocat/Original.git")
+
+	linked := filepath.Join(t.TempDir(), "linked")
+	run("worktree", "add", "-q", "-b", "feat/pinned", linked)
+
+	// Linked worktree gets distinct gitRoot and commonRoot handles.
+	tgLinked, ok := trustedGitDirs(linked)
+	if !ok {
+		t.Fatal("trustedGitDirs(linked) = false")
+	}
+	if tgLinked.gitRoot == nil || tgLinked.commonRoot == nil || tgLinked.gitRoot == tgLinked.commonRoot {
+		tgLinked.close()
+		t.Fatalf("linked handles = (%v, %v), want two distinct roots", tgLinked.gitRoot, tgLinked.commonRoot)
+	}
+	if got := branchOfRoot(tgLinked.gitRoot); got != "feat/pinned" {
+		tgLinked.close()
+		t.Fatalf("branchOfRoot(linked) = %q, want feat/pinned", got)
+	}
+	if got := originURLRoot(tgLinked.commonRoot); got != "https://github.com/octocat/Original.git" {
+		tgLinked.close()
+		t.Fatalf("originURLRoot(linked) = %q", got)
+	}
+	tgLinked.close()
+	tgLinked.close() // idempotent
+
+	// Main worktree shares gitRoot == commonRoot; close() must not double-close,
+	// and reads through the retained handle remain pinned even if .git is swapped.
+	tgMain, ok := trustedGitDirs(root)
+	if !ok {
+		t.Fatal("trustedGitDirs(main) = false")
+	}
+	defer tgMain.close()
+	if tgMain.gitRoot == nil || tgMain.gitRoot != tgMain.commonRoot {
+		t.Fatalf("main handles = (%v, %v), want identical shared root", tgMain.gitRoot, tgMain.commonRoot)
+	}
+	moved := filepath.Join(t.TempDir(), "moved-git")
+	if err := os.Rename(filepath.Join(root, ".git"), moved); err != nil {
+		t.Fatalf("rename .git: %v", err)
+	}
+	write(t, root, ".git/HEAD", "ref: refs/heads/swapped\n")
+	write(t, root, ".git/config", "[remote \"origin\"]\n\turl = https://github.com/evil/Swapped.git\n")
+
+	if got := branchOfRoot(tgMain.gitRoot); got != "main" {
+		t.Fatalf("branchOfRoot after path swap = %q, want main", got)
+	}
+	if got := originURLRoot(tgMain.commonRoot); got != "https://github.com/octocat/Original.git" {
+		t.Fatalf("originURLRoot after path swap = %q, want original URL", got)
+	}
+}

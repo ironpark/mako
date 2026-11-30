@@ -151,17 +151,23 @@ func call(ctx context.Context, method, u, tok string, body any) ([]byte, error) 
 
 // callStatus is call, saying too the status the API answered with.
 func callStatus(ctx context.Context, method, u, tok string, body any) ([]byte, int, error) {
+	out, status, _, err := callResponse(ctx, method, u, tok, body)
+	return out, status, err
+}
+
+// callResponse is callStatus, returning the response headers as well.
+func callResponse(ctx context.Context, method, u, tok string, body any) ([]byte, int, http.Header, error) {
 	var in io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
-			return nil, 0, err
+			return nil, 0, nil, err
 		}
 		in = bytes.NewReader(b)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u, in)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
@@ -172,30 +178,35 @@ func callStatus(ctx context.Context, method, u, tok string, body any) ([]byte, i
 	}
 	resp, err := hostClient.Do(req)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 	defer resp.Body.Close()
 	out, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 	if resp.StatusCode >= 300 {
 		var e struct {
 			Message string `json:"message"`
 		}
 		_ = json.Unmarshal(out, &e)
-		return nil, resp.StatusCode, fmt.Errorf("%s answered %s: %s", req.URL.Host, resp.Status, cmp.Or(e.Message, strings.TrimSpace(string(out))))
+		return nil, resp.StatusCode, resp.Header, fmt.Errorf("%s answered %s: %s", req.URL.Host, resp.Status, cmp.Or(e.Message, strings.TrimSpace(string(out))))
 	}
-	return out, resp.StatusCode, nil
+	return out, resp.StatusCode, resp.Header, nil
 }
 
 // api makes a request of the repository's API, at path under it.
 func (g *gitea) api(ctx context.Context, method, path string, body, v any) error {
-	out, err := call(ctx, method, g.apiURL(path), token(ctx, g.host), body)
+	_, err := g.apiWithHeaders(ctx, method, path, body, v)
+	return err
+}
+
+func (g *gitea) apiWithHeaders(ctx context.Context, method, path string, body, v any) (http.Header, error) {
+	out, _, hdr, err := callResponse(ctx, method, g.apiURL(path), token(ctx, g.host), body)
 	if err != nil || v == nil {
-		return err
+		return hdr, err
 	}
-	return json.Unmarshal(out, v)
+	return hdr, json.Unmarshal(out, v)
 }
 
 func (g *gitea) apiURL(path string) string {
@@ -332,11 +343,35 @@ func (g *gitea) list(ctx context.Context, r *protocol.ForgeList) (*protocol.Forg
 			return nil, err
 		}
 		if branch != "" && (r.GetCurrent() || r.GetAllPrs()) {
+			out.BranchMatched = true
+			if r.GetRoot() != "" {
+				if n, ok := pullRef(gitstat.Config(r.GetRoot(), "branch", branch, "merge")); ok {
+					var pr gPR
+					if err := g.api(ctx, http.MethodGet, fmt.Sprintf("/pulls/%d", n), nil, &pr); err != nil {
+						return nil, err
+					}
+					if !r.GetAllPrs() {
+						out.Items = append(out.Items, g.prItem(pr))
+						break
+					}
+					var others []*protocol.ForgeItem
+					if pr.Head.Ref != "" {
+						prs, err := g.fetchBranchPRs(ctx, r.GetOrder())
+						if err != nil {
+							return nil, err
+						}
+						for _, cand := range g.pullRefSiblings(pr, prs) {
+							others = append(others, g.prItem(cand))
+						}
+					}
+					out.Items = branchPRList(g.prItem(pr), others, r.GetMax())
+					break
+				}
+			}
 			prs, err := g.fetchBranchPRs(ctx, r.GetOrder())
 			if err != nil {
 				return nil, err
 			}
-			out.BranchMatched = true
 			p, linked, ok := g.matchBranchPRs(r.GetRoot(), branch, prs, r.GetAllPrs())
 			switch {
 			case !ok:
@@ -351,14 +386,21 @@ func (g *gitea) list(ctx context.Context, r *protocol.ForgeList) (*protocol.Forg
 			}
 			break
 		}
+		if branch != "" {
+			state = "all" // the branch's, whatever became of it
+		}
 		var prs []gPR
 		if err := g.api(ctx, http.MethodGet, pullsPath(r.GetOrder(), state, limit), nil, &prs); err != nil {
 			return nil, err
 		}
 		for _, p := range prs {
-			if branch == "" || p.Head.Ref == branch {
+			// The branch's own, not a fork's of the same name.
+			if branch == "" || p.Head.Ref == branch && g.own(p) {
 				out.Items = append(out.Items, g.prItem(p))
 			}
+		}
+		if branch != "" && len(out.Items) > 1 {
+			out.Items = out.Items[:1]
 		}
 	case protocol.ForgeIssue:
 		state, err := listState(r.GetState())
@@ -625,7 +667,7 @@ func (g *gitea) own(p gPR) bool {
 	return strings.EqualFold(p.Head.Repo.FullName, g.owner+"/"+g.repo)
 }
 
-func (g *gitea) urlOwner(rawURL string) string {
+func (g *gitea) urlRepo(rawURL string) string {
 	host, path := gitstat.RepoPath(rawURL)
 	if httpHost := gitstat.HTTPSHost(rawURL); httpHost != "" {
 		host = httpHost
@@ -633,20 +675,56 @@ func (g *gitea) urlOwner(rawURL string) string {
 	if !strings.EqualFold(host, g.host) {
 		return ""
 	}
-	if o, _, ok := ownerRepo(path); ok {
-		return o
+	if _, _, ok := ownerRepo(path); ok {
+		return path
 	}
 	return ""
 }
 
+func (g *gitea) urlOwner(rawURL string) string {
+	return repoOwner(g.urlRepo(rawURL))
+}
+
+func (g *gitea) remoteRepo(root, remote string, push bool) string {
+	return g.urlRepo(remoteConfigURL(root, remote, push))
+}
+
 func (g *gitea) remoteOwner(root, remote string, push bool) string {
-	return g.urlOwner(remoteConfigURL(root, remote, push))
+	return repoOwner(g.remoteRepo(root, remote, push))
 }
 
 const (
 	giteaBranchPRPageSize = 50
 	giteaMaxBranchPRPages = 4
 )
+
+func linkHeaderHasNext(values []string) (present, hasNext bool) {
+	for _, raw := range values {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		present = true
+		for part := range strings.SplitSeq(raw, ",") {
+			_, params, ok := strings.Cut(part, ">")
+			if !ok {
+				continue
+			}
+			for param := range strings.SplitSeq(params, ";") {
+				k, v, ok := strings.Cut(strings.TrimSpace(param), "=")
+				if !ok || !strings.EqualFold(strings.TrimSpace(k), "rel") {
+					continue
+				}
+				v = strings.Trim(strings.TrimSpace(v), `"`)
+				for tok := range strings.FieldsSeq(v) {
+					if strings.EqualFold(tok, "next") {
+						return true, true
+					}
+				}
+			}
+		}
+	}
+	return present, false
+}
 
 func (g *gitea) fetchBranchPRs(ctx context.Context, order string) ([]gPR, error) {
 	var all []gPR
@@ -657,15 +735,44 @@ func (g *gitea) fetchBranchPRs(ctx context.Context, order string) ([]gPR, error)
 		if page > 1 {
 			p += "&page=" + strconv.Itoa(page)
 		}
-		if err := g.api(ctx, http.MethodGet, p, nil, &batch); err != nil {
+		hdr, err := g.apiWithHeaders(ctx, http.MethodGet, p, nil, &batch)
+		if err != nil {
 			return nil, err
 		}
+		if len(batch) == 0 {
+			break
+		}
 		all = append(all, batch...)
-		if len(batch) < giteaBranchPRPageSize {
+		if hasLink, hasNext := linkHeaderHasNext(hdr.Values("Link")); hasLink && !hasNext {
 			break
 		}
 	}
 	return all, nil
+}
+
+func (g *gitea) pullRefSiblings(primary gPR, prs []gPR) []gPR {
+	if primary.Head.Ref == "" {
+		return nil
+	}
+	headOwner := func(p gPR) string {
+		if o, _, ok := ownerRepo(p.Head.Repo.FullName); ok {
+			return o
+		}
+		return ""
+	}
+	ownP := g.own(primary)
+	ownerP := headOwner(primary)
+	var linked []gPR
+	for _, cand := range prs {
+		if cand.Head.Ref != primary.Head.Ref || g.own(cand) != ownP {
+			continue
+		}
+		if !ownP && (ownerP == "" || !strings.EqualFold(headOwner(cand), ownerP)) {
+			continue
+		}
+		linked = append(linked, cand)
+	}
+	return linked
 }
 
 // matchBranchPRs is the pull request of branch among prs: the one of its
@@ -702,23 +809,13 @@ func (g *gitea) matchBranchPRs(root, branch string, prs []gPR, all bool) (gPR, [
 				continue
 			}
 			var linked []gPR
-			if all && p.Head.Ref != "" {
-				ownP := g.own(p)
-				ownerP := headOwner(p)
-				for _, cand := range prs {
-					if cand.Head.Ref != p.Head.Ref || g.own(cand) != ownP {
-						continue
-					}
-					if !ownP && (ownerP == "" || !strings.EqualFold(headOwner(cand), ownerP)) {
-						continue
-					}
-					linked = append(linked, cand)
-				}
+			if all {
+				linked = g.pullRefSiblings(p, prs)
 			}
 			return p, linked, true
 		}
 	}
-	lookups := branchHeadLookups(root, branch, g.owner, g.remoteOwner)
+	lookups := branchHeadLookups(root, branch, g.owner, g.remoteRepo)
 
 	var forkOwners []string
 	for _, u := range gitstat.RemoteURLs(root) {

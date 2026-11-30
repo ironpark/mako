@@ -561,4 +561,75 @@ export default JSON.stringify({
 	if got != want {
 		t.Fatalf("refresh results = %s, want %s", got, want)
 	}
+
+	// Verify the Go host itself immediately schedules the 15s refresh after the
+	// initial load() discovers pending branch checks with Auto-fix off and no
+	// external event, and clears it back to 0 once checks finish.
+	repoPath := "/tmp/pending-refresh-host-repo"
+	fg := &fakeGitScenarioHost{
+		status: &protocol.GitChanges{Root: repoPath, Branch: "feat/pending", Branches: []string{"main", "feat/pending"}},
+		history: &protocol.GitHistory{
+			Current: "sha2222", Fingerprint: "fp-pending-1",
+			Commits: []*protocol.GitCommit{{Hash: "sha2222", Author: "Ada", Subject: "Pending check"}},
+		},
+	}
+	ff := &fakeMultiPRForgeHost{
+		branch: &plugin.ForgeBranch{
+			Forge: "github", HasPR: true, PRNumber: 42, PRTitle: "Primary", PRState: "OPEN", PRChecks: "success",
+			PRs: []plugin.ForgeBranchPR{
+				{Number: 42, Title: "Primary", State: "OPEN", Checks: "success", Base: "main", Head: "feat/pending"},
+				{Number: 45, Title: "Secondary", State: "OPEN", Checks: "pending", Base: "release", Head: "feat/pending"},
+			},
+		},
+		details: map[int32]*plugin.ForgePRDetail{},
+	}
+	base := t.TempDir()
+	dir := filepath.Join(base, "plugins")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logs := &syncBuffer{}
+	m := plugin.New(plugin.Config{
+		Dir: dir, DataDir: filepath.Join(base, "plugin-data"), Poll: 50 * time.Millisecond,
+		Log:     slog.New(slog.NewTextHandler(io.MultiWriter(logs), &slog.HandlerOptions{Level: slog.LevelDebug})),
+		Limits:  plugin.Limits{CPU: 10 * time.Second, Wall: 20 * time.Second, Memory: 32 << 20, Updates: 20 * time.Millisecond},
+		Bundled: builtin.FS, Git: fg, Forge: ff,
+	})
+	hostCtx, cancel := context.WithCancel(context.Background())
+	doneCh := make(chan struct{})
+	go func() { defer close(doneCh); m.Run(hostCtx) }()
+	t.Cleanup(func() {
+		cancel()
+		<-doneCh
+		if t.Failed() {
+			t.Logf("plugin manager log:\n%s", logs.String())
+		}
+	})
+	r := &testRig{t: t, m: m, cancel: cancel, done: doneCh, logs: logs}
+	r.waitPlugin("mako-git", func(p *protocol.PluginInfo) bool {
+		return p.GetBundled() && (p.GetState() == protocol.PluginReady || p.GetState() == protocol.PluginRunning)
+	})
+
+	scope := protocol.FolderScope(protocol.LocalScopeNode, repoPath)
+	w := r.watch(scope, "en", plugin.View{Standalone: false})
+	tree := w.until("initial load with pending secondary PR", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "forge-pr-45") != nil
+	})
+	if gotRefresh := m.BlockRefresh("plugin:mako-git/panel", scope); gotRefresh != 15*time.Second {
+		t.Fatalf("Go host BlockRefresh after initial load = %v, want 15s", gotRefresh)
+	}
+
+	// Flip secondary PR checks to success and reload via refresh menu; host
+	// refresh schedule must return to 0.
+	ff.mu.Lock()
+	ff.branch.PRs[1].Checks = "success"
+	ff.mu.Unlock()
+	refreshBtn := findByKeySuffix(tree, "op-refresh")
+	if refreshBtn == nil {
+		t.Fatal("missing op-refresh button")
+	}
+	r.sendEvent(scope, refreshBtn.GetId(), protocol.UiTap, "", nil)
+	w.until("checks completed", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return m.BlockRefresh("plugin:mako-git/panel", scope) == 0
+	})
 }

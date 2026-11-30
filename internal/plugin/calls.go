@@ -203,6 +203,89 @@ func (p *plugin) showAll() {
 	}
 }
 
+// parseRefreshDuration converts a block's refresh getter output (seconds) into
+// a clamped host refresh duration (0 when periodic refresh is disabled).
+func parseRefreshDuration(raw string) time.Duration {
+	secs, _ := strconv.ParseFloat(raw, 64)
+	if secs > 0 && !math.IsInf(secs, 0) {
+		return max(time.Duration(min(secs, 86400)*float64(time.Second)), minRefresh)
+	}
+	return 0
+}
+
+// updateRefresh re-reads a block's refresh getter and updates in.refresh.
+func (p *plugin) updateRefresh(in *instance) {
+	if p.rt == nil {
+		return
+	}
+	r, err := p.invoke("refresh", false, in.id)
+	if err != nil {
+		return
+	}
+	refresh := parseRefreshDuration(r)
+	p.mu.Lock()
+	in.refresh = refresh
+	p.mu.Unlock()
+}
+
+// syncWatchedRefresh refreshes in.refresh for every watched, loaded block
+// instance so transitions triggered by handlers or loads take effect
+// immediately on the host timer.
+func (p *plugin) syncWatchedRefresh() {
+	if p.rt == nil {
+		return
+	}
+	p.mu.Lock()
+	var watched []*instance
+	for _, in := range p.inst {
+		if in.subs > 0 && in.loaded {
+			watched = append(watched, in)
+		}
+	}
+	p.mu.Unlock()
+	if len(watched) == 0 {
+		return
+	}
+	byBlock := make(map[string]time.Duration)
+	for _, in := range watched {
+		if p.rt == nil {
+			return
+		}
+		d, ok := byBlock[in.id]
+		if !ok {
+			r, err := p.invoke("refresh", false, in.id)
+			if err != nil {
+				continue
+			}
+			d = parseRefreshDuration(r)
+			byBlock[in.id] = d
+		}
+		p.mu.Lock()
+		in.refresh = d
+		p.mu.Unlock()
+	}
+}
+
+// BlockRefresh returns the periodic refresh interval currently scheduled by the
+// host for a block instance (0 when inactive or not yet loaded).
+func (m *Manager) BlockRefresh(name, scope string) time.Duration {
+	id, block, ok := splitBlock(name)
+	if !ok {
+		return 0
+	}
+	p, ok := m.plugin(id)
+	if !ok {
+		return 0
+	}
+	key := instanceKeyOf(block, scope, "")
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if in, ok := p.inst[key]; ok {
+		return in.refresh
+	}
+	return 0
+}
+
 // load runs a block instance's load hook with its ScopeContext.
 func (p *plugin) load(in *instance) {
 	p.mu.Lock()
@@ -219,14 +302,10 @@ func (p *plugin) load(in *instance) {
 			p.post(func() { p.reloadInstance(in.key) })
 		}
 	}()
+	p.mu.Lock()
 	in.loaded, in.lastLoad = true, time.Now()
-	if r, err := p.invoke("refresh", false, in.id); err == nil {
-		secs, _ := strconv.ParseFloat(r, 64)
-		in.refresh = 0
-		if secs > 0 && !math.IsInf(secs, 0) {
-			in.refresh = max(time.Duration(min(secs, 86400)*float64(time.Second)), minRefresh)
-		}
-	}
+	p.mu.Unlock()
+	p.updateRefresh(in)
 	if p.rt == nil {
 		return
 	}
@@ -240,12 +319,14 @@ func (p *plugin) load(in *instance) {
 	p.activeInstance = in.key
 	_, err := p.invoke("load", false, in.id, stateKey, ctxJSON)
 	p.activeInstance = prevInst
+	p.updateRefresh(in)
 	if err != nil {
 		p.setErr(in.key, fmt.Errorf("load: %w", err))
 		return
 	}
 	p.mu.Lock()
 	in.err = ""
+	in.lastLoad = time.Now()
 	p.mu.Unlock()
 }
 
@@ -315,6 +396,7 @@ func (p *plugin) afterCall(scopeKey string, extraKeys ...string) {
 	}
 	p.renderMatching(scopeKey, extraKeys...)
 	if len(loads) == 0 {
+		p.syncWatchedRefresh()
 		return
 	}
 	for _, in := range loads {
@@ -325,6 +407,7 @@ func (p *plugin) afterCall(scopeKey string, extraKeys ...string) {
 	}
 	if p.rt != nil {
 		p.renderMatching(scopeKey, extraKeys...)
+		p.syncWatchedRefresh()
 	}
 }
 

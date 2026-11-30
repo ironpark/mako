@@ -114,7 +114,7 @@ func TestBranchHeadLookupsUpstreamDefaultAndStackedFork(t *testing.T) {
 	if !isRemoteDefaultBranch(wtFromForkDevelop, "origin", "develop") {
 		t.Fatal("isRemoteDefaultBranch(origin, develop) = false, want true via upstream/HEAD")
 	}
-	if got, want := branchHeadLookups(wtFromForkDevelop, "feat/from-develop", "upstream-org", gitHubRemoteOwner),
+	if got, want := branchHeadLookups(wtFromForkDevelop, "feat/from-develop", "upstream-org", gitHubRemoteRepo),
 		[]headLookup{{head: "feat/from-develop", explicitOwner: ""}}; !slices.Equal(got, want) {
 		t.Fatalf("upstream/HEAD develop lookups = %+v, want %+v", got, want)
 	}
@@ -126,7 +126,7 @@ func TestBranchHeadLookupsUpstreamDefaultAndStackedFork(t *testing.T) {
 	wtStacked := filepath.Join(t.TempDir(), "wt-stacked")
 	runGit(repo, "worktree", "add", "-q", "-b", "feat/part2", wtStacked, "origin/feat/part1")
 
-	if got, want := branchHeadLookups(wtStacked, "feat/part2", "upstream-org", gitHubRemoteOwner),
+	if got, want := branchHeadLookups(wtStacked, "feat/part2", "upstream-org", gitHubRemoteRepo),
 		[]headLookup{
 			{head: "feat/part2", explicitOwner: "me"},
 			{head: "feat/part1", explicitOwner: "me"},
@@ -149,7 +149,7 @@ func TestBranchHeadLookupsUpstreamDefaultAndStackedFork(t *testing.T) {
 	if !isRemoteDefaultBranch(wtForkDevelop, "fork", "trunk") {
 		t.Fatal("isRemoteDefaultBranch(fork, trunk) = false, want true via fork/HEAD")
 	}
-	if got, want := branchHeadLookups(wtForkDevelop, "alias-dev", "upstream-org", gitHubRemoteOwner),
+	if got, want := branchHeadLookups(wtForkDevelop, "alias-dev", "upstream-org", gitHubRemoteRepo),
 		[]headLookup{
 			{head: "develop", explicitOwner: "me"},
 			{head: "alias-dev", explicitOwner: ""},
@@ -162,7 +162,7 @@ func TestBranchHeadLookupsUpstreamDefaultAndStackedFork(t *testing.T) {
 	runGit(repo, "update-ref", "refs/remotes/upstream/base-tracked-alias", headSHA)
 	wtBaseTracked := filepath.Join(t.TempDir(), "wt-base-tracked")
 	runGit(repo, "worktree", "add", "-q", "-b", "base-tracked-alias", wtBaseTracked, "origin/feat/part1")
-	if got, want := branchHeadLookups(wtBaseTracked, "base-tracked-alias", "upstream-org", gitHubRemoteOwner),
+	if got, want := branchHeadLookups(wtBaseTracked, "base-tracked-alias", "upstream-org", gitHubRemoteRepo),
 		[]headLookup{
 			{head: "feat/part1", explicitOwner: "me"},
 			{head: "base-tracked-alias", explicitOwner: ""},
@@ -173,7 +173,7 @@ func TestBranchHeadLookupsUpstreamDefaultAndStackedFork(t *testing.T) {
 	// Unpushed renamed local branch tracking origin/feat/part1 still prefers feat/part1.
 	wtRenamed := filepath.Join(t.TempDir(), "wt-renamed")
 	runGit(repo, "worktree", "add", "-q", "-b", "local-part1", wtRenamed, "origin/feat/part1")
-	if got, want := branchHeadLookups(wtRenamed, "local-part1", "upstream-org", gitHubRemoteOwner),
+	if got, want := branchHeadLookups(wtRenamed, "local-part1", "upstream-org", gitHubRemoteRepo),
 		[]headLookup{
 			{head: "feat/part1", explicitOwner: "me"},
 			{head: "local-part1", explicitOwner: ""},
@@ -187,7 +187,7 @@ func TestBranchHeadLookupsUpstreamDefaultAndStackedFork(t *testing.T) {
 	runGit(repo, "worktree", "add", "-q", "-b", "renamed-with-pushdefault", wtPushDefault, "origin/feat/part1")
 	runGit(repo, "config", "extensions.worktreeConfig", "true")
 	runGit(wtPushDefault, "config", "--worktree", "remote.pushDefault", "origin")
-	if got, want := branchHeadLookups(wtPushDefault, "renamed-with-pushdefault", "upstream-org", gitHubRemoteOwner),
+	if got, want := branchHeadLookups(wtPushDefault, "renamed-with-pushdefault", "upstream-org", gitHubRemoteRepo),
 		[]headLookup{
 			{head: "renamed-with-pushdefault", explicitOwner: "me"},
 			{head: "feat/part1", explicitOwner: "me"},
@@ -498,6 +498,7 @@ func TestBranchPRPaginationGitHubAndGitea(t *testing.T) {
 			}
 			pages = append(pages, page)
 			if page == "1" {
+				w.Header().Set("Link", `<https://example/pulls?page=2>; rel="next"`)
 				batch := make([]map[string]any, 50)
 				for i := range batch {
 					batch[i] = map[string]any{
@@ -511,6 +512,7 @@ func TestBranchPRPaginationGitHubAndGitea(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(batch)
 				return
 			}
+			w.Header().Set("Link", `<https://example/pulls?page=1>; rel="prev"`)
 			_ = json.NewEncoder(w).Encode([]map[string]any{
 				{
 					"number": 888,
@@ -548,4 +550,285 @@ func TestBranchPRPaginationGitHubAndGitea(t *testing.T) {
 			t.Fatalf("Gitea pages fetched = %v, want [1 2]", pages)
 		}
 	})
+}
+
+// Fix 3: Gitea ordinary named-branch list (branch != "" && !current && !all_prs)
+// fetches all states, filters out unrelated forks with the same branch name,
+// and returns the single best own match.
+func TestGiteaOrdinaryNamedBranchExcludesForks(t *testing.T) {
+	var gotState string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotState = r.URL.Query().Get("state")
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{
+				"number": 99,
+				"title":  "Stranger Fork PR",
+				"state":  "open",
+				"head":   map[string]any{"ref": "feat/shared", "repo": map[string]any{"full_name": "stranger/mako"}},
+				"base":   map[string]any{"ref": "main"},
+			},
+			{
+				"number": 52,
+				"title":  "Own Closed PR",
+				"state":  "closed",
+				"merged": true,
+				"head":   map[string]any{"ref": "feat/shared", "repo": map[string]any{"full_name": "upstream-org/mako"}},
+				"base":   map[string]any{"ref": "main"},
+			},
+			{
+				"number": 41,
+				"title":  "Older Own PR",
+				"state":  "closed",
+				"head":   map[string]any{"ref": "feat/shared", "repo": map[string]any{"full_name": "upstream-org/mako"}},
+				"base":   map[string]any{"ref": "release"},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	saved := hostClient.Transport
+	hostClient.Transport = srv.Client().Transport
+	t.Cleanup(func() { hostClient.Transport = saved })
+
+	host := strings.TrimPrefix(srv.URL, "https://")
+	g := &gitea{host: host, owner: "upstream-org", repo: "mako"}
+	res, err := g.list(t.Context(), &protocol.ForgeList{
+		Kind:    protocol.ForgePR,
+		Branch:  "feat/shared",
+		Current: false,
+		AllPrs:  false,
+	})
+	if err != nil {
+		t.Fatalf("gitea.list: %v", err)
+	}
+	if gotState != "all" {
+		t.Fatalf("state query = %q, want all", gotState)
+	}
+	if res.GetBranchMatched() {
+		t.Fatal("ordinary named-branch list set BranchMatched = true, want false")
+	}
+	if len(res.GetItems()) != 1 || res.GetItems()[0].GetNumber() != 52 {
+		t.Fatalf("got items %+v, want single own PR #52", res.GetItems())
+	}
+}
+
+// Fix 4a: Gitea refs/pull/N/head fetches /pulls/N directly by number so an
+// older PR absent from repo-wide list pages is still found, and when AllPrs is
+// true retains #N as primary while collecting same-owner siblings.
+func TestGiteaPullRefFetchesDirectByNumber(t *testing.T) {
+	var paths []string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		switch r.URL.Path {
+		case "/api/v1/repos/upstream-org/mako/pulls/12":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"number": 12,
+				"title":  "Old PR #12",
+				"state":  "open",
+				"head":   map[string]any{"ref": "feat/old", "repo": map[string]any{"full_name": "contrib/mako"}},
+				"base":   map[string]any{"ref": "main"},
+			})
+		case "/api/v1/repos/upstream-org/mako/pulls":
+			w.Header().Set("Link", `<https://example/pulls?page=1>; rel="first"`)
+			// Deliberately omit #12 from the repo-wide list pages; include a
+			// same-owner sibling #45 and unrelated PRs.
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"number": 45,
+					"title":  "Sibling Backport",
+					"state":  "open",
+					"head":   map[string]any{"ref": "feat/old", "repo": map[string]any{"full_name": "contrib/mako"}},
+					"base":   map[string]any{"ref": "release"},
+				},
+				{
+					"number": 99,
+					"title":  "Stranger PR",
+					"state":  "open",
+					"head":   map[string]any{"ref": "feat/old", "repo": map[string]any{"full_name": "stranger/mako"}},
+					"base":   map[string]any{"ref": "main"},
+				},
+				{
+					"number": 98,
+					"title":  "Own Repo PR",
+					"state":  "open",
+					"head":   map[string]any{"ref": "feat/old", "repo": map[string]any{"full_name": "upstream-org/mako"}},
+					"base":   map[string]any{"ref": "main"},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	saved := hostClient.Transport
+	hostClient.Transport = srv.Client().Transport
+	t.Cleanup(func() { hostClient.Transport = saved })
+
+	host := strings.TrimPrefix(srv.URL, "https://")
+	repo, runGit := initForgeWorktreeRepo(t)
+	runGit(repo, "remote", "add", "origin", "https://"+host+"/upstream-org/mako.git")
+	wt := filepath.Join(t.TempDir(), "wt-gitea-pullref")
+	runGit(repo, "worktree", "add", "-q", "-b", "pr-12", wt, "main")
+	runGit(wt, "config", "branch.pr-12.remote", "origin")
+	runGit(wt, "config", "branch.pr-12.merge", "refs/pull/12/head")
+
+	g := &gitea{host: host, owner: "upstream-org", repo: "mako"}
+
+	// AllPrs == false: fetches /pulls/12 directly without listing repo-wide PRs.
+	res, err := g.list(t.Context(), &protocol.ForgeList{Root: wt, Kind: protocol.ForgePR, Current: true, AllPrs: false})
+	if err != nil {
+		t.Fatalf("gitea.list(AllPrs=false): %v", err)
+	}
+	if !res.GetBranchMatched() || len(res.GetItems()) != 1 || res.GetItems()[0].GetNumber() != 12 {
+		t.Fatalf("AllPrs=false got %+v, want [#12]", res.GetItems())
+	}
+	if !slices.Equal(paths, []string{"/api/v1/repos/upstream-org/mako/pulls/12"}) {
+		t.Fatalf("AllPrs=false paths = %v, want only /pulls/12", paths)
+	}
+
+	// AllPrs == true: retains #12 as primary and collects same-owner sibling #45.
+	paths = nil
+	resAll, err := g.list(t.Context(), &protocol.ForgeList{Root: wt, Kind: protocol.ForgePR, Current: true, AllPrs: true})
+	if err != nil {
+		t.Fatalf("gitea.list(AllPrs=true): %v", err)
+	}
+	var got []int64
+	for _, it := range resAll.GetItems() {
+		got = append(got, it.GetNumber())
+	}
+	if want := []int64{12, 45}; !slices.Equal(got, want) {
+		t.Fatalf("AllPrs=true got %v, want %v", got, want)
+	}
+}
+
+// Fix 4b: Gitea server capped at 20 items per page (fewer than requested limit
+// 50, with no Link header) still paginates to page 2 and stops on empty page 3.
+func TestGiteaPaginationServerCappedAt20(t *testing.T) {
+	var pages []string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page := r.URL.Query().Get("page")
+		if page == "" {
+			page = "1"
+		}
+		pages = append(pages, page)
+		switch page {
+		case "1":
+			batch := make([]map[string]any, 20)
+			for i := range batch {
+				batch[i] = map[string]any{
+					"number": 3000 + i,
+					"title":  "Other",
+					"state":  "open",
+					"head":   map[string]any{"ref": "other", "repo": map[string]any{"full_name": "upstream-org/mako"}},
+					"base":   map[string]any{"ref": "main"},
+				}
+			}
+			_ = json.NewEncoder(w).Encode(batch)
+		case "2":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"number": 777,
+					"title":  "Capped Page 2 PR",
+					"state":  "open",
+					"head":   map[string]any{"ref": "feat/capped", "repo": map[string]any{"full_name": "upstream-org/mako"}},
+					"base":   map[string]any{"ref": "main"},
+				},
+			})
+		default:
+			_ = json.NewEncoder(w).Encode([]map[string]any{})
+		}
+	}))
+	defer srv.Close()
+
+	saved := hostClient.Transport
+	hostClient.Transport = srv.Client().Transport
+	t.Cleanup(func() { hostClient.Transport = saved })
+
+	host := strings.TrimPrefix(srv.URL, "https://")
+	repo, runGit := initForgeWorktreeRepo(t)
+	runGit(repo, "remote", "add", "origin", "https://"+host+"/upstream-org/mako.git")
+	wt := filepath.Join(t.TempDir(), "wt-gitea-cap20")
+	runGit(repo, "worktree", "add", "-q", "-b", "feat/capped", wt, "main")
+
+	g := &gitea{host: host, owner: "upstream-org", repo: "mako"}
+	res, err := g.list(t.Context(), &protocol.ForgeList{Root: wt, Kind: protocol.ForgePR, Current: true, AllPrs: true})
+	if err != nil {
+		t.Fatalf("gitea.list: %v", err)
+	}
+	if !res.GetBranchMatched() {
+		t.Fatal("expected BranchMatched = true")
+	}
+	if len(res.GetItems()) != 1 || res.GetItems()[0].GetNumber() != 777 {
+		t.Fatalf("got items %+v, want #777", res.GetItems())
+	}
+	if !slices.Equal(pages, []string{"1", "2", "3"}) {
+		t.Fatalf("pages fetched = %v, want [1 2 3]", pages)
+	}
+}
+
+// Fix 5: A remote owned by the same user for a DIFFERENT repository must not
+// promote the local branch name ahead of the renamed branch's tracked fork PR,
+// whereas a second remote pointing to the SAME owner/repo still promotes it.
+func TestBranchHeadLookupsMatchesFullOwnerRepoNotOwnerAlone(t *testing.T) {
+	repo, runGit := initForgeWorktreeRepo(t)
+	runGit(repo, "remote", "add", "origin", "https://github.com/me/mako.git")
+	runGit(repo, "remote", "add", "upstream", "https://github.com/upstream-org/mako.git")
+	runGit(repo, "remote", "add", "other-app", "https://github.com/me/other-app.git")
+	runGit(repo, "remote", "add", "fork-ssh", "git@github.com:Me/Mako.git")
+	headSHA := runGit(repo, "rev-parse", "HEAD")
+
+	runGit(repo, "update-ref", "refs/remotes/origin/feat/part1", headSHA)
+	// Same owner ("me"), DIFFERENT repository ("me/other-app").
+	runGit(repo, "update-ref", "refs/remotes/other-app/renamed-local", headSHA)
+	// Same owner AND same repository ("Me/Mako" == "me/mako").
+	runGit(repo, "update-ref", "refs/remotes/fork-ssh/stacked-same-repo", headSHA)
+
+	wtDiffRepo := filepath.Join(t.TempDir(), "wt-diff-repo")
+	runGit(repo, "worktree", "add", "-q", "-b", "renamed-local", wtDiffRepo, "origin/feat/part1")
+	if got, want := branchHeadLookups(wtDiffRepo, "renamed-local", "upstream-org", gitHubRemoteRepo),
+		[]headLookup{
+			{head: "feat/part1", explicitOwner: "me"},
+			{head: "renamed-local", explicitOwner: ""},
+		}; !slices.Equal(got, want) {
+		t.Fatalf("different-repo same-owner lookups = %+v, want %+v", got, want)
+	}
+
+	wtSameRepo := filepath.Join(t.TempDir(), "wt-same-repo")
+	runGit(repo, "worktree", "add", "-q", "-b", "stacked-same-repo", wtSameRepo, "origin/feat/part1")
+	if got, want := branchHeadLookups(wtSameRepo, "stacked-same-repo", "upstream-org", gitHubRemoteRepo),
+		[]headLookup{
+			{head: "stacked-same-repo", explicitOwner: "me"},
+			{head: "feat/part1", explicitOwner: "me"},
+		}; !slices.Equal(got, want) {
+		t.Fatalf("same-repo alias remote lookups = %+v, want %+v", got, want)
+	}
+
+	// End-to-end check: renamed-local resolves to tracked fork PR #201 rather
+	// than being shadowed by a same-named branch PR #299.
+	api := &fakeBranchPRAPI{
+		viewer: "me",
+		byHead: map[string][]item{
+			"feat/part1":        {prItem(201, "feat/part1", "OPEN", "me", true)},
+			"renamed-local":     {prItem(299, "renamed-local", "OPEN", "me", true)},
+			"stacked-same-repo": {prItem(202, "stacked-same-repo", "OPEN", "me", true)},
+		},
+	}
+	setupFakeGitHub(t, api)
+
+	resDiff, err := List(t.Context(), &protocol.ForgeList{Root: wtDiffRepo, Kind: protocol.ForgePR, Current: true})
+	if err != nil {
+		t.Fatalf("List(wtDiffRepo): %v", err)
+	}
+	if len(resDiff.GetItems()) != 1 || resDiff.GetItems()[0].GetNumber() != 201 {
+		t.Fatalf("wtDiffRepo matched %+v, want #201", resDiff.GetItems())
+	}
+
+	resSame, err := List(t.Context(), &protocol.ForgeList{Root: wtSameRepo, Kind: protocol.ForgePR, Current: true})
+	if err != nil {
+		t.Fatalf("List(wtSameRepo): %v", err)
+	}
+	if len(resSame.GetItems()) != 1 || resSame.GetItems()[0].GetNumber() != 202 {
+		t.Fatalf("wtSameRepo matched %+v, want #202", resSame.GetItems())
+	}
 }
