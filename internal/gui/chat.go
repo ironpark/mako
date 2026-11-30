@@ -630,7 +630,7 @@ func chatFeed(m *model, id string, state *chatState, turns ggui.Readable[[]chatT
 		if find == nil {
 			return w
 		}
-		return find.mark(row.Item.Key, w)
+		return find.mark(row.Initial().Key, w)
 	}).Gap(chatGap).Stretch().EstimatedExtent(chatTurnEstimate).Retain(chatRetain)
 	content := &lane{child: widget.Box(widget.Column(head, list).Stretch()).Pad(18, 0)}
 	scroll = widget.Scroll(content).FollowEnd().Bar(skin.Surface3)

@@ -135,10 +135,9 @@ func (p *picker) dialog() ggui.Widget {
 	// New rows pick their first and show from the top.
 	ggui.Effect(func() ggui.Cleanup {
 		rows := p.rows.Get()
-		ggui.Untrack(func() struct{} {
+		ggui.UntrackDo(func() {
 			p.sel.Set(p.step(rows, -1, 1))
 			p.offset.Set(0)
-			return struct{}{}
 		})
 		return nil
 	})

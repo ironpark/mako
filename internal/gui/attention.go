@@ -345,7 +345,7 @@ func followAttention(m *model) {
 		if m.window != nil {
 			m.window.Focused().Get()
 		}
-		ggui.Untrack(func() struct{} { m.seen(); return struct{}{} })
+		ggui.UntrackDo(func() { m.seen() })
 		return nil
 	})
 	ggui.Effect(func() ggui.Cleanup {
