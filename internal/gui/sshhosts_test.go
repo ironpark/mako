@@ -310,3 +310,112 @@ func TestSpaceAddFolderAllowsSSHHostConfigAndSelection(t *testing.T) {
 		t.Fatalf("target space sp-2 projects = %v, want 1 placed project", sp2.Projects)
 	}
 }
+
+func TestHomeRelativePathAndIdentityBrowseDir(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"", "~"},
+		{".", "~"},
+		{"~", "~"},
+		{"~/", "~"},
+		{`~\`, "~"},
+		{"~/projects", "~/projects"},
+		{`~\projects`, "~/projects"},
+		{`~\work\app`, "~/work/app"},
+		{"projects", "~/projects"},
+		{"./work/app", "~/work/app"},
+		{`a\b`, `~/a\b`},
+	} {
+		if got := homeRelativePath(tc.in); got != tc.want {
+			t.Errorf("homeRelativePath(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	sshDir := filepath.Join(home, ".ssh")
+	if err := os.MkdirAll(sshDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keyFile := filepath.Join(sshDir, "id_ed25519")
+	if err := os.WriteFile(keyFile, []byte("key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Put a shadowing file and directory in CWD to verify identityFileBrowseDir never reads CWD.
+	cwd := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cwd, "id_ed25519"), []byte("decoy"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(cwd, "cwd_only_dir"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(cwd)
+
+	if got := identityFileBrowseDir(""); got != sshDir {
+		t.Fatalf("identityFileBrowseDir(\"\") = %q, want %q", got, sshDir)
+	}
+	if got := identityFileBrowseDir("~/.ssh/id_ed25519"); got != sshDir {
+		t.Fatalf("identityFileBrowseDir(~/.ssh/id_ed25519) = %q, want %q", got, sshDir)
+	}
+	if got := identityFileBrowseDir(`~\.ssh\id_ed25519`); got != sshDir {
+		t.Fatalf("identityFileBrowseDir(~\\.ssh\\id_ed25519) = %q, want %q", got, sshDir)
+	}
+	if got := identityFileBrowseDir(".ssh/id_ed25519"); got != sshDir {
+		t.Fatalf("identityFileBrowseDir(.ssh/id_ed25519) = %q, want %q", got, sshDir)
+	}
+	if got := identityFileBrowseDir("id_ed25519"); got != sshDir {
+		t.Fatalf("identityFileBrowseDir(id_ed25519) = %q, want %q", got, sshDir)
+	}
+	if got := identityFileBrowseDir(".ssh"); got != sshDir {
+		t.Fatalf("identityFileBrowseDir(.ssh) = %q, want %q", got, sshDir)
+	}
+	if got := identityFileBrowseDir("cwd_only_dir"); got != sshDir {
+		t.Fatalf("identityFileBrowseDir(cwd_only_dir) = %q, want %q (not CWD)", got, sshDir)
+	}
+}
+
+func TestOpenBrowserNonAbsoluteResolveDoesNotRecurse(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+
+	for _, bad := range []string{"", "relative/dir", "~", "."} {
+		m := newModel(config.Default(), "")
+		calls := 0
+		opened := ""
+		m.resolveBrowserPath("ssh:gpu1", "projects", func(node, path string, done, fail func(string)) {
+			calls++
+			if calls > 1 {
+				t.Fatalf("resolveBrowserPath(%q) recursed (%d calls)", bad, calls)
+			}
+			done(bad)
+		}, func(absPath string) {
+			opened = absPath
+		})
+		if calls != 1 {
+			t.Fatalf("resolveBrowserPath(%q) calls = %d, want 1", bad, calls)
+		}
+		if opened != "" {
+			t.Fatalf("resolveBrowserPath(%q) opened %q, want empty", bad, opened)
+		}
+		if m.toaster.Len() != 1 {
+			t.Fatalf("resolveBrowserPath(%q) toasts = %d, want 1", bad, m.toaster.Len())
+		}
+	}
+
+	// Valid absolute path opens once with no error toast.
+	m := newModel(config.Default(), "")
+	opened := ""
+	m.resolveBrowserPath("ssh:gpu1", "projects", func(node, path string, done, fail func(string)) {
+		if path != "~/projects" {
+			t.Fatalf("resolved query path = %q, want ~/projects", path)
+		}
+		done("/home/dev/projects")
+	}, func(absPath string) {
+		opened = absPath
+	})
+	if opened != "/home/dev/projects" {
+		t.Fatalf("opened = %q, want /home/dev/projects", opened)
+	}
+	if m.toaster.Len() != 0 {
+		t.Fatalf("unexpected error toast on valid resolved path: %d", m.toaster.Len())
+	}
+}

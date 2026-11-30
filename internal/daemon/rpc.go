@@ -93,7 +93,7 @@ func forward[R proto.Message](ctx context.Context, d *Daemon, typ protocol.Type,
 	defer stream.Close()
 	wireReq := req
 	if d.ssh != nil && d.ssh.isDaemonTunnel(req.GetNodeId()) {
-		wireReq = clearRoutedNodeID(req)
+		wireReq = d.ssh.prepareDaemonRequest(req.GetNodeId(), req)
 	}
 	return transport.Ask[R](ctx, stream, typ, wireReq)
 }
@@ -109,7 +109,7 @@ func open[R proto.Message](ctx context.Context, d *Daemon, typ protocol.Type, re
 	}
 	wireReq := req
 	if d.ssh != nil && d.ssh.isDaemonTunnel(req.GetNodeId()) {
-		wireReq = clearRoutedNodeID(req)
+		wireReq = d.ssh.prepareDaemonRequest(req.GetNodeId(), req)
 	}
 	reply, err := transport.CallContext[R](ctx, stream, typ, wireReq)
 	if err != nil {

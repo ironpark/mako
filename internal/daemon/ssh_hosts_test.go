@@ -267,6 +267,281 @@ exit 0
 	if err != nil || len(listing.GetEntries()) != 1 || listing.GetEntries()[0].GetName() != "from-remote.txt" {
 		t.Fatalf("forwarded ListDir via SSH daemon tunnel = (%+v, %v)", listing, err)
 	}
+
+	// Relative and ~/ paths resolve against the remote host's probed HOME
+	// (remoteDir in this test) without failing with "the path must be absolute"
+	// or "no such file or directory".
+	relSub := filepath.Join(remoteDir, "projects", "demo")
+	if err := os.MkdirAll(relSub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(relSub, "readme.md"), []byte("hi"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"projects/demo", "./projects/demo", "~/projects/demo"} {
+		dirRes, err := cli.ListDir(ctx, &protocol.ListDir{NodeId: nodeID, Path: p})
+		if err != nil || len(dirRes.GetEntries()) != 1 || dirRes.GetEntries()[0].GetName() != "readme.md" {
+			t.Fatalf("ListDir(%q) via SSH daemon tunnel = (%+v, %v)", p, dirRes, err)
+		}
+	}
+	sess, err := cli.Open(ctx, &protocol.OpenSession{
+		NodeId:  nodeID,
+		Agent:   "shell",
+		Project: "projects/demo",
+		Args:    []string{"-c", "sleep 30"},
+		Cols:    80,
+		Rows:    24,
+	})
+	if err != nil {
+		t.Fatalf("Open via SSH daemon tunnel with relative project: %v", err)
+	}
+	if sess.GetProject() != relSub {
+		t.Fatalf("session project = %q, want %q", sess.GetProject(), relSub)
+	}
+	_ = cli.Kill(ctx, &protocol.CloseSession{NodeId: nodeID, SessionId: sess.GetId()})
+
+	// FileOp and WriteFile remain strictly absolute: relative, whitespace, and ~
+	// paths must be rejected by the remote daemon instead of deleting remoteHome.
+	for _, bad := range []string{".", "./", "   ", "~", "projects/demo"} {
+		if _, err := cli.FileOp(ctx, &protocol.FileOp{NodeId: nodeID, Op: protocol.FileDelete, Path: bad}); err == nil {
+			t.Errorf("tunneled FileDelete(%q) succeeded, want error", bad)
+		}
+		if _, err := cli.WriteFile(ctx, &protocol.WriteFile{NodeId: nodeID, Path: bad, Data: []byte("x")}); err == nil {
+			t.Errorf("tunneled WriteFile(%q) succeeded, want error", bad)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(relSub, "readme.md")); err != nil {
+		t.Fatalf("remote files damaged after rejected FileDelete: %v", err)
+	}
+
+	// WatchFiles relayed through relayToPeer normalizes relative paths against remoteHome.
+	watchCtx, watchCancel := context.WithCancel(ctx)
+	changedCh := make(chan *protocol.FilesChanged, 4)
+	watchDone := make(chan error, 1)
+	go func() {
+		watchDone <- cli.WatchFiles(watchCtx, &protocol.WatchFiles{
+			NodeId: nodeID,
+			Paths:  []string{"projects/demo"},
+		}, nil, func(ch *protocol.FilesChanged) {
+			changedCh <- ch
+		})
+	}()
+	// Wait for the initial empty FilesChanged ack.
+	select {
+	case <-changedCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for relayed WatchFiles ack")
+	}
+	touched := filepath.Join(relSub, "touched.txt")
+	if err := os.WriteFile(touched, []byte("change"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ch := <-changedCh:
+		if !slices.Contains(ch.GetPaths(), relSub) && !slices.Contains(ch.GetPaths(), touched) {
+			t.Fatalf("relayed WatchFiles changed paths = %v, want %q or %q", ch.GetPaths(), relSub, touched)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for relayed WatchFiles notification on normalized relative path")
+	}
+	watchCancel()
+	<-watchDone
+}
+
+func TestPrepareDaemonRequestCoverageAndSafety(t *testing.T) {
+	m := newSSHManager(nil)
+	nodeID := "ssh:dev"
+	m.entries[nodeID] = &sshEntry{
+		host:  config.SSHHost{ID: "dev", Host: "dev.local", DefaultDir: "work/default"},
+		probe: sshremote.ProbeResult{Home: "/home/dev"},
+	}
+
+	// FileOp and WriteFile MUST NOT expand relative, whitespace, or ~ paths.
+	for _, bad := range []string{".", "./", "   ", "~", "../..", "sub/file"} {
+		fo := m.prepareDaemonRequest(nodeID, &protocol.FileOp{
+			NodeId: nodeID,
+			Op:     protocol.FileDelete,
+			Path:   bad,
+			To:     bad,
+		}).(*protocol.FileOp)
+		if fo.GetNodeId() != "" || fo.GetPath() != bad || fo.GetTo() != bad {
+			t.Errorf("FileOp(%q) = %+v, want untouched path/to with cleared node_id", bad, fo)
+		}
+		wf := m.prepareDaemonRequest(nodeID, &protocol.WriteFile{
+			NodeId: nodeID,
+			Path:   bad,
+		}).(*protocol.WriteFile)
+		if wf.GetNodeId() != "" || wf.GetPath() != bad {
+			t.Errorf("WriteFile(%q) = %+v, want untouched path with cleared node_id", bad, wf)
+		}
+	}
+
+	// Whitespace-only paths on non-ListDir RPCs must not expand to remoteHome.
+	if rf := m.prepareDaemonRequest(nodeID, &protocol.ReadFile{NodeId: nodeID, Path: "   "}).(*protocol.ReadFile); rf.GetPath() != "   " {
+		t.Fatalf("ReadFile(whitespace) = %q, want unchanged", rf.GetPath())
+	}
+
+	// Full RPC coverage.
+	if osReq := m.prepareDaemonRequest(nodeID, &protocol.OpenSession{
+		NodeId:   nodeID,
+		Worktree: &protocol.Worktree{Repo: "repos/app", Path: "~/wt/app"},
+	}).(*protocol.OpenSession); osReq.GetProject() != "/home/dev/work/default" ||
+		osReq.GetWorktree().GetRepo() != "/home/dev/repos/app" ||
+		osReq.GetWorktree().GetPath() != "/home/dev/wt/app" {
+		t.Fatalf("OpenSession = %+v", osReq)
+	}
+	if ld := m.prepareDaemonRequest(nodeID, &protocol.ListDir{NodeId: nodeID, Path: `~\sub`}).(*protocol.ListDir); ld.GetPath() != "/home/dev/sub" {
+		t.Fatalf("ListDir = %q", ld.GetPath())
+	}
+	if wf := m.prepareDaemonRequest(nodeID, &protocol.WatchFiles{
+		NodeId: nodeID,
+		Paths:  []string{"projects/a", "~/b"},
+		Trees:  []string{"./repo", ""},
+	}).(*protocol.WatchFiles); !slices.Equal(wf.GetPaths(), []string{"/home/dev/projects/a", "/home/dev/b"}) ||
+		!slices.Equal(wf.GetTrees(), []string{"/home/dev/repo", ""}) {
+		t.Fatalf("WatchFiles = %+v", wf)
+	}
+	if sf := m.prepareDaemonRequest(nodeID, &protocol.StageFile{NodeId: nodeID, Path: ""}).(*protocol.StageFile); sf.GetPath() != "" {
+		t.Fatalf("StageFile empty path = %q, want empty", sf.GetPath())
+	}
+	if sf := m.prepareDaemonRequest(nodeID, &protocol.StageFile{NodeId: nodeID, Path: "~/.cache/mako/drop/a.txt"}).(*protocol.StageFile); sf.GetPath() != "/home/dev/.cache/mako/drop/a.txt" {
+		t.Fatalf("StageFile relative = %q", sf.GetPath())
+	}
+	if sr := m.prepareDaemonRequest(nodeID, &protocol.Search{NodeId: nodeID, Root: "proj"}).(*protocol.Search); sr.GetRoot() != "/home/dev/proj" {
+		t.Fatalf("Search = %q", sr.GetRoot())
+	}
+	if gs := m.prepareDaemonRequest(nodeID, &protocol.GitStatus{NodeId: nodeID, Path: "proj"}).(*protocol.GitStatus); gs.GetPath() != "/home/dev/proj" {
+		t.Fatalf("GitStatus = %q", gs.GetPath())
+	}
+	if gd := m.prepareDaemonRequest(nodeID, &protocol.GitDiff{NodeId: nodeID, Root: "proj"}).(*protocol.GitDiff); gd.GetRoot() != "/home/dev/proj" {
+		t.Fatalf("GitDiff = %q", gd.GetRoot())
+	}
+	if gl := m.prepareDaemonRequest(nodeID, &protocol.GitLog{NodeId: nodeID, Root: "proj"}).(*protocol.GitLog); gl.GetRoot() != "/home/dev/proj" {
+		t.Fatalf("GitLog = %q", gl.GetRoot())
+	}
+	if gsh := m.prepareDaemonRequest(nodeID, &protocol.GitShow{NodeId: nodeID, Root: "proj"}).(*protocol.GitShow); gsh.GetRoot() != "/home/dev/proj" {
+		t.Fatalf("GitShow = %q", gsh.GetRoot())
+	}
+	if gr := m.prepareDaemonRequest(nodeID, &protocol.GitRun{
+		NodeId:   nodeID,
+		Root:     "proj",
+		Worktree: &protocol.Worktree{Repo: "proj", Path: "../proj-wt"},
+	}).(*protocol.GitRun); gr.GetRoot() != "/home/dev/proj" ||
+		gr.GetWorktree().GetRepo() != "/home/dev/proj" ||
+		gr.GetWorktree().GetPath() != "/home/proj-wt" {
+		t.Fatalf("GitRun = %+v", gr)
+	}
+	if fl := m.prepareDaemonRequest(nodeID, &protocol.ForgeList{NodeId: nodeID, Root: "proj"}).(*protocol.ForgeList); fl.GetRoot() != "/home/dev/proj" {
+		t.Fatalf("ForgeList = %q", fl.GetRoot())
+	}
+	if fv := m.prepareDaemonRequest(nodeID, &protocol.ForgeView{NodeId: nodeID, Root: "~/proj"}).(*protocol.ForgeView); fv.GetRoot() != "/home/dev/proj" {
+		t.Fatalf("ForgeView = %q", fv.GetRoot())
+	}
+	if fr := m.prepareDaemonRequest(nodeID, &protocol.ForgeRun{NodeId: nodeID, Root: "./proj"}).(*protocol.ForgeRun); fr.GetRoot() != "/home/dev/proj" {
+		t.Fatalf("ForgeRun = %q", fr.GetRoot())
+	}
+	if rt := m.prepareDaemonRequest(nodeID, &protocol.RepoTrust{NodeId: nodeID, Op: protocol.RepoTrustShow, Path: "proj/.mako/hooks.toml"}).(*protocol.RepoTrust); rt.GetPath() != "/home/dev/proj/.mako/hooks.toml" {
+		t.Fatalf("RepoTrust show = %q", rt.GetPath())
+	}
+	if rt := m.prepareDaemonRequest(nodeID, &protocol.RepoTrust{NodeId: nodeID, Op: protocol.RepoTrustList}).(*protocol.RepoTrust); rt.GetPath() != "" {
+		t.Fatalf("RepoTrust list path = %q, want empty", rt.GetPath())
+	}
+	if rpa := m.prepareDaemonRequest(nodeID, &protocol.ReadProjectAgents{NodeId: nodeID, Path: "proj"}).(*protocol.ReadProjectAgents); rpa.GetPath() != "/home/dev/proj" {
+		t.Fatalf("ReadProjectAgents = %q", rpa.GetPath())
+	}
+	if rap := m.prepareDaemonRequest(nodeID, &protocol.RunAgentPrompt{NodeId: nodeID, Project: "~/proj"}).(*protocol.RunAgentPrompt); rap.GetProject() != "/home/dev/proj" {
+		t.Fatalf("RunAgentPrompt = %q", rap.GetProject())
+	}
+	if rsa := m.prepareDaemonRequest(nodeID, &protocol.RelaySpawnAgent{NodeId: nodeID, Folder: "proj"}).(*protocol.RelaySpawnAgent); rsa.GetFolder() != "/home/dev/proj" {
+		t.Fatalf("RelaySpawnAgent = %q", rsa.GetFolder())
+	}
+}
+
+func TestDaemonDirectSSHRelativeAndRemoteOnlyDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake ssh test")
+	}
+	// Simulate a remote server whose HOME (/remote/only/home) does not exist on
+	// the local machine, and whose DefaultDir is a relative path ("projects").
+	// Direct SSH sessions must not fail local safeexec.CheckDir on the remote path.
+	fakeBin := filepath.Join(t.TempDir(), "fake-ssh-remote-only")
+	script := `#!/bin/sh
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--" ]; then
+    shift
+    shift # target
+    break
+  fi
+  shift
+done
+case "$*" in
+  *HOSTNAME=*)
+    printf 'OS=Linux\nARCH=x86_64\nHOSTNAME=gpu-box\nHOME=/remote/only/home\nSHELL=/bin/sh\nAGENTS=\n'
+    exit 0
+    ;;
+esac
+# Verify the remote shell command targets /remote/only/home/projects, then sleep.
+case "$*" in
+  *"/remote/only/home/projects"*)
+    sleep 30
+    exit 0
+    ;;
+esac
+echo "unexpected remote command: $*" >&2
+exit 1
+`
+	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := sshremote.SSHBinary
+	sshremote.SSHBinary = fakeBin
+	t.Cleanup(func() { sshremote.SSHBinary = old })
+
+	cfg := config.Default()
+	cfg.NodeID = "local-node"
+	cfg.Name = "laptop"
+	cfg.P2P.Disabled = true
+	cfg.SSHHosts = []config.SSHHost{{
+		ID:         "gpu2",
+		Name:       "GPU Box",
+		Host:       "gpu.local",
+		DefaultDir: "./projects",
+		Mode:       config.SSHModeDirect,
+	}}
+
+	d := New(cfg, nil)
+	d.dir = t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- d.Run(ctx) }()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	<-d.Ready()
+
+	cli, err := client.Dial(ctx, d.Socket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cli.Close()
+
+	nodeID := "ssh:gpu2"
+	waitForSSHNode(t, cli, nodeID, protocol.LinkUp)
+
+	sess, err := cli.Open(ctx, &protocol.OpenSession{
+		NodeId: nodeID,
+		Agent:  "shell",
+		Cols:   80,
+		Rows:   24,
+	})
+	if err != nil {
+		t.Fatalf("Open direct SSH session with remote-only relative DefaultDir: %v", err)
+	}
+	if sess.GetProject() != "/remote/only/home/projects" {
+		t.Fatalf("session project = %q, want /remote/only/home/projects", sess.GetProject())
+	}
+	_ = cli.Kill(ctx, &protocol.CloseSession{NodeId: nodeID, SessionId: sess.GetId()})
 }
 
 // A remote makod asked for its sessions lists the whole mesh it reaches,

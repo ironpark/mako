@@ -386,3 +386,426 @@ func TestGitRunCommandCheckoutIgnoresOtherWorktrees(t *testing.T) {
 		t.Fatal("expected leading-dash branch to be rejected")
 	}
 }
+
+func TestExpandRemotePath(t *testing.T) {
+	for _, tc := range []struct {
+		in, home, want string
+	}{
+		{"", "/home/ubuntu", "/home/ubuntu"},
+		{"~", "/home/ubuntu", "/home/ubuntu"},
+		{"~/", "/home/ubuntu", "/home/ubuntu"},
+		{`~\`, "/home/ubuntu", "/home/ubuntu"},
+		{"~/projects", "/home/ubuntu", "/home/ubuntu/projects"},
+		{`~\projects`, "/home/ubuntu", "/home/ubuntu/projects"},
+		{"projects", "/home/ubuntu", "/home/ubuntu/projects"},
+		{"./projects", "/home/ubuntu", "/home/ubuntu/projects"},
+		{"./work/app/", "/home/ubuntu", "/home/ubuntu/work/app"},
+		{".", "/home/ubuntu", "/home/ubuntu"},
+		{"../shared", "/home/ubuntu", "/home/shared"},
+		{"/srv/app", "/home/ubuntu", "/srv/app"},
+		{"projects", "", "projects"},
+		// POSIX filenames containing literal backslashes must not be rewritten.
+		{`foo\bar`, "/home/ubuntu", `/home/ubuntu/foo\bar`},
+		{`~/foo\bar`, "/home/ubuntu", `/home/ubuntu/foo\bar`},
+		{`./a\b`, "/home/ubuntu", `/home/ubuntu/a\b`},
+		// Windows drive-letter backslash paths: clean ./ and ../ and clamp at root.
+		{`C:\work`, `C:\Users\dev`, `C:\work`},
+		{`C:/work`, `C:\Users\dev`, `C:/work`},
+		{"projects", `C:\Users\dev`, `C:\Users\dev\projects`},
+		{`~\projects`, `C:\Users\dev`, `C:\Users\dev\projects`},
+		{`~\work\app\`, `C:\Users\dev`, `C:\Users\dev\work\app`},
+		{`.\work\..\app`, `C:\Users\dev`, `C:\Users\dev\app`},
+		{`./work/../app`, `C:\Users\dev`, `C:\Users\dev\app`},
+		{`..\shared`, `C:\Users\dev`, `C:\Users\shared`},
+		{`..\..\..\..\escape`, `C:\Users\dev`, `C:\escape`},
+		{`..\..\..\..`, `C:\Users\dev`, `C:\`},
+		// Windows drive-letter forward-slash paths.
+		{"projects", "C:/Users/dev", "C:/Users/dev/projects"},
+		{`~\work\..\app`, "C:/Users/dev", "C:/Users/dev/app"},
+		{"../shared", "C:/Users/dev", "C:/Users/shared"},
+		{"../../..", "C:/Users/dev", "C:/"},
+		// Windows UNC paths.
+		{`\\server\share\work`, `C:\Users\dev`, `\\server\share\work`},
+		{`\\server\share\work`, "/home/ubuntu", `\\server\share\work`},
+		{"projects", `\\server\share\users\dev`, `\\server\share\users\dev\projects`},
+		{`~\projects`, `\\server\share\users\dev`, `\\server\share\users\dev\projects`},
+		{`..\other`, `\\server\share\users\dev`, `\\server\share\users\other`},
+		{`..\..\..\..`, `\\server\share\users\dev`, `\\server\share`},
+		{`./sub`, `\\server\share`, `\\server\share\sub`},
+	} {
+		if got := ExpandRemotePath(tc.in, tc.home); got != tc.want {
+			t.Errorf("ExpandRemotePath(%q, %q) = %q, want %q", tc.in, tc.home, got, tc.want)
+		}
+	}
+}
+
+func TestIsRemoteAbsPath(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want bool
+	}{
+		{"/", true},
+		{"/srv/app", true},
+		{`C:\work`, true},
+		{"c:/work", true},
+		{`\\server\share`, true},
+		{`\\server\share\dir`, true},
+		{"", false},
+		{"   ", false},
+		{".", false},
+		{"~", false},
+		{"~/work", false},
+		{`~\work`, false},
+		{"rel/path", false},
+		{`1:\bad`, false},
+		{`\\`, false},
+		{`\\server`, false},
+		{`\\server\`, false},
+		{`\drive-rel`, false},
+	} {
+		if got := IsRemoteAbsPath(tc.in); got != tc.want {
+			t.Errorf("IsRemoteAbsPath(%q) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestShellExpandRemotePath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX sh test")
+	}
+	for _, tc := range []struct {
+		in, tildeVal, want string
+	}{
+		{"", `"$HOME"`, "/home/dev"},
+		{"~", `"$HOME"`, "/home/dev"},
+		{"~/", `"$HOME"`, "/home/dev"},
+		{`~\`, `"$HOME"`, "/home/dev"},
+		{"~", `"$HOME/makod"`, "/home/dev/makod"},
+		{"~/", `"$HOME/makod"`, "/home/dev/makod"},
+		{"~/projects/app", `"$HOME"`, "/home/dev/projects/app"},
+		{`~\projects\app`, `"$HOME"`, `/home/dev/projects\app`},
+		{"projects/app", `"$HOME"`, "/home/dev/projects/app"},
+		{"./projects/app", `"$HOME"`, "/home/dev/./projects/app"},
+		{"/srv/app", `"$HOME"`, "/srv/app"},
+		{`C:\work\app`, `"$HOME"`, `C:\work\app`},
+		{"C:/work/app", `"$HOME"`, "C:/work/app"},
+		{`\\server\share\work`, `"$HOME"`, `\\server\share\work`},
+		{"//server/share/work", `"$HOME"`, "//server/share/work"},
+	} {
+		script := "HOME=/home/dev; _p=" + ShellQuote(tc.in) + "; " + shellExpandRemotePath("_p", tc.tildeVal) + `; printf '%s' "$_p"`
+		out, err := exec.Command("/bin/sh", "-c", script).CombinedOutput()
+		if err != nil {
+			t.Fatalf("sh(%q): %v\n%s", tc.in, err, out)
+		}
+		if string(out) != tc.want {
+			t.Errorf("shellExpandRemotePath(%q, %s) = %q, want %q", tc.in, tc.tildeVal, string(out), tc.want)
+		}
+	}
+}
+
+func TestBuildSessionCommandRelativePaths(t *testing.T) {
+	host := config.SSHHost{ID: "h1", Host: "gpu.local", DefaultDir: "./projects/app"}
+
+	// With RemoteHome, relative DefaultDir resolves cleanly under RemoteHome.
+	argv, _, err := BuildSessionCommand(SessionLaunch{
+		Host:       host,
+		RemoteHome: "/home/dev",
+		Agent:      "shell",
+	})
+	if err != nil {
+		t.Fatalf("BuildSessionCommand with RemoteHome: %v", err)
+	}
+	script := argv[len(argv)-1]
+	if !strings.Contains(script, "/home/dev/projects/app") {
+		t.Fatalf("script = %q, want resolved remote path /home/dev/projects/app", script)
+	}
+
+	// Without RemoteHome, relative path still changes directory relative to $HOME.
+	argv, _, err = BuildSessionCommand(SessionLaunch{
+		Host:  host,
+		Agent: "shell",
+	})
+	if err != nil {
+		t.Fatalf("BuildSessionCommand without RemoteHome: %v", err)
+	}
+	script = argv[len(argv)-1]
+	if !strings.Contains(script, `cd -- "$HOME"/`) || !strings.Contains(script, "projects/app") {
+		t.Fatalf("script = %q, want cd relative to $HOME for projects/app", script)
+	}
+
+	// Windows-style ~\ prefix without RemoteHome also resolves against $HOME.
+	argv, _, err = BuildSessionCommand(SessionLaunch{
+		Host:    config.SSHHost{ID: "h2", Host: "win.local"},
+		Project: `~\work`,
+		Agent:   "shell",
+	})
+	if err != nil {
+		t.Fatalf("BuildSessionCommand(~\\work): %v", err)
+	}
+	script = argv[len(argv)-1]
+	if !strings.Contains(script, `cd -- "$HOME"/`) || !strings.Contains(script, "work") {
+		t.Fatalf("script = %q, want cd relative to $HOME for work", script)
+	}
+}
+
+func TestBaseArgsRelativeIdentityFileNeverUsesCWDOrDirs(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	sshDir := filepath.Join(home, ".ssh")
+	if err := os.MkdirAll(sshDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(sshDir, "custom_ed25519")
+	if err := os.WriteFile(keyPath, []byte("dummy"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	homeKey := filepath.Join(home, "keys", "home_key")
+	if err := os.MkdirAll(filepath.Dir(homeKey), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(homeKey, []byte("dummy"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Put a decoy file AND decoy directory with the same name in CWD, plus a
+	// directory inside ~/.ssh with the same name as a key in $HOME.
+	cwd := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cwd, "custom_ed25519"), []byte("decoy"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(cwd, "keys"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cwd, "keys", "home_key"), []byte("decoy"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(sshDir, "keys", "home_key"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(cwd)
+
+	// Relative to $HOME (.ssh/custom_ed25519)
+	args, err := BaseArgs(config.SSHHost{Host: "gpu.local", IdentityFile: ".ssh/custom_ed25519"}, Options{})
+	if err != nil {
+		t.Fatalf("BaseArgs(.ssh/...): %v", err)
+	}
+	if !slices.Contains(args, keyPath) {
+		t.Fatalf("BaseArgs(.ssh/...) = %v, want %q", args, keyPath)
+	}
+
+	// Bare filename inside ~/.ssh must not be shadowed by CWD decoy file.
+	args, err = BaseArgs(config.SSHHost{Host: "gpu.local", IdentityFile: "custom_ed25519"}, Options{})
+	if err != nil {
+		t.Fatalf("BaseArgs(bare): %v", err)
+	}
+	if !slices.Contains(args, keyPath) {
+		t.Fatalf("BaseArgs(bare) = %v, want %q", args, keyPath)
+	}
+
+	// Directory in ~/.ssh must be skipped (!fi.IsDir()), resolving to file in $HOME, never CWD.
+	if got := ResolveLocalIdentityFile("keys/home_key"); got != homeKey {
+		t.Fatalf("ResolveLocalIdentityFile(keys/home_key) = %q, want %q", got, homeKey)
+	}
+
+	// Non-existent bare name falls back under ~/.ssh, never CWD.
+	if err := os.WriteFile(filepath.Join(cwd, "only_in_cwd"), []byte("decoy"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveLocalIdentityFile("only_in_cwd"); got != filepath.Join(sshDir, "only_in_cwd") {
+		t.Fatalf("ResolveLocalIdentityFile(only_in_cwd) = %q, want %q", got, filepath.Join(sshDir, "only_in_cwd"))
+	}
+}
+
+func TestDirectFileOpAndWriteFileRejectUnsafePaths(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake ssh test")
+	}
+	useFakeSSH(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	sentinel := filepath.Join(home, "keep.txt")
+	if err := os.WriteFile(sentinel, []byte("safe"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	host := config.SSHHost{ID: "t1", Host: "fake.local"}
+	ctx := context.Background()
+
+	badPaths := []string{
+		"", "   ", ".", "./", "~", "~/keep.txt", `~\keep.txt`, "../..", "keep.txt",
+		"/", "///", "/.", "/tmp/..", `C:\`, "C:/", `C:\foo\..`, `\\server\share`, `\\server\share\`,
+	}
+	for _, p := range badPaths {
+		if _, err := FileOp(ctx, host, "", home, &protocol.FileOp{Op: protocol.FileDelete, Path: p}); err == nil {
+			t.Errorf("FileDelete(%q) succeeded, want error", p)
+		}
+		if _, err := WriteFile(ctx, host, "", home, &protocol.WriteFile{Path: p, Data: []byte("x")}); err == nil {
+			t.Errorf("WriteFile(%q) succeeded, want error", p)
+		}
+	}
+	// Deleting remoteHome itself must be refused both with known and unknown remoteHome.
+	if _, err := FileOp(ctx, host, "", home, &protocol.FileOp{Op: protocol.FileDelete, Path: home}); err == nil {
+		t.Errorf("FileDelete(remoteHome) succeeded, want error")
+	}
+	if _, err := FileOp(ctx, host, "", "", &protocol.FileOp{Op: protocol.FileDelete, Path: home}); err == nil {
+		t.Errorf("FileDelete($HOME with empty remoteHome) succeeded, want error")
+	}
+	// Rename / Copy must also reject invalid destinations and self-copy.
+	if _, err := FileOp(ctx, host, "", home, &protocol.FileOp{Op: protocol.FileRename, Path: sentinel, To: "."}); err == nil {
+		t.Errorf("FileRename with relative To succeeded, want error")
+	}
+	if _, err := FileOp(ctx, host, "", home, &protocol.FileOp{Op: protocol.FileRename, Path: sentinel, To: "/"}); err == nil {
+		t.Errorf("FileRename with root To succeeded, want error")
+	}
+	sub := filepath.Join(home, "folder")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := FileOp(ctx, host, "", home, &protocol.FileOp{Op: protocol.FileCopy, Path: sub, To: filepath.Join(sub, "inside")}); err == nil {
+		t.Errorf("FileCopy into itself succeeded, want error")
+	}
+	// Verify nothing deleted $HOME or keep.txt.
+	if data, err := os.ReadFile(sentinel); err != nil || string(data) != "safe" {
+		t.Fatalf("sentinel damaged: %q, %v", data, err)
+	}
+}
+
+func TestProbeRejectsDirectoryAsMakodBinary(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake ssh test")
+	}
+	useFakeSSH(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dirBin := filepath.Join(home, "makod-dir")
+	if err := os.MkdirAll(dirBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	realBin := filepath.Join(home, "bin", "makod")
+	if err := os.MkdirAll(filepath.Dir(realBin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(realBin, []byte("#!/bin/sh\necho ok\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Directory passed as RemoteBinary must NOT be detected as executable makod.
+	for _, bad := range []string{"~", "makod-dir", dirBin} {
+		res, err := Probe(context.Background(), config.SSHHost{ID: "p1", Host: "fake.local", RemoteBinary: bad}, "")
+		if err != nil {
+			t.Fatalf("Probe(%q): %v", bad, err)
+		}
+		if res.MakodPath != "" {
+			t.Fatalf("Probe(%q) reported directory as MakodPath = %q", bad, res.MakodPath)
+		}
+	}
+	// Regular executable file via relative path IS detected.
+	res, err := Probe(context.Background(), config.SSHHost{ID: "p2", Host: "fake.local", RemoteBinary: "bin/makod"}, "")
+	if err != nil {
+		t.Fatalf("Probe(bin/makod): %v", err)
+	}
+	if res.MakodPath != realBin {
+		t.Fatalf("Probe(bin/makod) MakodPath = %q, want %q", res.MakodPath, realBin)
+	}
+}
+
+func TestDirectOpsFallbackWhenRemoteHomeEmpty(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake ssh test")
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	useFakeSSH(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	host := config.SSHHost{ID: "empty-home", Host: "fake.local"}
+	ctx := context.Background()
+
+	// 1. StageFile with remoteHome == "" expands ~/.cache/mako/mako-drops via $HOME.
+	staged1, err := StageFile(ctx, host, "", "", &protocol.StageFile{Name: "drop.txt", Data: []byte("hello ")})
+	if err != nil {
+		t.Fatalf("StageFile chunk 1: %v", err)
+	}
+	if !strings.HasPrefix(staged1.GetPath(), filepath.Join(home, ".cache", "mako", "mako-drops")) || staged1.GetSize() != 6 {
+		t.Fatalf("StageFile chunk 1 = %+v, want under %s/.cache/mako/mako-drops", staged1, home)
+	}
+	staged2, err := StageFile(ctx, host, "", "", &protocol.StageFile{Path: staged1.GetPath(), Offset: 6, Data: []byte("world")})
+	if err != nil || staged2.GetSize() != 11 {
+		t.Fatalf("StageFile chunk 2 = (%+v, %v)", staged2, err)
+	}
+
+	// 2. Repo under $HOME/projects/demo accessed with relative and ~/ paths when remoteHome == "".
+	repo := filepath.Join(home, "projects", "demo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit := func(args ...string) {
+		t.Helper()
+		c := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		c.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	runGit("init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(repo, "notes.txt"), []byte("alpha\nbeta\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "notes.txt")
+	runGit("commit", "-m", "seed commit")
+	if err := os.WriteFile(filepath.Join(repo, "notes.txt"), []byte("alpha\ngamma\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, relRoot := range []string{"projects/demo", "~/projects/demo"} {
+		sr, err := Search(ctx, host, "", "", &protocol.Search{Root: relRoot, Files: true})
+		if err != nil || !slices.Contains(sr.GetFiles(), "notes.txt") {
+			t.Fatalf("Search files(%q, remoteHome=\"\") = (%+v, %v)", relRoot, sr, err)
+		}
+		sr, err = Search(ctx, host, "", "", &protocol.Search{Root: relRoot, Query: "gamma"})
+		if err != nil || len(sr.GetMatches()) != 1 {
+			t.Fatalf("Search query(%q, remoteHome=\"\") = (%+v, %v)", relRoot, sr, err)
+		}
+		head := GitHead(ctx, host, "", "", relRoot)
+		if head.Branch != "main" {
+			t.Fatalf("GitHead(%q, remoteHome=\"\") = %+v", relRoot, head)
+		}
+		st, err := GitStatus(ctx, host, "", "", &protocol.GitStatus{Path: relRoot})
+		if err != nil || st.GetNotRepo() || len(st.GetFiles()) != 1 {
+			t.Fatalf("GitStatus(%q, remoteHome=\"\") = (%+v, %v)", relRoot, st, err)
+		}
+		diff, err := GitDiff(ctx, host, "", "", &protocol.GitDiff{Root: relRoot, Path: "notes.txt"})
+		if err != nil || len(diff.GetLines()) == 0 {
+			t.Fatalf("GitDiff(%q, remoteHome=\"\") = (%+v, %v)", relRoot, diff, err)
+		}
+		hist, err := GitLog(ctx, host, "", "", &protocol.GitLog{Root: relRoot, Max: 5})
+		if err != nil || len(hist.GetCommits()) != 1 {
+			t.Fatalf("GitLog(%q, remoteHome=\"\") = (%+v, %v)", relRoot, hist, err)
+		}
+		ci, err := GitShow(ctx, host, "", "", &protocol.GitShow{Root: relRoot, Hash: hist.GetCommits()[0].GetHash()})
+		if err != nil || ci.GetCommit().GetSubject() != "seed commit" {
+			t.Fatalf("GitShow(%q, remoteHome=\"\") = (%+v, %v)", relRoot, ci, err)
+		}
+	}
+
+	// GitRun with relative root (branch create + checkout).
+	if _, err := GitRun(ctx, host, "", "", &protocol.GitRun{Root: "projects/demo", Op: protocol.GitOpBranch, Branch: "feat-rel"}); err != nil {
+		t.Fatalf("GitRun branch with relative root: %v", err)
+	}
+	if _, err := GitRun(ctx, host, "", "", &protocol.GitRun{Root: "~/projects/demo", Op: protocol.GitOpCheckout, Branch: "main"}); err != nil {
+		t.Fatalf("GitRun checkout with ~/ root: %v", err)
+	}
+
+	// AddWorktree with relative repoDir when remoteHome == "".
+	repoRoot, wtPath, branch, err := AddWorktree(ctx, host, "", "projects/demo", "wt-rel", "main")
+	if err != nil {
+		t.Fatalf("AddWorktree relative: %v", err)
+	}
+	t.Cleanup(func() { os.RemoveAll(wtPath) })
+	if repoRoot == "" || wtPath == "" || branch != "wt-rel" {
+		t.Fatalf("AddWorktree = (%q, %q, %q)", repoRoot, wtPath, branch)
+	}
+}
