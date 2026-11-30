@@ -80,7 +80,7 @@ func followFiles(m *model) {
 				}
 			}
 		}
-		ggui.Untrack(func() struct{} { m.watchFiles(want); return struct{}{} })
+		ggui.UntrackDo(func() { m.watchFiles(want) })
 		return nil
 	})
 	ggui.OnCleanup(func() { m.watchFiles(nil) })

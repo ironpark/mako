@@ -101,7 +101,10 @@ type treeView struct {
 	openSession func(string)      // optional session-open callback override
 	form        *blockForm
 	menus       map[string]*protocol.UiNode // indexed variant=="context" menu nodes
-	onEvent     func(block, node, kind, value string, values map[string]string)
+	// animate eases in what is new to the tree since it was last drawn:
+	// the block's body sets it, a toolbar lifted out of it does not.
+	animate bool
+	onEvent func(block, node, kind, value string, values map[string]string)
 }
 
 // newTreeView constructs a treeView with all context menus indexed from root
@@ -327,6 +330,9 @@ func (v *treeView) nodeWith(n *protocol.UiNode, inLine, bare bool) ggui.Widget {
 func (v *treeView) nodeLayout(n *protocol.UiNode, inLine, bare, fullWidth bool) ggui.Widget {
 	if n == nil {
 		return widget.Box()
+	}
+	if v.animate {
+		v.form.mark(n.GetId())
 	}
 	if v.menus == nil {
 		v.indexMenus(n)
@@ -1387,7 +1393,9 @@ func (v *treeView) collapsibleNode(n *protocol.UiNode, bare bool) ggui.Widget {
 	if len(dialogs) > 0 {
 		body = widget.Stack(append([]ggui.Widget{body}, dialogs...)...)
 	}
-	cw := ui.CollapsibleOf(open, trigger, body).Disabled(n.GetDisabled())
+	// Keyed by its node, the section folds on across the plugin's update
+	// that follows the click and draws it anew, wherever the update puts it.
+	cw := ui.CollapsibleOf(open, trigger, body).Key(v.block + "\x00" + v.scope + "\x00" + id).Disabled(n.GetDisabled())
 	cw.SetName(n.GetText())
 	return v.maybeDragDrop(cw, n, bare)
 }
@@ -1718,6 +1726,7 @@ func (v *treeView) container(n *protocol.UiNode, bare bool) ggui.Widget {
 	stretchChildren := kind == "column" || kind == "card" || kind == "list" || (kind == "scroll" && n.GetDirection() != "horizontal")
 	kids := make([]ggui.Widget, 0, len(n.GetChildren()))
 	var dialogs []ggui.Widget
+	fresh := v.freshChildren(n)
 	for _, c := range n.GetChildren() {
 		if c.GetKind() == "menu" && c.GetVariant() == "context" {
 			continue
@@ -1736,6 +1745,11 @@ func (v *treeView) container(n *protocol.UiNode, bare bool) ggui.Widget {
 		} else {
 			fullWidth := stretchChildren || (row && c.GetGrow() > 0)
 			w = v.nodeLayout(c, row, false, fullWidth)
+		}
+		// What is new to a column comes in; a row's new parts show as
+		// they are, beside what was there.
+		if !row {
+			w = v.appear(n.GetId(), c.GetId(), w, c.GetGrow() > 0 || c.GetFill(), fresh)
 		}
 		switch g := c.GetGrow(); {
 		case g == 1:
@@ -2290,6 +2304,13 @@ type blockForm struct {
 	canvases   map[string]*canvasViewState
 	timelines  map[string]*timelineViewState
 	heatmapSel map[string]*[2]int
+
+	// What moves across updates (pluginmotion.go): motions by key, the
+	// nodes drawn now and last time, and those coming in.
+	motions    map[string]*ggui.Motion
+	seen       map[string]bool
+	seenBefore map[string]bool
+	appearing  map[string]*ggui.Motion
 }
 
 func newBlockForm() *blockForm {
@@ -2324,6 +2345,7 @@ func (f *blockForm) reset() {
 	f.dags = map[string]*dagViewState{}
 	f.canvases = map[string]*canvasViewState{}
 	f.timelines = map[string]*timelineViewState{}
+	f.motions, f.seen, f.seenBefore, f.appearing = nil, nil, nil, nil
 	f.heatmapSel = map[string]*[2]int{}
 }
 

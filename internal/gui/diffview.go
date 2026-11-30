@@ -243,7 +243,7 @@ func diffRows(d *protocol.Diff, mode diffMode, sel lineSel, pick func(i int, ext
 			return widget.Box(muted(widget.Text(T("The rest of the diff is not shown.")).Size(11.5))).Pad(8, 12)
 		})
 	}
-	col := widget.Each(ggui.State(rows), func(row widget.EachItem[func() ggui.Widget]) ggui.Widget { return row.Item() }).
+	col := widget.Each(ggui.State(rows), func(row widget.EachItem[func() ggui.Widget]) ggui.Widget { return row.Initial()() }).
 		Stretch().EstimatedExtent(diffRowEstimate)
 	if mode.Wrap || mode.Split {
 		return widget.Scroll(col).Bar(skin.Surface3)

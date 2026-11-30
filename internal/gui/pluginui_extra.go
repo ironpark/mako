@@ -133,6 +133,7 @@ func (v *treeView) tabsNode(n *protocol.UiNode) ggui.Widget {
 	variant := n.GetVariant()
 	return ggui.View(field, func(active string) ggui.Widget {
 		btns := make([]ggui.Widget, 0, len(opts))
+		picked := -1
 		for i, opt := range opts {
 			o := opt
 			count := ""
@@ -158,12 +159,10 @@ func (v *treeView) tabsNode(n *protocol.UiNode) ggui.Widget {
 					lbl = widget.Row(lbl, widget.Box(widget.Text(count).Size(11).Weight(ggui.WeightMedium).Color(skin.Muted).NoWrap()).
 						Pad(1, 6).Radius(9).Fill(skin.Surface2)).Gap(6).Align(widget.AlignCenter)
 				}
-				btn := ui.ButtonOf(lbl, onTap).Ghost().Pad(9, 8).Radius(4).Disabled(n.GetDisabled()).Name(o)
-				var cell ggui.Widget = btn
 				if on {
-					cell = &underlined{child: btn, color: skin.AccentBright}
+					picked = i
 				}
-				btns = append(btns, cell)
+				btns = append(btns, ui.ButtonOf(lbl, onTap).Ghost().Pad(9, 8).Radius(4).Disabled(n.GetDisabled()).Name(o))
 			case "pills":
 				b := ui.Button(o, onTap).Disabled(n.GetDisabled()).Radius(999).Name(o)
 				if on {
@@ -182,7 +181,14 @@ func (v *treeView) tabsNode(n *protocol.UiNode) ggui.Widget {
 				btns = append(btns, b)
 			}
 		}
-		strip := looseHeight{widget.Scroll(widget.Row(btns...).Gap(pick(variant == "underline", 2.0, 4.0)).Align(widget.AlignCenter)).Horizontal().Shrink().Bar(color.Transparent)}
+		var tabs ggui.Widget = widget.Row(btns...).Gap(pick(variant == "underline", 2.0, 4.0)).Align(widget.AlignCenter)
+		if variant == "underline" {
+			// The underline slides to the tab picked, from the one it was
+			// under, across a rebuild by the plugin's next update too.
+			tabs = &tabStrip{tabs: btns, active: picked, gap: 2, line: skin.AccentBright,
+				x: v.form.motion(id + "#tab-x"), w: v.form.motion(id + "#tab-w")}
+		}
+		strip := looseHeight{widget.Scroll(tabs).Horizontal().Shrink().Bar(color.Transparent)}
 		switch variant {
 		case "underline":
 			return widget.Column(widget.Padding(strip, 0, 8), hline()).Stretch()
