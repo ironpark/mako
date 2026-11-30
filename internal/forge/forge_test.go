@@ -3,7 +3,9 @@ package forge
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os/exec"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ironpark/mako/internal/gitstat"
@@ -156,5 +158,82 @@ func TestCustomPortHTTPSForgejoDetectionAndAuth(t *testing.T) {
 	}
 	if len(items.GetItems()) != 1 || items.GetItems()[0].GetNumber() != 7 || items.GetItems()[0].GetTitle() != "Custom port PR" {
 		t.Fatalf("unexpected PR items: %+v", items.GetItems())
+	}
+}
+
+func TestGiteaViewPopulatesAndCachesViewer(t *testing.T) {
+	const wantTok = "gitea-viewer-tok"
+	var userCalls atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/user":
+			userCalls.Add(1)
+			if r.Header.Get("Authorization") != "token "+wantTok {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			w.Write([]byte(`{"login":"ada","username":"ada"}`))
+		case "/api/v1/repos/team/app/pulls/12":
+			w.Write([]byte(`{"number":12,"title":"Fix bug","state":"open","user":{"login":"ada"},"head":{"ref":"fix/bug","sha":"abc123"},"base":{"ref":"main"}}`))
+		case "/api/v1/repos/team/app/issues/12/comments":
+			w.Write([]byte(`[]`))
+		case "/api/v1/repos/team/app/pulls/12/reviews":
+			w.Write([]byte(`[]`))
+		case "/api/v1/repos/team/app/commits/abc123/status":
+			w.Write([]byte(`{"statuses":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	u, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origClient := hostClient
+	hostClient = srv.Client()
+	t.Cleanup(func() {
+		hostClient = origClient
+		gitstat.ClearHTTPSCredential(srv.URL)
+	})
+
+	// 1. Without a token configured, Viewer stays empty and /api/v1/user is not called.
+	tokens.mu.Lock()
+	tokens.m[u.Host] = kept{value: "", until: tokens.m[u.Host].until.Add(0)}
+	delete(tokens.m, u.Host)
+	tokens.mu.Unlock()
+	g := &gitea{flavor: "gitea", host: u.Host, owner: "team", repo: "app"}
+	detNoTok, err := g.view(t.Context(), &protocol.ForgeView{Kind: protocol.ForgePR, Number: 12, NoFiles: true})
+	if err != nil {
+		t.Fatalf("gitea view without token failed: %v", err)
+	}
+	if detNoTok.GetViewer() != "" {
+		t.Fatalf("Viewer without token = %q, want empty", detNoTok.GetViewer())
+	}
+	if n := userCalls.Load(); n != 0 {
+		t.Fatalf("/api/v1/user called %d times without token, want 0", n)
+	}
+
+	// 2. With a token configured, Viewer is populated via /api/v1/user and cached across calls.
+	if err := gitstat.SetHTTPSCredential(srv.URL, gitstat.HTTPSCredential{Password: wantTok}); err != nil {
+		t.Fatal(err)
+	}
+	det1, err := g.view(t.Context(), &protocol.ForgeView{Kind: protocol.ForgePR, Number: 12, NoFiles: true})
+	if err != nil {
+		t.Fatalf("gitea view with token failed: %v", err)
+	}
+	if det1.GetViewer() != "ada" {
+		t.Fatalf("Viewer = %q, want ada", det1.GetViewer())
+	}
+	det2, err := g.view(t.Context(), &protocol.ForgeView{Kind: protocol.ForgePR, Number: 12, NoFiles: true})
+	if err != nil {
+		t.Fatalf("second gitea view failed: %v", err)
+	}
+	if det2.GetViewer() != "ada" {
+		t.Fatalf("cached Viewer = %q, want ada", det2.GetViewer())
+	}
+	if n := userCalls.Load(); n != 1 {
+		t.Fatalf("/api/v1/user called %d times across two views, want 1 (cached)", n)
 	}
 }

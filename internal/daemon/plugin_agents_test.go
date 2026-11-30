@@ -12,6 +12,7 @@ import (
 	"github.com/ironpark/mako/internal/gitstat"
 	"github.com/ironpark/mako/internal/lifecycle"
 	"github.com/ironpark/mako/internal/plugin"
+	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/repotrust"
 	"github.com/ironpark/mako/internal/sandbox"
 )
@@ -237,5 +238,97 @@ func TestPluginAgentsInheritsSandboxedFolderOnFallbackSpawn(t *testing.T) {
 	_, sb := a.SessionSecurity(child)
 	if sb != agentspec.SandboxWorkspace {
 		t.Fatalf("SessionSecurity sandbox = %q, want %q", sb, agentspec.SandboxWorkspace)
+	}
+}
+
+func TestFolderSandboxExternalLinkedWorktreeAndSeedPrecedence(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	d, _ := projectMCPDaemon(t)
+
+	// Create a main git repository and an EXTERNAL linked worktree in a separate temp dir.
+	mainRepo := filepath.Join(t.TempDir(), "main-repo")
+	if err := os.MkdirAll(mainRepo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitCmd := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	gitCmd(mainRepo, "init")
+	if err := os.WriteFile(filepath.Join(mainRepo, "README.md"), []byte("hi\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitCmd(mainRepo, "add", "README.md")
+	gitCmd(mainRepo, "commit", "-m", "init")
+
+	extWT := filepath.Join(t.TempDir(), "ext-wt")
+	gitCmd(mainRepo, "worktree", "add", "-b", "feat/ext", extWT)
+
+	// Record a saved sandboxed session running in the main repository.
+	d.sessionMu.Lock()
+	d.saved["main-boxed"] = savedSession{
+		Info:    &protocol.SessionInfo{Id: "main-boxed", Project: mainRepo},
+		Sandbox: agentspec.SandboxWorkspace,
+	}
+	d.sessionMu.Unlock()
+
+	// folderSandbox on the external linked worktree MUST inherit the main repository's sandbox!
+	if got := d.folderSandbox(extWT); got != agentspec.SandboxWorkspace {
+		t.Fatalf("folderSandbox(external linked worktree) = %q, want %q", got, agentspec.SandboxWorkspace)
+	}
+
+	// Verify sandboxSeeds precedence in startSessionAs: a stricter seed ("workspace")
+	// MUST win over a weaker parent sandbox ("workspace-ssh").
+	if err := sandbox.Supported(); err != nil {
+		t.Skipf("workspace sandbox unsupported on this host: %v", err)
+	}
+	d.sessionMu.Lock()
+	d.saved["parent-ssh"] = savedSession{
+		Info:    &protocol.SessionInfo{Id: "parent-ssh", Project: mainRepo},
+		Sandbox: agentspec.SandboxWorkspaceSSH,
+	}
+	d.sessionMu.Unlock()
+
+	// Make claude profile default to workspace-ssh so without seed precedence it would stay workspace-ssh.
+	d.agentFile.mu.Lock()
+	claude := d.agentFile.agents["claude"]
+	claude.Sandbox = agentspec.SandboxWorkspaceSSH
+	d.agentFile.agents["claude"] = claude
+	d.agentFile.mu.Unlock()
+
+	a := pluginAgents{d}
+	child, err := a.Start(t.Context(), "mako-git", plugin.AgentStart{
+		Agent: "claude", Root: extWT, Prompt: "fix", ParentSessionID: "parent-ssh", NoYolo: true,
+	})
+	if err != nil {
+		t.Fatalf("Start with parent-ssh + workspace seed failed: %v", err)
+	}
+	defer func() { _ = a.Stop("mako-git", child) }()
+
+	if _, sb := a.SessionSecurity(child); sb != agentspec.SandboxWorkspace {
+		t.Fatalf("SessionSecurity sandbox = %q, want %q (stricter workspace seed must beat workspace-ssh parent)", sb, agentspec.SandboxWorkspace)
+	}
+}
+
+func TestSessionSecurityDetectsACPYOLO(t *testing.T) {
+	d, s := projectMCPDaemon(t)
+	a := pluginAgents{d}
+
+	if yolo, _ := a.SessionSecurity(s.ID()); yolo {
+		t.Fatal("baseline session unexpectedly reported yolo=true")
+	}
+
+	d.setACPBridge(s.ID(), &acpBridge{
+		launch: agentspec.Launch{Permission: agentspec.PermissionYOLO},
+	})
+	defer d.removeACPBridge(s.ID(), nil)
+
+	if yolo, _ := a.SessionSecurity(s.ID()); !yolo {
+		t.Fatal("SessionSecurity did not detect ACP PermissionYOLO on live acpBridge")
 	}
 }

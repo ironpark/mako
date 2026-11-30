@@ -141,6 +141,8 @@ export function formatBackgroundCheck(af, t) {
       result = t("skipped YOLO session");
       break;
     case "git_error":
+      result = summary ? t("git error ({error})", { error: truncateRunes(summary, 80) }) : t("git error");
+      break;
     case "detail_error":
     case "error":
       result = summary ? t("forge error ({error})", { error: truncateRunes(summary, 80) }) : t("forge error");

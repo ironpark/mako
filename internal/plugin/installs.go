@@ -243,6 +243,8 @@ func (p *plugin) restand() {
 	state, _ := p.state()
 	switch state {
 	case protocol.PluginBlocked:
+		p.clearBackground()
+		p.lastBgTick = time.Time{}
 		p.cancelPending("the plugin is blocked")
 		if p.rt != nil {
 			p.closeRuntime()
@@ -251,12 +253,16 @@ func (p *plugin) restand() {
 		p.status(func() { p.running = false })
 		return
 	case protocol.PluginDenied:
+		p.clearBackground()
+		p.lastBgTick = time.Time{}
 		if p.rt != nil {
 			p.closeRuntime()
 		}
 		p.status(func() { p.running = false })
 		return
 	case protocol.PluginDisabled:
+		p.clearBackground()
+		p.lastBgTick = time.Time{}
 		p.failures, p.renderFailures = 0, 0
 		p.sleep("disabled")
 		p.status(func() {})

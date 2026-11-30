@@ -320,6 +320,7 @@ func TestSyncBackgroundRejectsUnopenedAndPrunesDisallowedScopes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rt.close()
+	p.v = v
 	p.rt = rt
 	if _, err := rt.invoke(b, "activate"); err != nil {
 		t.Fatal(err)
@@ -527,5 +528,158 @@ export default {
 	}
 	if notices[0].sid != "s-1" || notices[0].title != "custom-bundled" || notices[0].body != "Follow-up sent" {
 		t.Fatalf("unexpected notice: %+v", notices[0])
+	}
+}
+
+func TestBackgroundTicksDoNotDefeatIdleSleep(t *testing.T) {
+	repo := t.TempDir()
+	scope := protocol.FolderScope(protocol.LocalScopeNode, repo)
+
+	m := New(Config{
+		DataDir: t.TempDir(),
+		Git:     allowAllGit{newFakeGitHost()},
+		Limits: Limits{
+			CPU:                2 * time.Second,
+			Wall:               5 * time.Second,
+			Memory:             16 << 20,
+			Idle:               140 * time.Millisecond,
+			TickInterval:       20 * time.Millisecond,
+			BackgroundInterval: 50 * time.Millisecond,
+		},
+	})
+	t.Cleanup(m.shutdown)
+
+	p := newPlugin(m, "mako-git")
+	p.bundled = true
+	v := &version{
+		man: &Manifest{
+			ID: "mako-git", Version: "1.0.0", API: 1, Entry: "main.js",
+			Permissions: []string{"storage"},
+			Blocks:      []BlockDecl{{ID: "panel", Title: "Panel", Slots: []string{"right"}, Scope: "folder"}},
+		},
+		order: []string{"main.js"},
+		src: map[string]string{
+			"main.js": `let api;
+let ticks = 0;
+let renders = 0;
+export default {
+  activate(mako) {
+    api = mako;
+    mako.blocks.register("panel", {
+      state: {},
+      render(s, ui) {
+        renders++;
+        return ui.text("r" + renders, { key: "t" });
+      },
+    });
+  },
+  on: {
+    async tick() {
+      ticks++;
+      await api.storage.setItem({ key: "ticks", value: String(ticks) });
+      await api.storage.setItem({ key: "renders", value: String(renders) });
+      api.background.set({ interval: 20, scopes: [` + "`" + scope + "`" + `] });
+    },
+  },
+};`,
+		},
+	}
+	p.v = v
+	// Simulate an unwatched cached panel instance left behind after closing the panel.
+	p.inst[instanceKey("panel", scope)] = &instance{
+		key: instanceKey("panel", scope), id: "panel", scopeKey: scope, subs: 0,
+	}
+	if _, err := p.bg.update(20, []string{scope}); err != nil {
+		t.Fatal(err)
+	}
+
+	// First tick wakes the runtime; subsequent ticks within Idle must NOT reset p.lastUsed
+	// and must NOT re-render the unwatched cached instance; once Idle elapses, p.rt sleeps.
+	p.tick()
+	if p.rt == nil {
+		t.Fatal("expected first background tick to start runtime")
+	}
+	firstLastUsed := p.lastUsed
+
+	// Run two more background ticks while still inside Idle.
+	time.Sleep(60 * time.Millisecond)
+	p.tick()
+	if !p.lastUsed.Equal(firstLastUsed) {
+		t.Fatalf("background tick reset lastUsed: before=%v after=%v", firstLastUsed, p.lastUsed)
+	}
+	if p.rt == nil {
+		t.Fatal("runtime slept before Limits.Idle elapsed")
+	}
+
+	// Verify unwatched panel render was NOT called during background ticks.
+	rendersVal, _, _ := p.store.getScoped("", "renders")
+	if rendersVal != "0" {
+		t.Fatalf("unwatched cached instance was rendered during background tick: renders=%q, want 0", rendersVal)
+	}
+
+	// Wait past Limits.Idle and tick: runtime must sleep even though a background tick also fires!
+	time.Sleep(110 * time.Millisecond)
+	p.tick()
+	if p.rt != nil {
+		t.Fatalf("runtime failed to sleep on idle across background ticks (lastUsed=%v, age=%v, idle=%v)",
+			p.lastUsed, time.Since(p.lastUsed), m.lim.Idle)
+	}
+}
+
+func TestSyncBackgroundAndRestandClearScheduleWhenDisabled(t *testing.T) {
+	repo := t.TempDir()
+	scope := protocol.FolderScope(protocol.LocalScopeNode, repo)
+	m := New(Config{DataDir: t.TempDir(), Git: allowAllGit{newFakeGitHost()}})
+	t.Cleanup(m.shutdown)
+
+	p := newPlugin(m, "mako-git")
+	p.bundled = true
+	p.inst[instanceKey("panel", scope)] = &instance{key: instanceKey("panel", scope), id: "panel", scopeKey: scope, subs: 1}
+	v := &version{
+		man:   &Manifest{ID: "mako-git", Version: "1.0.0", API: 1, Entry: "main.js"},
+		order: []string{"main.js"},
+		src: map[string]string{
+			"main.js": `export default {
+				activate(mako) {
+					mako.background.set({ interval: 20, scopes: [` + "`" + scope + "`" + `] });
+				}
+			};`,
+		},
+	}
+	p.v = v
+	b := newBudget(context.Background(), DefaultLimits.CPU, DefaultLimits.Wall)
+	defer b.release()
+	rt, err := startJSRuntime(b, v, DefaultLimits, true, p.bridge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.close()
+	p.rt = rt
+	if _, err := rt.invoke(b, "activate"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Disable the plugin before syncBackground runs: it must refuse to persist background.json.
+	if err := m.grant.update("mako-git", func(e *grantEntry) { e.Disabled = true }); err != nil {
+		t.Fatal(err)
+	}
+	p.syncBackground()
+	if p.bg.active() {
+		t.Fatal("syncBackground persisted schedule for disabled plugin")
+	}
+	if _, err := os.Stat(p.bg.path); !os.IsNotExist(err) {
+		t.Fatalf("background.json exists for disabled plugin: err=%v", err)
+	}
+
+	// Even if a schedule was present on disk, restand() on PluginDisabled clears it.
+	if _, err := p.bg.update(20, []string{scope}); err != nil {
+		t.Fatal(err)
+	}
+	p.restand()
+	if p.bg.active() {
+		t.Fatal("restand() on PluginDisabled did not clear background schedule")
+	}
+	if _, err := os.Stat(p.bg.path); !os.IsNotExist(err) {
+		t.Fatalf("restand() on PluginDisabled left background.json on disk: err=%v", err)
 	}
 }

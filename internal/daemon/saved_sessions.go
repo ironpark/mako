@@ -479,7 +479,10 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	// sandbox starts, or that rewinds one, runs in it too.
 	d.sessionMu.Lock()
 	prior, resumed := d.saved[id]
-	inherited := cmp.Or(d.saved[cmp.Or(prior.ParentID, parent)].Sandbox, d.sandboxSeeds[id])
+	inherited := d.saved[cmp.Or(prior.ParentID, parent)].Sandbox
+	if seed := d.sandboxSeeds[id]; seed != "" {
+		inherited = agentspec.InheritedSandbox(inherited, seed)
+	}
 	delete(d.sandboxSeeds, id)
 	d.sessionMu.Unlock()
 	if resumed {

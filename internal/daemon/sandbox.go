@@ -400,17 +400,20 @@ func (d *Daemon) worktreeSandboxed(wtPath string) bool {
 }
 
 // folderSandbox returns the strictest workspace sandbox mode associated with
-// dir (or its git worktree top) across sandboxed worktrees, saved sessions,
-// and live sessions, or "" if no sandboxed session used that folder.
+// dir (or its git worktree top or main repository) across sandboxed worktrees,
+// saved sessions, and live sessions, or "" if no sandboxed session used that
+// folder.
 func (d *Daemon) folderSandbox(dir string) string {
-	candidates := make([]string, 0, 2)
-	if key := canonicalWorktreePath(dir); key != "" {
-		candidates = append(candidates, key)
-	}
-	if top, _ := gitstat.WorkTree(dir); top != "" {
-		if key := canonicalWorktreePath(top); key != "" && !slices.Contains(candidates, key) {
+	candidates := make([]string, 0, 3)
+	addCandidate := func(p string) {
+		if key := canonicalWorktreePath(p); key != "" && !slices.Contains(candidates, key) {
 			candidates = append(candidates, key)
 		}
+	}
+	addCandidate(dir)
+	if top, repo := gitstat.WorkTree(dir); top != "" || repo != "" {
+		addCandidate(top)
+		addCandidate(repo)
 	}
 	if len(candidates) == 0 {
 		return ""

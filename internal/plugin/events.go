@@ -309,9 +309,9 @@ func (p *plugin) deliver(ev *hostapi.SessionEvent, perm string) {
 	bg := !p.watched()
 	prevBg := p.inBackground
 	p.inBackground = bg
+	defer func() { p.inBackground = prevBg }()
 	p.bgDispatches = nil
 	_, err = p.invoke("sessionEvent", false, string(b))
-	p.inBackground = prevBg
 	dispatches := p.bgDispatches
 	p.bgDispatches = nil
 	done := p.drainEffects()
@@ -320,6 +320,10 @@ func (p *plugin) deliver(ev *hostapi.SessionEvent, perm string) {
 	}
 	if bg {
 		p.notifyBackgroundDispatches(dispatches, done.GetToast())
+	}
+	if !p.watched() {
+		p.syncBackground()
+		return
 	}
 	p.afterCall("")
 }

@@ -391,6 +391,9 @@ func (p *plugin) afterCall(scopeKey string, extraKeys ...string) {
 	if p.rt == nil {
 		return
 	}
+	if !p.watched() && len(extraKeys) == 0 {
+		return
+	}
 	var loads []*instance
 	if out, err := p.invoke("takeReloads", false); err == nil {
 		var reloads []struct {

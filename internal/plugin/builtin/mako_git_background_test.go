@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -14,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/ironpark/qngg"
 
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/plugin/builtin"
@@ -218,6 +221,7 @@ func TestMakoGitAutoFixBackgroundWithoutWatchedBlockAndRestart(t *testing.T) {
 			Base:    "main",
 			HeadOID: "sha-bg-1",
 			Viewer:  "ada",
+			Author:  "ada",
 			Checks:  "success",
 			CheckItems: []plugin.ForgeCheck{
 				{Name: "unit", Workflow: "CI", Status: "completed", Conclusion: "success"},
@@ -397,6 +401,8 @@ func TestMakoGitAutoFixEmbeddedDaemonRunsWithPanelClosed(t *testing.T) {
 			Head:    "feat/embedded",
 			Base:    "main",
 			HeadOID: "emb-1",
+			Viewer:  "ada",
+			Author:  "ada",
 			Checks:  "success",
 			CheckItems: []plugin.ForgeCheck{
 				{Name: "test", Workflow: "CI", Status: "completed", Conclusion: "success"},
@@ -482,7 +488,7 @@ func TestMakoGitAutoFixOlderRecordStaysPanelDrivenUntilOpened(t *testing.T) {
 	ff := &bgForgeHost{
 		branch: &plugin.ForgeBranch{Forge: "github", HasPR: true, PRNumber: 77, PRTitle: "Legacy PR", PRState: "OPEN", PRChecks: "success"},
 		detail: &plugin.ForgePRDetail{
-			Forge: "github", Number: 77, Title: "Legacy PR", State: "OPEN", Head: "legacy/pr", Base: "main", HeadOID: "leg-1", Checks: "success",
+			Forge: "github", Number: 77, Title: "Legacy PR", State: "OPEN", Head: "legacy/pr", Base: "main", HeadOID: "leg-1", Viewer: "ada", Author: "ada", Checks: "success",
 		},
 	}
 	fa := &bgAutoFixAgents{
@@ -535,7 +541,7 @@ func TestMakoGitAutoFixForgeErrorBackoffAndRecovery(t *testing.T) {
 	ff := &bgForgeHost{
 		branch: &plugin.ForgeBranch{Forge: "github", HasPR: true, PRNumber: 63, PRTitle: "Backoff PR", PRState: "OPEN", PRChecks: "success"},
 		detail: &plugin.ForgePRDetail{
-			Forge: "github", Number: 63, Title: "Backoff PR", State: "OPEN", Head: "feat/backoff", Base: "main", HeadOID: "bo-1", Checks: "success",
+			Forge: "github", Number: 63, Title: "Backoff PR", State: "OPEN", Head: "feat/backoff", Base: "main", HeadOID: "bo-1", Viewer: "ada", Author: "ada", Checks: "success",
 		},
 	}
 	fa := &bgAutoFixAgents{
@@ -572,7 +578,7 @@ func TestMakoGitAutoFixForgeErrorBackoffAndRecovery(t *testing.T) {
 			return nil, errors.New("HTTP 429 rate limit exceeded")
 		}
 		return &plugin.ForgePRDetail{
-			Forge: "github", Number: 63, Title: "Backoff PR", State: "OPEN", Head: "feat/backoff", Base: "main", HeadOID: "bo-2", Checks: "failure",
+			Forge: "github", Number: 63, Title: "Backoff PR", State: "OPEN", Head: "feat/backoff", Base: "main", HeadOID: "bo-2", Viewer: "ada", Author: "ada", Checks: "failure",
 			CheckItems: []plugin.ForgeCheck{{Name: "build", Workflow: "CI", Status: "completed", Conclusion: "failure"}},
 		}, nil
 	}
@@ -784,7 +790,7 @@ func TestMakoGitAutoFixMultiHostConcurrencyNoDuplicateProcessing(t *testing.T) {
 	ffA := &bgForgeHost{
 		branch: &plugin.ForgeBranch{Forge: "github", HasPR: true, PRNumber: 108, PRTitle: "Race PR", PRState: "OPEN", PRChecks: "failure"},
 		detail: &plugin.ForgePRDetail{
-			Forge: "github", Number: 108, Title: "Race PR", State: "OPEN", Head: "feat/race", Base: "main", HeadOID: "rc-1", Checks: "failure",
+			Forge: "github", Number: 108, Title: "Race PR", State: "OPEN", Head: "feat/race", Base: "main", HeadOID: "rc-1", Viewer: "ada", Author: "ada", Checks: "failure",
 			CheckItems: []plugin.ForgeCheck{{Name: "race-check", Workflow: "CI", Status: "completed", Conclusion: "failure"}},
 		},
 	}
@@ -806,7 +812,7 @@ func TestMakoGitAutoFixMultiHostConcurrencyNoDuplicateProcessing(t *testing.T) {
 			PRChecks: "failure", Runs: 1, RunsState: "failure", RunID: 9901, RunHead: "rc-1",
 		},
 		detail: &plugin.ForgePRDetail{
-			Forge: "github", Number: 108, Title: "Race PR", State: "OPEN", Head: "feat/race", Base: "main", HeadOID: "rc-1", Checks: "failure",
+			Forge: "github", Number: 108, Title: "Race PR", State: "OPEN", Head: "feat/race", Base: "main", HeadOID: "rc-1", Viewer: "ada", Author: "ada", Checks: "failure",
 			CheckItems: []plugin.ForgeCheck{{Name: "race-check", Workflow: "CI", Status: "completed", Conclusion: "failure"}},
 		},
 		logs: &plugin.ForgeFailedLogs{Logs: "DATA RACE detected", Workflow: "CI"},
@@ -918,7 +924,7 @@ func TestMakoGitAutoFixDisableStopsBackgroundPollAndSameRepoSubdirDedup(t *testi
 	ff := &bgForgeHost{
 		branch: &plugin.ForgeBranch{Forge: "github", HasPR: true, PRNumber: 121, PRTitle: "Subdir PR", PRState: "OPEN", PRChecks: "success"},
 		detail: &plugin.ForgePRDetail{
-			Forge: "github", Number: 121, Title: "Subdir PR", State: "OPEN", Head: "feat/sub", Base: "main", HeadOID: "sub-1", Checks: "success",
+			Forge: "github", Number: 121, Title: "Subdir PR", State: "OPEN", Head: "feat/sub", Base: "main", HeadOID: "sub-1", Viewer: "ada", Author: "ada", Checks: "success",
 		},
 	}
 	fa := &bgAutoFixAgents{
@@ -1039,7 +1045,7 @@ func TestMakoGitBackgroundVerifiesCheckedOutBranchAndPrunesUnavailableRepo(t *te
 		},
 		detail: &plugin.ForgePRDetail{
 			Forge: "github", Number: 41, Title: "Branch check", State: "OPEN",
-			Head: "feat/pr-41", Base: "main", HeadOID: "sha-br-1", Viewer: "ada", Checks: "success",
+			Head: "feat/pr-41", Base: "main", HeadOID: "sha-br-1", Viewer: "ada", Author: "ada", Checks: "success",
 			CheckItems: []plugin.ForgeCheck{{Name: "unit", Workflow: "CI", Status: "completed", Conclusion: "success"}},
 		},
 	}
@@ -1352,7 +1358,7 @@ func (f *multiRepoForgeHost) PullRequestDetail(ctx context.Context, t plugin.Git
 	}
 	return &plugin.ForgePRDetail{
 		Forge: "github", Number: number, Title: fmt.Sprintf("PR #%d", number),
-		State: "OPEN", Head: fmt.Sprintf("feat/pr-%d", number), Base: "main", HeadOID: "sha-m1", Checks: "success",
+		State: "OPEN", Head: fmt.Sprintf("feat/pr-%d", number), Base: "main", HeadOID: "sha-m1", Viewer: "ada", Author: "ada", Checks: "success",
 	}, nil
 }
 
@@ -1493,7 +1499,7 @@ func TestMakoGitSiblingSyncForAgentStartedAndRefused(t *testing.T) {
 		},
 		detail: &plugin.ForgePRDetail{
 			Forge: "github", Number: 122, Title: "Sibling start sync", State: "OPEN",
-			Head: "feat/sib-start", Base: "main", HeadOID: "sha-s1", Viewer: "ada", Checks: "failure",
+			Head: "feat/sib-start", Base: "main", HeadOID: "sha-s1", Viewer: "ada", Author: "ada", Checks: "failure",
 			CheckItems: []plugin.ForgeCheck{{Name: "test", Workflow: "CI", Status: "completed", Conclusion: "failure"}},
 		},
 	}
@@ -1567,4 +1573,389 @@ func TestMakoGitSiblingSyncForAgentStartedAndRefused(t *testing.T) {
 	wSub.until("sub shows active session after agentStarted", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
 		return findByKeySuffix(n, "af-session") != nil
 	})
+}
+
+func TestMakoGitAutoFixEmptyViewerFailsClosed(t *testing.T) {
+	// Part A: autofix_default with empty viewer MUST fail closed: never enable,
+	// never arm background.json, and never dispatch.
+	repoDefault := t.TempDir()
+	dataDefault := filepath.Join(t.TempDir(), "plugin-data-default")
+	fgDefault := &fakeGitScenarioHost{
+		status: &protocol.GitChanges{
+			Root: repoDefault, Branch: "feat/no-viewer", Branches: []string{"main", "feat/no-viewer"},
+		},
+		history: &protocol.GitHistory{Current: "nv-1", Fingerprint: "fp-nv-1"},
+	}
+	ffDefault := &bgForgeHost{
+		branch: &plugin.ForgeBranch{
+			Forge: "gitea", HasPR: true, PRNumber: 81, PRTitle: "No viewer PR", PRState: "OPEN",
+			PRAuthor: "ada", PRChecks: "failure", Runs: 1, RunsState: "failure", RunID: 4001, RunHead: "nv-1",
+		},
+		detail: &plugin.ForgePRDetail{
+			Forge: "gitea", Number: 81, Title: "No viewer PR", State: "OPEN",
+			Head: "feat/no-viewer", Base: "main", HeadOID: "nv-1",
+			Viewer: "", Author: "ada", Checks: "failure",
+			CheckItems: []plugin.ForgeCheck{{Name: "test", Workflow: "CI", Status: "completed", Conclusion: "failure"}},
+		},
+	}
+	faDefault := &bgAutoFixAgents{
+		fakeAutoFixAgents: fakeAutoFixAgents{
+			sessions: []*protocol.SessionInfo{
+				{Id: "sess-nv", Name: "Claude", Agent: "claude", Project: repoDefault, State: protocol.StateRunning, Status: "idle"},
+			},
+		},
+	}
+	rDef := startBackgroundRig(t, dataDefault, false, fgDefault, ffDefault, faDefault, "")
+	if _, err := rDef.m.Act(context.Background(), &protocol.PluginAction{
+		PluginId: "mako-git", Op: protocol.PluginSet, Key: "autofix_default", Value: "true",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	scopeDef := protocol.FolderScope(protocol.LocalScopeNode, repoDefault)
+	wDef := rDef.watch(scopeDef, "en", plugin.View{Standalone: false})
+	treeDef := wDef.until("PR #81 rendered", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "forge-autofix") != nil
+	})
+	if findByKeySuffix(treeDef, "af-off") != nil {
+		t.Fatal("autofix_default stayed enabled with empty viewer")
+	}
+	wDef.cancel()
+	time.Sleep(200 * time.Millisecond)
+	bgFileDef := filepath.Join(dataDefault, "mako-git", "background.json")
+	if _, err := os.Stat(bgFileDef); !os.IsNotExist(err) {
+		t.Fatalf("autofix_default armed background.json despite empty viewer: err=%v", err)
+	}
+	if faDefault.sentCount() != 0 || faDefault.startedCount() != 0 {
+		t.Fatalf("autofix_default dispatched with empty viewer: sent=%d started=%d", faDefault.sentCount(), faDefault.startedCount())
+	}
+
+	// Part B: Manually enabled Auto-fix (anyAuthor=false) in background MUST fail
+	// closed when viewer is empty and never dispatch unattended.
+	repoBg := t.TempDir()
+	dataBg := filepath.Join(t.TempDir(), "plugin-data-bg")
+	fgBg := &fakeGitScenarioHost{
+		status: &protocol.GitChanges{
+			Root: repoBg, Branch: "feat/bg-no-viewer", Branches: []string{"main", "feat/bg-no-viewer"},
+		},
+		history: &protocol.GitHistory{Current: "bnv-1", Fingerprint: "fp-bnv-1"},
+	}
+	ffBg := &bgForgeHost{
+		branch: &plugin.ForgeBranch{
+			Forge: "gitea", HasPR: true, PRNumber: 82, PRTitle: "BG empty viewer", PRState: "OPEN",
+			PRAuthor: "ada", PRChecks: "success", Runs: 1, RunsState: "success", RunID: 4002, RunHead: "bnv-1",
+		},
+		detail: &plugin.ForgePRDetail{
+			Forge: "gitea", Number: 82, Title: "BG empty viewer", State: "OPEN",
+			Head: "feat/bg-no-viewer", Base: "main", HeadOID: "bnv-1",
+			Viewer: "", Author: "ada", Checks: "success",
+			CheckItems: []plugin.ForgeCheck{{Name: "test", Workflow: "CI", Status: "completed", Conclusion: "success"}},
+		},
+	}
+	faBg := &bgAutoFixAgents{
+		fakeAutoFixAgents: fakeAutoFixAgents{
+			sessions: []*protocol.SessionInfo{
+				{Id: "sess-bnv", Name: "Claude", Agent: "claude", Project: repoBg, State: protocol.StateRunning, Status: "idle"},
+			},
+		},
+	}
+	rBg := startBackgroundRig(t, dataBg, false, fgBg, ffBg, faBg, "")
+	scopeBg := protocol.FolderScope(protocol.LocalScopeNode, repoBg)
+	wBg := rBg.watch(scopeBg, "en", plugin.View{Standalone: false})
+	treeBg := wBg.until("PR #82 rendered", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "forge-autofix") != nil
+	})
+	rBg.sendEvent(scopeBg, findByKeySuffix(treeBg, "forge-autofix").GetId(), protocol.UiTap, "", nil)
+	wBg.until("PR #82 Auto-fix on", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "af-off") != nil
+	})
+	wBg.cancel()
+	time.Sleep(60 * time.Millisecond)
+
+	ffBg.mu.Lock()
+	ffBg.detail.HeadOID = "bnv-2"
+	ffBg.detail.Checks = "failure"
+	ffBg.detail.CheckItems = []plugin.ForgeCheck{{Name: "test", Workflow: "CI", Status: "completed", Conclusion: "failure"}}
+	ffBg.mu.Unlock()
+
+	callsBefore := ffBg.calls()
+	waitUntil(t, 4*time.Second, "background tick polled PR #82 with empty viewer", func() bool {
+		return ffBg.calls() > callsBefore
+	})
+	time.Sleep(200 * time.Millisecond)
+	if faBg.sentCount() != 0 || faBg.startedCount() != 0 {
+		t.Fatalf("unattended background run dispatched with empty viewer: sent=%d started=%d", faBg.sentCount(), faBg.startedCount())
+	}
+}
+
+func TestMakoGitEvaluateOtherPRsUsesSecondaryPRAuthorship(t *testing.T) {
+	ctx := t.Context()
+	rt, err := qngg.New(qngg.Config{})
+	if err != nil {
+		t.Fatalf("qngg.New: %v", err)
+	}
+	defer rt.Close()
+
+	for _, rel := range []string{"lib/state.js", "lib/autofix.js"} {
+		src, err := fs.ReadFile(builtin.FS, "mako-git/"+rel)
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		if err := rt.LoadModule(ctx, rel, string(src)); err != nil {
+			t.Fatalf("load %s: %v", rel, err)
+		}
+	}
+
+	script := `
+import { evaluateOtherPRs, loadAutoFixState } from "./lib/autofix.js";
+
+const store = new Map();
+const fakeMako = {
+  storage: {
+    getItem: async ({ scope, key }) => {
+      const k = (scope || "") + "|" + key;
+      return store.has(k) ? { found: true, value: store.get(k) } : { found: false };
+    },
+    setItem: async ({ scope, key, value }) => {
+      store.set((scope || "") + "|" + key, value);
+      return {};
+    },
+    deleteItem: async ({ scope, key }) => {
+      store.delete((scope || "") + "|" + key);
+      return {};
+    },
+  },
+  settings: {
+    getSetting: async () => ({ setting: { flag: true } }),
+  },
+  sessions: {
+    listSessions: async () => ({ sessions: [] }),
+    subscribe: async () => ({}),
+    unsubscribe: async () => ({}),
+  },
+  forge: {
+    pullRequestDetail: async ({ number }) => ({
+      forge: "github",
+      number,
+      title: "PR #" + number,
+      state: "OPEN",
+      head: "feat/multi",
+      base: "main",
+      headOid: "sha-1",
+      viewer: "ada",
+      // Deliberately omit author/fork/association on detail so any bug inheriting
+      // the primary PR's fields from s.forge would leak through here.
+      author: "",
+      fork: false,
+      association: "",
+      checks: "success",
+      checkItems: [],
+      comments: [],
+    }),
+  },
+};
+
+const scopeCtx = {
+  scope: "folder",
+  scopeKey: "folder:local/cmVwbw",
+  node: "local",
+  folder: "/repo",
+  projectId: "proj-1",
+  storage: {
+    getItem: (key) => fakeMako.storage.getItem({ scope: "folder:local/cmVwbw", key }),
+  },
+  forge: fakeMako.forge,
+};
+
+// Primary PR #42 is authored by ada (OWNER, not a fork);
+// Secondary PR #45 (which is primaryNumber here to trigger applyDefault on it too)
+// is authored by outsider from a fork (CONTRIBUTOR).
+const state = {
+  status: { root: "/repo", node: "local", branch: "feat/multi", branches: ["main", "feat/multi"] },
+  forge: {
+    forge: "github",
+    hasPr: true,
+    prNumber: 42,
+    prTitle: "Primary PR by ada",
+    prState: "OPEN",
+    prChecks: "success",
+    prAuthor: "ada",
+    prFork: false,
+    prAssociation: "OWNER",
+    primaryNumber: 45,
+    prs: [
+      { number: 42, title: "Primary PR by ada", state: "OPEN", checks: "success", author: "ada", fork: false, association: "OWNER" },
+      { number: 45, title: "External fork PR", state: "OPEN", checks: "failure", author: "outsider", fork: true, association: "CONTRIBUTOR" },
+    ],
+  },
+  autofix: null,
+};
+
+await evaluateOtherPRs(state, scopeCtx, fakeMako, { fresh: true });
+const holder45 = { autofix: null };
+const rec45 = await loadAutoFixState(holder45, scopeCtx, fakeMako, 45);
+export default JSON.stringify({
+  enabled: rec45.enabled,
+  prAuthor: rec45.prAuthor,
+  prFork: rec45.prFork,
+  prAssociation: rec45.prAssociation,
+});
+`
+	val, err := rt.Eval(ctx, "eval_other_prs_test.js", script, qngg.AsModule())
+	if err != nil {
+		t.Fatalf("Eval: %v", err)
+	}
+	defer val.Free()
+	if val.IsPromise() {
+		done, err := val.Await(ctx)
+		if err != nil {
+			t.Fatalf("Await: %v", err)
+		}
+		defer done.Free()
+		val = done
+	}
+	raw := val.String()
+	var got struct {
+		Enabled       bool   `json:"enabled"`
+		PRAuthor      string `json:"prAuthor"`
+		PRFork        bool   `json:"prFork"`
+		PRAssociation string `json:"prAssociation"`
+	}
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("unmarshal %q: %v", raw, err)
+	}
+	if got.Enabled {
+		t.Fatalf("secondary external fork PR #45 was auto-enabled (inherited primary PR authorship!): %+v", got)
+	}
+	if got.PRAuthor != "outsider" || !got.PRFork || got.PRAssociation != "CONTRIBUTOR" {
+		t.Fatalf("secondary PR #45 got wrong authorship metadata: %+v (want author=outsider fork=true assoc=CONTRIBUTOR)", got)
+	}
+}
+
+type flakyWorktreeGitHost struct {
+	*fakeGitScenarioHost
+	errMu     sync.Mutex
+	statusErr error
+}
+
+func (g *flakyWorktreeGitHost) WatchesWorkTree() bool { return true }
+
+func (g *flakyWorktreeGitHost) Status(ctx context.Context, t plugin.GitTarget, base string) (*protocol.GitChanges, error) {
+	g.errMu.Lock()
+	err := g.statusErr
+	g.errMu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return g.fakeGitScenarioHost.Status(ctx, t, base)
+}
+
+func TestMakoGitBackgroundTransientGitErrorAndMidFetchBranchSwitch(t *testing.T) {
+	repoPath := t.TempDir()
+	dataDir := filepath.Join(t.TempDir(), "plugin-data")
+	baseGit := &fakeGitScenarioHost{
+		status: &protocol.GitChanges{
+			Root:     repoPath,
+			Branch:   "feat/recheck",
+			Branches: []string{"main", "feat/recheck"},
+		},
+		history: &protocol.GitHistory{Current: "rc-1", Fingerprint: "fp-rc-1"},
+	}
+	fg := &flakyWorktreeGitHost{fakeGitScenarioHost: baseGit}
+	ff := &bgForgeHost{
+		branch: &plugin.ForgeBranch{
+			Forge: "github", HasPR: true, PRNumber: 95, PRTitle: "Recheck PR", PRState: "OPEN",
+			PRAuthor: "ada", PRChecks: "success", Runs: 1, RunsState: "success", RunID: 9501, RunHead: "rc-1",
+		},
+		detail: &plugin.ForgePRDetail{
+			Forge: "github", Number: 95, Title: "Recheck PR", State: "OPEN",
+			Head: "feat/recheck", Base: "main", HeadOID: "rc-1", Viewer: "ada", Author: "ada", Checks: "success",
+			CheckItems: []plugin.ForgeCheck{{Name: "unit", Workflow: "CI", Status: "completed", Conclusion: "success"}},
+		},
+	}
+	fa := &bgAutoFixAgents{
+		fakeAutoFixAgents: fakeAutoFixAgents{
+			sessions: []*protocol.SessionInfo{
+				{Id: "sess-rc", Name: "Claude", Agent: "claude", Project: repoPath, State: protocol.StateRunning, Status: "idle"},
+			},
+		},
+	}
+
+	r := startBackgroundRig(t, dataDir, false, fg, ff, fa, "")
+	scope := protocol.FolderScope(protocol.LocalScopeNode, repoPath)
+	w := r.watch(scope, "en", plugin.View{Standalone: false})
+	tree := w.until("PR #95 rendered", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "forge-autofix") != nil
+	})
+	r.sendEvent(scope, findByKeySuffix(tree, "forge-autofix").GetId(), protocol.UiTap, "", nil)
+	w.until("PR #95 Auto-fix on", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "af-off") != nil
+	})
+	w.cancel()
+	time.Sleep(60 * time.Millisecond)
+
+	// 1. Transient "no such file" error from git.status MUST NOT disable Auto-fix or delete background.json,
+	//    and must surface as "git error (...)" rather than "forge error".
+	fg.errMu.Lock()
+	fg.statusErr = errors.New("lstat .git/index.lock: no such file or directory")
+	fg.errMu.Unlock()
+	time.Sleep(250 * time.Millisecond)
+
+	bgFile := filepath.Join(dataDir, "mako-git", "background.json")
+	if _, err := os.Stat(bgFile); err != nil {
+		t.Fatalf("transient 'no such file' error wiped background.json: %v", err)
+	}
+
+	fg.errMu.Lock()
+	fg.statusErr = nil
+	fg.errMu.Unlock()
+
+	// Verify storage.json recorded lastBgResult == "git_error" without disabling Auto-fix,
+	// and reopening the panel shows the "git error (...)" label (not "forge error").
+	storeBytes, err := os.ReadFile(filepath.Join(dataDir, "mako-git", "storage.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var storeMap map[string]string
+	if err := json.Unmarshal(storeBytes, &storeMap); err != nil {
+		t.Fatalf("unmarshal storage.json: %v", err)
+	}
+	recRaw := storeMap["@scope/"+scope+"@autofix:pr:95"]
+	if !strings.Contains(recRaw, `"lastBgResult":"git_error"`) || !strings.Contains(recRaw, `"enabled":true`) {
+		t.Fatalf("expected enabled=true and lastBgResult=git_error in record, got:\n%s", recRaw)
+	}
+	wCheck := r.watch(scope, "en", plugin.View{Standalone: false})
+	wCheck.until("panel shows git error label", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		bg := findByKeySuffix(n, "af-bg-check")
+		return bg != nil && strings.Contains(bg.GetText(), "git error (") && !strings.Contains(bg.GetText(), "forge error")
+	})
+	wCheck.cancel()
+	time.Sleep(60 * time.Millisecond)
+
+	// 2. Branch switch DURING a multi-second pullRequestDetail forge call MUST abort
+	//    before sendMessage/startAgent (and bypass gitCache via fresh: true + inBackground).
+	var switched atomic.Bool
+	ff.mu.Lock()
+	ff.onDetail = func(_ context.Context, _ int) (*plugin.ForgePRDetail, error) {
+		if switched.CompareAndSwap(false, true) {
+			// User switches branch in the working tree while pullRequestDetail is in flight!
+			baseGit.mu.Lock()
+			baseGit.status.Branch = "main"
+			baseGit.mu.Unlock()
+		}
+		return &plugin.ForgePRDetail{
+			Forge: "github", Number: 95, Title: "Recheck PR", State: "OPEN",
+			Head: "feat/recheck", Base: "main", HeadOID: "rc-2", Viewer: "ada", Author: "ada", Checks: "failure",
+			CheckItems: []plugin.ForgeCheck{{Name: "unit", Workflow: "CI", Status: "completed", Conclusion: "failure"}},
+		}, nil
+	}
+	ff.mu.Unlock()
+
+	waitUntil(t, 4*time.Second, "mid-fetch branch switch hook ran", func() bool {
+		return switched.Load()
+	})
+	time.Sleep(250 * time.Millisecond)
+	if fa.sentCount() != 0 || fa.startedCount() != 0 {
+		t.Fatalf("background Auto-fix dispatched despite branch switch during forge fetch: sent=%d started=%d",
+			fa.sentCount(), fa.startedCount())
+	}
 }

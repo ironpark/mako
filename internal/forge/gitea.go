@@ -70,7 +70,7 @@ type keptMap struct {
 	m  map[string]kept
 }
 
-var flavors, tokens = &keptMap{m: map[string]kept{}}, &keptMap{m: map[string]kept{}}
+var flavors, tokens, giteaViewers = &keptMap{m: map[string]kept{}}, &keptMap{m: map[string]kept{}}, &keptMap{m: map[string]kept{}}
 
 // get is the value kept by key, or what get gives, kept as long as ttl
 // says of it.
@@ -132,6 +132,32 @@ func token(ctx context.Context, host string) string {
 		}
 		return ""
 	}, func(string) time.Duration { return tokenTTL })
+}
+
+// viewer returns the authenticated Forgejo/Gitea account login for g.host when
+// a token is configured, or "" when unauthenticated or unknown.
+func (g *gitea) viewer(ctx context.Context) string {
+	tok := token(ctx, g.host)
+	if tok == "" {
+		return ""
+	}
+	return giteaViewers.get(g.host+"\x00"+tok, func() string {
+		vctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		var u struct {
+			Login    string `json:"login"`
+			Username string `json:"username"`
+		}
+		if err := getJSON(vctx, "https://"+g.host+"/api/v1/user", tok, &u); err != nil {
+			return ""
+		}
+		return cmp.Or(strings.TrimSpace(u.Login), strings.TrimSpace(u.Username))
+	}, func(v string) time.Duration {
+		if v == "" {
+			return 0
+		}
+		return tokenTTL
+	})
 }
 
 // getJSON reads a JSON document into v.
@@ -438,14 +464,16 @@ func (g *gitea) view(ctx context.Context, r *protocol.ForgeView) (*protocol.Forg
 	case protocol.ForgeIssue:
 		var issue gPR
 		var comments []gComment
+		var viewer string
 		err := all(
 			func() error { return g.api(ctx, http.MethodGet, fmt.Sprintf("/issues/%d", n), nil, &issue) },
 			func() error { return g.api(ctx, http.MethodGet, fmt.Sprintf("/issues/%d/comments", n), nil, &comments) },
+			func() error { viewer = g.viewer(ctx); return nil },
 		)
 		if err != nil {
 			return nil, err
 		}
-		d := &protocol.ForgeDetail{Item: issue.proto(protocol.ForgeIssue), Body: issue.Body}
+		d := &protocol.ForgeDetail{Item: issue.proto(protocol.ForgeIssue), Body: issue.Body, Viewer: viewer}
 		d.Comments = gComments(comments)
 		return d, nil
 	}
@@ -462,6 +490,7 @@ func (g *gitea) view(ctx context.Context, r *protocol.ForgeView) (*protocol.Forg
 	var pr gPR
 	var comments []gComment
 	var reviews []gReview
+	var viewer string
 	var files []struct {
 		Name      string `json:"filename"`
 		From      string `json:"previous_filename"`
@@ -473,6 +502,7 @@ func (g *gitea) view(ctx context.Context, r *protocol.ForgeView) (*protocol.Forg
 		func() error { return g.api(ctx, http.MethodGet, fmt.Sprintf("/pulls/%d", n), nil, &pr) },
 		func() error { return g.api(ctx, http.MethodGet, fmt.Sprintf("/issues/%d/comments", n), nil, &comments) },
 		func() error { return g.api(ctx, http.MethodGet, fmt.Sprintf("/pulls/%d/reviews", n), nil, &reviews) },
+		func() error { viewer = g.viewer(ctx); return nil },
 		func() error {
 			if r.GetNoFiles() {
 				return nil
@@ -483,7 +513,7 @@ func (g *gitea) view(ctx context.Context, r *protocol.ForgeView) (*protocol.Forg
 	if err != nil {
 		return nil, err
 	}
-	d := &protocol.ForgeDetail{Item: g.prItem(pr), Body: pr.Body}
+	d := &protocol.ForgeDetail{Item: g.prItem(pr), Body: pr.Body, Viewer: viewer}
 	d.Comments = gComments(comments)
 	// The reviews, and their comments on lines, and the checks of the
 	// head, read side by side.

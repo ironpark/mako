@@ -284,6 +284,11 @@ func (p *plugin) syncBackground() {
 	if _, isJS := p.rt.(*jsRuntime); !isJS {
 		return
 	}
+	if state, _ := p.state(); state != protocol.PluginReady && state != protocol.PluginRunning {
+		p.clearBackground()
+		p.lastBgTick = time.Time{}
+		return
+	}
 	out, err := p.invoke("takeBackground", false)
 	if err != nil || out == "" {
 		return
@@ -426,10 +431,11 @@ func (p *plugin) runBackgroundTick(interval time.Duration) {
 		MaxPerTick:    maxBackgroundTickItems,
 		WatchedScopes: watchedScopes,
 	})
+	prevBg := p.inBackground
 	p.inBackground = true
+	defer func() { p.inBackground = prevBg }()
 	p.bgDispatches = nil
 	_, err := p.invoke("tick", false, string(payload))
-	p.inBackground = false
 	dispatches := p.bgDispatches
 	p.bgDispatches = nil
 	done := p.drainEffects()
@@ -440,5 +446,9 @@ func (p *plugin) runBackgroundTick(interval time.Duration) {
 		return
 	}
 	p.notifyBackgroundDispatches(dispatches, done.GetToast())
+	if !p.watched() {
+		p.syncBackground()
+		return
+	}
 	p.afterCall("")
 }
