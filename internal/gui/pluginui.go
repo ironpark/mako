@@ -1393,13 +1393,11 @@ func (v *treeView) collapsibleNode(n *protocol.UiNode, bare bool) ggui.Widget {
 	if len(dialogs) > 0 {
 		body = widget.Stack(append([]ggui.Widget{body}, dialogs...)...)
 	}
-	// The header is the disclosure, the body folds under it by a motion
-	// the form keeps: the plugin's update that follows the click draws the
-	// section anew, and would start a motion of the section's own over.
-	cw := ui.CollapsibleOf(open, trigger, widget.Box()).Disabled(n.GetDisabled())
+	// Keyed by its node, the section folds on across the plugin's update
+	// that follows the click and draws it anew, wherever the update puts it.
+	cw := ui.CollapsibleOf(open, trigger, body).Key(v.block + "\x00" + v.scope + "\x00" + id).Disabled(n.GetDisabled())
 	cw.SetName(n.GetText())
-	fold := &revealing{child: body, open: open, motion: v.form.motion(id + "#reveal")}
-	return v.maybeDragDrop(widget.Column(cw, fold).Stretch(), n, bare)
+	return v.maybeDragDrop(cw, n, bare)
 }
 
 // breadcrumbNode renders clickable path segments separated by chevrons.

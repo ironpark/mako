@@ -23,9 +23,6 @@ const (
 	// tabSlideFor is how long a tab strip's underline takes to move to
 	// the tab picked.
 	tabSlideFor = 200 * time.Millisecond
-	// revealFor is how long a section of the tree takes to fold open or
-	// away.
-	revealFor = 200 * time.Millisecond
 )
 
 // motion is the form's Motion for key. A new one lands on the first
@@ -134,42 +131,6 @@ func (a *appearing) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		place.Size = r.Size
 	}
 	body.Layer(ggui.LayerOptions{Fade: 1 - at}, func(l *ggui.Canvas) { l.Paint(a.child, place) })
-}
-
-// revealing is a section's body folding open or away by its node's motion
-// in the form, so that an update arriving while it moves does not start it
-// over: see blockForm.motion.
-type revealing struct {
-	child  ggui.Widget
-	open   ggui.Readable[bool]
-	motion *ggui.Motion
-	shown  bool
-	at     float64
-	size   ggui.Size
-}
-
-func (r *revealing) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	r.shown = r.open.Get()
-	r.at = r.motion.Easing(ggui.EaseOut).LayoutToggle(env, r.shown, revealFor)
-	r.size = ggui.Size{}
-	if !r.shown && r.at <= 0 {
-		return c.Constrain(ggui.Size{})
-	}
-	inner := c
-	inner.MinH = 0
-	r.size = r.child.Layout(inner, env)
-	return c.Constrain(ggui.Sz(r.size.W, r.size.H*max(r.at, 0)))
-}
-
-func (r *revealing) Paint(dst *ggui.Canvas, rect ggui.Rect) {
-	if r.at <= 0 {
-		return
-	}
-	body := dst.Clip(rect)
-	if !r.shown {
-		body = body.Inert()
-	}
-	body.Paint(r.child, ggui.Rct(rect.Origin, r.size))
 }
 
 // tabStrip is an underlined strip of tabs whose underline slides from the
