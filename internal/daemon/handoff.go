@@ -410,6 +410,7 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 		_ = live.Close()
 		d.waitSessionCleanup(live)
 		d.live.forget(sessionID)
+		d.sideForks.forget(sessionID)
 	}
 
 	// Update d.saved[sessionID] with cleared native conversation bindings and

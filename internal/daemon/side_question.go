@@ -164,6 +164,23 @@ func (d *Daemon) askSideQuestion(ctx context.Context, req *protocol.AskSideQuest
 		}
 	}
 
+	// 2. A mod forking the session's own conversation: asked whatever the
+	// terminal shows, and with the side chat so far, as nothing is pasted
+	// into the prompt or read off the screen.
+	if running {
+		ans, ok, err := d.askSideQuestionFork(runCtx, sessionID, history, question)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			return &protocol.SideQuestionAnswer{
+				Question: question,
+				Answer:   ans,
+				Mode:     protocol.SideQuestionModeFork,
+			}, nil
+		}
+	}
+
 	directSSH := d.isDirectSSH(req.GetNodeId()) ||
 		d.isDirectSSH(info.GetNodeId()) ||
 		(strings.HasPrefix(info.GetNodeId(), "ssh:") && !d.local(info.GetNodeId()))
@@ -184,9 +201,9 @@ func (d *Daemon) askSideQuestion(ctx context.Context, req *protocol.AskSideQuest
 		}, nil
 	}
 
-	// 2. Native terminal driver (/btw or /side overlay).
+	// 3. Native terminal driver (/btw or /side overlay).
 	// Headless / ACP sessions have no interactive PTY screen and fall through
-	// directly to step 3 (read-only transcript fallback over .acp.jsonl).
+	// directly to step 4 (read-only transcript fallback over .acp.jsonl).
 	if running && !s.IsHeadless() && d.acpBridge(sessionID) == nil {
 		if sq, ok := agents.As[agent.SideQuestion](agentName); ok {
 			nativeQ := formatNativeSideQuestionWithHistory(history, question)
@@ -202,7 +219,7 @@ func (d *Daemon) askSideQuestion(ctx context.Context, req *protocol.AskSideQuest
 		}
 	}
 
-	// 3. Fallback: read-only one-shot call over the session's transcript.
+	// 4. Fallback: read-only one-shot call over the session's transcript.
 	if directSSH {
 		return nil, &protocol.CodedError{
 			Code:    protocol.CodeUnsupported,

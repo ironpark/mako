@@ -1,5 +1,5 @@
 {
   "name": "mako-live",
-  "version": "1.2.0",
-  "description": "Streams replies and prompt suggestions to the mako daemon and delivers incoming Mako agent messages natively into the Claude Code session."
+  "version": "1.3.0",
+  "description": "Streams replies and prompt suggestions to the mako daemon, delivers incoming Mako agent messages natively into the Claude Code session, and answers Mako's side questions over the session's own conversation."
 }

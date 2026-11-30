@@ -34,6 +34,7 @@ flowchart TB
     LS --> LH
     MOD <-->|"POST /messages/poll (20s 롱폴링) & /messages/ack"| LS
     MOD <-->|"POST /mako/status (/mako 커맨드 & 상태바)"| LS
+    MOD <-->|"POST /side/poll (20s 롱폴링) & /side/answer"| LS
     CH -->|"SessionStart..Stop + PermissionRequest(장기대기)"| HK
     CH -->|"statusLine JSON"| HK
     CMCP <-->|"Streamable HTTP + Bearer Token"| MCP
@@ -111,6 +112,15 @@ sequenceDiagram
 
 - **무확인·무폴링 전달**: 확인 다이얼로그 없이 `$.prompt.submit`으로 직접 제출되며, Bedrock/Vertex/Foundry 등 모든 백엔드에서 동일하게 작동합니다.
 - **내장 `/mako` 커맨드 & 상태바**: `session.start` 시 `$.command.register({name: "mako"})`를 등록해 `/mako` 입력 시 `POST /mako/status`로 프로젝트 에이전트 목록과 대기 메시지 요약을 표시하고, 실행 중인 자식 세션 요약을 `$.ui.status(...)`에 반영합니다.
+
+### 3.4 사이드 질문 (`POST /side/poll`, `/side/answer` — `register.ts`, `daemon/side_fork.go`)
+
+Mako의 사이드 질문은 Mod가 폴링 중이면 터미널을 거치지 않고 답합니다. PTY에 `/btw`를 붙여넣고 오버레이를 화면에서 읽는 방식과 달리, 프롬프트에 무엇이 떠 있든(다이얼로그, 미전송 텍스트, 다른 뷰) 물을 수 있고 답변을 원문 그대로 받습니다.
+
+- **Mod**: `session.start`부터 `POST /side/poll {session, token, wait_seconds: 20}`를 롱폴링합니다. `{id, prompt}`를 받으면 `$.model.fork({ prompt })`로 세션 자신의 대화 위에서 한 번 답하게 합니다(도구 없음, 대화에 남지 않음, 프롬프트 캐시 사용 — `/btw`가 하는 일). 결과는 `POST /side/answer {session, token, id, text | reason}`로 돌려줍니다. 답이 비면(`empty-reply`) 한 번 더 묻습니다. fork가 답하는 동안에도 폴링은 계속됩니다.
+- **데몬**: `askSideQuestion`이 Codex app-server 다음, PTY 네이티브 경로 앞에서 이 경로를 씁니다(`mode: "fork"`). 세션의 Mod가 폴링 중일 때만(진행 중인 폴, 또는 끝난 지 3초 이내) 질문을 넣고, 3초 안에 가져가지 않거나 Mod가 `reason`을 돌려주면(`nothing-to-fork`: 첫 턴이 끝나기 전과 `/clear` 직후, `api-error`, `aborted`) 기존 경로(PTY `/btw` → 트랜스크립트 폴백)로 내려갑니다.
+- **프롬프트** (`sideForkPrompt`): 질문이 진행 중인 작업의 일부가 아니며 도구를 부르지 말라고 못박습니다. 턴 도중의 fork는 그 턴의 마지막 스텝에서 끝나므로, 이 지시가 없으면 모델이 작업을 이어가려다 도구를 부르고 답이 비게 됩니다. 이전 사이드 문답(`history`)은 프롬프트에 그대로 넣습니다.
+- **한계**: fork는 메인 스레드가 마지막으로 보낸 요청까지만 봅니다. 턴 도중에 물으면 그 뒤에 일어난 일(실행 중인 도구 호출 등)은 답에 반영되지 않습니다.
 
 ---
 
