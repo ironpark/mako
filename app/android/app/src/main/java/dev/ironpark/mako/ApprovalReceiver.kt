@@ -6,12 +6,17 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.core.app.NotificationManagerCompat
+import dev.ironpark.mako.ui.KIND_SECRET
 import dev.ironpark.mako.v2.SessionInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** ApprovalReceiver answers an approval from its notification. */
+/**
+ * ApprovalReceiver answers an approval from its notification. A secret is
+ * never allowed from here, only denied: allowing one takes the secret,
+ * typed into its card.
+ */
 class ApprovalReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val node = intent.getStringExtra(NODE) ?: return
@@ -19,6 +24,10 @@ class ApprovalReceiver : BroadcastReceiver() {
         val decision = intent.getStringExtra(DECISION) ?: return
         val approval = intent.getStringExtra(APPROVAL) ?: return
         val app = context.mako
+        // The kind as the notice was made, and as the session now holds
+        // the approval, should the notice be older than the app's state.
+        val held = app.mesh.session(id)?.approval?.takeIf { it.id == approval }?.kind.orEmpty()
+        if (!answersFromNotice(decision, intent.getStringExtra(KIND).orEmpty(), held)) return
         val pending = goAsync()
         app.scope.launch {
             try {
@@ -39,6 +48,14 @@ class ApprovalReceiver : BroadcastReceiver() {
         private const val SESSION = "session"
         private const val APPROVAL = "approval"
         private const val DECISION = "decision"
+        private const val KIND = "kind"
+
+        /**
+         * Whether a notice's decision is answered: anything but allowing a
+         * secret, as the notice's kind or the approval's held kind says.
+         */
+        internal fun answersFromNotice(decision: String, kind: String, heldKind: String): Boolean =
+            decision != "allow" || (kind != KIND_SECRET && heldKind != KIND_SECRET)
 
         fun intent(context: Context, s: SessionInfo, decision: String): PendingIntent =
             PendingIntent.getBroadcast(
@@ -47,6 +64,7 @@ class ApprovalReceiver : BroadcastReceiver() {
                     .putExtra(NODE, s.nodeId)
                     .putExtra(SESSION, s.id)
                     .putExtra(APPROVAL, s.approval.id)
+                    .putExtra(KIND, s.approval.kind)
                     .putExtra(DECISION, decision),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )

@@ -1,6 +1,22 @@
 package dev.ironpark.mako.ui
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material3.Switch
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.semantics.isSensitiveData
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -308,10 +324,11 @@ internal fun DialogCard(d: ScreenDialog, onTerminal: () -> Unit, onPick: (Int) -
 
 /**
  * WaitCard frames what an agent waits on you for: what it is, under an
- * icon, its content, and its own terminal, from the corner.
+ * icon, its content, and its own terminal, from the corner, unless
+ * onTerminal is null, as for a secret, which the terminal never answers.
  */
 @Composable
-internal fun WaitCard(icon: ImageVector, title: String, onTerminal: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun WaitCard(icon: ImageVector, title: String, onTerminal: (() -> Unit)?, content: @Composable ColumnScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
     Card(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
@@ -326,9 +343,9 @@ internal fun WaitCard(icon: ImageVector, title: String, onTerminal: () -> Unit, 
                 Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 PulsingStatusDot(StatusColors.Approval, active = true, size = 7.dp)
                 Spacer(Modifier.width(4.dp))
-                IconButton(onClick = onTerminal) {
+                if (onTerminal != null) IconButton(onClick = onTerminal) {
                     Icon(Icons.Outlined.Terminal, stringResource(R.string.in_terminal), tint = colors.onSurfaceVariant)
-                }
+                } else Spacer(Modifier.width(12.dp).heightIn(min = 48.dp))
             }
             Column(Modifier.padding(end = 8.dp), content = content)
         }
@@ -368,5 +385,129 @@ internal fun AuthErrorCard(err: AuthError, onTerminal: () -> Unit, onCopyCommand
                 }
             }
         }
+    }
+}
+
+/**
+ * SecretPromptCard is a secret an agent asks for (docs/protocol.md,
+ * Secrets). What mako itself vouches for heads it, the computer, session,
+ * agent and project, and how long the secret is kept; what the agent says
+ * of it, its name and why, is set apart below as a quote, plain text, for
+ * the agent may say anything. The secret is typed masked, kept from the
+ * keyboard's learning and from autofill, the window kept from screenshots
+ * while the card shows, and sealed to the session's daemon when sent: the
+ * card stays, what was typed kept, until the daemon takes it, or shows
+ * why not. It is denied from here, never left to the terminal.
+ */
+@Composable
+internal fun SecretPromptCard(s: SessionInfo, draft: SecretDraft, canSeal: Boolean, onSend: () -> Unit, onDeny: () -> Unit) {
+    SecureWindow()
+    val colors = MaterialTheme.colorScheme
+    val req = remember(s.approval.input, s.approval.detail) { secretRequest(s.approval) }
+    WaitCard(Icons.Outlined.Key, stringResource(R.string.secret_title), onTerminal = null) {
+        Surface(
+            color = colors.secondaryContainer,
+            contentColor = colors.onSecondaryContainer,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        ) {
+            Column(Modifier.padding(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.VerifiedUser, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.secret_verified), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                }
+                SecretFact(R.string.secret_node, req.nodeName)
+                SecretFact(R.string.secret_session, req.sessionName)
+                SecretFact(R.string.secret_agent, req.agent)
+                SecretFact(R.string.secret_project, req.project)
+                val ttl = when {
+                    req.ttlSeconds <= 0 -> ""
+                    req.ttlSeconds % 60 == 0 -> stringResource(R.string.secret_ttl_minutes, req.ttlSeconds / 60)
+                    else -> stringResource(R.string.secret_ttl_seconds, req.ttlSeconds)
+                }
+                SecretFact(
+                    R.string.secret_valid,
+                    listOfNotNull(
+                        ttl.ifEmpty { null },
+                        if (req.singleUse) stringResource(R.string.secret_single_use) else null,
+                        if (req.sandboxed) stringResource(R.string.secret_sandboxed) else null,
+                    ).joinToString(" · "),
+                )
+            }
+        }
+        Text(
+            stringResource(R.string.secret_request_reason), style = MaterialTheme.typography.labelMedium,
+            color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
+        )
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            Box(Modifier.width(3.dp).fillMaxHeight().background(colors.outlineVariant, RoundedCornerShape(2.dp)))
+            Column(Modifier.padding(start = 10.dp)) {
+                Text(req.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                if (req.prompt.isNotEmpty()) Text(
+                    req.prompt, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                    maxLines = 12, overflow = TextOverflow.Ellipsis,
+                )
+                if (req.env.isNotEmpty()) Text(
+                    stringResource(R.string.secret_env, req.env), style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace, color = colors.onSurfaceVariant,
+                )
+            }
+        }
+        val ready = canSeal && !draft.sending && draft.text.text.isNotEmpty()
+        val note = when {
+            !canSeal -> stringResource(R.string.secret_old_node)
+            draft.error.isNotEmpty() -> stringResource(R.string.secret_not_sent, draft.error)
+            else -> ""
+        }
+        NoPersonalizedLearning {
+            OutlinedTextField(
+                draft.text,
+                { draft.text = it; draft.error = "" },
+                enabled = canSeal && !draft.sending,
+                singleLine = !draft.multiline,
+                minLines = if (draft.multiline) 3 else 1,
+                maxLines = if (draft.multiline) 8 else 1,
+                placeholder = { Text(stringResource(R.string.secret_hint)) },
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.None,
+                    autoCorrectEnabled = false,
+                    keyboardType = KeyboardType.Password,
+                    imeAction = if (draft.multiline) ImeAction.Default else ImeAction.Send,
+                ),
+                keyboardActions = KeyboardActions(onSend = { if (ready) onSend() }),
+                isError = draft.error.isNotEmpty() || !canSeal,
+                supportingText = if (note.isNotEmpty()) {
+                    { Text(note) }
+                } else null,
+                modifier = Modifier.fillMaxWidth().padding(top = 10.dp).semantics { isSensitiveData = true },
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth().clickable(role = Role.Switch, enabled = !draft.sending) { draft.multiline = !draft.multiline },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(stringResource(R.string.secret_multiline), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            Switch(draft.multiline, null, enabled = !draft.sending, modifier = Modifier.scale(0.8f))
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onDeny, enabled = !draft.sending, modifier = Modifier.weight(1f).pressScale()) {
+                Text(stringResource(R.string.deny))
+            }
+            Button(onClick = onSend, enabled = ready, modifier = Modifier.weight(1f).pressScale()) {
+                Text(stringResource(if (draft.sending) R.string.secret_sending else R.string.secret_send))
+            }
+        }
+    }
+}
+
+/** SecretFact is a line of what mako vouches for of a secret asked for: what it is, and its value, if any. */
+@Composable
+private fun SecretFact(label: Int, value: String) {
+    if (value.isEmpty()) return
+    Row(Modifier.padding(top = 4.dp)) {
+        Text(stringResource(label), style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(84.dp))
+        Text(value, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
