@@ -191,10 +191,18 @@ func forward[R proto.Message](ctx context.Context, d *Daemon, typ protocol.Type,
 	}
 	defer stream.Close()
 	wireReq := req
-	if d.ssh != nil && d.ssh.isDaemonTunnel(req.GetNodeId()) {
+	tunneled := d.ssh != nil && d.ssh.isDaemonTunnel(req.GetNodeId())
+	if tunneled {
 		wireReq = d.ssh.prepareDaemonRequest(req.GetNodeId(), req)
 	}
-	return transport.Ask[R](ctx, stream, typ, wireReq)
+	reply, err := transport.Ask[R](ctx, stream, typ, wireReq)
+	if err != nil {
+		return zero, err
+	}
+	if tunneled {
+		reply = stampTunnelReply(d, req.GetNodeId(), reply)
+	}
+	return reply, nil
 }
 
 // open sends req to the node it names, as forward does, and keeps the
@@ -207,7 +215,8 @@ func open[R proto.Message](ctx context.Context, d *Daemon, typ protocol.Type, re
 		return zero, nil, err
 	}
 	wireReq := req
-	if d.ssh != nil && d.ssh.isDaemonTunnel(req.GetNodeId()) {
+	tunneled := d.ssh != nil && d.ssh.isDaemonTunnel(req.GetNodeId())
+	if tunneled {
 		wireReq = d.ssh.prepareDaemonRequest(req.GetNodeId(), req)
 	}
 	reply, err := transport.CallContext[R](ctx, stream, typ, wireReq)
@@ -215,7 +224,31 @@ func open[R proto.Message](ctx context.Context, d *Daemon, typ protocol.Type, re
 		stream.Close()
 		return zero, nil, err
 	}
+	if tunneled {
+		reply = stampTunnelReply(d, req.GetNodeId(), reply)
+	}
 	return reply, stream, nil
+}
+
+// stampTunnelReply rewrites a tunneled remote makod's internal NodeId on
+// SessionInfo replies to the SSH host's nodeID ("ssh:<id>"), matching
+// ownSessions so callers that immediately attach or address follow-up RPCs
+// route back through the SSH tunnel rather than an unreachable mesh NodeId.
+func stampTunnelReply[R proto.Message](d *Daemon, nodeID string, reply R) R {
+	si, ok := any(reply).(*protocol.SessionInfo)
+	if !ok || si == nil {
+		return reply
+	}
+	remoteID := d.ssh.remoteNodeID(nodeID)
+	if on := si.GetNodeId(); on != "" && remoteID != "" && on != remoteID {
+		return reply
+	}
+	cp := proto.CloneOf(si)
+	cp.NodeId = nodeID
+	if remoteID != "" && cp.GetParentNodeId() == remoteID {
+		cp.ParentNodeId = nodeID
+	}
+	return any(cp).(R)
 }
 
 // streamFor opens a stream to a peer for the node req is addressed to.

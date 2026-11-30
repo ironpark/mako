@@ -236,6 +236,17 @@ func (b *scriptBudget) exceeded() error {
 	return nil
 }
 
+// cancelled is the caller's context error the budget ended with, or nil
+// when it has not ended, or ran out of time on its own.
+func (b *scriptBudget) cancelled() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.err == nil || errors.Is(b.err, errScriptCPU) || errors.Is(b.err, errScriptWall) {
+		return nil
+	}
+	return b.err
+}
+
 func (b *scriptBudget) Deadline() (time.Time, bool) { return b.deadline, true }
 func (b *scriptBudget) Done() <-chan struct{}       { return b.done }
 func (b *scriptBudget) Value(key any) any           { return b.parent.Value(key) }
@@ -463,8 +474,24 @@ func scriptErrorWithBudget(b *scriptBudget, err error) error {
 	if over := b.exceeded(); over != nil {
 		return over
 	}
+	if cause := b.cancelled(); cause != nil {
+		// The caller's context ended, and a mako call the script awaited
+		// failed with it. The script saw that as a JavaScript error, which
+		// is only text: the error keeps the cause for errors.Is.
+		return &causedError{err: scriptError(err), cause: cause}
+	}
 	return scriptError(err)
 }
+
+// causedError says err and unwraps to cause, the caller's context error the
+// script failed after.
+type causedError struct {
+	err   error
+	cause error
+}
+
+func (e *causedError) Error() string   { return e.err.Error() }
+func (e *causedError) Unwrap() []error { return []error{e.err, e.cause} }
 
 func trappedScript(err *error) {
 	if r := recover(); r != nil {

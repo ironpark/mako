@@ -293,3 +293,34 @@ func TestHostCallRespectsParentCancelAndPauseGuard(t *testing.T) {
 		t.Fatalf("endCPU fired while paused: %v", b2.Err())
 	}
 }
+
+// A mako call that fails because the caller's context ended reaches the
+// script as a JavaScript error, which is only text. The error the template
+// returns must still say the context's error to errors.Is, whichever of the
+// script's error and its interruption comes first.
+func TestScriptErrorAfterCancelKeepsTheCause(t *testing.T) {
+	timedOut, cancelTimedOut := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelTimedOut()
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, parent := range []context.Context{timedOut, cancelled} {
+		cause := parent.Err()
+		b := newBudget(parent, time.Minute, time.Minute)
+		jsErr := errors.New(`Error: {{await mako.ask("hang")}}: ` + cause.Error())
+		err := scriptErrorWithBudget(b, jsErr)
+		b.release()
+		if !errors.Is(err, cause) {
+			t.Errorf("errors.Is(%v, %v) = false", err, cause)
+		}
+		if err.Error() != jsErr.Error() {
+			t.Errorf("message = %q, want %q", err.Error(), jsErr.Error())
+		}
+	}
+
+	// A budget that has not ended adds nothing.
+	b := newBudget(context.Background(), time.Minute, time.Minute)
+	defer b.release()
+	if err := scriptErrorWithBudget(b, errors.New("plain")); errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || err.Error() != "plain" {
+		t.Fatalf("scriptErrorWithBudget on a live budget = %v", err)
+	}
+}

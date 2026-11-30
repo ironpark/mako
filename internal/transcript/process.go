@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/safeexec"
 )
 
@@ -72,7 +73,7 @@ func procLogs(pid int) []string {
 	fds, _ := filepath.Glob(fmt.Sprintf("/proc/%d/fd/*", pid))
 	for _, fd := range fds {
 		target, err := os.Readlink(fd)
-		if err != nil || !strings.HasSuffix(target, ".jsonl") {
+		if err != nil || (!strings.HasSuffix(target, ".jsonl") && !strings.HasSuffix(target, ".db")) {
 			continue
 		}
 		data, _ := os.ReadFile(fmt.Sprintf("/proc/%d/fdinfo/%s", pid, filepath.Base(fd)))
@@ -91,15 +92,22 @@ func procLogs(pid int) []string {
 
 // Identify picks, among the logs a process tree has open for writing, the one
 // conversation of project. It never guesses from a project's newest file.
-func Identify(agent, project string, paths []string) (string, string, error) {
-	a, ok := logsOf(agent)
+func Identify(agentName, project string, paths []string) (string, string, error) {
+	a, ok := logsOf(agentName)
 	if !ok {
 		return "", "", errUnsupported
 	}
+	openMap, _ := a.(agent.OpenFileLogs)
 	var foundID, foundPath string
 	for _, path := range paths {
 		if !strings.HasSuffix(path, ".jsonl") {
-			continue
+			if openMap == nil {
+				continue
+			}
+			path = openMap.LogFromOpenFile(path)
+			if path == "" {
+				continue
+			}
 		}
 		id, ok := logProject(path, a, project)
 		if !ok {

@@ -439,3 +439,35 @@ func TestMakodSanitizesInheritedSessionEnvOnStartup(t *testing.T) {
 		t.Fatal("timed out waiting for makod shutdown")
 	}
 }
+
+func TestMakodDuplicateInstanceExitsImmediatelyEvenWithoutSocket(t *testing.T) {
+	cfgJSON := `{"node_id":"makod-singleton","name":"singleton","p2p":{"disabled":true},"discovery":{"mdns":false,"tailscale":false}}`
+	env := setupMakodEnv(t, cfgJSON)
+
+	cmd1, _, errBuf1, waitCh1, done1 := startMakodHelper(t, env, []string{"makod"})
+	c := dialUntilReady(t, env.sockPath, done1, waitCh1, errBuf1)
+	_ = c.Close()
+
+	// Unlink daemon.sock while the first makod still holds MAKO_HOME/makod.lock.
+	_ = os.Remove(env.sockPath)
+
+	start := time.Now()
+	_, stderr2, code2 := runMakodHelper(t, env, []string{"makod"}, false)
+	elapsed := time.Since(start)
+	if code2 == 0 {
+		t.Fatal("second makod exited 0 while first makod still held MAKO_HOME lock")
+	}
+	if !strings.Contains(stderr2, "a daemon already listens there") {
+		t.Fatalf("second makod stderr = %q, want lock-in-use error", stderr2)
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("second makod took %v to fail, expected immediate lock rejection", elapsed)
+	}
+
+	_ = cmd1.Process.Signal(os.Interrupt)
+	select {
+	case <-done1:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for first makod shutdown")
+	}
+}

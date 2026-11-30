@@ -599,6 +599,15 @@ type Folders interface {
 	Whose(path string) (id, cwd string, created time.Time)
 }
 
+// OpenFileLogs is an optional capability for Logs drivers whose process keeps a
+// per-conversation sidecar file (such as a SQLite database) open for writing
+// while closing its JSONL transcript between turns. LogFromOpenFile maps an
+// open writable file path to the conversation's transcript path, or "" if path
+// does not identify one of this agent's conversations.
+type OpenFileLogs interface {
+	LogFromOpenFile(path string) string
+}
+
 // Decoder reads a log's lines, in order, into the chat's messages. It keeps
 // what one line says of the next.
 type Decoder interface {

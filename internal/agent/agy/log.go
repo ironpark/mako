@@ -35,6 +35,25 @@ func (*Agent) LogPath(root, id string) string {
 	return filepath.Join(root, "brain", id, ".system_generated", "logs", logFile)
 }
 
+// LogFromOpenFile maps an open <root>/conversations/<id>.db database file to
+// conversation id's transcript path under <root>/brain/<id>/..., since agy
+// keeps its SQLite conversation DB open across turns while closing its JSONL
+// transcript between writes.
+func (a *Agent) LogFromOpenFile(path string) string {
+	if !strings.HasSuffix(path, ".db") {
+		return ""
+	}
+	dir := filepath.Dir(path)
+	if filepath.Base(dir) != "conversations" {
+		return ""
+	}
+	id := strings.TrimSuffix(filepath.Base(path), ".db")
+	if !agent.ValidID.MatchString(id) {
+		return ""
+	}
+	return a.LogPath(filepath.Dir(dir), id)
+}
+
 // Identity: the lines do not say; see Whose.
 func (*Agent) Identity([]byte) (string, string, time.Time, bool) {
 	return "", "", time.Time{}, true

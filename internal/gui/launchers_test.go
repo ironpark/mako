@@ -37,10 +37,11 @@ func launcherApp(t *testing.T, pr prefs) (*model, *ggui.Probe) {
 	cfg.Discovery = config.Discovery{}
 	cfg.Agents = map[string]agentspec.Agent{
 		"claude": {Command: []string{"sh"}, Profiles: []agentspec.Profile{{Name: "opus"}}},
-		// A plain sh, not the login shell, whose startup may run commands
-		// in the foreground and so seem busy at random.
-		"shell": {Command: []string{"/bin/sh"}},
 	}
+	// A plain sh, not the login shell, whose startup may run commands in
+	// the foreground and so seem busy at random. The shell is configured
+	// apart from the agents: an agent named shell is replaced by it.
+	cfg.Shell = agentspec.Shell{Command: []string{"/bin/sh"}}
 	pr.DaemonMode, pr.Language = "embedded", "en"
 	if err := savePrefs(pr.normalized()); err != nil {
 		t.Fatal(err)

@@ -7,6 +7,9 @@ import (
 	"context"
 	"log"
 	"maps"
+	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/ironpark/ggui"
 	uitheme "github.com/ironpark/ggui/ui/theme"
@@ -58,6 +61,16 @@ func Run(cfg *config.Config, addr string) error {
 		m.askQuit()
 		return false
 	})
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigs)
+	go func() {
+		select {
+		case <-sigs:
+			app.Quit()
+		case <-ctx.Done():
+		}
+	}()
 	return app.Run()
 }
 

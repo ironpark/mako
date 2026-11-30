@@ -20,15 +20,16 @@ import (
 	"github.com/ironpark/mako/internal/transport"
 )
 
-// The app can run the daemon itself, in its own process, so a machine needs
-// nothing but the app: the daemon mode setting chooses.
+// The app can start a daemon on demand so a machine needs nothing installed
+// besides the app: the daemon mode setting chooses.
 //
-//	auto      use a makod that is already running, else run one in the app
-//	embedded  always run the daemon in the app
-//	external  only talk to a makod started some other way
+//	auto      use a daemon that is already running, else spawn a detached
+//	          background daemon (falling back to in-process in unit probes)
+//	embedded  always run the daemon inside the app process
+//	external  only talk to a daemon started separately
 //
-// A daemon in the app owns its sessions' processes, so they end when it
-// stops or the app quits; a separate makod keeps them running.
+// A detached or external daemon keeps its sessions running when the desktop
+// app shuts down; an in-process embedded daemon ends its sessions on quit.
 
 // daemonState is what the settings page and the sidebar say about where the
 // daemon is. It is comparable, so an unchanged state does not notify.
@@ -157,7 +158,7 @@ func (m *model) applyDaemonMode() {
 				if err == nil {
 					m.useExternal()
 				} else {
-					m.startEmbedded()
+					m.startAutoDaemon(addr)
 				}
 			})
 		}()
@@ -170,19 +171,88 @@ func (m *model) useExternal() {
 	m.setLink("")
 }
 
-// fallbackToEmbedded starts the app's own daemon when auto mode
-// attached to an external daemon that has since vanished or failed. UI goroutine.
-func (m *model) fallbackToEmbedded() bool {
+// startAutoDaemon starts a detached background daemon when supported so
+// sessions continue running uninterrupted after mako-gui shuts down, falling
+// back to an in-process embedded daemon otherwise. UI goroutine.
+func (m *model) startAutoDaemon(addr string) {
+	spawner := getDetachedDaemonSpawner()
+	if spawner == nil || !isDefaultDaemonSocket(addr) {
+		m.startEmbedded()
+		return
+	}
+	m.link.setPending()
+	m.setDaemonState(func(s *daemonState) {
+		*s = daemonState{Mode: "external", Starting: true, Addr: addr}
+	})
+	m.link.hangUp()
+	m.daemonGen++
+	gen := m.daemonGen
+	post := m.post
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		err := spawner(ctx, addr)
+		post(func() {
+			if m.daemonGen != gen || ggui.Peek(m.Prefs).DaemonMode != "auto" {
+				return
+			}
+			if err == nil {
+				m.useExternal()
+				return
+			}
+			m.startEmbedded()
+		})
+	}()
+}
+
+// fallbackToEmbedded takes err, which a request of the daemon failed with,
+// and starts the local daemon again when auto mode's external daemon is
+// gone. Otherwise it calls show, which says err in the window: the daemon
+// answered with it, or still takes connections, so the terminals attached
+// to it stay. UI goroutine.
+func (m *model) fallbackToEmbedded(err error, show func()) {
 	if ggui.Peek(m.Prefs).DaemonMode != "auto" || m.embedded.running() {
-		return false
+		show()
+		return
 	}
 	s := ggui.Peek(m.DaemonState)
-	if s.Mode != "external" {
-		return false
+	if s.Mode != "external" || s.Starting {
+		show()
+		return
 	}
-	m.Conn.Set(connState{})
-	m.startEmbedded()
-	return true
+	// An error the daemon answered with is not the loss of it.
+	var coded *protocol.CodedError
+	if errors.As(err, &coded) {
+		show()
+		return
+	}
+	if m.daemonProbing {
+		return // the probe under way says what this one would
+	}
+	m.daemonProbing = true
+	addr := m.externalAddr()
+	gen := m.daemonGen
+	post := m.post
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		defer cancel()
+		c, dialErr := client.Dial(ctx, addr)
+		if dialErr == nil {
+			_ = c.Close()
+		}
+		post(func() {
+			m.daemonProbing = false
+			if m.daemonGen != gen || ggui.Peek(m.Prefs).DaemonMode != "auto" {
+				return // the daemon in use changed while probing
+			}
+			if dialErr == nil {
+				show()
+				return
+			}
+			m.Conn.Set(connState{})
+			m.startAutoDaemon(addr)
+		})
+	}()
 }
 
 // startEmbedded runs the app's daemon on the node's configuration and
@@ -214,6 +284,13 @@ func (m *model) startEmbedded() {
 		func(err error) {
 			post(func() {
 				if m.daemonGen != gen {
+					return
+				}
+				if errors.Is(err, transport.ErrInUse) && ggui.Peek(m.Prefs).DaemonMode == "auto" {
+					// Another daemon holds the configuration, as one still
+					// reading the login shell's environment does before it
+					// opens its socket: auto mode talks to that one.
+					m.useExternal()
 					return
 				}
 				m.setDaemonState(func(s *daemonState) {

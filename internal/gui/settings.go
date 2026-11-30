@@ -607,7 +607,7 @@ func daemonSettings(m *model) ggui.Widget {
 		responsiveGrid(settingsTwoCol, 2, settingsColumnGap, pageGap,
 			section(T("Mode"),
 				card(
-					row(T("Run the daemon"), T("Auto uses a makod that is already running and otherwise starts one in the app."), mode),
+					row(T("Run the daemon"), T("Auto uses a daemon that is already running and otherwise starts one in the background, which keeps its sessions running after the app quits."), mode),
 				),
 			),
 			section(T("Status"), card(status)),
