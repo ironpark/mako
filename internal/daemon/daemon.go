@@ -30,6 +30,7 @@ import (
 	"github.com/ironpark/mako/internal/plugin/store"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/repotrust"
+	"github.com/ironpark/mako/internal/secretref"
 	"github.com/ironpark/mako/internal/session"
 	"github.com/ironpark/mako/internal/skills"
 	"github.com/ironpark/mako/internal/transport"
@@ -86,6 +87,8 @@ type Daemon struct {
 	turns         turnCheckpoints // whether each session's turn has its checkpoint; see checkpoints.go
 	layouts       windowLayouts   // the window layouts' changes staged here, and what is node-local of them; see layouts.go
 	templateAsks  templateAsks    // the templates agents ask the user to save; see agent_templates.go
+	secretAsks    secretAsks      // the secrets agents ask the user for, waiting; see agent_secrets.go
+	secrets       sessionSecrets  // the secrets the user gave sessions, held in memory alone; see agent_secrets.go
 	routines      routineRunner   // the routines' files and the runs they start; see routines.go
 	peers         *peerTable
 	ssh           *sshManager
@@ -147,6 +150,12 @@ type Daemon struct {
 	// in the configuration directory; see repo_trust.go. nil before Run,
 	// which trusts nothing.
 	repoTrust *repotrust.Store
+	// secretRefs reads the secret references of the configuration's
+	// environments; see secret_refs.go.
+	secretRefs secretref.Resolver
+	// mcpExecs counts the launches of each session's MCP servers that read
+	// secret references; see secret_refs.go.
+	mcpExecs mcpExecLimit
 	// hookRuns are the sessions' lifecycle hooks waiting and running; see
 	// lifecycle.go.
 	hookRuns hookRuns
@@ -298,6 +307,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// What a daemon that crashed left: its sessions' MCP configurations,
+	// which may hold servers' keys.
+	removeStaleMCPConfigs(run)
 	socket := filepath.Join(run, "daemon.sock")
 	d.ln, err = transport.Listen(socket)
 	if err != nil {

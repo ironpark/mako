@@ -111,4 +111,16 @@ public interface NodeStateOrBuilder extends
    * @return The agentSyncDigest.
    */
   com.google.protobuf.ByteString getAgentSyncDigest();
+
+  /**
+   * <pre>
+   * watching_secrets says, as watching_approvals does, that a front-end of
+   * the node's that takes the secrets agents ask for is watching
+   * (revision 62).
+   * </pre>
+   *
+   * <code>bool watching_secrets = 9 [json_name = "watchingSecrets"];</code>
+   * @return The watchingSecrets.
+   */
+  boolean getWatchingSecrets();
 }

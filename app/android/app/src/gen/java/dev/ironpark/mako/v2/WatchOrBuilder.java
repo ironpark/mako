@@ -32,4 +32,16 @@ public interface WatchOrBuilder extends
    * @return The layouts.
    */
   boolean getLayouts();
+
+  /**
+   * <pre>
+   * secrets says the front-end, watching approvals, also takes the
+   * secrets agents ask for (Approval.kind "secret") while the stream stays
+   * open (revision 62).
+   * </pre>
+   *
+   * <code>bool secrets = 3 [json_name = "secrets"];</code>
+   * @return The secrets.
+   */
+  boolean getSecrets();
 }

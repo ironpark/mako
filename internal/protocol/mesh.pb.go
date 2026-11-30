@@ -725,6 +725,10 @@ type NodeState struct {
 	// definitions, profiles, MCP context servers, skill overrides, and prompt
 	// templates (revision 47); mutually trusted peers exchange SyncAgentConfig when digests differ.
 	AgentSyncDigest []byte `protobuf:"bytes,8,opt,name=agent_sync_digest,json=agentSyncDigest,proto3" json:"agent_sync_digest,omitempty"`
+	// watching_secrets says, as watching_approvals does, that a front-end of
+	// the node's that takes the secrets agents ask for is watching
+	// (revision 62).
+	WatchingSecrets bool `protobuf:"varint,9,opt,name=watching_secrets,json=watchingSecrets,proto3" json:"watching_secrets,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -813,6 +817,13 @@ func (x *NodeState) GetAgentSyncDigest() []byte {
 		return x.AgentSyncDigest
 	}
 	return nil
+}
+
+func (x *NodeState) GetWatchingSecrets() bool {
+	if x != nil {
+		return x.WatchingSecrets
+	}
+	return false
 }
 
 // Workspace is what a window shows: its tabs and panes, in each of its
@@ -1187,7 +1198,11 @@ type Watch struct {
 	// layouts says the front-end shows the window layout changes agents ask
 	// for (Workspace.stage) while the stream stays open: a window the user
 	// can allow and keep them in (revision 24).
-	Layouts       bool `protobuf:"varint,2,opt,name=layouts,proto3" json:"layouts,omitempty"`
+	Layouts bool `protobuf:"varint,2,opt,name=layouts,proto3" json:"layouts,omitempty"`
+	// secrets says the front-end, watching approvals, also takes the
+	// secrets agents ask for (Approval.kind "secret") while the stream stays
+	// open (revision 62).
+	Secrets       bool `protobuf:"varint,3,opt,name=secrets,proto3" json:"secrets,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1232,6 +1247,13 @@ func (x *Watch) GetApprovals() bool {
 func (x *Watch) GetLayouts() bool {
 	if x != nil {
 		return x.Layouts
+	}
+	return false
+}
+
+func (x *Watch) GetSecrets() bool {
+	if x != nil {
+		return x.Secrets
 	}
 	return false
 }
@@ -1793,7 +1815,7 @@ const file_mako_v2_mesh_proto_rawDesc = "" +
 	"\x0f_allow_template\"\v\n" +
 	"\tListNodes\",\n" +
 	"\x05Nodes\x12#\n" +
-	"\x05nodes\x18\x01 \x03(\v2\r.mako.v2.NodeR\x05nodes\"\xfb\x02\n" +
+	"\x05nodes\x18\x01 \x03(\v2\r.mako.v2.NodeR\x05nodes\"\xa6\x03\n" +
 	"\tNodeState\x12!\n" +
 	"\x04node\x18\x01 \x01(\v2\r.mako.v2.NodeR\x04node\x120\n" +
 	"\bsessions\x18\x02 \x03(\v2\x14.mako.v2.SessionInfoR\bsessions\x12-\n" +
@@ -1802,7 +1824,8 @@ const file_mako_v2_mesh_proto_rawDesc = "" +
 	"\tworkspace\x18\x05 \x01(\v2\x12.mako.v2.WorkspaceR\tworkspace\x12,\n" +
 	"\x12plugin_sync_digest\x18\x06 \x01(\fR\x10pluginSyncDigest\x129\n" +
 	"\x19plugin_config_sync_digest\x18\a \x01(\fR\x16pluginConfigSyncDigest\x12*\n" +
-	"\x11agent_sync_digest\x18\b \x01(\fR\x0fagentSyncDigest\"\xdc\x01\n" +
+	"\x11agent_sync_digest\x18\b \x01(\fR\x0fagentSyncDigest\x12)\n" +
+	"\x10watching_secrets\x18\t \x01(\bR\x0fwatchingSecrets\"\xdc\x01\n" +
 	"\tWorkspace\x12\x10\n" +
 	"\x03doc\x18\x01 \x01(\fR\x03doc\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x03R\aversion\x12\x17\n" +
@@ -1830,10 +1853,11 @@ const file_mako_v2_mesh_proto_rawDesc = "" +
 	"\anode_id\x18\x03 \x01(\tR\x06nodeId\x12\x16\n" +
 	"\x06option\x18\x04 \x01(\tR\x06option\"'\n" +
 	"\fGetWorkspace\x12\x17\n" +
-	"\anode_id\x18\x01 \x01(\tR\x06nodeId\"?\n" +
+	"\anode_id\x18\x01 \x01(\tR\x06nodeId\"Y\n" +
 	"\x05Watch\x12\x1c\n" +
 	"\tapprovals\x18\x01 \x01(\bR\tapprovals\x12\x18\n" +
-	"\alayouts\x18\x02 \x01(\bR\alayouts\"\xe0\x01\n" +
+	"\alayouts\x18\x02 \x01(\bR\alayouts\x12\x18\n" +
+	"\asecrets\x18\x03 \x01(\bR\asecrets\"\xe0\x01\n" +
 	"\aChanged\x12\x14\n" +
 	"\x05nodes\x18\x01 \x01(\bR\x05nodes\x12\x1a\n" +
 	"\bsessions\x18\x02 \x01(\bR\bsessions\x12\x16\n" +

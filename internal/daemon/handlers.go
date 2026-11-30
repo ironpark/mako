@@ -26,6 +26,9 @@ func (d *Daemon) handleListSessions(ctx context.Context, stream *transport.Strea
 	req, _ := protocol.Body[*protocol.ListSessions](env) // older front-ends send nothing
 	if req.GetApprovals() {
 		d.approvals.watch(!fromPeer)
+		if req.GetSecrets() && !isExternalFrontEnd(ctx) {
+			d.approvals.watchSecrets(!fromPeer)
+		}
 	}
 	sessions := d.listSessions()
 	// A peer asking is already fanning out itself; answering with local
@@ -113,6 +116,17 @@ func (d *Daemon) answerApproval(ctx context.Context, s *session.Session, r *prot
 		}
 		return d.templateAsks.answer(r.GetApprovalId(), templateAnswer{decision: r.GetDecision(), option: r.GetOption(), message: r.GetMessage()})
 	}
+	// A secret is given in a Mako window, sealed to the request's key; a
+	// front-end that cannot seal it may still decline it.
+	if d.secretAsks.owns(r.GetApprovalId()) {
+		if isExternalFrontEnd(ctx) {
+			return fmt.Errorf("a secret is given in a Mako window")
+		}
+		if d.isDirectSSH(s.Info().GetNodeId()) {
+			return errSecretSSH
+		}
+		return d.secretAsks.answer(r.GetApprovalId(), s.ID(), r)
+	}
 	// A change of the window layout is shown, and so answered, on its own
 	// node's local Mako window alone.
 	if d.layouts.owns(r.GetApprovalId()) {
@@ -135,6 +149,9 @@ func (d *Daemon) approvalSession(id string) (string, bool) {
 		return sid, true
 	}
 	if sid, ok := d.layouts.sessionOf(id); ok {
+		return sid, true
+	}
+	if sid, ok := d.secretAsks.sessionOf(id); ok {
 		return sid, true
 	}
 	return d.approvals.sessionOf(id)

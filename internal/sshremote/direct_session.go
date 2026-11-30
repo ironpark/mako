@@ -15,6 +15,7 @@ import (
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/safeexec"
+	"github.com/ironpark/mako/internal/secretref"
 )
 
 // SessionLaunch describes a direct-SSH session to launch on a remote host.
@@ -39,6 +40,9 @@ type SessionLaunch struct {
 // BuildSessionCommand builds the local `ssh -tt ...` argv and a human-readable
 // Shown argv for launching an agent or shell on a remote SSH host.
 func BuildSessionCommand(spec SessionLaunch) (cmd []string, shown []string, err error) {
+	if err := refuseSecretRefs(spec); err != nil {
+		return nil, nil, err
+	}
 	base, err := BaseArgs(spec.Host, Options{
 		ControlPath: spec.ControlPath,
 		Interactive: true,
@@ -323,4 +327,24 @@ func sanitizeWorktreeSlug(branch string) string {
 		return "worktree"
 	}
 	return s
+}
+
+// refuseSecretRefs refuses a direct-SSH session that would need a secret
+// reference read: one of the request's environment, which would be
+// exported on the remote command line as it reads, or one the local
+// agent's configuration gives, which a direct-SSH session does not take
+// and would start without. A secret is read on the node that starts the
+// process, and here that is the remote host, which mako does not run on.
+func refuseSecretRefs(spec SessionLaunch) error {
+	const why = "a direct-SSH session cannot read external secret references (op://, keychain://)"
+	if secretref.HasRefs(spec.Env) {
+		return fmt.Errorf("%s: the session's environment names one", why)
+	}
+	if spec.Agent == "" || spec.Agent == agentspec.ShellName {
+		return nil
+	}
+	if a, ok := agentspec.Lookup(spec.Agent, spec.LocalAgents); ok && len(config.AgentSecretRefs(a, spec.Profile)) > 0 {
+		return fmt.Errorf("%s: agent %q's configured environment names one; use a mako daemon on the host instead", why, agentspec.Target(spec.Agent, spec.Profile))
+	}
+	return nil
 }

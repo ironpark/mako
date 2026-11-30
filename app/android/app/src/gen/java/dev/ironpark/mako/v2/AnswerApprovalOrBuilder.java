@@ -136,4 +136,17 @@ public interface AnswerApprovalOrBuilder extends
    */
   com.google.protobuf.ByteString
       getOptionBytes();
+
+  /**
+   * <pre>
+   * secret answers a secret's approval (kind "secret") with allow: the
+   * secret sealed to Approval.secret_pub, as docs/protocol.md says. Never
+   * the secret itself; a deny or another kind leaves it empty
+   * (revision 62).
+   * </pre>
+   *
+   * <code>bytes secret = 8 [json_name = "secret", debug_redact = true];</code>
+   * @return The secret.
+   */
+  com.google.protobuf.ByteString getSecret();
 }

@@ -16,6 +16,24 @@ func TestMain(m *testing.M) {
 		runFakeACPTestServer(mode)
 		os.Exit(0)
 	}
+	if len(os.Args) > 1 && os.Args[1] == agentSecretAskpassArg {
+		// The test binary as the askpass mako-secret exec --askpass gives
+		// its command, which is this program.
+		os.Exit(runAgentSecretAskpass(os.Stdout, os.Stderr))
+	}
+	if value := os.Getenv("MAKO_TEST_SECRET_EXEC"); value != "" {
+		// The test binary as mako-secret exec, with value for every secret.
+		get := func(string) ([]byte, error) { return []byte(value), nil }
+		os.Exit(runSecretExec(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, get))
+	}
+	if socket := os.Getenv("MAKO_TEST_MCP_EXEC_SOCKET"); socket != "" {
+		// The test binary as the agent-mcp-exec launcher an agent starts.
+		if err := runAgentMCPExec([]string{socket, os.Getenv("MAKO_TEST_MCP_EXEC_SERVER")}, os.Stderr); err != nil {
+			os.Stderr.WriteString("agent-mcp-exec: " + err.Error() + "\n")
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	home, err := os.MkdirTemp("", "mako-daemon-test-")
 	if err != nil {
 		panic(err)

@@ -20,4 +20,16 @@ public interface ListSessionsOrBuilder extends
    * @return The approvals.
    */
   boolean getApprovals();
+
+  /**
+   * <pre>
+   * secrets says the asker, which shows approvals, also takes the secrets
+   * agents ask for (Approval.kind "secret"): it draws the card and seals
+   * the answer to Approval.secret_pub (revision 62).
+   * </pre>
+   *
+   * <code>bool secrets = 2 [json_name = "secrets"];</code>
+   * @return The secrets.
+   */
+  boolean getSecrets();
 }

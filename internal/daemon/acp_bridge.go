@@ -903,6 +903,7 @@ func (b *acpBridge) Close() error {
 		b.termsMu.Unlock()
 
 		b.d.approvals.cancelSession(b.sessionID)
+		b.d.secretAsks.abortSession(b.sessionID)
 		b.closeAllTerminals()
 
 		// Best-effort protocol session/close BEFORE cancelling bridgeCtx so
@@ -1125,6 +1126,7 @@ drained:
 		_ = b.v1Sess.Cancel(cancelCtx)
 	}
 	b.d.approvals.cancelSession(b.sessionID)
+	b.d.secretAsks.abortSession(b.sessionID)
 
 	b.turnMu.Lock()
 	tc := b.turnCancel
@@ -2541,6 +2543,7 @@ func (d *Daemon) resolveACPMCPServers(ctx context.Context, launch *agentspec.Lau
 			}
 		}
 	}
+	servers = d.withSecretShims(servers, sessionID, true)
 	if agent.HasLoopbackURL(servers) {
 		agent.EnsureLocalProxyBypass(&launch.Launch)
 	}

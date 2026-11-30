@@ -50,8 +50,21 @@ func HookMain() bool {
 		}
 		return true
 	}
+	if len(os.Args) > 1 && os.Args[1] == agentMCPExecArg {
+		if err := runAgentMCPExec(os.Args[2:], os.Stderr); err != nil {
+			fmt.Fprintln(os.Stderr, "mako agent-mcp-exec:", err)
+			os.Exit(1)
+		}
+		return true
+	}
 	if len(os.Args) > 1 && os.Args[1] == agentMsgArg {
 		os.Exit(runAgentMsg(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == agentSecretArg {
+		os.Exit(runAgentSecret(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == agentSecretAskpassArg {
+		os.Exit(runAgentSecretAskpass(os.Stdout, os.Stderr))
 	}
 	if len(os.Args) > 1 && os.Args[1] == agentPluginArg {
 		os.Exit(runAgentPlugin(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))

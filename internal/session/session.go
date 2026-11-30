@@ -825,6 +825,23 @@ func (s *Session) BeginApproval(seq int64, a *protocol.Approval) (<-chan struct{
 func (s *Session) HoldApproval(a *protocol.Approval) (seq int64, done <-chan struct{}, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.holdApprovalLocked(a)
+}
+
+// HoldFreeApproval is HoldApproval for an approval that waits its turn
+// rather than replace another: while one is held it holds nothing and
+// reports busy, for the caller to wait on Changed and try again.
+func (s *Session) HoldFreeApproval(a *protocol.Approval) (seq int64, done <-chan struct{}, ok, busy bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.approval != nil && s.state != protocol.StateExited {
+		return 0, nil, false, true
+	}
+	seq, done, ok = s.holdApprovalLocked(a)
+	return seq, done, ok, false
+}
+
+func (s *Session) holdApprovalLocked(a *protocol.Approval) (seq int64, done <-chan struct{}, ok bool) {
 	seq = max(time.Now().UnixNano(), s.statusSeq+1, s.workEndedAt+1)
 	if !s.reportStatusLocked(protocol.AgentWaiting, seq) {
 		return 0, nil, false

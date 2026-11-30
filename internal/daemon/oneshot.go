@@ -156,6 +156,9 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 	if realDir, err := filepath.EvalSymlinks(workDir); runtime.GOOS == "windows" && err == nil && strings.EqualFold(realDir, workDir) {
 		workDir = realDir
 	}
+	if err := d.resolveLaunchSecrets(ctx, agentName, req.GetProfile(), nil, &launch); err != nil {
+		return nil, err
+	}
 	launch.SetEnv("AGENT_MAKO_PROJECT", workDir)
 	launch.SetEnv("AGENT_MAKO_MODE", "subagent")
 	if nodeID := d.config().NodeID; nodeID != "" {

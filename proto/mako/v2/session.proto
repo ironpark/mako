@@ -11,6 +11,10 @@ message ListSessions {
   // approvals says the asker shows approvals, so an agent asking for one
   // may wait for its answer.
   bool approvals = 1;
+  // secrets says the asker, which shows approvals, also takes the secrets
+  // agents ask for (Approval.kind "secret"): it draws the card and seals
+  // the answer to Approval.secret_pub (revision 62).
+  bool secrets = 2;
 }
 
 // Sessions answers ListSessions.
@@ -326,6 +330,11 @@ message Approval {
   // them, chosen by AnswerApproval.option; a plan put to the user
   // (kind "exit_plan") is allowed by one of them.
   repeated ApprovalOption options = 8;
+  // secret_pub is, for a secret an agent asks for (kind "secret"), the
+  // one-time P-256 public key the session's daemon made for this request,
+  // 65 bytes uncompressed: the answer's secret is sealed to it, so that
+  // only that daemon reads it, whichever nodes relay it (revision 62).
+  bytes secret_pub = 9;
 }
 
 // ApprovalOption is a way to allow an approval's call that also changes
@@ -417,6 +426,11 @@ message AnswerApproval {
   // option is the id of the approval's option allow chooses; "" allows
   // the call once.
   string option = 7;
+  // secret answers a secret's approval (kind "secret") with allow: the
+  // secret sealed to Approval.secret_pub, as docs/protocol.md says. Never
+  // the secret itself; a deny or another kind leaves it empty
+  // (revision 62).
+  bytes secret = 8 [debug_redact = true];
 }
 
 // AnswerQuestion answers the questions a session's agent shows in its

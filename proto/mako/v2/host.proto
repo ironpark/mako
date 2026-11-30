@@ -39,6 +39,10 @@ message SubscribeSession {
   // approvals but not Mako's structured questions, so a remote host holds tool
   // approvals without keeping questions off the agent's terminal.
   bool external = 7;
+  // secrets says the front-end, showing approvals, also takes the secrets
+  // the session's agent asks for (Approval.kind "secret"): it draws the
+  // card and seals the answer to Approval.secret_pub (revision 62).
+  bool secrets = 8;
 }
 
 // HostSubscribed is the first frame of a subscription: the host's whole

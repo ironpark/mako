@@ -42,13 +42,21 @@ type approvals struct {
 	// as shown: a front-end that hands a session to another is not one
 	// that stopped watching.
 	sessions map[string]*sessionWatch
+	// secretsWatched, secretsHere and secretsHeld are watched, here and
+	// held for the front-ends that also take the secrets agents ask for
+	// (revision 62): one older shows a secret's card it cannot answer.
+	secretsWatched time.Time
+	secretsHere    time.Time
+	secretsHeld    int
 }
 
 type sessionWatch struct {
-	held      int
-	until     time.Time
-	richHeld  int
-	richUntil time.Time
+	held        int
+	until       time.Time
+	richHeld    int
+	richUntil   time.Time
+	secretHeld  int
+	secretUntil time.Time
 }
 
 type pendingApproval struct {
@@ -84,6 +92,47 @@ func (a *approvals) hold() (release func()) {
 	}
 }
 
+// watchSecrets notes a listing by a front-end that also takes secrets, as
+// watch does.
+func (a *approvals) watchSecrets(here bool) {
+	a.mu.Lock()
+	a.secretsWatched = time.Now()
+	if here {
+		a.secretsHere = a.secretsWatched
+	}
+	a.mu.Unlock()
+}
+
+// holdSecrets counts a front-end of this daemon's as taking secrets until
+// it calls release, as hold does.
+func (a *approvals) holdSecrets() (release func()) {
+	a.mu.Lock()
+	a.secretsHeld++
+	a.mu.Unlock()
+	return func() {
+		a.mu.Lock()
+		a.secretsHeld--
+		a.secretsWatched, a.secretsHere = time.Now(), time.Now()
+		a.mu.Unlock()
+	}
+}
+
+// watchedSecretsHere reports whether a front-end of this daemon's that
+// takes secrets is watching.
+func (a *approvals) watchedSecretsHere() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.secretsHeld > 0 || time.Since(a.secretsHere) < approvalWatch
+}
+
+// watchingSecretsAll reports whether a front-end that takes secrets is
+// watching every session, here or on a peer.
+func (a *approvals) watchingSecretsAll() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.secretsHeld > 0 || time.Since(a.secretsWatched) < approvalWatch
+}
+
 // watchedHere reports whether a front-end of this daemon's is watching.
 func (a *approvals) watchedHere() bool {
 	a.mu.Lock()
@@ -100,16 +149,22 @@ func (a *approvals) watching() bool {
 // holdSession counts session id's approvals as shown until release is
 // called, and for grace after.
 func (a *approvals) holdSession(id string, grace time.Duration) (release func()) {
-	return a.holdSessionFor(id, grace, true)
+	return a.holdSessionFor(id, grace, true, false)
+}
+
+// holdSessionSecrets is holdSession for a front-end that also takes the
+// secrets session id's agent asks for.
+func (a *approvals) holdSessionSecrets(id string, grace time.Duration) (release func()) {
+	return a.holdSessionFor(id, grace, true, true)
 }
 
 // holdSessionExternal counts session id's tool approvals as shown for an
 // external front-end (such as AHP) that cannot answer structured questions.
 func (a *approvals) holdSessionExternal(id string, grace time.Duration) (release func()) {
-	return a.holdSessionFor(id, grace, false)
+	return a.holdSessionFor(id, grace, false, false)
 }
 
-func (a *approvals) holdSessionFor(id string, grace time.Duration, rich bool) (release func()) {
+func (a *approvals) holdSessionFor(id string, grace time.Duration, rich, secrets bool) (release func()) {
 	a.mu.Lock()
 	a.pruneLocked(time.Now())
 	if a.sessions == nil {
@@ -124,6 +179,9 @@ func (a *approvals) holdSessionFor(id string, grace time.Duration, rich bool) (r
 	if rich {
 		w.richHeld++
 	}
+	if secrets {
+		w.secretHeld++
+	}
 	a.mu.Unlock()
 	var once sync.Once
 	return func() {
@@ -135,6 +193,10 @@ func (a *approvals) holdSessionFor(id string, grace time.Duration, rich bool) (r
 			if rich {
 				w.richHeld--
 				w.richUntil = time.Now().Add(grace)
+			}
+			if secrets {
+				w.secretHeld--
+				w.secretUntil = time.Now().Add(grace)
 			}
 		})
 	}
@@ -162,11 +224,24 @@ func (a *approvals) watchingQuestions(id string) bool {
 	return rich || a.watching()
 }
 
+// watchingSecrets reports whether a front-end that takes the secrets
+// agents ask for (revision 62) is watching session id: one older would
+// show a card it can neither draw nor seal.
+func (a *approvals) watchingSecrets(id string) bool {
+	now := time.Now()
+	a.mu.Lock()
+	a.pruneLocked(now)
+	w := a.sessions[id]
+	held := w != nil && (w.secretHeld > 0 || now.Before(w.secretUntil))
+	a.mu.Unlock()
+	return held || a.watchingSecretsAll()
+}
+
 // pruneLocked forgets the sessions no subscriber shows the approvals of
 // any longer, their grace over.
 func (a *approvals) pruneLocked(now time.Time) {
 	for id, w := range a.sessions {
-		if w.held <= 0 && !now.Before(w.until) && w.richHeld <= 0 && !now.Before(w.richUntil) {
+		if w.held <= 0 && !now.Before(w.until) && w.richHeld <= 0 && !now.Before(w.richUntil) && w.secretHeld <= 0 && !now.Before(w.secretUntil) {
 			delete(a.sessions, id)
 		}
 	}

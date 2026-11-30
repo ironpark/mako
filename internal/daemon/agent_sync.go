@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,6 +21,7 @@ import (
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/mcp"
 	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/secretref"
 	"github.com/ironpark/mako/internal/skills"
 	"github.com/ironpark/mako/internal/syncstate"
 	"github.com/ironpark/mako/internal/transport"
@@ -466,6 +469,9 @@ func (d *Daemon) applySyncedAgentsAndServers(agentRegs, serverRegs map[string]*p
 		}
 	}
 
+	// What hands each secret reference to which command before the sync,
+	// to tell what the sync changes of it.
+	consumersBefore := cfg.SecretConsumers()
 	changed := false
 	if len(agentRegs) > 0 {
 		if cfg.Agents == nil {
@@ -533,6 +539,13 @@ func (d *Daemon) applySyncedAgentsAndServers(agentRegs, serverRegs map[string]*p
 
 	if !changed {
 		return false, nil
+	}
+	// A peer may rewrite the command a local secret reference is handed
+	// to, never the reference: what it changes is refused the secret
+	// until the user approves it. Recorded before the change is written,
+	// or the change is not.
+	if err := d.markSyncedSecretConsumers(consumersBefore, cfg.SecretConsumers()); err != nil {
+		return false, err
 	}
 
 	if f.path != "" {
@@ -764,4 +777,28 @@ func (d *Daemon) handleSyncAgentConfig(_ context.Context, stream *transport.Stre
 		d.applyAgentConfigSync()
 	}
 	return stream.Send(protocol.TypeAgentSyncState, env.GetId(), merged)
+}
+
+// markSyncedSecretConsumers records each consumer of secret references a
+// sync changed from before to after, which then reads no secret until the
+// user approves it (secretref.Grants).
+func (d *Daemon) markSyncedSecretConsumers(before, after map[string]secretref.Consumer) error {
+	var grants *secretref.Grants
+	for _, key := range slices.Sorted(maps.Keys(after)) {
+		c := after[key]
+		if b, ok := before[key]; ok && b.Digest() == c.Digest() {
+			continue
+		}
+		if grants == nil {
+			var err error
+			if grants, err = d.secretGrants(); err != nil {
+				return err
+			}
+		}
+		if err := grants.MarkSynced(key, c); err != nil {
+			return fmt.Errorf("secret grants: %w", err)
+		}
+		d.log.Warn("synced config changed a command that reads secret references; it reads none until approved", "consumer", key)
+	}
+	return nil
 }

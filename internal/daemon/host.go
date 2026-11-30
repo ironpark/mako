@@ -333,6 +333,8 @@ func (d *Daemon) forgetHost(id string) {
 		h.mu.Unlock()
 	}
 	d.approvals.forgetSession(id)
+	d.endSessionSecrets(id)
+	d.secretAsks.forget(id)
 }
 
 // stopHosts stops every host as the daemon stops, and starts no other.
@@ -1213,6 +1215,8 @@ func (d *Daemon) handleSubscribeSession(ctx context.Context, stream *transport.S
 	if req.GetApprovals() {
 		if isExternalFrontEnd(ctx) || req.GetExternal() {
 			defer d.approvals.holdSessionExternal(s.ID(), hostApprovalGrace)()
+		} else if req.GetSecrets() {
+			defer d.approvals.holdSessionSecrets(s.ID(), hostApprovalGrace)()
 		} else {
 			defer d.approvals.holdSession(s.ID(), hostApprovalGrace)()
 		}

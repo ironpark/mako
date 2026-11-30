@@ -106,6 +106,50 @@ public  final class Watch extends
     layouts_ = false;
   }
 
+  public static final int SECRETS_FIELD_NUMBER = 3;
+  private boolean secrets_;
+  /**
+   * <pre>
+   * secrets says the front-end, watching approvals, also takes the
+   * secrets agents ask for (Approval.kind "secret") while the stream stays
+   * open (revision 62).
+   * </pre>
+   *
+   * <code>bool secrets = 3 [json_name = "secrets"];</code>
+   * @return The secrets.
+   */
+  @java.lang.Override
+  public boolean getSecrets() {
+    return secrets_;
+  }
+  /**
+   * <pre>
+   * secrets says the front-end, watching approvals, also takes the
+   * secrets agents ask for (Approval.kind "secret") while the stream stays
+   * open (revision 62).
+   * </pre>
+   *
+   * <code>bool secrets = 3 [json_name = "secrets"];</code>
+   * @param value The secrets to set.
+   */
+  private void setSecrets(boolean value) {
+    
+    secrets_ = value;
+  }
+  /**
+   * <pre>
+   * secrets says the front-end, watching approvals, also takes the
+   * secrets agents ask for (Approval.kind "secret") while the stream stays
+   * open (revision 62).
+   * </pre>
+   *
+   * <code>bool secrets = 3 [json_name = "secrets"];</code>
+   */
+  private void clearSecrets() {
+
+    secrets_ = false;
+  }
+
   public static dev.ironpark.mako.v2.Watch parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -297,6 +341,52 @@ public  final class Watch extends
       return this;
     }
 
+    /**
+     * <pre>
+     * secrets says the front-end, watching approvals, also takes the
+     * secrets agents ask for (Approval.kind "secret") while the stream stays
+     * open (revision 62).
+     * </pre>
+     *
+     * <code>bool secrets = 3 [json_name = "secrets"];</code>
+     * @return The secrets.
+     */
+    @java.lang.Override
+    public boolean getSecrets() {
+      return instance.getSecrets();
+    }
+    /**
+     * <pre>
+     * secrets says the front-end, watching approvals, also takes the
+     * secrets agents ask for (Approval.kind "secret") while the stream stays
+     * open (revision 62).
+     * </pre>
+     *
+     * <code>bool secrets = 3 [json_name = "secrets"];</code>
+     * @param value The secrets to set.
+     * @return This builder for chaining.
+     */
+    public Builder setSecrets(boolean value) {
+      copyOnWrite();
+      instance.setSecrets(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * secrets says the front-end, watching approvals, also takes the
+     * secrets agents ask for (Approval.kind "secret") while the stream stays
+     * open (revision 62).
+     * </pre>
+     *
+     * <code>bool secrets = 3 [json_name = "secrets"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearSecrets() {
+      copyOnWrite();
+      instance.clearSecrets();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Watch)
   }
   @java.lang.Override
@@ -315,10 +405,11 @@ public  final class Watch extends
           java.lang.Object[] objects = new java.lang.Object[] {
             "approvals_",
             "layouts_",
+            "secrets_",
           };
           java.lang.String info =
-              "\u0000\u0002\u0000\u0000\u0001\u0002\u0002\u0000\u0000\u0000\u0001\u0007\u0002\u0007" +
-              "";
+              "\u0000\u0003\u0000\u0000\u0001\u0003\u0003\u0000\u0000\u0000\u0001\u0007\u0002\u0007" +
+              "\u0003\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

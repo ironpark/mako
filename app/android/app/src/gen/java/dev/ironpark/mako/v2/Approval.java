@@ -26,6 +26,7 @@ public  final class Approval extends
     questions_ = emptyProtobufList();
     kind_ = "";
     options_ = emptyProtobufList();
+    secretPub_ = com.google.protobuf.ByteString.EMPTY;
   }
   private int bitField0_;
   public static final int ID_FIELD_NUMBER = 1;
@@ -667,6 +668,54 @@ public  final class Approval extends
   private void removeOptions(int index) {
     ensureOptionsIsMutable();
     options_.remove(index);
+  }
+
+  public static final int SECRET_PUB_FIELD_NUMBER = 9;
+  private com.google.protobuf.ByteString secretPub_;
+  /**
+   * <pre>
+   * secret_pub is, for a secret an agent asks for (kind "secret"), the
+   * one-time P-256 public key the session's daemon made for this request,
+   * 65 bytes uncompressed: the answer's secret is sealed to it, so that
+   * only that daemon reads it, whichever nodes relay it (revision 62).
+   * </pre>
+   *
+   * <code>bytes secret_pub = 9 [json_name = "secretPub"];</code>
+   * @return The secretPub.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString getSecretPub() {
+    return secretPub_;
+  }
+  /**
+   * <pre>
+   * secret_pub is, for a secret an agent asks for (kind "secret"), the
+   * one-time P-256 public key the session's daemon made for this request,
+   * 65 bytes uncompressed: the answer's secret is sealed to it, so that
+   * only that daemon reads it, whichever nodes relay it (revision 62).
+   * </pre>
+   *
+   * <code>bytes secret_pub = 9 [json_name = "secretPub"];</code>
+   * @param value The secretPub to set.
+   */
+  private void setSecretPub(com.google.protobuf.ByteString value) {
+    java.util.Objects.requireNonNull(value);
+  
+    secretPub_ = value;
+  }
+  /**
+   * <pre>
+   * secret_pub is, for a secret an agent asks for (kind "secret"), the
+   * one-time P-256 public key the session's daemon made for this request,
+   * 65 bytes uncompressed: the answer's secret is sealed to it, so that
+   * only that daemon reads it, whichever nodes relay it (revision 62).
+   * </pre>
+   *
+   * <code>bytes secret_pub = 9 [json_name = "secretPub"];</code>
+   */
+  private void clearSecretPub() {
+
+    secretPub_ = getDefaultInstance().getSecretPub();
   }
 
   public static dev.ironpark.mako.v2.Approval parseFrom(
@@ -1448,6 +1497,55 @@ public  final class Approval extends
       return this;
     }
 
+    /**
+     * <pre>
+     * secret_pub is, for a secret an agent asks for (kind "secret"), the
+     * one-time P-256 public key the session's daemon made for this request,
+     * 65 bytes uncompressed: the answer's secret is sealed to it, so that
+     * only that daemon reads it, whichever nodes relay it (revision 62).
+     * </pre>
+     *
+     * <code>bytes secret_pub = 9 [json_name = "secretPub"];</code>
+     * @return The secretPub.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString getSecretPub() {
+      return instance.getSecretPub();
+    }
+    /**
+     * <pre>
+     * secret_pub is, for a secret an agent asks for (kind "secret"), the
+     * one-time P-256 public key the session's daemon made for this request,
+     * 65 bytes uncompressed: the answer's secret is sealed to it, so that
+     * only that daemon reads it, whichever nodes relay it (revision 62).
+     * </pre>
+     *
+     * <code>bytes secret_pub = 9 [json_name = "secretPub"];</code>
+     * @param value The secretPub to set.
+     * @return This builder for chaining.
+     */
+    public Builder setSecretPub(com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setSecretPub(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * secret_pub is, for a secret an agent asks for (kind "secret"), the
+     * one-time P-256 public key the session's daemon made for this request,
+     * 65 bytes uncompressed: the answer's secret is sealed to it, so that
+     * only that daemon reads it, whichever nodes relay it (revision 62).
+     * </pre>
+     *
+     * <code>bytes secret_pub = 9 [json_name = "secretPub"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearSecretPub() {
+      copyOnWrite();
+      instance.clearSecretPub();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Approval)
   }
   @java.lang.Override
@@ -1475,10 +1573,11 @@ public  final class Approval extends
             "kind_",
             "options_",
             dev.ironpark.mako.v2.ApprovalOption.class,
+            "secretPub_",
           };
           java.lang.String info =
-              "\u0000\b\u0000\u0001\u0001\b\b\u0000\u0002\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
-              "\u0004\u0208\u0005\u1009\u0000\u0006\u001b\u0007\u0208\b\u001b";
+              "\u0000\t\u0000\u0001\u0001\t\t\u0000\u0002\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u0004\u0208\u0005\u1009\u0000\u0006\u001b\u0007\u0208\b\u001b\t\n";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

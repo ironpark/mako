@@ -399,6 +399,7 @@ func (m *sshManager) monitorDaemonTunnel(ctx context.Context, e *sshEntry, tun *
 		}
 		reply, err := transport.Ask[*protocol.Sessions](rctx, s, protocol.TypeListSess, &protocol.ListSessions{
 			Approvals: m.d.approvals.watchedHere(),
+			Secrets:   m.d.approvals.watchedSecretsHere(),
 		})
 		if err != nil {
 			return err
@@ -431,7 +432,7 @@ func (m *sshManager) monitorDaemonTunnel(ctx context.Context, e *sshEntry, tun *
 			defer s.Hangup()
 			stop := context.AfterFunc(watchCtx, func() { _ = s.Hangup() })
 			defer stop()
-			if err := s.Send(protocol.TypeWatch, "", &protocol.Watch{Approvals: m.d.approvals.watchedHere()}); err != nil {
+			if err := s.Send(protocol.TypeWatch, "", &protocol.Watch{Approvals: m.d.approvals.watchedHere(), Secrets: m.d.approvals.watchedSecretsHere()}); err != nil {
 				ch <- err
 				return
 			}

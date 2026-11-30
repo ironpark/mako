@@ -396,6 +396,50 @@ public  final class SubscribeSession extends
     external_ = false;
   }
 
+  public static final int SECRETS_FIELD_NUMBER = 8;
+  private boolean secrets_;
+  /**
+   * <pre>
+   * secrets says the front-end, showing approvals, also takes the secrets
+   * the session's agent asks for (Approval.kind "secret"): it draws the
+   * card and seals the answer to Approval.secret_pub (revision 62).
+   * </pre>
+   *
+   * <code>bool secrets = 8 [json_name = "secrets"];</code>
+   * @return The secrets.
+   */
+  @java.lang.Override
+  public boolean getSecrets() {
+    return secrets_;
+  }
+  /**
+   * <pre>
+   * secrets says the front-end, showing approvals, also takes the secrets
+   * the session's agent asks for (Approval.kind "secret"): it draws the
+   * card and seals the answer to Approval.secret_pub (revision 62).
+   * </pre>
+   *
+   * <code>bool secrets = 8 [json_name = "secrets"];</code>
+   * @param value The secrets to set.
+   */
+  private void setSecrets(boolean value) {
+    
+    secrets_ = value;
+  }
+  /**
+   * <pre>
+   * secrets says the front-end, showing approvals, also takes the secrets
+   * the session's agent asks for (Approval.kind "secret"): it draws the
+   * card and seals the answer to Approval.secret_pub (revision 62).
+   * </pre>
+   *
+   * <code>bool secrets = 8 [json_name = "secrets"];</code>
+   */
+  private void clearSecrets() {
+
+    secrets_ = false;
+  }
+
   public static dev.ironpark.mako.v2.SubscribeSession parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -883,6 +927,52 @@ public  final class SubscribeSession extends
       return this;
     }
 
+    /**
+     * <pre>
+     * secrets says the front-end, showing approvals, also takes the secrets
+     * the session's agent asks for (Approval.kind "secret"): it draws the
+     * card and seals the answer to Approval.secret_pub (revision 62).
+     * </pre>
+     *
+     * <code>bool secrets = 8 [json_name = "secrets"];</code>
+     * @return The secrets.
+     */
+    @java.lang.Override
+    public boolean getSecrets() {
+      return instance.getSecrets();
+    }
+    /**
+     * <pre>
+     * secrets says the front-end, showing approvals, also takes the secrets
+     * the session's agent asks for (Approval.kind "secret"): it draws the
+     * card and seals the answer to Approval.secret_pub (revision 62).
+     * </pre>
+     *
+     * <code>bool secrets = 8 [json_name = "secrets"];</code>
+     * @param value The secrets to set.
+     * @return This builder for chaining.
+     */
+    public Builder setSecrets(boolean value) {
+      copyOnWrite();
+      instance.setSecrets(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * secrets says the front-end, showing approvals, also takes the secrets
+     * the session's agent asks for (Approval.kind "secret"): it draws the
+     * card and seals the answer to Approval.secret_pub (revision 62).
+     * </pre>
+     *
+     * <code>bool secrets = 8 [json_name = "secrets"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearSecrets() {
+      copyOnWrite();
+      instance.clearSecrets();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.SubscribeSession)
   }
   @java.lang.Override
@@ -906,10 +996,11 @@ public  final class SubscribeSession extends
             "lastSeenSeq_",
             "approvals_",
             "external_",
+            "secrets_",
           };
           java.lang.String info =
-              "\u0000\u0007\u0000\u0000\u0001\u0007\u0007\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u0208\u0004\u0208\u0005\u0003\u0006\u0007\u0007\u0007";
+              "\u0000\b\u0000\u0000\u0001\b\b\u0000\u0000\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u0004\u0208\u0005\u0003\u0006\u0007\u0007\u0007\b\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

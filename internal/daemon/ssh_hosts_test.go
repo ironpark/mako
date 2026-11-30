@@ -838,6 +838,88 @@ func TestMonitorDaemonTunnelSurvivesDroppedWatchStream(t *testing.T) {
 	}
 }
 
+// TestMonitorDaemonTunnelForwardsSecretsWatch: a window here that takes
+// secrets counts on a tunnelled makod as one of its own, as one that
+// shows approvals does: on its listing and its watch.
+func TestMonitorDaemonTunnelForwardsSecretsWatch(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix socket test")
+	}
+	sockDir, err := os.MkdirTemp("/tmp", "mako-tun-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sock := filepath.Join(sockDir, "tun.sock")
+	ln, err := transport.Listen(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	type flags struct{ approvals, secrets bool }
+	listed, watched := make(chan flags, 4), make(chan flags, 4)
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				s := transport.NewStream(conn)
+				defer s.Close()
+				helloEnv, err := s.Recv()
+				if err != nil {
+					return
+				}
+				if err := s.Send(protocol.TypeWelcome, helloEnv.GetId(), &protocol.Welcome{Node: &protocol.Node{Id: "remote-id", Name: "remote"}}); err != nil {
+					return
+				}
+				env, err := s.Recv()
+				if err != nil {
+					return
+				}
+				switch env.Type() {
+				case protocol.TypeListSess:
+					r, _ := protocol.Body[*protocol.ListSessions](env)
+					listed <- flags{r.GetApprovals(), r.GetSecrets()}
+					_ = s.Send(protocol.TypeSessions, env.GetId(), &protocol.Sessions{})
+				case protocol.TypeWatch:
+					r, _ := protocol.Body[*protocol.Watch](env)
+					watched <- flags{r.GetApprovals(), r.GetSecrets()}
+					_, _ = s.Recv()
+				}
+			}()
+		}
+	}()
+
+	cfg := config.Default()
+	cfg.NodeID = "local-id"
+	cfg.P2P.Disabled = true
+	d := New(cfg, nil)
+	d.dir = t.TempDir()
+	defer d.approvals.hold()()
+	defer d.approvals.holdSecrets()()
+
+	entry := &sshEntry{host: config.SSHHost{ID: "h1", Name: "Remote", Host: "remote.example"}, nodeID: "ssh:h1"}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errCh := make(chan error, 1)
+	go func() { errCh <- d.ssh.monitorDaemonTunnel(ctx, entry, &sshremote.DaemonTunnel{LocalSock: sock}) }()
+	for name, ch := range map[string]chan flags{"listing": listed, "watch": watched} {
+		select {
+		case got := <-ch:
+			if !got.approvals || !got.secrets {
+				t.Fatalf("%s: %+v", name, got)
+			}
+		case err := <-errCh:
+			t.Fatalf("monitorDaemonTunnel: %v", err)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no %s", name)
+		}
+	}
+}
+
 // A remote makod asked for its sessions lists the whole mesh it reaches,
 // this node's sessions among them. Only its own are its SSH host's, and
 // one the mesh lists already is not listed twice.

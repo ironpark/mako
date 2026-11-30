@@ -29,7 +29,15 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = 61
+const Revision = 62
+
+// RevisionSecretPrompt adds the secrets an agent asks the user for out of
+// band (request_secret, mako-secret): Approval.kind "secret" with
+// Approval.secret_pub, answered with AnswerApproval.secret sealed to it,
+// and the secrets flag of ListSessions, Watch and SubscribeSession, and
+// NodeState.watching_secrets, by which a front-end that takes them says
+// so.
+const RevisionSecretPrompt = 62
 
 // RevisionResumeSession adds ResumeSession (Envelope 184) to restart an
 // exited or stopped session in place, keeping its ID, saved launch inputs,
@@ -433,6 +441,7 @@ const (
 	ToolExitPlan  = "exit_plan" // puts a plan to the user, as Claude's ExitPlanMode
 	ToolLayout    = "layout"    // changes a window layout document; see LayoutStage
 	ToolTemplate  = "template"  // saves a prompt template in the window; see TemplateSaved
+	ToolSecret    = "secret"    // asks the user for a secret, sealed to Approval.secret_pub
 	ToolCommand   = "command"   // what a slash command the user typed printed
 	ToolSummary   = "summary"   // the summary a compaction leaves
 )

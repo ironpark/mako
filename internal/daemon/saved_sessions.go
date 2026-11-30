@@ -320,6 +320,11 @@ func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*s
 			prompt = fmt.Sprintf("[Mako project task: parent session %s.]\n\n%s", parent, prompt)
 		}
 	}
+	if len(req.GetArgs()) > 0 && (hopsOf(ctx) > 0 || peerOf(ctx) != "") {
+		// Another node's arguments, which the grant of the configured
+		// command does not cover (resolveLaunchSecrets).
+		ctx = withPeerLaunchArgs(ctx)
+	}
 	s, err := d.startSessionAs(ctx, newSessionID(), req, parent)
 	if err != nil {
 		return nil, err
@@ -631,6 +636,13 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 		if pinnedRemote == nil {
 			pinnedRemote = &remote
 		}
+	}
+
+	// The configuration's secret references are read here, as the process
+	// is about to start, and not where a launch is only checked; the
+	// request's own variables keep what they say.
+	if err := d.resolveLaunchSecrets(ctx, req.GetAgent(), req.GetProfile(), env, &launch); err != nil {
+		return nil, err
 	}
 
 	// Populate standard Mako session environment variables for all agent runs.

@@ -477,6 +477,9 @@ func Save(cfg *Config) error {
 	if err != nil {
 		return err
 	}
+	// A save is the user's: what it changes of a consumer of secret
+	// references is theirs to grant, whatever a peer's sync did before.
+	approveLocalEdits(path, cfg)
 	return fsutil.Write(path, append(body, '\n'))
 }
 
