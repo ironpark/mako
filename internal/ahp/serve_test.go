@@ -175,6 +175,31 @@ func TestEndpointAllowRemote(t *testing.T) {
 	}
 }
 
+// The endpoint warns when it listens on an address that is neither private
+// nor on a tailnet, because ws:// has no TLS.
+func TestPrivateOrTailnet(t *testing.T) {
+	for _, tc := range []struct {
+		ip   string
+		want bool
+	}{
+		{"10.1.2.3", true},
+		{"172.16.0.1", true},
+		{"192.168.1.2", true},
+		{"100.64.0.10", true},
+		{"100.127.255.254", true},
+		{"fd7a:115c:a1e0::1", true},
+		{"fd00::1", true},
+		{"100.128.0.1", false},
+		{"100.63.255.255", false},
+		{"8.8.8.8", false},
+		{"2606:4700::1111", false},
+	} {
+		if got := privateOrTailnet(net.ParseIP(tc.ip)); got != tc.want {
+			t.Errorf("privateOrTailnet(%s) = %v, want %v", tc.ip, got, tc.want)
+		}
+	}
+}
+
 // freePort is a TCP port on ip that nothing listens on now.
 func freePort(t *testing.T, ip string) string {
 	t.Helper()

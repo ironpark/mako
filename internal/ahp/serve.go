@@ -260,6 +260,9 @@ func Serve(ctx context.Context, b *Bridge, e Endpoint) error {
 	var boundIP net.IP
 	if !tcpAddr.IP.IsLoopback() {
 		boundIP = tcpAddr.IP
+		if !privateOrTailnet(boundIP) {
+			b.log.Warn("ahp: the listen address is neither private nor on a tailnet, and ws:// has no TLS", "addr", ln.Addr().String())
+		}
 	}
 
 	var uln net.Listener
@@ -509,6 +512,27 @@ func validHostHeader(hostHdr string, boundIP net.IP, boundPort int) bool {
 	}
 	ip := net.ParseIP(host)
 	return boundIP != nil && ip != nil && ip.Equal(boundIP)
+}
+
+// tailnetNets are the address ranges of a Tailscale tailnet: the shared
+// address space 100.64.0.0/10 and the Tailscale IPv6 prefix.
+var tailnetNets = []*net.IPNet{
+	{IP: net.IPv4(100, 64, 0, 0), Mask: net.CIDRMask(10, 32)},
+	{IP: net.ParseIP("fd7a:115c:a1e0::"), Mask: net.CIDRMask(48, 128)},
+}
+
+// privateOrTailnet reports whether ip is a private address (RFC 1918, RFC
+// 4193) or a tailnet address, which other networks do not reach.
+func privateOrTailnet(ip net.IP) bool {
+	if ip.IsPrivate() {
+		return true
+	}
+	for _, n := range tailnetNets {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 func keepAliveWS(ctx context.Context, c *websocket.Conn, every time.Duration) {
