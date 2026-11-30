@@ -167,12 +167,17 @@ func (d Devices) Shares(kind string) bool { return slices.Contains(d.Share, kind
 
 // AHP configures the daemon's Agent Host Protocol endpoint
 // (docs/ahp.md). With Listen set, the daemon serves AHP over WebSocket on
-// that loopback address, with the token in ahp-token in its configuration
+// that address, with the token in ahp-token in its configuration
 // directory, and on ahp.sock in its run directory.
 type AHP struct {
 	// Listen is a loopback host:port, as 127.0.0.1:8787. "" leaves the
-	// endpoint off.
+	// endpoint off. With AllowRemote, it can also be one IP address of
+	// this machine that is not loopback, as a tailnet address.
 	Listen string `json:"listen,omitempty"`
+	// AllowRemote lets Listen be an IP address that is not loopback, so
+	// that other machines connect without a tunnel. Every interface
+	// (0.0.0.0, ::) stays refused, and Listen needs a fixed port, not 0.
+	AllowRemote bool `json:"allow_remote,omitempty"`
 	// Origins are the browser origins, with scheme (http:// or https://)
 	// and a path.Match host:port pattern, that may connect besides the
 	// endpoint's own and the VS Code desktop origin (vscode-file://vscode-app).

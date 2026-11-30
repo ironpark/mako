@@ -97,9 +97,10 @@ type Daemon struct {
 	dirLock *DirLock      // exclusive MAKO_HOME lock, when acquired before Run
 	ready   chan struct{} // closed once the listener is up; see Ready
 
-	mu        sync.Mutex
-	ahpRunner AHPRunner // registered by desktop/daemon binaries; nil on mobile
-	ahpAddr   string    // bound loopback TCP address of AHP endpoint, "" when off
+	mu         sync.Mutex
+	ahpRunner  AHPRunner // registered by desktop/daemon binaries; nil on mobile
+	ahpAddr    string    // bound TCP address of AHP endpoint, "" when off
+	ahpStopped bool      // the AHP endpoint stopped or failed to start
 
 	// p2p links this daemon to its peers over libp2p; nil when it is off
 	// or could not start, leaving the daemon to itself.
