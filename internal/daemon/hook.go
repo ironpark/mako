@@ -64,7 +64,7 @@ func HookMain() bool {
 		os.Exit(runAgentSecret(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	if len(os.Args) > 1 && os.Args[1] == agentSecretAskpassArg {
-		os.Exit(runAgentSecretAskpass(os.Stdout, os.Stderr))
+		os.Exit(runAgentSecretAskpass(os.Args[2:], os.Stdout, os.Stderr))
 	}
 	if len(os.Args) > 1 && os.Args[1] == agentPluginArg {
 		os.Exit(runAgentPlugin(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))

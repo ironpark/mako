@@ -19,7 +19,7 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == agentSecretAskpassArg {
 		// The test binary as the askpass mako-secret exec --askpass gives
 		// its command, which is this program.
-		os.Exit(runAgentSecretAskpass(os.Stdout, os.Stderr))
+		os.Exit(runAgentSecretAskpass(os.Args[2:], os.Stdout, os.Stderr))
 	}
 	if value := os.Getenv("MAKO_TEST_SECRET_EXEC"); value != "" {
 		// The test binary as mako-secret exec, with value for every secret.

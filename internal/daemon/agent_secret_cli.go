@@ -17,8 +17,10 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -45,11 +47,20 @@ const (
 	// minScrubbed is the shortest secret masked in output: a shorter one
 	// would mask what is not it.
 	minScrubbed = 4
+	// maxAskpassPrompt is the most of a prompt the askpass passes on, and
+	// maxAskpassUser the longest --askpass-user.
+	maxAskpassPrompt = 1024
+	maxAskpassUser   = 256
+	// askpassAnswer and askpassRefused begin the askpass socket's reply:
+	// the answer follows the one, why the prompt is not answered the
+	// other.
+	askpassAnswer  = '='
+	askpassRefused = '!'
 )
 
 const agentSecretUsage = `usage:
   mako-secret request --name <what> [--prompt <why>] [--env <NAME>] [--ttl <seconds>] [--single-use]
-  mako-secret exec [--stdin <id> [--no-newline]] [--askpass <id>] [--file NAME=<id>]... [--env NAME=<id>]... -- <command> [args...]
+  mako-secret exec [--stdin <id> [--no-newline]] [--askpass <id> [--askpass-user <name>]] [--file NAME=<id>]... [--env NAME=<id>]... -- <command> [args...]
   mako-secret drop <id>
 `
 
@@ -171,6 +182,7 @@ func runSecretExec(args []string, stdin io.Reader, stdout, stderr io.Writer, get
 	stdinID := fs.String("stdin", "", "give the secret <id> on the command's stdin")
 	noNewline := fs.Bool("no-newline", false, "with --stdin, end the secret with no newline")
 	askpassID := fs.String("askpass", "", "answer the command's sudo -A, git and ssh password prompts with the secret <id>")
+	askpassUser := fs.String("askpass-user", "", "with --askpass, answer a prompt for a user name (git's \"Username for ...\") with <name>, which is not secret; without it, such a prompt is refused")
 	var files, envs secretBindings
 	fs.Var(&files, "file", "NAME=<id>: NAME holds the path of a file, only yours to read, with the secret while the command runs")
 	fs.Var(&envs, "env", "NAME=<id>: NAME holds the secret (other processes of yours may read it)")
@@ -181,6 +193,16 @@ func runSecretExec(args []string, stdin io.Reader, stdout, stderr io.Writer, get
 	if len(argv) == 0 || (*stdinID == "" && *askpassID == "" && len(files) == 0 && len(envs) == 0) {
 		fmt.Fprint(stderr, agentSecretUsage)
 		return 2
+	}
+	if *askpassUser != "" {
+		if *askpassID == "" {
+			fmt.Fprintln(stderr, "mako-secret exec: --askpass-user goes with --askpass")
+			return 2
+		}
+		if err := checkAskpassUser(*askpassUser); err != nil {
+			fmt.Fprintln(stderr, "mako-secret exec: --askpass-user:", err)
+			return 2
+		}
 	}
 
 	// A signal that would end mako-secret goes to the command instead, or
@@ -245,7 +267,7 @@ func runSecretExec(args []string, stdin io.Reader, stdout, stderr io.Writer, get
 		}
 	}
 	if *askpassID != "" {
-		ask, err := startAskpass(values[*askpassID])
+		ask, err := startAskpass(values[*askpassID], *askpassUser)
 		if err != nil {
 			fmt.Fprintln(stderr, "mako-secret exec: --askpass:", err, "(try --stdin)")
 			return 1
@@ -254,6 +276,7 @@ func runSecretExec(args []string, stdin io.Reader, stdout, stderr io.Writer, get
 		for k, v := range ask.env {
 			env = setEnv(env, k, v)
 		}
+		env = withoutGitCredentialHelpers(env)
 	}
 	cmd.Env = env
 
@@ -401,19 +424,44 @@ func writeSecretFile(dir string, value []byte) (string, error) {
 	return path, nil
 }
 
+// withoutGitCredentialHelpers adds to env a git configuration of the
+// command's that empties credential.helper, after the entries
+// GIT_CONFIG_COUNT already has: git, when its askpass's answer lets it in,
+// would otherwise hand the user name and the secret to every helper it is
+// configured with (Apple's git has osxkeychain, system-wide; store writes
+// ~/.git-credentials) to keep past the run, and read what one keeps in its
+// place. An empty value resets git's list of helpers. A -c the command
+// itself gives is read after it, as the command asked.
+func withoutGitCredentialHelpers(env []string) []string {
+	n := 0
+	for _, kv := range env {
+		if name, v, _ := strings.Cut(kv, "="); name == "GIT_CONFIG_COUNT" {
+			if c, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && c > 0 {
+				n = c
+			}
+		}
+	}
+	env = setEnv(env, fmt.Sprintf("GIT_CONFIG_KEY_%d", n), "credential.helper")
+	env = setEnv(env, fmt.Sprintf("GIT_CONFIG_VALUE_%d", n), "")
+	return setEnv(env, "GIT_CONFIG_COUNT", strconv.Itoa(n+1))
+}
+
 // askpass answers the password prompts of one mako-secret exec's command
 // (sudo -A, git, ssh) with its secret: on a socket in a folder of its own,
-// to an askpass that brings the token made for this run, until the
-// command ends.
+// to an askpass that brings the token made for this run and the prompt,
+// until the command ends. A prompt for a user name is answered with the
+// user name the run was given, or refused, never with the secret
+// (askpassPromptKind).
 type askpass struct {
 	dir   string
 	ln    net.Listener
 	env   map[string]string
 	value []byte
+	user  string
 	wg    sync.WaitGroup
 }
 
-func startAskpass(value []byte) (*askpass, error) {
+func startAskpass(value []byte, user string) (*askpass, error) {
 	program, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -428,7 +476,7 @@ func startAskpass(value []byte) (*askpass, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &askpass{dir: dir, value: value}
+	a := &askpass{dir: dir, value: value, user: user}
 	sock := filepath.Join(dir, "s")
 	if a.ln, err = net.Listen("unix", sock); err != nil {
 		os.RemoveAll(dir)
@@ -469,21 +517,111 @@ func startAskpass(value []byte) (*askpass, error) {
 	return a, nil
 }
 
+// serve answers one askpass: its token, then the prompt it was run
+// with, each a line. What the prompt asks is decided here, where the
+// secret is, so that no askpass is given the secret for a prompt it may
+// not have.
 func (a *askpass) serve(conn net.Conn, token string) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-	line := make([]byte, 0, 80)
-	var b [1]byte
-	for len(line) < 128 {
-		if _, err := conn.Read(b[:]); err != nil || b[0] == '\n' {
-			break
-		}
-		line = append(line, b[0])
-	}
+	line, _ := readAskpassLine(conn, 128)
 	if subtle.ConstantTimeCompare(line, []byte(token)) != 1 {
 		return
 	}
-	_, _ = conn.Write(a.value)
+	prompt, ok := readAskpassLine(conn, maxAskpassPrompt)
+	if !ok {
+		return
+	}
+	switch askpassPromptKind(string(prompt)) {
+	case askpassForUser:
+		if a.user == "" {
+			_, _ = fmt.Fprintf(conn, "%c%q asks for a user name, and the run was given none: the secret is not sent as one; give it with mako-secret exec --askpass-user <name>, or in the command's URL (https://<name>@host/...)", askpassRefused, prompt)
+			return
+		}
+		_, _ = fmt.Fprintf(conn, "%c%s", askpassAnswer, a.user)
+	case askpassForConfirm:
+		_, _ = fmt.Fprintf(conn, "%c%q asks a yes/no question, which the secret does not answer: answer it beforehand (as ssh's -o StrictHostKeyChecking=accept-new does a new host key)", askpassRefused, prompt)
+	default:
+		// Two writes, not one of a copy, which the run would not wipe.
+		if _, err := conn.Write([]byte{askpassAnswer}); err == nil {
+			_, _ = conn.Write(a.value)
+		}
+	}
+}
+
+// readAskpassLine reads a line of at most max bytes from conn, a byte at
+// a time so as to read no further: whether it ended, by a newline or the
+// connection's end, within max.
+func readAskpassLine(conn net.Conn, max int) ([]byte, bool) {
+	line := make([]byte, 0, 80)
+	var b [1]byte
+	for {
+		if _, err := conn.Read(b[:]); err != nil {
+			return line, errors.Is(err, io.EOF)
+		}
+		if b[0] == '\n' {
+			return line, true
+		}
+		if len(line) == max {
+			return line, false
+		}
+		line = append(line, b[0])
+	}
+}
+
+// What an askpass's prompt asks for, as askpassPromptKind tells it.
+const (
+	askpassForSecret = iota
+	askpassForUser
+	askpassForConfirm
+)
+
+var (
+	// askpassUserWords name a user name, as git's "Username for
+	// 'https://host': " does; askpassUserPrompts are prompts that are one
+	// ("User:", "Login:").
+	askpassUserWords   = regexp.MustCompile(`(?i)user[ _-]?name`)
+	askpassUserPrompts = regexp.MustCompile(`(?i)^\s*(user|login)( ?id)?\s*:\s*$`)
+	// askpassSecretWords name what the secret answers.
+	askpassSecretWords = regexp.MustCompile(`(?i)pass(word|phrase|code)|\bpin\b|token|secret`)
+	// askpassConfirms are the yes/no questions ssh asks its askpass, as
+	// of a new host's key: the secret, no answer to one, would be asked
+	// for again and again.
+	askpassConfirms = regexp.MustCompile(`(?i)\(yes/no\b`)
+)
+
+// askpassPromptKind is what prompt asks for: a user name when it names
+// one before, or without, a password, passphrase or the like, which a
+// prompt for the password of a user names after it ("Password for
+// 'https://user@host'"); a yes/no question; or else the secret.
+func askpassPromptKind(prompt string) int {
+	if askpassConfirms.MatchString(prompt) {
+		return askpassForConfirm
+	}
+	if askpassUserPrompts.MatchString(prompt) {
+		return askpassForUser
+	}
+	u := askpassUserWords.FindStringIndex(prompt)
+	if u == nil {
+		return askpassForSecret
+	}
+	if s := askpassSecretWords.FindStringIndex(prompt); s != nil && s[0] < u[0] {
+		return askpassForSecret
+	}
+	return askpassForUser
+}
+
+// checkAskpassUser refuses a user name that would not pass as one line.
+func checkAskpassUser(name string) error {
+	if len(name) > maxAskpassUser {
+		return fmt.Errorf("longer than %d bytes", maxAskpassUser)
+	}
+	for _, r := range name {
+		if r < ' ' || r == 0x7f {
+			return errors.New("it holds a control character")
+		}
+	}
+	return nil
 }
 
 func (a *askpass) close() {
@@ -494,10 +632,12 @@ func (a *askpass) close() {
 	_ = os.RemoveAll(a.dir)
 }
 
-// runAgentSecretAskpass is the askpass of a mako-secret exec: it asks the
-// socket the run gave it for the secret and prints it, as sudo, git and
-// ssh read an askpass's answer, whatever the prompt.
-func runAgentSecretAskpass(stdout, stderr io.Writer) int {
+// runAgentSecretAskpass is the askpass of a mako-secret exec, run with the
+// prompt in args: it asks the socket the run gave it to answer the prompt
+// and prints the answer, as sudo, git and ssh read an askpass's, or
+// fails, which ends the command's asking, when the run does not answer it
+// (askpass.serve).
+func runAgentSecretAskpass(args []string, stdout, stderr io.Writer) int {
 	sock, token := os.Getenv(secretAskpassEnv), os.Getenv(secretAskpassTokenEnv)
 	if sock == "" || token == "" {
 		fmt.Fprintln(stderr, "mako-secret askpass: not run by mako-secret exec --askpass")
@@ -510,19 +650,32 @@ func runAgentSecretAskpass(stdout, stderr io.Writer) int {
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-	if _, err := io.WriteString(conn, token+"\n"); err != nil {
+	// The prompt on a line of its own, cut short: ssh's may have several.
+	prompt := strings.Join(args, " ")
+	prompt = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(prompt)
+	if len(prompt) > maxAskpassPrompt {
+		prompt = strings.ToValidUTF8(prompt[:maxAskpassPrompt], "")
+	}
+	if _, err := io.WriteString(conn, token+"\n"+prompt+"\n"); err != nil {
 		fmt.Fprintln(stderr, "mako-secret askpass:", err)
 		return 1
 	}
-	value, _ := io.ReadAll(io.LimitReader(conn, secretseal.MaxSecret+1))
-	defer clear(value)
-	if len(value) == 0 {
+	reply, _ := io.ReadAll(io.LimitReader(conn, 1+secretseal.MaxSecret+1))
+	defer clear(reply)
+	switch {
+	case len(reply) == 0:
 		fmt.Fprintln(stderr, "mako-secret askpass: the secret is gone")
 		return 1
+	case reply[0] == askpassRefused:
+		fmt.Fprintf(stderr, "mako-secret askpass: %s\n", reply[1:])
+		return 1
+	case reply[0] != askpassAnswer || len(reply) == 1:
+		fmt.Fprintln(stderr, "mako-secret askpass: no answer")
+		return 1
 	}
-	// Two writes, not append(value, '\n'), which may copy the secret
+	// Two writes, not append(reply, '\n'), which may copy the secret
 	// where the clear above does not reach.
-	_, _ = stdout.Write(value)
+	_, _ = stdout.Write(reply[1:])
 	_, _ = io.WriteString(stdout, "\n")
 	return 0
 }

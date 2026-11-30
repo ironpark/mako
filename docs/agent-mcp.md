@@ -247,6 +247,7 @@ ways, safest first:
 ```sh
 mako-secret exec --stdin <id> -- gh auth login --with-token
 mako-secret exec --askpass <id> -- sudo -A make install
+mako-secret exec --askpass <id> --askpass-user <name> -- git push
 mako-secret exec --file KUBECONFIG=<id> -- kubectl get pods
 mako-secret exec --env NPM_TOKEN=<id> -- npm publish
 ```
@@ -254,7 +255,7 @@ mako-secret exec --env NPM_TOKEN=<id> -- npm publish
 | Mode | |
 | --- | --- |
 | `--stdin <id>` | The command's standard input is the secret and a newline (`--no-newline` leaves it off). Nothing else sees it: not `ps`, not the disk. |
-| `--askpass <id>` | `SUDO_ASKPASS`, `GIT_ASKPASS` and `SSH_ASKPASS` (with `SSH_ASKPASS_REQUIRE=force`) name an askpass of mako-secret's that answers each password prompt with the secret, from a socket of this run's alone, with a token made for it, while the command runs. Use `sudo -A`; give git the user name in the URL. |
+| `--askpass <id>` | `SUDO_ASKPASS`, `GIT_ASKPASS` and `SSH_ASKPASS` (with `SSH_ASKPASS_REQUIRE=force`) name an askpass of mako-secret's that answers each password prompt with the secret, from a socket of this run's alone, with a token made for it, while the command runs. Use `sudo -A`. A prompt for a user name (git's `Username for '…':`, or one that names a user name before any password) is answered with `--askpass-user <name>`, which is not secret, and never with the secret; with no `--askpass-user` it is refused, so git fails rather than send the secret as a user name: give one, or the user name in the URL. A yes/no question, as ssh's of a new host's key, is refused too. git's credential helpers are turned off for the command (an empty `credential.helper`, added to `GIT_CONFIG_COUNT`), so the secret is not kept in the keychain or `~/.git-credentials` when the push succeeds. |
 | `--file NAME=<id>` | `NAME` holds the path of a new file, only yours to read, in a folder of the run's own in the session's `TMPDIR`, holding the secret; the folder is removed when the command ends, also when `mako-secret` is hung up or told to quit (the signal goes to the command first), and what a killed run left goes when the session ends. For tools that read a secret only from a file. |
 | `--env NAME=<id>` | `NAME` holds the secret. Other processes of the user may read a process's environment (on macOS, even from a sandbox), so use it only for a tool that reads its secret nowhere else. |
 
