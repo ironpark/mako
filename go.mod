@@ -15,7 +15,7 @@ require (
 	github.com/gosuda/go-ahp v0.2.0
 	github.com/grandcat/zeroconf v1.0.0
 	github.com/ironpark/acp-go v0.8.0
-	github.com/ironpark/fswatch v0.4.0
+	github.com/ironpark/fswatch v0.4.1
 	github.com/ironpark/ggfx v0.3.2
 	github.com/ironpark/ggui v0.9.3
 	github.com/ironpark/ggwd v0.0.0-20261123092851-969c1988e18d
