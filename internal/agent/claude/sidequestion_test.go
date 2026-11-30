@@ -21,6 +21,11 @@ func TestClaudeSideQuestionCanAsk(t *testing.T) {
 			screen: "⏺ Done.\n" + promptBox,
 		},
 		{
+			name:   "empty prompt padded with a no-break space",
+			title:  "◐ Claude Code",
+			screen: "✢ Brewing… (1m 12s · ↓ 5.9k tokens)\n\n────────────────────────────────────────────────\n❯ \n────────────────────────────────────────────────\n  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt",
+		},
+		{
 			name:   "working on a turn",
 			title:  "⠂ Fix the build",
 			screen: "✻ Pondering… (12s · esc to interrupt)\n" + promptBox,

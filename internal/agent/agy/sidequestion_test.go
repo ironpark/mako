@@ -19,6 +19,7 @@ func TestAgySideQuestionCanAsk(t *testing.T) {
 		"screen_running_command.txt",
 		"screen_done.txt",
 		"screen_interrupted.txt",
+		"screen_swarm_band.txt",
 	} {
 		raw, err := os.ReadFile(filepath.Join("testdata", file))
 		if err != nil {
@@ -118,6 +119,12 @@ func TestAgySideQuestionCommandAndParse(t *testing.T) {
 		if dismiss := a.SideQuestionDismiss(spoof); dismiss != nil {
 			t.Fatalf("spoofed agy screen returned dismiss keys %q, want nil:\n%s", dismiss, spoof)
 		}
+	}
+
+	// A status band under the prompt box does not hide the overlay above it.
+	banded := " ┃ /btw which file owns retry?\n ┃ retry.go owns it.\n ┃ esc to dismiss\n──────────\n> \n──────────\n  ● Swarm(Improve fuzzing)  Done · 40 posts · alt+s board · alt+x dismiss\n──────────"
+	if ans, st := a.SideQuestionParse(banded); st != agent.SideQuestionDone || ans != "retry.go owns it." {
+		t.Fatalf("overlay over a status band parsed as (%q, %v), want the answer, Done", ans, st)
 	}
 
 	pending := ` ┃ /btw which file owns retry?
