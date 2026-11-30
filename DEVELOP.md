@@ -44,9 +44,10 @@ the Objective-C runtime.
 | `make proto` | Lints the schema in `proto/` and generates `internal/protocol` |
 | `make clean` | Removes `bin/` |
 
-`make app` and `make dev` take the [ggui command](https://github.com/ironpark/ggui/blob/main/docs/cli.md):
-`go install github.com/ironpark/ggui/cmd/ggui@latest`, or
-`brew install ironpark/tap/ggui`. The bundle's identifier, name and version
+`make app` and `make dev` run the [ggui command](https://github.com/ironpark/ggui/blob/main/docs/cli.md)
+with `go run`, at the version `release/toolchain.env` pins for releases, so
+nothing needs installing. To use an installed ggui instead, pass
+`make app GGUI=ggui`. The bundle's identifier, name and version
 are in `ggui.toml`; `make app` sets the version from the latest tag.
 
 The UI comes from [ggui](https://github.com/ironpark/ggui) and

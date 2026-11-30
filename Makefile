@@ -18,8 +18,14 @@ build:
 	go build -ldflags "$(LDFLAGS)" -o bin/makod$(EXE) ./cmd/makod
 	go build -ldflags "$(LDFLAGS)" -o bin/mako-gui$(EXE) ./cmd/mako-gui
 
-# app bundles the desktop app for macOS with the ggui command
-# (`go install github.com/ironpark/ggui/cmd/ggui@latest`), from ggui.toml,
+# GGUI runs the ggui command at the version the release pins in
+# release/toolchain.env, so `make app` and `make dev` need no ggui on PATH
+# and bundle with the same CLI the release does. Override with
+# `make app GGUI=ggui` to use an installed one.
+GGUI_VERSION ?= $(shell sed -n 's/^GGUI_VERSION=//p' release/toolchain.env)
+GGUI ?= go run github.com/ironpark/ggui/cmd/ggui@$(GGUI_VERSION)
+
+# app bundles the desktop app for macOS with the ggui command, from ggui.toml,
 # signed ad hoc: posting native notifications takes an app with a bundle
 # identifier. The bundle's version is the latest tag's X.Y.Z, which
 # Info.plist needs plain; the program is stamped with $(VERSION) as `build`'s are.
@@ -28,12 +34,12 @@ APP_VERSION ?= $(shell git describe --tags --abbrev=0 2>/dev/null | grep -oE '[0
 app:
 	@mkdir -p bin
 	sed -E '$(if $(APP_VERSION),s/^version = ".*"/version = "$(APP_VERSION)"/)' ggui.toml > bin/ggui.toml
-	ggui build --target macos --config bin/ggui.toml --out bin --ldflags "$(LDFLAGS)" ./cmd/mako-gui
+	$(GGUI) build --target macos --config bin/ggui.toml --out bin --ldflags "$(LDFLAGS)" ./cmd/mako-gui
 
 # dev runs the desktop app with the ggui command, rebuilding and restarting
 # it whenever its code changes.
 dev:
-	ggui dev ./cmd/mako-gui
+	$(GGUI) dev ./cmd/mako-gui
 
 test:
 	go test ./...

@@ -14,10 +14,9 @@ mako는 내 컴퓨터들을 비공개 메시 네트워크로 연결합니다. �
    make build
    ```
 
-   macOS에서는 ggui 명령을 설치하고 앱 번들을 빌드한 뒤, 번들 안의 데스크톱 앱을 실행합니다. 앱 번들로 실행해야 데스크톱 앱이 macOS 알림을 보낼 수 있습니다.
+   macOS에서는 앱 번들을 빌드한 뒤, 번들 안의 데스크톱 앱을 실행합니다. 앱 번들로 실행해야 데스크톱 앱이 macOS 알림을 보낼 수 있습니다.
 
    ```sh
-   go install github.com/ironpark/ggui/cmd/ggui@latest
    make app
    ./bin/mako.app/Contents/MacOS/mako-gui
    ```
