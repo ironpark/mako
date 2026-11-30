@@ -55,7 +55,12 @@ func (c Consumer) Digest() string {
 // had it as it is: its references are not read until the user does again.
 // Saving the configuration as it is does not grant it: only an edit of
 // the command, or approving it, does.
-var ErrNotGranted = errors.New("a synced peer changed its command since this node's user last saved it; run `mako secrets approve`, or edit the command in the configuration, to let it read its secret references")
+var ErrNotGranted = errors.New("a synced peer changed its command since this node's user last saved it; approve it on this node, in the desktop app's Settings › Agents or with `mako secrets approve`, or edit the command in the configuration, to let it read its secret references")
+
+// ErrChanged is an approval of a consumer that no longer waits as the
+// user was shown it: a sync changed it again meanwhile, or it was
+// approved or edited otherwise. It is to be shown again first.
+var ErrChanged = errors.New("it changed since it was shown; review it again")
 
 // Grants binds each consumer of references, by a key of the caller's, to
 // the digest it had when this node's user last saved it, so that a peer
@@ -242,6 +247,58 @@ func (g *Grants) MarkSynced(key string, c Consumer) error {
 	}
 	doc.Synced[key] = d
 	return g.save(doc)
+}
+
+// Held are the keys, of consumers, of those Check refuses as they are
+// now: each one a peer's sync left as it is and the user has not
+// approved, sorted. A key a sync marked whose consumer reads otherwise
+// since is not held, nor one consumers do not have.
+func (g *Grants) Held(consumers map[string]Consumer) ([]string, error) {
+	unlock, err := g.lock()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	doc, err := g.load()
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, key := range slices.Sorted(maps.Keys(doc.Synced)) {
+		c, ok := consumers[key]
+		if !ok {
+			continue
+		}
+		if d := c.Digest(); doc.Synced[key] == d && doc.Granted[key] != d {
+			out = append(out, key)
+		}
+	}
+	return out, nil
+}
+
+// ApproveHeld grants consumer key as c, the user's answer to being shown
+// c as Held. It is refused with ErrChanged unless c is still what the
+// sync left: approving what the user read must not let through another
+// command a sync left while they read it. One granted as c already, and
+// held no longer, is no error.
+func (g *Grants) ApproveHeld(key string, c Consumer) error {
+	unlock, err := g.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	doc, err := g.load()
+	if err != nil {
+		return err
+	}
+	d := c.Digest()
+	switch {
+	case doc.Synced[key] == d:
+		return g.grantLocked(doc, key, d)
+	case doc.Synced[key] == "" && doc.Granted[key] == d:
+		return nil
+	}
+	return fmt.Errorf("%s: %w", key, ErrChanged)
 }
 
 // Pending are the keys a sync changed and the user has not approved,

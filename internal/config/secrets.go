@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/mcp"
@@ -113,6 +115,56 @@ func SecretGrants(dir string) (*secretref.Grants, error) {
 		}
 	}
 	return secretref.OpenGrants(dir), nil
+}
+
+// HeldSecretConsumer is a consumer of references a peer's sync changed,
+// which reads none until this node's user approves it as it is.
+type HeldSecretConsumer struct {
+	Key string
+	secretref.Consumer
+}
+
+// CommandLine is what the consumer runs, its command and flags, on one
+// line and each word told apart: quoted as a shell would read it, or, a
+// word with a character that does not print (a line break, a tab, a
+// control or reordering mark), Go-quoted with that character escaped.
+func (h HeldSecretConsumer) CommandLine() string {
+	argv := slices.Concat(h.Command, h.Args)
+	words := make([]string, len(argv))
+	for i, a := range argv {
+		if strings.ContainsFunc(a, func(r rune) bool { return !strconv.IsPrint(r) }) {
+			words[i] = strconv.Quote(a)
+		} else {
+			words[i] = agentspec.JoinArgs([]string{a})
+		}
+	}
+	return strings.Join(words, " ")
+}
+
+// Vars are the variables the consumer reads references into, sorted.
+// Their references are not shown.
+func (h HeldSecretConsumer) Vars() []string { return slices.Sorted(maps.Keys(h.Refs)) }
+
+// HeldSecretConsumers are the consumers of cfg that grants hold back, as
+// a peer's sync left them, sorted by key: what `mako secrets approve` and
+// the window's settings show, and approve each of with Approve.
+func HeldSecretConsumers(grants *secretref.Grants, cfg *Config) ([]HeldSecretConsumer, error) {
+	consumers := cfg.SecretConsumers()
+	keys, err := grants.Held(consumers)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]HeldSecretConsumer, 0, len(keys))
+	for _, key := range keys {
+		out = append(out, HeldSecretConsumer{Key: key, Consumer: consumers[key]})
+	}
+	return out, nil
+}
+
+// Approve lets h read its references as it was shown, refused with
+// secretref.ErrChanged when a sync changed it since.
+func (h HeldSecretConsumer) Approve(grants *secretref.Grants) error {
+	return grants.ApproveHeld(h.Key, h.Consumer)
 }
 
 // approveLocalEdits grants each consumer of references that next, which

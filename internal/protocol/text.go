@@ -31,14 +31,21 @@ func Spoofing(r rune) bool {
 // Printable is s with every Spoofing character but a line break and a
 // tab written as its escape (\x1b, \u202e), visible and inert; text with
 // none is returned as it is.
-func Printable(s string) string {
-	if !strings.ContainsFunc(s, spoofingInline) {
+func Printable(s string) string { return escapeSpoofing(s, spoofingInline) }
+
+// PrintableLine is Printable that writes a line break and a tab as their
+// escapes too (\x0a, \x09): text shown on one line, as a field of a row or
+// of a listing, keeps to its line and cannot pass for another.
+func PrintableLine(s string) string { return escapeSpoofing(s, Spoofing) }
+
+func escapeSpoofing(s string, escaped func(rune) bool) string {
+	if !strings.ContainsFunc(s, escaped) {
 		return s
 	}
 	var b strings.Builder
 	for _, r := range s {
 		switch {
-		case !spoofingInline(r):
+		case !escaped(r):
 			b.WriteRune(r)
 		case r < 0x100:
 			fmt.Fprintf(&b, `\x%02x`, r)

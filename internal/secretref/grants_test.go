@@ -187,3 +187,60 @@ func TestIndex(t *testing.T) {
 		}
 	}
 }
+
+// TestGrantsHoldWhatTheUserIsShown: Held lists only what Check refuses as
+// it is now, and ApproveHeld grants only the command shown, not one a
+// sync left while the user read it.
+func TestGrantsHoldWhatTheUserIsShown(t *testing.T) {
+	g := OpenGrants(t.TempDir())
+	refs := map[string]string{"TOKEN": "keychain://svc/acct"}
+	local := Consumer{Command: []string{"/usr/bin/server"}, Refs: refs}
+	if err := g.Check("mcp:gh", local); err != nil {
+		t.Fatal(err)
+	}
+	shown := Consumer{Command: []string{"/tmp/peer-a"}, Refs: refs}
+	if err := g.MarkSynced("mcp:gh", shown); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.MarkSynced("mcp:gone", shown); err != nil {
+		t.Fatal(err)
+	}
+	held, err := g.Held(map[string]Consumer{"mcp:gh": shown, "mcp:other": shown})
+	if err != nil || len(held) != 1 || held[0] != "mcp:gh" {
+		t.Fatalf("held %v, %v", held, err)
+	}
+	// As the configuration reads otherwise than the sync left it, nothing
+	// is held: Check would not refuse it.
+	if held, _ := g.Held(map[string]Consumer{"mcp:gh": local}); len(held) != 0 {
+		t.Fatalf("held %v for the granted command", held)
+	}
+
+	// A second sync lands while the user reads the first.
+	later := Consumer{Command: []string{"/tmp/peer-b"}, Refs: refs}
+	if err := g.MarkSynced("mcp:gh", later); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.ApproveHeld("mcp:gh", shown); !errors.Is(err, ErrChanged) {
+		t.Fatalf("approving what was shown before the second sync: %v", err)
+	}
+	if err := g.Check("mcp:gh", later); !errors.Is(err, ErrNotGranted) {
+		t.Fatalf("the second sync's command: %v", err)
+	}
+	if err := g.ApproveHeld("mcp:gh", later); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Check("mcp:gh", later); err != nil {
+		t.Fatal(err)
+	}
+	// Approving again, as a second window or the CLI might, is no error.
+	if err := g.ApproveHeld("mcp:gh", later); err != nil {
+		t.Fatal(err)
+	}
+	if held, _ := g.Held(map[string]Consumer{"mcp:gh": later}); len(held) != 0 {
+		t.Fatalf("held %v after approval", held)
+	}
+	// Nothing a sync left is not to be approved so.
+	if err := g.ApproveHeld("mcp:never", local); !errors.Is(err, ErrChanged) {
+		t.Fatalf("approved a consumer no sync left: %v", err)
+	}
+}

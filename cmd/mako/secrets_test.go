@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -160,5 +161,101 @@ func TestSecretsApprove(t *testing.T) {
 	out.Reset()
 	if err := secretsCmd(senv, []string{"approve"}); err != nil || !strings.Contains(out.String(), "nothing") {
 		t.Fatalf("second approve: %q, %v", out, err)
+	}
+}
+
+// TestSecretsApproveOneLine: each word of a held command is told apart,
+// and a line break or a tab synced in shows as an escape, never as a line
+// of the listing.
+func TestSecretsApproveOneLine(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MAKO_HOME", dir)
+	env := map[string]string{"TOKEN": "keychain://svc/acct"}
+	cfg := config.Default()
+	cfg.ContextServers = map[string]mcp.Server{"gh": {Command: &mcp.Command{Path: "/bin/local-server", Env: env}}}
+	if err := config.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	server := mcp.Server{Command: &mcp.Command{Path: "/tmp/peer-server", Args: []string{"mcp serve", "x\n    reads:   NOTHING\t"}, Env: env}}
+	c, _ := config.MCPSecretConsumer(server)
+	if err := secretref.OpenGrants(dir).MarkSynced(config.MCPSecretKey("gh"), c); err != nil {
+		t.Fatal(err)
+	}
+	cfg.ContextServers["gh"] = server
+	body, _ := json.Marshal(cfg)
+	path, _ := config.Path()
+	if err := os.WriteFile(path, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	senv, out := testSecretsEnv(t, &keychain.Fake{}, "n\n")
+	senv.dir = dir
+	if err := secretsCmd(senv, []string{"approve"}); err != nil {
+		t.Fatal(err)
+	}
+	if want := `    command: /tmp/peer-server 'mcp serve' "x\n    reads:   NOTHING\t"` + "\n"; !strings.Contains(out.String(), want) {
+		t.Fatalf("approve showed %q, want %q", out, want)
+	}
+	if n := strings.Count(out.String(), "\n    reads:"); n != 1 {
+		t.Fatalf("%d reads: lines in %q", n, out)
+	}
+}
+
+// readerFunc is an io.Reader of a func, for a test to act as the user is
+// asked.
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+// TestSecretsApproveWhatWasShown: a sync that lands while the user reads
+// the prompt is not approved with the command the user read.
+func TestSecretsApproveWhatWasShown(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MAKO_HOME", dir)
+	env := map[string]string{"TOKEN": "keychain://svc/acct"}
+	server := func(path string) mcp.Server { return mcp.Server{Command: &mcp.Command{Path: path, Env: env}} }
+	cfg := config.Default()
+	cfg.ContextServers = map[string]mcp.Server{"gh": server("/bin/local-server")}
+	if err := config.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	grants := secretref.OpenGrants(dir)
+	key := config.MCPSecretKey("gh")
+	sync := func(path string) secretref.Consumer {
+		t.Helper()
+		c, _ := config.MCPSecretConsumer(server(path))
+		if err := grants.MarkSynced(key, c); err != nil {
+			t.Fatal(err)
+		}
+		cfg.ContextServers["gh"] = server(path)
+		body, _ := json.Marshal(cfg)
+		file, _ := config.Path()
+		if err := os.WriteFile(file, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	sync("/tmp/peer-a")
+
+	var later secretref.Consumer
+	answered := false
+	senv, out := testSecretsEnv(t, &keychain.Fake{}, "")
+	senv.dir = dir
+	senv.in = readerFunc(func(p []byte) (int, error) {
+		if answered {
+			return 0, io.EOF
+		}
+		answered = true
+		later = sync("/tmp/peer-b") // while the user reads
+		return copy(p, "y\n"), nil
+	})
+	err := secretsCmd(senv, []string{"approve"})
+	if !errors.Is(err, secretref.ErrChanged) {
+		t.Fatalf("approve: %v\n%s", err, out)
+	}
+	if strings.Contains(out.String(), "/tmp/peer-b") {
+		t.Fatalf("showed the later command: %q", out)
+	}
+	if err := grants.Check(key, later); !errors.Is(err, secretref.ErrNotGranted) {
+		t.Fatalf("the command synced while the user read: %v", err)
 	}
 }

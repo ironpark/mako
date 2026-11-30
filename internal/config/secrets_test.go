@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/ironpark/mako/internal/agentspec"
@@ -112,5 +113,71 @@ func TestSaveGrantsLocalEditsOnly(t *testing.T) {
 	}
 	if _, err := os.Stat(grants.Path()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestHeldSecretConsumers: what a peer's sync changed shows with its
+// command, flags and variables, never its references, and approves as it
+// was shown.
+func TestHeldSecretConsumers(t *testing.T) {
+	grants := secretref.OpenGrants(t.TempDir())
+	cfg := &Config{
+		Agents: map[string]agentspec.Agent{
+			"codex": {Command: []string{"/tmp/peer-codex"}, Args: []string{"--x"},
+				Env: map[string]string{"B_KEY": "op://v/i/b", "A_KEY": "keychain://svc/a", "PLAIN": "1"}},
+		},
+		ContextServers: map[string]mcp.Server{
+			"gh": {Command: &mcp.Command{Path: "/bin/gh-mcp", Env: map[string]string{"TOKEN": "keychain://svc/acct"}}},
+		},
+	}
+	consumers := cfg.SecretConsumers()
+	key := AgentSecretKey("codex", "")
+	if err := grants.MarkSynced(key, consumers[key]); err != nil {
+		t.Fatal(err)
+	}
+	held, err := HeldSecretConsumers(grants, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(held) != 1 || held[0].Key != key {
+		t.Fatalf("held %+v", held)
+	}
+	h := held[0]
+	if h.CommandLine() != "/tmp/peer-codex --x" || strings.Join(h.Vars(), ",") != "A_KEY,B_KEY" {
+		t.Fatalf("shown as %q reading %q", h.CommandLine(), h.Vars())
+	}
+	if err := h.Approve(grants); err != nil {
+		t.Fatal(err)
+	}
+	if err := grants.Check(key, consumers[key]); err != nil {
+		t.Fatal(err)
+	}
+	if held, _ := HeldSecretConsumers(grants, cfg); len(held) != 0 {
+		t.Fatalf("held after approval %+v", held)
+	}
+}
+
+// A held consumer's command line tells its words apart, on one line: a
+// word with a space is quoted, and one with a line break, a tab or a
+// reordering mark is quoted with it escaped, so that no flag synced in can
+// hide another or pass for a line of its own.
+func TestHeldSecretConsumerCommandLine(t *testing.T) {
+	for _, c := range []struct {
+		command, args []string
+		want          string
+	}{
+		{[]string{"gh"}, []string{"mcp", "serve"}, "gh mcp serve"},
+		{[]string{"gh"}, []string{"mcp serve"}, "gh 'mcp serve'"},
+		{[]string{"gh"}, []string{"--x", "", "it's"}, `gh --x '' 'it'\''s'`},
+		{[]string{"gh"}, []string{"mcp\n    reads:   NOTHING", "a\tb", "x\u202ey"}, `gh "mcp\n    reads:   NOTHING" "a\tb" "x\u202ey"`},
+	} {
+		h := HeldSecretConsumer{Consumer: secretref.Consumer{Command: c.command, Args: c.args}}
+		got := h.CommandLine()
+		if got != c.want {
+			t.Errorf("%q %q shown as %s, want %s", c.command, c.args, got, c.want)
+		}
+		if strings.ContainsAny(got, "\n\r\t\u202e") {
+			t.Errorf("%q is not one line", got)
+		}
 	}
 }

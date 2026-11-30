@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -130,7 +129,7 @@ func secretsCmd(env secretsEnv, args []string) error {
 		w := tabwriter.NewWriter(env.out, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(w, "SERVICE\tACCOUNT\tREFERENCE")
 		for _, e := range entries {
-			fmt.Fprintf(w, "%s\t%s\t%s\n", protocol.Printable(e.Service), protocol.Printable(e.Account), protocol.Printable(e.Ref()))
+			fmt.Fprintf(w, "%s\t%s\t%s\n", protocol.PrintableLine(e.Service), protocol.PrintableLine(e.Account), protocol.PrintableLine(e.Ref()))
 		}
 		return w.Flush()
 	case "approve":
@@ -145,7 +144,7 @@ func secretsCmd(env secretsEnv, args []string) error {
 func readSecret(env secretsEnv, e secretref.Entry) (string, error) {
 	var value []byte
 	if env.password != nil {
-		fmt.Fprintf(env.err, "Secret for %s / %s (not shown): ", protocol.Printable(e.Service), protocol.Printable(e.Account))
+		fmt.Fprintf(env.err, "Secret for %s / %s (not shown): ", protocol.PrintableLine(e.Service), protocol.PrintableLine(e.Account))
 		b, err := env.password()
 		fmt.Fprintln(env.err)
 		if err != nil {
@@ -172,38 +171,29 @@ func readSecret(env secretsEnv, e secretref.Entry) (string, error) {
 
 // approveSecretConsumers shows the commands a peer's sync changed whose
 // secret references this node then stopped reading, and allows them on
-// the user's word.
+// the user's word. The window's settings show and allow the same
+// (config.HeldSecretConsumers).
 func approveSecretConsumers(env secretsEnv, args []string) error {
 	if len(args) != 0 {
 		return errors.New("mako secrets approve takes no arguments")
-	}
-	grants := secretref.OpenGrants(env.dir)
-	pending, err := grants.Pending()
-	if err != nil {
-		return err
 	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
-	consumers := cfg.SecretConsumers()
-	var shown []string
-	for _, key := range pending {
-		c, ok := consumers[key]
-		if !ok {
-			continue // gone, or no longer reading references
-		}
-		if shown == nil {
-			fmt.Fprintln(env.out, "A peer's sync changed what these commands run; they read no secret until allowed:")
-		}
-		fmt.Fprintf(env.out, "\n  %s\n    command: %s\n    reads:   %s\n", protocol.Printable(key),
-			protocol.Printable(strings.Join(slices.Concat(c.Command, c.Args), " ")),
-			protocol.Printable(strings.Join(slices.Sorted(maps.Keys(c.Refs)), ", ")))
-		shown = append(shown, key)
+	grants := secretref.OpenGrants(env.dir)
+	held, err := config.HeldSecretConsumers(grants, cfg)
+	if err != nil {
+		return err
 	}
-	if len(shown) == 0 {
+	if len(held) == 0 {
 		fmt.Fprintln(env.out, "nothing a sync changed waits to be approved")
 		return nil
+	}
+	fmt.Fprintln(env.out, "A peer's sync changed what these commands run; they read no secret until allowed:")
+	for _, h := range held {
+		fmt.Fprintf(env.out, "\n  %s\n    command: %s\n    reads:   %s\n", protocol.PrintableLine(h.Key),
+			protocol.PrintableLine(h.CommandLine()), protocol.PrintableLine(strings.Join(h.Vars(), ", ")))
 	}
 	fmt.Fprint(env.out, "\nLet these commands read their secret references? [y/N] ")
 	line, _ := bufio.NewReader(env.in).ReadString('\n')
@@ -211,11 +201,15 @@ func approveSecretConsumers(env secretsEnv, args []string) error {
 		fmt.Fprintln(env.out, "nothing approved")
 		return nil
 	}
-	for _, key := range shown {
-		if err := grants.Approve(key, consumers[key]); err != nil {
-			return err
+	approved := 0
+	var errs []error
+	for _, h := range held {
+		if err := h.Approve(grants); err != nil {
+			errs = append(errs, err)
+			continue
 		}
+		approved++
 	}
-	fmt.Fprintf(env.out, "approved %d\n", len(shown))
-	return nil
+	fmt.Fprintf(env.out, "approved %d\n", approved)
+	return errors.Join(errs...)
 }
