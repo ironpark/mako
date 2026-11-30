@@ -273,17 +273,21 @@ func (d *Daemon) Run(ctx context.Context) error {
 		// runs on, not "", which reads as none.
 		d.dir = dir
 	}
-	if d.dirLock != nil {
-		lock := d.dirLock
-		d.dirLock = nil
-		defer lock.Release()
-	} else {
-		lock, err := LockDir(dir)
-		if err != nil {
+	lock := d.dirLock
+	d.dirLock = nil
+	if lock != nil && lock.Dir() != filepath.Clean(dir) {
+		// Taken before the login shell's environment was read, which then
+		// named another directory: the lock belongs on the one served.
+		lock.Release()
+		lock = nil
+	}
+	if lock == nil {
+		var err error
+		if lock, err = LockDir(dir); err != nil {
 			return err
 		}
-		defer lock.Release()
 	}
+	defer lock.Release()
 	d.repoTrust = repotrust.Open(dir)
 	run, err := config.RunDir(dir)
 	if err != nil {

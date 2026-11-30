@@ -403,10 +403,7 @@ func (m *model) poll(ctx context.Context) {
 	}
 	fail := func(err error) {
 		m.post(func() {
-			if m.fallbackToEmbedded() {
-				return
-			}
-			m.Conn.Set(connState{Err: err.Error()})
+			m.fallbackToEmbedded(err, func() { m.Conn.Set(connState{Err: err.Error()}) })
 		})
 	}
 	gen := m.link.generation()
@@ -416,10 +413,7 @@ func (m *model) poll(ctx context.Context) {
 			if m.link.generation() != gen {
 				return
 			}
-			if m.fallbackToEmbedded() {
-				return
-			}
-			m.Conn.Set(connState{Err: err.Error()})
+			m.fallbackToEmbedded(err, func() { m.Conn.Set(connState{Err: err.Error()}) })
 		})
 		return
 	}

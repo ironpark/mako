@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/protocol"
@@ -837,8 +838,11 @@ func TestEnsureRemoteMakodPreservesSocketAndAppendsLogs(t *testing.T) {
 	if !strings.Contains(script, `>>"$_alt/makod.log"`) {
 		t.Fatalf("ensureRemoteMakodScript must append to makod.log:\n%s", script)
 	}
-	if !strings.Contains(script, `_i -lt 150`) {
-		t.Fatalf("ensureRemoteMakodScript must wait up to 15s for slow login shells:\n%s", script)
+	if !strings.Contains(script, `_end=$(( $(date +%s) + 15 ))`) {
+		t.Fatalf("ensureRemoteMakodScript must wait up to 15s by the clock for slow login shells:\n%s", script)
+	}
+	if !strings.Contains(script, `_sock_probe "$_altsock"`) || strings.Contains(script, `do _sock_alive`) {
+		t.Fatalf("ensureRemoteMakodScript must wait with the single brief probe, not the retrying one:\n%s", script)
 	}
 
 	// End-to-end execution with a fake makod that appends a log line and opens
@@ -926,5 +930,93 @@ while True:
 	logBytes2, _ := os.ReadFile(logPath)
 	if string(logBytes2) != string(logBytes) {
 		t.Fatalf("second ensure spawned duplicate makod; log=%q", string(logBytes2))
+	}
+}
+
+// Two connections can each start a makod: the second exits on makod.lock
+// while the first still reads the login shell's environment. The script
+// must wait for the first one's socket rather than report a failure.
+func TestEnsureRemoteMakodWaitsForDaemonHoldingLock(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell test")
+	}
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 required for the lock holder")
+	}
+	home, err := os.MkdirTemp("/tmp", "mako-ssh-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	altDir := filepath.Join(home, ".mako-ssh")
+	if err := os.MkdirAll(filepath.Join(altDir, "run"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sock := filepath.Join(altDir, "run", "daemon.sock")
+	locked := filepath.Join(home, "locked")
+
+	// The first makod: it holds the lock, and opens its socket a second later.
+	holder := exec.Command("python3", "-c", `import fcntl,os,socket,sys,time
+f = open(sys.argv[1], "a+")
+fcntl.flock(f, fcntl.LOCK_EX)
+open(sys.argv[3], "w").close()
+time.sleep(1)
+s = socket.socket(socket.AF_UNIX)
+s.bind(sys.argv[2])
+s.listen(4)
+while True:
+    c, _ = s.accept()
+    c.close()
+`, filepath.Join(altDir, "makod.lock"), sock, locked)
+	if err := holder.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = holder.Process.Kill(); _ = holder.Wait() })
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(locked); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the lock holder did not take the lock")
+		}
+	}
+
+	// The second makod: it finds the lock held and exits at once.
+	fakeMakod := filepath.Join(t.TempDir(), "fake-makod")
+	if err := os.WriteFile(fakeMakod, []byte("#!/bin/sh\necho 'daemon stopped: address already in use' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/bin/sh", "-c", ensureRemoteMakodScript(fakeMakod))
+	cmd.Env = append(os.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"))
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "SOCK="+sock) {
+		t.Fatalf("ensureRemoteMakodScript = (%q, %v), want SOCK=%s", out, err, sock)
+	}
+}
+
+// A makod that exits with no other holding the lock is a failure, said at
+// once with the end of its log rather than after the whole wait.
+func TestEnsureRemoteMakodReportsDaemonThatExits(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell test")
+	}
+	home, err := os.MkdirTemp("/tmp", "mako-ssh-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	fakeMakod := filepath.Join(t.TempDir(), "fake-makod")
+	if err := os.WriteFile(fakeMakod, []byte("#!/bin/sh\necho 'load config: bad' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/bin/sh", "-c", ensureRemoteMakodScript(fakeMakod))
+	cmd.Env = append(os.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"))
+	start := time.Now()
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "load config: bad") {
+		t.Fatalf("ensureRemoteMakodScript = (%q, %v), want a failure with the log's end", out, err)
+	}
+	if took := time.Since(start); took > 8*time.Second {
+		t.Fatalf("a makod that exited was waited for %v", took)
 	}
 }

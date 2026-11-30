@@ -14,6 +14,7 @@ import (
 
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/config"
+	"github.com/ironpark/mako/internal/daemon"
 	"github.com/ironpark/mako/internal/safeexec"
 )
 
@@ -65,13 +66,51 @@ func SpawnDetachedDaemon(ctx context.Context, selfExe, addr string) error {
 	return err
 }
 
+// spawnDetachedDaemonProcess returns the pid of the daemon it started, or 0
+// when one was already serving addr, or starting, and none was started.
 func spawnDetachedDaemonProcess(ctx context.Context, selfExe, addr string) (int, error) {
+	tryDial := func() bool {
+		dctx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		c, err := client.Dial(dctx, addr)
+		if err != nil {
+			return false
+		}
+		_ = c.Close()
+		return true
+	}
+	// awaitOther waits for the daemon that holds makod.lock to open its
+	// socket: it holds the lock from before it reads the login shell's
+	// environment, which can take seconds.
+	awaitOther := func() error {
+		tick := time.NewTicker(40 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			if tryDial() {
+				return nil
+			}
+			select {
+			case <-ctx.Done():
+				return fmt.Errorf("another daemon holds makod.lock and has not opened its socket: %w", ctx.Err())
+			case <-tick.C:
+			}
+		}
+	}
+
+	// A daemon already serving, or starting, is used: a second one would
+	// only fail on makod.lock.
+	if tryDial() {
+		return 0, nil
+	}
 	dir, err := config.Dir()
 	if err != nil {
 		return 0, err
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return 0, err
+	}
+	if daemon.DirLockHeld(dir) {
+		return 0, awaitOther()
 	}
 	prog, args := daemonCommand(selfExe)
 	if prog == "" {
@@ -100,17 +139,6 @@ func spawnDetachedDaemonProcess(ctx context.Context, selfExe, addr string) (int,
 		waitCh <- cmd.Wait()
 	}()
 
-	tryDial := func() bool {
-		dctx, cancel := context.WithTimeout(ctx, time.Second)
-		defer cancel()
-		c, err := client.Dial(dctx, addr)
-		if err != nil {
-			return false
-		}
-		_ = c.Close()
-		return true
-	}
-
 	tick := time.NewTicker(40 * time.Millisecond)
 	defer tick.Stop()
 	for {
@@ -119,9 +147,13 @@ func spawnDetachedDaemonProcess(ctx context.Context, selfExe, addr string) (int,
 		}
 		select {
 		case err := <-waitCh:
-			// Another daemon may have won makod.lock and opened the socket at the same moment.
+			// Another daemon may have won makod.lock at the same moment:
+			// it is the one to talk to, once its socket is open.
 			if tryDial() {
-				return pid, nil
+				return 0, nil
+			}
+			if daemon.DirLockHeld(dir) {
+				return 0, awaitOther()
 			}
 			if err != nil {
 				return 0, fmt.Errorf("background daemon exited: %w", err)

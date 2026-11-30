@@ -411,7 +411,7 @@ var catalogKo = map[string]string{
 	"Where this machine's daemon runs. The app can run it itself, so nothing else needs installing.": "이 기기의 데몬이 실행되는 곳. 앱이 직접 실행할 수 있어 따로 설치할 것이 없습니다.",
 	"Mode":           "방식",
 	"Run the daemon": "데몬 실행",
-	"Auto uses a makod that is already running and otherwise starts one in the app.": "자동은 이미 실행 중인 makod를 쓰고, 없으면 앱 안에서 시작합니다.",
+	"Auto uses a daemon that is already running and otherwise starts one in the background, which keeps its sessions running after the app quits.": "자동은 이미 실행 중인 데몬을 쓰고, 없으면 백그라운드에서 시작합니다. 앱을 종료해도 세션은 계속 실행됩니다.",
 	"Daemon mode":         "데몬 방식",
 	"Auto":                "자동",
 	"Opacity":             "불투명도",

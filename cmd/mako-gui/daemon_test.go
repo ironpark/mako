@@ -86,6 +86,16 @@ func TestSpawnDetachedDaemonRunsStandaloneAndSurvivesShutdown(t *testing.T) {
 		t.Fatalf("SpawnDetachedDaemon: %v\nlog:\n%s", err, string(logBytes))
 	}
 
+	// A daemon already serving is used: asking again must not start a second
+	// one, which would only fail on makod.lock and say so in the log.
+	logBefore, _ := os.ReadFile(filepath.Join(makoHome, "makod.log"))
+	if err := gui.SpawnDetachedDaemon(ctx, exe, sockPath); err != nil {
+		t.Fatalf("SpawnDetachedDaemon with a daemon running: %v", err)
+	}
+	if logAfter, _ := os.ReadFile(filepath.Join(makoHome, "makod.log")); strings.Contains(string(logAfter[len(logBefore):]), "daemon stopped") {
+		t.Fatalf("a second daemon was started and failed:\n%s", logAfter[len(logBefore):])
+	}
+
 	c, err := client.Dial(ctx, sockPath)
 	if err != nil {
 		t.Fatalf("Dial detached daemon: %v", err)

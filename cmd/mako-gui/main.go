@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/ahp"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/daemon"
 	"github.com/ironpark/mako/internal/gui"
@@ -122,6 +123,11 @@ func runDaemon() {
 
 	d := daemon.New(cfg, log)
 	d.HoldLock(dirLock)
+	d.SetAHP(func(ctx context.Context, c daemon.AHPRunConfig) {
+		ahp.ServeDaemon(ctx, ahp.DaemonOptions{
+			Dir: c.Dir, Run: c.Run, Config: c.Config, NodeID: c.NodeID, Log: c.Log, DialConn: c.DialConn, OnListen: c.OnListen,
+		})
+	})
 	if path, err := config.Path(); err == nil {
 		d.FollowAgents(path)
 	}

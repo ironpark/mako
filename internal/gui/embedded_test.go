@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -201,7 +202,9 @@ func TestAutoShutdownKeepsDetachedDaemonAndSessionsUninterrupted(t *testing.T) {
 
 	bg := newEmbeddedDaemon()
 	t.Cleanup(bg.stop)
+	var spawns atomic.Int32
 	prev := SetDetachedDaemonSpawner(func(_ context.Context, _ string) error {
+		spawns.Add(1)
 		ready := make(chan string, 1)
 		bgCfg := *cfg
 		bg.start(bgCfg, func(a string) { ready <- a }, func(error) {})
@@ -249,6 +252,35 @@ func TestAutoShutdownKeepsDetachedDaemonAndSessionsUninterrupted(t *testing.T) {
 		return strings.Contains(string(b), "READY") && m1.conns[sess.GetId()] != nil
 	})
 
+	// A request the healthy daemon fails, whether it answered with the error
+	// or the request timed out, is said in the window: it must not start
+	// another daemon, nor drop the terminals attached to this one.
+	attached := m1.conns[sess.GetId()]
+	for _, reqErr := range []error{
+		&protocol.CodedError{Code: protocol.CodeUnsupported, Message: "remote: not supported"},
+		context.DeadlineExceeded,
+	} {
+		shown := make(chan struct{})
+		p1.Post(func() { m1.fallbackToEmbedded(reqErr, func() { close(shown) }) })
+		probeUntil(t, p1, "request error shown: "+reqErr.Error(), func() bool {
+			select {
+			case <-shown:
+				return true
+			default:
+				return false
+			}
+		})
+		if n := spawns.Load(); n != 1 {
+			t.Fatalf("after %v: the daemon was spawned %d times, want 1", reqErr, n)
+		}
+		if s := ggui.Peek(m1.DaemonState); s.Mode != "external" || s.Starting {
+			t.Fatalf("after %v: daemon state = %+v, want the external daemon still in use", reqErr, s)
+		}
+		if m1.conns[sess.GetId()] != attached || attached == nil {
+			t.Fatalf("after %v: the attached terminal was dropped", reqErr)
+		}
+	}
+
 	// Shut down desktop app Window 1 completely.
 	cancel1()
 	p1.Close()
@@ -281,6 +313,50 @@ func TestAutoShutdownKeepsDetachedDaemonAndSessionsUninterrupted(t *testing.T) {
 		s, ok := m2.session(sess.GetId())
 		return ggui.Peek(m2.Conn).OK && ok && s.GetState() == protocol.StateRunning
 	})
+}
+
+// When the daemon auto mode started is really gone, a failed request starts
+// it again, and the window links to the new one.
+func TestAutoRespawnsDetachedDaemonThatIsGone(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	cfg := config.Default()
+	cfg.Name = "respawn-host"
+	cfg.P2P.Disabled = true
+	cfg.Discovery = config.Discovery{}
+
+	bg := newEmbeddedDaemon()
+	t.Cleanup(bg.stop)
+	var spawns atomic.Int32
+	prev := SetDetachedDaemonSpawner(func(_ context.Context, _ string) error {
+		spawns.Add(1)
+		ready := make(chan string, 1)
+		bg.start(*cfg, func(a string) { ready <- a }, func(error) {})
+		<-ready
+		return nil
+	})
+	t.Cleanup(func() { SetDetachedDaemonSpawner(prev) })
+
+	m := newModel(cfg, "")
+	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
+	p.Setup(func() {
+		setup(m)
+		m.start(t.Context(), p.Post)
+	})
+	defer p.Close()
+	defer m.shutdown()
+	linked := func() bool {
+		s := ggui.Peek(m.DaemonState)
+		return s.Mode == "external" && !s.Starting && ggui.Peek(m.Conn).OK
+	}
+	probeUntil(t, p, "detached daemon link", linked)
+
+	bg.stop()
+	shown := false
+	p.Post(func() { m.fallbackToEmbedded(context.DeadlineExceeded, func() { shown = true }) })
+	probeUntil(t, p, "daemon respawned and linked", func() bool { return spawns.Load() >= 2 && linked() })
+	if shown {
+		t.Fatal("the error of a request to a daemon that is gone was shown rather than recovered from")
+	}
 }
 
 func TestDaemonCommandAndCleanDaemonEnv(t *testing.T) {

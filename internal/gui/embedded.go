@@ -205,19 +205,54 @@ func (m *model) startAutoDaemon(addr string) {
 	}()
 }
 
-// fallbackToEmbedded restarts or respawns the local daemon when auto mode
-// attached to an external daemon that has since vanished or failed. UI goroutine.
-func (m *model) fallbackToEmbedded() bool {
+// fallbackToEmbedded takes err, which a request of the daemon failed with,
+// and starts the local daemon again when auto mode's external daemon is
+// gone. Otherwise it calls show, which says err in the window: the daemon
+// answered with it, or still takes connections, so the terminals attached
+// to it stay. UI goroutine.
+func (m *model) fallbackToEmbedded(err error, show func()) {
 	if ggui.Peek(m.Prefs).DaemonMode != "auto" || m.embedded.running() {
-		return false
+		show()
+		return
 	}
 	s := ggui.Peek(m.DaemonState)
 	if s.Mode != "external" || s.Starting {
-		return false
+		show()
+		return
 	}
-	m.Conn.Set(connState{})
-	m.startAutoDaemon(m.externalAddr())
-	return true
+	// An error the daemon answered with is not the loss of it.
+	var coded *protocol.CodedError
+	if errors.As(err, &coded) {
+		show()
+		return
+	}
+	if m.daemonProbing {
+		return // the probe under way says what this one would
+	}
+	m.daemonProbing = true
+	addr := m.externalAddr()
+	gen := m.daemonGen
+	post := m.post
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		defer cancel()
+		c, dialErr := client.Dial(ctx, addr)
+		if dialErr == nil {
+			_ = c.Close()
+		}
+		post(func() {
+			m.daemonProbing = false
+			if m.daemonGen != gen || ggui.Peek(m.Prefs).DaemonMode != "auto" {
+				return // the daemon in use changed while probing
+			}
+			if dialErr == nil {
+				show()
+				return
+			}
+			m.Conn.Set(connState{})
+			m.startAutoDaemon(addr)
+		})
+	}()
 }
 
 // startEmbedded runs the app's daemon on the node's configuration and
@@ -249,6 +284,13 @@ func (m *model) startEmbedded() {
 		func(err error) {
 			post(func() {
 				if m.daemonGen != gen {
+					return
+				}
+				if errors.Is(err, transport.ErrInUse) && ggui.Peek(m.Prefs).DaemonMode == "auto" {
+					// Another daemon holds the configuration, as one still
+					// reading the login shell's environment does before it
+					// opens its socket: auto mode talks to that one.
+					m.useExternal()
 					return
 				}
 				m.setDaemonState(func(s *daemonState) {

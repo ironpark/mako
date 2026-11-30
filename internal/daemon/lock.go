@@ -13,6 +13,7 @@ import (
 // DirLock holds an exclusive OS file lock on a daemon configuration directory
 // so two makod processes cannot serve the same MAKO_HOME concurrently.
 type DirLock struct {
+	dir  string // cleaned directory the lock belongs to
 	file *os.File
 	once sync.Once
 }
@@ -27,6 +28,7 @@ func LockDir(dir string) (*DirLock, error) {
 			return nil, err
 		}
 	}
+	dir = filepath.Clean(dir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
@@ -47,7 +49,42 @@ func LockDir(dir string) (*DirLock, error) {
 	_ = f.Truncate(0)
 	_, _ = f.Seek(0, 0)
 	_, _ = fmt.Fprintf(f, "%d\n", os.Getpid())
-	return &DirLock{file: f}, nil
+	return &DirLock{dir: dir, file: f}, nil
+}
+
+// Dir is the cleaned directory the lock was taken on.
+func (l *DirLock) Dir() string {
+	if l == nil {
+		return ""
+	}
+	return l.dir
+}
+
+// DirLockHeld reports whether another process holds dir/makod.lock (using
+// config.Dir() when dir is empty), as a daemon does from before it reads the
+// login shell's environment until it exits. It takes the lock for an instant
+// to find out, and writes nothing to the file.
+func DirLockHeld(dir string) bool {
+	if dir == "" {
+		var err error
+		if dir, err = config.Dir(); err != nil {
+			return false
+		}
+	}
+	f, err := os.OpenFile(filepath.Join(dir, "makod.lock"), os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	locked, err := tryLockFile(f)
+	if err != nil {
+		return false
+	}
+	if locked {
+		unlockFile(f)
+		return false
+	}
+	return true
 }
 
 // Release unlocks and closes the lock file while leaving makod.lock in place

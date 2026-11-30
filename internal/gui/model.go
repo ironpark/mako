@@ -120,10 +120,11 @@ type model struct {
 	Search      *ggui.StateValue[searchView]
 	searchFocus bool
 
-	DaemonState *ggui.StateValue[daemonState]
-	DaemonLog   *ggui.StateValue[[]string]
-	embedded    *embeddedDaemon
-	daemonGen   int // UI goroutine only; see startEmbedded
+	DaemonState   *ggui.StateValue[daemonState]
+	DaemonLog     *ggui.StateValue[[]string]
+	embedded      *embeddedDaemon
+	daemonGen     int  // UI goroutine only; see startEmbedded
+	daemonProbing bool // a probe of the external daemon is under way; see fallbackToEmbedded
 
 	Conn  *ggui.StateValue[connState]
 	Nodes *ggui.StateValue[[]*protocol.Node]
