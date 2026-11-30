@@ -404,6 +404,7 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 		endSwitchClose := d.beginSwitchClose(sessionID, liveStartedAt)
 		defer endSwitchClose()
 		d.approvals.cancelSession(sessionID)
+		d.endSessionSecrets(sessionID)
 		d.sessionMu.Lock()
 		d.sessions.remove(sessionID)
 		d.sessionMu.Unlock()

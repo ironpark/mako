@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/secretref"
 	"github.com/ironpark/mako/internal/zed"
 	"github.com/ironpark/mako/internal/zedhost"
 )
@@ -151,6 +152,13 @@ func (r *Resolver) resolveAll(ctx context.Context, servers map[string]Server, on
 	for _, id := range ids {
 		s := servers[id]
 		if !on(id, s) {
+			continue
+		}
+		// An extension's settings are handed to its wasm and kept with
+		// its answer: no place for a secret, nor a reference to one,
+		// which would reach the server unread.
+		if secretref.ContainsRefJSON(s.Settings) {
+			r.log().Warn("mcp: server left out: its settings name a secret reference; use command.env for external secret references", "server", id)
 			continue
 		}
 		if s.Command != nil && s.Command.Path != "" {

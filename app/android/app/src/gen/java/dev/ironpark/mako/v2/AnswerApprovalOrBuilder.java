@@ -136,4 +136,31 @@ public interface AnswerApprovalOrBuilder extends
    */
   com.google.protobuf.ByteString
       getOptionBytes();
+
+  /**
+   * <pre>
+   * secret answers a secret's approval (kind "secret") with allow: the
+   * secret sealed to Approval.secret_pub, as docs/protocol.md says. Never
+   * the secret itself; a deny or another kind leaves it empty
+   * (revision 62).
+   * </pre>
+   *
+   * <code>bytes secret = 8 [json_name = "secret", debug_redact = true];</code>
+   * @return The secret.
+   */
+  com.google.protobuf.ByteString getSecret();
+
+  /**
+   * <pre>
+   * external marks an answer from an external front-end (such as AHP),
+   * set by the daemon that passes it on to the session's node: that node
+   * refuses it for what only a Mako window answers (a secret, a template,
+   * structured questions) as it does an external front-end's own. A
+   * front-end that sets it only holds itself to that (revision 62).
+   * </pre>
+   *
+   * <code>bool external = 9 [json_name = "external"];</code>
+   * @return The external.
+   */
+  boolean getExternal();
 }

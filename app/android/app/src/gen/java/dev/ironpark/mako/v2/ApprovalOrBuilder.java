@@ -161,4 +161,17 @@ public interface ApprovalOrBuilder extends
    * <code>repeated .mako.v2.ApprovalOption options = 8 [json_name = "options"];</code>
    */
   int getOptionsCount();
+
+  /**
+   * <pre>
+   * secret_pub is, for a secret an agent asks for (kind "secret"), the
+   * one-time P-256 public key the session's daemon made for this request,
+   * 65 bytes uncompressed: the answer's secret is sealed to it, so that
+   * only that daemon reads it, whichever nodes relay it (revision 62).
+   * </pre>
+   *
+   * <code>bytes secret_pub = 9 [json_name = "secretPub"];</code>
+   * @return The secretPub.
+   */
+  com.google.protobuf.ByteString getSecretPub();
 }

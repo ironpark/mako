@@ -326,7 +326,7 @@ func (d *Daemon) state() *protocol.NodeState {
 	node.LastSeen = nil
 	sessions := d.listSessions()
 	d.shareScopes(sessions)
-	st := &protocol.NodeState{Node: node, Sessions: sessions, WatchingApprovals: d.approvals.watchedHere()}
+	st := &protocol.NodeState{Node: node, Sessions: sessions, WatchingApprovals: d.approvals.watchedHere(), WatchingSecrets: d.approvals.watchedSecretsHere()}
 	if d.syncsWorkspace() {
 		st.Workspace = d.workspace.shared()
 		st.PluginSyncDigest = d.pluginSyncDigest()
@@ -379,6 +379,7 @@ func (d *Daemon) watchState(ctx context.Context) {
 				d.changes.fire(nodesChanged, sessionsChanged)
 			}
 			changed := last == nil || nodesChanged || sessionsChanged || routesChanged || st.GetWatchingApprovals() != last.GetWatchingApprovals() ||
+				st.GetWatchingSecrets() != last.GetWatchingSecrets() ||
 				!bytes.Equal(st.GetWorkspace().GetDigest(), last.GetWorkspace().GetDigest()) ||
 				!bytes.Equal(st.GetPluginSyncDigest(), last.GetPluginSyncDigest()) ||
 				!bytes.Equal(st.GetPluginConfigSyncDigest(), last.GetPluginConfigSyncDigest()) ||
@@ -439,7 +440,7 @@ func (d *Daemon) encodeState(st *protocol.NodeState, routes map[string]route, re
 	node := proto.CloneOf(st.GetNode())
 	node.LastSeen = timestamppb.Now()
 	sessions := append(slices.Clip(st.GetSessions()), relayed...)
-	out := &protocol.NodeState{Node: node, Sessions: sessions, WatchingApprovals: st.GetWatchingApprovals()}
+	out := &protocol.NodeState{Node: node, Sessions: sessions, WatchingApprovals: st.GetWatchingApprovals(), WatchingSecrets: st.GetWatchingSecrets()}
 	for _, n := range d.peers.list() {
 		if n.GetPeerId() != "" {
 			r := routes[n.GetId()]
@@ -458,7 +459,7 @@ func (d *Daemon) encodeState(st *protocol.NodeState, routes map[string]route, re
 	shared = marshalState(out)
 	node = d.publicSelf()
 	node.LastSeen = out.Node.LastSeen
-	public = marshalState(&protocol.NodeState{Node: node, WatchingApprovals: st.GetWatchingApprovals()})
+	public = marshalState(&protocol.NodeState{Node: node, WatchingApprovals: st.GetWatchingApprovals(), WatchingSecrets: st.GetWatchingSecrets()})
 	return shared, full, public
 }
 
@@ -692,6 +693,9 @@ func (d *Daemon) takeState(from p2p.Peer, data []byte) {
 	}
 	if from.Trusts && st.GetWatchingApprovals() {
 		d.approvals.watch(false)
+		if st.GetWatchingSecrets() {
+			d.approvals.watchSecrets(false)
+		}
 	}
 }
 
@@ -782,6 +786,9 @@ func (d *Daemon) handleWatch(ctx context.Context, stream *transport.Stream, env 
 	req, _ := protocol.Body[*protocol.Watch](env) // older front-ends send nothing
 	if req.GetApprovals() && !fromPeer {
 		defer d.approvals.hold()()
+		if req.GetSecrets() && !isExternalFrontEnd(ctx) {
+			defer d.approvals.holdSecrets()()
+		}
 	}
 	if req.GetLayouts() && !fromPeer {
 		defer d.layouts.hold()()

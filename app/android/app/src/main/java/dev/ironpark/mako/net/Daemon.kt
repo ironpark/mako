@@ -287,10 +287,12 @@ class Daemon(private val socket: () -> String?) {
     /**
      * What changes on the mesh, until the flow is cancelled; a stream that
      * breaks ends it with the error. While it is collected, this device
-     * answers approvals: an agent asking for one waits for its answer.
+     * answers approvals: an agent asking for one waits for its answer. It
+     * also takes secrets (revision 62): it shows a secret's card and seals
+     * the answer to the approval's key, which lets agents ask for one.
      */
     fun watch(): Flow<Changed> = readFlow(
-        open = { open().also { it.send(envelope { watch = Watch.newBuilder().setApprovals(true).build() }) } },
+        open = { open().also { it.send(envelope { watch = Watch.newBuilder().setApprovals(true).setSecrets(true).build() }) } },
         read = { it.recv().changed },
     )
 

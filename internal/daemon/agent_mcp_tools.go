@@ -141,7 +141,7 @@ const agentMCPSigDisabled = "disabled"
 var agentMCPToolNames = []string{
 	"list_agents", "list_agent_profiles", "spawn_agent", "send_message", "read_messages", "watch_agent", "read_agent", "stop_agent",
 	toolListBlocks, toolGetLayout, toolSetLayout, toolPatchLayout, toolUndoLayout,
-	toolShowUI, toolUpdateUI, toolCloseUI, toolSaveTemplate,
+	toolShowUI, toolUpdateUI, toolCloseUI, toolSaveTemplate, toolRequestSecret,
 }
 
 type agentMCPSnapshot struct {
@@ -282,7 +282,7 @@ func (d *Daemon) agentInstructions(peer *agentPeer) string {
 	if ids := d.usablePluginIDs(peer); len(ids) > 0 {
 		pluginHint = fmt.Sprintf(" Available plugins via CLI (`mako-plugin list`, `mako-plugin help <plugin> [tool]`, `mako-plugin call <plugin> <tool> [--param val | --json ...]`): %s.", strings.Join(ids, ", "))
 	}
-	projectHint := " Manage Mako workspace projects from the shell with `mako-project list`, `mako-project dirs`, and `mako-project add <path-or-git-url> [--dir <base-dir>] [--name <name>] [--space <space>]`."
+	projectHint := " Manage Mako workspace projects from the shell with `mako-project list`, `mako-project dirs`, and `mako-project add <path-or-git-url> [--dir <base-dir>] [--name <name>] [--space <space>]`. When a command needs a password, token or other secret, never ask the user for it in chat: call request_secret, then run the command with `mako-secret exec --stdin <id> -- <command>` (see its other modes in the tool's description)."
 	parentLabel := peer.parent
 	if parentLabel != "" && peer.parentNode != "" {
 		parentLabel = fmt.Sprintf("%s (on %s)", peer.parent, d.nodeName(peer.parentNode))
@@ -385,6 +385,7 @@ func (d *Daemon) registerProjectAgentTools(server *sdk.Server, peer *agentPeer, 
 	d.addStaticLayoutTools(server, peer)
 	d.addUITools(server, peer)
 	d.addTemplateTools(server, peer)
+	d.addSecretTools(server, peer)
 }
 
 func (d *Daemon) syncPeerServerLocked(peer *agentPeer, srv *sdk.Server, snap agentMCPSnapshot, enabled bool) {

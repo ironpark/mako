@@ -1689,6 +1689,7 @@ func (d *Daemon) executeCodexAbort(s *session.Session, b *codexBridge, grace tim
 	// prompt does not wedge turn cancellation.
 	if s != nil {
 		d.approvals.abortSession(s.ID())
+		d.secretAsks.abortSession(s.ID())
 	}
 
 	b.mu.Lock()
@@ -1985,6 +1986,8 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 
 	var restartErr error
 	if s != nil && s.Info().GetState() == protocol.StateRunning {
+		// The process the secrets were given to goes.
+		d.endSessionSecrets(s.ID())
 		restartErr = s.Restart(prepareRestart)
 	} else {
 		_, _, restartErr = prepareRestart(b.ctx)

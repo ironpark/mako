@@ -98,6 +98,10 @@ func (d *Daemon) withContextServers(ctx context.Context, launch *agentspec.Launc
 			}
 		}
 	}
+	// agy keeps one configuration for all its sessions: their launchers
+	// take the session from agy's environment rather than from it.
+	_, isAgy := takes.(*agy.Agent)
+	servers = d.withSecretShims(servers, session, !isAgy)
 	if len(servers) == 0 {
 		return release
 	}
@@ -126,6 +130,7 @@ func (d *Daemon) withContextServers(ctx context.Context, launch *agentspec.Launc
 			if d.sessionAgentMCPEnabled(info) {
 				next = append(next, builtin)
 			}
+			next = d.withSecretShims(next, session, !isAgy)
 			_, _ = takes.WithServers(&agent.Launch{Command: []string{cmd0}, Env: maps.Clone(launchEnv)}, next, run, session)
 		})
 	}

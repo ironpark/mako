@@ -333,6 +333,8 @@ func (d *Daemon) forgetHost(id string) {
 		h.mu.Unlock()
 	}
 	d.approvals.forgetSession(id)
+	d.endSessionSecrets(id)
+	d.secretAsks.forget(id)
 }
 
 // stopHosts stops every host as the daemon stops, and starts no other.
@@ -1180,6 +1182,34 @@ func (h *sessionHost) answerApproval(ctx context.Context, origin *protocol.HostO
 	}})}, nil
 }
 
+// tellApprovalAnswered tells the host of session id, if it has one, that
+// a front-end answered r outside a session action, as a window's
+// AnswerApproval does: its subscribers, an AHP client's mirror among
+// them, learn the decision as they do one answered through the host
+// (answerApproval). No host is started for it.
+func (d *Daemon) tellApprovalAnswered(id string, r *protocol.AnswerApproval) {
+	hub := &d.hosts
+	hub.mu.Lock()
+	h := hub.hosts[id]
+	hub.mu.Unlock()
+	if h == nil {
+		return
+	}
+	select {
+	case <-h.ready:
+	default:
+		return // its first state, read after this, has the answer
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.shut {
+		return
+	}
+	h.emitLocked(nil, &protocol.HostEvent{Body: &protocol.HostEvent_ApprovalAnswered{
+		ApprovalAnswered: &protocol.HostApprovalAnswered{ApprovalId: r.GetApprovalId(), Decision: r.GetDecision()},
+	}})
+}
+
 // handleSubscribeSession feeds a front-end one session's host until it
 // hangs up, the session closes, or the daemon stops.
 func (d *Daemon) handleSubscribeSession(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) (err error) {
@@ -1224,6 +1254,8 @@ func (d *Daemon) handleSubscribeSession(ctx context.Context, stream *transport.S
 	if req.GetApprovals() {
 		if isExternalFrontEnd(ctx) || req.GetExternal() {
 			defer d.approvals.holdSessionExternal(s.ID(), hostApprovalGrace)()
+		} else if req.GetSecrets() {
+			defer d.approvals.holdSessionSecrets(s.ID(), hostApprovalGrace)()
 		} else {
 			defer d.approvals.holdSession(s.ID(), hostApprovalGrace)()
 		}
@@ -1267,6 +1299,9 @@ func (d *Daemon) handleSessionAction(ctx context.Context, stream *transport.Stre
 		if req, err := protocol.Body[*protocol.SessionAction](env); err == nil && !d.local(req.GetNodeId()) {
 			return &protocol.CodedError{Code: protocol.CodeNotTaken, Message: fmt.Sprintf("ahp scope is local; remote node %q is not allowed", req.GetNodeId())}
 		}
+	}
+	if req, err := protocol.Body[*protocol.SessionAction](env); err == nil {
+		markExternalAnswer(ctx, req.GetAnswerApproval())
 	}
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeSessionActionResult, func(r *protocol.SessionAction) (*protocol.SessionActionResult, error) {
 		res, err := d.sessionAction(ctx, r, fromPeer)

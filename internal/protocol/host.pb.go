@@ -46,7 +46,11 @@ type SubscribeSession struct {
 	// external marks an external front-end (such as AHP) that can answer tool
 	// approvals but not Mako's structured questions, so a remote host holds tool
 	// approvals without keeping questions off the agent's terminal.
-	External      bool `protobuf:"varint,7,opt,name=external,proto3" json:"external,omitempty"`
+	External bool `protobuf:"varint,7,opt,name=external,proto3" json:"external,omitempty"`
+	// secrets says the front-end, showing approvals, also takes the secrets
+	// the session's agent asks for (Approval.kind "secret"): it draws the
+	// card and seals the answer to Approval.secret_pub (revision 62).
+	Secrets       bool `protobuf:"varint,8,opt,name=secrets,proto3" json:"secrets,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -126,6 +130,13 @@ func (x *SubscribeSession) GetApprovals() bool {
 func (x *SubscribeSession) GetExternal() bool {
 	if x != nil {
 		return x.External
+	}
+	return false
+}
+
+func (x *SubscribeSession) GetSecrets() bool {
+	if x != nil {
+		return x.Secrets
 	}
 	return false
 }
@@ -1441,7 +1452,7 @@ var File_mako_v2_host_proto protoreflect.FileDescriptor
 
 const file_mako_v2_host_proto_rawDesc = "" +
 	"\n" +
-	"\x12mako/v2/host.proto\x12\amako.v2\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x12mako/v2/chat.proto\x1a\x15mako/v2/session.proto\"\xe6\x01\n" +
+	"\x12mako/v2/host.proto\x12\amako.v2\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x12mako/v2/chat.proto\x1a\x15mako/v2/session.proto\"\x80\x02\n" +
 	"\x10SubscribeSession\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +
@@ -1451,7 +1462,8 @@ const file_mako_v2_host_proto_rawDesc = "" +
 	"clientName\x12\"\n" +
 	"\rlast_seen_seq\x18\x05 \x01(\x04R\vlastSeenSeq\x12\x1c\n" +
 	"\tapprovals\x18\x06 \x01(\bR\tapprovals\x12\x1a\n" +
-	"\bexternal\x18\a \x01(\bR\bexternal\"|\n" +
+	"\bexternal\x18\a \x01(\bR\bexternal\x12\x18\n" +
+	"\asecrets\x18\b \x01(\bR\asecrets\"|\n" +
 	"\x0eHostSubscribed\x12(\n" +
 	"\x05state\x18\x01 \x01(\v2\x12.mako.v2.HostStateR\x05state\x12*\n" +
 	"\x06replay\x18\x02 \x03(\v2\x12.mako.v2.HostEventR\x06replay\x12\x14\n" +

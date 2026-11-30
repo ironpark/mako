@@ -334,6 +334,10 @@ type model struct {
 	inboxDeny  map[string]*ggui.StateValue[string]
 	inboxReply map[string]*ggui.StateValue[string]
 
+	// secretDrafts are the secrets being typed for agents, by session and
+	// approval, kept in memory only (secretapproval.go).
+	secretDrafts map[string]*secretDraft
+
 	// recorder keeps the terminal streams the developer option records.
 	recorder *streamRecorder
 }
@@ -1060,6 +1064,7 @@ func (m *model) openSettings(section string) {
 // shutdown detaches every terminal, hangs up, and stops the app's daemon
 // with the sessions it runs.
 func (m *model) shutdown() {
+	m.clearSecretDrafts()
 	m.closeAllSecondaryWindows()
 	m.embedded.stop()
 	if m.ws.timer != nil {

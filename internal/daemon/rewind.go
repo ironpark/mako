@@ -285,6 +285,11 @@ func (d *Daemon) rewindCodexSession(
 		opts.ServerUserAgent = b.userAgent()
 		res, err = codex.RewindThread(ctx, client, opts)
 	} else {
+		// The app-server is a process of this node's the agent's
+		// configuration starts: it reads its secret references.
+		if err := d.resolveLaunchSecrets(ctx, nextReq.GetAgent(), nextReq.GetProfile(), nextReq.GetEnv(), &launch); err != nil {
+			return "", "", false, fmt.Errorf("codex rewind: %w", err)
+		}
 		res, err = codex.RewindThreadStdio(ctx, split.Program, launch.Env, opts, wrap)
 	}
 	if err != nil {

@@ -1047,7 +1047,8 @@ internal fun StatusText(s: SessionInfo) {
 private fun AttentionRow(mesh: Mesh, nodes: List<Node>, s: SessionInfo, p: ProjectItem?, parent: SessionInfo?, now: Long, onOpen: () -> Unit) {
     val act = actor()
     val tone = s.statusColor()
-    val approves = s.hasApproval() && !s.asks() && !s.plans()
+    // A secret is typed into its card in the session, never allowed from here.
+    val approves = s.hasApproval() && !s.asks() && !s.plans() && !s.wantsSecret()
     val unread = s.isUnread()
     val interaction = remember { MutableInteractionSource() }
     Column(
@@ -1110,6 +1111,7 @@ private fun AttentionRow(mesh: Mesh, nodes: List<Node>, s: SessionInfo, p: Proje
         val ask = when {
             s.asks() -> s.approval.getQuestions(0).question
             s.plans() -> s.approval.detail.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().trimStart('#', ' ')
+            s.wantsSecret() -> stringResource(R.string.secret_wanted, s.approval.detail)
             else -> ""
         }
         if (ask.isNotEmpty()) Text(ask, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -1144,6 +1146,7 @@ private val SmallButton = PaddingValues(horizontal = 18.dp, vertical = 6.dp)
 /** What a session waiting for you waits on, in a word or two. */
 @Composable
 internal fun SessionInfo.waitText(): String = when {
+    wantsSecret() -> stringResource(R.string.status_secret)
     asks() -> stringResource(R.string.status_asks)
     plans() -> stringResource(R.string.status_plan)
     else -> statusText()

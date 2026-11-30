@@ -20,6 +20,7 @@ public  final class SessionActionResult extends
     // @@protoc_insertion_point(message_implements:mako.v2.SessionActionResult)
     SessionActionResultOrBuilder {
   private SessionActionResult() {
+    queuedId_ = "";
   }
   public static final int SEQ_FIELD_NUMBER = 1;
   private long seq_;
@@ -109,6 +110,78 @@ public  final class SessionActionResult extends
   private void clearQueued() {
 
     queued_ = false;
+  }
+
+  public static final int QUEUED_ID_FIELD_NUMBER = 4;
+  private java.lang.String queuedId_;
+  /**
+   * <pre>
+   * queued_id is the id of the prompt queued, which cancel_queued takes
+   * out of the queue until it goes to the agent.
+   * </pre>
+   *
+   * <code>string queued_id = 4 [json_name = "queuedId"];</code>
+   * @return The queuedId.
+   */
+  @java.lang.Override
+  public java.lang.String getQueuedId() {
+    return queuedId_;
+  }
+  /**
+   * <pre>
+   * queued_id is the id of the prompt queued, which cancel_queued takes
+   * out of the queue until it goes to the agent.
+   * </pre>
+   *
+   * <code>string queued_id = 4 [json_name = "queuedId"];</code>
+   * @return The bytes for queuedId.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getQueuedIdBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(queuedId_);
+  }
+  /**
+   * <pre>
+   * queued_id is the id of the prompt queued, which cancel_queued takes
+   * out of the queue until it goes to the agent.
+   * </pre>
+   *
+   * <code>string queued_id = 4 [json_name = "queuedId"];</code>
+   * @param value The queuedId to set.
+   */
+  private void setQueuedId(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    queuedId_ = value;
+  }
+  /**
+   * <pre>
+   * queued_id is the id of the prompt queued, which cancel_queued takes
+   * out of the queue until it goes to the agent.
+   * </pre>
+   *
+   * <code>string queued_id = 4 [json_name = "queuedId"];</code>
+   */
+  private void clearQueuedId() {
+
+    queuedId_ = getDefaultInstance().getQueuedId();
+  }
+  /**
+   * <pre>
+   * queued_id is the id of the prompt queued, which cancel_queued takes
+   * out of the queue until it goes to the agent.
+   * </pre>
+   *
+   * <code>string queued_id = 4 [json_name = "queuedId"];</code>
+   * @param value The bytes for queuedId to set.
+   */
+  private void setQueuedIdBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    queuedId_ = value.toStringUtf8();
+
   }
 
   public static dev.ironpark.mako.v2.SessionActionResult parseFrom(
@@ -309,6 +382,80 @@ public  final class SessionActionResult extends
       return this;
     }
 
+    /**
+     * <pre>
+     * queued_id is the id of the prompt queued, which cancel_queued takes
+     * out of the queue until it goes to the agent.
+     * </pre>
+     *
+     * <code>string queued_id = 4 [json_name = "queuedId"];</code>
+     * @return The queuedId.
+     */
+    @java.lang.Override
+    public java.lang.String getQueuedId() {
+      return instance.getQueuedId();
+    }
+    /**
+     * <pre>
+     * queued_id is the id of the prompt queued, which cancel_queued takes
+     * out of the queue until it goes to the agent.
+     * </pre>
+     *
+     * <code>string queued_id = 4 [json_name = "queuedId"];</code>
+     * @return The bytes for queuedId.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getQueuedIdBytes() {
+      return instance.getQueuedIdBytes();
+    }
+    /**
+     * <pre>
+     * queued_id is the id of the prompt queued, which cancel_queued takes
+     * out of the queue until it goes to the agent.
+     * </pre>
+     *
+     * <code>string queued_id = 4 [json_name = "queuedId"];</code>
+     * @param value The queuedId to set.
+     * @return This builder for chaining.
+     */
+    public Builder setQueuedId(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setQueuedId(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * queued_id is the id of the prompt queued, which cancel_queued takes
+     * out of the queue until it goes to the agent.
+     * </pre>
+     *
+     * <code>string queued_id = 4 [json_name = "queuedId"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearQueuedId() {
+      copyOnWrite();
+      instance.clearQueuedId();
+      return this;
+    }
+    /**
+     * <pre>
+     * queued_id is the id of the prompt queued, which cancel_queued takes
+     * out of the queue until it goes to the agent.
+     * </pre>
+     *
+     * <code>string queued_id = 4 [json_name = "queuedId"];</code>
+     * @param value The bytes for queuedId to set.
+     * @return This builder for chaining.
+     */
+    public Builder setQueuedIdBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setQueuedIdBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.SessionActionResult)
   }
   @java.lang.Override
@@ -328,10 +475,11 @@ public  final class SessionActionResult extends
             "seq_",
             "duplicate_",
             "queued_",
+            "queuedId_",
           };
           java.lang.String info =
-              "\u0000\u0003\u0000\u0000\u0001\u0003\u0003\u0000\u0000\u0000\u0001\u0003\u0002\u0007" +
-              "\u0003\u0007";
+              "\u0000\u0004\u0000\u0000\u0001\u0004\u0004\u0000\u0000\u0000\u0001\u0003\u0002\u0007" +
+              "\u0003\u0007\u0004\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

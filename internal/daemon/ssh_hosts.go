@@ -399,6 +399,7 @@ func (m *sshManager) monitorDaemonTunnel(ctx context.Context, e *sshEntry, tun *
 		}
 		reply, err := transport.Ask[*protocol.Sessions](rctx, s, protocol.TypeListSess, &protocol.ListSessions{
 			Approvals: m.d.approvals.watchedHere(),
+			Secrets:   m.d.approvals.watchedSecretsHere(),
 		})
 		if err != nil {
 			return err
@@ -431,7 +432,7 @@ func (m *sshManager) monitorDaemonTunnel(ctx context.Context, e *sshEntry, tun *
 			defer s.Hangup()
 			stop := context.AfterFunc(watchCtx, func() { _ = s.Hangup() })
 			defer stop()
-			if err := s.Send(protocol.TypeWatch, "", &protocol.Watch{Approvals: m.d.approvals.watchedHere()}); err != nil {
+			if err := s.Send(protocol.TypeWatch, "", &protocol.Watch{Approvals: m.d.approvals.watchedHere(), Secrets: m.d.approvals.watchedSecretsHere()}); err != nil {
 				ch <- err
 				return
 			}
@@ -979,6 +980,18 @@ func (d *Daemon) startDirectSSHSession(ctx context.Context, id string, req *prot
 	}
 	req.Project = project
 
+	localAgents := d.agents()
+	// Refuse direct-SSH sessions with secret references before creating a
+	// remote git worktree so a refused launch does not leak one.
+	if err := sshremote.RefuseSecretRefs(sshremote.SessionLaunch{
+		Agent:       req.GetAgent(),
+		Profile:     req.GetProfile(),
+		Env:         req.GetEnv(),
+		LocalAgents: localAgents,
+	}); err != nil {
+		return nil, err
+	}
+
 	if req.GetWorktree() != nil && req.GetWorktree().GetPath() == "" {
 		wtCtx, cancel := context.WithTimeout(ctx, time.Minute)
 		err := sshremote.EnsureWorktree(wtCtx, host, ctrl, req)
@@ -1001,7 +1014,7 @@ func (d *Daemon) startDirectSSHSession(ctx context.Context, id string, req *prot
 		Model:       req.GetModel(),
 		Effort:      req.GetEffort(),
 		Yolo:        req.Yolo,
-		LocalAgents: d.agents(),
+		LocalAgents: localAgents,
 	})
 	if err != nil {
 		return nil, err

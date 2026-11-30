@@ -25,6 +25,7 @@ import (
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/layoutdoc"
 	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/secretseal"
 )
 
 // writeGradient writes a diagonal gradient from a to b as a PNG, a
@@ -277,6 +278,12 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				// An edit, as a diff, and a plan put to the user.
 				do(func() { setPreviewApproval(m, previewApprovals()[1]) }), frames(5), shot("02-chat-approval-edit"),
 				do(func() { setPreviewApproval(m, previewApprovals()[2]) }), frames(10), shot("02-chat-approval-plan"),
+				// A secret asked for, typed.
+				do(func() {
+					a := previewSecretApproval()
+					setPreviewApproval(m, a)
+					m.secretDraftOf(ggui.Peek(m.Selected), a).text.Set("ghp_preview")
+				}), frames(5), shot("02-chat-approval-secret"),
 				// A dialog in the terminal no hook holds, as a folder's trust.
 				do(func() {
 					setPreviewApproval(m, nil)
@@ -879,6 +886,15 @@ func previewApprovals() []*protocol.Approval {
 			Input:   `{"plan": "# Plan: Show plans in the window\n\n## Context\nA plan Claude puts to the user shows only its first line.\n\n## Steps\n1. Read ExitPlanMode as a kind of its own.\n2. Render the plan as **Markdown** in its approval card.\n3. Offer the modes the work goes on in."}`,
 			Options: []*protocol.ApprovalOption{{Id: "auto", Mode: "auto"}, {Id: "acceptEdits", Mode: "acceptEdits"}, {Id: "default", Mode: "default"}}},
 	}
+}
+
+// previewSecretApproval is a secret asked for, as request_secret asks.
+func previewSecretApproval() *protocol.Approval {
+	key, _ := secretseal.NewKey()
+	return &protocol.Approval{Id: "preview-secret", Tool: "request_secret", Kind: protocol.ToolSecret, Detail: "GitHub token",
+		SecretPub: key.PublicKey().Bytes(),
+		Input: `{"name": "GitHub token", "prompt": "To push the v0.9.0 tag and open the release.\nA fine-grained token with contents: write.", "env": "GITHUB_TOKEN",` +
+			` "node_name": "studio", "session_name": "release", "agent": "claude", "project": "/workspace/mako", "sandboxed": true, "ttl_seconds": 300, "single_use": false}`}
 }
 
 // setPreviewApproval puts a in place of the selected session's approval.

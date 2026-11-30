@@ -497,6 +497,50 @@ public  final class NodeState extends
     agentSyncDigest_ = getDefaultInstance().getAgentSyncDigest();
   }
 
+  public static final int WATCHING_SECRETS_FIELD_NUMBER = 9;
+  private boolean watchingSecrets_;
+  /**
+   * <pre>
+   * watching_secrets says, as watching_approvals does, that a front-end of
+   * the node's that takes the secrets agents ask for is watching
+   * (revision 62).
+   * </pre>
+   *
+   * <code>bool watching_secrets = 9 [json_name = "watchingSecrets"];</code>
+   * @return The watchingSecrets.
+   */
+  @java.lang.Override
+  public boolean getWatchingSecrets() {
+    return watchingSecrets_;
+  }
+  /**
+   * <pre>
+   * watching_secrets says, as watching_approvals does, that a front-end of
+   * the node's that takes the secrets agents ask for is watching
+   * (revision 62).
+   * </pre>
+   *
+   * <code>bool watching_secrets = 9 [json_name = "watchingSecrets"];</code>
+   * @param value The watchingSecrets to set.
+   */
+  private void setWatchingSecrets(boolean value) {
+    
+    watchingSecrets_ = value;
+  }
+  /**
+   * <pre>
+   * watching_secrets says, as watching_approvals does, that a front-end of
+   * the node's that takes the secrets agents ask for is watching
+   * (revision 62).
+   * </pre>
+   *
+   * <code>bool watching_secrets = 9 [json_name = "watchingSecrets"];</code>
+   */
+  private void clearWatchingSecrets() {
+
+    watchingSecrets_ = false;
+  }
+
   public static dev.ironpark.mako.v2.NodeState parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -1095,6 +1139,52 @@ public  final class NodeState extends
       return this;
     }
 
+    /**
+     * <pre>
+     * watching_secrets says, as watching_approvals does, that a front-end of
+     * the node's that takes the secrets agents ask for is watching
+     * (revision 62).
+     * </pre>
+     *
+     * <code>bool watching_secrets = 9 [json_name = "watchingSecrets"];</code>
+     * @return The watchingSecrets.
+     */
+    @java.lang.Override
+    public boolean getWatchingSecrets() {
+      return instance.getWatchingSecrets();
+    }
+    /**
+     * <pre>
+     * watching_secrets says, as watching_approvals does, that a front-end of
+     * the node's that takes the secrets agents ask for is watching
+     * (revision 62).
+     * </pre>
+     *
+     * <code>bool watching_secrets = 9 [json_name = "watchingSecrets"];</code>
+     * @param value The watchingSecrets to set.
+     * @return This builder for chaining.
+     */
+    public Builder setWatchingSecrets(boolean value) {
+      copyOnWrite();
+      instance.setWatchingSecrets(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * watching_secrets says, as watching_approvals does, that a front-end of
+     * the node's that takes the secrets agents ask for is watching
+     * (revision 62).
+     * </pre>
+     *
+     * <code>bool watching_secrets = 9 [json_name = "watchingSecrets"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearWatchingSecrets() {
+      copyOnWrite();
+      instance.clearWatchingSecrets();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.NodeState)
   }
   @java.lang.Override
@@ -1122,10 +1212,11 @@ public  final class NodeState extends
             "pluginSyncDigest_",
             "pluginConfigSyncDigest_",
             "agentSyncDigest_",
+            "watchingSecrets_",
           };
           java.lang.String info =
-              "\u0000\b\u0000\u0001\u0001\b\b\u0000\u0002\u0000\u0001\u1009\u0000\u0002\u001b\u0003" +
-              "\u0007\u0004\u001b\u0005\u1009\u0001\u0006\n\u0007\n\b\n";
+              "\u0000\t\u0000\u0001\u0001\t\t\u0000\u0002\u0000\u0001\u1009\u0000\u0002\u001b\u0003" +
+              "\u0007\u0004\u001b\u0005\u1009\u0001\u0006\n\u0007\n\b\n\t\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

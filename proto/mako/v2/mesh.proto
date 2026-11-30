@@ -147,6 +147,10 @@ message NodeState {
   // definitions, profiles, MCP context servers, skill overrides, and prompt
   // templates (revision 47); mutually trusted peers exchange SyncAgentConfig when digests differ.
   bytes agent_sync_digest = 8;
+  // watching_secrets says, as watching_approvals does, that a front-end of
+  // the node's that takes the secrets agents ask for is watching
+  // (revision 62).
+  bool watching_secrets = 9;
 }
 
 // Workspace is what a window shows: its tabs and panes, in each of its
@@ -235,6 +239,10 @@ message Watch {
   // for (Workspace.stage) while the stream stays open: a window the user
   // can allow and keep them in (revision 24).
   bool layouts = 2;
+  // secrets says the front-end, watching approvals, also takes the
+  // secrets agents ask for (Approval.kind "secret") while the stream stays
+  // open (revision 62).
+  bool secrets = 3;
 }
 
 // Changed says what changed, for the front-end to ask for again.

@@ -22,6 +22,20 @@ func TestPrintable(t *testing.T) {
 	}
 }
 
+// Text shown on one line keeps to it: a line break and a tab are written
+// as escapes too.
+func TestPrintableLine(t *testing.T) {
+	for in, want := range map[string]string{
+		"plain":                  "plain",
+		"two\nlines\tand\r":      `two\x0alines\x09and\x0d`,
+		"abc\u202egnp.exe\x1b[m": `abc\u202egnp.exe\x1b[m`,
+	} {
+		if got := PrintableLine(in); got != want {
+			t.Errorf("PrintableLine(%q) = %q; want %q", in, got, want)
+		}
+	}
+}
+
 // An error sent to a front-end is printable.
 func TestErrorsAreSentPrintable(t *testing.T) {
 	var buf bytes.Buffer

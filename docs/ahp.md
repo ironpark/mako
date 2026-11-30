@@ -51,6 +51,7 @@ Each running agent session in scope (`ahp.scope`) is mirrored as an AHP session.
 | A user message and what follows it | A turn: the user message, then a markdown part for each reply text and a tool call for each call. |
 | The agent at work (`working`, `compacting`, `waiting`) | The turn stays active. When the agent stops, the turn completes after any trailing chat flush. |
 | A pending tool approval | A tool call `approval:<approval id>` that waits for confirmation. Window-only layout, template, and structured question approvals remain in Mako and are not exposed as generic allow/deny calls. |
+| A pending secret request (`request_secret`) | A tool call `secret:<approval id>` that is already running and has nothing to confirm. Its message names the secret and says to give or decline it in the Mako app. The request's prompt, environment variable, session metadata, and key are not sent. The call completes when the request is answered in Mako (successfully only when the secret was given) or withdrawn. An AHP client cannot give a secret, and makod refuses its answer. |
 | The shared draft | The chat's `draft`, in both directions. |
 | The model of the session | One model for each agent, `session` (shown as "Session model"). It stands for the model that the Mako session runs. A client such as VS Code sends no message for an agent that lists no model. |
 

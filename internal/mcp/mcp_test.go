@@ -1,11 +1,14 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -302,5 +305,21 @@ func TestExpandHome(t *testing.T) {
 		if got := ExpandHome(tc.in); got != tc.want {
 			t.Errorf("ExpandHome(%q) = %q, want %q", tc.in, got, tc.want)
 		}
+	}
+}
+
+func TestResolveSkipsSecretReferencesInSettings(t *testing.T) {
+	var logged bytes.Buffer
+	r := &Resolver{Extensions: t.TempDir(), Work: t.TempDir(), Log: slog.New(slog.NewTextHandler(&logged, nil))}
+	got := r.Resolve(t.Context(), map[string]Server{
+		"settings": {Settings: json.RawMessage(`{"token":"op://Private/GitHub/token"}`), Command: &Command{Path: "/bin/s"}},
+		"keychain": {Settings: json.RawMessage(`{"nested":{"k":"keychain://svc/acct"}}`)},
+		"env":      {Command: &Command{Path: "/bin/e", Env: map[string]string{"TOKEN": "op://Private/GitHub/token"}}},
+	})
+	if len(got) != 1 || got[0].ID != "env" || got[0].Env["TOKEN"] != "op://Private/GitHub/token" {
+		t.Fatalf("Resolve = %+v", got)
+	}
+	if !strings.Contains(logged.String(), "use command.env for external secret references") {
+		t.Fatalf("no guidance logged: %s", logged.String())
 	}
 }

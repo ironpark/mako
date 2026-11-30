@@ -31,4 +31,26 @@ public interface SessionActionResultOrBuilder extends
    * @return The queued.
    */
   boolean getQueued();
+
+  /**
+   * <pre>
+   * queued_id is the id of the prompt queued, which cancel_queued takes
+   * out of the queue until it goes to the agent.
+   * </pre>
+   *
+   * <code>string queued_id = 4 [json_name = "queuedId"];</code>
+   * @return The queuedId.
+   */
+  java.lang.String getQueuedId();
+  /**
+   * <pre>
+   * queued_id is the id of the prompt queued, which cancel_queued takes
+   * out of the queue until it goes to the agent.
+   * </pre>
+   *
+   * <code>string queued_id = 4 [json_name = "queuedId"];</code>
+   * @return The bytes for queuedId.
+   */
+  com.google.protobuf.ByteString
+      getQueuedIdBytes();
 }

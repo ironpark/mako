@@ -31,10 +31,16 @@ import (
 
 func projectMCPDaemon(t *testing.T) (*Daemon, *session.Session) {
 	t.Helper()
+	return projectMCPDaemonLog(t, slog.New(slog.DiscardHandler))
+}
+
+// projectMCPDaemonLog is projectMCPDaemon, logging to log.
+func projectMCPDaemonLog(t *testing.T, log *slog.Logger) (*Daemon, *session.Session) {
+	t.Helper()
 	t.Setenv("MAKO_HOME", t.TempDir())
 	command, root := fakeAgent(t, "claude")
 	cfg := &config.Config{NodeID: "node", Agents: map[string]agentspec.Agent{"claude": {Command: []string{command}, Env: map[string]string{"MAKO_FAKE_AGENT": "claude", "MAKO_FAKE_ROOT": root, "CLAUDE_CONFIG_DIR": root}}}}
-	d := New(cfg, slog.New(slog.DiscardHandler))
+	d := New(cfg, log)
 	d.dir, d.ctx, d.mcp, d.hookBinary = t.TempDir(), t.Context(), nil, "/bin/makod"
 	if err := d.loadSessions(d.dir); err != nil {
 		t.Fatal(err)
@@ -105,7 +111,7 @@ func TestProjectMCPSpawnMessageAndStop(t *testing.T) {
 	d, parent := projectMCPDaemon(t)
 	client := projectMCPClient(t, d, parent)
 	tools, err := client.ListTools(t.Context(), nil)
-	if err != nil || len(tools.Tools) != 17 {
+	if err != nil || len(tools.Tools) != 18 {
 		t.Fatalf("tools: %v, %v", tools, err)
 	}
 	if !strings.Contains(client.InitializeResult().Instructions, parent.ID()) {
@@ -649,7 +655,7 @@ func TestProjectMCPSettingsReflectLiveAcrossSessions(t *testing.T) {
 		t.Fatal("existing stdio MCP connection did not receive tools/list_changed on config reload")
 	}
 	tools, err := httpClient.ListTools(t.Context(), nil)
-	if err != nil || len(tools.Tools) != 17 {
+	if err != nil || len(tools.Tools) != 18 {
 		t.Fatalf("http tools before disable: %+v, %v", tools, err)
 	}
 	findAvail := func(list []availableAgent, name string) (availableAgent, bool) {
@@ -706,7 +712,7 @@ func TestProjectMCPSettingsReflectLiveAcrossSessions(t *testing.T) {
 		t.Fatalf("mcp-%s.json retained mako after disable: %s", httpSess.ID(), mcpCfgBody)
 	}
 
-	// 3. Re-enable built-in mako MCP; existing sessions recover all 17 tools and config without restart.
+	// 3. Re-enable built-in mako MCP; existing sessions recover all 18 tools and config without restart.
 	for len(toolChanged) > 0 {
 		<-toolChanged
 	}
@@ -719,8 +725,8 @@ func TestProjectMCPSettingsReflectLiveAcrossSessions(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("existing stdio MCP connection did not receive tools/list_changed when re-enabled")
 	}
-	if gotTools, err := httpClient.ListTools(t.Context(), nil); err != nil || len(gotTools.Tools) != 17 {
-		t.Fatalf("http tools after re-enable = %d (err=%v), want 17", len(gotTools.Tools), err)
+	if gotTools, err := httpClient.ListTools(t.Context(), nil); err != nil || len(gotTools.Tools) != 18 {
+		t.Fatalf("http tools after re-enable = %d (err=%v), want 18", len(gotTools.Tools), err)
 	}
 	if res := callProjectTool[listAgentsResult](t, stdioClient, "list_agents", struct{}{}); func() bool {
 		cl, ok := findAvail(res.Available, "claude")

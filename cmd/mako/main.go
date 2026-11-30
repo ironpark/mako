@@ -104,6 +104,18 @@ to run on its own has them run only while you trust it as it reads):
   mako repo-trust revoke <file|repo>
                                      forget a file, or every file of a repository
 
+Secrets (an env of an agent, profile, the shell or an MCP server's command may
+name keychain://<service>/<account> or op://<vault>/<item>/<field> in place of a
+secret, which is read only as the process that takes it starts):
+  mako secrets set <service> <account>
+                                     store a secret in the system's keychain, typed
+                                     without echo, or piped on stdin
+  mako secrets rm <service> <account>
+                                     remove a secret stored with set
+  mako secrets list                 list the secrets stored with set, never their values
+  mako secrets approve              review and allow the commands a peer's sync
+                                     changed, which read no secret until then
+
 Plugins (docs/plugins.md; each a folder of plugins/ in the configuration directory):
   mako plugins                      list this node's plugins and how they stand
   mako plugins grant <id>           allow what a plugin asks for
@@ -179,6 +191,13 @@ func run(args []string, daemonAddr, nodeID, project string, useWorktree bool, br
 	}
 	if args[0] == "ssh" {
 		return sshCmd(args[1:])
+	}
+	if args[0] == "secrets" {
+		env, err := systemSecretsEnv()
+		if err != nil {
+			return err
+		}
+		return secretsCmd(env, args[1:])
 	}
 	cfg, err := config.Load()
 	if err != nil {

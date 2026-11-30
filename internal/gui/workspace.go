@@ -487,6 +487,7 @@ func (m *model) takeWorkspace(ws *protocol.Workspace) {
 // way. A window that has taken nothing yet, as one just started, leaves
 // nothing, and gives its next daemon what it holds. UI goroutine.
 func (m *model) leaveWorkspace() {
+	m.clearSecretDrafts()
 	m.resetExternalTabAdoption()
 	if m.ws.state == nil && !m.ws.giving {
 		return

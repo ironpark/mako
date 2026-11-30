@@ -88,7 +88,7 @@ func writeAgentProjectTool(dir, program, socket string) error {
 type agentCLIRequest struct {
 	Session string `json:"session"`
 	Token   string `json:"token"`
-	Op      string `json:"op"` // wait, read, send, list, profiles, inspect, plugin_list, plugin_call, sidecar_subscribe
+	Op      string `json:"op"` // wait, read, send, list, profiles, inspect, plugin_list, plugin_call, sidecar_subscribe, mcp_exec, secret_request, secret_get, secret_drop
 
 	// wait / read options:
 	AfterID       uint64   `json:"after_id,omitempty"`
@@ -124,6 +124,13 @@ type agentCLIRequest struct {
 	BaseDir string `json:"base_dir,omitempty"`
 	Folder  string `json:"folder,omitempty"`
 	Space   string `json:"space,omitempty"`
+
+	// mcp_exec options: the MCP server an agent-mcp-exec launcher starts.
+	Server string `json:"server,omitempty"`
+
+	// secret_request / secret_get / secret_drop options (mako-secret).
+	SecretRequest *requestSecretArgs `json:"secret_request,omitempty"`
+	SecretID      string             `json:"secret_id,omitempty"`
 }
 
 type agentCLIResponse struct {
@@ -144,6 +151,11 @@ type agentCLIResponse struct {
 	Inspected   *readAgentResult         `json:"inspected,omitempty"`
 	Status      string                   `json:"status,omitempty"`
 	State       string                   `json:"state,omitempty"`
+	Exec        *mcpExecSpec             `json:"exec,omitempty"`
+	// Secret is what secret_request answers; SecretValue the secret
+	// secret_get reads, for mako-secret exec alone to hand on.
+	Secret      *requestSecretResult `json:"secret,omitempty"`
+	SecretValue []byte               `json:"secret_value,omitempty"`
 }
 
 func (d *Daemon) listenAgentCLI(ctx context.Context, dir string) error {
@@ -181,6 +193,7 @@ func (d *Daemon) listenAgentCLI(ctx context.Context, dir string) error {
 		_ = writeAgentMsgTool(d.clipTools, d.hookBinary, path)
 		_ = writeAgentPluginTool(d.clipTools, d.hookBinary, path)
 		_ = writeAgentProjectTool(d.clipTools, d.hookBinary, path)
+		_ = writeAgentSecretTool(d.clipTools, d.hookBinary, path)
 	}
 	context.AfterFunc(ctx, func() {
 		_ = ln.Close()
@@ -403,6 +416,54 @@ func (d *Daemon) serveAgentCLI(ctx context.Context, conn net.Conn) {
 		}
 		writeResp(agentCLIResponse{OK: true, Added: &res})
 
+	case "secret_request":
+		s, err := d.peerRunningSession(peer)
+		if err != nil || req.SecretRequest == nil {
+			writeResp(agentCLIResponse{Error: cmpErr(err, "secret_request needs its request")})
+			return
+		}
+		// The request waits for the user: a mako-secret that hangs up
+		// withdraws it.
+		go func() {
+			_, _ = io.Copy(io.Discard, conn)
+			cancel()
+		}()
+		out, err := d.requestSecret(reqCtx, s, *req.SecretRequest)
+		if err != nil {
+			writeResp(agentCLIResponse{Error: err.Error()})
+			return
+		}
+		writeResp(agentCLIResponse{OK: true, Secret: &out})
+
+	case "secret_get":
+		if _, err := d.peerRunningSession(peer); err != nil {
+			writeResp(agentCLIResponse{Error: err.Error()})
+			return
+		}
+		value, err := d.secrets.take(peer.id, req.SecretID)
+		if err != nil {
+			writeResp(agentCLIResponse{Error: err.Error()})
+			return
+		}
+		writeResp(agentCLIResponse{OK: true, SecretValue: value})
+		clear(value)
+
+	case "secret_drop":
+		if !d.secrets.drop(peer.id, req.SecretID) {
+			writeResp(agentCLIResponse{Error: errSecretGone.Error()})
+			return
+		}
+		writeResp(agentCLIResponse{OK: true})
+
+	case "mcp_exec":
+		spec, err := d.mcpExec(reqCtx, peer, req.Server)
+		if err != nil {
+			d.log.Warn("mcp: launcher refused", "session", peer.id, "server", req.Server, "err", err)
+			writeResp(agentCLIResponse{Error: err.Error()})
+			return
+		}
+		writeResp(agentCLIResponse{OK: true, Exec: spec})
+
 	default:
 		writeResp(agentCLIResponse{Error: fmt.Sprintf("unknown op %q", req.Op)})
 	}
@@ -580,4 +641,12 @@ func (d *Daemon) cliWait(ctx context.Context, peer *agentPeer, req agentCLIReque
 			return agentCLIResponse{Error: ctx.Err().Error()}
 		}
 	}
+}
+
+// cmpErr is err's message, or else msg.
+func cmpErr(err error, msg string) string {
+	if err != nil {
+		return err.Error()
+	}
+	return msg
 }

@@ -77,6 +77,16 @@ fun SessionInfo.plans(): Boolean = hasApproval() && approval.kind == KIND_EXIT_P
 /** The kind of call that puts a plan to the user, as Approval.kind names it. */
 const val KIND_EXIT_PLAN = "exit_plan"
 
+/**
+ * The kind of approval that asks the user for a secret (protocol.ToolSecret,
+ * revision 62): answered only by typing it into its card, sealed, never
+ * allowed blind from a notification or a list, nor left to the terminal.
+ */
+const val KIND_SECRET = "secret"
+
+/** Whether the session's approval asks for a secret, typed into its card. */
+fun SessionInfo.wantsSecret(): Boolean = hasApproval() && approval.kind == KIND_SECRET
+
 /** What a session is called: its name, else its title, else its agent. */
 fun SessionInfo.label(): String = name.ifEmpty { title.ifEmpty { agent } }.trimStart('✳', '◐', '◑', '◒', '◓', ' ')
 

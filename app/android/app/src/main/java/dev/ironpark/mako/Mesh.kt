@@ -4,7 +4,9 @@ import android.content.Context
 import android.os.Build
 import android.util.Log
 import dev.ironpark.mako.core.mobile.Mobile
+import com.google.protobuf.ByteString
 import dev.ironpark.mako.net.Daemon
+import dev.ironpark.mako.net.SecretSeal
 import dev.ironpark.mako.v2.Access
 import dev.ironpark.mako.v2.AccessInfo
 import dev.ironpark.mako.v2.AccountUsage
@@ -378,6 +380,34 @@ class Mesh(
         refreshSessions()
     }
 
+    /**
+     * Answers the secret the approval of s asks for with secret, sealed to
+     * the approval's one-time key so that only the session's daemon opens
+     * it (docs/protocol.md, Secrets). Unlike other answers, it waits for the
+     * node's reply: a refusal throws, and the card keeps what was typed.
+     * The caller clears secret once this returns.
+     */
+    suspend fun answerSecret(s: SessionInfo, secret: ByteArray) {
+        val a = s.approval
+        val sealed = withContext(Dispatchers.Default) {
+            SecretSeal.seal(a.secretPub.toByteArray(), s.id, a.id, secret)
+        }
+        try {
+            daemon.answer(
+                AnswerApproval.newBuilder()
+                    .setNodeId(s.nodeId)
+                    .setSessionId(s.id)
+                    .setApprovalId(a.id)
+                    .setDecision("allow")
+                    .setSecret(ByteString.copyFrom(sealed))
+                    .build()
+            )
+        } finally {
+            sealed.fill(0)
+        }
+        refreshSessions()
+    }
+
     /** Sets the session's agent's permission mode, model, effort, or fast mode. */
     suspend fun configure(
         s: SessionInfo,
@@ -505,6 +535,9 @@ class Mesh(
         )
         refreshSessions()
     }
+
+    /** Whether node asks for secrets with a card, sealed to its key (revision 62). */
+    fun supportsSecrets(node: String): Boolean = revision(node) >= REVISION_SECRET_PROMPT
 
     /** Whether node takes send, typing into its sessions without an attach. */
     fun canSend(node: String): Boolean = revision(node) >= REVISION_SEND
@@ -790,6 +823,9 @@ class Mesh(
 
         /** Side questions (/btw) without interrupting turns (protocol.RevisionSideQuestion). */
         const val REVISION_SIDE_QUESTION = 59L
+
+        /** Secrets an agent asks for, typed into a card and sealed to its daemon (protocol.RevisionSecretPrompt). */
+        const val REVISION_SECRET_PROMPT = 62L
 
         /** How a node's link stands, as Node.link says (protocol.Link*). */
         const val LINK_LINKING = "linking"

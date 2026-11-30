@@ -82,10 +82,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.google.protobuf.ByteString
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
 import dev.ironpark.mako.net.HostFrame
+import dev.ironpark.mako.net.SecretSeal
 import dev.ironpark.mako.net.applyHostEvent
 import dev.ironpark.mako.net.applyHostSubscribed
 import dev.ironpark.mako.term.TermSession
@@ -366,6 +368,12 @@ internal fun SessionScreen(
     }
     val act = actor()
 
+    // Secrets typed and not yet sent, in memory alone: kept across a
+    // rotation, never in saved state, dropped once their approval is gone.
+    val secretDrafts = viewModel { SecretDrafts() }
+    LaunchedEffect(sessions) { secretDrafts.retain(sessions) }
+    val secretTooLong = stringResource(R.string.secret_too_long)
+
     // Preserve last dialog/approval/auth-error snapshot so cardExit collapses smoothly instead of snapping empty.
     var lastAuthError by remember(node, id) { mutableStateOf<AuthError?>(null) }
     if (session != null && session.hasAuthError()) lastAuthError = session.authError
@@ -553,6 +561,24 @@ internal fun SessionScreen(
                             }
                         }
                         when {
+                            active.wantsSecret() -> {
+                                val draft = secretDrafts.of(active, keep = showApproval)
+                                SecretPromptCard(
+                                    active, draft,
+                                    canSeal = active.approval.secretPub.size() == SecretSeal.PUB_LEN,
+                                    nodeName = mesh.nodeName(active.nodeId),
+                                    onSend = {
+                                        if (showApproval) {
+                                            secretDrafts.submit(session, secretTooLong) { secret -> mesh.answerSecret(session, secret) }
+                                        }
+                                    },
+                                    onDeny = {
+                                        if (showApproval) {
+                                            secretDrafts.deny(session) { mesh.answer(session, "deny") }
+                                        }
+                                    },
+                                )
+                            }
                             active.asks() -> QuestionCard(
                                 active.approval.questionsList,
                                 onAnswer = { if (showApproval) form = true },

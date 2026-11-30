@@ -27,7 +27,11 @@ type ListSessions struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// approvals says the asker shows approvals, so an agent asking for one
 	// may wait for its answer.
-	Approvals     bool `protobuf:"varint,1,opt,name=approvals,proto3" json:"approvals,omitempty"`
+	Approvals bool `protobuf:"varint,1,opt,name=approvals,proto3" json:"approvals,omitempty"`
+	// secrets says the asker, which shows approvals, also takes the secrets
+	// agents ask for (Approval.kind "secret"): it draws the card and seals
+	// the answer to Approval.secret_pub (revision 62).
+	Secrets       bool `protobuf:"varint,2,opt,name=secrets,proto3" json:"secrets,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -65,6 +69,13 @@ func (*ListSessions) Descriptor() ([]byte, []int) {
 func (x *ListSessions) GetApprovals() bool {
 	if x != nil {
 		return x.Approvals
+	}
+	return false
+}
+
+func (x *ListSessions) GetSecrets() bool {
+	if x != nil {
+		return x.Secrets
 	}
 	return false
 }
@@ -1637,7 +1648,12 @@ type Approval struct {
 	// options are ways to allow the call besides once, as the agent offers
 	// them, chosen by AnswerApproval.option; a plan put to the user
 	// (kind "exit_plan") is allowed by one of them.
-	Options       []*ApprovalOption `protobuf:"bytes,8,rep,name=options,proto3" json:"options,omitempty"`
+	Options []*ApprovalOption `protobuf:"bytes,8,rep,name=options,proto3" json:"options,omitempty"`
+	// secret_pub is, for a secret an agent asks for (kind "secret"), the
+	// one-time P-256 public key the session's daemon made for this request,
+	// 65 bytes uncompressed: the answer's secret is sealed to it, so that
+	// only that daemon reads it, whichever nodes relay it (revision 62).
+	SecretPub     []byte `protobuf:"bytes,9,opt,name=secret_pub,json=secretPub,proto3" json:"secret_pub,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1724,6 +1740,13 @@ func (x *Approval) GetKind() string {
 func (x *Approval) GetOptions() []*ApprovalOption {
 	if x != nil {
 		return x.Options
+	}
+	return nil
+}
+
+func (x *Approval) GetSecretPub() []byte {
+	if x != nil {
+		return x.SecretPub
 	}
 	return nil
 }
@@ -2275,7 +2298,18 @@ type AnswerApproval struct {
 	Answers []*QuestionAnswer `protobuf:"bytes,6,rep,name=answers,proto3" json:"answers,omitempty"`
 	// option is the id of the approval's option allow chooses; "" allows
 	// the call once.
-	Option        string `protobuf:"bytes,7,opt,name=option,proto3" json:"option,omitempty"`
+	Option string `protobuf:"bytes,7,opt,name=option,proto3" json:"option,omitempty"`
+	// secret answers a secret's approval (kind "secret") with allow: the
+	// secret sealed to Approval.secret_pub, as docs/protocol.md says. Never
+	// the secret itself; a deny or another kind leaves it empty
+	// (revision 62).
+	Secret []byte `protobuf:"bytes,8,opt,name=secret,proto3" json:"secret,omitempty"`
+	// external marks an answer from an external front-end (such as AHP),
+	// set by the daemon that passes it on to the session's node: that node
+	// refuses it for what only a Mako window answers (a secret, a template,
+	// structured questions) as it does an external front-end's own. A
+	// front-end that sets it only holds itself to that (revision 62).
+	External      bool `protobuf:"varint,9,opt,name=external,proto3" json:"external,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2357,6 +2391,20 @@ func (x *AnswerApproval) GetOption() string {
 		return x.Option
 	}
 	return ""
+}
+
+func (x *AnswerApproval) GetSecret() []byte {
+	if x != nil {
+		return x.Secret
+	}
+	return nil
+}
+
+func (x *AnswerApproval) GetExternal() bool {
+	if x != nil {
+		return x.External
+	}
+	return false
 }
 
 // AnswerQuestion answers the questions a session's agent shows in its
@@ -4160,9 +4208,10 @@ var File_mako_v2_session_proto protoreflect.FileDescriptor
 
 const file_mako_v2_session_proto_rawDesc = "" +
 	"\n" +
-	"\x15mako/v2/session.proto\x12\amako.v2\x1a\x1fgoogle/protobuf/timestamp.proto\",\n" +
+	"\x15mako/v2/session.proto\x12\amako.v2\x1a\x1fgoogle/protobuf/timestamp.proto\"F\n" +
 	"\fListSessions\x12\x1c\n" +
-	"\tapprovals\x18\x01 \x01(\bR\tapprovals\"<\n" +
+	"\tapprovals\x18\x01 \x01(\bR\tapprovals\x12\x18\n" +
+	"\asecrets\x18\x02 \x01(\bR\asecrets\"<\n" +
 	"\bSessions\x120\n" +
 	"\bsessions\x18\x01 \x03(\v2\x14.mako.v2.SessionInfoR\bsessions\"\x86\x04\n" +
 	"\vOpenSession\x12\x17\n" +
@@ -4318,7 +4367,7 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\x06output\x18\n" +
 	" \x01(\tR\x06outputB\f\n" +
 	"\n" +
-	"_exit_code\"\x86\x02\n" +
+	"_exit_code\"\xa5\x02\n" +
 	"\bApproval\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04tool\x18\x02 \x01(\tR\x04tool\x12\x16\n" +
@@ -4327,7 +4376,9 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\x05since\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\x12/\n" +
 	"\tquestions\x18\x06 \x03(\v2\x11.mako.v2.QuestionR\tquestions\x12\x12\n" +
 	"\x04kind\x18\a \x01(\tR\x04kind\x121\n" +
-	"\aoptions\x18\b \x03(\v2\x17.mako.v2.ApprovalOptionR\aoptions\"J\n" +
+	"\aoptions\x18\b \x03(\v2\x17.mako.v2.ApprovalOptionR\aoptions\x12\x1d\n" +
+	"\n" +
+	"secret_pub\x18\t \x01(\fR\tsecretPub\"J\n" +
 	"\x0eApprovalOption\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04mode\x18\x02 \x01(\tR\x04mode\x12\x14\n" +
@@ -4365,7 +4416,7 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x10\n" +
-	"\x03seq\x18\x03 \x01(\x04R\x03seq\"\xea\x01\n" +
+	"\x03seq\x18\x03 \x01(\x04R\x03seq\"\xa3\x02\n" +
 	"\x0eAnswerApproval\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +
@@ -4375,7 +4426,9 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\bdecision\x18\x04 \x01(\tR\bdecision\x12\x18\n" +
 	"\amessage\x18\x05 \x01(\tR\amessage\x121\n" +
 	"\aanswers\x18\x06 \x03(\v2\x17.mako.v2.QuestionAnswerR\aanswers\x12\x16\n" +
-	"\x06option\x18\a \x01(\tR\x06option\"\xac\x01\n" +
+	"\x06option\x18\a \x01(\tR\x06option\x12\x1b\n" +
+	"\x06secret\x18\b \x01(\fB\x03\x80\x01\x01R\x06secret\x12\x1a\n" +
+	"\bexternal\x18\t \x01(\bR\bexternal\"\xac\x01\n" +
 	"\x0eAnswerQuestion\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +

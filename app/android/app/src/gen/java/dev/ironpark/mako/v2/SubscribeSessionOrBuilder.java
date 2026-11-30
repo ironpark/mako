@@ -113,4 +113,16 @@ public interface SubscribeSessionOrBuilder extends
    * @return The external.
    */
   boolean getExternal();
+
+  /**
+   * <pre>
+   * secrets says the front-end, showing approvals, also takes the secrets
+   * the session's agent asks for (Approval.kind "secret"): it draws the
+   * card and seals the answer to Approval.secret_pub (revision 62).
+   * </pre>
+   *
+   * <code>bool secrets = 8 [json_name = "secrets"];</code>
+   * @return The secrets.
+   */
+  boolean getSecrets();
 }

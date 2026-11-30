@@ -27,6 +27,11 @@ import (
 // ID is the approval's.
 const approvalPrefix = "approval:"
 
+// secretPrefix marks the tool call that says the session waits for a
+// secret given in a Mako window: the rest of the ID is the approval's. It
+// is shown running, with nothing to confirm, and answers nothing.
+const secretPrefix = "secret:"
+
 // resultMax bounds the result of a tool call sent.
 const resultMax = 8 << 10
 
@@ -38,6 +43,12 @@ const clientTurnWait = 20 * time.Second
 // HostEvent_Info moves the agent out of work so a trailing HostEvent_Chat
 // flushing final assistant text or tool results is not dropped.
 const defaultTurnEndGrace = 250 * time.Millisecond
+
+// defaultSecretAnswerWait is how long a secret notice whose request left
+// the session's info stays open, live, for the host's event of the
+// answer, which may follow the info: the notice then says what the user
+// did rather than that the request ended.
+const defaultSecretAnswerWait = time.Second
 
 type mirror struct {
 	b             *Bridge
@@ -53,8 +64,9 @@ type mirror struct {
 	cancel context.CancelFunc
 
 	// Overridable timings for tests; zero uses package defaults.
-	turnEndGrace time.Duration
-	pendingWait  time.Duration
+	turnEndGrace     time.Duration
+	pendingWait      time.Duration
+	secretAnswerWait time.Duration
 
 	mu      sync.Mutex
 	stopped bool
@@ -85,8 +97,16 @@ type mirror struct {
 	approvalTurn     string
 	approvalClosed   bool
 	approvalDecision string
-	title            string
-	n                int
+	// secret is the secret request shown as a notice, a running tool call
+	// with nothing to confirm: a secret is given in a Mako window alone.
+	secret         string
+	secretTurn     string
+	secretDecision string
+	// secretTimer closes the notice of a request gone from the info whose
+	// answer did not come (secretAnswerWait).
+	secretTimer *time.Timer
+	title       string
+	n           int
 	// approvals is whether the session's host is followed as showing its
 	// approvals: while an AHP client is active on the session, so they
 	// wait for it rather than going to the agent's terminal. restart
@@ -149,6 +169,13 @@ func (m *mirror) endGrace() time.Duration {
 	return defaultTurnEndGrace
 }
 
+func (m *mirror) secretWait() time.Duration {
+	if m.secretAnswerWait > 0 {
+		return m.secretAnswerWait
+	}
+	return defaultSecretAnswerWait
+}
+
 func (m *mirror) clientWait() time.Duration {
 	if m.pendingWait > 0 {
 		return m.pendingWait
@@ -167,6 +194,7 @@ func (m *mirror) stop() {
 		m.pendingTimer.Stop()
 		m.pendingTimer = nil
 	}
+	m.stopSecretTimerLocked()
 	if m.draftCancel != nil {
 		m.draftCancel()
 		m.draftCancel = nil
@@ -301,13 +329,14 @@ func atWork(info *protocol.SessionInfo) bool {
 
 // mirrorableApproval reports whether a can be answered with AHP's binary
 // tool-call confirmation (allow/deny). Layout changes are local-window-only,
-// template saves require a Mako window to write the file, and questions need
-// structured answers.
+// template saves require a Mako window to write the file, questions need
+// structured answers, and a secret is sealed in a Mako window to the
+// request's key.
 func mirrorableApproval(a *protocol.Approval) bool {
 	if a == nil || a.GetId() == "" {
 		return false
 	}
-	if len(a.GetQuestions()) > 0 {
+	if len(a.GetQuestions()) > 0 || secretApproval(a) {
 		return false
 	}
 	switch a.GetKind() {
@@ -315,6 +344,15 @@ func mirrorableApproval(a *protocol.Approval) bool {
 		return false
 	}
 	return true
+}
+
+// secretApproval reports whether a asks the user for a secret: its kind
+// says so, or it carries the key a secret is sealed to.
+func secretApproval(a *protocol.Approval) bool {
+	if a == nil || a.GetId() == "" {
+		return false
+	}
+	return a.GetKind() == protocol.ToolSecret || len(a.GetSecretPub()) > 0
 }
 
 // apply brings the AHP session to snapshot st synchronously.
@@ -330,8 +368,13 @@ func (m *mirror) applyEvent(st *protocol.HostState, ev *protocol.HostEvent) {
 	if m.stopped {
 		return
 	}
-	if aa := ev.GetApprovalAnswered(); aa != nil && aa.GetApprovalId() != "" && aa.GetApprovalId() == m.approval {
-		m.approvalDecision = aa.GetDecision()
+	if aa := ev.GetApprovalAnswered(); aa != nil && aa.GetApprovalId() != "" {
+		switch aa.GetApprovalId() {
+		case m.approval:
+			m.approvalDecision = aa.GetDecision()
+		case m.secret:
+			m.secretDecision = aa.GetDecision()
+		}
 	}
 	info := st.GetInfo()
 	if t := title(info); info != nil && t != m.title {
@@ -352,7 +395,7 @@ func (m *mirror) applyEvent(st *protocol.HostState, ev *protocol.HostEvent) {
 
 	working := atWork(info)
 	m.working = working
-	m.syncApprovalLocked(info.GetApproval())
+	m.syncApprovalLocked(info.GetApproval(), ev != nil)
 
 	if working {
 		m.stopEndTimerLocked()
@@ -362,12 +405,16 @@ func (m *mirror) applyEvent(st *protocol.HostState, ev *protocol.HostEvent) {
 			m.endTurnLocked(m.active)
 		} else {
 			// Live event: keep m.active open briefly so a trailing
-			// HostEvent_Chat flushing final text/tool results is not dropped.
+			// HostEvent_Chat flushing final text/tool results is not dropped,
+			// and do not preempt a pending secret-answer wait (secretTimer).
 			delay := m.endGrace()
 			if hasOpenTools(m.active) {
 				delay *= 2
 			}
-			if _, isChat := ev.GetBody().(*protocol.HostEvent_Chat); isChat && !hasOpenTools(m.active) {
+			if m.secretTimer != nil {
+				delay = max(delay, m.secretWait())
+			}
+			if _, isChat := ev.GetBody().(*protocol.HostEvent_Chat); isChat && !hasOpenTools(m.active) && m.secretTimer == nil {
 				// Chat already arrived while idle and no pending tools remain;
 				// shorten the grace window to finish promptly.
 				m.resetEndTimerLocked(delay / 2)
@@ -619,6 +666,9 @@ func (m *mirror) expirePendingLocked() {
 	if m.approvalTurn == id {
 		m.closeApprovalLocked()
 	}
+	if m.secretTurn == id {
+		m.closeSecretLocked()
+	}
 	_ = m.dispatch(ahptypes.StateAction{Value: &ahptypes.ChatTurnCompleteAction{TurnId: id}})
 }
 
@@ -674,6 +724,9 @@ func (m *mirror) endTurnLocked(t *mTurn) {
 	m.stopEndTimerLocked()
 	if m.approvalTurn == t.id {
 		m.closeApprovalLocked()
+	}
+	if m.secretTurn == t.id {
+		m.closeSecretLocked()
 	}
 	for i := range t.parts {
 		if p := &t.parts[i]; p.tool && !p.closed {
@@ -780,8 +833,14 @@ func (m *mirror) completeToolLocked(t *mTurn, p *mPart, msg *protocol.ChatMessag
 
 // syncApprovalLocked shows a mirrorable approval as a tool call waiting for a
 // client's confirmation, and closes the one shown once it was answered or
-// withdrawn.
-func (m *mirror) syncApprovalLocked(a *protocol.Approval) {
+// withdrawn. A secret request is shown as a notice instead; live says
+// the state came with an event, not as a whole snapshot.
+func (m *mirror) syncApprovalLocked(a *protocol.Approval, live bool) {
+	if secretApproval(a) {
+		m.syncSecretLocked(a, live)
+	} else {
+		m.syncSecretLocked(nil, live)
+	}
 	if !mirrorableApproval(a) {
 		a = nil
 	}
@@ -791,15 +850,7 @@ func (m *mirror) syncApprovalLocked(a *protocol.Approval) {
 	if a == nil || a.GetId() == m.approval {
 		return
 	}
-	var turnID string
-	switch {
-	case m.active != nil:
-		turnID = m.active.id
-	case m.pending != nil:
-		turnID = m.pending.ID
-	default:
-		turnID = m.startSyntheticTurnLocked(a).id
-	}
+	turnID := m.approvalTurnLocked(a)
 	id := approvalPrefix + a.GetId()
 	m.approval, m.approvalTurn, m.approvalClosed, m.approvalDecision = a.GetId(), turnID, false, ""
 	_ = m.dispatch(ahptypes.StateAction{Value: &ahptypes.ChatToolCallStartAction{TurnId: turnID, ToolCallId: id, ToolName: a.GetTool(), DisplayName: a.GetTool()}})
@@ -813,6 +864,103 @@ func (m *mirror) syncApprovalLocked(a *protocol.Approval) {
 	title := ahptypes.NewStringOrMarkdownPlain("Allow " + a.GetTool() + "?")
 	ready.ConfirmationTitle = &title
 	_ = m.dispatch(ahptypes.StateAction{Value: ready})
+}
+
+// approvalTurnLocked is the turn approval a is shown in: the active one, a
+// client's waiting for its message, or one started for it.
+func (m *mirror) approvalTurnLocked(a *protocol.Approval) string {
+	switch {
+	case m.active != nil:
+		return m.active.id
+	case m.pending != nil:
+		return m.pending.ID
+	default:
+		return m.startSyntheticTurnLocked(a).id
+	}
+}
+
+// syncSecretLocked shows secret request a as a notice: a tool call already
+// running, with nothing to confirm, that says the secret is given in the
+// Mako app. Neither the request's input (its prompt, its environment
+// variable, the session's metadata) nor its key goes with it: an AHP client
+// cannot seal a secret, and the daemon refuses its answer. The notice
+// completes once the request was answered or withdrawn: a request gone
+// from a live state with no answer seen waits a moment for the host's
+// event of it, which the info may come before.
+func (m *mirror) syncSecretLocked(a *protocol.Approval, live bool) {
+	if m.secret != "" && a.GetId() != m.secret {
+		if a == nil && live && m.secretDecision == "" {
+			m.awaitSecretAnswerLocked()
+		} else {
+			m.closeSecretLocked()
+		}
+	}
+	if a == nil || a.GetId() == m.secret {
+		return
+	}
+	turnID := m.approvalTurnLocked(a)
+	id := secretPrefix + a.GetId()
+	m.secret, m.secretTurn, m.secretDecision = a.GetId(), turnID, ""
+	tool := strings.TrimSpace(a.GetTool())
+	if tool == "" {
+		tool = "request_secret"
+	}
+	label := "Waiting for a secret: give or decline it in the Mako app"
+	if name := firstLine(a.GetDetail()); name != "" {
+		label = fmt.Sprintf("Waiting for the secret %q: give or decline it in the Mako app", name)
+	}
+	confirmed := ahptypes.ToolCallConfirmationReasonNotNeeded
+	_ = m.dispatch(ahptypes.StateAction{Value: &ahptypes.ChatToolCallStartAction{TurnId: turnID, ToolCallId: id, ToolName: tool, DisplayName: tool}})
+	_ = m.dispatch(ahptypes.StateAction{Value: &ahptypes.ChatToolCallReadyAction{
+		TurnId: turnID, ToolCallId: id,
+		InvocationMessage: ahptypes.NewStringOrMarkdownPlain(label),
+		Confirmed:         &confirmed,
+	}})
+}
+
+// awaitSecretAnswerLocked closes the secret notice shown after
+// secretWait, unless the answer's event closes it first.
+func (m *mirror) awaitSecretAnswerLocked() {
+	if m.secretTimer != nil {
+		return
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(m.secretWait(), func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.stopped || m.secretTimer != timer {
+			return
+		}
+		m.closeSecretLocked()
+	})
+	m.secretTimer = timer
+}
+
+func (m *mirror) stopSecretTimerLocked() {
+	if m.secretTimer != nil {
+		m.secretTimer.Stop()
+		m.secretTimer = nil
+	}
+}
+
+// closeSecretLocked completes the secret notice shown, as the request was
+// answered in a Mako window, or withdrawn.
+func (m *mirror) closeSecretLocked() {
+	m.stopSecretTimerLocked()
+	if m.secret == "" {
+		return
+	}
+	id := secretPrefix + m.secret
+	turnID, decision := m.secretTurn, m.secretDecision
+	m.secret, m.secretTurn, m.secretDecision = "", "", ""
+	result := ahptypes.ToolCallResult{PastTenseMessage: ahptypes.NewStringOrMarkdownPlain("Secret request ended")}
+	switch decision {
+	case protocol.DecisionAllow:
+		result = ahptypes.ToolCallResult{Success: true, PastTenseMessage: ahptypes.NewStringOrMarkdownPlain("Secret given in the Mako app")}
+	case protocol.DecisionDeny:
+		result.PastTenseMessage = ahptypes.NewStringOrMarkdownPlain("Secret declined in the Mako app")
+	}
+	_ = m.dispatch(ahptypes.StateAction{Value: &ahptypes.ChatToolCallCompleteAction{TurnId: turnID, ToolCallId: id, Result: result}})
 }
 
 // closeApprovalLocked transitions the mirrored approval to completed (only when
@@ -933,6 +1081,10 @@ func (m *mirror) turnEnded(id string) {
 	}
 	if m.approvalTurn == id {
 		m.approval, m.approvalTurn, m.approvalClosed, m.approvalDecision = "", "", false, ""
+	}
+	if m.secretTurn == id {
+		m.stopSecretTimerLocked()
+		m.secret, m.secretTurn, m.secretDecision = "", "", ""
 	}
 }
 

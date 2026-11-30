@@ -320,6 +320,11 @@ func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*s
 			prompt = fmt.Sprintf("[Mako project task: parent session %s.]\n\n%s", parent, prompt)
 		}
 	}
+	if (len(req.GetArgs()) > 0 || req.Yolo != nil || req.GetModel() != "" || req.GetEffort() != "") && (hopsOf(ctx) > 0 || peerOf(ctx) != "") {
+		// Another node's arguments or flag-injecting overrides, which the
+		// grant of the configured command does not cover (resolveLaunchSecrets).
+		ctx = withPeerLaunchArgs(ctx)
+	}
 	s, err := d.startSessionAs(ctx, newSessionID(), req, parent)
 	if err != nil {
 		return nil, err
@@ -478,11 +483,12 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 		}
 		maps.Copy(env, lent)
 	}
+	configured := d.agents()
 	launch, err := agentspec.ResolveWith(req.GetAgent(), req.GetProfile(), req.GetArgs(), env, agentspec.ResolveOptions{
 		Model:  req.GetModel(),
 		Effort: req.GetEffort(),
 		Yolo:   req.Yolo,
-	}, d.agents())
+	}, configured)
 	if err != nil {
 		return nil, err
 	}
@@ -631,6 +637,14 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 		if pinnedRemote == nil {
 			pinnedRemote = &remote
 		}
+	}
+
+	// The configuration's secret references are read here, as the process
+	// is about to start, and not where a launch is only checked; the
+	// request's own variables keep what they say. Reuse the same configured
+	// snapshot that ResolveWith used to avoid TOCTOU with config reloads.
+	if err := d.resolveLaunchSecretsWith(ctx, req.GetAgent(), req.GetProfile(), env, configured, &launch); err != nil {
+		return nil, err
 	}
 
 	// Populate standard Mako session environment variables for all agent runs.
@@ -1085,6 +1099,7 @@ func (d *Daemon) sleepSession(id string) (*protocol.SessionInfo, error) {
 	d.sessionMu.Unlock()
 
 	_ = s.Close()
+	d.endSessionSecrets(id)
 	d.live.forget(id)
 	d.log.Info("session asleep", "id", id, "agent", info.GetAgent())
 	return proto.CloneOf(next.Info), nil
@@ -1130,6 +1145,7 @@ func (d *Daemon) resumeSession(ctx context.Context, id string) (*session.Session
 		d.sessions.remove(id)
 		d.sessionMu.Unlock()
 		_ = s.Close()
+		d.endSessionSecrets(id)
 		d.live.forget(id)
 		entry = next
 		transitionedToStopped = true

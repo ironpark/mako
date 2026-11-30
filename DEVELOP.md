@@ -214,6 +214,32 @@ An abandoned hook withdraws its request and returns to idle. A newer turn
 or approval supersedes the old request, whose eventual cleanup cannot
 replace the newer state.
 
+A secret an agent asks for (`request_secret`, `mako-secret`;
+`internal/daemon/agent_secrets.go`) is an approval of kind `secret` the
+daemon holds itself, as a template's is. It is shown only while a front-end
+that says it takes secrets (`secrets` on its watch, listing or
+subscription, revision 62) watches, waits for an approval the session
+already holds, and carries a P-256 key made for the request: the window
+answers with the secret sealed to it (`internal/secretseal`), and an answer
+that does not open is refused without closing the card. The daemon keeps
+the secret in memory for the session (`sessionSecrets`), wiped when it
+expires, is used once, or the session closes, restarts or hands off, and
+`mako-secret exec`, run by the agent in its session, reads it on
+`agent-cli.sock` and starts the command itself, masking the secret in the
+command's output (`agent_secret_cli.go`). `--askpass` gives the command
+an askpass that sends its prompt to the run's socket, which decides what
+it asks for where the secret is: a user name is answered with
+`--askpass-user` or refused, never with the secret, and a yes/no question
+refused (`askpassPromptKind`). It also empties git's `credential.helper`
+through `GIT_CONFIG_COUNT` (`withoutGitCredentialHelpers`), so that git
+does not hand the secret it got in to osxkeychain or `store` to keep. Go's protobuf ignores `debug_redact`, so
+`AnswerApproval.secret` prints as any field: the daemon logs no request
+(`TestAnswerApprovalSecretNotLogged`). The desktop's card
+(`internal/gui/secretapproval.go`) shows what the daemon says of who asks
+apart from the agent's own words, takes the secret in a hidden field, and
+stays until the daemon took it; the terminal bar, the inbox and the
+keyboard only send the user to it or decline.
+
 ### Chat and conversations
 
 Chat reads Claude's and Codex's native JSONL logs on the session's node
@@ -302,6 +328,41 @@ missing what it needs is left out, with the reason in the daemon's log.
 
 Claude gets the servers in an `--mcp-config` file under `run/`, removed when
 the session ends; Codex gets them as `-c mcp_servers.…` overrides.
+
+An env value of an agent, a profile, the shell or a server's `command.env`
+may be an external secret reference, `op://…` or `keychain://<service>/<account>`
+(`internal/secretref`), matched as a whole value. A server with one reaches
+the agent as the launcher `<hook binary> agent-mcp-exec <agent-cli.sock> <id>`
+(`internal/daemon/secret_refs.go`): the launcher authenticates with the
+session's token file, the daemon reads the references then, and the launcher
+execs the server, so no command line or configuration file holds a secret.
+An agent's own references are read where its process starts (a session, a
+one-shot), never in `agentspec.ResolveWith`. `<configDir>/secret-grants.json`
+binds each consumer to a digest of its command, flags and references; a
+command a peer's agent sync changed reads none until the user approves it,
+in `mako secrets approve` or on the desktop's Settings › Agents
+(`internal/gui/secretgrants.go`), or edits the command locally: saving it
+unchanged grants nothing. Both list `config.HeldSecretConsumers`, each
+with its command, flags and variable names but never its references
+(each word quoted as needed and every line break or control escaped,
+`CommandLine` and `protocol.PrintableLine`, so the line read is the argv
+approved), and approve with `Grants.ApproveHeld`, which grants only the digest shown and
+refuses with `ErrChanged` one a later sync changed while the user read it.
+The window reads and writes the grants file in its own configuration
+directory, never through the daemon, and no protocol message approves: a
+peer or a remote front end cannot reach an approval, and Android has none,
+the grants being each node's own. Each
+change of the file holds `secret-grants.json.lock`, so the daemon, the
+window and the CLI lose none of each other's. A launch whose request sets
+a variable that has the program load other code (`NODE_OPTIONS`,
+`LD_*`, `DYLD_*`, `PYTHONPATH`, `PATH`…), or that another node asked for
+with arguments of its own, reads none either; what is typed into a
+session is its user's, and a node that may open a shell here may type
+into it. The launcher's request is the session token's, which the agent
+holds as well: an agent's own processes can have its MCP servers'
+secrets read, and the daemon reads them for a session's server five
+times a minute at most, logging each. A reference in a server's
+`settings` leaves the server out.
 
 ### Plugins
 

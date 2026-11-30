@@ -545,7 +545,9 @@ func agentSettings(m *model) ggui.Widget {
 	})
 
 	return listPage(T("Agents"), T("The programs a session can start on this node, the flags and environment each starts with, and profiles: named variations of an agent, such as claude on another model or account. A session picks one as agent:profile. Changes apply to the next session started."),
-		isolateHomeCard(m),
+		// What waits for approval goes first, a gap of its own under it,
+		// so that the page keeps its spacing while nothing does.
+		widget.Column(heldSecretsCard(m), isolateHomeCard(m)).Stretch(),
 		builtinMCPCard(m),
 		agentSyncCard(m),
 		agents,

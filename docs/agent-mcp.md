@@ -198,6 +198,77 @@ for the built-in. With no window watching, the tool is refused at once,
 and it gives up after 10 minutes without an answer. Nothing is saved
 without the user.
 
+## Secrets
+
+When a command needs a password, an API token, a pairing code or a `sudo`
+password, do not ask the user for it in chat, where it would stay in the
+conversation. Ask for it out of band, and hand it to the command without
+seeing it.
+
+| Tool | Arguments | Result |
+| --- | --- | --- |
+| `request_secret` | `name`, optional `prompt`, `env`, `ttl_seconds`, `single_use` | The secret's `id`, the `env` hint, `expires_at` (RFC 3339), `single_use` and `usage`, how to use it. Never the secret. |
+
+`name` says what the secret is, as "GitHub token", at most 64 characters;
+`prompt` why you need it, at most 512 bytes. Control characters, and the
+characters that turn the direction of text, are taken out. `env` names the
+variable the command reads it from, if any: letters, digits and `_`, not
+one that changes how programs run or whose they are (`PATH`, `HOME`,
+`USER`, `SHELL`, `TMPDIR`, `LD_*`, `DYLD_*`, `SSH_*`, `GIT_SSH*`,
+`SUDO_*`, `MAKO_*`, `AGENT_MAKO_*` and the like). Mako holds the secret
+for `ttl_seconds`, 300 by default and at most 1800, and a `single_use` one
+until one command reads it.
+
+The user is asked in the mako window, as an approval on your session: a
+card that shows the node, session, agent, project and how long the secret
+is kept as mako knows them, apart from your name and prompt, and a masked
+field. The secret is sealed to your session's daemon in the window, so no
+other node reads it on the way, and the daemon keeps it in memory only,
+never on disk, for your session alone, until it expires, is used once, is
+dropped, or the session ends, restarts or hands off to another agent. With
+no window that takes secrets open (mako 62 or later), the tool is refused
+at once; declined, it returns an error with what the user said, and you
+wait 10 seconds before you ask again. A session asks five times a minute
+at most. An approval your session already shows is answered first. A
+session on a direct SSH node cannot ask.
+
+From a shell, `mako-secret request --name <what> [--prompt <why>] [--env
+<NAME>] [--ttl <seconds>] [--single-use]` asks the same, and prints the
+result as JSON.
+
+### `mako-secret exec`
+
+`mako-secret`, in every session's `PATH` beside `mako-msg`, runs the
+command that needs the secret, in your session (in its sandbox, if it has
+one): it reads the secret from the daemon with your session's token and
+starts the command itself. The secret reaches the command in one of these
+ways, safest first:
+
+```sh
+mako-secret exec --stdin <id> -- gh auth login --with-token
+mako-secret exec --askpass <id> -- sudo -A make install
+mako-secret exec --askpass <id> --askpass-user <name> -- git push
+mako-secret exec --file KUBECONFIG=<id> -- kubectl get pods
+mako-secret exec --env NPM_TOKEN=<id> -- npm publish
+```
+
+| Mode | |
+| --- | --- |
+| `--stdin <id>` | The command's standard input is the secret and a newline (`--no-newline` leaves it off). Nothing else sees it: not `ps`, not the disk. |
+| `--askpass <id>` | `SUDO_ASKPASS`, `GIT_ASKPASS` and `SSH_ASKPASS` (with `SSH_ASKPASS_REQUIRE=force`) name an askpass of mako-secret's that answers each password prompt with the secret, from a socket of this run's alone, with a token made for it, while the command runs. Use `sudo -A`. A prompt for a user name (git's `Username for '…':`, or one that names a user name before any password) is answered with `--askpass-user <name>`, which is not secret, and never with the secret; with no `--askpass-user` it is refused, so git fails rather than send the secret as a user name: give one, or the user name in the URL. A yes/no question, as ssh's of a new host's key, is refused too. git's credential helpers are turned off for the command (an empty `credential.helper`, added to `GIT_CONFIG_COUNT`), so the secret is not kept in the keychain or `~/.git-credentials` when the push succeeds. |
+| `--file NAME=<id>` | `NAME` holds the path of a new file, only yours to read, in a folder of the run's own in the session's `TMPDIR`, holding the secret; the folder is removed when the command ends, also when `mako-secret` is hung up or told to quit (the signal goes to the command first), and what a killed run left goes when the session ends. For tools that read a secret only from a file. |
+| `--env NAME=<id>` | `NAME` holds the secret. Other processes of the user may read a process's environment (on macOS, even from a sandbox), so use it only for a tool that reads its secret nowhere else. |
+
+Modes combine; a secret named twice is read once. The command's standard
+output and error pass through mako-secret, which masks each secret it
+handed on, as it is, trimmed, and in base64 and URL encoding, with
+`[REDACTED]`; one shorter than four bytes is not masked. That keeps a
+secret a command prints by mistake out of your transcript; it does not
+stop a command that changes it before printing it, so never print, store
+or transform a secret. mako-secret exits as the command does.
+
+`mako-secret drop <id>` wipes a secret at once, when you are done with it.
+
 ## Choose a profile by its description
 
 In **Settings ▸ Agents**, add a profile and describe its specialties in

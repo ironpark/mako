@@ -17,6 +17,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import dev.ironpark.mako.ui.label
 import dev.ironpark.mako.ui.plans
+import dev.ironpark.mako.ui.wantsSecret
 import dev.ironpark.mako.v2.Node
 import dev.ironpark.mako.v2.SessionInfo
 import kotlinx.coroutines.Job
@@ -128,16 +129,22 @@ class MeshService : Service() {
 
     /**
      * The approval asked for: allowed or denied from the notice, or, for
-     * questions, opened to be answered in the session.
+     * questions, opened to be answered in the session. A secret is opened to
+     * be typed into its card, never allowed from here.
      */
     private fun approvalNotice(s: SessionInfo): Notification {
         val who = sessionLabel(s)
         val questions = s.approval.questionsList
-        val text = questions.firstOrNull()?.question ?: s.approval.detail
+        val secret = s.wantsSecret()
+        val text = when {
+            secret -> getString(R.string.notice_secret_text, s.approval.detail)
+            else -> questions.firstOrNull()?.question ?: s.approval.detail
+        }
         val notice = NotificationCompat.Builder(this, AGENTS)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(
                 when {
+                    secret -> getString(R.string.notice_secret, who)
                     questions.isNotEmpty() -> getString(R.string.notice_question, who)
                     s.plans() -> getString(R.string.notice_plan, who)
                     else -> getString(R.string.notice_approval, who, s.approval.tool)
@@ -149,10 +156,11 @@ class MeshService : Service() {
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-        // A plan is approved into a mode, which wants it read first.
-        if (questions.isEmpty() && !s.plans()) {
-            notice.addAction(0, getString(R.string.allow), ApprovalReceiver.intent(this, s, "allow"))
-                .addAction(0, getString(R.string.deny), ApprovalReceiver.intent(this, s, "deny"))
+        // A plan is approved into a mode, which wants it read first; a
+        // secret is typed, in its card: noticeDecisions.
+        for (decision in noticeDecisions(s)) {
+            val label = getString(if (decision == "allow") R.string.allow else R.string.deny)
+            notice.addAction(0, label, ApprovalReceiver.intent(this, s, decision))
         }
         return notice.build()
     }
@@ -214,6 +222,18 @@ class MeshService : Service() {
          */
         internal fun needsMulticastLock(foreground: Boolean, nodes: List<Node>): Boolean =
             foreground || nodes.none { it.trustsUs }
+
+        /**
+         * The decisions an approval's notice offers, as its actions: allow
+         * and deny for a call; deny alone for a secret, which is typed in
+         * its card in the session the notice opens; none for questions and
+         * plans, which want answering or reading there first.
+         */
+        internal fun noticeDecisions(s: SessionInfo): List<String> = when {
+            !s.hasApproval() || s.approval.questionsCount > 0 || s.plans() -> emptyList()
+            s.wantsSecret() -> listOf("deny")
+            else -> listOf("allow", "deny")
+        }
 
         fun start(context: Context) {
             ContextCompat.startForegroundService(context, Intent(context, MeshService::class.java))

@@ -341,7 +341,7 @@ that answers on success.
 | Request | Payload | Reply | |
 |---|---|---|---|
 | `list_nodes` | `{}` | `nodes` | The daemon itself, then its peers, each with how the daemon stands with it. |
-| `watch` | `Watch` | `changed`, then more | Turns the stream into a feed: a `changed` at once, then one whenever the mesh's nodes or sessions, or the daemon's access, change, until the front-end closes the stream. With `approvals`, the front-end watches for [approvals](#sessions) meanwhile too; with `layouts`, it shows the window layout changes staged on the daemon (revision 24; see [Layout documents](#layout-documents)). |
+| `watch` | `Watch` | `changed`, then more | Turns the stream into a feed: a `changed` at once, then one whenever the mesh's nodes or sessions, or the daemon's access, change, until the front-end closes the stream. With `approvals`, the front-end watches for [approvals](#sessions) meanwhile too, and with `secrets` as well, for the [secrets agents ask for](#secrets) (revision 62); with `layouts`, it shows the window layout changes staged on the daemon (revision 24; see [Layout documents](#layout-documents)). |
 | `access` | `Access` | `access_info` | Who the daemon lets in, and changes to it; see [Access](#access). From a front-end only. |
 | `get_workspace` | `GetWorkspace` | `workspace` | The workspace the daemon holds; see [Workspaces](#workspaces). With `node_id`, the one that node holds, which a node gives one it lets in, to copy its spaces from (revision 22), whether it shares it or not; with its `digest` only while it shares it, and a peer merges only an answer with one. |
 | `workspace` | `Workspace` | `workspace` | Gives the daemon an edit of the workspace, a delta in `state` (revision 23), or the whole `doc` a window kept before, to take in once; the reply is the workspace held after. With `to_node`, the edit is given to that node, routed as a request's `node_id` is; a node takes a delta, never a `doc`, from a node it lets in (revision 25). |
@@ -634,6 +634,13 @@ user's answers to its own dialog. `allow` without an answer to each, as a
 front-end that knows no questions sends, is taken as `terminal`; `deny`
 declines to answer.
 
+An external front-end (AHP) answers no structured question, secret,
+template or layout change. A daemon that passes an external front-end's
+`answer_approval`, or the `answer_approval` of its `session_action`, on to
+the session's node sets `external` on it, and that node holds it to the
+same (revision 62). A front-end that sets `external` itself only holds
+itself to it.
+
 An approval's `kind` names what the call does, as `ChatMessage.kind` does,
 its `input` then read as that kind's arguments: an edit's `old` and `new`, a
 command's `command`. Its `options` are ways to allow the call besides once
@@ -659,8 +666,61 @@ saves nothing and is refused to the agent; `deny`'s `message` reaches it.
 The daemon asks only while a front-end watches for approvals, here or on
 a peer, and has checked the template as the window reads one.
 
+A secret an agent asks for (kind `secret`, revision 62) is answered with
+the secret sealed to the request; see [Secrets](#secrets).
+
 When nobody is watching, the agent asks in its terminal, as it would without
 mako.
+
+#### Secrets
+
+An agent asks the user for a secret (a password, token, pairing code)
+with the MCP tool `request_secret` or `mako-secret request`
+([Project agents over MCP](agent-mcp.md#secrets)), revision 62. Its session
+holds an `Approval` of `kind` `secret` and `tool` `request_secret`, whose
+`detail` is the secret's name and whose `input` is JSON with these fields,
+all always present:
+
+| Field | |
+|---|---|
+| `name`, `prompt`, `env` | What the agent says: the secret's name (at most 64 characters), why it asks (at most 512 bytes) and the variable it means to put it in, `""` for none. The daemon took out control characters, but line breaks in `prompt`, and the characters that turn the direction of text (U+202A–U+202E, U+2066–U+2069, U+200E, U+200F, U+061C). A front-end shows them as the agent's words, apart from the rest. |
+| `node_name`, `session_name`, `agent`, `project` | The node, session, agent and project the request comes from, as the daemon knows them. |
+| `sandboxed` | Whether the session runs in a sandbox. |
+| `ttl_seconds`, `single_use` | How long the daemon holds the secret, and whether one command reads it once only. |
+
+Its `secret_pub` is a P-256 public key the daemon made for this request
+alone, 65 bytes uncompressed (`0x04 || X || Y`). A front-end of revision
+62 or later answers `allow` with `secret` set to the secret sealed to it,
+so that only that daemon reads it, whichever nodes relay the answer:
+
+```
+secret = client_pub (65 bytes) || nonce (12 bytes) || AES-256-GCM ciphertext || tag (16 bytes)
+```
+
+`client_pub` is the uncompressed public key of a P-256 key the front-end
+makes for this answer alone. The AES key is HKDF-SHA256 (RFC 5869) of the
+ECDH shared secret, the 32-byte X coordinate, with no salt (32 zero bytes)
+and info `"mako secret v1" || client_pub || secret_pub`, 32 bytes long. The
+nonce is random, and the additional data is `session_id || 0x00 ||
+approval_id`, in UTF-8. The plaintext is the secret as the user typed it,
+at most 8 KiB, not empty. `internal/secretseal` seals and opens it.
+
+A sealed secret that is missing, does not open, is empty or is longer is
+refused with an error, and the request stays for the user to try again;
+`deny`, with or without a `message`, is taken from any front-end, an older
+one too. `terminal` is refused: a secret is not typed into the agent's
+terminal. An external front-end (AHP) cannot answer it, nor can a session
+on a direct SSH node ask. The session host's `approval_answered` carries
+the decision alone, never the secret.
+
+The daemon asks only while a front-end that takes secrets watches the
+session: a `watch` with `approvals` and `secrets`, a `list_sessions` with
+both every 15 seconds, a `subscribe_session` with both, or a peer's
+`watching_secrets`. A window that watches approvals alone cannot draw the
+card, so with none of these the agent is refused at once. A request waits
+for an approval the session already holds to be answered before it shows,
+and ends when a newer one replaces it. The daemon keeps the secret in its
+memory alone, never on disk, and gives the agent only its ID.
 
 **`ReadChat` and `Chat`.** The daemon reads the conversation bound to the
 session from the agent's log (Claude and Codex). `chat.supported` is false for
@@ -1125,6 +1185,9 @@ front-end:
   that can answer tool approvals but not Mako's structured questions, so
   the host holds tool approvals while leaving structured questions to the
   agent's terminal.
+- With `secrets` besides `approvals`, the front-end also takes the secrets
+  the session's agent asks for, as `approvals` holds its approvals (revision
+  62; see [Secrets](#secrets)). An external subscriber's is not counted.
 
 The first frame is a `host_subscribed` (`HostSubscribed`). If the host still
 holds every event after `last_seen_seq`, it carries those events in
@@ -1142,7 +1205,7 @@ the host's own events.
 | `info`, `live`, `draft`, `queue`, `clients` | The new value, whole. |
 | `chat` | A `HostChatPatch`. Keep `keep` of the messages held, from `drop` on, then add `messages`. With `whole`, `messages` are all of them. The other fields of the conversation come whole. |
 | `prompt` | A prompt went to the agent: `text`, and `queued_id` for one from the queue. It changes no state. |
-| `approval_answered` | A front-end answered an approval: `approval_id`, `decision`. It changes no state. |
+| `approval_answered` | A front-end answered an approval: `approval_id`, `decision`. It is sent for an answer given through `session_action` (with that action's `origin`) and for one given through `answer_approval` (with no `origin`). It may come before or after the `info` without the approval. It changes no state. |
 
 `protocol.ApplyHostEvent` applies an event to a `HostState`, and
 `client.FollowSession` follows a host and keeps its state. An event that
@@ -1259,6 +1322,8 @@ message NodeState {
   bool watching_approvals = 3;       // a front-end of its answers approvals
   repeated Node peers = 4;           // the other nodes it knows of, with how it reaches them
   Workspace workspace = 5;           // its state, or its digest; see Workspaces
+  // ...
+  bool watching_secrets = 9;         // one of them also takes secrets (revision 62)
 }
 ```
 
@@ -1271,7 +1336,8 @@ it. A peer's workspace is taken only when the two let each other in; see
 [Workspaces](#workspaces). A daemon keeps each peer's latest sessions, and answers a front-end's
 `list_sessions` with those sent in the last 20 seconds. A peer's `watching_approvals` counts
 as a front-end watching here when this daemon lets that peer in, so an
-approval waits for an answer in a window on any node that may answer it. A
+approval waits for an answer in a window on any node that may answer it;
+its `watching_secrets` counts so for the [secrets](#secrets) agents ask for. A
 change to sessions' `last_output` alone does not send at once; the next
 regular state carries it.
 
@@ -1335,7 +1401,7 @@ Within version 2, the protocol changes by addition, as protobuf allows:
   daemon answers one it does not know with code `unsupported`.
 - **Features** (`Node.features`) name extensions a peer must speak before
   they are used on it. None are defined in version 2 yet.
-- **Revision** (`Node.revision`, `protocol.Revision`, currently 61) counts what
+- **Revision** (`Node.revision`, `protocol.Revision`, currently 62) counts what
   a build's daemon reports. A front-end that finds a daemon on a lower
   revision tells the user it is out of date, rather than leaving the newer
   parts blank. Bump it when a daemon starts reporting something a front-end

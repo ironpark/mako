@@ -112,13 +112,14 @@ func filterInboxItems(items []inboxItem, f inboxFilter) []inboxItem {
 
 // isBatchSafeApproval reports whether approval a is a standard tool permission
 // request that can be batch-approved from the inbox. Questions, plans, layout
-// changes, and templates require reading and are excluded from batch approve.
+// changes, and templates require reading, and a secret typing, and are
+// excluded from batch approve.
 func isBatchSafeApproval(a *protocol.Approval) bool {
 	if a == nil || len(a.GetQuestions()) > 0 {
 		return false
 	}
 	switch a.GetKind() {
-	case protocol.ToolExitPlan, protocol.ToolLayout, protocol.ToolTemplate:
+	case protocol.ToolExitPlan, protocol.ToolLayout, protocol.ToolTemplate, protocol.ToolSecret:
 		return false
 	}
 	return true
@@ -663,7 +664,17 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 	switch it.Kind {
 	case inboxApproval:
 		a := s.GetApproval()
-		if len(a.GetQuestions()) > 0 {
+		if a.GetKind() == protocol.ToolSecret {
+			// A secret is typed in Chat's card alone.
+			rows = append(rows,
+				widget.Text(T("The agent asks for a secret")).Size(13).Weight(ggui.WeightMedium),
+				muted(widget.Text(readSecretRequest(a).Name).Size(12.5)),
+				widget.Wrap(
+					ui.Button(T("Answer in Chat"), openChat),
+					ui.Button(T("Decline"), func() { m.declineSecret(id, a) }).Outline(),
+				).Gap(8).RunGap(8),
+			)
+		} else if len(a.GetQuestions()) > 0 {
 			rows = append(rows,
 				widget.Text(a.GetQuestions()[0].GetQuestion()).Size(13).Selectable(),
 				widget.Wrap(
