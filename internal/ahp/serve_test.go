@@ -14,6 +14,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/ironpark/mako/internal/ahp/listenaddr"
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/transport"
 )
@@ -22,12 +23,12 @@ import (
 // with mode 0600, verifying existing permissions and supporting rotation.
 func TestEndpointIsLocal(t *testing.T) {
 	for _, addr := range []string{"127.0.0.1:8787", "[::1]:8787", "localhost:0"} {
-		if err := loopback(addr); err != nil {
+		if err := listenaddr.Check(addr, false); err != nil {
 			t.Errorf("%s: %v", addr, err)
 		}
 	}
 	for _, addr := range []string{"0.0.0.0:8787", ":8787", "192.168.1.2:8787", "example.com:80", "nonsense"} {
-		if loopback(addr) == nil {
+		if listenaddr.Check(addr, false) == nil {
 			t.Errorf("%s was taken as loopback", addr)
 		}
 	}
@@ -74,6 +75,158 @@ func TestEndpointIsLocal(t *testing.T) {
 	if read, err := Token(path); err != nil || read != rotated {
 		t.Fatalf("Token after rotate = %q, %v", read, err)
 	}
+}
+
+// With AllowRemote, the endpoint listens on one address of this machine that
+// is not loopback, such as its Tailscale IP, on a fixed port. A Host header
+// must name that address or loopback, with the bound port.
+func TestEndpointAllowRemote(t *testing.T) {
+	bound := net.ParseIP("100.65.234.119")
+	bound6 := net.ParseIP("fd7a:115c:a1e0::1")
+	for _, tc := range []struct {
+		host string
+		ip   net.IP
+		port int
+		want bool
+	}{
+		{"100.65.234.119:8787", bound, 8787, true},
+		{"127.0.0.1:8787", bound, 8787, true},
+		{"localhost:8787", bound, 8787, true},
+		{"100.65.234.119:9999", bound, 8787, false},
+		{"100.65.234.120:8787", bound, 8787, false},
+		{"evil.example:8787", bound, 8787, false},
+		{"100.65.234.119:8787", nil, 8787, false},
+		{"127.0.0.1:8787", nil, 8787, true},
+		{"[fd7a:115c:a1e0::1]:8787", bound6, 8787, true},
+		{"[::1]:8787", bound6, 8787, true},
+		{"[::1]:8787", nil, 8787, true},
+		{"[fd7a:115c:a1e0::2]:8787", bound6, 8787, false},
+		{"[fd7a:115c:a1e0::1]:9999", bound6, 8787, false},
+		{"[fd7a:115c:a1e0::1]:8787", nil, 8787, false},
+		{"fd7a:115c:a1e0::1:8787", bound6, 8787, false},
+		// Without a port, the endpoint must be on port 80, and an IPv6
+		// address keeps its brackets.
+		{"100.65.234.119", bound, 80, true},
+		{"localhost", nil, 80, true},
+		{"localhost", nil, 8787, false},
+		{"[::1]", nil, 80, true},
+		{"::1", nil, 80, false},
+		{"[fd7a:115c:a1e0::1]", bound6, 80, true},
+		{"fd7a:115c:a1e0::1", bound6, 80, false},
+		{"[localhost]", nil, 80, false},
+		{"[::1", nil, 80, false},
+	} {
+		if got := validHostHeader(tc.host, tc.ip, tc.port); got != tc.want {
+			t.Errorf("validHostHeader(%q, %v, %d) = %v, want %v", tc.host, tc.ip, tc.port, got, tc.want)
+		}
+	}
+
+	ip := firstNonLoopbackIP(t)
+	b, err := New(Options{Dial: func(context.Context) (*client.Client, error) { return nil, errors.New("no daemon") }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	tok := strings.Repeat("a", 64)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	// Serve returns nil at once with an ended context, if it listened.
+	ended, end := context.WithCancel(ctx)
+	end()
+	if err := Serve(ended, b, Endpoint{Listen: net.JoinHostPort(ip, "0"), AllowRemote: true, Token: tok}); err == nil {
+		t.Fatalf("Serve listened on %s port 0 with AllowRemote", ip)
+	}
+	listen := net.JoinHostPort(ip, freePort(t, ip))
+	if err := Serve(ended, b, Endpoint{Listen: listen, Token: tok}); err == nil {
+		t.Fatalf("Serve listened on %s without AllowRemote", listen)
+	}
+	addrCh := make(chan string, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- Serve(ctx, b, Endpoint{Listen: listen, AllowRemote: true, Token: tok, OnListen: func(a string) { addrCh <- a }})
+	}()
+	var addr string
+	select {
+	case addr = <-addrCh:
+	case err := <-done:
+		t.Fatalf("Serve with AllowRemote: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for Serve to listen")
+	}
+	// hc goes to the endpoint directly. The default client would go
+	// through HTTP_PROXY, which does not reach this address.
+	hc := &http.Client{Transport: &http.Transport{}}
+	defer hc.CloseIdleConnections()
+	c, _, err := websocket.Dial(ctx, "ws://"+addr+Path+"?tkn="+tok, &websocket.DialOptions{HTTPClient: hc})
+	if err != nil {
+		t.Fatalf("dial %s: %v", addr, err)
+	}
+	_ = c.Close(websocket.StatusNormalClosure, "")
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+Path+"?tkn="+tok, nil)
+	_, port, _ := net.SplitHostPort(addr)
+	req.Host = net.JoinHostPort("evil.example", port)
+	resp, err := hc.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("foreign Host status = %d, want 403", resp.StatusCode)
+	}
+}
+
+// The endpoint warns when it listens on an address that is neither private
+// nor on a tailnet, because ws:// has no TLS.
+func TestPrivateOrTailnet(t *testing.T) {
+	for _, tc := range []struct {
+		ip   string
+		want bool
+	}{
+		{"10.1.2.3", true},
+		{"172.16.0.1", true},
+		{"192.168.1.2", true},
+		{"100.64.0.10", true},
+		{"100.127.255.254", true},
+		{"fd7a:115c:a1e0::1", true},
+		{"fd00::1", true},
+		{"100.128.0.1", false},
+		{"100.63.255.255", false},
+		{"8.8.8.8", false},
+		{"2606:4700::1111", false},
+	} {
+		if got := privateOrTailnet(net.ParseIP(tc.ip)); got != tc.want {
+			t.Errorf("privateOrTailnet(%s) = %v, want %v", tc.ip, got, tc.want)
+		}
+	}
+}
+
+// freePort is a TCP port on ip that nothing listens on now.
+func freePort(t *testing.T, ip string) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", net.JoinHostPort(ip, "0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	return port
+}
+
+// firstNonLoopbackIP is an IPv4 address of this machine that is not
+// loopback, or skips the test when there is none.
+func firstNonLoopbackIP(t *testing.T) string {
+	t.Helper()
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Skip(err)
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil && n.IP.IsGlobalUnicast() {
+			return n.IP.String()
+		}
+	}
+	t.Skip("no address that is not loopback")
+	return ""
 }
 
 func TestParseOriginPatternsRequiresScheme(t *testing.T) {

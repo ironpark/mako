@@ -10,9 +10,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -262,6 +264,221 @@ func TestAHPMirrorsASession(t *testing.T) {
 	a.until(ctx, "the Mako draft in AHP", func(c *ahptypes.ChatState) bool {
 		return c.Draft != nil && c.Draft.Text == "from Mako"
 	})
+}
+
+// A client's createSession starts a Mako session of the agent it names, in
+// its working directory, mirrored as the session the client named; the
+// node's agents are listed for it though none runs, and the first message
+// waits in the session's queue for the agent's prompt.
+// ahpCreated is a session an AHP client started as VS Code starts one.
+type ahpCreated struct {
+	d    *Daemon
+	b    *ahp.Bridge
+	c    *ahpclient.Client
+	uri  string
+	st   ahptypes.SessionState
+	made *protocol.SessionInfo
+	h    *sessionHost
+	s    *session.Session
+}
+
+// ahpConnect serves a bridge of d to a new AHP client, with allowCreate.
+func ahpConnect(t *testing.T, ctx context.Context, d *Daemon, allowCreate bool) (*ahp.Bridge, *ahpclient.Client) {
+	t.Helper()
+	b, err := ahp.New(ahp.Options{Dial: func(ctx context.Context) (*client.Client, error) { return client.Dial(ctx, d.Socket()) }, AllowCreate: allowCreate})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { b.Close() })
+	go func() { _ = b.Run(ctx) }()
+	ws, err := wstransport.NewHandler(b.ServeConn, wstransport.Options{Token: "secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(ws)
+	t.Cleanup(srv.Close)
+	tr, err := ahpws.Connect(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), ahpws.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer secret"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := ahpclient.Connect(ctx, tr, ahpclient.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Shutdown(context.Background()) })
+	if _, err := c.Initialize(ctx, "ahp-test", []string{ahptypes.ProtocolVersion}, nil); err != nil {
+		t.Fatal(err)
+	}
+	return b, c
+}
+
+// ahpCreate starts a session of agent tester, which runs cmd, from an AHP
+// client, and checks that it is a Mako session in the client's folder,
+// mirrored once.
+func ahpCreate(t *testing.T, ctx context.Context, cmd ...string) *ahpCreated {
+	t.Helper()
+	d := meshDaemonWith(t, "ahp-create", func(c *config.Config) {
+		c.Agents["tester"] = agentspec.Agent{Command: cmd}
+	})
+	project := t.TempDir()
+	b, c := ahpConnect(t, ctx, d, true)
+
+	// VS Code resolves the session's options before it creates one.
+	provider := "tester"
+	var cfg ahptypes.ResolveSessionConfigResult
+	if err := c.Request(ctx, "resolveSessionConfig", ahptypes.ResolveSessionConfigParams{Channel: ahptypes.RootResourceURI, Provider: &provider}, &cfg); err != nil {
+		t.Fatalf("resolveSessionConfig: %v", err)
+	}
+	if len(cfg.Schema.Properties) != 0 || len(cfg.Values) != 0 {
+		t.Fatalf("resolveSessionConfig = %+v, want no options", cfg)
+	}
+
+	// tester has no session yet, but the node can start it.
+	uri := "ahp-session:/from-vscode"
+	dir := (&url.URL{Scheme: "file", Path: project}).String()
+	waitFor(t, "a session of tester created", func() bool {
+		var out json.RawMessage
+		return c.Request(ctx, "createSession", ahptypes.CreateSessionParams{Channel: uri, Provider: &provider, WorkingDirectories: []string{dir}}, &out) == nil
+	})
+	res, sub, err := c.Subscribe(ctx, uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := *res.Snapshot.State.Session
+	for st.Lifecycle != ahptypes.SessionLifecycleReady {
+		select {
+		case ev := <-sub.Events():
+			if act, ok := ev.(ahpclient.SubscriptionEventAction); ok && act.Envelope.RejectionReason == nil {
+				ahpclient.ApplyActionToSession(&st, act.Envelope.Action)
+			}
+		case <-ctx.Done():
+			t.Fatalf("the created session is not ready: %+v", st)
+		}
+	}
+	if st.DefaultChat == nil {
+		t.Fatal("the created session has no chat")
+	}
+
+	var made *protocol.SessionInfo
+	waitFor(t, "the Mako session listed", func() bool {
+		list, err := dialDaemon(t, d).Sessions(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range list {
+			if x.GetAgent() == "tester" {
+				made = x
+				return true
+			}
+		}
+		return false
+	})
+	wantDir, _ := filepath.EvalSymlinks(project)
+	if gotDir, _ := filepath.EvalSymlinks(made.GetProject()); gotDir != wantDir {
+		t.Fatalf("the session's project = %q, want %q", made.GetProject(), project)
+	}
+	waitFor(t, "the session titled as the Mako session", func() bool {
+		var list ahptypes.ListSessionsResult
+		if err := c.Request(ctx, "listSessions", ahptypes.ListSessionsParams{Channel: ahptypes.RootResourceURI}, &list); err != nil {
+			t.Fatal(err)
+		}
+		var mine int
+		for _, x := range list.Items {
+			if x.Provider == "tester" {
+				mine++
+				if x.Resource != uri || x.Title == "" {
+					return false
+				}
+			}
+		}
+		return mine == 1
+	})
+	s, ok := d.sessions.get(made.GetId())
+	if !ok {
+		t.Fatal("no session")
+	}
+	return &ahpCreated{d: d, b: b, c: c, uri: uri, st: st, made: made, h: heldHost(t, d, s), s: s}
+}
+
+func (a *ahpCreated) startTurn(t *testing.T, ctx context.Context, id, text string) {
+	t.Helper()
+	if _, err := a.c.Dispatch(ctx, *a.st.DefaultChat, ahptypes.StateAction{Value: &ahptypes.ChatTurnStartedAction{
+		Type: ahptypes.ActionTypeChatTurnStarted, TurnId: id, StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		Message: ahptypes.Message{Text: text, Origin: ahptypes.MessageOrigin{Kind: ahptypes.MessageKindUser}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// queued reports whether text waits in the session's queue, as the
+// bridge's.
+func (a *ahpCreated) queued(text string) bool {
+	a.h.mu.Lock()
+	defer a.h.mu.Unlock()
+	for _, q := range a.h.queue {
+		if q.item.GetText() == text && q.item.GetOrigin().GetClientId() == a.b.ClientID() {
+			return true
+		}
+	}
+	return false
+}
+
+// A client starts a session of an agent with no session yet. Its first
+// message waits in the session's queue until the agent is ready, and then
+// goes to it: here an agent that does not say when it is at its prompt.
+func TestAHPCreatesASession(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	a := ahpCreate(t, ctx, "sh", "-c", "echo ready; exec cat")
+
+	a.startTurn(t, ctx, "first", "Look at the build")
+	waitForWithin(t, 15*time.Second, "the first message typed into the agent", func() bool {
+		screen, _, ok := a.s.ScreenState()
+		return ok && strings.Contains(screen, "Look at the build") && !a.queued("Look at the build")
+	})
+}
+
+// A turn cancelled while its message waits in the session's queue takes
+// the message out of the queue: the agent never gets it.
+func TestAHPCancelsAQueuedFirstMessage(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	// An agent that is never quiet is never ready for its first message.
+	a := ahpCreate(t, ctx, "sh", "-c", "while :; do echo busy; sleep 0.2; done")
+
+	a.startTurn(t, ctx, "first", "Do not run this")
+	waitFor(t, "the first message queued", func() bool { return a.queued("Do not run this") })
+	if _, err := a.c.Dispatch(ctx, *a.st.DefaultChat, ahptypes.StateAction{Value: &ahptypes.ChatTurnCancelledAction{
+		Type: ahptypes.ActionTypeChatTurnCancelled, TurnId: "first",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the message taken out of the queue", func() bool { return !a.queued("Do not run this") })
+	if screen, _, _ := a.s.ScreenState(); strings.Contains(screen, "Do not run this") {
+		t.Fatalf("the cancelled message reached the agent:\n%s", screen)
+	}
+}
+
+// Without ahp.allow_create, createSession is refused before a session is
+// made.
+func TestAHPRefusesCreateUnlessAllowed(t *testing.T) {
+	d := meshDaemonWith(t, "ahp-no-create", func(c *config.Config) {
+		c.Agents["tester"] = agentspec.Agent{Command: []string{"sh", "-c", "exec cat"}}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	_, c := ahpConnect(t, ctx, d, false)
+
+	provider := "tester"
+	uri := "ahp-session:/refused"
+	var out json.RawMessage
+	err := c.Request(ctx, "createSession", ahptypes.CreateSessionParams{Channel: uri, Provider: &provider, WorkingDirectories: []string{"file:///tmp"}}, &out)
+	if err == nil || !strings.Contains(err.Error(), "allow_create") {
+		t.Fatalf("createSession = %v, want a refusal that names ahp.allow_create", err)
+	}
+	if _, _, err := c.Subscribe(ctx, uri); err == nil {
+		t.Fatal("a refused createSession left a session")
+	}
 }
 
 // While an AHP client is active on a session, its tool approvals wait for an
@@ -697,6 +914,62 @@ func TestAHPExternalStreamRefusesLocalOnlyApprovalsAndRemoteNodes(t *testing.T) 
 		NodeId: "other-node", SessionId: "remote-1", ClientId: "ahp-test",
 	}, func(*protocol.HostSubscribed, *protocol.HostEvent) error { return nil }); err == nil {
 		t.Fatal("local-scoped AHP allowed SubscribeSession on remote node")
+	}
+}
+
+// An endpoint that listens on an address that is not loopback has its port
+// closed to workspace sandboxes on every host; a loopback one only on
+// loopback. An address that the endpoint refuses closes no port on every
+// host, since nothing listens there.
+func TestAHPRemoteListenDeniesPortOnAnyHost(t *testing.T) {
+	for _, tc := range []struct {
+		ahp  config.AHP
+		want []int
+	}{
+		{config.AHP{Listen: "127.0.0.1:8788"}, nil},
+		{config.AHP{Listen: "127.0.0.1:8788", AllowRemote: true}, nil},
+		{config.AHP{Listen: "localhost:8788", AllowRemote: true}, nil},
+		{config.AHP{Listen: "100.65.234.119:8788"}, nil},
+		{config.AHP{Listen: "100.65.234.119:8788", AllowRemote: true}, []int{8788}},
+		{config.AHP{Listen: "[fd7a:115c:a1e0::1]:8788", AllowRemote: true}, []int{8788}},
+		{config.AHP{Listen: "100.65.234.119:0", AllowRemote: true}, nil},
+		{config.AHP{Listen: "0.0.0.0:443", AllowRemote: true}, nil},
+		{config.AHP{Listen: "[::]:443", AllowRemote: true}, nil},
+		{config.AHP{Listen: "studio.ts.net:443", AllowRemote: true}, nil},
+		{config.AHP{Listen: "224.0.0.1:8788", AllowRemote: true}, nil},
+	} {
+		d := New(&config.Config{NodeID: "n", AHP: tc.ahp}, slog.New(slog.DiscardHandler))
+		if got := d.ahpDenyAnyHostPorts(); !slices.Equal(got, tc.want) {
+			t.Errorf("%+v: ahpDenyAnyHostPorts = %v, want %v", tc.ahp, got, tc.want)
+		}
+		if _, port, _ := net.SplitHostPort(tc.ahp.Listen); port == "8788" {
+			if got := d.ahpDenyPorts(); !slices.Contains(got, 8788) {
+				t.Errorf("%+v: ahpDenyPorts = %v, want 8788 on loopback", tc.ahp, got)
+			}
+		}
+	}
+}
+
+// While the endpoint listens, the port closed on every host is that of the
+// address it bound. Once it stopped, or failed to start, no port is closed
+// on every host.
+func TestAHPDenyAnyHostPortsFollowsEndpoint(t *testing.T) {
+	remote := config.AHP{Listen: "100.65.234.119:8788", AllowRemote: true}
+	for _, listens := range []bool{true, false} {
+		d := New(&config.Config{NodeID: "n", AHP: remote}, slog.New(slog.DiscardHandler))
+		d.SetAHP(func(_ context.Context, c AHPRunConfig) {
+			if !listens {
+				return
+			}
+			c.OnListen("100.65.234.119:8788")
+			if got := d.ahpDenyAnyHostPorts(); !slices.Equal(got, []int{8788}) {
+				t.Errorf("while listening: ahpDenyAnyHostPorts = %v, want [8788]", got)
+			}
+		})
+		d.serveAHP(t.Context(), t.TempDir(), t.TempDir(), remote)
+		if got := d.ahpDenyAnyHostPorts(); got != nil {
+			t.Errorf("listened %v, then stopped: ahpDenyAnyHostPorts = %v, want none", listens, got)
+		}
 	}
 }
 

@@ -437,8 +437,9 @@ func TestGuardedTransportRefusesLifecycleAndRateLimits(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
-	// Lifecycle mutation methods must return JSON-RPC errors without adding/removing sessions.
-	for i, method := range []string{"createSession", "disposeSession", "createChat", "disposeChat"} {
+	// Lifecycle mutation methods must return JSON-RPC errors without
+	// adding/removing sessions. createSession goes to the host (create).
+	for i, method := range []string{"disposeSession", "createChat", "disposeChat"} {
 		req, _ := json.Marshal(map[string]any{
 			"jsonrpc": "2.0",
 			"id":      i + 1,
@@ -461,6 +462,39 @@ func TestGuardedTransportRefusesLifecycleAndRateLimits(t *testing.T) {
 	}
 	if _, ok := b.host.SessionState(SessionURI("s1")); !ok {
 		t.Fatal("disposeSession removed Mako-owned session from host")
+	}
+
+	// The session configuration commands, which go-ahp does not know, are
+	// answered: a Mako session takes no options at its start.
+	for i, method := range []string{"resolveSessionConfig", "sessionConfigCompletions"} {
+		req, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      10 + i,
+			"method":  method,
+			"params":  map[string]any{"channel": ahptypes.RootResourceURI, "provider": "claude", "workingDirectory": "file:///tmp", "property": "x"},
+		})
+		if err := cSide.WriteMessage(ctx, req); err != nil {
+			t.Fatalf("%s write: %v", method, err)
+		}
+		raw, err := cSide.ReadMessage(ctx)
+		if err != nil {
+			t.Fatalf("%s read: %v", method, err)
+		}
+		var resp struct {
+			ID     int             `json:"id"`
+			Result json.RawMessage `json:"result"`
+			Error  *jsonrpc.Error  `json:"error"`
+		}
+		if err := json.Unmarshal(raw, &resp); err != nil || resp.Error != nil || resp.ID != 10+i {
+			t.Fatalf("%s: want a result, got %s", method, raw)
+		}
+		want := map[string]string{
+			"resolveSessionConfig":     `{"schema":{"type":"object","properties":{}},"values":{}}`,
+			"sessionConfigCompletions": `{"items":[]}`,
+		}[method]
+		if string(resp.Result) != want {
+			t.Fatalf("%s result = %s, want %s", method, resp.Result, want)
+		}
 	}
 	if got := len(b.host.RootState().Agents); got == 0 {
 		t.Fatal("unexpected root state")

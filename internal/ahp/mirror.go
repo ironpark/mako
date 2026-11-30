@@ -55,6 +55,10 @@ type mirror struct {
 	key           sessionKey
 	id, node, uri string
 	chat          string
+	agent         string // the session's agent, its provider in AHP
+	// gen is the bridge's generation (Bridge.gen) when a client created
+	// the session, 0 for one that the bridge found.
+	gen uint64
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -110,6 +114,13 @@ type mirror struct {
 	approvals bool
 	restart   context.CancelFunc
 	restarted bool
+	// queueFirst is set on a session an AHP client started: its first
+	// message is queued in the session, to be typed once the agent is at
+	// its prompt.
+	queueFirst bool
+	// queuedTurn is the client's turn whose message went to the session's
+	// queue as queuedID, to be taken out of it if the turn is cancelled.
+	queuedTurn, queuedID string
 }
 
 type mTurn struct {
@@ -139,6 +150,7 @@ func newMirror(b *Bridge, s *protocol.SessionInfo, key sessionKey, uri, chat str
 		key:        key,
 		id:         s.GetId(),
 		node:       s.GetNodeId(),
+		agent:      s.GetAgent(),
 		uri:        uri,
 		chat:       chat,
 		ctx:        ctx,
@@ -1020,6 +1032,37 @@ func (m *mirror) clientTurn(t *host.Turn) {
 	}
 }
 
+// queuesNext reports whether the message of the turn a client starts is
+// to be queued in the session, which only the first of a session a client
+// started is.
+func (m *mirror) queuesNext() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.queueFirst
+}
+
+// queued notes that the session took the message of turn to its queue,
+// as queuedID: the next message goes to the agent at once.
+func (m *mirror) queued(turn, queuedID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.queueFirst = false
+	m.queuedTurn, m.queuedID = turn, queuedID
+}
+
+// takeQueued returns the id that the message of turn has in the session's
+// queue, "" for a message that did not go to the queue.
+func (m *mirror) takeQueued(turn string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if turn == "" || m.queuedTurn != turn {
+		return ""
+	}
+	id := m.queuedID
+	m.queuedTurn, m.queuedID = "", ""
+	return id
+}
+
 // turnEnded notes a turn a client cancelled or that failed to start.
 func (m *mirror) turnEnded(id string) {
 	m.mu.Lock()
@@ -1112,7 +1155,7 @@ func (m *mirror) runDrafts() {
 			m.draftCancel = dcancel
 			m.mu.Unlock()
 
-			err := m.b.actWithTimeout(dctx, m, &protocol.SessionAction{
+			_, err := m.b.actWithTimeout(dctx, m, &protocol.SessionAction{
 				Action: &protocol.SessionAction_SetDraft{SetDraft: &protocol.HostSetDraft{Text: text}},
 			}, draftRetryTimeout)
 			dcancel()

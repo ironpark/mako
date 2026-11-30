@@ -913,10 +913,7 @@ func (h *sessionHost) deliver(ctx context.Context, s *session.Session) {
 	}
 	first, delivered := h.queue[0], h.delivered
 	h.mu.Unlock()
-	at, since := s.AtPrompt()
-	now := time.Now()
-	if !at || now.Sub(since) < deliverySettle || now.Sub(s.LastInput()) < deliveryQuiet ||
-		!since.After(delivered) && now.Sub(delivered) < deliveryRetry {
+	if !h.deliverable(s, delivered, time.Now()) {
 		return
 	}
 	// An action typing meanwhile goes first: the next tick tries again.
@@ -953,6 +950,20 @@ func (h *sessionHost) deliver(ctx context.Context, s *session.Session) {
 	h.queue = h.queue[1:]
 	h.queueChangedLocked(first.item.GetOrigin())
 	h.emitLocked(first.item.GetOrigin(), &protocol.HostEvent{Body: &protocol.HostEvent_Prompt{Prompt: &protocol.HostPrompt{Text: first.item.GetText(), QueuedId: first.item.GetId()}}})
+}
+
+// deliverable reports whether the agent of s is ready for the first queued
+// prompt: settled at its prompt, and not typed into since then. A session
+// that nobody typed into yet, of an agent that does not say when it is at
+// its prompt (one with no hooks or prompt detection), gets its first
+// prompt once it is ready as a new session is for its initial prompt.
+func (h *sessionHost) deliverable(s *session.Session, delivered, now time.Time) bool {
+	at, since := s.AtPrompt()
+	if !at {
+		return s.LastInput().IsZero() && h.d.initialPromptReady(s, now)
+	}
+	return now.Sub(since) >= deliverySettle && now.Sub(s.LastInput()) >= deliveryQuiet &&
+		(since.After(delivered) || now.Sub(delivered) >= deliveryRetry)
 }
 
 func (h *sessionHost) queueChangedLocked(origin *protocol.HostOrigin) uint64 {
@@ -1125,7 +1136,7 @@ func (h *sessionHost) queuePrompt(origin *protocol.HostOrigin, text string, keys
 	h.queuedN++
 	item := &protocol.HostQueued{Id: "q" + strconv.FormatUint(h.queuedN, 10), Text: text, Origin: origin, At: timestamppb.Now()}
 	h.queue = append(h.queue, hostQueued{item: item, keys: keys})
-	res := &protocol.SessionActionResult{Queued: true, Seq: h.queueChangedLocked(origin)}
+	res := &protocol.SessionActionResult{Queued: true, QueuedId: item.Id, Seq: h.queueChangedLocked(origin)}
 	if clearDraft {
 		if seq := h.clearDraftLocked(origin, text); seq != 0 {
 			res.Seq = seq

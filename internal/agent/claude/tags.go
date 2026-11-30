@@ -222,7 +222,9 @@ func userTurn(m *protocol.ChatMessage, command *string, pluginText string, steer
 		}
 		return false
 	}
-	user := func(s string) *protocol.ChatMessage { return &protocol.ChatMessage{Role: "user", Text: s, Images: images} }
+	user := func(s string) *protocol.ChatMessage {
+		return &protocol.ChatMessage{Role: "user", Text: s, Images: images}
+	}
 	appendUser := func(s string) []*protocol.ChatMessage {
 		if queued && s != "" && !steered.first(s, true, sourceUUID, nil) {
 			return out

@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -741,5 +742,77 @@ func TestSandboxDeniesConfiguredLoopbackPorts(t *testing.T) {
 	}
 	if err := dialInSandbox(allowedLn.Addr().String()); err != nil {
 		t.Fatalf("sandboxed process was blocked from allowed loopback TCP port %s: %v", allowedLn.Addr(), err)
+	}
+}
+
+// DenyPorts closes a port on every host, as for an AHP endpoint that listens
+// on an address that is not loopback.
+func TestSandboxDeniesConfiguredPortsOnAnyHost(t *testing.T) {
+	f := newFixture(t)
+	spec := f.spec(f.repo)
+
+	bad := spec
+	bad.DenyPorts = []int{0}
+	if _, err := Profile(bad); err == nil {
+		t.Fatal("Profile accepted port 0")
+	}
+	bad.DenyPorts = []int{70000}
+	if _, err := Profile(bad); err == nil {
+		t.Fatal("Profile accepted port 70000")
+	}
+
+	var ip string
+	if addrs, err := net.InterfaceAddrs(); err == nil {
+		for _, a := range addrs {
+			if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil && n.IP.IsGlobalUnicast() {
+				ip = n.IP.String()
+				break
+			}
+		}
+	}
+	if ip == "" {
+		t.Skip("no address that is not loopback")
+	}
+	deniedLn, err := net.Listen("tcp", net.JoinHostPort(ip, "0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer deniedLn.Close()
+	allowedLn, err := net.Listen("tcp", net.JoinHostPort(ip, "0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer allowedLn.Close()
+
+	deniedPort := deniedLn.Addr().(*net.TCPAddr).Port
+	spec.DenyPorts = []int{deniedPort}
+	prof, err := Profile(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf(`(remote tcp "*:%d")`, deniedPort); !strings.Contains(prof, want) {
+		t.Fatalf("profile missing %s:\n%s", want, prof)
+	}
+
+	canSandbox(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dialInSandbox := func(addr string) error {
+		argv, err := Command(spec, []string{exe, "-test.run=^TestHelperProcess$"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(argv[0], argv[1:]...)
+		cmd.Dir = f.repo
+		cmd.Env = append(os.Environ(), "SANDBOX_DIAL_TCP="+addr)
+		return cmd.Run()
+	}
+	if err := dialInSandbox(deniedLn.Addr().String()); err == nil {
+		t.Fatalf("sandboxed process connected to denied TCP port %s", deniedLn.Addr())
+	}
+	if err := dialInSandbox(allowedLn.Addr().String()); err != nil {
+		t.Fatalf("sandboxed process was blocked from allowed TCP port %s: %v", allowedLn.Addr(), err)
 	}
 }

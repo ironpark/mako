@@ -157,6 +157,7 @@ func (d *Daemon) sandboxSpec(id, agentName, mode string, roots []string, home st
 		ReadOnly:          []string{run},
 		Sockets:           sockets,
 		DenyLoopbackPorts: d.ahpDenyPorts(),
+		DenyPorts:         d.ahpDenyAnyHostPorts(),
 	}, nil
 }
 
