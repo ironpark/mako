@@ -82,22 +82,42 @@ func TestEndpointIsLocal(t *testing.T) {
 // must name that address or loopback, with the bound port.
 func TestEndpointAllowRemote(t *testing.T) {
 	bound := net.ParseIP("100.65.234.119")
+	bound6 := net.ParseIP("fd7a:115c:a1e0::1")
 	for _, tc := range []struct {
 		host string
 		ip   net.IP
+		port int
 		want bool
 	}{
-		{"100.65.234.119:8787", bound, true},
-		{"127.0.0.1:8787", bound, true},
-		{"localhost:8787", bound, true},
-		{"100.65.234.119:9999", bound, false},
-		{"100.65.234.120:8787", bound, false},
-		{"evil.example:8787", bound, false},
-		{"100.65.234.119:8787", nil, false},
-		{"127.0.0.1:8787", nil, true},
+		{"100.65.234.119:8787", bound, 8787, true},
+		{"127.0.0.1:8787", bound, 8787, true},
+		{"localhost:8787", bound, 8787, true},
+		{"100.65.234.119:9999", bound, 8787, false},
+		{"100.65.234.120:8787", bound, 8787, false},
+		{"evil.example:8787", bound, 8787, false},
+		{"100.65.234.119:8787", nil, 8787, false},
+		{"127.0.0.1:8787", nil, 8787, true},
+		{"[fd7a:115c:a1e0::1]:8787", bound6, 8787, true},
+		{"[::1]:8787", bound6, 8787, true},
+		{"[::1]:8787", nil, 8787, true},
+		{"[fd7a:115c:a1e0::2]:8787", bound6, 8787, false},
+		{"[fd7a:115c:a1e0::1]:9999", bound6, 8787, false},
+		{"[fd7a:115c:a1e0::1]:8787", nil, 8787, false},
+		{"fd7a:115c:a1e0::1:8787", bound6, 8787, false},
+		// Without a port, the endpoint must be on port 80, and an IPv6
+		// address keeps its brackets.
+		{"100.65.234.119", bound, 80, true},
+		{"localhost", nil, 80, true},
+		{"localhost", nil, 8787, false},
+		{"[::1]", nil, 80, true},
+		{"::1", nil, 80, false},
+		{"[fd7a:115c:a1e0::1]", bound6, 80, true},
+		{"fd7a:115c:a1e0::1", bound6, 80, false},
+		{"[localhost]", nil, 80, false},
+		{"[::1", nil, 80, false},
 	} {
-		if got := validHostHeader(tc.host, tc.ip, 8787); got != tc.want {
-			t.Errorf("validHostHeader(%q, %v) = %v, want %v", tc.host, tc.ip, got, tc.want)
+		if got := validHostHeader(tc.host, tc.ip, tc.port); got != tc.want {
+			t.Errorf("validHostHeader(%q, %v, %d) = %v, want %v", tc.host, tc.ip, tc.port, got, tc.want)
 		}
 	}
 

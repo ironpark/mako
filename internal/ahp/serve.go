@@ -489,10 +489,18 @@ func validHostHeader(hostHdr string, boundIP net.IP, boundPort int) bool {
 	host, portStr, err := net.SplitHostPort(hostHdr)
 	if err != nil {
 		// Allow omitting default HTTP port 80 only if bound to port 80.
+		// Without a port, an IPv6 address still needs its brackets.
 		if boundPort != 80 {
 			return false
 		}
-		host = strings.Trim(hostHdr, "[]")
+		host = hostHdr
+		if inner, ok := strings.CutPrefix(host, "["); ok {
+			if host, ok = strings.CutSuffix(inner, "]"); !ok || !strings.Contains(host, ":") {
+				return false
+			}
+		} else if strings.Contains(host, ":") {
+			return false
+		}
 	} else if port, err := strconv.Atoi(portStr); err != nil || port != boundPort {
 		return false
 	}
