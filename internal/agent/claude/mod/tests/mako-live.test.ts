@@ -411,5 +411,117 @@ test('reads session live token from live-tokens/<sha256[:16]> when MAKO_LIVE_TOK
   await $.session.end(END_INPUT)
 
   expect(readPaths).toEqual(['/var/run/mako/live-tokens/abe633f3a47a2758174eabe9160daf36'])
-  expect(tokensSent).toEqual(['file-secret-tok'])
+  // Its poll for messages, and its poll for side questions.
+  expect(tokensSent).toEqual(['file-secret-tok', 'file-secret-tok'])
+})
+
+// sideHarness answers the mod's fetches for a session whose daemon hands
+// out the side questions in asks, one a poll, and records what is posted.
+function sideHarness(on: any, asks: { id: number; prompt: string }[]) {
+  const answers: any[] = []
+  let sidePolls = 0
+  on('session.start', () => ({ cwd: '/work' }))
+  on('session.end', () => ({ sessionId: 'sess-1' }))
+  on('command.register', () => ({ value: undefined }) as any)
+  on('ui.status', () => ({ value: undefined }))
+  on('http.fetch', (_$: any, e: any) => {
+    const url = String(e.url)
+    if (url.endsWith('/side/poll')) {
+      const ask = asks[sidePolls++]
+      return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(ask ?? {}) } }
+    }
+    if (url.endsWith('/side/answer')) {
+      answers.push(JSON.parse(String(e.init?.body ?? '{}')))
+      return { value: { status: 204, ok: true, headers: {}, text: '' } }
+    }
+    if (url.endsWith('/messages/poll')) {
+      return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ has_messages: false }) } }
+    }
+    return { value: { status: 404, ok: false, headers: {}, text: '' } }
+  })
+  return { answers, polls: () => sidePolls }
+}
+
+test('answers a polled side question with a fork of the conversation and posts the reply', async ($, on) => {
+  const clock = mock.clock(on)
+  mock.env(on, TEST_ENV)
+  const side = sideHarness(on, [{ id: 3, prompt: '<side-question>which file?</side-question>' }])
+  const forked: string[] = []
+  on('model.fork', (_$, e) => {
+    forked.push(e.prompt)
+    return { value: { isAnswered: true, text: 'retry.go owns it.', usage: {} } } as any
+  })
+
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  await clock.advance(100)
+  await clock.advance(60)
+  await $.session.end(END_INPUT)
+
+  expect(forked).toEqual(['<side-question>which file?</side-question>'])
+  expect(side.answers).toEqual([{ session: 'sess-1', token: 'tok-1', id: 3, text: 'retry.go owns it.' }])
+  // It went on polling while and after the fork answered.
+  expect(side.polls() > 1).toBe(true)
+})
+
+test('a fork with no reply is asked once more, and its reason posted when it has none', async ($, on) => {
+  const clock = mock.clock(on)
+  mock.env(on, TEST_ENV)
+  const side = sideHarness(on, [
+    { id: 1, prompt: 'first' },
+    { id: 2, prompt: 'second' },
+    { id: 3, prompt: 'third' },
+  ])
+  const forked: string[] = []
+  on('model.fork', (_$, e) => {
+    forked.push(e.prompt)
+    if (e.prompt === 'first') {
+      // Nothing the first time, a reply the second.
+      const again = forked.filter(p => p === 'first').length > 1
+      return { value: again ? { isAnswered: true, text: 'now it answers', usage: {} } : { isAnswered: false, reason: 'empty-reply', usage: {} } } as any
+    }
+    if (e.prompt === 'second') {
+      return { value: { isAnswered: false, reason: 'nothing-to-fork' } } as any
+    }
+    throw new Error('fork broke')
+  })
+
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  await clock.advance(100)
+  await clock.advance(60)
+  await clock.advance(60)
+  await clock.advance(60)
+  await $.session.end(END_INPUT)
+
+  expect(forked).toEqual(['first', 'first', 'second', 'third'])
+  const byId = (id: number) => side.answers.find(a => a.id === id)
+  expect(byId(1).text).toBe('now it answers')
+  expect(byId(2).reason).toBe('nothing-to-fork')
+  expect(byId(2).text).toBe(undefined)
+  expect(typeof byId(3).reason).toBe('string')
+  expect(byId(3).text).toBe(undefined)
+})
+
+test('stops polling for side questions when the daemon takes none', async ($, on) => {
+  const clock = mock.clock(on)
+  mock.env(on, TEST_ENV)
+  let sidePolls = 0
+  on('session.start', () => ({ cwd: '/work' }))
+  on('session.end', () => ({ sessionId: 'sess-1' }))
+  on('command.register', () => ({ value: undefined }) as any)
+  on('ui.status', () => ({ value: undefined }))
+  on('http.fetch', (_$, e) => {
+    if (String(e.url).endsWith('/side/poll')) {
+      sidePolls++
+      return { value: { status: 404, ok: false, headers: {}, text: '' } }
+    }
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ has_messages: false }) } }
+  })
+
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  await clock.advance(100)
+  await clock.advance(60)
+  await clock.advance(5000)
+  await $.session.end(END_INPUT)
+
+  expect(sidePolls).toBe(1)
 })

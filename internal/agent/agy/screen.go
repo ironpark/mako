@@ -47,7 +47,7 @@ var btwOverlay = detect.Rule{
 	ID: "btw_overlay", Priority: 250, Region: detect.Bottom(16), Hold: true,
 	Lines: []string{
 		`(?i)^\s*[│┃║]\s*(?:/btw(?:\s|$)|btw\s*[:·]|side\s+question\b)`,
-		`(?i)^\s*[│┃║]\s*(?:press\s+)?esc\s+to\s+(?:dismiss|close)(?:\s*[│┃║])?\s*$`,
+		`(?:` + agyBtwFooterPattern + `)|(?:` + agyBtwBusyPattern + `)`,
 	},
 }
 

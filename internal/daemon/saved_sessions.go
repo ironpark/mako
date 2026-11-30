@@ -1042,6 +1042,7 @@ func (d *Daemon) closeSession(id string) error {
 	d.invalidatePriorSegments(id)
 	d.forgetSwitchClose(id)
 	d.live.forget(id)
+	d.sideForks.forget(id)
 	d.removeLiveToken(id)
 	d.removeHookToken(id)
 	d.projectAgents.removeTokenFile(id)

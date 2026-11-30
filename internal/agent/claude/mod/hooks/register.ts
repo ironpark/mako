@@ -8,6 +8,11 @@ import type { Register } from 'claude-code'
 //    strict FIFO order via $.prompt.submit, and acknowledges each batch only
 //    after delivery succeeds (retrying on turn.complete if interrupted).
 // 3. Live subagent status bar ($.ui.status) and /mako status command.
+// 5. Side questions: long-polls the daemon over MAKO_LIVE_SOCKET for a side
+//    question asked in Mako, answers it with $.model.fork (a reply over the
+//    session's own conversation that calls no tool and is not added to it,
+//    as /btw's is), and posts the answer back. Nothing is typed at the
+//    prompt, so it is answered whatever the terminal shows.
 // 4. Prompt suggestion forwarding: observes prompt.suggest and forwards
 //    Claude Code's inline ghost text suggestions to Mako's composer, clearing
 //    them on prompt.submit and turn.start.
@@ -34,6 +39,11 @@ type PollResponse = {
   child_status?: string
 }
 
+type SidePollResponse = {
+  id?: number
+  prompt?: string
+}
+
 type StatusResponse = {
   summary?: string
   child_status?: string
@@ -57,6 +67,9 @@ let delivering = false
 let waitingForTurnComplete = false
 let lastChildStatus = ''
 let liveCreds: Creds | null = null
+let sidePollStopped = false
+let sidePollRunning = false
+let sidePollTimer: { cancel(): void } | null = null
 // Suggestion updates go out one at a time, in order, so a clear sent as a
 // turn starts can never land before the suggestion it replaces.
 let suggestionQueue: Promise<unknown> = Promise.resolve()
@@ -412,6 +425,98 @@ async function pollOnce($: any) {
   }
 }
 
+// forkAnswer answers prompt over the session's own conversation: the reply's
+// text, or why there is none. A reply with no text is asked for once more:
+// a fork taken while a turn runs sometimes says nothing.
+async function forkAnswer($: any, prompt: string): Promise<{ text?: string; reason?: string }> {
+  let reason = 'empty-reply'
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const r = await $.model.fork({ prompt })
+      if (r?.isAnswered && typeof r.text === 'string' && r.text.trim()) {
+        return { text: r.text }
+      }
+      reason = String(r?.reason ?? 'empty-reply')
+    } catch (err: any) {
+      return { reason: String(err?.message ?? err ?? 'fork failed') }
+    }
+    if (reason !== 'empty-reply') {
+      break
+    }
+  }
+  return { reason }
+}
+
+// answerSide answers the side question the daemon handed out as id, and
+// posts what came of it: the daemon asks another way when there is no text.
+async function answerSide($: any, creds: Creds, id: number, prompt: string) {
+  const answer = await forkAnswer($, prompt)
+  try {
+    await $.http.fetch('http://mako/side/answer', {
+      method: 'POST',
+      body: JSON.stringify({ session: creds.session, token: creds.token, id, ...answer }),
+      socketPath: creds.socket,
+    })
+  } catch {
+    // The daemon gives up on a question whose answer never comes.
+  }
+}
+
+function scheduleNextSidePoll($: any, delayMs: number) {
+  if (sidePollStopped) {
+    return
+  }
+  sidePollTimer = $.clock.after(delayMs, () => {
+    sidePollTimer = null
+    void sidePollOnce($)
+  })
+}
+
+async function sidePollOnce($: any) {
+  if (sidePollStopped || sidePollRunning) {
+    return
+  }
+  const creds = liveCreds
+  if (!creds) {
+    return
+  }
+  sidePollRunning = true
+  let nextDelay = 50
+  try {
+    const res = await $.http.fetch('http://mako/side/poll', {
+      method: 'POST',
+      body: JSON.stringify({
+        session: creds.session,
+        token: creds.token,
+        wait_seconds: POLL_WAIT_SECONDS,
+      }),
+      socketPath: creds.socket,
+    })
+    // 404 is also a daemon that takes no side questions this way.
+    if (res.status === 404 || res.status === 403) {
+      sidePollStopped = true
+      return
+    }
+    if (!res.ok) {
+      nextDelay = POLL_ERROR_MS
+      return
+    }
+    const data = JSON.parse(res.text || '{}') as SidePollResponse
+    if (data.id && data.prompt) {
+      // Not awaited: the poll goes on while the fork answers, so the daemon
+      // sees the mod still listening.
+      void answerSide($, creds, data.id, data.prompt)
+    }
+  } catch {
+    nextDelay = POLL_ERROR_MS
+  } finally {
+    sidePollRunning = false
+    if (!sidePollStopped) {
+      scheduleNextSidePoll($, nextDelay)
+    }
+  }
+}
+
 async function fetchMakoStatus($: any, creds: Creds): Promise<string> {
   try {
     const res = await $.http.fetch('http://mako/mako/status', {
@@ -442,6 +547,8 @@ export const register: Register = on => {
       lastChildStatus = ''
       lastSuggestion = ''
       scheduleNextPoll($, 100)
+      sidePollStopped = false
+      scheduleNextSidePoll($, 100)
       try {
         await $.command.register({
           name: 'mako',
@@ -468,6 +575,11 @@ export const register: Register = on => {
     if (pollTimer) {
       pollTimer.cancel()
       pollTimer = null
+    }
+    sidePollStopped = true
+    if (sidePollTimer) {
+      sidePollTimer.cancel()
+      sidePollTimer = null
     }
     return next(e)
   })

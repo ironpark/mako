@@ -389,6 +389,8 @@ const (
 	SideQuestionModeNative    = "native"
 	SideQuestionModeAppServer = "appserver"
 	SideQuestionModeFallback  = "fallback"
+	// SideQuestionModeFork is the agent's mod forking its own conversation.
+	SideQuestionModeFork = "fork"
 )
 
 // The kinds of tool, ChatMessage.Kind: what a tool does, whatever its agent

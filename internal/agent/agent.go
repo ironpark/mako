@@ -562,6 +562,14 @@ type SideQuestion interface {
 	SideQuestionDismiss(screen string) []byte
 }
 
+// SideQuestionExpander is a SideQuestion whose overlay cuts a long answer
+// short until a key unfolds it.
+type SideQuestionExpander interface {
+	// SideQuestionExpand returns the keys that unfold the answer the overlay
+	// on screen has cut short, or nil when it shows no such overlay.
+	SideQuestionExpand(screen string) []byte
+}
+
 // TaskEvent is what one line of a log says of a background task.
 type TaskEvent struct {
 	Kind   TaskEventKind
