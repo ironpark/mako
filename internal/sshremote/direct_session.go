@@ -40,7 +40,7 @@ type SessionLaunch struct {
 // BuildSessionCommand builds the local `ssh -tt ...` argv and a human-readable
 // Shown argv for launching an agent or shell on a remote SSH host.
 func BuildSessionCommand(spec SessionLaunch) (cmd []string, shown []string, err error) {
-	if err := refuseSecretRefs(spec); err != nil {
+	if err := RefuseSecretRefs(spec); err != nil {
 		return nil, nil, err
 	}
 	base, err := BaseArgs(spec.Host, Options{
@@ -329,13 +329,13 @@ func sanitizeWorktreeSlug(branch string) string {
 	return s
 }
 
-// refuseSecretRefs refuses a direct-SSH session that would need a secret
+// RefuseSecretRefs refuses a direct-SSH session that would need a secret
 // reference read: one of the request's environment, which would be
 // exported on the remote command line as it reads, or one the local
 // agent's configuration gives, which a direct-SSH session does not take
 // and would start without. A secret is read on the node that starts the
 // process, and here that is the remote host, which mako does not run on.
-func refuseSecretRefs(spec SessionLaunch) error {
+func RefuseSecretRefs(spec SessionLaunch) error {
 	const why = "a direct-SSH session cannot read external secret references (op://, keychain://)"
 	if secretref.HasRefs(spec.Env) {
 		return fmt.Errorf("%s: the session's environment names one", why)

@@ -405,12 +405,16 @@ func (m *mirror) applyEvent(st *protocol.HostState, ev *protocol.HostEvent) {
 			m.endTurnLocked(m.active)
 		} else {
 			// Live event: keep m.active open briefly so a trailing
-			// HostEvent_Chat flushing final text/tool results is not dropped.
+			// HostEvent_Chat flushing final text/tool results is not dropped,
+			// and do not preempt a pending secret-answer wait (secretTimer).
 			delay := m.endGrace()
 			if hasOpenTools(m.active) {
 				delay *= 2
 			}
-			if _, isChat := ev.GetBody().(*protocol.HostEvent_Chat); isChat && !hasOpenTools(m.active) {
+			if m.secretTimer != nil {
+				delay = max(delay, m.secretWait())
+			}
+			if _, isChat := ev.GetBody().(*protocol.HostEvent_Chat); isChat && !hasOpenTools(m.active) && m.secretTimer == nil {
 				// Chat already arrived while idle and no pending tools remain;
 				// shorten the grace window to finish promptly.
 				m.resetEndTimerLocked(delay / 2)

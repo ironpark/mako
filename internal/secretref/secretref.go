@@ -17,6 +17,7 @@ package secretref
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -65,6 +66,43 @@ func ContainsRef(text string) bool {
 	return strings.Contains(text, OpScheme) || strings.Contains(text, KeychainScheme)
 }
 
+// ContainsRefJSON reports whether raw JSON contains a secret reference
+// either literally or inside JSON-escaped string values (such as
+// "op:\/\/..." or "op:\u002f\u002f...").
+func ContainsRefJSON(raw []byte) bool {
+	if ContainsRef(string(raw)) {
+		return true
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return false
+	}
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return false
+	}
+	return jsonValueContainsRef(v)
+}
+
+func jsonValueContainsRef(v any) bool {
+	switch x := v.(type) {
+	case string:
+		return ContainsRef(x)
+	case []any:
+		for _, elem := range x {
+			if jsonValueContainsRef(elem) {
+				return true
+			}
+		}
+	case map[string]any:
+		for k, val := range x {
+			if ContainsRef(k) || jsonValueContainsRef(val) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // HasRefs reports whether any value of env is a reference.
 func HasRefs(env map[string]string) bool {
 	for _, v := range env {
@@ -107,12 +145,15 @@ var ErrReserved = errors.New("the keychain service is reserved")
 // that hold mako's own secrets and those of the agents it runs. A
 // reference to one could hand a program the keys mako keeps from it.
 var reservedServices = []string{
-	"mako plugin",    // plugin secrets, internal/plugin
-	"mako providers", // decision providers' keys, internal/decision
-	"mako.",          // mako's own probes
-	"claude code",    // Claude Code's credentials
-	"codex",          // Codex's
-	"gemini",         // Gemini CLI's
+	"mako ",       // mako's own services (plugin, providers, etc.)
+	"mako-",       // mako's own hyphenated services
+	"mako:",       // mako's own colon-prefixed services
+	"mako.",       // mako's own probes
+	"claude code", // Claude Code's credentials
+	"codex",       // Codex's
+	"gemini",      // Gemini CLI's
+	"agy",         // Antigravity CLI's
+	"antigravity", // Antigravity's
 }
 
 // Reserved reports whether service is one no reference may read, nor mako
@@ -220,6 +261,7 @@ type Resolver struct {
 type cachedSecret struct {
 	value string
 	until time.Time
+	timer *time.Timer
 }
 
 type flight struct {
@@ -246,48 +288,86 @@ func (r *Resolver) Resolve(ctx context.Context, raw string) (string, error) {
 		r.mu.Unlock()
 		return c.value, nil
 	}
-	if f, ok := r.inflight[raw]; ok {
-		r.mu.Unlock()
-		select {
-		case <-f.done:
-			return f.value, f.err
-		case <-ctx.Done():
-			return "", ctx.Err()
+	f, waiting := r.inflight[raw]
+	if !waiting {
+		f = &flight{done: make(chan struct{})}
+		if r.inflight == nil {
+			r.inflight = map[string]*flight{}
 		}
+		r.inflight[raw] = f
+		readCtx := context.WithoutCancel(ctx)
+		// Run in a goroutine so the initiating caller honors ctx cancellation
+		// just like concurrent waiters, and recover/cleanup guarantees f.done
+		// is always closed even if r.read panics.
+		go func() {
+			var (
+				val      string
+				readErr  error
+				panicked bool
+			)
+			defer func() {
+				if rec := recover(); rec != nil {
+					panicked = true
+					readErr = fmt.Errorf("secret read panicked: %v", rec)
+				}
+				f.value, f.err = val, readErr
+				r.mu.Lock()
+				delete(r.inflight, raw)
+				if !panicked && f.err == nil {
+					if r.cache == nil {
+						r.cache = map[string]cachedSecret{}
+					}
+					if prev, ok := r.cache[raw]; ok && prev.timer != nil {
+						prev.timer.Stop()
+					}
+					until := r.now().Add(cacheFor)
+					var t *time.Timer
+					t = time.AfterFunc(cacheFor, func() {
+						r.mu.Lock()
+						if cur, ok := r.cache[raw]; ok && cur.timer == t && !r.now().Before(cur.until) {
+							delete(r.cache, raw)
+						}
+						r.mu.Unlock()
+					})
+					r.cache[raw] = cachedSecret{value: f.value, until: until, timer: t}
+					r.pruneLocked()
+				}
+				r.mu.Unlock()
+				close(f.done)
+			}()
+			val, readErr = r.read(readCtx, ref)
+		}()
 	}
-	f := &flight{done: make(chan struct{})}
-	if r.inflight == nil {
-		r.inflight = map[string]*flight{}
-	}
-	r.inflight[raw] = f
 	r.mu.Unlock()
 
-	// The read is not the waiting caller's alone: one that gives up
-	// leaves it to finish for the others.
-	f.value, f.err = r.read(context.WithoutCancel(ctx), ref)
-
-	r.mu.Lock()
-	delete(r.inflight, raw)
-	if f.err == nil {
-		if r.cache == nil {
-			r.cache = map[string]cachedSecret{}
-		}
-		r.cache[raw] = cachedSecret{value: f.value, until: r.now().Add(cacheFor)}
-		r.pruneLocked()
+	select {
+	case <-f.done:
+		return f.value, f.err
+	case <-ctx.Done():
+		return "", ctx.Err()
 	}
-	r.mu.Unlock()
-	close(f.done)
-	return f.value, f.err
 }
 
 func (r *Resolver) pruneLocked() {
 	now := r.now()
-	maps.DeleteFunc(r.cache, func(_ string, c cachedSecret) bool { return !now.Before(c.until) })
+	for k, c := range r.cache {
+		if !now.Before(c.until) {
+			if c.timer != nil {
+				c.timer.Stop()
+			}
+			delete(r.cache, k)
+		}
+	}
 }
 
 // Forget drops every secret kept.
 func (r *Resolver) Forget() {
 	r.mu.Lock()
+	for _, c := range r.cache {
+		if c.timer != nil {
+			c.timer.Stop()
+		}
+	}
 	clear(r.cache)
 	r.mu.Unlock()
 }

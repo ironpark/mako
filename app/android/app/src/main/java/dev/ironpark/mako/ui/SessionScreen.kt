@@ -566,13 +566,17 @@ internal fun SessionScreen(
                                 SecretPromptCard(
                                     active, draft,
                                     canSeal = active.approval.secretPub.size() == SecretSeal.PUB_LEN,
+                                    nodeName = mesh.nodeName(active.nodeId),
                                     onSend = {
-                                        if (showApproval) scope.launch {
-                                            val sent = sendSecret(draft, secretTooLong) { secret -> mesh.answerSecret(session, secret) }
-                                            if (sent) secretDrafts.drop(SecretDrafts.key(session.nodeId, session.id, session.approval.id))
+                                        if (showApproval) {
+                                            secretDrafts.submit(session, secretTooLong) { secret -> mesh.answerSecret(session, secret) }
                                         }
                                     },
-                                    onDeny = { if (showApproval) act { mesh.answer(session, "deny") } },
+                                    onDeny = {
+                                        if (showApproval) {
+                                            secretDrafts.deny(session) { mesh.answer(session, "deny") }
+                                        }
+                                    },
                                 )
                             }
                             active.asks() -> QuestionCard(

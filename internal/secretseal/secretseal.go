@@ -23,6 +23,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
+	"strings"
 )
 
 const (
@@ -51,6 +52,9 @@ func NewKey() (*ecdh.PrivateKey, error) {
 // the approval approvalID of session sessionID: what a front-end answers
 // with.
 func Seal(daemonPub []byte, sessionID, approvalID string, secret []byte) ([]byte, error) {
+	if strings.ContainsRune(sessionID, 0) || strings.ContainsRune(approvalID, 0) {
+		return nil, errors.New("secretseal: session and approval IDs cannot contain NUL")
+	}
 	pub, err := ecdh.P256().NewPublicKey(daemonPub)
 	if err != nil {
 		return nil, err
@@ -83,7 +87,7 @@ func Seal(daemonPub []byte, sessionID, approvalID string, secret []byte) ([]byte
 // approvalID of session sessionID. The caller clears the secret once done
 // with it.
 func Open(key *ecdh.PrivateKey, sessionID, approvalID string, sealed []byte) ([]byte, error) {
-	if key == nil || len(sealed) < Overhead {
+	if key == nil || len(sealed) < Overhead || strings.ContainsRune(sessionID, 0) || strings.ContainsRune(approvalID, 0) {
 		return nil, ErrOpen
 	}
 	clientPub, nonce, ct := sealed[:PubLen], sealed[PubLen:PubLen+NonceLen], sealed[PubLen+NonceLen:]

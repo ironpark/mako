@@ -57,6 +57,12 @@ func TestSealOpens(t *testing.T) {
 	if _, err := Seal([]byte("short"), "s1", "a1", secret); err == nil {
 		t.Fatal("sealed to no key")
 	}
+	if _, err := Seal(key.PublicKey().Bytes(), "s1\x00a", "1", secret); err == nil {
+		t.Fatal("sealed with NUL in sessionID")
+	}
+	if _, err := Seal(key.PublicKey().Bytes(), "s1", "a\x001", secret); err == nil {
+		t.Fatal("sealed with NUL in approvalID")
+	}
 }
 
 // What a front-end of another language does, step by step as the package

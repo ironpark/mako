@@ -50,13 +50,58 @@ type Index struct {
 	mu   sync.Mutex
 }
 
-// OpenIndex is the index of the configuration directory dir.
-func OpenIndex(dir string) *Index { return &Index{path: filepath.Join(dir, IndexFile)} }
+var (
+	indexMu   sync.Mutex
+	indexOpen = map[string]*Index{}
+)
+
+// OpenIndex is the index of the configuration directory dir: the same
+// instance for every call with the directory.
+func OpenIndex(dir string) *Index {
+	path := filepath.Join(dir, IndexFile)
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	indexMu.Lock()
+	defer indexMu.Unlock()
+	x, ok := indexOpen[path]
+	if !ok {
+		x = &Index{path: path}
+		indexOpen[path] = x
+	}
+	return x
+}
+
+func (x *Index) lock() (func(), error) {
+	x.mu.Lock()
+	if err := os.MkdirAll(filepath.Dir(x.path), 0o700); err != nil {
+		x.mu.Unlock()
+		return nil, err
+	}
+	f, err := os.OpenFile(x.path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		x.mu.Unlock()
+		return nil, err
+	}
+	if err := lockFile(f); err != nil {
+		_ = f.Close()
+		x.mu.Unlock()
+		return nil, fmt.Errorf("%s: lock: %w", x.path, err)
+	}
+	return func() {
+		unlockFile(f)
+		_ = f.Close()
+		x.mu.Unlock()
+	}, nil
+}
 
 // List is the entries, sorted.
 func (x *Index) List() ([]Entry, error) {
-	x.mu.Lock()
-	defer x.mu.Unlock()
+	unlock, err := x.lock()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	return x.load()
 }
 
@@ -98,8 +143,11 @@ func (x *Index) save(entries []Entry) error {
 
 // Add lists e.
 func (x *Index) Add(e Entry) error {
-	x.mu.Lock()
-	defer x.mu.Unlock()
+	unlock, err := x.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	entries, err := x.load()
 	if err != nil {
 		return err
@@ -112,8 +160,11 @@ func (x *Index) Add(e Entry) error {
 
 // Remove takes e off the list.
 func (x *Index) Remove(e Entry) error {
-	x.mu.Lock()
-	defer x.mu.Unlock()
+	unlock, err := x.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	entries, err := x.load()
 	if err != nil {
 		return err

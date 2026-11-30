@@ -1064,6 +1064,7 @@ func (m *model) openSettings(section string) {
 // shutdown detaches every terminal, hangs up, and stops the app's daemon
 // with the sessions it runs.
 func (m *model) shutdown() {
+	m.clearSecretDrafts()
 	m.closeAllSecondaryWindows()
 	m.embedded.stop()
 	if m.ws.timer != nil {

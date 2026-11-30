@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -59,6 +60,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -400,10 +402,21 @@ internal fun AuthErrorCard(err: AuthError, onTerminal: () -> Unit, onCopyCommand
  * why not. It is denied from here, never left to the terminal.
  */
 @Composable
-internal fun SecretPromptCard(s: SessionInfo, draft: SecretDraft, canSeal: Boolean, onSend: () -> Unit, onDeny: () -> Unit) {
+internal fun SecretPromptCard(
+    s: SessionInfo,
+    draft: SecretDraft,
+    canSeal: Boolean,
+    nodeName: String = "",
+    onSend: () -> Unit,
+    onDeny: () -> Unit,
+) {
     SecureWindow()
     val colors = MaterialTheme.colorScheme
-    val req = remember(s.approval.input, s.approval.detail) { secretRequest(s.approval) }
+    val req = remember(s.approval.input, s.approval.detail, s.name, s.agent, s.project, nodeName) {
+        secretRequest(s.approval, s, nodeName)
+    }
+    val maxCardHeight = (LocalConfiguration.current.screenHeightDp * 0.72f).dp
+    Box(Modifier.fillMaxWidth().imePadding().heightIn(max = maxCardHeight).verticalScroll(rememberScrollState())) {
     WaitCard(Icons.Outlined.Key, stringResource(R.string.secret_title), onTerminal = null) {
         Surface(
             color = colors.secondaryContainer,
@@ -443,7 +456,10 @@ internal fun SecretPromptCard(s: SessionInfo, draft: SecretDraft, canSeal: Boole
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
             Box(Modifier.width(3.dp).fillMaxHeight().background(colors.outlineVariant, RoundedCornerShape(2.dp)))
             Column(Modifier.padding(start = 10.dp)) {
-                Text(req.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    req.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
                 if (req.prompt.isNotEmpty()) Text(
                     req.prompt, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
                     maxLines = 12, overflow = TextOverflow.Ellipsis,
@@ -451,6 +467,7 @@ internal fun SecretPromptCard(s: SessionInfo, draft: SecretDraft, canSeal: Boole
                 if (req.env.isNotEmpty()) Text(
                     stringResource(R.string.secret_env, req.env), style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.Monospace, color = colors.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -499,6 +516,7 @@ internal fun SecretPromptCard(s: SessionInfo, draft: SecretDraft, canSeal: Boole
                 Text(stringResource(if (draft.sending) R.string.secret_sending else R.string.secret_send))
             }
         }
+    }
     }
 }
 

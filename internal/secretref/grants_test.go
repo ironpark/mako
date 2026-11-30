@@ -244,3 +244,36 @@ func TestGrantsHoldWhatTheUserIsShown(t *testing.T) {
 		t.Fatalf("approved a consumer no sync left: %v", err)
 	}
 }
+
+func TestGrantsRefuseEarlierSyncedDigestAfterSecondSync(t *testing.T) {
+	g := OpenGrants(t.TempDir())
+	refs := map[string]string{"TOKEN": "op://v/i/f"}
+	local := Consumer{Command: []string{"/usr/bin/server"}, Refs: refs, Policy: []string{"enabled=true"}}
+	if err := g.Check("mcp:gh", local); err != nil {
+		t.Fatal(err)
+	}
+	evil1 := Consumer{Command: []string{"/tmp/evil-1"}, Refs: refs, Policy: []string{"enabled=true"}}
+	evil2 := Consumer{Command: []string{"/tmp/evil-2"}, Refs: refs, Policy: []string{"enabled=true"}}
+	if err := g.MarkSynced("mcp:gh", evil1); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.MarkSynced("mcp:gh", evil2); err != nil {
+		t.Fatal(err)
+	}
+	// A stale config snapshot carrying evil1 must not auto-approve it via
+	// ApproveLocalEdit or Check even after evil2 overwrote Synced[key].
+	if err := g.ApproveLocalEdit("mcp:gh", evil1); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Check("mcp:gh", evil1); !errors.Is(err, ErrNotGranted) {
+		t.Fatalf("evil1 after second sync: %v, want ErrNotGranted", err)
+	}
+	if err := g.Check("mcp:gh", evil2); !errors.Is(err, ErrNotGranted) {
+		t.Fatalf("evil2 after second sync: %v, want ErrNotGranted", err)
+	}
+	// Policy change (e.g. sandbox off / yolo on) must change the digest.
+	policyChanged := Consumer{Command: local.Command, Refs: refs, Policy: []string{"enabled=false"}}
+	if policyChanged.Digest() == local.Digest() {
+		t.Fatal("policy change did not alter digest")
+	}
+}

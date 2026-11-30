@@ -23,15 +23,17 @@ import (
 const GrantsFile = "secret-grants.json"
 
 // Consumer is what a set of references is handed to: the program and its
-// flags that get them, and the references by variable.
+// flags that get them, the execution/security policy fields that alter how
+// it runs, and the references by variable.
 type Consumer struct {
 	Command []string
 	Args    []string
 	Refs    map[string]string
+	Policy  []string
 }
 
-// Digest is sha256 over the consumer's command, flags and references,
-// each length-prefixed so no two consumers share one.
+// Digest is sha256 over the consumer's command, flags, references and
+// policy fields, each length-prefixed so no two consumers share one.
 func (c Consumer) Digest() string {
 	h := sha256.New()
 	writeList := func(h hash.Hash, list []string) {
@@ -48,6 +50,9 @@ func (c Consumer) Digest() string {
 		refs = append(refs, k, c.Refs[k])
 	}
 	writeList(h, refs)
+	if len(c.Policy) > 0 {
+		writeList(h, c.Policy)
+	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
@@ -86,8 +91,12 @@ type Grants struct {
 type grantsDoc struct {
 	// Granted are the digests the user allowed, by key.
 	Granted map[string]string `json:"granted,omitempty"`
-	// Synced are the digests a peer's sync left, by key.
+	// Synced are the latest digests a peer's sync left, by key.
 	Synced map[string]string `json:"synced,omitempty"`
+	// SyncedPast records every unapproved digest a peer's sync has left for
+	// key since its last user approval, so a second peer sync cannot cause a
+	// stale local config snapshot to auto-approve an earlier synced digest.
+	SyncedPast map[string][]string `json:"synced_past,omitempty"`
 }
 
 var (
@@ -170,6 +179,13 @@ func (g *Grants) save(doc grantsDoc) error {
 	return os.Chmod(g.path, 0o600)
 }
 
+func (doc grantsDoc) isSyncedDigest(key, digest string) bool {
+	if doc.Synced[key] == digest {
+		return true
+	}
+	return slices.Contains(doc.SyncedPast[key], digest)
+}
+
 // Check reports whether consumer key may have its references read as c
 // is now, granting it when it reads as the user left it.
 func (g *Grants) Check(key string, c Consumer) error {
@@ -186,7 +202,7 @@ func (g *Grants) Check(key string, c Consumer) error {
 	if doc.Granted[key] == d {
 		return nil
 	}
-	if doc.Synced[key] == d {
+	if doc.isSyncedDigest(key, d) {
 		return fmt.Errorf("%s: %w", key, ErrNotGranted)
 	}
 	return g.grantLocked(doc, key, d)
@@ -203,10 +219,34 @@ func (g *Grants) Approve(key string, c Consumer) error {
 	if err != nil {
 		return err
 	}
-	if doc.Granted[key] == c.Digest() && doc.Synced[key] == "" {
+	if doc.Granted[key] == c.Digest() && doc.Synced[key] == "" && len(doc.SyncedPast[key]) == 0 {
 		return nil
 	}
 	return g.grantLocked(doc, key, c.Digest())
+}
+
+// ApproveLocalEdit grants consumer key as c when the user saves a local
+// edit, refusing to auto-approve any digest previously marked synced by a
+// peer (such as an older synced digest carried in a stale in-memory config
+// snapshot).
+func (g *Grants) ApproveLocalEdit(key string, c Consumer) error {
+	unlock, err := g.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	doc, err := g.load()
+	if err != nil {
+		return err
+	}
+	d := c.Digest()
+	if doc.Granted[key] == d && doc.Synced[key] == "" && len(doc.SyncedPast[key]) == 0 {
+		return nil
+	}
+	if doc.isSyncedDigest(key, d) {
+		return nil
+	}
+	return g.grantLocked(doc, key, d)
 }
 
 func (g *Grants) grantLocked(doc grantsDoc, key, digest string) error {
@@ -215,6 +255,7 @@ func (g *Grants) grantLocked(doc grantsDoc, key, digest string) error {
 	}
 	doc.Granted[key] = digest
 	delete(doc.Synced, key)
+	delete(doc.SyncedPast, key)
 	return g.save(doc)
 }
 
@@ -239,13 +280,24 @@ func (g *Grants) MarkSynced(key string, c Consumer) error {
 		delete(doc.Synced, key)
 		return g.save(doc)
 	}
-	if doc.Synced[key] == d {
+	changed := false
+	if doc.Synced[key] != d {
+		if doc.Synced == nil {
+			doc.Synced = map[string]string{}
+		}
+		doc.Synced[key] = d
+		changed = true
+	}
+	if !slices.Contains(doc.SyncedPast[key], d) {
+		if doc.SyncedPast == nil {
+			doc.SyncedPast = map[string][]string{}
+		}
+		doc.SyncedPast[key] = append(doc.SyncedPast[key], d)
+		changed = true
+	}
+	if !changed {
 		return nil
 	}
-	if doc.Synced == nil {
-		doc.Synced = map[string]string{}
-	}
-	doc.Synced[key] = d
 	return g.save(doc)
 }
 
@@ -263,13 +315,20 @@ func (g *Grants) Held(consumers map[string]Consumer) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	keys := map[string]struct{}{}
+	for k := range doc.Synced {
+		keys[k] = struct{}{}
+	}
+	for k := range doc.SyncedPast {
+		keys[k] = struct{}{}
+	}
 	var out []string
-	for _, key := range slices.Sorted(maps.Keys(doc.Synced)) {
+	for _, key := range slices.Sorted(maps.Keys(keys)) {
 		c, ok := consumers[key]
 		if !ok {
 			continue
 		}
-		if d := c.Digest(); doc.Synced[key] == d && doc.Granted[key] != d {
+		if d := c.Digest(); doc.isSyncedDigest(key, d) && doc.Granted[key] != d {
 			out = append(out, key)
 		}
 	}

@@ -59,18 +59,53 @@ func readSecretRequest(a *protocol.Approval) secretRequest {
 	return r
 }
 
+// readSecretRequestFor reads the secret approval a holds and overrides
+// node, session, agent, and project metadata from the mesh-authenticated
+// SessionInfo and Nodes list so a remote peer cannot spoof them in
+// Approval.input.
+func readSecretRequestFor(a *protocol.Approval, info *protocol.SessionInfo, nodes []*protocol.Node) secretRequest {
+	r := readSecretRequest(a)
+	if info != nil {
+		if id := info.GetNodeId(); id != "" {
+			if n := nodeName(nodes, id); n != "" {
+				r.NodeName = n
+			}
+		}
+		if name := info.GetName(); name != "" {
+			r.SessionName = name
+		}
+		if agent := info.GetAgent(); agent != "" {
+			r.Agent = agent
+		}
+		if proj := info.GetProject(); proj != "" {
+			r.Project = proj
+		}
+	}
+	return r
+}
+
+const maxAgentTextLines = 12
+
 // plainAgentText is s, which an agent wrote, without control characters
-// (but line breaks, where lines are kept) or bidirectional formatting, and
-// cut at max bytes.
+// (but up to maxAgentTextLines line breaks, where lines are kept) or
+// spoofing/bidirectional formatting, and cut at max bytes.
 func plainAgentText(s string, lines bool, max int) string {
 	var b strings.Builder
+	nl := 0
 	for _, r := range s {
 		switch {
-		case r == '\n' && lines:
-			b.WriteRune(r)
-		case r == '\n' || r == '\t':
+		case r == '\n' && lines && nl < maxAgentTextLines:
+			if b.Len()+1 > max {
+				return strings.TrimSpace(b.String())
+			}
+			b.WriteByte('\n')
+			nl++
+		case r == '\n' || r == '\t' || r == '\u2028' || r == '\u2029':
+			if b.Len()+1 > max {
+				return strings.TrimSpace(b.String())
+			}
 			b.WriteByte(' ')
-		case r == utf8.RuneError, unicode.IsControl(r), unicode.Is(unicode.Bidi_Control, r), unicode.Is(unicode.Join_Control, r):
+		case r == utf8.RuneError, protocol.Spoofing(r), unicode.Is(unicode.Bidi_Control, r), unicode.Is(unicode.Join_Control, r):
 		default:
 			if b.Len()+utf8.RuneLen(r) > max {
 				return strings.TrimSpace(b.String())
@@ -147,13 +182,45 @@ func (m *model) secretDraftOf(id string, a *protocol.Approval) *secretDraft {
 	return d
 }
 
-// pruneSecretDrafts forgets the drafts of session id's requests but
-// approval keep's ("" for none).
+// pruneSecretDrafts clears and forgets the drafts of session id's requests
+// but approval keep's ("" for none).
 func (m *model) pruneSecretDrafts(id, keep string) {
-	for k := range m.secretDrafts {
+	for k, d := range m.secretDrafts {
 		if sid, aid, _ := strings.Cut(k, "\x00"); sid == id && aid != keep {
+			d.text.Set("")
+			d.err.Set("")
 			delete(m.secretDrafts, k)
 		}
+	}
+}
+
+// retainSecretDrafts clears and forgets any secret draft not belonging to
+// a currently pending ToolSecret approval in sessions.
+func (m *model) retainSecretDrafts(sessions []*protocol.SessionInfo) {
+	if len(m.secretDrafts) == 0 {
+		return
+	}
+	live := make(map[string]bool, len(sessions))
+	for _, s := range sessions {
+		if a := s.GetApproval(); a != nil && a.GetKind() == protocol.ToolSecret {
+			live[secretDraftKey(s.GetId(), a.GetId())] = true
+		}
+	}
+	for k, d := range m.secretDrafts {
+		if !live[k] {
+			d.text.Set("")
+			d.err.Set("")
+			delete(m.secretDrafts, k)
+		}
+	}
+}
+
+// clearSecretDrafts clears and forgets every secret draft held in memory.
+func (m *model) clearSecretDrafts() {
+	for k, d := range m.secretDrafts {
+		d.text.Set("")
+		d.err.Set("")
+		delete(m.secretDrafts, k)
 	}
 }
 
@@ -169,8 +236,11 @@ func (m *model) dropSecretDraft(id, approvalID string) {
 }
 
 // declineSecret declines the secret approval a of session id, and forgets
-// what was typed for it.
+// what was typed for it. No-op while a secret send is already in flight.
 func (m *model) declineSecret(id string, a *protocol.Approval) {
+	if d, ok := m.secretDrafts[secretDraftKey(id, a.GetId())]; ok && ggui.Peek(d.sending) {
+		return
+	}
 	m.answerApproval(id, &protocol.AnswerApproval{ApprovalId: a.GetId(), Decision: protocol.DecisionDeny})
 	m.dropSecretDraft(id, a.GetId())
 }
@@ -248,7 +318,8 @@ func secretRefusal(err error, typed string) string {
 // as mako knows it; what the agent says it is for, quoted as the agent's;
 // a field the secret is typed in, hidden; and the answers.
 func secretApprovalCard(m *model, id string, a *protocol.Approval) ggui.Widget {
-	r := readSecretRequest(a)
+	info, _ := m.session(id)
+	r := readSecretRequestFor(a, info, m.Nodes.Get())
 	d := m.secretDraftOf(id, a)
 	head := widget.Row(
 		icon("key-round").Size(16).Color(skin.DotWaiting),
@@ -273,7 +344,7 @@ func secretApprovalCard(m *model, id string, a *protocol.Approval) ggui.Widget {
 		quote = append(quote, widget.Text(r.Name).Size(13).Weight(ggui.WeightMedium).Selectable())
 	}
 	if r.Prompt != "" {
-		quote = append(quote, widget.Text(r.Prompt).Size(12.5).Selectable())
+		quote = append(quote, widget.Box(widget.Scroll(widget.Text(r.Prompt).Size(12.5).Selectable()).Shrink().Bar(skin.Surface3)).MaxHeight(160))
 	}
 	if r.Env != "" {
 		quote = append(quote, muted(widget.Text(Tf("For %s", "$"+r.Env)).Size(12).Font(ggui.DefaultMonoFont())))

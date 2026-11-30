@@ -156,7 +156,7 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 	if realDir, err := filepath.EvalSymlinks(workDir); runtime.GOOS == "windows" && err == nil && strings.EqualFold(realDir, workDir) {
 		workDir = realDir
 	}
-	if err := d.resolveLaunchSecrets(ctx, agentName, req.GetProfile(), nil, &launch); err != nil {
+	if err := d.resolveLaunchSecretsWith(ctx, agentName, req.GetProfile(), nil, configured, &launch); err != nil {
 		return nil, err
 	}
 	launch.SetEnv("AGENT_MAKO_PROJECT", workDir)

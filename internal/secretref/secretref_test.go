@@ -37,6 +37,14 @@ func TestIsRefMatchesWholeValuesOnly(t *testing.T) {
 	if !ContainsRef(`{"token":"op://v/i/f"}`) || ContainsRef(`{"token":"plain"}`) {
 		t.Fatal("ContainsRef")
 	}
+	if !ContainsRefJSON([]byte(`{"token":"op:\/\/v\/i\/f"}`)) || !ContainsRefJSON([]byte(`{"token":"op:\u002f\u002fv/i/f"}`)) || ContainsRefJSON([]byte(`{"token":"plain"}`)) {
+		t.Fatal("ContainsRefJSON")
+	}
+	for _, svc := range []string{"agy", "antigravity", "mako auth", "mako-token", "mako:internal"} {
+		if !Reserved(svc) {
+			t.Errorf("Reserved(%q) = false, want true", svc)
+		}
+	}
 	refs := Refs(map[string]string{"A": "op://v/i/f", "B": "plain", "C": "keychain://s/a"})
 	if len(refs) != 2 || refs["A"] == "" || refs["C"] == "" {
 		t.Fatalf("Refs = %v", refs)

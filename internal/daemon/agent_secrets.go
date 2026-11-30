@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/secretseal"
 	"github.com/ironpark/mako/internal/session"
@@ -156,7 +157,7 @@ func cleanSecretText(s string, multiline bool) string {
 		switch {
 		case multiline && r == '\n':
 			return r
-		case r == '\t' || r == '\n' || r == '\r':
+		case r == '\t' || r == '\n' || r == '\r' || r == '\u2028' || r == '\u2029':
 			return ' '
 		case unicode.IsControl(r), isBidiControl(r):
 			return -1
@@ -213,7 +214,7 @@ func (d *Daemon) requestSecret(ctx context.Context, s *session.Session, in reque
 		return requestSecretResult{}, err
 	}
 	info := s.Info()
-	if d.isDirectSSH(info.GetNodeId()) {
+	if nodeID := info.GetNodeId(); d.isDirectSSH(nodeID) || (config.IsSSHNodeID(nodeID) && !d.local(nodeID)) {
 		return requestSecretResult{}, errSecretSSH
 	}
 	if !d.approvals.watchingSecrets(s.ID()) {
@@ -253,6 +254,17 @@ func (d *Daemon) requestSecret(ctx context.Context, s *session.Session, in reque
 		changed <-chan struct{}
 	)
 	for {
+		// Re-check abort and post-denial cooldown before holding a card so
+		// concurrent request_secret calls cannot bypass the cooldown after a
+		// deny, and an aborted request does not flash a card on a select tie.
+		select {
+		case <-d.secretAsks.aborted(id):
+			return requestSecretResult{}, errSecretAborted
+		default:
+		}
+		if err := d.secretAsks.checkCooldown(s.ID(), time.Now()); err != nil {
+			return requestSecretResult{}, err
+		}
 		wake := s.Changed()
 		var ok, busy bool
 		seq, changed, ok, busy = s.HoldFreeApproval(approval)
@@ -305,6 +317,14 @@ func (d *Daemon) requestSecret(ctx context.Context, s *session.Session, in reque
 		}
 		return requestSecretResult{}, err
 	}
+	// drop ends the request without storing any late answer (the session
+	// ended or the caller disconnected and would never receive the ID).
+	drop := func(err error) (requestSecretResult, error) {
+		if a, ok := d.secretAsks.withdraw(id); ok {
+			clear(a.value)
+		}
+		return requestSecretResult{}, err
+	}
 	for {
 		select {
 		case a := <-answers:
@@ -318,9 +338,9 @@ func (d *Daemon) requestSecret(ctx context.Context, s *session.Session, in reque
 		case <-changed:
 			return fail(errSecretReplaced)
 		case <-s.Done():
-			return fail(errors.New("the session ended"))
+			return drop(errors.New("the session ended"))
 		case <-ctx.Done():
-			return fail(ctx.Err())
+			return drop(ctx.Err())
 		}
 	}
 }
@@ -529,13 +549,32 @@ func (a *secretAsks) admit(session string, now time.Time) error {
 	return nil
 }
 
+// checkCooldown reports an error if session is still within the post-denial
+// cooldown at now.
+func (a *secretAsks) checkCooldown(session string, now time.Time) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if l := a.limits[session]; l != nil {
+		if wait := l.denied.Add(secretCooldown).Sub(now); wait > 0 {
+			return fmt.Errorf("the user declined a secret a moment ago; ask again in %ds, if at all", int(wait.Seconds()+0.999))
+		}
+	}
+	return nil
+}
+
 // denied notes the user declining a request of session's at now.
 func (a *secretAsks) denied(session string, now time.Time) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if l := a.limits[session]; l != nil {
-		l.denied = now
+	if a.limits == nil {
+		a.limits = map[string]*secretLimit{}
 	}
+	l := a.limits[session]
+	if l == nil {
+		l = &secretLimit{}
+		a.limits[session] = l
+	}
+	l.denied = now
 }
 
 // forget forgets how often session asked, as it closes.
@@ -585,15 +624,27 @@ func (h *sessionSecrets) put(sid string, done <-chan struct{}, value []byte, env
 		h.done[sid] = done
 		go func() {
 			<-done
-			h.mu.Lock()
-			current := h.done[sid] == done
-			h.mu.Unlock()
-			if current {
-				h.dropSession(sid)
-			}
+			h.dropSessionIfDone(sid, done)
 		}()
 	}
 	return id, expires
+}
+
+// dropSessionIfDone wipes session's secrets only if done is still the
+// session's current done channel, checked under the same lock so an
+// in-place restart cannot race with a stale done watcher.
+func (h *sessionSecrets) dropSessionIfDone(session string, done <-chan struct{}) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.done[session] != done {
+		return
+	}
+	for id, held := range h.byID {
+		if held.session == session {
+			h.wipeLocked(id, held)
+		}
+	}
+	delete(h.done, session)
 }
 
 // take is a copy of the secret id of session's, which a single-use secret

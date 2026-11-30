@@ -980,6 +980,18 @@ func (d *Daemon) startDirectSSHSession(ctx context.Context, id string, req *prot
 	}
 	req.Project = project
 
+	localAgents := d.agents()
+	// Refuse direct-SSH sessions with secret references before creating a
+	// remote git worktree so a refused launch does not leak one.
+	if err := sshremote.RefuseSecretRefs(sshremote.SessionLaunch{
+		Agent:       req.GetAgent(),
+		Profile:     req.GetProfile(),
+		Env:         req.GetEnv(),
+		LocalAgents: localAgents,
+	}); err != nil {
+		return nil, err
+	}
+
 	if req.GetWorktree() != nil && req.GetWorktree().GetPath() == "" {
 		wtCtx, cancel := context.WithTimeout(ctx, time.Minute)
 		err := sshremote.EnsureWorktree(wtCtx, host, ctrl, req)
@@ -1002,7 +1014,7 @@ func (d *Daemon) startDirectSSHSession(ctx context.Context, id string, req *prot
 		Model:       req.GetModel(),
 		Effort:      req.GetEffort(),
 		Yolo:        req.Yolo,
-		LocalAgents: d.agents(),
+		LocalAgents: localAgents,
 	})
 	if err != nil {
 		return nil, err

@@ -90,10 +90,15 @@ func heldSecretsCard(m *model) ggui.Widget {
 	// A read that finds what was shown changes nothing, so the card is
 	// not built again every refresh.
 	held := ggui.State(heldSecrets{}).WithEqual(func(a, b heldSecrets) bool { return reflect.DeepEqual(a, b) })
+	// staleKeys marks keys already displayed whose digest on disk changed
+	// during an automatic refresh: keeping their shown snapshot pinned and
+	// disabling Approve until the user explicitly reloads prevents a
+	// click-race TOCTOU against ApproveHeld.
+	staleKeys := ggui.State(map[string]bool(nil)).WithEqual(func(a, b map[string]bool) bool { return reflect.DeepEqual(a, b) })
 	note := ggui.State("")
 	busy := ggui.State("") // the key whose approval is under way
 	seq := 0
-	load := func() {
+	load := func(auto bool) {
 		seq++
 		n := seq
 		ggui.Async(loadHeldSecrets, func(h heldSecrets, err error) {
@@ -102,16 +107,47 @@ func heldSecretsCard(m *model) ggui.Widget {
 			}
 			if err != nil {
 				h = heldSecrets{Err: err.Error()}
+				staleKeys.Set(nil)
+				held.Set(h)
+				return
 			}
-			held.Set(h)
+			if !auto {
+				staleKeys.Set(nil)
+				held.Set(h)
+				return
+			}
+			prev := ggui.Peek(held).List
+			prevByKey := make(map[string]config.HeldSecretConsumer, len(prev))
+			for _, c := range prev {
+				prevByKey[c.Key] = c
+			}
+			stale := map[string]bool{}
+			merged := make([]config.HeldSecretConsumer, 0, len(h.List))
+			for _, c := range h.List {
+				if old, ok := prevByKey[c.Key]; ok && old.Digest() != c.Digest() {
+					merged = append(merged, old)
+					stale[c.Key] = true
+					continue
+				}
+				merged = append(merged, c)
+			}
+			if len(stale) == 0 {
+				stale = nil
+			}
+			staleKeys.Set(stale)
+			held.Set(heldSecrets{List: merged})
 		})
 	}
 	ggui.Effect(func() ggui.Cleanup {
-		load()
-		return m.every(heldSecretsRefresh, load)
+		load(false)
+		return m.every(heldSecretsRefresh, func() { load(true) })
 	})
 	approve := func(h config.HeldSecretConsumer) {
 		if ggui.Peek(busy) != "" {
+			return
+		}
+		if ggui.Peek(staleKeys)[h.Key] {
+			load(false)
 			return
 		}
 		busy.Set(h.Key)
@@ -134,13 +170,14 @@ func heldSecretsCard(m *model) ggui.Widget {
 			default:
 				note.Set(Tf("%s may read its secret references.", label))
 			}
-			load()
+			load(false)
 		})
 	}
 
 	return ggui.Reactive(func() ggui.Widget {
 		h := held.Get()
 		msg := note.Get()
+		stale := staleKeys.Get()
 		if len(h.List) == 0 && h.Err == "" && msg == "" {
 			return widget.Box()
 		}
@@ -155,7 +192,7 @@ func heldSecretsCard(m *model) ggui.Widget {
 			waiting := busy.Get()
 			rows := make([]ggui.Widget, 0, len(h.List))
 			for _, c := range h.List {
-				rows = append(rows, heldSecretRow(c, waiting, approve))
+				rows = append(rows, heldSecretRow(c, waiting, stale[c.Key], approve, func() { load(false) }))
 			}
 			body = append(body,
 				muted(widget.Text(T("A peer's sync changed what these commands run. They read none of their secret references on this node until you approve them as they are now. Only the variables are shown, never the secrets.")).Size(12.5)),
@@ -166,17 +203,25 @@ func heldSecretsCard(m *model) ggui.Widget {
 }
 
 // heldSecretRow is one command that waits: what it is, what it runs and
-// the variables it reads, with its Approve.
-func heldSecretRow(c config.HeldSecretConsumer, busy string, approve func(config.HeldSecretConsumer)) ggui.Widget {
+// the variables it reads, with its Approve (or Reload when changed on disk).
+func heldSecretRow(c config.HeldSecretConsumer, busy string, stale bool, approve func(config.HeldSecretConsumer), reload func()) ggui.Widget {
 	label := secretConsumerLabel(c.Key)
 	text := []ggui.Widget{
 		widget.Text(label).Size(13.5).Weight(ggui.WeightMedium),
 		widget.Text(Tf("Runs %s", protocol.PrintableLine(c.CommandLine()))).Size(12).Color(skin.Muted).Selectable(),
 		widget.Text(Tf("Reads %s", protocol.PrintableLine(strings.Join(c.Vars(), ", ")))).Size(11.5).Color(skin.ExtraMuted).Selectable(),
 	}
-	button := ui.Button(T("Approve"), func() { approve(c) }).Name(Tf("Approve %s", label)).Disabled(busy != "")
-	if busy == c.Key {
+	if stale {
+		text = append(text, widget.Text(T("Changed on disk — review again before approving.")).Size(11.5).Color(skin.AccentBright))
+	}
+	var button ggui.Widget
+	switch {
+	case stale:
+		button = ui.Button(T("Review again"), reload).Outline().Name(Tf("Review %s again", label)).Disabled(busy != "")
+	case busy == c.Key:
 		button = ui.Button(T("Approving…"), func() {}).Name(Tf("Approve %s", label)).Disabled(true)
+	default:
+		button = ui.Button(T("Approve"), func() { approve(c) }).Name(Tf("Approve %s", label)).Disabled(busy != "")
 	}
 	return widget.Box(widget.Row(
 		widget.Expanded(widget.Column(text...).Gap(3).Stretch()),

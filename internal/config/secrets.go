@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -41,14 +42,22 @@ func AgentSecretRefs(a agentspec.Agent, profile string) map[string]string {
 }
 
 // AgentSecretConsumer is what an agent's launch, or one of its profiles',
-// hands its references to: the command and flags configured. ok is false
-// when it has no references.
+// hands its references to: the command, flags, and synced execution/policy
+// fields configured. ok is false when it has no references.
 func AgentSecretConsumer(a agentspec.Agent, profile string) (c secretref.Consumer, ok bool) {
 	refs := AgentSecretRefs(a, profile)
 	if len(refs) == 0 {
 		return secretref.Consumer{}, false
 	}
 	args := slices.Clone(a.Args)
+	yolo := a.Yolo
+	permission := a.Permission
+	sandbox := a.Sandbox
+	model := a.Model
+	effort := a.Effort
+	fast := a.Fast
+	commitSig := a.Claude.CommitSignature
+	var ctxServers *[]string
 	if profile != "" {
 		if p, found := a.Profile(profile); found {
 			if p.ReplaceArgs {
@@ -56,9 +65,48 @@ func AgentSecretConsumer(a agentspec.Agent, profile string) (c secretref.Consume
 			} else {
 				args = append(args, p.Args...)
 			}
+			if p.Yolo != nil {
+				yolo = *p.Yolo
+			}
+			if p.Permission != "" {
+				permission = p.Permission
+			}
+			if p.Sandbox != "" {
+				sandbox = p.Sandbox
+			}
+			if p.Model != "" {
+				model = p.Model
+			}
+			if p.Effort != "" {
+				effort = p.Effort
+			}
+			if p.Fast != nil {
+				fast = p.Fast
+			}
+			if p.Claude.CommitSignature {
+				commitSig = true
+			}
+			ctxServers = p.ContextServers
 		}
 	}
-	return secretref.Consumer{Command: slices.Clone(a.Command), Args: args, Refs: refs}, true
+	policy := []string{
+		"yolo=" + strconv.FormatBool(yolo),
+		"permission=" + permission,
+		"sandbox=" + sandbox,
+		"model=" + model,
+		"effort=" + effort,
+		"commit_signature=" + strconv.FormatBool(commitSig),
+		"protocol=" + a.Protocol,
+	}
+	if fast != nil {
+		policy = append(policy, "fast="+strconv.FormatBool(*fast))
+	}
+	if ctxServers != nil {
+		list := slices.Clone(*ctxServers)
+		slices.Sort(list)
+		policy = append(policy, "context_servers="+strings.Join(list, ","))
+	}
+	return secretref.Consumer{Command: slices.Clone(a.Command), Args: args, Refs: refs, Policy: policy}, true
 }
 
 // MCPSecretConsumer is what an MCP server's command hands its references
@@ -72,7 +120,8 @@ func MCPSecretConsumer(s mcp.Server) (c secretref.Consumer, ok bool) {
 	if len(refs) == 0 {
 		return secretref.Consumer{}, false
 	}
-	return secretref.Consumer{Command: []string{s.Command.Path}, Args: slices.Clone(s.Command.Args), Refs: refs}, true
+	policy := []string{"enabled=" + strconv.FormatBool(s.On())}
+	return secretref.Consumer{Command: []string{s.Command.Path}, Args: slices.Clone(s.Command.Args), Refs: refs, Policy: policy}, true
 }
 
 // SecretConsumers are every consumer of references the configuration
@@ -170,16 +219,23 @@ func (h HeldSecretConsumer) Approve(grants *secretref.Grants) error {
 // approveLocalEdits grants each consumer of references that next, which
 // the user saves, changes from the file at path: the user's own edit,
 // which a peer's sync made before does not hold back. One left as the
-// file has it is left as it was granted, or refused.
+// file has it is left as it was granted, or refused. Digests previously
+// marked synced by a peer are never auto-approved here, and read/parse
+// errors leave grants untouched.
 func approveLocalEdits(path string, next *Config) {
 	after := next.SecretConsumers()
 	if len(after) == 0 {
 		return
 	}
 	prev := &Config{}
-	if body, err := os.ReadFile(path); err == nil {
+	body, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return
+	default:
 		if json.Unmarshal(body, prev) != nil {
-			prev = &Config{}
+			return
 		}
 		prev.TakeShell()
 	}
@@ -189,6 +245,6 @@ func approveLocalEdits(path string, next *Config) {
 		if b, ok := before[key]; ok && b.Digest() == c.Digest() {
 			continue
 		}
-		_ = grants.Approve(key, c)
+		_ = grants.ApproveLocalEdit(key, c)
 	}
 }

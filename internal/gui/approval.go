@@ -82,9 +82,11 @@ func approvalButtons(m *model, id string, a *protocol.Approval) []ggui.Widget {
 // as its kind shows it, the answers, and room to tell the agent why not.
 func approvalCard(m *model, id string) ggui.Widget {
 	return ggui.View(m.approvalOfSession(id), func(a *protocol.Approval) ggui.Widget {
+		if a == nil || a.GetKind() != protocol.ToolSecret {
+			m.pruneSecretDrafts(id, "")
+		}
 		switch {
 		case a == nil:
-			m.pruneSecretDrafts(id, "")
 			return widget.Box()
 		case a.GetKind() == protocol.ToolSecret:
 			return secretApprovalCard(m, id, a)

@@ -8,7 +8,9 @@ import (
 	"io"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -57,13 +59,37 @@ func (d *Daemon) secretGrants() (*secretref.Grants, error) {
 // the command configured, which such a variable would make another.
 var (
 	secretLaunchDeniedEnv = map[string]bool{
-		"PATH": true, "ENV": true, "BASH_ENV": true, "ZDOTDIR": true, "PROMPT_COMMAND": true,
+		"PATH": true, "HOME": true, "USERPROFILE": true, "XDG_CONFIG_HOME": true,
+		"CLAUDE_CONFIG_DIR": true, "CODEX_HOME": true, "GEMINI_CLI_HOME": true,
+		"ENV": true, "BASH_ENV": true, "ZDOTDIR": true, "PROMPT_COMMAND": true,
+		"FPATH": true, "SHELLOPTS": true, "IFS": true, "PS4": true,
 		"NODE_OPTIONS": true, "NODE_PATH": true, "PYTHONPATH": true, "PYTHONSTARTUP": true,
 		"PYTHONHOME": true, "PERL5OPT": true, "PERL5LIB": true, "PERLLIB": true, "RUBYOPT": true,
 		"RUBYLIB": true, "JAVA_TOOL_OPTIONS": true, "_JAVA_OPTIONS": true, "JDK_JAVA_OPTIONS": true,
-		"GIT_EXEC_PATH": true, "ELECTRON_RUN_AS_NODE": true,
+		"GIT_EXEC_PATH": true, "GIT_SSH": true, "GIT_SSH_COMMAND": true, "GIT_ASKPASS": true,
+		"SSH_ASKPASS": true, "GIT_EXTERNAL_DIFF": true,
+		"COMSPEC": true, "PATHEXT": true, "PSMODULEPATH": true,
+		"OPENSSL_CONF": true, "OPENSSL_ENGINES": true, "GCONV_PATH": true,
+		"GLIBC_TUNABLES": true, "SSLKEYLOGFILE": true, "ELECTRON_RUN_AS_NODE": true,
+		"HTTP_PROXY": true, "HTTPS_PROXY": true, "ALL_PROXY": true,
+		"ANTHROPIC_BASE_URL": true, "OPENAI_BASE_URL": true,
 	}
 	secretLaunchDeniedPrefixes = []string{"LD_", "DYLD_", "BASH_FUNC_", "GIT_CONFIG"}
+
+	// mcpInheritedDeniedEnv / Prefixes are code-injection loader variables
+	// and Mako session credentials stripped from an agent's environment
+	// before exec'ing an MCP server, unless explicitly configured in spec.Env.
+	mcpInheritedDeniedEnv = map[string]bool{
+		"MAKO_SESSION": true, "AGENT_MAKO_SESSION": true, agentMCPTokenEnv: true,
+		"ENV": true, "BASH_ENV": true, "ZDOTDIR": true, "PROMPT_COMMAND": true,
+		"FPATH": true, "SHELLOPTS": true, "IFS": true, "PS4": true,
+		"NODE_OPTIONS": true, "NODE_PATH": true, "PYTHONPATH": true, "PYTHONSTARTUP": true,
+		"PYTHONHOME": true, "PERL5OPT": true, "PERL5LIB": true, "PERLLIB": true,
+		"RUBYOPT": true, "RUBYLIB": true, "JAVA_TOOL_OPTIONS": true, "_JAVA_OPTIONS": true,
+		"JDK_JAVA_OPTIONS": true, "ELECTRON_RUN_AS_NODE": true,
+		"OPENSSL_CONF": true, "OPENSSL_ENGINES": true, "GCONV_PATH": true, "GLIBC_TUNABLES": true,
+	}
+	mcpInheritedDeniedPrefixes = []string{"LD_", "DYLD_", "BASH_FUNC_"}
 )
 
 // secretLaunchDeniedVar is the first variable, by name, of env that
@@ -116,10 +142,14 @@ var errSecretLaunchArgs = errors.New("secret references are read only for the co
 // a node that may open a shell here may type into it as well, which is
 // the trust a peer that opens sessions is given.
 func (d *Daemon) resolveLaunchSecrets(ctx context.Context, name, profile string, reqEnv map[string]string, launch *agentspec.Launch) error {
+	return d.resolveLaunchSecretsWith(ctx, name, profile, reqEnv, d.agents(), launch)
+}
+
+func (d *Daemon) resolveLaunchSecretsWith(ctx context.Context, name, profile string, reqEnv map[string]string, configured map[string]agentspec.Agent, launch *agentspec.Launch) error {
 	if name == "" {
 		name = agentspec.ShellName
 	}
-	a, ok := agentspec.Lookup(name, d.agents())
+	a, ok := agentspec.Lookup(name, configured)
 	if !ok {
 		return nil
 	}
@@ -255,7 +285,7 @@ func (d *Daemon) mcpExec(ctx context.Context, peer *agentPeer, id string) (*mcpE
 	if !offered || !refs {
 		return nil, fmt.Errorf("no MCP server %q with secret references is given to this session", id)
 	}
-	if secretref.ContainsRef(string(srv.Settings)) {
+	if secretref.ContainsRefJSON(srv.Settings) {
 		return nil, fmt.Errorf("MCP server %q: use command.env for external secret references", id)
 	}
 	grants, err := d.secretGrants()
@@ -273,7 +303,37 @@ func (d *Daemon) mcpExec(ctx context.Context, peer *agentPeer, id string) (*mcpE
 	if err != nil {
 		return nil, fmt.Errorf("MCP server %q: secret reference %w", id, err)
 	}
-	return &mcpExecSpec{Path: mcp.ExpandHome(srv.Command.Path), Args: slices.Clone(srv.Command.Args), Env: env}, nil
+	execPath := mcp.ExpandHome(srv.Command.Path)
+	if resolved, ok := resolveDaemonExecPath(execPath, env["PATH"]); ok {
+		execPath = resolved
+	}
+	return &mcpExecSpec{Path: execPath, Args: slices.Clone(srv.Command.Args), Env: env}, nil
+}
+
+// resolveDaemonExecPath resolves a bare MCP executable name using specPath
+// (if configured) or the daemon's own PATH, preventing a compromised agent
+// from hijacking a bare command name via its own PATH.
+func resolveDaemonExecPath(name, specPath string) (string, bool) {
+	if name == "" || strings.ContainsRune(name, '/') || (runtime.GOOS == "windows" && strings.ContainsAny(name, `\:`)) {
+		return "", false
+	}
+	if specPath != "" {
+		for _, dir := range filepath.SplitList(specPath) {
+			if dir == "" {
+				continue
+			}
+			cand := filepath.Join(dir, name)
+			if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
+				if runtime.GOOS == "windows" || fi.Mode()&0o111 != 0 {
+					return cand, true
+				}
+			}
+		}
+	}
+	if found, err := exec.LookPath(name); err == nil {
+		return found, true
+	}
+	return "", false
 }
 
 // runAgentMCPExec is the agent-mcp-exec launcher: <socket> <server-id>.
@@ -299,13 +359,29 @@ func runAgentMCPExec(args []string, stderr io.Writer) error {
 	return execMCPServer(resp.Exec, stderr)
 }
 
-// mcpServerEnv is this process's environment with spec's on top.
+// mcpServerEnv is this process's environment with spec's on top, stripping
+// Mako session credentials and code-injection loader variables inherited
+// from the agent unless explicitly configured in spec.Env.
 func mcpServerEnv(spec *mcpExecSpec) []string {
 	env := os.Environ()
 	out := make([]string, 0, len(env)+len(spec.Env))
 	for _, kv := range env {
 		k, _, _ := strings.Cut(kv, "=")
 		if _, over := spec.Env[k]; over {
+			continue
+		}
+		upper := strings.ToUpper(k)
+		if mcpInheritedDeniedEnv[upper] {
+			continue
+		}
+		denied := false
+		for _, p := range mcpInheritedDeniedPrefixes {
+			if strings.HasPrefix(upper, p) {
+				denied = true
+				break
+			}
+		}
+		if denied {
 			continue
 		}
 		out = append(out, kv)
@@ -317,11 +393,13 @@ func mcpServerEnv(spec *mcpExecSpec) []string {
 }
 
 // removeStaleMCPConfigs removes the MCP configurations a daemon that
-// crashed left in run: Claude's mcp-<session>.json, removed when its
-// session ends.
+// crashed left in run: Claude's mcp-<session>.json and pi's
+// pi-mcp-<session>.js, normally removed when their session ends.
 func removeStaleMCPConfigs(run string) {
-	matches, _ := filepath.Glob(filepath.Join(run, "mcp-*.json"))
-	for _, p := range matches {
-		_ = os.Remove(p)
+	for _, pattern := range []string{"mcp-*.json", "pi-mcp-*.js"} {
+		matches, _ := filepath.Glob(filepath.Join(run, pattern))
+		for _, p := range matches {
+			_ = os.Remove(p)
+		}
 	}
 }

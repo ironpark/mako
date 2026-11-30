@@ -20,10 +20,12 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import dev.ironpark.mako.net.SecretSeal
 import dev.ironpark.mako.v2.Approval
 import dev.ironpark.mako.v2.SessionInfo
 import dev.ironpark.mako.workspace.Json
+import kotlinx.coroutines.launch
 import java.util.WeakHashMap
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -47,19 +49,70 @@ internal data class SecretRequest(
     val singleUse: Boolean,
 )
 
-/** The secret approval a asks for, as its input says; its detail, the name, if the input does not read. */
-internal fun secretRequest(a: Approval): SecretRequest {
+private const val MAX_SECRET_PROMPT_LINES = 12
+
+/**
+ * Strips control characters, bidirectional overrides/isolates, zero-width
+ * marks, and Unicode line/paragraph separators from untrusted secret card
+ * text, capping length and (when multiline) line count.
+ */
+internal fun cleanSecretField(s: String, multiline: Boolean = false, maxChars: Int = 200): String {
+    if (s.isEmpty()) return ""
+    val out = StringBuilder(minOf(s.length, maxChars))
+    var lines = 0
+    var i = 0
+    while (i < s.length && out.length < maxChars) {
+        val cp = s.codePointAt(i)
+        val count = Character.charCount(cp)
+        i += count
+        when {
+            cp == '\n'.code && multiline && lines < MAX_SECRET_PROMPT_LINES -> {
+                out.append('\n')
+                lines++
+            }
+            cp == '\n'.code || cp == '\r'.code || cp == '\t'.code || cp == 0x2028 || cp == 0x2029 -> {
+                out.append(' ')
+            }
+            isSpoofingCodePoint(cp) -> {}
+            else -> {
+                if (out.length + count > maxChars) break
+                out.appendCodePoint(cp)
+            }
+        }
+    }
+    return out.toString().trim()
+}
+
+private fun isSpoofingCodePoint(cp: Int): Boolean =
+    Character.isISOControl(cp) ||
+        (cp in 0x202A..0x202E) ||
+        (cp in 0x2066..0x2069) ||
+        cp == 0x200E || cp == 0x200F || cp == 0x061C ||
+        cp == 0x200B || cp == 0x200C || cp == 0x200D || cp == 0xFEFF ||
+        cp == 0xFFFD
+
+/**
+ * The secret approval a asks for, sanitized client-side; when session and
+ * authenticated nodeName are provided, node/session/agent/project come from
+ * the mesh-authenticated SessionInfo/node list rather than untrusted
+ * Approval.input JSON.
+ */
+internal fun secretRequest(a: Approval, session: SessionInfo? = null, nodeName: String = ""): SecretRequest {
     @Suppress("UNCHECKED_CAST")
     val input = runCatching { Json.parse(a.input) as? Map<String, Any?> }.getOrNull().orEmpty()
     fun str(key: String) = input[key] as? String ?: ""
+    val trustedNode = nodeName.ifEmpty { str("node_name") }
+    val trustedSession = session?.name?.ifEmpty { null } ?: str("session_name")
+    val trustedAgent = session?.agent?.ifEmpty { null } ?: str("agent")
+    val trustedProject = session?.project?.ifEmpty { null } ?: str("project")
     return SecretRequest(
-        name = str("name").ifEmpty { a.detail },
-        prompt = str("prompt"),
-        env = str("env"),
-        nodeName = str("node_name"),
-        sessionName = str("session_name"),
-        agent = str("agent"),
-        project = str("project"),
+        name = cleanSecretField(str("name").ifEmpty { a.detail }, multiline = false, maxChars = 128),
+        prompt = cleanSecretField(str("prompt"), multiline = true, maxChars = 512),
+        env = cleanSecretField(str("env"), multiline = false, maxChars = 64),
+        nodeName = cleanSecretField(trustedNode, multiline = false, maxChars = 128),
+        sessionName = cleanSecretField(trustedSession, multiline = false, maxChars = 128),
+        agent = cleanSecretField(trustedAgent, multiline = false, maxChars = 64),
+        project = cleanSecretField(trustedProject, multiline = false, maxChars = 256),
         sandboxed = input["sandboxed"] as? Boolean ?: false,
         ttlSeconds = (input["ttl_seconds"] as? Double)?.toInt() ?: 0,
         singleUse = input["single_use"] as? Boolean ?: false,
@@ -110,6 +163,45 @@ internal class SecretDrafts : ViewModel() {
     /** Drops the draft of key, its secret sent. */
     fun drop(key: String) {
         synchronized(drafts) { drafts.remove(key) }?.clear()
+    }
+
+    /**
+     * Submits the typed secret in viewModelScope so an in-flight RPC survives
+     * configuration changes (such as screen rotation) and cleanly drops the
+     * draft on success or populates draft.error on failure.
+     */
+    fun submit(session: SessionInfo, tooLong: String, send: suspend (ByteArray) -> Unit) {
+        val k = key(session.nodeId, session.id, session.approval.id)
+        val draft = of(k)
+        if (draft.sending || draft.text.text.isEmpty()) return
+        viewModelScope.launch {
+            val sent = sendSecret(draft, tooLong, send)
+            if (sent) drop(k)
+        }
+    }
+
+    /**
+     * Denies the secret request in viewModelScope, immediately clearing any
+     * typed plaintext and locking the card against a concurrent send.
+     */
+    fun deny(session: SessionInfo, action: suspend () -> Unit) {
+        val k = key(session.nodeId, session.id, session.approval.id)
+        val draft = of(k)
+        if (draft.sending) return
+        draft.text = TextFieldValue("")
+        draft.error = ""
+        draft.sending = true
+        viewModelScope.launch {
+            try {
+                action()
+                drop(k)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                draft.error = e.message?.ifEmpty { null } ?: e.javaClass.simpleName
+                draft.sending = false
+            }
+        }
     }
 
     /** Drops the drafts of every approval not among the secret approvals that sessions wait on. */

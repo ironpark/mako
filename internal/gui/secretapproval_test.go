@@ -222,6 +222,7 @@ func TestASecretIsNeverAllowedWithoutOne(t *testing.T) {
 func TestTheSecretCard(t *testing.T) {
 	key, _ := secretseal.NewKey()
 	m := secretModel(t, nil, secretApproval(t, "a1", key))
+	m.Nodes.Set([]*protocol.Node{{Id: "local", Name: "studio"}})
 	p := ggui.ProbeBuilder(func() ggui.Widget { return approvalCard(m, "s") }, ggui.Sz(640, 700))
 	defer p.Close()
 	p.Frame()
@@ -437,5 +438,38 @@ func TestTheWindowSaysItTakesSecrets(t *testing.T) {
 		if len(watches) == 0 || watches[0].GetApprovals() != on || watches[0].GetSecrets() != on {
 			t.Fatalf("approvals %v: watched with %v", on, watches)
 		}
+	}
+}
+
+func TestSecretHardeningPlainTextTrustedBadgeAndDraftRetention(t *testing.T) {
+	// plainAgentText caps bytes even for repeated newlines/tabs and strips U+2028/U+2029.
+	if got := plainAgentText("a"+strings.Repeat("\n", 100)+"b", true, 10); len(got) > 10 {
+		t.Fatalf("plainAgentText exceeded max on newlines: len=%d %q", len(got), got)
+	}
+	if got := plainAgentText("hi\u2028there\u2029\u200b!", false, 64); strings.ContainsAny(got, "\u2028\u2029\u200b") {
+		t.Fatalf("plainAgentText kept spoofing chars: %q", got)
+	}
+
+	// readSecretRequestFor overrides spoofed Approval.input metadata with
+	// authenticated SessionInfo and Nodes values.
+	a := &protocol.Approval{
+		Id:    "a1",
+		Kind:  protocol.ToolSecret,
+		Input: `{"name":"Token","node_name":"spoofed-local","agent":"fake","project":"/fake"}`,
+	}
+	info := &protocol.SessionInfo{Id: "s1", NodeId: "remote-1", Name: "real-sess", Agent: "claude", Project: "/real/proj"}
+	nodes := []*protocol.Node{{Id: "remote-1", Name: "remote-box"}}
+	got := readSecretRequestFor(a, info, nodes)
+	if got.NodeName != "remote-box" || got.SessionName != "real-sess" || got.Agent != "claude" || got.Project != "/real/proj" {
+		t.Fatalf("readSecretRequestFor did not override from SessionInfo/Nodes: %+v", got)
+	}
+
+	// retainSecretDrafts clears and deletes drafts for vanished approvals.
+	m := newModel(config.Default(), "")
+	d := m.secretDraftOf("s1", a)
+	d.text.Set("super-secret")
+	m.retainSecretDrafts(nil)
+	if len(m.secretDrafts) != 0 || ggui.Peek(d.text) != "" {
+		t.Fatalf("retainSecretDrafts did not clear/drop draft: len=%d text=%q", len(m.secretDrafts), ggui.Peek(d.text))
 	}
 }

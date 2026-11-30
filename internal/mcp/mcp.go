@@ -157,7 +157,7 @@ func (r *Resolver) resolveAll(ctx context.Context, servers map[string]Server, on
 		// An extension's settings are handed to its wasm and kept with
 		// its answer: no place for a secret, nor a reference to one,
 		// which would reach the server unread.
-		if secretref.ContainsRef(string(s.Settings)) {
+		if secretref.ContainsRefJSON(s.Settings) {
 			r.log().Warn("mcp: server left out: its settings name a secret reference; use command.env for external secret references", "server", id)
 			continue
 		}

@@ -534,6 +534,7 @@ func (m *model) poll(ctx context.Context) {
 		sessions = m.dropKilled(sessions, time.Now())
 		m.noteStatus(sessions)
 		m.Sessions.Set(sessions)
+		m.retainSecretDrafts(sessions)
 		m.dropLeftoverTabs(sessions, live, now)
 		m.Printed.Set(printed)
 		if now := time.Now().Truncate(time.Minute); !now.Equal(ggui.Peek(m.Minute)) {

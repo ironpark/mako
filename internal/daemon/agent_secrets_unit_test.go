@@ -23,7 +23,7 @@ func TestCheckSecretRequest(t *testing.T) {
 		want string
 	}{
 		{requestSecretArgs{}, "name is required"},
-		{requestSecretArgs{Name: " \x1b‮ "}, "name is required"},
+		{requestSecretArgs{Name: " \x1b\u202e "}, "name is required"},
 		{requestSecretArgs{Name: strings.Repeat("가", 65)}, "the name is 65 characters"},
 		{requestSecretArgs{Name: "t", Prompt: strings.Repeat("x", 513)}, "the prompt is 513 bytes"},
 		{requestSecretArgs{Name: "t", Env: "1X"}, "is not a variable"},
@@ -43,8 +43,8 @@ func TestCheckSecretRequest(t *testing.T) {
 	}
 
 	got, err := checkSecretRequest(requestSecretArgs{
-		Name:   "Git‮Hub\x1b[31m token⁦\n",
-		Prompt: "line one\r\nline\ttwo‏\x00\n",
+		Name:   "Git\u202eHub\x1b[31m token\u2066\n",
+		Prompt: "line one\r\nline\ttwo\u200f\x00\n",
 		Env:    "GH_TOKEN",
 	})
 	if err != nil {

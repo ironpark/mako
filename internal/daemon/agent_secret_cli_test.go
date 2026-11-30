@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 )
@@ -20,6 +21,9 @@ func TestAskpassPromptKind(t *testing.T) {
 		"User: ":                         askpassForUser,
 		"login:":                         askpassForUser,
 		"Username (not your password): ": askpassForUser,
+		"Benutzername für 'https://github.com': ": askpassForUser,
+		"사용자명 'https://github.com': ":             askpassForUser,
+		"Nom d'utilisateur pour 'https://x.io': ": askpassForUser,
 
 		"Password for 'https://alice@github.com': ":            askpassForSecret,
 		"Password for 'https://username@github.com': ":         askpassForSecret,
@@ -55,5 +59,51 @@ func TestCheckAskpassUser(t *testing.T) {
 		if err := checkAskpassUser(name); (err == nil) != ok {
 			t.Errorf("%q: %v", name, err)
 		}
+	}
+}
+
+// TestScrubChunkBoundaryAndOverlapping verifies that streaming scrubbing never
+// leaks secret tails across chunk splits, overlapping patterns, or base64
+// padding splits.
+func TestScrubChunkBoundaryAndOverlapping(t *testing.T) {
+	run := func(secrets []string, chunks []string) string {
+		var raw [][]byte
+		for _, s := range secrets {
+			raw = append(raw, []byte(s))
+		}
+		var out bytes.Buffer
+		w := newScrubWriter(&out, raw)
+		for _, c := range chunks {
+			if _, err := w.Write([]byte(c)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := w.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		w.wipe()
+		return out.String()
+	}
+
+	// Prefix secret split across chunks must not leak the longer secret's tail.
+	if got := run([]string{"prod", "prod_api_key_9f8e7d"}, []string{"x prod", "_api_key_9f8e7d y"}); got != "x [REDACTED] y" {
+		t.Fatalf("prefix split: got %q", got)
+	}
+	// Same-chunk overlapping patterns must both be masked.
+	if got := run([]string{"abcd", "cdefghijkl"}, []string{"00abcdefghijkl99"}); got != "00[REDACTED]99" {
+		t.Fatalf("same-chunk overlap: got %q", got)
+	}
+	// Cross-chunk overlapping patterns must mask both without leaking or duplicating.
+	if got := run([]string{"abcdef", "defghi"}, []string{"xxabcdef", "ghi!!"}); got != "xx[REDACTED]!!" {
+		t.Fatalf("cross-chunk overlap match: got %q", got)
+	}
+	// Cross-chunk overlap where the second pattern does NOT complete must still
+	// not leak the already-redacted tail of the first pattern.
+	if got := run([]string{"abcdef", "defghi"}, []string{"xxabcdef", "zzz"}); got != "xx[REDACTED]zzz" {
+		t.Fatalf("cross-chunk overlap non-match: got %q", got)
+	}
+	// Base64 padded vs raw split must not leak "==".
+	if got := run([]string{"aaaa"}, []string{"YWFhYQ", "=="}); got != "[REDACTED]" {
+		t.Fatalf("base64 padding split: got %q", got)
 	}
 }

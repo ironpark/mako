@@ -24,6 +24,8 @@ func Spoofing(r rune) bool {
 		return true
 	case r == 0x200B || r == 0x200C || r == 0x200D || r == 0xFEFF:
 		return true
+	case r == 0x2028 || r == 0x2029:
+		return true
 	}
 	return false
 }

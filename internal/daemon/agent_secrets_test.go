@@ -64,7 +64,7 @@ func sealFor(t *testing.T, l *layoutDaemon, a *protocol.Approval, secret string)
 // carries no secret.
 func TestRequestSecretAsksAndSeals(t *testing.T) {
 	l := secretDaemon(t)
-	done := l.callLater(t, toolRequestSecret, requestSecretArgs{Name: "GitHub‮ token", Prompt: "to push the release", Env: "GH_TOKEN", TTLSeconds: 600})
+	done := l.callLater(t, toolRequestSecret, requestSecretArgs{Name: "GitHub\u202e token", Prompt: "to push the release", Env: "GH_TOKEN", TTLSeconds: 600})
 	a := waitSecret(t, l)
 	if a.GetTool() != toolRequestSecret || a.GetDetail() != "GitHub token" || len(a.GetSecretPub()) != 65 || l.s.Info().GetStatus() != protocol.AgentWaiting {
 		t.Fatalf("approval %v, status %s", a, l.s.Info().GetStatus())

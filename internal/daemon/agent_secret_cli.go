@@ -466,13 +466,15 @@ func startAskpass(value []byte, user string) (*askpass, error) {
 	if err != nil {
 		return nil, err
 	}
-	// A socket's path is short (104 bytes on macOS): a temporary folder
-	// too deep for one falls back to /tmp.
+	// A socket's path is short (103 bytes on macOS): keep it inside TMPDIR
+	// (including macOS Seatbelt's ~78-byte sandbox TMPDIR) by using a short
+	// prefix, falling back to /tmp only when base+/ms-XXXXXXXXXX/s would
+	// exceed sun_path.
 	base := os.TempDir()
-	if runtime.GOOS != "windows" && len(base) > 64 {
+	if runtime.GOOS != "windows" && len(base) > 84 {
 		base = "/tmp"
 	}
-	dir, err := os.MkdirTemp(base, "mako-secret-")
+	dir, err := os.MkdirTemp(base, "ms-")
 	if err != nil {
 		return nil, err
 	}
@@ -488,11 +490,19 @@ func startAskpass(value []byte, user string) (*askpass, error) {
 		return nil, err
 	}
 	token := hex.EncodeToString(tok[:])
+	// Keep the bearer token in a 0600 file inside the 0700 folder and pass
+	// its path in the 0700 wrapper script rather than exporting it in
+	// cmd.Env, where same-user processes or child env dumps could read it.
+	tokFile := filepath.Join(dir, "t")
+	if err := os.WriteFile(tokFile, []byte(token), 0o600); err != nil {
+		a.close()
+		return nil, err
+	}
 	script := filepath.Join(dir, "askpass")
-	body := "#!/bin/sh\nexec " + agentspec.JoinArgs([]string{program, agentSecretAskpassArg}) + " \"$@\"\n"
+	body := "#!/bin/sh\nexec " + agentspec.JoinArgs([]string{program, agentSecretAskpassArg, sock, tokFile}) + " \"$@\"\n"
 	if runtime.GOOS == "windows" {
 		script += ".cmd"
-		body = fmt.Sprintf("@echo off\r\n\"%s\" %s %%*\r\n", program, agentSecretAskpassArg)
+		body = fmt.Sprintf("@echo off\r\n\"%s\" %s \"%s\" \"%s\" %%*\r\n", program, agentSecretAskpassArg, sock, tokFile)
 	}
 	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
 		a.close()
@@ -501,7 +511,7 @@ func startAskpass(value []byte, user string) (*askpass, error) {
 	a.env = map[string]string{
 		"SUDO_ASKPASS": script, "GIT_ASKPASS": script, "SSH_ASKPASS": script,
 		"SSH_ASKPASS_REQUIRE": "force",
-		secretAskpassEnv:      sock, secretAskpassTokenEnv: token,
+		"GIT_TERMINAL_PROMPT": "0",
 	}
 	a.wg.Add(1)
 	go func() {
@@ -580,8 +590,13 @@ var (
 	// askpassUserWords name a user name, as git's "Username for
 	// 'https://host': " does; askpassUserPrompts are prompts that are one
 	// ("User:", "Login:").
-	askpassUserWords   = regexp.MustCompile(`(?i)user[ _-]?name`)
-	askpassUserPrompts = regexp.MustCompile(`(?i)^\s*(user|login)( ?id)?\s*:\s*$`)
+	askpassUserWords      = regexp.MustCompile(`(?i)user[ _-]?name`)
+	askpassLocalUserWords = regexp.MustCompile(`(?i)사용자|ユーザー|benutzername|nom d'utilisateur|nombre de usuario|nome de usuário|nome utente|имя пользователя|用户名|使用者名稱`)
+	askpassUserPrompts    = regexp.MustCompile(`(?i)^\s*(user|login)( ?id)?\s*:\s*$`)
+	// askpassURLNoUser matches git's quoted HTTP(S) URL prompt when no
+	// user name is embedded in the URL, catching localized git username
+	// prompts that do not contain English "username".
+	askpassURLNoUser = regexp.MustCompile(`(?i)'https?://[^'@\s]+'`)
 	// askpassSecretWords name what the secret answers.
 	askpassSecretWords = regexp.MustCompile(`(?i)pass(word|phrase|code)|\bpin\b|token|secret`)
 	// askpassConfirms are the yes/no questions ssh asks its askpass, as
@@ -603,12 +618,18 @@ func askpassPromptKind(prompt string) int {
 	}
 	u := askpassUserWords.FindStringIndex(prompt)
 	if u == nil {
-		return askpassForSecret
+		u = askpassLocalUserWords.FindStringIndex(prompt)
 	}
-	if s := askpassSecretWords.FindStringIndex(prompt); s != nil && s[0] < u[0] {
-		return askpassForSecret
+	if u != nil {
+		if s := askpassSecretWords.FindStringIndex(prompt); s != nil && s[0] < u[0] {
+			return askpassForSecret
+		}
+		return askpassForUser
 	}
-	return askpassForUser
+	if askpassURLNoUser.MatchString(prompt) && !askpassSecretWords.MatchString(prompt) {
+		return askpassForUser
+	}
+	return askpassForSecret
 }
 
 // checkAskpassUser refuses a user name that would not pass as one line.
@@ -638,7 +659,20 @@ func (a *askpass) close() {
 // fails, which ends the command's asking, when the run does not answer it
 // (askpass.serve).
 func runAgentSecretAskpass(args []string, stdout, stderr io.Writer) int {
-	sock, token := os.Getenv(secretAskpassEnv), os.Getenv(secretAskpassTokenEnv)
+	var sock, token string
+	if len(args) >= 2 {
+		sock = args[0]
+		tokBytes, err := os.ReadFile(args[1])
+		if err != nil {
+			fmt.Fprintln(stderr, "mako-secret askpass:", err)
+			return 1
+		}
+		token = strings.TrimSpace(string(tokBytes))
+		clear(tokBytes)
+		args = args[2:]
+	} else {
+		sock, token = os.Getenv(secretAskpassEnv), os.Getenv(secretAskpassTokenEnv)
+	}
 	if sock == "" || token == "" {
 		fmt.Fprintln(stderr, "mako-secret askpass: not run by mako-secret exec --askpass")
 		return 1
@@ -688,6 +722,7 @@ type scrubWriter struct {
 	w        io.Writer
 	patterns [][]byte // longest first
 	held     []byte
+	covered  int // leading bytes of held already covered by an emitted [REDACTED]
 }
 
 // newScrubWriter masks secrets, those at least minScrubbed long, in what
@@ -701,7 +736,7 @@ func scrubPatterns(secrets [][]byte) [][]byte {
 	var out [][]byte
 	add := func(p []byte) {
 		if len(p) >= minScrubbed && !slices.ContainsFunc(out, func(q []byte) bool { return bytes.Equal(p, q) }) {
-			out = append(out, p)
+			out = append(out, bytes.Clone(p))
 		}
 	}
 	for _, s := range secrets {
@@ -728,8 +763,9 @@ func (s *scrubWriter) Write(p []byte) (int, error) {
 		return s.w.Write(p)
 	}
 	buf := append(s.held, p...)
-	out, rest := scrub(buf, s.patterns, false)
+	out, rest, covered := scrubCovered(buf, s.covered, s.patterns, false)
 	s.held = append([]byte(nil), rest...)
+	s.covered = covered
 	clear(buf)
 	if len(out) > 0 {
 		if _, err := s.w.Write(out); err != nil {
@@ -747,9 +783,12 @@ func (s *scrubWriter) Flush() error {
 	if len(s.held) == 0 {
 		return nil
 	}
-	out, _ := scrub(s.held, s.patterns, true)
+	out, _, _ := scrubCovered(s.held, s.covered, s.patterns, true)
 	clear(s.held)
-	s.held = nil
+	s.held, s.covered = nil, 0
+	if len(out) == 0 {
+		return nil
+	}
 	_, err := s.w.Write(out)
 	return err
 }
@@ -762,37 +801,86 @@ func (s *scrubWriter) wipe() {
 	for _, p := range s.patterns {
 		clear(p)
 	}
-	s.held, s.patterns = nil, nil
+	s.held, s.patterns, s.covered = nil, nil, 0
 }
 
-// scrub is buf with each pattern masked, and, unless final, the end of it
-// that may begin one, held back.
-func scrub(buf []byte, patterns [][]byte, final bool) (out, held []byte) {
-	for {
-		at, n := -1, 0
-		for _, p := range patterns {
-			if i := bytes.Index(buf, p); i >= 0 && (at < 0 || i < at) {
-				at, n = i, len(p)
-			}
-		}
-		if at < 0 {
-			break
-		}
-		out = append(out, buf[:at]...)
-		out = append(out, redacted...)
-		buf = buf[at+n:]
+type scrubSpan struct{ start, end int }
+
+// scrubCovered masks all (including overlapping) matches of patterns in buf.
+// covered is the number of leading bytes of buf already covered by a
+// previously emitted [REDACTED]; those bytes remain available for matching
+// overlapping patterns across chunks, but are never emitted as plaintext.
+func scrubCovered(buf []byte, covered int, patterns [][]byte, final bool) (out, held []byte, nextCovered int) {
+	if covered < 0 {
+		covered = 0
 	}
-	if final {
-		return append(out, buf...), nil
+	if covered > len(buf) {
+		covered = len(buf)
 	}
-	keep := 0
+	var spans []scrubSpan
 	for _, p := range patterns {
-		for k := min(len(p)-1, len(buf)); k > keep; k-- {
-			if bytes.HasSuffix(buf, p[:k]) {
-				keep = k
+		if len(p) == 0 || len(p) > len(buf) {
+			continue
+		}
+		for off := 0; off <= len(buf)-len(p); {
+			i := bytes.Index(buf[off:], p)
+			if i < 0 {
 				break
 			}
+			spans = append(spans, scrubSpan{start: off + i, end: off + i + len(p)})
+			off += i + 1
 		}
 	}
-	return append(out, buf[:len(buf)-keep]...), buf[len(buf)-keep:]
+	slices.SortFunc(spans, func(a, b scrubSpan) int {
+		if a.start != b.start {
+			return a.start - b.start
+		}
+		return b.end - a.end
+	})
+	var merged []scrubSpan
+	for _, sp := range spans {
+		if n := len(merged); n > 0 && sp.start < merged[n-1].end {
+			if sp.end > merged[n-1].end {
+				merged[n-1].end = sp.end
+			}
+			continue
+		}
+		merged = append(merged, sp)
+	}
+	holdAt := len(buf)
+	if !final {
+		for _, p := range patterns {
+			for k := min(len(p)-1, len(buf)); k > 0; k-- {
+				if len(buf)-k < holdAt && bytes.HasSuffix(buf, p[:k]) {
+					holdAt = len(buf) - k
+					break
+				}
+			}
+		}
+	}
+	pos := covered
+	for _, sp := range merged {
+		if sp.start >= holdAt {
+			break
+		}
+		if sp.start > pos {
+			out = append(out, buf[pos:sp.start]...)
+		}
+		if sp.start >= covered {
+			out = append(out, redacted...)
+		}
+		if sp.end > pos {
+			pos = sp.end
+		}
+	}
+	if pos < holdAt {
+		out = append(out, buf[pos:holdAt]...)
+	}
+	if final || holdAt >= len(buf) {
+		return out, nil, 0
+	}
+	if pos > holdAt {
+		nextCovered = pos - holdAt
+	}
+	return out, buf[holdAt:], nextCovered
 }
