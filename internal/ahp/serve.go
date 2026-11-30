@@ -63,7 +63,12 @@ const (
 // Endpoint is where a Bridge is served.
 type Endpoint struct {
 	// Listen is a loopback host:port for WebSocket, with Token or TokenFile.
+	// With AllowRemote, it can also be one IP address of this machine that
+	// is not loopback, such as its tailnet address.
 	Listen string
+	// AllowRemote lets Listen be an address that is not loopback. Every
+	// interface (0.0.0.0, ::) and host names stay refused.
+	AllowRemote bool
 	// Socket is a Unix socket path for WebSocket without a token: its mode,
 	// 0600, keeps other users out. "" for none.
 	Socket string
@@ -147,11 +152,12 @@ func ServeDaemon(ctx context.Context, o DaemonOptions) {
 	sockPath := filepath.Join(o.Run, "ahp.sock")
 	log.Info("ahp: serving", "listen", o.Config.Listen, "socket", sockPath)
 	if err := Serve(ctx, b, Endpoint{
-		Listen:    o.Config.Listen,
-		Socket:    sockPath,
-		TokenFile: tokenPath,
-		Origins:   o.Config.Origins,
-		OnListen:  o.OnListen,
+		Listen:      o.Config.Listen,
+		AllowRemote: o.Config.AllowRemote,
+		Socket:      sockPath,
+		TokenFile:   tokenPath,
+		Origins:     o.Config.Origins,
+		OnListen:    o.OnListen,
 	}); err != nil {
 		log.Warn("ahp: not served", "listen", o.Config.Listen, "err", err)
 	}
@@ -207,11 +213,11 @@ func parseOriginPatterns(raw []string) ([]originPattern, error) {
 
 // Serve serves b on e until ctx ends.
 func Serve(ctx context.Context, b *Bridge, e Endpoint) error {
-	if err := loopback(e.Listen); err != nil {
+	if err := checkListen(e.Listen, e.AllowRemote); err != nil {
 		return err
 	}
 	if e.Token == "" && e.TokenFile == "" {
-		return errors.New("ahp: the loopback endpoint needs a token")
+		return errors.New("ahp: the TCP endpoint needs a token")
 	}
 	var loader *tokenLoader
 	if e.TokenFile != "" {
@@ -239,9 +245,15 @@ func Serve(ctx context.Context, b *Bridge, e Endpoint) error {
 		return err
 	}
 	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
-	if !ok || tcpAddr.IP == nil || !tcpAddr.IP.IsLoopback() {
+	if !ok || tcpAddr.IP == nil || !boundOK(tcpAddr.IP, e.AllowRemote) {
 		_ = ln.Close()
-		return fmt.Errorf("ahp: bound address %s is not loopback", ln.Addr())
+		return fmt.Errorf("ahp: bound address %s is not allowed", ln.Addr())
+	}
+	// boundIP is the address that a Host header can name besides loopback;
+	// nil for a loopback endpoint.
+	var boundIP net.IP
+	if !tcpAddr.IP.IsLoopback() {
+		boundIP = tcpAddr.IP
 	}
 
 	var uln net.Listener
@@ -260,6 +272,7 @@ func Serve(ctx context.Context, b *Bridge, e Endpoint) error {
 		staticToken: e.Token,
 		tokenFile:   loader,
 		origins:     origins,
+		boundIP:     boundIP,
 		boundPort:   tcpAddr.Port,
 		checkHost:   true,
 		sem:         sem,
@@ -320,6 +333,7 @@ type wsHandler struct {
 	staticToken string
 	tokenFile   *tokenLoader
 	origins     []originPattern
+	boundIP     net.IP
 	boundPort   int
 	checkHost   bool
 	sem         chan struct{}
@@ -329,7 +343,7 @@ type wsHandler struct {
 }
 
 func (h *wsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if h.checkHost && !validLoopbackHostHeader(r.Host, h.boundPort) {
+	if h.checkHost && !validHostHeader(r.Host, h.boundIP, h.boundPort) {
 		http.Error(w, "invalid host", http.StatusForbidden)
 		return
 	}
@@ -459,20 +473,28 @@ func (h *wsHandler) originAllowed(r *http.Request) bool {
 	return false
 }
 
-func validLoopbackHostHeader(hostHdr string, boundPort int) bool {
+// validHostHeader reports whether hostHdr names this endpoint: a loopback
+// host, or boundIP when it is not nil, with the bound port. Host names other
+// than localhost are refused, which keeps DNS rebinding out.
+func validHostHeader(hostHdr string, boundIP net.IP, boundPort int) bool {
 	if hostHdr == "" {
 		return false
 	}
 	host, portStr, err := net.SplitHostPort(hostHdr)
 	if err != nil {
 		// Allow omitting default HTTP port 80 only if bound to port 80.
-		return boundPort == 80 && isLoopbackHost(strings.Trim(hostHdr, "[]"))
-	}
-	port, err := strconv.Atoi(portStr)
-	if err != nil || port != boundPort {
+		if boundPort != 80 {
+			return false
+		}
+		host = strings.Trim(hostHdr, "[]")
+	} else if port, err := strconv.Atoi(portStr); err != nil || port != boundPort {
 		return false
 	}
-	return isLoopbackHost(host)
+	if isLoopbackHost(host) {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return boundIP != nil && ip != nil && ip.Equal(boundIP)
 }
 
 func isLoopbackHost(host string) bool {
@@ -502,9 +524,11 @@ func keepAliveWS(ctx context.Context, c *websocket.Conn, every time.Duration) {
 	}
 }
 
-// loopback refuses an address that is not this machine's own: remote
-// clients come through SSH or a tunnel.
-func loopback(addr string) error {
+// checkListen refuses an address that is not loopback, unless allowRemote.
+// With allowRemote, it still refuses every interface (0.0.0.0, ::), host
+// names other than localhost, and multicast: the endpoint listens on one
+// address that the user named, such as a tailnet address.
+func checkListen(addr string, allowRemote bool) error {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
 		return fmt.Errorf("ahp: listen %q: %w", addr, err)
@@ -512,7 +536,21 @@ func loopback(addr string) error {
 	if isLoopbackHost(host) {
 		return nil
 	}
-	return fmt.Errorf("ahp: listen %q is not a loopback address", addr)
+	if !allowRemote {
+		return fmt.Errorf("ahp: listen %q is not a loopback address (set ahp.allow_remote to listen on another address)", addr)
+	}
+	if ip := net.ParseIP(host); ip == nil || !boundOK(ip, true) {
+		return fmt.Errorf("ahp: listen %q must be one IP address of this machine, not every interface or a host name", addr)
+	}
+	return nil
+}
+
+// boundOK reports whether the endpoint can listen on ip.
+func boundOK(ip net.IP, allowRemote bool) bool {
+	if ip.IsLoopback() {
+		return true
+	}
+	return allowRemote && ip.IsGlobalUnicast()
 }
 
 // tokenLoader reloads a 0600 token file whenever it is replaced or modified.

@@ -97,6 +97,21 @@ func (d *Daemon) ahpDenyPorts() []int {
 	return ports
 }
 
+// ahpDenyAnyHostPorts returns the TCP ports of the AHP endpoint that
+// workspace sandboxes must not reach on any host: those of an endpoint that
+// listens on an address that is not loopback (ahp.allow_remote).
+func (d *Daemon) ahpDenyAnyHostPorts() []int {
+	cfg := d.config().AHP
+	host, _, err := net.SplitHostPort(cfg.Listen)
+	if !cfg.AllowRemote || err != nil || strings.EqualFold(host, "localhost") {
+		return nil
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return nil
+	}
+	return d.ahpDenyPorts()
+}
+
 // DialAHPConn opens an in-process connection to d marked as an external
 // (AHP) front-end: it cannot answer local-window-only approvals (layouts,
 // templates, interactive questions), and when localOnly is true it can reach

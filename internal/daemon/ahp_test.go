@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -697,6 +698,30 @@ func TestAHPExternalStreamRefusesLocalOnlyApprovalsAndRemoteNodes(t *testing.T) 
 		NodeId: "other-node", SessionId: "remote-1", ClientId: "ahp-test",
 	}, func(*protocol.HostSubscribed, *protocol.HostEvent) error { return nil }); err == nil {
 		t.Fatal("local-scoped AHP allowed SubscribeSession on remote node")
+	}
+}
+
+// An endpoint that listens on an address that is not loopback has its port
+// closed to workspace sandboxes on every host; a loopback one only on
+// loopback.
+func TestAHPRemoteListenDeniesPortOnAnyHost(t *testing.T) {
+	for _, tc := range []struct {
+		ahp  config.AHP
+		want []int
+	}{
+		{config.AHP{Listen: "127.0.0.1:8788"}, nil},
+		{config.AHP{Listen: "127.0.0.1:8788", AllowRemote: true}, nil},
+		{config.AHP{Listen: "localhost:8788", AllowRemote: true}, nil},
+		{config.AHP{Listen: "100.65.234.119:8788"}, nil},
+		{config.AHP{Listen: "100.65.234.119:8788", AllowRemote: true}, []int{8788}},
+	} {
+		d := New(&config.Config{NodeID: "n", AHP: tc.ahp}, slog.New(slog.DiscardHandler))
+		if got := d.ahpDenyAnyHostPorts(); !slices.Equal(got, tc.want) {
+			t.Errorf("%+v: ahpDenyAnyHostPorts = %v, want %v", tc.ahp, got, tc.want)
+		}
+		if got := d.ahpDenyPorts(); !slices.Contains(got, 8788) {
+			t.Errorf("%+v: ahpDenyPorts = %v, want 8788 on loopback", tc.ahp, got)
+		}
 	}
 }
 

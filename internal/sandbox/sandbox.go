@@ -64,6 +64,10 @@ type Spec struct {
 	// DenyLoopbackPorts are loopback TCP ports the process tree may not
 	// connect to, such as Mako's own AHP endpoint.
 	DenyLoopbackPorts []int
+	// DenyPorts are TCP ports the process tree may not connect to on any
+	// host, such as Mako's AHP endpoint when it listens on an address that
+	// is not loopback.
+	DenyPorts []int
 	// UserHome is the user's home folder, which no root may be or hold;
 	// empty for os.UserHomeDir.
 	UserHome string
@@ -264,6 +268,12 @@ func Profile(spec Spec) (string, error) {
 			denyTCP = append(denyTCP, rule)
 		}
 	}
+	for _, port := range spec.DenyPorts {
+		rule := fmt.Sprintf(`(remote tcp "*:%d")`, port)
+		if !slices.Contains(denyTCP, rule) {
+			denyTCP = append(denyTCP, rule)
+		}
+	}
 	p.rule("deny network-outbound", nil, denyTCP)
 
 	// The ways one program asks another, outside the sandbox, to run
@@ -299,6 +309,11 @@ func check(spec Spec) ([]repo, error) {
 	for _, port := range spec.DenyLoopbackPorts {
 		if port < 1 || port > 65535 {
 			return nil, fmt.Errorf("workspace sandbox: invalid denied loopback port %d", port)
+		}
+	}
+	for _, port := range spec.DenyPorts {
+		if port < 1 || port > 65535 {
+			return nil, fmt.Errorf("workspace sandbox: invalid denied port %d", port)
 		}
 	}
 	home := spec.UserHome
