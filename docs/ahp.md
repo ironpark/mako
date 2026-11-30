@@ -30,6 +30,7 @@ makod also serves the endpoint on `ahp.sock` in its run directory, without a tok
 | `ahp.listen` | A loopback `host:port` for the WebSocket endpoint. makod refuses any address (including resolved bind addresses and `Host` headers) that is not loopback. An empty value turns the endpoint off. |
 | `ahp.origins` | Browser origins that can connect besides the endpoint's own. Each origin has an explicit scheme (`http://` or `https://`) and a `path.Match` pattern for `host:port`. For example: `https://app.example.com` or `http://localhost:*`. Requests without an `Origin` header are not checked. makod always allows `vscode-file://vscode-app`, the origin of a VS Code desktop window, because no web page can send it. |
 | `ahp.scope` | Which sessions the endpoint mirrors: `"local"` (default) mirrors only this node's sessions; `"mesh"` mirrors sessions across every node the daemon reaches. |
+| `ahp.allow_create` | If `true`, clients can start sessions with `createSession` (see [Start a session from a client](#start-a-session-from-a-client)). The default is `false`. Each session that a client starts runs an agent process with your permissions. |
 
 To reach the endpoint from another machine, use an SSH tunnel or a tailnet. makod does not listen on a public interface.
 
@@ -71,7 +72,7 @@ The conversation is the window of latest messages that `read_chat` gives. Older 
 | AHP action | Effect in Mako |
 |---|---|
 | `chat/turnStarted` | The message goes to the session as a prompt (clearing the matching shared draft), typed as the composer types it. The next user message in the log becomes this turn. makod ignores the model that the message names, and the agent keeps the model of its session. |
-| `chat/turnCancelled` | makod sends Escape to the agent. |
+| `chat/turnCancelled` | makod sends Escape to the agent. If the message of the turn still waits in the session's queue, makod takes it out of the queue instead, and the agent does not get it. |
 | `chat/pendingMessageSet`, kind `steering` | The message goes to the agent at once, while it works. |
 | `chat/pendingMessageSet`, kind `queued` | The message waits in the AHP chat. When the active turn ends, it starts the next turn. |
 | `chat/toolCallConfirmed` on an `approval:` call | It answers the tool approval, `approved` as allow or deny. |
@@ -81,14 +82,18 @@ The bridge follows each session as a front-end called `AHP`, so other front-ends
 
 ## Start a session from a client
 
-A client can start a Mako session with `createSession`:
+A client can start a Mako session with `createSession` when `ahp.allow_create` is `true`. Otherwise makod refuses `createSession` with an error that names `ahp.allow_create`.
 
 1. The client calls `resolveSessionConfig`. makod answers with no options, because the configuration of the agent in Mako applies.
-2. The client calls `createSession` with a provider and a working directory. makod starts a Mako session of that agent in that folder, on the node of the endpoint. The working directory must be a `file:` URI of that machine.
+2. The client calls `createSession` with a provider and a working directory. makod starts a Mako session of that agent in that folder, on the node of the endpoint. The working directory must be a `file:` URI of a folder on that machine. On Windows, the folder must be on a drive, as `file:///C:/src`. makod refuses a UNC path.
 3. makod mirrors the new session as the AHP session that the client named. The session is ready when the Mako session runs.
-4. The first message of the session waits in the session's queue. makod types it when the agent shows its prompt.
+4. The first message of the session waits in the session's queue. makod types it when the agent shows its prompt. An agent that does not report its prompt gets the message when its output is quiet, as a new session gets its first prompt.
 
-The root state lists each agent that the node can start, so a client can start an agent that has no session yet. The shell is not listed.
+The root state lists the agents of the mirrored sessions. With `ahp.allow_create`, it also lists each agent that the node can start, so a client can start an agent that has no session yet. The shell is not listed. An agent that is in neither group leaves the list.
+
+makod refuses a `createSession` with no working directory, or for an agent that the node cannot start. If a session does not start, the client sees the error. makod removes that session 30 seconds later, so the client can create it again.
+
+Each connection can send up to 3 `createSession` requests in quick succession, and then 1 every 5 seconds. makod starts at most 2 sessions for clients at the same time, and refuses more until one has started.
 
 `disposeSession`, `createChat`, and `disposeChat` are refused. Stop a session in Mako.
 

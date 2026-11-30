@@ -121,11 +121,12 @@ func ServeDaemon(ctx context.Context, o DaemonOptions) {
 		return
 	}
 	b, err := New(Options{
-		Dial:      dial,
-		EpochFile: filepath.Join(o.Dir, "ahp-epoch"),
-		Version:   "mako revision " + strconv.Itoa(protocol.Revision),
-		NodeID:    o.NodeID,
-		Log:       log,
+		Dial:        dial,
+		EpochFile:   filepath.Join(o.Dir, "ahp-epoch"),
+		Version:     "mako revision " + strconv.Itoa(protocol.Revision),
+		NodeID:      o.NodeID,
+		AllowCreate: o.Config.AllowCreate,
+		Log:         log,
 	})
 	if err != nil {
 		log.Warn("ahp: not started", "err", err)

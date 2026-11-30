@@ -1368,10 +1368,13 @@ func (x *HostCancelQueued) GetId() string {
 // SessionActionResult answers a SessionAction: the seq of the last event
 // it made, 0 for none; and whether it had been taken before.
 type SessionActionResult struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Seq           uint64                 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
-	Duplicate     bool                   `protobuf:"varint,2,opt,name=duplicate,proto3" json:"duplicate,omitempty"`
-	Queued        bool                   `protobuf:"varint,3,opt,name=queued,proto3" json:"queued,omitempty"` // a prompt was queued rather than sent
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Seq       uint64                 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
+	Duplicate bool                   `protobuf:"varint,2,opt,name=duplicate,proto3" json:"duplicate,omitempty"`
+	Queued    bool                   `protobuf:"varint,3,opt,name=queued,proto3" json:"queued,omitempty"` // a prompt was queued rather than sent
+	// queued_id is the id of the prompt queued, which cancel_queued takes
+	// out of the queue until it goes to the agent.
+	QueuedId      string `protobuf:"bytes,4,opt,name=queued_id,json=queuedId,proto3" json:"queued_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1425,6 +1428,13 @@ func (x *SessionActionResult) GetQueued() bool {
 		return x.Queued
 	}
 	return false
+}
+
+func (x *SessionActionResult) GetQueuedId() string {
+	if x != nil {
+		return x.QueuedId
+	}
+	return ""
 }
 
 var File_mako_v2_host_proto protoreflect.FileDescriptor
@@ -1535,11 +1545,12 @@ const file_mako_v2_host_proto_rawDesc = "" +
 	"clearDraft\x12\x12\n" +
 	"\x04keys\x18\x04 \x01(\fR\x04keys\"\"\n" +
 	"\x10HostCancelQueued\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"]\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"z\n" +
 	"\x13SessionActionResult\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x1c\n" +
 	"\tduplicate\x18\x02 \x01(\bR\tduplicate\x12\x16\n" +
-	"\x06queued\x18\x03 \x01(\bR\x06queuedB,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
+	"\x06queued\x18\x03 \x01(\bR\x06queued\x12\x1b\n" +
+	"\tqueued_id\x18\x04 \x01(\tR\bqueuedIdB,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
 
 var (
 	file_mako_v2_host_proto_rawDescOnce sync.Once

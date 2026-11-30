@@ -47,6 +47,10 @@ const (
 	defaultDispatchBurst = 120
 	actionRetryTimeout   = 30 * time.Second
 	draftRetryTimeout    = 5 * time.Second
+	// createRate and createBurst rate-limit createSession per AHP
+	// connection: each starts an agent process.
+	createRate  = 0.2
+	createBurst = 3
 )
 
 // Options configure a Bridge.
@@ -68,7 +72,11 @@ type Options struct {
 	// dispatchAction notifications per AHP connection. Zero uses defaults.
 	MaxDispatchPerSec float64
 	MaxDispatchBurst  int
-	Log               *slog.Logger
+	// AllowCreate lets clients start sessions with createSession
+	// (config.AHP.AllowCreate). Without it the bridge refuses createSession
+	// and lists only the agents of the sessions it mirrors.
+	AllowCreate bool
+	Log         *slog.Logger
 }
 
 type sessionKey struct {
@@ -93,8 +101,17 @@ type Bridge struct {
 	sessions map[sessionKey]*mirror // by (nodeID, sessionID)
 	byURI    map[string]*mirror     // by AHP session URI
 	byChat   map[string]*mirror     // by AHP chat URI
-	agents   map[string]bool
-	seq      uint64 // the bridge's session_action client_seq
+	agents   map[string]bool        // the providers the root state lists
+	seq      uint64                 // the bridge's session_action client_seq
+	// gen counts the sessions clients created: reconcile keeps those
+	// created since it listed the sessions, which its list can miss.
+	gen uint64
+
+	// creating holds a slot for each session a client is starting.
+	creating chan struct{}
+	// failedLinger is how long a session a client failed to create stays,
+	// for the client to read why, before the bridge removes it.
+	failedLinger time.Duration
 }
 
 // New makes a Bridge. Run starts its mirroring.
@@ -118,13 +135,16 @@ func New(o Options) (*Bridge, error) {
 		byChat:   map[string]*mirror{},
 		agents:   map[string]bool{},
 		seq:      uint64(time.Now().UnixNano()),
+
+		creating:     make(chan struct{}, maxCreating),
+		failedLinger: failedSessionLinger,
 	}
 	if b.log == nil {
 		b.log = slog.New(slog.DiscardHandler)
 	}
 	cfg := host.Config{
 		Backend:    backend{b},
-		Agents:     []ahptypes.AgentInfo{agentInfo("mako")},
+		Agents:     agentInfos(nil),
 		ServerInfo: &ahptypes.Implementation{Name: "makod", Version: &o.Version},
 		Logger:     b.log,
 	}
@@ -153,7 +173,9 @@ func (b *Bridge) ServeConn(ctx context.Context, t ahpTransport) error {
 	if burst <= 0 {
 		burst = defaultDispatchBurst
 	}
-	return b.host.ServeConn(ctx, newGuardedTransport(t, rate, burst))
+	g := newGuardedTransport(t, rate, burst)
+	g.allowCreate = b.o.AllowCreate
+	return b.host.ServeConn(ctx, g)
 }
 
 // Close stops the host and every mirror, waiting for all background work.
@@ -281,6 +303,10 @@ func (b *Bridge) reconcile(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// A session a client creates after this can be missing from the list.
+	b.mu.Lock()
+	gen := b.gen
+	b.mu.Unlock()
 	lctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	list, err := c.Sessions(lctx)
 	cancel()
@@ -297,15 +323,7 @@ func (b *Bridge) reconcile(ctx context.Context) error {
 		}
 	}
 	b.mu.Lock()
-	var gone []*mirror
-	for k, m := range b.sessions {
-		if live[k] == nil {
-			gone = append(gone, m)
-			delete(b.sessions, k)
-			delete(b.byURI, m.uri)
-			delete(b.byChat, m.chat)
-		}
-	}
+	gone := b.goneLocked(live, gen)
 	var added []*protocol.SessionInfo
 	for k, s := range live {
 		if b.sessions[k] == nil {
@@ -339,7 +357,7 @@ func (b *Bridge) reconcile(ctx context.Context) error {
 			b.log.Warn("ahp: session not mirrored", "session", s.GetId(), "node", s.GetNodeId(), "err", err)
 		}
 	}
-	if err := b.advertiseLaunchable(ctx); err != nil && ctx.Err() == nil {
+	if err := b.refreshAgents(ctx); err != nil && ctx.Err() == nil {
 		b.log.Debug("ahp: agents not listed", "err", err)
 	}
 	// A session's approvals wait for an AHP client while one is active on
@@ -354,6 +372,24 @@ func (b *Bridge) reconcile(ctx context.Context) error {
 	return nil
 }
 
+// goneLocked takes out the mirrors of the sessions that live, a list taken
+// at generation gen, does not hold, and returns them to be stopped. A
+// session a client created after gen stays: the list can miss it. The
+// caller holds b.mu.
+func (b *Bridge) goneLocked(live map[sessionKey]*protocol.SessionInfo, gen uint64) []*mirror {
+	var gone []*mirror
+	for k, m := range b.sessions {
+		if live[k] != nil || m.gen > gen {
+			continue
+		}
+		gone = append(gone, m)
+		delete(b.sessions, k)
+		delete(b.byURI, m.uri)
+		delete(b.byChat, m.chat)
+	}
+	return gone
+}
+
 // add mirrors session s.
 func (b *Bridge) add(ctx context.Context, s *protocol.SessionInfo) error {
 	if err := b.advertise(s.GetAgent()); err != nil {
@@ -361,8 +397,10 @@ func (b *Bridge) add(ctx context.Context, s *protocol.SessionInfo) error {
 	}
 	key := sessionKey{node: s.GetNodeId(), id: s.GetId()}
 	uri, chatURI := SessionURI(s.GetId()), ChatURI(s.GetId())
-	// A client can have made a session of the short URI with createSession.
-	_, clientMade := b.host.SessionState(uri)
+	nodeURI, nodeChat := sessionURIFor(s.GetNodeId(), s.GetId()), chatURIFor(s.GetNodeId(), s.GetId())
+	// A client can have made a session of either URI with createSession.
+	_, shortTaken := b.host.SessionState(uri)
+	_, nodeTaken := b.host.SessionState(nodeURI)
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()
@@ -372,9 +410,12 @@ func (b *Bridge) add(ctx context.Context, s *protocol.SessionInfo) error {
 		b.mu.Unlock()
 		return nil
 	}
-	if clientMade || b.byURI[uri] != nil || b.byChat[chatURI] != nil {
-		uri = sessionURIFor(s.GetNodeId(), s.GetId())
-		chatURI = chatURIFor(s.GetNodeId(), s.GetId())
+	if shortTaken || b.byURI[uri] != nil || b.byChat[chatURI] != nil {
+		uri, chatURI = nodeURI, nodeChat
+		if nodeTaken || b.byURI[uri] != nil || b.byChat[chatURI] != nil {
+			sfx := "-" + randomID()
+			uri, chatURI = uri+sfx, chatURI+sfx
+		}
 	}
 	b.mu.Unlock()
 
@@ -422,14 +463,46 @@ func (b *Bridge) advertise(agent string) error {
 		b.mu.Unlock()
 		return nil
 	}
-	b.agents[agent] = true
-	names := slices.Sorted(maps.Keys(b.agents))
+	names := append(slices.Collect(maps.Keys(b.agents)), agent)
 	b.mu.Unlock()
-	infos := make([]ahptypes.AgentInfo, 0, len(names))
+	return b.setAgents(names)
+}
+
+// setAgents makes names the providers the root state lists, when they
+// are not already.
+func (b *Bridge) setAgents(names []string) error {
+	set := map[string]bool{}
 	for _, n := range names {
+		if n != "" {
+			set[n] = true
+		}
+	}
+	b.mu.Lock()
+	if maps.Equal(set, b.agents) {
+		b.mu.Unlock()
+		return nil
+	}
+	b.agents = set
+	b.mu.Unlock()
+	return b.host.SetAgents(agentInfos(set))
+}
+
+// placeholderAgent is the provider the root state lists while there is no
+// other: no session is mirrored, and clients cannot start one. A client
+// cannot start a session of it.
+const placeholderAgent = "mako"
+
+// agentInfos lists the agents of set, by name, or the placeholder agent
+// when set is empty.
+func agentInfos(set map[string]bool) []ahptypes.AgentInfo {
+	if len(set) == 0 {
+		return []ahptypes.AgentInfo{agentInfo(placeholderAgent)}
+	}
+	infos := make([]ahptypes.AgentInfo, 0, len(set))
+	for _, n := range slices.Sorted(maps.Keys(set)) {
 		infos = append(infos, agentInfo(n))
 	}
-	return b.host.SetAgents(infos)
+	return infos
 }
 
 // sessionModelID is the one model each agent is listed with: whichever
@@ -505,10 +578,16 @@ func (b *Bridge) mirrorByChat(uri string) *mirror {
 // act sends a session_action for session m, as the bridge's next, until
 // the host answers or ctx / bridge / mirror ends.
 func (b *Bridge) act(ctx context.Context, m *mirror, req *protocol.SessionAction) error {
+	_, err := b.actWithTimeout(ctx, m, req, actionRetryTimeout)
+	return err
+}
+
+// actResult is act that returns what the host answered.
+func (b *Bridge) actResult(ctx context.Context, m *mirror, req *protocol.SessionAction) (*protocol.SessionActionResult, error) {
 	return b.actWithTimeout(ctx, m, req, actionRetryTimeout)
 }
 
-func (b *Bridge) actWithTimeout(ctx context.Context, m *mirror, req *protocol.SessionAction, timeout time.Duration) error {
+func (b *Bridge) actWithTimeout(ctx context.Context, m *mirror, req *protocol.SessionAction, timeout time.Duration) (*protocol.SessionActionResult, error) {
 	actCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	stopBridge := context.AfterFunc(b.ctx, cancel)
@@ -516,7 +595,7 @@ func (b *Bridge) actWithTimeout(ctx context.Context, m *mirror, req *protocol.Se
 	stopMirror := context.AfterFunc(m.ctx, cancel)
 	defer stopMirror()
 	if err := actCtx.Err(); err != nil {
-		return err
+		return nil, err
 	}
 
 	b.mu.Lock()
@@ -529,30 +608,31 @@ func (b *Bridge) actWithTimeout(ctx context.Context, m *mirror, req *protocol.Se
 	for {
 		c, err := b.client(actCtx)
 		if err == nil {
-			if _, err = c.SessionAction(actCtx, req); err == nil {
-				return nil
+			var res *protocol.SessionActionResult
+			if res, err = c.SessionAction(actCtx, req); err == nil {
+				return res, nil
 			}
 			if actCtx.Err() != nil {
-				return actCtx.Err()
+				return nil, actCtx.Err()
 			}
 			if protocol.HasCode(err, protocol.CodeNotTaken) || protocol.HasCode(err, protocol.CodeUnsupported) {
-				return err
+				return nil, err
 			}
 			if errors.Is(err, net.ErrClosed) {
 				b.detachClosedClient(c)
 			}
 		}
 		if actCtx.Err() != nil {
-			return actCtx.Err()
+			return nil, actCtx.Err()
 		}
 		timer := time.NewTimer(wait)
 		select {
 		case <-actCtx.Done():
 			timer.Stop()
 			if err != nil {
-				return err
+				return nil, err
 			}
-			return actCtx.Err()
+			return nil, actCtx.Err()
 		case <-timer.C:
 		}
 		wait = min(2*wait, 4*time.Second)
@@ -562,9 +642,15 @@ func (b *Bridge) actWithTimeout(ctx context.Context, m *mirror, req *protocol.Se
 // backend takes what AHP clients do on the mirrored sessions to them.
 type backend struct{ b *Bridge }
 
-// CreateSession starts a Mako session for a client's createSession.
+// CreateSession starts a Mako session for a client's createSession. A
+// session not started is removed after a while (dropFailed).
 func (be backend) CreateSession(ctx context.Context, s host.SessionInfo) error {
-	return be.b.create(ctx, s)
+	err := be.b.create(ctx, s)
+	if err != nil {
+		be.b.log.Info("ahp: session not started for a client", "agent", s.Provider, "client", s.ClientID, "err", err)
+		be.b.dropFailed(s.Session)
+	}
+	return err
 }
 
 // DisposeSession cleans up bridge bookkeeping if a session is ever disposed
@@ -590,11 +676,14 @@ func (be backend) StartTurn(ctx context.Context, t *host.Turn) error {
 	}
 	m.clientTurn(t)
 	text := t.Message.Text
-	queue := m.takeQueueFirst()
-	err := be.b.act(ctx, m, &protocol.SessionAction{Action: &protocol.SessionAction_SendPrompt{SendPrompt: &protocol.HostSendPrompt{Text: text, ClearDraft: true, Queue: queue}}})
+	queue := m.queuesNext()
+	res, err := be.b.actResult(ctx, m, &protocol.SessionAction{Action: &protocol.SessionAction_SendPrompt{SendPrompt: &protocol.HostSendPrompt{Text: text, ClearDraft: true, Queue: queue}}})
 	if err != nil {
 		m.turnEnded(t.ID)
 		return err
+	}
+	if queue {
+		m.queued(t.ID, res.GetQueuedId())
 	}
 	return nil
 }
@@ -605,6 +694,16 @@ func (be backend) CancelTurn(ctx context.Context, t *host.Turn) {
 		return
 	}
 	m.turnEnded(t.ID)
+	if id := m.takeQueued(t.ID); id != "" {
+		// The message still waits in the session's queue: it is taken
+		// out, before the agent sees it.
+		err := be.b.act(ctx, m, &protocol.SessionAction{Action: &protocol.SessionAction_CancelQueued{CancelQueued: &protocol.HostCancelQueued{Id: id}}})
+		if err == nil {
+			return
+		}
+		// It went to the agent meanwhile: the agent is stopped, as for
+		// any turn.
+	}
 	if err := be.b.act(ctx, m, &protocol.SessionAction{Action: &protocol.SessionAction_SendPrompt{SendPrompt: &protocol.HostSendPrompt{Keys: []byte{0x1b}}}}); err != nil && ctx.Err() == nil {
 		be.b.log.Warn("ahp: turn not stopped", "session", m.id, "err", err)
 	}
@@ -666,18 +765,22 @@ var errRateLimited = errors.New("ahp: dispatchAction rate limit exceeded")
 // guardedTransport intercepts lifecycle mutations that Mako does not allow
 // AHP clients to invoke (disposing a session, making or disposing a chat),
 // answers the session configuration commands that go-ahp does not know,
-// and enforces per-connection dispatchAction rate limiting. A session that
-// a client creates is a Mako session that the bridge starts (create).
+// and enforces per-connection dispatchAction and createSession rate
+// limiting. A session that a client creates is a Mako session that the
+// bridge starts (create), when allowCreate.
 type guardedTransport struct {
-	inner ahpTransport
-	wmu   sync.Mutex
-	limit tokenBucket
+	inner       ahpTransport
+	wmu         sync.Mutex
+	limit       tokenBucket
+	allowCreate bool
+	creates     tokenBucket
 }
 
 func newGuardedTransport(inner ahpTransport, ratePerSec float64, burst int) *guardedTransport {
 	return &guardedTransport{
-		inner: inner,
-		limit: newTokenBucket(ratePerSec, burst),
+		inner:   inner,
+		limit:   newTokenBucket(ratePerSec, burst),
+		creates: newTokenBucket(createRate, createBurst),
 	}
 }
 
@@ -702,6 +805,20 @@ func (g *guardedTransport) ReadMessage(ctx context.Context) ([]byte, error) {
 				return nil, err
 			}
 			continue
+		case "createSession":
+			var refused *jsonrpc.Error
+			switch {
+			case !g.allowCreate:
+				refused = jsonrpc.Errorf(int64(ahptypes.ErrorCodePermissionDenied), "ahp: this host does not start sessions for clients; set ahp.allow_create in makod's config.json to allow it")
+			case !g.creates.allow(time.Now()):
+				refused = jsonrpc.Errorf(int64(ahptypes.ErrorCodeInvalidRequest), "ahp: too many createSession requests; try again in a few seconds")
+			}
+			if refused != nil {
+				if err := g.reply(ctx, peek.ID, nil, refused); err != nil {
+					return nil, err
+				}
+				continue
+			}
 		case "resolveSessionConfig":
 			// A Mako session takes no options at its start: the agent's
 			// own configuration in Mako applies.

@@ -269,26 +269,33 @@ func TestAHPMirrorsASession(t *testing.T) {
 // its working directory, mirrored as the session the client named; the
 // node's agents are listed for it though none runs, and the first message
 // waits in the session's queue for the agent's prompt.
-func TestAHPCreatesASession(t *testing.T) {
-	d := meshDaemonWith(t, "ahp-create", func(c *config.Config) {
-		c.Agents["tester"] = agentspec.Agent{Command: []string{"sh", "-c", "exec cat"}}
-	})
-	project := t.TempDir()
+// ahpCreated is a session an AHP client started as VS Code starts one.
+type ahpCreated struct {
+	d    *Daemon
+	b    *ahp.Bridge
+	c    *ahpclient.Client
+	uri  string
+	st   ahptypes.SessionState
+	made *protocol.SessionInfo
+	h    *sessionHost
+	s    *session.Session
+}
 
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	b, err := ahp.New(ahp.Options{Dial: func(ctx context.Context) (*client.Client, error) { return client.Dial(ctx, d.Socket()) }})
+// ahpConnect serves a bridge of d to a new AHP client, with allowCreate.
+func ahpConnect(t *testing.T, ctx context.Context, d *Daemon, allowCreate bool) (*ahp.Bridge, *ahpclient.Client) {
+	t.Helper()
+	b, err := ahp.New(ahp.Options{Dial: func(ctx context.Context) (*client.Client, error) { return client.Dial(ctx, d.Socket()) }, AllowCreate: allowCreate})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer b.Close()
+	t.Cleanup(func() { b.Close() })
 	go func() { _ = b.Run(ctx) }()
 	ws, err := wstransport.NewHandler(b.ServeConn, wstransport.Options{Token: "secret"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(ws)
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 	tr, err := ahpws.Connect(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), ahpws.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer secret"}}})
 	if err != nil {
 		t.Fatal(err)
@@ -297,10 +304,23 @@ func TestAHPCreatesASession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Shutdown(context.Background())
+	t.Cleanup(func() { c.Shutdown(context.Background()) })
 	if _, err := c.Initialize(ctx, "ahp-test", []string{ahptypes.ProtocolVersion}, nil); err != nil {
 		t.Fatal(err)
 	}
+	return b, c
+}
+
+// ahpCreate starts a session of agent tester, which runs cmd, from an AHP
+// client, and checks that it is a Mako session in the client's folder,
+// mirrored once.
+func ahpCreate(t *testing.T, ctx context.Context, cmd ...string) *ahpCreated {
+	t.Helper()
+	d := meshDaemonWith(t, "ahp-create", func(c *config.Config) {
+		c.Agents["tester"] = agentspec.Agent{Command: cmd}
+	})
+	project := t.TempDir()
+	b, c := ahpConnect(t, ctx, d, true)
 
 	// VS Code resolves the session's options before it creates one.
 	provider := "tester"
@@ -338,7 +358,6 @@ func TestAHPCreatesASession(t *testing.T) {
 		t.Fatal("the created session has no chat")
 	}
 
-	// It is a Mako session of tester in the client's folder, mirrored once.
 	var made *protocol.SessionInfo
 	waitFor(t, "the Mako session listed", func() bool {
 		list, err := dialDaemon(t, d).Sessions(ctx)
@@ -373,30 +392,92 @@ func TestAHPCreatesASession(t *testing.T) {
 		}
 		return mine == 1
 	})
-
-	// The first message waits in the session's queue until the agent is at
-	// its prompt.
-	if _, err := c.Dispatch(ctx, *st.DefaultChat, ahptypes.StateAction{Value: &ahptypes.ChatTurnStartedAction{
-		Type: ahptypes.ActionTypeChatTurnStarted, TurnId: "first", StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
-		Message: ahptypes.Message{Text: "Look at the build", Origin: ahptypes.MessageOrigin{Kind: ahptypes.MessageKindUser}},
-	}}); err != nil {
-		t.Fatal(err)
-	}
 	s, ok := d.sessions.get(made.GetId())
 	if !ok {
 		t.Fatal("no session")
 	}
-	h := heldHost(t, d, s)
-	waitFor(t, "the first message queued", func() bool {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		for _, q := range h.queue {
-			if q.item.GetText() == "Look at the build" && q.item.GetOrigin().GetClientId() == b.ClientID() {
-				return true
-			}
+	return &ahpCreated{d: d, b: b, c: c, uri: uri, st: st, made: made, h: heldHost(t, d, s), s: s}
+}
+
+func (a *ahpCreated) startTurn(t *testing.T, ctx context.Context, id, text string) {
+	t.Helper()
+	if _, err := a.c.Dispatch(ctx, *a.st.DefaultChat, ahptypes.StateAction{Value: &ahptypes.ChatTurnStartedAction{
+		Type: ahptypes.ActionTypeChatTurnStarted, TurnId: id, StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		Message: ahptypes.Message{Text: text, Origin: ahptypes.MessageOrigin{Kind: ahptypes.MessageKindUser}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// queued reports whether text waits in the session's queue, as the
+// bridge's.
+func (a *ahpCreated) queued(text string) bool {
+	a.h.mu.Lock()
+	defer a.h.mu.Unlock()
+	for _, q := range a.h.queue {
+		if q.item.GetText() == text && q.item.GetOrigin().GetClientId() == a.b.ClientID() {
+			return true
 		}
-		return false
+	}
+	return false
+}
+
+// A client starts a session of an agent with no session yet. Its first
+// message waits in the session's queue until the agent is ready, and then
+// goes to it: here an agent that does not say when it is at its prompt.
+func TestAHPCreatesASession(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	a := ahpCreate(t, ctx, "sh", "-c", "echo ready; exec cat")
+
+	a.startTurn(t, ctx, "first", "Look at the build")
+	waitForWithin(t, 15*time.Second, "the first message typed into the agent", func() bool {
+		screen, _, ok := a.s.ScreenState()
+		return ok && strings.Contains(screen, "Look at the build") && !a.queued("Look at the build")
 	})
+}
+
+// A turn cancelled while its message waits in the session's queue takes
+// the message out of the queue: the agent never gets it.
+func TestAHPCancelsAQueuedFirstMessage(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	// An agent that is never quiet is never ready for its first message.
+	a := ahpCreate(t, ctx, "sh", "-c", "while :; do echo busy; sleep 0.2; done")
+
+	a.startTurn(t, ctx, "first", "Do not run this")
+	waitFor(t, "the first message queued", func() bool { return a.queued("Do not run this") })
+	if _, err := a.c.Dispatch(ctx, *a.st.DefaultChat, ahptypes.StateAction{Value: &ahptypes.ChatTurnCancelledAction{
+		Type: ahptypes.ActionTypeChatTurnCancelled, TurnId: "first",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the message taken out of the queue", func() bool { return !a.queued("Do not run this") })
+	if screen, _, _ := a.s.ScreenState(); strings.Contains(screen, "Do not run this") {
+		t.Fatalf("the cancelled message reached the agent:\n%s", screen)
+	}
+}
+
+// Without ahp.allow_create, createSession is refused before a session is
+// made.
+func TestAHPRefusesCreateUnlessAllowed(t *testing.T) {
+	d := meshDaemonWith(t, "ahp-no-create", func(c *config.Config) {
+		c.Agents["tester"] = agentspec.Agent{Command: []string{"sh", "-c", "exec cat"}}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	_, c := ahpConnect(t, ctx, d, false)
+
+	provider := "tester"
+	uri := "ahp-session:/refused"
+	var out json.RawMessage
+	err := c.Request(ctx, "createSession", ahptypes.CreateSessionParams{Channel: uri, Provider: &provider, WorkingDirectories: []string{"file:///tmp"}}, &out)
+	if err == nil || !strings.Contains(err.Error(), "allow_create") {
+		t.Fatalf("createSession = %v, want a refusal that names ahp.allow_create", err)
+	}
+	if _, _, err := c.Subscribe(ctx, uri); err == nil {
+		t.Fatal("a refused createSession left a session")
+	}
 }
 
 // While an AHP client is active on a session, its tool approvals wait for an
