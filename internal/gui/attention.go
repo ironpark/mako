@@ -273,6 +273,8 @@ func (m *model) announce(s *protocol.SessionInfo) {
 	switch {
 	case s.GetAuthError() != nil:
 		body = cmp.Or(s.GetAuthError().GetSummary(), T("Provider authentication failed"))
+	case s.GetApproval().GetKind() == protocol.ToolSecret:
+		body = Tf("Asks for a secret: %s", readSecretRequest(s.GetApproval()).Name)
 	case s.GetApproval() != nil:
 		body = Tf("Asks to run %s", strings.TrimSpace(s.GetApproval().GetTool()+" "+s.GetApproval().GetDetail()))
 	case s.GetStatus() == protocol.AgentWaiting:
@@ -414,12 +416,19 @@ func waitingPill(m *model) ggui.Widget {
 
 // answerSelected answers the approval the selected session waits on, from
 // the keyboard: a call allowed or denied. A plan, questions and a dialog
-// want reading, and are answered where they show.
+// want reading, and are answered where they show; a secret is given only
+// by typing it in its card, and the keyboard only declines it.
 func (m *model) answerSelected(decision string) {
 	id := ggui.Peek(m.Selected)
 	s, ok := m.session(id)
 	a := s.GetApproval()
 	if !ok || a == nil || len(a.GetQuestions()) > 0 || a.GetKind() == protocol.ToolExitPlan {
+		return
+	}
+	if a.GetKind() == protocol.ToolSecret {
+		if decision == protocol.DecisionDeny {
+			m.declineSecret(id, a)
+		}
 		return
 	}
 	if a.GetKind() == protocol.ToolTemplate && decision == protocol.DecisionAllow {

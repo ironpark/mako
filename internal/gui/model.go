@@ -334,6 +334,10 @@ type model struct {
 	inboxDeny  map[string]*ggui.StateValue[string]
 	inboxReply map[string]*ggui.StateValue[string]
 
+	// secretDrafts are the secrets being typed for agents, by session and
+	// approval, kept in memory only (secretapproval.go).
+	secretDrafts map[string]*secretDraft
+
 	// recorder keeps the terminal streams the developer option records.
 	recorder *streamRecorder
 }

@@ -123,10 +123,11 @@ func (m *model) hostRequest(id string) *protocol.SubscribeSession {
 	if !ok || !m.hostable(id) {
 		return nil
 	}
+	approvals := m.link.approveInApp.Load()
 	return &protocol.SubscribeSession{
 		NodeId: m.remoteID(info.GetNodeId()), SessionId: id,
 		ClientId: hostClient.id, ClientName: hostClient.name,
-		Approvals: m.link.approveInApp.Load(),
+		Approvals: approvals, Secrets: approvals,
 	}
 }
 

@@ -84,7 +84,10 @@ func approvalCard(m *model, id string) ggui.Widget {
 	return ggui.View(m.approvalOfSession(id), func(a *protocol.Approval) ggui.Widget {
 		switch {
 		case a == nil:
+			m.pruneSecretDrafts(id, "")
 			return widget.Box()
+		case a.GetKind() == protocol.ToolSecret:
+			return secretApprovalCard(m, id, a)
 		case len(a.GetQuestions()) > 0:
 			return questionCard(questionForm(a.GetQuestions(), func(answers []*protocol.QuestionAnswer) {
 				m.answerApproval(id, &protocol.AnswerApproval{ApprovalId: a.GetId(), Decision: protocol.DecisionAllow, Answers: answers})
@@ -266,7 +269,16 @@ func approvalBar(m *model, id string) ggui.Widget {
 				inTerminalButton(m.decide(id, a, protocol.DecisionTerminal)),
 			}
 		}
-		if qs := a.GetQuestions(); len(qs) > 0 {
+		if a.GetKind() == protocol.ToolSecret {
+			// A secret is typed in Chat's card alone, never in the
+			// terminal, and is not allowed without one.
+			glyph, ask, what = "key-round", T("The agent asks for a secret"), readSecretRequest(a).Name
+			buttons = []ggui.Widget{
+				ui.Button(T("Answer in Chat"), func() { m.setChatMode(id, true) }).Outline(),
+				ui.Button(T("Decline"), func() { m.declineSecret(id, a) }).Outline(),
+			}
+		}
+		if qs := a.GetQuestions(); len(qs) > 0 && a.GetKind() != protocol.ToolSecret {
 			// Its form is in Chat; the terminal shows no dialog until
 			// it is handed back.
 			glyph, ask, what = "message-square", T("The agent asks"), qs[0].GetQuestion()

@@ -173,6 +173,7 @@ func TestIsBatchSafeApproval(t *testing.T) {
 		{"plan", &protocol.Approval{Id: "3", Kind: protocol.ToolExitPlan}, false},
 		{"layout", &protocol.Approval{Id: "4", Kind: protocol.ToolLayout}, false},
 		{"template", &protocol.Approval{Id: "5", Kind: protocol.ToolTemplate}, false},
+		{"secret", &protocol.Approval{Id: "6", Tool: "request_secret", Kind: protocol.ToolSecret}, false},
 	}
 	for _, tc := range cases {
 		if got := isBatchSafeApproval(tc.a); got != tc.want {

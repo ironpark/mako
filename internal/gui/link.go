@@ -309,7 +309,10 @@ func (m *model) watch(ctx context.Context) {
 				// change after ends the stream, and one before is read.
 				wctx, cancel := context.WithCancel(ctx)
 				m.link.endWatch.Store(&cancel)
-				req := &protocol.Watch{Layouts: true, Approvals: m.link.approveInApp.Load()}
+				// The window takes secrets wherever it takes approvals
+				// (secretapproval.go).
+				approvals := m.link.approveInApp.Load()
+				req := &protocol.Watch{Layouts: true, Approvals: approvals, Secrets: approvals}
 				// The window shows the layout changes agents ask for.
 				err = c.WatchAs(wctx, req, func(ch *protocol.Changed) {
 					if ch.GetAccess() {
@@ -427,7 +430,7 @@ func (m *model) poll(ctx context.Context) {
 	}
 	// Approvals wait for this window's answer only while it offers one.
 	approvals := m.link.approveInApp.Load()
-	sessions, err := c.ListSessions(reqCtx, &protocol.ListSessions{Approvals: approvals})
+	sessions, err := c.ListSessions(reqCtx, &protocol.ListSessions{Approvals: approvals, Secrets: approvals})
 	if err != nil {
 		m.link.drop(c)
 		fail(err)
