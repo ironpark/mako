@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ironpark/mako/internal/ahp/listenaddr"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/transport"
 )
@@ -61,8 +62,17 @@ func (d *Daemon) setAHPAddr(addr string) {
 	d.mu.Unlock()
 }
 
-// AHPAddr returns the loopback TCP address the AHP endpoint is listening on,
-// or "" when AHP is not listening.
+// stopAHP marks the AHP endpoint as stopped: it no longer listens, or it
+// never started.
+func (d *Daemon) stopAHP() {
+	d.mu.Lock()
+	d.ahpAddr = ""
+	d.ahpStopped = true
+	d.mu.Unlock()
+}
+
+// AHPAddr returns the TCP address the AHP endpoint is listening on, or ""
+// when AHP is not listening.
 func (d *Daemon) AHPAddr() string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -97,19 +107,30 @@ func (d *Daemon) ahpDenyPorts() []int {
 	return ports
 }
 
-// ahpDenyAnyHostPorts returns the TCP ports of the AHP endpoint that
-// workspace sandboxes must not reach on any host: those of an endpoint that
-// listens on an address that is not loopback (ahp.allow_remote).
+// ahpDenyAnyHostPorts returns the TCP port of the AHP endpoint that
+// workspace sandboxes must not reach on any host: that of an endpoint that
+// listens on an IP address that is not loopback (ahp.allow_remote). While
+// the endpoint listens, the port is that of the address it bound and
+// checked. Before, it is that of ahp.listen, which ahp.allow_remote makes
+// a fixed port. Once the endpoint stopped or failed to start, there is none.
 func (d *Daemon) ahpDenyAnyHostPorts() []int {
-	cfg := d.config().AHP
-	host, _, err := net.SplitHostPort(cfg.Listen)
-	if !cfg.AllowRemote || err != nil || strings.EqualFold(host, "localhost") {
+	d.mu.Lock()
+	addr, stopped := d.ahpAddr, d.ahpStopped
+	d.mu.Unlock()
+	if stopped {
 		return nil
 	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		return nil
+	if addr == "" {
+		cfg := d.config().AHP
+		if !cfg.AllowRemote {
+			return nil
+		}
+		addr = cfg.Listen
 	}
-	return d.ahpDenyPorts()
+	if port := listenaddr.RemotePort(addr); port != 0 {
+		return []int{port}
+	}
+	return nil
 }
 
 // DialAHPConn opens an in-process connection to d marked as an external
@@ -153,6 +174,7 @@ func ahpScopeLocalOnly(scope string) (bool, bool) {
 // serveAHP serves the sessions this daemon reaches to Agent Host Protocol
 // clients (docs/ahp.md) until ctx ends.
 func (d *Daemon) serveAHP(ctx context.Context, dir, run string, cfg config.AHP) {
+	defer d.stopAHP()
 	d.mu.Lock()
 	runner := d.ahpRunner
 	d.mu.Unlock()
@@ -168,7 +190,6 @@ func (d *Daemon) serveAHP(ctx context.Context, dir, run string, cfg config.AHP) 
 	if localOnly {
 		nodeScope = d.config().NodeID
 	}
-	defer d.setAHPAddr("")
 	runner(ctx, AHPRunConfig{
 		Dir:      dir,
 		Run:      run,

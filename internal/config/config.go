@@ -176,7 +176,7 @@ type AHP struct {
 	Listen string `json:"listen,omitempty"`
 	// AllowRemote lets Listen be an IP address that is not loopback, so
 	// that other machines connect without a tunnel. Every interface
-	// (0.0.0.0, ::) stays refused.
+	// (0.0.0.0, ::) stays refused, and Listen needs a fixed port, not 0.
 	AllowRemote bool `json:"allow_remote,omitempty"`
 	// Origins are the browser origins, with scheme (http:// or https://)
 	// and a path.Match host:port pattern, that may connect besides the

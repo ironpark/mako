@@ -14,6 +14,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/ironpark/mako/internal/ahp/listenaddr"
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/transport"
 )
@@ -22,12 +23,12 @@ import (
 // with mode 0600, verifying existing permissions and supporting rotation.
 func TestEndpointIsLocal(t *testing.T) {
 	for _, addr := range []string{"127.0.0.1:8787", "[::1]:8787", "localhost:0"} {
-		if err := checkListen(addr, false); err != nil {
+		if err := listenaddr.Check(addr, false); err != nil {
 			t.Errorf("%s: %v", addr, err)
 		}
 	}
 	for _, addr := range []string{"0.0.0.0:8787", ":8787", "192.168.1.2:8787", "example.com:80", "nonsense"} {
-		if checkListen(addr, false) == nil {
+		if listenaddr.Check(addr, false) == nil {
 			t.Errorf("%s was taken as loopback", addr)
 		}
 	}
@@ -77,23 +78,9 @@ func TestEndpointIsLocal(t *testing.T) {
 }
 
 // With AllowRemote, the endpoint listens on one address of this machine that
-// is not loopback, such as its Tailscale IP, but never on every interface. A
-// Host header must name that address or loopback, with the bound port.
+// is not loopback, such as its Tailscale IP, on a fixed port. A Host header
+// must name that address or loopback, with the bound port.
 func TestEndpointAllowRemote(t *testing.T) {
-	for _, addr := range []string{"100.65.234.119:8787", "[fd7a:115c:a1e0::1]:8787", "127.0.0.1:8787"} {
-		if err := checkListen(addr, true); err != nil {
-			t.Errorf("%s: %v", addr, err)
-		}
-	}
-	for _, addr := range []string{"0.0.0.0:8787", "[::]:8787", ":8787", "example.com:8787", "224.0.0.1:8787", "nonsense"} {
-		if checkListen(addr, true) == nil {
-			t.Errorf("%s was accepted with AllowRemote", addr)
-		}
-	}
-	if checkListen("100.65.234.119:8787", false) == nil {
-		t.Error("an address that is not loopback was accepted without AllowRemote")
-	}
-
 	bound := net.ParseIP("100.65.234.119")
 	for _, tc := range []struct {
 		host string
@@ -123,13 +110,20 @@ func TestEndpointAllowRemote(t *testing.T) {
 	tok := strings.Repeat("a", 64)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if err := Serve(ctx, b, Endpoint{Listen: net.JoinHostPort(ip, "0"), Token: tok}); err == nil {
-		t.Fatalf("Serve listened on %s without AllowRemote", ip)
+	// Serve returns nil at once with an ended context, if it listened.
+	ended, end := context.WithCancel(ctx)
+	end()
+	if err := Serve(ended, b, Endpoint{Listen: net.JoinHostPort(ip, "0"), AllowRemote: true, Token: tok}); err == nil {
+		t.Fatalf("Serve listened on %s port 0 with AllowRemote", ip)
+	}
+	listen := net.JoinHostPort(ip, freePort(t, ip))
+	if err := Serve(ended, b, Endpoint{Listen: listen, Token: tok}); err == nil {
+		t.Fatalf("Serve listened on %s without AllowRemote", listen)
 	}
 	addrCh := make(chan string, 1)
 	done := make(chan error, 1)
 	go func() {
-		done <- Serve(ctx, b, Endpoint{Listen: net.JoinHostPort(ip, "0"), AllowRemote: true, Token: tok, OnListen: func(a string) { addrCh <- a }})
+		done <- Serve(ctx, b, Endpoint{Listen: listen, AllowRemote: true, Token: tok, OnListen: func(a string) { addrCh <- a }})
 	}()
 	var addr string
 	select {
@@ -139,7 +133,11 @@ func TestEndpointAllowRemote(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for Serve to listen")
 	}
-	c, _, err := websocket.Dial(ctx, "ws://"+addr+Path+"?tkn="+tok, nil)
+	// hc goes to the endpoint directly. The default client would go
+	// through HTTP_PROXY, which does not reach this address.
+	hc := &http.Client{Transport: &http.Transport{}}
+	defer hc.CloseIdleConnections()
+	c, _, err := websocket.Dial(ctx, "ws://"+addr+Path+"?tkn="+tok, &websocket.DialOptions{HTTPClient: hc})
 	if err != nil {
 		t.Fatalf("dial %s: %v", addr, err)
 	}
@@ -147,7 +145,7 @@ func TestEndpointAllowRemote(t *testing.T) {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+Path+"?tkn="+tok, nil)
 	_, port, _ := net.SplitHostPort(addr)
 	req.Host = net.JoinHostPort("evil.example", port)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := hc.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,6 +153,18 @@ func TestEndpointAllowRemote(t *testing.T) {
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("foreign Host status = %d, want 403", resp.StatusCode)
 	}
+}
+
+// freePort is a TCP port on ip that nothing listens on now.
+func freePort(t *testing.T, ip string) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", net.JoinHostPort(ip, "0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	return port
 }
 
 // firstNonLoopbackIP is an IPv4 address of this machine that is not

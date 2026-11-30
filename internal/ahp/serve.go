@@ -25,6 +25,7 @@ import (
 	"github.com/gosuda/go-ahp/jsonrpc"
 	"github.com/gosuda/go-ahp/wstransport"
 
+	"github.com/ironpark/mako/internal/ahp/listenaddr"
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/protocol"
@@ -64,10 +65,11 @@ const (
 type Endpoint struct {
 	// Listen is a loopback host:port for WebSocket, with Token or TokenFile.
 	// With AllowRemote, it can also be one IP address of this machine that
-	// is not loopback, such as its tailnet address.
+	// is not loopback, such as its tailnet address (listenaddr.Check).
 	Listen string
 	// AllowRemote lets Listen be an address that is not loopback. Every
-	// interface (0.0.0.0, ::) and host names stay refused.
+	// interface (0.0.0.0, ::) and host names stay refused, and the port
+	// must be fixed, not 0.
 	AllowRemote bool
 	// Socket is a Unix socket path for WebSocket without a token: its mode,
 	// 0600, keeps other users out. "" for none.
@@ -89,8 +91,8 @@ type Endpoint struct {
 	// ReadLimit bounds a single inbound WebSocket message in bytes.
 	// Zero uses defaultReadLimit.
 	ReadLimit int64
-	// OnListen, if set, is called with the bound loopback TCP address
-	// ("host:port") before serving begins.
+	// OnListen, if set, is called with the bound TCP address ("host:port")
+	// before serving begins, once it is checked against Listen.
 	OnListen func(addr string)
 }
 
@@ -213,7 +215,7 @@ func parseOriginPatterns(raw []string) ([]originPattern, error) {
 
 // Serve serves b on e until ctx ends.
 func Serve(ctx context.Context, b *Bridge, e Endpoint) error {
-	if err := checkListen(e.Listen, e.AllowRemote); err != nil {
+	if err := listenaddr.Check(e.Listen, e.AllowRemote); err != nil {
 		return err
 	}
 	if e.Token == "" && e.TokenFile == "" {
@@ -245,9 +247,13 @@ func Serve(ctx context.Context, b *Bridge, e Endpoint) error {
 		return err
 	}
 	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
-	if !ok || tcpAddr.IP == nil || !boundOK(tcpAddr.IP, e.AllowRemote) {
+	if !ok {
 		_ = ln.Close()
-		return fmt.Errorf("ahp: bound address %s is not allowed", ln.Addr())
+		return fmt.Errorf("ahp: bound address %s is not TCP", ln.Addr())
+	}
+	if err := listenaddr.CheckBound(e.Listen, tcpAddr.IP); err != nil {
+		_ = ln.Close()
+		return err
 	}
 	// boundIP is the address that a Host header can name besides loopback;
 	// nil for a loopback endpoint.
@@ -490,19 +496,11 @@ func validHostHeader(hostHdr string, boundIP net.IP, boundPort int) bool {
 	} else if port, err := strconv.Atoi(portStr); err != nil || port != boundPort {
 		return false
 	}
-	if isLoopbackHost(host) {
+	if listenaddr.LoopbackHost(host) {
 		return true
 	}
 	ip := net.ParseIP(host)
 	return boundIP != nil && ip != nil && ip.Equal(boundIP)
-}
-
-func isLoopbackHost(host string) bool {
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
 }
 
 func keepAliveWS(ctx context.Context, c *websocket.Conn, every time.Duration) {
@@ -522,35 +520,6 @@ func keepAliveWS(ctx context.Context, c *websocket.Conn, every time.Duration) {
 			}
 		}
 	}
-}
-
-// checkListen refuses an address that is not loopback, unless allowRemote.
-// With allowRemote, it still refuses every interface (0.0.0.0, ::), host
-// names other than localhost, and multicast: the endpoint listens on one
-// address that the user named, such as a tailnet address.
-func checkListen(addr string, allowRemote bool) error {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		return fmt.Errorf("ahp: listen %q: %w", addr, err)
-	}
-	if isLoopbackHost(host) {
-		return nil
-	}
-	if !allowRemote {
-		return fmt.Errorf("ahp: listen %q is not a loopback address (set ahp.allow_remote to listen on another address)", addr)
-	}
-	if ip := net.ParseIP(host); ip == nil || !boundOK(ip, true) {
-		return fmt.Errorf("ahp: listen %q must be one IP address of this machine, not every interface or a host name", addr)
-	}
-	return nil
-}
-
-// boundOK reports whether the endpoint can listen on ip.
-func boundOK(ip net.IP, allowRemote bool) bool {
-	if ip.IsLoopback() {
-		return true
-	}
-	return allowRemote && ip.IsGlobalUnicast()
 }
 
 // tokenLoader reloads a 0600 token file whenever it is replaced or modified.

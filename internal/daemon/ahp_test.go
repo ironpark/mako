@@ -703,7 +703,8 @@ func TestAHPExternalStreamRefusesLocalOnlyApprovalsAndRemoteNodes(t *testing.T) 
 
 // An endpoint that listens on an address that is not loopback has its port
 // closed to workspace sandboxes on every host; a loopback one only on
-// loopback.
+// loopback. An address that the endpoint refuses closes no port on every
+// host, since nothing listens there.
 func TestAHPRemoteListenDeniesPortOnAnyHost(t *testing.T) {
 	for _, tc := range []struct {
 		ahp  config.AHP
@@ -714,13 +715,44 @@ func TestAHPRemoteListenDeniesPortOnAnyHost(t *testing.T) {
 		{config.AHP{Listen: "localhost:8788", AllowRemote: true}, nil},
 		{config.AHP{Listen: "100.65.234.119:8788"}, nil},
 		{config.AHP{Listen: "100.65.234.119:8788", AllowRemote: true}, []int{8788}},
+		{config.AHP{Listen: "[fd7a:115c:a1e0::1]:8788", AllowRemote: true}, []int{8788}},
+		{config.AHP{Listen: "100.65.234.119:0", AllowRemote: true}, nil},
+		{config.AHP{Listen: "0.0.0.0:443", AllowRemote: true}, nil},
+		{config.AHP{Listen: "[::]:443", AllowRemote: true}, nil},
+		{config.AHP{Listen: "studio.ts.net:443", AllowRemote: true}, nil},
+		{config.AHP{Listen: "224.0.0.1:8788", AllowRemote: true}, nil},
 	} {
 		d := New(&config.Config{NodeID: "n", AHP: tc.ahp}, slog.New(slog.DiscardHandler))
 		if got := d.ahpDenyAnyHostPorts(); !slices.Equal(got, tc.want) {
 			t.Errorf("%+v: ahpDenyAnyHostPorts = %v, want %v", tc.ahp, got, tc.want)
 		}
-		if got := d.ahpDenyPorts(); !slices.Contains(got, 8788) {
-			t.Errorf("%+v: ahpDenyPorts = %v, want 8788 on loopback", tc.ahp, got)
+		if _, port, _ := net.SplitHostPort(tc.ahp.Listen); port == "8788" {
+			if got := d.ahpDenyPorts(); !slices.Contains(got, 8788) {
+				t.Errorf("%+v: ahpDenyPorts = %v, want 8788 on loopback", tc.ahp, got)
+			}
+		}
+	}
+}
+
+// While the endpoint listens, the port closed on every host is that of the
+// address it bound. Once it stopped, or failed to start, no port is closed
+// on every host.
+func TestAHPDenyAnyHostPortsFollowsEndpoint(t *testing.T) {
+	remote := config.AHP{Listen: "100.65.234.119:8788", AllowRemote: true}
+	for _, listens := range []bool{true, false} {
+		d := New(&config.Config{NodeID: "n", AHP: remote}, slog.New(slog.DiscardHandler))
+		d.SetAHP(func(_ context.Context, c AHPRunConfig) {
+			if !listens {
+				return
+			}
+			c.OnListen("100.65.234.119:8788")
+			if got := d.ahpDenyAnyHostPorts(); !slices.Equal(got, []int{8788}) {
+				t.Errorf("while listening: ahpDenyAnyHostPorts = %v, want [8788]", got)
+			}
+		})
+		d.serveAHP(t.Context(), t.TempDir(), t.TempDir(), remote)
+		if got := d.ahpDenyAnyHostPorts(); got != nil {
+			t.Errorf("listened %v, then stopped: ahpDenyAnyHostPorts = %v, want none", listens, got)
 		}
 	}
 }
