@@ -62,6 +62,7 @@ Each running agent session in scope (`ahp.scope`) is mirrored as an AHP session.
 | The agent at work (`working`, `compacting`, `waiting`) | The turn stays active. When the agent stops, the turn completes after any trailing chat flush. |
 | A pending tool approval | A tool call `approval:<approval id>` that waits for confirmation. Window-only layout, template, and structured question approvals remain in Mako and are not exposed as generic allow/deny calls. |
 | The shared draft | The chat's `draft`, in both directions. |
+| The model of the session | One model for each agent, `session` (shown as "Session model"). It stands for the model that the Mako session runs. A client such as VS Code sends no message for an agent that lists no model. |
 
 The conversation is the window of latest messages that `read_chat` gives. Older turns are not loaded.
 
@@ -69,7 +70,7 @@ The conversation is the window of latest messages that `read_chat` gives. Older 
 
 | AHP action | Effect in Mako |
 |---|---|
-| `chat/turnStarted` | The message goes to the session as a prompt (clearing the matching shared draft), typed as the composer types it. The next user message in the log becomes this turn. |
+| `chat/turnStarted` | The message goes to the session as a prompt (clearing the matching shared draft), typed as the composer types it. The next user message in the log becomes this turn. makod ignores the model that the message names, and the agent keeps the model of its session. |
 | `chat/turnCancelled` | makod sends Escape to the agent. |
 | `chat/pendingMessageSet`, kind `steering` | The message goes to the agent at once, while it works. |
 | `chat/pendingMessageSet`, kind `queued` | The message waits in the AHP chat. When the active turn ends, it starts the next turn. |

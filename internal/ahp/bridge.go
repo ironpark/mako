@@ -427,8 +427,17 @@ func (b *Bridge) advertise(agent string) error {
 	return b.host.SetAgents(infos)
 }
 
+// sessionModelID is the one model each agent is listed with: whichever
+// model its Mako session runs. A client such as VS Code sends no message
+// until the agent has a model to pick. The bridge cannot change the model
+// of a running agent, so the model a message names is not used.
+const sessionModelID = "session"
+
 func agentInfo(name string) ahptypes.AgentInfo {
-	return ahptypes.AgentInfo{Provider: name, DisplayName: name, Description: "A " + name + " session in Mako", Models: []ahptypes.SessionModelInfo{}}
+	return ahptypes.AgentInfo{
+		Provider: name, DisplayName: name, Description: "A " + name + " session in Mako",
+		Models: []ahptypes.SessionModelInfo{{Id: sessionModelID, Provider: name, Name: "Session model"}},
+	}
 }
 
 func title(s *protocol.SessionInfo) string {
