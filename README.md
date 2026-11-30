@@ -14,10 +14,9 @@ mako connects your computers into a private mesh. Start Codex on a build box, re
    make build
    ```
 
-   On macOS, install the ggui command, build the app bundle, and start the desktop app from the bundle. The bundle lets the desktop app post native notifications.
+   On macOS, build the app bundle and start the desktop app from the bundle. The bundle lets the desktop app post native notifications.
 
    ```sh
-   go install github.com/ironpark/ggui/cmd/ggui@latest
    make app
    ./bin/mako.app/Contents/MacOS/mako-gui
    ```
