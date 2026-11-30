@@ -2,6 +2,7 @@ package agent
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -132,4 +133,25 @@ func CleanSideAnswer(lines []string) (answer string, loadingOnly bool) {
 		return "", sawLoading
 	}
 	return strings.Join(out, "\n"), false
+}
+
+// MergeSideAnswer joins next, an answer read after a key showed more of the
+// overlay, to prev, the answer read so far. The lines that end prev and
+// start next are the same, as a view that scrolled shows them both; the
+// longest such overlap is kept once. When next lies inside prev, prev is
+// already whole.
+func MergeSideAnswer(prev, next string) string {
+	if prev == "" {
+		return next
+	}
+	if next == "" || strings.Contains("\n"+prev+"\n", "\n"+next+"\n") {
+		return prev
+	}
+	a, b := strings.Split(prev, "\n"), strings.Split(next, "\n")
+	for k := min(len(a), len(b)); k > 0; k-- {
+		if slices.Equal(a[len(a)-k:], b[:k]) {
+			return strings.Join(append(a, b[k:]...), "\n")
+		}
+	}
+	return prev + "\n" + next
 }

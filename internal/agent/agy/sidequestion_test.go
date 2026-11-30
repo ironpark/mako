@@ -2,6 +2,7 @@ package agy
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -197,6 +198,95 @@ esc to cancel                                              auto`
 	}
 	if dismiss := a.SideQuestionDismiss(done); string(dismiss) != "\x1b" {
 		t.Fatalf("done dismiss = %q, want ESC", dismiss)
+	}
+}
+
+// agy 1.5.20 closes its /btw overlay with "Tab to expand · Enter/Esc to
+// dismiss", key hints before the dismiss one.
+func TestAgySideQuestionParseKeyHintFooter(t *testing.T) {
+	a := New()
+	raw, err := os.ReadFile(filepath.Join("testdata", "screen_btw_tab_to_expand.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	screen := string(raw)
+	if ans, st := a.SideQuestionParse(screen); st != agent.SideQuestionDone || ans != "READY" {
+		t.Fatalf("parse = (%q, %v), want (\"READY\", Done)", ans, st)
+	}
+	if dismiss := a.SideQuestionDismiss(screen); string(dismiss) != "\x1b" {
+		t.Fatalf("dismiss = %q, want ESC", dismiss)
+	}
+	if ok, reason := a.SideQuestionCanAsk(screen, ""); ok {
+		t.Fatal("CanAsk accepted a screen with the overlay open")
+	} else if !strings.Contains(reason, "overlay") {
+		t.Fatalf("CanAsk reason = %q, want the open overlay", reason)
+	}
+	if r := screenRules.Detect(detect.Input{Screen: screen}); r.ID != "btw_overlay" {
+		t.Fatalf("screen rule = %q, want btw_overlay", r.ID)
+	}
+
+	pending := " ┃ /btw which file owns retry?\n ┃ ⣾ Generating...\n ┃ Tab to expand · Enter/Esc to dismiss"
+	if _, st := a.SideQuestionParse(pending); st != agent.SideQuestionPending {
+		t.Fatalf("pending parse = %v, want Pending", st)
+	}
+
+	// Key hints that do not end in the dismiss one are no footer.
+	for _, spoof := range []string{
+		" ┃ /btw which file?\n ┃ retry.go\n ┃ Tab to expand · Enter to submit",
+		" ┃ /btw which file?\n ┃ retry.go\n ┃ Esc to dismiss · Tab to expand",
+		" ┃ /btw which file?\n ┃ retry.go\n ┃ see the docs · Esc to dismiss",
+	} {
+		if ans, st := a.SideQuestionParse(spoof); st != agent.SideQuestionNone || ans != "" {
+			t.Fatalf("spoof parsed as (%q, %v), want (\"\", None):\n%s", ans, st, spoof)
+		}
+	}
+}
+
+// agy 1.5.20 collapses a long /btw answer, marked "(truncated)" in the
+// footer, until Tab expands it: it is pending until then.
+func TestAgySideQuestionLongAnswer(t *testing.T) {
+	a := New()
+	numbers := func(from, to int) string {
+		var b strings.Builder
+		for n := from; n <= to; n++ {
+			fmt.Fprintf(&b, " ┃   %d\n", n)
+		}
+		return b.String()
+	}
+	want := func(to int) string {
+		var out []string
+		for n := 1; n <= to; n++ {
+			out = append(out, fmt.Sprint(n))
+		}
+		return strings.Join(out, "\n")
+	}
+	rule := strings.Repeat("─", 120)
+	tail := rule + "\n>\n" + rule + "\n? for shortcuts                                  auto · Gemini 4 Neon · xhigh"
+	head := "  READY\n\n ┃ /btw List the numbers 1 to 15.\n ┃\n"
+
+	collapsed := head + numbers(1, 12) + " ┃ ... (truncated) — Tab to expand · ←/→ to navigate · Enter/Esc to dismiss\n" + tail
+	if ans, st := a.SideQuestionParse(collapsed); st != agent.SideQuestionPending || ans != want(12) {
+		t.Fatalf("collapsed parse = (%q, %v), want 1 to 12, Pending", ans, st)
+	}
+	if more := a.SideQuestionExpand(collapsed); string(more) != "\t" {
+		t.Fatalf("collapsed expand = %q, want Tab", more)
+	}
+
+	expanded := head + numbers(1, 15) + " ┃ Tab to collapse · ←/→ to navigate · Enter/Esc to dismiss\n" + tail
+	if ans, st := a.SideQuestionParse(expanded); st != agent.SideQuestionDone || ans != want(15) {
+		t.Fatalf("expanded parse = (%q, %v), want 1 to 15, Done", ans, st)
+	}
+	if more := a.SideQuestionExpand(expanded); more != nil {
+		t.Fatalf("expanded expand = %q, want nil", more)
+	}
+
+	// A short answer offers Tab too, but shows all of it.
+	raw, err := os.ReadFile(filepath.Join("testdata", "screen_btw_tab_to_expand.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if more := a.SideQuestionExpand(string(raw)); more != nil {
+		t.Fatalf("short answer expand = %q, want nil", more)
 	}
 }
 

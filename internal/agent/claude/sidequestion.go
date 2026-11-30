@@ -11,7 +11,12 @@ import (
 var (
 	claudeBtwSlashHeader  = regexp.MustCompile(`(?i)^/btw(?:\s|$)`)
 	claudeBtwFramedHeader = regexp.MustCompile(`(?i)^(?:/btw(?:\s|$)|btw\s*[:·])`)
-	claudeBtwFooter       = regexp.MustCompile(`(?i)^\s*(?:[│┃║]\s*)?(?:press\s+)?(?:esc(?:\s*(?:or|/)\s*(?:enter|space))?|enter(?:\s*(?:or|/)\s*esc)?)\s+to\s+(?:close|dismiss)(?:\s*[│┃║])?\s*$`)
+	// The close hint can follow other key hints, as Claude Code 2.1.332's
+	// "c to copy · f to fork · x to clear history · Esc to close".
+	claudeBtwFooter = regexp.MustCompile(`(?i)^\s*(?:[│┃║]\s*)?(?:[^\s·│┃║]+\s+to\s+[^·│┃║]+?\s*·\s*)*(?:press\s+)?(?:esc(?:\s*(?:or|/)\s*(?:enter|space))?|enter(?:\s*(?:or|/)\s*esc)?)\s+to\s+(?:close|dismiss)(?:\s*[│┃║])?\s*$`)
+	// claudeBtwHints is a line of key hints only, each ending in "·": the
+	// first line of a footer that a narrow terminal wraps.
+	claudeBtwHints = regexp.MustCompile(`(?i)^\s*(?:[│┃║]\s*)?(?:[^\s·│┃║]+\s+to\s+[^·│┃║]+?\s*·\s*)+(?:[│┃║]\s*)?$`)
 	// Claude Code pads an empty prompt with U+00A0, which Go's \s leaves out.
 	claudePromptRow = regexp.MustCompile(`^\s*❯(?:[\s\x{00a0}]|$)`)
 )
@@ -128,9 +133,53 @@ func (*Agent) SideQuestionCommand(question string) string {
 // and structural overlay framing (or `/btw` command header) so scrollback or
 // active turn output can never spoof an overlay or trigger a stray Escape.
 func (*Agent) SideQuestionParse(screen string) (string, agent.SideQuestionState) {
+	o, ok := findClaudeBtwOverlay(screen)
+	if !ok {
+		return "", agent.SideQuestionNone
+	}
+	var body []string
+	for _, raw := range o.lines[o.header+1 : o.footerTop] {
+		low := strings.ToLower(strings.TrimSpace(raw))
+		if strings.HasPrefix(low, "? for shortcuts") || strings.Contains(low, "esc to interrupt") {
+			continue
+		}
+		body = append(body, raw)
+	}
+
+	answer, loadingOnly := agent.CleanSideAnswer(body)
+	if answer != "" && !loadingOnly {
+		return answer, agent.SideQuestionDone
+	}
+	return answer, agent.SideQuestionPending
+}
+
+// SideQuestionMore returns Down while the `/btw` overlay's footer offers to
+// scroll: Claude Code shows a long answer a few lines at a time, and Down
+// moves it three lines on.
+func (*Agent) SideQuestionMore(screen string) []byte {
+	o, ok := findClaudeBtwOverlay(screen)
+	if !ok {
+		return nil
+	}
+	footer := strings.ToLower(strings.Join(o.lines[o.footerTop:o.footer+1], " "))
+	if strings.Contains(footer, "to scroll") {
+		return []byte("\x1b[B")
+	}
+	return nil
+}
+
+// claudeBtwOverlay is where a `/btw` overlay is on a screen's lines: its
+// header, the first line of its footer, and the footer's close hint.
+type claudeBtwOverlay struct {
+	lines                     []string
+	header, footerTop, footer int
+}
+
+// findClaudeBtwOverlay finds the `/btw` overlay on screen.
+func findClaudeBtwOverlay(screen string) (claudeBtwOverlay, bool) {
 	trimmed := strings.TrimRight(screen, " \t\r\n")
 	if trimmed == "" {
-		return "", agent.SideQuestionNone
+		return claudeBtwOverlay{}, false
 	}
 	lines := strings.Split(trimmed, "\n")
 	// Scan from the bottom within a bounded window so old scrollback lines
@@ -144,13 +193,13 @@ func (*Agent) SideQuestionParse(screen string) (string, agent.SideQuestionState)
 		}
 	}
 	if footerIdx < 0 {
-		return "", agent.SideQuestionNone
+		return claudeBtwOverlay{}, false
 	}
 	// Trailing lines below the overlay footer may only be closing borders or
 	// status-bar chrome, never a live prompt box or subsequent turn output.
 	for i := footerIdx + 1; i < len(lines); i++ {
 		if claudePromptRow.MatchString(lines[i]) {
-			return "", agent.SideQuestionNone
+			return claudeBtwOverlay{}, false
 		}
 		if agent.IsHorizontalBorder(lines[i]) || strings.TrimSpace(lines[i]) == "" {
 			continue
@@ -159,12 +208,20 @@ func (*Agent) SideQuestionParse(screen string) (string, agent.SideQuestionState)
 		if strings.HasPrefix(low, "? for shortcuts") || strings.Contains(low, "esc to interrupt") || strings.Contains(low, "shift+tab") {
 			continue
 		}
-		return "", agent.SideQuestionNone
+		return claudeBtwOverlay{}, false
 	}
 
 	footerFramed := agent.HasSideOverlayFrame(lines[footerIdx])
+	// A narrow terminal wraps the footer: its other key hints end the line
+	// above the close hint.
+	footerTop := footerIdx
+	if footerIdx > 0 && claudeBtwHints.MatchString(lines[footerIdx-1]) && agent.HasSideOverlayFrame(lines[footerIdx-1]) == footerFramed {
+		footerTop = footerIdx - 1
+	}
+	// The header can be far above the footer: the footer is anchored at the
+	// bottom, and a long answer fills the overlay.
 	headerIdx := -1
-	for i := footerIdx - 1; i >= scanStart; i-- {
+	for i := footerTop - 1; i >= 0; i-- {
 		if claudePromptRow.MatchString(lines[i]) {
 			continue
 		}
@@ -184,32 +241,18 @@ func (*Agent) SideQuestionParse(screen string) (string, agent.SideQuestionState)
 		}
 	}
 	if headerIdx < 0 {
-		return "", agent.SideQuestionNone
+		return claudeBtwOverlay{}, false
 	}
 	if !footerFramed {
 		// Unframed `/btw` overlays either have an adjacent horizontal rule
 		// framing them or sit directly at the bottom of the screen.
 		hasRule := (headerIdx > 0 && agent.IsHorizontalBorder(lines[headerIdx-1])) ||
 			(footerIdx+1 < len(lines) && agent.IsHorizontalBorder(lines[footerIdx+1]))
-		if !hasRule && (len(lines)-headerIdx > 12 || len(lines)-1-footerIdx > 2) {
-			return "", agent.SideQuestionNone
+		if !hasRule && len(lines)-1-footerIdx > 2 {
+			return claudeBtwOverlay{}, false
 		}
 	}
-
-	var body []string
-	for _, raw := range lines[headerIdx+1 : footerIdx] {
-		low := strings.ToLower(strings.TrimSpace(raw))
-		if strings.HasPrefix(low, "? for shortcuts") || strings.Contains(low, "esc to interrupt") {
-			continue
-		}
-		body = append(body, raw)
-	}
-
-	answer, loadingOnly := agent.CleanSideAnswer(body)
-	if answer != "" && !loadingOnly {
-		return answer, agent.SideQuestionDone
-	}
-	return answer, agent.SideQuestionPending
+	return claudeBtwOverlay{lines: lines, header: headerIdx, footerTop: footerTop, footer: footerIdx}, true
 }
 
 // SideQuestionDismiss returns Escape only while Claude Code's `/btw` overlay

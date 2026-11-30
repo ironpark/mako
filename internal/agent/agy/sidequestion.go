@@ -14,7 +14,9 @@ var (
 	// "esc to dismiss" on its own, or closing a row of key hints, as
 	// "Tab to expand · Enter/Esc to dismiss" and
 	// "... (truncated) — Tab to expand · ←/→ to navigate · Enter/Esc to dismiss".
-	agyBtwFooterPattern = `(?i)^\s*[│┃║]\s*(?:[^│┃║]*[·—]\s*)?(?:press\s+)?(?:enter\s*/\s*)?esc\s+to\s+(?:dismiss|close)(?:\s*[│┃║])?\s*$`
+	// Each hint before the close one is "<key> to <action> ·", so prose that
+	// ends in "esc to dismiss" is no footer.
+	agyBtwFooterPattern = `(?i)^\s*[│┃║]\s*(?:(?:\.\.\.|…)\s*\(truncated\)\s*[—–-]\s*)?(?:[^\s·│┃║]+\s+to\s+[^·│┃║]+?\s*·\s*)*(?:press\s+)?(?:enter\s*(?:/|or)\s*)?esc(?:\s*(?:/|or)\s*enter)?\s+to\s+(?:dismiss|close)(?:\s*[│┃║])?\s*$`
 	// agyBtwBusyPattern is its last row while it answers:
 	// "⢿  Generating... (Enter/Esc to cancel)".
 	agyBtwBusyPattern = `(?i)^\s*[│┃║]\s*[\x{2801}-\x{28FF}]+\s+\S.*\((?:enter\s*/\s*)?esc\s+to\s+cancel\)\s*$`
