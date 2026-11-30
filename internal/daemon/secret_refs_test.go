@@ -429,7 +429,7 @@ func TestLaunchSecretsBoundToTheConfiguredLaunch(t *testing.T) {
 
 func TestRemoveStaleMCPConfigs(t *testing.T) {
 	run := t.TempDir()
-	for _, name := range []string{"mcp-a.json", "mcp-b.json", "daemon.sock", "pi-mcp-a.js", "mcp.json"} {
+	for _, name := range []string{"mcp-a.json", "mcp-b.json", "daemon.sock", "pi-mcp-a.js", "pi-mcp.js", "mcp.json"} {
 		if err := os.WriteFile(filepath.Join(run, name), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -440,7 +440,7 @@ func TestRemoveStaleMCPConfigs(t *testing.T) {
 	for _, e := range entries {
 		left = append(left, e.Name())
 	}
-	if !slices.Equal(left, []string{"daemon.sock", "mcp.json", "pi-mcp-a.js"}) {
+	if !slices.Equal(left, []string{"daemon.sock", "mcp.json", "pi-mcp.js"}) {
 		t.Fatalf("left %v", left)
 	}
 }
