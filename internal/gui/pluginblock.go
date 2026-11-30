@@ -1208,6 +1208,7 @@ func blockBodyContentIn(m *model, name, instance string, origin blockOrigin, st 
 	}
 	if tree := u.GetTree(); tree != nil {
 		form.redraw()
+		form.turn()
 		renderRoot := tree
 		lifted := false
 		if liftTB {
@@ -1220,6 +1221,7 @@ func blockBodyContentIn(m *model, name, instance string, origin blockOrigin, st 
 		v.plugin = origin.plugin
 		v.instance = instance
 		v.spaceWindow = sw
+		v.animate = true
 		if tree.GetFill() {
 			content := v.node(renderRoot, false)
 			if !(lifted && u.GetChrome() == "toolbar") {
