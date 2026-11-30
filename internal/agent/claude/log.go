@@ -106,18 +106,22 @@ func (d *decoder) Line(line []byte) []*protocol.ChatMessage {
 	if json.Unmarshal(line, &r) != nil || r.Sidechain != d.sidechain || r.Meta {
 		return nil
 	}
-	message, id := r.Message, r.UUID
+	message, id, sourceUUID := r.Message, r.UUID, ""
 	switch r.Type {
 	case "user", "assistant":
 	case "attachment":
 		if message = r.Attachment.message(); message == nil {
 			return nil
 		}
-		id = cmp.Or(r.Attachment.SourceUUID, r.UUID)
+		sourceUUID = r.Attachment.SourceUUID
+		id = cmp.Or(sourceUUID, r.UUID)
 	default:
 		return nil
 	}
 	if r.UUID != "" && !d.seen.Add(r.UUID) {
+		return nil
+	}
+	if sourceUUID != "" && sourceUUID != r.UUID && !d.seen.Add(sourceUUID) {
 		return nil
 	}
 	parsed := agent.ParseMessage(message, d.tools)
@@ -128,15 +132,23 @@ func (d *decoder) Line(line []byte) []*protocol.ChatMessage {
 		return parsed
 	}
 	pluginText := ""
-	if r.Type == "user" && r.PluginPrompt != nil {
+	if r.Type != "assistant" && r.PluginPrompt != nil {
 		pluginText = r.PluginPrompt.Text
 	}
-	out := parsed[:0]
-	for _, m := range unwrap(parsed, &d.command, pluginText, &d.steered) {
-		if d.retyped(m) {
-			continue
+	var hasToolOutput, hasReminder bool
+	if r.Type == "user" {
+		for _, m := range parsed {
+			if m.GetRole() == "tool" && m.GetOutput() {
+				hasToolOutput = true
+			}
+			if hasMidTurnReminder(m.GetText()) {
+				hasReminder = true
+			}
 		}
-		if r.Type == "attachment" && m.GetRole() == "user" && !d.steered.first(m.GetText(), true) {
+	}
+	out := parsed[:0]
+	for _, m := range unwrap(parsed, &d.command, pluginText, &d.steered, r.Type == "attachment", sourceUUID) {
+		if r.Type != "attachment" && d.retyped(m) {
 			continue
 		}
 		if r.Type != "assistant" && id != "" && m.GetId() == "" {
@@ -144,6 +156,14 @@ func (d *decoder) Line(line []byte) []*protocol.ChatMessage {
 		}
 		d.last = m
 		out = append(out, m)
+	}
+	if r.Type == "user" && !hasToolOutput && !hasReminder {
+		for _, m := range out {
+			if m.GetRole() == "user" {
+				d.steered.reset()
+				break
+			}
+		}
 	}
 	return out
 }

@@ -37,9 +37,13 @@ var (
 var pasted = regexp.MustCompile(`</?pasted_content[^>]*>`)
 
 // unwrapPluginPrompt strips Claude Code's "The <name> plugin sent a message:"
-// envelope and its trailing "This is how Claude Code surfaces..." note.
+// (or mid-turn "...sent a message while you were working:") envelope and its
+// trailing "This is how Claude Code surfaces..." note.
 func unwrapPluginPrompt(s string) (string, bool) {
 	loc := pluginTurn.FindStringIndex(s)
+	if loc == nil {
+		loc = midTurnPlugin.FindStringIndex(s)
+	}
 	if loc == nil {
 		return "", false
 	}
@@ -49,6 +53,48 @@ func unwrapPluginPrompt(s string) (string, bool) {
 		return "", false
 	}
 	return strings.TrimSpace(body[:end]), true
+}
+
+func normalizeSteered(s string) string {
+	return strings.TrimSpace(pasted.ReplaceAllString(s, ""))
+}
+
+// extractMidTurnReminder returns the normalized user/plugin message inside a
+// single <system-reminder> body, if it carries a mid-turn prompt.
+func extractMidTurnReminder(body string) (string, bool) {
+	trimmed := strings.TrimSpace(body)
+	var text string
+	var matched bool
+	if rest, ok := strings.CutPrefix(trimmed, midTurn); ok {
+		text, matched = rest, true
+	} else if loc := midTurnPlugin.FindStringIndex(trimmed); loc != nil {
+		text, matched = trimmed[loc[1]:], true
+	}
+	if !matched {
+		return "", false
+	}
+	if end := strings.LastIndex(text, midTurnEnd); end >= 0 {
+		text = text[:end]
+	}
+	text = normalizeSteered(text)
+	if text == "" {
+		return "", false
+	}
+	return text, true
+}
+
+func hasMidTurnReminder(s string) bool {
+	for {
+		_, rest, ok := strings.Cut(s, "<system-reminder>")
+		if !ok {
+			return false
+		}
+		body, after, _ := strings.Cut(rest, "</system-reminder>")
+		if _, ok := extractMidTurnReminder(body); ok {
+			return true
+		}
+		s = after
+	}
 }
 
 // inner is the content of s's first <name> tag, trimmed.
@@ -65,25 +111,43 @@ func inner(s, name string) (string, bool) {
 // reminder Claude Code hands the agent it in, kept with a tool's result or
 // a turn, and the queued command it logs of it. The message shows once,
 // from whichever is read first. Unpaired are those read of one record and
-// not yet of the other, the latest alone.
+// not yet of the other, within the same turn.
 type steered struct{ unpaired []steer }
 
 type steer struct {
 	text   string
 	queued bool
+	msg    *protocol.ChatMessage
 }
 
 // steeredKept is how many unpaired messages steered keeps.
 const steeredKept = 16
 
+func (s *steered) reset() {
+	s.unpaired = s.unpaired[:0]
+}
+
 // first reports whether text, sent mid-turn and read of a queued command
 // or else of a reminder, has not been read of the other record already.
-func (s *steered) first(text string, queued bool) bool {
-	if i := slices.Index(s.unpaired, steer{text, !queued}); i >= 0 {
+// When a later queued command pairs with an earlier reminder row, it upgrades
+// that row's Id to sourceUUID so rewind targets the steered turn accurately.
+func (s *steered) first(text string, queued bool, sourceUUID string, msg *protocol.ChatMessage) bool {
+	key := normalizeSteered(text)
+	if key == "" {
+		return true
+	}
+	if i := slices.IndexFunc(s.unpaired, func(e steer) bool { return e.text == key && e.queued == !queued }); i >= 0 {
+		if queued && sourceUUID != "" && s.unpaired[i].msg != nil {
+			s.unpaired[i].msg.Id = sourceUUID
+		}
 		s.unpaired = slices.Delete(s.unpaired, i, i+1)
 		return false
 	}
-	s.unpaired = append(s.unpaired, steer{text, queued})
+	var ref *protocol.ChatMessage
+	if !queued {
+		ref = msg
+	}
+	s.unpaired = append(s.unpaired, steer{text: key, queued: queued, msg: ref})
 	if len(s.unpaired) > steeredKept {
 		s.unpaired = slices.Delete(s.unpaired, 0, 1)
 	}
@@ -93,7 +157,7 @@ func (s *steered) first(text string, queued bool) bool {
 // midTurnMessages are the messages the user or a plugin sent while the agent
 // worked, which Claude Code hands it in reminders, those of them steered
 // has not read of a queued command.
-func midTurnMessages(s string, steered *steered) []*protocol.ChatMessage {
+func midTurnMessages(s string, steered *steered, queued bool, sourceUUID string) []*protocol.ChatMessage {
 	var out []*protocol.ChatMessage
 	for {
 		_, rest, ok := strings.Cut(s, "<system-reminder>")
@@ -101,21 +165,10 @@ func midTurnMessages(s string, steered *steered) []*protocol.ChatMessage {
 			return out
 		}
 		body, after, _ := strings.Cut(rest, "</system-reminder>")
-		trimmed := strings.TrimSpace(body)
-		var text string
-		var matched bool
-		if rest, ok := strings.CutPrefix(trimmed, midTurn); ok {
-			text, matched = rest, true
-		} else if loc := midTurnPlugin.FindStringIndex(trimmed); loc != nil {
-			text, matched = trimmed[loc[1]:], true
-		}
-		if matched {
-			if end := strings.LastIndex(text, midTurnEnd); end >= 0 {
-				text = text[:end]
-			}
-			text = strings.TrimSpace(text)
-			if text != "" && steered.first(text, false) {
-				out = append(out, &protocol.ChatMessage{Role: "user", Text: text})
+		if text, ok := extractMidTurnReminder(body); ok {
+			msg := &protocol.ChatMessage{Role: "user", Text: text}
+			if steered.first(text, queued, sourceUUID, msg) {
+				out = append(out, msg)
 			}
 		}
 		s = after
@@ -125,16 +178,16 @@ func midTurnMessages(s string, steered *steered) []*protocol.ChatMessage {
 // unwrap turns the tagged parts of the messages read from a record into
 // what the user saw. command is the last slash command typed, whose output
 // a later record holds; steered, the messages sent mid-turn read so far.
-func unwrap(messages []*protocol.ChatMessage, command *string, pluginText string, steered *steered) []*protocol.ChatMessage {
+func unwrap(messages []*protocol.ChatMessage, command *string, pluginText string, steered *steered, queued bool, sourceUUID string) []*protocol.ChatMessage {
 	var out []*protocol.ChatMessage
 	for _, m := range messages {
 		switch m.GetRole() {
 		case "user":
-			out = append(out, userTurn(m.GetText(), command, pluginText, steered)...)
+			out = append(out, userTurn(m, command, pluginText, steered, queued, sourceUUID)...)
 		case "tool":
 			out = append(out, m)
 			if m.GetOutput() {
-				out = append(out, midTurnMessages(m.GetText(), steered)...)
+				out = append(out, midTurnMessages(m.GetText(), steered, false, "")...)
 			}
 		default:
 			out = append(out, m)
@@ -144,11 +197,15 @@ func unwrap(messages []*protocol.ChatMessage, command *string, pluginText string
 }
 
 // userTurn is a user's turn as the user saw it.
-func userTurn(text string, command *string, pluginText string, steered *steered) []*protocol.ChatMessage {
-	out := midTurnMessages(text, steered)
+func userTurn(m *protocol.ChatMessage, command *string, pluginText string, steered *steered, queued bool, sourceUUID string) []*protocol.ChatMessage {
+	text, images := m.GetText(), m.GetImages()
+	var out []*protocol.ChatMessage
+	if !queued {
+		out = midTurnMessages(text, steered, false, "")
+	}
 	text = agent.DropTags(text, hidden...)
-	text = strings.TrimSpace(pasted.ReplaceAllString(text, ""))
-	if pluginTurn.MatchString(text) {
+	text = normalizeSteered(text)
+	if pluginTurn.MatchString(text) || midTurnPlugin.MatchString(text) {
 		if pluginText != "" {
 			text = strings.TrimSpace(pluginText)
 		} else if unwrapped, ok := unwrapPluginPrompt(text); ok {
@@ -165,7 +222,13 @@ func userTurn(text string, command *string, pluginText string, steered *steered)
 		}
 		return false
 	}
-	user := func(s string) *protocol.ChatMessage { return &protocol.ChatMessage{Role: "user", Text: s} }
+	user := func(s string) *protocol.ChatMessage { return &protocol.ChatMessage{Role: "user", Text: s, Images: images} }
+	appendUser := func(s string) []*protocol.ChatMessage {
+		if queued && s != "" && !steered.first(s, true, sourceUUID, nil) {
+			return out
+		}
+		return append(out, user(s))
+	}
 	output := func(tool, kind, s string, failed bool) *protocol.ChatMessage {
 		s = strings.TrimSpace(agent.StripANSI(s))
 		return &protocol.ChatMessage{Role: "tool", Tool: tool, Kind: kind, Detail: agent.OneLine(s, 120), Text: s, Output: true, Error: failed}
@@ -178,7 +241,7 @@ func userTurn(text string, command *string, pluginText string, steered *steered)
 		if args, _ := inner(text, "command-args"); args != "" {
 			name += " " + args
 		}
-		return append(out, user(name))
+		return appendUser(name)
 	}
 	if leads("local-command-stdout", "local-command-stderr") {
 		stdout, _ := inner(text, "local-command-stdout")
@@ -187,7 +250,7 @@ func userTurn(text string, command *string, pluginText string, steered *steered)
 	}
 	if cmd, ok := inner(text, "bash-input"); ok && leads("bash-input") {
 		*command = "Bash"
-		return append(out, user("! "+cmd))
+		return appendUser("! " + cmd)
 	}
 	if leads("bash-stdout", "bash-stderr") {
 		stdout, _ := inner(text, "bash-stdout")
@@ -202,8 +265,8 @@ func userTurn(text string, command *string, pluginText string, steered *steered)
 		m.Detail = cmp.Or(summary, m.GetDetail())
 		return append(out, m)
 	}
-	if text != "" {
-		out = append(out, user(text))
+	if text != "" || len(images) > 0 {
+		return appendUser(text)
 	}
 	return out
 }

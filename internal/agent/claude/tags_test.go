@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -187,4 +188,152 @@ func TestQueuedCommandsReadAsMidTurnMessages(t *testing.T) {
 	if !messages[3].GetError() {
 		t.Error("a failed task's notice is not an error")
 	}
+}
+
+func TestQueuedCommandEdgeCases(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+
+	line := func(fields map[string]any) string {
+		b, _ := json.Marshal(fields)
+		return string(b) + "\n"
+	}
+	queued := func(uuid string, attachment map[string]any, extra ...func(map[string]any)) string {
+		attachment["type"] = "queued_command"
+		r := map[string]any{"type": "attachment", "uuid": uuid, "attachment": attachment}
+		for _, fn := range extra {
+			fn(r)
+		}
+		return line(r)
+	}
+	userTexts := func(msgs []*protocol.ChatMessage) []*protocol.ChatMessage {
+		var out []*protocol.ChatMessage
+		for _, m := range msgs {
+			if m.GetRole() == "user" {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+
+	t.Run("reverse order upgrades message id to source_uuid for rewind", func(t *testing.T) {
+		body := line(map[string]any{"type": "user", "uuid": "u1", "message": map[string]any{"role": "user", "content": "start"}}) +
+			line(map[string]any{"type": "assistant", "uuid": "a1", "message": map[string]any{"role": "assistant", "content": []map[string]any{{"type": "tool_use", "id": "t1", "name": "Bash", "input": map[string]any{"command": "ls"}}}}}) +
+			line(map[string]any{"type": "user", "uuid": "tool-rec", "message": map[string]any{"role": "user", "content": []map[string]any{
+				{"type": "tool_result", "tool_use_id": "t1", "content": "ok\n<system-reminder>\n" + midTurn + "steer first\n\nThis is how Claude Code surfaces messages.\n</system-reminder>"},
+			}}}) +
+			queued("q-rec", map[string]any{"prompt": "steer first", "source_uuid": "src-steer"}, func(r map[string]any) {
+				r["parentUuid"] = "tool-rec"
+			})
+		users := userTexts(decode(body))
+		if len(users) != 2 {
+			t.Fatalf("got %d user messages, want 2: %v", len(users), users)
+		}
+		if users[1].GetId() != "src-steer" || users[1].GetText() != "steer first" {
+			t.Fatalf("steered user = %+v, want id=src-steer text=%q", users[1], "steer first")
+		}
+		var rawLines [][]byte
+		for l := range strings.Lines(body) {
+			rawLines = append(rawLines, []byte(strings.TrimRight(l, "\n")))
+		}
+		// Cut index should be right after tool-rec (index 2 -> 3), keeping tool-rec and dropping q-rec.
+		if cut := findClaudeCutIndex(rawLines, users[1].GetId(), -1); cut != 3 {
+			t.Fatalf("findClaudeCutIndex = %d, want 3", cut)
+		}
+	})
+
+	t.Run("cross-turn isolation and symmetric pasted normalization", func(t *testing.T) {
+		body := line(map[string]any{"type": "user", "uuid": "u1", "message": map[string]any{"role": "user", "content": "turn 1"}}) +
+			queued("q1", map[string]any{"prompt": "yes", "source_uuid": "s1"}) +
+			line(map[string]any{"type": "assistant", "uuid": "a1", "message": map[string]any{"role": "assistant", "content": "ok"}}) +
+			line(map[string]any{"type": "user", "uuid": "u2", "message": map[string]any{"role": "user", "content": "next"}}) +
+			line(map[string]any{"type": "user", "uuid": "r2", "message": map[string]any{"role": "user", "content": []map[string]any{
+				{"type": "tool_result", "tool_use_id": "t1", "content": "<system-reminder>\n" + midTurn + "yes\n\nThis is how Claude Code surfaces messages.\n</system-reminder>"},
+			}}}) +
+			queued("q2", map[string]any{"prompt": "<pasted_content>hello</pasted_content>", "source_uuid": "s2"}) +
+			line(map[string]any{"type": "user", "uuid": "r3", "message": map[string]any{"role": "user", "content": []map[string]any{
+				{"type": "tool_result", "tool_use_id": "t2", "content": "<system-reminder>\n" + midTurn + "<pasted_content>hello</pasted_content>\n\nThis is how Claude Code surfaces messages.\n</system-reminder>"},
+			}}})
+		users := userTexts(decode(body))
+		var got []string
+		for _, u := range users {
+			got = append(got, u.GetText())
+		}
+		want := []string{"turn 1", "yes", "next", "yes", "hello"}
+		if len(got) != len(want) {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Errorf("user[%d] = %q, want %q", i, got[i], want[i])
+			}
+		}
+	})
+
+	t.Run("attachment mid-turn reminder does not self-cancel", func(t *testing.T) {
+		body := queued("q1", map[string]any{
+			"prompt":      "<system-reminder>\n" + midTurn + "inner\n\nThis is how Claude Code surfaces messages.\n</system-reminder>\nouter",
+			"source_uuid": "s1",
+		})
+		users := userTexts(decode(body))
+		if len(users) != 1 || users[0].GetText() != "outer" || users[0].GetId() != "s1" {
+			t.Fatalf("got %v, want single outer message with id s1", users)
+		}
+	})
+
+	t.Run("consecutive queued slash commands with distinct source_uuid preserved", func(t *testing.T) {
+		body := queued("q1", map[string]any{"prompt": "/help", "source_uuid": "s1"}) +
+			queued("q2", map[string]any{"prompt": "/help", "source_uuid": "s2"})
+		users := userTexts(decode(body))
+		if len(users) != 2 || users[0].GetId() != "s1" || users[1].GetId() != "s2" {
+			t.Fatalf("got %v, want 2 /help messages with ids s1 and s2", users)
+		}
+	})
+
+	t.Run("image-only and text+image queued blocks preserve Images", func(t *testing.T) {
+		data := base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nimage"))
+		imgBlock := map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": data}}
+		body := queued("q1", map[string]any{"prompt": []any{imgBlock}, "source_uuid": "img-only"}) +
+			queued("q2", map[string]any{"prompt": []any{map[string]any{"type": "text", "text": "describe"}, imgBlock}, "source_uuid": "img-text"})
+		users := userTexts(decode(body))
+		if len(users) != 2 {
+			t.Fatalf("got %d user messages, want 2: %v", len(users), users)
+		}
+		if users[0].GetId() != "img-only" || users[0].GetText() != "" || len(users[0].GetImages()) != 1 {
+			t.Fatalf("img-only = %+v", users[0])
+		}
+		if users[1].GetId() != "img-text" || users[1].GetText() != "describe" || len(users[1].GetImages()) != 1 {
+			t.Fatalf("img-text = %+v", users[1])
+		}
+	})
+
+	t.Run("duplicate source_uuid across attachments deduplicated", func(t *testing.T) {
+		body := queued("q1", map[string]any{"prompt": "dup", "source_uuid": "same-src"}) +
+			queued("q2", map[string]any{"prompt": "dup", "source_uuid": "same-src"})
+		users := userTexts(decode(body))
+		if len(users) != 1 || users[0].GetId() != "same-src" {
+			t.Fatalf("got %v, want 1 deduplicated message", users)
+		}
+	})
+
+	t.Run("sidechain decoder reads queued_command", func(t *testing.T) {
+		body := queued("q1", map[string]any{"prompt": "side task", "source_uuid": "sc1"}, func(r map[string]any) {
+			r["isSidechain"] = true
+		})
+		dec := New().NewAgentDecoder()
+		msgs := dec.Line([]byte(strings.TrimSpace(body)))
+		if len(msgs) != 1 || msgs[0].GetId() != "sc1" || msgs[0].GetText() != "side task" {
+			t.Fatalf("sidechain msgs = %v", msgs)
+		}
+	})
+
+	t.Run("mid-turn plugin envelope unwrapped in queued_command", func(t *testing.T) {
+		msg := "build finished"
+		wrapped := "The mako-live plugin sent a message while you were working:\n" + msg + "\n\nThis is how Claude Code surfaces a prompt a plugin submits while you are working."
+		body := queued("q1", map[string]any{"prompt": wrapped, "source_uuid": "plg1"})
+		users := userTexts(decode(body))
+		if len(users) != 1 || users[0].GetText() != msg || users[0].GetId() != "plg1" {
+			t.Fatalf("got %v, want %q with id plg1", users, msg)
+		}
+	})
 }
