@@ -517,13 +517,10 @@ func computeGraphLayoutWithMode(nodes []*protocol.UiGraphNode, edges []*protocol
 	}
 
 	var xs, ys []float64
-	switch normalizeGraphLayoutMode(mode) {
-	case graphLayoutHierarchy:
-		xs, ys = layoutHierarchy(nodes, edges, idxByID, isCards)
-	case graphLayoutRadial:
-		xs, ys = layoutRadial(nodes, edges, idxByID, isCards)
-	default:
-		xs, ys = layoutForce(nodes, edges, idxByID, isCards)
+	if isCards {
+		xs, ys = layoutCards(nodes, edges, mode)
+	} else {
+		xs, ys = runGraphLayoutMode(mode, nodes, edges, idxByID, isCards)
 	}
 
 	// Center algorithmic coordinates before applying explicit/pinned positions.
@@ -871,8 +868,14 @@ func layoutRadial(nodes []*protocol.UiGraphNode, edges []*protocol.UiGraphEdge, 
 		if r == 0 {
 			rad = stepR * 0.65
 		}
+		// Cards: stagger each ring's start angle so rings holding one or two
+		// nodes don't all line up on the same vertical spoke.
+		phase := 0.0
+		if isCards {
+			phase = float64(r) * 2.399963229728653
+		}
 		for i, idx := range ring {
-			ang := 2*math.Pi*float64(i)/float64(len(ring)) - math.Pi/2
+			ang := 2*math.Pi*float64(i)/float64(len(ring)) - math.Pi/2 + phase
 			xs[idx] = math.Cos(ang) * rad
 			ys[idx] = math.Sin(ang) * rad
 		}
@@ -1102,7 +1105,9 @@ func (v *treeView) graphNode(n *protocol.UiNode) ggui.Widget {
 		st.sig = graphSignatureWithMode(nodes, edges, mode, isCards)
 		st.structSig = graphStructSignatureWithMode(nodes, edges, mode, isCards)
 		st.layout = computeGraphLayoutWithMode(nodes, edges, mode, st.pinnedPos, isCards)
-		st.setCamBounds(st.layout, false)
+		// Tween the camera bounds with the node positions so nodes that are
+		// still travelling from the old layout stay on screen.
+		st.setCamBounds(st.layout, true)
 		if st.layoutTarget != nil {
 			st.layoutTarget.Set(maps.Clone(st.layout.pos))
 		}
@@ -1375,9 +1380,20 @@ func (g *pluginGraphCanvas) nodeShape(nd *protocol.UiGraphNode) string {
 	return "circle"
 }
 
-func (g *pluginGraphCanvas) cardSize(nd *protocol.UiGraphNode) (float64, float64) {
+// cardScale is the on-screen scale of card chrome. It follows zoom gently and,
+// when a card layout is larger than the canvas (base scale below 1), shrinks
+// with it so cards and hulls keep the gaps the layout reserved between them.
+func (g *pluginGraphCanvas) cardScale() float64 {
 	_, _, zoom := g.state.renderedCamera()
 	s := clampFloat(math.Sqrt(zoom), 0.75, 1.35)
+	if r := g.state.lastRect; r.Size.W > 0 && r.Size.H > 0 {
+		s *= clampFloat(graphBaseScale(r, g.state.cameraLayout()), 0.45, 1)
+	}
+	return s
+}
+
+func (g *pluginGraphCanvas) cardSize(nd *protocol.UiGraphNode) (float64, float64) {
+	s := g.cardScale()
 	w := 196.0 * s
 	h := 64.0 * s
 	if nd.GetSubtitle() == "" && len(nd.GetBadges()) == 0 {
@@ -1668,6 +1684,10 @@ func (g *pluginGraphCanvas) paintGroupHulls(dst *ggui.Canvas, r ggui.Rect, hover
 			gb.hot = true
 		}
 	}
+	hs := 1.0
+	if g.variant == "cards" {
+		hs = min(g.cardScale(), 1)
+	}
 	for _, grp := range order {
 		gb := groups[grp]
 		if !gb.valid {
@@ -1678,8 +1698,8 @@ func (g *pluginGraphCanvas) paintGroupHulls(dst *ggui.Canvas, r ggui.Rect, hover
 			alphaScale = 0.35
 		}
 		hull := ggui.Rct(
-			ggui.Pt(gb.rect.Origin.X-24, gb.rect.Origin.Y-34),
-			ggui.Sz(gb.rect.Size.W+48, gb.rect.Size.H+52),
+			ggui.Pt(gb.rect.Origin.X-graphHullPadX*hs, gb.rect.Origin.Y-graphHullPadTop*hs),
+			ggui.Sz(gb.rect.Size.W+2*graphHullPadX*hs, gb.rect.Size.H+(graphHullPadTop+graphHullPadBottom)*hs),
 		)
 		col := g.groupColor(grp)
 		dst.FillRoundRect(hull, 14, graphFade(col, 0.08*alphaScale))
@@ -2030,8 +2050,7 @@ func (g *pluginGraphCanvas) paintLiveRingCircle(dst *ggui.Canvas, center ggui.Po
 }
 
 func (g *pluginGraphCanvas) paintCardNode(dst *ggui.Canvas, sp ggui.Point, nd *protocol.UiGraphNode, col color.Color, isSelected, isHovered bool, dimAlpha float64, now time.Time) {
-	_, _, zoom := g.state.renderedCamera()
-	s := clampFloat(math.Sqrt(zoom), 0.75, 1.35)
+	s := g.cardScale()
 	cw, ch := g.cardSize(nd)
 	cardRect := ggui.Rct(ggui.Pt(sp.X-cw/2, sp.Y-ch/2), ggui.Sz(cw, ch))
 	const cardRad = 10.0

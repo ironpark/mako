@@ -1996,8 +1996,10 @@ func TestPluginGraphResetPinsClearsPinnedPosAndUpdatesCamBounds(t *testing.T) {
 		if builds < 2 {
 			t.Fatalf("expected reactive re-render on Reset pins, got builds=%d", builds)
 		}
-		if st.layout.spanW >= 10 {
-			t.Fatalf("expected algorithmic layout spanW < 10 after Reset pins, got %v", st.layout.spanW)
+		// Card layouts are in card pixels: two cards side by side span well
+		// under the 1000-unit pinned spread.
+		if st.layout.spanW >= 500 {
+			t.Fatalf("expected algorithmic layout spanW < 500 after Reset pins, got %v", st.layout.spanW)
 		}
 		if st.camBounds.spanW != st.layout.spanW {
 			t.Fatalf("camBounds.spanW=%v != layout.spanW=%v after Reset pins", st.camBounds.spanW, st.layout.spanW)
@@ -2844,7 +2846,7 @@ func TestPluginGraphMidFitViewInterruptions(t *testing.T) {
 
 	t.Run("drag_node_mid_fitView_tracks_pointer_single_and_multi_frame", func(t *testing.T) {
 		t.Run("zoom_mismatch_and_pan", func(t *testing.T) {
-			p, form, center, semRect := setupWideInwardNoFit(t, "/mid-fit-drag-zoom")
+			p, form, center, _ := setupWideInwardNoFit(t, "/mid-fit-drag-zoom")
 			defer p.Close()
 
 			zoomInSem, ok := p.Semantics().Find(ggui.RoleButton, "Zoom in")
@@ -2881,7 +2883,17 @@ func TestPluginGraphMidFitViewInterruptions(t *testing.T) {
 				t.Fatalf("expected active zoom tween mid-fitView: rendered=%.4f target=%.4f", zoomMid, st.zoom)
 			}
 
-			b0 := center(semRect("Node B"))
+			// Card centers come from the renderer: near the canvas edge the
+			// semantic rect is clipped and its center no longer tracks the card.
+			cv := &pluginGraphCanvas{state: st}
+			nodeBCenter := func() ggui.Point {
+				rp, ok := st.renderedPos("b")
+				if !ok {
+					t.Fatal("missing renderedPos(b)")
+				}
+				return cv.worldToScreen(st.lastRect, rp)
+			}
+			b0 := nodeBCenter()
 			grabOff := ggui.Pt(12, -6)
 			grab0 := ggui.Pt(b0.X+grabOff.X, b0.Y+grabOff.Y)
 			p.Press(grab0)
@@ -2892,7 +2904,7 @@ func TestPluginGraphMidFitViewInterruptions(t *testing.T) {
 			p.Move(dest1)
 			p.Advance(0)
 			p.Frame()
-			bF1 := center(semRect("Node B"))
+			bF1 := nodeBCenter()
 			want1 := ggui.Pt(dest1.X-grabOff.X, dest1.Y-grabOff.Y)
 			if err := math.Hypot(bF1.X-want1.X, bF1.Y-want1.Y); err > 2.0 {
 				t.Fatalf("single-frame node drag mid-fitView drifted: got=%v want=%v err=%.2fpx", bF1, want1, err)
@@ -2905,7 +2917,7 @@ func TestPluginGraphMidFitViewInterruptions(t *testing.T) {
 				curDest = ggui.Pt(dest1.X+float64(step)*5, dest1.Y+float64(step)*7.5)
 				p.Move(curDest)
 				p.Frame()
-				bStep := center(semRect("Node B"))
+				bStep := nodeBCenter()
 				wantStep := ggui.Pt(curDest.X-grabOff.X, curDest.Y-grabOff.Y)
 				if err := math.Hypot(bStep.X-wantStep.X, bStep.Y-wantStep.Y); err > 2.0 {
 					t.Fatalf("multi-frame step %d node drag mid-fitView drifted: got=%v want=%v err=%.2fpx", step, bStep, wantStep, err)
@@ -2916,7 +2928,7 @@ func TestPluginGraphMidFitViewInterruptions(t *testing.T) {
 			p.Frame()
 			p.Advance(300 * time.Millisecond)
 			p.Frame()
-			bSettled := center(semRect("Node B"))
+			bSettled := nodeBCenter()
 			wantEnd := ggui.Pt(curDest.X-grabOff.X, curDest.Y-grabOff.Y)
 			if err := math.Hypot(bSettled.X-wantEnd.X, bSettled.Y-wantEnd.Y); err > 2.0 {
 				t.Fatalf("node drag mid-fitView drifted after release: got=%v want=%v err=%.2fpx", bSettled, wantEnd, err)

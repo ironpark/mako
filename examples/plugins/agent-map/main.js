@@ -196,7 +196,9 @@ const I18N = {
   },
 };
 
-const POSITIONS_KEY = "node-positions";
+// v2: card graphs are laid out in card pixels; v1 positions were in the old
+// abstract units and would collapse every dragged card onto the origin.
+const POSITIONS_KEY = "node-positions-v2";
 const MAX_GRAPH_NODES = 120;
 const MAX_GRAPH_EDGES = 400;
 const MAX_MESSAGES = 16;
@@ -608,7 +610,7 @@ export default {
         messages: [],
         view: "map",
         filter: "all",
-        layout: "force",
+        layout: "hierarchy",
         query: "",
         selectedNode: "",
         positions: {},
@@ -851,7 +853,6 @@ export default {
             if (graphNodes.length >= MAX_GRAPH_NODES) return;
             const machId = `mach:${m.keyId}`;
             const mLabel = sanitizeText(m.name, 48) || sanitizeText(m.id, 48) || "local";
-            const mGroup = sanitizeText(m.name, 64) || sanitizeText(m.id, 64) || "local";
             const mSubParts = [];
             if (m.os) mSubParts.push(m.arch ? `${m.os}/${m.arch}` : m.os);
             mSubParts.push(m.self ? ctx.t("machine.self") : ctx.t("machine.peer"));
@@ -870,7 +871,8 @@ export default {
             graphNodes.push(withSavedPosition({
               id: machId,
               label: mLabel,
-              group: mGroup,
+              // Ungrouped: a hull around a lone machine card only adds noise;
+              // the project hulls below already carry the machine name.
               shape: "card",
               icon: osIcon(m.os),
               status: m.link === "down" ? "error" : "idle",
@@ -994,7 +996,7 @@ export default {
             ui.graph(graphNodes, graphEdges, {
               key: "agent-topology",
               variant: "cards",
-              layout: state.layout || "force",
+              layout: state.layout || "hierarchy",
               minimap: true,
               fill: true,
               grow: 1,
