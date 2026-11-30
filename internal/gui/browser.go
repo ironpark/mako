@@ -65,10 +65,8 @@ func (m *model) openBrowser(node, path, sel string) {
 		m.toaster.Push(ui.Toast(T("Could not browse the node"), nodeErr(err)).Destructive())
 		return
 	}
-	if strings.HasPrefix(path, "~") {
-		m.resolveHome(node, path, func(p string) { m.openBrowser(node, p, sel) }, func(why string) {
-			m.toaster.Push(ui.Toast(T("Could not browse the node"), why).Destructive())
-		})
+	if !isAbsPath(path) {
+		m.resolveBrowserPath(node, path, m.resolveHome, func(p string) { m.openBrowser(node, p, sel) })
 		return
 	}
 	b := newBrowser(m, node, path)
@@ -110,6 +108,41 @@ func (m *model) openBrowser(node, path, sel string) {
 	w.OnDrop(b.dropHere)
 }
 
+// resolveBrowserPath expands a non-absolute path once via resolve and invokes
+// open only when the resolved path is absolute; otherwise it pushes an error
+// toast instead of recursing.
+func (m *model) resolveBrowserPath(node, path string, resolve func(node, path string, done, fail func(string)), open func(string)) {
+	if isAbsPath(path) {
+		open(path)
+		return
+	}
+	resolve(node, homeRelativePath(path), func(p string) {
+		if !isAbsPath(p) {
+			m.toaster.Push(ui.Toast(T("Could not browse the node"), T("The node did not return an absolute folder path.")).Destructive())
+			return
+		}
+		open(p)
+	}, func(why string) {
+		m.toaster.Push(ui.Toast(T("Could not browse the node"), why).Destructive())
+	})
+}
+
+// homeRelativePath converts an empty, "~", or relative path into a "~"-rooted
+// path that resolveHome can resolve on a remote node.
+func homeRelativePath(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" || p == "." || p == "./" || p == `.\` || p == "~" || p == "~/" || p == `~\` {
+		return "~"
+	}
+	if strings.HasPrefix(p, "~/") {
+		return p
+	}
+	if strings.HasPrefix(p, `~\`) || strings.HasPrefix(p, `.\`) {
+		return "~/" + strings.ReplaceAll(p[2:], `\`, "/")
+	}
+	return "~/" + strings.TrimPrefix(p, "./")
+}
+
 // resolveHome hands done path on node with its ~ written out, as the node
 // reads it, or fail why it could not.
 func (m *model) resolveHome(node, path string, done, fail func(string)) {
@@ -119,6 +152,10 @@ func (m *model) resolveHome(node, path string, done, fail func(string)) {
 	}, func(d *protocol.Dir, err error) {
 		if err != nil {
 			fail(nodeErr(err))
+			return
+		}
+		if !isAbsPath(d.GetPath()) {
+			fail(T("The node did not return an absolute folder path."))
 			return
 		}
 		done(d.GetPath())

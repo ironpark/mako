@@ -3,6 +3,8 @@ package gui
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -592,7 +594,7 @@ func sshHostForm(m *model, submitLabel string) ggui.Widget {
 	})
 
 	browseKey := browseButton(a.IdentityFile, func(d runtime.Dialogs) (string, error) {
-		return d.OpenFile(runtime.FileDialog{Title: T("Identity file"), Directory: ggui.Peek(a.IdentityFile)})
+		return d.OpenFile(runtime.FileDialog{Title: T("Identity file"), Directory: identityFileBrowseDir(ggui.Peek(a.IdentityFile))})
 	})
 
 	fieldLabel := func(text string) ggui.Widget {
@@ -899,4 +901,48 @@ func cmpOr(a, b string) string {
 		return a
 	}
 	return b
+}
+
+// identityFileBrowseDir resolves a typed identity file path (which may be a
+// file path, relative path, or start with ~) into a starting directory for the
+// local file picker, aligned with sshremote.ResolveLocalIdentityFile (never
+// reading the process working directory).
+func identityFileBrowseDir(raw string) string {
+	p := strings.TrimSpace(raw)
+	home, _ := os.UserHomeDir()
+	if p == "" {
+		if home != "" {
+			sshDir := filepath.Join(home, ".ssh")
+			if fi, err := os.Stat(sshDir); err == nil && fi.IsDir() {
+				return sshDir
+			}
+			return home
+		}
+		return ""
+	}
+	if p == "~" {
+		return home
+	}
+	resolved := sshremote.ResolveLocalIdentityFile(p)
+	if !filepath.IsAbs(resolved) {
+		return ""
+	}
+	if fi, err := os.Stat(resolved); err == nil {
+		if fi.IsDir() {
+			return resolved
+		}
+		return filepath.Dir(resolved)
+	}
+	if !filepath.IsAbs(p) && !strings.HasPrefix(p, "~/") && !strings.HasPrefix(p, `~\`) && home != "" {
+		for _, cand := range []string{filepath.Join(home, ".ssh", p), filepath.Join(home, p)} {
+			if fi, err := os.Stat(cand); err == nil && fi.IsDir() {
+				return cand
+			}
+		}
+	}
+	dir := filepath.Dir(resolved)
+	if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
+		return dir
+	}
+	return ""
 }

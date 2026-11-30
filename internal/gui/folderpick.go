@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/sshremote"
 )
 
 // The New session dialog picks a working directory on the node the
@@ -109,8 +110,10 @@ func (m *model) pickFolderOver(owner string, hide, restore func(), node, start s
 		p.Naming.Set(false)
 		m.loadDir(p.Node, home, false) // for the sidebar's places in it
 		start := strings.TrimSpace(start)
-		if !isAbsPath(start) {
+		if start == "" {
 			start = home
+		} else if !isAbsPath(start) {
+			start = sshremote.ExpandRemotePath(start, home)
 		}
 		p.reset(start)
 		p.done = func(dir string) {
@@ -125,7 +128,7 @@ func (m *model) pickFolderOver(owner string, hide, restore func(), node, start s
 
 // isAbsPath reports whether p is absolute on a node of either kind.
 func isAbsPath(p string) bool {
-	return strings.HasPrefix(p, "/") || len(p) >= 3 && p[1] == ':' && (p[2] == '\\' || p[2] == '/')
+	return sshremote.IsRemoteAbsPath(p)
 }
 
 // closePicker goes back to the dialog it was opened over, with dir in it

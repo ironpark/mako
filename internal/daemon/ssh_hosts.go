@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -754,6 +755,91 @@ func clearRoutedNodeID[Req routed](req Req) Req {
 	return cp
 }
 
+// prepareDaemonRequest clones req for a tunneled remote makod, clearing its
+// node_id and resolving ~ or relative remote paths against the host's probed
+// home directory (and applying host.DefaultDir when OpenSession.Project is empty).
+func (m *sshManager) prepareDaemonRequest(nodeID string, req routed) routed {
+	cp := clearRoutedNodeID(req)
+	e, ok := m.entry(nodeID)
+	if !ok {
+		return cp
+	}
+	e.mu.Lock()
+	host := e.host
+	remoteHome := e.probe.Home
+	e.mu.Unlock()
+
+	expand := func(p string) string {
+		if strings.TrimSpace(p) == "" || remoteHome == "" {
+			return p
+		}
+		return sshremote.ExpandRemotePath(p, remoteHome)
+	}
+	expandWorktree := func(w *protocol.Worktree) {
+		if w == nil || remoteHome == "" {
+			return
+		}
+		w.Repo = expand(w.GetRepo())
+		w.Path = expand(w.GetPath())
+	}
+
+	switch r := any(cp).(type) {
+	case *protocol.OpenSession:
+		if strings.TrimSpace(r.GetProject()) == "" && host.DefaultDir != "" {
+			r.Project = host.DefaultDir
+		}
+		r.Project = expand(r.GetProject())
+		expandWorktree(r.GetWorktree())
+	case *protocol.ListDir:
+		if remoteHome != "" {
+			r.Path = sshremote.ExpandRemotePath(r.GetPath(), remoteHome)
+		}
+	case *protocol.ReadFile:
+		r.Path = expand(r.GetPath())
+	case *protocol.WatchFiles:
+		for i, p := range r.Paths {
+			r.Paths[i] = expand(p)
+		}
+		for i, t := range r.Trees {
+			r.Trees[i] = expand(t)
+		}
+	case *protocol.StageFile:
+		r.Path = expand(r.GetPath())
+	case *protocol.Search:
+		r.Root = expand(r.GetRoot())
+	case *protocol.GitStatus:
+		r.Path = expand(r.GetPath())
+	case *protocol.GitDiff:
+		r.Root = expand(r.GetRoot())
+	case *protocol.GitLog:
+		r.Root = expand(r.GetRoot())
+	case *protocol.GitShow:
+		r.Root = expand(r.GetRoot())
+	case *protocol.GitRun:
+		r.Root = expand(r.GetRoot())
+		expandWorktree(r.GetWorktree())
+	case *protocol.ForgeList:
+		r.Root = expand(r.GetRoot())
+	case *protocol.ForgeView:
+		r.Root = expand(r.GetRoot())
+	case *protocol.ForgeRun:
+		r.Root = expand(r.GetRoot())
+	case *protocol.RepoTrust:
+		r.Path = expand(r.GetPath())
+	case *protocol.ReadProjectAgents:
+		r.Path = expand(r.GetPath())
+	case *protocol.RunAgentPrompt:
+		r.Project = expand(r.GetProject())
+	case *protocol.RelaySpawnAgent:
+		r.Folder = expand(r.GetFolder())
+	case *protocol.RoutineAction:
+		if spec := r.GetSpec(); spec != nil {
+			spec.Project = expand(spec.GetProject())
+		}
+	}
+	return cp
+}
+
 // openDirectSSHSession starts a new session on a direct-SSH host, managed as a
 // local PTY running `ssh -tt ...`.
 func (d *Daemon) openDirectSSHSession(ctx context.Context, req *protocol.OpenSession) (*session.Session, error) {
@@ -793,9 +879,9 @@ func (d *Daemon) startDirectSSHSession(ctx context.Context, id string, req *prot
 	if err != nil {
 		return nil, err
 	}
-	project := req.GetProject()
+	project := strings.TrimSpace(req.GetProject())
 	if project == "" {
-		project = host.DefaultDir
+		project = strings.TrimSpace(host.DefaultDir)
 	}
 	project = sshremote.ExpandRemotePath(project, remoteHome)
 	if project == "" {
@@ -849,6 +935,7 @@ func (d *Daemon) startDirectSSHSession(ctx context.Context, id string, req *prot
 		Cols:     uint16(req.GetCols()),
 		Rows:     uint16(req.GetRows()),
 		Worktree: req.GetWorktree(),
+		Remote:   true,
 		OnChange: d.pokeStatus,
 	})
 	if err != nil {

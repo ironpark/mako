@@ -259,7 +259,7 @@ func uploadMakodBinary(ctx context.Context, h config.SSHHost, controlPath, local
 	// next reconnect starts the updated binary, then stream atomically into place.
 	script := fmt.Sprintf(`set -e
 _dst=%s
-case "$_dst" in '~') _dst="$HOME/makod";; '~/'*) _dst="$HOME/${_dst#~/}";; esac
+%s
 _dir="$(dirname -- "$_dst")"
 mkdir -p -- "$_dir"
 if [ -S "$HOME/.mako-ssh/run/daemon.sock" ]; then
@@ -271,7 +271,7 @@ trap 'rm -f "$_tmp"' EXIT
 cat > "$_tmp"
 chmod 755 "$_tmp"
 mv -f -- "$_tmp" "$_dst"
-trap - EXIT`, ShellQuote(remoteDest))
+trap - EXIT`, ShellQuote(remoteDest), shellExpandRemotePath("_dst", `"$HOME/makod"`))
 
 	_, err = runSSHStdin(ctx, h, controlPath, script, f)
 	return err
@@ -285,13 +285,13 @@ if ! command -v go >/dev/null 2>&1; then
   exit 1
 fi
 _dst=%s
-case "$_dst" in '~') _dst="$HOME/makod";; '~/'*) _dst="$HOME/${_dst#~/}";; esac
+%s
 _dir="$(dirname "$_dst")"
 mkdir -p "$_dir"
 CGO_ENABLED=0 GOBIN="$_dir" go install github.com/ironpark/mako/cmd/makod@latest
-if [ "$_dir/makod" != "$_dst" ] && [ -x "$_dir/makod" ]; then
+if [ "$_dir/makod" != "$_dst" ] && [ -f "$_dir/makod" ] && [ -x "$_dir/makod" ]; then
   mv -f "$_dir/makod" "$_dst"
-fi`, remotePathPrelude, ShellQuote(remoteDest))
+fi`, remotePathPrelude, ShellQuote(remoteDest), shellExpandRemotePath("_dst", `"$HOME/makod"`))
 
 	_, err := runSSH(ctx, h, controlPath, script)
 	return err
@@ -299,9 +299,9 @@ fi`, remotePathPrelude, ShellQuote(remoteDest))
 
 func verifyRemoteMakod(ctx context.Context, h config.SSHHost, controlPath, remoteDest string) (string, error) {
 	script := fmt.Sprintf(`_dst=%s
-case "$_dst" in '~') _dst="$HOME/makod";; '~/'*) _dst="$HOME/${_dst#~/}";; esac
-[ -x "$_dst" ] || { echo "makod binary not executable at $_dst" >&2; exit 1; }
-"$_dst" -version`, ShellQuote(remoteDest))
+%s
+[ -f "$_dst" ] && [ -x "$_dst" ] || { echo "makod binary not executable at $_dst" >&2; exit 1; }
+"$_dst" -version`, ShellQuote(remoteDest), shellExpandRemotePath("_dst", `"$HOME/makod"`))
 
 	out, err := runSSH(ctx, h, controlPath, script)
 	if err != nil {

@@ -2293,4 +2293,5 @@ var catalogKo = map[string]string{
 	"Send to composer":      "입력창으로 보내기",
 	"Read-only fallback":    "읽기 전용 대체",
 	"Ephemeral thread":      "임시 스레드",
+	"The node did not return an absolute folder path.": "노드가 절대 폴더 경로를 반환하지 않았습니다.",
 }

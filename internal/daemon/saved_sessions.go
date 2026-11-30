@@ -21,6 +21,7 @@ import (
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/mcp"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/sandbox"
 	"github.com/ironpark/mako/internal/session"
@@ -494,15 +495,23 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 			return nil, fmt.Errorf("agent %q runs in the workspace sandbox: %w", agentspec.Target(req.GetAgent(), req.GetProfile()), err)
 		}
 	}
-	if req.GetProject() == "" {
-		req.Project, err = os.UserHomeDir()
+	project := strings.TrimSpace(req.GetProject())
+	if project == "" {
+		project, err = os.UserHomeDir()
 		if err != nil {
 			return nil, err
 		}
-	}
-	project, err := filepath.Abs(req.GetProject())
-	if err != nil {
-		return nil, err
+	} else {
+		project = mcp.ExpandHome(project)
+		if !filepath.IsAbs(project) {
+			if home, herr := os.UserHomeDir(); herr == nil && home != "" {
+				project = filepath.Join(home, project)
+			}
+		}
+		project, err = filepath.Abs(project)
+		if err != nil {
+			return nil, err
+		}
 	}
 	// Windows takes a folder in whatever case it is typed, which the
 	// projects' paths, and the window's, are not in.

@@ -37,7 +37,7 @@ func ListDir(ctx context.Context, h config.SSHHost, controlPath, remoteHome, dir
 	// Use python3 when present for exact, fast, NUL-free metadata; otherwise
 	// fall back to portable POSIX sh + ls/stat.
 	script := fmt.Sprintf(`%s; _p=%s
-case "$_p" in '~') _p="$HOME";; '~/'*) _p="$HOME/${_p#~/}";; esac
+%s
 if [ ! -d "$_p" ]; then echo "not a directory: $_p" >&2; exit 1; fi
 _abs="$(cd "$_p" 2>/dev/null && pwd -P)" || _abs="$_p"
 printf 'PATH=%%s\n' "$_abs"
@@ -71,7 +71,7 @@ else
     _s=0; [ "$_d" = "0" ] && _s="$(wc -c < "$_f" 2>/dev/null | tr -d ' ' || echo 0)"
     printf 'E\t%%s\t%%s\t%%s\t0\t%%s\n' "$_d" "$_l" "$_s" "$_n"
   done
-fi`, remotePathPrelude, ShellQuote(target))
+fi`, remotePathPrelude, ShellQuote(target), shellExpandRemotePath("_p", `"$HOME"`))
 
 	out, err := runSSH(ctx, h, controlPath, script)
 	if err != nil {
@@ -130,7 +130,7 @@ func ReadFile(ctx context.Context, h config.SSHHost, controlPath, remoteHome str
 
 	// First stat the file to get size and mtime.
 	statScript := fmt.Sprintf(`_p=%s
-case "$_p" in '~') _p="$HOME";; '~/'*) _p="$HOME/${_p#~/}";; esac
+%s
 if [ ! -f "$_p" ]; then echo "file not found: $_p" >&2; exit 1; fi
 if command -v python3 >/dev/null 2>&1; then
   python3 - "$_p" <<'PY'
@@ -141,7 +141,7 @@ PY
 else
   _sz="$(wc -c < "$_p" | tr -d ' ')"
   printf '%%s\t0\t%%s\n' "$_sz" "$_p"
-fi`, ShellQuote(target))
+fi`, ShellQuote(target), shellExpandRemotePath("_p", `"$HOME"`))
 
 	statOut, err := runSSH(ctx, h, controlPath, statScript)
 	if err != nil {
@@ -175,12 +175,12 @@ fi`, ShellQuote(target))
 		readCount = limit
 	}
 	readScript := fmt.Sprintf(`_p=%s
-case "$_p" in '~') _p="$HOME";; '~/'*) _p="$HOME/${_p#~/}";; esac
+%s
 if [ %d -gt 0 ]; then
   dd if="$_p" bs=1 skip=%d count=%d 2>/dev/null
 else
   head -c %d "$_p"
-fi`, ShellQuote(resolvedPath), offset, offset, readCount, readCount)
+fi`, ShellQuote(resolvedPath), shellExpandRemotePath("_p", `"$HOME"`), offset, offset, readCount, readCount)
 
 	data, err := runSSH(ctx, h, controlPath, readScript)
 	if err != nil {
@@ -224,24 +224,22 @@ func isBinaryData(data []byte) bool {
 
 // WriteFile writes or appends bytes to a file on the remote SSH host.
 func WriteFile(ctx context.Context, h config.SSHHost, controlPath, remoteHome string, req *protocol.WriteFile) (*protocol.File, error) {
-	target := ExpandRemotePath(req.GetPath(), remoteHome)
-	if target == "" {
-		return nil, errors.New("path is required")
+	target, err := validateRemoteFileOpPath(req.GetPath())
+	if err != nil {
+		return nil, err
 	}
 	var script string
 	if req.GetOffset() > 0 {
 		// Append chunk at offset for chunked uploads.
 		script = fmt.Sprintf(`_p=%s
-case "$_p" in '~') _p="$HOME";; '~/'*) _p="$HOME/${_p#~/}";; esac
 cat >> "$_p"
 _sz="$(wc -c < "$_p" | tr -d ' ')"
 printf '%%s\n' "$_sz"`, ShellQuote(target))
 	} else {
 		script = fmt.Sprintf(`_p=%s
-case "$_p" in '~') _p="$HOME";; '~/'*) _p="$HOME/${_p#~/}";; esac
-mkdir -p "$(dirname "$_p")"
+mkdir -p -- "$(dirname -- "$_p")"
 _tmp="$_p.mako.tmp.$$"
-cat > "$_tmp" && mv -f "$_tmp" "$_p"
+cat > "$_tmp" && mv -f -- "$_tmp" "$_p"
 _sz="$(wc -c < "$_p" | tr -d ' ')"
 printf '%%s\n' "$_sz"`, ShellQuote(target))
 	}
@@ -259,8 +257,11 @@ printf '%%s\n' "$_sz"`, ShellQuote(target))
 
 // FileOp performs create, mkdir, rename, delete, or copy on the remote SSH host.
 func FileOp(ctx context.Context, h config.SSHHost, controlPath, remoteHome string, req *protocol.FileOp) (*protocol.File, error) {
-	p := ExpandRemotePath(req.GetPath(), remoteHome)
-	to := ExpandRemotePath(req.GetTo(), remoteHome)
+	p, err := validateRemoteFileOpPath(req.GetPath())
+	if err != nil {
+		return nil, err
+	}
+	var to string
 	var script string
 	switch req.GetOp() {
 	case protocol.FileCreate:
@@ -268,10 +269,24 @@ func FileOp(ctx context.Context, h config.SSHHost, controlPath, remoteHome strin
 	case protocol.FileMkdir:
 		script = fmt.Sprintf(`_p=%s; [ ! -e "$_p" ] || { echo "already exists" >&2; exit 1; }; mkdir -p -- "$_p"`, ShellQuote(p))
 	case protocol.FileRename:
+		to, err = validateRemoteFileOpPath(req.GetTo())
+		if err != nil {
+			return nil, err
+		}
 		script = fmt.Sprintf(`_p=%s; _to=%s; [ ! -e "$_to" ] || { echo "destination exists" >&2; exit 1; }; mkdir -p -- "$(dirname -- "$_to")" && mv -- "$_p" "$_to"`, ShellQuote(p), ShellQuote(to))
 	case protocol.FileDelete:
-		script = fmt.Sprintf(`rm -rf -- %s`, ShellQuote(p))
+		if home := strings.TrimSpace(remoteHome); home != "" && IsRemoteAbsPath(home) && sameRemotePath(p, home) {
+			return nil, errors.New("not the home directory")
+		}
+		script = fmt.Sprintf(`_p=%s; _h="${HOME%%/}"; [ -n "$_h" ] && [ "$_p" = "$_h" ] && { echo "not the home directory" >&2; exit 1; }; rm -rf -- "$_p"`, ShellQuote(p))
 	case protocol.FileCopy:
+		to, err = validateRemoteFileOpPath(req.GetTo())
+		if err != nil {
+			return nil, err
+		}
+		if isRemoteSubPath(to, p) {
+			return nil, errors.New("a folder cannot be copied into itself")
+		}
 		script = fmt.Sprintf(`_p=%s; _to=%s; [ ! -e "$_to" ] || { echo "destination exists" >&2; exit 1; }; mkdir -p -- "$(dirname -- "$_to")" && cp -R -- "$_p" "$_to"`, ShellQuote(p), ShellQuote(to))
 	default:
 		return nil, fmt.Errorf("unsupported file op %q", req.GetOp())
@@ -289,7 +304,7 @@ func FileOp(ctx context.Context, h config.SSHHost, controlPath, remoteHome strin
 // StageFile uploads a dropped file/image chunk to ~/.cache/mako/mako-drops on
 // the remote SSH host so remote agents can read it by path.
 func StageFile(ctx context.Context, h config.SSHHost, controlPath, remoteHome string, req *protocol.StageFile) (*protocol.Staged, error) {
-	remotePath := req.GetPath()
+	remotePath := strings.TrimSpace(req.GetPath())
 	if remotePath == "" {
 		name := path.Base(path.Clean("/" + req.GetName()))
 		if name == "/" || name == "." || name == "" {
@@ -298,19 +313,26 @@ func StageFile(ctx context.Context, h config.SSHHost, controlPath, remoteHome st
 		var id [8]byte
 		_, _ = rand.Read(id[:])
 		base := ExpandRemotePath("~/.cache/mako/mako-drops", remoteHome)
-		remotePath = path.Join(base, time.Now().Format("20060102-150405")+"-"+hex.EncodeToString(id[:]), name)
+		remotePath = joinRemotePath(base, path.Join(time.Now().Format("20060102-150405")+"-"+hex.EncodeToString(id[:]), name))
+	} else {
+		remotePath = ExpandRemotePath(remotePath, remoteHome)
 	}
 	var script string
 	if req.GetOffset() > 0 {
-		script = fmt.Sprintf(`_p=%s; cat >> "$_p"; wc -c < "$_p" | tr -d ' '`, ShellQuote(remotePath))
+		script = fmt.Sprintf(`_p=%s; %s; cat >> "$_p" && printf '%%s\t%%s\n' "$(wc -c < "$_p" | tr -d ' ')" "$_p"`, ShellQuote(remotePath), shellExpandRemotePath("_p", `"$HOME"`))
 	} else {
-		script = fmt.Sprintf(`_p=%s; mkdir -p "$(dirname "$_p")" && chmod 700 "$(dirname "$_p")" && cat > "$_p" && chmod 600 "$_p"; wc -c < "$_p" | tr -d ' '`, ShellQuote(remotePath))
+		script = fmt.Sprintf(`_p=%s; %s; _d="$(dirname -- "$_p")"; mkdir -p -- "$_d" && chmod 700 "$_d" && cat > "$_p" && chmod 600 "$_p" && printf '%%s\t%%s\n' "$(wc -c < "$_p" | tr -d ' ')" "$_p"`, ShellQuote(remotePath), shellExpandRemotePath("_p", `"$HOME"`))
 	}
 	out, err := runSSHStdin(ctx, h, controlPath, script, bytes.NewReader(req.GetData()))
 	if err != nil {
 		return nil, err
 	}
-	size, _ := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
+	line := strings.TrimRight(string(out), "\r\n")
+	sizeStr, resolvedPath, hasTab := strings.Cut(line, "\t")
+	size, _ := strconv.ParseInt(strings.TrimSpace(sizeStr), 10, 64)
+	if hasTab && resolvedPath != "" {
+		remotePath = resolvedPath
+	}
 	return &protocol.Staged{Path: remotePath, Size: size}, nil
 }
 
@@ -318,12 +340,12 @@ func StageFile(ctx context.Context, h config.SSHHost, controlPath, remoteHome st
 func Search(ctx context.Context, h config.SSHHost, controlPath, remoteHome string, req *protocol.Search) (*protocol.SearchResult, error) {
 	root := ExpandRemotePath(req.GetRoot(), remoteHome)
 	if req.GetFiles() {
-		script := fmt.Sprintf(`%s; _r=%s
+		script := fmt.Sprintf(`%s; _r=%s; %s
 if git -C "$_r" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   git -C "$_r" ls-files -co --exclude-standard | head -n 50001
 else
   cd "$_r" && find . -maxdepth 8 \( -name .git -o -name node_modules -o -name target -o -name vendor \) -prune -o -type f -print | sed 's|^\./||' | head -n 50001
-fi`, remotePathPrelude, ShellQuote(root))
+fi`, remotePathPrelude, ShellQuote(root), shellExpandRemotePath("_r", `"$HOME"`))
 		out, err := runSSH(ctx, h, controlPath, script)
 		if err != nil {
 			return nil, err
@@ -347,14 +369,14 @@ fi`, remotePathPrelude, ShellQuote(root))
 	if q == "" {
 		return nil, errors.New("nothing to search for")
 	}
-	script := fmt.Sprintf(`%s; _r=%s; _q=%s
+	script := fmt.Sprintf(`%s; _r=%s; %s; _q=%s
 if command -v rg >/dev/null 2>&1; then
   cd "$_r" && rg --no-heading --line-number --column --color never --fixed-strings --smart-case --no-require-git --path-separator / --glob '!node_modules/' --max-count 100 --max-columns 300 -- "$_q" . || true
 elif git -C "$_r" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   git -C "$_r" grep -n --column -I -i --untracked --fixed-strings -e "$_q" || true
 else
   cd "$_r" && grep -rnI -F --exclude-dir=.git --exclude-dir=node_modules -- "$_q" . || true
-fi | head -n 1001`, remotePathPrelude, ShellQuote(root), ShellQuote(q))
+fi | head -n 1001`, remotePathPrelude, ShellQuote(root), shellExpandRemotePath("_r", `"$HOME"`), ShellQuote(q))
 
 	out, err := runSSH(ctx, h, controlPath, script)
 	if err != nil {
@@ -424,12 +446,12 @@ func GitHead(ctx context.Context, h config.SSHHost, controlPath, remoteHome, dir
 	if target == "" {
 		return RemoteGitHead{}
 	}
-	script := fmt.Sprintf(`%s; _d=%s
+	script := fmt.Sprintf(`%s; _d=%s; %s
 _r="$(git -C "$_d" --no-optional-locks rev-parse --show-toplevel 2>/dev/null)" || exit 0
 _b="$(git -C "$_r" --no-optional-locks symbolic-ref --short HEAD 2>/dev/null || git -C "$_r" --no-optional-locks rev-parse --short HEAD 2>/dev/null || true)"
 _u="$(git -C "$_r" --no-optional-locks remote get-url origin 2>/dev/null || true)"
 _h="$(git -C "$_r" --no-optional-locks rev-parse HEAD 2>/dev/null || true)"
-printf 'ROOT=%%s\nBRANCH=%%s\nURL=%%s\nHEAD=%%s\n' "$_r" "$_b" "$_u" "$_h"`, remotePathPrelude, ShellQuote(target))
+printf 'ROOT=%%s\nBRANCH=%%s\nURL=%%s\nHEAD=%%s\n' "$_r" "$_b" "$_u" "$_h"`, remotePathPrelude, ShellQuote(target), shellExpandRemotePath("_d", `"$HOME"`))
 
 	out, err := runSSH(ctx, h, controlPath, script)
 	if err != nil {
@@ -466,7 +488,7 @@ printf 'ROOT=%%s\nBRANCH=%%s\nURL=%%s\nHEAD=%%s\n' "$_r" "$_b" "$_u" "$_h"`, rem
 // diff line counts on the remote SSH host.
 func GitStatus(ctx context.Context, h config.SSHHost, controlPath, remoteHome string, req *protocol.GitStatus) (*protocol.GitChanges, error) {
 	target := ExpandRemotePath(req.GetPath(), remoteHome)
-	script := fmt.Sprintf(`%s; _d=%s
+	script := fmt.Sprintf(`%s; _d=%s; %s
 _r="$(git -C "$_d" --no-optional-locks rev-parse --show-toplevel 2>/dev/null)" || { printf 'NOT_REPO=1\n'; exit 0; }
 printf 'ROOT=%%s\n' "$_r"
 printf '===STATUS===\n'
@@ -478,7 +500,7 @@ git -C "$_r" --no-optional-locks for-each-ref --format='%%(refname:short)' refs/
 printf '===REMOTES===\n'
 git -C "$_r" --no-optional-locks for-each-ref --format='%%(refname:short)' refs/remotes 2>/dev/null || true
 printf '===STASH===\n'
-git -C "$_r" --no-optional-locks stash list --format='%%gd%%x09%%ct%%x09%%gs' 2>/dev/null || true`, remotePathPrelude, ShellQuote(target))
+git -C "$_r" --no-optional-locks stash list --format='%%gd%%x09%%ct%%x09%%gs' 2>/dev/null || true`, remotePathPrelude, ShellQuote(target), shellExpandRemotePath("_d", `"$HOME"`))
 
 	out, err := runSSH(ctx, h, controlPath, script)
 	if err != nil {
@@ -638,19 +660,19 @@ func GitDiff(ctx context.Context, h config.SSHHost, controlPath, remoteHome stri
 	var gitArgs []string
 	switch {
 	case req.GetCommit() != "":
-		gitArgs = []string{"-C", root, "--no-optional-locks", "show", "--format=", "-U3", req.GetCommit(), "--", req.GetPath()}
+		gitArgs = []string{"--no-optional-locks", "show", "--format=", "-U3", req.GetCommit(), "--", req.GetPath()}
 	case req.GetBase() != "":
-		gitArgs = []string{"-C", root, "--no-optional-locks", "diff", "-U3", req.GetBase() + "...HEAD", "--", req.GetPath()}
+		gitArgs = []string{"--no-optional-locks", "diff", "-U3", req.GetBase() + "...HEAD", "--", req.GetPath()}
 	default:
-		gitArgs = []string{"-C", root, "--no-optional-locks", "diff", "-U3", "HEAD", "--", req.GetPath()}
+		gitArgs = []string{"--no-optional-locks", "diff", "-U3", "HEAD", "--", req.GetPath()}
 	}
 	// If the file is untracked, `git diff HEAD` returns empty; fall back to `--no-index -- /dev/null <path>`.
-	script := fmt.Sprintf(`%s; _out="$(git %s 2>/dev/null || true)"
-if [ -z "$_out" ] && [ -f %s ]; then
-  git -C %s --no-optional-locks diff --no-index -U3 -- /dev/null %s 2>/dev/null || true
+	script := fmt.Sprintf(`%s; _r=%s; %s; _f=%s; _out="$(git -C "$_r" %s 2>/dev/null || true)"
+if [ -z "$_out" ] && [ -f "$_r/$_f" ]; then
+  git -C "$_r" --no-optional-locks diff --no-index -U3 -- /dev/null "$_f" 2>/dev/null || true
 else
   printf '%%s\n' "$_out"
-fi`, remotePathPrelude, ShellJoin(gitArgs), ShellQuote(path.Join(root, req.GetPath())), ShellQuote(root), ShellQuote(req.GetPath()))
+fi`, remotePathPrelude, ShellQuote(root), shellExpandRemotePath("_r", `"$HOME"`), ShellQuote(req.GetPath()), ShellJoin(gitArgs))
 
 	out, err := runSSH(ctx, h, controlPath, script)
 	if err != nil {
@@ -728,10 +750,10 @@ func GitLog(ctx context.Context, h config.SSHHost, controlPath, remoteHome strin
 	if limit <= 0 {
 		limit = 100
 	}
-	script := fmt.Sprintf(`%s; _r=%s
+	script := fmt.Sprintf(`%s; _r=%s; %s
 _cur="$(git -C "$_r" --no-optional-locks rev-parse HEAD 2>/dev/null || true)"
 printf 'CUR=%%s\n' "$_cur"
-git -C "$_r" --no-optional-locks log -n %d --format='%%H%%x1f%%P%%x1f%%an%%x1f%%ct%%x1f%%s%%x1f%%D' 2>/dev/null || true`, remotePathPrelude, ShellQuote(root), limit+1)
+git -C "$_r" --no-optional-locks log -n %d --format='%%H%%x1f%%P%%x1f%%an%%x1f%%ct%%x1f%%s%%x1f%%D' 2>/dev/null || true`, remotePathPrelude, ShellQuote(root), shellExpandRemotePath("_r", `"$HOME"`), limit+1)
 
 	out, err := runSSH(ctx, h, controlPath, script)
 	if err != nil {
@@ -795,10 +817,10 @@ func GitShow(ctx context.Context, h config.SSHHost, controlPath, remoteHome stri
 		return nil, err
 	}
 	root := ExpandRemotePath(req.GetRoot(), remoteHome)
-	script := fmt.Sprintf(`%s; _r=%s; _h=%s
+	script := fmt.Sprintf(`%s; _r=%s; %s; _h=%s
 git -C "$_r" --no-optional-locks show -s --format='%%H%%x1f%%P%%x1f%%an%%x1f%%ae%%x1f%%ct%%x1f%%s%%x1f%%b' "$_h" --
 printf '\n===FILES===\n'
-git -C "$_r" --no-optional-locks diff-tree --root --no-commit-id --name-status -r "$_h" --`, remotePathPrelude, ShellQuote(root), ShellQuote(req.GetHash()))
+git -C "$_r" --no-optional-locks diff-tree --root --no-commit-id --name-status -r "$_h" --`, remotePathPrelude, ShellQuote(root), shellExpandRemotePath("_r", `"$HOME"`), ShellQuote(req.GetHash()))
 
 	out, err := runSSH(ctx, h, controlPath, script)
 	if err != nil {
@@ -863,40 +885,50 @@ func GitRun(ctx context.Context, h config.SSHHost, controlPath, remoteHome strin
 }
 
 func gitRunCommand(root string, req *protocol.GitRun) (string, error) {
+	absRoot := IsRemoteAbsPath(root)
+	prefix := remotePathPrelude + "; "
+	if !absRoot {
+		prefix += fmt.Sprintf("_r=%s; %s; ", ShellQuote(root), shellExpandRemotePath("_r", `"$HOME"`))
+	}
+	gitCmd := func(args ...string) string {
+		if absRoot {
+			return ShellJoin(append([]string{"git", "-C", root}, args...))
+		}
+		return `git -C "$_r" ` + ShellJoin(args)
+	}
 	switch req.GetOp() {
 	case protocol.GitOpCommit:
 		var b strings.Builder
-		b.WriteString(remotePathPrelude + "; set -e; ")
+		b.WriteString(prefix + "set -e; ")
 		if len(req.GetPaths()) > 0 {
-			args := append([]string{"git", "-C", root, "add", "--"}, req.GetPaths()...)
-			b.WriteString(ShellJoin(args) + "; ")
+			b.WriteString(gitCmd(append([]string{"add", "--"}, req.GetPaths()...)...) + "; ")
 		} else {
-			fmt.Fprintf(&b, "git -C %s add -A; ", ShellQuote(root))
+			b.WriteString(gitCmd("add", "-A") + "; ")
 		}
-		cargs := []string{"git", "-C", root, "commit"}
+		cargs := []string{"commit"}
 		if req.GetAmend() {
 			cargs = append(cargs, "--amend")
 		}
 		cargs = append(cargs, "-m", req.GetMessage())
-		b.WriteString(ShellJoin(cargs))
+		b.WriteString(gitCmd(cargs...))
 		return b.String(), nil
 	case protocol.GitOpPush:
-		return remotePathPrelude + "; " + ShellJoin([]string{"git", "-C", root, "push"}), nil
+		return prefix + gitCmd("push"), nil
 	case protocol.GitOpPull:
-		args := []string{"git", "-C", root, "pull"}
+		args := []string{"pull"}
 		if req.GetRebase() {
 			args = append(args, "--rebase")
 		} else {
 			args = append(args, "--ff-only")
 		}
-		return remotePathPrelude + "; " + ShellJoin(args), nil
+		return prefix + gitCmd(args...), nil
 	case protocol.GitOpFetch:
-		return remotePathPrelude + "; " + ShellJoin([]string{"git", "-C", root, "fetch", "--all", "--prune"}), nil
+		return prefix + gitCmd("fetch", "--all", "--prune"), nil
 	case protocol.GitOpCheckout:
 		if err := rejectLeadingDash("branch", req.GetBranch()); err != nil {
 			return "", err
 		}
-		return remotePathPrelude + "; " + ShellJoin([]string{"git", "-C", root, "checkout", "--ignore-other-worktrees", req.GetBranch(), "--"}), nil
+		return prefix + gitCmd("checkout", "--ignore-other-worktrees", req.GetBranch(), "--"), nil
 	case protocol.GitOpBranch:
 		if err := rejectLeadingDash("branch", req.GetBranch()); err != nil {
 			return "", err
@@ -904,26 +936,25 @@ func gitRunCommand(root string, req *protocol.GitRun) (string, error) {
 		if err := rejectLeadingDash("commit", req.GetCommit()); err != nil {
 			return "", err
 		}
-		args := []string{"git", "-C", root, "checkout", "-b", req.GetBranch()}
+		args := []string{"checkout", "-b", req.GetBranch()}
 		if req.GetCommit() != "" {
 			args = append(args, req.GetCommit())
 		}
-		return remotePathPrelude + "; " + ShellJoin(args), nil
+		return prefix + gitCmd(args...), nil
 	case protocol.GitOpStash:
-		args := []string{"git", "-C", root, "stash", "push", "-u"}
+		args := []string{"stash", "push", "-u"}
 		if req.GetMessage() != "" {
 			args = append(args, "-m", req.GetMessage())
 		}
-		return remotePathPrelude + "; " + ShellJoin(args), nil
+		return prefix + gitCmd(args...), nil
 	case protocol.GitOpStashApply:
-		return remotePathPrelude + "; " + ShellJoin([]string{"git", "-C", root, "stash", "apply", fmt.Sprintf("stash@{%d}", req.GetStash())}), nil
+		return prefix + gitCmd("stash", "apply", fmt.Sprintf("stash@{%d}", req.GetStash())), nil
 	case protocol.GitOpStashPop:
-		return remotePathPrelude + "; " + ShellJoin([]string{"git", "-C", root, "stash", "pop", fmt.Sprintf("stash@{%d}", req.GetStash())}), nil
+		return prefix + gitCmd("stash", "pop", fmt.Sprintf("stash@{%d}", req.GetStash())), nil
 	case protocol.GitOpStashDrop:
-		return remotePathPrelude + "; " + ShellJoin([]string{"git", "-C", root, "stash", "drop", fmt.Sprintf("stash@{%d}", req.GetStash())}), nil
+		return prefix + gitCmd("stash", "drop", fmt.Sprintf("stash@{%d}", req.GetStash())), nil
 	case protocol.GitOpDiscardFiles:
-		args := append([]string{"git", "-C", root, "checkout", "--"}, req.GetPaths()...)
-		return remotePathPrelude + "; " + ShellJoin(args), nil
+		return prefix + gitCmd(append([]string{"checkout", "--"}, req.GetPaths()...)...), nil
 	case protocol.GitOpDeleteBranch:
 		if err := rejectLeadingDash("branch", req.GetBranch()); err != nil {
 			return "", err
@@ -932,12 +963,15 @@ func gitRunCommand(root string, req *protocol.GitRun) (string, error) {
 		if req.GetForce() {
 			flag = "-D"
 		}
-		return remotePathPrelude + "; " + ShellJoin([]string{"git", "-C", root, "branch", flag, "--", req.GetBranch()}), nil
+		return prefix + gitCmd("branch", flag, "--", req.GetBranch()), nil
 	case protocol.GitOpClone:
 		if err := rejectLeadingDash("clone URL", req.GetMessage()); err != nil {
 			return "", err
 		}
-		return fmt.Sprintf(`%s; mkdir -p -- "$(dirname -- %s)" && git clone -- %s %s`, remotePathPrelude, ShellQuote(root), ShellQuote(req.GetMessage()), ShellQuote(root)), nil
+		if absRoot {
+			return fmt.Sprintf(`%smkdir -p -- "$(dirname -- %s)" && git clone -- %s %s`, prefix, ShellQuote(root), ShellQuote(req.GetMessage()), ShellQuote(root)), nil
+		}
+		return fmt.Sprintf(`%smkdir -p -- "$(dirname -- "$_r")" && git clone -- %s "$_r"`, prefix, ShellQuote(req.GetMessage())), nil
 	default:
 		return "", fmt.Errorf("git op %q is not supported in direct SSH mode (install makod on the remote host for full git operations)", req.GetOp())
 	}
