@@ -658,4 +658,31 @@ func TestDaemonForgeHostHelpers(t *testing.T) {
 	if _, err := d.pluginForgeHost().FailedLogs(context.Background(), plugin.GitTarget{Path: repo}, 1, 100); err == nil {
 		t.Fatal("expected FailedLogs error for local repo without forge remote")
 	}
+
+	// A legacy peer that ignores all_prs returns an ordinary list with
+	// BranchMatched == false; BranchStatus exposes only the single primary entry.
+	legacyPRs := &protocol.ForgeItems{
+		Forge: "github",
+		Items: []*protocol.ForgeItem{
+			{Number: 10, Title: "Primary", State: "OPEN", Head: "feat/x", Base: "main"},
+			{Number: 11, Title: "Stranger fork", State: "OPEN", Head: "feat/x", Base: "main", Fork: true, HeadOwner: "stranger"},
+			{Number: 12, Title: "Another", State: "CLOSED", Head: "feat/x", Base: "release"},
+		},
+		BranchMatched: false,
+	}
+	legacyOut := buildForgeBranch(legacyPRs, &protocol.ForgeItems{Forge: "github"}, false, "/remote/repo")
+	if !legacyOut.HasPR || legacyOut.PRNumber != 10 || len(legacyOut.PRs) != 1 || legacyOut.PRs[0].Number != 10 {
+		t.Fatalf("legacy peer buildForgeBranch = %+v, want single PR #10", legacyOut)
+	}
+
+	// A peer that sets BranchMatched == true preserves all verified branch PRs.
+	modernPRs := &protocol.ForgeItems{
+		Forge:         "github",
+		Items:         legacyPRs.Items,
+		BranchMatched: true,
+	}
+	modernOut := buildForgeBranch(modernPRs, &protocol.ForgeItems{Forge: "github"}, false, "/remote/repo")
+	if len(modernOut.PRs) != 3 || modernOut.PRs[0].Number != 10 || modernOut.PRs[1].Number != 11 || modernOut.PRs[2].Number != 12 {
+		t.Fatalf("modern peer buildForgeBranch = %+v, want all 3 PRs", modernOut)
+	}
 }

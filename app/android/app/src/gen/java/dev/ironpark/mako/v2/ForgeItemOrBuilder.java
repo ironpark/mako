@@ -270,4 +270,50 @@ public interface ForgeItemOrBuilder extends
    */
   com.google.protobuf.ByteString
       getAssociationBytes();
+
+  /**
+   * <pre>
+   * review is a pull request's review decision as GitHub names it:
+   * APPROVED, CHANGES_REQUESTED or REVIEW_REQUIRED; "" when there is none
+   * or the forge does not tell.
+   * </pre>
+   *
+   * <code>string review = 22 [json_name = "review"];</code>
+   * @return The review.
+   */
+  java.lang.String getReview();
+  /**
+   * <pre>
+   * review is a pull request's review decision as GitHub names it:
+   * APPROVED, CHANGES_REQUESTED or REVIEW_REQUIRED; "" when there is none
+   * or the forge does not tell.
+   * </pre>
+   *
+   * <code>string review = 22 [json_name = "review"];</code>
+   * @return The bytes for review.
+   */
+  com.google.protobuf.ByteString
+      getReviewBytes();
+
+  /**
+   * <pre>
+   * head_owner is the account a pull request's head branch is of, a
+   * fork's owner for a fork's; "" when the forge does not tell.
+   * </pre>
+   *
+   * <code>string head_owner = 23 [json_name = "headOwner"];</code>
+   * @return The headOwner.
+   */
+  java.lang.String getHeadOwner();
+  /**
+   * <pre>
+   * head_owner is the account a pull request's head branch is of, a
+   * fork's owner for a fork's; "" when the forge does not tell.
+   * </pre>
+   *
+   * <code>string head_owner = 23 [json_name = "headOwner"];</code>
+   * @return The bytes for headOwner.
+   */
+  com.google.protobuf.ByteString
+      getHeadOwnerBytes();
 }

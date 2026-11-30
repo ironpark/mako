@@ -1,12 +1,15 @@
 package gitstat
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"io"
 	"net"
 	"net/url"
 	"os"
-	"path/filepath"
+	"path"
+	"slices"
 	"strings"
 
 	"github.com/go-git/go-git/v5/config"
@@ -25,11 +28,12 @@ type RemoteURL struct {
 
 // readConfig is the config of the repository dir is in, nil outside one.
 func readConfig(dir string) *config.Config {
-	gitDir, _ := findGitDir(dir)
-	if gitDir == "" {
+	tg, ok := trustedGitDirs(dir)
+	if !ok {
 		return nil
 	}
-	return configAt(commonDir(gitDir))
+	defer tg.close()
+	return configInRoot(tg.commonRoot, "config")
 }
 
 // configAt is the config of the git directory common, nil without one.
@@ -37,7 +41,22 @@ func readConfig(dir string) *config.Config {
 // refs/pull/n/head, that gh pr checkout sets, is read without it, not
 // the config refused whole.
 func configAt(common string) *config.Config {
-	b, err := os.ReadFile(filepath.Join(common, "config"))
+	return configInDir(common, "config")
+}
+
+func configInDir(dir, name string) *config.Config {
+	b, err := readRegularInDir(dir, name, maxGitConfigBytes)
+	if err != nil {
+		return nil
+	}
+	return parseConfigBytes(b)
+}
+
+func configInRoot(root *os.Root, name string) *config.Config {
+	if root == nil {
+		return nil
+	}
+	b, err := readRegularInRoot(root, name, maxGitConfigBytes)
 	if err != nil {
 		return nil
 	}
@@ -133,15 +152,132 @@ func RemoteURLs(dir string) []RemoteURL {
 	return out
 }
 
-// Config is the value of key in a subsection of a section of the config of
-// the repository dir is in, as git config reads section.subsection.key:
-// "" when it is unset.
+// Config is the value of key in a section (or subsection of a section) of the
+// config of the repository dir is in, as git config reads section.key or
+// section.subsection.key: "" when it is unset. When extensions.worktreeConfig
+// is enabled, a worktree's config.worktree overrides the shared config.
 func Config(dir, section, subsection, key string) string {
-	cfg := readConfig(dir)
+	tg, ok := trustedGitDirs(dir)
+	if !ok {
+		return ""
+	}
+	defer tg.close()
+	cfg := configInRoot(tg.commonRoot, "config")
 	if cfg == nil {
 		return ""
 	}
-	return cfg.Raw.Section(section).Subsection(subsection).Option(key)
+	if strings.EqualFold(rawConfigValue(cfg, "extensions", "", "worktreeConfig"), "true") {
+		if wtCfg := configInRoot(tg.gitRoot, "config.worktree"); wtCfg != nil {
+			if v := rawConfigValue(wtCfg, section, subsection, key); v != "" {
+				return v
+			}
+		}
+	}
+	return rawConfigValue(cfg, section, subsection, key)
+}
+
+func rawConfigValue(cfg *config.Config, section, subsection, key string) string {
+	if cfg == nil || cfg.Raw == nil {
+		return ""
+	}
+	s := cfg.Raw.Section(section)
+	if subsection == "" {
+		return s.Option(key)
+	}
+	return s.Subsection(subsection).Option(key)
+}
+
+// RemoteDefaultBranch returns the default branch name recorded by
+// refs/remotes/<remote>/HEAD (e.g. "main" for "ref: refs/remotes/origin/main"),
+// or "" if unset or outside a trusted repository.
+func RemoteDefaultBranch(dir, remote string) string {
+	if remote == "" || remote == "." || strings.ContainsAny(remote, `:\`) || strings.HasPrefix(remote, "/") || strings.Contains(remote, "..") {
+		return ""
+	}
+	tg, ok := trustedGitDirs(dir)
+	if !ok {
+		return ""
+	}
+	defer tg.close()
+	b, err := readRegularInRoot(tg.commonRoot, path.Join("refs/remotes", remote, "HEAD"), maxGitPointerBytes)
+	if err != nil {
+		return ""
+	}
+	line := strings.TrimSpace(string(b))
+	ref, ok := strings.CutPrefix(line, "ref: ")
+	if !ok {
+		return ""
+	}
+	branch, ok := strings.CutPrefix(strings.TrimSpace(ref), "refs/remotes/"+remote+"/")
+	if !ok {
+		return ""
+	}
+	return branch
+}
+
+// RemoteTrackingRemotes returns the sorted names of remotes in the repository
+// dir is in that have a remote-tracking ref for branch (refs/remotes/<remote>/<branch>),
+// checking both loose refs and packed-refs in the common git directory.
+func RemoteTrackingRemotes(dir, branch string) []string {
+	if branch == "" || strings.HasPrefix(branch, "/") || strings.Contains(branch, "..") || strings.Contains(branch, `\`) {
+		return nil
+	}
+	tg, ok := trustedGitDirs(dir)
+	if !ok {
+		return nil
+	}
+	defer tg.close()
+	root := tg.commonRoot
+
+	seen := map[string]bool{}
+
+	if remotesDir, err := openDirInRoot(root, "refs/remotes"); err == nil {
+		entries, err := remotesDir.ReadDir(-1)
+		remotesDir.Close()
+		if err == nil {
+			for _, e := range entries {
+				if e.Type()&os.ModeSymlink != 0 || !e.IsDir() {
+					continue
+				}
+				if statRegularInRoot(root, path.Join("refs/remotes", e.Name(), branch)) {
+					seen[e.Name()] = true
+				}
+			}
+		}
+	}
+
+	if f, err := openRegularInRoot(root, "packed-refs"); err == nil {
+		defer f.Close()
+		sc := bufio.NewScanner(io.LimitReader(f, maxPackedRefsBytes))
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			if line == "" || line[0] == '#' || line[0] == '^' {
+				continue
+			}
+			_, ref, ok := strings.Cut(line, " ")
+			if !ok {
+				continue
+			}
+			rest, ok := strings.CutPrefix(strings.TrimSpace(ref), "refs/remotes/")
+			if !ok {
+				continue
+			}
+			remote, refBranch, ok := strings.Cut(rest, "/")
+			if ok && remote != "" && refBranch == branch {
+				seen[remote] = true
+			}
+		}
+	}
+
+	if len(seen) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(seen))
+	for r := range seen {
+		out = append(out, r)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // RepoPath is the host of a remote URL and the path of the repository on

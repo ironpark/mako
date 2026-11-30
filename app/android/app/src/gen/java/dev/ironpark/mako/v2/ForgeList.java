@@ -480,6 +480,56 @@ public  final class ForgeList extends
 
   }
 
+  public static final int ALL_PRS_FIELD_NUMBER = 9;
+  private boolean allPrs_;
+  /**
+   * <pre>
+   * all_prs asks, of pull requests with current or a branch, for every
+   * pull request of the branch rather than the one picked for it: that
+   * one first, then the other open ones, the drafts, and the merged or
+   * closed ones, the most recently active first, up to max (10 when 0).
+   * A daemon that does not know it answers with the one alone.
+   * </pre>
+   *
+   * <code>bool all_prs = 9 [json_name = "allPrs"];</code>
+   * @return The allPrs.
+   */
+  @java.lang.Override
+  public boolean getAllPrs() {
+    return allPrs_;
+  }
+  /**
+   * <pre>
+   * all_prs asks, of pull requests with current or a branch, for every
+   * pull request of the branch rather than the one picked for it: that
+   * one first, then the other open ones, the drafts, and the merged or
+   * closed ones, the most recently active first, up to max (10 when 0).
+   * A daemon that does not know it answers with the one alone.
+   * </pre>
+   *
+   * <code>bool all_prs = 9 [json_name = "allPrs"];</code>
+   * @param value The allPrs to set.
+   */
+  private void setAllPrs(boolean value) {
+    
+    allPrs_ = value;
+  }
+  /**
+   * <pre>
+   * all_prs asks, of pull requests with current or a branch, for every
+   * pull request of the branch rather than the one picked for it: that
+   * one first, then the other open ones, the drafts, and the merged or
+   * closed ones, the most recently active first, up to max (10 when 0).
+   * A daemon that does not know it answers with the one alone.
+   * </pre>
+   *
+   * <code>bool all_prs = 9 [json_name = "allPrs"];</code>
+   */
+  private void clearAllPrs() {
+
+    allPrs_ = false;
+  }
+
   public static dev.ironpark.mako.v2.ForgeList parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -1051,6 +1101,58 @@ public  final class ForgeList extends
       return this;
     }
 
+    /**
+     * <pre>
+     * all_prs asks, of pull requests with current or a branch, for every
+     * pull request of the branch rather than the one picked for it: that
+     * one first, then the other open ones, the drafts, and the merged or
+     * closed ones, the most recently active first, up to max (10 when 0).
+     * A daemon that does not know it answers with the one alone.
+     * </pre>
+     *
+     * <code>bool all_prs = 9 [json_name = "allPrs"];</code>
+     * @return The allPrs.
+     */
+    @java.lang.Override
+    public boolean getAllPrs() {
+      return instance.getAllPrs();
+    }
+    /**
+     * <pre>
+     * all_prs asks, of pull requests with current or a branch, for every
+     * pull request of the branch rather than the one picked for it: that
+     * one first, then the other open ones, the drafts, and the merged or
+     * closed ones, the most recently active first, up to max (10 when 0).
+     * A daemon that does not know it answers with the one alone.
+     * </pre>
+     *
+     * <code>bool all_prs = 9 [json_name = "allPrs"];</code>
+     * @param value The allPrs to set.
+     * @return This builder for chaining.
+     */
+    public Builder setAllPrs(boolean value) {
+      copyOnWrite();
+      instance.setAllPrs(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * all_prs asks, of pull requests with current or a branch, for every
+     * pull request of the branch rather than the one picked for it: that
+     * one first, then the other open ones, the drafts, and the merged or
+     * closed ones, the most recently active first, up to max (10 when 0).
+     * A daemon that does not know it answers with the one alone.
+     * </pre>
+     *
+     * <code>bool all_prs = 9 [json_name = "allPrs"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearAllPrs() {
+      copyOnWrite();
+      instance.clearAllPrs();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.ForgeList)
   }
   @java.lang.Override
@@ -1075,10 +1177,11 @@ public  final class ForgeList extends
             "max_",
             "current_",
             "order_",
+            "allPrs_",
           };
           java.lang.String info =
-              "\u0000\b\u0000\u0000\u0001\b\b\u0000\u0000\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
-              "\u0004\u0208\u0005\u0208\u0006\u0002\u0007\u0007\b\u0208";
+              "\u0000\t\u0000\u0000\u0001\t\t\u0000\u0000\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u0004\u0208\u0005\u0208\u0006\u0002\u0007\u0007\b\u0208\t\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

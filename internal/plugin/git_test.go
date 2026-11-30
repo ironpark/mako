@@ -930,3 +930,44 @@ func TestForgePullRequestDetailComments(t *testing.T) {
 		t.Fatalf("%d comments; want %d within the byte budget", len(det.GetComments()), want)
 	}
 }
+
+// BranchStatus lists every pull request of the branch, the one its pr_
+// fields describe first; a host that lists none still names that one.
+func TestForgeBranchStatusListsEveryPullRequest(t *testing.T) {
+	var branch *ForgeBranch
+	ff := &fakeForgeHost{fn: func(context.Context, GitTarget, string) (*ForgeBranch, error) { return branch, nil }}
+	fg := newFakeGitHost()
+	fg.allowed[GitTarget{Path: "/repo"}] = true
+	m := New(Config{DataDir: t.TempDir(), Git: fg, Forge: ff})
+	defer m.shutdown()
+	h := &host{p: newPlugin(m, "test-forge-prs")}
+	target := &hostapi.GitTarget{Path: "/repo"}
+
+	branch = &ForgeBranch{Forge: "github", HasPR: true, PRNumber: 42, PRTitle: "Picked", PRState: "OPEN", PRChecks: "failure",
+		PRs: []ForgeBranchPR{
+			{Number: 42, Title: "Picked", State: "OPEN", Checks: "failure", Base: "main", Head: "feat", Author: "me", Fork: true, HeadOwner: "me", URL: "https://github.com/o/r/pull/42", Review: "CHANGES_REQUESTED"},
+			{Number: 45, Title: "Backport", State: "OPEN", Draft: true, Base: "release", Head: "feat", Author: "ada", HeadOwner: "o"},
+		}}
+	bs, err := h.ForgeBranchStatus(context.Background(), &hostapi.ForgeServiceBranchStatusRequest{Target: target, Branch: "feat"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bs.GetPrNumber() != 42 || len(bs.GetPrs()) != 2 || bs.GetPrs()[0].GetNumber() != 42 || bs.GetPrs()[1].GetNumber() != 45 {
+		t.Fatalf("branch status = %+v; want #42 first of [42 45]", bs)
+	}
+	if p := bs.GetPrs()[0]; p.GetReview() != "CHANGES_REQUESTED" || !p.GetFork() || p.GetHeadOwner() != "me" || p.GetUrl() == "" {
+		t.Fatalf("first = %+v", p)
+	}
+	if p := bs.GetPrs()[1]; !p.GetDraft() || p.GetBase() != "release" {
+		t.Fatalf("second = %+v", p)
+	}
+
+	branch = &ForgeBranch{Forge: "github", HasPR: true, PRNumber: 7, PRTitle: "Only", PRState: "OPEN"}
+	bs, err = h.ForgeBranchStatus(context.Background(), &hostapi.ForgeServiceBranchStatusRequest{Target: target, Branch: "feat"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bs.GetPrs()) != 1 || bs.GetPrs()[0].GetNumber() != 7 || bs.GetPrs()[0].GetTitle() != "Only" {
+		t.Fatalf("prs = %+v; want the one picked", bs.GetPrs())
+	}
+}

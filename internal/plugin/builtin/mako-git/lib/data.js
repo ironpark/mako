@@ -2,9 +2,17 @@
 // history (fingerprint-deduplicated), forge branch status, and selected commit
 // details in parallel while preserving previous view data on transient errors.
 
-import { POLL_SECONDS, autoFixAvailable, evaluateAutoFix, isPrOpen, loadAutoFixState } from "./autofix.js";
+import {
+  POLL_SECONDS,
+  autoFixAvailable,
+  evaluateAutoFix,
+  evaluateOtherPRs,
+  hasEnabledAutoFixForPRs,
+  isPrOpen,
+  loadAutoFixState,
+} from "./autofix.js";
 import { loadForge } from "./forge.js";
-import { resetForNewRepo } from "./state.js";
+import { applyPRPick, normalizePRs, resetForNewRepo } from "./state.js";
 
 function callGit(ctx, mako, method, req) {
   if (ctx && ctx.git && typeof ctx.git[method] === "function") {
@@ -24,6 +32,57 @@ function errMsg(err) {
   return err && err.message ? String(err.message) : String(err || "");
 }
 
+// BRANCH_PENDING_POLL_SECONDS is how often the host reloads while any check
+// or run of a branch is pending (matching the host's minimum refresh cadence).
+export const BRANCH_PENDING_POLL_SECONDS = 15;
+const PENDING_BRANCH_SEEN_MS = 2 * 60_000;
+const pendingBranchScopes = new Map();
+
+export function hasPendingBranchChecks(s) {
+  const f = s && s.forge;
+  if (!f) return false;
+  return Boolean(
+    f.runsState === "running"
+    || f.runsState === "pending"
+    || f.prChecks === "pending"
+    || (Array.isArray(f.prs) && f.prs.some((p) => p && p.checks === "pending")),
+  );
+}
+
+export function anyPendingBranchChecks() {
+  const now = Date.now();
+  let active = false;
+  for (const [key, at] of pendingBranchScopes) {
+    if (now - at < PENDING_BRANCH_SEEN_MS) {
+      active = true;
+    } else {
+      pendingBranchScopes.delete(key);
+    }
+  }
+  return active;
+}
+
+function recordPendingBranchChecks(s, ctx) {
+  const key = (ctx && ctx.scopeKey) || "";
+  if (!key) return;
+  if (hasPendingBranchChecks(s)) {
+    pendingBranchScopes.set(key, Date.now());
+  } else {
+    pendingBranchScopes.delete(key);
+  }
+}
+
+export function forgePollTTL(s, ctx) {
+  const runsActive = hasPendingBranchChecks(s);
+  // While Auto-fix polls, each load reads the branch again: the time is
+  // a little shorter than the polling, and taken before the read.
+  const autoFixActive = Boolean(
+    (s && s.autofix && s.autofix.enabled)
+    || (s && s.forge && hasEnabledAutoFixForPRs(ctx, s.forge.prs)),
+  );
+  return runsActive ? 10_000 : (autoFixActive ? (POLL_SECONDS - 5) * 1000 : 60_000);
+}
+
 export async function loadPanel(s, ctx, mako) {
   const light = Boolean(s.lightLoad) && Boolean(s.status) && !s.status.notRepo;
   s.lightLoad = false;
@@ -33,6 +92,7 @@ export async function loadPanel(s, ctx, mako) {
       asked.push(loadCommitDetail(s, ctx, mako, s.commit.hash));
     }
     await Promise.all(asked);
+    recordPendingBranchChecks(s, ctx);
     return;
   }
 
@@ -116,13 +176,7 @@ export async function loadPanel(s, ctx, mako) {
     const branch = s.status.branch;
     const headHash = (s.history && s.history.current) || "";
     const forgeKey = `${s.status.root}\0${branch}\0${headHash}\0${s.status.ahead}\0${s.status.behind}`;
-    const runsActive = Boolean(
-      s.forge && (s.forge.runsState === "running" || s.forge.runsState === "pending" || s.forge.prChecks === "pending"),
-    );
-    // While Auto-fix polls, each load reads the branch again: the time is
-    // a little shorter than the polling, and taken before the read.
-    const autoFixActive = Boolean(s.autofix && s.autofix.enabled);
-    const ttl = runsActive ? 10_000 : (autoFixActive ? (POLL_SECONDS - 5) * 1000 : 60_000);
+    const ttl = forgePollTTL(s, ctx);
     const now = Date.now();
     const force = Boolean(s.forgeForce);
     forcedForge = force;
@@ -133,11 +187,13 @@ export async function loadPanel(s, ctx, mako) {
       followups.push(
         callForge(ctx, mako, { branch })
           .then((res) => {
+            if (s.forgeBranch !== branch) s.prPick = 0;
             s.forgeKey = forgeKey;
             s.forgeBranch = branch;
             s.forgeAt = askedAt;
             s.forgeName = (res && res.forge) || "";
             s.forgeChecked = true;
+            const prs = res && res.forge ? normalizePRs(res) : [];
             s.forge = res && res.forge ? {
               forge: res.forge || "",
               hasPr: Boolean(res.hasPr),
@@ -145,6 +201,11 @@ export async function loadPanel(s, ctx, mako) {
               prTitle: res.prTitle || "",
               prState: res.prState || "",
               prChecks: res.prChecks || "",
+              // prs are every pull request of the branch, the one the forge
+              // picked for it (primaryNumber) first; the pr fields above are
+              // of the one the user picked of them (applyPRPick).
+              prs,
+              primaryNumber: prs.length > 0 ? prs[0].number : 0,
               runs: Number(res.runs) || 0,
               runsState: res.runsState || "",
               runNumber: Number(res.runNumber) || 0,
@@ -153,6 +214,7 @@ export async function loadPanel(s, ctx, mako) {
               runHead: res.runHead || "",
               url: res.url || "",
             } : null;
+            applyPRPick(s);
           })
           .catch(() => {
             s.forgeAt = askedAt;
@@ -169,6 +231,7 @@ export async function loadPanel(s, ctx, mako) {
     s.forgeBranch = "";
     s.forgeAt = 0;
     s.forgeForce = false;
+    s.prPick = 0;
     s.autofix = null;
   }
 
@@ -184,17 +247,21 @@ export async function loadPanel(s, ctx, mako) {
   if (followups.length > 0) {
     await Promise.all(followups);
   }
+  recordPendingBranchChecks(s, ctx);
 
   // Link the pull request's Auto-fix record, and send a fix when it is on and
   // a check failed or a review comment came. A forced refresh reads the pull
   // request's checks and comments again too.
+  // Of the branch's other pull requests, each keeps its own Auto-fix
+  // record: those on are looked at too, though the panel shows another.
   if (s.forge && s.forge.hasPr && s.forge.prNumber > 0 && autoFixAvailable(ctx)) {
     const af = await loadAutoFixState(s, ctx, mako, s.forge.prNumber, {
-      applyDefault: isPrOpen(s.forge.prState),
+      applyDefault: isPrOpen(s.forge.prState) && s.forge.prNumber === s.forge.primaryNumber,
     });
     if (af && af.enabled) {
       await evaluateAutoFix(s, ctx, mako, { manual: false, fresh: forcedForge });
     }
+    await evaluateOtherPRs(s, ctx, mako, { fresh: forcedForge });
   } else {
     s.autofix = null;
   }

@@ -151,17 +151,23 @@ func call(ctx context.Context, method, u, tok string, body any) ([]byte, error) 
 
 // callStatus is call, saying too the status the API answered with.
 func callStatus(ctx context.Context, method, u, tok string, body any) ([]byte, int, error) {
+	out, status, _, err := callResponse(ctx, method, u, tok, body)
+	return out, status, err
+}
+
+// callResponse is callStatus, returning the response headers as well.
+func callResponse(ctx context.Context, method, u, tok string, body any) ([]byte, int, http.Header, error) {
 	var in io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
-			return nil, 0, err
+			return nil, 0, nil, err
 		}
 		in = bytes.NewReader(b)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u, in)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
@@ -172,30 +178,35 @@ func callStatus(ctx context.Context, method, u, tok string, body any) ([]byte, i
 	}
 	resp, err := hostClient.Do(req)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 	defer resp.Body.Close()
 	out, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 	if resp.StatusCode >= 300 {
 		var e struct {
 			Message string `json:"message"`
 		}
 		_ = json.Unmarshal(out, &e)
-		return nil, resp.StatusCode, fmt.Errorf("%s answered %s: %s", req.URL.Host, resp.Status, cmp.Or(e.Message, strings.TrimSpace(string(out))))
+		return nil, resp.StatusCode, resp.Header, fmt.Errorf("%s answered %s: %s", req.URL.Host, resp.Status, cmp.Or(e.Message, strings.TrimSpace(string(out))))
 	}
-	return out, resp.StatusCode, nil
+	return out, resp.StatusCode, resp.Header, nil
 }
 
 // api makes a request of the repository's API, at path under it.
 func (g *gitea) api(ctx context.Context, method, path string, body, v any) error {
-	out, err := call(ctx, method, g.apiURL(path), token(ctx, g.host), body)
+	_, err := g.apiWithHeaders(ctx, method, path, body, v)
+	return err
+}
+
+func (g *gitea) apiWithHeaders(ctx context.Context, method, path string, body, v any) (http.Header, error) {
+	out, _, hdr, err := callResponse(ctx, method, g.apiURL(path), token(ctx, g.host), body)
 	if err != nil || v == nil {
-		return err
+		return hdr, err
 	}
-	return json.Unmarshal(out, v)
+	return hdr, json.Unmarshal(out, v)
 }
 
 func (g *gitea) apiURL(path string) string {
@@ -266,6 +277,9 @@ func (p gPR) proto(kind string) *protocol.ForgeItem {
 		Updated: protocol.Time(p.Updated), Head: p.Head.Ref, Base: p.Base.Ref, HeadOid: p.Head.SHA,
 		Draft: p.Draft, // titled as the server takes a draft's
 	}
+	if o, _, ok := ownerRepo(p.Head.Repo.FullName); ok {
+		it.HeadOwner = o
+	}
 	for _, l := range p.Labels {
 		it.Labels = append(it.Labels, l.Name)
 	}
@@ -298,7 +312,11 @@ func listState(s string) (string, error) {
 }
 
 func (g *gitea) list(ctx context.Context, r *protocol.ForgeList) (*protocol.ForgeItems, error) {
-	limit := strconv.FormatInt(min(cmp.Or(r.GetMax(), 50), 50), 10)
+	maxItems := r.GetMax()
+	if maxItems <= 0 {
+		maxItems = 50
+	}
+	limit := strconv.FormatInt(min(maxItems, 50), 10)
 	branch := r.GetBranch()
 	if r.GetCurrent() {
 		if branch = gitstat.Branch(r.GetRoot()); branch == "" {
@@ -323,6 +341,50 @@ func (g *gitea) list(ctx context.Context, r *protocol.ForgeList) (*protocol.Forg
 		state, err := listState(r.GetState())
 		if err != nil {
 			return nil, err
+		}
+		if branch != "" && (r.GetCurrent() || r.GetAllPrs()) {
+			out.BranchMatched = true
+			if r.GetRoot() != "" {
+				if n, ok := pullRef(gitstat.Config(r.GetRoot(), "branch", branch, "merge")); ok {
+					var pr gPR
+					if err := g.api(ctx, http.MethodGet, fmt.Sprintf("/pulls/%d", n), nil, &pr); err != nil {
+						return nil, err
+					}
+					if !r.GetAllPrs() {
+						out.Items = append(out.Items, g.prItem(pr))
+						break
+					}
+					var others []*protocol.ForgeItem
+					if pr.Head.Ref != "" {
+						prs, err := g.fetchBranchPRs(ctx, r.GetOrder())
+						if err != nil {
+							return nil, err
+						}
+						for _, cand := range g.pullRefSiblings(pr, prs) {
+							others = append(others, g.prItem(cand))
+						}
+					}
+					out.Items = branchPRList(g.prItem(pr), others, r.GetMax())
+					break
+				}
+			}
+			prs, err := g.fetchBranchPRs(ctx, r.GetOrder())
+			if err != nil {
+				return nil, err
+			}
+			p, linked, ok := g.matchBranchPRs(r.GetRoot(), branch, prs, r.GetAllPrs())
+			switch {
+			case !ok:
+			case r.GetAllPrs():
+				others := make([]*protocol.ForgeItem, 0, len(linked))
+				for _, l := range linked {
+					others = append(others, g.prItem(l))
+				}
+				out.Items = branchPRList(g.prItem(p), others, r.GetMax())
+			default:
+				out.Items = append(out.Items, g.prItem(p))
+			}
+			break
 		}
 		if branch != "" {
 			state = "all" // the branch's, whatever became of it
@@ -603,6 +665,260 @@ func (g *gitea) prItem(p gPR) *protocol.ForgeItem {
 // not a fork's.
 func (g *gitea) own(p gPR) bool {
 	return strings.EqualFold(p.Head.Repo.FullName, g.owner+"/"+g.repo)
+}
+
+func (g *gitea) urlRepo(rawURL string) string {
+	host, path := gitstat.RepoPath(rawURL)
+	if httpHost := gitstat.HTTPSHost(rawURL); httpHost != "" {
+		host = httpHost
+	}
+	if !strings.EqualFold(host, g.host) {
+		return ""
+	}
+	if _, _, ok := ownerRepo(path); ok {
+		return path
+	}
+	return ""
+}
+
+func (g *gitea) urlOwner(rawURL string) string {
+	return repoOwner(g.urlRepo(rawURL))
+}
+
+func (g *gitea) remoteRepo(root, remote string, push bool) string {
+	return g.urlRepo(remoteConfigURL(root, remote, push))
+}
+
+func (g *gitea) remoteOwner(root, remote string, push bool) string {
+	return repoOwner(g.remoteRepo(root, remote, push))
+}
+
+const (
+	giteaBranchPRPageSize = 50
+	giteaMaxBranchPRPages = 4
+)
+
+func linkHeaderHasNext(values []string) (present, hasNext bool) {
+	for _, raw := range values {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		present = true
+		for part := range strings.SplitSeq(raw, ",") {
+			_, params, ok := strings.Cut(part, ">")
+			if !ok {
+				continue
+			}
+			for param := range strings.SplitSeq(params, ";") {
+				k, v, ok := strings.Cut(strings.TrimSpace(param), "=")
+				if !ok || !strings.EqualFold(strings.TrimSpace(k), "rel") {
+					continue
+				}
+				v = strings.Trim(strings.TrimSpace(v), `"`)
+				for tok := range strings.FieldsSeq(v) {
+					if strings.EqualFold(tok, "next") {
+						return true, true
+					}
+				}
+			}
+		}
+	}
+	return present, false
+}
+
+func (g *gitea) fetchBranchPRs(ctx context.Context, order string) ([]gPR, error) {
+	var all []gPR
+	base := pullsPath(order, "all", strconv.Itoa(giteaBranchPRPageSize))
+	for page := 1; page <= giteaMaxBranchPRPages; page++ {
+		var batch []gPR
+		p := base
+		if page > 1 {
+			p += "&page=" + strconv.Itoa(page)
+		}
+		hdr, err := g.apiWithHeaders(ctx, http.MethodGet, p, nil, &batch)
+		if err != nil {
+			return nil, err
+		}
+		if len(batch) == 0 {
+			break
+		}
+		all = append(all, batch...)
+		if hasLink, hasNext := linkHeaderHasNext(hdr.Values("Link")); hasLink && !hasNext {
+			break
+		}
+	}
+	return all, nil
+}
+
+func (g *gitea) pullRefSiblings(primary gPR, prs []gPR) []gPR {
+	if primary.Head.Ref == "" {
+		return nil
+	}
+	headOwner := func(p gPR) string {
+		if o, _, ok := ownerRepo(p.Head.Repo.FullName); ok {
+			return o
+		}
+		return ""
+	}
+	ownP := g.own(primary)
+	ownerP := headOwner(primary)
+	var linked []gPR
+	for _, cand := range prs {
+		if cand.Head.Ref != primary.Head.Ref || g.own(cand) != ownP {
+			continue
+		}
+		if !ownP && (ownerP == "" || !strings.EqualFold(headOwner(cand), ownerP)) {
+			continue
+		}
+		linked = append(linked, cand)
+	}
+	return linked
+}
+
+// matchBranchPRs is the pull request of branch among prs: the one of its
+// pull ref, else, of each head branch the branch may be pushed as, an open
+// one before others, of the remote configured for it, tracked, this
+// repository's, or a configured fork's. With all, it is also every one
+// linked to the branch the same way, never a stranger's.
+func (g *gitea) matchBranchPRs(root, branch string, prs []gPR, all bool) (gPR, []gPR, bool) {
+	headOwner := func(p gPR) string {
+		if o, _, ok := ownerRepo(p.Head.Repo.FullName); ok {
+			return o
+		}
+		return ""
+	}
+	if root == "" {
+		var (
+			picked gPR
+			found  bool
+			linked []gPR
+		)
+		for _, p := range prs {
+			if p.Head.Ref == branch && g.own(p) {
+				if !found {
+					picked, found = p, true
+				}
+				linked = append(linked, p)
+			}
+		}
+		return picked, linked, found
+	}
+	if n, ok := pullRef(gitstat.Config(root, "branch", branch, "merge")); ok {
+		for _, p := range prs {
+			if p.Number != n {
+				continue
+			}
+			var linked []gPR
+			if all {
+				linked = g.pullRefSiblings(p, prs)
+			}
+			return p, linked, true
+		}
+	}
+	lookups := branchHeadLookups(root, branch, g.owner, g.remoteRepo)
+
+	var forkOwners []string
+	for _, u := range gitstat.RemoteURLs(root) {
+		if o := g.urlOwner(u.URL); o != "" && !strings.EqualFold(o, g.owner) && !hasOwner(forkOwners, o) {
+			forkOwners = append(forkOwners, o)
+		}
+	}
+
+	tracked := trackedLookup(root, g.owner, g.remoteOwner, gitstat.RemoteTrackingRemotes)
+
+	// linkedTo says p is of the branch as pick would take it, were it the
+	// only one.
+	linkedTo := func(p gPR, head, explicitOwner string) bool {
+		switch {
+		case explicitOwner != "" && !strings.EqualFold(explicitOwner, g.owner):
+			return !g.own(p) && strings.EqualFold(headOwner(p), explicitOwner)
+		case explicitOwner != "" || g.own(p):
+			return g.own(p)
+		}
+		forks, _ := tracked(head)
+		return hasOwner(forks, headOwner(p)) || hasOwner(forkOwners, headOwner(p))
+	}
+
+	pick := func(pool []gPR, head, explicitOwner string) (gPR, bool) {
+		if len(pool) == 0 {
+			return gPR{}, false
+		}
+		if explicitOwner != "" {
+			if !strings.EqualFold(explicitOwner, g.owner) {
+				for _, p := range pool {
+					if !g.own(p) && strings.EqualFold(headOwner(p), explicitOwner) {
+						return p, true
+					}
+				}
+				return gPR{}, false
+			}
+			for _, p := range pool {
+				if g.own(p) {
+					return p, true
+				}
+			}
+			return gPR{}, false
+		}
+		trackedForkOwners, trackedSameRepo := tracked(head)
+		if len(trackedForkOwners) > 0 {
+			for _, p := range pool {
+				if !g.own(p) && hasOwner(trackedForkOwners, headOwner(p)) {
+					return p, true
+				}
+			}
+		}
+		if trackedSameRepo {
+			for _, p := range pool {
+				if g.own(p) {
+					return p, true
+				}
+			}
+		}
+		for _, p := range pool {
+			if g.own(p) {
+				return p, true
+			}
+		}
+		if len(forkOwners) > 0 {
+			for _, p := range pool {
+				if !g.own(p) && hasOwner(forkOwners, headOwner(p)) {
+					return p, true
+				}
+			}
+		}
+		return gPR{}, false
+	}
+
+	for _, cand := range lookups {
+		var openPRs, otherPRs []gPR
+		for _, p := range prs {
+			if p.Head.Ref != cand.head {
+				continue
+			}
+			if strings.EqualFold(p.State, "open") && !p.Merged {
+				openPRs = append(openPRs, p)
+			} else {
+				otherPRs = append(otherPRs, p)
+			}
+		}
+		matched, ok := pick(openPRs, cand.head, cand.explicitOwner)
+		if !ok {
+			matched, ok = pick(otherPRs, cand.head, cand.explicitOwner)
+		}
+		if !ok {
+			continue
+		}
+		var linked []gPR
+		if all {
+			for _, p := range slices.Concat(openPRs, otherPRs) {
+				if linkedTo(p, cand.head, cand.explicitOwner) {
+					linked = append(linked, p)
+				}
+			}
+		}
+		return matched, linked, true
+	}
+	return gPR{}, nil, false
 }
 
 // fetchHead fetches pull request n's head from the remote, and returns

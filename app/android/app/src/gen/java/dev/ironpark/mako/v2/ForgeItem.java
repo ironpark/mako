@@ -33,6 +33,8 @@ public  final class ForgeItem extends
     workflow_ = "";
     event_ = "";
     association_ = "";
+    review_ = "";
+    headOwner_ = "";
   }
   private int bitField0_;
   public static final int KIND_FIELD_NUMBER = 1;
@@ -976,6 +978,155 @@ public  final class ForgeItem extends
       com.google.protobuf.ByteString value) {
     checkByteStringIsUtf8(value);
     association_ = value.toStringUtf8();
+
+  }
+
+  public static final int REVIEW_FIELD_NUMBER = 22;
+  private java.lang.String review_;
+  /**
+   * <pre>
+   * review is a pull request's review decision as GitHub names it:
+   * APPROVED, CHANGES_REQUESTED or REVIEW_REQUIRED; "" when there is none
+   * or the forge does not tell.
+   * </pre>
+   *
+   * <code>string review = 22 [json_name = "review"];</code>
+   * @return The review.
+   */
+  @java.lang.Override
+  public java.lang.String getReview() {
+    return review_;
+  }
+  /**
+   * <pre>
+   * review is a pull request's review decision as GitHub names it:
+   * APPROVED, CHANGES_REQUESTED or REVIEW_REQUIRED; "" when there is none
+   * or the forge does not tell.
+   * </pre>
+   *
+   * <code>string review = 22 [json_name = "review"];</code>
+   * @return The bytes for review.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getReviewBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(review_);
+  }
+  /**
+   * <pre>
+   * review is a pull request's review decision as GitHub names it:
+   * APPROVED, CHANGES_REQUESTED or REVIEW_REQUIRED; "" when there is none
+   * or the forge does not tell.
+   * </pre>
+   *
+   * <code>string review = 22 [json_name = "review"];</code>
+   * @param value The review to set.
+   */
+  private void setReview(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    review_ = value;
+  }
+  /**
+   * <pre>
+   * review is a pull request's review decision as GitHub names it:
+   * APPROVED, CHANGES_REQUESTED or REVIEW_REQUIRED; "" when there is none
+   * or the forge does not tell.
+   * </pre>
+   *
+   * <code>string review = 22 [json_name = "review"];</code>
+   */
+  private void clearReview() {
+
+    review_ = getDefaultInstance().getReview();
+  }
+  /**
+   * <pre>
+   * review is a pull request's review decision as GitHub names it:
+   * APPROVED, CHANGES_REQUESTED or REVIEW_REQUIRED; "" when there is none
+   * or the forge does not tell.
+   * </pre>
+   *
+   * <code>string review = 22 [json_name = "review"];</code>
+   * @param value The bytes for review to set.
+   */
+  private void setReviewBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    review_ = value.toStringUtf8();
+
+  }
+
+  public static final int HEAD_OWNER_FIELD_NUMBER = 23;
+  private java.lang.String headOwner_;
+  /**
+   * <pre>
+   * head_owner is the account a pull request's head branch is of, a
+   * fork's owner for a fork's; "" when the forge does not tell.
+   * </pre>
+   *
+   * <code>string head_owner = 23 [json_name = "headOwner"];</code>
+   * @return The headOwner.
+   */
+  @java.lang.Override
+  public java.lang.String getHeadOwner() {
+    return headOwner_;
+  }
+  /**
+   * <pre>
+   * head_owner is the account a pull request's head branch is of, a
+   * fork's owner for a fork's; "" when the forge does not tell.
+   * </pre>
+   *
+   * <code>string head_owner = 23 [json_name = "headOwner"];</code>
+   * @return The bytes for headOwner.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getHeadOwnerBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(headOwner_);
+  }
+  /**
+   * <pre>
+   * head_owner is the account a pull request's head branch is of, a
+   * fork's owner for a fork's; "" when the forge does not tell.
+   * </pre>
+   *
+   * <code>string head_owner = 23 [json_name = "headOwner"];</code>
+   * @param value The headOwner to set.
+   */
+  private void setHeadOwner(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    headOwner_ = value;
+  }
+  /**
+   * <pre>
+   * head_owner is the account a pull request's head branch is of, a
+   * fork's owner for a fork's; "" when the forge does not tell.
+   * </pre>
+   *
+   * <code>string head_owner = 23 [json_name = "headOwner"];</code>
+   */
+  private void clearHeadOwner() {
+
+    headOwner_ = getDefaultInstance().getHeadOwner();
+  }
+  /**
+   * <pre>
+   * head_owner is the account a pull request's head branch is of, a
+   * fork's owner for a fork's; "" when the forge does not tell.
+   * </pre>
+   *
+   * <code>string head_owner = 23 [json_name = "headOwner"];</code>
+   * @param value The bytes for headOwner to set.
+   */
+  private void setHeadOwnerBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    headOwner_ = value.toStringUtf8();
 
   }
 
@@ -2054,6 +2205,159 @@ public  final class ForgeItem extends
       return this;
     }
 
+    /**
+     * <pre>
+     * review is a pull request's review decision as GitHub names it:
+     * APPROVED, CHANGES_REQUESTED or REVIEW_REQUIRED; "" when there is none
+     * or the forge does not tell.
+     * </pre>
+     *
+     * <code>string review = 22 [json_name = "review"];</code>
+     * @return The review.
+     */
+    @java.lang.Override
+    public java.lang.String getReview() {
+      return instance.getReview();
+    }
+    /**
+     * <pre>
+     * review is a pull request's review decision as GitHub names it:
+     * APPROVED, CHANGES_REQUESTED or REVIEW_REQUIRED; "" when there is none
+     * or the forge does not tell.
+     * </pre>
+     *
+     * <code>string review = 22 [json_name = "review"];</code>
+     * @return The bytes for review.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getReviewBytes() {
+      return instance.getReviewBytes();
+    }
+    /**
+     * <pre>
+     * review is a pull request's review decision as GitHub names it:
+     * APPROVED, CHANGES_REQUESTED or REVIEW_REQUIRED; "" when there is none
+     * or the forge does not tell.
+     * </pre>
+     *
+     * <code>string review = 22 [json_name = "review"];</code>
+     * @param value The review to set.
+     * @return This builder for chaining.
+     */
+    public Builder setReview(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setReview(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * review is a pull request's review decision as GitHub names it:
+     * APPROVED, CHANGES_REQUESTED or REVIEW_REQUIRED; "" when there is none
+     * or the forge does not tell.
+     * </pre>
+     *
+     * <code>string review = 22 [json_name = "review"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearReview() {
+      copyOnWrite();
+      instance.clearReview();
+      return this;
+    }
+    /**
+     * <pre>
+     * review is a pull request's review decision as GitHub names it:
+     * APPROVED, CHANGES_REQUESTED or REVIEW_REQUIRED; "" when there is none
+     * or the forge does not tell.
+     * </pre>
+     *
+     * <code>string review = 22 [json_name = "review"];</code>
+     * @param value The bytes for review to set.
+     * @return This builder for chaining.
+     */
+    public Builder setReviewBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setReviewBytes(value);
+      return this;
+    }
+
+    /**
+     * <pre>
+     * head_owner is the account a pull request's head branch is of, a
+     * fork's owner for a fork's; "" when the forge does not tell.
+     * </pre>
+     *
+     * <code>string head_owner = 23 [json_name = "headOwner"];</code>
+     * @return The headOwner.
+     */
+    @java.lang.Override
+    public java.lang.String getHeadOwner() {
+      return instance.getHeadOwner();
+    }
+    /**
+     * <pre>
+     * head_owner is the account a pull request's head branch is of, a
+     * fork's owner for a fork's; "" when the forge does not tell.
+     * </pre>
+     *
+     * <code>string head_owner = 23 [json_name = "headOwner"];</code>
+     * @return The bytes for headOwner.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getHeadOwnerBytes() {
+      return instance.getHeadOwnerBytes();
+    }
+    /**
+     * <pre>
+     * head_owner is the account a pull request's head branch is of, a
+     * fork's owner for a fork's; "" when the forge does not tell.
+     * </pre>
+     *
+     * <code>string head_owner = 23 [json_name = "headOwner"];</code>
+     * @param value The headOwner to set.
+     * @return This builder for chaining.
+     */
+    public Builder setHeadOwner(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setHeadOwner(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * head_owner is the account a pull request's head branch is of, a
+     * fork's owner for a fork's; "" when the forge does not tell.
+     * </pre>
+     *
+     * <code>string head_owner = 23 [json_name = "headOwner"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearHeadOwner() {
+      copyOnWrite();
+      instance.clearHeadOwner();
+      return this;
+    }
+    /**
+     * <pre>
+     * head_owner is the account a pull request's head branch is of, a
+     * fork's owner for a fork's; "" when the forge does not tell.
+     * </pre>
+     *
+     * <code>string head_owner = 23 [json_name = "headOwner"];</code>
+     * @param value The bytes for headOwner to set.
+     * @return This builder for chaining.
+     */
+    public Builder setHeadOwnerBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setHeadOwnerBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.ForgeItem)
   }
   @java.lang.Override
@@ -2088,12 +2392,14 @@ public  final class ForgeItem extends
             "event_",
             "fork_",
             "association_",
+            "review_",
+            "headOwner_",
           };
           java.lang.String info =
-              "\u0000\u0011\u0000\u0001\u0001\u0015\u0011\u0000\u0001\u0000\u0001\u0208\u0002\u0002" +
+              "\u0000\u0013\u0000\u0001\u0001\u0017\u0013\u0000\u0001\u0000\u0001\u0208\u0002\u0002" +
               "\u0003\u0208\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u1009\u0000\b\u0007\t\u0208" +
               "\n\u0208\u000b\u0208\f\u0208\u000e\u021a\u0012\u0208\u0013\u0208\u0014\u0007\u0015" +
-              "\u0208";
+              "\u0208\u0016\u0208\u0017\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

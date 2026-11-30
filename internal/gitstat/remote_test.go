@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	git "github.com/go-git/go-git/v5"
@@ -328,5 +330,390 @@ func TestParseConfigToleratesRebaseMergesAndNegativeFetchRefspecs(t *testing.T) 
 	}
 	if c1 != c2 {
 		t.Fatal("tolerantStorage.Config() did not return memoized config")
+	}
+}
+
+func TestConfigSectionAndWorktreeConfig(t *testing.T) {
+	root, run := cliRepo(t)
+	write(t, root, "a.txt", "a\n")
+	run("add", "a.txt")
+	run("commit", "-q", "-m", "init")
+	run("config", "remote.pushDefault", "origin")
+	run("config", "extensions.worktreeConfig", "true")
+
+	wt := filepath.Join(t.TempDir(), "wt")
+	run("worktree", "add", "-q", "-b", "feat/cfg", wt)
+	if out, err := Git(t.Context(), wt, "config", "--worktree", "remote.pushDefault", "fork"); err != nil {
+		t.Fatalf("git config --worktree: %v %s", err, out)
+	}
+
+	if got := Config(root, "remote", "", "pushDefault"); got != "origin" {
+		t.Fatalf("main pushDefault = %q, want origin", got)
+	}
+	if got := Config(wt, "remote", "", "pushDefault"); got != "fork" {
+		t.Fatalf("worktree pushDefault = %q, want fork", got)
+	}
+}
+
+func TestRemoteTrackingRemotesFromWorktree(t *testing.T) {
+	root, run := cliRepo(t)
+	write(t, root, "a.txt", "a\n")
+	run("add", "a.txt")
+	run("commit", "-q", "-m", "init")
+	sha := strings.TrimSpace(run("rev-parse", "HEAD"))
+
+	run("update-ref", "refs/remotes/fork/feat/nested", sha)
+	run("update-ref", "refs/remotes/origin/feat/packed", sha)
+	run("pack-refs", "--all")
+	run("update-ref", "refs/remotes/backup/feat/packed", sha)
+
+	wt := filepath.Join(t.TempDir(), "wt")
+	run("worktree", "add", "-q", "-b", "feat/nested", wt)
+
+	for _, dir := range []string{root, wt} {
+		if got := RemoteTrackingRemotes(dir, "feat/nested"); !slices.Equal(got, []string{"fork"}) {
+			t.Errorf("RemoteTrackingRemotes(%s, feat/nested) = %v, want [fork]", dir, got)
+		}
+		if got := RemoteTrackingRemotes(dir, "feat/packed"); !slices.Equal(got, []string{"backup", "origin"}) {
+			t.Errorf("RemoteTrackingRemotes(%s, feat/packed) = %v, want [backup origin]", dir, got)
+		}
+		if got := RemoteTrackingRemotes(dir, "missing"); len(got) != 0 {
+			t.Errorf("RemoteTrackingRemotes(%s, missing) = %v, want empty", dir, got)
+		}
+		if got := RemoteTrackingRemotes(dir, "../escape"); len(got) != 0 {
+			t.Errorf("RemoteTrackingRemotes(%s, ../escape) = %v, want empty", dir, got)
+		}
+	}
+}
+
+func TestRemoteDefaultBranch(t *testing.T) {
+	root, run := cliRepo(t)
+	write(t, root, "a.txt", "a\n")
+	run("add", "a.txt")
+	run("commit", "-q", "-m", "init")
+	sha := strings.TrimSpace(run("rev-parse", "HEAD"))
+	run("update-ref", "refs/remotes/origin/develop", sha)
+	run("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+
+	wt := filepath.Join(t.TempDir(), "wt")
+	run("worktree", "add", "-q", "-b", "feat/def", wt)
+
+	for _, dir := range []string{root, wt} {
+		if got := RemoteDefaultBranch(dir, "origin"); got != "develop" {
+			t.Errorf("RemoteDefaultBranch(%s, origin) = %q, want develop", dir, got)
+		}
+		if got := RemoteDefaultBranch(dir, "missing"); got != "" {
+			t.Errorf("RemoteDefaultBranch(%s, missing) = %q, want empty", dir, got)
+		}
+		for _, bad := range []string{"", ".", "../origin", "/origin", `a\b`, "https://example.com/a/b"} {
+			if got := RemoteDefaultBranch(dir, bad); got != "" {
+				t.Errorf("RemoteDefaultBranch(%s, %q) = %q, want empty", dir, bad, got)
+			}
+		}
+	}
+}
+
+func TestUntrustedGitPointersBlockedInConfigAndRefs(t *testing.T) {
+	root, run := cliRepo(t)
+	write(t, root, "a.txt", "a\n")
+	run("add", "a.txt")
+	run("commit", "-q", "-m", "init")
+	run("remote", "add", "origin", "https://github.com/octocat/Hello-World.git")
+	run("config", "remote.pushDefault", "origin")
+	run("config", "extensions.worktreeConfig", "true")
+	sha := strings.TrimSpace(run("rev-parse", "HEAD"))
+	run("update-ref", "refs/remotes/origin/main", sha)
+	run("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	run("update-ref", "refs/remotes/origin/feat/packed", sha)
+	run("pack-refs", "--all")
+	run("update-ref", "refs/remotes/fork/feat/loose", sha)
+
+	linked := filepath.Join(t.TempDir(), "linked")
+	run("worktree", "add", "-q", "-b", "feat/linked", linked)
+	if out, err := Git(t.Context(), linked, "config", "--worktree", "remote.pushDefault", "fork"); err != nil {
+		t.Fatalf("git config --worktree: %v %s", err, out)
+	}
+
+	// Legitimate linked worktree reads config, config.worktree, tracking refs, and remote HEAD.
+	if got := Config(linked, "remote", "", "pushDefault"); got != "fork" {
+		t.Fatalf("linked pushDefault = %q, want fork", got)
+	}
+	if got := RemoteDefaultBranch(linked, "origin"); got != "main" {
+		t.Fatalf("linked RemoteDefaultBranch = %q, want main", got)
+	}
+	if got := RemoteTrackingRemotes(linked, "feat/loose"); !slices.Equal(got, []string{"fork"}) {
+		t.Fatalf("linked RemoteTrackingRemotes(loose) = %v, want [fork]", got)
+	}
+	if got := RemoteTrackingRemotes(linked, "feat/packed"); !slices.Equal(got, []string{"origin"}) {
+		t.Fatalf("linked RemoteTrackingRemotes(packed) = %v, want [origin]", got)
+	}
+
+	// Legitimate bare repository target for .git pointer tests.
+	bare := filepath.Join(t.TempDir(), "victim-bare.git")
+	if out, err := Git(t.Context(), root, "clone", "--bare", "-q", root, bare); err != nil {
+		t.Fatalf("git clone --bare: %v %s", err, out)
+	}
+	if out, err := Git(t.Context(), bare, "config", "remote.origin.url", "https://github.com/octocat/Bare-Victim.git"); err != nil {
+		t.Fatalf("bare config origin.url: %v %s", err, out)
+	}
+	if out, err := Git(t.Context(), bare, "config", "remote.pushDefault", "origin"); err != nil {
+		t.Fatalf("bare config pushDefault: %v %s", err, out)
+	}
+	if out, err := Git(t.Context(), bare, "update-ref", "refs/remotes/fork/feat/loose", sha); err != nil {
+		t.Fatalf("bare update-ref loose: %v %s", err, out)
+	}
+	if out, err := Git(t.Context(), bare, "update-ref", "refs/remotes/origin/feat/packed", sha); err != nil {
+		t.Fatalf("bare update-ref packed: %v %s", err, out)
+	}
+	if out, err := Git(t.Context(), bare, "pack-refs", "--all"); err != nil {
+		t.Fatalf("bare pack-refs: %v %s", err, out)
+	}
+	if out, err := Git(t.Context(), bare, "update-ref", "refs/remotes/origin/main", sha); err != nil {
+		t.Fatalf("bare update-ref main: %v %s", err, out)
+	}
+	if out, err := Git(t.Context(), bare, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"); err != nil {
+		t.Fatalf("bare symbolic-ref: %v %s", err, out)
+	}
+
+	// Legitimate submodule (gitdir file with bidirectional core.worktree) still works.
+	subMod := filepath.Join(root, "submod")
+	subGitDir := filepath.Join(root, ".git", "modules", "submod")
+	if err := os.MkdirAll(subMod, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(subGitDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, subMod, ".git", "gitdir: ../.git/modules/submod\n")
+	write(t, subGitDir, "HEAD", "ref: refs/heads/sub-main\n")
+	write(t, subGitDir, "config", "[core]\n\tworktree = ../../../submod\n[remote \"origin\"]\n\turl = https://github.com/octocat/SubMod.git\n")
+	if got := FetchURL(subMod); got != "https://github.com/octocat/SubMod.git" {
+		t.Fatalf("submodule FetchURL = %q, want SubMod URL", got)
+	}
+	if got := Branch(subMod); got != "sub-main" {
+		t.Fatalf("submodule Branch = %q, want sub-main", got)
+	}
+	if br, _, owner, remote := Head(subMod); br != "sub-main" || owner != "github.com/octocat" || remote != "github.com/octocat/submod" {
+		t.Fatalf("submodule Head = (%q, _, %q, %q)", br, owner, remote)
+	}
+	wantSub, _ := filepath.EvalSymlinks(subMod)
+	if got := WorkTreeRoot(subMod); got != wantSub {
+		t.Fatalf("submodule WorkTreeRoot = %q, want %q", got, wantSub)
+	}
+
+	gitDir := filepath.Join(root, ".git", "worktrees", "linked")
+
+	// 1. Crafted .git file naming another repo's linked worktree gitdir.
+	spoof := t.TempDir()
+	write(t, spoof, ".git", "gitdir: "+gitDir+"\n")
+
+	// 2. Crafted .git file pointing to local dir whose commondir points to victim .git.
+	fake := t.TempDir()
+	write(t, fake, ".git", "gitdir: "+filepath.Join(fake, "g")+"\n")
+	write(t, fake, "g/HEAD", "ref: refs/heads/main\n")
+	write(t, fake, "g/commondir", filepath.Join(root, ".git")+"\n")
+	write(t, fake, "g/gitdir", filepath.Join(fake, ".git")+"\n")
+	write(t, fake, "g/config.worktree", "[remote]\n\tpushDefault = evil\n")
+
+	// 3. Crafted .git folder whose commondir points to victim .git.
+	folder := t.TempDir()
+	write(t, folder, ".git/HEAD", "ref: refs/heads/main\n")
+	write(t, folder, ".git/commondir", filepath.Join(root, ".git")+"\n")
+	write(t, folder, ".git/config.worktree", "[remote]\n\tpushDefault = evil\n")
+
+	// 4. Crafted .git file pointing directly to a victim main repo's .git directory (common == gitDir).
+	spoofMain := t.TempDir()
+	write(t, spoofMain, ".git", "gitdir: "+filepath.Join(root, ".git")+"\n")
+
+	// 5. Crafted .git file pointing directly to a victim bare repository (common == gitDir).
+	spoofBare := t.TempDir()
+	write(t, spoofBare, ".git", "gitdir: "+bare+"\n")
+
+	// 6. Crafted .git file pointing to a victim's legitimate submodule gitdir (core.worktree points elsewhere).
+	spoofSub := t.TempDir()
+	write(t, spoofSub, ".git", "gitdir: "+subGitDir+"\n")
+
+	dirs := []string{spoof, fake, folder, spoofMain, spoofBare, spoofSub}
+
+	// 7. Symlinked ancestor + relative ".." core.worktree bypass attempt:
+	// victim submodule lives at <victim>/a/b/meta with core.worktree = ../../sub
+	// (pointing to <victim>/a/sub). Attacker places <evil>/link -> <victim>/a/b
+	// and <evil>/sub/.git = "gitdir: <evil>/link/meta" so lexical Join("../..")
+	// would collapse to <evil>/sub unless gitDir is canonicalized first.
+	victimBase := t.TempDir()
+	victimMeta := filepath.Join(victimBase, "a", "b", "meta")
+	if err := os.MkdirAll(filepath.Join(victimBase, "a", "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, victimMeta, "HEAD", "ref: refs/heads/victim-secret\n")
+	write(t, victimMeta, "config", "[core]\n\tworktree = ../../sub\n[remote \"origin\"]\n\turl = https://github.com/octocat/SecretSub.git\n")
+	evilBase := t.TempDir()
+	evilSub := filepath.Join(evilBase, "sub")
+	if err := os.MkdirAll(evilSub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(victimBase, "a", "b"), filepath.Join(evilBase, "link")); err == nil {
+		write(t, evilSub, ".git", "gitdir: "+filepath.Join(evilBase, "link", "meta")+"\n")
+		dirs = append(dirs, evilSub)
+	}
+
+	// 8. Symlink to the legitimate linked worktree's .git file.
+	link := t.TempDir()
+	if err := os.Symlink(filepath.Join(linked, ".git"), filepath.Join(link, ".git")); err == nil {
+		dirs = append(dirs, link)
+	}
+	// 9. Symlink directly to the victim main repo's .git directory.
+	linkMain := t.TempDir()
+	if err := os.Symlink(filepath.Join(root, ".git"), filepath.Join(linkMain, ".git")); err == nil {
+		dirs = append(dirs, linkMain)
+	}
+
+	// 10. Physical .git directory containing symlinked HEAD, config, commondir,
+	// packed-refs, and refs/remotes pointing to the victim repo's metadata.
+	symMeta := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(symMeta, ".git", "refs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	symOK := true
+	for _, pair := range [][2]string{
+		{filepath.Join(root, ".git", "HEAD"), filepath.Join(symMeta, ".git", "HEAD")},
+		{filepath.Join(root, ".git", "config"), filepath.Join(symMeta, ".git", "config")},
+		{filepath.Join(root, ".git", "packed-refs"), filepath.Join(symMeta, ".git", "packed-refs")},
+		{filepath.Join(root, ".git", "refs", "remotes"), filepath.Join(symMeta, ".git", "refs", "remotes")},
+	} {
+		if err := os.Symlink(pair[0], pair[1]); err != nil {
+			symOK = false
+			break
+		}
+	}
+	if symOK {
+		if got := Branch(symMeta); got != "" {
+			t.Errorf("Branch(symMeta) = %q, want empty", got)
+		}
+		if got := Config(symMeta, "remote", "", "pushDefault"); got != "" {
+			t.Errorf("Config(symMeta, pushDefault) = %q, want empty", got)
+		}
+		if got := FetchURL(symMeta); got != "" {
+			t.Errorf("FetchURL(symMeta) = %q, want empty", got)
+		}
+		if got := RemoteURLs(symMeta); len(got) != 0 {
+			t.Errorf("RemoteURLs(symMeta) = %v, want empty", got)
+		}
+		if got := RemoteDefaultBranch(symMeta, "origin"); got != "" {
+			t.Errorf("RemoteDefaultBranch(symMeta, origin) = %q, want empty", got)
+		}
+		if got := RemoteTrackingRemotes(symMeta, "feat/loose"); len(got) != 0 {
+			t.Errorf("RemoteTrackingRemotes(symMeta, loose) = %v, want empty", got)
+		}
+		if got := RemoteTrackingRemotes(symMeta, "feat/packed"); len(got) != 0 {
+			t.Errorf("RemoteTrackingRemotes(symMeta, packed) = %v, want empty", got)
+		}
+		if br, _, owner, remote := Head(symMeta); br != "" || owner != "" || remote != "" {
+			t.Errorf("Head(symMeta) leaked branch=%q owner=%q remote=%q", br, owner, remote)
+		}
+	}
+
+	// 11. Physical .git directory whose commondir is a symlink.
+	symCommon := t.TempDir()
+	write(t, symCommon, ".git/HEAD", "ref: refs/heads/local\n")
+	write(t, symCommon, ".git/config", "[remote \"origin\"]\n\turl = https://github.com/octocat/Local.git\n")
+	commonSrc := filepath.Join(t.TempDir(), "cm")
+	if err := os.WriteFile(commonSrc, []byte(".\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(commonSrc, filepath.Join(symCommon, ".git", "commondir")); err == nil {
+		dirs = append(dirs, symCommon)
+	}
+
+	for _, dir := range dirs {
+		if got := Branch(dir); got != "" {
+			t.Errorf("Branch(%s) = %q, want empty", dir, got)
+		}
+		if got := Config(dir, "remote", "", "pushDefault"); got != "" {
+			t.Errorf("Config(%s, pushDefault) = %q, want empty", dir, got)
+		}
+		if got := Config(dir, "remote", "origin", "url"); got != "" {
+			t.Errorf("Config(%s, origin.url) = %q, want empty", dir, got)
+		}
+		if got := FetchURL(dir); got != "" {
+			t.Errorf("FetchURL(%s) = %q, want empty", dir, got)
+		}
+		if got := RemoteURLs(dir); len(got) != 0 {
+			t.Errorf("RemoteURLs(%s) = %v, want empty", dir, got)
+		}
+		if got := RemoteTrackingRemotes(dir, "feat/loose"); len(got) != 0 {
+			t.Errorf("RemoteTrackingRemotes(%s, loose) = %v, want empty", dir, got)
+		}
+		if got := RemoteTrackingRemotes(dir, "feat/packed"); len(got) != 0 {
+			t.Errorf("RemoteTrackingRemotes(%s, packed) = %v, want empty", dir, got)
+		}
+		if got := RemoteDefaultBranch(dir, "origin"); got != "" {
+			t.Errorf("RemoteDefaultBranch(%s, origin) = %q, want empty", dir, got)
+		}
+		if got := WorkTreeRoot(dir); got != "" {
+			t.Errorf("WorkTreeRoot(%s) = %q, want empty", dir, got)
+		}
+		if br, _, owner, remote := Head(dir); br != "" || owner != "" || remote != "" {
+			t.Errorf("Head(%s) leaked branch=%q owner=%q remote=%q", dir, br, owner, remote)
+		}
+	}
+}
+
+// trustedGitDirs retains opened *os.Root handles pinned to the verified
+// directories so subsequent metadata reads do not reopen by path, and close()
+// safely handles shared handles (gitRoot == commonRoot) as well as distinct
+// linked-worktree handles.
+func TestTrustedGitDirsRetainsOpenedRoots(t *testing.T) {
+	root, run := cliRepo(t)
+	write(t, root, "a.txt", "a\n")
+	run("add", "a.txt")
+	run("commit", "-q", "-m", "init")
+	run("remote", "add", "origin", "https://github.com/octocat/Original.git")
+
+	linked := filepath.Join(t.TempDir(), "linked")
+	run("worktree", "add", "-q", "-b", "feat/pinned", linked)
+
+	// Linked worktree gets distinct gitRoot and commonRoot handles.
+	tgLinked, ok := trustedGitDirs(linked)
+	if !ok {
+		t.Fatal("trustedGitDirs(linked) = false")
+	}
+	if tgLinked.gitRoot == nil || tgLinked.commonRoot == nil || tgLinked.gitRoot == tgLinked.commonRoot {
+		tgLinked.close()
+		t.Fatalf("linked handles = (%v, %v), want two distinct roots", tgLinked.gitRoot, tgLinked.commonRoot)
+	}
+	if got := branchOfRoot(tgLinked.gitRoot); got != "feat/pinned" {
+		tgLinked.close()
+		t.Fatalf("branchOfRoot(linked) = %q, want feat/pinned", got)
+	}
+	if got := originURLRoot(tgLinked.commonRoot); got != "https://github.com/octocat/Original.git" {
+		tgLinked.close()
+		t.Fatalf("originURLRoot(linked) = %q", got)
+	}
+	tgLinked.close()
+	tgLinked.close() // idempotent
+
+	// Main worktree shares gitRoot == commonRoot; close() must not double-close,
+	// and reads through the retained handle remain pinned even if .git is swapped.
+	tgMain, ok := trustedGitDirs(root)
+	if !ok {
+		t.Fatal("trustedGitDirs(main) = false")
+	}
+	defer tgMain.close()
+	if tgMain.gitRoot == nil || tgMain.gitRoot != tgMain.commonRoot {
+		t.Fatalf("main handles = (%v, %v), want identical shared root", tgMain.gitRoot, tgMain.commonRoot)
+	}
+	moved := filepath.Join(t.TempDir(), "moved-git")
+	if err := os.Rename(filepath.Join(root, ".git"), moved); err != nil {
+		t.Fatalf("rename .git: %v", err)
+	}
+	write(t, root, ".git/HEAD", "ref: refs/heads/swapped\n")
+	write(t, root, ".git/config", "[remote \"origin\"]\n\turl = https://github.com/evil/Swapped.git\n")
+
+	if got := branchOfRoot(tgMain.gitRoot); got != "main" {
+		t.Fatalf("branchOfRoot after path swap = %q, want main", got)
+	}
+	if got := originURLRoot(tgMain.commonRoot); got != "https://github.com/octocat/Original.git" {
+		t.Fatalf("originURLRoot after path swap = %q, want original URL", got)
 	}
 }

@@ -1201,6 +1201,42 @@ export interface ForgeServiceBranchStatusResponse {
    * and runs' addresses give it; "" when the branch has neither yet.
    */
   url?: string;
+  /**
+   * prs are every pull request of the branch, at most 10: the one the
+   * pr_ fields above describe first, then the other open ones, the
+   * drafts, and the merged or closed ones. Empty with no pull request;
+   * a node whose daemon lists only one gives that one.
+   */
+  prs?: ForgeBranchPullRequest[];
+}
+
+/**
+ * ForgeBranchPullRequest is one pull request of a branch, as BranchStatus
+ * lists it.
+ */
+export interface ForgeBranchPullRequest {
+  number?: number;
+  title?: string;
+  /** state is "OPEN", "CLOSED" or "MERGED". */
+  state?: string;
+  /**
+   * checks are the head's checks rolled up: "success", "failure",
+   * "pending", or "" with none.
+   */
+  checks?: string;
+  draft?: boolean;
+  base?: string;
+  head?: string;
+  author?: string;
+  /** fork says the head branch is a fork's, head_owner's. */
+  fork?: boolean;
+  headOwner?: string;
+  url?: string;
+  /**
+   * review is the review decision: "APPROVED", "CHANGES_REQUESTED",
+   * "REVIEW_REQUIRED", or "" for none or when the forge does not tell.
+   */
+  review?: string;
 }
 
 /**

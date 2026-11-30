@@ -365,7 +365,7 @@ func (m *model) resolveActiveScopeIn(sw *spaceWindowState, blockScope string) st
 				}
 			}
 			if cur, ok := sessionIn(m.Sessions.Get(), tabID); ok {
-				if dir := sessionProjectRoot(cur); dir != "" {
+				if dir := m.sessionRoot(cur); dir != "" {
 					return protocol.FolderScope(m.remoteID(cur.GetNodeId()), dir)
 				}
 			}

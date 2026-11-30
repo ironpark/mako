@@ -313,6 +313,47 @@ public  final class ForgeItems extends
     ops_.add(value.toStringUtf8());
   }
 
+  public static final int BRANCH_MATCHED_FIELD_NUMBER = 4;
+  private boolean branchMatched_;
+  /**
+   * <pre>
+   * branch_matched says items were matched to the requested branch (by
+   * current or all_prs) rather than returned from an ordinary list.
+   * </pre>
+   *
+   * <code>bool branch_matched = 4 [json_name = "branchMatched"];</code>
+   * @return The branchMatched.
+   */
+  @java.lang.Override
+  public boolean getBranchMatched() {
+    return branchMatched_;
+  }
+  /**
+   * <pre>
+   * branch_matched says items were matched to the requested branch (by
+   * current or all_prs) rather than returned from an ordinary list.
+   * </pre>
+   *
+   * <code>bool branch_matched = 4 [json_name = "branchMatched"];</code>
+   * @param value The branchMatched to set.
+   */
+  private void setBranchMatched(boolean value) {
+    
+    branchMatched_ = value;
+  }
+  /**
+   * <pre>
+   * branch_matched says items were matched to the requested branch (by
+   * current or all_prs) rather than returned from an ordinary list.
+   * </pre>
+   *
+   * <code>bool branch_matched = 4 [json_name = "branchMatched"];</code>
+   */
+  private void clearBranchMatched() {
+
+    branchMatched_ = false;
+  }
+
   public static dev.ironpark.mako.v2.ForgeItems parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -713,6 +754,49 @@ public  final class ForgeItems extends
       return this;
     }
 
+    /**
+     * <pre>
+     * branch_matched says items were matched to the requested branch (by
+     * current or all_prs) rather than returned from an ordinary list.
+     * </pre>
+     *
+     * <code>bool branch_matched = 4 [json_name = "branchMatched"];</code>
+     * @return The branchMatched.
+     */
+    @java.lang.Override
+    public boolean getBranchMatched() {
+      return instance.getBranchMatched();
+    }
+    /**
+     * <pre>
+     * branch_matched says items were matched to the requested branch (by
+     * current or all_prs) rather than returned from an ordinary list.
+     * </pre>
+     *
+     * <code>bool branch_matched = 4 [json_name = "branchMatched"];</code>
+     * @param value The branchMatched to set.
+     * @return This builder for chaining.
+     */
+    public Builder setBranchMatched(boolean value) {
+      copyOnWrite();
+      instance.setBranchMatched(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * branch_matched says items were matched to the requested branch (by
+     * current or all_prs) rather than returned from an ordinary list.
+     * </pre>
+     *
+     * <code>bool branch_matched = 4 [json_name = "branchMatched"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearBranchMatched() {
+      copyOnWrite();
+      instance.clearBranchMatched();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.ForgeItems)
   }
   @java.lang.Override
@@ -733,10 +817,11 @@ public  final class ForgeItems extends
             dev.ironpark.mako.v2.ForgeItem.class,
             "forge_",
             "ops_",
+            "branchMatched_",
           };
           java.lang.String info =
-              "\u0000\u0003\u0000\u0000\u0001\u0003\u0003\u0000\u0002\u0000\u0001\u001b\u0002\u0208" +
-              "\u0003\u021a";
+              "\u0000\u0004\u0000\u0000\u0001\u0004\u0004\u0000\u0002\u0000\u0001\u001b\u0002\u0208" +
+              "\u0003\u021a\u0004\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

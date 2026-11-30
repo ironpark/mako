@@ -58,6 +58,26 @@ func TestRepoIsTheMainWorkTree(t *testing.T) {
 			t.Errorf("Repo(%s) = %q, want %q", dir, got, want)
 		}
 	}
+	wantLinked, _ := filepath.EvalSymlinks(linked)
+	wantInside, _ := filepath.EvalSymlinks(inside)
+	insideSub := filepath.Join(inside, "nested")
+	if err := os.MkdirAll(insideSub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for dir, wantWT := range map[string]string{
+		root:      want,
+		sub:       want,
+		linked:    wantLinked,
+		inside:    wantInside,
+		insideSub: wantInside,
+	} {
+		if got := WorkTreeRoot(dir); got != wantWT {
+			t.Errorf("WorkTreeRoot(%s) = %q, want %q", dir, got, wantWT)
+		}
+	}
+	if got := WorkTreeRoot(t.TempDir()); got != "" {
+		t.Errorf("WorkTreeRoot(outside) = %q", got)
+	}
 	if got := Repo(t.TempDir()); got != "" {
 		t.Errorf("outside a repository %q", got)
 	}
