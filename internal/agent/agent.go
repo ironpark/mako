@@ -570,6 +570,16 @@ type SideQuestionExpander interface {
 	SideQuestionExpand(screen string) []byte
 }
 
+// SideQuestionPager is a SideQuestion whose overlay can hold more of a done
+// answer than it shows, and scrolls it.
+type SideQuestionPager interface {
+	// SideQuestionMore returns the keys that show more of the done answer
+	// on screen, or nil when the overlay shows all of it. The caller joins
+	// the answers it reads with MergeSideAnswer, and stops pressing the keys
+	// once the answer no longer changes.
+	SideQuestionMore(screen string) []byte
+}
+
 // TaskEvent is what one line of a log says of a background task.
 type TaskEvent struct {
 	Kind   TaskEventKind

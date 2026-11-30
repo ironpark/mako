@@ -1,7 +1,9 @@
 package claude
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ironpark/mako/internal/agent"
@@ -255,6 +257,82 @@ Press Esc or Enter to dismiss
 	ans, st = a.SideQuestionParse(boxed)
 	if st != agent.SideQuestionDone || ans != "The default timeout is 45 seconds." {
 		t.Fatalf("boxed parse = (%q, %v)", ans, st)
+	}
+}
+
+// Claude Code 2.1.332 shows a /btw answer unframed, under the echoed command,
+// and closes it with "c to copy · f to fork · Esc to close".
+func TestClaudeSideQuestionParseKeyHintFooter(t *testing.T) {
+	a := New()
+	head := "⏺ READY\n\n✻ Worked for 2s · done 4:02 PM\n\n❯ /btw What single word did you reply with?\n\n"
+	screen := head + "  /btw What single word did you reply with?\n\n    I replied with the single word READY.\n\n  c to copy · f to fork · Esc to close"
+	if ans, st := a.SideQuestionParse(screen); st != agent.SideQuestionDone || ans != "I replied with the single word READY." {
+		t.Fatalf("parse = (%q, %v), want the answer, Done", ans, st)
+	}
+	if dismiss := a.SideQuestionDismiss(screen); string(dismiss) != "\x1b" {
+		t.Fatalf("dismiss = %q, want ESC", dismiss)
+	}
+	if ok, _ := a.SideQuestionCanAsk(screen, "✳ Side chat"); ok {
+		t.Fatal("CanAsk accepted a screen with the overlay open")
+	}
+
+	// After Esc, Claude Code draws the prompt box again, its empty prompt
+	// padded with U+00A0.
+	closed := "⏺ READY\n\n✻ Worked for 2s · done 4:02 PM\n\n" + strings.Repeat("─", 80) + "\n❯\u00a0\n" + strings.Repeat("─", 80) + "\n  ⏵⏵ bypass permissions on (shift+tab to cycle)"
+	if _, st := a.SideQuestionParse(closed); st != agent.SideQuestionNone {
+		t.Fatalf("closed parse = %v, want None", st)
+	}
+	if ok, reason := a.SideQuestionCanAsk(closed, "✳ Side chat"); !ok {
+		t.Fatalf("CanAsk refused the closed screen: %s", reason)
+	}
+
+	// Key hints that do not end in the close one are no footer.
+	for _, footer := range []string{"c to copy · f to fork", "Esc to close · c to copy", "see the docs · Esc to close"} {
+		spoof := head + "  /btw What single word did you reply with?\n\n    READY\n\n  " + footer
+		if ans, st := a.SideQuestionParse(spoof); st != agent.SideQuestionNone || ans != "" {
+			t.Fatalf("footer %q parsed as (%q, %v), want (\"\", None)", footer, ans, st)
+		}
+	}
+}
+
+// A long /btw answer fills Claude Code 2.1.332's overlay, under the list of
+// earlier side questions. A wide terminal shows all of it; a narrow one
+// scrolls it, and wraps the footer.
+func TestClaudeSideQuestionLongAnswer(t *testing.T) {
+	a := New()
+	numbers := func(from, to int) string {
+		var b strings.Builder
+		for n := from; n <= to; n++ {
+			fmt.Fprintf(&b, "    %d\n", n)
+		}
+		return b.String()
+	}
+	head := "⏺ READY\n\n" + strings.Repeat("─", 120) + "\n❯ /btw List the numbers 1 to 15.\n\n  /btw What single word did you reply with?\n  /btw List the numbers 1 to 15.\n\n"
+
+	wide := head + numbers(1, 15) + "\n  ⇧←/→ to browse · c to copy · f to fork · x to clear history · Esc to close"
+	ans, st := a.SideQuestionParse(wide)
+	if want := strings.TrimSpace(strings.ReplaceAll(numbers(1, 15), "    ", "")); st != agent.SideQuestionDone || ans != want {
+		t.Fatalf("wide parse = (%q, %v), want 1 to 15, Done", ans, st)
+	}
+	if more := a.SideQuestionMore(wide); more != nil {
+		t.Fatalf("wide more = %q, want nil", more)
+	}
+
+	narrow := head + numbers(1, 10) + "\n  ↑/↓ to scroll · ⇧←/→ to browse · c to copy · f to fork · x to clear history ·\n  Esc to close"
+	ans, st = a.SideQuestionParse(narrow)
+	if want := strings.TrimSpace(strings.ReplaceAll(numbers(1, 10), "    ", "")); st != agent.SideQuestionDone || ans != want {
+		t.Fatalf("narrow parse = (%q, %v), want 1 to 10, Done", ans, st)
+	}
+	if more := a.SideQuestionMore(narrow); string(more) != "\x1b[B" {
+		t.Fatalf("narrow more = %q, want Down", more)
+	}
+	if dismiss := a.SideQuestionDismiss(narrow); string(dismiss) != "\x1b" {
+		t.Fatalf("narrow dismiss = %q, want ESC", dismiss)
+	}
+
+	// No overlay: nothing to show more of.
+	if more := a.SideQuestionMore("⏺ Done.\n" + promptBox); more != nil {
+		t.Fatalf("idle more = %q, want nil", more)
 	}
 }
 

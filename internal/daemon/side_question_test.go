@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"errors"
 	"os"
 	"path/filepath"
@@ -135,6 +136,117 @@ sleep 30
 	// Session must still be running and working on its turn.
 	if info := s.Info(); info.GetState() != protocol.StateRunning || info.GetStatus() != protocol.AgentWorking {
 		t.Fatalf("session state/status changed to %s/%s, want running/working", info.GetState(), info.GetStatus())
+	}
+}
+
+// Claude Code 2.1.332 scrolls a long /btw answer: the daemon presses Down
+// until the answer stops changing, joins what it read, and closes the overlay.
+func TestAskSideQuestionNativePagesLongAnswer(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("PTY shell script test is POSIX-only")
+	}
+	origPoll, origSettle := sideQuestionPoll, sideQuestionSettle
+	sideQuestionPoll = 20 * time.Millisecond
+	sideQuestionSettle = 60 * time.Millisecond
+	t.Cleanup(func() {
+		sideQuestionPoll = origPoll
+		sideQuestionSettle = origSettle
+	})
+
+	d, cli := startTestDaemonForGoal(t)
+	logFile := filepath.Join(t.TempDir(), "pty-events.log")
+
+	// The prompt is padded with U+00A0, and the footer wraps onto a line of
+	// key hints, as in a terminal 80 columns wide.
+	script := `
+stty -echo 2>/dev/null || true
+printf '\033]0;✳ Side chat\007'
+printf '⏺ READY\n\n'
+printf '────────────────────────────────────────────────\n'
+printf '❯\302\240\n'
+printf '────────────────────────────────────────────────\n'
+printf '  ⏵⏵ bypass permissions on (shift+tab to cycle)\n'
+IFS= read -r line
+printf 'CMD:%s\n' "$line" >> "$EVENT_LOG"
+page() {
+  printf '\033[2J\033[H'
+  printf '⏺ READY\n\n'
+  printf '  /btw list the steps\n\n'
+  for n in "$@"; do printf '    step %s\n' "$n"; done
+  printf '\n  ↑/↓ to scroll · ⇧←/→ to browse · c to copy · f to fork · x to clear history ·\n'
+  printf '  Esc to close\n'
+}
+page 1 2 3 4 5
+stty -icanon min 1 time 0 2>/dev/null || true
+n=0
+while :; do
+  k=$(dd bs=3 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')
+  printf 'KEY:%s\n' "$k" >> "$EVENT_LOG"
+  case "$k" in
+    1b5b42) n=$((n+1)); case $n in 1) page 4 5 6 7 8;; *) page 7 8 9 10 11;; esac;;
+    1b) break;;
+  esac
+done
+printf '\033[2J\033[H'
+printf '────────────────────────────────────────────────\n'
+printf '❯\302\240\n'
+printf '────────────────────────────────────────────────\n'
+sleep 30
+`
+	s, err := session.Start(session.Spec{
+		ID:       "claude-btw-pages",
+		NodeID:   d.config().NodeID,
+		Agent:    "claude",
+		Project:  t.TempDir(),
+		Command:  []string{"/bin/sh", "-c", script},
+		Env:      map[string]string{"EVENT_LOG": logFile},
+		Cols:     100,
+		Rows:     30,
+		OnChange: d.pokeStatus,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	d.sessions.add(s)
+
+	waitForWithin(t, 3*time.Second, "claude prompt rendered", func() bool {
+		screen, _, ok := s.ScreenState()
+		return ok && strings.Contains(screen, "bypass permissions")
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	res, err := cli.AskSideQuestion(ctx, &protocol.AskSideQuestion{
+		NodeId:    d.config().NodeID,
+		SessionId: s.ID(),
+		Question:  "list the steps",
+	})
+	if err != nil {
+		t.Fatalf("AskSideQuestion failed: %v", err)
+	}
+	if res.GetMode() != protocol.SideQuestionModeNative {
+		t.Fatalf("mode = %q, want %q", res.GetMode(), protocol.SideQuestionModeNative)
+	}
+	var want []string
+	for n := 1; n <= 11; n++ {
+		want = append(want, fmt.Sprintf("step %d", n))
+	}
+	if got := res.GetAnswer(); got != strings.Join(want, "\n") {
+		t.Fatalf("answer = %q, want steps 1 to 11", got)
+	}
+
+	var events string
+	waitForWithin(t, 2*time.Second, "overlay closed", func() bool {
+		raw, _ := os.ReadFile(logFile)
+		events = string(raw)
+		return strings.Contains(events, "KEY:1b\n")
+	})
+	if !strings.Contains(events, "CMD:/btw list the steps") {
+		t.Fatalf("expected the /btw command in the PTY log, got:\n%s", events)
+	}
+	if got := strings.Count(events, "KEY:1b5b42"); got != 3 {
+		t.Fatalf("Down presses = %d, want 3 (the last shows nothing new):\n%s", got, events)
 	}
 }
 
