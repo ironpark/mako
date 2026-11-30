@@ -153,6 +153,68 @@ func TestRequestSecretAsksAndSeals(t *testing.T) {
 	}
 }
 
+// A window's card answers with a plain AnswerApproval, not a session
+// action: the session's host still tells its subscribers the decision, as
+// an AHP client's mirror shows it, and nothing of the secret. A refused
+// answer is not told.
+func TestAnswerApprovalToldToHost(t *testing.T) {
+	for _, decision := range []string{protocol.DecisionAllow, protocol.DecisionDeny} {
+		t.Run(decision, func(t *testing.T) {
+			l := secretDaemon(t)
+			h, let, err := l.d.host(t.Context(), l.s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer let()
+			done := l.callLater(t, toolRequestSecret, requestSecretArgs{Name: "token"})
+			a := waitSecret(t, l)
+			h.mu.Lock()
+			from := h.state.GetSeq()
+			h.mu.Unlock()
+
+			answer := func(r *protocol.AnswerApproval) error {
+				r.SessionId, r.ApprovalId, r.Decision = l.s.ID(), a.GetId(), decision
+				stream, served := ask(t, func(st *transport.Stream, env *protocol.Envelope) error {
+					return l.d.handleAnswerApproval(t.Context(), st, env, false)
+				}, protocol.TypeAnswerApproval, r)
+				_, err := stream.Recv()
+				<-served
+				return err
+			}
+			var sealed []byte
+			if decision == protocol.DecisionAllow {
+				if err := answer(&protocol.AnswerApproval{Secret: []byte(secretValue)}); err == nil {
+					t.Fatal("an unsealed secret was taken")
+				}
+				sealed = sealFor(t, l, a, secretValue)
+			}
+			if err := answer(&protocol.AnswerApproval{Secret: sealed}); err != nil {
+				t.Fatal(err)
+			}
+			if _, why := result(t, done); (why == "") != (decision == protocol.DecisionAllow) {
+				t.Fatalf("the agent was told %q", why)
+			}
+
+			var told []string
+			for _, ev := range h.afterLockedCopy(from) {
+				if aa := ev.GetApprovalAnswered(); aa != nil {
+					if aa.GetApprovalId() != a.GetId() {
+						t.Fatalf("told of approval %q", aa.GetApprovalId())
+					}
+					told = append(told, aa.GetDecision())
+				}
+				b, _ := proto.Marshal(ev)
+				if bytes.Contains(b, []byte(secretValue)) || (sealed != nil && bytes.Contains(b, sealed[secretseal.PubLen:])) {
+					t.Errorf("the host's event carries the secret: %v", ev)
+				}
+			}
+			if len(told) != 1 || told[0] != decision {
+				t.Fatalf("the host told %q, want [%s]", told, decision)
+			}
+		})
+	}
+}
+
 // Without a window that takes secrets, nothing is asked: an older window
 // watching approvals cannot draw the card. One that goes while a request
 // waits leaves it refused.

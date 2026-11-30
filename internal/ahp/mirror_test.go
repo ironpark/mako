@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -631,4 +632,253 @@ func TestServeDaemonExitsCleanlyOnStartupError(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("ServeDaemon hung after Serve startup failure")
 	}
+}
+
+func secretAsk(id string) *protocol.Approval {
+	return &protocol.Approval{
+		Id: id, Tool: "request_secret", Kind: protocol.ToolSecret, Detail: "GitHub token",
+		Input:     `{"name": "GitHub token", "prompt": "PROMPT-SENTINEL", "env": "GH_TOKEN", "node_name": "NODE-SENTINEL"}`,
+		SecretPub: []byte("PUBKEY-SENTINEL-0123456789abcdef"),
+	}
+}
+
+func secretAnswered(id, decision string) *protocol.HostEvent {
+	return &protocol.HostEvent{Body: &protocol.HostEvent_ApprovalAnswered{
+		ApprovalAnswered: &protocol.HostApprovalAnswered{ApprovalId: id, Decision: decision},
+	}}
+}
+
+// A secret request is never an allow/deny tool call: an AHP client cannot
+// seal a secret. The session shows it waits with a running notice, with
+// nothing to confirm and none of the request's input, that completes as
+// the request was answered in Mako or withdrawn.
+func TestMirrorShowsSecretRequestAsNotice(t *testing.T) {
+	if mirrorableApproval(secretAsk("x")) {
+		t.Fatal("a secret request is mirrorable")
+	}
+	if mirrorableApproval(&protocol.Approval{Id: "x", Tool: "request_secret", SecretPub: []byte{1}}) {
+		t.Fatal("an approval carrying a secret key is mirrorable")
+	}
+
+	for _, tc := range []struct {
+		name, decision string
+		success        bool
+		past           string
+	}{
+		{"given", protocol.DecisionAllow, true, "Secret given in the Mako app"},
+		{"declined", protocol.DecisionDeny, false, "Secret declined in the Mako app"},
+		{"withdrawn", "", false, "Secret request ended"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, m := testMirror(t)
+			user := &protocol.ChatMessage{Role: "user", Text: "Deploy", Id: "u1"}
+			call := &protocol.ChatMessage{Role: "tool", Id: "c1", Tool: "request_secret", Detail: "GitHub token", Pending: true}
+			a := secretAsk("sec1")
+			m.apply(state(protocol.AgentWaiting, a, user, call))
+
+			c, _ := b.host.ChatState(m.chat)
+			calls := toolCalls(c)
+			if _, found := calls[approvalPrefix+"sec1"]; found {
+				t.Fatalf("the secret request was exposed as an approval: %+v", calls)
+			}
+			for id, v := range calls {
+				if _, ok := v.(*ahptypes.ToolCallPendingConfirmationState); ok {
+					t.Fatalf("tool call %s waits for a client's confirmation", id)
+				}
+			}
+			notice, ok := calls[secretPrefix+"sec1"].(*ahptypes.ToolCallRunningState)
+			if !ok {
+				t.Fatalf("no running secret notice: %+v", calls)
+			}
+			if notice.ToolInput != nil {
+				t.Fatalf("the notice carries the request's input: %+v", notice.ToolInput)
+			}
+			if msg := notice.InvocationMessage.Plain; msg == nil || !strings.Contains(*msg, "GitHub token") || !strings.Contains(*msg, "Mako app") {
+				t.Fatalf("notice message = %+v", notice.InvocationMessage)
+			}
+			raw, err := json.Marshal(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, leak := range []string{"PROMPT-SENTINEL", "NODE-SENTINEL", "GH_TOKEN", "PUBKEY-SENTINEL"} {
+				if strings.Contains(string(raw), leak) {
+					t.Fatalf("the chat state carries %q of the secret request: %s", leak, raw)
+				}
+			}
+
+			// Shown again unchanged, it is not started twice.
+			m.apply(state(protocol.AgentWaiting, a, user, call))
+
+			if tc.decision != "" {
+				m.applyEvent(state(protocol.AgentWaiting, a, user, call), secretAnswered("sec1", tc.decision))
+			}
+			m.apply(state(protocol.AgentWorking, nil, user, call))
+			c, _ = b.host.ChatState(m.chat)
+			done, ok := toolCalls(c)[secretPrefix+"sec1"].(*ahptypes.ToolCallCompletedState)
+			if !ok {
+				t.Fatalf("the notice is not complete: %+v", toolCalls(c))
+			}
+			if done.Success != tc.success || done.PastTenseMessage.Plain == nil || *done.PastTenseMessage.Plain != tc.past {
+				t.Fatalf("completed notice = success %v, %+v; want %v, %q", done.Success, done.PastTenseMessage, tc.success, tc.past)
+			}
+			m.mu.Lock()
+			secret, approval := m.secret, m.approval
+			m.mu.Unlock()
+			if secret != "" || approval != "" {
+				t.Fatalf("secret %q, approval %q still shown", secret, approval)
+			}
+		})
+	}
+}
+
+// With no turn active, a secret request opens one for its notice, which
+// completes with the turn; a client's confirmation of the notice, or of an
+// approval ID naming the secret request, answers nothing.
+func TestMirrorSecretNoticeNotAnswerable(t *testing.T) {
+	b, m := testMirror(t)
+	var dials atomic.Int32
+	b.o.Dial = func(context.Context) (*client.Client, error) {
+		dials.Add(1)
+		return nil, errors.New("no daemon")
+	}
+	user := &protocol.ChatMessage{Role: "user", Text: "Help", Id: "u1"}
+	m.apply(state(protocol.AgentIdle, nil, user))
+	m.apply(state(protocol.AgentWaiting, secretAsk("sec2"), user))
+	c, _ := b.host.ChatState(m.chat)
+	if c.ActiveTurn == nil {
+		t.Fatal("no turn shows the session waiting for a secret")
+	}
+	if _, ok := toolCalls(c)[secretPrefix+"sec2"].(*ahptypes.ToolCallRunningState); !ok {
+		t.Fatalf("no running secret notice: %+v", toolCalls(c))
+	}
+
+	be := backend{b}
+	turn := &host.Turn{Session: m.uri, Chat: m.chat, ID: c.ActiveTurn.Id}
+	for _, id := range []string{secretPrefix + "sec2", approvalPrefix + "sec2"} {
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		be.ConfirmToolCall(ctx, turn, &ahptypes.ChatToolCallConfirmedAction{TurnId: turn.ID, ToolCallId: id, Approved: true})
+		cancel()
+	}
+	if n := dials.Load(); n != 0 {
+		t.Fatalf("a client's confirmation reached the daemon (%d dials)", n)
+	}
+
+	m.apply(state(protocol.AgentIdle, nil, user))
+	c, _ = b.host.ChatState(m.chat)
+	if c.ActiveTurn != nil {
+		t.Fatalf("the notice's turn is still active: %+v", c.ActiveTurn)
+	}
+	if done, ok := toolCalls(c)[secretPrefix+"sec2"].(*ahptypes.ToolCallCompletedState); !ok || done.Success {
+		t.Fatalf("the withdrawn notice = %#v, want completed unsuccessfully", toolCalls(c)[secretPrefix+"sec2"])
+	}
+}
+
+// A secret request following an ordinary approval closes that approval
+// and shows its notice; one ordinary approval following it completes the
+// notice and waits for confirmation as ever.
+func TestMirrorSecretNoticeBetweenApprovals(t *testing.T) {
+	b, m := testMirror(t)
+	user := &protocol.ChatMessage{Role: "user", Text: "Run", Id: "u1"}
+	m.apply(state(protocol.AgentWaiting, &protocol.Approval{Id: "a1", Tool: "Bash", Detail: "ls"}, user))
+	m.apply(state(protocol.AgentWaiting, secretAsk("sec3"), user))
+	c, _ := b.host.ChatState(m.chat)
+	calls := toolCalls(c)
+	if _, ok := calls[approvalPrefix+"a1"].(*ahptypes.ToolCallCancelledState); !ok {
+		t.Fatalf("the earlier approval is not closed: %+v", calls)
+	}
+	if _, ok := calls[secretPrefix+"sec3"].(*ahptypes.ToolCallRunningState); !ok {
+		t.Fatalf("no running secret notice: %+v", calls)
+	}
+	m.apply(state(protocol.AgentWaiting, &protocol.Approval{Id: "a2", Tool: "Bash", Detail: "pwd"}, user))
+	c, _ = b.host.ChatState(m.chat)
+	calls = toolCalls(c)
+	if _, ok := calls[secretPrefix+"sec3"].(*ahptypes.ToolCallCompletedState); !ok {
+		t.Fatalf("the notice is not complete: %+v", calls)
+	}
+	if _, ok := calls[approvalPrefix+"a2"].(*ahptypes.ToolCallPendingConfirmationState); !ok {
+		t.Fatalf("the next approval does not wait for confirmation: %+v", calls)
+	}
+}
+
+// The events of a secret answered in a Mako window, live: the host tells
+// the answer (AnswerApproval, then HostApprovalAnswered) and the info
+// without the request, in either order. The notice says what the user did
+// either way; with no answer told, it ends a moment after the request
+// left the info.
+func TestMirrorSecretNoticeLiveAnswer(t *testing.T) {
+	user := &protocol.ChatMessage{Role: "user", Text: "Deploy", Id: "u1"}
+	call := &protocol.ChatMessage{Role: "tool", Id: "c1", Tool: "request_secret", Detail: "GitHub token", Pending: true}
+	info := func(st *protocol.HostState) *protocol.HostEvent {
+		return &protocol.HostEvent{Body: &protocol.HostEvent_Info{Info: st.GetInfo()}}
+	}
+	notice := func(t *testing.T, b *Bridge, m *mirror) any {
+		t.Helper()
+		c, _ := b.host.ChatState(m.chat)
+		return toolCalls(c)[secretPrefix+"sec1"]
+	}
+	completed := func(t *testing.T, b *Bridge, m *mirror, success bool, past string) {
+		t.Helper()
+		done, ok := notice(t, b, m).(*ahptypes.ToolCallCompletedState)
+		if !ok {
+			t.Fatalf("the notice is %#v, want completed", notice(t, b, m))
+		}
+		if done.Success != success || done.PastTenseMessage.Plain == nil || *done.PastTenseMessage.Plain != past {
+			t.Fatalf("completed notice = success %v, %+v; want %v, %q", done.Success, done.PastTenseMessage, success, past)
+		}
+	}
+	for _, tc := range []struct {
+		name, decision string
+		answerFirst    bool
+		success        bool
+		past           string
+	}{
+		{"given, answer first", protocol.DecisionAllow, true, true, "Secret given in the Mako app"},
+		{"given, info first", protocol.DecisionAllow, false, true, "Secret given in the Mako app"},
+		{"declined, info first", protocol.DecisionDeny, false, false, "Secret declined in the Mako app"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, m := testMirror(t)
+			m.secretAnswerWait = time.Hour // only the answer closes it
+			asked := state(protocol.AgentWaiting, secretAsk("sec1"), user, call)
+			m.applyEvent(asked, info(asked))
+			if _, ok := notice(t, b, m).(*ahptypes.ToolCallRunningState); !ok {
+				t.Fatalf("no running notice: %#v", notice(t, b, m))
+			}
+			gone := state(protocol.AgentWorking, nil, user, call)
+			if tc.answerFirst {
+				m.applyEvent(asked, secretAnswered("sec1", tc.decision))
+				m.applyEvent(gone, info(gone))
+			} else {
+				m.applyEvent(gone, info(gone))
+				if _, ok := notice(t, b, m).(*ahptypes.ToolCallRunningState); !ok {
+					t.Fatalf("the notice closed before the answer was told: %#v", notice(t, b, m))
+				}
+				m.applyEvent(gone, secretAnswered("sec1", tc.decision))
+			}
+			completed(t, b, m, tc.success, tc.past)
+		})
+	}
+
+	t.Run("not told", func(t *testing.T) {
+		b, m := testMirror(t)
+		m.secretAnswerWait = 20 * time.Millisecond
+		asked := state(protocol.AgentWaiting, secretAsk("sec1"), user, call)
+		m.applyEvent(asked, info(asked))
+		gone := state(protocol.AgentWorking, nil, user, call)
+		m.applyEvent(gone, info(gone))
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			m.mu.Lock()
+			shown := m.secret
+			m.mu.Unlock()
+			if shown == "" {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the notice never ended")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		completed(t, b, m, false, "Secret request ended")
+	})
 }

@@ -431,6 +431,12 @@ message AnswerApproval {
   // the secret itself; a deny or another kind leaves it empty
   // (revision 62).
   bytes secret = 8 [debug_redact = true];
+  // external marks an answer from an external front-end (such as AHP),
+  // set by the daemon that passes it on to the session's node: that node
+  // refuses it for what only a Mako window answers (a secret, a template,
+  // structured questions) as it does an external front-end's own. A
+  // front-end that sets it only holds itself to that (revision 62).
+  bool external = 9;
 }
 
 // AnswerQuestion answers the questions a session's agent shows in its

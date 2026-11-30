@@ -2303,7 +2303,13 @@ type AnswerApproval struct {
 	// secret sealed to Approval.secret_pub, as docs/protocol.md says. Never
 	// the secret itself; a deny or another kind leaves it empty
 	// (revision 62).
-	Secret        []byte `protobuf:"bytes,8,opt,name=secret,proto3" json:"secret,omitempty"`
+	Secret []byte `protobuf:"bytes,8,opt,name=secret,proto3" json:"secret,omitempty"`
+	// external marks an answer from an external front-end (such as AHP),
+	// set by the daemon that passes it on to the session's node: that node
+	// refuses it for what only a Mako window answers (a secret, a template,
+	// structured questions) as it does an external front-end's own. A
+	// front-end that sets it only holds itself to that (revision 62).
+	External      bool `protobuf:"varint,9,opt,name=external,proto3" json:"external,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2392,6 +2398,13 @@ func (x *AnswerApproval) GetSecret() []byte {
 		return x.Secret
 	}
 	return nil
+}
+
+func (x *AnswerApproval) GetExternal() bool {
+	if x != nil {
+		return x.External
+	}
+	return false
 }
 
 // AnswerQuestion answers the questions a session's agent shows in its
@@ -4403,7 +4416,7 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x10\n" +
-	"\x03seq\x18\x03 \x01(\x04R\x03seq\"\x87\x02\n" +
+	"\x03seq\x18\x03 \x01(\x04R\x03seq\"\xa3\x02\n" +
 	"\x0eAnswerApproval\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +
@@ -4414,7 +4427,8 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\amessage\x18\x05 \x01(\tR\amessage\x121\n" +
 	"\aanswers\x18\x06 \x03(\v2\x17.mako.v2.QuestionAnswerR\aanswers\x12\x16\n" +
 	"\x06option\x18\a \x01(\tR\x06option\x12\x1b\n" +
-	"\x06secret\x18\b \x01(\fB\x03\x80\x01\x01R\x06secret\"\xac\x01\n" +
+	"\x06secret\x18\b \x01(\fB\x03\x80\x01\x01R\x06secret\x12\x1a\n" +
+	"\bexternal\x18\t \x01(\bR\bexternal\"\xac\x01\n" +
 	"\x0eAnswerQuestion\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +

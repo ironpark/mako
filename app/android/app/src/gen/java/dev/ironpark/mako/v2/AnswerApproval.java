@@ -572,6 +572,56 @@ public  final class AnswerApproval extends
     secret_ = getDefaultInstance().getSecret();
   }
 
+  public static final int EXTERNAL_FIELD_NUMBER = 9;
+  private boolean external_;
+  /**
+   * <pre>
+   * external marks an answer from an external front-end (such as AHP),
+   * set by the daemon that passes it on to the session's node: that node
+   * refuses it for what only a Mako window answers (a secret, a template,
+   * structured questions) as it does an external front-end's own. A
+   * front-end that sets it only holds itself to that (revision 62).
+   * </pre>
+   *
+   * <code>bool external = 9 [json_name = "external"];</code>
+   * @return The external.
+   */
+  @java.lang.Override
+  public boolean getExternal() {
+    return external_;
+  }
+  /**
+   * <pre>
+   * external marks an answer from an external front-end (such as AHP),
+   * set by the daemon that passes it on to the session's node: that node
+   * refuses it for what only a Mako window answers (a secret, a template,
+   * structured questions) as it does an external front-end's own. A
+   * front-end that sets it only holds itself to that (revision 62).
+   * </pre>
+   *
+   * <code>bool external = 9 [json_name = "external"];</code>
+   * @param value The external to set.
+   */
+  private void setExternal(boolean value) {
+    
+    external_ = value;
+  }
+  /**
+   * <pre>
+   * external marks an answer from an external front-end (such as AHP),
+   * set by the daemon that passes it on to the session's node: that node
+   * refuses it for what only a Mako window answers (a secret, a template,
+   * structured questions) as it does an external front-end's own. A
+   * front-end that sets it only holds itself to that (revision 62).
+   * </pre>
+   *
+   * <code>bool external = 9 [json_name = "external"];</code>
+   */
+  private void clearExternal() {
+
+    external_ = false;
+  }
+
   public static dev.ironpark.mako.v2.AnswerApproval parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -1243,6 +1293,58 @@ public  final class AnswerApproval extends
       return this;
     }
 
+    /**
+     * <pre>
+     * external marks an answer from an external front-end (such as AHP),
+     * set by the daemon that passes it on to the session's node: that node
+     * refuses it for what only a Mako window answers (a secret, a template,
+     * structured questions) as it does an external front-end's own. A
+     * front-end that sets it only holds itself to that (revision 62).
+     * </pre>
+     *
+     * <code>bool external = 9 [json_name = "external"];</code>
+     * @return The external.
+     */
+    @java.lang.Override
+    public boolean getExternal() {
+      return instance.getExternal();
+    }
+    /**
+     * <pre>
+     * external marks an answer from an external front-end (such as AHP),
+     * set by the daemon that passes it on to the session's node: that node
+     * refuses it for what only a Mako window answers (a secret, a template,
+     * structured questions) as it does an external front-end's own. A
+     * front-end that sets it only holds itself to that (revision 62).
+     * </pre>
+     *
+     * <code>bool external = 9 [json_name = "external"];</code>
+     * @param value The external to set.
+     * @return This builder for chaining.
+     */
+    public Builder setExternal(boolean value) {
+      copyOnWrite();
+      instance.setExternal(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * external marks an answer from an external front-end (such as AHP),
+     * set by the daemon that passes it on to the session's node: that node
+     * refuses it for what only a Mako window answers (a secret, a template,
+     * structured questions) as it does an external front-end's own. A
+     * front-end that sets it only holds itself to that (revision 62).
+     * </pre>
+     *
+     * <code>bool external = 9 [json_name = "external"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearExternal() {
+      copyOnWrite();
+      instance.clearExternal();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.AnswerApproval)
   }
   @java.lang.Override
@@ -1268,10 +1370,11 @@ public  final class AnswerApproval extends
             dev.ironpark.mako.v2.QuestionAnswer.class,
             "option_",
             "secret_",
+            "external_",
           };
           java.lang.String info =
-              "\u0000\b\u0000\u0000\u0001\b\b\u0000\u0001\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
-              "\u0004\u0208\u0005\u0208\u0006\u001b\u0007\u0208\b\n";
+              "\u0000\t\u0000\u0000\u0001\t\t\u0000\u0001\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u0004\u0208\u0005\u0208\u0006\u001b\u0007\u0208\b\n\t\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

@@ -634,6 +634,13 @@ user's answers to its own dialog. `allow` without an answer to each, as a
 front-end that knows no questions sends, is taken as `terminal`; `deny`
 declines to answer.
 
+An external front-end (AHP) answers no structured question, secret,
+template or layout change. A daemon that passes an external front-end's
+`answer_approval`, or the `answer_approval` of its `session_action`, on to
+the session's node sets `external` on it, and that node holds it to the
+same (revision 62). A front-end that sets `external` itself only holds
+itself to it.
+
 An approval's `kind` names what the call does, as `ChatMessage.kind` does,
 its `input` then read as that kind's arguments: an edit's `old` and `new`, a
 command's `command`. Its `options` are ways to allow the call besides once
@@ -1198,7 +1205,7 @@ the host's own events.
 | `info`, `live`, `draft`, `queue`, `clients` | The new value, whole. |
 | `chat` | A `HostChatPatch`. Keep `keep` of the messages held, from `drop` on, then add `messages`. With `whole`, `messages` are all of them. The other fields of the conversation come whole. |
 | `prompt` | A prompt went to the agent: `text`, and `queued_id` for one from the queue. It changes no state. |
-| `approval_answered` | A front-end answered an approval: `approval_id`, `decision`. It changes no state. |
+| `approval_answered` | A front-end answered an approval: `approval_id`, `decision`. It is sent for an answer given through `session_action` (with that action's `origin`) and for one given through `answer_approval` (with no `origin`). It may come before or after the `info` without the approval. It changes no state. |
 
 `protocol.ApplyHostEvent` applies an event to a `HostState`, and
 `client.FollowSession` follows a host and keeps its state. An event that

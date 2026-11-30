@@ -826,6 +826,65 @@ except OSError:
 	}
 }
 
+// An AHP client's answer to a peer's session goes on marked external, as
+// an AnswerApproval and in a SessionAction: the session's node refuses it
+// for structured questions as it does one of its own AHP clients, and
+// takes a Mako window's answer through the same node.
+func TestAHPMeshScopeMarksForwardedAnswerExternal(t *testing.T) {
+	a := meshDaemon(t, "ahp-answer-a")
+	b := meshDaemon(t, "ahp-answer-b", p2pAddr(a))
+	letIn(t, b, a)
+	letIn(t, a, b)
+	addSessionOf(t, b, "agent", "claude")
+	waitFor(t, "peer session visible", func() bool { return lists(t.Context(), dialDaemon(t, a), "agent") })
+	s, _ := b.sessions.get("agent")
+	reply := make(chan *protocol.AnswerApproval, 1)
+	b.approvals.mu.Lock()
+	if b.approvals.pending == nil {
+		b.approvals.pending = map[string]*pendingApproval{}
+	}
+	b.approvals.pending["q1"] = &pendingApproval{session: s, reply: reply, hasQuestions: true}
+	b.approvals.mu.Unlock()
+
+	ahpClient, err := client.DialFunc(t.Context(), func(ctx context.Context) (net.Conn, error) {
+		return a.DialAHPConn(ctx, false)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ahpClient.Close()
+	node := b.config().NodeID
+	answer := func() *protocol.AnswerApproval {
+		return &protocol.AnswerApproval{NodeId: node, SessionId: "agent", ApprovalId: "q1", Decision: protocol.DecisionAllow}
+	}
+	if _, err := ahpClient.AnswerApproval(t.Context(), answer()); err == nil || !strings.Contains(err.Error(), "questions are answered in Mako") {
+		t.Fatalf("an AHP client's AnswerApproval through a peer: %v", err)
+	}
+	if _, err := ahpClient.SessionAction(t.Context(), &protocol.SessionAction{
+		NodeId: node, SessionId: "agent", ClientId: "ahp-answer", ClientSeq: 1,
+		Action: &protocol.SessionAction_AnswerApproval{AnswerApproval: answer()},
+	}); err == nil || !strings.Contains(err.Error(), "questions are answered in Mako") {
+		t.Fatalf("an AHP client's SessionAction through a peer: %v", err)
+	}
+	select {
+	case r := <-reply:
+		t.Fatalf("the question was answered: %v", r)
+	default:
+	}
+
+	if _, err := dialDaemon(t, a).AnswerApproval(t.Context(), answer()); err != nil {
+		t.Fatalf("a window's answer through a peer: %v", err)
+	}
+	select {
+	case r := <-reply:
+		if r.GetExternal() {
+			t.Fatalf("a window's answer arrived marked external: %v", r)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a window's answer did not arrive")
+	}
+}
+
 // In mesh scope, an AHP client subscribing to a remote peer's session relays
 // External=true so the remote daemon holds tool approvals without holding
 // structured questions off the agent's terminal.

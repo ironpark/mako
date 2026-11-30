@@ -90,6 +90,9 @@ func (d *Daemon) handleAnswerApproval(ctx context.Context, stream *transport.Str
 			return fmt.Errorf("ahp scope is local; remote node %q is not allowed", req.GetNodeId())
 		}
 	}
+	if req, err := protocol.Body[*protocol.AnswerApproval](env); err == nil {
+		markExternalAnswer(ctx, req)
+	}
 	return serve(d, ctx, stream, env, protocol.TypeSessionInfo, func(r *protocol.AnswerApproval) (*protocol.SessionInfo, error) {
 		s, ok := d.sessions.get(r.GetSessionId())
 		if !ok {
@@ -101,17 +104,32 @@ func (d *Daemon) handleAnswerApproval(ctx context.Context, stream *transport.Str
 		if err := d.answerApproval(ctx, s, r, fromPeer); err != nil {
 			return nil, err
 		}
+		d.tellApprovalAnswered(s.ID(), r)
 		return s.Info(), nil
 	})
 }
 
+// markExternalAnswer marks r, an answer a front-end sent, as an external
+// front-end's when it is one, so that the session's node, this one or a
+// peer it goes on to, holds it to what an external front-end may answer.
+// r is the request's own body, changed in place.
+func markExternalAnswer(ctx context.Context, r *protocol.AnswerApproval) {
+	if r != nil && isExternalFrontEnd(ctx) {
+		r.External = true
+	}
+}
+
 // answerApproval passes a front-end's answer to the approval of session s
-// it names: a template's, a layout change's, or the agent's own.
+// it names: a template's, a layout change's, or the agent's own. An
+// answer an external front-end sent, here or through the node that passed
+// it on (AnswerApproval.external), answers no secret, template or
+// question.
 func (d *Daemon) answerApproval(ctx context.Context, s *session.Session, r *protocol.AnswerApproval, fromPeer bool) error {
+	external := isExternalFrontEnd(ctx) || r.GetExternal()
 	// A template is saved by the window that allows it, on whichever
 	// node that is. External (AHP) front-ends cannot save Mako templates.
 	if d.templateAsks.owns(r.GetApprovalId()) {
-		if isExternalFrontEnd(ctx) {
+		if external {
 			return fmt.Errorf("a template is saved in a Mako window")
 		}
 		return d.templateAsks.answer(r.GetApprovalId(), templateAnswer{decision: r.GetDecision(), option: r.GetOption(), message: r.GetMessage()})
@@ -119,7 +137,7 @@ func (d *Daemon) answerApproval(ctx context.Context, s *session.Session, r *prot
 	// A secret is given in a Mako window, sealed to the request's key; a
 	// front-end that cannot seal it may still decline it.
 	if d.secretAsks.owns(r.GetApprovalId()) {
-		if isExternalFrontEnd(ctx) {
+		if external {
 			return fmt.Errorf("a secret is given in a Mako window")
 		}
 		if d.isDirectSSH(s.Info().GetNodeId()) {
@@ -130,12 +148,12 @@ func (d *Daemon) answerApproval(ctx context.Context, s *session.Session, r *prot
 	// A change of the window layout is shown, and so answered, on its own
 	// node's local Mako window alone.
 	if d.layouts.owns(r.GetApprovalId()) {
-		if fromPeer || isExternalFrontEnd(ctx) {
+		if fromPeer || external {
 			return fmt.Errorf("a layout change is answered on its own node")
 		}
 		return d.layouts.answer(r.GetApprovalId(), layoutAnswer{decision: r.GetDecision(), option: r.GetOption(), message: r.GetMessage()})
 	}
-	if isExternalFrontEnd(ctx) && d.approvals.isQuestion(r.GetApprovalId()) {
+	if external && d.approvals.isQuestion(r.GetApprovalId()) {
 		return fmt.Errorf("questions are answered in Mako")
 	}
 	return d.approvals.answer(s.ID(), r)
