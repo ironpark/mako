@@ -84,7 +84,7 @@ makod can listen on the tailnet address of its machine. Then VS Code connects wi
 The connection is `ws://`, so the token goes over the network without TLS. Use only a network that encrypts the traffic, such as a tailnet. Do not use a LAN address or a public address.
 
 1. On the makod machine, find the tailnet address. With Tailscale, run `tailscale ip -4`.
-2. Set the `ahp` section of `config.json` to that address, and set `allow_remote`:
+2. Set the `ahp` section of `config.json` to that address and a fixed port, and set `allow_remote`. Do not use a common port such as `443`, `80`, or `22` (see the sandbox note below):
 
    ```json
    "ahp": { "listen": "100.64.0.10:8787", "allow_remote": true }
@@ -95,11 +95,15 @@ The connection is `ws://`, so the token goes over the network without TLS. Use o
 
 Give the IP address in VS Code, not a host name such as a MagicDNS name. makod refuses a `Host` header that names a host other than its listen address or loopback. This check keeps out DNS rebinding (a web page that points its own host name at your machine).
 
-makod refuses `0.0.0.0`, `::`, and host names in `ahp.listen`. It listens only on the one address that you give.
+makod refuses `0.0.0.0`, `::`, and host names in `ahp.listen`. It listens only on the one address that you give. It also refuses port `0`, so give a fixed port.
+
+If the address is not a private address or a tailnet address, makod logs a warning when it starts. Other networks can reach such an address, and the connection has no TLS.
 
 Before makod starts, the tailnet must be up. If the address does not exist yet, makod logs `ahp: not served` and runs without the endpoint. Restart makod after the tailnet comes up.
 
-When `allow_remote` is set, workspace sandboxes cannot connect to the endpoint port on any host.
+When `allow_remote` is set, workspace sandboxes cannot connect to the endpoint port on any host. This rule blocks that port for all outbound connections of sandboxed agents. For example, with port `443`, a sandboxed agent cannot reach any HTTPS server. So do not use a port that agents need, such as `443` (HTTPS), `80` (HTTP), or `22` (SSH).
+
+The workspace sandbox runs only on macOS, where Seatbelt enforces it. On other systems, makod refuses to start a sandboxed session.
 
 ## What VS Code shows
 

@@ -23,12 +23,12 @@ The endpoint is off by default.
 
 To rotate the token without restarting makod, atomically replace `ahp-token` with a new `0600` file (or use `ahp.RotateToken`); new WebSocket handshakes pick up the new token immediately.
 
-makod also serves the endpoint on `ahp.sock` in its run directory, without a token. The socket has mode `0600`, so only its owner can connect. Workspace sandboxes (`internal/sandbox`) deny access to `ahp.sock`, `ahp-token`, and loopback TCP connections to the AHP listen port. With `ahp.allow_remote`, they also deny TCP connections to that port on every host.
+makod also serves the endpoint on `ahp.sock` in its run directory, without a token. The socket has mode `0600`, so only its owner can connect. Workspace sandboxes (`internal/sandbox`) deny access to `ahp.sock`, `ahp-token`, and loopback TCP connections to the AHP listen port. With `ahp.allow_remote`, they also deny TCP connections to that port on every host. The workspace sandbox runs only on macOS (Seatbelt).
 
 | Key | What it does |
 |---|---|
 | `ahp.listen` | A loopback `host:port` for the WebSocket endpoint. makod refuses any address (including resolved bind addresses and `Host` headers) that is not loopback, unless `ahp.allow_remote` is set. An empty value turns the endpoint off. |
-| `ahp.allow_remote` | If `true`, `ahp.listen` can be one IP address of this machine that is not loopback, such as its tailnet address. makod still refuses `0.0.0.0`, `::`, and host names. A `Host` header must name that IP address or loopback. The token goes over the network without TLS, so use only a network that encrypts the traffic. |
+| `ahp.allow_remote` | If `true`, `ahp.listen` can be one IP address of this machine that is not loopback, such as its tailnet address. makod still refuses `0.0.0.0`, `::`, and host names. `ahp.listen` must have a fixed port, not `0`. Workspace sandboxes cannot connect to that port on any host, so do not use a common port such as `443`, `80`, or `22`. A `Host` header must name that IP address or loopback. The token goes over the network without TLS, so use only a network that encrypts the traffic. makod logs a warning if the address is not a private address or a tailnet address. |
 | `ahp.origins` | Browser origins that can connect besides the endpoint's own. Each origin has an explicit scheme (`http://` or `https://`) and a `path.Match` pattern for `host:port`. For example: `https://app.example.com` or `http://localhost:*`. Requests without an `Origin` header are not checked. makod always allows `vscode-file://vscode-app`, the origin of a VS Code desktop window, because no web page can send it. |
 | `ahp.scope` | Which sessions the endpoint mirrors: `"local"` (default) mirrors only this node's sessions; `"mesh"` mirrors sessions across every node the daemon reaches. |
 
