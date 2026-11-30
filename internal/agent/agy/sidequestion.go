@@ -79,32 +79,27 @@ func agyPromptBoxState(screen string) (ready, empty bool) {
 			return false, false
 		}
 	}
-	// Locate the bottom prompt box enclosed by horizontal rule lines.
-	botRule := -1
-	topRule := -1
-	for i := len(lines) - 1; i >= start; i-- {
+	// Locate the prompt box: the lowest span closed by a horizontal rule that
+	// holds the prompt line. A status band agy draws under the composer (a
+	// swarm's, say) ends in a rule of its own, so the last two rules need not
+	// be the composer's.
+	var rules []int
+	for i := start; i < len(lines); i++ {
 		if agyRuleLine.MatchString(lines[i]) {
-			if botRule < 0 {
-				botRule = i
-			} else {
-				topRule = i
-				break
-			}
+			rules = append(rules, i)
 		}
 	}
-	if botRule < 0 {
-		return false, false
-	}
-	boxStart := start
-	boxEnd := botRule
-	if topRule >= 0 {
-		boxStart = topRule + 1
-	}
-	promptIdx := -1
-	for i := boxStart; i < boxEnd; i++ {
-		if agyPromptLine.MatchString(lines[i]) {
-			promptIdx = i
-			break
+	promptIdx, boxStart, boxEnd := -1, start, -1
+	for k := len(rules) - 1; k >= 0 && promptIdx < 0; k-- {
+		from := start
+		if k > 0 {
+			from = rules[k-1] + 1
+		}
+		for i := from; i < rules[k]; i++ {
+			if agyPromptLine.MatchString(lines[i]) {
+				promptIdx, boxStart, boxEnd = i, from, rules[k]
+				break
+			}
 		}
 	}
 	if promptIdx < 0 {
@@ -157,9 +152,22 @@ func (*Agent) SideQuestionParse(screen string) (string, agent.SideQuestionState)
 	}
 	// Trailing lines below agy's overlay may only be closing borders, the prompt
 	// box, or status footers — never subsequent assistant output.
+	// What agy draws under the prompt box's closing rule is a status band, a
+	// swarm's say, and is not read.
+	sawPrompt := false
 	for i := footerIdx + 1; i < len(lines); i++ {
 		s := strings.TrimSpace(lines[i])
-		if s == "" || agyRuleLine.MatchString(lines[i]) || agyPromptLine.MatchString(lines[i]) || agent.IsHorizontalBorder(s) {
+		if agyPromptLine.MatchString(lines[i]) {
+			sawPrompt = true
+			continue
+		}
+		if agyRuleLine.MatchString(lines[i]) {
+			if sawPrompt {
+				break
+			}
+			continue
+		}
+		if s == "" || agent.IsHorizontalBorder(s) {
 			continue
 		}
 		low := strings.ToLower(s)

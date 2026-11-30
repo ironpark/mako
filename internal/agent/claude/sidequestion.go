@@ -12,7 +12,8 @@ var (
 	claudeBtwSlashHeader  = regexp.MustCompile(`(?i)^/btw(?:\s|$)`)
 	claudeBtwFramedHeader = regexp.MustCompile(`(?i)^(?:/btw(?:\s|$)|btw\s*[:·])`)
 	claudeBtwFooter       = regexp.MustCompile(`(?i)^\s*(?:[│┃║]\s*)?(?:press\s+)?(?:esc(?:\s*(?:or|/)\s*(?:enter|space))?|enter(?:\s*(?:or|/)\s*esc)?)\s+to\s+(?:close|dismiss)(?:\s*[│┃║])?\s*$`)
-	claudePromptRow       = regexp.MustCompile(`^\s*❯(?:\s|$)`)
+	// Claude Code pads an empty prompt with U+00A0, which Go's \s leaves out.
+	claudePromptRow = regexp.MustCompile(`^\s*❯(?:[\s\x{00a0}]|$)`)
 )
 
 // SideQuestionCanAsk reports whether Claude Code's terminal screen can safely
