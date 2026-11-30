@@ -2209,6 +2209,11 @@ export interface StartAgentRequest {
    * that it asks the user before it acts. A plugin cannot turn YOLO on.
    */
   noYolo?: boolean;
+  /**
+   * expected_branch optionally requires root's git checkout to still be on
+   * this local branch immediately before the agent launches.
+   */
+  expectedBranch?: string;
 }
 
 /** StartAgentResponse says the start was taken. */

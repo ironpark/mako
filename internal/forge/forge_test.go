@@ -1,12 +1,16 @@
 package forge
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os/exec"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ironpark/mako/internal/gitstat"
 	"github.com/ironpark/mako/internal/protocol"
@@ -235,5 +239,100 @@ func TestGiteaViewPopulatesAndCachesViewer(t *testing.T) {
 	}
 	if n := userCalls.Load(); n != 1 {
 		t.Fatalf("/api/v1/user called %d times across two views, want 1 (cached)", n)
+	}
+
+	// Verify raw token is NEVER stored as a map key in giteaViewers.
+	giteaViewers.mu.Lock()
+	for k := range giteaViewers.m {
+		if strings.Contains(k, wantTok) {
+			giteaViewers.mu.Unlock()
+			t.Fatalf("giteaViewers stored raw token in cache key %q", k)
+		}
+	}
+	wantKey := viewerCacheKey(u.Host, wantTok)
+	if _, ok := giteaViewers.m[wantKey]; !ok {
+		giteaViewers.mu.Unlock()
+		t.Fatalf("expected sha256 viewerCacheKey %q in giteaViewers", wantKey)
+	}
+	giteaViewers.mu.Unlock()
+}
+
+func TestKeptMapBoundedSingleflightAndNonBlocking(t *testing.T) {
+	km := newKeptMap(4)
+
+	// 1. Concurrent lookups for the same key coalesce into a single invocation.
+	var sameCalls atomic.Int32
+	gate := make(chan struct{})
+	started := make(chan struct{})
+	var wg sync.WaitGroup
+	results := make([]string, 5)
+	for i := range results {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			results[idx] = km.get("shared", func() string {
+				if sameCalls.Add(1) == 1 {
+					close(started)
+				}
+				<-gate
+				return "coalesced"
+			}, func(string) time.Duration { return time.Minute })
+		}(i)
+	}
+	<-started
+
+	// 2. While "shared" is in flight, a lookup for a DIFFERENT key must NOT block.
+	otherDone := make(chan string, 1)
+	go func() {
+		otherDone <- km.get("other", func() string {
+			return "fast"
+		}, func(string) time.Duration { return time.Minute })
+	}()
+	select {
+	case v := <-otherDone:
+		if v != "fast" {
+			t.Fatalf("other key got %q, want fast", v)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("keptMap held global lock across network I/O, blocking unrelated key")
+	}
+
+	close(gate)
+	wg.Wait()
+	if n := sameCalls.Load(); n != 1 {
+		t.Fatalf("same-key concurrent calls = %d, want 1", n)
+	}
+	for i, v := range results {
+		if v != "coalesced" {
+			t.Fatalf("results[%d] = %q, want coalesced", i, v)
+		}
+	}
+
+	// 3. Capacity is bounded to maxSize and evicts oldest-expiring entries.
+	for i := range 10 {
+		k := fmt.Sprintf("k-%d", i)
+		km.get(k, func() string { return k }, func(string) time.Duration {
+			return time.Duration(i+1) * time.Minute
+		})
+	}
+	km.mu.Lock()
+	n := len(km.m)
+	km.mu.Unlock()
+	if n > 4 {
+		t.Fatalf("keptMap size = %d, exceeds maxSize 4", n)
+	}
+
+	// 4. Zero-TTL failures are not retained in the map.
+	km.get("transient-fail", func() string { return "" }, func(v string) time.Duration {
+		if v == "" {
+			return 0
+		}
+		return time.Minute
+	})
+	km.mu.Lock()
+	_, exists := km.m["transient-fail"]
+	km.mu.Unlock()
+	if exists {
+		t.Fatal("zero-TTL entry should not be retained in keptMap")
 	}
 }

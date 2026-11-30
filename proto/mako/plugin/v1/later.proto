@@ -74,6 +74,9 @@ message StartAgentRequest {
   // no_yolo starts the agent with YOLO off, whatever its profile says, so
   // that it asks the user before it acts. A plugin cannot turn YOLO on.
   bool no_yolo = 8;
+  // expected_branch optionally requires root's git checkout to still be on
+  // this local branch immediately before the agent launches.
+  string expected_branch = 9;
 }
 
 // StartAgentResponse says the start was taken.

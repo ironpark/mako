@@ -74,11 +74,15 @@ func (p *plugin) evictInstances(keys []string) {
 }
 
 // render draws each block instance again, keeping the last tree that read when
-// a render fails.
+// a render fails. During background calls, stale closed instances (subs == 0)
+// are skipped so background ticks never re-render unwatched panels.
 func (p *plugin) renderAll() {
 	p.mu.Lock()
 	keys := make([]string, 0, len(p.inst))
-	for key := range p.inst {
+	for key, in := range p.inst {
+		if p.inBackground && in.subs <= 0 {
+			continue
+		}
 		keys = append(keys, key)
 	}
 	p.mu.Unlock()
@@ -93,7 +97,8 @@ func (p *plugin) renderAll() {
 
 // renderMatching re-renders watched instances matching scopeKey (plus global
 // instances and any explicit extraKeys). When scopeKey == "", every instance is
-// re-rendered (preserving global command/event behavior).
+// re-rendered (preserving global command/event behavior). During background
+// calls, closed cached instances (subs == 0) are strictly skipped.
 func (p *plugin) renderMatching(scopeKey string, extraKeys ...string) {
 	if scopeKey == "" {
 		p.renderAll()
@@ -102,6 +107,9 @@ func (p *plugin) renderMatching(scopeKey string, extraKeys ...string) {
 	p.mu.Lock()
 	keys := make([]string, 0, len(p.inst))
 	for key, in := range p.inst {
+		if p.inBackground && in.subs <= 0 {
+			continue
+		}
 		if slices.Contains(extraKeys, key) || (in.subs > 0 && (in.scopeKey == scopeKey || in.scopeKey == "")) {
 			keys = append(keys, key)
 		}
@@ -406,8 +414,9 @@ func (p *plugin) afterCall(scopeKey string, extraKeys ...string) {
 			k := instanceKeyOf(r.ID, rScope, rInst)
 			p.mu.Lock()
 			in, ok := p.inst[k]
+			watched := ok && in.subs > 0
 			p.mu.Unlock()
-			if ok && !slices.Contains(loads, in) {
+			if ok && (!p.inBackground || watched) && !slices.Contains(loads, in) {
 				loads = append(loads, in)
 				extraKeys = append(extraKeys, k)
 			}

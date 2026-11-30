@@ -48,6 +48,12 @@ func (a pluginAgents) Start(ctx context.Context, id string, req plugin.AgentStar
 			return "", err
 		}
 	}
+	if req.ExpectedBranch != "" {
+		curBranch := gitstat.Branch(req.Root)
+		if curBranch != req.ExpectedBranch {
+			return "", fmt.Errorf("refusing agent start: checkout branch is %q (expected %q)", curBranch, req.ExpectedBranch)
+		}
+	}
 	configured, ok := agentspec.Lookup(req.Agent, d.agents())
 	if !ok || len(configured.Command) == 0 {
 		return "", fmt.Errorf("no agent %q on this node", req.Agent)
@@ -83,11 +89,23 @@ func (a pluginAgents) Start(ctx context.Context, id string, req plugin.AgentStar
 		open.Yolo = proto.Bool(false)
 	}
 	sid := newSessionID()
-	if inherited := d.folderSandbox(req.Root); inherited != "" {
+	inherited := d.folderSandbox(req.Root)
+	if minSB := req.MinSandbox; minSB != "" {
+		if minSB != agentspec.SandboxWorkspaceSSH {
+			minSB = agentspec.SandboxWorkspace
+		}
+		if inherited == "" {
+			inherited = minSB
+		} else {
+			inherited = agentspec.InheritedSandbox(inherited, minSB)
+		}
+	}
+	if inherited != "" {
 		// If this folder or worktree hosted a sandboxed session (even after it
-		// closed), enforce workspace sandbox inheritance so background or
-		// plugin fallback spawns cannot break out of the sandbox or fire
-		// unsandboxed lifecycle hooks.
+		// closed or across a daemon restart via background.json's persisted
+		// min_sandbox floor), enforce workspace sandbox inheritance so
+		// background or plugin fallback spawns cannot break out of the sandbox
+		// or fire unsandboxed lifecycle hooks.
 		d.sessionMu.Lock()
 		if d.sandboxSeeds == nil {
 			d.sandboxSeeds = map[string]string{}
@@ -149,6 +167,12 @@ func (d *Daemon) checkRepoTrustForBackground(root string) error {
 		}
 	}
 	return nil
+}
+
+// FolderSandbox reports the strictest workspace sandbox mode associated with
+// root (implements plugin.SandboxInspector).
+func (a pluginAgents) FolderSandbox(root string) string {
+	return a.d.folderSandbox(root)
 }
 
 // SessionSecurity reports whether sessionID runs in YOLO mode and under which

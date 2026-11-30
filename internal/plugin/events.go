@@ -318,7 +318,7 @@ func (p *plugin) deliver(ev *hostapi.SessionEvent, perm string) {
 	if err != nil {
 		p.m.cfg.Log.Debug("plugin's event handler failed", "plugin", p.id, "kind", ev.GetKind(), "err", err)
 	}
-	if bg {
+	if bg || len(dispatches) > 0 {
 		p.notifyBackgroundDispatches(dispatches, done.GetToast())
 	}
 	if !p.watched() {

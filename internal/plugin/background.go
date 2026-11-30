@@ -4,12 +4,14 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
 	"time"
 
+	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/pkg/fsutil"
 )
@@ -31,8 +33,32 @@ const (
 )
 
 type backgroundSpec struct {
-	Interval int      `json:"interval,omitempty"`
-	Scopes   []string `json:"scopes,omitempty"`
+	Interval   int               `json:"interval,omitempty"`
+	Scopes     []string          `json:"scopes,omitempty"`
+	MinSandbox map[string]string `json:"min_sandbox,omitempty"`
+}
+
+func normalizeSandboxFloor(mode string) string {
+	switch mode {
+	case "":
+		return ""
+	case agentspec.SandboxWorkspaceSSH:
+		return agentspec.SandboxWorkspaceSSH
+	default:
+		return agentspec.SandboxWorkspace
+	}
+}
+
+func combineSandboxFloor(existing, current string) string {
+	a := normalizeSandboxFloor(existing)
+	b := normalizeSandboxFloor(current)
+	if a == "" {
+		return b
+	}
+	if b == "" {
+		return a
+	}
+	return agentspec.InheritedSandbox(a, b)
 }
 
 // backgroundSchedule keeps a plugin's persisted background tick schedule.
@@ -78,14 +104,28 @@ func (b *backgroundSchedule) loadLocked() {
 		return
 	}
 	slices.Sort(scopes)
+	var floors map[string]string
+	for _, sc := range scopes {
+		if f := normalizeSandboxFloor(spec.MinSandbox[sc]); f != "" {
+			if floors == nil {
+				floors = make(map[string]string)
+			}
+			floors[sc] = f
+		}
+	}
 	b.spec.Interval = spec.Interval
 	b.spec.Scopes = scopes
+	b.spec.MinSandbox = floors
 }
 
 func (b *backgroundSchedule) get() backgroundSpec {
 	b.mu.RLock()
 	if b.loaded {
-		cp := backgroundSpec{Interval: b.spec.Interval, Scopes: slices.Clone(b.spec.Scopes)}
+		cp := backgroundSpec{
+			Interval:   b.spec.Interval,
+			Scopes:     slices.Clone(b.spec.Scopes),
+			MinSandbox: maps.Clone(b.spec.MinSandbox),
+		}
 		b.mu.RUnlock()
 		return cp
 	}
@@ -93,7 +133,11 @@ func (b *backgroundSchedule) get() backgroundSpec {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.loadLocked()
-	return backgroundSpec{Interval: b.spec.Interval, Scopes: slices.Clone(b.spec.Scopes)}
+	return backgroundSpec{
+		Interval:   b.spec.Interval,
+		Scopes:     slices.Clone(b.spec.Scopes),
+		MinSandbox: maps.Clone(b.spec.MinSandbox),
+	}
 }
 
 func (b *backgroundSchedule) active() bool {
@@ -135,10 +179,36 @@ func (b *backgroundSchedule) localFolders() []string {
 	return out
 }
 
-func (b *backgroundSchedule) update(interval int, scopes []string) (bool, error) {
+func (b *backgroundSchedule) minSandboxFor(root string) string {
+	spec := b.get()
+	if len(spec.MinSandbox) == 0 || root == "" {
+		return ""
+	}
+	wantClean := cleanSlashPath(root)
+	var floor string
+	for sc, mode := range spec.MinSandbox {
+		if mode == "" {
+			continue
+		}
+		n, f, ok := protocol.ParseFolderScope(sc)
+		if !ok || !sameGitNode(n, protocol.LocalScopeNode) || f == "" {
+			continue
+		}
+		if localDirWithinAny(root, []string{f}) || localDirWithinAny(f, []string{root}) || cleanSlashPath(f) == wantClean {
+			floor = combineSandboxFloor(floor, mode)
+		}
+	}
+	return floor
+}
+
+func (b *backgroundSchedule) update(interval int, scopes []string, floors ...map[string]string) (bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.loadLocked()
+	var incoming map[string]string
+	if len(floors) > 0 {
+		incoming = floors[0]
+	}
 	var next backgroundSpec
 	if interval > 0 && len(scopes) > 0 {
 		for _, sc := range scopes {
@@ -152,9 +222,18 @@ func (b *backgroundSchedule) update(interval int, scopes []string) (bool, error)
 		if len(next.Scopes) > 0 {
 			next.Interval = interval
 			slices.Sort(next.Scopes)
+			for _, sc := range next.Scopes {
+				// Floor can only tighten while the scope remains scheduled.
+				if f := combineSandboxFloor(b.spec.MinSandbox[sc], incoming[sc]); f != "" {
+					if next.MinSandbox == nil {
+						next.MinSandbox = make(map[string]string)
+					}
+					next.MinSandbox[sc] = f
+				}
+			}
 		}
 	}
-	if next.Interval == b.spec.Interval && slices.Equal(next.Scopes, b.spec.Scopes) {
+	if next.Interval == b.spec.Interval && slices.Equal(next.Scopes, b.spec.Scopes) && maps.Equal(next.MinSandbox, b.spec.MinSandbox) {
 		return false, nil
 	}
 	if b.path != "" {
@@ -242,6 +321,69 @@ func (p *plugin) hasUnwatchedBackgroundScope() bool {
 	return false
 }
 
+func (p *plugin) collectSandboxFloors(scopes []string) map[string]string {
+	inspector, ok := p.m.cfg.Agents.(SandboxInspector)
+	if !ok || len(scopes) == 0 {
+		return nil
+	}
+	var floors map[string]string
+	for _, sc := range scopes {
+		node, folder, ok := protocol.ParseFolderScope(sc)
+		if !ok || !sameGitNode(node, protocol.LocalScopeNode) || folder == "" {
+			continue
+		}
+		if mode := normalizeSandboxFloor(inspector.FolderSandbox(folder)); mode != "" {
+			if floors == nil {
+				floors = make(map[string]string)
+			}
+			floors[sc] = mode
+		}
+	}
+	return floors
+}
+
+func (p *plugin) refreshBackgroundSandboxFloors() {
+	if !p.bundled || p.bg == nil {
+		return
+	}
+	spec := p.bg.get()
+	if spec.Interval <= 0 || len(spec.Scopes) == 0 {
+		return
+	}
+	floors := p.collectSandboxFloors(spec.Scopes)
+	if len(floors) == 0 {
+		return
+	}
+	if _, err := p.bg.update(spec.Interval, spec.Scopes, floors); err != nil {
+		p.m.cfg.Log.Warn("plugin background sandbox floor save failed", "plugin", p.id, "err", err)
+	}
+}
+
+// RefreshBackgroundSandboxFloors updates any persisted background schedules
+// whose local folders now have a stricter workspace sandbox floor (for example
+// when a sandboxed session opens or closes in a scheduled folder).
+func (m *Manager) RefreshBackgroundSandboxFloors() {
+	if m == nil {
+		return
+	}
+	for _, p := range m.all() {
+		p.refreshBackgroundSandboxFloors()
+	}
+}
+
+// BackgroundMinSandbox returns the persisted minimum workspace sandbox floor
+// recorded in pluginID's background schedule for root, or "" if none.
+func (m *Manager) BackgroundMinSandbox(pluginID, root string) string {
+	if m == nil {
+		return ""
+	}
+	p, ok := m.plugin(pluginID)
+	if !ok || p.bg == nil {
+		return ""
+	}
+	return p.bg.minSandboxFor(root)
+}
+
 // pruneBackground drops any persisted scopes that are no longer allowed by
 // GitHost (for example removed projects or deleted workspaces), updating or
 // removing background.json when the set shrinks.
@@ -268,9 +410,11 @@ func (p *plugin) pruneBackground() []string {
 		if len(kept) == 0 {
 			p.clearBackground()
 			p.lastBgTick = time.Time{}
-		} else if _, err := p.bg.update(spec.Interval, kept); err != nil {
+		} else if _, err := p.bg.update(spec.Interval, kept, p.collectSandboxFloors(kept)); err != nil {
 			p.m.cfg.Log.Warn("plugin background schedule prune failed", "plugin", p.id, "err", err)
 		}
+	} else {
+		p.refreshBackgroundSandboxFloors()
 	}
 	return kept
 }
@@ -290,7 +434,11 @@ func (p *plugin) syncBackground() {
 		return
 	}
 	out, err := p.invoke("takeBackground", false)
-	if err != nil || out == "" {
+	if err != nil {
+		return
+	}
+	if out == "" {
+		p.refreshBackgroundSandboxFloors()
 		return
 	}
 	var raw backgroundSpec
@@ -330,7 +478,7 @@ func (p *plugin) syncBackground() {
 		p.lastBgTick = time.Time{}
 		return
 	}
-	changed, err := p.bg.update(raw.Interval, allowed)
+	changed, err := p.bg.update(raw.Interval, allowed, p.collectSandboxFloors(allowed))
 	if err != nil {
 		p.m.cfg.Log.Warn("plugin background schedule save failed", "plugin", p.id, "err", err)
 		return

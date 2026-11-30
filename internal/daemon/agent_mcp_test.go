@@ -999,6 +999,7 @@ func TestSpawnAgentWithWorktreeIsolation(t *testing.T) {
 // starts without it, and the spawning agent is told what the user can run.
 func TestSpawnAgentWorktreeSetupNeedsTrust(t *testing.T) {
 	d, _ := projectMCPDaemon(t)
+	d.repoTrust = repotrust.Open(t.TempDir())
 	repo := filepath.Join(t.TempDir(), "demo")
 	if err := os.MkdirAll(filepath.Join(repo, ".mako"), 0o755); err != nil {
 		t.Fatal(err)
@@ -1036,7 +1037,6 @@ func TestSpawnAgentWorktreeSetupNeedsTrust(t *testing.T) {
 		t.Fatalf("hint does not say setup_cmd was skipped: %q", child.Hint)
 	}
 
-	d.repoTrust = repotrust.Open(t.TempDir())
 	if _, err := d.repoTrust.Trust(repo, ".mako/worktree.toml", repotrust.Hash(config)); err != nil {
 		t.Fatal(err)
 	}

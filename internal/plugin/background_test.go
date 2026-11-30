@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/plugin/hostapi"
 	"github.com/ironpark/mako/internal/protocol"
 )
@@ -542,9 +543,9 @@ func TestBackgroundTicksDoNotDefeatIdleSleep(t *testing.T) {
 			CPU:                2 * time.Second,
 			Wall:               5 * time.Second,
 			Memory:             16 << 20,
-			Idle:               140 * time.Millisecond,
+			Idle:               10 * time.Second,
 			TickInterval:       20 * time.Millisecond,
-			BackgroundInterval: 50 * time.Millisecond,
+			BackgroundInterval: time.Second,
 		},
 	})
 	t.Cleanup(m.shutdown)
@@ -601,14 +602,18 @@ export default {
 	}
 	firstLastUsed := p.lastUsed
 
-	// Run two more background ticks while still inside Idle.
-	time.Sleep(60 * time.Millisecond)
+	// Age only lastBgTick so a second background tick fires while still well inside Idle.
+	p.lastBgTick = time.Now().Add(-2 * time.Second)
 	p.tick()
 	if !p.lastUsed.Equal(firstLastUsed) {
 		t.Fatalf("background tick reset lastUsed: before=%v after=%v", firstLastUsed, p.lastUsed)
 	}
 	if p.rt == nil {
 		t.Fatal("runtime slept before Limits.Idle elapsed")
+	}
+	ticksVal, _, _ := p.store.getScoped("", "ticks")
+	if ticksVal != "2" {
+		t.Fatalf("expected second background tick to run: ticks=%q, want 2", ticksVal)
 	}
 
 	// Verify unwatched panel render was NOT called during background ticks.
@@ -617,8 +622,10 @@ export default {
 		t.Fatalf("unwatched cached instance was rendered during background tick: renders=%q, want 0", rendersVal)
 	}
 
-	// Wait past Limits.Idle and tick: runtime must sleep even though a background tick also fires!
-	time.Sleep(110 * time.Millisecond)
+	// Age both lastBgTick and lastUsed past Limits.Idle and tick: runtime must sleep even
+	// though a background tick also fires!
+	p.lastBgTick = time.Now().Add(-2 * time.Second)
+	p.lastUsed = time.Now().Add(-15 * time.Second)
 	p.tick()
 	if p.rt != nil {
 		t.Fatalf("runtime failed to sleep on idle across background ticks (lastUsed=%v, age=%v, idle=%v)",
@@ -681,5 +688,301 @@ func TestSyncBackgroundAndRestandClearScheduleWhenDisabled(t *testing.T) {
 	}
 	if _, err := os.Stat(p.bg.path); !os.IsNotExist(err) {
 		t.Fatalf("restand() on PluginDisabled left background.json on disk: err=%v", err)
+	}
+}
+
+type sandboxFloorFakeAgents struct {
+	fakeAgents
+	mu      sync.Mutex
+	floors  map[string]string
+	started []AgentStart
+	yolo    map[string]bool
+	sent    []string
+}
+
+func (a *sandboxFloorFakeAgents) Start(_ context.Context, _ string, req AgentStart) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.started = append(a.started, req)
+	return "s-new", nil
+}
+
+func (a *sandboxFloorFakeAgents) Send(_, sessionID, _ string) (uint64, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.sent = append(a.sent, sessionID)
+	return uint64(len(a.sent)), nil
+}
+
+func (a *sandboxFloorFakeAgents) FolderSandbox(root string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.floors[root]
+}
+
+func (a *sandboxFloorFakeAgents) SessionSecurity(sessionID string) (bool, string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.yolo[sessionID], ""
+}
+
+func TestScopeSpecificUnattendedClassification(t *testing.T) {
+	repoA := t.TempDir()
+	repoB := t.TempDir()
+	scopeA := protocol.FolderScope(protocol.LocalScopeNode, repoA)
+	scopeB := protocol.FolderScope(protocol.LocalScopeNode, repoB)
+
+	agents := &sandboxFloorFakeAgents{
+		yolo: map[string]bool{"sess-a": true, "sess-b": true},
+	}
+	sessions := []*protocol.SessionInfo{
+		{Id: "sess-a", Agent: "claude", Project: repoA, State: protocol.StateRunning, Status: "idle"},
+		{Id: "sess-b", Agent: "claude", Project: repoB, State: protocol.StateRunning, Status: "idle"},
+	}
+	m := New(Config{
+		DataDir:  t.TempDir(),
+		Git:      allowAllGit{newFakeGitHost()},
+		Agents:   agents,
+		Sessions: func() []*protocol.SessionInfo { return sessions },
+	})
+	t.Cleanup(m.shutdown)
+
+	p := newPlugin(m, "mako-git")
+	p.bundled = true
+	// Repo A is actively watched (subs = 1); Repo B is closed (subs = 0) with a background schedule.
+	p.inst[instanceKey("panel", scopeA)] = &instance{key: instanceKey("panel", scopeA), id: "panel", scopeKey: scopeA, subs: 1}
+	p.inst[instanceKey("panel", scopeB)] = &instance{key: instanceKey("panel", scopeB), id: "panel", scopeKey: scopeB, subs: 0}
+	if _, err := p.bg.update(20, []string{scopeB}); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate deliver() when p.watched() == true (so p.inBackground is false).
+	p.inBackground = false
+	h := &host{p: p}
+
+	// 1. MessagesStartAgent for Repo B MUST set Background = true even though Repo A is watched.
+	resB, err := h.MessagesStartAgent(context.Background(), &hostapi.StartAgentRequest{
+		Agent: "claude", Project: "pB", Root: repoB, Prompt: "fix repo B", NoYolo: true, ExpectedBranch: "feat/b",
+	})
+	if err != nil {
+		t.Fatalf("MessagesStartAgent(repoB) failed: %v", err)
+	}
+	askB := p.asks.take(resB.GetRequestId())
+	if askB == nil || !askB.background || !askB.req.Background {
+		t.Fatalf("Repo B start should be marked unattended/Background=true while Repo A is watched: ask=%+v", askB)
+	}
+	if askB.req.ExpectedBranch != "feat/b" {
+		t.Fatalf("ExpectedBranch = %q, want feat/b", askB.req.ExpectedBranch)
+	}
+
+	// 2. MessagesStartAgent for Repo A (actively watched) stays foreground (Background = false).
+	resA, err := h.MessagesStartAgent(context.Background(), &hostapi.StartAgentRequest{
+		Agent: "claude", Project: "pA", Root: repoA, Prompt: "fix repo A", NoYolo: true,
+	})
+	if err != nil {
+		t.Fatalf("MessagesStartAgent(repoA) failed: %v", err)
+	}
+	askA := p.asks.take(resA.GetRequestId())
+	if askA == nil || askA.background || askA.req.Background {
+		t.Fatalf("Repo A start should be foreground while Repo A is watched: ask=%+v", askA)
+	}
+
+	// 3. MessagesSendMessage to YOLO session in unwatched Repo B MUST be refused without AllowYolo.
+	if _, err := h.MessagesSendMessage(context.Background(), &hostapi.SendMessageRequest{
+		SessionId: "sess-b", Text: "follow up",
+	}); err == nil {
+		t.Fatal("unwatched Repo B sendMessage to YOLO session succeeded without AllowYolo")
+	}
+
+	// 4. MessagesSendMessage to YOLO session in watched Repo A succeeds in foreground.
+	if _, err := h.MessagesSendMessage(context.Background(), &hostapi.SendMessageRequest{
+		SessionId: "sess-a", Text: "follow up",
+	}); err != nil {
+		t.Fatalf("watched Repo A foreground sendMessage failed: %v", err)
+	}
+
+	// 5. End-to-end deliver() session-event follow-up while Repo A is watched (p.watched() == true)
+	//    and Repo B is unwatched: Repo B's fallback startAgent MUST arrive at AgentHost.Start with
+	//    Background = true so the daemon's repo-trust check runs!
+	if err := m.grant.update("mako-git", func(e *grantEntry) {
+		e.Granted = []string{hostapi.PermSessionsRead, hostapi.PermSessionsWrite}
+		e.AgentsAllowed = true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p.v = &version{
+		man: &Manifest{
+			ID: "mako-git", Version: "1.0.0", API: 1, Entry: "main.js",
+			Permissions: []string{hostapi.PermSessionsRead, hostapi.PermSessionsWrite},
+			Blocks:      []BlockDecl{{ID: "panel", Title: "Panel", Slots: []string{"right"}, Scope: "folder"}},
+		},
+		order: []string{"main.js"},
+		src: map[string]string{
+			"main.js": `let api;
+export default {
+  activate(mako) {
+    api = mako;
+    mako.blocks.register("panel", { state: {}, render(s, ui) { return ui.text("ok", { key: "k" }); } });
+  },
+  on: {
+    async sessionEnded(ev) {
+      await api.messages.startAgent({
+        agent: "claude",
+        project: "pB",
+        root: ` + "`" + repoB + "`" + `,
+        prompt: "follow up repo B",
+        noYolo: true,
+      });
+    },
+  },
+};`,
+		},
+	}
+	p.deliver(&hostapi.SessionEvent{
+		Kind:    "sessionEnded",
+		Session: &hostapi.Session{Id: "sess-b", Project: repoB},
+	}, hostapi.PermSessionsRead)
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		agents.mu.Lock()
+		n := len(agents.started)
+		agents.mu.Unlock()
+		if n > 0 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	agents.mu.Lock()
+	defer agents.mu.Unlock()
+	if len(agents.started) != 1 {
+		t.Fatalf("deliver() follow-up started %d agents, want 1", len(agents.started))
+	}
+	if !agents.started[0].Background {
+		t.Fatalf("deliver() follow-up for unwatched Repo B had Background=false while Repo A was watched: %+v", agents.started[0])
+	}
+}
+
+func TestBackgroundTickSkipsClosedCachedInstancesWhileAnotherScopeIsWatched(t *testing.T) {
+	repoA := t.TempDir()
+	repoB := t.TempDir()
+	scopeA := protocol.FolderScope(protocol.LocalScopeNode, repoA)
+	scopeB := protocol.FolderScope(protocol.LocalScopeNode, repoB)
+
+	m := New(Config{
+		DataDir: t.TempDir(),
+		Git:     allowAllGit{newFakeGitHost()},
+		Limits: Limits{
+			CPU:                DefaultLimits.CPU,
+			Wall:               DefaultLimits.Wall,
+			Memory:             DefaultLimits.Memory,
+			Storage:            DefaultLimits.Storage,
+			Idle:               10 * time.Second,
+			TickInterval:       20 * time.Millisecond,
+			BackgroundInterval: time.Second,
+		},
+	})
+	t.Cleanup(m.shutdown)
+
+	p := newPlugin(m, "mako-git")
+	p.bundled = true
+	p.v = &version{
+		man: &Manifest{
+			ID: "mako-git", Version: "1.0.0", API: 1, Entry: "main.js",
+			Permissions: []string{"storage"},
+			Blocks:      []BlockDecl{{ID: "panel", Title: "Panel", Slots: []string{"right"}, Scope: "folder"}},
+		},
+		order: []string{"main.js"},
+		src: map[string]string{
+			"main.js": `let api;
+const renders = {};
+const loads = {};
+export default {
+  activate(mako) {
+    api = mako;
+    mako.blocks.register("panel", {
+      state: {},
+      async load(s, ctx) {
+        const k = ctx.scopeKey || "";
+        loads[k] = (loads[k] || 0) + 1;
+        await api.storage.setItem({ key: "loads:" + k, value: String(loads[k]) });
+      },
+      render(s, ui, ctx) {
+        const k = (ctx && ctx.scopeKey) || "";
+        renders[k] = (renders[k] || 0) + 1;
+        return ui.text("r:" + k + ":" + renders[k], { key: "t" });
+      },
+    });
+  },
+  on: {
+    async tick() {
+      // Request reload of BOTH watched Repo A and closed Repo B!
+      api.blocks.reload("panel", ` + "`" + scopeA + "`" + `);
+      api.blocks.reload("panel", ` + "`" + scopeB + "`" + `);
+      await api.storage.setItem({ key: "renders:" + ` + "`" + scopeA + "`" + `, value: String(renders[` + "`" + scopeA + "`" + `] || 0) });
+      await api.storage.setItem({ key: "renders:" + ` + "`" + scopeB + "`" + `, value: String(renders[` + "`" + scopeB + "`" + `] || 0) });
+      api.background.set({ interval: 20, scopes: [` + "`" + scopeB + "`" + `] });
+    },
+  },
+};`,
+		},
+	}
+	// Repo A is actively watched (subs = 1); Repo B is a stale closed cached instance (subs = 0).
+	p.inst[instanceKey("panel", scopeA)] = &instance{key: instanceKey("panel", scopeA), id: "panel", scopeKey: scopeA, subs: 1}
+	p.inst[instanceKey("panel", scopeB)] = &instance{key: instanceKey("panel", scopeB), id: "panel", scopeKey: scopeB, subs: 0}
+	if _, err := p.bg.update(20, []string{scopeB}); err != nil {
+		t.Fatal(err)
+	}
+
+	p.runBackgroundTick(time.Second)
+
+	// Watched Repo A should have been reloaded and rendered; closed Repo B must NOT be loaded or rendered!
+	loadsA, _, _ := p.store.getScoped("", "loads:"+scopeA)
+	loadsB, _, _ := p.store.getScoped("", "loads:"+scopeB)
+	if loadsA != "1" {
+		t.Fatalf("watched Repo A load count = %q, want 1", loadsA)
+	}
+	if loadsB != "" {
+		t.Fatalf("closed Repo B (subs=0) was unexpectedly reloaded during background tick: loads=%q", loadsB)
+	}
+	p.mu.Lock()
+	treeA := p.inst[instanceKey("panel", scopeA)].tree
+	treeB := p.inst[instanceKey("panel", scopeB)].tree
+	p.mu.Unlock()
+	if treeA == nil {
+		t.Fatal("watched Repo A was not rendered after background tick")
+	}
+	if treeB != nil {
+		t.Fatalf("closed Repo B (subs=0) was unexpectedly rendered during background tick: tree=%+v", treeB)
+	}
+}
+
+func TestBackgroundSchedulePersistsAndMonotonicallyTightensMinSandbox(t *testing.T) {
+	repo := t.TempDir()
+	scope := protocol.FolderScope(protocol.LocalScopeNode, repo)
+	path := filepath.Join(t.TempDir(), "background.json")
+
+	bg := &backgroundSchedule{path: path}
+	if _, err := bg.update(20, []string{scope}, map[string]string{scope: agentspec.SandboxWorkspaceSSH}); err != nil {
+		t.Fatal(err)
+	}
+	if got := bg.minSandboxFor(repo); got != agentspec.SandboxWorkspaceSSH {
+		t.Fatalf("minSandboxFor = %q, want %q", got, agentspec.SandboxWorkspaceSSH)
+	}
+
+	// Updating with empty floor must NOT weaken the persisted floor.
+	if _, err := bg.update(20, []string{scope}, map[string]string{scope: ""}); err != nil {
+		t.Fatal(err)
+	}
+	if got := bg.minSandboxFor(repo); got != agentspec.SandboxWorkspaceSSH {
+		t.Fatalf("floor weakened to %q, want %q", got, agentspec.SandboxWorkspaceSSH)
+	}
+
+	// Tightening to SandboxWorkspace persists and survives reload from disk.
+	if _, err := bg.update(20, []string{scope}, map[string]string{scope: agentspec.SandboxWorkspace}); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := &backgroundSchedule{path: path}
+	if got := reloaded.minSandboxFor(repo); got != agentspec.SandboxWorkspace {
+		t.Fatalf("reloaded minSandboxFor = %q, want %q", got, agentspec.SandboxWorkspace)
 	}
 }

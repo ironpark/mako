@@ -164,9 +164,12 @@ type StartAgentRequest struct {
 	ParentSessionId string `protobuf:"bytes,7,opt,name=parent_session_id,json=parentSessionId,proto3" json:"parent_session_id,omitempty"`
 	// no_yolo starts the agent with YOLO off, whatever its profile says, so
 	// that it asks the user before it acts. A plugin cannot turn YOLO on.
-	NoYolo        bool `protobuf:"varint,8,opt,name=no_yolo,json=noYolo,proto3" json:"no_yolo,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	NoYolo bool `protobuf:"varint,8,opt,name=no_yolo,json=noYolo,proto3" json:"no_yolo,omitempty"`
+	// expected_branch optionally requires root's git checkout to still be on
+	// this local branch immediately before the agent launches.
+	ExpectedBranch string `protobuf:"bytes,9,opt,name=expected_branch,json=expectedBranch,proto3" json:"expected_branch,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *StartAgentRequest) Reset() {
@@ -253,6 +256,13 @@ func (x *StartAgentRequest) GetNoYolo() bool {
 		return x.NoYolo
 	}
 	return false
+}
+
+func (x *StartAgentRequest) GetExpectedBranch() string {
+	if x != nil {
+		return x.ExpectedBranch
+	}
+	return ""
 }
 
 // StartAgentResponse says the start was taken.
@@ -2445,7 +2455,7 @@ const file_mako_plugin_v1_later_proto_rawDesc = "" +
 	"\n" +
 	"allow_yolo\x18\x04 \x01(\bR\tallowYolo\"%\n" +
 	"\x13SendMessageResponse\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"\xe2\x01\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"\x8b\x02\n" +
 	"\x11StartAgentRequest\x12\x14\n" +
 	"\x05agent\x18\x01 \x01(\tR\x05agent\x12\x18\n" +
 	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x18\n" +
@@ -2454,7 +2464,8 @@ const file_mako_plugin_v1_later_proto_rawDesc = "" +
 	"\x06prompt\x18\x05 \x01(\tR\x06prompt\x12\x12\n" +
 	"\x04name\x18\x06 \x01(\tR\x04name\x12*\n" +
 	"\x11parent_session_id\x18\a \x01(\tR\x0fparentSessionId\x12\x17\n" +
-	"\ano_yolo\x18\b \x01(\bR\x06noYolo\"I\n" +
+	"\ano_yolo\x18\b \x01(\bR\x06noYolo\x12'\n" +
+	"\x0fexpected_branch\x18\t \x01(\tR\x0eexpectedBranch\"I\n" +
 	"\x12StartAgentResponse\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x14\n" +

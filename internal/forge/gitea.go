@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -59,30 +61,118 @@ const (
 	notTTL    = time.Hour
 )
 
+const maxKeptEntries = 64
+
 type kept struct {
 	value string
 	until time.Time
 }
 
-// keptMap keeps values by key until they expire.
-type keptMap struct {
-	mu sync.Mutex // held while a value is got, so requests at once get it once
-	m  map[string]kept
+type keptCall struct {
+	done  chan struct{}
+	value string
 }
 
-var flavors, tokens, giteaViewers = &keptMap{m: map[string]kept{}}, &keptMap{m: map[string]kept{}}, &keptMap{m: map[string]kept{}}
+// keptMap keeps values by key until they expire, releasing its mutex during
+// lookup I/O, coalescing concurrent in-flight lookups per key, and bounding
+// capacity to maxSize entries.
+type keptMap struct {
+	mu       sync.Mutex
+	m        map[string]kept
+	inflight map[string]*keptCall
+	maxSize  int
+}
+
+func newKeptMap(maxSize int) *keptMap {
+	return &keptMap{
+		m:        map[string]kept{},
+		inflight: map[string]*keptCall{},
+		maxSize:  maxSize,
+	}
+}
+
+var (
+	flavors      = newKeptMap(maxKeptEntries)
+	tokens       = newKeptMap(maxKeptEntries)
+	giteaViewers = newKeptMap(maxKeptEntries)
+)
 
 // get is the value kept by key, or what get gives, kept as long as ttl
 // says of it.
 func (k *keptMap) get(key string, get func() string, ttl func(string) time.Duration) string {
+	now := time.Now()
 	k.mu.Lock()
-	defer k.mu.Unlock()
-	if v, ok := k.m[key]; ok && time.Now().Before(v.until) {
+	if v, ok := k.m[key]; ok && now.Before(v.until) {
+		k.mu.Unlock()
 		return v.value
 	}
+	if c, ok := k.inflight[key]; ok {
+		k.mu.Unlock()
+		<-c.done
+		return c.value
+	}
+	c := &keptCall{done: make(chan struct{})}
+	if k.inflight == nil {
+		k.inflight = map[string]*keptCall{}
+	}
+	k.inflight[key] = c
+	k.mu.Unlock()
+
+	defer func() {
+		k.mu.Lock()
+		delete(k.inflight, key)
+		k.mu.Unlock()
+		close(c.done)
+	}()
+
 	v := get()
-	k.m[key] = kept{v, time.Now().Add(ttl(v))}
+	d := ttl(v)
+	c.value = v
+
+	k.mu.Lock()
+	if d > 0 {
+		if k.m == nil {
+			k.m = map[string]kept{}
+		}
+		now := time.Now()
+		if k.maxSize > 0 && len(k.m) >= k.maxSize {
+			if _, exists := k.m[key]; !exists {
+				for ek, ev := range k.m {
+					if !now.Before(ev.until) {
+						delete(k.m, ek)
+					}
+				}
+				if len(k.m) >= k.maxSize {
+					var oldestKey string
+					var oldestUntil time.Time
+					first := true
+					for ek, ev := range k.m {
+						if first || ev.until.Before(oldestUntil) {
+							oldestKey = ek
+							oldestUntil = ev.until
+							first = false
+						}
+					}
+					if !first {
+						delete(k.m, oldestKey)
+					}
+				}
+			}
+		}
+		k.m[key] = kept{value: v, until: now.Add(d)}
+	} else {
+		delete(k.m, key)
+	}
+	k.mu.Unlock()
 	return v
+}
+
+func viewerCacheKey(host, tok string) string {
+	h := sha256.New()
+	h.Write([]byte(host))
+	h.Write([]byte{0})
+	h.Write([]byte(tok))
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // version is what a version endpoint answers.
@@ -141,7 +231,7 @@ func (g *gitea) viewer(ctx context.Context) string {
 	if tok == "" {
 		return ""
 	}
-	return giteaViewers.get(g.host+"\x00"+tok, func() string {
+	return giteaViewers.get(viewerCacheKey(g.host, tok), func() string {
 		vctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		var u struct {

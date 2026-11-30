@@ -981,6 +981,9 @@ func (d *Daemon) closeSession(id string) error {
 		d.noteSandboxedWorktreeLocked(cmp.Or(wtPath, root))
 	}
 	d.sessionMu.Unlock()
+	if entry.Sandbox != "" && d.plugins != nil {
+		d.plugins.RefreshBackgroundSandboxFloors()
+	}
 
 	if live {
 		_ = s.Close()

@@ -1,17 +1,22 @@
 package daemon
 
 import (
+	"context"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ironpark/mako/internal/agentspec"
+	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gitstat"
 	"github.com/ironpark/mako/internal/lifecycle"
 	"github.com/ironpark/mako/internal/plugin"
+	"github.com/ironpark/mako/internal/plugin/builtin"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/repotrust"
 	"github.com/ironpark/mako/internal/sandbox"
@@ -330,5 +335,197 @@ func TestSessionSecurityDetectsACPYOLO(t *testing.T) {
 
 	if yolo, _ := a.SessionSecurity(s.ID()); !yolo {
 		t.Fatal("SessionSecurity did not detect ACP PermissionYOLO on live acpBridge")
+	}
+}
+
+func TestPluginAgentsRefusesStartWhenExpectedBranchChanged(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	d, _ := projectMCPDaemon(t)
+	repo := filepath.Join(t.TempDir(), "branch-check")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitCmd := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	gitCmd("init")
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("hi\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitCmd("add", "README.md")
+	gitCmd("commit", "-m", "init")
+	gitCmd("checkout", "-b", "feat/pr-43")
+
+	a := pluginAgents{d}
+
+	// Switch branch to main before pluginAgents.Start executes (simulating deferred approval).
+	gitCmd("checkout", "main")
+	if _, err := a.Start(t.Context(), "mako-git", plugin.AgentStart{
+		Agent: "claude", Root: repo, Prompt: "fix ci", NoYolo: true, ExpectedBranch: "feat/pr-43",
+	}); err == nil || !strings.Contains(err.Error(), "checkout branch") {
+		t.Fatalf("Start with switched branch should refuse, got err=%v", err)
+	}
+
+	// Switching back to the expected branch allows Start to succeed.
+	gitCmd("checkout", "feat/pr-43")
+	sid, err := a.Start(t.Context(), "mako-git", plugin.AgentStart{
+		Agent: "claude", Root: repo, Prompt: "fix ci", NoYolo: true, ExpectedBranch: "feat/pr-43",
+	})
+	if err != nil {
+		t.Fatalf("Start on matching expected branch failed: %v", err)
+	}
+	_ = a.Stop("mako-git", sid)
+}
+
+func TestBackgroundSandboxFloorPersistsAcrossDaemonRestart(t *testing.T) {
+	if err := sandbox.Supported(); err != nil {
+		t.Skipf("workspace sandbox unsupported on this host: %v", err)
+	}
+	makoHome := t.TempDir()
+	t.Setenv("MAKO_HOME", makoHome)
+	dataDir := filepath.Join(makoHome, "plugin-data")
+	repo := filepath.Join(t.TempDir(), "boxed-repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	command, fakeRoot := fakeAgent(t, "claude")
+
+	makeDaemon := func() (*Daemon, func()) {
+		cfg := &config.Config{
+			NodeID: "node",
+			Agents: map[string]agentspec.Agent{
+				"claude": {
+					Command: []string{command},
+					Env: map[string]string{
+						"MAKO_FAKE_AGENT":   "claude",
+						"MAKO_FAKE_ROOT":    fakeRoot,
+						"CLAUDE_CONFIG_DIR": fakeRoot,
+					},
+					Profiles: []agentspec.Profile{
+						{Name: "boxed", Sandbox: agentspec.SandboxWorkspace},
+					},
+				},
+			},
+		}
+		d := New(cfg, slog.New(slog.DiscardHandler))
+		d.dir, d.ctx, d.mcp, d.hookBinary = makoHome, t.Context(), nil, "/bin/makod"
+		d.projects.set([]*protocol.ProjectScope{{Id: "p-boxed", Name: "boxed", Paths: []string{repo}}})
+		if err := d.loadSessions(d.dir); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.projectAgents.messages.load(d.dir); err != nil {
+			t.Fatal(err)
+		}
+		run, err := config.RunDir(d.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := d.listenAgentMCP(t.Context(), run); err != nil {
+			t.Fatal(err)
+		}
+		pctx, pcancel := context.WithCancel(t.Context())
+		d.plugins = plugin.New(plugin.Config{
+			DataDir: dataDir,
+			Agents:  pluginAgents{d},
+			Git:     d.pluginGitHost(),
+			Bundled: builtin.FS,
+			Limits: plugin.Limits{
+				CPU:                plugin.DefaultLimits.CPU,
+				Wall:               plugin.DefaultLimits.Wall,
+				Memory:             plugin.DefaultLimits.Memory,
+				Storage:            plugin.DefaultLimits.Storage,
+				Idle:               time.Minute,
+				TickInterval:       time.Hour,
+				BackgroundInterval: time.Hour,
+			},
+		})
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			d.plugins.Run(pctx)
+		}()
+		waitFor(t, "mako-git bundled plugin ready", func() bool {
+			return findPlugin(d.plugins.List(), "mako-git") != nil
+		})
+		stop := func() {
+			pcancel()
+			<-done
+			d.sessions.closeAll()
+		}
+		return d, stop
+	}
+
+	// 1. Daemon 1: open a sandboxed session in repo while a background.json schedule exists,
+	//    then close the last sandboxed session and shut down Daemon 1.
+	scope := protocol.FolderScope(protocol.LocalScopeNode, repo)
+	bgPath := filepath.Join(dataDir, "mako-git", "background.json")
+	if err := os.MkdirAll(filepath.Dir(bgPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bgPath, []byte(`{"interval":20,"scopes":["`+scope+`"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d1, stop1 := makeDaemon()
+
+	boxedSess, err := d1.openSession(t.Context(), &protocol.OpenSession{
+		Agent: "claude", Profile: "boxed", Project: repo,
+	})
+	if err != nil {
+		stop1()
+		t.Fatalf("open sandboxed session failed: %v", err)
+	}
+	if !d1.sandboxed(boxedSess.ID()) {
+		stop1()
+		t.Fatal("initial session did not run in sandbox")
+	}
+	if err := d1.closeSession(boxedSess.ID()); err != nil {
+		stop1()
+		t.Fatalf("close sandboxed session failed: %v", err)
+	}
+	stop1()
+
+	// Verify background.json persisted the min_sandbox floor when the sandboxed session closed.
+	bgRaw, err := os.ReadFile(bgPath)
+	if err != nil {
+		t.Fatalf("read background.json: %v", err)
+	}
+	if !strings.Contains(string(bgRaw), `"min_sandbox"`) || !strings.Contains(string(bgRaw), agentspec.SandboxWorkspace) {
+		t.Fatalf("background.json missing persisted min_sandbox floor after closing sandboxed session: %s", bgRaw)
+	}
+
+	// 2. Restart: create a brand-new Daemon + plugin.Manager against the same MAKO_HOME!
+	//    d2 has NO live sessions, NO saved sessions, and an EMPTY in-memory sandboxedWorktrees map.
+	d2, stop2 := makeDaemon()
+	defer stop2()
+	if got := d2.folderSandbox(repo); got != "" {
+		t.Fatalf("fresh restarted daemon unexpectedly had in-memory folderSandbox = %q", got)
+	}
+
+	// Verify surviving background schedule still carries the persisted workspace sandbox floor
+	// and enforces it on fallback launch of an unsandboxed default profile.
+	minFloor := d2.plugins.BackgroundMinSandbox("mako-git", repo)
+	if minFloor != agentspec.SandboxWorkspace {
+		t.Fatalf("restarted plugin manager BackgroundMinSandbox = %q, want %q", minFloor, agentspec.SandboxWorkspace)
+	}
+	a2 := pluginAgents{d2}
+	child, err := a2.Start(t.Context(), "mako-git", plugin.AgentStart{
+		Agent: "claude", Root: repo, Prompt: "fix ci", NoYolo: true, Background: true, MinSandbox: minFloor,
+	})
+	if err != nil {
+		t.Fatalf("restarted fallback Start failed: %v", err)
+	}
+	defer func() { _ = a2.Stop("mako-git", child) }()
+
+	if !d2.sandboxed(child) {
+		t.Fatal("fallback agent spawned after daemon restart escaped workspace sandbox!")
+	}
+	if _, sb := a2.SessionSecurity(child); sb != agentspec.SandboxWorkspace {
+		t.Fatalf("restarted fallback SessionSecurity sandbox = %q, want %q", sb, agentspec.SandboxWorkspace)
 	}
 }

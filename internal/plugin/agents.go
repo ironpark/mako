@@ -59,9 +59,13 @@ const (
 // folder of a project of this node's, with a prompt and a name. NoYolo
 // starts it with YOLO off, whatever its profile says. Background says the
 // start was triggered unattended (for example from on.tick or a background
-// session event).
+// session event). ExpectedBranch, when non-empty, requires Root's git
+// checkout to still be on that local branch immediately before launch.
+// MinSandbox carries any persisted workspace sandbox floor for Root.
 type AgentStart struct {
 	Agent, Profile, Project, Root, Prompt, Name, ParentSessionID string
+	ExpectedBranch                                               string
+	MinSandbox                                                   string
 	NoYolo                                                       bool
 	Background                                                   bool
 }
@@ -90,6 +94,13 @@ type SessionNotifier interface {
 // a local session runs in YOLO mode and under which workspace sandbox.
 type SessionInspector interface {
 	SessionSecurity(sessionID string) (yolo bool, sandbox string)
+}
+
+// SandboxInspector is an optional extension of AgentHost that reports the
+// strictest workspace sandbox mode associated with a local folder (including
+// its git worktree/repository and any closed sandboxed sessions).
+type SandboxInspector interface {
+	FolderSandbox(root string) string
 }
 
 // ParentOf is the parent a session a plugin started is saved with: no
@@ -172,12 +183,22 @@ func (h *host) MessagesSendMessage(ctx context.Context, req *hostapi.SendMessage
 	if agents == nil {
 		return nil, errors.New("this node takes no messages from plugins")
 	}
+	var sessionRoot string
+	if h.p.m.cfg.Sessions != nil {
+		for _, s := range h.p.m.cfg.Sessions() {
+			if s.GetId() == req.GetSessionId() {
+				sessionRoot = s.GetProject()
+				break
+			}
+		}
+	}
+	unattended := h.p.inBackground || !h.p.rootWatched(sessionRoot)
 	if inspector, ok := agents.(SessionInspector); ok {
 		if yolo, _ := inspector.SessionSecurity(req.GetSessionId()); yolo {
 			if req.GetNoYolo() {
 				return nil, errors.New("refusing to send a message to a YOLO session (noYolo)")
 			}
-			if h.p.inBackground && !req.GetAllowYolo() {
+			if unattended && !req.GetAllowYolo() {
 				return nil, errors.New("background plugin dispatch refuses YOLO sessions without explicit opt-in")
 			}
 			if !h.p.bundled && !h.p.m.grant.get(h.p.id).AgentsAllowed {
@@ -189,7 +210,7 @@ func (h *host) MessagesSendMessage(ctx context.Context, req *hostapi.SendMessage
 	if err != nil {
 		return nil, err
 	}
-	if h.p.inBackground {
+	if unattended {
 		h.p.bgDispatches = append(h.p.bgDispatches, bgDispatch{sessionID: req.GetSessionId()})
 	}
 	return &hostapi.SendMessageResponse{Id: strconv.FormatUint(id, 10)}, nil
@@ -271,9 +292,21 @@ func (h *host) MessagesStartAgent(ctx context.Context, req *hostapi.StartAgentRe
 			return nil, fmt.Errorf("parentSessionId %q matches no known session", parentID)
 		}
 	}
-	ask := &agentAsk{id: "a" + nonce(), name: project.Name, since: time.Now(), background: p.inBackground,
+	expectedBranch := strings.TrimSpace(req.GetExpectedBranch())
+	if len(expectedBranch) > 256 || !utf8.ValidString(expectedBranch) || strings.ContainsFunc(expectedBranch, uiblock.Spoofing) {
+		return nil, errors.New("expectedBranch is invalid")
+	}
+	unattended := p.inBackground || !p.rootWatched(req.GetRoot())
+	var minSandbox string
+	if p.bg != nil {
+		minSandbox = combineSandboxFloor(minSandbox, p.bg.minSandboxFor(req.GetRoot()))
+	}
+	if inspector, ok := agents.(SandboxInspector); ok {
+		minSandbox = combineSandboxFloor(minSandbox, inspector.FolderSandbox(req.GetRoot()))
+	}
+	ask := &agentAsk{id: "a" + nonce(), name: project.Name, since: time.Now(), background: unattended,
 		req: AgentStart{Agent: req.GetAgent(), Profile: req.GetProfile(), Project: req.GetProject(), Root: req.GetRoot(), Prompt: prompt, Name: name,
-			ParentSessionID: parentID, NoYolo: req.GetNoYolo(), Background: p.inBackground}}
+			ParentSessionID: parentID, ExpectedBranch: expectedBranch, MinSandbox: minSandbox, NoYolo: req.GetNoYolo(), Background: unattended}}
 	if p.m.grant.get(p.id).AgentsAllowed {
 		go p.startAgent(ask)
 		return &hostapi.StartAgentResponse{RequestId: ask.id}, nil
@@ -295,6 +328,42 @@ func (h *host) MessagesStopAgent(_ context.Context, req *hostapi.StopAgentReques
 		return nil, err
 	}
 	return &hostapi.StopAgentResponse{}, nil
+}
+
+// rootWatched reports whether any live subscribed block instance of p watches
+// root. Folder-scoped instances match local folders holding root; non-folder
+// watched instances (global, project, session) count as watched.
+func (p *plugin) rootWatched(root string) bool {
+	var folders []string
+	hasNonFolderWatched := false
+	p.mu.Lock()
+	for _, in := range p.inst {
+		if in.subs <= 0 {
+			continue
+		}
+		if n, f, ok := protocol.ParseFolderScope(in.scopeKey); ok {
+			if sameGitNode(n, protocol.LocalScopeNode) {
+				folders = append(folders, f)
+			}
+			continue
+		}
+		hasNonFolderWatched = true
+	}
+	p.mu.Unlock()
+	if len(folders) > 0 {
+		if localDirWithinAny(root, folders) {
+			return true
+		}
+		if root != "" {
+			want := cleanSlashPath(root)
+			for _, f := range folders {
+				if cleanSlashPath(f) == want {
+					return true
+				}
+			}
+		}
+	}
+	return hasNonFolderWatched
 }
 
 // showsLocalFolderHolding says root is a folder of this node's within a
@@ -384,7 +453,7 @@ func (p *plugin) startAgent(ask *agentAsk) {
 		return
 	}
 	p.m.cfg.Log.Info("plugin started an agent", "plugin", p.id, "session", sid)
-	if ask.background && !p.watched() && p.m.ctx.Err() == nil {
+	if ask.background && !p.rootWatched(ask.req.Root) && p.m.ctx.Err() == nil {
 		if notifier, ok := p.m.cfg.Agents.(SessionNotifier); ok {
 			title := cmp.Or(ask.req.Name, p.id)
 			notifier.NotifySession(sid, title, fmt.Sprintf("%s started a session in the background.", p.id))

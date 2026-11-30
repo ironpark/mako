@@ -271,7 +271,7 @@ func (h *host) CommandsRunCommand(_ context.Context, req *hostapi.RunCommandRequ
 			msg = string([]rune(msg)[:240])
 		}
 		h.p.toast = msg
-		if h.p.inBackground && len(h.p.bgDispatches) > 0 && h.p.bgDispatches[len(h.p.bgDispatches)-1].body == "" {
+		if len(h.p.bgDispatches) > 0 && h.p.bgDispatches[len(h.p.bgDispatches)-1].body == "" {
 			h.p.bgDispatches[len(h.p.bgDispatches)-1].body = msg
 		}
 		return &hostapi.RunCommandResponse{}, nil

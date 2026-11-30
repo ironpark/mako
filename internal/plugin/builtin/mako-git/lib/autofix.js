@@ -177,6 +177,10 @@ export function autoFixAvailable(ctx) {
   return node === "" || node === "local";
 }
 
+export function expectedLocalBranch(rec) {
+  return String((rec && (rec.localBranch || rec.branch)) || "");
+}
+
 // isBackgroundReady says rec carries enough folder, node, branch, and PR
 // metadata for the daemon to keep watching it with no open Git panel. Records
 // saved by older versions without these fields stay panel-driven until opened.
@@ -187,7 +191,7 @@ export function isBackgroundReady(rec) {
   if (rec.autoEnabled && !rec.authorVerified) return false;
   if (!(Number(rec.prNumber) > 0)) return false;
   if (!rec.scopeKey || !isLocalScopeKey(rec.scopeKey)) return false;
-  if (!rec.root || !rec.branch) return false;
+  if (!rec.root || !expectedLocalBranch(rec)) return false;
   return autoFixAvailable({ node: rec.node });
 }
 
@@ -219,6 +223,8 @@ export function defaultAutoFix(prNumber = 0) {
     folder: "",
     root: "",
     branch: "",
+    localBranch: "",
+    prHead: "",
     projectId: "",
     forge: "",
     prTitle: "",
@@ -279,6 +285,7 @@ export function defaultAutoFix(prNumber = 0) {
     lastDispatchAt: 0,
     lastCheckAt: 0,
     forgeErrors: 0,
+    notRepoStrikes: 0,
     nextCheckAt: 0,
     lastBgCheckAt: 0,
     lastBgResult: "",
@@ -301,6 +308,8 @@ export function normalizeAutoFix(raw, prNumber = 0) {
     folder: String(raw.folder || ""),
     root: String(raw.root || ""),
     branch: String(raw.branch || ""),
+    localBranch: String(raw.localBranch || ""),
+    prHead: String(raw.prHead || ""),
     projectId: String(raw.projectId || ""),
     forge: String(raw.forge || ""),
     prTitle: String(raw.prTitle || ""),
@@ -345,6 +354,7 @@ export function normalizeAutoFix(raw, prNumber = 0) {
     lastDispatchAt: Number(raw.lastDispatchAt) || 0,
     lastCheckAt: Number(raw.lastCheckAt) || 0,
     forgeErrors: Math.max(0, Number(raw.forgeErrors) || 0),
+    notRepoStrikes: Math.max(0, Number(raw.notRepoStrikes) || 0),
     nextCheckAt: Number(raw.nextCheckAt) || 0,
     lastBgCheckAt: Number(raw.lastBgCheckAt) || 0,
     lastBgResult: String(raw.lastBgResult || ""),
@@ -398,7 +408,13 @@ function updateRecordMetadata(rec, s, ctx) {
   const root = normalizePath((s && s.status && s.status.root) || folder);
   set("folder", folder);
   set("root", root);
-  set("branch", (s && s.status && s.status.branch) || "");
+  const liveBranch = (s && s.status && s.status.branch) || "";
+  set("localBranch", liveBranch);
+  set("branch", liveBranch);
+  if (s && s.status && !s.status.notRepo && s.status.root && rec.notRepoStrikes) {
+    rec.notRepoStrikes = 0;
+    changed = true;
+  }
   set("projectId", (ctx && ctx.projectId) || "");
   if (s && s.forge) {
     set("forge", s.forge.forge || "");
@@ -750,13 +766,14 @@ export function enableAutoFix(rec, opts = {}) {
     rec.attempts = 0;
     rec.lastCheckAt = 0;
     rec.forgeErrors = 0;
+    rec.notRepoStrikes = 0;
     rec.nextCheckAt = 0;
     clearHold(rec);
   }
   rec.enabled = true;
   rec.autoEnabled = Boolean(opts && opts.auto);
   rec.authorVerified = !rec.autoEnabled;
-  rec.configured = true;
+  rec.configured = !rec.autoEnabled;
   if (rec.phase === "off" || rec.phase === "closed" || rec.phase === "error") setPhase(rec, "watching");
   rec.lastError = "";
 }
@@ -774,6 +791,7 @@ export function disableAutoFix(rec) {
   rec.undo = null;
   rec.hold = false;
   rec.forgeErrors = 0;
+  rec.notRepoStrikes = 0;
   rec.nextCheckAt = 0;
   setPhase(rec, "off");
 }
@@ -787,6 +805,7 @@ export function resetAutoFix(rec) {
   rec.lastCheckAt = 0;
   rec.lastDispatchAt = 0;
   rec.forgeErrors = 0;
+  rec.notRepoStrikes = 0;
   rec.nextCheckAt = 0;
   rec.inFlight = false;
   rec.sawBusy = false;
@@ -1390,7 +1409,8 @@ export async function evaluateAutoFix(s, ctx, mako, opts = {}) {
     return res;
   } finally {
     try {
-      if (JSON.stringify(rec) !== before) {
+      const shouldPersist = rec.configured || (rec.enabled && !(rec.autoEnabled && !rec.authorVerified));
+      if (JSON.stringify(rec) !== before && shouldPersist) {
         await persist(rec, mako);
         await propagateToSiblings(rec, mako);
       }
@@ -1530,7 +1550,10 @@ async function evaluate(rec, s, ctx, mako, opts = {}) {
   rec.folder = normalizePath(folder);
   rec.root = normalizePath(root);
   if (!rec.node && autoFixAvailable(ctx)) rec.node = (ctx && ctx.node) || "local";
-  if (s.status && s.status.branch) rec.branch = s.status.branch;
+  if (!background && s.status && s.status.branch) {
+    rec.localBranch = s.status.branch;
+    rec.branch = s.status.branch;
+  }
   if (ctx && ctx.projectId) rec.projectId = ctx.projectId;
   syncFromSiblings(rec);
   const sessions = await listLocalSessions(mako);
@@ -1610,32 +1633,49 @@ async function evaluate(rec, s, ctx, mako, opts = {}) {
     if (detail.fork) rec.prFork = true;
     if (detail.association) rec.prAssociation = String(detail.association);
   }
-  if (background && detail && detail.head && s.status && s.status.branch && detail.head !== s.status.branch) {
+  if (detail && detail.head) rec.prHead = detail.head;
+  const localBranch = expectedLocalBranch(rec);
+  if (background && localBranch && s.status && s.status.branch && localBranch !== s.status.branch) {
     return {
       dispatched: false,
       reason: "wrong_branch",
-      summary: `checked out ${s.status.branch} (expected ${detail.head})`,
+      summary: `checked out ${s.status.branch} (expected ${localBranch})`,
     };
   }
-  if (detail && detail.head) rec.branch = detail.head;
   const prInfo = {
     author: (detail && detail.author) || f.prAuthor || rec.prAuthor || "",
     fork: Boolean((detail && detail.fork) || f.prFork || rec.prFork),
     association: (detail && detail.association) || f.prAssociation || rec.prAssociation || "",
   };
-  const externalOrNonAuthor = isExternalOrNonAuthorPr(prInfo, (detail && detail.viewer) || "");
+  const viewer = String((detail && detail.viewer) || "").trim();
+  const confirmedExternal = isExternalOrNonAuthorPr(prInfo, viewer, { requireViewer: false });
+  const externalOrNonAuthor = isExternalOrNonAuthorPr(prInfo, viewer);
   if (!manual && externalOrNonAuthor) {
     if (rec.autoEnabled) {
-      disableAutoFix(rec);
-      rec.lastSummary = "Skipped external or non-author PR";
-      appendEvent(rec, { kind: "skipped", summary: rec.lastSummary, ok: true });
-      return { dispatched: false, reason: "external_pr", summary: rec.lastSummary };
+      if (confirmedExternal) {
+        disableAutoFix(rec);
+        rec.lastSummary = "Skipped external or non-author PR";
+        appendEvent(rec, { kind: "skipped", summary: rec.lastSummary, ok: true });
+        return { dispatched: false, reason: "external_pr", summary: rec.lastSummary };
+      }
+      // Transient unknown viewer (without confirmed fork or untrusted
+      // association): leave dispatch and background.json unarmed without
+      // marking configured = true so autofix_default can re-arm once identity
+      // recovers.
+      rec.enabled = false;
+      rec.autoEnabled = false;
+      rec.authorVerified = false;
+      rec.configured = false;
+      rec.lastCheckAt = 0;
+      setPhase(rec, "off");
+      return { dispatched: false, reason: "viewer_unknown", summary: "forge viewer unknown" };
     }
-    if (background && !rec.anyAuthor) {
+    if (background) {
       return { dispatched: false, reason: "external_pr", summary: "external or non-author PR" };
     }
   } else if (!externalOrNonAuthor && rec.autoEnabled && !rec.authorVerified) {
     rec.authorVerified = true;
+    rec.configured = true;
     wakeViews(mako, rec);
   }
   const headOid = (detail && detail.headOid) || f.runHead || "";
@@ -1680,7 +1720,7 @@ async function evaluate(rec, s, ctx, mako, opts = {}) {
 
   const pick = selectTargetSession(sessions, folder, root, ctx ? ctx.sessionId : "", rec.activeSessionId, manual, {
     allowYolo: Boolean(rec.allowYolo),
-    branch: (s.status && s.status.branch) || rec.branch || "",
+    branch: (s.status && s.status.branch) || expectedLocalBranch(rec),
   });
   if (!pick.session && pick.busy) {
     setPhase(rec, "waiting_session");
@@ -1694,9 +1734,10 @@ async function evaluate(rec, s, ctx, mako, opts = {}) {
   // the panel's branch status is read again when it is of an older one.
   let failedLogs = null;
   let run = { id: Number(f.runId || rec.runId) || 0, head: f.runHead || rec.runHead || "" };
-  if (wantCi && !sameCommit(run.head, headOid) && detail && detail.head) {
+  const remoteHead = (detail && detail.head) || rec.prHead || "";
+  if (wantCi && !sameCommit(run.head, headOid) && remoteHead) {
     try {
-      const bs = await callForge(ctx, mako, "branchStatus", { branch: detail.head });
+      const bs = await callForge(ctx, mako, "branchStatus", { branch: remoteHead });
       run = { id: Number(bs && (bs.runId || bs.runNumber)) || 0, head: (bs && bs.runHead) || "" };
       if (run.id > 0) {
         rec.runId = run.id;
@@ -1761,15 +1802,29 @@ async function evaluate(rec, s, ctx, mako, opts = {}) {
     rec.sawBusy = false;
   };
 
+  const wantLocalBranch = (s.status && s.status.branch) || expectedLocalBranch(rec);
   if (background && !manual) {
-    const live = await checkLiveBackgroundBranch(rec, mako, (detail && detail.head) || rec.branch || "");
+    const live = await checkLiveBackgroundBranch(rec, mako, wantLocalBranch);
     if (!live.ok) {
-      if (live.reason === "not_repo" || (live.reason === "git_error" && isUnavailableRepoError(live.error))) {
+      if (live.reason === "not_repo") {
+        rec.notRepoStrikes = (Number(rec.notRepoStrikes) || 0) + 1;
+        if (rec.notRepoStrikes >= 2) {
+          disableAutoFix(rec);
+          backgroundIndex.delete(recordKey(rec.scopeKey, rec.prNumber));
+        }
+        return {
+          dispatched: false,
+          reason: "not_repo",
+          summary: live.summary,
+          error: live.error,
+        };
+      }
+      if (live.reason === "git_error" && isUnavailableRepoError(live.error)) {
         disableAutoFix(rec);
         backgroundIndex.delete(recordKey(rec.scopeKey, rec.prNumber));
         return {
           dispatched: false,
-          reason: live.reason === "not_repo" ? "not_repo" : "repo_unavailable",
+          reason: "repo_unavailable",
           summary: live.summary,
           error: live.error,
         };
@@ -1822,6 +1877,7 @@ async function evaluate(rec, s, ctx, mako, opts = {}) {
       prompt,
       name: `Auto-fix PR #${f.prNumber}`,
       noYolo: !rec.allowYolo,
+      expectedBranch: wantLocalBranch,
     });
     markSent();
     const label = chosen.label || (chosen.profile ? `${chosen.agent} ${chosen.profile}` : chosen.agent);
@@ -1935,7 +1991,8 @@ async function checkLiveBackgroundBranch(rec, mako, expectedBranch = "") {
   if (!st || st.notRepo || !st.root) {
     return { ok: false, reason: "not_repo", summary: "not a git repository" };
   }
-  const want = expectedBranch || rec.branch || "";
+  rec.notRepoStrikes = 0;
+  const want = expectedBranch || expectedLocalBranch(rec);
   const curRoot = normalizePath(st.root);
   const recRoot = normalizePath(rec.root);
   const curBranch = String(st.branch || "");
@@ -1953,14 +2010,17 @@ async function checkLiveBackgroundBranch(rec, mako, expectedBranch = "") {
 async function evaluateRecordInBackground(rec, mako, opts = {}) {
   if (!isBackgroundReady(rec)) return { dispatched: false, reason: "not_ready" };
   const now = Date.now();
-  const live = await checkLiveBackgroundBranch(rec, mako, rec.branch);
+  const live = await checkLiveBackgroundBranch(rec, mako, expectedLocalBranch(rec));
   if (!live.ok) {
     if (live.reason === "not_repo") {
-      disableAutoFix(rec);
-      backgroundIndex.delete(recordKey(rec.scopeKey, rec.prNumber));
+      rec.notRepoStrikes = (Number(rec.notRepoStrikes) || 0) + 1;
+      if (rec.notRepoStrikes >= 2) {
+        disableAutoFix(rec);
+        backgroundIndex.delete(recordKey(rec.scopeKey, rec.prNumber));
+      }
       recordBackgroundOutcome(rec, now, "not_repo", live.summary || "not a git repository");
       await persist(rec, mako);
-      return { dispatched: false, reason: "not_repo" };
+      return { dispatched: false, reason: "not_repo", summary: live.summary };
     }
     if (live.reason === "git_error" && isUnavailableRepoError(live.error)) {
       disableAutoFix(rec);

@@ -1067,6 +1067,9 @@ interface types {
     /// no_yolo starts the agent with YOLO off, whatever its profile says, so
     /// that it asks the user before it acts. A plugin cannot turn YOLO on.
     no-yolo: bool,
+    /// expected_branch optionally requires root's git checkout to still be on
+    /// this local branch immediately before the agent launches.
+    expected-branch: string,
   }
 
   /// StartAgentResponse says the start was taken.
