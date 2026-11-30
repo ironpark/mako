@@ -123,27 +123,36 @@ func TestNewNodesComeIn(t *testing.T) {
 
 func foldTree(open bool) *protocol.UiNode {
 	return colTree(&protocol.UiNode{Id: "/sec", Kind: "collapsible", Text: "Stashes", Checked: open,
-		Children: []*protocol.UiNode{lineNode("/sec/one"), lineNode("/sec/two")}})
+		Children: []*protocol.UiNode{lineNode("/sec/one"), lineNode("/sec/two")}}, &protocol.UiNode{Id: "/after", Kind: "button", Text: "/after", Tap: true})
 }
 
 // A section opened folds open, and keeps folding when the plugin's update
-// that follows the click draws it anew.
+// that follows the click draws it anew: what is below it moves down a
+// little a frame, and not all the way at once.
 func TestSectionFoldsOpenAcrossAnUpdate(t *testing.T) {
-	p, cur, form := motionRig(t, foldTree(false))
+	p, cur, _ := motionRig(t, foldTree(false))
+	below := func() float64 {
+		f, ok := p.FindRole(ggui.RoleButton, "/after")
+		if !ok {
+			t.Fatal("no line below the section")
+		}
+		return f.Rect.Origin.Y
+	}
+	closed := below()
 	p.Tap("Stashes")
 	p.Frame()
-	m := form.motions["/sec#reveal"]
-	if m == nil || m.Target() != 1 {
-		t.Fatalf("the section is not opening: %+v", m)
-	}
 	p.Advance(60 * time.Millisecond)
+	p.Frame()
+	was := below()
 	update(p, cur, foldTree(true))
-	if at, moving := m.At(ggui.FrameTime()); form.motions["/sec#reveal"] != m || !moving || at <= 0 || at >= 1 {
-		t.Fatalf("the section is %v open, moving %v, after the update", at, moving)
-	}
+	now := below()
 	p.Advance(time.Second)
 	p.Frame()
-	if at, _ := m.At(ggui.FrameTime()); at != 1 {
-		t.Fatalf("the section rests %v open", at)
+	open := below()
+	if !(closed < was && was < open) {
+		t.Fatalf("below the section: %v closed, %v a moment after the click, %v open", closed, was, open)
+	}
+	if now < was || now >= open {
+		t.Fatalf("below the section: %v after the update, from %v, %v open: it started over or jumped", now, was, open)
 	}
 }
