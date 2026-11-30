@@ -76,7 +76,7 @@ type Endpoint struct {
 	TokenFile string
 	// Origins are the browser origins, with scheme (http:// or https://)
 	// and a path.Match host:port pattern, that may connect besides the
-	// endpoint's own.
+	// endpoint's own and the VS Code desktop origin (vscode-file://vscode-app).
 	Origins []string
 	// MaxConns bounds concurrent WebSocket connections across the endpoint.
 	// Zero uses defaultMaxConns.

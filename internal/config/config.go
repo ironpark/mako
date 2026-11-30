@@ -175,7 +175,7 @@ type AHP struct {
 	Listen string `json:"listen,omitempty"`
 	// Origins are the browser origins, with scheme (http:// or https://)
 	// and a path.Match host:port pattern, that may connect besides the
-	// endpoint's own.
+	// endpoint's own and the VS Code desktop origin (vscode-file://vscode-app).
 	Origins []string `json:"origins,omitempty"`
 	// Scope controls which sessions the endpoint mirrors: "local" (default)
 	// mirrors only this node's sessions; "mesh" mirrors sessions across

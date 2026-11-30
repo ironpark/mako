@@ -575,8 +575,12 @@ func TestAHPServesVSCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Shutdown(context.Background())
-	if _, err := c.Initialize(ctx, "vscode", []string{"1.0.0", "0.10.0", "0.9.0"}, []string{ahptypes.RootResourceURI}); err != nil {
+	initRes, err := c.Initialize(ctx, "vscode", []string{"1.0.0", "0.10.0", "0.9.0"}, []string{ahptypes.RootResourceURI})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if initRes.ProtocolVersion != "1.0.0" {
+		t.Fatalf("negotiated protocolVersion = %q, want %q", initRes.ProtocolVersion, "1.0.0")
 	}
 	waitFor(t, "the session listed", func() bool {
 		var res ahptypes.ListSessionsResult

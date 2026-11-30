@@ -193,10 +193,23 @@ func TestServeAuthOriginsHostRotationAndSocket(t *testing.T) {
 		t.Fatalf("?token= with header: err=%v resp=%v, want 401", err, resp)
 	}
 
-	// The VS Code ?tkn= parameter counts only when it is given once.
+	// The VS Code ?tkn= parameter counts only when it is given once, and an
+	// invalid Authorization header or bearer subprotocol must not fall back to it.
 	_, resp, err = websocket.Dial(ctx, wsURL+"?tkn="+tok1+"&tkn="+tok1, nil)
 	if err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("repeated ?tkn=: err=%v resp=%v, want 401", err, resp)
+	}
+	_, resp, err = websocket.Dial(ctx, wsURL+"?tkn="+tok1, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer wrong"}},
+	})
+	if err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("wrong Authorization with valid ?tkn=: err=%v resp=%v, want 401", err, resp)
+	}
+	_, resp, err = websocket.Dial(ctx, wsURL+"?tkn="+tok1, &websocket.DialOptions{
+		Subprotocols: []string{Subprotocol, BearerSubprotocolPrefix + "wrong"},
+	})
+	if err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("wrong subprotocol bearer with valid ?tkn=: err=%v resp=%v, want 401", err, resp)
 	}
 	cTkn, _, err := websocket.Dial(ctx, wsURL+"?tkn="+tok1, nil)
 	if err != nil {
