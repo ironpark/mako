@@ -832,3 +832,27 @@ func TestBranchHeadLookupsMatchesFullOwnerRepoNotOwnerAlone(t *testing.T) {
 		t.Fatalf("wtSameRepo matched %+v, want #202", resSame.GetItems())
 	}
 }
+
+// A run's job, as GitHub's REST API gives it, keeps its times and its
+// steps, each with its own.
+func TestGitHubJobKeepsItsStepsAndTimes(t *testing.T) {
+	var j job
+	if err := json.Unmarshal([]byte(`{"id":1,"name":"check","status":"in_progress","conclusion":null,
+		"html_url":"https://github.com/o/r/actions/runs/9/job/1",
+		"started_at":"2026-11-30T09:00:00Z","completed_at":null,
+		"steps":[
+			{"name":"Set up job","number":1,"status":"completed","conclusion":"success","started_at":"2026-11-30T09:00:00Z","completed_at":"2026-11-30T09:00:02Z"},
+			{"name":"go test ./...","number":2,"status":"in_progress","conclusion":null,"started_at":"2026-11-30T09:00:02Z","completed_at":null},
+			{"name":"staticcheck","number":3,"status":"queued","conclusion":null,"started_at":null,"completed_at":null}]}`), &j); err != nil {
+		t.Fatal(err)
+	}
+	c := j.proto()
+	if c.GetStatus() != "in_progress" || c.GetStarted().AsTime() != time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC) || c.GetCompleted() != nil {
+		t.Fatalf("job = %v", c)
+	}
+	steps := c.GetSteps()
+	if len(steps) != 3 || steps[0].GetConclusion() != "success" || steps[0].GetCompleted() == nil ||
+		steps[1].GetStatus() != "in_progress" || steps[1].GetCompleted() != nil || steps[2].GetStarted() != nil {
+		t.Fatalf("steps = %v", steps)
+	}
+}

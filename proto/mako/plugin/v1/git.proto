@@ -87,6 +87,10 @@ message GitServiceStatusResponse {
   GitWorktreeInfo worktree = 13;
   // base is the base branch as asked in the request.
   string base = 14;
+  // default_branch is the default branch of the upstream's remote, or of
+  // origin with none: where pull requests go; "" when the clone does not
+  // know it.
+  string default_branch = 15;
 }
 
 // GitFileEntry is one changed file in a work tree or commit.
@@ -368,6 +372,25 @@ message ForgeCheckEntry {
   string status = 3;
   string conclusion = 4;
   string url = 5;
+  // started and completed are a run's job's times, RFC 3339 formatted; ""
+  // until it starts or ends, or when the forge does not tell.
+  string started = 6;
+  string completed = 7;
+  // steps are a run's job's steps, in order; none for a pull request's
+  // checks.
+  repeated ForgeStepEntry steps = 8;
+}
+
+// ForgeStepEntry is a step of a run's job.
+message ForgeStepEntry {
+  string name = 1;
+  // status is queued, in_progress, or completed.
+  string status = 2;
+  // conclusion is, once completed, success, failure, skipped, and the like.
+  string conclusion = 3;
+  // started and completed are RFC 3339 formatted, "" until set.
+  string started = 4;
+  string completed = 5;
 }
 
 // ForgeCommentEntry is one comment, review, or inline diff review comment on a
@@ -469,6 +492,9 @@ message ForgeItemEntry {
   // association is a pull request's author's tie to the repository, as
   // ForgeCommentEntry.association.
   string association = 17;
+  // started is when a run started, RFC 3339 formatted; "" for the rest, or
+  // when the forge does not tell.
+  string started = 18;
 }
 
 // ForgeServiceViewRequest asks for one pull request, issue, or run in full.

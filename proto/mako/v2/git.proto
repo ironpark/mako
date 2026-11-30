@@ -28,6 +28,10 @@ message GitChanges {
   repeated string remote_branches = 10; // as "origin/name"
   string operation = 11; // one under way: merge, rebase, cherry-pick or revert
   Worktree worktree = 12; // the session worktree at path, if any (revision 46)
+  // default_branch is the default branch of the upstream's remote, or of
+  // origin with none, as its HEAD names it: where pull requests go; ""
+  // when the clone does not know it.
+  string default_branch = 13;
 }
 
 // GitStash is one stashed change.

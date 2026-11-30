@@ -379,6 +379,7 @@ func (h *host) GitStatus(ctx context.Context, req *hostapi.GitServiceStatusReque
 		RemoteBranches: slices.Clone(ch.GetRemoteBranches()),
 		Operation:      ch.GetOperation(),
 		Base:           req.GetBase(),
+		DefaultBranch:  ch.GetDefaultBranch(),
 	}
 	defer h.p.gitCache.putStatus(key, stamp, resp)
 	for _, f := range ch.GetFiles() {
@@ -715,6 +716,10 @@ const (
 	maxForgeComment      = 8 << 10
 	maxForgeCommentBytes = 256 << 10
 )
+
+// maxForgeSteps is how many of a run's job's steps a view answers with;
+// GitHub caps a job at 1000.
+const maxForgeSteps = 100
 
 // maxRunID is the largest run ID a JavaScript number holds exactly.
 const maxRunID = 1 << 53

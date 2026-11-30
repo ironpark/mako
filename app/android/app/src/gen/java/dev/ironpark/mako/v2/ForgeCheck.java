@@ -24,7 +24,9 @@ public  final class ForgeCheck extends
     status_ = "";
     conclusion_ = "";
     url_ = "";
+    steps_ = emptyProtobufList();
   }
+  private int bitField0_;
   public static final int NAME_FIELD_NUMBER = 1;
   private java.lang.String name_;
   /**
@@ -298,6 +300,274 @@ public  final class ForgeCheck extends
     checkByteStringIsUtf8(value);
     url_ = value.toStringUtf8();
 
+  }
+
+  public static final int STARTED_FIELD_NUMBER = 6;
+  private com.google.protobuf.Timestamp started_;
+  /**
+   * <pre>
+   * started and completed are a run's job's times, unset until it starts
+   * or ends, or when the forge does not tell.
+   * </pre>
+   *
+   * <code>.google.protobuf.Timestamp started = 6 [json_name = "started"];</code>
+   */
+  @java.lang.Override
+  public boolean hasStarted() {
+    return ((bitField0_ & 0x00000001) != 0);
+  }
+  /**
+   * <pre>
+   * started and completed are a run's job's times, unset until it starts
+   * or ends, or when the forge does not tell.
+   * </pre>
+   *
+   * <code>.google.protobuf.Timestamp started = 6 [json_name = "started"];</code>
+   */
+  @java.lang.Override
+  public com.google.protobuf.Timestamp getStarted() {
+    return started_ == null ? com.google.protobuf.Timestamp.getDefaultInstance() : started_;
+  }
+  /**
+   * <pre>
+   * started and completed are a run's job's times, unset until it starts
+   * or ends, or when the forge does not tell.
+   * </pre>
+   *
+   * <code>.google.protobuf.Timestamp started = 6 [json_name = "started"];</code>
+   */
+  private void setStarted(com.google.protobuf.Timestamp value) {
+    java.util.Objects.requireNonNull(value);
+    started_ = value;
+    bitField0_ |= 0x00000001;
+  }
+  /**
+   * <pre>
+   * started and completed are a run's job's times, unset until it starts
+   * or ends, or when the forge does not tell.
+   * </pre>
+   *
+   * <code>.google.protobuf.Timestamp started = 6 [json_name = "started"];</code>
+   */
+  @java.lang.SuppressWarnings("ReferenceEquality")
+  private void mergeStarted(com.google.protobuf.Timestamp value) {
+    java.util.Objects.requireNonNull(value);
+    if (started_ != null &&
+        started_ != com.google.protobuf.Timestamp.getDefaultInstance()) {
+      started_ =
+        com.google.protobuf.Timestamp.newBuilder(started_).mergeFrom(value).buildPartial();
+    } else {
+      started_ = value;
+    }
+    bitField0_ |= 0x00000001;
+  }
+  /**
+   * <pre>
+   * started and completed are a run's job's times, unset until it starts
+   * or ends, or when the forge does not tell.
+   * </pre>
+   *
+   * <code>.google.protobuf.Timestamp started = 6 [json_name = "started"];</code>
+   */
+  private void clearStarted() {
+    started_ = null;
+    bitField0_ = (bitField0_ & ~0x00000001);
+  }
+
+  public static final int COMPLETED_FIELD_NUMBER = 7;
+  private com.google.protobuf.Timestamp completed_;
+  /**
+   * <code>.google.protobuf.Timestamp completed = 7 [json_name = "completed"];</code>
+   */
+  @java.lang.Override
+  public boolean hasCompleted() {
+    return ((bitField0_ & 0x00000002) != 0);
+  }
+  /**
+   * <code>.google.protobuf.Timestamp completed = 7 [json_name = "completed"];</code>
+   */
+  @java.lang.Override
+  public com.google.protobuf.Timestamp getCompleted() {
+    return completed_ == null ? com.google.protobuf.Timestamp.getDefaultInstance() : completed_;
+  }
+  /**
+   * <code>.google.protobuf.Timestamp completed = 7 [json_name = "completed"];</code>
+   */
+  private void setCompleted(com.google.protobuf.Timestamp value) {
+    java.util.Objects.requireNonNull(value);
+    completed_ = value;
+    bitField0_ |= 0x00000002;
+  }
+  /**
+   * <code>.google.protobuf.Timestamp completed = 7 [json_name = "completed"];</code>
+   */
+  @java.lang.SuppressWarnings("ReferenceEquality")
+  private void mergeCompleted(com.google.protobuf.Timestamp value) {
+    java.util.Objects.requireNonNull(value);
+    if (completed_ != null &&
+        completed_ != com.google.protobuf.Timestamp.getDefaultInstance()) {
+      completed_ =
+        com.google.protobuf.Timestamp.newBuilder(completed_).mergeFrom(value).buildPartial();
+    } else {
+      completed_ = value;
+    }
+    bitField0_ |= 0x00000002;
+  }
+  /**
+   * <code>.google.protobuf.Timestamp completed = 7 [json_name = "completed"];</code>
+   */
+  private void clearCompleted() {
+    completed_ = null;
+    bitField0_ = (bitField0_ & ~0x00000002);
+  }
+
+  public static final int STEPS_FIELD_NUMBER = 8;
+  private com.google.protobuf.Internal.ProtobufList<dev.ironpark.mako.v2.ForgeStep> steps_;
+  /**
+   * <pre>
+   * steps are a run's job's steps, in order; none for a pull request's
+   * checks, or when the forge does not tell.
+   * </pre>
+   *
+   * <code>repeated .mako.v2.ForgeStep steps = 8 [json_name = "steps"];</code>
+   */
+  @java.lang.Override
+  public java.util.List<dev.ironpark.mako.v2.ForgeStep> getStepsList() {
+    return steps_;
+  }
+  /**
+   * <pre>
+   * steps are a run's job's steps, in order; none for a pull request's
+   * checks, or when the forge does not tell.
+   * </pre>
+   *
+   * <code>repeated .mako.v2.ForgeStep steps = 8 [json_name = "steps"];</code>
+   */
+  public java.util.List<? extends dev.ironpark.mako.v2.ForgeStepOrBuilder> 
+      getStepsOrBuilderList() {
+    return steps_;
+  }
+  /**
+   * <pre>
+   * steps are a run's job's steps, in order; none for a pull request's
+   * checks, or when the forge does not tell.
+   * </pre>
+   *
+   * <code>repeated .mako.v2.ForgeStep steps = 8 [json_name = "steps"];</code>
+   */
+  @java.lang.Override
+  public int getStepsCount() {
+    return steps_.size();
+  }
+  /**
+   * <pre>
+   * steps are a run's job's steps, in order; none for a pull request's
+   * checks, or when the forge does not tell.
+   * </pre>
+   *
+   * <code>repeated .mako.v2.ForgeStep steps = 8 [json_name = "steps"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ForgeStep getSteps(int index) {
+    return steps_.get(index);
+  }
+  /**
+   * <pre>
+   * steps are a run's job's steps, in order; none for a pull request's
+   * checks, or when the forge does not tell.
+   * </pre>
+   *
+   * <code>repeated .mako.v2.ForgeStep steps = 8 [json_name = "steps"];</code>
+   */
+  public dev.ironpark.mako.v2.ForgeStepOrBuilder getStepsOrBuilder(
+      int index) {
+    return steps_.get(index);
+  }
+  private void ensureStepsIsMutable() {
+    com.google.protobuf.Internal.ProtobufList<dev.ironpark.mako.v2.ForgeStep> tmp = steps_;
+    if (!tmp.isModifiable()) {
+      steps_ =
+          com.google.protobuf.GeneratedMessageLite.mutableCopy(tmp);
+     }
+  }
+
+  /**
+   * <pre>
+   * steps are a run's job's steps, in order; none for a pull request's
+   * checks, or when the forge does not tell.
+   * </pre>
+   *
+   * <code>repeated .mako.v2.ForgeStep steps = 8 [json_name = "steps"];</code>
+   */
+  private void setSteps(
+      int index, dev.ironpark.mako.v2.ForgeStep value) {
+    java.util.Objects.requireNonNull(value);
+    ensureStepsIsMutable();
+    steps_.set(index, value);
+  }
+  /**
+   * <pre>
+   * steps are a run's job's steps, in order; none for a pull request's
+   * checks, or when the forge does not tell.
+   * </pre>
+   *
+   * <code>repeated .mako.v2.ForgeStep steps = 8 [json_name = "steps"];</code>
+   */
+  private void addSteps(dev.ironpark.mako.v2.ForgeStep value) {
+    java.util.Objects.requireNonNull(value);
+    ensureStepsIsMutable();
+    steps_.add(value);
+  }
+  /**
+   * <pre>
+   * steps are a run's job's steps, in order; none for a pull request's
+   * checks, or when the forge does not tell.
+   * </pre>
+   *
+   * <code>repeated .mako.v2.ForgeStep steps = 8 [json_name = "steps"];</code>
+   */
+  private void addSteps(
+      int index, dev.ironpark.mako.v2.ForgeStep value) {
+    java.util.Objects.requireNonNull(value);
+    ensureStepsIsMutable();
+    steps_.add(index, value);
+  }
+  /**
+   * <pre>
+   * steps are a run's job's steps, in order; none for a pull request's
+   * checks, or when the forge does not tell.
+   * </pre>
+   *
+   * <code>repeated .mako.v2.ForgeStep steps = 8 [json_name = "steps"];</code>
+   */
+  private void addAllSteps(
+      java.lang.Iterable<? extends dev.ironpark.mako.v2.ForgeStep> values) {
+    ensureStepsIsMutable();
+    com.google.protobuf.AbstractMessageLite.addAll(
+        values, steps_);
+  }
+  /**
+   * <pre>
+   * steps are a run's job's steps, in order; none for a pull request's
+   * checks, or when the forge does not tell.
+   * </pre>
+   *
+   * <code>repeated .mako.v2.ForgeStep steps = 8 [json_name = "steps"];</code>
+   */
+  private void clearSteps() {
+    steps_ = emptyProtobufList();
+  }
+  /**
+   * <pre>
+   * steps are a run's job's steps, in order; none for a pull request's
+   * checks, or when the forge does not tell.
+   * </pre>
+   *
+   * <code>repeated .mako.v2.ForgeStep steps = 8 [json_name = "steps"];</code>
+   */
+  private void removeSteps(int index) {
+    ensureStepsIsMutable();
+    steps_.remove(index);
   }
 
   public static dev.ironpark.mako.v2.ForgeCheck parseFrom(
@@ -686,6 +956,292 @@ public  final class ForgeCheck extends
       return this;
     }
 
+    /**
+     * <pre>
+     * started and completed are a run's job's times, unset until it starts
+     * or ends, or when the forge does not tell.
+     * </pre>
+     *
+     * <code>.google.protobuf.Timestamp started = 6 [json_name = "started"];</code>
+     */
+    @java.lang.Override
+    public boolean hasStarted() {
+      return instance.hasStarted();
+    }
+    /**
+     * <pre>
+     * started and completed are a run's job's times, unset until it starts
+     * or ends, or when the forge does not tell.
+     * </pre>
+     *
+     * <code>.google.protobuf.Timestamp started = 6 [json_name = "started"];</code>
+     */
+    @java.lang.Override
+    public com.google.protobuf.Timestamp getStarted() {
+      return instance.getStarted();
+    }
+    /**
+     * <pre>
+     * started and completed are a run's job's times, unset until it starts
+     * or ends, or when the forge does not tell.
+     * </pre>
+     *
+     * <code>.google.protobuf.Timestamp started = 6 [json_name = "started"];</code>
+     */
+    public Builder setStarted(com.google.protobuf.Timestamp value) {
+      copyOnWrite();
+      instance.setStarted(value);
+      return this;
+      }
+    /**
+     * <pre>
+     * started and completed are a run's job's times, unset until it starts
+     * or ends, or when the forge does not tell.
+     * </pre>
+     *
+     * <code>.google.protobuf.Timestamp started = 6 [json_name = "started"];</code>
+     */
+    public Builder setStarted(
+        com.google.protobuf.Timestamp.Builder builderForValue) {
+      copyOnWrite();
+      instance.setStarted(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * started and completed are a run's job's times, unset until it starts
+     * or ends, or when the forge does not tell.
+     * </pre>
+     *
+     * <code>.google.protobuf.Timestamp started = 6 [json_name = "started"];</code>
+     */
+    public Builder mergeStarted(com.google.protobuf.Timestamp value) {
+      copyOnWrite();
+      instance.mergeStarted(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * started and completed are a run's job's times, unset until it starts
+     * or ends, or when the forge does not tell.
+     * </pre>
+     *
+     * <code>.google.protobuf.Timestamp started = 6 [json_name = "started"];</code>
+     */
+    public Builder clearStarted() {  copyOnWrite();
+      instance.clearStarted();
+      return this;
+    }
+
+    /**
+     * <code>.google.protobuf.Timestamp completed = 7 [json_name = "completed"];</code>
+     */
+    @java.lang.Override
+    public boolean hasCompleted() {
+      return instance.hasCompleted();
+    }
+    /**
+     * <code>.google.protobuf.Timestamp completed = 7 [json_name = "completed"];</code>
+     */
+    @java.lang.Override
+    public com.google.protobuf.Timestamp getCompleted() {
+      return instance.getCompleted();
+    }
+    /**
+     * <code>.google.protobuf.Timestamp completed = 7 [json_name = "completed"];</code>
+     */
+    public Builder setCompleted(com.google.protobuf.Timestamp value) {
+      copyOnWrite();
+      instance.setCompleted(value);
+      return this;
+      }
+    /**
+     * <code>.google.protobuf.Timestamp completed = 7 [json_name = "completed"];</code>
+     */
+    public Builder setCompleted(
+        com.google.protobuf.Timestamp.Builder builderForValue) {
+      copyOnWrite();
+      instance.setCompleted(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.google.protobuf.Timestamp completed = 7 [json_name = "completed"];</code>
+     */
+    public Builder mergeCompleted(com.google.protobuf.Timestamp value) {
+      copyOnWrite();
+      instance.mergeCompleted(value);
+      return this;
+    }
+    /**
+     * <code>.google.protobuf.Timestamp completed = 7 [json_name = "completed"];</code>
+     */
+    public Builder clearCompleted() {  copyOnWrite();
+      instance.clearCompleted();
+      return this;
+    }
+
+    /**
+     * <pre>
+     * steps are a run's job's steps, in order; none for a pull request's
+     * checks, or when the forge does not tell.
+     * </pre>
+     *
+     * <code>repeated .mako.v2.ForgeStep steps = 8 [json_name = "steps"];</code>
+     */
+    @java.lang.Override
+    public java.util.List<dev.ironpark.mako.v2.ForgeStep> getStepsList() {
+      return java.util.Collections.unmodifiableList(
+          instance.getStepsList());
+    }
+    /**
+     * <pre>
+     * steps are a run's job's steps, in order; none for a pull request's
+     * checks, or when the forge does not tell.
+     * </pre>
+     *
+     * <code>repeated .mako.v2.ForgeStep steps = 8 [json_name = "steps"];</code>
+     */
+    @java.lang.Override
+    public int getStepsCount() {
+      return instance.getStepsCount();
+    }/**
+     * <pre>
+     * steps are a run's job's steps, in order; none for a pull request's
+     * checks, or when the forge does not tell.
+     * </pre>
+     *
+     * <code>repeated .mako.v2.ForgeStep steps = 8 [json_name = "steps"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ForgeStep getSteps(int index) {
+      return instance.getSteps(index);
+    }
+    /**
+     * <pre>
+     * steps are a run's job's steps, in order; none for a pull request's
+     * checks, or when the forge does not tell.
+     * </pre>
+     *
+     * <code>repeated .mako.v2.ForgeStep steps = 8 [json_name = "steps"];</code>
+     */
+    public Builder setSteps(
+        int index, dev.ironpark.mako.v2.ForgeStep value) {
+      copyOnWrite();
+      instance.setSteps(index, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * steps are a run's job's steps, in order; none for a pull request's
+     * checks, or when the forge does not tell.
+     * </pre>
+     *
+     * <code>repeated .mako.v2.ForgeStep steps = 8 [json_name = "steps"];</code>
+     */
+    public Builder setSteps(
+        int index, dev.ironpark.mako.v2.ForgeStep.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSteps(index,
+          builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * steps are a run's job's steps, in order; none for a pull request's
+     * checks, or when the forge does not tell.
+     * </pre>
+     *
+     * <code>repeated .mako.v2.ForgeStep steps = 8 [json_name = "steps"];</code>
+     */
+    public Builder addSteps(dev.ironpark.mako.v2.ForgeStep value) {
+      copyOnWrite();
+      instance.addSteps(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * steps are a run's job's steps, in order; none for a pull request's
+     * checks, or when the forge does not tell.
+     * </pre>
+     *
+     * <code>repeated .mako.v2.ForgeStep steps = 8 [json_name = "steps"];</code>
+     */
+    public Builder addSteps(
+        int index, dev.ironpark.mako.v2.ForgeStep value) {
+      copyOnWrite();
+      instance.addSteps(index, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * steps are a run's job's steps, in order; none for a pull request's
+     * checks, or when the forge does not tell.
+     * </pre>
+     *
+     * <code>repeated .mako.v2.ForgeStep steps = 8 [json_name = "steps"];</code>
+     */
+    public Builder addSteps(
+        dev.ironpark.mako.v2.ForgeStep.Builder builderForValue) {
+      copyOnWrite();
+      instance.addSteps(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * steps are a run's job's steps, in order; none for a pull request's
+     * checks, or when the forge does not tell.
+     * </pre>
+     *
+     * <code>repeated .mako.v2.ForgeStep steps = 8 [json_name = "steps"];</code>
+     */
+    public Builder addSteps(
+        int index, dev.ironpark.mako.v2.ForgeStep.Builder builderForValue) {
+      copyOnWrite();
+      instance.addSteps(index,
+          builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * steps are a run's job's steps, in order; none for a pull request's
+     * checks, or when the forge does not tell.
+     * </pre>
+     *
+     * <code>repeated .mako.v2.ForgeStep steps = 8 [json_name = "steps"];</code>
+     */
+    public Builder addAllSteps(
+        java.lang.Iterable<? extends dev.ironpark.mako.v2.ForgeStep> values) {
+      copyOnWrite();
+      instance.addAllSteps(values);
+      return this;
+    }
+    /**
+     * <pre>
+     * steps are a run's job's steps, in order; none for a pull request's
+     * checks, or when the forge does not tell.
+     * </pre>
+     *
+     * <code>repeated .mako.v2.ForgeStep steps = 8 [json_name = "steps"];</code>
+     */
+    public Builder clearSteps() {
+      copyOnWrite();
+      instance.clearSteps();
+      return this;
+    }
+    /**
+     * <pre>
+     * steps are a run's job's steps, in order; none for a pull request's
+     * checks, or when the forge does not tell.
+     * </pre>
+     *
+     * <code>repeated .mako.v2.ForgeStep steps = 8 [json_name = "steps"];</code>
+     */
+    public Builder removeSteps(int index) {
+      copyOnWrite();
+      instance.removeSteps(index);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.ForgeCheck)
   }
   @java.lang.Override
@@ -702,15 +1258,20 @@ public  final class ForgeCheck extends
       }
       case BUILD_MESSAGE_INFO: {
           java.lang.Object[] objects = new java.lang.Object[] {
+            "bitField0_",
             "name_",
             "workflow_",
             "status_",
             "conclusion_",
             "url_",
+            "started_",
+            "completed_",
+            "steps_",
+            dev.ironpark.mako.v2.ForgeStep.class,
           };
           java.lang.String info =
-              "\u0000\u0005\u0000\u0000\u0001\u0005\u0005\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u0208\u0004\u0208\u0005\u0208";
+              "\u0000\b\u0000\u0001\u0001\b\b\u0000\u0001\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u0004\u0208\u0005\u0208\u0006\u1009\u0000\u0007\u1009\u0001\b\u001b";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

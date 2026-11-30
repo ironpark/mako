@@ -85,4 +85,65 @@ public interface ForgeCheckOrBuilder extends
    */
   com.google.protobuf.ByteString
       getUrlBytes();
+
+  /**
+   * <pre>
+   * started and completed are a run's job's times, unset until it starts
+   * or ends, or when the forge does not tell.
+   * </pre>
+   *
+   * <code>.google.protobuf.Timestamp started = 6 [json_name = "started"];</code>
+   * @return Whether the started field is set.
+   */
+  boolean hasStarted();
+  /**
+   * <pre>
+   * started and completed are a run's job's times, unset until it starts
+   * or ends, or when the forge does not tell.
+   * </pre>
+   *
+   * <code>.google.protobuf.Timestamp started = 6 [json_name = "started"];</code>
+   * @return The started.
+   */
+  com.google.protobuf.Timestamp getStarted();
+
+  /**
+   * <code>.google.protobuf.Timestamp completed = 7 [json_name = "completed"];</code>
+   * @return Whether the completed field is set.
+   */
+  boolean hasCompleted();
+  /**
+   * <code>.google.protobuf.Timestamp completed = 7 [json_name = "completed"];</code>
+   * @return The completed.
+   */
+  com.google.protobuf.Timestamp getCompleted();
+
+  /**
+   * <pre>
+   * steps are a run's job's steps, in order; none for a pull request's
+   * checks, or when the forge does not tell.
+   * </pre>
+   *
+   * <code>repeated .mako.v2.ForgeStep steps = 8 [json_name = "steps"];</code>
+   */
+  java.util.List<dev.ironpark.mako.v2.ForgeStep> 
+      getStepsList();
+  /**
+   * <pre>
+   * steps are a run's job's steps, in order; none for a pull request's
+   * checks, or when the forge does not tell.
+   * </pre>
+   *
+   * <code>repeated .mako.v2.ForgeStep steps = 8 [json_name = "steps"];</code>
+   */
+  dev.ironpark.mako.v2.ForgeStep getSteps(int index);
+  /**
+   * <pre>
+   * steps are a run's job's steps, in order; none for a pull request's
+   * checks, or when the forge does not tell.
+   * </pre>
+   *
+   * <code>repeated .mako.v2.ForgeStep steps = 8 [json_name = "steps"];</code>
+   */
+  int getStepsCount();
 }

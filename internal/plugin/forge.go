@@ -114,6 +114,7 @@ func toHostForgeItem(it *protocol.ForgeItem) *hostapi.ForgeItemEntry {
 		Event:       it.GetEvent(),
 		Fork:        it.GetFork(),
 		Association: it.GetAssociation(),
+		Started:     formatProtoTime(it.GetStarted()),
 	}
 }
 
@@ -124,7 +125,25 @@ func toHostForgeCheck(c *protocol.ForgeCheck) *hostapi.ForgeCheckEntry {
 		Status:     c.GetStatus(),
 		Conclusion: c.GetConclusion(),
 		Url:        c.GetUrl(),
+		Started:    formatProtoTime(c.GetStarted()),
+		Completed:  formatProtoTime(c.GetCompleted()),
+		Steps:      toHostForgeSteps(c.GetSteps()),
 	}
+}
+
+// toHostForgeSteps are a job's steps, the first maxForgeSteps of them.
+func toHostForgeSteps(steps []*protocol.ForgeStep) []*hostapi.ForgeStepEntry {
+	var out []*hostapi.ForgeStepEntry
+	for _, st := range steps[:min(len(steps), maxForgeSteps)] {
+		out = append(out, &hostapi.ForgeStepEntry{
+			Name:       st.GetName(),
+			Status:     st.GetStatus(),
+			Conclusion: st.GetConclusion(),
+			Started:    formatProtoTime(st.GetStarted()),
+			Completed:  formatProtoTime(st.GetCompleted()),
+		})
+	}
+	return out
 }
 
 // latestComments are the latest of comments within the bounds a

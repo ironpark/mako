@@ -98,8 +98,12 @@ type GitChanges struct {
 	RemoteBranches []string               `protobuf:"bytes,10,rep,name=remote_branches,json=remoteBranches,proto3" json:"remote_branches,omitempty"` // as "origin/name"
 	Operation      string                 `protobuf:"bytes,11,opt,name=operation,proto3" json:"operation,omitempty"`                                 // one under way: merge, rebase, cherry-pick or revert
 	Worktree       *Worktree              `protobuf:"bytes,12,opt,name=worktree,proto3" json:"worktree,omitempty"`                                   // the session worktree at path, if any (revision 46)
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// default_branch is the default branch of the upstream's remote, or of
+	// origin with none, as its HEAD names it: where pull requests go; ""
+	// when the clone does not know it.
+	DefaultBranch string `protobuf:"bytes,13,opt,name=default_branch,json=defaultBranch,proto3" json:"default_branch,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GitChanges) Reset() {
@@ -214,6 +218,13 @@ func (x *GitChanges) GetWorktree() *Worktree {
 		return x.Worktree
 	}
 	return nil
+}
+
+func (x *GitChanges) GetDefaultBranch() string {
+	if x != nil {
+		return x.DefaultBranch
+	}
+	return ""
 }
 
 // GitStash is one stashed change.
@@ -1188,7 +1199,7 @@ const file_mako_v2_git_proto_rawDesc = "" +
 	"\tGitStatus\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x12\n" +
-	"\x04base\x18\x03 \x01(\tR\x04base\"\x84\x03\n" +
+	"\x04base\x18\x03 \x01(\tR\x04base\"\xab\x03\n" +
 	"\n" +
 	"GitChanges\x12\x12\n" +
 	"\x04root\x18\x01 \x01(\tR\x04root\x12\x16\n" +
@@ -1203,7 +1214,8 @@ const file_mako_v2_git_proto_rawDesc = "" +
 	"\x0fremote_branches\x18\n" +
 	" \x03(\tR\x0eremoteBranches\x12\x1c\n" +
 	"\toperation\x18\v \x01(\tR\toperation\x12-\n" +
-	"\bworktree\x18\f \x01(\v2\x11.mako.v2.WorktreeR\bworktree\"j\n" +
+	"\bworktree\x18\f \x01(\v2\x11.mako.v2.WorktreeR\bworktree\x12%\n" +
+	"\x0edefault_branch\x18\r \x01(\tR\rdefaultBranch\"j\n" +
 	"\bGitStash\x12\x14\n" +
 	"\x05index\x18\x01 \x01(\x03R\x05index\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12.\n" +

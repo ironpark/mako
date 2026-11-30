@@ -715,6 +715,10 @@ func forgePreview(m *model, probe func() *ggui.Probe, dir string, do func(func()
 	steps = append(steps, view("pr:"+cmp.Or(os.Getenv("MAKO_PREVIEW_FORGE_PR"), "0"), "23-source-pr")...)
 	steps = append(steps, view("view:issues", "24-source-issues")...)
 	steps = append(steps, view("view:actions", "25-source-actions")...)
+	// MAKO_PREVIEW_FORGE_RUN names a run, by its ID, shown in full.
+	if run := os.Getenv("MAKO_PREVIEW_FORGE_RUN"); run != "" {
+		steps = append(steps, view("run:"+run, "29-source-run")...)
+	}
 	if more := filepath.SplitList(os.Getenv("MAKO_PREVIEW_FORGE_FOLDERS")); len(more) > 0 {
 		// The folder's menu open, the project's folders in it; another
 		// picked, and the first again.

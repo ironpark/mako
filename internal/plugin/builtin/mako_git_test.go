@@ -949,6 +949,8 @@ func TestMakoGitHTTPSAuthDialogAndRetry(t *testing.T) {
 					return "", errors.New("fatal: could not read Username for 'https://git.example.com:3000': terminal prompts disabled")
 				}
 				return "Fetched origin", nil
+			case protocol.GitOpPush:
+				return "To github.com:o/r.git\n   f3164b37aa..94c34e3dbb  main -> main\n", nil
 			default:
 				return "", nil
 			}
@@ -1020,6 +1022,16 @@ func TestMakoGitHTTPSAuthDialogAndRetry(t *testing.T) {
 		note := findByKeySuffix(n, "note-text")
 		return findByKeySuffix(n, "git-dialog") == nil && note != nil && note.GetText() == "Fetched origin"
 	})
+
+	// 3. A push is said in a line, not as git said it.
+	r.sendEvent(scope, findByKeySuffix(tree, "op-push").GetId(), protocol.UiTap, "", nil)
+	tree = w.until("the push said in a line", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		note := findByKeySuffix(n, "note-text")
+		return note != nil && note.GetText() == "Pushed main → origin/main · f3164b3..94c34e3"
+	})
+	if findByKeySuffix(tree, "note-ok") == nil || findByKeySuffix(tree, "note-div") != nil {
+		t.Fatal("a push that went well is not a checked line without a rule under it")
+	}
 
 	mu.Lock()
 	defer mu.Unlock()

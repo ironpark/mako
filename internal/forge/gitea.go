@@ -380,6 +380,7 @@ type gTask struct {
 	Status     string    `json:"status"`
 	URL        string    `json:"url"`
 	Updated    time.Time `json:"updated_at"`
+	Started    time.Time `json:"run_started_at"`
 }
 
 // proto is a pull request, or an issue, as a list shows it.
@@ -415,6 +416,7 @@ func (t gTask) proto() *protocol.ForgeItem {
 	return &protocol.ForgeItem{
 		Kind: protocol.ForgeRuns, Number: t.ID, Title: cmp.Or(t.Title, t.Name), State: status, Checks: conclusion,
 		Url: t.URL, Updated: protocol.Time(t.Updated), Head: t.HeadBranch, HeadOid: t.HeadSHA, Workflow: t.Name, Event: t.Event,
+		Started: protocol.Time(t.Started),
 	}
 }
 

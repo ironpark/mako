@@ -78,8 +78,14 @@ func (f *fakeForge) View(_ context.Context, _ plugin.GitTarget, req *protocol.Fo
 			Comments: []*protocol.ForgeComment{{Author: "rev", Body: "Split this.", Review: "CHANGES_REQUESTED"}, {Author: "rev", Body: "Off by one.", Path: "x.go", Line: 12}}}, nil
 	case protocol.ForgeRuns:
 		return &protocol.ForgeDetail{Forge: "github", Ops: []string{protocol.ForgeOpRerun, protocol.ForgeOpCancel},
-			Item:   &protocol.ForgeItem{Kind: protocol.ForgeRuns, Number: req.GetNumber(), Title: "chore: move to fswatch", Workflow: "Android", State: "completed", Checks: "failure", Head: "main"},
-			Checks: []*protocol.ForgeCheck{{Name: "build", Status: "completed", Conclusion: "failure"}}}, nil
+			Item: &protocol.ForgeItem{Kind: protocol.ForgeRuns, Number: req.GetNumber(), Title: "chore: move to fswatch", Workflow: "Android", State: "completed", Checks: "failure", Head: "main",
+				Started: protocol.Time(runStart), Updated: protocol.Time(runStart.Add(134 * time.Second))},
+			Checks: []*protocol.ForgeCheck{{Name: "build", Status: "completed", Conclusion: "failure",
+				Started: protocol.Time(runStart), Completed: protocol.Time(runStart.Add(2 * time.Minute)),
+				Steps: []*protocol.ForgeStep{
+					{Name: "Set up job", Status: "completed", Conclusion: "success", Started: protocol.Time(runStart), Completed: protocol.Time(runStart.Add(2 * time.Second))},
+					{Name: "Run tests", Status: "completed", Conclusion: "failure", Started: protocol.Time(runStart.Add(2 * time.Second)), Completed: protocol.Time(runStart.Add(2 * time.Minute))},
+				}}}}, nil
 	}
 	return &protocol.ForgeDetail{Forge: "github", Item: &protocol.ForgeItem{Kind: protocol.ForgeIssue, Number: 39, Title: "ask a side question", State: "OPEN", Url: "https://github.com/o/r/issues/39"}, Body: "Ask without interrupting."}, nil
 }
@@ -135,6 +141,9 @@ func startSourceControlRig(t *testing.T, ff *fakeForge) *testRig {
 	return r
 }
 
+// runStart is when the fake forge's run started.
+var runStart = time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
+
 func waitRun(t *testing.T, ff *fakeForge, op string) *protocol.ForgeRun {
 	t.Helper()
 	return waitRunWhere(t, ff, func(r *protocol.ForgeRun) bool { return r.GetOp() == op })
@@ -165,13 +174,16 @@ func TestSourceControlForgeTabs(t *testing.T) {
 	r := startSourceControlRig(t, ff)
 	w := r.watch(scope, "en", plugin.View{Standalone: false})
 	tree := w.until("the panel", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
-		return findByKeySuffix(n, "nav") != nil && findByKeySuffix(n, "forge-create-pr") != nil
+		return findByKeySuffix(n, "nav") != nil && findByKeySuffix(n, "forge-runs") != nil
 	})
 
-	// The forge line, with no pull request: the forge, its failed runs,
-	// and opening a pull request.
+	// The forge line, with no pull request: the forge and its failed
+	// runs; on main, the branch pull requests go into, none to open.
 	if name := findByKeySuffix(tree, "forge-name"); name == nil || name.GetText() != "github.com/o/r" {
 		t.Fatalf("forge-name = %+v", name)
+	}
+	if c := findByKeySuffix(tree, "forge-create-pr"); c != nil {
+		t.Fatalf("main offers to open a pull request: %+v", c)
 	}
 	runs := findByKeySuffix(tree, "forge-runs")
 	if label := findByKeySuffix(runs, "label"); runs == nil || !runs.GetTap() || label == nil || label.GetText() != "Failed" || label.GetTone() != "danger" {
@@ -246,8 +258,14 @@ func TestSourceControlForgeTabs(t *testing.T) {
 		return findByKeySuffix(n, "list-new-pr") != nil
 	})
 	r.showView(scope, tree, "Actions")
+	// A workflow is its icon and name, tapped to open it.
+	runRow := func(n *protocol.UiNode, name string) *protocol.UiNode {
+		return findNode(n, func(r *protocol.UiNode) bool {
+			return r.GetKind() == "row" && strings.Contains(r.GetId(), "/run-") && findByKindAndText(r, "text", name) != nil
+		})
+	}
 	tree = w.until("the runs", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
-		return findByKindAndText(n, "chip", "Android") != nil
+		return runRow(n, "Android") != nil
 	})
 	groups := 0
 	findNode(tree, func(n *protocol.UiNode) bool {
@@ -259,8 +277,8 @@ func TestSourceControlForgeTabs(t *testing.T) {
 	if groups != 1 {
 		t.Fatalf("%d run groups, want the commit's one", groups)
 	}
-	if c := findByKindAndText(tree, "chip", "Android"); c.GetTone() != "danger" || c.GetContextMenu() != "forge-run" {
-		t.Fatalf("Android chip = %+v", c)
+	if row := runRow(tree, "Android"); !row.GetTap() || row.GetContextMenu() != "forge-run" || findByKindAndText(row, "text", "Android").GetTone() != "danger" {
+		t.Fatalf("Android run = %+v", row)
 	}
 	logs := findNode(tree, func(n *protocol.UiNode) bool { return strings.HasSuffix(n.GetId(), "/logs") && n.GetKind() == "button" })
 	done = r.sendEvent(scope, logs.GetId(), protocol.UiTap, "", nil)
@@ -285,6 +303,16 @@ func TestSourceControlForgeTabs(t *testing.T) {
 		b := findByKeySuffix(n, "item-back")
 		return b != nil && b.GetText() == "Android" && findByKeySuffix(n, "act-rerun-failed") != nil
 	})
+	// It says how long it ran, its failed job's, and the job's steps.
+	if st := findByKeySuffix(tree, "state"); st == nil || st.GetText() != "Failed · 2m 14s" {
+		t.Fatalf("run state = %+v", st)
+	}
+	if findByKindAndText(tree, "text", "2m 0s") == nil || findByKindAndText(tree, "text", "Run tests") == nil || findByKindAndText(tree, "text", "1m 58s") == nil {
+		t.Fatal("the failed job's time, or its steps, are missing")
+	}
+	if findByKeySuffix(tree, "act-logs") == nil {
+		t.Fatal("a failed run's page does not lead with its logs")
+	}
 	r.sendEvent(scope, findByKeySuffix(tree, "act-rerun-failed").GetId(), protocol.UiTap, "", nil)
 	if run := waitRunWhere(t, ff, func(r *protocol.ForgeRun) bool { return r.GetOp() == protocol.ForgeOpRerun && r.GetNumber() == 9002 }); !run.GetFailed() {
 		t.Fatalf("rerun = %+v", run)

@@ -196,4 +196,28 @@ public interface GitChangesOrBuilder extends
    * @return The worktree.
    */
   dev.ironpark.mako.v2.Worktree getWorktree();
+
+  /**
+   * <pre>
+   * default_branch is the default branch of the upstream's remote, or of
+   * origin with none, as its HEAD names it: where pull requests go; ""
+   * when the clone does not know it.
+   * </pre>
+   *
+   * <code>string default_branch = 13 [json_name = "defaultBranch"];</code>
+   * @return The defaultBranch.
+   */
+  java.lang.String getDefaultBranch();
+  /**
+   * <pre>
+   * default_branch is the default branch of the upstream's remote, or of
+   * origin with none, as its HEAD names it: where pull requests go; ""
+   * when the clone does not know it.
+   * </pre>
+   *
+   * <code>string default_branch = 13 [json_name = "defaultBranch"];</code>
+   * @return The bytes for defaultBranch.
+   */
+  com.google.protobuf.ByteString
+      getDefaultBranchBytes();
 }
