@@ -113,11 +113,18 @@ func (d *fakeDaemon) lastDelta(t *testing.T) *protocol.WorkspaceState {
 	return d.given[len(d.given)-1].GetState()
 }
 
+// inheritedMakoHome is the configuration directory the test process was
+// started with, as from a shell inside a mako session.
+var inheritedMakoHome = os.Getenv("MAKO_HOME")
+
 // windowOn is a window whose daemon is d, set up, and prep run on the
 // model before it is.
 func windowOn(t *testing.T, d *fakeDaemon, prep ...func(*model)) (*model, *ggui.Probe) {
 	t.Helper()
-	if os.Getenv("MAKO_HOME") == "" || !filepath.IsAbs(os.Getenv("MAKO_HOME")) {
+	// A test that set its own configuration directory keeps it, and the
+	// windows of one test share one; otherwise, and never the one this
+	// process started with, which is the user's own.
+	if home := os.Getenv("MAKO_HOME"); home == "" || home == inheritedMakoHome || !filepath.IsAbs(home) {
 		t.Setenv("MAKO_HOME", t.TempDir())
 	}
 	m := newModel(config.Default(), "")
