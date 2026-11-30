@@ -729,6 +729,23 @@ func TestWasmInspectorExamplePlugin(t *testing.T) {
 	detW.until("wasm detail tab in Korean", func(n *protocol.UiNode) bool {
 		return findByKind(n, "table") != nil && hasText(n, "9973") && hasText(n, "실행 기록")
 	})
+
+	// History keeps the latest 8 runs; runs past that must keep unique
+	// numbers, or the detail table's row keys collide and every render fails.
+	for range 10 {
+		if _, err := m.Event(ctx, &protocol.BlockEvent{
+			Block: "plugin:wasm-inspector/panel", Node: runBtn.GetId(), Kind: protocol.UiTap,
+		}); err != nil {
+			t.Fatalf("repeat runCompute tap: %v", err)
+		}
+	}
+	detW2 := watchViewForTest(t, ctx, m, "plugin:wasm-inspector/detail", "", "en", View{
+		Instance: "run-1",
+		Params:   openRes.GetOpen()[0].GetParams(),
+	})
+	detW2.until("wasm detail tab after 11 runs", func(n *protocol.UiNode) bool {
+		return findByKind(n, "table") != nil && hasText(n, "#11") && hasText(n, "#4")
+	})
 }
 
 // TestAgentMapExamplePlugin verifies examples/plugins/agent-map end-to-end:

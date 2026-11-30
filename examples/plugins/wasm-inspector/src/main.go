@@ -169,8 +169,14 @@ func runCompute(limit int) runRecord {
 		}
 	}
 	digest := hex.EncodeToString(h.Sum(nil))
+	// Number from the last run, not the history length: history keeps only
+	// the latest 8, so len+1 would hand out the same number forever.
+	next := 1
+	if n := len(st.Runs); n > 0 {
+		next = st.Runs[n-1].Run + 1
+	}
 	rec := runRecord{
-		Run:          len(st.Runs) + 1,
+		Run:          next,
 		Limit:        limit,
 		PrimeCount:   count,
 		LargestPrime: largest,
@@ -212,10 +218,22 @@ func loadPersistedState() {
 			if saved.Limit >= 1000 && saved.Limit <= 50000 {
 				st.Limit = saved.Limit
 			}
-			st.Runs = saved.Runs
+			st.Runs = renumberRuns(saved.Runs)
 			st.LastMsg = saved.LastMsg
 		}
 	}
+}
+
+// renumberRuns keeps run numbers strictly increasing. Older builds numbered
+// runs by history length and saved duplicates (two "#9"s), which collide as
+// row keys and fail every render.
+func renumberRuns(runs []runRecord) []runRecord {
+	for i := 1; i < len(runs); i++ {
+		if runs[i].Run <= runs[i-1].Run {
+			runs[i].Run = runs[i-1].Run + 1
+		}
+	}
+	return runs
 }
 
 func openDetailTab(rec *runRecord, locale string) {
