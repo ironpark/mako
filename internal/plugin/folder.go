@@ -187,7 +187,8 @@ func readVersionFS(fsys fs.FS, id, print string, bundled bool) (*version, error)
 	}
 	total := 0
 	err = walkPluginFS(fsys, func(name string, fi fs.FileInfo) error {
-		if path.Ext(name) != ".js" || !entryPath.MatchString(name) {
+		ext := path.Ext(name)
+		if (ext != ".js" && ext != ".ts") || strings.HasSuffix(name, ".d.ts") || !entryPath.MatchString(name) {
 			return nil
 		}
 		if len(v.src) >= maxModules {
@@ -232,6 +233,35 @@ func readVersionFS(fsys fs.FS, id, print string, bundled bool) (*version, error)
 // QuickJS's sequential LoadModule pass.
 var staticImportRE = regexp.MustCompile(`(?s)(?:^|[;\n])[ \t]*(?:import|export)\s+(?:[^'";]*?\s+from\s+)?["'](\.\.?/[^"']+)["']`)
 
+// resolvePluginModule resolves an imported module specifier against a plugin's
+// in-memory source map. In addition to exact matches, it supports TypeScript
+// ESM import conventions (e.g. "./helper.js" -> "helper.ts") and extensionless
+// imports ("./helper" -> "helper.js", "helper.ts", "helper/index.js",
+// "helper/index.ts").
+func resolvePluginModule(src map[string]string, name string) (actualName, code string, ok bool) {
+	clean := path.Clean(strings.TrimPrefix(name, "./"))
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") {
+		return "", "", false
+	}
+	if code, ok := src[clean]; ok {
+		return clean, code, true
+	}
+	if strings.HasSuffix(clean, ".js") {
+		tsName := strings.TrimSuffix(clean, ".js") + ".ts"
+		if code, ok := src[tsName]; ok {
+			return tsName, code, true
+		}
+	}
+	if path.Ext(clean) == "" {
+		for _, cand := range []string{clean + ".js", clean + ".ts", clean + "/index.js", clean + "/index.ts"} {
+			if code, ok := src[cand]; ok {
+				return cand, code, true
+			}
+		}
+	}
+	return "", "", false
+}
+
 func topoOrderModules(src map[string]string, sorted []string) []string {
 	if len(sorted) <= 1 {
 		return sorted
@@ -243,9 +273,9 @@ func topoOrderModules(src map[string]string, sorted []string) []string {
 		for _, m := range matches {
 			spec := m[1]
 			target := path.Clean(path.Join(dir, spec))
-			if _, ok := src[target]; ok && target != name {
-				if !slices.Contains(deps[name], target) {
-					deps[name] = append(deps[name], target)
+			if actual, _, ok := resolvePluginModule(src, target); ok && actual != name {
+				if !slices.Contains(deps[name], actual) {
+					deps[name] = append(deps[name], actual)
 				}
 			}
 		}

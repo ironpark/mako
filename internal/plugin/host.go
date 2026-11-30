@@ -256,40 +256,37 @@ const (
 func (h *host) CommandsRunCommand(_ context.Context, req *hostapi.RunCommandRequest) (*hostapi.RunCommandResponse, error) {
 	switch req.GetId() {
 	case cmdOpenURL:
-		if !h.p.gesture {
+		if !h.p.isGesture() {
 			return nil, fmt.Errorf("%s opens a link only in answer to the user's tap or command", cmdOpenURL)
 		}
 		u, err := url.Parse(req.GetArg())
 		if err != nil || !slices.Contains([]string{"http", "https"}, u.Scheme) || u.Host == "" || u.User != nil || len(req.GetArg()) > 2048 {
 			return nil, fmt.Errorf("%s opens an http or https link, without a user in it", cmdOpenURL)
 		}
-		h.p.openURL = u.String()
+		h.p.setOpenURL(u.String())
 		return &hostapi.RunCommandResponse{}, nil
 	case cmdToast:
 		msg := strings.TrimSpace(protocol.Printable(req.GetArg()))
 		if len([]rune(msg)) > 240 {
 			msg = string([]rune(msg)[:240])
 		}
-		h.p.toast = msg
-		if len(h.p.bgDispatches) > 0 && h.p.bgDispatches[len(h.p.bgDispatches)-1].body == "" {
-			h.p.bgDispatches[len(h.p.bgDispatches)-1].body = msg
-		}
+		h.p.setToast(msg)
 		return &hostapi.RunCommandResponse{}, nil
 	case cmdCopyText:
-		if !h.p.gesture {
+		if !h.p.isGesture() {
 			return nil, fmt.Errorf("%s copies text only in answer to the user's tap or command", cmdCopyText)
 		}
 		arg := req.GetArg()
 		if len(arg) > maxCopyText || !utf8.ValidString(arg) {
 			return nil, fmt.Errorf("%s takes UTF-8 text of at most %d KiB", cmdCopyText, maxCopyText>>10)
 		}
-		h.p.copyText = arg
+		h.p.setCopyText(arg)
 		return &hostapi.RunCommandResponse{}, nil
 	case cmdOpenDiff:
-		if !h.p.gesture {
+		if !h.p.isGesture() {
 			return nil, fmt.Errorf("%s runs only in answer to the user's tap or command", cmdOpenDiff)
 		}
-		if len(h.p.intents) >= maxPluginIntents {
+		if !h.p.canQueueIntent() {
 			return nil, fmt.Errorf("at most %d window intents may be queued per gesture", maxPluginIntents)
 		}
 		var a struct {
@@ -337,7 +334,7 @@ func (h *host) CommandsRunCommand(_ context.Context, req *hostapi.RunCommandRequ
 				return nil, fmt.Errorf("%s: repo %q is not allowed", cmdOpenDiff, a.Repo)
 			}
 		}
-		h.p.intents = append(h.p.intents, &protocol.PluginOpen{
+		if err := h.p.appendIntent(&protocol.PluginOpen{
 			Kind:    "diff",
 			Node:    intentNode(a.Node),
 			Folder:  a.Folder,
@@ -352,13 +349,15 @@ func (h *host) CommandsRunCommand(_ context.Context, req *hostapi.RunCommandRequ
 			Base:    a.Base,
 			Preview: a.Preview,
 			Number:  a.Pull,
-		})
+		}); err != nil {
+			return nil, err
+		}
 		return &hostapi.RunCommandResponse{}, nil
 	case cmdOpenFile:
-		if !h.p.gesture {
+		if !h.p.isGesture() {
 			return nil, fmt.Errorf("%s runs only in answer to the user's tap or command", cmdOpenFile)
 		}
-		if len(h.p.intents) >= maxPluginIntents {
+		if !h.p.canQueueIntent() {
 			return nil, fmt.Errorf("at most %d window intents may be queued per gesture", maxPluginIntents)
 		}
 		var a struct {
@@ -380,18 +379,20 @@ func (h *host) CommandsRunCommand(_ context.Context, req *hostapi.RunCommandRequ
 		if err := h.allowIntentPath(a.Node, a.Path); err != nil {
 			return nil, fmt.Errorf("%s: %w", cmdOpenFile, err)
 		}
-		h.p.intents = append(h.p.intents, &protocol.PluginOpen{
+		if err := h.p.appendIntent(&protocol.PluginOpen{
 			Kind: "file",
 			Node: intentNode(a.Node),
 			Path: a.Path,
 			Line: a.Line,
-		})
+		}); err != nil {
+			return nil, err
+		}
 		return &hostapi.RunCommandResponse{}, nil
 	case cmdOpenForge:
-		if !h.p.gesture {
+		if !h.p.isGesture() {
 			return nil, fmt.Errorf("%s runs only in answer to the user's tap or command", cmdOpenForge)
 		}
-		if len(h.p.intents) >= maxPluginIntents {
+		if !h.p.canQueueIntent() {
 			return nil, fmt.Errorf("at most %d window intents may be queued per gesture", maxPluginIntents)
 		}
 		var a struct {
@@ -420,20 +421,22 @@ func (h *host) CommandsRunCommand(_ context.Context, req *hostapi.RunCommandRequ
 		if err := h.allowIntentPath(a.Node, a.Folder); err != nil {
 			return nil, fmt.Errorf("%s: %w", cmdOpenForge, err)
 		}
-		h.p.intents = append(h.p.intents, &protocol.PluginOpen{
+		if err := h.p.appendIntent(&protocol.PluginOpen{
 			Kind:   a.Kind,
 			Node:   intentNode(a.Node),
 			Folder: a.Folder,
 			Number: a.Number,
-		})
+		}); err != nil {
+			return nil, err
+		}
 		return &hostapi.RunCommandResponse{}, nil
 	case cmdShowRepository:
 		// The source control tab shows folder, of the project's folders,
 		// or the one it follows for "".
-		if !h.p.gesture {
+		if !h.p.isGesture() {
 			return nil, fmt.Errorf("%s runs only in answer to the user's tap or command", cmdShowRepository)
 		}
-		if len(h.p.intents) >= maxPluginIntents {
+		if !h.p.canQueueIntent() {
 			return nil, fmt.Errorf("at most %d window intents may be queued per gesture", maxPluginIntents)
 		}
 		var a struct {
@@ -448,17 +451,19 @@ func (h *host) CommandsRunCommand(_ context.Context, req *hostapi.RunCommandRequ
 				return nil, fmt.Errorf("%s: %w", cmdShowRepository, err)
 			}
 		}
-		h.p.intents = append(h.p.intents, &protocol.PluginOpen{
+		if err := h.p.appendIntent(&protocol.PluginOpen{
 			Kind:   "repo",
 			Node:   intentNode(a.Node),
 			Folder: a.Folder,
-		})
+		}); err != nil {
+			return nil, err
+		}
 		return &hostapi.RunCommandResponse{}, nil
 	case cmdCreatePullRequest:
-		if !h.p.gesture {
+		if !h.p.isGesture() {
 			return nil, fmt.Errorf("%s runs only in answer to the user's tap or command", cmdCreatePullRequest)
 		}
-		if len(h.p.intents) >= maxPluginIntents {
+		if !h.p.canQueueIntent() {
 			return nil, fmt.Errorf("at most %d window intents may be queued per gesture", maxPluginIntents)
 		}
 		var a struct {
@@ -479,17 +484,19 @@ func (h *host) CommandsRunCommand(_ context.Context, req *hostapi.RunCommandRequ
 		if err := h.allowIntentPath(a.Node, a.Folder); err != nil {
 			return nil, fmt.Errorf("%s: %w", cmdCreatePullRequest, err)
 		}
-		h.p.intents = append(h.p.intents, &protocol.PluginOpen{
+		if err := h.p.appendIntent(&protocol.PluginOpen{
 			Kind:   "create_pr",
 			Node:   intentNode(a.Node),
 			Folder: a.Folder,
-		})
+		}); err != nil {
+			return nil, err
+		}
 		return &hostapi.RunCommandResponse{}, nil
 	case cmdOpenTab:
-		if !h.p.gesture {
+		if !h.p.isGesture() {
 			return nil, fmt.Errorf("%s runs only in answer to the user's tap or command", cmdOpenTab)
 		}
-		if len(h.p.intents) >= maxPluginIntents {
+		if !h.p.canQueueIntent() {
 			return nil, fmt.Errorf("at most %d window intents may be queued per gesture", maxPluginIntents)
 		}
 		var a struct {
@@ -549,7 +556,7 @@ func (h *host) CommandsRunCommand(_ context.Context, req *hostapi.RunCommandRequ
 		if title == "" {
 			title = decl.Title
 		}
-		h.p.intents = append(h.p.intents, &protocol.PluginOpen{
+		if err := h.p.appendIntent(&protocol.PluginOpen{
 			Kind:    "tab",
 			Block:   blockName(h.p.id, decl.ID),
 			Key:     key,
@@ -558,13 +565,15 @@ func (h *host) CommandsRunCommand(_ context.Context, req *hostapi.RunCommandRequ
 			Params:  paramsStr,
 			Scope:   a.Scope,
 			Preview: a.Preview,
-		})
+		}); err != nil {
+			return nil, err
+		}
 		return &hostapi.RunCommandResponse{}, nil
 	case cmdCloseTab:
-		if !h.p.gesture {
+		if !h.p.isGesture() {
 			return nil, fmt.Errorf("%s runs only in answer to the user's tap or command", cmdCloseTab)
 		}
-		if len(h.p.intents) >= maxPluginIntents {
+		if !h.p.canQueueIntent() {
 			return nil, fmt.Errorf("at most %d window intents may be queued per gesture", maxPluginIntents)
 		}
 		var a struct {
@@ -585,17 +594,19 @@ func (h *host) CommandsRunCommand(_ context.Context, req *hostapi.RunCommandRequ
 		if err := validateInstanceID(key); err != nil {
 			return nil, fmt.Errorf("%s: %w", cmdCloseTab, err)
 		}
-		h.p.intents = append(h.p.intents, &protocol.PluginOpen{
+		if err := h.p.appendIntent(&protocol.PluginOpen{
 			Kind:  "close_tab",
 			Block: blockName(h.p.id, decl.ID),
 			Key:   key,
-		})
+		}); err != nil {
+			return nil, err
+		}
 		return &hostapi.RunCommandResponse{}, nil
 	case cmdOpenSession:
-		if !h.p.gesture {
+		if !h.p.isGesture() {
 			return nil, fmt.Errorf("%s runs only in answer to the user's tap or command", cmdOpenSession)
 		}
-		if len(h.p.intents) >= maxPluginIntents {
+		if !h.p.canQueueIntent() {
 			return nil, fmt.Errorf("at most %d window intents may be queued per gesture", maxPluginIntents)
 		}
 		if !(pluginGrants{p: h.p}).Has(hostapi.PermSessionsRead) {
@@ -643,17 +654,19 @@ func (h *host) CommandsRunCommand(_ context.Context, req *hostapi.RunCommandRequ
 		if !found {
 			return nil, fmt.Errorf("%s: unknown session %q", cmdOpenSession, sid)
 		}
-		h.p.intents = append(h.p.intents, &protocol.PluginOpen{
+		if err := h.p.appendIntent(&protocol.PluginOpen{
 			Kind: "session",
 			Key:  sid,
 			Node: intentNode(node),
-		})
+		}); err != nil {
+			return nil, err
+		}
 		return &hostapi.RunCommandResponse{}, nil
 	case cmdNewSession:
-		if !h.p.gesture {
+		if !h.p.isGesture() {
 			return nil, fmt.Errorf("%s runs only in answer to the user's tap or command", cmdNewSession)
 		}
-		if len(h.p.intents) >= maxPluginIntents {
+		if !h.p.canQueueIntent() {
 			return nil, fmt.Errorf("at most %d window intents may be queued per gesture", maxPluginIntents)
 		}
 		var a struct {
@@ -700,7 +713,7 @@ func (h *host) CommandsRunCommand(_ context.Context, req *hostapi.RunCommandRequ
 				return nil, fmt.Errorf("%s: branch, base and start are names of at most 255 bytes", cmdNewSession)
 			}
 		}
-		h.p.intents = append(h.p.intents, &protocol.PluginOpen{
+		if err := h.p.appendIntent(&protocol.PluginOpen{
 			Kind:     "new_session",
 			Node:     intentNode(a.Node),
 			Folder:   a.Folder,
@@ -710,13 +723,15 @@ func (h *host) CommandsRunCommand(_ context.Context, req *hostapi.RunCommandRequ
 			Base:     a.Base,
 			Commit:   a.Start,
 			Number:   max(a.Pull, 0),
-		})
+		}); err != nil {
+			return nil, err
+		}
 		return &hostapi.RunCommandResponse{}, nil
 	case cmdDraftMessage:
-		if !h.p.gesture {
+		if !h.p.isGesture() {
 			return nil, fmt.Errorf("%s runs only in answer to the user's tap or command", cmdDraftMessage)
 		}
-		if len(h.p.intents) >= maxPluginIntents {
+		if !h.p.canQueueIntent() {
 			return nil, fmt.Errorf("at most %d window intents may be queued per gesture", maxPluginIntents)
 		}
 		if !(pluginGrants{p: h.p}).Has(hostapi.PermSessionsWrite) {
@@ -726,7 +741,9 @@ func (h *host) CommandsRunCommand(_ context.Context, req *hostapi.RunCommandRequ
 		if strings.TrimSpace(text) == "" || len(text) > maxDraftText || !utf8.ValidString(text) {
 			return nil, fmt.Errorf("%s takes UTF-8 text of 1 byte to %d KiB", cmdDraftMessage, maxDraftText>>10)
 		}
-		h.p.intents = append(h.p.intents, &protocol.PluginOpen{Kind: "draft_message", Text: text})
+		if err := h.p.appendIntent(&protocol.PluginOpen{Kind: "draft_message", Text: text}); err != nil {
+			return nil, err
+		}
 		return &hostapi.RunCommandResponse{}, nil
 	}
 	return nil, fmt.Errorf("command %q is not one a plugin may run", req.GetId())
@@ -746,20 +763,22 @@ func (h *host) tabBlockDecl(blockID string) (BlockDecl, bool) {
 }
 
 func (h *host) activeFolder() (node, folder string, ok bool) {
-	if h.p.activeInstance == "" {
+	inst := h.p.getActiveInstance()
+	if inst == "" {
 		return "", "", false
 	}
-	_, scopeKey := splitInstanceKey(h.p.activeInstance)
+	_, scopeKey := splitInstanceKey(inst)
 	return protocol.ParseFolderScope(scopeKey)
 }
 
 // isScopeFolder says whether folder on node is one of the project's
 // folders the active folder scope offers its block, ctx.folders.
 func (h *host) isScopeFolder(node, folder string) bool {
-	if h.p.activeInstance == "" || h.p.m.cfg.ResolveScope == nil {
+	inst := h.p.getActiveInstance()
+	if inst == "" || h.p.m.cfg.ResolveScope == nil {
 		return false
 	}
-	_, scopeKey := splitInstanceKey(h.p.activeInstance)
+	_, scopeKey := splitInstanceKey(inst)
 	instNode, _, ok := protocol.ParseFolderScope(scopeKey)
 	if !ok || !sameGitNode(node, instNode) {
 		return false

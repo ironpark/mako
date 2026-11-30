@@ -307,13 +307,11 @@ func (p *plugin) deliver(ev *hostapi.SessionEvent, perm string) {
 		return
 	}
 	bg := !p.watched()
-	prevBg := p.inBackground
-	p.inBackground = bg
-	defer func() { p.inBackground = prevBg }()
-	p.bgDispatches = nil
+	prevBg := p.setInBackground(bg)
+	defer p.setInBackground(prevBg)
+	p.resetBgDispatches()
 	_, err = p.invoke("sessionEvent", false, string(b))
-	dispatches := p.bgDispatches
-	p.bgDispatches = nil
+	dispatches := p.takeBgDispatches()
 	done := p.drainEffects()
 	if err != nil {
 		p.m.cfg.Log.Debug("plugin's event handler failed", "plugin", p.id, "kind", ev.GetKind(), "err", err)

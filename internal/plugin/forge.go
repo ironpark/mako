@@ -334,7 +334,7 @@ func (h *host) ForgeRun(_ context.Context, req *hostapi.ForgeServiceRunRequest) 
 	if err != nil {
 		return nil, err
 	}
-	if !h.p.gesture {
+	if !h.p.isGesture() {
 		return nil, errors.New("forge.run runs only in answer to a user gesture")
 	}
 	op := req.GetOp()

@@ -579,13 +579,11 @@ func (p *plugin) runBackgroundTick(interval time.Duration) {
 		MaxPerTick:    maxBackgroundTickItems,
 		WatchedScopes: watchedScopes,
 	})
-	prevBg := p.inBackground
-	p.inBackground = true
-	defer func() { p.inBackground = prevBg }()
-	p.bgDispatches = nil
+	prevBg := p.setInBackground(true)
+	defer p.setInBackground(prevBg)
+	p.resetBgDispatches()
 	_, err := p.invoke("tick", false, string(payload))
-	dispatches := p.bgDispatches
-	p.bgDispatches = nil
+	dispatches := p.takeBgDispatches()
 	done := p.drainEffects()
 	if err != nil && p.m.ctx.Err() == nil {
 		p.m.cfg.Log.Debug("plugin's tick handler failed", "plugin", p.id, "err", err)

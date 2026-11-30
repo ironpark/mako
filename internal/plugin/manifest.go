@@ -130,7 +130,7 @@ var (
 	toolID     = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 	settingKey = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 	semver     = regexp.MustCompile(`^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})(-[0-9A-Za-z.-]{1,32})?$`)
-	entryPath  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*\.(js|wasm)$`)
+	entryPath  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*\.(js|ts|wasm)$`)
 	iconNameRe = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 )
 
@@ -349,11 +349,12 @@ func parseManifest(data []byte, bundled bool) (*Manifest, error) {
 	return m, nil
 }
 
-// checkEntry refuses an entry that is not a plain relative path to a .js or
-// .wasm file below the folder: no "..", no absolute path, no backslashes.
+// checkEntry refuses an entry that is not a plain relative path to a .js, .ts,
+// or .wasm file below the folder: no "..", no absolute path, no backslashes,
+// and no .d.ts declaration files.
 func checkEntry(e string) error {
-	if len(e) > 128 || !entryPath.MatchString(e) || path.Clean(e) != e || strings.Contains(e, "..") {
-		return fmt.Errorf("entry %q is not a relative path to a .js or .wasm file in the plugin's folder", e)
+	if len(e) > 128 || !entryPath.MatchString(e) || strings.HasSuffix(e, ".d.ts") || path.Clean(e) != e || strings.Contains(e, "..") {
+		return fmt.Errorf("entry %q is not a relative path to a .js, .ts, or .wasm file in the plugin's folder", e)
 	}
 	return nil
 }

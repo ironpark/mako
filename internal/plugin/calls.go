@@ -25,10 +25,10 @@ func (p *plugin) invoke(method string, gesture bool, args ...any) (string, error
 	}
 	b := newBudget(p.m.ctx, p.m.lim.CPU, p.m.lim.Wall)
 	defer b.release()
-	p.gesture = gesture
+	p.setGesture(gesture)
 	out, err := p.rt.invoke(b, method, args...)
-	p.gesture = false
-	if !p.inBackground {
+	p.setGesture(false)
+	if !p.isInBackground() {
 		p.lastUsed = time.Now()
 	}
 	err = classify(b, err)
@@ -77,10 +77,11 @@ func (p *plugin) evictInstances(keys []string) {
 // a render fails. During background calls, stale closed instances (subs == 0)
 // are skipped so background ticks never re-render unwatched panels.
 func (p *plugin) renderAll() {
+	bg := p.isInBackground()
 	p.mu.Lock()
 	keys := make([]string, 0, len(p.inst))
 	for key, in := range p.inst {
-		if p.inBackground && in.subs <= 0 {
+		if bg && in.subs <= 0 {
 			continue
 		}
 		keys = append(keys, key)
@@ -104,10 +105,11 @@ func (p *plugin) renderMatching(scopeKey string, extraKeys ...string) {
 		p.renderAll()
 		return
 	}
+	bg := p.isInBackground()
 	p.mu.Lock()
 	keys := make([]string, 0, len(p.inst))
 	for key, in := range p.inst {
-		if p.inBackground && in.subs <= 0 {
+		if bg && in.subs <= 0 {
 			continue
 		}
 		if slices.Contains(extraKeys, key) || (in.subs > 0 && (in.scopeKey == scopeKey || in.scopeKey == "")) {
@@ -139,10 +141,9 @@ func (p *plugin) render(key string) {
 	sc.Tab = tabContextFor(instID, params)
 	ctxJSON := marshalScopeContext(sc)
 	stateKey := runtimeStateKey(scopeKey, instID)
-	prevInst := p.activeInstance
-	p.activeInstance = key
+	prevInst := p.setActiveInstance(key)
 	out, err := p.invoke("render", false, blockID, stateKey, ctxJSON)
-	p.activeInstance = prevInst
+	p.setActiveInstance(prevInst)
 	var t *uiblock.Tree
 	var over *limitError
 	if err == nil {
@@ -328,10 +329,9 @@ func (p *plugin) load(in *instance) {
 	sc.Tab = tabContextFor(instID, params)
 	ctxJSON := marshalScopeContext(sc)
 	stateKey := runtimeStateKey(in.scopeKey, instID)
-	prevInst := p.activeInstance
-	p.activeInstance = in.key
+	prevInst := p.setActiveInstance(in.key)
 	_, err := p.invoke("load", false, in.id, stateKey, ctxJSON)
-	p.activeInstance = prevInst
+	p.setActiveInstance(prevInst)
 	p.updateRefresh(in)
 	if err != nil {
 		p.setErr(in.key, fmt.Errorf("load: %w", err))
@@ -416,7 +416,7 @@ func (p *plugin) afterCall(scopeKey string, extraKeys ...string) {
 			in, ok := p.inst[k]
 			watched := ok && in.subs > 0
 			p.mu.Unlock()
-			if ok && (!p.inBackground || watched) && !slices.Contains(loads, in) {
+			if ok && (!p.isInBackground() || watched) && !slices.Contains(loads, in) {
 				loads = append(loads, in)
 				extraKeys = append(extraKeys, k)
 			}

@@ -301,6 +301,7 @@ type node struct {
 	raw  string // a hole as written, braces and all
 	name bool   // a hole holds a name alone
 	run  bool   // a script only runs
+	ts   bool   // a script is TypeScript
 	nl   bool   // a script's block ended a line
 	// if's branches, the last's cond "" for else; each's iterable, item
 	// and index, its body and else; match's subject and arms; snippet's
@@ -375,7 +376,7 @@ func (p *parser) run() ([]*node, *Tag, error) {
 			nodes = append(nodes, &node{kind: "hole", text: pc.hole.Name + pc.hole.Expr, name: pc.hole.Name != "",
 				raw: p.body[pc.hole.Start:pc.hole.End]})
 		case pc.script != nil:
-			nodes = append(nodes, &node{kind: "script", text: pc.script.Code, run: pc.script.Run,
+			nodes = append(nodes, &node{kind: "script", text: pc.script.Code, run: pc.script.Run, ts: pc.script.TS,
 				nl: strings.HasSuffix(p.body[pc.script.Start:pc.script.End], "\n")})
 		default:
 			t := pc.tag

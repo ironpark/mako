@@ -285,6 +285,43 @@ slots = ["sidebar", "tab"]
 	}
 }
 
+func TestTypeScriptPluginBuildsAndOpens(t *testing.T) {
+	priv := newKey(t)
+	tsMan := `
+id = "ts-pkg"
+version = "0.1.0"
+publisher = "tester"
+api = 1
+entry = "main.ts"
+permissions = []
+
+[[contributes.block]]
+id = "main"
+title = "TS"
+icon = "code"
+slots = ["sidebar", "tab"]
+`
+	files := map[string][]byte{
+		"plugin.toml": []byte(tsMan),
+		"main.ts":     []byte(`import { msg } from "./lib/msg.js"; export default { activate(m: any) { void msg; } }`),
+		"lib/msg.ts":  []byte(`export const msg: string = "hi";`),
+	}
+	raw, pkg, err := Build(files, priv)
+	if err != nil {
+		t.Fatalf("Build ts plugin: %v", err)
+	}
+	if pkg.Manifest.Entry != "main.ts" || len(raw) == 0 {
+		t.Fatalf("unexpected built package: %+v", pkg.Manifest)
+	}
+	reopened, err := Open(raw)
+	if err != nil {
+		t.Fatalf("Open ts plugin: %v", err)
+	}
+	if reopened.Manifest.ID != "ts-pkg" || !bytes.Equal(reopened.Files["main.ts"], files["main.ts"]) {
+		t.Fatalf("reopened ts plugin mismatch")
+	}
+}
+
 // setUncompressedSize rewrites the size the central directory gives a
 // file.
 func setUncompressedSize(t *testing.T, data []byte, name string, size uint32) []byte {

@@ -6,9 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"path/filepath"
 	"strings"
 
 	"github.com/ironpark/qngg"
+	"github.com/ironpark/qngg/typescript"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
 )
@@ -34,13 +37,24 @@ const (
 // runtime.
 var hostDelay func()
 
+// Test hooks for QuickJS value leak checks and on-disk cache verification.
+var (
+	jsLeakCheck         bool
+	jsDisableBuildCache bool
+	onJSCloseErr        func(error)
+)
+
+// maxConcurrentHostCalls bounds how many async Go host calls (qngg.Async) a
+// single plugin runtime may execute in parallel via Promise.all.
+const maxConcurrentHostCalls = 16
+
 // bridgeFunc carries out a call of the Host API: the method's name and
 // its request as JSON, to the response as JSON.
 type bridgeFunc func(ctx context.Context, method string, req []byte) ([]byte, error)
 
 // pluginRuntime is the execution engine for one plugin version: either
-// QuickJS (*jsRuntime) for .js plugins or Wasmtime (*wasmRuntime) for .wasm
-// plugins. Used from the plugin's actor goroutine alone.
+// QuickJS (*jsRuntime) for .js/.ts plugins or Wasmtime (*wasmRuntime) for
+// .wasm plugins. Used from the plugin's actor goroutine alone.
 type pluginRuntime interface {
 	invoke(ctx context.Context, method string, args ...any) (string, error)
 	close()
@@ -51,7 +65,16 @@ func startPluginRuntime(ctx context.Context, v *version, lim Limits, cacheDir st
 	if v.isWasm() {
 		return startWasmRuntime(ctx, v, lim, cacheDir, bridge)
 	}
-	return startJSRuntime(ctx, v, lim, bundled, bridge)
+	return startJSRuntime(ctx, v, lim, cacheDir, bundled, bridge)
+}
+
+// jsCacheDir returns the shared on-disk cache directory for QuickJS's compiled
+// WebAssembly binary, derived from a plugin's per-ID cacheDir.
+func jsCacheDir(cacheDir string) string {
+	if cacheDir == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(cacheDir), "_qngg")
 }
 
 // jsRuntime is a plugin's runtime: one version of its code, started. It
@@ -70,12 +93,12 @@ func (e *limitError) Error() string { return e.msg }
 // startRuntime makes a runtime for a version of a non-bundled plugin and loads
 // its modules, without running activate.
 func startRuntime(ctx context.Context, v *version, lim Limits, bridge bridgeFunc) (*jsRuntime, error) {
-	return startJSRuntime(ctx, v, lim, false, bridge)
+	return startJSRuntime(ctx, v, lim, "", false, bridge)
 }
 
 // startJSRuntime makes a runtime for a version of a plugin and loads its
 // modules, without running activate.
-func startJSRuntime(ctx context.Context, v *version, lim Limits, bundled bool, bridge bridgeFunc) (_ *jsRuntime, err error) {
+func startJSRuntime(ctx context.Context, v *version, lim Limits, cacheDir string, bundled bool, bridge bridgeFunc) (_ *jsRuntime, err error) {
 	defer trapped(&err)
 	// Making the runtime and loading mako's own modules is the host's
 	// work, not the plugin's: the first runtime of a process compiles
@@ -95,7 +118,27 @@ func startJSRuntime(ctx context.Context, v *version, lim Limits, bundled bool, b
 	if hostDelay != nil {
 		hostDelay()
 	}
-	rt, err := qngg.New(qngg.Config{MemoryLimit: lim.Memory, MaxStackSize: lim.Stack})
+	rt, err := qngg.New(qngg.Config{
+		MemoryLimit:       lim.Memory,
+		MaxStackSize:      lim.Stack,
+		CacheDir:          jsCacheDir(cacheDir),
+		DisableBuildCache: jsDisableBuildCache,
+		LeakCheck:         jsLeakCheck,
+		Transform:         typescript.Transform,
+		ModuleLoader: func(_ context.Context, name string) (string, error) {
+			actualName, code, ok := resolvePluginModule(v.src, name)
+			if !ok {
+				return "", fmt.Errorf("could not load module %q: %w", name, fs.ErrNotExist)
+			}
+			// qngg passes the imported specifier (name) to Config.Transform, so
+			// when "./helper.js" or "./helper" resolves to "helper.ts", transpile
+			// it here before returning it to QuickJS.
+			if typescript.IsTypeScript(actualName) && !typescript.IsTypeScript(name) {
+				return typescript.Transform(actualName, code)
+			}
+			return code, nil
+		},
+	})
 	if err != nil {
 		return nil, fmt.Errorf("JavaScript: %w", err)
 	}
@@ -127,9 +170,14 @@ func startJSRuntime(ctx context.Context, v *version, lim Limits, bundled bool, b
 	if err := rt.Set("__makoDeclared", string(decl)); err != nil {
 		return nil, err
 	}
-	if err := rt.SetFunc("__makoCall", func(call *qngg.FunctionCall) (*qngg.Value, error) {
-		method, req := call.Arg(0).String(), call.Arg(1).String()
-		ctx := call.Context()
+	sem := make(chan struct{}, maxConcurrentHostCalls)
+	if err := rt.Set("__makoCall", qngg.Async(func(ctx context.Context, method, req string) (string, error) {
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+		defer func() { <-sem }()
 		// The host's time is not the plugin's.
 		if b, ok := ctx.(*budget); ok {
 			b.pause()
@@ -137,10 +185,10 @@ func startJSRuntime(ctx context.Context, v *version, lim Limits, bundled bool, b
 		}
 		resp, err := bridge(ctx, method, []byte(req))
 		if err != nil {
-			return nil, err
+			return "", err
 		}
-		return call.Runtime().NewString(string(resp)), nil
-	}); err != nil {
+		return string(resp), nil
+	})); err != nil {
 		return nil, err
 	}
 	if err := rt.LoadModule(ctx, hostModule, hostapi.JS); err != nil {
@@ -167,7 +215,14 @@ func startJSRuntime(ctx context.Context, v *version, lim Limits, bundled bool, b
 }
 
 func (j *jsRuntime) close() {
-	if j != nil && j.rt != nil {
+	if j == nil {
+		return
+	}
+	if j.r != nil {
+		freeQuietly(j.r)
+		j.r = nil
+	}
+	if j.rt != nil {
 		closeQuietly(j.rt)
 		j.rt = nil
 	}
@@ -185,11 +240,19 @@ func trapped(err *error) {
 	}
 }
 
+// freeQuietly frees a value on a runtime that may have trapped.
+func freeQuietly(v *qngg.Value) {
+	defer func() { _ = recover() }()
+	v.Free()
+}
+
 // closeQuietly closes a runtime that may have trapped, whose freeing may
 // trap again.
 func closeQuietly(rt *qngg.Runtime) {
 	defer func() { _ = recover() }()
-	rt.Close()
+	if err := rt.Close(); err != nil && onJSCloseErr != nil {
+		onJSCloseErr(err)
+	}
 }
 
 func firstLine(v any) string {

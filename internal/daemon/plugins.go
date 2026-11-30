@@ -16,6 +16,7 @@ import (
 	"github.com/ironpark/mako/internal/pathscope"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/plugin/builtin"
+	"github.com/ironpark/mako/internal/prompttmpl"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/testhooks"
 	"github.com/ironpark/mako/internal/transport"
@@ -86,7 +87,9 @@ func (d *Daemon) blockSource(name string) (blockSource, error) {
 // ctx ends.
 func (d *Daemon) startPlugins(ctx context.Context, dir string) (done <-chan struct{}) {
 	d.pluginsDir = filepath.Join(dir, "plugins")
-	d.store = newPluginStore(filepath.Join(dir, "plugin-data"), d.log)
+	pluginDataDir := filepath.Join(dir, "plugin-data")
+	prompttmpl.SetCacheDir(filepath.Join(pluginDataDir, ".compiled", "_qngg"))
+	d.store = newPluginStore(pluginDataDir, d.log)
 	// Plugins' secrets go in the system's keychain; a node without one
 	// keeps them in a file of each plugin's, and says so.
 	kc, why := keychain.System()

@@ -767,6 +767,14 @@ func Locals(body string) []string {
 	if err != nil {
 		return nil
 	}
+	walkNodes(nodes, func(n *node) {
+		if n.kind == "script" && n.ts {
+			if js, err := transpileTSBlock(n.text); err == nil {
+				n.text = js
+				n.ts = false
+			}
+		}
+	})
 	set := scriptNames(nodes)
 	var walk func([]*node)
 	walk = func(ns []*node) {

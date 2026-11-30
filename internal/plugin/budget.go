@@ -25,6 +25,7 @@ type budget struct {
 
 	mu           sync.Mutex
 	err          error
+	released     bool
 	left         time.Duration // the CPU time left, when paused
 	started      time.Time     // when the clock last ran on
 	wallDeadline time.Time     // when the wall timer expires
@@ -66,7 +67,7 @@ func (b *budget) pause() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.paused++
-	if b.paused == 1 && b.err == nil {
+	if b.paused == 1 && b.err == nil && !b.released {
 		b.timer.Stop()
 		b.left -= time.Since(b.started)
 	}
@@ -76,7 +77,7 @@ func (b *budget) resume() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.paused--
-	if b.paused > 0 || b.err != nil {
+	if b.paused > 0 || b.err != nil || b.released {
 		return
 	}
 	b.started = time.Now()
@@ -90,6 +91,9 @@ func (b *budget) resume() {
 
 // release lets the budget's timers go once the call is over.
 func (b *budget) release() {
+	b.mu.Lock()
+	b.released = true
+	b.mu.Unlock()
 	b.timer.Stop()
 	b.wall.Stop()
 	b.stop()

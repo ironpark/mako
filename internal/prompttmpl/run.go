@@ -8,9 +8,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ironpark/qngg"
+	"github.com/ironpark/qngg/typescript"
 )
 
 // A prompt's JavaScript runs on QuickJS in a sandbox of its own (qngg):
@@ -24,10 +26,10 @@ import (
 // put in as it is, one that is undefined or null as nothing, and any
 // other as JSON.
 
-// scriptFence is a fenced block of JavaScript, on lines of its own: its
-// info string, js or javascript, with run for one run only, its code, and
-// its closing fence.
-var scriptFence = regexp.MustCompile("(?m)^[ \t]*```[ \t]*(?:js|javascript)([ \t]+run)?[ \t]*\n((?s:.*?))^[ \t]*```[ \t]*(?:\n|$)")
+// scriptFence is a fenced block of JavaScript or TypeScript, on lines of its
+// own: its info string, js, javascript, ts, or typescript, with run for one
+// run only, its code, and its closing fence.
+var scriptFence = regexp.MustCompile("(?m)^[ \t]*```[ \t]*(js|javascript|ts|typescript)([ \t]+run)?[ \t]*\n((?s:.*?))^[ \t]*```[ \t]*(?:\n|$)")
 
 // scriptTimeout bounds how long a prompt's JavaScript runs, together.
 const scriptTimeout = 5 * time.Second
@@ -35,22 +37,137 @@ const scriptTimeout = 5 * time.Second
 // scriptMemory bounds the heap a prompt's JavaScript has, in bytes.
 const scriptMemory = 64 << 20
 
-// Script is a fenced block of JavaScript in a prompt: its bytes [Start,
-// End), fences and all, its code, and whether it runs only.
+// maxConcurrentHostCalls bounds how many async Go host calls (qngg.Async) a
+// single prompt template may run in parallel via Promise.all.
+const maxConcurrentHostCalls = 16
+
+var (
+	cacheDirMu sync.RWMutex
+	jsCacheDir string
+
+	// Test hooks for QuickJS value leak checks and on-disk cache verification.
+	jsLeakCheck         bool
+	jsDisableBuildCache bool
+	onJSCloseErr        func(error)
+)
+
+// SetCacheDir configures the shared on-disk cache directory for the compiled
+// QuickJS WebAssembly module used by prompt template runtimes.
+func SetCacheDir(dir string) {
+	cacheDirMu.Lock()
+	jsCacheDir = dir
+	cacheDirMu.Unlock()
+}
+
+func getCacheDir() string {
+	cacheDirMu.RLock()
+	dir := jsCacheDir
+	cacheDirMu.RUnlock()
+	return dir
+}
+
+func newJSRuntime() (*qngg.Runtime, error) {
+	return qngg.New(qngg.Config{
+		MemoryLimit:       scriptMemory,
+		CacheDir:          getCacheDir(),
+		DisableBuildCache: jsDisableBuildCache,
+		LeakCheck:         jsLeakCheck,
+	})
+}
+
+// Script is a fenced block of JavaScript or TypeScript in a prompt: its bytes
+// [Start, End), fences and all, its code, whether it runs only, and whether it
+// is TypeScript.
 type Script struct {
 	Start, End int
 	Code       string
 	Run        bool
+	TS         bool
 }
 
-// fences are the fenced blocks of JavaScript in body, in order, raw
-// blocks or not.
+// fences are the fenced blocks of JavaScript or TypeScript in body, in order,
+// raw blocks or not.
 func fences(body string) []Script {
 	var out []Script
 	for _, m := range scriptFence.FindAllStringSubmatchIndex(body, -1) {
-		out = append(out, Script{Start: m[0], End: m[1], Code: body[m[4]:m[5]], Run: m[2] >= 0})
+		lang := body[m[2]:m[3]]
+		out = append(out, Script{
+			Start: m[0],
+			End:   m[1],
+			Code:  body[m[6]:m[7]],
+			Run:   m[4] >= 0,
+			TS:    lang == "ts" || lang == "typescript",
+		})
 	}
 	return out
+}
+
+// transpileTSBlock compiles a TypeScript prompt block to JavaScript. Prompt
+// blocks may use top-level return or await (which the compiler wraps in an
+// async IIFE), so if direct transpilation fails due to those constructs, we
+// retry inside an async function wrapper and unwrap the resulting body.
+//
+// TypeScript emits a leading "use strict"; directive for scripts, which in
+// indirect eval prevents var/function declarations in ```ts run blocks from
+// binding on globalThis. Strip the compiler-injected directive unless the user
+// wrote one explicitly.
+func transpileTSBlock(code string) (string, error) {
+	js, err := typescript.Transform("block.ts", code)
+	if err == nil {
+		return stripInjectedUseStrict(code, js), nil
+	}
+	wrapped := "async function __mako_block__() {\n" + code + "\n}"
+	wjs, werr := typescript.Transform("block.ts", wrapped)
+	if werr != nil {
+		return "", err
+	}
+	start := strings.IndexByte(wjs, '{')
+	end := strings.LastIndexByte(wjs, '}')
+	if start < 0 || end <= start {
+		return "", err
+	}
+	return wjs[start+1 : end], nil
+}
+
+func stripInjectedUseStrict(src, js string) string {
+	trimmedSrc := strings.TrimSpace(src)
+	if strings.HasPrefix(trimmedSrc, `"use strict"`) || strings.HasPrefix(trimmedSrc, `'use strict'`) {
+		return js
+	}
+	if after, ok := strings.CutPrefix(js, "\"use strict\";\r\n"); ok {
+		return after
+	}
+	if after, ok := strings.CutPrefix(js, "\"use strict\";\n"); ok {
+		return after
+	}
+	if after, ok := strings.CutPrefix(js, "\"use strict\";"); ok {
+		return after
+	}
+	return js
+}
+
+// transpileTSScripts transpiles every TypeScript script node in document order
+// before static analysis and compilation run on the resulting JavaScript.
+func transpileTSScripts(nodes []*node) error {
+	blockNum := 0
+	var transpileErr error
+	walkNodes(nodes, func(n *node) {
+		if transpileErr != nil || n.kind != "script" {
+			return
+		}
+		blockNum++
+		if !n.ts {
+			return
+		}
+		js, err := transpileTSBlock(n.text)
+		if err != nil {
+			transpileErr = fmt.Errorf("block %d: %w", blockNum, scriptError(err))
+			return
+		}
+		n.text = js
+		n.ts = false
+	})
+	return transpileErr
 }
 
 // scriptAt is the script that i, a byte of the prompt, is in.
@@ -88,13 +205,16 @@ func (t *Template) prepare() ([]*node, *compiled, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := transpileTSScripts(nodes); err != nil {
+		return nil, nil, err
+	}
 	if exprHoles(nodes) {
-		rt, err := qngg.New(qngg.Config{MemoryLimit: scriptMemory})
+		rt, err := newJSRuntime()
 		if err != nil {
 			return nil, nil, fmt.Errorf("JavaScript: %w", err)
 		}
 		demote(rt, nodes)
-		rt.Close()
+		closeQuietly(rt)
 	}
 	comp, err := t.compile(nodes)
 	if err != nil {
@@ -229,11 +349,11 @@ func checkJS(comp *compiled) error {
 	if len(comp.checks) == 0 {
 		return nil
 	}
-	rt, err := qngg.New(qngg.Config{MemoryLimit: scriptMemory})
+	rt, err := newJSRuntime()
 	if err != nil {
 		return fmt.Errorf("JavaScript: %w", err)
 	}
-	defer rt.Close()
+	defer closeQuietly(rt)
 	for _, ch := range comp.checks {
 		var opts []qngg.EvalOption
 		if ch.await {

@@ -357,7 +357,7 @@ func (h *host) GitStatus(ctx context.Context, req *hostapi.GitServiceStatusReque
 		return nil, err
 	}
 	key := gitStatusKey{repo: cacheRepo(t), base: req.GetBase()}
-	if !req.GetFresh() && !h.p.inBackground {
+	if !req.GetFresh() && !h.p.isInBackground() {
 		if resp := h.p.gitCache.getStatus(key, h.p.watchedSince(key.repo)); resp != nil {
 			return resp, nil
 		}
@@ -477,7 +477,7 @@ func (h *host) GitWatch(_ context.Context, req *hostapi.GitServiceWatchRequest) 
 	if gh == nil {
 		return nil, ErrGitUnavailable
 	}
-	instKey := h.p.activeInstance
+	instKey := h.p.getActiveInstance()
 	if instKey == "" {
 		return nil, errors.New("git.watch must be called from a block instance")
 	}
@@ -515,7 +515,7 @@ func (h *host) GitWatch(_ context.Context, req *hostapi.GitServiceWatchRequest) 
 }
 
 func (h *host) GitUnwatch(_ context.Context, req *hostapi.GitServiceUnwatchRequest) (*hostapi.GitServiceUnwatchResponse, error) {
-	instKey := h.p.activeInstance
+	instKey := h.p.getActiveInstance()
 	if instKey == "" {
 		return nil, errors.New("git.unwatch must be called from a block instance")
 	}
@@ -555,7 +555,7 @@ func (h *host) GitRun(_ context.Context, req *hostapi.GitServiceRunRequest) (*ho
 	if gh == nil {
 		return nil, ErrGitUnavailable
 	}
-	if !h.p.gesture {
+	if !h.p.isGesture() {
 		return nil, errors.New("git.run runs only in answer to a user gesture")
 	}
 	if !h.p.gitRunRate.take() {
@@ -656,7 +656,7 @@ func (h *host) ForgeBranchStatus(ctx context.Context, req *hostapi.ForgeServiceB
 	if err != nil {
 		return nil, err
 	}
-	fb, err := callForgeBounded(ctx, h.p.forgeSem, h.p.inBackground, func(fctx context.Context) (*ForgeBranch, error) {
+	fb, err := callForgeBounded(ctx, h.p.forgeSem, h.p.isInBackground(), func(fctx context.Context) (*ForgeBranch, error) {
 		return fh.BranchStatus(fctx, t, req.GetBranch())
 	})
 	if err != nil {
@@ -739,7 +739,7 @@ func (h *host) ForgePullRequestDetail(ctx context.Context, req *hostapi.ForgeSer
 	if req.GetNumber() < 0 {
 		return nil, errors.New("pull request number must be >= 0")
 	}
-	detail, err := callForgeBounded(ctx, h.p.forgeSem, h.p.inBackground, func(fctx context.Context) (*ForgePRDetail, error) {
+	detail, err := callForgeBounded(ctx, h.p.forgeSem, h.p.isInBackground(), func(fctx context.Context) (*ForgePRDetail, error) {
 		return fh.PullRequestDetail(fctx, t, req.GetNumber())
 	})
 	if err != nil {
@@ -822,7 +822,7 @@ func (h *host) ForgeFailedLogs(ctx context.Context, req *hostapi.ForgeServiceFai
 	if maxLines > 400 {
 		maxLines = 400
 	}
-	fl, err := callForgeBounded(ctx, h.p.forgeSem, h.p.inBackground, func(fctx context.Context) (*ForgeFailedLogs, error) {
+	fl, err := callForgeBounded(ctx, h.p.forgeSem, h.p.isInBackground(), func(fctx context.Context) (*ForgeFailedLogs, error) {
 		return fh.FailedLogs(fctx, t, int64(runID), maxLines)
 	})
 	if err != nil {

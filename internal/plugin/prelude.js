@@ -17,7 +17,7 @@ for (const name of ["__makoCall", "__makoDeclared", "setTimeout", "setInterval",
 }
 
 const host = hostApi(async (method, req) =>
-  JSON.parse(bridge(method, JSON.stringify(req === undefined ? {} : req))));
+  JSON.parse(await bridge(method, JSON.stringify(req === undefined ? {} : req))));
 
 const blocks = new Map();
 // states maps blockId -> Map<scopeKey, stateObj>

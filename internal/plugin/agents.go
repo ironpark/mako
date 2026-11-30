@@ -192,7 +192,7 @@ func (h *host) MessagesSendMessage(ctx context.Context, req *hostapi.SendMessage
 			}
 		}
 	}
-	unattended := h.p.inBackground || !h.p.rootWatched(sessionRoot)
+	unattended := h.p.isInBackground() || !h.p.rootWatched(sessionRoot)
 	if inspector, ok := agents.(SessionInspector); ok {
 		if yolo, _ := inspector.SessionSecurity(req.GetSessionId()); yolo {
 			if req.GetNoYolo() {
@@ -211,7 +211,7 @@ func (h *host) MessagesSendMessage(ctx context.Context, req *hostapi.SendMessage
 		return nil, err
 	}
 	if unattended {
-		h.p.bgDispatches = append(h.p.bgDispatches, bgDispatch{sessionID: req.GetSessionId()})
+		h.p.addBgDispatch(bgDispatch{sessionID: req.GetSessionId()})
 	}
 	return &hostapi.SendMessageResponse{Id: strconv.FormatUint(id, 10)}, nil
 }
@@ -296,7 +296,7 @@ func (h *host) MessagesStartAgent(ctx context.Context, req *hostapi.StartAgentRe
 	if len(expectedBranch) > 256 || !utf8.ValidString(expectedBranch) || strings.ContainsFunc(expectedBranch, uiblock.Spoofing) {
 		return nil, errors.New("expectedBranch is invalid")
 	}
-	unattended := p.inBackground || !p.rootWatched(req.GetRoot())
+	unattended := p.isInBackground() || !p.rootWatched(req.GetRoot())
 	var minSandbox string
 	if p.bg != nil {
 		minSandbox = combineSandboxFloor(minSandbox, p.bg.minSandboxFor(req.GetRoot()))

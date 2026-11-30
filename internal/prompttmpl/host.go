@@ -150,14 +150,15 @@ type scriptBudget struct {
 	done     chan struct{}
 	deadline time.Time
 
-	mu      sync.Mutex
-	err     error
-	left    time.Duration
-	started time.Time
-	paused  int
-	timer   *time.Timer
-	wall    *time.Timer
-	stop    func() bool
+	mu       sync.Mutex
+	err      error
+	released bool
+	left     time.Duration
+	started  time.Time
+	paused   int
+	timer    *time.Timer
+	wall     *time.Timer
+	stop     func() bool
 }
 
 func newBudget(parent context.Context, cpu, wall time.Duration) *scriptBudget {
@@ -199,7 +200,7 @@ func (b *scriptBudget) pause() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.paused++
-	if b.paused == 1 && b.err == nil {
+	if b.paused == 1 && b.err == nil && !b.released {
 		b.timer.Stop()
 		b.left -= time.Since(b.started)
 	}
@@ -209,7 +210,7 @@ func (b *scriptBudget) resume() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.paused--
-	if b.paused > 0 || b.err != nil {
+	if b.paused > 0 || b.err != nil || b.released {
 		return
 	}
 	b.started = time.Now()
@@ -222,6 +223,9 @@ func (b *scriptBudget) resume() {
 }
 
 func (b *scriptBudget) release() {
+	b.mu.Lock()
+	b.released = true
+	b.mu.Unlock()
 	b.timer.Stop()
 	b.wall.Stop()
 	b.stop()
@@ -292,12 +296,12 @@ const makoPreludeJS = `const mako = (() => {
     } else if (arg && typeof arg === "object") {
       opts = arg;
     }
-    return JSON.parse(__call("agents", JSON.stringify(opts)));
+    return JSON.parse(await __call("agents", JSON.stringify(opts)));
   }
 
   async function spawn(arg0, arg1, extra) {
     const opts = normalizeSpawnOrAsk(arg0, arg1, extra);
-    return JSON.parse(__call("spawn", JSON.stringify(opts)));
+    return JSON.parse(await __call("spawn", JSON.stringify(opts)));
   }
 
   async function ask(arg0, arg1, extra) {
@@ -305,7 +309,7 @@ const makoPreludeJS = `const mako = (() => {
     if (!opts.format && opts.schema !== undefined && opts.schema !== null) {
       opts.format = "json";
     }
-    const res = JSON.parse(__call("ask", JSON.stringify(opts)));
+    const res = JSON.parse(await __call("ask", JSON.stringify(opts)));
     if (res.format === "json") {
       return JSON.parse(res.output);
     }
@@ -316,7 +320,7 @@ const makoPreludeJS = `const mako = (() => {
     if (!opts || typeof opts !== "object") {
       throw new TypeError("mako.decide expects an options object");
     }
-    return JSON.parse(__call("decide", JSON.stringify(opts)));
+    return JSON.parse(await __call("decide", JSON.stringify(opts)));
   }
 
   decide.choice = async (state, optionsOrCriteria, extra) => {
@@ -376,7 +380,7 @@ func evalPromptJS(b *scriptBudget, t *Template, program string, values, builtins
 	}
 	defer resume()
 
-	rt, err := qngg.New(qngg.Config{MemoryLimit: scriptMemory})
+	rt, err := newJSRuntime()
 	if err != nil {
 		return "", fmt.Errorf("JavaScript: %w", err)
 	}
@@ -393,21 +397,26 @@ func evalPromptJS(b *scriptBudget, t *Template, program string, values, builtins
 			return "", err
 		}
 	}
-	if err := rt.SetFunc("__makoCall", func(call *qngg.FunctionCall) (*qngg.Value, error) {
-		op := call.Arg(0).String()
-		raw := call.Arg(1).String()
+	sem := make(chan struct{}, maxConcurrentHostCalls)
+	if err := rt.Set("__makoCall", qngg.Async(func(ctx context.Context, op, raw string) (string, error) {
 		if host == nil {
-			return nil, fmt.Errorf("mako.%s requires an active Mako session", op)
+			return "", fmt.Errorf("mako.%s requires an active Mako session", op)
 		}
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+		defer func() { <-sem }()
 		b.pause()
 		defer b.resume()
 
-		out, callErr := dispatchHostCall(b, host, op, []byte(raw))
+		out, callErr := dispatchHostCall(ctx, host, op, []byte(raw))
 		if callErr != nil {
-			return nil, callErr
+			return "", callErr
 		}
-		return call.Runtime().NewString(string(out)), nil
-	}); err != nil {
+		return string(out), nil
+	})); err != nil {
 		return "", err
 	}
 
@@ -501,5 +510,7 @@ func trappedScript(err *error) {
 
 func closeQuietly(rt *qngg.Runtime) {
 	defer func() { _ = recover() }()
-	rt.Close()
+	if err := rt.Close(); err != nil && onJSCloseErr != nil {
+		onJSCloseErr(err)
+	}
 }

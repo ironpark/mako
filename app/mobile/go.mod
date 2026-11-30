@@ -42,6 +42,7 @@ require (
 	github.com/huin/goupnp v1.3.0 // indirect
 	github.com/ipfs/go-cid v0.6.2 // indirect
 	github.com/ironpark/acp-go v0.8.0 // indirect
+	github.com/ironpark/exits v0.1.0 // indirect
 	github.com/ironpark/fswatch v0.4.2 // indirect
 	github.com/ironpark/gostty v0.0.0-20261108124048-de82fbcca291 // indirect
 	github.com/ironpark/qngg v0.1.0 // indirect
@@ -117,6 +118,7 @@ require (
 	github.com/xanzy/ssh-agent v0.3.3 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
 	github.com/zalando/go-keyring v0.2.8 // indirect
+	github.com/zeebo/xxh3 v1.1.0 // indirect
 	go.uber.org/dig v1.19.0 // indirect
 	go.uber.org/fx v1.24.0 // indirect
 	go.uber.org/mock v0.6.0 // indirect

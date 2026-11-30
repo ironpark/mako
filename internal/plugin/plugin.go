@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"path/filepath"
 	"slices"
@@ -106,6 +107,10 @@ type plugin struct {
 	renderFailures int
 	lastUsed       time.Time
 	lastBgTick     time.Time
+
+	// effectMu guards the active call context flags and per-call effects so
+	// concurrent async host calls (qngg.Async) read and update them safely.
+	effectMu       sync.Mutex
 	inBackground   bool
 	bgDispatches   []bgDispatch
 	gesture        bool                   // the call under way answers the user
@@ -402,8 +407,106 @@ func (p *plugin) current() *version {
 	return p.v
 }
 
+func (p *plugin) isGesture() bool {
+	p.effectMu.Lock()
+	defer p.effectMu.Unlock()
+	return p.gesture
+}
+
+func (p *plugin) setGesture(v bool) {
+	p.effectMu.Lock()
+	p.gesture = v
+	p.effectMu.Unlock()
+}
+
+func (p *plugin) isInBackground() bool {
+	p.effectMu.Lock()
+	defer p.effectMu.Unlock()
+	return p.inBackground
+}
+
+func (p *plugin) setInBackground(v bool) bool {
+	p.effectMu.Lock()
+	prev := p.inBackground
+	p.inBackground = v
+	p.effectMu.Unlock()
+	return prev
+}
+
+func (p *plugin) getActiveInstance() string {
+	p.effectMu.Lock()
+	defer p.effectMu.Unlock()
+	return p.activeInstance
+}
+
+func (p *plugin) setActiveInstance(key string) string {
+	p.effectMu.Lock()
+	prev := p.activeInstance
+	p.activeInstance = key
+	p.effectMu.Unlock()
+	return prev
+}
+
+func (p *plugin) setOpenURL(u string) {
+	p.effectMu.Lock()
+	p.openURL = u
+	p.effectMu.Unlock()
+}
+
+func (p *plugin) setToast(msg string) {
+	p.effectMu.Lock()
+	p.toast = msg
+	if len(p.bgDispatches) > 0 && p.bgDispatches[len(p.bgDispatches)-1].body == "" {
+		p.bgDispatches[len(p.bgDispatches)-1].body = msg
+	}
+	p.effectMu.Unlock()
+}
+
+func (p *plugin) setCopyText(text string) {
+	p.effectMu.Lock()
+	p.copyText = text
+	p.effectMu.Unlock()
+}
+
+func (p *plugin) canQueueIntent() bool {
+	p.effectMu.Lock()
+	defer p.effectMu.Unlock()
+	return len(p.intents) < maxPluginIntents
+}
+
+func (p *plugin) appendIntent(intent *protocol.PluginOpen) error {
+	p.effectMu.Lock()
+	defer p.effectMu.Unlock()
+	if len(p.intents) >= maxPluginIntents {
+		return fmt.Errorf("at most %d window intents may be queued per gesture", maxPluginIntents)
+	}
+	p.intents = append(p.intents, intent)
+	return nil
+}
+
+func (p *plugin) addBgDispatch(d bgDispatch) {
+	p.effectMu.Lock()
+	p.bgDispatches = append(p.bgDispatches, d)
+	p.effectMu.Unlock()
+}
+
+func (p *plugin) takeBgDispatches() []bgDispatch {
+	p.effectMu.Lock()
+	dispatches := p.bgDispatches
+	p.bgDispatches = nil
+	p.effectMu.Unlock()
+	return dispatches
+}
+
+func (p *plugin) resetBgDispatches() {
+	p.effectMu.Lock()
+	p.bgDispatches = nil
+	p.effectMu.Unlock()
+}
+
 // drainEffects returns and clears the gesture effects queued during a call.
 func (p *plugin) drainEffects() *protocol.PluginDone {
+	p.effectMu.Lock()
 	done := &protocol.PluginDone{
 		OpenUrl:  p.openURL,
 		Toast:    p.toast,
@@ -411,6 +514,7 @@ func (p *plugin) drainEffects() *protocol.PluginDone {
 		Open:     p.intents,
 	}
 	p.openURL, p.toast, p.copyText, p.intents = "", "", "", nil
+	p.effectMu.Unlock()
 	return done
 }
 

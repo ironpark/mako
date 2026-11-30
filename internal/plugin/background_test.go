@@ -316,7 +316,7 @@ func TestSyncBackgroundRejectsUnopenedAndPrunesDisallowedScopes(t *testing.T) {
 	}
 	b := newBudget(context.Background(), DefaultLimits.CPU, DefaultLimits.Wall)
 	defer b.release()
-	rt, err := startJSRuntime(b, v, DefaultLimits, true, p.bridge)
+	rt, err := startJSRuntime(b, v, DefaultLimits, "", true, p.bridge)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -656,7 +656,7 @@ func TestSyncBackgroundAndRestandClearScheduleWhenDisabled(t *testing.T) {
 	p.v = v
 	b := newBudget(context.Background(), DefaultLimits.CPU, DefaultLimits.Wall)
 	defer b.release()
-	rt, err := startJSRuntime(b, v, DefaultLimits, true, p.bridge)
+	rt, err := startJSRuntime(b, v, DefaultLimits, "", true, p.bridge)
 	if err != nil {
 		t.Fatal(err)
 	}

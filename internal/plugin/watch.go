@@ -300,9 +300,8 @@ func (m *Manager) Event(ctx context.Context, ev *protocol.BlockEvent) (*protocol
 		if err := p.ensure(); err != nil {
 			return err
 		}
-		prevInst := p.activeInstance
-		p.activeInstance = key
-		defer func() { p.activeInstance = prevInst }()
+		prevInst := p.setActiveInstance(key)
+		defer p.setActiveInstance(prevInst)
 		_, err := p.invoke("event", true, block, stateKey, ctxJSON, name, args, string(valsJSON))
 		done = p.drainEffects()
 		p.setErr(key, err)
