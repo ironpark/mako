@@ -35,9 +35,10 @@ func TestChatSwitchKeepsLiveSessionAndComposer(t *testing.T) {
 	cfg.P2P.Listen = "127.0.0.1:0"
 	cfg.Discovery = config.Discovery{}
 	cfg.Agents = map[string]agentspec.Agent{"claude": {Command: []string{"/bin/sh", "-c", `exec 3>>"$TEST_LOG_PATH"; exec cat`}, Env: map[string]string{"CLAUDE_CONFIG_DIR": logs, "TEST_LOG_PATH": path}}}
-	if err := savePrefs(prefs{DaemonMode: "embedded", Language: "en"}.normalized()); err != nil {
+	if err := savePrefs(prefs{DaemonMode: "auto", Language: "en"}.normalized()); err != nil {
 		t.Fatal(err)
 	}
+	useTestDaemon(t, cfg)
 	m := newModel(cfg, "")
 	ctx, cancel := context.WithCancel(t.Context())
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1100, 760))

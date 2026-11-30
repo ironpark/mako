@@ -35,11 +35,18 @@ app:
 	@mkdir -p bin
 	sed -E '$(if $(APP_VERSION),s/^version = ".*"/version = "$(APP_VERSION)"/)' ggui.toml > bin/ggui.toml
 	$(GGUI) build --target macos --config bin/ggui.toml --out bin --ldflags "$(LDFLAGS)" ./cmd/mako-gui
+	go build -ldflags "$(LDFLAGS)" -o bin/mako.app/Contents/MacOS/makod ./cmd/makod
+	@if command -v codesign >/dev/null 2>&1; then \
+		codesign --force --sign - bin/mako.app/Contents/MacOS/makod && \
+		codesign --force --sign - --deep bin/mako.app; \
+	fi
 
 # dev runs the desktop app with the ggui command, rebuilding and restarting
-# it whenever its code changes.
+# it whenever its code changes. Builds makod first so auto mode finds it.
 dev:
-	$(GGUI) dev ./cmd/mako-gui
+	@mkdir -p bin
+	go build -ldflags "$(LDFLAGS)" -o bin/makod$(EXE) ./cmd/makod
+	PATH="$(CURDIR)/bin:$$PATH" $(GGUI) dev ./cmd/mako-gui
 
 test:
 	go test ./...

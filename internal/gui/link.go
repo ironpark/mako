@@ -401,9 +401,7 @@ func (m *model) setLink(embedAddr string) {
 // poll fetches the mesh view on a worker and publishes it on the UI thread.
 func (m *model) poll(ctx context.Context) {
 	var logs []string
-	if m.embedded.running() {
-		logs = m.embedded.logs.snapshot()
-	} else if isDefaultDaemonSocket(m.externalAddr()) {
+	if isDefaultDaemonSocket(m.externalAddr()) {
 		if logPath, err := daemonctl.LogPath(""); err == nil {
 			logs, _ = daemonctl.TailLog(logPath, 400)
 		}
@@ -414,7 +412,7 @@ func (m *model) poll(ctx context.Context) {
 	}
 	fail := func(err error) {
 		m.post(func() {
-			m.fallbackToEmbedded(err, func() { m.Conn.Set(connState{Err: err.Error()}) })
+			m.recoverLocalDaemon(err, func() { m.Conn.Set(connState{Err: err.Error()}) })
 		})
 	}
 	gen := m.link.generation()
@@ -424,7 +422,7 @@ func (m *model) poll(ctx context.Context) {
 			if m.link.generation() != gen {
 				return
 			}
-			m.fallbackToEmbedded(err, func() { m.Conn.Set(connState{Err: err.Error()}) })
+			m.recoverLocalDaemon(err, func() { m.Conn.Set(connState{Err: err.Error()}) })
 		})
 		return
 	}

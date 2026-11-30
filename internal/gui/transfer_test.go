@@ -29,9 +29,10 @@ func daemonApp(t *testing.T) (*model, *ggui.Probe) {
 	cfg.Discovery = config.Discovery{}
 	// An agent no driver knows, for a session that is not the shell.
 	cfg.Agents = map[string]agentspec.Agent{"sleeper": {Command: []string{"sh", "-c", "sleep 600"}}}
-	if err := savePrefs(prefs{DaemonMode: "embedded", Language: "en"}.normalized()); err != nil {
+	if err := savePrefs(prefs{DaemonMode: "auto", Language: "en"}.normalized()); err != nil {
 		t.Fatal(err)
 	}
+	useTestDaemon(t, cfg)
 	m := newModel(cfg, "")
 	ctx, cancel := context.WithCancel(context.Background())
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1200, 800))

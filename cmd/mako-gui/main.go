@@ -5,19 +5,13 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"log/slog"
 	"net/http"
 	_ "net/http/pprof"
 	"os"
-	"os/signal"
 	"runtime/debug"
 	"sync"
-	"syscall"
 
-	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/ahp"
 	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/daemon"
 	"github.com/ironpark/mako/internal/gui"
 	"github.com/ironpark/mako/internal/shellenv"
 )
@@ -27,18 +21,8 @@ import (
 const memoryLimit = 192 << 20
 
 func main() {
-	// The app's own daemon runs this program as its agents' hook.
-	if daemon.HookMain() {
-		return
-	}
-	// Auto mode spawns `<mako-gui> daemon` in a detached OS session so local
-	// and SSH sessions keep running uninterrupted when the desktop app quits.
-	if len(os.Args) > 1 && os.Args[1] == gui.DaemonSubcommand {
-		runDaemon()
-		return
-	}
-	// Opened from the Finder or a desktop's menu, the app and the daemon
-	// in it take the login shell's PATH, to find the agents it runs.
+	// Opened from the Finder or a desktop's menu, the app takes the login
+	// shell's PATH so it can locate makod and user tools.
 	shellenv.Load()
 	keepCrashes()
 
@@ -98,41 +82,4 @@ func main() {
 		exitWith(err)
 	}
 	stop()
-}
-
-func runDaemon() {
-	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	dirLock, err := daemon.LockDir("")
-	if err != nil {
-		log.Error("daemon stopped", "err", err)
-		os.Exit(1)
-	}
-	defer dirLock.Release()
-
-	shellenv.Load()
-	agent.SanitizeProcessEnv()
-
-	cfg, err := config.Load()
-	if err != nil {
-		log.Error("load config", "err", err)
-		os.Exit(1)
-	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	d := daemon.New(cfg, log)
-	d.HoldLock(dirLock)
-	d.SetAHP(func(ctx context.Context, c daemon.AHPRunConfig) {
-		ahp.ServeDaemon(ctx, ahp.DaemonOptions{
-			Dir: c.Dir, Run: c.Run, Config: c.Config, NodeID: c.NodeID, Log: c.Log, DialConn: c.DialConn, OnListen: c.OnListen,
-		})
-	})
-	if path, err := config.Path(); err == nil {
-		d.FollowAgents(path)
-	}
-	if err := d.Run(ctx); err != nil && ctx.Err() == nil {
-		log.Error("daemon stopped", "err", err)
-		os.Exit(1)
-	}
 }

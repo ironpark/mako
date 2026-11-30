@@ -42,10 +42,11 @@ func launcherApp(t *testing.T, pr prefs) (*model, *ggui.Probe) {
 	// the foreground and so seem busy at random. The shell is configured
 	// apart from the agents: an agent named shell is replaced by it.
 	cfg.Shell = agentspec.Shell{Command: []string{"/bin/sh"}}
-	pr.DaemonMode, pr.Language = "embedded", "en"
+	pr.DaemonMode, pr.Language = "auto", "en"
 	if err := savePrefs(pr.normalized()); err != nil {
 		t.Fatal(err)
 	}
+	useTestDaemon(t, cfg)
 	m := newModel(cfg, "")
 	ctx, cancel := context.WithCancel(context.Background())
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1200, 800))

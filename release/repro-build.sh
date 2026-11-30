@@ -383,9 +383,54 @@ package)
 		;;
 	windows)
 		zip_stage=$(mktemp -d)
+		win_extra=$(mktemp -d)
+		cleanup_win() {
+			rm -rf "$win_extra"
+			cleanup_package
+		}
+		trap cleanup_win EXIT
+		env -i \
+			PATH="$gobin_dir:/usr/local/bin:/usr/bin:/bin" \
+			HOME="$home_dir" \
+			TMPDIR="$tmp_dir" \
+			LC_ALL=C \
+			TZ=UTC \
+			GOMODCACHE="$gomodcache" \
+			GOCACHE="$gocache" \
+			GOENV=off \
+			GOWORK=off \
+			GO111MODULE=on \
+			GOPROXY="$goproxy" \
+			GOSUMDB="$gosumdb" \
+			GOTOOLCHAIN="$toolchain" \
+			GOTELEMETRY=off \
+			GOFIPS140=off \
+			GOEXPERIMENT= \
+			GODEBUG= \
+			GOFLAGS= \
+			CGO_ENABLED=0 \
+			GOOS=windows \
+			GOARCH="$arch" \
+			GOAMD64="$goamd64" \
+			GOARM64="$goarm64" \
+			${SYSTEMROOT:+SYSTEMROOT="$SYSTEMROOT"} \
+			${USERPROFILE:+USERPROFILE="$USERPROFILE"} \
+			${LOCALAPPDATA:+LOCALAPPDATA="$LOCALAPPDATA"} \
+			"$go_bin" build \
+				-C "$repo_root" \
+				-mod=readonly \
+				-pgo=off \
+				-buildvcs=false \
+				-trimpath \
+				-buildmode=exe \
+				-compiler=gc \
+				-ldflags="-s -w $ldflags" \
+				-o "$win_extra/makod.exe" \
+				./cmd/makod
+		verify_binary "$win_extra/makod.exe" windows "$arch"
 		(
 			cd "$repo_root"
-			run_ggui build --target windows --installer --config "$cfg_file" --out "$outdir_abs" --ldflags "$ldflags" "$@" ./cmd/mako-gui
+			run_ggui build --target windows --installer --installer-extra-dir "$win_extra" --config "$cfg_file" --out "$outdir_abs" --ldflags "$ldflags" "$@" ./cmd/mako-gui
 		)
 		exe="$outdir_abs/$app_name.exe"
 		dll="$outdir_abs/ggfx_driver.dll"
@@ -403,6 +448,7 @@ package)
 		setup="$outdir_abs/mako-${ver_plain}-windows-${arch}-setup.exe"
 		mv -f "$setup_raw" "$setup"
 		cp -f "$exe" "$zip_stage/$app_name.exe"
+		cp -f "$win_extra/makod.exe" "$zip_stage/makod.exe"
 		if [ -f "$dll" ]; then
 			cp -f "$dll" "$zip_stage/ggfx_driver.dll"
 		fi
@@ -422,6 +468,42 @@ package)
 			exit 1
 		fi
 		verify_binary "$tree/usr/bin/mako" linux "$arch"
+		env -i \
+			PATH="$gobin_dir:/usr/local/bin:/usr/bin:/bin" \
+			HOME="$home_dir" \
+			TMPDIR="$tmp_dir" \
+			LC_ALL=C \
+			TZ=UTC \
+			GOMODCACHE="$gomodcache" \
+			GOCACHE="$gocache" \
+			GOENV=off \
+			GOWORK=off \
+			GO111MODULE=on \
+			GOPROXY="$goproxy" \
+			GOSUMDB="$gosumdb" \
+			GOTOOLCHAIN="$toolchain" \
+			GOTELEMETRY=off \
+			GOFIPS140=off \
+			GOEXPERIMENT= \
+			GODEBUG= \
+			GOFLAGS= \
+			CGO_ENABLED=0 \
+			GOOS=linux \
+			GOARCH="$arch" \
+			GOAMD64="$goamd64" \
+			GOARM64="$goarm64" \
+			"$go_bin" build \
+				-C "$repo_root" \
+				-mod=readonly \
+				-pgo=off \
+				-buildvcs=false \
+				-trimpath \
+				-buildmode=exe \
+				-compiler=gc \
+				-ldflags="-s -w $ldflags" \
+				-o "$tree/usr/bin/makod" \
+				./cmd/makod
+		verify_binary "$tree/usr/bin/makod" linux "$arch"
 		tarball="$outdir_abs/mako-${ver_plain}-linux-${arch}.tar.gz"
 		rm -f "$tarball"
 		run_repro_pack tar "$epoch" "$tarball" "$tree"

@@ -31,9 +31,10 @@ func docAppNamed(t *testing.T, name, body string) (*model, *ggui.Probe, string, 
 	cfg := config.Default()
 	cfg.P2P.Listen = "127.0.0.1:0"
 	cfg.Discovery = config.Discovery{}
-	if err := savePrefs(prefs{DaemonMode: "embedded", Language: "en"}.normalized()); err != nil {
+	if err := savePrefs(prefs{DaemonMode: "auto", Language: "en"}.normalized()); err != nil {
 		t.Fatal(err)
 	}
+	useTestDaemon(t, cfg)
 	m := newModel(cfg, "")
 	ctx, cancel := context.WithCancel(context.Background())
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1200, 800))

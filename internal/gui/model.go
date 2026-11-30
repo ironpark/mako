@@ -125,9 +125,8 @@ type model struct {
 
 	DaemonState   *ggui.StateValue[daemonState]
 	DaemonLog     *ggui.StateValue[[]string]
-	embedded      *embeddedDaemon
-	daemonGen     int  // UI goroutine only; see startEmbedded
-	daemonProbing bool // a probe of the external daemon is under way; see fallbackToEmbedded
+	daemonGen     int  // UI goroutine only; see startAutoDaemon
+	daemonProbing bool // a probe of the daemon is under way; see recoverLocalDaemon
 
 	Conn  *ggui.StateValue[connState]
 	Nodes *ggui.StateValue[[]*protocol.Node]
@@ -407,7 +406,6 @@ func newModel(cfg *config.Config, addr string) *model {
 		hl:                  newHighlighter(),
 		DaemonState:         ggui.State(daemonState{}),
 		DaemonLog:           ggui.State([]string(nil)).WithEqual(slices.Equal),
-		embedded:            newEmbeddedDaemon(),
 		toaster:             ui.NewToaster(),
 		tabNodes:            map[string]string{},
 		missing:             map[string]time.Time{},
@@ -1061,12 +1059,11 @@ func (m *model) openSettings(section string) {
 	m.Page.Set("settings")
 }
 
-// shutdown detaches every terminal, hangs up, and stops the app's daemon
-// with the sessions it runs.
+// shutdown detaches every terminal, flushes state, and closes windows while
+// leaving the standalone daemon and its sessions running undisturbed.
 func (m *model) shutdown() {
 	m.clearSecretDrafts()
 	m.closeAllSecondaryWindows()
-	m.embedded.stop()
 	if m.ws.timer != nil {
 		m.ws.timer.Stop()
 	}

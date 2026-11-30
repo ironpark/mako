@@ -194,8 +194,10 @@ func (p prefs) normalized() prefs {
 		p.UsageDisplay = d.UsageDisplay
 	}
 	switch p.DaemonMode {
-	case "auto", "embedded", "external":
+	case "auto", "external":
 	default:
+		// Legacy "embedded" (and empty/unknown values) normalize to "auto",
+		// which connects to or spawns a standalone background makod.
 		p.DaemonMode = d.DaemonMode
 	}
 	if !slices.Contains(agentGroups, p.AgentGroup) {

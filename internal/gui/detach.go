@@ -13,10 +13,6 @@ import (
 	"github.com/ironpark/mako/internal/safeexec"
 )
 
-// DaemonSubcommand is passed as argv[1] to mako-gui to run a standalone
-// background daemon process when auto mode starts one on demand.
-const DaemonSubcommand = "daemon"
-
 var (
 	detachedMu            sync.RWMutex
 	detachedDaemonSpawner func(ctx context.Context, addr string) error
@@ -72,9 +68,9 @@ func isDefaultDaemonSocket(addr string) bool {
 	return daemonctl.IsDefaultSocket(addr)
 }
 
-// SpawnDetachedDaemon starts a detached background daemon process in its own OS
-// session/process group so shutting down mako-gui (via window close, Quit, or
-// terminal SIGINT/SIGHUP) never interrupts or terminates running agent sessions.
+// SpawnDetachedDaemon starts a standalone makod background process in its own
+// OS session/process group so shutting down mako-gui never interrupts or
+// terminates running agent sessions.
 func SpawnDetachedDaemon(ctx context.Context, selfExe, addr string) error {
 	_, err := spawnDetachedDaemonProcess(ctx, selfExe, addr)
 	return err
@@ -85,7 +81,7 @@ func SpawnDetachedDaemon(ctx context.Context, selfExe, addr string) error {
 func spawnDetachedDaemonProcess(ctx context.Context, selfExe, addr string) (int, error) {
 	prog, args := daemonCommand(selfExe)
 	if prog == "" {
-		return 0, errors.New("no daemon executable available")
+		return 0, errors.New("makod executable not found beside mako-gui, in ~/.mako/bin, or on PATH")
 	}
 	res, err := daemonctl.Start(ctx, daemonctl.StartOptions{
 		Addr:   addr,
@@ -98,31 +94,36 @@ func spawnDetachedDaemonProcess(ctx context.Context, selfExe, addr string) (int,
 	return res.PID, nil
 }
 
-// daemonCommand selects the executable and arguments used to launch a detached
-// daemon. Normally mako-gui runs itself with DaemonSubcommand so app bundles
-// need no separate binary and always match the UI's protocol revision; when
-// running inside `ggui dev` (GGUI_REMOTE != ""), an installed makod binary is
-// preferred so hooks survive after the temporary dev binary is removed.
+// daemonCommand locates the standalone makod binary to launch: first beside
+// selfExe (e.g. Contents/MacOS/makod in a macOS bundle or bin/makod), then in
+// ~/.mako/bin/makod, and finally on PATH.
 func daemonCommand(selfExe string) (string, []string) {
-	if os.Getenv("GGUI_REMOTE") != "" {
-		exeSuffix := ""
-		if runtime.GOOS == "windows" {
-			exeSuffix = ".exe"
+	exeSuffix := ""
+	if runtime.GOOS == "windows" {
+		exeSuffix = ".exe"
+	}
+	makodName := "makod" + exeSuffix
+
+	if selfExe != "" {
+		resolved := selfExe
+		if r, err := filepath.EvalSymlinks(selfExe); err == nil {
+			resolved = r
 		}
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			cand := filepath.Join(home, ".mako", "bin", "makod"+exeSuffix)
-			if safeexec.CheckExecutable(cand) == nil {
-				return cand, nil
-			}
-		}
-		if lp, err := exec.LookPath("makod" + exeSuffix); err == nil {
-			return lp, nil
+		cand := filepath.Join(filepath.Dir(resolved), makodName)
+		if safeexec.CheckExecutable(cand) == nil {
+			return cand, nil
 		}
 	}
-	if selfExe == "" {
-		return "", nil
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		cand := filepath.Join(home, ".mako", "bin", makodName)
+		if safeexec.CheckExecutable(cand) == nil {
+			return cand, nil
+		}
 	}
-	return selfExe, []string{DaemonSubcommand}
+	if lp, err := exec.LookPath(makodName); err == nil {
+		return lp, nil
+	}
+	return "", nil
 }
 
 // cleanDaemonEnv strips GUI viewer/session-only variables that must not leak

@@ -30,49 +30,11 @@ func probeUntil(t *testing.T, p *ggui.Probe, what string, cond func() bool) {
 	}
 }
 
-func TestAppRunsItsOwnDaemon(t *testing.T) {
-	t.Setenv("MAKO_HOME", t.TempDir())
-	cfg := config.Default()
-	cfg.Name = "inside"
-	cfg.P2P.Listen = "127.0.0.1:0"
-	cfg.Discovery = config.Discovery{}
-	if err := savePrefs(prefs{DaemonMode: "embedded"}.normalized()); err != nil {
-		t.Fatal(err)
+func TestLegacyEmbeddedModeNormalizesToAuto(t *testing.T) {
+	p := prefs{DaemonMode: "embedded"}.normalized()
+	if p.DaemonMode != "auto" {
+		t.Fatalf("legacy embedded mode normalized to %q, want auto", p.DaemonMode)
 	}
-
-	m := newModel(cfg, "")
-	ctx := t.Context()
-	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
-	p.Setup(func() {
-		setup(m)
-		m.start(ctx, p.Post)
-	})
-	defer p.Close()
-	defer m.shutdown()
-
-	probeUntil(t, p, "the app's daemon", func() bool { return ggui.Peek(m.DaemonState).Running })
-	probeUntil(t, p, "the window to reach it", func() bool { return ggui.Peek(m.Conn).OK })
-	if got := ggui.Peek(m.Conn).Self.GetName(); got != "inside" {
-		t.Fatalf("connected to %q, want the app's daemon", got)
-	}
-
-	// A session started through the window runs in the app's daemon.
-	m.launch("shell", "", t.TempDir())
-	probeUntil(t, p, "a session", func() bool { return len(ggui.Peek(m.Sessions)) == 1 })
-	if s := ggui.Peek(m.Sessions)[0]; s.GetState() != protocol.StateRunning {
-		t.Fatalf("session state %q", s.GetState())
-	}
-
-	// Stopping it asks first, since that session would end.
-	m.guardStop(m.stopEmbedded)
-	if ggui.Peek(m.Confirmation).Title == "" || !ggui.Peek(m.DaemonState).Running {
-		t.Fatal("the daemon stopped without asking while a session ran in it")
-	}
-	answerConfirm(m)
-	if ggui.Peek(m.DaemonState).Running || m.embedded.running() {
-		t.Fatal("the daemon still runs after a confirmed stop")
-	}
-	probeUntil(t, p, "the window to notice", func() bool { return !ggui.Peek(m.Conn).OK })
 }
 
 func TestAutoPrefersARunningDaemon(t *testing.T) {
@@ -81,14 +43,21 @@ func TestAutoPrefersARunningDaemon(t *testing.T) {
 	cfg.P2P.Listen = "127.0.0.1:0"
 	cfg.Discovery = config.Discovery{}
 
-	// Another daemon is already up: an app in auto mode uses it.
-	other := newEmbeddedDaemon()
+	// Another daemon is already up: an app in auto mode uses it without spawning.
+	other := newTestDaemon()
 	ready := make(chan string, 1)
 	outside := *cfg
 	outside.Name = "outside"
 	other.start(outside, func(addr string) { ready <- addr }, func(error) {})
 	defer other.stop()
 	addr := <-ready
+
+	var spawns atomic.Int32
+	prev := SetDetachedDaemonSpawner(func(context.Context, string) error {
+		spawns.Add(1)
+		return nil
+	})
+	t.Cleanup(func() { SetDetachedDaemonSpawner(prev) })
 
 	m := newModel(cfg, addr)
 	ctx := t.Context()
@@ -101,52 +70,13 @@ func TestAutoPrefersARunningDaemon(t *testing.T) {
 	defer m.shutdown()
 
 	probeUntil(t, p, "a decision", func() bool { return ggui.Peek(m.DaemonState).Mode != "" })
-	if s := ggui.Peek(m.DaemonState); s.Mode != "external" || m.embedded.running() {
-		t.Fatalf("state %+v: want the running daemon used, none started", s)
+	if s := ggui.Peek(m.DaemonState); s.Mode != "external" || spawns.Load() != 0 {
+		t.Fatalf("state %+v spawns=%d: want the running daemon used, none started", s, spawns.Load())
 	}
 	probeUntil(t, p, "the window to reach it", func() bool { return ggui.Peek(m.Conn).OK })
 	if got := ggui.Peek(m.Conn).Self.GetName(); got != "outside" {
 		t.Fatalf("connected to %q", got)
 	}
-}
-
-func TestAutoFallsBackWhenProbedDaemonExits(t *testing.T) {
-	t.Setenv("MAKO_HOME", t.TempDir())
-	cfg := config.Default()
-	cfg.Name = "inside"
-	cfg.P2P.Listen = "127.0.0.1:0"
-	cfg.Discovery = config.Discovery{}
-
-	// Simulate a previous app instance's daemon still running during startup
-	// probe, then exiting right after.
-	other := newEmbeddedDaemon()
-	ready := make(chan string, 1)
-	outside := *cfg
-	outside.Name = "outside"
-	other.start(outside, func(addr string) { ready <- addr }, func(error) {})
-	addr := <-ready
-
-	m := newModel(cfg, addr)
-	ctx := t.Context()
-	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
-	p.Setup(func() {
-		setup(m)
-		m.start(ctx, p.Post)
-	})
-	defer p.Close()
-	defer m.shutdown()
-
-	probeUntil(t, p, "initial external link", func() bool {
-		return ggui.Peek(m.DaemonState).Mode == "external" && ggui.Peek(m.Conn).OK
-	})
-
-	// Previous instance finishes shutting down.
-	other.stop()
-
-	probeUntil(t, p, "fallback to embedded daemon", func() bool {
-		s := ggui.Peek(m.DaemonState)
-		return s.Mode == "embedded" && s.Running && ggui.Peek(m.Conn).OK && ggui.Peek(m.Conn).Self.GetName() == "inside"
-	})
 }
 
 // Restart restores both tabs, but only the visible one starts its process.
@@ -155,15 +85,15 @@ func TestRestartResumesOnlyVisibleSession(t *testing.T) {
 	cfg := config.Default()
 	cfg.P2P.Listen = "127.0.0.1:0"
 	cfg.Discovery = config.Discovery{}
-	if err := savePrefs(prefs{DaemonMode: "embedded"}.normalized()); err != nil {
-		t.Fatal(err)
-	}
+	useTestDaemon(t, cfg)
+
 	m := newModel(cfg, "")
 	ctx := t.Context()
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
 	p.Setup(func() { setup(m); m.start(ctx, p.Post) })
 	defer p.Close()
 	defer m.shutdown()
+
 	probeUntil(t, p, "connection", func() bool { return ggui.Peek(m.Conn).OK })
 	m.launch("shell", "", t.TempDir())
 	probeUntil(t, p, "first session", func() bool { return len(ggui.Peek(m.Sessions)) == 1 })
@@ -174,7 +104,7 @@ func TestRestartResumesOnlyVisibleSession(t *testing.T) {
 	if second == first {
 		t.Fatal("second tab was not selected")
 	}
-	m.restartEmbedded()
+	m.restartLocalDaemon()
 	probeUntil(t, p, "restored visible session", func() bool {
 		a, okA := m.session(first)
 		b, okB := m.session(second)
@@ -200,7 +130,7 @@ func TestAutoShutdownKeepsDetachedDaemonAndSessionsUninterrupted(t *testing.T) {
 	cfg.P2P.Disabled = true
 	cfg.Discovery = config.Discovery{}
 
-	bg := newEmbeddedDaemon()
+	bg := newTestDaemon()
 	t.Cleanup(bg.stop)
 	var spawns atomic.Int32
 	prev := SetDetachedDaemonSpawner(func(_ context.Context, _ string) error {
@@ -225,7 +155,7 @@ func TestAutoShutdownKeepsDetachedDaemonAndSessionsUninterrupted(t *testing.T) {
 
 	probeUntil(t, p1, "detached daemon link", func() bool {
 		s := ggui.Peek(m1.DaemonState)
-		return s.Mode == "external" && !s.Starting && !m1.embedded.running() && ggui.Peek(m1.Conn).OK
+		return s.Mode == "external" && !s.Starting && ggui.Peek(m1.Conn).OK
 	})
 
 	work := t.TempDir()
@@ -261,7 +191,7 @@ func TestAutoShutdownKeepsDetachedDaemonAndSessionsUninterrupted(t *testing.T) {
 		context.DeadlineExceeded,
 	} {
 		shown := make(chan struct{})
-		p1.Post(func() { m1.fallbackToEmbedded(reqErr, func() { close(shown) }) })
+		p1.Post(func() { m1.recoverLocalDaemon(reqErr, func() { close(shown) }) })
 		probeUntil(t, p1, "request error shown: "+reqErr.Error(), func() bool {
 			select {
 			case <-shown:
@@ -324,7 +254,7 @@ func TestAutoRespawnsDetachedDaemonThatIsGone(t *testing.T) {
 	cfg.P2P.Disabled = true
 	cfg.Discovery = config.Discovery{}
 
-	bg := newEmbeddedDaemon()
+	bg := newTestDaemon()
 	t.Cleanup(bg.stop)
 	var spawns atomic.Int32
 	prev := SetDetachedDaemonSpawner(func(_ context.Context, _ string) error {
@@ -352,7 +282,7 @@ func TestAutoRespawnsDetachedDaemonThatIsGone(t *testing.T) {
 
 	bg.stop()
 	shown := false
-	p.Post(func() { m.fallbackToEmbedded(context.DeadlineExceeded, func() { shown = true }) })
+	p.Post(func() { m.recoverLocalDaemon(context.DeadlineExceeded, func() { shown = true }) })
 	probeUntil(t, p, "daemon respawned and linked", func() bool { return spawns.Load() >= 2 && linked() })
 	if shown {
 		t.Fatal("the error of a request to a daemon that is gone was shown rather than recovered from")
@@ -360,10 +290,19 @@ func TestAutoRespawnsDetachedDaemonThatIsGone(t *testing.T) {
 }
 
 func TestDaemonCommandAndCleanDaemonEnv(t *testing.T) {
-	t.Setenv("GGUI_REMOTE", "")
-	prog, args := daemonCommand("/Applications/mako.app/Contents/MacOS/mako-gui")
-	if prog != "/Applications/mako.app/Contents/MacOS/mako-gui" || !slices.Equal(args, []string{DaemonSubcommand}) {
-		t.Fatalf("daemonCommand = (%q, %v)", prog, args)
+	dir := t.TempDir()
+	exeSuffix := ""
+	if runtime.GOOS == "windows" {
+		exeSuffix = ".exe"
+	}
+	makodPath := filepath.Join(dir, "makod"+exeSuffix)
+	if err := os.WriteFile(makodPath, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	guiPath := filepath.Join(dir, "mako-gui"+exeSuffix)
+	prog, args := daemonCommand(guiPath)
+	if prog != makodPath || len(args) != 0 {
+		t.Fatalf("daemonCommand(%q) = (%q, %v), want (%q, nil)", guiPath, prog, args, makodPath)
 	}
 	cleaned := cleanDaemonEnv([]string{"PATH=/usr/bin", "GGUI_REMOTE=/tmp/v.sock", "GGUI_RECORD=1", "HOME=/Users/me"})
 	if !slices.Equal(cleaned, []string{"PATH=/usr/bin", "HOME=/Users/me"}) {
@@ -383,7 +322,7 @@ func TestDetachedDaemonControlsAndLogsInSettings(t *testing.T) {
 	cfg.P2P.Disabled = true
 	cfg.Discovery = config.Discovery{}
 
-	bg := newEmbeddedDaemon()
+	bg := newTestDaemon()
 	t.Cleanup(bg.stop)
 	var spawns, stops atomic.Int32
 	prevSpawn := SetDetachedDaemonSpawner(func(_ context.Context, _ string) error {

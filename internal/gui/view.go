@@ -360,8 +360,6 @@ func sidebarFooter(m *model) ggui.Widget {
 			name = T("Starting daemon…")
 		case !c.OK:
 			name = T("Daemon unreachable")
-		case d.Running:
-			name += " · in app"
 		}
 		mark := icon(osIcon(c.Self.GetOs())).Size(13)
 		row := widget.Row(linkDot(c.OK), mark, muted(widget.Text(name).Size(13).NoWrap().Ellipsis())).Gap(8)

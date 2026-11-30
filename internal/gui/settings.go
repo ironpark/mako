@@ -81,7 +81,7 @@ func canonicalSettingsSection(id string) string {
 var (
 	themeLabels      = map[string]string{"system": "System", "light": "Light", "dark": "Dark"}
 	cursorLabels     = map[string]string{"block": "Block", "bar": "Bar", "underline": "Underline"}
-	daemonModeLabels = map[string]string{"auto": "Auto", "embedded": "In this app", "external": "External"}
+	daemonModeLabels = map[string]string{"auto": "Auto", "external": "External"}
 	openViewLabels   = map[string]string{openTerminal: "Terminal", openChat: "Chat"}
 )
 
@@ -371,8 +371,7 @@ func generalSettings(m *model) ggui.Widget {
 	connSection := section(T("Connection"),
 		card(
 			row(T("External daemon"), T("The socket of the makod to use when the daemon does not run in the app. Empty is this machine's; it relays to the rest of the mesh."),
-				widget.Box(ui.TextField(daemon).Placeholder("daemon.sock").Name(T("External daemon")).
-					BindDisabled(ggui.Map(m.Prefs, func(p prefs) bool { return p.DaemonMode == "embedded" }))).Width(220)),
+				widget.Box(ui.TextField(daemon).Placeholder("daemon.sock").Name(T("External daemon"))).Width(220)),
 			widget.Box(status).Pad(12, 16),
 		),
 	)
@@ -483,7 +482,7 @@ func saveBar(m *model) ggui.Widget {
 	})
 	canRestart := ggui.Derived(func() bool {
 		s := m.DaemonState.Get()
-		return s.Running || (canControlExternal(s) && m.Conn.Get().OK)
+		return canControlExternal(s) && m.Conn.Get().OK
 	})
 	return widget.Row(
 		widget.Expanded(note),
@@ -497,12 +496,12 @@ func saveBar(m *model) ggui.Widget {
 
 // daemonSettings brings together how this node's daemon runs, how it presents
 // itself on the mesh (identity, listen address, libp2p), and how it discovers
-// peers, plus the embedded daemon log.
+// peers, plus the local daemon log.
 func daemonSettings(m *model) ggui.Widget {
 	mode := ui.ToggleGroup(ggui.Bind(
 		func() string { return m.Prefs.Get().DaemonMode },
 		m.setDaemonMode,
-	)).Options([]string{"auto", "embedded", "external"}).
+	)).Options([]string{"auto", "external"}).
 		Format(func(s string) string { return T(daemonModeLabels[s]) }).Name(T("Daemon mode"))
 
 	status := ggui.Reactive(func() ggui.Widget {
@@ -512,9 +511,6 @@ func daemonSettings(m *model) ggui.Widget {
 		var title, hint string
 		ok := true
 		switch {
-		case s.Running:
-			title = T("Running in this app")
-			hint = Tf("Listening on %s. Its sessions end when it stops or the app quits.", s.Addr)
 		case s.Starting:
 			title, hint = T("Starting…"), ""
 		case s.Mode == "external" && (s.Stopped || (localExt && !conn.OK)):
@@ -523,35 +519,19 @@ func daemonSettings(m *model) ggui.Widget {
 		case s.Mode == "external":
 			title = T("Using an external daemon")
 			hint = Tf("%s. Sessions keep running after the app quits.", s.Addr)
-		case s.Mode == "embedded":
-			title, ok = T("Stopped"), false
-			hint = T("The app's daemon is not running.")
 		default:
 			title, hint = T("Looking for a daemon…"), ""
 		}
 		if s.Err != "" {
 			ok = false
 			hint = s.Err
-			if s.InUse {
-				hint += T(". Another makod runs on this configuration; choose External or Auto.")
-			}
 		}
 		text := []ggui.Widget{widget.Row(linkDot(ok), widget.Text(title).Size(13.5)).Gap(8)}
 		if hint != "" {
 			text = append(text, widget.Box(muted(widget.Text(hint).Size(12))).Pad(0, 0, 0, 15))
 		}
 		var actions ggui.Widget = widget.Box()
-		switch {
-		case s.Mode == "embedded":
-			if s.Running {
-				actions = widget.Row(
-					ui.Button(T("Restart"), func() { m.guardStop(m.restartEmbedded) }).Outline(),
-					ui.Button(T("Stop"), func() { m.guardStop(m.stopEmbedded) }).Outline(),
-				).Gap(8)
-			} else if !s.Starting {
-				actions = ui.Button(T("Start"), m.startEmbedded)
-			}
-		case localExt && !s.Starting:
+		if localExt && !s.Starting {
 			if conn.OK && !s.Stopped {
 				actions = widget.Row(
 					ui.Button(T("Restart"), func() { m.guardStop(m.restartExternal) }).Outline(),
@@ -621,7 +601,7 @@ func daemonSettings(m *model) ggui.Widget {
 		mono := ggui.TextStyle{Font: ggui.DefaultMonoFont(), Size: 11.5}
 		return widget.Text(strings.Join(lines, "\n")).Style(mono).Color(skin.Muted).Selectable()
 	})
-	showLog := ggui.Map(m.DaemonState, func(s daemonState) bool { return s.Mode == "embedded" || canControlExternal(s) })
+	showLog := ggui.Map(m.DaemonState, func(s daemonState) bool { return canControlExternal(s) })
 	logPath, _ := daemonctl.LogPath("")
 
 	return widePage(T("Daemon"), T("Where this node's daemon runs, how it is identified on the mesh, and how it finds other nodes."),
@@ -645,7 +625,7 @@ func daemonSettings(m *model) ggui.Widget {
 				widget.Box(widget.Scroll(widget.Padding(logs, 12, 14)).FollowEnd().Bar(skin.Surface3)).
 					Height(320).Fill(skin.Surface1).Border(1, skin.Border).Radius(10),
 			}
-			if logPath != "" && ggui.Peek(m.DaemonState).Mode != "embedded" {
+			if logPath != "" {
 				rows = append(rows, widget.Text(logPath).Size(11.5).Font(ggui.DefaultMonoFont()).Color(skin.ExtraMuted).Selectable())
 			}
 			return section(T("Log"), rows...)

@@ -109,7 +109,7 @@ func setup(m *model) {
 		if p.Daemon != prev.Daemon {
 			m.reconnect(p.Daemon)
 		}
-		if p.DaemonMode != prev.DaemonMode || (p.Daemon != prev.Daemon && p.DaemonMode != "embedded") {
+		if p.DaemonMode != prev.DaemonMode || p.Daemon != prev.Daemon {
 			m.applyDaemonMode()
 		}
 		if !maps.Equal(p.Shortcuts, prev.Shortcuts) {

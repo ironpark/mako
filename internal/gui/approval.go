@@ -59,7 +59,7 @@ func (m *model) decide(id string, a *protocol.Approval, decision string) func() 
 
 // connErr shows err, as the connection's last error.
 func (m *model) connErr(err error) {
-	m.fallbackToEmbedded(err, func() {
+	m.recoverLocalDaemon(err, func() {
 		s := ggui.Peek(m.DaemonState)
 		if s.Starting || s.Mode == "" {
 			return

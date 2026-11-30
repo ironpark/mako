@@ -18,7 +18,7 @@ import (
 
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/daemon"
+	"github.com/ironpark/mako/internal/daemonlock"
 	"github.com/ironpark/mako/internal/safeexec"
 )
 
@@ -30,7 +30,7 @@ const (
 	DefaultTailMaxBytes = 256 << 10
 )
 
-// Status describes the current state of the local daemon.
+// Status describes the current state of the local daemonlock.
 type Status struct {
 	Running   bool   // socket reachable or lock held
 	Reachable bool   // socket accepted a client connection
@@ -43,7 +43,7 @@ type Status struct {
 	NodeName  string // local daemon node name when Reachable
 }
 
-// StartOptions configures how Start launches a background daemon.
+// StartOptions configures how Start launches a background daemonlock.
 type StartOptions struct {
 	Dir     string   // configuration directory (default: config.Dir())
 	Addr    string   // daemon socket path (default: config.SocketPath(Dir))
@@ -60,7 +60,7 @@ type StartResult struct {
 	LogPath        string // path to makod.log
 }
 
-// StopOptions configures how Stop terminates the local daemon.
+// StopOptions configures how Stop terminates the local daemonlock.
 type StopOptions struct {
 	Dir   string // configuration directory (default: config.Dir())
 	Addr  string // daemon socket path (default: config.SocketPath(Dir))
@@ -114,11 +114,11 @@ func Inspect(ctx context.Context, dir, addr string) (Status, error) {
 		Addr:    addr,
 		LogPath: filepath.Join(d, LogFileName),
 	}
-	if pid, ok := daemon.LockPID(d); ok {
+	if pid, ok := daemonlock.LockPID(d); ok {
 		st.LockHeld = true
 		st.PID = pid
 		st.Running = true
-	} else if daemon.DirLockHeld(d) {
+	} else if daemonlock.DirLockHeld(d) {
 		st.LockHeld = true
 		st.Running = true
 	}
@@ -137,10 +137,10 @@ func Inspect(ctx context.Context, dir, addr string) (Status, error) {
 	return st, nil
 }
 
-// FindExecutable locates a daemon executable to launch. If opts.Binary is set,
-// it is returned directly with opts.Args. Otherwise FindExecutable searches for
-// makod beside the current binary, in ~/.mako/bin, on PATH, and finally falls
-// back to a sibling mako-gui invoked with "daemon".
+// FindExecutable locates a standalone makod executable to launch. If
+// opts.Binary is set, it is returned directly with opts.Args. Otherwise
+// FindExecutable searches for makod beside the current binary (e.g.
+// Contents/MacOS/makod or bin/makod), in ~/.mako/bin, and on PATH.
 func FindExecutable(opts StartOptions) (string, []string, error) {
 	if opts.Binary != "" {
 		return opts.Binary, opts.Args, nil
@@ -150,15 +150,12 @@ func FindExecutable(opts StartOptions) (string, []string, error) {
 		exeSuffix = ".exe"
 	}
 	makodName := "makod" + exeSuffix
-	guiName := "mako-gui" + exeSuffix
 
-	var selfDir string
 	if self, err := os.Executable(); err == nil && self != "" {
 		if resolved, err := filepath.EvalSymlinks(self); err == nil {
 			self = resolved
 		}
-		selfDir = filepath.Dir(self)
-		cand := filepath.Join(selfDir, makodName)
+		cand := filepath.Join(filepath.Dir(self), makodName)
 		if safeexec.CheckExecutable(cand) == nil {
 			return cand, nil, nil
 		}
@@ -172,20 +169,11 @@ func FindExecutable(opts StartOptions) (string, []string, error) {
 	if lp, err := exec.LookPath(makodName); err == nil {
 		return lp, nil, nil
 	}
-	if selfDir != "" {
-		cand := filepath.Join(selfDir, guiName)
-		if safeexec.CheckExecutable(cand) == nil {
-			return cand, []string{"daemon"}, nil
-		}
-	}
-	if lp, err := exec.LookPath(guiName); err == nil {
-		return lp, []string{"daemon"}, nil
-	}
-	return "", nil, errors.New("could not find makod (or mako-gui) executable on PATH or beside mako")
+	return "", nil, errors.New("could not find makod executable beside this app, in ~/.mako/bin, or on PATH")
 }
 
 // CleanEnv strips GUI viewer/session-only variables that must not leak into a
-// long-lived background daemon.
+// long-lived background daemonlock.
 func CleanEnv(environ []string) []string {
 	out := make([]string, 0, len(environ))
 	for _, entry := range environ {
@@ -246,7 +234,7 @@ func Start(ctx context.Context, opts StartOptions) (StartResult, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return StartResult{}, err
 	}
-	if daemon.DirLockHeld(dir) {
+	if daemonlock.DirLockHeld(dir) {
 		if err := awaitOther(); err != nil {
 			return StartResult{}, err
 		}
@@ -295,7 +283,7 @@ func Start(ctx context.Context, opts StartOptions) (StartResult, error) {
 			if tryDial() {
 				return StartResult{AlreadyRunning: true, Addr: addr, LogPath: logPath}, nil
 			}
-			if daemon.DirLockHeld(dir) {
+			if daemonlock.DirLockHeld(dir) {
 				if aerr := awaitOther(); aerr != nil {
 					return StartResult{}, aerr
 				}
@@ -319,9 +307,9 @@ func Stop(ctx context.Context, opts StopOptions) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	pid, ok := daemon.LockPID(dir)
+	pid, ok := daemonlock.LockPID(dir)
 	if !ok {
-		if !daemon.DirLockHeld(dir) {
+		if !daemonlock.DirLockHeld(dir) {
 			return false, nil
 		}
 		return false, errors.New("makod.lock is held, but does not contain a readable PID")
@@ -341,7 +329,7 @@ func Stop(ctx context.Context, opts StopOptions) (bool, error) {
 
 	escalated := opts.Force
 	for {
-		if !daemon.DirLockHeld(dir) {
+		if !daemonlock.DirLockHeld(dir) {
 			return true, nil
 		}
 		select {

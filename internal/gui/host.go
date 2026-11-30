@@ -126,10 +126,6 @@ func (m *model) saveHost() {
 		m.HostNote.Set(T("Saved. Sessions started from now on use it."))
 		return
 	}
-	if ggui.Peek(m.DaemonState).Running {
-		m.HostNote.Set(T("Saved. Restart the app's daemon to use it."))
-		return
-	}
 	m.HostNote.Set(T("Saved. Restart makod for the daemon to use it."))
 }
 

@@ -2,41 +2,22 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/config"
+	"github.com/ironpark/mako/internal/daemonctl"
 	"github.com/ironpark/mako/internal/gui"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
-func TestMain(m *testing.M) {
-	if os.Getenv("MAKOGUI_TEST_HELPER") == "1" {
-		_ = os.Unsetenv("MAKOGUI_TEST_HELPER")
-		if raw := os.Getenv("MAKOGUI_TEST_ARGS"); raw != "" {
-			_ = os.Unsetenv("MAKOGUI_TEST_ARGS")
-			var args []string
-			if err := json.Unmarshal([]byte(raw), &args); err != nil {
-				_, _ = os.Stderr.WriteString("unmarshal MAKOGUI_TEST_ARGS: " + err.Error() + "\n")
-				os.Exit(2)
-			}
-			os.Args = args
-		}
-		main()
-		os.Exit(0)
-	}
-	os.Exit(m.Run())
-}
-
-func TestSpawnDetachedDaemonRunsStandaloneAndSurvivesShutdown(t *testing.T) {
+func TestSpawnDetachedDaemonRunsStandaloneMakodAndSurvivesShutdown(t *testing.T) {
 	home := t.TempDir()
 	makoHome := t.TempDir()
 	cfgJSON := `{"node_id":"gui-detached-node","name":"gui-bg","p2p":{"disabled":true},"discovery":{"mdns":false,"tailscale":false}}`
@@ -44,36 +25,36 @@ func TestSpawnDetachedDaemonRunsStandaloneAndSurvivesShutdown(t *testing.T) {
 		t.Fatalf("write config.json: %v", err)
 	}
 
+	// Build a standalone makod binary beside a synthetic mako-gui path so
+	// SpawnDetachedDaemon discovers and launches the sibling makod executable.
+	binDir := t.TempDir()
+	exeSuffix := ""
+	if runtime.GOOS == "windows" {
+		exeSuffix = ".exe"
+	}
+	makodBin := filepath.Join(binDir, "makod"+exeSuffix)
+	buildCmd := exec.Command("go", "build", "-o", makodBin, "../makod")
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		t.Fatalf("build standalone makod: %v\n%s", err, string(out))
+	}
+	fakeGUIExe := filepath.Join(binDir, "mako-gui"+exeSuffix)
+
 	sockPath, err := config.SocketPath(makoHome)
 	if err != nil {
 		t.Fatalf("config.SocketPath: %v", err)
 	}
 	runDir, _ := config.RunDir(makoHome)
 
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatalf("os.Executable: %v", err)
-	}
-	rawArgs, _ := json.Marshal([]string{"mako-gui", gui.DaemonSubcommand})
-
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("MAKO_HOME", makoHome)
 	t.Setenv("TERM", "dumb")
 	t.Setenv("GGUI_REMOTE", "")
-	t.Setenv("MAKOGUI_TEST_HELPER", "1")
-	t.Setenv("MAKOGUI_TEST_ARGS", string(rawArgs))
 
 	t.Cleanup(func() {
-		if raw, err := os.ReadFile(filepath.Join(makoHome, "makod.lock")); err == nil {
-			if pid, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && pid > 0 {
-				if p, err := os.FindProcess(pid); err == nil {
-					_ = p.Signal(syscall.SIGTERM)
-					time.Sleep(100 * time.Millisecond)
-					_ = p.Kill()
-				}
-			}
-		}
+		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _ = daemonctl.Stop(stopCtx, daemonctl.StopOptions{Dir: makoHome, Addr: sockPath, Force: true})
 		if runDir != "" {
 			_ = os.RemoveAll(runDir)
 		}
@@ -81,7 +62,7 @@ func TestSpawnDetachedDaemonRunsStandaloneAndSurvivesShutdown(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if err := gui.SpawnDetachedDaemon(ctx, exe, sockPath); err != nil {
+	if err := gui.SpawnDetachedDaemon(ctx, fakeGUIExe, sockPath); err != nil {
 		logBytes, _ := os.ReadFile(filepath.Join(makoHome, "makod.log"))
 		t.Fatalf("SpawnDetachedDaemon: %v\nlog:\n%s", err, string(logBytes))
 	}
@@ -89,7 +70,7 @@ func TestSpawnDetachedDaemonRunsStandaloneAndSurvivesShutdown(t *testing.T) {
 	// A daemon already serving is used: asking again must not start a second
 	// one, which would only fail on makod.lock and say so in the log.
 	logBefore, _ := os.ReadFile(filepath.Join(makoHome, "makod.log"))
-	if err := gui.SpawnDetachedDaemon(ctx, exe, sockPath); err != nil {
+	if err := gui.SpawnDetachedDaemon(ctx, fakeGUIExe, sockPath); err != nil {
 		t.Fatalf("SpawnDetachedDaemon with a daemon running: %v", err)
 	}
 	if logAfter, _ := os.ReadFile(filepath.Join(makoHome, "makod.log")); strings.Contains(string(logAfter[len(logBefore):]), "daemon stopped") {
