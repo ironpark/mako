@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ironpark/mako/internal/agent"
@@ -121,6 +122,49 @@ func TestAgySideQuestionCommandAndParse(t *testing.T) {
 		}
 	}
 
+	// The overlay as agy draws it: a last row of key hints once it has
+	// answered, a spinner's while it answers, and a long answer cut short
+	// until Tab unfolds it.
+	box := "\n" + strings.Repeat("─", 40) + "\n>\n" + strings.Repeat("─", 40) + "\n? for shortcuts                auto · Gemini 4 Neon · high"
+	short := " ┃ /btw 테스트\n ┃\n ┃   네, 사이드 질문이 동작합니다.\n ┃ Tab to expand · Enter/Esc to dismiss" + box
+	if ans, st := a.SideQuestionParse(short); st != agent.SideQuestionDone || ans != "네, 사이드 질문이 동작합니다." {
+		t.Fatalf("answered overlay parsed as (%q, %v), want the answer, Done", ans, st)
+	}
+	if keys := a.SideQuestionExpand(short); keys != nil {
+		t.Fatalf("answered overlay expand = %q, want nil", keys)
+	}
+	if ok, reason := a.SideQuestionCanAsk(short, ""); ok || reason == "" {
+		t.Fatalf("SideQuestionCanAsk over an open overlay = (%v, %q), want refused", ok, reason)
+	}
+	busy := " ┃ /btw which packages?\n ┃   ✓ run_command find internal/agent\n ┃   ✓ read_file\n ┃\n ┃ ⢿  Generating... (Enter/Esc to cancel)\n" + strings.Repeat("─", 40) + "\n>  ⣯\n" + strings.Repeat("─", 40) + "\n? for shortcuts"
+	if _, st := a.SideQuestionParse(busy); st != agent.SideQuestionPending {
+		t.Fatalf("answering overlay parsed as %v, want Pending", st)
+	}
+	if keys := a.SideQuestionDismiss(busy); string(keys) != "\x1b" {
+		t.Fatalf("answering overlay dismiss = %q, want Escape", keys)
+	}
+	cut := " ┃ /btw which packages?\n ┃\n ┃   Called 12 tools (9 read_file, 3 run_command)\n ┃\n ┃   There are seven.\n ┃   • internal/agent: the drivers' interfaces\n ┃ ... (truncated) — Tab to expand · ←/→ to navigate · Enter/Esc to dismiss" + box
+	if _, st := a.SideQuestionParse(cut); st != agent.SideQuestionPending {
+		t.Fatalf("cut answer parsed as %v, want Pending until unfolded", st)
+	}
+	if keys := a.SideQuestionExpand(cut); string(keys) != "\t" {
+		t.Fatalf("cut answer expand = %q, want Tab", keys)
+	}
+	// Unfolded, it is taller than the rows its last row is looked for in.
+	var tall strings.Builder
+	tall.WriteString(" ┃ /btw which packages?\n ┃\n ┃   Called 12 tools (9 read_file, 3 run_command)\n ┃\n ┃   There are seven.\n")
+	for range 40 {
+		tall.WriteString(" ┃   • one more line\n")
+	}
+	tall.WriteString(" ┃ Tab to collapse · ←/→ to navigate · Enter/Esc to dismiss" + box)
+	ans, st := a.SideQuestionParse(tall.String())
+	if st != agent.SideQuestionDone || !strings.HasPrefix(ans, "There are seven.\n• one more line") || strings.Count(ans, "one more line") != 40 {
+		t.Fatalf("unfolded answer parsed as (%q, %v), want all of it, Done", ans, st)
+	}
+	if keys := a.SideQuestionExpand(tall.String()); keys != nil {
+		t.Fatalf("unfolded answer expand = %q, want nil", keys)
+	}
+
 	// A status band under the prompt box does not hide the overlay above it.
 	banded := " ┃ /btw which file owns retry?\n ┃ retry.go owns it.\n ┃ esc to dismiss\n──────────\n> \n──────────\n  ● Swarm(Improve fuzzing)  Done · 40 posts · alt+s board · alt+x dismiss\n──────────"
 	if ans, st := a.SideQuestionParse(banded); st != agent.SideQuestionDone || ans != "retry.go owns it." {
@@ -144,7 +188,7 @@ func TestAgySideQuestionCommandAndParse(t *testing.T) {
 >
 ────────────────────────────────────────────────────────────────
 esc to cancel                                              auto`
-	ans, st := a.SideQuestionParse(done)
+	ans, st = a.SideQuestionParse(done)
 	if st != agent.SideQuestionDone {
 		t.Fatalf("done state = %v, want Done", st)
 	}

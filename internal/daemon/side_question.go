@@ -30,6 +30,9 @@ var (
 	sideQuestionTimeout = 45 * time.Second
 	sideQuestionPoll    = 80 * time.Millisecond
 	sideQuestionSettle  = 250 * time.Millisecond
+	// sideQuestionExpandGap is how long the keys that unfold a cut answer
+	// are given to take before they are sent again.
+	sideQuestionExpandGap = time.Second
 )
 
 const (
@@ -301,6 +304,7 @@ func (d *Daemon) askSideQuestionNative(ctx context.Context, s *session.Session, 
 	var (
 		lastDoneAnswer string
 		doneSince      time.Time
+		lastExpand     time.Time
 	)
 
 	for {
@@ -321,6 +325,15 @@ func (d *Daemon) askSideQuestionNative(ctx context.Context, s *session.Session, 
 		ans, state := sq.SideQuestionParse(curScreen)
 		if state != agent.SideQuestionNone {
 			seenOverlay = true
+		}
+
+		// An answer the overlay cut short is unfolded, and read once it is.
+		if exp, ok := sq.(agent.SideQuestionExpander); ok && state != agent.SideQuestionNone && time.Since(lastExpand) >= sideQuestionExpandGap {
+			if keys := exp.SideQuestionExpand(curScreen); len(keys) > 0 {
+				_, _ = s.Write(keys)
+				lastExpand = time.Now()
+				continue
+			}
 		}
 
 		if state == agent.SideQuestionDone && strings.TrimSpace(ans) != "" {

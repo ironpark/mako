@@ -9,12 +9,23 @@ import (
 )
 
 var (
-	agyBtwHeader    = regexp.MustCompile(`(?i)^(?:/btw(?:\s|$)|btw\s*[:·]|side\s+question\b)`)
-	agyBtwFooter    = regexp.MustCompile(`(?i)^\s*[│┃║]\s*(?:press\s+)?esc\s+to\s+(?:dismiss|close)(?:\s*[│┃║])?\s*$`)
-	agyPromptLine   = regexp.MustCompile(`^\s*>(?:\s|$)`)
-	agyModeHintLine = regexp.MustCompile(`(?i)^(?:auto|plan|accept[- ]edits|manual|yolo)\s+mode:\s+.*\(shift\+tab\s+to\s+cycle\)$`)
-	agyRuleLine     = regexp.MustCompile(`^\s*─{4,}\s*$`)
-	agySpinnerLine  = regexp.MustCompile(`^\s*[\x{2801}-\x{28FF}]+\s+\S`)
+	agyBtwHeader = regexp.MustCompile(`(?i)^(?:/btw(?:\s|$)|btw\s*[:·]|side\s+question\b)`)
+	// agyBtwFooterPattern is the overlay's last row once it has answered:
+	// "esc to dismiss" on its own, or closing a row of key hints, as
+	// "Tab to expand · Enter/Esc to dismiss" and
+	// "... (truncated) — Tab to expand · ←/→ to navigate · Enter/Esc to dismiss".
+	agyBtwFooterPattern = `(?i)^\s*[│┃║]\s*(?:[^│┃║]*[·—]\s*)?(?:press\s+)?(?:enter\s*/\s*)?esc\s+to\s+(?:dismiss|close)(?:\s*[│┃║])?\s*$`
+	// agyBtwBusyPattern is its last row while it answers:
+	// "⢿  Generating... (Enter/Esc to cancel)".
+	agyBtwBusyPattern = `(?i)^\s*[│┃║]\s*[\x{2801}-\x{28FF}]+\s+\S.*\((?:enter\s*/\s*)?esc\s+to\s+cancel\)\s*$`
+	agyBtwFooter      = regexp.MustCompile(agyBtwFooterPattern)
+	agyBtwBusy        = regexp.MustCompile(agyBtwBusyPattern)
+	agyBtwTruncated   = regexp.MustCompile(`(?i)\(truncated\).*\btab\s+to\s+expand\b`)
+	agyBtwToolsLine   = regexp.MustCompile(`(?i)^called\s+\d+\s+tools?\b`)
+	agyPromptLine     = regexp.MustCompile(`^\s*>(?:\s|$)`)
+	agyModeHintLine   = regexp.MustCompile(`(?i)^(?:auto|plan|accept[- ]edits|manual|yolo)\s+mode:\s+.*\(shift\+tab\s+to\s+cycle\)$`)
+	agyRuleLine       = regexp.MustCompile(`^\s*─{4,}\s*$`)
+	agySpinnerLine    = regexp.MustCompile(`^\s*[\x{2801}-\x{28FF}]+\s+\S`)
 )
 
 // SideQuestionCanAsk reports whether agy's terminal screen can safely accept
@@ -130,30 +141,31 @@ func (*Agent) SideQuestionCommand(question string) string {
 	return "/btw " + q
 }
 
-// SideQuestionParse reads agy's `/btw` overlay from screen. It requires agy's
-// vertical frame bars and an anchored close footer near the bottom so turn
-// output or scrollback cannot spoof an overlay or trigger a stray Escape.
-func (*Agent) SideQuestionParse(screen string) (string, agent.SideQuestionState) {
-	trimmed := strings.TrimRight(screen, " \t\r\n")
-	if trimmed == "" {
-		return "", agent.SideQuestionNone
-	}
-	lines := strings.Split(trimmed, "\n")
+// agyBtwOverlay finds agy's `/btw` overlay in lines: the rows of its header
+// and of its last row, and whether that row says it is still answering or
+// has cut a long answer short. It requires agy's vertical frame bars from
+// header to last row, and that row near the bottom, so turn output or
+// scrollback cannot spoof an overlay or trigger a stray Escape.
+func agyBtwOverlay(lines []string) (headerIdx, footerIdx int, busy, truncated, ok bool) {
 	scanStart := max(len(lines)-24, 0)
-	footerIdx := -1
+	footerIdx = -1
 	for i := len(lines) - 1; i >= scanStart; i-- {
+		if agyBtwBusy.MatchString(lines[i]) {
+			footerIdx, busy = i, true
+			break
+		}
 		if agyBtwFooter.MatchString(lines[i]) {
-			footerIdx = i
+			footerIdx, truncated = i, agyBtwTruncated.MatchString(lines[i])
 			break
 		}
 	}
 	if footerIdx < 0 {
-		return "", agent.SideQuestionNone
+		return 0, 0, false, false, false
 	}
 	// Trailing lines below agy's overlay may only be closing borders, the prompt
-	// box, or status footers — never subsequent assistant output.
-	// What agy draws under the prompt box's closing rule is a status band, a
-	// swarm's say, and is not read.
+	// box, or status footers — never subsequent assistant output. What agy
+	// draws under the prompt box's closing rule is a status band, a swarm's
+	// say, and is not read.
 	sawPrompt := false
 	for i := footerIdx + 1; i < len(lines); i++ {
 		s := strings.TrimSpace(lines[i])
@@ -174,31 +186,46 @@ func (*Agent) SideQuestionParse(screen string) (string, agent.SideQuestionState)
 		if strings.HasPrefix(low, "? for shortcuts") || strings.HasPrefix(low, "esc to cancel") {
 			continue
 		}
-		return "", agent.SideQuestionNone
+		return 0, 0, false, false, false
 	}
 
-	headerIdx := -1
-	for i := footerIdx - 1; i >= scanStart; i-- {
+	// The header is as far up as the frame runs unbroken: an answer unfolded
+	// is taller than the rows the last row is looked for in.
+	for i := footerIdx - 1; i >= 0; i-- {
 		if !agent.HasSideOverlayFrame(lines[i]) {
-			// Require a contiguous framed overlay block from header to footer.
 			break
 		}
-		clean := agent.StripSideOverlayBorders(lines[i])
-		if agyBtwHeader.MatchString(clean) {
-			headerIdx = i
-			break
+		if agyBtwHeader.MatchString(agent.StripSideOverlayBorders(lines[i])) {
+			return i, footerIdx, busy, truncated, true
 		}
 	}
-	if headerIdx < 0 {
+	return 0, 0, false, false, false
+}
+
+// SideQuestionParse reads agy's `/btw` overlay from screen. An answer agy cut
+// short is pending until SideQuestionExpand's keys have unfolded it.
+func (*Agent) SideQuestionParse(screen string) (string, agent.SideQuestionState) {
+	trimmed := strings.TrimRight(screen, " \t\r\n")
+	if trimmed == "" {
+		return "", agent.SideQuestionNone
+	}
+	lines := strings.Split(trimmed, "\n")
+	headerIdx, footerIdx, busy, truncated, ok := agyBtwOverlay(lines)
+	if !ok {
 		return "", agent.SideQuestionNone
 	}
 
 	var body []string
-	spinning := false
+	spinning := busy
 	for _, raw := range lines[headerIdx+1 : footerIdx] {
 		clean := agent.StripSideOverlayBorders(raw)
 		if agySpinnerLine.MatchString(clean) {
 			spinning = true
+			continue
+		}
+		// "Called 12 tools (9 read_file, 3 run_command)" heads an answer that
+		// took tools, and is not of it.
+		if agyBtwToolsLine.MatchString(clean) {
 			continue
 		}
 		low := strings.ToLower(clean)
@@ -209,10 +236,20 @@ func (*Agent) SideQuestionParse(screen string) (string, agent.SideQuestionState)
 	}
 
 	answer, loadingOnly := agent.CleanSideAnswer(body)
-	if answer != "" && !loadingOnly && !spinning {
+	if answer != "" && !loadingOnly && !spinning && !truncated {
 		return answer, agent.SideQuestionDone
 	}
 	return answer, agent.SideQuestionPending
+}
+
+// SideQuestionExpand returns Tab while agy's `/btw` overlay shows an answer
+// it cut short, which unfolds it where it is.
+func (*Agent) SideQuestionExpand(screen string) []byte {
+	lines := strings.Split(strings.TrimRight(screen, " \t\r\n"), "\n")
+	if _, _, _, truncated, ok := agyBtwOverlay(lines); ok && truncated {
+		return []byte("\t")
+	}
+	return nil
 }
 
 // SideQuestionDismiss returns Escape only while agy's `/btw` overlay is visible.
