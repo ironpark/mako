@@ -111,11 +111,11 @@ func TestRunawayPluginsAreStopped(t *testing.T) {
 		"recursion": {`const f = (n) => f(n + 1) + 1; f(0)`, `ui.text("x")`, "nested too deep"},
 	})
 	healthy(t, r)
-	// A bomb that catches its own out-of-memory errors stays within the
-	// heap, and loops until its time is up.
+	// A bomb that tries to catch out-of-memory errors cannot escape the
+	// memory limit: QuickJS-NG makes OOM uncatchable, stopping it at once.
 	r = newRig(t, runawayLimits, nil)
 	run(r, map[string]runaway{
-		"memory-catch": {`const a = []; for (;;) { try { a.push("x".repeat(1 << 20)) } catch (e) {} }`, `ui.text("x")`, "ran longer"},
+		"memory-catch": {`const a = []; for (;;) { try { a.push("x".repeat(1 << 20)) } catch (e) {} }`, `ui.text("x")`, "more memory"},
 	})
 	healthy(t, r)
 }

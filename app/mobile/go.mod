@@ -12,7 +12,7 @@ require (
 	filippo.io/bigmod v0.1.1-0.20260103110540-f8a47775ebe5 // indirect
 	filippo.io/keygen v1.0.0 // indirect
 	github.com/BurntSushi/toml v1.6.0 // indirect
-	github.com/Microsoft/go-winio v0.6.2 // indirect
+	github.com/Microsoft/go-winio v0.6.4 // indirect
 	github.com/ProtonMail/go-crypto v1.1.6 // indirect
 	github.com/benbjohnson/clock v1.3.5 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
@@ -42,10 +42,10 @@ require (
 	github.com/huin/goupnp v1.3.0 // indirect
 	github.com/ipfs/go-cid v0.6.2 // indirect
 	github.com/ironpark/acp-go v0.8.0 // indirect
-	github.com/ironpark/fswatch v0.4.1 // indirect
+	github.com/ironpark/fswatch v0.4.2 // indirect
 	github.com/ironpark/gostty v0.0.0-20261108124048-de82fbcca291 // indirect
-	github.com/ironpark/qngg v0.0.0-20261030173357-5bb022c263f0 // indirect
-	github.com/ironpark/wasmtime-pure-go v0.0.0-20261027140914-a51037ed9202 // indirect
+	github.com/ironpark/qngg v0.1.0 // indirect
+	github.com/ironpark/wasmtime-pure-go v0.51.0 // indirect
 	github.com/jackpal/go-nat-pmp v1.0.2 // indirect
 	github.com/jbenet/go-context v0.0.0-20150711004518-d14ea06fba99 // indirect
 	github.com/jbenet/go-temp-err-catcher v0.1.0 // indirect

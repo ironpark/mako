@@ -4,7 +4,7 @@ go 1.27.1
 
 require (
 	github.com/BurntSushi/toml v1.6.0
-	github.com/Microsoft/go-winio v0.6.2
+	github.com/Microsoft/go-winio v0.6.4
 	github.com/coder/websocket v1.8.15
 	github.com/creack/pty v1.1.24
 	github.com/ebitengine/purego v0.11.3
@@ -15,14 +15,14 @@ require (
 	github.com/gosuda/go-ahp v0.2.0
 	github.com/grandcat/zeroconf v1.0.0
 	github.com/ironpark/acp-go v0.8.0
-	github.com/ironpark/fswatch v0.4.1
+	github.com/ironpark/fswatch v0.4.2
 	github.com/ironpark/ggfx v0.3.2
 	github.com/ironpark/ggui v0.10.1
 	github.com/ironpark/ggwd v0.0.0-20261123092851-969c1988e18d
 	github.com/ironpark/gostty v0.0.0-20261108124048-de82fbcca291
-	github.com/ironpark/qngg v0.0.0-20261030173357-5bb022c263f0
+	github.com/ironpark/qngg v0.1.0
 	github.com/ironpark/svgx v0.1.1
-	github.com/ironpark/wasmtime-pure-go v0.0.0-20261027140914-a51037ed9202
+	github.com/ironpark/wasmtime-pure-go v0.51.0
 	github.com/kevinburke/ssh_config v1.2.0
 	github.com/klauspost/compress v1.20.3
 	github.com/libp2p/go-libp2p v0.51.0
