@@ -374,7 +374,7 @@ func (d *Daemon) registerProjectAgentTools(server *sdk.Server, peer *agentPeer, 
 		out, err := d.watchProjectAgent(peer, in)
 		return nil, out, err
 	})
-	sdk.AddTool(server, &sdk.Tool{Name: "read_agent", Description: "Read another agent of this project, on this node or another: its session (status, what it waits on, branch, background tasks, subagents, context usage) and its latest conversation turns (each the user's message and the reply's text and tool calls, clipped). Instant and read-only: the agent is not disturbed. To learn when its turn ends, use watch_agent instead of reading it repeatedly.", Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *sdk.CallToolRequest, in readAgentArgs) (*sdk.CallToolResult, readAgentResult, error) {
+	sdk.AddTool(server, &sdk.Tool{Name: "read_agent", Description: "Read an agent session of this project (including your own session ID after a mid-session agent handoff), on this node or another: its session state (status, what it waits on, branch, background tasks, subagents, context usage), handoff history, and conversation turns (latest N turns by default, or an explicit 1-based range via from_turn/to_turn to fetch older turns on demand across prior handoff segments). Instant and read-only: the agent is not disturbed. To learn when another agent's turn ends, use watch_agent instead of reading it repeatedly.", Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *sdk.CallToolRequest, in readAgentArgs) (*sdk.CallToolResult, readAgentResult, error) {
 		out, err := d.readProjectAgent(ctx, peer, in)
 		return nil, out, err
 	})

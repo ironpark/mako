@@ -835,6 +835,7 @@ func (h *sessionHost) refreshChat(ctx context.Context, s *session.Session) {
 		h.d.log.Debug("session host: conversation not read", "session", h.id, "err", err)
 		return
 	}
+	chat = h.d.withPriorSegments(ctx, h.id, chat, transcript.Span{})
 	// The conversation is the cache's, shared: a shallow copy carries the
 	// usage reported over the session's own.
 	reply := shallow(chat)

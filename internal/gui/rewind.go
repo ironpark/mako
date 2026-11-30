@@ -72,12 +72,19 @@ type turnPrompt struct {
 }
 
 // userTurnPrompt is the turnPrompt of the user message at userTurnIndex
-// among messages, which run to the newest, then those sent and not logged
-// yet; ok is false when there is no such message.
+// among messages in the current post-handoff segment (matching chatTurns),
+// followed by those sent and not logged yet; ok is false when there is no
+// such message.
 func userTurnPrompt(messages []*protocol.ChatMessage, sent []string, userTurnIndex int) (turnPrompt, bool) {
+	lastHandoff := -1
+	for i, msg := range messages {
+		if msg.GetRole() == "handoff" {
+			lastHandoff = i
+		}
+	}
 	var keys []string
-	for _, msg := range messages {
-		if msg.GetRole() == "user" {
+	for i, msg := range messages {
+		if i > lastHandoff && msg.GetRole() == "user" {
 			keys = append(keys, gitstat.PromptKey(msg.GetText()))
 		}
 	}

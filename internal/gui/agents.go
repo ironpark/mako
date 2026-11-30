@@ -549,6 +549,7 @@ func agentSettings(m *model) ggui.Widget {
 		builtinMCPCard(m),
 		agentSyncCard(m),
 		agents,
+		handoffBudgetCard(m),
 		saveBar(m),
 	)
 }

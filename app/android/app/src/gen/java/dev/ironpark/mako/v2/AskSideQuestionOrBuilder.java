@@ -45,4 +45,36 @@ public interface AskSideQuestionOrBuilder extends
    */
   com.google.protobuf.ByteString
       getQuestionBytes();
+
+  /**
+   * <pre>
+   * history carries prior side-chat exchanges (oldest first) so follow-up
+   * questions in the /side panel keep context without polluting main history
+   * (revision 60).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.SideChatTurn history = 4 [json_name = "history"];</code>
+   */
+  java.util.List<dev.ironpark.mako.v2.SideChatTurn> 
+      getHistoryList();
+  /**
+   * <pre>
+   * history carries prior side-chat exchanges (oldest first) so follow-up
+   * questions in the /side panel keep context without polluting main history
+   * (revision 60).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.SideChatTurn history = 4 [json_name = "history"];</code>
+   */
+  dev.ironpark.mako.v2.SideChatTurn getHistory(int index);
+  /**
+   * <pre>
+   * history carries prior side-chat exchanges (oldest first) so follow-up
+   * questions in the /side panel keep context without polluting main history
+   * (revision 60).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.SideChatTurn history = 4 [json_name = "history"];</code>
+   */
+  int getHistoryCount();
 }

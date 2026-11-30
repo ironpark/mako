@@ -2701,6 +2701,7 @@ func (d *Daemon) startACPSession(
 		PinnedRepo:     pinnedRepo,
 		PinnedRemote:   pinnedRemote,
 		Sandbox:        launch.Sandbox,
+		Segments:       slices.Clone(curPrev.Segments),
 	}
 	if err := d.saveSessionsLocked(); err != nil {
 		if existed {
@@ -2733,7 +2734,9 @@ func (d *Daemon) startACPSession(
 	if startsSession(ctx, existed) && launch.Sandbox == "" {
 		d.sessionStartHooks(s)
 	}
+	cleanupDone := d.registerSessionCleanup(s)
 	go func() {
+		defer d.finishSessionCleanup(s, cleanupDone)
 		<-s.Done()
 		if launch.Sandbox == "" && s.EndUntold() {
 			d.sessionEndHooks(s)

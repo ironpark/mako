@@ -168,6 +168,8 @@ public  final class Envelope extends
     REPO_TRUST_INFO(179),
     ASK_SIDE_QUESTION(180),
     SIDE_QUESTION_ANSWER(181),
+    SWITCH_SESSION_AGENT(182),
+    SWITCH_SESSION_AGENT_RESULT(183),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -325,6 +327,8 @@ public  final class Envelope extends
         case 179: return REPO_TRUST_INFO;
         case 180: return ASK_SIDE_QUESTION;
         case 181: return SIDE_QUESTION_ANSWER;
+        case 182: return SWITCH_SESSION_AGENT;
+        case 183: return SWITCH_SESSION_AGENT_RESULT;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -8088,6 +8092,126 @@ public  final class Envelope extends
     }
   }
 
+  public static final int SWITCH_SESSION_AGENT_FIELD_NUMBER = 182;
+  /**
+   * <pre>
+   * Mid-session agent switching with budgeted context handoff (revision 60).
+   * </pre>
+   *
+   * <code>.mako.v2.SwitchSessionAgent switch_session_agent = 182 [json_name = "switchSessionAgent"];</code>
+   */
+  @java.lang.Override
+  public boolean hasSwitchSessionAgent() {
+    return bodyCase_ == 182;
+  }
+  /**
+   * <pre>
+   * Mid-session agent switching with budgeted context handoff (revision 60).
+   * </pre>
+   *
+   * <code>.mako.v2.SwitchSessionAgent switch_session_agent = 182 [json_name = "switchSessionAgent"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.SwitchSessionAgent getSwitchSessionAgent() {
+    if (bodyCase_ == 182) {
+       return (dev.ironpark.mako.v2.SwitchSessionAgent) body_;
+    }
+    return dev.ironpark.mako.v2.SwitchSessionAgent.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * Mid-session agent switching with budgeted context handoff (revision 60).
+   * </pre>
+   *
+   * <code>.mako.v2.SwitchSessionAgent switch_session_agent = 182 [json_name = "switchSessionAgent"];</code>
+   */
+  private void setSwitchSessionAgent(dev.ironpark.mako.v2.SwitchSessionAgent value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 182;
+  }
+  /**
+   * <pre>
+   * Mid-session agent switching with budgeted context handoff (revision 60).
+   * </pre>
+   *
+   * <code>.mako.v2.SwitchSessionAgent switch_session_agent = 182 [json_name = "switchSessionAgent"];</code>
+   */
+  private void mergeSwitchSessionAgent(dev.ironpark.mako.v2.SwitchSessionAgent value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 182 &&
+        body_ != dev.ironpark.mako.v2.SwitchSessionAgent.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.SwitchSessionAgent.newBuilder((dev.ironpark.mako.v2.SwitchSessionAgent) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 182;
+  }
+  /**
+   * <pre>
+   * Mid-session agent switching with budgeted context handoff (revision 60).
+   * </pre>
+   *
+   * <code>.mako.v2.SwitchSessionAgent switch_session_agent = 182 [json_name = "switchSessionAgent"];</code>
+   */
+  private void clearSwitchSessionAgent() {
+    if (bodyCase_ == 182) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int SWITCH_SESSION_AGENT_RESULT_FIELD_NUMBER = 183;
+  /**
+   * <code>.mako.v2.SwitchSessionAgentResult switch_session_agent_result = 183 [json_name = "switchSessionAgentResult"];</code>
+   */
+  @java.lang.Override
+  public boolean hasSwitchSessionAgentResult() {
+    return bodyCase_ == 183;
+  }
+  /**
+   * <code>.mako.v2.SwitchSessionAgentResult switch_session_agent_result = 183 [json_name = "switchSessionAgentResult"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.SwitchSessionAgentResult getSwitchSessionAgentResult() {
+    if (bodyCase_ == 183) {
+       return (dev.ironpark.mako.v2.SwitchSessionAgentResult) body_;
+    }
+    return dev.ironpark.mako.v2.SwitchSessionAgentResult.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.SwitchSessionAgentResult switch_session_agent_result = 183 [json_name = "switchSessionAgentResult"];</code>
+   */
+  private void setSwitchSessionAgentResult(dev.ironpark.mako.v2.SwitchSessionAgentResult value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 183;
+  }
+  /**
+   * <code>.mako.v2.SwitchSessionAgentResult switch_session_agent_result = 183 [json_name = "switchSessionAgentResult"];</code>
+   */
+  private void mergeSwitchSessionAgentResult(dev.ironpark.mako.v2.SwitchSessionAgentResult value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 183 &&
+        body_ != dev.ironpark.mako.v2.SwitchSessionAgentResult.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.SwitchSessionAgentResult.newBuilder((dev.ironpark.mako.v2.SwitchSessionAgentResult) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 183;
+  }
+  /**
+   * <code>.mako.v2.SwitchSessionAgentResult switch_session_agent_result = 183 [json_name = "switchSessionAgentResult"];</code>
+   */
+  private void clearSwitchSessionAgentResult() {
+    if (bodyCase_ == 183) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
   public static dev.ironpark.mako.v2.Envelope parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -15769,6 +15893,126 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Mid-session agent switching with budgeted context handoff (revision 60).
+     * </pre>
+     *
+     * <code>.mako.v2.SwitchSessionAgent switch_session_agent = 182 [json_name = "switchSessionAgent"];</code>
+     */
+    @java.lang.Override
+    public boolean hasSwitchSessionAgent() {
+      return instance.hasSwitchSessionAgent();
+    }
+    /**
+     * <pre>
+     * Mid-session agent switching with budgeted context handoff (revision 60).
+     * </pre>
+     *
+     * <code>.mako.v2.SwitchSessionAgent switch_session_agent = 182 [json_name = "switchSessionAgent"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.SwitchSessionAgent getSwitchSessionAgent() {
+      return instance.getSwitchSessionAgent();
+    }
+    /**
+     * <pre>
+     * Mid-session agent switching with budgeted context handoff (revision 60).
+     * </pre>
+     *
+     * <code>.mako.v2.SwitchSessionAgent switch_session_agent = 182 [json_name = "switchSessionAgent"];</code>
+     */
+    public Builder setSwitchSessionAgent(dev.ironpark.mako.v2.SwitchSessionAgent value) {
+      copyOnWrite();
+      instance.setSwitchSessionAgent(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Mid-session agent switching with budgeted context handoff (revision 60).
+     * </pre>
+     *
+     * <code>.mako.v2.SwitchSessionAgent switch_session_agent = 182 [json_name = "switchSessionAgent"];</code>
+     */
+    public Builder setSwitchSessionAgent(
+        dev.ironpark.mako.v2.SwitchSessionAgent.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSwitchSessionAgent(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Mid-session agent switching with budgeted context handoff (revision 60).
+     * </pre>
+     *
+     * <code>.mako.v2.SwitchSessionAgent switch_session_agent = 182 [json_name = "switchSessionAgent"];</code>
+     */
+    public Builder mergeSwitchSessionAgent(dev.ironpark.mako.v2.SwitchSessionAgent value) {
+      copyOnWrite();
+      instance.mergeSwitchSessionAgent(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Mid-session agent switching with budgeted context handoff (revision 60).
+     * </pre>
+     *
+     * <code>.mako.v2.SwitchSessionAgent switch_session_agent = 182 [json_name = "switchSessionAgent"];</code>
+     */
+    public Builder clearSwitchSessionAgent() {
+      copyOnWrite();
+      instance.clearSwitchSessionAgent();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.SwitchSessionAgentResult switch_session_agent_result = 183 [json_name = "switchSessionAgentResult"];</code>
+     */
+    @java.lang.Override
+    public boolean hasSwitchSessionAgentResult() {
+      return instance.hasSwitchSessionAgentResult();
+    }
+    /**
+     * <code>.mako.v2.SwitchSessionAgentResult switch_session_agent_result = 183 [json_name = "switchSessionAgentResult"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.SwitchSessionAgentResult getSwitchSessionAgentResult() {
+      return instance.getSwitchSessionAgentResult();
+    }
+    /**
+     * <code>.mako.v2.SwitchSessionAgentResult switch_session_agent_result = 183 [json_name = "switchSessionAgentResult"];</code>
+     */
+    public Builder setSwitchSessionAgentResult(dev.ironpark.mako.v2.SwitchSessionAgentResult value) {
+      copyOnWrite();
+      instance.setSwitchSessionAgentResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SwitchSessionAgentResult switch_session_agent_result = 183 [json_name = "switchSessionAgentResult"];</code>
+     */
+    public Builder setSwitchSessionAgentResult(
+        dev.ironpark.mako.v2.SwitchSessionAgentResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSwitchSessionAgentResult(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SwitchSessionAgentResult switch_session_agent_result = 183 [json_name = "switchSessionAgentResult"];</code>
+     */
+    public Builder mergeSwitchSessionAgentResult(dev.ironpark.mako.v2.SwitchSessionAgentResult value) {
+      copyOnWrite();
+      instance.mergeSwitchSessionAgentResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SwitchSessionAgentResult switch_session_agent_result = 183 [json_name = "switchSessionAgentResult"];</code>
+     */
+    public Builder clearSwitchSessionAgentResult() {
+      copyOnWrite();
+      instance.clearSwitchSessionAgentResult();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Envelope)
   }
   @java.lang.Override
@@ -15931,9 +16175,11 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.RepoTrustInfo.class,
             dev.ironpark.mako.v2.AskSideQuestion.class,
             dev.ironpark.mako.v2.SideQuestionAnswer.class,
+            dev.ironpark.mako.v2.SwitchSessionAgent.class,
+            dev.ironpark.mako.v2.SwitchSessionAgentResult.class,
           };
           java.lang.String info =
-              "\u0000\u0090\u0001\u0000\u0001\u00b5\u0090\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u0092\u0001\u0000\u0001\u00b7\u0092\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -15951,7 +16197,8 @@ public  final class Envelope extends
               "<\u0000\u009e<\u0000\u009f<\u0000\u00a0<\u0000\u00a1<\u0000\u00a2<\u0000\u00a3<\u0000" +
               "\u00a4<\u0000\u00a5<\u0000\u00a6<\u0000\u00a7<\u0000\u00a8<\u0000\u00a9<\u0000\u00aa" +
               "<\u0000\u00ab<\u0000\u00ac<\u0000\u00ad<\u0000\u00ae<\u0000\u00af<\u0000\u00b0<\u0000" +
-              "\u00b1<\u0000\u00b2<\u0000\u00b3<\u0000\u00b4<\u0000\u00b5<\u0000";
+              "\u00b1<\u0000\u00b2<\u0000\u00b3<\u0000\u00b4<\u0000\u00b5<\u0000\u00b6<\u0000\u00b7" +
+              "<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

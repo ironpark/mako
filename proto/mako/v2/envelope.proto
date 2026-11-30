@@ -236,6 +236,10 @@ message Envelope {
     // Side questions (/btw) asked without interrupting a turn (revision 59).
     AskSideQuestion ask_side_question = 180;
     SideQuestionAnswer side_question_answer = 181;
+
+    // Mid-session agent switching with budgeted context handoff (revision 60).
+    SwitchSessionAgent switch_session_agent = 182;
+    SwitchSessionAgentResult switch_session_agent_result = 183;
   }
 }
 

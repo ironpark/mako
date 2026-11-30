@@ -299,6 +299,9 @@ func (d *Daemon) noteExit(info *protocol.SessionInfo, parentID string, turnBegan
 	if d.ctx.Err() != nil {
 		return // the daemon ends its sessions as it stops
 	}
+	if d.isSwitchClosing(info) {
+		return
+	}
 	d.sessionMu.Lock()
 	_, kept := d.saved[info.GetId()]
 	d.sessionMu.Unlock()

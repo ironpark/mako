@@ -129,6 +129,10 @@ func (m *model) closeAllSecondaryWindows() {
 			m.Races.Open.Set(false)
 			m.Races.Owner.Set("")
 		}
+		if ggui.Peek(m.SwitchAgent.WindowID) == id {
+			m.SwitchAgent.Open.Set(false)
+			m.SwitchAgent.WindowID.Set("")
+		}
 	}
 	if len(ggui.Peek(m.DetachedPanes)) > 0 {
 		m.DetachedPanes.Set(map[paneRef]bool{})
@@ -945,6 +949,73 @@ func (m *model) dialogOwnerForSpace(spaceID string) string {
 	return ""
 }
 
+// windowOwnerForSession resolves which window currently owns session id: the
+// spaceID of an open Space window, or "" for the main window.
+func (m *model) windowOwnerForSession(id string) string {
+	if id == "" || len(m.spaceWindows) == 0 {
+		return ""
+	}
+	if owner := m.focusedOwner(); owner != "" {
+		return owner
+	}
+	if m.window != nil && ggui.Peek(m.window.Focused()) {
+		return ""
+	}
+	mainRoot := visibleLayoutNode(ggui.Peek(m.Layout), ggui.Peek(m.DetachedPanes), m.ws.layoutKey)
+	mainActive := layoutHasActiveTab(mainRoot, id)
+	mainHas := mainRoot != nil && mainRoot.groupOf(id) != nil
+
+	spaceIDs := make([]string, 0, len(m.spaceWindows))
+	for sid := range m.spaceWindows {
+		spaceIDs = append(spaceIDs, sid)
+	}
+	slices.Sort(spaceIDs)
+
+	for _, sid := range spaceIDs {
+		sw := m.spaceWindows[sid]
+		if sw == nil {
+			continue
+		}
+		key := sw.peekLayoutKey()
+		vis := visibleLayoutNode(m.peekLayoutForKey(key), ggui.Peek(m.DetachedPanes), key)
+		if layoutHasActiveTab(vis, id) && !mainActive {
+			return sid
+		}
+	}
+	if !mainHas {
+		for _, sid := range spaceIDs {
+			sw := m.spaceWindows[sid]
+			if sw == nil {
+				continue
+			}
+			if root := m.peekLayoutForKey(sw.peekLayoutKey()); root != nil && root.groupOf(id) != nil {
+				return sid
+			}
+		}
+	}
+	for ref, sw := range m.paneOwners {
+		if sw == nil || m.spaceWindows[sw.spaceID] == nil {
+			continue
+		}
+		if g := m.peekLayoutForKey(ref.Key).group(ref.GroupID); g != nil && g.Active == id {
+			return sw.spaceID
+		}
+	}
+	return ""
+}
+
+func layoutHasActiveTab(root *layoutNode, tabID string) bool {
+	if root == nil || tabID == "" {
+		return false
+	}
+	for _, g := range root.groups() {
+		if g.Active == tabID {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *model) closeSpaceWindowDialogs(spaceID string) {
 	if spaceID == "" {
 		return
@@ -971,6 +1042,10 @@ func (m *model) closeSpaceWindowDialogs(spaceID string) {
 	if ggui.Peek(m.Races.Owner) == spaceID {
 		m.Races.Open.Set(false)
 		m.Races.Owner.Set("")
+	}
+	if ggui.Peek(m.SwitchAgent.WindowID) == spaceID {
+		m.SwitchAgent.Open.Set(false)
+		m.SwitchAgent.WindowID.Set("")
 	}
 	m.repoTrustClosed(spaceID)
 }
@@ -1121,6 +1196,7 @@ func spaceWindowView(m *model, sw *spaceWindowState) ggui.Widget {
 		sshHostDialogFor(m, sw.spaceID),
 		// Below the confirmation, which picking a race's winner asks in.
 		raceDialogFor(m, sw.spaceID),
+		switchAgentDialogIn(m, sw.spaceID),
 		confirmDialogFor(m, sw.spaceID),
 		repoTrustDialogFor(m, sw.spaceID),
 	}
@@ -1439,10 +1515,22 @@ func spaceWindowHeader(m *model, sw *spaceWindowState) ggui.Widget {
 		}
 		if s, ok := sessionIn(m.Sessions.Get(), id); ok {
 			host, path := nodeName(m.Nodes.Get(), s.GetNodeId()), prettyPath(s.GetProject())
-			return widget.Row(
+			sid := s.GetId()
+			row := []ggui.Widget{
 				widget.Text(projectName(s.GetProject())).Size(13.5).Weight(ggui.WeightMedium).NoWrap(),
 				whereCrumb(host, path),
-			).Gap(10).Align(widget.AlignCenter)
+			}
+			var menuEntries []ggui.Widget
+			if ok, _ := m.canSwitchAgent(sid); ok {
+				menuEntries = append(menuEntries, ui.MenuItem(T("Switch agent…"), func() { m.askSwitchAgentIn(sw.spaceID, sid, "", "") }))
+			}
+			menuEntries = append(menuEntries,
+				ui.MenuItem(T("Detach tab"), func() { m.closeTabInKey(sw.peekLayoutKey(), sid) }),
+				ui.MenuDivider(),
+				ui.MenuItem(T("Kill session"), func() { m.askKill(sid) }),
+			)
+			row = append(row, iconMenu(ui.MenuOf(icon("ellipsis"), menuEntries...).Name(T("Session actions")), 6))
+			return widget.Row(row...).Gap(10).Align(widget.AlignCenter)
 		}
 		return widget.Text(m.spaceTitleByIDReactive(sw.spaceID)).Size(13.5).Weight(ggui.WeightMedium).NoWrap()
 	})

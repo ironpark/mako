@@ -101,7 +101,37 @@ func (m *model) menuItems(id string, state *chatState) []menuItem {
 	if !ok {
 		return nil
 	}
-	cmds := matchByName(state.menu.commands.Get(), query, (*protocol.Command).GetName)
+	all := state.menu.commands.Get()
+	var builtins []*protocol.Command
+	if ok, _ := m.sideQuestionCapable(id); ok {
+		builtins = append(builtins, &protocol.Command{
+			Name:        "side",
+			Args:        "[question]",
+			Description: T("Open side chat panel for quick off-topic questions"),
+			Source:      "mako",
+		})
+	}
+	if ok, _ := m.canSwitchAgent(id); ok {
+		builtins = append(builtins, &protocol.Command{
+			Name:        "switch",
+			Args:        "[agent[:profile]] [note]",
+			Description: T("Switch active agent mid-session with budgeted context handoff"),
+			Source:      "mako",
+		})
+	}
+	if len(builtins) > 0 {
+		combined := make([]*protocol.Command, 0, len(builtins)+len(all))
+		combined = append(combined, builtins...)
+		for _, c := range all {
+			n := strings.ToLower(c.GetName())
+			if n == "side" || n == "switch" {
+				continue
+			}
+			combined = append(combined, c)
+		}
+		all = combined
+	}
+	cmds := matchByName(all, query, (*protocol.Command).GetName)
 	items := make([]menuItem, len(cmds))
 	for i, c := range cmds {
 		tag := ""

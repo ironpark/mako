@@ -1816,5 +1816,35 @@ public interface EnvelopeOrBuilder extends
    */
   dev.ironpark.mako.v2.SideQuestionAnswer getSideQuestionAnswer();
 
+  /**
+   * <pre>
+   * Mid-session agent switching with budgeted context handoff (revision 60).
+   * </pre>
+   *
+   * <code>.mako.v2.SwitchSessionAgent switch_session_agent = 182 [json_name = "switchSessionAgent"];</code>
+   * @return Whether the switchSessionAgent field is set.
+   */
+  boolean hasSwitchSessionAgent();
+  /**
+   * <pre>
+   * Mid-session agent switching with budgeted context handoff (revision 60).
+   * </pre>
+   *
+   * <code>.mako.v2.SwitchSessionAgent switch_session_agent = 182 [json_name = "switchSessionAgent"];</code>
+   * @return The switchSessionAgent.
+   */
+  dev.ironpark.mako.v2.SwitchSessionAgent getSwitchSessionAgent();
+
+  /**
+   * <code>.mako.v2.SwitchSessionAgentResult switch_session_agent_result = 183 [json_name = "switchSessionAgentResult"];</code>
+   * @return Whether the switchSessionAgentResult field is set.
+   */
+  boolean hasSwitchSessionAgentResult();
+  /**
+   * <code>.mako.v2.SwitchSessionAgentResult switch_session_agent_result = 183 [json_name = "switchSessionAgentResult"];</code>
+   * @return The switchSessionAgentResult.
+   */
+  dev.ironpark.mako.v2.SwitchSessionAgentResult getSwitchSessionAgentResult();
+
   public dev.ironpark.mako.v2.Envelope.BodyCase getBodyCase();
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/layoutdoc"
 	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/transcript"
 )
 
 // newSession is the new-session dialog's form.
@@ -86,6 +87,8 @@ type model struct {
 	PluginSync          *ggui.StateValue[bool]
 	AgentSync           *ggui.StateValue[bool]
 	IsolateHome         *ggui.StateValue[bool]
+	HandoffBudget       *ggui.StateValue[int]
+	SwitchAgent         *switchAgentState
 	ProjectDirs         *ggui.StateValue[[]string]
 	SSHHosts            *ggui.StateValue[[]config.SSHHost]
 	SSH                 *sshHostAsk
@@ -352,6 +355,8 @@ func newModel(cfg *config.Config, addr string) *model {
 		PluginSync:          ggui.State(cfg.Workspace.PluginsEnabled()),
 		AgentSync:           ggui.State(cfg.Workspace.AgentsEnabled()),
 		IsolateHome:         ggui.State(cfg.IsolateHome),
+		HandoffBudget:       ggui.State(transcript.NormalizeHandoffBudget(cfg.Handoff.BudgetTokens)),
+		SwitchAgent:         newSwitchAgentState(),
 		ProjectDirs:         ggui.State(config.NormalizeProjectDirs(cfg.ProjectDirs)).WithEqual(slices.Equal),
 		SSHHosts:            ggui.State(config.NormalizeSSHHosts(cfg.SSHHosts)).WithEqual(equalSSHHosts),
 		SSH:                 newSSHHostAsk(),

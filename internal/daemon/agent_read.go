@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/session"
 	"github.com/ironpark/mako/internal/transcript"
 )
 
@@ -41,21 +42,38 @@ const (
 )
 
 type readAgentArgs struct {
-	SessionID string `json:"session_id" jsonschema:"The agent to read, of this project, on any node (an id from list_agents)."`
-	Turns     *int   `json:"turns,omitempty" jsonschema:"How many of its latest conversation turns to return, 0 to 20; defaults to 3. 0 returns the session alone, without reading its conversation."`
+	SessionID string `json:"session_id" jsonschema:"The agent session to read, of this project, on any node (an id from list_agents, or your own session ID to inspect earlier turns after a mid-session handoff)."`
+	Turns     *int   `json:"turns,omitempty" jsonschema:"How many of its latest conversation turns to return, 0 to 20; defaults to 3. 0 returns the session alone, without reading its conversation. Ignored when both from_turn and to_turn are given."`
+	FromTurn  *int   `json:"from_turn,omitempty" jsonschema:"Optional 1-based inclusive start turn index to fetch earlier turns on demand (including turns from prior agents before a mid-session handoff)."`
+	ToTurn    *int   `json:"to_turn,omitempty" jsonschema:"Optional 1-based inclusive end turn index (up to 20 turns per call). Defaults to from_turn + turns - 1 when from_turn is set."`
+}
+
+// handoffRecord summarizes one prior agent segment before a mid-session switch.
+type handoffRecord struct {
+	Agent         string `json:"agent"`
+	Profile       string `json:"profile,omitempty"`
+	Model         string `json:"model,omitempty"`
+	SwitchedAt    string `json:"switched_at,omitempty"`
+	TurnCount     int    `json:"turn_count,omitempty"`
+	HandoffTokens int    `json:"handoff_tokens,omitempty"`
 }
 
 // readAgentResult is another agent of the project, as read_agent shows it.
 type readAgentResult struct {
 	Session agentSessionView `json:"session"`
-	// Turns are its latest turns of conversation, oldest first.
+	// Turns are the requested conversation turns, oldest first.
 	Turns []agentTurn `json:"turns"`
+	// TotalTurns is the total number of turns known across the session (including
+	// prior handoff segments when present).
+	TotalTurns int `json:"total_turns,omitempty"`
 	// EarlierTurns counts the turns read but left out, before Turns.
 	EarlierTurns int `json:"earlier_turns,omitempty"`
 	// Truncated says its log holds more, before what was read.
 	Truncated bool `json:"truncated,omitempty"`
 	// ChatUnavailable says why no conversation was read, when none was.
 	ChatUnavailable string `json:"chat_unavailable,omitempty"`
+	// HandoffHistory lists prior agent segments when the session switched agents.
+	HandoffHistory []handoffRecord `json:"handoff_history,omitempty"`
 }
 
 type agentSessionView struct {
@@ -126,6 +144,10 @@ type agentUsage struct {
 // agentTurn is one turn of conversation: the user's message, and the
 // parts of the reply to it in order.
 type agentTurn struct {
+	// Turn is the 1-based turn number within the session (or within the read window).
+	Turn int `json:"turn,omitempty"`
+	// Agent names the agent that handled this turn when a session switched agents.
+	Agent string `json:"agent,omitempty"`
 	// Message is what the turn answers; empty for a turn whose start came
 	// before what was read.
 	Message string      `json:"message,omitempty"`
@@ -169,6 +191,32 @@ func (d *Daemon) readProjectAgent(ctx context.Context, peer *agentPeer, in readA
 	if turns < 0 || turns > readAgentMaxTurns {
 		return readAgentResult{}, fmt.Errorf("turns must be 0..%d", readAgentMaxTurns)
 	}
+	rangeRequested := in.FromTurn != nil || in.ToTurn != nil
+	var fromTurn, toTurn int
+	if rangeRequested {
+		fromTurn = 1
+		if in.FromTurn != nil {
+			fromTurn = *in.FromTurn
+		}
+		if fromTurn < 1 {
+			return readAgentResult{}, errors.New("from_turn must be >= 1")
+		}
+		if in.ToTurn != nil {
+			toTurn = *in.ToTurn
+			if toTurn < fromTurn {
+				return readAgentResult{}, errors.New("to_turn must be >= from_turn")
+			}
+			if toTurn-fromTurn+1 > readAgentMaxTurns {
+				return readAgentResult{}, fmt.Errorf("turn range cannot exceed %d turns per call", readAgentMaxTurns)
+			}
+		} else {
+			span := turns
+			if span <= 0 {
+				span = readAgentTurns
+			}
+			toTurn = fromTurn + span - 1
+		}
+	}
 	id := strings.TrimSpace(in.SessionID)
 	if id == "" {
 		return readAgentResult{}, errors.New("session_id is required")
@@ -179,13 +227,19 @@ func (d *Daemon) readProjectAgent(ctx context.Context, peer *agentPeer, in readA
 	scope := d.projectScope(caller.Info())
 
 	var info *protocol.SessionInfo
+	var liveSess *session.Session
+	var hasLive bool
+	var savedEntry savedSession
+	var hasSaved bool
 	var read func(context.Context) (*protocol.Chat, error)
 	if s, ok := d.sessions.get(id); ok {
 		if !d.inProject(scope, s.Info()) {
 			return readAgentResult{}, errors.New("session is not an agent of this project")
 		}
+		liveSess, hasLive = s, true
 		info = d.withHead(s.Info())
 		if saved, ok := d.savedSession(id); ok {
+			savedEntry, hasSaved = saved, true
 			if info.GetParentSessionId() == "" {
 				info.ParentSessionId = saved.ParentID
 			}
@@ -204,6 +258,7 @@ func (d *Daemon) readProjectAgent(ctx context.Context, peer *agentPeer, in readA
 			return reply, nil
 		}
 	} else if saved, ok := d.savedSession(id); ok && saved.Info != nil {
+		savedEntry, hasSaved = saved, true
 		savedInfo := proto.CloneOf(saved.Info)
 		savedInfo.ParentSessionId = saved.ParentID
 		savedInfo.ParentNodeId = saved.ParentNodeID
@@ -231,9 +286,64 @@ func (d *Daemon) readProjectAgent(ctx context.Context, peer *agentPeer, in readA
 	}
 
 	out := readAgentResult{Session: d.agentSessionViewOf(info), Turns: []agentTurn{}}
-	if turns == 0 {
+	if len(savedEntry.Segments) > 0 {
+		out.HandoffHistory = make([]handoffRecord, 0, len(savedEntry.Segments))
+		for _, seg := range savedEntry.Segments {
+			rec := handoffRecord{
+				Agent:         seg.Agent,
+				Profile:       seg.Profile,
+				Model:         seg.Model,
+				TurnCount:     seg.TurnCount,
+				HandoffTokens: seg.HandoffTokens,
+			}
+			if !seg.SwitchedAt.IsZero() {
+				rec.SwitchedAt = seg.SwitchedAt.UTC().Format(time.RFC3339)
+			}
+			out.HandoffHistory = append(out.HandoffHistory, rec)
+		}
+	}
+	if !rangeRequested && turns == 0 {
 		return out, nil
 	}
+
+	active := info.GetState() == protocol.StateRunning && atWorkOrWaiting(info.GetStatus())
+	// When a turn range is requested or the session has prior handoff segments
+	// on this node, read across all archived segments + full current log so
+	// earlier turns remain directly addressable by 1-based turn index.
+	if (hasLive || hasSaved) && (rangeRequested || len(savedEntry.Segments) > 0) {
+		if chat, err := read(ctx); err == nil && chat != nil {
+			out.Session.Usage = agentUsageOf(chat.GetUsage())
+			out.Session.Subagents = agentSubagentsOf(chat.GetAgents())
+		}
+		rawTurns, _, trunc := d.sessionAllTurns(ctx, id, info, liveSess, hasLive, savedEntry, hasSaved)
+		if len(rawTurns) == 0 && len(savedEntry.Segments) == 0 {
+			// Fall back to standard read_agent unavailable reporting when there
+			// are no handoff segments and no turns yet.
+		} else {
+			all := agentTurnsFromTranscript(rawTurns, active, len(savedEntry.Segments) > 0)
+			out.TotalTurns = len(all)
+			out.Truncated = trunc
+			var selected []agentTurn
+			if rangeRequested {
+				start := min(max(fromTurn-1, 0), len(all))
+				end := min(max(toTurn, start), len(all))
+				out.EarlierTurns = start
+				selected = all[start:end]
+			} else if len(all) > turns {
+				out.EarlierTurns = len(all) - turns
+				selected = all[len(all)-turns:]
+			} else {
+				selected = all
+			}
+			kept, dropped := fitTurns(selected, readAgentBudget)
+			out.EarlierTurns += dropped
+			if len(kept) > 0 {
+				out.Turns = kept
+			}
+			return out, nil
+		}
+	}
+
 	chat, err := read(ctx)
 	switch {
 	case err != nil:
@@ -246,21 +356,46 @@ func (d *Daemon) readProjectAgent(ctx context.Context, peer *agentPeer, in readA
 	if out.ChatUnavailable != "" {
 		return out, nil
 	}
+	if err := populateReadAgentFromChat(&out, chat, active, rangeRequested, fromTurn, toTurn, turns); err != nil {
+		return readAgentResult{}, err
+	}
+	return out, nil
+}
+
+func populateReadAgentFromChat(out *readAgentResult, chat *protocol.Chat, active, rangeRequested bool, fromTurn, toTurn, turns int) error {
 	out.Session.Usage = agentUsageOf(chat.GetUsage())
 	out.Session.Subagents = agentSubagentsOf(chat.GetAgents())
-	active := info.GetState() == protocol.StateRunning && atWorkOrWaiting(info.GetStatus())
-	all := agentTurns(chat.GetMessages(), active)
-	out.Truncated = chat.GetTruncated() || chat.GetStart() > 0
-	if len(all) > turns {
-		out.EarlierTurns = len(all) - turns
-		all = all[len(all)-turns:]
+	truncatedTail := chat.GetStart() > 0
+	if rangeRequested && (truncatedTail || chat.GetTruncated()) {
+		return errors.New("from_turn/to_turn is unavailable because only a truncated tail window of this session's conversation was read")
 	}
-	kept, dropped := fitTurns(all, readAgentBudget)
+	all := agentTurns(chat.GetMessages(), active)
+	if truncatedTail {
+		for i := range all {
+			all[i].Turn = 0
+		}
+	} else {
+		out.TotalTurns = len(all)
+	}
+	out.Truncated = chat.GetTruncated() || truncatedTail
+	var selected []agentTurn
+	if rangeRequested {
+		start := min(max(fromTurn-1, 0), len(all))
+		end := min(max(toTurn, start), len(all))
+		out.EarlierTurns = start
+		selected = all[start:end]
+	} else if len(all) > turns {
+		out.EarlierTurns = len(all) - turns
+		selected = all[len(all)-turns:]
+	} else {
+		selected = all
+	}
+	kept, dropped := fitTurns(selected, readAgentBudget)
 	out.EarlierTurns += dropped
 	if len(kept) > 0 {
 		out.Turns = kept
 	}
-	return out, nil
+	return nil
 }
 
 // agentSessionViewOf is info as read_agent shows it.
@@ -399,9 +534,87 @@ func agentTurns(msgs []*protocol.ChatMessage, active bool) []agentTurn {
 	}
 	for i := range out {
 		t := &out[i]
+		t.Turn = i + 1
 		if n := len(t.Parts); n > readAgentParts {
 			t.OmittedParts = n - readAgentParts
 			t.Parts = t.Parts[n-readAgentParts:]
+		}
+	}
+	return out
+}
+
+func agentTurnsFromTranscript(src []transcript.Turn, active, multiAgent bool) []agentTurn {
+	out := make([]agentTurn, 0, len(src))
+	lastPending := false
+	for i, tr := range src {
+		at := agentTurn{
+			Turn:    tr.Index,
+			Message: clipRunes(tr.User, readAgentText),
+			Parts:   []agentPart{},
+			State:   turnComplete,
+		}
+		if multiAgent {
+			at.Agent = tr.Agent
+		}
+		if len(tr.Parts) > 0 {
+			for _, part := range tr.Parts {
+				switch part.Kind {
+				case "text":
+					if strings.TrimSpace(part.Text) == "" {
+						continue
+					}
+					at.Parts = append(at.Parts, agentPart{
+						Kind: partText,
+						Text: clipRunes(part.Text, readAgentText),
+					})
+				case "tool":
+					tool := part.Tool
+					at.Parts = append(at.Parts, agentPart{
+						Kind:    partToolCall,
+						Tool:    tool.Tool,
+						Call:    tool.Kind,
+						Detail:  clipRunes(tool.Detail, readAgentDetail),
+						Result:  clipRunes(tool.Result, readAgentOutput),
+						Error:   tool.Error,
+						Pending: tool.Pending,
+					})
+				}
+			}
+		} else {
+			for _, tool := range tr.Tools {
+				at.Parts = append(at.Parts, agentPart{
+					Kind:    partToolCall,
+					Tool:    tool.Tool,
+					Call:    tool.Kind,
+					Detail:  clipRunes(tool.Detail, readAgentDetail),
+					Result:  clipRunes(tool.Result, readAgentOutput),
+					Error:   tool.Error,
+					Pending: tool.Pending,
+				})
+			}
+			for _, text := range tr.Assistant {
+				if strings.TrimSpace(text) == "" {
+					continue
+				}
+				at.Parts = append(at.Parts, agentPart{
+					Kind: partText,
+					Text: clipRunes(text, readAgentText),
+				})
+			}
+		}
+		if i == len(src)-1 {
+			lastPending = hasPending(at.Parts)
+		}
+		if n := len(at.Parts); n > readAgentParts {
+			at.OmittedParts = n - readAgentParts
+			at.Parts = at.Parts[n-readAgentParts:]
+		}
+		out = append(out, at)
+	}
+	if n := len(out); n > 0 {
+		last := &out[n-1]
+		if active || lastPending {
+			last.State = turnInProgress
 		}
 	}
 	return out

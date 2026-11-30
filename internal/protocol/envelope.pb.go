@@ -184,6 +184,8 @@ type Envelope struct {
 	//	*Envelope_RepoTrustInfo
 	//	*Envelope_AskSideQuestion
 	//	*Envelope_SideQuestionAnswer
+	//	*Envelope_SwitchSessionAgent
+	//	*Envelope_SwitchSessionAgentResult
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1518,6 +1520,24 @@ func (x *Envelope) GetSideQuestionAnswer() *SideQuestionAnswer {
 	return nil
 }
 
+func (x *Envelope) GetSwitchSessionAgent() *SwitchSessionAgent {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_SwitchSessionAgent); ok {
+			return x.SwitchSessionAgent
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetSwitchSessionAgentResult() *SwitchSessionAgentResult {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_SwitchSessionAgentResult); ok {
+			return x.SwitchSessionAgentResult
+		}
+	}
+	return nil
+}
+
 type isEnvelope_Body interface {
 	isEnvelope_Body()
 }
@@ -2117,6 +2137,15 @@ type Envelope_SideQuestionAnswer struct {
 	SideQuestionAnswer *SideQuestionAnswer `protobuf:"bytes,181,opt,name=side_question_answer,json=sideQuestionAnswer,proto3,oneof"`
 }
 
+type Envelope_SwitchSessionAgent struct {
+	// Mid-session agent switching with budgeted context handoff (revision 60).
+	SwitchSessionAgent *SwitchSessionAgent `protobuf:"bytes,182,opt,name=switch_session_agent,json=switchSessionAgent,proto3,oneof"`
+}
+
+type Envelope_SwitchSessionAgentResult struct {
+	SwitchSessionAgentResult *SwitchSessionAgentResult `protobuf:"bytes,183,opt,name=switch_session_agent_result,json=switchSessionAgentResult,proto3,oneof"`
+}
+
 func (*Envelope_Hello) isEnvelope_Body() {}
 
 func (*Envelope_Welcome) isEnvelope_Body() {}
@@ -2401,6 +2430,10 @@ func (*Envelope_AskSideQuestion) isEnvelope_Body() {}
 
 func (*Envelope_SideQuestionAnswer) isEnvelope_Body() {}
 
+func (*Envelope_SwitchSessionAgent) isEnvelope_Body() {}
+
+func (*Envelope_SwitchSessionAgentResult) isEnvelope_Body() {}
+
 // Error reports a failed request, in place of its reply.
 type Error struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -2470,7 +2503,7 @@ var File_mako_v2_envelope_proto protoreflect.FileDescriptor
 
 const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\n" +
-	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\"\xd1@\n" +
+	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\"\x88B\n" +
 	"\bEnvelope\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\twithin_ms\x18\x02 \x01(\rR\bwithinMs\x12&\n" +
@@ -2641,7 +2674,9 @@ const file_mako_v2_envelope_proto_rawDesc = "" +
 	"repo_trust\x18\xb2\x01 \x01(\v2\x12.mako.v2.RepoTrustH\x00R\trepoTrust\x12A\n" +
 	"\x0frepo_trust_info\x18\xb3\x01 \x01(\v2\x16.mako.v2.RepoTrustInfoH\x00R\rrepoTrustInfo\x12G\n" +
 	"\x11ask_side_question\x18\xb4\x01 \x01(\v2\x18.mako.v2.AskSideQuestionH\x00R\x0faskSideQuestion\x12P\n" +
-	"\x14side_question_answer\x18\xb5\x01 \x01(\v2\x1b.mako.v2.SideQuestionAnswerH\x00R\x12sideQuestionAnswerB\x06\n" +
+	"\x14side_question_answer\x18\xb5\x01 \x01(\v2\x1b.mako.v2.SideQuestionAnswerH\x00R\x12sideQuestionAnswer\x12P\n" +
+	"\x14switch_session_agent\x18\xb6\x01 \x01(\v2\x1b.mako.v2.SwitchSessionAgentH\x00R\x12switchSessionAgent\x12c\n" +
+	"\x1bswitch_session_agent_result\x18\xb7\x01 \x01(\v2!.mako.v2.SwitchSessionAgentResultH\x00R\x18switchSessionAgentResultB\x06\n" +
 	"\x04bodyJ\x04\b\x16\x10\x17R\x06gossip\"I\n" +
 	"\x05Error\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
@@ -2662,149 +2697,151 @@ func file_mako_v2_envelope_proto_rawDescGZIP() []byte {
 
 var file_mako_v2_envelope_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_mako_v2_envelope_proto_goTypes = []any{
-	(*Envelope)(nil),              // 0: mako.v2.Envelope
-	(*Error)(nil),                 // 1: mako.v2.Error
-	(*Hello)(nil),                 // 2: mako.v2.Hello
-	(*Welcome)(nil),               // 3: mako.v2.Welcome
-	(*ListNodes)(nil),             // 4: mako.v2.ListNodes
-	(*Nodes)(nil),                 // 5: mako.v2.Nodes
-	(*Watch)(nil),                 // 6: mako.v2.Watch
-	(*Changed)(nil),               // 7: mako.v2.Changed
-	(*Access)(nil),                // 8: mako.v2.Access
-	(*AccessInfo)(nil),            // 9: mako.v2.AccessInfo
-	(*GetWorkspace)(nil),          // 10: mako.v2.GetWorkspace
-	(*Workspace)(nil),             // 11: mako.v2.Workspace
-	(*LayoutDecision)(nil),        // 12: mako.v2.LayoutDecision
-	(*ListSessions)(nil),          // 13: mako.v2.ListSessions
-	(*Sessions)(nil),              // 14: mako.v2.Sessions
-	(*OpenSession)(nil),           // 15: mako.v2.OpenSession
-	(*SessionInfo)(nil),           // 16: mako.v2.SessionInfo
-	(*CloseSession)(nil),          // 17: mako.v2.CloseSession
-	(*RenameSession)(nil),         // 18: mako.v2.RenameSession
-	(*AnswerApproval)(nil),        // 19: mako.v2.AnswerApproval
-	(*Send)(nil),                  // 20: mako.v2.Send
-	(*ListCommands)(nil),          // 21: mako.v2.ListCommands
-	(*Commands)(nil),              // 22: mako.v2.Commands
-	(*AnswerQuestion)(nil),        // 23: mako.v2.AnswerQuestion
-	(*AnswerDialog)(nil),          // 24: mako.v2.AnswerDialog
-	(*ConfigureAgent)(nil),        // 25: mako.v2.ConfigureAgent
-	(*SleepSession)(nil),          // 26: mako.v2.SleepSession
-	(*Attach)(nil),                // 27: mako.v2.Attach
-	(*Input)(nil),                 // 28: mako.v2.Input
-	(*Output)(nil),                // 29: mako.v2.Output
-	(*Resize)(nil),                // 30: mako.v2.Resize
-	(*Snapshot)(nil),              // 31: mako.v2.Snapshot
-	(*Exited)(nil),                // 32: mako.v2.Exited
-	(*ListDir)(nil),               // 33: mako.v2.ListDir
-	(*Dir)(nil),                   // 34: mako.v2.Dir
-	(*ReadFile)(nil),              // 35: mako.v2.ReadFile
-	(*File)(nil),                  // 36: mako.v2.File
-	(*WriteFile)(nil),             // 37: mako.v2.WriteFile
-	(*FileOp)(nil),                // 38: mako.v2.FileOp
-	(*Search)(nil),                // 39: mako.v2.Search
-	(*SearchResult)(nil),          // 40: mako.v2.SearchResult
-	(*StageFile)(nil),             // 41: mako.v2.StageFile
-	(*Staged)(nil),                // 42: mako.v2.Staged
-	(*Tunnel)(nil),                // 43: mako.v2.Tunnel
-	(*Tunneled)(nil),              // 44: mako.v2.Tunneled
-	(*GitStatus)(nil),             // 45: mako.v2.GitStatus
-	(*GitChanges)(nil),            // 46: mako.v2.GitChanges
-	(*GitDiff)(nil),               // 47: mako.v2.GitDiff
-	(*Diff)(nil),                  // 48: mako.v2.Diff
-	(*GitLog)(nil),                // 49: mako.v2.GitLog
-	(*GitHistory)(nil),            // 50: mako.v2.GitHistory
-	(*GitShow)(nil),               // 51: mako.v2.GitShow
-	(*GitCommitInfo)(nil),         // 52: mako.v2.GitCommitInfo
-	(*GitRun)(nil),                // 53: mako.v2.GitRun
-	(*GitResult)(nil),             // 54: mako.v2.GitResult
-	(*ReadChat)(nil),              // 55: mako.v2.ReadChat
-	(*Chat)(nil),                  // 56: mako.v2.Chat
-	(*ReadProjectAgents)(nil),     // 57: mako.v2.ReadProjectAgents
-	(*ProjectAgents)(nil),         // 58: mako.v2.ProjectAgents
-	(*SetProjects)(nil),           // 59: mako.v2.SetProjects
-	(*Projects)(nil),              // 60: mako.v2.Projects
-	(*RelayAgentMessage)(nil),     // 61: mako.v2.RelayAgentMessage
-	(*AgentMessage)(nil),          // 62: mako.v2.AgentMessage
-	(*WatchChat)(nil),             // 63: mako.v2.WatchChat
-	(*ChatLive)(nil),              // 64: mako.v2.ChatLive
-	(*ForgeList)(nil),             // 65: mako.v2.ForgeList
-	(*ForgeItems)(nil),            // 66: mako.v2.ForgeItems
-	(*ForgeView)(nil),             // 67: mako.v2.ForgeView
-	(*ForgeDetail)(nil),           // 68: mako.v2.ForgeDetail
-	(*ForgeRun)(nil),              // 69: mako.v2.ForgeRun
-	(*ListDevices)(nil),           // 70: mako.v2.ListDevices
-	(*Devices)(nil),               // 71: mako.v2.Devices
-	(*Borrow)(nil),                // 72: mako.v2.Borrow
-	(*Lease)(nil),                 // 73: mako.v2.Lease
-	(*GiveBack)(nil),              // 74: mako.v2.GiveBack
-	(*ListLeases)(nil),            // 75: mako.v2.ListLeases
-	(*Leases)(nil),                // 76: mako.v2.Leases
-	(*Claim)(nil),                 // 77: mako.v2.Claim
-	(*Claimed)(nil),               // 78: mako.v2.Claimed
-	(*DeviceConn)(nil),            // 79: mako.v2.DeviceConn
-	(*DeviceListen)(nil),          // 80: mako.v2.DeviceListen
-	(*DeviceAccept)(nil),          // 81: mako.v2.DeviceAccept
-	(*ListPlugins)(nil),           // 82: mako.v2.ListPlugins
-	(*Plugins)(nil),               // 83: mako.v2.Plugins
-	(*PluginAction)(nil),          // 84: mako.v2.PluginAction
-	(*PluginDone)(nil),            // 85: mako.v2.PluginDone
-	(*WatchBlock)(nil),            // 86: mako.v2.WatchBlock
-	(*BlockUpdate)(nil),           // 87: mako.v2.BlockUpdate
-	(*BlockEvent)(nil),            // 88: mako.v2.BlockEvent
-	(*ListAgentBlocks)(nil),       // 89: mako.v2.ListAgentBlocks
-	(*AgentBlocks)(nil),           // 90: mako.v2.AgentBlocks
-	(*ListRegistries)(nil),        // 91: mako.v2.ListRegistries
-	(*Registries)(nil),            // 92: mako.v2.Registries
-	(*RegistryAction)(nil),        // 93: mako.v2.RegistryAction
-	(*SearchPlugins)(nil),         // 94: mako.v2.SearchPlugins
-	(*PluginListings)(nil),        // 95: mako.v2.PluginListings
-	(*InstallPlugin)(nil),         // 96: mako.v2.InstallPlugin
-	(*PluginInstalled)(nil),       // 97: mako.v2.PluginInstalled
-	(*ListPanels)(nil),            // 98: mako.v2.ListPanels
-	(*Panels)(nil),                // 99: mako.v2.Panels
-	(*SeeSession)(nil),            // 100: mako.v2.SeeSession
-	(*WatchFiles)(nil),            // 101: mako.v2.WatchFiles
-	(*FilesChanged)(nil),          // 102: mako.v2.FilesChanged
-	(*ListAgentModels)(nil),       // 103: mako.v2.ListAgentModels
-	(*AgentModels)(nil),           // 104: mako.v2.AgentModels
-	(*InspectAgentHome)(nil),      // 105: mako.v2.InspectAgentHome
-	(*AgentHomeInfo)(nil),         // 106: mako.v2.AgentHomeInfo
-	(*MigrateAgentHome)(nil),      // 107: mako.v2.MigrateAgentHome
-	(*AgentHomeMigrated)(nil),     // 108: mako.v2.AgentHomeMigrated
-	(*RunAgentPrompt)(nil),        // 109: mako.v2.RunAgentPrompt
-	(*AgentPromptResult)(nil),     // 110: mako.v2.AgentPromptResult
-	(*ListProviders)(nil),         // 111: mako.v2.ListProviders
-	(*Providers)(nil),             // 112: mako.v2.Providers
-	(*ProviderAction)(nil),        // 113: mako.v2.ProviderAction
-	(*RunDecision)(nil),           // 114: mako.v2.RunDecision
-	(*DecisionResult)(nil),        // 115: mako.v2.DecisionResult
-	(*SyncPluginDB)(nil),          // 116: mako.v2.SyncPluginDB
-	(*PluginSyncBundle)(nil),      // 117: mako.v2.PluginSyncBundle
-	(*SyncPluginConfig)(nil),      // 118: mako.v2.SyncPluginConfig
-	(*PluginConfigSyncState)(nil), // 119: mako.v2.PluginConfigSyncState
-	(*SyncAgentConfig)(nil),       // 120: mako.v2.SyncAgentConfig
-	(*AgentSyncState)(nil),        // 121: mako.v2.AgentSyncState
-	(*RelaySpawnAgent)(nil),       // 122: mako.v2.RelaySpawnAgent
-	(*RelayStopAgent)(nil),        // 123: mako.v2.RelayStopAgent
-	(*ReadAccountUsage)(nil),      // 124: mako.v2.ReadAccountUsage
-	(*AccountUsage)(nil),          // 125: mako.v2.AccountUsage
-	(*RewindSession)(nil),         // 126: mako.v2.RewindSession
-	(*GoalAction)(nil),            // 127: mako.v2.GoalAction
-	(*ListRoutines)(nil),          // 128: mako.v2.ListRoutines
-	(*Routines)(nil),              // 129: mako.v2.Routines
-	(*RoutineAction)(nil),         // 130: mako.v2.RoutineAction
-	(*SubscribeSession)(nil),      // 131: mako.v2.SubscribeSession
-	(*HostSubscribed)(nil),        // 132: mako.v2.HostSubscribed
-	(*HostEvent)(nil),             // 133: mako.v2.HostEvent
-	(*SessionAction)(nil),         // 134: mako.v2.SessionAction
-	(*SessionActionResult)(nil),   // 135: mako.v2.SessionActionResult
-	(*ListPolicies)(nil),          // 136: mako.v2.ListPolicies
-	(*SetPolicies)(nil),           // 137: mako.v2.SetPolicies
-	(*Policies)(nil),              // 138: mako.v2.Policies
-	(*RepoTrust)(nil),             // 139: mako.v2.RepoTrust
-	(*RepoTrustInfo)(nil),         // 140: mako.v2.RepoTrustInfo
-	(*AskSideQuestion)(nil),       // 141: mako.v2.AskSideQuestion
-	(*SideQuestionAnswer)(nil),    // 142: mako.v2.SideQuestionAnswer
+	(*Envelope)(nil),                 // 0: mako.v2.Envelope
+	(*Error)(nil),                    // 1: mako.v2.Error
+	(*Hello)(nil),                    // 2: mako.v2.Hello
+	(*Welcome)(nil),                  // 3: mako.v2.Welcome
+	(*ListNodes)(nil),                // 4: mako.v2.ListNodes
+	(*Nodes)(nil),                    // 5: mako.v2.Nodes
+	(*Watch)(nil),                    // 6: mako.v2.Watch
+	(*Changed)(nil),                  // 7: mako.v2.Changed
+	(*Access)(nil),                   // 8: mako.v2.Access
+	(*AccessInfo)(nil),               // 9: mako.v2.AccessInfo
+	(*GetWorkspace)(nil),             // 10: mako.v2.GetWorkspace
+	(*Workspace)(nil),                // 11: mako.v2.Workspace
+	(*LayoutDecision)(nil),           // 12: mako.v2.LayoutDecision
+	(*ListSessions)(nil),             // 13: mako.v2.ListSessions
+	(*Sessions)(nil),                 // 14: mako.v2.Sessions
+	(*OpenSession)(nil),              // 15: mako.v2.OpenSession
+	(*SessionInfo)(nil),              // 16: mako.v2.SessionInfo
+	(*CloseSession)(nil),             // 17: mako.v2.CloseSession
+	(*RenameSession)(nil),            // 18: mako.v2.RenameSession
+	(*AnswerApproval)(nil),           // 19: mako.v2.AnswerApproval
+	(*Send)(nil),                     // 20: mako.v2.Send
+	(*ListCommands)(nil),             // 21: mako.v2.ListCommands
+	(*Commands)(nil),                 // 22: mako.v2.Commands
+	(*AnswerQuestion)(nil),           // 23: mako.v2.AnswerQuestion
+	(*AnswerDialog)(nil),             // 24: mako.v2.AnswerDialog
+	(*ConfigureAgent)(nil),           // 25: mako.v2.ConfigureAgent
+	(*SleepSession)(nil),             // 26: mako.v2.SleepSession
+	(*Attach)(nil),                   // 27: mako.v2.Attach
+	(*Input)(nil),                    // 28: mako.v2.Input
+	(*Output)(nil),                   // 29: mako.v2.Output
+	(*Resize)(nil),                   // 30: mako.v2.Resize
+	(*Snapshot)(nil),                 // 31: mako.v2.Snapshot
+	(*Exited)(nil),                   // 32: mako.v2.Exited
+	(*ListDir)(nil),                  // 33: mako.v2.ListDir
+	(*Dir)(nil),                      // 34: mako.v2.Dir
+	(*ReadFile)(nil),                 // 35: mako.v2.ReadFile
+	(*File)(nil),                     // 36: mako.v2.File
+	(*WriteFile)(nil),                // 37: mako.v2.WriteFile
+	(*FileOp)(nil),                   // 38: mako.v2.FileOp
+	(*Search)(nil),                   // 39: mako.v2.Search
+	(*SearchResult)(nil),             // 40: mako.v2.SearchResult
+	(*StageFile)(nil),                // 41: mako.v2.StageFile
+	(*Staged)(nil),                   // 42: mako.v2.Staged
+	(*Tunnel)(nil),                   // 43: mako.v2.Tunnel
+	(*Tunneled)(nil),                 // 44: mako.v2.Tunneled
+	(*GitStatus)(nil),                // 45: mako.v2.GitStatus
+	(*GitChanges)(nil),               // 46: mako.v2.GitChanges
+	(*GitDiff)(nil),                  // 47: mako.v2.GitDiff
+	(*Diff)(nil),                     // 48: mako.v2.Diff
+	(*GitLog)(nil),                   // 49: mako.v2.GitLog
+	(*GitHistory)(nil),               // 50: mako.v2.GitHistory
+	(*GitShow)(nil),                  // 51: mako.v2.GitShow
+	(*GitCommitInfo)(nil),            // 52: mako.v2.GitCommitInfo
+	(*GitRun)(nil),                   // 53: mako.v2.GitRun
+	(*GitResult)(nil),                // 54: mako.v2.GitResult
+	(*ReadChat)(nil),                 // 55: mako.v2.ReadChat
+	(*Chat)(nil),                     // 56: mako.v2.Chat
+	(*ReadProjectAgents)(nil),        // 57: mako.v2.ReadProjectAgents
+	(*ProjectAgents)(nil),            // 58: mako.v2.ProjectAgents
+	(*SetProjects)(nil),              // 59: mako.v2.SetProjects
+	(*Projects)(nil),                 // 60: mako.v2.Projects
+	(*RelayAgentMessage)(nil),        // 61: mako.v2.RelayAgentMessage
+	(*AgentMessage)(nil),             // 62: mako.v2.AgentMessage
+	(*WatchChat)(nil),                // 63: mako.v2.WatchChat
+	(*ChatLive)(nil),                 // 64: mako.v2.ChatLive
+	(*ForgeList)(nil),                // 65: mako.v2.ForgeList
+	(*ForgeItems)(nil),               // 66: mako.v2.ForgeItems
+	(*ForgeView)(nil),                // 67: mako.v2.ForgeView
+	(*ForgeDetail)(nil),              // 68: mako.v2.ForgeDetail
+	(*ForgeRun)(nil),                 // 69: mako.v2.ForgeRun
+	(*ListDevices)(nil),              // 70: mako.v2.ListDevices
+	(*Devices)(nil),                  // 71: mako.v2.Devices
+	(*Borrow)(nil),                   // 72: mako.v2.Borrow
+	(*Lease)(nil),                    // 73: mako.v2.Lease
+	(*GiveBack)(nil),                 // 74: mako.v2.GiveBack
+	(*ListLeases)(nil),               // 75: mako.v2.ListLeases
+	(*Leases)(nil),                   // 76: mako.v2.Leases
+	(*Claim)(nil),                    // 77: mako.v2.Claim
+	(*Claimed)(nil),                  // 78: mako.v2.Claimed
+	(*DeviceConn)(nil),               // 79: mako.v2.DeviceConn
+	(*DeviceListen)(nil),             // 80: mako.v2.DeviceListen
+	(*DeviceAccept)(nil),             // 81: mako.v2.DeviceAccept
+	(*ListPlugins)(nil),              // 82: mako.v2.ListPlugins
+	(*Plugins)(nil),                  // 83: mako.v2.Plugins
+	(*PluginAction)(nil),             // 84: mako.v2.PluginAction
+	(*PluginDone)(nil),               // 85: mako.v2.PluginDone
+	(*WatchBlock)(nil),               // 86: mako.v2.WatchBlock
+	(*BlockUpdate)(nil),              // 87: mako.v2.BlockUpdate
+	(*BlockEvent)(nil),               // 88: mako.v2.BlockEvent
+	(*ListAgentBlocks)(nil),          // 89: mako.v2.ListAgentBlocks
+	(*AgentBlocks)(nil),              // 90: mako.v2.AgentBlocks
+	(*ListRegistries)(nil),           // 91: mako.v2.ListRegistries
+	(*Registries)(nil),               // 92: mako.v2.Registries
+	(*RegistryAction)(nil),           // 93: mako.v2.RegistryAction
+	(*SearchPlugins)(nil),            // 94: mako.v2.SearchPlugins
+	(*PluginListings)(nil),           // 95: mako.v2.PluginListings
+	(*InstallPlugin)(nil),            // 96: mako.v2.InstallPlugin
+	(*PluginInstalled)(nil),          // 97: mako.v2.PluginInstalled
+	(*ListPanels)(nil),               // 98: mako.v2.ListPanels
+	(*Panels)(nil),                   // 99: mako.v2.Panels
+	(*SeeSession)(nil),               // 100: mako.v2.SeeSession
+	(*WatchFiles)(nil),               // 101: mako.v2.WatchFiles
+	(*FilesChanged)(nil),             // 102: mako.v2.FilesChanged
+	(*ListAgentModels)(nil),          // 103: mako.v2.ListAgentModels
+	(*AgentModels)(nil),              // 104: mako.v2.AgentModels
+	(*InspectAgentHome)(nil),         // 105: mako.v2.InspectAgentHome
+	(*AgentHomeInfo)(nil),            // 106: mako.v2.AgentHomeInfo
+	(*MigrateAgentHome)(nil),         // 107: mako.v2.MigrateAgentHome
+	(*AgentHomeMigrated)(nil),        // 108: mako.v2.AgentHomeMigrated
+	(*RunAgentPrompt)(nil),           // 109: mako.v2.RunAgentPrompt
+	(*AgentPromptResult)(nil),        // 110: mako.v2.AgentPromptResult
+	(*ListProviders)(nil),            // 111: mako.v2.ListProviders
+	(*Providers)(nil),                // 112: mako.v2.Providers
+	(*ProviderAction)(nil),           // 113: mako.v2.ProviderAction
+	(*RunDecision)(nil),              // 114: mako.v2.RunDecision
+	(*DecisionResult)(nil),           // 115: mako.v2.DecisionResult
+	(*SyncPluginDB)(nil),             // 116: mako.v2.SyncPluginDB
+	(*PluginSyncBundle)(nil),         // 117: mako.v2.PluginSyncBundle
+	(*SyncPluginConfig)(nil),         // 118: mako.v2.SyncPluginConfig
+	(*PluginConfigSyncState)(nil),    // 119: mako.v2.PluginConfigSyncState
+	(*SyncAgentConfig)(nil),          // 120: mako.v2.SyncAgentConfig
+	(*AgentSyncState)(nil),           // 121: mako.v2.AgentSyncState
+	(*RelaySpawnAgent)(nil),          // 122: mako.v2.RelaySpawnAgent
+	(*RelayStopAgent)(nil),           // 123: mako.v2.RelayStopAgent
+	(*ReadAccountUsage)(nil),         // 124: mako.v2.ReadAccountUsage
+	(*AccountUsage)(nil),             // 125: mako.v2.AccountUsage
+	(*RewindSession)(nil),            // 126: mako.v2.RewindSession
+	(*GoalAction)(nil),               // 127: mako.v2.GoalAction
+	(*ListRoutines)(nil),             // 128: mako.v2.ListRoutines
+	(*Routines)(nil),                 // 129: mako.v2.Routines
+	(*RoutineAction)(nil),            // 130: mako.v2.RoutineAction
+	(*SubscribeSession)(nil),         // 131: mako.v2.SubscribeSession
+	(*HostSubscribed)(nil),           // 132: mako.v2.HostSubscribed
+	(*HostEvent)(nil),                // 133: mako.v2.HostEvent
+	(*SessionAction)(nil),            // 134: mako.v2.SessionAction
+	(*SessionActionResult)(nil),      // 135: mako.v2.SessionActionResult
+	(*ListPolicies)(nil),             // 136: mako.v2.ListPolicies
+	(*SetPolicies)(nil),              // 137: mako.v2.SetPolicies
+	(*Policies)(nil),                 // 138: mako.v2.Policies
+	(*RepoTrust)(nil),                // 139: mako.v2.RepoTrust
+	(*RepoTrustInfo)(nil),            // 140: mako.v2.RepoTrustInfo
+	(*AskSideQuestion)(nil),          // 141: mako.v2.AskSideQuestion
+	(*SideQuestionAnswer)(nil),       // 142: mako.v2.SideQuestionAnswer
+	(*SwitchSessionAgent)(nil),       // 143: mako.v2.SwitchSessionAgent
+	(*SwitchSessionAgentResult)(nil), // 144: mako.v2.SwitchSessionAgentResult
 }
 var file_mako_v2_envelope_proto_depIdxs = []int32{
 	2,   // 0: mako.v2.Envelope.hello:type_name -> mako.v2.Hello
@@ -2949,11 +2986,13 @@ var file_mako_v2_envelope_proto_depIdxs = []int32{
 	140, // 139: mako.v2.Envelope.repo_trust_info:type_name -> mako.v2.RepoTrustInfo
 	141, // 140: mako.v2.Envelope.ask_side_question:type_name -> mako.v2.AskSideQuestion
 	142, // 141: mako.v2.Envelope.side_question_answer:type_name -> mako.v2.SideQuestionAnswer
-	142, // [142:142] is the sub-list for method output_type
-	142, // [142:142] is the sub-list for method input_type
-	142, // [142:142] is the sub-list for extension type_name
-	142, // [142:142] is the sub-list for extension extendee
-	0,   // [0:142] is the sub-list for field type_name
+	143, // 142: mako.v2.Envelope.switch_session_agent:type_name -> mako.v2.SwitchSessionAgent
+	144, // 143: mako.v2.Envelope.switch_session_agent_result:type_name -> mako.v2.SwitchSessionAgentResult
+	144, // [144:144] is the sub-list for method output_type
+	144, // [144:144] is the sub-list for method input_type
+	144, // [144:144] is the sub-list for extension type_name
+	144, // [144:144] is the sub-list for extension extendee
+	0,   // [0:144] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_envelope_proto_init() }
@@ -3120,6 +3159,8 @@ func file_mako_v2_envelope_proto_init() {
 		(*Envelope_RepoTrustInfo)(nil),
 		(*Envelope_AskSideQuestion)(nil),
 		(*Envelope_SideQuestionAnswer)(nil),
+		(*Envelope_SwitchSessionAgent)(nil),
+		(*Envelope_SwitchSessionAgentResult)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

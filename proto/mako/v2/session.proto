@@ -603,3 +603,45 @@ message AgentPromptResult {
   string output = 1;
   string format = 2;
 }
+
+// SwitchSessionAgent switches an existing session in place to a different
+// agent, profile, or model, handing off a budgeted context slice from its
+// prior conversation while leaving pointers for on-demand lookup via the
+// built-in mako MCP server (revision 60).
+message SwitchSessionAgent {
+  string node_id = 1;
+  string session_id = 2;
+  string agent = 3;
+  string profile = 4;
+  string model = 5;
+  string effort = 6;
+  // budget_tokens overrides the daemon's configured handoff token budget
+  // when positive; zero uses the configured default (16000 tokens).
+  int32 budget_tokens = 7;
+  // note is an optional instruction or focus note included in the handoff
+  // prompt for the new agent.
+  string note = 8;
+}
+
+// SwitchSessionAgentResult answers SwitchSessionAgent (revision 60).
+message SwitchSessionAgentResult {
+  SessionInfo session = 1;
+  HandoffSummary handoff = 2;
+}
+
+// HandoffSummary reports what context was handed off during a mid-session
+// agent switch (revision 60).
+message HandoffSummary {
+  string from_agent = 1;
+  string from_profile = 2;
+  string from_model = 3;
+  string to_agent = 4;
+  string to_profile = 5;
+  string to_model = 6;
+  int32 total_turns = 7;
+  int32 included_turns = 8;
+  int32 omitted_turns = 9;
+  int32 estimated_tokens = 10;
+  int32 budget_tokens = 11;
+  bool mcp_pointers = 12;
+}

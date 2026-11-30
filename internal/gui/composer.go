@@ -97,6 +97,15 @@ func (m *model) sendComposer(id string) {
 			return
 		}
 	}
+	if target, note, ok := parseSwitchCommand(draft); ok {
+		if capable, _ := m.canSwitchAgent(id); capable {
+			if m.composerDraft(id) == draft {
+				m.setComposerDraft(id, "")
+			}
+			m.askSwitchAgentWithNote(id, target, note)
+			return
+		}
+	}
 	conn := m.conns[id]
 	if conn == nil {
 		return

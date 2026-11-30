@@ -2,6 +2,8 @@ package gui
 
 import (
 	"context"
+	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,59 +16,125 @@ import (
 	"github.com/ironpark/mako/internal/protocol"
 )
 
-// Side questions (/btw): ask a quick question about a session while its agent
-// keeps working, without interrupting the turn, queueing a follow-up, touching
-// the main composer's draft, or adding the exchange to the session's history.
+// Side chats (/side and /btw): a lightweight per-session side panel chat for
+// quick off-topic questions ("which file owns the retry logic?") without
+// interrupting an active turn, touching the main composer's draft, or adding
+// exchanges to the main session history. Any useful answer can be sent straight
+// back into the main composer with one click.
+
+const (
+	defaultSidePanelWidth    = 340
+	minSidePanelWidth        = 260
+	maxSidePanelWidth        = 520
+	minClampedSidePanelWidth = 200
+	maxSidePanelShare        = 0.45
+)
+
+// clampSidePanelWidth computes the rendered width for sideChatPanel given the
+// user's desired width and the available parent pane width. In narrow panes or
+// split panes it automatically clamps so the main chat pane retains reasonable
+// room and never overflows.
+func clampSidePanelWidth(desired, parentMaxW float64) float64 {
+	w := desired
+	if w < minSidePanelWidth {
+		w = defaultSidePanelWidth
+	}
+	w = min(w, maxSidePanelWidth)
+	if math.IsInf(parentMaxW, 1) {
+		return w
+	}
+	if parentMaxW <= 0 {
+		return 0
+	}
+	capW := max(minClampedSidePanelWidth, parentMaxW*maxSidePanelShare)
+	capW = min(capW, parentMaxW)
+	return min(w, capW)
+}
+
+// sidePanelFrame clamps sideChatPanel's laid-out width to the available parent
+// width on every layout pass.
+type sidePanelFrame struct {
+	desired float64
+	child   ggui.Widget
+}
+
+func (f *sidePanelFrame) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	w := clampSidePanelWidth(f.desired, c.MaxW)
+	return f.child.Layout(ggui.Constraints{
+		MinW: w,
+		MaxW: w,
+		MinH: c.MinH,
+		MaxH: c.MaxH,
+	}, env)
+}
+
+func (f *sidePanelFrame) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.Paint(f.child, r)
+}
+
+type sideChatEntry struct {
+	ID       uint64
+	Question string
+	Answer   string
+	Mode     string
+	Err      string
+	Loading  bool
+}
 
 type sideQuestionState struct {
-	open     *ggui.StateValue[bool]
-	asking   *ggui.StateValue[bool] // true while the inline question box is shown
-	draft    *ggui.StateValue[string]
-	loading  *ggui.StateValue[bool]
-	question *ggui.StateValue[string]
-	answer   *ggui.StateValue[string]
-	mode     *ggui.StateValue[string]
-	err      *ggui.StateValue[string]
+	open       *ggui.StateValue[bool]
+	asking     *ggui.StateValue[bool] // kept in sync with open for input focus & callers
+	draft      *ggui.StateValue[string]
+	loading    *ggui.StateValue[bool]
+	question   *ggui.StateValue[string] // latest question
+	answer     *ggui.StateValue[string] // latest answer
+	mode       *ggui.StateValue[string] // latest mode
+	err        *ggui.StateValue[string] // latest error
+	entries    *ggui.StateValue[[]sideChatEntry]
+	panelWidth *ggui.StateValue[float64]
 
 	focus  ggui.FocusRef
 	cancel context.CancelFunc
 	gen    uint64
+	nextID uint64
 }
 
 func newSideQuestionState() *sideQuestionState {
 	return &sideQuestionState{
-		open:     ggui.State(false),
-		asking:   ggui.State(false),
-		draft:    ggui.State(""),
-		loading:  ggui.State(false),
-		question: ggui.State(""),
-		answer:   ggui.State(""),
-		mode:     ggui.State(""),
-		err:      ggui.State(""),
+		open:       ggui.State(false),
+		asking:     ggui.State(false),
+		draft:      ggui.State(""),
+		loading:    ggui.State(false),
+		question:   ggui.State(""),
+		answer:     ggui.State(""),
+		mode:       ggui.State(""),
+		err:        ggui.State(""),
+		entries:    ggui.State([]sideChatEntry(nil)).WithEqual(slices.Equal),
+		panelWidth: ggui.State(float64(defaultSidePanelWidth)),
 	}
 }
 
-// sideQuestionCapable reports whether session s can answer a side question
-// either natively (CapSideQuestion) or through a read-only transcript fallback
-// (CapChat), returning a human-readable reason when hidden/unavailable.
+// sideQuestionCapable reports whether session s can answer a side chat
+// question either natively (CapSideQuestion) or through a read-only transcript
+// fallback (CapChat), returning a human-readable reason when unavailable.
 func (m *model) sideQuestionCapable(id string) (ok bool, reason string) {
 	s, found := m.session(id)
 	if !found {
 		return false, ""
 	}
 	if !hasCap(s, protocol.CapSideQuestion) && !hasCap(s, protocol.CapChat) {
-		return false, T("This agent does not support side questions.")
+		return false, T("This agent does not support side chats.")
 	}
 	if s.GetNodeId() != "" && len(ggui.Peek(m.Nodes)) > 0 && !m.nodeHas(id, protocol.RevisionSideQuestion) {
-		return false, T("Update this node's daemon to ask side questions.")
+		return false, T("Update this node's daemon to use side chats.")
 	}
 	return true, ""
 }
 
-// parseSideQuestionCommand checks whether draft starts with `/btw` (or `/side`
-// for Codex). matched is true for both bare `/btw` (empty question, which opens
-// the inline side-question box) and `/btw <question>`.
-func parseSideQuestionCommand(agentName, draft string) (question string, matched bool) {
+// parseSideQuestionCommand checks whether draft starts with `/side` or `/btw`
+// for any agent. matched is true for both bare `/side` / `/btw` (empty
+// question, which opens and focuses the side chat panel) and `/side <question>`.
+func parseSideQuestionCommand(_ string, draft string) (question string, matched bool) {
 	trimmed := strings.TrimSpace(draft)
 	if trimmed == "" || !strings.HasPrefix(trimmed, "/") {
 		return "", false
@@ -77,13 +145,8 @@ func parseSideQuestionCommand(agentName, draft string) (question string, matched
 		cmd = cmd[:nl]
 		hasRest = true
 	}
-	cmd = strings.ToLower(strings.TrimSpace(cmd))
-	switch cmd {
-	case "btw":
-	case "side":
-		if agentName != "codex" {
-			return "", false
-		}
+	switch strings.ToLower(strings.TrimSpace(cmd)) {
+	case "side", "btw":
 	default:
 		return "", false
 	}
@@ -93,8 +156,8 @@ func parseSideQuestionCommand(agentName, draft string) (question string, matched
 	return strings.TrimSpace(rest), true
 }
 
-// openSideQuestion opens and focuses the inline side-question prompt for
-// session id without modifying the session's main composer draft.
+// openSideQuestion opens and focuses the side chat panel for session id
+// without modifying the session's main composer draft.
 func (m *model) openSideQuestion(id string) {
 	if id == "" || !isSessionTab(id) {
 		return
@@ -102,7 +165,7 @@ func (m *model) openSideQuestion(id string) {
 	ok, reason := m.sideQuestionCapable(id)
 	if !ok {
 		if reason != "" && m.toaster != nil {
-			m.toaster.Push(ui.Toast(T("Side question unavailable"), reason))
+			m.toaster.Push(ui.Toast(T("Side chat unavailable"), reason))
 		}
 		return
 	}
@@ -125,10 +188,7 @@ func (sq *sideQuestionState) close() {
 	}
 }
 
-// handleSideQuestionEscape handles Escape for session id's side-question card:
-// when the inline input is open over an existing answer/error/loading state it
-// collapses the input back to the card; when the answer card (or empty input)
-// is open it dismisses the card and cancels any in-flight request.
+// handleSideQuestionEscape closes the side chat panel for session id when open.
 func (m *model) handleSideQuestionEscape(id string) bool {
 	if id == "" {
 		return false
@@ -137,18 +197,40 @@ func (m *model) handleSideQuestionEscape(id string) bool {
 	if !ok || state == nil || state.side == nil || !ggui.Peek(state.side.open) {
 		return false
 	}
-	sq := state.side
-	if ggui.Peek(sq.asking) && (ggui.Peek(sq.answer) != "" || ggui.Peek(sq.err) != "" || ggui.Peek(sq.loading)) {
-		sq.asking.Set(false)
-		return true
-	}
 	m.dismissSideQuestion(id)
 	return true
 }
 
-// dismissSideQuestion closes the side-question card for session id and cancels
-// any in-flight request.
+// dismissSideQuestion closes the side chat panel for session id and cancels
+// any in-flight request while preserving completed side-chat exchanges so the
+// user can reopen the panel without losing their thread.
 func (m *model) dismissSideQuestion(id string) {
+	state, ok := m.chats[id]
+	if !ok || state == nil || state.side == nil {
+		return
+	}
+	sq := state.side
+	wasLoading := ggui.Peek(sq.loading)
+	sq.close()
+	sq.loading.Set(false)
+	sq.open.Set(false)
+	sq.asking.Set(false)
+	if wasLoading {
+		sq.entries.Update(func(prev []sideChatEntry) []sideChatEntry {
+			next := slices.Clone(prev)
+			for i := len(next) - 1; i >= 0; i-- {
+				if next[i].Loading {
+					next = slices.Delete(next, i, i+1)
+				}
+			}
+			return next
+		})
+	}
+}
+
+// clearSideChat cancels any in-flight side question and clears the side chat
+// thread for session id while keeping the panel open.
+func (m *model) clearSideChat(id string) {
 	state, ok := m.chats[id]
 	if !ok || state == nil || state.side == nil {
 		return
@@ -156,16 +238,16 @@ func (m *model) dismissSideQuestion(id string) {
 	sq := state.side
 	sq.close()
 	sq.loading.Set(false)
-	sq.open.Set(false)
-	sq.asking.Set(false)
 	sq.draft.Set("")
 	sq.question.Set("")
 	sq.answer.Set("")
 	sq.mode.Set("")
 	sq.err.Set("")
+	sq.entries.Set(nil)
+	sq.focus.Focus()
 }
 
-// submitSideQuestion submits the inline side-question box's draft for session id.
+// submitSideQuestion submits the side chat input's draft for session id.
 func (m *model) submitSideQuestion(id string) {
 	state := m.chatState(id)
 	sq := state.side
@@ -177,9 +259,25 @@ func (m *model) submitSideQuestion(id string) {
 	m.askSideQuestion(id, q)
 }
 
-// askSideQuestion sends question to the daemon's AskSideQuestion RPC for
-// session id without touching the session's composer draft, pending queue, or
-// conversation history.
+// sideHistoryOf extracts prior completed side-chat exchanges (oldest first)
+// to pass as multi-turn context on AskSideQuestion.
+func sideHistoryOf(entries []sideChatEntry) []*protocol.SideChatTurn {
+	var out []*protocol.SideChatTurn
+	for _, e := range entries {
+		if e.Loading || e.Err != "" || strings.TrimSpace(e.Answer) == "" {
+			continue
+		}
+		out = append(out, &protocol.SideChatTurn{
+			Question: e.Question,
+			Answer:   e.Answer,
+		})
+	}
+	return out
+}
+
+// askSideQuestion sends question (with prior side-chat history) to the
+// daemon's AskSideQuestion RPC for session id without touching the session's
+// main composer draft, pending queue, or conversation history.
 func (m *model) askSideQuestion(id, question string) {
 	question = strings.TrimSpace(question)
 	if question == "" {
@@ -200,8 +298,28 @@ func (m *model) askSideQuestion(id, question string) {
 		sq.cancel()
 		sq.cancel = nil
 	}
+
+	prevEntries := ggui.Peek(sq.entries)
+	history := sideHistoryOf(prevEntries)
+
+	sq.nextID++
+	entryID := sq.nextID
+	sq.entries.Update(func(prev []sideChatEntry) []sideChatEntry {
+		next := make([]sideChatEntry, 0, len(prev)+1)
+		for _, e := range prev {
+			if !e.Loading {
+				next = append(next, e)
+			}
+		}
+		return append(next, sideChatEntry{
+			ID:       entryID,
+			Question: question,
+			Loading:  true,
+		})
+	})
+
 	sq.open.Set(true)
-	sq.asking.Set(false)
+	sq.asking.Set(true)
 	sq.question.Set(question)
 	sq.answer.Set("")
 	sq.mode.Set("")
@@ -215,6 +333,7 @@ func (m *model) askSideQuestion(id, question string) {
 		NodeId:    m.remoteID(info.GetNodeId()),
 		SessionId: id,
 		Question:  question,
+		History:   history,
 	}
 	ggui.Async(func() (*protocol.SideQuestionAnswer, error) {
 		defer cancel()
@@ -230,16 +349,43 @@ func (m *model) askSideQuestion(id, question string) {
 		sq.cancel = nil
 		sq.loading.Set(false)
 		if err != nil {
-			sq.err.Set(nodeErr(err))
+			errMsg := nodeErr(err)
+			sq.err.Set(errMsg)
+			sq.entries.Update(func(prev []sideChatEntry) []sideChatEntry {
+				next := slices.Clone(prev)
+				for i := range next {
+					if next[i].ID == entryID {
+						next[i].Loading = false
+						next[i].Err = errMsg
+						break
+					}
+				}
+				return next
+			})
 			return
 		}
-		sq.answer.Set(strings.TrimSpace(res.GetAnswer()))
-		sq.mode.Set(res.GetMode())
+		ans := strings.TrimSpace(res.GetAnswer())
+		mode := res.GetMode()
+		sq.answer.Set(ans)
+		sq.mode.Set(mode)
+		sq.entries.Update(func(prev []sideChatEntry) []sideChatEntry {
+			next := slices.Clone(prev)
+			for i := range next {
+				if next[i].ID == entryID {
+					next[i].Loading = false
+					next[i].Answer = ans
+					next[i].Mode = mode
+					next[i].Err = ""
+					break
+				}
+			}
+			return next
+		})
 	})
 }
 
-// sendSideAnswerToComposer inserts a side-question answer into session id's
-// main composer draft on purpose and focuses the composer.
+// sendSideAnswerToComposer inserts a side-chat answer into session id's main
+// composer draft on purpose and focuses the main composer.
 func (m *model) sendSideAnswerToComposer(id, answer string) {
 	answer = strings.TrimSpace(answer)
 	if answer == "" {
@@ -255,8 +401,8 @@ func (m *model) sendSideAnswerToComposer(id, answer string) {
 	state.composerFocus.Focus()
 }
 
-// sideQuestionButton is the composer bar chip that opens the inline /btw
-// side-question prompt without disturbing the composer's draft.
+// sideQuestionButton is the composer bar chip that toggles the /side side chat
+// panel without disturbing the main composer's draft.
 func sideQuestionButton(m *model, id string, state *chatState, disabled ggui.Readable[bool]) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
 		capable, reason := m.sideQuestionCapable(id)
@@ -264,8 +410,6 @@ func sideQuestionButton(m *model, id string, state *chatState, disabled ggui.Rea
 			if reason == "" {
 				return widget.Box()
 			}
-			// Hide cleanly when the agent has no side-question capability at all;
-			// show a disabled hint only when the node's daemon is outdated.
 			s, found := m.session(id)
 			if !found || (!hasCap(s, protocol.CapSideQuestion) && !hasCap(s, protocol.CapChat)) {
 				return widget.Box()
@@ -273,31 +417,36 @@ func sideQuestionButton(m *model, id string, state *chatState, disabled ggui.Rea
 			return ui.Tooltip(
 				widget.Box(widget.Row(
 					icon("sparkles").Size(14).Color(skin.ExtraMuted),
-					widget.Text("/btw").Size(12).Color(skin.ExtraMuted).NoWrap(),
+					widget.Text("/side").Size(12).Color(skin.ExtraMuted).NoWrap(),
 				).Gap(4).Align(widget.AlignCenter)).Pad(4, 6),
 				reason,
 			)
 		}
 		open := state.side.open.Get()
+		count := len(state.side.entries.Get())
 		glyphColor := skin.Muted
 		if open {
 			glyphColor = skin.AccentBright
 		}
+		label := "/side"
+		if count > 0 && !open {
+			label = "/side · " + itoa(count)
+		}
 		chip := widget.Row(
 			icon("sparkles").Size(14).Color(glyphColor),
-			widget.Text("/btw").Size(12).Weight(ggui.WeightMedium).Color(glyphColor).NoWrap(),
+			widget.Text(label).Size(12).Weight(ggui.WeightMedium).Color(glyphColor).NoWrap(),
 		).Gap(4).Align(widget.AlignCenter)
 		var btn ggui.Widget = ui.ButtonOf(chip, func() {
-			if ggui.Peek(state.side.open) && ggui.Peek(state.side.asking) && !ggui.Peek(state.side.loading) && ggui.Peek(state.side.answer) == "" && ggui.Peek(state.side.err) == "" {
+			if ggui.Peek(state.side.open) {
 				m.dismissSideQuestion(id)
 				return
 			}
 			m.openSideQuestion(id)
-		}).Ghost().Pad(4, 6).Radius(8).Name(T("Ask a side question")).BindDisabled(disabled)
+		}).Ghost().Pad(4, 6).Radius(8).Name(T("Open side chat")).BindDisabled(disabled)
 		if open {
 			btn = &washed{child: btn, color: skin.AccentBright, radius: 8}
 		}
-		tip := T("Ask a side question (/btw) without interrupting the turn")
+		tip := T("Open side chat panel (/side or /btw) without interrupting the turn")
 		if chord := m.shortcutChord("side_question"); chord != "" {
 			tip += " (" + chordLabel(chord) + ")"
 		}
@@ -305,139 +454,239 @@ func sideQuestionButton(m *model, id string, state *chatState, disabled ggui.Rea
 	})
 }
 
-// sideQuestionCard shows the dismissible side-question input, loading indicator,
-// or answer card above the composer in Chat. It is never part of the session's
-// conversation history.
-func sideQuestionCard(m *model, id string, state *chatState) ggui.Widget {
+func itoa(n int) string {
+	if n <= 0 {
+		return "0"
+	}
+	var buf [20]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(buf[i:])
+}
+
+// sideChatPanel renders the lightweight collapsible right-hand side chat panel
+// for session id inside Chat. Its conversation never touches or pollutes the
+// main session history, and every answer offers Copy and Send to composer.
+func sideChatPanel(m *model, id string, state *chatState) ggui.Widget {
 	sq := state.side
 	return ggui.Reactive(func() ggui.Widget {
 		if !sq.open.Get() {
 			return widget.Box()
 		}
-		asking := sq.asking.Get()
-		loading := sq.loading.Get()
-		question := sq.question.Get()
-		answer := sq.answer.Get()
-		mode := sq.mode.Get()
-		errText := sq.err.Get()
+		entries := sq.entries.Get()
+		// Compatibility bridge: if tests or callers populate sq.question/sq.answer
+		// directly without going through askSideQuestion, synthesize an entry.
+		if len(entries) == 0 {
+			q := strings.TrimSpace(sq.question.Get())
+			a := strings.TrimSpace(sq.answer.Get())
+			e := strings.TrimSpace(sq.err.Get())
+			loading := sq.loading.Get()
+			if q != "" || a != "" || e != "" || loading {
+				entries = []sideChatEntry{{
+					ID:       1,
+					Question: q,
+					Answer:   a,
+					Mode:     sq.mode.Get(),
+					Err:      e,
+					Loading:  loading,
+				}}
+			}
+		}
+		w := sq.panelWidth.Get()
+		if w < minSidePanelWidth {
+			w = defaultSidePanelWidth
+		}
 
 		headerItems := []ggui.Widget{
-			icon("sparkles").Size(13).Color(skin.AccentBright),
-			widget.Text(T("Side question")).Size(12.5).Weight(ggui.WeightSemibold).Color(skin.AccentBright).NoWrap(),
-			widget.Box(widget.Text("/btw").Size(11).Font(ggui.DefaultMonoFont()).Color(skin.Muted).NoWrap()).
+			icon("sparkles").Size(14).Color(skin.AccentBright),
+			widget.Text(T("Side chat")).Size(13).Weight(ggui.WeightSemibold).Color(skin.Fg).NoWrap(),
+			widget.Box(widget.Text("/side").Size(11).Font(ggui.DefaultMonoFont()).Color(skin.Muted).NoWrap()).
 				Fill(skin.Surface2).Radius(4).Pad(1, 5),
+			widget.Spacer(),
 		}
-		if label := sideModeLabel(mode); label != "" {
-			headerItems = append(headerItems,
-				widget.Box(widget.Text(label).Size(11).Color(skin.Muted).NoWrap()).
-					Fill(skin.Surface2).Radius(4).Pad(1, 5),
+		if len(entries) > 0 {
+			headerItems = append(headerItems, ui.Tooltip(
+				ui.ButtonOf(icon("trash-2").Size(13).Color(skin.Muted), func() { m.clearSideChat(id) }).
+					Ghost().Pad(4).Radius(6).Name(T("Clear side chat")),
+				T("Clear side chat"),
+			))
+		}
+		headerItems = append(headerItems, ui.Tooltip(
+			ui.ButtonOf(icon("x").Size(13).Color(skin.Muted), func() { m.dismissSideQuestion(id) }).
+				Ghost().Pad(4).Radius(6).Name(T("Close side chat")),
+			T("Close"),
+		))
+		header := widget.Box(widget.Column(
+			widget.Row(headerItems...).Gap(6).Align(widget.AlignCenter),
+			widget.Text(T("Off-topic · not added to main history")).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis(),
+		).Gap(2).Stretch()).Pad(10, 12)
+
+		info, _ := m.session(id)
+		host := pageHost{m: m, id: id, doc: docInfo{Node: info.GetNodeId(), Path: joinPath(info.GetProject(), "side-chat.md")}}
+
+		var feed ggui.Widget
+		if len(entries) == 0 {
+			feed = widget.Center(widget.Box(widget.Column(
+				icon("sparkles").Size(22).Color(skin.ExtraMuted),
+				widget.Text(T("Quick off-topic questions")).Size(13.5).Weight(ggui.WeightMedium).Color(skin.Fg),
+				widget.Text(T("Ask about files, symbols, or ideas without interrupting or polluting the main session. Bring any useful answer into the main composer with one click.")).Size(12).Color(skin.Muted),
+			).Gap(6).Align(widget.AlignCenter)).Pad(20).MaxWidth(280))
+		} else {
+			rows := make([]ggui.Widget, 0, len(entries))
+			for _, entry := range entries {
+				rows = append(rows, sideChatEntryView(m, id, host, entry))
+			}
+			feed = widget.SelectionArea(
+				widget.Scroll(widget.Box(widget.Column(rows...).Gap(12).Stretch()).Pad(10, 12)).FollowEnd().Bar(skin.Surface3),
 			)
 		}
-		headerItems = append(headerItems,
-			widget.Expanded(widget.Text(T("Not added to session history")).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis()),
-			ui.Tooltip(
-				ui.ButtonOf(icon("x").Size(13).Color(skin.Muted), func() { m.dismissSideQuestion(id) }).
-					Ghost().Pad(4).Radius(6).Name(T("Dismiss side question")),
-				T("Dismiss"),
-			),
-		)
-		header := widget.Row(headerItems...).Gap(6).Align(widget.AlignCenter)
 
-		rows := []ggui.Widget{header}
-
-		if asking {
-			field := ui.TextField(sq.draft).Lines(1).
-				Placeholder(T("Ask a quick side question without interrupting the turn…")).
-				Name(T("Side question")).
-				OnKey(func(ev ggui.KeyEvent) bool {
-					if ev.Kind != ggui.KeyPress {
-						return false
-					}
-					switch {
-					case ev.Key == ggui.KeyEscape:
-						return m.handleSideQuestionEscape(id)
-					case (ev.Key == ggui.KeyEnter || ev.Key == ggui.KeyNumpadEnter) && !ev.Mods.Shift && !ev.Mods.Alt:
-						m.submitSideQuestion(id)
-						return true
-					}
+		loading := sq.loading.Get()
+		field := ui.TextField(sq.draft).Lines(2).
+			Placeholder(T("Ask a side question…")).
+			Name(T("Side chat input")).
+			OnKey(func(ev ggui.KeyEvent) bool {
+				if ev.Kind != ggui.KeyPress {
 					return false
-				})
-			sendDisabled := ggui.Map(sq.draft, func(v string) bool { return strings.TrimSpace(v) == "" })
-			inputRow := widget.Row(
-				widget.Expanded(sq.focus.Attach(field)),
-				ui.Button(T("Ask"), func() { m.submitSideQuestion(id) }).Pad(6, 12).Radius(8).BindDisabled(sendDisabled),
-			).Gap(8).Align(widget.AlignCenter)
-			rows = append(rows, inputRow)
-		}
-
-		if question != "" && (!asking || loading || answer != "" || errText != "") {
-			rows = append(rows, widget.Box(
-				widget.Text(question).Size(12.5).Color(skin.Muted).Selectable(),
-			).Fill(skin.Surface0).Radius(8).Pad(6, 10))
-		}
-
-		if loading {
-			rows = append(rows, widget.Row(
-				ui.Spinner().Size(13),
-				muted(widget.Text(T("Asking side question…")).Size(12.5).NoWrap()),
-				widget.Spacer(),
-				ui.Button(T("Cancel"), func() { m.dismissSideQuestion(id) }).Ghost().Pad(4, 8).Radius(6),
-			).Gap(8).Align(widget.AlignCenter))
-		}
-
-		if errText != "" {
-			errRow := widget.Column(
-				widget.Text(errText).Size(12.5).Color(skin.DotDown).Selectable(),
-				widget.Row(
-					ui.Button(T("Try again"), func() {
-						if question != "" {
-							m.askSideQuestion(id, question)
-						} else {
-							m.openSideQuestion(id)
-						}
-					}).Outline().Pad(4, 10).Radius(6),
-					ui.Button(T("Ask another"), func() { m.openSideQuestion(id) }).Ghost().Pad(4, 10).Radius(6),
-				).Gap(6).Align(widget.AlignCenter),
-			).Gap(8).Stretch()
-			rows = append(rows, errRow)
-		}
-
-		if answer != "" {
-			info, _ := m.session(id)
-			host := pageHost{m: m, id: id, doc: docInfo{Node: info.GetNodeId(), Path: joinPath(info.GetProject(), "side-question.md")}}
-			body := widget.Box(widget.Scroll(mdview.Column(host, answer)).Shrink().Bar(skin.Surface3)).MaxHeight(260)
-			rows = append(rows, body)
-
-			copied := ggui.State(false)
-			copyBtn := ggui.View(copied, func(done bool) ggui.Widget {
-				lbl := T("Copy")
-				glyph := "copy"
-				if done {
-					lbl = T("Copied")
-					glyph = "check"
 				}
-				return ui.ButtonOf(
-					widget.Row(icon(glyph).Size(13).Color(skin.Muted), widget.Text(lbl).Size(12).Color(skin.Muted).NoWrap()).Gap(5).Align(widget.AlignCenter),
-					func() {
-						ggui.CurrentClipboard().Write(answer)
-						copied.Set(true)
-						time.AfterFunc(1500*time.Millisecond, func() { m.post(func() { copied.Set(false) }) })
-					},
-				).Ghost().Pad(4, 8).Radius(6).Name(T("Copy"))
+				switch {
+				case ev.Key == ggui.KeyEscape:
+					return m.handleSideQuestionEscape(id)
+				case (ev.Key == ggui.KeyEnter || ev.Key == ggui.KeyNumpadEnter) && !ev.Mods.Shift && !ev.Mods.Alt:
+					if !ggui.Peek(sq.loading) {
+						m.submitSideQuestion(id)
+					}
+					return true
+				}
+				return false
 			})
-			toComposerBtn := ui.ButtonOf(
-				widget.Row(icon("send-horizontal").Size(13).Color(skin.Fg), widget.Text(T("Send to composer")).Size(12).NoWrap()).Gap(5).Align(widget.AlignCenter),
-				func() { m.sendSideAnswerToComposer(id, answer) },
-			).Outline().Pad(4, 10).Radius(6).Name(T("Send to composer"))
-			askAnotherBtn := ui.Button(T("Ask another"), func() { m.openSideQuestion(id) }).Ghost().Pad(4, 8).Radius(6)
-			actions := widget.Row(copyBtn, toComposerBtn, askAnotherBtn, widget.Spacer()).Gap(6).Align(widget.AlignCenter)
-			rows = append(rows, actions)
+		sendDisabled := ggui.Derived(func() bool {
+			return sq.loading.Get() || strings.TrimSpace(sq.draft.Get()) == ""
+		})
+		sendBtn := roundButton("arrow-up", T("Ask"), func() { m.submitSideQuestion(id) }, sendDisabled)
+		if loading {
+			sendBtn = ui.Tooltip(
+				ui.ButtonOf(icon("square").Size(14).Color(skin.Muted), func() {
+					sq.close()
+					sq.loading.Set(false)
+					sq.entries.Update(func(prev []sideChatEntry) []sideChatEntry {
+						next := slices.Clone(prev)
+						for i := len(next) - 1; i >= 0; i-- {
+							if next[i].Loading {
+								next = slices.Delete(next, i, i+1)
+							}
+						}
+						return next
+					})
+				}).Ghost().Pad(6).Radius(8).Name(T("Cancel")),
+				T("Cancel"),
+			)
 		}
+		composerBox := widget.Box(
+			widget.Row(
+				widget.Expanded(sq.focus.Attach(field)),
+				sendBtn,
+			).Gap(8).Align(widget.AlignEnd),
+		).Fill(skin.Surface1).Border(1, skin.Border).Radius(12).Pad(8, 10)
+		footer := widget.Box(composerBox).Pad(8, 10, 10, 10)
 
-		card := widget.Box(widget.Column(rows...).Gap(8).Stretch()).
-			Fill(skin.Surface1).Border(1, skin.Border).Radius(12).Pad(10, 12)
-		return &lane{child: widget.Padding(card, 6, 0, 0, 0)}
+		panelBody := widget.Box(widget.Column(
+			header,
+			hline(),
+			widget.Expanded(feed),
+			hline(),
+			footer,
+		).Stretch()).Fill(skin.Surface0)
+
+		var from, start float64
+		edge := widget.Pointer(widget.Box(vline()).Width(panelEdgeWidth)).
+			Cursor(ggui.CursorShapeEWResize).
+			OnDown(func(ev ggui.PointerEvent) { from, start = ev.Pos.X, ggui.Peek(sq.panelWidth) }).
+			OnDrag(func(ev ggui.PointerEvent) {
+				sq.panelWidth.Set(min(max(start-(ev.Pos.X-from), minSidePanelWidth), maxSidePanelWidth))
+			})
+		return &sidePanelFrame{
+			desired: w,
+			child:   widget.Row(edge, widget.Expanded(panelBody)).Stretch(),
+		}
 	})
+}
+
+func sideChatEntryView(m *model, id string, host pageHost, entry sideChatEntry) ggui.Widget {
+	var parts []ggui.Widget
+	if entry.Question != "" {
+		qBubble := widget.Box(widget.Text(entry.Question).Size(12.5).Color(skin.Fg).Selectable()).
+			Fill(skin.Surface2).Radius(10).Pad(7, 10)
+		parts = append(parts, widget.Row(widget.Spacer(), qBubble).Stretch())
+	}
+
+	if entry.Loading {
+		parts = append(parts, widget.Row(
+			ui.Spinner().Size(13),
+			muted(widget.Text(T("Asking side question…")).Size(12).NoWrap()),
+		).Gap(8).Align(widget.AlignCenter))
+	}
+
+	if entry.Err != "" {
+		q := entry.Question
+		parts = append(parts, widget.Box(widget.Column(
+			widget.Text(entry.Err).Size(12).Color(skin.DotDown).Selectable(),
+			widget.Row(
+				ui.Button(T("Try again"), func() {
+					if q != "" {
+						m.askSideQuestion(id, q)
+					} else {
+						m.openSideQuestion(id)
+					}
+				}).Outline().Pad(3, 8).Radius(6),
+			),
+		).Gap(6).Stretch()).Fill(skin.Surface1).Border(1, skin.Border).Radius(8).Pad(8, 10))
+	}
+
+	if entry.Answer != "" {
+		ans := entry.Answer
+		var ansRows []ggui.Widget
+		if label := sideModeLabel(entry.Mode); label != "" {
+			ansRows = append(ansRows, widget.Row(
+				widget.Box(widget.Text(label).Size(10.5).Color(skin.Muted).NoWrap()).
+					Fill(skin.Surface2).Radius(4).Pad(1, 5),
+				widget.Spacer(),
+			))
+		}
+		ansRows = append(ansRows, mdview.Column(host, ans))
+
+		copied := ggui.State(false)
+		copyBtn := ggui.View(copied, func(done bool) ggui.Widget {
+			lbl := T("Copy")
+			glyph := "copy"
+			if done {
+				lbl = T("Copied")
+				glyph = "check"
+			}
+			return ui.ButtonOf(
+				widget.Row(icon(glyph).Size(12).Color(skin.Muted), widget.Text(lbl).Size(11.5).Color(skin.Muted).NoWrap()).Gap(4).Align(widget.AlignCenter),
+				func() {
+					ggui.CurrentClipboard().Write(ans)
+					copied.Set(true)
+					time.AfterFunc(1500*time.Millisecond, func() { m.post(func() { copied.Set(false) }) })
+				},
+			).Ghost().Pad(3, 7).Radius(6).Name(T("Copy"))
+		})
+		toComposerBtn := ui.ButtonOf(
+			widget.Row(icon("send-horizontal").Size(12).Color(skin.Fg), widget.Text(T("Send to composer")).Size(11.5).NoWrap()).Gap(4).Align(widget.AlignCenter),
+			func() { m.sendSideAnswerToComposer(id, ans) },
+		).Outline().Pad(3, 8).Radius(6).Name(T("Send to composer"))
+		ansRows = append(ansRows, widget.Wrap(copyBtn, toComposerBtn).Gap(6).RunGap(4).Align(widget.AlignCenter))
+
+		parts = append(parts, widget.Box(widget.Column(ansRows...).Gap(8).Stretch()).
+			Fill(skin.Surface1).Border(1, skin.Border).Radius(10).Pad(9, 11))
+	}
+
+	return widget.Column(parts...).Gap(6).Stretch()
 }
 
 func sideModeLabel(mode string) string {

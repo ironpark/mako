@@ -7,9 +7,9 @@ package dev.ironpark.mako.v2;
 
 /**
  * <pre>
- * AskSideQuestion asks a quick side question (/btw) about a session without
- * interrupting an active turn or adding the exchange to the session's history
- * (revision 59).
+ * AskSideQuestion asks a quick side question (/btw or /side) about a session
+ * without interrupting an active turn or adding the exchange to the session's
+ * history (revision 59; multi-turn history added in revision 60).
  * </pre>
  *
  * Protobuf type {@code mako.v2.AskSideQuestion}
@@ -24,6 +24,7 @@ public  final class AskSideQuestion extends
     nodeId_ = "";
     sessionId_ = "";
     question_ = "";
+    history_ = emptyProtobufList();
   }
   public static final int NODE_ID_FIELD_NUMBER = 1;
   private java.lang.String nodeId_;
@@ -166,6 +167,166 @@ public  final class AskSideQuestion extends
 
   }
 
+  public static final int HISTORY_FIELD_NUMBER = 4;
+  private com.google.protobuf.Internal.ProtobufList<dev.ironpark.mako.v2.SideChatTurn> history_;
+  /**
+   * <pre>
+   * history carries prior side-chat exchanges (oldest first) so follow-up
+   * questions in the /side panel keep context without polluting main history
+   * (revision 60).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.SideChatTurn history = 4 [json_name = "history"];</code>
+   */
+  @java.lang.Override
+  public java.util.List<dev.ironpark.mako.v2.SideChatTurn> getHistoryList() {
+    return history_;
+  }
+  /**
+   * <pre>
+   * history carries prior side-chat exchanges (oldest first) so follow-up
+   * questions in the /side panel keep context without polluting main history
+   * (revision 60).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.SideChatTurn history = 4 [json_name = "history"];</code>
+   */
+  public java.util.List<? extends dev.ironpark.mako.v2.SideChatTurnOrBuilder> 
+      getHistoryOrBuilderList() {
+    return history_;
+  }
+  /**
+   * <pre>
+   * history carries prior side-chat exchanges (oldest first) so follow-up
+   * questions in the /side panel keep context without polluting main history
+   * (revision 60).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.SideChatTurn history = 4 [json_name = "history"];</code>
+   */
+  @java.lang.Override
+  public int getHistoryCount() {
+    return history_.size();
+  }
+  /**
+   * <pre>
+   * history carries prior side-chat exchanges (oldest first) so follow-up
+   * questions in the /side panel keep context without polluting main history
+   * (revision 60).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.SideChatTurn history = 4 [json_name = "history"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.SideChatTurn getHistory(int index) {
+    return history_.get(index);
+  }
+  /**
+   * <pre>
+   * history carries prior side-chat exchanges (oldest first) so follow-up
+   * questions in the /side panel keep context without polluting main history
+   * (revision 60).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.SideChatTurn history = 4 [json_name = "history"];</code>
+   */
+  public dev.ironpark.mako.v2.SideChatTurnOrBuilder getHistoryOrBuilder(
+      int index) {
+    return history_.get(index);
+  }
+  private void ensureHistoryIsMutable() {
+    com.google.protobuf.Internal.ProtobufList<dev.ironpark.mako.v2.SideChatTurn> tmp = history_;
+    if (!tmp.isModifiable()) {
+      history_ =
+          com.google.protobuf.GeneratedMessageLite.mutableCopy(tmp);
+     }
+  }
+
+  /**
+   * <pre>
+   * history carries prior side-chat exchanges (oldest first) so follow-up
+   * questions in the /side panel keep context without polluting main history
+   * (revision 60).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.SideChatTurn history = 4 [json_name = "history"];</code>
+   */
+  private void setHistory(
+      int index, dev.ironpark.mako.v2.SideChatTurn value) {
+    java.util.Objects.requireNonNull(value);
+    ensureHistoryIsMutable();
+    history_.set(index, value);
+  }
+  /**
+   * <pre>
+   * history carries prior side-chat exchanges (oldest first) so follow-up
+   * questions in the /side panel keep context without polluting main history
+   * (revision 60).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.SideChatTurn history = 4 [json_name = "history"];</code>
+   */
+  private void addHistory(dev.ironpark.mako.v2.SideChatTurn value) {
+    java.util.Objects.requireNonNull(value);
+    ensureHistoryIsMutable();
+    history_.add(value);
+  }
+  /**
+   * <pre>
+   * history carries prior side-chat exchanges (oldest first) so follow-up
+   * questions in the /side panel keep context without polluting main history
+   * (revision 60).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.SideChatTurn history = 4 [json_name = "history"];</code>
+   */
+  private void addHistory(
+      int index, dev.ironpark.mako.v2.SideChatTurn value) {
+    java.util.Objects.requireNonNull(value);
+    ensureHistoryIsMutable();
+    history_.add(index, value);
+  }
+  /**
+   * <pre>
+   * history carries prior side-chat exchanges (oldest first) so follow-up
+   * questions in the /side panel keep context without polluting main history
+   * (revision 60).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.SideChatTurn history = 4 [json_name = "history"];</code>
+   */
+  private void addAllHistory(
+      java.lang.Iterable<? extends dev.ironpark.mako.v2.SideChatTurn> values) {
+    ensureHistoryIsMutable();
+    com.google.protobuf.AbstractMessageLite.addAll(
+        values, history_);
+  }
+  /**
+   * <pre>
+   * history carries prior side-chat exchanges (oldest first) so follow-up
+   * questions in the /side panel keep context without polluting main history
+   * (revision 60).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.SideChatTurn history = 4 [json_name = "history"];</code>
+   */
+  private void clearHistory() {
+    history_ = emptyProtobufList();
+  }
+  /**
+   * <pre>
+   * history carries prior side-chat exchanges (oldest first) so follow-up
+   * questions in the /side panel keep context without polluting main history
+   * (revision 60).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.SideChatTurn history = 4 [json_name = "history"];</code>
+   */
+  private void removeHistory(int index) {
+    ensureHistoryIsMutable();
+    history_.remove(index);
+  }
+
   public static dev.ironpark.mako.v2.AskSideQuestion parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -251,9 +412,9 @@ public  final class AskSideQuestion extends
 
   /**
    * <pre>
-   * AskSideQuestion asks a quick side question (/btw) about a session without
-   * interrupting an active turn or adding the exchange to the session's history
-   * (revision 59).
+   * AskSideQuestion asks a quick side question (/btw or /side) about a session
+   * without interrupting an active turn or adding the exchange to the session's
+   * history (revision 59; multi-turn history added in revision 60).
    * </pre>
    *
    * Protobuf type {@code mako.v2.AskSideQuestion}
@@ -416,6 +577,180 @@ public  final class AskSideQuestion extends
       return this;
     }
 
+    /**
+     * <pre>
+     * history carries prior side-chat exchanges (oldest first) so follow-up
+     * questions in the /side panel keep context without polluting main history
+     * (revision 60).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.SideChatTurn history = 4 [json_name = "history"];</code>
+     */
+    @java.lang.Override
+    public java.util.List<dev.ironpark.mako.v2.SideChatTurn> getHistoryList() {
+      return java.util.Collections.unmodifiableList(
+          instance.getHistoryList());
+    }
+    /**
+     * <pre>
+     * history carries prior side-chat exchanges (oldest first) so follow-up
+     * questions in the /side panel keep context without polluting main history
+     * (revision 60).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.SideChatTurn history = 4 [json_name = "history"];</code>
+     */
+    @java.lang.Override
+    public int getHistoryCount() {
+      return instance.getHistoryCount();
+    }/**
+     * <pre>
+     * history carries prior side-chat exchanges (oldest first) so follow-up
+     * questions in the /side panel keep context without polluting main history
+     * (revision 60).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.SideChatTurn history = 4 [json_name = "history"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.SideChatTurn getHistory(int index) {
+      return instance.getHistory(index);
+    }
+    /**
+     * <pre>
+     * history carries prior side-chat exchanges (oldest first) so follow-up
+     * questions in the /side panel keep context without polluting main history
+     * (revision 60).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.SideChatTurn history = 4 [json_name = "history"];</code>
+     */
+    public Builder setHistory(
+        int index, dev.ironpark.mako.v2.SideChatTurn value) {
+      copyOnWrite();
+      instance.setHistory(index, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * history carries prior side-chat exchanges (oldest first) so follow-up
+     * questions in the /side panel keep context without polluting main history
+     * (revision 60).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.SideChatTurn history = 4 [json_name = "history"];</code>
+     */
+    public Builder setHistory(
+        int index, dev.ironpark.mako.v2.SideChatTurn.Builder builderForValue) {
+      copyOnWrite();
+      instance.setHistory(index,
+          builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * history carries prior side-chat exchanges (oldest first) so follow-up
+     * questions in the /side panel keep context without polluting main history
+     * (revision 60).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.SideChatTurn history = 4 [json_name = "history"];</code>
+     */
+    public Builder addHistory(dev.ironpark.mako.v2.SideChatTurn value) {
+      copyOnWrite();
+      instance.addHistory(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * history carries prior side-chat exchanges (oldest first) so follow-up
+     * questions in the /side panel keep context without polluting main history
+     * (revision 60).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.SideChatTurn history = 4 [json_name = "history"];</code>
+     */
+    public Builder addHistory(
+        int index, dev.ironpark.mako.v2.SideChatTurn value) {
+      copyOnWrite();
+      instance.addHistory(index, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * history carries prior side-chat exchanges (oldest first) so follow-up
+     * questions in the /side panel keep context without polluting main history
+     * (revision 60).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.SideChatTurn history = 4 [json_name = "history"];</code>
+     */
+    public Builder addHistory(
+        dev.ironpark.mako.v2.SideChatTurn.Builder builderForValue) {
+      copyOnWrite();
+      instance.addHistory(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * history carries prior side-chat exchanges (oldest first) so follow-up
+     * questions in the /side panel keep context without polluting main history
+     * (revision 60).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.SideChatTurn history = 4 [json_name = "history"];</code>
+     */
+    public Builder addHistory(
+        int index, dev.ironpark.mako.v2.SideChatTurn.Builder builderForValue) {
+      copyOnWrite();
+      instance.addHistory(index,
+          builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * history carries prior side-chat exchanges (oldest first) so follow-up
+     * questions in the /side panel keep context without polluting main history
+     * (revision 60).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.SideChatTurn history = 4 [json_name = "history"];</code>
+     */
+    public Builder addAllHistory(
+        java.lang.Iterable<? extends dev.ironpark.mako.v2.SideChatTurn> values) {
+      copyOnWrite();
+      instance.addAllHistory(values);
+      return this;
+    }
+    /**
+     * <pre>
+     * history carries prior side-chat exchanges (oldest first) so follow-up
+     * questions in the /side panel keep context without polluting main history
+     * (revision 60).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.SideChatTurn history = 4 [json_name = "history"];</code>
+     */
+    public Builder clearHistory() {
+      copyOnWrite();
+      instance.clearHistory();
+      return this;
+    }
+    /**
+     * <pre>
+     * history carries prior side-chat exchanges (oldest first) so follow-up
+     * questions in the /side panel keep context without polluting main history
+     * (revision 60).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.SideChatTurn history = 4 [json_name = "history"];</code>
+     */
+    public Builder removeHistory(int index) {
+      copyOnWrite();
+      instance.removeHistory(index);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.AskSideQuestion)
   }
   @java.lang.Override
@@ -435,10 +770,12 @@ public  final class AskSideQuestion extends
             "nodeId_",
             "sessionId_",
             "question_",
+            "history_",
+            dev.ironpark.mako.v2.SideChatTurn.class,
           };
           java.lang.String info =
-              "\u0000\u0003\u0000\u0000\u0001\u0003\u0003\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u0208";
+              "\u0000\u0004\u0000\u0000\u0001\u0004\u0004\u0000\u0001\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u0208\u0004\u001b";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

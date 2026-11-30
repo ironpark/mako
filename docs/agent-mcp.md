@@ -20,7 +20,7 @@ support do not receive these tools.
 | `send_message` | `to`, `text` | Sends a message: typed into the recipient's terminal as a prompt once it waits at its prompt, kept in its inbox until then. Works across nodes of the same project. Returns its `id`, authenticated `from`, `to`, text and creation time. |
 | `read_messages` | Optional `after_id`, `ack_through`, `limit` | Instant, non-blocking snapshot of pending messages in your inbox. Returns `messages` and `next_after_id`. |
 | `watch_agent` | `session_id`, optional `until` (`turn` or `output`), `text` | Registers a non-blocking one-shot notification for another agent in the project: Mako pushes a note into your session when its turn ends (`until=turn`, default), when its terminal prints `text` (`until=output`, this node only), or early if it waits on the user or exits. Returns immediately (`watch_id` or `already_matched: true`). |
-| `read_agent` | `session_id`, optional `turns` (0 to 20, default 3) | Reads another agent of the project, on this node or another: its session (status, what it waits on, branch, background tasks, subagents, context usage) and its latest conversation turns, clipped. Read-only and instant; see [Reading another agent](#reading-another-agent). |
+| `read_agent` | `session_id`, optional `turns` (0 to 20, default 3), optional `from_turn`, `to_turn` (1-based inclusive) | Reads an agent session of this project (including your own session ID after a mid-session handoff), on this node or another: its session state, handoff history, and latest conversation turns or an explicit 1-based range of earlier turns across prior handoff segments. Read-only and instant; see [Reading another agent](#reading-another-agent). |
 | `stop_agent` | `session_id` | Terminates and removes a session you spawned directly (locally or on another node of this project), including a child whose process has already exited. |
 
 The MCP client may prefix tool names with the server name. The server's
@@ -344,8 +344,12 @@ The result has two parts:
 | `session` | The session as `list_agents` shows it, and also `title`, `branch`, `worktree`, `status_at`, `turns_ended`, `started_at`, `last_message`, `auth_error`, `goal`, its recent background `tasks`, and `waiting_on` (`kind` is `approval`, `question` or `dialog`, with the tool, a short detail, and the questions or options). When turns are read, it also has `subagents` (those at work first) and `usage` (`model`, `effort`, `permission_mode`, `context`, `window`). |
 | `turns` | The latest turns of its conversation, oldest first. A turn is the user's `message` and the `parts` of the reply in order: `text` parts, and `tool_call` parts with `tool`, `call_kind`, `detail`, `result`, `error` and `pending`. `state` is `in_progress` for the turn the agent is at work on or waits on the user in, else `complete`. A turn begun before what was read has no `message`. |
 
-`turns` asks for that many turns, 0 to 20, 3 when left out; 0 returns the
-session alone and does not read the conversation. Texts are clipped (2000
+`turns` asks for that many latest turns, 0 to 20, 3 when left out; 0 returns the
+session alone and does not read the conversation. Pass `from_turn` and optional
+`to_turn` (1-based inclusive, up to 20 turns per call) to fetch older turns on
+demand, including turns from previous agents recorded before a mid-session
+agent handoff (`handoff_history` and `total_turns` report the archived segments
+and full turn count). Texts are clipped (2000
 characters of a message or reply, 300 of a call's detail, 500 of its
 result), a turn keeps its latest 40 parts, and the turns together keep to
 about 48 KiB: older turns are left out first, and `earlier_turns` and

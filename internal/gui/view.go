@@ -67,6 +67,7 @@ func window(m *model) ggui.Widget {
 		pluginAgentBar(m),
 		folderPickerDialog(m),
 		renameDialog(m),
+		switchAgentDialog(m),
 		goalDialog(m),
 		projectDialogs(m),
 		fileDialogs(m),
@@ -411,14 +412,20 @@ func workspaceHeader(m *model) ggui.Widget {
 		if tasks := tasksMenu(m, s); tasks != nil {
 			row = append(row, tasks)
 		}
+		menuEntries := []ggui.Widget{
+			ui.MenuItem(T("Rename…"), func() { m.askRename(id) }),
+		}
+		if ok, _ := m.canSwitchAgent(id); ok {
+			menuEntries = append(menuEntries, ui.MenuItem(T("Switch agent…"), func() { m.askSwitchAgent(id, "") }))
+		}
+		menuEntries = append(menuEntries,
+			ui.MenuItem(T("Detach tab"), func() { m.closeTab(id) }),
+			ui.MenuItem(T("Show details"), func() { m.DetailsOpen.Set(true) }),
+			ui.MenuDivider(),
+			ui.MenuItem(T("Kill session"), func() { m.askKill(id) }),
+		)
 		return widget.Row(append(row,
-			iconMenu(ui.MenuOf(icon("ellipsis"),
-				ui.MenuItem(T("Rename…"), func() { m.askRename(id) }),
-				ui.MenuItem(T("Detach tab"), func() { m.closeTab(id) }),
-				ui.MenuItem(T("Show details"), func() { m.DetailsOpen.Set(true) }),
-				ui.MenuDivider(),
-				ui.MenuItem(T("Kill session"), func() { m.askKill(id) }),
-			).Name(T("Session actions")), 6))...,
+			iconMenu(ui.MenuOf(icon("ellipsis"), menuEntries...).Name(T("Session actions")), 6))...,
 		).Gap(10)
 	})
 	// With the sidebar closed, the header runs from the window's edge, and

@@ -206,13 +206,24 @@ message RewindSession {
   int32 user_turn_index = 4;
 }
 
-// AskSideQuestion asks a quick side question (/btw) about a session without
-// interrupting an active turn or adding the exchange to the session's history
-// (revision 59).
+// AskSideQuestion asks a quick side question (/btw or /side) about a session
+// without interrupting an active turn or adding the exchange to the session's
+// history (revision 59; multi-turn history added in revision 60).
 message AskSideQuestion {
   string node_id = 1;
   string session_id = 2;
   string question = 3;
+  // history carries prior side-chat exchanges (oldest first) so follow-up
+  // questions in the /side panel keep context without polluting main history
+  // (revision 60).
+  repeated SideChatTurn history = 4;
+}
+
+// SideChatTurn is one prior question/answer exchange in a /side side chat
+// (revision 60).
+message SideChatTurn {
+  string question = 1;
+  string answer = 2;
 }
 
 // SideQuestionAnswer answers AskSideQuestion (revision 59).

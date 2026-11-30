@@ -132,6 +132,7 @@ func cloneConfig(c *config.Config) *config.Config {
 	out.Devices.Share = slices.Clone(c.Devices.Share)
 	out.Workspace = cloneWorkspace(c.Workspace)
 	out.Decision = cloneDecision(c.Decision)
+	out.Handoff = c.Handoff
 	out.ProjectDirs = slices.Clone(c.ProjectDirs)
 	out.SSHHosts = config.CloneSSHHosts(c.SSHHosts)
 	return &out
@@ -160,6 +161,7 @@ type agentFile struct {
 	// workspace is how the node shares its workspace.
 	workspace   config.Workspace
 	decision    config.Decision
+	handoff     config.Handoff
 	projectDirs []string
 	sshHosts    []config.SSHHost
 }
@@ -171,6 +173,7 @@ func (f *agentFile) setFromConfigLocked(c *config.Config) {
 	f.servers = cloneContextServers(c.ContextServers)
 	f.workspace = cloneWorkspace(c.Workspace)
 	f.decision = cloneDecision(c.Decision)
+	f.handoff = c.Handoff
 	f.projectDirs = config.NormalizeProjectDirs(c.ProjectDirs)
 	f.sshHosts = config.NormalizeSSHHosts(c.SSHHosts)
 	f.read = true
@@ -184,6 +187,7 @@ func (d *Daemon) syncConfigFromAgentFileLocked(f *agentFile) {
 		c.ContextServers = cloneContextServers(f.servers)
 		c.Workspace = cloneWorkspace(f.workspace)
 		c.Decision = cloneDecision(f.decision)
+		c.Handoff = f.handoff
 		c.ProjectDirs = slices.Clone(f.projectDirs)
 		c.SSHHosts = config.CloneSSHHosts(f.sshHosts)
 	})
@@ -320,6 +324,7 @@ type followedConfig struct {
 	servers     map[string]mcp.Server
 	workspace   config.Workspace
 	decision    config.Decision
+	handoff     config.Handoff
 	projectDirs []string
 	sshHosts    []config.SSHHost
 }
@@ -330,7 +335,7 @@ func (d *Daemon) followed() followedConfig {
 	if !f.read {
 		f.setFromConfigLocked(d.config())
 	}
-	now := followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, projectDirs: f.projectDirs, sshHosts: f.sshHosts}
+	now := followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts}
 	reloaded := false
 	if f.path != "" {
 		fi, err := os.Stat(f.path)
@@ -357,7 +362,7 @@ func (d *Daemon) followed() followedConfig {
 							f.setFromConfigLocked(&file)
 							f.sum, f.hasSum, f.hasBadSum = sum, true, false
 							d.syncConfigFromAgentFileLocked(f)
-							now = followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, projectDirs: f.projectDirs, sshHosts: f.sshHosts}
+							now = followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts}
 							reloaded = true
 							d.log.Info("configuration reloaded", "path", f.path)
 						}

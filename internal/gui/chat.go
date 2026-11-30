@@ -596,14 +596,18 @@ func chatView(m *model, id string, group int) ggui.Widget {
 	session := widget.Column(
 		widget.Expanded(widget.Stack(feed, newTurnRail(m, find, turns), &afterPaint{fn: find.painted}, hostBadge(m, id), toLatestButton(m, state, scroll, offset),
 			usageOverlay(m, id, chatUsage, viewChip(m, id, group)), findBar(m, id, find.finder())).Expand()),
-		authErrorCard(m, id), approvalCard(m, id), dialogCard(m, id), compactingRow(m, id), planProgress(m, id, state), liveActivityCard(m, id, state), runningAgents(m, id, state), runningTasks(m, id), goalBanner(m, id), sideQuestionCard(m, id, state), chatInput(m, id, state),
+		authErrorCard(m, id), approvalCard(m, id), dialogCard(m, id), compactingRow(m, id), planProgress(m, id, state), liveActivityCard(m, id, state), runningAgents(m, id, state), runningTasks(m, id), goalBanner(m, id), chatInput(m, id, state),
+	).Stretch()
+	withSide := widget.Row(
+		widget.Expanded(session),
+		sideChatPanel(m, id, state),
 	).Stretch()
 	// A subagent opened shows its conversation in place of the session's,
 	// which is built once and kept, scroll and draft and all, to come back
 	// to.
 	return crossfade(state.agent, func(agent string) ggui.Widget {
 		if agent == "" {
-			return session
+			return withSide
 		}
 		return agentChatView(m, id, agent)
 	})
@@ -756,6 +760,12 @@ func chatTurns(messages []*protocol.ChatMessage, agents map[string]*protocol.Sub
 		}
 	}
 	seen := map[string]int{}
+	lastHandoff := -1
+	for i, msg := range messages {
+		if msg.GetRole() == "handoff" {
+			lastHandoff = i
+		}
+	}
 	userIdx := 0
 	for i := 0; i < len(messages); {
 		start := i
@@ -770,7 +780,7 @@ func chatTurns(messages []*protocol.ChatMessage, agents map[string]*protocol.Sub
 				i++
 			}
 		} else {
-			if messages[i].GetRole() == "user" {
+			if messages[i].GetRole() == "user" && start > lastHandoff {
 				t.UserTurnIndex = userIdx
 				userIdx++
 			}
@@ -955,6 +965,9 @@ type turnRewind struct {
 // chatTurn is a message of the conversation; rewind is nil for one the
 // session cannot be rewound from.
 func chatTurn(m *model, id string, info *protocol.SessionInfo, msg *protocol.ChatMessage, rewind *turnRewind) ggui.Widget {
+	if msg.GetRole() == "handoff" {
+		return handoffDivider(msg)
+	}
 	if msg.GetRole() == "user" {
 		if marks := chatMarks(msg.GetText()); marks != nil {
 			return markedTurn(m, id, info, msg, marks)

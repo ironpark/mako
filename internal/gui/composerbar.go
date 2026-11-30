@@ -39,11 +39,11 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 	// fast mode is enabled. Only these of its usage, whose counts move with
 	// every reply.
 	type running struct {
-		agent, mode, model, effort string
-		fastMode                   bool
-		linked                     bool
-		controls                   *protocol.AgentControls
-		catalog                    []*protocol.AgentModel
+		agent, profile, mode, model, effort string
+		fastMode                            bool
+		linked                              bool
+		controls                            *protocol.AgentControls
+		catalog                             []*protocol.AgentModel
 	}
 	now := ggui.Derived(func() running {
 		s, _ := sessionIn(m.Sessions.Get(), id)
@@ -60,6 +60,7 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 		linked := m.Conn.Get().OK || (m.link != nil && m.link.isLinked())
 		return running{
 			agent:    agentName,
+			profile:  s.GetProfile(),
 			mode:     u.GetPermissionMode(),
 			model:    u.GetModel(),
 			effort:   u.GetEffort(),
@@ -69,7 +70,7 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 			catalog:  catalog,
 		}
 	}).WithEqual(func(a, b running) bool {
-		return a.agent == b.agent && a.mode == b.mode && a.model == b.model &&
+		return a.agent == b.agent && a.profile == b.profile && a.mode == b.mode && a.model == b.model &&
 			a.effort == b.effort && a.fastMode == b.fastMode && a.linked == b.linked &&
 			proto.Equal(a.controls, b.controls) &&
 			slices.EqualFunc(a.catalog, b.catalog, func(x, y *protocol.AgentModel) bool { return proto.Equal(x, y) })
@@ -96,6 +97,9 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 			}
 		}
 		items := []ggui.Widget{attach}
+		if w := agentSwitchMenu(m, id, r.agent, r.profile); w != nil {
+			items = append(items, w)
+		}
 		if w := modelMenu(m, id, r.agent, r.model, r.effort, models, r.catalog); w != nil {
 			items = append(items, w)
 		}

@@ -545,10 +545,17 @@ func (c *Client) GoalAction(ctx context.Context, req *protocol.GoalAction) (*pro
 	return request[*protocol.SessionInfo](ctx, c, protocol.TypeGoalAction, req)
 }
 
-// AskSideQuestion asks a quick side question (/btw) about a session without
-// interrupting an active turn or adding the exchange to its history.
+// AskSideQuestion asks a quick side question (/btw or /side) about a session
+// without interrupting an active turn or adding the exchange to its history.
 func (c *Client) AskSideQuestion(ctx context.Context, req *protocol.AskSideQuestion) (*protocol.SideQuestionAnswer, error) {
 	return request[*protocol.SideQuestionAnswer](ctx, c, protocol.TypeAskSideQuestion, req)
+}
+
+// SwitchSessionAgent switches an existing session in place to a different
+// agent, profile, or model, handing off a budgeted context slice from its
+// prior conversation while leaving pointers for on-demand MCP turn lookup.
+func (c *Client) SwitchSessionAgent(ctx context.Context, req *protocol.SwitchSessionAgent) (*protocol.SwitchSessionAgentResult, error) {
+	return request[*protocol.SwitchSessionAgentResult](ctx, c, protocol.TypeSwitchSessionAgent, req)
 }
 
 // Sleep stops the program of a session whose agent rests, to resume it

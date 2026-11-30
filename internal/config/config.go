@@ -72,6 +72,8 @@ type Config struct {
 	// Decision configures the default provider and model used by decision
 	// model calls in prompt templates.
 	Decision Decision `json:"decision,omitzero"`
+	// Handoff configures mid-session agent switching context handoffs.
+	Handoff Handoff `json:"handoff,omitzero"`
 	// ProjectDirs are the node's default project storage locations (e.g.
 	// ~/Projects, ~/Work). Multiple folders may be configured; the first is
 	// used as the default clone destination when adding a project by Git URL.
@@ -86,6 +88,14 @@ type Decision struct {
 	Provider string            `json:"provider,omitempty"`
 	Model    string            `json:"model,omitempty"`
 	Models   map[string]string `json:"models,omitempty"`
+}
+
+// Handoff configures mid-session agent switching context handoff behavior.
+type Handoff struct {
+	// BudgetTokens is the target token budget for the inline context slice
+	// passed to the new agent when switching mid-session. Zero defaults to
+	// 16000 tokens.
+	BudgetTokens int `json:"budget_tokens,omitempty"`
 }
 
 // Workspace configures how a node shares the workspace, plugins and agents.

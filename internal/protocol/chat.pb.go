@@ -1306,14 +1306,18 @@ func (x *RewindSession) GetUserTurnIndex() int32 {
 	return 0
 }
 
-// AskSideQuestion asks a quick side question (/btw) about a session without
-// interrupting an active turn or adding the exchange to the session's history
-// (revision 59).
+// AskSideQuestion asks a quick side question (/btw or /side) about a session
+// without interrupting an active turn or adding the exchange to the session's
+// history (revision 59; multi-turn history added in revision 60).
 type AskSideQuestion struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
-	SessionId     string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	Question      string                 `protobuf:"bytes,3,opt,name=question,proto3" json:"question,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	NodeId    string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	SessionId string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Question  string                 `protobuf:"bytes,3,opt,name=question,proto3" json:"question,omitempty"`
+	// history carries prior side-chat exchanges (oldest first) so follow-up
+	// questions in the /side panel keep context without polluting main history
+	// (revision 60).
+	History       []*SideChatTurn `protobuf:"bytes,4,rep,name=history,proto3" json:"history,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1369,6 +1373,67 @@ func (x *AskSideQuestion) GetQuestion() string {
 	return ""
 }
 
+func (x *AskSideQuestion) GetHistory() []*SideChatTurn {
+	if x != nil {
+		return x.History
+	}
+	return nil
+}
+
+// SideChatTurn is one prior question/answer exchange in a /side side chat
+// (revision 60).
+type SideChatTurn struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Question      string                 `protobuf:"bytes,1,opt,name=question,proto3" json:"question,omitempty"`
+	Answer        string                 `protobuf:"bytes,2,opt,name=answer,proto3" json:"answer,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SideChatTurn) Reset() {
+	*x = SideChatTurn{}
+	mi := &file_mako_v2_chat_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SideChatTurn) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SideChatTurn) ProtoMessage() {}
+
+func (x *SideChatTurn) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_chat_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SideChatTurn.ProtoReflect.Descriptor instead.
+func (*SideChatTurn) Descriptor() ([]byte, []int) {
+	return file_mako_v2_chat_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *SideChatTurn) GetQuestion() string {
+	if x != nil {
+		return x.Question
+	}
+	return ""
+}
+
+func (x *SideChatTurn) GetAnswer() string {
+	if x != nil {
+		return x.Answer
+	}
+	return ""
+}
+
 // SideQuestionAnswer answers AskSideQuestion (revision 59).
 type SideQuestionAnswer struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
@@ -1384,7 +1449,7 @@ type SideQuestionAnswer struct {
 
 func (x *SideQuestionAnswer) Reset() {
 	*x = SideQuestionAnswer{}
-	mi := &file_mako_v2_chat_proto_msgTypes[15]
+	mi := &file_mako_v2_chat_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1396,7 +1461,7 @@ func (x *SideQuestionAnswer) String() string {
 func (*SideQuestionAnswer) ProtoMessage() {}
 
 func (x *SideQuestionAnswer) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_chat_proto_msgTypes[15]
+	mi := &file_mako_v2_chat_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1409,7 +1474,7 @@ func (x *SideQuestionAnswer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SideQuestionAnswer.ProtoReflect.Descriptor instead.
 func (*SideQuestionAnswer) Descriptor() ([]byte, []int) {
-	return file_mako_v2_chat_proto_rawDescGZIP(), []int{15}
+	return file_mako_v2_chat_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *SideQuestionAnswer) GetQuestion() string {
@@ -1557,12 +1622,16 @@ const file_mako_v2_chat_proto_rawDesc = "" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x1d\n" +
 	"\n" +
 	"message_id\x18\x03 \x01(\tR\tmessageId\x12&\n" +
-	"\x0fuser_turn_index\x18\x04 \x01(\x05R\ruserTurnIndex\"e\n" +
+	"\x0fuser_turn_index\x18\x04 \x01(\x05R\ruserTurnIndex\"\x96\x01\n" +
 	"\x0fAskSideQuestion\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x1a\n" +
-	"\bquestion\x18\x03 \x01(\tR\bquestion\"\\\n" +
+	"\bquestion\x18\x03 \x01(\tR\bquestion\x12/\n" +
+	"\ahistory\x18\x04 \x03(\v2\x15.mako.v2.SideChatTurnR\ahistory\"B\n" +
+	"\fSideChatTurn\x12\x1a\n" +
+	"\bquestion\x18\x01 \x01(\tR\bquestion\x12\x16\n" +
+	"\x06answer\x18\x02 \x01(\tR\x06answer\"\\\n" +
 	"\x12SideQuestionAnswer\x12\x1a\n" +
 	"\bquestion\x18\x01 \x01(\tR\bquestion\x12\x16\n" +
 	"\x06answer\x18\x02 \x01(\tR\x06answer\x12\x12\n" +
@@ -1580,7 +1649,7 @@ func file_mako_v2_chat_proto_rawDescGZIP() []byte {
 	return file_mako_v2_chat_proto_rawDescData
 }
 
-var file_mako_v2_chat_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_mako_v2_chat_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
 var file_mako_v2_chat_proto_goTypes = []any{
 	(*ReadChat)(nil),           // 0: mako.v2.ReadChat
 	(*ChatMessage)(nil),        // 1: mako.v2.ChatMessage
@@ -1597,11 +1666,12 @@ var file_mako_v2_chat_proto_goTypes = []any{
 	(*AccountLimit)(nil),       // 12: mako.v2.AccountLimit
 	(*RewindSession)(nil),      // 13: mako.v2.RewindSession
 	(*AskSideQuestion)(nil),    // 14: mako.v2.AskSideQuestion
-	(*SideQuestionAnswer)(nil), // 15: mako.v2.SideQuestionAnswer
-	(*Question)(nil),           // 16: mako.v2.Question
+	(*SideChatTurn)(nil),       // 15: mako.v2.SideChatTurn
+	(*SideQuestionAnswer)(nil), // 16: mako.v2.SideQuestionAnswer
+	(*Question)(nil),           // 17: mako.v2.Question
 }
 var file_mako_v2_chat_proto_depIdxs = []int32{
-	16, // 0: mako.v2.ChatMessage.questions:type_name -> mako.v2.Question
+	17, // 0: mako.v2.ChatMessage.questions:type_name -> mako.v2.Question
 	4,  // 1: mako.v2.ChatLive.blocks:type_name -> mako.v2.LiveBlock
 	1,  // 2: mako.v2.Chat.messages:type_name -> mako.v2.ChatMessage
 	7,  // 3: mako.v2.Chat.usage:type_name -> mako.v2.Usage
@@ -1609,11 +1679,12 @@ var file_mako_v2_chat_proto_depIdxs = []int32{
 	8,  // 5: mako.v2.Usage.limits:type_name -> mako.v2.RateLimit
 	11, // 6: mako.v2.AccountUsage.accounts:type_name -> mako.v2.AgentAccountUsage
 	12, // 7: mako.v2.AgentAccountUsage.limits:type_name -> mako.v2.AccountLimit
-	8,  // [8:8] is the sub-list for method output_type
-	8,  // [8:8] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	15, // 8: mako.v2.AskSideQuestion.history:type_name -> mako.v2.SideChatTurn
+	9,  // [9:9] is the sub-list for method output_type
+	9,  // [9:9] is the sub-list for method input_type
+	9,  // [9:9] is the sub-list for extension type_name
+	9,  // [9:9] is the sub-list for extension extendee
+	0,  // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_chat_proto_init() }
@@ -1631,7 +1702,7 @@ func file_mako_v2_chat_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_v2_chat_proto_rawDesc), len(file_mako_v2_chat_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   16,
+			NumMessages:   17,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

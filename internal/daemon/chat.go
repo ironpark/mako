@@ -68,6 +68,7 @@ func (d *Daemon) handleReadChat(ctx context.Context, stream *transport.Stream, e
 			if err != nil {
 				return nil, err
 			}
+			chat = d.withPriorSegments(ctx, r.GetSessionId(), chat, span)
 			reply := shallow(chat)
 			reply.Digest = combine(chatDigests.of(chat), digest(reply.GetUsage()))
 			if r.GetSeen() == reply.GetDigest() {
@@ -91,6 +92,9 @@ func (d *Daemon) handleReadChat(ctx context.Context, stream *transport.Stream, e
 			chat, err = d.chatForAgent(ctx, s, r.GetAgent(), span)
 		} else {
 			chat, err = d.chatForSession(ctx, s, span)
+			if err == nil {
+				chat = d.withPriorSegments(ctx, r.GetSessionId(), chat, span)
+			}
 		}
 		if err != nil {
 			return nil, err

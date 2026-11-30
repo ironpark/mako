@@ -50,22 +50,26 @@ type savedSession struct {
 	// and conversations are in its sandbox home, and those of what it
 	// starts are in its sandbox too.
 	Sandbox string
+	// Segments records prior conversation segments before mid-session agent
+	// switches so Chat history and MCP on-demand turn lookup stay continuous.
+	Segments []transcriptSegment
 }
 
 // savedJSON is a savedSession as sessions.json has it. The messages are in
 // protojson with their proto names, as encoding/json wrote them before:
 // times are RFC 3339 either way.
 type savedJSON struct {
-	Info           json.RawMessage `json:"info"`
-	Request        json.RawMessage `json:"request"`
-	TranscriptPath string          `json:"transcript_path,omitempty"`
-	ACPSessionID   string          `json:"acp_session_id,omitempty"`
-	ParentID       string          `json:"parent_session,omitempty"`
-	ParentNodeID   string          `json:"parent_node,omitempty"`
-	PluginID       string          `json:"plugin_id,omitempty"`
-	PinnedRepo     *string         `json:"pinned_repo,omitempty"`
-	PinnedRemote   *string         `json:"pinned_remote,omitempty"`
-	Sandbox        string          `json:"sandbox,omitempty"`
+	Info           json.RawMessage     `json:"info"`
+	Request        json.RawMessage     `json:"request"`
+	TranscriptPath string              `json:"transcript_path,omitempty"`
+	ACPSessionID   string              `json:"acp_session_id,omitempty"`
+	ParentID       string              `json:"parent_session,omitempty"`
+	ParentNodeID   string              `json:"parent_node,omitempty"`
+	PluginID       string              `json:"plugin_id,omitempty"`
+	PinnedRepo     *string             `json:"pinned_repo,omitempty"`
+	PinnedRemote   *string             `json:"pinned_remote,omitempty"`
+	Sandbox        string              `json:"sandbox,omitempty"`
+	Segments       []transcriptSegment `json:"segments,omitempty"`
 }
 
 var (
@@ -86,7 +90,7 @@ func (e savedSession) MarshalJSON() ([]byte, error) {
 		Info: info, Request: req, TranscriptPath: e.TranscriptPath, ACPSessionID: e.ACPSessionID,
 		ParentID: e.ParentID, ParentNodeID: e.ParentNodeID, PluginID: e.PluginID,
 		PinnedRepo: e.PinnedRepo, PinnedRemote: e.PinnedRemote,
-		Sandbox: e.Sandbox,
+		Sandbox: e.Sandbox, Segments: e.Segments,
 	})
 }
 
@@ -103,6 +107,7 @@ func (e *savedSession) UnmarshalJSON(data []byte) error {
 	e.PinnedRepo = raw.PinnedRepo
 	e.PinnedRemote = raw.PinnedRemote
 	e.Sandbox = raw.Sandbox
+	e.Segments = raw.Segments
 	if len(raw.Info) > 0 {
 		if err := savedUnmarshal.Unmarshal(raw.Info, e.Info); err != nil {
 			return fmt.Errorf("info: %w", err)
@@ -487,7 +492,11 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	delete(d.sandboxSeeds, id)
 	d.sessionMu.Unlock()
 	if resumed {
-		launch.Sandbox = prior.Sandbox
+		if isSwitching(ctx) {
+			launch.Sandbox = ratchetSwitchSandbox(prior.Sandbox, launch.Sandbox)
+		} else {
+			launch.Sandbox = prior.Sandbox
+		}
 	}
 	launch.Sandbox = agentspec.InheritedSandbox(inherited, launch.Sandbox)
 	if launch.Sandbox != "" {
@@ -769,7 +778,7 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 		Info: info, Request: req, TranscriptPath: transcriptPath,
 		ParentID: parent, ParentNodeID: parentNode, PluginID: pluginID,
 		PinnedRepo: pinnedRepo, PinnedRemote: pinnedRemote,
-		Sandbox: launch.Sandbox,
+		Sandbox: launch.Sandbox, Segments: slices.Clone(previous.Segments),
 	}
 	if err := d.saveSessionsLocked(); err != nil {
 		if existed {
@@ -804,7 +813,9 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	if startsSession(ctx, existed) && launch.Sandbox == "" {
 		d.sessionStartHooks(s)
 	}
+	cleanupDone := d.registerSessionCleanup(s)
 	go func() {
+		defer d.finishSessionCleanup(s, cleanupDone)
 		<-s.Done()
 		if launch.Sandbox == "" && s.EndUntold() {
 			d.sessionEndHooks(s)
@@ -878,14 +889,14 @@ func (d *Daemon) conversationFor(ctx context.Context, req *protocol.OpenSession,
 	if conversationID == "" {
 		conversationID = native.ArgumentID(launch.Command)
 	}
-	if existed && conversationID == "" {
+	if existed && conversationID == "" && !isSwitching(ctx) {
 		var err error
 		conversationID, transcriptPath, err = transcript.Recover(ctx, previous.Info, env, claimed)
 		if err != nil {
 			return "", "", err
 		}
 	}
-	if existed && conversationID != "" {
+	if existed && conversationID != "" && !isSwitching(ctx) {
 		// Resolve profile paths again, but keep the original native identity.
 		lookup := proto.CloneOf(previous.Info)
 		lookup.ConversationId = conversationID
@@ -998,6 +1009,8 @@ func (d *Daemon) closeSession(id string) error {
 		_ = s.Close()
 	}
 	d.dropCheckpoints(id, root, wtRepo)
+	d.invalidatePriorSegments(id)
+	d.forgetSwitchClose(id)
 	d.live.forget(id)
 	d.removeLiveToken(id)
 	d.removeHookToken(id)

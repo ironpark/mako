@@ -2,6 +2,11 @@ package daemon
 
 import (
 	"context"
+	"errors"
+	"net"
+	"os"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -43,6 +48,100 @@ func serveWithDirect[Req routed, Reply proto.Message](d *Daemon, ctx context.Con
 		return err
 	}
 	return stream.Send(replyType, env.GetId(), reply)
+}
+
+// serveWithDirectCtx is serveWithDirect passing a request-scoped context to
+// work that honors the envelope's within_ms deadline on local requests and
+// cancels promptly if the caller disconnects or resets stream while work is
+// running. It cleans up its disconnect watcher before sending the reply so
+// callers that reuse a stream across sequential requests remain unaffected.
+func serveWithDirectCtx[Req routed, Reply proto.Message](d *Daemon, ctx context.Context, stream *transport.Stream, env *protocol.Envelope,
+	replyType protocol.Type, work func(context.Context, Req) (Reply, error)) error {
+	req, err := protocol.Body[Req](env)
+	if err != nil {
+		return err
+	}
+	reqCtx, stop := requestContext(ctx, stream, env)
+	defer stop()
+
+	var reply Reply
+	if d.local(req.GetNodeId()) || d.isDirectSSH(req.GetNodeId()) {
+		reply, err = work(reqCtx, req)
+	} else {
+		reply, err = forward[Reply](reqCtx, d, env.Type(), req)
+	}
+	stop()
+	if err != nil {
+		return err
+	}
+	return stream.Send(replyType, env.GetId(), reply)
+}
+
+// requestContext derives a context from ctx bounded by transport.Within(env)
+// (when positive) and cancelled promptly if stream reaches EOF or errors while
+// the request is in flight. Call stop before writing the reply or returning to
+// serveStream's read loop so the watcher exits and clears any read deadline.
+func requestContext(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) (context.Context, func()) {
+	reqCtx, cancel := context.WithCancel(ctx)
+	var timeoutCancel context.CancelFunc
+	if within := transport.Within(env); within > 0 {
+		reqCtx, timeoutCancel = context.WithTimeout(reqCtx, within)
+	}
+	cleanupCtx := func() {
+		if timeoutCancel != nil {
+			timeoutCancel()
+		}
+		cancel()
+	}
+	if stream == nil || stream.SetReadDeadline(time.Time{}) != nil {
+		return reqCtx, cleanupCtx
+	}
+
+	var stopping atomic.Bool
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var buf [1]byte
+		for {
+			if stopping.Load() {
+				return
+			}
+			n, err := stream.Read(buf[:])
+			if stopping.Load() {
+				return
+			}
+			if err != nil {
+				if isReadTimeout(err) {
+					return
+				}
+				cancel()
+				return
+			}
+			if n > 0 {
+				return
+			}
+		}
+	}()
+
+	var stopOnce sync.Once
+	stop := func() {
+		stopOnce.Do(func() {
+			stopping.Store(true)
+			_ = stream.SetReadDeadline(time.Unix(1, 0))
+			<-done
+			_ = stream.SetReadDeadline(time.Time{})
+			cleanupCtx()
+		})
+	}
+	return reqCtx, stop
+}
+
+func isReadTimeout(err error) bool {
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return true
+	}
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }
 
 // serve answers a request this node's own work answers, or a peer does for

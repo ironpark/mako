@@ -3804,6 +3804,301 @@ func (x *AgentPromptResult) GetFormat() string {
 	return ""
 }
 
+// SwitchSessionAgent switches an existing session in place to a different
+// agent, profile, or model, handing off a budgeted context slice from its
+// prior conversation while leaving pointers for on-demand lookup via the
+// built-in mako MCP server (revision 60).
+type SwitchSessionAgent struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	NodeId    string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	SessionId string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Agent     string                 `protobuf:"bytes,3,opt,name=agent,proto3" json:"agent,omitempty"`
+	Profile   string                 `protobuf:"bytes,4,opt,name=profile,proto3" json:"profile,omitempty"`
+	Model     string                 `protobuf:"bytes,5,opt,name=model,proto3" json:"model,omitempty"`
+	Effort    string                 `protobuf:"bytes,6,opt,name=effort,proto3" json:"effort,omitempty"`
+	// budget_tokens overrides the daemon's configured handoff token budget
+	// when positive; zero uses the configured default (16000 tokens).
+	BudgetTokens int32 `protobuf:"varint,7,opt,name=budget_tokens,json=budgetTokens,proto3" json:"budget_tokens,omitempty"`
+	// note is an optional instruction or focus note included in the handoff
+	// prompt for the new agent.
+	Note          string `protobuf:"bytes,8,opt,name=note,proto3" json:"note,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SwitchSessionAgent) Reset() {
+	*x = SwitchSessionAgent{}
+	mi := &file_mako_v2_session_proto_msgTypes[46]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SwitchSessionAgent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SwitchSessionAgent) ProtoMessage() {}
+
+func (x *SwitchSessionAgent) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_session_proto_msgTypes[46]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SwitchSessionAgent.ProtoReflect.Descriptor instead.
+func (*SwitchSessionAgent) Descriptor() ([]byte, []int) {
+	return file_mako_v2_session_proto_rawDescGZIP(), []int{46}
+}
+
+func (x *SwitchSessionAgent) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+func (x *SwitchSessionAgent) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *SwitchSessionAgent) GetAgent() string {
+	if x != nil {
+		return x.Agent
+	}
+	return ""
+}
+
+func (x *SwitchSessionAgent) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *SwitchSessionAgent) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *SwitchSessionAgent) GetEffort() string {
+	if x != nil {
+		return x.Effort
+	}
+	return ""
+}
+
+func (x *SwitchSessionAgent) GetBudgetTokens() int32 {
+	if x != nil {
+		return x.BudgetTokens
+	}
+	return 0
+}
+
+func (x *SwitchSessionAgent) GetNote() string {
+	if x != nil {
+		return x.Note
+	}
+	return ""
+}
+
+// SwitchSessionAgentResult answers SwitchSessionAgent (revision 60).
+type SwitchSessionAgentResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Session       *SessionInfo           `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	Handoff       *HandoffSummary        `protobuf:"bytes,2,opt,name=handoff,proto3" json:"handoff,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SwitchSessionAgentResult) Reset() {
+	*x = SwitchSessionAgentResult{}
+	mi := &file_mako_v2_session_proto_msgTypes[47]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SwitchSessionAgentResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SwitchSessionAgentResult) ProtoMessage() {}
+
+func (x *SwitchSessionAgentResult) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_session_proto_msgTypes[47]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SwitchSessionAgentResult.ProtoReflect.Descriptor instead.
+func (*SwitchSessionAgentResult) Descriptor() ([]byte, []int) {
+	return file_mako_v2_session_proto_rawDescGZIP(), []int{47}
+}
+
+func (x *SwitchSessionAgentResult) GetSession() *SessionInfo {
+	if x != nil {
+		return x.Session
+	}
+	return nil
+}
+
+func (x *SwitchSessionAgentResult) GetHandoff() *HandoffSummary {
+	if x != nil {
+		return x.Handoff
+	}
+	return nil
+}
+
+// HandoffSummary reports what context was handed off during a mid-session
+// agent switch (revision 60).
+type HandoffSummary struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	FromAgent       string                 `protobuf:"bytes,1,opt,name=from_agent,json=fromAgent,proto3" json:"from_agent,omitempty"`
+	FromProfile     string                 `protobuf:"bytes,2,opt,name=from_profile,json=fromProfile,proto3" json:"from_profile,omitempty"`
+	FromModel       string                 `protobuf:"bytes,3,opt,name=from_model,json=fromModel,proto3" json:"from_model,omitempty"`
+	ToAgent         string                 `protobuf:"bytes,4,opt,name=to_agent,json=toAgent,proto3" json:"to_agent,omitempty"`
+	ToProfile       string                 `protobuf:"bytes,5,opt,name=to_profile,json=toProfile,proto3" json:"to_profile,omitempty"`
+	ToModel         string                 `protobuf:"bytes,6,opt,name=to_model,json=toModel,proto3" json:"to_model,omitempty"`
+	TotalTurns      int32                  `protobuf:"varint,7,opt,name=total_turns,json=totalTurns,proto3" json:"total_turns,omitempty"`
+	IncludedTurns   int32                  `protobuf:"varint,8,opt,name=included_turns,json=includedTurns,proto3" json:"included_turns,omitempty"`
+	OmittedTurns    int32                  `protobuf:"varint,9,opt,name=omitted_turns,json=omittedTurns,proto3" json:"omitted_turns,omitempty"`
+	EstimatedTokens int32                  `protobuf:"varint,10,opt,name=estimated_tokens,json=estimatedTokens,proto3" json:"estimated_tokens,omitempty"`
+	BudgetTokens    int32                  `protobuf:"varint,11,opt,name=budget_tokens,json=budgetTokens,proto3" json:"budget_tokens,omitempty"`
+	McpPointers     bool                   `protobuf:"varint,12,opt,name=mcp_pointers,json=mcpPointers,proto3" json:"mcp_pointers,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *HandoffSummary) Reset() {
+	*x = HandoffSummary{}
+	mi := &file_mako_v2_session_proto_msgTypes[48]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HandoffSummary) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HandoffSummary) ProtoMessage() {}
+
+func (x *HandoffSummary) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_session_proto_msgTypes[48]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HandoffSummary.ProtoReflect.Descriptor instead.
+func (*HandoffSummary) Descriptor() ([]byte, []int) {
+	return file_mako_v2_session_proto_rawDescGZIP(), []int{48}
+}
+
+func (x *HandoffSummary) GetFromAgent() string {
+	if x != nil {
+		return x.FromAgent
+	}
+	return ""
+}
+
+func (x *HandoffSummary) GetFromProfile() string {
+	if x != nil {
+		return x.FromProfile
+	}
+	return ""
+}
+
+func (x *HandoffSummary) GetFromModel() string {
+	if x != nil {
+		return x.FromModel
+	}
+	return ""
+}
+
+func (x *HandoffSummary) GetToAgent() string {
+	if x != nil {
+		return x.ToAgent
+	}
+	return ""
+}
+
+func (x *HandoffSummary) GetToProfile() string {
+	if x != nil {
+		return x.ToProfile
+	}
+	return ""
+}
+
+func (x *HandoffSummary) GetToModel() string {
+	if x != nil {
+		return x.ToModel
+	}
+	return ""
+}
+
+func (x *HandoffSummary) GetTotalTurns() int32 {
+	if x != nil {
+		return x.TotalTurns
+	}
+	return 0
+}
+
+func (x *HandoffSummary) GetIncludedTurns() int32 {
+	if x != nil {
+		return x.IncludedTurns
+	}
+	return 0
+}
+
+func (x *HandoffSummary) GetOmittedTurns() int32 {
+	if x != nil {
+		return x.OmittedTurns
+	}
+	return 0
+}
+
+func (x *HandoffSummary) GetEstimatedTokens() int32 {
+	if x != nil {
+		return x.EstimatedTokens
+	}
+	return 0
+}
+
+func (x *HandoffSummary) GetBudgetTokens() int32 {
+	if x != nil {
+		return x.BudgetTokens
+	}
+	return 0
+}
+
+func (x *HandoffSummary) GetMcpPointers() bool {
+	if x != nil {
+		return x.McpPointers
+	}
+	return false
+}
+
 var File_mako_v2_session_proto protoreflect.FileDescriptor
 
 const file_mako_v2_session_proto_rawDesc = "" +
@@ -4146,7 +4441,38 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\x05_yolo\"C\n" +
 	"\x11AgentPromptResult\x12\x16\n" +
 	"\x06output\x18\x01 \x01(\tR\x06output\x12\x16\n" +
-	"\x06format\x18\x02 \x01(\tR\x06formatB,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
+	"\x06format\x18\x02 \x01(\tR\x06format\"\xe3\x01\n" +
+	"\x12SwitchSessionAgent\x12\x17\n" +
+	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x14\n" +
+	"\x05agent\x18\x03 \x01(\tR\x05agent\x12\x18\n" +
+	"\aprofile\x18\x04 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05model\x18\x05 \x01(\tR\x05model\x12\x16\n" +
+	"\x06effort\x18\x06 \x01(\tR\x06effort\x12#\n" +
+	"\rbudget_tokens\x18\a \x01(\x05R\fbudgetTokens\x12\x12\n" +
+	"\x04note\x18\b \x01(\tR\x04note\"}\n" +
+	"\x18SwitchSessionAgentResult\x12.\n" +
+	"\asession\x18\x01 \x01(\v2\x14.mako.v2.SessionInfoR\asession\x121\n" +
+	"\ahandoff\x18\x02 \x01(\v2\x17.mako.v2.HandoffSummaryR\ahandoff\"\xa6\x03\n" +
+	"\x0eHandoffSummary\x12\x1d\n" +
+	"\n" +
+	"from_agent\x18\x01 \x01(\tR\tfromAgent\x12!\n" +
+	"\ffrom_profile\x18\x02 \x01(\tR\vfromProfile\x12\x1d\n" +
+	"\n" +
+	"from_model\x18\x03 \x01(\tR\tfromModel\x12\x19\n" +
+	"\bto_agent\x18\x04 \x01(\tR\atoAgent\x12\x1d\n" +
+	"\n" +
+	"to_profile\x18\x05 \x01(\tR\ttoProfile\x12\x19\n" +
+	"\bto_model\x18\x06 \x01(\tR\atoModel\x12\x1f\n" +
+	"\vtotal_turns\x18\a \x01(\x05R\n" +
+	"totalTurns\x12%\n" +
+	"\x0eincluded_turns\x18\b \x01(\x05R\rincludedTurns\x12#\n" +
+	"\romitted_turns\x18\t \x01(\x05R\fomittedTurns\x12)\n" +
+	"\x10estimated_tokens\x18\n" +
+	" \x01(\x05R\x0festimatedTokens\x12#\n" +
+	"\rbudget_tokens\x18\v \x01(\x05R\fbudgetTokens\x12!\n" +
+	"\fmcp_pointers\x18\f \x01(\bR\vmcpPointersB,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
 
 var (
 	file_mako_v2_session_proto_rawDescOnce sync.Once
@@ -4160,76 +4486,79 @@ func file_mako_v2_session_proto_rawDescGZIP() []byte {
 	return file_mako_v2_session_proto_rawDescData
 }
 
-var file_mako_v2_session_proto_msgTypes = make([]protoimpl.MessageInfo, 47)
+var file_mako_v2_session_proto_msgTypes = make([]protoimpl.MessageInfo, 50)
 var file_mako_v2_session_proto_goTypes = []any{
-	(*ListSessions)(nil),          // 0: mako.v2.ListSessions
-	(*Sessions)(nil),              // 1: mako.v2.Sessions
-	(*OpenSession)(nil),           // 2: mako.v2.OpenSession
-	(*Worktree)(nil),              // 3: mako.v2.Worktree
-	(*SessionInfo)(nil),           // 4: mako.v2.SessionInfo
-	(*AuthError)(nil),             // 5: mako.v2.AuthError
-	(*GoalStatus)(nil),            // 6: mako.v2.GoalStatus
-	(*GoalAction)(nil),            // 7: mako.v2.GoalAction
-	(*AgentControls)(nil),         // 8: mako.v2.AgentControls
-	(*ConfigureAgent)(nil),        // 9: mako.v2.ConfigureAgent
-	(*ScreenDialog)(nil),          // 10: mako.v2.ScreenDialog
-	(*AnswerDialog)(nil),          // 11: mako.v2.AnswerDialog
-	(*Notice)(nil),                // 12: mako.v2.Notice
-	(*BackgroundTask)(nil),        // 13: mako.v2.BackgroundTask
-	(*Approval)(nil),              // 14: mako.v2.Approval
-	(*ApprovalOption)(nil),        // 15: mako.v2.ApprovalOption
-	(*Question)(nil),              // 16: mako.v2.Question
-	(*QuestionOption)(nil),        // 17: mako.v2.QuestionOption
-	(*QuestionAnswer)(nil),        // 18: mako.v2.QuestionAnswer
-	(*CloseSession)(nil),          // 19: mako.v2.CloseSession
-	(*RenameSession)(nil),         // 20: mako.v2.RenameSession
-	(*SleepSession)(nil),          // 21: mako.v2.SleepSession
-	(*SeeSession)(nil),            // 22: mako.v2.SeeSession
-	(*AnswerApproval)(nil),        // 23: mako.v2.AnswerApproval
-	(*AnswerQuestion)(nil),        // 24: mako.v2.AnswerQuestion
-	(*Send)(nil),                  // 25: mako.v2.Send
-	(*Attach)(nil),                // 26: mako.v2.Attach
-	(*Input)(nil),                 // 27: mako.v2.Input
-	(*Output)(nil),                // 28: mako.v2.Output
-	(*Resize)(nil),                // 29: mako.v2.Resize
-	(*TerminalColors)(nil),        // 30: mako.v2.TerminalColors
-	(*ProgressReport)(nil),        // 31: mako.v2.ProgressReport
-	(*Snapshot)(nil),              // 32: mako.v2.Snapshot
-	(*Exited)(nil),                // 33: mako.v2.Exited
-	(*ListCommands)(nil),          // 34: mako.v2.ListCommands
-	(*Commands)(nil),              // 35: mako.v2.Commands
-	(*Command)(nil),               // 36: mako.v2.Command
-	(*ListAgentModels)(nil),       // 37: mako.v2.ListAgentModels
-	(*AgentModel)(nil),            // 38: mako.v2.AgentModel
-	(*AgentModels)(nil),           // 39: mako.v2.AgentModels
-	(*InspectAgentHome)(nil),      // 40: mako.v2.InspectAgentHome
-	(*AgentHomeInfo)(nil),         // 41: mako.v2.AgentHomeInfo
-	(*MigrateAgentHome)(nil),      // 42: mako.v2.MigrateAgentHome
-	(*AgentHomeMigrated)(nil),     // 43: mako.v2.AgentHomeMigrated
-	(*RunAgentPrompt)(nil),        // 44: mako.v2.RunAgentPrompt
-	(*AgentPromptResult)(nil),     // 45: mako.v2.AgentPromptResult
-	nil,                           // 46: mako.v2.OpenSession.EnvEntry
-	(*timestamppb.Timestamp)(nil), // 47: google.protobuf.Timestamp
+	(*ListSessions)(nil),             // 0: mako.v2.ListSessions
+	(*Sessions)(nil),                 // 1: mako.v2.Sessions
+	(*OpenSession)(nil),              // 2: mako.v2.OpenSession
+	(*Worktree)(nil),                 // 3: mako.v2.Worktree
+	(*SessionInfo)(nil),              // 4: mako.v2.SessionInfo
+	(*AuthError)(nil),                // 5: mako.v2.AuthError
+	(*GoalStatus)(nil),               // 6: mako.v2.GoalStatus
+	(*GoalAction)(nil),               // 7: mako.v2.GoalAction
+	(*AgentControls)(nil),            // 8: mako.v2.AgentControls
+	(*ConfigureAgent)(nil),           // 9: mako.v2.ConfigureAgent
+	(*ScreenDialog)(nil),             // 10: mako.v2.ScreenDialog
+	(*AnswerDialog)(nil),             // 11: mako.v2.AnswerDialog
+	(*Notice)(nil),                   // 12: mako.v2.Notice
+	(*BackgroundTask)(nil),           // 13: mako.v2.BackgroundTask
+	(*Approval)(nil),                 // 14: mako.v2.Approval
+	(*ApprovalOption)(nil),           // 15: mako.v2.ApprovalOption
+	(*Question)(nil),                 // 16: mako.v2.Question
+	(*QuestionOption)(nil),           // 17: mako.v2.QuestionOption
+	(*QuestionAnswer)(nil),           // 18: mako.v2.QuestionAnswer
+	(*CloseSession)(nil),             // 19: mako.v2.CloseSession
+	(*RenameSession)(nil),            // 20: mako.v2.RenameSession
+	(*SleepSession)(nil),             // 21: mako.v2.SleepSession
+	(*SeeSession)(nil),               // 22: mako.v2.SeeSession
+	(*AnswerApproval)(nil),           // 23: mako.v2.AnswerApproval
+	(*AnswerQuestion)(nil),           // 24: mako.v2.AnswerQuestion
+	(*Send)(nil),                     // 25: mako.v2.Send
+	(*Attach)(nil),                   // 26: mako.v2.Attach
+	(*Input)(nil),                    // 27: mako.v2.Input
+	(*Output)(nil),                   // 28: mako.v2.Output
+	(*Resize)(nil),                   // 29: mako.v2.Resize
+	(*TerminalColors)(nil),           // 30: mako.v2.TerminalColors
+	(*ProgressReport)(nil),           // 31: mako.v2.ProgressReport
+	(*Snapshot)(nil),                 // 32: mako.v2.Snapshot
+	(*Exited)(nil),                   // 33: mako.v2.Exited
+	(*ListCommands)(nil),             // 34: mako.v2.ListCommands
+	(*Commands)(nil),                 // 35: mako.v2.Commands
+	(*Command)(nil),                  // 36: mako.v2.Command
+	(*ListAgentModels)(nil),          // 37: mako.v2.ListAgentModels
+	(*AgentModel)(nil),               // 38: mako.v2.AgentModel
+	(*AgentModels)(nil),              // 39: mako.v2.AgentModels
+	(*InspectAgentHome)(nil),         // 40: mako.v2.InspectAgentHome
+	(*AgentHomeInfo)(nil),            // 41: mako.v2.AgentHomeInfo
+	(*MigrateAgentHome)(nil),         // 42: mako.v2.MigrateAgentHome
+	(*AgentHomeMigrated)(nil),        // 43: mako.v2.AgentHomeMigrated
+	(*RunAgentPrompt)(nil),           // 44: mako.v2.RunAgentPrompt
+	(*AgentPromptResult)(nil),        // 45: mako.v2.AgentPromptResult
+	(*SwitchSessionAgent)(nil),       // 46: mako.v2.SwitchSessionAgent
+	(*SwitchSessionAgentResult)(nil), // 47: mako.v2.SwitchSessionAgentResult
+	(*HandoffSummary)(nil),           // 48: mako.v2.HandoffSummary
+	nil,                              // 49: mako.v2.OpenSession.EnvEntry
+	(*timestamppb.Timestamp)(nil),    // 50: google.protobuf.Timestamp
 }
 var file_mako_v2_session_proto_depIdxs = []int32{
 	4,  // 0: mako.v2.Sessions.sessions:type_name -> mako.v2.SessionInfo
-	46, // 1: mako.v2.OpenSession.env:type_name -> mako.v2.OpenSession.EnvEntry
+	49, // 1: mako.v2.OpenSession.env:type_name -> mako.v2.OpenSession.EnvEntry
 	3,  // 2: mako.v2.OpenSession.worktree:type_name -> mako.v2.Worktree
-	47, // 3: mako.v2.SessionInfo.started_at:type_name -> google.protobuf.Timestamp
-	47, // 4: mako.v2.SessionInfo.status_at:type_name -> google.protobuf.Timestamp
-	47, // 5: mako.v2.SessionInfo.last_output:type_name -> google.protobuf.Timestamp
+	50, // 3: mako.v2.SessionInfo.started_at:type_name -> google.protobuf.Timestamp
+	50, // 4: mako.v2.SessionInfo.status_at:type_name -> google.protobuf.Timestamp
+	50, // 5: mako.v2.SessionInfo.last_output:type_name -> google.protobuf.Timestamp
 	14, // 6: mako.v2.SessionInfo.approval:type_name -> mako.v2.Approval
 	3,  // 7: mako.v2.SessionInfo.worktree:type_name -> mako.v2.Worktree
-	47, // 8: mako.v2.SessionInfo.last_message:type_name -> google.protobuf.Timestamp
+	50, // 8: mako.v2.SessionInfo.last_message:type_name -> google.protobuf.Timestamp
 	13, // 9: mako.v2.SessionInfo.tasks:type_name -> mako.v2.BackgroundTask
 	12, // 10: mako.v2.SessionInfo.notice:type_name -> mako.v2.Notice
 	10, // 11: mako.v2.SessionInfo.dialog:type_name -> mako.v2.ScreenDialog
 	8,  // 12: mako.v2.SessionInfo.controls:type_name -> mako.v2.AgentControls
 	5,  // 13: mako.v2.SessionInfo.auth_error:type_name -> mako.v2.AuthError
 	6,  // 14: mako.v2.SessionInfo.goal:type_name -> mako.v2.GoalStatus
-	47, // 15: mako.v2.AuthError.detected_at:type_name -> google.protobuf.Timestamp
-	47, // 16: mako.v2.GoalStatus.observed_at:type_name -> google.protobuf.Timestamp
-	47, // 17: mako.v2.Approval.since:type_name -> google.protobuf.Timestamp
+	50, // 15: mako.v2.AuthError.detected_at:type_name -> google.protobuf.Timestamp
+	50, // 16: mako.v2.GoalStatus.observed_at:type_name -> google.protobuf.Timestamp
+	50, // 17: mako.v2.Approval.since:type_name -> google.protobuf.Timestamp
 	16, // 18: mako.v2.Approval.questions:type_name -> mako.v2.Question
 	15, // 19: mako.v2.Approval.options:type_name -> mako.v2.ApprovalOption
 	17, // 20: mako.v2.Question.options:type_name -> mako.v2.QuestionOption
@@ -4240,11 +4569,13 @@ var file_mako_v2_session_proto_depIdxs = []int32{
 	31, // 25: mako.v2.Snapshot.progress:type_name -> mako.v2.ProgressReport
 	36, // 26: mako.v2.Commands.commands:type_name -> mako.v2.Command
 	38, // 27: mako.v2.AgentModels.models:type_name -> mako.v2.AgentModel
-	28, // [28:28] is the sub-list for method output_type
-	28, // [28:28] is the sub-list for method input_type
-	28, // [28:28] is the sub-list for extension type_name
-	28, // [28:28] is the sub-list for extension extendee
-	0,  // [0:28] is the sub-list for field type_name
+	4,  // 28: mako.v2.SwitchSessionAgentResult.session:type_name -> mako.v2.SessionInfo
+	48, // 29: mako.v2.SwitchSessionAgentResult.handoff:type_name -> mako.v2.HandoffSummary
+	30, // [30:30] is the sub-list for method output_type
+	30, // [30:30] is the sub-list for method input_type
+	30, // [30:30] is the sub-list for extension type_name
+	30, // [30:30] is the sub-list for extension extendee
+	0,  // [0:30] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_session_proto_init() }
@@ -4263,7 +4594,7 @@ func file_mako_v2_session_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_v2_session_proto_rawDesc), len(file_mako_v2_session_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   47,
+			NumMessages:   50,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

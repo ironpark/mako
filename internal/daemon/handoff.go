@@ -1,0 +1,884 @@
+package daemon
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"weak"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/ironpark/mako/internal/agentspec"
+	"github.com/ironpark/mako/internal/config"
+	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/session"
+	"github.com/ironpark/mako/internal/transcript"
+	"github.com/ironpark/mako/internal/transport"
+)
+
+// transcriptSegment records a prior agent's conversation inside a session
+// before a mid-session agent switch so Chat history and MCP on-demand turn
+// inspection stay continuous across switches.
+type transcriptSegment struct {
+	Agent            string    `json:"agent"`
+	Profile          string    `json:"profile,omitempty"`
+	Model            string    `json:"model,omitempty"`
+	Sandbox          string    `json:"sandbox,omitempty"`
+	SandboxKnown     bool      `json:"sandbox_known,omitempty"`
+	ConversationID   string    `json:"conversation_id,omitempty"`
+	TranscriptPath   string    `json:"transcript_path,omitempty"`
+	ACPSessionID     string    `json:"acp_session_id,omitempty"`
+	SwitchedAt       time.Time `json:"switched_at"`
+	TurnCount        int       `json:"turn_count,omitempty"`
+	HandoffTokens    int       `json:"handoff_tokens,omitempty"`
+	HandoffBudget    int       `json:"handoff_budget,omitempty"`
+	HandoffToAgent   string    `json:"handoff_to_agent,omitempty"`
+	HandoffToProfile string    `json:"handoff_to_profile,omitempty"`
+	HandoffToModel   string    `json:"handoff_to_model,omitempty"`
+}
+
+// ratchetSwitchSandbox monotonically ratchets a session's sandbox mode across a
+// mid-session agent switch so switching can tighten sandboxing ("" ->
+// workspace-ssh -> workspace) but never relax an already-sandboxed session.
+func ratchetSwitchSandbox(prior, target string) string {
+	switch prior {
+	case "":
+		return target
+	case agentspec.SandboxWorkspace:
+		return agentspec.SandboxWorkspace
+	case agentspec.SandboxWorkspaceSSH:
+		if target == agentspec.SandboxWorkspace {
+			return agentspec.SandboxWorkspace
+		}
+		return agentspec.SandboxWorkspaceSSH
+	default:
+		if target == agentspec.SandboxWorkspace {
+			return agentspec.SandboxWorkspace
+		}
+		return prior
+	}
+}
+
+// segmentSandbox returns the sandbox mode under which seg ran, distinguishing
+// an explicitly unsandboxed prior segment (SandboxKnown && Sandbox == "") from
+// a legacy saved segment where Sandbox was not yet recorded.
+func segmentSandbox(seg transcriptSegment, fallback string) string {
+	if seg.SandboxKnown || seg.Sandbox != "" {
+		return seg.Sandbox
+	}
+	return fallback
+}
+
+// switchCloseTracker remembers child sessions currently closing or recently
+// closed due to an in-place agent switch so followProjectAgent / noteExit does
+// not emit spurious "It exited without reporting." notifications to the parent.
+type switchCloseTracker struct {
+	mu  sync.Mutex
+	byD map[weak.Pointer[Daemon]]map[string]*switchCloseState
+}
+
+type switchCloseState struct {
+	active     int
+	switchedAt map[int64]bool
+}
+
+var switchClosings switchCloseTracker
+
+func (d *Daemon) beginSwitchClose(sessionID string, startedAtNano int64) func() {
+	dk := weak.Make(d)
+	switchClosings.mu.Lock()
+	if switchClosings.byD == nil {
+		switchClosings.byD = map[weak.Pointer[Daemon]]map[string]*switchCloseState{}
+	}
+	if len(switchClosings.byD) >= 64 {
+		for k := range switchClosings.byD {
+			if k.Value() == nil {
+				delete(switchClosings.byD, k)
+			}
+		}
+	}
+	m := switchClosings.byD[dk]
+	if m == nil {
+		m = map[string]*switchCloseState{}
+		switchClosings.byD[dk] = m
+	}
+	st := m[sessionID]
+	if st == nil {
+		st = &switchCloseState{}
+		m[sessionID] = st
+	}
+	st.active++
+	if startedAtNano != 0 {
+		if st.switchedAt == nil {
+			st.switchedAt = map[int64]bool{}
+		}
+		st.switchedAt[startedAtNano] = true
+	}
+	switchClosings.mu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			switchClosings.mu.Lock()
+			if m := switchClosings.byD[dk]; m != nil {
+				if st := m[sessionID]; st != nil && st.active > 0 {
+					st.active--
+				}
+			}
+			switchClosings.mu.Unlock()
+		})
+	}
+}
+
+func (d *Daemon) isSwitchClosing(info *protocol.SessionInfo) bool {
+	if info == nil {
+		return false
+	}
+	dk := weak.Make(d)
+	switchClosings.mu.Lock()
+	defer switchClosings.mu.Unlock()
+	m := switchClosings.byD[dk]
+	if m == nil {
+		return false
+	}
+	st := m[info.GetId()]
+	if st == nil {
+		return false
+	}
+	if st.active > 0 {
+		return true
+	}
+	if ts := info.GetStartedAt(); ts != nil && ts.IsValid() {
+		return st.switchedAt[ts.AsTime().UnixNano()]
+	}
+	return false
+}
+
+func (d *Daemon) forgetSwitchClose(sessionID string) {
+	dk := weak.Make(d)
+	switchClosings.mu.Lock()
+	if m := switchClosings.byD[dk]; m != nil {
+		delete(m, sessionID)
+		if len(m) == 0 {
+			delete(switchClosings.byD, dk)
+		}
+	}
+	switchClosings.mu.Unlock()
+}
+
+// switchStart marks a context starting a replacement agent process during a
+// mid-session switch so conversationFor starts a fresh native conversation
+// instead of trying to recover or resume the outgoing agent's log.
+type switchStart struct{}
+
+func switching(ctx context.Context) context.Context {
+	return context.WithValue(ctx, switchStart{}, true)
+}
+
+func isSwitching(ctx context.Context) bool {
+	v, _ := ctx.Value(switchStart{}).(bool)
+	return v
+}
+
+func (d *Daemon) registerSessionCleanup(s *session.Session) chan struct{} {
+	ch := make(chan struct{})
+	d.cleanupMu.Lock()
+	if d.cleanups == nil {
+		d.cleanups = map[*session.Session]chan struct{}{}
+	}
+	d.cleanups[s] = ch
+	d.cleanupMu.Unlock()
+	return ch
+}
+
+func (d *Daemon) finishSessionCleanup(s *session.Session, ch chan struct{}) {
+	close(ch)
+	d.cleanupMu.Lock()
+	delete(d.cleanups, s)
+	d.cleanupMu.Unlock()
+}
+
+func (d *Daemon) waitSessionCleanup(s *session.Session) {
+	if s == nil {
+		return
+	}
+	d.cleanupMu.Lock()
+	ch := d.cleanups[s]
+	d.cleanupMu.Unlock()
+	if ch != nil {
+		<-ch
+	}
+}
+
+func (d *Daemon) handoffBudgetTokens() int {
+	return transcript.NormalizeHandoffBudget(d.followed().handoff.BudgetTokens)
+}
+
+func (d *Daemon) handleSwitchSessionAgent(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
+	return serveWithDirect(d, ctx, stream, env, protocol.TypeSwitchSessionAgentResult, func(r *protocol.SwitchSessionAgent) (*protocol.SwitchSessionAgentResult, error) {
+		return d.switchSessionAgent(ctx, r)
+	})
+}
+
+func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSessionAgent) (*protocol.SwitchSessionAgentResult, error) {
+	sessionID := strings.TrimSpace(req.GetSessionId())
+	if sessionID == "" {
+		return nil, errors.New("switch agent: missing session_id")
+	}
+	targetAgent := strings.TrimSpace(req.GetAgent())
+	targetProfile := strings.TrimSpace(req.GetProfile())
+	targetModel := strings.TrimSpace(req.GetModel())
+	targetEffort := strings.TrimSpace(req.GetEffort())
+	if targetAgent == "" {
+		return nil, errors.New("switch agent: missing target agent")
+	}
+	if targetAgent == agentspec.ShellName {
+		return nil, errors.New("switch agent: cannot hand off to a plain shell session")
+	}
+
+	release, ok := d.switchGuard.acquire(sessionID)
+	if !ok {
+		return nil, errors.New("an agent switch is already in progress for this session")
+	}
+	defer release()
+
+	d.sessionMu.Lock()
+	live, hasLive := d.sessions.get(sessionID)
+	saved, hasSaved := d.saved[sessionID]
+	d.sessionMu.Unlock()
+	if !hasLive && (!hasSaved || saved.Info == nil) {
+		return nil, fmt.Errorf("unknown session %q", sessionID)
+	}
+
+	var info *protocol.SessionInfo
+	if hasLive {
+		info = live.Info()
+	} else {
+		info = proto.CloneOf(saved.Info)
+	}
+
+	directSSH := d.isDirectSSH(req.GetNodeId()) ||
+		d.isDirectSSH(info.GetNodeId()) ||
+		(config.IsSSHNodeID(info.GetNodeId()) && !d.local(info.GetNodeId()))
+	if directSSH {
+		return nil, &protocol.CodedError{
+			Code:    protocol.CodeUnsupported,
+			Message: "mid-session agent switching is not supported for direct-SSH sessions",
+		}
+	}
+
+	// Build the replacement OpenSession request and validate it BEFORE stopping
+	// the running session so an invalid target agent/profile/model never kills
+	// the user's active agent.
+	var baseReq *protocol.OpenSession
+	if hasSaved && saved.Request != nil {
+		baseReq = proto.CloneOf(saved.Request)
+	} else {
+		baseReq = &protocol.OpenSession{
+			Project: info.GetProject(),
+			Cols:    info.GetCols(),
+			Rows:    info.GetRows(),
+		}
+	}
+	nextReq := proto.CloneOf(baseReq)
+	nextReq.NodeId = ""
+	nextReq.Agent = targetAgent
+	nextReq.Profile = targetProfile
+	nextReq.Model = targetModel
+	nextReq.Effort = targetEffort
+	nextReq.Prompt = ""
+	nextReq.ParentSessionId = ""
+	nextReq.Name = ""
+	// Drop outgoing agent-specific launch flags when switching agents so
+	// incompatible flags (e.g. Claude flags passed to Codex) are never carried.
+	if targetAgent != info.GetAgent() || targetProfile != info.GetProfile() {
+		nextReq.Args = nil
+	}
+	if nextReq.Project == "" {
+		nextReq.Project = info.GetProject()
+	}
+	if nextReq.Cols == 0 {
+		nextReq.Cols = info.GetCols()
+	}
+	if nextReq.Rows == 0 {
+		nextReq.Rows = info.GetRows()
+	}
+
+	if _, err := agentspec.ResolveWith(nextReq.GetAgent(), nextReq.GetProfile(), nextReq.GetArgs(), nextReq.GetEnv(), agentspec.ResolveOptions{
+		Model:  nextReq.GetModel(),
+		Effort: nextReq.GetEffort(),
+		Yolo:   nextReq.Yolo,
+	}, d.agents()); err != nil {
+		return nil, fmt.Errorf("switch agent: %w", err)
+	}
+
+	// Snapshot outgoing session metadata and full conversation turns across all
+	// prior segments + current segment BEFORE closing the old process.
+	fromAgent := info.GetAgent()
+	fromProfile := info.GetProfile()
+	fromModel := d.sessionCurrentModel(info, live, hasLive, saved)
+	fromConvID := info.GetConversationId()
+	fromTranscriptPath := ""
+	if hasLive {
+		fromTranscriptPath = live.TranscriptPath()
+	}
+	if fromTranscriptPath == "" && hasSaved {
+		fromTranscriptPath = saved.TranscriptPath
+	}
+
+	allTurns, curSegTurns, _ := d.sessionAllTurns(ctx, sessionID, info, live, hasLive, saved, hasSaved)
+
+	budget := d.handoffBudgetTokens()
+	if req.GetBudgetTokens() > 0 {
+		budget = transcript.NormalizeHandoffBudget(int(req.GetBudgetTokens()))
+	}
+	hasMCP := d.supportsAgentMCP(targetAgent, targetProfile)
+	goalText := ""
+	if g := info.GetGoal(); g.Active() {
+		goalText = g.GetText()
+	}
+
+	slice := transcript.BuildHandoff(transcript.HandoffRequest{
+		SessionID:    sessionID,
+		Project:      nextReq.GetProject(),
+		FromAgent:    fromAgent,
+		FromProfile:  fromProfile,
+		FromModel:    fromModel,
+		ToAgent:      targetAgent,
+		ToProfile:    targetProfile,
+		ToModel:      targetModel,
+		Goal:         goalText,
+		Turns:        allTurns,
+		BudgetTokens: budget,
+		HasMakoMCP:   hasMCP,
+		ExtraNote:    req.GetNote(),
+	})
+
+	nextSegments := slices.Clone(saved.Segments)
+	if fromAgent != "" && (fromConvID != "" || fromTranscriptPath != "" || curSegTurns > 0) {
+		nextSegments = append(nextSegments, transcriptSegment{
+			Agent:            fromAgent,
+			Profile:          fromProfile,
+			Model:            fromModel,
+			Sandbox:          saved.Sandbox,
+			SandboxKnown:     true,
+			ConversationID:   fromConvID,
+			TranscriptPath:   fromTranscriptPath,
+			ACPSessionID:     saved.ACPSessionID,
+			SwitchedAt:       time.Now().UTC(),
+			TurnCount:        curSegTurns,
+			HandoffTokens:    slice.EstimatedTokens,
+			HandoffBudget:    slice.BudgetTokens,
+			HandoffToAgent:   targetAgent,
+			HandoffToProfile: targetProfile,
+			HandoffToModel:   targetModel,
+		})
+	}
+
+	// Stop the old process cleanly and wait for its teardown goroutine to
+	// release MCP peers, token files, and bridges before reusing sessionID.
+	if hasLive {
+		var liveStartedAt int64
+		if ts := live.Info().GetStartedAt(); ts != nil && ts.IsValid() {
+			liveStartedAt = ts.AsTime().UnixNano()
+		}
+		endSwitchClose := d.beginSwitchClose(sessionID, liveStartedAt)
+		defer endSwitchClose()
+		d.approvals.cancelSession(sessionID)
+		d.sessionMu.Lock()
+		d.sessions.remove(sessionID)
+		d.sessionMu.Unlock()
+		_ = live.Close()
+		d.waitSessionCleanup(live)
+		d.live.forget(sessionID)
+	}
+
+	// Update d.saved[sessionID] with cleared native conversation bindings and
+	// the archived segment before starting the replacement agent. Keep a copy
+	// of prevSaved so we can roll back if launching the new agent fails.
+	d.sessionMu.Lock()
+	prevSaved, hadPrev := d.saved[sessionID]
+	parentID := prevSaved.ParentID
+	parentNodeID := prevSaved.ParentNodeID
+	switchedSaved := prevSaved
+	if switchedSaved.Info == nil {
+		switchedSaved.Info = proto.CloneOf(info)
+	} else {
+		switchedSaved.Info = proto.CloneOf(switchedSaved.Info)
+	}
+	switchedSaved.Info.Agent = targetAgent
+	switchedSaved.Info.Profile = targetProfile
+	switchedSaved.Info.ConversationId = ""
+	switchedSaved.Info.Command = nil
+	switchedSaved.Info.State = protocol.StateStopped
+	switchedSaved.Info.Status = ""
+	switchedSaved.Info.Approval = nil
+	switchedSaved.Info.Dialog = nil
+	switchedSaved.Info.AuthError = nil
+	switchedSaved.Request = proto.CloneOf(nextReq)
+	switchedSaved.TranscriptPath = ""
+	switchedSaved.ACPSessionID = ""
+	switchedSaved.Segments = nextSegments
+	if d.saved == nil {
+		d.saved = map[string]savedSession{}
+	}
+	d.saved[sessionID] = switchedSaved
+	if err := d.saveSessionsLocked(); err != nil {
+		if hadPrev {
+			prevSaved.Info = proto.CloneOf(prevSaved.Info)
+			if prevSaved.Info != nil {
+				prevSaved.Info.State = protocol.StateStopped
+			}
+			d.saved[sessionID] = prevSaved
+		} else {
+			delete(d.saved, sessionID)
+		}
+		d.sessionMu.Unlock()
+		d.invalidatePriorSegments(sessionID)
+		return nil, fmt.Errorf("switch agent: save session: %w", err)
+	}
+	d.sessionMu.Unlock()
+	d.invalidatePriorSegments(sessionID)
+
+	nextSession, err := d.startSessionWithParent(switching(ctx), sessionID, nextReq, parentID, parentNodeID)
+	if err != nil {
+		// Restore previous saved metadata on launch failure so the prior
+		// conversation remains resumable.
+		d.sessionMu.Lock()
+		if hadPrev {
+			prevSaved.Info = proto.CloneOf(prevSaved.Info)
+			if prevSaved.Info != nil {
+				prevSaved.Info.State = protocol.StateStopped
+			}
+			d.saved[sessionID] = prevSaved
+		} else {
+			delete(d.saved, sessionID)
+		}
+		_ = d.saveSessionsLocked()
+		d.sessionMu.Unlock()
+		d.invalidatePriorSegments(sessionID)
+		return nil, fmt.Errorf("switch agent: start %s: %w", targetAgent, err)
+	}
+
+	if slice.Prompt != "" {
+		if b := d.acpBridge(sessionID); b != nil {
+			if err := b.sendPrompt(d.ctx, slice.Prompt); err != nil {
+				d.log.Warn("handoff prompt: acp send failed", "session", sessionID, "err", err)
+			}
+		} else if b := d.codexBridge(sessionID); b != nil {
+			if b.threadID() == "" || !d.deliverViaCodexBridge(d.ctx, sessionID, slice.Prompt) {
+				go d.deliverCodexOrInitialPrompt(nextSession, b, slice.Prompt)
+			}
+		} else {
+			go d.deliverInitialPrompt(nextSession, slice.Prompt)
+		}
+	}
+
+	omittedCount := 0
+	if slice.OmittedFrom > 0 && slice.OmittedTo >= slice.OmittedFrom {
+		omittedCount = slice.OmittedTo - slice.OmittedFrom + 1
+	}
+	summary := &protocol.HandoffSummary{
+		FromAgent:       fromAgent,
+		FromProfile:     fromProfile,
+		FromModel:       fromModel,
+		ToAgent:         targetAgent,
+		ToProfile:       targetProfile,
+		ToModel:         targetModel,
+		TotalTurns:      int32(slice.TotalTurns),
+		IncludedTurns:   int32(len(slice.IncludedTurns)),
+		OmittedTurns:    int32(omittedCount),
+		EstimatedTokens: int32(slice.EstimatedTokens),
+		BudgetTokens:    int32(slice.BudgetTokens),
+		McpPointers:     hasMCP && omittedCount > 0,
+	}
+	d.log.Info("session agent switched",
+		"id", sessionID,
+		"from", fromAgent,
+		"to", targetAgent,
+		"turns", slice.TotalTurns,
+		"omitted", omittedCount,
+		"handoff_tokens", slice.EstimatedTokens,
+	)
+	return &protocol.SwitchSessionAgentResult{
+		Session: d.withHead(nextSession.Info()),
+		Handoff: summary,
+	}, nil
+}
+
+func (d *Daemon) sessionCurrentModel(info *protocol.SessionInfo, live *session.Session, hasLive bool, saved savedSession) string {
+	if hasLive {
+		if u := live.Reported(); u != nil && u.GetModel() != "" {
+			return u.GetModel()
+		}
+		if u, err := d.usageForSession(live); err == nil && u != nil && u.GetModel() != "" {
+			return u.GetModel()
+		}
+	}
+	if saved.Request != nil && saved.Request.GetModel() != "" {
+		return saved.Request.GetModel()
+	}
+	return ""
+}
+
+// sessionAllTurns loads every turn across a session's archived handoff segments
+// followed by its current active conversation, numbered 1..N. It also returns
+// how many turns belong to the current (latest) segment and whether any segment
+// was truncated on disk.
+func (d *Daemon) sessionAllTurns(
+	ctx context.Context,
+	sessionID string,
+	info *protocol.SessionInfo,
+	live *session.Session,
+	hasLive bool,
+	saved savedSession,
+	hasSaved bool,
+) (all []transcript.Turn, currentSegTurns int, truncated bool) {
+	nextIdx := 1
+	for segIdx, seg := range saved.Segments {
+		msgs, trunc := d.readSegmentMessages(ctx, info.GetProject(), seg, saved.Sandbox)
+		if trunc {
+			truncated = true
+		}
+		segTurns := transcript.GroupTurns(msgs, transcript.TurnMeta{
+			Segment: segIdx,
+			Agent:   seg.Agent,
+			Profile: seg.Profile,
+			Model:   seg.Model,
+		}, nextIdx)
+		all = append(all, segTurns...)
+		nextIdx += len(segTurns)
+	}
+
+	curMsgs, curTrunc := d.readCurrentAllMessages(ctx, info, live, hasLive, saved, hasSaved)
+	if curTrunc {
+		truncated = true
+	}
+	curTurns := transcript.GroupTurns(curMsgs, transcript.TurnMeta{
+		Segment: len(saved.Segments),
+		Agent:   info.GetAgent(),
+		Profile: info.GetProfile(),
+		Model:   d.sessionCurrentModel(info, live, hasLive, saved),
+	}, nextIdx)
+	all = append(all, curTurns...)
+	return all, len(curTurns), truncated
+}
+
+func (d *Daemon) deliverCodexOrInitialPrompt(s *session.Session, b *codexBridge, prompt string) {
+	var ctxDone <-chan struct{}
+	if d.ctx != nil {
+		ctxDone = d.ctx.Done()
+	}
+	deadline := time.NewTimer(initialPromptTimeout)
+	defer deadline.Stop()
+	tick := time.NewTicker(initialPromptPoll)
+	defer tick.Stop()
+	triedBridge := false
+	for {
+		if !triedBridge && d.codexBridge(s.ID()) == b && b.threadID() != "" {
+			triedBridge = true
+			if d.deliverViaCodexBridge(d.ctx, s.ID(), prompt) {
+				return
+			}
+		}
+		if d.initialPromptReady(s, time.Now()) {
+			if !triedBridge && d.codexBridge(s.ID()) == b {
+				if d.deliverViaCodexBridge(d.ctx, s.ID(), prompt) {
+					return
+				}
+			}
+			if err := s.Send(prompt, []byte{'\r'}); err != nil {
+				d.log.Warn("handoff prompt: not typed", "session", s.ID(), "err", err)
+			}
+			return
+		}
+		select {
+		case <-s.Done():
+			return
+		case <-ctxDone:
+			return
+		case <-deadline.C:
+			d.log.Warn("handoff prompt: timed out waiting for prompt", "session", s.ID())
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+func (d *Daemon) readSegmentMessages(ctx context.Context, project string, seg transcriptSegment, sandboxMode string) ([]*protocol.ChatMessage, bool) {
+	sandboxMode = segmentSandbox(seg, sandboxMode)
+	segInfo := &protocol.SessionInfo{
+		Agent:          seg.Agent,
+		Profile:        seg.Profile,
+		Project:        project,
+		ConversationId: seg.ConversationID,
+	}
+	if seg.TranscriptPath != "" {
+		if msgs, trunc, err := transcript.ReadAllBound(segInfo, seg.TranscriptPath); err == nil {
+			return msgs, trunc
+		}
+	}
+	if seg.ConversationID != "" {
+		env := d.savedTranscriptEnv(savedSession{
+			Info:    segInfo,
+			Request: &protocol.OpenSession{Agent: seg.Agent, Profile: seg.Profile, Project: project},
+			Sandbox: sandboxMode,
+		})
+		if path, err := transcript.Locate(ctx, segInfo, env); err == nil && path != "" {
+			if msgs, trunc, err := transcript.ReadAllBound(segInfo, path); err == nil {
+				return msgs, trunc
+			}
+		}
+		if chat, err := transcript.Read(ctx, segInfo, env); err == nil && chat != nil {
+			return chat.GetMessages(), chat.GetTruncated() || chat.GetStart() > 0
+		}
+	}
+	return nil, false
+}
+
+func (d *Daemon) readCurrentAllMessages(
+	ctx context.Context,
+	info *protocol.SessionInfo,
+	live *session.Session,
+	hasLive bool,
+	saved savedSession,
+	hasSaved bool,
+) ([]*protocol.ChatMessage, bool) {
+	path := ""
+	if hasLive {
+		path = live.TranscriptPath()
+	}
+	if path == "" && hasSaved {
+		path = saved.TranscriptPath
+	}
+	if path != "" && info.GetConversationId() != "" {
+		if msgs, trunc, err := transcript.ReadAllBound(info, path); err == nil {
+			return msgs, trunc
+		}
+	}
+	if hasLive {
+		if chat, err := d.chatForSession(ctx, live, transcript.Span{}); err == nil && chat != nil {
+			return chat.GetMessages(), chat.GetTruncated() || chat.GetStart() > 0
+		}
+	} else if hasSaved {
+		if chat, err := d.chatForSaved(ctx, info, saved, transcript.Span{}); err == nil && chat != nil {
+			return chat.GetMessages(), chat.GetTruncated() || chat.GetStart() > 0
+		}
+	}
+	return nil, false
+}
+
+const maxPriorChatMessages = 200
+
+type priorSegmentsKey struct {
+	count            int
+	lastSwitch       int64
+	lastAgent        string
+	lastConv         string
+	lastPath         string
+	lastSandbox      string
+	lastSandboxKnown bool
+	project          string
+	sandbox          string
+}
+
+type priorSegmentsEntry struct {
+	key        priorSegmentsKey
+	prefix     []*protocol.ChatMessage
+	truncated  bool
+	hasMerged  bool
+	baseChat   *protocol.Chat
+	mergedChat *protocol.Chat
+}
+
+type priorSegmentsCache struct {
+	mu  sync.Mutex
+	byD map[weak.Pointer[Daemon]]map[string]*priorSegmentsEntry
+	gen uint64
+}
+
+var priorChatCache priorSegmentsCache
+
+func priorSegmentsKeyFor(saved savedSession) priorSegmentsKey {
+	last := saved.Segments[len(saved.Segments)-1]
+	return priorSegmentsKey{
+		count:            len(saved.Segments),
+		lastSwitch:       last.SwitchedAt.UnixNano(),
+		lastAgent:        last.Agent,
+		lastConv:         last.ConversationID,
+		lastPath:         last.TranscriptPath,
+		lastSandbox:      last.Sandbox,
+		lastSandboxKnown: last.SandboxKnown,
+		project:          saved.Info.GetProject(),
+		sandbox:          saved.Sandbox,
+	}
+}
+
+func (d *Daemon) invalidatePriorSegments(sessionID string) {
+	dk := weak.Make(d)
+	priorChatCache.mu.Lock()
+	priorChatCache.gen++
+	if m := priorChatCache.byD[dk]; m != nil {
+		delete(m, sessionID)
+		if len(m) == 0 {
+			delete(priorChatCache.byD, dk)
+		}
+	}
+	priorChatCache.mu.Unlock()
+}
+
+func mergePriorSegments(sessionID string, chat *protocol.Chat, prefix []*protocol.ChatMessage, prefixTruncated bool) *protocol.Chat {
+	var out *protocol.Chat
+	if chat != nil {
+		out = shallow(chat)
+	} else {
+		out = &protocol.Chat{}
+	}
+	out.Supported = true
+	if out.Conversation == "" {
+		out.Conversation = "handoff:" + sessionID
+	}
+	if prefixTruncated {
+		out.Truncated = true
+	}
+	merged := make([]*protocol.ChatMessage, 0, len(prefix)+len(out.Messages))
+	merged = append(merged, prefix...)
+	merged = append(merged, out.Messages...)
+	out.Messages = merged
+	return out
+}
+
+// withPriorSegments prepends archived handoff segments and their handoff
+// divider messages onto a session's Chat reply when the reader is at the start
+// of the current segment (Start == 0). This keeps the Chat feed continuous
+// across mid-session agent switches without altering native log files.
+func (d *Daemon) withPriorSegments(ctx context.Context, sessionID string, chat *protocol.Chat, span transcript.Span) *protocol.Chat {
+	saved, ok := d.savedSession(sessionID)
+	if !ok || len(saved.Segments) == 0 {
+		return chat
+	}
+	// Only prepend prior segments when the current read reaches byte 0 of the
+	// active conversation log (and not when reading an intermediate byte gap).
+	if span.After > 0 {
+		return chat
+	}
+	if chat != nil && chat.GetStart() > 0 {
+		return chat
+	}
+
+	key := priorSegmentsKeyFor(saved)
+	dk := weak.Make(d)
+
+	priorChatCache.mu.Lock()
+	gen := priorChatCache.gen
+	if m := priorChatCache.byD[dk]; m != nil {
+		if entry := m[sessionID]; entry != nil && entry.key == key {
+			if entry.hasMerged && entry.baseChat == chat {
+				cached := entry.mergedChat
+				priorChatCache.mu.Unlock()
+				return cached
+			}
+			// Archived prefix is cached; rebuild merged reply against the new
+			// underlying chat pointer without re-reading archived segments.
+			out := mergePriorSegments(sessionID, chat, entry.prefix, entry.truncated)
+			entry.hasMerged = true
+			entry.baseChat = chat
+			entry.mergedChat = out
+			priorChatCache.mu.Unlock()
+			return out
+		}
+	}
+	priorChatCache.mu.Unlock()
+
+	project := saved.Info.GetProject()
+	var prefix []*protocol.ChatMessage
+	prefixTruncated := false
+	for i, seg := range saved.Segments {
+		segMsgs, trunc := d.readSegmentMessages(ctx, project, seg, saved.Sandbox)
+		if trunc {
+			prefixTruncated = true
+		}
+		prefix = append(prefix, segMsgs...)
+		prefix = append(prefix, handoffDividerMessage(i, seg))
+	}
+	if len(prefix) > maxPriorChatMessages {
+		prefix = slices.Clone(prefix[len(prefix)-maxPriorChatMessages:])
+		prefixTruncated = true
+	}
+
+	out := mergePriorSegments(sessionID, chat, prefix, prefixTruncated)
+
+	priorChatCache.mu.Lock()
+	if priorChatCache.gen == gen {
+		if priorChatCache.byD == nil {
+			priorChatCache.byD = map[weak.Pointer[Daemon]]map[string]*priorSegmentsEntry{}
+		}
+		if len(priorChatCache.byD) >= 64 {
+			for k := range priorChatCache.byD {
+				if k.Value() == nil {
+					delete(priorChatCache.byD, k)
+				}
+			}
+		}
+		m := priorChatCache.byD[dk]
+		if m == nil {
+			m = map[string]*priorSegmentsEntry{}
+			priorChatCache.byD[dk] = m
+		}
+		m[sessionID] = &priorSegmentsEntry{
+			key:        key,
+			prefix:     prefix,
+			truncated:  prefixTruncated,
+			hasMerged:  true,
+			baseChat:   chat,
+			mergedChat: out,
+		}
+	}
+	priorChatCache.mu.Unlock()
+	return out
+}
+
+func handoffDividerMessage(idx int, seg transcriptSegment) *protocol.ChatMessage {
+	from := seg.Agent
+	if seg.Profile != "" {
+		from += ":" + seg.Profile
+	}
+	to := seg.HandoffToAgent
+	if seg.HandoffToProfile != "" {
+		to += ":" + seg.HandoffToProfile
+	}
+	var parts []string
+	parts = append(parts, fmt.Sprintf("Switched from %s to %s", cmp.Or(from, "agent"), cmp.Or(to, "agent")))
+	if seg.TurnCount > 0 {
+		if seg.TurnCount == 1 {
+			parts = append(parts, "1 turn")
+		} else {
+			parts = append(parts, fmt.Sprintf("%d turns", seg.TurnCount))
+		}
+	}
+	if seg.HandoffTokens > 0 {
+		parts = append(parts, fmt.Sprintf("~%d tokens handed off", seg.HandoffTokens))
+	}
+	meta, _ := json.Marshal(struct {
+		Turns  int `json:"turns"`
+		Tokens int `json:"tokens"`
+	}{
+		Turns:  seg.TurnCount,
+		Tokens: seg.HandoffTokens,
+	})
+	return &protocol.ChatMessage{
+		Role:   "handoff",
+		Id:     fmt.Sprintf("handoff-%d-%d", idx, seg.SwitchedAt.Unix()),
+		Kind:   "handoff",
+		Tool:   from,
+		Detail: to,
+		Text:   strings.Join(parts, " · "),
+		Result: string(meta),
+	}
+}

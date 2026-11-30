@@ -30,6 +30,7 @@ import (
 	"github.com/ironpark/mako/internal/plugin/store"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/repotrust"
+	"github.com/ironpark/mako/internal/session"
 	"github.com/ironpark/mako/internal/skills"
 	"github.com/ironpark/mako/internal/transport"
 	"github.com/ironpark/mako/internal/usage"
@@ -76,6 +77,9 @@ type Daemon struct {
 	acpBridges    map[string]*acpBridge
 	goalActions   goalActionGuard
 	sideQuestions sideQuestionGuard
+	switchGuard   sideQuestionGuard
+	cleanupMu     sync.Mutex
+	cleanups      map[*session.Session]chan struct{}
 	conversations conversations
 	approvals     approvals
 	turns         turnCheckpoints // whether each session's turn has its checkpoint; see checkpoints.go
@@ -581,6 +585,8 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		return d.handleGoalAction(ctx, stream, env)
 	case protocol.TypeAskSideQuestion:
 		return d.handleAskSideQuestion(ctx, stream, env)
+	case protocol.TypeSwitchSessionAgent:
+		return d.handleSwitchSessionAgent(ctx, stream, env)
 	case protocol.TypeListRoutines:
 		return d.handleListRoutines(ctx, stream, env)
 	case protocol.TypeRoutineAction:
