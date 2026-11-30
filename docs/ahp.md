@@ -14,11 +14,12 @@ The endpoint is off by default.
 
 2. Restart makod.
 3. Read the token from `ahp-token` in the configuration directory. makod creates this file atomically with mode `0600` when it starts the endpoint for the first time and refuses to use a token file with looser permissions.
-4. Connect the client to `ws://127.0.0.1:8787/ahp`. Authenticate using either:
-   - The `Authorization: Bearer <token>` HTTP header (recommended for native/CLI/editor clients), or
+4. Connect the client to `ws://127.0.0.1:8787/ahp`. Authenticate using one of:
+   - The `Authorization: Bearer <token>` HTTP header (recommended for native/CLI/editor clients).
    - WebSocket subprotocols `Sec-WebSocket-Protocol: ahp, ahp-bearer.<token>` for browser clients that cannot set custom headers (makod negotiates `ahp` and never echoes the token back).
+   - The `?tkn=<token>` query parameter. VS Code sends the connection token of a remote agent host only in this parameter. Use it only for VS Code (see [Connect VS Code](#connect-vs-code)).
 
-   Passing the token as a `?token=` query parameter is refused so credentials are not leaked into logs, shell history, or process arguments.
+   Passing the token as a `?token=` query parameter is refused. makod does not log request URLs.
 
 To rotate the token without restarting makod, atomically replace `ahp-token` with a new `0600` file (or use `ahp.RotateToken`); new WebSocket handshakes pick up the new token immediately.
 
@@ -27,10 +28,26 @@ makod also serves the endpoint on `ahp.sock` in its run directory, without a tok
 | Key | What it does |
 |---|---|
 | `ahp.listen` | A loopback `host:port` for the WebSocket endpoint. makod refuses any address (including resolved bind addresses and `Host` headers) that is not loopback. An empty value turns the endpoint off. |
-| `ahp.origins` | Browser origins that can connect besides the endpoint's own, each with an explicit scheme (`http://` or `https://`) and a `path.Match` pattern for `host:port` (for example `https://app.example.com` or `http://localhost:*`). Requests without an `Origin` header are not checked. |
+| `ahp.origins` | Browser origins that can connect besides the endpoint's own. Each origin has an explicit scheme (`http://` or `https://`) and a `path.Match` pattern for `host:port`. For example: `https://app.example.com` or `http://localhost:*`. Requests without an `Origin` header are not checked. makod always allows `vscode-file://vscode-app`, the origin of a VS Code desktop window, because no web page can send it. |
 | `ahp.scope` | Which sessions the endpoint mirrors: `"local"` (default) mirrors only this node's sessions; `"mesh"` mirrors sessions across every node the daemon reaches. |
 
 To reach the endpoint from another machine, use an SSH tunnel or a tailnet. makod does not listen on a public interface.
+
+## Connect VS Code
+
+VS Code shows the mirrored sessions in its Agent Sessions view as a remote agent host. You need VS Code 1.142 or later. Earlier versions offer AHP versions that makod does not speak, or read the agent from the session URI scheme instead of the session's `provider`.
+
+1. Turn on the endpoint as in [Turn it on](#turn-it-on).
+2. In VS Code, set `chat.remoteAgentHostsEnabled` to `true`.
+3. Add makod as a remote agent host. Include the `/ahp` path in the address, because makod serves the endpoint only there:
+
+   ```json
+   "chat.remoteAgentHosts": [
+     { "address": "127.0.0.1:8787/ahp", "name": "mako", "connectionToken": "<token from ahp-token>" }
+   ]
+   ```
+
+   The Agents window reads `chat.remoteAgentHosts`. An editor window reads `chat.workspaceRemoteAgentHosts`, with the same entries, and only in a trusted workspace. To add the host from the VS Code UI, give the address `ws://127.0.0.1:8787/ahp?tkn=<token>`. VS Code takes the token from `tkn`.
 
 ## What a client sees
 

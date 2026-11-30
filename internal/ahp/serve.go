@@ -46,6 +46,14 @@ const Subprotocol = "ahp"
 // negotiates "ahp" and never echoes the token back.
 const BearerSubprotocolPrefix = "ahp-bearer."
 
+// ConnectionTokenQuery is the query parameter that carries the token of a VS
+// Code remote agent host. VS Code sends its connection token only there.
+const ConnectionTokenQuery = "tkn"
+
+// vscodeDesktopOrigin is the Origin of a VS Code desktop window. No web page
+// can send it, so it is let in like the endpoint's own origin.
+const vscodeDesktopOrigin = "vscode-file://vscode-app"
+
 const (
 	defaultMaxConns  = 64
 	defaultReadLimit = 1 << 20 // 1 MiB
@@ -389,8 +397,10 @@ func (h *wsHandler) authorized(r *http.Request) bool {
 		if ok && strings.EqualFold(scheme, "Bearer") {
 			got = strings.TrimSpace(cred)
 		}
-	} else {
-		got = bearerFromSubprotocol(r.Header.Values("Sec-WebSocket-Protocol"))
+	} else if got = bearerFromSubprotocol(r.Header.Values("Sec-WebSocket-Protocol")); got == "" {
+		if v := r.URL.Query()[ConnectionTokenQuery]; len(v) == 1 {
+			got = v[0]
+		}
 	}
 	if got == "" {
 		return false
@@ -421,7 +431,7 @@ func bearerFromSubprotocol(headers []string) string {
 
 func (h *wsHandler) originAllowed(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
-	if origin == "" {
+	if origin == "" || origin == vscodeDesktopOrigin {
 		return true
 	}
 	u, err := url.Parse(origin)
