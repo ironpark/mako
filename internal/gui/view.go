@@ -412,9 +412,14 @@ func workspaceHeader(m *model) ggui.Widget {
 		if tasks := tasksMenu(m, s); tasks != nil {
 			row = append(row, tasks)
 		}
-		menuEntries := []ggui.Widget{
-			ui.MenuItem(T("Rename…"), func() { m.askRename(id) }),
+		var menuEntries []ggui.Widget
+		if s.GetState() == protocol.StateExited && nodeSupportsRevision(m.Conn.Get(), m.Nodes.Get(), s.GetNodeId(), protocol.RevisionResumeSession) {
+			resuming := m.Resuming.Get()[id]
+			menuEntries = append(menuEntries, ui.MenuItem(resumeActionLabel(s, resuming), func() { m.resumeSession(id) }).Disabled(resuming))
 		}
+		menuEntries = append(menuEntries,
+			ui.MenuItem(T("Rename…"), func() { m.askRename(id) }),
+		)
 		if ok, _ := m.canSwitchAgent(id); ok {
 			menuEntries = append(menuEntries, ui.MenuItem(T("Switch agent…"), func() { m.askSwitchAgent(id, "") }))
 		}

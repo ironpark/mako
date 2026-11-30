@@ -186,6 +186,7 @@ type Envelope struct {
 	//	*Envelope_SideQuestionAnswer
 	//	*Envelope_SwitchSessionAgent
 	//	*Envelope_SwitchSessionAgentResult
+	//	*Envelope_ResumeSession
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1538,6 +1539,15 @@ func (x *Envelope) GetSwitchSessionAgentResult() *SwitchSessionAgentResult {
 	return nil
 }
 
+func (x *Envelope) GetResumeSession() *ResumeSession {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ResumeSession); ok {
+			return x.ResumeSession
+		}
+	}
+	return nil
+}
+
 type isEnvelope_Body interface {
 	isEnvelope_Body()
 }
@@ -2146,6 +2156,11 @@ type Envelope_SwitchSessionAgentResult struct {
 	SwitchSessionAgentResult *SwitchSessionAgentResult `protobuf:"bytes,183,opt,name=switch_session_agent_result,json=switchSessionAgentResult,proto3,oneof"`
 }
 
+type Envelope_ResumeSession struct {
+	// Restart an exited or stopped session in place (revision 61).
+	ResumeSession *ResumeSession `protobuf:"bytes,184,opt,name=resume_session,json=resumeSession,proto3,oneof"`
+}
+
 func (*Envelope_Hello) isEnvelope_Body() {}
 
 func (*Envelope_Welcome) isEnvelope_Body() {}
@@ -2434,6 +2449,8 @@ func (*Envelope_SwitchSessionAgent) isEnvelope_Body() {}
 
 func (*Envelope_SwitchSessionAgentResult) isEnvelope_Body() {}
 
+func (*Envelope_ResumeSession) isEnvelope_Body() {}
+
 // Error reports a failed request, in place of its reply.
 type Error struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -2503,7 +2520,7 @@ var File_mako_v2_envelope_proto protoreflect.FileDescriptor
 
 const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\n" +
-	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\"\x88B\n" +
+	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\"\xcaB\n" +
 	"\bEnvelope\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\twithin_ms\x18\x02 \x01(\rR\bwithinMs\x12&\n" +
@@ -2676,7 +2693,8 @@ const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\x11ask_side_question\x18\xb4\x01 \x01(\v2\x18.mako.v2.AskSideQuestionH\x00R\x0faskSideQuestion\x12P\n" +
 	"\x14side_question_answer\x18\xb5\x01 \x01(\v2\x1b.mako.v2.SideQuestionAnswerH\x00R\x12sideQuestionAnswer\x12P\n" +
 	"\x14switch_session_agent\x18\xb6\x01 \x01(\v2\x1b.mako.v2.SwitchSessionAgentH\x00R\x12switchSessionAgent\x12c\n" +
-	"\x1bswitch_session_agent_result\x18\xb7\x01 \x01(\v2!.mako.v2.SwitchSessionAgentResultH\x00R\x18switchSessionAgentResultB\x06\n" +
+	"\x1bswitch_session_agent_result\x18\xb7\x01 \x01(\v2!.mako.v2.SwitchSessionAgentResultH\x00R\x18switchSessionAgentResult\x12@\n" +
+	"\x0eresume_session\x18\xb8\x01 \x01(\v2\x16.mako.v2.ResumeSessionH\x00R\rresumeSessionB\x06\n" +
 	"\x04bodyJ\x04\b\x16\x10\x17R\x06gossip\"I\n" +
 	"\x05Error\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
@@ -2842,6 +2860,7 @@ var file_mako_v2_envelope_proto_goTypes = []any{
 	(*SideQuestionAnswer)(nil),       // 142: mako.v2.SideQuestionAnswer
 	(*SwitchSessionAgent)(nil),       // 143: mako.v2.SwitchSessionAgent
 	(*SwitchSessionAgentResult)(nil), // 144: mako.v2.SwitchSessionAgentResult
+	(*ResumeSession)(nil),            // 145: mako.v2.ResumeSession
 }
 var file_mako_v2_envelope_proto_depIdxs = []int32{
 	2,   // 0: mako.v2.Envelope.hello:type_name -> mako.v2.Hello
@@ -2988,11 +3007,12 @@ var file_mako_v2_envelope_proto_depIdxs = []int32{
 	142, // 141: mako.v2.Envelope.side_question_answer:type_name -> mako.v2.SideQuestionAnswer
 	143, // 142: mako.v2.Envelope.switch_session_agent:type_name -> mako.v2.SwitchSessionAgent
 	144, // 143: mako.v2.Envelope.switch_session_agent_result:type_name -> mako.v2.SwitchSessionAgentResult
-	144, // [144:144] is the sub-list for method output_type
-	144, // [144:144] is the sub-list for method input_type
-	144, // [144:144] is the sub-list for extension type_name
-	144, // [144:144] is the sub-list for extension extendee
-	0,   // [0:144] is the sub-list for field type_name
+	145, // 144: mako.v2.Envelope.resume_session:type_name -> mako.v2.ResumeSession
+	145, // [145:145] is the sub-list for method output_type
+	145, // [145:145] is the sub-list for method input_type
+	145, // [145:145] is the sub-list for extension type_name
+	145, // [145:145] is the sub-list for extension extendee
+	0,   // [0:145] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_envelope_proto_init() }
@@ -3161,6 +3181,7 @@ func file_mako_v2_envelope_proto_init() {
 		(*Envelope_SideQuestionAnswer)(nil),
 		(*Envelope_SwitchSessionAgent)(nil),
 		(*Envelope_SwitchSessionAgentResult)(nil),
+		(*Envelope_ResumeSession)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

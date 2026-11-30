@@ -2350,4 +2350,14 @@ var catalogKo = map[string]string{
 	"64,000 tokens (large)":    "64,000 토큰 (대용량)",
 	"%d tokens":                "%d 토큰",
 	"Could not save settings":  "설정을 저장하지 못했습니다",
+
+	// Revision 61: in-place resume of exited sessions
+	"Session exited":           "세션이 종료되었습니다",
+	"Resume session":           "세션 재개",
+	"Restart session":          "세션 다시 시작",
+	"Resuming…":                "재개하는 중…",
+	"Restarting…":              "다시 시작하는 중…",
+	"Could not resume session": "세션을 재개하지 못했습니다",
+	"Resume to continue this conversation in the same tab.": "재개하면 이 탭에서 기존 대화를 그대로 이어갑니다.",
+	"Restart to start a fresh process in the same tab.":     "다시 시작하면 이 탭에서 새 프로세스를 실행합니다.",
 }

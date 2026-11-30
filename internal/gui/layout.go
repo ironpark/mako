@@ -343,6 +343,7 @@ func (m *model) focusGroup(id int) {
 // in the current pane when it is in none; an agent another spawned, in
 // the pane of the tab it shows in, after the last of that tab's agents.
 func (m *model) showTab(id string) {
+	delete(m.detachedTabs, id)
 	m.clearSidebarPage()
 	m.editLayout(func(root *layoutNode) int {
 		g := root.groupOf(id)
@@ -368,18 +369,31 @@ func (m *model) showTab(id string) {
 	m.attach(id)
 }
 
+// replace puts tab in old's place, in old's pane and at its index, removing any
+// existing occurrence of tab from the tree first so no duplicate tab is left.
+// It returns old's pane ID, or 0 if old is not in the tree.
+func (n *layoutNode) replace(old, tab string) int {
+	g := n.groupOf(old)
+	if g == nil {
+		return 0
+	}
+	for tab != old && n.groupOf(tab) != nil {
+		n.remove(tab)
+	}
+	i := slices.Index(g.Tabs, old)
+	if i < 0 {
+		return 0
+	}
+	g.Tabs[i] = tab
+	g.Active = tab
+	return g.ID
+}
+
 // replaceTab puts tab in old's place, in its pane and at its index, as a
 // preview's tab takes the next preview.
 func (m *model) replaceTab(old, tab string) {
 	m.editLayout(func(root *layoutNode) int {
-		g := root.groupOf(old)
-		if g == nil {
-			return 0
-		}
-		i := slices.Index(g.Tabs, old)
-		g.Tabs[i] = tab
-		g.Active = tab
-		return g.ID
+		return root.replace(old, tab)
 	})
 }
 

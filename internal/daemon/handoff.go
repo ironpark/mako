@@ -198,10 +198,12 @@ func (d *Daemon) registerSessionCleanup(s *session.Session) chan struct{} {
 }
 
 func (d *Daemon) finishSessionCleanup(s *session.Session, ch chan struct{}) {
-	close(ch)
 	d.cleanupMu.Lock()
-	delete(d.cleanups, s)
+	if d.cleanups[s] == ch {
+		delete(d.cleanups, s)
+	}
 	d.cleanupMu.Unlock()
+	close(ch)
 }
 
 func (d *Daemon) waitSessionCleanup(s *session.Session) {
@@ -214,6 +216,17 @@ func (d *Daemon) waitSessionCleanup(s *session.Session) {
 	if ch != nil {
 		<-ch
 	}
+}
+
+func (d *Daemon) pendingSessionCleanup(id string) chan struct{} {
+	d.cleanupMu.Lock()
+	defer d.cleanupMu.Unlock()
+	for s, ch := range d.cleanups {
+		if s != nil && s.ID() == id {
+			return ch
+		}
+	}
+	return nil
 }
 
 func (d *Daemon) handoffBudgetTokens() int {

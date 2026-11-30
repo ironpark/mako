@@ -240,6 +240,9 @@ message Envelope {
     // Mid-session agent switching with budgeted context handoff (revision 60).
     SwitchSessionAgent switch_session_agent = 182;
     SwitchSessionAgentResult switch_session_agent_result = 183;
+
+    // Restart an exited or stopped session in place (revision 61).
+    ResumeSession resume_session = 184;
   }
 }
 

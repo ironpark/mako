@@ -1032,8 +1032,13 @@ func (d *Daemon) startDirectSSHSession(ctx context.Context, id string, req *prot
 		return nil, err
 	}
 	prev, existed := d.saved[id]
-	if existed && prev.Info.GetName() != "" {
-		s.SetName(prev.Info.GetName())
+	if existed {
+		if prev.Info.GetName() != "" {
+			s.SetName(prev.Info.GetName())
+		}
+		if prev.Info.GetTitle() != "" {
+			s.SetTitle(prev.Info.GetTitle())
+		}
 	}
 	d.sessions.add(s)
 	if d.saved == nil {

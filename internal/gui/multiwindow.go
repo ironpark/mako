@@ -237,6 +237,7 @@ func (m *model) activateTabInKey(key string, groupID int, tabID string) int {
 	if tabID == "" {
 		return groupID
 	}
+	delete(m.detachedTabs, tabID)
 	focus := m.editLayoutForKey(key, func(root *layoutNode) int {
 		g := root.groupOf(tabID)
 		if g == nil {
@@ -271,6 +272,11 @@ func (m *model) closeTabInKey(key, tabID string) {
 	root := m.ws.layouts[key]
 	if root == nil || root.groupOf(tabID) == nil {
 		return
+	}
+	if isSessionTab(tabID) {
+		if s, ok := m.session(tabID); ok {
+			m.markDetachedTab(tabID, s.GetNodeId())
+		}
 	}
 	m.editLayoutForKey(key, func(r *layoutNode) int {
 		r.remove(tabID)
@@ -1905,8 +1911,9 @@ func newKeyedDropZones(m *model, key string, group int) *dropZones {
 // attachVisibleMultiWindow attaches active session tabs across all detached
 // pane windows and open Space windows.
 func (m *model) attachVisibleMultiWindow() {
+	resuming := ggui.Peek(m.Resuming)
 	attachActive := func(id string) {
-		if id == "" {
+		if id == "" || resuming[id] {
 			return
 		}
 		conn := m.conns[id]

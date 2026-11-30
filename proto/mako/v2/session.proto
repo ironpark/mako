@@ -385,6 +385,16 @@ message SleepSession {
   string node_id = 2;
 }
 
+// ResumeSession restarts an exited or stopped session in place, keeping its
+// session ID, saved launch inputs, worktree, sandbox, and native conversation
+// when available. If the session is already live and has not exited, its
+// current SessionInfo is returned unchanged. The reply is its SessionInfo.
+// Revision 61.
+message ResumeSession {
+  string session_id = 1;
+  string node_id = 2;
+}
+
 // SeeSession says the user has looked at a session's attention up to seq,
 // SessionInfo.attention_seq, as the front-end showing it saw it; the reply
 // is its SessionInfo. Revision 36.

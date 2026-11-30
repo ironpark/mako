@@ -2716,6 +2716,7 @@ func (d *Daemon) startACPSession(
 	}
 	d.setACPBridge(id, bridge)
 	bridge.attach(s)
+	cleanupDone := d.registerSessionCleanup(s)
 	d.sessionMu.Unlock()
 
 	// Apply startup model/effort/mode RPCs strictly OUTSIDE d.sessionMu.
@@ -2734,7 +2735,6 @@ func (d *Daemon) startACPSession(
 	if startsSession(ctx, existed) && launch.Sandbox == "" {
 		d.sessionStartHooks(s)
 	}
-	cleanupDone := d.registerSessionCleanup(s)
 	go func() {
 		defer d.finishSessionCleanup(s, cleanupDone)
 		<-s.Done()

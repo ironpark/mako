@@ -451,6 +451,13 @@ func (d *Daemon) startSessionAs(ctx context.Context, id string, req *protocol.Op
 }
 
 func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *protocol.OpenSession, parent, parentNode string) (_ *session.Session, err error) {
+	// Wait for any previous exited/slept session with the same ID to finish
+	// its exit cleanup (temp files, MCP peer, leased devices) before starting
+	// a replacement, or return the session if a concurrent caller already
+	// started it.
+	if s, err := d.waitSessionCleanupByID(ctx, id); s != nil || err != nil {
+		return s, err
+	}
 	// The request may be a saved entry's, which this must not change.
 	req = proto.CloneOf(req)
 	env := req.GetEnv()
@@ -827,6 +834,29 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	return s, nil
 }
 
+// waitSessionCleanupByID waits for an exited or slept session with the same ID
+// to finish its exit cleanup goroutine. If a live session is already registered
+// for id (for instance started by a concurrent caller), it is returned as-is.
+func (d *Daemon) waitSessionCleanupByID(ctx context.Context, id string) (*session.Session, error) {
+	for {
+		d.sessionMu.Lock()
+		if s, ok := d.sessions.get(id); ok {
+			d.sessionMu.Unlock()
+			return s, nil
+		}
+		done := d.pendingSessionCleanup(id)
+		d.sessionMu.Unlock()
+		if done == nil {
+			return nil, nil
+		}
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
 // claimStart makes this the one start of session id under way, waiting
 // out another's first. It returns the session another start started, nil
 // when this one is to start it.
@@ -1057,6 +1087,78 @@ func (d *Daemon) sleepSession(id string) (*protocol.SessionInfo, error) {
 	d.live.forget(id)
 	d.log.Info("session asleep", "id", id, "agent", info.GetAgent())
 	return proto.CloneOf(next.Info), nil
+}
+
+// resumeSession restarts an exited or stopped session in place, keeping its
+// session ID, saved launch inputs, worktree, sandbox, and native conversation
+// when available. A session that is already live and has not exited is
+// returned unchanged.
+func (d *Daemon) resumeSession(ctx context.Context, id string) (*session.Session, error) {
+	d.sessionMu.Lock()
+	s, live := d.sessions.get(id)
+	entry, kept := d.saved[id]
+	transitionedToStopped := false
+	if live {
+		info := s.Info()
+		if info.GetState() != protocol.StateExited {
+			d.sessionMu.Unlock()
+			return s, nil
+		}
+		if !kept {
+			d.sessionMu.Unlock()
+			return nil, fmt.Errorf("session %q has no saved launch to resume", id)
+		}
+		next := entry
+		next.Info = proto.CloneOf(info)
+		next.Info.Command = nil // as a start saves it: no ephemeral paths or secrets
+		next.Info.Name = cmp.Or(info.GetName(), entry.Info.GetName())
+		next.Info.Title = cmp.Or(info.GetTitle(), entry.Info.GetTitle())
+		next.Info.ConversationId = cmp.Or(info.GetConversationId(), entry.Info.GetConversationId())
+		next.Info.State, next.Info.Busy, next.Info.Idle, next.Info.ExitCode = protocol.StateStopped, false, false, nil
+		next.Info.Status, next.Info.StatusAt, next.Info.Approval = "", nil, nil
+		next.Info.Tasks, next.Info.Dialog, next.Info.AuthError = nil, nil, nil
+		if tp := s.TranscriptPath(); tp != "" {
+			next.TranscriptPath = tp
+		}
+		d.saved[id] = next
+		if err := d.saveSessionsLocked(); err != nil {
+			d.saved[id] = entry
+			d.sessionMu.Unlock()
+			return nil, err
+		}
+		d.sessions.remove(id)
+		d.sessionMu.Unlock()
+		_ = s.Close()
+		d.live.forget(id)
+		entry = next
+		transitionedToStopped = true
+	} else {
+		d.sessionMu.Unlock()
+		if !kept {
+			return nil, fmt.Errorf("unknown session %q", id)
+		}
+	}
+	var (
+		resumed *session.Session
+		err     error
+	)
+	if nodeID := entry.Request.GetNodeId(); config.IsSSHNodeID(nodeID) {
+		if !d.isDirectSSH(nodeID) {
+			err = fmt.Errorf("SSH host %q is no longer available in direct SSH mode", nodeID)
+		} else {
+			resumed, err = d.startDirectSSHSession(ctx, id, entry.Request, entry.ParentID)
+		}
+	} else {
+		resumed, err = d.startSession(ctx, id, entry.Request)
+	}
+	if err != nil {
+		if transitionedToStopped {
+			d.pokeStatus()
+		}
+		return nil, err
+	}
+	d.pokeStatus()
+	return resumed, nil
 }
 
 // restless says why a session's agent is not resting, "" when it is: it

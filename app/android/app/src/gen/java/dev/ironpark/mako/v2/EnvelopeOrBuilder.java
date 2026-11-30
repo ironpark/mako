@@ -1846,5 +1846,24 @@ public interface EnvelopeOrBuilder extends
    */
   dev.ironpark.mako.v2.SwitchSessionAgentResult getSwitchSessionAgentResult();
 
+  /**
+   * <pre>
+   * Restart an exited or stopped session in place (revision 61).
+   * </pre>
+   *
+   * <code>.mako.v2.ResumeSession resume_session = 184 [json_name = "resumeSession"];</code>
+   * @return Whether the resumeSession field is set.
+   */
+  boolean hasResumeSession();
+  /**
+   * <pre>
+   * Restart an exited or stopped session in place (revision 61).
+   * </pre>
+   *
+   * <code>.mako.v2.ResumeSession resume_session = 184 [json_name = "resumeSession"];</code>
+   * @return The resumeSession.
+   */
+  dev.ironpark.mako.v2.ResumeSession getResumeSession();
+
   public dev.ironpark.mako.v2.Envelope.BodyCase getBodyCase();
 }

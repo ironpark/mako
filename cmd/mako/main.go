@@ -31,6 +31,8 @@ Usage:
   mako run <agent>[:<profile>] [-- args...]
                                      start an agent, or one of its profiles, and attach
   mako attach <session-id>          attach to a running session
+  mako resume <session-id> [-attach]
+                                     restart an exited or stopped session in place
   mako kill <session-id>            terminate a session
   mako rename <session-id> [name]   name a session (no name clears it)
   mako goal <session-id> [set <objective...>|clear]
@@ -223,6 +225,8 @@ func run(args []string, daemonAddr, nodeID, project string, useWorktree bool, br
 			return err
 		}
 		return c.Attach(ctx, &protocol.Attach{SessionId: args[1], NodeId: nodeID, Replay: true})
+	case "resume":
+		return resumeCmd(ctx, c, nodeID, args[1:])
 	case "kill":
 		if len(args) < 2 {
 			return fmt.Errorf("kill needs a session ID")
@@ -580,6 +584,45 @@ func short(id string) string {
 		return id[:8]
 	}
 	return id
+}
+
+func parseResumeArgs(args []string) (sessionID string, attach bool, err error) {
+	for _, a := range args {
+		switch {
+		case a == "-attach" || a == "--attach":
+			attach = true
+		case strings.HasPrefix(a, "-"):
+			return "", false, fmt.Errorf("unknown flag %q", a)
+		case sessionID == "":
+			sessionID = a
+		default:
+			return "", false, fmt.Errorf("unexpected argument %q", a)
+		}
+	}
+	if sessionID == "" {
+		return "", false, fmt.Errorf("resume needs a session ID")
+	}
+	return sessionID, attach, nil
+}
+
+func resumeCmd(ctx context.Context, c *client.Client, nodeID string, args []string) error {
+	sessionID, attach, err := parseResumeArgs(args)
+	if err != nil {
+		return err
+	}
+	if nodeID, err = sessionNode(ctx, c, nodeID, sessionID); err != nil {
+		return err
+	}
+	info, err := c.Resume(ctx, &protocol.ResumeSession{SessionId: sessionID, NodeId: nodeID})
+	if err != nil {
+		return err
+	}
+	if attach {
+		fmt.Fprintf(os.Stderr, "[mako] resumed %s on %s\r\n", info.GetId(), short(info.GetNodeId()))
+		return c.Attach(ctx, &protocol.Attach{SessionId: info.GetId(), NodeId: nodeID, Replay: true})
+	}
+	fmt.Printf("resumed %s (%s)\n", info.GetId(), info.GetState())
+	return nil
 }
 
 func goalCmd(ctx context.Context, c *client.Client, nodeID string, args []string) error {

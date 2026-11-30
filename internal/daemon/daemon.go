@@ -597,6 +597,8 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		return d.handleConfigureAgent(ctx, stream, env)
 	case protocol.TypeSleepSession:
 		return d.handleSleepSession(ctx, stream, env)
+	case protocol.TypeResumeSession:
+		return d.handleResumeSession(ctx, stream, env)
 	case protocol.TypeListAgentModels:
 		return d.handleListAgentModels(ctx, stream, env)
 	case protocol.TypeReadAccountUsage:
