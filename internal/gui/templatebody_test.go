@@ -4,9 +4,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
 	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/prompttmpl"
@@ -146,5 +148,157 @@ func TestScriptColours(t *testing.T) {
 	got := placeholderColors(text, nil)
 	if len(got) != 2 || text[got[0].Start:got[0].End] != "```js run" || text[got[1].Start:got[1].End] != "```" {
 		t.Fatalf("colours %+v", got)
+	}
+}
+
+func TestFencedCodeBlocks(t *testing.T) {
+	text := "intro\n```ts run\nconst x: number = 1;\n```\nmid\n~~~~go\nfunc f() {}\n~~~~\n```py\nprint(1)"
+	got := fencedCodeBlocks(text)
+	if len(got) != 3 {
+		t.Fatalf("got %d blocks, want 3: %+v", len(got), got)
+	}
+	if got[0].lang != "ts" || text[got[0].codeStart:got[0].codeEnd] != "const x: number = 1;\n" || got[0].closeStart < 0 {
+		t.Fatalf("block 0 = %+v (%q)", got[0], text[got[0].codeStart:got[0].codeEnd])
+	}
+	if got[1].lang != "go" || text[got[1].codeStart:got[1].codeEnd] != "func f() {}\n" || got[1].closeStart < 0 {
+		t.Fatalf("block 1 = %+v (%q)", got[1], text[got[1].codeStart:got[1].codeEnd])
+	}
+	if got[2].lang != "py" || text[got[2].codeStart:got[2].codeEnd] != "print(1)" || got[2].closeStart != -1 {
+		t.Fatalf("block 2 (unclosed) = %+v (%q)", got[2], text[got[2].codeStart:got[2].codeEnd])
+	}
+}
+
+func TestTemplateCodeBlockHighlighting(t *testing.T) {
+	h := newHighlighter()
+	defer h.close()
+
+	woke := make(chan struct{}, 16)
+	codeHL := &templateCodeHighlighter{
+		h: h,
+		wake: func() {
+			select {
+			case woke <- struct{}{}:
+			default:
+			}
+		},
+	}
+
+	pal := skin.Dark
+	args := []argDraft{{Name: "name"}}
+	colors := memoTemplateColors(
+		func() []argDraft { return args },
+		codeHL,
+		func() skin.Palette { return pal },
+	)
+
+	await := func(text string) []widget.TextColor {
+		t.Helper()
+		colors(text)
+		deadline := time.After(10 * time.Second)
+		for {
+			select {
+			case <-woke:
+				codeHL.mu.Lock()
+				done := codeHL.src == text
+				codeHL.mu.Unlock()
+				if done {
+					return colors(text)
+				}
+			case <-deadline:
+				t.Fatalf("timed out waiting for code block highlight of %q", text)
+			}
+		}
+	}
+
+	assertSortedNonOverlapping := func(text string, spans []widget.TextColor) {
+		t.Helper()
+		for i, s := range spans {
+			if s.Start < 0 || s.End > len(text) || s.Start >= s.End {
+				t.Fatalf("invalid span %d: %+v (len=%d)", i, s, len(text))
+			}
+			if i > 0 && s.Start < spans[i-1].End {
+				t.Fatalf("overlapping spans %d (%+v) and %d (%+v)", i-1, spans[i-1], i, s)
+			}
+		}
+	}
+
+	spanFor := func(text string, spans []widget.TextColor, needle string) (widget.TextColor, bool) {
+		at := strings.Index(text, needle)
+		if at < 0 {
+			return widget.TextColor{}, false
+		}
+		for _, s := range spans {
+			if s.Start == at && s.End == at+len(needle) {
+				return s, true
+			}
+		}
+		return widget.TextColor{}, false
+	}
+
+	// 1. JS + TS script blocks and a Go code block with a template placeholder.
+	text := "Hello {{name}}\n```ts run\ninterface User { id: number }\nconst label: string = \"hi\";\n```\n```go\nfunc greet() string { return \"{{name}}\" }\n```\n"
+	spans := await(text)
+	assertSortedNonOverlapping(text, spans)
+
+	// Script fence stays amber (DotWaiting), not overridden by comment tint.
+	if s, ok := spanFor(text, spans, "```ts run"); !ok || s.Color != skin.DotWaiting {
+		t.Fatalf("expected amber script fence, got ok=%v span=%+v", ok, s)
+	}
+	// TypeScript keyword and string inside the script block are syntax-highlighted.
+	if s, ok := spanFor(text, spans, "const"); !ok || s.Color != captureColor("keyword", skin.Dark) {
+		t.Fatalf("expected TS keyword highlight for const, got ok=%v span=%+v", ok, s)
+	}
+	if s, ok := spanFor(text, spans, `"hi"`); !ok || s.Color != captureColor("string", skin.Dark) {
+		t.Fatalf("expected TS string highlight for \"hi\", got ok=%v span=%+v", ok, s)
+	}
+	// Go keyword highlighted, and {{name}} inside the Go block keeps its template placeholder color.
+	if s, ok := spanFor(text, spans, "func"); !ok || s.Color != captureColor("keyword", skin.Dark) {
+		t.Fatalf("expected Go keyword highlight for func, got ok=%v span=%+v", ok, s)
+	}
+	placeholderIdx := strings.LastIndex(text, "{{name}}")
+	foundPlaceholder := false
+	for _, s := range spans {
+		if s.Start == placeholderIdx && s.End == placeholderIdx+len("{{name}}") && s.Color == skin.AccentBright {
+			foundPlaceholder = true
+		}
+	}
+	if !foundPlaceholder {
+		t.Fatalf("expected {{name}} inside Go block to keep AccentBright color; spans=%+v", spans)
+	}
+
+	// 2. Switching theme to Light updates code token colors immediately.
+	pal = skin.Light
+	lightSpans := colors(text)
+	assertSortedNonOverlapping(text, lightSpans)
+	if s, ok := spanFor(text, lightSpans, "const"); !ok || s.Color != captureColor("keyword", skin.Light) {
+		t.Fatalf("expected Light keyword highlight for const, got ok=%v span=%+v", ok, s)
+	}
+
+	// 3. Unclosed TS block (actively typing) still highlights live.
+	typing := "```ts\nconst n: number = 42"
+	typingSpans := await(typing)
+	assertSortedNonOverlapping(typing, typingSpans)
+	if s, ok := spanFor(typing, typingSpans, "const"); !ok || s.Color != captureColor("keyword", skin.Light) {
+		t.Fatalf("expected live highlight for unclosed TS block, got ok=%v span=%+v", ok, s)
+	}
+
+	// 4. Markdown codeView injection handles ```ts run and ```js run info strings.
+	md, ok := h.languageNamed("markdown")
+	if !ok {
+		t.Fatal("builtin markdown language missing")
+	}
+	mdWoke := make(chan struct{}, 8)
+	ds := &docSyntax{h: h, lang: md, wake: func() { mdWoke <- struct{}{} }}
+	doc := "```ts run\nconst answer: number = 42;\n```\n"
+	mdSpans := awaitColors(t, ds, mdWoke, doc)
+	constAt := strings.Index(doc, "const")
+	foundConst := false
+	for _, s := range mdSpans {
+		if s.Start == constAt && s.End == constAt+len("const") && s.Color == captureColor("keyword", skin.Dark) {
+			foundConst = true
+		}
+	}
+	if !foundConst {
+		t.Fatalf("expected markdown injection to highlight ```ts run; spans=%+v", mdSpans)
 	}
 }

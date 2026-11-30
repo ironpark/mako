@@ -80,6 +80,9 @@ type templatePage struct {
 	open     *ggui.StateValue[int]  // the draft unfolded, 0 for none
 	help     *ggui.StateValue[bool] // the language's reference is open
 	onChange func()
+	hl       *highlighter
+	palette  func() skin.Palette
+	wake     func()
 	nextID   int
 }
 
@@ -401,6 +404,9 @@ func templateSettings(m *model) ggui.Widget {
 	pg := newTemplatePage()
 	if m != nil {
 		pg.onChange = m.invalidateSessionTemplates
+		pg.hl = m.hl
+		pg.palette = m.themePalette
+		pg.wake = m.wake
 	}
 	// The editors are rebuilt when templates or arguments come or go, not
 	// as their text is typed, so a field keeps its focus.
@@ -585,7 +591,7 @@ func templateEditor(m *model, pg *templatePage, d templateDraft) ggui.Widget {
 		badges := []ggui.Widget{
 			widget.Expanded(widget.Text(usage).Size(12).Font(ggui.DefaultMonoFont()).Color(skin.Muted).NoWrap().Ellipsis()),
 		}
-		if cur.Body != "" && (strings.Contains(cur.Body, "```js") || strings.Contains(cur.Body, "{#") || strings.Contains(cur.Body, "{@")) {
+		if cur.Body != "" && (len(prompttmpl.Scripts(cur.Body)) > 0 || strings.Contains(cur.Body, "{#") || strings.Contains(cur.Body, "{@")) {
 			badges = append(badges, pill(T("Script"), skin.DotDone))
 		}
 		if strings.Contains(cur.Body, "mako.") {

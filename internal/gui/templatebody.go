@@ -4,6 +4,7 @@ import (
 	"image/color"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/prompttmpl"
+	"github.com/ironpark/mako/internal/syntax"
 )
 
 // A template's prompt is edited with its {{name}}s coloured, an
@@ -65,7 +67,8 @@ func placeholderColors(text string, args []argDraft) []widget.TextColor {
 		}
 		out = append(out, widget.TextColor{Start: t.Start, End: t.End, Color: c})
 	}
-	// A script's fences, in amber too; its code as it is.
+	// A script's fences, in amber too; its code is highlighted by the
+	// background tree-sitter worker when available.
 	for _, s := range prompttmpl.Scripts(text) {
 		open := s.Start + strings.IndexByte(text[s.Start:], '\n')
 		closeEnd := s.End
@@ -235,9 +238,21 @@ func templateBody(pg *templatePage, id int, mono ggui.TextStyle) ggui.Widget {
 		}
 		return placeholderOptions(pg.draft(id).Args, prompttmpl.Locals(pg.draft(id).Body), q)
 	})
+	var codeHL *templateCodeHighlighter
+	if pg.hl != nil {
+		codeHL = &templateCodeHighlighter{h: pg.hl, wake: pg.wake}
+	}
+	palFn := pg.palette
+	if palFn == nil {
+		palFn = func() skin.Palette { return skin.Dark }
+	}
 	field := ui.TextField(pg.field(id, func(d *templateDraft) *string { return &d.Body })).
 		Multiline().Lines(6).Style(mono).Placeholder("Review {{file}} as {{agent}}.").Name(T("Template prompt")).
-		Colors(memoColors(func() []argDraft { return ggui.Untrack(func() []argDraft { return pg.draft(id).Args }) }))
+		Colors(memoTemplateColors(
+			func() []argDraft { return ggui.Untrack(func() []argDraft { return pg.draft(id).Args }) },
+			codeHL,
+			func() skin.Palette { return ggui.Untrack(palFn) },
+		))
 	input := field.Input()
 	take := func(o placeholderOption) {
 		q := ggui.Peek(query)
@@ -321,22 +336,308 @@ func templateBody(pg *templatePage, id int, mono ggui.TextStyle) ggui.Widget {
 // arguments' names are the same: a field asks on each paint, the caret's
 // blink's too.
 func memoColors(args func() []argDraft) func(string) []widget.TextColor {
+	return memoTemplateColors(args, nil, nil)
+}
+
+// memoTemplateColors colours a prompt's placeholders, tags, script fences,
+// and fenced code blocks (asynchronously via tree-sitter when codeHL is set),
+// caching the merged result across repaints until text, arguments, theme, or
+// background parse revision changes.
+func memoTemplateColors(args func() []argDraft, codeHL *templateCodeHighlighter, palette func() skin.Palette) func(string) []widget.TextColor {
 	var text string
 	var names []string
+	var palName string
+	var codeRev uint64
 	var last []widget.TextColor
 	asked := false
 	return func(s string) []widget.TextColor {
 		now := args()
-		same := slices.EqualFunc(names, now, func(n string, a argDraft) bool { return n == a.Name })
-		if !asked || s != text || !same {
+		sameArgs := slices.EqualFunc(names, now, func(n string, a argDraft) bool { return n == a.Name })
+		pal := skin.Dark
+		if palette != nil {
+			pal = palette()
+		}
+		var code []styleSpan
+		var rev uint64
+		if codeHL != nil {
+			code, rev = codeHL.colors(s, pal)
+		}
+		if !asked || s != text || !sameArgs || (codeHL != nil && (pal.Name != palName || rev != codeRev)) {
 			names = names[:0]
 			for _, a := range now {
 				names = append(names, a.Name)
 			}
-			text, last, asked = s, placeholderColors(s, now), true
+			base := placeholderColors(s, now)
+			if codeHL != nil {
+				base = mergeTemplateColors(base, code)
+			}
+			text, palName, codeRev, last, asked = s, pal.Name, rev, base, true
 		}
 		return last
 	}
+}
+
+// fencedBlock is a markdown fenced code block in a prompt body: its info-string
+// language token and byte ranges of its fence lines and code body. An unclosed
+// fence (while typing) has closeStart == -1 and codeEnd == len(text).
+type fencedBlock struct {
+	lang       string
+	openStart  int
+	openEnd    int
+	codeStart  int
+	codeEnd    int
+	closeStart int
+	closeEnd   int
+}
+
+// fencedCodeBlocks scans text for ``` and ~~~ fenced code blocks, including
+// unclosed blocks being typed so syntax highlighting stays live.
+func fencedCodeBlocks(text string) []fencedBlock {
+	var out []fencedBlock
+	inFence := false
+	var fenceChar byte
+	fenceLen := 0
+	var cur fencedBlock
+
+	for i := 0; i < len(text); {
+		lineStart := i
+		nl := strings.IndexByte(text[i:], '\n')
+		var lineEnd, next int
+		if nl < 0 {
+			lineEnd = len(text)
+			next = len(text)
+		} else {
+			lineEnd = i + nl
+			next = lineEnd + 1
+		}
+		line := strings.TrimSuffix(text[lineStart:lineEnd], "\r")
+		trimmed := strings.TrimLeft(line, " \t")
+
+		if !inFence {
+			if len(trimmed) >= 3 && (trimmed[0] == '`' || trimmed[0] == '~') {
+				ch := trimmed[0]
+				n := 0
+				for n < len(trimmed) && trimmed[n] == ch {
+					n++
+				}
+				info := trimmed[n:]
+				if n >= 3 && (ch != '`' || !strings.ContainsRune(info, '`')) {
+					lang := ""
+					if fields := strings.Fields(info); len(fields) > 0 {
+						lang = fields[0]
+					}
+					inFence = true
+					fenceChar = ch
+					fenceLen = n
+					cur = fencedBlock{
+						lang:       lang,
+						openStart:  lineStart,
+						openEnd:    lineEnd,
+						codeStart:  next,
+						codeEnd:    len(text),
+						closeStart: -1,
+						closeEnd:   -1,
+					}
+				}
+			}
+		} else {
+			if len(trimmed) >= fenceLen && trimmed[0] == fenceChar {
+				n := 0
+				for n < len(trimmed) && trimmed[n] == fenceChar {
+					n++
+				}
+				if n >= fenceLen && strings.TrimSpace(trimmed[n:]) == "" {
+					cur.codeEnd = lineStart
+					cur.closeStart = lineStart
+					cur.closeEnd = lineEnd
+					out = append(out, cur)
+					inFence = false
+				}
+			}
+		}
+		i = next
+	}
+	if inFence {
+		cur.codeEnd = len(text)
+		out = append(out, cur)
+	}
+	return out
+}
+
+// templateCodeHighlighter parses fenced code blocks inside a prompt template
+// body on a background worker using the shared tree-sitter highlighter, so
+// typing stays responsive while code blocks receive full syntax highlighting.
+type templateCodeHighlighter struct {
+	h    *highlighter
+	wake func()
+
+	mu      sync.Mutex
+	want    string
+	running bool
+	src     string
+	layers  []hlLayer
+	rev     uint64
+
+	// On the window's goroutine: the last coloured spans, shifted on edits.
+	painted struct {
+		src, text string
+		pal       string
+		rev       uint64
+		out       []styleSpan
+	}
+}
+
+func (d *templateCodeHighlighter) request(text string) {
+	if d == nil || d.h == nil {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if text == d.want {
+		return
+	}
+	d.want = text
+	if !d.running {
+		d.running = true
+		go d.work()
+	}
+}
+
+func (d *templateCodeHighlighter) work() {
+	var parsed string
+	hasParsed := false
+	for {
+		d.mu.Lock()
+		text := d.want
+		if hasParsed && text == parsed {
+			d.running = false
+			d.mu.Unlock()
+			return
+		}
+		d.mu.Unlock()
+
+		layers := d.highlightBlocks(text)
+		parsed, hasParsed = text, true
+
+		d.mu.Lock()
+		d.src = text
+		d.layers = layers
+		d.rev++
+		d.mu.Unlock()
+
+		if d.wake != nil {
+			d.wake()
+		}
+	}
+}
+
+func (d *templateCodeHighlighter) highlightBlocks(text string) []hlLayer {
+	blocks := fencedCodeBlocks(text)
+	if len(blocks) == 0 {
+		return nil
+	}
+	var layers []hlLayer
+	for _, b := range blocks {
+		if b.lang == "" || b.codeEnd <= b.codeStart {
+			continue
+		}
+		l, ok := d.h.languageNamed(b.lang)
+		if !ok {
+			continue
+		}
+		ll, err := d.h.load(l)
+		if err != nil {
+			continue
+		}
+		part := []byte(text[b.codeStart:b.codeEnd])
+		tree, err := ll.lang.Parse(part, nil)
+		if err != nil {
+			continue
+		}
+		caps, err := ll.query.Captures(tree, part, 0, len(part))
+		if err == nil {
+			spans := syntax.Spans(caps)
+			for i := range spans {
+				spans[i].Start += b.codeStart
+				spans[i].End += b.codeStart
+			}
+			layers = append(layers, hlLayer{
+				depth: 0,
+				spans: spans,
+				names: ll.query.CaptureNames(),
+			})
+		}
+		tree.Close()
+	}
+	return layers
+}
+
+func (d *templateCodeHighlighter) colors(text string, pal skin.Palette) ([]styleSpan, uint64) {
+	d.request(text)
+	d.mu.Lock()
+	src, layers, rev := d.src, d.layers, d.rev
+	d.mu.Unlock()
+
+	p := &d.painted
+	if p.rev != rev || p.src != src || p.pal != pal.Name || p.out == nil {
+		p.out = colorLayers(layers, pal)
+		p.src, p.text, p.pal, p.rev = src, src, pal.Name, rev
+	}
+	if p.text != text {
+		p.out = shiftSpans(p.out, editBetween(p.text, text))
+		p.text = text
+	}
+	// Fence lines of non-script code blocks (e.g. ```go, ```json) get a
+	// muted comment tint; executable script fences already in base (amber)
+	// take precedence via mergeTemplateColors.
+	if fenceColor := captureColor("comment", pal); fenceColor != nil {
+		var fences []styleSpan
+		for _, b := range fencedCodeBlocks(text) {
+			if b.openEnd > b.openStart {
+				fences = append(fences, styleSpan{Start: b.openStart, End: b.openEnd, Color: fenceColor})
+			}
+			if b.closeStart >= 0 && b.closeEnd > b.closeStart {
+				fences = append(fences, styleSpan{Start: b.closeStart, End: b.closeEnd, Color: fenceColor})
+			}
+		}
+		if len(fences) > 0 {
+			combined := make([]styleSpan, 0, len(p.out)+len(fences))
+			combined = append(combined, p.out...)
+			combined = append(combined, fences...)
+			slices.SortFunc(combined, func(a, b styleSpan) int { return a.Start - b.Start })
+			return combined, rev
+		}
+	}
+	return p.out, rev
+}
+
+// mergeTemplateColors overlays syntax-highlighted code spans underneath
+// template spans (placeholders, tags, script fences) so template syntax always
+// keeps priority and the resulting slice is non-overlapping and sorted.
+func mergeTemplateColors(base []widget.TextColor, code []styleSpan) []widget.TextColor {
+	if len(code) == 0 {
+		return base
+	}
+	holes := make([][2]int, 0, len(base))
+	for _, b := range base {
+		if b.End > b.Start {
+			holes = append(holes, [2]int{b.Start, b.End})
+		}
+	}
+	holes = mergeRanges(holes)
+	out := make([]widget.TextColor, 0, len(base)+len(code))
+	out = append(out, base...)
+	from := 0
+	for _, s := range code {
+		if s.End <= s.Start || s.Color == nil {
+			continue
+		}
+		for _, piece := range cutSpan(s.Start, s.End, holes, &from) {
+			out = append(out, widget.TextColor{Start: piece[0], End: piece[1], Color: s.Color})
+		}
+	}
+	slices.SortFunc(out, func(a, b widget.TextColor) int { return a.Start - b.Start })
+	return out
 }
 
 // placeholderRow is what the list offers, as it is written in, coloured

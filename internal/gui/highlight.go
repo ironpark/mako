@@ -284,7 +284,9 @@ func (h *highlighter) inject(ll *loadedLanguage, tree *syntax.Tree, src []byte, 
 			case content:
 				a, b = c.Start, c.End
 			case named:
-				name = strings.TrimSpace(string(src[c.Start:c.End]))
+				if fields := strings.Fields(string(src[c.Start:c.End])); len(fields) > 0 {
+					name = fields[0]
+				}
 			}
 		}
 		if a < 0 || b <= a || name == "" {
