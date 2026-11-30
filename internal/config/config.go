@@ -186,6 +186,10 @@ type AHP struct {
 	// mirrors only this node's sessions; "mesh" mirrors sessions across
 	// every node the daemon reaches.
 	Scope string `json:"scope,omitempty"`
+	// AllowCreate lets AHP clients start sessions (createSession): a
+	// session of an agent the node can start, in a folder of this machine.
+	// It is off by default.
+	AllowCreate bool `json:"allow_create,omitempty"`
 }
 
 // P2P configures the daemon's libp2p host, which its peers reach it on.
