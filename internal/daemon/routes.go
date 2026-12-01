@@ -3,10 +3,10 @@ package daemon
 import (
 	"context"
 	"maps"
-	"slices"
 	"sync"
 	"time"
 
+	"github.com/ironpark/mako/internal/daemon/meshroute"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -22,7 +22,7 @@ import (
 
 // maxHops is as far as a request goes: the most daemons it goes through
 // to the node it is for.
-const maxHops = 8
+const maxHops = meshroute.MaxHops
 
 // peerReports keeps what each peer that lets this daemon in last said in
 // its state: the sessions it sent, its own and those of the nodes it
@@ -75,16 +75,23 @@ func (r *peerReports) fresh() map[string]peerReport {
 	return out
 }
 
+// freshMesh returns fresh peer reports shaped for meshroute computation.
+func (r *peerReports) freshMesh() map[string]meshroute.PeerReport {
+	fresh := r.fresh()
+	out := make(map[string]meshroute.PeerReport, len(fresh))
+	for peer, p := range fresh {
+		out[peer] = meshroute.PeerReport{
+			Hops:     p.hops,
+			Sessions: p.sessions,
+		}
+	}
+	return out
+}
+
 // reach is how far a peer's state says it reaches each node, but those it
 // reaches through self, which would come back here.
 func reach(peers []*protocol.Node, self string) map[string]uint32 {
-	hops := map[string]uint32{}
-	for _, n := range peers {
-		if h := n.GetHops(); h > 0 && n.GetVia() != self && n.GetId() != self {
-			hops[n.GetId()] = h
-		}
-	}
-	return hops
+	return meshroute.Reach(peers, self)
 }
 
 // route is how this daemon reaches a node: how many daemons a request
@@ -103,25 +110,15 @@ func (d *Daemon) routing() map[string]route {
 	if d.p2p == nil {
 		return out
 	}
-	for _, p := range d.p2p.Peers() {
+	peers := d.p2p.Peers()
+	trusted := make([]string, 0, len(peers))
+	for _, p := range peers {
 		if p.TrustedBy && p.Node != "" {
-			out[p.Node] = route{hops: 1}
+			trusted = append(trusted, p.Node)
 		}
 	}
-	reports := d.remote.fresh()
-	nodeID := d.config().NodeID
-	for _, peer := range slices.Sorted(maps.Keys(reports)) {
-		if out[peer] != (route{hops: 1}) {
-			continue // a peer that no longer lets this daemon in
-		}
-		for id, h := range reports[peer].hops {
-			if h+1 > maxHops || id == nodeID {
-				continue
-			}
-			if r, ok := out[id]; !ok || h+1 < r.hops {
-				out[id] = route{hops: h + 1, via: peer}
-			}
-		}
+	for id, r := range meshroute.Compute(d.config().NodeID, trusted, d.remote.freshMesh()) {
+		out[id] = route{hops: r.Hops, via: r.Via}
 	}
 	return out
 }
@@ -129,17 +126,11 @@ func (d *Daemon) routing() map[string]route {
 // meshSessions are the sessions peers sent of the nodes routes reach
 // through them: each peer's own, and those of the nodes it is the way to.
 func (d *Daemon) meshSessions(routes map[string]route) []*protocol.SessionInfo {
-	reports := d.remote.fresh()
-	var out []*protocol.SessionInfo
-	for _, peer := range slices.Sorted(maps.Keys(reports)) {
-		for _, s := range reports[peer].sessions {
-			r := routes[s.GetNodeId()]
-			if r.hops > 0 && (r.via == peer || r.via == "" && s.GetNodeId() == peer) {
-				out = append(out, s)
-			}
-		}
+	meshRoutes := make(map[string]meshroute.Route, len(routes))
+	for id, r := range routes {
+		meshRoutes[id] = meshroute.Route{Hops: r.hops, Via: r.via}
 	}
-	return out
+	return meshroute.Sessions(meshRoutes, d.remote.freshMesh())
 }
 
 type hopsKey struct{}
