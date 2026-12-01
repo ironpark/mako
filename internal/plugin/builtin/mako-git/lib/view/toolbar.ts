@@ -1,11 +1,13 @@
 // Top toolbar (row with variant "toolbar"): lifted into the dock header when
 // standalone and drawn cleanly under the tab strip when tabbed.
 
+import type { PanelState, ScopeContext, Ui, UiNode } from "../types.js";
+import type { NodeOptions } from "@mako/plugin";
 import { autoFixAvailable, isPrOpen } from "../autofix.js";
 import { lineCount } from "../i18n.js";
 import { folderName, isRepo, safeKey, sanitizeText } from "../state.js";
 
-function makeToolbar(ui, children, opts) {
+function makeToolbar(ui: Ui, children: UiNode[], opts: NodeOptions) {
   if (typeof ui.toolbar === "function") {
     return ui.toolbar(children, opts);
   }
@@ -14,7 +16,7 @@ function makeToolbar(ui, children, opts) {
 
 const MAX_TOOLBAR_BRANCHES = 100;
 
-function normPath(p) {
+function normPath(p: string) {
   const s = String(p || "").replace(/\\/g, "/");
   if (s === "/") return "/";
   return s.replace(/\/+$/, "");
@@ -23,7 +25,7 @@ function normPath(p) {
 // folderItems are the project's other folders, when it has several, for
 // the panel to show instead: the one it shows checked, the project's
 // folder it is in or is.
-function folderItems(ui, ctx) {
+function folderItems(ui: Ui, ctx: ScopeContext) {
   const folders = Array.isArray(ctx.folders) ? ctx.folders : [];
   if (folders.length < 2) return [];
   const here = normPath(ctx.folder);
@@ -49,11 +51,11 @@ function folderItems(ui, ctx) {
   ];
 }
 
-export function renderToolbar(s, ui, ctx) {
+export function renderToolbar(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode {
   const t = ctx.t;
   const fallbackName = folderName(ctx.folder || (ctx.roots && ctx.roots[0]) || ctx.projectName || "") || t("Git");
 
-  if (!isRepo(s)) {
+  if (!isRepo(s) || !s.status) {
     const others = folderItems(ui, ctx);
     return makeToolbar(ui, [
       others.length > 0
@@ -152,7 +154,7 @@ export function renderToolbar(s, ui, ctx) {
     disabled: busy,
     onTap: ["pull"],
   });
-  if (st.behind > 0) {
+  if ((st.behind ?? 0) > 0) {
     pullBtn.badges([{ text: lineCount(st.behind), tone: "muted", variant: "soft" }]);
   }
 
@@ -180,7 +182,7 @@ export function renderToolbar(s, ui, ctx) {
     ui.menuItem(t("Create pull request…"), { key: "op-pr", onTap: ["createPR"] }),
   ];
 
-  if (s.forge && s.forge.hasPr && s.forge.prNumber > 0 && isPrOpen(s.forge.prState) && autoFixAvailable(ctx)) {
+  if (s.forge && s.forge.hasPr && (s.forge.prNumber ?? 0) > 0 && isPrOpen(s.forge.prState) && autoFixAvailable(ctx)) {
     moreItems.push(ui.menuItem(t("Auto-fix settings"), {
       key: "op-autofix",
       icon: "sparkles",

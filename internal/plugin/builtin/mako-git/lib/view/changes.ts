@@ -2,13 +2,24 @@
 // commit pick, its status letter and its added and removed lines, tap to
 // open its diff, and file and folder context menus.
 
+import type { DirGroup, GitFile, PanelState, ScopeContext, Tone, Translator, Ui, UiNode } from "../types.js";
 import { lineCount } from "../i18n.js";
 import { pickedCount, safeKey, sanitizeText, stack } from "../state.js";
 import { dirGroups } from "../tree.js";
 
+interface SectionHeader {
+  key: string;
+  title: string;
+  count: number;
+  open: boolean;
+  toggleSection: keyof PanelState["open"];
+  action?: UiNode | null;
+  t: Translator;
+}
+
 export { dirGroups };
 
-function makeContextMenu(ui, key, items) {
+function makeContextMenu(ui: Ui, key: string, items: UiNode[]) {
   if (typeof ui.contextMenu === "function") {
     return ui.contextMenu(key, items);
   }
@@ -17,7 +28,7 @@ function makeContextMenu(ui, key, items) {
 
 // renderSectionHeader is a section's heading: a toggle that opens and
 // closes it, its count beside its name, and an action at the row's end.
-export function renderSectionHeader(ui, { key, title, count, open, toggleSection, action, t }) {
+export function renderSectionHeader(ui: Ui, { key, title, count, open, toggleSection, action, t }: SectionHeader): UiNode {
   const toggleName = open
     ? t("Collapse {title}", { title })
     : t("Expand {title}", { title });
@@ -37,7 +48,7 @@ export function renderSectionHeader(ui, { key, title, count, open, toggleSection
   return ui.card([ui.row(kids, { key: `${key}-row`, gap: 2 })], { key: `${key}-head`, variant: "ghost", gap: 0 });
 }
 
-export function renderChangeContextMenus(s, ui, t) {
+export function renderChangeContextMenus(s: PanelState, ui: Ui, t: Translator): UiNode[] {
   const readOnly = Boolean(s && s.base);
   const fileItems = [
     ui.menuItem(t("Open diff"), { key: "open-diff", onTap: ["openFileDiff"] }),
@@ -70,7 +81,7 @@ export function renderChangeContextMenus(s, ui, t) {
 }
 
 // statusLetter is a changed file's status as one letter and its tone.
-export function statusLetter(status) {
+export function statusLetter(status: string | undefined): { letter: string; tone: Tone } {
   switch (status) {
     case "added":
     case "untracked":
@@ -88,7 +99,7 @@ export function statusLetter(status) {
 
 // countTexts are a file's or a folder's added and removed lines as texts,
 // a count of none left out.
-export function countTexts(ui, key, added, removed) {
+export function countTexts(ui: Ui, key: string, added: number | undefined, removed: number | undefined): UiNode[] {
   const out = [];
   const a = Number(added) || 0;
   const r = Number(removed) || 0;
@@ -99,7 +110,7 @@ export function countTexts(ui, key, added, removed) {
 
 // foldGroups keeps the first folders of a long list, whole, as far as
 // CHANGES_SHOWN files go, and at least one: the rest are summed up.
-function foldGroups(groups) {
+function foldGroups(groups: DirGroup[]) {
   const out = [];
   let shown = 0;
   for (const g of groups) {
@@ -115,7 +126,7 @@ function foldGroups(groups) {
   return out;
 }
 
-function renderFileRow(s, ui, t, f) {
+function renderFileRow(s: PanelState, ui: Ui, t: Translator, f: GitFile) {
   const path = String(f.path || "");
   const name = sanitizeText(path.slice(path.lastIndexOf("/") + 1));
   const allowPick = !s.base;
@@ -145,7 +156,7 @@ function renderFileRow(s, ui, t, f) {
   return row;
 }
 
-function renderGroup(s, ui, t, g) {
+function renderGroup(s: PanelState, ui: Ui, t: Translator, g: DirGroup) {
   const head = ui.card([
     ui.row([
       ui.icon("folder", { key: "ic", size: "small", tone: "faint" }),
@@ -157,7 +168,7 @@ function renderGroup(s, ui, t, g) {
   return stack(ui, [head, ...g.files.map((f) => renderFileRow(s, ui, t, f))], { key: safeKey("g", g.dir || ".") });
 }
 
-export function renderChangesBody(s, ui, ctx) {
+export function renderChangesBody(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode {
   const t = ctx.t;
   const st = s.status;
   const files = (st && st.files) || [];
@@ -188,7 +199,7 @@ export function renderChangesBody(s, ui, ctx) {
 
   // A long list shows its first folders and sums up the rest in a row that
   // expands into paginated slices bounded safely below uiblock.maxNodes.
-  const groups = dirGroups(listed);
+  const groups: DirGroup[] = dirGroups(listed);
   const capped = listed.length > CHANGES_FOLD && !s.allChanges;
   if (capped) {
     const shown = foldGroups(groups);
@@ -231,7 +242,7 @@ export function renderChangesBody(s, ui, ctx) {
   const page = Math.min(Math.max(0, Math.floor(Number(s.changesPage) || 0)), totalPages - 1);
   const start = page * CHANGES_PAGE_SIZE;
   const pageFiles = totalPages > 1 ? ordered.slice(start, start + CHANGES_PAGE_SIZE) : ordered;
-  const shownGroups = totalPages > 1 ? dirGroups(pageFiles) : groups;
+  const shownGroups: DirGroup[] = totalPages > 1 ? dirGroups(pageFiles) : groups;
   const rows = shownGroups.map((g) => renderGroup(s, ui, t, g));
   if (totalPages > 1) {
     rows.push(ui.card([
@@ -269,7 +280,7 @@ const CHANGES_SHOWN = 8;
 const CHANGES_PAGE_SIZE = 60;
 const MAX_CONFLICTS_SHOWN = 100;
 
-export function renderChangesSection(s, ui, ctx) {
+export function renderChangesSection(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode {
   const t = ctx.t;
   const files = (s.status && s.status.files) || [];
   const listed = s.base ? files : files.filter((f) => f.status !== "conflicted");
@@ -290,7 +301,7 @@ export function renderChangesSection(s, ui, ctx) {
 
 // renderConflictsSection lists the files a merge, rebase, cherry-pick, or
 // revert stopped on, each to open or to hand to an agent to resolve.
-export function renderConflictsSection(s, ui, ctx) {
+export function renderConflictsSection(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode | null {
   const t = ctx.t;
   const files = ((s.status && s.status.files) || []).filter((f) => f.status === "conflicted");
   if (files.length === 0 || s.base) return null;

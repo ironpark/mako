@@ -4,6 +4,9 @@
 // changes with the commit box pinned below them, the history, or the
 // forge's pull requests, issues and Actions runs.
 
+import type { PanelState, ScopeContext, Ui, UiNode } from "../types.js";
+import type { NodeOptions } from "@mako/plugin";
+
 import { FORGE_KINDS, navOptions } from "../forge.js";
 import { attachStateSerializer, isRepo, rememberLocale, stack } from "../state.js";
 import { renderBranchContextMenus, renderBranchesSection } from "./branches.js";
@@ -16,7 +19,14 @@ import { renderForgeLine, renderOperationBanner, renderStatusLine } from "./line
 import { renderStashContextMenu, renderStashesSection } from "./stashes.js";
 import { renderToolbar } from "./toolbar.js";
 
-function renderNav(s, ui, ctx) {
+// The host accepts adaptive direction on split nodes.
+declare module "@mako/plugin" {
+  interface Ui {
+    split(first: UiNode, second: UiNode, opts: Omit<NodeOptions, "direction"> & { direction: "auto" }): UiNode;
+  }
+}
+
+function renderNav(s: PanelState, ui: Ui, ctx: ScopeContext) {
   const opts = navOptions(s, ctx.t);
   const cur = opts.find((o) => o.view === s.view) || opts[0];
   return ui.tabs(cur.label, opts.map((o) => o.label), {
@@ -27,7 +37,7 @@ function renderNav(s, ui, ctx) {
   });
 }
 
-function renderChangesView(s, ui, ctx, standalone) {
+function renderChangesView(s: PanelState, ui: Ui, ctx: ScopeContext, standalone: boolean) {
   const t = ctx.t;
   const kids = [];
   const opBanner = renderOperationBanner(s, ui, ctx);
@@ -59,7 +69,7 @@ function renderChangesView(s, ui, ctx, standalone) {
   });
 }
 
-export function renderLayout(s, ui, ctx) {
+export function renderLayout(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode {
   attachStateSerializer(s);
   rememberLocale(s, ctx);
   const standalone = Boolean(ctx && ctx.view && ctx.view.standalone);
@@ -95,7 +105,7 @@ export function renderLayout(s, ui, ctx) {
   } else {
     rootChildren.push(renderNav(s, ui, ctx));
     let body;
-    if (FORGE_KINDS[s.view] && navOptions(s, ctx.t).some((o) => o.view === s.view)) {
+    if (s.view in FORGE_KINDS && navOptions(s, ctx.t).some((o) => o.view === s.view)) {
       body = renderForgeView(s, ui, ctx);
     } else if (s.view === "history") {
       body = renderHistoryPane(s, ui, ctx, "tab");

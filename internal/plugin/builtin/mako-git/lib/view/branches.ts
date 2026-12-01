@@ -1,16 +1,17 @@
 // Branches collapsible section (local + remote) with row context menus.
 
+import type { PanelState, ScopeContext, Translator, Ui, UiNode } from "../types.js";
 import { safeKey, sanitizeText } from "../state.js";
 import { renderSectionHeader } from "./changes.js";
 
-function makeContextMenu(ui, key, items) {
+function makeContextMenu(ui: Ui, key: string, items: UiNode[]) {
   if (typeof ui.contextMenu === "function") {
     return ui.contextMenu(key, items);
   }
   return ui.menu("", items, { key, variant: "context" });
 }
 
-export function renderBranchContextMenus(s, ui, t) {
+export function renderBranchContextMenus(s: PanelState, ui: Ui, t: Translator): UiNode[] {
   const current = (s.status && s.status.branch) || "HEAD";
   const busy = Boolean(s.busy);
 
@@ -42,7 +43,7 @@ export function renderBranchContextMenus(s, ui, t) {
 
 const BRANCH_PAGE_SIZE = 50;
 
-function renderBranchPager(ui, t, kind, page, totalPages, start, shownCount, total) {
+function renderBranchPager(ui: Ui, t: Translator, kind: "local" | "remote", page: number, totalPages: number, start: number, shownCount: number, total: number) {
   return ui.row([
     ui.button(t("Previous"), {
       key: `br-${kind}-prev`,
@@ -66,7 +67,7 @@ function renderBranchPager(ui, t, kind, page, totalPages, start, shownCount, tot
   ], { key: `br-${kind}-pager`, gap: 4 });
 }
 
-export function renderBranchesSection(s, ui, ctx) {
+export function renderBranchesSection(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode {
   const t = ctx.t;
   const st = s.status || {};
   const current = st.branch || "";
@@ -97,7 +98,7 @@ export function renderBranchesSection(s, ui, ctx) {
     return ui.column([head], { key: "branches-section", gap: 0 });
   }
 
-  const branchPage = (s.branchPage && typeof s.branchPage === "object") ? s.branchPage : {};
+  const branchPage: Partial<PanelState["branchPage"]> = (s.branchPage && typeof s.branchPage === "object") ? s.branchPage : {};
   const localTotalPages = Math.max(1, Math.ceil(local.length / BRANCH_PAGE_SIZE));
   const localPage = Math.min(Math.max(0, Math.floor(Number(branchPage.local) || 0)), localTotalPages - 1);
   const localStart = localPage * BRANCH_PAGE_SIZE;
