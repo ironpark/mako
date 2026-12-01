@@ -11,7 +11,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/pathscope"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/transport"
@@ -232,7 +232,7 @@ func withProjectDirs(agentName string, args, dirs []string) []string {
 	if len(dirs) == 0 {
 		return args
 	}
-	entry, ok := agents.Lookup(agentName)
+	entry, ok := agentreg.Lookup(agentName)
 	if !ok {
 		return args
 	}
@@ -250,7 +250,7 @@ func (d *Daemon) trustLaunchDirs(agentName, project string, extraDirs []string, 
 	if l == nil || len(l.Command) == 0 {
 		return
 	}
-	entry, ok := agents.ByProgram(l.Command[0])
+	entry, ok := agentreg.ByProgram(l.Command[0])
 	if !ok {
 		return
 	}

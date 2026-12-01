@@ -16,7 +16,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/codex"
-	"github.com/ironpark/mako/internal/agents"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/detect"
@@ -726,7 +726,7 @@ func TestAskSideQuestionTranscriptFallbackAndBudget(t *testing.T) {
 func TestAskSideQuestionFallbackSecurityAndDrivers(t *testing.T) {
 	// 1. Drivers that cannot enforce zero tools + zero MCP must reject NoTools.
 	for _, name := range []string{"opencode", "pi", "omo", "omp", "codex", "agy"} {
-		osDriver, ok := agents.As[agent.OneShot](name)
+		osDriver, ok := agentreg.As[agent.OneShot](name)
 		if !ok {
 			continue
 		}
@@ -734,7 +734,7 @@ func TestAskSideQuestionFallbackSecurityAndDrivers(t *testing.T) {
 		if _, err := osDriver.PrepareOneShot(l, agent.OneShotRequest{Prompt: "hi", NoTools: true}, "", t.TempDir()); !errors.Is(err, agent.ErrNoToolsUnsupported) {
 			t.Errorf("%s PrepareOneShot(NoTools) err = %v, want ErrNoToolsUnsupported", name, err)
 		}
-		if nt, ok := agents.As[agent.NoToolsOneShot](name); ok && nt.SupportsNoToolsOneShot() {
+		if nt, ok := agentreg.As[agent.NoToolsOneShot](name); ok && nt.SupportsNoToolsOneShot() {
 			t.Errorf("%s unexpectedly reports SupportsNoToolsOneShot() == true", name)
 		}
 	}
@@ -983,7 +983,7 @@ func TestAskSideQuestionACPOneShotAndFallback(t *testing.T) {
 
 	// 2. pickSideFallbackAgent skips ACP-configured agents and profiles.
 	// Use a real discoverable executable named "claude" plus a positive PTY
-	// control so launch.IsACP() (and not agents.Native rejecting daemon.test)
+	// control so launch.IsACP() (and not agentreg.Native rejecting daemon.test)
 	// is what proves ACP candidates are skipped.
 	if runtime.GOOS != "windows" {
 		claudeBin := filepath.Join(t.TempDir(), "claude")
@@ -1412,11 +1412,11 @@ func TestVerifySideQuestionSubmitSafeClaudePermissionCues(t *testing.T) {
 		t.Skip("PTY shell script test is POSIX-only")
 	}
 	d, _ := startTestDaemonForGoal(t)
-	sq, ok := agents.As[agent.SideQuestion]("claude")
+	sq, ok := agentreg.As[agent.SideQuestion]("claude")
 	if !ok {
 		t.Fatal("claude does not implement agent.SideQuestion")
 	}
-	scr, ok := agents.As[agent.Screen]("claude")
+	scr, ok := agentreg.As[agent.Screen]("claude")
 	if !ok {
 		t.Fatal("claude does not implement agent.Screen")
 	}

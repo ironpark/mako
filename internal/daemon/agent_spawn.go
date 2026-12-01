@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/repotrust"
@@ -27,7 +27,7 @@ func (d *Daemon) availableAgents() []availableAgent {
 			continue
 		}
 		if !a.IsACP() {
-			driver, ok := agents.ByProgram(a.Command[0])
+			driver, ok := agentreg.ByProgram(a.Command[0])
 			if !ok {
 				continue
 			}
@@ -58,7 +58,7 @@ func (d *Daemon) spawnablePresets() []spawnablePreset {
 			continue
 		}
 		if !a.IsACP() {
-			driver, ok := agents.ByProgram(a.Command[0])
+			driver, ok := agentreg.ByProgram(a.Command[0])
 			if !ok {
 				continue
 			}
@@ -371,7 +371,7 @@ func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spaw
 	}
 	var prompter agent.Prompter
 	if !configured.IsACP() {
-		driver, ok := agents.ByProgram(configured.Command[0])
+		driver, ok := agentreg.ByProgram(configured.Command[0])
 		if !ok {
 			return agentSummary{}, errors.New("this agent cannot receive Mako MCP tools")
 		}

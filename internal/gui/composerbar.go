@@ -16,7 +16,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/protocol"
@@ -81,7 +81,7 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 		}
 		models := r.controls.GetModels()
 		if len(models) == 0 && len(r.catalog) > 0 {
-			if _, ok := agents.As[agent.Models](r.agent); ok {
+			if _, ok := registry.As[agent.Models](r.agent); ok {
 				models = make([]string, 0, len(r.catalog))
 				for _, cm := range r.catalog {
 					if cm.GetId() != "" {
@@ -199,7 +199,7 @@ func (m *model) attachFiles(id string) {
 // writing the interrupt key directly to the terminal attachment.
 func (m *model) stopTurn(id string) {
 	s, ok := m.session(id)
-	known, _ := agents.Lookup(s.GetAgent())
+	known, _ := registry.Lookup(s.GetAgent())
 	keys := agent.Interrupt(known.Driver)
 	conn := m.conns[id]
 	if !ok || !m.link.isLinked() {

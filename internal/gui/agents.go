@@ -16,7 +16,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/protocol"
@@ -1029,7 +1029,7 @@ func advancedOptionsSection(m *model, rowDraft agentDraft, target string, mono g
 }
 
 func fastModeSection(m *model, id int, agentName, target string, isProfile bool) ggui.Widget {
-	entry, ok := agents.Lookup(agentName)
+	entry, ok := registry.Lookup(agentName)
 	if !ok {
 		return nil
 	}
@@ -1052,7 +1052,7 @@ func fastModeSection(m *model, id int, agentName, target string, isProfile bool)
 }
 
 func claudeSettingsSection(m *model, id int, agentName, target string) ggui.Widget {
-	entry, ok := agents.Lookup(agentName)
+	entry, ok := registry.Lookup(agentName)
 	if !ok {
 		return nil
 	}
@@ -1337,7 +1337,7 @@ func (m *model) ensureAgentCatalog(agentName string) {
 	if m.catalogAsked[agentName] {
 		return
 	}
-	entry, ok := agents.Lookup(agentName)
+	entry, ok := registry.Lookup(agentName)
 	if !ok {
 		return
 	}
@@ -1411,7 +1411,7 @@ func (m *model) setCatalogLoading(agentName string, loading bool) {
 }
 
 func localAgentCatalog(ctx context.Context, agentName string, isolate bool, configured map[string]agentspec.Agent, refresh bool) ([]*protocol.AgentModel, error) {
-	entry, ok := agents.Lookup(agentName)
+	entry, ok := registry.Lookup(agentName)
 	if !ok {
 		return nil, nil
 	}
@@ -1516,7 +1516,7 @@ func (m *model) isDraftACP(agentName string) bool {
 // modelEffortPermissionRow lays out Model, Effort, and Permission (including
 // YOLO) in a single aligned horizontal row.
 func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono ggui.TextStyle, isProfile bool) ggui.Widget {
-	entry, hasDriver := agents.Lookup(rowDraft.Agent)
+	entry, hasDriver := registry.Lookup(rowDraft.Agent)
 	modelFlag, okModel := entry.Driver.(agent.ModelFlag)
 	driverModel := okModel && modelFlag.ModelArgs("x") != nil
 	effortFlag, okEffort := entry.Driver.(agent.EffortFlag)

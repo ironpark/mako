@@ -9,7 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/session"
 )
@@ -63,8 +63,8 @@ type screenLivePoller struct {
 // when the agent does neither, and reports whether the poller reads the
 // reply, which makes the look-out a screen-live one.
 func screenPollerFactory(hub *liveHub, s *session.Session) (func(gen uint64) func(size func() int64) (bool, int64), bool) {
-	driver, hasLive := agents.As[agent.ScreenLive](s.Agent())
-	ghost, hasGhost := agents.As[agent.ScreenGhost](s.Agent())
+	driver, hasLive := agentreg.As[agent.ScreenLive](s.Agent())
+	ghost, hasGhost := agentreg.As[agent.ScreenGhost](s.Agent())
 	if !hasLive && !hasGhost {
 		return nil, false
 	}
@@ -78,7 +78,7 @@ func screenPollerFactory(hub *liveHub, s *session.Session) (func(gen uint64) fun
 		status, _ = driver.(agent.ScreenLiveStatus)
 		activity, _ = driver.(agent.ScreenLiveActivity)
 	}
-	logs, _ := agents.As[agent.Logs](s.Agent())
+	logs, _ := agentreg.As[agent.Logs](s.Agent())
 	return func(gen uint64) func(size func() int64) (bool, int64) {
 		p := &screenLivePoller{
 			hub:      hub,

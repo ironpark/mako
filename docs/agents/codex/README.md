@@ -61,7 +61,7 @@ flowchart TB
 
 ### 3.1 기능 프로빙 및 자동 폴백 (`prepareCodexAppServer`)
 데몬은 네이티브 `codex` 세션 시작 시 다음 조건을 모두 만족할 때만 App-Server 모드를 활성화하며, 하나라도 실패하면 원래 명령어 그대로 **Direct PTY 모드**로 안전하게 폴백합니다:
-1. `agents.Native("codex", cmd[0])` 통과 (사용자 커스텀 래퍼가 아님)
+1. `registry.Native("codex", cmd[0])` 통과 (사용자 커스텀 래퍼가 아님)
 2. `SplitRemoteLaunch`가 `SkipRemote == false` 반환
    - 비대화형 서브커맨드(`exec`, `review`, `mcp`, `app-server`, `fork`, `doctor` 등), 인터랙티브 피커(`--last`, `--all`, `--fork`, 인자 없는 `codex resume`), 이미 명시된 `--remote`는 자동으로 건너뜁니다.
 3. CLI 프로빙 캐시(`supportsCodexAppServer`):

@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/session"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -283,7 +283,7 @@ func (a *approvals) sessionOf(id string) (string, bool) {
 func (a *approvals) ask(ctx context.Context, s *session.Session, name string, ev agent.Event, seq int64) hookReply {
 	// The call reads as its kind does.
 	kind, canon, shown := "", agent.Fields(ev.Input), ev.Input
-	if tools, ok := agents.As[agent.Tools](name); ok {
+	if tools, ok := agentreg.As[agent.Tools](name); ok {
 		var read map[string]any
 		if kind, read = tools.Tool(ev.Tool, ev.Input); read != nil {
 			canon = read
@@ -291,7 +291,7 @@ func (a *approvals) ask(ctx context.Context, s *session.Session, name string, ev
 		}
 	}
 	var questions []*protocol.Question
-	answerer, _ := agents.As[agent.HookAnswers](name)
+	answerer, _ := agentreg.As[agent.HookAnswers](name)
 	if kind == protocol.ToolQuestion {
 		if questions = agent.Questions(canon); answerer == nil || len(questions) == 0 {
 			return hookReply{}
@@ -305,7 +305,7 @@ func (a *approvals) ask(ctx context.Context, s *session.Session, name string, ev
 		return hookReply{}
 	}
 	var options []*protocol.ApprovalOption
-	optioner, _ := agents.As[agent.ApprovalOptions](name)
+	optioner, _ := agentreg.As[agent.ApprovalOptions](name)
 	if optioner != nil && questions == nil {
 		options = optioner.Options(kind, ev)
 	}

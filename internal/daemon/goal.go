@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/session"
 	"github.com/ironpark/mako/internal/transport"
@@ -108,7 +108,7 @@ func (d *Daemon) codexGoalAction(ctx context.Context, s *session.Session, action
 }
 
 func (d *Daemon) commandGoalAction(ctx context.Context, s *session.Session, info *protocol.SessionInfo, action, objective string) (*protocol.SessionInfo, error) {
-	gc, ok := agents.As[agent.GoalCommands](info.GetAgent())
+	gc, ok := agentreg.As[agent.GoalCommands](info.GetAgent())
 	if !ok {
 		return nil, &protocol.CodedError{
 			Code:    protocol.CodeUnsupported,

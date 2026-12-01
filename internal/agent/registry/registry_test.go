@@ -1,4 +1,4 @@
-package agents
+package registry
 
 import (
 	"slices"
@@ -115,7 +115,7 @@ func TestACPLogLookupDoesNotPolluteLauncherRegistry(t *testing.T) {
 func TestBuiltinSpecMatchesDrivers(t *testing.T) {
 	drivers := All()
 	if len(spec.Builtin) != len(drivers) {
-		t.Fatalf("spec.Builtin has %d entries, want %d matching agents.All()", len(spec.Builtin), len(drivers))
+		t.Fatalf("spec.Builtin has %d entries, want %d matching registry.All()", len(spec.Builtin), len(drivers))
 	}
 	yoloCount := 0
 	for _, d := range drivers {

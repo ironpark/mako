@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/session"
 	"github.com/ironpark/mako/internal/transport"
@@ -573,7 +573,7 @@ done`
 
 func TestLastLoggedAssistantText(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "transcript_full.jsonl")
-	logs, ok := agents.As[agent.Logs]("agy")
+	logs, ok := agentreg.As[agent.Logs]("agy")
 	if !ok {
 		t.Fatal("agy driver missing Logs")
 	}

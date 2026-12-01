@@ -395,7 +395,7 @@ sequenceDiagram
 
 - AHP endpoint는 기본으로 꺼져 있다. 켜도 Unix 소켓(`0600`)과 loopback에서만 연다.
 - loopback WebSocket은 연결 토큰을 요구한다. 토큰은 설정 폴더에 `0600`으로 둔다. 브라우저 client를 위해 `Origin` 헤더를 허용 목록으로 확인한다. 이것은 다른 웹 페이지가 loopback 포트에 붙는 공격(DNS rebinding 등)을 막는다.
-- `dispatchAction`은 세션마다 속도 제한을 둔다 (지금 `agentui` 블록 이벤트의 속도 제한과 같은 방식).
+- `dispatchAction`은 세션마다 속도 제한을 둔다 (지금 `uiblock/agentstore` 블록 이벤트의 속도 제한과 같은 방식).
 - 상태 트리, 로그, 오류 메시지에 토큰과 자격 증명을 넣지 않는다 (AHP 권고와 같음).
 - AHP client가 보낸 프롬프트와 승인도 기존 front-end와 같은 정책 엔진과 감사 로그를 거친다.
 

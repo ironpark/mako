@@ -372,7 +372,7 @@ func (a Agent) ProfileNames() []string {
 }
 
 // Builtin holds the default command line for each known terminal agent.
-// Kept in sync with internal/agents.All() (enforced by tests in internal/agents).
+// Kept in sync with internal/agent/registry.All() (enforced by tests in internal/agent/registry).
 var Builtin = map[string][]string{
 	"claude":   {"claude"},
 	"codex":    {"codex"},
@@ -384,8 +384,8 @@ var Builtin = map[string][]string{
 }
 
 // BuiltinYoloFlags holds the known standalone YOLO CLI flags for each built-in
-// agent that supports YOLO mode. Kept in sync with internal/agents.All()
-// (enforced by tests in internal/agents).
+// agent that supports YOLO mode. Kept in sync with internal/agent/registry.All()
+// (enforced by tests in internal/agent/registry).
 var BuiltinYoloFlags = map[string][]string{
 	"claude":   {"--dangerously-skip-permissions"},
 	"codex":    {"--dangerously-bypass-approvals-and-sandbox", "--yolo"},

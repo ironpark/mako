@@ -13,23 +13,23 @@
 
 ## 1. 핵심 설계 원칙: Capability 기반 드라이버 모델
 
-Mako의 에이전트 추상화는 `internal/agent/agent.go`에 정의되어 있으며, 모든 등록 드라이버는 `internal/agents/agents.go`에 집약됩니다.
+Mako의 에이전트 추상화는 `internal/agent/agent.go`에 정의되어 있으며, 모든 등록 드라이버는 `internal/agent/registry/registry.go`에 집약됩니다.
 
 - **최소 필수 계약 (`agent.Driver`)**: 모든 에이전트가 반드시 구현해야 하는 메서드는 `Info() agent.Info` 하나뿐입니다(이름, 실행 바이너리 목록 `Programs`, 기본 명령어 `Command`, 설치 탐색 경로 `Dirs`, 아이콘/색상).
 - **선택적 능력 인터페이스 (Capability Interfaces)**: 나머지 기능(대화 ID 고정/재개, 훅, MCP 서버 주입, 로그 디코딩, 실시간 스트리밍, 서브에이전트 추적, 화면 감지, TUI 제어 등)은 개별 Go 인터페이스로 분리되어 있습니다.
-- **런타임 기능 조회 (`agents.As[T](name)`)**: 데몬과 세션 계층은 특정 에이전트 이름을 하드코딩하는 대신 `agents.As[agent.Hooks](name)`, `agents.As[agent.ScreenLive](name)`처럼 타입 단언으로 능력을 확인하고, 구현된 범위만큼 자동으로 기능을 활성화합니다.
+- **런타임 기능 조회 (`registry.As[T](name)`)**: 데몬과 세션 계층은 특정 에이전트 이름을 하드코딩하는 대신 `registry.As[agent.Hooks](name)`, `registry.As[agent.ScreenLive](name)`처럼 타입 단언으로 능력을 확인하고, 구현된 범위만큼 자동으로 기능을 활성화합니다.
 - **프로토콜 능력 비트 (`agent.Caps`)**: 클라이언트에 전달되는 `SessionInfo.Caps`는 드라이버가 구현한 핵심 인터페이스를 비트마스크로 요약합니다.
   - `CapChat` (`agent.Logs`)
   - `CapHooks` (`agent.Hooks`)
   - `CapSubAgents` (`agent.SubAgents`)
   - `CapAnswerKeys` (`agent.KeyedAnswers`)
-- **네이티브 실행 판별 (`agents.Native`)**: 사용자가 래퍼 스크립트 등을 지정해 실행 바이너리가 드라이버의 `Programs`와 다를 경우, 플래그 구조가 보장되지 않으므로 대화 ID 고정/재개나 Codex App-Server 전환 같은 네이티브 전용 동작을 안전하게 건너뜁니다.
+- **네이티브 실행 판별 (`registry.Native`)**: 사용자가 래퍼 스크립트 등을 지정해 실행 바이너리가 드라이버의 `Programs`와 다를 경우, 플래그 구조가 보장되지 않으므로 대화 ID 고정/재개나 Codex App-Server 전환 같은 네이티브 전용 동작을 안전하게 건너뜁니다.
 
 ---
 
 ## 2. 등록 에이전트별 Capability 매트릭스
 
-`internal/agents/agents.go`에 등록된 7개 드라이버의 인터페이스 구현 현황입니다.
+`internal/agent/registry/registry.go`에 등록된 7개 드라이버의 인터페이스 구현 현황입니다.
 
 | Capability / 통합 메커니즘 | `claude` | `codex` | `agy` | `pi` | `omp` | `omo` | `opencode` |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -196,5 +196,5 @@ sequenceDiagram
 1. `internal/agent/<name>/` 패키지를 생성하고 `agent.Driver`(`Info()`)를 구현합니다.
 2. `internal/agent.Flags`를 임베드해 `Launcher`/`Prompter`/`DirTaker`/`ModelFlag`를 구성하고, `Logs` + `Tools`를 구현해 Chat UI와 토큰 집계를 활성화합니다.
 3. 라이프사이클 훅(`Hooks`) 및 MCP 서버 주입(`Servers`)을 구현합니다. 훅 페이로드가 Claude Code 형식과 같으면 `agent.CommonHooks`를 임베드할 수 있습니다.
-4. `internal/agents/agents.go`의 `all` 슬라이스에 드라이버를 등록합니다.
+4. `internal/agent/registry/registry.go`의 `all` 슬라이스에 드라이버를 등록합니다.
 5. 필요 시 격리 홈(`internal/agentspec/isolate.go`) 및 내장 스킬 경로(`internal/skills/skills.go`)를 추가하고 단위 테스트를 작성합니다.

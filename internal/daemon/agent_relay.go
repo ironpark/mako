@@ -14,7 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/session"
@@ -453,7 +453,7 @@ func (d *Daemon) takeRelayedSpawn(ctx context.Context, req *protocol.RelaySpawnA
 	}
 	var prompter agent.Prompter
 	if !configured.IsACP() {
-		driver, ok := agents.ByProgram(configured.Command[0])
+		driver, ok := agentreg.ByProgram(configured.Command[0])
 		if !ok {
 			return nil, errors.New("this agent cannot receive Mako MCP tools")
 		}

@@ -268,7 +268,7 @@ func AddWorktree(ctx context.Context, h config.SSHHost, controlPath, repoDir, br
 	return repoRoot, wtPath, made, nil
 }
 
-// idAlphabet and idLen make a worktree's random ID as gitstat makes a
+// idAlphabet and idLen make a worktree's random ID as gitops makes a
 // local one's.
 const (
 	idAlphabet = "0123456789abcdefghijklmnopqrstuvwxyz"

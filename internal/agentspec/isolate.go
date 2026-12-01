@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/homefs"
 	"github.com/ironpark/mako/internal/skills"
 )
@@ -39,7 +39,7 @@ func IsolatedHomeDir(name string) (string, error) {
 // SupportsHomeIsolation reports whether agent name can have its settings and
 // conversation data isolated into Mako's own home directory.
 func SupportsHomeIsolation(name string) bool {
-	entry, ok := agents.Lookup(name)
+	entry, ok := registry.Lookup(name)
 	if !ok {
 		return false
 	}
@@ -68,7 +68,7 @@ func IsolatableAgents() []string {
 // AgentDataDir returns the agent's data directory when isolate is false (host
 // default) or true (Mako isolated home).
 func AgentDataDir(name string, isolate bool) (string, error) {
-	entry, ok := agents.Lookup(name)
+	entry, ok := registry.Lookup(name)
 	if !ok {
 		return "", fmt.Errorf("agent %q has no data directory", name)
 	}
@@ -178,7 +178,7 @@ func IsolatedHomeEnv(name string, existing map[string]string) (map[string]string
 	if !SupportsHomeIsolation(name) {
 		return nil, nil
 	}
-	entry, _ := agents.Lookup(name)
+	entry, _ := registry.Lookup(name)
 	place := entry.Driver.(agent.Logs).Place()
 	iso, err := IsolatedHomeDir(name)
 	if err != nil {
@@ -267,7 +267,7 @@ func SandboxHomeEnv(name string) (map[string]string, string, error) {
 	if name == "agy" {
 		return map[string]string{"HOME": dir}, dir, nil
 	}
-	entry, _ := agents.Lookup(name)
+	entry, _ := registry.Lookup(name)
 	env := map[string]string{entry.Driver.(agent.Logs).Place().RootEnv: dir}
 	if name == "opencode" {
 		// OpenCode keeps its settings, and what it remembers between

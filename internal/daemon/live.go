@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/homefs"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/session"
@@ -860,7 +860,7 @@ func (d *Daemon) removeLiveToken(session string) {
 // load mako's mod, when its version loads mods, with what its posts go to
 // and carry.
 func (d *Daemon) withLive(ctx context.Context, l *agent.Launch, agentName, id string) {
-	live, ok := agents.As[agent.LiveReplies](agentName)
+	live, ok := agentreg.As[agent.LiveReplies](agentName)
 	if !ok || d.liveSocket == "" || len(l.Command) == 0 {
 		return
 	}

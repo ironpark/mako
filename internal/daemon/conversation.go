@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/protocol"
@@ -341,7 +341,7 @@ func (d *Daemon) refreshActivity(s *session.Session) {
 		if activity.Goal != nil {
 			goal := proto.CloneOf(activity.Goal)
 			if goal.GetStatus() == protocol.GoalActive {
-				if _, ok := agents.As[agent.GoalCommands](info.GetAgent()); ok {
+				if _, ok := agentreg.As[agent.GoalCommands](info.GetAgent()); ok {
 					goal.CanEdit = true
 					goal.CanClear = true
 				}

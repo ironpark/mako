@@ -17,7 +17,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/codex"
-	"github.com/ironpark/mako/internal/agents"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gitops"
@@ -194,7 +194,7 @@ func (d *Daemon) loadSessions(dir string) error {
 			if acp.IsLogPath(entry.TranscriptPath) || entry.ACPSessionID != "" || agentspec.IsACP(entry.Info.GetAgent(), d.agents()) {
 				entry.Info.Caps = acp.Caps
 			} else {
-				entry.Info.Caps = agents.Caps(entry.Info.GetAgent())
+				entry.Info.Caps = agentreg.Caps(entry.Info.GetAgent())
 			}
 		}
 		saved.Sessions[id] = entry
@@ -814,7 +814,7 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	d.seedDynamicModels(s)
 	if codexBridge != nil {
 		d.attachCodexBridge(s, codexBridge)
-	} else if fmr, ok := agents.As[agent.FastModeReader](req.GetAgent()); ok {
+	} else if fmr, ok := agentreg.As[agent.FastModeReader](req.GetAgent()); ok {
 		if fast, ok := fmr.InitialFastMode(launch.Launch); ok {
 			s.ReportFastMode(fast)
 			s.Report(&protocol.Usage{FastMode: proto.Bool(fast)})
@@ -912,10 +912,10 @@ func (d *Daemon) endStart(id string) {
 // is the conversations other sessions hold.
 func (d *Daemon) conversationFor(ctx context.Context, req *protocol.OpenSession, launch *agentspec.Launch, previous savedSession, existed bool, claimed map[string]bool) (string, string, error) {
 	conversationID, transcriptPath := previous.Info.GetConversationId(), previous.TranscriptPath
-	var entry agents.Entry
+	var entry agentreg.Entry
 	ok := len(launch.Command) > 0
 	if ok {
-		entry, ok = agents.Native(req.GetAgent(), launch.Command[0])
+		entry, ok = agentreg.Native(req.GetAgent(), launch.Command[0])
 	}
 	driver := entry.Driver
 	native, launches := driver.(agent.Launcher)
@@ -1228,7 +1228,7 @@ func resumable(info *protocol.SessionInfo) bool {
 	if len(info.GetCommand()) == 0 {
 		return false
 	}
-	entry, ok := agents.Native(info.GetAgent(), info.GetCommand()[0])
+	entry, ok := agentreg.Native(info.GetAgent(), info.GetCommand()[0])
 	_, launches := entry.Driver.(agent.Launcher)
 	_, logs := entry.Driver.(agent.Logs)
 	return ok && launches && logs

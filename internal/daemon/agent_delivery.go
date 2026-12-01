@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/session"
 )
@@ -104,7 +104,7 @@ func (d *Daemon) deliverNativeMessage(peer *agentPeer, batch []agentMessage) boo
 	if convID == "" {
 		return false
 	}
-	deliverer, ok := agents.As[agent.MessageDeliverer](info.GetAgent())
+	deliverer, ok := agentreg.As[agent.MessageDeliverer](info.GetAgent())
 	if !ok {
 		return false
 	}

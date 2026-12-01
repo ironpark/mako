@@ -1872,7 +1872,7 @@ func joinSeparator(prev, curr string, cols int) string {
 
 	// Break right after a dot in a filename or qualified symbol
 	// ("agent-cli." + "sock", "mcp_config." + "json", "pi." + "registerMcpServer",
-	// "SubAgentHooks." + "IsSubAgent", "agents." + "As[T]").
+	// "SubAgentHooks." + "IsSubAgent", "registry." + "As[T]").
 	if lastPrev == '.' && isASCIIIdentRune(beforeLast) {
 		if firstCurr >= 'a' && firstCurr <= 'z' {
 			return ""

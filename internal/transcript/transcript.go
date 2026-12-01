@@ -21,7 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/homefs"
 	"github.com/ironpark/mako/internal/protocol"
 	"google.golang.org/protobuf/proto"
@@ -452,7 +452,7 @@ func Upgrade(chat *protocol.Chat) {
 // anyTools is the tools of the first agent that knows the tool name, and
 // what the tool does.
 func anyTools(name string) (agent.Tools, string) {
-	for _, d := range agents.All() {
+	for _, d := range registry.All() {
 		if t, ok := d.(agent.Tools); ok {
 			if kind, _ := t.Tool(name, nil); kind != "" {
 				return t, kind

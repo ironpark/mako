@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/protocol"
 	"google.golang.org/protobuf/proto"
 )
@@ -20,13 +20,13 @@ import (
 // nothing.
 func controls(name string) *protocol.AgentControls {
 	var c protocol.AgentControls
-	if m, ok := agents.As[agent.Modes](name); ok {
+	if m, ok := registry.As[agent.Modes](name); ok {
 		c.Modes = m.Modes()
 	}
-	if m, ok := agents.As[agent.Models](name); ok {
+	if m, ok := registry.As[agent.Models](name); ok {
 		c.Models, c.Efforts = m.Models(), m.Efforts()
 	}
-	if _, ok := agents.As[agent.FastMode](name); ok {
+	if _, ok := registry.As[agent.FastMode](name); ok {
 		c.FastMode = true
 	}
 	if len(c.Modes)+len(c.Models)+len(c.Efforts) == 0 && !c.FastMode {
@@ -168,7 +168,7 @@ func (s *Session) ReportFastMode(enabled bool) {
 // ConfigureFastMode toggles fast mode on a running session using the agent's
 // slash command when its driver implements agent.FastMode.
 func (s *Session) ConfigureFastMode(enabled bool) error {
-	fm, ok := agents.As[agent.FastMode](s.spec.Agent)
+	fm, ok := registry.As[agent.FastMode](s.spec.Agent)
 	if !ok {
 		return errors.New("the agent does not support fast mode")
 	}
@@ -179,7 +179,7 @@ func (s *Session) ConfigureFastMode(enabled bool) error {
 	if err := s.Send(cmd, []byte{'\r'}); err != nil {
 		return err
 	}
-	if m, ok := agents.As[agent.Models](s.spec.Agent); ok {
+	if m, ok := registry.As[agent.Models](s.spec.Agent); ok {
 		if err := s.confirm(m); err != nil {
 			return err
 		}
@@ -200,7 +200,7 @@ func (s *Session) Configure(mode, model, effort string) error {
 			return err
 		}
 	}
-	m, _ := agents.As[agent.Models](s.spec.Agent)
+	m, _ := registry.As[agent.Models](s.spec.Agent)
 	set := func(value string, allowed func(string) bool, command func(agent.Models, string) string) error {
 		if value == "" {
 			return nil
@@ -233,7 +233,7 @@ func (s *Session) Configure(mode, model, effort string) error {
 // setMode presses the agent's mode key, back at its prompt, until its
 // screen names mode, once round its modes at most.
 func (s *Session) setMode(mode string) error {
-	m, _ := agents.As[agent.Modes](s.spec.Agent)
+	m, _ := registry.As[agent.Modes](s.spec.Agent)
 	s.recall()
 	for range len(m.Modes()) + 2 {
 		screen, seen, ok := s.recallScreen()

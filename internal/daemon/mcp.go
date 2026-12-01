@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/mcp"
@@ -65,7 +65,7 @@ func (d *Daemon) resolveExternalServers(ctx context.Context, picks *[]string) []
 func (d *Daemon) withContextServers(ctx context.Context, launch *agentspec.Launch, session, parent string) func() {
 	var takes agent.Servers
 	if len(launch.Command) > 0 {
-		driver, _ := agents.ByProgram(launch.Command[0])
+		driver, _ := agentreg.ByProgram(launch.Command[0])
 		takes, _ = driver.Driver.(agent.Servers)
 	}
 	if takes == nil {

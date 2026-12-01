@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gitops"
@@ -308,7 +308,7 @@ func codexSandboxSockForSpec(box *sandbox.Spec) string {
 
 // isNative reports whether program runs agent name's own CLI.
 func isNative(name, program string) bool {
-	_, ok := agents.Native(name, program)
+	_, ok := agentreg.Native(name, program)
 	return ok
 }
 
