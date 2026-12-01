@@ -14,7 +14,7 @@ and this document describes how the messages are used.
 | Stream | a connection to a request | IVNP destination port `4243` (`/mako/3`), one stream per request |
 | Access | the socket's file mode: this user alone | keys, one way: framed control stream on IVNP destination port `4244` |
 | Frames | length-prefixed protobuf `Envelope`s | the same, the larger compressed |
-| Pushed state | `watch` → `changed` | `NodeState` compressed with zstd on the control stream (`4244`) |
+| Pushed state | `watch` → `changed` | `NodeState` compressed with zstd on dedicated state streams on port `4245` |
 
 ## Contents
 
@@ -1436,7 +1436,7 @@ mesh upgrades together across major transport breaks:
   and the state between daemons.
 - **libp2p to IVNP.** Daemons moved from `go-libp2p` (`peer.key`, `/p2p/`
   multiaddrs, manual relays) to `gosuda.org/ivnp` (`ivnp.key`, `.b32.i2p`
-  identities, destination ports `4243`/`4244`, automatic overlay routing and
+  identities, destination ports `4243`/`4244`/`4245`, automatic overlay routing and
   cross-network roaming). The protobuf schema (`proto/mako/v2`) remains
   wire-compatible; legacy `/p2p/` peer entries and `p2p.relays` are ignored
   with a startup warning.
@@ -1482,7 +1482,8 @@ Within version 2, the protocol changes by addition, as protobuf allows:
 | A device's claim | 30 s after its stream ends |
 | Approval watch | 15 s after the last `list_sessions` with `approvals` |
 | Introductions on IVNP | 10 s |
-| A control frame on destination port `4244` (trust, state, access) | 1 MiB |
+| A control frame on destination port `4244` (trust, access, keepalive) | 16 KiB |
+| A pushed state payload on destination port `4245` | 8 MiB |
 | Access requests waiting | 32, each note 500 bytes |
 | An SSH key's certificate | 30 days, renewed a week before |
 | A peer's sessions | taken as current for 20 s after its state |

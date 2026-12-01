@@ -716,30 +716,286 @@ func TestStartP2PClosesOwnerCloserOnNewFailure(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = ln.Close() })
 
+	connAccepted := make(chan struct{})
 	connClosed := make(chan struct{})
 	go func() {
 		conn, err := ln.Accept()
 		if err != nil {
 			return
 		}
+		close(connAccepted)
 		defer conn.Close()
 		_ = agent.ServeAgent(kr, conn)
 		close(connClosed)
 	}()
 
+	// Pre-create a regular file where p2p.New creates its "ivnp" persistence
+	// directory so HostPort() and LoadSigner() succeed and p2p.New fails
+	// deterministically after connecting to the SSH agent.
+	if err := os.WriteFile(filepath.Join(dir, "ivnp"), []byte("not-a-dir"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	t.Setenv("SSH_AUTH_SOCK", sock)
 	cfg := config.Default()
 	cfg.SSHKey = pubPath
-	cfg.P2P.Listen = "not-an-ip:4243" // passes HostPort() and LoadSigner(), then fails inside p2p.New
+	cfg.P2P.Listen = "127.0.0.1:0"
+	lanDisabled := false
+	cfg.P2P.LAN = &lanDisabled
 	d := New(cfg, slog.New(slog.DiscardHandler))
-	d.lanOnly = true
 
 	if err := d.startP2P(t.Context(), dir); err == nil {
-		t.Fatal("expected startP2P to fail with invalid listen host")
+		t.Fatal("expected startP2P to fail when ivnp persistence dir is a regular file")
+	}
+	select {
+	case <-connAccepted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("startP2P failed before LoadSigner connected to the SSH agent")
 	}
 	select {
 	case <-connClosed:
 	case <-time.After(2 * time.Second):
 		t.Fatal("SSH agent connection leaked when p2p.New failed")
 	}
+}
+
+func TestVerifiedPairHint(t *testing.T) {
+	tests := []struct {
+		name      string
+		peerAddr  string
+		codeAddrs []string
+		want      string
+	}{
+		{
+			name:      "verified loopback peerAddr accepted",
+			peerAddr:  "127.0.0.1:4243",
+			codeAddrs: []string{"192.168.1.10:4243"},
+			want:      "127.0.0.1:4243",
+		},
+		{
+			name:     "verified ipv6 loopback peerAddr accepted",
+			peerAddr: "[::1]:4243",
+			want:     "[::1]:4243",
+		},
+		{
+			name:     "verified private peerAddr accepted",
+			peerAddr: " 192.168.1.25:4243 ",
+			want:     "192.168.1.25:4243",
+		},
+		{
+			name:      "invalid peerAddr falls back to first private codeAddr",
+			peerAddr:  "ivnp_net",
+			codeAddrs: []string{"127.0.0.1:4243", "169.254.169.254:80", "8.8.8.8:4243", "evil.example:4243", "192.168.1.50:4243"},
+			want:      "192.168.1.50:4243",
+		},
+		{
+			name:      "cgnat codeAddr accepted",
+			peerAddr:  "",
+			codeAddrs: []string{"100.64.10.2:4243"},
+			want:      "100.64.10.2:4243",
+		},
+		{
+			name:      "ula ipv6 codeAddr accepted",
+			peerAddr:  "",
+			codeAddrs: []string{"[fd00::1234]:4243"},
+			want:      "[fd00::1234]:4243",
+		},
+		{
+			name:      "rejects loopback link-local public hostname and invalid ports in codeAddrs",
+			peerAddr:  "8.8.8.8:4243",
+			codeAddrs: []string{"127.0.0.1:4243", "[::1]:4243", "169.254.169.254:80", "[fe80::1]:4243", "[fe80::1%en0]:4243", "1.1.1.1:4243", "[2606:4700::1]:4243", "evil.example:4243", "localhost:4243", "0.0.0.0:4243", "224.0.0.1:4243", "192.168.1.5:0", "192.168.1.5:70000"},
+			want:      "",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := verifiedPairHint(tc.peerAddr, tc.codeAddrs); got != tc.want {
+				t.Fatalf("verifiedPairHint(%q, %v) = %q, want %q", tc.peerAddr, tc.codeAddrs, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestLinkStaticRespectsRelayedOnly(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	var dials atomic.Int32
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			dials.Add(1)
+			_ = conn.Close()
+		}
+	}()
+
+	d := meshDaemonWith(t, "relayed", func(cfg *config.Config) {
+		cfg.P2P.RelayedOnly = true
+	})
+
+	fakePeer := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.b32.i2p"
+	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	defer cancel()
+	_, _ = d.linkStatic(ctx, fakePeer+"@"+ln.Addr().String())
+	if got := dials.Load(); got != 0 {
+		t.Fatalf("linkStatic dialed pinned hint %d times in relayed_only mode, want 0", got)
+	}
+
+	if _, err := d.linkStatic(ctx, ln.Addr().String()); err == nil {
+		t.Fatal("expected raw host:port linkStatic to fail in relayed_only mode")
+	}
+	if got := dials.Load(); got != 0 {
+		t.Fatalf("linkStatic dialed raw host:port %d times in relayed_only mode, want 0", got)
+	}
+}
+
+func TestKeepAddrUpdatesHintAndCurrentStaticPeer(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("MAKO_HOME", home)
+
+	peerID := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.b32.i2p"
+	cfg := config.Default()
+	cfg.Peers = []string{peerID}
+	if err := config.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	d := New(cfg, slog.New(slog.DiscardHandler))
+	d.ctx = t.Context()
+
+	updated := peerID + "@192.168.1.42:4243"
+	d.keepAddr(updated)
+
+	if got := d.currentStaticPeer(peerID, ""); got != updated {
+		t.Fatalf("currentStaticPeer = %q, want %q", got, updated)
+	}
+	if peers := d.config().Peers; len(peers) != 1 || peers[0] != updated {
+		t.Fatalf("in-memory Peers = %v, want [%s]", peers, updated)
+	}
+	saved, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(saved.Peers) != 1 || saved.Peers[0] != updated {
+		t.Fatalf("saved Peers = %v, want [%s]", saved.Peers, updated)
+	}
+}
+
+func TestTrustDemotionCancelsAndBlocksStalePrivateState(t *testing.T) {
+	t.Run("onPeer cancels in-flight private worker on Trusts revocation", func(t *testing.T) {
+		cfg := config.Default()
+		cfg.NodeID = "local-node"
+		cfg.Name = "local"
+		d := New(cfg, slog.New(slog.DiscardHandler))
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		d.ctx = ctx
+		defer d.stateSenders.closeAndWait()
+
+		addSession(t, d, "secret-session")
+
+		pid := p2p.PeerID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.b32.i2p")
+		trustedPeer := p2p.Peer{ID: pid, Node: "remote-node", Name: "remote", Trusts: true, TrustedBy: true}
+		demotedPeer := p2p.Peer{ID: pid, Node: "remote-node", Name: "remote", Trusts: false, TrustedBy: true}
+
+		firstStarted := make(chan struct{})
+		firstCanceled := make(chan struct{})
+		nextPayloads := make(chan []byte, 4)
+		var calls atomic.Int32
+
+		d.stateSenders.sendFn = func(sctx context.Context, p p2p.Peer, data []byte) {
+			if calls.Add(1) == 1 {
+				close(firstStarted)
+				<-sctx.Done()
+				close(firstCanceled)
+				return
+			}
+			nextPayloads <- slices.Clone(data)
+		}
+
+		d.stateSenders.enqueue(ctx, trustedPeer, []byte("private-payload"), nil)
+		<-firstStarted
+
+		// Revoking Trusts while TrustedBy stays true must cancel the in-flight
+		// private send immediately and send only public state thereafter.
+		d.onPeer(demotedPeer)
+
+		select {
+		case <-firstCanceled:
+		case <-time.After(2 * time.Second):
+			t.Fatal("onPeer with Trusts:false did not cancel in-flight private state send")
+		}
+
+		var got []byte
+		select {
+		case got = <-nextPayloads:
+		case <-time.After(2 * time.Second):
+			t.Fatal("expected downgraded public state payload after demotion")
+		}
+		raw, err := protocol.Decompress(got)
+		if err != nil {
+			t.Fatalf("decompress downgraded state: %v", err)
+		}
+		st := &protocol.NodeState{}
+		if err := proto.Unmarshal(raw, st); err != nil {
+			t.Fatalf("unmarshal downgraded state: %v", err)
+		}
+		if len(st.GetSessions()) != 0 || st.GetWorkspace() != nil {
+			t.Fatalf("downgraded state leaked private data: sessions=%d workspace=%v", len(st.GetSessions()), st.GetWorkspace() != nil)
+		}
+	})
+
+	t.Run("sendStatePayload aborts stale private send after live trust revocation", func(t *testing.T) {
+		server := meshDaemon(t, "server")
+		laptop := meshDaemon(t, "laptop", p2pAddr(server))
+		letIn(t, server, laptop)
+		letIn(t, laptop, server)
+
+		var stalePeer p2p.Peer
+		waitFor(t, "mutual trust on server", func() bool {
+			p, ok := server.p2p.Peer(laptop.peerID())
+			if ok && p.Trusts && p.TrustedBy {
+				stalePeer = p
+				return true
+			}
+			return false
+		})
+
+		if _, err := server.p2p.Keys().Remove(laptop.keyPrint); err != nil {
+			t.Fatal(err)
+		}
+		server.p2p.Reconsider()
+
+		waitFor(t, "server to revoke laptop trust", func() bool {
+			cur, ok := server.p2p.Peer(laptop.peerID())
+			return ok && !cur.Trusts && cur.TrustedBy
+		})
+
+		// Attempt to deliver a private payload using the stale peer snapshot
+		// captured before revocation; sendStatePayload must re-check live trust
+		// and refuse to send it.
+		leaked := &protocol.NodeState{
+			Node: server.Self(),
+			Sessions: []*protocol.SessionInfo{
+				{Id: "leaked-after-revoke", NodeId: server.config().NodeID, State: protocol.StateRunning},
+			},
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		server.sendStatePayload(ctx, stalePeer, marshalState(leaked))
+
+		// Give any erroneous async delivery a moment to land, then confirm
+		// laptop never learned the revoked session.
+		time.Sleep(150 * time.Millisecond)
+		fromLaptop := dialDaemon(t, laptop)
+		if lists(ctx, fromLaptop, "leaked-after-revoke") {
+			t.Fatal("sendStatePayload delivered private state after live trust revocation")
+		}
+	})
 }

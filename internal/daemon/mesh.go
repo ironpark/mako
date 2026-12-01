@@ -212,6 +212,9 @@ func (d *Daemon) onPeer(p p2p.Peer) {
 	if p.Trusts {
 		d.access.drop(p.Node)
 	}
+	if !p.Trusts || !p.TrustedBy {
+		d.stateSenders.drop(p.ID.String())
+	}
 	dropped := !p.TrustedBy && d.remote.drop(p.Node)
 	d.changes.fire(true, dropped)
 	routes := d.routing()
@@ -624,8 +627,16 @@ func (d *Daemon) enqueueState(ctx context.Context, p p2p.Peer, shared, full, pub
 	d.stateSenders.enqueue(ctx, p, statePayload(p, shared, full, public), d.sendStatePayload)
 }
 
-// sendStatePayload sends p the preselected state payload.
+// sendStatePayload sends p the preselected state payload after re-verifying
+// that the peer's live trust state has not been demoted since enqueue.
 func (d *Daemon) sendStatePayload(ctx context.Context, p p2p.Peer, data []byte) {
+	if d.p2p == nil {
+		return
+	}
+	cur, ok := d.p2p.Peer(p.ID.String())
+	if !ok || (p.Trusts && !cur.Trusts) || (p.TrustedBy && !cur.TrustedBy) {
+		return
+	}
 	if err := d.p2p.SendState(ctx, p.ID, data); err != nil && ctx.Err() == nil {
 		d.log.Debug("state send failed", "node", p.Name, "err", err)
 	}
