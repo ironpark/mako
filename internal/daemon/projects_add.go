@@ -3,8 +3,6 @@ package daemon
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -14,10 +12,25 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/gitstat"
-	"github.com/ironpark/mako/internal/mcp"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/workspace"
 )
+
+// expandHome expands a leading ~, ~/, or ~\ to the user's home directory.
+func expandHome(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			if p == "~" {
+				return home
+			}
+			rest := p[2:]
+			if strings.HasPrefix(p, `~\`) {
+				rest = filepath.FromSlash(strings.ReplaceAll(rest, `\`, "/"))
+			}
+			return filepath.Join(home, rest)
+		}
+	}
+	return p
+}
 
 // agentProjectSummary describes a workspace project returned by `mako-project list`.
 type agentProjectSummary struct {
@@ -152,7 +165,7 @@ func (d *Daemon) addProjectFromCLI(ctx context.Context, callerCwd, target, name,
 			}
 			parent = dirs[0]
 		}
-		parent = mcp.ExpandHome(parent)
+		parent = expandHome(parent)
 		if !filepath.IsAbs(parent) {
 			if callerCwd != "" {
 				parent = filepath.Join(callerCwd, parent)
@@ -172,7 +185,7 @@ func (d *Daemon) addProjectFromCLI(ctx context.Context, callerCwd, target, name,
 		absPath, owner, remote = res.Path, res.Owner, res.Remote
 		cloned = !res.AlreadyExisted
 	} else {
-		p := mcp.ExpandHome(target)
+		p := expandHome(target)
 		if !filepath.IsAbs(p) {
 			if callerCwd != "" {
 				p = filepath.Join(callerCwd, p)
@@ -203,159 +216,31 @@ func (d *Daemon) addProjectFromCLI(ctx context.Context, callerCwd, target, name,
 // registerWorkspaceProject adds (nodeID, absPath) to the daemon's workspace CRDT
 // and triggers workspaceChanged so GUI windows, peers, and plugins update live.
 func (d *Daemon) registerWorkspaceProject(absPath, customName, owner, remote, spaceRef string) (agentProjectAddResult, error) {
-	nodeID := d.config().NodeID
-	cleanTarget := cleanPath(absPath)
-	locKey := workspace.LocationKey(nodeID, absPath)
-	mark := &protocol.HLC{WallTime: 1}
-
-	st := d.workspace.get(false).GetState()
-
-	// Resolve optional target space by ID or case-insensitive name.
-	var targetSpaceID string
-	if spaceRef != "" {
-		for _, sp := range workspace.Spaces(st) {
-			if sp.GetId() == spaceRef || strings.EqualFold(sp.GetName().GetValue(), spaceRef) {
-				targetSpaceID = sp.GetId()
-				break
-			}
-		}
-		if targetSpaceID == "" {
-			return agentProjectAddResult{}, fmt.Errorf("unknown space %q", spaceRef)
-		}
+	plan, err := workspace.PlanProjectAdd(d.workspace.get(false).GetState(), workspace.ProjectAddOptions{
+		NodeID:               d.config().NodeID,
+		Path:                 absPath,
+		CustomName:           customName,
+		Owner:                owner,
+		Remote:               remote,
+		SpaceRef:             spaceRef,
+		AllowEmptyLegacyNode: true,
+		CleanPath:            cleanPath,
+	})
+	if err != nil {
+		return agentProjectAddResult{}, err
 	}
-
-	delta := &protocol.WorkspaceState{}
-	var projectID, displayName string
-	var alreadyExisted bool
-
-	// 1. Check if this exact location already belongs to a visible project.
-	for _, p := range workspace.Projects(st) {
-		for _, r := range workspace.Roots(p) {
-			for _, key := range workspace.Members(r.GetLocations()) {
-				n, path, ok := workspace.SplitLocation(key)
-				if ok && (n == nodeID || n == "") && cleanPath(path) == cleanTarget {
-					projectID = p.GetId()
-					displayName = cmp.Or(p.GetName().GetValue(), filepath.Base(absPath))
-					alreadyExisted = true
-					break
-				}
-			}
-			if alreadyExisted {
-				break
-			}
-		}
-		if alreadyExisted {
-			break
-		}
-	}
-
-	// 2. If not already listed by path, join a unique project root sharing the same git remote.
-	if !alreadyExisted && remote != "" {
-		var matchProj *protocol.ProjectEntry
-		var matchRoot *protocol.ProjectRootEntry
-		claims := 0
-		for _, p := range workspace.Projects(st) {
-			for _, r := range workspace.Roots(p) {
-				if strings.EqualFold(r.GetRemote().GetValue(), remote) {
-					claims++
-					if !p.GetNoJoin().GetValue() {
-						matchProj, matchRoot = p, r
-					}
-				}
-			}
-		}
-		if claims == 1 && matchProj != nil && matchRoot != nil {
-			projectID = matchProj.GetId()
-			displayName = cmp.Or(matchProj.GetName().GetValue(), filepath.Base(absPath))
-			rootDelta := &protocol.ProjectRootEntry{
-				Id: matchRoot.GetId(),
-				Locations: map[string]*protocol.ElementMeta{
-					locKey: {AddedAt: mark},
-				},
-			}
-			if matchRoot.GetOwner().GetValue() == "" && owner != "" {
-				rootDelta.Owner = &protocol.StringReg{Value: owner}
-			}
-			delta.Projects = map[string]*protocol.ProjectEntry{
-				projectID: {
-					Id:    projectID,
-					Roots: map[string]*protocol.ProjectRootEntry{matchRoot.GetId(): rootDelta},
-				},
-			}
-		}
-	}
-
-	// 3. Otherwise create a brand new project entry.
-	if !alreadyExisted && projectID == "" {
-		if remote != "" {
-			candidate := "repo:" + remote
-			if _, taken := st.GetProjects()[candidate]; !taken {
-				projectID = candidate
-			}
-		}
-		if projectID == "" {
-			var b [6]byte
-			_, _ = rand.Read(b[:])
-			projectID = "p" + hex.EncodeToString(b[:])
-		}
-		rootID := cmp.Or(remote, locKey)
-		rootEntry := &protocol.ProjectRootEntry{
-			Id:        rootID,
-			CreatedAt: mark,
-			Locations: map[string]*protocol.ElementMeta{
-				locKey: {AddedAt: mark},
-			},
-		}
-		if remote != "" {
-			rootEntry.Remote = &protocol.StringReg{Value: remote}
-		}
-		if owner != "" {
-			rootEntry.Owner = &protocol.StringReg{Value: owner}
-		}
-		projEntry := &protocol.ProjectEntry{
-			Id:        projectID,
-			CreatedAt: mark,
-			Roots:     map[string]*protocol.ProjectRootEntry{rootID: rootEntry},
-		}
-		if customName != "" {
-			projEntry.Name = &protocol.StringReg{Value: customName}
-		}
-		delta.Projects = map[string]*protocol.ProjectEntry{projectID: projEntry}
-		displayName = cmp.Or(customName, filepath.Base(absPath))
-	} else if alreadyExisted && customName != "" {
-		delta.Projects = map[string]*protocol.ProjectEntry{
-			projectID: {
-				Id:   projectID,
-				Name: &protocol.StringReg{Value: customName},
-			},
-		}
-		displayName = customName
-	}
-
-	if targetSpaceID != "" {
-		delta.Spaces = map[string]*protocol.SpaceEntry{
-			targetSpaceID: {
-				Id: targetSpaceID,
-				Projects: map[string]*protocol.ElementMeta{
-					projectID: {AddedAt: mark},
-				},
-			},
-		}
-	}
-
-	if len(delta.Projects) > 0 || len(delta.Spaces) > 0 {
-		if d.workspace.edit(delta) {
+	if plan.Delta != nil {
+		if d.workspace.edit(plan.Delta) {
 			d.workspaceChanged()
 		}
 	}
-
 	return agentProjectAddResult{
-		ID:             projectID,
-		Name:           displayName,
+		ID:             plan.ProjectID,
+		Name:           plan.DisplayName,
 		Path:           absPath,
 		Remote:         remote,
 		Owner:          owner,
-		SpaceID:        targetSpaceID,
-		AlreadyExisted: alreadyExisted,
+		SpaceID:        plan.SpaceID,
+		AlreadyExisted: plan.AlreadyExisted,
 	}, nil
 }

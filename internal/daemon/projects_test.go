@@ -230,3 +230,43 @@ func TestSessionLaunchPreTrustsProjectAndSubprojectDirs(t *testing.T) {
 		}
 	}
 }
+
+func TestRegisterWorkspaceProjectSymlinkDedupAndRemoteJoin(t *testing.T) {
+	cfg := &config.Config{NodeID: "node-local"}
+	d := New(cfg, slog.New(slog.DiscardHandler))
+	d.dir = t.TempDir()
+	d.ctx = t.Context()
+	d.workspace.load(d.dir, cfg.NodeID)
+
+	base := t.TempDir()
+	realDir := filepath.Join(base, "repo")
+	if err := os.Mkdir(realDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkDir := filepath.Join(base, "repo-link")
+	if err := os.Symlink(realDir, linkDir); err != nil {
+		t.Fatal(err)
+	}
+
+	first, err := d.registerWorkspaceProject(realDir, "My Repo", "github.com/acme", "github.com/acme/repo", "")
+	if err != nil {
+		t.Fatalf("first register: %v", err)
+	}
+	if first.AlreadyExisted || first.ID != "repo:github.com/acme/repo" || first.Name != "My Repo" {
+		t.Fatalf("first = %+v", first)
+	}
+
+	// Re-adding via symlink must deduplicate to the same project.
+	dup, err := d.registerWorkspaceProject(linkDir, "", "github.com/acme", "github.com/acme/repo", "")
+	if err != nil {
+		t.Fatalf("dup register: %v", err)
+	}
+	if !dup.AlreadyExisted || dup.ID != first.ID {
+		t.Fatalf("dup = %+v, want AlreadyExisted=true ID=%q", dup, first.ID)
+	}
+
+	// Unknown space must fail before mutating the workspace.
+	if _, err := d.registerWorkspaceProject(filepath.Join(base, "other"), "", "", "", "no-such-space"); err == nil {
+		t.Fatal("expected error for unknown space")
+	}
+}
