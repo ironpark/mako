@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agent/agy"
 	"github.com/ironpark/mako/internal/agents"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/policy"
@@ -469,10 +468,10 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 	if msg.Kind == statusArg {
 		if line, ok := agents.As[agent.StatusLine](name); ok {
 			u := line.Status(msg.Input)
-			// agy's statusLine reports cycle_mode ("auto", "accept-edits", "plan")
-			// even when --dangerously-skip-permissions is active for the session.
+			// Some agents' statusLine reports cycle_mode ("auto", "accept-edits", "plan")
+			// even when a YOLO CLI flag is active for the session.
 			// Surface "bypassPermissions" unless the session is explicitly in plan mode.
-			if name == "agy" && agy.HasYoloFlag(s.Command()) {
+			if detector, ok := agents.As[agent.YoloArgsDetector](name); ok && detector.HasYoloFlag(s.Command()) {
 				mode := u.GetPermissionMode()
 				if mode != "plan" && (mode != "" || s.Reported().GetPermissionMode() != "plan") {
 					if u == nil {

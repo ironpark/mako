@@ -15,7 +15,12 @@ type Agent struct {
 	agent.Flags
 }
 
-var _ agent.SignInDiagnoser = (*Agent)(nil)
+var (
+	_ agent.SignInDiagnoser  = (*Agent)(nil)
+	_ agent.SharedMCPConfig  = (*Agent)(nil)
+	_ agent.SidecarInstaller = (*Agent)(nil)
+	_ agent.YoloArgsDetector = (*Agent)(nil)
+)
 
 // New is the agy driver. agy picks a new conversation's ID itself.
 func New() *Agent {

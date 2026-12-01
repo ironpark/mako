@@ -37,6 +37,11 @@ func (*Agent) WithPermission(l *agent.Launch, mode string) {
 	}
 }
 
+// HasYoloFlag implements agent.YoloArgsDetector for agy.
+func (*Agent) HasYoloFlag(args []string) bool {
+	return HasYoloFlag(args)
+}
+
 // HasYoloFlag reports whether cmd enables --dangerously-skip-permissions as a CLI flag.
 func HasYoloFlag(cmd []string) bool {
 	a := New()

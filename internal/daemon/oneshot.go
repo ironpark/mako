@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agent/codex"
 	"github.com/ironpark/mako/internal/agents"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/protocol"
@@ -213,8 +212,8 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 		}
 		defer removeTemp()
 		box, tempDir = spec, spec.Temp
-		if agentName == "codex" {
-			launch.Command = codex.WithoutOwnSandboxTopLevel(launch.Command)
+		if cleaner, ok := agents.As[agent.SandboxArgCleaner](agentName); ok {
+			launch.Command = cleaner.WithoutOwnSandboxTopLevel(launch.Command)
 		}
 	} else {
 		runDir, err := d.runDir()

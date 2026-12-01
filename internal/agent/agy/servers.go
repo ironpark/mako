@@ -29,6 +29,10 @@ func mcpConfigFile(env map[string]string) (string, error) {
 	return filepath.Join(home, ".gemini", "config", "mcp_config.json"), err
 }
 
+// SharesMCPConfig implements agent.SharedMCPConfig for agy, whose global
+// mcp_config.json is shared across all concurrent sessions.
+func (*Agent) SharesMCPConfig() bool { return true }
+
 // WithServers merges servers into agy's mcp_config.json and passes per-session
 // built-in MCP credentials through l.Env.
 func (*Agent) WithServers(l *agent.Launch, servers []agent.Server, _, _ string) (func(), error) {
