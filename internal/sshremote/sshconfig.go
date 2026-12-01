@@ -135,7 +135,7 @@ func collectConfigHosts(cfg *ssh_config.Config, baseDir string, seen map[string]
 				}
 			}
 			if includeVal != "" {
-				for _, pat := range strings.Fields(includeVal) {
+				for pat := range strings.FieldsSeq(includeVal) {
 					pat = expandIncludePath(pat, baseDir)
 					matches, _ := filepath.Glob(pat)
 					slices.Sort(matches)

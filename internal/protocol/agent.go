@@ -543,7 +543,7 @@ func (u *Usage) Merge(r *Usage) {
 		u.PermissionMode = r.GetPermissionMode()
 	}
 	if u.FastMode == nil && r != nil && r.FastMode != nil {
-		u.FastMode = proto.Bool(*r.FastMode)
+		u.FastMode = new(*r.FastMode)
 	}
 	if r.GetCostUsd() > 0 {
 		u.CostUsd = r.GetCostUsd()
@@ -582,7 +582,7 @@ func (u *Usage) Apply(r *Usage) {
 		u.PermissionMode = r.GetPermissionMode()
 	}
 	if r.FastMode != nil {
-		u.FastMode = proto.Bool(*r.FastMode)
+		u.FastMode = new(*r.FastMode)
 	}
 	if r.GetCostUsd() > 0 {
 		u.CostUsd = r.GetCostUsd()

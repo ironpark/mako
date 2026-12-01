@@ -248,8 +248,8 @@ func resolvePluginModule(src map[string]string, name string) (actualName, code s
 	if code, ok := src[clean]; ok {
 		return clean, code, true
 	}
-	if strings.HasSuffix(clean, ".js") {
-		tsName := strings.TrimSuffix(clean, ".js") + ".ts"
+	if before, ok0 := strings.CutSuffix(clean, ".js"); ok0 {
+		tsName := before + ".ts"
 		if code, ok := src[tsName]; ok {
 			return tsName, code, true
 		}

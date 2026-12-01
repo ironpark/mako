@@ -902,8 +902,7 @@ func TestMonitorDaemonTunnelForwardsSecretsWatch(t *testing.T) {
 	defer d.approvals.holdSecrets()()
 
 	entry := &sshEntry{host: config.SSHHost{ID: "h1", Name: "Remote", Host: "remote.example"}, nodeID: "ssh:h1"}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	errCh := make(chan error, 1)
 	go func() { errCh <- d.ssh.monitorDaemonTunnel(ctx, entry, &sshremote.DaemonTunnel{LocalSock: sock}) }()
 	for name, ch := range map[string]chan flags{"listing": listed, "watch": watched} {

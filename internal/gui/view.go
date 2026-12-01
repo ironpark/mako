@@ -319,7 +319,7 @@ func (m *model) keepProjectFolder(node, dir, targetSpaceID string) {
 	if dir == "" {
 		return
 	}
-	r := keptProject{fileRoot: fileRoot{Node: node, Path: dir}}
+	r := keptProject{Node: node, Path: dir}
 	m.Prefs.Update(func(p prefs) prefs {
 		if !slices.ContainsFunc(p.Projects, func(o keptProject) bool { return o.fileRoot == r.fileRoot }) {
 			p.Projects = append(slices.Clone(p.Projects), r)

@@ -234,9 +234,7 @@ func TestResolvePerServerConcurrency(t *testing.T) {
 
 	var wg sync.WaitGroup
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			got := r.ResolveOnly(t.Context(), map[string]mcp.Server{
 				"srv-b":  {},
 				"static": {Command: &mcp.Command{Path: "/bin/s", Args: []string{"x"}, Env: map[string]string{"E": "1"}}},
@@ -249,7 +247,7 @@ func TestResolvePerServerConcurrency(t *testing.T) {
 			got[0].Env["K"] = "mut"
 			got[1].Args[0] = "mut"
 			got[1].Env["E"] = "mut"
-		}()
+		})
 	}
 	wg.Wait()
 	<-turnA

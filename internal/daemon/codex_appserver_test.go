@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/codex"
@@ -708,19 +707,17 @@ func TestCodexLiveAppServerSmoke(t *testing.T) {
 	d.dir = runRoot
 
 	launch := agentspec.Launch{
-		Launch: agent.Launch{
-			Command: []string{
-				program,
-				"-c", `model_reasoning_effort="low"`,
-				"--model", models[0].ID,
-				"--dangerously-bypass-approvals-and-sandbox",
-				"--add-dir", projDir,
-				"--no-daemon",
-				"--",
-				"-fix-me",
-			},
-			Env: map[string]string{"CODEX_HOME": tmpHome},
+		Command: []string{
+			program,
+			"-c", `model_reasoning_effort="low"`,
+			"--model", models[0].ID,
+			"--dangerously-bypass-approvals-and-sandbox",
+			"--add-dir", projDir,
+			"--no-daemon",
+			"--",
+			"-fix-me",
 		},
+		Env: map[string]string{"CODEX_HOME": tmpHome},
 	}
 	var convID, transcriptPath string
 	b, stop := d.prepareCodexAppServer(t.Context(), "smoke-1", projDir, &launch, nil, &convID, &transcriptPath)
@@ -2177,7 +2174,7 @@ func TestCodexBridgeFastModeEndToEnd(t *testing.T) {
 			return d.handleConfigureAgent(t.Context(), st, env)
 		}, protocol.TypeConfigureAgent, &protocol.ConfigureAgent{
 			SessionId: s.ID(),
-			FastMode:  proto.Bool(true),
+			FastMode:  new(true),
 		})
 		if err := <-done; err == nil || !strings.Contains(err.Error(), "does not support fast mode") {
 			t.Fatalf("expected unsupported fast mode error, got %v", err)
@@ -2203,7 +2200,7 @@ func TestCodexBridgeFastModeEndToEnd(t *testing.T) {
 			return d.handleConfigureAgent(t.Context(), st, env)
 		}, protocol.TypeConfigureAgent, &protocol.ConfigureAgent{
 			SessionId: s.ID(),
-			FastMode:  proto.Bool(true),
+			FastMode:  new(true),
 		})
 		env, err := st.Recv()
 		if err != nil || env.Type() != protocol.TypeSessionInfo {
@@ -2220,7 +2217,7 @@ func TestCodexBridgeFastModeEndToEnd(t *testing.T) {
 			return d.handleConfigureAgent(t.Context(), st, env)
 		}, protocol.TypeConfigureAgent, &protocol.ConfigureAgent{
 			SessionId: s.ID(),
-			FastMode:  proto.Bool(false),
+			FastMode:  new(false),
 		})
 		env, err = st.Recv()
 		if err != nil || env.Type() != protocol.TypeSessionInfo {
@@ -2297,7 +2294,7 @@ func TestCodexBridgeFastModeEndToEnd(t *testing.T) {
 			return d.handleConfigureAgent(t.Context(), st, env)
 		}, protocol.TypeConfigureAgent, &protocol.ConfigureAgent{
 			SessionId: s.ID(),
-			FastMode:  proto.Bool(true),
+			FastMode:  new(true),
 		})
 		env, err := st.Recv()
 		if err != nil || env.Type() != protocol.TypeSessionInfo {
@@ -2318,7 +2315,7 @@ func TestCodexBridgeFastModeEndToEnd(t *testing.T) {
 			return d.handleConfigureAgent(t.Context(), st, env)
 		}, protocol.TypeConfigureAgent, &protocol.ConfigureAgent{
 			SessionId: s.ID(),
-			FastMode:  proto.Bool(false),
+			FastMode:  new(false),
 		})
 		env, err = st.Recv()
 		if err != nil || env.Type() != protocol.TypeSessionInfo {

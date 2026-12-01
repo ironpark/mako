@@ -598,7 +598,7 @@ const maxBranchPRPages = 3
 func (g *github) fetchBranchPRs(ctx context.Context, head string) ([]item, error) {
 	var all []item
 	var after any
-	for page := 0; page < maxBranchPRPages; page++ {
+	for range maxBranchPRPages {
 		var data struct {
 			Repository struct {
 				PRs nodes[item] `json:"pullRequests"`

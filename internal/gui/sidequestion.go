@@ -218,8 +218,8 @@ func (m *model) dismissSideQuestion(id string) {
 	if wasLoading {
 		sq.entries.Update(func(prev []sideChatEntry) []sideChatEntry {
 			next := slices.Clone(prev)
-			for i := len(next) - 1; i >= 0; i-- {
-				if next[i].Loading {
+			for i, n := range slices.Backward(next) {
+				if n.Loading {
 					next = slices.Delete(next, i, i+1)
 				}
 			}
@@ -575,8 +575,8 @@ func sideChatPanel(m *model, id string, state *chatState) ggui.Widget {
 					sq.loading.Set(false)
 					sq.entries.Update(func(prev []sideChatEntry) []sideChatEntry {
 						next := slices.Clone(prev)
-						for i := len(next) - 1; i >= 0; i-- {
-							if next[i].Loading {
+						for i, n := range slices.Backward(next) {
+							if n.Loading {
 								next = slices.Delete(next, i, i+1)
 							}
 						}

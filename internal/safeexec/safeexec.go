@@ -61,8 +61,7 @@ func Preflight(cmd *exec.Cmd) error {
 func CheckDir(dir string) error {
 	fi, err := os.Stat(dir)
 	if err != nil {
-		var pe *os.PathError
-		if errors.As(err, &pe) {
+		if pe, ok := errors.AsType[*os.PathError](err); ok {
 			return &os.PathError{Op: "chdir", Path: dir, Err: pe.Err}
 		}
 		return &os.PathError{Op: "chdir", Path: dir, Err: err}
@@ -121,8 +120,7 @@ func IsStartError(err error) bool {
 	if err == nil {
 		return false
 	}
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
+	if _, ok := errors.AsType[*exec.ExitError](err); ok {
 		return false
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

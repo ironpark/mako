@@ -133,7 +133,7 @@ func StartDaemonTunnel(ctx context.Context, h config.SSHHost, makodPath, control
 		return nil, fmt.Errorf("start remote makod: %s", CleanSSHError(stderr.String(), err))
 	}
 	var remoteSock string
-	for _, line := range strings.Split(stdout.String(), "\n") {
+	for line := range strings.SplitSeq(stdout.String(), "\n") {
 		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "SOCK="); ok {
 			remoteSock = strings.TrimSpace(v)
 			break

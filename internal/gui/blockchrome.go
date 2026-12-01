@@ -2,6 +2,7 @@ package gui
 
 import (
 	"image/color"
+	"slices"
 	"strings"
 	"time"
 
@@ -143,9 +144,9 @@ func (m *model) collapseNearestCollapsible(blockID string) {
 		return
 	}
 	path := doc.PathTo(func(n *layoutdoc.Node) bool { return n.ID == blockID })
-	for i := len(path) - 1; i >= 0; i-- {
-		if path[i].Collapsible {
-			m.nodeState(path[i]).open.Update(func(open bool) bool { return !open })
+	for _, p := range slices.Backward(path) {
+		if p.Collapsible {
+			m.nodeState(p).open.Update(func(open bool) bool { return !open })
 			return
 		}
 	}

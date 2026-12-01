@@ -817,7 +817,7 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	} else if fmr, ok := agentreg.As[agent.FastModeReader](req.GetAgent()); ok {
 		if fast, ok := fmr.InitialFastMode(launch.Launch); ok {
 			s.ReportFastMode(fast)
-			s.Report(&protocol.Usage{FastMode: proto.Bool(fast)})
+			s.Report(&protocol.Usage{FastMode: new(fast)})
 		}
 	}
 	if peer := d.projectAgents.activate(s); peer != nil {

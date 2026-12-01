@@ -72,7 +72,7 @@ func windowProbe(t *testing.T, main func(*model) ggui.Widget, change func(*model
 // window with mako-gui -render-dir before and after a change.
 func drawn(p *ggui.Probe) string {
 	var b strings.Builder
-	for _, line := range strings.Split(p.Semantics().String(), "\n") {
+	for line := range strings.SplitSeq(p.Semantics().String(), "\n") {
 		if strings.TrimSpace(line) == `menu "Context menu" collapsed` {
 			continue
 		}

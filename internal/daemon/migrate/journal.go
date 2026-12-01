@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/pkg/fsutil"
@@ -215,8 +216,8 @@ func (j *journal) rollback() error {
 		return nil
 	}
 	var errs []error
-	for i := len(j.entries) - 1; i >= 0; i-- {
-		e := j.entries[i]
+	for _, e := range slices.Backward(j.entries) {
+
 		switch e.kind {
 		case journalSnapshotFile:
 			if !e.existed {

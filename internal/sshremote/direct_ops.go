@@ -82,7 +82,7 @@ fi`, remotePathPrelude, ShellQuote(target), shellExpandRemotePath("_p", `"$HOME"
 
 func parseListDirOutput(raw, fallbackPath string) *protocol.Dir {
 	dir := &protocol.Dir{Path: fallbackPath}
-	for _, line := range strings.Split(raw, "\n") {
+	for line := range strings.SplitSeq(raw, "\n") {
 		line = strings.TrimRight(line, "\r")
 		if p, ok := strings.CutPrefix(line, "PATH="); ok {
 			dir.Path = p
@@ -351,7 +351,7 @@ fi`, remotePathPrelude, ShellQuote(root), shellExpandRemotePath("_r", `"$HOME"`)
 			return nil, err
 		}
 		res := &protocol.SearchResult{}
-		for _, line := range strings.Split(string(out), "\n") {
+		for line := range strings.SplitSeq(string(out), "\n") {
 			line = strings.TrimSpace(line)
 			if line == "" {
 				continue
@@ -387,7 +387,7 @@ fi | head -n 1001`, remotePathPrelude, ShellQuote(root), shellExpandRemotePath("
 
 func parseSearchMatches(raw string) *protocol.SearchResult {
 	res := &protocol.SearchResult{}
-	for _, line := range strings.Split(raw, "\n") {
+	for line := range strings.SplitSeq(raw, "\n") {
 		if line == "" {
 			continue
 		}
@@ -459,7 +459,7 @@ printf 'ROOT=%%s\nBRANCH=%%s\nURL=%%s\nHEAD=%%s\n' "$_r" "$_b" "$_u" "$_h"`, rem
 	}
 	var head RemoteGitHead
 	var originURL string
-	for _, line := range strings.Split(string(out), "\n") {
+	for line := range strings.SplitSeq(string(out), "\n") {
 		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
 		if !ok {
 			continue
@@ -519,7 +519,7 @@ func ParseGitStatusOutput(raw string) *protocol.GitChanges {
 	}
 	nums := map[string]statNum{}
 
-	for _, line := range strings.Split(raw, "\n") {
+	for line := range strings.SplitSeq(raw, "\n") {
 		line = strings.TrimRight(line, "\r")
 		switch line {
 		case "NOT_REPO=1":
@@ -686,7 +686,7 @@ func ParseUnifiedDiff(filePath, raw string) *protocol.Diff {
 	d := &protocol.Diff{Path: filePath}
 	var oldLine, newLine int64
 	inHunk := false
-	for _, line := range strings.Split(raw, "\n") {
+	for line := range strings.SplitSeq(raw, "\n") {
 		if strings.HasPrefix(line, "Binary files ") || line == "GIT binary patch" {
 			d.Binary = true
 			d.Lines = nil
@@ -760,7 +760,7 @@ git -C "$_r" --no-optional-locks log -n %d --format='%%H%%x1f%%P%%x1f%%an%%x1f%%
 		return nil, err
 	}
 	hist := &protocol.GitHistory{}
-	for _, line := range strings.Split(string(out), "\n") {
+	for line := range strings.SplitSeq(string(out), "\n") {
 		line = strings.TrimRight(line, "\r")
 		if cur, ok := strings.CutPrefix(line, "CUR="); ok {
 			hist.Current = cur
@@ -785,7 +785,7 @@ git -C "$_r" --no-optional-locks log -n %d --format='%%H%%x1f%%P%%x1f%%an%%x1f%%
 		}
 		var refs []string
 		if parts[5] != "" {
-			for _, ref := range strings.Split(parts[5], ",") {
+			for ref := range strings.SplitSeq(parts[5], ",") {
 				ref = strings.TrimSpace(ref)
 				ref = strings.TrimPrefix(ref, "HEAD -> ")
 				if ref != "" && ref != "HEAD" {
@@ -844,7 +844,7 @@ git -C "$_r" --no-optional-locks diff-tree --root --no-commit-id --name-status -
 			info.Body = strings.TrimSpace(parts[6])
 		}
 	}
-	for _, line := range strings.Split(filesPart, "\n") {
+	for line := range strings.SplitSeq(filesPart, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue

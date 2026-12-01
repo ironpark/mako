@@ -164,7 +164,7 @@ func ParsePath(d string) ([]Segment, error) {
 			return nil, fmt.Errorf("command %c expects %d numbers", cmd, n)
 		}
 		var args [7]float64
-		for k := 0; k < n; k++ {
+		for k := range n {
 			if tokens[i+k].isCmd {
 				return nil, fmt.Errorf("command %c expects %d numbers", cmd, n)
 			}
@@ -553,7 +553,7 @@ func eyeOutlinePoints(cx, cy, scale, margin float64) []Point {
 	hh := (EyeH*scale)/2 + margin
 	straight := hh - hw
 	pts := make([]Point, 0, 23)
-	for k := 0; k < 16; k++ {
+	for k := range 16 {
 		a := float64(k) / 16.0 * math.Pi * 2
 		x := math.Cos(a) * hw
 		sa := math.Sin(a)
@@ -584,7 +584,7 @@ func drawnEyeOutlinePoints(cx, cy, scale, margin float64) []Point {
 		m := 1 - t
 		x := m*m*x0 + 2*m*t*cx + t*t*x1
 		y := (m*m+t*t)*yb + 2*m*t*yc
-		for k := 0; k < 8; k++ {
+		for k := range 8 {
 			a := float64(k) / 8.0 * math.Pi * 2
 			pts = append(pts, Point{x + math.Cos(a)*r, y + math.Sin(a)*r})
 		}

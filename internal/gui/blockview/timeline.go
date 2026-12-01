@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image/color"
 	"math"
+	"slices"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
@@ -503,9 +504,9 @@ func (t *pluginTimelineWidget) hitTestSpan(pt ggui.Point) string {
 	if !t.rect.Contains(pt) {
 		return ""
 	}
-	for i := len(t.hits) - 1; i >= 0; i-- {
-		if t.hits[i].rect.Contains(pt) {
-			return t.hits[i].id
+	for _, v := range slices.Backward(t.hits) {
+		if v.rect.Contains(pt) {
+			return v.id
 		}
 	}
 	return ""

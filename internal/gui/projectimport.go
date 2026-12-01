@@ -427,7 +427,7 @@ func (m *model) importGitReposIn(node string, repos []discoveredRepo, targetSpac
 	m.Prefs.Update(func(p prefs) prefs {
 		next := slices.Clone(p.Projects)
 		for _, r := range repos {
-			kp := keptProject{fileRoot: fileRoot{Node: node, Path: r.Path}, Owner: r.Owner, Remote: r.Remote}
+			kp := keptProject{Node: node, Path: r.Path, Owner: r.Owner, Remote: r.Remote}
 			idx := slices.IndexFunc(next, func(o keptProject) bool { return o.fileRoot == kp.fileRoot })
 			if idx >= 0 {
 				if next[idx].Owner == "" && kp.Owner != "" {
@@ -757,9 +757,7 @@ func scanRemoteGitRepos(ctx context.Context, c *client.Client, remoteID, root st
 		close(jobs)
 		workers := min(remoteScanWorkers, len(frontier))
 		for range workers {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				for t := range jobs {
 					children, _ := handleDir(t)
 					if len(children) > 0 {
@@ -768,7 +766,7 @@ func scanRemoteGitRepos(ctx context.Context, c *client.Client, remoteID, root st
 						nextMu.Unlock()
 					}
 				}
-			}()
+			})
 		}
 		wg.Wait()
 		frontier = next
@@ -1029,7 +1027,7 @@ func importProjectsForm(m *model) ggui.Widget {
 						widget.Text(ownerLabel).Size(11.5).Color(skin.Muted).NoWrap(),
 					).Gap(4).Align(widget.AlignCenter))
 				}
-				kp := keptProject{fileRoot: fileRoot{Node: node, Path: repo.Path}, Owner: repo.Owner, Remote: repo.Remote}
+				kp := keptProject{Node: node, Path: repo.Path, Owner: repo.Owner, Remote: repo.Remote}
 				if res := plan.resolve(node, kp); res.SpaceIdx > 0 && res.SpaceIdx != plan.targetSpaceIdx {
 					if sp, ok := plan.set.spaceOf(res.SpaceIdx); ok {
 						rowCells = append(rowCells, widget.Box(widget.Row(

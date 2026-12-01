@@ -9,7 +9,6 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/protocol"
-	"google.golang.org/protobuf/proto"
 )
 
 // Claude logs a conversation in its project's folder, a record a message,
@@ -222,7 +221,7 @@ func (u *usage) Count(line []byte, total *protocol.Usage) {
 			total.Effort = r.Effort
 		}
 		if s := strings.TrimSpace(r.Message.Usage.Speed); s != "" {
-			total.FastMode = proto.Bool(strings.EqualFold(s, "fast"))
+			total.FastMode = new(strings.EqualFold(s, "fast"))
 		}
 	}
 	if r.Message.ID != "" && !u.seen.Add(r.Message.ID) {

@@ -27,7 +27,7 @@ func TestPluginCanvasOpsSemanticsHitTestPanAndZoom(t *testing.T) {
 		Change:       true,
 		CanvasCommands: []*protocol.UiCanvasCommand{
 			{Op: "roundRect", X: 24, Y: 24, W: 120, H: 60, R: 8, FillTone: "surfaceAlt", StrokeTone: "accent", StrokeWidth: 2, Alpha: proto.Float64(1), HitId: "box-1"},
-			{Op: "circle", X: 240, Y: 60, R: 24, FillTone: "success", StrokeTone: "border", Alpha: proto.Float64(0.9), HitId: "circ-1"},
+			{Op: "circle", X: 240, Y: 60, R: 24, FillTone: "success", StrokeTone: "border", Alpha: new(0.9), HitId: "circ-1"},
 			{Op: "line", X1: 144, Y1: 54, X2: 216, Y2: 60, StrokeTone: "muted", StrokeWidth: 2, Alpha: proto.Float64(1)},
 			{Op: "bezier", X1: 84, Y1: 84, Cx1: 120, Cy1: 140, Cx2: 200, Cy2: 140, X2: 240, Y2: 84, StrokeTone: "warning", StrokeWidth: 2, Alpha: proto.Float64(1)},
 			{Op: "text", X: 40, Y: 48, Text: "Worker", Size: 13, Tone: "ink", Alpha: proto.Float64(1)},
@@ -172,13 +172,13 @@ func TestPluginCanvasExplicitAlphaZero(t *testing.T) {
 	if got := canvasCmdAlpha(&protocol.UiCanvasCommand{Op: "roundRect", Alpha: proto.Float64(0)}); got != 0.0 {
 		t.Fatalf("canvasCmdAlpha(0) = %v, want 0.0", got)
 	}
-	if got := canvasCmdAlpha(&protocol.UiCanvasCommand{Op: "roundRect", Alpha: proto.Float64(0.35)}); got != 0.35 {
+	if got := canvasCmdAlpha(&protocol.UiCanvasCommand{Op: "roundRect", Alpha: new(0.35)}); got != 0.35 {
 		t.Fatalf("canvasCmdAlpha(0.35) = %v, want 0.35", got)
 	}
-	if got := canvasCmdAlpha(&protocol.UiCanvasCommand{Op: "roundRect", Alpha: proto.Float64(1.5)}); got != 1.0 {
+	if got := canvasCmdAlpha(&protocol.UiCanvasCommand{Op: "roundRect", Alpha: new(1.5)}); got != 1.0 {
 		t.Fatalf("canvasCmdAlpha(1.5) = %v, want 1.0", got)
 	}
-	if got := canvasCmdAlpha(&protocol.UiCanvasCommand{Op: "roundRect", Alpha: proto.Float64(-0.2)}); got != 0.0 {
+	if got := canvasCmdAlpha(&protocol.UiCanvasCommand{Op: "roundRect", Alpha: new(-0.2)}); got != 0.0 {
 		t.Fatalf("canvasCmdAlpha(-0.2) = %v, want 0.0", got)
 	}
 

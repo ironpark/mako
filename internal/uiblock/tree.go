@@ -24,7 +24,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/protocol"
-	"google.golang.org/protobuf/proto"
 )
 
 // The UI vocabulary's kinds.
@@ -1543,7 +1542,7 @@ func (r *treeReader) canvas(j *jsNode, n *protocol.UiNode, id string) error {
 			Cx2:         cmd.Cx2,
 			Cy2:         cmd.Cy2,
 			StrokeWidth: cmd.StrokeWidth,
-			Alpha:       proto.Float64(alpha),
+			Alpha:       new(alpha),
 			Text:        cmd.Text,
 			Icon:        cmd.Icon,
 			Size:        size,

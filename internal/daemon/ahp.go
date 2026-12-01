@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -95,10 +96,8 @@ func (d *Daemon) ahpDenyPorts() []int {
 		if err != nil || port < 1 || port > 65535 {
 			return
 		}
-		for _, p := range ports {
-			if p == port {
-				return
-			}
+		if slices.Contains(ports, port) {
+			return
 		}
 		ports = append(ports, port)
 	}

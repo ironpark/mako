@@ -145,8 +145,7 @@ func runMakodHelper(t *testing.T, env makodEnv, args []string, closeStdin bool) 
 
 	err = cmd.Run()
 	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 			return outBuf.String(), errBuf.String(), exitErr.ExitCode()
 		}
 		t.Fatalf("run helper %v: %v (stderr=%q)", args, err, errBuf.String())

@@ -528,7 +528,7 @@ func expandBraces(s string, limit int) []string {
 	if closeIdx < 0 {
 		clean := strings.NewReplacer("{", "", "}", "").Replace(s)
 		var out []string
-		for _, p := range strings.Split(clean, ",") {
+		for p := range strings.SplitSeq(clean, ",") {
 			if len(out) >= limit {
 				break
 			}

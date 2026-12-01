@@ -40,9 +40,7 @@ func TestHostCloseClosesSSHAgentSocket(t *testing.T) {
 
 	var wg sync.WaitGroup
 	connClosed := make(chan struct{}, 2)
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for {
 			c, err := ln.Accept()
 			if err != nil {
@@ -56,7 +54,7 @@ func TestHostCloseClosesSSHAgentSocket(t *testing.T) {
 				_ = c.Close()
 			}(c)
 		}
-	}()
+	})
 
 	t.Setenv("SSH_AUTH_SOCK", sockPath)
 	pubPath := filepath.Join(t.TempDir(), "id_ed25519.pub")

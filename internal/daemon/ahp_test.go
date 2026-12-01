@@ -768,8 +768,8 @@ func TestAHPServeEndToEndActionsAndOrdering(t *testing.T) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		// CancelTurn sends SendPrompt{Keys: []byte{0x1b}} -> emits HostEvent_Prompt with empty text.
-		for i := len(h.ring) - 1; i >= 0; i-- {
-			if p := h.ring[i].GetPrompt(); p != nil && p.GetText() == "" {
+		for _, v := range slices.Backward(h.ring) {
+			if p := v.GetPrompt(); p != nil && p.GetText() == "" {
 				return true
 			}
 		}

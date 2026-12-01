@@ -33,8 +33,8 @@ func resolveMakoGitModule(name string) (actualName string, code string, err erro
 	clean := strings.TrimPrefix(name, "./")
 	clean = strings.TrimPrefix(clean, "/")
 	candidates := []string{clean}
-	if strings.HasSuffix(clean, ".js") {
-		base := strings.TrimSuffix(clean, ".js")
+	if before, ok := strings.CutSuffix(clean, ".js"); ok {
+		base := before
 		candidates = []string{base + ".ts", clean}
 	} else if !strings.HasSuffix(clean, ".ts") {
 		candidates = []string{clean + ".ts", clean + ".js", clean}

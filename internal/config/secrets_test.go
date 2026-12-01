@@ -171,7 +171,7 @@ func TestHeldSecretConsumerCommandLine(t *testing.T) {
 		{[]string{"gh"}, []string{"--x", "", "it's"}, `gh --x '' 'it'\''s'`},
 		{[]string{"gh"}, []string{"mcp\n    reads:   NOTHING", "a\tb", "x\u202ey"}, `gh "mcp\n    reads:   NOTHING" "a\tb" "x\u202ey"`},
 	} {
-		h := HeldSecretConsumer{Consumer: secretref.Consumer{Command: c.command, Args: c.args}}
+		h := HeldSecretConsumer{Command: c.command, Args: c.args}
 		got := h.CommandLine()
 		if got != c.want {
 			t.Errorf("%q %q shown as %s, want %s", c.command, c.args, got, c.want)

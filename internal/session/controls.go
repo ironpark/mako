@@ -9,7 +9,6 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/protocol"
-	"google.golang.org/protobuf/proto"
 )
 
 // What of an agent a front-end may set, at its prompt, as the user would:
@@ -185,7 +184,7 @@ func (s *Session) ConfigureFastMode(enabled bool) error {
 		}
 	}
 	s.ReportFastMode(enabled)
-	s.Report(&protocol.Usage{FastMode: proto.Bool(enabled)})
+	s.Report(&protocol.Usage{FastMode: new(enabled)})
 	return nil
 }
 

@@ -2,6 +2,7 @@ package agy
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -542,8 +543,8 @@ func normalizeStatusLabel(line string) string {
 	if t == "" {
 		return ""
 	}
-	if strings.HasSuffix(t, "...") {
-		t = strings.TrimSuffix(t, "...") + "…"
+	if before, ok := strings.CutSuffix(t, "..."); ok {
+		t = before + "…"
 	}
 	if utf8.RuneCountInString(t) > 120 {
 		runes := []rune(t)
@@ -871,10 +872,8 @@ func looksLikeComposerBody(lines []string) bool {
 	if len(lines) == 0 {
 		return true
 	}
-	for _, l := range lines {
-		if isComposerLine(l) {
-			return true
-		}
+	if slices.ContainsFunc(lines, isComposerLine) {
+		return true
 	}
 	// Allow blank composer box.
 	for _, l := range lines {
@@ -1376,16 +1375,16 @@ func consumeBoxTable(lines []string, start int) int {
 func splitBoxTableCells(line string) []string {
 	t := strings.TrimSpace(line)
 	// Strip leading border glyph ("│" or "┃").
-	if strings.HasPrefix(t, "│") {
-		t = strings.TrimPrefix(t, "│")
-	} else if strings.HasPrefix(t, "┃") {
-		t = strings.TrimPrefix(t, "┃")
+	if after, ok := strings.CutPrefix(t, "│"); ok {
+		t = after
+	} else if after, ok := strings.CutPrefix(t, "┃"); ok {
+		t = after
 	}
 	// Strip trailing border glyph if present (may be missing on a mid-stream line).
-	if strings.HasSuffix(t, "│") {
-		t = strings.TrimSuffix(t, "│")
-	} else if strings.HasSuffix(t, "┃") {
-		t = strings.TrimSuffix(t, "┃")
+	if before, ok := strings.CutSuffix(t, "│"); ok {
+		t = before
+	} else if before, ok := strings.CutSuffix(t, "┃"); ok {
+		t = before
 	}
 	// Split on either "│" or "┃".
 	var cells []string
@@ -1630,16 +1629,17 @@ func joinTableCellParts(parts []string) string {
 	if len(parts) == 0 {
 		return ""
 	}
-	res := parts[0]
+	var res strings.Builder
+	res.WriteString(parts[0])
 	for i := 1; i < len(parts); i++ {
 		prev := parts[i-1]
 		curr := parts[i]
 		// Inside narrow table cells, column width is bounded by the cell itself.
 		cellCols := max(displayWidth(prev), 12)
 		sep := joinSeparator(prev, curr, cellCols)
-		res += sep + curr
+		res.WriteString(sep + curr)
 	}
-	return res
+	return res.String()
 }
 
 func escapeTableCell(s string) string {
@@ -2203,7 +2203,7 @@ func normalizeForCompare(s string) string {
 			t = strings.TrimSpace(body)
 		}
 		runes := []rune(t)
-		for i := 0; i < len(runes); i++ {
+		for i := range runes {
 			r := runes[i]
 			// Unescape markdown backslash escapes (e.g. "\_" -> "_", "\<" -> "<").
 			if r == '\\' && i+1 < len(runes) {

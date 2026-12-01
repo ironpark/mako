@@ -853,8 +853,7 @@ func isCodexGoalUnsupportedError(err error) bool {
 	if codex.IsMethodNotFound(err) {
 		return true
 	}
-	var rpcErr *codex.RPCError
-	if errors.As(err, &rpcErr) {
+	if rpcErr, ok := errors.AsType[*codex.RPCError](err); ok {
 		msg := strings.ToLower(rpcErr.Message)
 		return strings.Contains(msg, "unknown method") || strings.Contains(msg, "method not found") || strings.Contains(msg, "unsupported")
 	}
@@ -1003,7 +1002,7 @@ func (b *codexBridge) setFastMode(ctx context.Context, s *session.Session, enabl
 
 	if s != nil {
 		s.ReportFastMode(enabled)
-		s.Report(&protocol.Usage{FastMode: proto.Bool(enabled)})
+		s.Report(&protocol.Usage{FastMode: new(enabled)})
 	}
 	return nil
 }
@@ -1262,7 +1261,7 @@ func (d *Daemon) restartManagedCodexServer(ctx context.Context, cfg codexServerL
 	if cfgRes, err := started.client.ConfigRead(bootCtx); err == nil {
 		initFastMode = codex.IsFastServiceTier(cfgRes.Config.ServiceTier)
 		if cfgRes.Config.ServiceTier != "" {
-			initUsage.FastMode = proto.Bool(initFastMode)
+			initUsage.FastMode = new(initFastMode)
 		}
 	}
 
@@ -1293,10 +1292,10 @@ func (d *Daemon) restartManagedCodexServer(ctx context.Context, cfg codexServerL
 			applyThreadMetadata(initUsage, res.Model, res.ReasoningEffort, res.ApprovalPolicy, res.Sandbox)
 			if res.ServiceTier != "" {
 				initFastMode = codex.IsFastServiceTier(res.ServiceTier)
-				initUsage.FastMode = proto.Bool(initFastMode)
+				initUsage.FastMode = new(initFastMode)
 			} else if serviceTier != "" {
 				initFastMode = codex.IsFastServiceTier(serviceTier)
-				initUsage.FastMode = proto.Bool(initFastMode)
+				initUsage.FastMode = new(initFastMode)
 			}
 			if res.Thread.Goal != nil && threadID != "" {
 				initGoal = codex.MapThreadGoal(res.Thread.Goal, threadID, true, true, time.Now())
@@ -1432,12 +1431,12 @@ func (d *Daemon) prepareCodexAppServer(
 	if cfgRes, err := started.client.ConfigRead(bootCtx); err == nil {
 		initFastMode = codex.IsFastServiceTier(cfgRes.Config.ServiceTier)
 		if cfgRes.Config.ServiceTier != "" {
-			initUsage.FastMode = proto.Bool(initFastMode)
+			initUsage.FastMode = new(initFastMode)
 		}
 	}
 	if split.ServiceTier != "" {
 		initFastMode = codex.IsFastServiceTier(split.ServiceTier)
-		initUsage.FastMode = proto.Bool(initFastMode)
+		initUsage.FastMode = new(initFastMode)
 	}
 
 	cwd := cmp.Or(split.Cwd, project)
@@ -1464,7 +1463,7 @@ func (d *Daemon) prepareCodexAppServer(
 		applyThreadMetadata(initUsage, res.Model, res.ReasoningEffort, res.ApprovalPolicy, res.Sandbox)
 		if res.ServiceTier != "" {
 			initFastMode = codex.IsFastServiceTier(res.ServiceTier)
-			initUsage.FastMode = proto.Bool(initFastMode)
+			initUsage.FastMode = new(initFastMode)
 		}
 
 		bridge.mu.Lock()
@@ -1721,8 +1720,8 @@ func (d *Daemon) executeCodexAbort(s *session.Session, b *codexBridge, grace tim
 	if turnID == "" && tid != "" && client != nil {
 		lctx, lcancel := context.WithTimeout(b.ctx, lookupTimeout)
 		if res, err := client.ThreadRead(lctx, tid, true); err == nil {
-			for i := len(res.Thread.Turns) - 1; i >= 0; i-- {
-				t := res.Thread.Turns[i]
+			for _, t := range slices.Backward(res.Thread.Turns) {
+
 				if t.ID != "" && (t.Status == "" || t.Status == "inProgress") {
 					turnID = t.ID
 					b.mu.Lock()
@@ -2468,7 +2467,7 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n c
 		u := &protocol.Usage{}
 		applyThreadMetadata(u, p.ThreadSettings.Model, p.ThreadSettings.Effort, p.ThreadSettings.ApprovalPolicy, p.ThreadSettings.SandboxPolicy)
 		if hasServiceTier {
-			u.FastMode = proto.Bool(fast)
+			u.FastMode = new(fast)
 		}
 		if !u.IsZero() && b.isCurrentEpoch(epoch) {
 			s.Report(u)
@@ -2702,7 +2701,7 @@ func (d *Daemon) trySubscribeCodexThread(s *session.Session, b *codexBridge, thr
 	u := &protocol.Usage{}
 	applyThreadMetadata(u, res.Model, res.ReasoningEffort, res.ApprovalPolicy, res.Sandbox)
 	if reportFast {
-		u.FastMode = proto.Bool(fastModeVal)
+		u.FastMode = new(fastModeVal)
 	}
 	if !u.IsZero() && s != nil && b.isCurrentEpoch(epoch) {
 		s.Report(u)

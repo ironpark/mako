@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/ironpark/mako/internal/agent"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec"
@@ -86,7 +84,7 @@ func (a pluginAgents) Start(ctx context.Context, id string, req plugin.AgentStar
 	if req.NoYolo {
 		// The plugin asked for an agent that asks before it acts; it can
 		// never ask for one that does not.
-		open.Yolo = proto.Bool(false)
+		open.Yolo = new(false)
 	}
 	sid := newSessionID()
 	inherited := d.folderSandbox(req.Root)

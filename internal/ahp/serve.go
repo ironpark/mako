@@ -329,11 +329,9 @@ func serveOn(ctx context.Context, wg *sync.WaitGroup, ln net.Listener, h http.Ha
 		ReadHeaderTimeout: 10 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		_ = s.Serve(ln)
-	}()
+	})
 	return s
 }
 

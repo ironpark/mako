@@ -197,8 +197,8 @@ func TestPluginMarkdownFetchesNothing(t *testing.T) {
 	m.post = func(fn func()) { fn() }
 	var clicked []string
 	host := pluginPage{
-		pageHost: pageHost{m: m},
-		onLink:   func(dest string) { clicked = append(clicked, dest) },
+		m:      m,
+		onLink: func(dest string) { clicked = append(clicked, dest) },
 	}
 	for _, src := range []string{"https://evil.example/leak?d=secret", "/etc/hosts", "../x.png"} {
 		if host.Image(src) != nil {
@@ -506,7 +506,7 @@ func TestScopedBlockHeaderChipFollowAndPin(t *testing.T) {
 	}
 
 	// Selecting project Beta in the sidebar updates Follow mode to project:beta.
-	m.Scope.Set(sidebarScope{Space: "sp1", scopeKey: scopeKey{Section: "beta"}})
+	m.Scope.Set(sidebarScope{Space: "sp1", Section: "beta"})
 	if got := m.resolveActiveScope(protocol.ScopeProject); got != "project:beta" {
 		t.Fatalf("resolveActiveScope(project) with sidebar scope = %q, want project:beta", got)
 	}

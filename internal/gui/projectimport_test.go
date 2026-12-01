@@ -113,8 +113,8 @@ func TestImportGitReposRespectsExistingSpacesAndOwnerRules(t *testing.T) {
 	// Existing repo on studio, plus a repo only on box.
 	m.Prefs.Update(func(p prefs) prefs {
 		p.Projects = []keptProject{
-			{fileRoot: fileRoot{Node: "studio", Path: "/w/already"}, Owner: "github.com/me", Remote: "github.com/me/already"},
-			{fileRoot: fileRoot{Node: "box", Path: "/w/shared"}, Owner: "github.com/me", Remote: "github.com/me/shared"},
+			{Node: "studio", Path: "/w/already", Owner: "github.com/me", Remote: "github.com/me/already"},
+			{Node: "box", Path: "/w/shared", Owner: "github.com/me", Remote: "github.com/me/shared"},
 		}
 		return p
 	})
@@ -169,7 +169,7 @@ func TestImportProjectsDialogFlow(t *testing.T) {
 	m.Nodes.Set([]*protocol.Node{self})
 	m.Conn.Set(connState{OK: true, Self: self})
 	m.Prefs.Update(func(p prefs) prefs {
-		p.Projects = []keptProject{{fileRoot: fileRoot{Node: "studio", Path: existingPath}}}
+		p.Projects = []keptProject{{Node: "studio", Path: existingPath}}
 		return p
 	})
 
@@ -247,8 +247,8 @@ func TestImportGitReposKeepsProjectsInOtherSpaces(t *testing.T) {
 	m.setSpace(2) // viewing "side"
 	m.Prefs.Update(func(p prefs) prefs {
 		p.Projects = []keptProject{
-			{fileRoot: fileRoot{Node: "box", Path: "/srv/default-in-work"}, Owner: "github.com/me", Remote: "github.com/me/default-in-work"},
-			{fileRoot: fileRoot{Node: "box", Path: "/srv/suite-api"}, Owner: "github.com/other", Remote: "github.com/other/suite-api"},
+			{Node: "box", Path: "/srv/default-in-work", Owner: "github.com/me", Remote: "github.com/me/default-in-work"},
+			{Node: "box", Path: "/srv/suite-api", Owner: "github.com/other", Remote: "github.com/other/suite-api"},
 		}
 		return p
 	})

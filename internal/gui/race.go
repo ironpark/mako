@@ -892,14 +892,15 @@ func raceDialogFor(m *model, owner string) ggui.Widget {
 			return ""
 		}
 		sessions := m.Sessions.Get()
-		key := g.ID
+		var key strings.Builder
+		key.WriteString(g.ID)
 		for _, e := range g.Entries {
-			key += "\x00" + e.SessionID
+			key.WriteString("\x00" + e.SessionID)
 			if s, ok := sessionIn(sessions, e.SessionID); ok && m.dotOf(s) == dotWorking {
-				key += "*"
+				key.WriteString("*")
 			}
 		}
-		return key
+		return key.String()
 	})
 	// Its diffs are read again as it opens, when another race is picked,
 	// when a contestant joins the race shown, and when one stops working.

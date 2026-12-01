@@ -3,6 +3,7 @@ package plugin
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -248,9 +249,7 @@ func (s *settingsStore) setScoped(d SettingDecl, scopeKey, text string) error {
 
 func (s *settingsStore) saveLocked() error {
 	out := make(map[string]any, len(s.values)+1)
-	for k, v := range s.values {
-		out[k] = v
-	}
+	maps.Copy(out, s.values)
 	if len(s.scoped) > 0 {
 		out[settingsScopedKey] = s.scoped
 	}

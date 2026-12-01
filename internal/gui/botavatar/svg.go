@@ -464,7 +464,7 @@ func writeRibbons(out *strings.Builder, b Bounds, bodyHex string, seed uint32, c
 	fmt.Fprintf(out, `<g id="oba-ribbons-%s">`, sideName)
 	for hi, h := range hoops {
 		fmt.Fprintf(out, `<g transform="rotate(%s %s %s)">`, fmtNum(h.rollDeg), fmtNum(cx), fmtNum(cy))
-		for lane := 0; lane < 3; lane++ {
+		for lane := range 3 {
 			rx := rxBase + float64(lane)*5.2
 			ry := ryBase + float64(lane)*2.1
 			col := pal[(hi*3+lane)%len(pal)]
@@ -530,7 +530,7 @@ func writeStateMark(out *strings.Builder, b Bounds, colorHex string, state State
 	case StateThinking:
 		r := 0.115 * u
 		step := 0.31 * u
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			dx := cx + float64(i-1)*step
 			delay := fmt.Sprintf("%.2fs", float64(i)*0.17)
 			fmt.Fprintf(out, `<g transform="translate(%s %s)">`, fmtNum(dx), fmtNum(cy))

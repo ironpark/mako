@@ -136,7 +136,7 @@ type ThreadInfo struct {
 	Ephemeral       bool                `json:"ephemeral,omitempty"`
 	HistoryMode     string              `json:"historyMode,omitempty"` // "legacy" or "paginated"
 	Turns           []ThreadTurnSummary `json:"turns,omitempty"`
-	Status          ThreadStatus        `json:"status,omitempty"`
+	Status          ThreadStatus        `json:"status"`
 	Goal            *ThreadGoal         `json:"goal,omitempty"`
 }
 
@@ -919,7 +919,7 @@ func (c *AppServerClient) ThreadRollback(ctx context.Context, threadID string, n
 func (c *AppServerClient) ThreadBackgroundTerminalsList(ctx context.Context, threadID string) ([]BackgroundTerminal, error) {
 	var out []BackgroundTerminal
 	var cursor string
-	for page := 0; page < 16; page++ {
+	for range 16 {
 		var res BackgroundTerminalsListResult
 		if err := c.Call(ctx, "thread/backgroundTerminals/list", BackgroundTerminalsListParams{
 			ThreadID: threadID,
@@ -1185,7 +1185,7 @@ func queryModelsStdioConn(ctx context.Context, r io.Reader, w io.Writer) ([]agen
 	var models []agent.ModelInfo
 	seen := map[string]bool{}
 	var reqID int64 = 2
-	for page := 0; page < 20; page++ {
+	for range 20 {
 		if err := writeLine(map[string]any{
 			"jsonrpc": "2.0",
 			"id":      reqID,

@@ -153,7 +153,7 @@ func TestPrepareOneShotNoToolsStripsAllConflictFlags(t *testing.T) {
 		"--permission-prompts", "none",
 		"--output-format", "text",
 	}
-	for i := 0; i < len(wantPresent); i++ {
+	for i := range wantPresent {
 		if !slices.Contains(l.Command, wantPresent[i]) {
 			t.Fatalf("missing expected arg %q in %q", wantPresent[i], l.Command)
 		}

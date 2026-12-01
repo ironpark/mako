@@ -60,12 +60,7 @@ var (
 func ScreenShowsCompacting(screen string) bool {
 	lines := strings.Split(strings.TrimRight(screen, " \t\r\n"), "\n")
 	start := max(len(lines)-14, 0)
-	for _, line := range lines[start:] {
-		if sideCompactingPattern.MatchString(line) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(lines[start:], sideCompactingPattern.MatchString)
 }
 
 // StripSideOverlayBorders removes common TUI box-drawing frame characters
@@ -86,8 +81,8 @@ func StripSideOverlayBorders(line string) string {
 	}
 	// Left-bar accent line: ┃ ... or │ ... or ⎿ ...
 	for _, prefix := range []string{"┃", "│", "║"} {
-		if strings.HasPrefix(s, prefix) {
-			return strings.TrimSpace(strings.TrimPrefix(s, prefix))
+		if after, ok := strings.CutPrefix(s, prefix); ok {
+			return strings.TrimSpace(after)
 		}
 	}
 	return s

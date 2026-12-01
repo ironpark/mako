@@ -515,9 +515,7 @@ func startAskpass(value []byte, user string) (*askpass, error) {
 		"SSH_ASKPASS_REQUIRE": "force",
 		"GIT_TERMINAL_PROMPT": "0",
 	}
-	a.wg.Add(1)
-	go func() {
-		defer a.wg.Done()
+	a.wg.Go(func() {
 		for {
 			conn, err := a.ln.Accept()
 			if err != nil {
@@ -525,7 +523,7 @@ func startAskpass(value []byte, user string) (*askpass, error) {
 			}
 			a.serve(conn, token)
 		}
-	}()
+	})
 	return a, nil
 }
 

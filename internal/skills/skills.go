@@ -78,11 +78,11 @@ func Frontmatter(content []byte) (name, description string) {
 		return "", ""
 	}
 	rest := text[4:]
-	end := strings.Index(rest, "\n---")
-	if end < 0 {
+	before, _, ok := strings.Cut(rest, "\n---")
+	if !ok {
 		return "", ""
 	}
-	lines := strings.Split(rest[:end], "\n")
+	lines := strings.Split(before, "\n")
 	for i := 0; i < len(lines); i++ {
 		line := lines[i]
 		k, v, ok := strings.Cut(line, ":")

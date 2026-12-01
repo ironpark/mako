@@ -936,7 +936,7 @@ od -An -tx1 >> "$KEY_LOG"
 	}
 	time.Sleep(150 * time.Millisecond)
 	raw, _ := os.ReadFile(logFile)
-	for _, tok := range strings.Fields(string(raw)) {
+	for tok := range strings.FieldsSeq(string(raw)) {
 		if tok == "0d" {
 			t.Fatalf("Enter (0x0d) was sent after permission dialog appeared during pasteGap:\n%s", string(raw))
 		}
@@ -1349,9 +1349,7 @@ func TestCodexBridgeSideForkRefCountBalanced(t *testing.T) {
 	// Concurrent stress check: sideForking never goes negative and ends at 0.
 	var wg sync.WaitGroup
 	for range 32 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			fin, finLocked, err := b.beginSideFork()
 			if err != nil {
 				return
@@ -1364,7 +1362,7 @@ func TestCodexBridgeSideForkRefCountBalanced(t *testing.T) {
 			finLocked()
 			finLocked()
 			b.mu.Unlock()
-		}()
+		})
 	}
 	wg.Wait()
 

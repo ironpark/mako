@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -156,10 +157,8 @@ func (*Agent) AuthErrorEvent(line []byte) agent.LogAuthEvent {
 				}
 				return agent.LogAuthEvent{}
 			}
-			for _, e := range r.Errors {
-				if isClaudeOAuthExpired(e) {
-					return agent.LogAuthEvent{AuthError: claudeAuthError(protocol.AuthErrorOAuthExpired), At: r.Timestamp}
-				}
+			if slices.ContainsFunc(r.Errors, isClaudeOAuthExpired) {
+				return agent.LogAuthEvent{AuthError: claudeAuthError(protocol.AuthErrorOAuthExpired), At: r.Timestamp}
 			}
 			if len(r.Errors) == 0 && isClaudeOAuthExpired(r.Result) {
 				return agent.LogAuthEvent{AuthError: claudeAuthError(protocol.AuthErrorOAuthExpired), At: r.Timestamp}
@@ -234,10 +233,8 @@ func ClassifyOneShotError(stdout, stderr []byte) *protocol.AuthError {
 			if isClaudeOAuthExpired(env.Result) {
 				return claudeAuthError(protocol.AuthErrorOAuthExpired)
 			}
-			for _, e := range env.Errors {
-				if isClaudeOAuthExpired(e) {
-					return claudeAuthError(protocol.AuthErrorOAuthExpired)
-				}
+			if slices.ContainsFunc(env.Errors, isClaudeOAuthExpired) {
+				return claudeAuthError(protocol.AuthErrorOAuthExpired)
 			}
 			return claudeAuthError(protocol.AuthErrorProviderAuth)
 		}
@@ -245,10 +242,8 @@ func ClassifyOneShotError(stdout, stderr []byte) *protocol.AuthError {
 			if isClaudeOAuthExpired(env.Result) {
 				return claudeAuthError(protocol.AuthErrorOAuthExpired)
 			}
-			for _, e := range env.Errors {
-				if isClaudeOAuthExpired(e) {
-					return claudeAuthError(protocol.AuthErrorOAuthExpired)
-				}
+			if slices.ContainsFunc(env.Errors, isClaudeOAuthExpired) {
+				return claudeAuthError(protocol.AuthErrorOAuthExpired)
 			}
 		}
 		return nil

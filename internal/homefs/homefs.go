@@ -235,7 +235,7 @@ func CheckConfined(path string) error {
 		return nil
 	}
 	cur := ""
-	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
+	for part := range strings.SplitSeq(filepath.ToSlash(rel), "/") {
 		if cur == "" {
 			cur = part
 		} else {

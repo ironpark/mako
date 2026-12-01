@@ -1520,8 +1520,8 @@ func (g *pluginGraphCanvas) nodeScreenRect(r ggui.Rect, nd *protocol.UiGraphNode
 }
 
 func (g *pluginGraphCanvas) hitTestNodeObj(r ggui.Rect, p ggui.Point) *protocol.UiGraphNode {
-	for i := len(g.nodes) - 1; i >= 0; i-- {
-		nd := g.nodes[i]
+	for _, nd := range slices.Backward(g.nodes) {
+
 		wp, ok := g.state.renderedPos(nd.GetId())
 		if !ok {
 			continue

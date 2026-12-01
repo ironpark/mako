@@ -132,8 +132,7 @@ func (m *model) recoverLocalDaemon(err error, show func()) {
 		return
 	}
 	// An error the daemon answered with is not the loss of it.
-	var coded *protocol.CodedError
-	if errors.As(err, &coded) {
+	if _, ok := errors.AsType[*protocol.CodedError](err); ok {
 		show()
 		return
 	}

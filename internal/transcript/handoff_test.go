@@ -296,7 +296,7 @@ func TestReadAllLogLargeFilePreservesTurn1AndAlignsTailBoundary(t *testing.T) {
 	t.Run("single-turn over maxRead", func(t *testing.T) {
 		var b strings.Builder
 		b.WriteString(claudeUserLine("s1", "SINGLE_TURN_ORIGIN"))
-		for i := 0; i < 30; i++ {
+		for i := range 30 {
 			b.WriteString(claudeAssistantLine(fmt.Sprintf("STEP_%02d_%s", i, strings.Repeat("x", 200))))
 		}
 		path := filepath.Join(t.TempDir(), "single-large.jsonl")
@@ -331,7 +331,7 @@ func TestReadAllLogMessageCapTurnBoundaryIntegrity(t *testing.T) {
 	t.Run("single-turn over maxHandoffMessages keeps messages[0]", func(t *testing.T) {
 		var b strings.Builder
 		b.WriteString(claudeUserLine("s1", "ONLY_USER_PROMPT"))
-		for i := 0; i < maxHandoffMessages+150; i++ {
+		for i := range maxHandoffMessages + 150 {
 			b.WriteString(claudeAssistantLine(fmt.Sprintf("msg-%d", i)))
 		}
 		path := filepath.Join(t.TempDir(), "single-many.jsonl")
@@ -365,7 +365,7 @@ func TestReadAllLogMessageCapTurnBoundaryIntegrity(t *testing.T) {
 		// 500 turns of 10 messages each = 5000 messages (> 4000).
 		for turn := 2; turn <= 501; turn++ {
 			msgs = append(msgs, &protocol.ChatMessage{Role: "user", Text: fmt.Sprintf("TURN_%d", turn)})
-			for j := 0; j < 9; j++ {
+			for j := range 9 {
 				msgs = append(msgs, &protocol.ChatMessage{Role: "assistant", Text: fmt.Sprintf("T%d_A%d", turn, j)})
 			}
 		}
@@ -400,7 +400,7 @@ func TestReadAllLogMessageCapTurnBoundaryIntegrity(t *testing.T) {
 			&protocol.ChatMessage{Role: "assistant", Text: "TURN_1_REPLY"},
 			&protocol.ChatMessage{Role: "user", Text: "TURN_2_HUGE"},
 		)
-		for i := 0; i < maxHandoffMessages+200; i++ {
+		for i := range maxHandoffMessages + 200 {
 			msgs = append(msgs, &protocol.ChatMessage{Role: "tool", Tool: "Bash", Detail: fmt.Sprintf("cmd-%d", i)})
 		}
 

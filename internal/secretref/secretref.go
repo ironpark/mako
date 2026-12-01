@@ -87,10 +87,8 @@ func jsonValueContainsRef(v any) bool {
 	case string:
 		return ContainsRef(x)
 	case []any:
-		for _, elem := range x {
-			if jsonValueContainsRef(elem) {
-				return true
-			}
+		if slices.ContainsFunc(x, jsonValueContainsRef) {
+			return true
 		}
 	case map[string]any:
 		for k, val := range x {

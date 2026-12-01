@@ -1332,7 +1332,7 @@ func TestStateStreamDosBoundedAndDoesNotStarveAccess(t *testing.T) {
 				_ = c.Close()
 			}
 		}()
-		for i := 0; i < maxStateHandlersPerSession; i++ {
+		for i := range maxStateHandlersPerSession {
 			c, err := b.dest.DialStream(ctx, net.JoinHostPort(a.ID().String(), strconv.Itoa(portState)))
 			if err != nil {
 				t.Fatalf("dial stalled portState %d: %v", i, err)
@@ -1669,7 +1669,7 @@ func TestSendRawLimitLANAdmissionFailClosedAndParallelHints(t *testing.T) {
 
 		// Two silent TCP listeners that accept connections and never respond to TLS.
 		var hungAddrs []string
-		for i := 0; i < 2; i++ {
+		for i := range 2 {
 			ln, err := net.Listen("tcp", "127.0.0.1:0")
 			if err != nil {
 				t.Fatalf("listen hung %d: %v", i, err)
@@ -1731,7 +1731,7 @@ func TestRound3Hardening(t *testing.T) {
 			sybils[i] = newHost(t)
 			letIn(t, sybils[i], server)
 		}
-		for i := 0; i < 2; i++ {
+		for i := range 2 {
 			if err := sybils[i].Ensure(ctx, server.ID().String(), server.Addrs()); err != nil {
 				t.Fatalf("sybil %d Ensure: %v", i, err)
 			}

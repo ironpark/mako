@@ -1000,7 +1000,7 @@ func TestSandboxedAgySkipsEnsureSidecarAndRunDirUsesConfigDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	boxedLaunch := &agentspec.Launch{
-		Launch:  agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": boxedHome}},
+		Command: []string{"agy"}, Env: map[string]string{"HOME": boxedHome},
 		Sandbox: agentspec.SandboxWorkspace,
 	}
 	cleanupBoxed := d.withContextServers(t.Context(), boxedLaunch, "agy-boxed", "")
@@ -1013,7 +1013,7 @@ func TestSandboxedAgySkipsEnsureSidecarAndRunDirUsesConfigDir(t *testing.T) {
 	// Unsandboxed agy still writes the sidecar manifest.
 	openHome := t.TempDir()
 	openLaunch := &agentspec.Launch{
-		Launch: agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": openHome}},
+		Command: []string{"agy"}, Env: map[string]string{"HOME": openHome},
 	}
 	cleanupOpen := d.withContextServers(t.Context(), openLaunch, "agy-open", "")
 	defer cleanupOpen()

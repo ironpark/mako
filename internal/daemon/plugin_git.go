@@ -201,18 +201,14 @@ func (g daemonGitHost) Allowed(t plugin.GitTarget) bool {
 		real := realPath(t.Path)
 		within := func(base string) bool { return base != "" && pathscope.Within(real, realPath(base)) }
 		for _, p := range d.projects.get() {
-			for _, loc := range p.GetPaths() {
-				if within(loc) {
-					return true
-				}
+			if slices.ContainsFunc(p.GetPaths(), within) {
+				return true
 			}
 		}
 		if st != nil && nodeID != "" {
 			for _, sc := range workspace.Scopes(st, nodeID) {
-				for _, loc := range sc.GetPaths() {
-					if within(loc) {
-						return true
-					}
+				if slices.ContainsFunc(sc.GetPaths(), within) {
+					return true
 				}
 			}
 		}

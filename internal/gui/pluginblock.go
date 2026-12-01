@@ -1330,7 +1330,7 @@ func (h guiBlockHost) BlockEvent(block, scope, instance, nodeID, kind, value str
 }
 
 func (h guiBlockHost) MarkdownHost(onLink func(dest string)) mdview.Host {
-	return pluginPage{pageHost: pageHost{m: h.m}, onLink: onLink}
+	return pluginPage{m: h.m, onLink: onLink}
 }
 
 func (h guiBlockHost) CodeWidget(src, lang string) ggui.Widget {

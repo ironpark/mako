@@ -1577,9 +1577,7 @@ func (s *Session) runRestart(req *restartRequest) error {
 		return errors.New("session: closed")
 	}
 	overrides := make(map[string]string, len(envOverrides)+1)
-	for k, v := range envOverrides {
-		overrides[k] = v
-	}
+	maps.Copy(overrides, envOverrides)
 	overrides[scopeEnv] = newScope
 	newEnv := mergeEnv(s.env, overrides)
 	cols, rows := s.spec.Cols, s.spec.Rows

@@ -1,7 +1,6 @@
 package uiblock
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
@@ -1458,8 +1457,7 @@ func TestFollowBurstThenThrottle(t *testing.T) {
 		close(old)
 	}
 	sent := make(chan time.Time, 64)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	const every = 200 * time.Millisecond
 	go Follow(ctx, "b", every, func() View {
 		mu.Lock()

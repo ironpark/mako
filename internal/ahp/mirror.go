@@ -504,7 +504,7 @@ func (m *mirror) syncChatLocked(chat *protocol.Chat, ev *protocol.HostEvent) {
 			}
 		} else if len(m.window) > 0 && len(gs) > 0 {
 			if drop, rem := alignWindow(m.window, gs); rem > 0 {
-				for j := 0; j < rem; j++ {
+				for j := range rem {
 					matched[j] = m.window[drop+j]
 				}
 			}
@@ -535,13 +535,13 @@ func (m *mirror) syncChatLocked(chat *protocol.Chat, ev *protocol.HostEvent) {
 
 // alignWindow finds the longest suffix of window that matches a prefix of gs.
 func alignWindow(window []*mTurn, gs []group) (drop, rem int) {
-	for d := 0; d < len(window); d++ {
+	for d := range window {
 		n := len(window) - d
 		if n > len(gs) {
 			continue
 		}
 		ok := true
-		for j := 0; j < n; j++ {
+		for j := range n {
 			if !groupMatchesTurn(window[d+j], gs[j]) {
 				ok = false
 				break
@@ -1128,11 +1128,9 @@ func (m *mirror) queueDraft(text string) {
 	m.mu.Unlock()
 
 	if startWorker {
-		m.b.wg.Add(1)
-		go func() {
-			defer m.b.wg.Done()
+		m.b.wg.Go(func() {
 			m.runDrafts()
-		}()
+		})
 	}
 	select {
 	case m.draftWake <- struct{}{}:

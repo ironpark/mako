@@ -67,7 +67,7 @@ func probeScript(remoteBinary string) string {
 // ParseProbeOutput parses key=value lines emitted by probeScript.
 func ParseProbeOutput(raw string) ProbeResult {
 	var res ProbeResult
-	for _, line := range strings.Split(raw, "\n") {
+	for line := range strings.SplitSeq(raw, "\n") {
 		line = strings.TrimSpace(line)
 		k, v, ok := strings.Cut(line, "=")
 		if !ok {
@@ -91,7 +91,7 @@ func ParseProbeOutput(raw string) ProbeResult {
 			res.MakodSocket = v
 		case "AGENTS":
 			if v != "" {
-				for _, name := range strings.Split(v, ",") {
+				for name := range strings.SplitSeq(v, ",") {
 					name = strings.TrimSpace(name)
 					if name != "" && !slices.Contains(res.Agents, name) {
 						res.Agents = append(res.Agents, name)

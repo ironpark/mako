@@ -304,8 +304,7 @@ export default {
 	var mu sync.Mutex
 	var tree *protocol.UiNode
 	got := make(chan struct{}, 1)
-	wctx, wcancel := context.WithCancel(context.Background())
-	defer wcancel()
+	wctx := t.Context()
 	go func() {
 		_ = m.WatchScopedView(wctx, "plugin:mako-min/ui", "", "en", View{}, func(u *protocol.BlockUpdate) error {
 			mu.Lock()

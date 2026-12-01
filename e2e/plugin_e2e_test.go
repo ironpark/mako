@@ -111,7 +111,7 @@ func TestPluginOfflineCLI(t *testing.T) {
 
 func extractPubKey(t *testing.T, out string) string {
 	t.Helper()
-	for _, field := range strings.Fields(out) {
+	for field := range strings.FieldsSeq(out) {
 		if strings.HasPrefix(field, "ed25519:") {
 			return field
 		}
@@ -438,12 +438,10 @@ export default {
 					// executes while hold is still running and p.jobs is saturated 32/32.
 					var holdWG sync.WaitGroup
 					var holdDone atomic.Bool
-					holdWG.Add(1)
-					go func() {
-						defer holdWG.Done()
+					holdWG.Go(func() {
 						defer holdDone.Store(true)
 						_, _ = h.m.CallTool(ctx, "denyprobe", "hold", nil)
-					}()
+					})
 
 					startedMarker := filepath.Join(h.dataDir, "denyprobe", "files", "global", "started")
 					markerDeadline := time.Now().Add(5 * time.Second)

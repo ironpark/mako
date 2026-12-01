@@ -10,7 +10,6 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/protocol"
-	"google.golang.org/protobuf/proto"
 )
 
 // hookEvents are the events mako hooks. Notification says when Claude asks
@@ -365,7 +364,7 @@ func (*Agent) Status(input []byte) *protocol.Usage {
 	}
 	u := &protocol.Usage{Window: state.Context.Size}
 	if state.FastMode != nil {
-		u.FastMode = proto.Bool(*state.FastMode)
+		u.FastMode = new(*state.FastMode)
 	}
 	for minutes, l := range map[int64]*limit{protocol.FiveHours: state.Limits.FiveHour, protocol.Week: state.Limits.SevenDay} {
 		if l != nil {

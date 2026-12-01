@@ -24,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -548,8 +549,8 @@ func New(ctx context.Context, cfg Config) (*Host, error) {
 	var cleanupOnErr []func()
 	cleanupOnErr = append(cleanupOnErr, hostCancel)
 	cleanupAll := func() {
-		for i := len(cleanupOnErr) - 1; i >= 0; i-- {
-			cleanupOnErr[i]()
+		for _, c := range slices.Backward(cleanupOnErr) {
+			c()
 		}
 	}
 
@@ -659,20 +660,16 @@ func (h *Host) buildRouterAndDestConfig(ident *ivnp.Identity, cleanup *[]func())
 			ivnp.WithDisableReseed(),
 			ivnp.WithParticipation(ivnp.ParticipationContributor),
 			ivnp.WithVTLS(ivnp.VeilTransportConfig{
-				TransportConfig: ivnp.TransportConfig{
-					Enabled:    true,
-					Bind:       bindAddr,
-					Advertised: bindAddr,
-				},
+				Enabled:        true,
+				Bind:           bindAddr,
+				Advertised:     bindAddr,
 				DisableAutoPin: true,
 				FallbackAddr:   probeSrv.addr(),
 			}),
 			ivnp.WithVQUIC(ivnp.VeilTransportConfig{
-				TransportConfig: ivnp.TransportConfig{
-					Enabled:    true,
-					Bind:       bindAddr,
-					Advertised: bindAddr,
-				},
+				Enabled:        true,
+				Bind:           bindAddr,
+				Advertised:     bindAddr,
 				DisableAutoPin: true,
 			}),
 		)
@@ -723,19 +720,15 @@ func (h *Host) buildRouterAndDestConfig(ident *ivnp.Identity, cleanup *[]func())
 				ivnp.WithParticipation(ivnp.ParticipationClient),
 				ivnp.WithOutboundOnly(),
 				ivnp.WithVTLS(ivnp.VeilTransportConfig{
-					TransportConfig: ivnp.TransportConfig{
-						Enabled:      true,
-						OutboundOnly: true,
-						Keepalive:    45 * time.Second,
-					},
+					Enabled:        true,
+					OutboundOnly:   true,
+					Keepalive:      45 * time.Second,
 					DisableAutoPin: true,
 				}),
 				ivnp.WithVQUIC(ivnp.VeilTransportConfig{
-					TransportConfig: ivnp.TransportConfig{
-						Enabled:      true,
-						OutboundOnly: true,
-						Keepalive:    22 * time.Second,
-					},
+					Enabled:        true,
+					OutboundOnly:   true,
+					Keepalive:      22 * time.Second,
 					DisableAutoPin: true,
 				}),
 				ivnp.WithPeerAdmission(h.lanPeerAdmission),
@@ -780,18 +773,14 @@ func (h *Host) buildRouterAndDestConfig(ident *ivnp.Identity, cleanup *[]func())
 				ivnp.WithDisableReseed(),
 				ivnp.WithParticipation(ivnp.ParticipationContributor),
 				ivnp.WithVTLS(ivnp.VeilTransportConfig{
-					TransportConfig: ivnp.TransportConfig{
-						Enabled: true,
-						Bind:    lanBind,
-					},
+					Enabled:        true,
+					Bind:           lanBind,
 					DisableAutoPin: true,
 					FallbackAddr:   probeFallback,
 				}),
 				ivnp.WithVQUIC(ivnp.VeilTransportConfig{
-					TransportConfig: ivnp.TransportConfig{
-						Enabled: true,
-						Bind:    lanBind,
-					},
+					Enabled:        true,
+					Bind:           lanBind,
 					DisableAutoPin: true,
 				}),
 			}
@@ -2165,12 +2154,10 @@ func (h *Host) runControlSession(sess *ctrlSession) {
 	runBounded := func(fn func()) {
 		select {
 		case sess.handlerSem <- struct{}{}:
-			handlerWG.Add(1)
-			go func() {
-				defer handlerWG.Done()
+			handlerWG.Go(func() {
 				defer func() { <-sess.handlerSem }()
 				fn()
-			}()
+			})
 		default:
 		}
 	}

@@ -64,7 +64,7 @@ func runAgentMsg(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		req.AfterID = *after
 		req.From = strings.TrimSpace(*from)
-		for _, part := range strings.Split(*watch, ",") {
+		for part := range strings.SplitSeq(*watch, ",") {
 			if id := strings.TrimSpace(part); id != "" {
 				req.WatchIDs = append(req.WatchIDs, id)
 			}
@@ -199,7 +199,7 @@ func pluginEnvFilter() func(pluginID, toolID string) bool {
 	}
 	allowedPlugins := map[string]bool{}
 	allowedTools := map[string]bool{}
-	for _, entry := range strings.Split(trimmed, ",") {
+	for entry := range strings.SplitSeq(trimmed, ",") {
 		e := strings.TrimSpace(entry)
 		if e == "" {
 			continue

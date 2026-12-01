@@ -8,8 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/protocol"
 )
@@ -247,7 +245,7 @@ func turnContext(line []byte, total *protocol.Usage) {
 		total.Effort = effort
 	}
 	if p.ServiceTier != "" {
-		total.FastMode = proto.Bool(IsFastServiceTier(p.ServiceTier))
+		total.FastMode = new(IsFastServiceTier(p.ServiceTier))
 	}
 	switch {
 	case p.Mode.Mode == "plan":

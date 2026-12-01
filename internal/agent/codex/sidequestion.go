@@ -194,8 +194,8 @@ func (*Agent) SideQuestionParse(screen string) (string, agent.SideQuestionState)
 			working = true
 			continue
 		}
-		if strings.HasPrefix(clean, "• ") {
-			clean = strings.TrimSpace(strings.TrimPrefix(clean, "• "))
+		if after, ok := strings.CutPrefix(clean, "• "); ok {
+			clean = strings.TrimSpace(after)
 		}
 		body = append(body, clean)
 	}

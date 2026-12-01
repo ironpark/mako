@@ -3,6 +3,7 @@ package blockview
 import (
 	"image/color"
 	"math"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/ironpark/ggui"
@@ -577,8 +578,8 @@ func (p *pluginCanvasWidget) hitTest(pt ggui.Point) string {
 		return ""
 	}
 	z := p.state.zoom
-	for i := len(p.commands) - 1; i >= 0; i-- {
-		cmd := p.commands[i]
+	for i, cmd := range slices.Backward(p.commands) {
+
 		hitID := cmd.GetHitId()
 		if hitID == "" {
 			continue

@@ -472,7 +472,7 @@ func fastModeButton(m *model, id string, enabled, selectable bool, disabled ggui
 		tip = T("Fast mode: on")
 	}
 	var btn ggui.Widget = ui.ButtonWith(icon("zap").Size(16).Color(glyphColor), func() {
-		m.configureAgent(id, &protocol.ConfigureAgent{FastMode: proto.Bool(!enabled)})
+		m.configureAgent(id, &protocol.ConfigureAgent{FastMode: new(!enabled)})
 	}).Ghost().Pad(5).Radius(8).Name(T("Fast mode")).BindDisabled(disabled)
 	if enabled {
 		btn = &washed{child: btn, color: skin.AccentBright, radius: 8}
@@ -718,12 +718,10 @@ func modelMatches(current, option string, catalog []*protocol.AgentModel) bool {
 	}
 	// Short alias matching (e.g. Claude's "opus"/"sonnet"/"haiku" against "claude-opus-5-5").
 	if !strings.ContainsAny(opt, "-._/ ") {
-		for _, tok := range strings.FieldsFunc(cur, func(r rune) bool {
+		if slices.Contains(strings.FieldsFunc(cur, func(r rune) bool {
 			return r == '-' || r == '_' || r == ' ' || r == '/'
-		}) {
-			if tok == opt {
-				return true
-			}
+		}), opt) {
+			return true
 		}
 	}
 	return false

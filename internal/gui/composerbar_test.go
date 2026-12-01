@@ -645,7 +645,7 @@ func TestComposerBarCodexFastMode(t *testing.T) {
 					Model:          "gpt-5.4",
 					Effort:         "high",
 					PermissionMode: "bypassPermissions",
-					FastMode:       proto.Bool(true),
+					FastMode:       new(true),
 				},
 			},
 		})

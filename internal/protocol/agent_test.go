@@ -63,17 +63,17 @@ func TestUsageApplyReplacesUpdatedFieldsAndKeepsOmitted(t *testing.T) {
 func TestUsageFastModeMergeAndApply(t *testing.T) {
 	// Merge fills nil FastMode from r, including explicit false, without clobbering existing values.
 	u := &Usage{}
-	u.Merge(&Usage{FastMode: proto.Bool(true)})
+	u.Merge(&Usage{FastMode: new(true)})
 	if u.FastMode == nil || !u.GetFastMode() {
 		t.Fatalf("Merge did not copy FastMode=true: %+v", u)
 	}
-	u.Merge(&Usage{FastMode: proto.Bool(false)})
+	u.Merge(&Usage{FastMode: new(false)})
 	if !u.GetFastMode() {
 		t.Fatalf("Merge overwrote existing FastMode=true: %+v", u)
 	}
 
 	uFalse := &Usage{}
-	src := proto.Bool(false)
+	src := new(false)
 	uFalse.Merge(&Usage{FastMode: src})
 	*src = true
 	if uFalse.FastMode == nil || uFalse.GetFastMode() {
@@ -81,7 +81,7 @@ func TestUsageFastModeMergeAndApply(t *testing.T) {
 	}
 
 	// Apply overrides FastMode whenever r.FastMode != nil and preserves it when nil.
-	u.Apply(&Usage{FastMode: proto.Bool(false)})
+	u.Apply(&Usage{FastMode: new(false)})
 	if u.FastMode == nil || u.GetFastMode() {
 		t.Fatalf("Apply did not override FastMode to false: %+v", u)
 	}
@@ -89,7 +89,7 @@ func TestUsageFastModeMergeAndApply(t *testing.T) {
 	if u.FastMode == nil || u.GetFastMode() {
 		t.Fatalf("Apply with nil FastMode clobbered existing false: %+v", u)
 	}
-	u.Apply(&Usage{FastMode: proto.Bool(true)})
+	u.Apply(&Usage{FastMode: new(true)})
 	if u.FastMode == nil || !u.GetFastMode() {
 		t.Fatalf("Apply did not override FastMode to true: %+v", u)
 	}

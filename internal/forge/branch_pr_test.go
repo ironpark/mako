@@ -501,7 +501,7 @@ func TestGiteaBranchPRFetchKeepsLimit50AndSlicesMax(t *testing.T) {
 	// Build 15 repo PRs: 12 recent PRs for other branches first, then 3 PRs for
 	// feat/older so a limit=10 upstream fetch would miss all 3.
 	var payload []map[string]any
-	for i := 0; i < 12; i++ {
+	for i := range 12 {
 		payload = append(payload, map[string]any{
 			"number":     int64(100 - i),
 			"title":      "Other PR",

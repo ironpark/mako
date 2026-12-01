@@ -1691,13 +1691,7 @@ func (v *treeView) container(n *protocol.UiNode, bare bool) ggui.Widget {
 		if gap == 0 {
 			gap = 8
 		}
-		cols := int(n.GetColumns())
-		if cols < 1 {
-			cols = 1
-		}
-		if cols > 6 {
-			cols = 6
-		}
+		cols := min(max(int(n.GetColumns()), 1), 6)
 		children := n.GetChildren()
 		var rows []ggui.Widget
 		for i := 0; i < len(children); i += cols {

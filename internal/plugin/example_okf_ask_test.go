@@ -899,7 +899,7 @@ func assertAllNodeKeySegmentsWithinLimit(t *testing.T, root *protocol.UiNode, ma
 		if n == nil {
 			return
 		}
-		for _, seg := range strings.Split(n.GetId(), "/") {
+		for seg := range strings.SplitSeq(n.GetId(), "/") {
 			if len(seg) > maxBytes {
 				t.Fatalf("node id %q has segment %q with %d UTF-8 bytes (> %d)", n.GetId(), seg, len(seg), maxBytes)
 			}
@@ -1235,7 +1235,7 @@ func TestOKFLongKoreanSafeKeyLargeAnswerAndHiddenPathGuard(t *testing.T) {
 	// Build a ~40 KiB Korean Markdown answer (each paragraph ~105 bytes * 400 ≈ 42 KiB).
 	var hugeAnswer strings.Builder
 	hugeAnswer.WriteString("# 대규모 한국어 분석 결과\n\n[[concepts/overview.md]] 문서를 기반으로 상세 분석을 제공합니다.\n\n")
-	for i := 0; i < 400; i++ {
+	for range 400 {
 		hugeAnswer.WriteString("한글 마크다운 본문 단락입니다. 줄바꿈이 보존되어야 하며 바이트 한도를 안전하게 지켜야 합니다.\n\n")
 	}
 	hugeAnswerJSON, err := json.Marshal(map[string]any{

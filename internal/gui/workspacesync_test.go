@@ -615,7 +615,7 @@ func TestLaunchTabSurvivesWorkspaceSaveAndSync(t *testing.T) {
 
 	db.pull(da)
 	db.edit(t, workspaceDoc{
-		spaceList: spaceList{Spaces: []space{{ID: "sp-remote", Name: "Remote"}}},
+		Spaces: []space{{ID: "sp-remote", Name: "Remote"}},
 		Layouts: map[string]*layoutNode{
 			layoutKey(allSpaceID, ""): {ID: 1, Group: &tabGroup{ID: 1, Tabs: []string{"s1", "s2", "s3", "s4"}, Active: "s4"}},
 		},

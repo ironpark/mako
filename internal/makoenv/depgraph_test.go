@@ -127,8 +127,8 @@ func TestDependencyBoundaries(t *testing.T) {
 			if err != nil {
 				t.Fatalf("go list -deps %s: %v\n%s", rule.target, err, out)
 			}
-			deps := strings.Split(strings.TrimSpace(string(out)), "\n")
-			for _, dep := range deps {
+			deps := strings.SplitSeq(strings.TrimSpace(string(out)), "\n")
+			for dep := range deps {
 				if dep == rule.target {
 					continue
 				}

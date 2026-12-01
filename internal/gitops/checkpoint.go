@@ -331,7 +331,7 @@ func readCheckpoints(ctx context.Context, root string, prefixes ...string) ([]ch
 		if len(f) != 3 {
 			continue
 		}
-		c := checkpointRef{Ref: f[0], CheckpointEntry: CheckpointEntry{Commit: f[1]}}
+		c := checkpointRef{Ref: f[0], Commit: f[1]}
 		rest, ok := strings.CutPrefix(f[2], checkpointSubject+" ")
 		if !ok {
 			continue // not mako's

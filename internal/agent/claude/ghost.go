@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -199,8 +200,8 @@ func promptBoxRange(plainLines []string) (top, bot int, ok bool) {
 		return count >= 10
 	}
 	bot = -1
-	for i := len(plainLines) - 1; i >= 0; i-- {
-		if isRule(plainLines[i]) {
+	for i, plainLine := range slices.Backward(plainLines) {
+		if isRule(plainLine) {
 			if bot < 0 {
 				bot = i
 			} else if bot-i > 1 {
@@ -216,11 +217,11 @@ func promptBoxRange(plainLines []string) (top, bot int, ok bool) {
 // cutAfterPromptGlyph returns the styled substring immediately following the
 // prompt marker "❯" on a prompt line.
 func cutAfterPromptGlyph(styledLine string) (string, bool) {
-	idx := strings.Index(styledLine, "❯")
-	if idx < 0 {
+	_, after, ok := strings.Cut(styledLine, "❯")
+	if !ok {
 		return "", false
 	}
-	return styledLine[idx+len("❯"):], true
+	return after, true
 }
 
 // maxCursorForward bounds the blank cells one cursor-forward sequence may

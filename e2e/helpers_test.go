@@ -239,8 +239,7 @@ func (e *testEnv) runBin(bin string, args ...string) (stdout, stderr string, exi
 	if err == nil {
 		return outBuf.String(), errBuf.String(), 0
 	}
-	var ee *exec.ExitError
-	if errors.As(err, &ee) {
+	if ee, ok := errors.AsType[*exec.ExitError](err); ok {
 		return outBuf.String(), errBuf.String(), ee.ExitCode()
 	}
 	e.t.Fatalf("run %s %v: %v", bin, args, err)

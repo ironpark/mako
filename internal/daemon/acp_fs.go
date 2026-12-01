@@ -317,7 +317,7 @@ var gitControlNames = map[string]bool{
 // lifecycle hook definitions even outside the OS sandbox.
 func isProtectedControlPath(p, _ string) bool {
 	parts := strings.Split(filepath.ToSlash(filepath.Clean(p)), "/")
-	for i := 0; i < len(parts); i++ {
+	for i := range parts {
 		seg := strings.ToLower(parts[i])
 		if seg == ".git" {
 			// Creating/overwriting a .git file or touching any git control entry.

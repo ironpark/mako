@@ -142,13 +142,7 @@ func (h *host) AgentsAskAgent(_ context.Context, req *hostapi.AskAgentRequest) (
 	}
 	timeout := askDefaultFor
 	if ms := req.GetTimeoutMs(); ms > 0 {
-		timeout = time.Duration(ms) * time.Millisecond
-		if timeout < askMinFor {
-			timeout = askMinFor
-		}
-		if timeout > askMaxFor {
-			timeout = askMaxFor
-		}
+		timeout = min(max(time.Duration(ms)*time.Millisecond, askMinFor), askMaxFor)
 	}
 
 	proj, resolvedRoot, ok := p.m.projectRoot(req.GetProject(), req.GetRoot())

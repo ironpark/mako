@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/keychain"
@@ -79,7 +78,7 @@ func TestSecretMCPServersReachDriversAsTheLauncher(t *testing.T) {
 	wantArgs := []string{agentMCPExecArg, d.projectAgents.cliSocket, "gh"}
 
 	t.Run("claude", func(t *testing.T) {
-		launch := &agentspec.Launch{Launch: agent.Launch{Command: []string{"claude"}}}
+		launch := &agentspec.Launch{Command: []string{"claude"}}
 		cleanup := d.withContextServers(t.Context(), launch, "secret-claude", "")
 		defer cleanup()
 		body, err := os.ReadFile(filepath.Join(run, "mcp-secret-claude.json"))
@@ -108,7 +107,7 @@ func TestSecretMCPServersReachDriversAsTheLauncher(t *testing.T) {
 	})
 
 	t.Run("codex", func(t *testing.T) {
-		launch := &agentspec.Launch{Launch: agent.Launch{Command: []string{"codex"}}}
+		launch := &agentspec.Launch{Command: []string{"codex"}}
 		cleanup := d.withContextServers(t.Context(), launch, "secret-codex", "")
 		defer cleanup()
 		argv := strings.Join(launch.Command, "\n")
@@ -123,7 +122,7 @@ func TestSecretMCPServersReachDriversAsTheLauncher(t *testing.T) {
 
 	t.Run("agy", func(t *testing.T) {
 		home := t.TempDir()
-		launch := &agentspec.Launch{Launch: agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": home}}}
+		launch := &agentspec.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": home}}
 		cleanup := d.withContextServers(t.Context(), launch, "secret-agy", "")
 		defer cleanup()
 		body, err := os.ReadFile(filepath.Join(home, ".gemini", "config", "mcp_config.json"))
@@ -150,7 +149,7 @@ func TestSecretMCPServerLeftOutWithoutTheLauncher(t *testing.T) {
 	setContextServers(d, map[string]mcp.Server{"gh": secretServer("/bin/gh-mcp")})
 	d.mcp = &mcpresolver.Resolver{}
 	d.hookBinary = ""
-	launch := &agentspec.Launch{Launch: agent.Launch{Command: []string{"codex"}}}
+	launch := &agentspec.Launch{Command: []string{"codex"}}
 	cleanup := d.withContextServers(t.Context(), launch, "no-launcher", "")
 	defer cleanup()
 	argv := strings.Join(launch.Command, " ")

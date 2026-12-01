@@ -236,10 +236,8 @@ func TestMakoGitAutoFixBackgroundWithoutWatchedBlockAndRestart(t *testing.T) {
 		logs: &plugin.ForgeFailedLogs{Logs: "FAIL: TestBackgroundWatch", Workflow: "CI"},
 	}
 	fa := &bgAutoFixAgents{
-		fakeAutoFixAgents: fakeAutoFixAgents{
-			sessions: []*protocol.SessionInfo{
-				{Id: "sess-bg-1", Name: "Claude BG", Agent: "claude", Project: repoPath, State: protocol.StateRunning, Status: "idle"},
-			},
+		sessions: []*protocol.SessionInfo{
+			{Id: "sess-bg-1", Name: "Claude BG", Agent: "claude", Project: repoPath, State: protocol.StateRunning, Status: "idle"},
 		},
 	}
 
@@ -416,10 +414,8 @@ func TestMakoGitAutoFixEmbeddedDaemonRunsWithPanelClosed(t *testing.T) {
 		},
 	}
 	fa := &bgAutoFixAgents{
-		fakeAutoFixAgents: fakeAutoFixAgents{
-			sessions: []*protocol.SessionInfo{
-				{Id: "sess-emb", Name: "Claude Emb", Agent: "claude", Project: repoPath, State: protocol.StateRunning, Status: "idle"},
-			},
+		sessions: []*protocol.SessionInfo{
+			{Id: "sess-emb", Name: "Claude Emb", Agent: "claude", Project: repoPath, State: protocol.StateRunning, Status: "idle"},
 		},
 	}
 
@@ -498,10 +494,8 @@ func TestMakoGitAutoFixOlderRecordStaysPanelDrivenUntilOpened(t *testing.T) {
 		},
 	}
 	fa := &bgAutoFixAgents{
-		fakeAutoFixAgents: fakeAutoFixAgents{
-			sessions: []*protocol.SessionInfo{
-				{Id: "sess-leg", Name: "Claude Leg", Agent: "claude", Project: repoPath, State: protocol.StateRunning, Status: "idle"},
-			},
+		sessions: []*protocol.SessionInfo{
+			{Id: "sess-leg", Name: "Claude Leg", Agent: "claude", Project: repoPath, State: protocol.StateRunning, Status: "idle"},
 		},
 	}
 
@@ -551,10 +545,8 @@ func TestMakoGitAutoFixForgeErrorBackoffAndRecovery(t *testing.T) {
 		},
 	}
 	fa := &bgAutoFixAgents{
-		fakeAutoFixAgents: fakeAutoFixAgents{
-			sessions: []*protocol.SessionInfo{
-				{Id: "sess-bo", Name: "Claude BO", Agent: "claude", Project: repoPath, State: protocol.StateRunning, Status: "idle"},
-			},
+		sessions: []*protocol.SessionInfo{
+			{Id: "sess-bo", Name: "Claude BO", Agent: "claude", Project: repoPath, State: protocol.StateRunning, Status: "idle"},
 		},
 	}
 
@@ -678,10 +670,8 @@ slots = ["right"]
 		}, nil
 	}
 	fa := &bgAutoFixAgents{
-		fakeAutoFixAgents: fakeAutoFixAgents{
-			sessions: []*protocol.SessionInfo{
-				{Id: "sess-st", Name: "Claude St", Agent: "claude", Project: repoPath, State: protocol.StateRunning, Status: "idle"},
-			},
+		sessions: []*protocol.SessionInfo{
+			{Id: "sess-st", Name: "Claude St", Agent: "claude", Project: repoPath, State: protocol.StateRunning, Status: "idle"},
 		},
 	}
 
@@ -801,10 +791,8 @@ func TestMakoGitAutoFixMultiHostConcurrencyNoDuplicateProcessing(t *testing.T) {
 		},
 	}
 	faA := &bgAutoFixAgents{
-		fakeAutoFixAgents: fakeAutoFixAgents{
-			sessions: []*protocol.SessionInfo{
-				{Id: "sess-a", Name: "Claude A", Agent: "claude", Project: repoB, State: protocol.StateRunning, Status: "idle"},
-			},
+		sessions: []*protocol.SessionInfo{
+			{Id: "sess-a", Name: "Claude A", Agent: "claude", Project: repoB, State: protocol.StateRunning, Status: "idle"},
 		},
 	}
 
@@ -824,10 +812,8 @@ func TestMakoGitAutoFixMultiHostConcurrencyNoDuplicateProcessing(t *testing.T) {
 		logs: &plugin.ForgeFailedLogs{Logs: "DATA RACE detected", Workflow: "CI"},
 	}
 	faB := &bgAutoFixAgents{
-		fakeAutoFixAgents: fakeAutoFixAgents{
-			sessions: []*protocol.SessionInfo{
-				{Id: "sess-b", Name: "Claude B", Agent: "claude", Project: repoB, State: protocol.StateRunning, Status: "idle"},
-			},
+		sessions: []*protocol.SessionInfo{
+			{Id: "sess-b", Name: "Claude B", Agent: "claude", Project: repoB, State: protocol.StateRunning, Status: "idle"},
 		},
 	}
 
@@ -934,10 +920,8 @@ func TestMakoGitAutoFixDisableStopsBackgroundPollAndSameRepoSubdirDedup(t *testi
 		},
 	}
 	fa := &bgAutoFixAgents{
-		fakeAutoFixAgents: fakeAutoFixAgents{
-			sessions: []*protocol.SessionInfo{
-				{Id: "sess-sub", Name: "Claude Sub", Agent: "claude", Project: repoPath, State: protocol.StateRunning, Status: "idle"},
-			},
+		sessions: []*protocol.SessionInfo{
+			{Id: "sess-sub", Name: "Claude Sub", Agent: "claude", Project: repoPath, State: protocol.StateRunning, Status: "idle"},
 		},
 	}
 
@@ -1056,10 +1040,8 @@ func TestMakoGitBackgroundVerifiesCheckedOutBranchAndPrunesUnavailableRepo(t *te
 		},
 	}
 	fa := &bgAutoFixAgents{
-		fakeAutoFixAgents: fakeAutoFixAgents{
-			sessions: []*protocol.SessionInfo{
-				{Id: "sess-br", Name: "Claude", Agent: "claude", Project: repoPath, State: protocol.StateRunning, Status: "idle"},
-			},
+		sessions: []*protocol.SessionInfo{
+			{Id: "sess-br", Name: "Claude", Agent: "claude", Project: repoPath, State: protocol.StateRunning, Status: "idle"},
 		},
 	}
 
@@ -1156,10 +1138,8 @@ func TestMakoGitBackgroundSkipsYoloExternalPrAndRespectsGlobalCap(t *testing.T) 
 		},
 	}
 	fa := &bgAutoFixAgents{
-		fakeAutoFixAgents: fakeAutoFixAgents{
-			sessions: []*protocol.SessionInfo{
-				{Id: "sess-yolo", Name: "Claude YOLO", Agent: "claude", Project: repoYolo, State: protocol.StateRunning, Status: "idle"},
-			},
+		sessions: []*protocol.SessionInfo{
+			{Id: "sess-yolo", Name: "Claude YOLO", Agent: "claude", Project: repoYolo, State: protocol.StateRunning, Status: "idle"},
 		},
 		yolo: map[string]bool{"sess-yolo": true},
 	}
@@ -1220,10 +1200,8 @@ func TestMakoGitBackgroundSkipsYoloExternalPrAndRespectsGlobalCap(t *testing.T) 
 		},
 	}
 	faExt := &bgAutoFixAgents{
-		fakeAutoFixAgents: fakeAutoFixAgents{
-			sessions: []*protocol.SessionInfo{
-				{Id: "sess-ext", Name: "Claude", Agent: "claude", Project: repoExt, State: protocol.StateRunning, Status: "idle"},
-			},
+		sessions: []*protocol.SessionInfo{
+			{Id: "sess-ext", Name: "Claude", Agent: "claude", Project: repoExt, State: protocol.StateRunning, Status: "idle"},
 		},
 	}
 	extData := filepath.Join(t.TempDir(), "plugin-data-ext")
@@ -1605,10 +1583,8 @@ func TestMakoGitAutoFixEmptyViewerFailsClosed(t *testing.T) {
 		},
 	}
 	faDefault := &bgAutoFixAgents{
-		fakeAutoFixAgents: fakeAutoFixAgents{
-			sessions: []*protocol.SessionInfo{
-				{Id: "sess-nv", Name: "Claude", Agent: "claude", Project: repoDefault, State: protocol.StateRunning, Status: "idle"},
-			},
+		sessions: []*protocol.SessionInfo{
+			{Id: "sess-nv", Name: "Claude", Agent: "claude", Project: repoDefault, State: protocol.StateRunning, Status: "idle"},
 		},
 	}
 	rDef := startBackgroundRig(t, dataDefault, false, fgDefault, ffDefault, faDefault, "")
@@ -1658,10 +1634,8 @@ func TestMakoGitAutoFixEmptyViewerFailsClosed(t *testing.T) {
 		},
 	}
 	faBg := &bgAutoFixAgents{
-		fakeAutoFixAgents: fakeAutoFixAgents{
-			sessions: []*protocol.SessionInfo{
-				{Id: "sess-bnv", Name: "Claude", Agent: "claude", Project: repoBg, State: protocol.StateRunning, Status: "idle"},
-			},
+		sessions: []*protocol.SessionInfo{
+			{Id: "sess-bnv", Name: "Claude", Agent: "claude", Project: repoBg, State: protocol.StateRunning, Status: "idle"},
 		},
 	}
 	rBg := startBackgroundRig(t, dataBg, false, fgBg, ffBg, faBg, "")
@@ -1869,10 +1843,8 @@ func TestMakoGitBackgroundTransientGitErrorAndMidFetchBranchSwitch(t *testing.T)
 		},
 	}
 	fa := &bgAutoFixAgents{
-		fakeAutoFixAgents: fakeAutoFixAgents{
-			sessions: []*protocol.SessionInfo{
-				{Id: "sess-rc", Name: "Claude", Agent: "claude", Project: repoPath, State: protocol.StateRunning, Status: "idle"},
-			},
+		sessions: []*protocol.SessionInfo{
+			{Id: "sess-rc", Name: "Claude", Agent: "claude", Project: repoPath, State: protocol.StateRunning, Status: "idle"},
 		},
 	}
 
@@ -2051,10 +2023,8 @@ func TestMakoGitAnyAuthorDoesNotBypassBackgroundPROwnership(t *testing.T) {
 				detail: &det,
 			}
 			fa := &bgAutoFixAgents{
-				fakeAutoFixAgents: fakeAutoFixAgents{
-					sessions: []*protocol.SessionInfo{
-						{Id: "sess-aa", Name: "Claude", Agent: "claude", Project: repo, State: protocol.StateRunning, Status: "idle"},
-					},
+				sessions: []*protocol.SessionInfo{
+					{Id: "sess-aa", Name: "Claude", Agent: "claude", Project: repo, State: protocol.StateRunning, Status: "idle"},
 				},
 			}
 			_ = startBackgroundRig(t, dataDir, false, fg, ff, fa, "")
@@ -2185,10 +2155,8 @@ func TestMakoGitTransientEmptyViewerDoesNotSuppressAutoFixDefault(t *testing.T) 
 		},
 	}
 	fa := &bgAutoFixAgents{
-		fakeAutoFixAgents: fakeAutoFixAgents{
-			sessions: []*protocol.SessionInfo{
-				{Id: "sess-tv", Name: "Claude", Agent: "claude", Project: repo, State: protocol.StateRunning, Status: "idle"},
-			},
+		sessions: []*protocol.SessionInfo{
+			{Id: "sess-tv", Name: "Claude", Agent: "claude", Project: repo, State: protocol.StateRunning, Status: "idle"},
 		},
 	}
 
@@ -2287,10 +2255,8 @@ func TestMakoGitNotRepoRequiresConsecutiveStrikesBeforePruning(t *testing.T) {
 		},
 	}
 	fa := &bgAutoFixAgents{
-		fakeAutoFixAgents: fakeAutoFixAgents{
-			sessions: []*protocol.SessionInfo{
-				{Id: "sess-st", Name: "Claude", Agent: "claude", Project: repo, State: protocol.StateRunning, Status: "idle"},
-			},
+		sessions: []*protocol.SessionInfo{
+			{Id: "sess-st", Name: "Claude", Agent: "claude", Project: repo, State: protocol.StateRunning, Status: "idle"},
 		},
 	}
 
@@ -2439,9 +2405,8 @@ func TestMakoGitAutoFixDispatchFailuresBackOff(t *testing.T) {
 	// or start would be tried again at each one (a dozen and more a second).
 	t.Run("send_failed", func(t *testing.T) {
 		repo, fg, ff := autoFixFixture(t, 151, "feat/send-fail")
-		fa := &failingAutoFixAgents{bgAutoFixAgents: &bgAutoFixAgents{fakeAutoFixAgents: fakeAutoFixAgents{
-			sessions: []*protocol.SessionInfo{{Id: "sess-sf", Name: "Claude", Agent: "claude", Project: repo, State: protocol.StateRunning, Status: "idle"}},
-		}}}
+		fa := &failingAutoFixAgents{bgAutoFixAgents: &bgAutoFixAgents{
+			sessions: []*protocol.SessionInfo{{Id: "sess-sf", Name: "Claude", Agent: "claude", Project: repo, State: protocol.StateRunning, Status: "idle"}}}}
 		fa.set(errors.New("session queue is full"), 0)
 		r := startBackgroundRigWith(t, filepath.Join(t.TempDir(), "data"), false, fg, ff, fa, fa.listSessions, claudeAsks(), "")
 		enableAutoFixAndClose(t, r, protocol.FolderScope(protocol.LocalScopeNode, repo))
@@ -2524,9 +2489,8 @@ func TestMakoGitAutoFixViewerUnknownKeepsVerifiedDefaultAndBacksOff(t *testing.T
 	t.Run("verified_default_survives_transient_empty_viewer", func(t *testing.T) {
 		repo, fg, ff := autoFixFixture(t, 161, "feat/verified")
 		dataDir := filepath.Join(t.TempDir(), "data")
-		fa := &bgAutoFixAgents{fakeAutoFixAgents: fakeAutoFixAgents{
-			sessions: []*protocol.SessionInfo{{Id: "sess-vv", Name: "Claude", Agent: "claude", Project: repo, State: protocol.StateRunning, Status: "idle"}},
-		}}
+		fa := &bgAutoFixAgents{
+			sessions: []*protocol.SessionInfo{{Id: "sess-vv", Name: "Claude", Agent: "claude", Project: repo, State: protocol.StateRunning, Status: "idle"}}}
 		r := startBackgroundRig(t, dataDir, false, fg, ff, fa, "")
 		if _, err := r.m.Act(context.Background(), &protocol.PluginAction{
 			PluginId: "mako-git", Op: protocol.PluginSet, Key: "autofix_default", Value: "true",
@@ -2629,9 +2593,8 @@ func TestMakoGitAutoFixViewerUnknownKeepsVerifiedDefaultAndBacksOff(t *testing.T
 
 func TestMakoGitAutoFixOutdatedCommentLineDoesNotRetrigger(t *testing.T) {
 	repo, fg, ff := autoFixFixture(t, 171, "feat/outdated")
-	fa := &bgAutoFixAgents{fakeAutoFixAgents: fakeAutoFixAgents{
-		sessions: []*protocol.SessionInfo{{Id: "sess-od", Name: "Claude", Agent: "claude", Project: repo, State: protocol.StateRunning, Status: "idle"}},
-	}}
+	fa := &bgAutoFixAgents{
+		sessions: []*protocol.SessionInfo{{Id: "sess-od", Name: "Claude", Agent: "claude", Project: repo, State: protocol.StateRunning, Status: "idle"}}}
 	r := startBackgroundRig(t, filepath.Join(t.TempDir(), "data"), false, fg, ff, fa, "")
 	enableAutoFixAndClose(t, r, protocol.FolderScope(protocol.LocalScopeNode, repo))
 
@@ -2724,9 +2687,8 @@ func TestMakoGitAutoFixSiblingCountsAndFixNowKeepsSiblingOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	dataDir := filepath.Join(t.TempDir(), "data")
-	fa := &bgAutoFixAgents{fakeAutoFixAgents: fakeAutoFixAgents{
-		sessions: []*protocol.SessionInfo{{Id: "sess-sib", Name: "Claude", Agent: "claude", Project: repo, State: protocol.StateRunning, Status: "idle"}},
-	}}
+	fa := &bgAutoFixAgents{
+		sessions: []*protocol.SessionInfo{{Id: "sess-sib", Name: "Claude", Agent: "claude", Project: repo, State: protocol.StateRunning, Status: "idle"}}}
 	r := startBackgroundRig(t, dataDir, false, fg, ff, fa, "")
 	rootScope := protocol.FolderScope(protocol.LocalScopeNode, repo)
 	subScope := protocol.FolderScope(protocol.LocalScopeNode, subDir)

@@ -441,9 +441,7 @@ func patchConfig(t *testing.T, env *testEnv, set map[string]any) {
 	if err := json.Unmarshal([]byte(readFile(t, path)), &cfg); err != nil {
 		t.Fatal(err)
 	}
-	for k, v := range set {
-		cfg[k] = v
-	}
+	maps.Copy(cfg, set)
 	b, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		t.Fatal(err)

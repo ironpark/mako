@@ -200,7 +200,7 @@ func (m *model) submitCloneProject() {
 		m.importGitReposIn(node, []discoveredRepo{repo}, targetSpace)
 		// Focus the added project in the sidebar.
 		defs := m.projectsNow()
-		kp := keptProject{fileRoot: fileRoot{Node: node, Path: clonedPath}, Owner: repo.Owner, Remote: repo.Remote}
+		kp := keptProject{Node: node, Path: clonedPath, Owner: repo.Owner, Remote: repo.Remote}
 		if pl := placeKept(defs, kp); pl.At >= 0 {
 			m.setScope(scopeKey{Section: defs[pl.At].ID})
 		} else {
