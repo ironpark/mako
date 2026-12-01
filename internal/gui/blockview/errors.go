@@ -1,4 +1,4 @@
-package gui
+package blockview
 
 import (
 	"errors"
@@ -36,8 +36,12 @@ var codedErrors = map[string]string{
 	protocol.CodeNotInstalled:        i18n.N("%s is not installed."),
 }
 
-// errorText is err as the window says it: a coded error in the window's
+// ErrorText is err as the window says it: a coded error in the window's
 // language, any other as the daemon wrote it.
+func ErrorText(err error) string {
+	return errorText(err)
+}
+
 func errorText(err error) string {
 	if ce, ok := errors.AsType[*protocol.CodedError](err); ok {
 		if tmpl, ok := codedErrors[ce.Code]; ok && verbs(tmpl) == len(ce.Args) {

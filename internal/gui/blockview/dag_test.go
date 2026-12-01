@@ -1,4 +1,4 @@
-package gui
+package blockview
 
 import (
 	"fmt"
@@ -7,9 +7,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/widget"
 
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/protocol"
 )
@@ -81,7 +79,6 @@ func TestDagGraphColorsByLine(t *testing.T) {
 // alone, its controls its own: tapping one is not picking the row.
 func TestPluginDagSelectedRowDetail(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
-	m := newModel(config.Default(), "")
 	type ev struct{ node, kind, val string }
 	var got []ev
 	tree := &protocol.UiNode{
@@ -98,7 +95,7 @@ func TestPluginDagSelectedRowDetail(t *testing.T) {
 		}},
 	}
 	form := newBlockForm()
-	v := newTreeView(m, "plugin:mako-git/panel", "", form, tree)
+	v := newTreeView(nil, "plugin:mako-git/panel", "", form, tree)
 	v.onEvent = func(_, node, kind, value string, _ map[string]string) { got = append(got, ev{node, kind, value}) }
 	p := ggui.ProbeBuilder(func() ggui.Widget { return v.node(tree, false) }, ggui.Sz(400, 400))
 	defer p.Close()
@@ -123,7 +120,6 @@ func TestPluginDagSelectedRowDetail(t *testing.T) {
 
 func TestPluginDagVirtualization(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
-	m := newModel(config.Default(), "")
 	rows := make([]*protocol.UiRow, 0, 500)
 	for i := range 500 {
 		var parents []string
@@ -147,7 +143,7 @@ func TestPluginDagVirtualization(t *testing.T) {
 		Rows:   rows,
 	}
 	form := newBlockForm()
-	v := newTreeView(m, "plugin:mako-git/panel", "", form, tree)
+	v := newTreeView(nil, "plugin:mako-git/panel", "", form, tree)
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return v.node(tree, false) }, ggui.Sz(400, 600))
 	defer p.Close()
@@ -169,7 +165,6 @@ func TestPluginDagVirtualization(t *testing.T) {
 
 func TestPluginDagSelectAndContextMenu(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
-	m := newModel(config.Default(), "")
 
 	type ev struct{ node, kind, val string }
 	var got []ev
@@ -203,7 +198,7 @@ func TestPluginDagSelectAndContextMenu(t *testing.T) {
 	}
 
 	form := newBlockForm()
-	v := newTreeView(m, "plugin:mako-git/panel", "", form, tree)
+	v := newTreeView(nil, "plugin:mako-git/panel", "", form, tree)
 	v.onEvent = func(_, node, kind, value string, _ map[string]string) {
 		got = append(got, ev{node, kind, value})
 	}
@@ -294,10 +289,9 @@ func TestPluginLiftToolbarAndRender(t *testing.T) {
 
 	// Render the lifted toolbar via renderTreeNode and ensure it paints cleanly.
 	t.Setenv("MAKO_HOME", t.TempDir())
-	m := newModel(config.Default(), "")
 	form := newBlockForm()
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return renderTreeNode(m, "plugin:mako-git/panel", "", "mako-git", form, tree, tb)
+		return renderTreeNode(nil, "plugin:mako-git/panel", "", "mako-git", form, tree, tb)
 	}, ggui.Sz(320, 40))
 	defer p.Close()
 	p.Frame()
@@ -308,7 +302,6 @@ func TestPluginLiftToolbarAndRender(t *testing.T) {
 
 func TestPluginAutoSplitBreakpoint(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
-	m := newModel(config.Default(), "")
 	tree := &protocol.UiNode{
 		Id:        "/sp",
 		Kind:      "split",
@@ -322,7 +315,7 @@ func TestPluginAutoSplitBreakpoint(t *testing.T) {
 
 	// Narrow (<640): vertical — Pane B sits below Pane A.
 	narrowForm := newBlockForm()
-	vNarrow := newTreeView(m, "plugin:mako-git/panel", "", narrowForm, tree)
+	vNarrow := newTreeView(nil, "plugin:mako-git/panel", "", narrowForm, tree)
 	pn := ggui.ProbeBuilder(func() ggui.Widget { return vNarrow.node(tree, false) }, ggui.Sz(500, 400))
 	defer pn.Close()
 	pn.Frame()
@@ -337,7 +330,7 @@ func TestPluginAutoSplitBreakpoint(t *testing.T) {
 
 	// Wide (>=640): horizontal — Pane B sits to the right of Pane A.
 	wideForm := newBlockForm()
-	vWide := newTreeView(m, "plugin:mako-git/panel", "", wideForm, tree)
+	vWide := newTreeView(nil, "plugin:mako-git/panel", "", wideForm, tree)
 	pw := ggui.ProbeBuilder(func() ggui.Widget { return vWide.node(tree, false) }, ggui.Sz(700, 400))
 	defer pw.Close()
 	pw.Frame()
@@ -353,7 +346,6 @@ func TestPluginAutoSplitBreakpoint(t *testing.T) {
 
 func TestPluginCheckboxTreeItemAndMenuEvents(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
-	m := newModel(config.Default(), "")
 	type ev struct{ node, kind, val string }
 	var got []ev
 
@@ -401,7 +393,7 @@ func TestPluginCheckboxTreeItemAndMenuEvents(t *testing.T) {
 	}
 
 	form := newBlockForm()
-	v := newTreeView(m, "plugin:mako-git/panel", "", form, tree)
+	v := newTreeView(nil, "plugin:mako-git/panel", "", form, tree)
 	v.onEvent = func(_, node, kind, value string, _ map[string]string) {
 		got = append(got, ev{node, kind, value})
 	}
@@ -454,11 +446,7 @@ func TestPluginCheckboxTreeItemAndMenuEvents(t *testing.T) {
 
 func TestPluginDialogDismissAndProvenance(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
-	m := newModel(config.Default(), "")
-	m.setPlugins([]*protocol.PluginInfo{
-		{Id: "mako-git", Bundled: true},
-		{Id: "acme", Bundled: false},
-	})
+	h := &mockHost{bundled: map[string]bool{"mako-git": true, "acme": false}}
 
 	dlgTree := func() *protocol.UiNode {
 		return &protocol.UiNode{
@@ -485,7 +473,7 @@ func TestPluginDialogDismissAndProvenance(t *testing.T) {
 	type ev struct{ node, kind, val string }
 	var got []ev
 	t3 := dlgTree()
-	v3 := newTreeView(m, "plugin:acme/panel", "", newBlockForm(), t3)
+	v3 := newTreeView(h, "plugin:acme/panel", "", newBlockForm(), t3)
 	v3.onEvent = func(_, node, kind, value string, _ map[string]string) {
 		got = append(got, ev{node, kind, value})
 	}
@@ -503,7 +491,7 @@ func TestPluginDialogDismissAndProvenance(t *testing.T) {
 
 	// Bundled plugin dialog does NOT show the third-party provenance footer.
 	tB := dlgTree()
-	vB := newTreeView(m, "plugin:mako-git/panel", "", newBlockForm(), tB)
+	vB := newTreeView(h, "plugin:mako-git/panel", "", newBlockForm(), tB)
 	pB := ggui.ProbeBuilder(func() ggui.Widget { return vB.node(tB, false) }, ggui.Sz(600, 400))
 	defer pB.Close()
 	pB.Frame()
@@ -512,111 +500,8 @@ func TestPluginDialogDismissAndProvenance(t *testing.T) {
 	}
 }
 
-func TestPluginIntentsAndPermissions(t *testing.T) {
-	t.Setenv("MAKO_HOME", t.TempDir())
-	m := newModel(config.Default(), "")
-	m.Conn.Set(connState{Self: &protocol.Node{Id: "node-self"}})
-
-	// 1. CopyText -> clipboard. The intent runs in a Probe's frame, as it
-	// does in the app's, so it writes the Probe's own clipboard. Outside a
-	// frame ggui uses the system clipboard: the test would overwrite the
-	// user's, and fail when another process writes it in between.
-	clipProbe := ggui.ProbeBuilder(func() ggui.Widget { return widget.Text("") }, ggui.Sz(100, 100))
-	defer clipProbe.Close()
-	var copied string
-	clipProbe.Post(func() {
-		m.handlePluginDone(&protocol.PluginDone{CopyText: "deadbeef"})
-		copied = ggui.CurrentClipboard().Read()
-	})
-	clipProbe.Frame()
-	if copied != "deadbeef" {
-		t.Fatalf("clipboard = %q, want deadbeef", copied)
-	}
-
-	// 2. openDiff intent -> Diffs tab opened.
-	m.handlePluginDone(&protocol.PluginDone{
-		Open: []*protocol.PluginOpen{{
-			Kind:    "diff",
-			Node:    "local",
-			Folder:  "/repo",
-			Repo:    "/repo",
-			Path:    "a.go",
-			Status:  protocol.GitModified,
-			Added:   5,
-			Removed: 2,
-			Preview: true,
-		}},
-	})
-	diffs := ggui.Peek(m.Diffs)
-	if len(diffs) != 1 {
-		t.Fatalf("len(Diffs) = %d, want 1", len(diffs))
-	}
-	for _, d := range diffs {
-		if d.Root.Node != "node-self" || d.Repo != "/repo" || d.File.GetPath() != "a.go" || !d.Preview {
-			t.Fatalf("opened diff = %+v", d)
-		}
-	}
-
-	// 3. openFile intent with line -> Docs tab opened with line stored.
-	m.handlePluginDone(&protocol.PluginDone{
-		Open: []*protocol.PluginOpen{{
-			Kind:   "file",
-			Node:   "local",
-			Folder: "/repo",
-			Path:   "main.go",
-			Line:   42,
-		}},
-	})
-	id := docTabID("node-self", "/repo/main.go")
-	if _, ok := ggui.Peek(m.Docs)[id]; !ok {
-		t.Fatalf("expected doc %q in m.Docs: %+v", id, ggui.Peek(m.Docs))
-	}
-	if doc := m.docs[id]; doc == nil || doc.line != 42 {
-		t.Fatalf("doc line = %+v, want 42", doc)
-	}
-
-	// 4. openForge PR & runs intents, and create_pr, -> the source control
-	// tab shown on the folder, which its plugin is asked to open them in.
-	for _, kind := range []string{"pr", "runs", "create_pr"} {
-		m.DetailTab.Set(filesTab)
-		m.handlePluginDone(&protocol.PluginDone{
-			Open: []*protocol.PluginOpen{{
-				Kind:   kind,
-				Node:   "local",
-				Folder: "/repo-b",
-				Number: 17,
-			}},
-		})
-		if tab := ggui.Peek(m.DetailTab); tab != gitTab {
-			t.Fatalf("%s: the details show %q, want the source control tab", kind, tab)
-		}
-		if rp := ggui.Peek(m.RepoPick); rp.At != (fileRoot{Node: "node-self", Path: "/repo-b"}) {
-			t.Fatalf("%s: RepoPick = %+v, want /repo-b", kind, rp)
-		}
-	}
-
-	// 5. repo intents -> the source control tab shows that folder, or the
-	// one it follows again for none.
-	m.handlePluginDone(&protocol.PluginDone{Open: []*protocol.PluginOpen{{Kind: "repo", Node: "local", Folder: "/repo-c"}}})
-	if rp := ggui.Peek(m.RepoPick); rp.At != (fileRoot{Node: "node-self", Path: "/repo-c"}) {
-		t.Fatalf("repo: RepoPick = %+v, want /repo-c", rp)
-	}
-	m.handlePluginDone(&protocol.PluginDone{Open: []*protocol.PluginOpen{{Kind: "repo", Node: "local"}}})
-	if rp := ggui.Peek(m.RepoPick); rp != (repoPick{}) {
-		t.Fatalf("repo of no folder: RepoPick = %+v, want none", rp)
-	}
-
-	// 6. Permission descriptions for git:read, git:write, forge:read, forge:write.
-	for _, perm := range []string{"git:read", "git:write", "forge:read", "forge:write"} {
-		if got := permissionText(perm); got == "" || got == perm {
-			t.Fatalf("permissionText(%q) = %q, want descriptive string", perm, got)
-		}
-	}
-}
-
 func TestPluginPlaceholderNamesDangerContrastAndDagScrollPreserved(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
-	m := newModel(config.Default(), "")
 
 	// 1. Placeholder provides accessible names for icon-only button/menu and tree_item checkbox.
 	tree := &protocol.UiNode{
@@ -638,7 +523,7 @@ func TestPluginPlaceholderNamesDangerContrastAndDagScrollPreserved(t *testing.T)
 	}
 	form := newBlockForm()
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return newTreeView(m, "plugin:mako-git/panel", "", form, tree).node(tree, false)
+		return newTreeView(nil, "plugin:mako-git/panel", "", form, tree).node(tree, false)
 	}, ggui.Sz(360, 240))
 	defer p.Close()
 	p.Frame()
@@ -674,7 +559,7 @@ func TestPluginPlaceholderNamesDangerContrastAndDagScrollPreserved(t *testing.T)
 	renderCount := ggui.State(0)
 	p2 := ggui.ProbeBuilder(func() ggui.Widget {
 		_ = renderCount.Get()
-		return newTreeView(m, "plugin:mako-git/panel", "", dagForm, dagA).node(dagA, false)
+		return newTreeView(nil, "plugin:mako-git/panel", "", dagForm, dagA).node(dagA, false)
 	}, ggui.Sz(360, 200))
 	defer p2.Close()
 	p2.Frame()

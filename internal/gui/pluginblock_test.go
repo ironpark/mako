@@ -1331,3 +1331,201 @@ func TestGitPluginLayoutAlignment(t *testing.T) {
 		p.Close()
 	}
 }
+
+func TestPluginBlockFillRootLayout(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	i18n.Set("en")
+	m := newModel(config.Default(), "")
+
+	tree := &protocol.UiNode{
+		Id:   "/root",
+		Kind: "column",
+		Fill: true,
+		Children: []*protocol.UiNode{
+			{Id: "/toolbar", Kind: "row", Children: []*protocol.UiNode{
+				{Id: "/toolbar/t", Kind: "text", Text: "Sticky Header", Grow: 1},
+				{Id: "/toolbar/b", Kind: "button", Text: "New", Size: "small", Variant: "ghost", Tap: true},
+			}},
+			{Id: "/body", Kind: "scroll", Grow: 1, Children: []*protocol.UiNode{
+				{Id: "/body/t", Kind: "text", Text: "Scrollable Body Content"},
+			}},
+		},
+	}
+
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return pluginFrame(m, "plugin:okf/vault", "okf", "Vault", &protocol.BlockUpdate{
+			Title: "Vault",
+			State: protocol.PluginRunning,
+			Tree:  tree,
+		})
+	}, ggui.Sz(440, 360))
+	defer p.Close()
+	for range 3 {
+		p.Frame()
+	}
+
+	sem := p.Semantics().String()
+	for _, want := range []string{"Vault", "Sticky Header", "New", "Scrollable Body Content"} {
+		if !strings.Contains(sem, want) {
+			t.Fatalf("fill root layout missing %q:\n%s", want, sem)
+		}
+	}
+}
+
+func TestPluginLocaleResolution(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	old := i18n.Current()
+	t.Cleanup(func() { i18n.Set(old) })
+
+	m := newModel(config.Default(), "")
+	i18n.Set("en")
+	m.Prefs.Update(func(p prefs) prefs { p.Language = "system"; return p })
+	if got := m.currentLocale(); got != "en" {
+		t.Fatalf("system/en currentLocale = %q, want en", got)
+	}
+	m.Prefs.Update(func(p prefs) prefs { p.Language = "ko"; return p })
+	if got := m.currentLocale(); got != "ko" {
+		t.Fatalf("ko currentLocale = %q, want ko", got)
+	}
+	if got := m.activeLocale(); got != "ko" {
+		t.Fatalf("ko activeLocale = %q, want ko", got)
+	}
+}
+
+func TestPluginIntentsAndPermissions(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	m.Conn.Set(connState{Self: &protocol.Node{Id: "node-self"}})
+
+	clipProbe := ggui.ProbeBuilder(func() ggui.Widget { return widget.Text("") }, ggui.Sz(100, 100))
+	defer clipProbe.Close()
+	var copied string
+	clipProbe.Post(func() {
+		m.handlePluginDone(&protocol.PluginDone{CopyText: "deadbeef"})
+		copied = ggui.CurrentClipboard().Read()
+	})
+	clipProbe.Frame()
+	if copied != "deadbeef" {
+		t.Fatalf("clipboard = %q, want deadbeef", copied)
+	}
+
+	m.handlePluginDone(&protocol.PluginDone{
+		Open: []*protocol.PluginOpen{{
+			Kind:    "diff",
+			Node:    "local",
+			Folder:  "/repo",
+			Repo:    "/repo",
+			Path:    "a.go",
+			Status:  protocol.GitModified,
+			Added:   5,
+			Removed: 2,
+			Preview: true,
+		}},
+	})
+	diffs := ggui.Peek(m.Diffs)
+	if len(diffs) != 1 {
+		t.Fatalf("len(Diffs) = %d, want 1", len(diffs))
+	}
+	for _, d := range diffs {
+		if d.Root.Node != "node-self" || d.Repo != "/repo" || d.File.GetPath() != "a.go" || !d.Preview {
+			t.Fatalf("opened diff = %+v", d)
+		}
+	}
+
+	m.handlePluginDone(&protocol.PluginDone{
+		Open: []*protocol.PluginOpen{{
+			Kind:   "file",
+			Node:   "local",
+			Folder: "/repo",
+			Path:   "main.go",
+			Line:   42,
+		}},
+	})
+	id := docTabID("node-self", "/repo/main.go")
+	if _, ok := ggui.Peek(m.Docs)[id]; !ok {
+		t.Fatalf("expected doc %q in m.Docs: %+v", id, ggui.Peek(m.Docs))
+	}
+	if doc := m.docs[id]; doc == nil || doc.line != 42 {
+		t.Fatalf("doc line = %+v, want 42", doc)
+	}
+
+	for _, kind := range []string{"pr", "runs", "create_pr"} {
+		m.DetailTab.Set(filesTab)
+		m.handlePluginDone(&protocol.PluginDone{
+			Open: []*protocol.PluginOpen{{
+				Kind:   kind,
+				Node:   "local",
+				Folder: "/repo-b",
+				Number: 17,
+			}},
+		})
+		if tab := ggui.Peek(m.DetailTab); tab != gitTab {
+			t.Fatalf("%s: the details show %q, want the source control tab", kind, tab)
+		}
+		if rp := ggui.Peek(m.RepoPick); rp.At != (fileRoot{Node: "node-self", Path: "/repo-b"}) {
+			t.Fatalf("%s: RepoPick = %+v, want /repo-b", kind, rp)
+		}
+	}
+
+	m.handlePluginDone(&protocol.PluginDone{Open: []*protocol.PluginOpen{{Kind: "repo", Node: "local", Folder: "/repo-c"}}})
+	if rp := ggui.Peek(m.RepoPick); rp.At != (fileRoot{Node: "node-self", Path: "/repo-c"}) {
+		t.Fatalf("repo: RepoPick = %+v, want /repo-c", rp)
+	}
+	m.handlePluginDone(&protocol.PluginDone{Open: []*protocol.PluginOpen{{Kind: "repo", Node: "local"}}})
+	if rp := ggui.Peek(m.RepoPick); rp != (repoPick{}) {
+		t.Fatalf("repo of no folder: RepoPick = %+v, want none", rp)
+	}
+
+	for _, perm := range []string{"git:read", "git:write", "forge:read", "forge:write"} {
+		if got := permissionText(perm); got == "" || got == perm {
+			t.Fatalf("permissionText(%q) = %q, want descriptive string", perm, got)
+		}
+	}
+}
+
+func TestMissingPluginBlockValidatesPrefixAndParts(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	for _, name := range []string{"foo/bar", "agent:s1/b", "plugin:/b", "plugin:a/", "plugin:a"} {
+		m := newModel(config.Default(), "")
+		m.post = func(func()) {}
+		m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.RevisionPluginStore}})
+
+		p := ggui.ProbeBuilder(func() ggui.Widget {
+			return missingPluginBlock(m, name)
+		}, ggui.Sz(400, 240))
+		p.Frame()
+		sem := p.Semantics().String()
+		p.Close()
+
+		if !strings.Contains(sem, T("Missing block")) {
+			t.Errorf("%q: expected Missing block widget, got:\n%s", name, sem)
+		}
+		if len(m.store.asking) != 0 {
+			t.Errorf("%q: unexpectedly queried plugin store: %v", name, m.store.asking)
+		}
+	}
+
+	m := newModel(config.Default(), "")
+	m.post = func(func()) {}
+	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.RevisionPluginStore}})
+	m.store.Known.Set(map[string][]*protocol.PluginListing{
+		"ci-status": {{
+			Id:          "ci-status",
+			Version:     "1.0.0",
+			Registry:    "official",
+			Fingerprint: "abcdef0123456789",
+		}},
+	})
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return missingPluginBlock(m, "plugin:ci-status/ci")
+	}, ggui.Sz(480, 260))
+	defer p.Close()
+	p.Frame()
+	sem := p.Semantics().String()
+	if !strings.Contains(sem, T("Not installed on this node")) || !strings.Contains(sem, Tf("Install %s on this node", "ci-status")) {
+		t.Fatalf("expected install offer for ci-status, got:\n%s", sem)
+	}
+	if !m.store.asking["ci-status"] {
+		t.Fatalf("expected lookUpPlugin to mark ci-status as asked: %v", m.store.asking)
+	}
+}
