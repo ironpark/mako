@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agentspec/spec"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -108,5 +109,35 @@ func TestACPLogLookupDoesNotPolluteLauncherRegistry(t *testing.T) {
 	}
 	if !HasLogEnvKey("MAKO_ACP_LOGS_DIR") {
 		t.Fatal("HasLogEnvKey(MAKO_ACP_LOGS_DIR) = false")
+	}
+}
+
+func TestBuiltinSpecMatchesDrivers(t *testing.T) {
+	drivers := All()
+	if len(spec.Builtin) != len(drivers) {
+		t.Fatalf("spec.Builtin has %d entries, want %d matching agents.All()", len(spec.Builtin), len(drivers))
+	}
+	yoloCount := 0
+	for _, d := range drivers {
+		info := d.Info()
+		got, ok := spec.Builtin[info.Name]
+		if !ok {
+			t.Errorf("spec.Builtin missing driver %q", info.Name)
+			continue
+		}
+		if !slices.Equal(got, info.Command) {
+			t.Errorf("spec.Builtin[%q] = %q, want %q", info.Name, got, info.Command)
+		}
+		if yf, ok := d.(agent.YoloFlag); ok {
+			yoloCount++
+			if !slices.Equal(spec.BuiltinYoloFlags[info.Name], yf.YoloFlags()) {
+				t.Errorf("spec.BuiltinYoloFlags[%q] = %q, want %q", info.Name, spec.BuiltinYoloFlags[info.Name], yf.YoloFlags())
+			}
+		} else if flags := spec.BuiltinYoloFlags[info.Name]; len(flags) > 0 {
+			t.Errorf("spec.BuiltinYoloFlags[%q] = %q, but driver does not implement agent.YoloFlag", info.Name, flags)
+		}
+	}
+	if len(spec.BuiltinYoloFlags) != yoloCount {
+		t.Fatalf("spec.BuiltinYoloFlags has %d entries, want %d", len(spec.BuiltinYoloFlags), yoloCount)
 	}
 }

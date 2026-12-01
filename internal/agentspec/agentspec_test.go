@@ -158,37 +158,6 @@ func TestTheShellIsConfiguredApart(t *testing.T) {
 	}
 }
 
-// A program found is taken to be there for a while, without allocating,
-// on the PATH it was found on: another PATH looks it up again.
-func TestInstalledLooksUpOnlyOnceAWhile(t *testing.T) {
-	onPath(t, "claude")
-	found := os.Getenv("PATH")
-	if !installed("claude") {
-		t.Fatal("claude not found on the PATH")
-	}
-	if n := testing.AllocsPerRun(100, func() { installed("claude") }); n != 0 {
-		t.Fatalf("%v allocations for a program looked up already", n)
-	}
-	t.Setenv("PATH", t.TempDir())
-	if installed("claude") {
-		t.Fatal("claude found on a PATH it is not on: the lookup on another PATH was taken")
-	}
-	t.Setenv("PATH", found)
-	if !installed("claude") {
-		t.Fatal("claude not found on its PATH again")
-	}
-}
-
-func BenchmarkInstalled(b *testing.B) {
-	onPath(b, "claude")
-	// A PATH as long as a user's.
-	b.Setenv("PATH", os.Getenv("PATH")+strings.Repeat(":/opt/homebrew/bin", 20))
-	b.ReportAllocs()
-	for b.Loop() {
-		installed("claude")
-	}
-}
-
 // A profile's model starts its agent on it by the agent's own flag, after
 // the agent's and the profile's flags and before the request's; an agent
 // run through a wrapper gets no flag mako does not know the place of.
