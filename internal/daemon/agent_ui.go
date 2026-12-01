@@ -10,11 +10,11 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/ironpark/mako/internal/agentui"
 	"github.com/ironpark/mako/internal/layoutdoc"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/session"
 	"github.com/ironpark/mako/internal/transport"
+	"github.com/ironpark/mako/internal/uiblock/agentstore"
 )
 
 // The tools an agent shows UI in the window with (docs/agent-mcp.md), the
@@ -23,7 +23,7 @@ import (
 // is the session's own, agent:<session>/<id>, and closes with it. The
 // user's actions on it come back to the agent as messages of the window's
 // (agentUIEvent). Where a block goes is the daemon's alone, in memory
-// (internal/agentui): by default the right panel's last tab; elsewhere
+// (internal/uiblock/agentstore): by default the right panel's last tab; elsewhere
 // only as the user allows, as for a layout change, and never written into
 // the workspace.
 
@@ -49,8 +49,8 @@ type placeArg struct {
 }
 
 // place is p as the store keeps it: index -1 for the end.
-func (p placeArg) place() agentui.Place {
-	out := agentui.Place{Document: p.Document, Parent: p.Parent, Index: -1, Size: p.Size}
+func (p placeArg) place() agentstore.Place {
+	out := agentstore.Place{Document: p.Document, Parent: p.Parent, Index: -1, Size: p.Size}
 	if p.Index != nil && *p.Index >= 0 {
 		out.Index = *p.Index
 	}
@@ -99,7 +99,7 @@ func (d *Daemon) addUITools(server *sdk.Server, peer *agentPeer) {
 				return nil, showUIResult{}, err
 			}
 			d.closeUIWith(s)
-			out := showUIResult{Block: agentui.Name(s.ID(), id), ID: id, Placed: placedRight}
+			out := showUIResult{Block: agentstore.Name(s.ID(), id), ID: id, Placed: placedRight}
 			if in.Place != nil && in.Place.Parent != "" {
 				if err := d.placeAgentBlock(ctx, s, id, in.Place.place()); err != nil {
 					out.Note = fmt.Sprintf("It stays in the right panel: %v", err)
@@ -122,7 +122,7 @@ func (d *Daemon) addUITools(server *sdk.Server, peer *agentPeer) {
 			if err := d.agentUI.Update(s.ID(), in.ID, in.Title, tree); err != nil {
 				return nil, uiResult{}, err
 			}
-			return nil, uiResult{Block: agentui.Name(s.ID(), in.ID)}, nil
+			return nil, uiResult{Block: agentstore.Name(s.ID(), in.ID)}, nil
 		})
 	sdk.AddTool(server, &sdk.Tool{Name: toolCloseUI, Description: "Close a block you show with show_ui; the window lays itself out as before it."},
 		func(ctx context.Context, _ *sdk.CallToolRequest, in closeUIArgs) (*sdk.CallToolResult, uiResult, error) {
@@ -133,7 +133,7 @@ func (d *Daemon) addUITools(server *sdk.Server, peer *agentPeer) {
 			if err := d.agentUI.Close(s.ID(), in.ID); err != nil {
 				return nil, uiResult{}, err
 			}
-			return nil, uiResult{Block: agentui.Name(s.ID(), in.ID)}, nil
+			return nil, uiResult{Block: agentstore.Name(s.ID(), in.ID)}, nil
 		})
 }
 
@@ -163,7 +163,7 @@ func (d *Daemon) closeUIWith(s *session.Session) {
 // meanwhile, and the allowance is a layout change's, this time, for the
 // document, or always. The document itself is never changed: the place
 // is the block's, in the overlay.
-func (d *Daemon) placeAgentBlock(ctx context.Context, s *session.Session, id string, p agentui.Place) error {
+func (d *Daemon) placeAgentBlock(ctx context.Context, s *session.Session, id string, p agentstore.Place) error {
 	name, err := layoutName(p.Document)
 	if err != nil {
 		return err
@@ -172,7 +172,7 @@ func (d *Daemon) placeAgentBlock(ctx context.Context, s *session.Session, id str
 	if err != nil {
 		return err
 	}
-	block := agentui.Name(s.ID(), id)
+	block := agentstore.Name(s.ID(), id)
 	node := map[string]any{"id": block, "block": block}
 	if p.Size > 0 {
 		node["size"] = p.Size

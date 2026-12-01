@@ -1,4 +1,4 @@
-package agentui
+package agentstore
 
 import (
 	"encoding/json"
