@@ -113,6 +113,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
+import dev.ironpark.mako.util.baseName
 import dev.ironpark.mako.v2.Node
 import dev.ironpark.mako.v2.SessionInfo
 import dev.ironpark.mako.workspace.LOOK_COLORS

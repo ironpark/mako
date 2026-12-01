@@ -1,5 +1,6 @@
 package dev.ironpark.mako.ui
 
+import dev.ironpark.mako.util.baseName
 import dev.ironpark.mako.v2.SessionInfo
 import dev.ironpark.mako.workspace.GoOrder
 import dev.ironpark.mako.workspace.Look

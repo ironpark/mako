@@ -34,6 +34,10 @@ import dev.ironpark.mako.R
 import dev.ironpark.mako.net.FileClip
 import dev.ironpark.mako.net.FileOps
 import dev.ironpark.mako.net.ProjectFiles
+import dev.ironpark.mako.util.baseName
+import dev.ironpark.mako.util.relativeRemote
+import dev.ironpark.mako.util.remoteJoin
+import dev.ironpark.mako.util.remoteParent
 import android.widget.Toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
