@@ -304,10 +304,11 @@ type model struct {
 	// them until the daemon's ListSessions includes them or openedLinger elapses.
 	// UI goroutine only.
 	opened map[string]openedSession
-	// subagentParents remembers parentSessionID for spawned subagent sessions
-	// so exiting subagents leave immediately without flashing as bare shell tabs.
+	// subagentParents remembers parent link and node metadata for spawned
+	// subagent sessions so offline or exiting subagents stay grouped with
+	// their parent and clean up without flashing as bare shell tabs.
 	// UI goroutine only.
-	subagentParents map[string]string
+	subagentParents map[string]subagentParent
 	// lastSession is the session tab shown last, which a note from a diff
 	// goes to first.
 	lastSession string
@@ -483,7 +484,7 @@ func newModel(cfg *config.Config, addr string) *model {
 		conns:           map[string]*termConn{},
 		killed:          map[string]time.Time{},
 		opened:          map[string]openedSession{},
-		subagentParents: map[string]string{},
+		subagentParents: map[string]subagentParent{},
 		revealedTab:     map[int]string{},
 		tabEases:        map[paneRef]*tabEase{},
 		FoldedTabs:      ggui.State(map[string]bool{}).WithEqual(maps.Equal[map[string]bool]),
@@ -1000,13 +1001,6 @@ func (m *model) showStarted(tab string, info *protocol.SessionInfo) {
 		otherKey = m.findLayoutOfTab(tab)
 	}
 	if otherKey != "" {
-		if root := m.ws.layouts[otherKey]; root != nil {
-			if g := root.groupOf(tab); g != nil {
-				if e := m.tabEases[paneRef{Key: otherKey, GroupID: g.ID}]; e != nil {
-					e.replace(tab, info.GetId())
-				}
-			}
-		}
 		m.editLayoutForKey(otherKey, func(root *layoutNode) int {
 			return root.replace(tab, info.GetId())
 		})

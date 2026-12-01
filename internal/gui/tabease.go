@@ -42,6 +42,41 @@ func (m *model) tabEaseOf(pane int) *tabEase {
 	return e
 }
 
+// clearTabEases drops every cached tabEase entry so switching layouts starts
+// fresh without leaving shrinking ghost tabs or retaining stale widget trees.
+func (m *model) clearTabEases() {
+	clear(m.tabEases)
+}
+
+// pruneTabEases deletes tabEase entries that do not belong to the currently
+// shown layout or whose split pane no longer exists in root.
+func (m *model) pruneTabEases(root *layoutNode) {
+	for ref := range m.tabEases {
+		if ref.Key != m.ws.layoutKey || root.group(ref.GroupID) == nil {
+			delete(m.tabEases, ref)
+		}
+	}
+}
+
+// rekeyTabEases moves tabEase entries from oldKey to newKey when the currently
+// shown layout is rekeyed in place.
+func (m *model) rekeyTabEases(oldKey, newKey string) {
+	if oldKey == newKey || len(m.tabEases) == 0 {
+		return
+	}
+	var moved []paneRef
+	for ref := range m.tabEases {
+		if ref.Key == oldKey {
+			moved = append(moved, ref)
+		}
+	}
+	for _, ref := range moved {
+		e := m.tabEases[ref]
+		delete(m.tabEases, ref)
+		m.tabEases[paneRef{Key: newKey, GroupID: ref.GroupID}] = e
+	}
+}
+
 // replace hands off old's slot and width share directly to next so an in-place
 // tab replacement (such as a New session launch tab turning into the newly
 // started agent session) stays at full width instead of shrinking out while the

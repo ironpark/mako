@@ -328,6 +328,7 @@ func (m *model) editLayout(fn func(root *layoutNode) int) {
 	m.FocusGroup.Set(focus)
 	m.Tabs.Set(tabs)
 	m.Selected.Set(active)
+	m.pruneTabEases(root)
 	m.syncScopeToTab(active, false)
 	m.bumpWorkspaceRev()
 }

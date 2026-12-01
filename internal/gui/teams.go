@@ -111,6 +111,7 @@ func (m *model) startTeam(parent string, team agentTeam, task string) {
 				return
 			}
 			m.noteRepoHooks(info)
+			m.noteOpenedSession(info)
 			if _, known := m.session(info.GetId()); !known {
 				m.Sessions.Set(append(slices.Clone(ggui.Peek(m.Sessions)), info))
 			}

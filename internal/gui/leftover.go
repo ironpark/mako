@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"cmp"
 	"maps"
 	"slices"
 	"time"
@@ -52,30 +53,89 @@ func (m *model) allTabs() []string {
 	return tabs
 }
 
+// subagentParentID returns the remembered parent session ID for id, or "".
+func (m *model) subagentParentID(id string) string {
+	return m.subagentParents[id].parentID
+}
+
+// noteSubagentParent remembers parent and node metadata for a single subagent
+// session. UI goroutine.
+func (m *model) noteSubagentParent(s *protocol.SessionInfo) {
+	if s == nil || s.GetId() == "" || s.GetParentSessionId() == "" {
+		return
+	}
+	if m.subagentParents == nil {
+		m.subagentParents = map[string]subagentParent{}
+	}
+	m.subagentParents[s.GetId()] = subagentParent{
+		parentID:     s.GetParentSessionId(),
+		parentNodeID: cmp.Or(s.GetParentNodeId(), s.GetNodeId()),
+		nodeID:       s.GetNodeId(),
+	}
+}
+
 // noteSubagentParents remembers parent-child links for subagent sessions so
-// that when a subagent exits and disappears from ListSessions it is cleaned up
-// cleanly (without surfacing as a bare shell tab) and focus returns to its
+// that when a subagent exits or its node goes offline it stays grouped with
+// its parent (without surfacing as a bare shell tab) and focus returns to its
 // parent tab if it was active. UI goroutine.
 func (m *model) noteSubagentParents(sessions []*protocol.SessionInfo) {
 	if m.subagentParents == nil {
-		m.subagentParents = map[string]string{}
+		m.subagentParents = map[string]subagentParent{}
 	}
 	for _, s := range sessions {
-		if pid := s.GetParentSessionId(); pid != "" && s.GetId() != "" {
-			m.subagentParents[s.GetId()] = pid
+		m.noteSubagentParent(s)
+	}
+}
+
+// pruneSubagentParents keeps every remembered parent entry reachable along
+// subagentParents chains from any session currently present or in open
+// non-gone tabs, preserving multi-hop chains like lead -> mid -> leaf even
+// when intermediate sessions are not open as tabs.
+func (m *model) pruneSubagentParents(sessions []*protocol.SessionInfo, tabs []string, gone map[string]bool) {
+	if len(m.subagentParents) == 0 {
+		return
+	}
+	keep := map[string]bool{}
+	markChain := func(id string) {
+		for cur := id; cur != "" && !keep[cur]; {
+			keep[cur] = true
+			meta, ok := m.subagentParents[cur]
+			if !ok {
+				break
+			}
+			cur = meta.parentID
 		}
 	}
+	for _, s := range sessions {
+		if id := s.GetId(); id != "" {
+			markChain(id)
+		}
+	}
+	for _, id := range tabs {
+		if !gone[id] {
+			markChain(id)
+		}
+	}
+	maps.DeleteFunc(m.subagentParents, func(id string, _ subagentParent) bool {
+		return !keep[id]
+	})
 }
 
 // dropLeftoverTabs notes the node of each session tab the list has, and
 // closes, in every layout, the tabs whose sessions have been gone long
-// enough. Spawned subagent tabs whose node is live leave immediately once
-// their session disappears from the list, so they never briefly surface as
-// standalone fallback shell tabs while waiting out leftoverAfter. UI goroutine.
+// enough. Spawned subagent tabs on the local node leave immediately once
+// their session disappears from the list, while remote subagents keep the
+// leftoverAfter grace period so a reconnecting node never loses live tabs
+// before its sessions arrive. UI goroutine.
 func (m *model) dropLeftoverTabs(sessions []*protocol.SessionInfo, live map[string]bool, now time.Time) {
 	m.noteSubagentParents(sessions)
 	tabs := slices.DeleteFunc(m.allTabs(), func(id string) bool { return !isSessionTab(id) })
 	maps.DeleteFunc(m.missing, func(id string, _ time.Time) bool { return !slices.Contains(tabs, id) })
+	var cfgNodeID string
+	if m.cfg != nil {
+		cfgNodeID = m.cfg.NodeID
+	}
+	selfID := cmp.Or(ggui.Peek(m.Conn).Self.GetId(), cfgNodeID)
 	gone := map[string]bool{}
 	for _, id := range tabs {
 		if s, ok := sessionIn(sessions, id); ok {
@@ -86,11 +146,17 @@ func (m *model) dropLeftoverTabs(sessions []*protocol.SessionInfo, live map[stri
 			}
 			continue
 		}
-		if node, known := m.tabNodes[id]; known && !live[node] {
+		node, known := m.tabNodes[id]
+		if !known {
+			if meta, ok := m.subagentParents[id]; ok && meta.nodeID != "" {
+				node, known = meta.nodeID, true
+			}
+		}
+		if known && !live[node] {
 			delete(m.missing, id) // out of reach, not gone
 			continue
 		}
-		if _, isSubagent := m.subagentParents[id]; isSubagent {
+		if _, isSubagent := m.subagentParents[id]; isSubagent && known && selfID != "" && node == selfID {
 			gone[id] = true
 			continue
 		}
@@ -103,21 +169,8 @@ func (m *model) dropLeftoverTabs(sessions []*protocol.SessionInfo, live map[stri
 			gone[id] = true
 		}
 	}
-	// Prune remembered parents for subagents no longer listed or open as tabs.
-	if len(m.subagentParents) > 0 {
-		present := make(map[string]bool, len(sessions))
-		for _, s := range sessions {
-			present[s.GetId()] = true
-		}
-		for id := range m.subagentParents {
-			if !present[id] && (!slices.Contains(tabs, id) || gone[id]) {
-				if !gone[id] {
-					delete(m.subagentParents, id)
-				}
-			}
-		}
-	}
 	if len(gone) == 0 {
+		m.pruneSubagentParents(sessions, tabs, nil)
 		return
 	}
 	if slices.ContainsFunc(ggui.Peek(m.Tabs), func(id string) bool { return gone[id] }) {
@@ -152,8 +205,8 @@ func (m *model) dropLeftoverTabs(sessions []*protocol.SessionInfo, live map[stri
 	for id := range gone {
 		delete(m.missing, id)
 		delete(m.tabNodes, id)
-		delete(m.subagentParents, id)
 	}
+	m.pruneSubagentParents(sessions, tabs, gone)
 	m.forgetClosedTabs()
 	m.workspaceChanged()
 }
@@ -161,7 +214,7 @@ func (m *model) dropLeftoverTabs(sessions []*protocol.SessionInfo, live map[stri
 // removeGoneTabs removes every tab in gone from every pane in root. If a
 // pane's active tab was a subagent that left and an ancestor of it remains in
 // the pane, focus returns to that ancestor instead of an unrelated neighbour.
-func removeGoneTabs(root *layoutNode, gone map[string]bool, parents map[string]string) {
+func removeGoneTabs(root *layoutNode, gone map[string]bool, parents map[string]subagentParent) {
 	if root == nil {
 		return
 	}
@@ -171,7 +224,7 @@ func removeGoneTabs(root *layoutNode, gone map[string]bool, parents map[string]s
 			continue
 		}
 		seen := map[string]bool{g.Active: true}
-		for cur := parents[g.Active]; cur != "" && !seen[cur]; cur = parents[cur] {
+		for cur := parents[g.Active].parentID; cur != "" && !seen[cur]; cur = parents[cur].parentID {
 			seen[cur] = true
 			if !gone[cur] && slices.Contains(g.Tabs, cur) {
 				preferred[g.ID] = cur

@@ -126,11 +126,12 @@ func TestTabsLeavingHiddenLayoutsLetGoOfTheirTerminals(t *testing.T) {
 	}
 }
 
-// When a Mako subagent exits and disappears from a live node's ListSessions,
-// its tab leaves immediately (returning focus to its parent if it was active)
-// instead of lingering for leftoverAfter and flashing as a fallback shell tab.
-// While a remote node is offline, a remembered subagent stays hidden under its
-// parent tab rather than surfacing as a bare shell tab.
+// When a Mako subagent exits and disappears from a live local node's
+// ListSessions, its tab leaves immediately (returning focus to its parent if it
+// was active) instead of lingering for leftoverAfter and flashing as a fallback
+// shell tab. Remote subagents keep the leftoverAfter grace period when their
+// node reconnects (while staying hidden under their parent tab so they never
+// flash as a shell tab).
 func TestExitingSubagentLeavesImmediatelyWithoutShellFlash(t *testing.T) {
 	m := newModel(&config.Config{NodeID: "n1"}, "")
 	m.post = func(func()) {}
@@ -141,6 +142,7 @@ func TestExitingSubagentLeavesImmediatelyWithoutShellFlash(t *testing.T) {
 
 	initial := []*protocol.SessionInfo{lead, kid, remoteKid, other}
 	m.Sessions.Set(initial)
+	m.Titles.Set(map[string]string{"rkid": "RemoteSub"})
 	m.showTab("lead")
 	m.showTab("other")
 	m.showTab("kid")
@@ -163,8 +165,8 @@ func TestExitingSubagentLeavesImmediatelyWithoutShellFlash(t *testing.T) {
 
 	// Local subagent kid must be removed immediately (without waiting leftoverAfter)
 	// and focus must return to its parent lead, not jump to unrelated other.
-	if got := ggui.Peek(m.Tabs); samePanes([][]string{got}, []string{"lead", "other", "kid", "rkid"}) {
-		t.Fatalf("exited subagent kid lingered in tabs: %v", got)
+	if got := ggui.Peek(m.Tabs); !samePanes([][]string{got}, []string{"lead", "other", "rkid"}) {
+		t.Fatalf("tabs after local subagent exit = %v, want [lead other rkid]", got)
 	}
 	if got := ggui.Peek(m.Selected); got != "lead" {
 		t.Fatalf("Selected after subagent exit = %q, want lead", got)
@@ -180,7 +182,7 @@ func TestExitingSubagentLeavesImmediatelyWithoutShellFlash(t *testing.T) {
 		t.Fatalf("offline subagent host = %q, want lead (tabs=%v, parents=%v)", hosts["rkid"], ggui.Peek(m.Tabs), m.subagentParents)
 	}
 
-	// Render the tab bar to confirm neither kid nor rkid appears as a fallback shell tab.
+	// Render the tab bar to confirm neither kid nor rkid appears as a standalone or fallback shell tab.
 	p := ggui.NewProbe(paneView(m, 1), ggui.Sz(900, 200))
 	defer p.Close()
 	for range 2 {
@@ -189,13 +191,91 @@ func TestExitingSubagentLeavesImmediatelyWithoutShellFlash(t *testing.T) {
 	if _, found := p.Find("shell"); found {
 		t.Fatalf("exited/offline subagent surfaced as a fallback shell tab:\n%s", p.Semantics().String())
 	}
+	if _, found := p.Find("RemoteSub"); found {
+		t.Fatalf("offline subagent surfaced under its title:\n%s", p.Semantics().String())
+	}
 	if _, found := p.Find("rkid"); found {
 		t.Fatalf("offline subagent surfaced as standalone tab:\n%s", p.Semantics().String())
 	}
 
-	// Once n2 is live again and rkid is still gone, rkid leaves immediately too.
-	m.dropLeftoverTabs(after, map[string]bool{"n1": true, "n2": true}, at.Add(2*time.Second))
+	// Once n2 reconnects, a remote subagent missing on the first poll is NOT
+	// deleted immediately (it waits out leftoverAfter in case freshMesh sessions
+	// have not arrived yet), and stays hidden under lead meanwhile.
+	reconnectAt := at.Add(2 * time.Second)
+	m.dropLeftoverTabs(after, map[string]bool{"n1": true, "n2": true}, reconnectAt)
+	if got := ggui.Peek(m.Tabs); !samePanes([][]string{got}, []string{"lead", "other", "rkid"}) {
+		t.Fatalf("remote subagent dropped too early on reconnect: %v, want [lead other rkid]", got)
+	}
+	m.dropLeftoverTabs(after, map[string]bool{"n1": true, "n2": true}, reconnectAt.Add(leftoverAfter/2))
+	if got := ggui.Peek(m.Tabs); !samePanes([][]string{got}, []string{"lead", "other", "rkid"}) {
+		t.Fatalf("remote subagent dropped before leftoverAfter: %v, want [lead other rkid]", got)
+	}
+	if h := indexSessions(after).tabHostsWithParents(ggui.Peek(m.Tabs), m.subagentParents)["rkid"]; h != "lead" {
+		t.Fatalf("remote subagent host during grace period = %q, want lead", h)
+	}
+
+	// After leftoverAfter with n2 live and rkid still absent, rkid leaves.
+	m.dropLeftoverTabs(after, map[string]bool{"n1": true, "n2": true}, reconnectAt.Add(leftoverAfter))
 	if got := ggui.Peek(m.Tabs); !samePanes([][]string{got}, []string{"lead", "other"}) {
-		t.Fatalf("tabs after n2 recovered without rkid = %v, want [lead other]", got)
+		t.Fatalf("tabs after leftoverAfter without rkid = %v, want [lead other]", got)
+	}
+	if pid := m.subagentParentID("rkid"); pid != "" {
+		t.Fatalf("rkid parent link not pruned after removal: %q", pid)
+	}
+}
+
+// A 3-level subagent chain (lead -> mid -> leaf) keeps intermediate parent links
+// alive while leaf is still an open tab even when mid is not a tab and both mid
+// and leaf go offline, then cleans up the whole chain once leaf leaves.
+func TestLeftoverSubagentMultiHopPruning(t *testing.T) {
+	m := newModel(&config.Config{NodeID: "n1"}, "")
+	lead := &protocol.SessionInfo{Id: "lead", NodeId: "n1", Agent: "claude", Name: "Lead", State: protocol.StateRunning}
+	mid := &protocol.SessionInfo{Id: "mid", NodeId: "n2", Agent: "codex", Name: "Mid", ParentSessionId: "lead", ParentNodeId: "n1", State: protocol.StateRunning}
+	leaf := &protocol.SessionInfo{Id: "leaf", NodeId: "n2", Agent: "codex", Name: "Leaf", ParentSessionId: "mid", ParentNodeId: "n2", State: protocol.StateRunning}
+
+	initial := []*protocol.SessionInfo{lead, mid, leaf}
+	m.Sessions.Set(initial)
+	m.showTab("lead")
+	m.showTab("leaf") // mid is intentionally NOT open as a tab
+
+	at := time.Unix(3000, 0)
+	m.dropLeftoverTabs(initial, map[string]bool{"n1": true, "n2": true}, at)
+	if m.subagentParentID("mid") != "lead" || m.subagentParentID("leaf") != "mid" {
+		t.Fatalf("unexpected subagentParents after initial poll: %+v", m.subagentParents)
+	}
+
+	// n2 goes offline: both mid and leaf disappear from ListSessions.
+	after := []*protocol.SessionInfo{lead}
+	m.Sessions.Set(after)
+	m.dropLeftoverTabs(after, map[string]bool{"n1": true}, at.Add(time.Second))
+
+	if m.subagentParentID("mid") != "lead" || m.subagentParentID("leaf") != "mid" {
+		t.Fatalf("intermediate parent link mid was pruned while leaf tab is open: %+v", m.subagentParents)
+	}
+	hosts := indexSessions(after).tabHostsWithParents(ggui.Peek(m.Tabs), m.subagentParents)
+	if hosts["leaf"] != "lead" {
+		t.Fatalf("multi-hop offline leaf host = %q, want lead (parents=%+v)", hosts["leaf"], m.subagentParents)
+	}
+
+	// n2 reconnects without mid or leaf: leaf stays during grace period, then
+	// leaves after leftoverAfter, returning focus to lead and pruning mid + leaf.
+	reconnectAt := at.Add(2 * time.Second)
+	m.dropLeftoverTabs(after, map[string]bool{"n1": true, "n2": true}, reconnectAt)
+	if got := ggui.Peek(m.Tabs); !samePanes([][]string{got}, []string{"lead", "leaf"}) {
+		t.Fatalf("leaf dropped early on reconnect: %v", got)
+	}
+	if m.subagentParentID("mid") != "lead" {
+		t.Fatalf("mid link lost during leaf grace period: %+v", m.subagentParents)
+	}
+
+	m.dropLeftoverTabs(after, map[string]bool{"n1": true, "n2": true}, reconnectAt.Add(leftoverAfter))
+	if got := ggui.Peek(m.Tabs); !samePanes([][]string{got}, []string{"lead"}) {
+		t.Fatalf("tabs after leaf left = %v, want [lead]", got)
+	}
+	if got := ggui.Peek(m.Selected); got != "lead" {
+		t.Fatalf("Selected after multi-hop leaf left = %q, want lead", got)
+	}
+	if len(m.subagentParents) != 0 {
+		t.Fatalf("subagentParents not pruned after leaf left: %+v", m.subagentParents)
 	}
 }

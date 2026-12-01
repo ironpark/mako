@@ -704,3 +704,206 @@ func TestRemoteSyncTabAddPreservesFocusedTab(t *testing.T) {
 		t.Fatalf("ignoring remote active switch sent spurious edit (%d -> %d)", givenBefore, len(da.given))
 	}
 }
+
+// A remote sync that only changes Active on the current layout (taking the
+// early-return path in showDoc) while removing a tab from a background layout
+// must still release the closed background tab's terminal via forgetClosedTabs.
+func TestTabsLeavingHiddenLayoutsOnActiveOnlySync(t *testing.T) {
+	da, db := newFakeDaemon("a", true), newFakeDaemon("b", true)
+	wa, pa := windowOn(t, da)
+	wa.showTab("s1")
+	wa.showTab("s2")
+	wa.showTab("s1")
+
+	bgKey := layoutKey(allSpaceID, projectContext("bg"))
+	wa.ws.layouts[bgKey] = &layoutNode{ID: 1, Group: &tabGroup{ID: 1, Tabs: []string{"bg1", "bg2"}, Active: "bg1"}}
+	pa.Frame()
+	wa.saveWorkspace()
+
+	conns := map[string]*termConn{}
+	for _, id := range []string{"s1", "bg1", "bg2"} {
+		link := newFakeLink()
+		conn, err := newTermConn(id, link, 80, 24, func() {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { conn.close(); close(link.in) })
+		conns[id], wa.conns[id] = conn, conn
+	}
+	closed := func(id string) bool {
+		conns[id].mu.Lock()
+		defer conns[id].mu.Unlock()
+		return conns[id].closed
+	}
+
+	db.pull(da)
+	// Remote changes only Active on the shown layout (s1 -> s2) while removing
+	// bg2 from the background layout.
+	db.edit(t, workspaceDoc{
+		Layouts: map[string]*layoutNode{
+			layoutKey(allSpaceID, ""): {ID: 1, Group: &tabGroup{ID: 1, Tabs: []string{"s1", "s2"}, Active: "s2"}},
+			bgKey:                     {ID: 1, Group: &tabGroup{ID: 1, Tabs: []string{"bg1"}, Active: "bg1"}},
+		},
+	})
+	da.pull(db)
+	wa.takeWorkspace(da.get())
+	pa.Frame()
+
+	if got := ggui.Peek(wa.Selected); got != "s1" {
+		t.Fatalf("Selected = %q, want s1", got)
+	}
+	if wa.conns["bg2"] != nil || !closed("bg2") {
+		t.Fatal("closed background tab bg2 leaked its terminal connection on active-only sync")
+	}
+	if wa.conns["bg1"] == nil || wa.conns["s1"] == nil {
+		t.Fatal("still-open tabs lost their terminal connections")
+	}
+
+	// Remote leaves the shown layout completely unchanged (first early-return
+	// path) while removing the remaining background layout entirely.
+	db.edit(t, workspaceDoc{
+		Layouts: map[string]*layoutNode{
+			layoutKey(allSpaceID, ""): {ID: 1, Group: &tabGroup{ID: 1, Tabs: []string{"s1", "s2"}, Active: "s1"}},
+		},
+	})
+	da.pull(db)
+	wa.takeWorkspace(da.get())
+	pa.Frame()
+
+	if wa.conns["bg1"] != nil || !closed("bg1") {
+		t.Fatal("closed background tab bg1 leaked its terminal connection when background layout was removed")
+	}
+	if wa.conns["s1"] == nil {
+		t.Fatal("shown tab s1 lost its terminal connection")
+	}
+}
+
+// When a remote sync removes the currently active subagent tab, focus returns
+// to its parent tab via parentOf fallback instead of jumping to an unrelated
+// remote active tab.
+func TestRemoteSyncTabAddSubagentRemovalReturnsToParent(t *testing.T) {
+	da, db := newFakeDaemon("a", true), newFakeDaemon("b", true)
+	wa, pa := windowOn(t, da)
+	wa.showTab("lead")
+	wa.showTab("other")
+	wa.showTab("sub")
+	wa.subagentParents["sub"] = subagentParent{parentID: "lead"}
+	pa.Frame()
+	wa.saveWorkspace()
+
+	db.pull(da)
+	// Remote peer removes sub, adds remote1, and marks remote1 active.
+	db.edit(t, workspaceDoc{
+		Layouts: map[string]*layoutNode{
+			layoutKey(allSpaceID, ""): {ID: 1, Group: &tabGroup{ID: 1, Tabs: []string{"lead", "other", "remote1"}, Active: "remote1"}},
+		},
+	})
+	da.pull(db)
+	wa.takeWorkspace(da.get())
+	pa.Frame()
+
+	if got := ggui.Peek(wa.Selected); got != "lead" {
+		t.Fatalf("Selected = %q after subagent removed remotely, want parent tab lead", got)
+	}
+	if tabs := ggui.Peek(wa.Tabs); !slices.Equal(tabs, []string{"lead", "other", "remote1"}) {
+		t.Fatalf("Tabs = %v, want [lead other remote1]", tabs)
+	}
+
+	// Verify multi-level ancestor fallback and cycle safety directly.
+	prev := &layoutNode{ID: 1, Group: &tabGroup{ID: 1, Tabs: []string{"root", "mid", "leaf", "other"}, Active: "leaf"}}
+	dst := &layoutNode{ID: 1, Group: &tabGroup{ID: 1, Tabs: []string{"root", "other"}, Active: "other"}}
+	parents := map[string]string{"leaf": "mid", "mid": "root"}
+	if focus := preserveActiveTabs(dst, prev, 1, func(id string) string { return parents[id] }); focus != 1 {
+		t.Fatalf("focus = %d, want 1", focus)
+	}
+	if dst.Group.Active != "root" {
+		t.Fatalf("multi-level fallback Active = %q, want root", dst.Group.Active)
+	}
+
+	cyclic := &layoutNode{ID: 1, Group: &tabGroup{ID: 1, Tabs: []string{"other"}, Active: "other"}}
+	cycleMap := map[string]string{"leaf": "mid", "mid": "leaf"}
+	preserveActiveTabs(cyclic, prev, 1, func(id string) string { return cycleMap[id] })
+	if cyclic.Group.Active != "other" {
+		t.Fatalf("cyclic parentOf changed Active to %q, want other", cyclic.Group.Active)
+	}
+}
+
+// An open secondary Space window preserves its active tab and updates its
+// focusGroup when a remote sync merges or restructures panes in its layout.
+func TestRemoteSyncTabAddSecondarySpaceWindowPreservesFocus(t *testing.T) {
+	da, db := newFakeDaemon("a", true), newFakeDaemon("b", true)
+	wa, pa := windowOn(t, da)
+	wa.Spaces.Update(func(l spaceList) spaceList {
+		l.Spaces = []space{{ID: "work", Name: "Work"}}
+		return l
+	})
+	wa.showTab("main1")
+
+	workKey := layoutKey("work", "")
+	wa.ws.layouts[workKey] = &layoutNode{
+		ID:    10,
+		Ratio: 0.5,
+		First: &layoutNode{ID: 11, Group: &tabGroup{ID: 1, Tabs: []string{"w1"}, Active: "w1"}},
+		Second: &layoutNode{ID: 12, Group: &tabGroup{
+			ID:     2,
+			Tabs:   []string{"w2", "w3"},
+			Active: "w2",
+		}},
+	}
+	sw := wa.openSpaceWindow("work")
+	if sw == nil {
+		t.Fatal("openSpaceWindow(work) returned nil")
+	}
+	sw.focusGroup.Set(2)
+	pa.Frame()
+	wa.saveWorkspace()
+
+	db.pull(da)
+	// 1. Remote merges panes 1 and 2 into a single pane 1 and adds w4 as active.
+	db.edit(t, workspaceDoc{
+		spaceList: ggui.Peek(wa.Spaces),
+		Layouts: map[string]*layoutNode{
+			layoutKey(allSpaceID, ""): {ID: 1, Group: &tabGroup{ID: 1, Tabs: []string{"main1"}, Active: "main1"}},
+			workKey:                   {ID: 1, Group: &tabGroup{ID: 1, Tabs: []string{"w1", "w2", "w3", "w4"}, Active: "w4"}},
+		},
+	})
+	da.pull(db)
+	wa.takeWorkspace(da.get())
+	pa.Frame()
+
+	if got := ggui.Peek(sw.focusGroup); got != 1 {
+		t.Fatalf("sw.focusGroup = %d after pane merge, want 1", got)
+	}
+	workLayout := wa.ws.layouts[workKey]
+	if workLayout == nil || workLayout.group(1) == nil {
+		t.Fatalf("missing merged work layout: %+v", workLayout)
+	}
+	if got := workLayout.group(1).Active; got != "w2" {
+		t.Fatalf("merged secondary window active tab = %q, want w2", got)
+	}
+
+	// 2. Remote restructures the layout into new panes 4 and 5, moving w2 into
+	// pane 5 while activating w5 there.
+	db.edit(t, workspaceDoc{
+		spaceList: ggui.Peek(wa.Spaces),
+		Layouts: map[string]*layoutNode{
+			layoutKey(allSpaceID, ""): {ID: 1, Group: &tabGroup{ID: 1, Tabs: []string{"main1"}, Active: "main1"}},
+			workKey: {
+				ID:     20,
+				Ratio:  0.5,
+				First:  &layoutNode{ID: 21, Group: &tabGroup{ID: 4, Tabs: []string{"w1", "w3", "w4"}, Active: "w1"}},
+				Second: &layoutNode{ID: 22, Group: &tabGroup{ID: 5, Tabs: []string{"w2", "w5"}, Active: "w5"}},
+			},
+		},
+	})
+	da.pull(db)
+	wa.takeWorkspace(da.get())
+	pa.Frame()
+
+	if got := ggui.Peek(sw.focusGroup); got != 5 {
+		t.Fatalf("sw.focusGroup = %d after pane restructure, want 5", got)
+	}
+	if got := wa.ws.layouts[workKey].group(5).Active; got != "w2" {
+		t.Fatalf("restructured secondary window active tab = %q, want w2", got)
+	}
+}

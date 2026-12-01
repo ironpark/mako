@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"sync"
@@ -214,12 +215,7 @@ func (m *model) noteOpenedSession(info *protocol.SessionInfo) {
 	if nodeID := info.GetNodeId(); nodeID != "" {
 		m.tabNodes[id] = nodeID
 	}
-	if pid := info.GetParentSessionId(); pid != "" {
-		if m.subagentParents == nil {
-			m.subagentParents = map[string]string{}
-		}
-		m.subagentParents[id] = pid
-	}
+	m.noteSubagentParent(info)
 	m.keepProjects([]*protocol.SessionInfo{info})
 }
 
@@ -227,6 +223,16 @@ func (m *model) noteOpenedSession(info *protocol.SessionInfo) {
 // returns a snapshot that predates c.Open, and forgets each once the daemon's
 // poll includes it or openedLinger elapses. UI goroutine.
 func (m *model) keepOpened(sessions []*protocol.SessionInfo, now time.Time) []*protocol.SessionInfo {
+	return m.keepOpenedAt(sessions, time.Time{}, now, "")
+}
+
+// keepOpenedAt preserves recently opened sessions against an older in-flight
+// poll. For sessions on the local daemon (selfID), a poll that started after
+// entry.at is authoritative and immediately drops missing entries so
+// fast-exiting local sessions are never resurrected for openedLinger. Remote
+// sessions (or polls with zero pollStart) keep the openedLinger grace window.
+// Extras are appended in deterministic (openedAt, id) order. UI goroutine.
+func (m *model) keepOpenedAt(sessions []*protocol.SessionInfo, pollStart, now time.Time, selfID string) []*protocol.SessionInfo {
 	if len(m.opened) == 0 {
 		return sessions
 	}
@@ -234,7 +240,11 @@ func (m *model) keepOpened(sessions []*protocol.SessionInfo, now time.Time) []*p
 	for _, s := range sessions {
 		listed[s.GetId()] = true
 	}
-	var extras []*protocol.SessionInfo
+	type openedExtra struct {
+		id    string
+		entry openedSession
+	}
+	var extras []openedExtra
 	for id, entry := range m.opened {
 		if listed[id] || now.Sub(entry.at) > openedLinger {
 			delete(m.opened, id)
@@ -244,12 +254,26 @@ func (m *model) keepOpened(sessions []*protocol.SessionInfo, now time.Time) []*p
 			delete(m.opened, id)
 			continue
 		}
-		extras = append(extras, entry.info)
+		if !pollStart.IsZero() && selfID != "" && entry.info.GetNodeId() == selfID && !pollStart.Before(entry.at) {
+			delete(m.opened, id)
+			continue
+		}
+		extras = append(extras, openedExtra{id: id, entry: entry})
 	}
 	if len(extras) == 0 {
 		return sessions
 	}
-	return append(sessions, extras...)
+	slices.SortFunc(extras, func(a, b openedExtra) int {
+		if c := a.entry.at.Compare(b.entry.at); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.id, b.id)
+	})
+	out := slices.Grow(sessions, len(extras))
+	for _, e := range extras {
+		out = append(out, e.entry.info)
+	}
+	return out
 }
 
 // dropKilled leaves the sessions killed here out of sessions, a poll's,

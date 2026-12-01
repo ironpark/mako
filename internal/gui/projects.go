@@ -615,11 +615,14 @@ func (m *model) rekeyContexts(moved map[string]string) {
 	}
 	if space, ctx, _ := strings.Cut(m.ws.layoutKey, "|"); m.ws.layoutKey != "" {
 		if to, ok := moved[ctx]; ok {
-			if _, own := m.ws.layouts[layoutKey(space, to)]; own {
-				m.showLayout(layoutKey(space, to))
+			nextKey := layoutKey(space, to)
+			if _, own := m.ws.layouts[nextKey]; own {
+				m.showLayout(nextKey)
 				delete(m.ws.layouts, layoutKey(space, ctx))
 			} else {
-				m.ws.layoutKey = layoutKey(space, to)
+				oldKey := m.ws.layoutKey
+				m.ws.layoutKey = nextKey
+				m.rekeyTabEases(oldKey, nextKey)
 			}
 		}
 	}

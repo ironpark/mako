@@ -90,3 +90,74 @@ func TestTheLaneIsOnlyOfSpawnedAgents(t *testing.T) {
 		t.Fatalf("the lane's button is at %v, below a lane %v tall", team.Rect, laneHeight)
 	}
 }
+
+func TestTabHostsWithParentsRespectsLiveSessionsAndNodeIDs(t *testing.T) {
+	// (a) A live child whose parent is offline/exited must NOT be hidden behind
+	// an absent parent tab even when its parent link is cached in subagentParents.
+	parents := map[string]subagentParent{
+		"kid":        {parentID: "lead", parentNodeID: "n", nodeID: "n"},
+		"away":       {parentID: "lead", parentNodeID: "m", nodeID: "m"},
+		"remote-kid": {parentID: "lead", parentNodeID: "n", nodeID: "m"},
+	}
+	liveKidOnly := []*protocol.SessionInfo{
+		{Id: "kid", NodeId: "n", ParentSessionId: "lead"},
+	}
+	hosts := indexSessions(liveKidOnly).tabHostsWithParents([]string{"lead", "kid"}, parents)
+	if hosts["kid"] != "" {
+		t.Fatalf("live child with absent parent was hidden under %q, want empty", hosts["kid"])
+	}
+
+	// (b) Cross-node ID collision ("away" on node m targeting "lead" on node m)
+	// must NOT be hidden under node n's "lead" whether away is live or offline.
+	liveCollision := []*protocol.SessionInfo{
+		{Id: "lead", NodeId: "n"},
+		{Id: "away", NodeId: "m", ParentSessionId: "lead"},
+	}
+	hosts = indexSessions(liveCollision).tabHostsWithParents([]string{"lead", "away"}, parents)
+	if hosts["away"] != "" {
+		t.Fatalf("live cross-node collision away was hidden under %q, want empty", hosts["away"])
+	}
+
+	offlineCollision := []*protocol.SessionInfo{
+		{Id: "lead", NodeId: "n"},
+	}
+	hosts = indexSessions(offlineCollision).tabHostsWithParents([]string{"lead", "away", "remote-kid"}, parents)
+	if hosts["away"] != "" {
+		t.Fatalf("offline cross-node collision away was hidden under %q, want empty", hosts["away"])
+	}
+	if hosts["remote-kid"] != "lead" {
+		t.Fatalf("offline remote-kid with matching parentNodeID host = %q, want lead", hosts["remote-kid"])
+	}
+}
+
+func TestTheLaneStaysVisibleForOfflineRemoteSubagent(t *testing.T) {
+	m := newModel(config.Default(), "")
+	m.post = func(func()) {}
+	m.Prefs.Update(func(p prefs) prefs {
+		p.Teams = []agentTeam{{Name: "crew", Members: []teamMember{{Name: "Builder", Agent: "claude"}}}}
+		return p
+	})
+	lead := &protocol.SessionInfo{Id: "lead", NodeId: "n1", Agent: "claude", Name: "Lead", State: protocol.StateRunning}
+	kid := &protocol.SessionInfo{Id: "kid", NodeId: "n1", Agent: "codex", Name: "Kid", ParentSessionId: "lead", State: protocol.StateRunning}
+	rkid := &protocol.SessionInfo{Id: "rkid", NodeId: "n2", Agent: "codex", Name: "RemoteKid", ParentSessionId: "lead", ParentNodeId: "n1", State: protocol.StateRunning}
+
+	// Remember parent links while rkid is online, then take n2 offline.
+	m.noteSubagentParents([]*protocol.SessionInfo{lead, kid, rkid})
+	m.Sessions.Set([]*protocol.SessionInfo{lead, kid})
+
+	root := newLayout()
+	root.Group.Tabs, root.Group.Active = []string{"lead", "kid", "rkid"}, "rkid"
+	m.Layout.Set(root)
+
+	p := ggui.NewProbe(paneView(m, 1), ggui.Sz(900, 300))
+	defer p.Close()
+	for range 3 {
+		p.Frame()
+	}
+	if _, ok := p.Find(T("Add a team")); !ok {
+		t.Fatalf("agentLane disappeared while viewing offline remote subagent:\n%s", p.Semantics().String())
+	}
+	if _, ok := p.Find("Kid"); !ok {
+		t.Fatalf("parent's live subagent chip missing from agentLane:\n%s", p.Semantics().String())
+	}
+}

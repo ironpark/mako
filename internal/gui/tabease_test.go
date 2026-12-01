@@ -206,6 +206,132 @@ func TestTabEaseScopedPerLayoutKey(t *testing.T) {
 	}
 }
 
+// Switching keyA -> keyB -> keyA after keyA changed in the background leaves
+// no shrinking ghost tab from old keyA and clears stale tabEase entries.
+func TestTabEaseClearedAcrossLayoutSwitch(t *testing.T) {
+	m := newModel(&config.Config{NodeID: "n1"}, "")
+	m.SidebarOpen.Set(false)
+	m.DetailsOpen.Set(false)
+	m.Titles.Set(map[string]string{"a1": "alpha-one", "a2": "alpha-two", "b1": "beta-one"})
+
+	keyA := layoutKey(allSpaceID, projectContext("pA"))
+	keyB := layoutKey(allSpaceID, projectContext("pB"))
+	m.ws.layoutKey = keyA
+	m.showTab("a1")
+	m.showTab("a2")
+
+	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
+	defer p.Close()
+	p.Advance(tabEaseDuration * 2)
+
+	if m.tabEases[paneRef{Key: keyA, GroupID: 1}] == nil {
+		t.Fatal("expected tabEase entry for keyA before switching")
+	}
+
+	// Switch to keyB: keyA's tabEase entry must be cleared immediately.
+	m.showLayout(keyB)
+	if m.tabEases[paneRef{Key: keyA, GroupID: 1}] != nil {
+		t.Fatal("stale tabEase entry for keyA survived showLayout(keyB)")
+	}
+	m.showTab("b1")
+	p.Frame()
+	p.Advance(tabEaseDuration * 2)
+	if m.tabEases[paneRef{Key: keyB, GroupID: 1}] == nil {
+		t.Fatal("expected tabEase entry for keyB after rendering")
+	}
+
+	// Mutate keyA in the background (removing a2) while viewing keyB.
+	m.ws.layouts[keyA].remove("a2")
+
+	// Switch back to keyA: keyB's entry must be cleared and old a2 must not
+	// reappear as a shrinking ghost tab.
+	m.showLayout(keyA)
+	if m.tabEases[paneRef{Key: keyB, GroupID: 1}] != nil {
+		t.Fatal("stale tabEase entry for keyB survived showLayout(keyA)")
+	}
+	p.Frame()
+	if _, ghost := p.Find("alpha-two"); ghost {
+		t.Fatal("removed background tab a2 reappeared as a shrinking ghost tab")
+	}
+	if _, ok := p.Find("alpha-one"); !ok {
+		t.Fatal("remaining tab a1 missing after switching back to keyA")
+	}
+	if !m.tabEaseOf(1).settled("a1") {
+		t.Fatal("a1 should be settled immediately upon returning to keyA")
+	}
+	if len(m.tabEases) != 1 || m.tabEases[paneRef{Key: keyA, GroupID: 1}] == nil {
+		t.Fatalf("unexpected tabEases after returning to keyA: %v", m.tabEases)
+	}
+}
+
+// Closing a split pane prunes its tabEase entry so its cached tab face widget
+// trees do not leak.
+func TestTabEasePrunedWhenSplitPaneCloses(t *testing.T) {
+	m := newModel(&config.Config{NodeID: "n1"}, "")
+	m.SidebarOpen.Set(false)
+	m.DetailsOpen.Set(false)
+	m.Titles.Set(map[string]string{"s1": "pane-one", "s2": "pane-two"})
+	m.ws.layoutKey = layoutKey(allSpaceID, "")
+	m.showTab("s1")
+	m.showTab("s2")
+
+	pane1 := ggui.Peek(m.Layout).groups()[0].ID
+	m.splitTab("s2", pane1, dropRight)
+	pane2 := ggui.Peek(m.Layout).groupOf("s2").ID
+	if pane2 == pane1 {
+		t.Fatalf("expected s2 in a distinct split pane, both in %d", pane1)
+	}
+
+	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
+	defer p.Close()
+	p.Advance(tabEaseDuration * 2)
+
+	ref1 := paneRef{Key: m.ws.layoutKey, GroupID: pane1}
+	ref2 := paneRef{Key: m.ws.layoutKey, GroupID: pane2}
+	if m.tabEases[ref1] == nil || m.tabEases[ref2] == nil {
+		t.Fatalf("expected tabEase entries for both panes before closing split: %v", m.tabEases)
+	}
+
+	m.closeTab("s2")
+	if m.tabEases[ref2] != nil {
+		t.Fatalf("closed split pane %d leaked tabEase entry", pane2)
+	}
+	if m.tabEases[ref1] == nil {
+		t.Fatalf("remaining pane %d lost its tabEase entry", pane1)
+	}
+}
+
+// rekeyContexts preserves the live tabEase state when the shown layout key is
+// rekeyed in place without switching layouts.
+func TestTabEaseRekeyedInPlaceByRekeyContexts(t *testing.T) {
+	m := newModel(&config.Config{NodeID: "n1"}, "")
+	oldCtx := projectContext("old")
+	newCtx := projectContext("new")
+	oldKey := layoutKey(allSpaceID, oldCtx)
+	newKey := layoutKey(allSpaceID, newCtx)
+	m.ws.layoutKey = oldKey
+	m.ws.contexts[allSpaceID] = oldCtx
+	m.showTab("s1")
+
+	e := m.tabEaseOf(1)
+	e.plan([]string{"s1"}, nil, nil, map[string]tabProject{}, false)
+
+	m.rekeyContexts(map[string]string{oldCtx: newCtx})
+
+	if m.ws.layoutKey != newKey {
+		t.Fatalf("layoutKey = %q, want %q", m.ws.layoutKey, newKey)
+	}
+	if m.tabEases[paneRef{Key: oldKey, GroupID: 1}] != nil {
+		t.Fatalf("old layout key %q still present in tabEases", oldKey)
+	}
+	if got := m.tabEases[paneRef{Key: newKey, GroupID: 1}]; got != e {
+		t.Fatalf("rekeyed tabEase = %p, want %p", got, e)
+	}
+	if !m.tabEaseOf(1).built {
+		t.Fatal("rekeyed tabEase lost its built state")
+	}
+}
+
 // A newly created session is preserved when an older in-flight poll returns
 // before the daemon's ListSessions snapshot includes it, and is released once
 // a subsequent poll reports it.

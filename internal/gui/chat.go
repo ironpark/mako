@@ -1040,6 +1040,7 @@ func (m *model) rewindSession(id string, info *protocol.SessionInfo, messageID s
 			return
 		}
 		m.noteRepoHooks(newInfo)
+		m.noteOpenedSession(newInfo)
 		if _, exists := m.session(newID); !exists {
 			sessions := slices.Clone(ggui.Peek(m.Sessions))
 			m.Sessions.Set(append(sessions, newInfo))
