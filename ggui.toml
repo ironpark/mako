@@ -12,6 +12,10 @@ package = "./cmd/mako-gui"
 renderer = "zig"
 output = "bin"
 
+[[build.binaries]]
+name = "makod"
+package = "./cmd/makod"
+
 [macos]
 category = "public.app-category.developer-tools"
 

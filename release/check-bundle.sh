@@ -48,6 +48,8 @@ got() {
 
 exe="$app/Contents/MacOS/$(got CFBundleExecutable)"
 [ -x "$exe" ] || fail "no executable at $exe"
+makod="$app/Contents/MacOS/makod"
+[ -x "$makod" ] || fail "no bundled daemon executable at $makod"
 
 if [ "$renderer" = "zig" ]; then
 	[ -f "$app/Contents/Frameworks/libggfx_driver.dylib" ] || fail "the bundle has no Contents/Frameworks/libggfx_driver.dylib"

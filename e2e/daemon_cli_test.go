@@ -56,12 +56,41 @@ func TestDaemonCLIOfflineChecks(t *testing.T) {
 
 	t.Run("mako_nodes_stopped_socket_exit_1", func(t *testing.T) {
 		env := newTestEnv(t)
-		_, errOut, code := env.runCLI("nodes")
+		_, errOut, code := env.runCLI("-no-autostart", "nodes")
 		if code != 1 {
-			t.Fatalf("mako nodes without daemon exit code = %d, want 1 (stderr=%q)", code, errOut)
+			t.Fatalf("mako -no-autostart nodes without daemon exit code = %d, want 1 (stderr=%q)", code, errOut)
 		}
 		if !strings.Contains(errOut, "mako:") {
 			t.Fatalf("expected error prefixed with 'mako:', got %q", errOut)
+		}
+	})
+
+	t.Run("mako_nodes_autostart_and_daemon_stop", func(t *testing.T) {
+		env := newTestEnv(t)
+		t.Cleanup(func() {
+			_, _, _ = env.runCLI("daemon", "stop", "-force")
+		})
+		out, errOut, code := env.runCLI("nodes")
+		if code != 0 {
+			t.Fatalf("mako nodes autostart exit code = %d, want 0 (stdout=%q stderr=%q)", code, out, errOut)
+		}
+		if !strings.Contains(errOut, "starting local daemon") {
+			t.Fatalf("expected autostart notice on stderr, got %q", errOut)
+		}
+		if !strings.Contains(out, "test-node") {
+			t.Fatalf("expected test-node in mako nodes output, got %q", out)
+		}
+		statusOut, statusErr, statusCode := env.runCLI("daemon", "status")
+		if statusCode != 0 || !strings.Contains(statusOut, "status:") || !strings.Contains(statusOut, "running") {
+			t.Fatalf("mako daemon status exit=%d stdout=%q stderr=%q", statusCode, statusOut, statusErr)
+		}
+		stopOut, stopErr, stopCode := env.runCLI("daemon", "stop")
+		if stopCode != 0 {
+			t.Fatalf("mako daemon stop exit=%d stdout=%q stderr=%q", stopCode, stopOut, stopErr)
+		}
+		_, _, offlineCode := env.runCLI("-no-autostart", "nodes")
+		if offlineCode != 1 {
+			t.Fatalf("expected mako -no-autostart nodes to fail after daemon stop, got exit %d", offlineCode)
 		}
 	})
 
@@ -169,9 +198,9 @@ func TestDaemonCLIConnectedAndLifecycle(t *testing.T) {
 
 	t.Run("clean_sigterm_shutdown", func(t *testing.T) {
 		d.stop(t)
-		_, _, code := env.runCLI("nodes")
+		_, _, code := env.runCLI("-no-autostart", "nodes")
 		if code != 1 {
-			t.Fatalf("expected mako nodes to fail after SIGTERM shutdown, got exit %d", code)
+			t.Fatalf("expected mako -no-autostart nodes to fail after SIGTERM shutdown, got exit %d", code)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 		defer cancel()

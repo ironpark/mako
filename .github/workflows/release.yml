@@ -248,9 +248,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Builds macOS .app bundles and DMGs (arm64 and amd64) on Linux via ggui.
-  # Signs with Developer ID and notarizes only on real v* tag pushes when
-  # signing secrets are configured; otherwise signs ad hoc.
+  # Builds macOS .app bundles (with bundled Contents/MacOS/makod) and DMGs
+  # (arm64 and amd64) on Linux via ggui. Signs with Developer ID and notarizes
+  # only on real v* tag pushes when signing secrets are configured; otherwise
+  # signs ad hoc.
   build-macos:
     name: build-macos ${{ matrix.goarch }}
     needs: [prepare, test]
@@ -347,23 +348,25 @@ jobs:
             cp "build/$arch/mako-${VERSION}-windows-${arch}-setup.exe" out/
           done
 
-          # Rebuild windows/amd64 with a fresh Go build cache and verify the
-          # portable zip (mako.exe + ggfx_driver.dll) matches bit for bit.
-          # Without a custom ./cmd/installer package, ggui v0.9.2 synthesizes
-          # a random ./.ggui_winsetup_<rand> package path for the setup binary,
-          # so the setup exe is validated by verify-binary instead.
+          # Rebuild windows/amd64 with a fresh Go build cache and verify both
+          # the portable zip (mako.exe + makod.exe + ggfx_driver.dll) and
+          # setup installer match bit for bit.
           repro_cache="$(mktemp -d)"
           repro_out="$(mktemp -d)"
           trap 'rm -rf "$repro_cache" "$repro_out"' EXIT
           GOCACHE="$repro_cache" ./release/repro-build.sh package windows amd64 "$TAG" "$repro_out"
-          f="mako-${VERSION}-windows-amd64.zip"
-          sum_a="$(sha256sum "out/$f" | awk '{print $1}')"
-          sum_b="$(sha256sum "$repro_out/$f" | awk '{print $1}')"
-          if [ "$sum_a" != "$sum_b" ]; then
-            echo "::error::Windows amd64 artifact $f is not reproducible: $sum_a != $sum_b"
-            exit 1
-          fi
-          echo "Reproducibility verified for $f ($sum_a)"
+          for f in \
+            "mako-${VERSION}-windows-amd64.zip" \
+            "mako-${VERSION}-windows-amd64-setup.exe"
+          do
+            sum_a="$(sha256sum "out/$f" | awk '{print $1}')"
+            sum_b="$(sha256sum "$repro_out/$f" | awk '{print $1}')"
+            if [ "$sum_a" != "$sum_b" ]; then
+              echo "::error::Windows amd64 artifact $f is not reproducible: $sum_a != $sum_b"
+              exit 1
+            fi
+            echo "Reproducibility verified for $f ($sum_a)"
+          done
           ls -lh out/
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -434,6 +437,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y ./out/mako_*_amd64.deb
           test -x /usr/bin/mako
+          test -x /usr/bin/makod
           test -f /usr/lib/mako/libggfx_driver.so
           test -f /usr/share/applications/dev.ironpark.mako.desktop
           dpkg -s mako | grep -E '^(Version|Maintainer|Homepage)'
