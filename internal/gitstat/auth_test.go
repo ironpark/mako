@@ -107,6 +107,12 @@ func TestFindGitHubTokenFromEnvAndHosts(t *testing.T) {
 	}
 }
 
+func TestDefaultGHKeyringDisabledInTests(t *testing.T) {
+	if got := defaultGHKeyring("octocat"); got != "" {
+		t.Fatalf("defaultGHKeyring(%q) = %q, want empty under go test", "octocat", got)
+	}
+}
+
 func TestAppendHTTPSAuthEnvCredentialFill(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")

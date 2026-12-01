@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/ironpark/mako/internal/safeexec"
@@ -266,7 +267,13 @@ func ghHosts() (user, tok string) {
 	return h.User, h.Users[h.User].Token
 }
 
+// defaultGHKeyring reads the GitHub CLI's system keyring entry. It intentionally
+// uses github.com/zalando/go-keyring so lookups remain compatible with gh CLI's
+// /usr/bin/security ACL and go-keyring-base64: encoding on macOS.
 func defaultGHKeyring(user string) string {
+	if testing.Testing() {
+		return ""
+	}
 	got := make(chan string, 1)
 	go func() {
 		users := []string{""}

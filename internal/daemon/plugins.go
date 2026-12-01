@@ -129,7 +129,6 @@ func (d *Daemon) startPlugins(ctx context.Context, dir string) (done <-chan stru
 		},
 		Installs: d.store,
 		NetTest:  testhooks.NetTest(),
-		Embedded: d.embedded,
 	})
 	d.store.Attach(d.plugins)
 	// What a daemon stopped midway through an install left is settled

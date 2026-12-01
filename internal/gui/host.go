@@ -11,7 +11,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/p2p"
+	"github.com/ironpark/mako/internal/p2p/relayaddr"
 )
 
 // hostDraft is the settings page's copy of this node's daemon configuration
@@ -80,7 +80,7 @@ func (d hostDraft) apply(cfg config.Config) (config.Config, error) {
 		return cfg, fmt.Errorf(T("the shell's environment: %v"), err)
 	}
 	for _, r := range cfg.P2P.Relays {
-		if _, err := p2p.ParseRelays([]string{r}); err != nil {
+		if _, err := relayaddr.Parse([]string{r}); err != nil {
 			return cfg, fmt.Errorf(T("a relay is a multiaddr ending in /p2p/ and its ID: %s"), r)
 		}
 	}
