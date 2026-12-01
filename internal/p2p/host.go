@@ -11,6 +11,7 @@
 package p2p
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -51,6 +52,30 @@ const (
 	// migrationDomainName identifies the trust-boundary-safe roaming domain pairing lan and ivnp_net.
 	migrationDomainName = "device-mesh"
 
+	// maxStateBytes caps a single compressed NodeState push on portState from a trusted peer.
+	maxStateBytes = 8 << 20
+	// maxUntrustedStateBytes caps a single NodeState push on portState from a peer
+	// that this host does not trust (!Trusts && TrustedBy).
+	maxUntrustedStateBytes = 1 << 20
+
+	// maxProbeHints and hintProbeBudget bound local hint probing per link attempt.
+	maxProbeHints   = 4
+	hintProbeBudget = 4 * time.Second
+
+	// DoS bounds for control and state sessions.
+	maxPendingTrust              = 2
+	maxControlHandlersPerSession = 2
+	maxStateHandlersPerSession   = 2
+	maxGlobalStateStreams        = 32
+
+	// lightMaxTransitTunnels and lightMaxTransitBandwidthBytesS size desktop
+	// "light" transit contribution so reachable desktops stay net-positive on
+	// ivnp_net (covering exploratory + client renewal overlap and mobile peers).
+	lightMaxTransitTunnels         = 32
+	lightMaxTransitBandwidthBytesS = 1 << 20 // 1 MiB/s
+)
+
+var (
 	// trustTimeout bounds how long a host waits for another to introduce
 	// itself and for control-plane replies.
 	trustTimeout = 10 * time.Second
@@ -63,23 +88,8 @@ const (
 	// without any frame (including keepalive ping/pong) before being closed.
 	controlReadDeadline = 3 * controlKeepaliveInterval
 
-	// maxStateBytes caps a single compressed NodeState push on portState.
-	maxStateBytes = 8 << 20
-
-	// maxProbeHints and hintProbeBudget bound local hint probing per link attempt.
-	maxProbeHints   = 4
-	hintProbeBudget = 4 * time.Second
-
-	// DoS bounds for control sessions.
-	maxPendingTrust              = 2
-	maxUnauthControlPeers        = 64
-	maxControlHandlersPerSession = 2
-
-	// lightMaxTransitTunnels and lightMaxTransitBandwidthBytesS size desktop
-	// "light" transit contribution so reachable desktops stay net-positive on
-	// ivnp_net (covering exploratory + client renewal overlap and mobile peers).
-	lightMaxTransitTunnels         = 32
-	lightMaxTransitBandwidthBytesS = 1 << 20 // 1 MiB/s
+	// maxUnauthControlPeers bounds concurrent inbound unauthenticated control peers.
+	maxUnauthControlPeers = 64
 )
 
 // Control frame kinds on portControl. Kind 5 is reserved (NodeState travels on portState).
@@ -233,6 +243,10 @@ type Host struct {
 	inboundMu     sync.Mutex
 	inboundClosed bool
 	inbound       map[PeerID]map[*Stream]struct{}
+	stateConns    map[PeerID]map[net.Conn]*ctrlSession
+
+	stateSem chan struct{}
+	stateSeq atomic.Uint64
 
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -272,32 +286,68 @@ type stateEnvelope struct {
 }
 
 type ctrlSession struct {
-	host      *Host
-	remote    PeerID
-	remoteKey ssh.PublicKey
-	conn      net.Conn
-	outbound  bool
-	created   time.Time
+	host          *Host
+	remote        PeerID
+	remoteKey     ssh.PublicKey
+	conn          net.Conn
+	outbound      bool
+	preAuthorized bool
+	created       time.Time
 
-	writeMu  sync.Mutex
-	seq      atomic.Uint64
-	stateSeq atomic.Uint64
+	writeMu sync.Mutex
+	seq     atomic.Uint64
 
 	mu           sync.Mutex
 	trustWaiters map[uint64]chan trustWaitResult
 	pendingFinal map[uint64]pendingInboundTrust
 	accessWait   map[uint64]chan struct{}
 
+	stateMu      sync.Mutex
+	pendingState *stateEnvelope
+	stateNotify  chan struct{}
+
 	pongCh     chan struct{}
-	stateCh    chan stateEnvelope
 	handlerSem chan struct{}
+	stateSem   chan struct{}
 
 	closed    chan struct{}
 	closeOnce sync.Once
 }
 
-func (s *ctrlSession) nextSeq() uint64      { return s.seq.Add(1) }
-func (s *ctrlSession) nextStateSeq() uint64 { return s.stateSeq.Add(1) }
+func (s *ctrlSession) nextSeq() uint64 { return s.seq.Add(1) }
+
+func (s *ctrlSession) isClosed() bool {
+	select {
+	case <-s.closed:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *ctrlSession) enqueueState(env stateEnvelope) {
+	s.stateMu.Lock()
+	if s.pendingState == nil || env.seq == 0 || env.seq >= s.pendingState.seq {
+		cp := env
+		s.pendingState = &cp
+	}
+	s.stateMu.Unlock()
+	select {
+	case s.stateNotify <- struct{}{}:
+	default:
+	}
+}
+
+func (s *ctrlSession) takePendingState() (stateEnvelope, bool) {
+	s.stateMu.Lock()
+	env := s.pendingState
+	s.pendingState = nil
+	s.stateMu.Unlock()
+	if env == nil {
+		return stateEnvelope{}, false
+	}
+	return *env, true
+}
 
 func (s *ctrlSession) peerAddr() string {
 	s.host.ctrlMu.Lock()
@@ -313,6 +363,9 @@ func (s *ctrlSession) peerAddr() string {
 }
 
 func (s *ctrlSession) sendRaw(kind byte, data []byte) error {
+	if len(data) > maxControlMessage {
+		return fmt.Errorf("p2p: control frame of %d bytes exceeds limit %d", len(data), maxControlMessage)
+	}
 	s.writeMu.Lock()
 	_ = s.conn.SetWriteDeadline(time.Now().Add(trustTimeout))
 	err := writeFrame(s.conn, kind, data)
@@ -422,6 +475,9 @@ func (s *ctrlSession) close() {
 		if s.conn != nil {
 			_ = s.conn.Close()
 		}
+		if s.host != nil {
+			s.host.shutSessionStateConns(s.remote, s)
+		}
 	})
 }
 
@@ -457,6 +513,8 @@ func New(ctx context.Context, cfg Config) (*Host, error) {
 		ctrlDialing:    map[PeerID]*ctrlDialAttempt{},
 		peerHints:      map[PeerID]string{},
 		inbound:        map[PeerID]map[*Stream]struct{}{},
+		stateConns:     map[PeerID]map[net.Conn]*ctrlSession{},
+		stateSem:       make(chan struct{}, maxGlobalStateStreams),
 		ctx:            hostCtx,
 		cancel:         hostCancel,
 		done:           make(chan struct{}),
@@ -1107,8 +1165,11 @@ func (h *Host) isAdmittedLANIP(ip netip.Addr) bool {
 }
 
 func (h *Host) lanPeerAdmission(_ context.Context, peer ivnp.PeerAdmission) error {
-	if h.allowLoopback || peer.RemoteAddr == nil {
+	if h.allowLoopback {
 		return nil
+	}
+	if peer.RemoteAddr == nil {
+		return fmt.Errorf("%w: invalid LAN peer address", ivnp.ErrPeerDenied)
 	}
 	var ip netip.Addr
 	switch addr := peer.RemoteAddr.(type) {
@@ -1126,7 +1187,7 @@ func (h *Host) lanPeerAdmission(_ context.Context, peer ivnp.PeerAdmission) erro
 		}
 	}
 	if !ip.IsValid() {
-		return nil
+		return fmt.Errorf("%w: invalid LAN peer address", ivnp.ErrPeerDenied)
 	}
 	if !isBasePermittedIP(ip, h.allowLoopback) {
 		return fmt.Errorf("%w: LAN peer address %s denied", ivnp.ErrPeerDenied, ip)
@@ -1165,6 +1226,9 @@ func (h *Host) ImportLANRouterInfoFrom(ctx context.Context, raw []byte, probedAd
 	if err := validateProbedRouterInfo(raw, probedAddr, probedIP, h.allowLoopback); err != nil {
 		return err
 	}
+	if _, err := router.ImportRouterInfo(ctx, lanNetworkName, raw); err != nil {
+		return err
+	}
 	if probedIP.IsValid() {
 		h.allowAdmittedLANIP(probedIP)
 	} else if probedAddr != "" {
@@ -1174,8 +1238,7 @@ func (h *Host) ImportLANRouterInfoFrom(ctx context.Context, raw []byte, probedAd
 			}
 		}
 	}
-	_, err := router.ImportRouterInfo(ctx, lanNetworkName, raw)
-	return err
+	return nil
 }
 
 func (h *Host) refreshLANAddrs() {
@@ -1313,9 +1376,19 @@ func (h *Host) Close() error {
 			}
 		}
 		clear(h.inbound)
+		var stateStreams []net.Conn
+		for _, set := range h.stateConns {
+			for c := range set {
+				stateStreams = append(stateStreams, c)
+			}
+		}
+		clear(h.stateConns)
 		h.inboundMu.Unlock()
 		for _, s := range inboundStreams {
 			_ = s.Close()
+		}
+		for _, c := range stateStreams {
+			resetConn(c)
 		}
 
 		h.probeSrv.close()
@@ -1359,13 +1432,22 @@ func (h *Host) Reconsider() {
 
 func (h *Host) shutUntrustedInbound() {
 	h.inboundMu.Lock()
-	peers := make([]PeerID, 0, len(h.inbound))
+	inboundPeers := make([]PeerID, 0, len(h.inbound))
 	for p := range h.inbound {
-		peers = append(peers, p)
+		inboundPeers = append(inboundPeers, p)
+	}
+	statePeers := make([]PeerID, 0, len(h.stateConns))
+	for p := range h.stateConns {
+		statePeers = append(statePeers, p)
 	}
 	h.inboundMu.Unlock()
-	for _, p := range peers {
+	for _, p := range inboundPeers {
 		if !h.trust.trusts(p) {
+			h.shutInbound(p)
+		}
+	}
+	for _, p := range statePeers {
+		if st, ok := h.trust.get(p); !ok || !(st.Trusts || st.TrustedBy) {
 			h.shutInbound(p)
 		}
 	}
@@ -1512,49 +1594,117 @@ func (h *Host) EnsureAddr(ctx context.Context, addr string) error {
 	return err
 }
 
+func (h *Host) nextStateSeq() uint64 { return h.stateSeq.Add(1) }
+
 // SendState sends data, a compressed NodeState snapshot, to peer id over a
-// dedicated portState stream stamped with a monotonic per-session sequence
+// dedicated portState stream stamped with a monotonic Host-level sequence
 // number so oversized or timed-out snapshots never disrupt portControl.
 func (h *Host) SendState(ctx context.Context, id PeerID, data []byte) error {
-	sess := h.getControl(id)
-	if sess == nil {
-		return errGone
-	}
 	if len(data) > maxStateBytes {
 		return fmt.Errorf("p2p: state payload of %d bytes exceeds limit %d", len(data), maxStateBytes)
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	dialCtx, dialCancel := context.WithCancel(ctx)
-	stopHost := context.AfterFunc(h.ctx, dialCancel)
-	conn, err := h.dest.DialStream(dialCtx, net.JoinHostPort(id.String(), strconv.Itoa(portState)))
-	stopHost()
-	dialCancel()
-	if err != nil {
-		return err
+	sess := h.getControl(id)
+	if sess == nil || sess.isClosed() {
+		return errGone
 	}
-	defer conn.Close()
-	if deadline, ok := ctx.Deadline(); ok {
-		_ = conn.SetWriteDeadline(deadline)
-	} else {
-		_ = conn.SetWriteDeadline(time.Now().Add(trustTimeout))
+	p, ok := h.trust.get(id)
+	if !ok || !(p.Trusts || p.TrustedBy) {
+		return ErrNotTrusted
 	}
-	var hdr [12]byte
-	binary.BigEndian.PutUint64(hdr[0:8], sess.nextStateSeq())
-	binary.BigEndian.PutUint32(hdr[8:12], uint32(len(data)))
-	if _, err := conn.Write(hdr[:]); err != nil {
-		return err
-	}
-	if len(data) > 0 {
-		if _, err := conn.Write(data); err != nil {
+
+	sendOnce := func() error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if h.getControl(id) != sess || sess.isClosed() {
+			return errGone
+		}
+		if cur, ok := h.trust.get(id); !ok || !(cur.Trusts || cur.TrustedBy) {
+			return ErrNotTrusted
+		}
+		dialCtx, dialCancel := context.WithCancel(ctx)
+		stopHost := context.AfterFunc(h.ctx, dialCancel)
+		dialDone := make(chan struct{})
+		go func() {
+			select {
+			case <-sess.closed:
+				dialCancel()
+			case <-dialDone:
+			}
+		}()
+		conn, err := h.dest.DialStream(dialCtx, net.JoinHostPort(id.String(), strconv.Itoa(portState)))
+		close(dialDone)
+		stopHost()
+		dialCancel()
+		if err != nil {
+			if sess.isClosed() {
+				return errGone
+			}
 			return err
 		}
+		if !h.registerStateConn(id, sess, conn) {
+			resetConn(conn)
+			return errGone
+		}
+		defer func() {
+			h.unregisterStateConn(id, conn)
+			_ = conn.Close()
+		}()
+		if h.getControl(id) != sess || sess.isClosed() {
+			resetConn(conn)
+			return errGone
+		}
+		if cur, ok := h.trust.get(id); !ok || !(cur.Trusts || cur.TrustedBy) {
+			resetConn(conn)
+			return ErrNotTrusted
+		}
+		if deadline, ok := ctx.Deadline(); ok {
+			_ = conn.SetWriteDeadline(deadline)
+		} else {
+			_ = conn.SetWriteDeadline(time.Now().Add(trustTimeout))
+		}
+		var hdr [12]byte
+		binary.BigEndian.PutUint64(hdr[0:8], h.nextStateSeq())
+		binary.BigEndian.PutUint32(hdr[8:12], uint32(len(data)))
+		if _, err := conn.Write(hdr[:]); err != nil {
+			return err
+		}
+		if len(data) > 0 {
+			if _, err := conn.Write(data); err != nil {
+				return err
+			}
+		}
+		if cw, ok := conn.(interface{ CloseWrite() error }); ok {
+			_ = cw.CloseWrite()
+		}
+		return nil
 	}
-	if cw, ok := conn.(interface{ CloseWrite() error }); ok {
-		_ = cw.CloseWrite()
+
+	err := sendOnce()
+	// Immediately after initial handshake settle, the peer may not have
+	// finished handleTrustFinal yet and may reset the first portState stream.
+	// Retry once briefly if ctx, control session, and trust are still live.
+	if err != nil && errors.Is(err, ErrReset) && time.Since(sess.created) < trustTimeout {
+		if ctx.Err() == nil && h.getControl(id) == sess && !sess.isClosed() {
+			if cur, ok := h.trust.get(id); ok && (cur.Trusts || cur.TrustedBy) {
+				timer := time.NewTimer(50 * time.Millisecond)
+				select {
+				case <-timer.C:
+					err = sendOnce()
+				case <-sess.closed:
+					timer.Stop()
+					return errGone
+				case <-ctx.Done():
+					timer.Stop()
+					return ctx.Err()
+				}
+			}
+		}
 	}
-	return nil
+	return err
 }
 
 // RequestAccess asks peer id to let this host in, with note and optional
@@ -1631,13 +1781,9 @@ func (h *Host) importPeerHints(ctx context.Context, target PeerID, addrs []strin
 	if h.getControl(target) != nil {
 		return
 	}
-	budgetCtx, budgetCancel := context.WithTimeout(ctx, hintProbeBudget)
-	defer budgetCancel()
-	tried := 0
+	var hints []string
+	seen := make(map[string]struct{}, maxProbeHints)
 	for _, raw := range addrs {
-		if tried >= maxProbeHints || budgetCtx.Err() != nil {
-			return
-		}
 		raw = strings.TrimSpace(raw)
 		if raw == "" || IsLegacyMultiaddr(raw) || strings.HasSuffix(strings.ToLower(raw), ".b32.i2p") {
 			continue
@@ -1645,19 +1791,57 @@ func (h *Host) importPeerHints(ctx context.Context, target PeerID, addrs []strin
 		if !isPermittedHintAddr(raw, h.allowLoopback) {
 			continue
 		}
-		tried++
-		probeCtx, cancel := context.WithTimeout(budgetCtx, probeReadTimeout)
-		stopHost := context.AfterFunc(h.ctx, cancel)
-		res, err := ProbeInfo(probeCtx, raw)
-		stopHost()
-		cancel()
-		if err != nil || res.ID != target || len(res.RouterInfo) == 0 {
+		if _, dup := seen[raw]; dup {
 			continue
 		}
-		if err := h.ImportLANRouterInfoFrom(budgetCtx, res.RouterInfo, raw, res.RemoteIP); err == nil {
+		seen[raw] = struct{}{}
+		hints = append(hints, raw)
+		if len(hints) >= maxProbeHints {
+			break
+		}
+	}
+	if len(hints) == 0 {
+		return
+	}
+
+	budgetCtx, budgetCancel := context.WithTimeout(ctx, hintProbeBudget)
+	defer budgetCancel()
+	stopHost := context.AfterFunc(h.ctx, budgetCancel)
+	defer stopHost()
+
+	type probeOutcome struct {
+		raw string
+		res ProbeResult
+	}
+	results := make(chan probeOutcome, len(hints))
+	var wg sync.WaitGroup
+	for _, raw := range hints {
+		wg.Add(1)
+		go func(addr string) {
+			defer wg.Done()
+			probeCtx, cancel := context.WithTimeout(budgetCtx, probeReadTimeout)
+			defer cancel()
+			res, err := ProbeInfo(probeCtx, addr)
+			if err != nil || res.ID != target || len(res.RouterInfo) == 0 {
+				return
+			}
+			select {
+			case results <- probeOutcome{raw: addr, res: res}:
+			default:
+			}
+		}(raw)
+	}
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+
+	for out := range results {
+		if err := h.ImportLANRouterInfoFrom(budgetCtx, out.res.RouterInfo, out.raw, out.res.RemoteIP); err == nil {
 			h.ctrlMu.Lock()
-			h.peerHints[target] = raw
+			h.peerHints[target] = out.raw
 			h.ctrlMu.Unlock()
+			budgetCancel()
 			return
 		}
 	}
@@ -1727,17 +1911,20 @@ func (h *Host) installControl(target PeerID, conn net.Conn, outbound bool) (*ctr
 	if err != nil {
 		return nil, err
 	}
+	preAuthorized := h.trust != nil && ((h.trust.keys != nil && h.trust.keys.Has(remoteKey)) || sameKey(remoteKey, h.trust.own))
 	sess := &ctrlSession{
-		host:       h,
-		remote:     target,
-		remoteKey:  remoteKey,
-		conn:       conn,
-		outbound:   outbound,
-		created:    time.Now(),
-		pongCh:     make(chan struct{}, 1),
-		stateCh:    make(chan stateEnvelope, 1),
-		handlerSem: make(chan struct{}, maxControlHandlersPerSession),
-		closed:     make(chan struct{}),
+		host:          h,
+		remote:        target,
+		remoteKey:     remoteKey,
+		conn:          conn,
+		outbound:      outbound,
+		preAuthorized: preAuthorized,
+		created:       time.Now(),
+		pongCh:        make(chan struct{}, 1),
+		stateNotify:   make(chan struct{}, 1),
+		handlerSem:    make(chan struct{}, maxControlHandlersPerSession),
+		stateSem:      make(chan struct{}, maxStateHandlersPerSession),
+		closed:        make(chan struct{}),
 	}
 
 	h.ctrlMu.Lock()
@@ -1746,9 +1933,35 @@ func (h *Host) installControl(target PeerID, conn net.Conn, outbound bool) (*ctr
 		return nil, net.ErrClosed
 	}
 	old := h.ctrlPeers[target]
-	if old == nil && !outbound && len(h.ctrlPeers) >= maxUnauthControlPeers && !h.trust.trusts(target) {
-		h.ctrlMu.Unlock()
-		return nil, errors.New("p2p: too many concurrent unauthenticated control peers")
+	var evicted *ctrlSession
+	if old == nil && !outbound && !preAuthorized && !h.trust.trusts(target) {
+		unauthCount := 0
+		var oldestIdle *ctrlSession
+		for _, s := range h.ctrlPeers {
+			if s.outbound {
+				continue
+			}
+			if p, settled := h.trust.get(s.remote); settled {
+				if p.Trusts || p.TrustedBy {
+					continue
+				}
+				unauthCount++
+				if oldestIdle == nil || s.created.Before(oldestIdle.created) {
+					oldestIdle = s
+				}
+			} else if !s.preAuthorized {
+				unauthCount++
+			}
+		}
+		if unauthCount >= maxUnauthControlPeers {
+			if oldestIdle != nil {
+				delete(h.ctrlPeers, oldestIdle.remote)
+				evicted = oldestIdle
+			} else {
+				h.ctrlMu.Unlock()
+				return nil, errors.New("p2p: too many concurrent unauthenticated control peers")
+			}
+		}
 	}
 	var cancelDial context.CancelFunc
 	if old != nil {
@@ -1784,6 +1997,11 @@ func (h *Host) installControl(target PeerID, conn net.Conn, outbound bool) (*ctr
 		}
 		h.ctrlMu.Unlock()
 	}
+	if evicted != nil {
+		evicted.close()
+		h.shutInbound(evicted.remote)
+		h.trust.forget(evicted.remote, evicted)
+	}
 	if cancelDial != nil {
 		cancelDial()
 	}
@@ -1797,6 +2015,13 @@ func (h *Host) installControl(target PeerID, conn net.Conn, outbound bool) (*ctr
 
 func (h *Host) runControlSession(sess *ctrlSession) {
 	defer h.sessionWG.Done()
+	handshakeTimer := time.AfterFunc(trustTimeout, func() {
+		if !h.trust.isSettled(sess.remote, sess) {
+			sess.close()
+		}
+	})
+	defer handshakeTimer.Stop()
+
 	keepDone := make(chan struct{})
 	go func() {
 		defer close(keepDone)
@@ -1834,7 +2059,11 @@ func (h *Host) runControlSession(sess *ctrlSession) {
 				return
 			case <-h.done:
 				return
-			case env := <-sess.stateCh:
+			case <-sess.stateNotify:
+				env, ok := sess.takePendingState()
+				if !ok {
+					continue
+				}
 				if env.seq != 0 && env.seq <= lastSeq {
 					continue
 				}
@@ -1859,7 +2088,7 @@ func (h *Host) runControlSession(sess *ctrlSession) {
 		}
 		h.ctrlMu.Unlock()
 		if isCurrent {
-			// Cut active /mako/3 inbound streams when the peer's control
+			// Cut active /mako/3 and portState streams when the peer's control
 			// session ends so no stream can outlive revocation tracking.
 			h.shutInbound(sess.remote)
 			h.trust.forget(sess.remote, sess)
@@ -1879,18 +2108,8 @@ func (h *Host) runControlSession(sess *ctrlSession) {
 		}
 	}
 
-	handshakeDeadline := sess.created.Add(trustTimeout)
 	for {
-		deadline := time.Now().Add(controlReadDeadline)
-		if !h.trust.isSettled(sess.remote, sess) {
-			if time.Now().After(handshakeDeadline) {
-				return
-			}
-			if handshakeDeadline.Before(deadline) {
-				deadline = handshakeDeadline
-			}
-		}
-		_ = sess.conn.SetReadDeadline(deadline)
+		_ = sess.conn.SetReadDeadline(time.Now().Add(controlReadDeadline))
 		kind, payload, err := readFrame(sess.conn)
 		if err != nil {
 			return
@@ -1949,6 +2168,9 @@ func (h *Host) dispatchState(remote PeerID, data []byte) {
 	}
 	p, ok := h.trust.get(remote)
 	if !ok || !(p.Trusts || p.TrustedBy) {
+		return
+	}
+	if !p.Trusts && len(data) > maxUntrustedStateBytes {
 		return
 	}
 	fn(p, data)
@@ -2010,13 +2232,82 @@ func (h *Host) unregisterInbound(p PeerID, s *Stream) {
 	h.inboundMu.Unlock()
 }
 
+func resetConn(c net.Conn) {
+	if c == nil {
+		return
+	}
+	if r, ok := c.(interface{ Reset() error }); ok {
+		_ = r.Reset()
+	} else {
+		_ = c.Close()
+	}
+}
+
+func (h *Host) registerStateConn(p PeerID, sess *ctrlSession, c net.Conn) bool {
+	if sess == nil || sess.isClosed() {
+		return false
+	}
+	h.inboundMu.Lock()
+	if h.inboundClosed || sess.isClosed() {
+		h.inboundMu.Unlock()
+		return false
+	}
+	if h.stateConns == nil {
+		h.stateConns = map[PeerID]map[net.Conn]*ctrlSession{}
+	}
+	set := h.stateConns[p]
+	if set == nil {
+		set = map[net.Conn]*ctrlSession{}
+		h.stateConns[p] = set
+	}
+	set[c] = sess
+	h.inboundMu.Unlock()
+	return true
+}
+
+func (h *Host) unregisterStateConn(p PeerID, c net.Conn) {
+	h.inboundMu.Lock()
+	if set := h.stateConns[p]; set != nil {
+		delete(set, c)
+		if len(set) == 0 {
+			delete(h.stateConns, p)
+		}
+	}
+	h.inboundMu.Unlock()
+}
+
+func (h *Host) shutSessionStateConns(p PeerID, sess *ctrlSession) {
+	h.inboundMu.Lock()
+	var conns []net.Conn
+	if set := h.stateConns[p]; set != nil {
+		for c, s := range set {
+			if sess == nil || s == sess {
+				conns = append(conns, c)
+				delete(set, c)
+			}
+		}
+		if len(set) == 0 {
+			delete(h.stateConns, p)
+		}
+	}
+	h.inboundMu.Unlock()
+	for _, c := range conns {
+		resetConn(c)
+	}
+}
+
 func (h *Host) shutInbound(p PeerID) {
 	h.inboundMu.Lock()
 	set := h.inbound[p]
 	delete(h.inbound, p)
+	stateSet := h.stateConns[p]
+	delete(h.stateConns, p)
 	h.inboundMu.Unlock()
 	for s := range set {
 		_ = s.Reset()
+	}
+	for c := range stateSet {
+		resetConn(c)
 	}
 }
 
@@ -2068,13 +2359,7 @@ func (h *Host) acceptStateLoop() {
 }
 
 func (h *Host) handleStateConn(conn net.Conn) {
-	resetAndClose := func() {
-		if r, ok := conn.(interface{ Reset() error }); ok {
-			_ = r.Reset()
-		} else {
-			_ = conn.Close()
-		}
-	}
+	resetAndClose := func() { resetConn(conn) }
 	info, ok := ivnp.ConnInfo(conn)
 	if !ok {
 		resetAndClose()
@@ -2091,24 +2376,64 @@ func (h *Host) handleStateConn(conn net.Conn) {
 		return
 	}
 	sess := h.getControl(remote)
-	if sess == nil {
+	if sess == nil || sess.isClosed() {
 		resetAndClose()
 		return
 	}
-	// Bound concurrent inbound state streams per peer session.
+	// Bound concurrent inbound state streams per peer session separately from
+	// handlerSem so portState traffic cannot starve frameAccessReq.
 	select {
-	case sess.handlerSem <- struct{}{}:
-		defer func() { <-sess.handlerSem }()
+	case sess.stateSem <- struct{}{}:
+		defer func() { <-sess.stateSem }()
 	default:
 		resetAndClose()
 		return
 	}
-	p, ok := h.trust.arrived(h.ctx, remote)
-	if !ok || !(p.Trusts || p.TrustedBy) {
+	// Bound total concurrent inbound state streams across all peers.
+	if h.stateSem != nil {
+		select {
+		case h.stateSem <- struct{}{}:
+			defer func() { <-h.stateSem }()
+		default:
+			resetAndClose()
+			return
+		}
+	}
+	if !h.registerStateConn(remote, sess, conn) {
 		resetAndClose()
 		return
 	}
-	defer conn.Close()
+	defer func() {
+		h.unregisterStateConn(remote, conn)
+		_ = conn.Close()
+	}()
+	if h.getControl(remote) != sess || sess.isClosed() {
+		resetAndClose()
+		return
+	}
+	p, ok := h.trust.get(remote)
+	if !ok {
+		arrCtx, arrCancel := context.WithCancel(h.ctx)
+		arrDone := make(chan struct{})
+		go func() {
+			select {
+			case <-sess.closed:
+				arrCancel()
+			case <-arrDone:
+			}
+		}()
+		p, ok = h.trust.arrived(arrCtx, remote)
+		close(arrDone)
+		arrCancel()
+	}
+	if !ok || !(p.Trusts || p.TrustedBy) || h.getControl(remote) != sess || sess.isClosed() {
+		resetAndClose()
+		return
+	}
+	limit := uint32(maxStateBytes)
+	if !p.Trusts {
+		limit = maxUntrustedStateBytes
+	}
 	_ = conn.SetReadDeadline(time.Now().Add(trustTimeout))
 	var hdr [12]byte
 	if _, err := io.ReadFull(conn, hdr[:]); err != nil {
@@ -2116,32 +2441,37 @@ func (h *Host) handleStateConn(conn net.Conn) {
 	}
 	seq := binary.BigEndian.Uint64(hdr[0:8])
 	size := binary.BigEndian.Uint32(hdr[8:12])
-	if size > maxStateBytes {
+	if size > limit {
+		resetAndClose()
 		return
 	}
 	var payload []byte
 	if size > 0 {
-		payload = make([]byte, size)
-		if _, err := io.ReadFull(conn, payload); err != nil {
+		// Read progressively without eager make([]byte, size) so a 12-byte
+		// header cannot trigger an 8 MiB pre-allocation DoS.
+		var buf bytes.Buffer
+		if _, err := io.Copy(&buf, io.LimitReader(conn, int64(size))); err != nil {
 			return
 		}
-	}
-	env := stateEnvelope{seq: seq, data: payload}
-	select {
-	case sess.stateCh <- env:
-	default:
-		select {
-		case prev := <-sess.stateCh:
-			if prev.seq > env.seq {
-				env = prev
-			}
-		default:
+		if uint64(buf.Len()) != uint64(size) {
+			return
 		}
-		select {
-		case sess.stateCh <- env:
-		default:
-		}
+		payload = buf.Bytes()
 	}
+	if h.getControl(remote) != sess || sess.isClosed() {
+		resetAndClose()
+		return
+	}
+	p, ok = h.trust.get(remote)
+	if !ok || !(p.Trusts || p.TrustedBy) {
+		resetAndClose()
+		return
+	}
+	if !p.Trusts && uint64(len(payload)) > maxUntrustedStateBytes {
+		resetAndClose()
+		return
+	}
+	sess.enqueueState(stateEnvelope{seq: seq, data: payload})
 }
 
 func (h *Host) acceptMakoLoop() {

@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/tls"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"sync"
@@ -469,6 +471,25 @@ func TestAProbeLearnsThePeerID(t *testing.T) {
 		if len(body) != 0 {
 			t.Fatalf("probe server leaked %d bytes without matching ALPN: %q", len(body), body)
 		}
+	}
+	// A TLS 1.3 client with NextProtos: nil completes the TLS handshake with no
+	// negotiated ALPN; probeServer must still write 0 bytes and close cleanly.
+	noALPNConn, err := tls.Dial("tcp", tcp, &tls.Config{
+		InsecureSkipVerify: true, //nolint:gosec // test verifying probe empty-ALPN rejection
+		MinVersion:         tls.VersionTLS13,
+		NextProtos:         nil,
+	})
+	if err != nil {
+		t.Fatalf("TLS handshake with NextProtos=nil failed: %v", err)
+	}
+	_ = noALPNConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	noALPNBody, err := io.ReadAll(noALPNConn)
+	_ = noALPNConn.Close()
+	if err != nil {
+		t.Fatalf("read after NextProtos=nil handshake: %v", err)
+	}
+	if len(noALPNBody) != 0 {
+		t.Fatalf("probe server wrote %d bytes for NextProtos=nil: %q", len(noALPNBody), noALPNBody)
 	}
 }
 
@@ -1077,13 +1098,14 @@ func TestImportLANRouterInfoRejectsLoopbackWhenDisallowed(t *testing.T) {
 	}
 }
 
-// Sending a >1 MiB NodeState over portState succeeds without tearing down portControl.
+// Sending a >1 MiB NodeState over portState from a trusted peer succeeds without tearing down portControl.
 func TestLargeStatePushDoesNotDropControlLink(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	a, b := newHost(t), newHost(t)
 	got := make(chan []byte, 1)
 	a.HandleState(func(from Peer, data []byte) { got <- data })
+	letIn(t, a, b)
 	letIn(t, b, a)
 	if err := b.Ensure(ctx, a.ID().String(), a.Addrs()); err != nil {
 		t.Fatal(err)
@@ -1119,4 +1141,568 @@ func TestParsePeerSpec(t *testing.T) {
 	if _, _, ok := ParsePeerSpec("not-a-peer@192.168.1.5:4243"); ok {
 		t.Fatal("accepted invalid peer ID")
 	}
+}
+
+type dummyAddr string
+
+func (d dummyAddr) Network() string { return "tcp" }
+func (d dummyAddr) String() string  { return string(d) }
+
+// P0-1: A settled outbound control session and its active /mako/3 stream must
+// stay alive past trustTimeout even while completely idle before keepalive fires,
+// while an unsettled control session must still be closed at trustTimeout.
+func TestOutboundControlSurvivesPastTrustTimeoutAndUnsettledDrops(t *testing.T) {
+	origTrust := trustTimeout
+	origKeepalive := controlKeepaliveInterval
+	origRead := controlReadDeadline
+	trustTimeout = 300 * time.Millisecond
+	controlKeepaliveInterval = 600 * time.Millisecond
+	controlReadDeadline = 3 * controlKeepaliveInterval
+	t.Cleanup(func() {
+		trustTimeout = origTrust
+		controlKeepaliveInterval = origKeepalive
+		controlReadDeadline = origRead
+	})
+
+	t.Run("settled_outbound_survives_idle_past_trust_timeout", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		server, laptop := newHost(t), newHost(t)
+		echo(server)
+		letIn(t, server, laptop)
+
+		s, err := laptop.Open(ctx, server.ID().String(), server.Addrs())
+		if err != nil {
+			t.Fatalf("laptop.Open: %v", err)
+		}
+		defer s.Close()
+
+		ping := func(label string) {
+			t.Helper()
+			_ = s.SetDeadline(time.Now().Add(2 * time.Second))
+			if _, err := s.Write([]byte("ping")); err != nil {
+				t.Fatalf("%s write: %v", label, err)
+			}
+			buf := make([]byte, 4)
+			if _, err := io.ReadFull(s, buf); err != nil {
+				t.Fatalf("%s read: %v", label, err)
+			}
+			if string(buf) != "ping" {
+				t.Fatalf("%s got %q, want ping", label, buf)
+			}
+		}
+
+		ping("initial")
+
+		// Idle strictly past trustTimeout (300ms) and before controlKeepaliveInterval (600ms).
+		time.Sleep(trustTimeout + 200*time.Millisecond)
+		if !laptop.Connected(server.ID().String()) || !server.Connected(laptop.ID().String()) {
+			t.Fatal("settled outbound control session dropped after trustTimeout")
+		}
+		ping("after_trust_timeout")
+
+		// Also survive across keepalive ticks.
+		time.Sleep(controlKeepaliveInterval + 150*time.Millisecond)
+		if !laptop.Connected(server.ID().String()) || !server.Connected(laptop.ID().String()) {
+			t.Fatal("settled outbound control session dropped across keepalive")
+		}
+		ping("after_keepalive")
+	})
+
+	t.Run("unsettled_inbound_closes_at_trust_timeout", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		server, silent := newHost(t), newHost(t)
+		silent.importPeerHints(ctx, server.ID(), server.Addrs())
+
+		conn, err := silent.dest.DialStream(ctx, net.JoinHostPort(server.ID().String(), strconv.Itoa(portControl)))
+		if err != nil {
+			t.Fatalf("dial control: %v", err)
+		}
+		defer conn.Close()
+
+		waitFor(t, "server to accept silent control peer", func() bool {
+			return server.Connected(silent.ID().String())
+		})
+
+		start := time.Now()
+		_ = conn.SetReadDeadline(time.Now().Add(controlReadDeadline))
+		buf := make([]byte, 16)
+		if _, err := conn.Read(buf); err == nil {
+			t.Fatal("server kept unsettled control session open")
+		}
+		elapsed := time.Since(start)
+		if elapsed > controlReadDeadline-200*time.Millisecond {
+			t.Fatalf("unsettled session closed too late (%v), expected near trustTimeout (%v)", elapsed, trustTimeout)
+		}
+		waitFor(t, "server to remove timed-out unsettled session", func() bool {
+			return !server.Connected(silent.ID().String())
+		})
+	})
+}
+
+// P0-2: portState must cap untrusted (!Trusts && TrustedBy) payloads at
+// maxUntrustedStateBytes, avoid eager make([]byte, size) pre-allocation from a
+// 12-byte header, and isolate stateSem from handlerSem so stalled 4245 streams
+// never starve frameAccessReq.
+func TestStateStreamDosBoundedAndDoesNotStarveAccess(t *testing.T) {
+	t.Run("untrusted_cap_and_no_eager_alloc", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		a, b := newHost(t), newHost(t)
+		received := make(chan []byte, 4)
+		a.HandleState(func(_ Peer, data []byte) { received <- data })
+
+		// Only b trusts a: on a, b has !Trusts && TrustedBy.
+		letIn(t, b, a)
+		if err := b.Ensure(ctx, a.ID().String(), a.Addrs()); err != nil {
+			t.Fatal(err)
+		}
+
+		// Sending header > maxUntrustedStateBytes (1 MiB) from an untrusted peer must be rejected.
+		conn, err := b.dest.DialStream(ctx, net.JoinHostPort(a.ID().String(), strconv.Itoa(portState)))
+		if err != nil {
+			t.Fatalf("dial portState: %v", err)
+		}
+		var hdr [12]byte
+		binary.BigEndian.PutUint64(hdr[0:8], 1)
+		binary.BigEndian.PutUint32(hdr[8:12], maxUntrustedStateBytes+64)
+		_, _ = conn.Write(hdr[:])
+		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		buf := make([]byte, 16)
+		if _, err := conn.Read(buf); err == nil {
+			_ = conn.Close()
+			t.Fatal("server accepted oversized untrusted state header")
+		}
+		_ = conn.Close()
+
+		// Now let a trust b so 8 MiB header is within limit, and send 8 headers
+		// claiming 8 MiB followed immediately by EOF; progressive reading must
+		// NOT eagerly allocate 8 * 8 MiB = 64 MiB.
+		letIn(t, a, b)
+		waitFor(t, "a to trust b", func() bool {
+			p, ok := a.Peer(b.ID().String())
+			return ok && p.Trusts
+		})
+
+		runtime.GC()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		for i := uint64(2); i < 10; i++ {
+			c, err := b.dest.DialStream(ctx, net.JoinHostPort(a.ID().String(), strconv.Itoa(portState)))
+			if err != nil {
+				t.Fatalf("dial portState %d: %v", i, err)
+			}
+			binary.BigEndian.PutUint64(hdr[0:8], i)
+			binary.BigEndian.PutUint32(hdr[8:12], maxStateBytes)
+			_, _ = c.Write(hdr[:])
+			_ = c.Close()
+		}
+		waitFor(t, "a to drain truncated state streams", func() bool {
+			a.inboundMu.Lock()
+			n := len(a.stateConns[b.ID()])
+			a.inboundMu.Unlock()
+			return n == 0
+		})
+		runtime.ReadMemStats(&after)
+		if delta := after.TotalAlloc - before.TotalAlloc; delta >= 32<<20 {
+			t.Fatalf("truncated 8 MiB state headers allocated %d bytes (eager allocation regression)", delta)
+		}
+		select {
+		case got := <-received:
+			t.Fatalf("received unexpected truncated state of %d bytes", len(got))
+		case <-time.After(150 * time.Millisecond):
+		}
+	})
+
+	t.Run("stalled_state_streams_do_not_starve_access_req", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		a, b := newHost(t), newHost(t)
+		asked := make(chan string, 1)
+		a.HandleAccess(func(_ Peer, note, _ string) { asked <- note })
+		letIn(t, b, a)
+		if err := b.Ensure(ctx, a.ID().String(), a.Addrs()); err != nil {
+			t.Fatal(err)
+		}
+
+		var stalled []net.Conn
+		defer func() {
+			for _, c := range stalled {
+				_ = c.Close()
+			}
+		}()
+		for i := 0; i < maxStateHandlersPerSession; i++ {
+			c, err := b.dest.DialStream(ctx, net.JoinHostPort(a.ID().String(), strconv.Itoa(portState)))
+			if err != nil {
+				t.Fatalf("dial stalled portState %d: %v", i, err)
+			}
+			stalled = append(stalled, c)
+			// Send partial 4-byte header so handleStateConn holds stateSem waiting in io.ReadFull.
+			if _, err := c.Write([]byte{0, 0, 0, 1}); err != nil {
+				t.Fatalf("write partial hdr %d: %v", i, err)
+			}
+		}
+		waitFor(t, "a to hold both stateSem slots", func() bool {
+			a.inboundMu.Lock()
+			n := len(a.stateConns[b.ID()])
+			a.inboundMu.Unlock()
+			return n == maxStateHandlersPerSession
+		})
+
+		// A 3rd concurrent portState stream must be rejected immediately.
+		extra, err := b.dest.DialStream(ctx, net.JoinHostPort(a.ID().String(), strconv.Itoa(portState)))
+		if err == nil {
+			_ = extra.SetReadDeadline(time.Now().Add(3 * time.Second))
+			var tmp [8]byte
+			if _, err := extra.Read(tmp[:]); err == nil {
+				_ = extra.Close()
+				t.Fatal("3rd concurrent portState stream was not rejected")
+			}
+			_ = extra.Close()
+		}
+
+		// frameAccessReq uses handlerSem (separate from stateSem) and must succeed immediately.
+		reqCtx, reqCancel := context.WithTimeout(ctx, 3*time.Second)
+		defer reqCancel()
+		if _, err := b.RequestAccess(reqCtx, a.ID().String(), a.Addrs(), "unstarved", "tok"); err != nil {
+			t.Fatalf("RequestAccess starved by stalled portState streams: %v", err)
+		}
+		select {
+		case note := <-asked:
+			if note != "unstarved" {
+				t.Fatalf("access note = %q, want unstarved", note)
+			}
+		case <-reqCtx.Done():
+			t.Fatal("access handler was not invoked")
+		}
+	})
+}
+
+// P0-3: Pre-authorized inbound peers must never be blocked by maxUnauthControlPeers,
+// and idle settled-but-untrusted inbound sessions must be evicted oldest-first when
+// the unauthenticated cap is reached.
+func TestPreAuthorizedPeerBypassesUnauthControlCap(t *testing.T) {
+	origCap := maxUnauthControlPeers
+	maxUnauthControlPeers = 3
+	t.Cleanup(func() { maxUnauthControlPeers = origCap })
+
+	t.Run("preauthorized_connects_when_unsettled_slots_full", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		server, trusted := newHost(t), newHost(t)
+		echo(server)
+		letIn(t, server, trusted)
+
+		var held []net.Conn
+		defer func() {
+			for _, c := range held {
+				_ = c.Close()
+			}
+		}()
+		strangers := make([]*Host, maxUnauthControlPeers)
+		for i := 0; i < maxUnauthControlPeers; i++ {
+			s := newHost(t)
+			strangers[i] = s
+			s.importPeerHints(ctx, server.ID(), server.Addrs())
+			c, err := s.dest.DialStream(ctx, net.JoinHostPort(server.ID().String(), strconv.Itoa(portControl)))
+			if err != nil {
+				t.Fatalf("stranger %d dial: %v", i, err)
+			}
+			held = append(held, c)
+			waitFor(t, "server to hold unsettled stranger", func() bool {
+				return server.Connected(s.ID().String())
+			})
+		}
+
+		// A 4th unauthenticated peer must be rejected while all slots hold active handshakes.
+		extra := newHost(t)
+		extra.importPeerHints(ctx, server.ID(), server.Addrs())
+		extraConn, err := extra.dest.DialStream(ctx, net.JoinHostPort(server.ID().String(), strconv.Itoa(portControl)))
+		if err == nil {
+			_ = extraConn.SetReadDeadline(time.Now().Add(3 * time.Second))
+			buf := make([]byte, 16)
+			if _, rerr := extraConn.Read(buf); rerr == nil {
+				_ = extraConn.Close()
+				t.Fatal("server admitted unauthenticated peer beyond maxUnauthControlPeers")
+			}
+			_ = extraConn.Close()
+		}
+
+		// Pre-authorized peer (in server.Keys()) must still connect immediately.
+		if err := roundTrip(ctx, trusted, server, server.Addrs()); err != nil {
+			t.Fatalf("pre-authorized peer blocked by unauthenticated cap: %v", err)
+		}
+	})
+
+	t.Run("idle_untrusted_evicted_oldest_first", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		server := newHost(t)
+
+		strangers := make([]*Host, maxUnauthControlPeers)
+		for i := 0; i < maxUnauthControlPeers; i++ {
+			s := newHost(t)
+			strangers[i] = s
+			if err := s.Ensure(ctx, server.ID().String(), server.Addrs()); err != nil {
+				t.Fatalf("stranger %d Ensure: %v", i, err)
+			}
+			waitFor(t, "server to settle stranger", func() bool {
+				_, ok := server.Peer(s.ID().String())
+				return ok
+			})
+			time.Sleep(10 * time.Millisecond)
+		}
+
+		newest := newHost(t)
+		if err := newest.Ensure(ctx, server.ID().String(), server.Addrs()); err != nil {
+			t.Fatalf("newest stranger Ensure failed instead of evicting oldest idle: %v", err)
+		}
+		if !server.Connected(newest.ID().String()) {
+			t.Fatal("newest stranger not connected on server")
+		}
+		waitFor(t, "oldest idle untrusted peer to be evicted", func() bool {
+			return !server.Connected(strangers[0].ID().String())
+		})
+	})
+}
+
+// P1-4: Verify mutex-protected latest-wins state slot ordering, Host-level
+// monotonic stateSeq across reconnects, and immediate abort of active 4245
+// streams on trust revocation and control session close.
+func TestStateStreamLifecycleRevocationAndOrdering(t *testing.T) {
+	t.Run("latest_wins_slot_and_host_monotonic_seq", func(t *testing.T) {
+		sess := &ctrlSession{stateNotify: make(chan struct{}, 1)}
+		sess.enqueueState(stateEnvelope{seq: 5, data: []byte("five")})
+		sess.enqueueState(stateEnvelope{seq: 3, data: []byte("three-stale")})
+		sess.enqueueState(stateEnvelope{seq: 7, data: []byte("seven")})
+		got, ok := sess.takePendingState()
+		if !ok || got.seq != 7 || string(got.data) != "seven" {
+			t.Fatalf("takePendingState = (%+v, %v), want seq=7 data=seven", got, ok)
+		}
+		if _, ok := sess.takePendingState(); ok {
+			t.Fatal("expected empty pendingState after take")
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		a, b := newHost(t), newHost(t)
+		states := make(chan string, 4)
+		a.HandleState(func(_ Peer, data []byte) { states <- string(data) })
+		letIn(t, a, b)
+		letIn(t, b, a)
+
+		if err := b.Ensure(ctx, a.ID().String(), a.Addrs()); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.SendState(ctx, a.ID(), []byte("s1")); err != nil {
+			t.Fatalf("SendState s1: %v", err)
+		}
+		select {
+		case s := <-states:
+			if s != "s1" {
+				t.Fatalf("got %q, want s1", s)
+			}
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for s1")
+		}
+		seq1 := b.stateSeq.Load()
+		if seq1 == 0 {
+			t.Fatal("expected non-zero host stateSeq")
+		}
+
+		// Drop and reconnect control session; stateSeq must keep increasing monotonically.
+		b.getControl(a.ID()).close()
+		waitFor(t, "both sides to drop control session", func() bool {
+			return !b.Connected(a.ID().String()) && !a.Connected(b.ID().String())
+		})
+		if err := b.Ensure(ctx, a.ID().String(), a.Addrs()); err != nil {
+			t.Fatalf("reconnect Ensure: %v", err)
+		}
+		if err := b.SendState(ctx, a.ID(), []byte("s2")); err != nil {
+			t.Fatalf("SendState s2: %v", err)
+		}
+		select {
+		case s := <-states:
+			if s != "s2" {
+				t.Fatalf("got %q, want s2", s)
+			}
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for s2")
+		}
+		if seq2 := b.stateSeq.Load(); seq2 <= seq1 {
+			t.Fatalf("stateSeq did not increase across reconnect: seq1=%d seq2=%d", seq1, seq2)
+		}
+	})
+
+	t.Run("revocation_and_control_close_cut_active_state_streams", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		a, b := newHost(t), newHost(t)
+		letIn(t, a, b)
+		if err := b.Ensure(ctx, a.ID().String(), a.Addrs()); err != nil {
+			t.Fatal(err)
+		}
+
+		openPartialState := func(seq uint64) net.Conn {
+			t.Helper()
+			c, err := b.dest.DialStream(ctx, net.JoinHostPort(a.ID().String(), strconv.Itoa(portState)))
+			if err != nil {
+				t.Fatalf("dial portState: %v", err)
+			}
+			var hdr [12]byte
+			binary.BigEndian.PutUint64(hdr[0:8], seq)
+			binary.BigEndian.PutUint32(hdr[8:12], 64<<10)
+			if _, err := c.Write(hdr[:]); err != nil {
+				_ = c.Close()
+				t.Fatalf("write hdr: %v", err)
+			}
+			if _, err := c.Write([]byte("partial-payload!")); err != nil {
+				_ = c.Close()
+				t.Fatalf("write partial payload: %v", err)
+			}
+			waitFor(t, "a to track active state stream", func() bool {
+				a.inboundMu.Lock()
+				n := len(a.stateConns[b.ID()])
+				a.inboundMu.Unlock()
+				return n > 0
+			})
+			return c
+		}
+
+		// 1. Trust revocation must immediately reset the active 4245 stream.
+		c1 := openPartialState(10)
+		defer c1.Close()
+		if _, err := a.Keys().Remove(ssh.FingerprintSHA256(b.Key())); err != nil {
+			t.Fatal(err)
+		}
+		a.Reconsider()
+		_ = c1.SetReadDeadline(time.Now().Add(3 * time.Second))
+		buf := make([]byte, 16)
+		if _, err := c1.Read(buf); !errors.Is(err, ErrReset) {
+			t.Fatalf("active 4245 stream after revoke read %v, want ErrReset", err)
+		}
+
+		// 2. Closing the control session must also immediately reset active 4245 streams.
+		letIn(t, a, b)
+		waitFor(t, "b to be trusted again", func() bool {
+			p, ok := b.Peer(a.ID().String())
+			return ok && p.TrustedBy
+		})
+		c2 := openPartialState(11)
+		defer c2.Close()
+		b.getControl(a.ID()).close()
+		_ = c2.SetReadDeadline(time.Now().Add(3 * time.Second))
+		if _, err := c2.Read(buf); !errors.Is(err, ErrReset) {
+			t.Fatalf("active 4245 stream after control close read %v, want ErrReset", err)
+		}
+	})
+}
+
+// P2-2, P2-3, P2-4: Verify sendRaw enforces maxControlMessage before writing,
+// lanPeerAdmission fails closed on nil/invalid RemoteAddr, ImportLANRouterInfoFrom
+// does not admit an IP when ImportRouterInfo fails, and importPeerHints probes
+// multiple hints in parallel.
+func TestSendRawLimitLANAdmissionFailClosedAndParallelHints(t *testing.T) {
+	t.Run("sendRaw_rejects_oversized_without_closing", func(t *testing.T) {
+		c1, c2 := net.Pipe()
+		defer c1.Close()
+		defer c2.Close()
+		sess := &ctrlSession{conn: c1, closed: make(chan struct{})}
+		err := sess.sendRaw(frameAccessReq, make([]byte, maxControlMessage+1))
+		if err == nil {
+			t.Fatal("sendRaw accepted oversized control frame")
+		}
+		if sess.isClosed() {
+			t.Fatal("sendRaw closed session even though nothing was written")
+		}
+	})
+
+	t.Run("lanPeerAdmission_fail_closed", func(t *testing.T) {
+		h := &Host{allowLoopback: false}
+		if err := h.lanPeerAdmission(context.Background(), ivnp.PeerAdmission{RemoteAddr: nil}); !errors.Is(err, ivnp.ErrPeerDenied) {
+			t.Fatalf("nil RemoteAddr returned %v, want ErrPeerDenied", err)
+		}
+		if err := h.lanPeerAdmission(context.Background(), ivnp.PeerAdmission{RemoteAddr: dummyAddr("invalid-addr")}); !errors.Is(err, ivnp.ErrPeerDenied) {
+			t.Fatalf("invalid RemoteAddr returned %v, want ErrPeerDenied", err)
+		}
+	})
+
+	t.Run("importLANRouterInfo_does_not_admit_ip_on_import_error", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		pubAddr := netip.MustParseAddrPort("198.51.100.7:4243")
+		rCfg := ivnp.NewRouterConfig(ivnp.NewDirectNetwork(
+			lanNetworkName,
+			lanNetworkID,
+			ivnp.WithListen(netip.MustParseAddrPort("127.0.0.1:0")),
+			ivnp.WithAdvertise(pubAddr),
+			ivnp.WithSharedPort(),
+			ivnp.WithDisableReseed(),
+			ivnp.WithParticipation(ivnp.ParticipationContributor),
+		))
+		rCfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+		pubRouter, err := ivnp.NewRouter(ctx, rCfg)
+		if err != nil {
+			t.Fatalf("NewRouter: %v", err)
+		}
+		defer pubRouter.Close()
+		rawRI, err := pubRouter.ExportLocalRouterInfo(lanNetworkName)
+		if err != nil || len(rawRI) == 0 {
+			t.Fatalf("ExportLocalRouterInfo: %v", err)
+		}
+
+		// Close h's router so router.ImportRouterInfo fails; allowAdmittedLANIP must not run.
+		h := newHost(t)
+		_ = h.router.Close()
+		if err := h.ImportLANRouterInfoFrom(ctx, rawRI, pubAddr.String(), pubAddr.Addr()); err == nil {
+			t.Fatal("expected ImportRouterInfo error on closed router")
+		}
+		if h.isAdmittedLANIP(pubAddr.Addr()) {
+			t.Fatal("admitted LAN IP was recorded despite failed ImportRouterInfo")
+		}
+	})
+
+	t.Run("importPeerHints_probes_in_parallel", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		// Two silent TCP listeners that accept connections and never respond to TLS.
+		var hungAddrs []string
+		for i := 0; i < 2; i++ {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatalf("listen hung %d: %v", i, err)
+			}
+			defer ln.Close()
+			hungAddrs = append(hungAddrs, ln.Addr().String())
+			go func(l net.Listener) {
+				for {
+					c, err := l.Accept()
+					if err != nil {
+						return
+					}
+					go func(conn net.Conn) {
+						defer conn.Close()
+						<-ctx.Done()
+					}(c)
+				}
+			}(ln)
+		}
+
+		peer := newHost(t)
+		dialer := newHost(t)
+		start := time.Now()
+		dialer.importPeerHints(ctx, peer.ID(), []string{hungAddrs[0], hungAddrs[1], peer.HostPort()})
+		elapsed := time.Since(start)
+		if elapsed >= 1500*time.Millisecond {
+			t.Fatalf("importPeerHints took %v; expected parallel probing to finish quickly", elapsed)
+		}
+		dialer.ctrlMu.Lock()
+		gotHint := dialer.peerHints[peer.ID()]
+		dialer.ctrlMu.Unlock()
+		if gotHint != peer.HostPort() {
+			t.Fatalf("peerHints[%s] = %q, want %q", peer.ID(), gotHint, peer.HostPort())
+		}
+	})
 }
