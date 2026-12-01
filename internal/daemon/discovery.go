@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -69,7 +70,7 @@ func (d *Daemon) discover(ctx context.Context) {
 		if f.NodeID == cfg.NodeID || f.PeerID == d.peerID() {
 			continue
 		}
-		if len(f.RouterInfo) > 0 {
+		if len(f.RouterInfo) > 0 && !cfg.P2P.RelayedOnly && cfg.P2P.LANEnabled() {
 			if err := d.p2p.ImportLANRouterInfoFrom(ctx, f.RouterInfo, f.Addr, f.RemoteIP); err != nil {
 				d.log.Debug("ignored discovered LAN RouterInfo", "addr", f.Addr, "via", f.Source, "err", err)
 			}
@@ -121,15 +122,16 @@ func (d *Daemon) relinkPeers(due map[string]bool) {
 // a local host with its port probed until linked. The node's record comes as
 // the two introduce themselves.
 func (d *Daemon) keepStatic(ctx context.Context, addr string) {
-	if p2p.IsLegacyMultiaddr(addr) {
+	if d.p2p == nil || p2p.IsLegacyMultiaddr(addr) {
 		return
 	}
 	var id string // the peer's .b32.i2p ID, once known
 	for {
+		current := d.currentStaticPeer(addr, id)
 		if id == "" || !d.p2p.Connected(id) {
-			got, err := d.linkStatic(ctx, addr)
+			got, err := d.linkStatic(ctx, current)
 			if err != nil && ctx.Err() == nil {
-				d.log.Debug("static peer unreachable", "peer", addr, "err", err)
+				d.log.Debug("static peer unreachable", "peer", current, "err", err)
 			}
 			if got != "" {
 				id = got
@@ -141,6 +143,27 @@ func (d *Daemon) keepStatic(ctx context.Context, addr string) {
 		case <-time.After(relinkAfter):
 		}
 	}
+}
+
+// currentStaticPeer returns the latest configured spec for a static peer so
+// hint updates recorded by keepAddr take effect without spawning a duplicate
+// keepStatic goroutine.
+func (d *Daemon) currentStaticPeer(initial, knownID string) string {
+	targetID := knownID
+	if targetID == "" {
+		if id, _, ok := p2p.ParsePeerSpec(initial); ok {
+			targetID = id.String()
+		}
+	}
+	if targetID == "" {
+		return initial
+	}
+	for _, existing := range d.config().Peers {
+		if exID, _, ok := p2p.ParsePeerSpec(existing); ok && exID.String() == targetID {
+			return strings.TrimSpace(existing)
+		}
+	}
+	return initial
 }
 
 // linkStatic links to the configured peer at addr, and returns its .b32.i2p ID.
@@ -155,20 +178,19 @@ func (d *Daemon) linkStatic(ctx context.Context, addr string) (string, error) {
 		var hints []string
 		if hint != "" {
 			hints = []string{hint}
-			if res, pErr := p2p.ProbeInfo(ctx, hint); pErr == nil && res.ID == id && len(res.RouterInfo) > 0 {
-				if impErr := d.p2p.ImportLANRouterInfoFrom(ctx, res.RouterInfo, hint, res.RemoteIP); impErr != nil {
-					d.log.Debug("ignored probed pinned peer RouterInfo", "peer", hint, "err", impErr)
-				}
-			}
 		}
 		return id.String(), d.p2p.Ensure(ctx, id.String(), hints)
+	}
+	cfg := d.config()
+	if cfg.P2P.RelayedOnly {
+		return "", errors.New("direct host:port peer probing disabled in relayed_only mode")
 	}
 	target := config.WithP2PPort(addr)
 	res, addrs, err := p2p.ResolveInfo(ctx, target)
 	if err != nil {
 		return "", err
 	}
-	if len(res.RouterInfo) > 0 {
+	if len(res.RouterInfo) > 0 && cfg.P2P.LANEnabled() {
 		if impErr := d.p2p.ImportLANRouterInfoFrom(ctx, res.RouterInfo, target, res.RemoteIP); impErr != nil {
 			d.log.Debug("ignored probed static peer RouterInfo", "peer", target, "err", impErr)
 		}

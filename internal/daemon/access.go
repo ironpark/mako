@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -362,16 +364,45 @@ func (d *Daemon) join(ctx context.Context, link, note string) (string, error) {
 }
 
 func verifiedPairHint(peerAddr string, codeAddrs []string) string {
-	if _, _, err := net.SplitHostPort(strings.TrimSpace(peerAddr)); err == nil {
-		return strings.TrimSpace(peerAddr)
+	if hint, ok := normalizePairHint(peerAddr, true); ok {
+		return hint
 	}
 	for _, raw := range codeAddrs {
-		raw = strings.TrimSpace(raw)
-		if _, _, err := net.SplitHostPort(raw); err == nil {
-			return raw
+		if hint, ok := normalizePairHint(raw, false); ok {
+			return hint
 		}
 	}
 	return ""
+}
+
+func normalizePairHint(raw string, allowLoopback bool) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	host, portStr, err := net.SplitHostPort(raw)
+	if err != nil {
+		return "", false
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return "", false
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil || ip.Zone() != "" {
+		return "", false
+	}
+	ip = ip.Unmap()
+	if ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+		return "", false
+	}
+	if ip.IsLoopback() {
+		if !allowLoopback {
+			return "", false
+		}
+		return net.JoinHostPort(ip.String(), strconv.Itoa(port)), true
+	}
+	if !p2p.IsPermittedLocalIP(ip.AsSlice()) {
+		return "", false
+	}
+	return net.JoinHostPort(ip.String(), strconv.Itoa(port)), true
 }
 
 // keepAddr adds addr to the peers config.json has this node always link
@@ -412,14 +443,17 @@ func (d *Daemon) keepAddr(addr string) {
 		d.log.Warn("could not keep a joined node's address", "addr", addr, "err", err)
 		return
 	}
+	existed := false
 	d.updateConfig(func(c *config.Config) {
 		for i, existing := range c.Peers {
 			existing = strings.TrimSpace(existing)
 			if strings.EqualFold(existing, addr) {
+				existed = true
 				return
 			}
 			if hasID {
 				if exID, exHint, ok := p2p.ParsePeerSpec(existing); ok && exID == newID {
+					existed = true
 					if newHint != "" && newHint != exHint {
 						c.Peers[i] = addr
 					}
@@ -429,7 +463,7 @@ func (d *Daemon) keepAddr(addr string) {
 		}
 		c.Peers = append(c.Peers, addr)
 	})
-	if d.ctx != nil && d.ctx.Err() == nil {
+	if !existed && d.ctx != nil && d.ctx.Err() == nil {
 		go d.keepStatic(d.ctx, addr)
 	}
 }
