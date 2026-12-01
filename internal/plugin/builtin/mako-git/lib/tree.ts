@@ -2,13 +2,25 @@
 // ("app/src/gen"): what a folder's or a file's path names, for the picks
 // and the menus that act on either.
 
-export function buildGitTree(files) {
-  const root = { item: null, kids: new Map() };
+import type { DirGroup, GitFile, TreeItem } from "./types.js";
+
+export interface GitTreeItem extends Omit<TreeItem, "count" | "children"> {
+  children: GitTreeItem[];
+  count?: number;
+}
+
+interface TreeBuildNode {
+  item: GitTreeItem | null;
+  kids: Map<string, TreeBuildNode & { item: GitTreeItem }>;
+}
+
+export function buildGitTree(files: readonly GitFile[] | null | undefined): GitTreeItem[] {
+  const root: TreeBuildNode = { item: null, kids: new Map() };
   for (const f of files || []) {
     const path = String(f.path || "");
     if (!path) continue;
     const parts = path.split("/");
-    let cur = root;
+    let cur: TreeBuildNode = root;
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i];
       let next = cur.kids.get(part);
@@ -36,10 +48,10 @@ export function buildGitTree(files) {
     }
   }
 
-  function build(node) {
-    const out = [];
+  function build(node: TreeBuildNode): GitTreeItem[] {
+    const out: GitTreeItem[] = [];
     for (const child of node.kids.values()) {
-      const it = { ...child.item, children: build(child) };
+      const it: GitTreeItem = { ...child.item, children: build(child) };
       while (it.dir && it.children.length === 1 && it.children[0].dir) {
         const only = it.children[0];
         it.key = only.key;
@@ -62,7 +74,7 @@ export function buildGitTree(files) {
   return build(root);
 }
 
-export function findTreeItem(items, key) {
+export function findTreeItem(items: readonly GitTreeItem[] | null | undefined, key: string): GitTreeItem | null {
   for (const it of items || []) {
     if (it.key === key) return it;
     if (it.dir && it.children && it.children.length > 0) {
@@ -73,7 +85,7 @@ export function findTreeItem(items, key) {
   return null;
 }
 
-export function itemPaths(item, out = []) {
+export function itemPaths(item: GitTreeItem | null | undefined, out: string[] = []): string[] {
   if (!item) return out;
   if (!item.dir) {
     if (item.file && item.file.path) out.push(item.file.path);
@@ -85,7 +97,7 @@ export function itemPaths(item, out = []) {
   return out;
 }
 
-export function itemFiles(item, out = []) {
+export function itemFiles(item: GitTreeItem | null | undefined, out: GitFile[] = []): GitFile[] {
   if (!item) return out;
   if (!item.dir) {
     if (item.file) out.push(item.file);
@@ -100,8 +112,8 @@ export function itemFiles(item, out = []) {
 // dirGroups gathers changed files by their direct parent folder, folders in
 // path order and the files in each by path: what the changes list shows, one
 // heading per folder.
-export function dirGroups(files) {
-  const byDir = new Map();
+export function dirGroups(files: readonly GitFile[] | null | undefined): DirGroup[] {
+  const byDir = new Map<string, DirGroup>();
   for (const f of files || []) {
     const path = String(f.path || "");
     if (!path) continue;
@@ -119,6 +131,12 @@ export function dirGroups(files) {
   const groups = Array.from(byDir.values());
   // The repository's own files come after its folders'.
   groups.sort((a, b) => (a.dir === "" ? 1 : b.dir === "" ? -1 : a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0));
-  for (const g of groups) g.files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  for (const g of groups) {
+    g.files.sort((a, b) => {
+      const ap = a.path || "";
+      const bp = b.path || "";
+      return ap < bp ? -1 : ap > bp ? 1 : 0;
+    });
+  }
   return groups;
 }
