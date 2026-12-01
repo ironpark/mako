@@ -14,7 +14,7 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/ggtest"
+	"github.com/ironpark/ggui/dev/uitest"
 
 	"github.com/ironpark/mako/internal/gui"
 	"github.com/ironpark/mako/internal/gui/i18n"
@@ -1078,9 +1078,9 @@ func TestTier1_F1_6_LiveMotion(t *testing.T) {
 		sz := ggui.Sz(640, 400)
 		p := graphT1NewProbe(t, tree, nil, sz)
 		p.Advance(0)
-		img1 := ggtest.Render(p, sz, 1)
+		img1 := uitest.Render(p, sz, 1)
 		p.Advance(250 * time.Millisecond)
-		img2 := ggtest.Render(p, sz, 1)
+		img2 := uitest.Render(p, sz, 1)
 		if bytes.Equal(img1.Pix, img2.Pix) {
 			t.Fatal("expected working pulse ring animation to produce pixel delta across 250ms advance")
 		}
@@ -1103,9 +1103,9 @@ func TestTier1_F1_6_LiveMotion(t *testing.T) {
 		sz := ggui.Sz(640, 400)
 		p := graphT1NewProbe(t, tree, nil, sz)
 		p.Advance(0)
-		img1 := ggtest.Render(p, sz, 1)
+		img1 := uitest.Render(p, sz, 1)
 		p.Advance(250 * time.Millisecond)
-		img2 := ggtest.Render(p, sz, 1)
+		img2 := uitest.Render(p, sz, 1)
 		if bytes.Equal(img1.Pix, img2.Pix) {
 			t.Fatal("expected waiting amber beacon ring animation to produce pixel delta across 250ms advance")
 		}
@@ -1131,9 +1131,9 @@ func TestTier1_F1_6_LiveMotion(t *testing.T) {
 		sz := ggui.Sz(720, 440)
 		p := graphT1NewProbe(t, tree, nil, sz)
 		p.Advance(0)
-		img1 := ggtest.Render(p, sz, 1)
+		img1 := uitest.Render(p, sz, 1)
 		p.Advance(250 * time.Millisecond)
-		img2 := ggtest.Render(p, sz, 1)
+		img2 := uitest.Render(p, sz, 1)
 		if bytes.Equal(img1.Pix, img2.Pix) {
 			t.Fatal("expected active edge flow particle animation to produce pixel delta across 250ms advance")
 		}
@@ -1163,9 +1163,9 @@ func TestTier1_F1_6_LiveMotion(t *testing.T) {
 		sz := ggui.Sz(720, 460)
 		p := graphT1NewProbe(t, tree, nil, sz)
 		p.Advance(0)
-		img1 := ggtest.Render(p, sz, 1)
+		img1 := uitest.Render(p, sz, 1)
 		p.Advance(250 * time.Millisecond)
-		img2 := ggtest.Render(p, sz, 1)
+		img2 := uitest.Render(p, sz, 1)
 		if bytes.Equal(img1.Pix, img2.Pix) {
 			t.Fatal("expected mixed working/waiting/active graph to animate across 250ms advance")
 		}
@@ -1194,9 +1194,9 @@ func TestTier1_F1_6_LiveMotion(t *testing.T) {
 		p := graphT1NewProbe(t, tree, nil, sz)
 		p.Advance(0)
 		r1 := graphT1FindNode(t, p, "Calm 1").Rect
-		img1 := ggtest.Render(p, sz, 1)
+		img1 := uitest.Render(p, sz, 1)
 		p.Advance(250 * time.Millisecond)
-		img2 := ggtest.Render(p, sz, 1)
+		img2 := uitest.Render(p, sz, 1)
 		r2 := graphT1FindNode(t, p, "Calm 1").Rect
 		if r1 != r2 {
 			t.Fatalf("idle graph moved unexpectedly across idle advance: %v != %v", r1, r2)

@@ -22,7 +22,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/ggtest"
+	"github.com/ironpark/ggui/dev/uitest"
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/daemon"
@@ -39,7 +39,7 @@ const (
 )
 
 func TestMain(m *testing.M) {
-	ggtest.Main(m)
+	uitest.Main(m)
 }
 
 // SentMessage records a call to StubAgentHost.Send.

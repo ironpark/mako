@@ -39,21 +39,25 @@ internal data class AndroidRelease(
     }
 }
 
-/** Ignore desktop tags, drafts, prereleases and releases without a complete Android asset. */
+/** Ignore drafts, prereleases, and releases without a complete Android APK asset. */
 internal fun latestAndroidRelease(json: String): AndroidRelease? {
     val array = JSONArray(json)
     val found = mutableListOf<AndroidRelease>()
     for (index in 0 until array.length()) {
         val release = array.getJSONObject(index)
         val tag = release.optString("tag_name")
-        if (!tag.startsWith("android-v") || ReleaseVersion.parse(tag) == null || release.optBoolean("draft") || release.optBoolean("prerelease")) continue
+        val isUnified = tag.startsWith("v")
+        val isLegacy = tag.startsWith("android-v")
+        if ((!isUnified && !isLegacy) || ReleaseVersion.parse(tag) == null || release.optBoolean("draft") || release.optBoolean("prerelease")) continue
+        val version = if (isLegacy) tag.removePrefix("android-v") else tag.removePrefix("v")
+        val expectedApk = if (isLegacy) "mako-$tag.apk" else "mako-$version-android.apk"
         val assets = release.optJSONArray("assets") ?: continue
         var apk: org.json.JSONObject? = null
         var sums = ""
         for (assetIndex in 0 until assets.length()) {
             val asset = assets.getJSONObject(assetIndex)
             when (asset.optString("name")) {
-                "mako-$tag.apk" -> if (asset.optString("state", "uploaded") == "uploaded") apk = asset
+                expectedApk -> if (asset.optString("state", "uploaded") == "uploaded") apk = asset
                 "SHA256SUMS" -> sums = asset.optString("browser_download_url")
             }
         }
@@ -62,7 +66,7 @@ internal fun latestAndroidRelease(json: String): AndroidRelease? {
         val page = release.optString("html_url")
         val digest = binary.optString("digest").removePrefix("sha256:").takeIf { it.matches(Regex("[0-9a-fA-F]{64}")) }.orEmpty()
         if (!releaseAssetUrl(url) || !page.startsWith("https://github.com/ironpark/mako/releases/tag/") || (digest.isEmpty() && !releaseAssetUrl(sums))) continue
-        found += AndroidRelease(tag.removePrefix("android-v"), page, release.optString("body"), binary.optString("name"), url,
+        found += AndroidRelease(version, page, release.optString("body"), binary.optString("name"), url,
             binary.optLong("size"), digest, sums.takeIf(::releaseAssetUrl).orEmpty())
     }
     return found.maxByOrNull { ReleaseVersion.parse(it.version)!! }

@@ -15,9 +15,10 @@ require (
 	github.com/gosuda/go-ahp v0.2.0
 	github.com/grandcat/zeroconf v1.0.0
 	github.com/ironpark/acp-go v0.8.0
+	github.com/ironpark/exits v0.1.0
 	github.com/ironpark/fswatch v0.4.2
 	github.com/ironpark/ggfx v0.3.2
-	github.com/ironpark/ggui v0.11.0
+	github.com/ironpark/ggui v0.12.0
 	github.com/ironpark/ggwd v0.0.0-20261123092851-969c1988e18d
 	github.com/ironpark/gostty v0.0.0-20261108124048-de82fbcca291
 	github.com/ironpark/qngg v0.1.0
@@ -63,7 +64,6 @@ require (
 	github.com/golang/groupcache v0.0.0-20241129210726-2c02b8208cf8 // indirect
 	github.com/google/jsonschema-go v0.4.3 // indirect
 	github.com/google/uuid v1.6.0 // indirect
-	github.com/ironpark/exits v0.1.0 // indirect
 	github.com/jbenet/go-context v0.0.0-20150711004518-d14ea06fba99 // indirect
 	github.com/klauspost/cpuid/v2 v2.4.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect

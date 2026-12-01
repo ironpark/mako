@@ -1,14 +1,15 @@
 name: Release
 
-# Builds, verifies, attests, and publishes mako desktop app packages and
-# headless CLI/daemon archives.
+# Builds, verifies, attests, and publishes mako desktop app packages,
+# headless CLI/daemon archives, and the signed Android APK in a single release.
 #
 # Triggers:
 #   - Push of a vX.Y.Z (or prerelease vX.Y.Z-rc.1) tag: runs unit tests, builds
-#     all targets with pinned toolchains, checks bit-for-bit reproducibility,
-#     signs SLSA v1.0 build provenance via GitHub Artifact Attestations
-#     (actions/attest + Sigstore), and publishes a GitHub Release atomically.
-#   - Pull request touching release files: executes the full test, build,
+#     all targets (desktop, CLI/daemon, Android) with pinned toolchains, checks
+#     bit-for-bit reproducibility, signs SLSA v1.0 build provenance via GitHub
+#     Artifact Attestations (actions/attest + Sigstore), and publishes a GitHub
+#     Release atomically.
+#   - Pull request touching release or app files: executes the full test, build,
 #     reproducibility, packaging, and release-note dry-run pipeline with
 #     read-only permissions (no signing secrets, no attestations, no publish).
 #   - Manual workflow_dispatch: always runs as a read-only dry run, even when
@@ -18,10 +19,12 @@ name: Release
 # pinned in release/toolchain.env and driven by release/repro-build.sh so CI
 # and local builds produce identical artifacts.
 #
-# Optional macOS signing/notarization secrets (used only on real v* tag pushes):
-#   GGUI_P12_BASE64         Base64-encoded Developer ID Application .p12 bundle
-#   GGUI_P12_PASSWORD       Password for GGUI_P12_BASE64
-#   NOTARY_API_KEY_JSON     App Store Connect API key JSON for Apple notarization
+# Signing secrets (used only on real v* tag pushes):
+#   ANDROID_KEYSTORE_BASE64   Base64-encoded PKCS12 keystore (alias: mako) for Android APK
+#   ANDROID_KEYSTORE_PASSWORD Password for ANDROID_KEYSTORE_BASE64
+#   GGUI_P12_BASE64           Optional base64-encoded Developer ID Application .p12 bundle
+#   GGUI_P12_PASSWORD         Optional password for GGUI_P12_BASE64
+#   NOTARY_API_KEY_JSON       Optional App Store Connect API key JSON for Apple notarization
 on:
   push:
     tags: ['v*']
@@ -29,6 +32,7 @@ on:
     paths:
       - '.github/workflows/release.yml'
       - 'release/**'
+      - 'app/**'
       - 'ggui.toml'
       - 'go.mod'
       - 'go.sum'
@@ -452,11 +456,118 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Builds, tests, lints, and packages the Android APK (arm64-v8a + x86_64)
+  # with the gomobile core AAR. Signs with ANDROID_KEYSTORE_BASE64 only on real
+  # v* tag pushes; dry runs build an unsigned release APK without secrets.
+  build-android:
+    needs: [prepare, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      ANDROID_NDK_VERSION: '29.0.14206865'
+    steps:
+      - name: Checkout target revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_ref }}
+          persist-credentials: false
+      - name: Set up pinned Go toolchain
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ needs.prepare.outputs.go_version }}
+          cache-dependency-path: |
+            go.sum
+            app/mobile/go.sum
+      - name: Set up Java
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          cmdline-tools-version: '16111833'
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Install Android SDK components
+        run: |
+          sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0' "ndk;$ANDROID_NDK_VERSION"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
+      - name: Install mobile bindings
+        working-directory: app/mobile
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
+          gomobile init
+      - name: Build mobile node
+        run: make -C app core
+      - name: Test and lint Android
+        working-directory: app/android
+        run: ./gradlew :app:testDebugUnitTest :app:lintDebug --no-configuration-cache
+      - name: Restore release key
+        if: needs.prepare.outputs.publish_mode == 'create'
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -eu
+          test -n "$KEYSTORE"
+          umask 077
+          printf '%s' "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/mako-release.p12"
+      - name: Build release APK
+        working-directory: app/android
+        env:
+          PUBLISH_MODE: ${{ needs.prepare.outputs.publish_mode }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          ANDROID_KEYSTORE_PATH: ${{ needs.prepare.outputs.publish_mode == 'create' && format('{0}/mako-release.p12', runner.temp) || '' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ needs.prepare.outputs.publish_mode == 'create' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+        run: |
+          set -eu
+          # Offset versionCode above legacy android.yml run numbers (380+) so
+          # existing Android installations upgrade without downgrade errors.
+          version_code=$((1000 + GITHUB_RUN_NUMBER))
+          if [ "$PUBLISH_MODE" = "create" ]; then
+            test -n "$ANDROID_KEYSTORE_PASSWORD"
+          else
+            unset ANDROID_KEYSTORE_PATH ANDROID_KEYSTORE_PASSWORD
+          fi
+          ./gradlew :app:assembleRelease --no-configuration-cache \
+            -PmakoVersionName="$VERSION" \
+            -PmakoVersionCode="$version_code"
+      - name: Package and verify Android APK
+        env:
+          PUBLISH_MODE: ${{ needs.prepare.outputs.publish_mode }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -eu
+          mkdir -p out
+          apk_out="out/mako-${VERSION}-android.apk"
+          if [ "$PUBLISH_MODE" = "create" ]; then
+            cp app/android/app/build/outputs/apk/release/app-release.apk "$apk_out"
+            "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk_out"
+          else
+            if [ -f app/android/app/build/outputs/apk/release/app-release-unsigned.apk ]; then
+              cp app/android/app/build/outputs/apk/release/app-release-unsigned.apk "$apk_out"
+            else
+              cp app/android/app/build/outputs/apk/release/app-release.apk "$apk_out"
+            fi
+          fi
+          ls -lh "$apk_out"
+      - name: Remove release key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/mako-release.p12"
+      - name: Upload Android APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-android
+          path: out/mako-*-android.apk
+          if-no-files-found: error
+          retention-days: 7
+
   # Read-only verification of assembled artifacts and release notes for pull
   # requests and workflow_dispatch dry runs. Holds no write permissions and
   # never mints Sigstore/GitHub attestations.
   verify-dry-run:
-    needs: [prepare, build-cli, build-macos, build-windows, build-linux]
+    needs: [prepare, build-cli, build-macos, build-windows, build-linux, build-android]
     if: needs.prepare.outputs.publish_mode == 'dry-run'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -498,7 +609,8 @@ jobs:
             "mako-cli-${VERSION}-darwin-amd64.tar.gz" \
             "mako-cli-${VERSION}-darwin-arm64.tar.gz" \
             "mako-cli-${VERSION}-windows-amd64.zip" \
-            "mako-cli-${VERSION}-windows-arm64.zip"
+            "mako-cli-${VERSION}-windows-arm64.zip" \
+            "mako-${VERSION}-android.apk"
           do
             test -s "dist/$expected" || { echo "::error::missing expected asset dist/$expected"; exit 1; }
           done
@@ -545,7 +657,7 @@ jobs:
   # verifies SLSA v1.0 build provenance via Sigstore, and publishes the GitHub
   # Release atomically. Runs strictly on v* tag pushes.
   publish:
-    needs: [prepare, build-cli, build-macos, build-windows, build-linux]
+    needs: [prepare, build-cli, build-macos, build-windows, build-linux, build-android]
     if: >-
       github.event_name == 'push' &&
       startsWith(github.ref, 'refs/tags/v') &&

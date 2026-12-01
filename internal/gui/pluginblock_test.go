@@ -1210,7 +1210,7 @@ func TestGitPluginLayoutAlignment(t *testing.T) {
 		p := ggui.ProbeBuilder(func() ggui.Widget {
 			form.redraw()
 			v := &treeView{block: gitPluginBlock, form: form}
-			return uitheme.With(skin.Theme(skin.Dark), widget.Box(v.node(tree, false)).Fill(skin.Surface0))
+			return uitheme.Provide(skin.Theme(skin.Dark), widget.Box(v.node(tree, false)).Fill(skin.Surface0))
 		}, ggui.Sz(width, 500))
 		p.OnInspect(func(f *inspect.Frame) {
 			f.DescribeAll()

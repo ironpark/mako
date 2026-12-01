@@ -14,7 +14,7 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/ggtest"
+	"github.com/ironpark/ggui/dev/uitest"
 
 	"github.com/ironpark/mako/internal/gui"
 	"github.com/ironpark/mako/internal/gui/i18n"
@@ -686,9 +686,9 @@ func TestTier2_F1_6_LiveMotionBoundaries(t *testing.T) {
 			return strings.Contains(sem.String(), "Active:true")
 		})
 		cRect := graphT2FindCanvasRect(t, p, "Flow Toggle")
-		img1 := ggtest.Render(p, sz, 1)
+		img1 := uitest.Render(p, sz, 1)
 		p.Advance(250 * time.Millisecond)
-		img2 := ggtest.Render(p, sz, 1)
+		img2 := uitest.Render(p, sz, 1)
 		if bytes.Equal(CropRGBA(img1, cRect), CropRGBA(img2, cRect)) {
 			t.Fatal("expected active=true edge flow to animate graph pixels across 250ms advance")
 		}
@@ -704,9 +704,9 @@ func TestTier2_F1_6_LiveMotionBoundaries(t *testing.T) {
 		})
 		p.Advance(16 * time.Millisecond)
 		cRect = graphT2FindCanvasRect(t, p, "Flow Toggle")
-		img3 := ggtest.Render(p, sz, 1)
+		img3 := uitest.Render(p, sz, 1)
 		p.Advance(250 * time.Millisecond)
-		img4 := ggtest.Render(p, sz, 1)
+		img4 := uitest.Render(p, sz, 1)
 		if !bytes.Equal(CropRGBA(img3, cRect), CropRGBA(img4, cRect)) {
 			t.Fatal("expected active=false edge flow to stop animating graph pixels across 250ms advance")
 		}

@@ -21,4 +21,21 @@ class AppUpdatesTest {
         assertNull(checksumFor("mako.apk", "$digest  another-mako.apk"))
         assertNull(checksumFor("mako.apk", "bad-checksum  mako.apk"))
     }
+
+    @Test fun unifiedAndLegacyReleaseSelectionChecksAndroidAsset() {
+        val sha = "a".repeat(64)
+        val json = """
+            [
+              {"tag_name":"v50.0.0","draft":false,"prerelease":false,"html_url":"https://github.com/ironpark/mako/releases/tag/v50.0.0","body":"","assets":[{"name":"mako-50.0.0-macos-arm64.dmg","size":100,"browser_download_url":"https://github.com/ironpark/mako/releases/download/v50.0.0/mako-50.0.0-macos-arm64.dmg","digest":"sha256:$sha"}]},
+              {"tag_name":"android-v0.9.0","draft":false,"prerelease":false,"html_url":"https://github.com/ironpark/mako/releases/tag/android-v0.9.0","body":"","assets":[{"name":"mako-android-v0.9.0.apk","size":100,"browser_download_url":"https://github.com/ironpark/mako/releases/download/android-v0.9.0/mako-android-v0.9.0.apk","digest":"sha256:$sha"}]},
+              {"tag_name":"v0.10.0","draft":false,"prerelease":false,"html_url":"https://github.com/ironpark/mako/releases/tag/v0.10.0","body":"notes","assets":[{"name":"mako-0.10.0-android.apk","size":200,"browser_download_url":"https://github.com/ironpark/mako/releases/download/v0.10.0/mako-0.10.0-android.apk","digest":"sha256:$sha"},{"name":"SHA256SUMS","size":64,"browser_download_url":"https://github.com/ironpark/mako/releases/download/v0.10.0/SHA256SUMS"}]},
+              {"tag_name":"v9.0.0","draft":false,"prerelease":true,"html_url":"https://github.com/ironpark/mako/releases/tag/v9.0.0","body":"","assets":[{"name":"mako-9.0.0-android.apk","size":100,"browser_download_url":"https://github.com/ironpark/mako/releases/download/v9.0.0/mako-9.0.0-android.apk","digest":"sha256:$sha"}]}
+            ]
+        """.trimIndent()
+        val selected = latestAndroidRelease(json)
+        assertNotNull(selected)
+        assertEquals("0.10.0", selected!!.version)
+        assertEquals("mako-0.10.0-android.apk", selected.apkName)
+        assertEquals("https://github.com/ironpark/mako/releases/download/v0.10.0/SHA256SUMS", selected.sumsUrl)
+    }
 }

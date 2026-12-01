@@ -1710,22 +1710,27 @@ func (h *Host) SendStateFor(ctx context.Context, id PeerID, requireTrust bool, d
 	}
 
 	err := sendOnce()
-	// Immediately after initial handshake settle, the peer may not have
-	// finished handleTrustFinal yet and may reset the first portState stream.
-	// Retry once briefly if ctx, control session, and required trust are still live.
-	if err != nil && errors.Is(err, ErrReset) && time.Since(sess.created) < trustTimeout {
-		if ctx.Err() == nil && h.getControl(id) == sess && !sess.isClosed() && stateAllowed() {
-			timer := time.NewTimer(50 * time.Millisecond)
-			select {
-			case <-timer.C:
-				err = sendOnce()
-			case <-sess.closed:
-				timer.Stop()
-				return errGone
-			case <-ctx.Done():
-				timer.Stop()
-				return ctx.Err()
-			}
+	// Immediately after initial handshake settle or a mid-session Reconsider()
+	// trust grant, the peer may not have processed the trust update yet and may
+	// reset the first portState stream. Retry briefly while ctx, control session,
+	// and required trust remain live.
+	for _, wait := range []time.Duration{50 * time.Millisecond, 150 * time.Millisecond, 300 * time.Millisecond} {
+		if err == nil || !errors.Is(err, ErrReset) {
+			break
+		}
+		if ctx.Err() != nil || h.getControl(id) != sess || sess.isClosed() || !stateAllowed() {
+			break
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-timer.C:
+			err = sendOnce()
+		case <-sess.closed:
+			timer.Stop()
+			return errGone
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
 		}
 	}
 	return err

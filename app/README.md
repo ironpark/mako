@@ -151,8 +151,8 @@ and opens a session's conversation and its terminal.
   waiting and completed-turn alerts separately, including whether they appear
   while the app is open. Choices persist and take effect immediately. Android
   permissions and system notification settings are accessible there too.
-- **App updates.** **Settings → App updates** checks stable `android-v*`
-  GitHub releases, downloads their APK with progress, and verifies its SHA-256,
+- **App updates.** **Settings → App updates** checks stable `v*`
+  GitHub releases carrying an Android APK (`mako-<version>-android.apk`), downloads it with progress, and verifies its SHA-256,
   package, version and signing certificate before opening Android's installer.
   Android asks for install permission if needed. Debug builds cannot be
   updated with the differently signed release APK.
@@ -213,10 +213,11 @@ MAKO_HOME=/tmp/mako-dev mako allow <the phone's node>
 
 ## CI releases
 
-The Android workflow tests and builds pushes to `main` and pull requests.
-Pushing an `android-vX.Y.Z` tag also builds the signed release APK and publishes
-it with SHA-256 checksums to GitHub Releases. Update `app/RELEASE.md` before
-tagging. The tag sets `versionName`; the workflow run number sets `versionCode`.
+Android builds, tests, lint, and APK packaging are part of the unified release
+workflow (`.github/workflows/release.yml`). Pushing a `vX.Y.Z` tag builds and
+publishes the signed `mako-X.Y.Z-android.apk` alongside desktop packages and
+CLI/daemon archives with shared SHA-256 checksums and SLSA v1.0 attestations.
+The tag sets `versionName`; `1000 + github.run_number` sets `versionCode`.
 
 Release signing uses repository secrets `ANDROID_KEYSTORE_BASE64` (a base64
 PKCS12 keystore containing alias `mako`) and `ANDROID_KEYSTORE_PASSWORD`.

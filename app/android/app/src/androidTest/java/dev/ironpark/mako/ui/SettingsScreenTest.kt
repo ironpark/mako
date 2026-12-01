@@ -48,7 +48,7 @@ class SettingsScreenTest {
         val apk = File(context.cacheDir, "updates/test-update.apk").apply { parentFile?.mkdirs() }
         var attempts = 0
         val updates = object : AppUpdates {
-            override suspend fun latest() = AndroidRelease("99.0.0", "https://github.com/ironpark/mako/releases/tag/android-v99.0.0", "Release notes", "mako.apk", "", 1024, "", "")
+            override suspend fun latest() = AndroidRelease("99.0.0", "https://github.com/ironpark/mako/releases/tag/v99.0.0", "Release notes", "mako-99.0.0-android.apk", "", 1024, "", "")
             override suspend fun download(release: AndroidRelease, progress: (Float) -> Unit): File {
                 attempts++
                 progress(0.5f)
@@ -72,17 +72,20 @@ class SettingsScreenTest {
         } finally { apk.delete() }
     }
 
-    @Test fun stableAndroidReleaseSelectionIgnoresDesktopDraftAndIncompleteAssets() {
-        fun release(tag: String, pre: Boolean = false, draft: Boolean = false, asset: Boolean = true, url: String = "https://github.com/ironpark/mako/releases/download/$tag/mako-$tag.apk"): JSONObject = JSONObject()
+    @Test fun stableAndroidReleaseSelectionIgnoresDesktopOnlyDraftAndIncompleteAssets() {
+        fun assetName(tag: String): String =
+            if (tag.startsWith("android-v")) "mako-$tag.apk" else "mako-${tag.removePrefix("v")}-android.apk"
+        fun release(tag: String, pre: Boolean = false, draft: Boolean = false, asset: Boolean = true, url: String = "https://github.com/ironpark/mako/releases/download/$tag/${assetName(tag)}"): JSONObject = JSONObject()
             .put("tag_name", tag).put("draft", draft).put("prerelease", pre)
             .put("html_url", "https://github.com/ironpark/mako/releases/tag/$tag")
-            .put("assets", JSONArray().apply { if (asset) put(JSONObject().put("name", "mako-$tag.apk").put("size", 100)
+            .put("assets", JSONArray().apply { if (asset) put(JSONObject().put("name", assetName(tag)).put("size", 100)
                 .put("browser_download_url", url).put("digest", "sha256:" + "a".repeat(64))) })
-        val input = JSONArray().put(release("v50.0.0")).put(release("android-v0.9.9"))
-            .put(release("android-v0.10.0")).put(release("android-v9.0.0", pre = true))
-            .put(release("android-v8.0.0", draft = true)).put(release("android-v7.0.0", asset = false))
-            .put(release("android-v6.0.0", url = "https://example.com/app.apk"))
+        val input = JSONArray().put(release("v50.0.0", asset = false)).put(release("android-v0.9.9"))
+            .put(release("v0.10.0")).put(release("v9.0.0", pre = true))
+            .put(release("v8.0.0", draft = true)).put(release("v7.0.0", asset = false))
+            .put(release("v6.0.0", url = "https://example.com/app.apk"))
         assertEquals("0.10.0", latestAndroidRelease(input.toString())?.version)
-        assertNull(latestAndroidRelease(JSONArray().put(release("android-v1.0.0-rc1")).toString()))
+        assertEquals("mako-0.10.0-android.apk", latestAndroidRelease(input.toString())?.apkName)
+        assertNull(latestAndroidRelease(JSONArray().put(release("v1.0.0-rc1")).toString()))
     }
 }
