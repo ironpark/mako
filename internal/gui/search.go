@@ -191,8 +191,10 @@ func (m *model) runSearch() {
 
 // searchPanel is the search: a field, and the lines found, by file.
 func searchPanel(m *model) ggui.Widget {
-	field := ui.TextField(m.SearchQuery).Placeholder(T("Search the project's files")).Name(T("Search")).
-		OnSubmit(func(string) { m.runSearch() })
+	var field *ui.TextFieldWidget
+	field = ui.TextField(m.SearchQuery).Placeholder(T("Search the project's files")).Name(T("Search")).
+		OnSubmit(func(string) { m.runSearch() }).
+		OnKey(func(ev ggui.KeyEvent) bool { return deleteLineKey(field.Input(), ev) })
 	focus := &focusOnce{child: field, target: field.Input(), want: func() bool {
 		if m.searchFocus {
 			m.searchFocus = false
