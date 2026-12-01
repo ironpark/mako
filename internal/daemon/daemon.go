@@ -24,7 +24,7 @@ import (
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/decision"
 	"github.com/ironpark/mako/internal/device"
-	"github.com/ironpark/mako/internal/mcp"
+	mcpresolver "github.com/ironpark/mako/internal/mcp/resolver"
 	"github.com/ironpark/mako/internal/p2p"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/plugin/store"
@@ -142,9 +142,9 @@ type Daemon struct {
 	decisions     *decision.Store // provider API keys & decision models; see decisions.go
 	usageMu       sync.Mutex
 	usage         *usage.Collector // global account quota collector; see account_usage.go
-	agentUI       *agentui.Store   // the blocks agents show; see agent_ui.go
-	uiWatched     onceSet          // the sessions whose end closes their blocks
-	mcp           *mcp.Resolver    // nil without a configuration directory
+	agentUI       *agentui.Store        // the blocks agents show; see agent_ui.go
+	uiWatched     onceSet               // the sessions whose end closes their blocks
+	mcp           *mcpresolver.Resolver // nil without a configuration directory
 	projectAgents projectAgents
 
 	// repoTrust keeps the command files of repositories the user trusts,

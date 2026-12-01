@@ -15,6 +15,7 @@ import (
 
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/mcp"
+	mcpresolver "github.com/ironpark/mako/internal/mcp/resolver"
 	"github.com/ironpark/mako/internal/zed"
 	"github.com/ironpark/mako/internal/zedhost"
 )
@@ -43,7 +44,7 @@ func (m *model) loadMCPInfo(exts []zed.Extension) {
 		for _, e := range exts {
 			for _, id := range e.ContextServerIDs() {
 				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-				cfg, err := mcp.Configuration(ctx, e, work, id)
+				cfg, err := mcpresolver.Configuration(ctx, e, work, id)
 				cancel()
 				i := mcpInfo{Extension: e.Name, Config: cfg}
 				if err != nil {

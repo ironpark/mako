@@ -24,6 +24,7 @@ import (
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gitstat"
 	"github.com/ironpark/mako/internal/mcp"
+	mcpresolver "github.com/ironpark/mako/internal/mcp/resolver"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/repotrust"
 	"github.com/ironpark/mako/internal/session"
@@ -335,7 +336,7 @@ func TestProjectMCPRespectsProfilesAndKeepsExternalServers(t *testing.T) {
 	d.agentFile.mu.Lock()
 	d.agentFile.read = false
 	d.agentFile.mu.Unlock()
-	d.mcp = &mcp.Resolver{}
+	d.mcp = &mcpresolver.Resolver{}
 	run, err := config.RunDir(d.dir)
 	if err != nil {
 		t.Fatal(err)

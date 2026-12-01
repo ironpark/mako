@@ -19,6 +19,7 @@ import (
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/mcp"
+	mcpresolver "github.com/ironpark/mako/internal/mcp/resolver"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/secretref"
 )
@@ -193,12 +194,12 @@ func (d *Daemon) resolveLaunchSecretsWith(ctx context.Context, name, profile str
 // among its sessions, whose launchers read AGENT_MAKO_SESSION from the
 // agent instead. A server that needs the launcher where there is none is
 // left out.
-func (d *Daemon) withSecretShims(servers []mcp.Launch, session string, sessionEnv bool) []mcp.Launch {
+func (d *Daemon) withSecretShims(servers []mcpresolver.Launch, session string, sessionEnv bool) []mcpresolver.Launch {
 	configured := d.externalContextServers()
 	d.projectAgents.mu.Lock()
 	socket := d.projectAgents.cliSocket
 	d.projectAgents.mu.Unlock()
-	out := make([]mcp.Launch, 0, len(servers))
+	out := make([]mcpresolver.Launch, 0, len(servers))
 	for _, s := range servers {
 		cfg := configured[s.ID]
 		if _, refs := config.MCPSecretConsumer(cfg); !refs {
@@ -213,7 +214,7 @@ func (d *Daemon) withSecretShims(servers []mcp.Launch, session string, sessionEn
 			d.log.Warn("mcp: server left out: it reads secret references, which need mako's MCP launcher", "server", s.ID)
 			continue
 		}
-		shim := mcp.Launch{ID: s.ID, Command: d.hookBinary, Args: []string{agentMCPExecArg, socket, s.ID}}
+		shim := mcpresolver.Launch{ID: s.ID, Command: d.hookBinary, Args: []string{agentMCPExecArg, socket, s.ID}}
 		if sessionEnv {
 			shim.Env = map[string]string{"MAKO_SESSION": session}
 		}

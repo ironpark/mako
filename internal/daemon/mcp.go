@@ -14,6 +14,7 @@ import (
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/mcp"
+	mcpresolver "github.com/ironpark/mako/internal/mcp/resolver"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -22,7 +23,7 @@ import (
 // by then is left out of that session.
 const resolveTimeout = 45 * time.Second
 
-func newResolver(log *slog.Logger) *mcp.Resolver {
+func newResolver(log *slog.Logger) *mcpresolver.Resolver {
 	ext, err := config.ExtensionsDir()
 	if err != nil {
 		return nil
@@ -31,7 +32,7 @@ func newResolver(log *slog.Logger) *mcp.Resolver {
 	if err != nil {
 		return nil
 	}
-	return &mcp.Resolver{Extensions: ext, Work: work, Log: log}
+	return &mcpresolver.Resolver{Extensions: ext, Work: work, Log: log}
 }
 
 // warmContextServers resolves the servers once at start, so the first
@@ -49,7 +50,7 @@ func (d *Daemon) externalContextServers() map[string]mcp.Server {
 	return servers
 }
 
-func (d *Daemon) resolveExternalServers(ctx context.Context, picks *[]string) []mcp.Launch {
+func (d *Daemon) resolveExternalServers(ctx context.Context, picks *[]string) []mcpresolver.Launch {
 	if d.mcp == nil {
 		return nil
 	}
