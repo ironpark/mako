@@ -175,8 +175,8 @@ func TestDaemonCLIConnectedAndLifecycle(t *testing.T) {
 		if code != 1 {
 			t.Fatalf("mako addrs with p2p.disabled exit code = %d, want 1 (stderr=%q)", code, errOut)
 		}
-		if !strings.Contains(errOut, "libp2p") {
-			t.Fatalf("expected libp2p disabled message, got %q", errOut)
+		if !strings.Contains(errOut, "IVNP") {
+			t.Fatalf("expected IVNP disabled message, got %q", errOut)
 		}
 	})
 

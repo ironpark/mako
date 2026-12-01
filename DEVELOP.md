@@ -14,6 +14,7 @@ is in [docs/protocol.md](docs/protocol.md).
 - [The desktop app](#the-desktop-app)
 - [Changing the protocol](#changing-the-protocol)
 - [Testing](#testing)
+- [IVNP roadmap](#ivnp-roadmap)
 - [Debugging](#debugging)
 
 ## Building
@@ -72,8 +73,7 @@ take it out before you commit.
 
     internal/protocol            the generated messages, their framing and constants
     internal/transport           frames on a stream; the daemon's Unix socket
-    internal/p2p                 the libp2p host: identity, keys and one-way trust, relays
-    internal/p2p/relayaddr       libp2p relay multiaddr parsing without the host or transport stack
+    internal/p2p                 the IVNP host: .b32.i2p identity, keys, one-way trust, LAN probe, roaming
     internal/discovery           Bonjour (mDNS) and Tailscale peer search
     internal/daemon              sessions, the peer table, mesh state, request routing, hooks
     internal/daemon/meshroute    pure shortest-hop mesh routing and remote session filtering
@@ -150,9 +150,9 @@ take it out before you commit.
 ## Architecture
 
 ```
- mako, mako-gui ──socket──▶ makod (this machine) ──libp2p──▶ makod (another)
-                                  │                                │
-                             PTY sessions                     PTY sessions
+ mako, mako-gui ──socket──▶ makod (this machine) ──IVNP──▶ makod (another)
+                                  │                              │
+                             PTY sessions                   PTY sessions
 ```
 
 **The daemon owns the sessions.** `makod` runs on every machine and owns
@@ -164,15 +164,22 @@ daemon alone. A request that names another node is forwarded by that
 daemon, and an attach to a remote session is spliced stream to stream, so a
 front-end never dials a remote machine.
 
-**Daemons link over libp2p, and trust one way.** Each daemon is a libp2p
-host with its own Ed25519 identity (`internal/p2p`). Two hosts that link
-introduce themselves and each decides, from its `authorized_keys`, whether
-it lets the other in: by the other's own key, or by the SSH key that signed
-a certificate for it. A daemon serves only the peers it lets in, and sends
-its sessions only to them. A host behind NAT is reached through a relay run
-by a mako node with a public address. Each daemon pushes its state to its
-peers directly, not over gossip, which could not keep it from a peer it
-does not let in.
+**Daemons link over IVNP, and trust one way.** Each daemon embeds a
+[gosuda.org/ivnp](https://gosuda.org/ivnp) router (`internal/p2p`) with its
+own Ed25519 destination identity kept in `ivnp.key` (addressed as
+`<52>.b32.i2p`). On desktops, the router runs a 0-hop direct `"lan"` network
+(`netId=109`) on port `4243`, the `"ivnp_net"` overlay (`netId=105`), and an
+optional `"i2p"` fallback (`netId=2`) sharing an ephemeral overlay port
+(`WithPortGroup("overlay")`). Mobile daemons run outbound-only
+(`ParticipationClient`, `WithOutboundOnly()`, zero listening sockets). Two
+hosts exchange introductions over a persistent framed control stream (IVNP
+destination port `4244`), and each decides from its `authorized_keys`
+whether it lets the other in: by the other's own Ed25519 destination key, or
+by the SSH key that signed a certificate for it. A daemon serves `/mako/3`
+requests (destination port `4243`) and pushes `NodeState` only to peers it
+lets in. When both LAN and IVNP overlay are active (and `p2p.relayed_only`
+is false), an IVNP `MigrationDomain` (`"device-mesh"`) roams live streams
+across `"lan"` and `"ivnp_net"` automatically.
 
 **Front-ends reach their daemon on its socket.** The daemon listens on a
 Unix socket in its configuration folder that only its user can open, one
@@ -180,10 +187,12 @@ connection to a request. The socket stands for a token: there is none.
 
 **Discovery feeds one peer table.** Bonjour finds daemons on the same
 link, Tailscale's peer list finds those on the tailnet, and `peers` in the
-config names the rest. An address without a peer ID is probed on its
-libp2p port, whose TLS handshake shows the ID. A node found any of these
-ways is linked over libp2p, and a daemon tells the peers it lets in of the
-nodes it knows.
+config names `.b32.i2p` or `host:port` addresses for the rest. A local
+address is probed asynchronously on its LAN port with TLS 1.3 (ALPN
+`mako-probe/1`) to learn its `.b32.i2p` peer ID and signed `RouterInfo`;
+probed addresses are validated against SSRF and NetDB poisoning rules before
+import into `"lan"`. A node found any of these ways is linked over IVNP, and
+a daemon tells the peers it lets in of the nodes it knows.
 
 **Terminal state lives on both ends.** Every session feeds its PTY output
 into a [gostty](https://github.com/ironpark/gostty) terminal as well as to
@@ -565,6 +574,14 @@ Those variables relax what keeps a node's requests on the internet, so a
 build without the tag, a release among them, ignores them
 (`internal/testhooks`, whose test checks it); unit tests set the same hooks
 in the packages' own variables, as `internal/daemon`'s `testRegistries`.
+
+## IVNP roadmap
+
+The initial IVNP migration replaces `go-libp2p` with `gosuda.org/ivnp v0.10.2`. Three follow-up integrations build directly on APIs already shipped in `v0.10.x`:
+
+- **Self-hosted dedicated meshes**: Expose private or team overlay configuration backed by `ivnp.NewDedicatedNetwork` and `ivnp.WithPeerAdmission` so organizations can run closed bootstrap/floodfill networks separate from the public `ivnp_net` overlay.
+- **Android OS network-change and multi-NIC binding**: Register `ConnectivityManager.NetworkCallback` in `app/android/app/src/main/java/dev/ironpark/mako/MeshService.kt` to forward `onAvailable`, `onLost`, and `onLinkPropertiesChanged` through `app/mobile/mobile.go` into `ivnp.Router.NotifyNetworkChange(ctx, NetworkChangeEvent{...})` for immediate Wi-Fi/cellular failover without waiting for RTO timeouts. Add optional `ivnp.WithSocketControl` wrapping `android.net.Network.bindSocket(fd)` for concurrent Wi-Fi and cellular hot-standby interfaces.
+- **Desktop OS interface-change monitoring**: Hook macOS `NWPathMonitor`, Linux `netlink`, and Windows `NotifyIpInterfaceChange` in `internal/p2p` to recompute filtered LAN and Tailscale addresses and invoke `ivnp.Router.UpdateAdvertisedAddrs(ctx, "lan", ...)` followed by `ivnp.Router.NotifyNetworkChange(ctx, ...)` when laptops change Wi-Fi SSIDs, switch to Ethernet, or wake from sleep.
 
 ## Debugging
 

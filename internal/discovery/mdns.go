@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/grandcat/zeroconf"
 
@@ -15,6 +17,8 @@ import (
 const (
 	defaultServiceType = "_mako._udp"
 	defaultVersion     = "0.1.0-dev"
+	mdnsProbeTimeout   = 2 * time.Second
+	mdnsProbeWorkers   = 4
 )
 
 // MDNS advertises this daemon over Bonjour and browses for others.
@@ -22,7 +26,7 @@ type MDNS struct {
 	// NodeID and Name identify the local daemon in the TXT record.
 	NodeID string
 	Name   string
-	// PeerID and Port are where the daemon is on libp2p.
+	// PeerID and Port are where the daemon is on IVNP.
 	PeerID string
 	Port   int
 	// Domain is the mDNS domain, normally "local.".
@@ -55,7 +59,8 @@ func (m *MDNS) Advertise() (func(), error) {
 	return server.Shutdown, nil
 }
 
-// Run browses for peers until ctx is done.
+// Run browses for peers until ctx is done, probing discovered LAN endpoints
+// asynchronously through a bounded worker pool to fetch signed "lan" RouterInfos.
 func (m *MDNS) Run(ctx context.Context, out chan<- Found) error {
 	resolver, err := zeroconf.NewResolver(nil)
 	if err != nil {
@@ -65,6 +70,9 @@ func (m *MDNS) Run(ctx context.Context, out chan<- Found) error {
 	if err := resolver.Browse(ctx, m.serviceType(), m.domain(), entries); err != nil {
 		return fmt.Errorf("mdns browse: %w", err)
 	}
+	sem := make(chan struct{}, mdnsProbeWorkers)
+	var wg sync.WaitGroup
+	defer wg.Wait()
 	for {
 		select {
 		case <-ctx.Done():
@@ -78,12 +86,53 @@ func (m *MDNS) Run(ctx context.Context, out chan<- Found) error {
 				continue
 			}
 			select {
-			case out <- found:
+			case sem <- struct{}{}:
+				wg.Add(1)
+				go func(f Found) {
+					defer wg.Done()
+					defer func() { <-sem }()
+					f = m.enrichWithProbe(ctx, f)
+					select {
+					case out <- f:
+					case <-ctx.Done():
+					}
+				}(found)
 			case <-ctx.Done():
 				return ctx.Err()
 			}
 		}
 	}
+}
+
+func (m *MDNS) enrichWithProbe(ctx context.Context, f Found) Found {
+	candidates := f.Multiaddrs
+	if len(candidates) == 0 && f.Addr != "" {
+		candidates = []string{f.Addr}
+	}
+	for _, addr := range candidates {
+		host, _, err := net.SplitHostPort(addr)
+		if err != nil {
+			continue
+		}
+		if ip := net.ParseIP(host); ip == nil || !p2p.IsPermittedLocalIP(ip) {
+			continue
+		}
+		probeCtx, cancel := context.WithTimeout(ctx, mdnsProbeTimeout)
+		res, err := p2p.ProbeInfo(probeCtx, addr)
+		cancel()
+		if err != nil {
+			continue
+		}
+		if f.PeerID != "" && res.ID.String() != f.PeerID {
+			continue
+		}
+		f.PeerID = res.ID.String()
+		f.RouterInfo = res.RouterInfo
+		f.RemoteIP = res.RemoteIP
+		f.Addr = addr
+		return f
+	}
+	return f
 }
 
 func (m *MDNS) convert(entry *zeroconf.ServiceEntry) (Found, bool) {
@@ -109,8 +158,15 @@ func (m *MDNS) convert(entry *zeroconf.ServiceEntry) (Found, bool) {
 	}
 	if peer := txtLookup(entry.Text, "peer"); peer != "" {
 		f.PeerID = peer
-		for _, ip := range append(entry.AddrIPv4, entry.AddrIPv6...) {
-			f.Multiaddrs = append(f.Multiaddrs, p2p.AddrsAt(ip.String(), entry.Port)...)
+		for _, ip := range entry.AddrIPv4 {
+			if p2p.IsPermittedLocalIP(ip) {
+				f.Multiaddrs = append(f.Multiaddrs, p2p.AddrsAt(ip.String(), entry.Port)...)
+			}
+		}
+		for _, ip := range entry.AddrIPv6 {
+			if p2p.IsPermittedLocalIP(ip) {
+				f.Multiaddrs = append(f.Multiaddrs, p2p.AddrsAt(ip.String(), entry.Port)...)
+			}
 		}
 	}
 	return f, true
@@ -132,10 +188,24 @@ func (m *MDNS) domain() string {
 
 func firstAddr(entry *zeroconf.ServiceEntry) string {
 	for _, ip := range entry.AddrIPv4 {
-		return ip.String()
+		if p2p.IsPermittedLocalIP(ip) {
+			return ip.String()
+		}
 	}
 	for _, ip := range entry.AddrIPv6 {
-		return ip.String()
+		if p2p.IsPermittedLocalIP(ip) {
+			return ip.String()
+		}
+	}
+	for _, ip := range entry.AddrIPv4 {
+		if !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !ip.IsUnspecified() {
+			return ip.String()
+		}
+	}
+	for _, ip := range entry.AddrIPv6 {
+		if !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !ip.IsUnspecified() {
+			return ip.String()
+		}
 	}
 	return strings.TrimSuffix(entry.HostName, ".")
 }

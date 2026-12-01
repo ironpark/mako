@@ -14,7 +14,7 @@ import (
 )
 
 // Stream is a bidirectional stream carrying protocol frames: a front-end's
-// connection to its daemon's socket, or a libp2p stream from a peer.
+// connection to its daemon's socket, or an IVNP stream from a peer.
 type Stream struct {
 	io.ReadWriteCloser
 	mu        sync.Mutex
@@ -241,7 +241,7 @@ func Reply[R proto.Message](env *protocol.Envelope) (R, error) {
 }
 
 // SetReadDeadline bounds the next reads, where the stream can be bounded,
-// as sockets and libp2p streams can.
+// as sockets and IVNP streams can.
 func (s *Stream) SetReadDeadline(t time.Time) error {
 	if rw, ok := s.ReadWriteCloser.(interface{ SetReadDeadline(time.Time) error }); ok {
 		return rw.SetReadDeadline(t)

@@ -1,6 +1,6 @@
 // Package mobile runs a mako node inside the Android app: the same daemon
 // makod is, with its configuration in the app's own files, so the phone
-// joins the mesh over libp2p as any machine does. The app then talks to it
+// joins the mesh over IVNP as any machine does. The app then talks to it
 // on its socket, in the protocol's frames, as the desktop app does to its
 // own. gomobile binds it (`make android` in app/), which limits what it
 // exports to strings, errors and the like.
@@ -70,6 +70,7 @@ func start() error {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	d := daemon.New(cfg, slog.New(slog.NewTextHandler(logOut(), nil)))
+	d.SetMobile(true)
 	done := make(chan struct{})
 	failed := make(chan error, 1)
 	go func() {
@@ -133,9 +134,8 @@ func Peers() (string, error) {
 	return strings.Join(cfg.Peers, "\n"), nil
 }
 
-// AddPeer has the node link to addr: a host, with its libp2p port or the
-// default one, or a multiaddr ending in its /p2p/ ID. The node starts
-// again to take it.
+// AddPeer has the node link to addr: an IVNP .b32.i2p address, or a local
+// host with its port (or the default port). The node starts again to take it.
 func AddPeer(addr string) error {
 	addr = strings.TrimSpace(addr)
 	if addr == "" {

@@ -8,18 +8,19 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// DialAddrs are where the node is on libp2p, each address ending in its
-// peer ID, as another node's peer or relay entry takes them; a relayed one
-// names its relay's ID before. None without libp2p.
+// DialAddrs are where the node is on IVNP: its canonical .b32.i2p address
+// followed by any local host:port hints. None without IVNP.
 func (n *Node) DialAddrs() []string {
-	if n.GetPeerId() == "" {
+	id := strings.TrimSpace(n.GetPeerId())
+	if id == "" {
 		return nil
 	}
-	own := "/p2p/" + n.GetPeerId()
-	out := make([]string, 0, len(n.GetMultiaddrs()))
+	out := make([]string, 0, 1+len(n.GetMultiaddrs()))
+	out = append(out, id)
 	for _, a := range n.GetMultiaddrs() {
-		if !strings.HasSuffix(a, own) {
-			a += own
+		a = strings.TrimSpace(a)
+		if a == "" || a == id {
+			continue
 		}
 		out = append(out, a)
 	}
@@ -610,7 +611,7 @@ const (
 	StandingNone = "none"
 )
 
-// How a daemon's libp2p link to a node stands, as Node's link says.
+// How a daemon's IVNP link to a node stands, as Node's link says.
 const (
 	LinkUp      = "up"
 	LinkLinking = "linking" // a try is under way

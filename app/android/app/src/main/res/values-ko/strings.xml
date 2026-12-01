@@ -56,7 +56,7 @@
     <string name="asked">%1$s의 mako에서 허용하세요</string>
     <string name="ask_note">%1$s의 mako 앱</string>
     <string name="addresses">주소</string>
-    <string name="addresses_note">이 기기가 항상 연결할 컴퓨터: 호스트 이름이나 IP(Tailscale 이름 등), 또는 libp2p multiaddr.</string>
+    <string name="addresses_note">이 기기가 항상 연결할 컴퓨터: IVNP .b32.i2p 주소, 또는 호스트 이름이나 IP(Tailscale 이름 등).</string>
     <string name="add_address">주소 추가</string>
     <string name="address_hint">mac.tailnet.ts.net</string>
 

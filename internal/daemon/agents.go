@@ -123,6 +123,8 @@ func cloneConfig(c *config.Config) *config.Config {
 	out := *c
 	out.Peers = slices.Clone(c.Peers)
 	out.Discovery.TailnetHosts = slices.Clone(c.Discovery.TailnetHosts)
+	out.P2P.LAN = cloneBoolPtr(c.P2P.LAN)
+	out.P2P.I2PFallback = cloneBoolPtr(c.P2P.I2PFallback)
 	out.P2P.Relays = slices.Clone(c.P2P.Relays)
 	out.AHP.Origins = slices.Clone(c.AHP.Origins)
 	out.Agents = cloneAgentsMap(c.Agents)

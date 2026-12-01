@@ -140,3 +140,59 @@ func TestNormalizeProjectDirsAndRoundtrip(t *testing.T) {
 		t.Fatalf("loaded.ProjectDirs = %v", loaded.ProjectDirs)
 	}
 }
+
+func TestP2PDefaultsAndParticipationPrecedence(t *testing.T) {
+	var def P2P
+	if !def.LANEnabled() || !def.I2PFallbackEnabled() {
+		t.Fatalf("nil LAN/I2PFallback must default to true: %+v", def)
+	}
+	if got := def.EffectiveParticipation(); got != ParticipationLight {
+		t.Fatalf("default EffectiveParticipation = %q, want %q", got, ParticipationLight)
+	}
+	// Legacy Relay: true promotes empty Participation to contributor.
+	if got := (P2P{Relay: true}).EffectiveParticipation(); got != ParticipationContributor {
+		t.Fatalf("legacy Relay=true EffectiveParticipation = %q, want %q", got, ParticipationContributor)
+	}
+	// Explicit Participation: "off" beats legacy Relay: true.
+	if got := (P2P{Relay: true, Participation: ParticipationOff}).EffectiveParticipation(); got != ParticipationOff {
+		t.Fatalf("explicit off with Relay=true = %q, want %q", got, ParticipationOff)
+	}
+	// Unknown non-empty value normalizes to light with ok=false.
+	if norm, ok := NormalizeParticipation("bogus"); ok || norm != ParticipationLight {
+		t.Fatalf("NormalizeParticipation(bogus) = (%q, %v), want (%q, false)", norm, ok, ParticipationLight)
+	}
+	off := false
+	custom := P2P{LAN: &off, I2PFallback: &off}
+	if custom.LANEnabled() || custom.I2PFallbackEnabled() {
+		t.Fatalf("explicit false toggles ignored: %+v", custom)
+	}
+}
+
+func TestP2PHostPortValidation(t *testing.T) {
+	tests := []struct {
+		listen   string
+		wantHost string
+		wantPort int
+		wantErr  bool
+	}{
+		{"", "", DefaultP2PPort, false},
+		{":4243", "", 4243, false},
+		{"localhost:4243", "127.0.0.1", 4243, false},
+		{"127.0.0.1:0", "127.0.0.1", 0, false},
+		{"[::]:4243", "::", 4243, false},
+		{"example.com:4243", "", 0, true},
+		{"127.0.0.1:99999", "", 0, true},
+	}
+	for _, tc := range tests {
+		host, port, err := (P2P{Listen: tc.listen}).HostPort()
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("HostPort(%q) = (%q, %d, nil), want error", tc.listen, host, port)
+			}
+			continue
+		}
+		if err != nil || host != tc.wantHost || port != tc.wantPort {
+			t.Errorf("HostPort(%q) = (%q, %d, %v), want (%q, %d, nil)", tc.listen, host, port, err, tc.wantHost, tc.wantPort)
+		}
+	}
+}

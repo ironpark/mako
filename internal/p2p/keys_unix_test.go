@@ -69,12 +69,13 @@ func TestHostCloseClosesSSHAgentSocket(t *testing.T) {
 		t.Fatalf("LoadSigner: %v", err)
 	}
 	h, err := New(context.Background(), Config{
-		Dir:   t.TempDir(),
-		Host:  "127.0.0.1",
-		NoNAT: true,
-		Node:  "n",
-		Name:  "n",
-		Owner: signer,
+		Dir:     t.TempDir(),
+		Host:    "127.0.0.1",
+		NoNAT:   true,
+		LANOnly: true,
+		Node:    "n",
+		Name:    "n",
+		Owner:   signer,
 	})
 	if err != nil {
 		t.Fatal(err)

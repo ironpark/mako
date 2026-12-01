@@ -666,6 +666,9 @@ func NewDaemonRig(t *testing.T, opts DaemonRigOpts) *DaemonRig {
 
 	logs := &lockedBuffer{}
 	d := daemon.New(cfg, slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	if opts.EnableP2P {
+		d.SetLANOnly(true)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
@@ -891,19 +894,14 @@ func (r *DaemonRig) Nodes(t *testing.T) []*protocol.Node {
 	return nodes
 }
 
-// PeerAddr returns a dialable libp2p multiaddr ending in /p2p/<peerID> for
-// connecting peer daemons when EnableP2P is true.
+// PeerAddr returns a dialable IVNP peer address (local host:port or .b32.i2p)
+// for connecting peer daemons when EnableP2P is true.
 func (r *DaemonRig) PeerAddr() string {
 	self := r.Daemon.Self()
-	addrs := self.GetMultiaddrs()
-	pid := self.GetPeerId()
-	if len(addrs) == 0 || pid == "" {
-		return ""
-	}
-	if strings.Contains(addrs[0], "/p2p/") {
+	if addrs := self.GetMultiaddrs(); len(addrs) > 0 && addrs[0] != "" {
 		return addrs[0]
 	}
-	return addrs[0] + "/p2p/" + pid
+	return self.GetPeerId()
 }
 
 // LetIn authorizes peer's public key on r over the client Access RPC.

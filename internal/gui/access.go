@@ -90,7 +90,7 @@ func accessSettings(m *model) ggui.Widget {
 		}),
 		ggui.View(m.Access, func(info *protocol.AccessInfo) ggui.Widget {
 			if info == nil {
-				return muted(widget.Text(T("The daemon is not on libp2p, or cannot be reached.")).Size(13))
+				return muted(widget.Text(T("The daemon is not on IVNP, or cannot be reached.")).Size(13))
 			}
 			return widget.Column(
 				section(T("Requests"), requestList(m, info.GetRequests())),

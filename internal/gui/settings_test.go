@@ -256,13 +256,16 @@ func TestSettingsWideScreenLayout(t *testing.T) {
 	if !ok {
 		t.Fatalf("Node name missing in merged Daemon:\n%s", p.Semantics().String())
 	}
-	p2pSwitch, ok := p.Semantics().Find(ggui.RoleSwitch, T("Link over libp2p"))
+	p2pSwitch, ok := p.Semantics().Find(ggui.RoleSwitch, T("Link over IVNP"))
 	if !ok {
-		t.Fatalf("Link over libp2p missing in merged Daemon:\n%s", p.Semantics().String())
+		t.Fatalf("Link over IVNP missing in merged Daemon:\n%s", p.Semantics().String())
 	}
 	if p2pSwitch.Rect.Origin.X <= nodeName.Rect.Origin.X+nodeName.Rect.Size.W {
-		t.Fatalf("wide Daemon should place libp2p (x=%.1f) beside Identity (right=%.1f)",
+		t.Fatalf("wide Daemon should place P2P Network (IVNP) (x=%.1f) beside Identity (right=%.1f)",
 			p2pSwitch.Rect.Origin.X, nodeName.Rect.Origin.X+nodeName.Rect.Size.W)
+	}
+	if _, ok := p.Semantics().Find(ggui.RoleSlider, T("Network participation")); !ok {
+		t.Fatalf("Network participation slider missing in merged Daemon:\n%s", p.Semantics().String())
 	}
 	bonjour, ok := p.Semantics().Find(ggui.RoleSwitch, T("Bonjour"))
 	if !ok {

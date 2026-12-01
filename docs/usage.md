@@ -206,9 +206,14 @@ the first run, and most of it can be edited in the app's Settings.
 {
   "name": "desktop",
   "ssh_key": "~/.ssh/id_ed25519.pub",
-  "peers": ["build-box.example.com"],
+  "peers": ["build-box.example.com", "example52charbase32destinationaddresshereaaaaaaaaaaaa.b32.i2p"],
   "discovery": {"mdns": true, "tailscale": true},
-  "p2p": {"relays": ["/ip4/203.0.113.7/udp/4243/quic-v1/p2p/12D3KooW..."]},
+  "p2p": {
+    "lan": true,
+    "i2p_fallback": true,
+    "relayed_only": false,
+    "participation": "light"
+  },
   "agents": {
     "claude": {
       "args": ["--verbose"],
@@ -333,11 +338,36 @@ you trust it again. Set `MAKO_NO_WORKTREE_HOOKS=1` in the daemon's
 environment to never run them, trusted or not.
 
 **Networking.** The CLI and the app talk to their daemon on a Unix socket
-in the configuration folder, and daemons talk to each other on port 4243
-(UDP and TCP), which `p2p.listen` can change. When a machine
-is behind NAT that no hole can be punched through, run a relay on a node
-with a public address: set `"p2p": {"relay": true}` there, run `mako addrs`
-on it, and add the address it prints to the other nodes' `p2p.relays`.
+in the configuration folder. Daemons communicate over an embedded IVNP
+router (`gosuda.org/ivnp`). By default on desktops, the local direct network
+(`lan`) listens on port `4243` (TCP and UDP) while the `ivnp_net` overlay
+and optional `i2p` fallback share a random ephemeral port; setting
+`p2p.listen` binds all enabled networks to that single host and port. Each
+daemon has a permanent `.b32.i2p` destination identity printed by
+`mako addrs`.
+
+NAT traversal and multi-hop routing work automatically over the `ivnp_net`
+overlay (with `i2p` as a fallback when `p2p.i2p_fallback` is true), so no
+manual relay server is required. Four fields tune IVNP behavior in
+`config.json` and Settings ▸ Daemon:
+
+- `p2p.lan` (default `true`): enables 0-hop direct connections on LAN and
+  Tailscale, with automatic roaming (`device-mesh`) between LAN and
+  `ivnp_net`.
+- `p2p.i2p_fallback` (default `true`): enables the public 3-hop `i2p`
+  network as a fallback dial leg.
+- `p2p.relayed_only` (default `false`): routes `ivnp_net` strictly through
+  1-hop relays (disabling direct shortcut probes and cross-network LAN
+  roaming) to avoid revealing your IP to peers over the overlay.
+- `p2p.participation` (default `"light"` on desktops): controls transit
+  tunnel contribution on `ivnp_net` and `i2p` (`"off"`, `"light"` capped at
+  32 transit tunnels and 1 MiB/s per overlay network, `"warm"`, or
+  `"contributor"`). Mobile clients always run outbound-only with zero
+  transit participation.
+
+Legacy `p2p.relays` entries and `/p2p/` multiaddrs in `peers` are ignored
+with a one-time warning on startup; replace them with `.b32.i2p` addresses
+or `host:port` hints.
 
 ### Prompt templates
 
@@ -653,10 +683,13 @@ start programs and read and write files on yours. Trust runs one way, so
 letting a server's key in on your laptop is a separate decision from
 letting the laptop's in on the server.
 
-Between daemons, each side is held to its own key, and one whose key is not
-let in gets nothing: no requests, no sessions, no relay. The CLI and the app
-talk to their own daemon on a socket only your user can open, so nothing
-but port 4243 faces the network, and it can face the internet.
+Between daemons, IVNP authenticates each peer's destination key end to end,
+and one whose key is not let in gets nothing: no requests, no sessions, and
+no state updates. Private identity and router state live in `ivnp.key`
+(`0600`) and `ivnp/` inside `MAKO_HOME` (excluded from agent workspace
+sandboxes). The CLI and the app talk to their own daemon on a socket only
+your user can open, so nothing but the IVNP ports faces the network, and
+they can face the internet.
 
 ## Repository commands
 

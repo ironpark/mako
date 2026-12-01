@@ -12,7 +12,7 @@ import (
 )
 
 // discover advertises this daemon and links to the nodes discovery finds,
-// and to the configured peers, all over libp2p.
+// and to the configured peers, all over IVNP.
 func (d *Daemon) discover(ctx context.Context) {
 	if d.p2p == nil {
 		<-ctx.Done()
@@ -20,25 +20,31 @@ func (d *Daemon) discover(ctx context.Context) {
 	}
 	cfg := d.config()
 	for _, addr := range cfg.Peers {
+		if p2p.IsLegacyMultiaddr(addr) {
+			continue
+		}
 		go d.keepStatic(ctx, addr)
 	}
 
 	var backends []discovery.Backend
+	localPort := d.p2p.Port()
 	if cfg.Discovery.MDNS {
 		mdns := &discovery.MDNS{
 			NodeID:      cfg.NodeID,
 			Name:        cfg.Name,
 			Domain:      cfg.Domain,
 			PeerID:      d.peerID(),
-			Port:        d.p2p.Port(),
+			Port:        localPort,
 			ServiceType: config.ServiceType,
 			Version:     config.Version,
 		}
-		shutdown, err := mdns.Advertise()
-		if err != nil {
-			d.log.Warn("bonjour advertise failed", "err", err)
-		} else {
-			defer shutdown()
+		if localPort > 0 {
+			shutdown, err := mdns.Advertise()
+			if err != nil {
+				d.log.Warn("bonjour advertise failed", "err", err)
+			} else {
+				defer shutdown()
+			}
 		}
 		backends = append(backends, mdns)
 	}
@@ -47,7 +53,7 @@ func (d *Daemon) discover(ctx context.Context) {
 			Self:     d.peerID(),
 			Linked:   d.p2p.Connected,
 			Hosts:    cfg.Discovery.TailnetHosts,
-			Port:     d.p2p.Port(),
+			Port:     config.DefaultP2PPort,
 			Interval: time.Minute,
 		})
 	}
@@ -60,8 +66,15 @@ func (d *Daemon) discover(ctx context.Context) {
 		d.log.Warn("discovery backend failed", "backend", b.Kind(), "err", err)
 	})
 	for f := range found {
+		if f.NodeID == cfg.NodeID || f.PeerID == d.peerID() {
+			continue
+		}
+		if len(f.RouterInfo) > 0 {
+			if err := d.p2p.ImportLANRouterInfoFrom(ctx, f.RouterInfo, f.Addr, f.RemoteIP); err != nil {
+				d.log.Debug("ignored discovered LAN RouterInfo", "addr", f.Addr, "via", f.Source, "err", err)
+			}
+		}
 		switch {
-		case f.NodeID == cfg.NodeID || f.PeerID == d.peerID():
 		case f.NodeID == "":
 			d.link(f.Node()) // its record comes as the two introduce themselves
 		case d.notePeer(f.Node()):
@@ -104,18 +117,23 @@ func (d *Daemon) relinkPeers(due map[string]bool) {
 	d.mu.Unlock()
 }
 
-// keepStatic keeps a link to a configured peer: a multiaddr ending in its
-// /p2p/ ID, or a host with its libp2p port, probed for its peer ID until
-// it is linked. The node's record comes as the two introduce themselves.
+// keepStatic keeps a link to a configured peer: an IVNP .b32.i2p address, or
+// a local host with its port probed until linked. The node's record comes as
+// the two introduce themselves.
 func (d *Daemon) keepStatic(ctx context.Context, addr string) {
-	var id string // the probed peer's, once known
+	if p2p.IsLegacyMultiaddr(addr) {
+		return
+	}
+	var id string // the peer's .b32.i2p ID, once known
 	for {
 		if id == "" || !d.p2p.Connected(id) {
 			got, err := d.linkStatic(ctx, addr)
 			if err != nil && ctx.Err() == nil {
 				d.log.Debug("static peer unreachable", "peer", addr, "err", err)
 			}
-			id = got
+			if got != "" {
+				id = got
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -125,19 +143,28 @@ func (d *Daemon) keepStatic(ctx context.Context, addr string) {
 	}
 }
 
-// linkStatic links to the configured peer at addr, and returns the peer
-// ID a probe found it at.
+// linkStatic links to the configured peer at addr, and returns its .b32.i2p ID.
 func (d *Daemon) linkStatic(ctx context.Context, addr string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, linkTimeout)
 	defer cancel()
-	if strings.HasPrefix(addr, "/") {
-		return "", d.p2p.EnsureAddr(ctx, addr)
+	addr = strings.TrimSpace(addr)
+	if addr == "" || p2p.IsLegacyMultiaddr(addr) {
+		return "", nil
 	}
-	id, addrs, err := p2p.Resolve(ctx, config.WithP2PPort(addr))
+	if id, err := p2p.ParsePeerID(addr); err == nil {
+		return id.String(), d.p2p.EnsureAddr(ctx, id.String())
+	}
+	target := config.WithP2PPort(addr)
+	res, addrs, err := p2p.ResolveInfo(ctx, target)
 	if err != nil {
 		return "", err
 	}
-	return id.String(), d.p2p.Ensure(ctx, id.String(), addrs)
+	if len(res.RouterInfo) > 0 {
+		if impErr := d.p2p.ImportLANRouterInfoFrom(ctx, res.RouterInfo, target, res.RemoteIP); impErr != nil {
+			d.log.Debug("ignored probed static peer RouterInfo", "peer", target, "err", impErr)
+		}
+	}
+	return res.ID.String(), d.p2p.Ensure(ctx, res.ID.String(), addrs)
 }
 
 // maintain expires stale peers, keeping those still linked, and links

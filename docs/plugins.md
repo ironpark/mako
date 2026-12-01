@@ -639,7 +639,7 @@ the user allows, all of them at once, before the plugin runs at all:
 |---|---|
 | `storage` | Keep keys and values on this node, 1 MiB in all. |
 | `db` | Keep sandboxed per-scope SQLite databases on this node (FTS5 & JSON1 included, 32 MiB total quota, 16 MiB per database file). |
-| `db:sync` | Replicate CRDT-synced SQLite tables (`db.syncEnable`/`syncPut`/`syncDelete`) across mutually trusted Mako nodes over libp2p when workspace sharing is enabled. |
+| `db:sync` | Replicate CRDT-synced SQLite tables (`db.syncEnable`/`syncPut`/`syncDelete`) across mutually trusted Mako nodes over IVNP when workspace sharing is enabled. |
 | `fs:data` | Create, read, list, move, and delete files and folders in the plugin's own sandboxed per-scope data directory (`plugin-data/<id>/files/`, 64 MiB total quota, 4 MiB per file). |
 | `sessions:read` | List this node's sessions and how their agents stand, read their conversations, and hear of what happens to them. |
 | `net:<host>` | Make HTTP requests to that host: by https, on the default port, to exactly that name (`net:api.github.com` is not `uploads.github.com`). No IP address, no `localhost`, no wildcard. |

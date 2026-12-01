@@ -10,28 +10,22 @@ import (
 	"io"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
-	"github.com/libp2p/go-libp2p/core/host"
-	"github.com/libp2p/go-libp2p/core/network"
-	"github.com/libp2p/go-libp2p/core/peer"
-	"github.com/libp2p/go-libp2p/core/protocol"
-	ma "github.com/multiformats/go-multiaddr"
 	"golang.org/x/crypto/ssh"
 )
 
-// Trust runs one way. Once libp2p has proved each host holds its peer ID's
-// key, the two introduce themselves on the trust protocol: the node each
-// is, and the certificate of the owner vouching for it, if one does. Each
-// decides on its own whether it lets the other in, and tells it. A host
-// serves the requests of a peer it lets in, and sends requests only to a
-// peer that lets it in; two hosts that let in neither stay linked, so one
-// can ask the other to let it in.
+// Trust runs one way. Once IVNP has cryptographically authenticated each
+// host's destination key, the two introduce themselves over their persistent
+// control stream: the node each is, and the certificate of the owner vouching
+// for it, if one does. Each decides on its own whether it lets the other in,
+// and tells it. A host serves the requests of a peer it lets in, and sends
+// requests only to a peer that lets it in; two hosts that let in neither stay
+// linked, so one can ask the other to let it in.
 //
 // The two introduce themselves again whenever either's keys change, so a
 // key let in or taken out holds at once.
-
-const trustProtocol protocol.ID = "/mako/trust/1"
 
 // ErrNotTrusted is a request to a peer that does not let this host in.
 var ErrNotTrusted = errors.New("p2p: the peer has not let this node in")
@@ -39,12 +33,15 @@ var ErrNotTrusted = errors.New("p2p: the peer has not let this node in")
 // errGone is an introduction cut short by the peer's link going.
 var errGone = errors.New("p2p: the peer's link went")
 
+// errTrustRejected is returned when a peer declines trust introductions.
+var errTrustRejected = errors.New("p2p: peer rejected trust introduction")
+
 // intro is what a host says of itself on the trust protocol.
 type intro struct {
 	Node string `json:"node"` // its node ID
 	Name string `json:"name"`
 	OS   string `json:"os,omitempty"`   // as Go names it: darwin, linux, windows, android
-	Arch string `json:"arch,omitempty"` // as Go names it: arm64, amd64, …
+	Arch string `json:"arch,omitempty"` // as Go names it: arm64, amd64, ...
 	Cert *Cert  `json:"cert,omitempty"`
 }
 
@@ -56,55 +53,88 @@ type verdict struct {
 	Gen    uint64 `json:"gen,omitempty"`
 }
 
+type trustIntroMsg struct {
+	Seq   uint64 `json:"seq"`
+	Intro intro  `json:"intro"`
+}
+
+type trustReplyMsg struct {
+	Seq     uint64  `json:"seq"`
+	Intro   intro   `json:"intro"`
+	Verdict verdict `json:"verdict"`
+}
+
+type trustFinalMsg struct {
+	Seq     uint64  `json:"seq"`
+	Verdict verdict `json:"verdict"`
+}
+
+type trustRejectMsg struct {
+	Seq uint64 `json:"seq"`
+}
+
 // Peer is how a host stands with a peer.
 type Peer struct {
-	ID     peer.ID
+	ID     PeerID
 	Node   string // its node ID
 	Name   string
 	OS     string // as Go names it, "" from an older build
 	Arch   string
-	Key    ssh.PublicKey // its own
+	Key    ssh.PublicKey // its own Ed25519 signing key from IVNP destination
 	Owner  ssh.PublicKey // the SSH key vouching for it; nil without
-	Addr   ma.Multiaddr  // where it was last linked
+	Addr   string        // local host:port hint or active network label when known
 	Trusts bool          // this host lets it in
 	// TrustedBy says the peer lets this host in.
 	TrustedBy bool
 }
 
+type trustHost interface {
+	ID() PeerID
+	hostCtx() context.Context
+	isClosed() bool
+	getControl(p PeerID) *ctrlSession
+	closePeerSession(p PeerID, sess *ctrlSession)
+	shutInbound(p PeerID)
+}
+
 type trust struct {
-	h       host.Host
+	host    trustHost
 	keys    *Keys
 	sshKeys *Keys // the user's ~/.ssh/authorized_keys, whose keys vouch
 	log     *slog.Logger
 	owner   ssh.Signer    // the SSH key vouching for this host, nil for none
 	own     ssh.PublicKey // owner's public half
 
+	rejectTrust atomic.Bool // test hook simulating an unresponsive trust handler
+
 	mu    sync.Mutex
 	gen   uint64 // incremented on every reconsider() so in-flight introductions re-run if keys changed
 	self  intro  // what this host says of itself
-	peers map[peer.ID]*trustState
+	peers map[PeerID]*trustState
 	// changed is told of a peer each time it introduces itself again.
 	changed func(Peer)
 	dropped func(id string)
 }
 
-// trustState is where a peer stands over one link: done is closed once
-// the two have first introduced themselves, err saying whether the last
-// introduction failed. A link that goes takes its state with it, so an
-// introduction holds on to the state it began with, and what it brings
-// for a state no longer the peer's is dropped.
+// trustState is where a peer stands over one control session: done is closed
+// once the two have first introduced themselves, err saying whether the last
+// introduction failed. Binding state to sess ensures a superseded control
+// session (e.g., simultaneous dial tie-breaking or peer restart) can never
+// close the winning session or carry stale remoteGen values.
 type trustState struct {
-	started   bool
-	done      chan struct{}
-	err       error
-	peer      Peer
-	localGen  uint64 // highest local t.gen applied to peer.Trusts
-	remoteGen uint64 // highest remote verdict.Gen applied to peer.TrustedBy and peer info
-	introGen  uint64 // highest t.gen for which an introduction has been scheduled
+	sess        *ctrlSession
+	started     bool
+	done        chan struct{}
+	err         error
+	peer        Peer
+	certExpires int64  // Unix seconds when peer's SSH cert expires; 0 if none
+	localGen    uint64 // highest local t.gen applied to peer.Trusts
+	remoteGen   uint64 // highest remote verdict.Gen applied to peer.TrustedBy and peer info
+	introGen    uint64 // highest t.gen for which an introduction has been scheduled
 }
 
 func newTrust(keys, sshKeys *Keys, self intro, owner ssh.Signer, log *slog.Logger) *trust {
-	t := &trust{keys: keys, sshKeys: sshKeys, self: self, owner: owner, log: log, peers: map[peer.ID]*trustState{}}
+	t := &trust{keys: keys, sshKeys: sshKeys, self: self, owner: owner, log: log, peers: map[PeerID]*trustState{}}
 	if owner != nil {
 		t.own = owner.PublicKey()
 	}
@@ -114,7 +144,7 @@ func newTrust(keys, sshKeys *Keys, self intro, owner ssh.Signer, log *slog.Logge
 // vouch has the owner sign this host's certificate, if there is an owner
 // and the certificate is missing or runs out within certRenew, and
 // reports whether it signed one.
-func (t *trust) vouch(id peer.ID) (bool, error) {
+func (t *trust) vouch(id PeerID) (bool, error) {
 	if t.owner == nil {
 		return false, nil
 	}
@@ -134,61 +164,90 @@ func (t *trust) vouch(id peer.ID) (bool, error) {
 	return true, nil
 }
 
-// attach serves the trust protocol on h, and starts it on each connection
-// h dials.
-func (t *trust) attach(h host.Host) {
-	t.h = h
-	h.SetStreamHandler(trustProtocol, func(s network.Stream) {
-		p := s.Conn().RemotePeer()
-		t.mu.Lock()
-		st := t.state(p)
-		t.mu.Unlock()
-		gen, err := t.exchange(st, s)
-		t.settle(p, st, gen, err)
-	})
-	h.Network().Notify(&network.NotifyBundle{
-		ConnectedF: func(_ network.Network, c network.Conn) {
-			if c.Stat().Direction == network.DirOutbound {
-				t.begin(c.RemotePeer())
-			}
-		},
-		DisconnectedF: func(n network.Network, c network.Conn) {
-			if n.Connectedness(c.RemotePeer()) == network.NotConnected {
-				t.forget(c.RemotePeer())
-			}
-		},
-	})
+// expirePeerCerts clears expired SSH owner certificates on live peers and
+// reports whether any peer's owner claim expired.
+func (t *trust) expirePeerCerts(now int64) bool {
+	expired := false
+	t.mu.Lock()
+	for _, st := range t.peers {
+		if st.certExpires > 0 && now > st.certExpires {
+			st.certExpires = 0
+			st.peer.Owner = nil
+			expired = true
+		}
+	}
+	t.mu.Unlock()
+	return expired
 }
 
-// forget drops where p stands, its link gone. An introduction still under
-// way belongs to that link: it fails now, so whoever waits on it does not
-// wait out its timeout, and what it brings later is dropped, as the next
-// link starts afresh.
-func (t *trust) forget(p peer.ID) {
+// bindSession binds p's trust state to sess whenever a control session is
+// installed or replaces an older one. If p had an unsettled state (such as
+// during simultaneous dial tie-breaking), it is rebound in place with fresh
+// generation counters so waiters on done receive the winning session's result.
+// If p was previously settled (peer reconnect/restart), a fresh state is
+// allocated so the restarted peer's gen=0 verdicts are accepted.
+func (t *trust) bindSession(p PeerID, sess *ctrlSession) *trustState {
 	t.mu.Lock()
-	if st := t.peers[p]; st != nil {
-		select {
-		case <-st.done:
-		default:
-			st.err = errGone
-			close(st.done)
+	defer t.mu.Unlock()
+	if old := t.peers[p]; old != nil {
+		if old.sess == sess {
+			return old
 		}
+		select {
+		case <-old.done:
+			// Old session had already settled; start fresh for the new session.
+		default:
+			// Unsettled state (e.g. simultaneous dial replacement): rebind in place.
+			old.sess = sess
+			old.started = false
+			old.err = nil
+			old.peer = Peer{}
+			old.certExpires = 0
+			old.localGen = 0
+			old.remoteGen = 0
+			old.introGen = 0
+			return old
+		}
+	}
+	st := &trustState{done: make(chan struct{}), sess: sess}
+	t.peers[p] = st
+	return st
+}
+
+// forget drops where p stands, its link gone. Only fires OnDrop if p had
+// previously settled without error so failed handshakes never erase retry
+// backoff in the daemon.
+func (t *trust) forget(p PeerID, sess *ctrlSession) {
+	t.mu.Lock()
+	st := t.peers[p]
+	if st == nil || (sess != nil && st.sess != sess) {
+		t.mu.Unlock()
+		return
+	}
+	wasSettledOK := false
+	select {
+	case <-st.done:
+		wasSettledOK = st.err == nil
+	default:
+		st.err = errGone
+		close(st.done)
 	}
 	delete(t.peers, p)
 	dropped := t.dropped
 	t.mu.Unlock()
-	if dropped != nil {
+	if wasSettledOK && dropped != nil && (t.host == nil || !t.host.isClosed()) {
 		go dropped(p.String())
 	}
 }
 
-// state is where p stands, made the first time it is asked for. t.mu is
-// held.
-func (t *trust) state(p peer.ID) *trustState {
+// state is where p stands, made the first time it is asked for. t.mu is held.
+func (t *trust) state(p PeerID, sess *ctrlSession) *trustState {
 	st := t.peers[p]
 	if st == nil {
-		st = &trustState{done: make(chan struct{})}
+		st = &trustState{done: make(chan struct{}), sess: sess}
 		t.peers[p] = st
+	} else if st.sess == nil && sess != nil {
+		st.sess = sess
 	}
 	return st
 }
@@ -207,9 +266,8 @@ func settled(st *trustState) (Peer, bool) {
 	}
 }
 
-// get is how this host stands with p, once the two have introduced
-// themselves.
-func (t *trust) get(p peer.ID) (Peer, bool) {
+// get is how this host stands with p, once the two have introduced themselves.
+func (t *trust) get(p PeerID) (Peer, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return settled(t.peers[p])
@@ -229,8 +287,8 @@ func (t *trust) list() []Peer {
 }
 
 // trusts reports whether this host lets p in.
-func (t *trust) trusts(p peer.ID) bool {
-	if t.h != nil && p == t.h.ID() {
+func (t *trust) trusts(p PeerID) bool {
+	if t.host != nil && p == t.host.ID() {
 		return true
 	}
 	st, ok := t.get(p)
@@ -239,12 +297,13 @@ func (t *trust) trusts(p peer.ID) bool {
 
 // wait waits until p has first introduced itself, and reports how this
 // host stands with it.
-func (t *trust) wait(ctx context.Context, p peer.ID) (Peer, error) {
+func (t *trust) wait(ctx context.Context, p PeerID, sess *ctrlSession) (Peer, error) {
 	t.mu.Lock()
-	st := t.state(p)
+	st := t.state(p, sess)
+	done := st.done
 	t.mu.Unlock()
 	select {
-	case <-st.done:
+	case <-done:
 	case <-ctx.Done():
 		return Peer{}, ctx.Err()
 	}
@@ -253,41 +312,192 @@ func (t *trust) wait(ctx context.Context, p peer.ID) (Peer, error) {
 	return st.peer, st.err
 }
 
-// begin starts introducing this host to p, once a connection.
-func (t *trust) begin(p peer.ID) {
+// begin starts introducing this host to p over sess, once per session.
+func (t *trust) begin(p PeerID, sess *ctrlSession) {
+	if sess == nil {
+		return
+	}
 	t.mu.Lock()
-	st := t.state(p)
+	st := t.state(p, sess)
+	if st.sess != sess {
+		t.mu.Unlock()
+		return
+	}
 	start := !st.started
 	st.started = true
 	t.mu.Unlock()
 	if start {
-		go t.introduce(p, st)
+		go t.introduce(p, sess, st)
 	}
 }
 
-// introduce opens the trust protocol to p and introduces the two, over
-// the link st is of.
-func (t *trust) introduce(p peer.ID, st *trustState) {
-	ctx, cancel := context.WithTimeout(context.Background(), trustTimeout)
-	defer cancel()
-	s, err := t.h.NewStream(network.WithAllowLimitedConn(ctx, "mako-trust"), p, trustProtocol)
-	if err != nil {
-		t.settle(p, st, 0, err)
+// introduce runs one trust exchange with p over sess.
+func (t *trust) introduce(p PeerID, sess *ctrlSession, st *trustState) {
+	if sess == nil {
+		t.settle(p, nil, st, 0, errGone)
 		return
 	}
-	gen, err := t.exchange(st, s)
-	t.settle(p, st, gen, err)
+	t.mu.Lock()
+	self := t.self
+	t.mu.Unlock()
+
+	seq := sess.nextSeq()
+	replyCh := sess.registerTrustWaiter(seq)
+	defer sess.unregisterTrustWaiter(seq)
+
+	if err := sess.sendJSON(frameTrustIntro, trustIntroMsg{Seq: seq, Intro: self}); err != nil {
+		t.settle(p, sess, st, 0, err)
+		return
+	}
+
+	timer := time.NewTimer(trustTimeout)
+	defer timer.Stop()
+
+	var hostDone <-chan struct{}
+	if t.host != nil {
+		hostDone = t.host.hostCtx().Done()
+	}
+	var resp trustWaitResult
+	select {
+	case resp = <-replyCh:
+	case <-sess.closed:
+		t.settle(p, sess, st, 0, errGone)
+		return
+	case <-hostDone:
+		t.settle(p, sess, st, 0, errGone)
+		return
+	case <-timer.C:
+		t.settle(p, sess, st, 0, context.DeadlineExceeded)
+		return
+	}
+	if resp.err != nil {
+		t.settle(p, sess, st, 0, resp.err)
+		return
+	}
+	if sess.remoteKey == nil {
+		t.settle(p, sess, st, 0, errors.New("p2p: missing remote signing key"))
+		return
+	}
+	var owner ssh.PublicKey
+	var certExpires int64
+	if resp.reply.Intro.Cert != nil {
+		var err error
+		if owner, err = resp.reply.Intro.Cert.Verify(p); err != nil {
+			t.log.Debug("a peer's certificate does not hold", "peer", p, "err", err)
+			owner = nil
+		} else {
+			certExpires = resp.reply.Intro.Cert.Expires
+		}
+	}
+	t.mu.Lock()
+	gen := t.gen
+	t.mu.Unlock()
+	trusts := t.lets(sess.remoteKey, owner)
+
+	if err := sess.sendJSON(frameTrustFinal, trustFinalMsg{
+		Seq:     seq,
+		Verdict: verdict{Trusts: trusts, Gen: gen},
+	}); err != nil {
+		t.settle(p, sess, st, gen, err)
+		return
+	}
+
+	t.applyExchange(p, sess, st, gen, resp.reply.Verdict.Gen, certExpires, Peer{
+		ID: p, Node: resp.reply.Intro.Node, Name: resp.reply.Intro.Name,
+		OS: resp.reply.Intro.OS, Arch: resp.reply.Intro.Arch,
+		Key: sess.remoteKey, Owner: owner, Addr: sess.peerAddr(),
+		Trusts: trusts, TrustedBy: resp.reply.Verdict.Trusts,
+	})
+	t.settle(p, sess, st, gen, nil)
+}
+
+type pendingInboundTrust struct {
+	st          *trustState
+	theirs      intro
+	owner       ssh.PublicKey
+	certExpires int64
+	localGen    uint64
+	trusts      bool
+}
+
+// handleTrustIntro handles an incoming trust introduction on sess.
+func (t *trust) handleTrustIntro(sess *ctrlSession, msg trustIntroMsg) {
+	if t.rejectTrust.Load() {
+		_ = sess.sendJSON(frameTrustReject, trustRejectMsg{Seq: msg.Seq})
+		return
+	}
+	p := sess.remote
+	if sess.remoteKey == nil {
+		_ = sess.sendJSON(frameTrustReject, trustRejectMsg{Seq: msg.Seq})
+		return
+	}
+	t.mu.Lock()
+	st := t.state(p, sess)
+	if st.sess != sess {
+		t.mu.Unlock()
+		return
+	}
+	self := t.self
+	gen := t.gen
+	t.mu.Unlock()
+
+	var owner ssh.PublicKey
+	var certExpires int64
+	if msg.Intro.Cert != nil {
+		var err error
+		if owner, err = msg.Intro.Cert.Verify(p); err != nil {
+			t.log.Debug("a peer's certificate does not hold", "peer", p, "err", err)
+			owner = nil
+		} else {
+			certExpires = msg.Intro.Cert.Expires
+		}
+	}
+	trusts := t.lets(sess.remoteKey, owner)
+	if !sess.storePendingFinal(msg.Seq, pendingInboundTrust{
+		st:          st,
+		theirs:      msg.Intro,
+		owner:       owner,
+		certExpires: certExpires,
+		localGen:    gen,
+		trusts:      trusts,
+	}) {
+		// Peer flooded pending trust introductions without finishing them.
+		sess.close()
+		return
+	}
+	if err := sess.sendJSON(frameTrustReply, trustReplyMsg{
+		Seq:     msg.Seq,
+		Intro:   self,
+		Verdict: verdict{Trusts: trusts, Gen: gen},
+	}); err != nil {
+		sess.takePendingFinal(msg.Seq)
+		t.settle(p, sess, st, gen, err)
+	}
+}
+
+// handleTrustFinal completes an inbound trust introduction when the initiator's
+// verdict arrives.
+func (t *trust) handleTrustFinal(sess *ctrlSession, msg trustFinalMsg) {
+	pending, ok := sess.takePendingFinal(msg.Seq)
+	if !ok {
+		return
+	}
+	p := sess.remote
+	t.applyExchange(p, sess, pending.st, pending.localGen, msg.Verdict.Gen, pending.certExpires, Peer{
+		ID: p, Node: pending.theirs.Node, Name: pending.theirs.Name,
+		OS: pending.theirs.OS, Arch: pending.theirs.Arch,
+		Key: sess.remoteKey, Owner: pending.owner, Addr: sess.peerAddr(),
+		Trusts: pending.trusts, TrustedBy: msg.Verdict.Trusts,
+	})
+	t.settle(p, sess, pending.st, pending.localGen, nil)
 }
 
 // reconsider introduces this host again to every peer, as when its keys
 // changed, so each side decides anew.
-//
-// Whether this host lets a peer in rests on the peer's key and owner, which
-// it has already, and on its own keys alone, so that is decided here at
-// once: a peer let out stays out though it never answers the introduction.
 func (t *trust) reconsider() {
 	type stand struct {
-		p    peer.ID
+		p    PeerID
+		sess *ctrlSession
 		st   *trustState
 		info Peer
 	}
@@ -298,7 +508,7 @@ func (t *trust) reconsider() {
 	for p, st := range t.peers {
 		if info, ok := settled(st); ok {
 			st.introGen = gen
-			all = append(all, stand{p, st, info})
+			all = append(all, stand{p, st.sess, st, info})
 		}
 	}
 	changed := t.changed
@@ -309,7 +519,9 @@ func (t *trust) reconsider() {
 		if still && flipped && changed != nil {
 			changed(info)
 		}
-		go t.introduce(s.p, s.st)
+		if still && s.sess != nil {
+			go t.introduce(s.p, s.sess, s.st)
+		}
 	}
 }
 
@@ -321,75 +533,27 @@ func (t *trust) lets(key, owner ssh.PublicKey) bool {
 
 // shut resets the mako protocol streams p opened, which were let in as they
 // opened, once this host lets p in no longer.
-func (t *trust) shut(p peer.ID) {
-	for _, c := range t.h.Network().ConnsToPeer(p) {
-		for _, s := range c.GetStreams() {
-			if s.Protocol() == Protocol && s.Stat().Direction == network.DirInbound {
-				_ = s.Reset()
-			}
-		}
+func (t *trust) shut(p PeerID) {
+	if t.host != nil {
+		t.host.shutInbound(p)
 	}
-}
-
-// exchange introduces the two hosts on s, which either side opened: each
-// says who it is, then whether it lets the other in. It records where the
-// peer stands in st, and returns the reconsider generation at which lets() was
-// evaluated along with any error.
-func (t *trust) exchange(st *trustState, s network.Stream) (uint64, error) {
-	defer s.Close()
-	_ = s.SetDeadline(time.Now().Add(trustTimeout))
-	p := s.Conn().RemotePeer()
-	t.mu.Lock()
-	self := t.self
-	t.mu.Unlock()
-	if err := writeJSON(s, self); err != nil {
-		return 0, err
-	}
-	var theirs intro
-	if err := readJSON(s, &theirs); err != nil {
-		return 0, err
-	}
-	key, err := PeerKey(p)
-	if err != nil {
-		_ = s.Reset()
-		return 0, err
-	}
-	var owner ssh.PublicKey
-	if theirs.Cert != nil {
-		if owner, err = theirs.Cert.Verify(p); err != nil {
-			t.log.Debug("a peer's certificate does not hold", "peer", p, "err", err)
-			owner = nil
-		}
-	}
-	t.mu.Lock()
-	gen := t.gen
-	t.mu.Unlock()
-	trusts := t.lets(key, owner)
-	if err := writeJSON(s, verdict{Trusts: trusts, Gen: gen}); err != nil {
-		return gen, err
-	}
-	var v verdict
-	if err := readJSON(s, &v); err != nil {
-		return gen, err
-	}
-	t.applyExchange(p, st, gen, v.Gen, Peer{
-		ID: p, Node: theirs.Node, Name: theirs.Name, OS: theirs.OS, Arch: theirs.Arch,
-		Key: key, Owner: owner, Addr: s.Conn().RemoteMultiaddr(),
-		Trusts: trusts, TrustedBy: v.Trusts,
-	})
-	return gen, nil
 }
 
 // applyExchange records the result of an exchange in st and cuts inbound
 // streams if this host let p in and no longer does. Older evaluations of
 // either side's generation do not overwrite newer ones.
-func (t *trust) applyExchange(p peer.ID, st *trustState, localGen, remoteGen uint64, got Peer) {
+func (t *trust) applyExchange(p PeerID, sess *ctrlSession, st *trustState, localGen, remoteGen uint64, certExpires int64, got Peer) {
 	t.mu.Lock()
+	if t.peers[p] != st || (sess != nil && st.sess != sess) {
+		t.mu.Unlock()
+		return
+	}
 	was, ok := settled(st)
 	if remoteGen >= st.remoteGen {
 		trusts := st.peer.Trusts
 		st.peer = got
 		st.peer.Trusts = trusts
+		st.certExpires = certExpires
 		st.remoteGen = remoteGen
 	}
 	if localGen >= st.localGen {
@@ -406,7 +570,7 @@ func (t *trust) applyExchange(p peer.ID, st *trustState, localGen, remoteGen uin
 // updateLocal updates whether this host lets p in at generation gen and
 // cuts inbound streams if it let p in and no longer does. It reports the
 // peer as set, whether st is still p's link, and whether Trusts changed.
-func (t *trust) updateLocal(p peer.ID, st *trustState, gen uint64, trusts bool) (Peer, bool, bool) {
+func (t *trust) updateLocal(p PeerID, st *trustState, gen uint64, trusts bool) (Peer, bool, bool) {
 	t.mu.Lock()
 	was, ok := settled(st)
 	flipped := false
@@ -423,26 +587,56 @@ func (t *trust) updateLocal(p peer.ID, st *trustState, gen uint64, trusts bool) 
 	return info, still, flipped
 }
 
-// settle records in st that p has introduced itself, or failed to. The
-// first time decides whether the link is of any use. A failure hangs up,
-// then or later: a peer that will not introduce itself again cannot say
-// whether it still lets this host in, and the next link starts afresh. Of
-// a link gone, nothing is recorded.
-func (t *trust) settle(p peer.ID, st *trustState, gen uint64, err error) {
-	t.mu.Lock()
-	if t.peers[p] != st {
-		t.mu.Unlock()
-		return
+// settle records in st that p has introduced itself, or failed to.
+// If keys changed (reconsider incremented t.gen) while an initial handshake was
+// in flight, local trust is re-evaluated synchronously before closing st.done
+// so a revoked peer is never admitted while the follow-up introduction runs.
+func (t *trust) settle(p PeerID, sess *ctrlSession, st *trustState, gen uint64, err error) {
+	if err == nil {
+		for {
+			t.mu.Lock()
+			if t.peers[p] != st || (sess != nil && st.sess != sess) {
+				t.mu.Unlock()
+				return
+			}
+			if t.gen <= st.localGen {
+				break
+			}
+			curGen := t.gen
+			key, owner := st.peer.Key, st.peer.Owner
+			t.mu.Unlock()
+
+			nowTrusts := t.lets(key, owner)
+			t.mu.Lock()
+			if t.peers[p] != st || (sess != nil && st.sess != sess) {
+				t.mu.Unlock()
+				return
+			}
+			if curGen >= st.localGen {
+				st.peer.Trusts = nowTrusts
+				st.localGen = curGen
+			}
+			if t.gen <= st.localGen {
+				break
+			}
+			t.mu.Unlock()
+		}
+	} else {
+		t.mu.Lock()
+		if t.peers[p] != st || (sess != nil && st.sess != sess) {
+			t.mu.Unlock()
+			return
+		}
 	}
+
+	st.err = err
 	select {
 	case <-st.done:
 	default:
 		close(st.done)
 	}
-	// The last introduction is what holds: a later one that went through
-	// clears an earlier failure.
-	st.err = err
 	info, changed := st.peer, t.changed
+	activeSess := st.sess
 	reintro := false
 	if err == nil {
 		if gen > st.introGen {
@@ -454,42 +648,46 @@ func (t *trust) settle(p peer.ID, st *trustState, gen uint64, err error) {
 		}
 	}
 	t.mu.Unlock()
+
 	if err != nil {
 		t.log.Debug("peer could not introduce itself", "peer", p, "err", err)
-		_ = t.h.Network().ClosePeer(p)
+		if t.host != nil {
+			t.host.closePeerSession(p, sess)
+		}
 		return
 	}
-	if reintro {
-		go t.introduce(p, st)
+	if !info.Trusts {
+		t.shut(p)
+	}
+	if reintro && activeSess != nil {
+		go t.introduce(p, activeSess, st)
 	}
 	if changed != nil {
 		changed(info)
 	}
 }
 
-// AllowReserve implements relay.ACLFilter: the relay keeps a slot for a
-// host it lets in alone.
-func (t *trust) AllowReserve(p peer.ID, _ ma.Multiaddr) bool {
-	st, ok := t.arrived(p)
-	return ok && st.Trusts
-}
-
-// AllowConnect implements relay.ACLFilter: a circuit joins two hosts the
-// relay lets in.
-func (t *trust) AllowConnect(src peer.ID, _ ma.Multiaddr, dest peer.ID) bool {
-	st, ok := t.arrived(src)
-	return ok && st.Trusts && t.trusts(dest)
-}
-
-// arrived is how this host stands with p, which has just connected, once
-// it has introduced itself, waiting for that a while.
-func (t *trust) arrived(p peer.ID) (Peer, bool) {
+// arrived returns how this host stands with p once its control session has
+// completed its initial introduction, waiting up to trustTimeout or until ctx
+// is canceled. Returns false immediately when p has no active control session
+// so unauthenticated portMako dials cannot leak entries into t.peers.
+func (t *trust) arrived(ctx context.Context, p PeerID) (Peer, bool) {
 	if st, ok := t.get(p); ok {
 		return st, true
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), trustTimeout)
+	if t.host == nil {
+		return Peer{}, false
+	}
+	sess := t.host.getControl(p)
+	if sess == nil {
+		return Peer{}, false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	wctx, cancel := context.WithTimeout(ctx, trustTimeout)
 	defer cancel()
-	st, err := t.wait(ctx, p)
+	st, err := t.wait(wctx, p, sess)
 	return st, err == nil
 }
 
@@ -497,48 +695,42 @@ func sameKey(a, b ssh.PublicKey) bool {
 	return a != nil && b != nil && bytes.Equal(a.Marshal(), b.Marshal())
 }
 
-// maxMessage bounds what a host reads of a message on the trust and the
-// small protocols beside it.
+// maxMessage bounds what a host reads of a control frame.
 const maxMessage = 1 << 20
 
-// writeMessage writes data with its length before it.
-func writeMessage(w io.Writer, data []byte) error {
-	var n [4]byte
-	binary.BigEndian.PutUint32(n[:], uint32(len(data)))
-	if _, err := w.Write(n[:]); err != nil {
+func writeFrame(w io.Writer, kind byte, payload []byte) error {
+	var hdr [5]byte
+	hdr[0] = kind
+	binary.BigEndian.PutUint32(hdr[1:], uint32(len(payload)))
+	if _, err := w.Write(hdr[:]); err != nil {
 		return err
 	}
-	_, err := w.Write(data)
+	if len(payload) == 0 {
+		return nil
+	}
+	_, err := w.Write(payload)
 	return err
 }
 
-// readMessage reads what writeMessage wrote.
-func readMessage(r io.Reader) ([]byte, error) {
-	var n [4]byte
-	if _, err := io.ReadFull(r, n[:]); err != nil {
-		return nil, err
+func readFrame(r io.Reader) (byte, []byte, error) {
+	var hdr [5]byte
+	if _, err := io.ReadFull(r, hdr[:]); err != nil {
+		return 0, nil, err
 	}
-	size := binary.BigEndian.Uint32(n[:])
+	size := binary.BigEndian.Uint32(hdr[1:])
 	if size > maxMessage {
-		return nil, fmt.Errorf("p2p: a message of %d bytes", size)
+		return 0, nil, fmt.Errorf("p2p: a control frame of %d bytes", size)
+	}
+	if size == 0 {
+		return hdr[0], nil, nil
 	}
 	data := make([]byte, size)
-	_, err := io.ReadFull(r, data)
-	return data, err
+	if _, err := io.ReadFull(r, data); err != nil {
+		return 0, nil, err
+	}
+	return hdr[0], data, nil
 }
 
-func writeJSON(w io.Writer, v any) error {
-	data, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	return writeMessage(w, data)
-}
-
-func readJSON(r io.Reader, v any) error {
-	data, err := readMessage(r)
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(data, v)
+func marshalJSONFrame(v any) ([]byte, error) {
+	return json.Marshal(v)
 }

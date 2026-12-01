@@ -27,8 +27,8 @@ const usage = `mako - manage terminal agents across your computers
 
 Usage:
   mako nodes                        list daemons on the mesh
-  mako addrs                        print this daemon's libp2p addresses, to list
-                                     as another's peer or relay
+  mako addrs                        print this daemon's IVNP addresses (.b32.i2p and
+                                     local hints), to list as another's peer
   mako ls                           list agent sessions
   mako run <agent>[:<profile>] [-- args...]
                                      start an agent, or one of its profiles, and attach
@@ -517,11 +517,11 @@ func printPairing(p *protocol.Pairing) error {
 	return nil
 }
 
-// printAddrs prints where node is on libp2p, each address ending in its
-// peer ID, as a peer or relay entry of another daemon's config takes it.
+// printAddrs prints where node is on IVNP: its .b32.i2p address followed by
+// any local host:port hints.
 func printAddrs(node *protocol.Node) error {
 	if node.GetPeerId() == "" {
-		return fmt.Errorf("%s does not run libp2p", node.GetName())
+		return fmt.Errorf("%s does not run IVNP", node.GetName())
 	}
 	for _, a := range node.DialAddrs() {
 		fmt.Println(a)

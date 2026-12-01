@@ -11,8 +11,34 @@ import (
 
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/p2p/relayaddr"
 )
+
+var participationLevels = []string{
+	config.ParticipationOff,
+	config.ParticipationLight,
+	config.ParticipationWarm,
+	config.ParticipationContributor,
+}
+
+func participationIndex(mode string) int {
+	switch mode {
+	case config.ParticipationOff:
+		return 0
+	case config.ParticipationWarm:
+		return 2
+	case config.ParticipationContributor:
+		return 3
+	default:
+		return 1
+	}
+}
+
+func participationName(idx int) string {
+	if idx < 0 || idx >= len(participationLevels) {
+		return config.ParticipationLight
+	}
+	return participationLevels[idx]
+}
 
 // hostDraft is the settings page's copy of this node's daemon configuration
 // (config.json). Lists are edited as text, one entry per line, so the struct
@@ -22,8 +48,10 @@ type hostDraft struct {
 	Name, Listen, SSHKey string
 	MDNS, Tailscale      bool
 	TailnetHosts, Peers  string // one per line
-	P2P, Relay           bool
-	Relays               string // one per line
+	P2P                  bool
+	LAN, I2PFallback     bool
+	RelayedOnly          bool
+	Participation        int // 0=off, 1=light, 2=warm, 3=contributor
 	// The shell's program and flags as command lines, and its environment
 	// as NAME=value lines.
 	ShellCommand, ShellArgs, ShellEnv string
@@ -33,14 +61,16 @@ func draftFrom(cfg *config.Config) hostDraft {
 	return hostDraft{
 		Name: cfg.Name, Listen: cfg.P2P.Listen, SSHKey: cfg.SSHKey,
 		MDNS: cfg.Discovery.MDNS, Tailscale: cfg.Discovery.Tailscale,
-		TailnetHosts: strings.Join(cfg.Discovery.TailnetHosts, "\n"),
-		Peers:        strings.Join(cfg.Peers, "\n"),
-		P2P:          !cfg.P2P.Disabled,
-		Relay:        cfg.P2P.Relay,
-		Relays:       strings.Join(cfg.P2P.Relays, "\n"),
-		ShellCommand: agentspec.JoinArgs(cfg.Shell.Command),
-		ShellArgs:    agentspec.JoinArgs(cfg.Shell.Args),
-		ShellEnv:     envText(cfg.Shell.Env),
+		TailnetHosts:  strings.Join(cfg.Discovery.TailnetHosts, "\n"),
+		Peers:         strings.Join(cfg.Peers, "\n"),
+		P2P:           !cfg.P2P.Disabled,
+		LAN:           cfg.P2P.LANEnabled(),
+		I2PFallback:   cfg.P2P.I2PFallbackEnabled(),
+		RelayedOnly:   cfg.P2P.RelayedOnly,
+		Participation: participationIndex(cfg.P2P.EffectiveParticipation()),
+		ShellCommand:  agentspec.JoinArgs(cfg.Shell.Command),
+		ShellArgs:     agentspec.JoinArgs(cfg.Shell.Args),
+		ShellEnv:      envText(cfg.Shell.Env),
 	}
 }
 
@@ -67,8 +97,13 @@ func (d hostDraft) apply(cfg config.Config) (config.Config, error) {
 	cfg.Discovery.Tailscale = d.Tailscale
 	cfg.Discovery.TailnetHosts = lines(d.TailnetHosts)
 	cfg.Peers = lines(d.Peers)
-	cfg.P2P.Disabled, cfg.P2P.Relay = !d.P2P, d.Relay
-	cfg.P2P.Relays = lines(d.Relays)
+	lan, i2pFallback := d.LAN, d.I2PFallback
+	cfg.P2P.Disabled = !d.P2P
+	cfg.P2P.LAN = &lan
+	cfg.P2P.I2PFallback = &i2pFallback
+	cfg.P2P.RelayedOnly = d.RelayedOnly
+	cfg.P2P.Participation = participationName(d.Participation)
+	cfg.P2P.Relay = false
 	var err error
 	if cfg.Shell.Command, err = agentspec.SplitArgs(d.ShellCommand); err != nil {
 		return cfg, fmt.Errorf(T("the shell's program: %v"), err)
@@ -78,11 +113,6 @@ func (d hostDraft) apply(cfg config.Config) (config.Config, error) {
 	}
 	if cfg.Shell.Env, err = parseEnv(d.ShellEnv); err != nil {
 		return cfg, fmt.Errorf(T("the shell's environment: %v"), err)
-	}
-	for _, r := range cfg.P2P.Relays {
-		if _, err := relayaddr.Parse([]string{r}); err != nil {
-			return cfg, fmt.Errorf(T("a relay is a multiaddr ending in /p2p/ and its ID: %s"), r)
-		}
 	}
 	return cfg, nil
 }

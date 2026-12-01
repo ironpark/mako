@@ -43,8 +43,8 @@ message Node {
   repeated string features = 9; // protocol extensions it speaks
   repeated AgentInfo agents = 10; // what it can launch
   int64 revision = 11; // protocol.Revision of its build
-  // peer_id is its libp2p identity, and multiaddrs where it listens for
-  // libp2p, relayed addresses included; empty from a daemon without it.
+  // peer_id is its IVNP destination identity (<52>.b32.i2p), and multiaddrs
+  // holds local host:port hints; empty from a daemon without P2P.
   string peer_id = 12;
   repeated string multiaddrs = 13;
   // How the daemon answering stands with this node, which only that
@@ -64,10 +64,10 @@ message Node {
   // when hops is more than 1. 0 and empty for a node it cannot reach.
   uint32 hops = 18;
   string via = 19;
-  // How the daemon answering stands linked to the node over libp2p: "up";
+  // How the daemon answering stands linked to the node over IVNP: "up";
   // "linking" while it tries; "down" while it waits to try again, at
   // relink_at, link_error saying why the last try failed. Empty for
-  // itself, a node without a libp2p identity, and a daemon too old to say.
+  // itself, a node without an IVNP identity, and a daemon too old to say.
   string link = 20;
   string link_error = 21;
   google.protobuf.Timestamp relink_at = 22;

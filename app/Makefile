@@ -13,14 +13,13 @@ APK := android/app/build/outputs/apk/debug/app-debug.apk
 android: core
 	cd android && ./gradlew :app:assembleDebug
 
-# core builds the node. anet, which libp2p lists Android's network
-# interfaces with, reaches into the standard library by linkname.
+# core builds the node AAR with gomobile.
 core:
 	mkdir -p $(dir $(AAR))
 	cd mobile && GOWORK=off gomobile bind \
 		-target=android/arm64,android/amd64 -androidapi 26 \
 		-javapkg dev.ironpark.mako.core \
-		-ldflags "-checklinkname=0 -s -w" \
+		-ldflags "-s -w" \
 		-o ../$(AAR) .
 
 # proto generates the protocol's messages for the app alone; the root's

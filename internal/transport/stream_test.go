@@ -102,7 +102,7 @@ func (m *halfCloseMock) CloseRead() error {
 }
 func (m *halfCloseMock) Close() error {
 	m.closes.Add(1)
-	// Deliberately only closes the write half (like libp2p network.Stream)
+	// Deliberately only closes the write half (like an IVNP p2p.Stream)
 	// so Read only unblocks if Stream.Close() calls CloseRead().
 	return m.w.Close()
 }

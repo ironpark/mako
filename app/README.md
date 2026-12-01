@@ -7,7 +7,7 @@ and opens a session's conversation and its terminal.
 ```
  ┌─────────── phone ───────────┐          ┌─────────── laptop ───────────┐
  │ app (Kotlin, Compose)       │          │ makod                        │
- │  └─socket─▶ node (Go, AAR) ─┼─libp2p──▶│ ├ claude  ~/api   (waiting)  │
+ │  └─socket─▶ node (Go, AAR) ─┼──IVNP───▶│ ├ claude  ~/api   (waiting)  │
  └─────────────────────────────┘          └──────────────────────────────┘
 ```
 
@@ -15,8 +15,9 @@ and opens a session's conversation and its terminal.
 
 - **A node of its own.** The app runs the same daemon `makod` is, built
   with gomobile from [`mobile`](mobile), its configuration and key in the
-  app's private files. The phone joins the mesh over libp2p like any
-  machine: found by mDNS on the same Wi-Fi, or linked to by an address you
+  app's private files. The phone joins the mesh over IVNP in outbound-only
+  client mode (`ParticipationClient`, zero listening sockets): found by mDNS
+  on the same Wi-Fi, or linked by `.b32.i2p` or a `host:port` address you
   add, such as a Tailscale name.
 - **The protocol, as the desktop speaks it.** The app talks to its node on
   the node's Unix socket, in the protocol's frames

@@ -215,7 +215,7 @@ func (d *Daemon) handleAccess(ctx context.Context, stream *transport.Stream, env
 	if err != nil {
 		return err
 	}
-	// SSH host reconnect works even when libp2p is disabled.
+	// SSH host reconnect works even when IVNP is disabled.
 	if r.GetOp() == "relink" && config.IsSSHNodeID(r.GetNodeId()) && d.ssh != nil {
 		if err := d.ssh.reconnect(r.GetNodeId()); err != nil {
 			return err
@@ -266,7 +266,7 @@ func (d *Daemon) changeKeys(ctx context.Context, r *protocol.Access) error {
 			return err
 		}
 		if node.GetPeerId() == "" {
-			return fmt.Errorf("%s is not on libp2p", node.GetName())
+			return fmt.Errorf("%s is not on IVNP", node.GetName())
 		}
 		d.relink(node.GetPeerId())
 		return nil
@@ -276,7 +276,7 @@ func (d *Daemon) changeKeys(ctx context.Context, r *protocol.Access) error {
 			return err
 		}
 		if node.GetPeerId() == "" {
-			return fmt.Errorf("%s is not on libp2p", node.GetName())
+			return fmt.Errorf("%s is not on IVNP", node.GetName())
 		}
 		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
@@ -347,8 +347,8 @@ func (d *Daemon) join(ctx context.Context, link, note string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("could not reach %s: %w", code.Name, err)
 	}
-	if peer.Addr != nil {
-		d.keepAddr(peer.Addr.String() + "/p2p/" + code.ID)
+	if code.ID != "" {
+		d.keepAddr(code.ID)
 	}
 	if peer.Name != "" {
 		return peer.Name, nil
@@ -357,16 +357,18 @@ func (d *Daemon) join(ctx context.Context, link, note string) (string, error) {
 }
 
 // keepAddr adds addr to the peers config.json has this node always link
-// to, unless one there already names its peer, and links to it from now
-// on.
+// to, unless it is already present, and links to it from now on.
 func (d *Daemon) keepAddr(addr string) {
+	addr = strings.TrimSpace(addr)
+	if addr == "" {
+		return
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		d.log.Warn("could not keep a joined node's address", "addr", addr, "err", err)
 		return
 	}
-	id := addr[strings.LastIndex(addr, "/p2p/"):]
-	if slices.ContainsFunc(cfg.Peers, func(p string) bool { return strings.HasSuffix(p, id) }) {
+	if slices.ContainsFunc(cfg.Peers, func(p string) bool { return strings.EqualFold(strings.TrimSpace(p), addr) }) {
 		return
 	}
 	cfg.Peers = append(cfg.Peers, addr)
@@ -374,7 +376,12 @@ func (d *Daemon) keepAddr(addr string) {
 		d.log.Warn("could not keep a joined node's address", "addr", addr, "err", err)
 		return
 	}
-	if d.ctx != nil {
+	d.updateConfig(func(c *config.Config) {
+		if !slices.ContainsFunc(c.Peers, func(p string) bool { return strings.EqualFold(strings.TrimSpace(p), addr) }) {
+			c.Peers = append(c.Peers, addr)
+		}
+	})
+	if d.ctx != nil && d.ctx.Err() == nil {
 		go d.keepStatic(d.ctx, addr)
 	}
 }

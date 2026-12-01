@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/libp2p/go-libp2p/core/peer"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 	"google.golang.org/protobuf/proto"
@@ -54,6 +53,7 @@ func meshDaemonWith(t *testing.T, name string, configure func(*config.Config), p
 	d := New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	d.dir = t.TempDir()
 	d.hookBinary = ""
+	d.lanOnly = true
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- d.Run(ctx) }()
@@ -64,7 +64,7 @@ func meshDaemonWith(t *testing.T, name string, configure func(*config.Config), p
 		t.Fatal(err)
 	}
 	if d.p2p == nil {
-		t.Fatal("no libp2p host")
+		t.Fatal("no IVNP host")
 	}
 	return d
 }
@@ -87,8 +87,8 @@ func trustedBy(d, peer *Daemon) bool {
 	return ok && p.TrustedBy
 }
 
-// p2pAddr is where d is on libp2p, to give a peer.
-func p2pAddr(d *Daemon) string { return d.p2p.Addrs()[0] + "/p2p/" + d.p2p.ID().String() }
+// p2pAddr is where d listens for local IVNP probes, to give a peer.
+func p2pAddr(d *Daemon) string { return d.p2p.HostPort() }
 
 // addSession runs a session on d that lasts the test.
 func addSession(t *testing.T, d *Daemon, id string) {
@@ -402,13 +402,13 @@ func TestANodeJoinsByPairingCode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Peers) != 1 || !strings.HasSuffix(cfg.Peers[0], "/p2p/"+server.peerID()) {
-		t.Fatalf("kept peers %v", cfg.Peers)
+	if len(cfg.Peers) != 1 || cfg.Peers[0] != server.peerID() {
+		t.Fatalf("kept peers %v, want [%s]", cfg.Peers, server.peerID())
 	}
 }
 
 // Only this user reaches the daemon's socket; a daemon given another's
-// host and port finds it there by a probe of its libp2p port; and a peer
+// host and port finds it there by a probe of its IVNP port; and a peer
 // may not change who is let in.
 func TestTheSocketIsTheUsersAndPeersAreFoundByProbe(t *testing.T) {
 	d := meshDaemon(t, "d")
@@ -586,8 +586,8 @@ func TestSessionsAreTheSameAsAnAgentsSpinnerTurns(t *testing.T) {
 }
 
 func TestStateSendersCoalesceDropAndShutdown(t *testing.T) {
-	pidA := peer.ID("12D3KooWTestPeerA")
-	pidB := peer.ID("12D3KooWTestPeerB")
+	pidA := p2p.PeerID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.b32.i2p")
+	pidB := p2p.PeerID("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.b32.i2p")
 	pA := p2p.Peer{ID: pidA, Node: "node-a", Name: "A", Trusts: true, TrustedBy: true}
 	pB := p2p.Peer{ID: pidB, Node: "node-b", Name: "B", Trusts: true, TrustedBy: true}
 
@@ -723,11 +723,12 @@ func TestStartP2PClosesOwnerCloserOnNewFailure(t *testing.T) {
 	t.Setenv("SSH_AUTH_SOCK", sock)
 	cfg := config.Default()
 	cfg.SSHKey = pubPath
-	cfg.P2P.Relays = []string{"not-a-valid-multiaddr"} // forces p2p.New to fail after LoadSigner succeeds
+	cfg.P2P.Listen = "not-an-ip:4243" // passes HostPort() and LoadSigner(), then fails inside p2p.New
 	d := New(cfg, slog.New(slog.DiscardHandler))
+	d.lanOnly = true
 
 	if err := d.startP2P(t.Context(), dir); err == nil {
-		t.Fatal("expected startP2P to fail with invalid relay")
+		t.Fatal("expected startP2P to fail with invalid listen host")
 	}
 	select {
 	case <-connClosed:

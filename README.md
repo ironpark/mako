@@ -23,7 +23,7 @@ mako connects your computers into a private mesh. Start Codex on a build box, re
 
    On Linux and Windows, run `./bin/mako-gui`. By default, the desktop app uses an existing daemon or starts one inside the app. On a headless host, run `./bin/makod`.
 
-2. Open **Settings → Nodes** and choose **Ask to be let in** next to the other computer. On that computer, open **Settings → Access** and select **Allow**. Nodes discover each other on the local network or your Tailscale network. You can also configure peer addresses manually. [Networking settings](docs/usage.md#configuration)
+2. Open **Settings → Nodes** and choose **Ask to be let in** next to the other computer. On that computer, open **Settings → Access** and select **Allow**. Daemons connect over an embedded IVNP mesh (direct on LAN or Tailscale, with automatic IVNP overlay and optional I2P fallback across NAT, identified by a `.b32.i2p` address). Nodes discover each other on the local network or your Tailscale network, and you can also add `.b32.i2p` or `host:port` peer addresses manually. [Networking settings](docs/usage.md#configuration)
 3. Choose an agent in the tab bar to start a session. From the repository root, you can also use the CLI.
 
    ```sh

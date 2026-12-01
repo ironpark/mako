@@ -6,12 +6,10 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
 	"net/url"
 	"strings"
-
-	"github.com/libp2p/go-libp2p/core/peer"
-	ma "github.com/multiformats/go-multiaddr"
-	manet "github.com/multiformats/go-multiaddr/net"
 )
 
 // A pairing code is how a node is joined at a glance: a link, shown as a
@@ -21,10 +19,10 @@ import (
 
 // Pairing is what a pairing code says.
 type Pairing struct {
-	ID    string   // the node's peer ID
+	ID    string   // the node's IVNP .b32.i2p peer ID
 	Name  string   // its name, for people to read
 	Token string   // what lets the host asking in
-	Addrs []string // its multiaddrs, without /p2p/
+	Addrs []string // optional local host:port hints
 }
 
 // pairScheme and pairHost begin a pairing code's link.
@@ -33,8 +31,8 @@ const (
 	pairHost   = "pair"
 )
 
-// maxPairAddrs bounds the addresses a pairing code carries, so its QR code
-// stays easy to scan.
+// maxPairAddrs bounds the local address hints a pairing code carries, so its
+// QR code stays easy to scan.
 const maxPairAddrs = 6
 
 // NewPairToken makes a token for a pairing code.
@@ -50,10 +48,10 @@ func SameToken(a, b string) bool {
 	return a != "" && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
-// Link is the pairing code as a link: mako://pair?id=…&n=…&t=…&a=…, an a
-// for each address, those another device most likely reaches first: IPv4
-// before IPv6, and none only its link reaches, nor this machine unless
-// it has no other, as in tests.
+// Link is the pairing code as a link: mako://pair?id=...&n=...&t=...&a=..., an a
+// for each optional local host:port hint, those another device most likely
+// reaches first: IPv4 before IPv6, and none only its link reaches, nor this
+// machine unless it has no other, as in tests.
 func (p Pairing) Link() string {
 	var q []string
 	add := func(k, v string) { q = append(q, k+"="+queryEscape(v)) }
@@ -62,15 +60,25 @@ func (p Pairing) Link() string {
 	add("t", p.Token)
 	var v4, v6, loopback []string
 	for _, a := range p.Addrs {
-		m, err := ma.NewMultiaddr(a)
+		host, port, err := net.SplitHostPort(strings.TrimSpace(a))
+		if err != nil || host == "" || port == "" {
+			continue
+		}
+		norm := net.JoinHostPort(host, port)
+		ip, parseErr := netip.ParseAddr(host)
+		if parseErr != nil {
+			v6 = append(v6, norm)
+			continue
+		}
+		ip = ip.Unmap()
 		switch {
-		case err != nil || manet.IsIP6LinkLocal(m):
-		case manet.IsIPLoopback(m):
-			loopback = append(loopback, a)
-		case isIP4(m):
-			v4 = append(v4, a)
+		case ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast():
+		case ip.IsLoopback():
+			loopback = append(loopback, norm)
+		case ip.Is4():
+			v4 = append(v4, norm)
 		default:
-			v6 = append(v6, a)
+			v6 = append(v6, norm)
 		}
 	}
 	addrs := append(v4, v6...)
@@ -86,19 +94,14 @@ func (p Pairing) Link() string {
 	return pairScheme + "://" + pairHost + "?" + strings.Join(q, "&")
 }
 
-// queryEscape escapes v for a link's query, leaving the slashes and colons
-// of multiaddrs as they are, which a query may hold: the code is the
-// smaller for it.
+// queryEscape escapes v for a link's query, leaving slashes and colons intact
+// so host:port hints stay compact inside QR codes.
 func queryEscape(v string) string {
 	return strings.NewReplacer("%2F", "/", "%3A", ":").Replace(url.QueryEscape(v))
 }
 
-func isIP4(m ma.Multiaddr) bool {
-	_, err := m.ValueForProtocol(ma.P_IP4)
-	return err == nil
-}
-
-// ParsePairing reads a pairing code's link.
+// ParsePairing reads a pairing code's link. Addrs may be empty for overlay-only
+// pairing links where the peer is reached solely via its .b32.i2p address.
 func ParsePairing(link string) (Pairing, error) {
 	u, err := url.Parse(strings.TrimSpace(link))
 	if err != nil || u.Scheme != pairScheme || u.Host != pairHost {
@@ -106,14 +109,13 @@ func ParsePairing(link string) (Pairing, error) {
 	}
 	q := u.Query()
 	p := Pairing{ID: q.Get("id"), Name: q.Get("n"), Token: q.Get("t"), Addrs: q["a"]}
-	if _, err := peer.Decode(p.ID); err != nil {
+	id, err := ParsePeerID(p.ID)
+	if err != nil {
 		return Pairing{}, fmt.Errorf("the pairing code's node: %w", err)
 	}
+	p.ID = id.String()
 	if p.Token == "" {
 		return Pairing{}, errors.New("the pairing code has no token")
-	}
-	if len(p.Addrs) == 0 {
-		return Pairing{}, errors.New("the pairing code has no address")
 	}
 	return p, nil
 }

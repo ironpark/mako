@@ -8,7 +8,7 @@ import (
 
 // TestDependencyBoundaries guards package layer boundaries across the Mako
 // workspace so lightweight configuration, client, packaging, and UI targets do
-// not regressively pull in heavy runtimes (Wasmtime, QuickJS, SQLite, libp2p
+// not regressively pull in heavy runtimes (Wasmtime, QuickJS, SQLite, IVNP
 // host/transports, gostty, or concrete agent drivers).
 func TestDependencyBoundaries(t *testing.T) {
 	t.Parallel()
@@ -98,6 +98,7 @@ func TestDependencyBoundaries(t *testing.T) {
 		{
 			target: "github.com/ironpark/mako/cmd/mako",
 			forbidden: []string{
+				"gosuda.org/ivnp",
 				"github.com/ironpark/wasmtime-pure-go",
 				"github.com/ironpark/qngg",
 				"modernc.org/sqlite",
@@ -108,6 +109,7 @@ func TestDependencyBoundaries(t *testing.T) {
 		{
 			target: "github.com/ironpark/mako/cmd/mako-gui",
 			forbidden: []string{
+				"gosuda.org/ivnp",
 				"github.com/libp2p/go-libp2p",
 				"github.com/quic-go/quic-go",
 				"github.com/pion/webrtc/v4",

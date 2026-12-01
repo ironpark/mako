@@ -1,6 +1,6 @@
 // Package daemon implements the mako background service: it owns local agent
 // sessions, tracks peer daemons, and serves front-ends on its socket and
-// peers over libp2p.
+// peers over IVNP.
 package daemon
 
 import (

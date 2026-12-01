@@ -6,6 +6,7 @@ package discovery
 
 import (
 	"context"
+	"net/netip"
 	"sync"
 
 	"github.com/ironpark/mako/internal/protocol"
@@ -20,9 +21,14 @@ type Found struct {
 	Name   string
 	Addr   string
 	Source string
-	// PeerID and Multiaddrs are where it is on libp2p, if it says.
+	// PeerID and Multiaddrs are where it is on IVNP, if it says.
 	PeerID     string
 	Multiaddrs []string
+	// RouterInfo carries the peer's optional signed "lan" IVNP RouterInfo
+	// learned via a local TLS probe, and RemoteIP records the verified peer
+	// socket IP observed during that probe.
+	RouterInfo []byte
+	RemoteIP   netip.Addr
 }
 
 // Node converts a Found into a protocol node record.

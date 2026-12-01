@@ -59,10 +59,10 @@ func seedOKFDocsForAsk(t *testing.T, r *rig, ctx ScopeContext) {
 			"path": "architecture/mesh.md",
 			"title": "Peer Mesh Topology",
 			"type": "Architecture",
-			"description": "Encrypted libp2p mesh connecting paired Mako nodes.",
+			"description": "Encrypted IVNP mesh connecting paired Mako nodes.",
 			"tags": "mesh, networking",
 			"status": "active",
-			"body": "# Peer Mesh Topology\n\nNodes connect over libp2p and exchange signed updates. Related to [[concepts/auth]]."
+			"body": "# Peer Mesh Topology\n\nNodes connect over IVNP and exchange signed updates. Related to [[concepts/auth]]."
 		}`,
 	}
 	for _, payload := range docs {

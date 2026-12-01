@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -42,7 +43,7 @@ type Config struct {
 	// Nodes that let the key in let this node in, as do the other nodes
 	// it vouches for. Left out, it is DefaultSSHKey; empty for none.
 	SSHKey string `json:"ssh_key"`
-	// P2P is how the daemon links to its peers over libp2p.
+	// P2P is how the daemon links to its peers over IVNP.
 	P2P P2P `json:"p2p"`
 	// AHP serves this node's sessions to Agent Host Protocol clients. It
 	// is off until Listen is set.
@@ -77,7 +78,7 @@ type Config struct {
 	// used as the default clone destination when adding a project by Git URL.
 	ProjectDirs []string `json:"project_dirs,omitempty"`
 	// SSHHosts are remote machines reached over OpenSSH without requiring
-	// libp2p connectivity.
+	// IVNP connectivity.
 	SSHHosts []SSHHost `json:"ssh_hosts,omitempty"`
 }
 
@@ -190,28 +191,89 @@ type AHP struct {
 	AllowCreate bool `json:"allow_create,omitempty"`
 }
 
-// P2P configures the daemon's libp2p host, which its peers reach it on.
+// Participation modes for overlay transit on ivnp_net and i2p.
+const (
+	ParticipationOff         = "off"
+	ParticipationLight       = "light"
+	ParticipationWarm        = "warm"
+	ParticipationContributor = "contributor"
+)
+
+// P2P configures the daemon's IVNP host, which its peers reach it on.
 type P2P struct {
 	// Disabled leaves the daemon without peers.
 	Disabled bool `json:"disabled,omitempty"`
-	// Listen is the address libp2p listens on, as host:port: QUIC on the
-	// UDP port and TCP on the TCP one. An empty host is every interface,
-	// and port 0 any free port; empty Listen is every interface on
-	// DefaultP2PPort.
+	// Listen is the address IVNP listens on, as host:port. When empty, the
+	// local LAN network binds DefaultP2PPort and overlay networks share a
+	// random ephemeral port. When explicit, all enabled networks share that
+	// single TCP and UDP port.
 	Listen string `json:"listen,omitempty"`
-	// Relay makes this daemon a relay for the mesh's other nodes. Turn it
-	// on for a node with a public address.
+	// LAN enables local direct peer discovery and 0-hop LAN transport.
+	// Nil defaults to true.
+	LAN *bool `json:"lan,omitempty"`
+	// I2PFallback enables the public I2P (netId=2) fallback overlay alongside
+	// the official IVNP overlay (netId=105). Nil defaults to true.
+	I2PFallback *bool `json:"i2p_fallback,omitempty"`
+	// RelayedOnly disables direct 0-hop paths on ivnp_net and keeps ivnp_net
+	// isolated from lan live stream roaming.
+	RelayedOnly bool `json:"relayed_only,omitempty"`
+	// Participation sets overlay transit contribution on ivnp_net and i2p:
+	// "off", "light" (default), "warm", or "contributor".
+	Participation string `json:"participation,omitempty"`
+	// Relay is a legacy setting retained for migration compatibility: when
+	// Participation is empty and Relay is true, EffectiveParticipation returns
+	// "contributor".
 	Relay bool `json:"relay,omitempty"`
-	// Relays are the multiaddrs of the mesh's relay nodes, each ending in
-	// its /p2p/ ID, which this daemon is reachable through from behind NAT.
+	// Relays is a legacy libp2p setting retained only so startup can warn and
+	// ignore it cleanly once on load.
 	Relays []string `json:"relays,omitempty"`
 }
 
-// DefaultP2PPort is the port the daemon listens on for libp2p.
+// DefaultP2PPort is the default LAN port the daemon listens on for IVNP.
 const DefaultP2PPort = 4243
 
-// HostPort is where libp2p listens: Listen's host and port, or every
-// interface on DefaultP2PPort when it is empty.
+// LANEnabled reports whether the local LAN direct network is enabled (default true).
+func (p P2P) LANEnabled() bool { return p.LAN == nil || *p.LAN }
+
+// I2PFallbackEnabled reports whether the public I2P fallback overlay is enabled (default true).
+func (p P2P) I2PFallbackEnabled() bool { return p.I2PFallback == nil || *p.I2PFallback }
+
+// NormalizeParticipation canonicalizes raw into one of the valid Participation*
+// constants. Empty input returns ("", true). Unrecognized non-empty input
+// returns (ParticipationLight, false).
+func NormalizeParticipation(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "":
+		return "", true
+	case ParticipationOff:
+		return ParticipationOff, true
+	case ParticipationLight:
+		return ParticipationLight, true
+	case ParticipationWarm:
+		return ParticipationWarm, true
+	case ParticipationContributor:
+		return ParticipationContributor, true
+	default:
+		return ParticipationLight, false
+	}
+}
+
+// EffectiveParticipation returns the overlay transit participation mode.
+// Explicit Participation (including "off") takes precedence over legacy Relay.
+func (p P2P) EffectiveParticipation() string {
+	if strings.TrimSpace(p.Participation) != "" {
+		norm, _ := NormalizeParticipation(p.Participation)
+		return norm
+	}
+	if p.Relay {
+		return ParticipationContributor
+	}
+	return ParticipationLight
+}
+
+// HostPort is where IVNP listens: Listen's host and port, or every
+// interface on DefaultP2PPort when it is empty. Non-empty hosts must be IP
+// literals (or "localhost", normalized to "127.0.0.1").
 func (p P2P) HostPort() (string, int, error) {
 	if p.Listen == "" {
 		return "", DefaultP2PPort, nil
@@ -219,6 +281,15 @@ func (p P2P) HostPort() (string, int, error) {
 	host, port, err := net.SplitHostPort(p.Listen)
 	if err != nil {
 		return "", 0, fmt.Errorf("p2p.listen %q: %w", p.Listen, err)
+	}
+	if host != "" {
+		if strings.EqualFold(host, "localhost") {
+			host = "127.0.0.1"
+		} else if ip, parseErr := netip.ParseAddr(host); parseErr != nil {
+			return "", 0, fmt.Errorf("p2p.listen %q: host must be an IP address", p.Listen)
+		} else {
+			host = ip.Unmap().String()
+		}
 	}
 	n, err := strconv.Atoi(port)
 	if err != nil || n < 0 || n > 65535 {

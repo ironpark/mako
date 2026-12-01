@@ -4,24 +4,33 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/tls"
 	"errors"
 	"io"
+	"log/slog"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/libp2p/go-libp2p/core/network"
-	"github.com/libp2p/go-libp2p/core/peer"
-	"github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/client"
 	"golang.org/x/crypto/ssh"
+	"gosuda.org/ivnp"
 )
 
 func newHost(t *testing.T, mod ...func(*Config)) *Host {
 	t.Helper()
-	cfg := Config{Dir: t.TempDir(), Host: "127.0.0.1", NoNAT: true, Node: "n", Name: "n"}
+	cfg := Config{
+		Dir:     t.TempDir(),
+		Host:    "127.0.0.1",
+		NoNAT:   true,
+		LANOnly: true,
+		Node:    "n",
+		Name:    "n",
+	}
 	for _, m := range mod {
 		m(&cfg)
 	}
@@ -44,7 +53,7 @@ func letIn(t *testing.T, a, b *Host) {
 
 // echo serves the mako protocol on h by sending back what it reads.
 func echo(h *Host) {
-	h.HandleStreams(func(s network.Stream) {
+	h.HandleStreams(func(s *Stream) {
 		defer s.Close()
 		_, _ = io.Copy(s, s)
 	})
@@ -73,7 +82,7 @@ func roundTrip(ctx context.Context, a, b *Host, addrs []string) error {
 // waitFor polls cond until it holds or the test gives up.
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(15 * time.Second)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
@@ -138,7 +147,7 @@ func TestALetOutPeerNeedNotAnswer(t *testing.T) {
 	if err := roundTrip(ctx, laptop, server, server.Addrs()); err != nil {
 		t.Fatal(err)
 	}
-	laptop.h.RemoveStreamHandler(trustProtocol)
+	laptop.trust.rejectTrust.Store(true)
 	if _, err := server.Keys().Remove(ssh.FingerprintSHA256(laptop.Key())); err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +156,7 @@ func TestALetOutPeerNeedNotAnswer(t *testing.T) {
 		t.Fatal("the laptop is still let in")
 	}
 	waitFor(t, "the server to hang up", func() bool {
-		return server.h.Network().Connectedness(laptop.ID()) != network.Connected
+		return !server.Connected(laptop.ID().String())
 	})
 }
 
@@ -175,8 +184,8 @@ func TestALetOutPeersStreamsAreCut(t *testing.T) {
 	}
 	server.Reconsider()
 	_ = s.SetReadDeadline(time.Now().Add(5 * time.Second))
-	if _, err := s.Read(buf); !errors.Is(err, network.ErrReset) {
-		t.Fatalf("the laptop's stream read %v, want it reset", err)
+	if _, err := s.Read(buf); !errors.Is(err, ErrReset) {
+		t.Fatalf("the laptop's stream read %v, want ErrReset", err)
 	}
 }
 
@@ -321,34 +330,75 @@ func TestStatesTravelWhereTrustRuns(t *testing.T) {
 	}
 }
 
-// A host the others cannot dial is reached through a relay that lets
-// both in; the relay keeps no slot for a host it does not.
+// Two hosts that cannot reach each other directly communicate through a
+// dedicated 1-hop IVNP relay floodfill solely by .b32.i2p address.
 func TestHostsMeetThroughARelay(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	relayHost := newHost(t, func(c *Config) { c.RelayService = true })
-	a, b := newHost(t), newHost(t)
-	letIn(t, relayHost, a)
-	letIn(t, relayHost, b)
-	letIn(t, b, a)
-	echo(b)
-	info := peer.AddrInfo{ID: relayHost.ID(), Addrs: relayHost.h.Addrs()}
-	if err := b.h.Connect(ctx, info); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := client.Reserve(ctx, b.h, info); err != nil {
-		t.Fatalf("b's reservation: %v", err)
-	}
-	circuit := relayHost.h.Addrs()[0].String() + "/p2p/" + relayHost.ID().String() + "/p2p-circuit"
-	if err := roundTrip(ctx, a, b, []string{circuit}); err != nil {
-		t.Fatalf("a to b through the relay: %v", err)
+
+	loopback := netip.MustParseAddrPort("127.0.0.1:0")
+	makeNet := func(opts ...ivnp.NetworkOption) ivnp.NetworkConfig {
+		base := []ivnp.NetworkOption{
+			ivnp.WithListen(loopback),
+			ivnp.WithAdvertise(loopback),
+			ivnp.WithDisableReseed(),
+			ivnp.WithIPRestriction(0),
+			ivnp.WithBucketSubnetQuota(0),
+			ivnp.WithNetDBConfig(ivnp.NetDBConfig{
+				MinRouters:           1,
+				RouterInfoFloodfillK: 1,
+				LeaseSetFloodfillK:   1,
+			}),
+		}
+		base = append(base, opts...)
+		return ivnp.NewDedicatedNetwork("mesh", 110, base...)
 	}
 
-	stranger := newHost(t)
-	if err := stranger.h.Connect(ctx, info); err == nil {
-		if _, err := client.Reserve(ctx, stranger.h, info); err == nil {
-			t.Fatal("the relay kept a slot for a host it does not let in")
+	relayRouter, err := ivnp.NewRouter(ctx, ivnp.NewRouterConfig(
+		makeNet(ivnp.WithParticipation(ivnp.ParticipationContributor)),
+	))
+	if err != nil {
+		t.Fatalf("relay router: %v", err)
+	}
+	defer relayRouter.Close()
+
+	relayRI, err := relayRouter.ExportLocalRouterInfo("mesh")
+	if err != nil {
+		t.Fatalf("export relay RouterInfo: %v", err)
+	}
+
+	// Host A and Host B only know the relay's RouterInfo (never each other's)
+	// and use 1-hop relayed tunnels through the relay.
+	a := newHost(t, func(c *Config) {
+		c.LANOnly = false
+		c.customNetworks = []ivnp.NetworkConfig{
+			makeNet(
+				ivnp.WithParticipation(ivnp.ParticipationOnDemand),
+				ivnp.WithPeerSeeds(relayRI),
+			),
 		}
+		c.customDestOpts = []ivnp.DestinationOption{
+			ivnp.WithHops(1, 1),
+		}
+	})
+	b := newHost(t, func(c *Config) {
+		c.LANOnly = false
+		c.customNetworks = []ivnp.NetworkConfig{
+			makeNet(
+				ivnp.WithParticipation(ivnp.ParticipationOnDemand),
+				ivnp.WithPeerSeeds(relayRI),
+			),
+		}
+		c.customDestOpts = []ivnp.DestinationOption{
+			ivnp.WithHops(1, 1),
+		}
+	})
+	letIn(t, b, a)
+	echo(b)
+
+	// Dial purely by .b32.i2p address with zero local address hints.
+	if err := roundTrip(ctx, a, b, nil); err != nil {
+		t.Fatalf("a to b through 1-hop IVNP relay: %v", err)
 	}
 }
 
@@ -382,41 +432,68 @@ func TestAuthorizedKeysKeepTheirFile(t *testing.T) {
 	}
 }
 
-// A probe of a host's TCP port learns its peer ID.
+// A probe of a host's TCP port learns its peer ID and signed LAN RouterInfo.
 func TestAProbeLearnsThePeerID(t *testing.T) {
 	h := newHost(t)
-	var tcp string
-	for _, a := range h.h.Addrs() {
-		if ip, err := a.ValueForProtocol(4); err == nil { // ip4
-			if port, err := a.ValueForProtocol(6); err == nil { // tcp
-				tcp = ip + ":" + port
-			}
-		}
+	tcp := h.HostPort()
+	if tcp == "" {
+		t.Fatal("host has no TCP listen address")
 	}
-	id, err := Probe(context.Background(), tcp)
-	if err != nil || id != h.ID() {
-		t.Fatalf("probe of %s: %v %v, want %v", tcp, id, err, h.ID())
+	res, err := ProbeInfo(context.Background(), tcp)
+	if err != nil || res.ID != h.ID() || len(res.RouterInfo) == 0 {
+		t.Fatalf("probe of %s: id=%v riLen=%d err=%v, want %v", tcp, res.ID, len(res.RouterInfo), err, h.ID())
+	}
+	if err := validateProbedRouterInfo(res.RouterInfo, tcp, res.RemoteIP, true); err != nil {
+		t.Fatalf("validateProbedRouterInfo(loopback allowed): %v", err)
+	}
+	if err := validateProbedRouterInfo(res.RouterInfo, tcp, res.RemoteIP, false); err == nil {
+		t.Fatal("validateProbedRouterInfo accepted loopback RouterInfo when allowLoopback=false")
+	}
+	if err := validateProbedRouterInfo(res.RouterInfo, "203.0.113.10:4243", netip.MustParseAddr("203.0.113.10"), true); err == nil {
+		t.Fatal("validateProbedRouterInfo accepted mismatched public IP against loopback RouterInfo")
+	}
+	// A TLS 1.3 client without ALPN "mako-probe/1" must receive zero payload bytes.
+	rawConn, err := tls.Dial("tcp", tcp, &tls.Config{
+		InsecureSkipVerify: true, //nolint:gosec // test verifying probe ALPN rejection
+		MinVersion:         tls.VersionTLS13,
+		NextProtos:         []string{"h2"},
+	})
+	if err == nil {
+		_ = rawConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		body, _ := io.ReadAll(rawConn)
+		_ = rawConn.Close()
+		if len(body) != 0 {
+			t.Fatalf("probe server leaked %d bytes without matching ALPN: %q", len(body), body)
+		}
 	}
 }
 
 // A pairing code's link reads back as it was made, its addresses those
-// another device reaches, IPv4 first.
+// another device reaches, IPv4 first; overlay-only pairing links without
+// local addresses also parse cleanly.
 func TestPairingLink(t *testing.T) {
-	p := Pairing{ID: newHost(t).ID().String(), Name: "my mac", Token: NewPairToken(), Addrs: []string{
-		"/ip4/127.0.0.1/tcp/4243",
-		"/ip6/fe80::1/tcp/4243",
-		"/ip6/2001:db8::1/udp/4243/quic-v1",
-		"/ip4/192.168.0.7/tcp/4243",
+	id := newHost(t).ID().String()
+	p := Pairing{ID: id, Name: "my mac", Token: NewPairToken(), Addrs: []string{
+		"127.0.0.1:4243",
+		"[fe80::1]:4243",
+		"[2001:db8::1]:4243",
+		"192.168.0.7:4243",
 	}}
 	got, err := ParsePairing(p.Link())
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"/ip4/192.168.0.7/tcp/4243", "/ip6/2001:db8::1/udp/4243/quic-v1"}
+	want := []string{"192.168.0.7:4243", "[2001:db8::1]:4243"}
 	if got.ID != p.ID || got.Name != p.Name || got.Token != p.Token || !slices.Equal(got.Addrs, want) {
 		t.Fatalf("read back %+v from %s", got, p.Link())
 	}
-	for _, bad := range []string{"", "https://pair?id=x", "mako://pair?n=x&t=y&a=/ip4/1.2.3.4/tcp/1"} {
+	// Overlay-only pairing code (no &a= hints) must parse cleanly.
+	overlayOnly := Pairing{ID: id, Name: "mobile", Token: NewPairToken()}
+	gotOverlay, err := ParsePairing(overlayOnly.Link())
+	if err != nil || gotOverlay.ID != id || len(gotOverlay.Addrs) != 0 {
+		t.Fatalf("overlay-only pairing parse: %+v err=%v", gotOverlay, err)
+	}
+	for _, bad := range []string{"", "https://pair?id=x", "mako://pair?n=x&t=y&a=1.2.3.4:1", "mako://pair?id=notab32&t=y"} {
 		if _, err := ParsePairing(bad); err == nil {
 			t.Errorf("%q read as a pairing code", bad)
 		}
@@ -430,16 +507,16 @@ func TestATrustStateGoesWithItsLink(t *testing.T) {
 	p := newHost(t).ID()
 
 	tr.mu.Lock()
-	old := tr.state(p)
+	old := tr.state(p, nil)
 	tr.mu.Unlock()
-	tr.forget(p)
+	tr.forget(p, nil)
 	select {
 	case <-old.done:
 	default:
 		t.Fatal("an introduction of a link gone still pending")
 	}
-	tr.settle(p, old, 0, errors.New("stream reset"))
-	tr.settle(p, old, 0, nil)
+	tr.settle(p, nil, old, 0, errors.New("stream reset"))
+	tr.settle(p, nil, old, 0, nil)
 	tr.mu.Lock()
 	left := tr.peers[p] != nil
 	tr.mu.Unlock()
@@ -448,14 +525,14 @@ func TestATrustStateGoesWithItsLink(t *testing.T) {
 	}
 
 	tr.mu.Lock()
-	st := tr.state(p)
+	st := tr.state(p, nil)
 	st.peer = Peer{ID: p, Trusts: true}
 	tr.mu.Unlock()
-	tr.settle(p, st, 0, errors.New("timed out"))
+	tr.settle(p, nil, st, 0, errors.New("timed out"))
 	if tr.trusts(p) {
 		t.Fatal("trusted after a failed introduction")
 	}
-	tr.settle(p, st, 0, nil)
+	tr.settle(p, nil, st, 0, nil)
 	if !tr.trusts(p) {
 		t.Fatal("a later introduction did not clear the failure")
 	}
@@ -467,8 +544,6 @@ func TestReconsiderDuringInFlightIntroduction(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	// Connect b -> a and immediately add mutual trust keys while the initial
-	// introduction may still be in flight.
 	if err := b.Ensure(ctx, a.ID().String(), a.Addrs()); err != nil {
 		t.Fatal(err)
 	}
@@ -500,24 +575,20 @@ func TestStaleVerdictDoesNotOverwriteNewerGeneration(t *testing.T) {
 	p := newHost(t).ID()
 
 	tr.mu.Lock()
-	st := tr.state(p)
+	st := tr.state(p, nil)
 	tr.mu.Unlock()
 
-	// Newer remote generation arrives before an older in-flight introduction.
-	tr.applyExchange(p, st, 0, 1, Peer{ID: p, Node: "srv", Name: "server", Trusts: false, TrustedBy: true})
-	tr.applyExchange(p, st, 0, 0, Peer{ID: p, Node: "srv", Name: "server", Trusts: false, TrustedBy: false})
-	tr.settle(p, st, 0, nil)
+	tr.applyExchange(p, nil, st, 0, 1, 0, Peer{ID: p, Node: "srv", Name: "server", Trusts: false, TrustedBy: true})
+	tr.applyExchange(p, nil, st, 0, 0, 0, Peer{ID: p, Node: "srv", Name: "server", Trusts: false, TrustedBy: false})
+	tr.settle(p, nil, st, 0, nil)
 	got, ok := tr.get(p)
 	if !ok || !got.TrustedBy {
 		t.Fatalf("stale remote verdict overwrote newer generation: %+v %v", got, ok)
 	}
 
-	// Local reconsider advances localGen independently of remoteGen: a newer
-	// remote verdict with an older localGen still updates TrustedBy without
-	// reverting Trusts, and an older local update cannot overwrite a newer one.
 	tr.updateLocal(p, st, 2, true)
 	tr.updateLocal(p, st, 1, false)
-	tr.applyExchange(p, st, 1, 2, Peer{ID: p, Node: "srv", Name: "server", Trusts: false, TrustedBy: false})
+	tr.applyExchange(p, nil, st, 1, 2, 0, Peer{ID: p, Node: "srv", Name: "server", Trusts: false, TrustedBy: false})
 	got, ok = tr.get(p)
 	if !ok || !got.Trusts || got.TrustedBy {
 		t.Fatalf("independent local/remote generations not preserved: %+v %v", got, ok)
@@ -542,12 +613,13 @@ func TestHostCloseClosesOwnerOnce(t *testing.T) {
 	}
 	owner := &closeableSigner{Signer: base}
 	h, err := New(context.Background(), Config{
-		Dir:   t.TempDir(),
-		Host:  "127.0.0.1",
-		NoNAT: true,
-		Node:  "n",
-		Name:  "n",
-		Owner: owner,
+		Dir:     t.TempDir(),
+		Host:    "127.0.0.1",
+		NoNAT:   true,
+		LANOnly: true,
+		Node:    "n",
+		Name:    "n",
+		Owner:   owner,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -561,4 +633,248 @@ func TestHostCloseClosesOwnerOnce(t *testing.T) {
 	if got := owner.closes.Load(); got != 1 {
 		t.Fatalf("owner.Close() called %d times, want 1", got)
 	}
+}
+
+func TestLightParticipationTransitLimits(t *testing.T) {
+	ident, err := ivnp.GenerateIdentity()
+	if err != nil {
+		t.Fatalf("GenerateIdentity: %v", err)
+	}
+
+	tests := []struct {
+		name          string
+		participation string
+		mobile        bool
+		wantPart      ivnp.Participation
+		wantLimits    ivnp.TransitLimits
+	}{
+		{
+			name:          "desktop_light",
+			participation: "light",
+			wantPart:      ivnp.ParticipationLight,
+			wantLimits: ivnp.TransitLimits{
+				MaxTunnels:         lightMaxTransitTunnels,
+				MaxBandwidthBytesS: lightMaxTransitBandwidthBytesS,
+			},
+		},
+		{
+			name:          "desktop_warm",
+			participation: "warm",
+			wantPart:      ivnp.ParticipationWarm,
+		},
+		{
+			name:          "desktop_contributor",
+			participation: "contributor",
+			wantPart:      ivnp.ParticipationContributor,
+		},
+		{
+			name:          "desktop_off",
+			participation: "off",
+			wantPart:      ivnp.ParticipationOnDemand,
+		},
+		{
+			name:          "mobile_ignores_light",
+			participation: "light",
+			mobile:        true,
+			wantPart:      ivnp.ParticipationClient,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &Host{
+				log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+				cfg: Config{
+					Dir:            t.TempDir(),
+					LAN:            false,
+					I2PFallback:    true,
+					ExplicitListen: !tc.mobile,
+					Host:           "127.0.0.1",
+					Port:           0,
+					Participation:  tc.participation,
+					Mobile:         tc.mobile,
+					NoNAT:          true,
+				},
+			}
+			var cleanups []func()
+			t.Cleanup(func() {
+				for _, fn := range cleanups {
+					fn()
+				}
+			})
+			rCfg, _, err := h.buildRouterAndDestConfig(ident, &cleanups)
+			if err != nil {
+				t.Fatalf("buildRouterAndDestConfig: %v", err)
+			}
+			seen := 0
+			for _, nc := range rCfg.Networks {
+				if nc.Name != ivnp.NetworkNameIVNP && nc.Name != "i2p" {
+					continue
+				}
+				seen++
+				if nc.Participation != tc.wantPart {
+					t.Errorf("%s Participation = %v, want %v", nc.Name, nc.Participation, tc.wantPart)
+				}
+				if nc.TransitLimits != tc.wantLimits {
+					t.Errorf("%s TransitLimits = %+v, want %+v", nc.Name, nc.TransitLimits, tc.wantLimits)
+				}
+			}
+			if seen != 2 {
+				t.Fatalf("checked %d overlay networks, want 2", seen)
+			}
+		})
+	}
+}
+
+// Closing the control stream must immediately cut active inbound /mako/3
+// request streams so a peer cannot keep streams alive after dropping control.
+func TestControlCloseCutsActiveInboundStreams(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	server, laptop := newHost(t), newHost(t)
+	echo(server)
+	letIn(t, server, laptop)
+
+	s, err := laptop.Open(ctx, server.ID().String(), server.Addrs())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	buf := make([]byte, 4)
+	if _, err := s.Write([]byte("ping")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(s, buf); err != nil {
+		t.Fatal(err)
+	}
+
+	// Laptop abruptly closes its control stream; server must tear down laptop's
+	// active inbound /mako/3 stream too.
+	if sess := laptop.getControl(server.ID()); sess != nil {
+		sess.close()
+	} else {
+		t.Fatal("laptop has no active control session to server")
+	}
+
+	_ = s.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := s.Read(buf); !errors.Is(err, ErrReset) {
+		t.Fatalf("stream after control close read %v, want ErrReset", err)
+	}
+}
+
+// Simultaneous outbound dials between two mutually trusted peers resolve
+// cleanly onto a single winning control session and serve request streams.
+func TestSimultaneousDialTieBreaking(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	a, b := newHost(t), newHost(t)
+	echo(a)
+	echo(b)
+	letIn(t, a, b)
+	letIn(t, b, a)
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		errs <- a.Ensure(ctx, b.ID().String(), b.Addrs())
+	}()
+	go func() {
+		defer wg.Done()
+		errs <- b.Ensure(ctx, a.ID().String(), a.Addrs())
+	}()
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("simultaneous Ensure: %v", err)
+		}
+	}
+	if err := roundTrip(ctx, a, b, b.Addrs()); err != nil {
+		t.Fatalf("a to b after simultaneous dial: %v", err)
+	}
+	if err := roundTrip(ctx, b, a, a.Addrs()); err != nil {
+		t.Fatalf("b to a after simultaneous dial: %v", err)
+	}
+}
+
+// Explicit IPv6 wildcard listen must not assign IPv4 advertised addresses or
+// hijack VTLS FallbackAddr on a public explicit listen; mobile clients must
+// stay outbound-only with bounded transport session caps.
+func TestMobileAndExplicitListenRouterConfig(t *testing.T) {
+	ident, err := ivnp.GenerateIdentity()
+	if err != nil {
+		t.Fatalf("GenerateIdentity: %v", err)
+	}
+
+	t.Run("explicit_ipv6_wildcard_preserves_vtls_camouflage", func(t *testing.T) {
+		h := &Host{
+			log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+			cfg: Config{
+				Dir:            t.TempDir(),
+				LAN:            true,
+				ExplicitListen: true,
+				Host:           "::",
+				Port:           4243,
+				Participation:  "light",
+				NoNAT:          true,
+			},
+		}
+		var cleanups []func()
+		t.Cleanup(func() {
+			for _, fn := range cleanups {
+				fn()
+			}
+		})
+		rCfg, _, err := h.buildRouterAndDestConfig(ident, &cleanups)
+		if err != nil {
+			t.Fatalf("buildRouterAndDestConfig: %v", err)
+		}
+		for _, nc := range rCfg.Networks {
+			if nc.Name != lanNetworkName {
+				continue
+			}
+			if nc.NTCP2.Advertised.IsValid() && nc.NTCP2.Advertised.Addr().Is4() {
+				t.Fatalf("IPv6 wildcard bind assigned IPv4 advertised addr %s", nc.NTCP2.Advertised)
+			}
+			if nc.VTLS.FallbackAddr != "" {
+				t.Fatalf("explicit public listen overrode VTLS FallbackAddr=%q", nc.VTLS.FallbackAddr)
+			}
+		}
+	})
+
+	t.Run("mobile_caps_sessions_and_outbound_only", func(t *testing.T) {
+		h := &Host{
+			log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+			cfg: Config{
+				Dir:         t.TempDir(),
+				LAN:         true,
+				I2PFallback: true,
+				Mobile:      true,
+				NoNAT:       true,
+			},
+		}
+		var cleanups []func()
+		t.Cleanup(func() {
+			for _, fn := range cleanups {
+				fn()
+			}
+		})
+		rCfg, _, err := h.buildRouterAndDestConfig(ident, &cleanups)
+		if err != nil {
+			t.Fatalf("buildRouterAndDestConfig: %v", err)
+		}
+		for _, nc := range rCfg.Networks {
+			if nc.Name != ivnp.NetworkNameIVNP && nc.Name != "i2p" {
+				continue
+			}
+			if !nc.NTCP2.OutboundOnly || nc.NTCP2.MaxSessions != 16 {
+				t.Errorf("%s NTCP2 OutboundOnly=%v MaxSessions=%d, want true / 16", nc.Name, nc.NTCP2.OutboundOnly, nc.NTCP2.MaxSessions)
+			}
+			if !nc.SSU2.OutboundOnly || nc.SSU2.MaxSessions != 16 {
+				t.Errorf("%s SSU2 OutboundOnly=%v MaxSessions=%d, want true / 16", nc.Name, nc.SSU2.OutboundOnly, nc.SSU2.MaxSessions)
+			}
+		}
+	})
 }

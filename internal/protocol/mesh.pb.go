@@ -147,8 +147,8 @@ type Node struct {
 	Features []string               `protobuf:"bytes,9,rep,name=features,proto3" json:"features,omitempty"`   // protocol extensions it speaks
 	Agents   []*AgentInfo           `protobuf:"bytes,10,rep,name=agents,proto3" json:"agents,omitempty"`      // what it can launch
 	Revision int64                  `protobuf:"varint,11,opt,name=revision,proto3" json:"revision,omitempty"` // protocol.Revision of its build
-	// peer_id is its libp2p identity, and multiaddrs where it listens for
-	// libp2p, relayed addresses included; empty from a daemon without it.
+	// peer_id is its IVNP destination identity (<52>.b32.i2p), and multiaddrs
+	// holds local host:port hints; empty from a daemon without P2P.
 	PeerId     string   `protobuf:"bytes,12,opt,name=peer_id,json=peerId,proto3" json:"peer_id,omitempty"`
 	Multiaddrs []string `protobuf:"bytes,13,rep,name=multiaddrs,proto3" json:"multiaddrs,omitempty"`
 	// How the daemon answering stands with this node, which only that
@@ -168,10 +168,10 @@ type Node struct {
 	// when hops is more than 1. 0 and empty for a node it cannot reach.
 	Hops uint32 `protobuf:"varint,18,opt,name=hops,proto3" json:"hops,omitempty"`
 	Via  string `protobuf:"bytes,19,opt,name=via,proto3" json:"via,omitempty"`
-	// How the daemon answering stands linked to the node over libp2p: "up";
+	// How the daemon answering stands linked to the node over IVNP: "up";
 	// "linking" while it tries; "down" while it waits to try again, at
 	// relink_at, link_error saying why the last try failed. Empty for
-	// itself, a node without a libp2p identity, and a daemon too old to say.
+	// itself, a node without an IVNP identity, and a daemon too old to say.
 	Link      string                 `protobuf:"bytes,20,opt,name=link,proto3" json:"link,omitempty"`
 	LinkError string                 `protobuf:"bytes,21,opt,name=link_error,json=linkError,proto3" json:"link_error,omitempty"`
 	RelinkAt  *timestamppb.Timestamp `protobuf:"bytes,22,opt,name=relink_at,json=relinkAt,proto3" json:"relink_at,omitempty"`

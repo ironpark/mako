@@ -484,7 +484,7 @@ message RunCommandResponse {}
 
 // DbService gives a plugin sandboxed SQLite databases (per scope) and optional
 // CRDT-replicated synced tables shared across paired Mako nodes over the
-// daemon's libp2p mesh.
+// daemon's IVNP mesh.
 service DbService {
   // Query runs a single read-only SQL statement (SELECT / WITH / EXPLAIN).
   rpc Query(QueryRequest) returns (QueryResponse) {

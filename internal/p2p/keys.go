@@ -15,15 +15,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/libp2p/go-libp2p/core/crypto"
-	"github.com/libp2p/go-libp2p/core/peer"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
+	"gosuda.org/ivnp"
+
+	"github.com/ironpark/mako/pkg/fsutil"
 )
 
 // Who a host lets in is a matter of keys, written as OpenSSH writes them.
-// Every host has a key of its own, the one its peer ID names, and may be
-// vouched for by an SSH key of its owner's: a certificate, signed with
+// Every host has a key of its own, bound to its IVNP destination identity, and
+// may be vouched for by an SSH key of its owner's: a certificate, signed with
 // that key, that the peer ID is the owner's for a while. A host lets in a
 // peer whose own key, or whose owner's, is in its authorized_keys file, or
 // whose owner's key is in the user's own ~/.ssh/authorized_keys, or whose
@@ -32,6 +33,34 @@ import (
 // AuthorizedKeysFile holds the keys a host lets in, in its configuration
 // directory, in the format of OpenSSH's authorized_keys.
 const AuthorizedKeysFile = "authorized_keys"
+
+// keyFile holds the host's IVNP destination identity in the configuration directory.
+const keyFile = "ivnp.key"
+
+// PeerID is a node's canonical IVNP destination address (<52 base32 chars>.b32.i2p).
+type PeerID string
+
+// String returns the canonical lowercase .b32.i2p address.
+func (id PeerID) String() string { return string(id) }
+
+// ParsePeerID validates raw as a canonical IVNP .b32.i2p peer identity.
+func ParsePeerID(raw string) (PeerID, error) {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if !strings.HasSuffix(s, ".b32.i2p") || len(s) != 52+len(".b32.i2p") {
+		return "", fmt.Errorf("p2p: invalid IVNP peer ID %q", raw)
+	}
+	if _, err := ivnp.ParseAddr(s + ":0"); err != nil {
+		return "", fmt.Errorf("p2p: invalid IVNP peer ID %q: %w", raw, err)
+	}
+	return PeerID(s), nil
+}
+
+// IsLegacyMultiaddr reports whether raw looks like a retired libp2p multiaddr
+// entry (for example "/ip4/.../p2p/12D3KooW...").
+func IsLegacyMultiaddr(raw string) bool {
+	s := strings.TrimSpace(raw)
+	return strings.HasPrefix(s, "/") || strings.Contains(s, "/p2p/")
+}
 
 // Keys are the keys a host lets in, read again from their file when it
 // changes.
@@ -99,14 +128,32 @@ func (k *Keys) reload() bool {
 // whether it did. k.mu is held.
 func (k *Keys) read() bool {
 	var stamp fileStamp
-	if info, err := os.Stat(k.path); err == nil {
+	info, statErr := os.Stat(k.path)
+	if statErr == nil {
 		stamp = fileStamp{info.ModTime(), info.Size()}
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		// Retain existing keys on transient stat errors (e.g., Windows lock/AV).
+		if k.loaded {
+			return false
+		}
+		return false
 	}
 	if k.loaded && stamp == k.stat {
 		return false
 	}
+	var data []byte
+	if statErr == nil {
+		var readErr error
+		data, readErr = os.ReadFile(k.path)
+		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+			// Retain previous keys and stamp so a transient read error cannot revoke peers.
+			return false
+		}
+		if errors.Is(readErr, os.ErrNotExist) {
+			stamp = fileStamp{}
+		}
+	}
 	k.loaded, k.stat = true, stamp
-	data, _ := os.ReadFile(k.path)
 	k.keys = parseAuthorizedKeys(data, k.readOnly)
 	k.set = make(map[string]bool, len(k.keys))
 	for _, a := range k.keys {
@@ -242,10 +289,13 @@ func (k *Keys) Remove(fingerprint string) (bool, error) {
 		}
 		out.WriteString(line + "\n")
 	}
+	if err := sc.Err(); err != nil {
+		return false, err
+	}
 	if !found {
 		return false, nil
 	}
-	err = os.WriteFile(k.path, out.Bytes(), 0o600)
+	err = fsutil.Write(k.path, out.Bytes())
 	k.loaded = false
 	k.read()
 	return true, err
@@ -261,26 +311,56 @@ func ParseKey(line string) (ssh.PublicKey, string, error) {
 	return key, comment, nil
 }
 
-// PeerKey is the key a peer ID names, as SSH writes it.
-func PeerKey(id peer.ID) (ssh.PublicKey, error) {
-	pub, err := id.ExtractPublicKey()
-	if err != nil {
-		return nil, err
+// ed25519SSHKey converts an Ed25519 signing public key into SSH wire format.
+func ed25519SSHKey(pub ed25519.PublicKey) (ssh.PublicKey, error) {
+	if len(pub) != ed25519.PublicKeySize {
+		return nil, fmt.Errorf("p2p: invalid Ed25519 public key length %d", len(pub))
 	}
-	return sshKey(pub)
+	return ssh.NewPublicKey(pub)
 }
 
-// sshKey is a libp2p public key as SSH writes it; only Ed25519 keys, which
-// mako's hosts have, are.
-func sshKey(pub crypto.PubKey) (ssh.PublicKey, error) {
-	if pub.Type() != crypto.Ed25519 {
-		return nil, fmt.Errorf("p2p: a %s key, not Ed25519", pub.Type())
-	}
-	raw, err := pub.Raw()
+// destinationSSHKey extracts an Ed25519 SSH public key from raw IVNP destination bytes.
+func destinationSSHKey(raw []byte) (ssh.PublicKey, error) {
+	pub, err := ivnp.ParseDestinationPublicKey(raw)
 	if err != nil {
 		return nil, err
 	}
-	return ssh.NewPublicKey(ed25519.PublicKey(raw))
+	return ed25519SSHKey(pub)
+}
+
+// loadOrCreateIdentity reads MAKO_HOME/ivnp.key or generates and persists a
+// fresh Proposal 144 IVNP identity when absent. An empty dir creates an
+// ephemeral in-memory identity.
+func loadOrCreateIdentity(dir string) (*ivnp.Identity, error) {
+	if dir == "" {
+		return ivnp.GenerateIdentity()
+	}
+	path := filepath.Join(dir, keyFile)
+	if data, err := os.ReadFile(path); err == nil {
+		defer clear(data)
+		return ivnp.ImportIdentity(data)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	id, err := ivnp.GenerateIdentity()
+	if err != nil {
+		return nil, err
+	}
+	exported, err := ivnp.ExportIdentity(id)
+	if err != nil {
+		id.ReleaseSensitive()
+		return nil, err
+	}
+	defer clear(exported)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		id.ReleaseSensitive()
+		return nil, err
+	}
+	if err := fsutil.Write(path, exported); err != nil {
+		id.ReleaseSensitive()
+		return nil, err
+	}
+	return id, nil
 }
 
 // Cert is an owner's word that a peer ID is theirs until Expires: the
@@ -298,12 +378,12 @@ const (
 	certRenew = 7 * 24 * time.Hour
 )
 
-func certData(id peer.ID, expires int64) []byte {
+func certData(id PeerID, expires int64) []byte {
 	return []byte("mako-node-cert/1\x00" + id.String() + "\x00" + strconv.FormatInt(expires, 10))
 }
 
 // SignCert vouches for id with signer, for certLife.
-func SignCert(signer ssh.Signer, id peer.ID) (*Cert, error) {
+func SignCert(signer ssh.Signer, id PeerID) (*Cert, error) {
 	expires := time.Now().Add(certLife).Unix()
 	sig, err := signer.Sign(rand.Reader, certData(id, expires))
 	if err != nil {
@@ -314,7 +394,7 @@ func SignCert(signer ssh.Signer, id peer.ID) (*Cert, error) {
 
 // Verify returns the owner who vouches for id, if the certificate is
 // theirs, for id, and still holds.
-func (c *Cert) Verify(id peer.ID) (ssh.PublicKey, error) {
+func (c *Cert) Verify(id PeerID) (ssh.PublicKey, error) {
 	if c == nil {
 		return nil, errors.New("p2p: no certificate")
 	}
@@ -377,6 +457,7 @@ func LoadSigner(pubPath string) (ssh.Signer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s is not in the SSH agent, and its private key cannot be read: %w", pubPath, err)
 	}
+	defer clear(priv)
 	signer, err := ssh.ParsePrivateKey(priv)
 	if err != nil {
 		if _, ok := errors.AsType[*ssh.PassphraseMissingError](err); ok {

@@ -802,7 +802,7 @@ func sshHostsSection(m *model) ggui.Widget {
 		if len(hosts) == 0 {
 			return card(row(
 				T("No SSH hosts configured yet."),
-				T("Add a remote server over SSH to run agents, browse files, inspect git diffs, and forward ports without configuring libp2p."),
+				T("Add a remote server over SSH to run agents, browse files, inspect git diffs, and forward ports without configuring IVNP."),
 				ui.Button(T("Add SSH host…"), func() { m.openAddSSHHost(nil) }).Outline(),
 			))
 		}

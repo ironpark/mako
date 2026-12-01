@@ -20,7 +20,7 @@ func (d *Daemon) hello() *protocol.Hello {
 	}
 }
 
-// peerStream opens a hailed stream for node over libp2p, which holds the
+// peerStream opens a hailed stream for node over IVNP, which holds the
 // other end to its identity there: to the node, or, when it does not let
 // this one in, to the peer this daemon reaches it through, which passes
 // on a request addressed to the node. A daemon serves one addressed to
@@ -43,7 +43,7 @@ func (d *Daemon) peerStream(ctx context.Context, node *protocol.Node) (*transpor
 		}
 	}
 	if to.GetPeerId() == "" || d.p2p == nil {
-		return nil, fmt.Errorf("%s cannot be reached: it is not linked over libp2p", node.GetName())
+		return nil, fmt.Errorf("%s cannot be reached: it is not linked over IVNP", node.GetName())
 	}
 	s, err := d.p2p.Open(ctx, to.GetPeerId(), to.GetMultiaddrs())
 	if errors.Is(err, p2p.ErrNotTrusted) {

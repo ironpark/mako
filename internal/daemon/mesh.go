@@ -7,10 +7,10 @@ import (
 	"maps"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
-	"github.com/libp2p/go-libp2p/core/network"
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -22,7 +22,7 @@ import (
 	"github.com/ironpark/mako/pkg/fsutil"
 )
 
-// The mesh over libp2p. Daemons link to every peer they know of, and on
+// The mesh over IVNP. Daemons link to every peer they know of, and on
 // each link introduce themselves and say whether they let the other in
 // (see internal/p2p). Trust runs one way: a daemon serves the requests of
 // the peers it lets in, and asks things only of the peers that let it in.
@@ -39,12 +39,29 @@ const (
 	stateFresh = 4 * stateEvery
 )
 
-// startP2P starts the libp2p host and serves the mako protocol on it.
+// startP2P starts the IVNP host and serves the mako protocol on it.
 func (d *Daemon) startP2P(ctx context.Context, dir string) error {
 	cfg := d.config()
 	host, port, err := cfg.P2P.HostPort()
 	if err != nil {
 		return err
+	}
+	if len(cfg.P2P.Relays) > 0 {
+		d.log.Warn("ignoring legacy p2p.relays entries; IVNP manages overlay routing automatically", "count", len(cfg.P2P.Relays))
+	}
+	if rawPart := strings.TrimSpace(cfg.P2P.Participation); rawPart != "" {
+		if _, ok := config.NormalizeParticipation(rawPart); !ok {
+			d.log.Warn("unknown p2p.participation value; defaulting to light", "value", rawPart)
+		}
+	}
+	legacyPeers := 0
+	for _, peerAddr := range cfg.Peers {
+		if p2p.IsLegacyMultiaddr(peerAddr) {
+			legacyPeers++
+		}
+	}
+	if legacyPeers > 0 {
+		d.log.Warn("ignoring legacy /p2p/ peer entries; replace with .b32.i2p or host:port addresses", "count", legacyPeers)
 	}
 	var owner ssh.Signer
 	if cfg.SSHKey != "" {
@@ -56,14 +73,19 @@ func (d *Daemon) startP2P(ctx context.Context, dir string) error {
 		Dir:               dir,
 		Host:              host,
 		Port:              port,
+		ExplicitListen:    strings.TrimSpace(cfg.P2P.Listen) != "",
 		Node:              cfg.NodeID,
 		Name:              cfg.Name,
 		Owner:             owner,
 		SSHAuthorizedKeys: fsutil.ExpandHome("~/.ssh/authorized_keys"), // a key that logs in here by SSH vouches
 		OnPeer:            d.onPeer,
 		OnDrop:            d.onDrop,
-		Relays:            cfg.P2P.Relays,
-		RelayService:      cfg.P2P.Relay,
+		LAN:               cfg.P2P.LANEnabled(),
+		I2PFallback:       cfg.P2P.I2PFallbackEnabled(),
+		RelayedOnly:       cfg.P2P.RelayedOnly,
+		Participation:     cfg.P2P.EffectiveParticipation(),
+		Mobile:            d.mobile,
+		LANOnly:           d.lanOnly,
 		UserAgent:         "mako/" + config.Version,
 		NoNAT:             host != "" && net.ParseIP(host).IsLoopback(),
 		Log:               d.log,
@@ -76,18 +98,18 @@ func (d *Daemon) startP2P(ctx context.Context, dir string) error {
 	}
 	d.p2p = h
 	d.keyPrint, d.ownerPrint = fingerprint(h.Key()), fingerprint(h.Owner())
-	h.HandleStreams(func(s network.Stream) {
+	h.HandleStreams(func(s *p2p.Stream) {
 		defer s.Close()
 		// What a peer asks is its: a session host binds a front-end to the
 		// peer that passes its requests on.
-		ctx := withPeer(ctx, s.Conn().RemotePeer().String())
+		ctx := withPeer(ctx, s.RemotePeer().String())
 		if err := d.serveStream(ctx, transport.NewPeerStream(s), true); err != nil && !isClosed(err) {
 			d.log.Debug("peer stream ended", "err", err)
 		}
 	})
 	h.HandleState(d.takeState)
 	h.HandleAccess(d.takeAccessRequest)
-	d.log.Info("libp2p listening", "peer", h.ID().String(), "addrs", h.Addrs(), "key", d.keyPrint)
+	d.log.Info("IVNP listening", "peer", h.ID().String(), "addrs", h.Addrs(), "key", d.keyPrint)
 	return nil
 }
 
@@ -105,8 +127,8 @@ func (d *Daemon) multiaddrs() []string {
 	return d.p2p.Addrs()
 }
 
-// addr is where this daemon is on libp2p, as host and TCP port, for
-// people to read; "" without libp2p.
+// addr is where this daemon is on IVNP, as host and TCP port, for
+// people to read; "" without a local listener.
 func (d *Daemon) addr() string {
 	if d.p2p == nil {
 		return ""
@@ -114,7 +136,7 @@ func (d *Daemon) addr() string {
 	return d.p2p.HostPort()
 }
 
-// linkedPeer is how this daemon stands with node on libp2p, if they are
+// linkedPeer is how this daemon stands with node on IVNP, if they are
 // linked.
 func (d *Daemon) linkedPeer(node *protocol.Node) (p2p.Peer, bool) {
 	if d.p2p == nil || node.GetPeerId() == "" {
@@ -183,8 +205,8 @@ func (d *Daemon) onPeer(p p2p.Peer) {
 	if p.OS != "" {
 		node.Os, node.Arch = p.OS, p.Arch
 	}
-	if len(node.GetMultiaddrs()) == 0 && p.Addr != nil {
-		node.Multiaddrs = []string{p.Addr.String()}
+	if len(node.GetMultiaddrs()) == 0 && p.Addr != "" && p.Addr != p.ID.String() && strings.Contains(p.Addr, ":") {
+		node.Multiaddrs = []string{p.Addr}
 	}
 	d.peers.upsert(node)
 	if p.Trusts {
@@ -221,7 +243,7 @@ func relinkWait(fails int) time.Duration {
 	return min(relinkFirst<<min(max(fails-1, 0), 5), relinkAfter)
 }
 
-// link connects to node over libp2p, if it has an identity there and is
+// link connects to node over IVNP, if it has an identity there and is
 // not linked already. One attempt at a time goes to a peer, and one that
 // failed waits, longer each time.
 func (d *Daemon) link(node *protocol.Node) {
@@ -263,7 +285,7 @@ func (d *Daemon) link(node *protocol.Node) {
 			try.fails++
 			try.err = err.Error()
 			try.next = time.Now().Add(relinkWait(try.fails))
-			d.log.Debug("libp2p link failed", "node", node.GetName(), "err", err, "fails", try.fails)
+			d.log.Debug("IVNP link failed", "node", node.GetName(), "err", err, "fails", try.fails)
 		}
 		d.mu.Unlock()
 		d.changes.fire(true, false)
@@ -341,7 +363,7 @@ func (d *Daemon) state() *protocol.NodeState {
 }
 
 // watchState sends this daemon's state to its peers, and tells watching
-// front-ends when its own sessions change. Without libp2p it does the
+// front-ends when its own sessions change. Without IVNP it does the
 // latter alone, and nothing while no one watches.
 func (d *Daemon) watchState(ctx context.Context) {
 	defer d.stateSenders.closeAndWait()

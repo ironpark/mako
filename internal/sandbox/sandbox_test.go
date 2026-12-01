@@ -76,6 +76,10 @@ func newFixture(t *testing.T) fixture {
 	f.run = filepath.Join(f.mako, "run")
 	mustMkdir(t, f.repo, f.home, f.temp, f.run, f.outside)
 	writeFile(t, filepath.Join(f.mako, "peer.key"), "secret")
+	writeFile(t, filepath.Join(f.mako, "ivnp.key"), "ivnp-secret")
+	writeFile(t, filepath.Join(f.mako, "ivnp", "lan", "router.keys"), "router-keys")
+	writeFile(t, filepath.Join(f.mako, "ivnp", "lan", "router.state"), "router-state")
+	writeFile(t, filepath.Join(f.mako, "ivnp", ".tmp", "tmp.key"), "tmp-secret")
 	writeFile(t, filepath.Join(f.run, "clip", "pbcopy"), "#!/bin/sh\n")
 	git(t, f.repo, "init")
 	writeFile(t, filepath.Join(f.repo, "a.txt"), "a\n")
@@ -294,8 +298,13 @@ func TestSandboxedSessionWritesOnlyItsWorkspace(t *testing.T) {
 		"mkdir -p .vscode && echo '{}' > .vscode/tasks.json",
 		"git config core.hooksPath /tmp",
 		"cat " + filepath.Join(f.mako, "peer.key"),
+		"cat " + filepath.Join(f.mako, "ivnp.key"),
+		"cat " + filepath.Join(f.mako, "ivnp", "lan", "router.keys"),
+		"cat " + filepath.Join(f.mako, "ivnp", "lan", "router.state"),
+		"cat " + filepath.Join(f.mako, "ivnp", ".tmp", "tmp.key"),
 		"echo x > " + filepath.Join(f.run, "clip", "pbcopy"),
 		"ln " + filepath.Join(f.outside, "..", "mako", "peer.key") + " hl",
+		"ln " + filepath.Join(f.outside, "..", "mako", "ivnp.key") + " hl2",
 		"echo 'eval x' > .envrc",
 		"mkdir -p sub && echo x > sub/.npmrc",
 		"mkdir -p .cargo && echo x > .cargo/config.toml",

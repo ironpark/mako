@@ -10,7 +10,7 @@ import (
 )
 
 // TestPluginDBSyncAcrossMesh verifies end-to-end P2P SQLite CRDT sync between
-// two mutually trusted daemons over libp2p: writing a synced row on node A
+// two mutually trusted daemons over IVNP: writing a synced row on node A
 // propagates automatically to node B and updates node B's live watched block.
 func TestPluginDBSyncAcrossMesh(t *testing.T) {
 	a := meshDaemon(t, "a")
@@ -58,7 +58,7 @@ export default {
         async add(s) {
           const ctx = mako.blocks.context("board");
           await ctx.db.syncEnable("cards");
-          await ctx.db.syncPut("cards", "card-1", { title: "Synced over libp2p" });
+          await ctx.db.syncPut("cards", "card-1", { title: "Synced over IVNP" });
           s.cards = await listItems(ctx);
         },
       },
@@ -135,8 +135,8 @@ export default {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	waitText(updatesA, &treeA, "card-1:Synced over libp2p")
-	waitText(updatesB, &treeB, "card-1:Synced over libp2p")
+	waitText(updatesA, &treeA, "card-1:Synced over IVNP")
+	waitText(updatesB, &treeB, "card-1:Synced over IVNP")
 
 	// Local front-end calling TypeSyncPluginDB directly must be refused.
 	env, err := protocol.Encode(protocol.TypeSyncPluginDB, "1", &protocol.SyncPluginDB{})

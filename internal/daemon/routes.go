@@ -150,7 +150,7 @@ func hopsOf(ctx context.Context) uint32 {
 
 type peerKey struct{}
 
-// withPeer marks ctx as a request of the peer id, on libp2p.
+// withPeer marks ctx as a request of the peer id, on IVNP.
 func withPeer(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, peerKey{}, id)
 }

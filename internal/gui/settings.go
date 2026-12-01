@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -495,7 +496,7 @@ func saveBar(m *model) ggui.Widget {
 }
 
 // daemonSettings brings together how this node's daemon runs, how it presents
-// itself on the mesh (identity, listen address, libp2p), and how it discovers
+// itself on the mesh (identity, listen address, IVNP), and how it discovers
 // peers, plus the local daemon log.
 func daemonSettings(m *model) ggui.Widget {
 	mode := ui.ToggleGroup(ggui.Bind(
@@ -554,21 +555,52 @@ func daemonSettings(m *model) ggui.Widget {
 	)
 	network := section(T("Network"),
 		card(
-			row(T("Listen address"), T("Where other daemons reach this one over libp2p, as host:port. Empty is every interface on port 4243."),
+			row(T("Listen address"), T("Where other daemons reach this one over IVNP, as host:port. Empty binds LAN on port 4243 and uses a random overlay port."),
 				widget.Box(ui.TextField(hostField(m, func(d *hostDraft) *string { return &d.Listen })).Placeholder(":4243").Name(T("Listen address"))).Width(240)),
 		),
 	)
-	libp2p := section(T("libp2p"),
+	participationBinding := ggui.Bind(
+		func() float64 { return float64(m.Host.Get().Participation) },
+		func(v float64) {
+			idx := int(math.Round(v))
+			idx = max(0, min(len(participationLevels)-1, idx))
+			d := ggui.Peek(m.Host)
+			d.Participation = idx
+			m.Host.Set(d)
+		},
+	)
+	participationLabel := func(idx int) string {
+		switch idx {
+		case 0:
+			return T("Off")
+		case 2:
+			return T("Warm")
+		case 3:
+			return T("Contributor")
+		default:
+			return T("Light")
+		}
+	}
+	ivnpSection := section(T("P2P Network (IVNP)"),
 		card(
-			row(T("Link over libp2p"), T("Daemons link to each other over libp2p, through a relay from behind NAT, and let in those whose keys they have (Settings ▸ Access). Off, this node has no peers."),
-				ui.Switch(m.Host.Field(func(d *hostDraft) *bool { return &d.P2P }), "").Name(T("Link over libp2p"))),
-			row(T("Relay for the mesh"), T("For a node with a public address: the others reach each other through it when they cannot directly."),
-				ui.Switch(m.Host.Field(func(d *hostDraft) *bool { return &d.Relay }), "").Name(T("Relay for the mesh"))),
-			stackedRow(T("Relays"), T("The mesh's relay nodes, one per line, as each one's address below shows it."),
-				ui.TextField(hostField(m, func(d *hostDraft) *string { return &d.Relays })).Multiline().Lines(2).Name(T("Relays"))),
-			stackedRow(T("This node's addresses"), T("To list as another node's peer or relay."),
+			row(T("Link over IVNP"), T("Daemons link to each other over IVNP (LAN direct, IVNP overlay, and optional I2P fallback) and let in those whose keys they have (Settings ▸ Access). Off, this node has no peers."),
+				ui.Switch(m.Host.Field(func(d *hostDraft) *bool { return &d.P2P }), "").Name(T("Link over IVNP"))),
+			row(T("Network participation"), T("How much this node contributes to the IVNP and I2P overlays: Off (no transit), Light (bounded transit), Warm (transit), or Contributor (transit and floodfill)."),
+				widget.Row(
+					widget.Box(ui.Slider(participationBinding, 0, 3).Step(1).Name(T("Network participation"))).Width(150),
+					widget.Box(ggui.View(m.Host, func(d hostDraft) ggui.Widget {
+						return muted(widget.Text(participationLabel(d.Participation)).Size(12.5))
+					})).Width(84),
+				).Gap(10)),
+			row(T("Local LAN direct mode"), T("Connect directly to peers on the same local network or Tailscale without leaving the LAN."),
+				ui.Switch(m.Host.Field(func(d *hostDraft) *bool { return &d.LAN }), "").Name(T("Local LAN direct mode"))),
+			row(T("Public I2P fallback"), T("Use the public I2P network as an automatic fallback when LAN and IVNP overlay paths are unavailable."),
+				ui.Switch(m.Host.Field(func(d *hostDraft) *bool { return &d.I2PFallback }), "").Name(T("Public I2P fallback"))),
+			row(T("Relayed-only mode"), T("Always route overlay traffic through 1-hop IVNP tunnels and disable direct 0-hop paths and LAN roaming."),
+				ui.Switch(m.Host.Field(func(d *hostDraft) *bool { return &d.RelayedOnly }), "").Name(T("Relayed-only mode"))),
+			stackedRow(T("This node's addresses"), T("Share the .b32.i2p address or local host:port to add this node as a peer."),
 				ggui.View(m.Conn, func(c connState) ggui.Widget {
-					text := T("Not on libp2p")
+					text := T("Not on IVNP")
 					if addrs := c.Self.DialAddrs(); len(addrs) > 0 {
 						text = strings.Join(addrs, "\n")
 					}
@@ -588,7 +620,7 @@ func daemonSettings(m *model) ggui.Widget {
 					ui.TextField(hostField(m, func(d *hostDraft) *string { return &d.TailnetHosts })).Multiline().Lines(3).Name(T("Tailnet hosts"))),
 			),
 			card(
-				stackedRow(T("Peers"), T("Addresses always dialed, one per line: host, host:port, or a libp2p address ending in /p2p/ and its ID."),
+				stackedRow(T("Peers"), T("Addresses always dialed, one per line: an IVNP .b32.i2p address, host, or host:port."),
 					ui.TextField(hostField(m, func(d *hostDraft) *string { return &d.Peers })).Multiline().Lines(5).Name(T("Peers"))),
 			),
 		),
@@ -614,7 +646,7 @@ func daemonSettings(m *model) ggui.Widget {
 			section(T("Status"), card(status)),
 		),
 		twoColumns(
-			[]ggui.Widget{identity, network, libp2p},
+			[]ggui.Widget{identity, network, ivnpSection},
 			[]int{0, 1},
 			[]int{2},
 		),

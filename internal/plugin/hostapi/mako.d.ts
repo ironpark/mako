@@ -666,7 +666,7 @@ export interface CommandsApi {
 /**
  * DbService gives a plugin sandboxed SQLite databases (per scope) and optional
  * CRDT-replicated synced tables shared across paired Mako nodes over the
- * daemon's libp2p mesh.
+ * daemon's IVNP mesh.
  */
 export interface DbApi {
   /**

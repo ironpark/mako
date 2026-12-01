@@ -1,205 +1,1296 @@
-// Package p2p links mako daemons to each other over libp2p.
+// Package p2p links mako daemons to each other over IVNP.
 //
-// Each daemon is a libp2p host with an identity of its own, kept in its
-// configuration directory, and listens on QUIC and TCP. Peers reach each
-// other directly where they can, through a relay run by a mako node with
-// a public address where they cannot, and then try to punch through to a
-// direct connection. Who may ask what of whom is a matter of keys, and
-// runs one way (see trust.go): a host serves the mako protocol's streams,
-// and sends its state, to the peers it lets in.
+// Each daemon runs an embedded IVNP router and destination identity kept in
+// its configuration directory (ivnp.key). Peers reach each other directly on
+// the local LAN/Tailscale context ("lan") or globally over the IVNP overlay
+// ("ivnp_net") and optional public I2P fallback ("i2p"), seamlessly roaming
+// active streams between "lan" and "ivnp_net" inside a MigrationDomain. Who
+// may ask what of whom is a matter of keys, and runs one way (see trust.go):
+// a host serves the mako protocol's streams, and sends its state, to the peers
+// it lets in.
 package p2p
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
-	"github.com/ironpark/mako/internal/p2p/relayaddr"
-	"github.com/libp2p/go-libp2p"
-	"github.com/libp2p/go-libp2p/core/crypto"
-	"github.com/libp2p/go-libp2p/core/host"
-	"github.com/libp2p/go-libp2p/core/network"
-	"github.com/libp2p/go-libp2p/core/peer"
-	"github.com/libp2p/go-libp2p/core/protocol"
-	"github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/relay"
-	ma "github.com/multiformats/go-multiaddr"
-	manet "github.com/multiformats/go-multiaddr/net"
 	"golang.org/x/crypto/ssh"
+	"gosuda.org/ivnp"
 )
 
-// Protocol is the libp2p protocol the mako protocol's frames travel on,
-// one request stream to a libp2p stream, as on QUIC.
-const Protocol protocol.ID = "/mako/3"
-
-// stateProtocol carries a host's state to a peer, one message a stream,
-// and accessProtocol a host's asking a peer to let it in.
 const (
-	stateProtocol  protocol.ID = "/mako/state/3"
-	accessProtocol protocol.ID = "/mako/access/1"
+	// portMako carries Mako protocol request streams (/mako/3).
+	portMako = 4243
+	// portControl carries the persistent framed control stream (trust, state, access, keepalive).
+	portControl = 4244
+
+	// lanNetworkName and lanNetworkID identify Mako's local direct LAN network context.
+	lanNetworkName = "lan"
+	lanNetworkID   = 109
+
+	// migrationDomainName identifies the trust-boundary-safe roaming domain pairing lan and ivnp_net.
+	migrationDomainName = "device-mesh"
+
+	// trustTimeout bounds how long a host waits for another to introduce
+	// itself and for control-plane replies.
+	trustTimeout = 10 * time.Second
+
+	// controlKeepaliveInterval sends periodic pings on idle control streams
+	// so dropped peer links are detected promptly.
+	controlKeepaliveInterval = 15 * time.Second
+
+	// controlReadDeadline bounds how long a control stream may sit silent
+	// without any frame (including keepalive ping/pong) before being closed.
+	controlReadDeadline = 2*controlKeepaliveInterval + trustTimeout
+
+	// DoS bounds for unauthenticated control sessions.
+	maxPendingTrust              = 8
+	maxUnauthControlPeers        = 64
+	maxControlHandlersPerSession = 4
+
+	// lightMaxTransitTunnels and lightMaxTransitBandwidthBytesS size desktop
+	// "light" transit contribution so reachable desktops stay net-positive on
+	// ivnp_net (covering exploratory + client renewal overlap and mobile peers).
+	lightMaxTransitTunnels         = 32
+	lightMaxTransitBandwidthBytesS = 1 << 20 // 1 MiB/s
 )
 
-// keyFile holds the host's identity in the configuration directory.
-const keyFile = "peer.key"
+// Control frame kinds on portControl.
+const (
+	frameTrustIntro  byte = 1
+	frameTrustReply  byte = 2
+	frameTrustFinal  byte = 3
+	frameTrustReject byte = 4
+	frameState       byte = 5
+	frameAccessReq   byte = 6
+	frameAccessResp  byte = 7
+	framePing        byte = 8
+	framePong        byte = 9
+)
 
-// Config is how a host listens and whom it relies on.
+// ErrReset reports an abortively reset peer stream (for example after trust revocation).
+var ErrReset = ivnp.ErrStreamReset
+
+// Stream is an authenticated bidirectional Mako protocol stream over IVNP.
+type Stream struct {
+	net.Conn
+	remote    PeerID
+	onClose   func()
+	closeOnce sync.Once
+}
+
+// RemotePeer returns the cryptographically authenticated IVNP peer ID.
+func (s *Stream) RemotePeer() PeerID { return s.remote }
+
+// CloseWrite half-closes the outbound side of the stream when supported.
+func (s *Stream) CloseWrite() error {
+	if cw, ok := s.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return nil
+}
+
+// Reset abortively tears down the stream with FlagReset so the peer observes ErrReset.
+func (s *Stream) Reset() error {
+	var err error
+	if r, ok := s.Conn.(interface{ Reset() error }); ok {
+		err = r.Reset()
+	} else {
+		err = s.Conn.Close()
+	}
+	s.closeOnce.Do(func() {
+		if s.onClose != nil {
+			s.onClose()
+		}
+	})
+	return err
+}
+
+// Close gracefully closes the stream and unregisters it from host tracking.
+func (s *Stream) Close() error {
+	err := s.Conn.Close()
+	s.closeOnce.Do(func() {
+		if s.onClose != nil {
+			s.onClose()
+		}
+	})
+	return err
+}
+
+// Config controls how a Mako IVNP Host listens, discovers, and roams.
 type Config struct {
-	// Dir keeps the identity.
+	// Dir keeps ivnp.key, authorized_keys, and encrypted IVNP router state.
 	Dir string
 	// Host is the address to listen on, "" for every interface.
 	Host string
-	// Port is the UDP and TCP port; 0 picks one.
+	// Port is the TCP and UDP port; 0 picks an ephemeral port.
 	Port int
-	// Node and Name are the daemon's node ID and name, which the host
-	// introduces itself to its peers with.
+	// ExplicitListen is true when p2p.listen was explicitly set in config.json.
+	// When false (default Option B), "lan" binds :4243 and overlay networks
+	// share one random ephemeral port via WithPortGroup("overlay").
+	// When true, all enabled networks share one TCP/UDP port via WithSharedPorts().
+	ExplicitListen bool
+	// Node and Name are the daemon's node ID and name.
 	Node, Name string
 	// Owner is the SSH key that vouches for the host, nil for none.
 	Owner ssh.Signer
-	// SSHAuthorizedKeys is the user's own SSH authorized_keys file: a key
-	// that may log in there lets in the hosts it vouches for. Empty for
-	// none.
+	// SSHAuthorizedKeys is the user's own SSH authorized_keys file.
 	SSHAuthorizedKeys string
-	// OnPeer is told how the host stands with a peer each time the two
-	// introduce themselves.
+	// OnPeer is told how the host stands with a peer each time the two introduce themselves.
 	OnPeer func(Peer)
-	// OnDrop is told of a peer the host no longer has a link to, the
-	// peer's ID, off the network's goroutine.
+	// OnDrop is told of a peer the host no longer has a link to, off the network goroutine.
 	OnDrop func(id string)
-	// Relays are relay nodes' multiaddrs, each with its /p2p/ ID, that
-	// this host reserves a slot on to be reachable behind NAT.
-	Relays []string
-	// RelayService makes this host a relay for the mesh's other nodes,
-	// which a node with a public address can be.
-	RelayService bool
-	// UserAgent names the build to other hosts.
+	// LAN enables the local 0-hop direct LAN/Tailscale network context (default true).
+	LAN bool
+	// I2PFallback enables the public I2P (netId=2) fallback overlay alongside ivnp_net (default true).
+	I2PFallback bool
+	// RelayedOnly disables 0-hop direct paths on ivnp_net and isolates ivnp_net from lan roaming.
+	RelayedOnly bool
+	// Participation controls overlay transit contribution on ivnp_net and i2p:
+	// "off", "light", "warm", or "contributor".
+	Participation string
+	// Mobile pins all networks to ParticipationClient + WithOutboundOnly() with zero listeners.
+	Mobile bool
+	// LANOnly starts a fast deterministic loopback-only "lan" host without internet overlays
+	// or disk persistence, used by unit and daemon mesh tests.
+	LANOnly bool
+	// UserAgent names the build.
 	UserAgent string
-	// NoNAT leaves out the router port mapping, as tests do.
+	// NoNAT disables NAT-PMP / UPnP port mapping.
 	NoNAT bool
 	Log   *slog.Logger
+
+	// customNetworks and customDestOpts allow in-package tests to inject isolated
+	// loopback dedicated relay topologies without polluting production options.
+	customNetworks []ivnp.NetworkConfig
+	customDestOpts []ivnp.DestinationOption
 }
 
-// Host is a daemon's libp2p host. Its libp2p host is kept to itself, so
-// every way in, a stream, a state, a relay circuit, goes through the
-// check that it lets the other side in.
+// Host is a daemon's embedded IVNP router and destination host.
 type Host struct {
-	h         host.Host
-	trust     *trust
-	log       *slog.Logger
+	cfg           Config
+	router        *ivnp.Router
+	routerPtr     atomic.Pointer[ivnp.Router]
+	dest          *ivnp.Destination
+	id            PeerID
+	sshPub        ssh.PublicKey
+	lanEnabled    bool
+	allowLoopback bool
+
+	lanDynamic       bool
+	lanLastPrimary   netip.Addr
+	lanLastTailscale netip.Addr
+
+	admittedLANMu  sync.RWMutex
+	admittedLANIPs map[netip.Addr]struct{}
+
+	makoLn          net.Listener
+	ctrlLn          net.Listener
+	probeSrv        *probeServer
+	standaloneProbe *probeServer
+
+	trust *trust
+	log   *slog.Logger
+
+	handlersMu    sync.RWMutex
+	streamHandler func(*Stream)
+	stateHandler  func(Peer, []byte)
+	accessHandler func(Peer, string, string)
+
+	ctrlMu      sync.Mutex
+	ctrlClosed  bool
+	ctrlPeers   map[PeerID]*ctrlSession
+	ctrlDialing map[PeerID]*ctrlDialAttempt
+	peerHints   map[PeerID]string // peer ID -> last probed local host:port hint
+
+	inboundMu     sync.Mutex
+	inboundClosed bool
+	inbound       map[PeerID]map[*Stream]struct{}
+
+	ctx       context.Context
+	cancel    context.CancelFunc
 	done      chan struct{}
 	watchDone chan struct{}
+	acceptWG  sync.WaitGroup
+	sessionWG sync.WaitGroup
 	once      sync.Once
 	closeErr  error
 }
 
-// New starts a host. It runs until Close.
+type ctrlDialAttempt struct {
+	done   chan struct{}
+	cancel context.CancelFunc
+	sess   *ctrlSession
+	err    error
+}
+
+type trustWaitResult struct {
+	reply trustReplyMsg
+	err   error
+}
+
+type accessReqMsg struct {
+	Seq   uint64 `json:"seq"`
+	Note  string `json:"note"`
+	Token string `json:"token,omitempty"`
+}
+
+type accessRespMsg struct {
+	Seq uint64 `json:"seq"`
+}
+
+type ctrlSession struct {
+	host      *Host
+	remote    PeerID
+	remoteKey ssh.PublicKey
+	conn      net.Conn
+	outbound  bool
+	created   time.Time
+
+	writeMu sync.Mutex
+	seq     atomic.Uint64
+
+	mu           sync.Mutex
+	trustWaiters map[uint64]chan trustWaitResult
+	pendingFinal map[uint64]pendingInboundTrust
+	accessWait   map[uint64]chan struct{}
+
+	pongCh     chan struct{}
+	stateCh    chan []byte
+	handlerSem chan struct{}
+
+	closed    chan struct{}
+	closeOnce sync.Once
+}
+
+func (s *ctrlSession) nextSeq() uint64 { return s.seq.Add(1) }
+
+func (s *ctrlSession) peerAddr() string {
+	s.host.ctrlMu.Lock()
+	hint := s.host.peerHints[s.remote]
+	s.host.ctrlMu.Unlock()
+	if hint != "" {
+		return hint
+	}
+	if info, ok := ivnp.ConnInfo(s.conn); ok && info.Network != "" {
+		return info.Network
+	}
+	return s.remote.String()
+}
+
+func (s *ctrlSession) sendRaw(kind byte, data []byte) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_ = s.conn.SetWriteDeadline(time.Now().Add(trustTimeout))
+	err := writeFrame(s.conn, kind, data)
+	_ = s.conn.SetWriteDeadline(time.Time{})
+	return err
+}
+
+func (s *ctrlSession) sendJSON(kind byte, v any) error {
+	data, err := marshalJSONFrame(v)
+	if err != nil {
+		return err
+	}
+	return s.sendRaw(kind, data)
+}
+
+func (s *ctrlSession) registerTrustWaiter(seq uint64) chan trustWaitResult {
+	ch := make(chan trustWaitResult, 1)
+	s.mu.Lock()
+	if s.trustWaiters == nil {
+		s.trustWaiters = map[uint64]chan trustWaitResult{}
+	}
+	s.trustWaiters[seq] = ch
+	s.mu.Unlock()
+	return ch
+}
+
+func (s *ctrlSession) unregisterTrustWaiter(seq uint64) {
+	s.mu.Lock()
+	delete(s.trustWaiters, seq)
+	s.mu.Unlock()
+}
+
+func (s *ctrlSession) deliverTrustReply(seq uint64, res trustWaitResult) {
+	s.mu.Lock()
+	ch := s.trustWaiters[seq]
+	delete(s.trustWaiters, seq)
+	s.mu.Unlock()
+	if ch != nil {
+		select {
+		case ch <- res:
+		default:
+		}
+	}
+}
+
+func (s *ctrlSession) storePendingFinal(seq uint64, p pendingInboundTrust) bool {
+	s.mu.Lock()
+	if s.pendingFinal == nil {
+		s.pendingFinal = map[uint64]pendingInboundTrust{}
+	}
+	if _, exists := s.pendingFinal[seq]; !exists && len(s.pendingFinal) >= maxPendingTrust {
+		s.mu.Unlock()
+		return false
+	}
+	s.pendingFinal[seq] = p
+	s.mu.Unlock()
+	return true
+}
+
+func (s *ctrlSession) takePendingFinal(seq uint64) (pendingInboundTrust, bool) {
+	s.mu.Lock()
+	p, ok := s.pendingFinal[seq]
+	delete(s.pendingFinal, seq)
+	s.mu.Unlock()
+	return p, ok
+}
+
+func (s *ctrlSession) registerAccessWaiter(seq uint64) chan struct{} {
+	ch := make(chan struct{}, 1)
+	s.mu.Lock()
+	if s.accessWait == nil {
+		s.accessWait = map[uint64]chan struct{}{}
+	}
+	s.accessWait[seq] = ch
+	s.mu.Unlock()
+	return ch
+}
+
+func (s *ctrlSession) unregisterAccessWaiter(seq uint64) {
+	s.mu.Lock()
+	delete(s.accessWait, seq)
+	s.mu.Unlock()
+}
+
+func (s *ctrlSession) deliverAccessResp(seq uint64) {
+	s.mu.Lock()
+	ch := s.accessWait[seq]
+	delete(s.accessWait, seq)
+	s.mu.Unlock()
+	if ch != nil {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (s *ctrlSession) close() {
+	s.closeOnce.Do(func() {
+		close(s.closed)
+		_ = s.conn.Close()
+	})
+}
+
+// New starts an IVNP-backed Mako host. It runs until Close.
 func New(ctx context.Context, cfg Config) (*Host, error) {
 	log := cfg.Log
 	if log == nil {
 		log = slog.Default()
 	}
-	key, err := identity(cfg.Dir)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ident, err := loadOrCreateIdentity(cfg.Dir)
 	if err != nil {
 		return nil, err
 	}
-	relays, err := ParseRelays(cfg.Relays)
+	defer ident.ReleaseSensitive()
+
+	localID, err := ParsePeerID(ident.B32())
 	if err != nil {
 		return nil, err
 	}
-	h := &Host{log: log, done: make(chan struct{}), watchDone: make(chan struct{}),
-		trust: newTrust(NewKeys(cfg.Dir), NewSSHKeys(cfg.SSHAuthorizedKeys), intro{Node: cfg.Node, Name: cfg.Name, OS: runtime.GOOS, Arch: runtime.GOARCH}, cfg.Owner, log)}
+	hostCtx, hostCancel := context.WithCancel(context.Background())
+
+	allowLoopback := cfg.LANOnly || len(cfg.customNetworks) > 0 || isLoopbackHost(cfg.Host)
+	h := &Host{
+		cfg:            cfg,
+		id:             localID,
+		log:            log,
+		allowLoopback:  allowLoopback,
+		admittedLANIPs: map[netip.Addr]struct{}{},
+		ctrlPeers:      map[PeerID]*ctrlSession{},
+		ctrlDialing:    map[PeerID]*ctrlDialAttempt{},
+		peerHints:      map[PeerID]string{},
+		inbound:        map[PeerID]map[*Stream]struct{}{},
+		ctx:            hostCtx,
+		cancel:         hostCancel,
+		done:           make(chan struct{}),
+		watchDone:      make(chan struct{}),
+		trust: newTrust(
+			NewKeys(cfg.Dir),
+			NewSSHKeys(cfg.SSHAuthorizedKeys),
+			intro{Node: cfg.Node, Name: cfg.Name, OS: runtime.GOOS, Arch: runtime.GOARCH},
+			cfg.Owner,
+			log,
+		),
+	}
+	h.trust.host = h
 	h.trust.changed = cfg.OnPeer
 	h.trust.dropped = cfg.OnDrop
-	hosts := []string{"0.0.0.0", "::"}
-	if cfg.Host != "" {
-		hosts = []string{cfg.Host}
+
+	var routerCfg ivnp.RouterConfig
+	var destOpts []ivnp.DestinationOption
+	var cleanupOnErr []func()
+	cleanupOnErr = append(cleanupOnErr, hostCancel)
+	cleanupAll := func() {
+		for i := len(cleanupOnErr) - 1; i >= 0; i-- {
+			cleanupOnErr[i]()
+		}
 	}
-	var listen []string
-	for _, ip := range hosts {
-		listen = append(listen, AddrsAt(ip, cfg.Port)...)
+
+	if len(cfg.customNetworks) > 0 {
+		routerCfg = ivnp.NewRouterConfig(cfg.customNetworks[0], cfg.customNetworks[1:]...)
+		routerCfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+		destOpts = append(destOpts, ivnp.WithIdentity(ident), ivnp.WithReadyMode(ivnp.ReadyBlocking))
+		destOpts = append(destOpts, cfg.customDestOpts...)
+	} else {
+		var buildErr error
+		routerCfg, destOpts, buildErr = h.buildRouterAndDestConfig(ident, &cleanupOnErr)
+		if buildErr != nil {
+			cleanupAll()
+			return nil, buildErr
+		}
 	}
-	opts := []libp2p.Option{
-		libp2p.Identity(key),
-		libp2p.ListenAddrStrings(listen...),
-		libp2p.UserAgent(cfg.UserAgent),
-		libp2p.EnableHolePunching(),
-		// Each node tells the others whether it could dial them back, by
-		// which one behind NAT knows to take a relay's slot.
-		libp2p.EnableNATService(),
-	}
-	if !cfg.NoNAT {
-		opts = append(opts, libp2p.NATPortMap())
-	}
-	if len(relays) > 0 {
-		opts = append(opts, libp2p.EnableAutoRelayWithStaticRelays(relays))
-	}
-	if cfg.RelayService {
-		// The mesh's own relay: its circuits are for the nodes it lets in
-		// alone, and are not cut short, as a public relay's are, since a
-		// session may run over one for hours where no hole could be
-		// punched.
-		opts = append(opts,
-			libp2p.EnableRelayService(relay.WithInfiniteLimits(), relay.WithACL(h.trust)),
-			libp2p.ForceReachabilityPublic())
-	}
-	h.h, err = libp2p.New(opts...)
+
+	router, err := ivnp.NewRouter(ctx, routerCfg)
 	if err != nil {
-		return nil, fmt.Errorf("libp2p: %w", err)
+		cleanupAll()
+		return nil, fmt.Errorf("ivnp router: %w", err)
 	}
-	if _, err := h.trust.vouch(h.h.ID()); err != nil {
-		h.h.Close()
+	cleanupOnErr = append(cleanupOnErr, func() { _ = router.Close() })
+	h.router = router
+	h.routerPtr.Store(router)
+
+	dest, err := router.NewDestination(ctx, ivnp.DefaultDestinationConfig(destOpts...))
+	if err != nil {
+		cleanupAll()
+		return nil, fmt.Errorf("ivnp destination: %w", err)
+	}
+	cleanupOnErr = append(cleanupOnErr, func() { _ = dest.Close() })
+	h.dest = dest
+
+	sshPub, err := destinationSSHKey(dest.Destination())
+	if err != nil {
+		cleanupAll()
+		return nil, err
+	}
+	h.sshPub = sshPub
+
+	if _, err := h.trust.vouch(h.id); err != nil {
+		cleanupAll()
 		return nil, fmt.Errorf("vouching with the SSH key: %w", err)
 	}
-	h.trust.attach(h.h)
+
+	makoLn, err := dest.ListenStream(ctx, ":"+strconv.Itoa(portMako))
+	if err != nil {
+		cleanupAll()
+		return nil, fmt.Errorf("listen mako stream: %w", err)
+	}
+	cleanupOnErr = append(cleanupOnErr, func() { _ = makoLn.Close() })
+	h.makoLn = makoLn
+
+	ctrlLn, err := dest.ListenStream(ctx, ":"+strconv.Itoa(portControl))
+	if err != nil {
+		cleanupAll()
+		return nil, fmt.Errorf("listen control stream: %w", err)
+	}
+	h.ctrlLn = ctrlLn
+
+	h.acceptWG.Add(2)
+	go h.acceptMakoLoop()
+	go h.acceptControlLoop()
 	go h.watch()
 	return h, nil
 }
 
-// watch introduces the host to its peers again when its keys change, and
-// renews its certificate before it runs out, until Close.
+func (h *Host) buildRouterAndDestConfig(ident *ivnp.Identity, cleanup *[]func()) (ivnp.RouterConfig, []ivnp.DestinationOption, error) {
+	cfg := h.cfg
+	ivnpLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	// Determine bind address for LAN / explicit shared listen.
+	bindHost := cfg.Host
+	bindPort := cfg.Port
+	if cfg.LANOnly {
+		if bindHost == "" {
+			bindHost = "127.0.0.1"
+		}
+		bindIP, err := netip.ParseAddr(bindHost)
+		if err != nil {
+			return ivnp.RouterConfig{}, nil, fmt.Errorf("invalid listen host %q: %w", bindHost, err)
+		}
+		bindAddr := netip.AddrPortFrom(bindIP.Unmap(), uint16(bindPort))
+		probeSrv, err := newProbeServer("127.0.0.1:0", h.localProbePayload)
+		if err != nil {
+			return ivnp.RouterConfig{}, nil, fmt.Errorf("start probe server: %w", err)
+		}
+		h.probeSrv = probeSrv
+		*cleanup = append(*cleanup, probeSrv.close)
+
+		lanNet := ivnp.NewDirectNetwork(
+			lanNetworkName,
+			lanNetworkID,
+			ivnp.WithListen(bindAddr),
+			ivnp.WithAdvertise(bindAddr),
+			ivnp.WithSharedPort(),
+			ivnp.WithDisableReseed(),
+			ivnp.WithParticipation(ivnp.ParticipationContributor),
+			ivnp.WithVTLS(ivnp.VeilTransportConfig{
+				TransportConfig: ivnp.TransportConfig{
+					Enabled:    true,
+					Bind:       bindAddr,
+					Advertised: bindAddr,
+				},
+				DisableAutoPin: true,
+				FallbackAddr:   probeSrv.addr(),
+			}),
+			ivnp.WithVQUIC(ivnp.VeilTransportConfig{
+				TransportConfig: ivnp.TransportConfig{
+					Enabled:    true,
+					Bind:       bindAddr,
+					Advertised: bindAddr,
+				},
+				DisableAutoPin: true,
+			}),
+		)
+		h.lanEnabled = true
+		rCfg := ivnp.NewRouterConfig(lanNet)
+		rCfg.Logger = ivnpLogger
+		destOpts := []ivnp.DestinationOption{
+			ivnp.WithIdentity(ident),
+			ivnp.WithReadyMode(ivnp.ReadyAsync),
+			ivnp.WithTunnelsOn(lanNetworkName, ivnp.TunnelPoolConfig{
+				Inbound:  ivnp.TunnelDirectionConfig{ZeroHop: true, Count: 1, Backup: 1},
+				Outbound: ivnp.TunnelDirectionConfig{ZeroHop: true, Count: 1, Backup: 1},
+			}),
+		}
+		return rCfg, destOpts, nil
+	}
+
+	lanEnabled := cfg.LAN
+	h.lanEnabled = lanEnabled
+	overlayPart := mapParticipation(cfg.Participation)
+	if cfg.Mobile {
+		overlayPart = ivnp.ParticipationClient
+	}
+
+	var explicitBind netip.AddrPort
+	if cfg.ExplicitListen {
+		ip := netip.IPv4Unspecified()
+		if cfg.Host != "" {
+			parsed, err := netip.ParseAddr(cfg.Host)
+			if err != nil {
+				return ivnp.RouterConfig{}, nil, fmt.Errorf("p2p.listen host %q: %w", cfg.Host, err)
+			}
+			ip = parsed.Unmap()
+		}
+		explicitBind = netip.AddrPortFrom(ip, uint16(cfg.Port))
+	}
+
+	var nets []ivnp.NetworkConfig
+	var dialLegs []ivnp.DialLeg
+
+	// 1. Local LAN direct network ("lan", netId=109).
+	if lanEnabled {
+		if cfg.Mobile {
+			lanNet := ivnp.NewDirectNetwork(
+				lanNetworkName,
+				lanNetworkID,
+				ivnp.WithDisableReseed(),
+				ivnp.WithParticipation(ivnp.ParticipationClient),
+				ivnp.WithOutboundOnly(),
+				ivnp.WithVTLS(ivnp.VeilTransportConfig{
+					TransportConfig: ivnp.TransportConfig{
+						Enabled:      true,
+						OutboundOnly: true,
+						Keepalive:    45 * time.Second,
+					},
+					DisableAutoPin: true,
+				}),
+				ivnp.WithVQUIC(ivnp.VeilTransportConfig{
+					TransportConfig: ivnp.TransportConfig{
+						Enabled:      true,
+						OutboundOnly: true,
+						Keepalive:    22 * time.Second,
+					},
+					DisableAutoPin: true,
+				}),
+				ivnp.WithPeerAdmission(h.lanPeerAdmission),
+			)
+			nets = append(nets, lanNet)
+		} else {
+			lanBind := netip.AddrPortFrom(netip.IPv4Unspecified(), 4243)
+			if cfg.ExplicitListen {
+				lanBind = explicitBind
+			} else if cfg.Port > 0 || cfg.Host != "" {
+				ip := netip.IPv4Unspecified()
+				if cfg.Host != "" {
+					parsed, err := netip.ParseAddr(cfg.Host)
+					if err != nil {
+						return ivnp.RouterConfig{}, nil, fmt.Errorf("p2p.listen host %q: %w", cfg.Host, err)
+					}
+					ip = parsed.Unmap()
+				}
+				port := cfg.Port
+				if port == 0 {
+					port = 4243
+				}
+				lanBind = netip.AddrPortFrom(ip, uint16(port))
+			}
+
+			// Do not attach probeSrv as VTLS FallbackAddr when sharing an
+			// internet-facing port with ivnp_net (cfg.ExplicitListen && !h.allowLoopback),
+			// otherwise lan's higher FallbackPriority would override ivnp_net REALITY camouflage.
+			var probeFallback string
+			if !cfg.ExplicitListen || h.allowLoopback {
+				probeSrv, err := newProbeServer("127.0.0.1:0", h.localProbePayload)
+				if err != nil {
+					return ivnp.RouterConfig{}, nil, fmt.Errorf("start local probe server: %w", err)
+				}
+				h.probeSrv = probeSrv
+				*cleanup = append(*cleanup, probeSrv.close)
+				probeFallback = probeSrv.addr()
+			}
+
+			lanOpts := []ivnp.NetworkOption{
+				ivnp.WithListen(lanBind),
+				ivnp.WithDisableReseed(),
+				ivnp.WithParticipation(ivnp.ParticipationContributor),
+				ivnp.WithVTLS(ivnp.VeilTransportConfig{
+					TransportConfig: ivnp.TransportConfig{
+						Enabled: true,
+						Bind:    lanBind,
+					},
+					DisableAutoPin: true,
+					FallbackAddr:   probeFallback,
+				}),
+				ivnp.WithVQUIC(ivnp.VeilTransportConfig{
+					TransportConfig: ivnp.TransportConfig{
+						Enabled: true,
+						Bind:    lanBind,
+					},
+					DisableAutoPin: true,
+				}),
+			}
+			if !cfg.ExplicitListen {
+				lanOpts = append(lanOpts, ivnp.WithSharedPort())
+			}
+			if !h.allowLoopback {
+				lanOpts = append(lanOpts, ivnp.WithPeerAdmission(h.lanPeerAdmission))
+			}
+			lanNet := ivnp.NewDirectNetwork(lanNetworkName, lanNetworkID, lanOpts...)
+			primary, ts := applyLANAdvertisedAddrs(&lanNet, lanBind)
+			if lanBind.IsValid() && lanBind.Addr().Is4() && lanBind.Addr().IsUnspecified() {
+				h.lanDynamic = true
+				h.lanLastPrimary = primary
+				h.lanLastTailscale = ts
+			}
+			nets = append(nets, lanNet)
+		}
+		dialLegs = append(dialLegs, ivnp.DialLeg{Network: lanNetworkName, After: 0})
+	} else if !cfg.Mobile && !cfg.ExplicitListen && !cfg.RelayedOnly {
+		// LAN transport disabled & p2p.listen unset: keep lightweight {b32} probe on :4243.
+		probeBind := net.JoinHostPort(cfg.Host, "4243")
+		if srv, err := newProbeServer(probeBind, h.localProbePayload); err != nil {
+			h.log.Warn("local b32 probe could not bind :4243; continuing without LAN probe", "err", err)
+		} else {
+			h.standaloneProbe = srv
+			*cleanup = append(*cleanup, srv.close)
+		}
+	}
+
+	// 2. Official IVNP overlay ("ivnp_net", netId=105).
+	ivnpOpts := []ivnp.NetworkOption{
+		ivnp.WithParticipation(overlayPart),
+	}
+	if overlayPart == ivnp.ParticipationLight {
+		ivnpOpts = append(ivnpOpts, ivnp.WithTransitLimits(ivnp.TransitLimits{
+			MaxTunnels:         lightMaxTransitTunnels,
+			MaxBandwidthBytesS: lightMaxTransitBandwidthBytesS,
+		}))
+	}
+	if cfg.Mobile {
+		ivnpOpts = append(ivnpOpts,
+			ivnp.WithNetworkProfile(ivnp.NetworkProfileClient),
+			ivnp.WithOutboundOnly(),
+		)
+	} else {
+		if cfg.ExplicitListen {
+			ivnpOpts = append(ivnpOpts, ivnp.WithListen(explicitBind))
+		} else {
+			ivnpOpts = append(ivnpOpts,
+				ivnp.WithListen(netip.AddrPortFrom(netip.IPv4Unspecified(), 0)),
+				ivnp.WithPortGroup("overlay"),
+			)
+		}
+		if !cfg.NoNAT {
+			ivnpOpts = append(ivnpOpts, ivnp.WithAutoNAT())
+		}
+	}
+	ivnpNet := ivnp.IVNPNetwork(ivnpOpts...)
+	if cfg.Mobile {
+		applyMobileClientCaps(&ivnpNet)
+	} else {
+		applyDesktopKeepalives(&ivnpNet)
+	}
+	nets = append(nets, ivnpNet)
+	dialLegs = append(dialLegs, ivnp.DialLeg{Network: ivnp.NetworkNameIVNP, After: 0})
+
+	// 3. Optional public I2P fallback ("i2p", netId=2).
+	if cfg.I2PFallback {
+		i2pOpts := []ivnp.NetworkOption{
+			ivnp.WithParticipation(overlayPart),
+		}
+		if overlayPart == ivnp.ParticipationLight {
+			i2pOpts = append(i2pOpts, ivnp.WithTransitLimits(ivnp.TransitLimits{
+				MaxTunnels:         lightMaxTransitTunnels,
+				MaxBandwidthBytesS: lightMaxTransitBandwidthBytesS,
+			}))
+		}
+		if cfg.Mobile {
+			i2pOpts = append(i2pOpts,
+				ivnp.WithOutboundOnly(),
+				ivnp.WithExploratoryPool(ivnp.TunnelPoolConfig{
+					Inbound:     ivnp.TunnelDirectionConfig{Hops: 2, Count: 1},
+					Outbound:    ivnp.TunnelDirectionConfig{Hops: 2, Count: 1},
+					RenewBefore: 180 * time.Second,
+				}),
+				ivnp.WithNetDBConfig(ivnp.NetDBConfig{MinRouters: 16}),
+			)
+		} else {
+			if cfg.ExplicitListen {
+				i2pOpts = append(i2pOpts, ivnp.WithListen(explicitBind))
+			} else {
+				i2pOpts = append(i2pOpts,
+					ivnp.WithListen(netip.AddrPortFrom(netip.IPv4Unspecified(), 0)),
+					ivnp.WithPortGroup("overlay"),
+				)
+			}
+			if !cfg.NoNAT {
+				i2pOpts = append(i2pOpts, ivnp.WithAutoNAT())
+			}
+		}
+		i2pNet := ivnp.I2PNetwork(i2pOpts...)
+		if cfg.Mobile {
+			applyMobileClientCaps(&i2pNet)
+		} else {
+			applyDesktopKeepalives(&i2pNet)
+		}
+		nets = append(nets, i2pNet)
+		dialLegs = append(dialLegs, ivnp.DialLeg{Network: "i2p", After: 100 * time.Millisecond})
+	}
+
+	rCfg := ivnp.NewRouterConfig(nets[0], nets[1:]...)
+	rCfg.Logger = ivnpLogger
+	if cfg.ExplicitListen && !cfg.Mobile {
+		rCfg.SharedPorts = true
+	}
+	if cfg.Dir != "" {
+		ivnpDir := filepath.Join(cfg.Dir, "ivnp")
+		tmpDir := filepath.Join(ivnpDir, ".tmp")
+		if err := os.MkdirAll(tmpDir, 0o700); err != nil {
+			return ivnp.RouterConfig{}, nil, fmt.Errorf("prepare ivnp persistence dir: %w", err)
+		}
+		rCfg.Persistence = &ivnp.PersistenceConfig{
+			Directory: ivnpDir,
+			TempDir:   tmpDir,
+			LockMode:  ivnp.PersistenceExclusive,
+		}
+	}
+
+	destOpts := []ivnp.DestinationOption{
+		ivnp.WithIdentity(ident),
+		ivnp.WithReadyMode(ivnp.ReadyAsync),
+		ivnp.WithDialSchedule(ivnp.DialAdvanceFastFail, dialLegs...),
+	}
+	if lanEnabled {
+		destOpts = append(destOpts, ivnp.WithTunnelsOn(lanNetworkName, ivnp.TunnelPoolConfig{
+			Inbound:  ivnp.TunnelDirectionConfig{ZeroHop: true, Count: 1, Backup: 2},
+			Outbound: ivnp.TunnelDirectionConfig{ZeroHop: true, Count: 1, Backup: 2},
+		}))
+	}
+	switch {
+	case cfg.Mobile:
+		destOpts = append(destOpts,
+			ivnp.WithHopsOn(ivnp.NetworkNameIVNP, 1, 0),
+			ivnp.WithDirectOutboundOn(ivnp.NetworkNameIVNP),
+			ivnp.WithTunnelsOn(ivnp.NetworkNameIVNP, ivnp.TunnelPoolConfig{
+				Inbound:  ivnp.TunnelDirectionConfig{Count: 1, Backup: 2},
+				Outbound: ivnp.TunnelDirectionConfig{Count: 1, Backup: 2},
+			}),
+		)
+	case cfg.RelayedOnly:
+		destOpts = append(destOpts,
+			ivnp.WithHopsOn(ivnp.NetworkNameIVNP, 1, 1),
+			ivnp.WithTunnelsOn(ivnp.NetworkNameIVNP, ivnp.TunnelPoolConfig{
+				Inbound:  ivnp.TunnelDirectionConfig{Count: 2, Backup: 2},
+				Outbound: ivnp.TunnelDirectionConfig{Count: 2, Backup: 2},
+			}),
+		)
+	default:
+		destOpts = append(destOpts,
+			ivnp.WithHopsOn(ivnp.NetworkNameIVNP, 1, 0),
+			ivnp.WithDirectFirstOn(ivnp.NetworkNameIVNP),
+			ivnp.WithTunnelsOn(ivnp.NetworkNameIVNP, ivnp.TunnelPoolConfig{
+				Inbound:  ivnp.TunnelDirectionConfig{Count: 2, Backup: 2},
+				Outbound: ivnp.TunnelDirectionConfig{Count: 1, Backup: 2},
+			}),
+		)
+	}
+	if cfg.I2PFallback {
+		inCnt, outCnt := 2, 2
+		if cfg.Mobile {
+			inCnt, outCnt = 1, 1
+		}
+		destOpts = append(destOpts, ivnp.WithTunnelsOn("i2p", ivnp.TunnelPoolConfig{
+			Inbound:  ivnp.TunnelDirectionConfig{Count: inCnt, Backup: 1},
+			Outbound: ivnp.TunnelDirectionConfig{Count: outCnt, Backup: 1},
+		}))
+	}
+	if lanEnabled && !cfg.RelayedOnly {
+		var policy ivnp.RoutePolicy
+		if cfg.Mobile {
+			policy = ivnp.PreferNetworkOrderRoutePolicy(25 * time.Millisecond)
+		} else {
+			policy = ivnp.BalancedRoutePolicy(ivnp.DefaultBalancedRoutePolicyConfig())
+		}
+		destOpts = append(destOpts, ivnp.WithMigrationDomain(ivnp.MigrationDomain{
+			Name:     migrationDomainName,
+			Networks: []string{lanNetworkName, ivnp.NetworkNameIVNP},
+			Policy:   policy,
+		}))
+	}
+	return rCfg, destOpts, nil
+}
+
+func mapParticipation(mode string) ivnp.Participation {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "off":
+		return ivnp.ParticipationOnDemand
+	case "warm":
+		return ivnp.ParticipationWarm
+	case "contributor":
+		return ivnp.ParticipationContributor
+	default:
+		return ivnp.ParticipationLight
+	}
+}
+
+func applyDesktopKeepalives(netCfg *ivnp.NetworkConfig) {
+	if netCfg.NTCP2.Enabled && netCfg.NTCP2.Keepalive == 0 {
+		netCfg.NTCP2.Keepalive = 45 * time.Second
+	}
+	if netCfg.VTLS.Enabled && netCfg.VTLS.Keepalive == 0 {
+		netCfg.VTLS.Keepalive = 45 * time.Second
+	}
+	if netCfg.SSU2.Enabled && netCfg.SSU2.Keepalive == 0 {
+		netCfg.SSU2.Keepalive = 22 * time.Second
+	}
+	if netCfg.VQUIC.Enabled && netCfg.VQUIC.Keepalive == 0 {
+		netCfg.VQUIC.Keepalive = 22 * time.Second
+	}
+}
+
+func applyMobileClientCaps(netCfg *ivnp.NetworkConfig) {
+	const mobileMaxSessions = 16
+	if netCfg.NTCP2.Enabled {
+		netCfg.NTCP2.OutboundOnly = true
+		netCfg.NTCP2.MaxSessions = mobileMaxSessions
+		netCfg.NTCP2.Keepalive = 45 * time.Second
+	}
+	if netCfg.VTLS.Enabled {
+		netCfg.VTLS.OutboundOnly = true
+		netCfg.VTLS.MaxSessions = mobileMaxSessions
+		netCfg.VTLS.Keepalive = 45 * time.Second
+	}
+	if netCfg.SSU2.Enabled {
+		netCfg.SSU2.OutboundOnly = true
+		netCfg.SSU2.MaxSessions = mobileMaxSessions
+		netCfg.SSU2.Keepalive = 22 * time.Second
+	}
+	if netCfg.VQUIC.Enabled {
+		netCfg.VQUIC.OutboundOnly = true
+		netCfg.VQUIC.MaxSessions = mobileMaxSessions
+		netCfg.VQUIC.Keepalive = 22 * time.Second
+	}
+}
+
+// applyLANAdvertisedAddrs pins up to 2 filtered local interface IPv4 addresses
+// on the "lan" network: primary LAN IP on NTCP2 + VQUIC, and Tailscale
+// 100.64.0.0/10 IP (falling back to primary LAN IP) on VTLS + SSU2.
+func applyLANAdvertisedAddrs(lanNet *ivnp.NetworkConfig, bind netip.AddrPort) (primaryLAN, tailscaleIP netip.Addr) {
+	if bind.IsValid() && !bind.Addr().IsUnspecified() {
+		lanNet.NTCP2.Advertised = bind
+		lanNet.SSU2.Advertised = bind
+		lanNet.VTLS.Advertised = bind
+		lanNet.VQUIC.Advertised = bind
+		return bind.Addr(), netip.Addr{}
+	}
+	if bind.IsValid() && bind.Addr().Is6() {
+		// Do not assign IPv4 addresses onto an IPv6 wildcard bind.
+		return netip.Addr{}, netip.Addr{}
+	}
+	primaryLAN, tailscaleIP = selectLANAddrs()
+	if !primaryLAN.IsValid() && !tailscaleIP.IsValid() {
+		return netip.Addr{}, netip.Addr{}
+	}
+	lanIP, tsIP := primaryLAN, tailscaleIP
+	if !lanIP.IsValid() {
+		lanIP = tsIP
+	}
+	if !tsIP.IsValid() {
+		tsIP = lanIP
+	}
+	port := bind.Port()
+	lanNet.NTCP2.Advertised = netip.AddrPortFrom(lanIP, port)
+	lanNet.VQUIC.Advertised = netip.AddrPortFrom(lanIP, port)
+	lanNet.VTLS.Advertised = netip.AddrPortFrom(tsIP, port)
+	lanNet.SSU2.Advertised = netip.AddrPortFrom(tsIP, port)
+	return primaryLAN, tailscaleIP
+}
+
+// selectLANAddrs scans active host interfaces and selects at most one RFC1918
+// LAN IPv4 address and one Tailscale CGNAT (100.64.0.0/10) IPv4 address,
+// filtering out loopback, link-local, and virtual container/VM bridges.
+func selectLANAddrs() (primaryLAN, tailscaleIP netip.Addr) {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return netip.Addr{}, netip.Addr{}
+	}
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		virtual := isVirtualInterface(iface.Name)
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			ipNet, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip, ok := netip.AddrFromSlice(ipNet.IP)
+			if !ok {
+				continue
+			}
+			ip = ip.Unmap()
+			if !ip.Is4() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
+				continue
+			}
+			if isCGNAT(ip) {
+				if !tailscaleIP.IsValid() {
+					tailscaleIP = ip
+				}
+				continue
+			}
+			if virtual || iface.Flags&net.FlagPointToPoint != 0 {
+				continue
+			}
+			if ip.IsPrivate() && !primaryLAN.IsValid() {
+				primaryLAN = ip
+			}
+		}
+	}
+	return primaryLAN, tailscaleIP
+}
+
+func isVirtualInterface(name string) bool {
+	lower := strings.ToLower(name)
+	for _, prefix := range []string{
+		"lo", "docker", "br-", "veth", "vmnet", "vboxnet", "virbr", "bridge100",
+		"utun", "tun", "tap", "wg", "zt", "awdl", "llw", "anpi", "ap",
+		"vethernet", "virtualbox", "vmware", "hyper-v", "wsl",
+	} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func isLoopbackHost(host string) bool {
+	if host == "" {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Unmap().IsLoopback()
+}
+
+func (h *Host) allowAdmittedLANIP(ip netip.Addr) {
+	if !ip.IsValid() {
+		return
+	}
+	ip = ip.Unmap()
+	if ip.IsPrivate() || isCGNAT(ip) || ip.IsLoopback() {
+		return
+	}
+	h.admittedLANMu.Lock()
+	if h.admittedLANIPs == nil {
+		h.admittedLANIPs = map[netip.Addr]struct{}{}
+	}
+	h.admittedLANIPs[ip] = struct{}{}
+	h.admittedLANMu.Unlock()
+}
+
+func (h *Host) isAdmittedLANIP(ip netip.Addr) bool {
+	h.admittedLANMu.RLock()
+	_, ok := h.admittedLANIPs[ip]
+	h.admittedLANMu.RUnlock()
+	return ok
+}
+
+func (h *Host) lanPeerAdmission(_ context.Context, peer ivnp.PeerAdmission) error {
+	if h.allowLoopback || peer.RemoteAddr == nil {
+		return nil
+	}
+	var ip netip.Addr
+	switch addr := peer.RemoteAddr.(type) {
+	case *net.TCPAddr:
+		if a, ok := netip.AddrFromSlice(addr.IP); ok {
+			ip = a.Unmap()
+		}
+	case *net.UDPAddr:
+		if a, ok := netip.AddrFromSlice(addr.IP); ok {
+			ip = a.Unmap()
+		}
+	default:
+		if ap, err := netip.ParseAddrPort(peer.RemoteAddr.String()); err == nil {
+			ip = ap.Addr().Unmap()
+		}
+	}
+	if !ip.IsValid() {
+		return nil
+	}
+	if !isBasePermittedIP(ip, h.allowLoopback) {
+		return fmt.Errorf("%w: LAN peer address %s denied", ivnp.ErrPeerDenied, ip)
+	}
+	if ip.IsPrivate() || isCGNAT(ip) || h.isAdmittedLANIP(ip) {
+		return nil
+	}
+	return fmt.Errorf("%w: non-local LAN peer address %s denied", ivnp.ErrPeerDenied, ip)
+}
+
+func (h *Host) localProbePayload() (string, []byte) {
+	router := h.routerPtr.Load()
+	if router == nil || h.id == "" {
+		return "", nil
+	}
+	var ri []byte
+	if h.lanEnabled {
+		ri, _ = router.ExportLocalRouterInfo(lanNetworkName)
+	}
+	return h.id.String(), ri
+}
+
+// ImportLANRouterInfo validates raw against SSRF/NetDB-poisoning rules and
+// imports it into the local "lan" IVNP network context.
+func (h *Host) ImportLANRouterInfo(ctx context.Context, raw []byte, probedAddr string) error {
+	return h.ImportLANRouterInfoFrom(ctx, raw, probedAddr, netip.Addr{})
+}
+
+// ImportLANRouterInfoFrom validates raw using the verified socket IP observed
+// during probing (when available) and imports it into the local "lan" context.
+func (h *Host) ImportLANRouterInfoFrom(ctx context.Context, raw []byte, probedAddr string, probedIP netip.Addr) error {
+	router := h.routerPtr.Load()
+	if h == nil || router == nil || !h.lanEnabled || len(raw) == 0 {
+		return nil
+	}
+	if err := validateProbedRouterInfo(raw, probedAddr, probedIP, h.allowLoopback); err != nil {
+		return err
+	}
+	if probedIP.IsValid() {
+		h.allowAdmittedLANIP(probedIP)
+	} else if probedAddr != "" {
+		if host, _, err := net.SplitHostPort(probedAddr); err == nil {
+			if ip, err := netip.ParseAddr(host); err == nil {
+				h.allowAdmittedLANIP(ip)
+			}
+		}
+	}
+	_, err := router.ImportRouterInfo(ctx, lanNetworkName, raw)
+	return err
+}
+
+func (h *Host) refreshLANAddrs() {
+	if !h.lanDynamic {
+		return
+	}
+	router := h.routerPtr.Load()
+	if router == nil {
+		return
+	}
+	primary, ts := selectLANAddrs()
+	if primary == h.lanLastPrimary && ts == h.lanLastTailscale {
+		return
+	}
+	port := h.Port()
+	if port <= 0 || port > 65535 {
+		return
+	}
+	h.lanLastPrimary, h.lanLastTailscale = primary, ts
+	lanIP, tsIP := primary, ts
+	if !lanIP.IsValid() && !tsIP.IsValid() {
+		return
+	}
+	if !lanIP.IsValid() {
+		lanIP = tsIP
+	}
+	if !tsIP.IsValid() {
+		tsIP = lanIP
+	}
+	p := uint16(port)
+	addrs := []ivnp.TransportAddr{
+		{Transport: ivnp.TransportNTCP2, Addr: netip.AddrPortFrom(lanIP, p)},
+		{Transport: ivnp.TransportVQUIC, Addr: netip.AddrPortFrom(lanIP, p)},
+		{Transport: ivnp.TransportVTLS, Addr: netip.AddrPortFrom(tsIP, p)},
+		{Transport: ivnp.TransportSSU2, Addr: netip.AddrPortFrom(tsIP, p)},
+	}
+	updCtx, cancel := context.WithTimeout(h.ctx, 5*time.Second)
+	defer cancel()
+	if err := router.UpdateAdvertisedAddrs(updCtx, lanNetworkName, addrs); err != nil {
+		h.log.Debug("refresh LAN advertised addresses failed", "err", err)
+		return
+	}
+	_ = router.NotifyNetworkChange(updCtx, ivnp.NetworkChangeEvent{
+		Kind:             ivnp.NetworkChangeTopology,
+		Networks:         []string{lanNetworkName},
+		ResetConnections: true,
+	})
+}
+
+// watch introduces the host to its peers again when its keys change, renews
+// its certificate before it runs out, checks live peer cert expiry, and
+// refreshes dynamic LAN advertised addresses until Close.
 func (h *Host) watch() {
 	defer close(h.watchDone)
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
+	lanTicks := 0
 	for {
 		select {
 		case <-h.done:
 			return
 		case <-tick.C:
 		}
-		renewed, err := h.trust.vouch(h.h.ID())
+		renewed, err := h.trust.vouch(h.id)
 		if err != nil {
 			h.log.Warn("could not renew the SSH key's certificate", "err", err)
 		}
+		expired := h.trust.expirePeerCerts(time.Now().Unix())
 		keys, sshKeys := h.trust.keys.reload(), h.trust.sshKeys.reload()
-		if keys || sshKeys || renewed {
-			h.trust.reconsider()
+		if keys || sshKeys || renewed || expired {
+			h.Reconsider()
+		}
+		lanTicks++
+		if h.lanDynamic && lanTicks%5 == 0 {
+			h.refreshLANAddrs()
 		}
 	}
 }
 
-// ID is the host's peer ID.
-func (h *Host) ID() peer.ID { return h.h.ID() }
+// ID is the host's canonical IVNP .b32.i2p peer ID.
+func (h *Host) ID() PeerID { return h.id }
 
-// Close stops the host.
+func (h *Host) hostCtx() context.Context {
+	if h == nil || h.ctx == nil {
+		return context.Background()
+	}
+	return h.ctx
+}
+
+func (h *Host) isClosed() bool {
+	h.ctrlMu.Lock()
+	closed := h.ctrlClosed
+	h.ctrlMu.Unlock()
+	return closed
+}
+
+// Close stops the host and releases all IVNP router, destination, and probe resources.
 func (h *Host) Close() error {
 	h.once.Do(func() {
+		if h.cancel != nil {
+			h.cancel()
+		}
 		close(h.done)
 		<-h.watchDone
-		h.closeErr = h.h.Close()
-		if c, ok := h.trust.owner.(io.Closer); ok {
-			if err := c.Close(); err != nil {
-				h.closeErr = errors.Join(h.closeErr, err)
+
+		h.ctrlMu.Lock()
+		h.ctrlClosed = true
+		sessions := make([]*ctrlSession, 0, len(h.ctrlPeers))
+		for _, s := range h.ctrlPeers {
+			sessions = append(sessions, s)
+		}
+		clear(h.ctrlPeers)
+		h.ctrlMu.Unlock()
+		for _, s := range sessions {
+			s.close()
+		}
+
+		h.inboundMu.Lock()
+		h.inboundClosed = true
+		var inboundStreams []*Stream
+		for _, set := range h.inbound {
+			for s := range set {
+				inboundStreams = append(inboundStreams, s)
 			}
 		}
+		clear(h.inbound)
+		h.inboundMu.Unlock()
+		for _, s := range inboundStreams {
+			_ = s.Close()
+		}
+
+		if h.makoLn != nil {
+			_ = h.makoLn.Close()
+		}
+		if h.ctrlLn != nil {
+			_ = h.ctrlLn.Close()
+		}
+		h.acceptWG.Wait()
+
+		h.probeSrv.close()
+		h.standaloneProbe.close()
+
+		var errs []error
+		if h.dest != nil {
+			if err := h.dest.Close(); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		if h.router != nil {
+			if err := h.router.Close(); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		h.sessionWG.Wait()
+		if c, ok := h.trust.owner.(io.Closer); ok {
+			if err := c.Close(); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		h.closeErr = errors.Join(errs...)
 	})
 	return h.closeErr
 }
@@ -207,27 +1298,40 @@ func (h *Host) Close() error {
 // Keys are the keys the host lets in. After changing them, Reconsider.
 func (h *Host) Keys() *Keys { return h.trust.keys }
 
-// SSHKeys are the keys of the user's own SSH authorized_keys file, which
-// let in the hosts they vouch for.
+// SSHKeys are the keys of the user's own SSH authorized_keys file.
 func (h *Host) SSHKeys() *Keys { return h.trust.sshKeys }
 
 // Reconsider introduces the host to its peers again, so a key let in or
-// taken out holds at once.
-func (h *Host) Reconsider() { h.trust.reconsider() }
-
-// Key is the host's own key, as SSH writes it.
-func (h *Host) Key() ssh.PublicKey {
-	key, _ := PeerKey(h.h.ID())
-	return key
+// taken out holds at once. Any active inbound stream whose peer is no longer
+// trusted is reset immediately even if its control session already closed.
+func (h *Host) Reconsider() {
+	h.trust.reconsider()
+	h.shutUntrustedInbound()
 }
+
+func (h *Host) shutUntrustedInbound() {
+	h.inboundMu.Lock()
+	peers := make([]PeerID, 0, len(h.inbound))
+	for p := range h.inbound {
+		peers = append(peers, p)
+	}
+	h.inboundMu.Unlock()
+	for _, p := range peers {
+		if !h.trust.trusts(p) {
+			h.shutInbound(p)
+		}
+	}
+}
+
+// Key is the host's own Ed25519 signing key, as SSH writes it.
+func (h *Host) Key() ssh.PublicKey { return h.sshPub }
 
 // Owner is the SSH key that vouches for the host, nil for none.
 func (h *Host) Owner() ssh.PublicKey { return h.trust.own }
 
-// Peer is how the host stands with the peer id, once the two have
-// introduced themselves.
+// Peer is how the host stands with the peer id, once the two have introduced themselves.
 func (h *Host) Peer(id string) (Peer, bool) {
-	pid, err := peer.Decode(id)
+	pid, err := ParsePeerID(id)
 	if err != nil {
 		return Peer{}, false
 	}
@@ -237,77 +1341,98 @@ func (h *Host) Peer(id string) (Peer, bool) {
 // Peers is how the host stands with each peer linked to it.
 func (h *Host) Peers() []Peer { return h.trust.list() }
 
-// Connected reports whether the host has a link to the peer id.
+// Connected reports whether the host has an active control session to peer id.
 func (h *Host) Connected(id string) bool {
-	pid, err := peer.Decode(id)
-	return err == nil && h.h.Network().Connectedness(pid) == network.Connected
+	pid, err := ParsePeerID(id)
+	if err != nil {
+		return false
+	}
+	return h.getControl(pid) != nil
 }
 
-// Addrs are the host's addresses to give other nodes: where it listens
-// and the relays it is reachable through, without loopback ones.
-func (h *Host) Addrs() []string {
-	var out, loopback []string
-	for _, a := range h.h.Addrs() {
-		if manet.IsIPLoopback(a) {
-			loopback = append(loopback, a.String())
-		} else {
-			out = append(out, a.String())
+// Port is the local TCP port peers can probe (0 on mobile or when no local
+// listener is active).
+func (h *Host) Port() int {
+	if h == nil || h.cfg.Mobile {
+		return 0
+	}
+	if h.router != nil && h.lanEnabled {
+		if addrs, err := h.router.ListenAddrs(lanNetworkName); err == nil {
+			for _, a := range addrs {
+				if (a.Transport == ivnp.TransportVTLS || a.Transport == ivnp.TransportNTCP2) && a.Addr.Port() > 0 {
+					return int(a.Addr.Port())
+				}
+			}
 		}
 	}
-	if len(out) == 0 {
-		return loopback // a host listening on loopback alone, as in tests
+	if h.standaloneProbe != nil {
+		return h.standaloneProbe.port()
+	}
+	return 0
+}
+
+// Addrs returns local host:port dial hints for LAN/Tailscale peers (or loopback
+// in test mode). Mobile outbound-only hosts return nil.
+func (h *Host) Addrs() []string {
+	port := h.Port()
+	if port == 0 {
+		return nil
+	}
+	portStr := strconv.Itoa(port)
+	if h.cfg.Host != "" && h.cfg.Host != "0.0.0.0" && h.cfg.Host != "::" {
+		return []string{net.JoinHostPort(h.cfg.Host, portStr)}
+	}
+	primaryLAN, tailscaleIP := selectLANAddrs()
+	var out []string
+	if primaryLAN.IsValid() {
+		out = append(out, net.JoinHostPort(primaryLAN.String(), portStr))
+	}
+	if tailscaleIP.IsValid() && tailscaleIP != primaryLAN {
+		out = append(out, net.JoinHostPort(tailscaleIP.String(), portStr))
+	}
+	if len(out) == 0 && h.allowLoopback {
+		out = append(out, net.JoinHostPort("127.0.0.1", portStr))
 	}
 	return out
 }
 
-// Port is the TCP port the host listens on, which a probe reaches, 0 if
-// it cannot tell.
-func (h *Host) Port() int {
-	_, port := h.tcp()
-	return port
-}
-
-// tcp is the host's first TCP address that is not loopback, or else a
-// loopback one: its IP and port.
-func (h *Host) tcp() (net.IP, int) {
-	var ip net.IP
-	port := 0
-	for _, a := range h.h.Addrs() {
-		v, err := a.ValueForProtocol(ma.P_TCP)
-		if err != nil {
-			continue
-		}
-		at, err := manet.ToIP(a)
-		if err != nil {
-			continue
-		}
-		n, _ := strconv.Atoi(v)
-		if !at.IsLoopback() {
-			return at, n
-		}
-		if ip == nil {
-			ip, port = at, n
-		}
+// HostPort returns the primary local host:port for people and probes to reach,
+// or "" when no local TCP port is listening.
+func (h *Host) HostPort() string {
+	addrs := h.Addrs()
+	if len(addrs) == 0 {
+		return ""
 	}
-	return ip, port
+	return addrs[0]
 }
 
 // HandleStreams serves the mako protocol's streams with fn, from the hosts
 // it lets in; another's are reset.
-func (h *Host) HandleStreams(fn func(s network.Stream)) {
-	h.h.SetStreamHandler(Protocol, func(s network.Stream) {
-		if p, ok := h.trust.arrived(s.Conn().RemotePeer()); !ok || !p.Trusts {
-			_ = s.Reset()
-			return
-		}
-		fn(s)
-	})
+func (h *Host) HandleStreams(fn func(s *Stream)) {
+	h.handlersMu.Lock()
+	h.streamHandler = fn
+	h.handlersMu.Unlock()
 }
 
-// Open opens a mako protocol stream to the peer id, reached at addrs if
-// it is not connected already. It may go through a relay. A peer that
-// does not let this host in is ErrNotTrusted.
-func (h *Host) Open(ctx context.Context, id string, addrs []string) (network.Stream, error) {
+// HandleState takes in the states peers send with fn: from a peer that
+// lets this host in, or that this host lets in.
+func (h *Host) HandleState(fn func(from Peer, data []byte)) {
+	h.handlersMu.Lock()
+	h.stateHandler = fn
+	h.handlersMu.Unlock()
+}
+
+// HandleAccess takes in with fn the peers' asking this host to let them in.
+func (h *Host) HandleAccess(fn func(from Peer, note, token string)) {
+	h.handlersMu.Lock()
+	h.accessHandler = fn
+	h.handlersMu.Unlock()
+}
+
+// Open opens a mako protocol stream to peer id, importing any local host:port
+// hints in addrs first if needed. A peer that does not let this host in
+// returns ErrNotTrusted.
+func (h *Host) Open(ctx context.Context, id string, addrs []string) (*Stream, error) {
 	p, err := h.linkTo(ctx, id, addrs)
 	if err != nil {
 		return nil, err
@@ -315,119 +1440,74 @@ func (h *Host) Open(ctx context.Context, id string, addrs []string) (network.Str
 	if !p.TrustedBy {
 		return nil, ErrNotTrusted
 	}
-	return h.h.NewStream(network.WithAllowLimitedConn(ctx, "mako"), p.ID, Protocol)
+	conn, err := h.dest.DialStream(ctx, net.JoinHostPort(p.ID.String(), strconv.Itoa(portMako)))
+	if err != nil {
+		return nil, err
+	}
+	return &Stream{Conn: conn, remote: p.ID}, nil
 }
 
-// Ensure links to the peer id, at addrs if it is not connected already,
-// and waits for the two to introduce themselves.
+// Ensure links to peer id (importing local host:port hints in addrs when
+// applicable) and waits for the two to introduce themselves.
 func (h *Host) Ensure(ctx context.Context, id string, addrs []string) error {
 	_, err := h.linkTo(ctx, id, addrs)
 	return err
 }
 
-// EnsureAddr is Ensure for a multiaddr ending in the peer's /p2p/ ID.
+// EnsureAddr links to a canonical .b32.i2p peer ID.
 func (h *Host) EnsureAddr(ctx context.Context, addr string) error {
-	info, err := peer.AddrInfoFromString(addr)
+	id, err := ParsePeerID(addr)
 	if err != nil {
 		return err
 	}
-	_, err = h.link(ctx, *info)
+	_, err = h.linkTo(ctx, id.String(), nil)
 	return err
 }
 
-// link connects to info, which libp2p does at once when it is connected
-// already, and waits for the two to introduce themselves.
-func (h *Host) link(ctx context.Context, info peer.AddrInfo) (Peer, error) {
-	if info.ID == h.h.ID() {
-		return Peer{}, errors.New("p2p: a link to itself")
+// SendState sends data, a state, to peer id over its persistent control stream.
+func (h *Host) SendState(ctx context.Context, id PeerID, data []byte) error {
+	sess := h.getControl(id)
+	if sess == nil {
+		return errGone
 	}
-	if err := h.h.Connect(network.WithAllowLimitedConn(ctx, "mako"), info); err != nil {
-		return Peer{}, err
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
-	h.trust.begin(info.ID)
-	return h.trust.wait(ctx, info.ID)
+	return sess.sendRaw(frameState, data)
 }
 
-// HandleState takes in the states peers send with fn: from a peer that
-// lets this host in, or that this host lets in.
-func (h *Host) HandleState(fn func(from Peer, data []byte)) {
-	h.h.SetStreamHandler(stateProtocol, func(s network.Stream) {
-		defer s.Close()
-		p, ok := h.trust.arrived(s.Conn().RemotePeer())
-		if !ok || !(p.Trusts || p.TrustedBy) {
-			_ = s.Reset()
-			return
-		}
-		_ = s.SetReadDeadline(time.Now().Add(trustTimeout))
-		data, err := readMessage(s)
-		if err != nil {
-			_ = s.Reset()
-			return
-		}
-		fn(p, data)
-	})
-}
-
-// SendState sends data, a state, to the peer id, which must be linked.
-func (h *Host) SendState(ctx context.Context, id peer.ID, data []byte) error {
-	s, err := h.h.NewStream(network.WithAllowLimitedConn(ctx, "mako-state"), id, stateProtocol)
-	if err != nil {
-		return err
-	}
-	defer s.Close()
-	_ = s.SetWriteDeadline(time.Now().Add(trustTimeout))
-	return writeMessage(s, data)
-}
-
-// HandleAccess takes in with fn the peers' asking this host to let them
-// in, what they say with it, and the token of a pairing code they read,
-// if they did.
-func (h *Host) HandleAccess(fn func(from Peer, note, token string)) {
-	h.h.SetStreamHandler(accessProtocol, func(s network.Stream) {
-		defer s.Close()
-		p, ok := h.trust.arrived(s.Conn().RemotePeer())
-		if !ok {
-			_ = s.Reset()
-			return
-		}
-		_ = s.SetReadDeadline(time.Now().Add(trustTimeout))
-		var req struct {
-			Note  string `json:"note"`
-			Token string `json:"token"`
-		}
-		if err := readJSON(s, &req); err != nil {
-			_ = s.Reset()
-			return
-		}
-		fn(p, req.Note, req.Token)
-		_ = writeMessage(s, nil)
-	})
-}
-
-// RequestAccess asks the peer id, reached at addrs if it is not linked
-// already, to let this host in, saying note, with the token of the
-// peer's pairing code, if one was read. It returns how the two stand
-// after.
+// RequestAccess asks peer id to let this host in, with note and optional
+// pairing token, returning how the two stand after.
 func (h *Host) RequestAccess(ctx context.Context, id string, addrs []string, note, token string) (Peer, error) {
 	p, err := h.linkTo(ctx, id, addrs)
 	if err != nil {
 		return Peer{}, err
 	}
-	s, err := h.h.NewStream(network.WithAllowLimitedConn(ctx, "mako-access"), p.ID, accessProtocol)
-	if err != nil {
+	sess := h.getControl(p.ID)
+	if sess == nil {
+		return Peer{}, errGone
+	}
+	seq := sess.nextSeq()
+	done := sess.registerAccessWaiter(seq)
+	defer sess.unregisterAccessWaiter(seq)
+
+	if err := sess.sendJSON(frameAccessReq, accessReqMsg{
+		Seq:   seq,
+		Note:  note,
+		Token: token,
+	}); err != nil {
 		return Peer{}, err
 	}
-	defer s.Close()
-	_ = s.SetDeadline(time.Now().Add(trustTimeout))
-	req := map[string]string{"note": note}
-	if token != "" {
-		req["token"] = token
-	}
-	if err := writeJSON(s, req); err != nil {
-		return Peer{}, err
-	}
-	if _, err := readMessage(s); err != nil {
-		return Peer{}, err
+	timer := time.NewTimer(trustTimeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-sess.closed:
+		return Peer{}, errGone
+	case <-ctx.Done():
+		return Peer{}, ctx.Err()
+	case <-timer.C:
+		return Peer{}, context.DeadlineExceeded
 	}
 	if st, ok := h.trust.get(p.ID); ok {
 		p = st
@@ -435,102 +1515,527 @@ func (h *Host) RequestAccess(ctx context.Context, id string, addrs []string, not
 	return p, nil
 }
 
-// linkTo links to the peer id, at those of addrs that parse.
 func (h *Host) linkTo(ctx context.Context, id string, addrs []string) (Peer, error) {
-	pid, err := peer.Decode(id)
+	pid, err := ParsePeerID(id)
 	if err != nil {
 		return Peer{}, err
 	}
-	info := peer.AddrInfo{ID: pid}
-	for _, a := range addrs {
-		if m, err := ma.NewMultiaddr(a); err == nil {
-			info.Addrs = append(info.Addrs, m)
+	if pid == h.id {
+		return Peer{}, errors.New("p2p: a link to itself")
+	}
+	h.importPeerHints(ctx, pid, addrs)
+	sess, err := h.dialControl(ctx, pid)
+	if err != nil {
+		return Peer{}, err
+	}
+	h.trust.begin(pid, sess)
+	p, err := h.trust.wait(ctx, pid, sess)
+	if errors.Is(err, errGone) {
+		if live := h.getControl(pid); live != nil && live != sess {
+			h.trust.begin(pid, live)
+			return h.trust.wait(ctx, pid, live)
 		}
 	}
-	return h.link(ctx, info)
+	return p, err
 }
 
-// AddrsAt are the addresses a host at ip listens on with port: QUIC and
-// TCP.
+// importPeerHints probes local host:port hints in addrs when "lan" is active
+// and imports the verified "lan" RouterInfo before dialing. Only literal
+// private/CGNAT (or loopback when explicitly allowed) IPs are probed so
+// untrusted peer gossip cannot trigger arbitrary DNS lookups or SSRF.
+func (h *Host) importPeerHints(ctx context.Context, target PeerID, addrs []string) {
+	if !h.lanEnabled || h.cfg.RelayedOnly || len(addrs) == 0 {
+		return
+	}
+	if h.getControl(target) != nil {
+		return
+	}
+	for _, raw := range addrs {
+		raw = strings.TrimSpace(raw)
+		if raw == "" || IsLegacyMultiaddr(raw) || strings.HasSuffix(strings.ToLower(raw), ".b32.i2p") {
+			continue
+		}
+		if !isPermittedHintAddr(raw, h.allowLoopback) {
+			continue
+		}
+		probeCtx, cancel := context.WithTimeout(ctx, probeReadTimeout)
+		stopHost := context.AfterFunc(h.ctx, cancel)
+		res, err := ProbeInfo(probeCtx, raw)
+		stopHost()
+		cancel()
+		if err != nil || res.ID != target || len(res.RouterInfo) == 0 {
+			continue
+		}
+		if err := h.ImportLANRouterInfoFrom(ctx, res.RouterInfo, raw, res.RemoteIP); err == nil {
+			h.ctrlMu.Lock()
+			h.peerHints[target] = raw
+			h.ctrlMu.Unlock()
+			return
+		}
+	}
+}
+
+func (h *Host) dialControl(ctx context.Context, target PeerID) (*ctrlSession, error) {
+	h.ctrlMu.Lock()
+	if h.ctrlClosed {
+		h.ctrlMu.Unlock()
+		return nil, net.ErrClosed
+	}
+	if existing := h.ctrlPeers[target]; existing != nil {
+		h.ctrlMu.Unlock()
+		return existing, nil
+	}
+	if attempt := h.ctrlDialing[target]; attempt != nil {
+		h.ctrlMu.Unlock()
+		select {
+		case <-attempt.done:
+			return attempt.sess, attempt.err
+		case <-h.done:
+			return nil, net.ErrClosed
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	dialCtx, dialCancel := context.WithCancel(ctx)
+	attempt := &ctrlDialAttempt{done: make(chan struct{}), cancel: dialCancel}
+	h.ctrlDialing[target] = attempt
+	h.ctrlMu.Unlock()
+
+	stopHost := context.AfterFunc(h.ctx, dialCancel)
+	conn, err := h.dest.DialStream(dialCtx, net.JoinHostPort(target.String(), strconv.Itoa(portControl)))
+	stopHost()
+	dialCancel()
+	var sess *ctrlSession
+	if err == nil {
+		sess, err = h.installControl(target, conn, true)
+		if err != nil {
+			_ = conn.Close()
+		}
+	}
+
+	h.ctrlMu.Lock()
+	if err != nil && !h.ctrlClosed {
+		if existing := h.ctrlPeers[target]; existing != nil {
+			sess, err = existing, nil
+		}
+	}
+	attempt.sess, attempt.err = sess, err
+	delete(h.ctrlDialing, target)
+	close(attempt.done)
+	h.ctrlMu.Unlock()
+	return sess, err
+}
+
+func (h *Host) installControl(target PeerID, conn net.Conn, outbound bool) (*ctrlSession, error) {
+	info, ok := ivnp.ConnInfo(conn)
+	if !ok {
+		return nil, errors.New("p2p: missing IVNP connection metadata")
+	}
+	pub, err := info.RemoteSigningKey()
+	if err != nil {
+		return nil, fmt.Errorf("p2p: extract peer signing key: %w", err)
+	}
+	remoteKey, err := ed25519SSHKey(pub)
+	if err != nil {
+		return nil, err
+	}
+	sess := &ctrlSession{
+		host:       h,
+		remote:     target,
+		remoteKey:  remoteKey,
+		conn:       conn,
+		outbound:   outbound,
+		created:    time.Now(),
+		pongCh:     make(chan struct{}, 1),
+		stateCh:    make(chan []byte, 1),
+		handlerSem: make(chan struct{}, maxControlHandlersPerSession),
+		closed:     make(chan struct{}),
+	}
+
+	h.ctrlMu.Lock()
+	if h.ctrlClosed {
+		h.ctrlMu.Unlock()
+		return nil, net.ErrClosed
+	}
+	old := h.ctrlPeers[target]
+	if old == nil && !outbound && len(h.ctrlPeers) >= maxUnauthControlPeers && !h.trust.trusts(target) {
+		h.ctrlMu.Unlock()
+		return nil, errors.New("p2p: too many concurrent unauthenticated control peers")
+	}
+	var cancelDial context.CancelFunc
+	if old != nil {
+		simultaneous := old.outbound != outbound && time.Since(old.created) < 5*time.Second
+		if simultaneous {
+			// Deterministic tie-breaking: keep the stream initiated by the lexicographically smaller PeerID.
+			preferInbound := h.id > target
+			keepNew := (outbound && !preferInbound) || (!outbound && preferInbound)
+			if !keepNew {
+				h.ctrlMu.Unlock()
+				_ = conn.Close()
+				return old, nil
+			}
+		}
+		h.ctrlPeers[target] = sess
+		h.trust.bindSession(target, sess)
+		h.sessionWG.Add(1)
+		if !outbound && h.id > target {
+			if att := h.ctrlDialing[target]; att != nil {
+				cancelDial = att.cancel
+			}
+		}
+		h.ctrlMu.Unlock()
+		old.close()
+	} else {
+		h.ctrlPeers[target] = sess
+		h.trust.bindSession(target, sess)
+		h.sessionWG.Add(1)
+		if !outbound && h.id > target {
+			if att := h.ctrlDialing[target]; att != nil {
+				cancelDial = att.cancel
+			}
+		}
+		h.ctrlMu.Unlock()
+	}
+	if cancelDial != nil {
+		cancelDial()
+	}
+
+	go h.runControlSession(sess)
+	if outbound {
+		h.trust.begin(target, sess)
+	}
+	return sess, nil
+}
+
+func (h *Host) runControlSession(sess *ctrlSession) {
+	defer h.sessionWG.Done()
+	keepDone := make(chan struct{})
+	go func() {
+		defer close(keepDone)
+		ticker := time.NewTicker(controlKeepaliveInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-sess.closed:
+				return
+			case <-h.done:
+				return
+			case <-sess.pongCh:
+				if err := sess.sendRaw(framePong, nil); err != nil {
+					sess.close()
+					return
+				}
+			case <-ticker.C:
+				if err := sess.sendRaw(framePing, nil); err != nil {
+					sess.close()
+					return
+				}
+			}
+		}
+	}()
+
+	// Single ordered, latest-wins state consumer per session so NodeState
+	// snapshots cannot race out of order.
+	stateDone := make(chan struct{})
+	go func() {
+		defer close(stateDone)
+		for {
+			select {
+			case <-sess.closed:
+				return
+			case <-h.done:
+				return
+			case data := <-sess.stateCh:
+				h.dispatchState(sess.remote, data)
+			}
+		}
+	}()
+
+	var handlerWG sync.WaitGroup
+	defer func() {
+		sess.close()
+		<-keepDone
+		<-stateDone
+		handlerWG.Wait()
+		h.ctrlMu.Lock()
+		isCurrent := h.ctrlPeers[sess.remote] == sess
+		if isCurrent {
+			delete(h.ctrlPeers, sess.remote)
+		}
+		h.ctrlMu.Unlock()
+		if isCurrent {
+			// Cut active /mako/3 inbound streams when the peer's control
+			// session ends so no stream can outlive revocation tracking.
+			h.shutInbound(sess.remote)
+			h.trust.forget(sess.remote, sess)
+		}
+	}()
+
+	runBounded := func(fn func()) {
+		select {
+		case sess.handlerSem <- struct{}{}:
+			handlerWG.Add(1)
+			go func() {
+				defer handlerWG.Done()
+				defer func() { <-sess.handlerSem }()
+				fn()
+			}()
+		case <-sess.closed:
+		case <-h.done:
+		}
+	}
+
+	for {
+		_ = sess.conn.SetReadDeadline(time.Now().Add(controlReadDeadline))
+		kind, payload, err := readFrame(sess.conn)
+		if err != nil {
+			return
+		}
+		switch kind {
+		case frameTrustIntro:
+			var msg trustIntroMsg
+			if json.Unmarshal(payload, &msg) == nil {
+				runBounded(func() { h.trust.handleTrustIntro(sess, msg) })
+			}
+		case frameTrustReply:
+			var msg trustReplyMsg
+			if json.Unmarshal(payload, &msg) == nil {
+				sess.deliverTrustReply(msg.Seq, trustWaitResult{reply: msg})
+			}
+		case frameTrustFinal:
+			var msg trustFinalMsg
+			if json.Unmarshal(payload, &msg) == nil {
+				runBounded(func() { h.trust.handleTrustFinal(sess, msg) })
+			}
+		case frameTrustReject:
+			var msg trustRejectMsg
+			if json.Unmarshal(payload, &msg) == nil {
+				sess.deliverTrustReply(msg.Seq, trustWaitResult{err: errTrustRejected})
+			}
+		case frameState:
+			// Coalesce latest state into the per-session ordered consumer.
+			select {
+			case sess.stateCh <- payload:
+			default:
+				select {
+				case <-sess.stateCh:
+				default:
+				}
+				select {
+				case sess.stateCh <- payload:
+				default:
+				}
+			}
+		case frameAccessReq:
+			var msg accessReqMsg
+			if json.Unmarshal(payload, &msg) == nil {
+				runBounded(func() { h.dispatchAccess(sess, msg) })
+			}
+		case frameAccessResp:
+			var msg accessRespMsg
+			if json.Unmarshal(payload, &msg) == nil {
+				sess.deliverAccessResp(msg.Seq)
+			}
+		case framePing:
+			select {
+			case sess.pongCh <- struct{}{}:
+			default:
+			}
+		case framePong:
+		}
+	}
+}
+
+func (h *Host) dispatchState(remote PeerID, data []byte) {
+	h.handlersMu.RLock()
+	fn := h.stateHandler
+	h.handlersMu.RUnlock()
+	if fn == nil {
+		return
+	}
+	p, ok := h.trust.arrived(h.ctx, remote)
+	if !ok || !(p.Trusts || p.TrustedBy) {
+		return
+	}
+	fn(p, data)
+}
+
+func (h *Host) dispatchAccess(sess *ctrlSession, msg accessReqMsg) {
+	h.handlersMu.RLock()
+	fn := h.accessHandler
+	h.handlersMu.RUnlock()
+	if fn == nil {
+		return
+	}
+	p, ok := h.trust.arrived(h.ctx, sess.remote)
+	if !ok {
+		return
+	}
+	fn(p, msg.Note, msg.Token)
+	_ = sess.sendJSON(frameAccessResp, accessRespMsg{Seq: msg.Seq})
+}
+
+func (h *Host) getControl(p PeerID) *ctrlSession {
+	h.ctrlMu.Lock()
+	sess := h.ctrlPeers[p]
+	h.ctrlMu.Unlock()
+	return sess
+}
+
+func (h *Host) closePeerSession(p PeerID, sess *ctrlSession) {
+	h.ctrlMu.Lock()
+	cur := h.ctrlPeers[p]
+	match := cur != nil && (sess == nil || cur == sess)
+	h.ctrlMu.Unlock()
+	if match {
+		cur.close()
+	}
+}
+
+func (h *Host) registerInbound(p PeerID, s *Stream) bool {
+	h.inboundMu.Lock()
+	if h.inboundClosed {
+		h.inboundMu.Unlock()
+		return false
+	}
+	set := h.inbound[p]
+	if set == nil {
+		set = map[*Stream]struct{}{}
+		h.inbound[p] = set
+	}
+	set[s] = struct{}{}
+	h.inboundMu.Unlock()
+	return true
+}
+
+func (h *Host) unregisterInbound(p PeerID, s *Stream) {
+	h.inboundMu.Lock()
+	if set := h.inbound[p]; set != nil {
+		delete(set, s)
+		if len(set) == 0 {
+			delete(h.inbound, p)
+		}
+	}
+	h.inboundMu.Unlock()
+}
+
+func (h *Host) shutInbound(p PeerID) {
+	h.inboundMu.Lock()
+	set := h.inbound[p]
+	delete(h.inbound, p)
+	h.inboundMu.Unlock()
+	for s := range set {
+		_ = s.Reset()
+	}
+}
+
+func (h *Host) acceptControlLoop() {
+	defer h.acceptWG.Done()
+	for {
+		conn, err := h.ctrlLn.Accept()
+		if err != nil {
+			return
+		}
+		h.sessionWG.Add(1)
+		go func(c net.Conn) {
+			defer h.sessionWG.Done()
+			info, ok := ivnp.ConnInfo(c)
+			if !ok {
+				_ = c.Close()
+				return
+			}
+			host, _, err := net.SplitHostPort(info.RemoteAddr.String())
+			if err != nil {
+				_ = c.Close()
+				return
+			}
+			remote, err := ParsePeerID(host)
+			if err != nil {
+				_ = c.Close()
+				return
+			}
+			if _, err := h.installControl(remote, c, false); err != nil {
+				_ = c.Close()
+			}
+		}(conn)
+	}
+}
+
+func (h *Host) acceptMakoLoop() {
+	defer h.acceptWG.Done()
+	for {
+		conn, err := h.makoLn.Accept()
+		if err != nil {
+			return
+		}
+		h.sessionWG.Add(1)
+		go func(c net.Conn) {
+			defer h.sessionWG.Done()
+			h.handleMakoConn(c)
+		}(conn)
+	}
+}
+
+func (h *Host) handleMakoConn(conn net.Conn) {
+	info, ok := ivnp.ConnInfo(conn)
+	if !ok {
+		_ = conn.Close()
+		return
+	}
+	host, _, err := net.SplitHostPort(info.RemoteAddr.String())
+	if err != nil {
+		_ = conn.Close()
+		return
+	}
+	remote, err := ParsePeerID(host)
+	if err != nil {
+		_ = conn.Close()
+		return
+	}
+	s := &Stream{Conn: conn, remote: remote}
+	s.onClose = func() { h.unregisterInbound(remote, s) }
+	if h.getControl(remote) == nil {
+		_ = s.Reset()
+		return
+	}
+	if p, ok := h.trust.arrived(h.ctx, remote); !ok || !p.Trusts {
+		_ = s.Reset()
+		return
+	}
+	h.handlersMu.RLock()
+	fn := h.streamHandler
+	h.handlersMu.RUnlock()
+	if fn == nil {
+		_ = s.Reset()
+		return
+	}
+	if !h.registerInbound(remote, s) {
+		_ = s.Reset()
+		return
+	}
+	// Re-check trust and control session after registration so a concurrent
+	// revoke or control drop cannot race past shutInbound.
+	if h.getControl(remote) == nil || !h.trust.trusts(remote) {
+		_ = s.Reset()
+		return
+	}
+	fn(s)
+}
+
+// AddrsAt returns the host:port address for ip and port.
 func AddrsAt(ip string, port int) []string {
-	family := "ip4"
-	if strings.Contains(ip, ":") {
-		family = "ip6"
-	}
-	return addrs(family, ip, port)
+	return []string{net.JoinHostPort(ip, strconv.Itoa(port))}
 }
 
-// addrs are a host's QUIC and TCP addresses, at host of the multiaddr
-// protocol family.
-func addrs(family, host string, port int) []string {
-	return []string{
-		fmt.Sprintf("/%s/%s/udp/%d/quic-v1", family, host, port),
-		fmt.Sprintf("/%s/%s/tcp/%d", family, host, port),
-	}
-}
-
-// identity is the host's key, read from dir, or made and kept there the
-// first time. Without a dir it is made afresh.
-func identity(dir string) (crypto.PrivKey, error) {
-	if dir == "" {
-		key, _, err := crypto.GenerateEd25519Key(nil)
-		return key, err
-	}
-	path := filepath.Join(dir, keyFile)
-	if data, err := os.ReadFile(path); err == nil {
-		return crypto.UnmarshalPrivateKey(data)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	key, _, err := crypto.GenerateEd25519Key(nil)
-	if err != nil {
-		return nil, err
-	}
-	data, err := crypto.MarshalPrivateKey(key)
-	if err != nil {
-		return nil, err
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
-	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		return nil, err
-	}
-	return key, nil
-}
-
-// ParseRelays parses relay multiaddrs, each with its /p2p/ ID.
-func ParseRelays(addrs []string) ([]peer.AddrInfo, error) {
-	return relayaddr.Parse(addrs)
-}
-
-// trustTimeout bounds how long a host waits for another to introduce
-// itself, and for a message on the small protocols beside it.
-const trustTimeout = 10 * time.Second
-
-// HostPort is where the host listens for TCP, as host:port, for people to
-// read: its first address that is not loopback, or a loopback one.
-func (h *Host) HostPort() string {
-	ip, port := h.tcp()
-	if ip == nil {
-		return ""
-	}
-	return net.JoinHostPort(ip.String(), strconv.Itoa(port))
-}
-
-// AddrsOf are the addresses of a host at addr, a host name or IP with a
-// port, as discovery or the config gives one: QUIC and TCP.
+// AddrsOf validates addr (host:port) and returns its normalized host:port slice.
 func AddrsOf(addr string) ([]string, error) {
-	host, p, err := net.SplitHostPort(addr)
+	host, p, err := net.SplitHostPort(strings.TrimSpace(addr))
 	if err != nil {
 		return nil, err
 	}
 	port, err := strconv.Atoi(p)
-	if err != nil {
-		return nil, err
+	if err != nil || port < 0 || port > 65535 {
+		return nil, fmt.Errorf("p2p: invalid port in %q", addr)
 	}
-	if ip := net.ParseIP(host); ip != nil {
-		return AddrsAt(ip.String(), port), nil
-	}
-	return addrs("dns", host, port), nil
+	return []string{net.JoinHostPort(host, strconv.Itoa(port))}, nil
 }

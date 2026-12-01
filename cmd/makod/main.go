@@ -23,7 +23,7 @@ func main() {
 		return
 	}
 	var (
-		listen  = flag.String("listen", "", "libp2p listen address, host:port (default from config)")
+		listen  = flag.String("listen", "", "IVNP listen address, host:port (default from config)")
 		name    = flag.String("name", "", "node name (default from config)")
 		verbose = flag.Bool("v", false, "verbose logging")
 		version = flag.Bool("version", false, "print version and exit")

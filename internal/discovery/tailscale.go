@@ -16,8 +16,8 @@ import (
 const defaultP2PPort = 4243
 
 // Tailscale discovers daemons across a tailnet. Peers are enumerated from
-// MagicDNS names -- either the configured list, or whatever the local
-// tailscale CLI reports -- and each one is probed on the libp2p port.
+// MagicDNS names (either the configured list, or whatever the local
+// tailscale CLI reports) and each one is probed on the IVNP LAN port.
 //
 // This is the "ping search" path: a name is only reported once a probe
 // learns the peer ID of the daemon there.
@@ -29,7 +29,7 @@ type Tailscale struct {
 	Linked func(peerID string) bool
 	// Hosts are MagicDNS names to probe. Empty means ask the tailscale CLI.
 	Hosts []string
-	// Port is the libp2p port on remote daemons.
+	// Port is the IVNP LAN probe port on remote daemons.
 	Port int
 	// Interval is how often the tailnet is re-scanned.
 	Interval time.Duration
@@ -95,27 +95,42 @@ func (t *Tailscale) scan(ctx context.Context, out chan<- Found) {
 	}
 	timeout := t.Timeout
 	if timeout <= 0 {
-		timeout = 3 * time.Second
+		timeout = 2 * time.Second
 	}
 
+	sem := make(chan struct{}, 8)
 	var wg sync.WaitGroup
 	for _, host := range hosts {
 		if t.skip(host) {
 			continue
 		}
 		addr := net.JoinHostPort(host, fmt.Sprint(t.port()))
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			wg.Wait()
+			return
+		}
 		wg.Add(1)
 		go func(host, addr string) {
 			defer wg.Done()
+			defer func() { <-sem }()
 			probeCtx, cancel := context.WithTimeout(ctx, timeout)
-			id, addrs, err := p2p.Resolve(probeCtx, addr)
+			res, addrs, err := p2p.ResolveInfo(probeCtx, addr)
 			cancel()
-			if err != nil || id.String() == t.Self {
+			if err != nil || res.ID.String() == t.Self {
 				return
 			}
-			t.found(host, id.String())
+			t.found(host, res.ID.String())
 			select {
-			case out <- Found{Addr: addr, Source: "tailscale", PeerID: id.String(), Multiaddrs: addrs}:
+			case out <- Found{
+				Addr:       addr,
+				Source:     "tailscale",
+				PeerID:     res.ID.String(),
+				Multiaddrs: addrs,
+				RouterInfo: res.RouterInfo,
+				RemoteIP:   res.RemoteIP,
+			}:
 			case <-ctx.Done():
 			}
 		}(host, addr)

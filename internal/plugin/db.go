@@ -29,7 +29,7 @@ import (
 
 // Sandboxed per-scope SQLite databases (permission "db") and row-level CRDT
 // synced tables (permission "db:sync") replicated between mutually trusted
-// peers over Mako's libp2p mesh.
+// peers over Mako's IVNP mesh.
 
 const (
 	dbOpsPerMinute         = 300

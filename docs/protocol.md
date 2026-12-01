@@ -10,11 +10,11 @@ and this document describes how the messages are used.
 
 | | Front-end ↔ its daemon | Daemon ↔ daemon |
 |---|---|---|
-| Transport | the daemon's Unix socket | libp2p (QUIC or TCP), port `4243`, maybe relayed |
-| Stream | a connection to a request | `/mako/3`, a libp2p stream to a request |
-| Access | the socket's file mode: this user alone | keys, one way: `/mako/trust/1` |
+| Transport | the daemon's Unix socket | IVNP (LAN direct on `:4243`, `ivnp_net` overlay, optional `i2p` fallback) |
+| Stream | a connection to a request | IVNP destination port `4243` (`/mako/3`), one stream per request |
+| Access | the socket's file mode: this user alone | keys, one way: framed control stream on IVNP destination port `4244` |
 | Frames | length-prefixed protobuf `Envelope`s | the same, the larger compressed |
-| Pushed state | `watch` → `changed` | `NodeState` on `/mako/state/3`, compressed |
+| Pushed state | `watch` → `changed` | `NodeState` compressed with zstd on the control stream (`4244`) |
 
 ## Contents
 
@@ -29,7 +29,7 @@ and this document describes how the messages are used.
 - [Attach streams](#attach-streams)
 - [Session host](#session-host)
 - [Discovery](#discovery)
-- [The mesh over libp2p](#the-mesh-over-libp2p)
+- [The mesh over IVNP](#the-mesh-over-ivnp)
 - [Compatibility](#compatibility)
 - [Limits](#limits)
 - [Layout documents](#layout-documents)
@@ -41,8 +41,8 @@ and this document describes how the messages are used.
 ## Roles
 
 ```
- front-end ──socket──▶ daemon A ──libp2p──▶ daemon B
- (CLI, app)            (local)              (peer)
+ front-end ──socket──▶ daemon A ──IVNP──▶ daemon B
+ (CLI, app)            (local)            (peer)
 ```
 
 - A **front-end** connects to one daemon, the one on its own machine, and
@@ -73,14 +73,14 @@ the attach or watch it turned into. A front-end on another machine reaches
 a daemon only through the mesh, by way of its own daemon, or with the
 socket forwarded, as `ssh -L` can.
 
-Daemons link to each other over libp2p (see
-[The mesh over libp2p](#the-mesh-over-libp2p)).
+Daemons link to each other over IVNP (see
+[The mesh over IVNP](#the-mesh-over-ivnp)).
 
 ## Streams and framing
 
 Every exchange happens on a bidirectional stream that the caller opens: a
-connection to the daemon's socket, or a libp2p stream of `/mako/3` between
-daemons.
+connection to the daemon's socket, or an IVNP stream on destination port
+`4243` (`/mako/3`) between daemons.
 A stream carries **frames**, each one protobuf `Envelope` with a length
 prefix:
 
@@ -211,7 +211,7 @@ welcome { node: { ...the daemon's Node... } }
 | `hops` | On a peer's stream, how many daemons the requests went through before the one that sent them: 0 from the daemon whose front-end made them. See [Routing](#routing-across-the-mesh). |
 
 A stream is a peer's or a front-end's by where it comes from, not by what
-its hello says: one on libp2p is a peer's, which gets only the daemon's own
+its hello says: one on IVNP is a peer's, which gets only the daemon's own
 sessions from `list_sessions` and may not send `access`, and one on the
 socket a front-end's.
 
@@ -324,7 +324,7 @@ fills with the whole mesh.
 
 `list_sessions` is not routed by node. A daemon asked by a front-end answers
 with its own sessions and those every peer that lets it in
-[sent](#the-mesh-over-libp2p) in the last 20 seconds; it asks no one. A
+[sent](#the-mesh-over-ivnp) in the last 20 seconds; it asks no one. A
 daemon asked by a peer answers with its own sessions only. A peer's state
 carries the sessions of the nodes it reaches too, which a daemon that
 reaches those nodes through it keeps; it drops the rest.
@@ -360,15 +360,15 @@ message Node {
   repeated string features = 9; // protocol extensions it speaks
   repeated AgentInfo agents = 10; // what it can launch: {name, profiles}
   int64 revision = 11; // protocol.Revision of its build
-  string peer_id = 12; // its libp2p identity
-  repeated string multiaddrs = 13; // where it is on libp2p, relayed addresses included
+  string peer_id = 12; // its IVNP destination identity (<52>.b32.i2p)
+  repeated string multiaddrs = 13; // local host:port hints on IVNP (wire field name retained for compatibility)
   bool trusted = 14;   // the daemon answering lets it in
   bool trusts_us = 15; // it lets the daemon answering in
   string key = 16;     // its own key's fingerprint, SHA256:…
   string owner = 17;   // the fingerprint of the SSH key vouching for it
   uint32 hops = 18;    // daemons a request goes through to it: 1 when it lets the daemon in, 0 for unreachable
   string via = 19;     // the peer a request to it goes to first, when hops is more than 1
-  string link = 20;    // the daemon's own libp2p link to it: up, linking, down; "" for itself or none
+  string link = 20;    // the daemon's own IVNP link to it: up, linking, down; "" for itself or none
   string link_error = 21; // why the last try at a link down failed
   google.protobuf.Timestamp relink_at = 22; // when a link down is tried again
   bytes workspace_digest = 23; // its workspace's digest, as it tells the nodes it lets in (revision 25)
@@ -1253,67 +1253,106 @@ A daemon learns of its peers these ways, recorded as the node's `source`:
 
 | Source | |
 |---|---|
-| `mdns` | Bonjour on the local network: service `_mako._udp`, with TXT records `id=`, `name=`, `version=` and `peer=` (its peer ID); the service's port is its libp2p port. |
-| `tailscale` | The machines on the tailnet, by MagicDNS name (or the names configured), probed on the libp2p port. |
-| `mesh` | A node that linked to this one, or that a peer letting this one in knows of. The config's `peers` are linked to, and recorded, this way: a host, with its libp2p port or `4243`, probed, or a multiaddr ending in its `/p2p/` ID, linked to again every 30 seconds while the link is down. |
+| `mdns` | Bonjour on the local network: service `_mako._udp`, with TXT records `id=`, `name=`, `version=` and `peer=` (its `.b32.i2p` peer ID); the service's port is its LAN IVNP port. |
+| `tailscale` | The machines on the tailnet, by MagicDNS name (or the names configured), probed on the LAN IVNP port. |
+| `mesh` | A node that linked to this one, or that a peer letting this one in knows of. The config's `peers` are linked to, and recorded, this way: a `.b32.i2p` destination address or a `host:port` (default port `4243`) probed for its peer ID and LAN `RouterInfo`, tried again every 30 seconds while the link is down. Legacy `/p2p/` multiaddrs are ignored with a one-time warning on startup. |
 
-**Probing.** An address without a peer ID, from Tailscale or the config, is
-probed on its libp2p TCP port: the prober opens libp2p's own TLS handshake
-(`/tls/1.0.0`) with a key of the moment, which shows the daemon's peer ID
-and proves it, and hangs up. The daemon is then linked to at that peer ID,
-which holds it to it, and its node record comes as the two introduce
-themselves. A node found any of these ways is linked to over libp2p.
+**Probing.** A local `host:port` address from mDNS, Tailscale, or `peers`
+is probed asynchronously (bounded worker pools, 2-second timeout) on its LAN
+TCP port using TLS 1.3 with ALPN `mako-probe/1`. Desktop daemons expose a
+loopback probe server behind IVNP's VTLS `FallbackAddr` on `"lan"`, which
+returns a JSON payload containing the peer's `.b32.i2p` address and its
+signed `"lan"` `RouterInfo`. Before importing a probed `RouterInfo` into
+`"lan"`, the receiver verifies its signature and rejects any embedded
+address that points to loopback (outside explicit loopback tests),
+link-local (`169.254.0.0/16`, `fe80::/10`), unspecified/multicast ranges,
+or non-RFC1918/non-CGNAT IPs other than the probed remote host. A node
+found any of these ways is linked to over IVNP.
 
 A node not seen for five minutes is dropped, unless it is still linked or
 configured. A node learned from a peer keeps the `last_seen` that peer sent,
 clamped to the receiver's clock, so peers passing a dead node to each other
 cannot keep it alive. A daemon never adds itself.
 
-## The mesh over libp2p
+## The mesh over IVNP
 
-Daemons link to each other over [libp2p](https://libp2p.io). Each has a
-libp2p identity, an Ed25519 key kept as `peer.key` in its configuration
-directory, which its peer ID names: the node's own key. It listens on QUIC
-and TCP, on port `4243` (`config.DefaultP2PPort`) unless `p2p.port` says
-otherwise. A daemon links to every node it knows of, whether or not either
-lets the other in.
+Daemons link to each other over [IVNP](https://gosuda.org/ivnp)
+(`gosuda.org/ivnp v0.10.2`). Each daemon has an Ed25519 destination
+identity kept as `ivnp.key` (`0600`) in its configuration directory, whose
+peer ID is its 52-character `.b32.i2p` address. Router state is persisted
+under `ivnp/` with exclusive file locking (`PersistenceExclusive`) and a
+private temporary directory (`ivnp/.tmp`).
 
-| Protocol | |
+On desktops with default `p2p.listen` empty, the router binds two port
+allocations:
+
+- **`lan` (`netId=109`, 0-hop direct)**: shared TCP+UDP port `4243`
+  (`WithSharedPort()`), advertising at most two filtered local interfaces
+  (primary LAN IPv4 and Tailscale `100.64.0.0/10` IPv4 when present,
+  excluding loopback, link-local, and virtual container/VM bridges).
+- **`ivnp_net` (`netId=105`) and optional `i2p` (`netId=2`)**: shared
+  ephemeral TCP+UDP port (`WithPortGroup("overlay")`, port `0`) with NAT
+  keepalives (UDP 22 s, TCP 45 s).
+
+When `p2p.listen` is set explicitly, all enabled networks share that single
+TCP+UDP address (`WithSharedPorts()`). Mobile daemons (`app/mobile`) run
+with `ParticipationClient` and `WithOutboundOnly()` on every network (zero
+listening sockets and zero transit load), still browsing mDNS and probing
+desktops to import `"lan"` `RouterInfo`.
+
+Outbound dials use `WithDialSchedule(DialAdvanceFastFail, ...)` across
+`lan` (0 ms), `ivnp_net` (0 ms), and optional `i2p` (100 ms). When both
+`lan` and `ivnp_net` are enabled and `p2p.relayed_only` is false, live
+streams join a `MigrationDomain` (`"device-mesh"`) that roams automatically
+across `"lan"` and `"ivnp_net"` using `BalancedRoutePolicy` on desktops and
+`PreferNetworkOrderRoutePolicy(25ms)` on mobile. Each network maintains
+hot-standby backup tunnels alongside active tunnels (`lan`: 1 active + 2
+backup in/out; `ivnp_net`: desktop 2+2 in 1-hop / 1+2 out 0-hop direct-first
+or 2+2 in/out 1-hop when `relayed_only`, mobile 1+2 in/out; `i2p`: desktop
+2+1 in/out, mobile 1+1 in/out).
+
+A daemon multiplexes two virtual IVNP destination ports:
+
+| Destination port | Role |
 |---|---|
-| `/mako/trust/1` | The two introduce themselves, and each says whether it lets the other in. |
-| `/mako/3` | The protocol's frames, one request to a libp2p stream, as on the socket. Open to the peers a daemon lets in. |
-| `/mako/state/3` | A daemon's `NodeState`, compressed with zstd, one message to a stream. |
-| `/mako/access/1` | A daemon asking a peer to let it in. |
+| `4243` (`/mako/3`) | Request streams, one IVNP stream per request, framed identically to the Unix socket. Open only to peers the daemon lets in; streams from untrusted or revoked peers are immediately reset (`FlagReset` / `ErrStreamReset`). |
+| `4244` (control) | Single persistent bidirectional control stream per peer carrying framed trust introductions, compressed `NodeState` pushes, access requests, and 15 s keepalive pings. Simultaneous outbound dials are resolved deterministically by comparing `.b32.i2p` peer IDs. |
 
-The small protocols beside `/mako/3` carry length-prefixed messages (a
-32-bit big-endian length, at most 1 MiB): JSON on `/mako/trust/1` and
-`/mako/access/1`, a protobuf `NodeState` compressed with zstd on
-`/mako/state/3`.
+Each control frame on destination port `4244` is a 1-byte type tag followed
+by a 4-byte big-endian length (at most 1 MiB) and payload: JSON for trust
+introductions (`intro`, `reply`, `final`, `reject`) and access requests
+(`access`, `access_ack`), zstd-compressed protobuf for `NodeState`
+(`state`), and an empty payload for `ping` and `pong`.
 
-**Introductions.** libp2p's own handshake proves each side holds its peer
-ID's key. The host that dialed then opens `/mako/trust/1`, and each side
-writes, then reads:
+**Introductions.** IVNP authenticates each peer's Ed25519 destination
+public key during stream setup (`ConnInfo(conn).RemoteSigningKey()`). On
+the control stream (`4244`), each side exchanges introductions carrying its
+node record, OS/architecture, optional SSH vouching certificate (`cert`),
+and monotonic trust generation:
 
 ```
-{"node": "<node ID>", "name": "<node name>", "os": "darwin", "arch": "arm64", "cert": {"owner": …, "sig": …, "expires": …}}
-{"trusts": true}
+{"seq": 1, "intro": {"node": "<node ID>", "name": "<node name>", "os": "darwin", "arch": "arm64", "cert": {"owner": …, "sig": …, "expires": …}}}
+{"seq": 1, "intro": {"node": "<node ID>", "name": "<node name>", "os": "darwin", "arch": "arm64", "cert": …}, "verdict": {"trusts": true, "gen": 1}}
+{"seq": 1, "verdict": {"trusts": true, "gen": 1}}
 ```
 
 `os` and `arch` are what the host runs on, as Go names them, so even a node
-that lets in neither has them. `cert` is there when an SSH key vouches for
-the host (see [Access](#access)). Each side decides from the other's introduction
-whether it lets the other in, and the second message says so. The two
-introduce themselves again whenever either's keys change, or its
-certificate is renewed, so a key let in or taken out holds at once. A host
-that cannot introduce itself is hung up on.
+that lets in neither has them. `cert` is present when an SSH key vouches for
+the host (see [Access](#access)). Each side decides from the other's
+introduction whether it lets the other in, and re-runs the exchange on the
+control stream whenever its keys change or its certificate renews. Revoking
+a peer closes all of its active `/mako/3` streams at once with a stream
+reset. A host that cannot complete an introduction is disconnected.
 
-**Requests.** A daemon reaches a peer on libp2p, dialing its `multiaddrs` if
-they are not linked, and only a peer that lets it in. Until a peer is let
-in, its `/mako/3` streams are reset.
+**Requests.** A daemon reaches a peer on IVNP destination port `4243`,
+dialing its `.b32.i2p` identity (and importing any local `host:port` hints
+if not already linked), and only for a peer that lets it in. Until a peer
+is let in, its port `4243` streams are reset.
 
-**State.** Each daemon sends its `NodeState` to its peers, checking every
-second and sending when its state has changed, and every 5 seconds
-regardless, and to a peer at once when the two introduce themselves:
+**State.** Each daemon sends its `NodeState` over the control stream
+(`4244`), checking every second and sending when its state has changed, and
+every 5 seconds regardless, and to a peer at once when the two introduce
+themselves:
 
 ```proto
 message NodeState {
@@ -1345,30 +1384,41 @@ A daemon tells its watching front-ends (`watch`) when a peer's state
 changes its nodes or sessions, so a window hears of a session started on
 another machine within a second or two.
 
-**Relays.** A node behind NAT is reached through a relay: a mako daemon
-with a public address and `p2p.relay` set, whose multiaddr the others list
-in `p2p.relays`. A node reserves a slot on each of its relays and gives the
-relayed address in its `multiaddrs`; once linked through a relay, the two
-try to punch through to a direct connection. A relay keeps slots for the
-hosts it lets in alone, and joins two hosts only when it lets both in. It
-does not limit a circuit's length or data, as a session may run over one for
-hours.
+**Overlay routing and participation.** Nodes behind NAT connect
+automatically over the `ivnp_net` overlay (1-hop inbound / 0-hop direct-first
+outbound by default, or 1-hop both ways when `p2p.relayed_only` is true) and
+fall back to the public `i2p` network when `p2p.i2p_fallback` is true. No
+manual relay configuration is needed.
 
 ```json
 "p2p": {
-  "port": 4243,
-  "relay": false,
-  "relays": ["/ip4/203.0.113.7/udp/4243/quic-v1/p2p/12D3KooW..."]
+  "listen": "",
+  "lan": true,
+  "i2p_fallback": true,
+  "relayed_only": false,
+  "participation": "light"
 }
 ```
 
-`p2p.disabled` leaves a daemon without peers.
+`p2p.participation` accepts `"off"`, `"light"` (default, capped at 32
+transit tunnels and 1 MiB/s per overlay network), `"warm"`, or
+`"contributor"`. `p2p.disabled` leaves a daemon without peers. Legacy
+`p2p.relay` (`true`, when `p2p.participation` is unset) maps to
+`"contributor"`; legacy `p2p.relays` entries are ignored with a startup
+warning.
+
+**Planned IVNP follow-ups.** Three post-migration extensions build on
+`gosuda.org/ivnp v0.10.x` without wire-format breaks: self-hosted dedicated
+meshes (`ivnp.NewDedicatedNetwork` + `WithPeerAdmission`), Android OS
+`ConnectivityManager.NetworkCallback` integration (`NotifyNetworkChange` and
+optional `WithSocketControl` / `Network.bindSocket(fd)`), and desktop OS
+interface-change hooks (`UpdateAdvertisedAddrs` + `NotifyNetworkChange`).
 
 ## Compatibility
 
-The libp2p protocol IDs name the framing. Nodes whose names
-differ fail the handshake and do not see each other, so every machine of a
-mesh moves to a new name together. That has happened three times:
+The transport and protocol framing define peer compatibility. Nodes on
+incompatible transport layers do not see each other, so every machine of a
+mesh upgrades together across major transport breaks:
 
 - **JSON to protobuf.** The first version framed JSON envelopes. Version 2
   frames protobuf.
@@ -1379,14 +1429,17 @@ mesh moves to a new name together. That has happened three times:
   keeping its node ID, key and identity.
 - **A shared key to keys of their own, and a socket.** The first mako builds proved a
   mesh-wide pre-shared key on `/mako/auth/1` and published their state on
-  a gossipsub topic. Builds since speak `/mako/trust/1` and
-  `/mako/state/2` instead: the two link, but never introduce themselves,
-  and are hung up on. Front-ends reached their daemon on QUIC, UDP port
+  a gossipsub topic. Builds since speak one-way key trust and direct state
+  pushes instead. Front-ends reached their daemon on QUIC, UDP port
   `4242`, with ALPN `mako/2` and a token; they now use its socket.
 - **Compressed frames.** Builds since revision 12 compress the larger frames
-  and the state between daemons, and speak `/mako/3` and `/mako/state/3`
-  for it, in place of `/mako/2` and `/mako/state/2`: an older build links,
-  but neither asks the other anything.
+  and the state between daemons.
+- **libp2p to IVNP.** Daemons moved from `go-libp2p` (`peer.key`, `/p2p/`
+  multiaddrs, manual relays) to `gosuda.org/ivnp` (`ivnp.key`, `.b32.i2p`
+  identities, destination ports `4243`/`4244`, automatic overlay routing and
+  cross-network roaming). The protobuf schema (`proto/mako/v2`) remains
+  wire-compatible; legacy `/p2p/` peer entries and `p2p.relays` are ignored
+  with a startup warning.
 
 The names change again only for a break that no addition can bridge.
 
@@ -1428,12 +1481,12 @@ Within version 2, the protocol changes by addition, as protobuf allows:
 | `list_devices` with `mesh` | 5 s for each node |
 | A device's claim | 30 s after its stream ends |
 | Approval watch | 15 s after the last `list_sessions` with `approvals` |
-| Introductions on libp2p | 10 s |
-| A message on `/mako/trust/1`, `/mako/state/3`, `/mako/access/1` | 1 MiB |
+| Introductions on IVNP | 10 s |
+| A control frame on destination port `4244` (trust, state, access) | 1 MiB |
 | Access requests waiting | 32, each note 500 bytes |
 | An SSH key's certificate | 30 days, renewed a week before |
 | A peer's sessions | taken as current for 20 s after its state |
-| Relinking a peer on libp2p | at most every 30 s |
+| Relinking a peer on IVNP | at most every 30 s |
 | Peer expiry | 5 minutes unseen |
 | Hook report | 1 MiB |
 | A plugin block's tree | 2 000 nodes, 24 deep, 512 KiB of JSON, 256 KiB of text (8 KiB a node, 32 KiB a markdown or code node) |
@@ -1820,11 +1873,11 @@ honour. Of `~/.ssh/authorized_keys`, a line with any options at all
 (`from=`, `no-pty`, …) is skipped, and mako only reads it; its keys are
 listed in `access` with the file as their `source`, and taken out there. Both files are read again when they change.
 
-**Asking to be let in.** A daemon a peer does not let in may ask it to, on
-`/mako/access/1`, with a short note. The peer keeps the request, in memory,
-for a front-end of its own to allow, by the asker's own key or by the SSH
-key vouching for it, or to deny. At most 32 requests wait; a new one past
-that drops the oldest.
+**Asking to be let in.** A daemon a peer does not let in may ask it to, via
+an `access` control frame on destination port `4244`, with a short note. The
+peer keeps the request, in memory, for a front-end of its own to allow, by
+the asker's own key or by the SSH key vouching for it, or to deny. At most
+32 requests wait; a new one past that drops the oldest.
 
 **`access`.** A front-end lists and changes who its daemon lets in with
 `access`; a peer may not send it. `op` says what to do:
@@ -1853,10 +1906,11 @@ A front-end reaches its daemon on the daemon's socket, which only its user
 can open: anything running as that user can drive the daemon, and so the
 mesh as far as the daemon is let in.
 
-Between daemons on libp2p, each side is held to its peer ID, and a peer is
-let in by its key alone: a host whose key is not let in gets nothing from
-a daemon, no requests, no sessions, no relay. Keys are let in one way, and
-taken out at once. The libp2p port may face the internet.
+Between daemons on IVNP, each side is authenticated to its `.b32.i2p`
+destination key end to end, and a peer is let in by its key alone: a host
+whose key is not let in gets nothing from a daemon (no requests, no
+sessions, no state). Keys are let in one way, and revoked at once with
+immediate stream reset. The IVNP ports may face the internet.
 
 Letting a key in hands its holder the machine: anyone it lets in can start
 programs and read and write files there, and reach any port of its

@@ -1572,7 +1572,7 @@ interface commands {
 
 /// DbService gives a plugin sandboxed SQLite databases (per scope) and optional
 /// CRDT-replicated synced tables shared across paired Mako nodes over the
-/// daemon's libp2p mesh.
+/// daemon's IVNP mesh.
 interface db {
   use types.{query-request, query-response, exec-request, exec-response, batch-request, batch-response, stats-request, stats-response, sync-enable-request, sync-enable-response, sync-put-request, sync-put-response, sync-delete-request, sync-delete-response};
 

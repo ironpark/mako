@@ -16,7 +16,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/libp2p/go-libp2p/core/network"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/agentspec"
@@ -40,7 +39,7 @@ import (
 // peerTTL drops a discovered node that has not been seen for this long.
 const peerTTL = 5 * time.Minute
 
-// Daemon serves front-ends on its Unix socket, and peers over libp2p.
+// Daemon serves front-ends on its Unix socket, and peers over IVNP.
 type Daemon struct {
 	cfgMu   sync.Mutex
 	cfgSnap atomic.Pointer[config.Config]
@@ -105,7 +104,7 @@ type Daemon struct {
 	ahpAddr    string    // bound TCP address of AHP endpoint, "" when off
 	ahpStopped bool      // the AHP endpoint stopped or failed to start
 
-	// p2p links this daemon to its peers over libp2p; nil when it is off
+	// p2p links this daemon to its peers over IVNP; nil when it is off
 	// or could not start, leaving the daemon to itself.
 	p2p *p2p.Host
 	// keyPrint and ownerPrint are the fingerprints of the host's own key
@@ -176,8 +175,17 @@ type Daemon struct {
 	clipTools string
 
 	fileWatcher FileWatcher
+	mobile      bool
+	lanOnly     bool
 }
 
+// SetMobile marks this daemon as running inside the Android/mobile app so IVNP
+// uses ParticipationClient + WithOutboundOnly() with zero listening sockets.
+func (d *Daemon) SetMobile(v bool) { d.mobile = v }
+
+// SetLANOnly restricts IVNP to a single loopback/direct LAN network with no
+// internet overlay or reseed traffic, used by in-process test harnesses.
+func (d *Daemon) SetLANOnly(v bool) { d.lanOnly = v }
 // New builds a daemon from configuration.
 func New(cfg *config.Config, log *slog.Logger) *Daemon {
 	if log == nil {
@@ -375,7 +383,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}()
 	if !cfg.P2P.Disabled {
 		if err := d.startP2P(ctx, dir); err != nil {
-			d.log.Warn("libp2p did not start; this daemon has no peers", "err", err)
+			d.log.Warn("IVNP did not start; this daemon has no peers", "err", err)
 		} else {
 			defer d.p2p.Close()
 		}
@@ -429,7 +437,7 @@ func (d *Daemon) serve(ctx context.Context) {
 
 // serveStream handles one request stream: from a front-end on the socket,
 // which only this user can reach, or from a peer this daemon lets in, on
-// libp2p. The first frame must be a hello.
+// IVNP. The first frame must be a hello.
 func (d *Daemon) serveStream(ctx context.Context, stream *transport.Stream, fromPeer bool) error {
 	env, err := stream.Recv()
 	if err != nil {
@@ -465,7 +473,7 @@ func (d *Daemon) serveStream(ctx context.Context, stream *transport.Stream, from
 	}
 }
 
-// fromPeer marks a stream from another daemon, on libp2p, rather than from
+// fromPeer marks a stream from another daemon, on IVNP, rather than from
 // a front-end.
 func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, fromPeer bool) error {
 	switch env.Type() {
@@ -709,7 +717,7 @@ func isClosed(err error) bool {
 		errors.Is(err, io.EOF) ||
 		errors.Is(err, syscall.EPIPE) ||
 		errors.Is(err, syscall.ECONNRESET) ||
-		errors.Is(err, network.ErrReset)
+		errors.Is(err, p2p.ErrReset)
 }
 
 // syncBuiltinSkills registers Mako's built-in authoring skills (mako-template,

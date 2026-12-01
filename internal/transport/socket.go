@@ -1,6 +1,6 @@
 // Package transport carries mako's protocol frames: between a front-end
 // and the daemon of its machine on the daemon's Unix socket, and between
-// daemons on libp2p streams.
+// daemons on IVNP streams.
 package transport
 
 import (

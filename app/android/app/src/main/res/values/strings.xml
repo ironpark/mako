@@ -58,7 +58,7 @@
     <string name="asked">Allow it in mako on %1$s</string>
     <string name="ask_note">%1$s, the mako app</string>
     <string name="addresses">Addresses</string>
-    <string name="addresses_note">Computers this device always links to: a host name or IP, such as a Tailscale name, or a libp2p multiaddr.</string>
+    <string name="addresses_note">Computers this device always links to: an IVNP .b32.i2p address, or a host name or IP such as a Tailscale name.</string>
     <string name="add_address">Add address</string>
     <string name="address_hint">mac.tailnet.ts.net</string>
 
