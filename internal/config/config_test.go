@@ -1,7 +1,7 @@
 package config
 
 import (
-	"github.com/ironpark/mako/internal/agentspec"
+	agentspec "github.com/ironpark/mako/internal/agentspec/spec"
 	"os"
 	"path/filepath"
 	"testing"

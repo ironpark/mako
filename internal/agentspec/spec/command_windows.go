@@ -1,4 +1,4 @@
-package agentspec
+package spec
 
 import "syscall"
 
