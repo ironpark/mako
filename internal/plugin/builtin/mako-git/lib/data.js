@@ -12,7 +12,7 @@ import {
   loadAutoFixState,
 } from "./autofix.js";
 import { loadForge } from "./forge.js";
-import { applyPRPick, expireNote, normalizePRs, resetForNewRepo } from "./state.js";
+import { applyPRPick, attachStateSerializer, expireNote, normalizePRs, rememberLocale, resetForNewRepo } from "./state.js";
 
 function callGit(ctx, mako, method, req) {
   if (ctx && ctx.git && typeof ctx.git[method] === "function") {
@@ -49,12 +49,12 @@ export function hasPendingBranchChecks(s) {
   );
 }
 
-export function anyPendingBranchChecks() {
+export function anyPendingBranchChecks(scopeKey) {
   const now = Date.now();
   let active = false;
   for (const [key, at] of pendingBranchScopes) {
     if (now - at < PENDING_BRANCH_SEEN_MS) {
-      active = true;
+      if (scopeKey === undefined || key === String(scopeKey)) active = true;
     } else {
       pendingBranchScopes.delete(key);
     }
@@ -84,6 +84,8 @@ export function forgePollTTL(s, ctx) {
 }
 
 export async function loadPanel(s, ctx, mako) {
+  attachStateSerializer(s);
+  rememberLocale(s, ctx);
   expireNote(s);
   const light = Boolean(s.lightLoad) && Boolean(s.status) && !s.status.notRepo;
   s.lightLoad = false;
@@ -116,16 +118,34 @@ export async function loadPanel(s, ctx, mako) {
     callGit(ctx, mako, "history", { max: 500, known: knownFingerprint }),
   ]);
 
+  let effectiveHistoryRes = historyRes;
   if (statusRes.status === "fulfilled") {
-    const st = statusRes.value || {};
+    let st = statusRes.value || {};
     const nextRoot = st.root || "";
-    if (nextRoot && s.root && nextRoot !== s.root) {
+    const repoChanged = Boolean(nextRoot && s.root && nextRoot !== s.root);
+    if (repoChanged) {
       resetForNewRepo(s, nextRoot);
+      // Discard status/history queried with the previous repo's base/fingerprint
+      // and re-fetch cleanly for the new repository.
+      const [nextStatusRes, nextHistoryRes] = await Promise.allSettled([
+        requestedBase ? callGit(ctx, mako, "status", { base: "" }) : Promise.resolve(st),
+        callGit(ctx, mako, "history", { max: 500, known: "" }),
+      ]);
+      if (nextStatusRes.status === "fulfilled") {
+        st = nextStatusRes.value || st;
+      } else {
+        s.statusErr = errMsg(nextStatusRes.reason);
+      }
+      effectiveHistoryRes = nextHistoryRes;
+    } else if (!nextRoot && st.notRepo && s.root) {
+      resetForNewRepo(s, "");
+      effectiveHistoryRes = null;
     } else if (nextRoot && !s.root) {
       s.root = nextRoot;
     }
+    const resolvedRoot = st.root || nextRoot;
     s.status = {
-      root: nextRoot,
+      root: resolvedRoot,
       node: st.node || (ctx ? ctx.node : "") || "",
       branch: st.branch || "",
       notRepo: Boolean(st.notRepo),
@@ -141,7 +161,7 @@ export async function loadPanel(s, ctx, mako) {
       base: st.base || "",
       defaultBranch: st.defaultBranch || "",
     };
-    s.statusErr = "";
+    if (!repoChanged || !s.statusErr) s.statusErr = "";
     // Prune skipped paths that are no longer in the changed file list.
     if (s.skip && Object.keys(s.skip).length > 0) {
       const present = new Set(s.status.files.map((f) => f.path));
@@ -155,8 +175,8 @@ export async function loadPanel(s, ctx, mako) {
     s.statusErr = errMsg(statusRes.reason);
   }
 
-  if (historyRes.status === "fulfilled") {
-    const h = historyRes.value || {};
+  if (effectiveHistoryRes && effectiveHistoryRes.status === "fulfilled") {
+    const h = effectiveHistoryRes.value || {};
     if (!h.unchanged) {
       s.history = {
         commits: Array.isArray(h.commits) ? h.commits : [],
@@ -167,8 +187,8 @@ export async function loadPanel(s, ctx, mako) {
       s.fingerprint = h.fingerprint || "";
     }
     s.historyErr = "";
-  } else {
-    s.historyErr = errMsg(historyRes.reason);
+  } else if (effectiveHistoryRes) {
+    s.historyErr = errMsg(effectiveHistoryRes.reason);
   }
 
   // Fetch forge PR/CI status (throttled) and selected commit details in parallel.
@@ -193,6 +213,7 @@ export async function loadPanel(s, ctx, mako) {
             s.forgeKey = forgeKey;
             s.forgeBranch = branch;
             s.forgeAt = askedAt;
+            s.forgeErr = "";
             s.forgeName = (res && res.forge) || "";
             s.forgeChecked = true;
             const prs = res && res.forge ? normalizePRs(res) : [];
@@ -221,8 +242,9 @@ export async function loadPanel(s, ctx, mako) {
             } : null;
             applyPRPick(s);
           })
-          .catch(() => {
+          .catch((err) => {
             s.forgeAt = askedAt;
+            s.forgeErr = errMsg(err);
             if (s.forgeBranch !== branch) {
               s.forge = null;
               s.forgeBranch = branch;
@@ -232,6 +254,7 @@ export async function loadPanel(s, ctx, mako) {
     }
   } else {
     s.forge = null;
+    s.forgeErr = "";
     s.forgeKey = "";
     s.forgeBranch = "";
     s.forgeAt = 0;

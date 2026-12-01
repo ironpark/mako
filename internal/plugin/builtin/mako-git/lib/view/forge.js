@@ -27,6 +27,15 @@ function makeContextMenu(ui, key, items) {
 
 const KIND_OF_VIEW = { prs: "pr", issues: "issue", actions: "run" };
 
+// Node-budget caps so lists, Actions runs, and PR/issue details stay safely
+// below uiblock.maxNodes (2000).
+const MAX_LIST_ITEMS = 80;
+const MAX_RUN_LIST_ITEMS = 60;
+const MAX_RUN_JOBS = 100;
+const MAX_RUN_STEPS_TOTAL = 150;
+const MAX_PR_CHECKS = 50;
+const MAX_COMMENTS = 80;
+
 // Context menus of the lists' rows, declared once: a pull request's and a
 // run's, their number the argument.
 export function renderForgeContextMenus(s, ui, ctx) {
@@ -214,12 +223,20 @@ function renderList(s, ui, ctx, kind) {
     const rows = [];
     if (list.err) rows.push(note(ui, "list-err", sanitizeText(list.err), "danger"));
     if (kind === "run") {
-      const groups = runGroups(list.items);
+      const shownRuns = list.items.slice(0, MAX_RUN_LIST_ITEMS);
+      const groups = runGroups(shownRuns);
       const latestFail = groups.findIndex((g) => g.runs.some(isFailedRun));
       groups.forEach((g, i) => rows.push(runGroupRow(s, ui, ctx, g, i, i === latestFail)));
+      if (list.items.length > shownRuns.length) {
+        rows.push(note(ui, "list-more", t("{count} more items", { count: list.items.length - shownRuns.length })));
+      }
     } else {
+      const shownItems = list.items.slice(0, MAX_LIST_ITEMS);
       const places = kind === "pr" ? stackPlaces(list.items) : new Map();
-      for (const it of list.items) rows.push(itemRow(s, ui, ctx, it, places.get(Number(it.number) || 0)));
+      for (const it of shownItems) rows.push(itemRow(s, ui, ctx, it, places.get(Number(it.number) || 0)));
+      if (list.items.length > shownItems.length) {
+        rows.push(note(ui, "list-more", t("{count} more items", { count: list.items.length - shownItems.length })));
+      }
     }
     body = stack(ui, rows, { key: "list-rows" });
   }
@@ -309,10 +326,13 @@ function runHeaderAction(s, ui, t, item, detail) {
 }
 
 // runJobs are a run's jobs, each with how long it took or has run, and
-// the steps of one not passed: where it is, or where it failed.
+// the steps of one not passed: where it is, or where it failed. Total
+// step rows across all jobs are capped so large runs stay below maxNodes.
 function runJobs(ui, t, checks) {
   const rows = [];
-  for (const [i, c] of checks.slice(0, 100).entries()) {
+  const shownJobs = checks.slice(0, MAX_RUN_JOBS);
+  let stepsLeft = MAX_RUN_STEPS_TOTAL;
+  for (const [i, c] of shownJobs.entries()) {
     const look = checkLook(c, t);
     const time = took(c.started, c.status === "completed" ? c.completed : "", t);
     const passed = c.status === "completed" && look.tone !== "danger";
@@ -323,8 +343,9 @@ function runJobs(ui, t, checks) {
     ], { key: safeKey("ck", `${i}-${c.name}`), size: "small", gap: 8, onTap: ["openUrl", c.url || ""] }));
     const steps = Array.isArray(c.steps) ? c.steps : [];
     if (passed || steps.length === 0) continue;
-    // Inset under the job, as its own.
-    rows.push(ui.card(steps.slice(0, 100).map((st, k) => {
+    const takeCount = Math.min(steps.length, Math.max(stepsLeft, 0));
+    stepsLeft -= takeCount;
+    const stepNodes = steps.slice(0, takeCount).map((st, k) => {
       const sl = stepLook(st, t);
       // A step skipped took no time to tell.
       const stTime = st.conclusion === "skipped" ? "" : took(st.started, st.status === "completed" ? st.completed : "", t);
@@ -333,7 +354,21 @@ function runJobs(ui, t, checks) {
         ui.text(clip(sanitizeText(st.name), 120), { key: "name", size: "small", tone: sl.tone === "faint" ? "faint" : sl.tone === "danger" ? "danger" : "", grow: 1 }),
         ui.text(stTime, { key: "time", size: "small", tone: "faint" }),
       ], { key: safeKey("st", `${k}-${st.name}`), gap: 8 });
-    }), { key: safeKey("steps", `${i}-${c.name}`), variant: "ghost", gap: 4 }));
+    });
+    if (steps.length > takeCount) {
+      stepNodes.push(ui.text(t("{count} more steps", { count: steps.length - takeCount }), {
+        key: "steps-more", size: "small", tone: "muted",
+      }));
+    }
+    // Inset under the job, as its own.
+    if (stepNodes.length > 0) {
+      rows.push(ui.card(stepNodes, { key: safeKey("steps", `${i}-${c.name}`), variant: "ghost", gap: 4 }));
+    }
+  }
+  if (checks.length > shownJobs.length) {
+    rows.push(ui.text(t("{count} more jobs", { count: checks.length - shownJobs.length }), {
+      key: "jobs-more", size: "small", tone: "muted",
+    }));
   }
   return rows;
 }
@@ -488,15 +523,26 @@ function renderItem(s, ui, ctx) {
       rows.push(ui.divider({ key: "checks-div" }), sectionTitle(ui, "checks-head", it.kind === "run" ? t("Jobs") : t("Checks"), checks.length));
       if (it.kind === "run") {
         rows.push(ui.card(runJobs(ui, t, checks), { key: "checks", variant: "section", gap: 6 }));
-      } else rows.push(stack(ui, checks.slice(0, 100).map((c, i) => {
-        const look = checkLook(c, t);
-        const name = c.workflow && it.kind !== "run" ? `${c.workflow} / ${c.name}` : c.name;
-        return ui.row([
-          ui.icon(look.icon, { key: "ic", tone: look.tone }),
-          ui.text(clip(sanitizeText(name), 120), { key: "name", grow: 1 }),
-          ui.text(look.label, { key: "state", size: "small", tone: look.tone === "success" ? "muted" : look.tone }),
-        ], { key: safeKey("ck", `${i}-${name}`), size: "small", gap: 8, onTap: ["openUrl", c.url || ""] });
-      }), { key: "checks" }));
+      } else {
+        const shownChecks = checks.slice(0, MAX_PR_CHECKS);
+        const checkRows = shownChecks.map((c, i) => {
+          const look = checkLook(c, t);
+          const name = c.workflow && it.kind !== "run" ? `${c.workflow} / ${c.name}` : c.name;
+          return ui.row([
+            ui.icon(look.icon, { key: "ic", tone: look.tone }),
+            ui.text(clip(sanitizeText(name), 120), { key: "name", grow: 1 }),
+            ui.text(look.label, { key: "state", size: "small", tone: look.tone === "success" ? "muted" : look.tone }),
+          ], { key: safeKey("ck", `${i}-${name}`), size: "small", gap: 8, onTap: ["openUrl", c.url || ""] });
+        });
+        if (checks.length > shownChecks.length) {
+          checkRows.push(ui.row([
+            ui.text(t("{count} more checks", { count: checks.length - shownChecks.length }), {
+              key: "checks-more-label", size: "small", tone: "muted", grow: 1,
+            }),
+          ], { key: "checks-more", size: "small" }));
+        }
+        rows.push(stack(ui, checkRows, { key: "checks" }));
+      }
       rows.push(ui.text("", { key: "checks-end", size: "small" }));
     }
 
@@ -523,11 +569,18 @@ function renderItem(s, ui, ctx) {
 
     if (it.kind !== "run") {
       const comments = Array.isArray(detail.comments) ? detail.comments : [];
+      const omitted = Math.max(0, comments.length - MAX_COMMENTS);
+      const shownComments = omitted > 0 ? comments.slice(omitted) : comments;
+      const convKids = [];
+      if (omitted > 0) {
+        convKids.push(ui.text(t("{count} earlier comments not shown", { count: omitted }), {
+          key: "conv-more", size: "small", tone: "muted",
+        }));
+      }
+      convKids.push(...shownComments.map((c, i) => renderComment(ui, t, c, omitted + i)));
+      convKids.push(renderComposer(s, ui, ctx, it));
       rows.push(ui.divider({ key: "conv-div" }), sectionTitle(ui, "conv-head", t("Conversation"), comments.length));
-      rows.push(ui.card([
-        ...comments.map((c, i) => renderComment(ui, t, c, i)),
-        renderComposer(s, ui, ctx, it),
-      ], { key: "conv", variant: "section", gap: 10 }));
+      rows.push(ui.card(convKids, { key: "conv", variant: "section", gap: 10 }));
     }
     if (it.err) rows.push(note(ui, "item-err", sanitizeText(it.err), "danger"));
     body = stack(ui, rows, { key: "item-rows" });

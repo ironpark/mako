@@ -4,6 +4,9 @@
 
 import { lineCount } from "../i18n.js";
 import { pickedCount, safeKey, sanitizeText, stack } from "../state.js";
+import { dirGroups } from "../tree.js";
+
+export { dirGroups };
 
 function makeContextMenu(ui, key, items) {
   if (typeof ui.contextMenu === "function") {
@@ -92,32 +95,6 @@ export function countTexts(ui, key, added, removed) {
   if (a > 0 || r === 0) out.push(ui.text(`+${lineCount(a)}`, { key: `${key}-add`, variant: "mono", size: "small", tone: "success" }));
   if (r > 0) out.push(ui.text(`−${lineCount(r)}`, { key: `${key}-del`, variant: "mono", size: "small", tone: "danger" }));
   return out;
-}
-
-// dirGroups gathers changed files by the folder each is in, folders in
-// path order and the files in each by name: what the list shows, one
-// heading a folder.
-export function dirGroups(files) {
-  const byDir = new Map();
-  for (const f of files || []) {
-    const path = String(f.path || "");
-    if (!path) continue;
-    const slash = path.lastIndexOf("/");
-    const dir = slash >= 0 ? path.slice(0, slash) : "";
-    let g = byDir.get(dir);
-    if (!g) {
-      g = { dir, files: [], added: 0, removed: 0 };
-      byDir.set(dir, g);
-    }
-    g.files.push(f);
-    g.added += Number(f.added) || 0;
-    g.removed += Number(f.removed) || 0;
-  }
-  const groups = Array.from(byDir.values());
-  // The repository's own files come after its folders'.
-  groups.sort((a, b) => (a.dir === "" ? 1 : b.dir === "" ? -1 : a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0));
-  for (const g of groups) g.files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return groups;
 }
 
 // foldGroups keeps the first folders of a long list, whole, as far as
@@ -210,12 +187,12 @@ export function renderChangesBody(s, ui, ctx) {
   }
 
   // A long list shows its first folders and sums up the rest in a row that
-  // shows them all: the stashes and branches stay in reach.
+  // expands into paginated slices bounded safely below uiblock.maxNodes.
   const groups = dirGroups(listed);
   const capped = listed.length > CHANGES_FOLD && !s.allChanges;
-  const shown = capped ? foldGroups(groups) : groups;
-  const rows = shown.map((g) => renderGroup(s, ui, t, g));
   if (capped) {
+    const shown = foldGroups(groups);
+    const rows = shown.map((g) => renderGroup(s, ui, t, g));
     const shownPaths = new Set();
     for (const g of shown) for (const f of g.files) shownPaths.add(f.path);
     let added = 0;
@@ -243,14 +220,54 @@ export function renderChangesBody(s, ui, ctx) {
         ], { key: "changes-more", variant: "dashed", gap: 0, onTap: ["showAllChanges"] }),
       ], { key: "changes-more-pad", variant: "ghost", gap: 0 }));
     }
+    return stack(ui, rows, { key: "changes-list" });
+  }
+
+  const ordered = [];
+  for (const g of groups) {
+    for (const f of g.files) ordered.push(f);
+  }
+  const totalPages = Math.max(1, Math.ceil(ordered.length / CHANGES_PAGE_SIZE));
+  const page = Math.min(Math.max(0, Math.floor(Number(s.changesPage) || 0)), totalPages - 1);
+  const start = page * CHANGES_PAGE_SIZE;
+  const pageFiles = totalPages > 1 ? ordered.slice(start, start + CHANGES_PAGE_SIZE) : ordered;
+  const shownGroups = totalPages > 1 ? dirGroups(pageFiles) : groups;
+  const rows = shownGroups.map((g) => renderGroup(s, ui, t, g));
+  if (totalPages > 1) {
+    rows.push(ui.card([
+      ui.row([
+        ui.button(t("Previous"), {
+          key: "changes-prev",
+          variant: "ghost",
+          size: "small",
+          disabled: page <= 0,
+          onTap: ["setChangesPage", page - 1],
+        }),
+        ui.text(t("{from}–{to} of {total}", {
+          from: start + 1,
+          to: start + pageFiles.length,
+          total: ordered.length,
+        }), { key: "changes-page-info", size: "small", tone: "muted", grow: 1 }),
+        ui.button(t("Next"), {
+          key: "changes-next",
+          variant: "ghost",
+          size: "small",
+          disabled: page >= totalPages - 1,
+          onTap: ["setChangesPage", page + 1],
+        }),
+      ], { key: "changes-pager-row", gap: 6 }),
+    ], { key: "changes-pager", variant: "ghost", gap: 0 }));
   }
   return stack(ui, rows, { key: "changes-list" });
 }
 
-// CHANGES_FOLD is how many changed files the list shows whole, and
-// CHANGES_SHOWN how many of a longer list show before the rest are summed up.
+// CHANGES_FOLD is how many changed files the list shows whole,
+// CHANGES_SHOWN how many of a longer list show before the rest are summed up,
+// and CHANGES_PAGE_SIZE bounds each expanded page well below uiblock.maxNodes.
 const CHANGES_FOLD = 12;
 const CHANGES_SHOWN = 8;
+const CHANGES_PAGE_SIZE = 60;
+const MAX_CONFLICTS_SHOWN = 100;
 
 export function renderChangesSection(s, ui, ctx) {
   const t = ctx.t;
@@ -277,7 +294,8 @@ export function renderConflictsSection(s, ui, ctx) {
   const t = ctx.t;
   const files = ((s.status && s.status.files) || []).filter((f) => f.status === "conflicted");
   if (files.length === 0 || s.base) return null;
-  const rows = files.map((f) => {
+  const shownFiles = files.slice(0, MAX_CONFLICTS_SHOWN);
+  const rows = shownFiles.map((f) => {
     const path = String(f.path || "");
     const slash = path.lastIndexOf("/");
     const name = sanitizeText(slash >= 0 ? path.slice(slash + 1) : path);
@@ -299,6 +317,13 @@ export function renderConflictsSection(s, ui, ctx) {
     if (path.length <= 256) row.contextMenu("change-file", path);
     return row;
   });
+  if (files.length > shownFiles.length) {
+    rows.push(ui.card([
+      ui.text(t("{count} more files", { count: files.length - shownFiles.length }), {
+        key: "conflicts-more", size: "small", tone: "muted",
+      }),
+    ], { key: "conflicts-more-pad", variant: "ghost", gap: 0 }));
+  }
   return stack(ui, [
     ui.card([
       ui.row([

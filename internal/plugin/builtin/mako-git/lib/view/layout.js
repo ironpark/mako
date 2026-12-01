@@ -5,7 +5,7 @@
 // forge's pull requests, issues and Actions runs.
 
 import { FORGE_KINDS, navOptions } from "../forge.js";
-import { isRepo, stack } from "../state.js";
+import { attachStateSerializer, isRepo, rememberLocale, stack } from "../state.js";
 import { renderBranchContextMenus, renderBranchesSection } from "./branches.js";
 import { renderChangeContextMenus, renderChangesBody, renderChangesSection, renderConflictsSection } from "./changes.js";
 import { renderCommitBox } from "./commitbox.js";
@@ -60,6 +60,8 @@ function renderChangesView(s, ui, ctx, standalone) {
 }
 
 export function renderLayout(s, ui, ctx) {
+  attachStateSerializer(s);
+  rememberLocale(s, ctx);
   const standalone = Boolean(ctx && ctx.view && ctx.view.standalone);
   const repo = isRepo(s);
 

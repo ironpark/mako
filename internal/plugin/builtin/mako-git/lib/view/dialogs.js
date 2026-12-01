@@ -221,6 +221,7 @@ function renderMergeDialog(s, d, ui, t) {
     ui.text(many
       ? t("Bottom first, each is moved onto {base}, then merged there by a merge commit: squashing or rebasing one would rewrite what the one above it was made on. It stops at the first the forge will not merge, or any with new commits since.", { base: sanitizeText(d.base) })
       : t("Merged into {base} on the forge.", { base: sanitizeText(d.base) }), { key: "merge-note", size: "small", tone: "muted" }),
+    d.err ? ui.text(sanitizeText(d.err), { key: "dlg-err", size: "small", tone: "danger" }) : null,
     ui.row([
       ui.text("", { key: "dlg-spacer", grow: 1 }),
       ui.button(t("Cancel"), { key: "dlg-cancel", variant: "outline", onTap: ["closeDialog"] }),
@@ -261,19 +262,24 @@ export function renderDialog(s, ui, ctx) {
     const body = t(d.bodyKey || "", d.bodyParams);
     const actionLabel = t(d.actionKey || "Continue");
     const isDanger = d.variant === "danger";
-
-    return ui.dialog(title, [
+    const confirmKids = [
       ui.text(sanitizeText(body, true), { key: "dlg-body", size: "small", tone: "muted" }),
-      ui.row([
-        ui.text("", { key: "dlg-spacer", grow: 1 }),
-        ui.button(t("Cancel"), { key: "dlg-cancel", variant: "outline", onTap: ["closeDialog"] }),
-        ui.button(actionLabel, {
-          key: "dlg-confirm",
-          variant: isDanger ? "danger" : "primary",
-          onTap: ["confirmDialog"],
-        }),
-      ], { key: "dlg-actions", gap: 8 }),
-    ], {
+    ];
+    if (d.err) {
+      confirmKids.push(ui.text(sanitizeText(d.err, true), { key: "dlg-err", size: "small", tone: "danger" }));
+    }
+    confirmKids.push(ui.row([
+      ui.text("", { key: "dlg-spacer", grow: 1 }),
+      ui.button(t("Cancel"), { key: "dlg-cancel", variant: "outline", onTap: ["closeDialog"] }),
+      ui.button(actionLabel, {
+        key: "dlg-confirm",
+        variant: isDanger ? "danger" : "primary",
+        disabled: Boolean(s.busy),
+        onTap: ["confirmDialog"],
+      }),
+    ], { key: "dlg-actions", gap: 8 }));
+
+    return ui.dialog(title, confirmKids, {
       key: "git-dialog",
       variant: isDanger ? "danger" : "",
       onChange: ["closeDialog"],
@@ -290,11 +296,10 @@ export function renderDialog(s, ui, ctx) {
         onSubmit: ["submitDialog"],
       }),
       ui.text(t("Password or token"), { key: "dlg-auth-pass-lbl", size: "small", weight: "medium" }),
-      ui.input(d.password || "", {
+      ui.input("", {
         key: "dialog-auth-pass",
         variant: "password",
         placeholder: t("Personal access token or password"),
-        onChange: ["setAuthPassword"],
         onSubmit: ["submitDialog"],
       }),
       ui.checkbox(d.save !== false ? "on" : "off", t("Save in Git credential store"), {
@@ -312,7 +317,7 @@ export function renderDialog(s, ui, ctx) {
     authKids.push(ui.row([
       ui.text("", { key: "dlg-spacer", grow: 1 }),
       ui.button(t("Cancel"), { key: "dlg-cancel", variant: "outline", onTap: ["closeDialog"] }),
-      ui.button(t("Sign in & retry"), { key: "dlg-submit", variant: "primary", onTap: ["submitDialog"] }),
+      ui.button(t("Sign in & retry"), { key: "dlg-submit", variant: "primary", disabled: Boolean(s.busy), onTap: ["submitDialog"] }),
     ], { key: "dlg-actions", gap: 8 }));
 
     return ui.dialog(t("HTTPS authentication"), authKids, {

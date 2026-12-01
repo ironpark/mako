@@ -3,7 +3,16 @@
 // of it in a checkout of its head.
 
 import { headUtf8, utf8Length, wellFormed } from "./autofix.js";
-import { sanitizeText } from "./state.js";
+import { attachStateSerializer, sanitizeText } from "./state.js";
+
+// A message drafted for a session, or a session's first, is at most
+// MAX_PROMPT_BYTES of UTF-8, as the window takes them: a little under its
+// 32 KiB.
+export const MAX_PROMPT_BYTES = 30 * 1024;
+
+export function fitPrompt(text) {
+  return utf8Length(text) <= MAX_PROMPT_BYTES ? text : headUtf8(text, MAX_PROMPT_BYTES - 4) + "\n…";
+}
 
 // Stacks ---------------------------------------------------------------------
 
@@ -48,7 +57,15 @@ export function stackOf(items, pr) {
     cur = above[0];
   }
   if (chain.length < 2) return null;
-  return { prs: chain, base: chain[0].base || "", index: chain.indexOf(me) };
+  let truncated = false;
+  if (chain.length >= MAX_STACK) {
+    const below = byHead.get(chain[0].base);
+    if (below && !seen.has(num(below))) truncated = true;
+    const top = chain[chain.length - 1];
+    const above = open.filter((it) => it.base === top.head && !seen.has(num(it)));
+    if (above.length === 1) truncated = true;
+  }
+  return { prs: chain, base: chain[0].base || "", index: chain.indexOf(me), truncated };
 }
 
 // stackPlaces maps each listed pull request of a stack to its place in it,
@@ -82,14 +99,36 @@ export function missingBranches(status, prs) {
 
 // Viewed files ---------------------------------------------------------------
 
+function attachViewedSerializer(v) {
+  if (!v || typeof v !== "object" || typeof v.toJSON === "function") return v;
+  Object.defineProperty(v, "toJSON", {
+    enumerable: false,
+    configurable: true,
+    value() {
+      const marks = {};
+      let count = 0;
+      for (const [p, m] of Object.entries(this.marks || {})) {
+        if (m && typeof m === "object" && Number(m.doneAt) > 0) {
+          marks[p] = m;
+          count++;
+        }
+      }
+      if (count === 0) return undefined;
+      return { pr: this.pr, marks, seq: Number(this.seq) || 0 };
+    },
+  });
+  return v;
+}
+
 // viewedLocal is what the panel marked of pull request n's files and the
 // forge has not been read back saying since: by path, { val, seq, doneAt },
 // the mark, its turn, and when the forge took it, 0 while on its way.
 export function viewedLocal(s, n) {
+  attachStateSerializer(s);
   if (!s.viewed || typeof s.viewed !== "object" || s.viewed.pr !== n || !s.viewed.marks) {
     s.viewed = { pr: n, marks: {}, seq: 0 };
   }
-  return s.viewed;
+  return attachViewedSerializer(s.viewed);
 }
 
 // markViewed marks paths of pull request n viewed, or not, at once: the
@@ -321,7 +360,7 @@ export function sectionPrompt(detail, sec) {
   if (sec.focus && sec.focus.length > 0) lines.push("", "To check:", ...sec.focus.map((f) => `- ${f}`));
   if (sec.files.length > 0) lines.push("", "Files:", ...sec.files.map((f) => `- ${f}`));
   lines.push("", "My question: ");
-  return lines.join("\n");
+  return fitPrompt(lines.join("\n"));
 }
 
 // Guides are kept in the folder's storage by pull request, with the head
