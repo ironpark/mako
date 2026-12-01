@@ -4,7 +4,6 @@ import (
 	"image/color"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/gui/skin"
@@ -12,8 +11,7 @@ import (
 
 // What the right panel's lists share: a state said as a word on a wash of
 // its colour, a name of the machine's kind, a hash or a branch, set apart
-// as a chip, rows that light up rounded, inset from the panel's edges, and
-// a glyph over the words where a list has nothing in it.
+// as a chip, and a glyph over the words where a list has nothing in it.
 
 // pill is a state in a word: label in its colour, on a faint wash of it.
 func pill(label string, c color.Color) ggui.Widget {
@@ -52,12 +50,6 @@ func (w *washed) Paint(dst *ggui.Canvas, r ggui.Rect) {
 func chip(text string) ggui.Widget {
 	return widget.Box(widget.Text(text).Size(10.5).Font(ggui.DefaultMonoFont()).Color(skin.Muted).NoWrap().Ellipsis()).
 		Pad(1, 5).Radius(4).Fill(skin.Surface2).MaxWidth(140)
-}
-
-// listRow is a row of a panel's list that does something when tapped: lit
-// rounded under the pointer, inset from the panel's edges.
-func listRow(content ggui.Widget, name string, onTap func()) ggui.Widget {
-	return widget.Box(ui.ButtonWith(content, onTap).Ghost().Pad(6, 8).Radius(8).Name(name)).Pad(1, 6)
 }
 
 // emptyNote says a list has nothing in it: a quiet glyph, if one is named,
