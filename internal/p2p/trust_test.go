@@ -21,10 +21,11 @@ type fakeTrustHost struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	mu     sync.Mutex
-	closed bool
-	ctrls  map[PeerID]*ctrlSession
-	shuts  []PeerID
+	mu           sync.Mutex
+	closed       bool
+	ctrls        map[PeerID]*ctrlSession
+	shuts        []PeerID
+	trustedShuts []PeerID
 }
 
 func newFakeTrustHost(t *testing.T, id PeerID) *fakeTrustHost {
@@ -79,6 +80,11 @@ func (f *fakeTrustHost) closePeerSession(p PeerID, sess *ctrlSession) {
 func (f *fakeTrustHost) shutInbound(p PeerID) {
 	f.mu.Lock()
 	f.shuts = append(f.shuts, p)
+	f.mu.Unlock()
+}
+func (f *fakeTrustHost) shutTrusted(p PeerID) {
+	f.mu.Lock()
+	f.trustedShuts = append(f.trustedShuts, p)
 	f.mu.Unlock()
 }
 
@@ -522,6 +528,72 @@ func TestTrustWaitDoesNotRecreateDeadStateAfterForget(t *testing.T) {
 		tr.mu.Unlock()
 		if leaked {
 			t.Fatalf("handleTrustIntro recreated dead trustState in tr.peers[%q]", p)
+		}
+	})
+}
+
+func TestTrustSettleOneWayUsesShutTrusted(t *testing.T) {
+	localID := PeerID("local.b32.i2p")
+	remoteID := PeerID("remote.b32.i2p")
+	remoteKey := testSSHKey(t)
+
+	t.Run("one_way_trusted_by_preserves_untrusted_state_conns", func(t *testing.T) {
+		fh := newFakeTrustHost(t, localID)
+		tr := newTrust(NewKeys(t.TempDir()), NewSSHKeys(""), intro{Node: "local", Name: "Local"}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		tr.host = fh
+
+		sess, remoteConn := newPipeCtrlSession(t, remoteID, remoteKey)
+		fh.setControl(remoteID, sess)
+		tr.bindSession(remoteID, sess)
+
+		replyDone := make(chan struct{})
+		go func() {
+			defer close(replyDone)
+			_, _, _ = readFrame(remoteConn)
+		}()
+		tr.handleTrustIntro(sess, trustIntroMsg{Seq: 1, Intro: intro{Node: "remote", Name: "Remote"}})
+		<-replyDone
+
+		tr.handleTrustFinal(sess, trustFinalMsg{Seq: 1, Verdict: verdict{Trusts: true, Gen: 1}})
+
+		fh.mu.Lock()
+		fullShuts := append([]PeerID(nil), fh.shuts...)
+		trustedShuts := append([]PeerID(nil), fh.trustedShuts...)
+		fh.mu.Unlock()
+
+		if len(fullShuts) != 0 {
+			t.Fatalf("one-way TrustedBy settle called shutInbound: %v", fullShuts)
+		}
+		if len(trustedShuts) != 1 || trustedShuts[0] != remoteID {
+			t.Fatalf("one-way TrustedBy settle trustedShuts = %v, want [%s]", trustedShuts, remoteID)
+		}
+	})
+
+	t.Run("neither_trusts_calls_full_shutInbound", func(t *testing.T) {
+		fh := newFakeTrustHost(t, localID)
+		tr := newTrust(NewKeys(t.TempDir()), NewSSHKeys(""), intro{Node: "local", Name: "Local"}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		tr.host = fh
+
+		sess, remoteConn := newPipeCtrlSession(t, remoteID, remoteKey)
+		fh.setControl(remoteID, sess)
+		tr.bindSession(remoteID, sess)
+
+		replyDone := make(chan struct{})
+		go func() {
+			defer close(replyDone)
+			_, _, _ = readFrame(remoteConn)
+		}()
+		tr.handleTrustIntro(sess, trustIntroMsg{Seq: 1, Intro: intro{Node: "remote", Name: "Remote"}})
+		<-replyDone
+
+		tr.handleTrustFinal(sess, trustFinalMsg{Seq: 1, Verdict: verdict{Trusts: false, Gen: 1}})
+
+		fh.mu.Lock()
+		fullShuts := append([]PeerID(nil), fh.shuts...)
+		fh.mu.Unlock()
+
+		if len(fullShuts) != 1 || fullShuts[0] != remoteID {
+			t.Fatalf("untrusted settle shutInbound = %v, want [%s]", fullShuts, remoteID)
 		}
 	})
 }

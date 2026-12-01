@@ -265,9 +265,10 @@ func TestTrustCarriesAlongAChain(t *testing.T) {
 		t.Fatal("the runner reached the laptop")
 	}
 	// What a node runs on is told to every node it links to, let in or not.
-	if n := nodeOf(ctx, t, fromRunner, laptop.config().NodeID); n.GetOs() != runtime.GOOS || n.GetArch() != runtime.GOARCH {
-		t.Fatalf("the runner's record of the laptop: %s/%s", n.GetOs(), n.GetArch())
-	}
+	waitFor(t, "the runner's record of the laptop", func() bool {
+		n := nodeOf(ctx, t, fromRunner, laptop.config().NodeID)
+		return n != nil && n.GetOs() == runtime.GOOS && n.GetArch() == runtime.GOARCH
+	})
 
 	// The box letting the server go cuts the laptop off.
 	if _, err := box.p2p.Keys().Remove(ssh.FingerprintSHA256(server.p2p.Key())); err != nil {
@@ -275,8 +276,10 @@ func TestTrustCarriesAlongAChain(t *testing.T) {
 	}
 	box.p2p.Reconsider()
 	waitFor(t, "the laptop to be cut off from the runner", func() bool {
-		_, err := fromLaptop.ListDir(ctx, &protocol.ListDir{NodeId: runner.config().NodeID, Path: t.TempDir()})
-		return err != nil
+		probeCtx, probeCancel := context.WithTimeout(ctx, time.Second)
+		defer probeCancel()
+		_, err := fromLaptop.ListDir(probeCtx, &protocol.ListDir{NodeId: runner.config().NodeID, Path: t.TempDir()})
+		return err != nil && probeCtx.Err() == nil
 	})
 }
 

@@ -1838,3 +1838,75 @@ func TestRound3Hardening(t *testing.T) {
 		}
 	})
 }
+
+func TestShutTrustedPreservesOneWayStateConn(t *testing.T) {
+	h := &Host{
+		inbound:    map[PeerID]map[*Stream]struct{}{},
+		stateConns: map[PeerID]map[net.Conn]stateConnEntry{},
+	}
+	peer := PeerID("peer.b32.i2p")
+	sess := &ctrlSession{closed: make(chan struct{})}
+
+	makoLocal, makoRemote := net.Pipe()
+	defer makoLocal.Close()
+	defer makoRemote.Close()
+	makoStream := &Stream{Conn: makoLocal, remote: peer}
+	if !h.registerInbound(peer, makoStream) {
+		t.Fatal("registerInbound failed")
+	}
+
+	trustedLocal, trustedRemote := net.Pipe()
+	defer trustedLocal.Close()
+	defer trustedRemote.Close()
+	if !h.registerStateConn(peer, sess, true, trustedLocal) {
+		t.Fatal("registerStateConn(trusted) failed")
+	}
+
+	oneWayLocal, oneWayRemote := net.Pipe()
+	defer oneWayLocal.Close()
+	defer oneWayRemote.Close()
+	if !h.registerStateConn(peer, sess, false, oneWayLocal) {
+		t.Fatal("registerStateConn(oneWay) failed")
+	}
+
+	h.shutTrusted(peer)
+
+	// /mako/3 and requireTrust=true state stream must be closed/reset.
+	var buf [1]byte
+	_ = makoRemote.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := makoRemote.Read(buf[:]); err == nil {
+		t.Fatal("expected /mako/3 stream to be closed by shutTrusted")
+	}
+	_ = trustedRemote.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := trustedRemote.Read(buf[:]); err == nil {
+		t.Fatal("expected requireTrust=true state stream to be closed by shutTrusted")
+	}
+
+	// requireTrust=false one-way state stream must remain registered and open.
+	h.inboundMu.Lock()
+	_, kept := h.stateConns[peer][oneWayLocal]
+	h.inboundMu.Unlock()
+	if !kept {
+		t.Fatal("shutTrusted dropped requireTrust=false one-way state stream")
+	}
+	writeDone := make(chan error, 1)
+	go func() {
+		_, err := oneWayRemote.Write([]byte("ok"))
+		writeDone <- err
+	}()
+	var got [2]byte
+	_ = oneWayLocal.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := io.ReadFull(oneWayLocal, got[:]); err != nil || string(got[:]) != "ok" {
+		t.Fatalf("one-way state stream unusable after shutTrusted: %q, %v", got[:], err)
+	}
+	if err := <-writeDone; err != nil {
+		t.Fatalf("oneWayRemote write: %v", err)
+	}
+
+	// Full shutInbound must close the remaining one-way state stream too.
+	h.shutInbound(peer)
+	_ = oneWayRemote.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := oneWayRemote.Read(buf[:]); err == nil {
+		t.Fatal("expected one-way state stream to be closed by shutInbound")
+	}
+}

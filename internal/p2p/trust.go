@@ -95,6 +95,7 @@ type trustHost interface {
 	getControl(p PeerID) *ctrlSession
 	closePeerSession(p PeerID, sess *ctrlSession)
 	shutInbound(p PeerID)
+	shutTrusted(p PeerID)
 }
 
 type trust struct {
@@ -530,7 +531,7 @@ func (t *trust) handleTrustIntro(sess *ctrlSession, msg trustIntroMsg) {
 		Intro:   self,
 		Verdict: verdict{Trusts: trusts, Gen: gen},
 	}); err != nil {
-		sess.takePendingFinal(msg.Seq)
+		sess.cancelPendingFinal(msg.Seq)
 		t.settle(p, sess, st, gen, err)
 	}
 }
@@ -541,10 +542,11 @@ func (t *trust) handleTrustIntro(sess *ctrlSession, msg trustIntroMsg) {
 // while settle receives the generation sent in frameTrustReply so a follow-up
 // introduction updates the remote peer's TrustedBy state.
 func (t *trust) handleTrustFinal(sess *ctrlSession, msg trustFinalMsg) {
-	pending, ok := sess.takePendingFinal(msg.Seq)
+	pending, ok := sess.beginPendingFinal(msg.Seq)
 	if !ok {
 		return
 	}
+	defer sess.finishPendingFinal()
 	p := sess.remote
 	sentGen := pending.localGen
 	t.mu.Lock()
@@ -587,7 +589,11 @@ func (t *trust) reconsider() {
 	for _, s := range all {
 		trusts := t.lets(s.info.Key, s.info.Owner)
 		info, still, flipped := t.updateLocal(s.p, s.st, gen, trusts)
-		if still && flipped && changed != nil {
+		// Revocations notify immediately so local access drops without waiting
+		// for a round trip. Grants with an active control session wait for the
+		// re-introduction below to send frameTrustFinal so outbound portState
+		// pushes do not race ahead of the peer learning TrustedBy=true.
+		if still && flipped && changed != nil && (!trusts || s.sess == nil) {
 			changed(info)
 		}
 		if still && s.sess != nil {
@@ -602,11 +608,20 @@ func (t *trust) lets(key, owner ssh.PublicKey) bool {
 	return t.keys.Has(key) || t.keys.Has(owner) || t.sshKeys.Has(owner) || sameKey(owner, t.own)
 }
 
-// shut resets the mako protocol streams p opened, which were let in as they
-// opened, once this host lets p in no longer.
+// shut resets all inbound /mako/3 streams and all portState streams for p
+// once neither side trusts the other.
 func (t *trust) shut(p PeerID) {
 	if t.host != nil {
 		t.host.shutInbound(p)
+	}
+}
+
+// shutTrusted resets inbound /mako/3 streams and locally-trusted portState
+// streams for p when this host does not let p in, while preserving one-way
+// TrustedBy portState streams.
+func (t *trust) shutTrusted(p PeerID) {
+	if t.host != nil {
+		t.host.shutTrusted(p)
 	}
 }
 
@@ -633,8 +648,12 @@ func (t *trust) applyExchange(p PeerID, sess *ctrlSession, st *trustState, local
 	}
 	info, still := st.peer, t.peers[p] == st
 	t.mu.Unlock()
-	if still && ok && was.Trusts && !info.Trusts {
-		t.shut(p)
+	if still && ok {
+		if !(info.Trusts || info.TrustedBy) && (was.Trusts || was.TrustedBy) {
+			t.shut(p)
+		} else if was.Trusts && !info.Trusts {
+			t.shutTrusted(p)
+		}
 	}
 }
 
@@ -653,7 +672,11 @@ func (t *trust) updateLocal(p PeerID, st *trustState, gen uint64, trusts bool) (
 	info, still := st.peer, t.peers[p] == st
 	t.mu.Unlock()
 	if still && ok && was.Trusts && !info.Trusts {
-		t.shut(p)
+		if !info.TrustedBy {
+			t.shut(p)
+		} else {
+			t.shutTrusted(p)
+		}
 	}
 	return info, still, flipped
 }
@@ -735,7 +758,11 @@ func (t *trust) settle(p PeerID, sess *ctrlSession, st *trustState, gen uint64, 
 		return
 	}
 	if !info.Trusts {
-		t.shut(p)
+		if !info.TrustedBy {
+			t.shut(p)
+		} else {
+			t.shutTrusted(p)
+		}
 	}
 	if reintro && activeSess != nil {
 		go t.introduce(p, activeSess, st)

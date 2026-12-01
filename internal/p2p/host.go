@@ -308,10 +308,12 @@ type ctrlSession struct {
 	writeMu sync.Mutex
 	seq     atomic.Uint64
 
-	mu           sync.Mutex
-	trustWaiters map[uint64]chan trustWaitResult
-	pendingFinal map[uint64]pendingInboundTrust
-	accessWait   map[uint64]chan struct{}
+	mu               sync.Mutex
+	trustWaiters     map[uint64]chan trustWaitResult
+	pendingFinal     map[uint64]pendingInboundTrust
+	pendingFinalBusy int
+	pendingFinalDone chan struct{}
+	accessWait       map[uint64]chan struct{}
 
 	stateMu      sync.Mutex
 	pendingState *stateEnvelope
@@ -433,21 +435,58 @@ func (s *ctrlSession) storePendingFinal(seq uint64, p pendingInboundTrust) bool 
 	if s.pendingFinal == nil {
 		s.pendingFinal = map[uint64]pendingInboundTrust{}
 	}
-	if _, exists := s.pendingFinal[seq]; !exists && len(s.pendingFinal) >= maxPendingTrust {
-		s.mu.Unlock()
-		return false
+	if _, exists := s.pendingFinal[seq]; !exists {
+		if len(s.pendingFinal) >= maxPendingTrust {
+			s.mu.Unlock()
+			return false
+		}
+		if s.pendingFinalDone == nil {
+			s.pendingFinalDone = make(chan struct{})
+		}
 	}
 	s.pendingFinal[seq] = p
 	s.mu.Unlock()
 	return true
 }
 
-func (s *ctrlSession) takePendingFinal(seq uint64) (pendingInboundTrust, bool) {
+func (s *ctrlSession) beginPendingFinal(seq uint64) (pendingInboundTrust, bool) {
 	s.mu.Lock()
 	p, ok := s.pendingFinal[seq]
-	delete(s.pendingFinal, seq)
+	if ok {
+		delete(s.pendingFinal, seq)
+		s.pendingFinalBusy++
+	}
 	s.mu.Unlock()
 	return p, ok
+}
+
+func (s *ctrlSession) finishPendingFinal() {
+	s.mu.Lock()
+	if s.pendingFinalBusy > 0 {
+		s.pendingFinalBusy--
+	}
+	if len(s.pendingFinal) == 0 && s.pendingFinalBusy == 0 && s.pendingFinalDone != nil {
+		close(s.pendingFinalDone)
+		s.pendingFinalDone = nil
+	}
+	s.mu.Unlock()
+}
+
+func (s *ctrlSession) cancelPendingFinal(seq uint64) {
+	s.mu.Lock()
+	delete(s.pendingFinal, seq)
+	if len(s.pendingFinal) == 0 && s.pendingFinalBusy == 0 && s.pendingFinalDone != nil {
+		close(s.pendingFinalDone)
+		s.pendingFinalDone = nil
+	}
+	s.mu.Unlock()
+}
+
+func (s *ctrlSession) pendingTrustDone() <-chan struct{} {
+	s.mu.Lock()
+	ch := s.pendingFinalDone
+	s.mu.Unlock()
+	return ch
 }
 
 func (s *ctrlSession) registerAccessWaiter(seq uint64) chan struct{} {
@@ -1433,26 +1472,20 @@ func (h *Host) Reconsider() {
 
 func (h *Host) shutUntrustedInbound() {
 	h.inboundMu.Lock()
-	inboundPeers := make([]PeerID, 0, len(h.inbound))
+	peers := make(map[PeerID]struct{}, len(h.inbound)+len(h.stateConns))
 	for p := range h.inbound {
-		inboundPeers = append(inboundPeers, p)
+		peers[p] = struct{}{}
 	}
-	statePeers := make([]PeerID, 0, len(h.stateConns))
 	for p := range h.stateConns {
-		statePeers = append(statePeers, p)
+		peers[p] = struct{}{}
 	}
 	h.inboundMu.Unlock()
-	for _, p := range inboundPeers {
-		if !h.trust.trusts(p) {
-			h.shutInbound(p)
-		}
-	}
-	for _, p := range statePeers {
+	for p := range peers {
 		st, ok := h.trust.get(p)
 		if !ok || !(st.Trusts || st.TrustedBy) {
 			h.shutInbound(p)
 		} else if !st.Trusts {
-			h.shutTrustedStateConns(p)
+			h.shutTrusted(p)
 		}
 	}
 }
@@ -2355,21 +2388,47 @@ func (h *Host) shutSessionStateConns(p PeerID, sess *ctrlSession) {
 	}
 }
 
-func (h *Host) shutTrustedStateConns(p PeerID) {
+func (h *Host) markStateConnTrusted(p PeerID, sess *ctrlSession, c net.Conn) bool {
+	if sess == nil || sess.isClosed() {
+		return false
+	}
 	h.inboundMu.Lock()
+	if h.inboundClosed || sess.isClosed() {
+		h.inboundMu.Unlock()
+		return false
+	}
+	set := h.stateConns[p]
+	entry, ok := set[c]
+	if !ok || entry.sess != sess {
+		h.inboundMu.Unlock()
+		return false
+	}
+	entry.requireTrust = true
+	set[c] = entry
+	h.inboundMu.Unlock()
+	return true
+}
+
+func (h *Host) shutTrusted(p PeerID) {
+	h.inboundMu.Lock()
+	set := h.inbound[p]
+	delete(h.inbound, p)
 	var conns []net.Conn
-	if set := h.stateConns[p]; set != nil {
-		for c, entry := range set {
+	if stateSet := h.stateConns[p]; stateSet != nil {
+		for c, entry := range stateSet {
 			if entry.requireTrust {
 				conns = append(conns, c)
-				delete(set, c)
+				delete(stateSet, c)
 			}
 		}
-		if len(set) == 0 {
+		if len(stateSet) == 0 {
 			delete(h.stateConns, p)
 		}
 	}
 	h.inboundMu.Unlock()
+	for s := range set {
+		_ = s.Reset()
+	}
 	for _, c := range conns {
 		resetConn(c)
 	}
@@ -2495,9 +2554,36 @@ func (h *Host) handleStateConn(conn net.Conn) {
 		close(arrDone)
 		arrCancel()
 	}
+	if ok && !(p.Trusts || p.TrustedBy) {
+		// A mid-session Reconsider() trust grant sends frameTrustFinal on
+		// portControl right before dialing portState. If an inbound trust
+		// re-introduction is already awaiting its frameTrustFinal on this
+		// control session, wait briefly for it to apply before rejecting.
+		if waitCh := sess.pendingTrustDone(); waitCh != nil {
+			timer := time.NewTimer(500 * time.Millisecond)
+			select {
+			case <-waitCh:
+			case <-sess.closed:
+			case <-h.ctx.Done():
+			case <-timer.C:
+			}
+			timer.Stop()
+			p, ok = h.trust.get(remote)
+		}
+	}
 	if !ok || !(p.Trusts || p.TrustedBy) || h.getControl(remote) != sess || sess.isClosed() {
 		resetAndClose()
 		return
+	}
+	if p.Trusts {
+		if !h.markStateConnTrusted(remote, sess, conn) {
+			resetAndClose()
+			return
+		}
+		if cur, ok := h.trust.get(remote); !ok || !cur.Trusts || h.getControl(remote) != sess || sess.isClosed() {
+			resetAndClose()
+			return
+		}
 	}
 	// Acquire the global state stream semaphore AFTER trust settles, isolating
 	// locally trusted peers from untrusted (!Trusts && TrustedBy) peers so
