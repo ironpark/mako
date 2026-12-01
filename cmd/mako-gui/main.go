@@ -21,6 +21,11 @@ import (
 const memoryLimit = 192 << 20
 
 func main() {
+	// Agents an older, app-embedded daemon started run this program as
+	// their hook or MCP server: hand those calls to makod.
+	if helperMain(os.Args[1:]) {
+		return
+	}
 	// Opened from the Finder or a desktop's menu, the app takes the login
 	// shell's PATH so it can locate makod and user tools.
 	shellenv.Load()

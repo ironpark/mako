@@ -1,0 +1,24 @@
+package main
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/ironpark/mako/internal/daemon"
+)
+
+func TestHelperArgsMatchDaemon(t *testing.T) {
+	got := slices.Sorted(slices.Values(helperArgs))
+	want := slices.Sorted(slices.Values(daemon.HelperArgs()))
+	if !slices.Equal(got, want) {
+		t.Fatalf("helperArgs = %v, daemon.HelperArgs() = %v", got, want)
+	}
+}
+
+func TestHelperMainIgnoresOtherArgs(t *testing.T) {
+	for _, args := range [][]string{nil, {"-daemon", "x"}, {"render"}} {
+		if helperMain(args) {
+			t.Fatalf("helperMain(%q) = true", args)
+		}
+	}
+}
