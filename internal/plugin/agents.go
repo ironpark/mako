@@ -260,13 +260,11 @@ func (h *host) MessagesStartAgent(ctx context.Context, req *hostapi.StartAgentRe
 	if n := agents.Running(p.id); n >= maxPluginAgents {
 		return nil, fmt.Errorf("%d agents the plugin started run: stop one first", n)
 	}
-	// Every try counts toward the hour's, one refused for an ask waiting
-	// too, so that a plugin cannot ask in a loop.
-	if !p.startRate.take() {
-		return nil, fmt.Errorf("the plugin started %d agents in the last hour, its most", agentStartsPerHr)
-	}
 	if p.asks.get() != nil {
 		return nil, errors.New("another agent the plugin asked to start waits for the user")
+	}
+	if !p.startRate.take() {
+		return nil, fmt.Errorf("the plugin started %d agents in the last hour, its most", agentStartsPerHr)
 	}
 	parentID := strings.TrimSpace(req.GetParentSessionId())
 	if parentID != "" {

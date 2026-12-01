@@ -856,3 +856,23 @@ func TestGitHubJobKeepsItsStepsAndTimes(t *testing.T) {
 		t.Fatalf("steps = %v", steps)
 	}
 }
+
+func TestGitHubUnauthorizedForgetsMemoryCredential(t *testing.T) {
+	t.Setenv("GH_TOKEN", "replacement")
+	t.Cleanup(forgetGitHubToken)
+	if err := gitops.SetHTTPSCredential("https://"+githubHost, gitops.HTTPSCredential{Password: "expired"}); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "token replacement" {
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	defer server.Close()
+	if _, err := githubCall(t.Context(), http.MethodGet, server.URL, "", nil); err == nil {
+		t.Fatal("expected expired credential to fail")
+	}
+	if _, err := githubCall(t.Context(), http.MethodGet, server.URL, "", nil); err != nil {
+		t.Fatalf("request after 401: %v", err)
+	}
+}

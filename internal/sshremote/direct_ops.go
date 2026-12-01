@@ -900,16 +900,28 @@ func gitRunCommand(root string, req *protocol.GitRun) (string, error) {
 	case protocol.GitOpCommit:
 		var b strings.Builder
 		b.WriteString(prefix + "set -e; ")
-		if len(req.GetPaths()) > 0 {
-			b.WriteString(gitCmd(append([]string{"add", "--"}, req.GetPaths()...)...) + "; ")
-		} else {
-			b.WriteString(gitCmd("add", "-A") + "; ")
-		}
-		cargs := []string{"commit"}
+		b.WriteString("unmerged=$(" + gitCmd("ls-files", "-u", "--", ":/") + "); ")
+		b.WriteString(`if [ -n "$unmerged" ]; then echo 'resolve conflicts before committing' >&2; exit 1; fi; `)
+		paths := req.GetPaths()
+		cargs := []string{"--literal-pathspecs", "commit"}
 		if req.GetAmend() {
 			cargs = append(cargs, "--amend")
 		}
-		cargs = append(cargs, "-m", req.GetMessage())
+		if msg := strings.TrimSpace(req.GetMessage()); msg != "" {
+			cargs = append(cargs, "-m", msg)
+		} else if req.GetAmend() {
+			cargs = append(cargs, "--no-edit")
+		} else {
+			return "", errors.New("a commit needs a message")
+		}
+		if len(paths) > 0 {
+			b.WriteString(gitCmd(append([]string{"--literal-pathspecs", "add", "-A", "--"}, paths...)...) + "; ")
+			cargs = append(append(cargs, "--"), paths...)
+		} else if req.GetAmend() {
+			cargs = append(cargs, "--only", "--allow-empty")
+		} else {
+			b.WriteString(gitCmd("add", "-A") + "; ")
+		}
 		b.WriteString(gitCmd(cargs...))
 		return b.String(), nil
 	case protocol.GitOpPush:

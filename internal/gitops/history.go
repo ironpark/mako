@@ -375,8 +375,16 @@ func commit(ctx context.Context, r *protocol.GitRun) (string, error) {
 			return "", cmp.Or(err, errors.New("an empty path"))
 		}
 	}
-	add := []string{"add", "-A"}
-	args := []string{"commit"}
+	// Ask about the entire index, even when root is a scoped subdirectory.
+	unmerged, err := gitOut(ctx, r.GetRoot(), nil, "ls-files", "-u", "--", ":/")
+	if err != nil {
+		return "", err
+	}
+	if len(unmerged) != 0 {
+		return "", errors.New("resolve conflicts before committing")
+	}
+	add := []string{"--literal-pathspecs", "add", "-A"}
+	args := []string{"--literal-pathspecs", "commit"}
 	if r.GetAmend() {
 		args = append(args, "--amend")
 	}
@@ -385,6 +393,10 @@ func commit(ctx context.Context, r *protocol.GitRun) (string, error) {
 		args, stdin = append(args, "-F", "-"), []byte(msg+"\n")
 	} else {
 		args = append(args, "--no-edit")
+	}
+	if r.GetAmend() && len(r.GetPaths()) == 0 {
+		// The original commit may itself have an empty tree diff.
+		return run(ctx, r.GetRoot(), stdin, append(args, "--only", "--allow-empty")...)
 	}
 	if len(r.GetPaths()) > 0 {
 		add = append(append(add, "--"), r.GetPaths()...)
