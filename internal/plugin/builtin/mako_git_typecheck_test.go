@@ -54,9 +54,12 @@ func TestMakoGitTypeScript(t *testing.T) {
 	if len(tsRoots) == 0 {
 		t.Fatal("expected TypeScript files under mako-git")
 	}
+	if len(jsFiles) > 0 {
+		t.Fatalf("expected all mako-git modules to be TypeScript, found .js files: %v", jsFiles)
+	}
 
 	opts := exits.DefaultVirtualCompilerOptions()
-	opts.AllowJs = core.TSTrue
+	opts.AllowJs = core.TSFalse
 	opts.IsolatedModules = core.TSTrue
 	// Enable strict mode checking across all mako-git TypeScript files.
 	opts.Strict = core.TSTrue
@@ -82,5 +85,4 @@ func TestMakoGitTypeScript(t *testing.T) {
 		}
 		t.Fatalf("mako-git TypeScript typecheck failed (%d diagnostics):\n%s", len(diags), b.String())
 	}
-	_ = jsFiles
 }

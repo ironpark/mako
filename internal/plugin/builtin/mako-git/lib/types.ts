@@ -114,10 +114,20 @@ export type ForgeKind = "pr" | "issue" | "run";
 export type ForgeFilter = "open" | "closed" | "all";
 export type MergeMethod = "merge" | "squash" | "rebase";
 
-export type AutoFixPhase = "off" | "watching" | "asking" | "starting" | "fixing" | "error" | "closed";
+export type AutoFixPhase =
+  | "off"
+  | "watching"
+  | "waiting_ci"
+  | "waiting_session"
+  | "asking"
+  | "starting"
+  | "fixing"
+  | "paused"
+  | "error"
+  | "closed";
 
 export interface AutoFixEvent {
-  at: number;
+  at: string;
   kind: string;
   summary: string;
   sessionId?: string;
@@ -126,14 +136,15 @@ export interface AutoFixEvent {
 }
 
 export interface AutoFixUndo {
-  lastHandledCiKey: string;
-  handledCommentKeys: string[];
-  attempts: number;
-  autoRuns: number;
-  lastTrigger: string;
-  lastHeadOid: string;
-  lastHint: string;
-  lastDispatchAt: number;
+  lastHandledCiKey?: string;
+  handledCommentKeys?: string[];
+  attempts?: number;
+  autoRuns?: number;
+  lastTrigger?: string;
+  lastSummary?: string;
+  lastHeadOid?: string;
+  lastHint?: string;
+  lastDispatchAt?: number;
 }
 
 export interface AutoFixRecord {
@@ -301,9 +312,11 @@ export interface StackPrsCache {
 
 export interface ReviewGuideSection {
   title: string;
+  kind: string;
   explain: string;
-  focus: string;
+  focus: string[];
   files: string[];
+  other?: boolean;
 }
 
 export interface ReviewGuideData {
@@ -314,9 +327,11 @@ export interface ReviewGuideData {
 export interface ReviewGuideState {
   pr: number;
   head: string;
-  status: "pending" | "ready" | "error";
+  status: "pending" | "fetching" | "asking" | "ready" | "error";
   requestId: string;
   asked: boolean;
+  agent?: string;
+  rec?: { head: string; at: number; agent: string; guide: ReviewGuideData } | null;
   guide: ReviewGuideData | null;
   err: string;
   at: number;
@@ -388,6 +403,7 @@ export interface MergeDialog {
   stack: boolean;
   number: number;
   numbers: number[];
+  titles?: string[];
   heads: string[];
   base: string;
   method: MergeMethod;
@@ -501,6 +517,11 @@ export interface PanelState {
   stackPrs?: StackPrsCache;
   guide?: ReviewGuideState | null;
   reviewTab?: string;
+  commitAllFiles?: boolean;
+  allPrFiles?: boolean;
+  viewedOpen?: boolean;
+  guideOpen?: Record<string, boolean>;
+  descOpen?: boolean | null;
   watched?: boolean;
   watchKey?: string;
   toJSON?: () => Record<string, unknown>;

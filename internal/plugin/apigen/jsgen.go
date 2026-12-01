@@ -549,8 +549,8 @@ export interface NodeOptions {
   onDrop?: Message;
   /** Restricts this drop target to drags whose dragGroup is in the list. */
   dropAccept?: string[];
-  /** Scroll or split container direction: "vertical" or "horizontal". */
-  direction?: "vertical" | "horizontal";
+  /** Scroll or split container direction: "vertical", "horizontal", or "auto" (split). */
+  direction?: "vertical" | "horizontal" | "auto";
   /** Maximum height in px for scroll (0..4000) or graph canvas (120..1200). */
   maxHeight?: number;
   layout?: string;

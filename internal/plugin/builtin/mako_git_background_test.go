@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -17,7 +16,6 @@ import (
 	"time"
 
 	"github.com/ironpark/qngg"
-	"github.com/ironpark/qngg/typescript"
 
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/plugin/builtin"
@@ -1697,14 +1695,10 @@ func TestMakoGitAutoFixEmptyViewerFailsClosed(t *testing.T) {
 
 func TestMakoGitEvaluateOtherPRsUsesSecondaryPRAuthorship(t *testing.T) {
 	ctx := t.Context()
-	rt, err := qngg.New(qngg.Config{})
-	if err != nil {
-		t.Fatalf("qngg.New: %v", err)
-	}
-	defer rt.Close()
+	rt := newMakoGitTestRuntime(t)
 
 	for _, rel := range []string{"lib/state.js", "lib/autofix.js"} {
-		loadMakoGitModule(ctx, t, rt, rel)
+		loadMakoGitModule(t, ctx, rt, rel)
 	}
 
 	script := `
@@ -1831,36 +1825,6 @@ export default JSON.stringify({
 	if got.PRAuthor != "outsider" || !got.PRFork || got.PRAssociation != "CONTRIBUTOR" {
 		t.Fatalf("secondary PR #45 got wrong authorship metadata: %+v (want author=outsider fork=true assoc=CONTRIBUTOR)", got)
 	}
-}
-
-// loadMakoGitModule loads the bundled mako-git module rel (named as its ESM
-// imports name it, "lib/state.js") into rt. Its TypeScript source
-// ("lib/state.ts") is read when there is one, compiled by qngg/typescript as
-// the plugin runtime compiles it, and the JavaScript source otherwise, so the
-// harness holds while modules move from .js to .ts. Either way the module is
-// loaded under its .js name, so that the ".js" specifiers of the modules that
-// import it resolve to it.
-func loadMakoGitModule(ctx context.Context, t *testing.T, rt *qngg.Runtime, rel string) {
-	t.Helper()
-	base := strings.TrimSuffix(rel, ".js")
-	for _, name := range []string{base + ".ts", base + ".js"} {
-		src, err := fs.ReadFile(builtin.FS, "mako-git/"+name)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			t.Fatalf("read %s: %v", name, err)
-		}
-		code, err := typescript.Transform(name, string(src))
-		if err != nil {
-			t.Fatalf("compile %s: %v", name, err)
-		}
-		if err := rt.LoadModule(ctx, rel, code); err != nil {
-			t.Fatalf("load %s: %v", name, err)
-		}
-		return
-	}
-	t.Fatalf("mako-git has neither %s.ts nor %s.js", base, base)
 }
 
 type flakyWorktreeGitHost struct {

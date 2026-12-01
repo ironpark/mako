@@ -527,6 +527,7 @@ export function createActions(mako: Mako) {
       const t = ctx.t;
       if (!hasAutoFixPr(s, ctx) || !isPrOpen(s.forge.prState)) return;
       const af = await loadAutoFixState(s, ctx, mako, s.forge.prNumber);
+      if (!af) return;
       if (af.enabled) {
         turnOffAutoFix(af);
         await saveAutoFixState(s, ctx, mako);
@@ -549,7 +550,9 @@ export function createActions(mako: Mako) {
     async disableAutoFix(s: PanelState): Promise<void> {
       const ctx = getCtx();
       if (!hasAutoFixPr(s, ctx)) return;
-      turnOffAutoFix(await loadAutoFixState(s, ctx, mako, s.forge.prNumber));
+      const af = await loadAutoFixState(s, ctx, mako, s.forge.prNumber);
+      if (!af) return;
+      turnOffAutoFix(af);
       await saveAutoFixState(s, ctx, mako);
     },
 
@@ -576,6 +579,7 @@ export function createActions(mako: Mako) {
       const ctx = getCtx();
       if (!hasAutoFixPr(s, ctx)) return;
       const af = await loadAutoFixState(s, ctx, mako, s.forge.prNumber);
+      if (!af) return;
       startAttemptsAgain(af);
       await saveAutoFixState(s, ctx, mako);
       if (af.enabled) await evaluateAutoFix(s, ctx, mako, { manual: false });
@@ -591,6 +595,7 @@ export function createActions(mako: Mako) {
       const ctx = getCtx();
       if (!hasAutoFixPr(s, ctx)) return;
       const af = await loadAutoFixState(s, ctx, mako, s.forge.prNumber);
+      if (!af) return;
       const defaultEnabled = await readAutoFixDefault(ctx, mako);
       const agentOptions: AgentOption[] = [{ value: "", label: ctx.t("Auto (default agent)") }];
       for (const a of await listAvailableAgents(mako)) {
@@ -644,6 +649,7 @@ export function createActions(mako: Mako) {
         ? String(vals["af-instructions"])
         : String(d.instructions || "");
       const af = await loadAutoFixState(s, ctx, mako, d.prNumber);
+      if (!af) return;
       af.fixCi = Boolean(d.fixCi);
       af.fixReviews = Boolean(d.fixReviews);
       af.replyOnGitHub = Boolean(d.replyOnGitHub);

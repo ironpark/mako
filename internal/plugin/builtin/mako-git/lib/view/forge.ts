@@ -478,7 +478,7 @@ function renderComposer(s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeItemS
   ], { key: "composer", gap: 8 });
 }
 
-function renderItem(s: PanelState & { descOpen?: boolean }, ui: Ui, ctx: ScopeContext, it: ForgeItemState) {
+function renderItem(s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeItemState) {
   const t = ctx.t;
   const detail = it.detail;
   const head = renderItemHeader(s, ui, ctx, it, detail);

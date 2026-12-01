@@ -29,20 +29,6 @@ import (
 
 const gitBlockName = "plugin:mako-git/panel"
 
-func assertEmbeddedModuleExists(t *testing.T, base string) {
-	t.Helper()
-	for _, ext := range []string{".ts", ".js"} {
-		data, err := fs.ReadFile(builtin.FS, base+ext)
-		if err == nil {
-			if len(data) == 0 {
-				t.Fatalf("embedded file %s%s is empty", base, ext)
-			}
-			return
-		}
-	}
-	t.Fatalf("missing embedded module %s (.ts or .js)", base)
-}
-
 func resolveMakoGitModule(name string) (actualName string, code string, err error) {
 	clean := strings.TrimPrefix(name, "./")
 	clean = strings.TrimPrefix(clean, "/")
@@ -104,14 +90,29 @@ func loadMakoGitModule(t *testing.T, ctx context.Context, rt *qngg.Runtime, rel 
 func TestBuiltinFSContainsMakoGit(t *testing.T) {
 	required := []string{
 		"mako-git/plugin.toml",
+		"mako-git/tsconfig.json",
 		"mako-git/main.ts",
+		"mako-git/lib/types.ts",
 		"mako-git/lib/i18n.ts",
 		"mako-git/lib/state.ts",
 		"mako-git/lib/data.ts",
+		"mako-git/lib/autofix.ts",
 		"mako-git/lib/tree.ts",
 		"mako-git/lib/review.ts",
 		"mako-git/lib/forge.ts",
 		"mako-git/lib/actions.ts",
+		"mako-git/lib/view/parts.ts",
+		"mako-git/lib/view/toolbar.ts",
+		"mako-git/lib/view/changes.ts",
+		"mako-git/lib/view/commitbox.ts",
+		"mako-git/lib/view/branches.ts",
+		"mako-git/lib/view/stashes.ts",
+		"mako-git/lib/view/history.ts",
+		"mako-git/lib/view/lines.ts",
+		"mako-git/lib/view/dialogs.ts",
+		"mako-git/lib/view/review.ts",
+		"mako-git/lib/view/forge.ts",
+		"mako-git/lib/view/layout.ts",
 	}
 	for _, p := range required {
 		data, err := fs.ReadFile(builtin.FS, p)
@@ -121,20 +122,6 @@ func TestBuiltinFSContainsMakoGit(t *testing.T) {
 		if len(data) == 0 {
 			t.Fatalf("embedded file %s is empty", p)
 		}
-	}
-	for _, base := range []string{
-		"mako-git/lib/autofix",
-		"mako-git/lib/view/toolbar",
-		"mako-git/lib/view/changes",
-		"mako-git/lib/view/commitbox",
-		"mako-git/lib/view/branches",
-		"mako-git/lib/view/stashes",
-		"mako-git/lib/view/history",
-		"mako-git/lib/view/lines",
-		"mako-git/lib/view/dialogs",
-		"mako-git/lib/view/layout",
-	} {
-		assertEmbeddedModuleExists(t, base)
 	}
 	manifest, _ := fs.ReadFile(builtin.FS, "mako-git/plugin.toml")
 	for _, want := range []string{`id = "mako-git"`, `entry = "main.ts"`, `publisher = "mako"`, `scope = "folder"`, `chrome = "toolbar"`, `hidden = true`, `[contributes.settings.autofix_default]`} {
