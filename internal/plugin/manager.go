@@ -28,6 +28,7 @@ import (
 	"github.com/ironpark/mako/internal/keychain"
 	"github.com/ironpark/mako/internal/layoutdoc"
 	"github.com/ironpark/mako/internal/plugin/hostapi"
+	pluginmanifest "github.com/ironpark/mako/internal/plugin/manifest"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/pkg/fsutil"
 )
@@ -286,7 +287,7 @@ func (m *Manager) scan() {
 	seen := map[string]bool{}
 	for _, e := range entries {
 		name := e.Name()
-		if strings.HasPrefix(name, ".") || !pluginID.MatchString(name) {
+		if strings.HasPrefix(name, ".") || !pluginmanifest.ValidIDFormat(name) {
 			continue
 		}
 		if m.isBundled(name) {
@@ -432,7 +433,7 @@ func splitBlock(name string) (id, block string, ok bool) {
 		return "", "", false
 	}
 	id, block, ok = strings.Cut(rest, "/")
-	if !ok || !pluginID.MatchString(id) || !partID.MatchString(block) {
+	if !ok || !pluginmanifest.ValidIDFormat(id) || !pluginmanifest.ValidPartID(block) {
 		return "", "", false
 	}
 	return id, block, true

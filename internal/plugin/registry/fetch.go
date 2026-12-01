@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ironpark/mako/internal/plugin"
+	"github.com/ironpark/mako/internal/plugin/manifest"
 )
 
 // Fetcher gets registries' indexes and packages for the daemon: by
@@ -41,7 +41,7 @@ func NewFetcher(loopback bool) *Fetcher {
 		if loopback && ap.Addr().IsLoopback() {
 			return nil
 		}
-		if !plugin.PublicAddr(ap.Addr()) {
+		if !manifest.PublicAddr(ap.Addr()) {
 			return fmt.Errorf("the host resolves to %s, which is not a public address", ap.Addr())
 		}
 		return nil

@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	pluginmanifest "github.com/ironpark/mako/internal/plugin/manifest"
 )
 
 // A plugin in development is a folder of the daemon's plugins folder,
@@ -188,7 +190,7 @@ func readVersionFS(fsys fs.FS, id, print string, bundled bool) (*version, error)
 	total := 0
 	err = walkPluginFS(fsys, func(name string, fi fs.FileInfo) error {
 		ext := path.Ext(name)
-		if (ext != ".js" && ext != ".ts") || strings.HasSuffix(name, ".d.ts") || !entryPath.MatchString(name) {
+		if (ext != ".js" && ext != ".ts") || strings.HasSuffix(name, ".d.ts") || !pluginmanifest.ValidEntryPath(name) {
 			return nil
 		}
 		if len(v.src) >= maxModules {

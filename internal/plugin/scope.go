@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	pluginmanifest "github.com/ironpark/mako/internal/plugin/manifest"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -66,15 +67,6 @@ func normalizeLocale(raw string) string {
 	return strings.Join(parts, "-")
 }
 
-// allowedScopes are the manifest-level scope declarations.
-var allowedScopes = []string{
-	protocol.ScopeGlobal,
-	protocol.ScopeSpace,
-	protocol.ScopeProject,
-	protocol.ScopeSession,
-	protocol.ScopeFolder,
-}
-
 // maxFolderScopeID bounds the <node>/<base64path> portion of a folder scope key.
 const maxFolderScopeID = 1024
 
@@ -85,13 +77,7 @@ var scopeIDRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._:/+-]{0,255}$`)
 
 // normalizeScope checks a manifest's declared scope, normalizing "" to "global".
 func normalizeScope(raw string) (string, error) {
-	if raw == "" {
-		return protocol.ScopeGlobal, nil
-	}
-	if !slices.Contains(allowedScopes, raw) {
-		return "", fmt.Errorf("scope %q is not one of %s", raw, strings.Join(allowedScopes, ", "))
-	}
-	return raw, nil
+	return pluginmanifest.NormalizeScope(raw)
 }
 
 // validateScopeID checks the <id> component of a canonical scope key.

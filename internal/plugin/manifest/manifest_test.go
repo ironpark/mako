@@ -1,4 +1,4 @@
-package plugin
+package manifest
 
 import (
 	"os"
@@ -6,8 +6,30 @@ import (
 	"testing"
 )
 
+func testManifest(id string, perms []string, extra string) string {
+	q := make([]string, len(perms))
+	for i, p := range perms {
+		q[i] = `"` + p + `"`
+	}
+	return `id = "` + id + `"
+version = "0.1.0"
+publisher = "test"
+api = 1
+entry = "main.js"
+permissions = [` + strings.Join(q, ", ") + `]
+
+[[contributes.block]]
+id = "ui"
+title = "Test"
+
+[[contributes.command]]
+id = "go"
+title = "Go"
+` + extra
+}
+
 func TestExampleManifest(t *testing.T) {
-	data, err := os.ReadFile("../../examples/plugins/ci-status/plugin.toml")
+	data, err := os.ReadFile("../../../examples/plugins/ci-status/plugin.toml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +49,7 @@ func TestExampleManifest(t *testing.T) {
 }
 
 func TestManifestIsReadStrictly(t *testing.T) {
-	good := manifest("good", []string{"storage", "net:api.github.com"}, `
+	good := testManifest("good", []string{"storage", "net:api.github.com"}, `
 [contributes.settings]
 mode = { type = "select", label = "Mode", options = ["a", "b"], default = "a" }
 n = { type = "number", default = 3 }
@@ -93,13 +115,13 @@ on = { type = "boolean", default = true }
 			t.Errorf("%s: refused with %q; want %q", name, err, c.want)
 		}
 	}
-	if _, err := ParseManifest(make([]byte, maxManifest+1)); err == nil {
+	if _, err := ParseManifest(make([]byte, MaxManifest+1)); err == nil {
 		t.Error("a huge manifest was taken")
 	}
 }
 
 func TestManifestScopesNormalized(t *testing.T) {
-	raw := manifest("scoped", nil, `
+	raw := testManifest("scoped", nil, `
 [[contributes.block]]
 id = "proj"
 title = "Project"
@@ -159,9 +181,9 @@ hidden = true
 	if _, err := ParseManifest([]byte(bundledRaw)); err == nil {
 		t.Fatal("ParseManifest unexpectedly accepted bundled-only manifest")
 	}
-	bm, err := parseManifest([]byte(bundledRaw), true)
+	bm, err := ParseBundled([]byte(bundledRaw))
 	if err != nil {
-		t.Fatalf("parseManifest(bundled=true) failed: %v", err)
+		t.Fatalf("ParseBundled failed: %v", err)
 	}
 	if bm.Blocks[0].Scope != "folder" || bm.Blocks[0].Chrome != BlockChromeToolbar || !bm.Blocks[0].Hidden {
 		t.Fatalf("bundled block = %+v", bm.Blocks[0])

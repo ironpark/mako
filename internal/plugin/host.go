@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
+	pluginmanifest "github.com/ironpark/mako/internal/plugin/manifest"
 	"github.com/ironpark/mako/internal/protocol"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -528,7 +529,7 @@ func (h *host) CommandsRunCommand(_ context.Context, req *hostapi.RunCommandRequ
 			}
 		}
 		icon := strings.TrimSpace(a.Icon)
-		if icon != "" && (len(icon) > 48 || !iconNameRe.MatchString(icon)) {
+		if icon != "" && !pluginmanifest.ValidIconName(icon) {
 			return nil, fmt.Errorf("%s: icon %q is not an icon's name", cmdOpenTab, icon)
 		}
 		if icon == "" {
