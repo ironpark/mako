@@ -310,12 +310,32 @@ func (t *trust) trusts(p PeerID) bool {
 // wait waits until p has first introduced itself, and reports how this
 // host stands with it.
 func (t *trust) wait(ctx context.Context, p PeerID, sess *ctrlSession) (Peer, error) {
+	var sessClosed <-chan struct{}
+	if sess != nil {
+		sessClosed = sess.closed
+		select {
+		case <-sessClosed:
+			return Peer{}, errGone
+		default:
+		}
+	}
 	t.mu.Lock()
-	st := t.state(p, sess)
+	var st *trustState
+	if sess != nil {
+		st = t.peers[p]
+		if st == nil || st.sess != sess {
+			t.mu.Unlock()
+			return Peer{}, errGone
+		}
+	} else {
+		st = t.state(p, nil)
+	}
 	done := st.done
 	t.mu.Unlock()
 	select {
 	case <-done:
+	case <-sessClosed:
+		return Peer{}, errGone
 	case <-ctx.Done():
 		return Peer{}, ctx.Err()
 	}
@@ -329,9 +349,14 @@ func (t *trust) begin(p PeerID, sess *ctrlSession) {
 	if sess == nil {
 		return
 	}
+	select {
+	case <-sess.closed:
+		return
+	default:
+	}
 	t.mu.Lock()
-	st := t.state(p, sess)
-	if st.sess != sess {
+	st := t.peers[p]
+	if st == nil || st.sess != sess {
 		t.mu.Unlock()
 		return
 	}
@@ -489,13 +514,16 @@ func (t *trust) handleTrustIntro(sess *ctrlSession, msg trustIntroMsg) {
 
 // handleTrustFinal completes an inbound trust introduction when the initiator's
 // verdict arrives. If keys changed since handleTrustIntro ran, local trust is
-// re-evaluated before applying or settling so a revoked peer is never admitted.
+// re-evaluated before applying or settling so a revoked peer is never admitted,
+// while settle receives the generation sent in frameTrustReply so a follow-up
+// introduction updates the remote peer's TrustedBy state.
 func (t *trust) handleTrustFinal(sess *ctrlSession, msg trustFinalMsg) {
 	pending, ok := sess.takePendingFinal(msg.Seq)
 	if !ok {
 		return
 	}
 	p := sess.remote
+	sentGen := pending.localGen
 	t.mu.Lock()
 	curGen := t.gen
 	t.mu.Unlock()
@@ -509,7 +537,7 @@ func (t *trust) handleTrustFinal(sess *ctrlSession, msg trustFinalMsg) {
 		Key: sess.remoteKey, Owner: pending.owner, Addr: sess.peerAddr(),
 		Trusts: pending.trusts, TrustedBy: msg.Verdict.Trusts,
 	})
-	t.settle(p, sess, pending.st, pending.localGen, nil)
+	t.settle(p, sess, pending.st, sentGen, nil)
 }
 
 // reconsider introduces this host again to every peer, as when its keys
@@ -715,6 +743,11 @@ func (t *trust) arrived(ctx context.Context, p PeerID) (Peer, bool) {
 	wctx, cancel := context.WithTimeout(ctx, trustTimeout)
 	defer cancel()
 	st, err := t.wait(wctx, p, sess)
+	if errors.Is(err, errGone) {
+		if live := t.host.getControl(p); live != nil && live != sess {
+			st, err = t.wait(wctx, p, live)
+		}
+	}
 	return st, err == nil
 }
 
