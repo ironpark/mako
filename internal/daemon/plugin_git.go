@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path"
@@ -303,14 +304,27 @@ func (g daemonGitHost) Run(ctx context.Context, t plugin.GitTarget, r *protocol.
 	req.Worktree = nil
 
 	local := d.isLocalGitNode(t.Node)
+	var top string
+	if local {
+		if err := absolute(t.Path); err != nil {
+			return "", err
+		}
+		folder := realPath(t.Path)
+		top = gitWorkTreeTop(folder)
+		if top != "" && top != folder {
+			if g.Allowed(plugin.GitTarget{Node: t.Node, Path: top}) {
+				req.Root = top
+			} else if err := scopeGitRun(req, top, folder); err != nil {
+				return "", err
+			}
+		}
+	}
 	if worktree {
 		var wt *protocol.Worktree
 		if local {
 			wt = d.localWorktreeAt(t.Path)
-			if wt == nil {
-				if top := gitWorkTreeTop(t.Path); top != "" {
-					wt = d.localWorktreeAt(top)
-				}
+			if wt == nil && top != "" {
+				wt = d.localWorktreeAt(top)
 			}
 		} else {
 			wt = d.remoteWorktreeAt(t.Node, t.Path)
@@ -328,6 +342,34 @@ func (g daemonGitHost) Run(ctx context.Context, t plugin.GitTarget, r *protocol.
 	req.NodeId = t.Node
 	res, err := forward[*protocol.GitResult](ctx, d, protocol.TypeGitRun, req)
 	return res.GetOutput(), err
+}
+
+// Status names files from top. Only file-scoped operations and a message-only
+// amend can run when the plugin has access to just the enclosing subfolder.
+func scopeGitRun(req *protocol.GitRun, top, folder string) error {
+	switch req.GetOp() {
+	case protocol.GitOpCommit:
+		if len(req.GetPaths()) == 0 && !req.GetAmend() {
+			return errors.New("committing all changes requires access to the worktree root")
+		}
+	case protocol.GitOpDiscardFiles, protocol.GitOpIgnore:
+	default:
+		return fmt.Errorf("%s requires access to the worktree root", req.GetOp())
+	}
+	for i, p := range req.GetPaths() {
+		name := filepath.FromSlash(p)
+		if !filepath.IsLocal(name) || hasDotDotPath(name) {
+			return fmt.Errorf("path %q is outside the target folder", p)
+		}
+		full := filepath.Join(top, name)
+		rel, err := filepath.Rel(folder, full)
+		if err != nil || !filepath.IsLocal(rel) || rel == "." || !pathscope.Within(realPath(full), folder) {
+			return fmt.Errorf("path %q is outside the target folder", p)
+		}
+		req.Paths[i] = filepath.ToSlash(rel)
+	}
+	req.Root = folder
+	return nil
 }
 
 // WatchesWorkTree says the daemon's watches see the work tree's files, as

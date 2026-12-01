@@ -250,3 +250,65 @@ func TestForgeReviewOperations(t *testing.T) {
 		t.Fatal("read a diff of a negative size")
 	}
 }
+
+func TestForgeReadsShareConcurrencyBound(t *testing.T) {
+	fg := newFakeGitHost()
+	fg.allowed[GitTarget{Path: "/repo"}] = true
+	m := New(Config{DataDir: t.TempDir(), Git: fg, Forge: &fakeForgeActions{}})
+	defer m.shutdown()
+	h := &host{p: newPlugin(m, "forge-bounds")}
+	for range cap(h.p.forgeSem) {
+		h.p.forgeSem <- struct{}{}
+	}
+	target := &hostapi.GitTarget{Path: "/repo"}
+	_, listErr := h.ForgeList(t.Context(), &hostapi.ForgeServiceListRequest{Target: target, Kind: protocol.ForgePR})
+	_, viewErr := h.ForgeView(t.Context(), &hostapi.ForgeServiceViewRequest{Target: target, Kind: protocol.ForgePR})
+	_, diffErr := h.ForgeDiff(t.Context(), &hostapi.ForgeServiceDiffRequest{Target: target, Number: 1})
+	for _, err := range []error{listErr, viewErr, diffErr} {
+		if err == nil || !strings.Contains(err.Error(), "in flight") {
+			t.Errorf("saturated semaphore: %v", err)
+		}
+	}
+}
+
+func TestForgeJobGitInvalidation(t *testing.T) {
+	ff := &fakeForgeActions{}
+	m := New(Config{DataDir: t.TempDir(), Forge: ff})
+	defer m.shutdown()
+	p := newPlugin(m, "forge-cache")
+	for _, op := range []string{protocol.ForgeOpCheckout, protocol.ForgeOpFetchPR, protocol.ForgeOpCreatePR,
+		protocol.ForgeOpViewed, protocol.ForgeOpUnviewed, protocol.ForgeOpComment, protocol.ForgeOpReview,
+		protocol.ForgeOpRerun, protocol.ForgeOpCancel, protocol.ForgeOpFailedLogs, protocol.ForgeOpDiff} {
+		before := p.gitCache.epoch
+		ctx, cancel := context.WithCancel(t.Context())
+		p.runForgeJob(ff, "job", "", GitTarget{}, &protocol.ForgeRun{Op: op}, 1, ctx, cancel)
+		want := op == protocol.ForgeOpCheckout || op == protocol.ForgeOpFetchPR || op == protocol.ForgeOpCreatePR
+		if (p.gitCache.epoch != before) != want {
+			t.Errorf("%s cache invalidation: want %t", op, want)
+		}
+	}
+}
+
+func TestForgeDoneDrainsEffects(t *testing.T) {
+	m := New(Config{DataDir: t.TempDir()})
+	defer m.shutdown()
+	p := newPlugin(m, "test-forge-effects")
+	p.bundled = true
+	p.v = &version{
+		man:   &Manifest{ID: p.id, Version: "1.0.0", API: 1, Entry: "main.js", Permissions: []string{hostapi.PermForgeWrite}},
+		order: []string{"main.js"},
+		src: map[string]string{"main.js": `let api;
+export default {
+	activate(mako) { api = mako; },
+	on: { forgeDone() { return api.commands.runCommand({id: "mako.toast", arg: "finished"}); } }
+};`},
+	}
+	if err := p.ensure(); err != nil {
+		t.Fatal(err)
+	}
+	defer p.closeRuntime()
+	p.deliverForgeDone(forgeDoneEvent{Op: protocol.ForgeOpCheckout, OK: true})
+	if got := p.drainEffects().GetToast(); got != "" {
+		t.Fatalf("forgeDone leaked toast %q", got)
+	}
+}

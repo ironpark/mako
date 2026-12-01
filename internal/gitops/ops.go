@@ -258,8 +258,13 @@ func ignore(root string, paths []string) error {
 	if len(paths) == 0 {
 		return errors.New("no files named")
 	}
-	file := filepath.Join(root, ".gitignore")
-	old, err := os.ReadFile(file)
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	const file = ".gitignore"
+	old, err := dir.ReadFile(file)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -282,7 +287,7 @@ func ignore(root string, paths []string) error {
 			have[line] = true
 		}
 	}
-	return os.WriteFile(file, []byte(b.String()), 0o644)
+	return dir.WriteFile(file, []byte(b.String()), 0o644)
 }
 
 // tag makes Tag at Commit, annotated when there is a message.

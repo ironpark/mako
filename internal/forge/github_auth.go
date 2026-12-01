@@ -49,6 +49,7 @@ func forgetGitHubToken() {
 	logins.mu.Lock()
 	delete(logins.m, githubHost)
 	logins.mu.Unlock()
+	gitops.ClearHTTPSCredential("https://" + githubHost)
 	gitops.ResetGitHubTokenCache()
 }
 
