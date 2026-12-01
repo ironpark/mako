@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/qngg"
+	"github.com/ironpark/qngg/typescript"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/gitops"
@@ -28,25 +29,89 @@ import (
 
 const gitBlockName = "plugin:mako-git/panel"
 
+func assertEmbeddedModuleExists(t *testing.T, base string) {
+	t.Helper()
+	for _, ext := range []string{".ts", ".js"} {
+		data, err := fs.ReadFile(builtin.FS, base+ext)
+		if err == nil {
+			if len(data) == 0 {
+				t.Fatalf("embedded file %s%s is empty", base, ext)
+			}
+			return
+		}
+	}
+	t.Fatalf("missing embedded module %s (.ts or .js)", base)
+}
+
+func resolveMakoGitModule(name string) (actualName string, code string, err error) {
+	clean := strings.TrimPrefix(name, "./")
+	clean = strings.TrimPrefix(clean, "/")
+	candidates := []string{clean}
+	if strings.HasSuffix(clean, ".js") {
+		base := strings.TrimSuffix(clean, ".js")
+		candidates = []string{base + ".ts", clean}
+	} else if !strings.HasSuffix(clean, ".ts") {
+		candidates = []string{clean + ".ts", clean + ".js", clean}
+	}
+	for _, cand := range candidates {
+		data, readErr := fs.ReadFile(builtin.FS, "mako-git/"+cand)
+		if readErr == nil {
+			return cand, string(data), nil
+		}
+	}
+	return "", "", fmt.Errorf("module %q not found under mako-git: %w", name, fs.ErrNotExist)
+}
+
+func newMakoGitTestRuntime(t *testing.T) *qngg.Runtime {
+	t.Helper()
+	rt, err := qngg.New(qngg.Config{
+		Transform: typescript.Transform,
+		ModuleLoader: func(_ context.Context, name string) (string, error) {
+			actualName, code, err := resolveMakoGitModule(name)
+			if err != nil {
+				return "", err
+			}
+			if typescript.IsTypeScript(actualName) && !typescript.IsTypeScript(name) {
+				return typescript.Transform(actualName, code)
+			}
+			return code, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("qngg.New: %v", err)
+	}
+	t.Cleanup(func() { _ = rt.Close() })
+	return rt
+}
+
+func loadMakoGitModule(t *testing.T, ctx context.Context, rt *qngg.Runtime, rel string) {
+	t.Helper()
+	actualName, code, err := resolveMakoGitModule(rel)
+	if err != nil {
+		t.Fatalf("read %s: %v", rel, err)
+	}
+	if typescript.IsTypeScript(actualName) && !typescript.IsTypeScript(rel) {
+		code, err = typescript.Transform(actualName, code)
+		if err != nil {
+			t.Fatalf("typescript.Transform(%s): %v", actualName, err)
+		}
+	}
+	if err := rt.LoadModule(ctx, rel, code); err != nil {
+		t.Fatalf("LoadModule(%s -> %s): %v", rel, actualName, err)
+	}
+}
+
 func TestBuiltinFSContainsMakoGit(t *testing.T) {
 	required := []string{
 		"mako-git/plugin.toml",
-		"mako-git/main.js",
-		"mako-git/lib/i18n.js",
-		"mako-git/lib/state.js",
-		"mako-git/lib/data.js",
-		"mako-git/lib/autofix.js",
-		"mako-git/lib/tree.js",
-		"mako-git/lib/actions.js",
-		"mako-git/lib/view/toolbar.js",
-		"mako-git/lib/view/changes.js",
-		"mako-git/lib/view/commitbox.js",
-		"mako-git/lib/view/branches.js",
-		"mako-git/lib/view/stashes.js",
-		"mako-git/lib/view/history.js",
-		"mako-git/lib/view/lines.js",
-		"mako-git/lib/view/dialogs.js",
-		"mako-git/lib/view/layout.js",
+		"mako-git/main.ts",
+		"mako-git/lib/i18n.ts",
+		"mako-git/lib/state.ts",
+		"mako-git/lib/data.ts",
+		"mako-git/lib/tree.ts",
+		"mako-git/lib/review.ts",
+		"mako-git/lib/forge.ts",
+		"mako-git/lib/actions.ts",
 	}
 	for _, p := range required {
 		data, err := fs.ReadFile(builtin.FS, p)
@@ -57,8 +122,22 @@ func TestBuiltinFSContainsMakoGit(t *testing.T) {
 			t.Fatalf("embedded file %s is empty", p)
 		}
 	}
+	for _, base := range []string{
+		"mako-git/lib/autofix",
+		"mako-git/lib/view/toolbar",
+		"mako-git/lib/view/changes",
+		"mako-git/lib/view/commitbox",
+		"mako-git/lib/view/branches",
+		"mako-git/lib/view/stashes",
+		"mako-git/lib/view/history",
+		"mako-git/lib/view/lines",
+		"mako-git/lib/view/dialogs",
+		"mako-git/lib/view/layout",
+	} {
+		assertEmbeddedModuleExists(t, base)
+	}
 	manifest, _ := fs.ReadFile(builtin.FS, "mako-git/plugin.toml")
-	for _, want := range []string{`id = "mako-git"`, `publisher = "mako"`, `scope = "folder"`, `chrome = "toolbar"`, `hidden = true`, `[contributes.settings.autofix_default]`} {
+	for _, want := range []string{`id = "mako-git"`, `entry = "main.ts"`, `publisher = "mako"`, `scope = "folder"`, `chrome = "toolbar"`, `hidden = true`, `[contributes.settings.autofix_default]`} {
 		if !strings.Contains(string(manifest), want) {
 			t.Fatalf("plugin.toml missing %s:\n%s", want, manifest)
 		}
@@ -2514,11 +2593,7 @@ func TestMakoGitLargeFilesAndBranchesStayWithinMaxNodes(t *testing.T) {
 // repo switch reset, Windows folder path matching, confirmDialog busy guard,
 // sectionPrompt size cap, and EN/KO i18n 100% key symmetry.
 func TestMakoGitCoreInvariantsAndI18nSymmetry(t *testing.T) {
-	rt, err := qngg.New(qngg.Config{})
-	if err != nil {
-		t.Fatalf("qngg.New: %v", err)
-	}
-	defer rt.Close()
+	rt := newMakoGitTestRuntime(t)
 
 	ctx := t.Context()
 	modules := []string{
@@ -2533,13 +2608,7 @@ func TestMakoGitCoreInvariantsAndI18nSymmetry(t *testing.T) {
 		"lib/view/toolbar.js",
 	}
 	for _, rel := range modules {
-		src, err := fs.ReadFile(builtin.FS, "mako-git/"+rel)
-		if err != nil {
-			t.Fatalf("read %s: %v", rel, err)
-		}
-		if err := rt.LoadModule(ctx, rel, string(src)); err != nil {
-			t.Fatalf("LoadModule(%s): %v", rel, err)
-		}
+		loadMakoGitModule(t, ctx, rt, rel)
 	}
 
 	script := `

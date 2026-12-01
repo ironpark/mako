@@ -2,6 +2,23 @@
 // history (fingerprint-deduplicated), forge branch status, and selected commit
 // details in parallel while preserving previous view data on transient errors.
 
+import type {
+  ForgeServiceBranchStatusRequest,
+  GitServiceWatchRequest,
+  GitServiceWatchResponse,
+} from "@mako/plugin";
+import type {
+  ForgeServiceBranchStatusResponse,
+  GitServiceHistoryRequest,
+  GitServiceHistoryResponse,
+  GitServiceShowCommitRequest,
+  GitServiceShowCommitResponse,
+  GitServiceStatusRequest,
+  GitServiceStatusResponse,
+  Mako,
+  PanelState,
+  ScopeContext,
+} from "./types.js";
 import {
   POLL_SECONDS,
   autoFixAvailable,
@@ -12,33 +29,85 @@ import {
   loadAutoFixState,
 } from "./autofix.js";
 import { loadForge } from "./forge.js";
-import { applyPRPick, attachStateSerializer, expireNote, normalizePRs, rememberLocale, resetForNewRepo } from "./state.js";
+import {
+  applyPRPick,
+  asRuntimeState,
+  attachStateSerializer,
+  expireNote,
+  normalizePRs,
+  rememberLocale,
+  resetForNewRepo,
+} from "./state.js";
 
-function callGit(ctx, mako, method, req) {
-  if (ctx && ctx.git && typeof ctx.git[method] === "function") {
-    return ctx.git[method](req || {});
+function callGitWatch(
+  ctx: ScopeContext | null | undefined,
+  mako: Mako,
+  req: GitServiceWatchRequest = {},
+): Promise<GitServiceWatchResponse> {
+  if (ctx && ctx.git && typeof ctx.git.watch === "function") {
+    return ctx.git.watch(req);
   }
-  return mako.git[method]({ target: { scope: ctx ? ctx.scopeKey : "" }, ...(req || {}) });
+  return mako.git.watch({ target: { scope: ctx ? ctx.scopeKey : "" }, ...req });
 }
 
-function callForge(ctx, mako, req) {
+function callGitStatus(
+  ctx: ScopeContext | null | undefined,
+  mako: Mako,
+  req: GitServiceStatusRequest = {},
+): Promise<GitServiceStatusResponse> {
+  if (ctx && ctx.git && typeof ctx.git.status === "function") {
+    return ctx.git.status(req);
+  }
+  return mako.git.status({ target: { scope: ctx ? ctx.scopeKey : "" }, ...req });
+}
+
+function callGitHistory(
+  ctx: ScopeContext | null | undefined,
+  mako: Mako,
+  req: GitServiceHistoryRequest = {},
+): Promise<GitServiceHistoryResponse> {
+  if (ctx && ctx.git && typeof ctx.git.history === "function") {
+    return ctx.git.history(req);
+  }
+  return mako.git.history({ target: { scope: ctx ? ctx.scopeKey : "" }, ...req });
+}
+
+function callGitShowCommit(
+  ctx: ScopeContext | null | undefined,
+  mako: Mako,
+  req: GitServiceShowCommitRequest = {},
+): Promise<GitServiceShowCommitResponse> {
+  if (ctx && ctx.git && typeof ctx.git.showCommit === "function") {
+    return ctx.git.showCommit(req);
+  }
+  return mako.git.showCommit({ target: { scope: ctx ? ctx.scopeKey : "" }, ...req });
+}
+
+function callForge(
+  ctx: ScopeContext | null | undefined,
+  mako: Mako,
+  req: ForgeServiceBranchStatusRequest = {},
+): Promise<ForgeServiceBranchStatusResponse> {
   if (ctx && ctx.forge && typeof ctx.forge.branchStatus === "function") {
-    return ctx.forge.branchStatus(req || {});
+    return ctx.forge.branchStatus(req);
   }
-  return mako.forge.branchStatus({ target: { scope: ctx ? ctx.scopeKey : "" }, ...(req || {}) });
+  return mako.forge.branchStatus({ target: { scope: ctx ? ctx.scopeKey : "" }, ...req });
 }
 
-function errMsg(err) {
-  return err && err.message ? String(err.message) : String(err || "");
+function errMsg(err: unknown): string {
+  if (err && typeof err === "object" && "message" in err && (err as { message?: unknown }).message) {
+    return String((err as { message?: unknown }).message);
+  }
+  return String(err || "");
 }
 
 // BRANCH_PENDING_POLL_SECONDS is how often the host reloads while any check
 // or run of a branch is pending (matching the host's minimum refresh cadence).
 export const BRANCH_PENDING_POLL_SECONDS = 15;
 const PENDING_BRANCH_SEEN_MS = 2 * 60_000;
-const pendingBranchScopes = new Map();
+const pendingBranchScopes = new Map<string, number>();
 
-export function hasPendingBranchChecks(s) {
+export function hasPendingBranchChecks(s: Pick<PanelState, "forge"> | null | undefined): boolean {
   const f = s && s.forge;
   if (!f) return false;
   return Boolean(
@@ -49,7 +118,7 @@ export function hasPendingBranchChecks(s) {
   );
 }
 
-export function anyPendingBranchChecks(scopeKey) {
+export function anyPendingBranchChecks(scopeKey?: string): boolean {
   const now = Date.now();
   let active = false;
   for (const [key, at] of pendingBranchScopes) {
@@ -62,7 +131,7 @@ export function anyPendingBranchChecks(scopeKey) {
   return active;
 }
 
-function recordPendingBranchChecks(s, ctx) {
+function recordPendingBranchChecks(s: PanelState, ctx: ScopeContext | null | undefined): void {
   const key = (ctx && ctx.scopeKey) || "";
   if (!key) return;
   if (hasPendingBranchChecks(s)) {
@@ -72,7 +141,10 @@ function recordPendingBranchChecks(s, ctx) {
   }
 }
 
-export function forgePollTTL(s, ctx) {
+export function forgePollTTL(
+  s: Pick<PanelState, "forge" | "autofix"> | null | undefined,
+  ctx: ScopeContext | null | undefined,
+): number {
   const runsActive = hasPendingBranchChecks(s);
   // While Auto-fix polls, each load reads the branch again: the time is
   // a little shorter than the polling, and taken before the read.
@@ -83,14 +155,15 @@ export function forgePollTTL(s, ctx) {
   return runsActive ? 10_000 : (autoFixActive ? (POLL_SECONDS - 5) * 1000 : 60_000);
 }
 
-export async function loadPanel(s, ctx, mako) {
+export async function loadPanel(s: PanelState, ctx: ScopeContext, mako: Mako): Promise<void> {
   attachStateSerializer(s);
   rememberLocale(s, ctx);
   expireNote(s);
-  const light = Boolean(s.lightLoad) && Boolean(s.status) && !s.status.notRepo;
-  s.lightLoad = false;
+  const rs = asRuntimeState(s);
+  const light = Boolean(rs.lightLoad) && Boolean(s.status) && !s.status?.notRepo;
+  rs.lightLoad = false;
   if (light) {
-    const asked = [loadForge(s, ctx, mako, true)];
+    const asked: Promise<void>[] = [loadForge(s, ctx, mako, true)];
     if (s.commit && s.commit.hash && !s.commit.info && !s.commit.err) {
       asked.push(loadCommitDetail(s, ctx, mako, s.commit.hash));
     }
@@ -102,7 +175,7 @@ export async function loadPanel(s, ctx, mako) {
   // Register an idempotent instance-bound watch so worktree/HEAD/index changes
   // automatically trigger a reload from the host.
   try {
-    await callGit(ctx, mako, "watch", {});
+    await callGitWatch(ctx, mako, {});
   } catch {
     // Non-repo folders or unavailable watch should still surface status cleanly.
   }
@@ -110,17 +183,17 @@ export async function loadPanel(s, ctx, mako) {
   const requestedBase = s.base || "";
   const knownFingerprint = s.fingerprint || "";
   // Refreshed by hand, the work tree is read anew, not as last read.
-  const fresh = Boolean(s.statusFresh);
-  s.statusFresh = false;
+  const fresh = Boolean(rs.statusFresh);
+  rs.statusFresh = false;
 
   const [statusRes, historyRes] = await Promise.allSettled([
-    callGit(ctx, mako, "status", fresh ? { base: requestedBase, fresh: true } : { base: requestedBase }),
-    callGit(ctx, mako, "history", { max: 500, known: knownFingerprint }),
+    callGitStatus(ctx, mako, fresh ? { base: requestedBase, fresh: true } : { base: requestedBase }),
+    callGitHistory(ctx, mako, { max: 500, known: knownFingerprint }),
   ]);
 
-  let effectiveHistoryRes = historyRes;
+  let effectiveHistoryRes: PromiseSettledResult<GitServiceHistoryResponse> | null = historyRes;
   if (statusRes.status === "fulfilled") {
-    let st = statusRes.value || {};
+    let st: GitServiceStatusResponse = statusRes.value || {};
     const nextRoot = st.root || "";
     const repoChanged = Boolean(nextRoot && s.root && nextRoot !== s.root);
     if (repoChanged) {
@@ -128,8 +201,8 @@ export async function loadPanel(s, ctx, mako) {
       // Discard status/history queried with the previous repo's base/fingerprint
       // and re-fetch cleanly for the new repository.
       const [nextStatusRes, nextHistoryRes] = await Promise.allSettled([
-        requestedBase ? callGit(ctx, mako, "status", { base: "" }) : Promise.resolve(st),
-        callGit(ctx, mako, "history", { max: 500, known: "" }),
+        requestedBase ? callGitStatus(ctx, mako, { base: "" }) : Promise.resolve(st),
+        callGitHistory(ctx, mako, { max: 500, known: "" }),
       ]);
       if (nextStatusRes.status === "fulfilled") {
         st = nextStatusRes.value || st;
@@ -144,12 +217,13 @@ export async function loadPanel(s, ctx, mako) {
       s.root = nextRoot;
     }
     const resolvedRoot = st.root || nextRoot;
+    const files = Array.isArray(st.files) ? st.files : [];
     s.status = {
       root: resolvedRoot,
       node: st.node || (ctx ? ctx.node : "") || "",
       branch: st.branch || "",
       notRepo: Boolean(st.notRepo),
-      files: Array.isArray(st.files) ? st.files : [],
+      files,
       upstream: st.upstream || "",
       ahead: Number(st.ahead) || 0,
       behind: Number(st.behind) || 0,
@@ -164,8 +238,8 @@ export async function loadPanel(s, ctx, mako) {
     if (!repoChanged || !s.statusErr) s.statusErr = "";
     // Prune skipped paths that are no longer in the changed file list.
     if (s.skip && Object.keys(s.skip).length > 0) {
-      const present = new Set(s.status.files.map((f) => f.path));
-      const nextSkip = {};
+      const present = new Set(files.map((f) => f.path || ""));
+      const nextSkip: Record<string, boolean> = {};
       for (const k of Object.keys(s.skip)) {
         if (s.skip[k] && present.has(k)) nextSkip[k] = true;
       }
@@ -192,7 +266,7 @@ export async function loadPanel(s, ctx, mako) {
   }
 
   // Fetch forge PR/CI status (throttled) and selected commit details in parallel.
-  const followups = [];
+  const followups: Promise<void>[] = [];
   let forcedForge = false;
   if (s.status && !s.status.notRepo && s.status.root && s.status.branch) {
     const branch = s.status.branch;
@@ -242,7 +316,7 @@ export async function loadPanel(s, ctx, mako) {
             } : null;
             applyPRPick(s);
           })
-          .catch((err) => {
+          .catch((err: unknown) => {
             s.forgeAt = askedAt;
             s.forgeErr = errMsg(err);
             if (s.forgeBranch !== branch) {
@@ -282,9 +356,10 @@ export async function loadPanel(s, ctx, mako) {
   // request's checks and comments again too.
   // Of the branch's other pull requests, each keeps its own Auto-fix
   // record: those on are looked at too, though the panel shows another.
-  if (s.forge && s.forge.hasPr && s.forge.prNumber > 0 && autoFixAvailable(ctx)) {
-    const af = await loadAutoFixState(s, ctx, mako, s.forge.prNumber, {
-      applyDefault: isPrOpen(s.forge.prState) && s.forge.prNumber === s.forge.primaryNumber,
+  if (s.forge && s.forge.hasPr && Number(s.forge.prNumber) > 0 && autoFixAvailable(ctx)) {
+    const prNumber = Number(s.forge.prNumber);
+    const af = await loadAutoFixState(s, ctx, mako, prNumber, {
+      applyDefault: isPrOpen(s.forge.prState) && prNumber === s.forge.primaryNumber,
     });
     if (af && af.enabled) {
       await evaluateAutoFix(s, ctx, mako, { manual: false, fresh: forcedForge });
@@ -295,7 +370,12 @@ export async function loadPanel(s, ctx, mako) {
   }
 }
 
-export async function loadCommitDetail(s, ctx, mako, hash) {
+export async function loadCommitDetail(
+  s: PanelState,
+  ctx: ScopeContext,
+  mako: Mako,
+  hash: string,
+): Promise<void> {
   const h = String(hash || "");
   if (!h) {
     s.commit = { hash: "", info: null, loading: false, err: "" };
@@ -303,7 +383,7 @@ export async function loadCommitDetail(s, ctx, mako, hash) {
   }
   s.commit = { hash: h, info: null, loading: true, err: "" };
   try {
-    const info = await callGit(ctx, mako, "showCommit", { hash: h });
+    const info = await callGitShowCommit(ctx, mako, { hash: h });
     if (s.commit.hash !== h) return;
     s.commit = {
       hash: h,

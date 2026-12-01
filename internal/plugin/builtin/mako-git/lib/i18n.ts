@@ -2,6 +2,8 @@
 // English keys match Mako's native Git panel strings; Korean entries match
 // internal/gui/i18n/ko.go verbatim.
 
+import type { Translator } from "./types.js";
+
 const en = {
   "Git": "Git",
   "Changes": "Changes",
@@ -436,9 +438,11 @@ const en = {
   "{count} more checks": "{count} more checks",
   "{count} earlier comments not shown": "{count} earlier comments not shown",
   "{count} more items": "{count} more items",
-};
+} as const;
 
-const ko = {
+export type I18nKey = keyof typeof en;
+
+const ko: Record<I18nKey, string> = {
   "Git": "Git",
   "Changes": "변경 사항",
   "Stashes": "스태시",
@@ -876,25 +880,25 @@ const ko = {
 
 export const catalog = { en, ko };
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 
-export function shortHash(h) {
+export function shortHash(h: string | null | undefined): string {
   const s = String(h || "");
   return s.length > 7 ? s.slice(0, 7) : s;
 }
 
-export function lineCount(n) {
+export function lineCount(n: number | string | null | undefined): string {
   const v = Number(n) || 0;
   if (v < 1000) return String(v);
   const s = (v / 1000).toFixed(1);
   return (s.endsWith(".0") ? s.slice(0, -2) : s) + "k";
 }
 
-function pad2(n) {
+function pad2(n: number): string {
   return n < 10 ? "0" + n : String(n);
 }
 
-export function ago(rfc3339, t) {
+export function ago(rfc3339: string | null | undefined, t: Translator): string {
   if (!rfc3339) return "";
   const ms = Date.parse(rfc3339);
   if (!Number.isFinite(ms)) return "";
@@ -913,7 +917,12 @@ export function ago(rfc3339, t) {
 
 // took is how long from start to end, RFC 3339 times, or to now with no
 // end: "2m 14s"; "" when start is unknown or after end.
-export function took(start, end, t, now = Date.now()) {
+export function took(
+  start: string | null | undefined,
+  end: string | null | undefined,
+  t: Translator,
+  now = Date.now(),
+): string {
   const from = Date.parse(start || "");
   if (!Number.isFinite(from)) return "";
   const to = end ? Date.parse(end) : now;
@@ -925,7 +934,7 @@ export function took(start, end, t, now = Date.now()) {
   return t("{h}h {m}m", { h: Math.floor(mins / 60), m: mins % 60 });
 }
 
-export function lastLines(text, n) {
+export function lastLines(text: string | null | undefined, n: number): string {
   const trimmed = String(text || "").trim();
   if (!trimmed) return "";
   const lines = trimmed.split(/\r?\n/);
