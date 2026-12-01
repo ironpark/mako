@@ -1,3 +1,6 @@
+// Package policy evaluates cross-agent tool-call permission rules (global
+// policies.json and deny-only repository .mako/policy.toml), shell command and
+// path pattern matching, and the automated decision audit log.
 package policy
 
 import (

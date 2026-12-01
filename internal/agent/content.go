@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
-	"regexp"
 	"strings"
 
 	"github.com/ironpark/mako/internal/protocol"
@@ -271,27 +270,13 @@ func Answered(questions []*protocol.Question, answers []*protocol.QuestionAnswer
 }
 
 // Fields are a call's arguments as a JSON object, nil for others.
-func Fields(args json.RawMessage) map[string]any {
-	var in map[string]any
-	_ = json.Unmarshal(args, &in)
-	return in
-}
+func Fields(args json.RawMessage) map[string]any { return textutil.Fields(args) }
 
 // Str is the first of keys in holding a string, "" for none.
-func Str(in map[string]any, keys ...string) string {
-	for _, k := range keys {
-		if s, ok := in[k].(string); ok && s != "" {
-			return s
-		}
-	}
-	return ""
-}
+func Str(in map[string]any, keys ...string) string { return textutil.Str(in, keys...) }
 
 // List is in[key] as a list, nil for none.
-func List(in map[string]any, key string) []any {
-	l, _ := in[key].([]any)
-	return l
-}
+func List(in map[string]any, key string) []any { return textutil.List(in, key) }
 
 // Items are a list's entries as a checklist's, {text, status}, read from
 // the entries' textKey and statusKey.
@@ -387,13 +372,8 @@ func Clip(s string, n int) string {
 	return textutil.Clip(s, n)
 }
 
-// ansi finds the escape sequences a command's colours and cursor moves
-// leave in its output, a terminal program's modes and strings among them,
-// and the carriage returns its progress redraws with.
-var ansi = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[P^_][^\x1b]*\x1b\\|\x1b[ -/]*[0-~]|\r`)
-
 // StripANSI is a command's output without its escape sequences.
-func StripANSI(s string) string { return ansi.ReplaceAllString(s, "") }
+func StripANSI(s string) string { return textutil.StripANSI(s) }
 
 // ContentText is a content field's text: a string, or its blocks' text.
 func ContentText(raw json.RawMessage) string {
@@ -417,28 +397,7 @@ func ContentText(raw json.RawMessage) string {
 }
 
 // DropTags is s without its tags of names and their content.
-func DropTags(s string, names ...string) string {
-	for _, name := range names {
-		s = dropTag(s, name)
-	}
-	return s
-}
-
-// dropTag is s without its <name> tags and their content.
-func dropTag(s, name string) string {
-	open, end := "<"+name+">", "</"+name+">"
-	for {
-		i := strings.Index(s, open)
-		if i < 0 {
-			return s
-		}
-		j := strings.Index(s[i:], end)
-		if j < 0 {
-			return s[:i]
-		}
-		s = s[:i] + s[i+j+len(end):]
-	}
-}
+func DropTags(s string, names ...string) string { return textutil.DropTags(s, names...) }
 
 // PatchFiles are the files a patch in Codex's format changes, in order.
 func PatchFiles(patch string) []string {

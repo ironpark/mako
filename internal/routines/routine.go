@@ -1,3 +1,6 @@
+// Package routines defines self-hosted scheduled (cron/interval) and
+// Forge-event-driven agent routines, their persistence, run history,
+// deduplication state, and fenced event prompt formatting.
 package routines
 
 import (
