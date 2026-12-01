@@ -1706,3 +1706,125 @@ func TestSendRawLimitLANAdmissionFailClosedAndParallelHints(t *testing.T) {
 		}
 	})
 }
+
+func TestRound3Hardening(t *testing.T) {
+	t.Run("self_declared_trusted_by_bounded_by_unauth_cap_without_ondrop", func(t *testing.T) {
+		origCap := maxUnauthControlPeers
+		maxUnauthControlPeers = 2
+		t.Cleanup(func() { maxUnauthControlPeers = origCap })
+
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+
+		var dropped atomic.Int32
+		server := newHost(t, func(cfg *Config) {
+			cfg.OnDrop = func(string) { dropped.Add(1) }
+		})
+
+		// Three Sybil peers each unilaterally trust server (TrustedBy=true on server)
+		// while server trusts none of them. Server must still count & evict them at cap=2
+		// without firing OnDrop (which would trigger outbound relink in the daemon).
+		sybils := make([]*Host, 3)
+		for i := range sybils {
+			sybils[i] = newHost(t)
+			letIn(t, sybils[i], server)
+		}
+		for i := 0; i < 2; i++ {
+			if err := sybils[i].Ensure(ctx, server.ID().String(), server.Addrs()); err != nil {
+				t.Fatalf("sybil %d Ensure: %v", i, err)
+			}
+			waitFor(t, "sybil settled on server", func() bool {
+				p, ok := server.Peer(sybils[i].ID().String())
+				return ok && !p.Trusts && p.TrustedBy
+			})
+		}
+		if err := sybils[2].Ensure(ctx, server.ID().String(), server.Addrs()); err != nil {
+			t.Fatalf("sybil 2 Ensure: %v", err)
+		}
+		waitFor(t, "oldest self-declared sybil evicted", func() bool {
+			server.ctrlMu.Lock()
+			n := len(server.ctrlPeers)
+			_, stillFirst := server.ctrlPeers[sybils[0].ID()]
+			server.ctrlMu.Unlock()
+			return n == 2 && !stillFirst
+		})
+		time.Sleep(50 * time.Millisecond)
+		if got := dropped.Load(); got != 0 {
+			t.Fatalf("evicted unauthenticated peer fired OnDrop %d times, want 0", got)
+		}
+	})
+
+	t.Run("untrusted_state_sem_cannot_starve_trusted_state_delivery", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+
+		server := newHost(t)
+		trusted := newHost(t)
+		gotState := make(chan string, 2)
+		server.HandleState(func(_ Peer, data []byte) { gotState <- string(data) })
+		letIn(t, server, trusted)
+		letIn(t, trusted, server)
+
+		if err := trusted.Ensure(ctx, server.ID().String(), server.Addrs()); err != nil {
+			t.Fatalf("trusted Ensure: %v", err)
+		}
+
+		// Saturate the untrusted global semaphore completely.
+		for i := 0; i < cap(server.untrustedStateSem); i++ {
+			server.untrustedStateSem <- struct{}{}
+		}
+		defer func() {
+			for i := 0; i < cap(server.untrustedStateSem); i++ {
+				<-server.untrustedStateSem
+			}
+		}()
+
+		// Trusted peer's state delivery uses the dedicated trusted stateSem and must succeed.
+		if err := trusted.SendStateFor(ctx, server.ID(), true, []byte("trusted-state")); err != nil {
+			t.Fatalf("trusted SendStateFor blocked by saturated untrustedStateSem: %v", err)
+		}
+		select {
+		case got := <-gotState:
+			if got != "trusted-state" {
+				t.Fatalf("got state %q, want trusted-state", got)
+			}
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for trusted state")
+		}
+	})
+
+	t.Run("send_state_for_enforces_require_trust_on_one_way_demotion", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+
+		server := newHost(t)
+		client := newHost(t)
+		gotState := make(chan string, 2)
+		client.HandleState(func(_ Peer, data []byte) { gotState <- string(data) })
+
+		// One-way trust: client trusts server, server does NOT trust client.
+		letIn(t, client, server)
+		if err := client.Ensure(ctx, server.ID().String(), server.Addrs()); err != nil {
+			t.Fatalf("client Ensure: %v", err)
+		}
+		waitFor(t, "server sees !Trusts && TrustedBy", func() bool {
+			p, ok := server.Peer(client.ID().String())
+			return ok && !p.Trusts && p.TrustedBy
+		})
+
+		if err := server.SendStateFor(ctx, client.ID(), true, []byte("private-only")); !errors.Is(err, ErrNotTrusted) {
+			t.Fatalf("SendStateFor(requireTrust=true) = %v, want ErrNotTrusted", err)
+		}
+		if err := server.SendStateFor(ctx, client.ID(), false, []byte("public-ok")); err != nil {
+			t.Fatalf("SendStateFor(requireTrust=false) = %v, want nil", err)
+		}
+		select {
+		case got := <-gotState:
+			if got != "public-ok" {
+				t.Fatalf("got state %q, want public-ok", got)
+			}
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for public-ok state")
+		}
+	})
+}

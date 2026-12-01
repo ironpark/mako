@@ -156,6 +156,12 @@ func (d *Daemon) currentStaticPeer(initial, knownID string) string {
 		}
 	}
 	if targetID == "" {
+		normInitial := config.WithP2PPort(strings.TrimSpace(initial))
+		for _, existing := range d.config().Peers {
+			if _, exHint, ok := p2p.ParsePeerSpec(existing); ok && exHint != "" && strings.EqualFold(exHint, normInitial) {
+				return strings.TrimSpace(existing)
+			}
+		}
 		return initial
 	}
 	for _, existing := range d.config().Peers {

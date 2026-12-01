@@ -218,6 +218,17 @@ func (t *trust) bindSession(p PeerID, sess *ctrlSession) *trustState {
 // previously settled without error so failed handshakes never erase retry
 // backoff in the daemon.
 func (t *trust) forget(p PeerID, sess *ctrlSession) {
+	t.forgetWithNotify(p, sess, true)
+}
+
+// forgetQuiet drops p's trust state for an evicted session without firing
+// OnDrop so policy-evicted unauthenticated inbound peers do not trigger
+// automatic outbound relink attempts in the daemon.
+func (t *trust) forgetQuiet(p PeerID, sess *ctrlSession) {
+	t.forgetWithNotify(p, sess, false)
+}
+
+func (t *trust) forgetWithNotify(p PeerID, sess *ctrlSession, notify bool) {
 	t.mu.Lock()
 	st := t.peers[p]
 	if st == nil || (sess != nil && st.sess != sess) {
@@ -235,7 +246,7 @@ func (t *trust) forget(p PeerID, sess *ctrlSession) {
 	delete(t.peers, p)
 	dropped := t.dropped
 	t.mu.Unlock()
-	if wasSettledOK && dropped != nil && (t.host == nil || !t.host.isClosed()) {
+	if notify && wasSettledOK && dropped != nil && (t.host == nil || !t.host.isClosed()) {
 		go dropped(p.String())
 	}
 }
@@ -463,14 +474,17 @@ func (t *trust) handleTrustIntro(sess *ctrlSession, msg trustIntroMsg) {
 		_ = sess.sendJSON(frameTrustReject, trustRejectMsg{Seq: msg.Seq})
 		return
 	}
+	if sess == nil || sess.isClosed() {
+		return
+	}
 	p := sess.remote
 	if sess.remoteKey == nil {
 		_ = sess.sendJSON(frameTrustReject, trustRejectMsg{Seq: msg.Seq})
 		return
 	}
 	t.mu.Lock()
-	st := t.state(p, sess)
-	if st.sess != sess {
+	st := t.peers[p]
+	if st == nil || st.sess != sess {
 		t.mu.Unlock()
 		return
 	}

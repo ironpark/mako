@@ -637,7 +637,7 @@ func (d *Daemon) sendStatePayload(ctx context.Context, p p2p.Peer, data []byte) 
 	if !ok || (p.Trusts && !cur.Trusts) || (p.TrustedBy && !cur.TrustedBy) {
 		return
 	}
-	if err := d.p2p.SendState(ctx, p.ID, data); err != nil && ctx.Err() == nil {
+	if err := d.p2p.SendStateFor(ctx, p.ID, p.Trusts, data); err != nil && ctx.Err() == nil {
 		d.log.Debug("state send failed", "node", p.Name, "err", err)
 	}
 }

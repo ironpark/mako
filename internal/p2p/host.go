@@ -63,10 +63,11 @@ const (
 	hintProbeBudget = 4 * time.Second
 
 	// DoS bounds for control and state sessions.
-	maxPendingTrust              = 2
-	maxControlHandlersPerSession = 2
-	maxStateHandlersPerSession   = 2
-	maxGlobalStateStreams        = 32
+	maxPendingTrust                = 2
+	maxControlHandlersPerSession   = 2
+	maxStateHandlersPerSession     = 2
+	maxGlobalStateStreams          = 32
+	maxUntrustedGlobalStateStreams = 8
 
 	// lightMaxTransitTunnels and lightMaxTransitBandwidthBytesS size desktop
 	// "light" transit contribution so reachable desktops stay net-positive on
@@ -243,10 +244,11 @@ type Host struct {
 	inboundMu     sync.Mutex
 	inboundClosed bool
 	inbound       map[PeerID]map[*Stream]struct{}
-	stateConns    map[PeerID]map[net.Conn]*ctrlSession
+	stateConns    map[PeerID]map[net.Conn]stateConnEntry
 
-	stateSem chan struct{}
-	stateSeq atomic.Uint64
+	stateSem          chan struct{}
+	untrustedStateSem chan struct{}
+	stateSeq          atomic.Uint64
 
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -256,6 +258,11 @@ type Host struct {
 	sessionWG sync.WaitGroup
 	once      sync.Once
 	closeErr  error
+}
+
+type stateConnEntry struct {
+	sess         *ctrlSession
+	requireTrust bool
 }
 
 type ctrlDialAttempt struct {
@@ -504,21 +511,22 @@ func New(ctx context.Context, cfg Config) (*Host, error) {
 
 	allowLoopback := cfg.LANOnly || len(cfg.customNetworks) > 0 || isLoopbackHost(cfg.Host)
 	h := &Host{
-		cfg:            cfg,
-		id:             localID,
-		log:            log,
-		allowLoopback:  allowLoopback,
-		admittedLANIPs: map[netip.Addr]struct{}{},
-		ctrlPeers:      map[PeerID]*ctrlSession{},
-		ctrlDialing:    map[PeerID]*ctrlDialAttempt{},
-		peerHints:      map[PeerID]string{},
-		inbound:        map[PeerID]map[*Stream]struct{}{},
-		stateConns:     map[PeerID]map[net.Conn]*ctrlSession{},
-		stateSem:       make(chan struct{}, maxGlobalStateStreams),
-		ctx:            hostCtx,
-		cancel:         hostCancel,
-		done:           make(chan struct{}),
-		watchDone:      make(chan struct{}),
+		cfg:               cfg,
+		id:                localID,
+		log:               log,
+		allowLoopback:     allowLoopback,
+		admittedLANIPs:    map[netip.Addr]struct{}{},
+		ctrlPeers:         map[PeerID]*ctrlSession{},
+		ctrlDialing:       map[PeerID]*ctrlDialAttempt{},
+		peerHints:         map[PeerID]string{},
+		inbound:           map[PeerID]map[*Stream]struct{}{},
+		stateConns:        map[PeerID]map[net.Conn]stateConnEntry{},
+		stateSem:          make(chan struct{}, maxGlobalStateStreams),
+		untrustedStateSem: make(chan struct{}, maxUntrustedGlobalStateStreams),
+		ctx:               hostCtx,
+		cancel:            hostCancel,
+		done:              make(chan struct{}),
+		watchDone:         make(chan struct{}),
 		trust: newTrust(
 			NewKeys(cfg.Dir),
 			NewSSHKeys(cfg.SSHAuthorizedKeys),
@@ -1447,8 +1455,11 @@ func (h *Host) shutUntrustedInbound() {
 		}
 	}
 	for _, p := range statePeers {
-		if st, ok := h.trust.get(p); !ok || !(st.Trusts || st.TrustedBy) {
+		st, ok := h.trust.get(p)
+		if !ok || !(st.Trusts || st.TrustedBy) {
 			h.shutInbound(p)
+		} else if !st.Trusts {
+			h.shutTrustedStateConns(p)
 		}
 	}
 }
@@ -1600,18 +1611,34 @@ func (h *Host) nextStateSeq() uint64 { return h.stateSeq.Add(1) }
 // dedicated portState stream stamped with a monotonic Host-level sequence
 // number so oversized or timed-out snapshots never disrupt portControl.
 func (h *Host) SendState(ctx context.Context, id PeerID, data []byte) error {
+	return h.SendStateFor(ctx, id, false, data)
+}
+
+// SendStateFor sends data over portState, additionally enforcing that local
+// trust (Trusts) still holds across dial, registration, write, and retry when
+// requireTrust is true (private workspace/session snapshots).
+func (h *Host) SendStateFor(ctx context.Context, id PeerID, requireTrust bool, data []byte) error {
 	if len(data) > maxStateBytes {
 		return fmt.Errorf("p2p: state payload of %d bytes exceeds limit %d", len(data), maxStateBytes)
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	stateAllowed := func() bool {
+		cur, ok := h.trust.get(id)
+		if !ok {
+			return false
+		}
+		if requireTrust {
+			return cur.Trusts
+		}
+		return cur.Trusts || cur.TrustedBy
+	}
 	sess := h.getControl(id)
 	if sess == nil || sess.isClosed() {
 		return errGone
 	}
-	p, ok := h.trust.get(id)
-	if !ok || !(p.Trusts || p.TrustedBy) {
+	if !stateAllowed() {
 		return ErrNotTrusted
 	}
 
@@ -1622,7 +1649,7 @@ func (h *Host) SendState(ctx context.Context, id PeerID, data []byte) error {
 		if h.getControl(id) != sess || sess.isClosed() {
 			return errGone
 		}
-		if cur, ok := h.trust.get(id); !ok || !(cur.Trusts || cur.TrustedBy) {
+		if !stateAllowed() {
 			return ErrNotTrusted
 		}
 		dialCtx, dialCancel := context.WithCancel(ctx)
@@ -1645,19 +1672,25 @@ func (h *Host) SendState(ctx context.Context, id PeerID, data []byte) error {
 			}
 			return err
 		}
-		if !h.registerStateConn(id, sess, conn) {
+		if !h.registerStateConn(id, sess, requireTrust, conn) {
 			resetConn(conn)
 			return errGone
 		}
+		stopCtx := context.AfterFunc(ctx, func() { resetConn(conn) })
 		defer func() {
+			stopCtx()
 			h.unregisterStateConn(id, conn)
 			_ = conn.Close()
 		}()
+		if ctx.Err() != nil {
+			resetConn(conn)
+			return ctx.Err()
+		}
 		if h.getControl(id) != sess || sess.isClosed() {
 			resetConn(conn)
 			return errGone
 		}
-		if cur, ok := h.trust.get(id); !ok || !(cur.Trusts || cur.TrustedBy) {
+		if !stateAllowed() {
 			resetConn(conn)
 			return ErrNotTrusted
 		}
@@ -1686,21 +1719,19 @@ func (h *Host) SendState(ctx context.Context, id PeerID, data []byte) error {
 	err := sendOnce()
 	// Immediately after initial handshake settle, the peer may not have
 	// finished handleTrustFinal yet and may reset the first portState stream.
-	// Retry once briefly if ctx, control session, and trust are still live.
+	// Retry once briefly if ctx, control session, and required trust are still live.
 	if err != nil && errors.Is(err, ErrReset) && time.Since(sess.created) < trustTimeout {
-		if ctx.Err() == nil && h.getControl(id) == sess && !sess.isClosed() {
-			if cur, ok := h.trust.get(id); ok && (cur.Trusts || cur.TrustedBy) {
-				timer := time.NewTimer(50 * time.Millisecond)
-				select {
-				case <-timer.C:
-					err = sendOnce()
-				case <-sess.closed:
-					timer.Stop()
-					return errGone
-				case <-ctx.Done():
-					timer.Stop()
-					return ctx.Err()
-				}
+		if ctx.Err() == nil && h.getControl(id) == sess && !sess.isClosed() && stateAllowed() {
+			timer := time.NewTimer(50 * time.Millisecond)
+			select {
+			case <-timer.C:
+				err = sendOnce()
+			case <-sess.closed:
+				timer.Stop()
+				return errGone
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
 			}
 		}
 	}
@@ -1936,27 +1967,36 @@ func (h *Host) installControl(target PeerID, conn net.Conn, outbound bool) (*ctr
 	var evicted *ctrlSession
 	if old == nil && !outbound && !preAuthorized && !h.trust.trusts(target) {
 		unauthCount := 0
-		var oldestIdle *ctrlSession
+		var oldestUnilateral *ctrlSession
+		var oldestOneWay *ctrlSession
 		for _, s := range h.ctrlPeers {
 			if s.outbound {
 				continue
 			}
 			if p, settled := h.trust.get(s.remote); settled {
-				if p.Trusts || p.TrustedBy {
+				if p.Trusts {
 					continue
 				}
 				unauthCount++
-				if oldestIdle == nil || s.created.Before(oldestIdle.created) {
-					oldestIdle = s
+				if !p.TrustedBy {
+					if oldestUnilateral == nil || s.created.Before(oldestUnilateral.created) {
+						oldestUnilateral = s
+					}
+				} else if oldestOneWay == nil || s.created.Before(oldestOneWay.created) {
+					oldestOneWay = s
 				}
 			} else if !s.preAuthorized {
 				unauthCount++
 			}
 		}
 		if unauthCount >= maxUnauthControlPeers {
-			if oldestIdle != nil {
-				delete(h.ctrlPeers, oldestIdle.remote)
-				evicted = oldestIdle
+			evict := oldestUnilateral
+			if evict == nil {
+				evict = oldestOneWay
+			}
+			if evict != nil {
+				delete(h.ctrlPeers, evict.remote)
+				evicted = evict
 			} else {
 				h.ctrlMu.Unlock()
 				return nil, errors.New("p2p: too many concurrent unauthenticated control peers")
@@ -2000,7 +2040,7 @@ func (h *Host) installControl(target PeerID, conn net.Conn, outbound bool) (*ctr
 	if evicted != nil {
 		evicted.close()
 		h.shutInbound(evicted.remote)
-		h.trust.forget(evicted.remote, evicted)
+		h.trust.forgetQuiet(evicted.remote, evicted)
 	}
 	if cancelDial != nil {
 		cancelDial()
@@ -2083,14 +2123,37 @@ func (h *Host) runControlSession(sess *ctrlSession) {
 		handlerWG.Wait()
 		h.ctrlMu.Lock()
 		isCurrent := h.ctrlPeers[sess.remote] == sess
+		var inboundSet map[*Stream]struct{}
+		var stateList []net.Conn
 		if isCurrent {
 			delete(h.ctrlPeers, sess.remote)
+			// Collect active /mako/3 and this session's portState streams before
+			// releasing ctrlMu so a replacement session's newly registered
+			// streams cannot be reset by this exiting session.
+			h.inboundMu.Lock()
+			inboundSet = h.inbound[sess.remote]
+			delete(h.inbound, sess.remote)
+			if set := h.stateConns[sess.remote]; set != nil {
+				for c, entry := range set {
+					if entry.sess == sess {
+						stateList = append(stateList, c)
+						delete(set, c)
+					}
+				}
+				if len(set) == 0 {
+					delete(h.stateConns, sess.remote)
+				}
+			}
+			h.inboundMu.Unlock()
 		}
 		h.ctrlMu.Unlock()
 		if isCurrent {
-			// Cut active /mako/3 and portState streams when the peer's control
-			// session ends so no stream can outlive revocation tracking.
-			h.shutInbound(sess.remote)
+			for s := range inboundSet {
+				_ = s.Reset()
+			}
+			for _, c := range stateList {
+				resetConn(c)
+			}
 			h.trust.forget(sess.remote, sess)
 		}
 	}()
@@ -2243,7 +2306,7 @@ func resetConn(c net.Conn) {
 	}
 }
 
-func (h *Host) registerStateConn(p PeerID, sess *ctrlSession, c net.Conn) bool {
+func (h *Host) registerStateConn(p PeerID, sess *ctrlSession, requireTrust bool, c net.Conn) bool {
 	if sess == nil || sess.isClosed() {
 		return false
 	}
@@ -2253,14 +2316,14 @@ func (h *Host) registerStateConn(p PeerID, sess *ctrlSession, c net.Conn) bool {
 		return false
 	}
 	if h.stateConns == nil {
-		h.stateConns = map[PeerID]map[net.Conn]*ctrlSession{}
+		h.stateConns = map[PeerID]map[net.Conn]stateConnEntry{}
 	}
 	set := h.stateConns[p]
 	if set == nil {
-		set = map[net.Conn]*ctrlSession{}
+		set = map[net.Conn]stateConnEntry{}
 		h.stateConns[p] = set
 	}
-	set[c] = sess
+	set[c] = stateConnEntry{sess: sess, requireTrust: requireTrust}
 	h.inboundMu.Unlock()
 	return true
 }
@@ -2280,8 +2343,28 @@ func (h *Host) shutSessionStateConns(p PeerID, sess *ctrlSession) {
 	h.inboundMu.Lock()
 	var conns []net.Conn
 	if set := h.stateConns[p]; set != nil {
-		for c, s := range set {
-			if sess == nil || s == sess {
+		for c, entry := range set {
+			if sess == nil || entry.sess == sess {
+				conns = append(conns, c)
+				delete(set, c)
+			}
+		}
+		if len(set) == 0 {
+			delete(h.stateConns, p)
+		}
+	}
+	h.inboundMu.Unlock()
+	for _, c := range conns {
+		resetConn(c)
+	}
+}
+
+func (h *Host) shutTrustedStateConns(p PeerID) {
+	h.inboundMu.Lock()
+	var conns []net.Conn
+	if set := h.stateConns[p]; set != nil {
+		for c, entry := range set {
+			if entry.requireTrust {
 				conns = append(conns, c)
 				delete(set, c)
 			}
@@ -2389,17 +2472,7 @@ func (h *Host) handleStateConn(conn net.Conn) {
 		resetAndClose()
 		return
 	}
-	// Bound total concurrent inbound state streams across all peers.
-	if h.stateSem != nil {
-		select {
-		case h.stateSem <- struct{}{}:
-			defer func() { <-h.stateSem }()
-		default:
-			resetAndClose()
-			return
-		}
-	}
-	if !h.registerStateConn(remote, sess, conn) {
+	if !h.registerStateConn(remote, sess, false, conn) {
 		resetAndClose()
 		return
 	}
@@ -2429,6 +2502,22 @@ func (h *Host) handleStateConn(conn net.Conn) {
 	if !ok || !(p.Trusts || p.TrustedBy) || h.getControl(remote) != sess || sess.isClosed() {
 		resetAndClose()
 		return
+	}
+	// Acquire the global state stream semaphore AFTER trust settles, isolating
+	// locally trusted peers from untrusted (!Trusts && TrustedBy) peers so
+	// unsettled or self-declared Sybils cannot exhaust trusted state delivery.
+	globalSem := h.stateSem
+	if !p.Trusts {
+		globalSem = h.untrustedStateSem
+	}
+	if globalSem != nil {
+		select {
+		case globalSem <- struct{}{}:
+			defer func() { <-globalSem }()
+		default:
+			resetAndClose()
+			return
+		}
 	}
 	limit := uint32(maxStateBytes)
 	if !p.Trusts {

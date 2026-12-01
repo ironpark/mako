@@ -885,6 +885,32 @@ func TestKeepAddrUpdatesHintAndCurrentStaticPeer(t *testing.T) {
 	if len(saved.Peers) != 1 || saved.Peers[0] != updated {
 		t.Fatalf("saved Peers = %v, want [%s]", saved.Peers, updated)
 	}
+
+	// Upgrading a raw host:port entry to ID@sameHostPort must replace in place
+	// rather than leaving duplicate config entries or spawning a second keepStatic.
+	rawHost := "10.20.30.40:4243"
+	cfg2 := config.Default()
+	cfg2.Peers = []string{rawHost}
+	if err := config.Save(cfg2); err != nil {
+		t.Fatal(err)
+	}
+	d2 := New(cfg2, slog.New(slog.DiscardHandler))
+	d2.ctx = t.Context()
+	upgraded := peerID + "@" + rawHost
+	d2.keepAddr(upgraded)
+	if got := d2.currentStaticPeer(rawHost, ""); got != upgraded {
+		t.Fatalf("currentStaticPeer(%q) = %q, want %q", rawHost, got, upgraded)
+	}
+	if peers := d2.config().Peers; len(peers) != 1 || peers[0] != upgraded {
+		t.Fatalf("in-memory Peers after raw upgrade = %v, want [%s]", peers, upgraded)
+	}
+	saved2, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(saved2.Peers) != 1 || saved2.Peers[0] != upgraded {
+		t.Fatalf("saved Peers after raw upgrade = %v, want [%s]", saved2.Peers, upgraded)
+	}
 }
 
 func TestTrustDemotionCancelsAndBlocksStalePrivateState(t *testing.T) {

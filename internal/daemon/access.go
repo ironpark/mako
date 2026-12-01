@@ -426,13 +426,19 @@ func (d *Daemon) keepAddr(addr string) {
 			return
 		}
 		if hasID {
-			if exID, exHint, ok := p2p.ParsePeerSpec(existing); ok && exID == newID {
-				if newHint != "" && newHint != exHint {
-					cfg.Peers[i] = addr
-					replaced = true
-					break
+			if exID, exHint, ok := p2p.ParsePeerSpec(existing); ok {
+				if exID == newID {
+					if newHint != "" && newHint != exHint {
+						cfg.Peers[i] = addr
+						replaced = true
+						break
+					}
+					return
 				}
-				return
+			} else if newHint != "" && !p2p.IsLegacyMultiaddr(existing) && strings.EqualFold(config.WithP2PPort(existing), newHint) {
+				cfg.Peers[i] = addr
+				replaced = true
+				break
 			}
 		}
 	}
@@ -452,11 +458,17 @@ func (d *Daemon) keepAddr(addr string) {
 				return
 			}
 			if hasID {
-				if exID, exHint, ok := p2p.ParsePeerSpec(existing); ok && exID == newID {
-					existed = true
-					if newHint != "" && newHint != exHint {
-						c.Peers[i] = addr
+				if exID, exHint, ok := p2p.ParsePeerSpec(existing); ok {
+					if exID == newID {
+						existed = true
+						if newHint != "" && newHint != exHint {
+							c.Peers[i] = addr
+						}
+						return
 					}
+				} else if newHint != "" && !p2p.IsLegacyMultiaddr(existing) && strings.EqualFold(config.WithP2PPort(existing), newHint) {
+					existed = true
+					c.Peers[i] = addr
 					return
 				}
 			}

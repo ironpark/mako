@@ -490,4 +490,23 @@ func TestTrustWaitDoesNotRecreateDeadStateAfterForget(t *testing.T) {
 			t.Fatal("arrived did not complete after session replacement")
 		}
 	})
+
+	t.Run("handleTrustIntro_after_forget_does_not_recreate_dead_state", func(t *testing.T) {
+		p := PeerID("evicted.b32.i2p")
+		remoteKey := testSSHKey(t)
+		tr := newTrust(NewKeys(t.TempDir()), NewSSHKeys(""), intro{Node: "local"}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		sess, _ := newPipeCtrlSession(t, p, remoteKey)
+		tr.bindSession(p, sess)
+		tr.forgetQuiet(p, sess)
+		sess.close()
+
+		tr.handleTrustIntro(sess, trustIntroMsg{Seq: 1, Intro: intro{Node: "remote", Name: "remote"}})
+
+		tr.mu.Lock()
+		_, leaked := tr.peers[p]
+		tr.mu.Unlock()
+		if leaked {
+			t.Fatalf("handleTrustIntro recreated dead trustState in tr.peers[%q]", p)
+		}
+	})
 }
