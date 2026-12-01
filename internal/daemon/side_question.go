@@ -223,11 +223,10 @@ func (d *Daemon) askSideQuestion(ctx context.Context, req *protocol.AskSideQuest
 	}
 
 	// 4. Fallback: read-only one-shot call over the session's transcript.
+	// Its refusals carry no CodeUnsupported: that says the daemon does not
+	// know the request, and front-ends tell the user to update it.
 	if directSSH {
-		return nil, &protocol.CodedError{
-			Code:    protocol.CodeUnsupported,
-			Message: "read-only side question fallback is not supported for direct-SSH sessions",
-		}
+		return nil, errors.New("read-only side question fallback is not supported for direct-SSH sessions")
 	}
 
 	ans, err := d.askSideQuestionFallback(runCtx, sessionID, info, s, hasLive, saved, hasSaved, history, question)
@@ -731,10 +730,7 @@ func (d *Daemon) askSideQuestionFallback(ctx context.Context, sessionID string, 
 
 	fallbackAgent, fallbackProfile := d.pickSideFallbackAgent(info.GetAgent(), info.GetProfile())
 	if fallbackAgent == "" {
-		return "", &protocol.CodedError{
-			Code:    protocol.CodeUnsupported,
-			Message: fmt.Sprintf("agent %q has no native side question command and no zero-tool fallback agent is available", info.GetAgent()),
-		}
+		return "", fmt.Errorf("agent %q has no native side question command and no zero-tool fallback agent is available", info.GetAgent())
 	}
 
 	res, err := d.runAgentPromptWith(ctx, &protocol.RunAgentPrompt{

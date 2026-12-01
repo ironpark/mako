@@ -739,8 +739,9 @@ func TestAskSideQuestionFallbackSecurityAndDrivers(t *testing.T) {
 		}
 	}
 
-	// 2. Direct-SSH sessions refuse fallback with CodeUnsupported rather than
-	// running a local CLI against a remote project path.
+	// 2. Direct-SSH sessions refuse fallback rather than running a local CLI
+	// against a remote project path, saying why: not CodeUnsupported, which
+	// front-ends read as a daemon too old to know the request.
 	d, _ := startTestDaemonForGoal(t)
 	d.sessionMu.Lock()
 	d.saved["ssh-stopped"] = savedSession{
@@ -759,9 +760,8 @@ func TestAskSideQuestionFallbackSecurityAndDrivers(t *testing.T) {
 		SessionId: "ssh-stopped",
 		Question:  "what failed?",
 	})
-	var ce *protocol.CodedError
-	if !errors.As(err, &ce) || ce.Code != protocol.CodeUnsupported {
-		t.Fatalf("direct-SSH fallback err = %v, want CodeUnsupported", err)
+	if err == nil || protocol.HasCode(err, protocol.CodeUnsupported) || !strings.Contains(err.Error(), "direct-SSH") {
+		t.Fatalf("direct-SSH fallback err = %v, want a direct-SSH refusal that is not CodeUnsupported", err)
 	}
 
 	// 3. pickSideFallbackAgent never picks non-NoToolsOneShot drivers even when
@@ -778,6 +778,28 @@ func TestAskSideQuestionFallbackSecurityAndDrivers(t *testing.T) {
 	})
 	if name, prof := dNoClaude.pickSideFallbackAgent("opencode", "custom"); name != "" || prof != "" {
 		t.Fatalf("pickSideFallbackAgent(opencode) = (%q, %q), want (\"\", \"\")", name, prof)
+	}
+
+	// A node with no zero-tool fallback agent says so, and not with
+	// CodeUnsupported: the daemon knows the request.
+	dNoClaude.sessionMu.Lock()
+	dNoClaude.saved["opencode-stopped"] = savedSession{
+		Info: &protocol.SessionInfo{
+			Id:      "opencode-stopped",
+			NodeId:  dNoClaude.config().NodeID,
+			Agent:   "opencode",
+			Project: t.TempDir(),
+			State:   protocol.StateExited,
+		},
+	}
+	dNoClaude.sessionMu.Unlock()
+	_, err = dNoClaude.askSideQuestion(t.Context(), &protocol.AskSideQuestion{
+		NodeId:    dNoClaude.config().NodeID,
+		SessionId: "opencode-stopped",
+		Question:  "what failed?",
+	})
+	if err == nil || protocol.HasCode(err, protocol.CodeUnsupported) || !strings.Contains(err.Error(), "no zero-tool fallback agent") {
+		t.Fatalf("no-fallback err = %v, want a no-fallback refusal that is not CodeUnsupported", err)
 	}
 
 	// 4. Stopped sandboxed session inherits sandbox, runs in an empty temp dir
