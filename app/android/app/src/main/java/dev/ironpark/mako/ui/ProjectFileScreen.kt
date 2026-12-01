@@ -40,6 +40,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ironpark.mako.R
 import dev.ironpark.mako.net.ProjectFiles
+import dev.ironpark.mako.util.baseName
+import dev.ironpark.mako.util.relativeRemote
+import dev.ironpark.mako.util.remoteParent
 import dev.ironpark.mako.v2.File as RemoteFile
 import dev.ironpark.mako.mako
 import kotlinx.coroutines.CancellationException

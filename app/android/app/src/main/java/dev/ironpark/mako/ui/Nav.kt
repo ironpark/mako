@@ -26,6 +26,7 @@ import dev.ironpark.mako.SessionRef
 import dev.ironpark.mako.mako
 import dev.ironpark.mako.net.GitHubAppUpdates
 import dev.ironpark.mako.net.NodeProjectFiles
+import dev.ironpark.mako.util.remoteParent
 import dev.ironpark.mako.workspace.view
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first

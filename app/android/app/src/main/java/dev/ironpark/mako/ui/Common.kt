@@ -90,9 +90,6 @@ fun SessionInfo.wantsSecret(): Boolean = hasApproval() && approval.kind == KIND_
 /** What a session is called: its name, else its title, else its agent. */
 fun SessionInfo.label(): String = name.ifEmpty { title.ifEmpty { agent } }.trimStart('✳', '◐', '◑', '◒', '◓', ' ')
 
-/** The last element of a path, of either kind of separator. */
-fun baseName(path: String): String = path.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')
-
 /** Whether the session's agent waits for the user, one way or another. */
 fun SessionInfo.needsYou(): Boolean = (hasAuthError() && !ended()) || hasApproval() || status == "waiting"
 

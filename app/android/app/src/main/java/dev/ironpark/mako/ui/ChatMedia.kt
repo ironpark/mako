@@ -57,6 +57,7 @@ import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
 import dev.ironpark.mako.net.Daemon
 import dev.ironpark.mako.net.NodeProjectFiles
+import dev.ironpark.mako.util.baseName
 import dev.ironpark.mako.v2.SessionInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers

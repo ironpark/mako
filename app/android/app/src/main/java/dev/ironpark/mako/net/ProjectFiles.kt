@@ -12,8 +12,8 @@ import dev.ironpark.mako.v2.ReadFile
 import dev.ironpark.mako.v2.Search
 import dev.ironpark.mako.v2.SearchResult
 import dev.ironpark.mako.v2.WriteFile
-import dev.ironpark.mako.ui.baseName
-import dev.ironpark.mako.ui.remoteJoin
+import dev.ironpark.mako.util.baseName
+import dev.ironpark.mako.util.remoteJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** Files belong to the session's computer; no phone filesystem paths are used. */

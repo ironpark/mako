@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
 import dev.ironpark.mako.mako
+import dev.ironpark.mako.util.baseName
 import dev.ironpark.mako.v2.AgentMessage
 import dev.ironpark.mako.v2.ProjectAgent
 import dev.ironpark.mako.v2.ProjectAgents
