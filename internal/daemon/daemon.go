@@ -176,12 +176,7 @@ type Daemon struct {
 	clipTools string
 
 	fileWatcher FileWatcher
-	embedded    bool
 }
-
-// SetEmbedded marks this daemon as running inside the desktop app process
-// (so it stops when the app quits), rather than a standalone makod.
-func (d *Daemon) SetEmbedded(v bool) { d.embedded = v }
 
 // New builds a daemon from configuration.
 func New(cfg *config.Config, log *slog.Logger) *Daemon {

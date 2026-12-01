@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ironpark/mako/internal/p2p/relayaddr"
 	"github.com/libp2p/go-libp2p"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/host"
@@ -500,15 +501,7 @@ func identity(dir string) (crypto.PrivKey, error) {
 
 // ParseRelays parses relay multiaddrs, each with its /p2p/ ID.
 func ParseRelays(addrs []string) ([]peer.AddrInfo, error) {
-	var out []peer.AddrInfo
-	for _, a := range addrs {
-		info, err := peer.AddrInfoFromString(a)
-		if err != nil {
-			return nil, fmt.Errorf("relay %q: %w", a, err)
-		}
-		out = append(out, *info)
-	}
-	return out, nil
+	return relayaddr.Parse(addrs)
 }
 
 // trustTimeout bounds how long a host waits for another to introduce
