@@ -57,7 +57,7 @@ func chip(text string) ggui.Widget {
 // listRow is a row of a panel's list that does something when tapped: lit
 // rounded under the pointer, inset from the panel's edges.
 func listRow(content ggui.Widget, name string, onTap func()) ggui.Widget {
-	return widget.Box(ui.ButtonOf(content, onTap).Ghost().Pad(6, 8).Radius(8).Name(name)).Pad(1, 6)
+	return widget.Box(ui.ButtonWith(content, onTap).Ghost().Pad(6, 8).Radius(8).Name(name)).Pad(1, 6)
 }
 
 // emptyNote says a list has nothing in it: a quiet glyph, if one is named,

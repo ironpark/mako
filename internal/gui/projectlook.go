@@ -125,7 +125,7 @@ func (m *model) setLook(key string, look projectLook) {
 
 // lookButton is a section's icon, which opens the picker of its look.
 func lookButton(m *model, key, name string, look projectLook) ggui.Widget {
-	picker := ui.PopoverOf(look.glyph(16), lookPicker(m, key, look)).
+	picker := ui.PopoverWith(look.glyph(16), lookPicker(m, key, look)).
 		Name(Tf("Icon of %s", name)).Width(248).Pad(10).Align(widget.PopupStart).Key("look:" + key)
 	picker.Trigger().Ghost().Pad(5).Radius(6)
 	return borderless(picker)
@@ -144,7 +144,7 @@ func lookPicker(m *model, key string, look projectLook) ggui.Widget {
 		}
 		next := look
 		next.Icon = ic.Icon
-		row = append(row, ui.ButtonOf(face, func() { m.setLook(key, next) }).Ghost().Pad(0).Radius(6).Name(T(ic.Label)))
+		row = append(row, ui.ButtonWith(face, func() { m.setLook(key, next) }).Ghost().Pad(0).Radius(6).Name(T(ic.Label)))
 		if len(row) == perRow {
 			rows = append(rows, widget.Row(row...).Gap(4))
 			row = nil
@@ -161,7 +161,7 @@ func lookPicker(m *model, key string, look projectLook) ggui.Widget {
 		}
 		next := look
 		next.Color = c.Name
-		swatches[i] = ui.ButtonOf(face, func() { m.setLook(key, next) }).Ghost().Pad(0).Radius(12).Name(T(c.Label))
+		swatches[i] = ui.ButtonWith(face, func() { m.setLook(key, next) }).Ghost().Pad(0).Radius(12).Name(T(c.Label))
 	}
 	heading := func(s string) ggui.Widget { return muted(widget.Text(s).Size(11.5)) }
 	return widget.Column(

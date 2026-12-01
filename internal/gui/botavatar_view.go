@@ -292,7 +292,7 @@ func avatarBlockPanel(m *model) ggui.Widget {
 			ui.MenuItem(T("Auto per agent"), func() {
 				m.Prefs.Update(func(p prefs) prefs { p.BotAvatar.Avatar = ""; return p })
 			}).Checked(cfg.Avatar == ""),
-			ui.MenuDivider(),
+			ui.MenuSeparator(),
 		}
 		for _, d := range botavatar.Builtin {
 			id := d.ID
@@ -300,7 +300,7 @@ func avatarBlockPanel(m *model) ggui.Widget {
 				m.Prefs.Update(func(p prefs) prefs { p.BotAvatar.Avatar = id; return p })
 			}).Checked(cfg.Avatar == id))
 		}
-		picker := ui.MenuOf(widget.Row(
+		picker := ui.MenuWith(widget.Row(
 			widget.Text(def.Name).Size(12.5).NoWrap(),
 			icon("chevron-down").Size(12).Color(skin.Muted),
 		).Gap(4).Align(widget.AlignCenter), items...).Name(T("Avatar"))
@@ -412,7 +412,7 @@ func botAvatarSettings(m *model) ggui.Widget {
 				thumb = widget.Box().Size(20, 20)
 			}
 			face := widget.Row(thumb, widget.Text(def.Name).Size(12.5).NoWrap()).Gap(6).Align(widget.AlignCenter)
-			btn := ui.ButtonOf(face, func() {
+			btn := ui.ButtonWith(face, func() {
 				m.Prefs.Update(func(p prefs) prefs { p.BotAvatar.Avatar = def.ID; return p })
 			}).Pad(5, 9).Radius(7).Name(def.Name)
 			if !selected {

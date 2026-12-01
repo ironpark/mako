@@ -26,7 +26,7 @@ func oldWindowMain(m *model) ggui.Widget {
 		return widget.Box(widget.Column(
 			panelTabs(tab, func(i int) { m.DetailTab.Set(tabs[i]) }, T("Files"), T("Agents"), T("Source Control")),
 			hline(),
-			widget.Expanded(ggui.Key(tab, func(i int) ggui.Widget { return pages[min(max(i, 0), len(pages)-1)] })),
+			widget.Expanded(ggui.Keyed(tab, func(i int) ggui.Widget { return pages[min(max(i, 0), len(pages)-1)] })),
 		).Stretch()).Fill(skin.Surface0)
 	}
 	panelEdge := widget.Pointer(widget.Box(widget.Row(vline(), widget.Spacer()).Stretch()).Width(panelEdgeWidth).Fill(skin.Surface0)).

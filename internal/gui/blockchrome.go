@@ -58,7 +58,7 @@ func (s *semLabeled) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (s *semLabeled) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Node(r, ggui.Node{Role: ggui.RoleGroup, Name: s.label}, func(dst *ggui.Canvas) {
+	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup, Name: s.label}, func(dst *ggui.Canvas) {
 		dst.Paint(s.child, r)
 	})
 }
@@ -164,12 +164,12 @@ func tabContextMenuItems(m *model, stackNode, child *layoutdoc.Node, blockMenu f
 	}
 	if blockMenu != nil {
 		if extra := blockMenu(); len(extra) > 0 {
-			items = append(items, ui.MenuDivider())
+			items = append(items, ui.MenuSeparator())
 			items = append(items, extra...)
 		}
 	}
 	items = append(items,
-		ui.MenuDivider(),
+		ui.MenuSeparator(),
 		ui.MenuItem(T("Close panel"), func() { closeBlockAction(m, child) }),
 	)
 	return items
@@ -269,15 +269,15 @@ func soloHeader(m *model, stackNode, child *layoutdoc.Node, def *blockDef, bv bl
 		}
 		if bv.Menu != nil {
 			if extra := bv.Menu(); len(extra) > 0 {
-				items = append(items, ui.MenuDivider())
+				items = append(items, ui.MenuSeparator())
 				items = append(items, extra...)
 			}
 		}
 		items = append(items,
-			ui.MenuDivider(),
+			ui.MenuSeparator(),
 			ui.MenuItem(T("Close panel"), func() { closeBlockAction(m, child) }),
 		)
-		return iconMenu(ui.MenuOf(icon("sliders-horizontal").Size(14).Color(skin.Muted), items...).Name(T("Menu")), 6)
+		return iconMenu(ui.MenuWith(icon("sliders-horizontal").Size(14).Color(skin.Muted), items...).Name(T("Menu")), 6)
 	})
 
 	var middle ggui.Widget = widget.Spacer()

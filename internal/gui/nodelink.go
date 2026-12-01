@@ -70,6 +70,6 @@ func (m *model) relink(node *protocol.Node) {
 
 // relinkButton tries the link to n now, while it is down.
 func relinkButton(m *model, n *protocol.Node) ggui.Widget {
-	return ui.ButtonOf(widget.Row(icon("refresh-cw").Size(13), widget.Text(T("Reconnect")).Size(12.5)).Gap(6),
+	return ui.ButtonWith(widget.Row(icon("refresh-cw").Size(13), widget.Text(T("Reconnect")).Size(12.5)).Gap(6),
 		func() { m.relink(n) }).Outline().Disabled(n.GetLink() == protocol.LinkLinking).Name(Tf("Reconnect to %s", n.GetName()))
 }

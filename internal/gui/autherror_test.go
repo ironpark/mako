@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
-	ggruntime "github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/protocol"
@@ -78,8 +78,8 @@ func TestAuthErrorCardAndBarRenderAndCopyCommand(t *testing.T) {
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return authErrorCard(m, "s1") }, ggui.Sz(640, 260))
 	defer p.Close()
-	var clip *ggruntime.MemoryClipboard
-	p.OnFrame(func() { clip, _ = ggui.CurrentClipboard().(*ggruntime.MemoryClipboard) })
+	var clip *platform.MemoryClipboard
+	p.OnFrame(func() { clip, _ = ggui.CurrentClipboard().(*platform.MemoryClipboard) })
 	p.Frame()
 
 	sem := p.Semantics().String()

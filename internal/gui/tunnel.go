@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
@@ -111,7 +111,7 @@ func (m *model) openWeb(node, raw string) {
 		port = webPort(u)
 	}
 	if port == 0 || m.onThisMachine(node) || m.canTransfer(node) != nil {
-		_ = runtime.OpenURL(raw)
+		_ = platform.OpenURL(raw)
 		return
 	}
 	m.forward(node, port, func(t tunnelInfo) {
@@ -120,7 +120,7 @@ func (m *model) openWeb(node, raw string) {
 			host = "localhost" // the tunnel listens on IPv4's loopback, which this reaches
 		}
 		u.Host = net.JoinHostPort(host, strconv.Itoa(t.Local))
-		_ = runtime.OpenURL(u.String())
+		_ = platform.OpenURL(u.String())
 	})
 }
 
@@ -288,7 +288,7 @@ func tunnelsMenu(m *model) ggui.Widget {
 		var items []ggui.Widget
 		for i, t := range list {
 			if i > 0 {
-				items = append(items, ui.MenuDivider())
+				items = append(items, ui.MenuSeparator())
 			}
 			name := fmt.Sprintf("%s:%d", nodeName(nodes, t.Node), t.Port)
 			items = append(items,
@@ -297,7 +297,7 @@ func tunnelsMenu(m *model) ggui.Widget {
 				ui.MenuItem(Tf("Stop forwarding %s", name), func() { m.stopTunnel(t) }),
 			)
 		}
-		return iconMenu(ui.MenuOf(icon("arrow-right-left"), items...).Name(Tf("%d ports forwarded", len(list))), 6)
+		return iconMenu(ui.MenuWith(icon("arrow-right-left"), items...).Name(Tf("%d ports forwarded", len(list))), 6)
 	})
 }
 
@@ -311,4 +311,4 @@ func tunnelDialog(m *model) ggui.Widget {
 }
 
 // openLocal opens a port of this machine's loopback in the browser.
-func openLocal(port int) { _ = runtime.OpenURL(fmt.Sprintf("http://localhost:%d", port)) }
+func openLocal(port int) { _ = platform.OpenURL(fmt.Sprintf("http://localhost:%d", port)) }

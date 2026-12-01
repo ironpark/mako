@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -132,8 +132,8 @@ func originLine(publisher, fingerprint, registry, homepage string) ggui.Widget {
 		widget.Expanded(muted(widget.Text(Tf("from %s", registryLabel(registry))).Size(12.5).NoWrap().Ellipsis())),
 	}
 	if homepage != "" {
-		parts = append(parts, ui.Tooltip(ui.ButtonOf(icon("external-link").Size(14).Color(skin.Muted),
-			func() { _ = runtime.OpenURL(homepage) }).Ghost().Pad(4).Radius(6).Name(T("Open its homepage")), T("Open its homepage")))
+		parts = append(parts, ui.Tooltip(ui.ButtonWith(icon("external-link").Size(14).Color(skin.Muted),
+			func() { _ = platform.OpenURL(homepage) }).Ghost().Pad(4).Radius(6).Name(T("Open its homepage")), T("Open its homepage")))
 	}
 	return widget.Row(parts...).Gap(6).Align(widget.AlignCenter)
 }
@@ -174,7 +174,7 @@ func listingAction(m *model, l *protocol.PluginListing) ggui.Widget {
 		case l.GetBlocked() != "" || l.GetOtherKey() || l.GetInstalled() == "dev":
 			return widget.Box()
 		case l.GetInstalled() == "":
-			return ui.ButtonOf(widget.Row(icon("download").Size(14), widget.Text(T("Install")).Size(13)).Gap(6).Align(widget.AlignCenter),
+			return ui.ButtonWith(widget.Row(icon("download").Size(14), widget.Text(T("Install")).Size(13)).Gap(6).Align(widget.AlignCenter),
 				func() { m.installPlugin(protocol.InstallOp, id, registry) }).Secondary().Name(Tf("Install %s", id))
 		case l.GetInstalledFrom() == registry && l.GetInstalled() != l.GetVersion():
 			return ui.Button(Tf("Update to %s", l.GetVersion()), func() { m.installPlugin(protocol.UpdateOp, id, "") }).Secondary().Name(Tf("Update %s", id))

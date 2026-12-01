@@ -37,7 +37,7 @@ const (
 // the top when it changes, so every label is drawn in the new one.
 func build(m *model) ggui.Widget {
 	lang := ggui.Map(m.Prefs, func(p prefs) string { return i18n.Resolve(p.Language) })
-	return ggui.Key(lang, func(code string) ggui.Widget {
+	return ggui.Keyed(lang, func(code string) ggui.Widget {
 		i18n.Set(code)
 		return window(m)
 	})
@@ -98,7 +98,7 @@ func vline() ggui.Widget { return ui.Divider().Vertical() }
 
 // iconButton is a borderless square button around an icon, with a tooltip.
 func iconButton(name, label string, onTap func()) ggui.Widget {
-	return ui.Tooltip(ui.ButtonOf(icon(name), onTap).Ghost().Pad(6).Radius(6).Name(label), label)
+	return ui.Tooltip(ui.ButtonWith(icon(name), onTap).Ghost().Pad(6).Radius(6).Name(label), label)
 }
 
 // hiddenFilesToggle shows or hides the files whose names start with a dot,
@@ -109,7 +109,7 @@ func hiddenFilesToggle(m *model) ggui.Widget {
 		label := pick(shown, T("Hide hidden files"), T("Show hidden files"))
 		glyph := widget.Text(".*").Font(ggui.DefaultMonoFont()).Size(13).Weight(ggui.WeightSemibold).
 			Color(pick[color.Color](shown, skin.AccentBright, skin.ExtraMuted)).NoWrap()
-		button := ui.ButtonOf(widget.Box(widget.Center(glyph)).Size(16, 16), m.toggleHidden).Ghost().Pad(6).Radius(6).Name(label)
+		button := ui.ButtonWith(widget.Box(widget.Center(glyph)).Size(16, 16), m.toggleHidden).Ghost().Pad(6).Radius(6).Name(label)
 		return ui.Tooltip(button, label)
 	})
 }
@@ -194,7 +194,7 @@ func sidebarIn(m *model, tint ggui.Readable[color.NRGBA]) ggui.Widget {
 			}
 			return -1
 		})
-		return ggui.Key(space, func(i int) ggui.Widget {
+		return ggui.Keyed(space, func(i int) ggui.Widget {
 			if i < 0 {
 				return widget.Box()
 			}
@@ -424,11 +424,11 @@ func workspaceHeader(m *model) ggui.Widget {
 		menuEntries = append(menuEntries,
 			ui.MenuItem(T("Detach tab"), func() { m.closeTab(id) }),
 			ui.MenuItem(T("Show details"), func() { m.DetailsOpen.Set(true) }),
-			ui.MenuDivider(),
+			ui.MenuSeparator(),
 			ui.MenuItem(T("Kill session"), func() { m.askKill(id) }),
 		)
 		return widget.Row(append(row,
-			iconMenu(ui.MenuOf(icon("ellipsis"), menuEntries...).Name(T("Session actions")), 6))...,
+			iconMenu(ui.MenuWith(icon("ellipsis"), menuEntries...).Name(T("Session actions")), 6))...,
 		).Gap(10)
 	})
 	// With the sidebar closed, the header runs from the window's edge, and
@@ -781,7 +781,7 @@ func panelTabs(chosen ggui.Readable[int], choose func(int), labels ...string) gg
 			if label == T("Source Control") {
 				content = append([]ggui.Widget{tabGlyph(gitTab, i == current)}, content...)
 			}
-			btn := ui.ButtonOf(widget.Box(widget.Row(content...).Gap(5).Align(widget.AlignCenter)).Height(headerHeight),
+			btn := ui.ButtonWith(widget.Box(widget.Row(content...).Gap(5).Align(widget.AlignCenter)).Height(headerHeight),
 				func() { choose(i) }).Ghost().Pad(0, 9).Radius(0).Name(label)
 			cells[i] = &underlined{child: btn, color: line}
 		}

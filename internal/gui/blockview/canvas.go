@@ -150,7 +150,7 @@ func (v *treeView) canvasNode(n *protocol.UiNode) ggui.Widget {
 		if zoomEnabled {
 			btns = append(btns,
 				ui.Tooltip(
-					ui.ButtonOf(widget.Text("+").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func() {
+					ui.ButtonWith(widget.Text("+").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func() {
 						st.syncIn()
 						st.zoom = clampFloat(st.zoom*1.25, canvasMinZoom, canvasMaxZoom)
 						st.syncOut()
@@ -159,7 +159,7 @@ func (v *treeView) canvasNode(n *protocol.UiNode) ggui.Widget {
 					T("Zoom in"),
 				),
 				ui.Tooltip(
-					ui.ButtonOf(widget.Text("−").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func() {
+					ui.ButtonWith(widget.Text("−").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func() {
 						st.syncIn()
 						st.zoom = clampFloat(st.zoom/1.25, canvasMinZoom, canvasMaxZoom)
 						st.syncOut()
@@ -171,7 +171,7 @@ func (v *treeView) canvasNode(n *protocol.UiNode) ggui.Widget {
 		}
 		btns = append(btns,
 			ui.Tooltip(
-				ui.ButtonOf(icon("refresh-cw").Size(12).Color(skin.Muted), func() {
+				ui.ButtonWith(icon("refresh-cw").Size(12).Color(skin.Muted), func() {
 					st.syncIn()
 					st.panX = 0
 					st.panY = 0
@@ -297,8 +297,8 @@ func (p *pluginCanvasWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size 
 	return c.Constrain(ggui.Sz(w, h))
 }
 
-func (p *pluginCanvasWidget) Describe() ggui.Node {
-	return ggui.Node{
+func (p *pluginCanvasWidget) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{
 		Role:     ggui.RoleGroup,
 		Name:     p.name,
 		Disabled: p.IsInert(),
@@ -550,7 +550,7 @@ func (p *pluginCanvasWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 				if cmd.GetHitId() != "" {
 					bounds := p.cmdScreenBoundsAt(dst, idx, cmd, r).Intersect(r)
 					if !bounds.Empty() {
-						dst.Leaf(bounds, ggui.Node{
+						dst.Leaf(bounds, ggui.SemanticsNode{
 							Role:     ggui.RoleButton,
 							Name:     cmpTone(cmd.GetHitId(), cmd.GetText()),
 							Selected: cmd.GetHitId() == p.state.selectedHitID,
@@ -560,7 +560,7 @@ func (p *pluginCanvasWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 				} else if cmd.GetOp() == "text" && cmd.GetText() != "" {
 					bounds := p.cmdScreenBoundsAt(dst, idx, cmd, r).Intersect(r)
 					if !bounds.Empty() {
-						dst.Leaf(bounds, ggui.Node{
+						dst.Leaf(bounds, ggui.SemanticsNode{
 							Role: ggui.RoleText,
 							Name: cmd.GetText(),
 						})

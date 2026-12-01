@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
@@ -80,7 +80,7 @@ func projectMenu(m *model, g sessionGroup, name string) []ggui.Widget {
 		ui.MenuItem(T("Merge into another project…"), func() { m.askMerge(g) }),
 	}
 	if own && len(g.Def.Roots) > 1 {
-		items = append(items, ui.MenuDivider())
+		items = append(items, ui.MenuSeparator())
 		for i, r := range g.Def.Roots {
 			items = append(items, ui.MenuItem(Tf("Take %s out of the project", r.label()), func() { m.removeRoot(g, i) }))
 		}
@@ -272,7 +272,7 @@ func moveItems(m *model, name string, groups ...sessionGroup) []ggui.Widget {
 // projectSpaceItems are a project section's menu entries for the spaces:
 // moving it to another, and a new space of it.
 func projectSpaceItems(m *model, g sessionGroup, name string) []ggui.Widget {
-	items := []ggui.Widget{ui.MenuDivider()}
+	items := []ggui.Widget{ui.MenuSeparator()}
 	if to := moveItems(m, name, g); len(to) > 0 {
 		items = append(items, ui.MenuSub(T("Move to space"), to...))
 	}
@@ -732,7 +732,7 @@ func addFolderForm(m *model) ggui.Widget {
 		}
 		return b.String()
 	})
-	nodeSelect := ggui.Key(nodeSelectSig, func(string) ggui.Widget {
+	nodeSelect := ggui.Keyed(nodeSelectSig, func(string) ggui.Widget {
 		ids, labels := addFolderNodeOptions(
 			ggui.Peek(m.Nodes),
 			ggui.Peek(m.SSHHosts),
@@ -746,8 +746,8 @@ func addFolderForm(m *model) ggui.Widget {
 			return addFolderNodeLabel(ggui.Peek(m.Nodes), ggui.Peek(m.SSHHosts), id)
 		}).BindDisabled(a.AddBusy).Name(T("Node"))
 	})
-	browse := browseButton(a.AddPath, func(d runtime.Dialogs) (string, error) {
-		return d.PickFolder(runtime.FileDialog{Title: T("Add folder"), Directory: ggui.Peek(a.AddPath)})
+	browse := browseButton(a.AddPath, func(d platform.Dialogs) (string, error) {
+		return d.PickFolder(platform.FileDialog{Title: T("Add folder"), Directory: ggui.Peek(a.AddPath)})
 	}).BindDisabled(a.AddBusy)
 	browseRemoteDisabled := ggui.Derived(func() bool {
 		if a.AddBusy.Get() {
@@ -802,7 +802,7 @@ func addFolderForm(m *model) ggui.Widget {
 			}
 		})
 	}).Outline().BindDisabled(browseRemoteDisabled)
-	addSSHBtn := ui.ButtonOf(
+	addSSHBtn := ui.ButtonWith(
 		widget.Row(icon("server").Size(14), widget.Text(T("Add SSH host…")).Size(12.5).NoWrap()).Gap(6).Align(widget.AlignCenter),
 		func() {
 			owner, hide, restore, sameSession := childModal()
@@ -825,7 +825,7 @@ func addFolderForm(m *model) ggui.Widget {
 		for _, h := range m.SSHHosts.Get() {
 			if h.NodeID() == node {
 				host := h
-				btn := ui.ButtonOf(icon("pencil"), func() {
+				btn := ui.ButtonWith(icon("pencil"), func() {
 					owner, hide, restore, sameSession := childModal()
 					m.openEditSSHHostOverIn(owner, hide, restore, host, func(nodeID string) {
 						if !sameSession() {
@@ -889,7 +889,7 @@ func addFolderForm(m *model) ggui.Widget {
 		}
 		return muted(widget.Text(T("The folder becomes one of the project's: its sessions show in the project's section, marked with the folder's name. A repository's clones on other nodes join it as they show up.")).Size(12))
 	})
-	submitBtn := ui.ButtonOf(ggui.View(a.AddBusy, func(busy bool) ggui.Widget {
+	submitBtn := ui.ButtonWith(ggui.View(a.AddBusy, func(busy bool) ggui.Widget {
 		return widget.Text(pick(busy, T("Adding…"), T("Add folder"))).Size(13).NoWrap()
 	}), m.submitAddFolder).BindDisabled(a.AddBusy).Name(T("Add folder"))
 	return widget.Column(

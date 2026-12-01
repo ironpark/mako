@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
@@ -250,7 +250,7 @@ func (m *model) deleteTheme() {
 func openFolder(dir func() (string, error)) func() {
 	return func() {
 		if d, err := dir(); err == nil && os.MkdirAll(d, 0o700) == nil {
-			_ = runtime.OpenURL(d)
+			_ = platform.OpenURL(d)
 		}
 	}
 }
@@ -260,8 +260,8 @@ func openFolder(dir func() (string, error)) func() {
 // beside a preview of the window with it.
 func backdropRows(m *model, title, hint string, slot backdropSlot) []ggui.Widget {
 	path := prefField(m, func(p *prefs) *string { return &slot.of(p).Image })
-	browse := browseButton(path, func(d runtime.Dialogs) (string, error) {
-		return d.OpenFile(runtime.FileDialog{Title: title, Filters: []runtime.FileFilter{
+	browse := browseButton(path, func(d platform.Dialogs) (string, error) {
+		return d.OpenFile(platform.FileDialog{Title: title, Filters: []platform.FileFilter{
 			{Name: T("Images"), Extensions: []string{"png", "jpg", "jpeg", "gif", "webp"}},
 		}})
 	})
@@ -391,7 +391,7 @@ func positionZones(value ggui.Binding[string]) ggui.Widget {
 			return widget.Box().Size(d, d).Radius(d/2).Border(1, color.RGBA{A: 0x70}).
 				Fill(pick[color.Color](on, skin.AccentBright, color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xb0}))
 		})
-		b := ui.ButtonOf(widget.Center(dot), func() { value.Set(pos) }).Ghost().Pad(0).Radius(4).
+		b := ui.ButtonWith(widget.Center(dot), func() { value.Set(pos) }).Ghost().Pad(0).Radius(4).
 			Name(T(backdropPositionLabels[pos]))
 		z[i] = ui.Tooltip(b, T(backdropPositionLabels[pos]))
 	}

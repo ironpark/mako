@@ -540,7 +540,7 @@ func tappableWhen(w ggui.Widget, n *protocol.UiNode, active bool, tap func()) gg
 	if !active {
 		return w
 	}
-	return ui.ButtonOf(w, tap).Ghost().Pad(2, 4).Radius(6).Name(cmpTone(n.GetText(), n.GetPlaceholder()))
+	return ui.ButtonWith(w, tap).Ghost().Pad(2, 4).Radius(6).Name(cmpTone(n.GetText(), n.GetPlaceholder()))
 }
 
 // CmpTone returns a if non-empty, otherwise b.
@@ -930,9 +930,9 @@ func (v *treeView) buttonNode(n *protocol.UiNode, tap func(), bare, fullWidth bo
 				iconSz, pad, rad = 16.0, 8.0, 8.0
 			}
 			iconCol := toneColor(cmpTone(tone, "muted"))
-			b = ui.ButtonOf(pluginIcon(iconName).Size(iconSz).Color(iconCol), tap).Pad(pad).Radius(rad)
+			b = ui.ButtonWith(pluginIcon(iconName).Size(iconSz).Color(iconCol), tap).Pad(pad).Radius(rad)
 		} else {
-			b = ui.ButtonOf(widget.Box(), tap).Icon(pluginIcon(iconName))
+			b = ui.ButtonWith(widget.Box(), tap).Icon(pluginIcon(iconName))
 			switch size {
 			case "small":
 				b = b.Size(ui.ButtonIconSmall)
@@ -1011,7 +1011,7 @@ func (v *treeView) buttonNode(n *protocol.UiNode, tap func(), bare, fullWidth bo
 		if leftAlign && !allMono {
 			content = &leftFill{child: content}
 		}
-		b = ui.ButtonOf(content, tap)
+		b = ui.ButtonWith(content, tap)
 		switch size {
 		case "small":
 			b = b.Size(ui.ButtonSmall)
@@ -1115,7 +1115,7 @@ func (v *treeView) menuNode(n *protocol.UiNode, bare bool) ggui.Widget {
 
 	ph := n.GetPlaceholder()
 	name := cmpTone(text, cmpTone(ph, cmpTone(iconName, T("Menu"))))
-	menu := ui.MenuOf(face, items...).Disabled(n.GetDisabled() || bare).Name(name)
+	menu := ui.MenuWith(face, items...).Disabled(n.GetDisabled() || bare).Name(name)
 	var out ggui.Widget
 	switch {
 	case n.GetVariant() == "outline":
@@ -1141,7 +1141,7 @@ func (v *treeView) buildMenuItems(children []*protocol.UiNode, contextArg string
 		}
 		switch c.GetKind() {
 		case "divider":
-			out = append(out, ui.MenuDivider())
+			out = append(out, ui.MenuSeparator())
 		case "menu":
 			if depth >= 2 {
 				continue
@@ -1449,7 +1449,7 @@ func (v *treeView) collapsibleNode(n *protocol.UiNode, bare bool) ggui.Widget {
 	}
 	// Keyed by its node, the section folds on across the plugin's update
 	// that follows the click and draws it anew, wherever the update puts it.
-	cw := ui.CollapsibleOf(open, trigger, body).Key(v.block + "\x00" + v.scope + "\x00" + id).Disabled(n.GetDisabled())
+	cw := ui.CollapsibleWith(open, trigger, body).Key(v.block + "\x00" + v.scope + "\x00" + id).Disabled(n.GetDisabled())
 	cw.SetName(n.GetText())
 	return v.maybeDragDrop(cw, n, bare)
 }
@@ -1527,7 +1527,7 @@ func (v *treeView) treeItemNode(n *protocol.UiNode, depth int, bare bool) ggui.W
 				chev = "chevron-down"
 				chevName = Tf("Collapse %s", n.GetText())
 			}
-			cells = append(cells, ui.ButtonOf(icon(chev).Size(12).Color(skin.Muted), toggle).
+			cells = append(cells, ui.ButtonWith(icon(chev).Size(12).Color(skin.Muted), toggle).
 				Ghost().Pad(2).Radius(4).Disabled(n.GetDisabled()).Name(chevName))
 		} else {
 			cells = append(cells, widget.Box().Width(16))
@@ -1597,10 +1597,10 @@ func (v *treeView) treeItemNode(n *protocol.UiNode, depth int, bare bool) ggui.W
 		var rowContent ggui.Widget = widget.Expanded(widget.Padding(body, 4, 6))
 		switch {
 		case !bare && n.GetTap() && !n.GetDisabled():
-			rowContent = widget.Expanded(ui.ButtonOf(body, func() { v.send(id, protocol.UiTap, "") }).
+			rowContent = widget.Expanded(ui.ButtonWith(body, func() { v.send(id, protocol.UiTap, "") }).
 				Ghost().Pad(4, 6).Radius(6).Name(n.GetText()))
 		case expandable && !n.GetDisabled():
-			rowContent = widget.Expanded(ui.ButtonOf(body, toggle).
+			rowContent = widget.Expanded(ui.ButtonWith(body, toggle).
 				Ghost().Pad(4, 6).Radius(6).Name(n.GetText()))
 		}
 		cells = append(cells, rowContent)
@@ -2041,7 +2041,7 @@ func (v *treeView) tableNode(n *protocol.UiNode, bare bool) ggui.Widget {
 			}
 			if sortable && label != "" {
 				colName := label
-				hdr = ui.ButtonOf(hdr, func() { v.send(tableID, protocol.UiChange, colName) }).
+				hdr = ui.ButtonWith(hdr, func() { v.send(tableID, protocol.UiChange, colName) }).
 					Ghost().Pad(2, 4).Radius(4).Name(Tf("Sort by %s", colName))
 			}
 			cols[i] = widget.Flex(widget.Align(hdr).At(0, 0.5), weights[i])
@@ -2066,7 +2066,7 @@ func (v *treeView) tableNode(n *protocol.UiNode, bare bool) ggui.Widget {
 			var wrapped ggui.Widget
 			if c.GetTap() {
 				id := c.GetId()
-				btn := ui.ButtonOf(rowW, func() { v.send(id, protocol.UiTap, "") }).Ghost().Pad(rowPadV, rowPadH).Radius(0).Name(strings.Join(texts(c), " "))
+				btn := ui.ButtonWith(rowW, func() { v.send(id, protocol.UiTap, "") }).Ghost().Pad(rowPadV, rowPadH).Radius(0).Name(strings.Join(texts(c), " "))
 				if striped && i%2 == 1 {
 					wrapped = widget.Box(btn).Fill(skin.Surface1)
 				} else {
@@ -2242,10 +2242,10 @@ func tapRow(n *protocol.UiNode, w ggui.Widget, name string, tap func()) ggui.Wid
 	switch {
 	case n.GetKind() == "card" && (n.GetVariant() == "dashed" || n.GetVariant() == "outline"):
 		// The frame is the card's: the whole of it answers, without an inset of its own.
-		return ui.ButtonOf(w, tap).Ghost().Pad(0).Radius(6).Name(name)
+		return ui.ButtonWith(w, tap).Ghost().Pad(0).Radius(6).Name(name)
 	case n.GetSize() == "small":
 		// A row of a close-set list, as a list of files is.
-		return widget.Box(ui.ButtonOf(w, tap).Ghost().Pad(3, 8).Radius(6).Name(name)).Pad(1, 6)
+		return widget.Box(ui.ButtonWith(w, tap).Ghost().Pad(3, 8).Radius(6).Name(name)).Pad(1, 6)
 	}
 	return listRow(w, name, tap)
 }

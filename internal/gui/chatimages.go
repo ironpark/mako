@@ -102,7 +102,7 @@ func attachmentStrip(m *model, id string, state *chatState) ggui.Widget {
 		node := ggui.Untrack(func() string { s, _ := m.session(id); return s.GetNodeId() })
 		items := make([]ggui.Widget, len(paths))
 		for i, p := range paths {
-			remove := ui.ButtonOf(icon("x").Size(11).Color(skin.Muted), func() { m.detachFrom(id, p) }).
+			remove := ui.ButtonWith(icon("x").Size(11).Color(skin.Muted), func() { m.detachFrom(id, p) }).
 				Ghost().Pad(2).Radius(4).Name(Tf("Remove %s", baseName(p)))
 			var item ggui.Widget
 			if isImage(p) {

@@ -93,8 +93,8 @@ func compactSection(m *model) ggui.Widget {
 					set(next)
 				}
 			}
-			up := ui.ButtonOf(icon("arrow-up").Size(14), move(-1)).Ghost().Name(T("Move up")).Disabled(i == 0)
-			down := ui.ButtonOf(icon("arrow-down").Size(14), move(1)).Ghost().Name(T("Move down")).Disabled(i == len(pages)-1)
+			up := ui.ButtonWith(icon("arrow-up").Size(14), move(-1)).Ghost().Name(T("Move up")).Disabled(i == 0)
+			down := ui.ButtonWith(icon("arrow-down").Size(14), move(1)).Ghost().Name(T("Move down")).Disabled(i == len(pages)-1)
 			hide := ui.Button(T("Hide"), func() { set(slices.Delete(slices.Clone(pages), i, i+1)) }).Outline().Disabled(len(pages) == 1)
 			rows = append(rows, widget.Box(widget.Row(
 				muted(widget.Text(strconv.Itoa(i+1)).Size(12).Font(ggui.DefaultMonoFont())),

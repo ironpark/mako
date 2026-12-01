@@ -249,7 +249,7 @@ func searchResults(m *model, v searchView) ggui.Widget {
 			widget.Box(widget.Text(fmt.Sprint(match.GetLine())).Style(mono).Color(skin.ExtraMuted).NoWrap()).Width(36),
 			widget.Expanded(markQuery(text, v.Query, fold, mono)),
 		).Gap(4)
-		rows = append(rows, ui.ButtonOf(row, func() { m.SearchOpen.Set(false); m.openFileAt(it, int(line)) }).Ghost().Pad(2, 12, 2, 18).Radius(0).
+		rows = append(rows, ui.ButtonWith(row, func() { m.SearchOpen.Set(false); m.openFileAt(it, int(line)) }).Ghost().Pad(2, 12, 2, 18).Radius(0).
 			Name(fmt.Sprintf("%s:%d", match.GetPath(), match.GetLine())))
 	}
 	note := Tf("%d results in %d files", len(v.Result.GetMatches()), files)

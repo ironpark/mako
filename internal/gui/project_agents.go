@@ -112,7 +112,7 @@ func projectAgentsPanelBody(m *model, withHeader bool) ggui.Widget {
 	root := ggui.Derived(m.filesRoot)
 	pollWhileShown(m, root, agentsTab, 2*time.Second, m.loadProjectAgents, nil)
 	// The chosen session itself heads its project's agents.
-	agents := ggui.Key(root, func(r fileRoot) ggui.Widget {
+	agents := ggui.Keyed(root, func(r fileRoot) ggui.Widget {
 		if r.Path == "" {
 			return widget.Box(muted(widget.Text(T("Open a session to monitor its project agents.")).Size(13))).Pad(16)
 		}
@@ -136,7 +136,7 @@ func sessionCard(m *model) ggui.Widget {
 		open := more.Get()
 		status, tint := projectAgentStatus(s)
 		chevron := pick(open, "chevron-down", "chevron-right")
-		head := ui.ButtonOf(widget.Row(
+		head := ui.ButtonWith(widget.Row(
 			agentGlyph(s.GetAgent(), skin.Muted).Size(14),
 			widget.Expanded(widget.Text(projectAgentName(s)).Size(13).Weight(ggui.WeightMedium).NoWrap().Ellipsis()),
 			dot(tint),
@@ -411,13 +411,13 @@ func projectAgentRow(m *model, a *protocol.ProjectAgent, depth int, selected str
 			widget.Text(fmt.Sprint(n)).Size(10.5).Color(skin.DotWaiting)).Gap(2).Align(widget.AlignCenter))
 	}
 	line = append(line, dot(tint))
-	button := ui.ButtonOf(widget.Row(line...).Gap(9).Align(widget.AlignCenter),
+	button := ui.ButtonWith(widget.Row(line...).Gap(9).Align(widget.AlignCenter),
 		func() { filter.Set(pick(selected == s.GetId(), "", s.GetId())) }).Ghost().Pad(6, 8).Radius(8).Name(Tf("Filter messages for %s", name))
 	var content ggui.Widget = ui.Tooltip(button, strings.Join(about, " · "))
 	if selected == s.GetId() {
 		content = widget.Box(content).Radius(8).Fill(skin.Surface2)
 	}
-	open := ui.Tooltip(ui.ButtonOf(icon("chevron-right").Size(13), func() { m.openProjectAgent(s) }).Ghost().Pad(4).Radius(5).Name(Tf("Open session %s", name)), Tf("Open session %s", name))
+	open := ui.Tooltip(ui.ButtonWith(icon("chevron-right").Size(13), func() { m.openProjectAgent(s) }).Ghost().Pad(4).Radius(5).Name(Tf("Open session %s", name)), Tf("Open session %s", name))
 	return widget.Box(widget.Row(widget.Expanded(content), open).Gap(2).Align(widget.AlignCenter)).Pad(0, 6, 0, 6+float64(min(depth, 4))*14)
 }
 
@@ -487,7 +487,7 @@ func projectAgentMessage(msg *protocol.AgentMessage, byID map[string]*protocol.P
 		}
 		meta = append(meta, widget.Text(protocol.TimeOf(msg.GetCreatedAt()).Local().Format("15:04")).Size(10).Color(skin.ExtraMuted).NoWrap())
 		if long {
-			meta = append(meta, ui.ButtonOf(icon(pick(open, "chevron-up", "chevron-down")).Size(11).Color(skin.Muted),
+			meta = append(meta, ui.ButtonWith(icon(pick(open, "chevron-up", "chevron-down")).Size(11).Color(skin.Muted),
 				func() { expanded.Set(pick(open, uint64(0), msg.GetId())) }).Ghost().Pad(1).Radius(4).Name(Tf("Toggle message %d", msg.GetId())))
 		}
 		text := widget.Text(msg.GetText()).Size(12).Color(skin.Fg).Selectable()

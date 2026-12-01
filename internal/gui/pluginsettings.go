@@ -509,7 +509,7 @@ func pluginScopedSettingsSection(m *model, id string, settings []*protocol.Plugi
 		selector := row(
 			T("Settings scope"),
 			T("Edit global defaults or override settings for a specific space or project."),
-			ui.MenuOf(face, items...).Name(Tf("Settings scope: %s", currentLabel)),
+			ui.MenuWith(face, items...).Name(Tf("Settings scope: %s", currentLabel)),
 		)
 		children := make([]ggui.Widget, 0, 1+2*len(settings))
 		children = append(children, selector)

@@ -274,7 +274,7 @@ func pickerSidebar(m *model) ggui.Widget {
 			for _, pl := range list {
 				lead := icon(pl.Icon).Size(14).Color(skin.Muted)
 				var row ggui.Widget = widget.Row(lead, widget.Expanded(widget.Text(pl.Name).Size(12.5).NoWrap().Ellipsis())).Gap(8)
-				btn := ui.ButtonOf(row, func() { p.goTo(pl.Path) }).Ghost().Pad(5, 10).Radius(6).Name(pl.Path)
+				btn := ui.ButtonWith(row, func() { p.goTo(pl.Path) }).Ghost().Pad(5, 10).Radius(6).Name(pl.Path)
 				if pl.Path == cur {
 					rows = append(rows, widget.Box(btn).Fill(skin.Surface3).Radius(6))
 					continue
@@ -371,7 +371,7 @@ func pickerFooter(m *model) ggui.Widget {
 		left,
 		widget.Spacer(),
 		ui.Button(T("Cancel"), func() { m.closePicker("") }).Outline(),
-		ui.ButtonOf(widget.TextOf(ggui.Map(chosen, func(name string) string { return Tf("Choose %s", name) })).Size(13).NoWrap(),
+		ui.ButtonWith(widget.TextOf(ggui.Map(chosen, func(name string) string { return Tf("Choose %s", name) })).Size(13).NoWrap(),
 			func() { m.closePicker(ggui.Untrack(p.picked)) }).Name(T("Choose")),
 	).Gap(8)
 }

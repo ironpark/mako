@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
@@ -86,7 +86,7 @@ var (
 )
 
 func settingsPage(m *model) ggui.Widget {
-	content := ggui.Key(m.Section, func(id string) ggui.Widget {
+	content := ggui.Keyed(m.Section, func(id string) ggui.Widget {
 		return widget.Scroll(widget.Align(widget.Box(widget.Padding(settingsContent(m, id), 32, 40)).MaxWidth(settingsMaxWidth)).Top()).
 			Bar(skin.Surface3)
 	})
@@ -98,7 +98,7 @@ func settingsPage(m *model) ggui.Widget {
 }
 
 func settingsSidebar(m *model) ggui.Widget {
-	back := ui.ButtonOf(widget.Row(icon("arrow-left").Size(16), widget.Text(T("Back to sessions")).Size(13)).Gap(10),
+	back := ui.ButtonWith(widget.Row(icon("arrow-left").Size(16), widget.Text(T("Back to sessions")).Size(13)).Gap(10),
 		func() { m.Page.Set("workspace") }).Ghost().Pad(7, 10).Radius(7).Name(T("Back to sessions"))
 	header := titlebar(m, widget.Box(widget.Row(titlebarGap(m.titlebarRoom(), 8), back)).Pad(8, 8, 8, 0).Height(headerHeight))
 
@@ -170,7 +170,7 @@ func settingsNavItem(m *model, s settingsSection, current string) ggui.Widget {
 	}
 	// The row runs the button's width, so its label stays at the
 	// start, as the chosen one's does, rather than centred in it.
-	item := ui.ButtonOf(widget.Row(
+	item := ui.ButtonWith(widget.Row(
 		iconColored(s.icon, fg).Size(15),
 		widget.Text(T(s.label)).Size(13).Color(fg),
 		widget.Spacer(),
@@ -267,14 +267,14 @@ func stackedRow(title, hint string, control ggui.Widget) ggui.Widget {
 
 // browseButton is a Browse… button that sets b to what pick chooses in the
 // platform's dialog, unless the dialog is cancelled.
-func browseButton(b ggui.Binding[string], pick func(runtime.Dialogs) (string, error)) *ui.ButtonWidget {
+func browseButton(b ggui.Binding[string], pick func(platform.Dialogs) (string, error)) *ui.ButtonWidget {
 	return ui.Button(T("Browse…"), func() { browseInto(b.Set, pick) }).Outline()
 }
 
 // browseInto gives set what pick chooses in the host's dialogs, unless it
 // is nothing.
-func browseInto(set func(string), pick func(runtime.Dialogs) (string, error)) {
-	dialogs := ggui.UseHost().Dialogs()
+func browseInto(set func(string), pick func(platform.Dialogs) (string, error)) {
+	dialogs := ggui.CurrentHost().Dialogs()
 	ggui.Async(func() (string, error) { return pick(dialogs) }, func(v string, err error) {
 		if err == nil && v != "" {
 			set(v)
@@ -291,8 +291,8 @@ func prefField[T any](m *model, f func(*prefs) *T) ggui.Binding[T] {
 func generalSettings(m *model) ggui.Widget {
 	agent := prefField(m, func(p *prefs) *string { return &p.DefaultAgent })
 	project := prefField(m, func(p *prefs) *string { return &p.DefaultProject })
-	browse := browseButton(project, func(d runtime.Dialogs) (string, error) {
-		return d.PickFolder(runtime.FileDialog{Title: T("Default working directory"), Directory: ggui.Peek(project)})
+	browse := browseButton(project, func(d platform.Dialogs) (string, error) {
+		return d.PickFolder(platform.FileDialog{Title: T("Default working directory"), Directory: ggui.Peek(project)})
 	})
 	daemon := prefField(m, func(p *prefs) *string { return &p.Daemon })
 	status := ggui.View(m.Conn, func(c connState) ggui.Widget {
@@ -404,8 +404,8 @@ func projectDirsSection(m *model) ggui.Widget {
 		if cur := ggui.Peek(m.ProjectDirs); len(cur) > 0 {
 			start = cur[0]
 		}
-		browseInto(addPath, func(d runtime.Dialogs) (string, error) {
-			return d.PickFolder(runtime.FileDialog{Title: T("Default project locations"), Directory: start})
+		browseInto(addPath, func(d platform.Dialogs) (string, error) {
+			return d.PickFolder(platform.FileDialog{Title: T("Default project locations"), Directory: start})
 		})
 	}).Outline()
 

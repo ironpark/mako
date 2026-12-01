@@ -256,7 +256,7 @@ func accountUsageButton(m *model) ggui.Widget {
 		if summary := compactAccountUsageSummary(data, now); summary != "" {
 			tip += "\n" + summary
 		}
-		btn := ui.ButtonOf(icon("radar").Color(c), m.openAccountUsage).Ghost().Pad(6).Radius(6).Name(T("Account usage & quotas"))
+		btn := ui.ButtonWith(icon("radar").Color(c), m.openAccountUsage).Ghost().Pad(6).Radius(6).Name(T("Account usage & quotas"))
 		return ui.Tooltip(btn, tip)
 	})
 }
@@ -362,7 +362,7 @@ func accountUsageDialog(m *model) ggui.Widget {
 		}
 		topBar := widget.Row(
 			widget.Expanded(muted(widget.Text(T("Session-independent quota across installed agents.")).Size(12.5))),
-			ui.ButtonOf(widget.Row(refreshIcon, widget.Text(T("Refresh")).Size(12.5)).Gap(6).Align(widget.AlignCenter), func() {
+			ui.ButtonWith(widget.Row(refreshIcon, widget.Text(T("Refresh")).Size(12.5)).Gap(6).Align(widget.AlignCenter), func() {
 				m.loadAccountUsage(true)
 			}).Ghost().Pad(4, 8).Radius(6).Disabled(loading).Name(T("Refresh")),
 		).Gap(8).Align(widget.AlignCenter)

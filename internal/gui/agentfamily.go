@@ -231,7 +231,7 @@ func agentLane(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 				label,
 				&activityDot{state: m.dotFor(sid), quiet: true},
 			).Gap(6).Align(widget.AlignCenter)
-			chip := ui.ButtonOf(face, func() { m.focusGroup(id); m.showTab(sid) }).Ghost().Pad(4, 9).Radius(7).
+			chip := ui.ButtonWith(face, func() { m.focusGroup(id); m.showTab(sid) }).Ghost().Pad(4, 9).Radius(7).
 				Name(title)
 			var w ggui.Widget = chip
 			if on {

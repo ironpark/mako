@@ -808,7 +808,7 @@ func launchCompareMenu(m *model, l *launchState, where ggui.Readable[launchWhere
 				ui.MenuItem(T("Clear comparison"), func() {
 					l.Form.Update(func(cur newSession) newSession { cur.RaceTargets = nil; return cur })
 				}),
-				ui.MenuDivider(),
+				ui.MenuSeparator(),
 			)
 		}
 		for _, c := range candidates {
@@ -847,7 +847,7 @@ func raceButtonFor(m *model, owner string) ggui.Widget {
 			return widget.Box()
 		}
 		tip := Tf("Compare agent races (%d)", len(groups))
-		btn := ui.ButtonOf(icon("columns-2").Color(skin.AccentBright), func() { m.openRaceDialogIn(owner) }).Ghost().Pad(6).Radius(6).Name(T("Compare agent races"))
+		btn := ui.ButtonWith(icon("columns-2").Color(skin.AccentBright), func() { m.openRaceDialogIn(owner) }).Ghost().Pad(6).Radius(6).Name(T("Compare agent races"))
 		return ui.Tooltip(btn, tip)
 	})
 }
@@ -1008,7 +1008,7 @@ func raceDialogFor(m *model, owner string) ggui.Widget {
 						cardRows = append(cardRows, widget.Box(row).Pad(2, 4))
 						continue
 					}
-					cardRows = append(cardRows, ui.ButtonOf(row, func() {
+					cardRows = append(cardRows, ui.ButtonWith(row, func() {
 						open.Set(false)
 						wt := cmp.Or(s.GetWorktree(), e.Worktree)
 						from := diffTab{Root: fileRoot{Node: s.GetNodeId(), Path: s.GetProject()}, Repo: s.GetProject(), Base: wt.GetBase()}

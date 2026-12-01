@@ -18,7 +18,7 @@ type drawer struct {
 	width    ggui.Readable[float64]
 	right    bool // on the window's right edge, sliding in from it; at the bottom, for a vertical one
 	vertical bool
-	shown    *ggui.Tweened[float64]
+	shown    *ggui.TweenValue[float64]
 
 	full, w float64 // the width, and the share of it shown, as last laid out
 }

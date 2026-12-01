@@ -65,7 +65,7 @@ func chatInput(m *model, id string, state *chatState) ggui.Widget {
 		}
 		return request
 	})
-	return ggui.Key(prompt, func(request string) ggui.Widget {
+	return ggui.Keyed(prompt, func(request string) ggui.Widget {
 		if strings.HasPrefix(request, keyedPrefix) {
 			if call := pendingQuestionCall(ggui.Peek(state.result).Chat.GetMessages()); call != nil {
 				if qs := call.GetQuestions(); len(qs) > 0 {

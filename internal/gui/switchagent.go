@@ -402,7 +402,7 @@ func agentSwitchMenu(m *model, id, agentName, profile string) ggui.Widget {
 		items = append(items, ui.MenuItem(targetLabel(tgt), func() { m.askSwitchAgent(id, tgt) }).Checked(tgt == curTarget))
 	}
 	if len(items) > 0 {
-		items = append(items, ui.MenuDivider())
+		items = append(items, ui.MenuSeparator())
 	}
 	items = append(items, ui.MenuItem(T("Switch agent with options…"), func() { m.askSwitchAgent(id, "") }))
 
@@ -412,7 +412,7 @@ func agentSwitchMenu(m *model, id, agentName, profile string) ggui.Widget {
 		icon("chevron-down").Size(12).Color(skin.Muted),
 	).Gap(5).Align(widget.AlignCenter)).Pad(4, 6)
 	return ui.Tooltip(
-		composerMenuTrigger(ui.MenuOf(chip, items...).Name(T("Switch agent"))),
+		composerMenuTrigger(ui.MenuWith(chip, items...).Name(T("Switch agent"))),
 		T("Switch active agent mid-session with context handoff (/switch)"),
 	)
 }
@@ -514,7 +514,7 @@ func switchAgentDialogIn(m *model, windowID string) ggui.Widget {
 
 		var switchBtn ggui.Widget
 		if switching {
-			switchBtn = ui.ButtonOf(
+			switchBtn = ui.ButtonWith(
 				widget.Row(ui.Spinner().Size(13), widget.Text(T("Switching…")).NoWrap()).Gap(6).Align(widget.AlignCenter),
 				func() {},
 			).Disabled(true)

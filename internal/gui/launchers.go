@@ -73,16 +73,16 @@ func quickLaunchers(m *model, nodeID, project string, targets []string, before f
 		}
 		glyph := agentGlyph(l.Agent, skin.Muted)
 		if len(l.Profiles) == 0 {
-			buttons = append(buttons, ui.Tooltip(ui.ButtonOf(glyph, start(l.Agent)).Ghost().Pad(6).Radius(6).Name(label), label))
+			buttons = append(buttons, ui.Tooltip(ui.ButtonWith(glyph, start(l.Agent)).Ghost().Pad(6).Radius(6).Name(label), label))
 			continue
 		}
-		items := []ggui.Widget{ui.MenuItem(l.Agent, start(l.Agent)), ui.MenuDivider()}
+		items := []ggui.Widget{ui.MenuItem(l.Agent, start(l.Agent)), ui.MenuSeparator()}
 		for _, p := range l.Profiles {
 			target := agentspec.Target(l.Agent, p)
 			items = append(items, ui.MenuItem(targetLabel(target), start(target)))
 		}
 		face := widget.Row(glyph, icon("chevron-down").Size(10)).Gap(1)
-		menu := ui.MenuOf(widget.Box(face).Pad(6, 3, 6, 6), items...).Width(180).Name(label)
+		menu := ui.MenuWith(widget.Box(face).Pad(6, 3, 6, 6), items...).Width(180).Name(label)
 		menus = append(menus, menu)
 		// The face pads itself, so the trigger sits level with the buttons.
 		buttons = append(buttons, ui.Tooltip(iconMenu(menu, 0), label))

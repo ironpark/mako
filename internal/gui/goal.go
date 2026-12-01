@@ -37,14 +37,14 @@ func goalBanner(m *model, id string) ggui.Widget {
 		}
 		if g.GetCanEdit() {
 			items = append(items, ui.Tooltip(
-				ui.ButtonOf(icon("pencil").Size(13).Color(skin.Muted), func() { m.askEditGoal(id) }).
+				ui.ButtonWith(icon("pencil").Size(13).Color(skin.Muted), func() { m.askEditGoal(id) }).
 					Ghost().Pad(4).Radius(6).Name(T("Edit goal")),
 				T("Edit goal"),
 			))
 		}
 		if g.GetCanClear() {
 			items = append(items, ui.Tooltip(
-				ui.ButtonOf(icon("x").Size(13).Color(skin.Muted), func() { m.clearGoal(id) }).
+				ui.ButtonWith(icon("x").Size(13).Color(skin.Muted), func() { m.clearGoal(id) }).
 					Ghost().Pad(4).Radius(6).Name(T("Clear goal")),
 				T("Clear goal"),
 			))

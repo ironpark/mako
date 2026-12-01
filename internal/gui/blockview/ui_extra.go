@@ -91,7 +91,7 @@ func (v *treeView) inputNode(n *protocol.UiNode) ggui.Widget {
 			if cur == "" {
 				return widget.Box()
 			}
-			return ui.Tooltip(ui.ButtonOf(icon("x").Size(13).Color(skin.Muted), func() {
+			return ui.Tooltip(ui.ButtonWith(icon("x").Size(13).Color(skin.Muted), func() {
 				field.Set("")
 				if n.GetChange() {
 					v.send(id, protocol.UiChange, "")
@@ -162,7 +162,7 @@ func (v *treeView) tabsNode(n *protocol.UiNode) ggui.Widget {
 				if on {
 					picked = i
 				}
-				btns = append(btns, ui.ButtonOf(lbl, onTap).Ghost().Pad(9, 8).Radius(4).Disabled(n.GetDisabled()).Name(o))
+				btns = append(btns, ui.ButtonWith(lbl, onTap).Ghost().Pad(9, 8).Radius(4).Disabled(n.GetDisabled()).Name(o))
 			case "pills":
 				b := ui.Button(o, onTap).Disabled(n.GetDisabled()).Radius(999).Name(o)
 				if on {
@@ -212,7 +212,7 @@ func (v *treeView) codeNode(n *protocol.UiNode) ggui.Widget {
 		glyph := pick(done, "check", "copy")
 		col := pick[color.Color](done, skin.DiffAdded, skin.Muted)
 		tip := pick(done, T("Copied"), T("Copy code"))
-		return ui.Tooltip(ui.ButtonOf(icon(glyph).Size(12).Color(col), func() {
+		return ui.Tooltip(ui.ButtonWith(icon(glyph).Size(12).Color(col), func() {
 			ggui.CurrentClipboard().Write(src)
 			copied.Set(true)
 		}).Ghost().Pad(4).Radius(5).Name(tip), tip)
@@ -314,7 +314,7 @@ func (v *treeView) diffNode(n *protocol.UiNode) ggui.Widget {
 
 		toggleBtn := func(glyph, tip string, on bool, onTap func()) ggui.Widget {
 			c := pick[color.Color](on, skin.Fg, skin.ExtraMuted)
-			return ui.Tooltip(ui.ButtonOf(icon(glyph).Size(13).Color(c), onTap).Ghost().Pad(4).Radius(5).Name(tip), tip)
+			return ui.Tooltip(ui.ButtonWith(icon(glyph).Size(13).Color(c), onTap).Ghost().Pad(4).Radius(5).Name(tip), tip)
 		}
 
 		title := n.GetText()
@@ -423,7 +423,7 @@ func (v *treeView) alertNode(n *protocol.UiNode, bare bool) ggui.Widget {
 	}
 	if !bare && n.GetChange() && !n.GetDisabled() {
 		id := n.GetId()
-		rowItems = append(rowItems, ui.Tooltip(ui.ButtonOf(icon("x").Size(13).Color(bodyFg), func() {
+		rowItems = append(rowItems, ui.Tooltip(ui.ButtonWith(icon("x").Size(13).Color(bodyFg), func() {
 			v.send(id, protocol.UiChange, "dismiss")
 		}).Ghost().Pad(4).Radius(5).Name(T("Dismiss")), T("Dismiss")))
 	}
@@ -507,7 +507,7 @@ func (v *treeView) statNode(n *protocol.UiNode, tap func(), isTap, bare bool) gg
 	content := widget.Column(rows...).Gap(4).Stretch()
 	card := widget.Box(content).Pad(10, 12).Radius(8).Fill(skin.Surface1).Border(1, skin.Border)
 	if isTap && !n.GetDisabled() {
-		return v.maybeDragDrop(ui.ButtonOf(card, tap).Ghost().Pad(0).Radius(8).Name(cmpTone(n.GetText(), n.GetValue())), n, bare)
+		return v.maybeDragDrop(ui.ButtonWith(card, tap).Ghost().Pad(0).Radius(8).Name(cmpTone(n.GetText(), n.GetValue())), n, bare)
 	}
 	return v.maybeDragDrop(card, n, bare)
 }

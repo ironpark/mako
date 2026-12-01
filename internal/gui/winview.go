@@ -15,7 +15,7 @@ import (
 // it changes. The default document draws the window as it was before
 // there was one: see internal/layoutdoc.
 func windowView(m *model) ggui.Widget {
-	return ggui.Key(m.WinDoc, func(d *layoutdoc.Doc) ggui.Widget {
+	return ggui.Keyed(m.WinDoc, func(d *layoutdoc.Doc) ggui.Widget {
 		v := &layoutDraw{m: m}
 		return v.node(d.Root, true)
 	})
@@ -240,7 +240,7 @@ func (v *layoutDraw) stack(n *layoutdoc.Node) ggui.Widget {
 	}).WithEqual(slices.Equal)
 	choose := func(i int) { st.active.Set(n.Children[i].Block) }
 	body := widget.Stack(
-		ggui.Key(shown, func(i int) ggui.Widget { return pages[i] }),
+		ggui.Keyed(shown, func(i int) ggui.Widget { return pages[i] }),
 		ggui.If(v.m.StackDragging, func() ggui.Widget { return newStackDropZones(v.m, n) }),
 	).Expand()
 	return widget.Box(widget.Column(

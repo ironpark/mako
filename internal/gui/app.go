@@ -77,8 +77,8 @@ func Run(cfg *config.Config, addr string) error {
 // setup wires the settings to what follows them: the theme, the saved file
 // and the daemon link. It runs under the app's (or a probe's) owner.
 func setup(m *model) {
-	m.window = ggui.UseWindow()
-	m.host = ggui.UseHost()
+	m.window = ggui.CurrentWindow()
+	m.host = ggui.CurrentHost()
 	// A click on a notification opens what it was about.
 	m.host.OnNotification(func(r ggui.NotificationResponse) {
 		if r.Action == "" {

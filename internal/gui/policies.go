@@ -295,7 +295,7 @@ func policySettings(m *model) ggui.Widget {
 						m.savePolicyRules(cur, nil)
 					}
 				}).Ghost().Pad(4, 8).Radius(6).Disabled(busy),
-				ui.Tooltip(ui.ButtonOf(icon("x"), func() {
+				ui.Tooltip(ui.ButtonWith(icon("x"), func() {
 					cur := policyRules(ggui.Peek(m.policies.Info))
 					if idx < len(cur) {
 						m.savePolicyRules(slices.Delete(cur, idx, idx+1), nil)

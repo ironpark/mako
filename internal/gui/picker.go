@@ -196,7 +196,7 @@ func (p *picker) row(i int, r pickRow) ggui.Widget {
 		line = append(line, icon("history").Size(14).Color(skin.ExtraMuted))
 	}
 	content := widget.Box(widget.Row(line...).Gap(10).Align(widget.AlignCenter)).Height(pickRowHeight).Pad(0, 10)
-	btn := ui.ButtonOf(content, func() { p.run(i) }).Ghost().Pad(0).Radius(6).Disabled(r.Disabled).Name(r.Label)
+	btn := ui.ButtonWith(content, func() { p.run(i) }).Ghost().Pad(0).Radius(6).Disabled(r.Disabled).Name(r.Label)
 	picked := ggui.Map(p.sel, func(s int) bool { return s == i })
 	return ggui.View(picked, func(on bool) ggui.Widget {
 		return widget.Box(btn).Fill(pick[color.Color](on, skin.Surface3, color.Transparent)).Radius(6)

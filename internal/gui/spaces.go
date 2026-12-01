@@ -287,7 +287,7 @@ func spaceSwitcher(m *model) ggui.Widget {
 			}
 			items = append(items, item)
 		}
-		items = append(items, ui.MenuDivider(),
+		items = append(items, ui.MenuSeparator(),
 			ui.MenuSub(T("Open in new window"), openSpaceWindowItems(m, p)...),
 			ui.MenuItem(T("Edit spaces…"), func() { m.openSettings("spaces") }))
 		parts := []ggui.Widget{
@@ -298,7 +298,7 @@ func spaceSwitcher(m *model) ggui.Widget {
 			parts = append([]ggui.Widget{widget.Box(spaceMark(sp)).Pad(0, 2, 0, 0)}, parts...)
 		}
 		title := widget.Row(parts...).Gap(4).Align(widget.AlignCenter)
-		return iconMenu(ui.MenuOf(title, items...).Name(T("Spaces")), 2)
+		return iconMenu(ui.MenuWith(title, items...).Name(T("Spaces")), 2)
 	})
 }
 
@@ -330,7 +330,7 @@ func spaceDots(m *model) ggui.Widget {
 		var dots []ggui.Widget
 		for j, name := range l.Names {
 			i := l.First + j
-			dots = append(dots, ui.ButtonOf(spaceDot(current, i, l.Colors[j]), func() { m.setSpace(i) }).Ghost().Pad(0).Radius(6).Name(name))
+			dots = append(dots, ui.ButtonWith(spaceDot(current, i, l.Colors[j]), func() { m.setSpace(i) }).Ghost().Pad(0).Radius(6).Name(name))
 		}
 		return widget.Row(dots...).Gap(2).Align(widget.AlignCenter)
 	})
@@ -573,7 +573,7 @@ func (l *swipeSlide) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // moving its projects to one, and a new space of the owner, which they
 // move to and which new projects of the owner go to.
 func ownerSpaceItems(m *model, o ownerSection, name string) []ggui.Widget {
-	items := []ggui.Widget{ui.MenuDivider()}
+	items := []ggui.Widget{ui.MenuSeparator()}
 	if to := moveItems(m, name, o.Groups...); len(to) > 0 {
 		items = append(items, ui.MenuSub(T("Move projects to space"), to...))
 	}
@@ -645,7 +645,7 @@ func defaultSpaceMenu(m *model) ggui.Widget {
 		}
 		sp, _ := set.spaceOf(at)
 		face := widget.Row(spaceMark(sp), widget.Text(spaceLabel(sp, at)).Size(13).NoWrap(), icon("chevron-down").Size(14).Color(skin.Muted)).Gap(8).Align(widget.AlignCenter)
-		return ui.MenuOf(face, items...).Name(T("Default space"))
+		return ui.MenuWith(face, items...).Name(T("Default space"))
 	})
 }
 
@@ -703,9 +703,9 @@ func spaceIndex(spaces []space, id string) int {
 func spaceCard(m *model, id string, owners ggui.Readable[[]string], sections ggui.Readable[[]spaceSection]) ggui.Widget {
 	name := spaceField(m, id, func(sp *space) *string { return &sp.Name })
 	grip := widget.ReorderHandle(widget.Box(widget.Center(ui.Icon(icons.Grip).Size(15).Color(skin.Muted))).Size(20, 30)).Name(T("Move space"))
-	openWin := ui.Tooltip(ui.ButtonOf(icon("external-link").Size(14), func() { m.openSpaceWindow(id) }).
+	openWin := ui.Tooltip(ui.ButtonWith(icon("external-link").Size(14), func() { m.openSpaceWindow(id) }).
 		Ghost().Pad(6).Radius(6).Name(T("Open in new window")), T("Open in new window"))
-	trash := ui.Tooltip(ui.ButtonOf(icon("trash-2").Size(14), func() { m.deleteSpace(spaceIndex(ggui.Peek(m.Spaces).Spaces, id)) }).
+	trash := ui.Tooltip(ui.ButtonWith(icon("trash-2").Size(14), func() { m.deleteSpace(spaceIndex(ggui.Peek(m.Spaces).Spaces, id)) }).
 		Ghost().Pad(6).Radius(6).Name(T("Delete space")), T("Delete space"))
 	status := ggui.Reactive(func() ggui.Widget {
 		set := m.spaces()
@@ -756,7 +756,7 @@ func spaceColorPicker(m *model, id string) ggui.Widget {
 			if on {
 				face = face.Border(1.5, skin.Fg)
 			}
-			return ui.ButtonOf(face, fn).Ghost().Pad(0).Radius(12).Name(label)
+			return ui.ButtonWith(face, fn).Ghost().Pad(0).Radius(12).Name(label)
 		}
 		w := []ggui.Widget{swatch(icon("circle-slash").Size(14).Color(skin.Muted), lookColorIndex(now) < 0, T("No colour"), set(""))}
 		for _, c := range lookColors {
@@ -775,7 +775,7 @@ func spaceColorPicker(m *model, id string) ggui.Widget {
 		}
 		return widget.Box(widget.Center(icon("palette").Size(15).Color(skin.Muted))).Size(18, 18)
 	})
-	picker := ui.PopoverOf(face, swatches).Name(T("Space colour")).Pad(10).Align(widget.PopupStart)
+	picker := ui.PopoverWith(face, swatches).Name(T("Space colour")).Pad(10).Align(widget.PopupStart)
 	picker.Trigger().Ghost().Pad(5).Radius(6)
 	return borderless(picker)
 }
@@ -891,20 +891,20 @@ func spaceChip(m *model, set spaceSet, i int, sec spaceSection, why sectionReaso
 	default:
 		reason = T("The default space")
 	}
-	items := []ggui.Widget{ui.MenuLabel(reason), ui.MenuDivider()}
+	items := []ggui.Widget{ui.MenuLabel(reason), ui.MenuSeparator()}
 	for j, to := range set.Spaces {
 		if j != i {
 			items = append(items, ui.MenuItem(Tf("Move to %s", spaceLabel(to, j+1)), func() { m.moveToSpace(to.ID, sec.Key) }).Icon(spaceMark(to)))
 		}
 	}
 	face := widget.Row(lookOf(set.Looks, sec.Key).glyph(13), widget.Text(sec.Name).Size(12.5).NoWrap().Ellipsis()).Gap(6).Align(widget.AlignCenter)
-	chip := ui.MenuOf(widget.Box(face).MaxWidth(220), items...).Name(sec.Name)
+	chip := ui.MenuWith(widget.Box(face).MaxWidth(220), items...).Name(sec.Name)
 	return widget.DragSource(chip, spaceDrag{Key: sec.Key, From: sp.ID})
 }
 
 // removableChip is a chip of label with a cross that runs remove.
 func removableChip(label, name string, remove func()) ggui.Widget {
-	return ui.ButtonOf(widget.Row(
+	return ui.ButtonWith(widget.Row(
 		widget.Text(label).Size(12.5).NoWrap(),
 		icon("x").Size(12).Color(skin.Muted),
 	).Gap(6).Align(widget.AlignCenter), remove).Outline().Name(name)
@@ -912,7 +912,7 @@ func removableChip(label, name string, remove func()) ggui.Widget {
 
 // addMenu is a button of label with a plus that opens items.
 func addMenu(label string, items []ggui.Widget) ggui.Widget {
-	return ui.MenuOf(widget.Row(icon("plus").Size(13), widget.Text(label).Size(12.5).NoWrap()).Gap(6).Align(widget.AlignCenter), items...).Name(label)
+	return ui.MenuWith(widget.Row(icon("plus").Size(13), widget.Text(label).Size(12.5).NoWrap()).Gap(6).Align(widget.AlignCenter), items...).Name(label)
 }
 
 // spaceField binds a field of the space of ID id, as prefField does a
@@ -949,7 +949,7 @@ func copySpacesMenu(m *model) ggui.Widget {
 		if len(items) == 0 {
 			return muted(widget.Text(T("No other node to copy from")).Size(12.5))
 		}
-		return ui.MenuOf(widget.Row(widget.Text(T("Choose a node")).Size(13), icon("chevron-down").Size(14).Color(skin.Muted)).Gap(8).Align(widget.AlignCenter),
+		return ui.MenuWith(widget.Row(widget.Text(T("Choose a node")).Size(13), icon("chevron-down").Size(14).Color(skin.Muted)).Gap(8).Align(widget.AlignCenter),
 			items...).Name(T("Copy from another node"))
 	})
 }

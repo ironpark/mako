@@ -415,7 +415,7 @@ func selectionBar(m *model, root fileRoot, path string, lines []*protocol.DiffLi
 		for i, s := range agents {
 			items[i] = ui.MenuItem(sessionTitle(s, ggui.Peek(m.Titles)[s.GetId()]), send(s.GetId()))
 		}
-		target = ui.MenuOf(widget.Text(T("Ask agent")), items...).Width(240).Name(T("Ask agent"))
+		target = ui.MenuWith(widget.Text(T("Ask agent")), items...).Width(240).Name(T("Ask agent"))
 	}
 	addToReview := func() {
 		s := ggui.Peek(sel)

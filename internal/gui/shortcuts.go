@@ -697,12 +697,12 @@ func (r *shortcutRecorder) Adopt(prev any) {
 	}
 }
 
-func (r *shortcutRecorder) Describe() ggui.Node {
+func (r *shortcutRecorder) Describe() ggui.SemanticsNode {
 	val := chordLabel(r.chord)
 	if r.isRecording() {
 		val = T("Press keys…")
 	}
-	return ggui.Node{
+	return ggui.SemanticsNode{
 		Role:     ggui.RoleButton,
 		Name:     r.SemanticName(),
 		Value:    val,

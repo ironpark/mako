@@ -9,7 +9,7 @@ import (
 	"unicode"
 
 	"github.com/ironpark/ggui"
-	ggruntime "github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -32,7 +32,7 @@ const composerRadius = 20
 
 // composerBar is the bar of session id's composer.
 func composerBar(m *model, id string, state *chatState, input *widget.TextInputWidget, disabled ggui.Readable[bool]) ggui.Widget {
-	attach := ui.Tooltip(ui.ButtonOf(icon("plus").Size(17).Color(skin.Muted), func() { m.attachFiles(id) }).
+	attach := ui.Tooltip(ui.ButtonWith(icon("plus").Size(17).Color(skin.Muted), func() { m.attachFiles(id) }).
 		Ghost().Pad(5).Radius(8).Name(T("Attach files")).BindDisabled(disabled), T("Attach files"))
 	usage := ggui.Map(state.result, func(v chatResult) *protocol.Usage { return v.Chat.GetUsage() }).WithEqual(protocol.Same)
 	// What the agent says it runs with, what it may be set to, and whether
@@ -130,7 +130,7 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 	if state.inTerminal != nil {
 		// The agent's terminal, here, for what only it takes: a dialog no
 		// card shows, a key the agent asks for.
-		row = append(row, ui.Tooltip(ui.ButtonOf(icon("square-terminal").Size(16).Color(skin.Muted), state.inTerminal).
+		row = append(row, ui.Tooltip(ui.ButtonWith(icon("square-terminal").Size(16).Color(skin.Muted), state.inTerminal).
 			Ghost().Pad(5).Radius(8).Name(T("Type in the terminal")).BindDisabled(disabled), T("Type in the terminal")))
 	}
 	row = append(row, button)
@@ -139,7 +139,7 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 
 // roundButton is the composer's main button: a light disc with glyph.
 func roundButton(glyph, name string, fn func(), disabled ggui.Readable[bool]) ggui.Widget {
-	return ui.ButtonOf(iconColored(glyph, uitheme.PrimaryFg).Size(16), fn).
+	return ui.ButtonWith(iconColored(glyph, uitheme.PrimaryFg).Size(16), fn).
 		Pad(7).Radius(16).Name(name).BindDisabled(disabled)
 }
 
@@ -183,9 +183,9 @@ func composerChip(glyph, label string, selectable bool) ggui.Widget {
 // attachFiles asks for files on this machine and attaches them to session
 // id's draft, sending them over first to a session on another node.
 func (m *model) attachFiles(id string) {
-	dialogs := ggui.UseHost().Dialogs()
+	dialogs := ggui.CurrentHost().Dialogs()
 	ggui.Async(func() ([]string, error) {
-		return dialogs.OpenFiles(ggruntime.FileDialog{Title: T("Attach files")})
+		return dialogs.OpenFiles(platform.FileDialog{Title: T("Attach files")})
 	}, func(paths []string, err error) {
 		if err == nil && len(paths) > 0 {
 			m.handOver(id, paths, func(paths []string) { m.attachTo(id, paths) })
@@ -270,7 +270,7 @@ func modeMenu(m *model, id, mode string, modes []string) ggui.Widget {
 			m.configureAgent(id, &protocol.ConfigureAgent{Mode: to})
 		}).Icon(icon(modeIcon(to)).Size(14)).Checked(to == mode)
 	}
-	menu := ui.MenuOf(permissionChip(mode, true), items...).Width(220).Name(T("Permission mode"))
+	menu := ui.MenuWith(permissionChip(mode, true), items...).Width(220).Name(T("Permission mode"))
 	return ui.Tooltip(composerMenuTrigger(menu), tip)
 }
 
@@ -306,12 +306,12 @@ func modelMenu(m *model, id, agentName, current, effort string, models []string,
 			m.configureAgent(id, &protocol.ConfigureAgent{Model: to})
 		}).Checked(modelMatches(current, to, catalog)))
 	}
-	items = append(items, ui.MenuDivider(), ui.MenuItem(T("The agent keeps these as your default"), nil).Disabled(true))
+	items = append(items, ui.MenuSeparator(), ui.MenuItem(T("The agent keeps these as your default"), nil).Disabled(true))
 	tip := current
 	if tip == "" {
 		tip = T("Model")
 	}
-	menu := ui.MenuOf(modelChipFor(agentName, current, effort, true, catalog), items...).Width(260).Name(T("Model"))
+	menu := ui.MenuWith(modelChipFor(agentName, current, effort, true, catalog), items...).Width(260).Name(T("Model"))
 	return ui.Tooltip(composerMenuTrigger(menu), tip)
 }
 
@@ -394,7 +394,7 @@ func effortMenu(m *model, id, current string, efforts []string) ggui.Widget {
 				txt = txt.Color(skin.Muted)
 			}
 			stop := i
-			cols = append(cols, ui.ButtonOf(txt, func() { commit(stop) }).
+			cols = append(cols, ui.ButtonWith(txt, func() { commit(stop) }).
 				Ghost().Pad(2, 3).Radius(6).Name(label))
 		}
 		return widget.Row(cols...).Align(widget.AlignCenter)
@@ -411,7 +411,7 @@ func effortMenu(m *model, id, current string, efforts []string) ggui.Widget {
 	if current != "" {
 		tip = Tf("%s effort", effortLabel(current))
 	}
-	pop := ui.PopoverOf(effortChip(current, true), body).
+	pop := ui.PopoverWith(effortChip(current, true), body).
 		Width(264).Pad(12).
 		Side(widget.PopupTop).
 		Align(widget.PopupStart).
@@ -471,7 +471,7 @@ func fastModeButton(m *model, id string, enabled, selectable bool, disabled ggui
 		glyphColor = skin.AccentBright
 		tip = T("Fast mode: on")
 	}
-	var btn ggui.Widget = ui.ButtonOf(icon("zap").Size(16).Color(glyphColor), func() {
+	var btn ggui.Widget = ui.ButtonWith(icon("zap").Size(16).Color(glyphColor), func() {
 		m.configureAgent(id, &protocol.ConfigureAgent{FastMode: proto.Bool(!enabled)})
 	}).Ghost().Pad(5).Radius(8).Name(T("Fast mode")).BindDisabled(disabled)
 	if enabled {

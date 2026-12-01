@@ -155,7 +155,7 @@ func (v *treeView) timelineNode(n *protocol.UiNode) ggui.Widget {
 		widget.Padding(
 			widget.Box(widget.Row(
 				ui.Tooltip(
-					ui.ButtonOf(widget.Text("+").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func() {
+					ui.ButtonWith(widget.Text("+").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func() {
 						st.syncIn()
 						st.zoom = clampFloat(st.zoom*1.5, timelineMinZoom, timelineMaxZoom)
 						st.syncOut()
@@ -164,7 +164,7 @@ func (v *treeView) timelineNode(n *protocol.UiNode) ggui.Widget {
 					T("Zoom in"),
 				),
 				ui.Tooltip(
-					ui.ButtonOf(widget.Text("−").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func() {
+					ui.ButtonWith(widget.Text("−").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func() {
 						st.syncIn()
 						st.zoom = clampFloat(st.zoom/1.5, timelineMinZoom, timelineMaxZoom)
 						st.syncOut()
@@ -173,7 +173,7 @@ func (v *treeView) timelineNode(n *protocol.UiNode) ggui.Widget {
 					T("Zoom out"),
 				),
 				ui.Tooltip(
-					ui.ButtonOf(icon("refresh-cw").Size(12).Color(skin.Muted), func() {
+					ui.ButtonWith(icon("refresh-cw").Size(12).Color(skin.Muted), func() {
 						st.syncIn()
 						st.zoom = timelineMinZoom
 						st.scrollX = 0
@@ -274,8 +274,8 @@ func (t *pluginTimelineWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Siz
 	return c.Constrain(ggui.Sz(w, h))
 }
 
-func (t *pluginTimelineWidget) Describe() ggui.Node {
-	return ggui.Node{
+func (t *pluginTimelineWidget) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{
 		Role:     ggui.RoleGroup,
 		Name:     t.name,
 		Disabled: t.IsInert(),
@@ -365,7 +365,7 @@ func (t *pluginTimelineWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 					lx := clampFloat(tx-tw*0.5, trackX+2, trackX+trackW-tw-2)
 					ly := r.Origin.Y + 8
 					rulerDst.DrawText(lbl, t.font, 10, ggui.Pt(lx, ly), t.colMuted)
-					rulerDst.Leaf(ggui.Rct(ggui.Pt(lx, ly), ggui.Sz(max(tw, 12), 14)), ggui.Node{
+					rulerDst.Leaf(ggui.Rct(ggui.Pt(lx, ly), ggui.Sz(max(tw, 12), 14)), ggui.SemanticsNode{
 						Role: ggui.RoleText,
 						Name: lbl,
 					})
@@ -379,7 +379,7 @@ func (t *pluginTimelineWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 					lx := r.Origin.X + (r.Size.W-tw)/2
 					ly := r.Origin.Y + timelineRulerH + (r.Size.H-timelineRulerH)/2 - 7
 					dst.DrawText(msg, t.font, 12, ggui.Pt(lx, ly), t.colMuted)
-					dst.Leaf(ggui.Rct(ggui.Pt(lx, ly), ggui.Sz(tw, 16)), ggui.Node{
+					dst.Leaf(ggui.Rct(ggui.Pt(lx, ly), ggui.Sz(tw, 16)), ggui.SemanticsNode{
 						Role: ggui.RoleText,
 						Name: msg,
 					})
@@ -409,7 +409,7 @@ func (t *pluginTimelineWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 					fitted := bodyDst.FitText(label, t.font, 11.5, max(gutterW-16, 16))
 					lRect := ggui.Rct(ggui.Pt(r.Origin.X+8, ly+(timelineLaneH-14)/2), ggui.Sz(max(gutterW-16, 16), 16))
 					bodyDst.DrawText(fitted, t.font, 11.5, lRect.Origin, t.colFg)
-					bodyDst.Leaf(lRect, ggui.Node{
+					bodyDst.Leaf(lRect, ggui.SemanticsNode{
 						Role: ggui.RoleText,
 						Name: label,
 					})
@@ -486,7 +486,7 @@ func (t *pluginTimelineWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 					}
 
 					t.hits = append(t.hits, timelineSpanHit{id: sp.GetId(), rect: clipped})
-					trackDst.Leaf(clipped, ggui.Node{
+					trackDst.Leaf(clipped, ggui.SemanticsNode{
 						Role:     ggui.RoleButton,
 						Name:     cmpTone(sp.GetLabel(), sp.GetId()),
 						Selected: isSel,

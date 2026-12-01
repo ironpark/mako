@@ -139,7 +139,7 @@ func sidebarPluginMenuIn(m *model, active *ggui.StateValue[string], sw *spaceWin
 			iconCol := pick[color.Color](selected, skin.AccentBright, skin.Muted)
 			textCol := pick[color.Color](selected, skin.Fg, skin.Muted)
 			weight := pick(selected, ggui.WeightSemibold, ggui.WeightMedium)
-			item := ui.ButtonOf(widget.Row(
+			item := ui.ButtonWith(widget.Row(
 				pluginIcon(p.Icon).Size(14).Color(iconCol),
 				widget.Expanded(widget.Text(p.Title).Size(13).Weight(weight).Color(textCol).NoWrap().Ellipsis()),
 			).Gap(9).Align(widget.AlignCenter), func() {
@@ -207,7 +207,7 @@ func pluginMainPageHeaderBar(m *model, pg sidebarPageDef, onClose func()) ggui.W
 		}
 	}
 	if len(items) > 0 {
-		items = append(items, ui.MenuDivider())
+		items = append(items, ui.MenuSeparator())
 	}
 	items = append(items, ui.MenuItem(T("Close view"), onClose))
 
@@ -220,7 +220,7 @@ func pluginMainPageHeaderBar(m *model, pg sidebarPageDef, onClose func()) ggui.W
 	if badge := provenanceBadge(m, blockOrigin{plugin: pg.PluginID}); badge != nil {
 		row = append(row, badge)
 	}
-	row = append(row, iconMenu(ui.MenuOf(icon("ellipsis"), items...).Name(T("View actions")), 6))
+	row = append(row, iconMenu(ui.MenuWith(icon("ellipsis"), items...).Name(T("View actions")), 6))
 	return widget.Row(row...).Gap(8).Align(widget.AlignCenter)
 }
 

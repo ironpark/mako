@@ -180,7 +180,7 @@ func placeRow(b *browser, p browserPlace, cur string) ggui.Widget {
 	if !here {
 		label = label.Color(skin.Muted)
 	}
-	row := ui.ButtonOf(widget.Row(glyph, widget.Expanded(widget.Align(label).Left())).Gap(8).Align(widget.AlignCenter),
+	row := ui.ButtonWith(widget.Row(glyph, widget.Expanded(widget.Align(label).Left())).Gap(8).Align(widget.AlignCenter),
 		func() { b.goTo(p.Path) }).Ghost().Pad(5, 8).Radius(6).Name(p.Name)
 	var w ggui.Widget = ui.Tooltip(row, prettyPath(p.Path))
 	if here {
@@ -202,7 +202,7 @@ func columnButton(b *browser, label string, by sortColumn, align float64) ggui.W
 				parts = append(parts, arrow)
 			}
 		}
-		btn := ui.ButtonOf(widget.Row(parts...).Gap(3).Align(widget.AlignCenter), func() {
+		btn := ui.ButtonWith(widget.Row(parts...).Gap(3).Align(widget.AlignCenter), func() {
 			b.Sort.Set(browserSort{By: by, Desc: s.By == by && !s.Desc})
 		}).Ghost().Pad(2, 0).Radius(4).Name(Tf("Sort by %s", label))
 		if align == 1 {
@@ -223,7 +223,7 @@ func filterField(b *browser) ggui.Widget {
 		return false
 	})
 	clear := ggui.If(ggui.Map(b.Query, func(q string) bool { return q != "" }), func() ggui.Widget {
-		return ui.ButtonOf(icon("x").Size(12), func() { b.Query.Set("") }).Ghost().Pad(2).Radius(4).Name(T("Clear filter"))
+		return ui.ButtonWith(icon("x").Size(12), func() { b.Query.Set("") }).Ghost().Pad(2).Radius(4).Name(T("Clear filter"))
 	})
 	return widget.Box(widget.Row(
 		icon("search").Size(13).Color(skin.Muted),

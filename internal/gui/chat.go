@@ -396,7 +396,7 @@ func hasCap(s *protocol.SessionInfo, c uint32) bool {
 // stay alive when chat is shown, so switching back has the current screen.
 // The switch between them is in the pane's tab bar; see viewSwitch.
 func sessionView(m *model, id string, group int) ggui.Widget {
-	return ggui.Key(ggui.Derived(func() bool { return m.chatOn(id) }), func(chat bool) ggui.Widget {
+	return ggui.Keyed(ggui.Derived(func() bool { return m.chatOn(id) }), func(chat bool) ggui.Widget {
 		if chat {
 			return chatView(m, id, group)
 		}
@@ -440,7 +440,7 @@ func glyphSwitch(mode ggui.Binding[bool], left, right, toRight, toLeft, tip stri
 		return widget.Box(widget.Center(g)).Size(viewSideWidth+viewToggleInset, viewSideHeight+2*viewToggleInset)
 	}
 	toggle := &viewToggle{right: mode, child: widget.Row(side(left, false), side(right, true))}
-	button := ui.ButtonOf(toggle, func() { mode.Set(!ggui.Untrack(mode.Get)) }).Variant(viewSideButton).Pad(0).
+	button := ui.ButtonWith(toggle, func() { mode.Set(!ggui.Untrack(mode.Get)) }).Variant(viewSideButton).Pad(0).
 		Radius((viewSideHeight + 2*viewToggleInset) / 2).
 		BindName(ggui.Map(mode, func(on bool) string { return pick(on, toLeft, toRight) }))
 	return ui.Tooltip(button, tip)
@@ -697,7 +697,7 @@ func toLatestButton(m *model, state *chatState, scroll *widget.ScrollController,
 		if !far {
 			return widget.Box()
 		}
-		btn := ui.ButtonOf(icon("arrow-down").Size(16).Color(skin.Fg), func() { m.toLatest(state, scroll) }).
+		btn := ui.ButtonWith(icon("arrow-down").Size(16).Color(skin.Fg), func() { m.toLatest(state, scroll) }).
 			Outline().Pad(8).Radius(18).Name(T("Latest"))
 		return widget.Padding(widget.Align(widget.Box(btn).Radius(18).Shadow(uitheme.Use().PanelShadow)).At(0.5, 1), 0, 0, 14, 0)
 	})
@@ -933,7 +933,7 @@ func toolRun(m *model, id string, state *chatState, t chatTurnItem, body ggui.Wi
 // foldHeader is the line a fold opens and closes from: a glyph, a title,
 // a muted detail, and a chevron that turns as it opens.
 func foldHeader(open ggui.Binding[bool], glyph, title ggui.Widget, detail, name string) ggui.Widget {
-	return ui.ButtonOf(widget.Row(
+	return ui.ButtonWith(widget.Row(
 		glyph,
 		title,
 		widget.Expanded(muted(widget.Text(detail).Size(12).NoWrap().Ellipsis())),
@@ -1009,7 +1009,7 @@ func chatTurn(m *model, id string, info *protocol.SessionInfo, msg *protocol.Cha
 
 func rewindButton(m *model, id string, info *protocol.SessionInfo, msg *protocol.ChatMessage, at turnRewind) ggui.Widget {
 	glyph := icon("undo-2").Size(13).Color(skin.Muted)
-	return ui.Tooltip(ui.ButtonOf(glyph, func() {
+	return ui.Tooltip(ui.ButtonWith(glyph, func() {
 		m.askRewindSession(id, info, msg, at)
 	}).Ghost().Pad(3).Radius(5).Name(T("Rewind from here")), T("Rewind from here"))
 }
@@ -1084,7 +1084,7 @@ func copyButton(m *model, text string) ggui.Widget {
 	copied := ggui.State(false)
 	return ggui.View(copied, func(done bool) ggui.Widget {
 		glyph := icon(pick(done, "check", "copy")).Size(13).Color(skin.Muted)
-		return ui.Tooltip(ui.ButtonOf(glyph, func() {
+		return ui.Tooltip(ui.ButtonWith(glyph, func() {
 			ggui.CurrentClipboard().Write(text)
 			copied.Set(true)
 			time.AfterFunc(1500*time.Millisecond, func() { m.post(func() { copied.Set(false) }) })

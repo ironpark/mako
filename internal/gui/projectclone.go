@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
@@ -339,8 +339,8 @@ func cloneProjectForm(m *model) ggui.Widget {
 		browseInto(func(dir string) {
 			cl.BaseDir.Set(dir)
 			cl.Err.Set("")
-		}, func(d runtime.Dialogs) (string, error) {
-			return d.PickFolder(runtime.FileDialog{Title: T("Save location"), Directory: ggui.Peek(cl.BaseDir)})
+		}, func(d platform.Dialogs) (string, error) {
+			return d.PickFolder(platform.FileDialog{Title: T("Save location"), Directory: ggui.Peek(cl.BaseDir)})
 		})
 	}).Outline()
 
@@ -375,7 +375,7 @@ func cloneProjectForm(m *model) ggui.Widget {
 			active := cur == dir || (cur != "" && filepath.Clean(fsutil.ExpandHome(cur)) == filepath.Clean(fsutil.ExpandHome(dir)))
 			borderCol := pick[color.Color](active, skin.BorderAccent, skin.Border)
 			fgCol := pick[color.Color](active, skin.AccentBright, skin.Muted)
-			chip := ui.ButtonOf(
+			chip := ui.ButtonWith(
 				widget.Row(
 					icon("folder").Size(12).Color(fgCol),
 					widget.Text(prettyPath(dir)).Size(11.5).Color(fgCol).NoWrap(),
@@ -442,7 +442,7 @@ func cloneProjectForm(m *model) ggui.Widget {
 		}
 		open := cl.AuthOpen.Get()
 		chev := pick(open, "chevron-down", "chevron-right")
-		toggle := ui.ButtonOf(
+		toggle := ui.ButtonWith(
 			widget.Row(
 				icon(chev).Size(12).Color(skin.Muted),
 				icon("lock").Size(12).Color(skin.Muted),
@@ -502,7 +502,7 @@ func projectDirQuickPicks(m *model, local ggui.Readable[bool], current ggui.Read
 			active := cur == dir || (cur != "" && filepath.Clean(fsutil.ExpandHome(cur)) == filepath.Clean(fsutil.ExpandHome(dir)))
 			borderCol := pick[color.Color](active, skin.BorderAccent, skin.Border)
 			fgCol := pick[color.Color](active, skin.AccentBright, skin.Muted)
-			chip := ui.ButtonOf(
+			chip := ui.ButtonWith(
 				widget.Row(
 					icon("folder").Size(12).Color(fgCol),
 					widget.Text(prettyPath(dir)).Size(11.5).Color(fgCol).NoWrap(),

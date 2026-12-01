@@ -46,7 +46,7 @@ func stackTabs(m *model, n *layoutdoc.Node, chosen ggui.Readable[int], choose fu
 				content = append(content, glyph)
 			}
 			content = append(content, widget.Text(label).Size(13).Color(fg).NoWrap())
-			btn := ui.ButtonOf(widget.Box(widget.Row(content...).Gap(5).Align(widget.AlignCenter)).Height(headerHeight),
+			btn := ui.ButtonWith(widget.Box(widget.Row(content...).Gap(5).Align(widget.AlignCenter)).Height(headerHeight),
 				func() { choose(idx) }).Ghost().Pad(0, 9).Radius(0).Name(label)
 			var menuFn func() []ggui.Widget
 			if idx < len(menus) {

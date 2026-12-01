@@ -33,7 +33,7 @@ func MissingPluginCard(blockName string, offers []MissingOffer) ggui.Widget {
 				if offer.Busy != nil && offer.Busy() {
 					return ui.Spinner()
 				}
-				return ui.ButtonOf(
+				return ui.ButtonWith(
 					widget.Row(icon("download").Size(14), widget.Text(T("Install on this node")).Size(13)).Gap(6).Align(widget.AlignCenter),
 					func() {
 						if offer.Install != nil {

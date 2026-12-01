@@ -476,7 +476,7 @@ func templateSettings(m *model) ggui.Widget {
 			folder,
 		)
 	}
-	list := ggui.Key(shape, func(string) ggui.Widget {
+	list := ggui.Keyed(shape, func(string) ggui.Widget {
 		drafts := ggui.Peek(pg.drafts)
 		builtins := ggui.Untrack(pg.shownBuiltins)
 		items := func(inline bool) ggui.Widget {
@@ -492,7 +492,7 @@ func templateSettings(m *model) ggui.Widget {
 			}
 			return card(items...)
 		}
-		detail := ggui.Key(shown, func(id int) ggui.Widget {
+		detail := ggui.Keyed(shown, func(id int) ggui.Widget {
 			if b := pg.builtin(id); b != nil {
 				return builtinDetail(m, pg, b)
 			}
@@ -558,7 +558,7 @@ func templateItem(m *model, pg *templatePage, shown ggui.Readable[int], d templa
 			func() { pg.open.Set(id) }, Tf("%s template", d.Name))).Pad(4, 8)
 	}
 	isOpen := ggui.Map(pg.open, func(o int) bool { return o == id })
-	head := ui.ButtonOf(widget.Row(append(label, chevron(isOpen, 13, skin.ExtraMuted))...).Gap(10).Align(widget.AlignCenter),
+	head := ui.ButtonWith(widget.Row(append(label, chevron(isOpen, 13, skin.ExtraMuted))...).Gap(10).Align(widget.AlignCenter),
 		func() { pg.open.Set(pick(ggui.Peek(pg.open) == id, 0, id)) }).
 		Ghost().Pad(8, 10).Radius(7).Name(Tf("%s template", d.Name))
 	return widget.Box(widget.Column(
@@ -619,7 +619,7 @@ func templateEditor(m *model, pg *templatePage, d templateDraft) ggui.Widget {
 		children = append(children, argCard(pg, id, a, i == 0, i == len(d.Args)-1, mono))
 	}
 	children = append(children,
-		widget.Row(ui.ButtonOf(widget.Row(icon("plus").Size(14), widget.Text(T("Add argument")).Size(13)).Gap(6),
+		widget.Row(ui.ButtonWith(widget.Row(icon("plus").Size(14), widget.Text(T("Add argument")).Size(13)).Gap(6),
 			func() { pg.addArg(id) }).Ghost().Pad(6, 10).Radius(7).Name(T("Add argument"))),
 		compactField(T("Prompt"), T("What it sends, written as Svelte writes markup: {{name}} or {{expression}} for a value, and the blocks {#if}, {#each}, {#match} and {#snippet}, with {@const} and {@render}; type {{ or { to pick. A ```js block gives way to the value its JavaScript ends on; a ```js run block only runs, defining what later pieces read."),
 			templateBody(pg, id, mono)),
@@ -686,11 +686,11 @@ func argCard(pg *templatePage, id int, a argDraft, first, last bool, mono ggui.T
 		typeSelect,
 		ui.Switch(required, T("Required")).Name(T("Required")),
 		widget.Spacer(),
-		ui.Tooltip(ui.ButtonOf(icon("chevron-up").Size(14), func() { pg.moveArg(id, arg, -1) }).
+		ui.Tooltip(ui.ButtonWith(icon("chevron-up").Size(14), func() { pg.moveArg(id, arg, -1) }).
 			Ghost().Pad(4).Radius(6).BindDisabled(ggui.Const(first)).Name(T("Move argument up")), T("Move up")),
-		ui.Tooltip(ui.ButtonOf(icon("chevron-down").Size(14), func() { pg.moveArg(id, arg, 1) }).
+		ui.Tooltip(ui.ButtonWith(icon("chevron-down").Size(14), func() { pg.moveArg(id, arg, 1) }).
 			Ghost().Pad(4).Radius(6).BindDisabled(ggui.Const(last)).Name(T("Move argument down")), T("Move down")),
-		ui.ButtonOf(icon("trash-2").Size(14), func() { pg.removeArg(id, arg) }).Ghost().Pad(6).Radius(6).
+		ui.ButtonWith(icon("trash-2").Size(14), func() { pg.removeArg(id, arg) }).Ghost().Pad(6).Radius(6).
 			Name(T("Remove argument")),
 	).Gap(6).Align(widget.AlignCenter)
 
@@ -705,7 +705,7 @@ func argCard(pg *templatePage, id int, a argDraft, first, last bool, mono ggui.T
 		chips := make([]ggui.Widget, 0, len(opts))
 		for _, opt := range opts {
 			val := opt
-			rm := ui.ButtonOf(icon("x").Size(11).Color(skin.Muted), func() {
+			rm := ui.ButtonWith(icon("x").Size(11).Color(skin.Muted), func() {
 				next := slices.DeleteFunc(splitOptions(ggui.Peek(optionsBind)), func(x string) bool { return x == val })
 				optionsBind.Set(strings.Join(next, ", "))
 			}).Ghost().Pad(2).Radius(4).Name(Tf("Remove option %s", val))
@@ -767,7 +767,7 @@ func argCard(pg *templatePage, id int, a argDraft, first, last bool, mono ggui.T
 }
 
 func templatePreviewCard(pg *templatePage, id int, open *ggui.StateValue[bool], mono ggui.TextStyle) ggui.Widget {
-	toggle := ui.ButtonOf(
+	toggle := ui.ButtonWith(
 		widget.Row(
 			icon("flask-conical").Size(14).Color(skin.Muted),
 			widget.Expanded(widget.Text(T("Preview")).Size(13).Weight(ggui.WeightMedium)),
@@ -861,7 +861,7 @@ func templateAgents(m *model, agents ggui.Binding[string]) ggui.Widget {
 			}
 		}
 		every := ggui.Bind(func() bool { return len(picked()) == 0 }, func(bool) { set(nil) })
-		items := []ggui.Widget{ui.MenuCheckbox(T("Every agent"), every), ui.MenuDivider()}
+		items := []ggui.Widget{ui.MenuCheckbox(T("Every agent"), every), ui.MenuSeparator()}
 		for _, target := range targets {
 			on := ggui.Bind(func() bool { return slices.Contains(picked(), target) }, func(v bool) {
 				list := slices.DeleteFunc(picked(), func(a string) bool { return a == target })
@@ -872,6 +872,6 @@ func templateAgents(m *model, agents ggui.Binding[string]) ggui.Widget {
 			})
 			items = append(items, ui.MenuCheckbox(targetLabel(target), on))
 		}
-		return ui.MenuOf(face, items...).Name(T("Template agents"))
+		return ui.MenuWith(face, items...).Name(T("Template agents"))
 	})
 }

@@ -207,7 +207,7 @@ func tasksMenu(m *model, s *protocol.SessionInfo) ggui.Widget {
 			widget.Text(fmt.Sprint(n)).Size(12).Color(skin.AccentBright).NoWrap(),
 		}
 	}
-	return ui.Tooltip(iconMenu(ui.MenuOf(widget.Row(trigger...).Gap(4).Align(widget.AlignCenter), items...).Name(T("Background commands")), 6), T("Background commands"))
+	return ui.Tooltip(iconMenu(ui.MenuWith(widget.Row(trigger...).Gap(4).Align(widget.AlignCenter), items...).Name(T("Background commands")), 6), T("Background commands"))
 }
 
 // runningTasks stands over the composer of session id while its agent

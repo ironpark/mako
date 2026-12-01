@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
@@ -105,7 +105,7 @@ func addProjectMenu(m *model) ggui.Widget {
 }
 
 func addProjectMenuFor(m *model, spaceID string) ggui.Widget {
-	return iconMenu(ui.MenuOf(icon("plus"),
+	return iconMenu(ui.MenuWith(icon("plus"),
 		ui.MenuItem(T("Add folder…"), func() { m.addProjectFolderIn(spaceID) }).Icon(icon("folder-plus").Size(14)),
 		ui.MenuItem(T("Clone from Git URL…"), func() { m.openCloneProjectIn(spaceID) }).Icon(icon("git-branch").Size(14)),
 		ui.MenuItem(T("Import git projects…"), func() { m.openImportProjectsIn(spaceID) }).Icon(icon("lang-git").Size(14)),
@@ -887,8 +887,8 @@ func importProjectsForm(m *model) ggui.Widget {
 		browseInto(func(dir string) {
 			imp.Folder.Set(dir)
 			m.startImportScan()
-		}, func(d runtime.Dialogs) (string, error) {
-			return d.PickFolder(runtime.FileDialog{Title: T("Import git projects"), Directory: ggui.Peek(imp.Folder)})
+		}, func(d platform.Dialogs) (string, error) {
+			return d.PickFolder(platform.FileDialog{Title: T("Import git projects"), Directory: ggui.Peek(imp.Folder)})
 		})
 	}).Outline()
 
@@ -955,7 +955,7 @@ func importProjectsForm(m *model) ggui.Widget {
 		}
 
 		toggleAllLabel := pick(allSelected, T("Deselect all"), T("Select all"))
-		toggleAll := ui.ButtonOf(
+		toggleAll := ui.ButtonWith(
 			widget.Text(toggleAllLabel).Size(12).Color(skin.Muted).NoWrap(),
 			func() {
 				next := maps.Clone(ggui.Peek(imp.Selected))

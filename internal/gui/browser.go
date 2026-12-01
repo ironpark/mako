@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
@@ -92,7 +92,7 @@ func (m *model) openBrowser(node, path, sel string) {
 		Title: b.title(path), Width: 860, Height: 560, MinWidth: 520, MinHeight: 320, Resizable: true,
 	}, func() ggui.Widget {
 		// Built under the window's own owner, which its closing disposes.
-		w := ggui.UseWindow()
+		w := ggui.CurrentWindow()
 		ggui.Watch(b.Path, func(p string) { w.SetTitle(b.title(p)) })
 		ggui.OnCleanup(b.stop)
 		ggui.OnCleanup(closed)
@@ -379,9 +379,9 @@ func (b *browser) download(it fileItem, dir string) {
 
 // downloadTo asks where a download goes, then makes it.
 func (b *browser) downloadTo(it fileItem) {
-	dialogs := ggui.UseHost().Dialogs()
+	dialogs := ggui.CurrentHost().Dialogs()
 	ggui.Async(func() (string, error) {
-		return dialogs.PickFolder(runtime.FileDialog{Title: Tf("Download %s to", it.Name), Directory: downloadsDir()})
+		return dialogs.PickFolder(platform.FileDialog{Title: Tf("Download %s to", it.Name), Directory: downloadsDir()})
 	}, func(dir string, err error) {
 		if err == nil && dir != "" {
 			b.download(it, dir)
@@ -391,9 +391,9 @@ func (b *browser) downloadTo(it fileItem) {
 
 // uploadFrom asks for files on this machine, then sends them into dir.
 func (b *browser) uploadFrom(dir string) {
-	dialogs := ggui.UseHost().Dialogs()
+	dialogs := ggui.CurrentHost().Dialogs()
 	ggui.Async(func() ([]string, error) {
-		return dialogs.OpenFiles(runtime.FileDialog{Title: Tf("Upload to %s", baseName(dir))})
+		return dialogs.OpenFiles(platform.FileDialog{Title: Tf("Upload to %s", baseName(dir))})
 	}, func(paths []string, err error) {
 		if err == nil {
 			b.upload(dir, paths)
@@ -419,7 +419,7 @@ func (b *browser) submitFile() {
 // the main one is.
 func browserWindow(b *browser) ggui.Widget {
 	lang := ggui.Map(b.m.Prefs, func(p prefs) string { return i18n.Resolve(p.Language) })
-	return ggui.Key(lang, func(code string) ggui.Widget {
+	return ggui.Keyed(lang, func(code string) ggui.Widget {
 		i18n.Set(code)
 		return browserView(b)
 	})
@@ -476,7 +476,7 @@ func browserView(b *browser) ggui.Widget {
 	body := ui.ContextMenuFunc(widget.Pointer(list).OnDropHover(b.DropOver.Set).OnDrop(b.dropHere), func() []ggui.Widget {
 		return append(folderItems(b.m, here(), b.askFile),
 			ui.MenuItem(T("Upload files…"), func() { b.uploadFrom(ggui.Peek(b.Path)) }),
-			ui.MenuDivider(),
+			ui.MenuSeparator(),
 			ui.MenuItem(T("Refresh"), b.refresh),
 		)
 	}).Name(T("File actions"))
@@ -544,21 +544,21 @@ func browserMenu(b *browser, w ggui.Widget, it fileItem) ggui.Widget {
 			items = append(items, ui.MenuItem(T("New session here…"), func() { m.openNew(b.node, it.Path); m.window.Focus() }))
 		}
 		items = append(items,
-			ui.MenuDivider(),
+			ui.MenuSeparator(),
 			ui.MenuItem(T("Download"), func() { b.download(it, downloadsDir()) }),
 			ui.MenuItem(T("Download to…"), func() { b.downloadTo(it) }),
 			ui.MenuItem(Tf("Upload files to %s…", folder.Name), func() { b.uploadFrom(folder.Path) }),
-			ui.MenuDivider(),
+			ui.MenuSeparator(),
 			ui.MenuItem(T("Copy path"), func() { ggui.CurrentClipboard().Write(it.Path) }),
 			ui.MenuItem(T("Insert path in the message"), func() { m.insertPath("", it.Path) }),
-			ui.MenuDivider(),
+			ui.MenuSeparator(),
 		)
 		items = append(items, clipItems(m, it)...)
-		items = append(items, ui.MenuDivider())
+		items = append(items, ui.MenuSeparator())
 		items = append(items, folderItems(m, folder, b.askFile)...)
 		items = append(items,
 			ui.MenuItem(T("Rename…"), func() { b.askFile(protocol.FileRename, it) }),
-			ui.MenuDivider(),
+			ui.MenuSeparator(),
 			ui.MenuItem(T("Delete…"), func() { b.askFile(protocol.FileDelete, it) }),
 		)
 		return items
@@ -614,7 +614,7 @@ func pathCrumbs(p string, goTo func(string)) ggui.Widget {
 		} else {
 			text = text.Color(skin.Muted)
 		}
-		parts = append(parts, ui.ButtonOf(text, func() { goTo(target) }).Ghost().Pad(3, 5).Radius(5).Name(target))
+		parts = append(parts, ui.ButtonWith(text, func() { goTo(target) }).Ghost().Pad(3, 5).Radius(5).Name(target))
 	}
 	return widget.Scroll(widget.Row(parts...).Gap(1)).Horizontal().Bar(color.Transparent).FollowEnd()
 }
@@ -656,7 +656,7 @@ func browserStatus(b *browser, rows ggui.Readable[[]fileItem]) ggui.Widget {
 		case note.Text != "":
 			left = widget.Text(note.Text).Size(12).NoWrap().Ellipsis()
 			if note.Reveal != "" {
-				right = append(right, ui.Button(fileManagerLabel(), func() { _ = runtime.Reveal(note.Reveal) }).Ghost().Pad(3, 8))
+				right = append(right, ui.Button(fileManagerLabel(), func() { _ = platform.Reveal(note.Reveal) }).Ghost().Pad(3, 8))
 			}
 			right = append(right, iconButton("x", T("Dismiss"), func() { b.say("", "") }))
 		}

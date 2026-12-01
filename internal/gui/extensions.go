@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -256,7 +256,7 @@ func extensionsHeader(m *model) ggui.Widget {
 			if k.Provides == cur {
 				fg = skin.AccentBright
 			}
-			tabs = append(tabs, ui.ButtonOf(widget.Text(T(k.Label)).Size(13.5).Color(fg).NoWrap(), func() { m.ext.Kind.Set(k.Provides) }).
+			tabs = append(tabs, ui.ButtonWith(widget.Text(T(k.Label)).Size(13.5).Color(fg).NoWrap(), func() { m.ext.Kind.Set(k.Provides) }).
 				Ghost().Pad(4, 8).Radius(6).Name(T(k.Label)))
 		}
 		return widget.Row(tabs...).Gap(4)
@@ -342,13 +342,13 @@ func extensionCard(m *model, c extCard) ggui.Widget {
 	}
 	if c.Repository != "" {
 		repo := c.Repository
-		third = append(third, ui.Tooltip(ui.ButtonOf(icon(pick(strings.Contains(repo, "github.com"), "github", "external-link")).Size(15).Color(skin.Muted),
-			func() { _ = runtime.OpenURL(repo) }).Ghost().Pad(5).Radius(6).Name(T("Open the repository")), T("Open the repository")))
+		third = append(third, ui.Tooltip(ui.ButtonWith(icon(pick(strings.Contains(repo, "github.com"), "github", "external-link")).Size(15).Color(skin.Muted),
+			func() { _ = platform.OpenURL(repo) }).Ghost().Pad(5).Radius(6).Name(T("Open the repository")), T("Open the repository")))
 	}
 	// Uninstall is the action of one that is up to date; one with an
 	// update offers it here.
 	if c.Installed != "" && c.Version != "" && c.Installed != c.Version {
-		third = append(third, iconMenu(ui.MenuOf(icon("ellipsis").Size(15).Color(skin.Muted),
+		third = append(third, iconMenu(ui.MenuWith(icon("ellipsis").Size(15).Color(skin.Muted),
 			ui.MenuItem(T("Uninstall"), func() { m.uninstallExtension(id) }),
 		).Name(Tf("%s actions", c.Name)), 5))
 	}
@@ -380,7 +380,7 @@ func extensionAction(m *model, c extCard) ggui.Widget {
 		case m.ext.Busy.Get()[id]:
 			return ui.Spinner()
 		case c.Installed == "":
-			return ui.ButtonOf(widget.Row(icon("download").Size(14), widget.Text(T("Install")).Size(13)).Gap(6).Align(widget.AlignCenter),
+			return ui.ButtonWith(widget.Row(icon("download").Size(14), widget.Text(T("Install")).Size(13)).Gap(6).Align(widget.AlignCenter),
 				func() { m.installExtension(id) }).Secondary().Name(Tf("Install %s", c.Name))
 		case c.Version != "" && c.Installed != c.Version:
 			return ui.Button(T("Update"), func() { m.installExtension(id) }).Secondary().Name(Tf("Update %s", c.Name))

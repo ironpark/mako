@@ -63,7 +63,7 @@ func agentChatView(m *model, id string, agent string) ggui.Widget {
 		})
 		return func() { unfollow(); stop() }
 	})
-	back := ui.ButtonOf(widget.Row(icon("arrow-left").Size(14).Color(skin.Muted), muted(widget.Text(T("Session")).Size(12.5))).Gap(6),
+	back := ui.ButtonWith(widget.Row(icon("arrow-left").Size(14).Color(skin.Muted), muted(widget.Text(T("Session")).Size(12.5))).Gap(6),
 		func() { m.openAgent(id, "") }).Ghost().Pad(4, 8).Radius(6).Name(T("Back to the session"))
 	bar := ggui.Reactive(func() ggui.Widget {
 		a := agentOf(state, agent)

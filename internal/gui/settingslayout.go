@@ -371,7 +371,7 @@ func (l *listBesideLayout) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // listItem is a row of a listBeside's list: what it shows, marked while
 // it is the one chosen, which a tap chooses.
 func listItem(content ggui.Widget, chosen ggui.Readable[bool], choose func(), name string) ggui.Widget {
-	button := ui.ButtonOf(content, choose).Ghost().Pad(8, 10).Radius(7).Name(name)
+	button := ui.ButtonWith(content, choose).Ghost().Pad(8, 10).Radius(7).Name(name)
 	return ggui.View(chosen, func(on bool) ggui.Widget {
 		if on {
 			return widget.Box(button).Fill(skin.SidebarSel).Radius(7)

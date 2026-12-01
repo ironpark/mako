@@ -512,7 +512,7 @@ func agentSettings(m *model) ggui.Widget {
 			"name", T("New agent name"), name, note, add, compact))
 	}
 
-	agents := ggui.Key(shape, func(string) ggui.Widget {
+	agents := ggui.Keyed(shape, func(string) ggui.Widget {
 		groups := agentDraftGroups(ggui.Peek(m.AgentDraft))
 		list := func(inline bool) ggui.Widget {
 			var ready, missing []ggui.Widget
@@ -533,7 +533,7 @@ func agentSettings(m *model) ggui.Widget {
 			}
 			return widget.Column(append(out, addAgent(!inline))...).Gap(pick[float64](inline, pageGap, 20)).Stretch()
 		}
-		detail := ggui.Key(shown, func(name string) ggui.Widget {
+		detail := ggui.Keyed(shown, func(name string) ggui.Widget {
 			for _, g := range groups {
 				if g.agent.Agent == name {
 					return agentDetailWithState(m, g.agent, g.profiles, advancedOpen)
@@ -652,7 +652,7 @@ func agentItem(m *model, open *ggui.StateValue[string], shown ggui.Readable[stri
 	}
 	isOpen := ggui.Map(open, func(o string) bool { return o == name })
 	head := widget.Row(
-		widget.Expanded(ui.ButtonOf(widget.Row(append(label, chevron(isOpen, 13, skin.ExtraMuted))...).Gap(10).Align(widget.AlignCenter),
+		widget.Expanded(ui.ButtonWith(widget.Row(append(label, chevron(isOpen, 13, skin.ExtraMuted))...).Gap(10).Align(widget.AlignCenter),
 			func() { open.Set(pick(ggui.Peek(open) == name, "", name)) }).
 			Ghost().Pad(8, 10).Radius(7).Name(Tf("%s settings", name))),
 		offered,
@@ -724,7 +724,7 @@ func agentEditorWithState(m *model, a agentDraft, profiles []agentDraft, advance
 	}
 	profileHeadItems = append(profileHeadItems,
 		widget.Spacer(),
-		ui.ButtonOf(widget.Row(icon("plus").Size(14), widget.Text(T("Add profile")).Size(12.5)).Gap(6),
+		ui.ButtonWith(widget.Row(icon("plus").Size(14), widget.Text(T("Add profile")).Size(12.5)).Gap(6),
 			func() { m.addProfile(a.Agent) }).Outline().Pad(5, 10).Radius(7).Name(Tf("Add %s profile", a.Agent)),
 	)
 	cards = append(cards, widget.Box(widget.Row(profileHeadItems...).Gap(8).Align(widget.AlignCenter)).Pad(4, 2, 0, 2))
@@ -878,7 +878,7 @@ func profileCardWithState(m *model, p agentDraft, mono ggui.TextStyle, advancedO
 		muted(widget.Text(p.Agent+":").Size(13).Style(mono)),
 		widget.Box(nameField).Width(180),
 		widget.Spacer(),
-		ui.ButtonOf(icon("trash-2").Size(14), func() { m.removeAgentRow(id) }).Ghost().Pad(6).Radius(6).
+		ui.ButtonWith(icon("trash-2").Size(14), func() { m.removeAgentRow(id) }).Ghost().Pad(6).Radius(6).
 			Name(Tf("Remove %s", target)),
 	).Gap(8).Align(widget.AlignCenter)
 
@@ -951,7 +951,7 @@ func advancedOptionsSection(m *model, rowDraft agentDraft, target string, mono g
 		return widget.Text(strings.Join(parts, " · ")).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis()
 	})
 
-	head := ui.ButtonOf(widget.Row(
+	head := ui.ButtonWith(widget.Row(
 		icon("sliders-horizontal").Size(13).Color(skin.Muted),
 		widget.Text(T("Advanced")).Size(12.5).Weight(ggui.WeightMedium).NoWrap(),
 		widget.Expanded(summary),
@@ -1640,7 +1640,7 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 				widget.Spacer(),
 			}
 			if hasCatalog && !isACP {
-				refreshBtn := ui.Tooltip(ui.ButtonOf(icon("refresh-cw").Size(12).Color(skin.Muted), func() {
+				refreshBtn := ui.Tooltip(ui.ButtonWith(icon("refresh-cw").Size(12).Color(skin.Muted), func() {
 					m.loadAgentCatalog(rowDraft.Agent, true)
 				}).Ghost().Pad(2, 4).Radius(5).BindDisabled(ggui.Const(loading)).Name(Tf("Refresh %s models", rowDraft.Agent)), T("Refresh models"))
 				labelItems = append(labelItems, refreshBtn)

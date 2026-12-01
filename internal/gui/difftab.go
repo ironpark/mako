@@ -450,7 +450,7 @@ func diffTools(m *model, id string, d diffTab, mode diffMode) ggui.Widget {
 		if on {
 			c = skin.Fg
 		}
-		return ui.Tooltip(ui.ButtonOf(icon(glyph).Color(c), func() {
+		return ui.Tooltip(ui.ButtonWith(icon(glyph).Color(c), func() {
 			m.Prefs.Update(func(p prefs) prefs { set(&p); return p })
 		}).Ghost().Pad(6).Radius(6).Name(label), label)
 	}
@@ -491,11 +491,11 @@ func diffHeaderBar(m *model, id string, d diffTab) ggui.Widget {
 	if d.Preview {
 		items = append(items, ui.MenuItem(T("Keep open"), func() { m.keepDiff(id) }))
 	}
-	items = append(items, ui.MenuDivider(), ui.MenuItem(T("Close diff"), func() { m.closeDiff(id) }))
+	items = append(items, ui.MenuSeparator(), ui.MenuItem(T("Close diff"), func() { m.closeDiff(id) }))
 	return widget.Row(
 		widget.Text(d.Name()).Size(13.5).Weight(ggui.WeightMedium).NoWrap(),
 		widget.Expanded(widget.Align(whereCrumb(host, prettyPath(path))).Left()),
 		muted(widget.Text(what).Size(12.5).NoWrap()),
-		iconMenu(ui.MenuOf(icon("ellipsis"), items...).Name(T("Diff actions")), 6),
+		iconMenu(ui.MenuWith(icon("ellipsis"), items...).Name(T("Diff actions")), 6),
 	).Gap(10)
 }

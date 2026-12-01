@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
@@ -195,7 +195,7 @@ func developerSettings(m *model) ggui.Widget {
 	})
 	open := ui.Button(T("Open folder"), func() {
 		if os.MkdirAll(dir, 0o700) == nil {
-			_ = runtime.OpenURL(dir)
+			_ = platform.OpenURL(dir)
 		}
 	}).Outline()
 	return page(T("Developer"), T("Options for working on mako itself."),

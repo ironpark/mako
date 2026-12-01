@@ -679,7 +679,7 @@ func filesView(m *model, p panelRoots, withHeader bool) ggui.Widget {
 	})
 	list = widget.DropZone(list, func(d widget.Dropped[pathDrag]) { m.dropInto(d.Value, root) })
 	list = ui.ContextMenuFunc(list, func() []ggui.Widget {
-		return append(folderItems(m, root, m.askFile), ui.MenuDivider(), ui.MenuItem(T("Refresh"), m.refreshFiles))
+		return append(folderItems(m, root, m.askFile), ui.MenuSeparator(), ui.MenuItem(T("Refresh"), m.refreshFiles))
 	}).Name(T("File actions"))
 	if !withHeader {
 		split := ggui.State(0.55)

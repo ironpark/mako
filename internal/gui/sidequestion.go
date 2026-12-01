@@ -436,7 +436,7 @@ func sideQuestionButton(m *model, id string, state *chatState, disabled ggui.Rea
 			icon("sparkles").Size(14).Color(glyphColor),
 			widget.Text(label).Size(12).Weight(ggui.WeightMedium).Color(glyphColor).NoWrap(),
 		).Gap(4).Align(widget.AlignCenter)
-		var btn ggui.Widget = ui.ButtonOf(chip, func() {
+		var btn ggui.Widget = ui.ButtonWith(chip, func() {
 			if ggui.Peek(state.side.open) {
 				m.dismissSideQuestion(id)
 				return
@@ -510,13 +510,13 @@ func sideChatPanel(m *model, id string, state *chatState) ggui.Widget {
 		}
 		if len(entries) > 0 {
 			headerItems = append(headerItems, ui.Tooltip(
-				ui.ButtonOf(icon("trash-2").Size(13).Color(skin.Muted), func() { m.clearSideChat(id) }).
+				ui.ButtonWith(icon("trash-2").Size(13).Color(skin.Muted), func() { m.clearSideChat(id) }).
 					Ghost().Pad(4).Radius(6).Name(T("Clear side chat")),
 				T("Clear side chat"),
 			))
 		}
 		headerItems = append(headerItems, ui.Tooltip(
-			ui.ButtonOf(icon("x").Size(13).Color(skin.Muted), func() { m.dismissSideQuestion(id) }).
+			ui.ButtonWith(icon("x").Size(13).Color(skin.Muted), func() { m.dismissSideQuestion(id) }).
 				Ghost().Pad(4).Radius(6).Name(T("Close side chat")),
 			T("Close"),
 		))
@@ -570,7 +570,7 @@ func sideChatPanel(m *model, id string, state *chatState) ggui.Widget {
 		sendBtn := roundButton("arrow-up", T("Ask"), func() { m.submitSideQuestion(id) }, sendDisabled)
 		if loading {
 			sendBtn = ui.Tooltip(
-				ui.ButtonOf(icon("square").Size(14).Color(skin.Muted), func() {
+				ui.ButtonWith(icon("square").Size(14).Color(skin.Muted), func() {
 					sq.close()
 					sq.loading.Set(false)
 					sq.entries.Update(func(prev []sideChatEntry) []sideChatEntry {
@@ -667,7 +667,7 @@ func sideChatEntryView(m *model, id string, host pageHost, entry sideChatEntry) 
 				lbl = T("Copied")
 				glyph = "check"
 			}
-			return ui.ButtonOf(
+			return ui.ButtonWith(
 				widget.Row(icon(glyph).Size(12).Color(skin.Muted), widget.Text(lbl).Size(11.5).Color(skin.Muted).NoWrap()).Gap(4).Align(widget.AlignCenter),
 				func() {
 					ggui.CurrentClipboard().Write(ans)
@@ -676,7 +676,7 @@ func sideChatEntryView(m *model, id string, host pageHost, entry sideChatEntry) 
 				},
 			).Ghost().Pad(3, 7).Radius(6).Name(T("Copy"))
 		})
-		toComposerBtn := ui.ButtonOf(
+		toComposerBtn := ui.ButtonWith(
 			widget.Row(icon("send-horizontal").Size(12).Color(skin.Fg), widget.Text(T("Send to composer")).Size(11.5).NoWrap()).Gap(4).Align(widget.AlignCenter),
 			func() { m.sendSideAnswerToComposer(id, ans) },
 		).Outline().Pad(3, 8).Radius(6).Name(T("Send to composer"))

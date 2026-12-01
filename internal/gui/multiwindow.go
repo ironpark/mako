@@ -558,7 +558,7 @@ func (m *model) popoutPaneIn(sw *spaceWindowState, ref paneRef) {
 		MinHeight: 300,
 		Resizable: true,
 	}, func() ggui.Widget {
-		w := ggui.UseWindow()
+		w := ggui.CurrentWindow()
 		win = w
 		m.registerSecondaryWindow(w)
 		title := ggui.Derived(func() string { return m.paneWindowTitleReactive(ref) })
@@ -667,7 +667,7 @@ func (m *model) paneWindowTitleReactive(ref paneRef) string {
 // detachedPaneRoot builds the root widget of a detached pane OS window.
 func detachedPaneRoot(m *model, ref paneRef, dock func()) ggui.Widget {
 	lang := ggui.Map(m.Prefs, func(p prefs) string { return i18n.Resolve(p.Language) })
-	return ggui.Key(lang, func(code string) ggui.Widget {
+	return ggui.Keyed(lang, func(code string) ggui.Widget {
 		i18n.Set(code)
 		return backdropped(m, windowBackdrop, detachedPaneWindow(m, ref, dock))
 	})
@@ -864,7 +864,7 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 		MinHeight: 440,
 		Resizable: true,
 	}, func() ggui.Widget {
-		w := ggui.UseWindow()
+		w := ggui.CurrentWindow()
 		sw.win = w
 		m.registerSecondaryWindow(w)
 		hEsc := w.Shortcut("escape", func() {
@@ -1163,7 +1163,7 @@ func (m *model) spaceWindowActiveTab(sw *spaceWindowState) string {
 
 func spaceWindowRoot(m *model, sw *spaceWindowState) ggui.Widget {
 	lang := ggui.Map(m.Prefs, func(p prefs) string { return i18n.Resolve(p.Language) })
-	return ggui.Key(lang, func(code string) ggui.Widget {
+	return ggui.Keyed(lang, func(code string) ggui.Widget {
 		i18n.Set(code)
 		return backdropped(m, windowBackdrop, spaceWindowView(m, sw))
 	})
@@ -1318,7 +1318,7 @@ func spaceWindowProjectTree(m *model, st sidebarState, sw *spaceWindowState) ggu
 		if len(groups) == 0 {
 			return widget.Box(widget.Column(
 				muted(widget.Text(Tf("No projects on %s.", nodeName(nodes, machine))).Size(12)),
-				widget.Align(ui.ButtonOf(widget.Text(T("Show all machines")).Size(12).Color(skin.Fg).NoWrap(), func() { m.setProjectMachine("") }).Outline().Pad(4, 8).Radius(6).Name(T("Show all machines"))).Left(),
+				widget.Align(ui.ButtonWith(widget.Text(T("Show all machines")).Size(12).Color(skin.Fg).NoWrap(), func() { m.setProjectMachine("") }).Outline().Pad(4, 8).Radius(6).Name(T("Show all machines"))).Left(),
 			).Gap(6)).Pad(8)
 		}
 		labels := projectLabels(groups, nodes)
@@ -1364,7 +1364,7 @@ func spaceWindowProjectTree(m *model, st sidebarState, sw *spaceWindowState) ggu
 				if len(grp.Sessions) > 0 {
 					title = append(title, kindBadges(grp.Sessions))
 				}
-				btn := ui.ButtonOf(widget.Row(title...).Gap(6).Align(widget.AlignCenter), func() {
+				btn := ui.ButtonWith(widget.Row(title...).Gap(6).Align(widget.AlignCenter), func() {
 					m.spaceWindowPickScope(sw, key)
 				}).Ghost().Pad(6, 8, 6, 6).Radius(7).Name(name)
 				rows = append(rows, selectedRow(btn, scope == key))
@@ -1385,7 +1385,7 @@ func spaceWindowProjectTree(m *model, st sidebarState, sw *spaceWindowState) ggu
 						rKey := scopeKey{Section: grp.Key, Root: rootKey(root)}
 						rSel := scope == rKey
 						rLabel := root.label()
-						rBtn := ui.ButtonOf(widget.Row(
+						rBtn := ui.ButtonWith(widget.Row(
 							hashMark(13),
 							widget.Expanded(widget.Align(widget.Text(rLabel).Size(13).Color(pick[color.Color](rSel, skin.Fg, skin.Muted)).NoWrap().Ellipsis()).Left()),
 						).Gap(6).Align(widget.AlignCenter), func() {
@@ -1479,7 +1479,7 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 					sessionProfileAvatar(m, sess, v.Compact),
 					widget.Expanded(widget.Column(col...).Gap(2).Stretch()),
 				).Gap(pick(v.Compact, 8.0, 10.0)).Align(widget.AlignCenter)
-				btn := ui.ButtonOf(rowContent, func() {
+				btn := ui.ButtonWith(rowContent, func() {
 					m.spaceWindowSelectSession(sw, sid)
 				}).Ghost().Pad(pick(v.Compact, 5.0, 7.0), 10).Radius(8).Name(label)
 				var rowW ggui.Widget = btn
@@ -1532,10 +1532,10 @@ func spaceWindowHeader(m *model, sw *spaceWindowState) ggui.Widget {
 			}
 			menuEntries = append(menuEntries,
 				ui.MenuItem(T("Detach tab"), func() { m.closeTabInKey(sw.peekLayoutKey(), sid) }),
-				ui.MenuDivider(),
+				ui.MenuSeparator(),
 				ui.MenuItem(T("Kill session"), func() { m.askKill(sid) }),
 			)
-			row = append(row, iconMenu(ui.MenuOf(icon("ellipsis"), menuEntries...).Name(T("Session actions")), 6))
+			row = append(row, iconMenu(ui.MenuWith(icon("ellipsis"), menuEntries...).Name(T("Session actions")), 6))
 			return widget.Row(row...).Gap(10).Align(widget.AlignCenter)
 		}
 		return widget.Text(m.spaceTitleByIDReactive(sw.spaceID)).Size(13.5).Weight(ggui.WeightMedium).NoWrap()
@@ -1572,7 +1572,7 @@ func keyedLayoutViewIn(m *model, keyFn func() string, focusGroup *ggui.StateValu
 		return layoutKeyShape{Key: key, Shape: layoutShape(vis)}
 	})
 	return widget.Stack(
-		ggui.Key(ks, func(s layoutKeyShape) ggui.Widget {
+		ggui.Keyed(ks, func(s layoutKeyShape) ggui.Widget {
 			if s.Shape == "" {
 				return detachedPanesPlaceholder(m, s.Key)
 			}
@@ -1739,7 +1739,7 @@ func keyedPaneTabBar(m *model, key string, id int, group ggui.Readable[tabGroup]
 		var endBtn ggui.Widget
 		if detached {
 			endBtn = widget.Box(widget.Column(
-				ui.Tooltip(ui.ButtonOf(widget.Row(
+				ui.Tooltip(ui.ButtonWith(widget.Row(
 					icon("arrow-up-to-line").Size(14),
 					widget.Text(T("Return")).Size(12).NoWrap(),
 				).Gap(5).Align(widget.AlignCenter), onDock).Ghost().Pad(4, 8).Radius(6).Name(T("Return to main window")),
@@ -1796,7 +1796,7 @@ func keyedAgentLane(m *model, key string, id int, group ggui.Readable[tabGroup],
 				label,
 				&activityDot{state: m.dotFor(sid), quiet: true},
 			).Gap(6).Align(widget.AlignCenter)
-			chip := ui.ButtonOf(face, func() {
+			chip := ui.ButtonWith(face, func() {
 				f := m.activateTabInKey(key, id, sid)
 				if focusGroup != nil {
 					focusGroup.Set(f)
@@ -1822,7 +1822,7 @@ func keyedPaneBodyIn(m *model, key string, id int, group ggui.Readable[tabGroup]
 		tab := group.Get().Active
 		return pane{ID: tab, Ready: !isSessionTab(tab) || slices.Contains(m.Attached.Get(), tab)}
 	})
-	content := ggui.Key(current, func(p pane) ggui.Widget {
+	content := ggui.Keyed(current, func(p pane) ggui.Widget {
 		switch {
 		case p.ID == "":
 			return widget.Center(widget.Column(

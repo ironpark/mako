@@ -984,14 +984,14 @@ func blockFrame(m *model, name string, origin blockOrigin, title string, st bloc
 		pid := origin.plugin
 		if p := m.pluginOf(pid); p != nil && !p.GetInstalled() && !p.GetBundled() {
 			headItems = append(headItems, ui.Tooltip(
-				ui.ButtonOf(icon("refresh-cw").Size(12).Color(skin.Muted), func() {
+				ui.ButtonWith(icon("refresh-cw").Size(12).Color(skin.Muted), func() {
 					m.actOnPlugin(&protocol.PluginAction{PluginId: pid, Op: protocol.PluginReload})
 				}).Ghost().Pad(3).Radius(5).Name(T("Reload block")),
 				T("Reload block"),
 			))
 		}
 		headItems = append(headItems, ui.Tooltip(
-			ui.ButtonOf(icon("x").Size(12).Color(skin.Muted), func() {
+			ui.ButtonWith(icon("x").Size(12).Color(skin.Muted), func() {
 				m.removePluginBlock(name)
 			}).Ghost().Pad(3).Radius(5).Name(T("Close block")),
 			T("Close block"),
@@ -1059,7 +1059,7 @@ func blockScopeMenuItems(m *model, name string, st blockScopeState) []ggui.Widge
 		ui.MenuItem(scopeFollowLabel(st.BlockScope), func() {
 			m.setPluginBlockScope(name, st.Pinned, "")
 		}).Checked(st.Pinned == ""),
-		ui.MenuDivider(),
+		ui.MenuSeparator(),
 	}
 	if len(opts) == 0 {
 		var none string
@@ -1116,7 +1116,7 @@ func blockScopeChip(m *model, name string, st blockScopeState) ggui.Widget {
 		face = face.Border(1, skin.AccentBright)
 		menuName = Tf("Block scope: %s (pinned)", label)
 	}
-	return iconMenu(ui.MenuOf(face, items...).Name(menuName), 0)
+	return iconMenu(ui.MenuWith(face, items...).Name(menuName), 0)
 }
 
 // emptyScopeCard renders the native empty-scope card when a scoped block has no
@@ -1160,7 +1160,7 @@ func emptyScopeCard(m *model, name string, st blockScopeState) ggui.Widget {
 				widget.Text(pinLabel).Size(12.5).NoWrap(),
 				icon("chevron-down").Size(13).Color(skin.Muted),
 			).Gap(6).Align(widget.AlignCenter)
-			rows = append(rows, widget.Box().Height(4), ui.MenuOf(face, items...).Name(pinLabel))
+			rows = append(rows, widget.Box().Height(4), ui.MenuWith(face, items...).Name(pinLabel))
 		}
 	}
 	return widget.Center(widget.Box(widget.Column(rows...).Gap(6).Align(widget.AlignCenter)).

@@ -319,7 +319,7 @@ func agentsHeading(m *model, v agentView, l agentList) ggui.Widget {
 	for i, by := range agentSorts {
 		sorts[i] = ui.MenuItem(T(agentSortLabels[by]), func() { m.setAgentView(func(p *prefs) { p.AgentSort = by }) }).Checked(v.Sort == by)
 	}
-	sort := iconMenu(ui.MenuOf(toolFace("arrow-down-wide-narrow", T(agentSortButtons[v.Sort])), sorts...).
+	sort := iconMenu(ui.MenuWith(toolFace("arrow-down-wide-narrow", T(agentSortButtons[v.Sort])), sorts...).
 		Name(Tf("Sort: %s", T(agentSortLabels[v.Sort]))), 0)
 	views := []ggui.Widget{ui.MenuLabel(T("Group"))}
 	for _, by := range agentGroups {
@@ -329,12 +329,12 @@ func agentsHeading(m *model, v agentView, l agentList) ggui.Widget {
 		}
 		views = append(views, item)
 	}
-	views = append(views, ui.MenuDivider(), ui.MenuLabel(T("Show")),
+	views = append(views, ui.MenuSeparator(), ui.MenuLabel(T("Show")),
 		ui.MenuItem(T("Detailed"), func() { m.setAgentView(func(p *prefs) { p.AgentCompact = false }) }).Checked(!v.Compact),
 		ui.MenuItem(T("Compact"), func() { m.setAgentView(func(p *prefs) { p.AgentCompact = true }) }).Checked(v.Compact))
 	summary := pick(l.by == agentGroupNone, T("List"), T(agentGroupLabels[l.by]))
-	view := iconMenu(ui.MenuOf(toolFace("sliders-horizontal", ""), views...).Name(Tf("View: %s", summary)), 0)
-	add := ui.Tooltip(ui.ButtonOf(icon("plus").Size(15), func() { m.newInScope(l) }).Ghost().Pad(5).Radius(6).Name(T("New session")), T("New session"))
+	view := iconMenu(ui.MenuWith(toolFace("sliders-horizontal", ""), views...).Name(Tf("View: %s", summary)), 0)
+	add := ui.Tooltip(ui.ButtonWith(icon("plus").Size(15), func() { m.newInScope(l) }).Ghost().Pad(5).Radius(6).Name(T("New session")), T("New session"))
 	return widget.Box(widget.Row(
 		widget.Text(T("Agents")).Size(13).Weight(ggui.WeightSemibold).NoWrap(),
 		count,
@@ -390,7 +390,7 @@ func agentFilter(m *model, current string, counts map[string]int) ggui.Widget {
 		if f != "" {
 			face = append(face, widget.Text(fmt.Sprint(counts[f])).Size(11).Color(pick[color.Color](on, skin.Muted, skin.ExtraMuted)).NoWrap())
 		}
-		btn := ui.ButtonOf(widget.Box(widget.Center(widget.Row(face...).Gap(4).Align(widget.AlignCenter))).Height(26),
+		btn := ui.ButtonWith(widget.Box(widget.Center(widget.Row(face...).Gap(4).Align(widget.AlignCenter))).Height(26),
 			func() { m.setAgentView(func(p *prefs) { p.AgentFilter = f }) }).Ghost().Pad(0).Radius(6).Name(T(agentFilterLabels[f]))
 		var cell ggui.Widget = btn
 		if on {
@@ -557,9 +557,9 @@ func agentRow(m *model, s *protocol.SessionInfo, selected bool, title string, ta
 	end := ggui.If(hover, func() ggui.Widget {
 		pin := pick(m.pinned(id), T("Unpin"), T("Pin to top"))
 		return widget.Row(
-			ui.Tooltip(ui.ButtonOf(icon("pin").Size(13).Color(pick[color.Color](m.pinned(id), skin.DotWaiting, skin.Muted)), func() { m.togglePin(id) }).
+			ui.Tooltip(ui.ButtonWith(icon("pin").Size(13).Color(pick[color.Color](m.pinned(id), skin.DotWaiting, skin.Muted)), func() { m.togglePin(id) }).
 				Ghost().Pad(3).Radius(4).Name(pin), pin),
-			ui.ButtonOf(icon("x").Size(13), func() { m.askKill(id) }).Ghost().Pad(3).Radius(4).Name(Tf("Close %s", label)),
+			ui.ButtonWith(icon("x").Size(13), func() { m.askKill(id) }).Ghost().Pad(3).Radius(4).Name(Tf("Close %s", label)),
 		).Gap(0).Align(widget.AlignCenter)
 	}).Else(func() ggui.Widget {
 		return widget.Box(widget.Center(&activityDot{state: m.dotFor(id)})).Size(19, 19)
@@ -569,7 +569,7 @@ func agentRow(m *model, s *protocol.SessionInfo, selected bool, title string, ta
 		widget.Expanded(widget.Column(lines...).Gap(3).Stretch()),
 		end,
 	).Gap(pick(compact, 8.0, 10.0)).Align(widget.AlignCenter)
-	btn := ui.ButtonOf(content, func() { m.selectSession(id) }).Ghost().Pad(pick(compact, 5.0, 8.0), 10).Radius(8).Name(label)
+	btn := ui.ButtonWith(content, func() { m.selectSession(id) }).Ghost().Pad(pick(compact, 5.0, 8.0), 10).Radius(8).Name(label)
 	var w ggui.Widget = sessionMenu(m, btn, id, label, false)
 	if selected {
 		w = widget.Box(w).Fill(skin.SidebarSel).Radius(8)

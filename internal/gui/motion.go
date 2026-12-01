@@ -48,7 +48,7 @@ func arrive(card ggui.Widget) ggui.Widget {
 	return widget.Transition(card).Fade().Slide(0, 10).Duration(motionDuration)
 }
 
-// crossfade shows what build makes of key's value, as ggui.Key does, one
+// crossfade shows what build makes of key's value, as ggui.Keyed does, one
 // view fading into the next: a session's chat into its subagent's, the
 // window into its settings. Not a session's chat and its terminal, which
 // are one thing seen two ways, and change at once.

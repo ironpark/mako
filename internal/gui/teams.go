@@ -184,7 +184,7 @@ func teamMenu(m *model, items []ggui.Widget) ggui.Widget {
 
 // editTeamsItems end a menu of teams with the way to the teams' settings.
 func editTeamsItems(m *model) []ggui.Widget {
-	return []ggui.Widget{ui.MenuDivider(), ui.MenuItem(T("Edit teams…"), func() { m.openSettings("teams") })}
+	return []ggui.Widget{ui.MenuSeparator(), ui.MenuItem(T("Edit teams…"), func() { m.openSettings("teams") })}
 }
 
 // dropMenu is a menu whose button is a glyph and a label, in the accent
@@ -193,7 +193,7 @@ func dropMenu(glyph, label string, on bool, width float64, name string, items ..
 	chip := widget.Row(icon(glyph).Size(14).Color(pick(on, skin.AccentBright, skin.Muted)),
 		widget.Text(label).Size(13).Color(pick(on, skin.Fg, skin.Muted)).NoWrap(),
 		icon("chevron-down").Size(12).Color(skin.ExtraMuted)).Gap(6).Align(widget.AlignCenter)
-	return iconMenu(ui.MenuOf(widget.Box(chip).Pad(2, 4), items...).Width(width).Name(name), 0)
+	return iconMenu(ui.MenuWith(widget.Box(chip).Pad(2, 4), items...).Width(width).Name(name), 0)
 }
 
 // checked is a menu item's label, ticked when on.
@@ -279,7 +279,7 @@ func teamCard(m *model, i, n int, targets ggui.Readable[[]string]) ggui.Widget {
 			role,
 		).Gap(8).Stretch()).Pad(12, 16))
 	}
-	add := ui.ButtonOf(widget.Row(icon("plus").Size(14).Color(skin.Muted), widget.Text(T("Add agent")).Size(13).Color(skin.Muted)).Gap(6).Align(widget.AlignCenter),
+	add := ui.ButtonWith(widget.Row(icon("plus").Size(14).Color(skin.Muted), widget.Text(T("Add agent")).Size(13).Color(skin.Muted)).Gap(6).Align(widget.AlignCenter),
 		func() {
 			edit(func(t *agentTeam) {
 				t.Members = append(t.Members, teamMember{Name: Tf("Agent %d", len(t.Members)+1), Agent: cmp.Or(ggui.Peek(m.Prefs).DefaultAgent, "claude")})

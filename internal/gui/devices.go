@@ -145,7 +145,7 @@ func devicesMenu(m *model) ggui.Widget {
 			dev := l.GetDevice()
 			borrowed[dev.Ref()] = true
 			if len(items) > 0 {
-				items = append(items, ui.MenuDivider())
+				items = append(items, ui.MenuSeparator())
 			}
 			label := Tf("%s of %s", deviceName(dev), nodeName(nodes, dev.GetNodeId()))
 			if s := leaseState(l); s != "" {
@@ -168,7 +168,7 @@ func devicesMenu(m *model) ggui.Widget {
 			return cmp.Compare(nodeName(nodes, a.GetNodeId()), nodeName(nodes, b.GetNodeId()))
 		})
 		if len(lendable) > 0 && len(items) > 0 {
-			items = append(items, ui.MenuDivider())
+			items = append(items, ui.MenuSeparator())
 		}
 		for _, d := range lendable {
 			items = append(items, ui.MenuItem(Tf("Borrow %s of %s", deviceName(d), nodeName(nodes, d.GetNodeId())), func() { m.borrowDevice(d) }))
@@ -180,6 +180,6 @@ func devicesMenu(m *model) ggui.Widget {
 		if len(list.Leases) == 0 {
 			name = Tf("%d devices to borrow", len(lendable))
 		}
-		return iconMenu(ui.MenuOf(icon("smartphone"), items...).Name(name), 6)
+		return iconMenu(ui.MenuWith(icon("smartphone"), items...).Name(name), 6)
 	})
 }

@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
@@ -459,7 +459,7 @@ func projectMachineBar(m *model, allGroups []sessionGroup, nodes []*protocol.Nod
 			Icon(icon("monitor").Size(13)).
 			Checked(machine == "").
 			Shortcut(fmt.Sprint(len(allGroups))),
-		ui.MenuDivider(),
+		ui.MenuSeparator(),
 	)
 	for _, id := range machines {
 		nodeID := id
@@ -489,7 +489,7 @@ func projectMachineBar(m *model, allGroups []sessionGroup, nodes []*protocol.Nod
 	if machine != "" {
 		face = face.Fill(skin.Surface2).Radius(6)
 	}
-	menu := iconMenu(ui.MenuOf(face, items...).Name(T("Filter projects by machine")), 0)
+	menu := iconMenu(ui.MenuWith(face, items...).Name(T("Filter projects by machine")), 0)
 	count := widget.Box(widget.Text(fmt.Sprint(shownCount)).Size(11).Color(skin.Muted).NoWrap()).Pad(1, 6).Radius(9).Fill(skin.Surface2)
 	row := []ggui.Widget{
 		widget.Text(T("Projects")).Size(13).Weight(ggui.WeightSemibold).NoWrap(),
@@ -499,7 +499,7 @@ func projectMachineBar(m *model, allGroups []sessionGroup, nodes []*protocol.Nod
 	}
 	if machine != "" {
 		row = append(row, ui.Tooltip(
-			ui.ButtonOf(icon("x").Size(12).Color(skin.Muted), func() { m.setProjectMachine("") }).
+			ui.ButtonWith(icon("x").Size(12).Color(skin.Muted), func() { m.setProjectMachine("") }).
 				Ghost().Pad(4).Radius(6).Name(T("Show all machines")),
 			T("Show all machines"),
 		))
@@ -530,7 +530,7 @@ func projectTree(m *model, st sidebarState, i int) ggui.Widget {
 		if len(groups) == 0 {
 			return widget.Box(widget.Column(
 				muted(widget.Text(Tf("No projects on %s.", nodeName(nodes, machine))).Size(12)),
-				widget.Align(ui.ButtonOf(widget.Text(T("Show all machines")).Size(12).Color(skin.Fg).NoWrap(), func() { m.setProjectMachine("") }).Outline().Pad(4, 8).Radius(6).Name(T("Show all machines"))).Left(),
+				widget.Align(ui.ButtonWith(widget.Text(T("Show all machines")).Size(12).Color(skin.Fg).NoWrap(), func() { m.setProjectMachine("") }).Outline().Pad(4, 8).Radius(6).Name(T("Show all machines"))).Left(),
 			).Gap(6)).Pad(8)
 		}
 		labels := projectLabels(groups, nodes)
@@ -623,7 +623,7 @@ func (t treeRows) project(g sessionGroup) []ggui.Widget {
 	if len(g.Sessions) > 0 {
 		title = append(title, kindBadges(g.Sessions))
 	}
-	btn := ui.ButtonOf(widget.Row(title...).Gap(6).Align(widget.AlignCenter), func() { m.pickScope(key) }).
+	btn := ui.ButtonWith(widget.Row(title...).Gap(6).Align(widget.AlignCenter), func() { m.pickScope(key) }).
 		Ghost().Pad(6, 8, 6, 4).Radius(7).Name(name)
 	cells := []ggui.Widget{
 		lookButton(m, g.Key, name, look),
@@ -691,7 +691,7 @@ func (t treeRows) folder(g sessionGroup, j int, r projectRoot, last bool) ggui.W
 		title = append(title, workingDot())
 	}
 	title = append(title, widget.Text(fmt.Sprint(len(in))).Size(12).Color(skin.ExtraMuted).NoWrap())
-	btn := ui.ButtonOf(widget.Row(title...).Gap(6).Align(widget.AlignCenter), func() { m.pickScope(key) }).
+	btn := ui.ButtonWith(widget.Row(title...).Gap(6).Align(widget.AlignCenter), func() { m.pickScope(key) }).
 		Ghost().Pad(5, 8, 5, 6).Radius(7).Name("#" + label)
 	row := t.selectedRow(widget.Row(
 		widget.Expanded(btn),
@@ -750,7 +750,7 @@ func (t treeRows) pinnedRows(groups []sessionGroup) []ggui.Widget {
 		}
 		row = append(row, widget.Text(fmt.Sprint(len(sessions))).Size(12).Color(skin.ExtraMuted).NoWrap())
 		label := parent + " / " + name
-		btn := ui.ButtonOf(widget.Row(row...).Gap(8).Align(widget.AlignCenter), func() { m.pickScope(k) }).
+		btn := ui.ButtonWith(widget.Row(row...).Gap(8).Align(widget.AlignCenter), func() { m.pickScope(k) }).
 			Ghost().Pad(6, 8).Radius(7).Name(label)
 		var w ggui.Widget = t.selectedRow(widget.Row(
 			widget.Expanded(btn),
@@ -805,7 +805,7 @@ func projectRowMenu(m *model, g sessionGroup, name string, key scopeKey) []ggui.
 	if item := projectLocationItem(m, g); item != nil {
 		items = append(items, item)
 	}
-	items = append(items, pinItem(m, key), ui.MenuDivider())
+	items = append(items, pinItem(m, key), ui.MenuSeparator())
 	return append(items, projectMenu(m, g, name)...)
 }
 
@@ -820,7 +820,7 @@ func folderRowMenu(m *model, g sessionGroup, j int, r projectRoot) []ggui.Widget
 	if node, path := m.rootLocation(g, r); path != "" {
 		items = append(items, openLocationItem(m, node, path))
 	}
-	return append(items, ui.MenuDivider(), ui.MenuItem(Tf("Take %s out of the project", label), func() { m.removeRoot(g, j) }))
+	return append(items, ui.MenuSeparator(), ui.MenuItem(Tf("Take %s out of the project", label), func() { m.removeRoot(g, j) }))
 }
 
 // rootLocation picks where a sub-project root lives: on this machine when
@@ -859,7 +859,7 @@ func (m *model) openNewInRoot(g sessionGroup, r projectRoot) {
 // machine, or in mako's remote file browser otherwise.
 func openLocationItem(m *model, node, path string) ggui.Widget {
 	if m.onThisMachine(node) {
-		return ui.MenuItem(fileManagerLabel(), func() { _ = runtime.OpenURL(path) })
+		return ui.MenuItem(fileManagerLabel(), func() { _ = platform.OpenURL(path) })
 	}
 	return ui.MenuItem(Tf("Show in %s's files", nodeName(ggui.Peek(m.Nodes), node)), func() {
 		m.openBrowser(node, path, "")
@@ -877,7 +877,7 @@ func projectLocationItem(m *model, g sessionGroup) ggui.Widget {
 				continue
 			}
 			if m.onThisMachine(node) {
-				sub = append(sub, ui.MenuItem(r.label(), func() { _ = runtime.OpenURL(path) }))
+				sub = append(sub, ui.MenuItem(r.label(), func() { _ = platform.OpenURL(path) }))
 			} else {
 				sub = append(sub, ui.MenuItem(Tf("%s on %s", r.label(), nodeName(ggui.Peek(m.Nodes), node)), func() {
 					m.openBrowser(node, path, "")
@@ -907,7 +907,7 @@ func newSessionButton(name string, hover ggui.Readable[bool], run func()) ggui.W
 			return widget.Box()
 		}
 		label := Tf("New session in %s", name)
-		return ui.Tooltip(ui.ButtonOf(icon("plus").Size(13).Color(skin.Muted), run).
+		return ui.Tooltip(ui.ButtonWith(icon("plus").Size(13).Color(skin.Muted), run).
 			Ghost().Pad(5).Radius(6).Name(label), label)
 	})
 }
@@ -927,7 +927,7 @@ func pinButton(m *model, k scopeKey, name string, hover ggui.Readable[bool]) ggu
 		}
 		label := pick(on, Tf("Unpin %s", name), Tf("Pin %s to the top", name))
 		c := pick[color.Color](on, skin.DotWaiting, skin.Muted)
-		return ui.Tooltip(ui.ButtonOf(icon("pin").Size(13).Color(c), func() { m.togglePinScope(k) }).
+		return ui.Tooltip(ui.ButtonWith(icon("pin").Size(13).Color(c), func() { m.togglePinScope(k) }).
 			Ghost().Pad(5).Radius(6).Name(label), label)
 	})
 }

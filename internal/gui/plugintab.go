@@ -403,7 +403,7 @@ func pluginTabHeaderBar(m *model, id string, pt pluginTab) ggui.Widget {
 		}
 	}
 	if len(items) > 0 {
-		items = append(items, ui.MenuDivider())
+		items = append(items, ui.MenuSeparator())
 	}
 	items = append(items, ui.MenuItem(T("Close tab"), func() { m.closePluginTab(id) }))
 
@@ -420,6 +420,6 @@ func pluginTabHeaderBar(m *model, id string, pt pluginTab) ggui.Widget {
 	if badge := provenanceBadge(m, blockOrigin{plugin: pt.PluginID}); badge != nil {
 		row = append(row, badge)
 	}
-	row = append(row, iconMenu(ui.MenuOf(icon("ellipsis"), items...).Name(T("Tab actions")), 6))
+	row = append(row, iconMenu(ui.MenuWith(icon("ellipsis"), items...).Name(T("Tab actions")), 6))
 	return widget.Row(row...).Gap(10).Align(widget.AlignCenter)
 }

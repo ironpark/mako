@@ -1229,7 +1229,7 @@ func TestTier5DetachedPaneTabBarIsolationMainNavigationAndGraphPopupRebuild(t *t
 	pr.Click(ggui.Pt(graphTab.Rect.Origin.X+graphTab.Rect.Size.W/2, graphTab.Rect.Origin.Y+graphTab.Rect.Size.H/2))
 	pr.Draw(img)
 
-	// 2. Main window navigates to p-c and language switches (triggering ggui.Key rebuild on detachedPaneRoot).
+	// 2. Main window navigates to p-c and language switches (triggering ggui.Keyed rebuild on detachedPaneRoot).
 	// Graph context popup must still open, and Open session must route to main (NOT cand).
 	m.showProjectTabs("p-c")
 	m.Prefs.Update(func(p prefs) prefs { p.Language = "ko"; return p })
@@ -1243,7 +1243,7 @@ func TestTier5DetachedPaneTabBarIsolationMainNavigationAndGraphPopupRebuild(t *t
 	pr.Draw(img)
 	openItem, ok := pr.Semantics().Find(ggui.RoleMenuItem, "")
 	if !ok {
-		t.Fatalf("graph context popup failed to open after ggui.Key rebuild:\n%s", pr.Semantics().String())
+		t.Fatalf("graph context popup failed to open after ggui.Keyed rebuild:\n%s", pr.Semantics().String())
 	}
 	pr.Click(ggui.Pt(openItem.Rect.Origin.X+openItem.Rect.Size.W/2, openItem.Rect.Origin.Y+openItem.Rect.Size.H/2))
 	pr.Frame()

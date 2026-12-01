@@ -216,11 +216,11 @@ func markedTurn(m *model, id string, info *protocol.SessionInfo, msg *protocol.C
 // or shorten the preview, or completely collapse the card, while leaving the
 // bottom-right corner clear for the hover copy button.
 func markBodyBar(primaryLabel, primaryIcon string, onPrimary func(), collapseLabel string, onCollapse func()) ggui.Widget {
-	primary := ui.ButtonOf(widget.Row(
+	primary := ui.ButtonWith(widget.Row(
 		icon(primaryIcon).Size(12).Color(skin.Muted),
 		widget.Text(primaryLabel).Size(12).Color(skin.Muted).NoWrap(),
 	).Gap(4).Align(widget.AlignCenter), onPrimary).Ghost().Pad(3, 8).Radius(6).Name(primaryLabel)
-	collapse := ui.ButtonOf(widget.Text(collapseLabel).Size(12).Color(skin.ExtraMuted).NoWrap(), onCollapse).
+	collapse := ui.ButtonWith(widget.Text(collapseLabel).Size(12).Color(skin.ExtraMuted).NoWrap(), onCollapse).
 		Ghost().Pad(3, 8).Radius(6).Name(collapseLabel)
 	return widget.Box(widget.Column(
 		hline(),

@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
@@ -578,7 +578,7 @@ func sshHostForm(m *model, submitLabel string) ggui.Widget {
 			if existing[item.Alias] {
 				label += " ✓"
 			}
-			var chip ggui.Widget = ui.ButtonOf(
+			var chip ggui.Widget = ui.ButtonWith(
 				widget.Row(icon("server").Size(12).Color(skin.Muted), widget.Text(label).Size(12).NoWrap()).Gap(5).Align(widget.AlignCenter),
 				func() { a.fillFromConfig(item) },
 			).Outline().Pad(4, 8).Radius(6).Name(item.Alias)
@@ -593,8 +593,8 @@ func sshHostForm(m *model, submitLabel string) ggui.Widget {
 		).Gap(6).Stretch()
 	})
 
-	browseKey := browseButton(a.IdentityFile, func(d runtime.Dialogs) (string, error) {
-		return d.OpenFile(runtime.FileDialog{Title: T("Identity file"), Directory: identityFileBrowseDir(ggui.Peek(a.IdentityFile))})
+	browseKey := browseButton(a.IdentityFile, func(d platform.Dialogs) (string, error) {
+		return d.OpenFile(platform.FileDialog{Title: T("Identity file"), Directory: identityFileBrowseDir(ggui.Peek(a.IdentityFile))})
 	})
 
 	fieldLabel := func(text string) ggui.Widget {
@@ -650,7 +650,7 @@ func sshHostForm(m *model, submitLabel string) ggui.Widget {
 		).Gap(8),
 	).Gap(4).Stretch()
 
-	advToggle := ui.ButtonOf(ggui.View(a.ShowAdvanced, func(open bool) ggui.Widget {
+	advToggle := ui.ButtonWith(ggui.View(a.ShowAdvanced, func(open bool) ggui.Widget {
 		chev := pick(open, "chevron-down", "chevron-right")
 		return widget.Row(icon(chev).Size(13).Color(skin.Muted), widget.Text(T("Advanced options")).Size(12.5).Color(skin.Muted)).Gap(5).Align(widget.AlignCenter)
 	}), func() { ggui.Toggle(a.ShowAdvanced) }).Ghost().Pad(4, 6).Radius(6).Name(T("Advanced options"))
@@ -685,7 +685,7 @@ func sshHostForm(m *model, submitLabel string) ggui.Widget {
 		return !a.Testing.Get() && !a.Installing.Get() && !noTarget.Get()
 	})
 
-	installBtn := ui.ButtonOf(ggui.Reactive(func() ggui.Widget {
+	installBtn := ui.ButtonWith(ggui.Reactive(func() ggui.Widget {
 		busy := a.Installing.Get()
 		installed := a.HasMakod.Get()
 		label := T("Install makod")
@@ -757,7 +757,7 @@ func sshHostForm(m *model, submitLabel string) ggui.Widget {
 		return widget.Text(s).Size(12).Color(skin.DotDown)
 	})
 
-	testBtn := ui.ButtonOf(ggui.View(a.Testing, func(busy bool) ggui.Widget {
+	testBtn := ui.ButtonWith(ggui.View(a.Testing, func(busy bool) ggui.Widget {
 		return widget.Text(pick(busy, T("Testing…"), T("Test connection"))).Size(13).NoWrap()
 	}), m.testSSHHostDraft).Outline().BindDisabled(ggui.Not(canAction)).Name(T("Test connection"))
 
@@ -786,7 +786,7 @@ func sshHostForm(m *model, submitLabel string) ggui.Widget {
 
 // sshHostsSection renders the Remote SSH hosts card in Settings ▸ Nodes.
 func sshHostsSection(m *model) ggui.Widget {
-	addBtn := ui.ButtonOf(
+	addBtn := ui.ButtonWith(
 		widget.Row(icon("plus").Size(14), widget.Text(T("Add SSH host…")).Size(12.5)).Gap(6).Align(widget.AlignCenter),
 		func() { m.openAddSSHHost(nil) },
 	).Outline().Name(T("Add SSH host…"))

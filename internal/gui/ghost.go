@@ -222,7 +222,7 @@ func ghostAcceptChip(m *model, id string, state *chatState, input *widget.TextIn
 				Fill(skin.Surface2).Border(1, skin.Border).Radius(4).Pad(1, 5),
 			widget.Text(T("Accept")).Size(11.5).Color(skin.ExtraMuted).NoWrap(),
 		).Gap(5).Align(widget.AlignCenter)
-		btn := ui.ButtonOf(badge, func() {
+		btn := ui.ButtonWith(badge, func() {
 			if m.acceptGhost(id, state, input) {
 				state.composerFocus.Focus()
 			}

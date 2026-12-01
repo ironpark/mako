@@ -8,7 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/ggui"
-	ggruntime "github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 	"github.com/ironpark/gostty"
@@ -642,7 +642,7 @@ func (t *terminalView) chord(ev ggui.KeyEvent) bool {
 		t.conn.clearSelection()
 		clip := ggui.CurrentClipboard()
 		text := clip.Read()
-		if png, ok := ggruntime.ReadImage(clip); text == "" && ok && t.onPasteImage != nil {
+		if png, ok := platform.ReadImage(clip); text == "" && ok && t.onPasteImage != nil {
 			t.onPasteImage(png, t.typePaths)
 		} else if t.onRiskyPaste != nil && t.conn.runsLines(text) {
 			t.onRiskyPaste(text, func() { t.conn.paste(text) })

@@ -33,7 +33,7 @@ func builtinItem(m *model, pg *templatePage, shown ggui.Readable[int], l builtin
 			func() { pg.open.Set(id) }, Tf("%s template", t.Name))).Pad(4, 8)
 	}
 	isOpen := ggui.Map(pg.open, func(o int) bool { return o == id })
-	head := ui.ButtonOf(widget.Row(append(label, chevron(isOpen, 13, skin.ExtraMuted))...).Gap(10).Align(widget.AlignCenter),
+	head := ui.ButtonWith(widget.Row(append(label, chevron(isOpen, 13, skin.ExtraMuted))...).Gap(10).Align(widget.AlignCenter),
 		func() { pg.open.Set(pick(ggui.Peek(pg.open) == id, 0, id)) }).
 		Ghost().Pad(8, 10).Radius(7).Name(Tf("%s template", t.Name))
 	return widget.Box(widget.Column(

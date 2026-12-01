@@ -36,7 +36,7 @@ func layoutView(m *model) ggui.Widget {
 		return visibleShape{Key: key, Shape: layoutShape(vis)}
 	})
 	return widget.Stack(
-		ggui.Key(shape, func(s visibleShape) ggui.Widget {
+		ggui.Keyed(shape, func(s visibleShape) ggui.Widget {
 			if s.Shape == "" {
 				return detachedPanesPlaceholder(m, s.Key)
 			}
@@ -539,7 +539,7 @@ func tabList(m *model, pane int, g tabGroup, sessions []*protocol.SessionInfo, t
 		items = append(items, ui.MenuItem(label, func() { m.showTab(id) }))
 	}
 	// Centred down the bar, the size of the + and the eraser beside it.
-	menu := iconMenu(ui.MenuOf(icon("chevrons-up-down"), items...).Width(260).Name(T("All tabs")), 6)
+	menu := iconMenu(ui.MenuWith(icon("chevrons-up-down"), items...).Width(260).Name(T("All tabs")), 6)
 	badge := ggui.View(m.hiddenTabsOf(pane), func(n int) ggui.Widget {
 		if n <= 0 {
 			return widget.Box()
@@ -610,7 +610,7 @@ func paneBody(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 		tab := group.Get().Active
 		return pane{ID: tab, Ready: !isSessionTab(tab) || slices.Contains(m.Attached.Get(), tab)}
 	})
-	content := ggui.Key(current, func(p pane) ggui.Widget {
+	content := ggui.Keyed(current, func(p pane) ggui.Widget {
 		switch {
 		case p.ID == "":
 			return emptyState(m)

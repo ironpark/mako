@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
@@ -165,7 +165,7 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		return nil
 	})
 	agents := borderless(ui.Select(agent).BindOptions(targets).Format(targetLabel).Name(T("Agent")))
-	gitToggle := ui.Tooltip(ui.ButtonOf(ggui.View(worktree, func(on bool) ggui.Widget {
+	gitToggle := ui.Tooltip(ui.ButtonWith(ggui.View(worktree, func(on bool) ggui.Widget {
 		return widget.Row(icon("git-branch").Size(14).Color(pick(on, skin.AccentBright, skin.Muted)),
 			widget.Text(T("Worktree")).Size(12.5).Color(pick(on, skin.Fg, skin.Muted)).NoWrap()).Gap(5).Align(widget.AlignCenter)
 	}), func() { worktree.Set(!ggui.Peek(worktree)) }).Ghost().Pad(4, 8).Radius(8).Name(T("Work in a new worktree")),
@@ -231,7 +231,7 @@ func folderMenu(m *model, l *launchState, where ggui.Readable[launchWhere]) ggui
 			items = append(items, ui.MenuItem(checked(prettyPath(dir), dir == f.Project), func() { l.setProject(dir) }))
 		}
 		if len(items) > 0 {
-			items = append(items, ui.MenuDivider())
+			items = append(items, ui.MenuSeparator())
 		}
 		items = append(items, ui.MenuItem(T("Browse…"), func() { m.browseLaunchFolder(l) }))
 		return dropMenu("folder", name, false, 320, T("Working directory"), items...)
@@ -293,7 +293,7 @@ func nodeMenu(m *model, l *launchState, where ggui.Readable[launchWhere]) ggui.W
 			}))
 		}
 		if len(items) > 0 {
-			items = append(items, ui.MenuDivider())
+			items = append(items, ui.MenuSeparator())
 		}
 		items = append(items,
 			ui.MenuItem(T("Add SSH host…"), func() {
@@ -342,8 +342,8 @@ func (m *model) browseLaunchFolder(l *launchState) {
 		m.pickFolder(l)
 		return
 	}
-	browseInto(l.setProject, func(d runtime.Dialogs) (string, error) {
-		return d.PickFolder(runtime.FileDialog{Title: T("Working directory"), Directory: f.Project})
+	browseInto(l.setProject, func(d platform.Dialogs) (string, error) {
+		return d.PickFolder(platform.FileDialog{Title: T("Working directory"), Directory: f.Project})
 	})
 }
 

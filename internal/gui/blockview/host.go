@@ -84,7 +84,7 @@ func (Base) DiffRows(diff *protocol.Diff, _, _ bool, _ int, onPick func(i int, s
 		}
 		line := widget.Text(fmt.Sprintf("%s%s", prefix, l.GetText())).Font(ggui.DefaultMonoFont()).Size(12).Color(col).NoWrap()
 		if onPick != nil {
-			rows = append(rows, ui.ButtonOf(line, func() { onPick(idx, false) }).Ghost().Pad(1, 6).Radius(3))
+			rows = append(rows, ui.ButtonWith(line, func() { onPick(idx, false) }).Ghost().Pad(1, 6).Radius(3))
 		} else {
 			rows = append(rows, widget.Box(line).Pad(1, 6))
 		}

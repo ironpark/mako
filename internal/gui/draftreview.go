@@ -243,14 +243,14 @@ func draftReviewBar(m *model, root fileRoot) ggui.Widget {
 			for i, s := range agents {
 				items[i] = ui.MenuItem(sessionTitle(s, titles[s.GetId()]), sendBatch(s.GetId()))
 			}
-			sendBtn = ui.MenuOf(widget.Text(Tf("Send review (%d)", unresolved)), items...).Width(240).Name(T("Send review"))
+			sendBtn = ui.MenuWith(widget.Text(Tf("Send review (%d)", unresolved)), items...).Width(240).Name(T("Send review"))
 		}
 
 		summary := Tf("%d review comments · %d files", len(comments), len(files))
 		if unresolved < len(comments) {
 			summary = Tf("%d open / %d total · %d files", unresolved, len(comments), len(files))
 		}
-		toggleBtn := ui.ButtonOf(widget.Row(
+		toggleBtn := ui.ButtonWith(widget.Row(
 			icon(pick(open, "chevron-down", "chevron-up")).Size(13).Color(skin.Muted),
 			icon("message-square").Size(13).Color(skin.AccentBright),
 			widget.Text(summary).Size(12.5).Weight(ggui.WeightMedium).NoWrap(),
@@ -275,7 +275,7 @@ func draftReviewBar(m *model, root fileRoot) ggui.Widget {
 					noteText = T("(No note)")
 				}
 				listRows = append(listRows, widget.Box(widget.Row(
-					ui.Tooltip(ui.ButtonOf(icon(checkIcon).Size(14).Color(checkCol), func() {
+					ui.Tooltip(ui.ButtonWith(icon(checkIcon).Size(14).Color(checkCol), func() {
 						m.toggleDraftReviewResolved(c.ID)
 					}).Ghost().Pad(4).Radius(6).Name(pick(c.Resolved, T("Mark unresolved"), T("Mark resolved"))),
 						pick(c.Resolved, T("Mark unresolved"), T("Mark resolved"))),

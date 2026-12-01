@@ -69,7 +69,7 @@ func (n *navigator) goUp() {
 func navButtons(n *navigator) ggui.Widget {
 	return ggui.View(n.History, func(h history) ggui.Widget {
 		btn := func(name, label string, off bool, fn func()) ggui.Widget {
-			return ui.ButtonOf(icon(name).Size(15), fn).Ghost().Pad(5).Radius(6).Name(label).Disabled(off)
+			return ui.ButtonWith(icon(name).Size(15), fn).Ghost().Pad(5).Radius(6).Name(label).Disabled(off)
 		}
 		return widget.Row(
 			btn("arrow-left", T("Back"), len(h.Back) == 0, func() { n.goBack(false) }),

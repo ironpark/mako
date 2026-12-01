@@ -74,13 +74,13 @@ type graphViewState struct {
 	// Persistent reactive owner & TweenOf/TweenOfWith animations (F1.5).
 	dispose         func()
 	layoutTarget    *ggui.StateValue[map[string]ggui.Point]
-	layoutTween     *ggui.Tweened[map[string]ggui.Point]
+	layoutTween     *ggui.TweenValue[map[string]ggui.Point]
 	camZoomTarget   *ggui.StateValue[float64]
-	camZoomTween    *ggui.Tweened[float64]
+	camZoomTween    *ggui.TweenValue[float64]
 	camPanTarget    *ggui.StateValue[ggui.Point]
-	camPanTween     *ggui.Tweened[ggui.Point]
+	camPanTween     *ggui.TweenValue[ggui.Point]
 	camBoundsTarget *ggui.StateValue[graphBounds]
-	camBoundsTween  *ggui.Tweened[graphBounds]
+	camBoundsTween  *ggui.TweenValue[graphBounds]
 	tweenInit       bool
 
 	// Layout & mode state (F1.4, F1.8).
@@ -366,7 +366,7 @@ func lerpGraphPos(a, b map[string]ggui.Point, t float64) map[string]ggui.Point {
 }
 
 // graphBounds holds camera-space bounding metrics without the node position map,
-// allowing ggui.Tweened to interpolate bounds cleanly during fitView transitions.
+// allowing ggui.TweenValue to interpolate bounds cleanly during fitView transitions.
 type graphBounds struct {
 	minX, maxX       float64
 	minY, maxY       float64
@@ -1162,7 +1162,7 @@ func (v *treeView) graphNode(n *protocol.UiNode) ggui.Widget {
 		if st.layoutMode == mode {
 			icColor = skin.AccentBright
 		}
-		btn := ui.ButtonOf(icon(iconName).Size(12).Color(icColor), func() {
+		btn := ui.ButtonWith(icon(iconName).Size(12).Color(icColor), func() {
 			recomputeLayout(mode)
 		}).Ghost().Pad(4).Radius(5).Disabled(n.GetDisabled()).Name(label)
 		if st.layoutMode == mode {
@@ -1183,7 +1183,7 @@ func (v *treeView) graphNode(n *protocol.UiNode) ggui.Widget {
 				layoutBtn("git-fork", T("Hierarchy layout"), graphLayoutHierarchy),
 				layoutBtn("radar", T("Radial layout"), graphLayoutRadial),
 				ui.Tooltip(
-					ui.ButtonOf(widget.Text("+").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func() {
+					ui.ButtonWith(widget.Text("+").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func() {
 						st.syncIn()
 						_, _, curZoom := st.renderedCamera()
 						st.setCamera(st.panX, st.panY, max(st.zoom, curZoom)*1.25, true)
@@ -1193,7 +1193,7 @@ func (v *treeView) graphNode(n *protocol.UiNode) ggui.Widget {
 					T("Zoom in"),
 				),
 				ui.Tooltip(
-					ui.ButtonOf(widget.Text("−").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func() {
+					ui.ButtonWith(widget.Text("−").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func() {
 						st.syncIn()
 						_, _, curZoom := st.renderedCamera()
 						st.setCamera(st.panX, st.panY, min(st.zoom, curZoom)/1.25, true)
@@ -1203,7 +1203,7 @@ func (v *treeView) graphNode(n *protocol.UiNode) ggui.Widget {
 					T("Zoom out"),
 				),
 				ui.Tooltip(
-					ui.ButtonOf(icon("maximize-2").Size(12).Color(skin.Muted), func() {
+					ui.ButtonWith(icon("maximize-2").Size(12).Color(skin.Muted), func() {
 						st.syncIn()
 						st.fitView(st.lastRect)
 						st.syncOut()
@@ -1212,7 +1212,7 @@ func (v *treeView) graphNode(n *protocol.UiNode) ggui.Widget {
 					T("Fit view"),
 				),
 				ui.Tooltip(
-					ui.ButtonOf(icon("refresh-cw").Size(12).Color(skin.Muted), func() {
+					ui.ButtonWith(icon("refresh-cw").Size(12).Color(skin.Muted), func() {
 						st.syncIn()
 						st.reset()
 						st.syncOut()
@@ -1221,7 +1221,7 @@ func (v *treeView) graphNode(n *protocol.UiNode) ggui.Widget {
 					T("Reset"),
 				),
 				ui.Tooltip(
-					ui.ButtonOf(icon("layout-grid").Size(12).Color(minimapColor), func() {
+					ui.ButtonWith(icon("layout-grid").Size(12).Color(minimapColor), func() {
 						st.syncIn()
 						st.minimapOpen = !st.minimapOpen
 						st.syncOut()
@@ -1267,7 +1267,7 @@ func (s *graphCtxPopupSurface) Layout(c ggui.Constraints, env ggui.Env) ggui.Siz
 
 func (s *graphCtxPopupSurface) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	open := s.open != nil && ggui.Untrack(s.open.Get)
-	dst.Node(r, ggui.Node{
+	dst.Node(r, ggui.SemanticsNode{
 		Role:     ggui.RoleMenu,
 		Name:     T("Menu"),
 		Expanded: ggui.Expandable(open),
@@ -1374,8 +1374,8 @@ func (g *pluginGraphCanvas) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	return c.Constrain(ggui.Sz(w, h))
 }
 
-func (g *pluginGraphCanvas) Describe() ggui.Node {
-	return ggui.Node{
+func (g *pluginGraphCanvas) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{
 		Role:     ggui.RoleGroup,
 		Name:     g.name,
 		Disabled: g.IsInert(),
@@ -2164,7 +2164,7 @@ func (g *pluginGraphCanvas) paintCardNode(dst *ggui.Canvas, sp ggui.Point, nd *p
 		g.paintCanvasBadges(dst, badges, ggui.Pt(cardRect.Origin.X+pad, badgeY), cw-pad*2, s, dimAlpha)
 	}
 
-	dst.Leaf(cardRect, ggui.Node{
+	dst.Leaf(cardRect, ggui.SemanticsNode{
 		Role:     ggui.RoleButton,
 		Name:     nd.GetLabel(),
 		Selected: isSelected,
@@ -2267,7 +2267,7 @@ func (g *pluginGraphCanvas) paintCircleNode(dst *ggui.Canvas, sp ggui.Point, nd 
 	}
 
 	hitR := ggui.Rct(ggui.Pt(sp.X-rad, sp.Y-rad), ggui.Sz(rad*2, rad*2))
-	dst.Leaf(hitR, ggui.Node{
+	dst.Leaf(hitR, ggui.SemanticsNode{
 		Role:     ggui.RoleButton,
 		Name:     nd.GetLabel(),
 		Selected: isSelected,
@@ -2414,7 +2414,7 @@ func (g *pluginGraphCanvas) paintHoverDetailCard(dst *ggui.Canvas, r ggui.Rect) 
 		g.paintCanvasBadges(dst, nd.GetBadges(), ggui.Pt(x+10, cy), cardW-20, 0.9, 1.0)
 	}
 
-	dst.Leaf(card, ggui.Node{
+	dst.Leaf(card, ggui.SemanticsNode{
 		Role: ggui.RoleStatus,
 		Name: Tf("Detail: %s", nd.GetLabel()),
 	})
@@ -2483,7 +2483,7 @@ func (g *pluginGraphCanvas) openNodeContextMenu(nd *protocol.UiGraphNode, at ggu
 			nativeItems = append(nativeItems, ggui.MenuSeparator())
 		}
 		if len(widgetItems) > 0 {
-			widgetItems = append(widgetItems, ui.MenuDivider())
+			widgetItems = append(widgetItems, ui.MenuSeparator())
 		}
 		openAct := func() {
 			g.openSessionTarget(sid)
@@ -2509,7 +2509,7 @@ func (g *pluginGraphCanvas) openNodeContextMenu(nd *protocol.UiGraphNode, at ggu
 			ui.MenuItem(T("Open session"), openAct).Icon(icon("external-link").Size(13).Color(skin.Muted)),
 			ui.MenuItem(T("Send message"), sendAct).Icon(icon("message-square").Size(13).Color(skin.Muted)),
 			ui.MenuItem(T("Run subagent"), subAct).Icon(icon("bot").Size(13).Color(skin.Muted)),
-			ui.MenuDivider(),
+			ui.MenuSeparator(),
 			ui.MenuItem(T("Kill session"), killAct).Destructive().Icon(icon("trash-2").Size(13).Color(skin.DiffRemoved)),
 		)
 	}

@@ -422,7 +422,7 @@ func docView(m *model, id string, focus bool) ggui.Widget {
 		}
 		return "text"
 	})
-	body := ggui.Key(state, func(s string) ggui.Widget {
+	body := ggui.Keyed(state, func(s string) ggui.Widget {
 		d := ggui.Peek(m.Docs)[id]
 		switch s {
 		case "loading":
@@ -656,12 +656,12 @@ func docHeader(m *model, id string, d docInfo) ggui.Widget {
 		ui.MenuItem(T("Insert path in the message"), func() { m.insertPath("", d.Path) }),
 	)
 	items = append(items, m.editorItems(d.Node, d.Path, func() int { return m.docLine(id) }, nil)...)
-	items = append(items, ui.MenuDivider(), ui.MenuItem(T("Close file"), func() { m.askCloseDoc(id) }))
+	items = append(items, ui.MenuSeparator(), ui.MenuItem(T("Close file"), func() { m.askCloseDoc(id) }))
 	return widget.Row(
 		widget.Text(d.Name()).Size(13.5).Weight(ggui.WeightMedium).NoWrap(),
 		widget.Expanded(widget.Align(whereCrumb(host, path)).Left()),
 		muted(widget.Text(state).Size(12.5).NoWrap()),
-		iconMenu(ui.MenuOf(icon("ellipsis"), items...).Name(T("File actions")), 6),
+		iconMenu(ui.MenuWith(icon("ellipsis"), items...).Name(T("File actions")), 6),
 	).Gap(10)
 }
 

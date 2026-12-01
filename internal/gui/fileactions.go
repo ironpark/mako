@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
@@ -227,7 +227,7 @@ func fileMenu(m *model, w ggui.Widget, it fileItem) ggui.Widget {
 			}))
 		}
 		items = append(items, m.editorItems(it.Node, it.Path, nil, m.files.Note.Set)...)
-		items = append(items, ui.MenuDivider())
+		items = append(items, ui.MenuSeparator())
 		if it.Root {
 			// A project's folder is the project's to keep: it is copied
 			// from, and made in, but not cut, renamed or deleted here.
@@ -235,7 +235,7 @@ func fileMenu(m *model, w ggui.Widget, it fileItem) ggui.Widget {
 				m.files.Clip.Set(pathDrag{Node: it.Node, Path: it.Path, Dir: true})
 			}))
 			items = append(items, folderItems(m, dirItem(it.Node, it.Path), m.askFile)...)
-			return append(items, ui.MenuDivider(), ui.MenuItem(T("Refresh"), func() {
+			return append(items, ui.MenuSeparator(), ui.MenuItem(T("Refresh"), func() {
 				m.reloadOpen(it.Node, it.Path, ggui.Peek(m.files.Open))
 			}))
 		}
@@ -243,7 +243,7 @@ func fileMenu(m *model, w ggui.Widget, it fileItem) ggui.Widget {
 		items = append(items, folderItems(m, folderOf(it), m.askFile)...)
 		items = append(items,
 			ui.MenuItem(T("Rename…"), func() { m.askFile(protocol.FileRename, it) }),
-			ui.MenuDivider(),
+			ui.MenuSeparator(),
 			ui.MenuItem(T("Delete…"), func() { m.askFile(protocol.FileDelete, it) }),
 		)
 		return items
@@ -264,9 +264,9 @@ func fileManagerLabel() string {
 // showInFileManager opens a folder in the desktop's file manager, or shows
 // a file selected in the folder it is in.
 func (m *model) showInFileManager(it fileItem) {
-	open := runtime.Reveal
+	open := platform.Reveal
 	if it.Dir {
-		open = runtime.OpenURL
+		open = platform.OpenURL
 	}
 	if err := open(it.Path); err != nil {
 		m.files.Note.Set(err.Error())
@@ -276,7 +276,7 @@ func (m *model) showInFileManager(it fileItem) {
 // newInRoot is the Files header's menu of what to make in the project.
 func newInRoot(m *model, r fileRoot) ggui.Widget {
 	root := dirItem(r.Node, r.Path)
-	return iconMenu(ui.MenuOf(icon("plus"),
+	return iconMenu(ui.MenuWith(icon("plus"),
 		ui.MenuItem(T("New file…"), func() { m.askFile(protocol.FileCreate, root) }),
 		ui.MenuItem(T("New folder…"), func() { m.askFile(protocol.FileMkdir, root) }),
 	).Name(T("New in project")), 6)

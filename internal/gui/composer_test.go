@@ -10,7 +10,7 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
-	ggruntime "github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/widget"
 	"github.com/ironpark/gostty"
 	"github.com/ironpark/mako/internal/config"
@@ -217,8 +217,8 @@ func TestComposerPastesAnImageAsAFile(t *testing.T) {
 	defer p.Close()
 	m.post = p.Post
 	png := []byte("\x89PNG\r\n\x1a\nimage")
-	var clip *ggruntime.MemoryClipboard
-	p.OnFrame(func() { clip, _ = ggui.CurrentClipboard().(*ggruntime.MemoryClipboard) })
+	var clip *platform.MemoryClipboard
+	p.OnFrame(func() { clip, _ = ggui.CurrentClipboard().(*platform.MemoryClipboard) })
 	p.Frame()
 	field, ok := p.Semantics().Find(ggui.RoleTextField, T("Message"))
 	if !ok || clip == nil {

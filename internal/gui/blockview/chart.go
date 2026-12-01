@@ -260,8 +260,8 @@ func (h *pluginHeatmapCanvas) Layout(c ggui.Constraints, env ggui.Env) ggui.Size
 	return c.Constrain(ggui.Sz(w, ht))
 }
 
-func (h *pluginHeatmapCanvas) Describe() ggui.Node {
-	return ggui.Node{
+func (h *pluginHeatmapCanvas) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{
 		Role:     ggui.RoleGroup,
 		Name:     h.name,
 		Disabled: h.IsInert(),
@@ -330,7 +330,7 @@ func (h *pluginHeatmapCanvas) Paint(dst *ggui.Canvas, r ggui.Rect) {
 				lx := r.Origin.X + (r.Size.W-tw)/2
 				ly := r.Origin.Y + r.Size.H/2 - 7
 				dst.DrawText(msg, h.font, 12, ggui.Pt(lx, ly), h.colMuted)
-				dst.Leaf(ggui.Rct(ggui.Pt(lx, ly), ggui.Sz(tw, 16)), ggui.Node{Role: ggui.RoleText, Name: msg})
+				dst.Leaf(ggui.Rct(ggui.Pt(lx, ly), ggui.Sz(tw, 16)), ggui.SemanticsNode{Role: ggui.RoleText, Name: msg})
 			}
 			dst.StrokeRoundRect(r, 8, 1, h.colBorder)
 			return
@@ -449,7 +449,7 @@ func (h *pluginHeatmapCanvas) Paint(dst *ggui.Canvas, r ggui.Rect) {
 						label:  cLabel,
 						rect:   cellRect,
 					})
-					dst.Leaf(cellRect, ggui.Node{
+					dst.Leaf(cellRect, ggui.SemanticsNode{
 						Role:     ggui.RoleCell,
 						Name:     fmt.Sprintf("%s %s: %g", s.GetName(), cLabel, val),
 						Selected: rowIdx == h.selRow && colIdx == h.selCol,

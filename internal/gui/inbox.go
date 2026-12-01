@@ -492,7 +492,7 @@ func inboxSidebarRow(m *model, sw *spaceWindowState) ggui.Widget {
 			cols = append(cols, widget.Box(widget.Text(strconv.Itoa(total)).Size(11).Weight(ggui.WeightMedium).Color(skin.AccentBright).NoWrap()).
 				Fill(skin.AccentBright.Alpha(0.14)).Radius(9).Pad(1, 7))
 		}
-		item := ui.ButtonOf(widget.Row(cols...).Gap(9).Align(widget.AlignCenter), func() {
+		item := ui.ButtonWith(widget.Row(cols...).Gap(9).Align(widget.AlignCenter), func() {
 			if active == nil {
 				return
 			}

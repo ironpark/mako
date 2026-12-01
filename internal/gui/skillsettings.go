@@ -447,7 +447,7 @@ func skillSettings(m *model) ggui.Widget {
 		return b.String()
 	})
 
-	body := ggui.Key(namesKey, func(string) ggui.Widget {
+	body := ggui.Keyed(namesKey, func(string) ggui.Widget {
 		drafts := ggui.Peek(pg.drafts)
 		items := func(inline bool) ggui.Widget {
 			rows := make([]ggui.Widget, 0, len(drafts))
@@ -456,7 +456,7 @@ func skillSettings(m *model) ggui.Widget {
 			}
 			return card(rows...)
 		}
-		detail := ggui.Key(shown, func(name string) ggui.Widget {
+		detail := ggui.Keyed(shown, func(name string) ggui.Widget {
 			if name == "" {
 				return widget.Box()
 			}
@@ -518,7 +518,7 @@ func skillItem(m *model, pg *skillPage, shown ggui.Readable[string], name string
 			func() { pg.open.Set(name) }, Tf("%s skill", name))).Pad(4, 8)
 	}
 	isOpen := ggui.Map(pg.open, func(o string) bool { return o == name })
-	head := ui.ButtonOf(widget.Row(append(label, chevron(isOpen, 13, skin.ExtraMuted))...).Gap(8).Align(widget.AlignCenter),
+	head := ui.ButtonWith(widget.Row(append(label, chevron(isOpen, 13, skin.ExtraMuted))...).Gap(8).Align(widget.AlignCenter),
 		func() { pg.open.Set(pick(ggui.Peek(pg.open) == name, "", name)) }).
 		Ghost().Pad(8, 10).Radius(7).Name(Tf("%s skill", name))
 	return widget.Box(widget.Column(
@@ -564,7 +564,7 @@ func skillBody(m *model, pg *skillPage, name string) ggui.Widget {
 
 	contentBind := pg.field(name, func(d skillDraft) string { return d.Content }, func(d *skillDraft, v string) { d.Content = v })
 
-	return ggui.Key(mode, func(string) ggui.Widget {
+	return ggui.Keyed(mode, func(string) ggui.Widget {
 		d, ok := pg.draft(name)
 		if !ok {
 			return widget.Box()
@@ -589,7 +589,7 @@ func skillBody(m *model, pg *skillPage, name string) ggui.Widget {
 				if f.Customized {
 					labelText += " •"
 				}
-				chip := ui.ButtonOf(
+				chip := ui.ButtonWith(
 					widget.Row(
 						icon(glyph).Size(12).Color(fgCol),
 						widget.Text(labelText).Size(11.5).Font(ggui.DefaultMonoFont()).Color(fgCol).NoWrap(),
