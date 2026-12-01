@@ -1,4 +1,4 @@
-// Package agentui is the blocks agents show in the window (the show_ui,
+// Package agentstore is the blocks agents show in the window (the show_ui,
 // update_ui and close_ui tools of the mako MCP server): trees of the same
 // vocabulary as a plugin's render result, read by the same reader under
 // the same limits (internal/uiblock), each a block agent:<session>/<id>
@@ -7,7 +7,7 @@
 // on the window's layout document, never written into the workspace, so
 // no other node has a place for a session it does not run. A user's
 // action on a block goes back to its agent as a message (Event).
-package agentui
+package agentstore
 
 import (
 	"context"

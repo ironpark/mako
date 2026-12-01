@@ -20,7 +20,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/agentspec"
-	"github.com/ironpark/mako/internal/agentui"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/decision"
 	"github.com/ironpark/mako/internal/device"
@@ -34,6 +33,7 @@ import (
 	"github.com/ironpark/mako/internal/session"
 	"github.com/ironpark/mako/internal/skills"
 	"github.com/ironpark/mako/internal/transport"
+	"github.com/ironpark/mako/internal/uiblock/agentstore"
 	"github.com/ironpark/mako/internal/usage"
 )
 
@@ -141,8 +141,8 @@ type Daemon struct {
 	decisionsMu   sync.Mutex
 	decisions     *decision.Store // provider API keys & decision models; see decisions.go
 	usageMu       sync.Mutex
-	usage         *usage.Collector // global account quota collector; see account_usage.go
-	agentUI       *agentui.Store        // the blocks agents show; see agent_ui.go
+	usage         *usage.Collector      // global account quota collector; see account_usage.go
+	agentUI       *agentstore.Store     // the blocks agents show; see agent_ui.go
 	uiWatched     onceSet               // the sessions whose end closes their blocks
 	mcp           *mcpresolver.Resolver // nil without a configuration directory
 	projectAgents projectAgents
@@ -204,7 +204,7 @@ func New(cfg *config.Config, log *slog.Logger) *Daemon {
 	_, _ = rand.Read(d.hookSecret) // never fails: it crashes the program instead
 	d.cfgSnap.Store(snap)
 	d.ssh = newSSHManager(d)
-	d.agentUI = agentui.New(d.changes.fireAgentBlocks)
+	d.agentUI = agentstore.New(d.changes.fireAgentBlocks)
 	return d
 }
 

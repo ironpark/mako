@@ -13,10 +13,10 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/ironpark/mako/internal/agentui"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/session"
+	"github.com/ironpark/mako/internal/uiblock/agentstore"
 )
 
 // orderForm is a form an agent shows: a select, an input, a toggle and a
@@ -40,7 +40,7 @@ func TestAnAgentShowsAFormAndHearsTheSubmit(t *testing.T) {
 	if why != "" {
 		t.Fatal(why)
 	}
-	name := agentui.Name(l.s.ID(), "order")
+	name := agentstore.Name(l.s.ID(), "order")
 	if out["block"] != name || out["placed"] != placedRight {
 		t.Fatalf("%v", out)
 	}
@@ -61,7 +61,7 @@ func TestAnAgentShowsAFormAndHearsTheSubmit(t *testing.T) {
 	if msg.From != windowSender || !msg.Event || msg.To != l.s.ID() {
 		t.Fatalf("%+v", msg)
 	}
-	var ev agentui.Event
+	var ev agentstore.Event
 	if err := json.Unmarshal([]byte(msg.Text), &ev); err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestUIToolsRefuse(t *testing.T) {
 	if len(l.d.agentUI.List()) != 1 {
 		t.Fatal("the block went")
 	}
-	for range agentui.MaxPerSession - 1 {
+	for range agentstore.MaxPerSession - 1 {
 		if _, why := l.call(t, toolShowUI, map[string]any{"tree": orderForm()}); why != "" {
 			t.Fatal(why)
 		}
@@ -231,7 +231,7 @@ func TestDaemonRunWaitsForAgentUIShutdownAndWatchers(t *testing.T) {
 	notifyStarted := make(chan struct{})
 	notifyRelease := make(chan struct{})
 	var notifyOnce sync.Once
-	d.agentUI = agentui.New(func() {
+	d.agentUI = agentstore.New(func() {
 		notifyOnce.Do(func() {
 			close(notifyStarted)
 			<-notifyRelease
