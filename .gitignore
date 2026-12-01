@@ -2,3 +2,7 @@
 *.crt
 *.key
 .DS_Store
+
+# make app / release/repro-build.sh temporary ggui configs
+/.ggui-app.toml
+/.ggui-release.*
