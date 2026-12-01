@@ -3,8 +3,6 @@ package main
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -19,10 +17,38 @@ import (
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gitstat"
-	"github.com/ironpark/mako/internal/mcp"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/workspace"
 )
+
+// expandHome expands a leading ~, ~/, or ~\ to the user's home directory.
+func expandHome(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			if p == "~" {
+				return home
+			}
+			rest := p[2:]
+			if strings.HasPrefix(p, `~\`) {
+				rest = filepath.FromSlash(strings.ReplaceAll(rest, `\`, "/"))
+			}
+			return filepath.Join(home, rest)
+		}
+	}
+	return p
+}
+
+// cleanLocalPath resolves symlinks and cleans a local path for project
+// location deduplication.
+func cleanLocalPath(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		p = real
+	}
+	return filepath.Clean(p)
+}
 
 // projectsDirs handles `mako projects dirs [add <path>|remove <path>|default <path>]`
 // directly on config.json (no daemon required).
@@ -81,11 +107,11 @@ func projectsDirs(args []string) error {
 		if len(rest) != 1 {
 			return errors.New("projects dirs remove takes a folder path")
 		}
-		target := filepath.Clean(mcp.ExpandHome(strings.TrimSpace(rest[0])))
+		target := filepath.Clean(expandHome(strings.TrimSpace(rest[0])))
 		var kept []string
 		removed := false
 		for _, d := range config.NormalizeProjectDirs(cfg.ProjectDirs) {
-			if filepath.Clean(mcp.ExpandHome(d)) == target || d == strings.TrimSpace(rest[0]) {
+			if filepath.Clean(expandHome(d)) == target || d == strings.TrimSpace(rest[0]) {
 				removed = true
 				continue
 			}
@@ -272,7 +298,7 @@ func addProjectCmd(ctx context.Context, c *client.Client, cfg *config.Config, no
 			parent = dirs[0]
 		}
 		if remoteNode == "" {
-			parent = mcp.ExpandHome(parent)
+			parent = expandHome(parent)
 			if abs, err := filepath.Abs(parent); err == nil {
 				parent = abs
 			}
@@ -305,7 +331,7 @@ func addProjectCmd(ctx context.Context, c *client.Client, cfg *config.Config, no
 	} else {
 		p := target
 		if remoteNode == "" {
-			p = mcp.ExpandHome(target)
+			p = expandHome(target)
 			abs, err := filepath.Abs(p)
 			if err != nil {
 				return err
@@ -331,142 +357,26 @@ func addProjectCmd(ctx context.Context, c *client.Client, cfg *config.Config, no
 	if err != nil {
 		return err
 	}
-	st := ws.GetState()
-	locKey := workspace.LocationKey(targetNodeID, absPath)
-	mark := &protocol.HLC{WallTime: 1}
 
-	var targetSpaceID string
-	if spRef := strings.TrimSpace(*space); spRef != "" {
-		for _, sp := range workspace.Spaces(st) {
-			if sp.GetId() == spRef || strings.EqualFold(sp.GetName().GetValue(), spRef) {
-				targetSpaceID = sp.GetId()
-				break
-			}
-		}
-		if targetSpaceID == "" {
-			return fmt.Errorf("unknown space %q", spRef)
-		}
+	var cleanFn func(string) string
+	if remoteNode == "" {
+		cleanFn = cleanLocalPath
 	}
-
-	delta := &protocol.WorkspaceState{}
-	var projectID, displayName string
-	alreadyExisted := false
-
-	for _, p := range workspace.Projects(st) {
-		for _, r := range workspace.Roots(p) {
-			for _, key := range workspace.Members(r.GetLocations()) {
-				n, path, ok := workspace.SplitLocation(key)
-				if ok && (n == targetNodeID || (n == "" && remoteNode == "")) && filepath.Clean(path) == absPath {
-					projectID = p.GetId()
-					displayName = cmp.Or(p.GetName().GetValue(), filepath.Base(absPath))
-					alreadyExisted = true
-					break
-				}
-			}
-			if alreadyExisted {
-				break
-			}
-		}
-		if alreadyExisted {
-			break
-		}
+	plan, err := workspace.PlanProjectAdd(ws.GetState(), workspace.ProjectAddOptions{
+		NodeID:               targetNodeID,
+		Path:                 absPath,
+		CustomName:           strings.TrimSpace(*name),
+		Owner:                owner,
+		Remote:               remote,
+		SpaceRef:             strings.TrimSpace(*space),
+		AllowEmptyLegacyNode: remoteNode == "",
+		CleanPath:            cleanFn,
+	})
+	if err != nil {
+		return err
 	}
-
-	if !alreadyExisted && remote != "" {
-		var matchProj *protocol.ProjectEntry
-		var matchRoot *protocol.ProjectRootEntry
-		claims := 0
-		for _, p := range workspace.Projects(st) {
-			for _, r := range workspace.Roots(p) {
-				if strings.EqualFold(r.GetRemote().GetValue(), remote) {
-					claims++
-					if !p.GetNoJoin().GetValue() {
-						matchProj, matchRoot = p, r
-					}
-				}
-			}
-		}
-		if claims == 1 && matchProj != nil && matchRoot != nil {
-			projectID = matchProj.GetId()
-			displayName = cmp.Or(matchProj.GetName().GetValue(), filepath.Base(absPath))
-			rootDelta := &protocol.ProjectRootEntry{
-				Id: matchRoot.GetId(),
-				Locations: map[string]*protocol.ElementMeta{
-					locKey: {AddedAt: mark},
-				},
-			}
-			if matchRoot.GetOwner().GetValue() == "" && owner != "" {
-				rootDelta.Owner = &protocol.StringReg{Value: owner}
-			}
-			delta.Projects = map[string]*protocol.ProjectEntry{
-				projectID: {
-					Id:    projectID,
-					Roots: map[string]*protocol.ProjectRootEntry{matchRoot.GetId(): rootDelta},
-				},
-			}
-		}
-	}
-
-	customName := strings.TrimSpace(*name)
-	if !alreadyExisted && projectID == "" {
-		if remote != "" {
-			candidate := "repo:" + remote
-			if _, taken := st.GetProjects()[candidate]; !taken {
-				projectID = candidate
-			}
-		}
-		if projectID == "" {
-			var b [6]byte
-			_, _ = rand.Read(b[:])
-			projectID = "p" + hex.EncodeToString(b[:])
-		}
-		rootID := cmp.Or(remote, locKey)
-		rootEntry := &protocol.ProjectRootEntry{
-			Id:        rootID,
-			CreatedAt: mark,
-			Locations: map[string]*protocol.ElementMeta{
-				locKey: {AddedAt: mark},
-			},
-		}
-		if remote != "" {
-			rootEntry.Remote = &protocol.StringReg{Value: remote}
-		}
-		if owner != "" {
-			rootEntry.Owner = &protocol.StringReg{Value: owner}
-		}
-		projEntry := &protocol.ProjectEntry{
-			Id:        projectID,
-			CreatedAt: mark,
-			Roots:     map[string]*protocol.ProjectRootEntry{rootID: rootEntry},
-		}
-		if customName != "" {
-			projEntry.Name = &protocol.StringReg{Value: customName}
-		}
-		delta.Projects = map[string]*protocol.ProjectEntry{projectID: projEntry}
-		displayName = cmp.Or(customName, filepath.Base(absPath))
-	} else if alreadyExisted && customName != "" {
-		delta.Projects = map[string]*protocol.ProjectEntry{
-			projectID: {
-				Id:   projectID,
-				Name: &protocol.StringReg{Value: customName},
-			},
-		}
-		displayName = customName
-	}
-
-	if targetSpaceID != "" {
-		delta.Spaces = map[string]*protocol.SpaceEntry{
-			targetSpaceID: {
-				Id: targetSpaceID,
-				Projects: map[string]*protocol.ElementMeta{
-					projectID: {AddedAt: mark},
-				},
-			},
-		}
-	}
-
-	if len(delta.Projects) > 0 || len(delta.Spaces) > 0 {
-		if _, err := c.SetWorkspace(ctx, &protocol.Workspace{State: delta}); err != nil {
+	if plan.Delta != nil {
+		if _, err := c.SetWorkspace(ctx, &protocol.Workspace{State: plan.Delta}); err != nil {
 			return err
 		}
 	}
@@ -482,14 +392,14 @@ func addProjectCmd(ctx context.Context, c *client.Client, cfg *config.Config, no
 			Cloned         bool   `json:"cloned,omitempty"`
 			AlreadyExisted bool   `json:"already_existed,omitempty"`
 		}{
-			ID:             projectID,
-			Name:           displayName,
+			ID:             plan.ProjectID,
+			Name:           plan.DisplayName,
 			Path:           absPath,
 			Remote:         remote,
 			Owner:          owner,
-			SpaceID:        targetSpaceID,
+			SpaceID:        plan.SpaceID,
 			Cloned:         cloned,
-			AlreadyExisted: alreadyExisted,
+			AlreadyExisted: plan.AlreadyExisted,
 		}, "", "  ")
 		fmt.Println(string(out))
 		return nil
@@ -497,9 +407,9 @@ func addProjectCmd(ctx context.Context, c *client.Client, cfg *config.Config, no
 	action := "Added"
 	if cloned {
 		action = "Cloned and added"
-	} else if alreadyExisted {
+	} else if plan.AlreadyExisted {
 		action = "Already registered"
 	}
-	fmt.Printf("%s project %s (%s) at %s\n", action, displayName, projectID, absPath)
+	fmt.Printf("%s project %s (%s) at %s\n", action, plan.DisplayName, plan.ProjectID, absPath)
 	return nil
 }
