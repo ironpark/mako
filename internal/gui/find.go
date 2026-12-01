@@ -15,7 +15,8 @@ import (
 // ⌘F (Ctrl+F elsewhere) finds in the session in view: its terminal's
 // scrollback, or its conversation. A bar over the session's top-right
 // corner takes the words; Enter goes to the match before, further up and
-// older, Shift+Enter to the one after, and Escape closes the bar. The
+// older, Shift+Enter to the one after, and Escape closes the bar. ⌘⌫
+// deletes back to the start of the words, as the composer's does. The
 // words stay for the next find, in this session or another.
 
 // findPlace is where a find is: the match shown, from 1, of how many; At
@@ -54,7 +55,8 @@ func findBar(m *model, id string, f finder) ggui.Widget {
 		ggui.OnCleanup(f.end)
 		// The words the bar opens with are found at once.
 		run(false)
-		field := ui.TextField(m.FindText).Placeholder(T("Find")).Name(T("Find in session")).
+		var field *ui.TextFieldWidget
+		field = ui.TextField(m.FindText).Placeholder(T("Find")).Name(T("Find in session")).
 			OnChange(func(string) { run(false) }).
 			OnSubmit(func(string) { run(false) }).
 			OnKey(func(ev ggui.KeyEvent) bool {
@@ -62,6 +64,8 @@ func findBar(m *model, id string, f finder) ggui.Widget {
 					return false
 				}
 				switch {
+				case deleteLineKey(field.Input(), ev):
+					return true
 				case ev.Key == ggui.KeyEscape:
 					closeBar()
 					return true
