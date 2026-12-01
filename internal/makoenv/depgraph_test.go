@@ -1,0 +1,145 @@
+package makoenv_test
+
+import (
+	"os/exec"
+	"strings"
+	"testing"
+)
+
+// TestDependencyBoundaries guards package layer boundaries across the Mako
+// workspace so lightweight configuration, client, packaging, and UI targets do
+// not regressively pull in heavy runtimes (Wasmtime, QuickJS, SQLite, libp2p
+// host/transports, gostty, or concrete agent drivers).
+func TestDependencyBoundaries(t *testing.T) {
+	t.Parallel()
+
+	rules := []struct {
+		target    string
+		forbidden []string
+	}{
+		{
+			target: "github.com/ironpark/mako/internal/makoenv",
+			forbidden: []string{
+				"github.com/ironpark/mako/internal/",
+				"github.com/ironpark/mako/pkg/",
+			},
+		},
+		{
+			target: "github.com/ironpark/mako/internal/mcp",
+			forbidden: []string{
+				"github.com/ironpark/mako/internal/",
+				"github.com/ironpark/wasmtime-pure-go",
+			},
+		},
+		{
+			target: "github.com/ironpark/mako/internal/agentspec/spec",
+			forbidden: []string{
+				"github.com/ironpark/mako/internal/",
+				"github.com/ironpark/gostty",
+			},
+		},
+		{
+			target: "github.com/ironpark/mako/internal/daemonlock",
+			forbidden: []string{
+				"github.com/ironpark/mako/internal/config",
+				"github.com/ironpark/wasmtime-pure-go",
+				"github.com/ironpark/gostty",
+				"github.com/ironpark/mako/internal/agent",
+			},
+		},
+		{
+			target: "github.com/ironpark/mako/internal/config",
+			forbidden: []string{
+				"github.com/ironpark/wasmtime-pure-go",
+				"github.com/ironpark/qngg",
+				"modernc.org/sqlite",
+				"github.com/ironpark/gostty",
+				"github.com/ironpark/mako/internal/agent",
+				"github.com/ironpark/mako/internal/agents",
+				"github.com/ironpark/mako/internal/zedhost",
+			},
+		},
+		{
+			target: "github.com/ironpark/mako/internal/client",
+			forbidden: []string{
+				"github.com/ironpark/wasmtime-pure-go",
+				"github.com/ironpark/qngg",
+				"modernc.org/sqlite",
+				"github.com/ironpark/gostty",
+				"github.com/ironpark/mako/internal/transcript",
+				"github.com/ironpark/mako/internal/agent",
+				"github.com/ironpark/mako/internal/agents",
+			},
+		},
+		{
+			target: "github.com/ironpark/mako/internal/plugin/pack",
+			forbidden: []string{
+				"github.com/ironpark/mako/internal/plugin",
+				"github.com/ironpark/wasmtime-pure-go",
+				"github.com/ironpark/qngg",
+				"modernc.org/sqlite",
+			},
+		},
+		{
+			target: "github.com/ironpark/mako/internal/plugin/registry",
+			forbidden: []string{
+				"github.com/ironpark/mako/internal/plugin",
+				"github.com/ironpark/wasmtime-pure-go",
+				"github.com/ironpark/qngg",
+				"modernc.org/sqlite",
+			},
+		},
+		{
+			target: "github.com/ironpark/mako/internal/plugin",
+			forbidden: []string{
+				"github.com/ironpark/mako/internal/plugin/apigen",
+			},
+		},
+		{
+			target: "github.com/ironpark/mako/cmd/mako",
+			forbidden: []string{
+				"github.com/ironpark/wasmtime-pure-go",
+				"github.com/ironpark/qngg",
+				"modernc.org/sqlite",
+				"github.com/ironpark/mako/internal/mcp/resolver",
+				"github.com/ironpark/mako/internal/plugin",
+			},
+		},
+		{
+			target: "github.com/ironpark/mako/cmd/mako-gui",
+			forbidden: []string{
+				"github.com/libp2p/go-libp2p",
+				"github.com/quic-go/quic-go",
+				"github.com/pion/webrtc/v4",
+				"modernc.org/sqlite",
+				"github.com/ironpark/mako/internal/p2p",
+				"github.com/ironpark/mako/internal/plugin",
+				"github.com/ironpark/mako/internal/daemon",
+			},
+		},
+	}
+
+	for _, rule := range rules {
+		t.Run(rule.target, func(t *testing.T) {
+			out, err := exec.Command("go", "list", "-deps", rule.target).CombinedOutput()
+			if err != nil {
+				t.Fatalf("go list -deps %s: %v\n%s", rule.target, err, out)
+			}
+			deps := strings.Split(strings.TrimSpace(string(out)), "\n")
+			for _, dep := range deps {
+				if dep == rule.target {
+					continue
+				}
+				for _, bad := range rule.forbidden {
+					if strings.HasSuffix(bad, "/") {
+						if strings.HasPrefix(dep, bad) {
+							t.Errorf("%s transitively imports forbidden prefix %q via %q", rule.target, bad, dep)
+						}
+					} else if dep == bad {
+						t.Errorf("%s transitively imports forbidden package %q", rule.target, dep)
+					}
+				}
+			}
+		})
+	}
+}

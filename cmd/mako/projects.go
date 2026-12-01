@@ -19,24 +19,11 @@ import (
 	"github.com/ironpark/mako/internal/gitstat"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/workspace"
+	"github.com/ironpark/mako/pkg/fsutil"
 )
 
 // expandHome expands a leading ~, ~/, or ~\ to the user's home directory.
-func expandHome(p string) string {
-	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			if p == "~" {
-				return home
-			}
-			rest := p[2:]
-			if strings.HasPrefix(p, `~\`) {
-				rest = filepath.FromSlash(strings.ReplaceAll(rest, `\`, "/"))
-			}
-			return filepath.Join(home, rest)
-		}
-	}
-	return p
-}
+func expandHome(p string) string { return fsutil.ExpandHome(p) }
 
 // cleanLocalPath resolves symlinks and cleans a local path for project
 // location deduplication.

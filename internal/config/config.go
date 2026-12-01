@@ -3,20 +3,18 @@ package config
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 
 	agentspec "github.com/ironpark/mako/internal/agentspec/spec"
+	"github.com/ironpark/mako/internal/makoenv"
 	"github.com/ironpark/mako/internal/mcp"
 	"github.com/ironpark/mako/pkg/fsutil"
 )
@@ -250,31 +248,10 @@ type Discovery struct {
 }
 
 // Dir returns the mako configuration directory, honoring MAKO_HOME.
-func Dir() (string, error) {
-	if custom := os.Getenv("MAKO_HOME"); custom != "" {
-		return custom, nil
-	}
-	base, err := os.UserConfigDir()
-	if err != nil {
-		return "", err
-	}
-	dir := filepath.Join(base, "mako")
-	// The project was called sanbo before; its configuration, identity and
-	// saved state move over the first time.
-	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
-		_ = os.Rename(filepath.Join(base, "sanbo"), dir)
-	}
-	return dir, nil
-}
+func Dir() (string, error) { return makoenv.Dir() }
 
 // Path returns the path of the config file.
-func Path() (string, error) {
-	dir, err := Dir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "config.json"), nil
-}
+func Path() (string, error) { return makoenv.Path() }
 
 // ExtensionsDir is where the Zed extensions are installed, and
 // ExtensionsWorkDir where each keeps what it downloads and installs.
@@ -293,50 +270,14 @@ func subdir(name string) (string, error) {
 	return filepath.Join(dir, name), nil
 }
 
-// maxSocketPath is the longest socket path every platform takes (macOS's
-// sun_path holds 104 bytes), with room for a socket's name.
-const maxSocketPath = 100 - len("/daemon.sock")
-
 // RunDir is where the daemon whose configuration directory is dir keeps
 // what lives as long as it runs: its sockets and its sessions' MCP
-// configurations. It is run in dir, or where that is too long for a
-// socket's path, a folder of this user's named after dir in the temporary
-// directory. Only this user may enter it. Empty dir is Dir.
-func RunDir(dir string) (string, error) {
-	if dir == "" {
-		var err error
-		if dir, err = Dir(); err != nil {
-			return "", err
-		}
-	}
-	run := filepath.Join(dir, "run")
-	if len(run) > maxSocketPath {
-		sum := sha256.Sum256([]byte(dir))
-		name := fmt.Sprintf("mako-%d-%s", os.Getuid(), hex.EncodeToString(sum[:6]))
-		run = filepath.Join(os.TempDir(), name)
-		if len(run) > maxSocketPath && runtime.GOOS != "windows" {
-			run = filepath.Join("/tmp", name)
-		}
-	}
-	if err := os.MkdirAll(run, 0o700); err != nil {
-		return "", err
-	}
-	// One that someone else made first is refused here.
-	if err := os.Chmod(run, 0o700); err != nil {
-		return "", err
-	}
-	return run, nil
-}
+// configurations. Empty dir is Dir.
+func RunDir(dir string) (string, error) { return makoenv.RunDir(dir) }
 
 // SocketPath is the socket the daemon whose configuration directory is
 // dir listens on for its front-ends, in its RunDir.
-func SocketPath(dir string) (string, error) {
-	run, err := RunDir(dir)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(run, "daemon.sock"), nil
-}
+func SocketPath(dir string) (string, error) { return makoenv.SocketPath(dir) }
 
 // Default builds a configuration for a fresh install.
 func Default() *Config {
@@ -414,16 +355,8 @@ func NormalizeProjectDirs(dirs []string) []string {
 	if len(dirs) == 0 {
 		return nil
 	}
-	home, _ := os.UserHomeDir()
 	expand := func(p string) string {
-		if home != "" {
-			if p == "~" {
-				p = home
-			} else if strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
-				p = filepath.Join(home, p[2:])
-			}
-		}
-		return filepath.Clean(p)
+		return filepath.Clean(fsutil.ExpandHome(p))
 	}
 	seen := make(map[string]bool, len(dirs))
 	out := make([]string, 0, len(dirs))
