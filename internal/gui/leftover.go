@@ -52,10 +52,28 @@ func (m *model) allTabs() []string {
 	return tabs
 }
 
+// noteSubagentParents remembers parent-child links for subagent sessions so
+// that when a subagent exits and disappears from ListSessions it is cleaned up
+// cleanly (without surfacing as a bare shell tab) and focus returns to its
+// parent tab if it was active. UI goroutine.
+func (m *model) noteSubagentParents(sessions []*protocol.SessionInfo) {
+	if m.subagentParents == nil {
+		m.subagentParents = map[string]string{}
+	}
+	for _, s := range sessions {
+		if pid := s.GetParentSessionId(); pid != "" && s.GetId() != "" {
+			m.subagentParents[s.GetId()] = pid
+		}
+	}
+}
+
 // dropLeftoverTabs notes the node of each session tab the list has, and
 // closes, in every layout, the tabs whose sessions have been gone long
-// enough. UI goroutine.
+// enough. Spawned subagent tabs whose node is live leave immediately once
+// their session disappears from the list, so they never briefly surface as
+// standalone fallback shell tabs while waiting out leftoverAfter. UI goroutine.
 func (m *model) dropLeftoverTabs(sessions []*protocol.SessionInfo, live map[string]bool, now time.Time) {
+	m.noteSubagentParents(sessions)
 	tabs := slices.DeleteFunc(m.allTabs(), func(id string) bool { return !isSessionTab(id) })
 	maps.DeleteFunc(m.missing, func(id string, _ time.Time) bool { return !slices.Contains(tabs, id) })
 	gone := map[string]bool{}
@@ -72,6 +90,10 @@ func (m *model) dropLeftoverTabs(sessions []*protocol.SessionInfo, live map[stri
 			delete(m.missing, id) // out of reach, not gone
 			continue
 		}
+		if _, isSubagent := m.subagentParents[id]; isSubagent {
+			gone[id] = true
+			continue
+		}
 		since, ok := m.missing[id]
 		if !ok {
 			m.missing[id] = now
@@ -81,21 +103,88 @@ func (m *model) dropLeftoverTabs(sessions []*protocol.SessionInfo, live map[stri
 			gone[id] = true
 		}
 	}
+	// Prune remembered parents for subagents no longer listed or open as tabs.
+	if len(m.subagentParents) > 0 {
+		present := make(map[string]bool, len(sessions))
+		for _, s := range sessions {
+			present[s.GetId()] = true
+		}
+		for id := range m.subagentParents {
+			if !present[id] && (!slices.Contains(tabs, id) || gone[id]) {
+				if !gone[id] {
+					delete(m.subagentParents, id)
+				}
+			}
+		}
+	}
 	if len(gone) == 0 {
 		return
+	}
+	if slices.ContainsFunc(ggui.Peek(m.Tabs), func(id string) bool { return gone[id] }) {
+		m.editLayout(func(root *layoutNode) int {
+			removeGoneTabs(root, gone, m.subagentParents)
+			return 0
+		})
+	}
+	bgChanged := false
+	for key, root := range m.ws.layouts {
+		if root == nil {
+			continue
+		}
+		hasGone := false
+		for _, g := range root.groups() {
+			if slices.ContainsFunc(g.Tabs, func(id string) bool { return gone[id] }) {
+				hasGone = true
+				break
+			}
+		}
+		if !hasGone {
+			continue
+		}
+		next := root.clone()
+		removeGoneTabs(next, gone, m.subagentParents)
+		m.ws.layouts[key] = next.prune()
+		bgChanged = true
+	}
+	if bgChanged {
+		m.bumpWorkspaceRev()
 	}
 	for id := range gone {
 		delete(m.missing, id)
 		delete(m.tabNodes, id)
-		m.closeTab(id)
-	}
-	for key, root := range m.ws.layouts {
-		root = root.clone()
-		root.removeTabs(func(id string) bool { return gone[id] })
-		m.ws.layouts[key] = root
+		delete(m.subagentParents, id)
 	}
 	m.forgetClosedTabs()
 	m.workspaceChanged()
+}
+
+// removeGoneTabs removes every tab in gone from every pane in root. If a
+// pane's active tab was a subagent that left and an ancestor of it remains in
+// the pane, focus returns to that ancestor instead of an unrelated neighbour.
+func removeGoneTabs(root *layoutNode, gone map[string]bool, parents map[string]string) {
+	if root == nil {
+		return
+	}
+	preferred := map[int]string{}
+	for _, g := range root.groups() {
+		if g.Active == "" || !gone[g.Active] {
+			continue
+		}
+		seen := map[string]bool{g.Active: true}
+		for cur := parents[g.Active]; cur != "" && !seen[cur]; cur = parents[cur] {
+			seen[cur] = true
+			if !gone[cur] && slices.Contains(g.Tabs, cur) {
+				preferred[g.ID] = cur
+				break
+			}
+		}
+	}
+	root.removeSet(gone)
+	for id, want := range preferred {
+		if g := root.group(id); g != nil && slices.Contains(g.Tabs, want) {
+			g.Active = want
+		}
+	}
 }
 
 // keptTabNodes are the nodes of the session tabs among layouts, as the

@@ -1634,7 +1634,7 @@ func keyedPaneTabBar(m *model, key string, id int, group ggui.Readable[tabGroup]
 		docs, diffs, ptabs := m.Docs.Get(), m.Diffs.Get(), m.PluginTabs.Get()
 		focused := detached || focusGroup == nil || focusGroup.Get() == id
 		index := indexSessions(sessions)
-		hosts := index.tabHosts(g.Tabs)
+		hosts := index.tabHostsWithParents(g.Tabs, m.subagentParents)
 		active := cmp.Or(hosts[g.Active], g.Active)
 
 		self := cmp.Or(m.Conn.Get().Self.GetId(), selfNode(m.Nodes.Get()))

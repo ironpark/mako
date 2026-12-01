@@ -8,6 +8,7 @@ import (
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/config"
+	"github.com/ironpark/mako/internal/protocol"
 )
 
 // A tab closed shrinks out of its bar, the tabs after it easing over, and
@@ -140,5 +141,100 @@ func TestTabBarKeepsItsScrollAsItsTabsChange(t *testing.T) {
 	p.Advance(time.Second)
 	if got := x("tab c"); got != scrolled {
 		t.Fatalf("closing a tab out of sight moved tab c from %v to %v", scrolled, got)
+	}
+}
+
+// Replacing a New session launch tab with its newly started agent session keeps
+// the tab at full width in place instead of collapsing to zero and regrowing.
+func TestReplaceTabKeepsFullWidthWithoutDisappearing(t *testing.T) {
+	m := newModel(&config.Config{NodeID: "n1"}, "")
+	m.SidebarOpen.Set(false)
+	m.DetailsOpen.Set(false)
+	m.Titles.Set(map[string]string{"s1": "existing", "s-new": "fresh-agent"})
+	m.showTab("s1")
+	launchID, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: "/work/app"})
+
+	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
+	defer p.Close()
+	p.Advance(tabEaseDuration * 2)
+
+	before, ok := p.Find(T("New session"))
+	if !ok || before.Rect.Size.W < 40 {
+		t.Fatalf("launch tab not laid out at full width before replace: ok=%v rect=%v", ok, before.Rect)
+	}
+
+	m.replaceTab(launchID, "s-new")
+	p.Frame()
+
+	// On the very first frame after replaceTab, the new session tab must already
+	// be visible at full width (no zero-width disappearance) and no launch ghost left.
+	if _, ghost := p.Find(T("New session")); ghost {
+		t.Fatal("replaced launch tab left a shrinking ghost behind")
+	}
+	after, ok := p.Find("fresh-agent")
+	if !ok {
+		t.Fatalf("replacement tab missing on first frame after replaceTab:\n%s", p.Semantics().String())
+	}
+	if after.Rect.Size.W < 40 {
+		t.Fatalf("replacement tab collapsed to width %v on first frame (want full width)", after.Rect.Size.W)
+	}
+	if !m.tabEaseOf(1).settled("s-new") {
+		t.Fatal("replacement tab should be settled immediately when replacing a settled launch tab")
+	}
+}
+
+// Switching to another layout key uses its own tabEase state so tabs from the
+// previous project do not linger as shrinking ghosts and the target project's
+// tabs appear immediately at full width.
+func TestTabEaseScopedPerLayoutKey(t *testing.T) {
+	m := newModel(&config.Config{NodeID: "n1"}, "")
+	m.ws.layoutKey = layoutKey(allSpaceID, projectContext("p1"))
+	e1 := m.tabEaseOf(1)
+	e1.plan([]string{"a"}, nil, nil, map[string]tabProject{}, false)
+
+	m.ws.layoutKey = layoutKey(allSpaceID, projectContext("p2"))
+	e2 := m.tabEaseOf(1)
+	if e1 == e2 {
+		t.Fatal("different layout keys shared the same tabEase instance")
+	}
+	slots := e2.plan([]string{"b"}, nil, nil, map[string]tabProject{}, false)
+	if len(slots) != 1 || slots[0].ID != "b" || slots[0].Gone {
+		t.Fatalf("unexpected slots in fresh layout key: %+v", slots)
+	}
+	if !e2.settled("b") {
+		t.Fatal("first build of a new layout key should show tabs at full width immediately")
+	}
+}
+
+// A newly created session is preserved when an older in-flight poll returns
+// before the daemon's ListSessions snapshot includes it, and is released once
+// a subsequent poll reports it.
+func TestKeepOpenedProtectsNewSessionFromStalePoll(t *testing.T) {
+	m := newModel(&config.Config{NodeID: "n1"}, "")
+	s1 := &protocol.SessionInfo{Id: "s1", NodeId: "n1", Agent: "claude", Project: "/work/app", State: protocol.StateRunning}
+	sNew := &protocol.SessionInfo{Id: "s-new", NodeId: "n1", Agent: "codex", Project: "/work/newproj", State: protocol.StateRunning}
+
+	m.noteOpenedSession(sNew)
+	if m.tabNodes["s-new"] != "n1" {
+		t.Fatalf("tabNodes[s-new] = %q, want n1", m.tabNodes["s-new"])
+	}
+
+	// Stale poll missing s-new must still keep s-new in sessions.
+	now := time.Now()
+	got := m.keepOpened([]*protocol.SessionInfo{s1}, now)
+	if _, ok := sessionIn(got, "s-new"); !ok {
+		t.Fatalf("stale poll dropped newly opened session s-new: %v", got)
+	}
+	if _, stillTracked := m.opened["s-new"]; !stillTracked {
+		t.Fatal("s-new should stay tracked until a poll includes it")
+	}
+
+	// Next poll includes s-new -> tracking entry is released cleanly.
+	got = m.keepOpened([]*protocol.SessionInfo{s1, sNew}, now.Add(time.Second))
+	if len(got) != 2 {
+		t.Fatalf("got %d sessions, want 2", len(got))
+	}
+	if _, stillTracked := m.opened["s-new"]; stillTracked {
+		t.Fatal("s-new should be removed from m.opened once listed by poll")
 	}
 }

@@ -636,3 +636,71 @@ func TestLaunchTabSurvivesWorkspaceSaveAndSync(t *testing.T) {
 		t.Fatalf("background launch tab lost on remote sync: layout=%v", got)
 	}
 }
+
+// Remote syncs that add tabs or switch active tabs on another node must add
+// the synced tabs without stealing this window's focused tab (in either the
+// current layout or background layouts), and must not echo an edit back.
+func TestRemoteSyncTabAddPreservesFocusedTab(t *testing.T) {
+	da, db := newFakeDaemon("a", true), newFakeDaemon("b", true)
+	wa, pa := windowOn(t, da)
+	wa.showTab("s1")
+	wa.showTab("s2")
+	wa.showTab("s1") // user on node A is actively focused on s1
+	pa.Frame()
+	wa.saveWorkspace()
+
+	// Also set up a background project layout where user on node A viewed bg1.
+	bgKey := layoutKey(allSpaceID, projectContext("bg"))
+	wa.ws.layouts[bgKey] = &layoutNode{ID: 1, Group: &tabGroup{ID: 1, Tabs: []string{"bg1", "bg2"}, Active: "bg1"}}
+	wa.saveWorkspace()
+
+	db.pull(da)
+	// Node B adds s3 (making s3 active on B) and switches/adds bg3 in bgKey.
+	db.edit(t, workspaceDoc{
+		Layouts: map[string]*layoutNode{
+			layoutKey(allSpaceID, ""): {ID: 1, Group: &tabGroup{ID: 1, Tabs: []string{"s1", "s2", "s3"}, Active: "s3"}},
+			bgKey:                     {ID: 1, Group: &tabGroup{ID: 1, Tabs: []string{"bg1", "bg2", "bg3"}, Active: "bg3"}},
+		},
+	})
+	da.pull(db)
+
+	givenBefore := len(da.given)
+	wa.takeWorkspace(da.get())
+	pa.Frame()
+
+	// Node A receives s3 but stays focused on s1.
+	if tabs := ggui.Peek(wa.Tabs); !slices.Equal(tabs, []string{"s1", "s2", "s3"}) {
+		t.Fatalf("tabs after remote add = %v, want [s1 s2 s3]", tabs)
+	}
+	if got := ggui.Peek(wa.Selected); got != "s1" {
+		t.Fatalf("remote tab add stole focus: Selected = %q, want s1", got)
+	}
+	// Background layout receives bg3 while keeping bg1 active.
+	bg := wa.ws.layouts[bgKey]
+	if bg == nil || !slices.Equal(bg.groups()[0].Tabs, []string{"bg1", "bg2", "bg3"}) || bg.groups()[0].Active != "bg1" {
+		t.Fatalf("background layout after remote add = %+v, want tabs [bg1 bg2 bg3] active bg1", bg)
+	}
+	// Preserving local focus must not echo a workspace edit back to the daemon.
+	wa.saveWorkspace()
+	if len(da.given) != givenBefore {
+		t.Fatalf("preserving local focus sent spurious edit (%d -> %d)", givenBefore, len(da.given))
+	}
+
+	// Remote peer merely switching active tab (no tabs added) also leaves node A's focus intact.
+	db.edit(t, workspaceDoc{
+		Layouts: map[string]*layoutNode{
+			layoutKey(allSpaceID, ""): {ID: 1, Group: &tabGroup{ID: 1, Tabs: []string{"s1", "s2", "s3"}, Active: "s2"}},
+			bgKey:                     {ID: 1, Group: &tabGroup{ID: 1, Tabs: []string{"bg1", "bg2", "bg3"}, Active: "bg2"}},
+		},
+	})
+	da.pull(db)
+	wa.takeWorkspace(da.get())
+	pa.Frame()
+	if got := ggui.Peek(wa.Selected); got != "s1" {
+		t.Fatalf("remote active switch stole focus: Selected = %q, want s1", got)
+	}
+	wa.saveWorkspace()
+	if len(da.given) != givenBefore {
+		t.Fatalf("ignoring remote active switch sent spurious edit (%d -> %d)", givenBefore, len(da.given))
+	}
+}

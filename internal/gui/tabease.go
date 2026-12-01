@@ -30,14 +30,64 @@ type easedTab struct {
 	leaving bool
 }
 
-// tabEaseOf is a pane's tab easing, made the first time it is asked for.
+// tabEaseOf is a pane's tab easing for the layout currently shown, made the
+// first time it is asked for.
 func (m *model) tabEaseOf(pane int) *tabEase {
-	e := m.tabEases[pane]
+	ref := paneRef{Key: m.ws.layoutKey, GroupID: pane}
+	e := m.tabEases[ref]
 	if e == nil {
 		e = &tabEase{tabs: map[string]*easedTab{}}
-		m.tabEases[pane] = e
+		m.tabEases[ref] = e
 	}
 	return e
+}
+
+// replace hands off old's slot and width share directly to next so an in-place
+// tab replacement (such as a New session launch tab turning into the newly
+// started agent session) stays at full width instead of shrinking out while the
+// replacement grows from zero.
+func (e *tabEase) replace(old, next string) {
+	if e == nil || old == "" || next == "" || old == next {
+		return
+	}
+	t := e.tabs[old]
+	if t == nil {
+		return
+	}
+	now := ggui.FrameTime()
+	share, _ := t.share.At(now)
+	if existing := e.tabs[next]; existing != nil {
+		if cur, _ := existing.share.At(now); cur > share {
+			share = cur
+		}
+		existing.leaving = false
+		existing.share.Easing(ggui.EaseInOut).MoveTo(share, now, 0)
+	} else {
+		cloned := &easedTab{
+			face:    t.face,
+			project: t.project,
+		}
+		cloned.share.Easing(ggui.EaseInOut).MoveTo(share, now, 0)
+		e.tabs[next] = cloned
+	}
+	delete(e.tabs, old)
+	out := make([]string, 0, len(e.order))
+	replaced := false
+	for _, id := range e.order {
+		if id == next {
+			continue
+		}
+		if id == old {
+			out = append(out, next)
+			replaced = true
+			continue
+		}
+		out = append(out, id)
+	}
+	if !replaced {
+		out = append(out, next)
+	}
+	e.order = out
 }
 
 // tabSlot is a place in a bar as plan lays it out: a tab shown, one

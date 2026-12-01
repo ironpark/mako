@@ -258,6 +258,7 @@ func (m *model) startRace(tab string, f newSession) {
 				m.toaster.Push(ui.Toast(Tf("%s did not start", targetLabel(tgt)), nodeErr(err)).Destructive())
 			} else {
 				started++
+				m.noteOpenedSession(info)
 				if _, exists := m.session(info.GetId()); !exists {
 					m.Sessions.Set(append(slices.Clone(ggui.Peek(m.Sessions)), info))
 				}

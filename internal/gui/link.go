@@ -537,7 +537,9 @@ func (m *model) poll(ctx context.Context) {
 				delete(m.redials, info.GetId())
 			}
 		}
-		sessions = m.dropKilled(sessions, time.Now())
+		pollNow := time.Now()
+		sessions = m.dropKilled(sessions, pollNow)
+		sessions = m.keepOpened(sessions, pollNow)
 		m.noteStatus(sessions)
 		m.Sessions.Set(sessions)
 		m.retainSecretDrafts(sessions)

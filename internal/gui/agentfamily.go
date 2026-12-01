@@ -67,11 +67,40 @@ func (x sessionIndex) ancestors(id string) []string {
 	return out
 }
 
+// ancestorsWithParents is ancestors, falling back to remembered parent links
+// (parents[child] = parent) when a subagent has temporarily disappeared from
+// sessions (for example while its remote node is offline or before cleanup).
+func (x sessionIndex) ancestorsWithParents(id string, parents map[string]string) []string {
+	var out []string
+	cur := id
+	for {
+		var next string
+		if s := x.byID[cur]; s != nil {
+			if p := x.parent(s); p != nil {
+				next = p.GetId()
+			}
+		}
+		if next == "" && len(parents) > 0 {
+			next = parents[cur]
+		}
+		if next == "" || next == id || slices.Contains(out, next) {
+			break
+		}
+		out = append(out, next)
+		cur = next
+	}
+	return out
+}
+
 // hostIn is the tab among tabs that shows session id, other than its own:
 // the furthest of its ancestors there; "" for none.
 func (x sessionIndex) hostIn(tabs []string, id string) string {
+	return x.hostInWithParents(tabs, id, nil)
+}
+
+func (x sessionIndex) hostInWithParents(tabs []string, id string, parents map[string]string) string {
 	host := ""
-	for _, a := range x.ancestors(id) {
+	for _, a := range x.ancestorsWithParents(id, parents) {
 		if slices.Contains(tabs, a) {
 			host = a
 		}
@@ -81,9 +110,16 @@ func (x sessionIndex) hostIn(tabs []string, id string) string {
 
 // tabHosts are, of a pane's tabs, those that show in another's, by each.
 func (x sessionIndex) tabHosts(tabs []string) map[string]string {
+	return x.tabHostsWithParents(tabs, nil)
+}
+
+// tabHostsWithParents is tabHosts, also keeping subagents whose remembered
+// parent tab is still in the pane hidden instead of surfacing them as bare
+// fallback tabs if they drop out of sessions.
+func (x sessionIndex) tabHostsWithParents(tabs []string, parents map[string]string) map[string]string {
 	hosts := map[string]string{}
 	for _, t := range tabs {
-		if h := x.hostIn(tabs, t); h != "" {
+		if h := x.hostInWithParents(tabs, t, parents); h != "" {
 			hosts[t] = h
 		}
 	}

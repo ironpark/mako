@@ -125,3 +125,77 @@ func TestTabsLeavingHiddenLayoutsLetGoOfTheirTerminals(t *testing.T) {
 		t.Fatal("a tab still open was let go of")
 	}
 }
+
+// When a Mako subagent exits and disappears from a live node's ListSessions,
+// its tab leaves immediately (returning focus to its parent if it was active)
+// instead of lingering for leftoverAfter and flashing as a fallback shell tab.
+// While a remote node is offline, a remembered subagent stays hidden under its
+// parent tab rather than surfacing as a bare shell tab.
+func TestExitingSubagentLeavesImmediatelyWithoutShellFlash(t *testing.T) {
+	m := newModel(&config.Config{NodeID: "n1"}, "")
+	m.post = func(func()) {}
+	lead := &protocol.SessionInfo{Id: "lead", NodeId: "n1", Agent: "claude", Name: "Lead", State: protocol.StateRunning}
+	kid := &protocol.SessionInfo{Id: "kid", NodeId: "n1", Agent: "codex", Name: "Sub", ParentSessionId: "lead", State: protocol.StateRunning}
+	remoteKid := &protocol.SessionInfo{Id: "rkid", NodeId: "n2", Agent: "codex", Name: "RemoteSub", ParentSessionId: "lead", ParentNodeId: "n1", State: protocol.StateRunning}
+	other := &protocol.SessionInfo{Id: "other", NodeId: "n1", Agent: "claude", Name: "Other", State: protocol.StateRunning}
+
+	initial := []*protocol.SessionInfo{lead, kid, remoteKid, other}
+	m.Sessions.Set(initial)
+	m.showTab("lead")
+	m.showTab("other")
+	m.showTab("kid")
+	m.showTab("rkid")
+	// User is viewing the local subagent kid when it exits.
+	m.showTab("kid")
+
+	// Background layout also has kid open.
+	bg := newLayout()
+	bg.Group.Tabs, bg.Group.Active = []string{"lead", "kid"}, "kid"
+	m.ws.layouts["bg"] = bg
+
+	at := time.Unix(2000, 0)
+	m.dropLeftoverTabs(initial, map[string]bool{"n1": true, "n2": true}, at)
+
+	// Now kid exits on live n1, while n2 goes temporarily offline (so rkid is missing too).
+	after := []*protocol.SessionInfo{lead, other}
+	m.Sessions.Set(after)
+	m.dropLeftoverTabs(after, map[string]bool{"n1": true}, at.Add(time.Second))
+
+	// Local subagent kid must be removed immediately (without waiting leftoverAfter)
+	// and focus must return to its parent lead, not jump to unrelated other.
+	if got := ggui.Peek(m.Tabs); samePanes([][]string{got}, []string{"lead", "other", "kid", "rkid"}) {
+		t.Fatalf("exited subagent kid lingered in tabs: %v", got)
+	}
+	if got := ggui.Peek(m.Selected); got != "lead" {
+		t.Fatalf("Selected after subagent exit = %q, want lead", got)
+	}
+	if bgTabs := m.ws.layouts["bg"].Group.Tabs; len(bgTabs) != 1 || bgTabs[0] != "lead" || m.ws.layouts["bg"].Group.Active != "lead" {
+		t.Fatalf("background layout after subagent exit = %+v, want [lead] active lead", m.ws.layouts["bg"].Group)
+	}
+
+	// Meanwhile rkid's node n2 is offline, so rkid stays in the layout for now,
+	// yet must still be hosted under lead (hidden from the tab bar, never shown as shell).
+	hosts := indexSessions(after).tabHostsWithParents(ggui.Peek(m.Tabs), m.subagentParents)
+	if hosts["rkid"] != "lead" {
+		t.Fatalf("offline subagent host = %q, want lead (tabs=%v, parents=%v)", hosts["rkid"], ggui.Peek(m.Tabs), m.subagentParents)
+	}
+
+	// Render the tab bar to confirm neither kid nor rkid appears as a fallback shell tab.
+	p := ggui.NewProbe(paneView(m, 1), ggui.Sz(900, 200))
+	defer p.Close()
+	for range 2 {
+		p.Frame()
+	}
+	if _, found := p.Find("shell"); found {
+		t.Fatalf("exited/offline subagent surfaced as a fallback shell tab:\n%s", p.Semantics().String())
+	}
+	if _, found := p.Find("rkid"); found {
+		t.Fatalf("offline subagent surfaced as standalone tab:\n%s", p.Semantics().String())
+	}
+
+	// Once n2 is live again and rkid is still gone, rkid leaves immediately too.
+	m.dropLeftoverTabs(after, map[string]bool{"n1": true, "n2": true}, at.Add(2*time.Second))
+	if got := ggui.Peek(m.Tabs); !samePanes([][]string{got}, []string{"lead", "other"}) {
+		t.Fatalf("tabs after n2 recovered without rkid = %v, want [lead other]", got)
+	}
+}
