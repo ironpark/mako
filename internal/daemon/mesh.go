@@ -80,6 +80,7 @@ func (d *Daemon) startP2P(ctx context.Context, dir string) error {
 		SSHAuthorizedKeys: fsutil.ExpandHome("~/.ssh/authorized_keys"), // a key that logs in here by SSH vouches
 		OnPeer:            d.onPeer,
 		OnDrop:            d.onDrop,
+		OnEvict:           d.onEvict,
 		LAN:               cfg.P2P.LANEnabled(),
 		I2PFallback:       cfg.P2P.I2PFallbackEnabled(),
 		RelayedOnly:       cfg.P2P.RelayedOnly,
@@ -303,6 +304,27 @@ func (d *Daemon) onDrop(id string) {
 		return
 	}
 	d.relink(id)
+}
+
+// onEvict releases state worker and transient mesh peer records when an
+// unauthenticated inbound peer is evicted by the control cap, without
+// auto-relinking it outbound.
+func (d *Daemon) onEvict(id string) {
+	d.stateSenders.drop(id)
+	d.mu.Lock()
+	delete(d.linking, id)
+	d.mu.Unlock()
+	removed := d.peers.dropMeshByPeerID(id)
+	droppedRemote := false
+	for _, nodeID := range removed {
+		if d.remote.drop(nodeID) {
+			droppedRemote = true
+		}
+		d.access.drop(nodeID)
+	}
+	if len(removed) > 0 || droppedRemote {
+		d.changes.fire(true, droppedRemote)
+	}
 }
 
 // relink forgets the wait of the link to the peer id and tries it now.
@@ -604,6 +626,22 @@ func (s *stateSenders) drop(id string) {
 	}
 	s.mu.Unlock()
 	if w != nil {
+		w.cancel()
+	}
+}
+
+// prune cancels and removes workers whose peer IDs are no longer in keep.
+func (s *stateSenders) prune(keep map[string]bool) {
+	s.mu.Lock()
+	var stale []*peerStateWorker
+	for id, w := range s.workers {
+		if !keep[id] {
+			delete(s.workers, id)
+			stale = append(stale, w)
+		}
+	}
+	s.mu.Unlock()
+	for _, w := range stale {
 		w.cancel()
 	}
 }

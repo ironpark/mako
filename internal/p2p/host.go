@@ -177,6 +177,9 @@ type Config struct {
 	OnPeer func(Peer)
 	// OnDrop is told of a peer the host no longer has a link to, off the network goroutine.
 	OnDrop func(id string)
+	// OnEvict is told of an unauthenticated inbound peer evicted by the control
+	// peer cap so the caller can release per-peer resources without auto-relinking.
+	OnEvict func(id string)
 	// LAN enables the local 0-hop direct LAN/Tailscale network context (default true).
 	LAN bool
 	// I2PFallback enables the public I2P (netId=2) fallback overlay alongside ivnp_net (default true).
@@ -538,6 +541,7 @@ func New(ctx context.Context, cfg Config) (*Host, error) {
 	h.trust.host = h
 	h.trust.changed = cfg.OnPeer
 	h.trust.dropped = cfg.OnDrop
+	h.trust.evicted = cfg.OnEvict
 
 	var routerCfg ivnp.RouterConfig
 	var destOpts []ivnp.DestinationOption

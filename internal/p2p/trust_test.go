@@ -495,12 +495,27 @@ func TestTrustWaitDoesNotRecreateDeadStateAfterForget(t *testing.T) {
 		p := PeerID("evicted.b32.i2p")
 		remoteKey := testSSHKey(t)
 		tr := newTrust(NewKeys(t.TempDir()), NewSSHKeys(""), intro{Node: "local"}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		// Nil session must be safe even when rejectTrust test hook is enabled.
+		tr.rejectTrust.Store(true)
+		tr.handleTrustIntro(nil, trustIntroMsg{Seq: 1})
+		tr.rejectTrust.Store(false)
+
 		sess, _ := newPipeCtrlSession(t, p, remoteKey)
 		tr.bindSession(p, sess)
 		tr.forgetQuiet(p, sess)
-		sess.close()
 
+		// 1. Before sess.close(): st == nil branch must not recreate dead state.
 		tr.handleTrustIntro(sess, trustIntroMsg{Seq: 1, Intro: intro{Node: "remote", Name: "remote"}})
+		tr.mu.Lock()
+		_, leakedBeforeClose := tr.peers[p]
+		tr.mu.Unlock()
+		if leakedBeforeClose {
+			t.Fatalf("handleTrustIntro before close recreated dead trustState in tr.peers[%q]", p)
+		}
+
+		// 2. After sess.close(): closed guard must not recreate dead state.
+		sess.close()
+		tr.handleTrustIntro(sess, trustIntroMsg{Seq: 2, Intro: intro{Node: "remote", Name: "remote"}})
 
 		tr.mu.Lock()
 		_, leaked := tr.peers[p]

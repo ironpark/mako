@@ -216,6 +216,13 @@ func (d *Daemon) maintain(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-prune.C:
+			if d.p2p != nil {
+				active := make(map[string]bool)
+				for _, p := range d.p2p.Peers() {
+					active[p.ID.String()] = true
+				}
+				d.stateSenders.prune(active)
+			}
 			if d.peers.prune(peerTTL, func(n *protocol.Node) bool { return d.p2p != nil && d.p2p.Connected(n.GetPeerId()) }) {
 				d.changes.fire(true, false)
 			}

@@ -405,6 +405,61 @@ func normalizePairHint(raw string, allowLoopback bool) (string, bool) {
 	return net.JoinHostPort(ip.String(), strconv.Itoa(port)), true
 }
 
+// upsertPeerSpec updates peers with addr, upgrading any existing entry for the
+// same peer ID or matching raw host:port in place and collapsing legacy
+// [raw, ID@raw] duplicates.
+func upsertPeerSpec(peers []string, addr string) (out []string, changed bool, existed bool) {
+	newID, newHint, hasID := p2p.ParsePeerSpec(addr)
+	out = make([]string, 0, len(peers)+1)
+	keptTarget := false
+	for _, raw := range peers {
+		existing := strings.TrimSpace(raw)
+		if strings.EqualFold(existing, addr) {
+			existed = true
+			if !keptTarget {
+				out = append(out, existing)
+				keptTarget = true
+			} else {
+				changed = true
+			}
+			continue
+		}
+		if hasID {
+			if exID, exHint, ok := p2p.ParsePeerSpec(existing); ok {
+				if exID == newID {
+					existed = true
+					if keptTarget {
+						changed = true
+						continue
+					}
+					if newHint != "" && newHint != exHint {
+						out = append(out, addr)
+						changed = true
+					} else {
+						out = append(out, existing)
+					}
+					keptTarget = true
+					continue
+				}
+			} else if newHint != "" && !p2p.IsLegacyMultiaddr(existing) && strings.EqualFold(config.WithP2PPort(existing), newHint) {
+				existed = true
+				changed = true
+				if !keptTarget {
+					out = append(out, addr)
+					keptTarget = true
+				}
+				continue
+			}
+		}
+		out = append(out, raw)
+	}
+	if !keptTarget {
+		out = append(out, addr)
+		changed = true
+	}
+	return out, changed, existed
+}
+
 // keepAddr adds addr to the peers config.json has this node always link
 // to, updating any existing entry for the same peer ID when a LAN hint is
 // learned, and links to it from now on.
@@ -413,67 +468,25 @@ func (d *Daemon) keepAddr(addr string) {
 	if addr == "" {
 		return
 	}
-	newID, newHint, hasID := p2p.ParsePeerSpec(addr)
 	cfg, err := config.Load()
 	if err != nil {
 		d.log.Warn("could not keep a joined node's address", "addr", addr, "err", err)
 		return
 	}
-	replaced := false
-	for i, existing := range cfg.Peers {
-		existing = strings.TrimSpace(existing)
-		if strings.EqualFold(existing, addr) {
-			return
-		}
-		if hasID {
-			if exID, exHint, ok := p2p.ParsePeerSpec(existing); ok {
-				if exID == newID {
-					if newHint != "" && newHint != exHint {
-						cfg.Peers[i] = addr
-						replaced = true
-						break
-					}
-					return
-				}
-			} else if newHint != "" && !p2p.IsLegacyMultiaddr(existing) && strings.EqualFold(config.WithP2PPort(existing), newHint) {
-				cfg.Peers[i] = addr
-				replaced = true
-				break
-			}
-		}
+	nextPeers, changed, _ := upsertPeerSpec(cfg.Peers, addr)
+	if !changed {
+		return
 	}
-	if !replaced {
-		cfg.Peers = append(cfg.Peers, addr)
-	}
+	cfg.Peers = nextPeers
 	if err := config.Save(cfg); err != nil {
 		d.log.Warn("could not keep a joined node's address", "addr", addr, "err", err)
 		return
 	}
 	existed := false
 	d.updateConfig(func(c *config.Config) {
-		for i, existing := range c.Peers {
-			existing = strings.TrimSpace(existing)
-			if strings.EqualFold(existing, addr) {
-				existed = true
-				return
-			}
-			if hasID {
-				if exID, exHint, ok := p2p.ParsePeerSpec(existing); ok {
-					if exID == newID {
-						existed = true
-						if newHint != "" && newHint != exHint {
-							c.Peers[i] = addr
-						}
-						return
-					}
-				} else if newHint != "" && !p2p.IsLegacyMultiaddr(existing) && strings.EqualFold(config.WithP2PPort(existing), newHint) {
-					existed = true
-					c.Peers[i] = addr
-					return
-				}
-			}
-		}
-		c.Peers = append(c.Peers, addr)
+		updated, _, ex := upsertPeerSpec(c.Peers, addr)
+		c.Peers = updated
+		existed = ex
 	})
 	if !existed && d.ctx != nil && d.ctx.Err() == nil {
 		go d.keepStatic(d.ctx, addr)

@@ -1317,7 +1317,7 @@ A daemon multiplexes three virtual IVNP destination ports:
 |---|---|
 | `4243` (`/mako/3`) | Request streams, one IVNP stream per request, framed identically to the Unix socket. Open only to peers with an active control session that the daemon lets in; streams from untrusted or revoked peers are immediately reset (`FlagReset` / `ErrStreamReset`). |
 | `4244` (control) | Single persistent bidirectional control stream per peer carrying bounded framed trust introductions, access requests, and 15 s keepalive pings/pongs (with a 10 s initial handshake deadline and 45 s rolling read deadline). Simultaneous outbound dials are resolved deterministically by comparing `.b32.i2p` peer IDs. |
-| `4245` (state) | Dedicated per-push `NodeState` streams carrying an 8-byte monotonic host-level sequence number, 4-byte length (up to 8 MiB for trusted peers, 1 MiB for one-way peers), and zstd-compressed protobuf payload, accepted only from peers where at least one direction of trust holds. |
+| `4245` (state) | Dedicated per-push `NodeState` streams carrying an 8-byte monotonic host-level sequence number, 4-byte length (up to 8 MiB when the receiver trusts the sender, 1 MiB when only the sender trusts the receiver), and zstd-compressed protobuf payload, accepted only from peers where at least one direction of trust holds. |
 
 Each control frame on destination port `4244` is a 1-byte type tag followed
 by a 4-byte big-endian length (at most 16 KiB) and payload: JSON for trust

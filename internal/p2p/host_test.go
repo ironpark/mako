@@ -1717,8 +1717,10 @@ func TestRound3Hardening(t *testing.T) {
 		defer cancel()
 
 		var dropped atomic.Int32
+		evictedCh := make(chan string, 4)
 		server := newHost(t, func(cfg *Config) {
 			cfg.OnDrop = func(string) { dropped.Add(1) }
+			cfg.OnEvict = func(id string) { evictedCh <- id }
 		})
 
 		// Three Sybil peers each unilaterally trust server (TrustedBy=true on server)
@@ -1748,6 +1750,14 @@ func TestRound3Hardening(t *testing.T) {
 			server.ctrlMu.Unlock()
 			return n == 2 && !stillFirst
 		})
+		select {
+		case gotEvicted := <-evictedCh:
+			if gotEvicted != sybils[0].ID().String() {
+				t.Fatalf("OnEvict got %q, want %q", gotEvicted, sybils[0].ID().String())
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("expected OnEvict callback for evicted unauthenticated peer")
+		}
 		time.Sleep(50 * time.Millisecond)
 		if got := dropped.Load(); got != 0 {
 			t.Fatalf("evicted unauthenticated peer fired OnDrop %d times, want 0", got)

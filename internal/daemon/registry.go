@@ -200,6 +200,25 @@ func (p *peerTable) prune(ttl time.Duration, linked func(*protocol.Node) bool) b
 	return dropped
 }
 
+// dropMeshByPeerID removes transient "mesh"-sourced peer records for peerID
+// (used when an unauthenticated inbound peer is evicted by the control cap so
+// periodic maintain() does not dial it back outbound) and returns removed node IDs.
+func (p *peerTable) dropMeshByPeerID(peerID string) []string {
+	if peerID == "" {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var removed []string
+	for id, node := range p.nodes {
+		if node.GetPeerId() == peerID && node.GetSource() == "mesh" {
+			delete(p.nodes, id)
+			removed = append(removed, id)
+		}
+	}
+	return removed
+}
+
 func newSessionID() string {
 	var buf [8]byte
 	if _, err := rand.Read(buf[:]); err != nil {

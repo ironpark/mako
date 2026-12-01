@@ -911,6 +911,84 @@ func TestKeepAddrUpdatesHintAndCurrentStaticPeer(t *testing.T) {
 	if len(saved2.Peers) != 1 || saved2.Peers[0] != upgraded {
 		t.Fatalf("saved Peers after raw upgrade = %v, want [%s]", saved2.Peers, upgraded)
 	}
+
+	// Legacy duplicate [rawHost, ID@rawHost] must collapse into a single ID@rawHost.
+	cfg3 := config.Default()
+	cfg3.Peers = []string{rawHost, upgraded}
+	if err := config.Save(cfg3); err != nil {
+		t.Fatal(err)
+	}
+	d3 := New(cfg3, slog.New(slog.DiscardHandler))
+	d3.ctx = t.Context()
+	d3.keepAddr(upgraded)
+	if peers := d3.config().Peers; len(peers) != 1 || peers[0] != upgraded {
+		t.Fatalf("in-memory Peers after legacy dedupe = %v, want [%s]", peers, upgraded)
+	}
+	saved3, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(saved3.Peers) != 1 || saved3.Peers[0] != upgraded {
+		t.Fatalf("saved Peers after legacy dedupe = %v, want [%s]", saved3.Peers, upgraded)
+	}
+}
+
+func TestEvictedPeerCleansStateWorkerAndMeshRecord(t *testing.T) {
+	cfg := config.Default()
+	cfg.NodeID = "local-node"
+	cfg.Name = "local"
+	d := New(cfg, slog.New(slog.DiscardHandler))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	d.ctx = ctx
+	defer d.stateSenders.closeAndWait()
+
+	pid := p2p.PeerID("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.b32.i2p")
+	workerStarted := make(chan struct{})
+	workerCanceled := make(chan struct{})
+	d.stateSenders.sendFn = func(sctx context.Context, _ p2p.Peer, _ []byte) {
+		close(workerStarted)
+		<-sctx.Done()
+		close(workerCanceled)
+	}
+
+	// Simulate an unauthenticated one-way inbound Sybil settling via onPeer.
+	d.onPeer(p2p.Peer{ID: pid, Node: "sybil-node", Name: "sybil", Trusts: false, TrustedBy: true})
+	<-workerStarted
+	if _, ok := d.peers.get("sybil-node"); !ok {
+		t.Fatal("expected sybil-node in peer table before eviction")
+	}
+
+	// Eviction must cancel & remove its stateSenders worker AND drop the
+	// transient "mesh" peer record so maintain() cannot dial it back outbound.
+	d.onEvict(pid.String())
+
+	select {
+	case <-workerCanceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("onEvict did not cancel stateSenders worker")
+	}
+	d.stateSenders.mu.Lock()
+	_, workerRemains := d.stateSenders.workers[pid.String()]
+	d.stateSenders.mu.Unlock()
+	if workerRemains {
+		t.Fatal("stateSenders worker remained after onEvict")
+	}
+	if _, ok := d.peers.get("sybil-node"); ok {
+		t.Fatal("transient mesh peer remained in d.peers after onEvict")
+	}
+
+	// Defense-in-depth: stateSenders.prune removes workers absent from active set.
+	otherPID := p2p.PeerID("cccccccccccccccccccccccccccccccccccccccccccccccccccc.b32.i2p")
+	d.stateSenders.sendFn = func(sctx context.Context, _ p2p.Peer, _ []byte) { <-sctx.Done() }
+	d.stateSenders.enqueue(ctx, p2p.Peer{ID: otherPID, Trusts: true}, []byte("x"), nil)
+	d.stateSenders.prune(map[string]bool{})
+	d.stateSenders.mu.Lock()
+	remaining := len(d.stateSenders.workers)
+	d.stateSenders.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("stateSenders.prune left %d workers, want 0", remaining)
+	}
 }
 
 func TestTrustDemotionCancelsAndBlocksStalePrivateState(t *testing.T) {

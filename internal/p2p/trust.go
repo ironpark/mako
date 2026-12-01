@@ -114,6 +114,7 @@ type trust struct {
 	// changed is told of a peer each time it introduces itself again.
 	changed func(Peer)
 	dropped func(id string)
+	evicted func(id string)
 }
 
 // trustState is where a peer stands over one control session: done is closed
@@ -245,9 +246,17 @@ func (t *trust) forgetWithNotify(p PeerID, sess *ctrlSession, notify bool) {
 	}
 	delete(t.peers, p)
 	dropped := t.dropped
+	evicted := t.evicted
 	t.mu.Unlock()
-	if notify && wasSettledOK && dropped != nil && (t.host == nil || !t.host.isClosed()) {
-		go dropped(p.String())
+	if t.host != nil && t.host.isClosed() {
+		return
+	}
+	if notify {
+		if wasSettledOK && dropped != nil {
+			go dropped(p.String())
+		}
+	} else if evicted != nil {
+		go evicted(p.String())
 	}
 }
 
@@ -470,11 +479,11 @@ type pendingInboundTrust struct {
 
 // handleTrustIntro handles an incoming trust introduction on sess.
 func (t *trust) handleTrustIntro(sess *ctrlSession, msg trustIntroMsg) {
-	if t.rejectTrust.Load() {
-		_ = sess.sendJSON(frameTrustReject, trustRejectMsg{Seq: msg.Seq})
+	if sess == nil || sess.isClosed() {
 		return
 	}
-	if sess == nil || sess.isClosed() {
+	if t.rejectTrust.Load() {
+		_ = sess.sendJSON(frameTrustReject, trustRejectMsg{Seq: msg.Seq})
 		return
 	}
 	p := sess.remote
