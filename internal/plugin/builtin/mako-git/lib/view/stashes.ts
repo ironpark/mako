@@ -1,17 +1,18 @@
 // Stashes collapsible section with Pop / Apply / Drop actions and context menu.
 
+import type { PanelState, ScopeContext, Translator, Ui, UiNode } from "../types.js";
 import { ago } from "../i18n.js";
 import { sanitizeText } from "../state.js";
 import { renderSectionHeader } from "./changes.js";
 
-function makeContextMenu(ui, key, items) {
+function makeContextMenu(ui: Ui, key: string, items: UiNode[]) {
   if (typeof ui.contextMenu === "function") {
     return ui.contextMenu(key, items);
   }
   return ui.menu("", items, { key, variant: "context" });
 }
 
-export function renderStashContextMenu(s, ui, t) {
+export function renderStashContextMenu(s: PanelState, ui: Ui, t: Translator): UiNode {
   const busy = Boolean(s.busy);
   return makeContextMenu(ui, "stash", [
     ui.menuItem(t("Pop"), { key: "pop", disabled: busy, onTap: ["stashPop"] }),
@@ -21,7 +22,7 @@ export function renderStashContextMenu(s, ui, t) {
   ]);
 }
 
-export function renderStashesSection(s, ui, ctx) {
+export function renderStashesSection(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode {
   const t = ctx.t;
   const list = (s.status && s.status.stashes) || [];
   const open = Boolean(s.open && s.open.stashes);
