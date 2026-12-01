@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/ironpark/mako/internal/config"
+	"github.com/ironpark/mako/internal/makoenv"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -27,12 +27,12 @@ type DirLock struct {
 }
 
 // LockDir acquires a non-blocking exclusive lock on dir/makod.lock (using
-// config.Dir() when dir is empty). If another daemon already holds the lock,
+// makoenv.Dir() when dir is empty). If another daemon already holds the lock,
 // LockDir returns an error wrapping ErrInUse (shared with transport.ErrInUse).
 func LockDir(dir string) (*DirLock, error) {
 	if dir == "" {
 		var err error
-		if dir, err = config.Dir(); err != nil {
+		if dir, err = makoenv.Dir(); err != nil {
 			return nil, err
 		}
 	}
@@ -69,13 +69,13 @@ func (l *DirLock) Dir() string {
 }
 
 // DirLockHeld reports whether another process holds dir/makod.lock (using
-// config.Dir() when dir is empty), as a daemon does from before it reads the
+// makoenv.Dir() when dir is empty), as a daemon does from before it reads the
 // login shell's environment until it exits. It takes the lock for an instant
 // to find out, and writes nothing to the file.
 func DirLockHeld(dir string) bool {
 	if dir == "" {
 		var err error
-		if dir, err = config.Dir(); err != nil {
+		if dir, err = makoenv.Dir(); err != nil {
 			return false
 		}
 	}
@@ -95,12 +95,12 @@ func DirLockHeld(dir string) bool {
 	return true
 }
 
-// LockPID returns the PID written to dir/makod.lock (using config.Dir() when
+// LockPID returns the PID written to dir/makod.lock (using makoenv.Dir() when
 // dir is empty) if and only if another process currently holds the lock.
 func LockPID(dir string) (int, bool) {
 	if dir == "" {
 		var err error
-		if dir, err = config.Dir(); err != nil {
+		if dir, err = makoenv.Dir(); err != nil {
 			return 0, false
 		}
 	}

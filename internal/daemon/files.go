@@ -18,11 +18,11 @@ import (
 
 	"github.com/ironpark/mako/internal/forge"
 	"github.com/ironpark/mako/internal/gitstat"
-	"github.com/ironpark/mako/internal/mcp"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/safeexec"
 	"github.com/ironpark/mako/internal/sshremote"
 	"github.com/ironpark/mako/internal/transport"
+	"github.com/ironpark/mako/pkg/fsutil"
 )
 
 // Front-ends browse the files of a session's project, and its git changes,
@@ -47,7 +47,7 @@ func (d *Daemon) handleListDir(ctx context.Context, stream *transport.Stream, en
 				}
 				return sshremote.ListDir(ctx, host, ctrl, home, r.GetPath())
 			}
-			return listDir(mcp.ExpandHome(r.GetPath()))
+			return listDir(fsutil.ExpandHome(r.GetPath()))
 		})
 }
 
@@ -61,7 +61,7 @@ func (d *Daemon) handleReadFile(ctx context.Context, stream *transport.Stream, e
 				}
 				return sshremote.ReadFile(ctx, host, ctrl, home, r)
 			}
-			path := mcp.ExpandHome(r.GetPath()) // as a terminal may write it
+			path := fsutil.ExpandHome(r.GetPath()) // as a terminal may write it
 			switch {
 			case r.GetImage():
 				return readImage(path)
@@ -259,7 +259,7 @@ func (d *Daemon) gitRunLocal(ctx context.Context, r *protocol.GitRun) (*protocol
 		return d.gitAuthLocal(ctx, r)
 	}
 	if r.GetOp() == protocol.GitOpClone {
-		dest := mcp.ExpandHome(strings.TrimSpace(r.GetRoot()))
+		dest := fsutil.ExpandHome(strings.TrimSpace(r.GetRoot()))
 		if err := absolute(dest); err != nil {
 			return nil, err
 		}
@@ -324,7 +324,7 @@ func (d *Daemon) gitAuthLocal(ctx context.Context, r *protocol.GitRun) (*protoco
 	}
 	targetURL := strings.TrimSpace(req.URL)
 	if targetURL == "" {
-		root := mcp.ExpandHome(strings.TrimSpace(r.GetRoot()))
+		root := fsutil.ExpandHome(strings.TrimSpace(r.GetRoot()))
 		if err := absolute(root); err != nil {
 			return nil, err
 		}

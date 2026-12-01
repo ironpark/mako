@@ -16,10 +16,10 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/mcp"
 	"github.com/ironpark/mako/internal/p2p"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/transport"
+	"github.com/ironpark/mako/pkg/fsutil"
 )
 
 // The mesh over libp2p. Daemons link to every peer they know of, and on
@@ -48,7 +48,7 @@ func (d *Daemon) startP2P(ctx context.Context, dir string) error {
 	}
 	var owner ssh.Signer
 	if cfg.SSHKey != "" {
-		if owner, err = p2p.LoadSigner(mcp.ExpandHome(cfg.SSHKey)); err != nil {
+		if owner, err = p2p.LoadSigner(fsutil.ExpandHome(cfg.SSHKey)); err != nil {
 			d.log.Warn("the SSH key cannot vouch for this node; it is let in by its own key alone", "key", cfg.SSHKey, "err", err)
 		}
 	}
@@ -59,7 +59,7 @@ func (d *Daemon) startP2P(ctx context.Context, dir string) error {
 		Node:              cfg.NodeID,
 		Name:              cfg.Name,
 		Owner:             owner,
-		SSHAuthorizedKeys: mcp.ExpandHome("~/.ssh/authorized_keys"), // a key that logs in here by SSH vouches
+		SSHAuthorizedKeys: fsutil.ExpandHome("~/.ssh/authorized_keys"), // a key that logs in here by SSH vouches
 		OnPeer:            d.onPeer,
 		OnDrop:            d.onDrop,
 		Relays:            cfg.P2P.Relays,

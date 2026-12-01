@@ -23,8 +23,8 @@ import (
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/gitstat"
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/mcp"
 	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/pkg/fsutil"
 )
 
 // Importing git projects from a folder: scans a chosen directory (on this
@@ -571,7 +571,7 @@ func skipImportDir(name string) bool {
 // deep and returns every discovered git repository, stopping at each repository
 // root.
 func scanLocalGitRepos(ctx context.Context, root string, maxDepth int) ([]discoveredRepo, error) {
-	root = filepath.Clean(mcp.ExpandHome(root))
+	root = filepath.Clean(fsutil.ExpandHome(root))
 	info, err := os.Stat(root)
 	if err != nil {
 		return nil, err

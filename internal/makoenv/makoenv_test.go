@@ -1,0 +1,181 @@
+package makoenv
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func TestDirAndPathOverride(t *testing.T) {
+	custom := t.TempDir()
+	t.Setenv(EnvHome, custom)
+
+	gotDir, err := Dir()
+	if err != nil {
+		t.Fatalf("Dir(): %v", err)
+	}
+	if gotDir != custom {
+		t.Fatalf("Dir() = %q, want %q", gotDir, custom)
+	}
+
+	gotPath, err := Path()
+	if err != nil {
+		t.Fatalf("Path(): %v", err)
+	}
+	wantPath := filepath.Join(custom, "config.json")
+	if gotPath != wantPath {
+		t.Fatalf("Path() = %q, want %q", gotPath, wantPath)
+	}
+}
+
+func TestDirDefaultFallbackAndLegacyRename(t *testing.T) {
+	fakeHome := t.TempDir()
+	t.Setenv(EnvHome, "")
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(fakeHome, ".config"))
+	t.Setenv("AppData", filepath.Join(fakeHome, "AppData"))
+
+	base, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatalf("os.UserConfigDir(): %v", err)
+	}
+	if !strings.HasPrefix(base, fakeHome) {
+		t.Fatalf("UserConfigDir() = %q, expected prefix %q", base, fakeHome)
+	}
+
+	// Verify default fallback returns <UserConfigDir>/mako.
+	wantDir := filepath.Join(base, "mako")
+	gotDir, err := Dir()
+	if err != nil {
+		t.Fatalf("Dir(): %v", err)
+	}
+	if gotDir != wantDir {
+		t.Fatalf("Dir() = %q, want %q", gotDir, wantDir)
+	}
+
+	// Verify legacy "sanbo" directory is renamed to "mako" on first access.
+	legacyDir := filepath.Join(base, "sanbo")
+	if err := os.MkdirAll(legacyDir, 0o700); err != nil {
+		t.Fatalf("mkdir legacy: %v", err)
+	}
+	marker := filepath.Join(legacyDir, "config.json")
+	if err := os.WriteFile(marker, []byte(`{"node_id":"legacy"}`), 0o600); err != nil {
+		t.Fatalf("write marker: %v", err)
+	}
+
+	gotDir, err = Dir()
+	if err != nil {
+		t.Fatalf("Dir() after legacy setup: %v", err)
+	}
+	if gotDir != wantDir {
+		t.Fatalf("Dir() = %q, want %q", gotDir, wantDir)
+	}
+	if _, err := os.Stat(filepath.Join(wantDir, "config.json")); err != nil {
+		t.Fatalf("expected legacy marker moved to %s: %v", wantDir, err)
+	}
+}
+
+func TestRunDirAndSocketPathShort(t *testing.T) {
+	var dir string
+	if runtime.GOOS == "windows" {
+		dir = t.TempDir()
+	} else {
+		var err error
+		dir, err = os.MkdirTemp("/tmp", "mk")
+		if err != nil {
+			t.Fatalf("MkdirTemp: %v", err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	}
+	if len(filepath.Join(dir, "run")) > maxSocketPath {
+		t.Skipf("short dir %q unexpectedly exceeds maxSocketPath (%d)", dir, maxSocketPath)
+	}
+
+	t.Setenv(EnvHome, dir)
+
+	run, err := RunDir("")
+	if err != nil {
+		t.Fatalf("RunDir(\"\"): %v", err)
+	}
+	wantRun := filepath.Join(dir, "run")
+	if run != wantRun {
+		t.Fatalf("RunDir(\"\") = %q, want %q", run, wantRun)
+	}
+	info, err := os.Stat(run)
+	if err != nil {
+		t.Fatalf("Stat(%q): %v", run, err)
+	}
+	if !info.IsDir() {
+		t.Fatalf("%q is not a directory", run)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
+		t.Fatalf("RunDir perm = %o, want 0700", info.Mode().Perm())
+	}
+
+	sock, err := SocketPath("")
+	if err != nil {
+		t.Fatalf("SocketPath(\"\"): %v", err)
+	}
+	wantSock := filepath.Join(wantRun, "daemon.sock")
+	if sock != wantSock {
+		t.Fatalf("SocketPath(\"\") = %q, want %q", sock, wantSock)
+	}
+}
+
+func TestRunDirAndSocketPathLongFallback(t *testing.T) {
+	longDir := filepath.Join(t.TempDir(), strings.Repeat("a", 50), strings.Repeat("b", 50))
+	sum := sha256.Sum256([]byte(longDir))
+	wantName := fmt.Sprintf("mako-%d-%s", os.Getuid(), hex.EncodeToString(sum[:6]))
+
+	run, err := RunDir(longDir)
+	if err != nil {
+		t.Fatalf("RunDir(long): %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(run) })
+
+	if filepath.Base(run) != wantName {
+		t.Fatalf("RunDir(long) base = %q, want %q (full=%q)", filepath.Base(run), wantName, run)
+	}
+	if runtime.GOOS != "windows" && len(run) > maxSocketPath {
+		t.Fatalf("RunDir(long) len(%q) = %d > maxSocketPath (%d)", run, len(run), maxSocketPath)
+	}
+
+	sock, err := SocketPath(longDir)
+	if err != nil {
+		t.Fatalf("SocketPath(long): %v", err)
+	}
+	if sock != filepath.Join(run, "daemon.sock") {
+		t.Fatalf("SocketPath(long) = %q, want %q", sock, filepath.Join(run, "daemon.sock"))
+	}
+	if runtime.GOOS != "windows" && len(sock) > 100 {
+		t.Fatalf("SocketPath(long) len(%q) = %d > 100", sock, len(sock))
+	}
+}
+
+func TestRunDirTmpFallbackWhenTempDirTooLong(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("/tmp fallback is Unix-only")
+	}
+	longTmp := filepath.Join(t.TempDir(), strings.Repeat("t", 80))
+	t.Setenv("TMPDIR", longTmp)
+
+	longDir := filepath.Join(t.TempDir(), strings.Repeat("x", 90))
+	sum := sha256.Sum256([]byte(longDir))
+	wantName := fmt.Sprintf("mako-%d-%s", os.Getuid(), hex.EncodeToString(sum[:6]))
+	wantRun := filepath.Join("/tmp", wantName)
+
+	run, err := RunDir(longDir)
+	if err != nil {
+		t.Fatalf("RunDir(long with long TMPDIR): %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(run) })
+
+	if run != wantRun {
+		t.Fatalf("RunDir = %q, want %q", run, wantRun)
+	}
+}

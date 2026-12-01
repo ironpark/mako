@@ -12,7 +12,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/mcp"
+	"github.com/ironpark/mako/pkg/fsutil"
 )
 
 // backdrop is a background image, under the whole window or under each
@@ -129,7 +129,7 @@ func backdropLayer(m *model, slot backdropSlot, scale float64) ggui.Widget {
 		if b.Image == "" {
 			return widget.Box()
 		}
-		img := widget.AsyncImage(mcp.ExpandHome(b.Image)).MaxSize(backdropMaxSize).Fit(ggui.FitFill)
+		img := widget.AsyncImage(fsutil.ExpandHome(b.Image)).MaxSize(backdropMaxSize).Fit(ggui.FitFill)
 		return &backdropImage{img: img, b: b.scaled(scale), scale: scale}
 	})
 }
