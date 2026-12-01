@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -174,9 +174,9 @@ func (g *github) list(ctx context.Context, r *protocol.ForgeList) (*protocol.For
 	branch := r.GetBranch()
 	if r.GetCurrent() {
 		if kind == protocol.ForgePR {
-			return g.branchPRItems(ctx, r.GetRoot(), gitstat.Branch(r.GetRoot()), r.GetAllPrs(), r.GetMax())
+			return g.branchPRItems(ctx, r.GetRoot(), gitops.Branch(r.GetRoot()), r.GetAllPrs(), r.GetMax())
 		}
-		if branch = gitstat.Branch(r.GetRoot()); branch == "" {
+		if branch = gitops.Branch(r.GetRoot()); branch == "" {
 			return &protocol.ForgeItems{}, nil // not a repository
 		}
 	} else if kind == protocol.ForgePR && branch != "" && r.GetRoot() != "" && r.GetAllPrs() {
@@ -408,13 +408,13 @@ type headLookup struct {
 // that base upstream from hiding the worktree branch's own pull request, while
 // still supporting renamed local branches tracking another remote branch.
 func branchHeadLookups(root, branch, baseOwner string, remoteRepo func(root, remote string, push bool) string) []headLookup {
-	merge := gitstat.Config(root, "branch", branch, "merge")
+	merge := gitops.Config(root, "branch", branch, "merge")
 	mergeBranch, hasMergeBranch := strings.CutPrefix(merge, "refs/heads/")
 	pushRemote := cmp.Or(
-		gitstat.Config(root, "branch", branch, "pushRemote"),
-		gitstat.Config(root, "remote", "", "pushDefault"),
+		gitops.Config(root, "branch", branch, "pushRemote"),
+		gitops.Config(root, "remote", "", "pushDefault"),
 	)
-	mergeRemote := gitstat.Config(root, "branch", branch, "remote")
+	mergeRemote := gitops.Config(root, "branch", branch, "remote")
 	pushRepo := remoteRepo(root, pushRemote, true)
 	mergeRepo := remoteRepo(root, mergeRemote, false)
 	pushOwner := repoOwner(pushRepo)
@@ -458,7 +458,7 @@ func branchHeadLookups(root, branch, baseOwner string, remoteRepo func(root, rem
 		// not shadow it; an unpushed renamed local branch (or one tracked
 		// only on the base repo or a different repository) still queries the
 		// tracked fork branch first.
-		trackedOnFork := slices.ContainsFunc(gitstat.RemoteTrackingRemotes(root, branch), func(r string) bool {
+		trackedOnFork := slices.ContainsFunc(gitops.RemoteTrackingRemotes(root, branch), func(r string) bool {
 			return r == mergeRemote || (mergeRepo != "" && strings.EqualFold(remoteRepo(root, r, false), mergeRepo))
 		})
 		if trackedOnFork {
@@ -486,16 +486,16 @@ func isRemoteDefaultBranch(root, remote, branch string) bool {
 	if branch == "main" || branch == "master" {
 		return true
 	}
-	if def := gitstat.RemoteDefaultBranch(root, remote); def != "" {
+	if def := gitops.RemoteDefaultBranch(root, remote); def != "" {
 		return branch == def
 	}
 	if remote != "origin" {
-		if def := gitstat.RemoteDefaultBranch(root, "origin"); def != "" && branch == def {
+		if def := gitops.RemoteDefaultBranch(root, "origin"); def != "" && branch == def {
 			return true
 		}
 	}
 	if remote != "upstream" {
-		if def := gitstat.RemoteDefaultBranch(root, "upstream"); def != "" && branch == def {
+		if def := gitops.RemoteDefaultBranch(root, "upstream"); def != "" && branch == def {
 			return true
 		}
 	}
@@ -540,14 +540,14 @@ func remoteConfigURL(root, remote string, push bool) string {
 		return remote
 	}
 	if push {
-		if u := gitstat.Config(root, "remote", remote, "pushurl"); u != "" {
+		if u := gitops.Config(root, "remote", remote, "pushurl"); u != "" {
 			return u
 		}
 	}
-	if u := gitstat.Config(root, "remote", remote, "url"); u != "" {
+	if u := gitops.Config(root, "remote", remote, "url"); u != "" {
 		return u
 	}
-	return gitstat.Config(root, "remote", remote, "pushurl")
+	return gitops.Config(root, "remote", remote, "pushurl")
 }
 
 func repoOwner(full string) string {
@@ -583,7 +583,7 @@ func hasOwner(owners []string, login string) bool {
 // fork branches without upstream tracking or auto-tracking a base branch), an
 // open one before others. It is nil for none.
 func (g *github) branchPR(ctx context.Context, root string) (*item, error) {
-	return g.branchPRFor(ctx, root, gitstat.Branch(root))
+	return g.branchPRFor(ctx, root, gitops.Branch(root))
 }
 
 func (g *github) branchPRFor(ctx context.Context, root, branch string) (*item, error) {
@@ -634,7 +634,7 @@ func (g *github) branchPRsFor(ctx context.Context, root, branch string, all bool
 	if branch == "" {
 		return nil, nil, nil
 	}
-	merge := gitstat.Config(root, "branch", branch, "merge")
+	merge := gitops.Config(root, "branch", branch, "merge")
 	if n, ok := pullRef(merge); ok {
 		it, err := g.item(ctx, protocol.ForgePR, n, true)
 		if err != nil {
@@ -668,7 +668,7 @@ func (g *github) branchPRsFor(ctx context.Context, root, branch string, all bool
 			return forkOwners
 		}
 		forkOwnersLoaded = true
-		for _, u := range gitstat.RemoteURLs(root) {
+		for _, u := range gitops.RemoteURLs(root) {
 			if o, _, ok := ownerRepo(gitHubRepo(u.URL)); ok && !strings.EqualFold(o, g.owner) && !hasOwner(forkOwners, o) {
 				forkOwners = append(forkOwners, o)
 			}
@@ -686,7 +686,7 @@ func (g *github) branchPRsFor(ctx context.Context, root, branch string, all bool
 		return viewerLogin
 	}
 
-	tracked := trackedLookup(root, g.owner, gitHubRemoteOwner, gitstat.RemoteTrackingRemotes)
+	tracked := trackedLookup(root, g.owner, gitHubRemoteOwner, gitops.RemoteTrackingRemotes)
 
 	// linkedTo says pr is of the branch as pick would take it, were it the
 	// only one: of the owner configured for head, else of this

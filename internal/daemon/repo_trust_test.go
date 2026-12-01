@@ -12,7 +12,7 @@ import (
 
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/repotrust"
 )
@@ -164,7 +164,7 @@ func TestRepoTrustIsKeptByTheMainWorkTree(t *testing.T) {
 	// As what runs the repository's commands checks it, from either.
 	store := repotrust.Open(home)
 	for _, dir := range []string{repo, linked} {
-		if !store.Trusted(gitstat.Repo(dir), rel, []byte("cmd = \"main\"\n")) {
+		if !store.Trusted(gitops.Repo(dir), rel, []byte("cmd = \"main\"\n")) {
 			t.Errorf("not trusted for a session in %s", dir)
 		}
 	}
@@ -201,7 +201,7 @@ func TestRepoTrustIsKeptByTheMainWorkTree(t *testing.T) {
 	if f := info.GetFiles()[0]; f.GetRoot() != own || f.GetTrusted() {
 		t.Fatalf("a folder pointing into the repository shown as %q, trusted %v", f.GetRoot(), f.GetTrusted())
 	}
-	if store.Trusted(gitstat.Repo(spoof), rel, []byte("cmd = \"main\"\n")) {
+	if store.Trusted(gitops.Repo(spoof), rel, []byte("cmd = \"main\"\n")) {
 		t.Fatal("a folder pointing into the repository is trusted as it")
 	}
 }

@@ -12,7 +12,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/protocol"
 )
@@ -267,7 +267,7 @@ func (c *capHeight) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(c.scroll, r
 
 // editDiff is an edit's change as diff lines, the words that differ marked.
 func editDiff(old, cur string) ggui.Widget {
-	return diffBlock(gitstat.TextDiff(old, cur))
+	return diffBlock(gitops.TextDiff(old, cur))
 }
 
 // diffBlock draws diff lines in one column, their hunk headers as gaps:

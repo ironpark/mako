@@ -14,7 +14,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/client"
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/protocol"
 )
@@ -147,10 +147,10 @@ func memberOpen(s *protocol.SessionInfo, node string, team agentTeam, mb teamMem
 
 // openTimeout is how long to wait for the session req opens, wait at
 // most when it starts in no new worktree: making one, its setup_cmd
-// included, can take the node gitstat.WorktreeTimeout more.
+// included, can take the node gitops.WorktreeTimeout more.
 func openTimeout(req *protocol.OpenSession, wait time.Duration) time.Duration {
 	if w := req.GetWorktree(); w != nil && w.GetPath() == "" {
-		return wait + gitstat.WorktreeTimeout
+		return wait + gitops.WorktreeTimeout
 	}
 	return wait
 }

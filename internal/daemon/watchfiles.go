@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/transport"
 	"github.com/ironpark/mako/pkg/fsutil"
@@ -196,7 +196,7 @@ func newWatchNames(r *protocol.WatchFiles) watchNames {
 	// A tree outside a work tree has no status to read again.
 	for _, t := range r.GetTrees() {
 		tree := filepath.Clean(fsutil.ExpandHome(t))
-		gitDir := gitstat.GitDir(tree)
+		gitDir := gitops.GitDir(tree)
 		if gitDir == "" {
 			continue
 		}

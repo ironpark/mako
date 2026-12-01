@@ -13,7 +13,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -56,15 +56,15 @@ func (g *github) path(rest string) string {
 // remotes that fetch from GitHub, upstream, github and origin before the
 // rest; else the GitHub repository a remote pushes to. It is nil for none.
 func gitHubOf(root string) *github {
-	urls := gitstat.RemoteURLs(root)
-	var fetched []gitstat.RemoteURL
+	urls := gitops.RemoteURLs(root)
+	var fetched []gitops.RemoteURL
 	for _, u := range urls {
 		if !u.Push && gitHubRepo(u.URL) != "" {
 			fetched = append(fetched, u)
 		}
 	}
 	for _, u := range fetched {
-		switch resolved := gitstat.Config(root, "remote", u.Remote, "gh-resolved"); {
+		switch resolved := gitops.Config(root, "remote", u.Remote, "gh-resolved"); {
 		case resolved == "base":
 			return repoNamed(gitHubRepo(u.URL))
 		case resolved != "":
@@ -74,13 +74,13 @@ func gitHubOf(root string) *github {
 		}
 	}
 	if len(fetched) > 0 {
-		rank := func(u gitstat.RemoteURL) int {
+		rank := func(u gitops.RemoteURL) int {
 			if i := slices.Index([]string{"upstream", "github", "origin"}, u.Remote); i >= 0 {
 				return i
 			}
 			return 3
 		}
-		slices.SortStableFunc(fetched, func(a, b gitstat.RemoteURL) int { return cmp.Compare(rank(a), rank(b)) })
+		slices.SortStableFunc(fetched, func(a, b gitops.RemoteURL) int { return cmp.Compare(rank(a), rank(b)) })
 		return repoNamed(gitHubRepo(fetched[0].URL))
 	}
 	for _, u := range urls {
@@ -99,7 +99,7 @@ func repoNamed(full string) *github {
 
 // gitHubRepo is owner/name of a github.com remote URL, "" for another's.
 func gitHubRepo(url string) string {
-	host, path := gitstat.RepoPath(url)
+	host, path := gitops.RepoPath(url)
 	if _, _, ok := ownerRepo(path); host != githubHost || !ok {
 		return ""
 	}
@@ -110,12 +110,12 @@ func gitHubRepo(url string) string {
 // GitHub repository full, owner/name, and its URL: "" and GitHub's own
 // URL of it when no remote does.
 func remoteOf(root, full string) (remote, fetch string) {
-	for _, u := range gitstat.RemoteURLs(root) {
+	for _, u := range gitops.RemoteURLs(root) {
 		if !u.Push && strings.EqualFold(gitHubRepo(u.URL), full) {
 			return u.Remote, u.URL
 		}
 	}
-	for _, u := range gitstat.RemoteURLs(root) {
+	for _, u := range gitops.RemoteURLs(root) {
 		if strings.EqualFold(gitHubRepo(u.URL), full) {
 			return "", u.URL
 		}

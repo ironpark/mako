@@ -13,7 +13,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agents"
 	"github.com/ironpark/mako/internal/agentspec"
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/lifecycle"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/protocol"
@@ -49,7 +49,7 @@ func (a pluginAgents) Start(ctx context.Context, id string, req plugin.AgentStar
 		}
 	}
 	if req.ExpectedBranch != "" {
-		curBranch := gitstat.Branch(req.Root)
+		curBranch := gitops.Branch(req.Root)
 		if curBranch != req.ExpectedBranch {
 			return "", fmt.Errorf("refusing agent start: checkout branch is %q (expected %q)", curBranch, req.ExpectedBranch)
 		}
@@ -149,11 +149,11 @@ func (a pluginAgents) Start(ctx context.Context, id string, req plugin.AgentStar
 // the target repository defines command files (.mako/hooks.toml or
 // .mako/worktree.toml) that the user has not explicitly trusted.
 func (d *Daemon) checkRepoTrustForBackground(root string) error {
-	repo := gitstat.Repo(root)
+	repo := gitops.Repo(root)
 	if repo == "" {
 		return nil
 	}
-	for _, rel := range []string{lifecycle.ProjectFile, gitstat.WorktreeConfigFile} {
+	for _, rel := range []string{lifecycle.ProjectFile, gitops.WorktreeConfigFile} {
 		data, err := repotrust.Read(repo, rel)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue

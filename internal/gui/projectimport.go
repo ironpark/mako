@@ -21,7 +21,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/client"
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/pkg/fsutil"
@@ -602,7 +602,7 @@ func scanLocalGitRepos(ctx context.Context, root string, maxDepth int) ([]discov
 		visited[realDir] = true
 
 		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
-			_, repo, owner, remote := gitstat.Head(dir)
+			_, repo, owner, remote := gitops.Head(dir)
 			repoPath := cmp.Or(repo, realDir)
 			if !seenRepo[repoPath] {
 				seenRepo[repoPath] = true
@@ -703,7 +703,7 @@ func scanRemoteGitRepos(ctx context.Context, c *client.Client, remoteID, root st
 			if gitEntry.GetDir() {
 				cfgPath := joinPath(dirPath, ".git/config")
 				if f, err := c.ReadFile(ctx, &protocol.ReadFile{NodeId: remoteID, Path: cfgPath, Max: maxGitConfigBytes}); err == nil {
-					owner, remote = gitstat.ConfigRemote(f.GetData())
+					owner, remote = gitops.ConfigRemote(f.GetData())
 				}
 			} else {
 				owner, remote = readRemoteGitFileConfig(ctx, c, remoteID, dirPath)
@@ -806,7 +806,7 @@ func readRemoteGitFileConfig(ctx context.Context, c *client.Client, remoteID, di
 	if err != nil {
 		return "", ""
 	}
-	return gitstat.ConfigRemote(cfgFile.GetData())
+	return gitops.ConfigRemote(cfgFile.GetData())
 }
 
 func isRemoteAbsPath(p string) bool {

@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/plugin/hostapi"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/uiblock"
@@ -38,7 +38,7 @@ const (
 
 // tempCheckout makes the folder an ask with a checkout runs in (a var so
 // unit tests can do without git).
-var tempCheckout = gitstat.TempCheckout
+var tempCheckout = gitops.TempCheckout
 
 // commitPattern is a commit's hash, abbreviated or whole.
 var commitPattern = regexp.MustCompile(`^[0-9a-f]{7,64}$`)

@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -37,9 +37,9 @@ type backend interface {
 // from, else its first remote's, when that is GitHub or a Forgejo or
 // Gitea; else GitHub, when a remote pushes there.
 func of(ctx context.Context, root string) (backend, error) {
-	if u := gitstat.FetchURL(root); u != "" {
-		host, path := gitstat.RepoPath(u)
-		if httpHost := gitstat.HTTPSHost(u); httpHost != "" {
+	if u := gitops.FetchURL(root); u != "" {
+		host, path := gitops.RepoPath(u)
+		if httpHost := gitops.HTTPSHost(u); httpHost != "" {
 			host = httpHost
 		}
 		owner, repo, ok := ownerRepo(path)
@@ -123,7 +123,7 @@ func remoteName(b backend, root string) string {
 		remote, _ := remoteOf(root, b.full())
 		return remote
 	case *gitea:
-		for _, u := range gitstat.RemoteURLs(root) {
+		for _, u := range gitops.RemoteURLs(root) {
 			if !u.Push && u.URL == b.url {
 				return u.Remote
 			}
@@ -152,7 +152,7 @@ func Run(ctx context.Context, r *protocol.ForgeRun) (string, error) {
 		return "", err
 	}
 	if r.GetOp() == protocol.ForgeOpCreatePR {
-		branch := gitstat.Branch(r.GetRoot())
+		branch := gitops.Branch(r.GetRoot())
 		if branch == "" {
 			return "", errors.New("no branch is checked out to open a pull request of")
 		}
@@ -443,5 +443,5 @@ func openPR(ctx context.Context, b backend, root, branch, base, title, body stri
 // push pushes the branch checked out at root, setting its upstream if it
 // has none.
 func push(ctx context.Context, root string) (string, error) {
-	return gitstat.Run(ctx, &protocol.GitRun{Root: root, Op: protocol.GitOpPush})
+	return gitops.Run(ctx, &protocol.GitRun{Root: root, Op: protocol.GitOpPush})
 }

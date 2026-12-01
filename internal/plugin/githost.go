@@ -9,7 +9,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -183,8 +183,8 @@ type WorkTreeWatcher interface {
 	WatchesWorkTree() bool
 }
 
-// LocalGit implements GitHost directly via gitstat on this machine, polling
-// gitstat.Stamp every second for Watch. Intended for tests and single-node use.
+// LocalGit implements GitHost directly via gitops on this machine, polling
+// gitops.Stamp every second for Watch. Intended for tests and single-node use.
 type LocalGit struct{}
 
 var _ GitHost = LocalGit{}
@@ -205,37 +205,37 @@ func (LocalGit) Allowed(t GitTarget) bool {
 	return err == nil
 }
 
-// Status reads local working tree changes via gitstat.
+// Status reads local working tree changes via gitops.
 func (LocalGit) Status(ctx context.Context, t GitTarget, base string) (*protocol.GitChanges, error) {
 	dir, err := localGitTarget(t)
 	if err != nil {
 		return nil, err
 	}
 	if base != "" {
-		return gitstat.BaseStatus(ctx, dir, base)
+		return gitops.BaseStatus(ctx, dir, base)
 	}
-	return gitstat.Status(ctx, dir)
+	return gitops.Status(ctx, dir)
 }
 
-// Log reads local commit history via gitstat.
+// Log reads local commit history via gitops.
 func (LocalGit) Log(ctx context.Context, t GitTarget, max int, known string) (*protocol.GitHistory, error) {
 	dir, err := localGitTarget(t)
 	if err != nil {
 		return nil, err
 	}
-	return gitstat.Log(ctx, dir, max, known)
+	return gitops.Log(ctx, dir, max, known)
 }
 
-// Show reads a local commit's metadata and changed files via gitstat.
+// Show reads a local commit's metadata and changed files via gitops.
 func (LocalGit) Show(ctx context.Context, t GitTarget, hash string) (*protocol.GitCommitInfo, error) {
 	dir, err := localGitTarget(t)
 	if err != nil {
 		return nil, err
 	}
-	return gitstat.Show(ctx, dir, hash)
+	return gitops.Show(ctx, dir, hash)
 }
 
-// Run executes a mutating git operation locally via gitstat.
+// Run executes a mutating git operation locally via gitops.
 func (LocalGit) Run(ctx context.Context, t GitTarget, r *protocol.GitRun, worktree bool) (string, error) {
 	dir, err := localGitTarget(t)
 	if err != nil {
@@ -250,17 +250,17 @@ func (LocalGit) Run(ctx context.Context, t GitTarget, r *protocol.GitRun, worktr
 	req := proto.CloneOf(r)
 	req.Root = dir
 	req.Worktree = nil
-	return gitstat.Run(ctx, req)
+	return gitops.Run(ctx, req)
 }
 
-// Watch polls gitstat.Stamp every second and calls changed whenever it moves,
+// Watch polls gitops.Stamp every second and calls changed whenever it moves,
 // returning nil once ctx ends.
 func (LocalGit) Watch(ctx context.Context, t GitTarget, changed func()) error {
 	dir, err := localGitTarget(t)
 	if err != nil {
 		return err
 	}
-	last := gitstat.Stamp(dir)
+	last := gitops.Stamp(dir)
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
@@ -268,7 +268,7 @@ func (LocalGit) Watch(ctx context.Context, t GitTarget, changed func()) error {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			if cur := gitstat.Stamp(dir); cur != last {
+			if cur := gitops.Stamp(dir); cur != last {
 				last = cur
 				if changed != nil {
 					changed()

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -42,9 +42,9 @@ func gitRepo(t *testing.T) (string, func(args ...string) string) {
 func TestPromptHooksCheckpointTheirTurnFirst(t *testing.T) {
 	project, git := gitRepo(t)
 	d, s, socket := hookedDaemonIn(t, project)
-	list := func() []gitstat.CheckpointEntry {
+	list := func() []gitops.CheckpointEntry {
 		t.Helper()
-		l, err := gitstat.ListCheckpoints(context.Background(), project, s.ID())
+		l, err := gitops.ListCheckpoints(context.Background(), project, s.ID())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -61,7 +61,7 @@ func TestPromptHooksCheckpointTheirTurnFirst(t *testing.T) {
 	hook(`{"hook_event_name":"UserPromptSubmit","prompt":"fix it"}`)
 	// No wait: the hook, which the agent waits on, waited for it.
 	l := list()
-	if len(l) != 1 || l[0].Prompt != gitstat.PromptKey("fix it") || l[0].Kind != gitstat.CheckpointTurn {
+	if len(l) != 1 || l[0].Prompt != gitops.PromptKey("fix it") || l[0].Kind != gitops.CheckpointTurn {
 		t.Fatalf("checkpoints %+v", l)
 	}
 	if got := git("show", l[0].Commit+":a.txt"); got != "as the turn found it\n" {
@@ -75,7 +75,7 @@ func TestPromptHooksCheckpointTheirTurnFirst(t *testing.T) {
 		t.Fatalf("a prompt-less call of the turn captured again: %+v", l)
 	}
 	hook(`{"hook_event_name":"UserPromptSubmit","prompt":"and this"}`)
-	if l := list(); len(l) != 2 || l[0].Prompt != gitstat.PromptKey("and this") {
+	if l := list(); len(l) != 2 || l[0].Prompt != gitops.PromptKey("and this") {
 		t.Fatalf("a second prompt: %+v", l)
 	}
 	// The hook of an event that starts no turn does not wait for the

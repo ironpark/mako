@@ -11,7 +11,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/client"
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/sshremote"
@@ -44,7 +44,7 @@ type rewindDialogState struct {
 	Turn  turnPrompt
 	Texts map[string]string
 
-	Checkpoints *ggui.StateValue[[]gitstat.CheckpointEntry]
+	Checkpoints *ggui.StateValue[[]gitops.CheckpointEntry]
 	Selected    *ggui.StateValue[string] // the Key of the checkpoint chosen, "" for none
 	Own         *ggui.StateValue[string] // the Key of the message's own checkpoint, "" for none
 	Loading     *ggui.StateValue[bool]
@@ -55,7 +55,7 @@ type rewindDialogState struct {
 func newRewindDialogState() *rewindDialogState {
 	return &rewindDialogState{
 		Open:        ggui.State(false),
-		Checkpoints: ggui.State([]gitstat.CheckpointEntry(nil)),
+		Checkpoints: ggui.State([]gitops.CheckpointEntry(nil)),
 		Selected:    ggui.State(""),
 		Own:         ggui.State(""),
 		Loading:     ggui.State(false),
@@ -85,14 +85,14 @@ func userTurnPrompt(messages []*protocol.ChatMessage, sent []string, userTurnInd
 	var keys []string
 	for i, msg := range messages {
 		if i > lastHandoff && msg.GetRole() == "user" {
-			keys = append(keys, gitstat.PromptKey(msg.GetText()))
+			keys = append(keys, gitops.PromptKey(msg.GetText()))
 		}
 	}
 	if userTurnIndex < 0 || userTurnIndex >= len(keys) || keys[userTurnIndex] == "" {
 		return turnPrompt{}, false
 	}
 	for _, text := range sent {
-		keys = append(keys, gitstat.PromptKey(text))
+		keys = append(keys, gitops.PromptKey(text))
 	}
 	t := turnPrompt{Key: keys[userTurnIndex]}
 	for _, k := range keys[userTurnIndex+1:] {
@@ -107,13 +107,13 @@ func userTurnPrompt(messages []*protocol.ChatMessage, sent []string, userTurnInd
 // list, newest first, "" for none: the one of its prompt, as many back as
 // later messages have the same words. A turn whose checkpoint was not
 // captured has none rather than another's.
-func turnCheckpoint(list []gitstat.CheckpointEntry, t turnPrompt) string {
+func turnCheckpoint(list []gitops.CheckpointEntry, t turnPrompt) string {
 	if t.Key == "" {
 		return ""
 	}
 	seen := 0
 	for _, cp := range list {
-		if cp.Kind != gitstat.CheckpointTurn || cp.Prompt != t.Key {
+		if cp.Kind != gitops.CheckpointTurn || cp.Prompt != t.Key {
 			continue
 		}
 		if seen == t.Later {
@@ -168,7 +168,7 @@ func (m *model) openRewindDialog(id string, info *protocol.SessionInfo, msg *pro
 	st.Turn, _ = userTurnPrompt(messages, sent, userTurnIndex)
 	for _, msg := range messages {
 		if msg.GetRole() == "user" {
-			st.Texts[gitstat.PromptKey(msg.GetText())] = msg.GetText()
+			st.Texts[gitops.PromptKey(msg.GetText())] = msg.GetText()
 		}
 	}
 	st.Checkpoints.Set(nil)
@@ -199,7 +199,7 @@ func (m *model) rewindListed(gen int, res *protocol.GitResult, err error) {
 		return // the dialog was closed, or opened for another message
 	}
 	st.Loading.Set(false)
-	var list []gitstat.CheckpointEntry
+	var list []gitops.CheckpointEntry
 	if err == nil {
 		if raw := strings.TrimSpace(res.GetOutput()); raw != "" {
 			err = json.Unmarshal([]byte(raw), &list)
@@ -224,7 +224,7 @@ func (m *model) closeRewindDialog() {
 
 // restoreCodeCheckpoint puts the session's files back as checkpoint cp has
 // them, reads the open diffs again, and runs after once it has.
-func (m *model) restoreCodeCheckpoint(info *protocol.SessionInfo, cp gitstat.CheckpointEntry, after func()) {
+func (m *model) restoreCodeCheckpoint(info *protocol.SessionInfo, cp gitops.CheckpointEntry, after func()) {
 	if ggui.Peek(m.Rewind.Restoring) {
 		return
 	}
@@ -246,7 +246,7 @@ func (m *model) restoreCodeCheckpoint(info *protocol.SessionInfo, cp gitstat.Che
 			return
 		}
 		detail := shortHash(cp.Commit)
-		var safety gitstat.CheckpointEntry
+		var safety gitops.CheckpointEntry
 		if json.Unmarshal([]byte(res.GetOutput()), &safety) == nil && safety.Commit != "" {
 			detail = Tf("The files as they were are kept in safety snapshot %s.", shortHash(safety.Commit))
 		}
@@ -259,7 +259,7 @@ func (m *model) restoreCodeCheckpoint(info *protocol.SessionInfo, cp gitstat.Che
 
 // checkpointLabel is how the dialog names a checkpoint: when it was taken,
 // and of what, with the words of its turn's message when they are loaded.
-func checkpointLabel(cp gitstat.CheckpointEntry, texts map[string]string) string {
+func checkpointLabel(cp gitops.CheckpointEntry, texts map[string]string) string {
 	when := ""
 	if cp.CreatedAt > 0 {
 		t := time.UnixMilli(cp.CreatedAt).Local()
@@ -270,7 +270,7 @@ func checkpointLabel(cp gitstat.CheckpointEntry, texts map[string]string) string
 	}
 	what := Tf("Turn (%s)", shortHash(cp.Commit))
 	switch {
-	case cp.Kind == gitstat.CheckpointPreRestore:
+	case cp.Kind == gitops.CheckpointPreRestore:
 		what = Tf("Before a restore (%s)", shortHash(cp.Commit))
 	case texts[cp.Prompt] != "" && cp.Prompt != "":
 		line, _, _ := strings.Cut(strings.TrimSpace(texts[cp.Prompt]), "\n")
@@ -305,7 +305,7 @@ func rewindDialog(m *model) ggui.Widget {
 		rows := []ggui.Widget{
 			muted(widget.Text(intro).Size(12.5)),
 		}
-		var selected gitstat.CheckpointEntry
+		var selected gitops.CheckpointEntry
 		for _, cp := range checkpoints {
 			if cp.Key == selectedKey {
 				selected = cp
@@ -324,10 +324,10 @@ func rewindDialog(m *model) ggui.Widget {
 			).Gap(8))
 		case len(checkpoints) > 0:
 			opts := make([]string, len(checkpoints))
-			byKey := make(map[string]gitstat.CheckpointEntry, len(checkpoints))
+			byKey := make(map[string]gitops.CheckpointEntry, len(checkpoints))
 			// The turns first, then the restores, each newest first.
 			i := 0
-			for _, kind := range []string{gitstat.CheckpointTurn, gitstat.CheckpointPreRestore} {
+			for _, kind := range []string{gitops.CheckpointTurn, gitops.CheckpointPreRestore} {
 				for _, cp := range checkpoints {
 					if cp.Kind == kind {
 						opts[i], byKey[cp.Key] = cp.Key, cp
@@ -341,7 +341,7 @@ func rewindDialog(m *model) ggui.Widget {
 				ui.Select(st.Selected).Options(opts).Placeholder(T("Choose a checkpoint")).
 					Format(func(key string) string { return checkpointLabel(byKey[key], st.Texts) }).
 					GroupBy(func(key string) string {
-						return pick(byKey[key].Kind == gitstat.CheckpointPreRestore, T("Before a restore"), T("Turns"))
+						return pick(byKey[key].Kind == gitops.CheckpointPreRestore, T("Before a restore"), T("Turns"))
 					}).
 					Name(T("Code checkpoint")),
 			)

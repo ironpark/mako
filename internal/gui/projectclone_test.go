@@ -13,7 +13,7 @@ import (
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -184,7 +184,7 @@ func TestCloneProjectDialogHTTPSAuthAutoExpandAndClear(t *testing.T) {
 	defer srv.Close()
 
 	repoURL := srv.URL + "/private-app.git"
-	t.Cleanup(func() { gitstat.ClearHTTPSCredential(repoURL) })
+	t.Cleanup(func() { gitops.ClearHTTPSCredential(repoURL) })
 
 	storeDir := filepath.Join(t.TempDir(), "projects")
 	cfg := config.Default()

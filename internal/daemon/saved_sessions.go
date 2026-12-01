@@ -20,7 +20,7 @@ import (
 	"github.com/ironpark/mako/internal/agents"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/sandbox"
 	"github.com/ironpark/mako/internal/session"
@@ -279,7 +279,7 @@ type heads struct {
 
 type projectHead struct {
 	branch, repo, owner, remote string
-	stamp                       string // gitstat.Stamp's
+	stamp                       string // gitops.Stamp's
 	at                          time.Time
 }
 
@@ -292,8 +292,8 @@ func (h *heads) of(project string) projectHead {
 	if ok && time.Since(p.at) < headsFor {
 		return p
 	}
-	p.branch, p.repo, p.owner, p.remote = gitstat.Head(project)
-	p.stamp = gitstat.Stamp(project)
+	p.branch, p.repo, p.owner, p.remote = gitops.Head(project)
+	p.stamp = gitops.Stamp(project)
 	p.at = time.Now()
 	h.mu.Lock()
 	if h.known == nil {
@@ -558,12 +558,12 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	var createdWorktree *protocol.Worktree
 	startedOK := false
 	if w := req.GetWorktree(); w != nil && w.GetPath() == "" {
-		wtCtx, cancel := context.WithTimeout(ctx, gitstat.WorktreeTimeout)
+		wtCtx, cancel := context.WithTimeout(ctx, gitops.WorktreeTimeout)
 		// It starts at the start or base the request names, or the
 		// repository's base_ref, or the project's HEAD. The repository's
 		// setup_cmd runs only while the user trusts its file as it reads;
 		// the worktree says it was skipped otherwise.
-		made, err := gitstat.AddWorktree(wtCtx, project, gitstat.NewWorktree{Branch: w.GetBranch(), Start: cmp.Or(w.GetStart(), w.GetBase()), Base: w.GetBase(), Trusted: d.repoTrust.Trusted})
+		made, err := gitops.AddWorktree(wtCtx, project, gitops.NewWorktree{Branch: w.GetBranch(), Start: cmp.Or(w.GetStart(), w.GetBase()), Base: w.GetBase(), Trusted: d.repoTrust.Trusted})
 		cancel()
 		if err != nil {
 			return nil, err
@@ -579,13 +579,13 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 			if !startedOK && createdWorktree != nil {
 				// Its teardown_cmd undoes what its setup_cmd did; never run
 				// unsandboxed teardown_cmd for a sandboxed session.
-				rmCtx, rmCancel := context.WithTimeout(context.Background(), gitstat.RemoveWorktreeTimeout)
+				rmCtx, rmCancel := context.WithTimeout(context.Background(), gitops.RemoveWorktreeTimeout)
 				defer rmCancel()
-				var trusted gitstat.HookTrust
+				var trusted gitops.HookTrust
 				if launch.Sandbox == "" {
 					trusted = d.repoTrust.Trusted
 				}
-				if _, rmErr := gitstat.RemoveWorktree(rmCtx, createdWorktree, gitstat.RemoveWorktreeOptions{Trusted: trusted}); rmErr != nil {
+				if _, rmErr := gitops.RemoveWorktree(rmCtx, createdWorktree, gitops.RemoveWorktreeOptions{Trusted: trusted}); rmErr != nil {
 					d.log.Warn("failed to roll back worktree after session start error", "path", createdWorktree.GetPath(), "err", rmErr)
 				}
 			}
@@ -629,7 +629,7 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 		pinnedRemote = parentPinnedRemote
 	}
 	if pinnedRepo == nil || pinnedRemote == nil {
-		_, repo, _, remote := gitstat.Head(req.GetProject())
+		_, repo, _, remote := gitops.Head(req.GetProject())
 		if pinnedRepo == nil {
 			pinnedRepo = &repo
 		}

@@ -17,7 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/forge"
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/safeexec"
 	"github.com/ironpark/mako/internal/sshremote"
@@ -113,10 +113,10 @@ func (d *Daemon) gitStatusLocal(ctx context.Context, r *protocol.GitStatus) (*pr
 	)
 	if r.GetBase() != "" {
 		ch, err = inRepo(ctx, r.GetPath(), func(ctx context.Context) (*protocol.GitChanges, error) {
-			return gitstat.BaseStatus(ctx, r.GetPath(), r.GetBase())
+			return gitops.BaseStatus(ctx, r.GetPath(), r.GetBase())
 		})
 	} else {
-		ch, err = gitstat.Status(ctx, r.GetPath())
+		ch, err = gitops.Status(ctx, r.GetPath())
 	}
 	if err != nil {
 		return nil, err
@@ -146,12 +146,12 @@ func (d *Daemon) handleGitDiff(ctx context.Context, stream *transport.Stream, en
 					return forge.PullDiff(ctx, r.GetRoot(), r.GetPull(), r.GetCommit(), r.GetPath())
 				}
 				if r.GetCommit() != "" {
-					return gitstat.CommitDiff(ctx, r.GetRoot(), r.GetCommit(), r.GetPath(), r.GetFrom())
+					return gitops.CommitDiff(ctx, r.GetRoot(), r.GetCommit(), r.GetPath(), r.GetFrom())
 				}
 				if r.GetBase() != "" {
-					return gitstat.BaseDiff(ctx, r.GetRoot(), r.GetBase(), r.GetPath(), r.GetFrom())
+					return gitops.BaseDiff(ctx, r.GetRoot(), r.GetBase(), r.GetPath(), r.GetFrom())
 				}
-				return gitstat.Diff(r.GetRoot(), r.GetPath(), r.GetFrom())
+				return gitops.Diff(r.GetRoot(), r.GetPath(), r.GetFrom())
 			})
 		})
 }
@@ -195,7 +195,7 @@ func inRepoWithin[T any](ctx context.Context, root string, timeout time.Duration
 // moves, one after another, longer than one.
 func opTimeout(op string) time.Duration {
 	if op == protocol.GitOpRestack || op == protocol.ForgeOpMergeStack {
-		return gitstat.StackTimeout
+		return gitops.StackTimeout
 	}
 	return gitTimeout
 }
@@ -216,7 +216,7 @@ func (d *Daemon) handleGitLog(ctx context.Context, stream *transport.Stream, env
 
 func (d *Daemon) gitLogLocal(ctx context.Context, r *protocol.GitLog) (*protocol.GitHistory, error) {
 	return inRepo(ctx, r.GetRoot(), func(ctx context.Context) (*protocol.GitHistory, error) {
-		return gitstat.Log(ctx, r.GetRoot(), int(r.GetMax()), r.GetKnown())
+		return gitops.Log(ctx, r.GetRoot(), int(r.GetMax()), r.GetKnown())
 	})
 }
 
@@ -236,7 +236,7 @@ func (d *Daemon) handleGitShow(ctx context.Context, stream *transport.Stream, en
 
 func (d *Daemon) gitShowLocal(ctx context.Context, r *protocol.GitShow) (*protocol.GitCommitInfo, error) {
 	return inRepo(ctx, r.GetRoot(), func(ctx context.Context) (*protocol.GitCommitInfo, error) {
-		return gitstat.Show(ctx, r.GetRoot(), r.GetHash())
+		return gitops.Show(ctx, r.GetRoot(), r.GetHash())
 	})
 }
 
@@ -265,7 +265,7 @@ func (d *Daemon) gitRunLocal(ctx context.Context, r *protocol.GitRun) (*protocol
 		}
 		cloneCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer cancel()
-		clonedPath, err := gitstat.Clone(cloneCtx, r.GetMessage(), dest)
+		clonedPath, err := gitops.Clone(cloneCtx, r.GetMessage(), dest)
 		if err != nil {
 			return nil, err
 		}
@@ -275,7 +275,7 @@ func (d *Daemon) gitRunLocal(ctx context.Context, r *protocol.GitRun) (*protocol
 		return d.removeWorktreeLocal(ctx, r)
 	}
 	return inRepoWithin(ctx, r.GetRoot(), opTimeout(r.GetOp()), func(ctx context.Context) (*protocol.GitResult, error) {
-		run := gitstat.Run
+		run := gitops.Run
 		if r.GetOp() == protocol.GitOpPR {
 			// A pull request is opened through GitHub's CLI.
 			if r.GetWorktree() == nil {
@@ -290,11 +290,11 @@ func (d *Daemon) gitRunLocal(ctx context.Context, r *protocol.GitRun) (*protocol
 	})
 }
 
-// removeWorktreeLocal removes the worktree r names, which gitstat checks
+// removeWorktreeLocal removes the worktree r names, which gitops checks
 // is one git has of its repository, with the changes it has when r says
 // to force it. The repository's teardown_cmd runs only while the user
 // trusts its file as it reads, in time of its own within
-// gitstat.RemoveWorktreeTimeout, more than gitTimeout, so that one that
+// gitops.RemoveWorktreeTimeout, more than gitTimeout, so that one that
 // runs out of time does not fail the removal.
 func (d *Daemon) removeWorktreeLocal(ctx context.Context, r *protocol.GitRun) (*protocol.GitResult, error) {
 	if err := absolute(r.GetRoot()); err != nil {
@@ -303,14 +303,14 @@ func (d *Daemon) removeWorktreeLocal(ctx context.Context, r *protocol.GitRun) (*
 	if r.GetWorktree() == nil {
 		return nil, errors.New("no worktree named")
 	}
-	ctx, cancel := context.WithTimeout(ctx, gitstat.RemoveWorktreeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, gitops.RemoveWorktreeTimeout)
 	defer cancel()
 	wtKey := canonicalWorktreePath(r.GetWorktree().GetPath())
-	var trusted gitstat.HookTrust
+	var trusted gitops.HookTrust
 	if !d.worktreeSandboxed(wtKey) {
 		trusted = d.repoTrust.Trusted
 	}
-	out, err := gitstat.RemoveWorktree(ctx, r.GetWorktree(), gitstat.RemoveWorktreeOptions{Force: r.GetForce(), Trusted: trusted})
+	out, err := gitops.RemoveWorktree(ctx, r.GetWorktree(), gitops.RemoveWorktreeOptions{Force: r.GetForce(), Trusted: trusted})
 	if err == nil {
 		d.forgetSandboxedWorktree(wtKey)
 	}
@@ -318,7 +318,7 @@ func (d *Daemon) removeWorktreeLocal(ctx context.Context, r *protocol.GitRun) (*
 }
 
 func (d *Daemon) gitAuthLocal(ctx context.Context, r *protocol.GitRun) (*protocol.GitResult, error) {
-	var req gitstat.HTTPSAuthRequest
+	var req gitops.HTTPSAuthRequest
 	if err := json.Unmarshal([]byte(r.GetMessage()), &req); err != nil {
 		return nil, errors.New("invalid HTTPS credential request")
 	}
@@ -328,18 +328,18 @@ func (d *Daemon) gitAuthLocal(ctx context.Context, r *protocol.GitRun) (*protoco
 		if err := absolute(root); err != nil {
 			return nil, err
 		}
-		targetURL = gitstat.PrimaryHTTPSURL(root)
+		targetURL = gitops.PrimaryHTTPSURL(root)
 	}
-	if !gitstat.IsHTTPURL(targetURL) {
+	if !gitops.IsHTTPURL(targetURL) {
 		return nil, errors.New("repository does not have an HTTP or HTTPS remote")
 	}
 	save := req.Save || r.GetForce()
 	if save {
-		if err := gitstat.ApproveHTTPSCredential(ctx, targetURL, req.Username, req.Password); err != nil {
+		if err := gitops.ApproveHTTPSCredential(ctx, targetURL, req.Username, req.Password); err != nil {
 			return nil, err
 		}
 	} else {
-		if err := gitstat.SetHTTPSCredential(targetURL, gitstat.HTTPSCredential{
+		if err := gitops.SetHTTPSCredential(targetURL, gitops.HTTPSCredential{
 			Username: req.Username,
 			Password: req.Password,
 		}); err != nil {
@@ -635,7 +635,7 @@ func readImage(path string) (*protocol.File, error) {
 // isBinary guesses as git does: a NUL in the first 8000 bytes, or text that
 // is not UTF-8. A cut may split the last rune, which does not count.
 func isBinary(data []byte, cut bool) bool {
-	if gitstat.Binary(data) {
+	if gitops.Binary(data) {
 		return true
 	}
 	for i := 0; cut && i < utf8.UTFMax-1 && len(data) > 0 && !utf8.Valid(data); i++ {

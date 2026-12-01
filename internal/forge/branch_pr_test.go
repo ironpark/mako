@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -101,10 +101,10 @@ func initForgeWorktreeRepo(t *testing.T) (repo string, runGit func(dir string, a
 
 func setupFakeGitHub(t *testing.T, api *fakeBranchPRAPI) {
 	t.Helper()
-	if err := gitstat.SetHTTPSCredential("https://"+githubHost, gitstat.HTTPSCredential{Username: "x-access-token", Password: "tok"}); err != nil {
+	if err := gitops.SetHTTPSCredential("https://"+githubHost, gitops.HTTPSCredential{Username: "x-access-token", Password: "tok"}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { gitstat.ClearHTTPSCredential("https://" + githubHost) })
+	t.Cleanup(func() { gitops.ClearHTTPSCredential("https://" + githubHost) })
 	saved := hostClient.Transport
 	hostClient.Transport = api
 	t.Cleanup(func() { hostClient.Transport = saved })
@@ -147,7 +147,7 @@ func TestWorktreeBranchPRDetection(t *testing.T) {
 	// 2. Worktree created from origin/main (git auto-sets remote=origin, merge=refs/heads/main).
 	wtFromOriginMain := filepath.Join(t.TempDir(), "wt-origin-main")
 	runGit(repo, "worktree", "add", "-q", "-b", "feat/from-origin-main", wtFromOriginMain, "origin/main")
-	if got := gitstat.Config(wtFromOriginMain, "branch", "feat/from-origin-main", "merge"); got != "refs/heads/main" {
+	if got := gitops.Config(wtFromOriginMain, "branch", "feat/from-origin-main", "merge"); got != "refs/heads/main" {
 		t.Fatalf("expected auto-tracking merge=refs/heads/main, got %q", got)
 	}
 
@@ -327,9 +327,9 @@ func TestGiteaWorktreeForkBranchPRDetection(t *testing.T) {
 	hostClient = srv.Client()
 	t.Cleanup(func() {
 		hostClient = origClient
-		gitstat.ClearHTTPSCredential(srv.URL)
+		gitops.ClearHTTPSCredential(srv.URL)
 	})
-	if err := gitstat.SetHTTPSCredential(srv.URL, gitstat.HTTPSCredential{Password: wantTok}); err != nil {
+	if err := gitops.SetHTTPSCredential(srv.URL, gitops.HTTPSCredential{Password: wantTok}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -458,9 +458,9 @@ func TestGiteaBranchPRsListsEveryLinkedPullRequest(t *testing.T) {
 	hostClient = srv.Client()
 	t.Cleanup(func() {
 		hostClient = origClient
-		gitstat.ClearHTTPSCredential(srv.URL)
+		gitops.ClearHTTPSCredential(srv.URL)
 	})
-	if err := gitstat.SetHTTPSCredential(srv.URL, gitstat.HTTPSCredential{Password: "forgejo-pat-multi"}); err != nil {
+	if err := gitops.SetHTTPSCredential(srv.URL, gitops.HTTPSCredential{Password: "forgejo-pat-multi"}); err != nil {
 		t.Fatal(err)
 	}
 	runGit(repo, "remote", "add", "origin", srv.URL+"/upstream/app.git")
@@ -568,9 +568,9 @@ func TestGiteaBranchPRFetchKeepsLimit50AndSlicesMax(t *testing.T) {
 	hostClient = srv.Client()
 	t.Cleanup(func() {
 		hostClient = origClient
-		gitstat.ClearHTTPSCredential(srv.URL)
+		gitops.ClearHTTPSCredential(srv.URL)
 	})
-	if err := gitstat.SetHTTPSCredential(srv.URL, gitstat.HTTPSCredential{Password: "forgejo-pat-lim"}); err != nil {
+	if err := gitops.SetHTTPSCredential(srv.URL, gitops.HTTPSCredential{Password: "forgejo-pat-lim"}); err != nil {
 		t.Fatal(err)
 	}
 	runGit(repo, "remote", "add", "origin", srv.URL+"/upstream/app.git")

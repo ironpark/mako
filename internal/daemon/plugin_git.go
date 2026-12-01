@@ -15,7 +15,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/pathscope"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/protocol"
@@ -23,7 +23,7 @@ import (
 	"github.com/ironpark/mako/pkg/fsutil"
 )
 
-// gitWatchFallbackInterval is how often daemonGitHost.Watch polls gitstat.Stamp
+// gitWatchFallbackInterval is how often daemonGitHost.Watch polls gitops.Stamp
 // when filesystem tree watching is unavailable or stops with an error. It is a
 // var so unit tests can shorten it.
 var gitWatchFallbackInterval = 5 * time.Second
@@ -401,7 +401,7 @@ func (g daemonGitHost) watchLocal(ctx context.Context, t plugin.GitTarget, chang
 		treeTop = names.trees[0]
 	}
 	lastRepoStamp := d.repoStampFor(t.Node, dir, treeTop)
-	lastStamp := gitstat.Stamp(dir)
+	lastStamp := gitops.Stamp(dir)
 
 	var fallback *time.Ticker
 	var fallbackC <-chan time.Time
@@ -438,12 +438,12 @@ func (g daemonGitHost) watchLocal(ctx context.Context, t plugin.GitTarget, chang
 						break
 					}
 				}
-				lastStamp = gitstat.Stamp(dir)
+				lastStamp = gitops.Stamp(dir)
 				notify()
 			}
 		case batch := <-changedTrees:
 			if len(batch) > 0 {
-				lastStamp = gitstat.Stamp(dir)
+				lastStamp = gitops.Stamp(dir)
 				notify()
 			}
 		case err := <-treesEnded:
@@ -458,11 +458,11 @@ func (g daemonGitHost) watchLocal(ctx context.Context, t plugin.GitTarget, chang
 			}
 			if cur := d.repoStampFor(t.Node, dir, treeTop); cur != lastRepoStamp {
 				lastRepoStamp = cur
-				lastStamp = gitstat.Stamp(dir)
+				lastStamp = gitops.Stamp(dir)
 				notify()
 			}
 		case <-fallbackC:
-			if cur := gitstat.Stamp(dir); cur != lastStamp {
+			if cur := gitops.Stamp(dir); cur != lastStamp {
 				lastStamp = cur
 				notify()
 			}
@@ -610,7 +610,7 @@ func localGitWatchPaths(dir string, names watchNames) []string {
 	for p := range maps.Keys(names.gitFiles) {
 		add(p)
 	}
-	if gitDir := gitstat.GitDir(dir); gitDir != "" {
+	if gitDir := gitops.GitDir(dir); gitDir != "" {
 		common := gitCommonDir(gitDir)
 		add(filepath.Join(common, "packed-refs"))
 		add(filepath.Join(common, "refs"))
@@ -674,7 +674,7 @@ func (d *Daemon) repoStampFor(node, folder, top string) string {
 
 	repos := map[string]bool{}
 	if local {
-		if r := gitstat.Repo(folder); r != "" {
+		if r := gitops.Repo(folder); r != "" {
 			repos[cleanPath(r)] = true
 		}
 	}
@@ -737,7 +737,7 @@ func (f daemonForgeHost) BranchStatus(ctx context.Context, t plugin.GitTarget, b
 
 	useCurrent := branch == ""
 	if local && !useCurrent {
-		if cur := gitstat.Branch(t.Path); cur != "" && cur == branch {
+		if cur := gitops.Branch(t.Path); cur != "" && cur == branch {
 			useCurrent = true
 		}
 	}
@@ -804,7 +804,7 @@ func buildForgeBranch(prRes, runsRes *protocol.ForgeItems, local bool, repoPath 
 	// A branch with neither a pull request nor a run still has its
 	// repository's address: its remote's, when the forge was found for it.
 	if out.URL == "" && out.Forge != "" && local {
-		if host, path := gitstat.RepoPath(gitstat.FetchURL(repoPath)); host != "" && path != "" {
+		if host, path := gitops.RepoPath(gitops.FetchURL(repoPath)); host != "" && path != "" {
 			out.URL = "https://" + host + "/" + path
 		}
 	}

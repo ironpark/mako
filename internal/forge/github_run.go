@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -136,11 +136,11 @@ func (g *github) fetchHead(ctx context.Context, root string, n int64) (pull, err
 	if pr.Head.SHA == "" {
 		return pr, fmt.Errorf("cannot read pull request #%d's head", n)
 	}
-	if _, err := gitstat.Git(ctx, root, "cat-file", "-e", pr.Head.SHA+"^{commit}"); err == nil {
+	if _, err := gitops.Git(ctx, root, "cat-file", "-e", pr.Head.SHA+"^{commit}"); err == nil {
 		return pr, nil
 	}
 	_, fetch := remoteOf(root, g.full())
-	_, err := gitstat.Git(ctx, root, "fetch", "--no-tags", fetch, fmt.Sprintf("refs/pull/%d/head", n))
+	_, err := gitops.Git(ctx, root, "fetch", "--no-tags", fetch, fmt.Sprintf("refs/pull/%d/head", n))
 	return pr, err
 }
 
@@ -161,11 +161,11 @@ func (g *github) checkout(ctx context.Context, root string, n int64) (string, er
 	remote, fetch := remoteOf(root, g.full())
 	if remote != "" && !g.cross(pr) {
 		tracking := remote + "/" + branch
-		if _, err := gitstat.Git(ctx, root, "fetch", "--no-tags", remote, "+refs/heads/"+branch+":refs/remotes/"+tracking); err != nil {
+		if _, err := gitops.Git(ctx, root, "fetch", "--no-tags", remote, "+refs/heads/"+branch+":refs/remotes/"+tracking); err != nil {
 			return "", err
 		}
-		if _, err := gitstat.Git(ctx, root, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
-			return gitstat.Run(ctx, &protocol.GitRun{Root: root, Op: protocol.GitOpTrack, Branch: tracking})
+		if _, err := gitops.Git(ctx, root, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
+			return gitops.Run(ctx, &protocol.GitRun{Root: root, Op: protocol.GitOpTrack, Branch: tracking})
 		}
 		return checkoutAt(ctx, root, branch, "refs/remotes/"+tracking)
 	}
@@ -173,7 +173,7 @@ func (g *github) checkout(ctx context.Context, root string, n int64) (string, er
 		branch = pr.Head.Repo.Owner.Login + "/" + branch
 	}
 	ref := fmt.Sprintf("refs/pull/%d/head", n)
-	if _, err := gitstat.Git(ctx, root, "fetch", "--no-tags", fetch, ref); err != nil {
+	if _, err := gitops.Git(ctx, root, "fetch", "--no-tags", fetch, ref); err != nil {
 		return "", err
 	}
 	out, err := checkoutAt(ctx, root, branch, pr.Head.SHA)
@@ -184,23 +184,23 @@ func (g *github) checkout(ctx context.Context, root string, n int64) (string, er
 	if upstream == "" {
 		upstream = fetch
 	}
-	if _, err := gitstat.Git(ctx, root, "config", "branch."+branch+".remote", upstream); err != nil {
+	if _, err := gitops.Git(ctx, root, "config", "branch."+branch+".remote", upstream); err != nil {
 		return out, err
 	}
-	_, err = gitstat.Git(ctx, root, "config", "branch."+branch+".merge", ref)
+	_, err = gitops.Git(ctx, root, "config", "branch."+branch+".merge", ref)
 	return out, err
 }
 
 // checkoutAt checks out branch at commit: made there when it is not here,
 // else brought up to it.
 func checkoutAt(ctx context.Context, root, branch, commit string) (string, error) {
-	if _, err := gitstat.Git(ctx, root, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
-		return gitstat.Run(ctx, &protocol.GitRun{Root: root, Op: protocol.GitOpBranch, Branch: branch, Commit: commit})
+	if _, err := gitops.Git(ctx, root, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
+		return gitops.Run(ctx, &protocol.GitRun{Root: root, Op: protocol.GitOpBranch, Branch: branch, Commit: commit})
 	}
-	if out, err := gitstat.Run(ctx, &protocol.GitRun{Root: root, Op: protocol.GitOpCheckout, Branch: branch}); err != nil {
+	if out, err := gitops.Run(ctx, &protocol.GitRun{Root: root, Op: protocol.GitOpCheckout, Branch: branch}); err != nil {
 		return out, err
 	}
-	return gitstat.Git(ctx, root, "merge", "--ff-only", commit)
+	return gitops.Git(ctx, root, "merge", "--ff-only", commit)
 }
 
 // failedLogs are the logs of run n's failed steps, as gh run view
@@ -297,13 +297,13 @@ func (g *github) openPR(ctx context.Context, root, branch, base, title, body str
 	// The branch as GitHub names it: owner:branch when it was pushed to
 	// another repository, a fork, than this one.
 	head := branch
-	if merge := gitstat.Config(root, "branch", branch, "merge"); strings.HasPrefix(merge, "refs/heads/") {
+	if merge := gitops.Config(root, "branch", branch, "merge"); strings.HasPrefix(merge, "refs/heads/") {
 		head = strings.TrimPrefix(merge, "refs/heads/")
 	}
-	if remote := gitstat.Config(root, "branch", branch, "remote"); remote != "" {
+	if remote := gitops.Config(root, "branch", branch, "remote"); remote != "" {
 		u := remote
 		if !strings.Contains(remote, ":") {
-			u = gitstat.Config(root, "remote", remote, "url")
+			u = gitops.Config(root, "remote", remote, "url")
 		}
 		if owner, _, ok := ownerRepo(gitHubRepo(u)); ok && !strings.EqualFold(owner, g.owner) {
 			head = owner + ":" + head
@@ -318,9 +318,9 @@ func (g *github) openPR(ctx context.Context, root, branch, base, title, body str
 // since base, as gh's --fill makes them: one commit's message, or the
 // branch's name over their subjects.
 func fill(ctx context.Context, root, branch, base string) (title, body string) {
-	log, err := gitstat.Git(ctx, root, "log", "--format=%s%x1f%b%x1e", "--reverse", base+"..HEAD")
+	log, err := gitops.Git(ctx, root, "log", "--format=%s%x1f%b%x1e", "--reverse", base+"..HEAD")
 	if err != nil {
-		log, _ = gitstat.Git(ctx, root, "log", "-1", "--format=%s%x1f%b%x1e")
+		log, _ = gitops.Git(ctx, root, "log", "-1", "--format=%s%x1f%b%x1e")
 	}
 	var subjects []string
 	for c := range strings.SplitSeq(strings.TrimSpace(log), "\x1e") {

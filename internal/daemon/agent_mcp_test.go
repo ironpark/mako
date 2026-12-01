@@ -22,7 +22,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/mcp"
 	mcpresolver "github.com/ironpark/mako/internal/mcp/resolver"
 	"github.com/ironpark/mako/internal/protocol"
@@ -527,7 +527,7 @@ func TestWorktreeSessionWithoutBranchGetsOneNamedAfterRepo(t *testing.T) {
 	}
 	w := s.Info().GetWorktree()
 	if !regexp.MustCompile(`^My-Repo-[0-9a-z]{6}$`).MatchString(w.GetBranch()) || filepath.Base(w.GetPath()) != w.GetBranch() ||
-		w.GetBase() != "main" || s.Info().GetProject() != w.GetPath() || gitstat.Branch(w.GetPath()) != w.GetBranch() {
+		w.GetBase() != "main" || s.Info().GetProject() != w.GetPath() || gitops.Branch(w.GetPath()) != w.GetBranch() {
 		t.Fatalf("worktree %+v project %s", w, s.Info().GetProject())
 	}
 }
@@ -996,7 +996,7 @@ func TestSpawnAgentWithWorktreeIsolation(t *testing.T) {
 		t.Fatalf("child.Worktree = %q, expected separate worktree path", child.Worktree)
 	}
 	t.Cleanup(func() { os.RemoveAll(filepath.Dir(child.Worktree)) })
-	if got := gitstat.Branch(child.Worktree); got != "feat/isolated-worker" {
+	if got := gitops.Branch(child.Worktree); got != "feat/isolated-worker" {
 		t.Fatalf("worktree branch = %q, want feat/isolated-worker", got)
 	}
 }

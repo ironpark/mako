@@ -15,7 +15,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/pkg/fsutil"
@@ -105,7 +105,7 @@ func (m *model) openCloneProjectIn(spaceID string) {
 }
 
 func cloneDestinationPath(local bool, baseDir, folderOverride, rawURL string) (dest, folderName string, err error) {
-	repoName, _, _, parseErr := gitstat.ParseGitURL(rawURL)
+	repoName, _, _, parseErr := gitops.ParseGitURL(rawURL)
 	if parseErr != nil {
 		return "", "", parseErr
 	}
@@ -147,15 +147,15 @@ func (m *model) submitCloneProject() {
 	remoteID := m.remoteID(node)
 	targetSpace := cl.targetSpace
 
-	var cred *gitstat.HTTPSCredential
-	if gitstat.IsHTTPURL(rawURL) && password != "" {
-		cred = &gitstat.HTTPSCredential{
+	var cred *gitops.HTTPSCredential
+	if gitops.IsHTTPURL(rawURL) && password != "" {
+		cred = &gitops.HTTPSCredential{
 			Username: username,
 			Password: password,
 		}
 	}
 
-	_, parsedOwner, parsedRemote, parseErr := gitstat.ParseGitURL(rawURL)
+	_, parsedOwner, parsedRemote, parseErr := gitops.ParseGitURL(rawURL)
 	if parseErr != nil {
 		cl.Err.Set(T("Enter a valid Git repository URL (https://, ssh://, or git@host:owner/repo.git)."))
 		return
@@ -183,7 +183,7 @@ func (m *model) submitCloneProject() {
 			if errors.Is(err, context.Canceled) {
 				return
 			}
-			if gitstat.IsHTTPURL(rawURL) && gitstat.IsHTTPSAuthError(err.Error()) {
+			if gitops.IsHTTPURL(rawURL) && gitops.IsHTTPSAuthError(err.Error()) {
 				cl.AuthOpen.Set(true)
 			}
 			cl.Err.Set(nodeErr(err))
@@ -223,7 +223,7 @@ func (m *model) submitCloneProject() {
 					err = dialErr
 				} else {
 					if cred != nil {
-						payload, _ := json.Marshal(gitstat.HTTPSAuthRequest{
+						payload, _ := json.Marshal(gitops.HTTPSAuthRequest{
 							URL:      rawURL,
 							Username: cred.Username,
 							Password: cred.Password,
@@ -253,7 +253,7 @@ func (m *model) submitCloneProject() {
 				}
 			}
 		} else {
-			res, cloneErr := gitstat.CloneWithOptions(ctx, rawURL, dest, gitstat.CloneOptions{
+			res, cloneErr := gitops.CloneWithOptions(ctx, rawURL, dest, gitops.CloneOptions{
 				Credential:     cred,
 				SaveCredential: saveCreds,
 			})
@@ -272,7 +272,7 @@ func (m *model) submitCloneProject() {
 						if dialErr != nil {
 							return
 						}
-						payload, _ := json.Marshal(gitstat.HTTPSAuthRequest{
+						payload, _ := json.Marshal(gitops.HTTPSAuthRequest{
 							URL:      rawURL,
 							Username: credCopy.Username,
 							Password: credCopy.Password,
@@ -402,7 +402,7 @@ func cloneProjectForm(m *model) ggui.Widget {
 
 	folderField := ggui.Reactive(func() ggui.Widget {
 		ph := T("Derived from repository URL")
-		if name, _, _, err := gitstat.ParseGitURL(cl.URL.Get()); err == nil && name != "" {
+		if name, _, _, err := gitops.ParseGitURL(cl.URL.Get()); err == nil && name != "" {
 			ph = name
 		}
 		return ui.TextField(cl.Folder).Placeholder(ph).Name(T("Folder name")).
@@ -437,7 +437,7 @@ func cloneProjectForm(m *model) ggui.Widget {
 	})
 
 	httpsAuthSection := ggui.Reactive(func() ggui.Widget {
-		if !gitstat.IsHTTPURL(cl.URL.Get()) {
+		if !gitops.IsHTTPURL(cl.URL.Get()) {
 			return widget.Box()
 		}
 		open := cl.AuthOpen.Get()

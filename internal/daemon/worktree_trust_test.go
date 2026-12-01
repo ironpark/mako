@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/repotrust"
 )
@@ -43,7 +43,7 @@ func TestRemoveWorktreeTeardownNeedsTrust(t *testing.T) {
 	d := New(nil, nil)
 	remove := func(branch string) string {
 		t.Helper()
-		made, err := gitstat.AddWorktree(t.Context(), repo, gitstat.NewWorktree{Branch: branch})
+		made, err := gitops.AddWorktree(t.Context(), repo, gitops.NewWorktree{Branch: branch})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -61,7 +61,7 @@ func TestRemoveWorktreeTeardownNeedsTrust(t *testing.T) {
 		t.Fatal("teardown_cmd ran without trust")
 	}
 	d.repoTrust = repotrust.Open(t.TempDir())
-	if _, err := d.repoTrust.Trust(repo, gitstat.WorktreeConfigFile, repotrust.Hash(config)); err != nil {
+	if _, err := d.repoTrust.Trust(repo, gitops.WorktreeConfigFile, repotrust.Hash(config)); err != nil {
 		t.Fatal(err)
 	}
 	if out := remove("trusted"); strings.Contains(out, "mako repo-trust") {
@@ -87,7 +87,7 @@ func TestRemoveWorktreeRequestForce(t *testing.T) {
 		t.Fatalf("git commit: %v\n%s", err, out)
 	}
 	t.Cleanup(func() { os.RemoveAll(repo + ".worktrees") })
-	made, err := gitstat.AddWorktree(t.Context(), repo, gitstat.NewWorktree{Branch: "wip"})
+	made, err := gitops.AddWorktree(t.Context(), repo, gitops.NewWorktree{Branch: "wip"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,9 +147,9 @@ func TestWorktreeSetupTrustedFromAWorktree(t *testing.T) {
 
 	d := New(nil, nil)
 	d.repoTrust = repotrust.Open(t.TempDir())
-	add := func(branch string) gitstat.MadeWorktree {
+	add := func(branch string) gitops.MadeWorktree {
 		t.Helper()
-		made, err := gitstat.AddWorktree(t.Context(), repo, gitstat.NewWorktree{Branch: branch, Trusted: d.repoTrust.Trusted})
+		made, err := gitops.AddWorktree(t.Context(), repo, gitops.NewWorktree{Branch: branch, Trusted: d.repoTrust.Trusted})
 		if err != nil {
 			t.Fatal(err)
 		}

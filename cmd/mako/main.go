@@ -17,7 +17,7 @@ import (
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/daemonctl"
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/repotrust"
 	"rsc.io/qr"
@@ -622,7 +622,7 @@ func runAgent(ctx context.Context, c *client.Client, nodeID, project string, use
 
 // worktreeOpenWait is how long mako run waits for a session that starts
 // in a new worktree: what making the worktree can take, and its start.
-const worktreeOpenWait = gitstat.WorktreeTimeout + 30*time.Second
+const worktreeOpenWait = gitops.WorktreeTimeout + 30*time.Second
 
 // skippedHooksNotice says, for a worktree made without its repository's
 // setup_cmd, which file was not trusted and how to trust it; "" for any

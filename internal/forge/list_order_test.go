@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -48,10 +48,10 @@ func (f *fakeGitHubList) RoundTrip(r *http.Request) (*http.Response, error) {
 // tells a fork's pull request and run, and an author's tie, from the
 // repository's own.
 func TestGitHubListSaysOrderAndOrigin(t *testing.T) {
-	if err := gitstat.SetHTTPSCredential("https://"+githubHost, gitstat.HTTPSCredential{Username: "x-access-token", Password: "tok"}); err != nil {
+	if err := gitops.SetHTTPSCredential("https://"+githubHost, gitops.HTTPSCredential{Username: "x-access-token", Password: "tok"}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { gitstat.ClearHTTPSCredential("https://" + githubHost) })
+	t.Cleanup(func() { gitops.ClearHTTPSCredential("https://" + githubHost) })
 	api := &fakeGitHubList{}
 	saved := hostClient.Transport
 	hostClient.Transport = api

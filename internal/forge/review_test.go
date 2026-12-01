@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -43,10 +43,10 @@ func (f *fakeGraphQL) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func useGitHub(t *testing.T, rt http.RoundTripper) {
 	t.Helper()
-	if err := gitstat.SetHTTPSCredential("https://"+githubHost, gitstat.HTTPSCredential{Username: "x-access-token", Password: "tok"}); err != nil {
+	if err := gitops.SetHTTPSCredential("https://"+githubHost, gitops.HTTPSCredential{Username: "x-access-token", Password: "tok"}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { gitstat.ClearHTTPSCredential("https://" + githubHost) })
+	t.Cleanup(func() { gitops.ClearHTTPSCredential("https://" + githubHost) })
 	saved := hostClient.Transport
 	hostClient.Transport = rt
 	t.Cleanup(func() { hostClient.Transport = saved })

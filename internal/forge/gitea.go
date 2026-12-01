@@ -20,7 +20,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/safeexec"
 )
@@ -204,7 +204,7 @@ func giteaAt(ctx context.Context, host string) string {
 // token is the password git keeps for host, which for a forge is a token,
 // "" for none. git asks no one: a credential it does not have is none.
 func token(ctx context.Context, host string) string {
-	if cred, ok := gitstat.GetHTTPSCredential("https://" + host); ok && cred.Password != "" {
+	if cred, ok := gitops.GetHTTPSCredential("https://" + host); ok && cred.Password != "" {
 		return cred.Password
 	}
 	return tokens.get(host, func() string {
@@ -437,7 +437,7 @@ func (g *gitea) list(ctx context.Context, r *protocol.ForgeList) (*protocol.Forg
 	limit := strconv.FormatInt(min(maxItems, 50), 10)
 	branch := r.GetBranch()
 	if r.GetCurrent() {
-		if branch = gitstat.Branch(r.GetRoot()); branch == "" {
+		if branch = gitops.Branch(r.GetRoot()); branch == "" {
 			return &protocol.ForgeItems{}, nil
 		}
 	}
@@ -463,7 +463,7 @@ func (g *gitea) list(ctx context.Context, r *protocol.ForgeList) (*protocol.Forg
 		if branch != "" && (r.GetCurrent() || r.GetAllPrs()) {
 			out.BranchMatched = true
 			if r.GetRoot() != "" {
-				if n, ok := pullRef(gitstat.Config(r.GetRoot(), "branch", branch, "merge")); ok {
+				if n, ok := pullRef(gitops.Config(r.GetRoot(), "branch", branch, "merge")); ok {
 					var pr gPR
 					if err := g.api(ctx, http.MethodGet, fmt.Sprintf("/pulls/%d", n), nil, &pr); err != nil {
 						return nil, err
@@ -790,8 +790,8 @@ func (g *gitea) own(p gPR) bool {
 }
 
 func (g *gitea) urlRepo(rawURL string) string {
-	host, path := gitstat.RepoPath(rawURL)
-	if httpHost := gitstat.HTTPSHost(rawURL); httpHost != "" {
+	host, path := gitops.RepoPath(rawURL)
+	if httpHost := gitops.HTTPSHost(rawURL); httpHost != "" {
 		host = httpHost
 	}
 	if !strings.EqualFold(host, g.host) {
@@ -925,7 +925,7 @@ func (g *gitea) matchBranchPRs(root, branch string, prs []gPR, all bool) (gPR, [
 		}
 		return picked, linked, found
 	}
-	if n, ok := pullRef(gitstat.Config(root, "branch", branch, "merge")); ok {
+	if n, ok := pullRef(gitops.Config(root, "branch", branch, "merge")); ok {
 		for _, p := range prs {
 			if p.Number != n {
 				continue
@@ -940,13 +940,13 @@ func (g *gitea) matchBranchPRs(root, branch string, prs []gPR, all bool) (gPR, [
 	lookups := branchHeadLookups(root, branch, g.owner, g.remoteRepo)
 
 	var forkOwners []string
-	for _, u := range gitstat.RemoteURLs(root) {
+	for _, u := range gitops.RemoteURLs(root) {
 		if o := g.urlOwner(u.URL); o != "" && !strings.EqualFold(o, g.owner) && !hasOwner(forkOwners, o) {
 			forkOwners = append(forkOwners, o)
 		}
 	}
 
-	tracked := trackedLookup(root, g.owner, g.remoteOwner, gitstat.RemoteTrackingRemotes)
+	tracked := trackedLookup(root, g.owner, g.remoteOwner, gitops.RemoteTrackingRemotes)
 
 	// linkedTo says p is of the branch as pick would take it, were it the
 	// only one.
@@ -1050,10 +1050,10 @@ func (g *gitea) fetchHead(ctx context.Context, root string, n int64) (gPR, error
 	if err := g.api(ctx, http.MethodGet, fmt.Sprintf("/pulls/%d", n), nil, &pr); err != nil {
 		return pr, err
 	}
-	if _, err := gitstat.Git(ctx, root, "cat-file", "-e", pr.Head.SHA+"^{commit}"); err == nil {
+	if _, err := gitops.Git(ctx, root, "cat-file", "-e", pr.Head.SHA+"^{commit}"); err == nil {
 		return pr, nil
 	}
-	_, err := gitstat.Git(ctx, root, "fetch", "--no-tags", g.url, fmt.Sprintf("refs/pull/%d/head", n))
+	_, err := gitops.Git(ctx, root, "fetch", "--no-tags", g.url, fmt.Sprintf("refs/pull/%d/head", n))
 	return pr, err
 }
 

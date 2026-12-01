@@ -18,7 +18,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -476,7 +476,7 @@ printf 'ROOT=%%s\nBRANCH=%%s\nURL=%%s\nHEAD=%%s\n' "$_r" "$_b" "$_u" "$_h"`, rem
 		}
 	}
 	if originURL != "" {
-		if _, owner, remote, err := gitstat.ParseGitURL(originURL); err == nil {
+		if _, owner, remote, err := gitops.ParseGitURL(originURL); err == nil {
 			head.Owner = owner
 			head.Remote = remote
 		}
@@ -701,7 +701,7 @@ func ParseUnifiedDiff(filePath, raw string) *protocol.Diff {
 		if !inHunk {
 			continue
 		}
-		if len(d.Lines) >= gitstat.MaxDiffLines {
+		if len(d.Lines) >= gitops.MaxDiffLines {
 			d.Truncated = true
 			break
 		}
