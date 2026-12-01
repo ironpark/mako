@@ -1,4 +1,5 @@
-// Package textutil provides pure string clipping and LLM JSON extraction helpers.
+// Package textutil provides pure string clipping, terminal/tag stripping, and
+// JSON map and extraction helpers using only the Go standard library.
 package textutil
 
 import (
@@ -6,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -75,4 +77,57 @@ func CompactJSON(b []byte) string {
 		return buf.String()
 	}
 	return strings.TrimSpace(string(b))
+}
+
+// Fields unmarshals a JSON object into a map, returning nil for non-objects or invalid JSON.
+func Fields(raw json.RawMessage) map[string]any {
+	var in map[string]any
+	_ = json.Unmarshal(raw, &in)
+	return in
+}
+
+// Str returns the first non-empty string value in in under keys, or "".
+func Str(in map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if s, ok := in[k].(string); ok && s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// List returns in[key] as a slice, or nil if absent or not a slice.
+func List(in map[string]any, key string) []any {
+	l, _ := in[key].([]any)
+	return l
+}
+
+// ansi matches terminal escape sequences (CSI, OSC, DCS/PM/APC, and two-byte
+// escapes) as well as carriage returns left by progress redraws.
+var ansi = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[P^_][^\x1b]*\x1b\\|\x1b[ -/]*[0-~]|\r`)
+
+// StripANSI returns s without terminal escape sequences or carriage returns.
+func StripANSI(s string) string { return ansi.ReplaceAllString(s, "") }
+
+// DropTags returns s with each named <tag>...</tag> element and its content removed.
+func DropTags(s string, names ...string) string {
+	for _, name := range names {
+		s = dropTag(s, name)
+	}
+	return s
+}
+
+func dropTag(s, name string) string {
+	open, end := "<"+name+">", "</"+name+">"
+	for {
+		i := strings.Index(s, open)
+		if i < 0 {
+			return s
+		}
+		j := strings.Index(s[i:], end)
+		if j < 0 {
+			return s[:i]
+		}
+		s = s[:i] + s[i+j+len(end):]
+	}
 }

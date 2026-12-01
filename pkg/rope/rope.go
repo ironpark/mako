@@ -1,3 +1,5 @@
+// Package rope implements an immutable, SumTree-backed rope text buffer with
+// O(log N) line, point, and byte-offset seeking and slicing.
 package rope
 
 import (
