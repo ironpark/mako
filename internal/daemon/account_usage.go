@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/transport"
@@ -38,7 +38,7 @@ func buildAccountUsageSpecs(configured map[string]agentspec.Agent, isolate bool)
 			program = a.Command[0]
 		}
 		signInNote := ""
-		if e, ok := agents.Lookup(name); ok {
+		if e, ok := agentreg.Lookup(name); ok {
 			if program == "" && len(e.Info.Programs) > 0 {
 				if found, err := agent.Find(e.Info.Programs[0], e.Info.Dirs...); err == nil {
 					program = found

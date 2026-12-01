@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/safeexec"
@@ -194,7 +194,7 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 	if len(launch.Command) == 0 {
 		return nil, fmt.Errorf("agent %q has an empty command", agentName)
 	}
-	entry, ok := agents.Native(agentName, launch.Command[0])
+	entry, ok := agentreg.Native(agentName, launch.Command[0])
 	if !ok {
 		return nil, fmt.Errorf("agent %q cannot run one-shot prompts through a custom wrapper", agentName)
 	}
@@ -212,7 +212,7 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 		}
 		defer removeTemp()
 		box, tempDir = spec, spec.Temp
-		if cleaner, ok := agents.As[agent.SandboxArgCleaner](agentName); ok {
+		if cleaner, ok := agentreg.As[agent.SandboxArgCleaner](agentName); ok {
 			launch.Command = cleaner.WithoutOwnSandboxTopLevel(launch.Command)
 		}
 	} else {

@@ -11,7 +11,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/lifecycle"
@@ -65,7 +65,7 @@ func (a pluginAgents) Start(ctx context.Context, id string, req plugin.AgentStar
 	}
 	var prompter agent.Prompter
 	if !configured.IsACP() {
-		driver, ok := agents.ByProgram(configured.Command[0])
+		driver, ok := agentreg.ByProgram(configured.Command[0])
 		if !ok {
 			return "", fmt.Errorf("agent %s is not one mako starts with a prompt", req.Agent)
 		}

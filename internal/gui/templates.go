@@ -20,7 +20,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gui/skin"
@@ -606,12 +606,12 @@ func (h *guiTemplateHost) localAgentInfos() []*protocol.AgentInfo {
 		var hasServers, hasPrompter bool
 		if a.IsACP() {
 			hasServers, hasPrompter = true, true
-		} else if e, ok := agents.Lookup(name); ok {
+		} else if e, ok := registry.Lookup(name); ok {
 			_, hasServers = e.Driver.(agent.Servers)
 			_, hasPrompter = e.Driver.(agent.Prompter)
 		}
 		if !hasServers && len(a.Command) > 0 {
-			if drv, ok := agents.ByProgram(a.Command[0]); ok {
+			if drv, ok := registry.ByProgram(a.Command[0]); ok {
 				_, hasServers = drv.Driver.(agent.Servers)
 				_, hasPrompter = drv.Driver.(agent.Prompter)
 			}
@@ -679,19 +679,19 @@ func (h *guiTemplateHost) Agents(ctx context.Context, agentName string, refresh 
 				ae.SupportsSpawn = true
 			}
 		}
-		if _, ok := agents.As[agent.YoloFlag](name); ok {
+		if _, ok := registry.As[agent.YoloFlag](name); ok {
 			ae.SupportsYolo = true
 		}
-		if mf, ok := agents.As[agent.ModelFlag](name); ok && mf.ModelArgs("x") != nil {
+		if mf, ok := registry.As[agent.ModelFlag](name); ok && mf.ModelArgs("x") != nil {
 			ae.SupportsModel = true
 		}
-		if ef, ok := agents.As[agent.EffortFlag](name); ok && ef.EffortArgs("high") != nil {
+		if ef, ok := registry.As[agent.EffortFlag](name); ok && ef.EffortArgs("high") != nil {
 			ae.SupportsEffort = true
 		}
-		if _, ok := agents.As[agent.OneShot](name); ok {
+		if _, ok := registry.As[agent.OneShot](name); ok {
 			ae.SupportsOneShot = true
 		}
-		if _, ok := agents.As[agent.Prompter](name); ok {
+		if _, ok := registry.As[agent.Prompter](name); ok {
 			ae.SupportsSpawn = true
 		}
 

@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/session"
@@ -326,7 +326,7 @@ func (d *Daemon) handleAnswerQuestion(ctx context.Context, stream *transport.Str
 		if !ok {
 			return nil, fmt.Errorf("unknown session %q", r.GetSessionId())
 		}
-		keyed, ok := agents.As[agent.KeyedAnswers](s.Agent())
+		keyed, ok := agentreg.As[agent.KeyedAnswers](s.Agent())
 		if !ok {
 			return nil, errors.New("this agent's questions are answered in its terminal")
 		}
@@ -411,7 +411,7 @@ func (d *Daemon) handleConfigureAgent(ctx context.Context, stream *transport.Str
 }
 
 func (d *Daemon) dynamicModelCatalog(agentName string) (agent.ModelCatalog, bool) {
-	entry, ok := agents.Lookup(agentName)
+	entry, ok := agentreg.Lookup(agentName)
 	if !ok {
 		return nil, false
 	}
@@ -577,7 +577,7 @@ func (d *Daemon) handleListCommands(ctx context.Context, stream *transport.Strea
 		}
 		info := s.Info()
 		out := &protocol.Commands{}
-		commands, ok := agents.As[agent.Commands](info.GetAgent())
+		commands, ok := agentreg.As[agent.Commands](info.GetAgent())
 		if !ok {
 			return out, nil
 		}

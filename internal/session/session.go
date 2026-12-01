@@ -28,7 +28,7 @@ import (
 
 	"github.com/ironpark/mako/internal/activity"
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/detect"
 	"github.com/ironpark/mako/internal/kitty"
 	"github.com/ironpark/mako/internal/protocol"
@@ -230,7 +230,7 @@ func Start(spec Spec) (*Session, error) {
 		done:    make(chan struct{}),
 		replies: make(chan []byte, replyQueue),
 	}
-	if d, ok := agents.As[agent.Screen](spec.Agent); ok {
+	if d, ok := registry.As[agent.Screen](spec.Agent); ok {
 		s.screen = &screenWatch{rules: d.ScreenRules()}
 		go s.watchScreen()
 	}
@@ -377,7 +377,7 @@ func (s *Session) Info() *protocol.SessionInfo {
 		Id:             s.spec.ID,
 		NodeId:         s.spec.NodeID,
 		Agent:          s.spec.Agent,
-		Caps:           s.spec.Caps | agents.Caps(s.spec.Agent),
+		Caps:           s.spec.Caps | registry.Caps(s.spec.Agent),
 		Profile:        s.spec.Profile,
 		Name:           s.name,
 		ConversationId: s.conversationID,

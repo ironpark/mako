@@ -15,7 +15,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/acp"
-	"github.com/ironpark/mako/internal/agents"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/mcp"
@@ -420,17 +420,17 @@ func (d *Daemon) agentInfo() []*protocol.AgentInfo {
 			c := acpInfo.Color
 			info.Icon, info.Caps, info.Color = acpInfo.Icon, acp.Caps, protocol.RGBA(c.R, c.G, c.B, c.A)
 			hasServers, hasPrompter = true, true
-		} else if e, ok := agents.Lookup(name); ok {
+		} else if e, ok := agentreg.Lookup(name); ok {
 			c := e.Info.Color
 			info.Icon, info.Caps, info.Color = e.Info.Icon, e.Caps, protocol.RGBA(c.R, c.G, c.B, c.A)
 			_, hasServers = e.Driver.(agent.Servers)
 			_, hasPrompter = e.Driver.(agent.Prompter)
 		}
-		if diag, ok := agents.As[agent.SignInDiagnoser](name); ok {
+		if diag, ok := agentreg.As[agent.SignInDiagnoser](name); ok {
 			info.SignInNote = diag.SignInDiagnostic(a.Env)
 		}
 		if !hasServers && len(a.Command) > 0 {
-			if drv, ok := agents.ByProgram(a.Command[0]); ok {
+			if drv, ok := agentreg.ByProgram(a.Command[0]); ok {
 				_, hasServers = drv.Driver.(agent.Servers)
 				_, hasPrompter = drv.Driver.(agent.Prompter)
 			}
@@ -478,7 +478,7 @@ func (d *Daemon) supportsAgentMCP(agentName, profileName string) bool {
 	if a.IsACP() {
 		return d.agentMCPEnabled(profileContextServers(a, profileName))
 	}
-	drv, ok := agents.ByProgram(a.Command[0])
+	drv, ok := agentreg.ByProgram(a.Command[0])
 	if !ok {
 		return false
 	}

@@ -55,7 +55,7 @@ func TestDependencyBoundaries(t *testing.T) {
 				"modernc.org/sqlite",
 				"github.com/ironpark/gostty",
 				"github.com/ironpark/mako/internal/agent",
-				"github.com/ironpark/mako/internal/agents",
+				"github.com/ironpark/mako/internal/agent/registry",
 				"github.com/ironpark/mako/internal/zedhost",
 			},
 		},
@@ -68,7 +68,7 @@ func TestDependencyBoundaries(t *testing.T) {
 				"github.com/ironpark/gostty",
 				"github.com/ironpark/mako/internal/transcript",
 				"github.com/ironpark/mako/internal/agent",
-				"github.com/ironpark/mako/internal/agents",
+				"github.com/ironpark/mako/internal/agent/registry",
 			},
 		},
 		{

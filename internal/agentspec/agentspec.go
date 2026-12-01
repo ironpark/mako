@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec/spec"
 )
 
@@ -224,7 +224,7 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 	var commitSigDriver agent.CommitSignatureFlag
 	var fastDriver agent.FastFlag
 	if !isACP {
-		if e, ok := agents.Native(name, path); ok {
+		if e, ok := registry.Native(name, path); ok {
 			if norm, ok := e.Driver.(agent.ModelEffortNormalizer); ok {
 				effectiveModel, effectiveEffort = norm.NormalizeModelEffort(effectiveModel, effectiveEffort)
 			}
@@ -341,7 +341,7 @@ func expand(s string, lookup func(string) string) string {
 // mako knows it.
 func findProgram(program string) (string, error) {
 	var dirs []string
-	if e, ok := agents.ByProgram(program); ok {
+	if e, ok := registry.ByProgram(program); ok {
 		dirs = e.Info.Dirs
 	}
 	return agent.Find(program, dirs...)
@@ -355,7 +355,7 @@ func modelArgs(name, program, model string) []string {
 	if model == "" {
 		return nil
 	}
-	e, ok := agents.Native(name, program)
+	e, ok := registry.Native(name, program)
 	if flag, flags := e.Driver.(agent.ModelFlag); ok && flags {
 		return flag.ModelArgs(model)
 	}
@@ -368,7 +368,7 @@ func effortArgs(name, program, effort string) []string {
 	if effort == "" {
 		return nil
 	}
-	e, ok := agents.Native(name, program)
+	e, ok := registry.Native(name, program)
 	if flag, flags := e.Driver.(agent.EffortFlag); ok && flags {
 		return flag.EffortArgs(effort)
 	}

@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/policy"
 	"github.com/ironpark/mako/internal/protocol"
@@ -376,7 +376,7 @@ func runStatusLine(args []string, stdin io.Reader, out io.Writer) {
 // userStatusLine is the status line the user set in the agent's own
 // settings, "" for none.
 func userStatusLine(agentName string, input []byte) string {
-	line, ok := agents.As[agent.StatusLine](agentName)
+	line, ok := agentreg.As[agent.StatusLine](agentName)
 	if !ok {
 		return ""
 	}
@@ -466,12 +466,12 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 	}
 	name := s.Agent()
 	if msg.Kind == statusArg {
-		if line, ok := agents.As[agent.StatusLine](name); ok {
+		if line, ok := agentreg.As[agent.StatusLine](name); ok {
 			u := line.Status(msg.Input)
 			// Some agents' statusLine reports cycle_mode ("auto", "accept-edits", "plan")
 			// even when a YOLO CLI flag is active for the session.
 			// Surface "bypassPermissions" unless the session is explicitly in plan mode.
-			if detector, ok := agents.As[agent.YoloArgsDetector](name); ok && detector.HasYoloFlag(s.Command()) {
+			if detector, ok := agentreg.As[agent.YoloArgsDetector](name); ok && detector.HasYoloFlag(s.Command()) {
 				mode := u.GetPermissionMode()
 				if mode != "plan" && (mode != "" || s.Reported().GetPermissionMode() != "plan") {
 					if u == nil {
@@ -482,7 +482,7 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 			}
 			s.Report(u)
 		}
-		if events, ok := agents.As[agent.StatusLineEvents](name); ok {
+		if events, ok := agentreg.As[agent.StatusLineEvents](name); ok {
 			if ev, ok := events.StatusHookEvent(msg.Input); ok {
 				if isSubAgentEvent(name, s.Info().GetConversationId(), s.TranscriptPath(), ev) {
 					return
@@ -511,7 +511,7 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 		}
 		return
 	}
-	hooks, ok := agents.As[agent.Hooks](name)
+	hooks, ok := agentreg.As[agent.Hooks](name)
 	if !ok {
 		return
 	}
@@ -601,7 +601,7 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 		// call with no arguments still has the kind its name gives, so a
 		// question or a plan is never decided for the user.
 		kind, canon := "", agent.Fields(ev.Input)
-		if tools, ok := agents.As[agent.Tools](name); ok {
+		if tools, ok := agentreg.As[agent.Tools](name); ok {
 			var read map[string]any
 			if kind, read = tools.Tool(ev.Tool, ev.Input); read != nil {
 				canon = read
@@ -668,6 +668,6 @@ func isSubAgentEvent(agentName, parentID, parentLog string, ev agent.Event) bool
 	if parentID == "" || ev.SessionID == "" || ev.SessionID == parentID {
 		return false
 	}
-	filter, ok := agents.As[agent.SubAgentHooks](agentName)
+	filter, ok := agentreg.As[agent.SubAgentHooks](agentName)
 	return ok && filter.IsSubAgent(parentID, parentLog, ev.SessionID, ev.Transcript)
 }

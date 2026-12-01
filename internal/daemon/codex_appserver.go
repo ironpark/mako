@@ -17,7 +17,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/codex"
-	"github.com/ironpark/mako/internal/agents"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/homefs"
 	"github.com/ironpark/mako/internal/protocol"
@@ -1371,7 +1371,7 @@ func (d *Daemon) prepareCodexAppServer(
 	if len(launch.Command) == 0 {
 		return nil, noop
 	}
-	if _, native := agents.Native("codex", launch.Command[0]); !native {
+	if _, native := agentreg.Native("codex", launch.Command[0]); !native {
 		return nil, noop
 	}
 	split := codex.SplitRemoteLaunch(launch.Command)

@@ -1,6 +1,6 @@
-// Package agents lists the agents mako knows, each by its driver, in the
-// order a launcher shows them.
-package agents
+// Package registry lists the built-in agents mako knows, each by its driver, in
+// the order a launcher shows them.
+package registry
 
 import (
 	"github.com/ironpark/mako/internal/agent"

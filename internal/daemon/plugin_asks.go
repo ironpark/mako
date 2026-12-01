@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/protocol"
@@ -34,7 +34,7 @@ func (a pluginAsks) Choices() []plugin.AgentChoice {
 		if len(ag.Command) > 0 {
 			if ag.IsACP() {
 				oneShot = true
-			} else if e, ok := agents.Native(name, ag.Command[0]); ok {
+			} else if e, ok := agentreg.Native(name, ag.Command[0]); ok {
 				_, oneShot = e.Driver.(agent.OneShot)
 			}
 		}

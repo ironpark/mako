@@ -5,7 +5,7 @@ import (
 	"slices"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/transport"
@@ -18,7 +18,7 @@ func (d *Daemon) handleListAgentModels(ctx context.Context, stream *transport.St
 			return &protocol.AgentModels{}, nil
 		}
 		configured := d.agents()
-		entry, driverOK := agents.Lookup(name)
+		entry, driverOK := agentreg.Lookup(name)
 		if !driverOK {
 			return &protocol.AgentModels{}, nil
 		}

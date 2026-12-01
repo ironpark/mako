@@ -9,7 +9,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui/icons"
 	uitheme "github.com/ironpark/ggui/ui/theme"
-	"github.com/ironpark/mako/internal/agents"
+	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/gui/iconset"
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/protocol"
@@ -48,7 +48,7 @@ func agentLook(name string) (glyph string, c color.Color, caps uint32) {
 		}
 		return a.GetIcon(), c, a.GetCaps()
 	}
-	if e, ok := agents.Lookup(name); ok {
+	if e, ok := registry.Lookup(name); ok {
 		if e.Info.Color.A != 0 {
 			c = e.Info.Color
 		}

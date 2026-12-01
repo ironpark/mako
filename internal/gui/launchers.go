@@ -9,7 +9,7 @@ import (
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
-	"github.com/ironpark/mako/internal/agents"
+	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/gui/skin"
 )
@@ -24,7 +24,7 @@ type launchable struct {
 // order the bar shows them.
 var launchOrder = func() []string {
 	out := []string{"shell"}
-	for _, d := range agents.All() {
+	for _, d := range registry.All() {
 		out = append(out, d.Info().Name)
 	}
 	return out

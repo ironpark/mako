@@ -10,7 +10,7 @@ import (
 	"github.com/ironpark/gostty/input"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/detect"
 	"github.com/ironpark/mako/internal/protocol"
 )
@@ -32,7 +32,7 @@ const (
 // recall takes the agent back to its own prompt from a view over it, as
 // its driver reads the screen.
 func (s *Session) recall() {
-	r, ok := agents.As[agent.Recaller](s.spec.Agent)
+	r, ok := registry.As[agent.Recaller](s.spec.Agent)
 	if !ok {
 		return
 	}

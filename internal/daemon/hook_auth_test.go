@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/protocol"
@@ -308,7 +308,7 @@ func runHookCommand(t *testing.T, hook string, env map[string]string, input stri
 func TestEveryAgentsHooksProveTheirSession(t *testing.T) {
 	hookProgram := writeHookProgram(t)
 	var hooked int
-	for _, driver := range agents.All() {
+	for _, driver := range agentreg.All() {
 		if _, ok := driver.(agent.Hooks); !ok {
 			continue
 		}

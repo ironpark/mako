@@ -15,7 +15,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/codex"
-	"github.com/ironpark/mako/internal/agents"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/detect"
 	"github.com/ironpark/mako/internal/protocol"
@@ -208,7 +208,7 @@ func (d *Daemon) askSideQuestion(ctx context.Context, req *protocol.AskSideQuest
 	// Headless / ACP sessions have no interactive PTY screen and fall through
 	// directly to step 4 (read-only transcript fallback over .acp.jsonl).
 	if running && !s.IsHeadless() && d.acpBridge(sessionID) == nil {
-		if sq, ok := agents.As[agent.SideQuestion](agentName); ok {
+		if sq, ok := agentreg.As[agent.SideQuestion](agentName); ok {
 			nativeQ := formatNativeSideQuestionWithHistory(history, question)
 			ans, err := d.askSideQuestionNative(runCtx, s, sq, nativeQ)
 			if err != nil {
@@ -445,7 +445,7 @@ func (d *Daemon) verifySideQuestionSubmitSafe(s *session.Session, sq agent.SideQ
 		return errors.New("the agent is compacting the conversation")
 	}
 	agentName := info.GetAgent()
-	if scr, ok := agents.As[agent.Screen](agentName); ok {
+	if scr, ok := agentreg.As[agent.Screen](agentName); ok {
 		for _, in := range []detect.Input{
 			{Screen: trimmed},
 			{Screen: trimmed, Title: title},
@@ -459,7 +459,7 @@ func (d *Daemon) verifySideQuestionSubmitSafe(s *session.Session, sq agent.SideQ
 			}
 		}
 	}
-	if rc, ok := agents.As[agent.Recaller](agentName); ok && rc.Recall(trimmed) != nil {
+	if rc, ok := agentreg.As[agent.Recaller](agentName); ok && rc.Recall(trimmed) != nil {
 		return errors.New("cannot submit side question: another view is open over the main prompt")
 	}
 	maskedLines := strings.Split(maskedLower, "\n")
@@ -781,13 +781,13 @@ func (d *Daemon) pickSideFallbackAgent(preferredAgent, preferredProfile string) 
 		}
 		add(preferredAgent, "")
 	}
-	for _, entry := range agents.All() {
+	for _, entry := range agentreg.All() {
 		if nt, ok := entry.(agent.NoToolsOneShot); ok && nt.SupportsNoToolsOneShot() {
 			add(entry.Info().Name, "")
 		}
 	}
 	for _, c := range candidates {
-		nt, ok := agents.As[agent.NoToolsOneShot](c.name)
+		nt, ok := agentreg.As[agent.NoToolsOneShot](c.name)
 		if !ok || !nt.SupportsNoToolsOneShot() {
 			continue
 		}
@@ -795,7 +795,7 @@ func (d *Daemon) pickSideFallbackAgent(preferredAgent, preferredProfile string) 
 		if err != nil || launch.IsACP() || len(launch.Command) == 0 {
 			continue
 		}
-		if _, ok := agents.Native(c.name, launch.Command[0]); !ok {
+		if _, ok := agentreg.Native(c.name, launch.Command[0]); !ok {
 			continue
 		}
 		if _, err := agent.Find(launch.Command[0]); err != nil {

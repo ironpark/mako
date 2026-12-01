@@ -36,7 +36,7 @@ type agentMessage struct {
 	// Note is Mako's own word about the agent From, not one it sent.
 	Note bool `json:"note,omitempty"`
 	// Event is the user's action on a block the agent shows, from the
-	// window (From is windowSender): one line of JSON (agentui.Event).
+	// window (From is windowSender): one line of JSON (agentstore.Event).
 	Event bool `json:"event,omitempty"`
 }
 

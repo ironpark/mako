@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ironpark/mako/internal/agents"
+	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/protocol"
@@ -197,7 +197,7 @@ func AgentInfos(installed []string) []*protocol.AgentInfo {
 		}
 		seen[name] = true
 		info := &protocol.AgentInfo{Name: name}
-		if e, ok := agents.Lookup(name); ok {
+		if e, ok := registry.Lookup(name); ok {
 			info.Icon = e.Info.Icon
 			c := e.Info.Color
 			if c.A > 0 {

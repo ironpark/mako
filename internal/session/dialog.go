@@ -10,7 +10,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/detect"
 	"github.com/ironpark/mako/internal/protocol"
 )
@@ -50,7 +50,7 @@ func (s *Session) readDialogLocked() bool {
 			// A question dialog the driver answers through AnswerQuestion
 			// has its own multi-question form; do not shadow it with a
 			// single-step ScreenDialog.
-			if keyed, ok := agents.As[agent.KeyedAnswers](s.spec.Agent); !ok || !keyed.Asking(text) {
+			if keyed, ok := registry.As[agent.KeyedAnswers](s.spec.Agent); !ok || !keyed.Asking(text) {
 				d = screenDialog(w.rules, text, int(s.spec.Cols))
 			}
 		}

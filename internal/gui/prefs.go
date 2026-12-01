@@ -64,7 +64,7 @@ type prefs struct {
 	Tray       bool   `json:"tray"`
 	HideDock   bool   `json:"hide_dock"`
 	Daemon     string `json:"daemon"`      // socket of an external daemon; empty is the local one
-	DaemonMode string `json:"daemon_mode"` // auto, embedded or external; see embedded.go
+	DaemonMode string `json:"daemon_mode"` // auto, embedded or external; see daemonlink.go
 
 	// Files
 	ShowHidden bool `json:"show_hidden"` // list dotfiles in the Files tab

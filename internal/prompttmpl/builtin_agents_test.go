@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agents"
+	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/prompttmpl"
 )
 
@@ -13,7 +13,7 @@ import (
 // that get the mako MCP server, and to no other.
 func TestMakerIsForAgentsWithMCP(t *testing.T) {
 	var want []string
-	for _, d := range agents.All() {
+	for _, d := range registry.All() {
 		if _, ok := d.(agent.Servers); ok {
 			want = append(want, d.Info().Name)
 		}

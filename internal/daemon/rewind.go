@@ -14,7 +14,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/claude"
 	"github.com/ironpark/mako/internal/agent/codex"
-	"github.com/ironpark/mako/internal/agents"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/homefs"
 	"github.com/ironpark/mako/internal/protocol"
@@ -242,7 +242,7 @@ func (d *Daemon) rewindCodexSession(
 	if len(launch.Command) == 0 {
 		return "", "", false, errors.New("codex rewind: missing codex command")
 	}
-	if _, native := agents.Native("codex", launch.Command[0]); !native {
+	if _, native := agentreg.Native("codex", launch.Command[0]); !native {
 		return "", "", false, errors.New("codex rewind: requires native codex CLI")
 	}
 	// The app-server a rewind starts reads the session's Codex
@@ -311,7 +311,7 @@ func (d *Daemon) openForkedSession(
 	}
 	id := newSessionID()
 	nodeID := d.config().NodeID
-	caps := agents.Caps(req.GetAgent())
+	caps := agentreg.Caps(req.GetAgent())
 	if acpSessionID != "" || agentspec.IsACP(req.GetAgent(), d.agents()) {
 		caps |= acp.Caps
 	}
