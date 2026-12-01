@@ -188,6 +188,19 @@ func (m *model) loadChat(id string, state *chatState) {
 	m.readChat(id, "", state, func() bool { return m.chats[id] == state })
 }
 
+// readChat reads a session's conversation and upgrades replies from daemons
+// older than this front-end to the current structured form.
+func readChat(ctx context.Context, c *client.Client, req *protocol.ReadChat) (*protocol.Chat, error) {
+	out, err := c.ReadChat(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	if out != nil {
+		transcript.Upgrade(out)
+	}
+	return out, nil
+}
+
 // readChat reads into state the conversation of session id, or of its
 // subagent agent, unless a read of it is out; a reply that comes once
 // current reports the state gone is let go.
@@ -205,7 +218,7 @@ func (m *model) readChat(id, agent string, state *chatState, current func() bool
 		req.Seen, state.whole = 0, false
 	}
 	fetch(m, 10*time.Second, func(ctx context.Context, c *client.Client) (*protocol.Chat, error) {
-		return c.ReadChat(ctx, req)
+		return readChat(ctx, c, req)
 	}, func(chat *protocol.Chat, err error) {
 		if !current() {
 			return
@@ -300,7 +313,7 @@ func (m *model) readOlder(id string, state *chatState, span transcript.Span) {
 	state.paging = true
 	req := &protocol.ReadChat{NodeId: m.remoteID(info.GetNodeId()), SessionId: id, Before: span.Before, After: span.After}
 	fetch(m, 10*time.Second, func(ctx context.Context, c *client.Client) (*protocol.Chat, error) {
-		return c.ReadChat(ctx, req)
+		return readChat(ctx, c, req)
 	}, func(chat *protocol.Chat, err error) {
 		if m.chats[id] != state {
 			return

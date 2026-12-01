@@ -4,17 +4,11 @@ import (
 	"context"
 
 	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/transcript"
 )
 
-// ReadChat reads a session's conversation. The daemon answering, local or a
-// peer, may be older than this front-end, so its reply is brought to the
-// current form.
+// ReadChat reads a session's conversation from the daemon as sent on the wire.
+// Callers that may talk to an older daemon upgrade the reply with
+// transcript.Upgrade before presenting it.
 func (c *Client) ReadChat(ctx context.Context, req *protocol.ReadChat) (*protocol.Chat, error) {
-	out, err := request[*protocol.Chat](ctx, c, protocol.TypeReadChat, req)
-	if err != nil {
-		return nil, err
-	}
-	transcript.Upgrade(out)
-	return out, nil
+	return request[*protocol.Chat](ctx, c, protocol.TypeReadChat, req)
 }

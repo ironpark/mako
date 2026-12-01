@@ -125,7 +125,7 @@ func (m *model) loadUsageThen(id string, state *usageState, done func()) {
 	state.loading = true
 	req := &protocol.ReadChat{NodeId: m.remoteID(info.GetNodeId()), SessionId: id, UsageOnly: true}
 	fetch(m, 10*time.Second, func(ctx context.Context, c *client.Client) (*protocol.Chat, error) {
-		return c.ReadChat(ctx, req)
+		return readChat(ctx, c, req)
 	}, func(chat *protocol.Chat, err error) {
 		defer finish()
 		if m.usages[id] != state {
