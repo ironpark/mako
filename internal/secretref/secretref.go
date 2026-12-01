@@ -30,7 +30,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/keychain"
 	"github.com/ironpark/mako/internal/safeexec"
 )
@@ -419,7 +418,7 @@ func (r *Resolver) readOp(ctx context.Context, ref Ref) (string, error) {
 	program := r.Op
 	if program == "" {
 		var err error
-		if program, err = agent.Find("op"); err != nil {
+		if program, err = safeexec.FindBinary("op"); err != nil {
 			return "", fmt.Errorf("%s: 1Password's CLI (op) is not installed: %w", redactRef(ref.Raw), err)
 		}
 	}

@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agentspec"
+	"github.com/ironpark/mako/internal/crdtwire"
 	"github.com/ironpark/mako/internal/mcp"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/pkg/crdt"
@@ -23,19 +24,11 @@ import (
 
 // HLC conversions -------------------------------------------------------------
 
-func ToHLC(p *protocol.HLC) crdt.HLC {
-	if p == nil {
-		return crdt.HLC{}
-	}
-	return crdt.HLC{WallTime: p.GetWallTime(), Logical: p.GetLogical(), NodeID: p.GetNodeId()}
-}
+// ToHLC converts a protocol HLC message to a crdt.HLC.
+func ToHLC(p *protocol.HLC) crdt.HLC { return crdtwire.ToHLC(p) }
 
-func FromHLC(h crdt.HLC) *protocol.HLC {
-	if h.IsZero() {
-		return nil
-	}
-	return &protocol.HLC{WallTime: h.WallTime, Logical: h.Logical, NodeId: h.NodeID}
-}
+// FromHLC converts a crdt.HLC to a protocol HLC message.
+func FromHLC(h crdt.HLC) *protocol.HLC { return crdtwire.FromHLC(h) }
 
 func takeClock(h crdt.HLC, clock *crdt.Clock, physNow int64) bool {
 	if h.IsZero() || crdt.Quarantined(h, physNow) {

@@ -28,9 +28,10 @@ const (
 
 // AgentSpec describes one installed agent whose account quota should be queried.
 type AgentSpec struct {
-	Name    string            // "claude", "codex", "agy"
-	Program string            // resolved binary path (empty if not found)
-	Env     map[string]string // effective environment overrides for the agent
+	Name       string            // "claude", "codex", "agy"
+	Program    string            // resolved binary path (empty if not found)
+	Env        map[string]string // effective environment overrides for the agent
+	SignInNote string            // optional diagnostic explaining where sign-in credentials live
 }
 
 type cacheEntry struct {
@@ -164,6 +165,8 @@ func cacheKeyForSpec(spec AgentSpec) string {
 	b.WriteString(spec.Name)
 	b.WriteByte('\x00')
 	b.WriteString(spec.Program)
+	b.WriteByte('\x00')
+	b.WriteString(strings.TrimSpace(spec.SignInNote))
 	keys := []string{
 		"HOME", "USERPROFILE", "USER",
 		"CLAUDE_CONFIG_DIR", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",

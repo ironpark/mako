@@ -46,7 +46,13 @@ func TestCollectAgyUsage(t *testing.T) {
 	}
 
 	env := map[string]string{"SSH_TTY": "/dev/pts/3"}
-	res := c.Collect(t.Context(), []AgentSpec{{Name: "agy", Program: "/usr/local/bin/agy", Env: env}}, false)
+	spec := AgentSpec{
+		Name:       "agy",
+		Program:    "/usr/local/bin/agy",
+		Env:        env,
+		SignInNote: "SSH session (SSH_TTY): uses token-file sign-in (may differ from desktop keyring)",
+	}
+	res := c.Collect(t.Context(), []AgentSpec{spec}, false)
 	if len(res.GetAccounts()) != 1 {
 		t.Fatalf("accounts len = %d, want 1", len(res.GetAccounts()))
 	}
@@ -68,14 +74,53 @@ func TestCollectAgyUsage(t *testing.T) {
 	}
 
 	// Second call without refresh hits TTL cache.
-	_ = c.Collect(t.Context(), []AgentSpec{{Name: "agy", Program: "/usr/local/bin/agy", Env: env}}, false)
+	_ = c.Collect(t.Context(), []AgentSpec{spec}, false)
 	if calls.Load() != 1 {
 		t.Fatalf("expected cached call count 1, got %d", calls.Load())
 	}
-	// Refresh bypasses cache.
-	_ = c.Collect(t.Context(), []AgentSpec{{Name: "agy", Program: "/usr/local/bin/agy", Env: env}}, true)
+	// Different SignInNote misses cache and surfaces updated detail.
+	otherSpec := spec
+	otherSpec.SignInNote = "Local session: uses OS keyring sign-in"
+	otherRes := c.Collect(t.Context(), []AgentSpec{otherSpec}, false)
 	if calls.Load() != 2 {
-		t.Fatalf("expected refreshed call count 2, got %d", calls.Load())
+		t.Fatalf("expected cache miss on different SignInNote (calls=%d)", calls.Load())
+	}
+	if got := otherRes.GetAccounts()[0].GetDetail(); got != otherSpec.SignInNote {
+		t.Fatalf("detail = %q, want %q", got, otherSpec.SignInNote)
+	}
+	// Refresh bypasses cache.
+	_ = c.Collect(t.Context(), []AgentSpec{spec}, true)
+	if calls.Load() != 3 {
+		t.Fatalf("expected refreshed call count 3, got %d", calls.Load())
+	}
+}
+
+func TestCollectAgyUsageErrorFormattingWithSignInNote(t *testing.T) {
+	c := NewCollector()
+	c.RunCommand = func(_ context.Context, _ string, _ []string, _ map[string]string) ([]byte, error) {
+		return []byte(`{"status":"FAILED","error":"not signed in"}`), nil
+	}
+
+	withoutNote := c.Collect(t.Context(), []AgentSpec{{Name: "agy", Program: "/usr/bin/agy"}}, true)
+	if got := withoutNote.GetAccounts()[0].GetDetail(); got != "not signed in" {
+		t.Fatalf("detail without note = %q, want %q", got, "not signed in")
+	}
+
+	withNote := c.Collect(t.Context(), []AgentSpec{{Name: "agy", Program: "/usr/bin/agy", SignInNote: "SSH session"}}, true)
+	if got := withNote.GetAccounts()[0].GetDetail(); got != "not signed in (SSH session)" {
+		t.Fatalf("detail with note = %q, want %q", got, "not signed in (SSH session)")
+	}
+
+	c.RunCommand = func(_ context.Context, _ string, _ []string, _ map[string]string) ([]byte, error) {
+		return []byte(`not-json`), nil
+	}
+	badJSONNoNote := c.Collect(t.Context(), []AgentSpec{{Name: "agy", Program: "/usr/bin/agy"}}, true)
+	if got := badJSONNoNote.GetAccounts()[0].GetDetail(); got != "Invalid agy usage JSON" {
+		t.Fatalf("bad JSON detail without note = %q", got)
+	}
+	badJSONWithNote := c.Collect(t.Context(), []AgentSpec{{Name: "agy", Program: "/usr/bin/agy", SignInNote: "Local session"}}, true)
+	if got := badJSONWithNote.GetAccounts()[0].GetDetail(); got != "Invalid agy usage JSON. Local session" {
+		t.Fatalf("bad JSON detail with note = %q", got)
 	}
 }
 

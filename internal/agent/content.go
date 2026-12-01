@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/textutil"
 )
 
 // The shapes of messages agents log: what a driver's decoder makes into the
@@ -378,20 +379,12 @@ func ToolDetail(input json.RawMessage) string { return Detail("", Fields(input))
 
 // OneLine is s's first line, its whitespace collapsed, capped at n runes.
 func OneLine(s string, n int) string {
-	s = strings.TrimSpace(s)
-	if i := strings.IndexByte(s, '\n'); i >= 0 {
-		s = s[:i]
-	}
-	return Clip(strings.Join(strings.Fields(s), " "), n)
+	return textutil.OneLine(s, n)
 }
 
 // Clip is s trimmed, cut short past n runes, its lines kept.
 func Clip(s string, n int) string {
-	s = strings.TrimSpace(s)
-	if r := []rune(s); len(r) > n {
-		s = string(r[:n]) + "…"
-	}
-	return s
+	return textutil.Clip(s, n)
 }
 
 // ansi finds the escape sequences a command's colours and cursor moves

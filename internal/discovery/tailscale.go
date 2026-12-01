@@ -9,10 +9,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/p2p"
 	"github.com/ironpark/mako/internal/safeexec"
 )
+
+const defaultP2PPort = 4243
 
 // Tailscale discovers daemons across a tailnet. Peers are enumerated from
 // MagicDNS names -- either the configured list, or whatever the local
@@ -183,7 +184,7 @@ func tailscaleCLI() string {
 
 func (t *Tailscale) port() int {
 	if t.Port == 0 {
-		return config.DefaultP2PPort
+		return defaultP2PPort
 	}
 	return t.Port
 }

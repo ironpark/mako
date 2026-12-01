@@ -15,6 +15,8 @@ type Agent struct {
 	agent.Flags
 }
 
+var _ agent.SignInDiagnoser = (*Agent)(nil)
+
 // New is the agy driver. agy picks a new conversation's ID itself.
 func New() *Agent {
 	return &Agent{
@@ -31,4 +33,9 @@ func (*Agent) Info() agent.Info {
 		Name: "agy", Programs: []string{"agy"}, Command: []string{"agy"},
 		Icon: "agent-agy", Color: color.NRGBA{0x3e, 0x8b, 0xff, 0xff},
 	}
+}
+
+// SignInDiagnostic implements agent.SignInDiagnoser for agy.
+func (*Agent) SignInDiagnostic(env map[string]string) string {
+	return SignInDiagnostic(env)
 }

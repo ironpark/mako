@@ -17,7 +17,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/safeexec"
 	"github.com/ironpark/mako/internal/transport"
@@ -153,7 +152,7 @@ func findADB() (string, error) {
 			}
 		}
 	}
-	return agent.Find("adb",
+	return safeexec.FindBinary("adb",
 		"Library/Android/sdk/platform-tools",       // macOS
 		"Android/Sdk/platform-tools",               // Linux
 		"AppData/Local/Android/Sdk/platform-tools") // Windows

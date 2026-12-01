@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net"
@@ -8,8 +9,12 @@ import (
 
 	"github.com/grandcat/zeroconf"
 
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/p2p"
+)
+
+const (
+	defaultServiceType = "_mako._udp"
+	defaultVersion     = "0.1.0-dev"
 )
 
 // MDNS advertises this daemon over Bonjour and browses for others.
@@ -22,10 +27,17 @@ type MDNS struct {
 	Port   int
 	// Domain is the mDNS domain, normally "local.".
 	Domain string
+	// ServiceType is the Bonjour service type; defaults to "_mako._udp".
+	ServiceType string
+	// Version is the build version advertised in the TXT record.
+	Version string
 }
 
 // Kind identifies the backend.
 func (m *MDNS) Kind() string { return "mdns" }
+
+func (m *MDNS) serviceType() string { return cmp.Or(m.ServiceType, defaultServiceType) }
+func (m *MDNS) version() string     { return cmp.Or(m.Version, defaultVersion) }
 
 // Advertise publishes the local daemon. The returned shutdown function
 // withdraws the record.
@@ -33,10 +45,10 @@ func (m *MDNS) Advertise() (func(), error) {
 	txt := []string{
 		"id=" + m.NodeID,
 		"name=" + m.Name,
-		"version=" + config.Version,
+		"version=" + m.version(),
 		"peer=" + m.PeerID,
 	}
-	server, err := zeroconf.Register(m.instance(), config.ServiceType, m.domain(), m.Port, txt, nil)
+	server, err := zeroconf.Register(m.instance(), m.serviceType(), m.domain(), m.Port, txt, nil)
 	if err != nil {
 		return nil, fmt.Errorf("mdns register: %w", err)
 	}
@@ -50,7 +62,7 @@ func (m *MDNS) Run(ctx context.Context, out chan<- Found) error {
 		return fmt.Errorf("mdns resolver: %w", err)
 	}
 	entries := make(chan *zeroconf.ServiceEntry, 8)
-	if err := resolver.Browse(ctx, config.ServiceType, m.domain(), entries); err != nil {
+	if err := resolver.Browse(ctx, m.serviceType(), m.domain(), entries); err != nil {
 		return fmt.Errorf("mdns browse: %w", err)
 	}
 	for {

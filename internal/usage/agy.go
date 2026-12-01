@@ -9,9 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agent/agy"
 	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/safeexec"
 )
 
 const agyUsageTimeout = 18 * time.Second
@@ -45,11 +44,11 @@ type agyUsageResponse struct {
 
 func (c *Collector) collectAgy(ctx context.Context, spec AgentSpec) *protocol.AgentAccountUsage {
 	now := c.now().Unix()
-	diag := agy.SignInDiagnostic(spec.Env)
+	diag := strings.TrimSpace(spec.SignInNote)
 
 	bin := spec.Program
 	if bin == "" && c.RunCommand == nil {
-		if found, err := agent.Find("agy"); err == nil {
+		if found, err := safeexec.FindBinary("agy"); err == nil {
 			bin = found
 		}
 	}
@@ -72,7 +71,7 @@ func (c *Collector) collectAgy(ctx context.Context, spec AgentSpec) *protocol.Ag
 		return &protocol.AgentAccountUsage{
 			Agent:     "agy",
 			Status:    "error",
-			Detail:    fmt.Sprintf("agy usage failed (check sign-in). %s", diag),
+			Detail:    appendSignInDiag("agy usage failed (check sign-in)", diag, ". "),
 			FetchedAt: now,
 		}
 	}
@@ -82,7 +81,7 @@ func (c *Collector) collectAgy(ctx context.Context, spec AgentSpec) *protocol.Ag
 		return &protocol.AgentAccountUsage{
 			Agent:     "agy",
 			Status:    "error",
-			Detail:    fmt.Sprintf("Invalid agy usage JSON. %s", diag),
+			Detail:    appendSignInDiag("Invalid agy usage JSON", diag, ". "),
 			FetchedAt: now,
 		}
 	}
@@ -94,10 +93,14 @@ func (c *Collector) collectAgy(ctx context.Context, spec AgentSpec) *protocol.Ag
 		if msg == "" {
 			msg = fmt.Sprintf("agy usage returned %s", resp.Status)
 		}
+		detail := msg
+		if diag != "" {
+			detail = fmt.Sprintf("%s (%s)", msg, diag)
+		}
 		return &protocol.AgentAccountUsage{
 			Agent:     "agy",
 			Status:    "error",
-			Detail:    fmt.Sprintf("%s (%s)", msg, diag),
+			Detail:    detail,
 			FetchedAt: now,
 		}
 	}
@@ -155,6 +158,13 @@ func (c *Collector) collectAgy(ctx context.Context, spec AgentSpec) *protocol.Ag
 		Limits:    limits,
 		FetchedAt: now,
 	}
+}
+
+func appendSignInDiag(base, diag, sep string) string {
+	if diag == "" {
+		return base
+	}
+	return base + sep + diag
 }
 
 func formatAgyWindowLabel(name, window string) string {

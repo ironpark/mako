@@ -19,6 +19,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/crdtwire"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/pkg/crdt"
 )
@@ -315,18 +316,11 @@ func projectKey(id string) string       { return "project\x00" + id }
 func rootKey(project, id string) string { return project + "\x00root\x00" + id }
 
 // hlc is a message's stamp; nil is the zero stamp.
-func hlc(h *protocol.HLC) crdt.HLC {
-	return crdt.HLC{WallTime: h.GetWallTime(), Logical: h.GetLogical(), NodeID: h.GetNodeId()}
-}
+func hlc(h *protocol.HLC) crdt.HLC { return crdtwire.ToHLC(h) }
 
 // pbHLC is h as a message; nil for the zero stamp, so that a state holds
 // one form of it however it came to.
-func pbHLC(h crdt.HLC) *protocol.HLC {
-	if h.IsZero() {
-		return nil
-	}
-	return &protocol.HLC{WallTime: h.WallTime, Logical: h.Logical, NodeId: h.NodeID}
-}
+func pbHLC(h crdt.HLC) *protocol.HLC { return crdtwire.FromHLC(h) }
 
 // metaOf is a set element's message as crdt has it, and pbMeta back.
 func metaOf(e *protocol.ElementMeta) crdt.ElementMeta {

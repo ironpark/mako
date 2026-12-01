@@ -18,7 +18,7 @@ import (
 )
 
 // ErrInUse is a socket another daemon listens on.
-var ErrInUse = errors.New("a daemon already listens there")
+var ErrInUse = protocol.ErrDaemonInUse
 
 // Listen listens on the Unix socket at path, which only this user may
 // reach. A socket left behind by a daemon that is gone is replaced; one a

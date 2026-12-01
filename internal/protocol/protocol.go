@@ -28,6 +28,10 @@ import (
 // MaxFrameSize caps a single frame so a peer cannot force an allocation storm.
 const MaxFrameSize = 8 << 20
 
+// ErrDaemonInUse indicates that another daemon already holds the directory lock
+// or listens on the Unix socket.
+var ErrDaemonInUse = errors.New("a daemon already listens there")
+
 // Type is the kind of message an Envelope carries: the name of its body's
 // field.
 type Type string

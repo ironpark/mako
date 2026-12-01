@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/textutil"
 )
 
 const maxResponseBytes = 2 << 20
@@ -107,7 +107,7 @@ func parseSystemOneAnswers(body []byte, questions []normQuestion) (map[string]An
 		return nil, fmt.Errorf("invalid decision response JSON: %w", err)
 	}
 	if len(env.Answers) == 0 {
-		return nil, fmt.Errorf("decision API returned no answers: %s", agent.Clip(string(body), 200))
+		return nil, fmt.Errorf("decision API returned no answers: %s", textutil.Clip(string(body), 200))
 	}
 	out := make(map[string]Answer, len(questions))
 	for _, q := range questions {
@@ -267,7 +267,7 @@ func (s *Store) callOpenAICompat(ctx context.Context, endpoint, apiKey, model st
 	if msg.Refusal != "" {
 		return nil, fmt.Errorf("model refused decision: %s", msg.Refusal)
 	}
-	rawJSON, err := agent.ExtractJSON(msg.Content)
+	rawJSON, err := textutil.ExtractJSON(msg.Content)
 	if err != nil {
 		return nil, err
 	}
@@ -364,7 +364,7 @@ func parseOpenAIDecisionAnswers(body []byte, questions []normQuestion) (map[stri
 	}
 	trimmed := bytes.TrimSpace(env.Answers)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return nil, fmt.Errorf("openai: decision API returned no answers: %s", agent.Clip(string(body), 200))
+		return nil, fmt.Errorf("openai: decision API returned no answers: %s", textutil.Clip(string(body), 200))
 	}
 	if trimmed[0] == '{' {
 		return parseSystemOneAnswers(body, questions)
@@ -509,7 +509,7 @@ func (s *Store) callGoogleGenerative(ctx context.Context, base, apiKey, model st
 	for _, p := range gemResp.Candidates[0].Content.Parts {
 		text.WriteString(p.Text)
 	}
-	rawJSON, err := agent.ExtractJSON(text.String())
+	rawJSON, err := textutil.ExtractJSON(text.String())
 	if err != nil {
 		return nil, fmt.Errorf("google: %w", err)
 	}
@@ -709,18 +709,18 @@ func apiErrorMessage(body []byte) string {
 		switch e := errObj.Error.(type) {
 		case string:
 			if strings.TrimSpace(e) != "" {
-				return agent.Clip(e, 240)
+				return textutil.Clip(e, 240)
 			}
 		case map[string]any:
 			if msg, ok := e["message"].(string); ok && strings.TrimSpace(msg) != "" {
-				return agent.Clip(msg, 240)
+				return textutil.Clip(msg, 240)
 			}
 		}
 		if strings.TrimSpace(errObj.Msg) != "" {
-			return agent.Clip(errObj.Msg, 240)
+			return textutil.Clip(errObj.Msg, 240)
 		}
 	}
-	return agent.Clip(string(body), 240)
+	return textutil.Clip(string(body), 240)
 }
 
 func clamp01(v float64) float64 {

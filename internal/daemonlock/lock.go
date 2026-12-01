@@ -12,8 +12,11 @@ import (
 	"sync"
 
 	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/transport"
+	"github.com/ironpark/mako/internal/protocol"
 )
+
+// ErrInUse indicates another daemon already holds the configuration directory lock.
+var ErrInUse = protocol.ErrDaemonInUse
 
 // DirLock holds an exclusive OS file lock on a daemon configuration directory
 // so two makod processes cannot serve the same MAKO_HOME concurrently.
@@ -25,7 +28,7 @@ type DirLock struct {
 
 // LockDir acquires a non-blocking exclusive lock on dir/makod.lock (using
 // config.Dir() when dir is empty). If another daemon already holds the lock,
-// LockDir returns an error wrapping transport.ErrInUse.
+// LockDir returns an error wrapping ErrInUse (shared with transport.ErrInUse).
 func LockDir(dir string) (*DirLock, error) {
 	if dir == "" {
 		var err error
@@ -49,7 +52,7 @@ func LockDir(dir string) (*DirLock, error) {
 	}
 	if !locked {
 		_ = f.Close()
-		return nil, fmt.Errorf("%s: %w", lockPath, transport.ErrInUse)
+		return nil, fmt.Errorf("%s: %w", lockPath, ErrInUse)
 	}
 	_ = f.Truncate(0)
 	_, _ = f.Seek(0, 0)

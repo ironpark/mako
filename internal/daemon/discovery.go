@@ -26,11 +26,13 @@ func (d *Daemon) discover(ctx context.Context) {
 	var backends []discovery.Backend
 	if cfg.Discovery.MDNS {
 		mdns := &discovery.MDNS{
-			NodeID: cfg.NodeID,
-			Name:   cfg.Name,
-			Domain: cfg.Domain,
-			PeerID: d.peerID(),
-			Port:   d.p2p.Port(),
+			NodeID:      cfg.NodeID,
+			Name:        cfg.Name,
+			Domain:      cfg.Domain,
+			PeerID:      d.peerID(),
+			Port:        d.p2p.Port(),
+			ServiceType: config.ServiceType,
+			Version:     config.Version,
 		}
 		shutdown, err := mdns.Advertise()
 		if err != nil {

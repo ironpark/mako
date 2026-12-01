@@ -669,6 +669,12 @@ type Tools interface {
 	Output(kind, text string) (out string, exit int)
 }
 
+// SignInDiagnoser is an optional capability for drivers whose sign-in store
+// varies with environment (e.g., SSH token file vs local OS keyring).
+type SignInDiagnoser interface {
+	SignInDiagnostic(env map[string]string) string
+}
+
 // Caps are the protocol's Cap bits for what d has.
 func Caps(d Driver) uint32 {
 	var caps uint32
