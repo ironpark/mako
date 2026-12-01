@@ -19,56 +19,71 @@ import (
 )
 
 func (d *Daemon) handleReadChat(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
-	return serve(d, ctx, stream, env, protocol.TypeChat, func(r *protocol.ReadChat) (*protocol.Chat, error) {
-		s, ok := d.sessions.get(r.GetSessionId())
-		if !ok {
-			saved, hasSaved := d.savedSession(r.GetSessionId())
-			if !hasSaved || saved.Info == nil {
-				return nil, fmt.Errorf("unknown session %s", r.GetSessionId())
+	r, err := protocol.Body[*protocol.ReadChat](env)
+	if err != nil {
+		return err
+	}
+	var reply *protocol.Chat
+	if d.local(r.GetNodeId()) {
+		reply, err = d.readChatLocal(ctx, r)
+	} else {
+		// The asker's bound goes on with it.
+		if within := transport.Within(env); within > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, within)
+			defer cancel()
+		}
+		reply, err = forward[*protocol.Chat](ctx, d, env.Type(), r)
+		if err == nil && reply != nil {
+			// A remote peer may be older than this daemon, so bring its
+			// reply to the current structured form before relaying it.
+			transcript.Upgrade(reply)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	return stream.Send(protocol.TypeChat, env.GetId(), reply)
+}
+
+func (d *Daemon) readChatLocal(ctx context.Context, r *protocol.ReadChat) (*protocol.Chat, error) {
+	s, ok := d.sessions.get(r.GetSessionId())
+	if !ok {
+		saved, hasSaved := d.savedSession(r.GetSessionId())
+		if !hasSaved || saved.Info == nil {
+			return nil, fmt.Errorf("unknown session %s", r.GetSessionId())
+		}
+		info := proto.CloneOf(saved.Info)
+		if r.GetUsageOnly() {
+			if saved.TranscriptPath == "" || config.IsSSHNodeID(info.GetNodeId()) {
+				return &protocol.Chat{}, nil
 			}
-			info := proto.CloneOf(saved.Info)
-			if r.GetUsageOnly() {
-				if saved.TranscriptPath == "" || config.IsSSHNodeID(info.GetNodeId()) {
-					return &protocol.Chat{}, nil
-				}
-				var once transcript.Cache
-				u, err := once.ReadUsage(info, saved.TranscriptPath)
-				if err != nil {
-					return nil, err
-				}
-				return &protocol.Chat{Usage: u}, nil
-			}
-			span := transcript.Span{After: max(r.GetAfter(), 0), Before: max(r.GetBefore(), 0)}
-			if r.GetAgent() != "" {
-				chat, err := d.chatForSaved(ctx, info, saved, transcript.Span{})
-				if err != nil {
-					return nil, err
-				}
-				var logPath string
-				for _, a := range chat.GetAgents() {
-					if a.GetId() == r.GetAgent() {
-						logPath = a.GetLog()
-					}
-				}
-				if logPath == "" {
-					return nil, fmt.Errorf("no subagent %s in this session", r.GetAgent())
-				}
-				chat, err = transcript.ReadAgent(info, logPath, span)
-				if err != nil {
-					return nil, err
-				}
-				reply := shallow(chat)
-				reply.Digest = combine(chatDigests.of(chat), digest(reply.GetUsage()))
-				if r.GetSeen() == reply.GetDigest() {
-					return &protocol.Chat{Digest: reply.GetDigest(), Unchanged: true}, nil
-				}
-				return reply, nil
-			}
-			chat, err := d.chatForSaved(ctx, info, saved, span)
+			var once transcript.Cache
+			u, err := once.ReadUsage(info, saved.TranscriptPath)
 			if err != nil {
 				return nil, err
 			}
-			chat = d.withPriorSegments(ctx, r.GetSessionId(), chat, span)
+			return &protocol.Chat{Usage: u}, nil
+		}
+		span := transcript.Span{After: max(r.GetAfter(), 0), Before: max(r.GetBefore(), 0)}
+		if r.GetAgent() != "" {
+			chat, err := d.chatForSaved(ctx, info, saved, transcript.Span{})
+			if err != nil {
+				return nil, err
+			}
+			var logPath string
+			for _, a := range chat.GetAgents() {
+				if a.GetId() == r.GetAgent() {
+					logPath = a.GetLog()
+				}
+			}
+			if logPath == "" {
+				return nil, fmt.Errorf("no subagent %s in this session", r.GetAgent())
+			}
+			chat, err = transcript.ReadAgent(info, logPath, span)
+			if err != nil {
+				return nil, err
+			}
 			reply := shallow(chat)
 			reply.Digest = combine(chatDigests.of(chat), digest(reply.GetUsage()))
 			if r.GetSeen() == reply.GetDigest() {
@@ -76,52 +91,63 @@ func (d *Daemon) handleReadChat(ctx context.Context, stream *transport.Stream, e
 			}
 			return reply, nil
 		}
-		if r.GetUsageOnly() {
-			u, err := d.usageForSession(s)
-			if err != nil {
-				return nil, err
-			}
-			return &protocol.Chat{Usage: withReported(u, s.Reported())}, nil
-		}
-		span := transcript.Span{After: max(r.GetAfter(), 0), Before: max(r.GetBefore(), 0)}
-		// The conversation is the cache's, shared: a shallow copy carries
-		// the usage reported over the session's own.
-		var chat *protocol.Chat
-		var err error
-		if r.GetAgent() != "" {
-			chat, err = d.chatForAgent(ctx, s, r.GetAgent(), span)
-		} else {
-			chat, err = d.chatForSession(ctx, s, span)
-			if err == nil {
-				chat = d.withPriorSegments(ctx, r.GetSessionId(), chat, span)
-			}
-		}
+		chat, err := d.chatForSaved(ctx, info, saved, span)
 		if err != nil {
 			return nil, err
 		}
+		chat = d.withPriorSegments(ctx, r.GetSessionId(), chat, span)
 		reply := shallow(chat)
-		if r.GetAgent() == "" {
-			reply.Usage = withReported(chat.GetUsage(), s.Reported())
-		}
-		// The usage alone is digested anew: the conversation, shared and
-		// unchanged while its log is, keeps its digest.
 		reply.Digest = combine(chatDigests.of(chat), digest(reply.GetUsage()))
 		if r.GetSeen() == reply.GetDigest() {
-			// A reader polling a quiet conversation has it already.
 			return &protocol.Chat{Digest: reply.GetDigest(), Unchanged: true}, nil
 		}
-		// The latest messages move on a few at a time: a reader that can
-		// is sent what changed of the chat it has.
-		if sent := d.conversations.sentChats(s); sent != nil && span == (transcript.Span{}) {
-			if r.GetPatch() {
-				if base := sent.find(r.GetAgent(), r.GetSeen()); base != nil {
-					patch(reply, base, r.GetSeen())
-				}
-			}
-			sent.add(r.GetAgent(), reply.GetDigest(), chat)
-		}
 		return reply, nil
-	})
+	}
+	if r.GetUsageOnly() {
+		u, err := d.usageForSession(s)
+		if err != nil {
+			return nil, err
+		}
+		return &protocol.Chat{Usage: withReported(u, s.Reported())}, nil
+	}
+	span := transcript.Span{After: max(r.GetAfter(), 0), Before: max(r.GetBefore(), 0)}
+	// The conversation is the cache's, shared: a shallow copy carries
+	// the usage reported over the session's own.
+	var chat *protocol.Chat
+	var err error
+	if r.GetAgent() != "" {
+		chat, err = d.chatForAgent(ctx, s, r.GetAgent(), span)
+	} else {
+		chat, err = d.chatForSession(ctx, s, span)
+		if err == nil {
+			chat = d.withPriorSegments(ctx, r.GetSessionId(), chat, span)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	reply := shallow(chat)
+	if r.GetAgent() == "" {
+		reply.Usage = withReported(chat.GetUsage(), s.Reported())
+	}
+	// The usage alone is digested anew: the conversation, shared and
+	// unchanged while its log is, keeps its digest.
+	reply.Digest = combine(chatDigests.of(chat), digest(reply.GetUsage()))
+	if r.GetSeen() == reply.GetDigest() {
+		// A reader polling a quiet conversation has it already.
+		return &protocol.Chat{Digest: reply.GetDigest(), Unchanged: true}, nil
+	}
+	// The latest messages move on a few at a time: a reader that can
+	// is sent what changed of the chat it has.
+	if sent := d.conversations.sentChats(s); sent != nil && span == (transcript.Span{}) {
+		if r.GetPatch() {
+			if base := sent.find(r.GetAgent(), r.GetSeen()); base != nil {
+				patch(reply, base, r.GetSeen())
+			}
+		}
+		sent.add(r.GetAgent(), reply.GetDigest(), chat)
+	}
+	return reply, nil
 }
 
 // sentChats are the latest chats sent of one session's conversation, and
