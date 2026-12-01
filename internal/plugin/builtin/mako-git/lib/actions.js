@@ -27,16 +27,19 @@ import {
   clearNote,
   closeDialog,
   commitPaths,
+  ensureJobs,
   isRepo,
   joinRepoPath,
   lightReload,
   openDialog,
   pickedCount,
+  rememberLocale,
   setBusy,
   setNote,
   settleBusy,
+  translator,
 } from "./state.js";
-import { buildGitTree, findTreeItem, itemFiles, itemPaths } from "./tree.js";
+import { buildGitTree, dirGroups, findTreeItem, itemPaths } from "./tree.js";
 
 function callGit(ctx, mako, method, req) {
   if (ctx && ctx.git && typeof ctx.git[method] === "function") {
@@ -157,22 +160,24 @@ function busyLabelForOp(t, op) {
 }
 
 export function createActions(mako) {
-  function getCtx() {
-    return mako.blocks.context("panel");
+  function getCtx(s) {
+    const ctx = mako.blocks.context("panel");
+    if (s) rememberLocale(s, ctx);
+    return ctx;
   }
   const forge = createForgeActions(mako, getCtx);
 
   async function runGit(s, req, label, meta = {}) {
     if (!isRepo(s) || s.busy) return;
-    const ctx = getCtx();
+    const ctx = getCtx(s);
     setBusy(s, label);
     clearNote(s);
     try {
       const res = await callGit(ctx, mako, "run", req);
       const job = res && res.job ? String(res.job) : "";
-      if (!s.jobs || typeof s.jobs !== "object") s.jobs = {};
+      const jobs = ensureJobs(s);
       if (job) {
-        s.jobs[job] = { op: req.op, ...meta };
+        jobs[job] = { op: req.op, ...meta };
       }
     } catch (err) {
       setBusy(s, "");
@@ -225,16 +230,17 @@ export function createActions(mako) {
 
     showAllChanges(s) {
       s.allChanges = true;
+      s.changesPage = 0;
     },
 
-    toggleDir(s, key, expanded) {
-      if (!s.closed || typeof s.closed !== "object") s.closed = {};
-      const isOpen = typeof expanded === "boolean" ? expanded : Boolean(s.closed[key]);
-      if (isOpen) {
-        delete s.closed[key];
-      } else {
-        s.closed[key] = true;
-      }
+    setChangesPage(s, page) {
+      s.changesPage = Math.max(0, Math.floor(Number(page) || 0));
+    },
+
+    setBranchPage(s, kind, page) {
+      if (kind !== "local" && kind !== "remote") return;
+      if (!s.branchPage || typeof s.branchPage !== "object") s.branchPage = { local: 0, remote: 0 };
+      s.branchPage[kind] = Math.max(0, Math.floor(Number(page) || 0));
     },
 
     // Refresh & base toggle --------------------------------------------------
@@ -332,18 +338,22 @@ export function createActions(mako) {
     },
 
     async commit(s, submittedText) {
-      const ctx = getCtx();
+      const ctx = getCtx(s);
       const t = ctx.t;
+      const files = (s.status && s.status.files) || [];
+      if (files.some((f) => f.status === "conflicted")) {
+        setNote(s, t("Resolve conflicts before committing."), true);
+        return;
+      }
       const vals = mako.blocks.values("panel") || {};
       const raw = submittedText !== undefined
         ? submittedText
         : (vals["commit-msg"] !== undefined ? vals["commit-msg"] : s.message);
       s.message = String(raw ?? "");
-      const files = (s.status && s.status.files) || [];
       const count = pickedCount(files, s.skip);
       const trimmed = s.message.trim();
       if (!canCommit(count, trimmed, s.amend)) {
-        if (!s.amend && count > 0 && trimmed === "") {
+        if (trimmed === "" && ((!s.amend && count > 0) || (s.amend && count === 0))) {
           setNote(s, t("Enter a commit message."), true);
         }
         return;
@@ -749,20 +759,47 @@ export function createActions(mako) {
     },
 
     askDiscard(s, key) {
+      const k = String(key || "");
       const files = (s.status && s.status.files) || [];
-      const tree = buildGitTree(files);
-      const item = findTreeItem(tree, key);
-      if (!item) return;
-      const paths = changedPaths(itemFiles(item, []));
+      const file = files.find((f) => f.path === k);
+      if (file) {
+        const paths = changedPaths([file]);
+        if (paths.length === 0) return;
+        const slash = k.lastIndexOf("/");
+        const name = slash >= 0 ? k.slice(slash + 1) : k;
+        openDialog(s, {
+          kind: "confirm",
+          op: "discard_files",
+          paths,
+          variant: "danger",
+          titleKey: "Discard changes to {what}?",
+          titleParams: { what: name },
+          bodyKey: "The changes are lost, and new files deleted. This cannot be undone.",
+          actionKey: "Discard",
+          busyKey: "Discarding…",
+        });
+        return;
+      }
+      // Folder discard matches the flat direct-parent dirGroups displayed in changes.js.
+      const listed = files.filter((f) => f.status !== "conflicted");
+      const group = dirGroups(listed).find((g) => g.dir === k);
+      if (!group || group.files.length === 0) return;
+      const paths = changedPaths(group.files);
       if (paths.length === 0) return;
+      const count = group.files.length;
       openDialog(s, {
         kind: "confirm",
         op: "discard_files",
         paths,
         variant: "danger",
-        titleKey: "Discard changes to {what}?",
-        titleParams: { what: item.name },
-        bodyKey: "The changes are lost, and new files deleted. This cannot be undone.",
+        titleKey: count === 1
+          ? "Discard changes to {dir} (1 file)?"
+          : "Discard changes to {dir} ({count} files)?",
+        titleParams: { dir: group.dir, count },
+        bodyKey: count === 1
+          ? "This discards 1 file directly in {dir}. The changes are lost, and new files deleted. This cannot be undone."
+          : "This discards {count} files directly in {dir}. The changes are lost, and new files deleted. This cannot be undone.",
+        bodyParams: { dir: group.dir, count },
         actionKey: "Discard",
         busyKey: "Discarding…",
       });
@@ -854,7 +891,6 @@ export function createActions(mako) {
       openDialog(s, {
         kind: "auth",
         username: "",
-        password: "",
         save: true,
         err: "",
         retry,
@@ -864,12 +900,6 @@ export function createActions(mako) {
     setAuthUsername(s, val) {
       if (!s.dialog || s.dialog.kind !== "auth") return;
       s.dialog.username = String(val ?? "");
-      s.dialog.err = "";
-    },
-
-    setAuthPassword(s, val) {
-      if (!s.dialog || s.dialog.kind !== "auth") return;
-      s.dialog.password = String(val ?? "");
       s.dialog.err = "";
     },
 
@@ -891,13 +921,19 @@ export function createActions(mako) {
     async submitDialog(s, submittedVal) {
       if (!s.dialog) return;
       const d = s.dialog;
-      const ctx = getCtx();
+      const ctx = getCtx(s);
       const t = ctx.t;
+      if (s.busy) {
+        const msg = t("Wait for the current operation to finish.");
+        d.err = msg;
+        setNote(s, msg, true);
+        return;
+      }
       const vals = mako.blocks.values("panel") || {};
 
       if (d.kind === "auth") {
         const username = String(vals["dialog-auth-user"] !== undefined ? vals["dialog-auth-user"] : (d.username || "")).trim();
-        const rawPass = vals["dialog-auth-pass"] !== undefined ? vals["dialog-auth-pass"] : (d.password || "");
+        const rawPass = vals["dialog-auth-pass"] !== undefined ? vals["dialog-auth-pass"] : "";
         const password = String(rawPass || "");
         const save = vals["dialog-auth-save"] !== undefined ? isTruthyCheck(vals["dialog-auth-save"]) : d.save !== false;
         d.username = username;
@@ -913,7 +949,6 @@ export function createActions(mako) {
             force: save,
           });
         } catch (err) {
-          d.password = "";
           d.err = errMsg(err);
           return;
         }
@@ -973,7 +1008,13 @@ export function createActions(mako) {
     async confirmDialog(s) {
       if (!s.dialog || s.dialog.kind !== "confirm") return;
       const d = s.dialog;
-      const t = getCtx().t;
+      const t = getCtx(s).t;
+      if (s.busy) {
+        const msg = t("Wait for the current operation to finish.");
+        d.err = msg;
+        setNote(s, msg, true);
+        return;
+      }
       closeDialog(s);
       const req = { op: d.op };
       if (d.paths) req.paths = d.paths;
@@ -990,12 +1031,14 @@ export function createActions(mako) {
     const scopeKey = (ev && ev.scopeKey) || "";
     const s = mako.blocks.state("panel", scopeKey);
     if (!s) return;
+    if (scopeKey) s.scopeKey = scopeKey;
+    const t = translator(mako, s);
     const job = ev && ev.job ? String(ev.job) : "";
     const meta = (job && s.jobs && s.jobs[job]) || {};
     if (job && s.jobs) delete s.jobs[job];
     settleBusy(s);
     if (!ev || !ev.ok) {
-      const errText = (ev && ev.error) || "Git operation failed";
+      const errText = (ev && ev.error) || t("Git operation failed");
       const op = (ev && ev.op) || meta.op || "";
       if (isRemoteSyncOp(op) && isHTTPSAuthError(errText)) {
         const retry = {
@@ -1003,22 +1046,21 @@ export function createActions(mako) {
           rebase: Boolean(meta.rebase),
           worktree: Boolean(meta.worktree),
         };
-        setNote(s, errText, true, retry);
+        setNote(s, errText, true, retry, scopeKey);
         openDialog(s, {
           kind: "auth",
           username: "",
-          password: "",
           save: true,
           err: "",
           retry,
         });
       } else {
-        setNote(s, errText, true);
+        setNote(s, errText, true, null, scopeKey);
       }
     } else {
       const op = (ev && ev.op) || meta.op || "";
       const upstream = (s.status && s.status.upstream) || "";
-      setNote(s, syncSummary(op, ev.output, upstream, getCtx().t) || lastLines(ev.output || "", 4), false);
+      setNote(s, syncSummary(op, ev.output, upstream, t) || lastLines(ev.output || "", 4), false, null, scopeKey);
       if (meta.clearCommit || ev.op === "commit") {
         s.message = "";
         s.amend = false;

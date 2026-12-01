@@ -13,9 +13,10 @@ import { note, sectionTitle } from "./parts.js";
 const PR_FILES_SHOWN = 4;
 
 // FILE_ROWS bounds the rows of files a pull request's detail shows, its
-// files, those viewed and its guide's together: each row is a few nodes of
-// a tree the window takes 2,000 of at most. What is folded is not built.
-const FILE_ROWS = 200;
+// files, those viewed and its guide's together: each row is up to 7 nodes,
+// keeping the combined tree (checks + stack + guide + files + comments)
+// safely below uiblock.maxNodes (2,000). What is folded is not built.
+const FILE_ROWS = 100;
 
 // rowBudget is what a detail's renderers take their rows of files from.
 export function rowBudget() {

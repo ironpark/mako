@@ -4,12 +4,15 @@
 // again, or hand to an agent. What the window asks the panel to show comes
 // through the hidden open command.
 
-import { headUtf8, listAvailableAgents, selectFallbackAgent, tailUtf8, utf8Length } from "./autofix.js";
+import { listAvailableAgents, selectFallbackAgent, tailUtf8, utf8Length } from "./autofix.js";
 import { lastLines, shortHash } from "./i18n.js";
 import {
   GUIDE_SCHEMA,
   GUIDE_TIMEOUT_MS,
+  MAX_PROMPT_BYTES,
+  MAX_STACK,
   baseRef,
+  fitPrompt,
   guidePrompt,
   isViewed,
   loadGuide,
@@ -23,7 +26,22 @@ import {
   viewedDone,
   viewedPending,
 } from "./review.js";
-import { clearNote, closeDialog, forgeRevalidated, lightReload, openDialog, setBusy, setNote, settleBusy, truncateRunes } from "./state.js";
+import {
+  attachStateSerializer,
+  clearNote,
+  closeDialog,
+  ensureJobs,
+  forgeRevalidated,
+  lightReload,
+  openDialog,
+  rememberLocale,
+  setBusy,
+  setNote,
+  settleBusy,
+  translator,
+  truncateRunes,
+  unsaved,
+} from "./state.js";
 
 // The panel's tabs, in order; those of the forge list a kind of item.
 export const VIEWS = ["changes", "history", "issues", "prs", "actions"];
@@ -55,14 +73,20 @@ const FORGE_SEEN_MS = 2 * 60_000;
 const MAX_BODY_RUNES = 16_000;
 const MAX_COMMENT_RUNES = 4_000;
 
-// forgeSeenAt is when a panel last showed the forge; pending maps a folder
-// scope to what the open command asked of its panel, which the panel's next
-// load takes up.
-let forgeSeenAt = 0;
+// forgeSeenByScope maps scopeKey to when that panel last showed the forge;
+// pending maps a folder scope to what the open command asked of its panel,
+// which the panel's next load takes up.
+const forgeSeenByScope = new Map();
 const pending = new Map();
 
-export function forgeShown() {
-  return Date.now() - forgeSeenAt < FORGE_SEEN_MS;
+export function forgeShown(scopeKey, now = Date.now()) {
+  for (const [key, at] of forgeSeenByScope) {
+    if (now - at >= FORGE_SEEN_MS) forgeSeenByScope.delete(key);
+  }
+  if (scopeKey !== undefined) {
+    return forgeSeenByScope.has(String(scopeKey));
+  }
+  return forgeSeenByScope.size > 0;
 }
 
 function callForge(ctx, mako, method, req) {
@@ -120,13 +144,6 @@ export function navOptions(s, t) {
 function itemNumber(v) {
   const n = Number(v);
   return Number.isFinite(n) && n >= 0 && n === Math.trunc(n) ? n : -1;
-}
-
-// unsaved marks what the forge said as not kept with the panel's saved
-// state, which is bounded: a panel woken again reads it anew.
-function unsaved(obj, saved) {
-  Object.defineProperty(obj, "toJSON", { value: () => saved, enumerable: false });
-  return obj;
 }
 
 function itemOf(fields) {
@@ -226,22 +243,31 @@ export function queueOpen(scopeKey, arg) {
 // stale. A click's load (click) reads only what it has not read yet, or
 // read long ago, and leaves the rest to the next timed load.
 export async function loadForge(s, ctx, mako, click) {
-  const key = (ctx && ctx.scopeKey) || "";
+  attachStateSerializer(s);
+  rememberLocale(s, ctx);
+  const key = (ctx && ctx.scopeKey) || (s && s.scopeKey) || "";
   const asked = pending.get(key);
   if (asked) {
     pending.delete(key);
     if (Date.now() - asked.at < PENDING_TTL_MS) applyOpen(s, asked.arg);
   }
   const kind = FORGE_KINDS[s.view];
-  if (!click) forgeRevalidated();
-  if (!hasForge(s)) return;
+  if (!click) forgeRevalidated(key);
+  if (!hasForge(s)) {
+    forgeSeenByScope.delete(key);
+    return;
+  }
   if (s.view === "history") {
+    forgeSeenByScope.delete(key);
     // The history says how each commit's runs went: the runs, quietly.
     await loadList(s, ctx, mako, "run", true, click);
     return;
   }
-  if (!kind) return;
-  forgeSeenAt = Date.now();
+  if (!kind) {
+    forgeSeenByScope.delete(key);
+    return;
+  }
+  forgeSeenByScope.set(key, Date.now());
   if (s.item && s.item.kind === kind) {
     await loadItem(s, ctx, mako, click);
     if (kind === "pr") {
@@ -374,15 +400,6 @@ function where(c) {
   return c.line > 0 ? `${c.path}:${c.line}` : c.path;
 }
 
-// A message drafted for a session, or a session's first, is at most
-// MAX_PROMPT_BYTES of UTF-8, as the window takes them: a little under its
-// 32 KiB.
-const MAX_PROMPT_BYTES = 30 * 1024;
-
-function fitPrompt(text) {
-  return utf8Length(text) <= MAX_PROMPT_BYTES ? text : headUtf8(text, MAX_PROMPT_BYTES - 4) + "\n…";
-}
-
 // reviewPrompt asks an agent to address a pull request's review: its
 // reviews' bodies and its comments on lines, the conversation left out.
 export function reviewPrompt(detail) {
@@ -450,13 +467,14 @@ export function createForgeActions(mako, getCtx) {
   async function runForge(s, req, label, meta = {}) {
     if (s.busy) return;
     const ctx = getCtx();
+    rememberLocale(s, ctx);
     setBusy(s, label);
     clearNote(s);
     try {
       const res = await callForge(ctx, mako, "run", req);
       const job = res && res.job ? String(res.job) : "";
-      if (!s.jobs || typeof s.jobs !== "object") s.jobs = {};
-      if (job) s.jobs[job] = { op: req.op, forge: true, ...meta };
+      const jobs = ensureJobs(s);
+      if (job) jobs[job] = { op: req.op, forge: true, ...meta };
     } catch (err) {
       setBusy(s, "");
       setNote(s, errMsg(err), true);
@@ -467,10 +485,12 @@ export function createForgeActions(mako, getCtx) {
   // panel shows it done at once, and says so only if the forge refuses.
   async function runForgeQuiet(s, req, meta = {}) {
     try {
-      const res = await callForge(getCtx(), mako, "run", req);
+      const ctx = getCtx();
+      rememberLocale(s, ctx);
+      const res = await callForge(ctx, mako, "run", req);
       const job = res && res.job ? String(res.job) : "";
-      if (!s.jobs || typeof s.jobs !== "object") s.jobs = {};
-      if (job) s.jobs[job] = { op: req.op, forge: true, quiet: true, ...meta };
+      const jobs = ensureJobs(s);
+      if (job) jobs[job] = { op: req.op, forge: true, quiet: true, ...meta };
       return true;
     } catch (err) {
       setNote(s, errMsg(err), true);
@@ -489,10 +509,12 @@ export function createForgeActions(mako, getCtx) {
   async function stackToMove(s) {
     const d = prDetail(s);
     if (!d) return null;
-    const t = getCtx().t;
+    const ctx = getCtx();
+    rememberLocale(s, ctx);
+    const t = ctx.t;
     let read;
     try {
-      read = await readStackPrs(s, getCtx(), mako);
+      read = await readStackPrs(s, ctx, mako);
     } catch (err) {
       setNote(s, errMsg(err), true);
       return null;
@@ -502,7 +524,14 @@ export function createForgeActions(mako, getCtx) {
       return null;
     }
     const st = stackOf(read.items, d.item);
-    if (!st) setNote(s, t("This pull request is no longer one of a stack."), true);
+    if (!st) {
+      setNote(s, t("This pull request is no longer one of a stack."), true);
+      return null;
+    }
+    if (st.truncated) {
+      setNote(s, t("This stack has more than {max} pull requests and cannot be moved as a whole.", { max: MAX_STACK }), true);
+      return null;
+    }
     return st;
   }
 
@@ -736,8 +765,14 @@ export function createForgeActions(mako, getCtx) {
     async submitMerge(s) {
       if (!s.dialog || s.dialog.kind !== "merge") return;
       const d = s.dialog;
-      closeDialog(s);
       const t = getCtx().t;
+      if (s.busy) {
+        const msg = t("Wait for the current operation to finish.");
+        d.err = msg;
+        setNote(s, msg, true);
+        return;
+      }
+      closeDialog(s);
       const heads = Array.isArray(d.heads) ? d.heads : [];
       if (d.numbers.length === 1) {
         const req = { op: "pr_merge", number: d.numbers[0], method: d.method };
@@ -910,6 +945,13 @@ export function createForgeActions(mako, getCtx) {
     async submitPrDialog(s) {
       if (!s.dialog || s.dialog.kind !== "pr") return;
       const d = s.dialog;
+      const t = getCtx().t;
+      if (s.busy) {
+        const msg = t("Wait for the current operation to finish.");
+        d.err = msg;
+        setNote(s, msg, true);
+        return;
+      }
       const vals = mako.blocks.values("panel") || {};
       const pick = (key, fallback) => String(vals[key] !== undefined ? vals[key] : fallback || "");
       const req = {
@@ -920,7 +962,7 @@ export function createForgeActions(mako, getCtx) {
         draft: vals["pr-draft"] !== undefined ? vals["pr-draft"] === "on" : Boolean(d.draft),
       };
       closeDialog(s);
-      await runForge(s, req, getCtx().t("Opening the pull request…"));
+      await runForge(s, req, t("Opening the pull request…"));
     },
   };
 
@@ -930,6 +972,8 @@ export function createForgeActions(mako, getCtx) {
     const scopeKey = (ev && ev.scopeKey) || "";
     const s = mako.blocks.state("panel", scopeKey);
     if (!s) return;
+    if (scopeKey) s.scopeKey = scopeKey;
+    const t = translator(mako, s);
     const job = ev && ev.job ? String(ev.job) : "";
     const meta = (job && s.jobs && s.jobs[job]) || {};
     if (job && s.jobs) delete s.jobs[job];
@@ -939,7 +983,7 @@ export function createForgeActions(mako, getCtx) {
       // Once none is on its way, what the forge has is read again.
       const v = meta.viewed;
       if (v) viewedDone(s, v.n, v.seqs, Boolean(ev && ev.ok));
-      if (!ev || !ev.ok) setNote(s, (ev && ev.error) || mako.blocks.context("panel").t("The forge refused it."), true);
+      if (!ev || !ev.ok) setNote(s, (ev && ev.error) || t("The forge refused it."), true, null, scopeKey);
       if (v && !viewedPending(s)) s.itemForce = true;
       mako.blocks.reload("panel", scopeKey);
       return;
@@ -948,7 +992,7 @@ export function createForgeActions(mako, getCtx) {
     if (meta.guide) {
       const g = liveGuide(s, meta.guide, meta.gen);
       if (g && ev && ev.ok) {
-        clearNote(s);
+        clearNote(s, scopeKey);
         await startGuide(s, scopeKey, g, lastLines(ev.output || "", 1).trim());
       } else if (g) {
         endGuide(s, g, "error", (ev && ev.error) || "");
@@ -957,10 +1001,9 @@ export function createForgeActions(mako, getCtx) {
       return;
     }
     if (!ev || !ev.ok) {
-      const t = mako.blocks.context("panel").t;
-      setNote(s, (ev && ev.error) || t("The forge refused it."), true);
+      setNote(s, (ev && ev.error) || t("The forge refused it."), true, null, scopeKey);
     } else {
-      setNote(s, lastLines(ev.output || "", 2), false);
+      setNote(s, lastLines(ev.output || "", 2), false, null, scopeKey);
       if (meta.clearComment) s.comment = "";
       if (op === "pr_create") {
         // The forge answers with the new pull request's address,
@@ -989,7 +1032,10 @@ export function createForgeActions(mako, getCtx) {
     // Shown at once by a panel already loaded, and again by the panel's
     // next load, which a panel only now opening may restore its state for.
     const s = mako.blocks.state("panel", scopeKey);
-    if (s) applyOpen(s, arg);
+    if (s) {
+      rememberLocale(s, ctx);
+      applyOpen(s, arg);
+    }
     queueOpen(scopeKey, arg);
     lightReload(s, mako, scopeKey);
   }
@@ -999,7 +1045,7 @@ export function createForgeActions(mako, getCtx) {
   // each of head, and the agent run in a checkout of head, in the folder
   // the head was fetched in.
   async function startGuide(s, scopeKey, g, head) {
-    const t = mako.blocks.context("panel").t;
+    const t = translator(mako, s);
     const live = () => liveGuide(s, g.pr, g.gen) === g;
     const fail = (why) => {
       if (!live()) return;
@@ -1091,7 +1137,7 @@ export function createForgeActions(mako, getCtx) {
     const { s, g } = guideOfEvent(ev, tag);
     if (s && !g) return true;
     const guide = readGuide(ev.output, g && Array.isArray(g.files) ? g.files : null);
-    const t = mako.blocks.context("panel").t;
+    const t = translator(mako, s);
     if (!guide) {
       if (g) {
         endGuide(s, g, "error", t("The agent's answer was not a guide."));

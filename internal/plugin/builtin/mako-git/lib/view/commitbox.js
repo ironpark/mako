@@ -38,7 +38,7 @@ export function renderCommitBox(s, ui, ctx) {
         key: "commit-msg",
         size: "small",
         placeholder: t("Commit message"),
-        disabled: busy,
+        disabled: busy || conflicted,
         onChange: ["setMessage"],
         onSubmit: ["commit"],
       }),

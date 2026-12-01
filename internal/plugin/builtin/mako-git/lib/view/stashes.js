@@ -58,7 +58,9 @@ export function renderStashesSection(s, ui, ctx) {
     ], { key: "stashes-section", gap: 2 });
   }
 
-  const rows = list.map((st) => {
+  const MAX_STASHES_SHOWN = 50;
+  const shown = list.slice(0, MAX_STASHES_SHOWN);
+  const rows = shown.map((st) => {
     const idx = Number(st.index) || 0;
     const msg = sanitizeText(st.message || `stash@{${idx}}`);
     const when = ago(st.time, t);
@@ -95,6 +97,13 @@ export function renderStashesSection(s, ui, ctx) {
     row.contextMenu("stash", String(idx));
     return row;
   });
+  if (list.length > shown.length) {
+    rows.push(ui.text(t("{count} more stashes", { count: list.length - shown.length }), {
+      key: "stashes-more",
+      size: "small",
+      tone: "muted",
+    }));
+  }
 
   return ui.column([
     head,

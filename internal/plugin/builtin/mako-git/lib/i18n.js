@@ -417,6 +417,25 @@ const en = {
   "{m}m {s}s": "{m}m {s}s",
   "{s}s": "{s}s",
   "{h}h {m}m": "{h}h {m}m",
+  // Commit guards, folder discard counts, pagination, stack limits, busy guards
+  "Resolve conflicts before committing.": "Resolve conflicts before committing.",
+  "Discard changes to {dir} (1 file)?": "Discard changes to {dir} (1 file)?",
+  "Discard changes to {dir} ({count} files)?": "Discard changes to {dir} ({count} files)?",
+  "This discards 1 file directly in {dir}. The changes are lost, and new files deleted. This cannot be undone.": "This discards 1 file directly in {dir}. The changes are lost, and new files deleted. This cannot be undone.",
+  "This discards {count} files directly in {dir}. The changes are lost, and new files deleted. This cannot be undone.": "This discards {count} files directly in {dir}. The changes are lost, and new files deleted. This cannot be undone.",
+  "Git operation failed": "Git operation failed",
+  "This stack has more than {max} pull requests and cannot be moved as a whole.": "This stack has more than {max} pull requests and cannot be moved as a whole.",
+  "Wait for the current operation to finish.": "Wait for the current operation to finish.",
+  "Previous": "Previous",
+  "Next": "Next",
+  "{from}–{to} of {total}": "{from}–{to} of {total}",
+  "{count} more branches": "{count} more branches",
+  "{count} more stashes": "{count} more stashes",
+  "{count} more steps": "{count} more steps",
+  "{count} more jobs": "{count} more jobs",
+  "{count} more checks": "{count} more checks",
+  "{count} earlier comments not shown": "{count} earlier comments not shown",
+  "{count} more items": "{count} more items",
 };
 
 const ko = {
@@ -834,6 +853,25 @@ const ko = {
   "{m}m {s}s": "{m}분 {s}초",
   "{s}s": "{s}초",
   "{h}h {m}m": "{h}시간 {m}분",
+  // Commit guards, folder discard counts, pagination, stack limits, busy guards
+  "Resolve conflicts before committing.": "커밋하기 전에 충돌을 해결하세요.",
+  "Discard changes to {dir} (1 file)?": "{dir}의 변경 사항(1개 파일)을 버릴까요?",
+  "Discard changes to {dir} ({count} files)?": "{dir}의 변경 사항({count}개 파일)을 버릴까요?",
+  "This discards 1 file directly in {dir}. The changes are lost, and new files deleted. This cannot be undone.": "{dir} 폴더 직속 파일 1개의 변경 사항이 사라지고 새 파일은 삭제됩니다. 되돌릴 수 없습니다.",
+  "This discards {count} files directly in {dir}. The changes are lost, and new files deleted. This cannot be undone.": "{dir} 폴더 직속 파일 {count}개의 변경 사항이 사라지고 새 파일은 삭제됩니다. 되돌릴 수 없습니다.",
+  "Git operation failed": "Git 작업에 실패했습니다.",
+  "This stack has more than {max} pull requests and cannot be moved as a whole.": "이 스택은 풀 리퀘스트가 {max}개를 넘어 전체를 한꺼번에 처리할 수 없습니다.",
+  "Wait for the current operation to finish.": "진행 중인 작업이 끝난 뒤 다시 시도하세요.",
+  "Previous": "이전",
+  "Next": "다음",
+  "{from}–{to} of {total}": "{from}–{to} / {total}",
+  "{count} more branches": "브랜치 {count}개 더 있음",
+  "{count} more stashes": "스태시 {count}개 더 있음",
+  "{count} more steps": "단계 {count}개 더 있음",
+  "{count} more jobs": "잡 {count}개 더 있음",
+  "{count} more checks": "체크 {count}개 더 있음",
+  "{count} earlier comments not shown": "이전 코멘트 {count}개 생략됨",
+  "{count} more items": "항목 {count}개 더 있음",
 };
 
 export const catalog = { en, ko };

@@ -96,3 +96,29 @@ export function itemFiles(item, out = []) {
   }
   return out;
 }
+
+// dirGroups gathers changed files by their direct parent folder, folders in
+// path order and the files in each by path: what the changes list shows, one
+// heading per folder.
+export function dirGroups(files) {
+  const byDir = new Map();
+  for (const f of files || []) {
+    const path = String(f.path || "");
+    if (!path) continue;
+    const slash = path.lastIndexOf("/");
+    const dir = slash >= 0 ? path.slice(0, slash) : "";
+    let g = byDir.get(dir);
+    if (!g) {
+      g = { dir, files: [], added: 0, removed: 0 };
+      byDir.set(dir, g);
+    }
+    g.files.push(f);
+    g.added += Number(f.added) || 0;
+    g.removed += Number(f.removed) || 0;
+  }
+  const groups = Array.from(byDir.values());
+  // The repository's own files come after its folders'.
+  groups.sort((a, b) => (a.dir === "" ? 1 : b.dir === "" ? -1 : a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0));
+  for (const g of groups) g.files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return groups;
+}
