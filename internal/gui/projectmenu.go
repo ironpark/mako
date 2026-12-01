@@ -13,9 +13,9 @@ import (
 
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/mcp"
 	"github.com/ironpark/mako/internal/pathscope"
 	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/pkg/fsutil"
 )
 
 // A project section's menu, from its heading's ⋯ or a right click on it:
@@ -418,7 +418,7 @@ func (m *model) submitAddFolder() {
 		return
 	}
 	if m.onThisMachine(node) {
-		dir = trimFolderPath(mcp.ExpandHome(dir))
+		dir = trimFolderPath(fsutil.ExpandHome(dir))
 	}
 
 	a.addGen++

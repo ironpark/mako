@@ -17,8 +17,8 @@ import (
 
 	"github.com/ironpark/mako/internal/gitstat"
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/mcp"
 	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/pkg/fsutil"
 )
 
 // cloneAsk is the state of the "Clone from Git URL" dialog.
@@ -120,7 +120,7 @@ func cloneDestinationPath(local bool, baseDir, folderOverride, rawURL string) (d
 		return "", folderName, errors.New(T("Choose a destination folder"))
 	}
 	if local {
-		expanded := mcp.ExpandHome(base)
+		expanded := fsutil.ExpandHome(base)
 		if !filepath.IsAbs(expanded) {
 			if abs, absErr := filepath.Abs(expanded); absErr == nil {
 				expanded = abs
@@ -372,7 +372,7 @@ func cloneProjectForm(m *model) ggui.Widget {
 		chips := make([]ggui.Widget, 0, len(dirs)+1)
 		for _, d := range dirs {
 			dir := d
-			active := cur == dir || (cur != "" && filepath.Clean(mcp.ExpandHome(cur)) == filepath.Clean(mcp.ExpandHome(dir)))
+			active := cur == dir || (cur != "" && filepath.Clean(fsutil.ExpandHome(cur)) == filepath.Clean(fsutil.ExpandHome(dir)))
 			borderCol := pick[color.Color](active, skin.BorderAccent, skin.Border)
 			fgCol := pick[color.Color](active, skin.AccentBright, skin.Muted)
 			chip := ui.ButtonOf(
@@ -499,7 +499,7 @@ func projectDirQuickPicks(m *model, local ggui.Readable[bool], current ggui.Read
 		chips := make([]ggui.Widget, 0, len(dirs))
 		for _, d := range dirs {
 			dir := d
-			active := cur == dir || (cur != "" && filepath.Clean(mcp.ExpandHome(cur)) == filepath.Clean(mcp.ExpandHome(dir)))
+			active := cur == dir || (cur != "" && filepath.Clean(fsutil.ExpandHome(cur)) == filepath.Clean(fsutil.ExpandHome(dir)))
 			borderCol := pick[color.Color](active, skin.BorderAccent, skin.Border)
 			fgCol := pick[color.Color](active, skin.AccentBright, skin.Muted)
 			chip := ui.ButtonOf(

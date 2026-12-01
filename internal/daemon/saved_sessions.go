@@ -21,7 +21,6 @@ import (
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gitstat"
-	"github.com/ironpark/mako/internal/mcp"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/sandbox"
 	"github.com/ironpark/mako/internal/session"
@@ -524,7 +523,7 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 			return nil, err
 		}
 	} else {
-		project = mcp.ExpandHome(project)
+		project = fsutil.ExpandHome(project)
 		if !filepath.IsAbs(project) {
 			if home, herr := os.UserHomeDir(); herr == nil && home != "" {
 				project = filepath.Join(home, project)

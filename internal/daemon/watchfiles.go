@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/gitstat"
-	"github.com/ironpark/mako/internal/mcp"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/transport"
+	"github.com/ironpark/mako/pkg/fsutil"
 )
 
 // PathWatcher watches a dynamic set of file and directory paths and emits
@@ -189,13 +189,13 @@ type watchNames struct {
 func newWatchNames(r *protocol.WatchFiles) watchNames {
 	n := watchNames{written: map[string]string{}, gitFiles: map[string]string{}}
 	for _, p := range slices.Concat(r.GetPaths(), r.GetTrees()) {
-		if e := filepath.Clean(mcp.ExpandHome(p)); e != p {
+		if e := filepath.Clean(fsutil.ExpandHome(p)); e != p {
 			n.written[e] = p
 		}
 	}
 	// A tree outside a work tree has no status to read again.
 	for _, t := range r.GetTrees() {
-		tree := filepath.Clean(mcp.ExpandHome(t))
+		tree := filepath.Clean(fsutil.ExpandHome(t))
 		gitDir := gitstat.GitDir(tree)
 		if gitDir == "" {
 			continue
@@ -227,7 +227,7 @@ func (n watchNames) expand(paths []string) []string {
 	out := make([]string, 0, len(paths))
 	for _, p := range paths {
 		if p != "" {
-			out = append(out, filepath.Clean(mcp.ExpandHome(p)))
+			out = append(out, filepath.Clean(fsutil.ExpandHome(p)))
 		}
 	}
 	return out

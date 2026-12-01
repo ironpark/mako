@@ -16,11 +16,11 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/gitstat"
-	"github.com/ironpark/mako/internal/mcp"
 	"github.com/ironpark/mako/internal/pathscope"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/workspace"
+	"github.com/ironpark/mako/pkg/fsutil"
 )
 
 // gitWatchFallbackInterval is how often daemonGitHost.Watch polls gitstat.Stamp
@@ -349,7 +349,7 @@ func (g daemonGitHost) watchLocal(ctx context.Context, t plugin.GitTarget, chang
 	}
 	wctx, cancel := context.WithCancel(ctx)
 
-	dir := filepath.Clean(mcp.ExpandHome(t.Path))
+	dir := filepath.Clean(fsutil.ExpandHome(t.Path))
 	names := newWatchNames(&protocol.WatchFiles{Trees: []string{dir}})
 
 	w := d.watcher()
