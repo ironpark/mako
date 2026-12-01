@@ -1,4 +1,4 @@
-package gui
+package blockview
 
 import (
 	"encoding/json"
@@ -10,7 +10,6 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gui/i18n"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/uiblock"
@@ -266,8 +265,6 @@ func TestPluginGraphWheelPassesThroughToParentScroll(t *testing.T) {
 func TestPluginRichUIv2Components(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	i18n.Set("en")
-	m := newModel(config.Default(), "")
-	m.post = func(fn func()) { fn() }
 
 	tree := &protocol.UiNode{
 		Id:   "/root",
@@ -398,7 +395,6 @@ func TestPluginRichUIv2Components(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		form.redraw()
 		v := &treeView{
-			m:     m,
 			block: "plugin:okf/vault",
 			form:  form,
 			onEvent: func(_, node, kind, value string, values map[string]string) {
@@ -524,66 +520,6 @@ func TestPluginRichUIv2Components(t *testing.T) {
 	p.Frame()
 	if len(got) != 1 || got[0].node != "/md" || got[0].kind != protocol.UiChange || got[0].value != "okf:plugin-system.md" {
 		t.Fatalf("markdown onLink events = %+v", got)
-	}
-}
-
-func TestPluginBlockFillRootLayout(t *testing.T) {
-	t.Setenv("MAKO_HOME", t.TempDir())
-	i18n.Set("en")
-	m := newModel(config.Default(), "")
-
-	tree := &protocol.UiNode{
-		Id:   "/root",
-		Kind: "column",
-		Fill: true,
-		Children: []*protocol.UiNode{
-			{Id: "/toolbar", Kind: "row", Children: []*protocol.UiNode{
-				{Id: "/toolbar/t", Kind: "text", Text: "Sticky Header", Grow: 1},
-				{Id: "/toolbar/b", Kind: "button", Text: "New", Size: "small", Variant: "ghost", Tap: true},
-			}},
-			{Id: "/body", Kind: "scroll", Grow: 1, Children: []*protocol.UiNode{
-				{Id: "/body/t", Kind: "text", Text: "Scrollable Body Content"},
-			}},
-		},
-	}
-
-	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return pluginFrame(m, "plugin:okf/vault", "okf", "Vault", &protocol.BlockUpdate{
-			Title: "Vault",
-			State: protocol.PluginRunning,
-			Tree:  tree,
-		})
-	}, ggui.Sz(440, 360))
-	defer p.Close()
-	for range 3 {
-		p.Frame()
-	}
-
-	sem := p.Semantics().String()
-	for _, want := range []string{"Vault", "Sticky Header", "New", "Scrollable Body Content"} {
-		if !strings.Contains(sem, want) {
-			t.Fatalf("fill root layout missing %q:\n%s", want, sem)
-		}
-	}
-}
-
-func TestPluginLocaleResolution(t *testing.T) {
-	t.Setenv("MAKO_HOME", t.TempDir())
-	old := i18n.Current()
-	t.Cleanup(func() { i18n.Set(old) })
-
-	m := newModel(config.Default(), "")
-	i18n.Set("en")
-	m.Prefs.Update(func(p prefs) prefs { p.Language = "system"; return p })
-	if got := m.currentLocale(); got != "en" {
-		t.Fatalf("system/en currentLocale = %q, want en", got)
-	}
-	m.Prefs.Update(func(p prefs) prefs { p.Language = "ko"; return p })
-	if got := m.currentLocale(); got != "ko" {
-		t.Fatalf("ko currentLocale = %q, want ko", got)
-	}
-	if got := m.activeLocale(); got != "ko" {
-		t.Fatalf("ko activeLocale = %q, want ko", got)
 	}
 }
 
@@ -947,11 +883,7 @@ func TestPluginGraphContextMenuAndHover1Hop(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	i18n.Set("en")
 
-	m := newModel(config.Default(), "")
-	m.Sessions.Set([]*protocol.SessionInfo{
-		{Id: "s1", NodeId: "n1", Agent: "claude", Project: "/repo/app", State: protocol.StateRunning},
-	})
-	m.openSidebarPage("plugin:agent-map/map")
+	h := &mockHost{sessions: map[string]bool{"s1": true}}
 
 	tree := &protocol.UiNode{
 		Id:   "/root",
@@ -987,7 +919,7 @@ func TestPluginGraphContextMenuAndHover1Hop(t *testing.T) {
 	form := newBlockForm()
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		form.redraw()
-		v := newTreeView(m, "plugin:agent-map/map", "", form, tree)
+		v := newTreeView(h, "plugin:agent-map/map", "", form, tree)
 		v.onEvent = func(_, node, kind, value string, _ map[string]string) {
 			events = append(events, ev{node, kind, value})
 		}
@@ -1052,13 +984,8 @@ func TestPluginGraphContextMenuAndHover1Hop(t *testing.T) {
 	subItem, _ := p.Semantics().Find(ggui.RoleMenuItem, "Run subagent")
 	p.Click(center(subItem.Rect))
 	p.Frame()
-	if len(m.launches) != 1 {
-		t.Fatalf("expected 1 subagent launch tab, got %d", len(m.launches))
-	}
-	for _, ls := range m.launches {
-		if ggui.Peek(ls.Form).ParentSessionID != "s1" {
-			t.Fatalf("launch ParentSessionID = %q, want s1", ggui.Peek(ls.Form).ParentSessionID)
-		}
+	if len(h.subagents) != 1 || h.subagents[0] != "s1" {
+		t.Fatalf("expected RunSubagent(s1), got %v", h.subagents)
 	}
 
 	// 5. Hover over Session S1 -> sets hoveredID and renders floating Detail card.

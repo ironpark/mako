@@ -1,4 +1,4 @@
-package gui
+package blockview
 
 import (
 	"errors"

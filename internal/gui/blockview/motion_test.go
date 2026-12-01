@@ -1,11 +1,10 @@
-package gui
+package blockview
 
 import (
 	"testing"
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -14,15 +13,17 @@ import (
 func motionRig(t *testing.T, first *protocol.UiNode) (*ggui.Probe, *ggui.StateValue[*protocol.UiNode], *blockForm) {
 	t.Helper()
 	t.Setenv("MAKO_HOME", t.TempDir())
-	m := newModel(config.Default(), "")
 	cur := ggui.State(first)
 	form := newBlockForm()
-	var p *ggui.Probe
-	m.post = func(fn func()) { p.Post(fn) }
-	p = ggui.ProbeBuilder(func() ggui.Widget {
+	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			u := &protocol.BlockUpdate{Tree: cur.Get(), Plugin: "p", State: protocol.PluginRunning}
-			return blockBodyContent(m, "plugin:p/b", blockOrigin{plugin: "p"}, blockScopeState{}, u, form, false)
+			tree := cur.Get()
+			form.redraw()
+			form.turn()
+			v := newTreeView(nil, "plugin:p/b", "", form, tree)
+			v.plugin = "p"
+			v.animate = true
+			return v.node(tree, false)
 		})
 	}, ggui.Sz(400, 600))
 	t.Cleanup(p.Close)

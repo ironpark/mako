@@ -1,4 +1,4 @@
-package gui
+package blockview
 
 import (
 	"image/color"
@@ -24,6 +24,9 @@ import (
 // buttons, fields and switches. A colour is a token of the theme in force,
 // so a tree follows the theme and draws nothing the theme does not have;
 // an icon not bundled is a plain square.
+
+// ToneColor is a tone's colour; "" is the text's own.
+func ToneColor(tone string) color.Color { return toneColor(tone) }
 
 // toneColor is a tone's colour; "" is the text's own.
 func toneColor(tone string) color.Color {
@@ -64,6 +67,9 @@ func textWeight(w string) ggui.FontWeight {
 	return ggui.WeightRegular
 }
 
+// PluginIcon is a bundled icon, or a plain square for a name not bundled.
+func PluginIcon(name string) *icons.Widget { return pluginIcon(name) }
+
 // pluginIcon is a bundled icon, or a plain square for a name not bundled.
 func pluginIcon(name string) *icons.Widget {
 	if !iconset.Has(name) {
@@ -89,16 +95,19 @@ const uiCheckEvent = "check"
 // switches from vertical (narrow) to horizontal (wide).
 const autoSplitBreakpoint = 640.0
 
+// TreeView is a block's tree as it is drawn: the block, and what the user
+// set in its fields.
+type TreeView = treeView
+
 // treeView is a block's tree as it is drawn: the block, and what the user
 // set in its fields.
 type treeView struct {
-	m           *model
+	host        Host
 	block       string
 	scope       string
-	instance    string            // custom plugin tab instance key ("" for normal blocks)
-	plugin      string            // optional plugin ID override for dialog provenance
-	spaceWindow *spaceWindowState // optional detached Space window hosting this view
-	openSession func(string)      // optional session-open callback override
+	instance    string       // custom plugin tab instance key ("" for normal blocks)
+	plugin      string       // optional plugin ID override for dialog provenance
+	openSession func(string) // optional session-open callback override
 	form        *blockForm
 	menus       map[string]*protocol.UiNode // indexed variant=="context" menu nodes
 	// animate eases in what is new to the tree since it was last drawn:
@@ -107,12 +116,54 @@ type treeView struct {
 	onEvent func(block, node, kind, value string, values map[string]string)
 }
 
+// NewTreeView constructs a TreeView with all context menus indexed from root
+// (typically the full tree before LiftToolbar splits off a leading toolbar).
+func NewTreeView(host Host, block, scope string, form *Form, root *protocol.UiNode) *TreeView {
+	return newTreeView(host, block, scope, form, root)
+}
+
 // newTreeView constructs a treeView with all context menus indexed from root
 // (typically the full tree before liftToolbar splits off a leading toolbar).
-func newTreeView(m *model, block, scope string, form *blockForm, root *protocol.UiNode) *treeView {
-	v := &treeView{m: m, block: block, scope: scope, form: form}
+func newTreeView(host Host, block, scope string, form *blockForm, root *protocol.UiNode) *treeView {
+	v := &treeView{host: host, block: block, scope: scope, form: form}
 	v.indexMenus(root)
 	return v
+}
+
+// SetInstance sets the custom plugin tab instance key.
+func (v *treeView) SetInstance(instance string) { v.instance = instance }
+
+// SetPlugin sets the plugin ID override for dialog provenance.
+func (v *treeView) SetPlugin(pluginID string) { v.plugin = pluginID }
+
+// SetAnimate enables or disables enter transitions for new nodes.
+func (v *treeView) SetAnimate(animate bool) { v.animate = animate }
+
+// SetHost replaces the host used by this treeView.
+func (v *treeView) SetHost(host Host) { v.host = host }
+
+// SetOnEvent installs an event callback override (used by tests/probes).
+func (v *treeView) SetOnEvent(fn func(block, node, kind, value string, values map[string]string)) {
+	v.onEvent = fn
+}
+
+// SetOpenSession installs a session-open callback override.
+func (v *treeView) SetOpenSession(fn func(string)) { v.openSession = fn }
+
+// Node draws a node of the tree; inLine says it is a row's child, where
+// text keeps to a line.
+func (v *treeView) Node(n *protocol.UiNode, inLine bool) ggui.Widget { return v.node(n, inLine) }
+
+// NodeWith draws n; bare suppresses outer Tap/Drag/Drop/ContextMenu on n itself
+// while keeping descendants interactive.
+func (v *treeView) NodeWith(n *protocol.UiNode, inLine, bare bool) ggui.Widget {
+	return v.nodeWith(n, inLine, bare)
+}
+
+// RenderToolbar renders a lifted toolbar UiNode using this treeView's shared
+// form state, event dispatch, and indexed context menus.
+func (v *treeView) RenderToolbar(toolbar *protocol.UiNode) ggui.Widget {
+	return v.renderToolbar(toolbar)
 }
 
 // renderToolbar renders a lifted toolbar UiNode using this treeView's shared
@@ -124,34 +175,32 @@ func (v *treeView) renderToolbar(toolbar *protocol.UiNode) ggui.Widget {
 	return v.node(toolbar, true)
 }
 
-// renderTreeNode renders a standalone UiNode (such as a toolbar lifted into
-// layout chrome) using a treeView initialized from the full tree root. It does
+// RenderTreeNode renders a standalone UiNode (such as a toolbar lifted into
+// layout chrome) using a TreeView initialized from the full tree root. It does
 // not reset form.drawn, so calling it alongside blockBody preserves form values.
-func renderTreeNode(m *model, block, scope, pluginID string, form *blockForm, root, node *protocol.UiNode) ggui.Widget {
-	return renderTreeNodeInstance(m, block, scope, "", pluginID, form, root, node)
-}
-
-func renderTreeNodeInstance(m *model, block, scope, instance, pluginID string, form *blockForm, root, node *protocol.UiNode) ggui.Widget {
-	return renderTreeNodeInstanceIn(m, block, scope, instance, pluginID, form, root, node, nil)
-}
-
-func renderTreeNodeIn(m *model, block, scope, pluginID string, form *blockForm, root, node *protocol.UiNode, sw *spaceWindowState) ggui.Widget {
-	return renderTreeNodeInstanceIn(m, block, scope, "", pluginID, form, root, node, sw)
-}
-
-func renderTreeNodeInstanceIn(m *model, block, scope, instance, pluginID string, form *blockForm, root, node *protocol.UiNode, sw *spaceWindowState) ggui.Widget {
+func RenderTreeNode(host Host, block, scope, instance, pluginID string, form *Form, root, node *protocol.UiNode) ggui.Widget {
 	if node == nil {
 		return nil
 	}
-	v := newTreeView(m, block, scope, form, root)
+	v := newTreeView(host, block, scope, form, root)
 	v.instance = instance
 	v.plugin = pluginID
-	v.spaceWindow = sw
 	if node.GetKind() == "row" && node.GetVariant() == "toolbar" {
 		return v.renderToolbar(node)
 	}
 	return v.node(node, false)
 }
+
+// renderTreeNode renders a standalone UiNode using a treeView initialized from
+// the full tree root.
+func renderTreeNode(host Host, block, scope, pluginID string, form *blockForm, root, node *protocol.UiNode) ggui.Widget {
+	return RenderTreeNode(host, block, scope, "", pluginID, form, root, node)
+}
+
+// LiftToolbar extracts a leading toolbar row (kind=="row" && variant=="toolbar")
+// from a vertical container root, returning the toolbar node and a shallow copy
+// of the rest of the tree without that first child. Otherwise returns (nil, t).
+func LiftToolbar(t *protocol.UiNode) (toolbar, rest *protocol.UiNode) { return liftToolbar(t) }
 
 // liftToolbar extracts a leading toolbar row (kind=="row" && variant=="toolbar")
 // from a vertical container root, returning the toolbar node and a shallow copy
@@ -290,13 +339,7 @@ func (v *treeView) thirdPartyPluginID() string {
 	if pid == "" {
 		return ""
 	}
-	if v.m != nil {
-		if v.m.isBundledPlugin(pid) {
-			return ""
-		}
-		return pid
-	}
-	if strings.HasPrefix(pid, "mako-") {
+	if hostOrBase(v.host).IsBundledPlugin(pid) {
 		return ""
 	}
 	return pid
@@ -309,7 +352,7 @@ func (v *treeView) send(id, kind, value string) {
 		v.onEvent(v.block, id, kind, value, v.form.values())
 		return
 	}
-	v.m.blockEventInstanceIn(v.spaceWindow, v.block, v.scope, v.instance, id, kind, value, v.form.values())
+	hostOrBase(v.host).BlockEvent(v.block, v.scope, v.instance, id, kind, value, v.form.values())
 }
 
 // node draws a node of the tree; inLine says it is a row's child, where
@@ -449,14 +492,14 @@ func (v *treeView) nodeLayout(n *protocol.UiNode, inLine, bare, fullWidth bool) 
 	case "tabs":
 		out = v.tabsNode(n)
 	case "markdown":
-		host := pluginPage{pageHost: pageHost{m: v.m}}
+		var onLink func(dest string)
 		if n.GetChange() && !n.GetDisabled() {
 			id := n.GetId()
-			host.onLink = func(dest string) {
+			onLink = func(dest string) {
 				v.send(id, protocol.UiChange, dest)
 			}
 		}
-		out = mdview.Column(host, n.GetText())
+		out = mdview.Column(hostOrBase(v.host).MarkdownHost(onLink), n.GetText())
 	case "code":
 		out = v.codeNode(n)
 	case "progress":
@@ -474,20 +517,22 @@ func (v *treeView) nodeLayout(n *protocol.UiNode, inLine, bare, fullWidth bool) 
 	return v.withContextMenu(out, n, "", "")
 }
 
-// looseHeight passes MaxH=Unbounded to its child so horizontal ScrollWidgets
+// LooseHeight passes MaxH=Unbounded to its child so horizontal ScrollWidgets
 // shrink vertically to their content's natural height instead of expanding to a
 // bounded parent's full height (such as inside a fill:true root column).
-type looseHeight struct{ child ggui.Widget }
+type LooseHeight struct{ Child ggui.Widget }
 
-func (w looseHeight) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+type looseHeight = LooseHeight
+
+func (w LooseHeight) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	inner := c
 	inner.MinH = 0
 	inner.MaxH = ggui.Unbounded
-	return c.Constrain(w.child.Layout(inner, env))
+	return c.Constrain(w.Child.Layout(inner, env))
 }
 
-func (w looseHeight) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Paint(w.child, r)
+func (w LooseHeight) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.Paint(w.Child, r)
 }
 
 // tappableWhen makes a node that sends a tap answer one when active is true.
@@ -498,12 +543,18 @@ func tappableWhen(w ggui.Widget, n *protocol.UiNode, active bool, tap func()) gg
 	return ui.ButtonOf(w, tap).Ghost().Pad(2, 4).Radius(6).Name(cmpTone(n.GetText(), n.GetPlaceholder()))
 }
 
+// CmpTone returns a if non-empty, otherwise b.
+func CmpTone(a, b string) string { return cmpTone(a, b) }
+
 func cmpTone(a, b string) string {
 	if a != "" {
 		return a
 	}
 	return b
 }
+
+// SolidToneColors returns the fill and foreground colors for solid badges/pills.
+func SolidToneColors(tone string) (fill, fg color.Color) { return solidToneColors(tone) }
 
 // solidToneColors returns a WCAG AA (>= 4.5:1) solid fill and foreground pair
 // for solid pill and chip badges across both dark and light themes.
@@ -561,6 +612,9 @@ func pickContrastInk(bg color.Color) color.Color {
 	}
 	return dark
 }
+
+// WCAGContrast returns the WCAG 2.x contrast ratio between colors a and b.
+func WCAGContrast(a, b color.Color) float64 { return wcagContrast(a, b) }
 
 func wcagContrast(a, b color.Color) float64 {
 	la, lb := relativeLuminance(a), relativeLuminance(b)
@@ -1321,7 +1375,7 @@ func (v *treeView) dialogNode(n *protocol.UiNode) ggui.Widget {
 			v.send(id, protocol.UiChange, "dismiss")
 		}
 	}
-	dlg := keyedDialog(open, body).Width(420).Name(cmpTone(n.GetText(), T("Dialog"))).OnClose(sendDismiss)
+	dlg := hostOrBase(v.host).Dialog(open, body).Width(420).Name(cmpTone(n.GetText(), T("Dialog"))).OnClose(sendDismiss)
 	if n.GetVariant() != "danger" && n.GetText() != "" {
 		dlg = dlg.Title(n.GetText())
 	}
@@ -2256,36 +2310,7 @@ func texts(n *protocol.UiNode) []string {
 	return out
 }
 
-// pluginPage is the host of a plugin's Markdown. It reads no pictures,
-// which would be fetched from wherever the plugin names, past the hosts
-// it may reach, carrying what it put in their addresses; it draws local
-// diagrams (pure Go, zero network); and it opens web links externally
-// while forwarding internal/custom-scheme links to onLink when set.
-type pluginPage struct {
-	pageHost
-	onLink func(dest string)
-}
-
-func (pluginPage) Image(string) *ggui.StateValue[mdview.Image] { return nil }
-func (p pluginPage) Diagram(src, lang string) *ggui.StateValue[mdview.Image] {
-	if p.m == nil || p.m.post == nil {
-		return nil
-	}
-	return p.pageHost.Diagram(src, lang)
-}
-func (p pluginPage) Open(dest string) {
-	if p.onLink != nil {
-		if strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "http://") {
-			openPluginLink(dest)
-			return
-		}
-		p.onLink(dest)
-		return
-	}
-	openPluginLink(dest)
-}
-
-// blockForm is what the user set in a block's inputs, toggles and selects,
+// Form is what the user set in a block's inputs, toggles and selects,
 // by node id: kept across the tree's updates, so that typing survives
 // one, and sent with every event, so that a form's submit carries all its
 // fields. A value the tree gives anew replaces the user's.
@@ -2293,6 +2318,8 @@ func (p pluginPage) Open(dest string) {
 // locals and graphs hold client-only UI state (collapsible/tree_item expanded
 // flags, split ratios, graph pan/zoom/layout) that survives re-renders without
 // being included in BlockEvent.Values.
+type Form = blockForm
+
 type blockForm struct {
 	fields     map[string]*ggui.StateValue[string]
 	given      map[string]string // what the tree last gave each
@@ -2305,13 +2332,23 @@ type blockForm struct {
 	timelines  map[string]*timelineViewState
 	heatmapSel map[string]*[2]int
 
-	// What moves across updates (pluginmotion.go): motions by key, the
+	// What moves across updates (motion.go): motions by key, the
 	// nodes drawn now and last time, and those coming in.
 	motions    map[string]*ggui.Motion
 	seen       map[string]bool
 	seenBefore map[string]bool
 	appearing  map[string]*ggui.Motion
+
+	// Optional creation hooks invoked when persistent per-node view states
+	// are allocated (or cleared/copied), used by thin host adapters.
+	OnGraphState    func(id string, st *GraphState)
+	OnCanvasState   func(id string, st *CanvasState)
+	OnTimelineState func(id string, st *TimelineState)
+	OnReset         func()
 }
+
+// NewForm creates a fresh block Form.
+func NewForm() *Form { return newBlockForm() }
 
 func newBlockForm() *blockForm {
 	return &blockForm{
@@ -2328,8 +2365,17 @@ func newBlockForm() *blockForm {
 	}
 }
 
+// Redraw starts a drawing of the tree: the fields it draws are the form's.
+func (f *blockForm) Redraw() { f.redraw() }
+
 // redraw starts a drawing of the tree: the fields it draws are the form's.
 func (f *blockForm) redraw() { f.drawn = map[string]bool{} }
+
+// Turn advances enter-motion tracking for a new render pass.
+func (f *blockForm) Turn() { f.turn() }
+
+// Reset clears all field and local UI state, used when a scoped block switches scope.
+func (f *blockForm) Reset() { f.reset() }
 
 // reset clears all field and local UI state, used when a scoped block switches scope.
 func (f *blockForm) reset() {
@@ -2347,7 +2393,13 @@ func (f *blockForm) reset() {
 	f.timelines = map[string]*timelineViewState{}
 	f.motions, f.seen, f.seenBefore, f.appearing = nil, nil, nil, nil
 	f.heatmapSel = map[string]*[2]int{}
+	if f.OnReset != nil {
+		f.OnReset()
+	}
 }
+
+// CopyFrom restores cached field, local, graph, and dag state from src into f.
+func (f *blockForm) CopyFrom(src *Form) { f.copyFrom(src) }
 
 // copyFrom restores cached field, local, graph, and dag state from src into f.
 func (f *blockForm) copyFrom(src *blockForm) {
@@ -2364,7 +2416,25 @@ func (f *blockForm) copyFrom(src *blockForm) {
 	f.canvases = src.canvases
 	f.timelines = src.timelines
 	f.heatmapSel = src.heatmapSel
+	if f.OnGraphState != nil {
+		for id, st := range f.graphs {
+			f.OnGraphState(id, st)
+		}
+	}
+	if f.OnCanvasState != nil {
+		for id, st := range f.canvases {
+			f.OnCanvasState(id, st)
+		}
+	}
+	if f.OnTimelineState != nil {
+		for id, st := range f.timelines {
+			f.OnTimelineState(id, st)
+		}
+	}
 }
+
+// Field returns the reactive state for node id, syncing to given when changed.
+func (f *blockForm) Field(id, given string) *ggui.StateValue[string] { return f.field(id, given) }
 
 // field is the value of node id, which the tree gives as given.
 func (f *blockForm) field(id, given string) *ggui.StateValue[string] {
@@ -2399,6 +2469,9 @@ func (f *blockForm) local(id, given string) *ggui.StateValue[string] {
 	return st
 }
 
+// GraphState returns persistent view and layout state for graph node id.
+func (f *blockForm) GraphState(id string) *GraphState { return f.graphState(id) }
+
 // graphState returns persistent view and layout state for graph node id.
 func (f *blockForm) graphState(id string) *graphViewState {
 	if f.graphs == nil {
@@ -2408,9 +2481,15 @@ func (f *blockForm) graphState(id string) *graphViewState {
 	if !ok {
 		st = newGraphViewState()
 		f.graphs[id] = st
+		if f.OnGraphState != nil {
+			f.OnGraphState(id, st)
+		}
 	}
 	return st
 }
+
+// CanvasState returns persistent pan/zoom/selection state for canvas node id.
+func (f *blockForm) CanvasState(id string) *CanvasState { return f.canvasState(id) }
 
 // canvasState returns persistent pan/zoom/selection state for canvas node id.
 func (f *blockForm) canvasState(id string) *canvasViewState {
@@ -2421,9 +2500,15 @@ func (f *blockForm) canvasState(id string) *canvasViewState {
 	if !ok {
 		st = &canvasViewState{zoom: 1}
 		f.canvases[id] = st
+		if f.OnCanvasState != nil {
+			f.OnCanvasState(id, st)
+		}
 	}
 	return st
 }
+
+// TimelineState returns persistent zoom/scroll/selection state for timeline node id.
+func (f *blockForm) TimelineState(id string) *TimelineState { return f.timelineState(id) }
 
 // timelineState returns persistent zoom/scroll/selection state for timeline node id.
 func (f *blockForm) timelineState(id string) *timelineViewState {
@@ -2434,6 +2519,9 @@ func (f *blockForm) timelineState(id string) *timelineViewState {
 	if !ok {
 		st = &timelineViewState{zoom: 1}
 		f.timelines[id] = st
+		if f.OnTimelineState != nil {
+			f.OnTimelineState(id, st)
+		}
 	}
 	return st
 }
@@ -2457,6 +2545,9 @@ func (f *blockForm) heatmapSelection(id string) *[2]int {
 // input is an input's text, as field.
 func (f *blockForm) input(id, given string) ggui.Binding[string] { return f.field(id, given) }
 
+// Values returns the fields of the tree drawn last, as they stand.
+func (f *blockForm) Values() map[string]string { return f.values() }
+
 // values are the fields of the tree drawn last, as they stand.
 func (f *blockForm) values() map[string]string {
 	if f == nil || len(f.drawn) == 0 {
@@ -2467,4 +2558,26 @@ func (f *blockForm) values() map[string]string {
 		out[id] = ggui.Peek(f.fields[id])
 	}
 	return out
+}
+
+// CloseOpenGraphCtxPopups closes any open graph context menu popup for windowKey.
+func (f *blockForm) CloseOpenGraphCtxPopups(windowKey any) bool {
+	if f == nil {
+		return false
+	}
+	closed := false
+	for _, st := range f.graphs {
+		cs := st.peekCtxState(windowKey)
+		if cs == nil {
+			continue
+		}
+		if cs.popup != nil && cs.popup.IsOpen() {
+			cs.popup.Hide()
+			closed = true
+		} else if cs.open != nil && ggui.Peek(cs.open) {
+			cs.open.Set(false)
+			closed = true
+		}
+	}
+	return closed
 }

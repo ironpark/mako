@@ -1,4 +1,4 @@
-package gui
+package blockview
 
 import (
 	"fmt"
@@ -203,22 +203,7 @@ func (v *treeView) tabsNode(n *protocol.UiNode) ggui.Widget {
 func (v *treeView) codeNode(n *protocol.UiNode) ggui.Widget {
 	src := n.GetText()
 	lang := n.GetLanguage()
-	var body ggui.Widget
-	if v.m != nil && v.m.hl != nil {
-		l, ok := language{}, false
-		if lang != "" {
-			l, ok = v.m.hl.languageNamed(lang)
-		}
-		fontSz := 12.0
-		if v.m.Prefs != nil {
-			if fs := ggui.Peek(v.m.Prefs).FontSize; fs > 0 {
-				fontSz = max(fs-1, 11)
-			}
-		}
-		body = codeText(v.m, src, l, ok, fontSz)
-	} else {
-		body = widget.Text(src).Font(ggui.DefaultMonoFont()).Size(12)
-	}
+	body := hostOrBase(v.host).CodeWidget(src, lang)
 	if h := n.GetMaxHeight(); h > 0 {
 		body = widget.Box(widget.Scroll(body).Bar(skin.Surface3)).MaxHeight(h)
 	}
@@ -323,9 +308,8 @@ func (v *treeView) diffNode(n *protocol.UiNode) ggui.Widget {
 		split := splitSt.Get() == "true"
 		wrap := wrapSt.Get() == "true"
 		selIdx, _ := strconv.Atoi(selSt.Get())
-		sel := noSel
-		if selIdx >= 0 && selIdx < len(lines) {
-			sel = lineSel{From: selIdx, To: selIdx}
+		if selIdx < 0 || selIdx >= len(lines) {
+			selIdx = -1
 		}
 
 		toggleBtn := func(glyph, tip string, on bool, onTap func()) ggui.Widget {
@@ -373,7 +357,7 @@ func (v *treeView) diffNode(n *protocol.UiNode) ggui.Widget {
 					v.send(id, protocol.UiChange, strconv.Itoa(i))
 				}
 			}
-			rows := diffRows(diff, diffMode{Split: split, Wrap: wrap}, sel, pick, func(int) ggui.Widget { return widget.Box() })
+			rows := hostOrBase(v.host).DiffRows(diff, split, wrap, selIdx, pick)
 			maxH := n.GetMaxHeight()
 			if maxH <= 0 {
 				maxH = min(float64(len(lines)*20+16), 420)

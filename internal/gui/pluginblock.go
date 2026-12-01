@@ -2,6 +2,7 @@ package gui
 
 import (
 	"context"
+	"image/color"
 	"slices"
 	"strings"
 	"sync"
@@ -10,9 +11,12 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/gui/blockview"
 	"github.com/ironpark/mako/internal/gui/i18n"
+	"github.com/ironpark/mako/internal/gui/mdview"
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/protocol"
 )
@@ -1291,4 +1295,524 @@ func pluginAsks(m *model, p *protocol.PluginInfo) ggui.Widget {
 		ui.Button(T("Allow"), func() { m.actOnPlugin(&protocol.PluginAction{PluginId: id, Op: protocol.PluginGrant}) }),
 	).Gap(8))
 	return widget.Padding(widget.Column(rows...).Gap(8).Stretch(), 12, 14)
+}
+
+// ---------------------------------------------------------------------------
+// blockview integration layer (guiBlockHost, pluginPage, missingPluginBlock,
+// and thin adapters for existing internal/gui callers and tests).
+// ---------------------------------------------------------------------------
+
+type guiBlockHost struct {
+	blockview.Base
+	m  *model
+	sw *spaceWindowState
+}
+
+func (h guiBlockHost) WindowKey() any {
+	if h.sw == nil {
+		return nil
+	}
+	return h.sw
+}
+
+func (h guiBlockHost) IsBundledPlugin(pluginID string) bool {
+	if h.m != nil {
+		return h.m.isBundledPlugin(pluginID)
+	}
+	return h.Base.IsBundledPlugin(pluginID)
+}
+
+func (h guiBlockHost) BlockEvent(block, scope, instance, nodeID, kind, value string, values map[string]string) {
+	if h.m == nil {
+		return
+	}
+	h.m.blockEventInstanceIn(h.sw, block, scope, instance, nodeID, kind, value, values)
+}
+
+func (h guiBlockHost) MarkdownHost(onLink func(dest string)) mdview.Host {
+	return pluginPage{pageHost: pageHost{m: h.m}, onLink: onLink}
+}
+
+func (h guiBlockHost) CodeWidget(src, lang string) ggui.Widget {
+	if h.m != nil && h.m.hl != nil {
+		l, ok := language{}, false
+		if lang != "" {
+			l, ok = h.m.hl.languageNamed(lang)
+		}
+		fontSz := 12.0
+		if h.m.Prefs != nil {
+			if fs := ggui.Peek(h.m.Prefs).FontSize; fs > 0 {
+				fontSz = max(fs-1, 11)
+			}
+		}
+		return codeText(h.m, src, l, ok, fontSz)
+	}
+	return h.Base.CodeWidget(src, lang)
+}
+
+func (h guiBlockHost) DiffRows(diff *protocol.Diff, split, wrap bool, selIdx int, onPick func(i int, shift bool)) ggui.Widget {
+	sel := noSel
+	if selIdx >= 0 && diff != nil && selIdx < len(diff.GetLines()) {
+		sel = lineSel{From: selIdx, To: selIdx}
+	}
+	return diffRows(diff, diffMode{Split: split, Wrap: wrap}, sel, onPick, func(int) ggui.Widget { return widget.Box() })
+}
+
+func (h guiBlockHost) Dialog(open ggui.Binding[bool], content ggui.Widget) *ui.DialogWidget {
+	return keyedDialog(open, content)
+}
+
+func (h guiBlockHost) HasSession(sessionID string) bool {
+	if h.m == nil {
+		return false
+	}
+	_, exists := h.m.session(sessionID)
+	return exists
+}
+
+func (h guiBlockHost) leavePluginSidebarPage() {
+	if h.sw != nil {
+		if h.sw.sidebarPage != nil && ggui.Peek(h.sw.sidebarPage) != "" {
+			h.sw.sidebarPage.Set("")
+		}
+		return
+	}
+	if h.m == nil {
+		return
+	}
+	h.m.clearSidebarPage()
+	if h.m.Page != nil && ggui.Peek(h.m.Page) != "workspace" {
+		h.m.Page.Set("workspace")
+	}
+}
+
+func (h guiBlockHost) OpenSession(sessionID string) {
+	if h.m == nil || sessionID == "" {
+		return
+	}
+	if h.sw != nil {
+		h.m.spaceWindowSelectSession(h.sw, sessionID)
+		return
+	}
+	h.leavePluginSidebarPage()
+	h.m.selectSession(sessionID)
+}
+
+func (h guiBlockHost) SendSessionMessage(sessionID string) {
+	if h.m == nil || sessionID == "" {
+		return
+	}
+	h.leavePluginSidebarPage()
+	h.m.askAgentIn(h.sw, sessionID, "")
+}
+
+func (h guiBlockHost) RunSubagent(sessionID string) {
+	if h.m == nil || sessionID == "" {
+		return
+	}
+	h.leavePluginSidebarPage()
+	h.m.openSubagentIn(h.sw, sessionID)
+}
+
+func (h guiBlockHost) KillSession(sessionID string) {
+	if h.m == nil || sessionID == "" {
+		return
+	}
+	h.m.askKill(sessionID)
+}
+
+// pluginPage is the host of a plugin's Markdown. It reads no pictures,
+// which would be fetched from wherever the plugin names, past the hosts
+// it may reach, carrying what it put in their addresses; it draws local
+// diagrams (pure Go, zero network); and it opens web links externally
+// while forwarding internal/custom-scheme links to onLink when set.
+type pluginPage struct {
+	pageHost
+	onLink func(dest string)
+}
+
+func (pluginPage) Image(string) *ggui.StateValue[mdview.Image] { return nil }
+func (p pluginPage) Diagram(src, lang string) *ggui.StateValue[mdview.Image] {
+	if p.m == nil || p.m.post == nil {
+		return nil
+	}
+	return p.pageHost.Diagram(src, lang)
+}
+func (p pluginPage) Open(dest string) {
+	if p.onLink != nil {
+		if strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "http://") {
+			openPluginLink(dest)
+			return
+		}
+		p.onLink(dest)
+		return
+	}
+	openPluginLink(dest)
+}
+
+// missingPluginBlock stands for a plugin's block this node lacks.
+func missingPluginBlock(m *model, name string) ggui.Widget {
+	rest, ok := strings.CutPrefix(name, "plugin:")
+	if !ok {
+		return missingBlock(name)
+	}
+	id, block, ok := strings.Cut(rest, "/")
+	if !ok || id == "" || block == "" || !m.storeOpen() {
+		return missingBlock(name)
+	}
+	m.lookUpPlugin(id)
+	return ggui.View(m.store.Known, func(known map[string][]*protocol.PluginListing) ggui.Widget {
+		var offers []blockview.MissingOffer
+		for _, l := range known[id] {
+			if l.GetBlocked() != "" || l.GetOtherKey() || l.GetInstalled() != "" || len(offers) >= 3 {
+				continue
+			}
+			registry := l.GetRegistry()
+			offers = append(offers, blockview.MissingOffer{
+				PluginID:    id,
+				Version:     l.GetVersion(),
+				Registry:    registryLabel(registry),
+				Fingerprint: shortFingerprint(l.GetFingerprint()),
+				Busy:        func() bool { return m.store.Busy.Get()[id] },
+				Install:     func() { m.installPlugin(protocol.InstallOp, id, registry) },
+			})
+		}
+		if len(offers) == 0 {
+			return missingBlock(name)
+		}
+		return blockview.MissingPluginCard(name, offers)
+	})
+}
+
+// Thin wrappers delegating to internal/gui/blockview so existing callers
+// across internal/gui keep compiling unchanged.
+
+type looseHeight struct{ child ggui.Widget }
+
+func (w looseHeight) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	return blockview.LooseHeight{Child: w.child}.Layout(c, env)
+}
+
+func (w looseHeight) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	blockview.LooseHeight{Child: w.child}.Paint(dst, r)
+}
+
+func errorText(err error) string                         { return blockview.ErrorText(err) }
+func pluginIcon(name string) *icons.Widget               { return blockview.PluginIcon(name) }
+func toneColor(tone string) color.Color                  { return blockview.ToneColor(tone) }
+func cmpTone(a, b string) string                         { return blockview.CmpTone(a, b) }
+func solidToneColors(tone string) (fill, fg color.Color) { return blockview.SolidToneColors(tone) }
+func wcagContrast(a, b color.Color) float64              { return blockview.WCAGContrast(a, b) }
+func liftToolbar(t *protocol.UiNode) (toolbar, rest *protocol.UiNode) {
+	return blockview.LiftToolbar(t)
+}
+
+type graphCtxState struct {
+	open  *ggui.StateValue[bool]
+	popup *widget.PopupWidget
+}
+
+type graphViewState struct {
+	inner       *blockview.GraphState
+	draggingID  string
+	pinnedPos   map[string]ggui.Point
+	panX, panY  float64
+	zoom        float64
+	layoutMode  string
+	minimapOpen bool
+
+	lastDraggingID  string
+	lastPanX        float64
+	lastPanY        float64
+	lastZoom        float64
+	lastLayoutMode  string
+	lastMinimapOpen bool
+}
+
+func wrapGraphState(inner *blockview.GraphState) *graphViewState {
+	w := &graphViewState{inner: inner}
+	w.syncFromInner()
+	inner.BeforeAccess = w.syncToInner
+	inner.AfterMutate = w.syncFromInner
+	return w
+}
+
+func (w *graphViewState) syncFromInner() {
+	if w == nil || w.inner == nil {
+		return
+	}
+	w.draggingID = w.inner.DraggingID()
+	w.pinnedPos = w.inner.PinnedPos()
+	w.panX = w.inner.PanX()
+	w.panY = w.inner.PanY()
+	w.zoom = w.inner.Zoom()
+	w.layoutMode = w.inner.LayoutMode()
+	w.minimapOpen = w.inner.MinimapOpen()
+	w.lastDraggingID = w.draggingID
+	w.lastPanX = w.panX
+	w.lastPanY = w.panY
+	w.lastZoom = w.zoom
+	w.lastLayoutMode = w.layoutMode
+	w.lastMinimapOpen = w.minimapOpen
+}
+
+func (w *graphViewState) syncToInner() {
+	if w == nil || w.inner == nil {
+		return
+	}
+	if w.draggingID != w.lastDraggingID {
+		w.inner.SetDraggingID(w.draggingID)
+		w.lastDraggingID = w.draggingID
+	}
+	if w.panX != w.lastPanX {
+		w.inner.SetPanX(w.panX)
+		w.lastPanX = w.panX
+	}
+	if w.panY != w.lastPanY {
+		w.inner.SetPanY(w.panY)
+		w.lastPanY = w.panY
+	}
+	if w.zoom != w.lastZoom {
+		w.inner.SetZoom(w.zoom)
+		w.lastZoom = w.zoom
+	}
+	if w.layoutMode != w.lastLayoutMode {
+		w.inner.SetLayoutMode(w.layoutMode)
+		w.lastLayoutMode = w.layoutMode
+	}
+	if w.minimapOpen != w.lastMinimapOpen {
+		w.inner.SetMinimapOpen(w.minimapOpen)
+		w.lastMinimapOpen = w.minimapOpen
+	}
+}
+
+func (w *graphViewState) peekCtxState(sw *spaceWindowState) *graphCtxState {
+	if w == nil || w.inner == nil {
+		return nil
+	}
+	var key any
+	if sw != nil {
+		key = sw
+	}
+	cs := w.inner.PeekCtxState(key)
+	if cs == nil {
+		return nil
+	}
+	return &graphCtxState{open: cs.Open(), popup: cs.Popup()}
+}
+
+type canvasViewState struct {
+	inner    *blockview.CanvasState
+	panX     float64
+	zoom     float64
+	lastPanX float64
+	lastZoom float64
+}
+
+func wrapCanvasState(inner *blockview.CanvasState) *canvasViewState {
+	w := &canvasViewState{inner: inner}
+	w.syncFromInner()
+	inner.BeforeAccess = w.syncToInner
+	inner.AfterMutate = w.syncFromInner
+	return w
+}
+
+func (w *canvasViewState) syncFromInner() {
+	if w == nil || w.inner == nil {
+		return
+	}
+	w.panX = w.inner.PanX()
+	w.zoom = w.inner.Zoom()
+	w.lastPanX = w.panX
+	w.lastZoom = w.zoom
+}
+
+func (w *canvasViewState) syncToInner() {
+	if w == nil || w.inner == nil {
+		return
+	}
+	if w.panX != w.lastPanX {
+		w.inner.SetPanX(w.panX)
+		w.lastPanX = w.panX
+	}
+	if w.zoom != w.lastZoom {
+		w.inner.SetZoom(w.zoom)
+		w.lastZoom = w.zoom
+	}
+}
+
+type timelineViewState struct {
+	inner       *blockview.TimelineState
+	zoom        float64
+	scrollX     float64
+	lastZoom    float64
+	lastScrollX float64
+}
+
+func wrapTimelineState(inner *blockview.TimelineState) *timelineViewState {
+	w := &timelineViewState{inner: inner}
+	w.syncFromInner()
+	inner.BeforeAccess = w.syncToInner
+	inner.AfterMutate = w.syncFromInner
+	return w
+}
+
+func (w *timelineViewState) syncFromInner() {
+	if w == nil || w.inner == nil {
+		return
+	}
+	w.zoom = w.inner.Zoom()
+	w.scrollX = w.inner.ScrollX()
+	w.lastZoom = w.zoom
+	w.lastScrollX = w.scrollX
+}
+
+func (w *timelineViewState) syncToInner() {
+	if w == nil || w.inner == nil {
+		return
+	}
+	if w.zoom != w.lastZoom {
+		w.inner.SetZoom(w.zoom)
+		w.lastZoom = w.zoom
+	}
+	if w.scrollX != w.lastScrollX {
+		w.inner.SetScrollX(w.scrollX)
+		w.lastScrollX = w.scrollX
+	}
+}
+
+type blockForm struct {
+	inner     *blockview.Form
+	graphs    map[string]*graphViewState
+	canvases  map[string]*canvasViewState
+	timelines map[string]*timelineViewState
+}
+
+func newBlockForm() *blockForm {
+	f := &blockForm{
+		inner:     blockview.NewForm(),
+		graphs:    map[string]*graphViewState{},
+		canvases:  map[string]*canvasViewState{},
+		timelines: map[string]*timelineViewState{},
+	}
+	f.inner.OnGraphState = func(id string, st *blockview.GraphState) {
+		f.graphs[id] = wrapGraphState(st)
+	}
+	f.inner.OnCanvasState = func(id string, st *blockview.CanvasState) {
+		f.canvases[id] = wrapCanvasState(st)
+	}
+	f.inner.OnTimelineState = func(id string, st *blockview.TimelineState) {
+		f.timelines[id] = wrapTimelineState(st)
+	}
+	f.inner.OnReset = func() {
+		f.graphs = map[string]*graphViewState{}
+		f.canvases = map[string]*canvasViewState{}
+		f.timelines = map[string]*timelineViewState{}
+	}
+	return f
+}
+
+func (f *blockForm) ensureInner() *blockview.Form {
+	if f == nil {
+		return nil
+	}
+	if f.inner == nil {
+		*f = *newBlockForm()
+	}
+	return f.inner
+}
+
+func (f *blockForm) redraw()                 { f.ensureInner().Redraw() }
+func (f *blockForm) turn()                   { f.ensureInner().Turn() }
+func (f *blockForm) reset()                  { f.ensureInner().Reset() }
+func (f *blockForm) copyFrom(src *blockForm) { f.ensureInner().CopyFrom(src.ensureInner()) }
+func (f *blockForm) field(id, given string) *ggui.StateValue[string] {
+	return f.ensureInner().Field(id, given)
+}
+func (f *blockForm) values() map[string]string { return f.ensureInner().Values() }
+
+type treeView struct {
+	m           *model
+	block       string
+	scope       string
+	instance    string
+	plugin      string
+	spaceWindow *spaceWindowState
+	openSession func(string)
+	form        *blockForm
+	animate     bool
+	onEvent     func(block, node, kind, value string, values map[string]string)
+
+	inner *blockview.TreeView
+	root  *protocol.UiNode
+}
+
+func newTreeView(m *model, block, scope string, form *blockForm, root *protocol.UiNode) *treeView {
+	v := &treeView{
+		m:     m,
+		block: block,
+		scope: scope,
+		form:  form,
+		root:  root,
+	}
+	v.inner = blockview.NewTreeView(guiBlockHost{m: m}, block, scope, form.ensureInner(), root)
+	return v
+}
+
+func (v *treeView) ensureInner(n *protocol.UiNode) *blockview.TreeView {
+	host := guiBlockHost{m: v.m, sw: v.spaceWindow}
+	if v.inner == nil {
+		root := v.root
+		if root == nil {
+			root = n
+		}
+		v.inner = blockview.NewTreeView(host, v.block, v.scope, v.form.ensureInner(), root)
+	} else {
+		v.inner.SetHost(host)
+	}
+	v.inner.SetInstance(v.instance)
+	v.inner.SetPlugin(v.plugin)
+	v.inner.SetAnimate(v.animate)
+	v.inner.SetOnEvent(v.onEvent)
+	v.inner.SetOpenSession(v.openSession)
+	return v.inner
+}
+
+func (v *treeView) node(n *protocol.UiNode, inLine bool) ggui.Widget {
+	return v.ensureInner(n).Node(n, inLine)
+}
+
+func (v *treeView) nodeWith(n *protocol.UiNode, inLine, bare bool) ggui.Widget {
+	return v.ensureInner(n).NodeWith(n, inLine, bare)
+}
+
+func renderTreeNodeIn(m *model, block, scope, pluginID string, form *blockForm, root, node *protocol.UiNode, sw *spaceWindowState) ggui.Widget {
+	return renderTreeNodeInstanceIn(m, block, scope, "", pluginID, form, root, node, sw)
+}
+
+func renderTreeNodeInstanceIn(m *model, block, scope, instance, pluginID string, form *blockForm, root, node *protocol.UiNode, sw *spaceWindowState) ggui.Widget {
+	return blockview.RenderTreeNode(guiBlockHost{m: m, sw: sw}, block, scope, instance, pluginID, form.ensureInner(), root, node)
+}
+
+type pluginGraphCanvas struct {
+	m           *model
+	spaceWindow *spaceWindowState
+	state       *graphViewState
+	nodes       []*protocol.UiGraphNode
+}
+
+func (c *pluginGraphCanvas) openNodeContextMenu(nd *protocol.UiGraphNode, at ggui.Point) bool {
+	var st *blockview.GraphState
+	if c.state != nil {
+		st = c.state.inner
+	}
+	return blockview.OpenGraphNodeContextMenu(guiBlockHost{m: c.m, sw: c.spaceWindow}, st, c.nodes, nd, at)
+}
+
+func (c *pluginGraphCanvas) triggerDoubleTap(nodeID string) {
+	var st *blockview.GraphState
+	if c.state != nil {
+		st = c.state.inner
+	}
+	blockview.TriggerGraphDoubleTap(guiBlockHost{m: c.m, sw: c.spaceWindow}, st, c.nodes, nodeID)
 }
