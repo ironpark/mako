@@ -32,6 +32,10 @@ const MAX_PROMPT_COMMENTS = 30;
 const MAX_PROMPT_CHECKS = 30;
 const MAX_COMMENT_RUNES = 2000;
 const MAX_INSTRUCTION_RUNES = 4000;
+// The user's instructions take at most MAX_INSTRUCTION_BYTES of UTF-8, and
+// never so much that comments and logs keep less than MIN_DATA_BYTES.
+const MAX_INSTRUCTION_BYTES = 8 * 1024;
+const MIN_DATA_BYTES = 10 * 1024;
 const MAX_LOG_BYTES = 14_000;
 // A prompt fits in a message, which sessions:write bounds at 32 KiB of
 // UTF-8: what the forge wrote is cut to fit.
@@ -124,6 +128,10 @@ let bgCursorLoaded = false;
 // subscribed is whether the plugin is subscribed to session events: null
 // until it subscribes or unsubscribes, as a subscription outlives a restart.
 let subscribed = null;
+// staleRequests are pending starts that Disable or Reset dropped: their
+// autofix:req:* keys are deleted, and their asks canceled when the host can,
+// at the next async step (flushStaleRequests), as the toggles stay sync.
+const staleRequests = new Set();
 
 function recordKey(scopeKey, prNumber) {
   return `${scopeKey || ""}|${Number(prNumber) || 0}`;
@@ -285,8 +293,20 @@ export function defaultAutoFix(prNumber = 0) {
     lastDispatchAt: 0,
     lastCheckAt: 0,
     forgeErrors: 0,
+    // dispatchErrors counts sends and starts that failed in a row, for the
+    // backoff (nextCheckAt) that keeps a failing dispatch from retrying at
+    // every poll.
+    dispatchErrors: 0,
+    // viewerMisses counts forge reads in a row that could not tell who the
+    // user is; viewerRetryAt holds autofix_default off until then.
+    viewerMisses: 0,
+    viewerRetryAt: 0,
+    viewerMissAt: 0,
     notRepoStrikes: 0,
     nextCheckAt: 0,
+    // sharedAt is when the state shared with sibling records (attempts,
+    // runs, handled comments, hold, backoff) last changed: the newest wins.
+    sharedAt: 0,
     lastBgCheckAt: 0,
     lastBgResult: "",
     lastBgSummary: "",
@@ -354,8 +374,13 @@ export function normalizeAutoFix(raw, prNumber = 0) {
     lastDispatchAt: Number(raw.lastDispatchAt) || 0,
     lastCheckAt: Number(raw.lastCheckAt) || 0,
     forgeErrors: Math.max(0, Number(raw.forgeErrors) || 0),
+    dispatchErrors: Math.max(0, Number(raw.dispatchErrors) || 0),
+    viewerMisses: Math.max(0, Number(raw.viewerMisses) || 0),
+    viewerRetryAt: Number(raw.viewerRetryAt) || 0,
+    viewerMissAt: Number(raw.viewerMissAt) || 0,
     notRepoStrikes: Math.max(0, Number(raw.notRepoStrikes) || 0),
     nextCheckAt: Number(raw.nextCheckAt) || 0,
+    sharedAt: Number(raw.sharedAt) || 0,
     lastBgCheckAt: Number(raw.lastBgCheckAt) || 0,
     lastBgResult: String(raw.lastBgResult || ""),
     lastBgSummary: String(raw.lastBgSummary || ""),
@@ -611,7 +636,13 @@ export async function loadAutoFixState(s, ctx, mako, prNumber, opts = {}) {
   if (updateRecordMetadata(rec, s, ctx) && rec.enabled) {
     dirty = true;
   }
-  if (opts.applyDefault && !rec.configured && !rec.enabled) {
+  // A forge that could not tell who the user is holds autofix_default off
+  // for a while (viewerRetryAt), so that the panel's reloads do not read the
+  // pull request again each time; once the panel read the branch's status
+  // again since (its forge poll, or the user's Refresh), it looks now.
+  const forgeReadSince = Number(s && s.forgeAt) > (Number(rec.viewerMissAt) || 0);
+  const viewerWait = rec.viewerRetryAt > Date.now() && !forgeReadSince;
+  if (opts.applyDefault && !rec.configured && !rec.enabled && !viewerWait) {
     if (!isExternalOrNonAuthorPr(s && s.forge, "", { requireViewer: false }) && await readAutoFixDefault(ctx, mako)) {
       await hydrateBackgroundRecords(mako);
       if (!rec.configured && !rec.enabled && canEnableAnotherPr(rec)) {
@@ -655,27 +686,78 @@ async function persist(rec, mako) {
   }
 }
 
-// saveAutoFixState stores the panel's record, syncs sibling records for the
-// same (repo root, PR), syncs the background poll schedule, and subscribes to
-// session events while some record needs them.
+// saveAutoFixState stores the panel's record after the user changed it
+// (turned it on or off, Reset, settings), syncs sibling records for the same
+// (repo root, PR), syncs the background poll schedule, and subscribes to
+// session events while some record needs them. Pending starts that Disable
+// or Reset dropped are cleaned up here, as those toggles are sync.
 export async function saveAutoFixState(s, ctx, mako) {
   if (s && s.autofix) {
     const rec = s.autofix;
     updateRecordMetadata(rec, s, ctx);
+    // What the user just did is the newest shared state of the pull request.
+    rec.sharedAt = Date.now();
     await persist(rec, mako);
-    if (!rec.enabled && rec.configured) {
-      await hydrateBackgroundRecords(mako);
-      for (const sib of siblingRecords(rec)) {
-        if (sib.enabled || sib.inFlight || sib.pendingRequestId) {
-          disableAutoFix(sib);
-          await persist(sib, mako);
-          reloadViewsOf(mako, recordKey(sib.scopeKey, sib.prNumber), false);
-        }
+    await hydrateBackgroundRecords(mako);
+    const turnOff = !rec.enabled && rec.configured;
+    for (const sib of siblingRecords(rec)) {
+      const before = JSON.stringify(sib);
+      if (turnOff && (sib.enabled || sib.inFlight || sib.pendingRequestId)) {
+        disableAutoFix(sib);
+      }
+      copyShared(rec, sib);
+      if (JSON.stringify(sib) !== before) {
+        await persist(sib, mako);
+        reloadViewsOf(mako, recordKey(sib.scopeKey, sib.prNumber), false);
       }
     }
   }
+  await flushStaleRequests(mako);
   await syncBackgroundIndex(mako);
   await syncSessionSubscription(mako);
+}
+
+// dropPendingStart forgets the record's pending start, taking back what it
+// marked handled, and leaves its request to flushStaleRequests.
+function dropPendingStart(rec) {
+  const id = rec.pendingRequestId;
+  if (!id) return;
+  pendingStarts.delete(id);
+  staleRequests.add(id);
+  if (rec.undo && typeof rec.undo === "object") {
+    for (const k of UNDO_FIELDS) {
+      if (k in rec.undo) rec[k] = rec.undo[k];
+    }
+  }
+  rec.pendingRequestId = "";
+  rec.asked = false;
+  rec.undo = null;
+}
+
+// flushStaleRequests deletes the autofix:req:* keys of dropped starts and
+// cancels their asks where the host can.
+async function flushStaleRequests(mako) {
+  if (staleRequests.size === 0) return;
+  const ids = [...staleRequests];
+  staleRequests.clear();
+  for (const id of ids) {
+    await forgetStart(mako, id);
+    await cancelStart(mako, id);
+  }
+}
+
+async function cancelStart(mako, reqId) {
+  const agents = mako && mako.agents;
+  if (!reqId || !agents) return;
+  try {
+    if (typeof agents.cancel === "function") {
+      await agents.cancel({ requestId: reqId });
+    } else if (typeof agents.cancelAsk === "function") {
+      await agents.cancelAsk({ requestId: reqId });
+    }
+  } catch {
+    // Nothing to cancel, or no permission: the start's event finds no record.
+  }
 }
 
 function needsEvents(rec) {
@@ -687,12 +769,13 @@ function needsEvents(rec) {
 // not start the plugin for nothing.
 export async function syncSessionSubscription(mako) {
   if (!mako || !mako.sessions) return;
-  let want = false;
+  // backgroundIndex holds the background-ready records the daemon watches,
+  // some not read from storage yet after a restart: they need events too.
+  // syncBackgroundIndex keeps it exact, so it empties once none is on.
+  let want = backgroundIndex.size > 0;
   for (const r of records.values()) {
-    if (needsEvents(r)) {
-      want = true;
-      break;
-    }
+    if (want) break;
+    if (needsEvents(r)) want = true;
   }
   if (want === subscribed) return;
   const call = want ? mako.sessions.subscribe : mako.sessions.unsubscribe;
@@ -761,17 +844,24 @@ function clearHold(rec) {
 // enableAutoFix and disableAutoFix are the toggle. Turning it on takes the
 // comments the pull request has for handled and starts the attempts again.
 export function enableAutoFix(rec, opts = {}) {
+  const auto = Boolean(opts && opts.auto);
   if (!rec.enabled) {
     rec.baselinePending = true;
     rec.attempts = 0;
     rec.lastCheckAt = 0;
     rec.forgeErrors = 0;
+    rec.dispatchErrors = 0;
     rec.notRepoStrikes = 0;
     rec.nextCheckAt = 0;
     clearHold(rec);
   }
+  if (!auto) {
+    rec.viewerMisses = 0;
+    rec.viewerRetryAt = 0;
+    rec.viewerMissAt = 0;
+  }
   rec.enabled = true;
-  rec.autoEnabled = Boolean(opts && opts.auto);
+  rec.autoEnabled = auto;
   rec.authorVerified = !rec.autoEnabled;
   rec.configured = !rec.autoEnabled;
   if (rec.phase === "off" || rec.phase === "closed" || rec.phase === "error") setPhase(rec, "watching");
@@ -779,7 +869,7 @@ export function enableAutoFix(rec, opts = {}) {
 }
 
 export function disableAutoFix(rec) {
-  if (rec.pendingRequestId) pendingStarts.delete(rec.pendingRequestId);
+  dropPendingStart(rec);
   rec.enabled = false;
   rec.autoEnabled = false;
   rec.authorVerified = false;
@@ -791,29 +881,41 @@ export function disableAutoFix(rec) {
   rec.undo = null;
   rec.hold = false;
   rec.forgeErrors = 0;
+  rec.dispatchErrors = 0;
+  rec.viewerMisses = 0;
+  rec.viewerRetryAt = 0;
+  rec.viewerMissAt = 0;
   rec.notRepoStrikes = 0;
   rec.nextCheckAt = 0;
   setPhase(rec, "off");
 }
 
 // resetAutoFix starts the attempts again, as the strip's Reset does: the
-// user asks for the next fix now, past the cooldown too.
+// user asks for the next fix now, past the cooldown too. A pending start is
+// dropped (its request cleaned up by saveAutoFixState); a fix an agent
+// session still works on stays tracked, so that Reset does not send the same
+// fix to a second agent while the first one runs: evaluateAutoFix lets it go
+// once that session is idle or gone.
 export function resetAutoFix(rec) {
-  if (rec.pendingRequestId) pendingStarts.delete(rec.pendingRequestId);
+  dropPendingStart(rec);
+  const tracking = Boolean(rec.inFlight && rec.activeSessionId);
   rec.attempts = 0;
   rec.lastHandledCiKey = "";
   rec.lastCheckAt = 0;
-  rec.lastDispatchAt = 0;
   rec.forgeErrors = 0;
+  rec.dispatchErrors = 0;
+  rec.viewerMisses = 0;
+  rec.viewerRetryAt = 0;
+  rec.viewerMissAt = 0;
   rec.notRepoStrikes = 0;
   rec.nextCheckAt = 0;
-  rec.inFlight = false;
-  rec.sawBusy = false;
-  rec.pendingRequestId = "";
-  rec.asked = false;
-  rec.undo = null;
+  if (!tracking) {
+    rec.lastDispatchAt = 0;
+    rec.inFlight = false;
+    rec.sawBusy = false;
+  }
   clearHold(rec);
-  setPhase(rec, rec.enabled ? "watching" : "off");
+  setPhase(rec, !rec.enabled ? "off" : (tracking ? "fixing" : "watching"));
 }
 
 function hashStr(str) {
@@ -900,13 +1002,16 @@ export function isActionableReviewComment(c, trust = {}) {
   return feedback && isTrustedAuthor(c, trust);
 }
 
+// commentFingerprint names a comment for handledCommentKeys. Its line is
+// left out: GitHub sets an outdated comment's line to 0 after a push, and
+// Gitea's diff position moves with each push, so that a comment handled
+// already would come back as new.
 export function commentFingerprint(c) {
   const raw = [
     c.author || "",
     c.time || "",
     c.review || "",
     c.path || "",
-    String(c.line || 0),
     String(c.body || "").trim(),
   ].join("\0");
   return `c-${hashStr(raw)}`;
@@ -1175,12 +1280,10 @@ export function buildAutoFixPrompt({
   lines.push("- When you finish, summarize what you changed and what you left for the user.");
   lines.push("");
 
-  const custom = truncateRunes(String(instructions || "").trim(), MAX_INSTRUCTION_RUNES);
-  if (custom) {
-    lines.push("## Instructions from the user");
-    lines.push(wellFormed(sanitizeText(custom, true)));
-    lines.push("");
-  }
+  // The user's instructions go here, once what follows them is known: they
+  // never take the room comments and logs need (MIN_DATA_BYTES).
+  const instructionsAt = lines.length;
+  const custom = wellFormed(sanitizeText(truncateRunes(String(instructions || "").trim(), MAX_INSTRUCTION_RUNES), true));
 
   if (prTitle) {
     lines.push("## Pull request title");
@@ -1207,6 +1310,22 @@ export function buildAutoFixPrompt({
     }
   } else {
     logText = "";
+  }
+
+  if (custom) {
+    const hasData = comments.length > 0 || Boolean(logText);
+    const reserve = hasData ? MIN_DATA_BYTES : 0;
+    const heading = "## Instructions from the user";
+    const budget = Math.min(
+      MAX_INSTRUCTION_BYTES,
+      MAX_PROMPT_BYTES - utf8Length(lines.join("\n")) - reserve - 512 - utf8Length(heading) - 3,
+    );
+    let text = budget > 0 ? headUtf8(custom, budget) : "";
+    if (text.length < custom.length) {
+      const note = "\n(instructions truncated)";
+      text = budget > utf8Length(note) ? headUtf8(custom, budget - utf8Length(note)).trimEnd() + note : "";
+    }
+    if (text) lines.splice(instructionsAt, 0, heading, text, "");
   }
 
   // What is left of the budget goes to the comments, the latest first, and
@@ -1244,11 +1363,27 @@ export function buildAutoFixPrompt({
   }
 
   let prompt = wellFormed(lines.join("\n").trim());
-  if (utf8Length(prompt) > MAX_PROMPT_BYTES) {
-    const close = `\n</${DATA_TAG}>\n(truncated)`;
-    prompt = headUtf8(prompt, MAX_PROMPT_BYTES - utf8Length(close)) + close;
-  }
+  if (utf8Length(prompt) > MAX_PROMPT_BYTES) prompt = truncatePrompt(prompt);
   return prompt;
+}
+
+// truncatePrompt cuts a prompt to MAX_PROMPT_BYTES: a tag cut in two is taken
+// off, and a data block left open is closed, but no closing tag is added
+// where none is open.
+function truncatePrompt(prompt) {
+  const open = `<${DATA_TAG}`;
+  const close = `</${DATA_TAG}>`;
+  const tail = "\n(truncated)";
+  let head = headUtf8(prompt, MAX_PROMPT_BYTES - utf8Length(`\n${close}`) - utf8Length(tail));
+  const lt = head.lastIndexOf("<");
+  if (lt >= 0 && head.indexOf(">", lt) < 0) {
+    const frag = head.slice(lt);
+    if ((open.startsWith(frag) || close.startsWith(frag) || frag.startsWith(open))) head = head.slice(0, lt);
+  }
+  const lastOpen = head.lastIndexOf(open);
+  const lastClose = head.lastIndexOf(close);
+  if (lastOpen > lastClose) head += `\n${close}`;
+  return head + tail;
 }
 
 function appendEvent(rec, ev) {
@@ -1411,9 +1546,11 @@ export async function evaluateAutoFix(s, ctx, mako, opts = {}) {
     try {
       const shouldPersist = rec.configured || (rec.enabled && !(rec.autoEnabled && !rec.authorVerified));
       if (JSON.stringify(rec) !== before && shouldPersist) {
+        rec.sharedAt = Date.now();
         await persist(rec, mako);
         await propagateToSiblings(rec, mako);
       }
+      await flushStaleRequests(mako);
       await syncBackgroundIndex(mako);
       await syncSessionSubscription(mako);
     } finally {
@@ -1479,20 +1616,53 @@ function siblingRecords(rec) {
   return out;
 }
 
-// syncFromSiblings pulls handled CI keys, comments, and in-flight state from
-// any other loaded record targeting the same canonical repository root and PR
-// (for example, when both the repository root and a subdirectory are open).
+// copyShared copies what sibling records of one pull request share, the
+// counts that bound automatic fixes above all, so that two folders of one
+// repository do not each get maxAttempts and MAX_AUTO_RUNS: exactly, so that
+// a start taken back (rollback) is taken back in every sibling too.
+function copyShared(from, to) {
+  to.attempts = from.attempts;
+  to.autoRuns = from.autoRuns;
+  to.lastHandledCiKey = from.lastHandledCiKey;
+  to.handledCommentKeys = Array.isArray(from.handledCommentKeys)
+    ? from.handledCommentKeys.slice(-MAX_HANDLED_COMMENTS)
+    : [];
+  to.hold = from.hold;
+  to.pauseReason = from.pauseReason;
+  to.forgeErrors = from.forgeErrors;
+  to.dispatchErrors = from.dispatchErrors;
+  to.nextCheckAt = from.nextCheckAt;
+  // The cooldown runs from the last dispatch of any sibling; Reset waives it.
+  to.lastDispatchAt = from.lastDispatchAt;
+  to.sharedAt = from.sharedAt;
+}
+
+// syncFromSiblings pulls the shared state, and in-flight state, from any
+// other loaded record targeting the same canonical repository root and PR
+// (for example, when both the repository root and a subdirectory are open):
+// the newest (sharedAt) wins. Records of older versions, with no sharedAt,
+// merge their handled keys.
 function syncFromSiblings(rec) {
-  for (const sib of siblingRecords(rec)) {
-    if (sib.lastHandledCiKey && !rec.lastHandledCiKey) {
-      rec.lastHandledCiKey = sib.lastHandledCiKey;
-    } else if (sib.lastHandledCiKey && sib.lastDispatchAt > rec.lastDispatchAt) {
-      rec.lastHandledCiKey = sib.lastHandledCiKey;
-    }
-    if (Array.isArray(sib.handledCommentKeys) && sib.handledCommentKeys.length > 0) {
-      const merged = new Set(rec.handledCommentKeys || []);
-      for (const k of sib.handledCommentKeys) merged.add(k);
-      rec.handledCommentKeys = [...merged].slice(-MAX_HANDLED_COMMENTS);
+  const sibs = siblingRecords(rec);
+  let newest = null;
+  for (const sib of sibs) {
+    if ((Number(sib.sharedAt) || 0) > (Number((newest || rec).sharedAt) || 0)) newest = sib;
+  }
+  if (newest) copyShared(newest, rec);
+  for (const sib of sibs) {
+    if (!newest && !sib.sharedAt && !rec.sharedAt) {
+      if (sib.lastHandledCiKey && !rec.lastHandledCiKey) {
+        rec.lastHandledCiKey = sib.lastHandledCiKey;
+      } else if (sib.lastHandledCiKey && sib.lastDispatchAt > rec.lastDispatchAt) {
+        rec.lastHandledCiKey = sib.lastHandledCiKey;
+      }
+      if (Array.isArray(sib.handledCommentKeys) && sib.handledCommentKeys.length > 0) {
+        const merged = new Set(rec.handledCommentKeys || []);
+        for (const k of sib.handledCommentKeys) merged.add(k);
+        rec.handledCommentKeys = [...merged].slice(-MAX_HANDLED_COMMENTS);
+      }
+      rec.attempts = Math.max(rec.attempts || 0, sib.attempts || 0);
+      rec.autoRuns = Math.max(rec.autoRuns || 0, sib.autoRuns || 0);
     }
     if ((sib.inFlight || sib.pendingRequestId) && !rec.inFlight && !rec.pendingRequestId) {
       rec.inFlight = sib.inFlight;
@@ -1501,33 +1671,33 @@ function syncFromSiblings(rec) {
       rec.activeSessionName = sib.activeSessionName;
       rec.pendingRequestId = sib.pendingRequestId;
       rec.asked = sib.asked;
-      rec.lastDispatchAt = Math.max(rec.lastDispatchAt || 0, sib.lastDispatchAt || 0);
+      if (!newest) rec.lastDispatchAt = Math.max(rec.lastDispatchAt || 0, sib.lastDispatchAt || 0);
     }
   }
 }
 
+// propagateToSiblings pushes what an evaluation changed to the sibling
+// records. It never turns a sibling off: Fix now on a panel where Auto-fix
+// is off must not turn off the Auto-fix another panel turned on (the user's
+// own Off goes through saveAutoFixState). A closed pull request closes all.
 async function propagateToSiblings(rec, mako) {
   for (const sib of siblingRecords(rec)) {
     const before = JSON.stringify(sib);
-    sib.lastHandledCiKey = rec.lastHandledCiKey;
-    const merged = new Set(sib.handledCommentKeys || []);
-    for (const k of rec.handledCommentKeys || []) merged.add(k);
-    sib.handledCommentKeys = [...merged].slice(-MAX_HANDLED_COMMENTS);
+    copyShared(rec, sib);
     sib.inFlight = rec.inFlight;
     sib.sawBusy = rec.sawBusy;
     sib.activeSessionId = rec.activeSessionId;
     sib.activeSessionName = rec.activeSessionName;
     sib.pendingRequestId = rec.pendingRequestId;
     sib.asked = rec.asked;
-    sib.hold = rec.hold;
-    sib.lastDispatchAt = Math.max(sib.lastDispatchAt || 0, rec.lastDispatchAt || 0);
     sib.lastCheckAt = Math.max(sib.lastCheckAt || 0, rec.lastCheckAt || 0);
     if (rec.phase === "closed") {
-      closeRecord(sib, rec.lastSummary === "PR merged" ? "MERGED" : "CLOSED");
-    } else if (!rec.enabled && rec.configured) {
-      disableAutoFix(sib);
-    } else if (rec.inFlight && sib.enabled) {
-      setPhase(sib, rec.pendingRequestId ? (rec.asked ? "asking" : "starting") : "fixing");
+      if (sib.phase !== "closed") closeRecord(sib, rec.lastSummary === "PR merged" ? "MERGED" : "CLOSED");
+    } else if (sib.enabled && rec.phase !== "off") {
+      sib.phase = rec.phase;
+      sib.lastError = rec.lastError;
+    } else if (sib.enabled) {
+      setPhase(sib, sib.inFlight ? (sib.pendingRequestId ? (sib.asked ? "asking" : "starting") : "fixing") : idlePhase(sib, null));
     }
     if (JSON.stringify(sib) !== before) {
       await persist(sib, mako);
@@ -1650,6 +1820,17 @@ async function evaluate(rec, s, ctx, mako, opts = {}) {
   const viewer = String((detail && detail.viewer) || "").trim();
   const confirmedExternal = isExternalOrNonAuthorPr(prInfo, viewer, { requireViewer: false });
   const externalOrNonAuthor = isExternalOrNonAuthorPr(prInfo, viewer);
+  if (viewer) {
+    rec.viewerMisses = 0;
+    rec.viewerRetryAt = 0;
+    rec.viewerMissAt = 0;
+  }
+  // viewerBackoff is how long to wait after a read that could not tell who
+  // the user is, before reading the pull request again.
+  const viewerBackoff = () => {
+    rec.viewerMisses = (Number(rec.viewerMisses) || 0) + 1;
+    return forgeBackoffMs(rec.viewerMisses, "", backoffBaseMs);
+  };
   if (!manual && externalOrNonAuthor) {
     if (rec.autoEnabled) {
       if (confirmedExternal) {
@@ -1658,19 +1839,33 @@ async function evaluate(rec, s, ctx, mako, opts = {}) {
         appendEvent(rec, { kind: "skipped", summary: rec.lastSummary, ok: true });
         return { dispatched: false, reason: "external_pr", summary: rec.lastSummary };
       }
+      if (rec.authorVerified) {
+        // Authorship was confirmed before: an unknown viewer now is the
+        // forge's hiccup, not a reason to start over. Nothing the user or
+        // Auto-fix decided (on, attempts, runs, hold, handled comments) is
+        // taken back; the pull request is read again after a backoff.
+        rec.nextCheckAt = now + viewerBackoff();
+        return { dispatched: false, reason: "viewer_unknown", summary: "forge viewer unknown" };
+      }
       // Transient unknown viewer (without confirmed fork or untrusted
       // association): leave dispatch and background.json unarmed without
       // marking configured = true so autofix_default can re-arm once identity
-      // recovers.
+      // recovers, after viewerRetryAt, so that reloads do not read the pull
+      // request each time meanwhile.
       rec.enabled = false;
       rec.autoEnabled = false;
       rec.authorVerified = false;
       rec.configured = false;
       rec.lastCheckAt = 0;
+      rec.viewerRetryAt = now + viewerBackoff();
+      rec.viewerMissAt = Date.now();
       setPhase(rec, "off");
       return { dispatched: false, reason: "viewer_unknown", summary: "forge viewer unknown" };
     }
     if (background) {
+      // Unattended runs need the user's own pull request: one the forge
+      // could not tell about is read again after a backoff.
+      if (!viewer && !confirmedExternal) rec.nextCheckAt = now + viewerBackoff();
       return { dispatched: false, reason: "external_pr", summary: "external or non-author PR" };
     }
   } else if (!externalOrNonAuthor && rec.autoEnabled && !rec.authorVerified) {
@@ -1711,6 +1906,7 @@ async function evaluate(rec, s, ctx, mako, opts = {}) {
   const wantReviews = targetComments.length > 0;
 
   if (!wantCi && !wantReviews) {
+    rec.dispatchErrors = 0;
     setPhase(rec, idlePhase(rec, { pendingCi, failed: failedChecks.length > 0 && ciKey !== rec.lastHandledCiKey }));
     return { dispatched: false, reason: pendingCi ? "ci_pending" : (runsCapped ? "paused" : "nothing_to_fix") };
   }
@@ -1800,6 +1996,8 @@ async function evaluate(rec, s, ctx, mako, opts = {}) {
     rec.lastError = "";
     rec.inFlight = true;
     rec.sawBusy = false;
+    rec.dispatchErrors = 0;
+    rec.nextCheckAt = 0;
   };
 
   const wantLocalBranch = (s.status && s.status.branch) || expectedLocalBranch(rec);
@@ -1833,6 +2031,16 @@ async function evaluate(rec, s, ctx, mako, opts = {}) {
     }
   }
 
+  // A session that does not say its branch is sent to only once the
+  // folder's checkout is seen on the branch expected: the background checked
+  // it above; a panel's load or Fix now checks it here.
+  if (pick.session && wantLocalBranch && !pick.session.branch && (!background || manual)) {
+    const live = await checkLiveBackgroundBranch(rec, mako, wantLocalBranch);
+    if (!live.ok) {
+      return { dispatched: false, reason: live.reason, summary: live.summary, error: live.error };
+    }
+  }
+
   if (pick.session) {
     try {
       await mako.messages.sendMessage({
@@ -1852,10 +2060,7 @@ async function evaluate(rec, s, ctx, mako, opts = {}) {
       return { dispatched: true, mode: "session", sessionId: pick.session.id, summary };
     } catch (err) {
       if (!canStartInstead(err)) {
-        setPhase(rec, "error");
-        rec.lastError = errMsg(err);
-        appendEvent(rec, { kind: "error", summary: rec.lastError, ok: false });
-        return { dispatched: false, reason: "send_failed", error: rec.lastError };
+        return dispatchFailed(rec, "send_failed", errMsg(err), backoffBaseMs);
       }
       // That session is gone or takes no messages: start an agent instead.
     }
@@ -1863,10 +2068,7 @@ async function evaluate(rec, s, ctx, mako, opts = {}) {
 
   const chosen = selectFallbackAgent(await listAvailableAgents(mako), rec.preferredAgent);
   if (!chosen) {
-    setPhase(rec, "error");
-    rec.lastError = "No agent on this node can run Auto-fix.";
-    appendEvent(rec, { kind: "error", summary: rec.lastError, ok: false });
-    return { dispatched: false, reason: "no_agent", error: rec.lastError };
+    return dispatchFailed(rec, "no_agent", "No agent on this node can run Auto-fix.", backoffBaseMs);
   }
   try {
     const res = await mako.messages.startAgent({
@@ -1897,11 +2099,59 @@ async function evaluate(rec, s, ctx, mako, opts = {}) {
     rec.inFlight = false;
     rec.pendingRequestId = "";
     rec.asked = false;
-    setPhase(rec, "error");
-    rec.lastError = errMsg(err);
-    appendEvent(rec, { kind: "error", summary: rec.lastError, ok: false });
-    return { dispatched: false, reason: "start_failed", error: rec.lastError };
+    return dispatchFailed(rec, "start_failed", errMsg(err), backoffBaseMs);
   }
+}
+
+// isPermanentDispatchError says a send or start failed for a reason that
+// does not pass by itself (no agent or project, a refused YOLO session, a
+// prompt the host takes no such): retrying it only spends quota.
+export function isPermanentDispatchError(msg) {
+  const m = String(msg || "").toLowerCase();
+  return m.includes("starts no agents")
+    || m.includes("takes no messages from plugins")
+    || m.includes("knows no project")
+    || m.includes("no agent on this node")
+    || m.includes("refusing to send")
+    || m.includes("refuses yolo")
+    || m.includes("not allowed to message")
+    || m.includes("is invalid")
+    || m.includes("a prompt is text")
+    || m.includes("a message is text")
+    || m.includes("a name is at most")
+    || m.includes("name the agent");
+}
+
+// isDispatchCapError says a send or start hit a host limit that lifts with
+// time: the agents the plugin runs, starts in the hour, messages in the
+// minute, or an ask that waits for the user.
+export function isDispatchCapError(msg) {
+  const m = String(msg || "").toLowerCase();
+  return m.includes("stop one first")
+    || m.includes("its most")
+    || m.includes("messages a minute")
+    || m.includes("waits for the user");
+}
+
+// dispatchFailed records a send or start that failed. A permanent failure
+// holds automatic fixes until the user resets, turns Auto-fix on, or fixes
+// now; any other backs off exponentially (longer for a host limit), so that
+// no poll retries it at once. Fix now and Reset retry at once either way.
+function dispatchFailed(rec, reason, msg, backoffBaseMs) {
+  const now = Date.now();
+  rec.dispatchErrors = (Number(rec.dispatchErrors) || 0) + 1;
+  setPhase(rec, "error");
+  rec.lastError = msg;
+  const permanent = reason === "no_agent" || isPermanentDispatchError(msg);
+  if (permanent) {
+    rec.hold = true;
+  } else {
+    let wait = forgeBackoffMs(rec.dispatchErrors, msg, backoffBaseMs);
+    if (isDispatchCapError(msg)) wait = Math.max(wait, Math.min(backoffBaseMs * 4, MAX_FORGE_BACKOFF_MS));
+    rec.nextCheckAt = now + wait;
+  }
+  appendEvent(rec, { kind: "error", summary: msg, ok: false });
+  return { dispatched: false, reason, error: msg, held: permanent };
 }
 
 function mergeKeys(keys, comments) {
@@ -2118,6 +2368,7 @@ export async function runBackgroundTick(mako, ev = {}) {
     }
     await saveBgCursor(mako, lastEvaluatedKey);
   }
+  await flushStaleRequests(mako);
   await syncBackgroundIndex(mako);
   await syncSessionSubscription(mako);
 }
@@ -2179,9 +2430,11 @@ export function createAutoFixEventHandlers(mako) {
       last.sessionId = sess.id;
       last.sessionName = rec.activeSessionName;
     }
+    rec.sharedAt = Date.now();
     await persist(rec, mako);
     await hydrateBackgroundRecords(mako);
     for (const sib of siblingRecords(rec)) {
+      copyShared(rec, sib);
       sib.pendingRequestId = "";
       sib.asked = false;
       sib.undo = null;
@@ -2206,11 +2459,13 @@ export function createAutoFixEventHandlers(mako) {
     const { key, rec } = found;
     const why = (ev && ev.error) || "The Auto-fix agent did not start.";
     rollback(rec, why);
+    rec.sharedAt = Date.now();
     await persist(rec, mako);
     await hydrateBackgroundRecords(mako);
     for (const sib of siblingRecords(rec)) {
-      sib.lastHandledCiKey = rec.lastHandledCiKey;
-      sib.handledCommentKeys = Array.isArray(rec.handledCommentKeys) ? rec.handledCommentKeys.slice() : [];
+      // Exactly what the rollback restored, not a union with what the
+      // refused start had marked handled.
+      copyShared(rec, sib);
       sib.pendingRequestId = "";
       sib.asked = false;
       sib.undo = null;
