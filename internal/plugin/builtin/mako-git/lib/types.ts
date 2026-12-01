@@ -1,0 +1,507 @@
+// Shared TypeScript types for the bundled mako-git source control plugin.
+// Imported with `import type` (erased by qngg/typescript at runtime) and
+// checked by TypeScript 7 (exits) in `go test ./internal/plugin/builtin/...`.
+
+import type {
+  AgentProfile,
+  DagRow,
+  ForgeBranchPullRequest,
+  ForgeCheckEntry,
+  ForgeCommentEntry,
+  ForgeDoneEvent,
+  ForgeItemEntry,
+  ForgeServiceBranchStatusResponse,
+  ForgeServiceDiffRequest,
+  ForgeServiceDiffResponse,
+  ForgeServiceFailedLogsRequest,
+  ForgeServiceFailedLogsResponse,
+  ForgeServiceListRequest,
+  ForgeServiceListResponse,
+  ForgeServicePullRequestDetailRequest,
+  ForgeServicePullRequestDetailResponse,
+  ForgeServiceRunRequest,
+  ForgeServiceRunResponse,
+  ForgeServiceViewRequest,
+  ForgeServiceViewResponse,
+  ForgeStepEntry,
+  GitCommitEntry,
+  GitDoneEvent,
+  GitFileEntry,
+  GitServiceHistoryRequest,
+  GitServiceHistoryResponse,
+  GitServiceRunRequest,
+  GitServiceRunResponse,
+  GitServiceShowCommitRequest,
+  GitServiceShowCommitResponse,
+  GitServiceStatusRequest,
+  GitServiceStatusResponse,
+  GitStashEntry,
+  GitTarget,
+  GitWorktreeInfo,
+  Mako,
+  ScopeContext,
+  Session,
+  SessionEvent,
+  TickEvent,
+  Tone,
+  Ui,
+  UiBadge,
+  UiNode,
+  Variant,
+} from "@mako/plugin";
+
+export type {
+  AgentProfile,
+  DagRow,
+  ForgeBranchPullRequest,
+  ForgeCheckEntry,
+  ForgeCommentEntry,
+  ForgeDoneEvent,
+  ForgeItemEntry,
+  ForgeServiceBranchStatusResponse,
+  ForgeServiceDiffRequest,
+  ForgeServiceDiffResponse,
+  ForgeServiceFailedLogsRequest,
+  ForgeServiceFailedLogsResponse,
+  ForgeServiceListRequest,
+  ForgeServiceListResponse,
+  ForgeServicePullRequestDetailRequest,
+  ForgeServicePullRequestDetailResponse,
+  ForgeServiceRunRequest,
+  ForgeServiceRunResponse,
+  ForgeServiceViewRequest,
+  ForgeServiceViewResponse,
+  ForgeStepEntry,
+  GitCommitEntry,
+  GitDoneEvent,
+  GitFileEntry,
+  GitServiceHistoryRequest,
+  GitServiceHistoryResponse,
+  GitServiceRunRequest,
+  GitServiceRunResponse,
+  GitServiceShowCommitRequest,
+  GitServiceShowCommitResponse,
+  GitServiceStatusRequest,
+  GitServiceStatusResponse,
+  GitStashEntry,
+  GitTarget,
+  GitWorktreeInfo,
+  Mako,
+  ScopeContext,
+  Session,
+  SessionEvent,
+  TickEvent,
+  Tone,
+  Ui,
+  UiBadge,
+  UiNode,
+  Variant,
+};
+
+export type GitFile = GitFileEntry;
+export type GitCommit = GitCommitEntry;
+export type GitStash = GitStashEntry;
+export type ForgeItem = ForgeItemEntry;
+export type ForgeComment = ForgeCommentEntry;
+export type ForgeCheck = ForgeCheckEntry;
+export type ForgeStep = ForgeStepEntry;
+export type ForgePR = ForgeBranchPullRequest;
+
+export type Translator = (key: string, params?: Record<string, string | number | boolean>) => string;
+
+export type PanelView = "changes" | "history" | "prs" | "issues" | "actions";
+export type ForgeKind = "pr" | "issue" | "run";
+export type ForgeFilter = "open" | "closed" | "all";
+export type MergeMethod = "merge" | "squash" | "rebase";
+
+export type AutoFixPhase = "off" | "watching" | "asking" | "starting" | "fixing" | "error" | "closed";
+
+export interface AutoFixEvent {
+  at: number;
+  kind: string;
+  summary: string;
+  sessionId?: string;
+  sessionName?: string;
+  ok?: boolean;
+}
+
+export interface AutoFixUndo {
+  lastHandledCiKey: string;
+  handledCommentKeys: string[];
+  attempts: number;
+  autoRuns: number;
+  lastTrigger: string;
+  lastHeadOid: string;
+  lastHint: string;
+  lastDispatchAt: number;
+}
+
+export interface AutoFixRecord {
+  prNumber: number;
+  scopeKey: string;
+  node: string;
+  folder: string;
+  root: string;
+  branch: string;
+  localBranch: string;
+  prHead: string;
+  projectId: string;
+  forge: string;
+  prTitle: string;
+  prAuthor: string;
+  prFork: boolean;
+  prAssociation: string;
+  runId: number;
+  runHead: string;
+  enabled: boolean;
+  autoEnabled: boolean;
+  authorVerified: boolean;
+  configured: boolean;
+  fixCi: boolean;
+  fixReviews: boolean;
+  replyOnGitHub: boolean;
+  anyAuthor: boolean;
+  ownComments: boolean;
+  allowYolo: boolean;
+  maxAttempts: number;
+  preferredAgent: string;
+  instructions: string;
+  phase: AutoFixPhase;
+  pauseReason: string;
+  attempts: number;
+  autoRuns: number;
+  lastTrigger: string;
+  lastHeadOid: string;
+  lastHint: string;
+  lastHandledCiKey: string;
+  handledCommentKeys: string[];
+  baselinePending: boolean;
+  activeSessionId: string;
+  activeSessionName: string;
+  pendingRequestId: string;
+  asked: boolean;
+  undo: AutoFixUndo | null;
+  hold: boolean;
+  inFlight: boolean;
+  sawBusy: boolean;
+  lastDispatchAt: number;
+  lastCheckAt: number;
+  forgeErrors: number;
+  dispatchErrors: number;
+  viewerMisses: number;
+  viewerRetryAt: number;
+  viewerMissAt: number;
+  notRepoStrikes: number;
+  nextCheckAt: number;
+  sharedAt: number;
+  lastBgCheckAt: number;
+  lastBgResult: string;
+  lastBgSummary: string;
+  lastSummary: string;
+  lastError: string;
+  events: AutoFixEvent[];
+}
+
+export interface ForgeBranchState extends ForgeServiceBranchStatusResponse {
+  primaryNumber?: number;
+  prAuthor?: string;
+  prFork?: boolean;
+  prAssociation?: string;
+}
+
+export interface CommitSelectionState {
+  hash: string;
+  info: GitServiceShowCommitResponse | null;
+  loading: boolean;
+  err: string;
+}
+
+export interface AuthRetryInfo {
+  req: Record<string, unknown>;
+  label: string;
+  meta: Record<string, unknown>;
+}
+
+export interface PanelNote {
+  text: string;
+  err: boolean;
+  authRetry: AuthRetryInfo | null;
+}
+
+export interface SectionOpenState {
+  changes: boolean;
+  stashes: boolean;
+  branches: boolean;
+  history: boolean;
+}
+
+export interface BranchPageState {
+  local: number;
+  remote: number;
+}
+
+export interface PendingJobMeta {
+  op?: string;
+  label?: string;
+  clearCommit?: boolean;
+  rebase?: boolean;
+  checkout?: boolean;
+  kind?: ForgeKind;
+  number?: number;
+  path?: string;
+  seq?: number;
+  viewed?: boolean;
+  [key: string]: unknown;
+}
+
+export interface ForgeListEntry {
+  items: ForgeItem[];
+  forge: string;
+  ops: string[];
+  filter: ForgeFilter | "";
+  at: number;
+  err: string;
+  loading?: boolean;
+}
+
+export interface ForgeItemState {
+  kind: ForgeKind;
+  number: number;
+  detail: ForgeServiceViewResponse | null;
+  err: string;
+  at: number;
+  loading?: boolean;
+  prHead?: string;
+}
+
+export interface KeptForgeItem {
+  kind: ForgeKind;
+  number: number;
+  detail: ForgeServiceViewResponse;
+  at: number;
+}
+
+export interface ViewedMark {
+  val: boolean;
+  seq: number;
+  doneAt: number;
+}
+
+export interface ViewedState {
+  pr: number;
+  marks: Record<string, ViewedMark>;
+  seq: number;
+}
+
+export interface StackPrsCache {
+  items: ForgeItem[];
+  at: number;
+  full: boolean;
+}
+
+export interface ReviewGuideSection {
+  title: string;
+  explain: string;
+  focus: string;
+  files: string[];
+}
+
+export interface ReviewGuideData {
+  summary: string;
+  sections: ReviewGuideSection[];
+}
+
+export interface ReviewGuideState {
+  pr: number;
+  head: string;
+  status: "pending" | "ready" | "error";
+  requestId: string;
+  asked: boolean;
+  guide: ReviewGuideData | null;
+  err: string;
+  at: number;
+}
+
+export interface StackInfo {
+  prs: ForgeItem[];
+  base: string;
+  index: number;
+  truncated: boolean;
+}
+
+export interface DirGroup {
+  dir: string;
+  files: GitFile[];
+  added: number;
+  removed: number;
+  cut?: boolean;
+}
+
+export interface TreeItem {
+  key: string;
+  name: string;
+  dir: boolean;
+  file: GitFile | null;
+  children: TreeItem[];
+  count: number;
+  added: number;
+  removed: number;
+}
+
+export interface AgentOption {
+  value: string;
+  label: string;
+}
+
+// Discriminated union for panel dialogs.
+// Note: AuthDialog intentionally omits any `password` field so credentials are
+// never stored in block state, serialized on sleep(), or echoed in UiNode.Value.
+export interface AutoFixDialog {
+  kind: "autofix";
+  prNumber: number;
+  enabled: boolean;
+  defaultEnabled: boolean;
+  fixCi: boolean;
+  fixReviews: boolean;
+  replyOnGitHub: boolean;
+  anyAuthor: boolean;
+  ownComments: boolean;
+  allowYolo: boolean;
+  maxAttempts: number;
+  preferredAgent: string;
+  instructions: string;
+  agentOptions: AgentOption[];
+  err?: string;
+}
+
+export interface PullRequestDialog {
+  kind: "pr";
+  title: string;
+  body: string;
+  base: string;
+  draft: boolean;
+  err?: string;
+}
+
+export interface MergeDialog {
+  kind: "merge";
+  stack: boolean;
+  number: number;
+  numbers: number[];
+  heads: string[];
+  base: string;
+  method: MergeMethod;
+  err?: string;
+}
+
+export interface ConfirmDialog {
+  kind: "confirm";
+  op: string;
+  forge?: boolean;
+  paths?: string[];
+  branch?: string;
+  branches?: string[];
+  stash?: number;
+  commit?: string;
+  force?: boolean;
+  worktree?: boolean;
+  number?: number;
+  base?: string;
+  variant?: Variant;
+  titleKey: string;
+  titleParams?: Record<string, string | number | boolean>;
+  bodyKey: string;
+  bodyParams?: Record<string, string | number | boolean>;
+  actionKey: string;
+  busyKey: string;
+  err?: string;
+}
+
+export interface AuthDialog {
+  kind: "auth";
+  username: string;
+  save: boolean;
+  retry?: AuthRetryInfo | null;
+  err?: string;
+}
+
+export interface BranchDialog {
+  kind: "branch";
+  commit?: string;
+  value: string;
+  err?: string;
+}
+
+export interface StashDialog {
+  kind: "stash";
+  value: string;
+  err?: string;
+}
+
+export interface TagDialog {
+  kind: "tag";
+  commit: string;
+  value: string;
+  err?: string;
+}
+
+export type PanelDialog =
+  | AutoFixDialog
+  | PullRequestDialog
+  | MergeDialog
+  | ConfirmDialog
+  | AuthDialog
+  | BranchDialog
+  | StashDialog
+  | TagDialog;
+
+export interface PanelState {
+  status: GitServiceStatusResponse | null;
+  statusErr: string;
+  root: string;
+  base: string;
+  history: GitServiceHistoryResponse | null;
+  fingerprint: string;
+  historyErr: string;
+  forge: ForgeBranchState | null;
+  forgeErr: string;
+  forgeKey: string;
+  forgeBranch: string;
+  forgeAt: number;
+  forgeForce: boolean;
+  prPick: number;
+  prsOpen: boolean;
+  autofix: AutoFixRecord | null;
+  commit: CommitSelectionState;
+  skip: Record<string, boolean>;
+  message: string;
+  amend: boolean;
+  busy: string;
+  note: PanelNote;
+  open: SectionOpenState;
+  allChanges: boolean;
+  changesPage: number;
+  branchPage: BranchPageState;
+  dialog: PanelDialog | null;
+  jobs: Record<string, PendingJobMeta>;
+  locale: string;
+  scopeKey: string;
+  view: PanelView;
+  forgeName: string;
+  forgeChecked: boolean;
+  lists: Partial<Record<ForgeKind, ForgeListEntry>>;
+  filters: { pr: ForgeFilter; issue: ForgeFilter };
+  listForce: boolean;
+  item: ForgeItemState | null;
+  itemForce: boolean;
+  comment: string;
+  // Lazily attached in-memory caches/state (some wrapped with unsaved()).
+  keptItems?: KeptForgeItem[];
+  viewed?: ViewedState;
+  stackPrs?: StackPrsCache;
+  guide?: ReviewGuideState | null;
+  reviewTab?: string;
+  watched?: boolean;
+  watchKey?: string;
+  toJSON?: () => Record<string, unknown>;
+}

@@ -38,6 +38,49 @@ export interface PluginEvents {
   agentAskFailed?(event: SessionEvent): void | Promise<void>;
   /** Fired when CRDT-synced SQLite rows arrive from a trusted peer node. */
   dbSync?(event: DbSyncEvent): void | Promise<void>;
+  /** Fired when an asynchronous mako.git.run operation finishes. */
+  gitDone?(event: GitDoneEvent): void | Promise<void>;
+  /** Fired when an asynchronous mako.forge.run operation finishes. */
+  forgeDone?(event: ForgeDoneEvent): void | Promise<void>;
+  /** Fired on a scheduled background tick for bundled plugins. */
+  tick?(event: TickEvent): void | Promise<void>;
+}
+
+/** Event delivered to on.gitDone when a git.run job completes. */
+export interface GitDoneEvent {
+  readonly job: string;
+  readonly scopeKey: string;
+  readonly op: string;
+  readonly ok: boolean;
+  readonly output: string;
+  readonly error: string;
+}
+
+/** Event delivered to on.forgeDone when a forge.run job completes. */
+export interface ForgeDoneEvent {
+  readonly job: string;
+  readonly scopeKey: string;
+  readonly op: string;
+  readonly number: number;
+  readonly ok: boolean;
+  readonly output: string;
+  readonly error: string;
+}
+
+/** Event delivered to on.tick on scheduled daemon background ticks. */
+export interface TickEvent {
+  readonly intervalMs: number;
+  readonly watched: boolean;
+  readonly embedded: boolean;
+  readonly budgetMs: number;
+  readonly maxPerTick: number;
+  readonly watchedScopes?: readonly string[];
+}
+
+/** Background tick scheduler exposed on mako.background for bundled plugins. */
+export interface BackgroundApi {
+  set(spec: { interval: number; scopes: readonly string[] }): void;
+  clear(): void;
 }
 
 /** Event delivered to on.dbSync when remote peers merge synced SQLite rows. */
@@ -94,10 +137,11 @@ export interface Mako extends Omit<HostApi, "decision" | "agents"> {
   readonly i18n: I18nApi;
   readonly decision: DecisionHelpers;
   readonly agents: AgentsApi & AgentsHelpers;
+  readonly background?: BackgroundApi;
 }
 
 /** Declared scope kind of a plugin block, tool, or setting. */
-export type PluginScope = "global" | "space" | "project" | "session";
+export type PluginScope = "global" | "space" | "project" | "session" | "folder";
 
 /** Scoped storage helper bound to a ScopeContext's scopeKey. */
 export interface ScopedStorageApi {
@@ -143,6 +187,44 @@ export interface ScopedDatafsApi {
   stats(): Promise<DataStatsResponse>;
 }
 
+/** Scoped Git helper bound to a ScopeContext's target folder/scope. */
+export interface ScopedGitApi {
+  status(req?: GitServiceStatusRequest): Promise<GitServiceStatusResponse>;
+  history(req?: GitServiceHistoryRequest): Promise<GitServiceHistoryResponse>;
+  showCommit(req?: string | GitServiceShowCommitRequest): Promise<GitServiceShowCommitResponse>;
+  watch(req?: GitServiceWatchRequest): Promise<GitServiceWatchResponse>;
+  unwatch(req?: GitServiceUnwatchRequest): Promise<GitServiceUnwatchResponse>;
+  run(req?: GitServiceRunRequest): Promise<GitServiceRunResponse>;
+}
+
+/** Scoped Forge helper bound to a ScopeContext's target folder/scope. */
+export interface ScopedForgeApi {
+  branchStatus(req?: string | ForgeServiceBranchStatusRequest): Promise<ForgeServiceBranchStatusResponse>;
+  pullRequestDetail(req?: number | ForgeServicePullRequestDetailRequest): Promise<ForgeServicePullRequestDetailResponse>;
+  failedLogs(req?: number | ForgeServiceFailedLogsRequest): Promise<ForgeServiceFailedLogsResponse>;
+  list(req?: string | ForgeServiceListRequest): Promise<ForgeServiceListResponse>;
+  view(req?: ForgeServiceViewRequest): Promise<ForgeServiceViewResponse>;
+  run(req?: ForgeServiceRunRequest): Promise<ForgeServiceRunResponse>;
+  diff(req?: number | ForgeServiceDiffRequest): Promise<ForgeServiceDiffResponse>;
+}
+
+/** Scoped window intent helpers bound to a ScopeContext's node/folder/scope. */
+export interface ScopedUiApi {
+  openDiff(opts: Record<string, any>): Promise<RunCommandResponse>;
+  openFile(opts: string | Record<string, any>): Promise<RunCommandResponse>;
+  openTab(opts: string | Record<string, any>): Promise<RunCommandResponse>;
+  closeTab(opts?: string | Record<string, any>): Promise<RunCommandResponse>;
+  openSession(opts: string | Record<string, any>): Promise<RunCommandResponse>;
+  copy(text: string): Promise<RunCommandResponse>;
+  openForge(opts: Record<string, any>): Promise<RunCommandResponse>;
+  showRepository(opts: string | Record<string, any>): Promise<RunCommandResponse>;
+  createPullRequest(opts?: Record<string, any>): Promise<RunCommandResponse>;
+  newSession(opts?: Record<string, any>): Promise<RunCommandResponse>;
+  draftMessage(text: string): Promise<RunCommandResponse>;
+  toast(msg: string): Promise<RunCommandResponse>;
+  openUrl(url: string): Promise<RunCommandResponse>;
+}
+
 /** Active workspace scope context passed to block lifecycle hooks and scoped tools. */
 export interface ScopeContext {
   readonly scope: PluginScope;
@@ -154,6 +236,8 @@ export interface ScopeContext {
   readonly sessionId: string;
   readonly node: string;
   readonly folder: string;
+  readonly view: { readonly standalone: boolean };
+  readonly tab: { readonly key: string; readonly params: Readonly<Record<string, any>> } | null;
   readonly roots: readonly string[];
   /** For a folder scope, the project's folders on its node when it has several (revision 58). */
   readonly folders: readonly string[];
@@ -168,6 +252,9 @@ export interface ScopeContext {
   readonly db: ScopedDbApi;
   readonly datafs: ScopedDatafsApi;
   readonly agents: ScopedAgentsApi;
+  readonly git: ScopedGitApi;
+  readonly forge: ScopedForgeApi;
+  readonly ui: ScopedUiApi;
 }
 
 export interface Blocks {
@@ -185,7 +272,7 @@ export interface Blocks {
 
 export interface Commands {
   /** Registers what a command the manifest declares does. */
-  register(id: string, run: (ctx?: ScopeContext) => void | Promise<void>): void;
+  register(id: string, run: (ctx: ScopeContext, arg: string) => void | Promise<void>): void;
 }
 
 export interface Tools {
@@ -211,7 +298,67 @@ export interface Block<S extends object> {
 export type Tone = "" | "muted" | "faint" | "accent" | "success" | "warning" | "danger";
 
 /** Visual style variant token, interpreted by node kind. */
-export type Variant = "" | "primary" | "secondary" | "outline" | "ghost" | "danger" | "soft" | "solid" | "spinner" | "follow" | "badge";
+export type Variant =
+  | ""
+  | "primary"
+  | "secondary"
+  | "outline"
+  | "ghost"
+  | "danger"
+  | "soft"
+  | "solid"
+  | "spinner"
+  | "ring"
+  | "follow"
+  | "badge"
+  | "cards"
+  | "toolbar"
+  | "segmented"
+  | "section"
+  | "dashed"
+  | "context"
+  | "mono"
+  | "caption"
+  | "heading"
+  | "search"
+  | "password"
+  | "pills"
+  | "underline"
+  | "compact"
+  | "striped"
+  | "unified"
+  | "split"
+  | "text"
+  | "rect"
+  | "circle";
+
+/** Checkbox / tree-item tri-state value. */
+export type CheckState = "" | "on" | "off" | "mixed" | boolean;
+
+/** Badge descriptor for tree_item, dag rows, and graph nodes. */
+export type UiBadge = string | { text: string; tone?: Tone; variant?: Variant; icon?: string };
+
+/** Row descriptor for a commit DAG node. */
+export interface DagRow {
+  id: string;
+  parents?: readonly string[];
+  text: string;
+  detail?: string;
+  meta?: string;
+  badges?: readonly UiBadge[];
+  tone?: Tone;
+  strong?: boolean;
+  icon?: string;
+  metaBadges?: readonly UiBadge[];
+}
+
+/** Line descriptor for a diff node. */
+export interface DiffLine {
+  kind?: string;
+  text: string;
+  oldLine?: number;
+  newLine?: number;
+}
 
 /** A message a node sends: its name in on, then arguments, JSON. */
 export type Message = [string, ...any[]];
@@ -244,6 +391,7 @@ export interface NodeOptions {
   value?: string;
   disabled?: boolean;
   onTap?: Message;
+  onDoubleTap?: Message;
   /** Sent with the new value last: toggle/collapsible/tree_item (bool), select/tabs/input/textarea/breadcrumb index/graph node ID (string). */
   onChange?: Message;
   /** Sent with an input's or textarea's text last when Return is pressed. */
@@ -262,11 +410,30 @@ export interface NodeOptions {
   direction?: "vertical" | "horizontal";
   /** Maximum height in px for scroll (0..4000) or graph canvas (120..1200). */
   maxHeight?: number;
+  layout?: string;
+  minimap?: boolean;
   placeholder?: string;
   /** A chart's or graph's caption, said above it and read out with it. */
   caption?: string;
   /** A chart's names of its points/slices, or a table's column headers. */
   labels?: (string | number)[];
+  badges?: readonly UiBadge[];
+  check?: CheckState;
+  onCheck?: Message;
+  contextMenu?: string;
+  contextArg?: string;
+  rows?: readonly DagRow[];
+  min?: number;
+  max?: number;
+  step?: number;
+  diffLines?: readonly DiffLine[];
+  diffFrom?: string;
+  diffTo?: string;
+  language?: string;
+  width?: number;
+  height?: number;
+  pan?: boolean;
+  zoom?: boolean;
 }
 
 /** A series of a chart: at most 200 finite numbers (1..16 non-negative for donut/pie), its colour a token. */
@@ -285,6 +452,16 @@ export interface GraphNode {
   subtitle?: string;
   /** Positive finite weight (> 0); defaults to 1. */
   weight?: number;
+  shape?: string;
+  icon?: string;
+  status?: string;
+  badges?: readonly UiBadge[];
+  x?: number;
+  y?: number;
+  hasPos?: boolean;
+  pinned?: boolean;
+  contextMenu?: string;
+  contextArg?: string;
 }
 
 /** An edge connecting two GraphNodes by id. */
@@ -294,6 +471,9 @@ export interface GraphEdge {
   label?: string;
   tone?: Tone;
   dashed?: boolean;
+  active?: boolean;
+  animated?: boolean;
+  kind?: string;
 }
 
 /** A node of a block's tree; its methods set what NodeOptions do. */
@@ -312,19 +492,39 @@ export interface UiNode {
   checked(on?: boolean): this;
   value(v: string): this;
   disabled(on?: boolean): this;
+  badges(list: readonly UiBadge[]): this;
+  check(state: CheckState): this;
+  onCheck(name: string, ...args: any[]): this;
+  contextMenu(key: string, arg?: string): this;
+  contextArg(arg: string): this;
   onTap(name: string, ...args: any[]): this;
+  onDoubleTap(name: string, ...args: any[]): this;
   onChange(name: string, ...args: any[]): this;
+  layout(mode: string): this;
+  minimap(on?: boolean): this;
   onSubmit(name: string, ...args: any[]): this;
   onLink(name: string, ...args: any[]): this;
   drag(payload: string, group?: string): this;
   onDrop(name: string, ...args: any[]): this;
   dropAccept(...groups: string[]): this;
+  placeholder(p: string): this;
+  language(lang: string): this;
+  min(v: number): this;
+  max(v: number): this;
+  step(v: number): this;
+  diffFrom(s: string): this;
+  diffTo(s: string): this;
+  width(w: number): this;
+  height(h: number): this;
+  pan(on?: boolean): this;
+  zoom(on?: boolean): this;
 }
 
 /** The UI vocabulary: the only nodes a block draws. */
 export interface Ui {
   column(children: UiNode[], opts?: NodeOptions): UiNode;
   row(children: UiNode[], opts?: NodeOptions): UiNode;
+  toolbar(children: UiNode[], opts?: NodeOptions): UiNode;
   stack(children: UiNode[], opts?: NodeOptions): UiNode;
   card(children: UiNode[], opts?: NodeOptions): UiNode;
   scroll(children: UiNode[], opts?: NodeOptions): UiNode;
@@ -338,12 +538,30 @@ export interface Ui {
   tree(items: UiNode[], opts?: NodeOptions): UiNode;
   treeItem(label: string, opts?: NodeOptions): UiNode;
   treeItem(label: string, children: UiNode[], opts?: NodeOptions): UiNode;
+  menu(face: string | { text?: string; icon?: string }, items: UiNode[], opts?: NodeOptions): UiNode;
+  contextMenu(key: string, items: UiNode[], opts?: NodeOptions): UiNode;
+  menuItem(text: string, opts?: NodeOptions): UiNode;
+  checkbox(state: CheckState | null | undefined, label: string, opts?: NodeOptions): UiNode;
+  dialog(title: string, items: UiNode[], opts?: NodeOptions): UiNode;
+  dag(rows: readonly DagRow[], opts?: NodeOptions): UiNode;
+  dag(rows: readonly DagRow[], detail: UiNode[], opts?: NodeOptions): UiNode;
+  diff(lines: readonly DiffLine[], opts?: NodeOptions): UiNode;
+  alert(title: string, opts?: NodeOptions): UiNode;
+  alert(title: string, children: UiNode[], opts?: NodeOptions): UiNode;
+  empty(title: string, opts?: NodeOptions): UiNode;
+  empty(title: string, children: UiNode[], opts?: NodeOptions): UiNode;
+  stat(label: string, value: string | number, opts?: NodeOptions): UiNode;
+  radio(value: string, options: string[], opts?: NodeOptions): UiNode;
+  slider(value: string | number | null | undefined, opts?: NodeOptions): UiNode;
+  kbd(keys: string | string[], opts?: NodeOptions): UiNode;
+  skeleton(opts?: NodeOptions): UiNode;
+  spacer(opts?: NodeOptions): UiNode;
   text(text: string, opts?: NodeOptions): UiNode;
   icon(name: string, opts?: NodeOptions): UiNode;
   pill(text: string, opts?: NodeOptions): UiNode;
   chip(text: string, opts?: NodeOptions): UiNode;
   button(text: string, opts?: NodeOptions): UiNode;
-  list<T>(items: T[], row: (item: T, index: number) => UiNode, opts?: NodeOptions): UiNode;
+  list<T>(items: readonly T[], row: (item: T, index: number) => UiNode, opts?: NodeOptions): UiNode;
   input(value: string, opts?: NodeOptions): UiNode;
   textarea(value: string, opts?: NodeOptions): UiNode;
   toggle(checked: boolean, label: string, opts?: NodeOptions): UiNode;
@@ -356,7 +574,9 @@ export interface Ui {
   progress(opts?: NodeOptions): UiNode;
   divider(opts?: NodeOptions): UiNode;
   /** A line, bar, sparkline, donut or pie chart; up to 4 series (600 points), or 1 series of 1..16 non-negative slices with matching labels for donut/pie. */
-  chart(type: "line" | "bar" | "sparkline" | "donut" | "pie", series: ChartSeries[], opts?: NodeOptions): UiNode;
+  chart(type: "line" | "bar" | "sparkline" | "donut" | "pie" | "area" | "stacked-bar" | "heatmap", series: ChartSeries[], opts?: NodeOptions): UiNode;
+  canvas(commands: readonly Record<string, any>[], opts?: NodeOptions): UiNode;
+  timeline(items: readonly Record<string, any>[], opts?: NodeOptions): UiNode;
   /** A declarative interactive node-edge graph canvas (up to 120 nodes, 400 edges); onChange fires clicked node ID. */
   graph(nodes: GraphNode[], edges: GraphEdge[], opts?: NodeOptions): UiNode;
 }
