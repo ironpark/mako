@@ -7,9 +7,9 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
-	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/textutil"
 )
 
 // An agent that keeps a list of what it means to do, as Claude's TodoWrite
@@ -28,7 +28,7 @@ func planSteps(messages []*protocol.ChatMessage) []any {
 		if json.Unmarshal([]byte(msg.GetText()), &in) != nil {
 			return nil
 		}
-		return agent.List(in, "items")
+		return textutil.List(in, "items")
 	}
 	return nil
 }
@@ -39,7 +39,7 @@ func planStanding(steps []any) (done int, current string) {
 	next := ""
 	for _, it := range steps {
 		step, _ := it.(map[string]any)
-		switch text := agent.Str(step, "text"); agent.Str(step, "status") {
+		switch text := textutil.Str(step, "text"); textutil.Str(step, "status") {
 		case "completed", "done", "skipped":
 			done++
 		case "in_progress":
