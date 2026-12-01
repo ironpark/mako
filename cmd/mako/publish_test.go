@@ -8,7 +8,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/ironpark/mako/internal/plugin"
+	"github.com/ironpark/mako/internal/plugin/manifest"
 	"github.com/ironpark/mako/internal/plugin/pack"
 	"github.com/ironpark/mako/internal/plugin/registry"
 	"github.com/ironpark/mako/internal/protocol"
@@ -60,7 +60,7 @@ func TestInitPluginScaffoldsValidManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := plugin.ParseManifest(b)
+	m, err := manifest.ParseManifest(b)
 	if err != nil {
 		t.Fatalf("scaffolded manifest invalid: %v", err)
 	}

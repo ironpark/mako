@@ -14,9 +14,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/dynamicpb"
 
-	"github.com/ironpark/mako/internal/plugin/apigen"
-	// Ensure mako.plugin.v1 descriptors are registered in protoregistry.GlobalFiles.
-	_ "github.com/ironpark/mako/internal/plugin/hostapi"
+	"github.com/ironpark/mako/internal/plugin/hostapi"
 )
 
 // wasmComponentRuntime runs a WebAssembly Component Model plugin targeting the
@@ -127,7 +125,7 @@ func (w *wasmComponentRuntime) defineHostInterfaces() error {
 
 	// 2. Typed WIT interfaces from mako.plugin.v1 protobuf descriptors (mako.wit).
 	var linkErr error
-	protoregistry.GlobalFiles.RangeFilesByPackage(protoreflect.FullName(apigen.Package), func(fd protoreflect.FileDescriptor) bool {
+	protoregistry.GlobalFiles.RangeFilesByPackage(hostapi.File_mako_plugin_v1_host_proto.Package(), func(fd protoreflect.FileDescriptor) bool {
 		svcs := fd.Services()
 		for i := range svcs.Len() {
 			sd := svcs.Get(i)

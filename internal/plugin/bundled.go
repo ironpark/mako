@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	pluginmanifest "github.com/ironpark/mako/internal/plugin/manifest"
 )
 
 // Bundled plugins ship inside mako itself (Config.Bundled) and may be
@@ -25,7 +27,7 @@ func (m *Manager) loadBundled() {
 		if entries, err := os.ReadDir(m.cfg.BundledDev); err == nil {
 			for _, e := range entries {
 				name := e.Name()
-				if strings.HasPrefix(name, ".") || !pluginID.MatchString(name) {
+				if strings.HasPrefix(name, ".") || !pluginmanifest.ValidIDFormat(name) {
 					continue
 				}
 				if fi, err := os.Lstat(filepath.Join(m.cfg.BundledDev, name)); err == nil && fi.IsDir() {
@@ -40,7 +42,7 @@ func (m *Manager) loadBundled() {
 		if entries, err := fs.ReadDir(m.cfg.Bundled, "."); err == nil {
 			for _, e := range entries {
 				name := e.Name()
-				if !e.IsDir() || strings.HasPrefix(name, ".") || !pluginID.MatchString(name) {
+				if !e.IsDir() || strings.HasPrefix(name, ".") || !pluginmanifest.ValidIDFormat(name) {
 					continue
 				}
 				embeddedIDs[name] = true
@@ -98,7 +100,7 @@ func (m *Manager) scanBundledDev() {
 	}
 	for _, e := range entries {
 		name := e.Name()
-		if strings.HasPrefix(name, ".") || !pluginID.MatchString(name) {
+		if strings.HasPrefix(name, ".") || !pluginmanifest.ValidIDFormat(name) {
 			continue
 		}
 		if fi, err := os.Lstat(filepath.Join(m.cfg.BundledDev, name)); err != nil || !fi.IsDir() {

@@ -15,7 +15,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ironpark/mako/internal/plugin"
+	"github.com/ironpark/mako/internal/plugin/manifest"
 	"github.com/ironpark/mako/internal/plugin/pack"
 	"github.com/ironpark/mako/internal/uiblock"
 )
@@ -138,11 +138,11 @@ func Parse(data []byte, loopback bool) (*Index, error) {
 }
 
 func (e *Entry) check(loopback bool) error {
-	if !plugin.ValidID(e.ID) {
+	if !manifest.ValidID(e.ID) {
 		return fmt.Errorf("%q is not a plugin's ID", short(e.ID))
 	}
 	in := func(err error) error { return fmt.Errorf("%s: %w", e.ID, err) }
-	if !plugin.ValidPublisher(e.Publisher) {
+	if !manifest.ValidPublisher(e.Publisher) {
 		return in(fmt.Errorf("publisher %q is not lowercase letters, digits and hyphens", short(e.Publisher)))
 	}
 	if _, err := pack.ParseKey(e.Key); err != nil {
@@ -169,7 +169,7 @@ func (e *Entry) check(loopback bool) error {
 		if v == nil {
 			return in(errors.New("a version is null"))
 		}
-		if !plugin.ValidVersion(v.Version) || seen[v.Version] {
+		if !manifest.ValidVersion(v.Version) || seen[v.Version] {
 			return in(fmt.Errorf("version %q is not major.minor.patch, or listed twice", short(v.Version)))
 		}
 		seen[v.Version] = true
@@ -188,7 +188,7 @@ func (e *Entry) check(loopback bool) error {
 		if v.Size <= 0 || v.Size > pack.MaxPackageBytes {
 			return in(fmt.Errorf("%s: size %d is not of a package (at most %d MiB)", v.Version, v.Size, pack.MaxPackageBytes>>20))
 		}
-		if err := plugin.CheckPermissions(v.Permissions); err != nil {
+		if err := manifest.CheckPermissions(v.Permissions); err != nil {
 			return in(fmt.Errorf("%s: %w", v.Version, err))
 		}
 	}
@@ -199,9 +199,9 @@ func (b *Block) check() error {
 	switch {
 	case b.ID == "" && b.Key == "":
 		return errors.New("a blocklist entry names an ID or a key")
-	case b.ID != "" && !plugin.ValidID(b.ID):
+	case b.ID != "" && !manifest.ValidID(b.ID):
 		return fmt.Errorf("the blocklist names %q, which is not a plugin's ID", short(b.ID))
-	case b.Version != "" && (b.ID == "" || !plugin.ValidVersion(b.Version)):
+	case b.Version != "" && (b.ID == "" || !manifest.ValidVersion(b.Version)):
 		return fmt.Errorf("the blocklist's version %q is not a version of a plugin it names", short(b.Version))
 	case strings.TrimSpace(b.Reason) == "":
 		return errors.New("a blocklist entry says why")
@@ -226,7 +226,7 @@ func (b *Block) Matches(id, version, key string) bool {
 func (e *Entry) Newest(api int) *Version {
 	var best *Version
 	for _, v := range e.Versions {
-		if v.API == api && (best == nil || plugin.CompareVersions(v.Version, best.Version) > 0) {
+		if v.API == api && (best == nil || manifest.CompareVersions(v.Version, best.Version) > 0) {
 			best = v
 		}
 	}
@@ -249,7 +249,7 @@ func (idx *Index) Find(id string) *Entry {
 func (idx *Index) Marshal(loopback bool) ([]byte, error) {
 	slices.SortFunc(idx.Plugins, func(a, b *Entry) int { return strings.Compare(a.ID, b.ID) })
 	for _, e := range idx.Plugins {
-		slices.SortFunc(e.Versions, func(a, b *Version) int { return plugin.CompareVersions(b.Version, a.Version) })
+		slices.SortFunc(e.Versions, func(a, b *Version) int { return manifest.CompareVersions(b.Version, a.Version) })
 	}
 	b, err := json.MarshalIndent(idx, "", "  ")
 	if err != nil {

@@ -18,7 +18,7 @@ import (
 	"testing"
 )
 
-const manifest = `id = "hello"
+const testManifest = `id = "hello"
 version = "0.1.0"
 publisher = "test"
 api = 1
@@ -32,7 +32,7 @@ title = "Hello"
 
 func testFiles() map[string][]byte {
 	return map[string][]byte{
-		"plugin.toml": []byte(manifest),
+		"plugin.toml": []byte(testManifest),
 		"main.js":     []byte(`export default { activate(m) {} }`),
 		"lib/util.js": []byte(`export const x = 1;`),
 		"README.md":   []byte("# hello\n"),
@@ -199,7 +199,7 @@ func TestHostilePackagesAreRefused(t *testing.T) {
 		{"too many", signed(t, priv, "hello", "0.1.0", many), "more than 256"},
 		{"unsigned", rawZip(t, entry{name: "plugin.toml", data: files["plugin.toml"]}, entry{name: "main.js", data: files["main.js"]}), "not signed"},
 		{"not a zip", []byte("PK\x03\x04 not really"), "not a zip"},
-		{"exec", signed(t, priv, "hello", "0.1.0", with("plugin.toml", []byte(strings.Replace(manifest, `["storage"]`, `["exec"]`, 1)))), "exec is not granted"},
+		{"exec", signed(t, priv, "hello", "0.1.0", with("plugin.toml", []byte(strings.Replace(testManifest, `["storage"]`, `["exec"]`, 1)))), "exec is not granted"},
 		{"other id", signed(t, priv, "other", "0.1.0", files), "signature is for other"},
 		{"no manifest", signed(t, priv, "hello", "0.1.0", map[string][]byte{"main.js": files["main.js"]}), "no plugin.toml"},
 		{"no entry", signed(t, priv, "hello", "0.1.0", map[string][]byte{"plugin.toml": files["plugin.toml"]}), "entry main.js is not in"},

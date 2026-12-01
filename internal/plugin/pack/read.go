@@ -11,7 +11,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/ironpark/mako/internal/plugin"
+	"github.com/ironpark/mako/internal/plugin/manifest"
 )
 
 // Package is a package read and checked: its signature holds for its
@@ -19,7 +19,7 @@ import (
 // signed id and version. Whose key that is, and whether it is the one
 // expected, is the reader's to check.
 type Package struct {
-	Manifest *plugin.Manifest
+	Manifest *manifest.Manifest
 	// Files are the plugin's files by path, the signature's left out.
 	Files map[string][]byte
 	// Key is the publisher key that signed it, and Digest the contents'.
@@ -72,12 +72,12 @@ func Open(data []byte) (*Package, error) {
 
 // checkManifest reads the files' manifest strictly, as a folder's is
 // read, and finds its entry among them.
-func checkManifest(files map[string][]byte) (*plugin.Manifest, error) {
-	data, ok := files[plugin.ManifestName]
+func checkManifest(files map[string][]byte) (*manifest.Manifest, error) {
+	data, ok := files[manifest.ManifestName]
 	if !ok {
-		return nil, fmt.Errorf("the package holds no %s at its root", plugin.ManifestName)
+		return nil, fmt.Errorf("the package holds no %s at its root", manifest.ManifestName)
 	}
-	man, err := plugin.ParseManifest(data)
+	man, err := manifest.ParseManifest(data)
 	if err != nil {
 		return nil, err
 	}

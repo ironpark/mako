@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/ironpark/mako/internal/plugin"
+	"github.com/ironpark/mako/internal/plugin/manifest"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -85,7 +85,7 @@ func CheckURL(raw string, loopback bool) error {
 		return nil
 	case net.ParseIP(host) != nil || strings.HasPrefix(u.Host, "["):
 		return fmt.Errorf("%q names an IP address; a registry and its packages are reached by host name", short(raw))
-	case !plugin.ValidHost(strings.ToLower(host)):
+	case !manifest.ValidHost(strings.ToLower(host)):
 		return fmt.Errorf("%q does not name a host on the internet", short(raw))
 	case u.Port() != "" && u.Port() != "443":
 		return fmt.Errorf("%q names a port; only https's own is reached", short(raw))
