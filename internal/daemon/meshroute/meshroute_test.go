@@ -163,27 +163,27 @@ func TestSessionsFilteringAndAntiSpoofing(t *testing.T) {
 	reports := map[string]PeerReport{
 		"peer-b": {
 			Sessions: []*protocol.SessionInfo{
-				{Id: "b-own", NodeId: "peer-b"},          // valid: direct peer's own session
-				{Id: "d-via-b", NodeId: "node-d"},        // valid: node-d is routed via peer-b
-				{Id: "spoof-a", NodeId: "peer-a"},        // rejected: peer-a is direct, not via peer-b
-				{Id: "spoof-c", NodeId: "node-c"},        // rejected: node-c is routed via peer-a, not peer-b
-				{Id: "stale-ghost", NodeId: "ghost"},     // rejected: no route to ghost
-				{Id: "empty-node", NodeId: ""},           // rejected: empty node ID
-				nil,                                      // rejected safely without panic
+				{Id: "b-own", NodeId: "peer-b"},      // valid: direct peer's own session
+				{Id: "d-via-b", NodeId: "node-d"},    // valid: node-d is routed via peer-b
+				{Id: "spoof-a", NodeId: "peer-a"},    // rejected: peer-a is direct, not via peer-b
+				{Id: "spoof-c", NodeId: "node-c"},    // rejected: node-c is routed via peer-a, not peer-b
+				{Id: "stale-ghost", NodeId: "ghost"}, // rejected: no route to ghost
+				{Id: "empty-node", NodeId: ""},       // rejected: empty node ID
+				nil,                                  // rejected safely without panic
 			},
 		},
 		"peer-a": {
 			Sessions: []*protocol.SessionInfo{
-				{Id: "a-own", NodeId: "peer-a"},          // valid: direct peer's own session
-				{Id: "c-via-a", NodeId: "node-c"},        // valid: node-c is routed via peer-a
-				{Id: "spoof-b", NodeId: "peer-b"},        // rejected: peer-b is direct, not via peer-a
-				{Id: "spoof-d", NodeId: "node-d"},        // rejected: node-d is routed via peer-b
+				{Id: "a-own", NodeId: "peer-a"},   // valid: direct peer's own session
+				{Id: "c-via-a", NodeId: "node-c"}, // valid: node-c is routed via peer-a
+				{Id: "spoof-b", NodeId: "peer-b"}, // rejected: peer-b is direct, not via peer-a
+				{Id: "spoof-d", NodeId: "node-d"}, // rejected: node-d is routed via peer-b
 			},
 		},
 		"untrusted": {
 			Sessions: []*protocol.SessionInfo{
-				{Id: "u-own", NodeId: "untrusted"},       // rejected: untrusted has no route
-				{Id: "u-spoof-a", NodeId: "peer-a"},      // rejected: cannot spoof peer-a
+				{Id: "u-own", NodeId: "untrusted"},  // rejected: untrusted has no route
+				{Id: "u-spoof-a", NodeId: "peer-a"}, // rejected: cannot spoof peer-a
 			},
 		},
 	}
@@ -202,11 +202,11 @@ func TestSessionsFilteringAndAntiSpoofing(t *testing.T) {
 
 func TestReachFiltersSelfAndZeroHops(t *testing.T) {
 	peers := []*protocol.Node{
-		{Id: "node-self", Hops: 1, Via: ""},          // excluded: is self
+		{Id: "node-self", Hops: 1, Via: ""},              // excluded: is self
 		{Id: "loop-via-self", Hops: 2, Via: "node-self"}, // excluded: routed via self
-		{Id: "unreachable", Hops: 0, Via: ""},        // excluded: zero hops
-		{Id: "valid-direct", Hops: 1, Via: ""},       // kept
-		{Id: "valid-via", Hops: 3, Via: "other"},     // kept
+		{Id: "unreachable", Hops: 0, Via: ""},            // excluded: zero hops
+		{Id: "valid-direct", Hops: 1, Via: ""},           // kept
+		{Id: "valid-via", Hops: 3, Via: "other"},         // kept
 	}
 
 	got := Reach(peers, "node-self")
