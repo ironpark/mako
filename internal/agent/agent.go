@@ -119,6 +119,27 @@ type Servers interface {
 	WithServers(l *Launch, servers []Server, dir, session string) (func(), error)
 }
 
+// StdioMCP is an optional capability for Servers drivers that prefer a
+// server's stdio bridge over its HTTP URL and bearer token (for example,
+// when HTTP bearer tokens would be passed in process environment variables).
+type StdioMCP interface {
+	PrefersStdioMCP() bool
+}
+
+// SharedMCPConfig is an optional capability for Servers drivers that store
+// MCP server definitions in a single configuration shared across all sessions
+// rather than per-session files or flags, so secret shims must read the
+// session ID from the agent's process environment.
+type SharedMCPConfig interface {
+	SharesMCPConfig() bool
+}
+
+// SidecarInstaller is an optional capability for drivers whose runtime
+// supervises a managed sidecar process alongside unsandboxed agent sessions.
+type SidecarInstaller interface {
+	EnsureSidecar(env map[string]string, binary string, args []string) error
+}
+
 // MessageDeliverer is an agent that can receive incoming messages natively
 // without typing into its PTY (for example, via agy's agentapi send-message).
 type MessageDeliverer interface {
@@ -367,6 +388,21 @@ type ModelEffortNormalizer interface {
 type YoloFlag interface {
 	WithYolo(l *Launch)
 	YoloFlags() []string
+}
+
+// YoloArgsDetector is an optional capability for StatusLine drivers whose
+// status line does not report bypassPermissions on its own when started with
+// a YOLO CLI flag. HasYoloFlag reports whether args enable YOLO mode.
+type YoloArgsDetector interface {
+	HasYoloFlag(args []string) bool
+}
+
+// SandboxArgCleaner is an optional capability for drivers whose agent enables
+// an inner sandbox that cannot nest inside Mako's workspace sandbox.
+// WithoutOwnSandboxTopLevel rewrites args to disable the agent's own sandbox
+// while preserving approval flags.
+type SandboxArgCleaner interface {
+	WithoutOwnSandboxTopLevel(args []string) []string
 }
 
 // PermissionFlag is an agent whose startup permission mode can be selected

@@ -8,8 +8,6 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agent/agy"
-	"github.com/ironpark/mako/internal/agent/codex"
 	"github.com/ironpark/mako/internal/agents"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
@@ -81,10 +79,10 @@ func (d *Daemon) withContextServers(ctx context.Context, launch *agentspec.Launc
 	hasAgentMCP := d.projectAgents.url != "" || d.projectAgents.socket != ""
 	if hasAgentMCP {
 		builtin, release = d.projectAgents.server(d.ctx, d.hookBinary, session, parent)
-		// Codex passes HTTP bearer tokens via process environment variables
+		// Some drivers pass HTTP bearer tokens via process environment variables
 		// (readable across sessions on macOS via KERN_PROCARGS2). Prefer the
 		// stdio bridge, which reads its token from the session's 0600 file.
-		if _, isCodex := takes.(*codex.Agent); isCodex && builtin.Command != "" {
+		if stdio, ok := takes.(agent.StdioMCP); ok && stdio.PrefersStdioMCP() && builtin.Command != "" {
 			builtin.URL, builtin.BearerToken = "", ""
 		}
 		if d.agentMCPEnabled(launch.ContextServers) {
@@ -94,15 +92,18 @@ func (d *Daemon) withContextServers(ctx context.Context, launch *agentspec.Launc
 			if d.projectAgents.cliSocket != "" {
 				launch.SetEnv("AGENT_MAKO_SOCKET", d.projectAgents.cliSocket)
 			}
-			if _, isAgy := takes.(*agy.Agent); isAgy && launch.Sandbox == "" && d.hookBinary != "" && d.projectAgents.cliSocket != "" {
-				_ = agy.EnsureSidecar(launch.Env, d.hookBinary, []string{agySidecarArg, d.projectAgents.cliSocket})
+			if sidecar, ok := takes.(agent.SidecarInstaller); ok && launch.Sandbox == "" && d.hookBinary != "" && d.projectAgents.cliSocket != "" {
+				_ = sidecar.EnsureSidecar(launch.Env, d.hookBinary, []string{agySidecarArg, d.projectAgents.cliSocket})
 			}
 		}
 	}
-	// agy keeps one configuration for all its sessions: their launchers
-	// take the session from agy's environment rather than from it.
-	_, isAgy := takes.(*agy.Agent)
-	servers = d.withSecretShims(servers, session, !isAgy)
+	// Drivers with a shared MCP configuration file across all sessions have
+	// their launchers take the session from the agent's environment instead.
+	sharedConfig := false
+	if sc, ok := takes.(agent.SharedMCPConfig); ok && sc.SharesMCPConfig() {
+		sharedConfig = true
+	}
+	servers = d.withSecretShims(servers, session, !sharedConfig)
 	if len(servers) == 0 {
 		return release
 	}
@@ -131,7 +132,7 @@ func (d *Daemon) withContextServers(ctx context.Context, launch *agentspec.Launc
 			if d.sessionAgentMCPEnabled(info) {
 				next = append(next, builtin)
 			}
-			next = d.withSecretShims(next, session, !isAgy)
+			next = d.withSecretShims(next, session, !sharedConfig)
 			_, _ = takes.WithServers(&agent.Launch{Command: []string{cmd0}, Env: maps.Clone(launchEnv)}, next, run, session)
 		})
 	}

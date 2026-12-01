@@ -84,6 +84,11 @@ func sidecarFile(env map[string]string) (string, error) {
 	return filepath.Join(home, ".gemini", "config", "sidecars", "mako-bridge", "sidecar.json"), err
 }
 
+// EnsureSidecar implements agent.SidecarInstaller for agy.
+func (*Agent) EnsureSidecar(env map[string]string, binary string, args []string) error {
+	return EnsureSidecar(env, binary, args)
+}
+
 // EnsureSidecar writes Mako's sidecar.json manifest under agy's sidecars
 // directory so Antigravity's sidecar supervisor can run Mako's native
 // message/event bridge alongside agy sessions.
