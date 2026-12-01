@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/workspace"
 	"github.com/ironpark/mako/pkg/fsutil"
 )
@@ -132,8 +132,8 @@ func (d *Daemon) addProjectFromCLI(ctx context.Context, callerCwd, target, name,
 	var absPath, owner, remote string
 	var cloned bool
 
-	if gitstat.IsGitURL(target) {
-		repoName, _, _, err := gitstat.ParseGitURL(target)
+	if gitops.IsGitURL(target) {
+		repoName, _, _, err := gitops.ParseGitURL(target)
 		if err != nil {
 			return agentProjectAddResult{}, err
 		}
@@ -165,7 +165,7 @@ func (d *Daemon) addProjectFromCLI(ctx context.Context, callerCwd, target, name,
 
 		cloneCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer cancel()
-		res, err := gitstat.CloneWithInfo(cloneCtx, target, dest)
+		res, err := gitops.CloneWithInfo(cloneCtx, target, dest)
 		if err != nil {
 			return agentProjectAddResult{}, err
 		}
@@ -189,7 +189,7 @@ func (d *Daemon) addProjectFromCLI(ctx context.Context, callerCwd, target, name,
 			return agentProjectAddResult{}, fmt.Errorf("%s is not a directory", p)
 		}
 		absPath = cleanPath(p)
-		_, _, owner, remote = gitstat.Head(absPath)
+		_, _, owner, remote = gitops.Head(absPath)
 	}
 
 	res, err := d.registerWorkspaceProject(absPath, strings.TrimSpace(name), owner, remote, strings.TrimSpace(spaceRef))

@@ -9,7 +9,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -22,8 +22,8 @@ func TestOpenWaitsForTheWorktree(t *testing.T) {
 	if openTimeout(plain, 10*time.Second) != 10*time.Second || openTimeout(inOne, 10*time.Second) != 10*time.Second {
 		t.Fatal("a session in no new worktree waits longer")
 	}
-	if got := openTimeout(newOne, 10*time.Second); got < gitstat.WorktreeTimeout {
-		t.Fatalf("a new worktree is waited for %v, less than the node's %v", got, gitstat.WorktreeTimeout)
+	if got := openTimeout(newOne, 10*time.Second); got < gitops.WorktreeTimeout {
+		t.Fatalf("a new worktree is waited for %v, less than the node's %v", got, gitops.WorktreeTimeout)
 	}
 }
 

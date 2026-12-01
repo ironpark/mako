@@ -10,7 +10,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -104,7 +104,7 @@ func ParseDiff(text string) map[string]*protocol.Diff {
 			}
 			continue
 		}
-		if len(cur.Lines) >= gitstat.MaxDiffLines {
+		if len(cur.Lines) >= gitops.MaxDiffLines {
 			cur.Truncated = true
 			continue
 		}

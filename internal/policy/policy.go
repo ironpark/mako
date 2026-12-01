@@ -20,7 +20,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/pkg/fsutil"
 )
@@ -280,7 +280,7 @@ func projectDirs(dir string) []string {
 			break
 		}
 	}
-	if repo := gitstat.Repo(dir); repo != "" {
+	if repo := gitops.Repo(dir); repo != "" {
 		dirs = append(dirs, repo)
 	}
 	// Each once, however a link names it.

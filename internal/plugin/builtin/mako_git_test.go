@@ -19,7 +19,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/plugin/builtin"
 	"github.com/ironpark/mako/internal/protocol"
@@ -916,7 +916,7 @@ func TestMakoGitHTTPSAuthDialogAndRetry(t *testing.T) {
 	var (
 		mu       sync.Mutex
 		authed   bool
-		authReq  gitstat.HTTPSAuthRequest
+		authReq  gitops.HTTPSAuthRequest
 		fetchCnt int
 	)
 	fg := &fakeGitScenarioHost{

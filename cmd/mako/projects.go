@@ -16,7 +16,7 @@ import (
 
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/workspace"
 	"github.com/ironpark/mako/pkg/fsutil"
@@ -261,8 +261,8 @@ func addProjectCmd(ctx context.Context, c *client.Client, cfg *config.Config, no
 	var absPath, owner, remote string
 	var cloned bool
 
-	if gitstat.IsGitURL(target) {
-		repoName, parsedOwner, parsedRemote, err := gitstat.ParseGitURL(target)
+	if gitops.IsGitURL(target) {
+		repoName, parsedOwner, parsedRemote, err := gitops.ParseGitURL(target)
 		if err != nil {
 			return err
 		}
@@ -310,7 +310,7 @@ func addProjectCmd(ctx context.Context, c *client.Client, cfg *config.Config, no
 		absPath = cmp.Or(strings.TrimSpace(res.GetOutput()), dest)
 		owner, remote = parsedOwner, parsedRemote
 		if remoteNode == "" {
-			_, _, hOwner, hRemote := gitstat.Head(absPath)
+			_, _, hOwner, hRemote := gitops.Head(absPath)
 			owner = cmp.Or(hOwner, owner)
 			remote = cmp.Or(hRemote, remote)
 		}
@@ -334,7 +334,7 @@ func addProjectCmd(ctx context.Context, c *client.Client, cfg *config.Config, no
 				abs = real
 			}
 			absPath = filepath.Clean(abs)
-			_, _, owner, remote = gitstat.Head(absPath)
+			_, _, owner, remote = gitops.Head(absPath)
 		} else {
 			absPath = p
 		}

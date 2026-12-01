@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/session"
 )
 
@@ -84,8 +84,8 @@ func (d *Daemon) checkpointTurn(ctx context.Context, s *session.Session, seq int
 	}
 	ctx, cancel := context.WithTimeout(ctx, checkpointTimeout)
 	defer cancel()
-	cp := gitstat.Checkpoint{Kind: gitstat.CheckpointTurn, Session: s.ID(), Prompt: gitstat.PromptKey(ev.Prompt)}
-	if _, err := gitstat.CaptureSnapshot(ctx, root, cp); err != nil && !errors.Is(err, gitstat.ErrNoWorkTree) {
+	cp := gitops.Checkpoint{Kind: gitops.CheckpointTurn, Session: s.ID(), Prompt: gitops.PromptKey(ev.Prompt)}
+	if _, err := gitops.CaptureSnapshot(ctx, root, cp); err != nil && !errors.Is(err, gitops.ErrNoWorkTree) {
 		d.log.Warn("checkpoint not captured", "session", s.ID(), "err", err)
 	}
 }
@@ -105,9 +105,9 @@ func (d *Daemon) dropCheckpoints(id, root, repo string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(d.ctx, time.Minute)
 		defer cancel()
-		err := gitstat.DeleteCheckpoints(ctx, target, id)
+		err := gitops.DeleteCheckpoints(ctx, target, id)
 		if err != nil && repo != "" && repo != target {
-			err = gitstat.DeleteCheckpoints(ctx, repo, id)
+			err = gitops.DeleteCheckpoints(ctx, repo, id)
 		}
 		if err != nil {
 			d.log.Debug("checkpoints not dropped", "session", id, "err", err)

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -136,7 +136,7 @@ func TestCustomPortHTTPSForgejoDetectionAndAuth(t *testing.T) {
 	hostClient = srv.Client()
 	t.Cleanup(func() {
 		hostClient = origClient
-		gitstat.ClearHTTPSCredential(srv.URL)
+		gitops.ClearHTTPSCredential(srv.URL)
 	})
 
 	root := t.TempDir()
@@ -149,7 +149,7 @@ func TestCustomPortHTTPSForgejoDetectionAndAuth(t *testing.T) {
 		}
 	}
 
-	if err := gitstat.SetHTTPSCredential(srv.URL, gitstat.HTTPSCredential{Password: wantTok}); err != nil {
+	if err := gitops.SetHTTPSCredential(srv.URL, gitops.HTTPSCredential{Password: wantTok}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -199,7 +199,7 @@ func TestGiteaViewPopulatesAndCachesViewer(t *testing.T) {
 	hostClient = srv.Client()
 	t.Cleanup(func() {
 		hostClient = origClient
-		gitstat.ClearHTTPSCredential(srv.URL)
+		gitops.ClearHTTPSCredential(srv.URL)
 	})
 
 	// 1. Without a token configured, Viewer stays empty and /api/v1/user is not called.
@@ -220,7 +220,7 @@ func TestGiteaViewPopulatesAndCachesViewer(t *testing.T) {
 	}
 
 	// 2. With a token configured, Viewer is populated via /api/v1/user and cached across calls.
-	if err := gitstat.SetHTTPSCredential(srv.URL, gitstat.HTTPSCredential{Password: wantTok}); err != nil {
+	if err := gitops.SetHTTPSCredential(srv.URL, gitops.HTTPSCredential{Password: wantTok}); err != nil {
 		t.Fatal(err)
 	}
 	det1, err := g.view(t.Context(), &protocol.ForgeView{Kind: protocol.ForgePR, Number: 12, NoFiles: true})

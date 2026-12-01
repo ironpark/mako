@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 )
 
 // The node's GitHub login is found where gh keeps it, as gh finds it, so a
@@ -29,7 +29,7 @@ var logins = &keptMap{m: map[string]kept{}}
 
 // githubToken is the node's GitHub login.
 func githubToken(ctx context.Context) (string, error) {
-	if cred, ok := gitstat.GetHTTPSCredential("https://" + githubHost); ok && cred.Password != "" {
+	if cred, ok := gitops.GetHTTPSCredential("https://" + githubHost); ok && cred.Password != "" {
 		return cred.Password, nil
 	}
 	tok := logins.get(githubHost, func() string { return findToken(ctx) }, func(t string) time.Duration {
@@ -49,12 +49,12 @@ func forgetGitHubToken() {
 	logins.mu.Lock()
 	delete(logins.m, githubHost)
 	logins.mu.Unlock()
-	gitstat.ResetGitHubTokenCache()
+	gitops.ResetGitHubTokenCache()
 }
 
 // findToken looks for the login where token says.
 func findToken(ctx context.Context) string {
-	if tok := gitstat.FindGitHubToken(); tok != "" {
+	if tok := gitops.FindGitHubToken(); tok != "" {
 		return tok
 	}
 	return token(ctx, githubHost)

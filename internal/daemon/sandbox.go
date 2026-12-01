@@ -13,7 +13,7 @@ import (
 	"github.com/ironpark/mako/internal/agents"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/homefs"
 	"github.com/ironpark/mako/internal/pathscope"
 	"github.com/ironpark/mako/internal/sandbox"
@@ -432,7 +432,7 @@ func (d *Daemon) folderSandbox(dir string) string {
 		}
 	}
 	addCandidate(dir)
-	if top, repo := gitstat.WorkTree(dir); top != "" || repo != "" {
+	if top, repo := gitops.WorkTree(dir); top != "" || repo != "" {
 		addCandidate(top)
 		addCandidate(repo)
 	}

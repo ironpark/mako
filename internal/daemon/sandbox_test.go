@@ -23,7 +23,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/lifecycle"
 	"github.com/ironpark/mako/internal/pathscope"
 	"github.com/ironpark/mako/internal/protocol"
@@ -1097,7 +1097,7 @@ func TestCrossPRSandboxGuardsWorktreeAndLifecycleHooks(t *testing.T) {
 	t.Cleanup(d.sessions.closeAll)
 
 	// Trust both .mako/worktree.toml and .mako/hooks.toml, and install global hooks.json.
-	if _, err := d.repoTrust.Trust(repo, gitstat.WorktreeConfigFile, repotrust.Hash([]byte(wtToml))); err != nil {
+	if _, err := d.repoTrust.Trust(repo, gitops.WorktreeConfigFile, repotrust.Hash([]byte(wtToml))); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.repoTrust.Trust(repo, lifecycle.ProjectFile, repotrust.Hash([]byte(repoHooksToml))); err != nil {
@@ -1111,12 +1111,12 @@ func TestCrossPRSandboxGuardsWorktreeAndLifecycleHooks(t *testing.T) {
 	writeHooks(t, d.dir, globalHooks...)
 
 	// Create two worktrees: one for a sandboxed session, one for an unsandboxed session.
-	boxedWT, err := gitstat.AddWorktree(t.Context(), repo, gitstat.NewWorktree{Branch: "feat/boxed", Start: "main"})
+	boxedWT, err := gitops.AddWorktree(t.Context(), repo, gitops.NewWorktree{Branch: "feat/boxed", Start: "main"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(boxedWT.Path)) })
-	openWT, err := gitstat.AddWorktree(t.Context(), repo, gitstat.NewWorktree{Branch: "feat/open", Start: "main"})
+	openWT, err := gitops.AddWorktree(t.Context(), repo, gitops.NewWorktree{Branch: "feat/open", Start: "main"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1179,7 +1179,7 @@ func TestCrossPRSandboxGuardsWorktreeAndLifecycleHooks(t *testing.T) {
 	// 3b. A sandboxed session started in a subdirectory of a worktree (with no
 	// Worktree field) and closed via closeSession must also suppress teardown_cmd
 	// when the parent worktree is later removed, and prune its tracked entry.
-	subWT, err := gitstat.AddWorktree(t.Context(), repo, gitstat.NewWorktree{Branch: "feat/boxed-sub", Start: "main"})
+	subWT, err := gitops.AddWorktree(t.Context(), repo, gitops.NewWorktree{Branch: "feat/boxed-sub", Start: "main"})
 	if err != nil {
 		t.Fatal(err)
 	}

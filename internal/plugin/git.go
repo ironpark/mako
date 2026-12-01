@@ -15,7 +15,7 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/plugin/hostapi"
 	"github.com/ironpark/mako/internal/protocol"
 )
@@ -32,7 +32,7 @@ const (
 	// requests, one after another: a restack, a stack_merge. A little more
 	// than the daemon gives it, so that its error, saying what was done,
 	// comes back first.
-	stackRunTimeout = gitstat.StackTimeout + 15*time.Second
+	stackRunTimeout = gitops.StackTimeout + 15*time.Second
 	// maxStackBranches bounds a stack's branches or pull requests.
 	maxStackBranches        = 16
 	maxConcurrentForgeCalls = 4
@@ -605,7 +605,7 @@ func (h *host) GitRun(_ context.Context, req *hostapi.GitServiceRunRequest) (*ho
 		// own HTTPS remote by stripping any caller-supplied URL, and execute
 		// synchronously so callers can validate and immediately retry sync ops
 		// inside the same user gesture.
-		var authReq gitstat.HTTPSAuthRequest
+		var authReq gitops.HTTPSAuthRequest
 		if err := json.Unmarshal([]byte(req.GetMessage()), &authReq); err != nil {
 			return nil, errors.New("invalid HTTPS credential request")
 		}
@@ -633,7 +633,7 @@ func (h *host) GitRun(_ context.Context, req *hostapi.GitServiceRunRequest) (*ho
 	}
 	if op == protocol.GitOpRemoveWT {
 		// The repository's teardown_cmd has time of its own in it.
-		timeout = max(timeout, gitstat.RemoveWorktreeTimeout)
+		timeout = max(timeout, gitops.RemoveWorktreeTimeout)
 	}
 	jobCtx, cancel := context.WithTimeout(h.p.m.ctx, timeout)
 	h.p.pendingMu.Lock()

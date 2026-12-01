@@ -10,7 +10,7 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/repotrust"
 	"github.com/ironpark/mako/internal/transport"
@@ -95,7 +95,7 @@ func (d *Daemon) repoTrustLocal(r *protocol.RepoTrust) (*protocol.RepoTrustInfo,
 }
 
 // trustTarget is the repository a file is of, by its main work tree
-// (gitstat.Repo), and the file's path from the top of the work tree it is
+// (gitops.Repo), and the file's path from the top of the work tree it is
 // in, which top is. What runs a repository's commands reads its command
 // files from its main work tree, for a session in any worktree of it, and
 // checks their trust there. So a file of a linked worktree is taken for
@@ -111,7 +111,7 @@ func trustTarget(path string) (root, rel, top string, err error) {
 	if err != nil {
 		return "", "", "", err
 	}
-	top, root = gitstat.WorkTree(dir)
+	top, root = gitops.WorkTree(dir)
 	if top == "" {
 		return "", "", "", fmt.Errorf("%s is not in a git work tree", path)
 	}
@@ -133,7 +133,7 @@ func mainWorkTreePath(path string) string {
 	if err != nil {
 		return ""
 	}
-	top, root := gitstat.WorkTree(real)
+	top, root := gitops.WorkTree(real)
 	if top == "" || top == root {
 		return ""
 	}

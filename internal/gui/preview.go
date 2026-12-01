@@ -344,7 +344,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				// Files of a few kinds, each with its type's icon.
 				do(func() {
 					r := ggui.Untrack(m.filesRoot)
-					for _, sub := range []string{"internal", "internal/gitstat"} {
+					for _, sub := range []string{"internal", "internal/gitops"} {
 						dir := joinPath(r.Path, sub)
 						m.toggleDir(fileItem{Key: dirKey(r.Node, dir), Node: r.Node, Path: dir, Dir: true})
 					}

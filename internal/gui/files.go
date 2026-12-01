@@ -22,7 +22,7 @@ import (
 	_ "golang.org/x/image/webp"
 
 	"github.com/ironpark/mako/internal/client"
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/gui/svgdraw"
 	"github.com/ironpark/mako/internal/pathscope"
@@ -174,7 +174,7 @@ func nestedWorkTreeRoot(dir, container string) string {
 	if dir == "" || container == "" || sameRealOrClean(dir, container, true) {
 		return ""
 	}
-	wt := gitstat.WorkTreeRoot(dir)
+	wt := gitops.WorkTreeRoot(dir)
 	if wt == "" || sameRealOrClean(wt, container, true) || !pathWithin(wt, container, true) {
 		return ""
 	}

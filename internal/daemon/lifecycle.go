@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agentspec"
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/lifecycle"
 	"github.com/ironpark/mako/internal/repotrust"
 	"github.com/ironpark/mako/internal/session"
@@ -109,7 +109,7 @@ func (d *Daemon) runLifecycle(ctx context.Context, ev lifecycle.Event) {
 	}
 	// As the session's folder is checked out now, worktree or not: the
 	// session's own record has no branch.
-	ev.Branch = gitstat.Branch(ev.Project)
+	ev.Branch = gitops.Branch(ev.Project)
 	hooks, err := lifecycle.LoadGlobal(d.dir)
 	if err != nil {
 		// A file that does not read cleanly runs none of its hooks.
@@ -118,11 +118,11 @@ func (d *Daemon) runLifecycle(ctx context.Context, ev lifecycle.Event) {
 	}
 	// The repository's file is read from its main work tree, for a session
 	// in a folder of it or in another worktree of it too, and trusted there.
-	// gitstat.Repo takes a linked worktree for its repository's only while
+	// gitops.Repo takes a linked worktree for its repository's only while
 	// the repository lists it, both ways: a folder whose .git names a
 	// trusted repository it is no worktree of is a repository of its own,
 	// and runs none of that one's hooks in it.
-	if repo := gitstat.Repo(ev.Project); repo != "" {
+	if repo := gitops.Repo(ev.Project); repo != "" {
 		p, err := lifecycle.LoadProject(repo, d.repoTrust.Trusted)
 		switch {
 		case err != nil:

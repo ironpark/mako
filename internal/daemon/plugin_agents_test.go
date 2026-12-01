@@ -13,7 +13,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/lifecycle"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/plugin/builtin"
@@ -192,7 +192,7 @@ func TestPluginAgentsBackgroundChecksRepoTrustAndSessionSecurity(t *testing.T) {
 
 	// Adding an untrusted .mako/worktree.toml must also block background starts.
 	wtContent := []byte("setup_cmd = \"true\"\n")
-	if err := os.WriteFile(filepath.Join(repo, filepath.FromSlash(gitstat.WorktreeConfigFile)), wtContent, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, filepath.FromSlash(gitops.WorktreeConfigFile)), wtContent, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := a.Start(t.Context(), "mako-git", plugin.AgentStart{

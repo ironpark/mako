@@ -8,7 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/gui/i18n"
 	"github.com/ironpark/mako/internal/protocol"
 )
@@ -153,7 +153,7 @@ func TestRewindPostHandoffUsesPostHandoffTurnPrompt(t *testing.T) {
 	}
 
 	// Checkpoints are ordered newest first.
-	list := []gitstat.CheckpointEntry{
+	list := []gitops.CheckpointEntry{
 		turnCP("cp-post-1", "shared prompt"),
 		turnCP("cp-post-0", "post-handoff first"),
 		turnCP("cp-pre-1", "shared prompt"),
@@ -164,8 +164,8 @@ func TestRewindPostHandoffUsesPostHandoffTurnPrompt(t *testing.T) {
 	if !ok {
 		t.Fatal("userTurnPrompt(0) returned !ok")
 	}
-	if tp0.Key != gitstat.PromptKey("post-handoff first") {
-		t.Fatalf("userTurnPrompt(0).Key = %q, want post-handoff key %q", tp0.Key, gitstat.PromptKey("post-handoff first"))
+	if tp0.Key != gitops.PromptKey("post-handoff first") {
+		t.Fatalf("userTurnPrompt(0).Key = %q, want post-handoff key %q", tp0.Key, gitops.PromptKey("post-handoff first"))
 	}
 	if got := turnCheckpoint(list, tp0); got != "cp-post-0" {
 		t.Fatalf("turnCheckpoint(0) = %q, want cp-post-0", got)
@@ -175,7 +175,7 @@ func TestRewindPostHandoffUsesPostHandoffTurnPrompt(t *testing.T) {
 	if !ok {
 		t.Fatal("userTurnPrompt(1) returned !ok")
 	}
-	if tp1.Key != gitstat.PromptKey("shared prompt") || tp1.Later != 0 {
+	if tp1.Key != gitops.PromptKey("shared prompt") || tp1.Later != 0 {
 		t.Fatalf("userTurnPrompt(1) = %+v, want shared prompt with Later=0", tp1)
 	}
 	if got := turnCheckpoint(list, tp1); got != "cp-post-1" {

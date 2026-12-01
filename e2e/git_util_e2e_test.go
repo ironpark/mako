@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/pkg/fsutil"
 	"github.com/ironpark/mako/pkg/rope"
@@ -63,7 +63,7 @@ func TestGitStatTier1(t *testing.T) {
 		writeFile("a.txt", "line1\nline2-edited\n")
 		writeFile("untracked.txt", "temp\n")
 
-		st, err := gitstat.Status(ctx, root)
+		st, err := gitops.Status(ctx, root)
 		if err != nil {
 			t.Fatalf("Status: %v", err)
 		}
@@ -71,12 +71,12 @@ func TestGitStatTier1(t *testing.T) {
 			t.Fatalf("unexpected Status: branch=%q files=%+v", st.GetBranch(), st.GetFiles())
 		}
 
-		diff, err := gitstat.Diff(root, "a.txt", "")
+		diff, err := gitops.Diff(root, "a.txt", "")
 		if err != nil || len(diff.GetLines()) == 0 {
 			t.Fatalf("Diff: %+v err=%v", diff, err)
 		}
 
-		if _, err := gitstat.Run(ctx, &protocol.GitRun{
+		if _, err := gitops.Run(ctx, &protocol.GitRun{
 			Root:  root,
 			Op:    protocol.GitOpDiscardFiles,
 			Paths: []string{"a.txt", "untracked.txt"},
@@ -101,7 +101,7 @@ func TestGitStatTier1(t *testing.T) {
 		git("add", "base.txt")
 		git("commit", "-qm", "base")
 
-		made, err := gitstat.AddWorktree(ctx, root, gitstat.NewWorktree{Branch: "feat/e2e", Start: "main"})
+		made, err := gitops.AddWorktree(ctx, root, gitops.NewWorktree{Branch: "feat/e2e", Start: "main"})
 		if err != nil {
 			t.Fatalf("AddWorktree: %v", err)
 		}
@@ -118,14 +118,14 @@ func TestGitStatTier1(t *testing.T) {
 		}
 
 		wt := &protocol.Worktree{Repo: repo, Path: wtPath, Branch: "feat/e2e", Base: "main"}
-		if out, err := gitstat.Merge(ctx, wt); err != nil {
+		if out, err := gitops.Merge(ctx, wt); err != nil {
 			t.Fatalf("Merge: %v\n%s", err, out)
 		}
 		got, err := os.ReadFile(filepath.Join(root, "base.txt"))
 		if err != nil || string(got) != "v2\n" {
 			t.Fatalf("merged base.txt = %q, err=%v", string(got), err)
 		}
-		if out, err := gitstat.RemoveWorktree(ctx, wt, gitstat.RemoveWorktreeOptions{}); err != nil {
+		if out, err := gitops.RemoveWorktree(ctx, wt, gitops.RemoveWorktreeOptions{}); err != nil {
 			t.Fatalf("RemoveWorktree: %v\n%s", err, out)
 		}
 		if _, err := os.Stat(wtPath); !os.IsNotExist(err) {
@@ -147,7 +147,7 @@ func TestGitStatTier2DiscardBoundariesB15(t *testing.T) {
 		canceledCtx, cancel := context.WithCancel(context.Background())
 		cancel()
 
-		_, err := gitstat.Run(canceledCtx, &protocol.GitRun{
+		_, err := gitops.Run(canceledCtx, &protocol.GitRun{
 			Root:  root,
 			Op:    protocol.GitOpDiscardFiles,
 			Paths: []string{"tracked.txt"},
@@ -194,7 +194,7 @@ func TestGitStatTier2DiscardBoundariesB15(t *testing.T) {
 		}
 		t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-		_, err = gitstat.Run(context.Background(), &protocol.GitRun{
+		_, err = gitops.Run(context.Background(), &protocol.GitRun{
 			Root:  root,
 			Op:    protocol.GitOpDiscardFiles,
 			Paths: []string{"tracked.txt"},
@@ -223,7 +223,7 @@ func TestGitStatTier2DiscardBoundariesB15(t *testing.T) {
 		}
 		git("add", "staged.txt")
 
-		if _, err := gitstat.Run(context.Background(), &protocol.GitRun{
+		if _, err := gitops.Run(context.Background(), &protocol.GitRun{
 			Root:  root,
 			Op:    protocol.GitOpDiscardFiles,
 			Paths: []string{"staged.txt", "untracked.txt"},
@@ -236,7 +236,7 @@ func TestGitStatTier2DiscardBoundariesB15(t *testing.T) {
 		if _, err := os.Stat(untrackedPath); !os.IsNotExist(err) {
 			t.Fatalf("expected untracked.txt to be removed on unborn HEAD, stat err=%v", err)
 		}
-		st, err := gitstat.Status(context.Background(), root)
+		st, err := gitops.Status(context.Background(), root)
 		if err != nil {
 			t.Fatalf("Status after unborn HEAD discard: %v", err)
 		}

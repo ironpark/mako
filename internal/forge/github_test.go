@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -286,10 +286,10 @@ func TestOrdinaryNamedBranchListPreservedWhenAllPrsUnset(t *testing.T) {
 		})
 	})
 	t.Cleanup(func() { hostClient.Transport = saved })
-	if err := gitstat.SetHTTPSCredential("https://"+githubHost, gitstat.HTTPSCredential{Username: "x-access-token", Password: "tok"}); err != nil {
+	if err := gitops.SetHTTPSCredential("https://"+githubHost, gitops.HTTPSCredential{Username: "x-access-token", Password: "tok"}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { gitstat.ClearHTTPSCredential("https://" + githubHost) })
+	t.Cleanup(func() { gitops.ClearHTTPSCredential("https://" + githubHost) })
 
 	res, err := List(t.Context(), &protocol.ForgeList{
 		Root:   wt,
@@ -353,10 +353,10 @@ func TestPullRefCheckoutCollectsSiblingPRs(t *testing.T) {
 			})
 		})
 		t.Cleanup(func() { hostClient.Transport = saved })
-		if err := gitstat.SetHTTPSCredential("https://"+githubHost, gitstat.HTTPSCredential{Username: "x-access-token", Password: "tok"}); err != nil {
+		if err := gitops.SetHTTPSCredential("https://"+githubHost, gitops.HTTPSCredential{Username: "x-access-token", Password: "tok"}); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { gitstat.ClearHTTPSCredential("https://" + githubHost) })
+		t.Cleanup(func() { gitops.ClearHTTPSCredential("https://" + githubHost) })
 
 		res, err := List(t.Context(), &protocol.ForgeList{Root: wt, Kind: protocol.ForgePR, Current: true, AllPrs: true})
 		if err != nil {
@@ -468,10 +468,10 @@ func TestBranchPRPaginationGitHubAndGitea(t *testing.T) {
 			})
 		})
 		t.Cleanup(func() { hostClient.Transport = saved })
-		if err := gitstat.SetHTTPSCredential("https://"+githubHost, gitstat.HTTPSCredential{Username: "x-access-token", Password: "tok"}); err != nil {
+		if err := gitops.SetHTTPSCredential("https://"+githubHost, gitops.HTTPSCredential{Username: "x-access-token", Password: "tok"}); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { gitstat.ClearHTTPSCredential("https://" + githubHost) })
+		t.Cleanup(func() { gitops.ClearHTTPSCredential("https://" + githubHost) })
 
 		res, err := List(t.Context(), &protocol.ForgeList{Root: wt, Kind: protocol.ForgePR, Current: true, AllPrs: true})
 		if err != nil {

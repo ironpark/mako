@@ -5,7 +5,7 @@ import (
 	"os/exec"
 	"testing"
 
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/protocol"
 )
 
@@ -17,9 +17,9 @@ func TestDaemonGitAuthLocal(t *testing.T) {
 
 	// 1. Explicit URL mode (used before remote-node HTTPS clones).
 	url := "https://git.example.com:3000/team/app.git"
-	t.Cleanup(func() { gitstat.ClearHTTPSCredential(url) })
+	t.Cleanup(func() { gitops.ClearHTTPSCredential(url) })
 
-	payload, err := json.Marshal(gitstat.HTTPSAuthRequest{
+	payload, err := json.Marshal(gitops.HTTPSAuthRequest{
 		URL:      url,
 		Username: "bob",
 		Password: "tok-explicit",
@@ -38,7 +38,7 @@ func TestDaemonGitAuthLocal(t *testing.T) {
 	if res.GetOutput() != "" {
 		t.Fatalf("GitOpAuth output must be empty, got %q", res.GetOutput())
 	}
-	cred, ok := gitstat.GetHTTPSCredential(url)
+	cred, ok := gitops.GetHTTPSCredential(url)
 	if !ok || cred.Username != "bob" || cred.Password != "tok-explicit" {
 		t.Fatalf("cached credential = (%+v, %v), want bob/tok-explicit", cred, ok)
 	}
@@ -53,9 +53,9 @@ func TestDaemonGitAuthLocal(t *testing.T) {
 			t.Fatalf("git %v: %s", args, out)
 		}
 	}
-	t.Cleanup(func() { gitstat.ClearHTTPSCredential("https://code.example.org:8443") })
+	t.Cleanup(func() { gitops.ClearHTTPSCredential("https://code.example.org:8443") })
 
-	payload2, err := json.Marshal(gitstat.HTTPSAuthRequest{
+	payload2, err := json.Marshal(gitops.HTTPSAuthRequest{
 		Password: "tok-repo-only",
 		Save:     false,
 	})
@@ -69,7 +69,7 @@ func TestDaemonGitAuthLocal(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("gitRunLocal(GitOpAuth repo root): %v", err)
 	}
-	cred2, ok := gitstat.GetHTTPSCredential("https://code.example.org:8443/org/repo.git")
+	cred2, ok := gitops.GetHTTPSCredential("https://code.example.org:8443/org/repo.git")
 	if !ok || cred2.Username != "x-access-token" || cred2.Password != "tok-repo-only" {
 		t.Fatalf("repo cached credential = (%+v, %v), want x-access-token/tok-repo-only", cred2, ok)
 	}

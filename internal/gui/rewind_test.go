@@ -8,7 +8,7 @@ import (
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/gitstat"
+	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/sshremote"
 )
@@ -21,8 +21,8 @@ func userMsgs(texts ...string) []*protocol.ChatMessage {
 	return out
 }
 
-func turnCP(key, prompt string) gitstat.CheckpointEntry {
-	return gitstat.CheckpointEntry{Key: key, Kind: gitstat.CheckpointTurn, Commit: key + "c", Prompt: gitstat.PromptKey(prompt)}
+func turnCP(key, prompt string) gitops.CheckpointEntry {
+	return gitops.CheckpointEntry{Key: key, Kind: gitops.CheckpointTurn, Commit: key + "c", Prompt: gitops.PromptKey(prompt)}
 }
 
 // A message's checkpoint is the one its words were captured with, counted
@@ -31,9 +31,9 @@ func TestTurnCheckpointIsTheMessagesOwn(t *testing.T) {
 	msgs := userMsgs("fix it", "test it", "fix it", "ship it")
 	// Newest first; "test it" was never captured, and a restore sits
 	// among them.
-	list := []gitstat.CheckpointEntry{
+	list := []gitops.CheckpointEntry{
 		turnCP("k4", "ship it"),
-		{Key: "r1", Kind: gitstat.CheckpointPreRestore, Commit: "r1c"},
+		{Key: "r1", Kind: gitops.CheckpointPreRestore, Commit: "r1c"},
 		turnCP("k3", "fix it"),
 		turnCP("k1", "fix it"),
 	}
@@ -48,7 +48,7 @@ func TestTurnCheckpointIsTheMessagesOwn(t *testing.T) {
 	}
 	// A message sent and not logged yet is later than every logged one.
 	tp, _ := userTurnPrompt(msgs, []string{"ship it"}, 3)
-	list = append([]gitstat.CheckpointEntry{turnCP("k5", "ship it")}, list...)
+	list = append([]gitops.CheckpointEntry{turnCP("k5", "ship it")}, list...)
 	if got := turnCheckpoint(list, tp); got != "k4" {
 		t.Fatalf("with a message pending: %q", got)
 	}
@@ -66,7 +66,7 @@ func rewindModel(t *testing.T) (*model, *protocol.SessionInfo) {
 	return m, info
 }
 
-func listing(t *testing.T, list ...gitstat.CheckpointEntry) *protocol.GitResult {
+func listing(t *testing.T, list ...gitops.CheckpointEntry) *protocol.GitResult {
 	t.Helper()
 	raw, err := json.Marshal(list)
 	if err != nil {
