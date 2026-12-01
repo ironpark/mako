@@ -299,6 +299,16 @@ type model struct {
 	// before the kill still lists; they stay out of the list until the
 	// daemon's leaves them out too. UI goroutine only.
 	killed map[string]time.Time
+	// opened are sessions just started here whose initial c.Open response
+	// arrived before a poll that began earlier finished; keepOpened preserves
+	// them until the daemon's ListSessions includes them or openedLinger elapses.
+	// UI goroutine only.
+	opened map[string]openedSession
+	// subagentParents remembers parent link and node metadata for spawned
+	// subagent sessions so offline or exiting subagents stay grouped with
+	// their parent and clean up without flashing as bare shell tabs.
+	// UI goroutine only.
+	subagentParents map[string]subagentParent
 	// lastSession is the session tab shown last, which a note from a diff
 	// goes to first.
 	lastSession string
@@ -306,8 +316,9 @@ type model struct {
 	// revealedTab is the tab each pane last scrolled its tab bar to, so it
 	// does so once per tab it comes to show.
 	revealedTab map[int]string
-	// tabEases is each pane's tabs' widths, easing as they come and go.
-	tabEases map[int]*tabEase
+	// tabEases is each pane's tabs' widths, easing as they come and go, keyed
+	// by layout key and pane ID so switching layouts starts fresh.
+	tabEases map[paneRef]*tabEase
 	// FoldedTabs are the projects' runs of tabs folded away under their
 	// labels, by pane and project (foldKey); hiddenTabs how many of each
 	// pane's tabs are out of sight, scrolled or folded away.
@@ -450,43 +461,45 @@ func newModel(cfg *config.Config, addr string) *model {
 		Rewind:              newRewindDialogState(),
 		RepoPick:            ggui.State(repoPick{}),
 		// Its functions do not compare: each asking is new.
-		Confirmation:  ggui.State(confirmation{}).WithEqual(func(a, b confirmation) bool { return false }),
-		RepoTrust:     ggui.State(repoTrustAsk{}),
-		AgentsSplit:   ggui.State(0.4),
-		SidebarOpen:   ggui.State(true),
-		SidebarPage:   ggui.State(""),
-		DetailsOpen:   ggui.State(true),
-		DetailsWidth:  ggui.State(float64(detailsWidth)), // as the document and the settings say, below
-		SidebarWidth:  ggui.State(float64(sidebarWidth)),
-		SidebarSplit:  ggui.State(p.SidebarSplit),
-		Scope:         ggui.State(sidebarScope{}),
-		revealedScope: map[int]scopeKey{},
-		DetailTab:     ggui.State(""),
-		WinDoc:        ggui.State(doc),
-		blocks:        blocks,
-		LayoutStage:   ggui.State((*protocol.LayoutStage)(nil)).WithEqual(func(a, b *protocol.LayoutStage) bool { return proto.Equal(a, b) }),
-		ProjectAgents: ggui.State(projectAgentsView{}).WithEqual(deepEqual),
-		Forge:         newForgeState(),
-		Tunnels:       newTunnelState(),
-		Shell:         newShellView(),
-		launches:      map[string]*launchState{},
-		conns:         map[string]*termConn{},
-		killed:        map[string]time.Time{},
-		revealedTab:   map[int]string{},
-		tabEases:      map[int]*tabEase{},
-		FoldedTabs:    ggui.State(map[string]bool{}).WithEqual(maps.Equal[map[string]bool]),
-		hiddenTabs:    map[int]*ggui.StateValue[int]{},
-		dialing:       map[string]bool{},
-		redials:       map[string]redial{},
-		DetachedPanes: ggui.State(map[paneRef]bool{}).WithEqual(maps.Equal[map[paneRef]bool]),
-		SpaceWindows:  ggui.State(map[string]bool{}).WithEqual(maps.Equal[map[string]bool]),
-		paneWindows:   map[paneRef]*ggui.Window{},
-		paneOwners:    map[paneRef]*spaceWindowState{},
-		spaceWindows:  map[string]*spaceWindowState{},
-		wsRev:         ggui.State(uint64(0)),
-		secWins:       map[*ggui.Window]struct{}{},
-		inboxDeny:     map[string]*ggui.StateValue[string]{},
-		inboxReply:    map[string]*ggui.StateValue[string]{},
+		Confirmation:    ggui.State(confirmation{}).WithEqual(func(a, b confirmation) bool { return false }),
+		RepoTrust:       ggui.State(repoTrustAsk{}),
+		AgentsSplit:     ggui.State(0.4),
+		SidebarOpen:     ggui.State(true),
+		SidebarPage:     ggui.State(""),
+		DetailsOpen:     ggui.State(true),
+		DetailsWidth:    ggui.State(float64(detailsWidth)), // as the document and the settings say, below
+		SidebarWidth:    ggui.State(float64(sidebarWidth)),
+		SidebarSplit:    ggui.State(p.SidebarSplit),
+		Scope:           ggui.State(sidebarScope{}),
+		revealedScope:   map[int]scopeKey{},
+		DetailTab:       ggui.State(""),
+		WinDoc:          ggui.State(doc),
+		blocks:          blocks,
+		LayoutStage:     ggui.State((*protocol.LayoutStage)(nil)).WithEqual(func(a, b *protocol.LayoutStage) bool { return proto.Equal(a, b) }),
+		ProjectAgents:   ggui.State(projectAgentsView{}).WithEqual(deepEqual),
+		Forge:           newForgeState(),
+		Tunnels:         newTunnelState(),
+		Shell:           newShellView(),
+		launches:        map[string]*launchState{},
+		conns:           map[string]*termConn{},
+		killed:          map[string]time.Time{},
+		opened:          map[string]openedSession{},
+		subagentParents: map[string]subagentParent{},
+		revealedTab:     map[int]string{},
+		tabEases:        map[paneRef]*tabEase{},
+		FoldedTabs:      ggui.State(map[string]bool{}).WithEqual(maps.Equal[map[string]bool]),
+		hiddenTabs:      map[int]*ggui.StateValue[int]{},
+		dialing:         map[string]bool{},
+		redials:         map[string]redial{},
+		DetachedPanes:   ggui.State(map[paneRef]bool{}).WithEqual(maps.Equal[map[paneRef]bool]),
+		SpaceWindows:    ggui.State(map[string]bool{}).WithEqual(maps.Equal[map[string]bool]),
+		paneWindows:     map[paneRef]*ggui.Window{},
+		paneOwners:      map[paneRef]*spaceWindowState{},
+		spaceWindows:    map[string]*spaceWindowState{},
+		wsRev:           ggui.State(uint64(0)),
+		secWins:         map[*ggui.Window]struct{}{},
+		inboxDeny:       map[string]*ggui.StateValue[string]{},
+		inboxReply:      map[string]*ggui.StateValue[string]{},
 	}
 	m.winStates = m.builtinNodeStates()
 	m.drawWindowDoc(doc)
@@ -961,8 +974,11 @@ func (m *model) startSession(tab string, f newSession) {
 			m.lastAgent = f.Agent
 		}
 		m.noteRepoHooks(info)
-		sessions := slices.Clone(ggui.Peek(m.Sessions))
-		m.Sessions.Set(append(sessions, info))
+		m.noteOpenedSession(info)
+		if _, exists := m.session(info.GetId()); !exists {
+			sessions := slices.Clone(ggui.Peek(m.Sessions))
+			m.Sessions.Set(append(sessions, info))
+		}
 		m.noteSkippedHooks(info)
 		m.showStarted(tab, info)
 		if len(team.Members) > 0 {

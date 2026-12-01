@@ -297,7 +297,7 @@ func paneTabBar(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 		// The tabs of agents another spawned show in its tab, which is
 		// the one shown while any of them is.
 		index := indexSessions(sessions)
-		hosts := index.tabHosts(g.Tabs)
+		hosts := index.tabHostsWithParents(g.Tabs, m.subagentParents)
 		active := cmp.Or(hosts[g.Active], g.Active)
 		// What the bar draws, and the agents each session's tab shows.
 		var shown []string

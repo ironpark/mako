@@ -1,14 +1,15 @@
 // Declarative dialogs for name prompts (branch, stash, tag) and destructive
 // confirmations (discard, drop stash, delete branch, detach, abort, continue).
 
+import type { AutoFixDialog, AutoFixRecord, MergeDialog, PanelState, PullRequestDialog, ScopeContext, Translator, Ui, UiNode } from "../types.js";
 import { MAX_ATTEMPT_CHOICES } from "../autofix.js";
 import { ago, shortHash } from "../i18n.js";
 import { safeKey, sanitizeText } from "../state.js";
 import { formatBackgroundCheck } from "./lines.js";
 
-function renderAutoFixDialog(s, d, ui, ctx) {
+function renderAutoFixDialog(s: PanelState, d: AutoFixDialog, ui: Ui, ctx: ScopeContext) {
   const t = ctx.t;
-  const af = s.autofix || {};
+  const af: Partial<AutoFixRecord> = s.autofix || {};
   const agentOptions = Array.isArray(d.agentOptions) && d.agentOptions.length > 0
     ? d.agentOptions
     : [{ value: "", label: t("Auto (default agent)") }];
@@ -134,7 +135,7 @@ function renderAutoFixDialog(s, d, ui, ctx) {
   }
 
   const footer = [];
-  if (af.attempts > 0) {
+  if ((af.attempts ?? 0) > 0) {
     footer.push(ui.button(t("Reset attempts"), {
       key: "af-dlg-reset",
       variant: "ghost",
@@ -163,7 +164,7 @@ function renderAutoFixDialog(s, d, ui, ctx) {
 }
 
 // renderPullRequestDialog opens a pull request of the branch checked out.
-function renderPullRequestDialog(s, d, ui, t) {
+function renderPullRequestDialog(s: PanelState, d: PullRequestDialog, ui: Ui, t: Translator) {
   const branch = (s.status && s.status.branch) || "";
   const kids = [
     ui.text(t("Title"), { key: "pr-title-lbl", size: "small", weight: "medium" }),
@@ -206,14 +207,14 @@ function renderPullRequestDialog(s, d, ui, t) {
 
 // renderMergeDialog asks how to merge a pull request, or a stack of them
 // bottom first.
-function renderMergeDialog(s, d, ui, t) {
+function renderMergeDialog(s: PanelState, d: MergeDialog, ui: Ui, t: Translator) {
   const methods = [["merge", t("Merge commit")], ["squash", t("Squash")], ["rebase", t("Rebase")]];
   const cur = (methods.find((m) => m[0] === d.method) || methods[0])[1];
   const many = d.numbers.length > 1;
   const kids = [
     ui.column(d.numbers.map((n, i) => ui.row([
       ui.text(`#${n}`, { key: "num", variant: "mono", size: "small", tone: "muted" }),
-      ui.text(sanitizeText(d.titles[i] || ""), { key: "title", size: "small", grow: 1 }),
+      ui.text(sanitizeText((d as MergeDialog & { titles: string[] }).titles[i] || ""), { key: "title", size: "small", grow: 1 }),
     ], { key: safeKey("mg", String(n)), gap: 8 })), { key: "merge-prs", gap: 4 }),
     // A stack merges by merge commits: squashing or rebasing one would
     // rewrite what the one above it was made on.
@@ -221,6 +222,7 @@ function renderMergeDialog(s, d, ui, t) {
     ui.text(many
       ? t("Bottom first, each is moved onto {base}, then merged there by a merge commit: squashing or rebasing one would rewrite what the one above it was made on. It stops at the first the forge will not merge, or any with new commits since.", { base: sanitizeText(d.base) })
       : t("Merged into {base} on the forge.", { base: sanitizeText(d.base) }), { key: "merge-note", size: "small", tone: "muted" }),
+    d.err ? ui.text(sanitizeText(d.err), { key: "dlg-err", size: "small", tone: "danger" }) : null,
     ui.row([
       ui.text("", { key: "dlg-spacer", grow: 1 }),
       ui.button(t("Cancel"), { key: "dlg-cancel", variant: "outline", onTap: ["closeDialog"] }),
@@ -232,14 +234,14 @@ function renderMergeDialog(s, d, ui, t) {
         onTap: ["submitMerge"],
       }),
     ], { key: "dlg-actions", gap: 8 }),
-  ].filter(Boolean);
+  ].filter(node => node !== null);
   const title = many
     ? t("Merge {count} pull requests?", { count: d.numbers.length })
     : t("Merge pull request #{number}?", { number: d.numbers[0] });
   return ui.dialog(title, kids, { key: "git-dialog", onChange: ["closeDialog"] });
 }
 
-export function renderDialog(s, ui, ctx) {
+export function renderDialog(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode | null {
   const d = s.dialog;
   if (!d) return null;
   const t = ctx.t;
@@ -261,19 +263,24 @@ export function renderDialog(s, ui, ctx) {
     const body = t(d.bodyKey || "", d.bodyParams);
     const actionLabel = t(d.actionKey || "Continue");
     const isDanger = d.variant === "danger";
-
-    return ui.dialog(title, [
+    const confirmKids = [
       ui.text(sanitizeText(body, true), { key: "dlg-body", size: "small", tone: "muted" }),
-      ui.row([
-        ui.text("", { key: "dlg-spacer", grow: 1 }),
-        ui.button(t("Cancel"), { key: "dlg-cancel", variant: "outline", onTap: ["closeDialog"] }),
-        ui.button(actionLabel, {
-          key: "dlg-confirm",
-          variant: isDanger ? "danger" : "primary",
-          onTap: ["confirmDialog"],
-        }),
-      ], { key: "dlg-actions", gap: 8 }),
-    ], {
+    ];
+    if (d.err) {
+      confirmKids.push(ui.text(sanitizeText(d.err, true), { key: "dlg-err", size: "small", tone: "danger" }));
+    }
+    confirmKids.push(ui.row([
+      ui.text("", { key: "dlg-spacer", grow: 1 }),
+      ui.button(t("Cancel"), { key: "dlg-cancel", variant: "outline", onTap: ["closeDialog"] }),
+      ui.button(actionLabel, {
+        key: "dlg-confirm",
+        variant: isDanger ? "danger" : "primary",
+        disabled: Boolean(s.busy),
+        onTap: ["confirmDialog"],
+      }),
+    ], { key: "dlg-actions", gap: 8 }));
+
+    return ui.dialog(title, confirmKids, {
       key: "git-dialog",
       variant: isDanger ? "danger" : "",
       onChange: ["closeDialog"],
@@ -290,11 +297,10 @@ export function renderDialog(s, ui, ctx) {
         onSubmit: ["submitDialog"],
       }),
       ui.text(t("Password or token"), { key: "dlg-auth-pass-lbl", size: "small", weight: "medium" }),
-      ui.input(d.password || "", {
+      ui.input("", {
         key: "dialog-auth-pass",
         variant: "password",
         placeholder: t("Personal access token or password"),
-        onChange: ["setAuthPassword"],
         onSubmit: ["submitDialog"],
       }),
       ui.checkbox(d.save !== false ? "on" : "off", t("Save in Git credential store"), {
@@ -312,7 +318,7 @@ export function renderDialog(s, ui, ctx) {
     authKids.push(ui.row([
       ui.text("", { key: "dlg-spacer", grow: 1 }),
       ui.button(t("Cancel"), { key: "dlg-cancel", variant: "outline", onTap: ["closeDialog"] }),
-      ui.button(t("Sign in & retry"), { key: "dlg-submit", variant: "primary", onTap: ["submitDialog"] }),
+      ui.button(t("Sign in & retry"), { key: "dlg-submit", variant: "primary", disabled: Boolean(s.busy), onTap: ["submitDialog"] }),
     ], { key: "dlg-actions", gap: 8 }));
 
     return ui.dialog(t("HTTPS authentication"), authKids, {

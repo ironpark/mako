@@ -2,9 +2,10 @@
 // Hidden when not a repo or comparing against a worktree base; while an
 // operation's conflicts stand, it shows but takes no commit.
 
+import type { PanelState, ScopeContext, Ui, UiNode } from "../types.js";
 import { isRepo, pickedCount } from "../state.js";
 
-export function renderCommitBox(s, ui, ctx) {
+export function renderCommitBox(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode | null {
   if (!isRepo(s) || s.base) {
     return null;
   }
@@ -38,7 +39,7 @@ export function renderCommitBox(s, ui, ctx) {
         key: "commit-msg",
         size: "small",
         placeholder: t("Commit message"),
-        disabled: busy,
+        disabled: busy || conflicted,
         onChange: ["setMessage"],
         onSubmit: ["commit"],
       }),

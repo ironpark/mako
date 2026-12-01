@@ -255,6 +255,7 @@ func (m *model) showLayout(key string) {
 	if key == m.ws.layoutKey {
 		return
 	}
+	m.clearTabEases()
 	m.ws.layouts[m.ws.layoutKey] = ggui.Peek(m.Layout)
 	m.ws.layoutKey = key
 	m.setLayout(m.takeLayout(key))
@@ -489,6 +490,9 @@ func (m *model) takeWorkspace(ws *protocol.Workspace) {
 func (m *model) leaveWorkspace() {
 	m.clearSecretDrafts()
 	m.resetExternalTabAdoption()
+	clear(m.opened)
+	clear(m.subagentParents)
+	m.clearTabEases()
 	if m.ws.state == nil && !m.ws.giving {
 		return
 	}
@@ -503,10 +507,25 @@ func (m *model) leaveWorkspace() {
 // emptyDoc is an empty document, as the window writes one.
 var emptyDoc, _ = json.Marshal(workspaceDoc{})
 
+// spaceWindowForKey returns an open secondary Space window currently displaying
+// layout key, or nil if none is.
+func (m *model) spaceWindowForKey(key string) *spaceWindowState {
+	if sw := m.spaceWindows[keySpace(key)]; sw != nil && sw.peekLayoutKey() == key {
+		return sw
+	}
+	for _, sw := range m.spaceWindows {
+		if sw != nil && sw.peekLayoutKey() == key {
+			return sw
+		}
+	}
+	return nil
+}
+
 // showDoc shows the document doc in place of the window's: the space shown
 // stays shown, by its ID, if doc has it, and the panes shown are doc's for
 // it, keeping open window-local tabs (new-session launch tabs, open diff
-// tabs, and files with unsaved edits). UI goroutine.
+// tabs, and files with unsaved edits) and each pane's active tab selection
+// when that tab is still present. UI goroutine.
 func (m *model) showDoc(doc workspaceDoc) {
 	shownKey, shown := m.ws.layoutKey, ggui.Peek(m.Layout).clone()
 	prevFocus := ggui.Peek(m.FocusGroup)
@@ -516,42 +535,123 @@ func (m *model) showDoc(doc workspaceDoc) {
 	maps.Copy(m.tabNodes, doc.TabNodes)
 	m.migrateProjectKeys()
 	m.followSections()
-	// Keep window-local transient tabs (launch tabs and open diff tabs) in
-	// background layouts and secondary windows.
+	// Keep window-local transient tabs (launch tabs and open diff tabs) and
+	// local active tab selections in background layouts and secondary windows.
+	bgChanged := false
 	for key, prev := range prevLayouts {
-		if prev == nil || key == shownKey || !m.hasOpenTransient(prev) {
+		if prev == nil || key == shownKey {
 			continue
 		}
 		cur := m.ws.layouts[key]
-		if sameLayout(nonNilLayout(cur), keptLayout(prev)) {
-			m.ws.layouts[key] = prev
+		sw := m.spaceWindowForKey(key)
+		bgFocus := 0
+		if sw != nil {
+			bgFocus = ggui.Peek(sw.focusGroup)
+		}
+		if m.hasOpenTransient(prev) {
+			if sameLayout(nonNilLayout(cur), keptLayout(prev)) {
+				m.ws.layouts[key] = prev
+				continue
+			}
+			cur = m.restoreTransientTabs(cur, prev, bgFocus)
+			focus := preserveActiveTabs(cur, prev, bgFocus, m.subagentParentID)
+			if sw != nil && focus != 0 && focus != bgFocus {
+				sw.focusGroup.Set(focus)
+			}
+			m.ws.layouts[key] = cur
+			if !sameLayout(cur, prev) {
+				bgChanged = true
+			}
 			continue
 		}
-		m.ws.layouts[key] = m.restoreTransientTabs(cur, prev, 0)
+		if cur != nil {
+			next := cur.clone()
+			focus := preserveActiveTabs(next, prev, bgFocus, m.subagentParentID)
+			if sw != nil && focus != 0 && focus != bgFocus {
+				sw.focusGroup.Set(focus)
+			}
+			m.ws.layouts[key] = next
+			if !sameLayout(next, prev) {
+				bgChanged = true
+			}
+		} else {
+			bgChanged = true
+		}
+	}
+	for key, cur := range m.ws.layouts {
+		if key == shownKey || cur == nil {
+			continue
+		}
+		if prevLayouts[key] == nil {
+			bgChanged = true
+			if sw := m.spaceWindowForKey(key); sw != nil {
+				bgFocus := ggui.Peek(sw.focusGroup)
+				if cur.group(bgFocus) == nil && len(cur.groups()) > 0 {
+					sw.focusGroup.Set(cur.groups()[0].ID)
+				}
+			}
+		}
 	}
 	m.ws.layoutKey = m.shownKey()
 	root := m.takeLayout(m.ws.layoutKey)
+	focus := 0
 	if m.ws.layoutKey == shownKey {
 		// If the persisted (kept) layout for the current view did not change,
 		// keep the live layout intact so transient tabs, splits and focus are
 		// untouched.
 		if sameLayout(root, shown) || (m.hasOpenTransient(shown) && sameLayout(root, keptLayout(shown))) {
+			if bgChanged {
+				m.forgetClosedTabs()
+				m.attachVisible()
+			}
 			m.bumpWorkspaceRev()
 			return
 		}
+		root = root.clone()
+		focus = preserveActiveTabs(root, shown, prevFocus, m.subagentParentID)
 		if m.hasOpenTransient(shown) {
 			root = m.restoreTransientTabs(root, shown, prevFocus)
-			if sameLayout(root, shown) {
-				m.bumpWorkspaceRev()
-				return
+			if pg := shown.group(prevFocus); pg != nil && m.isOpenTransient(pg.Active) {
+				if tg := root.groupOf(pg.Active); tg != nil {
+					tg.Active = pg.Active
+					focus = tg.ID
+				}
 			}
 		}
-	} else if m.hasOpenTransient(shown) {
-		cur := m.ws.layouts[shownKey]
-		if sameLayout(nonNilLayout(cur), keptLayout(shown)) {
-			m.ws.layouts[shownKey] = shown
-		} else {
-			m.ws.layouts[shownKey] = m.restoreTransientTabs(cur, shown, prevFocus)
+		if sameLayout(root, shown) {
+			if bgChanged {
+				m.forgetClosedTabs()
+				m.attachVisible()
+			}
+			m.bumpWorkspaceRev()
+			return
+		}
+	} else {
+		m.clearTabEases()
+		sw := m.spaceWindowForKey(shownKey)
+		shownFocus := prevFocus
+		if sw != nil {
+			shownFocus = ggui.Peek(sw.focusGroup)
+		}
+		if m.hasOpenTransient(shown) {
+			cur := m.ws.layouts[shownKey]
+			if sameLayout(nonNilLayout(cur), keptLayout(shown)) {
+				m.ws.layouts[shownKey] = shown
+			} else {
+				next := m.restoreTransientTabs(cur, shown, shownFocus)
+				nextFocus := preserveActiveTabs(next, shown, shownFocus, m.subagentParentID)
+				if sw != nil && nextFocus != 0 && nextFocus != shownFocus {
+					sw.focusGroup.Set(nextFocus)
+				}
+				m.ws.layouts[shownKey] = next
+			}
+		} else if cur := m.ws.layouts[shownKey]; cur != nil {
+			next := cur.clone()
+			nextFocus := preserveActiveTabs(next, shown, shownFocus, m.subagentParentID)
+			if sw != nil && nextFocus != 0 && nextFocus != shownFocus {
+				sw.focusGroup.Set(nextFocus)
+			}
+			m.ws.layouts[shownKey] = next
 		}
 	}
 	// A file with edits not saved stays open, whatever the other node had.
@@ -561,11 +661,73 @@ func (m *model) showDoc(doc workspaceDoc) {
 			g.insert(id, len(g.Tabs))
 		}
 	}
-	focus := 0
-	if m.ws.layoutKey == shownKey && root.group(prevFocus) != nil {
+	if focus == 0 && m.ws.layoutKey == shownKey && root.group(prevFocus) != nil {
 		focus = prevFocus
 	}
 	m.setLayoutFocus(root, focus)
+}
+
+// preserveActiveTabs keeps each pane's active tab from prev in dst whenever
+// that tab still exists in dst, so remote workspace syncs that add or switch
+// tabs on another node do not steal this window's focused tab. If a pane's
+// active tab is gone from dst and parentOf is non-nil, it walks parentOf to
+// fall back to the nearest ancestor still present instead of jumping to an
+// unrelated remote tab. It returns the pane ID to keep focused (or 0 to fall
+// back to the default).
+func preserveActiveTabs(dst, prev *layoutNode, prevFocus int, parentOf func(string) string) int {
+	if dst == nil || prev == nil {
+		return 0
+	}
+	for _, pg := range prev.groups() {
+		if pg.Active == "" {
+			continue
+		}
+		tg := dst.group(pg.ID)
+		if tg == nil {
+			continue
+		}
+		if slices.Contains(tg.Tabs, pg.Active) {
+			tg.Active = pg.Active
+			continue
+		}
+		if parentOf != nil {
+			seen := map[string]bool{pg.Active: true}
+			for cur := parentOf(pg.Active); cur != "" && !seen[cur]; cur = parentOf(cur) {
+				seen[cur] = true
+				if slices.Contains(tg.Tabs, cur) {
+					tg.Active = cur
+					break
+				}
+			}
+		}
+	}
+	if prevFocus == 0 {
+		return 0
+	}
+	if pg := prev.group(prevFocus); pg != nil && pg.Active != "" {
+		if tg := dst.group(pg.ID); tg != nil && slices.Contains(tg.Tabs, pg.Active) {
+			tg.Active = pg.Active
+			return tg.ID
+		}
+		if tg := dst.groupOf(pg.Active); tg != nil {
+			tg.Active = pg.Active
+			return tg.ID
+		}
+		if parentOf != nil {
+			seen := map[string]bool{pg.Active: true}
+			for cur := parentOf(pg.Active); cur != "" && !seen[cur]; cur = parentOf(cur) {
+				seen[cur] = true
+				if tg := dst.groupOf(cur); tg != nil {
+					tg.Active = cur
+					return tg.ID
+				}
+			}
+		}
+	}
+	if dst.group(prevFocus) != nil {
+		return prevFocus
+	}
+	return 0
 }
 
 // isOpenTransient reports whether id is an open window-local tab (a new

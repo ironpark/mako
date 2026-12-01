@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"sync"
@@ -156,12 +157,14 @@ func (m *model) killThen(id string, then func()) {
 	if !ok {
 		// A tab left over from a session that is gone has nothing to
 		// kill, but still has to leave.
+		delete(m.opened, id)
 		m.closeTab(id)
 		if then != nil {
 			then()
 		}
 		return
 	}
+	delete(m.opened, id)
 	m.closeTab(id)
 	ggui.Async(func() (struct{}, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -185,6 +188,93 @@ func (m *model) killThen(id string, then func()) {
 // killedLinger is how long a killed session is kept out of the list while
 // the daemon still lists it: past it, one the kill did not end shows again.
 const killedLinger = 15 * time.Second
+
+// openedLinger is how long a session just created here via c.Open is kept in
+// m.Sessions against an older in-flight poll that began before the session
+// existed on the daemon.
+const openedLinger = 15 * time.Second
+
+type openedSession struct {
+	info *protocol.SessionInfo
+	at   time.Time
+}
+
+// noteOpenedSession records a newly opened session so an in-flight stale poll
+// cannot temporarily drop it from m.Sessions (which would lose its project
+// group, icon, or context) before the next poll lists it. UI goroutine.
+func (m *model) noteOpenedSession(info *protocol.SessionInfo) {
+	if info == nil || info.GetId() == "" {
+		return
+	}
+	id := info.GetId()
+	if m.opened == nil {
+		m.opened = map[string]openedSession{}
+	}
+	m.opened[id] = openedSession{info: info, at: time.Now()}
+	delete(m.killed, id)
+	if nodeID := info.GetNodeId(); nodeID != "" {
+		m.tabNodes[id] = nodeID
+	}
+	m.noteSubagentParent(info)
+	m.keepProjects([]*protocol.SessionInfo{info})
+}
+
+// keepOpened preserves recently opened sessions when an older in-flight poll
+// returns a snapshot that predates c.Open, and forgets each once the daemon's
+// poll includes it or openedLinger elapses. UI goroutine.
+func (m *model) keepOpened(sessions []*protocol.SessionInfo, now time.Time) []*protocol.SessionInfo {
+	return m.keepOpenedAt(sessions, time.Time{}, now, "")
+}
+
+// keepOpenedAt preserves recently opened sessions against an older in-flight
+// poll. For sessions on the local daemon (selfID), a poll that started after
+// entry.at is authoritative and immediately drops missing entries so
+// fast-exiting local sessions are never resurrected for openedLinger. Remote
+// sessions (or polls with zero pollStart) keep the openedLinger grace window.
+// Extras are appended in deterministic (openedAt, id) order. UI goroutine.
+func (m *model) keepOpenedAt(sessions []*protocol.SessionInfo, pollStart, now time.Time, selfID string) []*protocol.SessionInfo {
+	if len(m.opened) == 0 {
+		return sessions
+	}
+	listed := make(map[string]bool, len(sessions))
+	for _, s := range sessions {
+		listed[s.GetId()] = true
+	}
+	type openedExtra struct {
+		id    string
+		entry openedSession
+	}
+	var extras []openedExtra
+	for id, entry := range m.opened {
+		if listed[id] || now.Sub(entry.at) > openedLinger {
+			delete(m.opened, id)
+			continue
+		}
+		if _, killed := m.killed[id]; killed {
+			delete(m.opened, id)
+			continue
+		}
+		if !pollStart.IsZero() && selfID != "" && entry.info.GetNodeId() == selfID && !pollStart.Before(entry.at) {
+			delete(m.opened, id)
+			continue
+		}
+		extras = append(extras, openedExtra{id: id, entry: entry})
+	}
+	if len(extras) == 0 {
+		return sessions
+	}
+	slices.SortFunc(extras, func(a, b openedExtra) int {
+		if c := a.entry.at.Compare(b.entry.at); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.id, b.id)
+	})
+	out := slices.Grow(sessions, len(extras))
+	for _, e := range extras {
+		out = append(out, e.entry.info)
+	}
+	return out
+}
 
 // dropKilled leaves the sessions killed here out of sessions, a poll's,
 // and forgets each once the daemon no longer lists it or killedLinger has

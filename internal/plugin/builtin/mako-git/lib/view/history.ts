@@ -1,19 +1,27 @@
 // Commit history (data-driven `dag` node), the selected commit's detail
 // beneath its own row.
 
+import type { NodeOptions } from "@mako/plugin";
+import type { DagRow, GitCommit, GitServiceHistoryResponse, PanelState, ScopeContext, Tone, Translator, Ui, UiBadge, UiNode, Variant } from "../types.js";
 import { checksLook, commitChecks } from "../forge.js";
 import { ago, lineCount, shortHash } from "../i18n.js";
 import { safeKey, sanitizeText, truncateRunes } from "../state.js";
 import { renderSectionHeader } from "./changes.js";
 
-function makeContextMenu(ui, key, items) {
+interface HistoryMarks {
+  unpushed: Set<string>;
+  checks: Map<string, { icon: string; tone: Tone }>;
+  pr: { hash: string; number: number } | null;
+}
+
+function makeContextMenu(ui: Ui, key: string, items: UiNode[]) {
   if (typeof ui.contextMenu === "function") {
     return ui.contextMenu(key, items);
   }
   return ui.menu("", items, { key, variant: "context" });
 }
 
-export function renderCommitContextMenu(s, ui, t) {
+export function renderCommitContextMenu(s: PanelState, ui: Ui, t: Translator): UiNode {
   const busy = Boolean(s.busy);
   return makeContextMenu(ui, "commit", [
     ui.menuItem(t("Check out"), { key: "detach", disabled: busy, onTap: ["askDetach"] }),
@@ -28,14 +36,14 @@ export function renderCommitContextMenu(s, ui, t) {
   ]);
 }
 
-function refBadges(refs) {
+function refBadges(refs: string[] | undefined) {
   const list = Array.isArray(refs) ? refs : [];
-  const out = [];
+  const out: UiBadge[] = [];
   for (let i = 0; i < list.length; i++) {
     const raw = sanitizeText(list[i]);
     if (!raw) continue;
     let text = raw;
-    let tone = "muted";
+    let tone: Tone = "muted";
     let icon;
     if (raw.startsWith("HEAD -> ")) {
       text = raw.slice(8);
@@ -53,36 +61,36 @@ function refBadges(refs) {
 }
 
 // mergedPr is the pull request a merge commit's subject names, or 0.
-function mergedPr(subject) {
+function mergedPr(subject: string | undefined) {
   const m = /^Merge pull request #(\d{1,9})\b/.exec(String(subject || ""));
   return m ? Number(m[1]) : 0;
 }
 
-function commitBadges(c, m) {
-  const out = [];
+function commitBadges(c: GitCommit, m: HistoryMarks) {
+  const out: UiBadge[] = [];
   const merged = mergedPr(c.subject);
   if (merged > 0) out.push({ text: `#${merged}`, tone: "accent", variant: "soft" });
   else if (m.pr && m.pr.hash === c.hash) out.push({ text: `#${m.pr.number}`, tone: "accent", variant: "soft" });
   return out.concat(refBadges(c.refs)).slice(0, 6);
 }
 
-function isHeadCommit(refs) {
+function isHeadCommit(refs: string[] | undefined) {
   return Array.isArray(refs) && refs.some((r) => r === "HEAD" || String(r).startsWith("HEAD -> "));
 }
 
 // headHash is the commit checked out, of those listed: "" when it is not
 // among them.
-function headHash(commits) {
+function headHash(commits: GitCommit[] | undefined) {
   const c = (commits || []).find((x) => isHeadCommit(x.refs));
   return c ? c.hash : "";
 }
 
 // unpushedOf is the commits HEAD is ahead of its upstream by, along its
 // first parents.
-function unpushedOf(commits, head, ahead) {
-  const out = new Set();
+function unpushedOf(commits: GitCommit[] | undefined, head: string | undefined, ahead: number) {
+  const out = new Set<string>();
   if (!head || !(ahead > 0)) return out;
-  const byHash = new Map();
+  const byHash = new Map<string | undefined, GitCommit>();
   for (const c of commits || []) byHash.set(c.hash, c);
   let h = head;
   while (h && out.size < ahead) {
@@ -96,24 +104,24 @@ function unpushedOf(commits, head, ahead) {
 
 // marksOf are what the forge and the upstream say of commits: those not
 // pushed yet, how each commit's runs went, and the branch's pull request.
-function marksOf(s, t) {
+function marksOf(s: PanelState, t: Translator) {
   const h = s.history || {};
   const st = s.status || {};
   const f = s.forge;
   const head = headHash(h.commits);
-  const marks = { unpushed: unpushedOf(h.commits, head, Number(st.ahead) || 0), checks: commitChecks(s, t), pr: null };
+  const marks: HistoryMarks = { unpushed: unpushedOf(h.commits, head, Number(st.ahead) || 0), checks: commitChecks(s, t), pr: null };
   if (f && f.runHead && !marks.checks.has(f.runHead)) {
     const look = checksLook(f.runsState, t);
-    if (look) marks.checks.set(f.runHead, look);
+    if (look) marks.checks.set(f.runHead, look as { icon: string; tone: Tone });
   }
-  if (f && f.hasPr && f.prNumber > 0 && head) marks.pr = { hash: head, number: f.prNumber };
+  if (f && f.hasPr && f.prNumber && f.prNumber > 0 && head) marks.pr = { hash: head, number: f.prNumber };
   return marks;
 }
 
-function toDagRows(commits, t, marks) {
-  const out = [];
-  const seen = new Set();
-  const m = marks || { unpushed: new Set(), checks: new Map(), pr: null };
+function toDagRows(commits: GitCommit[] | undefined, t: Translator, marks: HistoryMarks) {
+  const out: DagRow[] = [];
+  const seen = new Set<string>();
+  const m: HistoryMarks = marks || { unpushed: new Set(), checks: new Map(), pr: null };
   for (const c of commits || []) {
     const id = String(c.hash || "").slice(0, 64);
     if (!id || seen.has(id)) continue;
@@ -122,11 +130,11 @@ function toDagRows(commits, t, marks) {
     const author = sanitizeText(c.author || "");
     const detail = when ? (author ? `${author} · ${when}` : when) : author;
     // Beside its hash: that it is not pushed yet, or how its runs went.
-    const metaBadges = [];
-    const unpushed = m.unpushed.has(c.hash);
+    const metaBadges: UiBadge[] = [];
+    const unpushed = m.unpushed.has(c.hash || "");
     if (unpushed) metaBadges.push({ text: t("Not pushed"), tone: "warning" });
-    const check = m.checks.get(c.hash);
-    if (check) metaBadges.push({ icon: check.icon, tone: check.tone });
+    const check = m.checks.get(c.hash || "");
+    if (check) metaBadges.push({ text: "", icon: check.icon, tone: check.tone });
     out.push({
       id,
       parents: Array.isArray(c.parents)
@@ -147,9 +155,9 @@ function toDagRows(commits, t, marks) {
 // rowsKept are the history's rows as last made, by the history read: made
 // again only when what marks them changes too. A history of hundreds of
 // commits is most of what drawing the panel costs.
-const rowsKept = new WeakMap();
+const rowsKept = new WeakMap<GitServiceHistoryResponse, { key: string; commits: GitCommit[]; rows: DagRow[] }>();
 
-function dagRowsOf(s, h, commits, t) {
+function dagRowsOf(s: PanelState, h: GitServiceHistoryResponse, commits: GitCommit[], t: Translator) {
   const marks = marksOf(s, t);
   const checks = [];
   for (const [hash, c] of marks.checks) checks.push(`${hash}:${c.icon}:${c.tone}`);
@@ -168,7 +176,7 @@ function dagRowsOf(s, h, commits, t) {
   return rows;
 }
 
-export function renderHistoryHeader(s, ui, ctx, standalone) {
+export function renderHistoryHeader(s: PanelState, ui: Ui, ctx: ScopeContext, standalone: boolean | "tab"): UiNode {
   const t = ctx.t;
   const refreshBtn = ui.button("", {
     key: "hist-refresh",
@@ -186,7 +194,7 @@ export function renderHistoryHeader(s, ui, ctx, standalone) {
     const title = standalone === "tab" ? t("Showing the newest {count} commits.", { count }) : t("History");
     return ui.card([
       ui.row([
-        ui.text(title, { key: "hist-title", size: "small", weight: standalone === "tab" ? "" : "semibold", tone: standalone === "tab" ? "faint" : "muted", grow: 1 }),
+        ui.text(title, { key: "hist-title", size: "small", weight: standalone === "tab" ? undefined : "semibold", tone: standalone === "tab" ? "faint" : "muted", grow: 1 }),
         refreshBtn,
       ], { key: "hist-head", gap: 6 }),
     ], { key: "hist-head-pad", variant: "ghost", gap: 0 });
@@ -209,11 +217,11 @@ const COMMIT_FILES_SHOWN = 3;
 
 // renderCommitDetail is the selected commit's detail, shown beneath its
 // row: what can be done with it, and the files it changed.
-function renderCommitDetail(s, ui, ctx) {
+function renderCommitDetail(s: PanelState & { commitAllFiles?: boolean }, ui: Ui, ctx: ScopeContext) {
   const t = ctx.t;
   const cv = s.commit || { hash: "", info: null, loading: false, err: "" };
   const busy = Boolean(s.busy);
-  const act = (key, label, handler, variant = "outline") => ui.button(label, {
+  const act = (key: string, label: string, handler: string, variant: Variant = "outline") => ui.button(label, {
     key: `cd-${key}`, variant, size: "small", tone: variant === "ghost" ? "muted" : undefined,
     disabled: busy && key !== "copy", onTap: [handler, cv.hash],
   });
@@ -274,7 +282,7 @@ function renderCommitDetail(s, ui, ctx) {
   return ui.card(kids, { key: "commit-detail", gap: 8 });
 }
 
-export function renderHistoryPane(s, ui, ctx, standalone) {
+export function renderHistoryPane(s: PanelState, ui: Ui, ctx: ScopeContext, standalone: boolean | "tab"): UiNode {
   const t = ctx.t;
   const h = s.history;
   const commits = (h && h.commits) || [];
@@ -297,7 +305,7 @@ export function renderHistoryPane(s, ui, ctx, standalone) {
     const rows = dagRowsOf(s, h, commits, t);
     const selHash = (s.commit && s.commit.hash) || "";
     const selectedValid = selHash && rows.some((r) => r.id === selHash);
-    const opts = {
+    const opts: NodeOptions = {
       key: "history-dag",
       value: selectedValid ? selHash : "",
       grow: 1,

@@ -686,3 +686,85 @@ func TestDaemonForgeHostHelpers(t *testing.T) {
 		t.Fatalf("modern peer buildForgeBranch = %+v, want all 3 PRs", modernOut)
 	}
 }
+
+func TestDaemonGitHostSubfolderPaths(t *testing.T) {
+	for _, scope := range []string{"repo", "sub"} {
+		t.Run(scope, func(t *testing.T) {
+			repo, git := initTestGitRepo(t)
+			sub := filepath.Join(repo, "sub")
+			if err := os.Mkdir(sub, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			write := func(name, body string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write("sub/README.md", "sub")
+			git(repo, "add", ".")
+			git(repo, "commit", "-m", "sub")
+			d := meshDaemon(t, "a")
+			base := repo
+			if scope == "sub" {
+				base = sub
+			}
+			d.sessionMu.Lock()
+			d.saved = map[string]savedSession{"s": {Info: &protocol.SessionInfo{Project: base}}}
+			d.sessionMu.Unlock()
+			host := d.pluginGitHost()
+			run := func(op string, paths ...string) error {
+				_, err := host.Run(t.Context(), plugin.GitTarget{Path: sub}, &protocol.GitRun{Op: op, Message: "selected", Paths: paths}, false)
+				return err
+			}
+			write("README.md", "changed root")
+			write("sub/README.md", "changed sub")
+			if scope == "sub" {
+				for _, op := range []string{protocol.GitOpCommit, protocol.GitOpDiscardFiles} {
+					if err := run(op, "sub/README.md", "README.md"); err == nil {
+						t.Fatalf("%s accepted mixed scope", op)
+					}
+				}
+				if err := os.Symlink(repo, filepath.Join(sub, "link")); err != nil {
+					t.Fatal(err)
+				}
+				if err := run(protocol.GitOpDiscardFiles, "sub/link/README.md"); err == nil {
+					t.Fatal("discard followed link outside scope")
+				}
+				if err := os.Symlink(filepath.Join(repo, "README.md"), filepath.Join(sub, ".gitignore")); err != nil {
+					t.Fatal(err)
+				}
+				if err := run(protocol.GitOpIgnore, "sub/README.md"); err == nil {
+					t.Fatal("ignore wrote through link outside scope")
+				}
+				if err := run(protocol.GitOpCommit); err == nil {
+					t.Fatal("unscoped commit-all")
+				}
+			} else {
+				if err := run(protocol.GitOpDiscardFiles, "README.md"); err != nil {
+					t.Fatal(err)
+				}
+				if got, err := os.ReadFile(filepath.Join(repo, "README.md")); err != nil || string(got) != "hello\n" {
+					t.Fatalf("root discard: %q, %v", got, err)
+				}
+				write("README.md", "changed root")
+			}
+			if err := run(protocol.GitOpCommit, "sub/README.md"); err != nil {
+				t.Fatal(err)
+			}
+			if git(repo, "show", "HEAD:README.md") != "hello" || git(repo, "show", "HEAD:sub/README.md") != "changed sub" {
+				t.Fatal("committed wrong README")
+			}
+			write("sub/README.md", "discard me")
+			if err := run(protocol.GitOpDiscardFiles, "sub/README.md"); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := os.ReadFile(filepath.Join(repo, "README.md")); err != nil || string(got) != "changed root" {
+				t.Fatalf("root file: %q, %v", got, err)
+			}
+			if got, err := os.ReadFile(filepath.Join(sub, "README.md")); err != nil || string(got) != "changed sub" {
+				t.Fatalf("sub file: %q, %v", got, err)
+			}
+		})
+	}
+}

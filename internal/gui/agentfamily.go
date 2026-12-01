@@ -67,11 +67,58 @@ func (x sessionIndex) ancestors(id string) []string {
 	return out
 }
 
+// subagentParent remembers the parent link and node identities of a spawned
+// subagent so offline or exiting subagents stay grouped with the right parent
+// without false cross-node matches.
+type subagentParent struct {
+	parentID     string
+	parentNodeID string
+	nodeID       string
+}
+
+// ancestorsWithParents is ancestors, falling back to remembered parent links
+// when a subagent has temporarily disappeared from sessions (for example while
+// its remote node is offline or before cleanup). When the session itself is
+// present in sessions, only its live parent link is used so a live child whose
+// parent exited surfaces in the tab bar and cross-node ID collisions are never
+// falsely hidden.
+func (x sessionIndex) ancestorsWithParents(id string, parents map[string]subagentParent) []string {
+	var out []string
+	cur := id
+	for {
+		var next string
+		if s := x.byID[cur]; s != nil {
+			if p := x.parent(s); p != nil {
+				next = p.GetId()
+			}
+		} else if meta, ok := parents[cur]; ok && meta.parentID != "" {
+			if p := x.byID[meta.parentID]; p != nil {
+				if meta.parentNodeID != "" && p.GetNodeId() != meta.parentNodeID {
+					break
+				}
+			} else if pm, ok := parents[meta.parentID]; ok && meta.parentNodeID != "" && pm.nodeID != "" && pm.nodeID != meta.parentNodeID {
+				break
+			}
+			next = meta.parentID
+		}
+		if next == "" || next == id || slices.Contains(out, next) {
+			break
+		}
+		out = append(out, next)
+		cur = next
+	}
+	return out
+}
+
 // hostIn is the tab among tabs that shows session id, other than its own:
 // the furthest of its ancestors there; "" for none.
 func (x sessionIndex) hostIn(tabs []string, id string) string {
+	return x.hostInWithParents(tabs, id, nil)
+}
+
+func (x sessionIndex) hostInWithParents(tabs []string, id string, parents map[string]subagentParent) string {
 	host := ""
-	for _, a := range x.ancestors(id) {
+	for _, a := range x.ancestorsWithParents(id, parents) {
 		if slices.Contains(tabs, a) {
 			host = a
 		}
@@ -81,9 +128,16 @@ func (x sessionIndex) hostIn(tabs []string, id string) string {
 
 // tabHosts are, of a pane's tabs, those that show in another's, by each.
 func (x sessionIndex) tabHosts(tabs []string) map[string]string {
+	return x.tabHostsWithParents(tabs, nil)
+}
+
+// tabHostsWithParents is tabHosts, also keeping subagents whose remembered
+// parent tab is still in the pane hidden instead of surfacing them as bare
+// fallback tabs if they drop out of sessions.
+func (x sessionIndex) tabHostsWithParents(tabs []string, parents map[string]subagentParent) map[string]string {
 	hosts := map[string]string{}
 	for _, t := range tabs {
-		if h := x.hostIn(tabs, t); h != "" {
+		if h := x.hostInWithParents(tabs, t, parents); h != "" {
 			hosts[t] = h
 		}
 	}
@@ -208,7 +262,7 @@ func agentLane(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 			return widget.Box()
 		}
 		x := indexSessions(m.Sessions.Get())
-		host := cmp.Or(x.hostIn(g.Tabs, g.Active), g.Active)
+		host := cmp.Or(x.hostInWithParents(g.Tabs, g.Active, m.subagentParents), g.Active)
 		agents := x.family(host)
 		// Only a tab of agents spawned has the lane: a session alone is
 		// drawn as ever, whatever teams there are to add to it, which its

@@ -17,6 +17,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/ironpark/qngg"
+	"github.com/ironpark/qngg/typescript"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/gitops"
@@ -27,25 +29,90 @@ import (
 
 const gitBlockName = "plugin:mako-git/panel"
 
+func resolveMakoGitModule(name string) (actualName string, code string, err error) {
+	clean := strings.TrimPrefix(name, "./")
+	clean = strings.TrimPrefix(clean, "/")
+	candidates := []string{clean}
+	if strings.HasSuffix(clean, ".js") {
+		base := strings.TrimSuffix(clean, ".js")
+		candidates = []string{base + ".ts", clean}
+	} else if !strings.HasSuffix(clean, ".ts") {
+		candidates = []string{clean + ".ts", clean + ".js", clean}
+	}
+	for _, cand := range candidates {
+		data, readErr := fs.ReadFile(builtin.FS, "mako-git/"+cand)
+		if readErr == nil {
+			return cand, string(data), nil
+		}
+	}
+	return "", "", fmt.Errorf("module %q not found under mako-git: %w", name, fs.ErrNotExist)
+}
+
+func newMakoGitTestRuntime(t *testing.T) *qngg.Runtime {
+	t.Helper()
+	rt, err := qngg.New(qngg.Config{
+		Transform: typescript.Transform,
+		ModuleLoader: func(_ context.Context, name string) (string, error) {
+			actualName, code, err := resolveMakoGitModule(name)
+			if err != nil {
+				return "", err
+			}
+			if typescript.IsTypeScript(actualName) && !typescript.IsTypeScript(name) {
+				return typescript.Transform(actualName, code)
+			}
+			return code, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("qngg.New: %v", err)
+	}
+	t.Cleanup(func() { _ = rt.Close() })
+	return rt
+}
+
+func loadMakoGitModule(t *testing.T, ctx context.Context, rt *qngg.Runtime, rel string) {
+	t.Helper()
+	actualName, code, err := resolveMakoGitModule(rel)
+	if err != nil {
+		t.Fatalf("read %s: %v", rel, err)
+	}
+	if typescript.IsTypeScript(actualName) && !typescript.IsTypeScript(rel) {
+		code, err = typescript.Transform(actualName, code)
+		if err != nil {
+			t.Fatalf("typescript.Transform(%s): %v", actualName, err)
+		}
+	}
+	if err := rt.LoadModule(ctx, rel, code); err != nil {
+		t.Fatalf("LoadModule(%s -> %s): %v", rel, actualName, err)
+	}
+}
+
 func TestBuiltinFSContainsMakoGit(t *testing.T) {
 	required := []string{
 		"mako-git/plugin.toml",
-		"mako-git/main.js",
-		"mako-git/lib/i18n.js",
-		"mako-git/lib/state.js",
-		"mako-git/lib/data.js",
-		"mako-git/lib/autofix.js",
-		"mako-git/lib/tree.js",
-		"mako-git/lib/actions.js",
-		"mako-git/lib/view/toolbar.js",
-		"mako-git/lib/view/changes.js",
-		"mako-git/lib/view/commitbox.js",
-		"mako-git/lib/view/branches.js",
-		"mako-git/lib/view/stashes.js",
-		"mako-git/lib/view/history.js",
-		"mako-git/lib/view/lines.js",
-		"mako-git/lib/view/dialogs.js",
-		"mako-git/lib/view/layout.js",
+		"mako-git/tsconfig.json",
+		"mako-git/main.ts",
+		"mako-git/lib/types.ts",
+		"mako-git/lib/i18n.ts",
+		"mako-git/lib/state.ts",
+		"mako-git/lib/data.ts",
+		"mako-git/lib/autofix.ts",
+		"mako-git/lib/tree.ts",
+		"mako-git/lib/review.ts",
+		"mako-git/lib/forge.ts",
+		"mako-git/lib/actions.ts",
+		"mako-git/lib/view/parts.ts",
+		"mako-git/lib/view/toolbar.ts",
+		"mako-git/lib/view/changes.ts",
+		"mako-git/lib/view/commitbox.ts",
+		"mako-git/lib/view/branches.ts",
+		"mako-git/lib/view/stashes.ts",
+		"mako-git/lib/view/history.ts",
+		"mako-git/lib/view/lines.ts",
+		"mako-git/lib/view/dialogs.ts",
+		"mako-git/lib/view/review.ts",
+		"mako-git/lib/view/forge.ts",
+		"mako-git/lib/view/layout.ts",
 	}
 	for _, p := range required {
 		data, err := fs.ReadFile(builtin.FS, p)
@@ -57,7 +124,7 @@ func TestBuiltinFSContainsMakoGit(t *testing.T) {
 		}
 	}
 	manifest, _ := fs.ReadFile(builtin.FS, "mako-git/plugin.toml")
-	for _, want := range []string{`id = "mako-git"`, `publisher = "mako"`, `scope = "folder"`, `chrome = "toolbar"`, `hidden = true`, `[contributes.settings.autofix_default]`} {
+	for _, want := range []string{`id = "mako-git"`, `entry = "main.ts"`, `publisher = "mako"`, `scope = "folder"`, `chrome = "toolbar"`, `hidden = true`, `[contributes.settings.autofix_default]`} {
 		if !strings.Contains(string(manifest), want) {
 			t.Fatalf("plugin.toml missing %s:\n%s", want, manifest)
 		}
@@ -704,15 +771,16 @@ func (g *fakeGitScenarioHost) Status(_ context.Context, _ plugin.GitTarget, base
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	out := &protocol.GitChanges{
-		Root:      g.status.Root,
-		Branch:    g.status.Branch,
-		Upstream:  g.status.Upstream,
-		Ahead:     g.status.Ahead,
-		Behind:    g.status.Behind,
-		Files:     g.status.Files,
-		Branches:  g.status.Branches,
-		Operation: g.status.Operation,
-		Worktree:  g.status.Worktree,
+		Root:           g.status.Root,
+		Branch:         g.status.Branch,
+		Upstream:       g.status.Upstream,
+		Ahead:          g.status.Ahead,
+		Behind:         g.status.Behind,
+		Files:          g.status.Files,
+		Branches:       g.status.Branches,
+		RemoteBranches: g.status.RemoteBranches,
+		Operation:      g.status.Operation,
+		Worktree:       g.status.Worktree,
 	}
 	_ = base
 	return out, nil
@@ -941,6 +1009,9 @@ func TestMakoGitHTTPSAuthDialogAndRetry(t *testing.T) {
 				if err := json.Unmarshal([]byte(r.GetMessage()), &authReq); err != nil {
 					return "", err
 				}
+				if authReq.Password == "bad-secret" {
+					return "", errors.New("rejected test token")
+				}
 				authed = true
 				return "", nil
 			case protocol.GitOpFetch:
@@ -1004,14 +1075,48 @@ func TestMakoGitHTTPSAuthDialogAndRetry(t *testing.T) {
 	if passNode.GetVariant() != "password" {
 		t.Fatalf("dialog-auth-pass variant = %q, want password", passNode.GetVariant())
 	}
+	if passNode.GetValue() != "" {
+		t.Fatalf("dialog-auth-pass value = %q, want empty string so password is never echoed", passNode.GetValue())
+	}
+	// Sending UiChange to dialog-auth-pass must be rejected (no onChange / setAuthPassword handler).
+	evCtx, evCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	_, changeErr := r.m.Event(evCtx, &protocol.BlockEvent{
+		Block: gitBlockName,
+		Scope: scope,
+		Node:  passNode.GetId(),
+		Kind:  protocol.UiChange,
+		Value: "leaked-keystroke",
+	})
+	evCancel()
+	if changeErr == nil {
+		t.Fatal("dialog-auth-pass must reject UiChange events (password must only be read on submit)")
+	}
 
-	// 2. Submit credentials -> plugin sends sanitized GitOpAuth and immediately retries fetch.
+	// Failed auth submission keeps dialog open with error, and re-rendered password input still has empty Value.
 	submitBtn := findByKeySuffix(tree, "dlg-submit")
 	if submitBtn == nil {
 		t.Fatal("missing dlg-submit button in auth dialog")
 	}
 	userNode := findByKeySuffix(tree, "dialog-auth-user")
 	saveNode := findByKeySuffix(tree, "dialog-auth-save")
+	r.sendEvent(scope, submitBtn.GetId(), protocol.UiTap, "", map[string]string{
+		userNode.GetId(): "alice",
+		passNode.GetId(): "bad-secret",
+		saveNode.GetId(): "on",
+	})
+	tree = w.until("auth error shown without echoing password", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		errNode := findByKeySuffix(n, "dlg-err")
+		return errNode != nil && strings.Contains(errNode.GetText(), "rejected test token")
+	})
+	passNode = findByKeySuffix(tree, "dialog-auth-pass")
+	if passNode == nil || passNode.GetValue() != "" {
+		t.Fatalf("after failed auth, dialog-auth-pass value = %q; want empty string", passNode.GetValue())
+	}
+
+	// 2. Submit credentials -> plugin sends sanitized GitOpAuth and immediately retries fetch.
+	submitBtn = findByKeySuffix(tree, "dlg-submit")
+	userNode = findByKeySuffix(tree, "dialog-auth-user")
+	saveNode = findByKeySuffix(tree, "dialog-auth-save")
 	r.sendEvent(scope, submitBtn.GetId(), protocol.UiTap, "", map[string]string{
 		userNode.GetId(): "alice",
 		passNode.GetId(): "pat-secret-99",
@@ -2108,4 +2213,603 @@ func (f *routedForgeHost) PullRequestDetail(_ context.Context, t plugin.GitTarge
 
 func (f *routedForgeHost) FailedLogs(_ context.Context, _ plugin.GitTarget, _ int64, _ int32) (*plugin.ForgeFailedLogs, error) {
 	return &plugin.ForgeFailedLogs{Logs: "FAIL: unit test", Workflow: "CI"}, nil
+}
+
+func countTreeNodes(n *protocol.UiNode) int {
+	if n == nil {
+		return 0
+	}
+	total := 1
+	for _, c := range n.GetChildren() {
+		total += countTreeNodes(c)
+	}
+	return total
+}
+
+// Regression test: conflict blocks commit-msg textarea + submit; normal commit
+// always snapshots explicit paths; 0-file amend requires a message and omits paths.
+func TestMakoGitCommitConflictGuardSnapshotAndZeroFileAmend(t *testing.T) {
+	var (
+		mu      sync.Mutex
+		commits []*protocol.GitRun
+	)
+	fg := &fakeGitScenarioHost{
+		status: &protocol.GitChanges{
+			Root:     "/tmp/commit-guard-repo",
+			Branch:   "main",
+			Branches: []string{"main"},
+			Files: []*protocol.GitFile{
+				{Path: "conflict.go", Status: "conflicted", Added: 1},
+				{Path: "normal.go", Status: "modified", Added: 2},
+			},
+			Operation: "merge",
+		},
+		history: &protocol.GitHistory{
+			Current:     "abc1234",
+			Fingerprint: "fp-cg-1",
+			Commits:     []*protocol.GitCommit{{Hash: "abc1234", Subject: "Init"}},
+		},
+		runFn: func(_ context.Context, _ plugin.GitTarget, r *protocol.GitRun, _ bool) (string, error) {
+			if r.GetOp() == protocol.GitOpCommit {
+				mu.Lock()
+				commits = append(commits, proto.CloneOf(r))
+				mu.Unlock()
+			}
+			return "committed", nil
+		},
+	}
+
+	r := startBuiltinRigWith(t, fg, nil)
+	scope := protocol.FolderScope(protocol.LocalScopeNode, "/tmp/commit-guard-repo")
+	w := r.watch(scope, "en", plugin.View{Standalone: false})
+	tree := w.until("conflicted commit box rendered", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "commit-msg") != nil && findByKeySuffix(n, "op-msg") != nil
+	})
+
+	msgNode := findByKeySuffix(tree, "commit-msg")
+	btnNode := findByKeySuffix(tree, "commit-btn")
+	if !msgNode.GetDisabled() {
+		t.Fatal("commit-msg textarea must be disabled while conflicts exist")
+	}
+	if !btnNode.GetDisabled() {
+		t.Fatal("commit-btn must be disabled while conflicts exist")
+	}
+
+	// Direct UiSubmit on commit-msg while conflicted must still be blocked by on.commit.
+	r.sendEvent(scope, msgNode.GetId(), protocol.UiSubmit, "Sneak commit", map[string]string{
+		msgNode.GetId(): "Sneak commit",
+	})
+	w.until("conflict commit blocked note", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		note := findByKeySuffix(n, "note-text")
+		return note != nil && note.GetText() == "Resolve conflicts before committing."
+	})
+	mu.Lock()
+	if len(commits) != 0 {
+		t.Fatalf("expected 0 commits while conflicted, got %d", len(commits))
+	}
+	mu.Unlock()
+
+	// Resolve conflicts -> 2 normal files, all selected -> commit sends explicit snapshot paths.
+	fg.mu.Lock()
+	fg.status.Operation = ""
+	fg.status.Files = []*protocol.GitFile{
+		{Path: "a.go", Status: "modified", Added: 1},
+		{Path: "b.go", Status: "added", Added: 3},
+	}
+	fg.mu.Unlock()
+	fg.fireWatch()
+	tree = w.until("conflicts cleared", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		m := findByKeySuffix(n, "commit-msg")
+		b := findByKeySuffix(n, "commit-btn")
+		return m != nil && !m.GetDisabled() && b != nil && b.GetText() == "Commit 2 files"
+	})
+
+	msgNode = findByKeySuffix(tree, "commit-msg")
+	btnNode = findByKeySuffix(tree, "commit-btn")
+	r.sendEvent(scope, btnNode.GetId(), protocol.UiTap, "", map[string]string{
+		msgNode.GetId(): "All picked snapshot",
+	})
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(commits)
+		mu.Unlock()
+		if n >= 1 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	mu.Lock()
+	if len(commits) != 1 {
+		mu.Unlock()
+		t.Fatalf("commits = %d; want 1", len(commits))
+	}
+	c1 := commits[0]
+	mu.Unlock()
+	if strings.Join(c1.GetPaths(), ",") != "a.go,b.go" || c1.GetAmend() {
+		t.Fatalf("all-picked commit paths = %v, amend = %v; want [a.go b.go], false", c1.GetPaths(), c1.GetAmend())
+	}
+
+	// 0 files selected + Amend: empty message is rejected, non-empty message omits paths.
+	fg.mu.Lock()
+	fg.status.Files = nil
+	fg.mu.Unlock()
+	fg.fireWatch()
+	tree = w.until("clean worktree", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKindAndText(n, "text", "No changes.") != nil && findByKeySuffix(n, "commit-amend") != nil
+	})
+	amendBox := findByKeySuffix(tree, "commit-amend")
+	r.sendEvent(scope, amendBox.GetId(), protocol.UiChange, "on", nil)
+	tree = w.until("amend toggled on", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		b := findByKeySuffix(n, "commit-btn")
+		return b != nil && b.GetText() == "Amend last commit" && !b.GetDisabled()
+	})
+	msgNode = findByKeySuffix(tree, "commit-msg")
+	btnNode = findByKeySuffix(tree, "commit-btn")
+	// Empty message with 0 files -> blocked with message prompt note.
+	r.sendEvent(scope, btnNode.GetId(), protocol.UiTap, "", map[string]string{
+		msgNode.GetId(): "   ",
+	})
+	w.until("0-file empty amend blocked", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		note := findByKeySuffix(n, "note-text")
+		return note != nil && note.GetText() == "Enter a commit message."
+	})
+	mu.Lock()
+	if len(commits) != 1 {
+		mu.Unlock()
+		t.Fatalf("empty 0-file amend should not commit; commits = %d", len(commits))
+	}
+	mu.Unlock()
+
+	// Non-empty message with 0 files + Amend -> runs commit with Amend=true and empty paths.
+	r.sendEvent(scope, btnNode.GetId(), protocol.UiTap, "", map[string]string{
+		msgNode.GetId(): "Reword last commit",
+	})
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(commits)
+		mu.Unlock()
+		if n >= 2 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	mu.Lock()
+	if len(commits) != 2 {
+		mu.Unlock()
+		t.Fatalf("commits = %d; want 2", len(commits))
+	}
+	c2 := commits[1]
+	mu.Unlock()
+	if !c2.GetAmend() || c2.GetMessage() != "Reword last commit" || len(c2.GetPaths()) != 0 {
+		t.Fatalf("0-file amend req = (amend=%v, msg=%q, paths=%v); want (true, Reword last commit, [])",
+			c2.GetAmend(), c2.GetMessage(), c2.GetPaths())
+	}
+}
+
+// Regression test: discarding folder group "a/b" only discards direct files in
+// "a/b" and preserves files in nested subdirectory "a/b/c".
+func TestMakoGitFolderDiscardPreservesNestedSubdir(t *testing.T) {
+	repo, _ := initTestRepo(t)
+	writeFile := func(rel, content string) {
+		p := filepath.Join(repo, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile("a/b/direct.txt", "direct\n")
+	writeFile("a/b/c/nested.txt", "nested\n")
+
+	scope := protocol.FolderScope(protocol.LocalScopeNode, repo)
+	r := startBuiltinRig(t)
+	w := r.watch(scope, "en", plugin.View{Standalone: false})
+	tree := w.until("nested dir groups rendered", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return changeDir(n, "a/b") != nil && changeDir(n, "a/b/c") != nil
+	})
+
+	dirDiscard := findNode(tree, func(n *protocol.UiNode) bool {
+		return strings.HasSuffix(n.GetId(), "/change-dir/discard")
+	})
+	if dirDiscard == nil {
+		t.Fatal("missing change-dir/discard menu item")
+	}
+	r.sendEvent(scope, dirDiscard.GetId(), protocol.UiTap, "a/b", nil)
+	tree = w.until("folder discard confirm dialog", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		dlg := findByKeySuffix(n, "git-dialog")
+		return dlg != nil && dlg.GetText() == "Discard changes to a/b (1 file)?"
+	})
+	if body := findByKeySuffix(tree, "dlg-body"); body == nil || !strings.Contains(body.GetText(), "1 file directly in a/b") {
+		t.Fatalf("dlg-body = %+v; want direct file count in a/b", body)
+	}
+	r.sendEvent(scope, findByKeySuffix(tree, "dlg-confirm").GetId(), protocol.UiTap, "", nil)
+	w.until("a/b discarded while a/b/c remains", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "git-dialog") == nil && changeDir(n, "a/b") == nil && changeDir(n, "a/b/c") != nil
+	})
+
+	if _, err := os.Stat(filepath.Join(repo, "a/b/direct.txt")); !os.IsNotExist(err) {
+		t.Fatalf("a/b/direct.txt should be deleted after discarding a/b, err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "a/b/c/nested.txt")); err != nil {
+		t.Fatalf("a/b/c/nested.txt must be preserved after discarding a/b: %v", err)
+	}
+}
+
+// Regression test: async gitDone and forgeDone notes use the cached Korean locale.
+func TestMakoGitAsyncHandlersUseKoreanLocale(t *testing.T) {
+	fg := &fakeGitScenarioHost{
+		status: &protocol.GitChanges{
+			Root:     "/tmp/ko-async-repo",
+			Branch:   "main",
+			Upstream: "origin/main",
+			Branches: []string{"main"},
+		},
+		history: &protocol.GitHistory{
+			Current:     "abc1234",
+			Fingerprint: "fp-ko-1",
+			Commits:     []*protocol.GitCommit{{Hash: "abc1234", Subject: "Init"}},
+		},
+		runFn: func(_ context.Context, _ plugin.GitTarget, r *protocol.GitRun, _ bool) (string, error) {
+			if r.GetOp() == protocol.GitOpPush {
+				return "To github.com:o/r.git\n   f3164b37aa..94c34e3dbb  main -> main\n", nil
+			}
+			return "", nil
+		},
+	}
+	ff := &failingRunForge{}
+
+	r := startBuiltinRigWith(t, fg, ff)
+	scope := protocol.FolderScope(protocol.LocalScopeNode, "/tmp/ko-async-repo")
+	w := r.watch(scope, "ko", plugin.View{Standalone: false})
+	tree := w.until("Korean toolbar rendered", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "op-push") != nil && findByKeySuffix(n, "nav") != nil
+	})
+
+	// 1. gitDone push summary translates into Korean.
+	r.sendEvent(scope, findByKeySuffix(tree, "op-push").GetId(), protocol.UiTap, "", nil)
+	tree = w.until("Korean push summary note", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		note := findByKeySuffix(n, "note-text")
+		return note != nil && note.GetText() == "main → origin/main 푸시함 · f3164b3..94c34e3"
+	})
+
+	// 2. forgeDone refusal translates into Korean.
+	r.showView(scope, tree, "PR")
+	tree = w.until("PR list loaded", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findNode(n, func(x *protocol.UiNode) bool { return strings.Contains(x.GetId(), "it-pr-43") }) != nil
+	})
+	checkoutItem := findNode(tree, func(n *protocol.UiNode) bool { return strings.HasSuffix(n.GetId(), "/forge-pr/checkout") })
+	r.sendEvent(scope, checkoutItem.GetId(), protocol.UiTap, "43", nil)
+	w.until("Korean forgeDone fallback error note", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		note := findByKeySuffix(n, "note-text")
+		return note != nil && note.GetText() == "포지가 요청을 거절했습니다."
+	})
+}
+
+type failingRunForge struct {
+	fakeForge
+}
+
+func (f *failingRunForge) Run(_ context.Context, _ plugin.GitTarget, _ *protocol.ForgeRun) (string, error) {
+	return "", errors.New("")
+}
+
+// Regression test: 500 changed files + 200 local branches + 100 remote branches
+// render cleanly within uiblock.maxNodes(2000) with working pagination.
+func TestMakoGitLargeFilesAndBranchesStayWithinMaxNodes(t *testing.T) {
+	files := make([]*protocol.GitFile, 0, 500)
+	for i := range 500 {
+		files = append(files, &protocol.GitFile{
+			Path:   fmt.Sprintf("pkg/dir%02d/file%03d.go", i%100, i),
+			Status: "modified",
+			Added:  5,
+		})
+	}
+	localBranches := make([]string, 0, 200)
+	localBranches = append(localBranches, "main")
+	for i := 1; i < 200; i++ {
+		localBranches = append(localBranches, fmt.Sprintf("feat/branch-%03d", i))
+	}
+	remoteBranches := make([]string, 0, 100)
+	for i := range 100 {
+		remoteBranches = append(remoteBranches, fmt.Sprintf("origin/rel-%03d", i))
+	}
+
+	fg := &fakeGitScenarioHost{
+		status: &protocol.GitChanges{
+			Root:           "/tmp/huge-repo",
+			Branch:         "main",
+			Files:          files,
+			Branches:       localBranches,
+			RemoteBranches: remoteBranches,
+		},
+		history: &protocol.GitHistory{
+			Current:     "abc1234",
+			Fingerprint: "fp-huge",
+			Commits:     []*protocol.GitCommit{{Hash: "abc1234", Subject: "Huge"}},
+		},
+	}
+
+	r := startBuiltinRigWith(t, fg, nil)
+	scope := protocol.FolderScope(protocol.LocalScopeNode, "/tmp/huge-repo")
+	w := r.watch(scope, "en", plugin.View{Standalone: false})
+	tree := w.until("initial large repo loaded", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "changes-more") != nil && findByKeySuffix(n, "sec-branches-toggle") != nil
+	})
+	if count := countTreeNodes(tree); count > 2000 {
+		t.Fatalf("initial tree has %d nodes; want <= 2000", count)
+	}
+
+	// Expand all changes (paginated) AND expand branches (paginated, no inline per-row menus).
+	r.sendEvent(scope, findByKeySuffix(tree, "changes-more").GetId(), protocol.UiTap, "", nil)
+	tree = w.until("expanded changes paginated", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "changes-pager") != nil && findByKeySuffix(n, "changes-next") != nil
+	})
+	r.sendEvent(scope, findByKeySuffix(tree, "sec-branches-toggle").GetId(), protocol.UiTap, "", nil)
+	tree = w.until("branches expanded with pagination", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "br-local-pager") != nil && findByKeySuffix(n, "br-remote-pager") != nil
+	})
+	if count := countTreeNodes(tree); count > 2000 {
+		t.Fatalf("expanded 500-file + 200-local-branch tree has %d nodes; want <= 2000", count)
+	}
+
+	// Advance both pagers and ensure tree remains valid and <= 2000 nodes.
+	r.sendEvent(scope, findByKeySuffix(tree, "changes-next").GetId(), protocol.UiTap, "", nil)
+	tree = w.until("changes page 2", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		info := findByKeySuffix(n, "changes-page-info")
+		return info != nil && strings.HasPrefix(info.GetText(), "61–120 of 500")
+	})
+	r.sendEvent(scope, findByKeySuffix(tree, "br-local-next").GetId(), protocol.UiTap, "", nil)
+	tree = w.until("local branches page 2", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		info := findByKeySuffix(n, "br-local-page")
+		return info != nil && strings.HasPrefix(info.GetText(), "51–100 of 200")
+	})
+	if count := countTreeNodes(tree); count > 2000 {
+		t.Fatalf("page 2 tree has %d nodes; want <= 2000", count)
+	}
+	// Context menu for local branches retains Force delete….
+	localMenu := findByKeySuffix(tree, "branch-local")
+	if localMenu == nil || findByKindAndText(localMenu, "menu_item", "Force delete…") == nil {
+		t.Fatalf("branch-local context menu missing Force delete…: %+v", localMenu)
+	}
+}
+
+// Unit tests via QuickJS (qngg): sleep/save state stripping, scope isolation,
+// repo switch reset, Windows folder path matching, confirmDialog busy guard,
+// sectionPrompt size cap, and EN/KO i18n 100% key symmetry.
+func TestMakoGitCoreInvariantsAndI18nSymmetry(t *testing.T) {
+	rt := newMakoGitTestRuntime(t)
+
+	ctx := t.Context()
+	modules := []string{
+		"lib/i18n.js",
+		"lib/state.js",
+		"lib/tree.js",
+		"lib/autofix.js",
+		"lib/review.js",
+		"lib/forge.js",
+		"lib/data.js",
+		"lib/actions.js",
+		"lib/view/toolbar.js",
+	}
+	for _, rel := range modules {
+		loadMakoGitModule(t, ctx, rt, rel)
+	}
+
+	script := `
+import { catalog } from "./lib/i18n.js";
+import {
+  clearNote,
+  ensureJobs,
+  forgeRevalidated,
+  forgeRevalidating,
+  initialState,
+  lightReload,
+  noteExpiring,
+  openDialog,
+  setBusy,
+  setNote,
+} from "./lib/state.js";
+import { MAX_PROMPT_BYTES, markViewed, sectionPrompt, viewedDone } from "./lib/review.js";
+import { utf8Length } from "./lib/autofix.js";
+import { loadPanel } from "./lib/data.js";
+import { createActions } from "./lib/actions.js";
+import { renderToolbar } from "./lib/view/toolbar.js";
+
+// 1. i18n EN/KO 100% key symmetry.
+const enKeys = Object.keys(catalog.en).sort();
+const koKeys = Object.keys(catalog.ko).sort();
+const missingInKo = enKeys.filter((k) => !Object.prototype.hasOwnProperty.call(catalog.ko, k));
+const missingInEn = koKeys.filter((k) => !Object.prototype.hasOwnProperty.call(catalog.en, k));
+
+// 2. save()/JSON.stringify strips busy, jobs, dialog, and in-flight viewed marks (doneAt === 0),
+// while keeping completed viewed marks (doneAt > 0).
+const s = JSON.parse(JSON.stringify(initialState())); // simulates prelude.js clone(b.state)
+setBusy(s, "Pushing…");
+ensureJobs(s)["j1"] = { op: "push" };
+openDialog(s, { kind: "auth", username: "alice", save: true });
+const seqDone = markViewed(s, 52, ["done.go"], true);
+viewedDone(s, 52, seqDone, true);
+markViewed(s, 52, ["inflight.go"], true); // doneAt === 0
+const saved = JSON.parse(JSON.stringify(s));
+
+// 3. Scope isolation for lastOkNotes and forgeRevalidates.
+const sA = { ...initialState(), scopeKey: "folder:local:/a" };
+const sB = { ...initialState(), scopeKey: "folder:local:/b" };
+setNote(sA, "ok A", false);
+setNote(sB, "ok B", false);
+clearNote(sA);
+const noteAAfterClear = noteExpiring(Date.now(), "folder:local:/a");
+const noteBAfterClear = noteExpiring(Date.now(), "folder:local:/b");
+clearNote(sB);
+
+const fakeMakoReload = { blocks: { reload: () => {} } };
+lightReload(sA, fakeMakoReload, "folder:local:/a");
+lightReload(sB, fakeMakoReload, "folder:local:/b");
+forgeRevalidated("folder:local:/a");
+const revalA = forgeRevalidating("folder:local:/a");
+const revalB = forgeRevalidating("folder:local:/b");
+forgeRevalidated("folder:local:/b");
+
+// 4. sectionPrompt respects MAX_PROMPT_BYTES.
+const bigSec = {
+  title: "Huge section",
+  explain: "한글 설명 ".repeat(6000),
+  focus: ["check"],
+  files: Array.from({ length: 200 }, (_, i) => "dir/file_" + i + ".go"),
+};
+const sp = sectionPrompt({ item: { number: 9, title: "Big", head: "h", base: "main" } }, bigSec);
+const sectionPromptBytes = utf8Length(sp);
+
+// 5. Repo root switch discards stale base/fingerprint history and records branchStatus error.
+const histCalls = [];
+const statusCalls = [];
+const repoState = JSON.parse(JSON.stringify(initialState()));
+repoState.root = "/repo-old";
+repoState.base = "old-base";
+repoState.fingerprint = "old-fp";
+repoState.history = { commits: [{ hash: "old1" }], current: "old1", more: false, fingerprint: "old-fp" };
+const switchMako = {
+  git: {
+    watch: async () => ({}),
+    status: async (req) => {
+      statusCalls.push(req.base || "");
+      return { root: "/repo-new", branch: "main", files: [], branches: ["main"] };
+    },
+    history: async (req) => {
+      histCalls.push(req.known || "");
+      if (req.known === "old-fp") return { unchanged: true };
+      return { commits: [{ hash: "new1" }], current: "new1", more: false, fingerprint: "new-fp" };
+    },
+  },
+  forge: {
+    branchStatus: async () => { throw new Error("network down"); },
+  },
+  storage: { getItem: async () => ({ found: false }) },
+};
+await loadPanel(repoState, { scopeKey: "folder:local:/switch", node: "local", locale: "en" }, switchMako);
+
+// 6. confirmDialog while busy keeps dialog open and reports busy error.
+const busyState = JSON.parse(JSON.stringify(initialState()));
+busyState.status = { root: "/r", notRepo: false, files: [] };
+setBusy(busyState, "Pushing…");
+openDialog(busyState, { kind: "confirm", op: "abort", titleKey: "Abort?" });
+const actions = createActions({
+  blocks: { context: () => ({ t: (k) => k, locale: "en" }), values: () => ({}), reload: () => {}, state: () => busyState },
+  i18n: { t: (k) => k },
+});
+await actions.on.confirmDialog(busyState);
+
+// 7. toolbar Windows backslash path normalization.
+const fakeUi = {
+  toolbar: (c, o) => ({ kind: "toolbar", c, o }),
+  row: (c, o) => ({ kind: "row", c, o }),
+  menu: (f, items, o) => ({ kind: "menu", f, items, o }),
+  menuItem: (text, o) => ({ kind: "menu_item", text, o }),
+  divider: (o) => ({ kind: "divider", o }),
+  button: (text, o) => ({ kind: "button", text, o, badges: () => {} }),
+  icon: (name, o) => ({ kind: "icon", name, o }),
+  text: (text, o) => ({ kind: "text", text, o }),
+};
+const winTb = renderToolbar(
+  { status: { root: "C:\\Users\\dev\\repo\\sub", branch: "main", notRepo: false, files: [], branches: ["main"] } },
+  fakeUi,
+  {
+    t: (k) => k,
+    folder: "C:\\Users\\dev\\repo\\sub",
+    folders: ["C:\\Users\\dev\\repo", "C:\\Users\\dev\\other"],
+  },
+);
+const folderMenu = winTb.c[0].c[0].c[0];
+const checkedFolders = folderMenu.items.filter((it) => it.kind === "menu_item" && it.o && it.o.checked).map((it) => it.text);
+
+export default JSON.stringify({
+  missingInKo,
+  missingInEn,
+  savedBusy: saved.busy,
+  savedJobsCount: Object.keys(saved.jobs || {}).length,
+  savedDialog: saved.dialog,
+  savedViewedKeys: Object.keys((saved.viewed && saved.viewed.marks) || {}),
+  noteAAfterClear,
+  noteBAfterClear,
+  revalA,
+  revalB,
+  sectionPromptFits: sectionPromptBytes <= MAX_PROMPT_BYTES,
+  histCalls,
+  statusCalls,
+  repoNewHead: repoState.history && repoState.history.current,
+  forgeErr: repoState.forgeErr,
+  busyDialogStillOpen: Boolean(busyState.dialog),
+  busyDialogErr: busyState.dialog && busyState.dialog.err,
+  checkedFolders,
+});
+`
+	val, err := rt.Eval(ctx, "test_core.js", script, qngg.AsModule())
+	if err != nil {
+		t.Fatalf("Eval: %v", err)
+	}
+	defer val.Free()
+	if val.IsPromise() {
+		done, err := val.Await(ctx)
+		if err != nil {
+			t.Fatalf("Await: %v", err)
+		}
+		defer done.Free()
+		val = done
+	}
+	var res struct {
+		MissingInKo         []string `json:"missingInKo"`
+		MissingInEn         []string `json:"missingInEn"`
+		SavedBusy           string   `json:"savedBusy"`
+		SavedJobsCount      int      `json:"savedJobsCount"`
+		SavedDialog         any      `json:"savedDialog"`
+		SavedViewedKeys     []string `json:"savedViewedKeys"`
+		NoteAAfterClear     bool     `json:"noteAAfterClear"`
+		NoteBAfterClear     bool     `json:"noteBAfterClear"`
+		RevalA              bool     `json:"revalA"`
+		RevalB              bool     `json:"revalB"`
+		SectionPromptFits   bool     `json:"sectionPromptFits"`
+		HistCalls           []string `json:"histCalls"`
+		StatusCalls         []string `json:"statusCalls"`
+		RepoNewHead         string   `json:"repoNewHead"`
+		ForgeErr            string   `json:"forgeErr"`
+		BusyDialogStillOpen bool     `json:"busyDialogStillOpen"`
+		BusyDialogErr       string   `json:"busyDialogErr"`
+		CheckedFolders      []string `json:"checkedFolders"`
+	}
+	if err := json.Unmarshal([]byte(val.String()), &res); err != nil {
+		t.Fatalf("unmarshal result %s: %v", val.String(), err)
+	}
+	if len(res.MissingInKo) > 0 || len(res.MissingInEn) > 0 {
+		t.Fatalf("i18n asymmetry: missingInKo=%v missingInEn=%v", res.MissingInKo, res.MissingInEn)
+	}
+	if res.SavedBusy != "" || res.SavedJobsCount != 0 || res.SavedDialog != nil {
+		t.Fatalf("in-flight state leaked into save(): busy=%q jobs=%d dialog=%v", res.SavedBusy, res.SavedJobsCount, res.SavedDialog)
+	}
+	if strings.Join(res.SavedViewedKeys, ",") != "done.go" {
+		t.Fatalf("saved viewed keys = %v; want [done.go] (inflight.go stripped)", res.SavedViewedKeys)
+	}
+	if res.NoteAAfterClear || !res.NoteBAfterClear {
+		t.Fatalf("note scope isolation failed: A=%v B=%v", res.NoteAAfterClear, res.NoteBAfterClear)
+	}
+	if res.RevalA || !res.RevalB {
+		t.Fatalf("forgeRevalidate scope isolation failed: A=%v B=%v", res.RevalA, res.RevalB)
+	}
+	if !res.SectionPromptFits {
+		t.Fatal("sectionPrompt exceeded MAX_PROMPT_BYTES")
+	}
+	if strings.Join(res.HistCalls, ",") != "old-fp," || strings.Join(res.StatusCalls, ",") != "old-base," || res.RepoNewHead != "new1" {
+		t.Fatalf("repo switch did not cleanly re-fetch: histCalls=%v statusCalls=%v head=%q", res.HistCalls, res.StatusCalls, res.RepoNewHead)
+	}
+	if res.ForgeErr != "network down" {
+		t.Fatalf("forgeErr = %q; want 'network down'", res.ForgeErr)
+	}
+	if !res.BusyDialogStillOpen || res.BusyDialogErr != "Wait for the current operation to finish." {
+		t.Fatalf("confirmDialog while busy: open=%v err=%q", res.BusyDialogStillOpen, res.BusyDialogErr)
+	}
+	if strings.Join(res.CheckedFolders, ",") != "repo" {
+		t.Fatalf("Windows backslash folder match = %v; want [repo]", res.CheckedFolders)
+	}
 }

@@ -1,6 +1,8 @@
 // What reviewing a pull request shows of it: its files with what the reader
 // viewed, the stack it is one of, and the review guide an agent wrote.
 
+import type { ForgeServiceViewResponse, GitFile, PanelState, ScopeContext, StackInfo, Tone, Translator, Ui, UiNode } from "../types.js";
+import type { Message, NodeOptions } from "@mako/plugin";
 import { checksLook, clip, stateLook } from "../forge.js";
 import { ago, shortHash } from "../i18n.js";
 import { isViewed } from "../review.js";
@@ -8,14 +10,44 @@ import { isRepo, safeKey, sanitizeText, stack } from "../state.js";
 import { countTexts, statusLetter } from "./changes.js";
 import { note, sectionTitle } from "./parts.js";
 
+type ReviewState = PanelState & {
+  allPrFiles?: boolean;
+  viewedOpen?: boolean;
+  guideOpen?: Record<string, boolean>;
+};
+
+export interface DisplayGuide {
+  pr: number;
+  status: string;
+  asked: boolean;
+  agent?: string;
+  err: string;
+  rec?: {
+    head: string;
+    at: number;
+    agent: string;
+    guide: { summary: string; sections: GuideSection[] };
+  } | null;
+}
+
+interface GuideSection {
+  title: string;
+  kind: string;
+  other?: boolean;
+  explain: string;
+  focus: string[];
+  files: string[];
+}
+
 // PR_FILES_SHOWN is how many of a pull request's files not viewed show
 // before the rest are summed up.
 const PR_FILES_SHOWN = 4;
 
 // FILE_ROWS bounds the rows of files a pull request's detail shows, its
-// files, those viewed and its guide's together: each row is a few nodes of
-// a tree the window takes 2,000 of at most. What is folded is not built.
-const FILE_ROWS = 200;
+// files, those viewed and its guide's together: each row is up to 7 nodes,
+// keeping the combined tree (checks + stack + guide + files + comments)
+// safely below uiblock.maxNodes (2,000). What is folded is not built.
+const FILE_ROWS = 100;
 
 // rowBudget is what a detail's renderers take their rows of files from.
 export function rowBudget() {
@@ -23,14 +55,14 @@ export function rowBudget() {
 }
 
 // take is as many of list as budget has room for left, taken from it.
-function take(budget, list) {
+function take<T>(budget: ReturnType<typeof rowBudget>, list: T[]) {
   const n = Math.min(list.length, Math.max(budget.left, 0));
   budget.left -= n;
   return list.slice(0, n);
 }
 
-function moreRow(ui, t, key, count, onTap) {
-  const opts = { key, size: "small" };
+function moreRow(ui: Ui, t: Translator, key: string, count: number, onTap: Message | null) {
+  const opts: NodeOptions = { key, size: "small" };
   if (onTap) opts.onTap = onTap;
   return ui.row([
     ui.text(t("{count} more files", { count }), { key: "label", size: "small", tone: "muted", grow: 1 }),
@@ -39,7 +71,7 @@ function moreRow(ui, t, key, count, onTap) {
 
 // Files -----------------------------------------------------------------------
 
-function fileRow(s, ui, t, n, f, canMark) {
+function fileRow(s: PanelState, ui: Ui, t: Translator, n: number, f: GitFile, canMark: boolean) {
   const path = String(f.path || "");
   const viewed = canMark && isViewed(s, n, f);
   const st = statusLetter(f.status);
@@ -67,11 +99,11 @@ function fileRow(s, ui, t, n, f, canMark) {
 // renderPrFiles are a pull request's files: those the reader has not
 // viewed first, the first few and the rest summed up, then those viewed,
 // folded. A file a push changed since it was viewed is not viewed again.
-export function renderPrFiles(s, ui, ctx, detail, budget = rowBudget()) {
+export function renderPrFiles(s: ReviewState, ui: Ui, ctx: ScopeContext, detail: ForgeServiceViewResponse, budget = rowBudget()): UiNode[] {
   const t = ctx.t;
   const files = Array.isArray(detail.files) ? detail.files : [];
   if (files.length === 0) return [];
-  const n = Number(detail.item && detail.item.number) || 0;
+  const n = Number(detail.item?.number) || 0;
   const canMark = n > 0 && (detail.ops || []).includes("file_viewed");
   let added = 0;
   let removed = 0;
@@ -130,9 +162,9 @@ export function renderPrFiles(s, ui, ctx, detail, budget = rowBudget()) {
 // renderStack is the stack pull request detail is one of, st: its pull
 // requests top first down to the branch the bottom merges into, each
 // opened by a tap, and what moves the stack.
-export function renderStack(s, ui, ctx, detail, st) {
+export function renderStack(s: PanelState, ui: Ui, ctx: ScopeContext, detail: ForgeServiceViewResponse, st: StackInfo): UiNode[] {
   const t = ctx.t;
-  const me = Number(detail.item.number);
+  const me = Number(detail.item?.number);
   const ops = Array.isArray(detail.ops) ? detail.ops : [];
   const busy = Boolean(s.busy);
   const rows = [...st.prs].reverse().map((p) => {
@@ -140,13 +172,13 @@ export function renderStack(s, ui, ctx, detail, st) {
     const look = stateLook(p, t);
     const roll = checksLook(p.checks, t);
     const kids = [
-      ui.icon(look.icon, { key: "state", size: "small", tone: look.tone, placeholder: look.label }),
+      ui.icon(look.icon, { key: "state", size: "small", tone: look.tone as Tone, placeholder: look.label }),
       ui.text(`#${n}`, { key: "num", variant: "mono", size: "small", tone: "muted" }),
       ui.text(clip(sanitizeText(p.title || p.head || ""), 120), { key: "title", grow: 1, weight: n === me ? "semibold" : undefined }),
     ];
     if (n === me) kids.push(ui.pill(t("This one"), { key: "me", variant: "soft", tone: "accent" }));
-    if (roll) kids.push(ui.icon(roll.icon, { key: "checks", size: "small", tone: roll.tone, placeholder: roll.label }));
-    const opts = { key: `st-${n}`, size: "small", gap: 8 };
+    if (roll) kids.push(ui.icon(roll.icon, { key: "checks", size: "small", tone: roll.tone as Tone, placeholder: roll.label }));
+    const opts: NodeOptions = { key: `st-${n}`, size: "small", gap: 8 };
     if (n !== me) opts.onTap = ["openItem", "pr", n];
     return ui.row(kids, opts);
   });
@@ -160,7 +192,7 @@ export function renderStack(s, ui, ctx, detail, st) {
       ui.menuItem(t("Restack and push"), { key: "restack-push", disabled: busy || !isRepo(s), onTap: ["askRestack", true] }),
     ], { key: "stack-restack", variant: "outline", icon: "layers", placeholder: t("Rebase each branch onto the one below it") }),
   ];
-  if (ops.includes("stack_merge") && st.index > 0 && String(detail.item.state).toUpperCase() === "OPEN") {
+  if (ops.includes("stack_merge") && st.index > 0 && String(detail.item?.state).toUpperCase() === "OPEN") {
     acts.push(ui.button(t("Merge up to #{number}…", { number: me }), {
       key: "stack-merge",
       variant: "outline",
@@ -179,7 +211,7 @@ export function renderStack(s, ui, ctx, detail, st) {
 
 // Review guides ---------------------------------------------------------------
 
-const KIND_LOOK = {
+const KIND_LOOK: Record<string, { icon: string; tone: Tone; label: string }> = {
   core: { icon: "circle-dot", tone: "accent", label: "Core" },
   design: { icon: "shield-alert", tone: "warning", label: "Look closely" },
   mechanical: { icon: "layers", tone: "muted", label: "Mechanical" },
@@ -191,9 +223,9 @@ const KIND_LOOK = {
 // FOLDED are the kinds of section a guide shows folded: skimmed.
 const FOLDED = new Set(["mechanical", "docs", "config"]);
 
-function guideSection(s, ui, t, detail, sec, i, budget) {
+function guideSection(s: ReviewState, ui: Ui, t: Translator, detail: ForgeServiceViewResponse, sec: GuideSection, i: number, budget: ReturnType<typeof rowBudget>) {
   const open = s.guideOpen && typeof s.guideOpen[String(i)] === "boolean" ? s.guideOpen[String(i)] : !FOLDED.has(sec.kind) && !sec.other;
-  const n = Number(detail.item.number) || 0;
+  const n = Number(detail.item?.number) || 0;
   const look = KIND_LOOK[sec.kind] || KIND_LOOK.core;
   const files = new Map((detail.files || []).map((f) => [f.path, f]));
   const kids = [ui.wrap([
@@ -236,10 +268,10 @@ function guideSection(s, ui, t, detail, sec, i, budget) {
 
 // renderGuide is the review guide of the pull request detail shows: being
 // written, failed, or written, at the head it was written at.
-export function renderGuide(s, ui, ctx, detail, budget = rowBudget()) {
+export function renderGuide(s: ReviewState, ui: Ui, ctx: ScopeContext, detail: ForgeServiceViewResponse, budget = rowBudget()): UiNode[] {
   const t = ctx.t;
-  const n = Number(detail.item && detail.item.number) || 0;
-  const g = s.guide && s.guide.pr === n ? s.guide : null;
+  const n = Number(detail.item?.number) || 0;
+  const g: DisplayGuide | null = s.guide && s.guide.pr === n ? s.guide : null;
   if (!g || (!g.rec && !g.status)) return [];
   const rows = [ui.divider({ key: "guide-div" })];
   if (g.status === "fetching" || g.status === "asking") {

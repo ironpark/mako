@@ -122,9 +122,16 @@ func TestAPluginsFirstAgentIsTheUsersToAllow(t *testing.T) {
 	if agents.starts() != 0 {
 		t.Fatal("an agent started before the user allowed it")
 	}
-	// A second ask waits for the first.
+	// Retries while the user decides leave quota for later starts.
 	if err := r.run("ci"); err == nil || !strings.Contains(err.Error(), "waits for the user") {
 		t.Fatalf("a second ask: %v", err)
+	}
+	p, _ := r.m.plugin("ci")
+	p.startRate.mu.Lock()
+	count := len(p.startRate.times)
+	p.startRate.mu.Unlock()
+	if count != 1 {
+		t.Fatalf("pending ask consumed quota: counted %d starts, want 1", count)
 	}
 	if _, err := r.act(&protocol.PluginAction{PluginId: "ci", Op: protocol.PluginAllowAgent, Key: "a-wrong", Value: protocol.AgentOnce}); err == nil {
 		t.Fatal("another ask's ID was taken")
@@ -231,7 +238,6 @@ func TestPluginMessagesAndStartsOutOfBoundsAreRefused(t *testing.T) {
 		"noagent": {`await mako.messages.startAgent({ project: "p1", root: "/proj", prompt: "x" })`, "name the agent"},
 		"spoof":   {`await mako.messages.startAgent({ agent: "claude", project: "p1", root: "/proj", prompt: "x", name: "a\u202eb" })`, "reordering"},
 		"stop":    {`await mako.messages.stopAgent({ sessionId: "s1" })`, "only the agents it started"},
-		"hourly":  {`for (let i = 0; i < 12; i++) { await mako.messages.startAgent({ agent: "claude", project: "p1", root: "/proj", prompt: "x" }).catch((e) => { if (!/waits for the user/.test(e.message)) throw e }) }`, "in the last hour"},
 	}
 	for id, c := range cases {
 		r.write(id, map[string]string{ManifestName: manifest(id, []string{"sessions:write"}, ""), "main.js": block(c.load+`; s.msg = "got through"`, `ui.text(s.msg)`)})
@@ -253,4 +259,23 @@ func TestPluginMessagesAndStartsOutOfBoundsAreRefused(t *testing.T) {
 		t.Fatal("an agent started without the user")
 	}
 	healthy(t, r)
+}
+
+func TestAgentStartHourlyQuota(t *testing.T) {
+	r := agentsRig(t, &fakeAgents{})
+	r.write("ci", starter("ci", "sessions:write,storage"))
+	r.state("ci", protocol.PluginWaiting)
+	r.grant("ci")
+	for range agentStartsPerHr {
+		if err := r.run("ci"); err != nil {
+			t.Fatal(err)
+		}
+		ask := r.ask("ci")
+		if _, err := r.act(&protocol.PluginAction{PluginId: "ci", Op: protocol.PluginDenyAgent, Key: ask.GetId()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.run("ci"); err == nil || !strings.Contains(err.Error(), "in the last hour") {
+		t.Fatalf("start after hourly limit: %v", err)
+	}
 }

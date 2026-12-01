@@ -10,7 +10,298 @@
 // send the same fix and a restart forgets nothing. Auto-fix works on folders
 // of this node alone: a peer's sessions are not this node's to send to.
 
+import type {
+  ForgeServiceBranchStatusRequest,
+  GetItemResponse,
+  ScopedForgeApi,
+  ScopedStorageApi,
+} from "@mako/plugin";
 import { sanitizeText, truncateRunes } from "./state.js";
+import type {
+  AgentProfile,
+  AutoFixEvent,
+  AutoFixPhase,
+  AutoFixRecord,
+  AutoFixUndo,
+  ForgeBranchState,
+  ForgeCheck,
+  ForgeComment,
+  ForgeServiceBranchStatusResponse,
+  ForgeServiceFailedLogsRequest,
+  ForgeServiceFailedLogsResponse,
+  ForgeServicePullRequestDetailRequest,
+  ForgeServicePullRequestDetailResponse,
+  GitServiceStatusResponse,
+  Mako,
+  PanelState,
+  ScopeContext,
+  Session,
+  SessionEvent,
+  TickEvent,
+} from "./types.js";
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+// AutoFixRuntimePhase is every phase a record takes at runtime: the shared
+// AutoFixPhase, and the idle sub-phases idlePhase and evaluate set, which the
+// panel's strip shows (lib/view/lines.js).
+export type AutoFixRuntimePhase = AutoFixPhase | "waiting_ci" | "waiting_session" | "paused";
+
+// AutoFixRuntimeEvent is an event as appendEvent writes it: its time is an
+// ISO 8601 string (the panel's ago() reads it so); records saved by other
+// versions may carry a number.
+export interface AutoFixRuntimeEvent extends Omit<AutoFixEvent, "at"> {
+  at: string | number;
+}
+
+// UndoField names what a dispatch changes that a refused start takes back.
+export type UndoField =
+  | "lastHandledCiKey"
+  | "attempts"
+  | "autoRuns"
+  | "handledCommentKeys"
+  | "lastTrigger"
+  | "lastSummary";
+
+// AutoFixUndoSnapshot is what snapshot() keeps of a record before a start:
+// the UNDO_FIELDS alone (an AutoFixUndo of older records still fits).
+export type AutoFixUndoSnapshot = Partial<Pick<AutoFixRecord, UndoField>> | AutoFixUndo;
+
+// AutoFixRec is an Auto-fix record as this module keeps it: an
+// AutoFixRecord whose phase, events, and undo are as wide as at runtime. An
+// AutoFixRecord (PanelState.autofix) is assignable to it.
+export interface AutoFixRec extends Omit<AutoFixRecord, "phase" | "events" | "undo"> {
+  phase: AutoFixRuntimePhase;
+  events: AutoFixRuntimeEvent[];
+  undo: AutoFixUndoSnapshot | null;
+}
+
+// AutoFixPanelState is what Auto-fix reads of a panel's state (PanelState),
+// or of the state a background evaluation builds for a record.
+export interface AutoFixPanelState {
+  status?: GitServiceStatusResponse | null;
+  forge?: ForgeBranchState | null;
+  forgeAt?: number;
+  autofix: AutoFixRec | null;
+}
+
+// AutoFixForgeApi is the part of a scoped forge Auto-fix calls.
+export type AutoFixForgeApi = Partial<Pick<ScopedForgeApi, "branchStatus" | "pullRequestDetail" | "failedLogs">>;
+
+// AutoFixContext is what Auto-fix reads of a block's ScopeContext, or of the
+// context a background evaluation builds for a record. A ScopeContext is
+// assignable to it.
+export interface AutoFixContext {
+  scope?: string;
+  scopeKey?: string;
+  node?: string;
+  folder?: string;
+  projectId?: string;
+  sessionId?: string;
+  tab?: { readonly key: string } | null;
+  storage?: Pick<ScopedStorageApi, "getItem">;
+  forge?: AutoFixForgeApi;
+}
+
+type Ctx = AutoFixContext | null | undefined;
+
+// AutoFixSession is a session as listSessions and session events give it.
+// The branch is optional: a host that does not know it leaves it out.
+export type AutoFixSession = Session & { branch?: string };
+
+// TargetSession is a session selectTargetSession may send to: it has an ID.
+export type TargetSession = AutoFixSession & { id: string };
+
+// BackgroundIndexEntry names a background-ready record in INDEX_KEY.
+export interface BackgroundIndexEntry {
+  scopeKey: string;
+  prNumber: number;
+}
+
+// CommentTrust is whose review comments may start a fix.
+export interface CommentTrust {
+  viewer?: string;
+  anyAuthor?: boolean;
+  ownComments?: boolean;
+}
+
+// PrAuthorInfo is what tells who opened a pull request, as a branch's
+// status (pr* fields) or a pull request's detail gives it.
+export interface PrAuthorInfo {
+  author?: string;
+  fork?: boolean;
+  association?: string;
+  prAuthor?: string;
+  prFork?: boolean;
+  prAssociation?: string;
+}
+
+export interface ExternalPrOptions {
+  requireViewer?: boolean;
+}
+
+// ActionableComment is a review comment that may start a fix, with its
+// fingerprint.
+export interface ActionableComment extends ForgeComment {
+  _fp: string;
+}
+
+export interface ActionableComments {
+  all: ActionableComment[];
+  unhandled: ActionableComment[];
+}
+
+export interface SelectSessionOptions {
+  allowYolo?: boolean;
+  branch?: string;
+}
+
+// SessionPick is the session selectTargetSession picked, if any.
+export interface SessionPick {
+  session: TargetSession | null;
+  busy: boolean;
+  skippedYolo: boolean;
+}
+
+// AgentChoice is an agent and profile, as the preferredAgent setting names
+// them ("agent|profile").
+export interface AgentChoice {
+  agent: string;
+  profile: string;
+}
+
+// FallbackAgent is an agent selectFallbackAgent may start: it has a name.
+export type FallbackAgent = AgentProfile & { agent: string };
+
+export interface AutoFixPromptInput {
+  forge?: string;
+  prNumber?: number;
+  prTitle?: string;
+  prUrl?: string;
+  branch?: string;
+  base?: string;
+  headOid?: string;
+  runId?: number;
+  failedChecks?: readonly ForgeCheck[] | null;
+  failedLogs?: ForgeServiceFailedLogsResponse | null;
+  newComments?: readonly ForgeComment[] | null;
+  instructions?: string;
+  replyOnGitHub?: boolean;
+  manual?: boolean;
+}
+
+export interface LoadAutoFixOptions {
+  applyDefault?: boolean;
+}
+
+export interface EnableAutoFixOptions {
+  auto?: boolean;
+}
+
+export interface EvaluateOptions {
+  manual?: boolean;
+  fresh?: boolean;
+  background?: boolean;
+  pollMs?: number;
+  record?: AutoFixRec;
+}
+
+export interface EvaluateOtherOptions {
+  fresh?: boolean;
+}
+
+// EvaluateReason says why an evaluation sent no fix, or "dispatched"-like
+// outcomes of a background one.
+export type EvaluateReason =
+  | "no_pr"
+  | "remote"
+  | "pr_closed"
+  | "disabled"
+  | "busy"
+  | "not_ready"
+  | "starting"
+  | "in_flight"
+  | "held"
+  | "backoff"
+  | "throttled"
+  | "detail_error"
+  | "wrong_branch"
+  | "viewer_unknown"
+  | "external_pr"
+  | "ci_pending"
+  | "paused"
+  | "nothing_to_fix"
+  | "cooldown"
+  | "session_busy"
+  | "yolo_skipped"
+  | "not_repo"
+  | "repo_unavailable"
+  | "git_error"
+  | DispatchFailReason;
+
+type DispatchFailReason = "send_failed" | "no_agent" | "start_failed";
+
+// EvaluateResult is what an evaluation did: whether it sent a fix, and how
+// (mode), or why not (reason).
+export interface EvaluateResult {
+  dispatched: boolean;
+  reason?: EvaluateReason;
+  mode?: "session" | "start";
+  sessionId?: string;
+  requestId?: string;
+  asked?: boolean;
+  held?: boolean;
+  summary?: string;
+  error?: string;
+}
+
+// LiveBranchResult is what checkLiveBackgroundBranch read of the folder's
+// checkout.
+type LiveBranchResult =
+  | { ok: true; status: GitServiceStatusResponse }
+  | { ok: false; reason: "git_error" | "not_repo" | "wrong_branch"; summary?: string; error?: string };
+
+interface AutoFixEventInput {
+  kind?: string;
+  summary?: string;
+  sessionId?: string;
+  sessionName?: string;
+  ok?: boolean;
+}
+
+interface IdleCi {
+  pendingCi: boolean;
+  failed: boolean;
+}
+
+interface ForgeCallMap {
+  branchStatus: [ForgeServiceBranchStatusRequest, ForgeServiceBranchStatusResponse];
+  pullRequestDetail: [ForgeServicePullRequestDetailRequest, ForgeServicePullRequestDetailResponse];
+  failedLogs: [ForgeServiceFailedLogsRequest, ForgeServiceFailedLogsResponse];
+}
+type ForgeMethod = keyof ForgeCallMap;
+type ForgeCaller<M extends ForgeMethod> = (req: ForgeCallMap[M][0]) => Promise<ForgeCallMap[M][1]>;
+
+// What the panel and the host hand this module must fit the narrower types
+// it reads them as: checked here, at no cost at runtime.
+type Assert<T extends true> = T;
+export type AutoFixTypeChecks = [
+  Assert<ScopeContext extends AutoFixContext ? true : false>,
+  Assert<PanelState extends AutoFixPanelState ? true : false>,
+  Assert<AutoFixRecord extends AutoFixRec ? true : false>,
+  Assert<Session extends AutoFixSession ? true : false>,
+];
+
+export interface AutoFixEventHandlers {
+  handleAgentStarted(ev: SessionEvent): Promise<void>;
+  handleAgentRefused(ev: SessionEvent): Promise<void>;
+  handleSessionEvent(ev: SessionEvent): Promise<void>;
+  handleTick(ev?: Partial<TickEvent>): Promise<void>;
+}
+
+// ---------------------------------------------------------------------------
 
 const STORAGE_PREFIX = "autofix:pr:";
 // INDEX_KEY keeps the list of enabled, background-ready Auto-fix records in
@@ -32,6 +323,10 @@ const MAX_PROMPT_COMMENTS = 30;
 const MAX_PROMPT_CHECKS = 30;
 const MAX_COMMENT_RUNES = 2000;
 const MAX_INSTRUCTION_RUNES = 4000;
+// The user's instructions take at most MAX_INSTRUCTION_BYTES of UTF-8, and
+// never so much that comments and logs keep less than MIN_DATA_BYTES.
+const MAX_INSTRUCTION_BYTES = 8 * 1024;
+const MIN_DATA_BYTES = 10 * 1024;
 const MAX_LOG_BYTES = 14_000;
 // A prompt fits in a message, which sessions:write bounds at 32 KiB of
 // UTF-8: what the forge wrote is cut to fit.
@@ -70,9 +365,9 @@ export const REPLY_MARKER = "<!-- mako-autofix -->";
 
 export const MAX_ATTEMPT_CHOICES = [1, 2, 3, 5];
 
-const SESSION_EVENTS = ["sessionStatus", "sessionEnded"];
+const SESSION_EVENTS: string[] = ["sessionStatus", "sessionEnded"];
 
-const FAILED_CONCLUSIONS = new Set([
+const FAILED_CONCLUSIONS = new Set<string>([
   "failure",
   "timed_out",
   "startup_failure",
@@ -82,13 +377,13 @@ const FAILED_CONCLUSIONS = new Set([
 
 // The authors whose comments start a fix: the repository's own people, as
 // GitHub tells them. Anyone else's do only when the user opts in.
-const TRUSTED_ASSOCIATIONS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+const TRUSTED_ASSOCIATIONS = new Set<string>(["OWNER", "MEMBER", "COLLABORATOR"]);
 
 // Bots whose comments are not review feedback, for forges that do not say
 // who is a bot. GitHub's GraphQL API names a bot without the "[bot]" suffix
 // its REST API adds, so both forms are known. Claude's own bot is listened
 // to, as Claude Code does.
-const BOT_LOGINS = new Set([
+const BOT_LOGINS = new Set<string>([
   "github-actions",
   "dependabot",
   "renovate",
@@ -101,55 +396,59 @@ const BOT_LOGINS = new Set([
   "copilot-pull-request-reviewer",
   "gemini-code-assist",
 ]);
-const TRUSTED_BOTS = new Set(["claude"]);
+const TRUSTED_BOTS = new Set<string>(["claude"]);
 
-const FORGE_NAMES = { github: "GitHub", forgejo: "Forgejo", gitea: "Gitea" };
+const FORGE_NAMES: Record<string, string> = { github: "GitHub", forgejo: "Forgejo", gitea: "Gitea" };
 
 // The fields a dispatch changes that a start the user refused takes back.
-const UNDO_FIELDS = ["lastHandledCiKey", "attempts", "autoRuns", "handledCommentKeys", "lastTrigger", "lastSummary"];
+const UNDO_FIELDS: readonly UndoField[] = ["lastHandledCiKey", "attempts", "autoRuns", "handledCommentKeys", "lastTrigger", "lastSummary"];
 
 // records maps recordKey(scopeKey, pr) to the record every panel instance of
 // that folder shares; views maps the same key to the runtime state keys of
 // the instances showing it, and when each last loaded, to reload them when
 // a session finishes.
-const records = new Map();
-const views = new Map();
-const pendingStarts = new Map();
-const evaluating = new Set();
-const backgroundIndex = new Map();
+const records = new Map<string, AutoFixRec>();
+const views = new Map<string, Map<string, number>>();
+const pendingStarts = new Map<string, string>();
+const evaluating = new Set<string>();
+const backgroundIndex = new Map<string, BackgroundIndexEntry>();
 let indexLoaded = false;
-let lastPersistedIndex = null;
+let lastPersistedIndex: string | null = null;
 let bgCursorKey = "";
 let bgCursorLoaded = false;
 // subscribed is whether the plugin is subscribed to session events: null
 // until it subscribes or unsubscribes, as a subscription outlives a restart.
-let subscribed = null;
+let subscribed: boolean | null = null;
+// staleRequests are pending starts that Disable or Reset dropped: their
+// autofix:req:* keys are deleted, and their asks canceled when the host can,
+// at the next async step (flushStaleRequests), as the toggles stay sync.
+const staleRequests = new Set<string>();
 
-function recordKey(scopeKey, prNumber) {
+function recordKey(scopeKey: string | null | undefined, prNumber: number | null | undefined): string {
   return `${scopeKey || ""}|${Number(prNumber) || 0}`;
 }
 
-function repoPrKey(root, prNumber) {
+function repoPrKey(root: string | null | undefined, prNumber: number | null | undefined): string {
   const r = normalizePath(root);
   const n = Number(prNumber) || 0;
   return r && n > 0 ? `repo:${r}|${n}` : "";
 }
 
-function isLocalScopeKey(scopeKey) {
+function isLocalScopeKey(scopeKey: string | null | undefined): boolean {
   return String(scopeKey || "").startsWith("folder:local/");
 }
 
-function storageKey(prNumber) {
+function storageKey(prNumber: number | null | undefined): string {
   return `${STORAGE_PREFIX}${Number(prNumber) || 0}`;
 }
 
-function runtimeKey(ctx) {
+function runtimeKey(ctx: Ctx): string {
   const scopeKey = (ctx && ctx.scopeKey) || "";
   const tab = ctx && ctx.tab && ctx.tab.key ? String(ctx.tab.key) : "";
   return tab ? `${scopeKey}#${tab}` : scopeKey;
 }
 
-export function anyAutoFixEnabled() {
+export function anyAutoFixEnabled(): boolean {
   for (const r of records.values()) {
     if (r.enabled) return true;
   }
@@ -158,7 +457,7 @@ export function anyAutoFixEnabled() {
 
 // hasEnabledAutoFixForPRs reports whether any pull request in prs has an
 // enabled Auto-fix record for ctx's scope.
-export function hasEnabledAutoFixForPRs(ctx, prs) {
+export function hasEnabledAutoFixForPRs(ctx: Ctx, prs: readonly ({ number?: number } | null | undefined)[] | null | undefined): boolean {
   if (!Array.isArray(prs) || prs.length === 0) return false;
   const scopeKey = (ctx && ctx.scopeKey) || "";
   for (const pr of prs) {
@@ -172,12 +471,12 @@ export function hasEnabledAutoFixForPRs(ctx, prs) {
 
 // autoFixAvailable says Auto-fix can work for the panel's folder: one of
 // this node's, whose sessions it lists and sends to.
-export function autoFixAvailable(ctx) {
+export function autoFixAvailable(ctx: Pick<AutoFixContext, "node"> | null | undefined): boolean {
   const node = String((ctx && ctx.node) || "");
   return node === "" || node === "local";
 }
 
-export function expectedLocalBranch(rec) {
+export function expectedLocalBranch(rec: Pick<AutoFixRec, "localBranch" | "branch"> | null | undefined): string {
   return String((rec && (rec.localBranch || rec.branch)) || "");
 }
 
@@ -186,7 +485,7 @@ export function expectedLocalBranch(rec) {
 // saved by older versions without these fields stay panel-driven until opened.
 // Records turned on by autofix_default wait until authorship is confirmed
 // against a non-empty forge viewer before arming background.json.
-export function isBackgroundReady(rec) {
+export function isBackgroundReady(rec: AutoFixRec | null | undefined): boolean {
   if (!rec || !rec.enabled) return false;
   if (rec.autoEnabled && !rec.authorVerified) return false;
   if (!(Number(rec.prNumber) > 0)) return false;
@@ -195,7 +494,7 @@ export function isBackgroundReady(rec) {
   return autoFixAvailable({ node: rec.node });
 }
 
-export function isRateLimitError(msg) {
+export function isRateLimitError(msg: string | null | undefined): boolean {
   const s = String(msg || "").toLowerCase();
   return s.includes("429")
     || s.includes("rate limit")
@@ -204,18 +503,18 @@ export function isRateLimitError(msg) {
     || s.includes("called forge more than");
 }
 
-export function forgeBackoffMs(errorCount, msg = "", baseMs = FORGE_BACKOFF_BASE_MS) {
+export function forgeBackoffMs(errorCount: number, msg: string = "", baseMs: number = FORGE_BACKOFF_BASE_MS): number {
   const n = Math.max(1, Number(errorCount) || 1);
   const base = isRateLimitError(msg) ? Math.max(baseMs * 2, baseMs) : baseMs;
   return Math.min(base * 2 ** (n - 1), MAX_FORGE_BACKOFF_MS);
 }
 
-export function isPrOpen(state) {
+export function isPrOpen(state: string | null | undefined): boolean {
   const s = String(state || "").toUpperCase();
   return s === "OPEN" || s === "DRAFT" || s === "";
 }
 
-export function defaultAutoFix(prNumber = 0) {
+export function defaultAutoFix(prNumber: number = 0): AutoFixRec {
   return {
     prNumber: Number(prNumber) || 0,
     scopeKey: "",
@@ -285,8 +584,20 @@ export function defaultAutoFix(prNumber = 0) {
     lastDispatchAt: 0,
     lastCheckAt: 0,
     forgeErrors: 0,
+    // dispatchErrors counts sends and starts that failed in a row, for the
+    // backoff (nextCheckAt) that keeps a failing dispatch from retrying at
+    // every poll.
+    dispatchErrors: 0,
+    // viewerMisses counts forge reads in a row that could not tell who the
+    // user is; viewerRetryAt holds autofix_default off until then.
+    viewerMisses: 0,
+    viewerRetryAt: 0,
+    viewerMissAt: 0,
     notRepoStrikes: 0,
     nextCheckAt: 0,
+    // sharedAt is when the state shared with sibling records (attempts,
+    // runs, handled comments, hold, backoff) last changed: the newest wins.
+    sharedAt: 0,
     lastBgCheckAt: 0,
     lastBgResult: "",
     lastBgSummary: "",
@@ -296,8 +607,10 @@ export function defaultAutoFix(prNumber = 0) {
   };
 }
 
-export function normalizeAutoFix(raw, prNumber = 0) {
-  const base = defaultAutoFix(prNumber || (raw && raw.prNumber) || 0);
+export function normalizeAutoFix(input: unknown, prNumber: number = 0): AutoFixRec {
+  // input is a record as JSON gave it back: anything at all.
+  const raw = input as { [K in keyof AutoFixRecord]?: unknown } | null | undefined;
+  const base = defaultAutoFix(Number(prNumber || (raw && raw.prNumber) || 0));
   if (!raw || typeof raw !== "object") return base;
   const maxAttempts = Number(raw.maxAttempts);
   return {
@@ -331,7 +644,7 @@ export function normalizeAutoFix(raw, prNumber = 0) {
     maxAttempts: MAX_ATTEMPT_CHOICES.includes(maxAttempts) ? maxAttempts : 3,
     preferredAgent: String(raw.preferredAgent || ""),
     instructions: String(raw.instructions || ""),
-    phase: String(raw.phase || (raw.enabled ? "watching" : "off")),
+    phase: String(raw.phase || (raw.enabled ? "watching" : "off")) as AutoFixRuntimePhase,
     pauseReason: String(raw.pauseReason || ""),
     attempts: Math.max(0, Number(raw.attempts) || 0),
     autoRuns: Math.max(0, Number(raw.autoRuns) || 0),
@@ -347,15 +660,20 @@ export function normalizeAutoFix(raw, prNumber = 0) {
     activeSessionName: String(raw.activeSessionName || ""),
     pendingRequestId: String(raw.pendingRequestId || ""),
     asked: Boolean(raw.asked),
-    undo: raw.undo && typeof raw.undo === "object" ? raw.undo : null,
+    undo: raw.undo && typeof raw.undo === "object" ? (raw.undo as AutoFixUndoSnapshot) : null,
     hold: Boolean(raw.hold),
     inFlight: Boolean(raw.inFlight),
     sawBusy: Boolean(raw.sawBusy),
     lastDispatchAt: Number(raw.lastDispatchAt) || 0,
     lastCheckAt: Number(raw.lastCheckAt) || 0,
     forgeErrors: Math.max(0, Number(raw.forgeErrors) || 0),
+    dispatchErrors: Math.max(0, Number(raw.dispatchErrors) || 0),
+    viewerMisses: Math.max(0, Number(raw.viewerMisses) || 0),
+    viewerRetryAt: Number(raw.viewerRetryAt) || 0,
+    viewerMissAt: Number(raw.viewerMissAt) || 0,
     notRepoStrikes: Math.max(0, Number(raw.notRepoStrikes) || 0),
     nextCheckAt: Number(raw.nextCheckAt) || 0,
+    sharedAt: Number(raw.sharedAt) || 0,
     lastBgCheckAt: Number(raw.lastBgCheckAt) || 0,
     lastBgResult: String(raw.lastBgResult || ""),
     lastBgSummary: String(raw.lastBgSummary || ""),
@@ -367,7 +685,7 @@ export function normalizeAutoFix(raw, prNumber = 0) {
 
 // readAutoFixDefault reads the plugin's autofix_default setting for the
 // folder's project (falling back to the global setting).
-export async function readAutoFixDefault(ctx, mako) {
+export async function readAutoFixDefault(ctx: Ctx, mako: Mako): Promise<boolean> {
   if (!mako || !mako.settings || typeof mako.settings.getSetting !== "function") return false;
   const scope = ctx && ctx.projectId ? `project:${ctx.projectId}` : "";
   try {
@@ -384,10 +702,24 @@ export async function readAutoFixDefault(ctx, mako) {
   }
 }
 
-function updateRecordMetadata(rec, s, ctx) {
+type MetadataField =
+  | "node"
+  | "folder"
+  | "root"
+  | "localBranch"
+  | "branch"
+  | "projectId"
+  | "forge"
+  | "prTitle"
+  | "prAuthor"
+  | "prAssociation"
+  | "runId"
+  | "runHead";
+
+function updateRecordMetadata(rec: AutoFixRec | null | undefined, s: AutoFixPanelState | null | undefined, ctx: Ctx): boolean {
   if (!rec) return false;
   let changed = false;
-  const set = (field, val) => {
+  const set = <K extends MetadataField>(field: K, val: AutoFixRec[K] | undefined): void => {
     if (val !== undefined && val !== "" && val !== 0 && rec[field] !== val) {
       rec[field] = val;
       changed = true;
@@ -436,7 +768,7 @@ function updateRecordMetadata(rec, s, ctx) {
 // forge account. By default (requireViewer !== false), an empty viewer or
 // missing author fails closed so unattended or default-enabled Auto-fix never
 // runs without verified ownership.
-export function isExternalOrNonAuthorPr(prInfo, viewer = "", opts = {}) {
+export function isExternalOrNonAuthorPr(prInfo: PrAuthorInfo | null | undefined, viewer: string = "", opts: ExternalPrOptions = {}): boolean {
   const requireViewer = !(opts && opts.requireViewer === false);
   if (!prInfo) return requireViewer;
   if (prInfo.fork || prInfo.prFork) return true;
@@ -451,8 +783,8 @@ export function isExternalOrNonAuthorPr(prInfo, viewer = "", opts = {}) {
   return false;
 }
 
-function uniqueActivePrKeys(excludeTargetKey = "") {
-  const seen = new Set();
+function uniqueActivePrKeys(excludeTargetKey: string = ""): Set<string> {
+  const seen = new Set<string>();
   for (const [key, entry] of backgroundIndex) {
     const rec = records.get(key);
     if (rec && !rec.enabled) continue;
@@ -467,20 +799,20 @@ function uniqueActivePrKeys(excludeTargetKey = "") {
   return seen;
 }
 
-export function canEnableAnotherPr(rec) {
+export function canEnableAnotherPr(rec: AutoFixRec | null | undefined): boolean {
   if (!rec) return false;
   const ownKey = repoPrKey(rec.root, rec.prNumber) || recordKey(rec.scopeKey, rec.prNumber);
   return uniqueActivePrKeys(ownKey).size < MAX_BACKGROUND_PRS;
 }
 
-async function readIndexFromStorage(mako) {
+async function readIndexFromStorage(mako: Mako): Promise<void> {
   if (!mako || !mako.storage || typeof mako.storage.getItem !== "function") return;
   try {
     const res = await mako.storage.getItem({ scope: "", key: INDEX_KEY });
     if (!res || !res.found || !res.value) return;
-    const list = JSON.parse(res.value);
+    const list: unknown = JSON.parse(res.value);
     if (!Array.isArray(list)) return;
-    for (const item of list) {
+    for (const item of list as ({ scopeKey?: unknown; prNumber?: unknown } | null)[]) {
       const scopeKey = String((item && item.scopeKey) || "");
       const prNumber = Number(item && item.prNumber) || 0;
       if (!scopeKey || !isLocalScopeKey(scopeKey) || !(prNumber > 0)) continue;
@@ -494,7 +826,7 @@ async function readIndexFromStorage(mako) {
   }
 }
 
-export async function hydrateBackgroundRecords(mako) {
+export async function hydrateBackgroundRecords(mako: Mako): Promise<void> {
   if (!indexLoaded) {
     await readIndexFromStorage(mako);
     indexLoaded = true;
@@ -522,7 +854,7 @@ export async function hydrateBackgroundRecords(mako) {
   }
 }
 
-export async function syncBackgroundIndex(mako) {
+export async function syncBackgroundIndex(mako: Mako): Promise<void> {
   if (!mako) return;
   if (!indexLoaded) {
     await readIndexFromStorage(mako);
@@ -538,8 +870,8 @@ export async function syncBackgroundIndex(mako) {
   const sorted = [...backgroundIndex.values()]
     .filter((e) => e && e.scopeKey && isLocalScopeKey(e.scopeKey) && Number(e.prNumber) > 0)
     .sort((a, b) => a.scopeKey.localeCompare(b.scopeKey) || a.prNumber - b.prNumber);
-  const entries = [];
-  const seenPrs = new Set();
+  const entries: BackgroundIndexEntry[] = [];
+  const seenPrs = new Set<string>();
   for (const e of sorted) {
     const rec = records.get(recordKey(e.scopeKey, e.prNumber));
     const tk = (rec && repoPrKey(rec.root, rec.prNumber)) || recordKey(e.scopeKey, e.prNumber);
@@ -580,7 +912,13 @@ export async function syncBackgroundIndex(mako) {
 // turns it on automatically. A record loaded or auto-enabled has the panel
 // load again, to poll: the host reads how often before each load, and read
 // none before this one.
-export async function loadAutoFixState(s, ctx, mako, prNumber, opts = {}) {
+export async function loadAutoFixState(
+  s: AutoFixPanelState,
+  ctx: Ctx,
+  mako: Mako,
+  prNumber: number | null | undefined,
+  opts: LoadAutoFixOptions = {},
+): Promise<AutoFixRec | null> {
   const num = Number(prNumber) || 0;
   if (!num) {
     s.autofix = null;
@@ -592,7 +930,7 @@ export async function loadAutoFixState(s, ctx, mako, prNumber, opts = {}) {
   let shouldWake = false;
   let dirty = false;
   if (!rec) {
-    let raw = null;
+    let raw: unknown = null;
     try {
       const res = await storageGet(ctx, mako, scopeKey, storageKey(num));
       if (res && res.found && res.value) raw = JSON.parse(res.value);
@@ -611,7 +949,13 @@ export async function loadAutoFixState(s, ctx, mako, prNumber, opts = {}) {
   if (updateRecordMetadata(rec, s, ctx) && rec.enabled) {
     dirty = true;
   }
-  if (opts.applyDefault && !rec.configured && !rec.enabled) {
+  // A forge that could not tell who the user is holds autofix_default off
+  // for a while (viewerRetryAt), so that the panel's reloads do not read the
+  // pull request again each time; once the panel read the branch's status
+  // again since (its forge poll, or the user's Refresh), it looks now.
+  const forgeReadSince = Number(s && s.forgeAt) > (Number(rec.viewerMissAt) || 0);
+  const viewerWait = rec.viewerRetryAt > Date.now() && !forgeReadSince;
+  if (opts.applyDefault && !rec.configured && !rec.enabled && !viewerWait) {
     if (!isExternalOrNonAuthorPr(s && s.forge, "", { requireViewer: false }) && await readAutoFixDefault(ctx, mako)) {
       await hydrateBackgroundRecords(mako);
       if (!rec.configured && !rec.enabled && canEnableAnotherPr(rec)) {
@@ -626,7 +970,7 @@ export async function loadAutoFixState(s, ctx, mako, prNumber, opts = {}) {
   }
   const vk = runtimeKey(ctx);
   if (!views.has(key)) views.set(key, new Map());
-  views.get(key).set(vk, Date.now());
+  views.get(key)!.set(vk, Date.now());
   s.autofix = rec;
   await syncBackgroundIndex(mako);
   await syncSessionSubscription(mako);
@@ -634,7 +978,7 @@ export async function loadAutoFixState(s, ctx, mako, prNumber, opts = {}) {
   return rec;
 }
 
-function storageGet(ctx, mako, scopeKey, key) {
+function storageGet(ctx: Ctx, mako: Mako, scopeKey: string, key: string): Promise<GetItemResponse | null> {
   if (ctx && ctx.storage && typeof ctx.storage.getItem === "function") {
     return ctx.storage.getItem(key);
   }
@@ -642,7 +986,7 @@ function storageGet(ctx, mako, scopeKey, key) {
   return Promise.resolve(null);
 }
 
-async function persist(rec, mako) {
+async function persist(rec: AutoFixRec | null | undefined, mako: Mako): Promise<void> {
   if (!rec || !rec.prNumber || !mako || !mako.storage) return;
   try {
     await mako.storage.setItem({
@@ -655,44 +999,92 @@ async function persist(rec, mako) {
   }
 }
 
-// saveAutoFixState stores the panel's record, syncs sibling records for the
-// same (repo root, PR), syncs the background poll schedule, and subscribes to
-// session events while some record needs them.
-export async function saveAutoFixState(s, ctx, mako) {
+// saveAutoFixState stores the panel's record after the user changed it
+// (turned it on or off, Reset, settings), syncs sibling records for the same
+// (repo root, PR), syncs the background poll schedule, and subscribes to
+// session events while some record needs them. Pending starts that Disable
+// or Reset dropped are cleaned up here, as those toggles are sync.
+export async function saveAutoFixState(s: AutoFixPanelState | null | undefined, ctx: Ctx, mako: Mako): Promise<void> {
   if (s && s.autofix) {
     const rec = s.autofix;
     updateRecordMetadata(rec, s, ctx);
+    // What the user just did is the newest shared state of the pull request.
+    rec.sharedAt = Date.now();
     await persist(rec, mako);
-    if (!rec.enabled && rec.configured) {
-      await hydrateBackgroundRecords(mako);
-      for (const sib of siblingRecords(rec)) {
-        if (sib.enabled || sib.inFlight || sib.pendingRequestId) {
-          disableAutoFix(sib);
-          await persist(sib, mako);
-          reloadViewsOf(mako, recordKey(sib.scopeKey, sib.prNumber), false);
-        }
+    await hydrateBackgroundRecords(mako);
+    const turnOff = !rec.enabled && rec.configured;
+    for (const sib of siblingRecords(rec)) {
+      const before = JSON.stringify(sib);
+      if (turnOff && (sib.enabled || sib.inFlight || sib.pendingRequestId)) {
+        disableAutoFix(sib);
+      }
+      copyShared(rec, sib);
+      if (JSON.stringify(sib) !== before) {
+        await persist(sib, mako);
+        reloadViewsOf(mako, recordKey(sib.scopeKey, sib.prNumber), false);
       }
     }
   }
+  await flushStaleRequests(mako);
   await syncBackgroundIndex(mako);
   await syncSessionSubscription(mako);
 }
 
-function needsEvents(rec) {
+// dropPendingStart forgets the record's pending start, taking back what it
+// marked handled, and leaves its request to flushStaleRequests.
+function dropPendingStart(rec: AutoFixRec): void {
+  const id = rec.pendingRequestId;
+  if (!id) return;
+  pendingStarts.delete(id);
+  staleRequests.add(id);
+  restoreUndo(rec);
+  rec.pendingRequestId = "";
+  rec.asked = false;
+  rec.undo = null;
+}
+
+// flushStaleRequests deletes the autofix:req:* keys of dropped starts and
+// cancels their asks where the host can.
+async function flushStaleRequests(mako: Mako): Promise<void> {
+  if (staleRequests.size === 0) return;
+  const ids = [...staleRequests];
+  staleRequests.clear();
+  for (const id of ids) {
+    await forgetStart(mako, id);
+    await cancelStart(mako, id);
+  }
+}
+
+async function cancelStart(mako: Mako, reqId: string): Promise<void> {
+  const agents = mako && mako.agents;
+  if (!reqId || !agents) return;
+  try {
+    if (typeof agents.cancel === "function") {
+      await agents.cancel({ requestId: reqId });
+    } else if (typeof agents.cancelAsk === "function") {
+      await agents.cancelAsk({ requestId: reqId });
+    }
+  } catch {
+    // Nothing to cancel, or no permission: the start's event finds no record.
+  }
+}
+
+function needsEvents(rec: AutoFixRec): boolean {
   return Boolean(rec.enabled || rec.inFlight || rec.pendingRequestId);
 }
 
 // syncSessionSubscription subscribes to session events while a record waits
 // on a session, and unsubscribes when none does, so that session events do
 // not start the plugin for nothing.
-export async function syncSessionSubscription(mako) {
+export async function syncSessionSubscription(mako: Mako): Promise<void> {
   if (!mako || !mako.sessions) return;
-  let want = false;
+  // backgroundIndex holds the background-ready records the daemon watches,
+  // some not read from storage yet after a restart: they need events too.
+  // syncBackgroundIndex keeps it exact, so it empties once none is on.
+  let want = backgroundIndex.size > 0;
   for (const r of records.values()) {
-    if (needsEvents(r)) {
-      want = true;
-      break;
-    }
+    if (want) break;
+    if (needsEvents(r)) want = true;
   }
   if (want === subscribed) return;
   const call = want ? mako.sessions.subscribe : mako.sessions.unsubscribe;
@@ -707,12 +1099,12 @@ export async function syncSessionSubscription(mako) {
 
 // wakeViews has every panel showing the record load again, to read the
 // polling interval anew once Auto-fix is turned on.
-export function wakeViews(mako, rec) {
+export function wakeViews(mako: Mako, rec: AutoFixRec | null | undefined): void {
   if (!rec || !mako || !mako.blocks) return;
   reloadViewsOf(mako, recordKey(rec.scopeKey, rec.prNumber), false);
 }
 
-function hasActiveView(key) {
+function hasActiveView(key: string): boolean {
   const shown = views.get(key);
   if (!shown || shown.size === 0) return false;
   const now = Date.now();
@@ -726,7 +1118,7 @@ function hasActiveView(key) {
   return false;
 }
 
-function reloadViewsOf(mako, key, forceForge) {
+function reloadViewsOf(mako: Mako, key: string, forceForge: boolean): void {
   const shown = views.get(key);
   if (!shown) return;
   const now = Date.now();
@@ -736,7 +1128,7 @@ function reloadViewsOf(mako, key, forceForge) {
       continue;
     }
     if (forceForge) {
-      const st = mako.blocks.state("panel", vk);
+      const st = mako.blocks.state<PanelState>("panel", vk);
       if (st) st.forgeForce = true;
     }
     mako.blocks.reload("panel", vk);
@@ -745,14 +1137,14 @@ function reloadViewsOf(mako, key, forceForge) {
 
 // setPhase sets the record's phase, and forgets the last error once it is
 // healthy again.
-function setPhase(rec, phase) {
+function setPhase(rec: AutoFixRec, phase: AutoFixRuntimePhase): void {
   rec.phase = phase;
   if (phase !== "error") rec.lastError = "";
 }
 
 // clearHold starts the counts again after a user's action: turning Auto-fix
 // on, Reset, or Fix now.
-function clearHold(rec) {
+function clearHold(rec: AutoFixRec): void {
   rec.hold = false;
   rec.autoRuns = 0;
   rec.pauseReason = "";
@@ -760,26 +1152,33 @@ function clearHold(rec) {
 
 // enableAutoFix and disableAutoFix are the toggle. Turning it on takes the
 // comments the pull request has for handled and starts the attempts again.
-export function enableAutoFix(rec, opts = {}) {
+export function enableAutoFix(rec: AutoFixRec, opts: EnableAutoFixOptions = {}): void {
+  const auto = Boolean(opts && opts.auto);
   if (!rec.enabled) {
     rec.baselinePending = true;
     rec.attempts = 0;
     rec.lastCheckAt = 0;
     rec.forgeErrors = 0;
+    rec.dispatchErrors = 0;
     rec.notRepoStrikes = 0;
     rec.nextCheckAt = 0;
     clearHold(rec);
   }
+  if (!auto) {
+    rec.viewerMisses = 0;
+    rec.viewerRetryAt = 0;
+    rec.viewerMissAt = 0;
+  }
   rec.enabled = true;
-  rec.autoEnabled = Boolean(opts && opts.auto);
+  rec.autoEnabled = auto;
   rec.authorVerified = !rec.autoEnabled;
   rec.configured = !rec.autoEnabled;
   if (rec.phase === "off" || rec.phase === "closed" || rec.phase === "error") setPhase(rec, "watching");
   rec.lastError = "";
 }
 
-export function disableAutoFix(rec) {
-  if (rec.pendingRequestId) pendingStarts.delete(rec.pendingRequestId);
+export function disableAutoFix(rec: AutoFixRec): void {
+  dropPendingStart(rec);
   rec.enabled = false;
   rec.autoEnabled = false;
   rec.authorVerified = false;
@@ -791,32 +1190,44 @@ export function disableAutoFix(rec) {
   rec.undo = null;
   rec.hold = false;
   rec.forgeErrors = 0;
+  rec.dispatchErrors = 0;
+  rec.viewerMisses = 0;
+  rec.viewerRetryAt = 0;
+  rec.viewerMissAt = 0;
   rec.notRepoStrikes = 0;
   rec.nextCheckAt = 0;
   setPhase(rec, "off");
 }
 
 // resetAutoFix starts the attempts again, as the strip's Reset does: the
-// user asks for the next fix now, past the cooldown too.
-export function resetAutoFix(rec) {
-  if (rec.pendingRequestId) pendingStarts.delete(rec.pendingRequestId);
+// user asks for the next fix now, past the cooldown too. A pending start is
+// dropped (its request cleaned up by saveAutoFixState); a fix an agent
+// session still works on stays tracked, so that Reset does not send the same
+// fix to a second agent while the first one runs: evaluateAutoFix lets it go
+// once that session is idle or gone.
+export function resetAutoFix(rec: AutoFixRec): void {
+  dropPendingStart(rec);
+  const tracking = Boolean(rec.inFlight && rec.activeSessionId);
   rec.attempts = 0;
   rec.lastHandledCiKey = "";
   rec.lastCheckAt = 0;
-  rec.lastDispatchAt = 0;
   rec.forgeErrors = 0;
+  rec.dispatchErrors = 0;
+  rec.viewerMisses = 0;
+  rec.viewerRetryAt = 0;
+  rec.viewerMissAt = 0;
   rec.notRepoStrikes = 0;
   rec.nextCheckAt = 0;
-  rec.inFlight = false;
-  rec.sawBusy = false;
-  rec.pendingRequestId = "";
-  rec.asked = false;
-  rec.undo = null;
+  if (!tracking) {
+    rec.lastDispatchAt = 0;
+    rec.inFlight = false;
+    rec.sawBusy = false;
+  }
   clearHold(rec);
-  setPhase(rec, rec.enabled ? "watching" : "off");
+  setPhase(rec, !rec.enabled ? "off" : (tracking ? "fixing" : "watching"));
 }
 
-function hashStr(str) {
+function hashStr(str: string): string {
   let h = 0x811c9dc5;
   for (let i = 0; i < str.length; i++) {
     h ^= str.charCodeAt(i);
@@ -825,37 +1236,37 @@ function hashStr(str) {
   return h.toString(16);
 }
 
-export function normalizePath(p) {
+export function normalizePath(p: string | null | undefined): string {
   return String(p || "").replace(/\\/g, "/").replace(/\/+$/, "");
 }
 
-export function isFailedConclusion(conclusion) {
+export function isFailedConclusion(conclusion: string | null | undefined): boolean {
   return FAILED_CONCLUSIONS.has(String(conclusion || "").toLowerCase());
 }
 
-function checkDone(c) {
+function checkDone(c: ForgeCheck | null | undefined): boolean {
   const status = String((c && c.status) || "").toLowerCase();
   return status === "" || status === "completed";
 }
 
-export function findFailedChecks(checkItems) {
+export function findFailedChecks(checkItems: readonly ForgeCheck[] | null | undefined): ForgeCheck[] {
   return (checkItems || []).filter((c) => checkDone(c) && isFailedConclusion(c.conclusion));
 }
 
-export function hasPendingChecks(checkItems) {
+export function hasPendingChecks(checkItems: readonly ForgeCheck[] | null | undefined): boolean {
   return (checkItems || []).some((c) => !checkDone(c));
 }
 
 // computeCiKey names one failure of one commit: the same checks failing again
 // on a re-run of the same commit are not fixed twice.
-export function computeCiKey(headOid, failedChecks) {
+export function computeCiKey(headOid: string | null | undefined, failedChecks: readonly ForgeCheck[] | null | undefined): string {
   const names = (failedChecks || [])
     .map((c) => `${c.workflow || ""}/${c.name || ""}:${c.conclusion || ""}`)
     .sort();
   return `${headOid || ""}|${names.join(",")}`;
 }
 
-function botOf(login, bot) {
+function botOf(login: string | null | undefined, bot: boolean | null | undefined): { name: string; known: boolean; isBot: boolean } {
   const l = String(login || "").trim().toLowerCase();
   const suffixed = l.endsWith("[bot]");
   const name = suffixed ? l.slice(0, -5) : l;
@@ -866,7 +1277,7 @@ function botOf(login, bot) {
 // isBotAuthor says the author is a bot whose comments are not review
 // feedback: the forge's bot flag, the "[bot]" suffix, or a known bot's name.
 // Claude's bot, when the forge says it is one, is not.
-export function isBotAuthor(login, bot = false) {
+export function isBotAuthor(login: string | null | undefined, bot: boolean | null | undefined = false): boolean {
   const b = botOf(login, bot);
   if (!b.isBot) return false;
   return !(b.known && TRUSTED_BOTS.has(b.name));
@@ -875,7 +1286,8 @@ export function isBotAuthor(login, bot = false) {
 // isTrustedAuthor says a comment's author may start a fix: an owner, member,
 // or collaborator of the repository, or Claude's bot; the user's own
 // comments only with ownComments, and anyone else's only with anyAuthor.
-export function isTrustedAuthor(c, trust = {}) {
+export function isTrustedAuthor(c: ForgeComment | null | undefined, trust: CommentTrust = {}): boolean {
+  if (!c) return false;
   const login = String((c && c.author) || "").trim().toLowerCase();
   if (!login) return false;
   const viewer = String(trust.viewer || "").trim().toLowerCase();
@@ -890,7 +1302,7 @@ export function isTrustedAuthor(c, trust = {}) {
 // change requests, review summaries, and conversation comments of people the
 // repository trusts, but not approvals, bots, deleted accounts, or the
 // agent's own replies.
-export function isActionableReviewComment(c, trust = {}) {
+export function isActionableReviewComment(c: ForgeComment | null | undefined, trust: CommentTrust = {}): boolean {
   if (!c) return false;
   const body = String(c.body || "").trim();
   if (body.endsWith(REPLY_MARKER)) return false;
@@ -900,47 +1312,58 @@ export function isActionableReviewComment(c, trust = {}) {
   return feedback && isTrustedAuthor(c, trust);
 }
 
-export function commentFingerprint(c) {
+// commentFingerprint names a comment for handledCommentKeys. Its line is
+// left out: GitHub sets an outdated comment's line to 0 after a push, and
+// Gitea's diff position moves with each push, so that a comment handled
+// already would come back as new.
+export function commentFingerprint(c: ForgeComment): string {
   const raw = [
     c.author || "",
     c.time || "",
     c.review || "",
     c.path || "",
-    String(c.line || 0),
     String(c.body || "").trim(),
   ].join("\0");
   return `c-${hashStr(raw)}`;
 }
 
-export function findActionableComments(comments, handledKeys = [], trust = {}) {
-  const handled = new Set(Array.isArray(handledKeys) ? handledKeys : []);
-  const all = [];
-  const unhandled = [];
+export function findActionableComments(
+  comments: readonly ForgeComment[] | null | undefined,
+  handledKeys: readonly string[] | null | undefined = [],
+  trust: CommentTrust = {},
+): ActionableComments {
+  const handled = new Set<string>(Array.isArray(handledKeys) ? handledKeys : []);
+  const all: ActionableComment[] = [];
+  const unhandled: ActionableComment[] = [];
   for (const c of comments || []) {
     if (!isActionableReviewComment(c, trust)) continue;
-    const entry = { ...c, _fp: commentFingerprint(c) };
+    const entry: ActionableComment = { ...c, _fp: commentFingerprint(c) };
     all.push(entry);
     if (!handled.has(entry._fp)) unhandled.push(entry);
   }
   return { all, unhandled };
 }
 
-function callForge(ctx, mako, method, req) {
-  if (ctx && ctx.forge && typeof ctx.forge[method] === "function") {
-    return ctx.forge[method](req || {});
+function callForge<M extends ForgeMethod>(ctx: Ctx, mako: Mako, method: M, req?: ForgeCallMap[M][0]): Promise<ForgeCallMap[M][1]> {
+  // Each forge API is called as its method, as the host's scoped helpers
+  // and the background's own expect.
+  const scoped = ctx && (ctx.forge as unknown as Partial<Record<M, ForgeCaller<M>>> | undefined);
+  if (scoped && typeof scoped[method] === "function") {
+    return scoped[method]!(req || {});
   }
-  if (mako && mako.forge && typeof mako.forge[method] === "function") {
-    return mako.forge[method]({ target: { scope: ctx ? ctx.scopeKey : "" }, ...(req || {}) });
+  const host = mako && (mako.forge as unknown as Partial<Record<M, ForgeCaller<M>>> | undefined);
+  if (host && typeof host[method] === "function") {
+    return host[method]!({ target: { scope: ctx ? ctx.scopeKey : "" }, ...(req || {}) });
   }
   return Promise.reject(new Error(`forge.${method} unavailable`));
 }
 
-function sessionAlive(sess) {
+function sessionAlive(sess: AutoFixSession | null | undefined): sess is AutoFixSession {
   const state = String((sess && sess.state) || "").toLowerCase();
   return state === "running" || state === "starting";
 }
 
-export function sessionBusy(sess) {
+export function sessionBusy(sess: AutoFixSession | null | undefined): boolean {
   if (!sessionAlive(sess)) return false;
   const status = String(sess.status || "").toLowerCase();
   return status === "working" || status === "waiting";
@@ -951,12 +1374,20 @@ export function sessionBusy(sess) {
 // most recently active. A busy session is not interrupted: with no idle one,
 // it answers { session: null, busy: true } and the fix waits, unless force
 // (Fix now) sends it to the first anyway, for the agent to read when free.
-export function selectTargetSession(sessions, folder, root, ctxSessionId, prevSessionId, force = false, opts = {}) {
+export function selectTargetSession(
+  sessions: readonly (AutoFixSession | null | undefined)[] | null | undefined,
+  folder: string | null | undefined,
+  root: string | null | undefined,
+  ctxSessionId: string | null | undefined,
+  prevSessionId: string | null | undefined,
+  force: boolean = false,
+  opts: SelectSessionOptions = {},
+): SessionPick {
   const allowYolo = Boolean(opts && opts.allowYolo);
   const wantBranch = String((opts && opts.branch) || "");
   const targets = new Set([normalizePath(folder), normalizePath(root)].filter(Boolean));
   let skippedYolo = false;
-  const candidates = (sessions || []).filter((sess) => {
+  const candidates = (sessions || []).filter((sess): sess is TargetSession => {
     if (!sess || !sess.id || !sessionAlive(sess)) return false;
     const agent = String(sess.agent || "").toLowerCase();
     if (!agent || agent === "shell") return false;
@@ -969,7 +1400,7 @@ export function selectTargetSession(sessions, folder, root, ctxSessionId, prevSe
     return true;
   });
   if (candidates.length === 0) return { session: null, busy: false, skippedYolo };
-  const rank = (x) => (prevSessionId && x.id === prevSessionId ? 2 : 0) + (ctxSessionId && x.id === ctxSessionId ? 1 : 0);
+  const rank = (x: TargetSession): number => (prevSessionId && x.id === prevSessionId ? 2 : 0) + (ctxSessionId && x.id === ctxSessionId ? 1 : 0);
   candidates.sort((a, b) => rank(b) - rank(a) || (Number(b.lastActivityAt) || 0) - (Number(a.lastActivityAt) || 0));
   const idle = candidates.find((x) => !sessionBusy(x));
   if (idle) return { session: idle, busy: false, skippedYolo };
@@ -977,7 +1408,7 @@ export function selectTargetSession(sessions, folder, root, ctxSessionId, prevSe
   return { session: null, busy: true, skippedYolo };
 }
 
-export function parsePreferredAgent(pref) {
+export function parsePreferredAgent(pref: string | null | undefined): AgentChoice {
   const raw = String(pref || "").trim();
   if (!raw || raw === "auto") return { agent: "", profile: "" };
   const idx = raw.indexOf("|");
@@ -985,12 +1416,17 @@ export function parsePreferredAgent(pref) {
   return { agent: raw.slice(0, idx), profile: raw.slice(idx + 1) };
 }
 
-export function formatAgentChoice(agent, profile) {
+export function formatAgentChoice(agent: string | null | undefined, profile?: string | null): string {
   return profile ? `${agent}|${profile}` : String(agent || "");
 }
 
-export function selectFallbackAgent(agents, preferredAgent) {
-  const list = (Array.isArray(agents) ? agents : []).filter((a) => a && a.agent && a.agent !== "shell");
+export function selectFallbackAgent(
+  agents: readonly (AgentProfile | null | undefined)[] | null | undefined,
+  preferredAgent?: string | null,
+): FallbackAgent | null {
+  const list = (Array.isArray(agents) ? agents : []).filter(
+    (a): a is FallbackAgent => Boolean(a && a.agent && a.agent !== "shell"),
+  );
   if (list.length === 0) return null;
   const installed = list.filter((a) => a.installed !== false);
   const pool = installed.length > 0 ? installed : list;
@@ -1009,7 +1445,7 @@ export function selectFallbackAgent(agents, preferredAgent) {
   return pool[0];
 }
 
-export async function listAvailableAgents(mako) {
+export async function listAvailableAgents(mako: Mako): Promise<AgentProfile[]> {
   if (!mako || !mako.agents) return [];
   try {
     if (typeof mako.agents.list === "function") {
@@ -1018,7 +1454,7 @@ export async function listAvailableAgents(mako) {
     }
     if (typeof mako.agents.listAgents === "function") {
       const res = await mako.agents.listAgents({});
-      return Array.isArray(res && res.agents) ? res.agents : [];
+      return res && Array.isArray(res.agents) ? res.agents : [];
     }
   } catch {
     // No agents to list: no new session can start.
@@ -1028,7 +1464,7 @@ export async function listAvailableAgents(mako) {
 
 // UTF-8 helpers: a prompt is bounded in bytes, as the host counts it.
 
-function charBytes(cp) {
+function charBytes(cp: number): number {
   if (cp < 0x80) return 1;
   if (cp < 0x800) return 2;
   if (cp < 0x10000) return 3;
@@ -1036,9 +1472,9 @@ function charBytes(cp) {
 }
 
 // wellFormed replaces lone surrogates, which UTF-8 cannot carry, with U+FFFD.
-export function wellFormed(str) {
+export function wellFormed(str: string | null | undefined): string {
   const s = String(str ?? "");
-  const out = [];
+  const out: string[] = [];
   for (let i = 0; i < s.length; i++) {
     const c = s.charCodeAt(i);
     if (c >= 0xd800 && c <= 0xdbff) {
@@ -1058,19 +1494,19 @@ export function wellFormed(str) {
   return out.join("");
 }
 
-export function utf8Length(str) {
+export function utf8Length(str: string | null | undefined): number {
   let n = 0;
-  for (const ch of String(str ?? "")) n += charBytes(ch.codePointAt(0));
+  for (const ch of String(str ?? "")) n += charBytes(ch.codePointAt(0)!);
   return n;
 }
 
 // headUtf8 is the start of str in at most maxBytes, whole code points.
-export function headUtf8(str, maxBytes) {
+export function headUtf8(str: string | null | undefined, maxBytes: number): string {
   const s = String(str ?? "");
   let n = 0;
   let end = 0;
   for (const ch of s) {
-    const b = charBytes(ch.codePointAt(0));
+    const b = charBytes(ch.codePointAt(0)!);
     if (n + b > maxBytes) return s.slice(0, end);
     n += b;
     end += ch.length;
@@ -1080,14 +1516,14 @@ export function headUtf8(str, maxBytes) {
 
 // tailUtf8 is the end of str in at most maxBytes, whole code points and,
 // when it is cut, whole lines.
-export function tailUtf8(str, maxBytes) {
+export function tailUtf8(str: string | null | undefined, maxBytes: number): string {
   const s = String(str ?? "");
   if (utf8Length(s) <= maxBytes) return s;
   const chars = [...s];
   let n = 0;
   let i = chars.length;
   while (i > 0) {
-    const b = charBytes(chars[i - 1].codePointAt(0));
+    const b = charBytes(chars[i - 1].codePointAt(0)!);
     if (n + b > maxBytes) break;
     n += b;
     i--;
@@ -1102,19 +1538,19 @@ export function tailUtf8(str, maxBytes) {
 // DATA_TAG frame it, and cannot appear inside.
 const DATA_TAG = "untrusted-data";
 
-function dataBlock(source, text) {
+function dataBlock(source: string, text: string): string[] {
   return [`<${DATA_TAG} source="${source}">`, text, `</${DATA_TAG}>`];
 }
 
 // fenced is forge text made safe to put in a data block: control and
 // reordering characters, lone surrogates, and anything like the block's own
 // tags taken out.
-function fenced(str, allowNewline = true) {
+function fenced(str: string | null | undefined, allowNewline: boolean = true): string {
   return wellFormed(sanitizeText(String(str ?? ""), allowNewline))
     .replace(new RegExp(`<(/?)\\s*${DATA_TAG}`, "gi"), "‹$1" + DATA_TAG);
 }
 
-function reviewLabel(review) {
+function reviewLabel(review: string | null | undefined): string {
   switch (String(review || "").toUpperCase()) {
     case "CHANGES_REQUESTED":
       return "requested changes";
@@ -1125,12 +1561,12 @@ function reviewLabel(review) {
   }
 }
 
-export function forgeName(forge) {
+export function forgeName(forge: string | null | undefined): string {
   return FORGE_NAMES[String(forge || "").toLowerCase()] || "the forge";
 }
 
-function commentLine(c) {
-  const loc = c.path ? (c.line > 0 ? `${c.path}:${c.line}` : c.path) : "conversation";
+function commentLine(c: ForgeComment): string {
+  const loc = c.path ? ((c.line ?? 0) > 0 ? `${c.path}:${c.line}` : c.path) : "conversation";
   const kind = reviewLabel(c.review);
   const who = [c.author ? truncateRunes(c.author, 64) : "", kind].filter(Boolean).join(", ");
   const body = truncateRunes(String(c.body || "").trim(), MAX_COMMENT_RUNES);
@@ -1140,11 +1576,11 @@ function commentLine(c) {
 export function buildAutoFixPrompt({
   forge, prNumber, prTitle, prUrl, branch, base, headOid, runId,
   failedChecks, failedLogs, newComments, instructions, replyOnGitHub, manual,
-}) {
+}: AutoFixPromptInput): string {
   const where = forgeName(forge);
   const checks = (failedChecks || []).slice(0, MAX_PROMPT_CHECKS);
   const comments = newComments || [];
-  const lines = [];
+  const lines: string[] = [];
   lines.push(`Auto-fix for pull request #${prNumber} on ${where}`);
   if (prUrl) lines.push(`URL: ${fenced(prUrl, false)}`);
   if (branch) {
@@ -1152,7 +1588,7 @@ export function buildAutoFixPrompt({
     lines.push(`Branch: ${fenced(branch, false)}${base ? ` (into ${fenced(base, false)})` : ""}${head}`);
   }
   lines.push("");
-  const why = [];
+  const why: string[] = [];
   if (checks.length > 0) why.push("CI checks failed");
   if (comments.length > 0) why.push("reviewers left comments");
   lines.push(manual
@@ -1175,12 +1611,10 @@ export function buildAutoFixPrompt({
   lines.push("- When you finish, summarize what you changed and what you left for the user.");
   lines.push("");
 
-  const custom = truncateRunes(String(instructions || "").trim(), MAX_INSTRUCTION_RUNES);
-  if (custom) {
-    lines.push("## Instructions from the user");
-    lines.push(wellFormed(sanitizeText(custom, true)));
-    lines.push("");
-  }
+  // The user's instructions go here, once what follows them is known: they
+  // never take the room comments and logs need (MIN_DATA_BYTES).
+  const instructionsAt = lines.length;
+  const custom = wellFormed(sanitizeText(truncateRunes(String(instructions || "").trim(), MAX_INSTRUCTION_RUNES), true));
 
   if (prTitle) {
     lines.push("## Pull request title");
@@ -1201,7 +1635,7 @@ export function buildAutoFixPrompt({
     lines.push("");
     if (!logText) {
       lines.push(forge === "github" || !forge
-        ? `Read the failed logs with \`gh run view ${runId > 0 ? runId : "<run-id>"} --log-failed\`.`
+        ? `Read the failed logs with \`gh run view ${(runId ?? 0) > 0 ? runId : "<run-id>"} --log-failed\`.`
         : `Read the failed logs on the run's page on ${where}.`);
       lines.push("");
     }
@@ -1209,11 +1643,27 @@ export function buildAutoFixPrompt({
     logText = "";
   }
 
+  if (custom) {
+    const hasData = comments.length > 0 || Boolean(logText);
+    const reserve = hasData ? MIN_DATA_BYTES : 0;
+    const heading = "## Instructions from the user";
+    const budget = Math.min(
+      MAX_INSTRUCTION_BYTES,
+      MAX_PROMPT_BYTES - utf8Length(lines.join("\n")) - reserve - 512 - utf8Length(heading) - 3,
+    );
+    let text = budget > 0 ? headUtf8(custom, budget) : "";
+    if (text.length < custom.length) {
+      const note = "\n(instructions truncated)";
+      text = budget > utf8Length(note) ? headUtf8(custom, budget - utf8Length(note)).trimEnd() + note : "";
+    }
+    if (text) lines.splice(instructionsAt, 0, heading, text, "");
+  }
+
   // What is left of the budget goes to the comments, the latest first, and
   // then to the logs' end; with both, the comments take half at most.
   const fixed = utf8Length(lines.join("\n"));
   let room = MAX_PROMPT_BYTES - fixed - 512;
-  const commentLines = [];
+  const commentLines: string[] = [];
   if (comments.length > 0 && room > 0) {
     const cap = logText ? Math.floor(room / 2) : room;
     let used = 0;
@@ -1244,15 +1694,31 @@ export function buildAutoFixPrompt({
   }
 
   let prompt = wellFormed(lines.join("\n").trim());
-  if (utf8Length(prompt) > MAX_PROMPT_BYTES) {
-    const close = `\n</${DATA_TAG}>\n(truncated)`;
-    prompt = headUtf8(prompt, MAX_PROMPT_BYTES - utf8Length(close)) + close;
-  }
+  if (utf8Length(prompt) > MAX_PROMPT_BYTES) prompt = truncatePrompt(prompt);
   return prompt;
 }
 
-function appendEvent(rec, ev) {
-  const list = Array.isArray(rec.events) ? rec.events.slice(-(MAX_EVENTS - 1)) : [];
+// truncatePrompt cuts a prompt to MAX_PROMPT_BYTES: a tag cut in two is taken
+// off, and a data block left open is closed, but no closing tag is added
+// where none is open.
+function truncatePrompt(prompt: string): string {
+  const open = `<${DATA_TAG}`;
+  const close = `</${DATA_TAG}>`;
+  const tail = "\n(truncated)";
+  let head = headUtf8(prompt, MAX_PROMPT_BYTES - utf8Length(`\n${close}`) - utf8Length(tail));
+  const lt = head.lastIndexOf("<");
+  if (lt >= 0 && head.indexOf(">", lt) < 0) {
+    const frag = head.slice(lt);
+    if ((open.startsWith(frag) || close.startsWith(frag) || frag.startsWith(open))) head = head.slice(0, lt);
+  }
+  const lastOpen = head.lastIndexOf(open);
+  const lastClose = head.lastIndexOf(close);
+  if (lastOpen > lastClose) head += `\n${close}`;
+  return head + tail;
+}
+
+function appendEvent(rec: AutoFixRec, ev: AutoFixEventInput): void {
+  const list: AutoFixRuntimeEvent[] = Array.isArray(rec.events) ? rec.events.slice(-(MAX_EVENTS - 1)) : [];
   list.push({
     at: new Date().toISOString(),
     kind: String(ev.kind || "info"),
@@ -1264,42 +1730,43 @@ function appendEvent(rec, ev) {
   rec.events = list;
 }
 
-function errMsg(err) {
-  return err && err.message ? String(err.message) : String(err || "");
+function errMsg(err: unknown): string {
+  const e = err as { message?: unknown } | null | undefined;
+  return e && e.message ? String(e.message) : String(err || "");
 }
 
 // canStartInstead says a message failed because its session is gone or takes
 // none, so that a new agent should take the fix; any other failure, such as
 // the rate or the size, is the plugin's to report.
-function canStartInstead(err) {
+function canStartInstead(err: unknown): boolean {
   const m = errMsg(err).toLowerCase();
   return m.includes("no session") || m.includes("takes no messages");
 }
 
-async function listLocalSessions(mako) {
+async function listLocalSessions(mako: Mako): Promise<AutoFixSession[]> {
   if (!mako || !mako.sessions || typeof mako.sessions.listSessions !== "function") return [];
   try {
     const res = await mako.sessions.listSessions({});
-    return Array.isArray(res && res.sessions) ? res.sessions : [];
+    return res && Array.isArray(res.sessions) ? res.sessions : [];
   } catch {
     return [];
   }
 }
 
-function sameCommit(a, b) {
+function sameCommit(a: string | null | undefined, b: string | null | undefined): boolean {
   const x = String(a || "");
   const y = String(b || "");
   return x !== "" && y !== "" && (x.startsWith(y) || y.startsWith(x));
 }
 
-function closeRecord(rec, state) {
+function closeRecord(rec: AutoFixRec, state: string | null | undefined): void {
   disableAutoFix(rec);
   setPhase(rec, "closed");
   rec.lastSummary = String(state || "").toUpperCase() === "MERGED" ? "PR merged" : "PR closed";
   appendEvent(rec, { kind: "closed", summary: rec.lastSummary, ok: true });
 }
 
-async function rememberStart(mako, rec) {
+async function rememberStart(mako: Mako, rec: AutoFixRec): Promise<void> {
   if (!rec.pendingRequestId || !mako || !mako.storage || typeof mako.storage.setItem !== "function") return;
   try {
     await mako.storage.setItem({
@@ -1312,7 +1779,7 @@ async function rememberStart(mako, rec) {
   }
 }
 
-async function forgetStart(mako, reqId) {
+async function forgetStart(mako: Mako, reqId: string): Promise<void> {
   if (!reqId || !mako || !mako.storage || typeof mako.storage.deleteItem !== "function") return;
   try {
     await mako.storage.deleteItem({ scope: "", key: REQUEST_PREFIX + reqId });
@@ -1321,21 +1788,37 @@ async function forgetStart(mako, reqId) {
   }
 }
 
-function snapshot(rec) {
-  const o = {};
-  for (const k of UNDO_FIELDS) o[k] = Array.isArray(rec[k]) ? rec[k].slice() : rec[k];
+function snapshot(rec: AutoFixRec): AutoFixUndoSnapshot {
+  const o: Partial<Pick<AutoFixRec, UndoField>> = {};
+  for (const k of UNDO_FIELDS) snapshotField(o, rec, k);
   return o;
+}
+
+function snapshotField<K extends UndoField>(o: Partial<Pick<AutoFixRec, UndoField>>, rec: AutoFixRec, k: K): void {
+  const v = rec[k];
+  o[k] = (Array.isArray(v) ? v.slice() : v) as AutoFixRec[K];
+}
+
+// restoreUndo puts back, from the record's undo, what a dispatch changed.
+function restoreUndo(rec: AutoFixRec): void {
+  const undo = rec.undo;
+  if (undo && typeof undo === "object") {
+    for (const k of UNDO_FIELDS) {
+      if (k in undo) restoreField(rec, undo as Partial<Pick<AutoFixRec, UndoField>>, k);
+    }
+  }
+}
+
+function restoreField<K extends UndoField>(rec: AutoFixRec, undo: Partial<Pick<AutoFixRec, UndoField>>, k: K): void {
+  // An undo read from storage is restored as it was kept.
+  rec[k] = undo[k] as AutoFixRec[K];
 }
 
 // rollback takes back what a start that did not happen marked handled, and
 // holds automatic fixes until the user acts, so that a refused start is not
 // asked again and again.
-function rollback(rec, why) {
-  if (rec.undo && typeof rec.undo === "object") {
-    for (const k of UNDO_FIELDS) {
-      if (k in rec.undo) rec[k] = rec.undo[k];
-    }
-  }
+function rollback(rec: AutoFixRec, why: string): void {
+  restoreUndo(rec);
   rec.undo = null;
   rec.pendingRequestId = "";
   rec.asked = false;
@@ -1348,7 +1831,7 @@ function rollback(rec, why) {
 }
 
 // cooldownMs is how long an automatic fix waits after the last one.
-function cooldownMs(rec, wantCi) {
+function cooldownMs(rec: AutoFixRec, wantCi: boolean): number {
   const extra = rec.autoRuns - FREE_AUTO_RUNS;
   const backoff = extra >= 0 ? Math.min(AUTO_BACKOFF_MS * 2 ** extra, MAX_AUTO_BACKOFF_MS) : 0;
   return Math.max(wantCi ? MIN_CI_COOLDOWN_MS : 0, backoff);
@@ -1359,7 +1842,7 @@ function cooldownMs(rec, wantCi) {
 // comment came since the last one. manual (Fix now) sends what fails and every
 // open comment now, past the attempt limits, the cooldown, and a busy session;
 // fresh reads the pull request again now.
-export async function evaluateAutoFix(s, ctx, mako, opts = {}) {
+export async function evaluateAutoFix(s: AutoFixPanelState, ctx: Ctx, mako: Mako, opts: EvaluateOptions = {}): Promise<EvaluateResult> {
   const manual = Boolean(opts.manual);
   const fresh = Boolean(opts.fresh);
   const background = Boolean(opts.background);
@@ -1367,7 +1850,8 @@ export async function evaluateAutoFix(s, ctx, mako, opts = {}) {
   const f = s && s.forge;
   if (!f || !f.hasPr || !f.prNumber) return { dispatched: false, reason: "no_pr" };
   if (!autoFixAvailable(ctx)) return { dispatched: false, reason: "remote" };
-  const rec = opts.record || await loadAutoFixState(s, ctx, mako, f.prNumber);
+  // f.prNumber is set, so a record is always loaded.
+  const rec = opts.record || (await loadAutoFixState(s, ctx, mako, f.prNumber))!;
   if (!isPrOpen(f.prState)) {
     if (rec.enabled || rec.inFlight) {
       closeRecord(rec, f.prState);
@@ -1380,7 +1864,7 @@ export async function evaluateAutoFix(s, ctx, mako, opts = {}) {
   }
   if (!manual && !rec.enabled) return { dispatched: false, reason: "disabled" };
   const key = recordKey(rec.scopeKey, rec.prNumber);
-  const root = (s.status && s.status.root) || (ctx && ctx.folder) || rec.root || rec.folder || "";
+  const root: string = (s.status && s.status.root) || (ctx && ctx.folder) || rec.root || rec.folder || "";
   const rKey = repoPrKey(root, rec.prNumber);
   if (evaluating.has(key) || (rKey && evaluating.has(rKey))) return { dispatched: false, reason: "busy" };
   evaluating.add(key);
@@ -1411,9 +1895,11 @@ export async function evaluateAutoFix(s, ctx, mako, opts = {}) {
     try {
       const shouldPersist = rec.configured || (rec.enabled && !(rec.autoEnabled && !rec.authorVerified));
       if (JSON.stringify(rec) !== before && shouldPersist) {
+        rec.sharedAt = Date.now();
         await persist(rec, mako);
         await propagateToSiblings(rec, mako);
       }
+      await flushStaleRequests(mako);
       await syncBackgroundIndex(mako);
       await syncSessionSubscription(mako);
     } finally {
@@ -1429,13 +1915,13 @@ export async function evaluateAutoFix(s, ctx, mako, opts = {}) {
 // merged or closed. The one the forge picked for the branch is turned on by
 // autofix_default as when the panel shows it. The panel's own record stays
 // the one it shows.
-export async function evaluateOtherPRs(s, ctx, mako, opts = {}) {
+export async function evaluateOtherPRs(s: AutoFixPanelState, ctx: Ctx, mako: Mako, opts: EvaluateOtherOptions = {}): Promise<void> {
   const f = s && s.forge;
   const prs = f && Array.isArray(f.prs) ? f.prs : [];
-  if (prs.length < 2 || !autoFixAvailable(ctx)) return;
+  if (!f || prs.length < 2 || !autoFixAvailable(ctx)) return;
   for (const pr of prs) {
     if (!pr || !pr.number || pr.number === f.prNumber) continue;
-    const other = {
+    const other: AutoFixPanelState = {
       status: s.status,
       forge: {
         ...f,
@@ -1459,7 +1945,7 @@ export async function evaluateOtherPRs(s, ctx, mako, opts = {}) {
   }
 }
 
-function recordBackgroundOutcome(rec, at, result, summary) {
+function recordBackgroundOutcome(rec: AutoFixRec, at: number, result: string | null | undefined, summary?: string | null): void {
   rec.lastBgCheckAt = at;
   rec.lastBgResult = String(result || "");
   if (summary !== undefined) {
@@ -1467,10 +1953,10 @@ function recordBackgroundOutcome(rec, at, result, summary) {
   }
 }
 
-function siblingRecords(rec) {
+function siblingRecords(rec: AutoFixRec): AutoFixRec[] {
   const rk = repoPrKey(rec && rec.root, rec && rec.prNumber);
   if (!rk) return [];
-  const out = [];
+  const out: AutoFixRec[] = [];
   for (const other of records.values()) {
     if (other !== rec && repoPrKey(other.root, other.prNumber) === rk) {
       out.push(other);
@@ -1479,20 +1965,53 @@ function siblingRecords(rec) {
   return out;
 }
 
-// syncFromSiblings pulls handled CI keys, comments, and in-flight state from
-// any other loaded record targeting the same canonical repository root and PR
-// (for example, when both the repository root and a subdirectory are open).
-function syncFromSiblings(rec) {
-  for (const sib of siblingRecords(rec)) {
-    if (sib.lastHandledCiKey && !rec.lastHandledCiKey) {
-      rec.lastHandledCiKey = sib.lastHandledCiKey;
-    } else if (sib.lastHandledCiKey && sib.lastDispatchAt > rec.lastDispatchAt) {
-      rec.lastHandledCiKey = sib.lastHandledCiKey;
-    }
-    if (Array.isArray(sib.handledCommentKeys) && sib.handledCommentKeys.length > 0) {
-      const merged = new Set(rec.handledCommentKeys || []);
-      for (const k of sib.handledCommentKeys) merged.add(k);
-      rec.handledCommentKeys = [...merged].slice(-MAX_HANDLED_COMMENTS);
+// copyShared copies what sibling records of one pull request share, the
+// counts that bound automatic fixes above all, so that two folders of one
+// repository do not each get maxAttempts and MAX_AUTO_RUNS: exactly, so that
+// a start taken back (rollback) is taken back in every sibling too.
+function copyShared(from: AutoFixRec, to: AutoFixRec): void {
+  to.attempts = from.attempts;
+  to.autoRuns = from.autoRuns;
+  to.lastHandledCiKey = from.lastHandledCiKey;
+  to.handledCommentKeys = Array.isArray(from.handledCommentKeys)
+    ? from.handledCommentKeys.slice(-MAX_HANDLED_COMMENTS)
+    : [];
+  to.hold = from.hold;
+  to.pauseReason = from.pauseReason;
+  to.forgeErrors = from.forgeErrors;
+  to.dispatchErrors = from.dispatchErrors;
+  to.nextCheckAt = from.nextCheckAt;
+  // The cooldown runs from the last dispatch of any sibling; Reset waives it.
+  to.lastDispatchAt = from.lastDispatchAt;
+  to.sharedAt = from.sharedAt;
+}
+
+// syncFromSiblings pulls the shared state, and in-flight state, from any
+// other loaded record targeting the same canonical repository root and PR
+// (for example, when both the repository root and a subdirectory are open):
+// the newest (sharedAt) wins. Records of older versions, with no sharedAt,
+// merge their handled keys.
+function syncFromSiblings(rec: AutoFixRec): void {
+  const sibs = siblingRecords(rec);
+  let newest: AutoFixRec | null = null;
+  for (const sib of sibs) {
+    if ((Number(sib.sharedAt) || 0) > (Number((newest || rec).sharedAt) || 0)) newest = sib;
+  }
+  if (newest) copyShared(newest, rec);
+  for (const sib of sibs) {
+    if (!newest && !sib.sharedAt && !rec.sharedAt) {
+      if (sib.lastHandledCiKey && !rec.lastHandledCiKey) {
+        rec.lastHandledCiKey = sib.lastHandledCiKey;
+      } else if (sib.lastHandledCiKey && sib.lastDispatchAt > rec.lastDispatchAt) {
+        rec.lastHandledCiKey = sib.lastHandledCiKey;
+      }
+      if (Array.isArray(sib.handledCommentKeys) && sib.handledCommentKeys.length > 0) {
+        const merged = new Set(rec.handledCommentKeys || []);
+        for (const k of sib.handledCommentKeys) merged.add(k);
+        rec.handledCommentKeys = [...merged].slice(-MAX_HANDLED_COMMENTS);
+      }
+      rec.attempts = Math.max(rec.attempts || 0, sib.attempts || 0);
+      rec.autoRuns = Math.max(rec.autoRuns || 0, sib.autoRuns || 0);
     }
     if ((sib.inFlight || sib.pendingRequestId) && !rec.inFlight && !rec.pendingRequestId) {
       rec.inFlight = sib.inFlight;
@@ -1501,33 +2020,33 @@ function syncFromSiblings(rec) {
       rec.activeSessionName = sib.activeSessionName;
       rec.pendingRequestId = sib.pendingRequestId;
       rec.asked = sib.asked;
-      rec.lastDispatchAt = Math.max(rec.lastDispatchAt || 0, sib.lastDispatchAt || 0);
+      if (!newest) rec.lastDispatchAt = Math.max(rec.lastDispatchAt || 0, sib.lastDispatchAt || 0);
     }
   }
 }
 
-async function propagateToSiblings(rec, mako) {
+// propagateToSiblings pushes what an evaluation changed to the sibling
+// records. It never turns a sibling off: Fix now on a panel where Auto-fix
+// is off must not turn off the Auto-fix another panel turned on (the user's
+// own Off goes through saveAutoFixState). A closed pull request closes all.
+async function propagateToSiblings(rec: AutoFixRec, mako: Mako): Promise<void> {
   for (const sib of siblingRecords(rec)) {
     const before = JSON.stringify(sib);
-    sib.lastHandledCiKey = rec.lastHandledCiKey;
-    const merged = new Set(sib.handledCommentKeys || []);
-    for (const k of rec.handledCommentKeys || []) merged.add(k);
-    sib.handledCommentKeys = [...merged].slice(-MAX_HANDLED_COMMENTS);
+    copyShared(rec, sib);
     sib.inFlight = rec.inFlight;
     sib.sawBusy = rec.sawBusy;
     sib.activeSessionId = rec.activeSessionId;
     sib.activeSessionName = rec.activeSessionName;
     sib.pendingRequestId = rec.pendingRequestId;
     sib.asked = rec.asked;
-    sib.hold = rec.hold;
-    sib.lastDispatchAt = Math.max(sib.lastDispatchAt || 0, rec.lastDispatchAt || 0);
     sib.lastCheckAt = Math.max(sib.lastCheckAt || 0, rec.lastCheckAt || 0);
     if (rec.phase === "closed") {
-      closeRecord(sib, rec.lastSummary === "PR merged" ? "MERGED" : "CLOSED");
-    } else if (!rec.enabled && rec.configured) {
-      disableAutoFix(sib);
-    } else if (rec.inFlight && sib.enabled) {
-      setPhase(sib, rec.pendingRequestId ? (rec.asked ? "asking" : "starting") : "fixing");
+      if (sib.phase !== "closed") closeRecord(sib, rec.lastSummary === "PR merged" ? "MERGED" : "CLOSED");
+    } else if (sib.enabled && rec.phase !== "off") {
+      sib.phase = rec.phase;
+      sib.lastError = rec.lastError;
+    } else if (sib.enabled) {
+      setPhase(sib, sib.inFlight ? (sib.pendingRequestId ? (sib.asked ? "asking" : "starting") : "fixing") : idlePhase(sib, null));
     }
     if (JSON.stringify(sib) !== before) {
       await persist(sib, mako);
@@ -1536,17 +2055,18 @@ async function propagateToSiblings(rec, mako) {
   }
 }
 
-async function evaluate(rec, s, ctx, mako, opts = {}) {
+async function evaluate(rec: AutoFixRec, s: AutoFixPanelState, ctx: Ctx, mako: Mako, opts: EvaluateOptions = {}): Promise<EvaluateResult> {
   const manual = Boolean(opts.manual);
   const fresh = Boolean(opts.fresh);
   const background = Boolean(opts.background);
   const pollMs = Math.max(0, Number(opts.pollMs) || 0);
   const detailPollMs = pollMs > 0 ? Math.max(0, Math.floor(pollMs * 0.75)) : DETAIL_POLL_MS;
   const backoffBaseMs = pollMs > 0 ? Math.max(pollMs * 2, 100) : FORGE_BACKOFF_BASE_MS;
-  const f = s.forge;
+  // evaluateAutoFix calls this only for a branch with a pull request.
+  const f = s.forge as ForgeBranchState;
   const now = Date.now();
-  const folder = (ctx && ctx.folder) || (s.status && s.status.root) || rec.folder || rec.root || "";
-  const root = (s.status && s.status.root) || rec.root || folder;
+  const folder: string = (ctx && ctx.folder) || (s.status && s.status.root) || rec.folder || rec.root || "";
+  const root: string = (s.status && s.status.root) || rec.root || folder;
   rec.folder = normalizePath(folder);
   rec.root = normalizePath(root);
   if (!rec.node && autoFixAvailable(ctx)) rec.node = (ctx && ctx.node) || "local";
@@ -1598,7 +2118,7 @@ async function evaluate(rec, s, ctx, mako, opts = {}) {
     if (!rec.inFlight && (rec.phase === "fixing" || rec.phase === "starting")) setPhase(rec, idlePhase(rec, null));
     return { dispatched: false, reason: "throttled" };
   }
-  let detail;
+  let detail: ForgeServicePullRequestDetailResponse | undefined;
   try {
     detail = await callForge(ctx, mako, "pullRequestDetail", { number: f.prNumber });
   } catch (err) {
@@ -1650,6 +2170,17 @@ async function evaluate(rec, s, ctx, mako, opts = {}) {
   const viewer = String((detail && detail.viewer) || "").trim();
   const confirmedExternal = isExternalOrNonAuthorPr(prInfo, viewer, { requireViewer: false });
   const externalOrNonAuthor = isExternalOrNonAuthorPr(prInfo, viewer);
+  if (viewer) {
+    rec.viewerMisses = 0;
+    rec.viewerRetryAt = 0;
+    rec.viewerMissAt = 0;
+  }
+  // viewerBackoff is how long to wait after a read that could not tell who
+  // the user is, before reading the pull request again.
+  const viewerBackoff = () => {
+    rec.viewerMisses = (Number(rec.viewerMisses) || 0) + 1;
+    return forgeBackoffMs(rec.viewerMisses, "", backoffBaseMs);
+  };
   if (!manual && externalOrNonAuthor) {
     if (rec.autoEnabled) {
       if (confirmedExternal) {
@@ -1658,19 +2189,33 @@ async function evaluate(rec, s, ctx, mako, opts = {}) {
         appendEvent(rec, { kind: "skipped", summary: rec.lastSummary, ok: true });
         return { dispatched: false, reason: "external_pr", summary: rec.lastSummary };
       }
+      if (rec.authorVerified) {
+        // Authorship was confirmed before: an unknown viewer now is the
+        // forge's hiccup, not a reason to start over. Nothing the user or
+        // Auto-fix decided (on, attempts, runs, hold, handled comments) is
+        // taken back; the pull request is read again after a backoff.
+        rec.nextCheckAt = now + viewerBackoff();
+        return { dispatched: false, reason: "viewer_unknown", summary: "forge viewer unknown" };
+      }
       // Transient unknown viewer (without confirmed fork or untrusted
       // association): leave dispatch and background.json unarmed without
       // marking configured = true so autofix_default can re-arm once identity
-      // recovers.
+      // recovers, after viewerRetryAt, so that reloads do not read the pull
+      // request each time meanwhile.
       rec.enabled = false;
       rec.autoEnabled = false;
       rec.authorVerified = false;
       rec.configured = false;
       rec.lastCheckAt = 0;
+      rec.viewerRetryAt = now + viewerBackoff();
+      rec.viewerMissAt = Date.now();
       setPhase(rec, "off");
       return { dispatched: false, reason: "viewer_unknown", summary: "forge viewer unknown" };
     }
     if (background) {
+      // Unattended runs need the user's own pull request: one the forge
+      // could not tell about is read again after a backoff.
+      if (!viewer && !confirmedExternal) rec.nextCheckAt = now + viewerBackoff();
       return { dispatched: false, reason: "external_pr", summary: "external or non-author PR" };
     }
   } else if (!externalOrNonAuthor && rec.autoEnabled && !rec.authorVerified) {
@@ -1704,13 +2249,14 @@ async function evaluate(rec, s, ctx, mako, opts = {}) {
     rec.baselinePending = false;
   }
   const newComments = unhandled.filter((c) => !rec.handledCommentKeys.includes(c._fp));
-  let targetComments = [];
+  let targetComments: ActionableComment[] = [];
   if (rec.fixReviews && !runsCapped) {
     targetComments = (manual ? all : newComments).slice(-MAX_PROMPT_COMMENTS);
   }
   const wantReviews = targetComments.length > 0;
 
   if (!wantCi && !wantReviews) {
+    rec.dispatchErrors = 0;
     setPhase(rec, idlePhase(rec, { pendingCi, failed: failedChecks.length > 0 && ciKey !== rec.lastHandledCiKey }));
     return { dispatched: false, reason: pendingCi ? "ci_pending" : (runsCapped ? "paused" : "nothing_to_fix") };
   }
@@ -1732,8 +2278,8 @@ async function evaluate(rec, s, ctx, mako, opts = {}) {
 
   // Logs of the branch's latest run, when that run is of the head commit:
   // the panel's branch status is read again when it is of an older one.
-  let failedLogs = null;
-  let run = { id: Number(f.runId || rec.runId) || 0, head: f.runHead || rec.runHead || "" };
+  let failedLogs: ForgeServiceFailedLogsResponse | null = null;
+  let run: { id: number; head: string } = { id: Number(f.runId || rec.runId) || 0, head: f.runHead || rec.runHead || "" };
   const remoteHead = (detail && detail.head) || rec.prHead || "";
   if (wantCi && !sameCommit(run.head, headOid) && remoteHead) {
     try {
@@ -1774,7 +2320,8 @@ async function evaluate(rec, s, ctx, mako, opts = {}) {
   });
 
   const trigger = wantCi && wantReviews ? "ci+reviews" : (wantCi ? "ci" : "reviews");
-  const summaryParts = [];
+  // A check with no name leaves its summary empty, as it always did.
+  const summaryParts: (string | undefined)[] = [];
   if (wantCi) {
     const first = failedChecks[0];
     const name = first.workflow ? `${first.workflow} / ${first.name}` : first.name;
@@ -1800,6 +2347,8 @@ async function evaluate(rec, s, ctx, mako, opts = {}) {
     rec.lastError = "";
     rec.inFlight = true;
     rec.sawBusy = false;
+    rec.dispatchErrors = 0;
+    rec.nextCheckAt = 0;
   };
 
   const wantLocalBranch = (s.status && s.status.branch) || expectedLocalBranch(rec);
@@ -1833,6 +2382,16 @@ async function evaluate(rec, s, ctx, mako, opts = {}) {
     }
   }
 
+  // A session that does not say its branch is sent to only once the
+  // folder's checkout is seen on the branch expected: the background checked
+  // it above; a panel's load or Fix now checks it here.
+  if (pick.session && wantLocalBranch && !pick.session.branch && (!background || manual)) {
+    const live = await checkLiveBackgroundBranch(rec, mako, wantLocalBranch);
+    if (!live.ok) {
+      return { dispatched: false, reason: live.reason, summary: live.summary, error: live.error };
+    }
+  }
+
   if (pick.session) {
     try {
       await mako.messages.sendMessage({
@@ -1852,10 +2411,7 @@ async function evaluate(rec, s, ctx, mako, opts = {}) {
       return { dispatched: true, mode: "session", sessionId: pick.session.id, summary };
     } catch (err) {
       if (!canStartInstead(err)) {
-        setPhase(rec, "error");
-        rec.lastError = errMsg(err);
-        appendEvent(rec, { kind: "error", summary: rec.lastError, ok: false });
-        return { dispatched: false, reason: "send_failed", error: rec.lastError };
+        return dispatchFailed(rec, "send_failed", errMsg(err), backoffBaseMs);
       }
       // That session is gone or takes no messages: start an agent instead.
     }
@@ -1863,10 +2419,7 @@ async function evaluate(rec, s, ctx, mako, opts = {}) {
 
   const chosen = selectFallbackAgent(await listAvailableAgents(mako), rec.preferredAgent);
   if (!chosen) {
-    setPhase(rec, "error");
-    rec.lastError = "No agent on this node can run Auto-fix.";
-    appendEvent(rec, { kind: "error", summary: rec.lastError, ok: false });
-    return { dispatched: false, reason: "no_agent", error: rec.lastError };
+    return dispatchFailed(rec, "no_agent", "No agent on this node can run Auto-fix.", backoffBaseMs);
   }
   try {
     const res = await mako.messages.startAgent({
@@ -1897,15 +2450,63 @@ async function evaluate(rec, s, ctx, mako, opts = {}) {
     rec.inFlight = false;
     rec.pendingRequestId = "";
     rec.asked = false;
-    setPhase(rec, "error");
-    rec.lastError = errMsg(err);
-    appendEvent(rec, { kind: "error", summary: rec.lastError, ok: false });
-    return { dispatched: false, reason: "start_failed", error: rec.lastError };
+    return dispatchFailed(rec, "start_failed", errMsg(err), backoffBaseMs);
   }
 }
 
-function mergeKeys(keys, comments) {
-  const merged = new Set(keys || []);
+// isPermanentDispatchError says a send or start failed for a reason that
+// does not pass by itself (no agent or project, a refused YOLO session, a
+// prompt the host takes no such): retrying it only spends quota.
+export function isPermanentDispatchError(msg: string | null | undefined): boolean {
+  const m = String(msg || "").toLowerCase();
+  return m.includes("starts no agents")
+    || m.includes("takes no messages from plugins")
+    || m.includes("knows no project")
+    || m.includes("no agent on this node")
+    || m.includes("refusing to send")
+    || m.includes("refuses yolo")
+    || m.includes("not allowed to message")
+    || m.includes("is invalid")
+    || m.includes("a prompt is text")
+    || m.includes("a message is text")
+    || m.includes("a name is at most")
+    || m.includes("name the agent");
+}
+
+// isDispatchCapError says a send or start hit a host limit that lifts with
+// time: the agents the plugin runs, starts in the hour, messages in the
+// minute, or an ask that waits for the user.
+export function isDispatchCapError(msg: string | null | undefined): boolean {
+  const m = String(msg || "").toLowerCase();
+  return m.includes("stop one first")
+    || m.includes("its most")
+    || m.includes("messages a minute")
+    || m.includes("waits for the user");
+}
+
+// dispatchFailed records a send or start that failed. A permanent failure
+// holds automatic fixes until the user resets, turns Auto-fix on, or fixes
+// now; any other backs off exponentially (longer for a host limit), so that
+// no poll retries it at once. Fix now and Reset retry at once either way.
+function dispatchFailed(rec: AutoFixRec, reason: DispatchFailReason, msg: string, backoffBaseMs: number): EvaluateResult {
+  const now = Date.now();
+  rec.dispatchErrors = (Number(rec.dispatchErrors) || 0) + 1;
+  setPhase(rec, "error");
+  rec.lastError = msg;
+  const permanent = reason === "no_agent" || isPermanentDispatchError(msg);
+  if (permanent) {
+    rec.hold = true;
+  } else {
+    let wait = forgeBackoffMs(rec.dispatchErrors, msg, backoffBaseMs);
+    if (isDispatchCapError(msg)) wait = Math.max(wait, Math.min(backoffBaseMs * 4, MAX_FORGE_BACKOFF_MS));
+    rec.nextCheckAt = now + wait;
+  }
+  appendEvent(rec, { kind: "error", summary: msg, ok: false });
+  return { dispatched: false, reason, error: msg, held: permanent };
+}
+
+function mergeKeys(keys: readonly string[] | null | undefined, comments: readonly (ActionableComment | null | undefined)[] | null | undefined): string[] {
+  const merged = new Set<string>(keys || []);
   for (const c of comments || []) {
     if (c && c._fp) merged.add(c._fp);
   }
@@ -1913,7 +2514,7 @@ function mergeKeys(keys, comments) {
 }
 
 // idlePhase is what an enabled record shows with nothing to send.
-function idlePhase(rec, ci) {
+function idlePhase(rec: AutoFixRec, ci: IdleCi | null): AutoFixRuntimePhase {
   if (!rec.enabled) return "off";
   if (rec.autoRuns >= MAX_AUTO_RUNS) {
     rec.pauseReason = "runs";
@@ -1927,22 +2528,26 @@ function idlePhase(rec, ci) {
   return "watching";
 }
 
-function buildBackgroundEvalArgs(rec, mako, status) {
+function buildBackgroundEvalArgs(
+  rec: AutoFixRec,
+  mako: Mako,
+  status: GitServiceStatusResponse | null | undefined,
+): { bgState: AutoFixPanelState; bgCtx: AutoFixContext } {
   const node = (status && status.node) || rec.node || "local";
   const folder = rec.folder || rec.root;
   const target = { scope: rec.scopeKey };
-  const bgForge = {
-    branchStatus: (req) => mako.forge.branchStatus({ target, ...(req || {}) }),
-    pullRequestDetail: (req) => mako.forge.pullRequestDetail({ target, ...(req || {}) }),
-    failedLogs: (req) => mako.forge.failedLogs({ target, ...(req || {}) }),
+  const bgForge: AutoFixForgeApi = {
+    branchStatus: (req?: ForgeServiceBranchStatusRequest) => mako.forge.branchStatus({ target, ...(req || {}) }),
+    pullRequestDetail: (req?: ForgeServicePullRequestDetailRequest) => mako.forge.pullRequestDetail({ target, ...(req || {}) }),
+    failedLogs: (req?: ForgeServiceFailedLogsRequest) => mako.forge.failedLogs({ target, ...(req || {}) }),
   };
-  const bgState = {
+  const bgState: AutoFixPanelState = {
     status: {
       root: (status && status.root) || rec.root || folder,
       node,
       branch: (status && status.branch) || "",
       notRepo: Boolean(status && status.notRepo),
-      branches: Array.isArray(status && status.branches) ? status.branches : [],
+      branches: status && Array.isArray(status.branches) ? status.branches : [],
     },
     forge: {
       forge: rec.forge || "",
@@ -1958,7 +2563,7 @@ function buildBackgroundEvalArgs(rec, mako, status) {
     },
     autofix: rec,
   };
-  const bgCtx = {
+  const bgCtx: AutoFixContext = {
     scope: "folder",
     scopeKey: rec.scopeKey,
     node,
@@ -1970,7 +2575,7 @@ function buildBackgroundEvalArgs(rec, mako, status) {
   return { bgState, bgCtx };
 }
 
-function isUnavailableRepoError(msg) {
+function isUnavailableRepoError(msg: string | null | undefined): boolean {
   const s = String(msg || "").toLowerCase();
   return s.includes("not an actively watched")
     || s.includes("not allowed")
@@ -1978,11 +2583,11 @@ function isUnavailableRepoError(msg) {
     || s.includes("not a git");
 }
 
-async function checkLiveBackgroundBranch(rec, mako, expectedBranch = "") {
+async function checkLiveBackgroundBranch(rec: AutoFixRec, mako: Mako, expectedBranch: string = ""): Promise<LiveBranchResult> {
   if (!mako || !mako.git || typeof mako.git.status !== "function") {
     return { ok: false, reason: "git_error", error: "git.status unavailable" };
   }
-  let st = null;
+  let st: GitServiceStatusResponse | null = null;
   try {
     st = await mako.git.status({ target: { scope: rec.scopeKey }, fresh: true });
   } catch (err) {
@@ -2007,7 +2612,7 @@ async function checkLiveBackgroundBranch(rec, mako, expectedBranch = "") {
   return { ok: true, status: st };
 }
 
-async function evaluateRecordInBackground(rec, mako, opts = {}) {
+async function evaluateRecordInBackground(rec: AutoFixRec, mako: Mako, opts: { fresh?: boolean; pollMs?: number } = {}): Promise<EvaluateResult> {
   if (!isBackgroundReady(rec)) return { dispatched: false, reason: "not_ready" };
   const now = Date.now();
   const live = await checkLiveBackgroundBranch(rec, mako, expectedLocalBranch(rec));
@@ -2043,7 +2648,7 @@ async function evaluateRecordInBackground(rec, mako, opts = {}) {
   });
 }
 
-async function loadBgCursor(mako) {
+async function loadBgCursor(mako: Mako): Promise<void> {
   if (bgCursorLoaded) return;
   bgCursorLoaded = true;
   if (!mako || !mako.storage || typeof mako.storage.getItem !== "function") return;
@@ -2055,7 +2660,7 @@ async function loadBgCursor(mako) {
   }
 }
 
-async function saveBgCursor(mako, nextKey) {
+async function saveBgCursor(mako: Mako, nextKey: string): Promise<void> {
   if (nextKey === bgCursorKey) return;
   bgCursorKey = nextKey;
   if (!mako || !mako.storage) return;
@@ -2073,23 +2678,23 @@ async function saveBgCursor(mako, nextKey) {
 // runBackgroundTick runs in the daemon on a schedule even with no Git panel
 // open, calling evaluateRecordInBackground across a wall-budgeted round-robin
 // slice of enabled, unwatched pull request records.
-export async function runBackgroundTick(mako, ev = {}) {
+export async function runBackgroundTick(mako: Mako, ev: Partial<TickEvent> | null = {}): Promise<void> {
   if (!mako) return;
   await hydrateBackgroundRecords(mako);
   await loadBgCursor(mako);
   const pollMs = Math.max(0, Number(ev && ev.intervalMs) || 0);
   const maxPerTick = Math.max(1, Number(ev && ev.maxPerTick) || 3);
   const budgetMs = Math.max(0, Number(ev && ev.budgetMs) || 12_000);
-  const watchedScopes = new Set(Array.isArray(ev && ev.watchedScopes) ? ev.watchedScopes.map(String) : []);
-  const watchedRepoPrs = new Set();
+  const watchedScopes = new Set<string>(ev && Array.isArray(ev.watchedScopes) ? ev.watchedScopes.map(String) : []);
+  const watchedRepoPrs = new Set<string>();
   for (const rec of records.values()) {
     if (rec && rec.scopeKey && watchedScopes.has(rec.scopeKey)) {
       const rk = repoPrKey(rec.root, rec.prNumber);
       if (rk) watchedRepoPrs.add(rk);
     }
   }
-  const seenRepos = new Set();
-  const targets = [];
+  const seenRepos = new Set<string>();
+  const targets: { rec: AutoFixRec; key: string }[] = [];
   for (const rec of records.values()) {
     if (!isBackgroundReady(rec)) continue;
     const rk = repoPrKey(rec.root, rec.prNumber);
@@ -2118,14 +2723,15 @@ export async function runBackgroundTick(mako, ev = {}) {
     }
     await saveBgCursor(mako, lastEvaluatedKey);
   }
+  await flushStaleRequests(mako);
   await syncBackgroundIndex(mako);
   await syncSessionSubscription(mako);
 }
 
-export function createAutoFixEventHandlers(mako) {
+export function createAutoFixEventHandlers(mako: Mako): AutoFixEventHandlers {
   // recordOfRequest is the record whose start reqId is: in memory, or read
   // from storage when the runtime slept since the start.
-  async function recordOfRequest(reqId) {
+  async function recordOfRequest(reqId: string): Promise<{ key: string; rec: AutoFixRec } | null> {
     if (!reqId) return null;
     let key = pendingStarts.get(reqId) || "";
     pendingStarts.delete(reqId);
@@ -2138,17 +2744,19 @@ export function createAutoFixEventHandlers(mako) {
     if (!key && mako.storage) {
       try {
         const res = await mako.storage.getItem({ scope: "", key: REQUEST_PREFIX + reqId });
-        const ref = res && res.found && res.value ? JSON.parse(res.value) : null;
+        const ref: { scopeKey?: unknown; prNumber?: unknown } | null =
+          res && res.found && res.value ? JSON.parse(res.value) : null;
         if (ref && Number(ref.prNumber) > 0) {
           const scopeKey = String(ref.scopeKey || "");
-          const rk = recordKey(scopeKey, ref.prNumber);
+          const prNumber = Number(ref.prNumber);
+          const rk = recordKey(scopeKey, prNumber);
           if (!records.has(rk)) {
-            const got = await mako.storage.getItem({ scope: scopeKey, key: storageKey(ref.prNumber) });
-            const rec = normalizeAutoFix(got && got.found && got.value ? JSON.parse(got.value) : null, ref.prNumber);
+            const got = await mako.storage.getItem({ scope: scopeKey, key: storageKey(prNumber) });
+            const rec = normalizeAutoFix(got && got.found && got.value ? JSON.parse(got.value) : null, prNumber);
             rec.scopeKey = scopeKey;
             records.set(rk, rec);
           }
-          if (records.get(rk).pendingRequestId === reqId) key = rk;
+          if (records.get(rk)!.pendingRequestId === reqId) key = rk;
         }
       } catch {
         // No record to tell.
@@ -2160,11 +2768,11 @@ export function createAutoFixEventHandlers(mako) {
     return { key, rec };
   }
 
-  async function handleAgentStarted(ev) {
+  async function handleAgentStarted(ev: SessionEvent): Promise<void> {
     const found = await recordOfRequest((ev && ev.requestId) || "");
     if (!found) return;
     const { key, rec } = found;
-    const sess = (ev && ev.session) || {};
+    const sess: AutoFixSession = (ev && ev.session) || {};
     rec.pendingRequestId = "";
     rec.asked = false;
     rec.undo = null;
@@ -2179,9 +2787,11 @@ export function createAutoFixEventHandlers(mako) {
       last.sessionId = sess.id;
       last.sessionName = rec.activeSessionName;
     }
+    rec.sharedAt = Date.now();
     await persist(rec, mako);
     await hydrateBackgroundRecords(mako);
     for (const sib of siblingRecords(rec)) {
+      copyShared(rec, sib);
       sib.pendingRequestId = "";
       sib.asked = false;
       sib.undo = null;
@@ -2200,17 +2810,19 @@ export function createAutoFixEventHandlers(mako) {
 
   // handleAgentRefused takes back what the start marked handled: the failure
   // and the comments it carried are still to fix once the user acts.
-  async function handleAgentRefused(ev) {
+  async function handleAgentRefused(ev: SessionEvent): Promise<void> {
     const found = await recordOfRequest((ev && ev.requestId) || "");
     if (!found) return;
     const { key, rec } = found;
     const why = (ev && ev.error) || "The Auto-fix agent did not start.";
     rollback(rec, why);
+    rec.sharedAt = Date.now();
     await persist(rec, mako);
     await hydrateBackgroundRecords(mako);
     for (const sib of siblingRecords(rec)) {
-      sib.lastHandledCiKey = rec.lastHandledCiKey;
-      sib.handledCommentKeys = Array.isArray(rec.handledCommentKeys) ? rec.handledCommentKeys.slice() : [];
+      // Exactly what the rollback restored, not a union with what the
+      // refused start had marked handled.
+      copyShared(rec, sib);
       sib.pendingRequestId = "";
       sib.asked = false;
       sib.undo = null;
@@ -2226,7 +2838,7 @@ export function createAutoFixEventHandlers(mako) {
     reloadViewsOf(mako, key, false);
   }
 
-  function inFolder(rec, sess) {
+  function inFolder(rec: AutoFixRec, sess: AutoFixSession): boolean {
     if (!rec.folder && !rec.root) return true;
     const p = normalizePath(sess.project);
     return p !== "" && (p === rec.folder || p === rec.root);
@@ -2235,7 +2847,7 @@ export function createAutoFixEventHandlers(mako) {
   // handleSessionEvent ends a fix when its session goes idle after it worked,
   // or ends. An idle status that comes before the agent picked the message up
   // does not end it.
-  async function handleSessionEvent(ev) {
+  async function handleSessionEvent(ev: SessionEvent): Promise<void> {
     await hydrateBackgroundRecords(mako);
     const sess = ev && ev.session;
     if (!sess || !sess.id) {
@@ -2247,9 +2859,9 @@ export function createAutoFixEventHandlers(mako) {
     const prev = String(ev.previousStatus || "").toLowerCase();
     const wasBusy = prev === "working" || prev === "waiting";
     const idle = status === "idle" || status === "done";
-    const bgFollowups = [];
-    const bgFollowupKeys = new Set();
-    const queueBgFollowup = (r) => {
+    const bgFollowups: AutoFixRec[] = [];
+    const bgFollowupKeys = new Set<string>();
+    const queueBgFollowup = (r: AutoFixRec): void => {
       const fk = repoPrKey(r.root, r.prNumber) || recordKey(r.scopeKey, r.prNumber);
       if (!bgFollowupKeys.has(fk)) {
         bgFollowupKeys.add(fk);
@@ -2297,7 +2909,7 @@ export function createAutoFixEventHandlers(mako) {
     await syncSessionSubscription(mako);
   }
 
-  async function handleTick(ev) {
+  async function handleTick(ev?: Partial<TickEvent>): Promise<void> {
     return runBackgroundTick(mako, ev);
   }
 

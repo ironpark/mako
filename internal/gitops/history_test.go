@@ -250,3 +250,74 @@ func TestCheckpointsLeaveTheHistoryFingerprint(t *testing.T) {
 		t.Fatalf("a branch left the fingerprint: %+v %v", again, err)
 	}
 }
+
+func TestAmendOnlyPreservesIndexAndWorkTree(t *testing.T) {
+	root, git := cliRepo(t)
+	write(t, root, "file", "original\n")
+	git("add", ".")
+	git("commit", "-m", "initial")
+	git("commit", "--allow-empty", "-m", "empty")
+	write(t, root, "file", "staged\n")
+	git("add", "file")
+	write(t, root, "file", "working\n")
+	write(t, root, "other", "untracked\n")
+	tree := git("rev-parse", "HEAD^{tree}")
+	index := git("write-tree")
+	diff := git("diff")
+	status := git("status", "--porcelain")
+	for _, msg := range []string{"new message", ""} {
+		if _, err := Run(t.Context(), &protocol.GitRun{Root: root, Op: protocol.GitOpCommit, Amend: true, Message: msg}); err != nil {
+			t.Fatal(err)
+		}
+		if git("log", "-1", "--format=%s") != "new message\n" || git("rev-parse", "HEAD^{tree}") != tree ||
+			git("write-tree") != index || git("diff") != diff || git("status", "--porcelain") != status {
+			t.Fatalf("amend %q changed more than the message", msg)
+		}
+	}
+
+	// Both a partial commit and a partial amend leave unrelated staged work alone.
+	for _, amend := range []bool{false, true} {
+		write(t, root, "other", "selected "+git("rev-parse", "HEAD"))
+		if _, err := Run(t.Context(), &protocol.GitRun{Root: root, Op: protocol.GitOpCommit, Paths: []string{"other"}, Message: "selected", Amend: amend}); err != nil {
+			t.Fatal(err)
+		}
+		if git("status", "--porcelain") != "MM file\n" || git("show", "HEAD:file") != "original\n" || git("show", ":file") != "staged\n" {
+			t.Fatal("partial commit changed the unselected file")
+		}
+	}
+}
+
+func TestCommitRefusesUnmergedIndex(t *testing.T) {
+	root, git := cliRepo(t)
+	write(t, root, "file", "base")
+	git("add", ".")
+	git("commit", "-m", "base")
+	git("switch", "-c", "side")
+	write(t, root, "file", "side")
+	git("commit", "-am", "side")
+	git("switch", "main")
+	write(t, root, "file", "main")
+	git("commit", "-am", "main")
+	if err := exec.Command("git", "-C", root, "merge", "side").Run(); err == nil {
+		t.Fatal("expected merge conflict")
+	}
+	write(t, root, "sub/selected", "selected")
+	unmerged := git("ls-files", "-u")
+	if unmerged == "" {
+		t.Fatal("index has no conflict")
+	}
+	head := git("rev-parse", "HEAD")
+	for _, req := range []*protocol.GitRun{
+		{Root: root, Message: "all"},
+		{Root: filepath.Join(root, "sub"), Message: "partial", Paths: []string{"selected"}},
+		{Root: root, Message: "amend", Amend: true},
+	} {
+		req.Op = protocol.GitOpCommit
+		if _, err := Run(t.Context(), req); err == nil || !strings.Contains(err.Error(), "resolve conflicts") {
+			t.Fatalf("commit during conflict: %v", err)
+		}
+		if git("ls-files", "-u") != unmerged || git("rev-parse", "HEAD") != head || git("ls-files", "sub/selected") != "" {
+			t.Fatal("refused commit changed the index or HEAD")
+		}
+	}
+}

@@ -1020,3 +1020,68 @@ func TestEnsureRemoteMakodReportsDaemonThatExits(t *testing.T) {
 		t.Fatalf("a makod that exited was waited for %v", took)
 	}
 }
+
+func TestGitRunCommandAmendAndConflictGuard(t *testing.T) {
+	root := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return string(out)
+	}
+	write := func(name, data string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	git("config", "user.name", "Tester")
+	git("config", "user.email", "test@example.com")
+	git("config", "commit.gpgsign", "false")
+	write("file", "base")
+	git("add", ".")
+	git("commit", "-m", "base")
+	git("commit", "--allow-empty", "-m", "empty")
+	write("file", "index")
+	git("add", "file")
+	write("file", "working")
+	write("new", "selected")
+	for _, paths := range [][]string{nil, {"new"}} {
+		cmd, err := gitRunCommand(root, &protocol.GitRun{Op: protocol.GitOpCommit, Amend: true, Message: "amended", Paths: paths})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command("sh", "-c", cmd).CombinedOutput(); err != nil {
+			t.Fatalf("amend: %v: %s", err, out)
+		}
+		wantStatus := "MM file\n?? new\n"
+		if len(paths) != 0 {
+			wantStatus = "MM file\n"
+		}
+		if git("status", "--porcelain") != wantStatus || git("show", "HEAD:file") != "base" || git("show", ":file") != "index" || git("log", "-1", "--format=%s") != "amended\n" {
+			t.Fatalf("amend with paths %v changed unrelated files", paths)
+		}
+	}
+
+	git("switch", "-c", "side")
+	git("commit", "-am", "side")
+	git("switch", "main")
+	write("file", "main")
+	git("commit", "-am", "main")
+	if err := exec.Command("git", "-C", root, "merge", "side").Run(); err == nil {
+		t.Fatal("expected merge conflict")
+	}
+	cmd, err := gitRunCommand(root, &protocol.GitRun{Op: protocol.GitOpCommit, Message: "conflicted"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("sh", "-c", cmd).CombinedOutput(); err == nil || !strings.Contains(string(out), "resolve conflicts") {
+		t.Fatalf("commit during conflict: %v: %s", err, out)
+	}
+	if git("ls-files", "-u") == "" {
+		t.Fatal("refused commit staged the conflict")
+	}
+}

@@ -3,12 +3,20 @@
 // - Busy spinner / dismissible git output note (matching gitops.go:250-264)
 // - Conflict / in-progress operation banner (matching gitactions.go:345-392)
 
+import type { AutoFixRecord, ForgePR, PanelState, ScopeContext, Tone, Translator, Ui, UiBadge, UiNode } from "../types.js";
+import type { Message } from "@mako/plugin";
 import { MAX_AUTO_RUNS, autoFixAvailable, isPrOpen } from "../autofix.js";
 import { forgeIcon, forgeLabel } from "../forge.js";
 import { ago, shortHash } from "../i18n.js";
 import { isDefaultBranch, isRepo, sanitizeText, truncateRunes } from "../state.js";
 
-function prIconInfo(state) {
+type DisplayAutoFix = Omit<AutoFixRecord, "phase"> & {
+  phase: AutoFixRecord["phase"] | "waiting_ci" | "waiting_session" | "paused";
+};
+
+type IconTone = { icon: string; tone: Tone };
+
+function prIconInfo(state: string | undefined): IconTone {
   switch (String(state || "").toUpperCase()) {
     case "MERGED":
       return { icon: "git-merge", tone: "accent" };
@@ -21,7 +29,7 @@ function prIconInfo(state) {
   }
 }
 
-function checkRollup(checks) {
+function checkRollup(checks: string | undefined): (IconTone & { labelKey: string }) | null {
   switch (String(checks || "").toLowerCase()) {
     case "success":
       return { icon: "circle-check", tone: "success", labelKey: "Passed" };
@@ -36,7 +44,7 @@ function checkRollup(checks) {
 
 // autoFixLook is how an enabled Auto-fix shows in each phase: the forge line
 // button's badge, and the strip's icon, tone, and headline.
-function autoFixLook(af, t) {
+function autoFixLook(af: DisplayAutoFix, t: Translator): IconTone & { badge: string; headline: string } {
   const count = { used: af.attempts, max: af.maxAttempts };
   switch (af.phase) {
     case "starting":
@@ -77,8 +85,8 @@ function autoFixLook(af, t) {
   }
 }
 
-function renderAutoFixButton(af, ui, t, number = 0) {
-  const on = Boolean(af && af.enabled);
+function renderAutoFixButton(af: AutoFixRecord | null, ui: Ui, t: Translator, number = 0) {
+  const on = af && af.enabled;
   const look = on ? autoFixLook(af, t) : null;
   // Of a branch with several pull requests, the button names the one it is
   // for.
@@ -95,7 +103,7 @@ function renderAutoFixButton(af, ui, t, number = 0) {
   return btn;
 }
 
-export function formatBackgroundCheck(af, t) {
+export function formatBackgroundCheck(af: Partial<Pick<AutoFixRecord, "lastBgCheckAt" | "lastBgResult" | "lastBgSummary">> | null, t: Translator) {
   if (!af || !(Number(af.lastBgCheckAt) > 0)) return "";
   const when = ago(new Date(Number(af.lastBgCheckAt)).toISOString(), t);
   const summary = sanitizeText(af.lastBgSummary || "");
@@ -156,9 +164,9 @@ export function formatBackgroundCheck(af, t) {
     : t("Background check: {result}", { result });
 }
 
-function renderAutoFixStrip(s, ui, ctx) {
+function renderAutoFixStrip(s: PanelState, ui: Ui, ctx: ScopeContext) {
   const f = s.forge;
-  const af = s.autofix;
+  const af: DisplayAutoFix | null = s.autofix;
   if (!f || !f.hasPr || !f.prNumber || !af) return null;
   if (!af.enabled && af.phase !== "error") return null;
 
@@ -247,7 +255,7 @@ function renderAutoFixStrip(s, ui, ctx) {
 
 // statusButton is a status said in its tone, icon and label both, that
 // opens what it is the status of.
-function statusButton(ui, key, look, label, onTap, tip) {
+function statusButton(ui: Ui, key: string, look: IconTone, label: string, onTap: Message, tip?: string) {
   const row = ui.row([
     ui.icon(look.icon, { key: "ic", size: "small", tone: look.tone, placeholder: tip || undefined }),
     ui.text(label, { key: "label", size: "small", tone: look.tone }),
@@ -256,7 +264,7 @@ function statusButton(ui, key, look, label, onTap, tip) {
 }
 
 // reviewLook is how a pull request's review decision shows, null for none.
-function reviewLook(review) {
+function reviewLook(review: string | undefined): (IconTone & { labelKey: string }) | null {
   switch (String(review || "").toUpperCase()) {
     case "APPROVED":
       return { icon: "check", tone: "success", labelKey: "Approved" };
@@ -271,8 +279,9 @@ function reviewLook(review) {
 
 // renderPRRow is one of a branch's several pull requests: tapped, the panel
 // acts on it; its open button opens it.
-function renderPRRow(pr, picked, ui, t) {
+function renderPRRow(pr: ForgePR, picked: boolean, ui: Ui, t: Translator) {
   const n = pr.number;
+  const params = n === undefined ? undefined : { number: n };
   const pi = prIconInfo(pr.draft && pr.state === "OPEN" ? "DRAFT" : pr.state);
   const title = truncateRunes(sanitizeText(pr.title || ""), 60);
   const btn = ui.button(`#${n} ${title}`.trim(), {
@@ -283,10 +292,10 @@ function renderPRRow(pr, picked, ui, t) {
     weight: picked ? "medium" : undefined,
     size: "small",
     grow: 1,
-    placeholder: t("Use #{number} for Auto-fix and checks", { number: n }),
+    placeholder: t("Use #{number} for Auto-fix and checks", params),
     onTap: ["pickPR", n],
   });
-  const badges = [];
+  const badges: UiBadge[] = [];
   if (pr.state === "MERGED") badges.push({ text: t("Merged"), tone: "accent", variant: "soft" });
   else if (pr.state === "CLOSED") badges.push({ text: t("Closed"), tone: "danger", variant: "soft" });
   else if (pr.draft) badges.push({ text: t("Draft"), tone: "muted", variant: "soft" });
@@ -308,7 +317,7 @@ function renderPRRow(pr, picked, ui, t) {
       icon: "external-link",
       variant: "ghost",
       size: "small",
-      placeholder: t("Open #{number}", { number: n }),
+      placeholder: t("Open #{number}", params),
       onTap: ["openForgePR", n],
     }),
   ], { key: `forge-pr-row-${n}`, gap: 2 });
@@ -318,13 +327,14 @@ function renderPRRow(pr, picked, ui, t) {
 // branch's pull request and its checks, with Auto-fix, or, with none, the
 // forge, the branch's runs, and opening a pull request. Each opens in the
 // panel's forge tabs.
-export function renderForgeLine(s, ui, ctx) {
+export function renderForgeLine(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode | null {
   if (!isRepo(s) || !s.forge || !s.forge.forge) return null;
   const t = ctx.t;
   const f = s.forge;
   const parts = [];
   const prs = Array.isArray(f.prs) ? f.prs : [];
-  const several = f.hasPr && f.prNumber > 0 && prs.length > 1;
+  const hasPr = f.hasPr && (f.prNumber ?? 0) > 0;
+  const several = hasPr && prs.length > 1;
 
   if (several) {
     // A branch with several pull requests: their count folds the list of
@@ -338,7 +348,7 @@ export function renderForgeLine(s, ui, ctx) {
       placeholder: t("Show or hide the branch's pull requests"),
       onTap: ["togglePRList"],
     }));
-  } else if (f.hasPr && f.prNumber > 0) {
+  } else if (hasPr) {
     const pi = prIconInfo(f.prState);
     const title = truncateRunes(sanitizeText(f.prTitle || ""), 60);
     const prBtn = ui.button(`#${f.prNumber} ${title}`.trim(), {
@@ -364,8 +374,8 @@ export function renderForgeLine(s, ui, ctx) {
     );
   }
 
-  if (f.runs > 0 && !(f.hasPr && f.prNumber > 0)) {
-    const roll = checkRollup(f.runsState) || { icon: "circle-slash", tone: "muted", labelKey: "Actions" };
+  if (f.runs && f.runs > 0 && !hasPr) {
+    const roll = checkRollup(f.runsState) || { icon: "circle-slash", tone: "muted" as const, labelKey: "Actions" };
     const tip = f.runHead
       ? t("{count} runs of {head}", { count: f.runs, head: shortHash(f.runHead) })
       : t("Actions");
@@ -375,7 +385,7 @@ export function renderForgeLine(s, ui, ctx) {
   }
 
   // The default branch is where pull requests go, not one to open them from.
-  if (!(f.hasPr && f.prNumber > 0) && !isDefaultBranch(s.status)) {
+  if (!hasPr && !isDefaultBranch(s.status)) {
     parts.push(ui.button(t("Create pull request"), {
       key: "forge-create-pr",
       icon: "git-pull-request",
@@ -387,7 +397,7 @@ export function renderForgeLine(s, ui, ctx) {
   }
 
   // Auto-fix sends to this node's sessions: a peer's folder has none here.
-  const autoFix = f.hasPr && f.prNumber > 0 && isPrOpen(f.prState) && autoFixAvailable(ctx);
+  const autoFix = hasPr && isPrOpen(f.prState) && autoFixAvailable(ctx);
   const strip = autoFix ? renderAutoFixStrip(s, ui, ctx) : null;
   // Once on, Auto-fix has its strip below; off, the line offers it.
   if (autoFix && !strip) {
@@ -408,7 +418,7 @@ export function renderForgeLine(s, ui, ctx) {
   return ui.column(colKids, { key: "forge-line", gap: 0 });
 }
 
-export function renderStatusLine(s, ui, ctx) {
+export function renderStatusLine(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode | null {
   const t = ctx.t;
   if (s.busy) {
     return ui.column([
@@ -455,11 +465,11 @@ export function renderStatusLine(s, ui, ctx) {
   return ui.column(ok ? [line] : [line, ui.divider({ key: "note-div" })], { key: "status-line", gap: 0 });
 }
 
-export function renderOperationBanner(s, ui, ctx) {
-  if (!isRepo(s) || !s.status.operation) return null;
+export function renderOperationBanner(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode | null {
+  if (!isRepo(s) || !s.status?.operation) return null;
   const t = ctx.t;
   const op = s.status.operation;
-  const names = {
+  const names: Record<string, string> = {
     "merge": t("A merge"),
     "rebase": t("A rebase"),
     "cherry-pick": t("A cherry-pick"),

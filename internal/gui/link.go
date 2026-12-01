@@ -436,6 +436,7 @@ func (m *model) poll(ctx context.Context) {
 	}
 	// Approvals wait for this window's answer only while it offers one.
 	approvals := m.link.approveInApp.Load()
+	pollStart := time.Now()
 	sessions, err := c.ListSessions(reqCtx, &protocol.ListSessions{Approvals: approvals, Secrets: approvals})
 	if err != nil {
 		m.link.drop(c)
@@ -537,7 +538,9 @@ func (m *model) poll(ctx context.Context) {
 				delete(m.redials, info.GetId())
 			}
 		}
-		sessions = m.dropKilled(sessions, time.Now())
+		pollNow := time.Now()
+		sessions = m.dropKilled(sessions, pollNow)
+		sessions = m.keepOpenedAt(sessions, pollStart, pollNow, self.GetId())
 		m.noteStatus(sessions)
 		m.Sessions.Set(sessions)
 		m.retainSecretDrafts(sessions)

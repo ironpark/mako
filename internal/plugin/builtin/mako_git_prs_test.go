@@ -3,7 +3,6 @@ package builtin_test
 import (
 	"context"
 	"io"
-	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -357,21 +356,11 @@ func startBuiltinRigWith(t *testing.T, git plugin.GitHost, forge plugin.ForgeHos
 // forgePollTTL switches to the faster polling cadence when any PR on the branch
 // has pending checks or Auto-fix enabled, not only the picked PR.
 func TestMakoGitForgePollTTLAcrossAllBranchPRs(t *testing.T) {
-	rt, err := qngg.New(qngg.Config{})
-	if err != nil {
-		t.Fatalf("qngg.New: %v", err)
-	}
-	defer rt.Close()
+	rt := newMakoGitTestRuntime(t)
 
 	ctx := t.Context()
 	for _, rel := range []string{"lib/i18n.js", "lib/state.js", "lib/autofix.js", "lib/review.js", "lib/forge.js", "lib/data.js"} {
-		src, err := fs.ReadFile(builtin.FS, "mako-git/"+rel)
-		if err != nil {
-			t.Fatalf("read %s: %v", rel, err)
-		}
-		if err := rt.LoadModule(ctx, rel, string(src)); err != nil {
-			t.Fatalf("LoadModule(%s): %v", rel, err)
-		}
+		loadMakoGitModule(t, ctx, rt, rel)
 	}
 
 	script := `
@@ -443,11 +432,7 @@ export default JSON.stringify({
 // refresh while any PR on the branch has pending checks, and clears it once
 // checks complete.
 func TestMakoGitRefreshScheduledForPendingBranchChecksWithoutAutoFix(t *testing.T) {
-	rt, err := qngg.New(qngg.Config{})
-	if err != nil {
-		t.Fatalf("qngg.New: %v", err)
-	}
-	defer rt.Close()
+	rt := newMakoGitTestRuntime(t)
 
 	ctx := t.Context()
 	modules := []string{
@@ -474,13 +459,7 @@ func TestMakoGitRefreshScheduledForPendingBranchChecksWithoutAutoFix(t *testing.
 		"main.js",
 	}
 	for _, rel := range modules {
-		src, err := fs.ReadFile(builtin.FS, "mako-git/"+rel)
-		if err != nil {
-			t.Fatalf("read %s: %v", rel, err)
-		}
-		if err := rt.LoadModule(ctx, rel, string(src)); err != nil {
-			t.Fatalf("LoadModule(%s): %v", rel, err)
-		}
+		loadMakoGitModule(t, ctx, rt, rel)
 	}
 
 	script := `

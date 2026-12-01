@@ -328,6 +328,7 @@ func (m *model) editLayout(fn func(root *layoutNode) int) {
 	m.FocusGroup.Set(focus)
 	m.Tabs.Set(tabs)
 	m.Selected.Set(active)
+	m.pruneTabEases(root)
 	m.syncScopeToTab(active, false)
 	m.bumpWorkspaceRev()
 }
@@ -390,8 +391,11 @@ func (n *layoutNode) replace(old, tab string) int {
 }
 
 // replaceTab puts tab in old's place, in its pane and at its index, as a
-// preview's tab takes the next preview.
+// preview's tab takes the next preview or a launch tab becomes its session.
 func (m *model) replaceTab(old, tab string) {
+	if g := ggui.Peek(m.Layout).groupOf(old); g != nil {
+		m.tabEaseOf(g.ID).replace(old, tab)
+	}
 	m.editLayout(func(root *layoutNode) int {
 		return root.replace(old, tab)
 	})

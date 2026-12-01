@@ -434,3 +434,203 @@ func TestSourceControlPicksAmongTheProjectsFolders(t *testing.T) {
 		t.Fatalf("intents %+v", o)
 	}
 }
+
+type deepStackForge struct {
+	fakeForge
+	count  int
+	checks int
+	comms  int
+	steps  int
+}
+
+func (f *deepStackForge) stackItems() []*protocol.ForgeItem {
+	items := make([]*protocol.ForgeItem, 0, f.count)
+	for i := 1; i <= f.count; i++ {
+		base := "main"
+		if i > 1 {
+			base = fmt.Sprintf("stack-%02d", i-1)
+		}
+		items = append(items, &protocol.ForgeItem{
+			Kind:    protocol.ForgePR,
+			Number:  int64(100 + i),
+			Title:   fmt.Sprintf("Stack PR %02d", i),
+			State:   "OPEN",
+			Head:    fmt.Sprintf("stack-%02d", i),
+			Base:    base,
+			HeadOid: fmt.Sprintf("%07x", 0xabc0000+i),
+			Checks:  "success",
+		})
+	}
+	return items
+}
+
+func (f *deepStackForge) List(_ context.Context, _ plugin.GitTarget, req *protocol.ForgeList) (*protocol.ForgeItems, error) {
+	if req.GetKind() != protocol.ForgePR {
+		return &protocol.ForgeItems{Forge: "github", Ops: reviewOps}, nil
+	}
+	return &protocol.ForgeItems{Forge: "github", Ops: reviewOps, Items: f.stackItems()}, nil
+}
+
+func (f *deepStackForge) View(_ context.Context, _ plugin.GitTarget, req *protocol.ForgeView) (*protocol.ForgeDetail, error) {
+	if req.GetKind() == protocol.ForgeRuns {
+		checks := make([]*protocol.ForgeCheck, 0, f.checks)
+		for i := range f.checks {
+			steps := make([]*protocol.ForgeStep, 0, f.steps)
+			for k := range f.steps {
+				steps = append(steps, &protocol.ForgeStep{
+					Name:       fmt.Sprintf("Step %d-%d", i, k),
+					Status:     "completed",
+					Conclusion: "failure",
+				})
+			}
+			checks = append(checks, &protocol.ForgeCheck{
+				Name:       fmt.Sprintf("job-%02d", i),
+				Status:     "completed",
+				Conclusion: "failure",
+				Steps:      steps,
+			})
+		}
+		return &protocol.ForgeDetail{
+			Forge: "github",
+			Ops:   []string{protocol.ForgeOpRerun, protocol.ForgeOpCancel},
+			Item: &protocol.ForgeItem{
+				Kind:     protocol.ForgeRuns,
+				Number:   req.GetNumber(),
+				Title:    "Huge CI run",
+				Workflow: "CI",
+				State:    "completed",
+				Checks:   "failure",
+				Head:     "main",
+			},
+			Checks: checks,
+		}, nil
+	}
+	items := f.stackItems()
+	picked := items[len(items)-1]
+	for _, it := range items {
+		if it.GetNumber() == req.GetNumber() {
+			picked = it
+			break
+		}
+	}
+	checks := make([]*protocol.ForgeCheck, 0, f.checks)
+	for i := range f.checks {
+		checks = append(checks, &protocol.ForgeCheck{
+			Name:       fmt.Sprintf("check-%03d", i),
+			Workflow:   "CI",
+			Status:     "completed",
+			Conclusion: "success",
+		})
+	}
+	comments := make([]*protocol.ForgeComment, 0, f.comms)
+	for i := range f.comms {
+		comments = append(comments, &protocol.ForgeComment{
+			Author: "rev",
+			Body:   fmt.Sprintf("Comment #%d", i),
+		})
+	}
+	files := make([]*protocol.GitFile, 0, 200)
+	for i := range 200 {
+		files = append(files, &protocol.GitFile{
+			Path:   fmt.Sprintf("pkg/f%03d.go", i),
+			Status: "modified",
+			Added:  5,
+			Viewed: "UNVIEWED",
+		})
+	}
+	return &protocol.ForgeDetail{
+		Forge:    "github",
+		Ops:      reviewOps,
+		Item:     picked,
+		Body:     "Deep stack PR",
+		Remote:   "origin",
+		Files:    files,
+		Checks:   checks,
+		Comments: comments,
+	}, nil
+}
+
+// Regression test: a stack with 17 open PRs (> MAX_STACK=16) is flagged as
+// truncated and blocked from stack_merge and restack instead of silently
+// truncating to PRs #2..#17. Also verifies large PR and Actions run details
+// stay safely within uiblock.maxNodes(2000).
+func TestSourceControlBlocksTruncated17PRStackAndBoundsDetailNodes(t *testing.T) {
+	repo, _ := initTestRepo(t)
+	ff := &deepStackForge{count: 17, checks: 80, comms: 150, steps: 25}
+	scope := protocol.FolderScope(protocol.LocalScopeNode, repo)
+	r := startReviewRig(t, ff, &guideAsks{}, repo)
+	w := r.watch(scope, "en", plugin.View{Standalone: false})
+	w.until("panel ready", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "nav") != nil
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if _, err := r.m.Act(ctx, &protocol.PluginAction{
+		PluginId: "mako-git",
+		Op:       protocol.PluginRun,
+		Command:  "open",
+		Scope:    scope,
+		Value:    "pr:117",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tree := w.until("PR #117 with stack loaded", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "stack-merge") != nil && findByKeySuffix(n, "conv-more") != nil && findByKeySuffix(n, "checks-more") != nil
+	})
+	if count := countTreeNodes(tree); count > 2000 {
+		t.Fatalf("large PR detail tree has %d nodes; want <= 2000", count)
+	}
+
+	// Expand all PR files and verify still <= 2000 nodes.
+	if more := findByKeySuffix(tree, "pr-files-more"); more != nil {
+		r.sendEvent(scope, more.GetId(), protocol.UiTap, "", nil)
+		tree = w.until("PR files expanded within budget", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+			return findByKeySuffix(n, "stack-merge") != nil && countTreeNodes(n) <= 2000
+		})
+	}
+
+	// Attempting stack_merge on 17-PR stack is blocked with a clear error note.
+	r.sendEvent(scope, findByKeySuffix(tree, "stack-merge").GetId(), protocol.UiTap, "", nil)
+	tree = w.until("17-PR stack merge blocked note", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		note := findByKeySuffix(n, "note-text")
+		return note != nil && note.GetText() == "This stack has more than 16 pull requests and cannot be moved as a whole."
+	})
+	if findByKeySuffix(tree, "git-dialog") != nil {
+		t.Fatal("merge dialog must not open for a truncated 17-PR stack")
+	}
+	for _, run := range ff.ran() {
+		if run.GetOp() == protocol.ForgeOpMergeStack {
+			t.Fatalf("stack_merge must not execute on truncated 17-PR stack: %+v", run)
+		}
+	}
+
+	// Attempting restack on 17-PR stack is also blocked.
+	r.sendEvent(scope, findByKeySuffix(tree, "note-dismiss").GetId(), protocol.UiTap, "", nil)
+	w.until("note dismissed", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "note-text") == nil
+	})
+	restack := nodeByID(tree, "/stack-restack/restack")
+	r.sendEvent(scope, restack.GetId(), protocol.UiTap, "", nil)
+	w.until("17-PR restack blocked note", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		note := findByKeySuffix(n, "note-text")
+		return note != nil && note.GetText() == "This stack has more than 16 pull requests and cannot be moved as a whole."
+	})
+
+	// Huge Actions run (80 failed jobs x 25 steps = 2000 steps) renders within maxNodes(2000).
+	if _, err := r.m.Act(ctx, &protocol.PluginAction{
+		PluginId: "mako-git",
+		Op:       protocol.PluginRun,
+		Command:  "open",
+		Scope:    scope,
+		Value:    "run:9901",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runTree := w.until("huge Actions run rendered within budget", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "steps-more") != nil
+	})
+	if count := countTreeNodes(runTree); count > 2000 {
+		t.Fatalf("huge Actions run tree has %d nodes; want <= 2000", count)
+	}
+}

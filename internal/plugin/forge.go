@@ -203,13 +203,15 @@ func (h *host) ForgeList(ctx context.Context, req *hostapi.ForgeServiceListReque
 		n = 50
 	}
 	n = min(n, maxForgeItems)
-	items, err := fa.List(ctx, t, &protocol.ForgeList{
-		Root:    t.Path,
-		Kind:    req.GetKind(),
-		State:   state,
-		Branch:  req.GetBranch(),
-		Max:     n,
-		Current: req.GetCurrent(),
+	items, err := callForgeBounded(ctx, h.p.forgeSem, h.p.isInBackground(), func(ctx context.Context) (*protocol.ForgeItems, error) {
+		return fa.List(ctx, t, &protocol.ForgeList{
+			Root:    t.Path,
+			Kind:    req.GetKind(),
+			State:   state,
+			Branch:  req.GetBranch(),
+			Max:     n,
+			Current: req.GetCurrent(),
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -254,7 +256,9 @@ func (h *host) ForgeView(ctx context.Context, req *hostapi.ForgeServiceViewReque
 	if err != nil {
 		return nil, err
 	}
-	det, err := fa.View(ctx, t, &protocol.ForgeView{Root: t.Path, Kind: req.GetKind(), Number: number, NoFiles: req.GetNoFiles()})
+	det, err := callForgeBounded(ctx, h.p.forgeSem, h.p.isInBackground(), func(ctx context.Context) (*protocol.ForgeDetail, error) {
+		return fa.View(ctx, t, &protocol.ForgeView{Root: t.Path, Kind: req.GetKind(), Number: number, NoFiles: req.GetNoFiles()})
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -305,20 +309,21 @@ func (h *host) ForgeDiff(ctx context.Context, req *hostapi.ForgeServiceDiffReque
 	if err != nil {
 		return nil, err
 	}
-	if differ, ok := fa.(ForgeDiffer); ok {
-		diff, truncated, err := differ.Diff(ctx, t, number, most)
+	return callForgeBounded(ctx, h.p.forgeSem, h.p.isInBackground(), func(ctx context.Context) (*hostapi.ForgeServiceDiffResponse, error) {
+		var diff string
+		var truncated bool
+		var err error
+		if differ, ok := fa.(ForgeDiffer); ok {
+			diff, truncated, err = differ.Diff(ctx, t, number, most)
+		} else {
+			diff, err = fa.Run(ctx, t, &protocol.ForgeRun{Root: t.Path, Op: protocol.ForgeOpDiff, Number: number})
+		}
 		if err != nil {
 			return nil, err
 		}
 		diff, cut := forge.CutDiff(diff, most)
 		return &hostapi.ForgeServiceDiffResponse{Diff: diff, Truncated: truncated || cut}, nil
-	}
-	diff, err := fa.Run(ctx, t, &protocol.ForgeRun{Root: t.Path, Op: protocol.ForgeOpDiff, Number: number})
-	if err != nil {
-		return nil, err
-	}
-	diff, truncated := forge.CutDiff(diff, most)
-	return &hostapi.ForgeServiceDiffResponse{Diff: diff, Truncated: truncated}, nil
+	})
 }
 
 // checkForgeText refuses text a forge run cannot carry.
@@ -479,7 +484,10 @@ func (p *plugin) runForgeJob(fa ForgeActions, jobID, scopeKey string, t GitTarge
 	default:
 	}
 	out, err := fa.Run(ctx, t, run)
-	p.gitCache.jobEnded() // a checkout moves the work tree
+	switch run.GetOp() {
+	case protocol.ForgeOpCreatePR, protocol.ForgeOpCheckout, protocol.ForgeOpFetchPR:
+		p.gitCache.jobEnded()
+	}
 	trimmed, _ := cut(out, maxGitOutput)
 	ev := forgeDoneEvent{Job: jobID, ScopeKey: scopeKey, Op: run.GetOp(), Number: number, OK: err == nil, Output: trimmed}
 	if err != nil {
@@ -503,5 +511,6 @@ func (p *plugin) deliverForgeDone(ev forgeDoneEvent) {
 	if _, err := p.invoke("forgeDone", false, string(b)); err != nil {
 		p.m.cfg.Log.Debug("plugin's forgeDone handler failed", "plugin", p.id, "op", ev.Op, "err", err)
 	}
+	p.drainEffects()
 	p.afterCall(ev.ScopeKey)
 }

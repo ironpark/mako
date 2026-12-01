@@ -20,6 +20,11 @@ import (
 //go:embed mako.js
 var JS string
 
+// DTS is the generated TypeScript declarations for Mako plugins (mako.d.ts).
+//
+//go:embed mako.d.ts
+var DTS string
+
 // Grants is what a plugin is allowed. Has reports whether it holds perm,
 // one of the Perm constants; PermNet stands for any net:<host>, the host
 // itself being the handler's to check.

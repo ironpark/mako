@@ -1,6 +1,7 @@
 // The forge's tabs of the source control panel: pull requests, issues and
 // Actions runs listed, and one of them in full.
 
+import type { ForgeCheck, ForgeComment, ForgeItem, ForgeItemState, ForgeKind, ForgeServiceViewResponse, ForgeStep, PanelState, ScopeContext, Tone, Translator, Ui, UiNode } from "../types.js";
 import {
   FILTERS,
   prStack,
@@ -18,18 +19,38 @@ import { ago, shortHash, took } from "../i18n.js";
 import { stackPlaces } from "../review.js";
 import { safeKey, sanitizeText, stack } from "../state.js";
 import { note, sectionTitle } from "./parts.js";
+import type { DisplayGuide } from "./review.js";
 import { renderGuide, renderPrFiles, renderStack, rowBudget } from "./review.js";
 
-function makeContextMenu(ui, key, items) {
+interface RunGroup {
+  key: string;
+  head: string;
+  headOid: string;
+  title: string;
+  event: string;
+  updated: string;
+  runs: ForgeItem[];
+}
+
+function makeContextMenu(ui: Ui, key: string, items: UiNode[]) {
   if (typeof ui.contextMenu === "function") return ui.contextMenu(key, items);
   return ui.menu("", items, { key, variant: "context" });
 }
 
-const KIND_OF_VIEW = { prs: "pr", issues: "issue", actions: "run" };
+const KIND_OF_VIEW = { prs: "pr", issues: "issue", actions: "run" } as const;
+
+// Node-budget caps so lists, Actions runs, and PR/issue details stay safely
+// below uiblock.maxNodes (2000).
+const MAX_LIST_ITEMS = 80;
+const MAX_RUN_LIST_ITEMS = 60;
+const MAX_RUN_JOBS = 100;
+const MAX_RUN_STEPS_TOTAL = 150;
+const MAX_PR_CHECKS = 50;
+const MAX_COMMENTS = 80;
 
 // Context menus of the lists' rows, declared once: a pull request's and a
 // run's, their number the argument.
-export function renderForgeContextMenus(s, ui, ctx) {
+export function renderForgeContextMenus(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode[] {
   const t = ctx.t;
   const busy = Boolean(s.busy);
   const forge = forgeLabel(s.forgeName);
@@ -52,19 +73,19 @@ export function renderForgeContextMenus(s, ui, ctx) {
   ];
 }
 
-export function renderForgeView(s, ui, ctx) {
-  const kind = KIND_OF_VIEW[s.view];
-  if (s.item && s.item.kind === kind) return renderItem(s, ui, ctx);
+export function renderForgeView(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode {
+  const kind = KIND_OF_VIEW[s.view as keyof typeof KIND_OF_VIEW];
+  if (s.item && s.item.kind === kind) return renderItem(s, ui, ctx, s.item);
   return renderList(s, ui, ctx, kind);
 }
 
 // Lists ----------------------------------------------------------------------
 
-function filterLabel(t, f) {
+function filterLabel(t: Translator, f: string) {
   return { open: t("Open"), closed: t("Closed"), all: t("All") }[f] || f;
 }
 
-function renderListHeader(s, ui, ctx, kind) {
+function renderListHeader(s: PanelState, ui: Ui, ctx: ScopeContext, kind: ForgeKind) {
   const t = ctx.t;
   const kids = [];
   if (kind !== "run") {
@@ -97,7 +118,7 @@ function renderListHeader(s, ui, ctx, kind) {
   return ui.card([ui.row(kids, { key: "list-head-row", gap: 2 })], { key: "list-head", variant: "ghost", gap: 0 });
 }
 
-function itemRow(s, ui, ctx, it, place) {
+function itemRow(s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeItem, place: { at: number; of: number } | undefined) {
   const t = ctx.t;
   const look = stateLook(it, t);
   const n = Number(it.number) || 0;
@@ -106,7 +127,7 @@ function itemRow(s, ui, ctx, it, place) {
   ];
   // How its checks go, at the row's end.
   const roll = it.kind === "pr" ? checksLook(it.checks, t) : null;
-  if (roll) titleRow.push(ui.icon(roll.icon, { key: "checks", size: "small", tone: roll.tone, placeholder: roll.label }));
+  if (roll) titleRow.push(ui.icon(roll.icon, { key: "checks", size: "small", tone: roll.tone as Tone, placeholder: roll.label }));
   const meta = [ui.chip(`#${n}`, { key: "num" })];
   if (it.draft && String(it.state).toUpperCase() === "OPEN") meta.push(ui.pill(t("Draft"), { key: "draft", variant: "outline", tone: "muted" }));
   if (place) meta.push(ui.pill(t("Stack {at}/{of}", place), { key: "stack", icon: "layers", variant: "outline", tone: "muted" }));
@@ -121,7 +142,7 @@ function itemRow(s, ui, ctx, it, place) {
     }));
   }
   const row = ui.row([
-    ui.icon(look.icon, { key: "state", tone: look.tone, placeholder: look.label }),
+    ui.icon(look.icon, { key: "state", tone: look.tone as Tone, placeholder: look.label }),
     ui.column([
       ui.row(titleRow, { key: "title-row", gap: 6 }),
       ui.row(meta, { key: "meta-row", gap: 6 }),
@@ -131,7 +152,7 @@ function itemRow(s, ui, ctx, it, place) {
   return row;
 }
 
-function runGroupRow(s, ui, ctx, g, idx, latestFail) {
+function runGroupRow(s: PanelState, ui: Ui, ctx: ScopeContext, g: RunGroup, idx: number, latestFail: boolean) {
   const t = ctx.t;
   // The commit's workflows, in a steady order, at the row's end.
   const runs = g.runs.slice().sort((a, b) => String(a.workflow || "").localeCompare(String(b.workflow || "")));
@@ -151,8 +172,8 @@ function runGroupRow(s, ui, ctx, g, idx, latestFail) {
     const look = stateLook(r, t);
     const id = Number(r.number) || 0;
     const row = ui.row([
-      ui.icon(look.icon, { key: "ic", size: "small", tone: look.tone, placeholder: look.label }),
-      ui.text(clip(sanitizeText(r.workflow || r.title), 32), { key: "name", size: "small", tone: look.tone === "success" ? "muted" : look.tone }),
+      ui.icon(look.icon, { key: "ic", size: "small", tone: look.tone as Tone, placeholder: look.label }),
+      ui.text(clip(sanitizeText(r.workflow || r.title), 32), { key: "name", size: "small", tone: look.tone === "success" ? "muted" : look.tone as Tone }),
     ], { key: safeKey("run", String(r.number)), size: "small", gap: 4, onTap: ["openItem", "run", id] });
     row.contextMenu("forge-run", String(id));
     return row;
@@ -193,7 +214,7 @@ function runGroupRow(s, ui, ctx, g, idx, latestFail) {
   ], { key: safeKey("grp", `${idx}-${g.key}`) });
 }
 
-function renderList(s, ui, ctx, kind) {
+function renderList(s: PanelState, ui: Ui, ctx: ScopeContext, kind: ForgeKind) {
   const t = ctx.t;
   const list = s.lists && s.lists[kind];
   // The runs need no heading: nothing filters them, and the panel's menu
@@ -214,12 +235,20 @@ function renderList(s, ui, ctx, kind) {
     const rows = [];
     if (list.err) rows.push(note(ui, "list-err", sanitizeText(list.err), "danger"));
     if (kind === "run") {
-      const groups = runGroups(list.items);
+      const shownRuns = list.items.slice(0, MAX_RUN_LIST_ITEMS);
+      const groups: RunGroup[] = runGroups(shownRuns);
       const latestFail = groups.findIndex((g) => g.runs.some(isFailedRun));
       groups.forEach((g, i) => rows.push(runGroupRow(s, ui, ctx, g, i, i === latestFail)));
+      if (list.items.length > shownRuns.length) {
+        rows.push(note(ui, "list-more", t("{count} more items", { count: list.items.length - shownRuns.length })));
+      }
     } else {
+      const shownItems = list.items.slice(0, MAX_LIST_ITEMS);
       const places = kind === "pr" ? stackPlaces(list.items) : new Map();
-      for (const it of list.items) rows.push(itemRow(s, ui, ctx, it, places.get(Number(it.number) || 0)));
+      for (const it of shownItems) rows.push(itemRow(s, ui, ctx, it, places.get(Number(it.number) || 0)));
+      if (list.items.length > shownItems.length) {
+        rows.push(note(ui, "list-more", t("{count} more items", { count: list.items.length - shownItems.length })));
+      }
     }
     body = stack(ui, rows, { key: "list-rows" });
   }
@@ -230,7 +259,7 @@ function renderList(s, ui, ctx, kind) {
 
 // An item in full ------------------------------------------------------------
 
-function renderItemHeader(s, ui, ctx, it, detail) {
+function renderItemHeader(s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeItemState, detail: ForgeServiceViewResponse | null) {
   const t = ctx.t;
   const number = it.number || (detail && detail.item && Number(detail.item.number)) || 0;
   let label = number > 0 ? `#${number}` : t("PRs");
@@ -288,7 +317,7 @@ function renderItemHeader(s, ui, ctx, it, detail) {
 }
 
 // runHeaderAction is the action a run's header offers, or null.
-function runHeaderAction(s, ui, t, item, detail) {
+function runHeaderAction(s: PanelState, ui: Ui, t: Translator, item: ForgeItem, detail: ForgeServiceViewResponse) {
   const ops = Array.isArray(detail.ops) ? detail.ops : [];
   if (!ops.includes("run_rerun")) return null;
   const n = Number(item.number) || 0;
@@ -309,22 +338,26 @@ function runHeaderAction(s, ui, t, item, detail) {
 }
 
 // runJobs are a run's jobs, each with how long it took or has run, and
-// the steps of one not passed: where it is, or where it failed.
-function runJobs(ui, t, checks) {
+// the steps of one not passed: where it is, or where it failed. Total
+// step rows across all jobs are capped so large runs stay below maxNodes.
+function runJobs(ui: Ui, t: Translator, checks: ForgeCheck[]) {
   const rows = [];
-  for (const [i, c] of checks.slice(0, 100).entries()) {
+  const shownJobs = checks.slice(0, MAX_RUN_JOBS);
+  let stepsLeft = MAX_RUN_STEPS_TOTAL;
+  for (const [i, c] of shownJobs.entries()) {
     const look = checkLook(c, t);
     const time = took(c.started, c.status === "completed" ? c.completed : "", t);
     const passed = c.status === "completed" && look.tone !== "danger";
     rows.push(ui.row([
-      ui.icon(look.icon, { key: "ic", tone: look.tone, placeholder: look.label }),
-      ui.text(clip(sanitizeText(c.name), 120), { key: "name", weight: passed ? "" : "medium", grow: 1 }),
-      ui.text(time || look.label, { key: "state", size: "small", tone: look.tone === "success" ? "muted" : look.tone }),
+      ui.icon(look.icon, { key: "ic", tone: look.tone as Tone, placeholder: look.label }),
+      ui.text(clip(sanitizeText(c.name), 120), { key: "name", weight: passed ? undefined : "medium", grow: 1 }),
+      ui.text(time || look.label, { key: "state", size: "small", tone: look.tone === "success" ? "muted" : look.tone as Tone }),
     ], { key: safeKey("ck", `${i}-${c.name}`), size: "small", gap: 8, onTap: ["openUrl", c.url || ""] }));
     const steps = Array.isArray(c.steps) ? c.steps : [];
     if (passed || steps.length === 0) continue;
-    // Inset under the job, as its own.
-    rows.push(ui.card(steps.slice(0, 100).map((st, k) => {
+    const takeCount = Math.min(steps.length, Math.max(stepsLeft, 0));
+    stepsLeft -= takeCount;
+    const stepNodes = steps.slice(0, takeCount).map((st, k) => {
       const sl = stepLook(st, t);
       // A step skipped took no time to tell.
       const stTime = st.conclusion === "skipped" ? "" : took(st.started, st.status === "completed" ? st.completed : "", t);
@@ -333,14 +366,28 @@ function runJobs(ui, t, checks) {
         ui.text(clip(sanitizeText(st.name), 120), { key: "name", size: "small", tone: sl.tone === "faint" ? "faint" : sl.tone === "danger" ? "danger" : "", grow: 1 }),
         ui.text(stTime, { key: "time", size: "small", tone: "faint" }),
       ], { key: safeKey("st", `${k}-${st.name}`), gap: 8 });
-    }), { key: safeKey("steps", `${i}-${c.name}`), variant: "ghost", gap: 4 }));
+    });
+    if (steps.length > takeCount) {
+      stepNodes.push(ui.text(t("{count} more steps", { count: steps.length - takeCount }), {
+        key: "steps-more", size: "small", tone: "muted",
+      }));
+    }
+    // Inset under the job, as its own.
+    if (stepNodes.length > 0) {
+      rows.push(ui.card(stepNodes, { key: safeKey("steps", `${i}-${c.name}`), variant: "ghost", gap: 4 }));
+    }
+  }
+  if (checks.length > shownJobs.length) {
+    rows.push(ui.text(t("{count} more jobs", { count: checks.length - shownJobs.length }), {
+      key: "jobs-more", size: "small", tone: "muted",
+    }));
   }
   return rows;
 }
 
 // stepLook is how a job's step is shown: done, under way, waiting, or
 // failed.
-function stepLook(st, t) {
+function stepLook(st: ForgeStep, t: Translator): { icon: string; tone: Tone; label: string } {
   if (st.status === "in_progress") return { icon: "loader-circle", tone: "warning", label: t("Running") };
   if (st.status !== "completed") return { icon: "circle", tone: "faint", label: t("Queued") };
   switch (st.conclusion) {
@@ -354,7 +401,7 @@ function stepLook(st, t) {
   }
 }
 
-function itemActions(s, ui, ctx, it, detail) {
+function itemActions(s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeItemState, detail: ForgeServiceViewResponse) {
   const t = ctx.t;
   const item = detail.item || {};
   const busy = Boolean(s.busy);
@@ -368,7 +415,7 @@ function itemActions(s, ui, ctx, it, detail) {
     if (reviewed) {
       btns.push(ui.button(t("Send review to session"), { key: "act-review", variant: "outline", size: "small", weight: "medium", onTap: ["sendReview"] }));
     }
-    const g = s.guide && s.guide.pr === n ? s.guide : null;
+    const g: DisplayGuide | null = s.guide && s.guide.pr === n ? s.guide : null;
     const writing = g && (g.status === "fetching" || g.status === "asking");
     if (!g || (!g.rec && g.status !== "error")) {
       btns.push(ui.button(t("Review guide"), {
@@ -392,11 +439,11 @@ function itemActions(s, ui, ctx, it, detail) {
   return btns.length > 0 ? ui.wrap(btns, { key: "item-actions", gap: 6 }) : null;
 }
 
-function renderComment(ui, t, c, i) {
+function renderComment(ui: Ui, t: Translator, c: ForgeComment, i: number) {
   const head = [sanitizeText(c.author || "")];
-  const review = { APPROVED: t("approved"), CHANGES_REQUESTED: t("requested changes"), COMMENTED: t("reviewed") }[c.review];
+  const review = { APPROVED: t("approved"), CHANGES_REQUESTED: t("requested changes"), COMMENTED: t("reviewed") }[c.review || ""];
   if (review) head.push(review);
-  if (c.path) head.push(c.line > 0 ? `${sanitizeText(c.path)}:${c.line}` : sanitizeText(c.path));
+  if (c.path) head.push((c.line ?? 0) > 0 ? `${sanitizeText(c.path)}:${c.line}` : sanitizeText(c.path));
   const when = ago(c.time, t);
   if (when) head.push(when);
   const tone = c.review === "APPROVED" ? "success" : c.review === "CHANGES_REQUESTED" ? "warning" : "muted";
@@ -406,7 +453,7 @@ function renderComment(ui, t, c, i) {
   return ui.column(kids, { key: safeKey("cm", `${i}-${c.time || ""}`), gap: 4 });
 }
 
-function renderComposer(s, ui, ctx, it) {
+function renderComposer(s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeItemState) {
   const t = ctx.t;
   const busy = Boolean(s.busy);
   const btns = [ui.text("", { key: "cmp-spacer", grow: 1 })];
@@ -431,9 +478,8 @@ function renderComposer(s, ui, ctx, it) {
   ], { key: "composer", gap: 8 });
 }
 
-function renderItem(s, ui, ctx) {
+function renderItem(s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeItemState) {
   const t = ctx.t;
-  const it = s.item;
   const detail = it.detail;
   const head = renderItemHeader(s, ui, ctx, it, detail);
   let body;
@@ -459,7 +505,7 @@ function renderItem(s, ui, ctx) {
     const look = stateLook(item, t);
     // A run says how long it has run, or ran.
     const ran = it.kind === "run" ? took(item.started, item.state === "completed" ? item.updated : "", t) : "";
-    const meta = [ui.pill(ran ? `${look.label} · ${ran}` : look.label, { key: "state", icon: it.kind === "run" ? look.icon : undefined, tone: look.tone, variant: "soft" })];
+    const meta = [ui.pill(ran ? `${look.label} · ${ran}` : look.label, { key: "state", icon: it.kind === "run" ? look.icon : undefined, tone: look.tone as Tone, variant: "soft" })];
     if (it.kind === "pr") {
       if (item.head) meta.push(ui.chip(clip(sanitizeText(item.head), 32), { key: "head" }));
       if (item.base) {
@@ -472,7 +518,7 @@ function renderItem(s, ui, ctx) {
     const about = it.kind === "run" ? [item.event, shortHash(item.headOid), item.author] : [item.author, ago(item.updated, t)];
     meta.push(ui.text(about.filter(Boolean).map((x) => sanitizeText(x)).join(" · "), { key: "about", size: "small", tone: "muted" }));
     const top = [
-      ui.text(clip(sanitizeText(item.title), 400), { key: "item-title", size: it.kind === "run" ? "" : "large", weight: "semibold" }),
+      ui.text(clip(sanitizeText(item.title), 400), { key: "item-title", size: it.kind === "run" ? undefined : "large", weight: "semibold" }),
       ui.wrap(meta, { key: "item-meta", gap: 6 }),
     ];
     const labels = Array.isArray(item.labels) ? item.labels.slice(0, 12) : [];
@@ -488,15 +534,26 @@ function renderItem(s, ui, ctx) {
       rows.push(ui.divider({ key: "checks-div" }), sectionTitle(ui, "checks-head", it.kind === "run" ? t("Jobs") : t("Checks"), checks.length));
       if (it.kind === "run") {
         rows.push(ui.card(runJobs(ui, t, checks), { key: "checks", variant: "section", gap: 6 }));
-      } else rows.push(stack(ui, checks.slice(0, 100).map((c, i) => {
-        const look = checkLook(c, t);
-        const name = c.workflow && it.kind !== "run" ? `${c.workflow} / ${c.name}` : c.name;
-        return ui.row([
-          ui.icon(look.icon, { key: "ic", tone: look.tone }),
-          ui.text(clip(sanitizeText(name), 120), { key: "name", grow: 1 }),
-          ui.text(look.label, { key: "state", size: "small", tone: look.tone === "success" ? "muted" : look.tone }),
-        ], { key: safeKey("ck", `${i}-${name}`), size: "small", gap: 8, onTap: ["openUrl", c.url || ""] });
-      }), { key: "checks" }));
+      } else {
+        const shownChecks = checks.slice(0, MAX_PR_CHECKS);
+        const checkRows = shownChecks.map((c, i) => {
+          const look = checkLook(c, t);
+          const name = c.workflow && it.kind !== "run" ? `${c.workflow} / ${c.name}` : c.name;
+          return ui.row([
+            ui.icon(look.icon, { key: "ic", tone: look.tone as Tone }),
+            ui.text(clip(sanitizeText(name), 120), { key: "name", grow: 1 }),
+            ui.text(look.label, { key: "state", size: "small", tone: look.tone === "success" ? "muted" : look.tone as Tone }),
+          ], { key: safeKey("ck", `${i}-${name}`), size: "small", gap: 8, onTap: ["openUrl", c.url || ""] });
+        });
+        if (checks.length > shownChecks.length) {
+          checkRows.push(ui.row([
+            ui.text(t("{count} more checks", { count: checks.length - shownChecks.length }), {
+              key: "checks-more-label", size: "small", tone: "muted", grow: 1,
+            }),
+          ], { key: "checks-more", size: "small" }));
+        }
+        rows.push(stack(ui, checkRows, { key: "checks" }));
+      }
       rows.push(ui.text("", { key: "checks-end", size: "small" }));
     }
 
@@ -523,11 +580,18 @@ function renderItem(s, ui, ctx) {
 
     if (it.kind !== "run") {
       const comments = Array.isArray(detail.comments) ? detail.comments : [];
+      const omitted = Math.max(0, comments.length - MAX_COMMENTS);
+      const shownComments = omitted > 0 ? comments.slice(omitted) : comments;
+      const convKids = [];
+      if (omitted > 0) {
+        convKids.push(ui.text(t("{count} earlier comments not shown", { count: omitted }), {
+          key: "conv-more", size: "small", tone: "muted",
+        }));
+      }
+      convKids.push(...shownComments.map((c, i) => renderComment(ui, t, c, omitted + i)));
+      convKids.push(renderComposer(s, ui, ctx, it));
       rows.push(ui.divider({ key: "conv-div" }), sectionTitle(ui, "conv-head", t("Conversation"), comments.length));
-      rows.push(ui.card([
-        ...comments.map((c, i) => renderComment(ui, t, c, i)),
-        renderComposer(s, ui, ctx, it),
-      ], { key: "conv", variant: "section", gap: 10 }));
+      rows.push(ui.card(convKids, { key: "conv", variant: "section", gap: 10 }));
     }
     if (it.err) rows.push(note(ui, "item-err", sanitizeText(it.err), "danger"));
     body = stack(ui, rows, { key: "item-rows" });
