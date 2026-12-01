@@ -4,6 +4,7 @@ package agents
 
 import (
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agy"
 	"github.com/ironpark/mako/internal/agent/claude"
 	"github.com/ironpark/mako/internal/agent/codex"
@@ -76,3 +77,28 @@ func ByProgram(program string) (Entry, bool) {
 // Caps are the protocol's Cap bits for the agent called name, 0 for one
 // mako does not know.
 func Caps(name string) uint32 { return byName[name].Caps }
+
+// LogsFor returns the log driver for a session: the generic ACP transcript
+// driver when path names a Mako-owned ACP transcript (.acp.jsonl), otherwise
+// the native driver registered for name. ACP is intentionally excluded from
+// All() and Lookup() because it is a protocol adapter, not a fixed launcher.
+func LogsFor(name, path string) (agent.Logs, bool) {
+	if acp.IsLogPath(path) {
+		return acp.Default(), true
+	}
+	return As[agent.Logs](name)
+}
+
+// HasLogEnvKey reports whether key names an environment variable that locates
+// native or Mako-owned ACP conversation logs.
+func HasLogEnvKey(key string) bool {
+	if key == acp.LogsEnvKey {
+		return true
+	}
+	for _, d := range all {
+		if l, ok := d.(agent.Logs); ok && l.Place().RootEnv == key {
+			return true
+		}
+	}
+	return false
+}

@@ -5,13 +5,14 @@ import (
 	"testing"
 
 	"github.com/ironpark/mako/internal/daemon"
+	"github.com/ironpark/mako/internal/protocol"
 )
 
 func TestHelperArgsMatchDaemon(t *testing.T) {
-	got := slices.Sorted(slices.Values(helperArgs))
+	got := slices.Sorted(slices.Values(protocol.HelperArgs()))
 	want := slices.Sorted(slices.Values(daemon.HelperArgs()))
 	if !slices.Equal(got, want) {
-		t.Fatalf("helperArgs = %v, daemon.HelperArgs() = %v", got, want)
+		t.Fatalf("protocol.HelperArgs() = %v, daemon.HelperArgs() = %v", got, want)
 	}
 }
 

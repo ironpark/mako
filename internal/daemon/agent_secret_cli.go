@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agentspec"
+	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/secretseal"
 	"github.com/ironpark/mako/pkg/fsutil"
 )
@@ -37,8 +38,8 @@ import (
 // the command it runs is its own child, never the daemon's.
 
 const (
-	agentSecretArg        = "agent-secret"
-	agentSecretAskpassArg = "agent-secret-askpass"
+	agentSecretArg        = protocol.ArgAgentSecret
+	agentSecretAskpassArg = protocol.ArgAgentSecretAskpass
 	// secretAskpassEnv and secretAskpassTokenEnv tell the askpass
 	// mako-secret exec gives its command where to ask, and with what.
 	secretAskpassEnv      = "MAKO_SECRET_ASKPASS"

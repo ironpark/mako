@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agentspec"
+	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/safeexec"
 	"github.com/ironpark/mako/pkg/fsutil"
 )
@@ -28,7 +29,7 @@ import (
 // clipArg, as a program's first argument, runs it as one of those tools;
 // as a hookMessage's kind, it is what a session's program copied, its
 // input the text, a JSON string.
-const clipArg = "clip"
+const clipArg = protocol.ArgClip
 
 // clipTools are the clipboard tools stood in for. Windows's clip.exe is
 // not: a PATH of its own does not come before System32 there.

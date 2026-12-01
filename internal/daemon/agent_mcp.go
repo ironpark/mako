@@ -30,7 +30,7 @@ import (
 )
 
 const agentMCPName = "mako"
-const agentMCPArg = "agent-mcp"
+const agentMCPArg = protocol.ArgAgentMCP
 const agentMCPTokenEnv = "MAKO_AGENT_MCP_TOKEN"
 
 // agentTokenDir is the folder, beside agents.sock and agent-cli.sock, holding

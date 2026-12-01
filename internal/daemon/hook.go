@@ -29,22 +29,18 @@ import (
 )
 
 // hookArg, as a program's first argument, runs it as an agent's hook.
-const hookArg = "hook"
+const hookArg = protocol.ArgHook
 
 // statusArg, as a program's first argument, runs it as an agent's status
 // line.
-const statusArg = "statusline"
+const statusArg = protocol.ArgStatusLine
 
 // HelperArgs are the first arguments with which HookMain runs the program as
 // one of the helpers the daemon hands its agents (hooks, status lines, MCP
 // servers, CLIs). Agents started by an older daemon may still run them on
 // another program of the app, which must forward them here.
 func HelperArgs() []string {
-	return []string{
-		agentMCPArg, agentMCPExecArg, agentMsgArg, agentSecretArg,
-		agentSecretAskpassArg, agentPluginArg, agentProjectArg, agySidecarArg,
-		hookArg, clipArg, statusArg,
-	}
+	return protocol.HelperArgs()
 }
 
 // hookProgram is this program, once HookMain has said it can be a hook.

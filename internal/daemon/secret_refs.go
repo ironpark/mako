@@ -19,6 +19,7 @@ import (
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/mcp"
+	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/secretref"
 )
 
@@ -34,7 +35,7 @@ import (
 // environment, read then, and becomes the server. What the agent is given
 // to start, on its command line or in its configuration files, holds no
 // secret.
-const agentMCPExecArg = "agent-mcp-exec"
+const agentMCPExecArg = protocol.ArgAgentMCPExec
 
 // mcpExecSpec is the server an agent-mcp-exec launcher becomes.
 type mcpExecSpec struct {

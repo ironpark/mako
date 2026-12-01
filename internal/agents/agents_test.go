@@ -93,3 +93,20 @@ func TestForkDoesNotBindSourceConversation(t *testing.T) {
 		t.Fatalf("fork ID=%q", got)
 	}
 }
+
+func TestACPLogLookupDoesNotPolluteLauncherRegistry(t *testing.T) {
+	if _, ok := Lookup("acp"); ok {
+		t.Fatal("acp must not be registered in fixed launcher Lookup")
+	}
+	for _, d := range All() {
+		if d.Info().Name == "acp" {
+			t.Fatal("acp must not appear in All() fixed launchers")
+		}
+	}
+	if _, ok := LogsFor("custom-acp", "/tmp/acp-logs/sess.acp.jsonl"); !ok {
+		t.Fatal("LogsFor failed to resolve .acp.jsonl transcript")
+	}
+	if !HasLogEnvKey("MAKO_ACP_LOGS_DIR") {
+		t.Fatal("HasLogEnvKey(MAKO_ACP_LOGS_DIR) = false")
+	}
+}

@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agents"
 )
 
@@ -14,13 +13,7 @@ func logsOf(name string) (agent.Logs, bool) { return agents.As[agent.Logs](name)
 // logsFor returns the generic ACP transcript driver whenever path is a
 // Mako-owned ACP transcript (.acp.jsonl), otherwise the native driver for name.
 func logsFor(name, path string) (agent.Logs, bool) {
-	if acp.IsLogPath(path) {
-		return acp.Default(), true
-	}
-	if a, ok := logsOf(name); ok {
-		return a, true
-	}
-	return nil, false
+	return agents.LogsFor(name, path)
 }
 
 // Supported reports whether agent writes a native log this package reads.
@@ -53,13 +46,5 @@ func Env(environ []string, overrides map[string]string) map[string]string {
 }
 
 func envKey(key string) bool {
-	if key == "HOME" || key == acp.LogsEnvKey {
-		return true
-	}
-	for _, d := range agents.All() {
-		if l, ok := d.(agent.Logs); ok && l.Place().RootEnv == key {
-			return true
-		}
-	}
-	return false
+	return key == "HOME" || agents.HasLogEnvKey(key)
 }

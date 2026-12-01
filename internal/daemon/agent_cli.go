@@ -25,10 +25,10 @@ import (
 )
 
 const (
-	agentMsgArg     = "agent-msg"
-	agentPluginArg  = "agent-plugin"
-	agentProjectArg = "agent-project"
-	agySidecarArg   = "agy-sidecar"
+	agentMsgArg     = protocol.ArgAgentMsg
+	agentPluginArg  = protocol.ArgAgentPlugin
+	agentProjectArg = protocol.ArgAgentProject
+	agySidecarArg   = protocol.ArgAgySidecar
 	agentCLISock    = "agent-cli.sock"
 )
 

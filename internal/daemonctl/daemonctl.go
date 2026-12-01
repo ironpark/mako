@@ -30,7 +30,7 @@ const (
 	DefaultTailMaxBytes = 256 << 10
 )
 
-// Status describes the current state of the local daemonlock.
+// Status describes the current state of the local daemon.
 type Status struct {
 	Running   bool   // socket reachable or lock held
 	Reachable bool   // socket accepted a client connection
@@ -43,7 +43,7 @@ type Status struct {
 	NodeName  string // local daemon node name when Reachable
 }
 
-// StartOptions configures how Start launches a background daemonlock.
+// StartOptions configures how Start launches a background daemon.
 type StartOptions struct {
 	Dir     string   // configuration directory (default: config.Dir())
 	Addr    string   // daemon socket path (default: config.SocketPath(Dir))
@@ -60,7 +60,7 @@ type StartResult struct {
 	LogPath        string // path to makod.log
 }
 
-// StopOptions configures how Stop terminates the local daemonlock.
+// StopOptions configures how Stop terminates the local daemon.
 type StopOptions struct {
 	Dir   string // configuration directory (default: config.Dir())
 	Addr  string // daemon socket path (default: config.SocketPath(Dir))
@@ -173,7 +173,7 @@ func FindExecutable(opts StartOptions) (string, []string, error) {
 }
 
 // CleanEnv strips GUI viewer/session-only variables that must not leak into a
-// long-lived background daemonlock.
+// long-lived background daemon.
 func CleanEnv(environ []string) []string {
 	out := make([]string, 0, len(environ))
 	for _, entry := range environ {

@@ -1,0 +1,56 @@
+package daemon
+
+import (
+	"context"
+	"slices"
+
+	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agents"
+	"github.com/ironpark/mako/internal/agentspec"
+	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/transport"
+)
+
+func (d *Daemon) handleListAgentModels(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
+	return serve(d, ctx, stream, env, protocol.TypeAgentModels, func(r *protocol.ListAgentModels) (*protocol.AgentModels, error) {
+		name := r.GetAgent()
+		if name == "" {
+			return &protocol.AgentModels{}, nil
+		}
+		configured := d.agents()
+		entry, driverOK := agents.Lookup(name)
+		if !driverOK {
+			return &protocol.AgentModels{}, nil
+		}
+		callEnv := agentspec.IsolatedHomeEnvForAgent(name, d.isolateHome(), configured)
+		if catalog, ok := entry.Driver.(agent.ModelCatalog); ok {
+			models, err := catalog.Catalog(ctx, callEnv, r.GetRefresh())
+			if err != nil {
+				return nil, err
+			}
+			return &protocol.AgentModels{Models: toProtoModels(models)}, nil
+		}
+		if m, ok := entry.Driver.(agent.Models); ok {
+			efforts := m.Efforts()
+			var out []*protocol.AgentModel
+			for _, id := range m.Models() {
+				out = append(out, &protocol.AgentModel{Id: id, Name: id, Efforts: slices.Clone(efforts)})
+			}
+			return &protocol.AgentModels{Models: out}, nil
+		}
+		return &protocol.AgentModels{}, nil
+	})
+}
+
+func toProtoModels(in []agent.ModelInfo) []*protocol.AgentModel {
+	out := make([]*protocol.AgentModel, len(in))
+	for i, m := range in {
+		out[i] = &protocol.AgentModel{
+			Id:       m.ID,
+			Name:     m.Name,
+			Efforts:  slices.Clone(m.Efforts),
+			Overflow: m.Overflow,
+		}
+	}
+	return out
+}

@@ -66,37 +66,78 @@ take it out before you commit.
     examples/plugins     plugins to try and to copy: ci-status
     app                  the Android app: the node by gomobile, and Kotlin around it
 
+    pkg/crdt             HLC, LWW registers and sets, fractional ranks
+    pkg/fsutil           atomic file writes (temp + fsync + rename)
+    pkg/rope             SumTree-backed rope text buffer
+
     internal/protocol    the generated messages, their framing and constants
     internal/transport   frames on a stream; the daemon's Unix socket
     internal/p2p         the libp2p host: identity, keys and one-way trust, relays
     internal/discovery   Bonjour (mDNS) and Tailscale peer search
     internal/daemon      sessions, the peer table, mesh state, request routing, hooks
+    internal/daemonctl   local makod process inspection, start/stop/restart and logs
+    internal/daemonlock  exclusive MAKO_HOME lock file (makod.lock) and PID lookup
     internal/client      a front-end's connection to its daemon, and attach
     internal/session     a PTY process and its gostty terminal
     internal/activity    OSC 9;4 progress reports
+    internal/agent       driver and capability interfaces, launch/env/content helpers
+    internal/agent/*     built-in drivers (claude, codex, agy, pi, opencode, acp)
+    internal/agents      built-in launcher registry and transcript log lookup
     internal/agentspec   agent names and profiles to commands and environments
-    internal/transcript  Claude's and Codex's native conversation logs
+    internal/ahp         Agent Host Protocol bridge over internal/client
+    internal/detect      rule-based terminal screen state and choice parser
+    internal/decision    LLM decision provider client and request store
+    internal/transcript  agent conversation log readers and handoff slicing
+    internal/usage       account quota and rate-limit snapshots across agents
+    internal/routines    scheduled and event-driven agent routines
+    internal/prompttmpl  //name prompt template compiler and runner
+    internal/skills      embedded built-in skills synced to agent directories
+    internal/lifecycle   session lifecycle hooks (hooks.json and .mako/hooks.toml)
     internal/gitstat     git status, diffs, history and operations
+    internal/forge       GitHub, Forgejo and Gitea PR/issue/actions integration
+    internal/workspace   CRDT workspace state (spaces, projects, layouts) and GUI view mapping
+    internal/syncstate   CRDT sync for agent, MCP, skill, template and plugin configs
+    internal/crdtwire    protocol.HLC <-> crdt.HLC conversion helpers
+    internal/sshremote   SSH host tunneling, makod install and direct remote ops
     internal/gui         the window: sidebar, panes and tabs, terminal, chat, editor
     internal/gui/skin    the window's palettes, theme tokens and what a theme sets
     internal/gui/i18n    the window's languages and their catalogs
     internal/gui/iconset the window's bundled icons
     internal/gui/boxdraw the terminal's box drawing and block elements, as shapes
+    internal/gui/hangul  Korean Hangul initial-consonant (choseong) search matching
+    internal/gui/botavatar procedural bot avatar rendering
     internal/gui/mdview  a Markdown page laid out as widgets; the window is its Host
     internal/gui/svgdraw a Markdown page's SVGs, drawn, with their text set apart
     internal/keychain    the system's keychain without cgo: macOS's Security framework, the Secret Service, the Credential Manager
+    internal/secretref   1Password (op://) and keychain (keychain://) resolution and grants
+    internal/secretseal  P-256 ECDH + AES-GCM sealing for front-end secret replies
+    internal/policy      tool-call auto-allow/deny rules and shell command matching
+    internal/repotrust   SHA-256 trust store for repository-defined command files
+    internal/safeexec    fork(2) preflight checks, StartGate and binary discovery
+    internal/sandbox     macOS Seatbelt (sandbox-exec) process-tree isolation
+    internal/homefs      agent home directory file I/O with os.Root sandbox confinement
+    internal/pathscope   lexical path containment and project-scope checks
+    internal/textutil    pure string clipping and LLM JSON extraction helpers
     internal/shellenv    the login shell's environment, for an app the desktop started
     internal/syntax      tree-sitter compiled to wasm, under wasmtime
+    internal/kitty       Kitty graphics and keyboard protocol helpers
     internal/zed         Zed extensions: the store, manifests and languages
     internal/zedhost     Zed extensions' own wasm components, under wasmtime's C API
     internal/mcp         MCP servers for the agents, from extensions or the config
     internal/plugin      plugins: manifests, their sandboxed runtime and limits, the Host API
     internal/uiblock     blocks drawn from trees of the UI vocabulary, a plugin's or an agent's: reading, events, streams
-    internal/agentui     the blocks agents show with show_ui, and where each goes, on this node alone
+    internal/agentui     in-memory store for blocks agents show via show_ui
+    internal/layoutdoc   window layout document parsing and patching
     internal/plugin/apigen   the Host API's generator (protoc-gen-makoplugin)
     internal/plugin/hostapi  the Host API, generated: messages, dispatcher, mako.js, mako.d.ts, mako.wit
+    internal/plugin/pack     .makoplugin packaging, Ed25519 signing and verification
+    internal/plugin/registry remote plugin registry client and verification
+    internal/plugin/store    local plugin install, update and blocklist management
+    internal/plugin/builtin  embedded first-party plugins (mako-git)
     internal/device      the kinds of device a node lends: adb's proxy (docs/devices.md)
     internal/config      the node's identity and configuration
+    internal/testhooks   loopback registry hooks enabled under the makotest tag
+    internal/e2e         in-process ggtest GUI + daemon integration suites (-tags e2e)
 
 ## Architecture
 
@@ -418,11 +459,13 @@ window, as an agent driven by something else answers it
 `internal/client` like the CLI does, and watches it (`watch`) for changes to
 the nodes and sessions, with a slow poll as a check.
 
-The app can run the daemon itself (`internal/gui/embedded.go`), as Settings ▸
-Daemon chooses: **Auto** uses a `makod` already running and otherwise starts
-one in the app, **In this app** always does, and **External** only talks to
-a `makod` started some other way. A daemon in the app listens like any
-other, but its sessions end when the app quits.
+The desktop app is a client of a standalone `makod` process
+(`internal/gui/embedded.go`), as Settings ▸ Daemon chooses: **Auto** connects
+to a `makod` already running and otherwise spawns a detached `makod` on demand
+(so sessions survive when the desktop app quits), and **External** only talks
+to a `makod` started separately. Legacy `gui.json` files with `"embedded"`
+normalize to `"auto"`; actual in-process daemon embedding lives in the mobile
+bridge (`app/mobile/mobile.go`).
 
 It notifies the desktop through ggui's notifications (`Host.Notify`), and
 a click on a notification opens the session it is about, a check's run, or
