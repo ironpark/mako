@@ -461,7 +461,7 @@ var catalogKo = map[string]string{
 	"P2P Network (IVNP)":    "P2P 네트워크 (IVNP)",
 	"Link over IVNP":        "IVNP로 연결",
 	"Network participation": "네트워크 기여도",
-	"How much this node contributes to the IVNP and I2P overlays: Off (no transit), Light (bounded transit), Warm (transit), or Contributor (transit and floodfill).": "IVNP 및 I2P 오버레이 네트워크 기여 수준: 끔(중계 안 함), 라이트(제한된 중계), 보통(중계), 기여자(중계 및 플러드필).",
+	"How much this node contributes to the IVNP and I2P overlays: Off (no transit), Light (bounded transit), Warm (transit), or Contributor (transit and floodfill).": "IVNP 및 I2P 오버레이 네트워크 기여 수준: 꺼짐(중계 안 함), 라이트(제한된 중계), 보통(중계), 기여자(중계 및 플러드필).",
 	"Warm":                  "보통",
 	"Contributor":           "기여자",
 	"Local LAN direct mode": "로컬 LAN 직접 연결",

@@ -12,6 +12,7 @@ package p2p
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,13 +31,18 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	"gosuda.org/ivnp"
+
+	"github.com/ironpark/mako/internal/config"
 )
 
 const (
 	// portMako carries Mako protocol request streams (/mako/3).
 	portMako = 4243
-	// portControl carries the persistent framed control stream (trust, state, access, keepalive).
+	// portControl carries the persistent framed control stream (trust, access, keepalive).
 	portControl = 4244
+	// portState carries dedicated NodeState push streams so large snapshots cannot
+	// disrupt or disconnect the persistent portControl session.
+	portState = 4245
 
 	// lanNetworkName and lanNetworkID identify Mako's local direct LAN network context.
 	lanNetworkName = "lan"
@@ -53,14 +59,21 @@ const (
 	// so dropped peer links are detected promptly.
 	controlKeepaliveInterval = 15 * time.Second
 
-	// controlReadDeadline bounds how long a control stream may sit silent
+	// controlReadDeadline bounds how long a settled control stream may sit silent
 	// without any frame (including keepalive ping/pong) before being closed.
-	controlReadDeadline = 2*controlKeepaliveInterval + trustTimeout
+	controlReadDeadline = 3 * controlKeepaliveInterval
 
-	// DoS bounds for unauthenticated control sessions.
-	maxPendingTrust              = 8
+	// maxStateBytes caps a single compressed NodeState push on portState.
+	maxStateBytes = 8 << 20
+
+	// maxProbeHints and hintProbeBudget bound local hint probing per link attempt.
+	maxProbeHints   = 4
+	hintProbeBudget = 4 * time.Second
+
+	// DoS bounds for control sessions.
+	maxPendingTrust              = 2
 	maxUnauthControlPeers        = 64
-	maxControlHandlersPerSession = 4
+	maxControlHandlersPerSession = 2
 
 	// lightMaxTransitTunnels and lightMaxTransitBandwidthBytesS size desktop
 	// "light" transit contribution so reachable desktops stay net-positive on
@@ -69,13 +82,12 @@ const (
 	lightMaxTransitBandwidthBytesS = 1 << 20 // 1 MiB/s
 )
 
-// Control frame kinds on portControl.
+// Control frame kinds on portControl. Kind 5 is reserved (NodeState travels on portState).
 const (
 	frameTrustIntro  byte = 1
 	frameTrustReply  byte = 2
 	frameTrustFinal  byte = 3
 	frameTrustReject byte = 4
-	frameState       byte = 5
 	frameAccessReq   byte = 6
 	frameAccessResp  byte = 7
 	framePing        byte = 8
@@ -200,6 +212,7 @@ type Host struct {
 
 	makoLn          net.Listener
 	ctrlLn          net.Listener
+	stateLn         net.Listener
 	probeSrv        *probeServer
 	standaloneProbe *probeServer
 
@@ -253,6 +266,11 @@ type accessRespMsg struct {
 	Seq uint64 `json:"seq"`
 }
 
+type stateEnvelope struct {
+	seq  uint64
+	data []byte
+}
+
 type ctrlSession struct {
 	host      *Host
 	remote    PeerID
@@ -261,8 +279,9 @@ type ctrlSession struct {
 	outbound  bool
 	created   time.Time
 
-	writeMu sync.Mutex
-	seq     atomic.Uint64
+	writeMu  sync.Mutex
+	seq      atomic.Uint64
+	stateSeq atomic.Uint64
 
 	mu           sync.Mutex
 	trustWaiters map[uint64]chan trustWaitResult
@@ -270,14 +289,15 @@ type ctrlSession struct {
 	accessWait   map[uint64]chan struct{}
 
 	pongCh     chan struct{}
-	stateCh    chan []byte
+	stateCh    chan stateEnvelope
 	handlerSem chan struct{}
 
 	closed    chan struct{}
 	closeOnce sync.Once
 }
 
-func (s *ctrlSession) nextSeq() uint64 { return s.seq.Add(1) }
+func (s *ctrlSession) nextSeq() uint64      { return s.seq.Add(1) }
+func (s *ctrlSession) nextStateSeq() uint64 { return s.stateSeq.Add(1) }
 
 func (s *ctrlSession) peerAddr() string {
 	s.host.ctrlMu.Lock()
@@ -294,10 +314,15 @@ func (s *ctrlSession) peerAddr() string {
 
 func (s *ctrlSession) sendRaw(kind byte, data []byte) error {
 	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
 	_ = s.conn.SetWriteDeadline(time.Now().Add(trustTimeout))
 	err := writeFrame(s.conn, kind, data)
 	_ = s.conn.SetWriteDeadline(time.Time{})
+	s.writeMu.Unlock()
+	if err != nil {
+		// Any failed write may have left a partial frame on the stream; tear
+		// down the session immediately so framing can never desynchronize.
+		s.close()
+	}
 	return err
 }
 
@@ -394,7 +419,9 @@ func (s *ctrlSession) deliverAccessResp(seq uint64) {
 func (s *ctrlSession) close() {
 	s.closeOnce.Do(func() {
 		close(s.closed)
-		_ = s.conn.Close()
+		if s.conn != nil {
+			_ = s.conn.Close()
+		}
 	})
 }
 
@@ -512,11 +539,20 @@ func New(ctx context.Context, cfg Config) (*Host, error) {
 		cleanupAll()
 		return nil, fmt.Errorf("listen control stream: %w", err)
 	}
+	cleanupOnErr = append(cleanupOnErr, func() { _ = ctrlLn.Close() })
 	h.ctrlLn = ctrlLn
 
-	h.acceptWG.Add(2)
+	stateLn, err := dest.ListenStream(ctx, ":"+strconv.Itoa(portState))
+	if err != nil {
+		cleanupAll()
+		return nil, fmt.Errorf("listen state stream: %w", err)
+	}
+	h.stateLn = stateLn
+
+	h.acceptWG.Add(3)
 	go h.acceptMakoLoop()
 	go h.acceptControlLoop()
+	go h.acceptStateLoop()
 	go h.watch()
 	return h, nil
 }
@@ -826,22 +862,29 @@ func (h *Host) buildRouterAndDestConfig(ident *ivnp.Identity, cleanup *[]func())
 			Outbound: ivnp.TunnelDirectionConfig{ZeroHop: true, Count: 1, Backup: 2},
 		}))
 	}
+	inCnt, outCnt := 2, 1
+	if cfg.RelayedOnly {
+		outCnt = 2
+	}
+	if cfg.Mobile {
+		inCnt, outCnt = 1, 1
+	}
 	switch {
+	case cfg.RelayedOnly:
+		destOpts = append(destOpts,
+			ivnp.WithHopsOn(ivnp.NetworkNameIVNP, 1, 1),
+			ivnp.WithTunnelsOn(ivnp.NetworkNameIVNP, ivnp.TunnelPoolConfig{
+				Inbound:  ivnp.TunnelDirectionConfig{Count: inCnt, Backup: 2},
+				Outbound: ivnp.TunnelDirectionConfig{Count: outCnt, Backup: 2},
+			}),
+		)
 	case cfg.Mobile:
 		destOpts = append(destOpts,
 			ivnp.WithHopsOn(ivnp.NetworkNameIVNP, 1, 0),
 			ivnp.WithDirectOutboundOn(ivnp.NetworkNameIVNP),
 			ivnp.WithTunnelsOn(ivnp.NetworkNameIVNP, ivnp.TunnelPoolConfig{
-				Inbound:  ivnp.TunnelDirectionConfig{Count: 1, Backup: 2},
-				Outbound: ivnp.TunnelDirectionConfig{Count: 1, Backup: 2},
-			}),
-		)
-	case cfg.RelayedOnly:
-		destOpts = append(destOpts,
-			ivnp.WithHopsOn(ivnp.NetworkNameIVNP, 1, 1),
-			ivnp.WithTunnelsOn(ivnp.NetworkNameIVNP, ivnp.TunnelPoolConfig{
-				Inbound:  ivnp.TunnelDirectionConfig{Count: 2, Backup: 2},
-				Outbound: ivnp.TunnelDirectionConfig{Count: 2, Backup: 2},
+				Inbound:  ivnp.TunnelDirectionConfig{Count: inCnt, Backup: 2},
+				Outbound: ivnp.TunnelDirectionConfig{Count: outCnt, Backup: 2},
 			}),
 		)
 	default:
@@ -849,8 +892,8 @@ func (h *Host) buildRouterAndDestConfig(ident *ivnp.Identity, cleanup *[]func())
 			ivnp.WithHopsOn(ivnp.NetworkNameIVNP, 1, 0),
 			ivnp.WithDirectFirstOn(ivnp.NetworkNameIVNP),
 			ivnp.WithTunnelsOn(ivnp.NetworkNameIVNP, ivnp.TunnelPoolConfig{
-				Inbound:  ivnp.TunnelDirectionConfig{Count: 2, Backup: 2},
-				Outbound: ivnp.TunnelDirectionConfig{Count: 1, Backup: 2},
+				Inbound:  ivnp.TunnelDirectionConfig{Count: inCnt, Backup: 2},
+				Outbound: ivnp.TunnelDirectionConfig{Count: outCnt, Backup: 2},
 			}),
 		)
 	}
@@ -881,12 +924,13 @@ func (h *Host) buildRouterAndDestConfig(ident *ivnp.Identity, cleanup *[]func())
 }
 
 func mapParticipation(mode string) ivnp.Participation {
-	switch strings.ToLower(strings.TrimSpace(mode)) {
-	case "off":
+	norm, _ := config.NormalizeParticipation(mode)
+	switch norm {
+	case config.ParticipationOff:
 		return ivnp.ParticipationOnDemand
-	case "warm":
+	case config.ParticipationWarm:
 		return ivnp.ParticipationWarm
-	case "contributor":
+	case config.ParticipationContributor:
 		return ivnp.ParticipationContributor
 	default:
 		return ivnp.ParticipationLight
@@ -1019,6 +1063,7 @@ func isVirtualInterface(name string) bool {
 		"lo", "docker", "br-", "veth", "vmnet", "vboxnet", "virbr", "bridge100",
 		"utun", "tun", "tap", "wg", "zt", "awdl", "llw", "anpi", "ap",
 		"vethernet", "virtualbox", "vmware", "hyper-v", "wsl",
+		"cni", "flannel", "podman", "lxc", "kube",
 	} {
 		if strings.HasPrefix(lower, prefix) {
 			return true
@@ -1236,6 +1281,17 @@ func (h *Host) Close() error {
 		close(h.done)
 		<-h.watchDone
 
+		if h.makoLn != nil {
+			_ = h.makoLn.Close()
+		}
+		if h.ctrlLn != nil {
+			_ = h.ctrlLn.Close()
+		}
+		if h.stateLn != nil {
+			_ = h.stateLn.Close()
+		}
+		h.acceptWG.Wait()
+
 		h.ctrlMu.Lock()
 		h.ctrlClosed = true
 		sessions := make([]*ctrlSession, 0, len(h.ctrlPeers))
@@ -1261,14 +1317,6 @@ func (h *Host) Close() error {
 		for _, s := range inboundStreams {
 			_ = s.Close()
 		}
-
-		if h.makoLn != nil {
-			_ = h.makoLn.Close()
-		}
-		if h.ctrlLn != nil {
-			_ = h.ctrlLn.Close()
-		}
-		h.acceptWG.Wait()
 
 		h.probeSrv.close()
 		h.standaloneProbe.close()
@@ -1464,16 +1512,49 @@ func (h *Host) EnsureAddr(ctx context.Context, addr string) error {
 	return err
 }
 
-// SendState sends data, a state, to peer id over its persistent control stream.
+// SendState sends data, a compressed NodeState snapshot, to peer id over a
+// dedicated portState stream stamped with a monotonic per-session sequence
+// number so oversized or timed-out snapshots never disrupt portControl.
 func (h *Host) SendState(ctx context.Context, id PeerID, data []byte) error {
 	sess := h.getControl(id)
 	if sess == nil {
 		return errGone
 	}
+	if len(data) > maxStateBytes {
+		return fmt.Errorf("p2p: state payload of %d bytes exceeds limit %d", len(data), maxStateBytes)
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return sess.sendRaw(frameState, data)
+	dialCtx, dialCancel := context.WithCancel(ctx)
+	stopHost := context.AfterFunc(h.ctx, dialCancel)
+	conn, err := h.dest.DialStream(dialCtx, net.JoinHostPort(id.String(), strconv.Itoa(portState)))
+	stopHost()
+	dialCancel()
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetWriteDeadline(deadline)
+	} else {
+		_ = conn.SetWriteDeadline(time.Now().Add(trustTimeout))
+	}
+	var hdr [12]byte
+	binary.BigEndian.PutUint64(hdr[0:8], sess.nextStateSeq())
+	binary.BigEndian.PutUint32(hdr[8:12], uint32(len(data)))
+	if _, err := conn.Write(hdr[:]); err != nil {
+		return err
+	}
+	if len(data) > 0 {
+		if _, err := conn.Write(data); err != nil {
+			return err
+		}
+	}
+	if cw, ok := conn.(interface{ CloseWrite() error }); ok {
+		_ = cw.CloseWrite()
+	}
+	return nil
 }
 
 // RequestAccess asks peer id to let this host in, with note and optional
@@ -1550,7 +1631,13 @@ func (h *Host) importPeerHints(ctx context.Context, target PeerID, addrs []strin
 	if h.getControl(target) != nil {
 		return
 	}
+	budgetCtx, budgetCancel := context.WithTimeout(ctx, hintProbeBudget)
+	defer budgetCancel()
+	tried := 0
 	for _, raw := range addrs {
+		if tried >= maxProbeHints || budgetCtx.Err() != nil {
+			return
+		}
 		raw = strings.TrimSpace(raw)
 		if raw == "" || IsLegacyMultiaddr(raw) || strings.HasSuffix(strings.ToLower(raw), ".b32.i2p") {
 			continue
@@ -1558,7 +1645,8 @@ func (h *Host) importPeerHints(ctx context.Context, target PeerID, addrs []strin
 		if !isPermittedHintAddr(raw, h.allowLoopback) {
 			continue
 		}
-		probeCtx, cancel := context.WithTimeout(ctx, probeReadTimeout)
+		tried++
+		probeCtx, cancel := context.WithTimeout(budgetCtx, probeReadTimeout)
 		stopHost := context.AfterFunc(h.ctx, cancel)
 		res, err := ProbeInfo(probeCtx, raw)
 		stopHost()
@@ -1566,7 +1654,7 @@ func (h *Host) importPeerHints(ctx context.Context, target PeerID, addrs []strin
 		if err != nil || res.ID != target || len(res.RouterInfo) == 0 {
 			continue
 		}
-		if err := h.ImportLANRouterInfoFrom(ctx, res.RouterInfo, raw, res.RemoteIP); err == nil {
+		if err := h.ImportLANRouterInfoFrom(budgetCtx, res.RouterInfo, raw, res.RemoteIP); err == nil {
 			h.ctrlMu.Lock()
 			h.peerHints[target] = raw
 			h.ctrlMu.Unlock()
@@ -1647,7 +1735,7 @@ func (h *Host) installControl(target PeerID, conn net.Conn, outbound bool) (*ctr
 		outbound:   outbound,
 		created:    time.Now(),
 		pongCh:     make(chan struct{}, 1),
-		stateCh:    make(chan []byte, 1),
+		stateCh:    make(chan stateEnvelope, 1),
 		handlerSem: make(chan struct{}, maxControlHandlersPerSession),
 		closed:     make(chan struct{}),
 	}
@@ -1735,18 +1823,25 @@ func (h *Host) runControlSession(sess *ctrlSession) {
 	}()
 
 	// Single ordered, latest-wins state consumer per session so NodeState
-	// snapshots cannot race out of order.
+	// snapshots cannot race out of order across ephemeral portState streams.
 	stateDone := make(chan struct{})
 	go func() {
 		defer close(stateDone)
+		var lastSeq uint64
 		for {
 			select {
 			case <-sess.closed:
 				return
 			case <-h.done:
 				return
-			case data := <-sess.stateCh:
-				h.dispatchState(sess.remote, data)
+			case env := <-sess.stateCh:
+				if env.seq != 0 && env.seq <= lastSeq {
+					continue
+				}
+				if env.seq > lastSeq {
+					lastSeq = env.seq
+				}
+				h.dispatchState(sess.remote, env.data)
 			}
 		}
 	}()
@@ -1780,13 +1875,22 @@ func (h *Host) runControlSession(sess *ctrlSession) {
 				defer func() { <-sess.handlerSem }()
 				fn()
 			}()
-		case <-sess.closed:
-		case <-h.done:
+		default:
 		}
 	}
 
+	handshakeDeadline := sess.created.Add(trustTimeout)
 	for {
-		_ = sess.conn.SetReadDeadline(time.Now().Add(controlReadDeadline))
+		deadline := time.Now().Add(controlReadDeadline)
+		if !h.trust.isSettled(sess.remote, sess) {
+			if time.Now().After(handshakeDeadline) {
+				return
+			}
+			if handshakeDeadline.Before(deadline) {
+				deadline = handshakeDeadline
+			}
+		}
+		_ = sess.conn.SetReadDeadline(deadline)
 		kind, payload, err := readFrame(sess.conn)
 		if err != nil {
 			return
@@ -1795,7 +1899,7 @@ func (h *Host) runControlSession(sess *ctrlSession) {
 		case frameTrustIntro:
 			var msg trustIntroMsg
 			if json.Unmarshal(payload, &msg) == nil {
-				runBounded(func() { h.trust.handleTrustIntro(sess, msg) })
+				h.trust.handleTrustIntro(sess, msg)
 			}
 		case frameTrustReply:
 			var msg trustReplyMsg
@@ -1805,31 +1909,21 @@ func (h *Host) runControlSession(sess *ctrlSession) {
 		case frameTrustFinal:
 			var msg trustFinalMsg
 			if json.Unmarshal(payload, &msg) == nil {
-				runBounded(func() { h.trust.handleTrustFinal(sess, msg) })
+				h.trust.handleTrustFinal(sess, msg)
 			}
 		case frameTrustReject:
 			var msg trustRejectMsg
 			if json.Unmarshal(payload, &msg) == nil {
 				sess.deliverTrustReply(msg.Seq, trustWaitResult{err: errTrustRejected})
 			}
-		case frameState:
-			// Coalesce latest state into the per-session ordered consumer.
-			select {
-			case sess.stateCh <- payload:
-			default:
-				select {
-				case <-sess.stateCh:
-				default:
-				}
-				select {
-				case sess.stateCh <- payload:
-				default:
-				}
-			}
 		case frameAccessReq:
-			var msg accessReqMsg
-			if json.Unmarshal(payload, &msg) == nil {
-				runBounded(func() { h.dispatchAccess(sess, msg) })
+			// Drop access requests from unsettled sessions immediately so
+			// unauthenticated peers cannot occupy handlers or wait in trust.arrived.
+			if p, ok := h.trust.get(sess.remote); ok {
+				var msg accessReqMsg
+				if json.Unmarshal(payload, &msg) == nil {
+					runBounded(func() { h.dispatchAccess(sess, p, msg) })
+				}
 			}
 		case frameAccessResp:
 			var msg accessRespMsg
@@ -1853,25 +1947,21 @@ func (h *Host) dispatchState(remote PeerID, data []byte) {
 	if fn == nil {
 		return
 	}
-	p, ok := h.trust.arrived(h.ctx, remote)
+	p, ok := h.trust.get(remote)
 	if !ok || !(p.Trusts || p.TrustedBy) {
 		return
 	}
 	fn(p, data)
 }
 
-func (h *Host) dispatchAccess(sess *ctrlSession, msg accessReqMsg) {
+func (h *Host) dispatchAccess(sess *ctrlSession, from Peer, msg accessReqMsg) {
 	h.handlersMu.RLock()
 	fn := h.accessHandler
 	h.handlersMu.RUnlock()
 	if fn == nil {
 		return
 	}
-	p, ok := h.trust.arrived(h.ctx, sess.remote)
-	if !ok {
-		return
-	}
-	fn(p, msg.Note, msg.Token)
+	fn(from, msg.Note, msg.Token)
 	_ = sess.sendJSON(frameAccessResp, accessRespMsg{Seq: msg.Seq})
 }
 
@@ -1889,6 +1979,7 @@ func (h *Host) closePeerSession(p PeerID, sess *ctrlSession) {
 	h.ctrlMu.Unlock()
 	if match {
 		cur.close()
+		h.shutInbound(p)
 	}
 }
 
@@ -1958,6 +2049,98 @@ func (h *Host) acceptControlLoop() {
 				_ = c.Close()
 			}
 		}(conn)
+	}
+}
+
+func (h *Host) acceptStateLoop() {
+	defer h.acceptWG.Done()
+	for {
+		conn, err := h.stateLn.Accept()
+		if err != nil {
+			return
+		}
+		h.sessionWG.Add(1)
+		go func(c net.Conn) {
+			defer h.sessionWG.Done()
+			h.handleStateConn(c)
+		}(conn)
+	}
+}
+
+func (h *Host) handleStateConn(conn net.Conn) {
+	resetAndClose := func() {
+		if r, ok := conn.(interface{ Reset() error }); ok {
+			_ = r.Reset()
+		} else {
+			_ = conn.Close()
+		}
+	}
+	info, ok := ivnp.ConnInfo(conn)
+	if !ok {
+		resetAndClose()
+		return
+	}
+	host, _, err := net.SplitHostPort(info.RemoteAddr.String())
+	if err != nil {
+		resetAndClose()
+		return
+	}
+	remote, err := ParsePeerID(host)
+	if err != nil {
+		resetAndClose()
+		return
+	}
+	sess := h.getControl(remote)
+	if sess == nil {
+		resetAndClose()
+		return
+	}
+	// Bound concurrent inbound state streams per peer session.
+	select {
+	case sess.handlerSem <- struct{}{}:
+		defer func() { <-sess.handlerSem }()
+	default:
+		resetAndClose()
+		return
+	}
+	p, ok := h.trust.arrived(h.ctx, remote)
+	if !ok || !(p.Trusts || p.TrustedBy) {
+		resetAndClose()
+		return
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(trustTimeout))
+	var hdr [12]byte
+	if _, err := io.ReadFull(conn, hdr[:]); err != nil {
+		return
+	}
+	seq := binary.BigEndian.Uint64(hdr[0:8])
+	size := binary.BigEndian.Uint32(hdr[8:12])
+	if size > maxStateBytes {
+		return
+	}
+	var payload []byte
+	if size > 0 {
+		payload = make([]byte, size)
+		if _, err := io.ReadFull(conn, payload); err != nil {
+			return
+		}
+	}
+	env := stateEnvelope{seq: seq, data: payload}
+	select {
+	case sess.stateCh <- env:
+	default:
+		select {
+		case prev := <-sess.stateCh:
+			if prev.seq > env.seq {
+				env = prev
+			}
+		default:
+		}
+		select {
+		case sess.stateCh <- env:
+		default:
+		}
 	}
 }
 

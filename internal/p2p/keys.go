@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -53,6 +54,31 @@ func ParsePeerID(raw string) (PeerID, error) {
 		return "", fmt.Errorf("p2p: invalid IVNP peer ID %q: %w", raw, err)
 	}
 	return PeerID(s), nil
+}
+
+// ParsePeerSpec parses either a canonical .b32.i2p peer ID or a pinned
+// "<b32>.b32.i2p@<host:port>" entry carrying a LAN/Tailscale probe hint.
+func ParsePeerSpec(raw string) (PeerID, string, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", "", false
+	}
+	idPart, hint, hasHint := strings.Cut(s, "@")
+	id, err := ParsePeerID(idPart)
+	if err != nil {
+		return "", "", false
+	}
+	if !hasHint {
+		return id, "", true
+	}
+	hint = strings.TrimSpace(hint)
+	if hint == "" {
+		return id, "", true
+	}
+	if _, _, err := net.SplitHostPort(hint); err != nil {
+		return id, "", true
+	}
+	return id, hint, true
 }
 
 // IsLegacyMultiaddr reports whether raw looks like a retired libp2p multiaddr
@@ -295,7 +321,7 @@ func (k *Keys) Remove(fingerprint string) (bool, error) {
 	if !found {
 		return false, nil
 	}
-	err = fsutil.Write(k.path, out.Bytes())
+	err = fsutil.WriteMode(k.path, out.Bytes(), 0o600)
 	k.loaded = false
 	k.read()
 	return true, err
@@ -356,7 +382,7 @@ func loadOrCreateIdentity(dir string) (*ivnp.Identity, error) {
 		id.ReleaseSensitive()
 		return nil, err
 	}
-	if err := fsutil.Write(path, exported); err != nil {
+	if err := fsutil.WriteMode(path, exported, 0o600); err != nil {
 		id.ReleaseSensitive()
 		return nil, err
 	}

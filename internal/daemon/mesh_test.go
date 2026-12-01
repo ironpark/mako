@@ -402,8 +402,15 @@ func TestANodeJoinsByPairingCode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Peers) != 1 || cfg.Peers[0] != server.peerID() {
-		t.Fatalf("kept peers %v, want [%s]", cfg.Peers, server.peerID())
+	wantPeer := server.peerID()
+	if hp := server.p2p.HostPort(); hp != "" {
+		wantPeer = server.peerID() + "@" + hp
+	}
+	if len(cfg.Peers) != 1 || cfg.Peers[0] != wantPeer {
+		t.Fatalf("kept peers %v, want [%s]", cfg.Peers, wantPeer)
+	}
+	if gotID, gotHint, ok := p2p.ParsePeerSpec(cfg.Peers[0]); !ok || gotID.String() != server.peerID() || gotHint != server.p2p.HostPort() {
+		t.Fatalf("ParsePeerSpec(%q) = (%q, %q, %v)", cfg.Peers[0], gotID, gotHint, ok)
 	}
 }
 

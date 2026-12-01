@@ -48,6 +48,7 @@ type probeServer struct {
 	tlsCfg   *tls.Config
 	getInfo  func() (string, []byte)
 	sem      chan struct{}
+	wg       sync.WaitGroup
 	done     chan struct{}
 	stopOnce sync.Once
 }
@@ -100,6 +101,7 @@ func (s *probeServer) close() {
 	s.stopOnce.Do(func() {
 		_ = s.ln.Close()
 		<-s.done
+		s.wg.Wait()
 	})
 }
 
@@ -112,7 +114,9 @@ func (s *probeServer) serve() {
 		}
 		select {
 		case s.sem <- struct{}{}:
+			s.wg.Add(1)
 			go func(c net.Conn) {
+				defer s.wg.Done()
 				defer func() { <-s.sem }()
 				s.handleConn(c)
 			}(raw)

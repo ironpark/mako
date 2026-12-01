@@ -186,6 +186,7 @@ func (d *Daemon) SetMobile(v bool) { d.mobile = v }
 // SetLANOnly restricts IVNP to a single loopback/direct LAN network with no
 // internet overlay or reseed traffic, used by in-process test harnesses.
 func (d *Daemon) SetLANOnly(v bool) { d.lanOnly = v }
+
 // New builds a daemon from configuration.
 func New(cfg *config.Config, log *slog.Logger) *Daemon {
 	if log == nil {

@@ -151,8 +151,17 @@ func (d *Daemon) linkStatic(ctx context.Context, addr string) (string, error) {
 	if addr == "" || p2p.IsLegacyMultiaddr(addr) {
 		return "", nil
 	}
-	if id, err := p2p.ParsePeerID(addr); err == nil {
-		return id.String(), d.p2p.EnsureAddr(ctx, id.String())
+	if id, hint, ok := p2p.ParsePeerSpec(addr); ok {
+		var hints []string
+		if hint != "" {
+			hints = []string{hint}
+			if res, pErr := p2p.ProbeInfo(ctx, hint); pErr == nil && res.ID == id && len(res.RouterInfo) > 0 {
+				if impErr := d.p2p.ImportLANRouterInfoFrom(ctx, res.RouterInfo, hint, res.RemoteIP); impErr != nil {
+					d.log.Debug("ignored probed pinned peer RouterInfo", "peer", hint, "err", impErr)
+				}
+			}
+		}
+		return id.String(), d.p2p.Ensure(ctx, id.String(), hints)
 	}
 	target := config.WithP2PPort(addr)
 	res, addrs, err := p2p.ResolveInfo(ctx, target)

@@ -1277,7 +1277,7 @@ cannot keep it alive. A daemon never adds itself.
 ## The mesh over IVNP
 
 Daemons link to each other over [IVNP](https://gosuda.org/ivnp)
-(`gosuda.org/ivnp v0.10.2`). Each daemon has an Ed25519 destination
+(`gosuda.org/ivnp v0.10.3`). Each daemon has an Ed25519 destination
 identity kept as `ivnp.key` (`0600`) in its configuration directory, whose
 peer ID is its 52-character `.b32.i2p` address. Router state is persisted
 under `ivnp/` with exclusive file locking (`PersistenceExclusive`) and a
@@ -1311,18 +1311,18 @@ backup in/out; `ivnp_net`: desktop 2+2 in 1-hop / 1+2 out 0-hop direct-first
 or 2+2 in/out 1-hop when `relayed_only`, mobile 1+2 in/out; `i2p`: desktop
 2+1 in/out, mobile 1+1 in/out).
 
-A daemon multiplexes two virtual IVNP destination ports:
+A daemon multiplexes three virtual IVNP destination ports:
 
 | Destination port | Role |
 |---|---|
-| `4243` (`/mako/3`) | Request streams, one IVNP stream per request, framed identically to the Unix socket. Open only to peers the daemon lets in; streams from untrusted or revoked peers are immediately reset (`FlagReset` / `ErrStreamReset`). |
-| `4244` (control) | Single persistent bidirectional control stream per peer carrying framed trust introductions, compressed `NodeState` pushes, access requests, and 15 s keepalive pings. Simultaneous outbound dials are resolved deterministically by comparing `.b32.i2p` peer IDs. |
+| `4243` (`/mako/3`) | Request streams, one IVNP stream per request, framed identically to the Unix socket. Open only to peers with an active control session that the daemon lets in; streams from untrusted or revoked peers are immediately reset (`FlagReset` / `ErrStreamReset`). |
+| `4244` (control) | Single persistent bidirectional control stream per peer carrying bounded framed trust introductions, access requests, and 15 s keepalive pings/pongs (with a 10 s initial handshake deadline and 45 s rolling read deadline). Simultaneous outbound dials are resolved deterministically by comparing `.b32.i2p` peer IDs. |
+| `4245` (state) | Dedicated per-push `NodeState` streams carrying an 8-byte monotonic per-session sequence number, 4-byte length (up to 8 MiB), and zstd-compressed protobuf payload, accepted only from peers where at least one direction of trust holds. |
 
 Each control frame on destination port `4244` is a 1-byte type tag followed
-by a 4-byte big-endian length (at most 1 MiB) and payload: JSON for trust
+by a 4-byte big-endian length (at most 16 KiB) and payload: JSON for trust
 introductions (`intro`, `reply`, `final`, `reject`) and access requests
-(`access`, `access_ack`), zstd-compressed protobuf for `NodeState`
-(`state`), and an empty payload for `ping` and `pong`.
+(`access`, `access_ack`), and an empty payload for `ping` and `pong`.
 
 **Introductions.** IVNP authenticates each peer's Ed25519 destination
 public key during stream setup (`ConnInfo(conn).RemoteSigningKey()`). On
@@ -1349,9 +1349,9 @@ dialing its `.b32.i2p` identity (and importing any local `host:port` hints
 if not already linked), and only for a peer that lets it in. Until a peer
 is let in, its port `4243` streams are reset.
 
-**State.** Each daemon sends its `NodeState` over the control stream
-(`4244`), checking every second and sending when its state has changed, and
-every 5 seconds regardless, and to a peer at once when the two introduce
+**State.** Each daemon sends its `NodeState` over a dedicated `portState`
+(`4245`) stream, checking every second and sending when its state has changed,
+and every 5 seconds regardless, and to a peer at once when the two introduce
 themselves:
 
 ```proto

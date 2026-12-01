@@ -1,17 +1,21 @@
 package p2p
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -503,7 +507,8 @@ func TestPairingLink(t *testing.T) {
 // An introduction that ends after its link went leaves nothing behind, and
 // on the next link a later introduction clears an earlier failure.
 func TestATrustStateGoesWithItsLink(t *testing.T) {
-	tr := newHost(t).trust
+	h := newHost(t)
+	tr := h.trust
 	p := newHost(t).ID()
 
 	tr.mu.Lock()
@@ -524,15 +529,42 @@ func TestATrustStateGoesWithItsLink(t *testing.T) {
 		t.Fatal("an introduction of a link gone left a state behind")
 	}
 
+	// On a disconnected peer (no active control session), settle(errGone) must
+	// not leave a poisoned state behind in tr.peers.
 	tr.mu.Lock()
-	st := tr.state(p, nil)
+	orphan := tr.state(p, nil)
+	tr.mu.Unlock()
+	tr.settle(p, nil, orphan, 0, errGone)
+	tr.mu.Lock()
+	left = tr.peers[p] != nil
+	tr.mu.Unlock()
+	if left {
+		t.Fatal("settle(errGone) without an active control session poisoned tr.peers")
+	}
+
+	// On a live control session, a later introduction clears an earlier failure.
+	c1, c2 := net.Pipe()
+	defer c1.Close()
+	defer c2.Close()
+	live := &ctrlSession{remote: p, conn: c1, closed: make(chan struct{})}
+	h.ctrlMu.Lock()
+	h.ctrlPeers[p] = live
+	h.ctrlMu.Unlock()
+	defer func() {
+		h.ctrlMu.Lock()
+		delete(h.ctrlPeers, p)
+		h.ctrlMu.Unlock()
+	}()
+
+	st := tr.bindSession(p, live)
+	tr.mu.Lock()
 	st.peer = Peer{ID: p, Trusts: true}
 	tr.mu.Unlock()
-	tr.settle(p, nil, st, 0, errors.New("timed out"))
+	tr.settle(p, live, st, 0, errors.New("timed out"))
 	if tr.trusts(p) {
 		t.Fatal("trusted after a failed introduction")
 	}
-	tr.settle(p, nil, st, 0, nil)
+	tr.settle(p, live, st, 0, nil)
 	if !tr.trusts(p) {
 		t.Fatal("a later introduction did not clear the failure")
 	}
@@ -877,4 +909,214 @@ func TestMobileAndExplicitListenRouterConfig(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("mobile_relayed_only_enforces_one_hop_both_ways", func(t *testing.T) {
+		h := &Host{
+			log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+			cfg: Config{
+				Dir:         t.TempDir(),
+				LAN:         true,
+				I2PFallback: true,
+				Mobile:      true,
+				RelayedOnly: true,
+				NoNAT:       true,
+			},
+		}
+		var cleanups []func()
+		t.Cleanup(func() {
+			for _, fn := range cleanups {
+				fn()
+			}
+		})
+		_, destOpts, err := h.buildRouterAndDestConfig(ident, &cleanups)
+		if err != nil {
+			t.Fatalf("buildRouterAndDestConfig: %v", err)
+		}
+		dCfg := ivnp.DefaultDestinationConfig(destOpts...)
+		if len(dCfg.MigrationDomains) != 0 {
+			t.Fatalf("RelayedOnly must not configure MigrationDomains, got %+v", dCfg.MigrationDomains)
+		}
+		netPool, ok := dCfg.NetworkTunnels[ivnp.NetworkNameIVNP]
+		if !ok {
+			t.Fatalf("missing NetworkTunnels[%s]", ivnp.NetworkNameIVNP)
+		}
+		if netPool.Inbound.Hops != 1 || netPool.Outbound.Hops != 1 || netPool.Outbound.ZeroHop {
+			t.Fatalf("Mobile+RelayedOnly hops = in:%d out:%d zeroHop:%v, want 1/1/false",
+				netPool.Inbound.Hops, netPool.Outbound.Hops, netPool.Outbound.ZeroHop)
+		}
+		if netPool.Inbound.Count != 1 || netPool.Outbound.Count != 1 {
+			t.Fatalf("Mobile+RelayedOnly tunnel counts = in:%d out:%d, want 1/1",
+				netPool.Inbound.Count, netPool.Outbound.Count)
+		}
+		if netPool.Path.Mode != ivnp.PathRelayed {
+			t.Fatalf("Mobile+RelayedOnly path mode = %v, want %v", netPool.Path.Mode, ivnp.PathRelayed)
+		}
+	})
+}
+
+// Flooding pending trust intros past maxPendingTrust or sending an oversized
+// control frame must disconnect the peer immediately.
+func TestControlFloodAndOversizedFrameRejected(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	server, attacker := newHost(t), newHost(t)
+	attacker.importPeerHints(ctx, server.ID(), server.Addrs())
+
+	t.Run("pending_trust_flood_disconnects", func(t *testing.T) {
+		conn, err := attacker.dest.DialStream(ctx, net.JoinHostPort(server.ID().String(), strconv.Itoa(portControl)))
+		if err != nil {
+			t.Fatalf("dial control: %v", err)
+		}
+		defer conn.Close()
+		for seq := uint64(1); seq <= maxPendingTrust+4; seq++ {
+			raw, _ := marshalJSONFrame(trustIntroMsg{Seq: seq, Intro: intro{Node: "evil", Name: "evil"}})
+			_ = writeFrame(conn, frameTrustIntro, raw)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		buf := make([]byte, 256)
+		for {
+			if _, err := conn.Read(buf); err != nil {
+				break
+			}
+		}
+		waitFor(t, "server to drop flooding control peer", func() bool {
+			return !server.Connected(attacker.ID().String())
+		})
+	})
+
+	t.Run("oversized_control_frame_disconnects", func(t *testing.T) {
+		conn, err := attacker.dest.DialStream(ctx, net.JoinHostPort(server.ID().String(), strconv.Itoa(portControl)))
+		if err != nil {
+			t.Fatalf("dial control: %v", err)
+		}
+		defer conn.Close()
+		big := bytes.Repeat([]byte("a"), maxControlMessage+64)
+		_ = writeFrame(conn, frameTrustIntro, big)
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		buf := make([]byte, 64)
+		if _, err := conn.Read(buf); err == nil {
+			t.Fatal("server kept control stream open after oversized frame")
+		}
+	})
+}
+
+// Revoking a peer between frameTrustReply and frameTrustFinal must never admit
+// the peer onto portMako (/mako/3) even momentarily.
+func TestRevokeDuringInFlightInboundHandshakeBlocks4243(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	server, laptop := newHost(t), newHost(t)
+	echo(server)
+	letIn(t, server, laptop)
+	laptop.importPeerHints(ctx, server.ID(), server.Addrs())
+
+	conn, err := laptop.dest.DialStream(ctx, net.JoinHostPort(server.ID().String(), strconv.Itoa(portControl)))
+	if err != nil {
+		t.Fatalf("dial control: %v", err)
+	}
+	defer conn.Close()
+
+	introBytes, _ := marshalJSONFrame(trustIntroMsg{Seq: 1, Intro: intro{Node: "l", Name: "laptop"}})
+	if err := writeFrame(conn, frameTrustIntro, introBytes); err != nil {
+		t.Fatalf("write intro: %v", err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	kind, payload, err := readFrame(conn)
+	if err != nil || kind != frameTrustReply {
+		t.Fatalf("read reply: kind=%d err=%v", kind, err)
+	}
+	var reply trustReplyMsg
+	if err := json.Unmarshal(payload, &reply); err != nil || !reply.Verdict.Trusts {
+		t.Fatalf("unexpected reply: %+v err=%v", reply, err)
+	}
+
+	// Revoke laptop BEFORE sending frameTrustFinal.
+	if _, err := server.Keys().Remove(ssh.FingerprintSHA256(laptop.Key())); err != nil {
+		t.Fatal(err)
+	}
+	server.Reconsider()
+
+	finalBytes, _ := marshalJSONFrame(trustFinalMsg{Seq: 1, Verdict: verdict{Trusts: true, Gen: 1}})
+	if err := writeFrame(conn, frameTrustFinal, finalBytes); err != nil {
+		t.Fatalf("write final: %v", err)
+	}
+
+	// Wait until server settles laptop's state, then verify portMako is rejected.
+	waitFor(t, "server to settle revoked peer", func() bool {
+		_, ok := server.Peer(laptop.ID().String())
+		return ok
+	})
+	if server.trust.trusts(laptop.ID()) {
+		t.Fatal("server admitted revoked peer after mid-handshake Reconsider")
+	}
+
+	makoConn, err := laptop.dest.DialStream(ctx, net.JoinHostPort(server.ID().String(), strconv.Itoa(portMako)))
+	if err == nil {
+		defer makoConn.Close()
+		_ = makoConn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		_, _ = makoConn.Write([]byte("ping"))
+		buf := make([]byte, 4)
+		if _, err := makoConn.Read(buf); !errors.Is(err, ErrReset) {
+			t.Fatalf("revoked peer portMako read = %v, want ErrReset", err)
+		}
+	}
+}
+
+// ImportLANRouterInfo must refuse loopback RouterInfo when allowLoopback is false,
+// even if the caller passes a 127.0.0.1 probedAddr hint.
+func TestImportLANRouterInfoRejectsLoopbackWhenDisallowed(t *testing.T) {
+	peer := newHost(t)
+	res, err := ProbeInfo(context.Background(), peer.HostPort())
+	if err != nil || len(res.RouterInfo) == 0 {
+		t.Fatalf("probe loopback peer: %v", err)
+	}
+	prod := newHost(t)
+	prod.allowLoopback = false
+	if err := prod.ImportLANRouterInfo(context.Background(), res.RouterInfo, peer.HostPort()); err == nil {
+		t.Fatal("ImportLANRouterInfo accepted loopback RouterInfo when allowLoopback=false")
+	}
+}
+
+// Sending a >1 MiB NodeState over portState succeeds without tearing down portControl.
+func TestLargeStatePushDoesNotDropControlLink(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	a, b := newHost(t), newHost(t)
+	got := make(chan []byte, 1)
+	a.HandleState(func(from Peer, data []byte) { got <- data })
+	letIn(t, b, a)
+	if err := b.Ensure(ctx, a.ID().String(), a.Addrs()); err != nil {
+		t.Fatal(err)
+	}
+	large := bytes.Repeat([]byte("S"), (1<<20)+(256<<10))
+	if err := b.SendState(ctx, a.ID(), large); err != nil {
+		t.Fatalf("SendState(1.25 MiB): %v", err)
+	}
+	select {
+	case recv := <-got:
+		if !bytes.Equal(recv, large) {
+			t.Fatalf("received %d bytes, want %d", len(recv), len(large))
+		}
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for large state")
+	}
+	if !b.Connected(a.ID().String()) || !a.Connected(b.ID().String()) {
+		t.Fatal("control link dropped after large state push")
+	}
+}
+
+func TestParsePeerSpec(t *testing.T) {
+	id := newHost(t).ID()
+	if gotID, gotHint, ok := ParsePeerSpec(id.String()); !ok || gotID != id || gotHint != "" {
+		t.Fatalf("plain b32 = (%q, %q, %v)", gotID, gotHint, ok)
+	}
+	if gotID, gotHint, ok := ParsePeerSpec(id.String() + "@192.168.1.5:4243"); !ok || gotID != id || gotHint != "192.168.1.5:4243" {
+		t.Fatalf("b32@ipv4 = (%q, %q, %v)", gotID, gotHint, ok)
+	}
+	if gotID, gotHint, ok := ParsePeerSpec(id.String() + "@[fd00::1]:4243"); !ok || gotID != id || gotHint != "[fd00::1]:4243" {
+		t.Fatalf("b32@ipv6 = (%q, %q, %v)", gotID, gotHint, ok)
+	}
+	if _, _, ok := ParsePeerSpec("not-a-peer@192.168.1.5:4243"); ok {
+		t.Fatal("accepted invalid peer ID")
+	}
 }

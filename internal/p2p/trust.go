@@ -273,6 +273,18 @@ func (t *trust) get(p PeerID) (Peer, bool) {
 	return settled(t.peers[p])
 }
 
+// isSettled reports whether sess has completed its initial trust introduction.
+func (t *trust) isSettled(p PeerID, sess *ctrlSession) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	st := t.peers[p]
+	if st == nil || (sess != nil && st.sess != sess) {
+		return false
+	}
+	_, ok := settled(st)
+	return ok
+}
+
 // list is how this host stands with each peer that introduced itself.
 func (t *trust) list() []Peer {
 	t.mu.Lock()
@@ -476,13 +488,21 @@ func (t *trust) handleTrustIntro(sess *ctrlSession, msg trustIntroMsg) {
 }
 
 // handleTrustFinal completes an inbound trust introduction when the initiator's
-// verdict arrives.
+// verdict arrives. If keys changed since handleTrustIntro ran, local trust is
+// re-evaluated before applying or settling so a revoked peer is never admitted.
 func (t *trust) handleTrustFinal(sess *ctrlSession, msg trustFinalMsg) {
 	pending, ok := sess.takePendingFinal(msg.Seq)
 	if !ok {
 		return
 	}
 	p := sess.remote
+	t.mu.Lock()
+	curGen := t.gen
+	t.mu.Unlock()
+	if curGen > pending.localGen {
+		pending.trusts = t.lets(sess.remoteKey, pending.owner)
+		pending.localGen = curGen
+	}
 	t.applyExchange(p, sess, pending.st, pending.localGen, msg.Verdict.Gen, pending.certExpires, Peer{
 		ID: p, Node: pending.theirs.Node, Name: pending.theirs.Name,
 		OS: pending.theirs.OS, Arch: pending.theirs.Arch,
@@ -653,6 +673,13 @@ func (t *trust) settle(p PeerID, sess *ctrlSession, st *trustState, gen uint64, 
 		t.log.Debug("peer could not introduce itself", "peer", p, "err", err)
 		if t.host != nil {
 			t.host.closePeerSession(p, sess)
+			if t.host.getControl(p) == nil {
+				t.mu.Lock()
+				if t.peers[p] == st {
+					delete(t.peers, p)
+				}
+				t.mu.Unlock()
+			}
 		}
 		return
 	}
@@ -695,8 +722,10 @@ func sameKey(a, b ssh.PublicKey) bool {
 	return a != nil && b != nil && bytes.Equal(a.Marshal(), b.Marshal())
 }
 
-// maxMessage bounds what a host reads of a control frame.
-const maxMessage = 1 << 20
+// maxControlMessage bounds what a host reads of a single control frame on
+// portControl (trust introductions, access requests, ping/pong). Large
+// NodeState snapshots travel on portState instead.
+const maxControlMessage = 16 << 10
 
 func writeFrame(w io.Writer, kind byte, payload []byte) error {
 	var hdr [5]byte
@@ -718,7 +747,7 @@ func readFrame(r io.Reader) (byte, []byte, error) {
 		return 0, nil, err
 	}
 	size := binary.BigEndian.Uint32(hdr[1:])
-	if size > maxMessage {
+	if size > maxControlMessage {
 		return 0, nil, fmt.Errorf("p2p: a control frame of %d bytes", size)
 	}
 	if size == 0 {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -348,7 +349,11 @@ func (d *Daemon) join(ctx context.Context, link, note string) (string, error) {
 		return "", fmt.Errorf("could not reach %s: %w", code.Name, err)
 	}
 	if code.ID != "" {
-		d.keepAddr(code.ID)
+		keep := code.ID
+		if hint := verifiedPairHint(peer.Addr, code.Addrs); hint != "" {
+			keep = code.ID + "@" + hint
+		}
+		d.keepAddr(keep)
 	}
 	if peer.Name != "" {
 		return peer.Name, nil
@@ -356,30 +361,73 @@ func (d *Daemon) join(ctx context.Context, link, note string) (string, error) {
 	return code.Name, nil
 }
 
+func verifiedPairHint(peerAddr string, codeAddrs []string) string {
+	if _, _, err := net.SplitHostPort(strings.TrimSpace(peerAddr)); err == nil {
+		return strings.TrimSpace(peerAddr)
+	}
+	for _, raw := range codeAddrs {
+		raw = strings.TrimSpace(raw)
+		if _, _, err := net.SplitHostPort(raw); err == nil {
+			return raw
+		}
+	}
+	return ""
+}
+
 // keepAddr adds addr to the peers config.json has this node always link
-// to, unless it is already present, and links to it from now on.
+// to, updating any existing entry for the same peer ID when a LAN hint is
+// learned, and links to it from now on.
 func (d *Daemon) keepAddr(addr string) {
 	addr = strings.TrimSpace(addr)
 	if addr == "" {
 		return
 	}
+	newID, newHint, hasID := p2p.ParsePeerSpec(addr)
 	cfg, err := config.Load()
 	if err != nil {
 		d.log.Warn("could not keep a joined node's address", "addr", addr, "err", err)
 		return
 	}
-	if slices.ContainsFunc(cfg.Peers, func(p string) bool { return strings.EqualFold(strings.TrimSpace(p), addr) }) {
-		return
+	replaced := false
+	for i, existing := range cfg.Peers {
+		existing = strings.TrimSpace(existing)
+		if strings.EqualFold(existing, addr) {
+			return
+		}
+		if hasID {
+			if exID, exHint, ok := p2p.ParsePeerSpec(existing); ok && exID == newID {
+				if newHint != "" && newHint != exHint {
+					cfg.Peers[i] = addr
+					replaced = true
+					break
+				}
+				return
+			}
+		}
 	}
-	cfg.Peers = append(cfg.Peers, addr)
+	if !replaced {
+		cfg.Peers = append(cfg.Peers, addr)
+	}
 	if err := config.Save(cfg); err != nil {
 		d.log.Warn("could not keep a joined node's address", "addr", addr, "err", err)
 		return
 	}
 	d.updateConfig(func(c *config.Config) {
-		if !slices.ContainsFunc(c.Peers, func(p string) bool { return strings.EqualFold(strings.TrimSpace(p), addr) }) {
-			c.Peers = append(c.Peers, addr)
+		for i, existing := range c.Peers {
+			existing = strings.TrimSpace(existing)
+			if strings.EqualFold(existing, addr) {
+				return
+			}
+			if hasID {
+				if exID, exHint, ok := p2p.ParsePeerSpec(existing); ok && exID == newID {
+					if newHint != "" && newHint != exHint {
+						c.Peers[i] = addr
+					}
+					return
+				}
+			}
 		}
+		c.Peers = append(c.Peers, addr)
 	})
 	if d.ctx != nil && d.ctx.Err() == nil {
 		go d.keepStatic(d.ctx, addr)

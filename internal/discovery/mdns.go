@@ -104,12 +104,23 @@ func (m *MDNS) Run(ctx context.Context, out chan<- Found) error {
 	}
 }
 
+const (
+	maxMDNSProbeCandidates = 4
+	mdnsTotalProbeBudget   = 4 * time.Second
+)
+
 func (m *MDNS) enrichWithProbe(ctx context.Context, f Found) Found {
 	candidates := f.Multiaddrs
 	if len(candidates) == 0 && f.Addr != "" {
 		candidates = []string{f.Addr}
 	}
+	budgetCtx, budgetCancel := context.WithTimeout(ctx, mdnsTotalProbeBudget)
+	defer budgetCancel()
+	tried := 0
 	for _, addr := range candidates {
+		if tried >= maxMDNSProbeCandidates || budgetCtx.Err() != nil {
+			return f
+		}
 		host, _, err := net.SplitHostPort(addr)
 		if err != nil {
 			continue
@@ -117,7 +128,8 @@ func (m *MDNS) enrichWithProbe(ctx context.Context, f Found) Found {
 		if ip := net.ParseIP(host); ip == nil || !p2p.IsPermittedLocalIP(ip) {
 			continue
 		}
-		probeCtx, cancel := context.WithTimeout(ctx, mdnsProbeTimeout)
+		tried++
+		probeCtx, cancel := context.WithTimeout(budgetCtx, mdnsProbeTimeout)
 		res, err := p2p.ProbeInfo(probeCtx, addr)
 		cancel()
 		if err != nil {
