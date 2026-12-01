@@ -19,6 +19,7 @@ import (
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/keychain"
 	"github.com/ironpark/mako/internal/mcp"
+	mcpresolver "github.com/ironpark/mako/internal/mcp/resolver"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/secretref"
 	"github.com/ironpark/mako/internal/syncstate"
@@ -70,7 +71,7 @@ func TestSecretMCPServersReachDriversAsTheLauncher(t *testing.T) {
 		"gh":    secretServer("/bin/gh-mcp", "stdio"),
 		"plain": {Command: &mcp.Command{Path: "/bin/plain", Env: map[string]string{"A": "b"}}},
 	})
-	d.mcp = &mcp.Resolver{}
+	d.mcp = &mcpresolver.Resolver{}
 	run, err := config.RunDir(d.dir)
 	if err != nil {
 		t.Fatal(err)
@@ -147,7 +148,7 @@ func TestSecretMCPServersReachDriversAsTheLauncher(t *testing.T) {
 func TestSecretMCPServerLeftOutWithoutTheLauncher(t *testing.T) {
 	d, _ := projectMCPDaemon(t)
 	setContextServers(d, map[string]mcp.Server{"gh": secretServer("/bin/gh-mcp")})
-	d.mcp = &mcp.Resolver{}
+	d.mcp = &mcpresolver.Resolver{}
 	d.hookBinary = ""
 	launch := &agentspec.Launch{Launch: agent.Launch{Command: []string{"codex"}}}
 	cleanup := d.withContextServers(t.Context(), launch, "no-launcher", "")
