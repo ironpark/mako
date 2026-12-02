@@ -1132,8 +1132,8 @@ func TestSaveHostLeavesRelativeFloodfillsToTheDaemon(t *testing.T) {
 			t.Errorf("%s: %+v, %v", entry, got.P2P.Mesh, err)
 			continue
 		}
-		if _, err := p2p.MeshConfigFrom(got.P2P); err == nil {
-			t.Errorf("%s: the daemon takes a RouterInfo whose signature fails", entry)
+		if _, err := p2p.MeshConfigFrom(got.P2P); err == nil || !strings.Contains(err.Error(), "floodfills[0]") || !strings.Contains(err.Error(), "signature") {
+			t.Errorf("%s: the daemon tells the RouterInfo whose signature fails as %v", entry, err)
 		}
 	}
 }
@@ -2261,9 +2261,9 @@ func TestSaveHostRefusesAPieceOfARouterInfoStartingWithASlash(t *testing.T) {
 // is written back as written by a save of the shell alone: not joined into
 // one path, nor split into two files gone, either of which the daemon would
 // leave out with a warning.
-// So with paths of base64's letters alone (/srv/mesh/ff1), and with a save
-// that edits the mesh's network ID but not its floodfills: that one is
-// checked against them as written.
+// So with paths of base64's letters alone (/srv/mesh/ff1). A save that
+// edits the mesh, its network ID, writes the floodfills as the page shows
+// them, a line each.
 func TestSaveHostShellKeepsTwoPathsRunTogether(t *testing.T) {
 	dir := t.TempDir()
 	for _, entry := range []string{
@@ -2271,6 +2271,9 @@ func TestSaveHostShellKeepsTwoPathsRunTogether(t *testing.T) {
 		"/srv/mesh/ff1\n/srv/mesh/ff2",
 		"~/mesh/ff1\n~/mesh/ff2",
 		"./seeds/one.json\n./seeds/two.json",
+		// Two paths of one base64 alphabet, as long as a RouterInfo's
+		// base64 joined.
+		"/" + strings.Repeat("abcd/", 52) + "ff1\n/" + strings.Repeat("abcd/", 52) + "ff2",
 	} {
 		for _, edit := range []string{"shell", "net_id"} {
 			t.Setenv("MAKO_HOME", t.TempDir())
@@ -2289,15 +2292,45 @@ func TestSaveHostShellKeepsTwoPathsRunTogether(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// The shell is saved; an edit of the mesh is checked against
-			// the floodfill as written, which the daemon refuses, so may be
-			// refused for it, but never rewrites it.
+			want := []string{entry}
 			if edit == "shell" && !slices.Equal(got.Shell.Args, []string{"-l"}) {
 				t.Fatalf("%q: the shell not saved (%s)", entry, ggui.Peek(m.HostNote))
 			}
-			if !slices.Equal(got.P2P.Mesh.Floodfills, []string{entry}) {
+			if edit == "net_id" {
+				if got.P2P.Mesh.NetID != 43 {
+					t.Fatalf("%q: the network ID not saved (%s)", entry, ggui.Peek(m.HostNote))
+				}
+				want = strings.Split(config.OneLineFloodfill(entry), "\n") // as the page shows it
+			}
+			if !slices.Equal(got.P2P.Mesh.Floodfills, want) {
 				t.Fatalf("%q, %s edited: floodfills written %q", entry, edit, got.P2P.Mesh.Floodfills)
 			}
 		}
+	}
+}
+
+// Floodfills edited on the page are saved as the page has them, a line each,
+// though config.json changed underneath to hold the same lines as one entry:
+// what is compared is what Settings showed when it read config.json.
+func TestSaveHostKeepsFloodfillsEditedOverAChangeOnDisk(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	dir := t.TempDir()
+	one, two := filepath.Join(dir, "ff-one.json"), filepath.Join(dir, "ff-two.json")
+	cfg := config.Default()
+	cfg.P2P.Mesh = config.Mesh{NetID: 42, Exclusive: true, Floodfills: []string{filepath.Join(dir, "ff.json")}}
+	m := newModel(onDisk(t, cfg), "")
+	changed := config.Default()
+	changed.P2P.Mesh = config.Mesh{NetID: 42, Exclusive: true, Floodfills: []string{one + "\n" + two}}
+	onDisk(t, changed)
+	d := ggui.Peek(m.Host)
+	d.MeshFloodfills = one + "\n" + two
+	m.Host.Set(d)
+	m.saveHost()
+	got, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.P2P.Mesh.Floodfills, []string{one, two}) {
+		t.Fatalf("floodfills written %q (%s)", got.P2P.Mesh.Floodfills, ggui.Peek(m.HostNote))
 	}
 }

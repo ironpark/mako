@@ -143,15 +143,16 @@ func (d hostDraft) applyEdited(cfg config.Config, meshEdited, netIDEdited bool) 
 	// blocks no save. Otherwise it is written from the page and checked.
 	unedited := !meshEdited
 	if !unedited || (d.P2P && cfg.P2P.Mesh.DecodeError() == nil) {
-		// A floodfill of lines that are no base64 joined (two paths run
-		// together), which the daemon refuses, the page cannot show as one
-		// line: while the floodfills are not edited (whatever else of the
-		// mesh is), they are checked and written back as written, not
-		// split into files gone, or joined into one, by the page.
+		// A floodfill written on lines in config.json (two paths run
+		// together, or base64 wrapped) the page shows otherwise, a line
+		// each or joined: a save of anything but the mesh checks and
+		// writes it back as written, as the daemon reads it, not split or
+		// joined by the page. A save that edits the mesh writes the
+		// floodfills as the page shows them, a line each.
 		var written []string
-		if slices.ContainsFunc(cfg.P2P.Mesh.Floodfills, func(f string) bool {
-			return strings.ContainsAny(config.OneLineFloodfill(f), "\r\n")
-		}) && slices.Equal(lines(d.MeshFloodfills), lines(draftFrom(&cfg).MeshFloodfills)) {
+		if unedited && slices.ContainsFunc(cfg.P2P.Mesh.Floodfills, func(f string) bool {
+			return strings.ContainsAny(strings.TrimSpace(f), "\r\n")
+		}) {
 			written = cfg.P2P.Mesh.Floodfills
 		}
 		// The files the mesh names are read only when its fields were
