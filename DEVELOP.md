@@ -81,22 +81,22 @@ take it out before you commit.
     internal/mesh/daemonctl      local makod process inspection, start/stop/restart and logs
     internal/mesh/daemonlock     exclusive MAKO_HOME lock file (makod.lock) and PID lookup
     internal/mesh/client         a front-end's connection to its daemon, and attach
-    internal/session             a PTY process and its gostty terminal
-    internal/activity            OSC 9;4 progress reports
+    internal/agent/session       a PTY process and its gostty terminal
+    internal/agent/activity      OSC 9;4 progress reports
     internal/agent               driver and capability interfaces, launch/env/content helpers
     internal/agent/*             built-in drivers (claude, codex, agy, pi, opencode, acp)
     internal/agent/registry      built-in launcher registry and transcript log lookup
-    internal/agentspec           agent names and profiles to commands and environments
-    internal/agentspec/spec      stdlib-only agent config schema, built-in table and arg helpers
-    internal/ahp                 Agent Host Protocol bridge over internal/client
-    internal/detect              rule-based terminal screen state and choice parser
-    internal/decision            LLM decision provider client and request store
-    internal/transcript          agent conversation log readers and handoff slicing
-    internal/usage               account quota and rate-limit snapshots across agents
-    internal/routines            scheduled and event-driven agent routines
-    internal/prompttmpl          //name prompt template compiler and runner
-    internal/skills              embedded built-in skills synced to agent directories
-    internal/lifecycle           session lifecycle hooks (hooks.json and .mako/hooks.toml)
+    internal/agent/agentspec     agent names and profiles to commands and environments
+    internal/agent/agentspec/spec stdlib-only agent config schema, built-in table and arg helpers
+    internal/ahp                 Agent Host Protocol bridge over internal/mesh/client
+    internal/agent/detect        rule-based terminal screen state and choice parser
+    internal/agent/decision      LLM decision provider client and request store
+    internal/agent/transcript    agent conversation log readers and handoff slicing
+    internal/agent/usage         account quota and rate-limit snapshots across agents
+    internal/agent/routines      scheduled and event-driven agent routines
+    internal/agent/prompttmpl    //name prompt template compiler and runner
+    internal/agent/skills        embedded built-in skills synced to agent directories
+    internal/agent/lifecycle     session lifecycle hooks (hooks.json and .mako/hooks.toml)
     internal/gitops              git status, diffs, history and operations
     internal/forge               GitHub, Forgejo and Gitea PR/issue/actions integration
     internal/wire/workspace      CRDT workspace state (spaces, projects, layouts) and GUI view mapping
@@ -116,8 +116,8 @@ take it out before you commit.
     internal/sys/keychain        the system's keychain without cgo: macOS's Security framework, the Secret Service, the Credential Manager
     internal/sys/secretref       1Password (op://) and keychain (keychain://) resolution and grants
     internal/sys/secretseal      P-256 ECDH + AES-GCM sealing for front-end secret replies
-    internal/policy              tool-call auto-allow/deny rules and shell command matching
-    internal/repotrust           SHA-256 trust store for repository-defined command files
+    internal/agent/policy        tool-call auto-allow/deny rules and shell command matching
+    internal/agent/repotrust     SHA-256 trust store for repository-defined command files
     internal/sys/safeexec        fork(2) preflight checks, StartGate and binary discovery
     internal/sys/sandbox         macOS Seatbelt (sandbox-exec) process-tree isolation
     internal/sys/homefs          agent home directory file I/O with os.Root sandbox confinement
@@ -125,7 +125,7 @@ take it out before you commit.
     internal/sys/textutil        pure string clipping and LLM JSON extraction helpers
     internal/sys/shellenv        the login shell's environment, for an app the desktop started
     internal/syntax              tree-sitter compiled to wasm, under wasmtime
-    internal/kitty               Kitty graphics and keyboard protocol helpers
+    internal/agent/kitty         Kitty graphics and keyboard protocol helpers
     internal/zed                 Zed extensions: the store, manifests and languages
     internal/zedhost             Zed extensions' own wasm components, under wasmtime's C API
     internal/mcp                 MCP server config types and pure-Go helpers, from extensions or the config

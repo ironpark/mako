@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agentspec/spec"
+	"github.com/ironpark/mako/internal/agent/agentspec/spec"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 

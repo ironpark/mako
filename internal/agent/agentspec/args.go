@@ -1,6 +1,6 @@
 package agentspec
 
-import "github.com/ironpark/mako/internal/agentspec/spec"
+import "github.com/ironpark/mako/internal/agent/agentspec/spec"
 
 // SplitArgs splits a command line as a POSIX shell would split words.
 func SplitArgs(s string) ([]string, error) { return spec.SplitArgs(s) }

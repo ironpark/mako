@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/gitops"
-	"github.com/ironpark/mako/internal/session"
 )
 
 // A turn's checkpoint is its session's work tree as the turn finds it, for

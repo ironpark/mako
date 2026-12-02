@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
-	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/protocol"

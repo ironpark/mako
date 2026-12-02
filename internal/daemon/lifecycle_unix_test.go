@@ -18,11 +18,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/codex"
-	"github.com/ironpark/mako/internal/agentspec"
-	"github.com/ironpark/mako/internal/lifecycle"
-	"github.com/ironpark/mako/internal/repotrust"
-	"github.com/ironpark/mako/internal/session"
+	"github.com/ironpark/mako/internal/agent/lifecycle"
+	"github.com/ironpark/mako/internal/agent/repotrust"
+	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )

@@ -1,6 +1,6 @@
 package agentspec
 
-import "github.com/ironpark/mako/internal/agentspec/spec"
+import "github.com/ironpark/mako/internal/agent/agentspec/spec"
 
 // CommandLine is args as a command line an agent hands its shell, as it
 // runs a hook or a status line.

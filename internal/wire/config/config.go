@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"strings"
 
-	agentspec "github.com/ironpark/mako/internal/agentspec/spec"
+	agentspec "github.com/ironpark/mako/internal/agent/agentspec/spec"
 	"github.com/ironpark/mako/internal/mcp"
 	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/pkg/fsutil"

@@ -10,8 +10,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/detect"
 	"github.com/ironpark/mako/internal/agent/registry"
-	"github.com/ironpark/mako/internal/detect"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 

@@ -11,7 +11,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/ironpark/mako/internal/decision"
+	"github.com/ironpark/mako/internal/agent/decision"
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"

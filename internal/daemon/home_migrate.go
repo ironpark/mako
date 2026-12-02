@@ -4,8 +4,8 @@ import (
 	"context"
 	"maps"
 
+	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/daemon/migrate"
-	"github.com/ironpark/mako/internal/session"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 	"google.golang.org/protobuf/proto"

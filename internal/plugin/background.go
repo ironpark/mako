@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ironpark/mako/internal/agentspec"
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/pkg/fsutil"
 )

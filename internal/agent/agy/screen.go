@@ -1,6 +1,6 @@
 package agy
 
-import "github.com/ironpark/mako/internal/detect"
+import "github.com/ironpark/mako/internal/agent/detect"
 
 // ScreenRules read what agy shows, which its hooks do not tell: the
 // dialogs it asks in, a permission, a question or a folder's trust,

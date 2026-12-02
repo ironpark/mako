@@ -90,7 +90,7 @@ func reference(t *testing.T) string {
 // docs/usage.md has the reference the built-in //template gives the agent,
 // word for word, between its markers; -update writes it there.
 func TestReferenceInDocs(t *testing.T) {
-	const path = "../../docs/usage.md"
+	const path = "../../../docs/usage.md"
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)

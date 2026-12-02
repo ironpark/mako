@@ -11,9 +11,9 @@ import (
 
 	"github.com/ironpark/ggui"
 
-	"github.com/ironpark/mako/internal/agentspec"
+	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/prompttmpl"
 	"github.com/ironpark/mako/internal/daemon"
-	"github.com/ironpark/mako/internal/prompttmpl"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )

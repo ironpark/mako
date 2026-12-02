@@ -7,8 +7,8 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/agent/prompttmpl"
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/prompttmpl"
 )
 
 // A built-in template on Settings ▸ Templates is read, not edited: its

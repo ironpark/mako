@@ -24,9 +24,9 @@ import (
 	"golang.org/x/crypto/ssh/agent"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/mesh/p2p"
-	"github.com/ironpark/mako/internal/session"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"

@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"time"
 
-	agentspec "github.com/ironpark/mako/internal/agentspec/spec"
-	"github.com/ironpark/mako/internal/lifecycle"
-	"github.com/ironpark/mako/internal/repotrust"
+	agentspec "github.com/ironpark/mako/internal/agent/agentspec/spec"
+	"github.com/ironpark/mako/internal/agent/lifecycle"
+	"github.com/ironpark/mako/internal/agent/repotrust"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 

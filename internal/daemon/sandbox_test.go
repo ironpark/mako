@@ -21,10 +21,10 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agentspec"
+	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/lifecycle"
+	"github.com/ironpark/mako/internal/agent/repotrust"
 	"github.com/ironpark/mako/internal/gitops"
-	"github.com/ironpark/mako/internal/lifecycle"
-	"github.com/ironpark/mako/internal/repotrust"
 	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/config"

@@ -13,7 +13,7 @@ import (
 
 	"github.com/ironpark/gostty"
 
-	"github.com/ironpark/mako/internal/kitty"
+	"github.com/ironpark/mako/internal/agent/kitty"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 

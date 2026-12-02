@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ironpark/mako/internal/detect"
+	"github.com/ironpark/mako/internal/agent/detect"
 )
 
 // shiftTab cycles agy's execution mode at its prompt (auto, accept-edits, plan).

@@ -10,10 +10,10 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
-	"github.com/ironpark/mako/internal/agentspec"
-	"github.com/ironpark/mako/internal/repotrust"
-	"github.com/ironpark/mako/internal/session"
+	"github.com/ironpark/mako/internal/agent/repotrust"
+	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 

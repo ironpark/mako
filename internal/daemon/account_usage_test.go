@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ironpark/mako/internal/agentspec"
+	"github.com/ironpark/mako/internal/agent/agentspec"
 )
 
 func TestBuildAccountUsageSpecsPopulatesAgySignInNote(t *testing.T) {

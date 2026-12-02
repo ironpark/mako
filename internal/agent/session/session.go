@@ -26,11 +26,11 @@ import (
 	"github.com/ironpark/gostty/input"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/ironpark/mako/internal/activity"
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/activity"
+	"github.com/ironpark/mako/internal/agent/detect"
+	"github.com/ironpark/mako/internal/agent/kitty"
 	"github.com/ironpark/mako/internal/agent/registry"
-	"github.com/ironpark/mako/internal/detect"
-	"github.com/ironpark/mako/internal/kitty"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 

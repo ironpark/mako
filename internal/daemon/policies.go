@@ -3,7 +3,7 @@ package daemon
 import (
 	"errors"
 
-	"github.com/ironpark/mako/internal/policy"
+	"github.com/ironpark/mako/internal/agent/policy"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )

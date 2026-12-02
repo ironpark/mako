@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	agentspec "github.com/ironpark/mako/internal/agentspec/spec"
+	agentspec "github.com/ironpark/mako/internal/agent/agentspec/spec"
 	"github.com/ironpark/mako/internal/mcp"
 	"github.com/ironpark/mako/internal/sys/secretref"
 	"github.com/ironpark/mako/pkg/fsutil"

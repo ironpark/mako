@@ -20,7 +20,7 @@ import (
 	"github.com/BurntSushi/toml"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/ironpark/mako/internal/repotrust"
+	"github.com/ironpark/mako/internal/agent/repotrust"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 )
 

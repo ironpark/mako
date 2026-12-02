@@ -11,8 +11,8 @@ import (
 	"strings"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/agentspec/spec"
 	"github.com/ironpark/mako/internal/agent/registry"
-	"github.com/ironpark/mako/internal/agentspec/spec"
 )
 
 // Canonical permission values shared by Agent and Profile configuration.

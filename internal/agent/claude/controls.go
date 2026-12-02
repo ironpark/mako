@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ironpark/mako/internal/detect"
+	"github.com/ironpark/mako/internal/agent/detect"
 )
 
 // Claude Code shows its permission mode under its prompt box, and moves on

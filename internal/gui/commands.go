@@ -8,9 +8,9 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/agent/prompttmpl"
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/client"
-	"github.com/ironpark/mako/internal/prompttmpl"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 

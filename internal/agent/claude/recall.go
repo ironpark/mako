@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/ironpark/mako/internal/detect"
+	"github.com/ironpark/mako/internal/agent/detect"
 )
 
 // Claude Code shows, over its own prompt, views where text typed does not

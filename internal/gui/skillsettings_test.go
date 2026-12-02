@@ -8,7 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
-	"github.com/ironpark/mako/internal/skills"
+	"github.com/ironpark/mako/internal/agent/skills"
 	"github.com/ironpark/mako/internal/wire/config"
 )
 

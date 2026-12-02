@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/prompttmpl"
-	"github.com/ironpark/mako/internal/session"
+	"github.com/ironpark/mako/internal/agent/prompttmpl"
+	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 

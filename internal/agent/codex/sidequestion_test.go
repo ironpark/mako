@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/detect"
+	"github.com/ironpark/mako/internal/agent/detect"
 )
 
 func TestCodexSideQuestionCanAsk(t *testing.T) {

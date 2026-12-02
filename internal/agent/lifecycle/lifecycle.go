@@ -32,7 +32,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"github.com/ironpark/mako/internal/repotrust"
+	"github.com/ironpark/mako/internal/agent/repotrust"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 )
 

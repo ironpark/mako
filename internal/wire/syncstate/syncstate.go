@@ -15,7 +15,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	agentspec "github.com/ironpark/mako/internal/agentspec/spec"
+	agentspec "github.com/ironpark/mako/internal/agent/agentspec/spec"
 	"github.com/ironpark/mako/internal/mcp"
 	"github.com/ironpark/mako/internal/wire/crdtwire"
 	"github.com/ironpark/mako/internal/wire/protocol"

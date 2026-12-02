@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/ironpark/mako/internal/decision"
+	"github.com/ironpark/mako/internal/agent/decision"
 	"github.com/ironpark/mako/internal/sys/keychain"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"

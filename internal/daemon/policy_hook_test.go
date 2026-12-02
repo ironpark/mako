@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/ironpark/mako/internal/policy"
-	"github.com/ironpark/mako/internal/session"
+	"github.com/ironpark/mako/internal/agent/policy"
+	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )

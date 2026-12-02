@@ -6,7 +6,7 @@ import (
 	"github.com/ironpark/gostty/input"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/detect"
+	"github.com/ironpark/mako/internal/agent/detect"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 

@@ -10,8 +10,8 @@ import (
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/agent/prompttmpl"
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/prompttmpl"
 )
 
 // A {{name}} is coloured as an argument's, a built-in variable's, or one

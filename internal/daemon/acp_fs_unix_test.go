@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/acp-go/acp1"
-	"github.com/ironpark/mako/internal/agentspec"
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 

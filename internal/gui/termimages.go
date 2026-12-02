@@ -8,7 +8,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/gostty"
 
-	"github.com/ironpark/mako/internal/kitty"
+	"github.com/ironpark/mako/internal/agent/kitty"
 )
 
 // A program shows images over the Kitty graphics protocol. The daemon's

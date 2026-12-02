@@ -10,7 +10,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/registry"
-	"github.com/ironpark/mako/internal/skills"
+	"github.com/ironpark/mako/internal/agent/skills"
 	"github.com/ironpark/mako/internal/sys/homefs"
 )
 

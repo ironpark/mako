@@ -4,9 +4,9 @@ import (
 	"context"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
-	"github.com/ironpark/mako/internal/agentspec"
-	"github.com/ironpark/mako/internal/usage"
+	"github.com/ironpark/mako/internal/agent/usage"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )

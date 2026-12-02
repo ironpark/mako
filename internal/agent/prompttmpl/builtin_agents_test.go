@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/prompttmpl"
 	"github.com/ironpark/mako/internal/agent/registry"
-	"github.com/ironpark/mako/internal/prompttmpl"
 )
 
 // Built-in maker templates (//template and //plugin) are offered to the agents

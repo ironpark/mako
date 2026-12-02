@@ -11,7 +11,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/ironpark/mako/internal/routines"
+	"github.com/ironpark/mako/internal/agent/routines"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 

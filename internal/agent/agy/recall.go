@@ -3,7 +3,7 @@ package agy
 import (
 	"strings"
 
-	"github.com/ironpark/mako/internal/detect"
+	"github.com/ironpark/mako/internal/agent/detect"
 )
 
 // agy shows full-screen and modal picker views over its prompt (such as

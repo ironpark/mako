@@ -9,7 +9,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/gostty"
 
-	"github.com/ironpark/mako/internal/kitty"
+	"github.com/ironpark/mako/internal/agent/kitty"
 )
 
 // withKeyFlags has the program push Kitty keyboard flags, and waits until

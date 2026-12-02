@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/prompttmpl"
+	"github.com/ironpark/mako/internal/agent/prompttmpl"
 )
 
 func TestPromptTmplTier1(t *testing.T) {

@@ -3,7 +3,7 @@ package claude
 import (
 	"slices"
 
-	"github.com/ironpark/mako/internal/detect"
+	"github.com/ironpark/mako/internal/agent/detect"
 )
 
 // ScreenRules read what Claude Code shows: its title's spinner while it

@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/ironpark/mako/internal/decision"
+	"github.com/ironpark/mako/internal/agent/decision"
 	"github.com/ironpark/mako/internal/plugin"
 )
 

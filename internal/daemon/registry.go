@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ironpark/mako/internal/session"
+	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"

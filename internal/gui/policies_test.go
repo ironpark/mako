@@ -11,8 +11,8 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/agent/policy"
 	"github.com/ironpark/mako/internal/daemon"
-	"github.com/ironpark/mako/internal/policy"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )

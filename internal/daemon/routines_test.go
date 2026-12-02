@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/agentspec"
-	"github.com/ironpark/mako/internal/routines"
+	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/routines"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )

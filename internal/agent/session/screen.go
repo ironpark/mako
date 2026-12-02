@@ -3,7 +3,7 @@ package session
 import (
 	"time"
 
-	"github.com/ironpark/mako/internal/detect"
+	"github.com/ironpark/mako/internal/agent/detect"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 

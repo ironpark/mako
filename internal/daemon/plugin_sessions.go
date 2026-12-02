@@ -6,8 +6,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/plugin"
-	"github.com/ironpark/mako/internal/transcript"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 

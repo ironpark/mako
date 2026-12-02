@@ -14,9 +14,9 @@ import (
 	"github.com/ironpark/ggui/widget"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/agent/routines"
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/client"
-	"github.com/ironpark/mako/internal/routines"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 

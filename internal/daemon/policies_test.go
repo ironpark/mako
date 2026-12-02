@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/policy"
+	"github.com/ironpark/mako/internal/agent/policy"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 

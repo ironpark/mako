@@ -45,7 +45,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	agentspec "github.com/ironpark/mako/internal/agentspec/spec"
+	agentspec "github.com/ironpark/mako/internal/agent/agentspec/spec"
 )
 
 // Type is the kind of value an argument takes.

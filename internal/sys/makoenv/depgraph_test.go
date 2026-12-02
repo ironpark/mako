@@ -32,7 +32,7 @@ func TestDependencyBoundaries(t *testing.T) {
 			},
 		},
 		{
-			target: "github.com/ironpark/mako/internal/agentspec/spec",
+			target: "github.com/ironpark/mako/internal/agent/agentspec/spec",
 			forbidden: []string{
 				"github.com/ironpark/mako/internal/",
 				"github.com/ironpark/gostty",
@@ -66,7 +66,7 @@ func TestDependencyBoundaries(t *testing.T) {
 				"github.com/ironpark/qngg",
 				"modernc.org/sqlite",
 				"github.com/ironpark/gostty",
-				"github.com/ironpark/mako/internal/transcript",
+				"github.com/ironpark/mako/internal/agent/transcript",
 				"github.com/ironpark/mako/internal/agent",
 				"github.com/ironpark/mako/internal/agent/registry",
 			},
@@ -189,8 +189,8 @@ func TestWireLayerBoundary(t *testing.T) {
 		wirePrefix     = "github.com/ironpark/mako/internal/wire/"
 	)
 	allowedExternalInternal := map[string]bool{
-		"github.com/ironpark/mako/internal/agentspec/spec": true,
-		"github.com/ironpark/mako/internal/mcp":            true,
+		"github.com/ironpark/mako/internal/agent/agentspec/spec": true,
+		"github.com/ironpark/mako/internal/mcp":                  true,
 	}
 	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 		pkg, depsStr, ok := strings.Cut(line, "|")
@@ -228,8 +228,8 @@ func TestMeshLayerBoundary(t *testing.T) {
 		sshRemotePkg   = "github.com/ironpark/mako/internal/mesh/sshremote"
 	)
 	allowedCoreSchema := map[string]bool{
-		"github.com/ironpark/mako/internal/agentspec/spec": true,
-		"github.com/ironpark/mako/internal/mcp":            true,
+		"github.com/ironpark/mako/internal/agent/agentspec/spec": true,
+		"github.com/ironpark/mako/internal/mcp":                  true,
 	}
 	forbiddenForSSHRemote := []string{
 		"github.com/ironpark/mako/internal/daemon",
@@ -259,6 +259,38 @@ func TestMeshLayerBoundary(t *testing.T) {
 				continue
 			}
 			t.Errorf("%s depends on out-of-layer internal package %q", pkg, dep)
+		}
+	}
+}
+
+// TestAgentLayerBoundary guarantees packages under internal/agent/... never
+// depend on app composition packages (daemon, gui, ahp), plugins, or P2P host.
+func TestAgentLayerBoundary(t *testing.T) {
+	t.Parallel()
+
+	out, err := exec.Command("go", "list", "-f", "{{.ImportPath}}|{{range .Deps}}{{.}} {{end}}", "github.com/ironpark/mako/internal/agent/...").CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list internal/agent/...: %v\n%s", err, out)
+	}
+	forbidden := []string{
+		"github.com/ironpark/mako/internal/daemon",
+		"github.com/ironpark/mako/internal/gui",
+		"github.com/ironpark/mako/internal/ahp",
+		"github.com/ironpark/mako/internal/app/",
+		"github.com/ironpark/mako/internal/plugin",
+		"github.com/ironpark/mako/internal/mesh/p2p",
+	}
+	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		pkg, depsStr, ok := strings.Cut(line, "|")
+		if !ok {
+			continue
+		}
+		for dep := range strings.FieldsSeq(depsStr) {
+			for _, bad := range forbidden {
+				if dep == bad || strings.HasPrefix(dep, bad+"/") || (strings.HasSuffix(bad, "/") && strings.HasPrefix(dep, bad)) {
+					t.Errorf("%s depends on forbidden package %q", pkg, dep)
+				}
+			}
 		}
 	}
 }

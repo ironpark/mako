@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/agentspec"
-	"github.com/ironpark/mako/internal/decision"
+	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/decision"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/sys/keychain"
 	"github.com/ironpark/mako/internal/wire/config"

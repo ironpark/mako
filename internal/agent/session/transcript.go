@@ -3,7 +3,7 @@ package session
 import (
 	"time"
 
-	"github.com/ironpark/mako/internal/transcript"
+	"github.com/ironpark/mako/internal/agent/transcript"
 )
 
 // TranscriptEnv returns only the paths needed to find this process's native

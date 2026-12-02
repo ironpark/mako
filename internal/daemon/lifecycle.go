@@ -7,11 +7,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ironpark/mako/internal/agentspec"
+	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/lifecycle"
+	"github.com/ironpark/mako/internal/agent/repotrust"
+	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/gitops"
-	"github.com/ironpark/mako/internal/lifecycle"
-	"github.com/ironpark/mako/internal/repotrust"
-	"github.com/ironpark/mako/internal/session"
 )
 
 // A session's lifecycle hooks (internal/lifecycle) run in the background,
