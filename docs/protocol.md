@@ -1469,8 +1469,8 @@ the file, and one that fails to start on its own mesh keeps it.
 
 **OS network transitions and socket binding.** Desktop daemons monitor OS
 interface, address, and route transitions (macOS `NWPathMonitor`, Linux
-`NETLINK_ROUTE`, Windows `NotifyIpInterfaceChange` and
-`NotifyUnicastIpAddressChange`), debounce bursts, atomically re-sign and
+`NETLINK_ROUTE`, Windows `NotifyIpInterfaceChange`,
+`NotifyUnicastIpAddressChange`, and `NotifyRouteChange2`), debounce bursts, atomically re-sign and
 republish `"lan"` `RouterInfo` via `UpdateAdvertisedAddrs("lan", ...)`, call
 `NotifyNetworkChange` across active networks to reset stale sessions and
 re-evaluate `device-mesh` routes, and re-register mDNS advertisement and

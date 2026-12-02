@@ -102,7 +102,7 @@ func TestDebouncedTriggerStopBlocksInFlightAndSurvivesPanic(t *testing.T) {
 		t.Fatal("Stop did not unblock after callback finished")
 	}
 
-	// Panic inside callback must still clear running and wake Stop waiters.
+	// Direct fire() panic must still clear running and wake Stop waiters.
 	dp := newDebouncedTrigger(5*time.Millisecond, func() {
 		panic("boom")
 	})
@@ -115,6 +115,21 @@ func TestDebouncedTriggerStopBlocksInFlightAndSurvivesPanic(t *testing.T) {
 		dp.fire(gen)
 	}()
 	dp.Stop()
+
+	// Continuous triggers shorter than delay must still flush within maxWait.
+	var boundedFired atomic.Int32
+	bounded := newDebouncedTriggerWithMax(80*time.Millisecond, 120*time.Millisecond, func() {
+		boundedFired.Add(1)
+	})
+	defer bounded.Stop()
+	deadline := time.Now().Add(400 * time.Millisecond)
+	for boundedFired.Load() == 0 && time.Now().Before(deadline) {
+		bounded.Trigger()
+		time.Sleep(25 * time.Millisecond)
+	}
+	if boundedFired.Load() == 0 {
+		t.Fatal("debouncer starved under continuous triggers without honoring maxWait")
+	}
 }
 
 func TestStartOSNetWatcherLifecycle(t *testing.T) {
@@ -364,19 +379,26 @@ func TestRefreshLANAddrsUpdatesRouterInfoAndNotifiesCallback(t *testing.T) {
 		t.Fatalf("ListenAddrs: %v", err)
 	}
 
-	// Enable dynamic LAN and snapshot tracking against our fake selectors.
-	h.lanDynamic = true
+	// Enable dynamic LAN and snapshot tracking against our fake selectors under lanRefreshMu.
 	h.lanRefreshMu.Lock()
+	h.lanDynamic = true
 	h.lanLastPrimary = curLAN
 	h.lanLastTailscale = curTS
 	h.lastNetSnap = curSnap
 	h.netSnapInit = true
 	h.lanRefreshMu.Unlock()
 
-	// Unchanged periodic tick must not trigger callbacks.
+	// Unchanged periodic tick and unchanged OS watcher tick must not trigger callbacks.
 	h.refreshLANAddrs(false)
 	if got := lanChanges.Load(); got != 0 {
 		t.Fatalf("lanChanges on unchanged periodic tick = %d, want 0", got)
+	}
+	h.refreshLANAddrs(true)
+	if got := lanChanges.Load(); got != 0 {
+		t.Fatalf("lanChanges on unchanged OS watcher tick = %d, want 0", got)
+	}
+	if got := netChanges.Load(); got != 0 {
+		t.Fatalf("netChanges on unchanged OS watcher tick = %d, want 0", got)
 	}
 
 	// Changing OS interface snapshot fires both OnLANChange and OnNetworkChange.

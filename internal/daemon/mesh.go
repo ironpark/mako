@@ -212,7 +212,11 @@ func (d *Daemon) relinkDisconnected() {
 	}
 	d.mu.Lock()
 	for _, try := range d.linking {
+		try.fails = 0
 		try.next = time.Time{}
+		if try.busy {
+			try.relink = true
+		}
 	}
 	if d.staticWake != nil {
 		close(d.staticWake)
@@ -353,10 +357,11 @@ const (
 
 // linkTry is how the link to a peer not linked is being made.
 type linkTry struct {
-	busy  bool      // a try is under way
-	fails int       // how many tries failed in a row
-	next  time.Time // when the next may begin
-	err   string    // why the last failed
+	busy   bool      // a try is under way
+	relink bool      // a network transition asked for a fresh retry once busy ends
+	fails  int       // how many tries failed in a row
+	next   time.Time // when the next may begin
+	err    string    // why the last failed
 }
 
 // relinkWait is how long a link that failed fails times in a row waits.
@@ -399,10 +404,17 @@ func (d *Daemon) link(node *protocol.Node) {
 		err := h.Ensure(ctx, id, node.GetMultiaddrs())
 		d.mu.Lock()
 		try.busy = false
+		retryNow := false
 		if err == nil {
 			if d.linking[id] == try {
 				delete(d.linking, id)
 			}
+		} else if try.relink {
+			try.relink = false
+			try.fails = 0
+			try.err = err.Error()
+			try.next = time.Time{}
+			retryNow = true
 		} else {
 			try.fails++
 			try.err = err.Error()
@@ -411,6 +423,9 @@ func (d *Daemon) link(node *protocol.Node) {
 		}
 		d.mu.Unlock()
 		d.changes.fire(true, false)
+		if retryNow {
+			d.link(node)
+		}
 	}()
 }
 

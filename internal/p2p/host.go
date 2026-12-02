@@ -1345,7 +1345,41 @@ func networkSnapshot() string {
 		entries = append(entries, iface.Name+"="+strings.Join(ips, ","))
 	}
 	slices.Sort(entries)
+	if len(entries) == 0 {
+		return ""
+	}
+	if egress := defaultRouteEgressSnapshot(); egress != "" {
+		entries = append(entries, egress)
+	}
 	return strings.Join(entries, ";")
+}
+
+// defaultRouteEgressSnapshot queries the OS routing table via zero-packet UDP
+// connect() calls to documentation addresses so default-gateway or route-metric
+// switches between active NICs (with unchanged interface IPs) update the snapshot.
+func defaultRouteEgressSnapshot() string {
+	var parts []string
+	if c, err := net.Dial("udp4", "192.0.2.1:80"); err == nil {
+		if ua, ok := c.LocalAddr().(*net.UDPAddr); ok {
+			if ip, ok := netip.AddrFromSlice(ua.IP); ok {
+				ip = ip.Unmap()
+				if ip.Is4() && !ip.IsLoopback() && !ip.IsUnspecified() {
+					parts = append(parts, "egress4="+ip.String())
+				}
+			}
+		}
+		_ = c.Close()
+	}
+	if c, err := net.Dial("udp6", "[2001:db8::1]:80"); err == nil {
+		if ua, ok := c.LocalAddr().(*net.UDPAddr); ok {
+			if ip, ok := netip.AddrFromSlice(ua.IP); ok && ip.Is6() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !ip.IsUnspecified() {
+				prefix := netip.PrefixFrom(ip, 64).Masked()
+				parts = append(parts, "egress6="+prefix.String())
+			}
+		}
+		_ = c.Close()
+	}
+	return strings.Join(parts, ";")
 }
 
 func isLoopbackHost(host string) bool {
@@ -1591,7 +1625,7 @@ func (h *Host) refreshLANAddrs(fromOSWatcher bool) {
 		h.lanRefreshMu.Unlock()
 		return
 	}
-	if fromOSWatcher && !osNetWatchFiltersNoise && !lanChanged && !snapChanged {
+	if fromOSWatcher && !lanChanged && !snapChanged {
 		h.lanRefreshMu.Unlock()
 		return
 	}
@@ -1604,6 +1638,7 @@ func (h *Host) refreshLANAddrs(fromOSWatcher bool) {
 
 	updCtx, cancel := context.WithTimeout(h.hostCtx(), 5*time.Second)
 
+	lanUpdateFailed := false
 	if h.lanDynamic && lanChanged {
 		if hasLAN {
 			lanIP, tsIP := primary, ts
@@ -1634,15 +1669,27 @@ func (h *Host) refreshLANAddrs(fromOSWatcher bool) {
 			if len(lanAddrs) > 0 {
 				if err := router.UpdateAdvertisedAddrs(updCtx, lanNetworkName, lanAddrs); err != nil {
 					h.log.Debug("refresh LAN advertised addresses failed", "err", err)
+					lanUpdateFailed = true
 				} else {
 					// Commit only after UpdateAdvertisedAddrs succeeds so transient
 					// failures are retried on the next watcher or periodic scan.
 					h.lanLastPrimary, h.lanLastTailscale = primary, ts
 				}
+			} else {
+				lanUpdateFailed = true
 			}
 		} else {
 			h.lanLastPrimary, h.lanLastTailscale = primary, ts
 		}
+	}
+
+	// If periodic LAN address publishing failed without any underlying OS
+	// snapshot transition, keep lanLast* uncommitted for retry on the next tick
+	// without tearing down all active overlay connections every 10 seconds.
+	if lanUpdateFailed && !fromOSWatcher && !snapChanged && !wentOffline && !recoveredOnline && !lanLost && !lanGained {
+		cancel()
+		h.lanRefreshMu.Unlock()
+		return
 	}
 
 	if fromOSWatcher || h.netSnapInit {
@@ -1675,7 +1722,7 @@ func (h *Host) refreshLANAddrs(fromOSWatcher bool) {
 		}); err != nil {
 			h.log.Debug("notify LAN down failed", "err", err)
 		}
-		if nonLAN := h.nonLANNetworkNames(); len(nonLAN) > 0 && (snapChanged || osNetWatchFiltersNoise) {
+		if nonLAN := h.nonLANNetworkNames(); len(nonLAN) > 0 && snapChanged {
 			if err := h.NotifyNetworkChange(updCtx, NetworkChange{
 				Kind:             NetworkChangeTopology,
 				Networks:         nonLAN,
@@ -1693,7 +1740,7 @@ func (h *Host) refreshLANAddrs(fromOSWatcher bool) {
 		}); err != nil {
 			h.log.Debug("notify LAN up failed", "err", err)
 		}
-		if nonLAN := h.nonLANNetworkNames(); len(nonLAN) > 0 && (snapChanged || osNetWatchFiltersNoise) {
+		if nonLAN := h.nonLANNetworkNames(); len(nonLAN) > 0 && snapChanged {
 			if err := h.NotifyNetworkChange(updCtx, NetworkChange{
 				Kind:             NetworkChangeTopology,
 				Networks:         nonLAN,
@@ -1753,7 +1800,7 @@ func (h *Host) watch() {
 			h.Reconsider()
 		}
 		lanTicks++
-		if h.lanDynamic && lanTicks%5 == 0 {
+		if lanTicks%5 == 0 {
 			h.refreshLANAddrs(false)
 		}
 		if lanTicks%15 == 0 {

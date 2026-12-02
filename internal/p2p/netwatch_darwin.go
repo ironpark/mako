@@ -13,10 +13,6 @@ import (
 	"github.com/ebitengine/purego/objc"
 )
 
-// osNetWatchFiltersNoise is true on macOS because NWPathMonitor delivers
-// coalesced OS network path transitions rather than raw interface chatter.
-const osNetWatchFiltersNoise = true
-
 type darwinNWAPI struct {
 	once                   sync.Once
 	err                    error

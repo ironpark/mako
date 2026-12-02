@@ -11,11 +11,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// osNetWatchFiltersNoise is false on Windows because iphlpapi interface/address
-// callbacks can fire for virtual adapters or metadata updates; Host compares an
-// interface snapshot before resetting sessions.
-const osNetWatchFiltersNoise = false
-
 // mibInitialNotification matches Windows MIB_NOTIFICATION_TYPE.MibInitialNotification.
 const mibInitialNotification = 3
 
@@ -23,6 +18,7 @@ var (
 	modIPHlpAPI                 = windows.NewLazySystemDLL("iphlpapi.dll")
 	procNotifyIpInterfaceChange = modIPHlpAPI.NewProc("NotifyIpInterfaceChange")
 	procNotifyUnicastIpAddrChg  = modIPHlpAPI.NewProc("NotifyUnicastIpAddressChange")
+	procNotifyRouteChange2      = modIPHlpAPI.NewProc("NotifyRouteChange2")
 	procCancelMibChangeNotify2  = modIPHlpAPI.NewProc("CancelMibChangeNotify2")
 
 	winNetWatchOnce      sync.Once
@@ -104,9 +100,26 @@ func watchOSNetworkChanges(log *slog.Logger, onChange func()) (func(), bool) {
 		}
 	}
 
+	var routeHandle windows.Handle
+	if procNotifyRouteChange2.Find() == nil {
+		r3, _, _ := procNotifyRouteChange2.Call(
+			windows.AF_UNSPEC,
+			winNetWatchCallback,
+			token,
+			0, // initialNotification = FALSE
+			uintptr(unsafe.Pointer(&routeHandle)),
+		)
+		if r3 != 0 {
+			routeHandle = 0
+		}
+	}
+
 	var stopOnce sync.Once
 	stop := func() {
 		stopOnce.Do(func() {
+			if routeHandle != 0 {
+				_, _, _ = procCancelMibChangeNotify2.Call(uintptr(routeHandle))
+			}
 			if unicastHandle != 0 {
 				_, _, _ = procCancelMibChangeNotify2.Call(uintptr(unicastHandle))
 			}

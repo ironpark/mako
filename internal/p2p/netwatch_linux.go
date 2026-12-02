@@ -12,11 +12,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// osNetWatchFiltersNoise is false on Linux because netlink delivers raw link,
-// address, and route chatter (for example container veth or IPv6 RA updates);
-// Host.refreshLANAddrs compares an interface snapshot before resetting sessions.
-const osNetWatchFiltersNoise = false
-
 const netlinkRouteGroups = unix.RTMGRP_LINK |
 	unix.RTMGRP_IPV4_IFADDR |
 	unix.RTMGRP_IPV6_IFADDR |
