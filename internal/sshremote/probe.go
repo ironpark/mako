@@ -21,6 +21,11 @@ const (
 	FeatureSSH       = "ssh"
 	FeatureSSHDaemon = "ssh:daemon"
 	FeatureSSHDirect = "ssh:direct"
+	// FeatureSSHDaemonOutdated marks a host whose running makod is older
+	// than the makod installed there, or than this build's protocol: it
+	// was installed or upgraded while the old one kept running. As
+	// FeatureSSHDaemonOutdated+"="+version, it names the installed version.
+	FeatureSSHDaemonOutdated = "ssh:daemon-outdated"
 )
 
 // ProbeResult describes a remote SSH host discovered during connection probe.
