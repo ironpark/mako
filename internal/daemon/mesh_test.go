@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/binary"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net"
@@ -1105,4 +1106,236 @@ func TestTrustDemotionCancelsAndBlocksStalePrivateState(t *testing.T) {
 			t.Fatal("sendStatePayload delivered private state after live trust revocation")
 		}
 	})
+}
+
+// A dedicated mesh that cannot be read keeps the daemon off IVNP: it does
+// not start on the public overlays an exclusive mesh is there to keep it
+// off.
+func TestAnUnreadableMeshKeepsTheDaemonOffIVNP(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.Default()
+	cfg.SSHKey = ""
+	cfg.P2P.Listen = "127.0.0.1:0"
+	cfg.P2P.Mesh = config.Mesh{NetID: 42, Exclusive: true, Floodfills: []string{"neither-a-file-nor-base64"}}
+	d := New(cfg, slog.New(slog.DiscardHandler))
+	if err := d.startP2P(t.Context(), dir); err == nil {
+		d.p2p.Close()
+		t.Fatal("startP2P started with a floodfill it cannot read")
+	}
+	if d.p2p != nil {
+		t.Fatal("startP2P left a host behind")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "ivnp")); !os.IsNotExist(err) {
+		t.Fatalf("startP2P got as far as the router's state: %v", err)
+	}
+}
+
+// A daemon off IVNP is on no mesh: it takes away a mesh-router.json left
+// from one, so that no one is handed a router gone.
+func TestADaemonOffIVNPRemovesItsMeshRouterFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, config.MeshRouterFile)
+	if err := os.WriteFile(path, []byte(`{"net_id": 42}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.SSHKey = ""
+	cfg.P2P.Disabled = true
+	d := New(cfg, slog.New(slog.DiscardHandler))
+	d.dir = dir
+	d.hookBinary = ""
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	runDone := make(chan error, 1)
+	go func() { runDone <- d.Run(ctx) }()
+	select {
+	case <-d.Ready():
+	case err := <-runDone:
+		t.Fatalf("Daemon.Run exited early: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("%s outlived a daemon off IVNP: %v", config.MeshRouterFile, err)
+	}
+	cancel()
+	<-runDone
+}
+
+// A daemon removes its mesh-router.json when its configuration leaves the
+// mesh or IVNP, or moves to another mesh: one that fails to start on its
+// own mesh keeps it for when it is back, and one that fails to start on a
+// new mesh does not leave the old mesh's record to be handed out as the
+// new one's.
+func TestMeshRecordStale(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, config.MeshRouterFile), []byte(`{"net_id": 42, "router_hash": "h"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		p2p   config.P2P
+		stale bool
+	}{
+		{"same mesh", config.P2P{Mesh: config.Mesh{NetID: 42}}, false},
+		{"another mesh", config.P2P{Mesh: config.Mesh{NetID: 43}}, true},
+		{"mesh off", config.P2P{}, true},
+		{"p2p off", config.P2P{Disabled: true, Mesh: config.Mesh{NetID: 42}}, true},
+		{"net_id no mesh's", config.P2P{Mesh: config.Mesh{NetID: -42}}, false},
+		{"net_id past 255", config.P2P{Mesh: config.Mesh{NetID: 300}}, false},
+		{"net_id reserved", config.P2P{Mesh: config.Mesh{NetID: 105}}, false},
+	} {
+		if got := meshRecordStale(tc.p2p, dir); got != tc.stale {
+			t.Errorf("%s: stale %v, want %v", tc.name, got, tc.stale)
+		}
+	}
+	if meshRecordStale(config.P2P{Mesh: config.Mesh{NetID: 42}}, t.TempDir()) {
+		t.Error("no record is stale")
+	}
+}
+
+// A mesh whose router fails to start, as on a damaged key, does not take
+// lan and the public overlays with it unless the mesh is exclusive.
+func TestAMeshRouterThatFailsLeavesTheRestUp(t *testing.T) {
+	for _, exclusive := range []bool{false, true} {
+		dir := t.TempDir()
+		keys := filepath.Join(dir, "ivnp", config.Mesh{NetID: 42}.NetworkName())
+		if err := os.MkdirAll(keys, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(keys, "router.keys"), []byte("damaged"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg := config.Default()
+		cfg.SSHKey = ""
+		cfg.P2P.Listen = "127.0.0.1:0"
+		off := false
+		cfg.P2P.LAN, cfg.P2P.I2PFallback = &off, &off
+		cfg.P2P.Mesh = config.Mesh{NetID: 42, Exclusive: exclusive}
+		d := New(cfg, slog.New(slog.DiscardHandler))
+		err := d.startP2P(t.Context(), dir)
+		if exclusive {
+			if err == nil {
+				d.p2p.Close()
+				t.Fatal("an exclusive mesh whose router fails started IVNP")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("a mesh whose router fails took IVNP down: %v", err)
+		}
+		if _, _, err := d.p2p.MeshRouterInfo(); err == nil {
+			t.Error("the host started on the mesh it failed on")
+		}
+		d.p2p.Close()
+	}
+}
+
+// A mesh beside the public overlays that cannot be read leaves IVNP to
+// start without it.
+func TestAnUnreadableMeshBesideThePublicOverlays(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.Default()
+	cfg.SSHKey = ""
+	cfg.P2P.Listen = "127.0.0.1:0"
+	off := false
+	cfg.P2P.LAN, cfg.P2P.I2PFallback = &off, &off
+	cfg.P2P.Mesh = config.Mesh{NetID: 42, Floodfills: []string{"neither-a-file-nor-base64"}}
+	d := New(cfg, slog.New(slog.DiscardHandler))
+	if err := d.startP2P(t.Context(), dir); err != nil {
+		t.Fatalf("a mesh beside the public overlays took IVNP down: %v", err)
+	}
+	defer d.p2p.Close()
+	if _, _, err := d.p2p.MeshRouterInfo(); err == nil {
+		t.Error("the host started on a mesh it could not read")
+	}
+}
+
+// A save of the decision settings writes back the mesh config.json holds:
+// one left there is not brought back from the running daemon, and one
+// written in two p2p blocks stays written twice.
+func TestSetDecisionConfigKeepsTheMeshOnDisk(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	running := &config.Config{NodeID: "n1", P2P: config.P2P{Mesh: config.Mesh{NetID: 42, Exclusive: true}}}
+	for _, tc := range []struct {
+		disk  string
+		check func(config.Mesh) bool
+	}{
+		{`{"node_id":"n1","p2p":{"listen":"0.0.0.0:4243"}}`, func(m config.Mesh) bool { return !m.Enabled() }},
+		{`{"node_id":"n1"}`, func(m config.Mesh) bool { return !m.Enabled() }},
+		{`{"node_id":"n1","p2p":{"mesh":{"net_id":42,"exclusive":true}},"P2P":{"mesh":{"net_id":43}}}`,
+			func(m config.Mesh) bool { return m.DecodeError() != nil && m.ExclusiveEffective() }},
+	} {
+		if err := os.WriteFile(path, []byte(tc.disk), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		d := New(running, nil)
+		d.FollowAgents(path)
+		if err := d.setDecisionConfig(config.Decision{Provider: "openai", Model: "gpt-5"}); err != nil {
+			t.Fatal(err)
+		}
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got config.Config
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatal(err)
+		}
+		if !tc.check(got.P2P.Mesh) {
+			t.Errorf("%s written back as\n%s", tc.disk, body)
+		}
+	}
+}
+
+// A mesh that did not read, its net_id written once as a whole number, has
+// left the mesh of a record of another: the record goes. One whose net_id is
+// written twice, or not as a number, keeps it.
+func TestMeshRecordStaleBesideAMeshThatDoesNotRead(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, config.MeshRouterFile), []byte(`{"net_id": 42, "router_hash": "h"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for body, stale := range map[string]bool{
+		`{"mesh": {"net_id": 43, "floodfills": "/srv/ff.json"}}`:               true,
+		`{"mesh": {"net_id": 42, "floodfills": "/srv/ff.json"}}`:               false,
+		`{"mesh": {"net_id": 43, "NET_ID": 44, "floodfills": "/srv/ff.json"}}`: false,
+		`{"mesh": {"net_id": "43", "floodfills": "/srv/ff.json"}}`:             false,
+		`{"mesh": {"net_id": 43}, "Mesh": {"net_id": 43}}`:                     false,
+	} {
+		var p config.P2P
+		if err := json.Unmarshal([]byte(body), &p); err != nil {
+			t.Fatal(err)
+		}
+		if p.Mesh.DecodeError() == nil {
+			t.Fatalf("%s read", body)
+		}
+		if got := meshRecordStale(p, dir); got != stale {
+			t.Errorf("%s: stale %v, want %v", body, got, stale)
+		}
+	}
+}
+
+// A save of the decision settings writes back the p2p config.json holds:
+// IVNP turned on there, disabled left out, is not turned off again from the
+// daemon's, read when it was off.
+func TestSetDecisionConfigKeepsTheP2POnDisk(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"node_id":"n1","p2p":{"mesh":{"net_id":42,"exclusive":true}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := New(&config.Config{NodeID: "n1", P2P: config.P2P{Disabled: true}}, nil)
+	d.FollowAgents(path)
+	if err := d.setDecisionConfig(config.Decision{Provider: "openai", Model: "gpt-5"}); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got config.Config
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.P2P.Disabled || got.P2P.Mesh.NetID != 42 {
+		t.Fatalf("written back as\n%s", body)
+	}
 }

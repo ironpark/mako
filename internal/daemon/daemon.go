@@ -389,6 +389,12 @@ func (d *Daemon) Run(ctx context.Context) error {
 			defer d.p2p.Close()
 		}
 	}
+	if !d.lanOnly && meshRecordStale(cfg.P2P, dir) {
+		// A mesh-router.json left from a mesh would hand out a router gone.
+		if err := config.RemoveMeshRouterFile(dir); err != nil {
+			d.log.Warn("could not remove the mesh RouterInfo of a mesh left", "err", err)
+		}
+	}
 	d.ssh.start(ctx, run, cfg.SSHHosts)
 	defer d.ssh.close()
 	d.log.Info("daemon listening", "socket", socket, "node", cfg.NodeID, "name", cfg.Name)
