@@ -508,12 +508,41 @@ func TestComposerCmdDeleteLine(t *testing.T) {
 		id, l := m.newLaunch(newSession{Agent: "claude", Project: "/tmp"})
 		prompt := l.Form.Field(func(f *newSession) *string { return &f.Prompt })
 		p := ggui.ProbeBuilder(func() ggui.Widget { return launchBox(m, id, l) }, ggui.Sz(600, 480))
+		defer p.Close()
 		focusField(t, p, T("First prompt"))
 
 		p.Text("start a session message")
 		p.Type(ggui.Mods{Meta: true}, ggui.KeyBackspace)
 		if got := ggui.Peek(prompt); got != "" {
 			t.Fatalf("after launch Cmd+Delete: got %q, want empty", got)
+		}
+	})
+
+	t.Run("soft-wrapped visual line", func(t *testing.T) {
+		m := newModel(config.Default(), "")
+		m.Attached.Set([]string{"s"})
+		m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+		st := m.chatState("s")
+		p := ggui.ProbeBuilder(func() ggui.Widget { return composer(m, "s", st) }, ggui.Sz(280, 400))
+		defer p.Close()
+		focusField(t, p, T("Message"))
+
+		long := strings.Repeat("word ", 40)
+		p.Text(long)
+		p.Type(ggui.Mods{Meta: true}, ggui.KeyBackspace)
+		afterBack := m.composerDraft("s")
+		if afterBack == "" || afterBack == long || !strings.HasPrefix(long, afterBack) {
+			t.Fatalf("soft-wrapped Cmd+Backspace should delete only the trailing visual line: got len=%d (%q), full len=%d", len(afterBack), afterBack, len(long))
+		}
+
+		// Move caret to column 0 and verify Cmd+Fn+Backspace deletes only the first visual line.
+		for range len(afterBack) {
+			p.Type(ggui.Mods{}, ggui.KeyArrowLeft)
+		}
+		p.Type(ggui.Mods{Meta: true}, ggui.KeyDelete)
+		afterFwd := m.composerDraft("s")
+		if afterFwd == "" || afterFwd == afterBack || !strings.HasSuffix(afterBack, afterFwd) {
+			t.Fatalf("soft-wrapped Cmd+Fn+Backspace should delete only the leading visual line: got len=%d (%q), prev len=%d", len(afterFwd), afterFwd, len(afterBack))
 		}
 	})
 }
