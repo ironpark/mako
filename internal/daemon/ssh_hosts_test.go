@@ -12,6 +12,7 @@ import (
 
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/config"
+	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/sshremote"
 	"github.com/ironpark/mako/internal/transport"
@@ -954,5 +955,64 @@ func TestSSHHostListsOnlyItsOwnSessionsOnce(t *testing.T) {
 	}
 	if want := []string{"on-macbook@" + self, "on-studio@" + studio, "child-on-studio@" + sshNode, "older-daemon@" + sshNode}; !slices.Equal(got, want) {
 		t.Fatalf("appendUnlisted = %v, want %v", got, want)
+	}
+}
+
+// The mako-git plugin reads and changes a repository on a host reached over
+// plain SSH (direct mode), which has no daemon to forward its calls to: they
+// run over the host's SSH connection, as the front-end's Git requests do.
+func TestPluginGitHostServesDirectSSHHost(t *testing.T) {
+	installFakeSSH(t, "")
+	repo, runGit := initTestGitRepo(t)
+	if err := os.WriteFile(filepath.Join(repo, "new.txt"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := config.Default()
+	cfg.NodeID = "local-node"
+	cfg.Name = "laptop"
+	cfg.P2P.Disabled = true
+	cfg.SSHHosts = []config.SSHHost{{ID: "gpu1", Name: "GPU Box", Host: "gpu.local", Mode: config.SSHModeDirect}}
+	d := New(cfg, nil)
+	d.dir = t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- d.Run(ctx) }()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	<-d.Ready()
+	cli, err := client.Dial(ctx, d.Socket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cli.Close()
+	nodeID := "ssh:gpu1"
+	waitForSSHNode(t, cli, nodeID, protocol.LinkUp)
+
+	gh := d.pluginGitHost()
+	target := plugin.GitTarget{Node: nodeID, Path: repo}
+	st, err := gh.Status(ctx, target, "")
+	if err != nil {
+		t.Fatalf("Status on a direct SSH host: %v", err)
+	}
+	if st.GetBranch() != "main" || len(st.GetFiles()) != 1 {
+		t.Fatalf("Status = branch %q, files %v; want main and new.txt", st.GetBranch(), st.GetFiles())
+	}
+	hist, err := gh.Log(ctx, target, 5, "")
+	if err != nil || len(hist.GetCommits()) != 1 {
+		t.Fatalf("Log on a direct SSH host = (%v, %v)", hist.GetCommits(), err)
+	}
+	head := runGit(repo, "rev-parse", "HEAD")
+	info, err := gh.Show(ctx, target, head)
+	if err != nil || info.GetCommit().GetSubject() != "initial commit" {
+		t.Fatalf("Show on a direct SSH host = (%+v, %v)", info, err)
+	}
+	if _, err := gh.Run(ctx, target, &protocol.GitRun{Op: protocol.GitOpCommit, Message: "add new", Paths: []string{"new.txt"}}, false); err != nil {
+		t.Fatalf("Run(commit) on a direct SSH host: %v", err)
+	}
+	if subject := runGit(repo, "log", "-1", "--format=%s"); subject != "add new" {
+		t.Fatalf("newest commit after Run = %q, want %q", subject, "add new")
 	}
 }
