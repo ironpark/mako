@@ -227,6 +227,9 @@ type P2P struct {
 	// Relays is a legacy libp2p setting retained only so startup can warn and
 	// ignore it cleanly once on load.
 	Relays []string `json:"relays,omitempty"`
+	// Mesh joins a self-hosted dedicated IVNP network; off unless its
+	// net_id is set.
+	Mesh Mesh `json:"mesh,omitzero"`
 }
 
 // DefaultP2PPort is the default LAN port the daemon listens on for IVNP.
