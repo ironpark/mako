@@ -18,7 +18,7 @@ func TestDependencyBoundaries(t *testing.T) {
 		forbidden []string
 	}{
 		{
-			target: "github.com/ironpark/mako/internal/makoenv",
+			target: "github.com/ironpark/mako/internal/sys/makoenv",
 			forbidden: []string{
 				"github.com/ironpark/mako/internal/",
 				"github.com/ironpark/mako/pkg/",
@@ -143,5 +143,32 @@ func TestDependencyBoundaries(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestSysLayerBoundary guarantees every package under internal/sys/... remains
+// a pure L0 foundation package: it may import only stdlib, external/pkg
+// libraries, or sibling internal/sys/... packages, never higher internal/ layers.
+func TestSysLayerBoundary(t *testing.T) {
+	t.Parallel()
+
+	out, err := exec.Command("go", "list", "-f", "{{.ImportPath}}|{{range .Deps}}{{.}} {{end}}", "github.com/ironpark/mako/internal/sys/...").CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list internal/sys/...: %v\n%s", err, out)
+	}
+	const (
+		internalPrefix = "github.com/ironpark/mako/internal/"
+		sysPrefix      = "github.com/ironpark/mako/internal/sys/"
+	)
+	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		pkg, depsStr, ok := strings.Cut(line, "|")
+		if !ok {
+			continue
+		}
+		for dep := range strings.FieldsSeq(depsStr) {
+			if strings.HasPrefix(dep, internalPrefix) && !strings.HasPrefix(dep, sysPrefix) {
+				t.Errorf("%s depends on out-of-layer internal package %q", pkg, dep)
+			}
+		}
 	}
 }

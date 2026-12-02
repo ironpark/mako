@@ -33,7 +33,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/ironpark/mako/internal/repotrust"
-	"github.com/ironpark/mako/internal/safeexec"
+	"github.com/ironpark/mako/internal/sys/safeexec"
 )
 
 // The events a hook runs on.

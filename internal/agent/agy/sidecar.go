@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/homefs"
-	"github.com/ironpark/mako/internal/safeexec"
+	"github.com/ironpark/mako/internal/sys/homefs"
+	"github.com/ironpark/mako/internal/sys/safeexec"
 )
 
 const deliverTimeout = 10 * time.Second

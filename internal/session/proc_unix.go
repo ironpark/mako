@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/creack/pty"
-	"github.com/ironpark/mako/internal/safeexec"
+	"github.com/ironpark/mako/internal/sys/safeexec"
 	"golang.org/x/sys/unix"
 )
 

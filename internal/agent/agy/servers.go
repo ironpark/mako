@@ -8,7 +8,7 @@ import (
 	"sync"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/homefs"
+	"github.com/ironpark/mako/internal/sys/homefs"
 )
 
 // agy reads MCP servers from its global mcp_config.json, not from a CLI flag.

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/keychain"
+	"github.com/ironpark/mako/internal/sys/keychain"
 )
 
 func TestIsRefMatchesWholeValuesOnly(t *testing.T) {

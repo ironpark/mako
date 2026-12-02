@@ -21,7 +21,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/ironpark/mako/internal/repotrust"
-	"github.com/ironpark/mako/internal/safeexec"
+	"github.com/ironpark/mako/internal/sys/safeexec"
 )
 
 const (

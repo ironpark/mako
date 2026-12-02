@@ -19,7 +19,7 @@ import (
 	"github.com/ironpark/mako/internal/plugin/builtin"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/repotrust"
-	"github.com/ironpark/mako/internal/sandbox"
+	"github.com/ironpark/mako/internal/sys/sandbox"
 )
 
 // A plugin's message is headed as the plugin's, never a session's, the

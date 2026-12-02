@@ -15,7 +15,7 @@ import (
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/mcp"
-	"github.com/ironpark/mako/internal/secretref"
+	"github.com/ironpark/mako/internal/sys/secretref"
 )
 
 // syncSecretConsumers has cfg's consumers of references read as a peer's

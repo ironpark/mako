@@ -21,7 +21,7 @@ import (
 	"github.com/ironpark/mako/internal/mcp"
 	mcpresolver "github.com/ironpark/mako/internal/mcp/resolver"
 	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/secretref"
+	"github.com/ironpark/mako/internal/sys/secretref"
 )
 
 // External secret references (docs/secrets-plan.md, part 2): an agent's,

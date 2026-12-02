@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ironpark/mako/internal/safeexec"
+	"github.com/ironpark/mako/internal/sys/safeexec"
 )
 
 const claudeKeychainTimeout = 2 * time.Second

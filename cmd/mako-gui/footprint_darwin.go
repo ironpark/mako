@@ -8,7 +8,7 @@ import (
 	"unsafe"
 
 	"github.com/ebitengine/purego"
-	"github.com/ironpark/mako/internal/safeexec"
+	"github.com/ironpark/mako/internal/sys/safeexec"
 )
 
 // procPIDRusage is libproc's proc_pid_rusage, nil when it cannot be found.

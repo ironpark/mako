@@ -25,7 +25,7 @@ import (
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/layoutdoc"
 	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/secretseal"
+	"github.com/ironpark/mako/internal/sys/secretseal"
 )
 
 // writeGradient writes a diagonal gradient from a to b as a PNG, a

@@ -13,8 +13,8 @@ import (
 
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/pathscope"
 	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/pkg/fsutil"
 )
 

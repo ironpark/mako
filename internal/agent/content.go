@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/textutil"
+	"github.com/ironpark/mako/internal/sys/textutil"
 )
 
 // The shapes of messages agents log: what a driver's decoder makes into the

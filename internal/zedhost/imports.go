@@ -15,7 +15,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/ironpark/mako/internal/safeexec"
+	"github.com/ironpark/mako/internal/sys/safeexec"
 	wasmtime "github.com/ironpark/wasmtime-pure-go"
 )
 

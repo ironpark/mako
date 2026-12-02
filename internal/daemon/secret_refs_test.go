@@ -16,12 +16,12 @@ import (
 
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/keychain"
 	"github.com/ironpark/mako/internal/mcp"
 	mcpresolver "github.com/ironpark/mako/internal/mcp/resolver"
 	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/secretref"
 	"github.com/ironpark/mako/internal/syncstate"
+	"github.com/ironpark/mako/internal/sys/keychain"
+	"github.com/ironpark/mako/internal/sys/secretref"
 )
 
 const testSecret = "s3cr3t-value-$HOME"

@@ -8,8 +8,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/ironpark/mako/internal/homefs"
 	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/sys/homefs"
 )
 
 // StaleAgent is how long a subagent can go without writing before it is

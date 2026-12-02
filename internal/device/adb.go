@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/safeexec"
+	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/transport"
 )
 

@@ -14,9 +14,9 @@ import (
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gitops"
-	"github.com/ironpark/mako/internal/homefs"
-	"github.com/ironpark/mako/internal/pathscope"
-	"github.com/ironpark/mako/internal/sandbox"
+	"github.com/ironpark/mako/internal/sys/homefs"
+	"github.com/ironpark/mako/internal/sys/pathscope"
+	"github.com/ironpark/mako/internal/sys/sandbox"
 )
 
 // The workspace sandbox (see internal/sandbox) runs a session's agent,

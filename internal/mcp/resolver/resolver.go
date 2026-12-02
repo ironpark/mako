@@ -18,7 +18,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/mcp"
-	"github.com/ironpark/mako/internal/secretref"
+	"github.com/ironpark/mako/internal/sys/secretref"
 	"github.com/ironpark/mako/internal/zed"
 	"github.com/ironpark/mako/internal/zedhost"
 )

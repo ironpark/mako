@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/safeexec"
+	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/zalando/go-keyring"
 	"go.yaml.in/yaml/v3"
 )

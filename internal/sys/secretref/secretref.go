@@ -30,8 +30,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/ironpark/mako/internal/keychain"
-	"github.com/ironpark/mako/internal/safeexec"
+	"github.com/ironpark/mako/internal/sys/keychain"
+	"github.com/ironpark/mako/internal/sys/safeexec"
 )
 
 const (

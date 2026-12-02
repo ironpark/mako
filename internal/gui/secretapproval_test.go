@@ -20,7 +20,7 @@ import (
 
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/secretseal"
+	"github.com/ironpark/mako/internal/sys/secretseal"
 )
 
 // secretApproval is an approval of the kind request_secret asks, sealed to

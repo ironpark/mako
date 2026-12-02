@@ -16,8 +16,8 @@ import (
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/safeexec"
-	"github.com/ironpark/mako/internal/sandbox"
+	"github.com/ironpark/mako/internal/sys/safeexec"
+	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/transport"
 )
 

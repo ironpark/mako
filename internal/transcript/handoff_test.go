@@ -11,8 +11,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/ironpark/mako/internal/homefs"
 	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/sys/homefs"
 )
 
 func TestGroupTurnsAndBuildHandoffAllFit(t *testing.T) {

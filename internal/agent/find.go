@@ -1,6 +1,6 @@
 package agent
 
-import "github.com/ironpark/mako/internal/safeexec"
+import "github.com/ironpark/mako/internal/sys/safeexec"
 
 // Find is where program is: on the PATH, else in the folders installers put
 // programs in on this OS, else in dirs, folders under the home folder the

@@ -32,8 +32,8 @@ import (
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/sandbox"
 	"github.com/ironpark/mako/internal/session"
+	"github.com/ironpark/mako/internal/sys/sandbox"
 )
 
 // ahpChat is an AHP client's copy of one chat, kept by the official

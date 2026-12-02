@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/safeexec"
+	"github.com/ironpark/mako/internal/sys/safeexec"
 )
 
 // DefaultRemoteMakodPath is where Mako installs makod on a remote SSH host

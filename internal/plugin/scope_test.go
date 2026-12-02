@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/keychain"
 	"github.com/ironpark/mako/internal/layoutdoc"
 	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/sys/keychain"
 )
 
 func (r *rig) watchScoped(block, scope string) *watcher {

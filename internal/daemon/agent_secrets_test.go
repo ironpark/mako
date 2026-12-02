@@ -15,7 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/secretseal"
+	"github.com/ironpark/mako/internal/sys/secretseal"
 	"github.com/ironpark/mako/internal/transport"
 )
 

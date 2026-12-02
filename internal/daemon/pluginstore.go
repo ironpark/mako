@@ -9,7 +9,7 @@ import (
 
 	"github.com/ironpark/mako/internal/plugin/store"
 	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/testhooks"
+	"github.com/ironpark/mako/internal/sys/testhooks"
 	"github.com/ironpark/mako/internal/transport"
 )
 

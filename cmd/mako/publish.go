@@ -12,7 +12,7 @@ import (
 
 	"github.com/ironpark/mako/internal/plugin/pack"
 	"github.com/ironpark/mako/internal/plugin/registry"
-	"github.com/ironpark/mako/internal/testhooks"
+	"github.com/ironpark/mako/internal/sys/testhooks"
 )
 
 // A publisher's tools, which need no daemon: they make a publisher key,

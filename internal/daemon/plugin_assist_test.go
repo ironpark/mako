@@ -14,8 +14,8 @@ import (
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/decision"
-	"github.com/ironpark/mako/internal/keychain"
 	"github.com/ironpark/mako/internal/plugin"
+	"github.com/ironpark/mako/internal/sys/keychain"
 )
 
 func TestPluginAsksChoicesAndStripYolo(t *testing.T) {

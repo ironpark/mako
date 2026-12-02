@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/p2p"
-	"github.com/ironpark/mako/internal/safeexec"
+	"github.com/ironpark/mako/internal/sys/safeexec"
 )
 
 const defaultP2PPort = 4243

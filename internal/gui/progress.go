@@ -9,7 +9,7 @@ import (
 
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/textutil"
+	"github.com/ironpark/mako/internal/sys/textutil"
 )
 
 // An agent that keeps a list of what it means to do, as Claude's TodoWrite

@@ -11,14 +11,14 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/ironpark/mako/internal/keychain"
 	"github.com/ironpark/mako/internal/layoutdoc"
-	"github.com/ironpark/mako/internal/pathscope"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/plugin/builtin"
 	"github.com/ironpark/mako/internal/prompttmpl"
 	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/testhooks"
+	"github.com/ironpark/mako/internal/sys/keychain"
+	"github.com/ironpark/mako/internal/sys/pathscope"
+	"github.com/ironpark/mako/internal/sys/testhooks"
 	"github.com/ironpark/mako/internal/transport"
 	"github.com/ironpark/mako/internal/workspace"
 )

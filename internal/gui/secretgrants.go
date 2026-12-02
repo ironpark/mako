@@ -15,7 +15,7 @@ import (
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/secretref"
+	"github.com/ironpark/mako/internal/sys/secretref"
 )
 
 // A command of this node's configuration that reads secret references

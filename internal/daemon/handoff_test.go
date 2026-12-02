@@ -18,8 +18,8 @@ import (
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/sandbox"
 	"github.com/ironpark/mako/internal/session"
+	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/transcript"
 )
 

@@ -25,7 +25,7 @@ import (
 	"github.com/sergi/go-diff/diffmatchpatch"
 
 	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/safeexec"
+	"github.com/ironpark/mako/internal/sys/safeexec"
 )
 
 // maxCounted is the size past which a file's lines are not counted or

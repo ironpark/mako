@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ironpark/mako/internal/keychain"
 	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/sys/keychain"
 )
 
 // The keychain the tests' plugins keep their secrets in is a Fake: no

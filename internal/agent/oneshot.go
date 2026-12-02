@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ironpark/mako/internal/textutil"
+	"github.com/ironpark/mako/internal/sys/textutil"
 )
 
 // AppendFlagOnce appends flag to cmd unless it is already present.

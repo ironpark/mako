@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ironpark/mako/internal/textutil"
+	"github.com/ironpark/mako/internal/sys/textutil"
 )
 
 const maxResponseBytes = 2 << 20

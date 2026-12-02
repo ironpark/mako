@@ -24,8 +24,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ironpark/mako/internal/pathscope"
-	"github.com/ironpark/mako/internal/safeexec"
+	"github.com/ironpark/mako/internal/sys/pathscope"
+	"github.com/ironpark/mako/internal/sys/safeexec"
 )
 
 // Spec is what one sandboxed process tree may reach. Paths are absolute.

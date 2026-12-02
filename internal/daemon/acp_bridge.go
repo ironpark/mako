@@ -30,8 +30,8 @@ import (
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/policy"
 	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/sandbox"
 	"github.com/ironpark/mako/internal/session"
+	"github.com/ironpark/mako/internal/sys/sandbox"
 )
 
 const (

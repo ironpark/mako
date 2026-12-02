@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/keychain"
+	"github.com/ironpark/mako/internal/sys/keychain"
 )
 
 func TestVaultKeychainFileAndEnv(t *testing.T) {

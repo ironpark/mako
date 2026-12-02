@@ -16,7 +16,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/ironpark/mako/internal/keychain"
+	"github.com/ironpark/mako/internal/sys/keychain"
 	"github.com/ironpark/mako/pkg/fsutil"
 )
 

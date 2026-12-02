@@ -21,7 +21,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ironpark/mako/internal/homefs"
+	"github.com/ironpark/mako/internal/sys/homefs"
 	"github.com/ironpark/mako/pkg/fsutil"
 )
 

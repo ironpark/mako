@@ -21,8 +21,8 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/secretseal"
 	"github.com/ironpark/mako/internal/session"
+	"github.com/ironpark/mako/internal/sys/secretseal"
 )
 
 // The secrets an agent asks the user for out of band (docs/agent-mcp.md,

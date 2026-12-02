@@ -25,11 +25,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ironpark/mako/internal/keychain"
 	"github.com/ironpark/mako/internal/layoutdoc"
 	"github.com/ironpark/mako/internal/plugin/hostapi"
 	pluginmanifest "github.com/ironpark/mako/internal/plugin/manifest"
 	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/sys/keychain"
 	"github.com/ironpark/mako/pkg/fsutil"
 )
 

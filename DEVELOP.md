@@ -113,17 +113,17 @@ take it out before you commit.
     internal/gui/botavatar       procedural bot avatar rendering
     internal/gui/mdview          a Markdown page laid out as widgets; the window is its Host
     internal/gui/svgdraw         a Markdown page's SVGs, drawn, with their text set apart
-    internal/keychain            the system's keychain without cgo: macOS's Security framework, the Secret Service, the Credential Manager
-    internal/secretref           1Password (op://) and keychain (keychain://) resolution and grants
-    internal/secretseal          P-256 ECDH + AES-GCM sealing for front-end secret replies
+    internal/sys/keychain        the system's keychain without cgo: macOS's Security framework, the Secret Service, the Credential Manager
+    internal/sys/secretref       1Password (op://) and keychain (keychain://) resolution and grants
+    internal/sys/secretseal      P-256 ECDH + AES-GCM sealing for front-end secret replies
     internal/policy              tool-call auto-allow/deny rules and shell command matching
     internal/repotrust           SHA-256 trust store for repository-defined command files
-    internal/safeexec            fork(2) preflight checks, StartGate and binary discovery
-    internal/sandbox             macOS Seatbelt (sandbox-exec) process-tree isolation
-    internal/homefs              agent home directory file I/O with os.Root sandbox confinement
-    internal/pathscope           lexical path containment and project-scope checks
-    internal/textutil            pure string clipping and LLM JSON extraction helpers
-    internal/shellenv            the login shell's environment, for an app the desktop started
+    internal/sys/safeexec        fork(2) preflight checks, StartGate and binary discovery
+    internal/sys/sandbox         macOS Seatbelt (sandbox-exec) process-tree isolation
+    internal/sys/homefs          agent home directory file I/O with os.Root sandbox confinement
+    internal/sys/pathscope       lexical path containment and project-scope checks
+    internal/sys/textutil        pure string clipping and LLM JSON extraction helpers
+    internal/sys/shellenv        the login shell's environment, for an app the desktop started
     internal/syntax              tree-sitter compiled to wasm, under wasmtime
     internal/kitty               Kitty graphics and keyboard protocol helpers
     internal/zed                 Zed extensions: the store, manifests and languages
@@ -142,9 +142,9 @@ take it out before you commit.
     internal/uiblock/agentstore  in-memory store for blocks agents show via show_ui
     internal/layoutdoc           window layout document parsing and patching
     internal/device              the kinds of device a node lends: adb's proxy (docs/devices.md)
-    internal/makoenv             stdlib-only config, runtime and socket path resolution, plus dependency boundary guard
+    internal/sys/makoenv         stdlib-only config, runtime and socket path resolution, plus dependency boundary guard
     internal/config              the node's identity and configuration
-    internal/testhooks           loopback registry hooks enabled under the makotest tag
+    internal/sys/testhooks       loopback registry hooks enabled under the makotest tag
     internal/e2e                 in-process ggtest GUI + daemon integration suites (-tags e2e)
 
 ## Architecture

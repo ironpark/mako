@@ -12,7 +12,7 @@ import (
 	"sync"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/homefs"
+	"github.com/ironpark/mako/internal/sys/homefs"
 )
 
 // agy takes hooks from no command line, only from the hooks.json files of

@@ -16,8 +16,8 @@ import (
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/safeexec"
 	"github.com/ironpark/mako/internal/session"
+	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/transcript"
 	"google.golang.org/protobuf/proto"
 )

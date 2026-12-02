@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/ironpark/mako/internal/homefs"
+	"github.com/ironpark/mako/internal/sys/homefs"
 )
 
 type rewindRecord struct {

@@ -9,7 +9,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ironpark/mako/internal/safeexec"
+	"github.com/ironpark/mako/internal/sys/safeexec"
 )
 
 // timeout bounds the shell's start, for a profile that waits on something.
