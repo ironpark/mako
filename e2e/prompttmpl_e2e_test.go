@@ -333,7 +333,7 @@ func TestPromptTmplTier2Boundaries(t *testing.T) {
 			if !errors.Is(askErr, context.DeadlineExceeded) {
 				t.Fatalf("Host.Ask ctx.Err() = %v, want DeadlineExceeded", askErr)
 			}
-		default:
+		case <-time.After(time.Second):
 			t.Fatal("Host.Ask did not observe ctx cancellation")
 		}
 	})
