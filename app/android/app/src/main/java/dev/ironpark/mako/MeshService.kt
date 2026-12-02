@@ -15,6 +15,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import dev.ironpark.mako.core.mobile.Mobile
 import dev.ironpark.mako.ui.label
 import dev.ironpark.mako.ui.plans
 import dev.ironpark.mako.ui.wantsSecret
@@ -35,6 +36,7 @@ import kotlinx.coroutines.launch
 class MeshService : Service() {
     private var job: Job? = null
     private var multicast: WifiManager.MulticastLock? = null
+    private var networkMonitor: AndroidNetworkMonitor? = null
 
     /** What was last seen of each session: its approval and its status. */
     private val seen = NoticeTracker()
@@ -52,6 +54,10 @@ class MeshService : Service() {
             setReferenceCounted(false)
         }
         val app = mako
+        val monitor = AndroidNetworkMonitor(this, app.scope)
+        networkMonitor = monitor
+        Mobile.setSocketBinder(monitor.socketBinder)
+        monitor.start()
         app.mesh.start()
         job = app.scope.launch {
             launch {
@@ -82,6 +88,9 @@ class MeshService : Service() {
 
     override fun onDestroy() {
         job?.cancel()
+        networkMonitor?.stop()
+        networkMonitor = null
+        Mobile.setSocketBinder(null)
         multicast?.let { lock ->
             synchronized(lock) {
                 if (lock.isHeld) lock.release()

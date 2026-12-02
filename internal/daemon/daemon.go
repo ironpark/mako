@@ -106,7 +106,8 @@ type Daemon struct {
 
 	// p2p links this daemon to its peers over IVNP; nil when it is off
 	// or could not start, leaving the daemon to itself.
-	p2p *p2p.Host
+	p2p    *p2p.Host
+	p2pPtr atomic.Pointer[p2p.Host]
 	// keyPrint and ownerPrint are the fingerprints of the host's own key
 	// and of the SSH key vouching for it.
 	keyPrint, ownerPrint string
@@ -174,14 +175,25 @@ type Daemon struct {
 	// session's PATH; see clipboard.go. "" for none.
 	clipTools string
 
-	fileWatcher FileWatcher
-	mobile      bool
-	lanOnly     bool
+	fileWatcher       FileWatcher
+	socketControl     func(network, address string, c syscall.RawConn) error
+	mdnsAdvRefresh    chan struct{}
+	mdnsBrowseRefresh chan struct{}
+	staticWake        chan struct{} // closed and replaced under mu to wake keepStatic sleepers
+	mobile            bool
+	lanOnly           bool
 }
 
 // SetMobile marks this daemon as running inside the Android/mobile app so IVNP
 // uses ParticipationClient + WithOutboundOnly() with zero listening sockets.
 func (d *Daemon) SetMobile(v bool) { d.mobile = v }
+
+// SetSocketControl installs an optional OS socket control hook (such as
+// Android Network.bindSocket) on the embedded IVNP router and local probes.
+// Must be called before Run.
+func (d *Daemon) SetSocketControl(fn func(network, address string, c syscall.RawConn) error) {
+	d.socketControl = fn
+}
 
 // SetLANOnly restricts IVNP to a single loopback/direct LAN network with no
 // internet overlay or reseed traffic, used by in-process test harnesses.
@@ -205,7 +217,10 @@ func New(cfg *config.Config, log *slog.Logger) *Daemon {
 		fileWatcher: defaultFileWatcher(),
 		// One poke waits however many sessions change before watchState
 		// takes it.
-		statusPoke: make(chan struct{}, 1),
+		statusPoke:        make(chan struct{}, 1),
+		mdnsAdvRefresh:    make(chan struct{}, 1),
+		mdnsBrowseRefresh: make(chan struct{}, 1),
+		staticWake:        make(chan struct{}),
 
 		hookBinary: hookProgram,
 		hookSecret: make([]byte, 32),
@@ -386,7 +401,10 @@ func (d *Daemon) Run(ctx context.Context) error {
 		if err := d.startP2P(ctx, dir); err != nil {
 			d.log.Warn("IVNP did not start; this daemon has no peers", "err", err)
 		} else {
-			defer d.p2p.Close()
+			defer func() {
+				d.p2pPtr.Store(nil)
+				_ = d.p2p.Close()
+			}()
 		}
 	}
 	if !d.lanOnly && meshRecordStale(cfg.P2P, dir) {

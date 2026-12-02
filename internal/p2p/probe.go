@@ -17,6 +17,7 @@ import (
 	"net/netip"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 
 	"gosuda.org/ivnp/foundation"
@@ -189,13 +190,19 @@ func generateProbeCert() (tls.Certificate, error) {
 // bootstrap hint. Cryptographic peer identity is enforced afterward by IVNP's
 // end-to-end destination handshake and Mako's SSH key/cert trust protocol.
 func ProbeInfo(ctx context.Context, addr string) (ProbeResult, error) {
+	return ProbeInfoWithControl(ctx, addr, nil)
+}
+
+// ProbeInfoWithControl behaves like ProbeInfo while applying an optional
+// net.Dialer.Control hook (such as Android Network.bindSocket) to the TCP dial.
+func ProbeInfoWithControl(ctx context.Context, addr string, control func(network, address string, c syscall.RawConn) error) (ProbeResult, error) {
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, probeReadTimeout)
 		defer cancel()
 	}
 	dialer := &tls.Dialer{
-		NetDialer: &net.Dialer{},
+		NetDialer: &net.Dialer{Control: control},
 		Config: &tls.Config{
 			InsecureSkipVerify: true, //nolint:gosec // discovery hint only; IVNP destination key + SSH trust authenticate peer
 			MinVersion:         tls.VersionTLS13,
@@ -257,11 +264,17 @@ func Probe(ctx context.Context, addr string) (PeerID, error) {
 // ResolveInfo probes addr (host:port) and returns its ProbeResult along with
 // normalized host:port dial hints.
 func ResolveInfo(ctx context.Context, addr string) (ProbeResult, []string, error) {
+	return ResolveInfoWithControl(ctx, addr, nil)
+}
+
+// ResolveInfoWithControl behaves like ResolveInfo with an optional socket
+// control hook on the TCP probe dialer.
+func ResolveInfoWithControl(ctx context.Context, addr string, control func(network, address string, c syscall.RawConn) error) (ProbeResult, []string, error) {
 	addrs, err := AddrsOf(addr)
 	if err != nil {
 		return ProbeResult{}, nil, err
 	}
-	res, err := ProbeInfo(ctx, addr)
+	res, err := ProbeInfoWithControl(ctx, addr, control)
 	if err != nil {
 		return ProbeResult{}, nil, err
 	}

@@ -1,11 +1,18 @@
 package mobile
 
 import (
+	"context"
+	"errors"
+	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/ironpark/mako/internal/config"
+	"github.com/ironpark/mako/internal/p2p"
 )
 
 func setupMobileTestEnv(t *testing.T) string {
@@ -94,6 +101,199 @@ func TestStopAndSocketWhenStopped(t *testing.T) {
 	if got := Socket(); got != "" {
 		t.Fatalf("Socket() after Stop() = %q, want empty", got)
 	}
+}
+
+type fakeSocketBinder struct {
+	mu    sync.Mutex
+	calls []string
+	err   error
+}
+
+func (f *fakeSocketBinder) BindSocket(fd int32, network, address string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, network+":"+address)
+	return f.err
+}
+
+func TestNotifyNetworkChangeParsingAndDebouncing(t *testing.T) {
+	if err := NotifyNetworkChange("bogus", "", true); err == nil {
+		t.Fatal("expected error for invalid network change kind")
+	}
+
+	origDelay := networkChangeDebounce
+	origDispatch := dispatchNetworkChange
+	t.Cleanup(func() {
+		netChanges.reset()
+		networkChangeDebounce = origDelay
+		dispatchNetworkChange = origDispatch
+	})
+
+	networkChangeDebounce = 25 * time.Millisecond
+	var (
+		mu       sync.Mutex
+		received []p2p.NetworkChange
+		doneCh   = make(chan struct{}, 8)
+	)
+	dispatchNetworkChange = func(_ context.Context, change p2p.NetworkChange) {
+		mu.Lock()
+		received = append(received, change)
+		mu.Unlock()
+		select {
+		case doneCh <- struct{}{}:
+		default:
+		}
+	}
+
+	// Wi-Fi loss burst: down("lan") + duplicate topology coalesces to [down(lan), topology("")].
+	if err := NotifyNetworkChange("DOWN", " lan , lan ", true); err != nil {
+		t.Fatalf("NotifyNetworkChange(down lan): %v", err)
+	}
+	if err := NotifyNetworkChange("topology", "", false); err != nil {
+		t.Fatalf("NotifyNetworkChange(topology 1): %v", err)
+	}
+	if err := NotifyNetworkChange("topology", "", true); err != nil {
+		t.Fatalf("NotifyNetworkChange(topology 2): %v", err)
+	}
+
+	waitReceived := func(want int) {
+		t.Helper()
+		deadline := time.After(2 * time.Second)
+		for {
+			mu.Lock()
+			n := len(received)
+			mu.Unlock()
+			if n >= want {
+				return
+			}
+			select {
+			case <-doneCh:
+			case <-deadline:
+				t.Fatalf("timed out waiting for %d dispatched changes (got %d)", want, n)
+			}
+		}
+	}
+
+	waitReceived(2)
+	mu.Lock()
+	firstBatch := append([]p2p.NetworkChange(nil), received...)
+	received = nil
+	mu.Unlock()
+
+	if len(firstBatch) != 2 ||
+		firstBatch[0].Kind != p2p.NetworkChangeDown || !slices.Equal(firstBatch[0].Networks, []string{"lan"}) || !firstBatch[0].ResetConnections ||
+		firstBatch[1].Kind != p2p.NetworkChangeTopology || len(firstBatch[1].Networks) != 0 || !firstBatch[1].ResetConnections {
+		t.Fatalf("unexpected first coalesced batch: %+v", firstBatch)
+	}
+
+	// Rapid Wi-Fi flap (down lan -> global up) collapses to a single global up with reset=true.
+	if err := NotifyNetworkChange("down", "lan", true); err != nil {
+		t.Fatalf("NotifyNetworkChange(flap down): %v", err)
+	}
+	if err := NotifyNetworkChange("up", "", false); err != nil {
+		t.Fatalf("NotifyNetworkChange(flap up): %v", err)
+	}
+	waitReceived(1)
+	mu.Lock()
+	secondBatch := append([]p2p.NetworkChange(nil), received...)
+	received = nil
+	mu.Unlock()
+	if len(secondBatch) != 1 || secondBatch[0].Kind != p2p.NetworkChangeUp || len(secondBatch[0].Networks) != 0 || !secondBatch[0].ResetConnections {
+		t.Fatalf("unexpected flap coalesced batch: %+v", secondBatch)
+	}
+
+	// Reset cancels queued events before flush.
+	if err := NotifyNetworkChange("topology", "", true); err != nil {
+		t.Fatalf("NotifyNetworkChange(before reset): %v", err)
+	}
+	netChanges.reset()
+	time.Sleep(60 * time.Millisecond)
+	mu.Lock()
+	afterReset := len(received)
+	mu.Unlock()
+	if afterReset != 0 {
+		t.Fatalf("expected 0 events after reset, got %d", afterReset)
+	}
+}
+
+func TestSocketBinderControlAndLoopbackExclusion(t *testing.T) {
+	t.Cleanup(func() { SetSocketBinder(nil) })
+
+	// Create a real rawConn via a temporary local TCP listener so c.Control runs with a real fd.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer ln.Close()
+	rawConn, err := ln.(*net.TCPListener).SyscallConn()
+	if err != nil {
+		t.Fatalf("SyscallConn: %v", err)
+	}
+
+	// Nil binder is a no-op.
+	SetSocketBinder(nil)
+	if err := mobileSocketControl("tcp4", "203.0.113.10:443", rawConn); err != nil {
+		t.Fatalf("nil binder returned error: %v", err)
+	}
+
+	binder := &fakeSocketBinder{}
+	SetSocketBinder(binder)
+
+	// Loopback addresses are never bound to a platform network.
+	for _, addr := range []string{"127.0.0.1:4243", "[::1]:4243", "localhost:4243"} {
+		if err := mobileSocketControl("tcp", addr, rawConn); err != nil {
+			t.Fatalf("loopback %s returned error: %v", addr, err)
+		}
+	}
+	if len(binder.calls) != 0 {
+		t.Fatalf("expected loopback addresses to skip binder, got %v", binder.calls)
+	}
+
+	// Non-loopback addresses invoke BindSocket with the socket fd.
+	if err := mobileSocketControl("tcp4", "192.168.1.50:4243", rawConn); err != nil {
+		t.Fatalf("non-loopback bind returned error: %v", err)
+	}
+	if !slices.Equal(binder.calls, []string{"tcp4:192.168.1.50:4243"}) {
+		t.Fatalf("binder calls = %v, want [tcp4:192.168.1.50:4243]", binder.calls)
+	}
+
+	// Binder error propagates cleanly.
+	boom := errors.New("bind failed")
+	binder.err = boom
+	if err := mobileSocketControl("udp4", "203.0.113.10:443", rawConn); !errors.Is(err, boom) {
+		t.Fatalf("binder error = %v, want %v", err, boom)
+	}
+}
+
+func TestMobileNotifyNetworkChangeWhileRunning(t *testing.T) {
+	makoHome := setupMobileTestEnv(t)
+	cache := t.TempDir()
+
+	cfgJSON := `{"node_id":"mobile-roam-node","name":"roam-phone","p2p":{"disabled":true},"discovery":{"mdns":false,"tailscale":false}}`
+	if err := os.WriteFile(filepath.Join(makoHome, "config.json"), []byte(cfgJSON), 0o600); err != nil {
+		t.Fatalf("write config.json: %v", err)
+	}
+
+	origDelay := networkChangeDebounce
+	networkChangeDebounce = 15 * time.Millisecond
+	t.Cleanup(func() {
+		Stop()
+		networkChangeDebounce = origDelay
+	})
+
+	if err := Start(makoHome, cache, "roam-phone"); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if err := NotifyNetworkChange("topology", "", true); err != nil {
+		t.Fatalf("NotifyNetworkChange while running: %v", err)
+	}
+	time.Sleep(40 * time.Millisecond)
+	Stop()
+	// Calling NotifyNetworkChange after Stop must remain a safe no-op.
+	if err := NotifyNetworkChange("down", "", true); err != nil {
+		t.Fatalf("NotifyNetworkChange after Stop: %v", err)
+	}
+	netChanges.reset()
 }
 
 func TestStartSocketRestartAndStop(t *testing.T) {

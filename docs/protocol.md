@@ -1277,7 +1277,7 @@ cannot keep it alive. A daemon never adds itself.
 ## The mesh over IVNP
 
 Daemons link to each other over [IVNP](https://gosuda.org/ivnp)
-(`gosuda.org/ivnp v0.10.3`). Each daemon has an Ed25519 destination
+(`gosuda.org/ivnp v0.10.10`). Each daemon has an Ed25519 destination
 identity kept as `ivnp.key` (`0600`) in its configuration directory, whose
 peer ID is its 52-character `.b32.i2p` address. Router state is persisted
 under `ivnp/` with exclusive file locking (`PersistenceExclusive`) and a
@@ -1467,11 +1467,20 @@ configuration leaves the mesh (or IVNP) or names another mesh removes
 the file, and one that fails to start on its own mesh keeps it.
 `p2p.mesh.advertise` needs `p2p.listen`, whose fixed port it forwards to.
 
-**Planned IVNP follow-ups.** Two post-migration extensions build on
-`gosuda.org/ivnp v0.10.x` without wire-format breaks: Android OS
-`ConnectivityManager.NetworkCallback` integration (`NotifyNetworkChange` and
-optional `WithSocketControl` / `Network.bindSocket(fd)`), and desktop OS
-interface-change hooks (`UpdateAdvertisedAddrs` + `NotifyNetworkChange`).
+**OS network transitions and socket binding.** Desktop daemons monitor OS
+interface, address, and route transitions (macOS `NWPathMonitor`, Linux
+`NETLINK_ROUTE`, Windows `NotifyIpInterfaceChange` and
+`NotifyUnicastIpAddressChange`), debounce bursts, atomically re-sign and
+republish `"lan"` `RouterInfo` via `UpdateAdvertisedAddrs("lan", ...)`, call
+`NotifyNetworkChange` across active networks to reset stale sessions and
+re-evaluate `device-mesh` routes, and re-register mDNS advertisement and
+browsing on the updated interface set. On Android, `MeshService` registers a
+`ConnectivityManager.NetworkCallback` (`onAvailable`, `onCapabilitiesChanged`,
+`onLinkPropertiesChanged`, `onLost`) forwarded through `app/mobile` into
+`NotifyNetworkChange`, and installs an optional `SocketBinder`
+(`ivnp.WithSocketControl` wrapping `android.net.Network.bindSocket(fd)`) so
+concurrent Wi-Fi LAN and cellular WAN paths remain usable while respecting
+active VPNs.
 
 ## Compatibility
 

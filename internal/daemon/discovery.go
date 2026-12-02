@@ -3,7 +3,9 @@ package daemon
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ironpark/mako/internal/config"
@@ -28,24 +30,29 @@ func (d *Daemon) discover(ctx context.Context) {
 	}
 
 	var backends []discovery.Backend
+	var advWG sync.WaitGroup
+	advCtx, advCancel := context.WithCancel(ctx)
+	defer func() {
+		advCancel()
+		advWG.Wait()
+	}()
 	localPort := d.p2p.Port()
 	if cfg.Discovery.MDNS {
 		mdns := &discovery.MDNS{
-			NodeID:      cfg.NodeID,
-			Name:        cfg.Name,
-			Domain:      cfg.Domain,
-			PeerID:      d.peerID(),
-			Port:        localPort,
-			ServiceType: config.ServiceType,
-			Version:     config.Version,
+			NodeID:        cfg.NodeID,
+			Name:          cfg.Name,
+			Domain:        cfg.Domain,
+			PeerID:        d.peerID(),
+			Port:          localPort,
+			ServiceType:   config.ServiceType,
+			Version:       config.Version,
+			Refresh:       d.mdnsBrowseRefresh,
+			SocketControl: d.socketControl,
 		}
 		if localPort > 0 {
-			shutdown, err := mdns.Advertise()
-			if err != nil {
-				d.log.Warn("bonjour advertise failed", "err", err)
-			} else {
-				defer shutdown()
-			}
+			advWG.Go(func() {
+				runMDNSAdvertiser(advCtx, d.mdnsAdvRefresh, mdns.Advertise, d.log)
+			})
 		}
 		backends = append(backends, mdns)
 	}
@@ -80,6 +87,44 @@ func (d *Daemon) discover(ctx context.Context) {
 			d.link(f.Node()) // its record comes as the two introduce themselves
 		case d.notePeer(f.Node()):
 			d.log.Info("peer discovered", "node", f.Name, "addr", f.Addr, "via", f.Source)
+		}
+	}
+}
+
+// runMDNSAdvertiser publishes the daemon's Bonjour record and re-registers it
+// whenever refresh fires (such as after an OS interface or LAN IP change) so
+// zeroconf binds the updated interface set.
+func runMDNSAdvertiser(ctx context.Context, refresh <-chan struct{}, advertise func() (func(), error), log *slog.Logger) {
+	var shutdown func()
+	register := func() {
+		if shutdown != nil {
+			shutdown()
+			shutdown = nil
+		}
+		stop, err := advertise()
+		if err != nil {
+			if log != nil {
+				log.Warn("bonjour advertise failed", "err", err)
+			}
+			return
+		}
+		shutdown = stop
+	}
+	defer func() {
+		if shutdown != nil {
+			shutdown()
+		}
+	}()
+	register()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case _, ok := <-refresh:
+			if !ok {
+				return
+			}
+			register()
 		}
 	}
 }
@@ -137,10 +182,15 @@ func (d *Daemon) keepStatic(ctx context.Context, addr string) {
 				id = got
 			}
 		}
+		wake := d.staticWakeCh()
+		timer := time.NewTimer(relinkAfter)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-time.After(relinkAfter):
+		case <-wake:
+			timer.Stop()
+		case <-timer.C:
 		}
 	}
 }
@@ -192,7 +242,7 @@ func (d *Daemon) linkStatic(ctx context.Context, addr string) (string, error) {
 		return "", errors.New("direct host:port peer probing disabled in relayed_only mode")
 	}
 	target := config.WithP2PPort(addr)
-	res, addrs, err := p2p.ResolveInfo(ctx, target)
+	res, addrs, err := p2p.ResolveInfoWithControl(ctx, target, d.socketControl)
 	if err != nil {
 		return "", err
 	}

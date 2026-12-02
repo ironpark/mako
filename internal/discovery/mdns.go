@@ -7,6 +7,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/grandcat/zeroconf"
@@ -35,6 +36,11 @@ type MDNS struct {
 	ServiceType string
 	// Version is the build version advertised in the TXT record.
 	Version string
+	// Refresh, when non-nil, restarts the zeroconf browser whenever a signal
+	// arrives so newly activated OS interfaces join mDNS browsing immediately.
+	Refresh <-chan struct{}
+	// SocketControl optionally configures raw TCP sockets opened by mDNS probes.
+	SocketControl func(network, address string, c syscall.RawConn) error
 }
 
 // Kind identifies the backend.
@@ -61,14 +67,31 @@ func (m *MDNS) Advertise() (func(), error) {
 
 // Run browses for peers until ctx is done, probing discovered LAN endpoints
 // asynchronously through a bounded worker pool to fetch signed "lan" RouterInfos.
+// When Refresh is non-nil, each signal restarts the zeroconf resolver so newly
+// active interfaces are browsed without restarting the daemon.
 func (m *MDNS) Run(ctx context.Context, out chan<- Found) error {
+	for {
+		restarted, err := m.runBrowseOnce(ctx, out)
+		if !restarted {
+			return err
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
+}
+
+func (m *MDNS) runBrowseOnce(ctx context.Context, out chan<- Found) (restarted bool, err error) {
 	resolver, err := zeroconf.NewResolver(nil)
 	if err != nil {
-		return fmt.Errorf("mdns resolver: %w", err)
+		return false, fmt.Errorf("mdns resolver: %w", err)
 	}
+	browseCtx, browseCancel := context.WithCancel(ctx)
+	defer browseCancel()
+
 	entries := make(chan *zeroconf.ServiceEntry, 8)
-	if err := resolver.Browse(ctx, m.serviceType(), m.domain(), entries); err != nil {
-		return fmt.Errorf("mdns browse: %w", err)
+	if err := resolver.Browse(browseCtx, m.serviceType(), m.domain(), entries); err != nil {
+		return false, fmt.Errorf("mdns browse: %w", err)
 	}
 	sem := make(chan struct{}, mdnsProbeWorkers)
 	var wg sync.WaitGroup
@@ -76,10 +99,17 @@ func (m *MDNS) Run(ctx context.Context, out chan<- Found) error {
 	for {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return false, ctx.Err()
+		case _, ok := <-m.Refresh:
+			if !ok {
+				m.Refresh = nil
+				continue
+			}
+			browseCancel()
+			return true, nil
 		case entry, ok := <-entries:
 			if !ok {
-				return nil
+				return false, nil
 			}
 			found, ok := m.convert(entry)
 			if !ok {
@@ -91,14 +121,14 @@ func (m *MDNS) Run(ctx context.Context, out chan<- Found) error {
 				go func(f Found) {
 					defer wg.Done()
 					defer func() { <-sem }()
-					f = m.enrichWithProbe(ctx, f)
+					f = m.enrichWithProbe(browseCtx, f)
 					select {
 					case out <- f:
-					case <-ctx.Done():
+					case <-browseCtx.Done():
 					}
 				}(found)
-			case <-ctx.Done():
-				return ctx.Err()
+			case <-browseCtx.Done():
+				return false, ctx.Err()
 			}
 		}
 	}
@@ -130,7 +160,7 @@ func (m *MDNS) enrichWithProbe(ctx context.Context, f Found) Found {
 		}
 		tried++
 		probeCtx, cancel := context.WithTimeout(budgetCtx, mdnsProbeTimeout)
-		res, err := p2p.ProbeInfo(probeCtx, addr)
+		res, err := p2p.ProbeInfoWithControl(probeCtx, addr, m.SocketControl)
 		cancel()
 		if err != nil {
 			continue
