@@ -64,9 +64,10 @@ type sshEntry struct {
 	// outdated says why the makod tunneled to is out of date, and
 	// installed is the version of the binary installed on the host; both
 	// empty while it is not, or not known to be.
-	outdated  string
-	installed string
-	heads     map[string]cachedSSHHead
+	outdated       string
+	installed      string
+	startingDirect int
+	heads          map[string]cachedSSHHead
 
 	reconnectCh chan struct{}
 	cancel      context.CancelFunc
@@ -348,12 +349,28 @@ func (m *sshManager) connectOnce(ctx context.Context, e *sshEntry, host config.S
 	// A host whose makod could not be used, in auto mode, is tried again:
 	// left in direct mode, its makod's sessions stay hidden, and every
 	// request for them is answered here, as of no such session.
-	var retry <-chan time.Time
-	if tryDaemon {
-		rt := time.NewTicker(sshDaemonRetryInterval)
-		defer rt.Stop()
-		retry = rt.C
+	var (
+		rt    *time.Ticker
+		retry <-chan time.Time
+	)
+	syncRetry := func() {
+		want := mode == config.SSHModeDaemon || (mode == config.SSHModeAuto && probe.MakodPath != "")
+		if want && rt == nil {
+			rt = time.NewTicker(sshDaemonRetryInterval)
+			retry = rt.C
+		} else if !want && rt != nil {
+			rt.Stop()
+			rt = nil
+			retry = nil
+		}
 	}
+	syncRetry()
+	defer func() {
+		if rt != nil {
+			rt.Stop()
+		}
+	}()
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -363,7 +380,7 @@ func (m *sshManager) connectOnce(ctx context.Context, e *sshEntry, host config.S
 		case <-retry:
 			// Direct sessions run here, over ssh, as sessions of this host's
 			// node: they would be lost to a switch to its makod.
-			if m.d.hasLiveSessionsOn(e.nodeID) {
+			if m.d.hasLiveSessionsOn(e.nodeID) || e.hasStartingDirect() {
 				continue
 			}
 			tun, err := m.startTunnel(ctx, host, probe, ctrl, sock)
@@ -371,8 +388,11 @@ func (m *sshManager) connectOnce(ctx context.Context, e *sshEntry, host config.S
 				m.d.log.Debug("ssh: remote makod still unavailable", "host", host.DisplayName(), "err", err)
 				continue
 			}
-			m.d.log.Info("ssh: remote makod reachable again; leaving direct ssh", "host", host.DisplayName())
-			return m.useTunnel(ctx, e, probe, tun)
+			switched, err := m.useTunnelFromDirect(ctx, e, probe, tun)
+			if !switched {
+				continue
+			}
+			return err
 		case <-tick.C:
 			checkCtx, checkCancel := context.WithTimeout(ctx, 15*time.Second)
 			p, err := sshremote.Probe(checkCtx, host, ctrl)
@@ -380,6 +400,8 @@ func (m *sshManager) connectOnce(ctx context.Context, e *sshEntry, host config.S
 			if err != nil {
 				return err
 			}
+			probe = p
+			syncRetry()
 			e.mu.Lock()
 			e.probe = p
 			e.lastSeen = time.Now()
@@ -419,8 +441,60 @@ func (m *sshManager) useTunnel(ctx context.Context, e *sshEntry, probe sshremote
 	host, ctrl := e.host.Clone(), e.controlPath
 	e.mu.Unlock()
 	m.d.changes.fire(true, true)
-	go m.checkOutdated(ctx, e, host, ctrl, probe.MakodPath, tun)
+	m.spawnCheckOutdated(ctx, e, host, ctrl, probe.MakodPath, tun)
 	return m.monitorDaemonTunnel(ctx, e, tun)
+}
+
+// useTunnelFromDirect switches e from direct-SSH fallback back to daemon mode
+// only if no live or in-flight direct session exists at commit time (enforcing
+// the lock order d.sessionMu -> e.mu).
+func (m *sshManager) useTunnelFromDirect(ctx context.Context, e *sshEntry, probe sshremote.ProbeResult, tun *sshremote.DaemonTunnel) (bool, error) {
+	m.d.sessionMu.Lock()
+	live := m.d.hasLiveSessionsOnLocked(e.nodeID)
+	e.mu.Lock()
+	if ctx.Err() != nil {
+		e.mu.Unlock()
+		m.d.sessionMu.Unlock()
+		_ = tun.Close()
+		return true, ctx.Err()
+	}
+	if live || e.startingDirect > 0 {
+		e.mu.Unlock()
+		m.d.sessionMu.Unlock()
+		_ = tun.Close()
+		return false, nil
+	}
+	e.probe = probe
+	e.tunnel = tun
+	e.remoteNode = tun.RemoteNode
+	e.activeMode = sshremote.FeatureSSHDaemon
+	e.link = protocol.LinkUp
+	e.linkErr = ""
+	e.fails = 0
+	e.lastSeen = time.Now()
+	e.outdated, e.installed = "", ""
+	host, ctrl := e.host.Clone(), e.controlPath
+	e.mu.Unlock()
+	m.d.sessionMu.Unlock()
+
+	m.d.log.Info("ssh: remote makod reachable again; leaving direct ssh", "host", host.DisplayName())
+	m.d.changes.fire(true, true)
+	m.spawnCheckOutdated(ctx, e, host, ctrl, probe.MakodPath, tun)
+	return true, m.monitorDaemonTunnel(ctx, e, tun)
+}
+
+func (e *sshEntry) hasStartingDirect() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.startingDirect > 0
+}
+
+func (m *sshManager) spawnCheckOutdated(ctx context.Context, e *sshEntry, host config.SSHHost, ctrl, makodPath string, tun *sshremote.DaemonTunnel) {
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		m.checkOutdated(ctx, e, host, ctrl, makodPath, tun)
+	}()
 }
 
 // checkOutdated finds whether the makod tun reaches is older than the one
@@ -432,23 +506,34 @@ func (m *sshManager) checkOutdated(ctx context.Context, e *sshEntry, host config
 	vctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	installed, err := sshremote.InstalledMakodVersion(vctx, host, ctrl, makodPath)
 	cancel()
+	if ctx.Err() != nil {
+		return
+	}
 	if err != nil {
 		m.d.log.Debug("ssh: reading the installed makod's version", "host", host.DisplayName(), "err", err)
 	}
 	e.mu.Lock()
-	if e.tunnel != tun {
+	if e.tunnel != tun || ctx.Err() != nil {
 		e.mu.Unlock()
 		return
 	}
+	runningVer := e.remoteNode.GetVersion()
 	why := sshremote.StaleDaemon(e.remoteNode, installed)
 	e.outdated, e.installed = why, installed
 	e.mu.Unlock()
 	if why == "" {
 		return
 	}
-	m.d.log.Warn("ssh: remote makod is out of date; restart it on the host to use the installed binary (its sessions stop with it)",
-		"host", host.DisplayName(), "reason", why, "makod", makodPath)
-	m.d.changes.fire(true, false)
+	if installed != "" && installed != runningVer {
+		m.d.log.Warn("ssh: remote makod is out of date; restart it on the host to use the installed binary (its sessions stop with it)",
+			"host", host.DisplayName(), "reason", why, "makod", makodPath)
+	} else {
+		m.d.log.Warn("ssh: remote makod is out of date; upgrade and restart it on the host (its sessions stop with it)",
+			"host", host.DisplayName(), "reason", why, "makod", makodPath)
+	}
+	if ctx.Err() == nil {
+		m.d.changes.fire(true, false)
+	}
 }
 
 const (
@@ -715,7 +800,11 @@ func (e *sshEntry) protocolNode() *protocol.Node {
 		n.Agents = rn.GetAgents()
 		n.Projects = rn.GetProjects()
 		if e.outdated != "" {
-			n.Features = append(n.Features, sshremote.FeatureSSHDaemonOutdated+"="+e.installed)
+			if e.installed != "" && e.installed != rn.GetVersion() {
+				n.Features = append(n.Features, sshremote.FeatureSSHDaemonOutdated+"="+e.installed)
+			} else {
+				n.Features = append(n.Features, sshremote.FeatureSSHDaemonOutdated)
+			}
 		}
 	} else if up {
 		n.Agents = sshremote.AgentInfos(e.probe.Agents)
@@ -846,6 +935,39 @@ func (m *sshManager) daemonSessions() []*protocol.SessionInfo {
 		e.mu.Unlock()
 	}
 	return out
+}
+
+var errSSHDirectModeEnded = errors.New("SSH host switched from direct mode to daemon mode")
+
+// beginDirectSession reserves an in-flight direct-SSH session start on nodeID
+// so auto-recovery will not switch nodeID to daemon mode before the session is
+// registered in d.sessions.
+func (m *sshManager) beginDirectSession(nodeID string) (config.SSHHost, string, string, string, func(), error) {
+	e, ok := m.entry(nodeID)
+	if !ok {
+		return config.SSHHost{}, "", "", "", nil, fmt.Errorf("unknown SSH host %q", nodeID)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.link != protocol.LinkUp {
+		if e.linkErr != "" {
+			return config.SSHHost{}, "", "", "", nil, fmt.Errorf("%s is offline: %s", e.host.DisplayName(), e.linkErr)
+		}
+		return config.SSHHost{}, "", "", "", nil, fmt.Errorf("%s is not connected", e.host.DisplayName())
+	}
+	if e.activeMode == sshremote.FeatureSSHDaemon {
+		return config.SSHHost{}, "", "", "", nil, errSSHDirectModeEnded
+	}
+	e.startingDirect++
+	var once sync.Once
+	release := func() {
+		once.Do(func() {
+			e.mu.Lock()
+			e.startingDirect--
+			e.mu.Unlock()
+		})
+	}
+	return e.host.Clone(), e.controlPath, e.probe.Home, e.probe.Shell, release, nil
 }
 
 // directConnInfo returns the host config, control socket path, and remote home
@@ -1045,10 +1167,14 @@ func (d *Daemon) startDirectSSHSession(ctx context.Context, id string, req *prot
 	}
 	req = proto.CloneOf(req)
 	nodeID := req.GetNodeId()
-	host, ctrl, remoteHome, remoteShell, err := d.ssh.directConnInfo(nodeID)
+	if d.ssh == nil {
+		return nil, errors.New("SSH hosts are not active")
+	}
+	host, ctrl, remoteHome, remoteShell, releaseDirect, err := d.ssh.beginDirectSession(nodeID)
 	if err != nil {
 		return nil, err
 	}
+	defer releaseDirect()
 	project := strings.TrimSpace(req.GetProject())
 	if project == "" {
 		project = strings.TrimSpace(host.DefaultDir)
@@ -1199,16 +1325,20 @@ func (d *Daemon) handleDirectSSHWatchFiles(ctx context.Context, stream *transpor
 	}
 }
 
-// hasLiveSessionsOn reports whether a session running in this daemon is on
-// nodeID, as a direct-SSH host's sessions are.
+// hasLiveSessionsOn reports whether an active (non-exited) session running in
+// this daemon is on nodeID, as a direct-SSH host's live sessions are.
 func (d *Daemon) hasLiveSessionsOn(nodeID string) bool {
 	d.sessionMu.Lock()
 	defer d.sessionMu.Unlock()
+	return d.hasLiveSessionsOnLocked(nodeID)
+}
+
+func (d *Daemon) hasLiveSessionsOnLocked(nodeID string) bool {
 	if d.sessions == nil {
 		return false
 	}
 	for _, info := range d.sessions.list() {
-		if info.GetNodeId() == nodeID {
+		if info.GetNodeId() == nodeID && info.GetState() != protocol.StateExited {
 			return true
 		}
 	}

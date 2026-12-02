@@ -64,6 +64,9 @@ func (d *Daemon) handleOpenSession(ctx context.Context, stream *transport.Stream
 		)
 		if d.isDirectSSH(r.GetNodeId()) {
 			s, err = d.openDirectSSHSession(ctx, r)
+			if errors.Is(err, errSSHDirectModeEnded) {
+				return forward[*protocol.SessionInfo](ctx, d, protocol.TypeOpenSession, r)
+			}
 		} else {
 			s, err = d.openSession(ctx, r)
 		}
@@ -600,7 +603,7 @@ func (d *Daemon) handleAttach(ctx context.Context, stream *transport.Stream, env
 	if err != nil {
 		return err
 	}
-	if !d.local(req.GetNodeId()) && !d.isDirectSSH(req.GetNodeId()) {
+	if !d.local(req.GetNodeId()) && !d.isDirectSSH(req.GetNodeId()) && !d.ownsLocalSSHSession(req.GetNodeId(), req.GetSessionId()) {
 		if !stream.Packs() {
 			// The relay unpacks the peer's frames for the front-end, so
 			// the peer may pack them as one stream.

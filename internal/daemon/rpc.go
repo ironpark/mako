@@ -26,11 +26,46 @@ func (d *Daemon) isDirectSSH(nodeID string) bool {
 	return d.ssh != nil && d.ssh.isDirect(nodeID)
 }
 
+type sessionTargeted interface {
+	GetSessionId() string
+}
+
+func localSessionID(req any) string {
+	if st, ok := req.(sessionTargeted); ok {
+		return st.GetSessionId()
+	}
+	return ""
+}
+
+// ownsLocalSSHSession reports whether this daemon holds a direct-SSH session id
+// belonging to SSH host nodeID (for example an exited direct session kept
+// locally after nodeID switched to daemon mode).
+func (d *Daemon) ownsLocalSSHSession(nodeID, id string) bool {
+	if d == nil || id == "" || !config.IsSSHNodeID(nodeID) {
+		return false
+	}
+	d.sessionMu.Lock()
+	defer d.sessionMu.Unlock()
+	if d.sessions != nil {
+		if s, ok := d.sessions.get(id); ok && s.Info().GetNodeId() == nodeID {
+			return true
+		}
+	}
+	if saved, kept := d.saved[id]; kept && saved.Info.GetNodeId() == nodeID {
+		return true
+	}
+	return false
+}
+
 // onDirectSSH runs work with the connection of nodeID, a host reached over
 // plain SSH: its configuration, control socket, and home folder. Such a host
 // has no daemon to forward a request to, so a caller inside this daemon
 // must take this way rather than forward, which only reaches daemons.
 func onDirectSSH[R any](d *Daemon, nodeID string, work func(host config.SSHHost, ctrl, home string) (R, error)) (R, error) {
+	if d == nil || d.ssh == nil {
+		var zero R
+		return zero, errors.New("SSH hosts are not active")
+	}
 	host, ctrl, home, _, err := d.ssh.directConnInfo(nodeID)
 	if err != nil {
 		var zero R
@@ -39,8 +74,9 @@ func onDirectSSH[R any](d *Daemon, nodeID string, work func(host config.SSHHost,
 	return work(host, ctrl, home)
 }
 
-// serveWithDirect is serve, also routing direct-SSH nodes to local work (while
-// daemon-tunneled SSH nodes still forward through peerStream).
+// serveWithDirect is serve, also routing direct-SSH nodes and locally-owned
+// direct-SSH sessions to local work (while daemon-tunneled SSH nodes forward
+// through peerStream).
 func serveWithDirect[Req routed, Reply proto.Message](d *Daemon, ctx context.Context, stream *transport.Stream, env *protocol.Envelope,
 	replyType protocol.Type, work func(Req) (Reply, error)) error {
 	req, err := protocol.Body[Req](env)
@@ -48,7 +84,7 @@ func serveWithDirect[Req routed, Reply proto.Message](d *Daemon, ctx context.Con
 		return err
 	}
 	var reply Reply
-	if d.local(req.GetNodeId()) || d.isDirectSSH(req.GetNodeId()) {
+	if d.local(req.GetNodeId()) || d.isDirectSSH(req.GetNodeId()) || d.ownsLocalSSHSession(req.GetNodeId(), localSessionID(req)) {
 		reply, err = work(req)
 	} else {
 		if within := transport.Within(env); within > 0 {

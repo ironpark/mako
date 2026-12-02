@@ -21,6 +21,19 @@ func TestOutdatedNote(t *testing.T) {
 	if note := outdatedNote(&protocol.Node{Name: "fresh", Features: []string{sshremote.FeatureSSHDaemon}}); note != "" {
 		t.Errorf("outdatedNote of an up-to-date host = %q, want none", note)
 	}
+
+	// Revision-outdated daemon whose installed binary matches the running one
+	// must ask to upgrade rather than claiming "runs v1, not v1".
+	revOld := &protocol.Node{
+		Name:     "studio",
+		Version:  "v0.6.1",
+		Revision: protocol.Revision - 1,
+		Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDaemon, sshremote.FeatureSSHDaemonOutdated},
+	}
+	revNote := outdatedNote(revOld)
+	if !strings.Contains(revNote, "upgrade") || strings.Contains(revNote, "not v0.6.1") {
+		t.Errorf("outdatedNote for older revision = %q, want upgrade guidance without self-contradiction", revNote)
+	}
 }
 
 func TestMatchNodeTakesShortIDs(t *testing.T) {
@@ -46,5 +59,20 @@ func TestMatchNodeTakesShortIDs(t *testing.T) {
 	}
 	if _, n := matchNode(nodes, "nope"); n != 0 {
 		t.Errorf("matchNode of an unknown node = %d matches, want 0", n)
+	}
+
+	// Duplicate node names (e.g. mesh peer + SSH host both named "studio") are ambiguous,
+	// while an exact node ID always wins even if an earlier node shares that string as its name.
+	ambig := []*protocol.Node{
+		{Id: "11111111111111111111111111111111", Name: "studio"},
+		{Id: "ssh:2222222222222222", Name: "studio"},
+		{Id: "33333333333333333333333333333333", Name: "ssh:4444444444444444"},
+		{Id: "ssh:4444444444444444", Name: "box"},
+	}
+	if got, n := matchNode(ambig, "studio"); n != 2 || got != "" {
+		t.Errorf("matchNode(duplicate name) = (%q, %d), want (\"\", 2)", got, n)
+	}
+	if got, n := matchNode(ambig, "ssh:4444444444444444"); n != 1 || got != "ssh:4444444444444444" {
+		t.Errorf("matchNode(exact ID matching earlier name) = (%q, %d), want (\"ssh:4444444444444444\", 1)", got, n)
 	}
 }

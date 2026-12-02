@@ -993,6 +993,32 @@ func TestPluginGitHostServesDirectSSHHost(t *testing.T) {
 
 	gh := d.pluginGitHost()
 	target := plugin.GitTarget{Node: nodeID, Path: repo}
+	if gh.Allowed(target) {
+		t.Fatal("Allowed(target) = true before registering project or opening session, want false")
+	}
+	subDir := filepath.Join(repo, "sub")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Open a direct-SSH session scoped only to subDir (without workspace registration)
+	// and verify Allowed recognizes subDir while still blocking repo-root-only mutations.
+	sess, err := cli.Open(ctx, &protocol.OpenSession{NodeId: nodeID, Agent: "shell", Project: subDir})
+	if err != nil {
+		t.Fatalf("Open direct-SSH shell on subDir: %v", err)
+	}
+	defer cli.Kill(ctx, &protocol.CloseSession{NodeId: nodeID, SessionId: sess.GetId()})
+
+	subTarget := plugin.GitTarget{Node: nodeID, Path: subDir}
+	if !gh.Allowed(subTarget) {
+		t.Fatal("Allowed(subTarget) = false for active direct-SSH session folder, want true")
+	}
+	if _, err := gh.Run(ctx, subTarget, &protocol.GitRun{Op: protocol.GitOpCommit, Message: "escape"}, false); err == nil {
+		t.Fatal("Run(commit all) from subfolder-only scope succeeded, want error")
+	}
+	if _, err := gh.Run(ctx, subTarget, &protocol.GitRun{Op: protocol.GitOpCommit, Message: "outside", Paths: []string{"new.txt"}}, false); err == nil {
+		t.Fatal("Run(commit outside subfolder) succeeded, want error")
+	}
+
 	st, err := gh.Status(ctx, target, "")
 	if err != nil {
 		t.Fatalf("Status on a direct SSH host: %v", err)
@@ -1004,8 +1030,8 @@ func TestPluginGitHostServesDirectSSHHost(t *testing.T) {
 	if err != nil || len(hist.GetCommits()) != 1 {
 		t.Fatalf("Log on a direct SSH host = (%v, %v)", hist.GetCommits(), err)
 	}
-	head := runGit(repo, "rev-parse", "HEAD")
-	info, err := gh.Show(ctx, target, head)
+	baseHead := runGit(repo, "rev-parse", "HEAD")
+	info, err := gh.Show(ctx, target, baseHead)
 	if err != nil || info.GetCommit().GetSubject() != "initial commit" {
 		t.Fatalf("Show on a direct SSH host = (%+v, %v)", info, err)
 	}
@@ -1014,6 +1040,14 @@ func TestPluginGitHostServesDirectSSHHost(t *testing.T) {
 	}
 	if subject := runGit(repo, "log", "-1", "--format=%s"); subject != "add new" {
 		t.Fatalf("newest commit after Run = %q, want %q", subject, "add new")
+	}
+	// Base comparison on a clean tree must report committed changes since baseHead.
+	baseSt, err := gh.Status(ctx, target, baseHead)
+	if err != nil {
+		t.Fatalf("Status(base=%s) on a direct SSH host: %v", baseHead, err)
+	}
+	if len(baseSt.GetFiles()) != 1 || baseSt.GetFiles()[0].GetPath() != "new.txt" {
+		t.Fatalf("Status(base) files = %v, want [new.txt]", baseSt.GetFiles())
 	}
 }
 
@@ -1109,6 +1143,19 @@ exit 0
 		t.Fatalf("features with the makod down = %v, want %s", n.GetFeatures(), sshremote.FeatureSSHDirect)
 	}
 
+	// Keep an exited direct-SSH session record in localD: exited sessions must
+	// not block auto-recovery, and closing them after switching to daemon mode
+	// must still route to localD rather than failing on remoteD.
+	localD.sessionMu.Lock()
+	if localD.saved == nil {
+		localD.saved = map[string]savedSession{}
+	}
+	localD.saved["exited-direct-1"] = savedSession{
+		Info:    &protocol.SessionInfo{Id: "exited-direct-1", NodeId: nodeID, Agent: "shell", State: protocol.StateStopped},
+		Request: &protocol.OpenSession{NodeId: nodeID, Agent: "shell"},
+	}
+	localD.sessionMu.Unlock()
+
 	if err := os.WriteFile(up, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1131,6 +1178,10 @@ exit 0
 			t.Fatalf("SSH host stayed in direct mode after its makod came back: features %v", feats)
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+
+	if err := cli.Kill(ctx, &protocol.CloseSession{NodeId: nodeID, SessionId: "exited-direct-1"}); err != nil {
+		t.Fatalf("Kill on preserved local direct-SSH session after daemon switch: %v", err)
 	}
 }
 
