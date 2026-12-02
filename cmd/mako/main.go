@@ -20,6 +20,7 @@ import (
 	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/repotrust"
+	"github.com/ironpark/mako/internal/sshremote"
 	"rsc.io/qr"
 )
 
@@ -399,7 +400,32 @@ func listNodes(ctx context.Context, c *client.Client) error {
 	for _, n := range nodes {
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", short(n.GetId()), n.GetName(), n.Platform(), n.GetAddr(), n.GetSource(), trustLabel(n, nodes), ago(protocol.TimeOf(n.GetLastSeen())))
 	}
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	for _, n := range nodes {
+		if note := outdatedNote(n); note != "" {
+			fmt.Fprintln(os.Stderr, note)
+		}
+	}
+	return nil
+}
+
+// outdatedNote warns of an SSH host whose running makod is older than the
+// one installed there, or "" for any other node.
+func outdatedNote(n *protocol.Node) string {
+	for _, f := range n.GetFeatures() {
+		rest, ok := strings.CutPrefix(f, sshremote.FeatureSSHDaemonOutdated)
+		if !ok || (rest != "" && rest[0] != '=') {
+			continue
+		}
+		installed := strings.TrimPrefix(rest, "=")
+		if installed == "" {
+			installed = "the installed one"
+		}
+		return fmt.Sprintf("warning: %s runs makod %s, not %s: restart that makod to use the installed binary (its sessions stop with it)", n.GetName(), n.GetVersion(), installed)
+	}
+	return ""
 }
 
 // trustLabel says how the daemon and n stand, and which of nodes it

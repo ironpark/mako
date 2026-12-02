@@ -1133,3 +1133,109 @@ exit 0
 		time.Sleep(50 * time.Millisecond)
 	}
 }
+
+// A makod reached over SSH that runs another version than the binary
+// installed on its host, as one does after an upgrade that left it
+// running, is marked out of date on the host's node.
+func TestSSHHostMarksOutdatedRemoteMakod(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix socket tunnel test")
+	}
+	remoteDir := t.TempDir()
+	remoteCfg := config.Default()
+	remoteCfg.NodeID = "remote-real-node"
+	remoteCfg.Name = "remote-box"
+	remoteCfg.P2P.Disabled = true
+	remoteD := New(remoteCfg, nil)
+	remoteD.dir = remoteDir
+	ctx, cancel := context.WithCancel(context.Background())
+	remoteDone := make(chan error, 1)
+	go func() { remoteDone <- remoteD.Run(ctx) }()
+	defer func() {
+		cancel()
+		<-remoteDone
+	}()
+	<-remoteD.Ready()
+
+	fakeBin := filepath.Join(t.TempDir(), "fake-ssh-tun")
+	script := `#!/bin/sh
+if [ "$1" = "-N" ]; then
+  while [ $# -gt 0 ]; do
+    if [ "$1" = "-L" ]; then
+      shift
+      _l="${1%%:*}"
+      _r="${1#*:}"
+      ln -sf "$_r" "$_l"
+      trap 'rm -f "$_l"; exit 0' TERM INT
+      while true; do sleep 1; done
+    fi
+    shift
+  done
+  exit 1
+fi
+case "$*" in
+  *" -version"*)
+    echo "makod v99.0.0-installed"
+    exit 0
+    ;;
+  *MAKOD=*)
+    printf 'OS=Linux\nARCH=x86_64\nHOSTNAME=remote-box\nHOME=%s\nSHELL=/bin/sh\nMAKOD=/bin/true\nAGENTS=claude\n' "` + remoteDir + `"
+    exit 0
+    ;;
+  *SOCK=*)
+    printf 'SOCK=%s\n' "` + remoteD.Socket() + `"
+    exit 0
+    ;;
+esac
+exit 0
+`
+	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := sshremote.SSHBinary
+	sshremote.SSHBinary = fakeBin
+	t.Cleanup(func() { sshremote.SSHBinary = old })
+
+	localCfg := config.Default()
+	localCfg.NodeID = "local-laptop"
+	localCfg.Name = "laptop"
+	localCfg.P2P.Disabled = true
+	localCfg.SSHHosts = []config.SSHHost{{ID: "tun1", Name: "Remote Makod", Host: "remote.example", Mode: config.SSHModeAuto}}
+	localD := New(localCfg, nil)
+	localD.dir = t.TempDir()
+	localDone := make(chan error, 1)
+	go func() { localDone <- localD.Run(ctx) }()
+	defer func() {
+		cancel()
+		<-localDone
+	}()
+	<-localD.Ready()
+	cli, err := client.Dial(ctx, localD.Socket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cli.Close()
+
+	nodeID := "ssh:tun1"
+	want := sshremote.FeatureSSHDaemonOutdated + "=v99.0.0-installed"
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		nodes, err := cli.Nodes(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var feats []string
+		for _, n := range nodes {
+			if n.GetId() == nodeID {
+				feats = n.GetFeatures()
+			}
+		}
+		if slices.Contains(feats, want) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("features of an SSH host whose makod runs another version than installed = %v, want %q", feats, want)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}

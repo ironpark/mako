@@ -61,7 +61,12 @@ type sshEntry struct {
 	tunnel         *sshremote.DaemonTunnel
 	remoteNode     *protocol.Node
 	remoteSessions []*protocol.SessionInfo
-	heads          map[string]cachedSSHHead
+	// outdated says why the makod tunneled to is out of date, and
+	// installed is the version of the binary installed on the host; both
+	// empty while it is not, or not known to be.
+	outdated  string
+	installed string
+	heads     map[string]cachedSSHHead
 
 	reconnectCh chan struct{}
 	cancel      context.CancelFunc
@@ -280,6 +285,7 @@ func (m *sshManager) runEntry(ctx context.Context, e *sshEntry) {
 		e.linkErr = err.Error()
 		e.relinkAt = time.Now().Add(wait)
 		e.remoteSessions = nil
+		e.outdated, e.installed = "", ""
 		tun := e.tunnel
 		e.tunnel = nil
 		e.mu.Unlock()
@@ -409,9 +415,40 @@ func (m *sshManager) useTunnel(ctx context.Context, e *sshEntry, probe sshremote
 	e.linkErr = ""
 	e.fails = 0
 	e.lastSeen = time.Now()
+	e.outdated, e.installed = "", ""
+	host, ctrl := e.host.Clone(), e.controlPath
 	e.mu.Unlock()
 	m.d.changes.fire(true, true)
+	go m.checkOutdated(ctx, e, host, ctrl, probe.MakodPath, tun)
 	return m.monitorDaemonTunnel(ctx, e, tun)
+}
+
+// checkOutdated finds whether the makod tun reaches is older than the one
+// installed on its host, or than this build's protocol, and says so: in
+// the log and on the host's node. A tunnel reuses the makod running there,
+// which keeps its sessions; it is never restarted for the user, who may
+// restart it to load the installed binary.
+func (m *sshManager) checkOutdated(ctx context.Context, e *sshEntry, host config.SSHHost, ctrl, makodPath string, tun *sshremote.DaemonTunnel) {
+	vctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	installed, err := sshremote.InstalledMakodVersion(vctx, host, ctrl, makodPath)
+	cancel()
+	if err != nil {
+		m.d.log.Debug("ssh: reading the installed makod's version", "host", host.DisplayName(), "err", err)
+	}
+	e.mu.Lock()
+	if e.tunnel != tun {
+		e.mu.Unlock()
+		return
+	}
+	why := sshremote.StaleDaemon(e.remoteNode, installed)
+	e.outdated, e.installed = why, installed
+	e.mu.Unlock()
+	if why == "" {
+		return
+	}
+	m.d.log.Warn("ssh: remote makod is out of date; restart it on the host to use the installed binary (its sessions stop with it)",
+		"host", host.DisplayName(), "reason", why, "makod", makodPath)
+	m.d.changes.fire(true, false)
 }
 
 const (
@@ -677,6 +714,9 @@ func (e *sshEntry) protocolNode() *protocol.Node {
 		}
 		n.Agents = rn.GetAgents()
 		n.Projects = rn.GetProjects()
+		if e.outdated != "" {
+			n.Features = append(n.Features, sshremote.FeatureSSHDaemonOutdated+"="+e.installed)
+		}
 	} else if up {
 		n.Agents = sshremote.AgentInfos(e.probe.Agents)
 	}
