@@ -312,32 +312,17 @@ func (m *sshManager) connectOnce(ctx context.Context, e *sshEntry, host config.S
 	tryDaemon := mode == config.SSHModeDaemon || (mode == config.SSHModeAuto && probe.MakodPath != "")
 
 	if tryDaemon {
-		tunCtx, tunCancel := context.WithTimeout(ctx, 35*time.Second)
-		tun, tunErr := sshremote.StartDaemonTunnel(tunCtx, host, probe.MakodPath, ctrl, sock, m.d.hello())
-		tunCancel()
+		tun, tunErr := m.startTunnel(ctx, host, probe, ctrl, sock)
 		if tunErr == nil {
-			e.mu.Lock()
-			if ctx.Err() != nil {
-				e.mu.Unlock()
-				_ = tun.Close()
-				return ctx.Err()
-			}
-			e.probe = probe
-			e.tunnel = tun
-			e.remoteNode = tun.RemoteNode
-			e.activeMode = sshremote.FeatureSSHDaemon
-			e.link = protocol.LinkUp
-			e.linkErr = ""
-			e.fails = 0
-			e.lastSeen = time.Now()
-			e.mu.Unlock()
-			m.d.changes.fire(true, true)
-			return m.monitorDaemonTunnel(ctx, e, tun)
+			return m.useTunnel(ctx, e, probe, tun)
 		}
 		if mode == config.SSHModeDaemon {
 			return tunErr
 		}
-		m.d.log.Debug("ssh remote makod unavailable, falling back to direct ssh", "host", host.DisplayName(), "err", tunErr)
+		// The host's sessions, those of its makod, are out of reach until
+		// the tunnel is up: say so where the user can see it.
+		m.d.log.Warn("ssh: remote makod unavailable, using direct ssh until it can be reached",
+			"host", host.DisplayName(), "makod", probe.MakodPath, "err", tunErr)
 	}
 
 	// Direct SSH mode (no remote makod required).
@@ -354,12 +339,34 @@ func (m *sshManager) connectOnce(ctx context.Context, e *sshEntry, host config.S
 	// Periodic lightweight keepalive probe to detect dropped hosts.
 	tick := time.NewTicker(45 * time.Second)
 	defer tick.Stop()
+	// A host whose makod could not be used, in auto mode, is tried again:
+	// left in direct mode, its makod's sessions stay hidden, and every
+	// request for them is answered here, as of no such session.
+	var retry <-chan time.Time
+	if tryDaemon {
+		rt := time.NewTicker(sshDaemonRetryInterval)
+		defer rt.Stop()
+		retry = rt.C
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-e.reconnectCh:
 			return errors.New("reconnecting")
+		case <-retry:
+			// Direct sessions run here, over ssh, as sessions of this host's
+			// node: they would be lost to a switch to its makod.
+			if m.d.hasLiveSessionsOn(e.nodeID) {
+				continue
+			}
+			tun, err := m.startTunnel(ctx, host, probe, ctrl, sock)
+			if err != nil {
+				m.d.log.Debug("ssh: remote makod still unavailable", "host", host.DisplayName(), "err", err)
+				continue
+			}
+			m.d.log.Info("ssh: remote makod reachable again; leaving direct ssh", "host", host.DisplayName())
+			return m.useTunnel(ctx, e, probe, tun)
 		case <-tick.C:
 			checkCtx, checkCancel := context.WithTimeout(ctx, 15*time.Second)
 			p, err := sshremote.Probe(checkCtx, host, ctrl)
@@ -373,6 +380,38 @@ func (m *sshManager) connectOnce(ctx context.Context, e *sshEntry, host config.S
 			e.mu.Unlock()
 		}
 	}
+}
+
+// sshDaemonRetryInterval is how often a host in auto mode that fell back to
+// direct SSH is tried with its makod again. A var so tests can shorten it.
+var sshDaemonRetryInterval = time.Minute
+
+// startTunnel opens the tunnel to host's makod.
+func (m *sshManager) startTunnel(ctx context.Context, host config.SSHHost, probe sshremote.ProbeResult, ctrl, sock string) (*sshremote.DaemonTunnel, error) {
+	tunCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	defer cancel()
+	return sshremote.StartDaemonTunnel(tunCtx, host, probe.MakodPath, ctrl, sock, m.d.hello())
+}
+
+// useTunnel links e through tun, to its host's makod, until the tunnel ends.
+func (m *sshManager) useTunnel(ctx context.Context, e *sshEntry, probe sshremote.ProbeResult, tun *sshremote.DaemonTunnel) error {
+	e.mu.Lock()
+	if ctx.Err() != nil {
+		e.mu.Unlock()
+		_ = tun.Close()
+		return ctx.Err()
+	}
+	e.probe = probe
+	e.tunnel = tun
+	e.remoteNode = tun.RemoteNode
+	e.activeMode = sshremote.FeatureSSHDaemon
+	e.link = protocol.LinkUp
+	e.linkErr = ""
+	e.fails = 0
+	e.lastSeen = time.Now()
+	e.mu.Unlock()
+	m.d.changes.fire(true, true)
+	return m.monitorDaemonTunnel(ctx, e, tun)
 }
 
 const (
@@ -1118,4 +1157,20 @@ func (d *Daemon) handleDirectSSHWatchFiles(ctx context.Context, stream *transpor
 	case <-h.done:
 		return nil
 	}
+}
+
+// hasLiveSessionsOn reports whether a session running in this daemon is on
+// nodeID, as a direct-SSH host's sessions are.
+func (d *Daemon) hasLiveSessionsOn(nodeID string) bool {
+	d.sessionMu.Lock()
+	defer d.sessionMu.Unlock()
+	if d.sessions == nil {
+		return false
+	}
+	for _, info := range d.sessions.list() {
+		if info.GetNodeId() == nodeID {
+			return true
+		}
+	}
+	return false
 }

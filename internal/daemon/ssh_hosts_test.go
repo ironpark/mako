@@ -1016,3 +1016,120 @@ func TestPluginGitHostServesDirectSSHHost(t *testing.T) {
 		t.Fatalf("newest commit after Run = %q, want %q", subject, "add new")
 	}
 }
+
+// A host in auto mode whose makod cannot be reached at first falls back to
+// direct SSH, and moves to its makod once it can be reached: left in direct
+// mode, the makod's sessions would stay hidden and requests for them be
+// answered as of no such session.
+func TestSSHHostLeavesDirectModeWhenMakodComesBack(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix socket tunnel test")
+	}
+	oldRetry := sshDaemonRetryInterval
+	sshDaemonRetryInterval = 100 * time.Millisecond
+	t.Cleanup(func() { sshDaemonRetryInterval = oldRetry })
+
+	remoteDir := t.TempDir()
+	remoteCfg := config.Default()
+	remoteCfg.NodeID = "remote-real-node"
+	remoteCfg.Name = "remote-box"
+	remoteCfg.P2P.Disabled = true
+	remoteD := New(remoteCfg, nil)
+	remoteD.dir = remoteDir
+	ctx, cancel := context.WithCancel(context.Background())
+	remoteDone := make(chan error, 1)
+	go func() { remoteDone <- remoteD.Run(ctx) }()
+	defer func() {
+		cancel()
+		<-remoteDone
+	}()
+	<-remoteD.Ready()
+
+	// The makod answers once up exists.
+	up := filepath.Join(t.TempDir(), "up")
+	fakeBin := filepath.Join(t.TempDir(), "fake-ssh-tun")
+	script := `#!/bin/sh
+if [ "$1" = "-N" ]; then
+  while [ $# -gt 0 ]; do
+    if [ "$1" = "-L" ]; then
+      shift
+      _l="${1%%:*}"
+      _r="${1#*:}"
+      ln -sf "$_r" "$_l"
+      trap 'rm -f "$_l"; exit 0' TERM INT
+      while true; do sleep 1; done
+    fi
+    shift
+  done
+  exit 1
+fi
+case "$*" in
+  *MAKOD=*)
+    printf 'OS=Linux\nARCH=x86_64\nHOSTNAME=remote-box\nHOME=%s\nSHELL=/bin/sh\nMAKOD=/bin/true\nAGENTS=claude\n' "` + remoteDir + `"
+    exit 0
+    ;;
+  *SOCK=*)
+    [ -f "` + up + `" ] || { echo "remote makod did not open its socket" >&2; exit 1; }
+    printf 'SOCK=%s\n' "` + remoteD.Socket() + `"
+    exit 0
+    ;;
+esac
+exit 0
+`
+	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := sshremote.SSHBinary
+	sshremote.SSHBinary = fakeBin
+	t.Cleanup(func() { sshremote.SSHBinary = old })
+
+	localCfg := config.Default()
+	localCfg.NodeID = "local-laptop"
+	localCfg.Name = "laptop"
+	localCfg.P2P.Disabled = true
+	localCfg.SSHHosts = []config.SSHHost{{ID: "tun1", Name: "Remote Makod", Host: "remote.example", Mode: config.SSHModeAuto}}
+	localD := New(localCfg, nil)
+	localD.dir = t.TempDir()
+	localDone := make(chan error, 1)
+	go func() { localDone <- localD.Run(ctx) }()
+	defer func() {
+		cancel()
+		<-localDone
+	}()
+	<-localD.Ready()
+	cli, err := client.Dial(ctx, localD.Socket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cli.Close()
+
+	nodeID := "ssh:tun1"
+	n := waitForSSHNode(t, cli, nodeID, protocol.LinkUp)
+	if !slices.Contains(n.GetFeatures(), sshremote.FeatureSSHDirect) {
+		t.Fatalf("features with the makod down = %v, want %s", n.GetFeatures(), sshremote.FeatureSSHDirect)
+	}
+
+	if err := os.WriteFile(up, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		nodes, err := cli.Nodes(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var feats []string
+		for _, n := range nodes {
+			if n.GetId() == nodeID {
+				feats = n.GetFeatures()
+			}
+		}
+		if slices.Contains(feats, sshremote.FeatureSSHDaemon) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("SSH host stayed in direct mode after its makod came back: features %v", feats)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
