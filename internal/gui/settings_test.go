@@ -1107,8 +1107,10 @@ func TestSaveHostChecksFloodfillsBesideARelativeCertificate(t *testing.T) {
 	}
 }
 
-// A floodfill file named by a relative path is the daemon's to read: a file
-// of that name where Settings runs is not checked in its place.
+// A floodfill file named by a relative path is the daemon's to read: Settings
+// saves it, and the daemon, from where it runs, refuses one whose signature
+// fails. (That Settings reads no relative path is held in config's
+// WithoutRelativeFiles tests: it checks no signature to tell here.)
 func TestSaveHostLeavesRelativeFloodfillsToTheDaemon(t *testing.T) {
 	wd, _ := os.Getwd()
 	t.Cleanup(func() { os.Chdir(wd) })
@@ -1125,8 +1127,13 @@ func TestSaveHostLeavesRelativeFloodfillsToTheDaemon(t *testing.T) {
 		cfg := config.Config{Name: "mbp", P2P: config.P2P{Mesh: config.Mesh{NetID: 42, Floodfills: []string{entry, ri}}}}
 		d := draftFrom(&cfg)
 		d.MeshExclusive = true
-		if got, err := d.apply(cfg); err != nil || !got.P2P.Mesh.Exclusive {
+		got, err := d.apply(cfg)
+		if err != nil || !got.P2P.Mesh.Exclusive {
 			t.Errorf("%s: %+v, %v", entry, got.P2P.Mesh, err)
+			continue
+		}
+		if _, err := p2p.MeshConfigFrom(got.P2P); err == nil {
+			t.Errorf("%s: the daemon takes a RouterInfo whose signature fails", entry)
 		}
 	}
 }
@@ -2189,6 +2196,8 @@ func TestSaveHostRefusesAMeshRouterJSONPastedInline(t *testing.T) {
 func TestSaveHostChecksARouterInfoPastedWithASpaceOrAQuote(t *testing.T) {
 	b64 := base64.StdEncoding.EncodeToString(meshRouterInfo(t, 43))
 	for _, pasted := range []string{b64[:40] + " " + b64[40:], b64 + `"`} {
+		// A quote after it Settings tells with no IVNP: refused at the save.
+		settingsRefuses := strings.HasSuffix(pasted, `"`)
 		t.Setenv("MAKO_HOME", t.TempDir())
 		cfg := config.Default()
 		cfg.Name = "mbp"
@@ -2200,6 +2209,9 @@ func TestSaveHostChecksARouterInfoPastedWithASpaceOrAQuote(t *testing.T) {
 		m.Host.Set(d)
 		m.saveHost()
 		if got, _ := config.Load(); got.P2P.Mesh.Enabled() {
+			if settingsRefuses {
+				t.Fatalf("saved %q (%s)", pasted, ggui.Peek(m.HostNote))
+			}
 			if _, err := p2p.MeshConfigFrom(got.P2P); err == nil {
 				t.Fatalf("saved %+v (%s), and the daemon takes it", got.P2P.Mesh, ggui.Peek(m.HostNote))
 			}
@@ -2249,22 +2261,43 @@ func TestSaveHostRefusesAPieceOfARouterInfoStartingWithASlash(t *testing.T) {
 // is written back as written by a save of the shell alone: not joined into
 // one path, nor split into two files gone, either of which the daemon would
 // leave out with a warning.
+// So with paths of base64's letters alone (/srv/mesh/ff1), and with a save
+// that edits the mesh's network ID but not its floodfills: that one is
+// checked against them as written.
 func TestSaveHostShellKeepsTwoPathsRunTogether(t *testing.T) {
-	t.Setenv("MAKO_HOME", t.TempDir())
 	dir := t.TempDir()
-	entry := filepath.Join(dir, "ff-one.json") + "\n" + filepath.Join(dir, "ff-two.json")
-	cfg := config.Default()
-	cfg.P2P.Mesh = config.Mesh{NetID: 42, Exclusive: true, Floodfills: []string{entry}}
-	m := newModel(onDisk(t, cfg), "")
-	d := draftFrom(m.cfg)
-	d.ShellArgs = "-l"
-	m.Host.Set(d)
-	m.saveHost()
-	got, err := config.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(got.P2P.Mesh.Floodfills, []string{entry}) {
-		t.Fatalf("floodfills written %q", got.P2P.Mesh.Floodfills)
+	for _, entry := range []string{
+		filepath.Join(dir, "ff-one.json") + "\n" + filepath.Join(dir, "ff-two.json"),
+		"/srv/mesh/ff1\n/srv/mesh/ff2",
+		"~/mesh/ff1\n~/mesh/ff2",
+		"./seeds/one.json\n./seeds/two.json",
+	} {
+		for _, edit := range []string{"shell", "net_id"} {
+			t.Setenv("MAKO_HOME", t.TempDir())
+			cfg := config.Default()
+			cfg.P2P.Mesh = config.Mesh{NetID: 42, Exclusive: true, Floodfills: []string{entry}}
+			m := newModel(onDisk(t, cfg), "")
+			d := draftFrom(m.cfg)
+			if edit == "shell" {
+				d.ShellArgs = "-l"
+			} else {
+				d.MeshNetID = "43"
+			}
+			m.Host.Set(d)
+			m.saveHost()
+			got, err := config.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The shell is saved; an edit of the mesh is checked against
+			// the floodfill as written, which the daemon refuses, so may be
+			// refused for it, but never rewrites it.
+			if edit == "shell" && !slices.Equal(got.Shell.Args, []string{"-l"}) {
+				t.Fatalf("%q: the shell not saved (%s)", entry, ggui.Peek(m.HostNote))
+			}
+			if !slices.Equal(got.P2P.Mesh.Floodfills, []string{entry}) {
+				t.Fatalf("%q, %s edited: floodfills written %q", entry, edit, got.P2P.Mesh.Floodfills)
+			}
+		}
 	}
 }

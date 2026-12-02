@@ -143,10 +143,21 @@ func (d hostDraft) applyEdited(cfg config.Config, meshEdited, netIDEdited bool) 
 	// blocks no save. Otherwise it is written from the page and checked.
 	unedited := !meshEdited
 	if !unedited || (d.P2P && cfg.P2P.Mesh.DecodeError() == nil) {
+		// A floodfill of lines that are no base64 joined (two paths run
+		// together), which the daemon refuses, the page cannot show as one
+		// line: while the floodfills are not edited (whatever else of the
+		// mesh is), they are checked and written back as written, not
+		// split into files gone, or joined into one, by the page.
+		var written []string
+		if slices.ContainsFunc(cfg.P2P.Mesh.Floodfills, func(f string) bool {
+			return strings.ContainsAny(config.OneLineFloodfill(f), "\r\n")
+		}) && slices.Equal(lines(d.MeshFloodfills), lines(draftFrom(&cfg).MeshFloodfills)) {
+			written = cfg.P2P.Mesh.Floodfills
+		}
 		// The files the mesh names are read only when its fields were
 		// edited: a certificate gone for a moment blocks no save of the
 		// shell.
-		mesh, err := d.mesh(cfg.P2P.Listen, !unedited)
+		mesh, err := d.mesh(cfg.P2P.Listen, !unedited, written)
 		// A mesh whose fields were not edited holds no save of anything
 		// else back for a mistake it held before: it is kept as written,
 		// unless the save itself makes the mistake, as clearing the listen
@@ -159,15 +170,6 @@ func (d hostDraft) applyEdited(cfg config.Config, meshEdited, netIDEdited bool) 
 		}
 		if err != nil {
 			return cfg, err
-		}
-		// A floodfill of lines that are no base64 joined (two paths run
-		// together), which the daemon refuses, the page cannot show as one
-		// line: floodfills not edited are written back as written then,
-		// not split into two files a save of the shell would make of it.
-		if unedited && slices.ContainsFunc(cfg.P2P.Mesh.Floodfills, func(f string) bool {
-			return strings.ContainsAny(config.OneLineFloodfill(f), "\r\n")
-		}) {
-			mesh.Floodfills = cfg.P2P.Mesh.Floodfills
 		}
 		// A mesh that did not read, its network ID among what did not, is
 		// not turned off by a save of its other fields: what it is to be
@@ -211,11 +213,15 @@ func meshAllowlistShown(admission string) bool {
 
 // mesh is the draft's dedicated mesh, checked with the listen address it
 // would have. An empty network ID leaves the mesh off but keeps the rest of
-// it, to turn back on.
-func (d hostDraft) mesh(listen string, readFiles bool) (config.Mesh, error) {
+// it, to turn back on. Floodfills, when given, are the mesh's floodfills
+// as written, in place of the page's.
+func (d hostDraft) mesh(listen string, readFiles bool, floodfills []string) (config.Mesh, error) {
+	if floodfills == nil {
+		floodfills = lines(d.MeshFloodfills)
+	}
 	m := config.Mesh{
 		Advertise:    strings.TrimSpace(d.MeshAdvertise),
-		Floodfills:   lines(d.MeshFloodfills),
+		Floodfills:   floodfills,
 		ReseedURLs:   lines(d.MeshReseedURLs),
 		ReseedCerts:  lines(d.MeshReseedCerts),
 		AllowRouters: lines(d.MeshAllowed),
