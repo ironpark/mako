@@ -366,8 +366,13 @@ func TestMeshFloodfillURL(t *testing.T) {
 // Base64 pasted wrapped into lines is one entry, joined back into one line;
 // a path of one line is left as it is, spaces and all.
 func TestOneLineFloodfill(t *testing.T) {
-	if got := OneLineFloodfill("AbCd\nEfGh\r\nIjKl\n"); got != "AbCdEfGhIjKl" {
+	b64 := strings.Repeat("AbCd", 130)
+	if got := OneLineFloodfill(b64[:64] + "\n" + b64[64:300] + "\r\n" + b64[300:] + "\n"); got != b64 {
 		t.Fatalf("wrapped: %q", got)
+	}
+	// Two paths of base64's letters run together are not joined into one.
+	if got := OneLineFloodfill("/srv/mesh/ff1\n/srv/mesh/ff2"); got != "/srv/mesh/ff1\n/srv/mesh/ff2" {
+		t.Fatalf("two paths: %q", got)
 	}
 	if got := OneLineFloodfill("/Users/me/Google Drive/mesh-router.json"); got != "/Users/me/Google Drive/mesh-router.json" {
 		t.Fatalf("path: %q", got)
