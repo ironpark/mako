@@ -193,9 +193,29 @@ func TestDaemonNotifyNetworkChangeAndSocketControl(t *testing.T) {
 	}
 	d.mu.Lock()
 	next := d.linking["peer-backoff"].next
+	fails := d.linking["peer-backoff"].fails
 	d.mu.Unlock()
-	if !next.IsZero() {
-		t.Fatalf("expected peer relink backoff to be cleared, got %v", next)
+	if !next.IsZero() || fails != 0 {
+		t.Fatalf("expected peer relink backoff and fails to be cleared, got next=%v fails=%d", next, fails)
+	}
+
+	// An in-flight link attempt (busy=true) must record relink=true when a network
+	// transition arrives so its stale failure does not reinstall old backoff.
+	d.mu.Lock()
+	d.linking["peer-busy"] = &linkTry{busy: true, fails: 5, next: time.Now().Add(time.Minute)}
+	d.mu.Unlock()
+	if err := d.NotifyNetworkChange(ctx, p2p.NetworkChange{
+		Kind:     p2p.NetworkChangeTopology,
+		Networks: []string{"ivnp_net"},
+	}); err != nil {
+		t.Fatalf("Daemon.NotifyNetworkChange(busy peer): %v", err)
+	}
+	d.mu.Lock()
+	busyTry := d.linking["peer-busy"]
+	gotRelink, gotFails := busyTry.relink, busyTry.fails
+	d.mu.Unlock()
+	if !gotRelink || gotFails != 0 {
+		t.Fatalf("busy linkTry after network change: relink=%v fails=%d, want relink=true fails=0", gotRelink, gotFails)
 	}
 
 	// A non-LAN scoped network change clears relink backoff without restarting mDNS.

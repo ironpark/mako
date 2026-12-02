@@ -334,12 +334,45 @@ class NetworkMonitorTest {
             tracker.onAvailable(cell),
         )
 
-        // Duplicate VPN loss from both callbacks emits topology only once.
+        assertEquals(
+            listOf(NetworkChangeDispatch("up", "", true)),
+            tracker.onAvailable(wifi),
+        )
+
+        // When the INTERNET callback drops the VPN (for example disabling exit-node
+        // while keeping split-tunnel Tailscale connected), vpnCallback still owns 30L
+        // so dual-NIC socket binding stays deferred until vpnCallback also reports onVpnLost.
+        assertTrue(tracker.onLost(30L).isEmpty())
+        assertNull(tracker.selectNetworkForAddress("192.168.1.50:4243"))
+        assertNull(tracker.selectNetworkForAddress("203.0.113.10:443"))
         assertEquals(
             listOf(NetworkChangeDispatch("topology", "", true)),
-            tracker.onLost(30L),
+            tracker.onVpnLost(30L),
         )
-        assertTrue(tracker.onVpnLost(30L).isEmpty())
+        assertEquals(10L, tracker.selectNetworkForAddress("203.0.113.10:443"))
+    }
+
+    @Test fun routeReachabilityChangeWithoutAddressRenumberingEmitsTopology() {
+        val tracker = NetworkTransitionTracker()
+        tracker.onAvailable(
+            TrackedNetwork(id = 10L, transport = NetworkTransport.WIFI, validated = true, hasIPv4 = true, hasIPv6 = true)
+        )
+        tracker.onAvailable(
+            TrackedNetwork(id = 20L, transport = NetworkTransport.CELLULAR, validated = true, hasIPv4 = false, hasIPv6 = true)
+        )
+        tracker.onLinkPropertiesChanged(10L, "wlan0|4:192.168.1.10/24", hasIPv4 = true, hasIPv6 = true)
+        tracker.onLinkPropertiesChanged(20L, "rmnet0|6:2001:db8:9::/64", hasIPv4 = false, hasIPv6 = true)
+        tracker.finishStartup()
+
+        assertEquals(10L, tracker.selectNetworkForAddress("[2001:db8::1]:443"))
+
+        // Losing Wi-Fi IPv6 default route without changing interface addresses flips
+        // IPv6 WAN selection to cellular and notifies existing IVNP sessions.
+        assertEquals(
+            listOf(NetworkChangeDispatch("topology", "", true)),
+            tracker.onLinkPropertiesChanged(10L, "wlan0|4:192.168.1.10/24", hasIPv4 = true, hasIPv6 = false),
+        )
+        assertEquals(20L, tracker.selectNetworkForAddress("[2001:db8::1]:443"))
     }
 
     @Test fun ipv6UlaOnlyWifiDoesNotHijackPublicIpv6WanFromIpv6Cellular() {
@@ -387,11 +420,30 @@ class NetworkMonitorTest {
             listOf(NetworkChangeDispatch("down", "", true)),
             tracker.onLost(10L),
         )
+        // Subsequently losing the already-blocked network must not emit a duplicate global down.
+        assertTrue(tracker.onLost(20L).isEmpty())
 
-        // An unblocked cellular network arriving while only a blocked network exists emits global up.
+        // An unblocked cellular network arriving while offline emits global up.
         assertEquals(
             listOf(NetworkChangeDispatch("up", "", true)),
             tracker.onAvailable(TrackedNetwork(id = 21L, transport = NetworkTransport.CELLULAR, validated = true)),
+        )
+
+        // Blocking and unblocking Wi-Fi while cellular stays usable emits symmetric LAN down/up.
+        assertEquals(
+            listOf(NetworkChangeDispatch("up", "", true)),
+            tracker.onAvailable(TrackedNetwork(id = 11L, transport = NetworkTransport.WIFI, validated = true)),
+        )
+        assertEquals(
+            listOf(
+                NetworkChangeDispatch("down", "lan", true),
+                NetworkChangeDispatch("topology", "", true),
+            ),
+            tracker.onBlockedStatusChanged(11L, blocked = true),
+        )
+        assertEquals(
+            listOf(NetworkChangeDispatch("up", "", true)),
+            tracker.onBlockedStatusChanged(11L, blocked = false),
         )
     }
 }

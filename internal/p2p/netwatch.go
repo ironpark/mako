@@ -7,17 +7,23 @@ import (
 	"time"
 )
 
-const netWatchDebounce = 350 * time.Millisecond
+const (
+	netWatchDebounce = 350 * time.Millisecond
+	netWatchMaxWait  = 2 * time.Second
+)
 
 // debouncedTrigger coalesces bursts of OS network notifications into a single
-// sequential callback invocation and waits for any in-flight callback on Stop.
+// sequential callback invocation (bounded by maxWait so continuous chatter
+// cannot starve execution) and waits for any in-flight callback on Stop.
 type debouncedTrigger struct {
-	delay time.Duration
-	fn    func()
+	delay   time.Duration
+	maxWait time.Duration
+	fn      func()
 
 	mu      sync.Mutex
 	cond    *sync.Cond
 	timer   *time.Timer
+	firstAt time.Time
 	gen     uint64
 	running bool
 	pending bool
@@ -25,9 +31,14 @@ type debouncedTrigger struct {
 }
 
 func newDebouncedTrigger(delay time.Duration, fn func()) *debouncedTrigger {
+	return newDebouncedTriggerWithMax(delay, netWatchMaxWait, fn)
+}
+
+func newDebouncedTriggerWithMax(delay, maxWait time.Duration, fn func()) *debouncedTrigger {
 	d := &debouncedTrigger{
-		delay: delay,
-		fn:    fn,
+		delay:   delay,
+		maxWait: maxWait,
+		fn:      fn,
 	}
 	d.cond = sync.NewCond(&d.mu)
 	return d
@@ -43,6 +54,9 @@ func (d *debouncedTrigger) Trigger() {
 		d.pending = true
 		return
 	}
+	if d.firstAt.IsZero() {
+		d.firstAt = time.Now()
+	}
 	d.armLocked()
 }
 
@@ -54,9 +68,14 @@ func (d *debouncedTrigger) armLocked() {
 		d.timer.Stop()
 		d.timer = nil
 	}
+	wait := d.delay
+	if d.maxWait > 0 && !d.firstAt.IsZero() {
+		rem := d.maxWait - time.Since(d.firstAt)
+		wait = min(wait, max(rem, 0))
+	}
 	d.gen++
 	gen := d.gen
-	d.timer = time.AfterFunc(d.delay, func() { d.fire(gen) })
+	d.timer = time.AfterFunc(wait, func() { d.fire(gen) })
 }
 
 func (d *debouncedTrigger) fire(gen uint64) {
@@ -66,6 +85,7 @@ func (d *debouncedTrigger) fire(gen uint64) {
 		return
 	}
 	d.timer = nil
+	d.firstAt = time.Time{}
 	d.running = true
 	d.mu.Unlock()
 
@@ -74,6 +94,7 @@ func (d *debouncedTrigger) fire(gen uint64) {
 		d.running = false
 		if !d.stopped && d.pending {
 			d.pending = false
+			d.firstAt = time.Now()
 			d.armLocked()
 		}
 		d.cond.Broadcast()
@@ -88,6 +109,7 @@ func (d *debouncedTrigger) Stop() {
 	if !d.stopped {
 		d.stopped = true
 		d.pending = false
+		d.firstAt = time.Time{}
 		d.gen++
 		if d.timer != nil {
 			d.timer.Stop()

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/grandcat/zeroconf"
 
@@ -103,6 +104,16 @@ func (m *MDNS) Advertise() (func(), error) {
 // interface-loss errors or zeroconf backoff exits retry instead of killing mDNS.
 func (m *MDNS) Run(ctx context.Context, out chan<- Found) error {
 	refresh := m.Refresh
+	if refresh != nil {
+		// Drain any stale refresh queued before the initial browse begins.
+		select {
+		case _, ok := <-refresh:
+			if !ok {
+				refresh = nil
+			}
+		default:
+		}
+	}
 	backoff := m.minRetry()
 	for {
 		restarted, refreshClosed, err := m.runBrowseOnce(ctx, out, refresh)
@@ -292,11 +303,34 @@ func (m *MDNS) convert(entry *zeroconf.ServiceEntry) (Found, bool) {
 	return f, true
 }
 
+const maxDNSLabelBytes = 63
+
 func (m *MDNS) instance() string {
-	if m.Name != "" {
-		return fmt.Sprintf("%s-%s", m.Name, shortID(m.NodeID))
+	suffix := "-" + shortID(m.NodeID)
+	name := strings.TrimSpace(m.Name)
+	if name == "" {
+		return "mako" + suffix
 	}
-	return "mako-" + shortID(m.NodeID)
+	maxName := max(maxDNSLabelBytes-len(suffix), 1)
+	if len(name) > maxName {
+		name = truncateUTF8Bytes(name, maxName)
+		name = strings.TrimRight(name, "- ")
+		if name == "" {
+			return "mako" + suffix
+		}
+	}
+	return name + suffix
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }
 
 func (m *MDNS) domain() string {

@@ -181,13 +181,17 @@ func defaultDispatchNetworkChange(ctx context.Context, timeout time.Duration, ch
 
 type networkChangeDispatchFn func(ctx context.Context, timeout time.Duration, change p2p.NetworkChange)
 
+const defaultNetworkChangeMaxWait = 2 * time.Second
+
 type networkChangeCoalescer struct {
 	mu        sync.Mutex
 	cond      *sync.Cond
 	debounce  time.Duration
+	maxWait   time.Duration
 	timeout   time.Duration
 	dispatch  networkChangeDispatchFn
 	timer     *time.Timer
+	firstAt   time.Time
 	gen       uint64
 	pending   []p2p.NetworkChange
 	running   bool
@@ -197,6 +201,7 @@ type networkChangeCoalescer struct {
 func newNetworkChangeCoalescer(debounce, timeout time.Duration, dispatch networkChangeDispatchFn) *networkChangeCoalescer {
 	c := &networkChangeCoalescer{
 		debounce: debounce,
+		maxWait:  defaultNetworkChangeMaxWait,
 		timeout:  timeout,
 		dispatch: dispatch,
 	}
@@ -222,9 +227,14 @@ func (c *networkChangeCoalescer) armLocked() {
 		c.timer.Stop()
 		c.timer = nil
 	}
+	wait := c.debounce
+	if c.maxWait > 0 && !c.firstAt.IsZero() {
+		rem := c.maxWait - time.Since(c.firstAt)
+		wait = min(wait, max(rem, 0))
+	}
 	c.gen++
 	gen := c.gen
-	c.timer = time.AfterFunc(c.debounce, func() { c.flush(gen) })
+	c.timer = time.AfterFunc(wait, func() { c.flush(gen) })
 }
 
 func (c *networkChangeCoalescer) enqueue(change p2p.NetworkChange) {
@@ -237,6 +247,9 @@ func (c *networkChangeCoalescer) enqueue(change p2p.NetworkChange) {
 	if c.running {
 		return
 	}
+	if c.firstAt.IsZero() {
+		c.firstAt = time.Now()
+	}
 	c.armLocked()
 }
 
@@ -247,6 +260,7 @@ func (c *networkChangeCoalescer) flush(gen uint64) {
 		return
 	}
 	c.timer = nil
+	c.firstAt = time.Time{}
 	c.running = true
 	batch := c.pending
 	c.pending = nil
@@ -258,6 +272,7 @@ func (c *networkChangeCoalescer) flush(gen uint64) {
 		c.mu.Lock()
 		c.running = false
 		if c.resetting == 0 && len(c.pending) > 0 {
+			c.firstAt = time.Now()
 			c.armLocked()
 		}
 		c.cond.Broadcast()
@@ -285,6 +300,7 @@ func (c *networkChangeCoalescer) reset() {
 	c.mu.Lock()
 	c.resetting++
 	c.pending = nil
+	c.firstAt = time.Time{}
 	c.gen++
 	if c.timer != nil {
 		c.timer.Stop()

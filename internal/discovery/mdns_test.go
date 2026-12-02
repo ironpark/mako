@@ -213,3 +213,31 @@ func TestMDNSRunReturnsErrorWithoutRefreshChannel(t *testing.T) {
 		t.Fatalf("MDNS.Run error = %v, want %v", err, wantErr)
 	}
 }
+
+func TestMDNSInstanceCapsDNSLabelLengthAndPreservesUTF8(t *testing.T) {
+	longASCII := &MDNS{
+		NodeID: "abcdef0123456789",
+		Name:   "this-is-an-extremely-long-workstation-node-name-exceeding-sixty-three-octets",
+	}
+	got := longASCII.instance()
+	if len(got) > maxDNSLabelBytes {
+		t.Fatalf("len(instance) = %d (%q), want <= %d", len(got), got, maxDNSLabelBytes)
+	}
+	if wantSuffix := "-abcdef01"; len(got) < len(wantSuffix) || got[len(got)-len(wantSuffix):] != wantSuffix {
+		t.Fatalf("instance = %q, want suffix %q", got, wantSuffix)
+	}
+
+	longUTF8 := &MDNS{
+		NodeID: "1234567890abcdef",
+		Name:   "매우긴한국어노드이름테스트매우긴한국어노드이름테스트매우긴한국어노드이름테스트",
+	}
+	gotUTF8 := longUTF8.instance()
+	if len(gotUTF8) > maxDNSLabelBytes {
+		t.Fatalf("len(utf8 instance) = %d (%q), want <= %d", len(gotUTF8), gotUTF8, maxDNSLabelBytes)
+	}
+	for i, r := range gotUTF8 {
+		if r == '\uFFFD' {
+			t.Fatalf("invalid UTF-8 rune at byte %d in %q", i, gotUTF8)
+		}
+	}
+}

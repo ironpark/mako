@@ -130,7 +130,9 @@ class Mesh(
                     val dir = File(context.filesDir, "mako").apply { mkdirs() }
                     Mobile.start(dir.path, context.cacheDir.path, deviceName())
                 } catch (e: Exception) {
-                    _state.value = State.Failed(e.message ?: e.toString())
+                    if (wantRunning) {
+                        _state.value = State.Failed(e.message ?: e.toString())
+                    }
                     return@withLock false
                 }
                 if (!wantRunning) {
