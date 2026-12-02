@@ -234,6 +234,10 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 		return err
 	}
 	defer c.Close()
+	// -node takes the short IDs `mako nodes` and `mako ls` print.
+	if nodeID, err = resolveNode(ctx, c, nodeID); err != nil {
+		return err
+	}
 
 	switch args[0] {
 	case "routines":
@@ -455,19 +459,52 @@ func findNode(ctx context.Context, c *client.Client, ref string) (string, error)
 	if err != nil {
 		return "", err
 	}
+	id, n := matchNode(nodes, ref)
+	if n != 1 {
+		return "", fmt.Errorf("no single node %q", ref)
+	}
+	return id, nil
+}
+
+// matchNode finds the node ref names among nodes: by its ID, its name, or
+// the start of its ID, as `mako nodes` and `mako ls` print it shortened. It
+// returns the node's ID and how many nodes ref could name: 1 when it names
+// one.
+func matchNode(nodes []*protocol.Node, ref string) (string, int) {
 	var found []string
 	for _, n := range nodes {
 		if n.GetId() == ref || n.GetName() == ref {
-			return n.GetId(), nil
+			return n.GetId(), 1
 		}
-		if strings.HasPrefix(n.GetId(), ref) {
+		if ref != "" && strings.HasPrefix(n.GetId(), ref) {
 			found = append(found, n.GetId())
 		}
 	}
 	if len(found) == 1 {
-		return found[0], nil
+		return found[0], 1
 	}
-	return "", fmt.Errorf("no single node %q", ref)
+	return "", len(found)
+}
+
+// resolveNode is the node ID -node names. A short ID or a name is read as
+// findNode reads one; a reference no node matches goes to the daemon as
+// given, which says it knows no such node.
+func resolveNode(ctx context.Context, c *client.Client, ref string) (string, error) {
+	if ref == "" {
+		return "", nil
+	}
+	nodes, err := c.Nodes(ctx)
+	if err != nil {
+		return "", err
+	}
+	id, n := matchNode(nodes, ref)
+	switch {
+	case n == 1:
+		return id, nil
+	case n > 1:
+		return "", fmt.Errorf("-node %q names %d nodes; give more of its ID", ref, n)
+	}
+	return ref, nil
 }
 
 // access makes an access change, or none, and prints where things stand.
