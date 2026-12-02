@@ -16,7 +16,7 @@ import (
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/agentspec"
-	"github.com/ironpark/mako/internal/config"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 // daemonApp is the window with a daemon of its own, for what goes through

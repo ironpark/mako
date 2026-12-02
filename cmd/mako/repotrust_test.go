@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // fakeTrust answers repo-trust's requests as a daemon would, keeping what

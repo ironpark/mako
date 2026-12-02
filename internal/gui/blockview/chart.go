@@ -13,7 +13,7 @@ import (
 	uitheme "github.com/ironpark/ggui/ui/theme"
 
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A chart node of a block's tree, drawn with ggui's charts (line, area, bar,

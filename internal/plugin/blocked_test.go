@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // quietInstalls blocks what a test says, and never tells the manager: a

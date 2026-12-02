@@ -11,7 +11,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A session an agent spawned through Mako goes in the tab of the one that

@@ -15,7 +15,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 type fakeGitHost struct {

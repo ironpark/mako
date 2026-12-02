@@ -9,7 +9,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A plugin's runtime comes and goes: read from its folder, checked,

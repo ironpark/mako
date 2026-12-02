@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A stack is branches each of which starts where the one below it ends, a

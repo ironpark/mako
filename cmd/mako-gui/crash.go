@@ -7,7 +7,7 @@ import (
 	"runtime/debug"
 	"time"
 
-	"github.com/ironpark/mako/internal/config"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 // crashLogMax is how large the crash log grows before a run starts it

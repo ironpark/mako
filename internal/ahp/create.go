@@ -14,7 +14,7 @@ import (
 	"github.com/gosuda/go-ahp/host"
 	"github.com/microsoft/agent-host-protocol/clients/go/ahptypes"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // openWithin bounds the start of a session an AHP client asked for.

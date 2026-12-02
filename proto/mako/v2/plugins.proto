@@ -4,7 +4,7 @@ package mako.v2;
 
 import "mako/v2/workspace.proto";
 
-option go_package = "github.com/ironpark/mako/internal/protocol";
+option go_package = "github.com/ironpark/mako/internal/wire/protocol";
 
 // Plugins run in the daemon (docs/plugins.md). A front-end lists them,
 // answers what they ask for, runs their commands and sets their settings

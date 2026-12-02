@@ -9,9 +9,9 @@ import (
 
 	"github.com/ironpark/ggui"
 
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/prompttmpl"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 const agentTemplate = "---\ndescription: Lint a file\nargs: [{name: file, required: true}]\n---\nLint {{file}}.\n"

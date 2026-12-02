@@ -17,7 +17,7 @@ import (
 	"github.com/ironpark/gostty"
 
 	"github.com/ironpark/mako/internal/client"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // Links in a terminal follow with ⌘-click, Ctrl-click off macOS. A program

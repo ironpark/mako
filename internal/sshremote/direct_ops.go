@@ -17,9 +17,9 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gitops"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 const (

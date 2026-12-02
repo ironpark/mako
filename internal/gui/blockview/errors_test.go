@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/mako/internal/gui/i18n"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A coded error of the store's is said in the window's language, naming

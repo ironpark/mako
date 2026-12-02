@@ -12,10 +12,10 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/daemon"
 	"github.com/ironpark/mako/internal/gui/i18n"
 	"github.com/ironpark/mako/internal/repotrust"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 // linkedTestModel is a window linked to a daemon of its own, its

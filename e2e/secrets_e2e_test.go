@@ -24,8 +24,8 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/sys/secretseal"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // The secret reference the canary MCP server's command env names, which

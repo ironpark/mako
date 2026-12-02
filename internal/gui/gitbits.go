@@ -10,8 +10,8 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/sys/pathscope"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // Shared formatting, polling, and git presentation helpers used across diff

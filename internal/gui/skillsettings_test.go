@@ -8,8 +8,8 @@ import (
 
 	"github.com/ironpark/ggui"
 
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/skills"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 func TestSkillSettingsViewEditSaveAndReset(t *testing.T) {

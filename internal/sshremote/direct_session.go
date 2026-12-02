@@ -12,10 +12,10 @@ import (
 	"strings"
 
 	"github.com/ironpark/mako/internal/agentspec"
-	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/sys/secretref"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // SessionLaunch describes a direct-SSH session to launch on a remote host.

@@ -7,8 +7,8 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/session"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A message for an agent is typed into its terminal as a prompt once it

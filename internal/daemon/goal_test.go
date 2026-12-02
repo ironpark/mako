@@ -15,9 +15,9 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/codex"
 	"github.com/ironpark/mako/internal/client"
-	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/session"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func startTestDaemonForGoal(t *testing.T) (*Daemon, *client.Client) {

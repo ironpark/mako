@@ -9,8 +9,8 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gui/i18n"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 // prefs are the desktop app's own settings, kept apart from the daemon's

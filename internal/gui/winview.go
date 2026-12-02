@@ -8,7 +8,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/layoutdoc"
+	"github.com/ironpark/mako/internal/wire/layoutdoc"
 )
 
 // windowView draws the window's layout document, again from the top when

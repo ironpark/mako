@@ -17,11 +17,11 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agentspec"
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/mcp"
 	"github.com/ironpark/mako/internal/plugin/pack"
 	pluginregistry "github.com/ironpark/mako/internal/plugin/registry"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // TestPluginConfigSyncAcrossMesh verifies end-to-end P2P sync of registries,

@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agentspec"
-	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A resting agent sleeps: its program ends, the session stays, stopped,

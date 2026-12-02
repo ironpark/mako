@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // replies starts a program that waits for a byte, then runs prompt and

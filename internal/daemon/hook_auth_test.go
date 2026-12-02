@@ -18,9 +18,9 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec"
-	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/session"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // refusedHooks is how many hook connections d has refused so far.

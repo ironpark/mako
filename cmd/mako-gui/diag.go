@@ -17,8 +17,8 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui/inspect"
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gui"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 // The app keeps, in diag in the configuration directory, what a look at

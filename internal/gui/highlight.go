@@ -10,10 +10,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/syntax"
 	"github.com/ironpark/mako/internal/syntax/builtin"
+	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/zed"
 )
 

@@ -10,10 +10,10 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec"
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/mcp"
 	mcpresolver "github.com/ironpark/mako/internal/mcp/resolver"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // resolveTimeout bounds how long a session's start waits on the MCP

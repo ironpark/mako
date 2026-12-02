@@ -14,11 +14,11 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/ironpark/mako/internal/layoutdoc"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/session"
-	"github.com/ironpark/mako/internal/transport"
-	"github.com/ironpark/mako/internal/workspace"
+	"github.com/ironpark/mako/internal/wire/layoutdoc"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
+	"github.com/ironpark/mako/internal/wire/workspace"
 )
 
 // TestPluginsOverTheSocket puts a plugin in a daemon's plugins folder and

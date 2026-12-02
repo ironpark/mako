@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A poll begun before a kill went through still lists the session; it

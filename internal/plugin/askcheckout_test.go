@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // An ask with a checkout runs in a temporary checkout of that commit of

@@ -17,9 +17,9 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/client"
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/daemonlock"
 	"github.com/ironpark/mako/internal/sys/safeexec"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 const (

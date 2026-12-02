@@ -6,7 +6,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // MaxHops is as far as a request goes: the most daemons it goes through

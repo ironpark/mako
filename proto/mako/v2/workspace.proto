@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package mako.v2;
 
-option go_package = "github.com/ironpark/mako/internal/protocol";
+option go_package = "github.com/ironpark/mako/internal/wire/protocol";
 
 // HLC is a Hybrid Logical Clock timestamp for deterministic conflict resolution.
 message HLC {

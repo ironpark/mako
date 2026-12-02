@@ -5,7 +5,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // The Files and Git tabs of a session in a project of several folders show

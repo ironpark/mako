@@ -3,7 +3,7 @@ package agent
 import (
 	"encoding/json"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // EventKind is what a hook's event says the agent is doing, whatever the

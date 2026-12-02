@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/transport"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/transport"
 )
 
 // The lock must leave makod.lock readable: what finds the daemon's pid in

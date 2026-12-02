@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/mako/internal/plugin"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // TestPluginAgentsParentSessionAndOwnership verifies that a plugin-started agent

@@ -13,7 +13,7 @@ import (
 
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/plugin/builtin"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // fakeForge is a repository's forge: a pull request, an issue, and two runs

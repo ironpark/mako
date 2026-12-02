@@ -3,7 +3,7 @@ package session
 import (
 	"testing"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // Statuses set in a row hold in order however close they come: the wall

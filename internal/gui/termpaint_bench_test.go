@@ -6,7 +6,7 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // BenchmarkTerminalPaint paints a screen of a TUI: coloured ASCII, box

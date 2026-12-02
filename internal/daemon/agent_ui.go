@@ -10,11 +10,11 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/ironpark/mako/internal/layoutdoc"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/session"
-	"github.com/ironpark/mako/internal/transport"
-	"github.com/ironpark/mako/internal/uiblock/agentstore"
+	"github.com/ironpark/mako/internal/wire/layoutdoc"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
+	"github.com/ironpark/mako/internal/wire/uiblock/agentstore"
 )
 
 // The tools an agent shows UI in the window with (docs/agent-mcp.md), the

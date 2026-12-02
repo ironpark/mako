@@ -3,7 +3,7 @@ package client
 import (
 	"context"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // Registries lists the daemon's plugin registries; see

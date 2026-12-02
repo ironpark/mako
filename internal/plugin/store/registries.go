@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/plugin/registry"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A node's registries are the one mako comes with, unless the user

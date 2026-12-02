@@ -14,8 +14,8 @@ import (
 	"github.com/ironpark/ggui"
 	uitheme "github.com/ironpark/ggui/ui/theme"
 
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gui/skin"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 // Run opens the window and blocks until it closes. addr is the daemon to

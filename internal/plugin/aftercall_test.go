@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A handler's change shows before the load it asks for ends: the block is

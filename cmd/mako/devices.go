@@ -10,7 +10,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/ironpark/mako/internal/client"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // deviceFlag is -device, given more than once or as a comma-separated

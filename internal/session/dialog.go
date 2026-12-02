@@ -12,7 +12,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/detect"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A dialog in an agent's terminal that no hook holds, as a folder's trust,

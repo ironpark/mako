@@ -23,9 +23,9 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/session"
-	"github.com/ironpark/mako/internal/transport"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
 	"google.golang.org/protobuf/proto"
 )
 

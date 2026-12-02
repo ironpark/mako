@@ -21,7 +21,7 @@ import (
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // raceEntry represents one contestant session inside a Multi-Agent A/B Race.

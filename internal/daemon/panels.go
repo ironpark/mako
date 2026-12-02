@@ -5,10 +5,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ironpark/mako/internal/layoutdoc"
-	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/transport"
-	"github.com/ironpark/mako/internal/workspace"
+	"github.com/ironpark/mako/internal/wire/layoutdoc"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
+	"github.com/ironpark/mako/internal/wire/workspace"
 )
 
 // A node let in, a phone, lists a computer's panels before it opens one,

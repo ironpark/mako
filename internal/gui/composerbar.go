@@ -19,7 +19,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // The composer's bar, under what is typed: on the left a cohesive inline

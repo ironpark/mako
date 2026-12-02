@@ -10,8 +10,8 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/repotrust"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // repoTrustAsker sends a RepoTrust to the daemon: the client's, or a

@@ -13,7 +13,7 @@ import (
 
 	"github.com/ironpark/mako/internal/gui/mdview"
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // Side chats (/side and /btw): a lightweight per-session side panel chat for

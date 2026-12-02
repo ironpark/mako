@@ -27,9 +27,9 @@ import (
 
 	"github.com/ironpark/mako/internal/ahp/listenaddr"
 	"github.com/ironpark/mako/internal/client"
-	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/transport"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
 )
 
 type ahpTransport = jsonrpc.Transport

@@ -5,7 +5,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
-	"github.com/ironpark/mako/internal/layoutdoc"
+	"github.com/ironpark/mako/internal/wire/layoutdoc"
 )
 
 // What a document sets is the window's defaults; what this device made of

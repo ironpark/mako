@@ -11,7 +11,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/daemonctl"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // pollInterval is how often the mesh's nodes and sessions are refreshed.

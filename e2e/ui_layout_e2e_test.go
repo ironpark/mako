@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ironpark/mako/internal/layoutdoc"
-	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/uiblock"
+	"github.com/ironpark/mako/internal/wire/layoutdoc"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/uiblock"
 )
 
 func TestLayoutDocTier1(t *testing.T) {

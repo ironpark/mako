@@ -11,16 +11,16 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/ironpark/mako/internal/layoutdoc"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/plugin/builtin"
 	"github.com/ironpark/mako/internal/prompttmpl"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/sys/keychain"
 	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/sys/testhooks"
-	"github.com/ironpark/mako/internal/transport"
-	"github.com/ironpark/mako/internal/workspace"
+	"github.com/ironpark/mako/internal/wire/layoutdoc"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
+	"github.com/ironpark/mako/internal/wire/workspace"
 )
 
 // The node's plugins run here (internal/plugin), each a folder of

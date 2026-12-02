@@ -12,9 +12,9 @@ import (
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gui"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // navTestConfig returns an isolated config suitable for headless AppProbe tests

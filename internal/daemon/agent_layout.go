@@ -11,9 +11,9 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/ironpark/mako/internal/layoutdoc"
 	"github.com/ironpark/mako/internal/session"
-	"github.com/ironpark/mako/internal/workspace"
+	"github.com/ironpark/mako/internal/wire/layoutdoc"
+	"github.com/ironpark/mako/internal/wire/workspace"
 )
 
 // The tools an agent reads and changes the window layout documents with

@@ -15,10 +15,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/sshremote"
 	"github.com/ironpark/mako/internal/sys/safeexec"
-	"github.com/ironpark/mako/internal/transport"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
 )
 
 // A project's files are listed for quick open, and searched for a text,

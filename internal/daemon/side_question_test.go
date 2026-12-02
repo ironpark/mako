@@ -18,12 +18,12 @@ import (
 	"github.com/ironpark/mako/internal/agent/codex"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec"
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/detect"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/session"
 	"github.com/ironpark/mako/internal/sys/sandbox"
-	"github.com/ironpark/mako/internal/transport"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
 )
 
 func TestAskSideQuestionNativeWorkingTurn(t *testing.T) {

@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/routines"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func saveRoutines(t *testing.T, d *Daemon, list ...routines.Routine) {

@@ -12,7 +12,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/plugin/hostapi"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func TestBackgroundScheduleRejectsPeerScopesAndPersistsLocal(t *testing.T) {

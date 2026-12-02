@@ -9,7 +9,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 	"rsc.io/qr"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // Pairing: a code, shown as a QR code, that a phone's camera reads to

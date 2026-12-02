@@ -11,7 +11,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agy"
 	"github.com/ironpark/mako/internal/detect"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A turn's end the screen only suggests is confirmed before it is taken;

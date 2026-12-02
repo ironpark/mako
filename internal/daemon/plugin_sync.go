@@ -6,8 +6,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/transport"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
 )
 
 // Peer-to-peer plugin SQLite CRDT sync (revision 43).

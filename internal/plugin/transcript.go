@@ -10,7 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A plugin with sessions:read reads a session's conversation a page at a

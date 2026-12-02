@@ -13,9 +13,9 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/ahp"
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/daemon"
 	"github.com/ironpark/mako/internal/sys/shellenv"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 func main() {

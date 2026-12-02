@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // What reads as a link around a place in a line, and what does not.

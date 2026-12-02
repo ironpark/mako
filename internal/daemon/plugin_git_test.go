@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/plugin"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/session"
-	"github.com/ironpark/mako/internal/transport"
-	"github.com/ironpark/mako/internal/workspace"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
+	"github.com/ironpark/mako/internal/wire/workspace"
 )
 
 func initTestGitRepo(t *testing.T) (repo string, runGit func(dir string, args ...string) string) {

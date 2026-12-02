@@ -16,12 +16,12 @@ import (
 
 	agentspec "github.com/ironpark/mako/internal/agentspec/spec"
 	"github.com/ironpark/mako/internal/client"
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/daemonctl"
 	"github.com/ironpark/mako/internal/gitops"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/repotrust"
 	"github.com/ironpark/mako/internal/sshremote"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
 	"rsc.io/qr"
 )
 

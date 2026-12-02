@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ironpark/mako/internal/config"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 // SSHBinary is the OpenSSH client binary invoked by sshremote. Tests may

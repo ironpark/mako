@@ -207,7 +207,7 @@ cli)
 	stage=$(mktemp -d)
 	trap 'rm -rf "$stage"' EXIT
 
-	ldflags="-s -w -buildid= -X github.com/ironpark/mako/internal/config.Version=$version"
+	ldflags="-s -w -buildid= -X github.com/ironpark/mako/internal/wire/config.Version=$version"
 	for bin in mako makod; do
 		out_bin="$stage/${bin}${ext}"
 		env -i \
@@ -368,7 +368,7 @@ package)
 			"$ggui_bin" "$@"
 	}
 
-	ldflags="-buildid= -X github.com/ironpark/mako/internal/config.Version=$version"
+	ldflags="-buildid= -X github.com/ironpark/mako/internal/wire/config.Version=$version"
 
 	case "$target" in
 	macos)

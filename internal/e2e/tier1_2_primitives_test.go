@@ -25,8 +25,8 @@ import (
 	"github.com/ironpark/mako/internal/gui"
 	"github.com/ironpark/mako/internal/gui/i18n"
 	"github.com/ironpark/mako/internal/plugin"
-	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/uiblock"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/uiblock"
 )
 
 const primTestTimeout = 10 * time.Second

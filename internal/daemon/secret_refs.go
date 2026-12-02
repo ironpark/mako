@@ -17,11 +17,11 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agentspec"
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/mcp"
 	mcpresolver "github.com/ironpark/mako/internal/mcp/resolver"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/sys/secretref"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // External secret references (docs/secrets-plan.md, part 2): an agent's,

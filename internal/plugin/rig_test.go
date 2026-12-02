@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // rig is a Manager over a folder of plugins a test writes, polled often,

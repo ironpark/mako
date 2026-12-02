@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // fakeGitHub answers the example plugin's requests as GitHub's API would,

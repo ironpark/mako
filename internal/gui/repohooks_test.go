@@ -11,8 +11,8 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/gui/i18n"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/repotrust"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A session the window starts in a repository whose .mako/hooks.toml is

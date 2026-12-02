@@ -16,11 +16,11 @@ import (
 	"github.com/ironpark/ggui"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gui"
 	"github.com/ironpark/mako/internal/gui/i18n"
 	"github.com/ironpark/mako/internal/plugin"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 type t3RecordedEvent struct {

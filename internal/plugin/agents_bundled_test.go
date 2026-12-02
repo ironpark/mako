@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // allowAllGit allows Git every folder, so that a start refused is refused

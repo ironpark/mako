@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func TestGraphM1PreludeAndEvents(t *testing.T) {

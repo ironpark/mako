@@ -15,10 +15,10 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/client"
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gitops"
-	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/workspace"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/workspace"
 	"github.com/ironpark/mako/pkg/fsutil"
 )
 

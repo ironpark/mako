@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/mako/internal/gitops"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // fakeGitHubList answers a list of pull requests, and one of runs, keeping

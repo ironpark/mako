@@ -14,8 +14,8 @@ import (
 
 	"github.com/ironpark/mako/internal/gui/i18n"
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/layoutdoc"
 	"github.com/ironpark/mako/internal/plugin/builtin"
+	"github.com/ironpark/mako/internal/wire/layoutdoc"
 )
 
 // Every string the window translates has a translation in each catalog:

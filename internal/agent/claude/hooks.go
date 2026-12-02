@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // hookEvents are the events mako hooks. Notification says when Claude asks

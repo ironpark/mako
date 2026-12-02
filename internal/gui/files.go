@@ -25,8 +25,8 @@ import (
 	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/gui/svgdraw"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/sys/pathscope"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // The right panel's Files tab browses the selected session's project on

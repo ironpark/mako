@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/daemon/meshroute"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // Requests reach past the nodes that let this daemon in. A node that lets

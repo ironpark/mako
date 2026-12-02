@@ -16,7 +16,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
-	"github.com/ironpark/mako/internal/config"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 // A developer option records the bytes of every terminal stream the window

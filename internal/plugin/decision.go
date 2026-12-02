@@ -11,7 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // The kinds of event that tell a plugin how an asynchronous decision

@@ -4,7 +4,7 @@ package mako.v2;
 
 import "mako/v2/workspace.proto";
 
-option go_package = "github.com/ironpark/mako/internal/protocol";
+option go_package = "github.com/ironpark/mako/internal/wire/protocol";
 
 // BytesReg is a Last-Write-Wins Register holding arbitrary bytes (e.g. canonical
 // JSON or Markdown). deleted == true is a tombstone so removals converge across

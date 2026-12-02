@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/sys/secretseal"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // What an agent asks with is checked before the user is asked anything:

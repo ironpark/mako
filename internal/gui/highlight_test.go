@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gui/skin"
+	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/zed"
 )
 

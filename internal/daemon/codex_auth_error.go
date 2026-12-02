@@ -5,8 +5,8 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/claude"
 	"github.com/ironpark/mako/internal/agent/codex"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/session"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // observeCodexAuthNotification watches codex app-server notifications for

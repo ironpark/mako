@@ -8,8 +8,8 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/sys/textutil"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // An agent that keeps a list of what it means to do, as Claude's TodoWrite

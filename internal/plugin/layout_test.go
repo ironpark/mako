@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // fakeLayout stands for the daemon's layout: a patch is checked at once,

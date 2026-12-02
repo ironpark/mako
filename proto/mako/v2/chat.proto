@@ -4,7 +4,7 @@ package mako.v2;
 
 import "mako/v2/session.proto";
 
-option go_package = "github.com/ironpark/mako/internal/protocol";
+option go_package = "github.com/ironpark/mako/internal/wire/protocol";
 
 // ReadChat reads the conversation of a session's agent.
 message ReadChat {

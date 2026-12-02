@@ -6,7 +6,7 @@ import (
 	"slices"
 
 	"github.com/ironpark/mako/internal/daemonctl"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // helperMain forwards legacy agent helper calls to makod without linking

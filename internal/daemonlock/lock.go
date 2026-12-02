@@ -11,8 +11,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/sys/makoenv"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // ErrInUse indicates another daemon already holds the configuration directory lock.

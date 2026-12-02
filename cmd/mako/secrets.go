@@ -12,10 +12,10 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/sys/keychain"
 	"github.com/ironpark/mako/internal/sys/secretref"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // maxSecretInput bounds a secret read from stdin.

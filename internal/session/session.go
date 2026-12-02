@@ -31,7 +31,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/detect"
 	"github.com/ironpark/mako/internal/kitty"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // Spec describes a session to start.

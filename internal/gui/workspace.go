@@ -21,9 +21,9 @@ import (
 
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/client"
-	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/protocol"
-	shared "github.com/ironpark/mako/internal/workspace"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	shared "github.com/ironpark/mako/internal/wire/workspace"
 )
 
 // The workspace: the window's tabs and panes in each space, and the spaces,

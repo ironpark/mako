@@ -7,8 +7,8 @@ import (
 
 	agentspec "github.com/ironpark/mako/internal/agentspec/spec"
 	"github.com/ironpark/mako/internal/lifecycle"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/repotrust"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // repoHooksNotice says, for an agent's session in a repository whose

@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // WithYolo adds the CLI flag that bypasses all permission checks.

@@ -14,7 +14,7 @@ import (
 	"github.com/microsoft/agent-host-protocol/clients/go/ahptypes"
 
 	"github.com/ironpark/mako/internal/client"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func TestFilePathOn(t *testing.T) {

@@ -11,7 +11,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/layoutdoc"
+	"github.com/ironpark/mako/internal/wire/layoutdoc"
 )
 
 // A block is a piece of the window a layout document places by name

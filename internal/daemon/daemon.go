@@ -19,21 +19,21 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/agentspec"
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/decision"
 	"github.com/ironpark/mako/internal/device"
 	mcpresolver "github.com/ironpark/mako/internal/mcp/resolver"
 	"github.com/ironpark/mako/internal/p2p"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/plugin/store"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/repotrust"
 	"github.com/ironpark/mako/internal/session"
 	"github.com/ironpark/mako/internal/skills"
 	"github.com/ironpark/mako/internal/sys/secretref"
-	"github.com/ironpark/mako/internal/transport"
-	"github.com/ironpark/mako/internal/uiblock/agentstore"
 	"github.com/ironpark/mako/internal/usage"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
+	"github.com/ironpark/mako/internal/wire/uiblock/agentstore"
 )
 
 // peerTTL drops a discovered node that has not been seen for this long.

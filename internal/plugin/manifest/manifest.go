@@ -14,8 +14,8 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/uiblock"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/uiblock"
 )
 
 // APIVersion is the Host API version this build carries out; a manifest's

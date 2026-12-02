@@ -22,7 +22,7 @@ import (
 	"gosuda.org/ivnp"
 	"gosuda.org/ivnp/foundation"
 
-	"github.com/ironpark/mako/internal/config"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 const testMeshNetID = 77

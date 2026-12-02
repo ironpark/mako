@@ -14,9 +14,9 @@ import (
 	"github.com/ironpark/ggui/widget"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/protocol"
-	shared "github.com/ironpark/mako/internal/workspace"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	shared "github.com/ironpark/mako/internal/wire/workspace"
 	"github.com/ironpark/mako/pkg/crdt"
 )
 

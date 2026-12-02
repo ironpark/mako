@@ -15,8 +15,8 @@ import (
 	"github.com/ironpark/ggui/widget"
 	"github.com/ironpark/gostty"
 	"github.com/ironpark/mako/internal/agentspec"
-	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func TestChatSwitchKeepsLiveSessionAndComposer(t *testing.T) {

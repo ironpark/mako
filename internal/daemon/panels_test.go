@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/layoutdoc"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/layoutdoc"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // panelsText is panels as name=title:kind, joined by spaces.

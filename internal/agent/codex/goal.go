@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // IsActiveGoalStatus reports whether status is one of the Codex thread goal

@@ -16,7 +16,7 @@ import (
 
 	"github.com/ironpark/mako/internal/ahp/listenaddr"
 	"github.com/ironpark/mako/internal/client"
-	"github.com/ironpark/mako/internal/transport"
+	"github.com/ironpark/mako/internal/wire/transport"
 )
 
 // The endpoint listens on loopback alone, and its token is made atomically

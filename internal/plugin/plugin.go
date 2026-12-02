@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
-	"github.com/ironpark/mako/internal/uiblock"
+	"github.com/ironpark/mako/internal/wire/uiblock"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A plugin is an actor: one goroutine owns its runtime and runs what is

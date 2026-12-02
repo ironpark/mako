@@ -21,13 +21,13 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ironpark/mako/internal/agentspec"
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/mcp"
 	mcpresolver "github.com/ironpark/mako/internal/mcp/resolver"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/repotrust"
 	"github.com/ironpark/mako/internal/session"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func projectMCPDaemon(t *testing.T) (*Daemon, *session.Session) {

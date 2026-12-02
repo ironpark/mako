@@ -14,7 +14,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/mako/internal/gitops"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // GitHub is read and acted on through its API, REST and GraphQL, as its

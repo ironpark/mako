@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/ironpark/mako/internal/ahp"
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/daemon"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 // testDaemon runs an in-process daemon.Daemon exclusively inside `go test` so

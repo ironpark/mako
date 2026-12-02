@@ -3,7 +3,7 @@ package daemon
 import (
 	"testing"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A polled conversation keeps its digest while the chat is the same, and

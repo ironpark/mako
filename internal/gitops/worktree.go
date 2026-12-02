@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A session can work in a git worktree of its own, on a branch made for it,

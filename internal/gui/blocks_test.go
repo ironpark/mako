@@ -6,7 +6,7 @@ import (
 
 	"github.com/ironpark/ggui/widget"
 
-	"github.com/ironpark/mako/internal/layoutdoc"
+	"github.com/ironpark/mako/internal/wire/layoutdoc"
 )
 
 // The window's own blocks are registered under mako., in the order the

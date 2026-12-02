@@ -14,8 +14,8 @@ import (
 	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/lifecycle"
 	"github.com/ironpark/mako/internal/plugin"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/repotrust"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // pluginAgents carries out a plugin's sessions:write (plugin.AgentHost)

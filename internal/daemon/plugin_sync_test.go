@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // TestPluginDBSyncAcrossMesh verifies end-to-end P2P SQLite CRDT sync between

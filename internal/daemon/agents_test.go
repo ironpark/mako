@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agentspec"
-	"github.com/ironpark/mako/internal/config"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 // An agent edited in the config file is launched as edited, and the node

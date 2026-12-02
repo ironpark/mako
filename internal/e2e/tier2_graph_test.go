@@ -18,7 +18,7 @@ import (
 
 	"github.com/ironpark/mako/internal/gui"
 	"github.com/ironpark/mako/internal/gui/i18n"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 type graphT2Event struct {

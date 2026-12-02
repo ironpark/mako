@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ironpark/mako/internal/uiblock"
+	"github.com/ironpark/mako/internal/wire/uiblock"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A front-end watching a block gets its tree whole, then the changes from

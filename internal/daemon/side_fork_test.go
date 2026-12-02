@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/session"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // livePostJSON posts body to a live socket handler as a mod does.

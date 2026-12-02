@@ -1,5 +1,5 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-LDFLAGS := -X github.com/ironpark/mako/internal/config.Version=$(VERSION)
+LDFLAGS := -X github.com/ironpark/mako/internal/wire/config.Version=$(VERSION)
 
 # Nothing mako builds needs cgo (DEVELOP.md); building without it keeps the
 # standard library's and the dependencies' optional cgo out too, so the

@@ -13,8 +13,8 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/session"
+	"github.com/ironpark/mako/internal/wire/protocol"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 

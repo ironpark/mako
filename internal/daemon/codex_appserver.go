@@ -19,12 +19,12 @@ import (
 	"github.com/ironpark/mako/internal/agent/codex"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agentspec"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/session"
 	"github.com/ironpark/mako/internal/sys/homefs"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/transcript"
+	"github.com/ironpark/mako/internal/wire/protocol"
 	"google.golang.org/protobuf/proto"
 )
 

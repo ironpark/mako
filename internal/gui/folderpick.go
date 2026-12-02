@@ -12,8 +12,8 @@ import (
 
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/sshremote"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // The New session dialog picks a working directory on the node the

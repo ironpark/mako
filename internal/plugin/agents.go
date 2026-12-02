@@ -15,9 +15,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/sys/pathscope"
-	"github.com/ironpark/mako/internal/uiblock"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/uiblock"
 )
 
 // A plugin with sessions:write sends this node's agents messages, starts

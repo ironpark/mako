@@ -13,9 +13,9 @@ import (
 	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/widget"
 	"github.com/ironpark/gostty"
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gui/mdview"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // Enter sends what is written at once; Shift+Enter breaks the line, and

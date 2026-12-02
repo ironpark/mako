@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/sys/keychain"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 const defaultHTTPTimeout = 45 * time.Second

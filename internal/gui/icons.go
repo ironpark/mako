@@ -12,7 +12,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/gui/iconset"
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // icon is the bundled icon called name at 16px in the muted text colour;

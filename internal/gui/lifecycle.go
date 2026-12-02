@@ -9,7 +9,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/mako/internal/client"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // forceCloseTab tracks the tab whose close press was started with Ctrl held,

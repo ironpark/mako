@@ -71,8 +71,8 @@ take it out before you commit.
     pkg/fsutil           atomic file writes (temp + fsync + rename)
     pkg/rope             SumTree-backed rope text buffer
 
-    internal/protocol            the generated messages, their framing and constants
-    internal/transport           frames on a stream; the daemon's Unix socket
+    internal/wire/protocol       the generated messages, their framing and constants
+    internal/wire/transport      frames on a stream; the daemon's Unix socket
     internal/p2p                 the IVNP host: .b32.i2p identity, keys, one-way trust, LAN probe, roaming
     internal/discovery           Bonjour (mDNS) and Tailscale peer search
     internal/daemon              sessions, the peer table, mesh state, request routing, hooks
@@ -99,9 +99,9 @@ take it out before you commit.
     internal/lifecycle           session lifecycle hooks (hooks.json and .mako/hooks.toml)
     internal/gitops              git status, diffs, history and operations
     internal/forge               GitHub, Forgejo and Gitea PR/issue/actions integration
-    internal/workspace           CRDT workspace state (spaces, projects, layouts) and GUI view mapping
-    internal/syncstate           CRDT sync for agent, MCP, skill, template and plugin configs
-    internal/crdtwire            protocol.HLC <-> crdt.HLC conversion helpers
+    internal/wire/workspace      CRDT workspace state (spaces, projects, layouts) and GUI view mapping
+    internal/wire/syncstate      CRDT sync for agent, MCP, skill, template and plugin configs
+    internal/wire/crdtwire       protocol.HLC <-> crdt.HLC conversion helpers
     internal/sshremote           SSH host tunneling, makod install and direct remote ops
     internal/gui                 the window: sidebar, panes and tabs, terminal, chat, editor
     internal/gui/blockview       UI block tree and graph widget renderers for plugins and agents
@@ -138,12 +138,12 @@ take it out before you commit.
     internal/plugin/registry     remote plugin registry client and verification
     internal/plugin/store        local plugin install, update and blocklist management
     internal/plugin/builtin      embedded first-party plugins (mako-git)
-    internal/uiblock             blocks drawn from trees of the UI vocabulary, a plugin's or an agent's: reading, events, streams
-    internal/uiblock/agentstore  in-memory store for blocks agents show via show_ui
-    internal/layoutdoc           window layout document parsing and patching
+    internal/wire/uiblock        blocks drawn from trees of the UI vocabulary, a plugin's or an agent's: reading, events, streams
+    internal/wire/uiblock/agentstore  in-memory store for blocks agents show via show_ui
+    internal/wire/layoutdoc      window layout document parsing and patching
     internal/device              the kinds of device a node lends: adb's proxy (docs/devices.md)
     internal/sys/makoenv         stdlib-only config, runtime and socket path resolution, plus dependency boundary guard
-    internal/config              the node's identity and configuration
+    internal/wire/config         the node's identity and configuration
     internal/sys/testhooks       loopback registry hooks enabled under the makotest tag
     internal/e2e                 in-process ggtest GUI + daemon integration suites (-tags e2e)
 

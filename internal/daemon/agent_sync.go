@@ -18,13 +18,13 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agentspec"
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/mcp"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/skills"
-	"github.com/ironpark/mako/internal/syncstate"
 	"github.com/ironpark/mako/internal/sys/secretref"
-	"github.com/ironpark/mako/internal/transport"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/syncstate"
+	"github.com/ironpark/mako/internal/wire/transport"
 	"github.com/ironpark/mako/pkg/crdt"
 	"github.com/ironpark/mako/pkg/fsutil"
 )

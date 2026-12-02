@@ -13,8 +13,8 @@ import (
 
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/forge"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/routines"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 const (

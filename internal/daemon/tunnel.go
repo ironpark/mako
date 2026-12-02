@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/transport"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
 )
 
 // A tunnel carries a TCP connection from a front-end to a port on a node's

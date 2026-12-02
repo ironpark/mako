@@ -11,7 +11,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/layoutdoc"
+	"github.com/ironpark/mako/internal/wire/layoutdoc"
 )
 
 // Unified panel chrome: solo panels (one-child KindStack or bare chromePanel

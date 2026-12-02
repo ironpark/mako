@@ -11,7 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/gitops"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A pull request's change is read from its forge whole, as a unified diff,

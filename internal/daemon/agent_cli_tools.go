@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/plugin"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // agentCLICredentials resolves the calling session's ID and bearer token from

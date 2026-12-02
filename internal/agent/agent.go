@@ -17,7 +17,7 @@ import (
 	"github.com/ironpark/gostty/input"
 
 	"github.com/ironpark/mako/internal/detect"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // Driver is one agent mako knows.

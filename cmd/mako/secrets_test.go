@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/mcp"
 	"github.com/ironpark/mako/internal/sys/keychain"
 	"github.com/ironpark/mako/internal/sys/secretref"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 func testSecretsEnv(t *testing.T, kc keychain.Keychain, stdin string) (secretsEnv, *bytes.Buffer) {

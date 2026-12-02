@@ -6,8 +6,8 @@ import (
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/layoutdoc"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/layoutdoc"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // The right panel's tabs, which the panel, a stack in the default

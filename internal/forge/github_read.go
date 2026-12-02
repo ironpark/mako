@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/gitops"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // What GitHub gives: pull requests and issues as the GraphQL API names

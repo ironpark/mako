@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/ironpark/mako/internal/config"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 func TestExpandHome(t *testing.T) {

@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/p2p"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 func TestRunMDNSAdvertiserRefreshesAndShutsDown(t *testing.T) {

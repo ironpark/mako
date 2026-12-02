@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // GitService.Run restacks the branches it is given, a stack bottom first,

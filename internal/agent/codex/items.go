@@ -8,7 +8,7 @@ import (
 	"unicode"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // item is a completed item, of the kinds that are a tool's call: each

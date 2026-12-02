@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func TestAssistPermissionsDenied(t *testing.T) {

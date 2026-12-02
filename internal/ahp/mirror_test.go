@@ -15,8 +15,8 @@ import (
 	"github.com/microsoft/agent-host-protocol/clients/go/ahptypes"
 
 	"github.com/ironpark/mako/internal/client"
-	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func testMirror(t *testing.T) (*Bridge, *mirror) {

@@ -24,7 +24,7 @@ import (
 	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/plugin/builtin"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 const gitBlockName = "plugin:mako-git/panel"

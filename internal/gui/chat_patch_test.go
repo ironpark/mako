@@ -3,7 +3,7 @@ package gui
 import (
 	"testing"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A patch keeps the very messages on show, so their rows are not built

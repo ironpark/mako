@@ -9,7 +9,7 @@ import (
 	"context"
 	"io"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // Kind is a kind of device.

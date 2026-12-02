@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/mako/internal/gitops"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/pkg/fsutil"
 	"github.com/ironpark/mako/pkg/rope"
 )

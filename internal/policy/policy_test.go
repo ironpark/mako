@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func TestEvaluatePolicyDenyWinsAndInteractiveProtected(t *testing.T) {

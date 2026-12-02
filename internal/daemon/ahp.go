@@ -9,8 +9,8 @@ import (
 	"strings"
 
 	"github.com/ironpark/mako/internal/ahp/listenaddr"
-	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/transport"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/transport"
 )
 
 // AHPRunner serves the daemon's sessions over Agent Host Protocol until ctx

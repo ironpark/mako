@@ -15,7 +15,7 @@ import (
 
 	"github.com/ironpark/mako/internal/plugin"
 	pluginregistry "github.com/ironpark/mako/internal/plugin/registry"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func TestPluginOfflineCLI(t *testing.T) {

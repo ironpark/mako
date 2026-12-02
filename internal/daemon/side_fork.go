@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A side question an agent's mod answers is answered off the terminal: the

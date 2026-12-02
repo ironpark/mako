@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/sys/keychain"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 func TestVaultKeychainFileAndEnv(t *testing.T) {

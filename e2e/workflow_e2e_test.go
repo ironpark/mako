@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/layoutdoc"
 	"github.com/ironpark/mako/internal/prompttmpl"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/layoutdoc"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func TestWorkflow1OfflinePluginPipeline(t *testing.T) {

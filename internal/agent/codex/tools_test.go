@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // Codex's shell tools take a command as a string or an argv; each reads as

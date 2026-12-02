@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/policy"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A front-end reads and replaces the daemon's rules, and reads the

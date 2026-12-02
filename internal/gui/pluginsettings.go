@@ -15,7 +15,7 @@ import (
 
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/plugin/pack"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // Settings ▸ Plugins lists the daemon's plugins, a card each: how it

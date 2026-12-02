@@ -3,7 +3,7 @@ package gui
 import (
 	"time"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // wsState is how the workspace is kept and written down; see

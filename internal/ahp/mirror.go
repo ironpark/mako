@@ -12,7 +12,7 @@ import (
 	"github.com/gosuda/go-ahp/host"
 	"github.com/microsoft/agent-host-protocol/clients/go/ahptypes"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A session's conversation, as its host has it, is its latest messages:

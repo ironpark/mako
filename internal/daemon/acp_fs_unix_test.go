@@ -11,7 +11,7 @@ import (
 
 	"github.com/ironpark/acp-go/acp1"
 	"github.com/ironpark/mako/internal/agentspec"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func TestACPV1FSReadRejectsFIFOWithoutHanging(t *testing.T) {

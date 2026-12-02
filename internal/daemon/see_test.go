@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A front-end on one node says the user has seen a session of another,

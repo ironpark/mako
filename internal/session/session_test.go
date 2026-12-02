@@ -14,7 +14,7 @@ import (
 	"github.com/ironpark/gostty"
 
 	"github.com/ironpark/mako/internal/kitty"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // An exited session keeps the screen its agent left, so it can still be

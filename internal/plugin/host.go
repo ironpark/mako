@@ -15,7 +15,7 @@ import (
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
 	pluginmanifest "github.com/ironpark/mako/internal/plugin/manifest"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 

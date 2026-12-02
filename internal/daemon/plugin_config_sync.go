@@ -15,9 +15,9 @@ import (
 
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/plugin/store"
-	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/syncstate"
-	"github.com/ironpark/mako/internal/transport"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/syncstate"
+	"github.com/ironpark/mako/internal/wire/transport"
 	"github.com/ironpark/mako/pkg/crdt"
 	"github.com/ironpark/mako/pkg/fsutil"
 )

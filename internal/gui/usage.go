@@ -14,7 +14,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // tokens writes a token count as the chat footer does: 950, 12.3k, 1.2M.

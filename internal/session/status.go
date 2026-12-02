@@ -3,7 +3,7 @@ package session
 import (
 	"time"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A session's status is made in one place. What tells of the agent only

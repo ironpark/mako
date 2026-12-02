@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/sys/homefs"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // An agent spawn_agent starts is a thread of its own, logged as a rollout

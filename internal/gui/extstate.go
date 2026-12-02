@@ -5,8 +5,8 @@ import (
 
 	"github.com/ironpark/ggui"
 
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/mcp"
+	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/zed"
 )
 

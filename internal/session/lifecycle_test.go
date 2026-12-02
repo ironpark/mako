@@ -3,7 +3,7 @@ package session
 import (
 	"testing"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A turn's end is told once, though the Stop hook and Codex's app server

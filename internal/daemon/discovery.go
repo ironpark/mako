@@ -8,10 +8,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/discovery"
 	"github.com/ironpark/mako/internal/p2p"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // discover advertises this daemon and links to the nodes discovery finds,

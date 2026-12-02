@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ironpark/mako/internal/layoutdoc"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/layoutdoc"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // userCompact is the default document with a compact root the user

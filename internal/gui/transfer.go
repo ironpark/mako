@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 
 	"github.com/ironpark/mako/internal/client"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // Files and folders go to a node and come back from one in pieces, through

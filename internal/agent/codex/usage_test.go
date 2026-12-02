@@ -3,7 +3,7 @@ package codex
 import (
 	"testing"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A turn's context says the model it ran with, its effort, and what it

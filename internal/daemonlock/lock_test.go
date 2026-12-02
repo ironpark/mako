@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/sys/makoenv"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func TestLockDirSentinel(t *testing.T) {

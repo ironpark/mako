@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
-	"github.com/ironpark/mako/internal/uiblock"
+	"github.com/ironpark/mako/internal/wire/uiblock"
 )
 
 // docs/plugins.md lists every method of the Host API and every kind of

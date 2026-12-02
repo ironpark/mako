@@ -6,7 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
-	"github.com/ironpark/mako/internal/config"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 // Typing a schedule keeps its field, with its focus and caret, and only the

@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/repotrust"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // trustAll trusts every repository's commands, as a user who trusted

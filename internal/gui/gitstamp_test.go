@@ -8,7 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // repoStamp tracks the stamps of sessions on root's node in its repository:

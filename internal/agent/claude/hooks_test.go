@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func TestClaudeHooksAreSettings(t *testing.T) {

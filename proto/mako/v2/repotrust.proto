@@ -4,7 +4,7 @@ package mako.v2;
 
 import "google/protobuf/timestamp.proto";
 
-option go_package = "github.com/ironpark/mako/internal/protocol";
+option go_package = "github.com/ironpark/mako/internal/wire/protocol";
 
 // RepoTrust asks which command files of repositories the user of a node
 // trusts, or changes that (revision 55). A command file is a file a

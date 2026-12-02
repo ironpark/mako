@@ -5,7 +5,7 @@ import (
 
 	"github.com/ironpark/ggui/ui"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // noteSkippedHooks tells of a session's worktree made without its

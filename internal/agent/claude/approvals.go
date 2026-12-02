@@ -6,7 +6,7 @@ import (
 	"strconv"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // Claude Code offers, with a permission it asks for, what else than once

@@ -4,8 +4,8 @@ import (
 	"errors"
 
 	"github.com/ironpark/mako/internal/policy"
-	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/transport"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
 )
 
 var errPolicyPeer = errors.New("a node's permission policies are its own front-ends' alone")

@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 
 	"github.com/ironpark/mako/internal/plugin"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/transcript"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // What a plugin with sessions:read learns of this node's sessions beyond

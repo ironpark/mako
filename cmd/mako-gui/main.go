@@ -11,9 +11,9 @@ import (
 	"runtime/debug"
 	"sync"
 
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gui"
 	"github.com/ironpark/mako/internal/sys/shellenv"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 // memoryLimit is the soft limit of the Go runtime's memory: the heap, the

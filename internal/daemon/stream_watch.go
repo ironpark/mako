@@ -6,8 +6,8 @@ import (
 	"io"
 	"net"
 
-	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/transport"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
 )
 
 // streamHangup runs one goroutine reading from stream until EOF/error (or

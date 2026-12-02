@@ -4,7 +4,7 @@ package mako.v2;
 
 import "google/protobuf/timestamp.proto";
 
-option go_package = "github.com/ironpark/mako/internal/protocol";
+option go_package = "github.com/ironpark/mako/internal/wire/protocol";
 
 // ListDir asks for a directory's entries.
 message ListDir {

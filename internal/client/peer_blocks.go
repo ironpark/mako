@@ -3,7 +3,7 @@ package client
 import (
 	"context"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // The blocks of another node, which lets this one's daemon in: the daemon

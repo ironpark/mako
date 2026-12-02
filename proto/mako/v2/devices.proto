@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package mako.v2;
 
-option go_package = "github.com/ironpark/mako/internal/protocol";
+option go_package = "github.com/ironpark/mako/internal/wire/protocol";
 
 // Devices attached to one node and used from another: an Android device on
 // the desktop's USB, used by adb on a build box. The node a device is

@@ -14,8 +14,8 @@ import (
 
 	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/plugin/hostapi"
-	"github.com/ironpark/mako/internal/protocol"
-	"github.com/ironpark/mako/internal/uiblock"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/uiblock"
 )
 
 // The kinds of event that tell a plugin how an agent question went; it need

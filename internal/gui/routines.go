@@ -16,8 +16,8 @@ import (
 
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/routines"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 var routineTriggerLabels = map[string]string{

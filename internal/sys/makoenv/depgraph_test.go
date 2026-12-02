@@ -41,14 +41,14 @@ func TestDependencyBoundaries(t *testing.T) {
 		{
 			target: "github.com/ironpark/mako/internal/daemonlock",
 			forbidden: []string{
-				"github.com/ironpark/mako/internal/config",
+				"github.com/ironpark/mako/internal/wire/config",
 				"github.com/ironpark/wasmtime-pure-go",
 				"github.com/ironpark/gostty",
 				"github.com/ironpark/mako/internal/agent",
 			},
 		},
 		{
-			target: "github.com/ironpark/mako/internal/config",
+			target: "github.com/ironpark/mako/internal/wire/config",
 			forbidden: []string{
 				"github.com/ironpark/wasmtime-pure-go",
 				"github.com/ironpark/qngg",
@@ -169,6 +169,42 @@ func TestSysLayerBoundary(t *testing.T) {
 			if strings.HasPrefix(dep, internalPrefix) && !strings.HasPrefix(dep, sysPrefix) {
 				t.Errorf("%s depends on out-of-layer internal package %q", pkg, dep)
 			}
+		}
+	}
+}
+
+// TestWireLayerBoundary guarantees packages under internal/wire/... depend only
+// on stdlib, external/pkg libraries, internal/sys/..., sibling internal/wire/...
+// packages, or the pure L0 schema packages (agentspec/spec, mcp).
+func TestWireLayerBoundary(t *testing.T) {
+	t.Parallel()
+
+	out, err := exec.Command("go", "list", "-f", "{{.ImportPath}}|{{range .Deps}}{{.}} {{end}}", "github.com/ironpark/mako/internal/wire/...").CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list internal/wire/...: %v\n%s", err, out)
+	}
+	const (
+		internalPrefix = "github.com/ironpark/mako/internal/"
+		sysPrefix      = "github.com/ironpark/mako/internal/sys/"
+		wirePrefix     = "github.com/ironpark/mako/internal/wire/"
+	)
+	allowedExternalInternal := map[string]bool{
+		"github.com/ironpark/mako/internal/agentspec/spec": true,
+		"github.com/ironpark/mako/internal/mcp":            true,
+	}
+	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		pkg, depsStr, ok := strings.Cut(line, "|")
+		if !ok {
+			continue
+		}
+		for dep := range strings.FieldsSeq(depsStr) {
+			if !strings.HasPrefix(dep, internalPrefix) {
+				continue
+			}
+			if strings.HasPrefix(dep, sysPrefix) || strings.HasPrefix(dep, wirePrefix) || allowedExternalInternal[dep] {
+				continue
+			}
+			t.Errorf("%s depends on out-of-layer internal package %q", pkg, dep)
 		}
 	}
 }

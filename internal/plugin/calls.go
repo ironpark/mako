@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/ironpark/mako/internal/uiblock"
+	"github.com/ironpark/mako/internal/wire/uiblock"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
 )

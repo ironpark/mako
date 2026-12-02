@@ -12,7 +12,7 @@ import (
 
 	"github.com/kevinburke/ssh_config"
 
-	"github.com/ironpark/mako/internal/config"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 // ConfigHost is a concrete Host alias discovered in ~/.ssh/config.

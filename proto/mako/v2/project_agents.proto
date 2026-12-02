@@ -5,7 +5,7 @@ package mako.v2;
 import "google/protobuf/timestamp.proto";
 import "mako/v2/session.proto";
 
-option go_package = "github.com/ironpark/mako/internal/protocol";
+option go_package = "github.com/ironpark/mako/internal/wire/protocol";
 
 // ReadProjectAgents asks for a read-only snapshot of a project's agents
 // and recent MCP messages. A worktree includes its repository's sessions.

@@ -17,7 +17,7 @@ import (
 
 	"github.com/ironpark/mako/internal/plugin/manifest"
 	"github.com/ironpark/mako/internal/plugin/pack"
-	"github.com/ironpark/mako/internal/uiblock"
+	"github.com/ironpark/mako/internal/wire/uiblock"
 )
 
 // IndexName is the index's file at the registry's root.

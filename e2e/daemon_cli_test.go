@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/client"
-	"github.com/ironpark/mako/internal/config"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 func TestDaemonCLIOfflineChecks(t *testing.T) {

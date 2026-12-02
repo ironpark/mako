@@ -13,9 +13,9 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agentspec"
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/skills"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 // Settings ▸ Skills lets the user inspect and customize Mako's built-in skill

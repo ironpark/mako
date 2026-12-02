@@ -3,7 +3,7 @@ package client
 import (
 	"context"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // Plugins lists the daemon's plugins; see protocol.ListPlugins.

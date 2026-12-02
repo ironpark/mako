@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/daemon/migrate"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/session"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func TestMigrateAgentHomeClaudeAndReverse(t *testing.T) {

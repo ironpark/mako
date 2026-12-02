@@ -10,8 +10,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/sys/homefs"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 const (

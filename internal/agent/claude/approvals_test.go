@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A permission's suggestions are offered as Claude's dialog offers them: a

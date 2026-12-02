@@ -13,7 +13,7 @@ import (
 
 	"github.com/ironpark/mako/internal/forge"
 	"github.com/ironpark/mako/internal/plugin/hostapi"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // The bounds of ForgeService.List, View and Run.

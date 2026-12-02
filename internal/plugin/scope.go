@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	pluginmanifest "github.com/ironpark/mako/internal/plugin/manifest"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // TabContext describes a custom workspace tab instance passed into a plugin

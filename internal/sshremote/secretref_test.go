@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/mako/internal/agentspec"
-	"github.com/ironpark/mako/internal/config"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 func TestBuildSessionCommandRefusesSecretReferences(t *testing.T) {

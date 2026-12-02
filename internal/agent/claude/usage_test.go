@@ -3,7 +3,7 @@ package claude
 import (
 	"testing"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // The usage says what the latest reply was made with and what the agent

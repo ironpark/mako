@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/mako/internal/plugin/manifest"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A registry is a git repository, added by its URL. A node reads only

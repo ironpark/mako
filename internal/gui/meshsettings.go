@@ -15,8 +15,8 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gui/skin"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 // meshSection edits the dedicated mesh (p2p.mesh): a self-hosted IVNP

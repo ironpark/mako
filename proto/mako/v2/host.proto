@@ -6,7 +6,7 @@ import "google/protobuf/timestamp.proto";
 import "mako/v2/chat.proto";
 import "mako/v2/session.proto";
 
-option go_package = "github.com/ironpark/mako/internal/protocol";
+option go_package = "github.com/ironpark/mako/internal/wire/protocol";
 
 // The session host: what the daemon running a session holds of it for the
 // front-ends that show it, so that any of them, on any node, picks the

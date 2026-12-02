@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/daemon"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 // TestDaemonHelper runs an actual mako daemon when invoked as a helper

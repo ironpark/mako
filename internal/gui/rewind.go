@@ -13,8 +13,8 @@ import (
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/sshremote"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // The rewind dialog rewinds a session from right before one of the user's

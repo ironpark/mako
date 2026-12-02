@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/prompttmpl"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/session"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // templateDaemon is a daemon with an agent session whose MCP server the

@@ -11,8 +11,8 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/routines"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // routineClient is what the routines commands ask of the daemon: a

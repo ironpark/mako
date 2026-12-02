@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/mako/internal/gitops"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // gitRepo is a repository with a.txt committed, and git run in it.

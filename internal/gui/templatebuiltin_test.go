@@ -8,8 +8,8 @@ import (
 
 	"github.com/ironpark/ggui"
 
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/prompttmpl"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 // Settings ▸ Templates lists the built-ins, to read, marked built in. A

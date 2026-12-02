@@ -17,8 +17,8 @@ import (
 
 	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/protocol"
-	shared "github.com/ironpark/mako/internal/workspace"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	shared "github.com/ironpark/mako/internal/wire/workspace"
 )
 
 // Spaces: the sidebar's sessions divided by project, as views of them. A

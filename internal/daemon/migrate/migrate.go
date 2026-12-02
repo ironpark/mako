@@ -8,7 +8,7 @@ import (
 	"os"
 
 	"github.com/ironpark/mako/internal/agentspec"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // SessionRecord is a snapshot of a saved agent session tracked by the daemon.

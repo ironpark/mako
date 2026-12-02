@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/detect"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // An agent's hooks say what it did when it ran them; its screen says what

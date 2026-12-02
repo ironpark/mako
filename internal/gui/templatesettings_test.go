@@ -9,8 +9,8 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/prompttmpl"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 // The page saves a template to its file as the composer reads it, refuses

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func TestComputeDirectPeers(t *testing.T) {

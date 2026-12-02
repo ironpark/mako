@@ -19,7 +19,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A checkpoint is a shadow commit of a work tree: its tracked files and its

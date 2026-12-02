@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/decision"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func TestProvidersAndRunDecisionOverSocket(t *testing.T) {

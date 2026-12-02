@@ -12,7 +12,7 @@ import (
 	wasmtime "github.com/ironpark/wasmtime-pure-go"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // makeTestWasm compiles WAT to a Core WebAssembly binary for tests.

@@ -3,7 +3,7 @@ package client
 import (
 	"context"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // ReadChat reads a session's conversation from the daemon as sent on the wire.

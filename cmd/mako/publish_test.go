@@ -11,7 +11,7 @@ import (
 	"github.com/ironpark/mako/internal/plugin/manifest"
 	"github.com/ironpark/mako/internal/plugin/pack"
 	"github.com/ironpark/mako/internal/plugin/registry"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // plugins index lists a package with its manifest's permissions, which a

@@ -5,7 +5,7 @@ package mako.v2;
 import "google/protobuf/timestamp.proto";
 import "mako/v2/git.proto";
 
-option go_package = "github.com/ironpark/mako/internal/protocol";
+option go_package = "github.com/ironpark/mako/internal/wire/protocol";
 
 // The forge of the repository a directory is in, GitHub, or a Forgejo or
 // Gitea: its pull requests, issues and Actions runs, read and acted on

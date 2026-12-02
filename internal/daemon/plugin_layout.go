@@ -7,8 +7,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/ironpark/mako/internal/layoutdoc"
 	"github.com/ironpark/mako/internal/plugin"
+	"github.com/ironpark/mako/internal/wire/layoutdoc"
 )
 
 // pluginLayout carries out a plugin's layout:write (plugin.LayoutHost)

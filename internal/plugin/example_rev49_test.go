@@ -14,7 +14,7 @@ import (
 
 	wasmtime "github.com/ironpark/wasmtime-pure-go"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func findByKind(n *protocol.UiNode, kind string) *protocol.UiNode {

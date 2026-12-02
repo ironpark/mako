@@ -18,7 +18,7 @@ import (
 
 	"github.com/ironpark/mako/internal/plugin/pack"
 	pluginregistry "github.com/ironpark/mako/internal/plugin/registry"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A front-end adds a registry, searches it, installs from it and removes

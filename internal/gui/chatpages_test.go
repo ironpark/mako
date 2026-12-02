@@ -3,7 +3,7 @@ package gui
 import (
 	"testing"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // Pages joined read as one read would: a result the newer page begins with

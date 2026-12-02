@@ -13,9 +13,9 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/mcp"
 	mcpresolver "github.com/ironpark/mako/internal/mcp/resolver"
+	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/zed"
 	"github.com/ironpark/mako/internal/zedhost"
 )

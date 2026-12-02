@@ -3,7 +3,7 @@ package gui
 import (
 	"testing"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // The latest list stands for the agent's progress: those done, and the

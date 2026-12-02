@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package mako.v2;
 
-option go_package = "github.com/ironpark/mako/internal/protocol";
+option go_package = "github.com/ironpark/mako/internal/wire/protocol";
 
 // ListProviders asks this node's daemon which AI API keys are set and what
 // default decision model is configured. Local front-ends only. Revision 39.

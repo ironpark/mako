@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package mako.v2;
 
-option go_package = "github.com/ironpark/mako/internal/protocol";
+option go_package = "github.com/ironpark/mako/internal/wire/protocol";
 
 // Registries are git repositories anyone keeps, holding an index of
 // signed plugin packages (docs/plugins.md, "Publishing"). A node reads the

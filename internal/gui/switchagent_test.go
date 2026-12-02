@@ -7,10 +7,10 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/gui/i18n"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func TestParseSwitchCommand(t *testing.T) {

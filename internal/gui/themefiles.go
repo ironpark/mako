@@ -9,8 +9,8 @@ import (
 
 	uitheme "github.com/ironpark/ggui/ui/theme"
 
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gui/skin"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 // The user's themes are files in the themes folder beside gui.json, one a

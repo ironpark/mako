@@ -23,9 +23,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/daemon"
 	"github.com/ironpark/mako/internal/p2p"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 // SocketBinder binds newly created OS socket file descriptors to a platform

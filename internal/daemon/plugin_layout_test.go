@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/mako/internal/plugin"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // change runs a plugin's change in the background, its outcome to come

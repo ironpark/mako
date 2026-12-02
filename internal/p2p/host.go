@@ -36,7 +36,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"gosuda.org/ivnp"
 
-	"github.com/ironpark/mako/internal/config"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 const (

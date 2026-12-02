@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/daemon"
 	"github.com/ironpark/mako/internal/daemonctl"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 // TestCLIDaemonHelper runs a real daemon subprocess for TestDaemonCLIAndAutostart.

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // The operations a front-end runs on a work tree beyond committing and

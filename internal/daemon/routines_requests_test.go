@@ -8,9 +8,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ironpark/mako/internal/config"
-	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/routines"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func newRoutineDaemon(t *testing.T) *Daemon {

@@ -7,7 +7,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/mako/internal/gui/hangul"
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // The command palette, on ⌘K or ⌘⇧P, searches what the window does, as
