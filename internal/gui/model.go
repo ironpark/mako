@@ -98,21 +98,36 @@ type model struct {
 	catalogAsked        map[string]bool // UI goroutine only
 	HomeMigrate         *homeMigrateState
 	HostNote            *ggui.StateValue[string]
-	RenameOpen          *ggui.StateValue[bool]
-	RenameText          *ggui.StateValue[string]
-	RenameErr           *ggui.StateValue[string]
-	renaming            string // the session RenameOpen names
-	GoalOpen            *ggui.StateValue[bool]
-	GoalText            *ggui.StateValue[string]
-	GoalErr             *ggui.StateValue[string]
-	goalSession         string                   // the session GoalOpen edits
-	FindOpen            *ggui.StateValue[bool]   // the find bar is over the selected session; see find.go
-	FindText            *ggui.StateValue[string] // the words it finds
-	findFocus           bool                     // the find bar's field takes the focus as it is painted
-	quitting            bool
-	quitAsked           bool       // a quit, not the close button, is closing the window; see tray.go
-	tray                *ggui.Tray // the menu bar's icon, in tray mode
-	badge               string     // the count of sessions waiting, as the Dock's badge shows it
+	// HostSaves counts each time the configuration Settings compares and
+	// shows was saved or read again by a sync: a signal for what reads it,
+	// which is none, as the note and the drafts may be left as they were.
+	HostSaves *ggui.StateValue[int]
+	// meshEditsOverABreak is set when a sync read a mesh that no longer
+	// reads while the page held edits of one that did: they are not to
+	// be saved over it until a revert shows what the file holds.
+	meshEditsOverABreak bool
+	// meshHeld is the page's mesh fields as the sync that set
+	// meshEditsOverABreak left them: edits made since, over the mesh then
+	// shown, are the user's to save.
+	meshHeld hostDraft
+	// meshHeldFrom is the mesh fields the sync read: a field of meshHeld
+	// that differs from it is held.
+	meshHeldFrom hostDraft
+	RenameOpen   *ggui.StateValue[bool]
+	RenameText   *ggui.StateValue[string]
+	RenameErr    *ggui.StateValue[string]
+	renaming     string // the session RenameOpen names
+	GoalOpen     *ggui.StateValue[bool]
+	GoalText     *ggui.StateValue[string]
+	GoalErr      *ggui.StateValue[string]
+	goalSession  string                   // the session GoalOpen edits
+	FindOpen     *ggui.StateValue[bool]   // the find bar is over the selected session; see find.go
+	FindText     *ggui.StateValue[string] // the words it finds
+	findFocus    bool                     // the find bar's field takes the focus as it is painted
+	quitting     bool
+	quitAsked    bool       // a quit, not the close button, is closing the window; see tray.go
+	tray         *ggui.Tray // the menu bar's icon, in tray mode
+	badge        string     // the count of sessions waiting, as the Dock's badge shows it
 
 	pickers *pickerState      // the command palette and quick open; see pickers.go
 	toaster *ui.ToasterWidget // notices over the window, such as a dropped file sent
@@ -388,6 +403,7 @@ func newModel(cfg *config.Config, addr string) *model {
 		catalogAsked:        map[string]bool{},
 		HomeMigrate:         newHomeMigrateState(),
 		HostNote:            ggui.State(""),
+		HostSaves:           ggui.State(0),
 		RenameOpen:          ggui.State(false),
 		RenameText:          ggui.State(""),
 		RenameErr:           ggui.State(""),
@@ -1070,6 +1086,9 @@ func (m *model) openSettings(section string) {
 		m.Section.Set(canonicalSettingsSection(section))
 	}
 	m.Host.Set(draftFrom(m.cfg))
+	// The draft is put back to what the window holds: no mesh edits are
+	// held over a break any more, the page showing the mesh as read.
+	m.meshEditsOverABreak = false
 	m.HostNote.Set("")
 	m.reloadThemes()
 	m.Page.Set("settings")

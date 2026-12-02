@@ -168,7 +168,13 @@ func (m *model) applyHomeMigration(migrate bool) {
 func (m *model) persistIsolateHome(isolate bool) {
 	next := *m.cfg
 	next.IsolateHome = isolate
-	if err := config.Save(&next); err != nil {
+	// The p2p section is written as the file has it, the window's left as
+	// it read it, for the page's draft to be compared with.
+	saved, err := withP2POnDisk(next)
+	if err == nil {
+		err = config.Save(&saved)
+	}
+	if err != nil {
 		m.HostNote.Set(Tf("Could not save: %v", err))
 		return
 	}

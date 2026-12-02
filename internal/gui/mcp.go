@@ -71,7 +71,13 @@ func (m *model) saveMCPServer(id string, s mcp.Server) {
 	} else {
 		next.ContextServers[id] = s
 	}
-	if err := config.Save(&next); err != nil {
+	// The p2p section is written as the file has it, the window's left as
+	// it read it, for the page's draft to be compared with.
+	saved, err := withP2POnDisk(next)
+	if err == nil {
+		err = config.Save(&saved)
+	}
+	if err != nil {
 		m.ext.MCPNote.Set(Tf("Could not save: %v", err))
 		return
 	}

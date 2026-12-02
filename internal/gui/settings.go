@@ -473,7 +473,8 @@ func saveBar(m *model) ggui.Widget {
 	// save and revert writes, keeps the comparison current.
 	dirty := ggui.Derived(func() bool {
 		_ = m.HostNote.Get()
-		return m.Host.Get() != draftFrom(m.cfg) || !sameAgents(m.AgentDraft.Get(), draftAgents(m.cfg.Agents))
+		_ = m.HostSaves.Get()
+		return m.hostDirty(m.Host.Get(), m.AgentDraft.Get())
 	})
 	note := ggui.View(m.HostNote, func(s string) ggui.Widget {
 		if s == "" {
@@ -583,7 +584,7 @@ func daemonSettings(m *model) ggui.Widget {
 	}
 	ivnpSection := section(T("P2P Network (IVNP)"),
 		card(
-			row(T("Link over IVNP"), T("Daemons link to each other over IVNP (LAN direct, IVNP overlay, and optional I2P fallback) and let in those whose keys they have (Settings ▸ Access). Off, this node has no peers."),
+			row(T("Link over IVNP"), T("Daemons link to each other over IVNP (LAN direct, IVNP overlay, optional I2P fallback, and an optional dedicated mesh) and let in those whose keys they have (Settings ▸ Access). Off, this node has no peers."),
 				ui.Switch(m.Host.Field(func(d *hostDraft) *bool { return &d.P2P }), "").Name(T("Link over IVNP"))),
 			row(T("Network participation"), T("How much this node contributes to the IVNP and I2P overlays: Off (no transit), Light (bounded transit), Warm (transit), or Contributor (transit and floodfill)."),
 				widget.Row(
@@ -646,9 +647,9 @@ func daemonSettings(m *model) ggui.Widget {
 			section(T("Status"), card(status)),
 		),
 		twoColumns(
-			[]ggui.Widget{identity, network, ivnpSection},
+			[]ggui.Widget{identity, network, ivnpSection, meshSection(m)},
 			[]int{0, 1},
-			[]int{2},
+			[]int{2, 3},
 		),
 		discovery,
 		saveBar(m),
@@ -694,4 +695,10 @@ func aboutSettings(m *model) ggui.Widget {
 			),
 		),
 	)
+}
+
+// hostDirty reports whether the drafts hold anything to save, or revert.
+func (m *model) hostDirty(host hostDraft, agents []agentDraft) bool {
+	read := draftFrom(m.cfg)
+	return p2pAsRead(host, read) != read || !sameAgents(agents, draftAgents(m.cfg.Agents))
 }

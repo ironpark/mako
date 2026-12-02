@@ -620,8 +620,11 @@ func (m *model) setHandoffBudget(tokens int) {
 	tokens = transcript.NormalizeHandoffBudget(tokens)
 	m.HandoffBudget.Set(tokens)
 	m.cfg.Handoff.BudgetTokens = tokens
-	next := *m.cfg
-	if err := config.Save(&next); err != nil && m.toaster != nil {
+	next, err := withP2POnDisk(*m.cfg)
+	if err == nil {
+		err = config.Save(&next)
+	}
+	if err != nil && m.toaster != nil {
 		m.toaster.Push(ui.Toast(T("Could not save settings"), fmt.Sprintf("%v", err)).Destructive())
 	}
 }
