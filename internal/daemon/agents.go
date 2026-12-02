@@ -126,6 +126,7 @@ func cloneConfig(c *config.Config) *config.Config {
 	out.P2P.LAN = cloneBoolPtr(c.P2P.LAN)
 	out.P2P.I2PFallback = cloneBoolPtr(c.P2P.I2PFallback)
 	out.P2P.Relays = slices.Clone(c.P2P.Relays)
+	out.P2P.Mesh = c.P2P.Mesh.Clone()
 	out.AHP.Origins = slices.Clone(c.AHP.Origins)
 	out.Agents = cloneAgentsMap(c.Agents)
 	out.Shell = cloneShell(c.Shell)

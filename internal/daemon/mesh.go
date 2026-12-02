@@ -3,9 +3,12 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -63,13 +66,29 @@ func (d *Daemon) startP2P(ctx context.Context, dir string) error {
 	if legacyPeers > 0 {
 		d.log.Warn("ignoring legacy /p2p/ peer entries; replace with .b32.i2p or host:port addresses", "count", legacyPeers)
 	}
+	// A mesh that cannot be read keeps the daemon off IVNP if it is
+	// exclusive, rather than on the public overlays it is meant to keep it
+	// off. Beside them, the daemon starts without it.
+	var mesh *p2p.MeshConfig
+	if !d.lanOnly {
+		if mesh, err = p2p.MeshConfigFrom(cfg.P2P); err != nil {
+			if cfg.P2P.Mesh.ExclusiveEffective() {
+				if cfg.P2P.Mesh.DecodeError() != nil {
+					return fmt.Errorf(`%w (a p2p.mesh that does not read counts as exclusive unless it says "exclusive": false)`, err)
+				}
+				return err
+			}
+			d.log.Error("the dedicated mesh cannot be read; IVNP starts without it", "err", err)
+			mesh = nil
+		}
+	}
 	var owner ssh.Signer
 	if cfg.SSHKey != "" {
 		if owner, err = p2p.LoadSigner(fsutil.ExpandHome(cfg.SSHKey)); err != nil {
 			d.log.Warn("the SSH key cannot vouch for this node; it is let in by its own key alone", "key", cfg.SSHKey, "err", err)
 		}
 	}
-	h, err := p2p.New(ctx, p2p.Config{
+	hostCfg := p2p.Config{
 		Dir:               dir,
 		Host:              host,
 		Port:              port,
@@ -85,12 +104,26 @@ func (d *Daemon) startP2P(ctx context.Context, dir string) error {
 		I2PFallback:       cfg.P2P.I2PFallbackEnabled(),
 		RelayedOnly:       cfg.P2P.RelayedOnly,
 		Participation:     cfg.P2P.EffectiveParticipation(),
+		Mesh:              mesh,
 		Mobile:            d.mobile,
 		LANOnly:           d.lanOnly,
 		UserAgent:         "mako/" + config.Version,
 		NoNAT:             host != "" && net.ParseIP(host).IsLoopback(),
 		Log:               d.log,
-	})
+	}
+	h, err := p2p.New(ctx, hostCfg)
+	if err != nil && ctx.Err() == nil && mesh != nil && !mesh.Exclusive {
+		// The mesh's router failing to start, as on a damaged key, need not
+		// take lan and the public overlays with it.
+		d.log.Error("IVNP did not start with the dedicated mesh; starting it without", "err", err)
+		hostCfg.Mesh, mesh = nil, nil
+		first := err
+		if h, err = p2p.New(ctx, hostCfg); err != nil {
+			// Failing without the mesh too, the fault was likely not the
+			// mesh's: both are said.
+			err = errors.Join(first, err)
+		}
+	}
 	if err != nil {
 		if c, ok := owner.(io.Closer); ok {
 			_ = c.Close()
@@ -111,6 +144,14 @@ func (d *Daemon) startP2P(ctx context.Context, dir string) error {
 	h.HandleState(d.takeState)
 	h.HandleAccess(d.takeAccessRequest)
 	d.log.Info("IVNP listening", "peer", h.ID().String(), "addrs", h.Addrs(), "key", d.keyPrint)
+	if mesh != nil {
+		if hash, _, err := h.MeshRouterInfo(); err == nil {
+			d.log.Info("joined the dedicated IVNP mesh", "network", cfg.P2P.Mesh.NetworkName(), "net_id", mesh.NetID,
+				"router_hash", config.EncodeRouterHash(hash), "exclusive", mesh.Exclusive,
+				"admission", cfg.P2P.Mesh.AdmissionPolicy(),
+				"router_info", filepath.Join(dir, config.MeshRouterFile))
+		}
+	}
 	return nil
 }
 
@@ -890,4 +931,20 @@ func (d *Daemon) handleWatch(ctx context.Context, stream *transport.Stream, env 
 			return ctx.Err()
 		}
 	}
+}
+
+// meshRecordStale reports whether the mesh-router.json in dir belongs to no
+// mesh the configuration has the daemon on: it is off IVNP, on it without
+// a mesh, or on another mesh than the record's. A daemon that fails to
+// start on its own mesh keeps the record for when it is back.
+func meshRecordStale(p config.P2P, dir string) bool {
+	if p.Disabled || !p.Mesh.Enabled() {
+		return true
+	}
+	id, ok := p.Mesh.NetIDThatReads()
+	if !ok || !config.ValidMeshNetID(id) {
+		return false // a net_id that does not read, or no mesh's: kept until it does
+	}
+	rec, err := config.ReadMeshRouterRecord(dir)
+	return err == nil && rec.NetID != id
 }
