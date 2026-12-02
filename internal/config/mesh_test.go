@@ -370,6 +370,11 @@ func TestOneLineFloodfill(t *testing.T) {
 	if got := OneLineFloodfill(b64[:64] + "\n" + b64[64:300] + "\r\n" + b64[300:] + "\n"); got != b64 {
 		t.Fatalf("wrapped: %q", got)
 	}
+	// Split only where the daemon's decoding drops what it drops: a
+	// no-break space in it is left, as the daemon refuses it.
+	if nbsp := b64[:64] + "\u00a0\n" + b64[64:]; OneLineFloodfill(nbsp) != nbsp {
+		t.Fatalf("joined across a no-break space: %q", OneLineFloodfill(nbsp))
+	}
 	// Two paths of base64's letters run together are not joined into one.
 	if got := OneLineFloodfill("/srv/mesh/ff1\n/srv/mesh/ff2"); got != "/srv/mesh/ff1\n/srv/mesh/ff2" {
 		t.Fatalf("two paths: %q", got)

@@ -411,11 +411,12 @@ mesh, and read when the daemon starts.
   destination, or a file on another machine as scp names one,
   `admin@ff1:/etc/mako/mesh-router.json`), or base64 cut short or
   mistyped, is a mistake the daemon will not start the mesh with.
-  Settings refuses an address, or text that does not decode as base64,
-  at a save; a RouterInfo cut short, a signature that fails, or another
-  mesh's RouterInfo, which only IVNP tells, the daemon refuses at start
-  (beside the public overlays it then starts without the mesh, and logs
-  why). A host
+  Settings refuses an address, or text in `config.json` that does not
+  decode as base64 or is shorter than a RouterInfo, at a save; text that
+  decodes to a RouterInfo's length but is no whole one (cut short within
+  it), a signature that fails, or another mesh's RouterInfo, which only
+  IVNP tells, the daemon refuses at start (beside the public overlays it
+  then starts without the mesh, and logs why). A host
   name is told as one by two dots or more (`seed.mesh.lan`); one of a
   single dot (`bootstrap.local`) reads as a file's name, and is left out
   as a file not there. Others it

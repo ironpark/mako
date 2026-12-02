@@ -852,14 +852,13 @@ func OneLineFloodfill(entry string) string {
 	if !strings.ContainsAny(trimmed, "\r\n") {
 		return trimmed
 	}
-	// Joined only as the daemon reads the lines: as a RouterInfo's base64,
-	// of one alphabet, decoding to one or as long as one. Two paths of
-	// base64's letters run together (/srv/mesh/ff1, /srv/mesh/ff2) are not.
-	joined := strings.Join(strings.Fields(trimmed), "")
-	if isBase64Text(joined) && oneBase64Alphabet(joined) {
-		if ri, err := decodeBase64(joined); err == nil && len(ri) >= minRouterInfoBytes || len(joined) >= minRouterInfoBase64 {
-			return joined
-		}
+	// Joined only as the daemon reads the lines: split where decodeBase64
+	// drops what it drops, into a RouterInfo's base64 of one alphabet, as
+	// long as one. Two paths of base64's letters run together
+	// (/srv/mesh/ff1, /srv/mesh/ff2) are not.
+	joined := strings.Join(strings.FieldsFunc(trimmed, func(r rune) bool { return strings.ContainsRune(" \t\r\n", r) }), "")
+	if isBase64Text(joined) && oneBase64Alphabet(joined) && len(joined) >= minRouterInfoBase64 {
+		return joined
 	}
 	return trimmed
 }
