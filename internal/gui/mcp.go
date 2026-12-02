@@ -13,11 +13,11 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
-	"github.com/ironpark/mako/internal/mcp"
-	mcpresolver "github.com/ironpark/mako/internal/mcp/resolver"
+	"github.com/ironpark/mako/internal/dev/mcp"
+	mcpresolver "github.com/ironpark/mako/internal/dev/mcp/resolver"
+	"github.com/ironpark/mako/internal/dev/zed"
+	"github.com/ironpark/mako/internal/dev/zedhost"
 	"github.com/ironpark/mako/internal/wire/config"
-	"github.com/ironpark/mako/internal/zed"
-	"github.com/ironpark/mako/internal/zedhost"
 )
 
 // Settings ▸ Extensions also lists the MCP servers (Zed's context

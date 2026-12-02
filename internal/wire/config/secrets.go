@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	agentspec "github.com/ironpark/mako/internal/agent/agentspec/spec"
-	"github.com/ironpark/mako/internal/mcp"
+	"github.com/ironpark/mako/internal/dev/mcp"
 	"github.com/ironpark/mako/internal/sys/secretref"
 )
 

@@ -17,7 +17,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
-	"github.com/ironpark/mako/internal/mcp"
+	"github.com/ironpark/mako/internal/dev/mcp"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/pkg/fsutil"

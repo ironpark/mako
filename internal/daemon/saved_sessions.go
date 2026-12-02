@@ -22,7 +22,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/skills"
 	"github.com/ironpark/mako/internal/agent/transcript"
-	"github.com/ironpark/mako/internal/gitops"
+	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"

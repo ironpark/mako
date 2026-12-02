@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/ironpark/mako/internal/gitops"
+	"github.com/ironpark/mako/internal/dev/gitops"
 )
 
 // The node's GitHub login is found where gh keeps it, as gh finds it, so a

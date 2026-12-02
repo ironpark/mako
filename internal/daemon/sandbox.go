@@ -12,7 +12,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
-	"github.com/ironpark/mako/internal/gitops"
+	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/sys/homefs"
 	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/sys/sandbox"

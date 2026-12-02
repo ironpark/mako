@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/ironpark/mako/internal/zed"
+	"github.com/ironpark/mako/internal/dev/zed"
 )
 
 func TestExtensionCardsFollowTheFilters(t *testing.T) {

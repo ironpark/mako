@@ -13,7 +13,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/routines"
-	"github.com/ironpark/mako/internal/forge"
+	"github.com/ironpark/mako/internal/dev/forge"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ironpark/mako/internal/gitops"
+	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/wire/workspace"
 	"github.com/ironpark/mako/pkg/fsutil"
 )

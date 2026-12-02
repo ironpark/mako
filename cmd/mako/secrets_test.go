@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ironpark/mako/internal/mcp"
+	"github.com/ironpark/mako/internal/dev/mcp"
 	"github.com/ironpark/mako/internal/sys/keychain"
 	"github.com/ironpark/mako/internal/sys/secretref"
 	"github.com/ironpark/mako/internal/wire/config"

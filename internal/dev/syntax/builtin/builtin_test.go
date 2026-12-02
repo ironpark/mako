@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ironpark/mako/internal/syntax"
+	"github.com/ironpark/mako/internal/dev/syntax"
 )
 
 // samples is a small, valid program per grammar, with one capture name

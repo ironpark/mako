@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/zed"
+	"github.com/ironpark/mako/internal/dev/zed"
 )
 
 func TestAPIVersion(t *testing.T) {

@@ -23,8 +23,8 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/prompttmpl"
 	"github.com/ironpark/mako/internal/agent/registry"
+	"github.com/ironpark/mako/internal/dev/mcp"
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/mcp"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )

@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/mcp"
-	"github.com/ironpark/mako/internal/zed"
+	"github.com/ironpark/mako/internal/dev/mcp"
+	"github.com/ironpark/mako/internal/dev/zed"
 )
 
 func TestResolveConfigured(t *testing.T) {

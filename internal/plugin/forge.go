@@ -11,7 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/ironpark/mako/internal/forge"
+	"github.com/ironpark/mako/internal/dev/forge"
 	"github.com/ironpark/mako/internal/plugin/hostapi"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )

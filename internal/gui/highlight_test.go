@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/mako/internal/dev/zed"
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/wire/config"
-	"github.com/ironpark/mako/internal/zed"
 )
 
 // installTOML installs a Zed extension for TOML into dir, from the grammar

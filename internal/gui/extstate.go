@@ -5,9 +5,9 @@ import (
 
 	"github.com/ironpark/ggui"
 
-	"github.com/ironpark/mako/internal/mcp"
+	"github.com/ironpark/mako/internal/dev/mcp"
+	"github.com/ironpark/mako/internal/dev/zed"
 	"github.com/ironpark/mako/internal/wire/config"
-	"github.com/ironpark/mako/internal/zed"
 )
 
 // extState is the Zed extensions' and the MCP servers': those installed,

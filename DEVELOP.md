@@ -97,8 +97,8 @@ take it out before you commit.
     internal/agent/prompttmpl    //name prompt template compiler and runner
     internal/agent/skills        embedded built-in skills synced to agent directories
     internal/agent/lifecycle     session lifecycle hooks (hooks.json and .mako/hooks.toml)
-    internal/gitops              git status, diffs, history and operations
-    internal/forge               GitHub, Forgejo and Gitea PR/issue/actions integration
+    internal/dev/gitops          git status, diffs, history and operations
+    internal/dev/forge           GitHub, Forgejo and Gitea PR/issue/actions integration
     internal/wire/workspace      CRDT workspace state (spaces, projects, layouts) and GUI view mapping
     internal/wire/syncstate      CRDT sync for agent, MCP, skill, template and plugin configs
     internal/wire/crdtwire       protocol.HLC <-> crdt.HLC conversion helpers
@@ -124,12 +124,12 @@ take it out before you commit.
     internal/sys/pathscope       lexical path containment and project-scope checks
     internal/sys/textutil        pure string clipping and LLM JSON extraction helpers
     internal/sys/shellenv        the login shell's environment, for an app the desktop started
-    internal/syntax              tree-sitter compiled to wasm, under wasmtime
+    internal/dev/syntax          tree-sitter compiled to wasm, under wasmtime
     internal/agent/kitty         Kitty graphics and keyboard protocol helpers
-    internal/zed                 Zed extensions: the store, manifests and languages
-    internal/zedhost             Zed extensions' own wasm components, under wasmtime's C API
-    internal/mcp                 MCP server config types and pure-Go helpers, from extensions or the config
-    internal/mcp/resolver        MCP server launch resolution via Zed extension Wasm modules
+    internal/dev/zed             Zed extensions: the store, manifests and languages
+    internal/dev/zedhost         Zed extensions' own wasm components, under wasmtime's C API
+    internal/dev/mcp             MCP server config types and pure-Go helpers, from extensions or the config
+    internal/dev/mcp/resolver    MCP server launch resolution via Zed extension Wasm modules
     internal/plugin              plugins: sandboxed runtime and limits, the Host API
     internal/plugin/manifest     plugin.toml schema, validation, permissions and semver helpers
     internal/plugin/apigen       the Host API's generator (protoc-gen-makoplugin)

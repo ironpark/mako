@@ -12,8 +12,8 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent/prompttmpl"
+	"github.com/ironpark/mako/internal/dev/syntax"
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/syntax"
 )
 
 // A template's prompt is edited with its {{name}}s coloured, an

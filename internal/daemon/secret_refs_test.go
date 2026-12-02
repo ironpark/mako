@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
-	"github.com/ironpark/mako/internal/mcp"
-	mcpresolver "github.com/ironpark/mako/internal/mcp/resolver"
+	"github.com/ironpark/mako/internal/dev/mcp"
+	mcpresolver "github.com/ironpark/mako/internal/dev/mcp/resolver"
 	"github.com/ironpark/mako/internal/sys/keychain"
 	"github.com/ironpark/mako/internal/sys/secretref"
 	"github.com/ironpark/mako/internal/wire/config"

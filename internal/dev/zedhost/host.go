@@ -31,7 +31,7 @@ import (
 
 	wasmtime "github.com/ironpark/wasmtime-pure-go"
 
-	"github.com/ironpark/mako/internal/zed"
+	"github.com/ironpark/mako/internal/dev/zed"
 )
 
 // Resource types the host defines; any values do, being the host's own.

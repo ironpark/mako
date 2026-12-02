@@ -17,10 +17,10 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/mcp"
+	"github.com/ironpark/mako/internal/dev/mcp"
+	"github.com/ironpark/mako/internal/dev/zed"
+	"github.com/ironpark/mako/internal/dev/zedhost"
 	"github.com/ironpark/mako/internal/sys/secretref"
-	"github.com/ironpark/mako/internal/zed"
-	"github.com/ironpark/mako/internal/zedhost"
 )
 
 // Launch is a server resolved to the command that starts it, as an

@@ -25,7 +25,7 @@ func TestDependencyBoundaries(t *testing.T) {
 			},
 		},
 		{
-			target: "github.com/ironpark/mako/internal/mcp",
+			target: "github.com/ironpark/mako/internal/dev/mcp",
 			forbidden: []string{
 				"github.com/ironpark/mako/internal/",
 				"github.com/ironpark/wasmtime-pure-go",
@@ -56,7 +56,7 @@ func TestDependencyBoundaries(t *testing.T) {
 				"github.com/ironpark/gostty",
 				"github.com/ironpark/mako/internal/agent",
 				"github.com/ironpark/mako/internal/agent/registry",
-				"github.com/ironpark/mako/internal/zedhost",
+				"github.com/ironpark/mako/internal/dev/zedhost",
 			},
 		},
 		{
@@ -102,7 +102,7 @@ func TestDependencyBoundaries(t *testing.T) {
 				"github.com/ironpark/wasmtime-pure-go",
 				"github.com/ironpark/qngg",
 				"modernc.org/sqlite",
-				"github.com/ironpark/mako/internal/mcp/resolver",
+				"github.com/ironpark/mako/internal/dev/mcp/resolver",
 				"github.com/ironpark/mako/internal/plugin",
 			},
 		},
@@ -190,7 +190,7 @@ func TestWireLayerBoundary(t *testing.T) {
 	)
 	allowedExternalInternal := map[string]bool{
 		"github.com/ironpark/mako/internal/agent/agentspec/spec": true,
-		"github.com/ironpark/mako/internal/mcp":                  true,
+		"github.com/ironpark/mako/internal/dev/mcp":              true,
 	}
 	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 		pkg, depsStr, ok := strings.Cut(line, "|")
@@ -229,7 +229,7 @@ func TestMeshLayerBoundary(t *testing.T) {
 	)
 	allowedCoreSchema := map[string]bool{
 		"github.com/ironpark/mako/internal/agent/agentspec/spec": true,
-		"github.com/ironpark/mako/internal/mcp":                  true,
+		"github.com/ironpark/mako/internal/dev/mcp":              true,
 	}
 	forbiddenForSSHRemote := []string{
 		"github.com/ironpark/mako/internal/daemon",
@@ -278,6 +278,70 @@ func TestAgentLayerBoundary(t *testing.T) {
 		"github.com/ironpark/mako/internal/ahp",
 		"github.com/ironpark/mako/internal/app/",
 		"github.com/ironpark/mako/internal/plugin",
+		"github.com/ironpark/mako/internal/mesh/p2p",
+	}
+	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		pkg, depsStr, ok := strings.Cut(line, "|")
+		if !ok {
+			continue
+		}
+		for dep := range strings.FieldsSeq(depsStr) {
+			for _, bad := range forbidden {
+				if dep == bad || strings.HasPrefix(dep, bad+"/") || (strings.HasSuffix(bad, "/") && strings.HasPrefix(dep, bad)) {
+					t.Errorf("%s depends on forbidden package %q", pkg, dep)
+				}
+			}
+		}
+	}
+}
+
+// TestDevLayerBoundary guarantees packages under internal/dev/... never depend
+// on mesh/, plugin/, or app/ layers (sibling L2 agent/ core types such as
+// repotrust and agent.MCPServer are allowed).
+func TestDevLayerBoundary(t *testing.T) {
+	t.Parallel()
+
+	out, err := exec.Command("go", "list", "-f", "{{.ImportPath}}|{{range .Deps}}{{.}} {{end}}", "github.com/ironpark/mako/internal/dev/...").CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list internal/dev/...: %v\n%s", err, out)
+	}
+	forbidden := []string{
+		"github.com/ironpark/mako/internal/mesh/",
+		"github.com/ironpark/mako/internal/plugin",
+		"github.com/ironpark/mako/internal/daemon",
+		"github.com/ironpark/mako/internal/gui",
+		"github.com/ironpark/mako/internal/ahp",
+		"github.com/ironpark/mako/internal/app/",
+	}
+	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		pkg, depsStr, ok := strings.Cut(line, "|")
+		if !ok {
+			continue
+		}
+		for dep := range strings.FieldsSeq(depsStr) {
+			for _, bad := range forbidden {
+				if dep == bad || strings.HasPrefix(dep, bad+"/") || (strings.HasSuffix(bad, "/") && strings.HasPrefix(dep, bad)) {
+					t.Errorf("%s depends on forbidden package %q", pkg, dep)
+				}
+			}
+		}
+	}
+}
+
+// TestPluginLayerBoundary guarantees packages under internal/plugin/... never
+// depend on app composition packages (daemon, gui, ahp) or P2P host.
+func TestPluginLayerBoundary(t *testing.T) {
+	t.Parallel()
+
+	out, err := exec.Command("go", "list", "-f", "{{.ImportPath}}|{{range .Deps}}{{.}} {{end}}", "github.com/ironpark/mako/internal/plugin/...").CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list internal/plugin/...: %v\n%s", err, out)
+	}
+	forbidden := []string{
+		"github.com/ironpark/mako/internal/daemon",
+		"github.com/ironpark/mako/internal/gui",
+		"github.com/ironpark/mako/internal/ahp",
+		"github.com/ironpark/mako/internal/app/",
 		"github.com/ironpark/mako/internal/mesh/p2p",
 	}
 	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {

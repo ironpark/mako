@@ -10,11 +10,11 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/ironpark/mako/internal/dev/syntax"
+	"github.com/ironpark/mako/internal/dev/syntax/builtin"
+	"github.com/ironpark/mako/internal/dev/zed"
 	"github.com/ironpark/mako/internal/gui/skin"
-	"github.com/ironpark/mako/internal/syntax"
-	"github.com/ironpark/mako/internal/syntax/builtin"
 	"github.com/ironpark/mako/internal/wire/config"
-	"github.com/ironpark/mako/internal/zed"
 )
 
 // Highlighting: a file is parsed with the tree-sitter grammar of its
