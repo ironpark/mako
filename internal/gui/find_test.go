@@ -136,3 +136,45 @@ func TestFindInAChatSelectsTheMatchInItsTurn(t *testing.T) {
 		t.Fatal("Escape left the find bar open")
 	}
 }
+
+func TestFindFieldDeletesALineWithCmd(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+	m.Selected.Set("s")
+	var found []string
+	f := finder{run: func(needle string, _ bool) findPlace {
+		found = append(found, needle)
+		return findPlace{}
+	}, end: func() {}}
+	p := ggui.ProbeBuilder(func() ggui.Widget { return findBar(m, "s", f) }, ggui.Sz(600, 120))
+	defer p.Close()
+	m.openFind()
+	p.Frame()
+
+	// Cmd+Backspace deletes back to the start, as on macOS, and finds again.
+	p.Text("alpha beta")
+	for range len("beta") {
+		p.Type(ggui.Mods{}, ggui.KeyArrowLeft)
+	}
+	p.Type(ggui.Mods{Meta: true}, ggui.KeyBackspace)
+	if got := ggui.Peek(m.FindText); got != "beta" {
+		t.Fatalf("after Cmd+Backspace: got %q, want %q", got, "beta")
+	}
+	if last := found[len(found)-1]; last != "beta" {
+		t.Fatalf("the find last ran for %q, want %q", last, "beta")
+	}
+
+	// Cmd+Fn+Backspace deletes forward to the end.
+	p.Type(ggui.Mods{Meta: true}, ggui.KeyDelete)
+	if got := ggui.Peek(m.FindText); got != "" {
+		t.Fatalf("after Cmd+Fn+Backspace: got %q, want empty", got)
+	}
+
+	// Option+Backspace still deletes one word.
+	p.Text("alpha beta")
+	p.Type(ggui.Mods{Alt: true}, ggui.KeyBackspace)
+	if got := ggui.Peek(m.FindText); got != "alpha " {
+		t.Fatalf("after Option+Backspace: got %q, want %q", got, "alpha ")
+	}
+}
