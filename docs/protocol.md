@@ -1476,7 +1476,7 @@ republish `"lan"` `RouterInfo` via `UpdateAdvertisedAddrs("lan", ...)`, call
 re-evaluate `device-mesh` routes, and re-register mDNS advertisement and
 browsing on the updated interface set. On Android, `MeshService` registers a
 `ConnectivityManager.NetworkCallback` (`onAvailable`, `onCapabilitiesChanged`,
-`onLinkPropertiesChanged`, `onLost`) forwarded through `app/mobile` into
+`onLinkPropertiesChanged`, `onBlockedStatusChanged`, `onLost`) forwarded through `app/mobile` into
 `NotifyNetworkChange`, and installs an optional `SocketBinder`
 (`ivnp.WithSocketControl` wrapping `android.net.Network.bindSocket(fd)`) so
 concurrent Wi-Fi LAN and cellular WAN paths remain usable while respecting

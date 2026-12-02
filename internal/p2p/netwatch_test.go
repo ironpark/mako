@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/netip"
 	"runtime"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -68,6 +70,51 @@ func TestDebouncedTriggerCoalescesAndDrainsOnStop(t *testing.T) {
 	if got := calls.Load(); got != 2 {
 		t.Fatalf("calls after Stop = %d, want 2", got)
 	}
+}
+
+func TestDebouncedTriggerStopBlocksInFlightAndSurvivesPanic(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	d := newDebouncedTrigger(10*time.Millisecond, func() {
+		close(started)
+		<-release
+	})
+	d.Trigger()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for callback start")
+	}
+	stopDone := make(chan struct{})
+	go func() {
+		d.Stop()
+		close(stopDone)
+	}()
+	select {
+	case <-stopDone:
+		t.Fatal("Stop returned while callback was still running")
+	case <-time.After(30 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-stopDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Stop did not unblock after callback finished")
+	}
+
+	// Panic inside callback must still clear running and wake Stop waiters.
+	dp := newDebouncedTrigger(5*time.Millisecond, func() {
+		panic("boom")
+	})
+	func() {
+		defer func() { _ = recover() }()
+		dp.mu.Lock()
+		dp.gen++
+		gen := dp.gen
+		dp.mu.Unlock()
+		dp.fire(gen)
+	}()
+	dp.Stop()
 }
 
 func TestStartOSNetWatcherLifecycle(t *testing.T) {
@@ -201,6 +248,32 @@ func TestSharedPortGroupAcceptsSocketControl(t *testing.T) {
 			if len(rCfg.Networks) < 3 {
 				t.Fatalf("expected >= 3 networks, got %d", len(rCfg.Networks))
 			}
+			// Verify real ivnp.NewRouter validation accepts WithAllNetworks(WithSocketControl)
+			// on both SharedPorts and PortGroup configurations.
+			netAOpts := []ivnp.NetworkOption{
+				ivnp.WithListen(netip.MustParseAddrPort("127.0.0.1:0")),
+				ivnp.WithDisableReseed(),
+			}
+			netBOpts := []ivnp.NetworkOption{
+				ivnp.WithListen(netip.MustParseAddrPort("127.0.0.1:0")),
+				ivnp.WithDisableReseed(),
+			}
+			if !explicit {
+				netAOpts = append(netAOpts, ivnp.WithPortGroup("overlay"))
+				netBOpts = append(netBOpts, ivnp.WithPortGroup("overlay"))
+			}
+			valCfg := ivnp.NewRouterConfig(
+				ivnp.NewDirectNetwork("net_a", 120, netAOpts...),
+				ivnp.NewDirectNetwork("net_b", 121, netBOpts...),
+			).With(ivnp.WithAllNetworks(ivnp.WithSocketControl(ivnp.SocketControlFunc(controlFn))))
+			valCfg.SharedPorts = explicit
+			valCfg.Logger = discardLogger()
+			r, err := ivnp.NewRouter(context.Background(), valCfg)
+			if err != nil {
+				t.Fatalf("ivnp.NewRouter(%s with shared SocketControl): %v", name, err)
+			}
+			_ = r.Close()
+
 			// Verify mobile LAN also gets 16-session cap across all 4 transports.
 			hm := &Host{
 				log: slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -240,18 +313,29 @@ func TestSharedPortGroupAcceptsSocketControl(t *testing.T) {
 
 func TestRefreshLANAddrsUpdatesRouterInfoAndNotifiesCallback(t *testing.T) {
 	origSelect := selectLANAddrsFunc
-	t.Cleanup(func() { selectLANAddrsFunc = origSelect })
+	origSnap := networkSnapshotFunc
+	t.Cleanup(func() {
+		selectLANAddrsFunc = origSelect
+		networkSnapshotFunc = origSnap
+	})
 
 	var (
-		ipMu    sync.Mutex
-		curLAN  = netip.MustParseAddr("192.168.10.20")
-		curTS   = netip.MustParseAddr("100.64.10.20")
-		changes atomic.Int32
+		ipMu       sync.Mutex
+		curLAN     = netip.MustParseAddr("192.168.10.20")
+		curTS      = netip.MustParseAddr("100.64.10.20")
+		curSnap    = "en0=4:192.168.10.20"
+		lanChanges atomic.Int32
+		netChanges atomic.Int32
 	)
 	selectLANAddrsFunc = func() (netip.Addr, netip.Addr) {
 		ipMu.Lock()
 		defer ipMu.Unlock()
 		return curLAN, curTS
+	}
+	networkSnapshotFunc = func() string {
+		ipMu.Lock()
+		defer ipMu.Unlock()
+		return curSnap
 	}
 
 	h, err := New(context.Background(), Config{
@@ -261,7 +345,10 @@ func TestRefreshLANAddrsUpdatesRouterInfoAndNotifiesCallback(t *testing.T) {
 		Name:    "lan-refresh-node",
 		LANOnly: true,
 		OnLANChange: func() {
-			changes.Add(1)
+			lanChanges.Add(1)
+		},
+		OnNetworkChange: func() {
+			netChanges.Add(1)
 		},
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
@@ -270,35 +357,52 @@ func TestRefreshLANAddrsUpdatesRouterInfoAndNotifiesCallback(t *testing.T) {
 	}
 	defer h.Close()
 
-	// Enable dynamic LAN tracking against our fake interface selector.
+	// Record bound per-transport TCP/UDP ports so we can assert UpdateAdvertisedAddrs
+	// with port 0 preserves each transport's distinct ephemeral port.
+	listenAddrs, err := h.router.ListenAddrs(lanNetworkName)
+	if err != nil {
+		t.Fatalf("ListenAddrs: %v", err)
+	}
+
+	// Enable dynamic LAN and snapshot tracking against our fake selectors.
 	h.lanDynamic = true
-	h.lanAddrMu.Lock()
+	h.lanRefreshMu.Lock()
 	h.lanLastPrimary = curLAN
 	h.lanLastTailscale = curTS
-	h.lanAddrMu.Unlock()
+	h.lastNetSnap = curSnap
+	h.netSnapInit = true
+	h.lanRefreshMu.Unlock()
 
-	// Unchanged periodic tick must not trigger OnLANChange.
+	// Unchanged periodic tick must not trigger callbacks.
 	h.refreshLANAddrs(false)
-	if got := changes.Load(); got != 0 {
-		t.Fatalf("changes on unchanged periodic tick = %d, want 0", got)
+	if got := lanChanges.Load(); got != 0 {
+		t.Fatalf("lanChanges on unchanged periodic tick = %d, want 0", got)
 	}
 
-	// OS watcher trigger with unchanged IPs still fires OnLANChange so mDNS refreshes.
+	// Changing OS interface snapshot fires both OnLANChange and OnNetworkChange.
+	ipMu.Lock()
+	curSnap = "en0=4:192.168.10.20,6:2001:db8:1::/64"
+	ipMu.Unlock()
 	h.refreshLANAddrs(true)
-	if got := changes.Load(); got != 1 {
-		t.Fatalf("changes on OS watcher tick = %d, want 1", got)
+	if got := lanChanges.Load(); got != 1 {
+		t.Fatalf("lanChanges on snapshot change = %d, want 1", got)
+	}
+	if got := netChanges.Load(); got != 1 {
+		t.Fatalf("netChanges on snapshot change = %d, want 1", got)
 	}
 
-	// Changing LAN and Tailscale IPs updates the signed "lan" RouterInfo and fires OnLANChange.
+	// Changing LAN and Tailscale IPs updates the signed "lan" RouterInfo while
+	// preserving each transport's distinct TCP/UDP bound port.
 	newLAN := netip.MustParseAddr("10.20.30.40")
 	newTS := netip.MustParseAddr("100.88.1.2")
 	ipMu.Lock()
 	curLAN, curTS = newLAN, newTS
+	curSnap = "en0=4:10.20.30.40;utun3=4:100.88.1.2"
 	ipMu.Unlock()
 
 	h.refreshLANAddrs(false)
-	if got := changes.Load(); got != 2 {
-		t.Fatalf("changes after IP update = %d, want 2", got)
+	if got := lanChanges.Load(); got != 2 {
+		t.Fatalf("lanChanges after IP update = %d, want 2", got)
 	}
 
 	rawRI, err := h.router.ExportLocalRouterInfo(lanNetworkName)
@@ -310,6 +414,7 @@ func TestRefreshLANAddrsUpdatesRouterInfoAndNotifiesCallback(t *testing.T) {
 		t.Fatalf("ParseRouterInfo: %v", err)
 	}
 	var sawNewLAN, sawNewTS bool
+	var verifiedPorts int
 	addrs := ri.Addresses()
 	for {
 		addr, ok, iterErr := addrs.Next()
@@ -319,6 +424,8 @@ func TestRefreshLANAddrsUpdatesRouterInfoAndNotifiesCallback(t *testing.T) {
 		if !ok {
 			break
 		}
+		style := string(addr.TransportStyle)
+		var hostVal, portVal string
 		it := addr.Options.Iterator()
 		for {
 			k, v, more, mErr := it.Next()
@@ -328,20 +435,84 @@ func TestRefreshLANAddrsUpdatesRouterInfoAndNotifiesCallback(t *testing.T) {
 			if !more {
 				break
 			}
-			if string(k) != "host" {
-				continue
+			switch string(k) {
+			case "host":
+				hostVal = string(v)
+			case "port":
+				portVal = string(v)
 			}
-			switch string(v) {
-			case newLAN.String():
-				sawNewLAN = true
-			case newTS.String():
-				sawNewTS = true
+		}
+		switch hostVal {
+		case newLAN.String():
+			sawNewLAN = true
+		case newTS.String():
+			sawNewTS = true
+		}
+		for _, la := range listenAddrs {
+			if strings.EqualFold(string(la.Transport), style) && portVal != "" {
+				wantPort := strconv.Itoa(int(la.Addr.Port()))
+				if portVal != wantPort {
+					t.Fatalf("transport %s advertised port %s, want bound port %s", style, portVal, wantPort)
+				}
+				verifiedPorts++
 			}
 		}
 	}
-	if !sawNewLAN || !sawNewTS {
-		t.Fatalf("updated lan RouterInfo missing expected hosts (sawNewLAN=%v sawNewTS=%v)", sawNewLAN, sawNewTS)
+	if !sawNewLAN || !sawNewTS || verifiedPorts < len(listenAddrs) {
+		t.Fatalf("updated lan RouterInfo incomplete (sawNewLAN=%v sawNewTS=%v verifiedPorts=%d/%d)", sawNewLAN, sawNewTS, verifiedPorts, len(listenAddrs))
 	}
+
+	// Losing all LAN IPs (while snapshot stays non-empty) emits LAN Down without
+	// triggering OnLANChange, and regaining them emits LAN Up and fires OnLANChange.
+	ipMu.Lock()
+	curLAN, curTS = netip.Addr{}, netip.Addr{}
+	ipMu.Unlock()
+	h.refreshLANAddrs(false)
+	if got := lanChanges.Load(); got != 2 {
+		t.Fatalf("lanChanges when LAN disappeared = %d, want 2", got)
+	}
+
+	ipMu.Lock()
+	curLAN = netip.MustParseAddr("192.168.50.10")
+	ipMu.Unlock()
+	h.refreshLANAddrs(false)
+	if got := lanChanges.Load(); got != 3 {
+		t.Fatalf("lanChanges when LAN returned = %d, want 3", got)
+	}
+
+	// Total offline transition suppresses callbacks; recovery fires both.
+	ipMu.Lock()
+	curLAN, curTS = netip.Addr{}, netip.Addr{}
+	curSnap = ""
+	ipMu.Unlock()
+	h.refreshLANAddrs(true)
+	if got := lanChanges.Load(); got != 3 {
+		t.Fatalf("lanChanges when offline = %d, want 3", got)
+	}
+
+	ipMu.Lock()
+	curLAN = netip.MustParseAddr("192.168.50.11")
+	curSnap = "en0=4:192.168.50.11"
+	ipMu.Unlock()
+	h.refreshLANAddrs(true)
+	if got := lanChanges.Load(); got != 4 {
+		t.Fatalf("lanChanges when recovered online = %d, want 4", got)
+	}
+
+	// Concurrent refreshLANAddrs calls serialize cleanly without races.
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			ipMu.Lock()
+			curLAN = netip.AddrFrom4([4]byte{10, 1, 2, byte(10 + i)})
+			curSnap = "en0=4:" + curLAN.String()
+			ipMu.Unlock()
+			h.refreshLANAddrs(i%2 == 0)
+		}(i)
+	}
+	wg.Wait()
 
 	// ProbeInfoWithControl error propagation check.
 	boom := errors.New("socket bind refused")

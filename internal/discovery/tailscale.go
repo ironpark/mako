@@ -7,6 +7,7 @@ import (
 	"net"
 	"os/exec"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/ironpark/mako/internal/p2p"
@@ -38,6 +39,8 @@ type Tailscale struct {
 	// Binary is the tailscale CLI to consult; defaults to "tailscale" on
 	// the PATH, else the CLI inside the macOS app.
 	Binary string
+	// SocketControl optionally configures raw TCP sockets opened by tailnet probes.
+	SocketControl func(network, address string, c syscall.RawConn) error
 
 	mu    sync.Mutex
 	known map[string]string // host -> the peer ID a probe found there
@@ -116,7 +119,7 @@ func (t *Tailscale) scan(ctx context.Context, out chan<- Found) {
 			defer wg.Done()
 			defer func() { <-sem }()
 			probeCtx, cancel := context.WithTimeout(ctx, timeout)
-			res, addrs, err := p2p.ResolveInfo(probeCtx, addr)
+			res, addrs, err := p2p.ResolveInfoWithControl(probeCtx, addr, t.SocketControl)
 			cancel()
 			if err != nil || res.ID.String() == t.Self {
 				return

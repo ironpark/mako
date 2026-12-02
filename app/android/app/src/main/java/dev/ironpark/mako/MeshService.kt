@@ -50,44 +50,61 @@ class MeshService : Service() {
             this, ONGOING, ongoing(0),
             if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0,
         )
-        multicast = (getSystemService(WIFI_SERVICE) as WifiManager).createMulticastLock("mako").apply {
+        multicast = (applicationContext.getSystemService(WIFI_SERVICE) as WifiManager).createMulticastLock("mako").apply {
             setReferenceCounted(false)
-        }
-        val app = mako
-        val monitor = AndroidNetworkMonitor(this, app.scope)
-        networkMonitor = monitor
-        Mobile.setSocketBinder(monitor.socketBinder)
-        monitor.start()
-        app.mesh.start()
-        job = app.scope.launch {
-            launch {
-                app.mesh.nodes.map { nodes -> nodes.count { it.trustsUs } }.distinctUntilChanged().collect {
-                    notify(NotificationManagerCompat.from(this@MeshService), ONGOING, ongoing(it))
-                }
-            }
-            launch {
-                combine(app.foreground, app.mesh.nodes) { fg, nodes ->
-                    needsMulticastLock(fg, nodes)
-                }.distinctUntilChanged().collect { need ->
-                    updateMulticastLock(need)
-                }
-            }
-            combine(app.mesh.sessions, app.foreground, app.notificationPreferences.options) { sessions, fg, options ->
-                Triple(sessions, fg, options)
-            }.collect { (sessions, fg, options) -> notice(sessions, fg, options) }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            stopServiceComponents()
             mako.mesh.stop()
-            stopSelf()
+            stopSelf(startId)
+            return START_NOT_STICKY
         }
+        ensureStarted()
         return START_STICKY
     }
 
     override fun onDestroy() {
+        stopServiceComponents()
+        multicast = null
+        super.onDestroy()
+    }
+
+    private fun ensureStarted() {
+        val app = mako
+        if (networkMonitor == null) {
+            val monitor = AndroidNetworkMonitor(applicationContext, app.scope)
+            networkMonitor = monitor
+            Mobile.setSocketBinder(monitor.socketBinder)
+            monitor.start()
+        }
+        app.mesh.start()
+        if (job?.isActive != true) {
+            job = app.scope.launch {
+                launch {
+                    app.mesh.nodes.map { nodes -> nodes.count { it.trustsUs } }.distinctUntilChanged().collect {
+                        notify(NotificationManagerCompat.from(this@MeshService), ONGOING, ongoing(it))
+                    }
+                }
+                launch {
+                    combine(app.foreground, app.mesh.nodes) { fg, nodes ->
+                        needsMulticastLock(fg, nodes)
+                    }.distinctUntilChanged().collect { need ->
+                        updateMulticastLock(need)
+                    }
+                }
+                combine(app.mesh.sessions, app.foreground, app.notificationPreferences.options) { sessions, fg, options ->
+                    Triple(sessions, fg, options)
+                }.collect { (sessions, fg, options) -> notice(sessions, fg, options) }
+            }
+        }
+    }
+
+    private fun stopServiceComponents() {
         job?.cancel()
+        job = null
         networkMonitor?.stop()
         networkMonitor = null
         Mobile.setSocketBinder(null)
@@ -96,8 +113,6 @@ class MeshService : Service() {
                 if (lock.isHeld) lock.release()
             }
         }
-        multicast = null
-        super.onDestroy()
     }
 
     private fun updateMulticastLock(acquire: Boolean) {

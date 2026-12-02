@@ -20,7 +20,13 @@ const (
 	defaultVersion     = "0.1.0-dev"
 	mdnsProbeTimeout   = 2 * time.Second
 	mdnsProbeWorkers   = 4
+	mdnsRetryMin       = 5 * time.Second
+	mdnsRetryMax       = 60 * time.Second
 )
+
+type mdnsResolver interface {
+	Browse(ctx context.Context, service, domain string, entries chan<- *zeroconf.ServiceEntry) error
+}
 
 // MDNS advertises this daemon over Bonjour and browses for others.
 type MDNS struct {
@@ -41,6 +47,12 @@ type MDNS struct {
 	Refresh <-chan struct{}
 	// SocketControl optionally configures raw TCP sockets opened by mDNS probes.
 	SocketControl func(network, address string, c syscall.RawConn) error
+
+	// Unexported test hooks for deterministic browser lifecycle testing.
+	newResolver func() (mdnsResolver, error)
+	probeFunc   func(ctx context.Context, f Found) Found
+	retryMin    time.Duration
+	retryMax    time.Duration
 }
 
 // Kind identifies the backend.
@@ -48,6 +60,25 @@ func (m *MDNS) Kind() string { return "mdns" }
 
 func (m *MDNS) serviceType() string { return cmp.Or(m.ServiceType, defaultServiceType) }
 func (m *MDNS) version() string     { return cmp.Or(m.Version, defaultVersion) }
+func (m *MDNS) minRetry() time.Duration {
+	if m.retryMin > 0 {
+		return m.retryMin
+	}
+	return mdnsRetryMin
+}
+func (m *MDNS) maxRetry() time.Duration {
+	if m.retryMax > 0 {
+		return m.retryMax
+	}
+	return mdnsRetryMax
+}
+
+func (m *MDNS) openResolver() (mdnsResolver, error) {
+	if m.newResolver != nil {
+		return m.newResolver()
+	}
+	return zeroconf.NewResolver(nil)
+}
 
 // Advertise publishes the local daemon. The returned shutdown function
 // withdraws the record.
@@ -68,48 +99,81 @@ func (m *MDNS) Advertise() (func(), error) {
 // Run browses for peers until ctx is done, probing discovered LAN endpoints
 // asynchronously through a bounded worker pool to fetch signed "lan" RouterInfos.
 // When Refresh is non-nil, each signal restarts the zeroconf resolver so newly
-// active interfaces are browsed without restarting the daemon.
+// active interfaces are browsed without restarting the daemon, and transient
+// interface-loss errors or zeroconf backoff exits retry instead of killing mDNS.
 func (m *MDNS) Run(ctx context.Context, out chan<- Found) error {
+	refresh := m.Refresh
+	backoff := m.minRetry()
 	for {
-		restarted, err := m.runBrowseOnce(ctx, out)
-		if !restarted {
-			return err
-		}
+		restarted, refreshClosed, err := m.runBrowseOnce(ctx, out, refresh)
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if refreshClosed {
+			refresh = nil
+		}
+		if restarted {
+			backoff = m.minRetry()
+			continue
+		}
+		if refresh == nil {
+			return err
+		}
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case _, ok := <-refresh:
+			timer.Stop()
+			if !ok {
+				return err
+			}
+			backoff = m.minRetry()
+		case <-timer.C:
+			backoff = min(backoff*2, m.maxRetry())
 		}
 	}
 }
 
-func (m *MDNS) runBrowseOnce(ctx context.Context, out chan<- Found) (restarted bool, err error) {
-	resolver, err := zeroconf.NewResolver(nil)
+func (m *MDNS) runBrowseOnce(ctx context.Context, out chan<- Found, refresh <-chan struct{}) (restarted, refreshClosed bool, err error) {
+	resolver, err := m.openResolver()
 	if err != nil {
-		return false, fmt.Errorf("mdns resolver: %w", err)
+		return false, false, fmt.Errorf("mdns resolver: %w", err)
 	}
 	browseCtx, browseCancel := context.WithCancel(ctx)
-	defer browseCancel()
-
 	entries := make(chan *zeroconf.ServiceEntry, 8)
 	if err := resolver.Browse(browseCtx, m.serviceType(), m.domain(), entries); err != nil {
-		return false, fmt.Errorf("mdns browse: %w", err)
+		browseCancel()
+		return false, false, fmt.Errorf("mdns browse: %w", err)
 	}
+
 	sem := make(chan struct{}, mdnsProbeWorkers)
 	var wg sync.WaitGroup
-	defer wg.Wait()
+	defer func() {
+		browseCancel()
+		// Drain entries until zeroconf closes the channel on context cancel:
+		// zeroconf@v1.0.0 sends to params.Entries without selecting on ctx.Done(),
+		// so leaving entries full would deadlock mainloop and leak UDP sockets.
+		for range entries {
+		}
+		wg.Wait()
+	}()
+
 	for {
 		select {
 		case <-ctx.Done():
-			return false, ctx.Err()
-		case _, ok := <-m.Refresh:
+			return false, refreshClosed, ctx.Err()
+		case _, ok := <-refresh:
 			if !ok {
-				m.Refresh = nil
+				refresh = nil
+				refreshClosed = true
 				continue
 			}
-			browseCancel()
-			return true, nil
+			return true, false, nil
 		case entry, ok := <-entries:
 			if !ok {
-				return false, nil
+				return false, refreshClosed, nil
 			}
 			found, ok := m.convert(entry)
 			if !ok {
@@ -121,14 +185,25 @@ func (m *MDNS) runBrowseOnce(ctx context.Context, out chan<- Found) (restarted b
 				go func(f Found) {
 					defer wg.Done()
 					defer func() { <-sem }()
-					f = m.enrichWithProbe(browseCtx, f)
+					if m.probeFunc != nil {
+						f = m.probeFunc(browseCtx, f)
+					} else {
+						f = m.enrichWithProbe(browseCtx, f)
+					}
 					select {
 					case out <- f:
 					case <-browseCtx.Done():
 					}
 				}(found)
+			case _, ok := <-refresh:
+				if !ok {
+					refresh = nil
+					refreshClosed = true
+					continue
+				}
+				return true, false, nil
 			case <-browseCtx.Done():
-				return false, ctx.Err()
+				return false, refreshClosed, ctx.Err()
 			}
 		}
 	}

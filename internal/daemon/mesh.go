@@ -101,6 +101,7 @@ func (d *Daemon) startP2P(ctx context.Context, dir string) error {
 		OnDrop:            d.onDrop,
 		OnEvict:           d.onEvict,
 		OnLANChange:       d.notifyLANChange,
+		OnNetworkChange:   d.onNetworkChange,
 		SocketControl:     d.socketControl,
 		LAN:               cfg.P2P.LANEnabled(),
 		I2PFallback:       cfg.P2P.I2PFallbackEnabled(),
@@ -170,15 +171,27 @@ func (d *Daemon) NotifyNetworkChange(ctx context.Context, change p2p.NetworkChan
 		return nil
 	}
 	err := h.NotifyNetworkChange(ctx, change)
+	if err != nil || (ctx != nil && ctx.Err() != nil) || d.ctx.Err() != nil {
+		return err
+	}
 	if change.Kind == p2p.NetworkChangeUp || change.Kind == p2p.NetworkChangeTopology {
-		d.notifyLANChange()
+		if len(change.Networks) == 0 || slices.Contains(change.Networks, "lan") {
+			d.notifyLANChange()
+		}
 		d.relinkDisconnected()
 	}
-	return err
+	return nil
+}
+
+func (d *Daemon) onNetworkChange() {
+	if d == nil || d.ctx.Err() != nil {
+		return
+	}
+	d.relinkDisconnected()
 }
 
 func (d *Daemon) notifyLANChange() {
-	if d == nil {
+	if d == nil || d.ctx.Err() != nil {
 		return
 	}
 	select {
@@ -192,6 +205,9 @@ func (d *Daemon) notifyLANChange() {
 }
 
 func (d *Daemon) relinkDisconnected() {
+	if d == nil || d.ctx.Err() != nil {
+		return
+	}
 	d.mu.Lock()
 	for _, try := range d.linking {
 		try.next = time.Time{}
@@ -351,10 +367,11 @@ func relinkWait(fails int) time.Duration {
 // failed waits, longer each time.
 func (d *Daemon) link(node *protocol.Node) {
 	id := node.GetPeerId()
-	if d.p2p == nil || id == "" {
+	h := d.p2pPtr.Load()
+	if d.ctx.Err() != nil || h == nil || id == "" {
 		return
 	}
-	if d.p2p.Connected(id) {
+	if h.Connected(id) {
 		d.mu.Lock()
 		if try := d.linking[id]; try != nil && !try.busy {
 			delete(d.linking, id) // linked from the other side
@@ -377,7 +394,7 @@ func (d *Daemon) link(node *protocol.Node) {
 	go func() {
 		ctx, cancel := context.WithTimeout(d.ctx, linkTimeout)
 		defer cancel()
-		err := d.p2p.Ensure(ctx, id, node.GetMultiaddrs())
+		err := h.Ensure(ctx, id, node.GetMultiaddrs())
 		d.mu.Lock()
 		try.busy = false
 		if err == nil {

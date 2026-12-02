@@ -11,6 +11,14 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// osNetWatchFiltersNoise is false on Windows because iphlpapi interface/address
+// callbacks can fire for virtual adapters or metadata updates; Host compares an
+// interface snapshot before resetting sessions.
+const osNetWatchFiltersNoise = false
+
+// mibInitialNotification matches Windows MIB_NOTIFICATION_TYPE.MibInitialNotification.
+const mibInitialNotification = 3
+
 var (
 	modIPHlpAPI                 = windows.NewLazySystemDLL("iphlpapi.dll")
 	procNotifyIpInterfaceChange = modIPHlpAPI.NewProc("NotifyIpInterfaceChange")
@@ -18,8 +26,7 @@ var (
 	procCancelMibChangeNotify2  = modIPHlpAPI.NewProc("CancelMibChangeNotify2")
 
 	winNetWatchOnce      sync.Once
-	winIfaceCallback     uintptr
-	winUnicastCallback   uintptr
+	winNetWatchCallback  uintptr
 	winNetWatchMu        sync.RWMutex
 	winNetWatchSeq       atomic.Uintptr
 	winNetWatchListeners = map[uintptr]func(){}
@@ -27,7 +34,13 @@ var (
 
 func initWinNetWatchCallbacks() {
 	winNetWatchOnce.Do(func() {
-		dispatch := func(callerContext, _, _ uintptr) uintptr {
+		// Both NotifyIpInterfaceChange and NotifyUnicastIpAddressChange share
+		// the exact 3-argument (CallerContext, Row, NotificationType) callback ABI,
+		// so one process-wide syscall callback slot handles both APIs.
+		dispatch := func(callerContext, _ uintptr, notificationType uintptr) uintptr {
+			if notificationType == mibInitialNotification {
+				return 0
+			}
 			winNetWatchMu.RLock()
 			fn := winNetWatchListeners[callerContext]
 			winNetWatchMu.RUnlock()
@@ -36,8 +49,7 @@ func initWinNetWatchCallbacks() {
 			}
 			return 0
 		}
-		winIfaceCallback = windows.NewCallback(dispatch)
-		winUnicastCallback = windows.NewCallback(dispatch)
+		winNetWatchCallback = windows.NewCallback(dispatch)
 	})
 }
 
@@ -63,7 +75,7 @@ func watchOSNetworkChanges(log *slog.Logger, onChange func()) (func(), bool) {
 	var ifaceHandle windows.Handle
 	r1, _, _ := procNotifyIpInterfaceChange.Call(
 		windows.AF_UNSPEC,
-		winIfaceCallback,
+		winNetWatchCallback,
 		token,
 		0, // initialNotification = FALSE
 		uintptr(unsafe.Pointer(&ifaceHandle)),
@@ -82,7 +94,7 @@ func watchOSNetworkChanges(log *slog.Logger, onChange func()) (func(), bool) {
 	if procNotifyUnicastIpAddrChg.Find() == nil {
 		r2, _, _ := procNotifyUnicastIpAddrChg.Call(
 			windows.AF_UNSPEC,
-			winUnicastCallback,
+			winNetWatchCallback,
 			token,
 			0, // initialNotification = FALSE
 			uintptr(unsafe.Pointer(&unicastHandle)),
