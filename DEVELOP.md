@@ -577,9 +577,8 @@ in the packages' own variables, as `internal/daemon`'s `testRegistries`.
 
 ## IVNP roadmap
 
-The initial IVNP migration replaces `go-libp2p` with `gosuda.org/ivnp v0.10.3`. Three follow-up integrations build directly on APIs already shipped in `v0.10.x`:
+The initial IVNP migration replaces `go-libp2p` with `gosuda.org/ivnp v0.10.3`. Self-hosted dedicated meshes (`p2p.mesh`, `internal/p2p/mesh.go`: `ivnp.NewDedicatedNetwork` with `ivnp.WithPeerAdmission`) have since shipped; see [docs/usage.md](docs/usage.md#dedicated-meshes). Two follow-up integrations build directly on APIs already shipped in `v0.10.x`:
 
-- **Self-hosted dedicated meshes**: Expose private or team overlay configuration backed by `ivnp.NewDedicatedNetwork` and `ivnp.WithPeerAdmission` so organizations can run closed bootstrap/floodfill networks separate from the public `ivnp_net` overlay.
 - **Android OS network-change and multi-NIC binding**: Register `ConnectivityManager.NetworkCallback` in `app/android/app/src/main/java/dev/ironpark/mako/MeshService.kt` to forward `onAvailable`, `onLost`, and `onLinkPropertiesChanged` through `app/mobile/mobile.go` into `ivnp.Router.NotifyNetworkChange(ctx, NetworkChangeEvent{...})` for immediate Wi-Fi/cellular failover without waiting for RTO timeouts. Add optional `ivnp.WithSocketControl` wrapping `android.net.Network.bindSocket(fd)` for concurrent Wi-Fi and cellular hot-standby interfaces.
 - **Desktop OS interface-change monitoring**: Hook macOS `NWPathMonitor`, Linux `netlink`, and Windows `NotifyIpInterfaceChange` in `internal/p2p` to recompute filtered LAN and Tailscale addresses and invoke `ivnp.Router.UpdateAdvertisedAddrs(ctx, "lan", ...)` followed by `ivnp.Router.NotifyNetworkChange(ctx, ...)` when laptops change Wi-Fi SSIDs, switch to Ethernet, or wake from sleep.
 

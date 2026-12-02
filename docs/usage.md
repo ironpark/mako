@@ -348,7 +348,8 @@ daemon has a permanent `.b32.i2p` destination identity printed by
 
 NAT traversal and multi-hop routing work automatically over the `ivnp_net`
 overlay (with `i2p` as a fallback when `p2p.i2p_fallback` is true), so no
-manual relay server is required. Four fields tune IVNP behavior in
+manual relay server is required; a team can also run its own overlay, a
+[dedicated mesh](#dedicated-meshes). Four fields tune IVNP behavior in
 `config.json` and Settings ▸ Daemon:
 
 - `p2p.lan` (default `true`): enables 0-hop direct connections on LAN and
@@ -368,6 +369,173 @@ manual relay server is required. Four fields tune IVNP behavior in
 Legacy `p2p.relays` entries and `/p2p/` multiaddrs in `peers` are ignored
 with a one-time warning on startup; replace them with `.b32.i2p` addresses
 or `host:port` hints.
+
+### Dedicated meshes
+
+A team, or a network behind a corporate firewall, can run a closed IVNP
+overlay of its own: a *dedicated mesh* with its own network ID, its own
+bootstrap and floodfill nodes, and, if it likes, an allowlist of the routers
+it admits. Its daemons find each other through it without the public
+`ivnp_net` or `i2p` networks, or with `exclusive` without them at all. It is
+set under `p2p.mesh` in `config.json` or in Settings ▸ Daemon ▸ Dedicated
+mesh, and read when the daemon starts.
+
+```json
+"p2p": {
+  "listen": "0.0.0.0:4243",
+  "lan": false,
+  "mesh": {
+    "net_id": 42,
+    "floodfills": ["/srv/mesh/floodfill-1/mesh-router.json"],
+    "reseed_urls": ["https://seed.corp.example/i2pseeds.su3?netid=42"],
+    "reseed_certs": ["~/mesh/reseed.crt"],
+    "admission": "allowlist",
+    "allow_routers": ["n2dTH4~DmYpN0VJ1dJp1jL2YTzSh1rJdKCnCwLV7cyc="],
+    "advertise": "203.0.113.7:4243",
+    "exclusive": true
+  }
+}
+```
+
+- `net_id` (required, `1`–`255`): the mesh's network ID, the same on every
+  node of it. `2` (public I2P), `105` (`ivnp_net`), `106` (its testnet) and
+  `109` (`lan`) are taken. Left out or `0`, the mesh is off; the rest of
+  `p2p.mesh` stays to turn it back on.
+- `floodfills`: signed RouterInfos of bootstrap or floodfill nodes, each a
+  path to a file holding one (a node's `mesh-router.json`, or a RouterInfo
+  raw or as base64 text) or the base64 text itself. Give paths in full or
+  from `~/`: a relative one is taken from wherever the daemon runs. They
+  are read at each start. A RouterInfo whose signature fails, text in
+  `config.json` of another mesh, an address written in place of one (an
+  IP address, a host name or `host:port`, a URL, a `.b32.i2p`
+  destination, or a file on another machine as scp names one,
+  `admin@ff1:/etc/mako/mesh-router.json`), or base64 cut short or
+  mistyped, is a mistake the daemon will not start the mesh with.
+  Settings refuses an address or base64 cut short at a save; a
+  signature or another mesh's RouterInfo, which only IVNP tells, the
+  daemon refuses at start. A host
+  name is told as one by two dots or more (`seed.mesh.lan`); one of a
+  single dot (`bootstrap.local`) reads as a file's name, and is left out
+  as a file not there. Others it
+  leaves out with a warning in the log and starts
+  on the rest: a file it cannot read then (gone, not yet synced, or cut
+  short), or of another mesh (a node's, as a team moves its mesh to a new
+  `net_id`); a RouterInfo with
+  no address to dial (a mobile node's, or a node's without `p2p.listen`
+  whose NAT gave it none); and one published more than 85 minutes ago,
+  since IVNP takes a RouterInfo only for 90 minutes after its router
+  publishes it. A list of floodfills copied once bootstraps the mesh only
+  for that long. Point it at a copy kept current instead (see below), or
+  use a reseed server.
+- `reseed_urls` and `reseed_certs`: `https://` SU3 reseed endpoints of an
+  [`ivnp-reseed`](https://github.com/gosuda/ivnp/tree/main/cmd/ivnp-reseed)
+  server, each with the exact query `?netid=<net_id>`, and the paths of the
+  PEM RSA-4096 certificates that sign their bundles (the server's
+  `reseed-rsa.crt`). The daemon checks them when it starts. Reseed
+  servers that sign with different keys need different signer names: run
+  each with its own `-signer-id`. Every node but the bootstrap nodes
+  themselves needs `floodfills`, reseed URLs, or both.
+- `admission` (default `"open"`): `"open"` admits every router that speaks
+  the mesh's network ID, which keeps it apart from the public networks but
+  not from anyone who learns the ID and an address. `"allowlist"` admits
+  only the routers in `allow_routers` and those of the `floodfills` read
+  at start (so name the bootstrap nodes' router hashes in `allow_routers`
+  too, for a floodfill file that is not there when a node starts), checked
+  against each peer's verified router identity before a transport session
+  is set up, inbound and outbound.
+- `allow_routers`: router identity hashes in I2P base64 (44 characters). A
+  router hash is not the node's `.b32.i2p` address: it names the router
+  that carries the node's traffic on this mesh, and is kept across
+  restarts in the configuration directory's `ivnp/mesh_<net_id>/` folder.
+  The node has another on any other mesh.
+- `advertise`: the IP address and port other nodes dial this one at, when
+  it is not the listen address: a floodfill behind NAT or a load balancer.
+  It needs `p2p.listen`, whose fixed port it forwards to; without
+  `p2p.listen` the mesh listens on a port picked at each start.
+- `exclusive` (default `false`): leaves `ivnp_net` and `i2p` off, so the
+  daemon reaches peers only over the mesh and, with `p2p.lan`, the LAN.
+  A mesh the daemon cannot start with (a mistake above) keeps an exclusive
+  daemon off IVNP altogether, rather than on the public overlays; a daemon
+  that is not exclusive starts without the mesh and logs why. A `p2p.mesh`
+  that does not read as written (a field of the wrong type, as one path
+  where `floodfills` takes a list; a `null` for `net_id`, `admission` or
+  `exclusive`, or as an entry of a list; a key written twice; or a key of
+  no field, as a typo of one) counts as exclusive unless it says
+  `"exclusive": false`, so a typo never opens what was meant to be closed;
+  Settings ▸ Daemon names the field.
+
+Every daemon on a mesh writes `mesh-router.json` beside `config.json`, and
+rewrites it as its router republishes its RouterInfo. A daemon whose
+configuration leaves the mesh, or moves to another `net_id`, removes it; one
+that fails to start on its mesh keeps it, so the file is no sign the mesh
+is up:
+
+```json
+{
+  "network": "mesh_42",
+  "net_id": 42,
+  "router_hash": "n2dTH4~DmYpN0VJ1dJp1jL2YTzSh1rJdKCnCwLV7cyc=",
+  "router_info": "…base64…"
+}
+```
+
+Its `router_hash` goes in the other nodes' `allow_routers`, and a
+floodfill's file (or its `router_info`, for 85 minutes after it was
+published) in their
+`floodfills`. The daemon also logs the hash when it starts, and Settings ▸
+Daemon shows it.
+
+**Running a bootstrap node.** Any desktop `makod` is a floodfill and
+transit relay on its mesh. To make one the mesh's bootstrap node, run it
+where the others can reach it, with a fixed port and the address they dial:
+
+1. On the bootstrap host, set `p2p.listen` to a fixed port (as
+   `"0.0.0.0:4243"`) and `p2p.mesh.net_id`, plus `p2p.mesh.advertise` with
+   its public IP and that port unless `p2p.listen` already names that IP.
+   Open the port for TCP and UDP. On a host the internet reaches, also set
+   `p2p.lan` to `false`: with `exclusive` on, the LAN network shares that
+   port and answers anyone who probes it with the node's `.b32.i2p`
+   address and its signed LAN RouterInfo, which lists its LAN and
+   Tailscale addresses; the allowlist does not cover that answer. Start
+   `makod`.
+2. Make its `mesh-router.json` reachable as a file on each other node,
+   kept current: a shared or synced folder, or a copy refreshed often
+   enough that, counting the time since the bootstrap node last published
+   its RouterInfo, it is never 85 minutes old. List that path
+   in their `p2p.mesh.floodfills`. A node reads it each time it starts,
+   and needs it then: do not count on a node finding the mesh again from
+   what it learned before a restart. Two or more bootstrap nodes keep the
+   mesh up while one restarts. A phone needs two desktop nodes on the
+   mesh: it is reached through a 1-hop tunnel that another desktop node
+   relays, and a node is no hop of its own tunnels.
+3. For an allowlist, start each node once on the mesh, collect the
+   `router_hash` of every `mesh-router.json`, and set `admission` to
+   `"allowlist"` with them in `allow_routers` on every node, bootstrap
+   nodes included; restart the daemons.
+
+Where no file can be kept current, run
+[`ivnp-reseed`](https://github.com/gosuda/ivnp/tree/main/cmd/ivnp-reseed)
+with `-dedicated-netids <net_id>`: it crawls the mesh and serves its
+current RouterInfos at `/i2pseeds.su3?netid=<net_id>`, so nodes given
+`reseed_urls` and `reseed_certs` bootstrap at any time. It serves plain
+HTTP: put it behind an HTTPS proxy whose certificate the nodes' systems
+trust, as daemons fetch reseeds over `https://` alone. Start it with
+`RESEED_SEED_PHRASE` set, from a phrase you keep: without one it makes a
+new signing key at each start, and the `reseed-rsa.crt` handed to the
+nodes stops matching its bundles. Its
+crawler has to find the mesh first: put a bootstrap node's current
+RouterInfo, raw (`router_info` decoded from base64), in
+`<dedicated-seed-dir>/net-<net_id>/` as a `.dat` file before it starts,
+or import it through its `-admin-listen` API. On an allowlisted mesh, add
+the crawler's router hash (from that API's
+`GET /admin/router-info?netid=<net_id>&format=json`, its `hash`) to the
+nodes' `allow_routers`, or they turn it away. A bootstrap node's router
+hash stays as long as its `ivnp/` folder does, so the allowlists need no
+change when its address does.
+
+Peers on a mesh are added and let in as on any network: by `.b32.i2p`
+address in `peers`, with Settings ▸ Access deciding who is let in. The
+allowlist decides which routers may carry the mesh's traffic at all.
 
 ### Prompt templates
 

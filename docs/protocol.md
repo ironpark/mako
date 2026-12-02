@@ -1301,10 +1301,11 @@ listening sockets and zero transit load), still browsing mDNS and probing
 desktops to import `"lan"` `RouterInfo`.
 
 Outbound dials use `WithDialSchedule(DialAdvanceFastFail, ...)` across
-`lan` (0 ms), `ivnp_net` (0 ms), and optional `i2p` (100 ms). When both
-`lan` and `ivnp_net` are enabled and `p2p.relayed_only` is false, live
-streams join a `MigrationDomain` (`"device-mesh"`) that roams automatically
-across `"lan"` and `"ivnp_net"` using `BalancedRoutePolicy` on desktops and
+`lan` (0 ms), an optional dedicated mesh (0 ms, see **Dedicated meshes**
+below), `ivnp_net` (0 ms), and optional `i2p` (100 ms); legs of one offset
+race each other. Unless `p2p.relayed_only` is set, live streams join a
+`MigrationDomain` (`"device-mesh"`) of whichever of `"lan"`, the mesh and
+`"ivnp_net"` are on, when two or more are, and roam across them using `BalancedRoutePolicy` on desktops and
 `PreferNetworkOrderRoutePolicy(25ms)` on mobile. Each network maintains
 hot-standby backup tunnels alongside active tunnels (`lan`: 1 active + 2
 backup in/out; `ivnp_net`: desktop 2+2 in 1-hop / 1+2 out 0-hop direct-first
@@ -1407,9 +1408,67 @@ transit tunnels and 1 MiB/s per overlay network), `"warm"`, or
 `"contributor"`; legacy `p2p.relays` entries are ignored with a startup
 warning.
 
-**Planned IVNP follow-ups.** Three post-migration extensions build on
-`gosuda.org/ivnp v0.10.x` without wire-format breaks: self-hosted dedicated
-meshes (`ivnp.NewDedicatedNetwork` + `WithPeerAdmission`), Android OS
+**Dedicated meshes.** With `p2p.mesh.net_id` set, a daemon also joins a
+self-hosted dedicated network: `ivnp.NewDedicatedNetwork("mesh_<net_id>", net_id)`
+(the handle IVNP keeps the router's identity under, so it follows the
+network ID alone), NTCP2 and SSU2. Desktops take the `dedicated` profile
+(1-hop exploratory tunnels, NetDB readiness at one known router, floodfill
+quorum 2) with `ParticipationContributor` (every desktop node is a
+floodfill and transit relay); mobile daemons take the `client` profile
+(floodfill quorum 1, no transit) with `ParticipationClient` +
+`WithOutboundOnly()`. It
+listens as the other overlays do: in the `"overlay"` port group, or on the
+shared `p2p.listen` port when that is set. Its NetDB is seeded only from
+`p2p.mesh.floodfills` (`WithPeerSeeds`, each RouterInfo's signature and
+`netId` checked before the router starts, and those published more than
+85 minutes ago, over 2 minutes ahead, or with no NTCP2 or SSU2 address
+left out with a warning, since IVNP would refuse to start on any such seed) and `p2p.mesh.reseed_urls`
+(`WithReseedURLs` + `WithTrustedReseedCerts`, each URL with the exact query
+`?netid=<net_id>`); public reseed servers are never asked. With
+`p2p.mesh.admission` `"allowlist"`, `WithPeerAdmission(AdmitPeers(...))`
+admits only the listed router hashes and the floodfills' routers, after
+RouterInfo verification and before any NTCP2/SSU2 session is installed, on
+inbound and outbound connections alike.
+
+```json
+"p2p": {
+  "listen": "0.0.0.0:4243",
+  "mesh": {
+    "net_id": 42,
+    "floodfills": ["/srv/mesh/floodfill-1/mesh-router.json"],
+    "admission": "allowlist",
+    "allow_routers": ["<44-char I2P base64 router hash>"],
+    "advertise": "203.0.113.7:4243",
+    "exclusive": false
+  }
+}
+```
+
+The mesh's tunnels take `ivnp_net`'s shape (1-hop inbound, 0-hop
+direct-first outbound; 1-hop both ways with `relayed_only`; direct
+outbound on mobile). Its dial leg starts at 0 ms, racing `lan` and
+`ivnp_net`, whichever answers first. It joins the `device-mesh`
+`MigrationDomain`, listed between `lan` and `ivnp_net`, so a live stream
+roams across all three unless `relayed_only` is set. `p2p.mesh.exclusive` leaves `ivnp_net` and `i2p` out
+of the router, the dial schedule and the domain. A mesh the daemon cannot
+start with (a bad setting, a RouterInfo whose signature fails, or inline
+text of another mesh) keeps an exclusive daemon off IVNP rather than on the public
+overlays; one that is not exclusive starts without the mesh, as it does
+when the mesh's router fails to start. A `p2p.mesh` that does not decode
+fails the mesh alone, not `config.json`, keeps the fields that do decode,
+reads an admission that does not as `"allowlist"`, and counts as exclusive
+unless its `exclusive` is the literal `false`. A floodfill file that cannot be
+read at start, holds no whole RouterInfo, or holds one of another mesh is
+left out with a warning. The daemon
+writes its router's hash and signed RouterInfo on the mesh to
+`mesh-router.json` in its configuration directory at start and, checking
+every 30 s, whenever the router republishes it; a daemon whose
+configuration leaves the mesh (or IVNP) or names another mesh removes
+the file, and one that fails to start on its own mesh keeps it.
+`p2p.mesh.advertise` needs `p2p.listen`, whose fixed port it forwards to.
+
+**Planned IVNP follow-ups.** Two post-migration extensions build on
+`gosuda.org/ivnp v0.10.x` without wire-format breaks: Android OS
 `ConnectivityManager.NetworkCallback` integration (`NotifyNetworkChange` and
 optional `WithSocketControl` / `Network.bindSocket(fd)`), and desktop OS
 interface-change hooks (`UpdateAdvertisedAddrs` + `NotifyNetworkChange`).
