@@ -161,8 +161,8 @@ func TestFindFieldDeletesALineWithCmd(t *testing.T) {
 	if got := ggui.Peek(m.FindText); got != "beta" {
 		t.Fatalf("after Cmd+Backspace: got %q, want %q", got, "beta")
 	}
-	if last := found[len(found)-1]; last != "beta" {
-		t.Fatalf("the find last ran for %q, want %q", last, "beta")
+	if len(found) == 0 || found[len(found)-1] != "beta" {
+		t.Fatalf("the find last ran for %v, want last %q", found, "beta")
 	}
 
 	// Cmd+Fn+Backspace deletes forward to the end.
