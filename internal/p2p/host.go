@@ -3,8 +3,9 @@
 // Each daemon runs an embedded IVNP router and destination identity kept in
 // its configuration directory (ivnp.key). Peers reach each other directly on
 // the local LAN/Tailscale context ("lan") or globally over the IVNP overlay
-// ("ivnp_net") and optional public I2P fallback ("i2p"), seamlessly roaming
-// active streams between "lan" and "ivnp_net" inside a MigrationDomain. Who
+// ("ivnp_net") and optional public I2P fallback ("i2p"), and optionally over
+// a self-hosted dedicated mesh (see mesh.go), seamlessly roaming active
+// streams between "lan", the mesh and "ivnp_net" inside a MigrationDomain. Who
 // may ask what of whom is a matter of keys, and runs one way (see trust.go):
 // a host serves the mako protocol's streams, and sends its state, to the peers
 // it lets in.
@@ -50,7 +51,8 @@ const (
 	lanNetworkName = "lan"
 	lanNetworkID   = 109
 
-	// migrationDomainName identifies the trust-boundary-safe roaming domain pairing lan and ivnp_net.
+	// migrationDomainName identifies the trust-boundary-safe roaming domain
+	// joining lan, the dedicated mesh and ivnp_net, whichever are on.
 	migrationDomainName = "device-mesh"
 
 	// maxStateBytes caps a single compressed NodeState push on portState from a trusted peer.
@@ -190,6 +192,8 @@ type Config struct {
 	// Participation controls overlay transit contribution on ivnp_net and i2p:
 	// "off", "light", "warm", or "contributor".
 	Participation string
+	// Mesh joins a self-hosted dedicated IVNP network, nil for none.
+	Mesh *MeshConfig
 	// Mobile pins all networks to ParticipationClient + WithOutboundOnly() with zero listeners.
 	Mobile bool
 	// LANOnly starts a fast deterministic loopback-only "lan" host without internet overlays
@@ -224,6 +228,11 @@ type Host struct {
 
 	admittedLANMu  sync.RWMutex
 	admittedLANIPs map[netip.Addr]struct{}
+
+	// meshRouterInfo is the RouterInfo last written to config.MeshRouterFile,
+	// under meshFileMu, which keeps writes of the file one at a time.
+	meshFileMu     sync.Mutex
+	meshRouterInfo []byte
 
 	makoLn          net.Listener
 	ctrlLn          net.Listener
@@ -659,6 +668,8 @@ func New(ctx context.Context, cfg Config) (*Host, error) {
 	}
 	h.stateLn = stateLn
 
+	h.writeMeshRouterFile()
+
 	h.acceptWG.Add(3)
 	go h.acceptMakoLoop()
 	go h.acceptControlLoop()
@@ -669,7 +680,6 @@ func New(ctx context.Context, cfg Config) (*Host, error) {
 
 func (h *Host) buildRouterAndDestConfig(ident *ivnp.Identity, cleanup *[]func()) (ivnp.RouterConfig, []ivnp.DestinationOption, error) {
 	cfg := h.cfg
-	ivnpLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	// Determine bind address for LAN / explicit shared listen.
 	bindHost := cfg.Host
@@ -714,7 +724,7 @@ func (h *Host) buildRouterAndDestConfig(ident *ivnp.Identity, cleanup *[]func())
 		)
 		h.lanEnabled = true
 		rCfg := ivnp.NewRouterConfig(lanNet)
-		rCfg.Logger = ivnpLogger
+		rCfg.Logger = discardLogger()
 		destOpts := []ivnp.DestinationOption{
 			ivnp.WithIdentity(ident),
 			ivnp.WithReadyMode(ivnp.ReadyAsync),
@@ -796,8 +806,9 @@ func (h *Host) buildRouterAndDestConfig(ident *ivnp.Identity, cleanup *[]func())
 			// Do not attach probeSrv as VTLS FallbackAddr when sharing an
 			// internet-facing port with ivnp_net (cfg.ExplicitListen && !h.allowLoopback),
 			// otherwise lan's higher FallbackPriority would override ivnp_net REALITY camouflage.
+			// An exclusive mesh leaves ivnp_net out, and has no VTLS of its own.
 			var probeFallback string
-			if !cfg.ExplicitListen || h.allowLoopback {
+			if !cfg.ExplicitListen || h.allowLoopback || (cfg.Mesh != nil && cfg.Mesh.Exclusive) {
 				probeSrv, err := newProbeServer("127.0.0.1:0", h.localProbePayload)
 				if err != nil {
 					return ivnp.RouterConfig{}, nil, fmt.Errorf("start local probe server: %w", err)
@@ -850,7 +861,34 @@ func (h *Host) buildRouterAndDestConfig(ident *ivnp.Identity, cleanup *[]func())
 		}
 	}
 
-	// 2. Official IVNP overlay ("ivnp_net", netId=105).
+	// overlayListen places an internet overlay's listeners: on the
+	// explicit p2p.listen address shared by every network, or on one
+	// ephemeral port shared by the overlays.
+	overlayListen := func() []ivnp.NetworkOption {
+		if cfg.ExplicitListen {
+			return []ivnp.NetworkOption{ivnp.WithListen(explicitBind)}
+		}
+		return []ivnp.NetworkOption{
+			ivnp.WithListen(netip.AddrPortFrom(netip.IPv4Unspecified(), 0)),
+			ivnp.WithPortGroup("overlay"),
+		}
+	}
+
+	// 2. Optional self-hosted dedicated mesh (p2p.mesh).
+	mesh := cfg.Mesh
+	if mesh != nil {
+		meshNet, err := h.meshNetwork(mesh, overlayListen(), explicitBind)
+		if err != nil {
+			return ivnp.RouterConfig{}, nil, err
+		}
+		nets = append(nets, meshNet)
+		dialLegs = append(dialLegs, ivnp.DialLeg{Network: mesh.network(), After: 0})
+	}
+	if mesh != nil && mesh.Exclusive {
+		return h.finishRouterAndDestConfig(ident, nets, dialLegs, lanEnabled, false)
+	}
+
+	// 3. Official IVNP overlay ("ivnp_net", netId=105).
 	ivnpOpts := []ivnp.NetworkOption{
 		ivnp.WithParticipation(overlayPart),
 	}
@@ -866,14 +904,7 @@ func (h *Host) buildRouterAndDestConfig(ident *ivnp.Identity, cleanup *[]func())
 			ivnp.WithOutboundOnly(),
 		)
 	} else {
-		if cfg.ExplicitListen {
-			ivnpOpts = append(ivnpOpts, ivnp.WithListen(explicitBind))
-		} else {
-			ivnpOpts = append(ivnpOpts,
-				ivnp.WithListen(netip.AddrPortFrom(netip.IPv4Unspecified(), 0)),
-				ivnp.WithPortGroup("overlay"),
-			)
-		}
+		ivnpOpts = append(ivnpOpts, overlayListen()...)
 		if !cfg.NoNAT {
 			ivnpOpts = append(ivnpOpts, ivnp.WithAutoNAT())
 		}
@@ -887,7 +918,7 @@ func (h *Host) buildRouterAndDestConfig(ident *ivnp.Identity, cleanup *[]func())
 	nets = append(nets, ivnpNet)
 	dialLegs = append(dialLegs, ivnp.DialLeg{Network: ivnp.NetworkNameIVNP, After: 0})
 
-	// 3. Optional public I2P fallback ("i2p", netId=2).
+	// 4. Optional public I2P fallback ("i2p", netId=2).
 	if cfg.I2PFallback {
 		i2pOpts := []ivnp.NetworkOption{
 			ivnp.WithParticipation(overlayPart),
@@ -909,14 +940,7 @@ func (h *Host) buildRouterAndDestConfig(ident *ivnp.Identity, cleanup *[]func())
 				ivnp.WithNetDBConfig(ivnp.NetDBConfig{MinRouters: 16}),
 			)
 		} else {
-			if cfg.ExplicitListen {
-				i2pOpts = append(i2pOpts, ivnp.WithListen(explicitBind))
-			} else {
-				i2pOpts = append(i2pOpts,
-					ivnp.WithListen(netip.AddrPortFrom(netip.IPv4Unspecified(), 0)),
-					ivnp.WithPortGroup("overlay"),
-				)
-			}
+			i2pOpts = append(i2pOpts, overlayListen()...)
 			if !cfg.NoNAT {
 				i2pOpts = append(i2pOpts, ivnp.WithAutoNAT())
 			}
@@ -931,8 +955,17 @@ func (h *Host) buildRouterAndDestConfig(ident *ivnp.Identity, cleanup *[]func())
 		dialLegs = append(dialLegs, ivnp.DialLeg{Network: "i2p", After: 100 * time.Millisecond})
 	}
 
+	return h.finishRouterAndDestConfig(ident, nets, dialLegs, lanEnabled, true)
+}
+
+// finishRouterAndDestConfig assembles the router and destination options
+// for the networks built: tunnel pools per network, the dial schedule, and
+// the roaming domain. public is whether ivnp_net (and i2p, if on) are among
+// them.
+func (h *Host) finishRouterAndDestConfig(ident *ivnp.Identity, nets []ivnp.NetworkConfig, dialLegs []ivnp.DialLeg, lanEnabled, public bool) (ivnp.RouterConfig, []ivnp.DestinationOption, error) {
+	cfg := h.cfg
 	rCfg := ivnp.NewRouterConfig(nets[0], nets[1:]...)
-	rCfg.Logger = ivnpLogger
+	rCfg.Logger = discardLogger()
 	if cfg.ExplicitListen && !cfg.Mobile {
 		rCfg.SharedPorts = true
 	}
@@ -960,52 +993,26 @@ func (h *Host) buildRouterAndDestConfig(ident *ivnp.Identity, cleanup *[]func())
 			Outbound: ivnp.TunnelDirectionConfig{ZeroHop: true, Count: 1, Backup: 2},
 		}))
 	}
-	inCnt, outCnt := 2, 1
-	if cfg.RelayedOnly {
-		outCnt = 2
+	// The dedicated mesh's tunnels are shaped as ivnp_net's: 1-hop inbound
+	// through a floodfill for NAT traversal and direct-first outbound, or
+	// 1-hop both ways when relayed_only.
+	if cfg.Mesh != nil {
+		destOpts = append(destOpts, h.overlayTunnels(cfg.Mesh.network())...)
 	}
-	if cfg.Mobile {
-		inCnt, outCnt = 1, 1
-	}
-	switch {
-	case cfg.RelayedOnly:
-		destOpts = append(destOpts,
-			ivnp.WithHopsOn(ivnp.NetworkNameIVNP, 1, 1),
-			ivnp.WithTunnelsOn(ivnp.NetworkNameIVNP, ivnp.TunnelPoolConfig{
-				Inbound:  ivnp.TunnelDirectionConfig{Count: inCnt, Backup: 2},
-				Outbound: ivnp.TunnelDirectionConfig{Count: outCnt, Backup: 2},
-			}),
-		)
-	case cfg.Mobile:
-		destOpts = append(destOpts,
-			ivnp.WithHopsOn(ivnp.NetworkNameIVNP, 1, 0),
-			ivnp.WithDirectOutboundOn(ivnp.NetworkNameIVNP),
-			ivnp.WithTunnelsOn(ivnp.NetworkNameIVNP, ivnp.TunnelPoolConfig{
-				Inbound:  ivnp.TunnelDirectionConfig{Count: inCnt, Backup: 2},
-				Outbound: ivnp.TunnelDirectionConfig{Count: outCnt, Backup: 2},
-			}),
-		)
-	default:
-		destOpts = append(destOpts,
-			ivnp.WithHopsOn(ivnp.NetworkNameIVNP, 1, 0),
-			ivnp.WithDirectFirstOn(ivnp.NetworkNameIVNP),
-			ivnp.WithTunnelsOn(ivnp.NetworkNameIVNP, ivnp.TunnelPoolConfig{
-				Inbound:  ivnp.TunnelDirectionConfig{Count: inCnt, Backup: 2},
-				Outbound: ivnp.TunnelDirectionConfig{Count: outCnt, Backup: 2},
-			}),
-		)
-	}
-	if cfg.I2PFallback {
-		inCnt, outCnt := 2, 2
-		if cfg.Mobile {
-			inCnt, outCnt = 1, 1
+	if public {
+		destOpts = append(destOpts, h.overlayTunnels(ivnp.NetworkNameIVNP)...)
+		if cfg.I2PFallback {
+			inCnt, outCnt := 2, 2
+			if cfg.Mobile {
+				inCnt, outCnt = 1, 1
+			}
+			destOpts = append(destOpts, ivnp.WithTunnelsOn("i2p", ivnp.TunnelPoolConfig{
+				Inbound:  ivnp.TunnelDirectionConfig{Count: inCnt, Backup: 1},
+				Outbound: ivnp.TunnelDirectionConfig{Count: outCnt, Backup: 1},
+			}))
 		}
-		destOpts = append(destOpts, ivnp.WithTunnelsOn("i2p", ivnp.TunnelPoolConfig{
-			Inbound:  ivnp.TunnelDirectionConfig{Count: inCnt, Backup: 1},
-			Outbound: ivnp.TunnelDirectionConfig{Count: outCnt, Backup: 1},
-		}))
 	}
-	if lanEnabled && !cfg.RelayedOnly {
+	if roam := roamingNetworks(lanEnabled, cfg.RelayedOnly, cfg.Mesh, public); len(roam) >= 2 {
 		var policy ivnp.RoutePolicy
 		if cfg.Mobile {
 			policy = ivnp.PreferNetworkOrderRoutePolicy(25 * time.Millisecond)
@@ -1014,12 +1021,64 @@ func (h *Host) buildRouterAndDestConfig(ident *ivnp.Identity, cleanup *[]func())
 		}
 		destOpts = append(destOpts, ivnp.WithMigrationDomain(ivnp.MigrationDomain{
 			Name:     migrationDomainName,
-			Networks: []string{lanNetworkName, ivnp.NetworkNameIVNP},
+			Networks: roam,
 			Policy:   policy,
 		}))
 	}
 	return rCfg, destOpts, nil
 }
+
+// roamingNetworks are the networks live streams roam across, in order of
+// preference: lan, the dedicated mesh, and ivnp_net. relayed_only keeps
+// every stream on the network it opened on, so that no path reveals more
+// of a node than the one it chose.
+func roamingNetworks(lanEnabled, relayedOnly bool, mesh *MeshConfig, public bool) []string {
+	if relayedOnly {
+		return nil
+	}
+	var roam []string
+	if lanEnabled {
+		roam = append(roam, lanNetworkName)
+	}
+	if mesh != nil {
+		roam = append(roam, mesh.network())
+	}
+	if public {
+		roam = append(roam, ivnp.NetworkNameIVNP)
+	}
+	return roam
+}
+
+// overlayTunnels are the tunnel pools of an overlay network (ivnp_net or
+// the dedicated mesh): 1-hop inbound and 0-hop direct-first outbound by
+// default, outbound-direct on mobile, and 1-hop both ways when
+// relayed_only.
+func (h *Host) overlayTunnels(network string) []ivnp.DestinationOption {
+	cfg := h.cfg
+	inCnt, outCnt := 2, 1
+	if cfg.RelayedOnly {
+		outCnt = 2
+	}
+	if cfg.Mobile {
+		inCnt, outCnt = 1, 1
+	}
+	pool := ivnp.WithTunnelsOn(network, ivnp.TunnelPoolConfig{
+		Inbound:  ivnp.TunnelDirectionConfig{Count: inCnt, Backup: 2},
+		Outbound: ivnp.TunnelDirectionConfig{Count: outCnt, Backup: 2},
+	})
+	switch {
+	case cfg.RelayedOnly:
+		return []ivnp.DestinationOption{ivnp.WithHopsOn(network, 1, 1), pool}
+	case cfg.Mobile:
+		return []ivnp.DestinationOption{ivnp.WithHopsOn(network, 1, 0), ivnp.WithDirectOutboundOn(network), pool}
+	default:
+		return []ivnp.DestinationOption{ivnp.WithHopsOn(network, 1, 0), ivnp.WithDirectFirstOn(network), pool}
+	}
+}
+
+// discardLogger quiets the embedded IVNP router, whose own logging is
+// below the daemon's concern.
+func discardLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
 func mapParticipation(mode string) ivnp.Participation {
 	norm, _ := config.NormalizeParticipation(mode)
@@ -1354,6 +1413,9 @@ func (h *Host) watch() {
 		lanTicks++
 		if h.lanDynamic && lanTicks%5 == 0 {
 			h.refreshLANAddrs()
+		}
+		if lanTicks%15 == 0 {
+			h.writeMeshRouterFile()
 		}
 	}
 }
