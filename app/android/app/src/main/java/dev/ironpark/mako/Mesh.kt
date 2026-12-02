@@ -45,7 +45,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
@@ -110,19 +113,33 @@ class Mesh(
     val tunnels = dev.ironpark.mako.net.Tunnels(daemon)
 
     private var job: Job? = null
+    private val lifecycleMutex = Mutex()
+    @Volatile
+    private var wantRunning = false
 
     /** Starts the node, unless it runs, and follows it. */
+    @Synchronized
     fun start() {
+        wantRunning = true
         if (job?.isActive == true) return
         _state.value = State.Starting
         job = scope.launch(Dispatchers.IO) {
-            try {
-                val dir = File(context.filesDir, "mako").apply { mkdirs() }
-                Mobile.start(dir.path, context.cacheDir.path, deviceName())
-            } catch (e: Exception) {
-                _state.value = State.Failed(e.message ?: e.toString())
-                return@launch
+            val started = lifecycleMutex.withLock {
+                if (!wantRunning || !isActive) return@withLock false
+                try {
+                    val dir = File(context.filesDir, "mako").apply { mkdirs() }
+                    Mobile.start(dir.path, context.cacheDir.path, deviceName())
+                } catch (e: Exception) {
+                    _state.value = State.Failed(e.message ?: e.toString())
+                    return@withLock false
+                }
+                if (!wantRunning) {
+                    Mobile.stop()
+                    return@withLock false
+                }
+                isActive
             }
+            if (!started) return@launch
             _state.value = State.Running
             refreshPeers()
             // Peers' sessions come with their state, a moment after they
@@ -145,10 +162,18 @@ class Mesh(
     }
 
     /** Stops following the node, and the node. */
+    @Synchronized
     fun stop() {
+        wantRunning = false
         job?.cancel()
         job = null
-        scope.launch(Dispatchers.IO) { Mobile.stop() }
+        scope.launch(Dispatchers.IO) {
+            lifecycleMutex.withLock {
+                if (!wantRunning) {
+                    Mobile.stop()
+                }
+            }
+        }
     }
 
     /**

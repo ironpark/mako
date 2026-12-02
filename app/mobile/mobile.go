@@ -55,10 +55,7 @@ var (
 	binderMu     sync.RWMutex
 	socketBinder SocketBinder
 
-	networkChangeDebounce = 250 * time.Millisecond
-	networkChangeTimeout  = 5 * time.Second
-	dispatchNetworkChange = defaultDispatchNetworkChange
-	netChanges            = newNetworkChangeCoalescer()
+	netChanges = newNetworkChangeCoalescer(250*time.Millisecond, 5*time.Second, defaultDispatchNetworkChange)
 )
 
 // SetSocketBinder registers (or clears, when nil) the platform socket binder
@@ -102,9 +99,11 @@ func isLoopbackAddress(address string) bool {
 	if address == "" {
 		return false
 	}
-	host := address
-	if h, _, err := net.SplitHostPort(address); err == nil {
+	host := strings.TrimSpace(address)
+	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
+	} else if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
 	}
 	if strings.EqualFold(host, "localhost") {
 		return true
@@ -165,7 +164,7 @@ func parseNetworkChange(kind, networks string, resetConnections bool) (p2p.Netwo
 	}, nil
 }
 
-func defaultDispatchNetworkChange(ctx context.Context, change p2p.NetworkChange) {
+func defaultDispatchNetworkChange(ctx context.Context, timeout time.Duration, change p2p.NetworkChange) {
 	activeMu.RLock()
 	cur := active
 	activeMu.RUnlock()
@@ -175,44 +174,75 @@ func defaultDispatchNetworkChange(ctx context.Context, change p2p.NetworkChange)
 	if ctx == nil {
 		ctx = cur.ctx
 	}
-	reqCtx, cancel := context.WithTimeout(ctx, networkChangeTimeout)
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	_ = cur.daemon.NotifyNetworkChange(reqCtx, change)
 }
 
+type networkChangeDispatchFn func(ctx context.Context, timeout time.Duration, change p2p.NetworkChange)
+
 type networkChangeCoalescer struct {
-	mu      sync.Mutex
-	cond    *sync.Cond
-	timer   *time.Timer
-	pending []p2p.NetworkChange
-	running bool
+	mu        sync.Mutex
+	cond      *sync.Cond
+	debounce  time.Duration
+	timeout   time.Duration
+	dispatch  networkChangeDispatchFn
+	timer     *time.Timer
+	gen       uint64
+	pending   []p2p.NetworkChange
+	running   bool
+	resetting int
 }
 
-func newNetworkChangeCoalescer() *networkChangeCoalescer {
-	c := &networkChangeCoalescer{}
+func newNetworkChangeCoalescer(debounce, timeout time.Duration, dispatch networkChangeDispatchFn) *networkChangeCoalescer {
+	c := &networkChangeCoalescer{
+		debounce: debounce,
+		timeout:  timeout,
+		dispatch: dispatch,
+	}
 	c.cond = sync.NewCond(&c.mu)
 	return c
+}
+
+func (c *networkChangeCoalescer) configure(debounce time.Duration, dispatch networkChangeDispatchFn) (time.Duration, networkChangeDispatchFn) {
+	c.mu.Lock()
+	prevDelay, prevDispatch := c.debounce, c.dispatch
+	if debounce > 0 {
+		c.debounce = debounce
+	}
+	if dispatch != nil {
+		c.dispatch = dispatch
+	}
+	c.mu.Unlock()
+	return prevDelay, prevDispatch
+}
+
+func (c *networkChangeCoalescer) armLocked() {
+	if c.timer != nil {
+		c.timer.Stop()
+		c.timer = nil
+	}
+	c.gen++
+	gen := c.gen
+	c.timer = time.AfterFunc(c.debounce, func() { c.flush(gen) })
 }
 
 func (c *networkChangeCoalescer) enqueue(change p2p.NetworkChange) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.resetting > 0 {
+		return
+	}
 	c.pending = coalesceNetworkChanges(c.pending, change)
 	if c.running {
 		return
 	}
-	delay := networkChangeDebounce
-	if c.timer != nil {
-		c.timer.Reset(delay)
-		return
-	}
-	c.timer = time.AfterFunc(delay, c.flush)
+	c.armLocked()
 }
 
-func (c *networkChangeCoalescer) flush() {
+func (c *networkChangeCoalescer) flush(gen uint64) {
 	c.mu.Lock()
-	if c.running || len(c.pending) == 0 {
-		c.timer = nil
+	if c.running || c.resetting > 0 || gen != c.gen || len(c.pending) == 0 {
 		c.mu.Unlock()
 		return
 	}
@@ -220,7 +250,19 @@ func (c *networkChangeCoalescer) flush() {
 	c.running = true
 	batch := c.pending
 	c.pending = nil
+	dispatch := c.dispatch
+	timeout := c.timeout
 	c.mu.Unlock()
+
+	defer func() {
+		c.mu.Lock()
+		c.running = false
+		if c.resetting == 0 && len(c.pending) > 0 {
+			c.armLocked()
+		}
+		c.cond.Broadcast()
+		c.mu.Unlock()
+	}()
 
 	activeMu.RLock()
 	cur := active
@@ -229,26 +271,21 @@ func (c *networkChangeCoalescer) flush() {
 	if cur != nil {
 		baseCtx = cur.ctx
 	}
-	dispatch := dispatchNetworkChange
 	for _, change := range batch {
 		if baseCtx != nil && baseCtx.Err() != nil {
 			break
 		}
-		dispatch(baseCtx, change)
+		if dispatch != nil {
+			dispatch(baseCtx, timeout, change)
+		}
 	}
-
-	c.mu.Lock()
-	c.running = false
-	if len(c.pending) > 0 {
-		c.timer = time.AfterFunc(networkChangeDebounce, c.flush)
-	}
-	c.cond.Broadcast()
-	c.mu.Unlock()
 }
 
 func (c *networkChangeCoalescer) reset() {
 	c.mu.Lock()
+	c.resetting++
 	c.pending = nil
+	c.gen++
 	if c.timer != nil {
 		c.timer.Stop()
 		c.timer = nil
@@ -256,6 +293,13 @@ func (c *networkChangeCoalescer) reset() {
 	for c.running {
 		c.cond.Wait()
 	}
+	c.pending = nil
+	c.gen++
+	if c.timer != nil {
+		c.timer.Stop()
+		c.timer = nil
+	}
+	c.resetting--
 	c.mu.Unlock()
 }
 
@@ -272,17 +316,26 @@ func coalesceNetworkChanges(pending []p2p.NetworkChange, next p2p.NetworkChange)
 		next.ResetConnections = anyReset
 		return []p2p.NetworkChange{next}
 	}
-	// Scoped Up clears any queued Down on the same networks within the same burst.
-	if next.Kind == p2p.NetworkChangeUp && len(next.Networks) > 0 {
+	// Once a global Down is queued in the burst, subsequent Topology events do
+	// not restore connectivity; keep the global Down with merged reset flag.
+	if next.Kind == p2p.NetworkChangeTopology && len(pending) == 1 &&
+		pending[0].Kind == p2p.NetworkChangeDown && len(pending[0].Networks) == 0 {
+		pending[0].ResetConnections = pending[0].ResetConnections || next.ResetConnections
+		return pending
+	}
+	// Scoped Up/Down symmetrically clears conflicting queued transitions on the
+	// same network set within the same burst.
+	if len(next.Networks) > 0 && (next.Kind == p2p.NetworkChangeUp || next.Kind == p2p.NetworkChangeDown) {
 		filtered := pending[:0]
 		for _, item := range pending {
-			if item.Kind == p2p.NetworkChangeDown && slices.Equal(item.Networks, next.Networks) {
+			if slices.Equal(item.Networks, next.Networks) &&
+				(item.Kind == p2p.NetworkChangeUp || item.Kind == p2p.NetworkChangeDown || item.Kind == p2p.NetworkChangeTopology) {
 				next.ResetConnections = next.ResetConnections || item.ResetConnections
 				continue
 			}
 			filtered = append(filtered, item)
 		}
-		pending = filtered
+		return append(filtered, next)
 	}
 	for i := range pending {
 		if pending[i].Kind == next.Kind && slices.Equal(pending[i].Networks, next.Networks) {

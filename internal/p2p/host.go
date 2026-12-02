@@ -133,8 +133,12 @@ type NetworkChange struct {
 	ResetConnections bool
 }
 
-// selectLANAddrsFunc is overridden in tests to inject deterministic LAN/Tailscale IP changes.
-var selectLANAddrsFunc = selectLANAddrs
+// selectLANAddrsFunc and networkSnapshotFunc are overridden in tests to inject
+// deterministic LAN/Tailscale IP and OS interface transitions.
+var (
+	selectLANAddrsFunc  = selectLANAddrs
+	networkSnapshotFunc = networkSnapshot
+)
 
 // Stream is an authenticated bidirectional Mako protocol stream over IVNP.
 type Stream struct {
@@ -209,8 +213,12 @@ type Config struct {
 	// peer cap so the caller can release per-peer resources without auto-relinking.
 	OnEvict func(id string)
 	// OnLANChange is invoked when the desktop OS watcher or periodic LAN scan
-	// observes an interface or address change so discovery can refresh mDNS.
+	// observes a LAN interface or address change so discovery can refresh mDNS.
 	OnLANChange func()
+	// OnNetworkChange is invoked when the desktop OS watcher observes an online
+	// network transition so the daemon can clear peer relink backoff immediately,
+	// even when local LAN transport is disabled.
+	OnNetworkChange func()
 	// SocketControl optionally configures raw OS sockets opened by IVNP
 	// transports and local LAN probes (for example Android Network.bindSocket).
 	SocketControl func(network, address string, c syscall.RawConn) error
@@ -255,9 +263,11 @@ type Host struct {
 	networkNames  []string
 
 	lanDynamic       bool
-	lanAddrMu        sync.Mutex
+	lanRefreshMu     sync.Mutex
 	lanLastPrimary   netip.Addr
 	lanLastTailscale netip.Addr
+	lastNetSnap      string
+	netSnapInit      bool
 	netWatchStop     func()
 
 	admittedLANMu  sync.RWMutex
@@ -709,6 +719,8 @@ func New(ctx context.Context, cfg Config) (*Host, error) {
 	h.writeMeshRouterFile()
 
 	if !cfg.Mobile && !cfg.LANOnly && len(cfg.customNetworks) == 0 {
+		h.lastNetSnap = networkSnapshotFunc()
+		h.netSnapInit = true
 		if stopWatch, ok := startOSNetWatcher(hostCtx, log, h.handleOSNetworkChange); ok {
 			h.netWatchStop = stopWatch
 		}
@@ -1255,11 +1267,11 @@ func selectLANAddrs() (primaryLAN, tailscaleIP netip.Addr) {
 	return primaryLAN, tailscaleIP
 }
 
-func isVirtualInterface(name string) bool {
+func isContainerOrVMInterface(name string) bool {
 	lower := strings.ToLower(name)
 	for _, prefix := range []string{
 		"lo", "docker", "br-", "veth", "vmnet", "vboxnet", "virbr", "bridge100",
-		"utun", "tun", "tap", "wg", "zt", "awdl", "llw", "anpi", "ap",
+		"awdl", "llw", "anpi", "ap",
 		"vethernet", "virtualbox", "vmware", "hyper-v", "wsl",
 		"cni", "flannel", "podman", "lxc", "kube",
 	} {
@@ -1268,6 +1280,72 @@ func isVirtualInterface(name string) bool {
 		}
 	}
 	return false
+}
+
+func isVirtualInterface(name string) bool {
+	if isContainerOrVMInterface(name) {
+		return true
+	}
+	lower := strings.ToLower(name)
+	for _, prefix := range []string{"utun", "tun", "tap", "wg", "zt"} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// networkSnapshot returns a deterministic fingerprint of active non-loopback,
+// non-container/VM interfaces and their IPv4 addresses and IPv6 /64 prefixes.
+// Masking IPv6 addresses to /64 ignores RFC 4941 / SLAAC privacy IID rotations
+// while still catching Wi-Fi/Ethernet/VPN transitions and prefix renumbering.
+func networkSnapshot() string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	var entries []string
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		if isContainerOrVMInterface(iface.Name) {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		var ips []string
+		for _, a := range addrs {
+			ipNet, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip, ok := netip.AddrFromSlice(ipNet.IP)
+			if !ok {
+				continue
+			}
+			ip = ip.Unmap()
+			if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
+				continue
+			}
+			if ip.Is4() {
+				ips = append(ips, "4:"+ip.String())
+			} else if ip.Is6() {
+				prefix := netip.PrefixFrom(ip, 64).Masked()
+				ips = append(ips, "6:"+prefix.String())
+			}
+		}
+		if len(ips) == 0 {
+			continue
+		}
+		slices.Sort(ips)
+		ips = slices.Compact(ips)
+		entries = append(entries, iface.Name+"="+strings.Join(ips, ","))
+	}
+	slices.Sort(entries)
+	return strings.Join(entries, ";")
 }
 
 func isLoopbackHost(host string) bool {
@@ -1440,67 +1518,208 @@ func (h *Host) NotifyNetworkChange(ctx context.Context, change NetworkChange) er
 }
 
 func (h *Host) handleOSNetworkChange() {
-	if h.isClosed() {
+	if h.isClosed() || h.hostCtx().Err() != nil {
 		return
 	}
 	h.refreshLANAddrs(true)
 }
 
+func (h *Host) nonLANNetworkNames() []string {
+	var out []string
+	for _, name := range h.networkNames {
+		if name != lanNetworkName {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 func (h *Host) refreshLANAddrs(fromOSWatcher bool) {
+	if h.isClosed() || h.hostCtx().Err() != nil {
+		return
+	}
 	router := h.routerPtr.Load()
 	if router == nil {
 		return
 	}
-	var (
-		lanChanged bool
-		lanAddrs   []ivnp.TransportAddr
-	)
-	if h.lanDynamic {
-		primary, ts := selectLANAddrsFunc()
-		h.lanAddrMu.Lock()
-		lanChanged = primary != h.lanLastPrimary || ts != h.lanLastTailscale
-		if lanChanged {
-			h.lanLastPrimary, h.lanLastTailscale = primary, ts
-		}
-		h.lanAddrMu.Unlock()
 
-		if lanChanged && (primary.IsValid() || ts.IsValid()) {
-			if port := h.Port(); port > 0 && port <= 65535 {
-				lanIP, tsIP := primary, ts
-				if !lanIP.IsValid() {
-					lanIP = tsIP
-				}
-				if !tsIP.IsValid() {
-					tsIP = lanIP
-				}
-				p := uint16(port)
-				lanAddrs = []ivnp.TransportAddr{
-					{Transport: ivnp.TransportNTCP2, Addr: netip.AddrPortFrom(lanIP, p)},
-					{Transport: ivnp.TransportVQUIC, Addr: netip.AddrPortFrom(lanIP, p)},
-					{Transport: ivnp.TransportVTLS, Addr: netip.AddrPortFrom(tsIP, p)},
-					{Transport: ivnp.TransportSSU2, Addr: netip.AddrPortFrom(tsIP, p)},
-				}
-			}
-		}
-	}
-	if !lanChanged && !fromOSWatcher {
+	var (
+		notifyLAN     bool
+		notifyNetwork bool
+	)
+
+	h.lanRefreshMu.Lock()
+	if h.isClosed() || h.hostCtx().Err() != nil {
+		h.lanRefreshMu.Unlock()
 		return
 	}
-	updCtx, cancel := context.WithTimeout(h.hostCtx(), 5*time.Second)
-	defer cancel()
-	if len(lanAddrs) > 0 {
-		if err := router.UpdateAdvertisedAddrs(updCtx, lanNetworkName, lanAddrs); err != nil {
-			h.log.Debug("refresh LAN advertised addresses failed", "err", err)
+
+	var (
+		primary, ts netip.Addr
+		lanChanged  bool
+		hadLAN      bool
+		hasLAN      bool
+		lanLost     bool
+		lanGained   bool
+	)
+	if h.lanDynamic {
+		primary, ts = selectLANAddrsFunc()
+		hadLAN = h.lanLastPrimary.IsValid() || h.lanLastTailscale.IsValid()
+		hasLAN = primary.IsValid() || ts.IsValid()
+		lanChanged = primary != h.lanLastPrimary || ts != h.lanLastTailscale
+		lanLost = lanChanged && hadLAN && !hasLAN
+		lanGained = lanChanged && !hadLAN && hasLAN
+	}
+
+	var (
+		snap            string
+		snapChanged     bool
+		wentOffline     bool
+		recoveredOnline bool
+	)
+	if fromOSWatcher || h.netSnapInit {
+		snap = networkSnapshotFunc()
+		if h.netSnapInit {
+			prevSnap := h.lastNetSnap
+			snapChanged = snap != prevSnap
+			wentOffline = prevSnap != "" && snap == ""
+			recoveredOnline = prevSnap == "" && snap != ""
 		}
 	}
-	if err := h.NotifyNetworkChange(updCtx, NetworkChange{
-		Kind:             NetworkChangeTopology,
-		ResetConnections: true,
-	}); err != nil {
-		h.log.Debug("notify network change failed", "err", err)
+
+	if !fromOSWatcher && !lanChanged {
+		h.lanRefreshMu.Unlock()
+		return
 	}
-	if (lanChanged || (fromOSWatcher && h.lanEnabled)) && h.cfg.OnLANChange != nil {
+	if fromOSWatcher && !osNetWatchFiltersNoise && !lanChanged && !snapChanged {
+		h.lanRefreshMu.Unlock()
+		return
+	}
+
+	updCtx, cancel := context.WithTimeout(h.hostCtx(), 5*time.Second)
+
+	if h.lanDynamic && lanChanged {
+		if hasLAN {
+			lanIP, tsIP := primary, ts
+			if !lanIP.IsValid() {
+				lanIP = tsIP
+			}
+			if !tsIP.IsValid() {
+				tsIP = lanIP
+			}
+			// Pass port 0 so IVNP preserves each transport's distinct bound TCP/UDP port.
+			var lanAddrs []ivnp.TransportAddr
+			if listenAddrs, err := router.ListenAddrs(lanNetworkName); err == nil {
+				for _, la := range listenAddrs {
+					switch la.Transport {
+					case ivnp.TransportNTCP2, ivnp.TransportVQUIC:
+						lanAddrs = append(lanAddrs, ivnp.TransportAddr{
+							Transport: la.Transport,
+							Addr:      netip.AddrPortFrom(lanIP, 0),
+						})
+					case ivnp.TransportVTLS, ivnp.TransportSSU2:
+						lanAddrs = append(lanAddrs, ivnp.TransportAddr{
+							Transport: la.Transport,
+							Addr:      netip.AddrPortFrom(tsIP, 0),
+						})
+					}
+				}
+			}
+			if len(lanAddrs) > 0 {
+				if err := router.UpdateAdvertisedAddrs(updCtx, lanNetworkName, lanAddrs); err != nil {
+					h.log.Debug("refresh LAN advertised addresses failed", "err", err)
+				} else {
+					// Commit only after UpdateAdvertisedAddrs succeeds so transient
+					// failures are retried on the next watcher or periodic scan.
+					h.lanLastPrimary, h.lanLastTailscale = primary, ts
+				}
+			}
+		} else {
+			h.lanLastPrimary, h.lanLastTailscale = primary, ts
+		}
+	}
+
+	if fromOSWatcher || h.netSnapInit {
+		h.lastNetSnap = snap
+		h.netSnapInit = true
+	}
+
+	switch {
+	case wentOffline:
+		if err := h.NotifyNetworkChange(updCtx, NetworkChange{
+			Kind:             NetworkChangeDown,
+			ResetConnections: true,
+		}); err != nil {
+			h.log.Debug("notify network down failed", "err", err)
+		}
+	case recoveredOnline:
+		if err := h.NotifyNetworkChange(updCtx, NetworkChange{
+			Kind:             NetworkChangeUp,
+			ResetConnections: true,
+		}); err != nil {
+			h.log.Debug("notify network up failed", "err", err)
+		}
+		notifyLAN = h.lanEnabled
+		notifyNetwork = true
+	case lanLost:
+		if err := h.NotifyNetworkChange(updCtx, NetworkChange{
+			Kind:             NetworkChangeDown,
+			Networks:         []string{lanNetworkName},
+			ResetConnections: true,
+		}); err != nil {
+			h.log.Debug("notify LAN down failed", "err", err)
+		}
+		if nonLAN := h.nonLANNetworkNames(); len(nonLAN) > 0 && (snapChanged || osNetWatchFiltersNoise) {
+			if err := h.NotifyNetworkChange(updCtx, NetworkChange{
+				Kind:             NetworkChangeTopology,
+				Networks:         nonLAN,
+				ResetConnections: true,
+			}); err != nil {
+				h.log.Debug("notify overlay topology change failed", "err", err)
+			}
+			notifyNetwork = true
+		}
+	case lanGained:
+		if err := h.NotifyNetworkChange(updCtx, NetworkChange{
+			Kind:             NetworkChangeUp,
+			Networks:         []string{lanNetworkName},
+			ResetConnections: true,
+		}); err != nil {
+			h.log.Debug("notify LAN up failed", "err", err)
+		}
+		if nonLAN := h.nonLANNetworkNames(); len(nonLAN) > 0 && (snapChanged || osNetWatchFiltersNoise) {
+			if err := h.NotifyNetworkChange(updCtx, NetworkChange{
+				Kind:             NetworkChangeTopology,
+				Networks:         nonLAN,
+				ResetConnections: true,
+			}); err != nil {
+				h.log.Debug("notify overlay topology change failed", "err", err)
+			}
+		}
+		notifyLAN = true
+		notifyNetwork = true
+	default:
+		if err := h.NotifyNetworkChange(updCtx, NetworkChange{
+			Kind:             NetworkChangeTopology,
+			ResetConnections: true,
+		}); err != nil {
+			h.log.Debug("notify network change failed", "err", err)
+		}
+		notifyLAN = lanChanged || (fromOSWatcher && h.lanEnabled)
+		notifyNetwork = true
+	}
+
+	cancel()
+	h.lanRefreshMu.Unlock()
+
+	if h.isClosed() || h.hostCtx().Err() != nil {
+		return
+	}
+	if notifyLAN && h.cfg.OnLANChange != nil {
 		h.cfg.OnLANChange()
+	}
+	if notifyNetwork && h.cfg.OnNetworkChange != nil {
+		h.cfg.OnNetworkChange()
 	}
 }
 

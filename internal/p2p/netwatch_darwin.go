@@ -13,6 +13,10 @@ import (
 	"github.com/ebitengine/purego/objc"
 )
 
+// osNetWatchFiltersNoise is true on macOS because NWPathMonitor delivers
+// coalesced OS network path transitions rather than raw interface chatter.
+const osNetWatchFiltersNoise = true
+
 type darwinNWAPI struct {
 	once                   sync.Once
 	err                    error
@@ -32,6 +36,15 @@ var (
 	darwinNetWatchQueueLabel = []byte("dev.ironpark.mako.netwatch\x00")
 )
 
+func registerSymbol(fptr any, lib uintptr, name string) error {
+	sym, err := purego.Dlsym(lib, name)
+	if err != nil {
+		return err
+	}
+	purego.RegisterFunc(fptr, sym)
+	return nil
+}
+
 func (a *darwinNWAPI) load() error {
 	a.once.Do(func() {
 		nwLib, err := purego.Dlopen("/System/Library/Frameworks/Network.framework/Network", purego.RTLD_NOW|purego.RTLD_GLOBAL)
@@ -44,15 +57,26 @@ func (a *darwinNWAPI) load() error {
 			a.err = err
 			return
 		}
-		purego.RegisterLibFunc(&a.nwPathMonitorCreate, nwLib, "nw_path_monitor_create")
-		purego.RegisterLibFunc(&a.nwPathMonitorSetUpdate, nwLib, "nw_path_monitor_set_update_handler")
-		purego.RegisterLibFunc(&a.nwPathMonitorSetCancel, nwLib, "nw_path_monitor_set_cancel_handler")
-		purego.RegisterLibFunc(&a.nwPathMonitorSetQueue, nwLib, "nw_path_monitor_set_queue")
-		purego.RegisterLibFunc(&a.nwPathMonitorStart, nwLib, "nw_path_monitor_start")
-		purego.RegisterLibFunc(&a.nwPathMonitorCancel, nwLib, "nw_path_monitor_cancel")
-		purego.RegisterLibFunc(&a.nwRelease, nwLib, "nw_release")
-		purego.RegisterLibFunc(&a.dispatchQueueCreate, sysLib, "dispatch_queue_create")
-		purego.RegisterLibFunc(&a.dispatchRelease, sysLib, "dispatch_release")
+		for _, bind := range []struct {
+			fptr any
+			lib  uintptr
+			name string
+		}{
+			{&a.nwPathMonitorCreate, nwLib, "nw_path_monitor_create"},
+			{&a.nwPathMonitorSetUpdate, nwLib, "nw_path_monitor_set_update_handler"},
+			{&a.nwPathMonitorSetCancel, nwLib, "nw_path_monitor_set_cancel_handler"},
+			{&a.nwPathMonitorSetQueue, nwLib, "nw_path_monitor_set_queue"},
+			{&a.nwPathMonitorStart, nwLib, "nw_path_monitor_start"},
+			{&a.nwPathMonitorCancel, nwLib, "nw_path_monitor_cancel"},
+			{&a.nwRelease, nwLib, "nw_release"},
+			{&a.dispatchQueueCreate, sysLib, "dispatch_queue_create"},
+			{&a.dispatchRelease, sysLib, "dispatch_release"},
+		} {
+			if err := registerSymbol(bind.fptr, bind.lib, bind.name); err != nil {
+				a.err = err
+				return
+			}
+		}
 	})
 	return a.err
 }
@@ -83,7 +107,7 @@ func watchOSNetworkChanges(log *slog.Logger, onChange func()) (func(), bool) {
 		cancelOnce  sync.Once
 		cancelDone  = make(chan struct{})
 	)
-	updateBlock := objc.NewBlock(func(_ objc.Block, _ uintptr) {
+	updateBlock := objc.NewBlock(func(_ objc.Block, _ objc.ID) {
 		if stopped.Load() {
 			return
 		}

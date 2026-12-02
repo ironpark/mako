@@ -121,21 +121,12 @@ func TestNotifyNetworkChangeParsingAndDebouncing(t *testing.T) {
 		t.Fatal("expected error for invalid network change kind")
 	}
 
-	origDelay := networkChangeDebounce
-	origDispatch := dispatchNetworkChange
-	t.Cleanup(func() {
-		netChanges.reset()
-		networkChangeDebounce = origDelay
-		dispatchNetworkChange = origDispatch
-	})
-
-	networkChangeDebounce = 25 * time.Millisecond
 	var (
 		mu       sync.Mutex
 		received []p2p.NetworkChange
-		doneCh   = make(chan struct{}, 8)
+		doneCh   = make(chan struct{}, 16)
 	)
-	dispatchNetworkChange = func(_ context.Context, change p2p.NetworkChange) {
+	origDelay, origDispatch := netChanges.configure(25*time.Millisecond, func(_ context.Context, _ time.Duration, change p2p.NetworkChange) {
 		mu.Lock()
 		received = append(received, change)
 		mu.Unlock()
@@ -143,7 +134,11 @@ func TestNotifyNetworkChangeParsingAndDebouncing(t *testing.T) {
 		case doneCh <- struct{}{}:
 		default:
 		}
-	}
+	})
+	t.Cleanup(func() {
+		netChanges.reset()
+		netChanges.configure(origDelay, origDispatch)
+	})
 
 	// Wi-Fi loss burst: down("lan") + duplicate topology coalesces to [down(lan), topology("")].
 	if err := NotifyNetworkChange("DOWN", " lan , lan ", true); err != nil {
@@ -202,6 +197,38 @@ func TestNotifyNetworkChangeParsingAndDebouncing(t *testing.T) {
 		t.Fatalf("unexpected flap coalesced batch: %+v", secondBatch)
 	}
 
+	// Symmetric coalescing: scoped Down clears queued scoped Up/Topology on same network,
+	// and Topology after global Down preserves global Down.
+	if err := NotifyNetworkChange("up", "lan", false); err != nil {
+		t.Fatalf("NotifyNetworkChange(scoped up): %v", err)
+	}
+	if err := NotifyNetworkChange("down", "lan", true); err != nil {
+		t.Fatalf("NotifyNetworkChange(scoped down): %v", err)
+	}
+	waitReceived(1)
+	mu.Lock()
+	thirdBatch := append([]p2p.NetworkChange(nil), received...)
+	received = nil
+	mu.Unlock()
+	if len(thirdBatch) != 1 || thirdBatch[0].Kind != p2p.NetworkChangeDown || !slices.Equal(thirdBatch[0].Networks, []string{"lan"}) || !thirdBatch[0].ResetConnections {
+		t.Fatalf("unexpected scoped up->down batch: %+v", thirdBatch)
+	}
+
+	if err := NotifyNetworkChange("down", "", false); err != nil {
+		t.Fatalf("NotifyNetworkChange(global down): %v", err)
+	}
+	if err := NotifyNetworkChange("topology", "", true); err != nil {
+		t.Fatalf("NotifyNetworkChange(topology after down): %v", err)
+	}
+	waitReceived(1)
+	mu.Lock()
+	fourthBatch := append([]p2p.NetworkChange(nil), received...)
+	received = nil
+	mu.Unlock()
+	if len(fourthBatch) != 1 || fourthBatch[0].Kind != p2p.NetworkChangeDown || len(fourthBatch[0].Networks) != 0 || !fourthBatch[0].ResetConnections {
+		t.Fatalf("unexpected global down+topology batch: %+v", fourthBatch)
+	}
+
 	// Reset cancels queued events before flush.
 	if err := NotifyNetworkChange("topology", "", true); err != nil {
 		t.Fatalf("NotifyNetworkChange(before reset): %v", err)
@@ -213,6 +240,55 @@ func TestNotifyNetworkChangeParsingAndDebouncing(t *testing.T) {
 	mu.Unlock()
 	if afterReset != 0 {
 		t.Fatalf("expected 0 events after reset, got %d", afterReset)
+	}
+}
+
+func TestCoalescerResetDuringInFlightFlushLeavesCleanState(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var count int
+	var mu sync.Mutex
+	c := newNetworkChangeCoalescer(10*time.Millisecond, time.Second, func(_ context.Context, _ time.Duration, _ p2p.NetworkChange) {
+		mu.Lock()
+		count++
+		n := count
+		mu.Unlock()
+		if n == 1 {
+			close(started)
+			<-release
+		}
+	})
+
+	c.enqueue(p2p.NetworkChange{Kind: p2p.NetworkChangeTopology, ResetConnections: true})
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for flush to start")
+	}
+
+	resetDone := make(chan struct{})
+	go func() {
+		c.reset()
+		close(resetDone)
+	}()
+
+	// Enqueue concurrently while flush is running and reset is waiting.
+	time.Sleep(15 * time.Millisecond)
+	c.enqueue(p2p.NetworkChange{Kind: p2p.NetworkChangeUp, ResetConnections: true})
+	close(release)
+
+	select {
+	case <-resetDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("reset did not finish after flush unblocked")
+	}
+
+	time.Sleep(40 * time.Millisecond)
+	mu.Lock()
+	got := count
+	mu.Unlock()
+	if got != 1 {
+		t.Fatalf("dispatch count after reset = %d, want 1 (no leaked follow-up batch)", got)
 	}
 }
 
@@ -239,8 +315,8 @@ func TestSocketBinderControlAndLoopbackExclusion(t *testing.T) {
 	binder := &fakeSocketBinder{}
 	SetSocketBinder(binder)
 
-	// Loopback addresses are never bound to a platform network.
-	for _, addr := range []string{"127.0.0.1:4243", "[::1]:4243", "localhost:4243"} {
+	// Loopback addresses (including bare bracketed IPv6) are never bound to a platform network.
+	for _, addr := range []string{"127.0.0.1:4243", "[::1]:4243", "[::1]", "::1", "localhost:4243"} {
 		if err := mobileSocketControl("tcp", addr, rawConn); err != nil {
 			t.Fatalf("loopback %s returned error: %v", addr, err)
 		}
@@ -274,11 +350,10 @@ func TestMobileNotifyNetworkChangeWhileRunning(t *testing.T) {
 		t.Fatalf("write config.json: %v", err)
 	}
 
-	origDelay := networkChangeDebounce
-	networkChangeDebounce = 15 * time.Millisecond
+	origDelay, origDispatch := netChanges.configure(15*time.Millisecond, nil)
 	t.Cleanup(func() {
 		Stop()
-		networkChangeDebounce = origDelay
+		netChanges.configure(origDelay, origDispatch)
 	})
 
 	if err := Start(makoHome, cache, "roam-phone"); err != nil {

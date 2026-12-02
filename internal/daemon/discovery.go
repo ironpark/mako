@@ -58,11 +58,12 @@ func (d *Daemon) discover(ctx context.Context) {
 	}
 	if cfg.Discovery.Tailscale {
 		backends = append(backends, &discovery.Tailscale{
-			Self:     d.peerID(),
-			Linked:   d.p2p.Connected,
-			Hosts:    cfg.Discovery.TailnetHosts,
-			Port:     config.DefaultP2PPort,
-			Interval: time.Minute,
+			Self:          d.peerID(),
+			Linked:        d.p2p.Connected,
+			Hosts:         cfg.Discovery.TailnetHosts,
+			Port:          config.DefaultP2PPort,
+			Interval:      time.Minute,
+			SocketControl: d.socketControl,
 		})
 	}
 	if len(backends) == 0 {
@@ -91,16 +92,38 @@ func (d *Daemon) discover(ctx context.Context) {
 	}
 }
 
+// mdnsAdvMinLifetime enforces a brief settle window between zeroconf.Register
+// and Server.Shutdown so grandcat/zeroconf's listener goroutines finish starting
+// before Shutdown calls WaitGroup.Wait.
+var mdnsAdvMinLifetime = 250 * time.Millisecond
+
 // runMDNSAdvertiser publishes the daemon's Bonjour record and re-registers it
 // whenever refresh fires (such as after an OS interface or LAN IP change) so
 // zeroconf binds the updated interface set.
 func runMDNSAdvertiser(ctx context.Context, refresh <-chan struct{}, advertise func() (func(), error), log *slog.Logger) {
-	var shutdown func()
-	register := func() {
-		if shutdown != nil {
-			shutdown()
-			shutdown = nil
+	var (
+		shutdown func()
+		regAt    time.Time
+	)
+	stopCurrent := func() {
+		if shutdown == nil {
+			return
 		}
+		if rem := mdnsAdvMinLifetime - time.Since(regAt); rem > 0 {
+			timer := time.NewTimer(rem)
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				// Wait briefly even on cancel only if called immediately after register
+				// to avoid racing zeroconf's initial WaitGroup.Add.
+			}
+			timer.Stop()
+		}
+		shutdown()
+		shutdown = nil
+	}
+	register := func() {
+		stopCurrent()
 		stop, err := advertise()
 		if err != nil {
 			if log != nil {
@@ -109,12 +132,19 @@ func runMDNSAdvertiser(ctx context.Context, refresh <-chan struct{}, advertise f
 			return
 		}
 		shutdown = stop
+		regAt = time.Now()
 	}
-	defer func() {
-		if shutdown != nil {
-			shutdown()
+	defer stopCurrent()
+
+	// Drain any stale refresh queued before the initial advertisement.
+	select {
+	case _, ok := <-refresh:
+		if !ok {
+			return
 		}
-	}()
+	default:
+	}
+
 	register()
 	for {
 		select {
@@ -172,6 +202,10 @@ func (d *Daemon) keepStatic(ctx context.Context, addr string) {
 	}
 	var id string // the peer's .b32.i2p ID, once known
 	for {
+		// Sample the wake channel BEFORE linking so a network-change signal
+		// that arrives while linkStatic is failing wakes the next attempt
+		// immediately instead of sleeping for relinkAfter.
+		wake := d.staticWakeCh()
 		current := d.currentStaticPeer(addr, id)
 		if id == "" || !d.p2p.Connected(id) {
 			got, err := d.linkStatic(ctx, current)
@@ -182,7 +216,6 @@ func (d *Daemon) keepStatic(ctx context.Context, addr string) {
 				id = got
 			}
 		}
-		wake := d.staticWakeCh()
 		timer := time.NewTimer(relinkAfter)
 		select {
 		case <-ctx.Done():

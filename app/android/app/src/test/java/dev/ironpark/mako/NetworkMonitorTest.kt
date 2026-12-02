@@ -1,62 +1,156 @@
 package dev.ironpark.mako
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class NetworkMonitorTest {
-    @Test fun initialNetworkAndInitialLinkPropertiesDoNotEmitSpuriousReset() {
+    @Test fun multiNetworkStartupSettlingEmitsNoSpuriousReset() {
         val tracker = NetworkTransitionTracker()
         val wifi = TrackedNetwork(id = 1L, transport = NetworkTransport.WIFI, validated = true)
+        val cell = TrackedNetwork(id = 2L, transport = NetworkTransport.CELLULAR, validated = true)
 
+        // Even when cellular arrives before Wi-Fi during initial callback replay,
+        // startup settling suppresses spurious connection resets.
+        assertTrue(tracker.onAvailable(cell).isEmpty())
         assertTrue(tracker.onAvailable(wifi).isEmpty())
         assertTrue(tracker.onLinkPropertiesChanged(1L, "wlan0|4:192.168.1.10/24").isEmpty())
-        // Identical link properties remain silent.
+        assertTrue(tracker.onLinkPropertiesChanged(2L, "rmnet0|4:10.1.2.3/32").isEmpty())
+
+        tracker.finishStartup()
+
+        // Identical link properties remain silent after startup settles.
         assertTrue(tracker.onLinkPropertiesChanged(1L, "wlan0|4:192.168.1.10/24").isEmpty())
     }
 
-    @Test fun dhcpOrSsidIpChangeEmitsTopologyReset() {
+    @Test fun offlineStartupSettlingEmitsUpWhenFirstNetworkConnects() {
         val tracker = NetworkTransitionTracker()
-        tracker.onAvailable(TrackedNetwork(id = 1L, transport = NetworkTransport.WIFI, validated = true))
-        tracker.onLinkPropertiesChanged(1L, "wlan0|4:192.168.1.10/24")
+        // Boot offline: 0 networks arrive before startup settles.
+        tracker.finishStartup()
 
-        val events = tracker.onLinkPropertiesChanged(1L, "wlan0|4:192.168.2.44/24")
+        // Two-step Android 11+ arrival: onAvailable placeholder followed by onCapabilitiesChanged.
+        assertTrue(
+            tracker.onAvailable(
+                TrackedNetwork(id = 1L, transport = NetworkTransport.OTHER, hasCapabilities = false)
+            ).isEmpty()
+        )
         assertEquals(
-            listOf(NetworkChangeDispatch("topology", "", true)),
-            events,
+            listOf(NetworkChangeDispatch("up", "", true)),
+            tracker.onCapabilitiesChanged(1L, NetworkTransport.WIFI, validated = true),
         )
     }
 
-    @Test fun wifiToCellularFailoverEmitsLanDownThenTopologyAndWifiReturnEmitsUp() {
+    @Test fun dhcpOrPreferredPrefixChangeEmitsTopologyAndSecondaryCellularChangeIsIgnored() {
         val tracker = NetworkTransitionTracker()
-        val wifi = TrackedNetwork(id = 10L, transport = NetworkTransport.WIFI, validated = true)
+        tracker.onAvailable(TrackedNetwork(id = 1L, transport = NetworkTransport.WIFI, validated = true))
+        tracker.onAvailable(TrackedNetwork(id = 2L, transport = NetworkTransport.CELLULAR, validated = true))
+        tracker.onLinkPropertiesChanged(1L, "wlan0|4:192.168.1.10/24,6:2001:db8:1:2::/64")
+        tracker.onLinkPropertiesChanged(2L, "rmnet0|6:2001:db8:9:9::/64")
+        tracker.finishStartup()
+
+        // Idle secondary cellular link renumbering must not reset preferred Wi-Fi sessions.
+        assertTrue(tracker.onLinkPropertiesChanged(2L, "rmnet0|6:2001:db8:9:a::/64").isEmpty())
+
+        // Preferred Wi-Fi DHCP or IPv6 /64 prefix change emits global topology reset.
+        assertEquals(
+            listOf(NetworkChangeDispatch("topology", "", true)),
+            tracker.onLinkPropertiesChanged(1L, "wlan0|4:192.168.2.44/24,6:2001:db8:1:2::/64"),
+        )
+    }
+
+    @Test fun ipv6Prefix64FormattingIgnoresPrivacyIidRotations() {
+        val addr1 = NetworkTransitionTracker.parseIp("2001:db8:abcd:1234:1111:2222:3333:4444")!!
+        val addr2 = NetworkTransitionTracker.parseIp("2001:db8:abcd:1234:aaaa:bbbb:cccc:dddd")!!
+        val otherPrefix = NetworkTransitionTracker.parseIp("2001:db8:abcd:5678::1")!!
+
+        val p1 = NetworkTransitionTracker.formatIPv6Prefix64(addr1.bytes)
+        val p2 = NetworkTransitionTracker.formatIPv6Prefix64(addr2.bytes)
+        val p3 = NetworkTransitionTracker.formatIPv6Prefix64(otherPrefix.bytes)
+        assertEquals("2001:db8:abcd:1234::/64", p1)
+        assertEquals(p1, p2)
+        assertFalse(p1 == p3)
+    }
+
+    @Test fun wifiToCellularFailoverAndUnvalidatedCaptivePortalWifiBehavior() {
+        val tracker = NetworkTransitionTracker()
         val cell = TrackedNetwork(id = 20L, transport = NetworkTransport.CELLULAR, validated = true)
+        tracker.onAvailable(cell)
+        tracker.finishStartup()
 
-        assertTrue(tracker.onAvailable(wifi).isEmpty())
-        // Secondary cellular coming online while validated Wi-Fi stays primary must not disrupt streams.
-        assertTrue(tracker.onAvailable(cell).isEmpty())
+        // Joining an unvalidated Wi-Fi (captive portal) while cellular is validated
+        // must only notify "lan" without resetting active cellular WAN streams.
+        assertEquals(
+            listOf(NetworkChangeDispatch("up", "lan", true)),
+            tracker.onAvailable(TrackedNetwork(id = 10L, transport = NetworkTransport.WIFI, validated = false)),
+        )
 
-        // Losing Wi-Fi while cellular stays up immediately fails over off "lan" and resets stale overlay sockets.
+        // Link renumbering on non-preferred Wi-Fi stays LAN-scoped.
+        assertTrue(tracker.onLinkPropertiesChanged(10L, "wlan0|4:192.168.1.10/24").isEmpty())
+        assertEquals(
+            listOf(NetworkChangeDispatch("topology", "lan", true)),
+            tracker.onLinkPropertiesChanged(10L, "wlan0|4:192.168.1.20/24"),
+        )
+
+        // Losing unvalidated Wi-Fi while cellular stays preferred only emits down("lan").
+        assertEquals(
+            listOf(NetworkChangeDispatch("down", "lan", true)),
+            tracker.onLost(10L),
+        )
+
+        // Joining validated Wi-Fi promotes preferred internet route and emits global up.
+        val validatedWifi = TrackedNetwork(id = 11L, transport = NetworkTransport.WIFI, validated = true)
+        assertEquals(
+            listOf(NetworkChangeDispatch("up", "", true)),
+            tracker.onAvailable(validatedWifi),
+        )
+
+        // Losing validated Wi-Fi while cellular remains emits down("lan") then global topology.
         assertEquals(
             listOf(
                 NetworkChangeDispatch("down", "lan", true),
                 NetworkChangeDispatch("topology", "", true),
             ),
-            tracker.onLost(10L),
+            tracker.onLost(11L),
         )
+    }
 
-        // Regaining Wi-Fi emits "up" so IVNP clears "lan" suppression and re-evaluates device-mesh.
+    @Test fun singleNetworkCaptivePortalValidationAndDozeUnblockEmitGlobalUp() {
+        val tracker = NetworkTransitionTracker()
+        tracker.onAvailable(TrackedNetwork(id = 1L, transport = NetworkTransport.WIFI, validated = false))
+        tracker.finishStartup()
+
+        // Single active network passing captive-portal validation emits global up.
         assertEquals(
             listOf(NetworkChangeDispatch("up", "", true)),
-            tracker.onAvailable(wifi),
+            tracker.onCapabilitiesChanged(1L, NetworkTransport.WIFI, validated = true),
+        )
+
+        // Blocking sole network (Doze/standby) emits global down; unblocking emits global up.
+        assertEquals(
+            listOf(NetworkChangeDispatch("down", "", true)),
+            tracker.onBlockedStatusChanged(1L, blocked = true),
+        )
+        assertEquals(
+            listOf(NetworkChangeDispatch("up", "", true)),
+            tracker.onBlockedStatusChanged(1L, blocked = false),
         )
     }
 
     @Test fun offlineAndReconnectEmitGlobalDownAndUp() {
         val tracker = NetworkTransitionTracker()
         val cell = TrackedNetwork(id = 20L, transport = NetworkTransport.CELLULAR, validated = true)
-        assertTrue(tracker.onAvailable(cell).isEmpty())
+        tracker.onAvailable(cell)
+        tracker.finishStartup()
 
         assertEquals(
             listOf(NetworkChangeDispatch("down", "", true)),
@@ -68,82 +162,117 @@ class NetworkMonitorTest {
         )
     }
 
-    @Test fun socketSelectionPinsLanToWifiFailsWanOverOnUnvalidatedWifiAndDefersOnVpn() {
+    @Test fun socketSelectionSupportsIPv4IPv6DualLanAddressFamilyAndVpnDeferral() {
         val tracker = NetworkTransitionTracker()
-        tracker.onAvailable(TrackedNetwork(id = 10L, transport = NetworkTransport.WIFI, validated = true))
-        tracker.onAvailable(TrackedNetwork(id = 20L, transport = NetworkTransport.CELLULAR, validated = true))
+        val ethSubnet = LanSubnet(NetworkTransitionTracker.parseIp("10.0.0.5")!!.bytes, 24, isV4 = true)
+        val wifiSubnet = LanSubnet(NetworkTransitionTracker.parseIp("192.168.1.10")!!.bytes, 24, isV4 = true)
+        val wifiUlaSubnet = LanSubnet(NetworkTransitionTracker.parseIp("fd12:3456:789a::1")!!.bytes, 64, isV4 = false)
 
-        // Concurrent validated Wi-Fi + cellular: both LAN and WAN prefer Wi-Fi; loopback/CGNAT stay system-default.
+        tracker.onAvailable(
+            TrackedNetwork(
+                id = 5L,
+                transport = NetworkTransport.ETHERNET,
+                validated = true,
+                hasIPv4 = true,
+                hasIPv6 = false,
+                lanSubnets = listOf(ethSubnet),
+            )
+        )
+        tracker.onAvailable(
+            TrackedNetwork(
+                id = 10L,
+                transport = NetworkTransport.WIFI,
+                validated = true,
+                hasIPv4 = true,
+                hasIPv6 = true,
+                lanSubnets = listOf(wifiSubnet, wifiUlaSubnet),
+            )
+        )
+        tracker.onAvailable(
+            TrackedNetwork(
+                id = 20L,
+                transport = NetworkTransport.CELLULAR,
+                validated = true,
+                hasIPv4 = false,
+                hasIPv6 = true,
+            )
+        )
+        tracker.finishStartup()
+
+        // Dual-LAN subnet matching routes each RFC1918/ULA peer to its owning LAN interface.
+        assertEquals(5L, tracker.selectNetworkForAddress("10.0.0.42:4243"))
         assertEquals(10L, tracker.selectNetworkForAddress("192.168.1.50:4243"))
-        assertEquals(10L, tracker.selectNetworkForAddress("10.0.0.5:4243"))
-        assertEquals(10L, tracker.selectNetworkForAddress("203.0.113.10:443"))
-        assertNull(tracker.selectNetworkForAddress("127.0.0.1:4243"))
-        assertNull(tracker.selectNetworkForAddress("100.80.1.5:4243"))
+        assertEquals(10L, tracker.selectNetworkForAddress("[::ffff:192.168.1.50]:4243"))
+        assertEquals(10L, tracker.selectNetworkForAddress("[fd12:3456:789a::99]:4243"))
 
-        // Wi-Fi loses validation (captive portal): topology triggers failover and WAN binds to validated cellular
-        // while local RFC1918 LAN probes stay pinned to Wi-Fi.
+        // Public IPv6 and NAT64 targets prefer validated Wi-Fi (Ethernet has no IPv6).
+        assertEquals(10L, tracker.selectNetworkForAddress("[2001:db8::1]:443"))
+        assertEquals(10L, tracker.selectNetworkForAddress("[64:ff9b::203.0.113.10]:443"))
+
+        // Special addresses always defer to Android default routing.
+        for (skip in listOf(
+            "127.0.0.1:4243",
+            "[::1]:4243",
+            "0.0.0.0:4243",
+            "[::]:4243",
+            "169.254.1.2:4243",
+            "[fe80::1%wlan0]:4243",
+            "224.0.0.251:5353",
+            "[ff02::fb]:5353",
+            "255.255.255.255:4243",
+            "100.80.1.5:4243",
+        )) {
+            assertNull("expected null binding for $skip", tracker.selectNetworkForAddress(skip))
+        }
+
+        // Wi-Fi loses validation: IPv6 WAN fails over to validated IPv6 cellular while
+        // IPv4 WAN stays on validated Ethernet and Wi-Fi LAN stays pinned to Wi-Fi.
+        assertTrue(tracker.onCapabilitiesChanged(10L, NetworkTransport.WIFI, validated = false).isEmpty())
+        assertEquals(20L, tracker.selectNetworkForAddress("[2001:db8::1]:443"))
+        assertEquals(5L, tracker.selectNetworkForAddress("203.0.113.10:443"))
+        assertEquals(10L, tracker.selectNetworkForAddress("192.168.1.50:4243"))
+
+        // Active VPN (full or split-tunnel) defers all socket binding to Android's VPN policy.
         assertEquals(
             listOf(NetworkChangeDispatch("topology", "", true)),
-            tracker.onCapabilitiesChanged(10L, NetworkTransport.WIFI, validated = false),
+            tracker.onAvailable(TrackedNetwork(id = 30L, transport = NetworkTransport.VPN, validated = true)),
         )
-        assertEquals(10L, tracker.selectNetworkForAddress("192.168.1.50:4243"))
-        assertEquals(20L, tracker.selectNetworkForAddress("203.0.113.10:443"))
-
-        // Active VPN defers all socket binding to Android's VPN routing table.
-        tracker.onAvailable(TrackedNetwork(id = 30L, transport = NetworkTransport.VPN, validated = true))
         assertNull(tracker.selectNetworkForAddress("192.168.1.50:4243"))
+        assertNull(tracker.selectNetworkForAddress("[2001:db8::1]:443"))
         assertNull(tracker.selectNetworkForAddress("203.0.113.10:443"))
     }
 
-    @Test fun debouncerCoalescesBurstsPreservesWifiFailoverAndCancelsCleanly() {
-        var scheduled: Runnable? = null
-        var scheduleCalls = 0
-        var cancelCalls = 0
-        val flushed = mutableListOf<List<NetworkChangeDispatch>>()
-
-        val debouncer = NetworkChangeDebouncer(
-            delayMs = 250L,
-            schedule = { _, task ->
-                scheduleCalls++
-                scheduled = task
-                { cancelCalls++ }
-            },
-            onFlush = { flushed.add(it) },
+    @Test fun eventForwarderPreservesStrictFifoOrder() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val received = CopyOnWriteArrayList<NetworkChangeDispatch>()
+        val expected = listOf(
+            NetworkChangeDispatch("down", "lan", true),
+            NetworkChangeDispatch("topology", "", true),
+            NetworkChangeDispatch("up", "", true),
         )
+        val latch = CountDownLatch(expected.size)
+        val forwarder = NetworkEventForwarder(scope) { ev ->
+            received.add(ev)
+            latch.countDown()
+        }
+        try {
+            forwarder.submit(expected)
+            assertTrue(latch.await(2, TimeUnit.SECONDS))
+            assertEquals(expected, received.toList())
+        } finally {
+            forwarder.close()
+            scope.cancel()
+        }
+    }
 
-        // Wi-Fi loss burst + duplicate topology notification coalesces to [down(lan), topology("")].
-        debouncer.submit(
-            listOf(
-                NetworkChangeDispatch("down", "lan", true),
-                NetworkChangeDispatch("topology", "", false),
-            )
-        )
-        debouncer.submit(listOf(NetworkChangeDispatch("topology", "", true)))
-        assertEquals(2, scheduleCalls)
-        assertEquals(1, cancelCalls)
-        assertTrue(flushed.isEmpty())
+    @Test fun parseIpHandlesEdgeCases() {
+        val mapped = NetworkTransitionTracker.parseIp("::ffff:192.168.1.1")
+        assertNotNull(mapped)
+        assertTrue(mapped!!.isV4)
+        assertTrue(mapped.isPrivateLan())
 
-        scheduled!!.run()
-        assertEquals(1, flushed.size)
-        assertEquals(
-            listOf(
-                NetworkChangeDispatch("down", "lan", true),
-                NetworkChangeDispatch("topology", "", true),
-            ),
-            flushed[0],
-        )
-
-        // Rapid Wi-Fi flap (down lan -> up all) collapses to single global up.
-        debouncer.submit(listOf(NetworkChangeDispatch("down", "lan", true)))
-        debouncer.submit(listOf(NetworkChangeDispatch("up", "", false)))
-        scheduled.run()
-        assertEquals(2, flushed.size)
-        assertEquals(listOf(NetworkChangeDispatch("up", "", true)), flushed[1])
-
-        // Cancelled debouncer drops pending dispatches.
-        debouncer.submit(listOf(NetworkChangeDispatch("topology", "", true)))
-        debouncer.cancel()
-        scheduled.run()
-        assertEquals(2, flushed.size)
+        assertNull(NetworkTransitionTracker.parseIp("not-an-ip"))
+        assertNull(NetworkTransitionTracker.parseIp("1::2::3"))
+        assertNull(NetworkTransitionTracker.parseIp("256.0.0.1"))
     }
 }

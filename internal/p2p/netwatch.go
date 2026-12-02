@@ -18,6 +18,7 @@ type debouncedTrigger struct {
 	mu      sync.Mutex
 	cond    *sync.Cond
 	timer   *time.Timer
+	gen     uint64
 	running bool
 	pending bool
 	stopped bool
@@ -42,16 +43,25 @@ func (d *debouncedTrigger) Trigger() {
 		d.pending = true
 		return
 	}
-	if d.timer != nil {
-		d.timer.Reset(d.delay)
-		return
-	}
-	d.timer = time.AfterFunc(d.delay, d.fire)
+	d.armLocked()
 }
 
-func (d *debouncedTrigger) fire() {
+// armLocked replaces any armed debounce timer with a new generation-tagged
+// AfterFunc timer so an already-fired callback goroutine can never steal a
+// newly scheduled trigger or leave an orphaned timer behind.
+func (d *debouncedTrigger) armLocked() {
+	if d.timer != nil {
+		d.timer.Stop()
+		d.timer = nil
+	}
+	d.gen++
+	gen := d.gen
+	d.timer = time.AfterFunc(d.delay, func() { d.fire(gen) })
+}
+
+func (d *debouncedTrigger) fire(gen uint64) {
 	d.mu.Lock()
-	if d.stopped || d.running {
+	if d.stopped || d.running || gen != d.gen {
 		d.mu.Unlock()
 		return
 	}
@@ -59,20 +69,18 @@ func (d *debouncedTrigger) fire() {
 	d.running = true
 	d.mu.Unlock()
 
-	d.fn()
-
-	d.mu.Lock()
-	d.running = false
-	if d.stopped {
+	defer func() {
+		d.mu.Lock()
+		d.running = false
+		if !d.stopped && d.pending {
+			d.pending = false
+			d.armLocked()
+		}
 		d.cond.Broadcast()
 		d.mu.Unlock()
-		return
-	}
-	if d.pending {
-		d.pending = false
-		d.timer = time.AfterFunc(d.delay, d.fire)
-	}
-	d.mu.Unlock()
+	}()
+
+	d.fn()
 }
 
 func (d *debouncedTrigger) Stop() {
@@ -80,6 +88,7 @@ func (d *debouncedTrigger) Stop() {
 	if !d.stopped {
 		d.stopped = true
 		d.pending = false
+		d.gen++
 		if d.timer != nil {
 			d.timer.Stop()
 			d.timer = nil

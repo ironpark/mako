@@ -15,10 +15,18 @@ import (
 )
 
 func TestRunMDNSAdvertiserRefreshesAndShutsDown(t *testing.T) {
+	origMin := mdnsAdvMinLifetime
+	mdnsAdvMinLifetime = 10 * time.Millisecond
+	t.Cleanup(func() { mdnsAdvMinLifetime = origMin })
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	refresh := make(chan struct{}, 1)
+	// Pre-buffer a stale refresh token before runMDNSAdvertiser starts; it must be
+	// drained instead of immediately tearing down the initial advertisement.
+	refresh <- struct{}{}
+
 	var (
 		starts    atomic.Int32
 		shutdowns atomic.Int32
@@ -159,5 +167,35 @@ func TestDaemonNotifyNetworkChangeAndSocketControl(t *testing.T) {
 	d.mu.Unlock()
 	if !next.IsZero() {
 		t.Fatalf("expected peer relink backoff to be cleared, got %v", next)
+	}
+
+	// A non-LAN scoped network change clears relink backoff without restarting mDNS.
+	d.mu.Lock()
+	d.linking["peer-backoff"] = &linkTry{fails: 2, next: time.Now().Add(time.Minute)}
+	d.mu.Unlock()
+	if err := d.NotifyNetworkChange(ctx, p2p.NetworkChange{
+		Kind:     p2p.NetworkChangeTopology,
+		Networks: []string{"ivnp_net"},
+	}); err != nil {
+		t.Fatalf("Daemon.NotifyNetworkChange(non-lan topology): %v", err)
+	}
+	select {
+	case <-d.mdnsAdvRefresh:
+		t.Fatal("did not expect mdnsAdvRefresh for non-LAN network change")
+	default:
+	}
+
+	// A cancelled context must not trigger mDNS refresh or relink wakeups.
+	canceledCtx, cancelReq := context.WithCancel(context.Background())
+	cancelReq()
+	wakeCanceled := d.staticWakeCh()
+	_ = d.NotifyNetworkChange(canceledCtx, p2p.NetworkChange{
+		Kind:             p2p.NetworkChangeUp,
+		ResetConnections: true,
+	})
+	select {
+	case <-wakeCanceled:
+		t.Fatal("did not expect staticWakeCh close on cancelled NotifyNetworkChange")
+	default:
 	}
 }
