@@ -1,0 +1,386 @@
+package gui
+
+import (
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/platform"
+	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/widget"
+
+	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/wire/protocol"
+)
+
+// isShellTarget reports whether target launches a plain shell rather than an
+// AI agent.
+func isShellTarget(target string) bool {
+	agent, _ := agentspec.SplitTarget(target)
+	return agent == "shell"
+}
+
+// sessionAgentTargets removes plain shell targets from the choices offered
+// when creating a new agent session.
+func sessionAgentTargets(targets []string) []string {
+	out := make([]string, 0, len(targets))
+	for _, t := range targets {
+		if !isShellTarget(t) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// A new session starts in a tab of its own, as a conversation does in a
+// chat app: the tab asks what to work on, over a box like a session's
+// composer, whose bar picks the folder, the node, the agent, a team and a
+// worktree. What is typed in it is the agent's first prompt, given as it
+// starts; the session then takes the tab's place. Each New session opens
+// another such tab, with what it picks of its own; none is written down
+// with the workspace.
+
+// launchPrefix begins a new session's tab's ID, a number after it.
+const launchPrefix = "new\x00"
+
+// isLaunchTab reports whether a tab is a new session's.
+func isLaunchTab(id string) bool { return strings.HasPrefix(id, launchPrefix) }
+
+// launchState is what a new session's tab picks, and why the session it
+// started did not start. UI goroutine.
+type launchState struct {
+	Form     *ggui.StateValue[newSession]
+	Err      *ggui.StateValue[string]
+	Starting *ggui.StateValue[bool]
+}
+
+// launchOf is the state of new session's tab id, made for one it has none
+// of yet.
+func (m *model) launchOf(id string) *launchState {
+	l := m.launches[id]
+	if l == nil {
+		l = &launchState{Form: ggui.State(newSession{}), Err: ggui.State(""), Starting: ggui.State(false)}
+		m.launches[id] = l
+	}
+	return l
+}
+
+// newLaunch opens a new session's tab for f, in the current pane, and
+// shows it.
+func (m *model) newLaunch(f newSession) (string, *launchState) {
+	m.launchSeq++
+	id := launchPrefix + strconv.Itoa(m.launchSeq)
+	l := m.launchOf(id)
+	l.Form.Set(f)
+	m.showTab(id)
+	return id, l
+}
+
+// launchShown is the state of the new session's tab shown, nil when the
+// tab shown is not one.
+func (m *model) launchShown() *launchState {
+	if id := ggui.Peek(m.Selected); isLaunchTab(id) {
+		return m.launchOf(id)
+	}
+	return nil
+}
+
+// launchTabFace is a new session's tab in a pane's bar.
+func launchTabFace(m *model, id string, selected, focused bool) ggui.Widget {
+	fg := pick(selected, skin.Fg, skin.Muted)
+	return ui.EditorTab(T("New session"), func() { m.showTab(id) }).
+		Icon(icon("plus").Size(14).Color(fg)).
+		MaxLabelWidth(168).Selected(selected).Current(focused).
+		OnClose(func() { m.closeLaunch(id) }).CloseName(T("Close New session"))
+}
+
+// setAgent picks the new session's agent. Agents picked to compare with
+// another go with it: a race of the new one is picked again.
+func (l *launchState) setAgent(target string) {
+	l.Form.Update(func(f newSession) newSession {
+		if f.Agent != target {
+			f.Agent, f.RaceTargets = target, nil
+		}
+		return f
+	})
+}
+
+// closeLaunch closes new session's tab id, forgetting what it held.
+func (m *model) closeLaunch(id string) {
+	m.closeTab(id)
+	delete(m.launches, id)
+}
+
+// launchView is what new session's tab id shows: a greeting, and under it
+// the box that starts the session.
+func launchView(m *model, id string) ggui.Widget {
+	l := m.launchOf(id)
+	greeting := widget.Center(widget.Column(
+		ggui.Reactive(func() ggui.Widget {
+			return launchAvatar(m, l.Form.Get().Agent)
+		}),
+		widget.Text(T("What should we work on?")).Size(22).Weight(ggui.WeightMedium),
+		ggui.Reactive(func() ggui.Widget {
+			f := l.Form.Get()
+			where := prettyPath(f.Project)
+			if where == "" {
+				where = T("The node's home folder")
+			}
+			return muted(widget.Text(nodeName(m.Nodes.Get(), f.NodeID) + " · " + where).Size(12.5).NoWrap().Ellipsis())
+		}),
+	).Gap(12).Align(widget.AlignCenter))
+	return widget.Column(widget.Expanded(greeting), launchBox(m, id, l)).Stretch()
+}
+
+// launchBox is the box a new session starts from: where it runs over the
+// prompt, and the agent and the button that starts it under it.
+func launchBox(m *model, id string, l *launchState) ggui.Widget {
+	start := func() { m.submitLaunch(id) }
+	prompt := l.Form.Field(func(f *newSession) *string { return &f.Prompt })
+	agent := ggui.Bind(l.Form.Field(func(f *newSession) *string { return &f.Agent }).Get, l.setAgent)
+	worktree := l.Form.Field(func(f *newSession) *bool { return &f.Worktree })
+	branch := l.Form.Field(func(f *newSession) *string { return &f.Branch })
+	where := ggui.Derived(func() launchWhere {
+		f := l.Form.Get()
+		return launchWhere{f.NodeID, f.Project, f.Agent, f.Team}
+	}).WithEqual(func(a, b launchWhere) bool { return a == b })
+	shell := ggui.Map(where, func(w launchWhere) bool { return w.Agent == "shell" })
+	field := ggui.View(shell, func(sh bool) ggui.Widget { return composerField(launchField(prompt, sh, start)) })
+	targets := ggui.Derived(func() []string {
+		return sessionAgentTargets(nodeTargets(m.Nodes.Get(), where.Get().NodeID, m.Agents.Get()))
+	}).WithEqual(slices.Equal)
+	// The agents picked to compare with, followed apart from the prompt.
+	picked := ggui.Derived(func() []string { return l.Form.Get().RaceTargets }).WithEqual(slices.Equal)
+	comparing := ggui.Map(picked, func(t []string) bool { return len(t) > 0 })
+	// The accounts' quotas are read as the tab opens, and again once the
+	// window connects, so the warning below needs no visit to Account usage.
+	connected := ggui.Map(m.Conn, func(c connState) bool { return c.OK })
+	ggui.Effect(func() ggui.Cleanup {
+		if connected.Get() {
+			m.loadAccountUsage(false)
+		}
+		return nil
+	})
+	agents := borderless(ui.Select(agent).BindOptions(targets).Format(targetLabel).Name(T("Agent")))
+	gitToggle := ui.Tooltip(ui.ButtonWith(ggui.View(worktree, func(on bool) ggui.Widget {
+		return widget.Row(icon("git-branch").Size(14).Color(pick(on, skin.AccentBright, skin.Muted)),
+			widget.Text(T("Worktree")).Size(12.5).Color(pick(on, skin.Fg, skin.Muted)).NoWrap()).Gap(5).Align(widget.AlignCenter)
+	}), func() { worktree.Set(!ggui.Peek(worktree)) }).Ghost().Pad(4, 8).Radius(8).Name(T("Work in a new worktree")),
+		T("A worktree of the folder's repository, beside it, on a new branch: agents in one repository then keep out of each other's files."))
+	top := widget.Row(folderMenu(m, l, where), nodeMenu(m, l, where), widget.Spacer(), gitToggle).Gap(4).Align(widget.AlignCenter)
+	// A race names each agent's branch itself, so it asks for none.
+	branchRow := ggui.If(comparing, func() ggui.Widget {
+		return widget.Box(muted(widget.Text(T("Each compared agent works in a new worktree, on a branch of its own named after it.")).Size(12))).Pad(0, 6)
+	}).ElseIf(worktree, func() ggui.Widget {
+		return widget.Box(ui.TextField(branch).Placeholder(T("Branch, such as agent/fix-login. Empty names one after the repository")).Name(T("Branch")).
+			OnSubmit(func(string) { start() })).Pad(0, 4)
+	})
+	hasErr := ggui.Map(l.Err, func(s string) bool { return s != "" })
+	errLine := reveal(hasErr, func() ggui.Widget {
+		return widget.Box(widget.TextOf(l.Err).Size(12).Color(skin.DotDown)).Pad(0, 6)
+	})
+	// It reads what the tab picks, not its prompt, so typing does not
+	// rebuild it.
+	quotaWarn := ggui.Reactive(func() ggui.Widget {
+		agent := where.Get().Agent
+		high, fallback := suggestFallbackAgent(m.AccountUsage.Data.Get(), agent, targets.Get(), m.Minute.Get())
+		if !high {
+			return widget.Box()
+		}
+		items := []ggui.Widget{
+			icon("shield-alert").Size(13).Color(skin.DotWaiting),
+			widget.Expanded(widget.Text(Tf("%s is nearing its quota limit.", targetLabel(agent))).Size(12).Color(skin.DotWaiting)),
+		}
+		if fallback != "" {
+			items = append(items, ui.Button(Tf("Switch to %s", targetLabel(fallback)), func() {
+				l.setAgent(fallback)
+			}).Ghost().Pad(2, 8).Radius(6))
+		}
+		return widget.Box(widget.Row(items...).Gap(6).Align(widget.AlignCenter)).Pad(2, 6)
+	})
+	content := widget.Column(
+		top,
+		field,
+		branchRow,
+		quotaWarn,
+		widget.Row(agents, launchCompareMenu(m, l, where, targets, picked), launchTeamMenu(m, l, where, comparing), widget.Spacer(),
+			roundButton("arrow-up", T("Start session"), start, l.Starting)).Gap(6).Align(widget.AlignCenter),
+		errLine,
+	).Gap(6).Stretch()
+	box := widget.Box(content).Fill(skin.Surface1).Border(1, skin.Border).Radius(composerRadius).Pad(8, 12, 8, 12)
+	return &lane{child: widget.Box(box).Pad(10, 0, 18, 0)}
+}
+
+// launchWhere is what a new session's tab picks besides its prompt: the
+// menus are built again only when it changes, not as the prompt is typed.
+type launchWhere struct{ NodeID, Project, Agent, Team string }
+
+// folderMenu picks where the new session works: a folder its node ran
+// sessions in lately, or one browsed to.
+func folderMenu(m *model, l *launchState, where ggui.Readable[launchWhere]) ggui.Widget {
+	return ggui.View(where, func(f launchWhere) ggui.Widget {
+		name := path.Base(strings.ReplaceAll(f.Project, `\`, "/"))
+		if f.Project == "" || name == "." || name == "/" {
+			name = T("Home folder")
+		}
+		var items []ggui.Widget
+		for _, dir := range m.recentFolders(f.NodeID, 8) {
+			items = append(items, ui.MenuItem(checked(prettyPath(dir), dir == f.Project), func() { l.setProject(dir) }))
+		}
+		if len(items) > 0 {
+			items = append(items, ui.MenuSeparator())
+		}
+		items = append(items, ui.MenuItem(T("Browse…"), func() { m.browseLaunchFolder(l) }))
+		return dropMenu("folder", name, false, 320, T("Working directory"), items...)
+	})
+}
+
+// nodeMenu picks the environment (local machine, mesh node, or remote SSH host)
+// where the new session runs, and offers quick access to adding an SSH host.
+func nodeMenu(m *model, l *launchState, where ggui.Readable[launchWhere]) ggui.Widget {
+	ids := reachableNodeIDs(m)
+	return ggui.Reactive(func() ggui.Widget {
+		ids, f, nodes, sshHosts := ids.Get(), where.Get(), m.Nodes.Get(), m.SSHHosts.Get()
+		selectNode := func(id string) {
+			l.Form.Update(func(f newSession) newSession {
+				if f.NodeID != id {
+					// Agents picked to compare with are of the node left.
+					f.NodeID, f.Project, f.RaceTargets = id, m.launchProject(id), nil
+					if isShellTarget(f.Agent) {
+						f.Agent = m.defaultSessionAgent(id)
+					}
+				}
+				return f
+			})
+		}
+
+		items := make([]ggui.Widget, 0, len(ids)+len(sshHosts)+3)
+		shown := map[string]bool{}
+		for _, id := range ids {
+			nodeID := id
+			shown[nodeID] = true
+			label := nodeName(nodes, nodeID)
+			if n, ok := nodeIn(nodes, nodeID); ok && n.GetSource() == "self" {
+				label = Tf("%s (Local)", label)
+			} else if n, ok := nodeIn(nodes, nodeID); ok && n.GetSource() == "ssh" {
+				label = Tf("%s (SSH)", label)
+			}
+			items = append(items, ui.MenuItem(checked(label, nodeID == f.NodeID), func() { selectNode(nodeID) }))
+		}
+		// Also list offline or disabled SSH hosts so users can connect them right from the environment picker.
+		for _, h := range sshHosts {
+			host := h
+			nodeID := host.NodeID()
+			if shown[nodeID] {
+				continue
+			}
+			status := T("offline")
+			if host.Disabled {
+				status = T("disconnected")
+			} else if n, ok := nodeIn(nodes, nodeID); ok && n.GetLink() == protocol.LinkLinking {
+				status = T("connecting…")
+			}
+			label := Tf("%s (SSH · %s)", host.DisplayName(), status)
+			items = append(items, ui.MenuItem(label, func() {
+				if host.Disabled {
+					m.setSSHHostDisabled(host.ID, false)
+				} else if n, ok := nodeIn(nodes, nodeID); ok {
+					m.relink(n)
+				}
+			}))
+		}
+		if len(items) > 0 {
+			items = append(items, ui.MenuSeparator())
+		}
+		items = append(items,
+			ui.MenuItem(T("Add SSH host…"), func() {
+				m.openAddSSHHost(func(nodeID string) {
+					// Pre-select the newly added SSH host once it comes online or in the picker.
+					if n, ok := nodeIn(ggui.Peek(m.Nodes), nodeID); ok && reachable(n) {
+						selectNode(nodeID)
+					}
+				})
+			}).Icon(icon("plus").Size(14).Color(skin.Muted)),
+			ui.MenuItem(T("Manage SSH hosts…"), func() { m.openSettings("nodes") }).Icon(icon("server").Size(14).Color(skin.Muted)),
+		)
+
+		glyph := "monitor"
+		curLabel := nodeName(nodes, f.NodeID)
+		if n, ok := nodeIn(nodes, f.NodeID); ok {
+			switch n.GetSource() {
+			case "self":
+				glyph = "laptop"
+				if len(ids) < 2 && len(sshHosts) == 0 {
+					curLabel = T("Local")
+				}
+			case "ssh":
+				glyph = "server"
+			}
+		} else if curLabel == "" {
+			glyph = "laptop"
+			curLabel = T("Local")
+		}
+		return dropMenu(glyph, curLabel, false, 260, T("Environment"), items...)
+	})
+}
+
+// setProject sets the new session's folder; "" leaves it.
+func (l *launchState) setProject(dir string) {
+	if dir != "" {
+		l.Form.Update(func(f newSession) newSession { f.Project = dir; return f })
+	}
+}
+
+// browseLaunchFolder picks the folder of l's session: in this machine's
+// own dialog for its folders, and through the daemons for another node's.
+func (m *model) browseLaunchFolder(l *launchState) {
+	f := ggui.Peek(l.Form)
+	if f.NodeID != ggui.Peek(m.Conn).Self.GetId() {
+		m.pickFolder(l)
+		return
+	}
+	browseInto(l.setProject, func(d platform.Dialogs) (string, error) {
+		return d.PickFolder(platform.FileDialog{Title: T("Working directory"), Directory: f.Project})
+	})
+}
+
+// launchField is the new session's first prompt, which Enter starts it
+// with: an agent's, or a command a shell gets typed at its prompt.
+func launchField(prompt ggui.Binding[string], shell bool, start func()) *ui.TextFieldWidget {
+	hint := T("Ask the agent anything. Enter starts the session, Shift+Enter adds a line")
+	if shell {
+		hint = T("A command for the shell, typed at its prompt. Enter starts it")
+	}
+	return ui.TextField(prompt).Lines(2).Placeholder(hint).Name(T("First prompt")).
+		OnKey(func(ev ggui.KeyEvent) bool {
+			if (ev.Key == ggui.KeyEnter || ev.Key == ggui.KeyNumpadEnter) && !ev.Mods.Shift && !ev.Mods.Alt {
+				start()
+				return true
+			}
+			return false
+		})
+}
+
+// launchTeamMenu picks a team for the new session's agent to lead, started
+// with it; nothing without a team to pick, or while agents are compared,
+// as a race's agents lead none.
+func launchTeamMenu(m *model, l *launchState, where ggui.Readable[launchWhere], comparing ggui.Readable[bool]) ggui.Widget {
+	return ggui.Reactive(func() ggui.Widget {
+		teams, f := startable(m.Prefs.Get().Teams), where.Get()
+		if len(teams) == 0 || f.Agent == "shell" || comparing.Get() {
+			return widget.Box()
+		}
+		set := func(team string) func() {
+			return func() { l.Form.Update(func(f newSession) newSession { f.Team = team; return f }) }
+		}
+		_, on := m.teamNamed(f.Team)
+		items := []ggui.Widget{ui.MenuItem(checked(T("No team"), !on), set(""))}
+		for _, t := range teams {
+			items = append(items, ui.MenuItem(checked(Tf("%s · %d agents", t.Name, len(t.Members)), t.Name == f.Team), set(t.Name)))
+		}
+		return dropMenu("users", pick(on, f.Team, T("No team")), on, 260, T("Team"), append(items, editTeamsItems(m)...)...)
+	})
+}

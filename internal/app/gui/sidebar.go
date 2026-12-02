@@ -1,0 +1,222 @@
+package gui
+
+import (
+	"cmp"
+	"fmt"
+	"image/color"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/widget"
+
+	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/sys/pathscope"
+	"github.com/ironpark/mako/internal/wire/protocol"
+)
+
+// projectLabels names the project sections whose folders share a name by
+// as much of their paths as tells them apart, "work/api" and "oss/api", or
+// where the paths are the same, on hosts of their own, by their hosts. The
+// rest go by their names, and are left out.
+func projectLabels(groups []sessionGroup, nodes []*protocol.Node) map[string]string {
+	byName := map[string][]sessionGroup{}
+	for _, g := range groups {
+		if g.Project != "" && g.Name == "" {
+			byName[projectName(g.Project)] = append(byName[projectName(g.Project)], g)
+		}
+	}
+	out := map[string]string{}
+	for name, same := range byName {
+		if len(same) < 2 {
+			continue
+		}
+		depth := 2
+		for ; depth <= 4; depth++ {
+			labels := map[string]bool{}
+			for _, g := range same {
+				labels[tail(g.Project, depth)] = true
+			}
+			if len(labels) == len(same) {
+				break
+			}
+		}
+		for _, g := range same {
+			if depth <= 4 {
+				out[g.Key] = tail(g.Project, depth)
+			} else {
+				out[g.Key] = name + " · " + nodeName(nodes, g.NodeID)
+			}
+		}
+	}
+	return out
+}
+
+// tail is the last n elements of path, slash-separated.
+func tail(path string, n int) string {
+	parts := strings.FieldsFunc(filepath.ToSlash(path), func(r rune) bool { return r == '/' })
+	if len(parts) > n {
+		parts = parts[len(parts)-n:]
+	}
+	return strings.Join(parts, "/")
+}
+
+// ownerMenu is what an owner's heading offers: ending the sessions in its
+// folders, or taking the folders off the sidebar, their sessions ended
+// too, as they would bring the folders back. Either names the sessions it
+// ends and asks first.
+func ownerMenu(m *model, o ownerSection, name string) []ggui.Widget {
+	var ids []string
+	var roots []fileRoot
+	for _, g := range o.Groups {
+		roots = append(roots, g.Roots...)
+		for _, s := range g.Sessions {
+			ids = append(ids, s.GetId())
+		}
+	}
+	remove := func() {
+		m.forgetProjects(roots)
+		// A poll before the sessions are gone keeps their folders again.
+		m.killAll(ids, func() { m.forgetProjects(roots) })
+	}
+	items := []ggui.Widget{ui.MenuItem(T("Remove from sidebar"), func() {
+		if len(ids) == 0 {
+			remove()
+			return
+		}
+		m.askConfirm(confirmation{
+			Title:  Tf("Remove %s from the sidebar?", name),
+			Body:   T("Its folders leave the sidebar, and these sessions end, their output lost:") + "\n" + sessionList(m, ids),
+			Action: T("Remove"), Run: remove,
+		})
+	})}
+	if len(ids) > 0 {
+		items = append(items, ui.MenuItem(T("End all sessions…"), func() {
+			m.askConfirm(confirmation{
+				Title:  Tf("End %d sessions of %s?", len(ids), name),
+				Body:   T("These sessions end, their output lost:") + "\n" + sessionList(m, ids),
+				Action: T("End sessions"), Run: func() { m.killAll(ids, nil) },
+			})
+		}))
+	}
+	return items
+}
+
+// sessionList names sessions a line each, by title and where they run,
+// as many as a dialog has room for.
+func sessionList(m *model, ids []string) string {
+	const most = 12
+	nodes, titles := ggui.Peek(m.Nodes), ggui.Peek(m.Titles)
+	var lines []string
+	for _, id := range ids[:min(len(ids), most)] {
+		s, ok := m.session(id)
+		if !ok {
+			continue
+		}
+		lines = append(lines, "• "+sessionTitle(s, titles[id])+" — "+nodeName(nodes, s.GetNodeId())+" · "+projectName(s.GetProject()))
+	}
+	if len(ids) > most {
+		lines = append(lines, Tf("and %d more", len(ids)-most))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// pinned reports whether the sidebar lists a session first.
+func (m *model) pinned(id string) bool { return slices.Contains(ggui.Peek(m.Spaces).Pinned, id) }
+
+// togglePin pins a session to the top of the sidebar, or unpins it.
+func (m *model) togglePin(id string) {
+	m.Spaces.Update(func(l spaceList) spaceList { l.Pinned = toggled(l.Pinned, id); return l })
+}
+
+// toggled is list with v taken out, or put at its end when it is not in
+// it: a copy, so the list a setting held stays as it was.
+func toggled[T comparable](list []T, v T) []T {
+	if slices.Contains(list, v) {
+		return slices.DeleteFunc(slices.Clone(list), func(o T) bool { return o == v })
+	}
+	return append(slices.Clone(list), v)
+}
+
+// sectionDrop starts a session dropped on a section's heading again
+// there: its agent in that folder, or on that host in the session's own.
+func sectionDrop(m *model, w ggui.Widget, nodeID, project string) ggui.Widget {
+	over := ggui.State(false)
+	marked := ggui.View(over, func(o bool) ggui.Widget {
+		if o {
+			return widget.Box(w).Border(1, skin.AccentBright).Radius(7)
+		}
+		return widget.Box(w).Border(1, color.Transparent).Radius(7)
+	})
+	return widget.DropZone(marked, func(d widget.Dropped[tabDrag]) {
+		over.Set(false)
+		m.endDrag()
+		s, ok := m.session(d.Value.ID)
+		if !ok {
+			return
+		}
+		dir := project
+		if dir == "" {
+			dir = s.GetProject()
+		}
+		if s.GetNodeId() == nodeID && s.GetProject() == dir {
+			return // where it already is
+		}
+		m.launch(agentspec.Target(s.GetAgent(), s.GetProfile()), nodeID, dir)
+	}).Accept(func(d tabDrag) bool { return d.ID != "" }).OnHover(over.Set)
+}
+
+// ownerName splits an owner as the daemon gives it, host/name, into the
+// name and the host serving it; a local remote's owner has no host.
+func ownerName(owner string) (name, host string) {
+	if i := strings.LastIndex(owner, "/"); i >= 0 {
+		return owner[i+1:], owner[:i]
+	}
+	return owner, ""
+}
+
+// ownerGlyph is an owner's heading's icon: GitHub's mark for an owner on
+// GitHub, git's for one anywhere else.
+func ownerGlyph(host string) string {
+	if host == "github.com" {
+		return "github"
+	}
+	return "lang-git"
+}
+
+// kindBadges counts a folded group's sessions by kind, a badge for each
+// with the kind's icon: shells first, then agents as they first appear.
+func kindBadges(sessions []*protocol.SessionInfo) ggui.Widget {
+	var kinds []string
+	count := map[string]int{}
+	for _, s := range sessions {
+		k := s.GetAgent()
+		if agentIcon(k) == agentIcon("shell") {
+			k = "shell"
+		}
+		if count[k] == 0 {
+			kinds = append(kinds, k)
+		}
+		count[k]++
+	}
+	slices.SortStableFunc(kinds, func(a, b string) int { return cmp.Compare(pick(a == "shell", 0, 1), pick(b == "shell", 0, 1)) })
+	badges := make([]ggui.Widget, len(kinds))
+	for i, k := range kinds {
+		badges[i] = widget.Box(widget.Row(
+			agentGlyph(k, skin.Muted).Size(11),
+			widget.Text(fmt.Sprint(count[k])).Size(11).Color(skin.Muted).NoWrap(),
+		).Gap(2).Align(widget.AlignCenter)).Pad(1, 4).Radius(4).Fill(skin.Surface2)
+	}
+	return widget.Row(badges...).Gap(2).Align(widget.AlignCenter)
+}
+
+// subfolder is where dir is inside root, or "" for root itself.
+func subfolder(dir, root string) string {
+	if dir == root || !pathscope.Within(dir, root) {
+		return ""
+	}
+	return strings.TrimLeft(dir[len(root):], `/\`)
+}

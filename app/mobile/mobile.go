@@ -23,7 +23,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ironpark/mako/internal/daemon"
+	"github.com/ironpark/mako/internal/app/daemon"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/wire/config"
 )

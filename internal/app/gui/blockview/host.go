@@ -1,0 +1,121 @@
+package blockview
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/widget"
+
+	"github.com/ironpark/mako/internal/app/gui/mdview"
+	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/wire/protocol"
+)
+
+// Host is what a plugin or agent UI block needs of the window around it:
+// event dispatch, syntax-highlighted code, diff rendering, Markdown hosting,
+// keyboard-navigable dialogs, plugin provenance, and session graph actions.
+// Embed Base to take its standalone defaults.
+type Host interface {
+	// WindowKey identifies the window hosting this block: nil for the main
+	// window, or an opaque comparable key for a detached Space window.
+	WindowKey() any
+	// IsBundledPlugin reports whether pluginID is a bundled Mako plugin.
+	IsBundledPlugin(pluginID string) bool
+	// BlockEvent dispatches a user action on nodeID back to the block source.
+	BlockEvent(block, scope, instance, nodeID, kind, value string, values map[string]string)
+	// MarkdownHost returns the mdview.Host used to render a markdown UiNode.
+	// When onLink is non-nil, non-HTTP(S) links are forwarded to it.
+	MarkdownHost(onLink func(dest string)) mdview.Host
+	// CodeWidget builds a syntax-highlighted code widget for src in lang.
+	CodeWidget(src, lang string) ggui.Widget
+	// DiffRows renders diff lines with split/wrap mode, selected line index
+	// (-1 for none), and line selection callback.
+	DiffRows(diff *protocol.Diff, split, wrap bool, selIdx int, onPick func(i int, shift bool)) ggui.Widget
+	// Dialog constructs a modal dialog widget (wrapping keyboard navigation
+	// when provided by the host).
+	Dialog(open ggui.Binding[bool], content ggui.Widget) *ui.DialogWidget
+	// HasSession reports whether sessionID is a known live session.
+	HasSession(sessionID string) bool
+	// OpenSession switches focus to sessionID.
+	OpenSession(sessionID string)
+	// SendSessionMessage opens the ask/message flow for sessionID.
+	SendSessionMessage(sessionID string)
+	// RunSubagent opens the subagent launch flow for sessionID.
+	RunSubagent(sessionID string)
+	// KillSession opens the kill confirmation for sessionID.
+	KillSession(sessionID string)
+}
+
+// Base is a standalone Host with safe no-op and plain-widget defaults,
+// suitable for isolated unit tests and headless rendering.
+type Base struct{}
+
+func (Base) WindowKey() any                       { return nil }
+func (Base) IsBundledPlugin(pluginID string) bool { return strings.HasPrefix(pluginID, "mako-") }
+func (Base) BlockEvent(_, _, _, _, _, _ string, _ map[string]string) {
+}
+
+func (Base) MarkdownHost(onLink func(dest string)) mdview.Host {
+	return plainMarkdownHost{onLink: onLink}
+}
+
+func (Base) CodeWidget(src, _ string) ggui.Widget {
+	return widget.Text(src).Font(ggui.DefaultMonoFont()).Size(12)
+}
+
+func (Base) DiffRows(diff *protocol.Diff, _, _ bool, _ int, onPick func(i int, shift bool)) ggui.Widget {
+	if diff == nil || len(diff.GetLines()) == 0 {
+		return widget.Box()
+	}
+	rows := make([]ggui.Widget, 0, len(diff.GetLines()))
+	for i, l := range diff.GetLines() {
+		idx := i
+		prefix := " "
+		col := skin.Fg
+		switch l.GetOp() {
+		case "+":
+			prefix = "+"
+			col = skin.DiffAdded
+		case "-":
+			prefix = "-"
+			col = skin.DiffRemoved
+		}
+		line := widget.Text(fmt.Sprintf("%s%s", prefix, l.GetText())).Font(ggui.DefaultMonoFont()).Size(12).Color(col).NoWrap()
+		if onPick != nil {
+			rows = append(rows, ui.ButtonWith(line, func() { onPick(idx, false) }).Ghost().Pad(1, 6).Radius(3))
+		} else {
+			rows = append(rows, widget.Box(line).Pad(1, 6))
+		}
+	}
+	return widget.Scroll(widget.Column(rows...).Stretch()).Bar(skin.Surface3)
+}
+
+func (Base) Dialog(open ggui.Binding[bool], content ggui.Widget) *ui.DialogWidget {
+	return ui.Dialog(open, content)
+}
+
+func (Base) HasSession(string) bool    { return false }
+func (Base) OpenSession(string)        {}
+func (Base) SendSessionMessage(string) {}
+func (Base) RunSubagent(string)        {}
+func (Base) KillSession(string)        {}
+
+type plainMarkdownHost struct {
+	mdview.Base
+	onLink func(dest string)
+}
+
+func (p plainMarkdownHost) Open(dest string) {
+	if p.onLink != nil && !strings.HasPrefix(dest, "https://") && !strings.HasPrefix(dest, "http://") {
+		p.onLink(dest)
+	}
+}
+
+func hostOrBase(h Host) Host {
+	if h != nil {
+		return h
+	}
+	return Base{}
+}

@@ -11,7 +11,7 @@ import (
 	"runtime/debug"
 	"sync"
 
-	"github.com/ironpark/mako/internal/gui"
+	"github.com/ironpark/mako/internal/app/gui"
 	"github.com/ironpark/mako/internal/sys/shellenv"
 	"github.com/ironpark/mako/internal/wire/config"
 )

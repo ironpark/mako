@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/daemon"
+	"github.com/ironpark/mako/internal/app/daemon"
 	"github.com/ironpark/mako/internal/wire/config"
 )
 

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/gui"
+	"github.com/ironpark/mako/internal/app/gui"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/mesh/daemonctl"
 	"github.com/ironpark/mako/internal/wire/config"

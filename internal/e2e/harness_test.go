@@ -23,9 +23,9 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/dev/uitest"
-	"github.com/ironpark/mako/internal/daemon"
-	"github.com/ironpark/mako/internal/gui"
-	"github.com/ironpark/mako/internal/gui/i18n"
+	"github.com/ironpark/mako/internal/app/daemon"
+	"github.com/ironpark/mako/internal/app/gui"
+	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/wire/config"

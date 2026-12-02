@@ -12,7 +12,7 @@ import (
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 
-	"github.com/ironpark/mako/internal/gui"
+	"github.com/ironpark/mako/internal/app/gui"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )

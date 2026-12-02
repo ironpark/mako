@@ -75,9 +75,9 @@ take it out before you commit.
     internal/wire/transport      frames on a stream; the daemon's Unix socket
     internal/mesh/p2p            the IVNP host: .b32.i2p identity, keys, one-way trust, LAN probe, roaming
     internal/mesh/discovery      Bonjour (mDNS) and Tailscale peer search
-    internal/daemon              sessions, the peer table, mesh state, request routing, hooks
+    internal/app/daemon          sessions, the peer table, mesh state, request routing, hooks
     internal/mesh/meshroute      pure shortest-hop mesh routing and remote session filtering
-    internal/daemon/migrate      agent-home isolation inspection and transactional migration
+    internal/app/daemon/migrate  agent-home isolation inspection and transactional migration
     internal/mesh/daemonctl      local makod process inspection, start/stop/restart and logs
     internal/mesh/daemonlock     exclusive MAKO_HOME lock file (makod.lock) and PID lookup
     internal/mesh/client         a front-end's connection to its daemon, and attach
@@ -88,7 +88,7 @@ take it out before you commit.
     internal/agent/registry      built-in launcher registry and transcript log lookup
     internal/agent/agentspec     agent names and profiles to commands and environments
     internal/agent/agentspec/spec stdlib-only agent config schema, built-in table and arg helpers
-    internal/ahp                 Agent Host Protocol bridge over internal/mesh/client
+    internal/app/ahp             Agent Host Protocol bridge over internal/mesh/client
     internal/agent/detect        rule-based terminal screen state and choice parser
     internal/agent/decision      LLM decision provider client and request store
     internal/agent/transcript    agent conversation log readers and handoff slicing
@@ -103,16 +103,16 @@ take it out before you commit.
     internal/wire/syncstate      CRDT sync for agent, MCP, skill, template and plugin configs
     internal/wire/crdtwire       protocol.HLC <-> crdt.HLC conversion helpers
     internal/mesh/sshremote      SSH host tunneling, makod install and direct remote ops
-    internal/gui                 the window: sidebar, panes and tabs, terminal, chat, editor
-    internal/gui/blockview       UI block tree and graph widget renderers for plugins and agents
-    internal/gui/skin            the window's palettes, theme tokens and what a theme sets
-    internal/gui/i18n            the window's languages and their catalogs
-    internal/gui/iconset         the window's bundled icons
-    internal/gui/boxdraw         the terminal's box drawing and block elements, as shapes
-    internal/gui/hangul          Korean Hangul initial-consonant (choseong) search matching
-    internal/gui/botavatar       procedural bot avatar rendering
-    internal/gui/mdview          a Markdown page laid out as widgets; the window is its Host
-    internal/gui/svgdraw         a Markdown page's SVGs, drawn, with their text set apart
+    internal/app/gui             the window: sidebar, panes and tabs, terminal, chat, editor
+    internal/app/gui/blockview   UI block tree and graph widget renderers for plugins and agents
+    internal/app/gui/skin        the window's palettes, theme tokens and what a theme sets
+    internal/app/gui/i18n        the window's languages and their catalogs
+    internal/app/gui/iconset     the window's bundled icons
+    internal/app/gui/boxdraw     the terminal's box drawing and block elements, as shapes
+    internal/app/gui/hangul      Korean Hangul initial-consonant (choseong) search matching
+    internal/app/gui/botavatar   procedural bot avatar rendering
+    internal/app/gui/mdview      a Markdown page laid out as widgets; the window is its Host
+    internal/app/gui/svgdraw     a Markdown page's SVGs, drawn, with their text set apart
     internal/sys/keychain        the system's keychain without cgo: macOS's Security framework, the Secret Service, the Credential Manager
     internal/sys/secretref       1Password (op://) and keychain (keychain://) resolution and grants
     internal/sys/secretseal      P-256 ECDH + AES-GCM sealing for front-end secret replies

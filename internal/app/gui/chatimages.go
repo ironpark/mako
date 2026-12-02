@@ -1,0 +1,296 @@
+package gui
+
+import (
+	"container/list"
+	"image"
+	"slices"
+	"strings"
+	"weak"
+
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/widget"
+	xdraw "golang.org/x/image/draw"
+
+	"github.com/ironpark/mako/internal/app/gui/mdview"
+	"github.com/ironpark/mako/internal/app/gui/skin"
+)
+
+// Images in Chat: those a message holds, which its agent's log held inline
+// and its node keeps as files, and those a message or a draft names by
+// their paths, as a pasted or dropped image is handed to an agent. Each
+// shows as a thumbnail, read from the session's node, that opens the image
+// in the Files tab's preview.
+
+// imageRefs are the paths of the images text names, as words of their
+// own, each once, those relative to project resolved against it.
+func imageRefs(text, project string) []string {
+	var out []string
+	for word := range strings.FieldsSeq(text) {
+		bare := strings.Trim(word, "\"'`()[]<>,;")
+		if !isImage(bare) {
+			continue
+		}
+		path := bare
+		if project != "" {
+			path = resolvePath(project, bare)
+		}
+		if !slices.Contains(out, path) {
+			out = append(out, path)
+		}
+	}
+	return out
+}
+
+// thumbBox is the box a thumbnail fits in.
+const (
+	thumbW = 240
+	thumbH = 180
+)
+
+// chatImage reads the image at path on node, once for the window, and
+// shows it as a thumbnail. One that cannot be read shows its name, or
+// nothing when it is named only: text may name a file that is not there.
+func chatImage(m *model, node, path string, named bool) ggui.Widget {
+	key := node + "\x00" + path
+	img := m.cachedImage(key, func(done func(decodedImage, error)) {
+		fetchImage(m, node, path, ggui.Sz(2*thumbW, 2*thumbH), done) // for a screen of twice the pixels
+	})
+	name := baseName(path)
+	open := func() { m.openItem(fileItem{Key: key, Node: node, Path: path, Name: name}, 0) }
+	return ggui.View(img, func(v mdview.Image) ggui.Widget {
+		var w ggui.Widget
+		switch {
+		case v.Loading:
+			w = widget.Box(ui.Spinner()).Size(64, 64)
+		case v.Img == nil && named:
+			return widget.Box()
+		case v.Img == nil:
+			w = widget.Box(widget.Row(icon("file-image").Size(14).Color(skin.Muted), muted(widget.Text(name).Size(12).NoWrap().Ellipsis())).Gap(6)).Pad(8, 10).MaxWidth(thumbW)
+		default:
+			// Size, not the pixels: an SVG's are drawn at twice it.
+			scale := min(1, thumbW/max(v.Size.W, 1), thumbH/max(v.Size.H, 1))
+			w = widget.Image(v.Img).Alt(name).Size(v.Size.W*scale, v.Size.H*scale)
+		}
+		return widget.Tap(widget.Box(w).Fill(skin.Surface1).Border(1, skin.Border).Radius(8).Pad(2), open)
+	})
+}
+
+// chatImages shows the images at paths on node, wrapped in rows: those
+// held, then those named.
+func chatImages(m *model, node string, held, named []string) ggui.Widget {
+	var thumbs []ggui.Widget
+	for _, p := range held {
+		thumbs = append(thumbs, chatImage(m, node, p, false))
+	}
+	for _, p := range named {
+		if !slices.Contains(held, p) {
+			thumbs = append(thumbs, chatImage(m, node, p, true))
+		}
+	}
+	return widget.Wrap(thumbs...).Gap(6).RunGap(6)
+}
+
+// attachmentStrip shows the files a session's draft goes with, over the
+// composer's text: an image as its thumbnail, another file as its name,
+// each with a button that takes it off.
+func attachmentStrip(m *model, id string, state *chatState) ggui.Widget {
+	return ggui.View(state.attached, func(paths []string) ggui.Widget {
+		if len(paths) == 0 {
+			return widget.Box()
+		}
+		node := ggui.Untrack(func() string { s, _ := m.session(id); return s.GetNodeId() })
+		items := make([]ggui.Widget, len(paths))
+		for i, p := range paths {
+			remove := ui.ButtonWith(icon("x").Size(11).Color(skin.Muted), func() { m.detachFrom(id, p) }).
+				Ghost().Pad(2).Radius(4).Name(Tf("Remove %s", baseName(p)))
+			var item ggui.Widget
+			if isImage(p) {
+				item = chatImage(m, node, p, false)
+			} else {
+				item = widget.Box(widget.Row(
+					fileTypeIcon(baseName(p), false, false).Size(14),
+					widget.Text(baseName(p)).Size(12).NoWrap().Ellipsis(),
+					widget.Box().Width(14), // under the corner's button
+				).Gap(6).Align(widget.AlignCenter)).Fill(skin.Surface2).Border(1, skin.Border).Radius(8).Pad(7, 8).MaxWidth(thumbW)
+			}
+			items[i] = &cornered{child: item, corner: widget.Box(remove).Fill(skin.Surface1).Radius(5)}
+		}
+		return widget.Box(widget.Wrap(items...).Gap(6).RunGap(6)).Pad(0, 0, 4, 0)
+	})
+}
+
+// cornered is its child, as large as the child is, with corner over its
+// top-right corner, inside it.
+type cornered struct {
+	child, corner ggui.Widget
+	cornerSize    ggui.Size
+}
+
+func (c *cornered) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
+	size := c.child.Layout(cs.Loosen(), env)
+	c.cornerSize = c.corner.Layout(ggui.Loose(size), env)
+	return size
+}
+
+func (c *cornered) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.Paint(c.child, r)
+	if r.Size.W < c.cornerSize.W || r.Size.H < c.cornerSize.H {
+		return // a thumbnail too small to hold it, as one not there
+	}
+	dst.Paint(c.corner, ggui.Rct(ggui.Pt(r.Origin.X+r.Size.W-c.cornerSize.W-2, r.Origin.Y+2), c.cornerSize))
+}
+
+// Images read for Chat and for pages are kept for the window, the latest
+// used of them, up to imageCacheBytes of pixels and imageCacheCount
+// images: a session's images, or a page's from the web, would otherwise
+// stay for as long as it runs. One let go of while it shows is still
+// found while it does, not read again, and goes once nothing shows it.
+// Each is kept no larger than it shows (shrinkImage).
+const (
+	imageCacheBytes = 128 << 20
+	imageCacheCount = 256
+)
+
+// imageCache is the images read for Chat and pages, by node and path or by
+// address. UI goroutine only.
+type imageCache struct {
+	kept  *list.List // of the *cachedImage kept, used latest first
+	keys  map[string]*cachedImage
+	bytes int // of the images kept
+	max   int
+}
+
+type cachedImage struct {
+	key string
+	// img is held while the image is kept; shown, it is found through
+	// weak while anything shows it.
+	img   *ggui.StateValue[mdview.Image]
+	weak  weak.Pointer[ggui.StateValue[mdview.Image]]
+	bytes int
+	el    *list.Element // in kept; nil once let go of
+}
+
+func newImageCache() *imageCache {
+	return &imageCache{kept: list.New(), keys: map[string]*cachedImage{}, max: imageCacheBytes}
+}
+
+// cachedImage is the image kept under key, or one read through read,
+// which hands done the image back on the window's goroutine.
+func (m *model) cachedImage(key string, read func(done func(decodedImage, error))) *ggui.StateValue[mdview.Image] {
+	if img, ok := m.chatImages.get(key); ok {
+		return img
+	}
+	img := m.chatImages.add(key)
+	read(func(d decodedImage, err error) { m.chatImages.set(key, img, asMDImage(d, err)) })
+	return img
+}
+
+// get is the image under key, kept again if it was let go of while
+// something still shows it.
+func (c *imageCache) get(key string) (*ggui.StateValue[mdview.Image], bool) {
+	e, ok := c.keys[key]
+	if !ok {
+		return nil, false
+	}
+	if e.el != nil {
+		c.kept.MoveToFront(e.el)
+		return e.img, true
+	}
+	if e.img = e.weak.Value(); e.img == nil {
+		delete(c.keys, key)
+		return nil, false
+	}
+	e.el = c.kept.PushFront(e)
+	c.bytes += e.bytes
+	c.trim(e)
+	return e.img, true
+}
+
+// add keeps a new image under key, loading until set.
+func (c *imageCache) add(key string) *ggui.StateValue[mdview.Image] {
+	img := ggui.State(mdview.Image{Loading: true})
+	e := &cachedImage{key: key, img: img, weak: weak.Make(img)}
+	e.el = c.kept.PushFront(e)
+	c.keys[key] = e
+	c.trim(e)
+	return img
+}
+
+// set shows v as img, the image added under key, counting its pixels.
+func (c *imageCache) set(key string, img *ggui.StateValue[mdview.Image], v mdview.Image) {
+	img.Set(v)
+	e, ok := c.keys[key]
+	if !ok || e.weak != weak.Make(img) {
+		return // gone, and read again, while it was read
+	}
+	n := 0
+	if v.Img != nil {
+		b := v.Img.Bounds()
+		n = b.Dx() * b.Dy() * 4
+	}
+	if e.el != nil {
+		c.bytes += n - e.bytes
+	}
+	e.bytes = n
+	c.trim(e)
+}
+
+// trim lets go of the images used longest ago, but for keep, while those
+// kept are too many or hold too many pixels, and forgets those let go of
+// that nothing shows any more once there are many.
+func (c *imageCache) trim(keep *cachedImage) {
+	for c.bytes > c.max || c.kept.Len() > imageCacheCount {
+		e := c.kept.Back().Value.(*cachedImage)
+		if e == keep {
+			break
+		}
+		c.kept.Remove(e.el)
+		e.el, e.img = nil, nil
+		c.bytes -= e.bytes
+	}
+	if len(c.keys) > 2*imageCacheCount {
+		for key, e := range c.keys {
+			if e.el == nil && e.weak.Value() == nil {
+				delete(c.keys, key)
+			}
+		}
+	}
+}
+
+// shrinkImage scales an image read down to fit within box, keeping its
+// shape, as it is read: off the window's goroutine. A drawn SVG keeps its
+// size, as its pixels are drawn into it. An empty box leaves it as read.
+func shrinkImage(d decodedImage, box ggui.Size) decodedImage {
+	if box.W <= 0 || box.H <= 0 {
+		return d
+	}
+	if d.Img != nil {
+		b := d.Img.Bounds()
+		if small, ok := scaledToFit(d.Img, box); ok {
+			d.Img, d.Shown = small, ggui.Sz(float64(b.Dx()), float64(b.Dy()))
+		}
+	}
+	if d.Drawn != nil {
+		if small, ok := scaledToFit(d.Drawn.Pixels, box); ok {
+			drawn := *d.Drawn
+			drawn.Pixels = small
+			d.Drawn = &drawn
+		}
+	}
+	return d
+}
+
+// scaledToFit is img scaled down to fit within box, keeping its shape, or
+// false for one that fits already.
+func scaledToFit(img image.Image, box ggui.Size) (*image.RGBA, bool) {
+	b := img.Bounds()
+	scale := min(box.W/max(float64(b.Dx()), 1), box.H/max(float64(b.Dy()), 1))
+	if scale >= 1 {
+		return nil, false
+	}
+	w, h := max(int(float64(b.Dx())*scale), 1), max(int(float64(b.Dy())*scale), 1)
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	xdraw.BiLinear.Scale(dst, dst.Bounds(), img, b, xdraw.Src, nil)
+	return dst, true
+}

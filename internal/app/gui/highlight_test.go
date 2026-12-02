@@ -1,0 +1,277 @@
+package gui
+
+import (
+	"image/color"
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/dev/zed"
+	"github.com/ironpark/mako/internal/wire/config"
+)
+
+// installTOML installs a Zed extension for TOML into dir, from the grammar
+// and query the syntax package tests with.
+func installTOML(t *testing.T, dir string) {
+	t.Helper()
+	ext := filepath.Join(dir, "toml")
+	files := map[string]string{
+		"extension.toml":             "id = \"toml\"\nname = \"TOML\"\nversion = \"0.1.0\"\nschema_version = 1\n\n[grammars.toml]\nrepository = \"x\"\n",
+		"languages/toml/config.toml": "name = \"TOML\"\ngrammar = \"toml\"\npath_suffixes = [\"toml\", \"Cargo.lock\"]\nline_comments = [\"# \"]\n",
+	}
+	for name, body := range files {
+		writeFile(t, filepath.Join(ext, name), []byte(body))
+	}
+	for from, to := range map[string]string{"toml.wasm": "grammars/toml.wasm", "highlights.scm": "languages/toml/highlights.scm"} {
+		data, err := os.ReadFile(filepath.Join("..", "..", "dev", "syntax", "testdata", "toml", from))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(ext, to), data)
+	}
+}
+
+func writeFile(t *testing.T, path string, data []byte) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHighlightsWithAZedExtension(t *testing.T) {
+	dir := t.TempDir()
+	installTOML(t, dir)
+	exts, err := (&zed.Store{Dir: dir}).Installed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHighlighter()
+	defer h.close()
+	h.setLanguages(zed.Languages(exts))
+	if _, ok := h.languageFor("/p/notes.txt", "hello"); ok {
+		t.Fatal("a text file got a language")
+	}
+	l, ok := h.languageFor("/p/Cargo.lock", "")
+	if !ok || l.Name != "TOML" || l.Comment != "# " {
+		t.Fatalf("language %+v, %v", l, ok)
+	}
+
+	woke := make(chan struct{}, 8)
+	d := &docSyntax{h: h, lang: l, wake: func() { woke <- struct{}{} }}
+	text := "name = \"mako\" # hi\n"
+	d.colors(text, skin.Dark)
+	select {
+	case <-woke:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no spans")
+	}
+	spans := d.colors(text, skin.Dark)
+	at := func(sub string) styleSpan {
+		i := strings.Index(text, sub)
+		for _, s := range spans {
+			if s.Start <= i && i < s.End {
+				return s
+			}
+		}
+		t.Fatalf("nothing colours %q in %+v", sub, spans)
+		return styleSpan{}
+	}
+	if c := at("mako").Color; c != captureColor("string", skin.Dark) {
+		t.Fatalf("string coloured %v", c)
+	}
+	if c := at("# hi").Color; c != captureColor("comment", skin.Dark) {
+		t.Fatalf("comment coloured %v", c)
+	}
+
+	// Typed into before it is parsed again, the colours move along.
+	edited := "x" + text
+	moved := d.colors(edited, skin.Dark)
+	if len(moved) == 0 || moved[0].Start != spans[0].Start+1 {
+		t.Fatalf("spans did not move: %+v", moved)
+	}
+}
+
+func TestCaptureColorFallsBackByPrefix(t *testing.T) {
+	if captureColor("function.method.call", skin.Dark) != captureColor("function", skin.Dark) {
+		t.Fatal("no fallback to function")
+	}
+	if captureColor("variable", skin.Dark) != nil {
+		t.Fatal("a plain variable got a colour")
+	}
+}
+
+// awaitColors asks d for the colours of text until its worker has them.
+func awaitColors(t *testing.T, d *docSyntax, woke chan struct{}, text string) []styleSpan {
+	t.Helper()
+	d.colors(text, skin.Dark)
+	select {
+	case <-woke:
+	case <-time.After(20 * time.Second):
+		t.Fatal("no spans")
+	}
+	return d.colors(text, skin.Dark)
+}
+
+// colorAt is the colour of the first byte of sub in text.
+func colorAt(spans []styleSpan, text, sub string) color.Color {
+	i := strings.Index(text, sub)
+	for _, s := range spans {
+		if s.Start <= i && i < s.End {
+			return s.Color
+		}
+	}
+	return nil
+}
+
+func TestBuiltinLanguagesAndInjections(t *testing.T) {
+	h := newHighlighter()
+	defer h.close()
+	l, ok := h.languageFor("/p/main.go", "")
+	if !ok || l.Grammar != "go" || l.Comment != "// " {
+		t.Fatalf("main.go: %+v, %v", l, ok)
+	}
+	if l, ok := h.languageFor("/p/run", "#!/usr/bin/env python3\n"); !ok || l.Grammar != "python" {
+		t.Fatalf("a python script: %+v, %v", l, ok)
+	}
+
+	woke := make(chan struct{}, 64)
+	wake := func() { woke <- struct{}{} }
+	src := "package main\n\nfunc main() { return }\n"
+	spans := awaitColors(t, &docSyntax{h: h, lang: l, wake: wake}, woke, src)
+	if colorAt(spans, src, "func") != captureColor("keyword", skin.Dark) {
+		t.Fatalf("func not a keyword: %+v", spans)
+	}
+
+	// Markdown colours a fenced block in its language, and its inline
+	// text in markdown's inline grammar.
+	md, _ := h.languageFor("/p/README.md", "")
+	doc := "# Title\n\nSome `code` here.\n\n```go\nfunc f() {}\n```\n"
+	spans = awaitColors(t, &docSyntax{h: h, lang: md, wake: wake}, woke, doc)
+	if colorAt(spans, doc, "func") != captureColor("keyword", skin.Dark) {
+		t.Fatalf("the fenced go is not coloured as go: %+v", spans)
+	}
+	if colorAt(spans, doc, "Title") == nil {
+		t.Fatal("the heading has no colour")
+	}
+	if colorAt(spans, doc, "code") == nil {
+		t.Fatal("the inline code has no colour")
+	}
+}
+
+// A language is looked up, as the window's goroutine does, while a grammar
+// is being compiled, and a second worker asking for that language waits
+// for the one load.
+func TestLookupsDoNotWaitOnACompile(t *testing.T) {
+	h := newHighlighter()
+	defer h.close()
+	l, _ := h.languageFor("/p/main.go", "")
+	h.rtMu.Lock() // a compile under way
+	loads := make(chan *loadedLanguage, 2)
+	for range 2 {
+		go func() { ll, _ := h.load(l); loads <- ll }()
+	}
+	looked := make(chan bool)
+	go func() {
+		_, ok := h.languageFor("/p/x.py", "")
+		_, named := h.languageNamed("go")
+		looked <- ok && named
+	}()
+	select {
+	case ok := <-looked:
+		if !ok {
+			t.Fatal("the languages were not found")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a lookup waited on a compile")
+	}
+	h.rtMu.Unlock()
+	a, b := <-loads, <-loads
+	if a != b || a.err != nil || a.query == nil {
+		t.Fatalf("two loads: %p %p, %v", a, b, a.err)
+	}
+}
+
+func TestCutSpanLeavesTheHoles(t *testing.T) {
+	from := 0
+	got := cutSpan(0, 10, [][2]int{{2, 4}, {6, 7}}, &from)
+	if len(got) != 3 || got[0] != [2]int{0, 2} || got[1] != [2]int{4, 6} || got[2] != [2]int{7, 10} {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestSetLanguagesInvalidatesZedExtensionCache(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	dir := t.TempDir()
+	installTOML(t, dir)
+
+	m := newModel(config.Default(), "")
+	defer m.hl.close()
+	woke := make(chan struct{}, 16)
+	m.post = func(fn func()) {
+		fn()
+		select {
+		case woke <- struct{}{}:
+		default:
+		}
+	}
+
+	exts, err := (&zed.Store{Dir: dir}).Installed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.hl.setLanguages(zed.Languages(exts))
+	m.ext.langGen = 1
+
+	id := docTabID("local", "/p/Cargo.lock")
+	m.Docs.Set(maps.Clone(map[string]docInfo{id: {Node: "local", Path: "/p/Cargo.lock"}}))
+
+	colors := m.docColors(id)
+	text := "name = \"mako\" # hi\n"
+	colors(text, skin.Dark)
+	select {
+	case <-woke:
+	case <-time.After(10 * time.Second):
+		t.Fatal("initial highlight did not complete")
+	}
+	spans := colors(text, skin.Dark)
+	if c := colorAt(spans, text, "mako"); c != captureColor("string", skin.Dark) {
+		t.Fatalf("initial string color = %v, want string capture", c)
+	}
+
+	// Update the extension's query on disk so strings map to @comment instead.
+	writeFile(t, filepath.Join(dir, "toml", "languages", "toml", "highlights.scm"), []byte("(string) @comment\n"))
+	exts, err = (&zed.Store{Dir: dir}).Installed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.hl.setLanguages(zed.Languages(exts))
+	m.ext.langGen++
+
+	// Trigger docColors again; non-builtin docSyntax must refresh and pick up the new query.
+	_ = colors(text, skin.Dark)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		spans = colors(text, skin.Dark)
+		if colorAt(spans, text, "mako") == captureColor("comment", skin.Dark) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("updated extension query did not take effect: %+v", spans)
+		}
+		select {
+		case <-woke:
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	if ggui.Peek(m.Docs)[id].Path != "/p/Cargo.lock" {
+		t.Fatal("unexpected doc state")
+	}
+}

@@ -1,0 +1,129 @@
+package gui
+
+import (
+	"cmp"
+	"context"
+	"strings"
+	"time"
+
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/widget"
+
+	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/wire/protocol"
+)
+
+// A session can be named, from its tab's or its sidebar row's context
+// menu, the header's menu or the palette. The name is kept by the daemon
+// of the session's node, so every window and `mako ls` show it.
+
+// askRename opens the rename dialog over a session.
+func (m *model) askRename(id string) {
+	s, ok := m.session(id)
+	if !ok {
+		return
+	}
+	m.renaming = id
+	m.RenameText.Set(s.GetName())
+	m.RenameErr.Set("")
+	m.RenameOpen.Set(true)
+}
+
+// submitRename names the session the dialog is over; a blank name gives
+// it back its own.
+func (m *model) submitRename() {
+	id := m.renaming
+	s, ok := m.session(id)
+	if !ok {
+		m.RenameOpen.Set(false)
+		return
+	}
+	name := strings.TrimSpace(ggui.Peek(m.RenameText))
+	ggui.Async(func() (*protocol.SessionInfo, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		c, err := m.link.client(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return c.Rename(ctx, &protocol.RenameSession{SessionId: id, NodeId: s.GetNodeId(), Name: name})
+	}, func(info *protocol.SessionInfo, err error) {
+		if err != nil {
+			m.RenameErr.Set(err.Error())
+			return
+		}
+		m.RenameOpen.Set(false)
+		m.editSession(id, func(s *protocol.SessionInfo) { s.Name = info.GetName() })
+	})
+}
+
+func renameDialog(m *model) ggui.Widget {
+	return nameDialog(nameAsk{
+		Open: m.RenameOpen, Text: m.RenameText, Err: m.RenameErr,
+		Title: T("Rename session"), Field: T("Session name"), Action: T("Rename"),
+		Placeholder: T("Its program's title, or its agent"), Submit: m.submitRename,
+	})
+}
+
+// nameAsk is a dialog asking for a name: whether it is open, the name
+// typed, and why the last one was refused.
+type nameAsk struct {
+	Open                                    *ggui.StateValue[bool]
+	Text, Err                               *ggui.StateValue[string]
+	Title, Field, Action, Placeholder, Note string
+	Label                                   string // over the field; "Name" when empty
+	Submit                                  func()
+}
+
+// nameDialog asks for a name, submitting it with Enter or the action.
+func nameDialog(a nameAsk) ggui.Widget {
+	hasErr := ggui.Map(a.Err, func(s string) bool { return s != "" })
+	field := ui.TextField(a.Text).Name(a.Field).OnSubmit(func(string) { a.Submit() })
+	if a.Placeholder != "" {
+		field = field.Placeholder(a.Placeholder)
+	}
+	rows := []ggui.Widget{ui.Field(cmp.Or(a.Label, T("Name")), field)}
+	if a.Note != "" {
+		rows = append(rows, muted(widget.Text(a.Note).Size(12)))
+	}
+	rows = append(rows,
+		ggui.If(hasErr, func() ggui.Widget { return widget.TextOf(a.Err).Size(12).Color(skin.DotDown) }),
+		widget.Row(
+			ui.Button(T("Cancel"), func() { a.Open.Set(false) }).Outline(),
+			ui.Button(a.Action, a.Submit),
+		).Gap(8).Justify(widget.JustifyEnd),
+	)
+	return keyedDialog(a.Open, widget.Column(rows...).Gap(16).Stretch()).Title(a.Title).Width(420)
+}
+
+// sessionMenu gives a session's tab or sidebar row a context menu; a tab's
+// has Detach tab too. The rows are rebuilt whenever any session's title
+// changes, so the items are made only when the menu opens.
+func sessionMenu(m *model, w ggui.Widget, id, label string, isTab bool) ggui.Widget {
+	return ui.ContextMenuFunc(w, func() []ggui.Widget {
+		pin := T("Pin to top")
+		if m.pinned(id) {
+			pin = T("Unpin")
+		}
+		var items []ggui.Widget
+		if s, ok := m.session(id); ok && m.canResume(id) {
+			resuming := ggui.Peek(m.Resuming)[id]
+			items = append(items, ui.MenuItem(resumeActionLabel(s, resuming), func() { m.resumeSession(id) }).Disabled(resuming))
+		}
+		items = append(items, ui.MenuItem(T("Rename…"), func() { m.askRename(id) }), ui.MenuItem(pin, func() { m.togglePin(id) }))
+		if isTab {
+			items = append(items, ui.MenuItem(T("Detach tab"), func() { m.closeTab(id) }))
+		}
+		if s, ok := m.session(id); ok && !m.onThisMachine(s.GetNodeId()) {
+			node, project := s.GetNodeId(), s.GetProject()
+			items = append(items,
+				ui.MenuItem(T("Browse files"), func() { m.openBrowser(node, cmp.Or(project, "~"), "") }),
+				ui.MenuItem(T("Forward a port…"), func() { m.askTunnel(node) }))
+		}
+		if teams := teamItems(m, id); len(teams) > 0 {
+			items = append(append(items, ui.MenuSeparator()), teams...)
+		}
+		return append(items, ui.MenuSeparator(), ui.MenuItem(T("Kill session"), func() { m.askKill(id) }))
+	}).Name(Tf("%s actions", label))
+}
