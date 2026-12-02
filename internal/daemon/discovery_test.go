@@ -52,7 +52,6 @@ func TestRunMDNSAdvertiserRefreshesAndShutsDown(t *testing.T) {
 		shutdowns   atomic.Int32
 		failNext    atomic.Bool
 		started     = make(chan int32, 8)
-		lastRegAt   atomic.Int64
 		lastShutGap atomic.Int64
 	)
 
@@ -66,7 +65,6 @@ func TestRunMDNSAdvertiserRefreshesAndShutsDown(t *testing.T) {
 				return nil, errors.New("transient interface error")
 			}
 			regNano := time.Now().UnixNano()
-			lastRegAt.Store(regNano)
 			return func() {
 				lastShutGap.Store(time.Now().UnixNano() - regNano)
 				shutdowns.Add(1)
