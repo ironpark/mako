@@ -9,17 +9,37 @@ package mobile
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"math"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
+	"time"
 
 	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/daemon"
+	"github.com/ironpark/mako/internal/p2p"
 )
+
+// SocketBinder binds newly created OS socket file descriptors to a platform
+// network (for example via Android's android.net.Network.bindSocket). Returning
+// a non-nil error rejects the socket creation; nil leaves the socket on the
+// bound network or system default.
+type SocketBinder interface {
+	BindSocket(fd int32, network, address string) error
+}
+
+type activeNode struct {
+	daemon *daemon.Daemon
+	ctx    context.Context
+}
 
 var (
 	mu      sync.Mutex
@@ -28,7 +48,250 @@ var (
 	socket  string
 	name    string
 	logFile *os.File
+
+	activeMu sync.RWMutex
+	active   *activeNode
+
+	binderMu     sync.RWMutex
+	socketBinder SocketBinder
+
+	networkChangeDebounce = 250 * time.Millisecond
+	networkChangeTimeout  = 5 * time.Second
+	dispatchNetworkChange = defaultDispatchNetworkChange
+	netChanges            = newNetworkChangeCoalescer()
 )
+
+// SetSocketBinder registers (or clears, when nil) the platform socket binder
+// applied to newly opened IVNP transport and local probe sockets.
+func SetSocketBinder(binder SocketBinder) {
+	binderMu.Lock()
+	socketBinder = binder
+	binderMu.Unlock()
+}
+
+func currentSocketBinder() SocketBinder {
+	binderMu.RLock()
+	b := socketBinder
+	binderMu.RUnlock()
+	return b
+}
+
+func mobileSocketControl(network, address string, c syscall.RawConn) error {
+	if isLoopbackAddress(address) {
+		return nil
+	}
+	binder := currentSocketBinder()
+	if binder == nil {
+		return nil
+	}
+	var bindErr error
+	ctrlErr := c.Control(func(fd uintptr) {
+		if fd > math.MaxInt32 {
+			bindErr = errors.New("mobile: socket descriptor out of int32 range")
+			return
+		}
+		bindErr = binder.BindSocket(int32(fd), network, address)
+	})
+	if ctrlErr != nil {
+		return ctrlErr
+	}
+	return bindErr
+}
+
+func isLoopbackAddress(address string) bool {
+	if address == "" {
+		return false
+	}
+	host := address
+	if h, _, err := net.SplitHostPort(address); err == nil {
+		host = h
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Unmap().IsLoopback()
+}
+
+// NotifyNetworkChange queues a debounced OS network transition event for the
+// running mobile daemon's embedded IVNP router.
+//
+// kind must be one of "topology", "up", or "down" (case-insensitive).
+// networks is an optional comma-separated list of IVNP network names (for
+// example "lan" or "ivnp_net,i2p"); empty targets all router networks.
+// When resetConnections is true, stale transport sessions on affected networks
+// are reset immediately without waiting for streaming RTO expiry.
+func NotifyNetworkChange(kind, networks string, resetConnections bool) error {
+	change, err := parseNetworkChange(kind, networks, resetConnections)
+	if err != nil {
+		return err
+	}
+	netChanges.enqueue(change)
+	return nil
+}
+
+func parseNetworkChange(kind, networks string, resetConnections bool) (p2p.NetworkChange, error) {
+	var parsedKind p2p.NetworkChangeKind
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "topology":
+		parsedKind = p2p.NetworkChangeTopology
+	case "up":
+		parsedKind = p2p.NetworkChangeUp
+	case "down":
+		parsedKind = p2p.NetworkChangeDown
+	default:
+		return p2p.NetworkChange{}, fmt.Errorf("unknown network change kind %q", kind)
+	}
+	var nets []string
+	if strings.TrimSpace(networks) != "" {
+		seen := make(map[string]struct{})
+		for part := range strings.SplitSeq(networks, ",") {
+			name := strings.TrimSpace(part)
+			if name == "" {
+				continue
+			}
+			if _, dup := seen[name]; dup {
+				continue
+			}
+			seen[name] = struct{}{}
+			nets = append(nets, name)
+		}
+		slices.Sort(nets)
+	}
+	return p2p.NetworkChange{
+		Kind:             parsedKind,
+		Networks:         nets,
+		ResetConnections: resetConnections,
+	}, nil
+}
+
+func defaultDispatchNetworkChange(ctx context.Context, change p2p.NetworkChange) {
+	activeMu.RLock()
+	cur := active
+	activeMu.RUnlock()
+	if cur == nil || cur.daemon == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = cur.ctx
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, networkChangeTimeout)
+	defer cancel()
+	_ = cur.daemon.NotifyNetworkChange(reqCtx, change)
+}
+
+type networkChangeCoalescer struct {
+	mu      sync.Mutex
+	cond    *sync.Cond
+	timer   *time.Timer
+	pending []p2p.NetworkChange
+	running bool
+}
+
+func newNetworkChangeCoalescer() *networkChangeCoalescer {
+	c := &networkChangeCoalescer{}
+	c.cond = sync.NewCond(&c.mu)
+	return c
+}
+
+func (c *networkChangeCoalescer) enqueue(change p2p.NetworkChange) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.pending = coalesceNetworkChanges(c.pending, change)
+	if c.running {
+		return
+	}
+	delay := networkChangeDebounce
+	if c.timer != nil {
+		c.timer.Reset(delay)
+		return
+	}
+	c.timer = time.AfterFunc(delay, c.flush)
+}
+
+func (c *networkChangeCoalescer) flush() {
+	c.mu.Lock()
+	if c.running || len(c.pending) == 0 {
+		c.timer = nil
+		c.mu.Unlock()
+		return
+	}
+	c.timer = nil
+	c.running = true
+	batch := c.pending
+	c.pending = nil
+	c.mu.Unlock()
+
+	activeMu.RLock()
+	cur := active
+	activeMu.RUnlock()
+	var baseCtx context.Context
+	if cur != nil {
+		baseCtx = cur.ctx
+	}
+	dispatch := dispatchNetworkChange
+	for _, change := range batch {
+		if baseCtx != nil && baseCtx.Err() != nil {
+			break
+		}
+		dispatch(baseCtx, change)
+	}
+
+	c.mu.Lock()
+	c.running = false
+	if len(c.pending) > 0 {
+		c.timer = time.AfterFunc(networkChangeDebounce, c.flush)
+	}
+	c.cond.Broadcast()
+	c.mu.Unlock()
+}
+
+func (c *networkChangeCoalescer) reset() {
+	c.mu.Lock()
+	c.pending = nil
+	if c.timer != nil {
+		c.timer.Stop()
+		c.timer = nil
+	}
+	for c.running {
+		c.cond.Wait()
+	}
+	c.mu.Unlock()
+}
+
+func coalesceNetworkChanges(pending []p2p.NetworkChange, next p2p.NetworkChange) []p2p.NetworkChange {
+	anyReset := next.ResetConnections
+	for _, item := range pending {
+		if item.ResetConnections {
+			anyReset = true
+			break
+		}
+	}
+	// Global Up or Down supersedes all earlier queued transitions in the same burst.
+	if len(next.Networks) == 0 && (next.Kind == p2p.NetworkChangeUp || next.Kind == p2p.NetworkChangeDown) {
+		next.ResetConnections = anyReset
+		return []p2p.NetworkChange{next}
+	}
+	// Scoped Up clears any queued Down on the same networks within the same burst.
+	if next.Kind == p2p.NetworkChangeUp && len(next.Networks) > 0 {
+		filtered := pending[:0]
+		for _, item := range pending {
+			if item.Kind == p2p.NetworkChangeDown && slices.Equal(item.Networks, next.Networks) {
+				next.ResetConnections = next.ResetConnections || item.ResetConnections
+				continue
+			}
+			filtered = append(filtered, item)
+		}
+		pending = filtered
+	}
+	for i := range pending {
+		if pending[i].Kind == next.Kind && slices.Equal(pending[i].Networks, next.Networks) {
+			pending[i].ResetConnections = pending[i].ResetConnections || next.ResetConnections
+			return pending
+		}
+	}
+	return append(pending, next)
+}
 
 // Start runs the node, with its configuration in dir and its temporary
 // files in cache, under name the first time it runs. It returns once the
@@ -71,6 +334,7 @@ func start() error {
 	ctx, cancel := context.WithCancel(context.Background())
 	d := daemon.New(cfg, slog.New(slog.NewTextHandler(logOut(), nil)))
 	d.SetMobile(true)
+	d.SetSocketControl(mobileSocketControl)
 	done := make(chan struct{})
 	failed := make(chan error, 1)
 	go func() {
@@ -92,6 +356,10 @@ func start() error {
 		}
 		return err
 	}
+	netChanges.reset()
+	activeMu.Lock()
+	active = &activeNode{daemon: d, ctx: ctx}
+	activeMu.Unlock()
 	stop, stopped, socket = cancel, done, d.Socket()
 	return nil
 }
@@ -108,7 +376,11 @@ func halt() {
 	if stop == nil {
 		return
 	}
+	activeMu.Lock()
+	active = nil
+	activeMu.Unlock()
 	stop()
+	netChanges.reset()
 	<-stopped
 	stop, stopped, socket = nil, nil, ""
 	if logFile != nil {

@@ -30,6 +30,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -111,6 +112,30 @@ const (
 // ErrReset reports an abortively reset peer stream (for example after trust revocation).
 var ErrReset = ivnp.ErrStreamReset
 
+// NetworkChangeKind classifies an OS-level network transition forwarded to IVNP.
+type NetworkChangeKind uint8
+
+const (
+	// NetworkChangeTopology indicates an interface, IP, or route change.
+	NetworkChangeTopology NetworkChangeKind = iota
+	// NetworkChangeDown indicates connectivity loss on the specified networks.
+	NetworkChangeDown
+	// NetworkChangeUp indicates connectivity restoration on the specified networks.
+	NetworkChangeUp
+)
+
+// NetworkChange describes an OS network transition reported to a Host.
+type NetworkChange struct {
+	Kind NetworkChangeKind
+	// Networks names affected IVNP contexts ("lan", "ivnp_net", "i2p", or a
+	// mesh handle). Empty applies to all configured networks on the host.
+	Networks         []string
+	ResetConnections bool
+}
+
+// selectLANAddrsFunc is overridden in tests to inject deterministic LAN/Tailscale IP changes.
+var selectLANAddrsFunc = selectLANAddrs
+
 // Stream is an authenticated bidirectional Mako protocol stream over IVNP.
 type Stream struct {
 	net.Conn
@@ -183,6 +208,12 @@ type Config struct {
 	// OnEvict is told of an unauthenticated inbound peer evicted by the control
 	// peer cap so the caller can release per-peer resources without auto-relinking.
 	OnEvict func(id string)
+	// OnLANChange is invoked when the desktop OS watcher or periodic LAN scan
+	// observes an interface or address change so discovery can refresh mDNS.
+	OnLANChange func()
+	// SocketControl optionally configures raw OS sockets opened by IVNP
+	// transports and local LAN probes (for example Android Network.bindSocket).
+	SocketControl func(network, address string, c syscall.RawConn) error
 	// LAN enables the local 0-hop direct LAN/Tailscale network context (default true).
 	LAN bool
 	// I2PFallback enables the public I2P (netId=2) fallback overlay alongside ivnp_net (default true).
@@ -221,10 +252,13 @@ type Host struct {
 	sshPub        ssh.PublicKey
 	lanEnabled    bool
 	allowLoopback bool
+	networkNames  []string
 
 	lanDynamic       bool
+	lanAddrMu        sync.Mutex
 	lanLastPrimary   netip.Addr
 	lanLastTailscale netip.Addr
+	netWatchStop     func()
 
 	admittedLANMu  sync.RWMutex
 	admittedLANIPs map[netip.Addr]struct{}
@@ -615,6 +649,10 @@ func New(ctx context.Context, cfg Config) (*Host, error) {
 			return nil, buildErr
 		}
 	}
+	h.networkNames = make([]string, 0, len(routerCfg.Networks))
+	for _, nc := range routerCfg.Networks {
+		h.networkNames = append(h.networkNames, nc.Name)
+	}
 
 	router, err := ivnp.NewRouter(ctx, routerCfg)
 	if err != nil {
@@ -670,6 +708,12 @@ func New(ctx context.Context, cfg Config) (*Host, error) {
 
 	h.writeMeshRouterFile()
 
+	if !cfg.Mobile && !cfg.LANOnly && len(cfg.customNetworks) == 0 {
+		if stopWatch, ok := startOSNetWatcher(hostCtx, log, h.handleOSNetworkChange); ok {
+			h.netWatchStop = stopWatch
+		}
+	}
+
 	h.acceptWG.Add(3)
 	go h.acceptMakoLoop()
 	go h.acceptControlLoop()
@@ -703,27 +747,26 @@ func (h *Host) buildRouterAndDestConfig(ident *ivnp.Identity, cleanup *[]func())
 		lanNet := ivnp.NewDirectNetwork(
 			lanNetworkName,
 			lanNetworkID,
-			ivnp.WithListen(bindAddr),
-			ivnp.WithAdvertise(bindAddr),
-			ivnp.WithSharedPort(),
-			ivnp.WithDisableReseed(),
-			ivnp.WithParticipation(ivnp.ParticipationContributor),
 			ivnp.WithVTLS(ivnp.VeilTransportConfig{
 				Enabled:        true,
-				Bind:           bindAddr,
-				Advertised:     bindAddr,
 				DisableAutoPin: true,
 				FallbackAddr:   probeSrv.addr(),
 			}),
 			ivnp.WithVQUIC(ivnp.VeilTransportConfig{
 				Enabled:        true,
-				Bind:           bindAddr,
-				Advertised:     bindAddr,
 				DisableAutoPin: true,
 			}),
+			ivnp.WithListen(bindAddr),
+			ivnp.WithAdvertise(bindAddr),
+			ivnp.WithSharedPort(),
+			ivnp.WithDisableReseed(),
+			ivnp.WithParticipation(ivnp.ParticipationContributor),
 		)
 		h.lanEnabled = true
 		rCfg := ivnp.NewRouterConfig(lanNet)
+		if cfg.SocketControl != nil {
+			rCfg = rCfg.With(ivnp.WithAllNetworks(ivnp.WithSocketControl(ivnp.SocketControlFunc(cfg.SocketControl))))
+		}
 		rCfg.Logger = discardLogger()
 		destOpts := []ivnp.DestinationOption{
 			ivnp.WithIdentity(ident),
@@ -767,21 +810,18 @@ func (h *Host) buildRouterAndDestConfig(ident *ivnp.Identity, cleanup *[]func())
 				lanNetworkID,
 				ivnp.WithDisableReseed(),
 				ivnp.WithParticipation(ivnp.ParticipationClient),
-				ivnp.WithOutboundOnly(),
 				ivnp.WithVTLS(ivnp.VeilTransportConfig{
 					Enabled:        true,
-					OutboundOnly:   true,
-					Keepalive:      45 * time.Second,
 					DisableAutoPin: true,
 				}),
 				ivnp.WithVQUIC(ivnp.VeilTransportConfig{
 					Enabled:        true,
-					OutboundOnly:   true,
-					Keepalive:      22 * time.Second,
 					DisableAutoPin: true,
 				}),
+				ivnp.WithOutboundOnly(),
 				ivnp.WithPeerAdmission(h.lanPeerAdmission),
 			)
+			applyMobileClientCaps(&lanNet)
 			nets = append(nets, lanNet)
 		} else {
 			lanBind := netip.AddrPortFrom(netip.IPv4Unspecified(), 4243)
@@ -819,20 +859,18 @@ func (h *Host) buildRouterAndDestConfig(ident *ivnp.Identity, cleanup *[]func())
 			}
 
 			lanOpts := []ivnp.NetworkOption{
-				ivnp.WithListen(lanBind),
-				ivnp.WithDisableReseed(),
-				ivnp.WithParticipation(ivnp.ParticipationContributor),
 				ivnp.WithVTLS(ivnp.VeilTransportConfig{
 					Enabled:        true,
-					Bind:           lanBind,
 					DisableAutoPin: true,
 					FallbackAddr:   probeFallback,
 				}),
 				ivnp.WithVQUIC(ivnp.VeilTransportConfig{
 					Enabled:        true,
-					Bind:           lanBind,
 					DisableAutoPin: true,
 				}),
+				ivnp.WithListen(lanBind),
+				ivnp.WithDisableReseed(),
+				ivnp.WithParticipation(ivnp.ParticipationContributor),
 			}
 			if !cfg.ExplicitListen {
 				lanOpts = append(lanOpts, ivnp.WithSharedPort())
@@ -952,7 +990,7 @@ func (h *Host) buildRouterAndDestConfig(ident *ivnp.Identity, cleanup *[]func())
 			applyDesktopKeepalives(&i2pNet)
 		}
 		nets = append(nets, i2pNet)
-		dialLegs = append(dialLegs, ivnp.DialLeg{Network: "i2p", After: 100 * time.Millisecond})
+		dialLegs = append(dialLegs, ivnp.DialLeg{Network: ivnp.NetworkNamePublicI2P, After: 100 * time.Millisecond})
 	}
 
 	return h.finishRouterAndDestConfig(ident, nets, dialLegs, lanEnabled, true)
@@ -965,6 +1003,9 @@ func (h *Host) buildRouterAndDestConfig(ident *ivnp.Identity, cleanup *[]func())
 func (h *Host) finishRouterAndDestConfig(ident *ivnp.Identity, nets []ivnp.NetworkConfig, dialLegs []ivnp.DialLeg, lanEnabled, public bool) (ivnp.RouterConfig, []ivnp.DestinationOption, error) {
 	cfg := h.cfg
 	rCfg := ivnp.NewRouterConfig(nets[0], nets[1:]...)
+	if cfg.SocketControl != nil {
+		rCfg = rCfg.With(ivnp.WithAllNetworks(ivnp.WithSocketControl(ivnp.SocketControlFunc(cfg.SocketControl))))
+	}
 	rCfg.Logger = discardLogger()
 	if cfg.ExplicitListen && !cfg.Mobile {
 		rCfg.SharedPorts = true
@@ -1006,7 +1047,7 @@ func (h *Host) finishRouterAndDestConfig(ident *ivnp.Identity, nets []ivnp.Netwo
 			if cfg.Mobile {
 				inCnt, outCnt = 1, 1
 			}
-			destOpts = append(destOpts, ivnp.WithTunnelsOn("i2p", ivnp.TunnelPoolConfig{
+			destOpts = append(destOpts, ivnp.WithTunnelsOn(ivnp.NetworkNamePublicI2P, ivnp.TunnelPoolConfig{
 				Inbound:  ivnp.TunnelDirectionConfig{Count: inCnt, Backup: 1},
 				Outbound: ivnp.TunnelDirectionConfig{Count: outCnt, Backup: 1},
 			}))
@@ -1148,7 +1189,7 @@ func applyLANAdvertisedAddrs(lanNet *ivnp.NetworkConfig, bind netip.AddrPort) (p
 		// Do not assign IPv4 addresses onto an IPv6 wildcard bind.
 		return netip.Addr{}, netip.Addr{}
 	}
-	primaryLAN, tailscaleIP = selectLANAddrs()
+	primaryLAN, tailscaleIP = selectLANAddrsFunc()
 	if !primaryLAN.IsValid() && !tailscaleIP.IsValid() {
 		return netip.Addr{}, netip.Addr{}
 	}
@@ -1340,51 +1381,127 @@ func (h *Host) ImportLANRouterInfoFrom(ctx context.Context, raw []byte, probedAd
 	return nil
 }
 
-func (h *Host) refreshLANAddrs() {
-	if !h.lanDynamic {
+// NotifyNetworkChange forwards an OS-level network transition event to the
+// embedded IVNP router, filtering unknown network handles and expanding empty
+// NetworkChangeDown targets to all configured host networks.
+func (h *Host) NotifyNetworkChange(ctx context.Context, change NetworkChange) error {
+	if h == nil {
+		return nil
+	}
+	router := h.routerPtr.Load()
+	if router == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = h.hostCtx()
+	}
+	var kind ivnp.NetworkChangeKind
+	switch change.Kind {
+	case NetworkChangeTopology:
+		kind = ivnp.NetworkChangeTopology
+	case NetworkChangeDown:
+		kind = ivnp.NetworkChangeDown
+	case NetworkChangeUp:
+		kind = ivnp.NetworkChangeUp
+	default:
+		return fmt.Errorf("p2p: unknown network change kind %d", change.Kind)
+	}
+	var targets []string
+	if len(change.Networks) > 0 {
+		seen := make(map[string]struct{}, len(change.Networks))
+		for _, raw := range change.Networks {
+			name := strings.TrimSpace(raw)
+			if name == "" {
+				continue
+			}
+			if _, dup := seen[name]; dup {
+				continue
+			}
+			if !slices.Contains(h.networkNames, name) {
+				continue
+			}
+			seen[name] = struct{}{}
+			targets = append(targets, name)
+		}
+		if len(targets) == 0 {
+			return nil
+		}
+	} else if kind == ivnp.NetworkChangeDown {
+		if len(h.networkNames) == 0 {
+			return nil
+		}
+		targets = append([]string(nil), h.networkNames...)
+	}
+	return router.NotifyNetworkChange(ctx, ivnp.NetworkChangeEvent{
+		Kind:             kind,
+		Networks:         targets,
+		ResetConnections: change.ResetConnections,
+	})
+}
+
+func (h *Host) handleOSNetworkChange() {
+	if h.isClosed() {
 		return
 	}
+	h.refreshLANAddrs(true)
+}
+
+func (h *Host) refreshLANAddrs(fromOSWatcher bool) {
 	router := h.routerPtr.Load()
 	if router == nil {
 		return
 	}
-	primary, ts := selectLANAddrs()
-	if primary == h.lanLastPrimary && ts == h.lanLastTailscale {
+	var (
+		lanChanged bool
+		lanAddrs   []ivnp.TransportAddr
+	)
+	if h.lanDynamic {
+		primary, ts := selectLANAddrsFunc()
+		h.lanAddrMu.Lock()
+		lanChanged = primary != h.lanLastPrimary || ts != h.lanLastTailscale
+		if lanChanged {
+			h.lanLastPrimary, h.lanLastTailscale = primary, ts
+		}
+		h.lanAddrMu.Unlock()
+
+		if lanChanged && (primary.IsValid() || ts.IsValid()) {
+			if port := h.Port(); port > 0 && port <= 65535 {
+				lanIP, tsIP := primary, ts
+				if !lanIP.IsValid() {
+					lanIP = tsIP
+				}
+				if !tsIP.IsValid() {
+					tsIP = lanIP
+				}
+				p := uint16(port)
+				lanAddrs = []ivnp.TransportAddr{
+					{Transport: ivnp.TransportNTCP2, Addr: netip.AddrPortFrom(lanIP, p)},
+					{Transport: ivnp.TransportVQUIC, Addr: netip.AddrPortFrom(lanIP, p)},
+					{Transport: ivnp.TransportVTLS, Addr: netip.AddrPortFrom(tsIP, p)},
+					{Transport: ivnp.TransportSSU2, Addr: netip.AddrPortFrom(tsIP, p)},
+				}
+			}
+		}
+	}
+	if !lanChanged && !fromOSWatcher {
 		return
 	}
-	port := h.Port()
-	if port <= 0 || port > 65535 {
-		return
-	}
-	h.lanLastPrimary, h.lanLastTailscale = primary, ts
-	lanIP, tsIP := primary, ts
-	if !lanIP.IsValid() && !tsIP.IsValid() {
-		return
-	}
-	if !lanIP.IsValid() {
-		lanIP = tsIP
-	}
-	if !tsIP.IsValid() {
-		tsIP = lanIP
-	}
-	p := uint16(port)
-	addrs := []ivnp.TransportAddr{
-		{Transport: ivnp.TransportNTCP2, Addr: netip.AddrPortFrom(lanIP, p)},
-		{Transport: ivnp.TransportVQUIC, Addr: netip.AddrPortFrom(lanIP, p)},
-		{Transport: ivnp.TransportVTLS, Addr: netip.AddrPortFrom(tsIP, p)},
-		{Transport: ivnp.TransportSSU2, Addr: netip.AddrPortFrom(tsIP, p)},
-	}
-	updCtx, cancel := context.WithTimeout(h.ctx, 5*time.Second)
+	updCtx, cancel := context.WithTimeout(h.hostCtx(), 5*time.Second)
 	defer cancel()
-	if err := router.UpdateAdvertisedAddrs(updCtx, lanNetworkName, addrs); err != nil {
-		h.log.Debug("refresh LAN advertised addresses failed", "err", err)
-		return
+	if len(lanAddrs) > 0 {
+		if err := router.UpdateAdvertisedAddrs(updCtx, lanNetworkName, lanAddrs); err != nil {
+			h.log.Debug("refresh LAN advertised addresses failed", "err", err)
+		}
 	}
-	_ = router.NotifyNetworkChange(updCtx, ivnp.NetworkChangeEvent{
-		Kind:             ivnp.NetworkChangeTopology,
-		Networks:         []string{lanNetworkName},
+	if err := h.NotifyNetworkChange(updCtx, NetworkChange{
+		Kind:             NetworkChangeTopology,
 		ResetConnections: true,
-	})
+	}); err != nil {
+		h.log.Debug("notify network change failed", "err", err)
+	}
+	if (lanChanged || (fromOSWatcher && h.lanEnabled)) && h.cfg.OnLANChange != nil {
+		h.cfg.OnLANChange()
+	}
 }
 
 // watch introduces the host to its peers again when its keys change, renews
@@ -1412,7 +1529,7 @@ func (h *Host) watch() {
 		}
 		lanTicks++
 		if h.lanDynamic && lanTicks%5 == 0 {
-			h.refreshLANAddrs()
+			h.refreshLANAddrs(false)
 		}
 		if lanTicks%15 == 0 {
 			h.writeMeshRouterFile()
@@ -1442,6 +1559,9 @@ func (h *Host) Close() error {
 	h.once.Do(func() {
 		if h.cancel != nil {
 			h.cancel()
+		}
+		if h.netWatchStop != nil {
+			h.netWatchStop()
 		}
 		close(h.done)
 		<-h.watchDone
@@ -1611,7 +1731,7 @@ func (h *Host) Addrs() []string {
 	if h.cfg.Host != "" && h.cfg.Host != "0.0.0.0" && h.cfg.Host != "::" {
 		return []string{net.JoinHostPort(h.cfg.Host, portStr)}
 	}
-	primaryLAN, tailscaleIP := selectLANAddrs()
+	primaryLAN, tailscaleIP := selectLANAddrsFunc()
 	var out []string
 	if primaryLAN.IsValid() {
 		out = append(out, net.JoinHostPort(primaryLAN.String(), portStr))
@@ -1945,7 +2065,7 @@ func (h *Host) importPeerHints(ctx context.Context, target PeerID, addrs []strin
 			defer wg.Done()
 			probeCtx, cancel := context.WithTimeout(budgetCtx, probeReadTimeout)
 			defer cancel()
-			res, err := ProbeInfo(probeCtx, addr)
+			res, err := ProbeInfoWithControl(probeCtx, addr, h.cfg.SocketControl)
 			if err != nil || res.ID != target || len(res.RouterInfo) == 0 {
 				return
 			}

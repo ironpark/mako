@@ -100,6 +100,8 @@ func (d *Daemon) startP2P(ctx context.Context, dir string) error {
 		OnPeer:            d.onPeer,
 		OnDrop:            d.onDrop,
 		OnEvict:           d.onEvict,
+		OnLANChange:       d.notifyLANChange,
+		SocketControl:     d.socketControl,
 		LAN:               cfg.P2P.LANEnabled(),
 		I2PFallback:       cfg.P2P.I2PFallbackEnabled(),
 		RelayedOnly:       cfg.P2P.RelayedOnly,
@@ -131,6 +133,7 @@ func (d *Daemon) startP2P(ctx context.Context, dir string) error {
 		return err
 	}
 	d.p2p = h
+	d.p2pPtr.Store(h)
 	d.keyPrint, d.ownerPrint = fingerprint(h.Key()), fingerprint(h.Owner())
 	h.HandleStreams(func(s *p2p.Stream) {
 		defer s.Close()
@@ -153,6 +156,61 @@ func (d *Daemon) startP2P(ctx context.Context, dir string) error {
 		}
 	}
 	return nil
+}
+
+// NotifyNetworkChange forwards an OS-level network transition event to the
+// embedded IVNP host, refreshes mDNS discovery on recovery/topology changes,
+// and resets peer relink backoff so known peers reconnect immediately.
+func (d *Daemon) NotifyNetworkChange(ctx context.Context, change p2p.NetworkChange) error {
+	if d == nil {
+		return nil
+	}
+	h := d.p2pPtr.Load()
+	if h == nil {
+		return nil
+	}
+	err := h.NotifyNetworkChange(ctx, change)
+	if change.Kind == p2p.NetworkChangeUp || change.Kind == p2p.NetworkChangeTopology {
+		d.notifyLANChange()
+		d.relinkDisconnected()
+	}
+	return err
+}
+
+func (d *Daemon) notifyLANChange() {
+	if d == nil {
+		return
+	}
+	select {
+	case d.mdnsAdvRefresh <- struct{}{}:
+	default:
+	}
+	select {
+	case d.mdnsBrowseRefresh <- struct{}{}:
+	default:
+	}
+}
+
+func (d *Daemon) relinkDisconnected() {
+	d.mu.Lock()
+	for _, try := range d.linking {
+		try.next = time.Time{}
+	}
+	if d.staticWake != nil {
+		close(d.staticWake)
+		d.staticWake = make(chan struct{})
+	}
+	d.mu.Unlock()
+	for _, node := range d.peers.list() {
+		d.link(node)
+	}
+}
+
+func (d *Daemon) staticWakeCh() <-chan struct{} {
+	d.mu.Lock()
+	ch := d.staticWake
+	d.mu.Unlock()
+	return ch
 }
 
 func (d *Daemon) peerID() string {

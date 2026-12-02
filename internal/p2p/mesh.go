@@ -283,15 +283,14 @@ func (h *Host) meshNetwork(m *MeshConfig, listen []ivnp.NetworkOption, bind neti
 	// A team mesh is 2 to 20 nodes: ready as soon as it knows one other
 	// router, rather than the dedicated preset's two, so that a single
 	// floodfill bootstraps it.
-	netdb := ivnp.NetDBConfig{MinRouters: 1}
-	var opts []ivnp.NetworkOption
+	opts := []ivnp.NetworkOption{
+		ivnp.WithNetDBConfig(ivnp.NetDBConfig{MinRouters: 1}),
+	}
 	if h.allowLoopback {
 		// Loopback test meshes share one address: no subnet quotas or hop
 		// IP diversity. The floodfill quorum stays the dedicated preset's.
-		netdb.DisableBucketSubnetQuota = true
-		opts = append(opts, ivnp.WithIPRestriction(0))
+		opts = append(opts, ivnp.WithBucketSubnetQuota(0), ivnp.WithIPRestriction(0))
 	}
-	opts = append(opts, ivnp.WithNetDBConfig(netdb))
 	if cfg.Mobile {
 		// As on ivnp_net: the client profile's slow exploration and small
 		// pools spare a phone's battery.
