@@ -89,16 +89,40 @@ func (d *Daemon) localWorktreeAt(dir string) *protocol.Worktree {
 	return nil
 }
 
-// remoteWorktreeAt returns a copy of the peer-reported session worktree sitting
-// at dir on nodeID, or nil if none matches.
+// remoteNodeSessions returns all known sessions on non-local nodeID across
+// IVNP mesh peers, locally-hosted direct-SSH sessions, and tunneled SSH daemons.
+func (d *Daemon) remoteNodeSessions(nodeID string) []*protocol.SessionInfo {
+	if nodeID == "" {
+		return nil
+	}
+	var out []*protocol.SessionInfo
+	for _, info := range d.meshSessions(d.routing()) {
+		if info.GetNodeId() == nodeID {
+			out = append(out, info)
+		}
+	}
+	for _, info := range d.localSessionSnapshots() {
+		if info.GetNodeId() == nodeID {
+			out = appendUnlisted(out, []*protocol.SessionInfo{info})
+		}
+	}
+	if d.ssh != nil {
+		for _, info := range d.ssh.daemonSessions() {
+			if info.GetNodeId() == nodeID {
+				out = appendUnlisted(out, []*protocol.SessionInfo{info})
+			}
+		}
+	}
+	return out
+}
+
+// remoteWorktreeAt returns a copy of the peer-reported or SSH session worktree
+// sitting at dir on nodeID, or nil if none matches.
 func (d *Daemon) remoteWorktreeAt(nodeID, dir string) *protocol.Worktree {
 	if nodeID == "" || dir == "" {
 		return nil
 	}
-	for _, info := range d.meshSessions(d.routing()) {
-		if info.GetNodeId() != nodeID {
-			continue
-		}
+	for _, info := range d.remoteNodeSessions(nodeID) {
 		if w := info.GetWorktree(); w != nil && w.GetPath() != "" && sameRemotePath(w.GetPath(), dir) {
 			return proto.CloneOf(w)
 		}
@@ -239,10 +263,7 @@ func (g daemonGitHost) Allowed(t plugin.GitTarget) bool {
 			}
 		}
 	}
-	for _, info := range d.meshSessions(d.routing()) {
-		if info.GetNodeId() != nodeID {
-			continue
-		}
+	for _, info := range d.remoteNodeSessions(nodeID) {
 		if p := info.GetProject(); p != "" && remotePathWithin(t.Path, p) {
 			return true
 		}
@@ -317,6 +338,7 @@ func (g daemonGitHost) Run(ctx context.Context, t plugin.GitTarget, r *protocol.
 	req.Worktree = nil
 
 	local := d.isLocalGitNode(t.Node)
+	directSSH := !local && d.isDirectSSH(t.Node)
 	var top string
 	if local {
 		if err := absolute(t.Path); err != nil {
@@ -331,6 +353,30 @@ func (g daemonGitHost) Run(ctx context.Context, t plugin.GitTarget, r *protocol.
 				return "", err
 			}
 		}
+	} else if directSSH {
+		for _, p := range req.GetPaths() {
+			norm := strings.ReplaceAll(p, `\`, "/")
+			if norm == "" || strings.HasPrefix(norm, "/") || hasDotDotPath(norm) {
+				return "", fmt.Errorf("path %q is outside the target folder", p)
+			}
+		}
+		scope, err := onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (sshremote.GitWorkTreeScope, error) {
+			return sshremote.ResolveGitWorkTree(ctx, host, ctrl, home, t.Path, req.GetPaths())
+		})
+		if err != nil {
+			return "", err
+		}
+		top = scope.Top
+		if scope.Folder != "" {
+			req.Root = scope.Folder
+		}
+		if scope.Top != "" && scope.Folder != "" && !sameRemotePath(scope.Top, scope.Folder) {
+			if g.Allowed(plugin.GitTarget{Node: t.Node, Path: scope.Top}) {
+				req.Root = scope.Top
+			} else if err := scopeRemoteGitRun(req, scope.Top, scope.Folder, scope.ResolvedPaths); err != nil {
+				return "", err
+			}
+		}
 	}
 	if worktree {
 		var wt *protocol.Worktree
@@ -341,6 +387,9 @@ func (g daemonGitHost) Run(ctx context.Context, t plugin.GitTarget, r *protocol.
 			}
 		} else {
 			wt = d.remoteWorktreeAt(t.Node, t.Path)
+			if wt == nil && top != "" {
+				wt = d.remoteWorktreeAt(t.Node, top)
+			}
 		}
 		if wt == nil {
 			return "", errors.New("no session worktree at target folder")
@@ -353,7 +402,7 @@ func (g daemonGitHost) Run(ctx context.Context, t plugin.GitTarget, r *protocol.
 		return res.GetOutput(), err
 	}
 	req.NodeId = t.Node
-	if d.isDirectSSH(t.Node) {
+	if directSSH {
 		res, err := onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (*protocol.GitResult, error) {
 			return sshremote.GitRun(ctx, host, ctrl, home, req)
 		})
@@ -386,6 +435,40 @@ func scopeGitRun(req *protocol.GitRun, top, folder string) error {
 			return fmt.Errorf("path %q is outside the target folder", p)
 		}
 		req.Paths[i] = filepath.ToSlash(rel)
+	}
+	req.Root = folder
+	return nil
+}
+
+func scopeRemoteGitRun(req *protocol.GitRun, top, folder string, resolvedPaths []string) error {
+	switch req.GetOp() {
+	case protocol.GitOpCommit:
+		if len(req.GetPaths()) == 0 && !req.GetAmend() {
+			return errors.New("committing all changes requires access to the worktree root")
+		}
+	case protocol.GitOpDiscardFiles, protocol.GitOpIgnore:
+	default:
+		return fmt.Errorf("%s requires access to the worktree root", req.GetOp())
+	}
+	cleanTop := cleanRemotePath(top)
+	cleanFolder := cleanRemotePath(folder)
+	prefix := cleanFolder + "/"
+	for i, p := range req.GetPaths() {
+		norm := strings.ReplaceAll(p, `\`, "/")
+		if norm == "" || strings.HasPrefix(norm, "/") || hasDotDotPath(norm) {
+			return fmt.Errorf("path %q is outside the target folder", p)
+		}
+		full := cleanRemotePath(cleanTop + "/" + norm)
+		if full == cleanFolder || !strings.HasPrefix(full, prefix) || !remotePathWithin(full, cleanFolder) {
+			return fmt.Errorf("path %q is outside the target folder", p)
+		}
+		if i < len(resolvedPaths) && resolvedPaths[i] != "" {
+			phys := cleanRemotePath(resolvedPaths[i])
+			if phys == cleanFolder || !strings.HasPrefix(phys, prefix) || !remotePathWithin(phys, cleanFolder) {
+				return fmt.Errorf("path %q is outside the target folder", p)
+			}
+		}
+		req.Paths[i] = strings.TrimPrefix(full, prefix)
 	}
 	req.Root = folder
 	return nil
@@ -733,7 +816,7 @@ func (d *Daemon) repoStampFor(node, folder, top string) string {
 	if local {
 		sessions = d.listSessions()
 	} else {
-		sessions = d.meshSessions(d.routing())
+		sessions = d.remoteNodeSessions(nodeID)
 	}
 
 	repos := map[string]bool{}

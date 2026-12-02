@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"flag"
 	"fmt"
@@ -416,7 +417,8 @@ func listNodes(ctx context.Context, c *client.Client) error {
 }
 
 // outdatedNote warns of an SSH host whose running makod is older than the
-// one installed there, or "" for any other node.
+// one installed there, or older than this build's protocol, or "" for any
+// other node.
 func outdatedNote(n *protocol.Node) string {
 	for _, f := range n.GetFeatures() {
 		rest, ok := strings.CutPrefix(f, sshremote.FeatureSSHDaemonOutdated)
@@ -424,10 +426,14 @@ func outdatedNote(n *protocol.Node) string {
 			continue
 		}
 		installed := strings.TrimPrefix(rest, "=")
-		if installed == "" {
-			installed = "the installed one"
+		running := cmp.Or(n.GetVersion(), "an older build")
+		if installed != "" && installed != n.GetVersion() {
+			return fmt.Sprintf("warning: %s runs makod %s, not %s: restart that makod to use the installed binary (its sessions stop with it)", n.GetName(), running, installed)
 		}
-		return fmt.Sprintf("warning: %s runs makod %s, not %s: restart that makod to use the installed binary (its sessions stop with it)", n.GetName(), n.GetVersion(), installed)
+		if rev := n.GetRevision(); rev > 0 && rev < protocol.Revision {
+			return fmt.Sprintf("warning: %s runs makod %s (protocol revision %d < %d): upgrade makod on that host (`mako ssh install`) and restart it (its sessions stop with it)", n.GetName(), running, rev, protocol.Revision)
+		}
+		return fmt.Sprintf("warning: %s runs an outdated makod %s: upgrade makod on that host and restart it (its sessions stop with it)", n.GetName(), running)
 	}
 	return ""
 }
@@ -466,17 +472,34 @@ func findNode(ctx context.Context, c *client.Client, ref string) (string, error)
 	return id, nil
 }
 
-// matchNode finds the node ref names among nodes: by its ID, its name, or
-// the start of its ID, as `mako nodes` and `mako ls` print it shortened. It
-// returns the node's ID and how many nodes ref could name: 1 when it names
-// one.
+// matchNode finds the node ref names among nodes: first by exact ID, then by
+// unique exact name, or finally by unique ID prefix, as `mako nodes` and
+// `mako ls` print it shortened. It returns the node's ID and how many nodes
+// ref could name: 1 when it names one.
 func matchNode(nodes []*protocol.Node, ref string) (string, int) {
-	var found []string
+	if ref == "" {
+		return "", 0
+	}
 	for _, n := range nodes {
-		if n.GetId() == ref || n.GetName() == ref {
+		if n.GetId() == ref {
 			return n.GetId(), 1
 		}
-		if ref != "" && strings.HasPrefix(n.GetId(), ref) {
+	}
+	var byName []string
+	for _, n := range nodes {
+		if n.GetName() == ref {
+			byName = append(byName, n.GetId())
+		}
+	}
+	if len(byName) == 1 {
+		return byName[0], 1
+	}
+	if len(byName) > 1 {
+		return "", len(byName)
+	}
+	var found []string
+	for _, n := range nodes {
+		if strings.HasPrefix(n.GetId(), ref) {
 			found = append(found, n.GetId())
 		}
 	}
@@ -490,8 +513,8 @@ func matchNode(nodes []*protocol.Node, ref string) (string, int) {
 // findNode reads one; a reference no node matches goes to the daemon as
 // given, which says it knows no such node.
 func resolveNode(ctx context.Context, c *client.Client, ref string) (string, error) {
-	if ref == "" {
-		return "", nil
+	if ref == "" || ref == c.Node().GetId() {
+		return ref, nil
 	}
 	nodes, err := c.Nodes(ctx)
 	if err != nil {

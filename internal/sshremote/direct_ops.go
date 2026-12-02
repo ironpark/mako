@@ -485,8 +485,13 @@ printf 'ROOT=%%s\nBRANCH=%%s\nURL=%%s\nHEAD=%%s\n' "$_r" "$_b" "$_u" "$_h"`, rem
 }
 
 // GitStatus reads git status, branches, upstream ahead/behind, stashes, and
-// diff line counts on the remote SSH host.
+// diff line counts on the remote SSH host. When req.Base is non-empty, it
+// computes the work tree's changes since merge-base(req.Base, HEAD), matching
+// gitops.BaseStatus.
 func GitStatus(ctx context.Context, h config.SSHHost, controlPath, remoteHome string, req *protocol.GitStatus) (*protocol.GitChanges, error) {
+	if base := strings.TrimSpace(req.GetBase()); base != "" {
+		return gitBaseStatus(ctx, h, controlPath, remoteHome, req.GetPath(), base)
+	}
 	target := ExpandRemotePath(req.GetPath(), remoteHome)
 	script := fmt.Sprintf(`%s; _d=%s; %s
 _r="$(git -C "$_d" --no-optional-locks rev-parse --show-toplevel 2>/dev/null)" || { printf 'NOT_REPO=1\n'; exit 0; }
@@ -507,6 +512,222 @@ git -C "$_r" --no-optional-locks stash list --format='%%gd%%x09%%ct%%x09%%gs' 2>
 		return nil, err
 	}
 	return ParseGitStatusOutput(string(out)), nil
+}
+
+func gitBaseStatus(ctx context.Context, h config.SSHHost, controlPath, remoteHome, rawPath, base string) (*protocol.GitChanges, error) {
+	if strings.HasPrefix(base, "-") || base == "" {
+		return nil, fmt.Errorf("%q is not a branch or commit", base)
+	}
+	target := ExpandRemotePath(rawPath, remoteHome)
+	script := fmt.Sprintf(`%s; set -e; _d=%s; %s
+_r="$(git -C "$_d" --no-optional-locks rev-parse --show-toplevel)"
+_mb="$(git -C "$_r" --no-optional-locks merge-base %s HEAD)"
+_br="$(git -C "$_r" --no-optional-locks symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+printf 'ROOT=%%s\0BRANCH=%%s\0===NAMESTATUS===\0' "$_r" "$_br"
+git -C "$_r" --no-optional-locks diff -M --name-status -z "$_mb"
+printf '\0===NUMSTAT===\0'
+git -C "$_r" --no-optional-locks diff -M --numstat -z "$_mb"
+printf '\0===UNTRACKED===\0'
+if command -v python3 >/dev/null 2>&1; then
+  git -C "$_r" --no-optional-locks ls-files --others --exclude-standard -z | python3 -c '
+import os, sys
+root = sys.argv[1]
+raw = sys.stdin.buffer.read().split(b"\0")
+for item in raw:
+    if not item:
+        continue
+    rel = item.decode("utf-8", "surrogateescape")
+    fp = os.path.join(root, rel)
+    try:
+        with open(fp, "rb") as f:
+            data = f.read()
+        if b"\0" in data[:8000]:
+            sys.stdout.buffer.write(b"-\t" + item + b"\0")
+        else:
+            lines = data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
+            sys.stdout.buffer.write(str(lines).encode() + b"\t" + item + b"\0")
+    except OSError:
+        sys.stdout.buffer.write(b"-\t" + item + b"\0")
+' "$_r"
+else
+  git -C "$_r" --no-optional-locks ls-files --others --exclude-standard -z | while IFS= read -r -d '' _u; do
+    _n="$(wc -l < "$_r/$_u" 2>/dev/null | tr -d ' ' || echo 0)"
+    printf '%%s\t%%s\0' "$_n" "$_u"
+  done
+fi`, remotePathPrelude, ShellQuote(target), shellExpandRemotePath("_d", `"$HOME"`), ShellQuote(base))
+
+	out, err := runSSH(ctx, h, controlPath, script)
+	if err != nil {
+		return nil, err
+	}
+	return parseGitBaseStatusOutput(out), nil
+}
+
+func parseGitBaseStatusOutput(raw []byte) *protocol.GitChanges {
+	const (
+		namestatusMark = "\x00===NAMESTATUS===\x00"
+		numstatMark    = "\x00===NUMSTAT===\x00"
+		untrackedMark  = "\x00===UNTRACKED===\x00"
+	)
+	s := string(raw)
+	i1 := strings.Index(s, namestatusMark)
+	i2 := strings.Index(s, numstatMark)
+	i3 := strings.Index(s, untrackedMark)
+	if i1 < 0 || i2 < i1 || i3 < i2 {
+		return &protocol.GitChanges{}
+	}
+	header := s[:i1]
+	names := s[i1+len(namestatusMark) : i2]
+	nums := s[i2+len(numstatMark) : i3]
+	untracked := s[i3+len(untrackedMark):]
+
+	ch := &protocol.GitChanges{}
+	for tok := range strings.SplitSeq(header, "\x00") {
+		if r, ok := strings.CutPrefix(tok, "ROOT="); ok {
+			ch.Root = r
+		} else if b, ok := strings.CutPrefix(tok, "BRANCH="); ok {
+			ch.Branch = b
+		}
+	}
+
+	var files []*protocol.GitFile
+	at := map[string]int{}
+	f := strings.Split(names, "\x00")
+	for i := 0; i+1 < len(f); i += 2 {
+		if f[i] == "" {
+			continue
+		}
+		file := &protocol.GitFile{Path: f[i+1]}
+		switch f[i][0] {
+		case 'A':
+			file.Status = protocol.GitAdded
+		case 'D':
+			file.Status = protocol.GitDeleted
+		case 'R', 'C':
+			if i+2 >= len(f) {
+				continue
+			}
+			file.Status, file.From, file.Path = protocol.GitRenamed, f[i+1], f[i+2]
+			if f[i][0] == 'C' {
+				file.Status, file.From = protocol.GitAdded, ""
+			}
+			i++
+		default:
+			file.Status = protocol.GitModified
+		}
+		at[file.GetPath()] = len(files)
+		files = append(files, file)
+	}
+
+	n := strings.Split(nums, "\x00")
+	for i := 0; i < len(n); i++ {
+		parts := strings.SplitN(n[i], "\t", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		p := parts[2]
+		if p == "" && i+2 < len(n) {
+			p = n[i+2]
+			i += 2
+		}
+		j, ok := at[p]
+		if !ok {
+			continue
+		}
+		if parts[0] == "-" || parts[1] == "-" {
+			files[j].Binary = true
+			continue
+		}
+		files[j].Added, _ = strconv.ParseInt(parts[0], 10, 64)
+		files[j].Removed, _ = strconv.ParseInt(parts[1], 10, 64)
+	}
+
+	for rec := range strings.SplitSeq(untracked, "\x00") {
+		if rec == "" {
+			continue
+		}
+		cnt, p, ok := strings.Cut(rec, "\t")
+		if !ok || p == "" {
+			continue
+		}
+		gf := &protocol.GitFile{Path: p, Status: protocol.GitAdded}
+		if cnt == "-" {
+			gf.Binary = true
+		} else {
+			gf.Added, _ = strconv.ParseInt(cnt, 10, 64)
+		}
+		files = append(files, gf)
+	}
+	ch.Files = files
+	return ch
+}
+
+// GitWorkTreeScope describes the physical directory of a remote Git target,
+// its enclosing worktree root, and the physical realpaths of candidate paths.
+type GitWorkTreeScope struct {
+	Folder        string
+	Top           string
+	ResolvedPaths []string
+}
+
+// ResolveGitWorkTree resolves the physical paths of rawTarget, its enclosing
+// Git worktree top-level, and each top-relative candidate path on the SSH host.
+func ResolveGitWorkTree(ctx context.Context, h config.SSHHost, controlPath, remoteHome, rawTarget string, relPaths []string) (GitWorkTreeScope, error) {
+	target := ExpandRemotePath(rawTarget, remoteHome)
+	var pathArgs strings.Builder
+	for _, p := range relPaths {
+		pathArgs.WriteByte(' ')
+		pathArgs.WriteString(ShellQuote(p))
+	}
+	script := fmt.Sprintf(`%s; set -e; _d=%s; %s
+if [ ! -d "$_d" ]; then echo "not a directory: $_d" >&2; exit 1; fi
+_folder="$(cd "$_d" && pwd -P)"
+_top=""
+if _rawtop="$(git -C "$_folder" --no-optional-locks rev-parse --show-toplevel 2>/dev/null)"; then
+  _top="$(cd "$_rawtop" 2>/dev/null && pwd -P || printf '%%s' "$_rawtop")"
+fi
+printf 'FOLDER=%%s\0TOP=%%s\0' "$_folder" "$_top"
+if [ -n "$_top" ]; then
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$_top"%s <<'PY'
+import os, sys
+top = sys.argv[1]
+for rel in sys.argv[2:]:
+    sys.stdout.buffer.write(b"P=" + os.path.realpath(os.path.join(top, rel)).encode("utf-8", "surrogateescape") + b"\0")
+PY
+  else
+    for _rel in%s; do
+      _full="$_top/$_rel"
+      _dir="$(dirname -- "$_full")"
+      _base="$(basename -- "$_full")"
+      if _pdir="$(cd "$_dir" 2>/dev/null && pwd -P)"; then
+        if [ -L "$_pdir/$_base" ] && _plink="$(cd "$_pdir/$_base" 2>/dev/null && pwd -P)"; then
+          printf 'P=%%s\0' "$_plink"
+        else
+          printf 'P=%%s\0' "$_pdir/$_base"
+        fi
+      else
+        printf 'P=%%s\0' "$_full"
+      fi
+    done
+  fi
+fi`, remotePathPrelude, ShellQuote(target), shellExpandRemotePath("_d", `"$HOME"`), pathArgs.String(), pathArgs.String())
+
+	out, err := runSSH(ctx, h, controlPath, script)
+	if err != nil {
+		return GitWorkTreeScope{}, err
+	}
+	var sc GitWorkTreeScope
+	for tok := range strings.SplitSeq(string(out), "\x00") {
+		if v, ok := strings.CutPrefix(tok, "FOLDER="); ok {
+			sc.Folder = v
+		} else if v, ok := strings.CutPrefix(tok, "TOP="); ok {
+			sc.Top = v
+		} else if v, ok := strings.CutPrefix(tok, "P="); ok {
+			sc.ResolvedPaths = append(sc.ResolvedPaths, v)
+		}
+	}
+	return sc, nil
 }
 
 // ParseGitStatusOutput parses the multi-section output produced by GitStatus.
