@@ -275,4 +275,123 @@ class NetworkMonitorTest {
         assertNull(NetworkTransitionTracker.parseIp("1::2::3"))
         assertNull(NetworkTransitionTracker.parseIp("256.0.0.1"))
     }
+
+    @Test fun activeVpnPreservesPhysicalNetworkRoamingAndDeduplicatesFullTunnelCallbacks() {
+        val tracker = NetworkTransitionTracker()
+        val wifi = TrackedNetwork(id = 10L, transport = NetworkTransport.WIFI, validated = true)
+        val cell = TrackedNetwork(id = 20L, transport = NetworkTransport.CELLULAR, validated = true)
+
+        tracker.onAvailable(wifi)
+        tracker.onAvailable(cell)
+        tracker.onLinkPropertiesChanged(10L, "wlan0|4:192.168.1.10/24")
+        tracker.onLinkPropertiesChanged(20L, "rmnet0|4:10.1.2.3/32")
+        tracker.finishStartup()
+
+        // Full-tunnel VPN matching both callback and vpnCallback emits topology once.
+        assertEquals(
+            listOf(NetworkChangeDispatch("topology", "", true)),
+            tracker.onCapabilitiesChanged(30L, NetworkTransport.VPN, validated = true),
+        )
+        assertTrue(tracker.onVpnAvailable(30L).isEmpty())
+
+        // While VPN is active, socket binding is completely deferred.
+        assertNull(tracker.selectNetworkForAddress("192.168.1.50:4243"))
+        assertNull(tracker.selectNetworkForAddress("203.0.113.10:443"))
+
+        // Physical Wi-Fi DHCP renumbering still emits global topology while VPN is active.
+        assertEquals(
+            listOf(NetworkChangeDispatch("topology", "", true)),
+            tracker.onLinkPropertiesChanged(10L, "wlan0|4:192.168.2.50/24"),
+        )
+
+        // Wi-Fi -> Cellular failover still emits down("lan") AND global topology while VPN is active.
+        assertEquals(
+            listOf(
+                NetworkChangeDispatch("down", "lan", true),
+                NetworkChangeDispatch("topology", "", true),
+            ),
+            tracker.onLost(10L),
+        )
+
+        // Doze block/unblock on remaining physical cellular still fires while VPN is active.
+        assertEquals(
+            listOf(NetworkChangeDispatch("down", "", true)),
+            tracker.onBlockedStatusChanged(20L, blocked = true),
+        )
+        assertEquals(
+            listOf(NetworkChangeDispatch("up", "", true)),
+            tracker.onBlockedStatusChanged(20L, blocked = false),
+        )
+
+        // Losing last physical network emits global down even though VPN TUN handle stays open;
+        // regaining physical network emits global up.
+        assertEquals(
+            listOf(NetworkChangeDispatch("down", "", true)),
+            tracker.onLost(20L),
+        )
+        assertEquals(
+            listOf(NetworkChangeDispatch("up", "", true)),
+            tracker.onAvailable(cell),
+        )
+
+        // Duplicate VPN loss from both callbacks emits topology only once.
+        assertEquals(
+            listOf(NetworkChangeDispatch("topology", "", true)),
+            tracker.onLost(30L),
+        )
+        assertTrue(tracker.onVpnLost(30L).isEmpty())
+    }
+
+    @Test fun ipv6UlaOnlyWifiDoesNotHijackPublicIpv6WanFromIpv6Cellular() {
+        val tracker = NetworkTransitionTracker()
+        val ulaSubnet = LanSubnet(NetworkTransitionTracker.parseIp("fd12:3456:789a::1")!!.bytes, 64, isV4 = false)
+
+        // IPv4-only Wi-Fi with local ULA subnet (hasIPv6 = false because no global IPv6 or ::/0 route).
+        tracker.onAvailable(
+            TrackedNetwork(
+                id = 10L,
+                transport = NetworkTransport.WIFI,
+                validated = true,
+                hasIPv4 = true,
+                hasIPv6 = false,
+                lanSubnets = listOf(ulaSubnet),
+            )
+        )
+        // IPv6-capable cellular.
+        tracker.onAvailable(
+            TrackedNetwork(
+                id = 20L,
+                transport = NetworkTransport.CELLULAR,
+                validated = true,
+                hasIPv4 = false,
+                hasIPv6 = true,
+            )
+        )
+        tracker.finishStartup()
+
+        // ULA LAN target stays pinned to Wi-Fi, while public IPv6 WAN binds to cellular.
+        assertEquals(10L, tracker.selectNetworkForAddress("[fd12:3456:789a::42]:4243"))
+        assertEquals(10L, tracker.selectNetworkForAddress("[fd99:1111::1]:4243"))
+        assertEquals(20L, tracker.selectNetworkForAddress("[2001:db8::1]:443"))
+        assertEquals(10L, tracker.selectNetworkForAddress("203.0.113.10:443"))
+    }
+
+    @Test fun blockedNetworkConsistencyOnArrivalAndLoss() {
+        val tracker = NetworkTransitionTracker()
+        tracker.onAvailable(TrackedNetwork(id = 10L, transport = NetworkTransport.WIFI, validated = true))
+        tracker.onAvailable(TrackedNetwork(id = 20L, transport = NetworkTransport.CELLULAR, validated = true, blocked = true))
+        tracker.finishStartup()
+
+        // Losing the sole unblocked network while only a blocked network remains emits global down.
+        assertEquals(
+            listOf(NetworkChangeDispatch("down", "", true)),
+            tracker.onLost(10L),
+        )
+
+        // An unblocked cellular network arriving while only a blocked network exists emits global up.
+        assertEquals(
+            listOf(NetworkChangeDispatch("up", "", true)),
+            tracker.onAvailable(TrackedNetwork(id = 21L, transport = NetworkTransport.CELLULAR, validated = true)),
+        )
+    }
 }

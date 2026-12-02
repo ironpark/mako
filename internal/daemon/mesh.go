@@ -175,7 +175,9 @@ func (d *Daemon) NotifyNetworkChange(ctx context.Context, change p2p.NetworkChan
 		return err
 	}
 	if change.Kind == p2p.NetworkChangeUp || change.Kind == p2p.NetworkChangeTopology {
-		if len(change.Networks) == 0 || slices.Contains(change.Networks, "lan") {
+		if len(change.Networks) == 0 || slices.ContainsFunc(change.Networks, func(s string) bool {
+			return strings.TrimSpace(s) == "lan"
+		}) {
 			d.notifyLANChange()
 		}
 		d.relinkDisconnected()

@@ -95,7 +95,11 @@ func (d *Daemon) discover(ctx context.Context) {
 // mdnsAdvMinLifetime enforces a brief settle window between zeroconf.Register
 // and Server.Shutdown so grandcat/zeroconf's listener goroutines finish starting
 // before Shutdown calls WaitGroup.Wait.
-var mdnsAdvMinLifetime = 250 * time.Millisecond
+var (
+	mdnsAdvMinLifetime = 250 * time.Millisecond
+	mdnsAdvRetryMin    = 5 * time.Second
+	mdnsAdvRetryMax    = 60 * time.Second
+)
 
 // runMDNSAdvertiser publishes the daemon's Bonjour record and re-registers it
 // whenever refresh fires (such as after an OS interface or LAN IP change) so
@@ -104,37 +108,68 @@ func runMDNSAdvertiser(ctx context.Context, refresh <-chan struct{}, advertise f
 	var (
 		shutdown func()
 		regAt    time.Time
+		retry    *time.Timer
+		retryCh  <-chan time.Time
+		backoff  = mdnsAdvRetryMin
 	)
+	stopRetry := func() {
+		if retry != nil {
+			retry.Stop()
+			retry = nil
+			retryCh = nil
+		}
+	}
+	scheduleRetry := func() {
+		stopRetry()
+		if ctx.Err() != nil || backoff <= 0 {
+			return
+		}
+		retry = time.NewTimer(backoff)
+		retryCh = retry.C
+		if mdnsAdvRetryMax > 0 {
+			backoff = min(backoff*2, mdnsAdvRetryMax)
+		}
+	}
 	stopCurrent := func() {
 		if shutdown == nil {
 			return
 		}
+		// Always honor the bounded settle window (even on ctx cancel) so
+		// grandcat/zeroconf's recv4/recv6 goroutines finish WaitGroup.Add(1)
+		// before Server.Shutdown calls WaitGroup.Wait.
 		if rem := mdnsAdvMinLifetime - time.Since(regAt); rem > 0 {
 			timer := time.NewTimer(rem)
-			select {
-			case <-timer.C:
-			case <-ctx.Done():
-				// Wait briefly even on cancel only if called immediately after register
-				// to avoid racing zeroconf's initial WaitGroup.Add.
-			}
-			timer.Stop()
+			<-timer.C
 		}
 		shutdown()
 		shutdown = nil
 	}
 	register := func() {
+		stopRetry()
 		stopCurrent()
+		if ctx.Err() != nil {
+			return
+		}
 		stop, err := advertise()
 		if err != nil {
 			if log != nil {
 				log.Warn("bonjour advertise failed", "err", err)
 			}
+			scheduleRetry()
 			return
 		}
 		shutdown = stop
 		regAt = time.Now()
+		backoff = mdnsAdvRetryMin
 	}
-	defer stopCurrent()
+	defer func() {
+		stopRetry()
+		stopCurrent()
+	}()
+
+	if ctx.Err() != nil {
+		return
+	}
 
 	// Drain any stale refresh queued before the initial advertisement.
 	select {
@@ -150,10 +185,15 @@ func runMDNSAdvertiser(ctx context.Context, refresh <-chan struct{}, advertise f
 		select {
 		case <-ctx.Done():
 			return
+		case <-retryCh:
+			retry = nil
+			retryCh = nil
+			register()
 		case _, ok := <-refresh:
 			if !ok {
 				return
 			}
+			backoff = mdnsAdvRetryMin
 			register()
 		}
 	}

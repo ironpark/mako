@@ -130,6 +130,7 @@ internal data class NetworkChangeDispatch(
  */
 internal class NetworkTransitionTracker {
     private val tracked = LinkedHashMap<Long, TrackedNetwork>()
+    private val activeVpns = LinkedHashSet<Long>()
     private var startupSettled = false
 
     @Synchronized
@@ -138,7 +139,33 @@ internal class NetworkTransitionTracker {
     }
 
     @Synchronized
+    fun onVpnAvailable(id: Long): List<NetworkChangeDispatch> {
+        tracked.remove(id)
+        val added = activeVpns.add(id)
+        if (!added || !startupSettled || tracked.values.none { it.isUsable() }) {
+            return emptyList()
+        }
+        return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, "", true))
+    }
+
+    @Synchronized
+    fun onVpnLost(id: Long): List<NetworkChangeDispatch> {
+        tracked.remove(id)
+        val removed = activeVpns.remove(id)
+        if (!removed || !startupSettled || tracked.values.none { it.isUsable() }) {
+            return emptyList()
+        }
+        return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, "", true))
+    }
+
+    @Synchronized
     fun onAvailable(network: TrackedNetwork): List<NetworkChangeDispatch> {
+        if (network.transport == NetworkTransport.VPN) {
+            return onVpnAvailable(network.id)
+        }
+        if (activeVpns.contains(network.id)) {
+            return emptyList()
+        }
         if (!network.hasCapabilities) {
             tracked.putIfAbsent(network.id, network)
             return emptyList()
@@ -152,6 +179,10 @@ internal class NetworkTransitionTracker {
         transport: NetworkTransport,
         validated: Boolean,
     ): List<NetworkChangeDispatch> {
+        if (transport == NetworkTransport.VPN) {
+            return onVpnAvailable(id)
+        }
+        activeVpns.remove(id)
         val prev = tracked[id]
         if (prev == null || !prev.hasCapabilities) {
             val arrived = (prev ?: TrackedNetwork(id = id, transport = transport, validated = validated))
@@ -161,10 +192,10 @@ internal class NetworkTransitionTracker {
         if (prev.transport == transport && prev.validated == validated) {
             return emptyList()
         }
-        val hadLan = hasLanNetwork()
+        val hadLan = hasUsableLanNetwork()
         val prevPreferred = preferredInternetNetwork()?.id
         tracked[id] = prev.copy(transport = transport, validated = validated)
-        if (!startupSettled) {
+        if (!startupSettled || prev.blocked) {
             return emptyList()
         }
         if (transport.isLanCapable() && !hadLan) {
@@ -173,9 +204,6 @@ internal class NetworkTransitionTracker {
             } else {
                 listOf(NetworkChangeDispatch(KIND_UP, LAN_NETWORK, true))
             }
-        }
-        if (transport == NetworkTransport.VPN && prev.transport != NetworkTransport.VPN) {
-            return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, "", true))
         }
         val nextPreferred = preferredInternetNetwork()?.id
         if (validated && !prev.validated) {
@@ -195,6 +223,7 @@ internal class NetworkTransitionTracker {
 
     @Synchronized
     fun onBlockedStatusChanged(id: Long, blocked: Boolean): List<NetworkChangeDispatch> {
+        if (activeVpns.contains(id)) return emptyList()
         val prev = tracked[id] ?: return emptyList()
         if (prev.blocked == blocked) return emptyList()
         val prevPreferred = preferredInternetNetwork()?.id
@@ -212,7 +241,7 @@ internal class NetworkTransitionTracker {
             }
             return emptyList()
         }
-        if (tracked.values.none { it.hasCapabilities && !it.blocked }) {
+        if (tracked.values.none { it.isUsable() }) {
             return listOf(NetworkChangeDispatch(KIND_DOWN, "", true))
         }
         if (nextPreferred != prevPreferred) {
@@ -229,6 +258,7 @@ internal class NetworkTransitionTracker {
         hasIPv6: Boolean? = null,
         lanSubnets: List<LanSubnet>? = null,
     ): List<NetworkChangeDispatch> {
+        if (activeVpns.contains(id)) return emptyList()
         val prev = tracked[id] ?: return emptyList()
         val nextSig = if (linkSignature.isNotEmpty()) linkSignature else prev.linkSignature
         val updated = prev.copy(
@@ -241,7 +271,7 @@ internal class NetworkTransitionTracker {
         if (linkSignature.isEmpty() || prev.linkSignature.isEmpty() || prev.linkSignature == linkSignature) {
             return emptyList()
         }
-        if (!startupSettled || !prev.hasCapabilities) {
+        if (!startupSettled || !prev.isUsable()) {
             return emptyList()
         }
         if (id == preferredInternetNetwork()?.id) {
@@ -255,15 +285,18 @@ internal class NetworkTransitionTracker {
 
     @Synchronized
     fun onLost(id: Long): List<NetworkChangeDispatch> {
+        if (activeVpns.contains(id)) {
+            return onVpnLost(id)
+        }
         val prevPreferred = preferredInternetNetwork()?.id
         val removed = tracked.remove(id) ?: return emptyList()
         if (!startupSettled || !removed.hasCapabilities) {
             return emptyList()
         }
-        if (tracked.values.none { it.hasCapabilities }) {
+        if (tracked.values.none { it.isUsable() }) {
             return listOf(NetworkChangeDispatch(KIND_DOWN, "", true))
         }
-        if (removed.transport.isLanCapable() && !hasLanNetwork()) {
+        if (removed.transport.isLanCapable() && !hasUsableLanNetwork()) {
             return if (prevPreferred == id) {
                 listOf(
                     NetworkChangeDispatch(KIND_DOWN, LAN_NETWORK, true),
@@ -273,7 +306,7 @@ internal class NetworkTransitionTracker {
                 listOf(NetworkChangeDispatch(KIND_DOWN, LAN_NETWORK, true))
             }
         }
-        if (prevPreferred == id || removed.transport == NetworkTransport.VPN) {
+        if (prevPreferred == id) {
             return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, "", true))
         }
         return emptyList()
@@ -291,7 +324,7 @@ internal class NetworkTransitionTracker {
      */
     @Synchronized
     fun selectNetworkForAddress(address: String?): Long? {
-        if (tracked.values.any { it.transport == NetworkTransport.VPN }) {
+        if (activeVpns.isNotEmpty()) {
             return null
         }
         val host = extractHost(address) ?: return null
@@ -305,8 +338,7 @@ internal class NetworkTransitionTracker {
         if (ip.isPrivateLan()) {
             val subnetMatch = tracked.values
                 .filter {
-                    it.hasCapabilities &&
-                        !it.blocked &&
+                    it.isUsable() &&
                         it.transport.isLanCapable() &&
                         it.lanSubnets.any { subnet -> subnet.matches(ip) }
                 }
@@ -321,7 +353,9 @@ internal class NetworkTransitionTracker {
             if (subnetMatch != null) {
                 return subnetMatch.id
             }
-            return preferredLanNetwork(supportsFamily)?.id
+            return preferredLanNetwork { n ->
+                supportsFamily(n) || n.lanSubnets.any { s -> s.isV4 == ip.isV4 }
+            }?.id
         }
         val lan = preferredLanNetwork(supportsFamily)
         val cell = preferredCellularNetwork(supportsFamily)
@@ -332,7 +366,7 @@ internal class NetworkTransitionTracker {
                 else -> lan.id
             }
         }
-        if (hasUnblockedLanNetwork() && hasUnblockedCellularNetwork()) {
+        if (hasUsableLanNetwork() && hasUsableCellularNetwork()) {
             if (lan != null) {
                 return if (lan.validated || !hasValidatedCellularNetwork()) lan.id else null
             }
@@ -346,16 +380,17 @@ internal class NetworkTransitionTracker {
     @Synchronized
     fun clear() {
         tracked.clear()
+        activeVpns.clear()
         startupSettled = false
     }
 
     private fun applyNetworkArrival(network: TrackedNetwork): List<NetworkChangeDispatch> {
-        val hadAnyUsable = tracked.values.any { it.hasCapabilities }
-        val hadLan = hasLanNetwork()
+        val hadAnyUsable = tracked.values.any { it.isUsable() }
+        val hadLan = hasUsableLanNetwork()
         val prevPreferred = preferredInternetNetwork()?.id
 
         tracked[network.id] = network
-        if (!startupSettled) {
+        if (!startupSettled || network.blocked) {
             return emptyList()
         }
         if (!hadAnyUsable) {
@@ -368,9 +403,6 @@ internal class NetworkTransitionTracker {
                 listOf(NetworkChangeDispatch(KIND_UP, LAN_NETWORK, true))
             }
         }
-        if (network.transport == NetworkTransport.VPN) {
-            return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, "", true))
-        }
         val nextPreferred = preferredInternetNetwork()?.id
         if (nextPreferred != prevPreferred) {
             return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, "", true))
@@ -378,29 +410,28 @@ internal class NetworkTransitionTracker {
         return emptyList()
     }
 
-    private fun hasLanNetwork(): Boolean =
-        tracked.values.any { it.hasCapabilities && it.transport.isLanCapable() }
+    private fun TrackedNetwork.isUsable(): Boolean = hasCapabilities && !blocked
 
-    private fun hasUnblockedLanNetwork(): Boolean =
-        tracked.values.any { it.hasCapabilities && !it.blocked && it.transport.isLanCapable() }
+    private fun hasUsableLanNetwork(): Boolean =
+        tracked.values.any { it.isUsable() && it.transport.isLanCapable() }
 
-    private fun hasUnblockedCellularNetwork(): Boolean =
-        tracked.values.any { it.hasCapabilities && !it.blocked && it.transport == NetworkTransport.CELLULAR }
+    private fun hasUsableCellularNetwork(): Boolean =
+        tracked.values.any { it.isUsable() && it.transport == NetworkTransport.CELLULAR }
 
     private fun hasValidatedCellularNetwork(): Boolean =
-        tracked.values.any { it.hasCapabilities && !it.blocked && it.transport == NetworkTransport.CELLULAR && it.validated }
+        tracked.values.any { it.isUsable() && it.transport == NetworkTransport.CELLULAR && it.validated }
 
     private fun hasOtherValidatedInternet(excludeId: Long): Boolean =
-        tracked.values.any { it.hasCapabilities && !it.blocked && it.id != excludeId && it.validated }
+        tracked.values.any { it.isUsable() && it.id != excludeId && it.validated }
 
     private fun preferredLanNetwork(filter: (TrackedNetwork) -> Boolean): TrackedNetwork? =
         tracked.values
-            .filter { it.hasCapabilities && !it.blocked && it.transport.isLanCapable() && filter(it) }
+            .filter { it.isUsable() && it.transport.isLanCapable() && filter(it) }
             .maxWithOrNull(compareBy<TrackedNetwork>({ it.validated }, { it.transport == NetworkTransport.ETHERNET }, { it.id }))
 
     private fun preferredCellularNetwork(filter: (TrackedNetwork) -> Boolean): TrackedNetwork? =
         tracked.values
-            .filter { it.hasCapabilities && !it.blocked && it.transport == NetworkTransport.CELLULAR && filter(it) }
+            .filter { it.isUsable() && it.transport == NetworkTransport.CELLULAR && filter(it) }
             .maxWithOrNull(compareBy<TrackedNetwork>({ it.validated }, { it.id }))
 
     private fun preferredInternetNetwork(): TrackedNetwork? =
@@ -409,7 +440,6 @@ internal class NetworkTransitionTracker {
             .maxWithOrNull(
                 compareBy<TrackedNetwork>(
                     { !it.blocked },
-                    { it.transport == NetworkTransport.VPN },
                     { it.validated },
                     { it.transport == NetworkTransport.ETHERNET },
                     { it.transport == NetworkTransport.WIFI },
@@ -590,6 +620,7 @@ internal class AndroidNetworkMonitor(
     private val cm = appContext.getSystemService(ConnectivityManager::class.java)
     private val tracker = NetworkTransitionTracker()
     private val networks = ConcurrentHashMap<Long, Network>()
+    @Volatile
     private var forwarder: NetworkEventForwarder? = null
     private var startupJob: Job? = null
 
@@ -644,10 +675,16 @@ internal class AndroidNetworkMonitor(
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
             if (!registered) return
             val id = network.networkHandle
+            val transport = classifyTransport(networkCapabilities)
+            if (transport == NetworkTransport.VPN) {
+                networks.remove(id)
+                forwarder?.submit(tracker.onVpnAvailable(id))
+                return
+            }
             networks[id] = network
             val events = tracker.onCapabilitiesChanged(
                 id = id,
-                transport = classifyTransport(networkCapabilities),
+                transport = transport,
                 validated = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
             )
             forwarder?.submit(events)
@@ -689,19 +726,15 @@ internal class AndroidNetworkMonitor(
         override fun onAvailable(network: Network) {
             if (!registered) return
             val id = network.networkHandle
-            networks[id] = network
-            forwarder?.submit(
-                tracker.onAvailable(
-                    TrackedNetwork(id = id, transport = NetworkTransport.VPN, validated = true)
-                )
-            )
+            networks.remove(id)
+            forwarder?.submit(tracker.onVpnAvailable(id))
         }
 
         override fun onLost(network: Network) {
             if (!registered) return
             val id = network.networkHandle
             networks.remove(id)
-            forwarder?.submit(tracker.onLost(id))
+            forwarder?.submit(tracker.onVpnLost(id))
         }
     }
 
@@ -808,7 +841,6 @@ internal class AndroidNetworkMonitor(
                         }
                     }
                     is Inet6Address -> {
-                        hasIPv6 = true
                         val raw = addr.address
                         if (raw.size == 16) {
                             // Hash the /64 prefix rather than full 128-bit address so RFC 4941
@@ -816,7 +848,12 @@ internal class AndroidNetworkMonitor(
                             sigParts.add("6:${NetworkTransitionTracker.formatIPv6Prefix64(raw)}")
                             val parsed = ParsedIp(isV4 = false, bytes = raw)
                             if (parsed.isPrivateLan()) {
+                                // ULA (fc00::/7) provides local LAN reachability only; do not
+                                // mark the link as having public WAN IPv6 unless a global
+                                // unicast address or IPv6 default route (::/0) is present.
                                 lanSubnets.add(LanSubnet(raw, la.prefixLength, isV4 = false))
+                            } else {
+                                hasIPv6 = true
                             }
                         }
                     }
