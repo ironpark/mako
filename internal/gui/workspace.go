@@ -978,9 +978,42 @@ func (m *model) reloadSyncedConfig() {
 	if err != nil {
 		return
 	}
-	hostDirty := ggui.Peek(m.Host) != draftFrom(m.cfg)
+	draft, was := ggui.Peek(m.Host), draftFrom(m.cfg)
+	// Edited as the save bar tells it: spaces typed into a p2p field are
+	// no edit.
+	hostDirty := p2pAsRead(draft, was) != was
+	// Mesh edits still held after the merge with what is read now, over a
+	// mesh that comes not to read as it did: not to be saved over it until
+	// a revert shows it. Edits the file came to agree with hold nothing.
+	now := draftFrom(cfg)
+	merged := p2pAsRead(mergedP2P(draft, was, now), now)
+	switch {
+	case cfg.P2P.Mesh.DecodeError() == nil:
+		// A mesh that reads holds nothing back.
+		m.meshEditsOverABreak = false
+	case sameMeshWritten(cfg.P2P.Mesh, m.cfg.P2P.Mesh):
+		// The same break read again leaves what is held as it was: a held
+		// field lets a save through while it is put back to what was read,
+		// and is released by a revert, a save, or Settings opened again,
+		// whenever a sync comes.
+	case hostDirty && merged.meshPart() != now.meshPart():
+		// A break, new or other than read, under mesh edits still held
+		// after the merge: held, field by field.
+		m.meshEditsOverABreak, m.meshHeld, m.meshHeldFrom = true, merged.meshPart(), now.meshPart()
+	default:
+		// A break under no mesh edits (none, or ones the file came to
+		// agree with): nothing is held; the page shows it as read.
+		m.meshEditsOverABreak = false
+	}
 	agentsDirty := !sameAgents(ggui.Peek(m.AgentDraft), draftAgents(m.cfg.Agents))
 	*m.cfg = *cfg
+	// A draft edited takes, in the p2p fields it did not edit, what was
+	// read now, so that its save does not take what it read before for an
+	// edit and write it back.
+	if hostDirty {
+		m.Host.Set(mergedP2P(draft, was, draftFrom(cfg)))
+	}
+	m.HostSaves.Set(ggui.Peek(m.HostSaves) + 1)
 	m.Agents.Set(agentspec.Targets(cfg.Agents))
 	m.WorkspaceSync.Set(workspaceSyncs(cfg))
 	m.PluginSync.Set(cfg.Workspace.PluginsEnabled())
