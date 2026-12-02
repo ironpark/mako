@@ -16,10 +16,12 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/gitops"
 	"github.com/ironpark/mako/internal/pathscope"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/protocol"
+	"github.com/ironpark/mako/internal/sshremote"
 	"github.com/ironpark/mako/internal/workspace"
 	"github.com/ironpark/mako/pkg/fsutil"
 )
@@ -266,6 +268,11 @@ func (g daemonGitHost) Status(ctx context.Context, t plugin.GitTarget, base stri
 		return d.gitStatusLocal(ctx, req)
 	}
 	req.NodeId = t.Node
+	if d.isDirectSSH(t.Node) {
+		return onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (*protocol.GitChanges, error) {
+			return sshremote.GitStatus(ctx, host, ctrl, home, req)
+		})
+	}
 	return forward[*protocol.GitChanges](ctx, d, protocol.TypeGitStatus, req)
 }
 
@@ -276,6 +283,11 @@ func (g daemonGitHost) Log(ctx context.Context, t plugin.GitTarget, max int, kno
 		return d.gitLogLocal(ctx, req)
 	}
 	req.NodeId = t.Node
+	if d.isDirectSSH(t.Node) {
+		return onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (*protocol.GitHistory, error) {
+			return sshremote.GitLog(ctx, host, ctrl, home, req)
+		})
+	}
 	return forward[*protocol.GitHistory](ctx, d, protocol.TypeGitLog, req)
 }
 
@@ -286,6 +298,11 @@ func (g daemonGitHost) Show(ctx context.Context, t plugin.GitTarget, hash string
 		return d.gitShowLocal(ctx, req)
 	}
 	req.NodeId = t.Node
+	if d.isDirectSSH(t.Node) {
+		return onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (*protocol.GitCommitInfo, error) {
+			return sshremote.GitShow(ctx, host, ctrl, home, req)
+		})
+	}
 	return forward[*protocol.GitCommitInfo](ctx, d, protocol.TypeGitShow, req)
 }
 
@@ -336,6 +353,12 @@ func (g daemonGitHost) Run(ctx context.Context, t plugin.GitTarget, r *protocol.
 		return res.GetOutput(), err
 	}
 	req.NodeId = t.Node
+	if d.isDirectSSH(t.Node) {
+		res, err := onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (*protocol.GitResult, error) {
+			return sshremote.GitRun(ctx, host, ctrl, home, req)
+		})
+		return res.GetOutput(), err
+	}
 	res, err := forward[*protocol.GitResult](ctx, d, protocol.TypeGitRun, req)
 	return res.GetOutput(), err
 }
@@ -546,11 +569,14 @@ func (g daemonGitHost) watchRemote(ctx context.Context, t plugin.GitTarget, chan
 	remoteCh := make(chan *protocol.FilesChanged, 8)
 	var remoteDone chan struct{}
 
-	ack, stream, err := open[*protocol.FilesChanged](wctx, d, protocol.TypeWatchFiles, &protocol.WatchFiles{
+	// A host reached over plain SSH has no daemon to watch its files: it
+	// is polled.
+	if d.isDirectSSH(t.Node) {
+		startFallback()
+	} else if ack, stream, err := open[*protocol.FilesChanged](wctx, d, protocol.TypeWatchFiles, &protocol.WatchFiles{
 		NodeId: t.Node,
 		Trees:  []string{t.Path},
-	})
-	if err != nil {
+	}); err != nil {
 		if wctx.Err() != nil {
 			return nil
 		}

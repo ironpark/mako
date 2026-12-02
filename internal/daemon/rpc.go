@@ -11,6 +11,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/config"
 	"github.com/ironpark/mako/internal/protocol"
 	"github.com/ironpark/mako/internal/transport"
 )
@@ -23,6 +24,19 @@ type routed interface {
 
 func (d *Daemon) isDirectSSH(nodeID string) bool {
 	return d.ssh != nil && d.ssh.isDirect(nodeID)
+}
+
+// onDirectSSH runs work with the connection of nodeID, a host reached over
+// plain SSH: its configuration, control socket, and home folder. Such a host
+// has no daemon to forward a request to, so a caller inside this daemon
+// must take this way rather than forward, which only reaches daemons.
+func onDirectSSH[R any](d *Daemon, nodeID string, work func(host config.SSHHost, ctrl, home string) (R, error)) (R, error) {
+	host, ctrl, home, _, err := d.ssh.directConnInfo(nodeID)
+	if err != nil {
+		var zero R
+		return zero, err
+	}
+	return work(host, ctrl, home)
 }
 
 // serveWithDirect is serve, also routing direct-SSH nodes to local work (while
