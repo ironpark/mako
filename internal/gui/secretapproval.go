@@ -13,8 +13,8 @@ import (
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
-	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/gui/skin"
+	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/sys/secretseal"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )

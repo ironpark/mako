@@ -18,7 +18,7 @@ import (
 
 	"github.com/ironpark/mako/internal/forge"
 	"github.com/ironpark/mako/internal/gitops"
-	"github.com/ironpark/mako/internal/sshremote"
+	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"

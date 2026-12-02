@@ -9,7 +9,7 @@ import (
 	"runtime"
 	"sync"
 
-	"github.com/ironpark/mako/internal/daemonctl"
+	"github.com/ironpark/mako/internal/mesh/daemonctl"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 )
 

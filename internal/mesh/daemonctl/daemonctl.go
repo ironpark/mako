@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ironpark/mako/internal/client"
-	"github.com/ironpark/mako/internal/daemonlock"
+	"github.com/ironpark/mako/internal/mesh/client"
+	"github.com/ironpark/mako/internal/mesh/daemonlock"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/config"
 )

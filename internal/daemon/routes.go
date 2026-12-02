@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ironpark/mako/internal/daemon/meshroute"
+	"github.com/ironpark/mako/internal/mesh/meshroute"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 

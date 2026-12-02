@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/p2p"
+	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/wire/config"
 )
 

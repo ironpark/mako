@@ -20,9 +20,9 @@ import (
 
 	"github.com/ironpark/mako/internal/agentspec"
 	"github.com/ironpark/mako/internal/decision"
-	"github.com/ironpark/mako/internal/device"
 	mcpresolver "github.com/ironpark/mako/internal/mcp/resolver"
-	"github.com/ironpark/mako/internal/p2p"
+	"github.com/ironpark/mako/internal/mesh/device"
+	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/plugin/store"
 	"github.com/ironpark/mako/internal/repotrust"

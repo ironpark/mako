@@ -1,6 +1,6 @@
 package daemon
 
-import "github.com/ironpark/mako/internal/daemonlock"
+import "github.com/ironpark/mako/internal/mesh/daemonlock"
 
 // DirLock holds an exclusive OS file lock on a daemon configuration directory.
 type DirLock = daemonlock.DirLock

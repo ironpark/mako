@@ -14,7 +14,7 @@ import (
 	"github.com/gosuda/go-ahp/jsonrpc"
 	"github.com/microsoft/agent-host-protocol/clients/go/ahptypes"
 
-	"github.com/ironpark/mako/internal/client"
+	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )

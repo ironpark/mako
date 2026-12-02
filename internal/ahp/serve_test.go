@@ -15,7 +15,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/ironpark/mako/internal/ahp/listenaddr"
-	"github.com/ironpark/mako/internal/client"
+	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
 

@@ -10,7 +10,7 @@ import (
 
 	"google.golang.org/protobuf/encoding/protowire"
 
-	"github.com/ironpark/mako/internal/device/adbfake"
+	"github.com/ironpark/mako/internal/mesh/device/adbfake"
 )
 
 // Every request a client may make is sent for the device lent, or

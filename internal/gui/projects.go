@@ -13,7 +13,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/ironpark/mako/internal/client"
+	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )

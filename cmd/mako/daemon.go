@@ -12,7 +12,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/ironpark/mako/internal/daemonctl"
+	"github.com/ironpark/mako/internal/mesh/daemonctl"
 )
 
 const daemonCmdUsage = `Usage:

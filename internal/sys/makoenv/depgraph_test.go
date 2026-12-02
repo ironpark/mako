@@ -39,7 +39,7 @@ func TestDependencyBoundaries(t *testing.T) {
 			},
 		},
 		{
-			target: "github.com/ironpark/mako/internal/daemonlock",
+			target: "github.com/ironpark/mako/internal/mesh/daemonlock",
 			forbidden: []string{
 				"github.com/ironpark/mako/internal/wire/config",
 				"github.com/ironpark/wasmtime-pure-go",
@@ -60,7 +60,7 @@ func TestDependencyBoundaries(t *testing.T) {
 			},
 		},
 		{
-			target: "github.com/ironpark/mako/internal/client",
+			target: "github.com/ironpark/mako/internal/mesh/client",
 			forbidden: []string{
 				"github.com/ironpark/wasmtime-pure-go",
 				"github.com/ironpark/qngg",
@@ -114,7 +114,7 @@ func TestDependencyBoundaries(t *testing.T) {
 				"github.com/quic-go/quic-go",
 				"github.com/pion/webrtc/v4",
 				"modernc.org/sqlite",
-				"github.com/ironpark/mako/internal/p2p",
+				"github.com/ironpark/mako/internal/mesh/p2p",
 				"github.com/ironpark/mako/internal/plugin",
 				"github.com/ironpark/mako/internal/daemon",
 			},
@@ -202,6 +202,60 @@ func TestWireLayerBoundary(t *testing.T) {
 				continue
 			}
 			if strings.HasPrefix(dep, sysPrefix) || strings.HasPrefix(dep, wirePrefix) || allowedExternalInternal[dep] {
+				continue
+			}
+			t.Errorf("%s depends on out-of-layer internal package %q", pkg, dep)
+		}
+	}
+}
+
+// TestMeshLayerBoundary guarantees packages under internal/mesh/... never
+// depend on app composition packages (daemon, gui, ahp) or plugins, and that
+// core transport/client packages (everything except sshremote's direct agent
+// execution) depend only on sys/, wire/, and mesh/.
+func TestMeshLayerBoundary(t *testing.T) {
+	t.Parallel()
+
+	out, err := exec.Command("go", "list", "-f", "{{.ImportPath}}|{{range .Deps}}{{.}} {{end}}", "github.com/ironpark/mako/internal/mesh/...").CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list internal/mesh/...: %v\n%s", err, out)
+	}
+	const (
+		internalPrefix = "github.com/ironpark/mako/internal/"
+		sysPrefix      = "github.com/ironpark/mako/internal/sys/"
+		wirePrefix     = "github.com/ironpark/mako/internal/wire/"
+		meshPrefix     = "github.com/ironpark/mako/internal/mesh/"
+		sshRemotePkg   = "github.com/ironpark/mako/internal/mesh/sshremote"
+	)
+	allowedCoreSchema := map[string]bool{
+		"github.com/ironpark/mako/internal/agentspec/spec": true,
+		"github.com/ironpark/mako/internal/mcp":            true,
+	}
+	forbiddenForSSHRemote := []string{
+		"github.com/ironpark/mako/internal/daemon",
+		"github.com/ironpark/mako/internal/gui",
+		"github.com/ironpark/mako/internal/ahp",
+		"github.com/ironpark/mako/internal/plugin",
+		"github.com/ironpark/mako/internal/app/",
+	}
+	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		pkg, depsStr, ok := strings.Cut(line, "|")
+		if !ok {
+			continue
+		}
+		for dep := range strings.FieldsSeq(depsStr) {
+			if !strings.HasPrefix(dep, internalPrefix) {
+				continue
+			}
+			if pkg == sshRemotePkg {
+				for _, bad := range forbiddenForSSHRemote {
+					if dep == bad || strings.HasPrefix(dep, bad+"/") || (strings.HasSuffix(bad, "/") && strings.HasPrefix(dep, bad)) {
+						t.Errorf("%s depends on forbidden package %q", pkg, dep)
+					}
+				}
+				continue
+			}
+			if strings.HasPrefix(dep, sysPrefix) || strings.HasPrefix(dep, wirePrefix) || strings.HasPrefix(dep, meshPrefix) || allowedCoreSchema[dep] {
 				continue
 			}
 			t.Errorf("%s depends on out-of-layer internal package %q", pkg, dep)

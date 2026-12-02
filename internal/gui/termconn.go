@@ -19,9 +19,9 @@ import (
 	"github.com/ironpark/gostty/input"
 
 	"github.com/ironpark/mako/internal/activity"
-	"github.com/ironpark/mako/internal/client"
 	"github.com/ironpark/mako/internal/gui/skin"
 	"github.com/ironpark/mako/internal/kitty"
+	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 

@@ -197,8 +197,8 @@ func findLocalSourceDir(override string) string {
 		candidates = append(candidates, dir, filepath.Dir(dir), filepath.Dir(filepath.Dir(dir)))
 	}
 	if _, file, _, ok := runtime.Caller(0); ok {
-		// internal/sshremote/install.go -> repo root is ../..
-		candidates = append(candidates, filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..")))
+		// internal/mesh/sshremote/install.go -> repo root is ../../..
+		candidates = append(candidates, filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", "..")))
 	}
 	for _, dir := range candidates {
 		if isMakoSourceRoot(dir) {

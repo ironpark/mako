@@ -73,14 +73,14 @@ take it out before you commit.
 
     internal/wire/protocol       the generated messages, their framing and constants
     internal/wire/transport      frames on a stream; the daemon's Unix socket
-    internal/p2p                 the IVNP host: .b32.i2p identity, keys, one-way trust, LAN probe, roaming
-    internal/discovery           Bonjour (mDNS) and Tailscale peer search
+    internal/mesh/p2p            the IVNP host: .b32.i2p identity, keys, one-way trust, LAN probe, roaming
+    internal/mesh/discovery      Bonjour (mDNS) and Tailscale peer search
     internal/daemon              sessions, the peer table, mesh state, request routing, hooks
-    internal/daemon/meshroute    pure shortest-hop mesh routing and remote session filtering
+    internal/mesh/meshroute      pure shortest-hop mesh routing and remote session filtering
     internal/daemon/migrate      agent-home isolation inspection and transactional migration
-    internal/daemonctl           local makod process inspection, start/stop/restart and logs
-    internal/daemonlock          exclusive MAKO_HOME lock file (makod.lock) and PID lookup
-    internal/client              a front-end's connection to its daemon, and attach
+    internal/mesh/daemonctl      local makod process inspection, start/stop/restart and logs
+    internal/mesh/daemonlock     exclusive MAKO_HOME lock file (makod.lock) and PID lookup
+    internal/mesh/client         a front-end's connection to its daemon, and attach
     internal/session             a PTY process and its gostty terminal
     internal/activity            OSC 9;4 progress reports
     internal/agent               driver and capability interfaces, launch/env/content helpers
@@ -102,7 +102,7 @@ take it out before you commit.
     internal/wire/workspace      CRDT workspace state (spaces, projects, layouts) and GUI view mapping
     internal/wire/syncstate      CRDT sync for agent, MCP, skill, template and plugin configs
     internal/wire/crdtwire       protocol.HLC <-> crdt.HLC conversion helpers
-    internal/sshremote           SSH host tunneling, makod install and direct remote ops
+    internal/mesh/sshremote      SSH host tunneling, makod install and direct remote ops
     internal/gui                 the window: sidebar, panes and tabs, terminal, chat, editor
     internal/gui/blockview       UI block tree and graph widget renderers for plugins and agents
     internal/gui/skin            the window's palettes, theme tokens and what a theme sets
@@ -141,7 +141,7 @@ take it out before you commit.
     internal/wire/uiblock        blocks drawn from trees of the UI vocabulary, a plugin's or an agent's: reading, events, streams
     internal/wire/uiblock/agentstore  in-memory store for blocks agents show via show_ui
     internal/wire/layoutdoc      window layout document parsing and patching
-    internal/device              the kinds of device a node lends: adb's proxy (docs/devices.md)
+    internal/mesh/device         the kinds of device a node lends: adb's proxy (docs/devices.md)
     internal/sys/makoenv         stdlib-only config, runtime and socket path resolution, plus dependency boundary guard
     internal/wire/config         the node's identity and configuration
     internal/sys/testhooks       loopback registry hooks enabled under the makotest tag

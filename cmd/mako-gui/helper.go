@@ -5,7 +5,7 @@ import (
 	"os"
 	"slices"
 
-	"github.com/ironpark/mako/internal/daemonctl"
+	"github.com/ironpark/mako/internal/mesh/daemonctl"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
