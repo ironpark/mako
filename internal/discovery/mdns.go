@@ -119,6 +119,9 @@ func (m *MDNS) Run(ctx context.Context, out chan<- Found) error {
 		if refresh == nil {
 			return err
 		}
+		if err == nil {
+			backoff = m.minRetry()
+		}
 		timer := time.NewTimer(backoff)
 		select {
 		case <-ctx.Done():

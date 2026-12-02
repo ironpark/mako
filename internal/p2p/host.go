@@ -1595,6 +1595,12 @@ func (h *Host) refreshLANAddrs(fromOSWatcher bool) {
 		h.lanRefreshMu.Unlock()
 		return
 	}
+	// Do not fall through to Topology + mDNS/relink churn on repeated OS path
+	// notifications (for example macOS NWPathMonitor updates) while still offline.
+	if h.netSnapInit && snap == "" && !wentOffline && !lanLost {
+		h.lanRefreshMu.Unlock()
+		return
+	}
 
 	updCtx, cancel := context.WithTimeout(h.hostCtx(), 5*time.Second)
 

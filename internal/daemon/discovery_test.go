@@ -16,8 +16,28 @@ import (
 
 func TestRunMDNSAdvertiserRefreshesAndShutsDown(t *testing.T) {
 	origMin := mdnsAdvMinLifetime
-	mdnsAdvMinLifetime = 10 * time.Millisecond
-	t.Cleanup(func() { mdnsAdvMinLifetime = origMin })
+	origRetryMin := mdnsAdvRetryMin
+	origRetryMax := mdnsAdvRetryMax
+	mdnsAdvMinLifetime = 30 * time.Millisecond
+	mdnsAdvRetryMin = 25 * time.Millisecond
+	mdnsAdvRetryMax = 50 * time.Millisecond
+	t.Cleanup(func() {
+		mdnsAdvMinLifetime = origMin
+		mdnsAdvRetryMin = origRetryMin
+		mdnsAdvRetryMax = origRetryMax
+	})
+
+	// Cancelled ctx skips initial advertise entirely.
+	preCanceled, preCancel := context.WithCancel(context.Background())
+	preCancel()
+	var preCalls atomic.Int32
+	runMDNSAdvertiser(preCanceled, make(chan struct{}, 1), func() (func(), error) {
+		preCalls.Add(1)
+		return func() {}, nil
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if got := preCalls.Load(); got != 0 {
+		t.Fatalf("advertise calls on pre-cancelled ctx = %d, want 0", got)
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -28,10 +48,12 @@ func TestRunMDNSAdvertiserRefreshesAndShutsDown(t *testing.T) {
 	refresh <- struct{}{}
 
 	var (
-		starts    atomic.Int32
-		shutdowns atomic.Int32
-		failNext  atomic.Bool
-		started   = make(chan int32, 8)
+		starts      atomic.Int32
+		shutdowns   atomic.Int32
+		failNext    atomic.Bool
+		started     = make(chan int32, 8)
+		lastRegAt   atomic.Int64
+		lastShutGap atomic.Int64
 	)
 
 	done := make(chan struct{})
@@ -43,7 +65,12 @@ func TestRunMDNSAdvertiserRefreshesAndShutsDown(t *testing.T) {
 			if failNext.Swap(false) {
 				return nil, errors.New("transient interface error")
 			}
-			return func() { shutdowns.Add(1) }, nil
+			regNano := time.Now().UnixNano()
+			lastRegAt.Store(regNano)
+			return func() {
+				lastShutGap.Store(time.Now().UnixNano() - regNano)
+				shutdowns.Add(1)
+			}, nil
 		}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	}()
 
@@ -72,17 +99,18 @@ func TestRunMDNSAdvertiserRefreshesAndShutsDown(t *testing.T) {
 		t.Fatalf("shutdowns after refresh = %d, want 1", got)
 	}
 
-	// Transient advertise failure shuts down old and survives until next refresh.
+	// Transient advertise failure shuts down old and automatically retries via backoff.
 	failNext.Store(true)
 	refresh <- struct{}{}
 	waitStart(3)
 	if got := shutdowns.Load(); got != 2 {
 		t.Fatalf("shutdowns after failed refresh = %d, want 2", got)
 	}
-
-	// Subsequent refresh succeeds and shuts down cleanly on ctx cancel.
-	refresh <- struct{}{}
+	// Backoff retry recovers automatically without requiring another refresh signal.
 	waitStart(4)
+
+	// Cancelling ctx immediately after registration must still honor mdnsAdvMinLifetime
+	// before calling shutdown (preventing zeroconf's WaitGroup Add/Wait race).
 	cancel()
 	select {
 	case <-done:
@@ -91,6 +119,9 @@ func TestRunMDNSAdvertiserRefreshesAndShutsDown(t *testing.T) {
 	}
 	if got := shutdowns.Load(); got != 3 {
 		t.Fatalf("shutdowns after ctx cancel = %d, want 3", got)
+	}
+	if gap := time.Duration(lastShutGap.Load()); gap < mdnsAdvMinLifetime-5*time.Millisecond {
+		t.Fatalf("shutdown ran %v after register on ctx cancel, want >= %v", gap, mdnsAdvMinLifetime)
 	}
 }
 

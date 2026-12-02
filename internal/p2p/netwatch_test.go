@@ -480,14 +480,26 @@ func TestRefreshLANAddrsUpdatesRouterInfoAndNotifiesCallback(t *testing.T) {
 		t.Fatalf("lanChanges when LAN returned = %d, want 3", got)
 	}
 
-	// Total offline transition suppresses callbacks; recovery fires both.
+	// Total offline transition suppresses callbacks, and repeated OS watcher
+	// updates while still offline must not fall through and fire callbacks.
 	ipMu.Lock()
 	curLAN, curTS = netip.Addr{}, netip.Addr{}
 	curSnap = ""
 	ipMu.Unlock()
+	netBeforeOffline := netChanges.Load()
 	h.refreshLANAddrs(true)
 	if got := lanChanges.Load(); got != 3 {
 		t.Fatalf("lanChanges when offline = %d, want 3", got)
+	}
+	if got := netChanges.Load(); got != netBeforeOffline {
+		t.Fatalf("netChanges when offline = %d, want %d", got, netBeforeOffline)
+	}
+	h.refreshLANAddrs(true)
+	if got := lanChanges.Load(); got != 3 {
+		t.Fatalf("lanChanges on repeated offline OS watcher = %d, want 3", got)
+	}
+	if got := netChanges.Load(); got != netBeforeOffline {
+		t.Fatalf("netChanges on repeated offline OS watcher = %d, want %d", got, netBeforeOffline)
 	}
 
 	ipMu.Lock()

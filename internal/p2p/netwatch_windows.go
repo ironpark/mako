@@ -38,7 +38,7 @@ func initWinNetWatchCallbacks() {
 		// the exact 3-argument (CallerContext, Row, NotificationType) callback ABI,
 		// so one process-wide syscall callback slot handles both APIs.
 		dispatch := func(callerContext, _ uintptr, notificationType uintptr) uintptr {
-			if notificationType == mibInitialNotification {
+			if uint32(notificationType) == mibInitialNotification {
 				return 0
 			}
 			winNetWatchMu.RLock()
