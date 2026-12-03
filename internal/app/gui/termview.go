@@ -106,6 +106,7 @@ type terminalView struct {
 
 const (
 	termPad    = 10
+	wheelLines = 3
 	cursorRate = 530 * time.Millisecond
 )
 

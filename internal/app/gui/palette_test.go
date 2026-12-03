@@ -61,19 +61,6 @@ func TestFuzzyMatchMarksTheLettersTyped(t *testing.T) {
 	}
 }
 
-func TestEditorPublishesTheCaret(t *testing.T) {
-	e, _, p := editorProbe(t, "ab\n한글x")
-	e.input.Select(0, 0)
-	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyArrowRight, ggui.KeyArrowRight)
-	if c := ggui.Peek(e.Caret); c != (caretPos{Line: 2, Col: 3, Lines: 2}) {
-		t.Fatalf("caret %+v", c)
-	}
-	p.Type(ggui.Mods{Shift: true}, ggui.KeyArrowLeft)
-	if c := ggui.Peek(e.Caret); c.Selected != 1 {
-		t.Fatalf("selected %+v", c)
-	}
-}
-
 // Hangul matches as it is typed: the last syllable by the start of what
 // it may become, its final perhaps the next syllable's initial, and a lone
 // consonant as a syllable's initial.

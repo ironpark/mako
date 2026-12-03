@@ -1,4 +1,4 @@
-package gui
+package codeedit
 
 import (
 	"runtime"
@@ -12,10 +12,12 @@ import (
 )
 
 // editorProbe shows an editor over text and focuses it.
-func editorProbe(t *testing.T, text string) (*codeEditor, *ggui.StateValue[string], *ggui.Probe) {
+func defaultStyle() Style { return Style{FontSize: 13, LineHeight: 1.4, CursorBlink: true} }
+
+func editorProbe(t *testing.T, text string) (*Editor, *ggui.StateValue[string], *ggui.Probe) {
 	t.Helper()
 	v := ggui.State(text)
-	e := newCodeEditor(v, defaultPrefs)
+	e := New(v, defaultStyle)
 	p := ggui.ProbeBuilder(func() ggui.Widget { return e }, ggui.Sz(600, 400))
 	t.Cleanup(p.Close)
 	p.Frame()
@@ -80,7 +82,7 @@ func TestUpAndDownKeepTheColumn(t *testing.T) {
 }
 
 func TestColumnsCountTabsAndWideCharacters(t *testing.T) {
-	e := newCodeEditor(ggui.State(""), defaultPrefs)
+	e := New(ggui.State(""), defaultStyle)
 	line := "\t한a"
 	if got := e.column(line, len(line)); got != 4+2+1 {
 		t.Fatalf("column %d", got)
@@ -137,7 +139,7 @@ func TestLargeFileNavigationAndEditing(t *testing.T) {
 	e, v, p := editorProbe(t, text)
 
 	// goToLine to line 500
-	e.goToLine(500)
+	e.GoToLine(500)
 	p.Frame()
 	if c := e.Caret.Get(); c.Line != 500 || c.Lines != 1000 {
 		t.Fatalf("expected caret at line 500 (total 1000), got %+v", c)
@@ -159,7 +161,7 @@ func TestLargeFileNavigationAndEditing(t *testing.T) {
 
 func TestEnsureRopeIncrementalParityAndUTF8Boundaries(t *testing.T) {
 	text := ggui.State("")
-	ed := newCodeEditor(text, defaultPrefs)
+	ed := New(text, defaultStyle)
 
 	assertParity := func(step, s string) {
 		t.Helper()
@@ -247,5 +249,18 @@ func TestRopeEditBoundsNoOverlapAndRuneBoundaries(t *testing.T) {
 		if rebuilt != next {
 			t.Fatalf("rebuilt %q != %q (pre=%d suf=%d)", rebuilt, next, pre, suf)
 		}
+	}
+}
+
+func TestEditorPublishesTheCaret(t *testing.T) {
+	e, _, p := editorProbe(t, "ab\n한글x")
+	e.input.Select(0, 0)
+	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyArrowRight, ggui.KeyArrowRight)
+	if c := ggui.Peek(e.Caret); c != (CaretPos{Line: 2, Col: 3, Lines: 2}) {
+		t.Fatalf("caret %+v", c)
+	}
+	p.Type(ggui.Mods{Shift: true}, ggui.KeyArrowLeft)
+	if c := ggui.Peek(e.Caret); c.Selected != 1 {
+		t.Fatalf("selected %+v", c)
 	}
 }

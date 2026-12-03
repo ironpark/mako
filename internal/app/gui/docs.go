@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/codeedit"
 	"github.com/ironpark/mako/internal/app/gui/mdview"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/client"
@@ -64,6 +65,20 @@ func (d docInfo) Name() string { return baseName(d.Path) }
 
 // ReadOnly reports whether the file is shown but not edited.
 func (d docInfo) ReadOnly() bool { return d.Truncated || d.Binary }
+
+type (
+	codeEditor = codeedit.Editor
+	styleSpan  = codeedit.StyleSpan
+)
+
+func runeCells(r rune) int { return codeedit.RuneCells(r) }
+
+func pick[T any](cond bool, a, b T) T {
+	if cond {
+		return a
+	}
+	return b
+}
 
 // document is an open file's text, kept on the window's goroutine.
 type document struct {
@@ -222,7 +237,7 @@ func (m *model) goToLine(id string) {
 	if doc == nil || doc.line == 0 || doc.editor == nil || ggui.Peek(m.Docs)[id].Loading {
 		return
 	}
-	doc.editor.goToLine(doc.line)
+	doc.editor.GoToLine(doc.line)
 	doc.line = 0
 }
 
@@ -472,7 +487,10 @@ func docView(m *model, id string, focus bool) ggui.Widget {
 func (m *model) docEditor(id string) *codeEditor {
 	doc := m.docs[id]
 	if doc.editor == nil {
-		doc.editor = newCodeEditor(doc.text, func() prefs { return ggui.Peek(m.Prefs) }).
+		doc.editor = codeedit.New(doc.text, func() codeedit.Style {
+			p := ggui.Peek(m.Prefs)
+			return codeedit.Style{FontSize: p.FontSize, LineHeight: p.LineHeight, CursorBlink: p.CursorBlink}
+		}).
 			Colors(m.docColors(id)).
 			OnChange(func(text string) { m.docEdited(id, text) })
 		m.syncEditor(id)
@@ -488,7 +506,7 @@ func (m *model) syncEditor(id string) {
 	if l, ok := m.hl.languageFor(ggui.Peek(m.Docs)[id].Path, ggui.Peek(doc.text)); ok {
 		doc.editor.Comment(l.Comment).TabSize(l.TabSize)
 	}
-	doc.editor.publish()
+	doc.editor.Publish()
 }
 
 // docStatus is the line under a file's tab: its size and lines, and its

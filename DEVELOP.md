@@ -106,6 +106,7 @@ take it out before you commit.
     internal/agent/sshdirect     direct-SSH remote sessions, files, search and git operations
     internal/app/gui             the window: sidebar, panes and tabs, terminal, chat, editor
     internal/app/gui/blockview   UI block tree and graph widget renderers for plugins and agents
+    internal/app/gui/codeedit    monospaced, rope-backed code editor widget
     internal/app/gui/skin        the window's palettes, theme tokens and what a theme sets
     internal/app/gui/i18n        the window's languages and their catalogs
     internal/app/gui/iconset     the window's bundled icons

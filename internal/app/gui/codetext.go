@@ -7,6 +7,8 @@ import (
 	"github.com/ironpark/ggui/widget"
 )
 
+const defaultTab = 4
+
 // codeText is src as selectable lines of code, highlighted in l when has
 // is true, its tabs stopping as in the editor.
 func codeText(m *model, src string, l language, has bool, size float64) *widget.RichTextWidget {

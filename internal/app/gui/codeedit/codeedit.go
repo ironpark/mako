@@ -1,4 +1,5 @@
-package gui
+// Package codeedit provides a monospaced, rope-backed code editor widget.
+package codeedit
 
 import (
 	"image/color"
@@ -29,17 +30,24 @@ import (
 // editor does beyond a text field: Up and Down by column across tabs and
 // wide characters, Page Up and Down, Enter keeping the line's indent, and
 // Tab indenting the lines of a selection.
-type codeEditor struct {
+type Style struct {
+	FontSize    float64
+	LineHeight  float64
+	CursorBlink bool
+}
+
+// Editor edits a file's text in a grid of monospaced cells.
+type Editor struct {
 	input     *widget.TextInputWidget
 	readOnly  bool
-	colors    func(text string, pal skin.Palette) []styleSpan // may be nil
+	colors    func(text string, pal skin.Palette) []StyleSpan // may be nil
 	autoFocus bool
 	tabSize   int
 	comment   string // the line comment ⌘/ toggles, as "// "
-	prefs     func() prefs
+	style     func() Style
 	// Caret is where the caret is, for a status bar: set after each key,
 	// click and IME step that may have moved it.
-	Caret *ggui.StateValue[caretPos]
+	Caret *ggui.StateValue[CaretPos]
 
 	focused          bool
 	scrollX, scrollY float64
@@ -67,13 +75,13 @@ type codeEditor struct {
 	fontSize     float64
 }
 
-// caretPos is the caret's line and column, from 1 and counted in
+// CaretPos is the caret's line and column, from 1 and counted in
 // characters, how many characters are selected, and how many lines the
 // text has.
-type caretPos struct{ Line, Col, Selected, Lines int }
+type CaretPos struct{ Line, Col, Selected, Lines int }
 
 // styleSpan colours the bytes [Start, End) of a text.
-type styleSpan struct {
+type StyleSpan struct {
 	Start, End int
 	Color      color.Color
 }
@@ -83,13 +91,14 @@ const (
 	gutterGap  = 16 // between the line numbers and the text
 	defaultTab = 4
 	wheelLines = 3
+	cursorRate = 530 * time.Millisecond
 )
 
-func newCodeEditor(text *ggui.StateValue[string], prefs func() prefs) *codeEditor {
-	e := &codeEditor{
+func New(text *ggui.StateValue[string], style func() Style) *Editor {
+	e := &Editor{
 		input: widget.TextInput(text).NoWrap(),
-		prefs: prefs, tabSize: defaultTab, goalCol: -1, dragFrom: -1, pal: skin.Dark,
-		Caret: ggui.State(caretPos{Line: 1, Col: 1, Lines: 1}),
+		style: style, tabSize: defaultTab, goalCol: -1, dragFrom: -1, pal: skin.Dark,
+		Caret: ggui.State(CaretPos{Line: 1, Col: 1, Lines: 1}),
 	}
 	// A file opens at its start, where a text field would put the caret
 	// at the end.
@@ -99,26 +108,26 @@ func newCodeEditor(text *ggui.StateValue[string], prefs func() prefs) *codeEdito
 
 // goToLine puts the caret at the start of a line, from 1; the view
 // follows it there.
-func (e *codeEditor) goToLine(line int) {
+func (e *Editor) GoToLine(line int) {
 	r := e.ensureRope(e.input.EditingState().Text)
 	at := r.LineStart(min(max(line-1, 0), r.Lines()-1))
 	e.input.Select(at, at)
 	e.autoFocus = true
-	e.publish()
+	e.Publish()
 }
 
 // lineHeight is how far apart the editor's lines are.
-func lineHeight(p prefs) float64 { return math.Ceil(p.FontSize * max(p.LineHeight, 1.2)) }
+func lineHeight(p Style) float64 { return math.Ceil(p.FontSize * max(p.LineHeight, 1.2)) }
 
 // publish sets Caret from the editing state.
-func (e *codeEditor) publish() {
+func (e *Editor) Publish() {
 	st := e.input.EditingState()
 	r := e.ensureRope(st.Text)
 	caret := min(st.Caret, len(st.Text))
 	li := r.LineOf(caret)
 	lineStart := r.LineStart(li)
 	lo, hi := min(st.Anchor, caret), max(st.Anchor, caret)
-	e.Caret.Set(caretPos{
+	e.Caret.Set(CaretPos{
 		Line:     li + 1,
 		Col:      utf8.RuneCountInString(st.Text[lineStart:caret]) + 1,
 		Selected: utf8.RuneCountInString(st.Text[min(lo, len(st.Text)):min(hi, len(st.Text))]),
@@ -128,19 +137,19 @@ func (e *codeEditor) publish() {
 
 // ReadOnly shows the text without taking edits; it still selects and
 // copies.
-func (e *codeEditor) ReadOnly(v bool) *codeEditor { e.readOnly = v; return e }
+func (e *Editor) ReadOnly(v bool) *Editor { e.readOnly = v; return e }
 
 // Colors sets what colours the text.
-func (e *codeEditor) Colors(fn func(text string, pal skin.Palette) []styleSpan) *codeEditor {
+func (e *Editor) Colors(fn func(text string, pal skin.Palette) []StyleSpan) *Editor {
 	e.colors = fn
 	return e
 }
 
 // Comment sets the line comment ⌘/ puts before lines and takes away.
-func (e *codeEditor) Comment(prefix string) *codeEditor { e.comment = prefix; return e }
+func (e *Editor) Comment(prefix string) *Editor { e.comment = prefix; return e }
 
 // TabSize sets how many cells apart tab stops are.
-func (e *codeEditor) TabSize(n int) *codeEditor {
+func (e *Editor) TabSize(n int) *Editor {
 	if n > 0 {
 		e.tabSize = n
 	}
@@ -148,17 +157,17 @@ func (e *codeEditor) TabSize(n int) *codeEditor {
 }
 
 // OnChange runs fn with the text after every edit.
-func (e *codeEditor) OnChange(fn func(string)) *codeEditor { e.input.OnChange(fn); return e }
+func (e *Editor) OnChange(fn func(string)) *Editor { e.input.OnChange(fn); return e }
 
 // AutoFocus takes the keyboard on the first paint.
-func (e *codeEditor) AutoFocus(v bool) *codeEditor { e.autoFocus = v; return e }
+func (e *Editor) AutoFocus(v bool) *Editor { e.autoFocus = v; return e }
 
-func (e *codeEditor) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+func (e *Editor) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if p, ok := uitheme.Of(env).Get(skin.Key); ok {
 		e.pal = p
 	}
 	e.ground = ggui.ResolveColor(skin.Surface0, env)
-	e.input.Style(ggui.TextStyle{Font: ggui.DefaultMonoFont(), Size: e.prefs().FontSize})
+	e.input.Style(ggui.TextStyle{Font: ggui.DefaultMonoFont(), Size: e.style().FontSize})
 	// Painted only through PaintCustom, which wants it laid out first.
 	e.input.Layout(ggui.Loose(c.Max()), env)
 	return c.Max()
@@ -166,7 +175,7 @@ func (e *codeEditor) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // ensureRope maintains a balanced SumTree rope of text using incremental
 // structural edits, avoiding O(N) rebuilds on every keystroke or frame.
-func (e *codeEditor) ensureRope(s string) *rope.Rope {
+func (e *Editor) ensureRope(s string) *rope.Rope {
 	if e.rope != nil && s == e.linesText {
 		return e.rope
 	}
@@ -208,7 +217,7 @@ func ropeEditBounds(prev, next string) (pre, suf int) {
 
 // runeCells is how many cells r takes: two for a wide character, none for
 // a combining mark.
-func runeCells(r rune) int {
+func RuneCells(r rune) int {
 	switch {
 	case r < 0x300:
 		return 1
@@ -226,14 +235,14 @@ func runeCells(r rune) int {
 }
 
 // column is the cell line[:at] ends at, tabs stopping every tabSize.
-func (e *codeEditor) column(line string, at int) int {
+func (e *Editor) column(line string, at int) int {
 	col := 0
 	for _, r := range line[:min(at, len(line))] {
 		if r == '\t' {
 			col += e.tabSize - col%e.tabSize
 			continue
 		}
-		col += runeCells(r)
+		col += RuneCells(r)
 	}
 	return col
 }
@@ -241,10 +250,10 @@ func (e *codeEditor) column(line string, at int) int {
 // offsetAtColumn is the byte offset in line nearest the cell boundary
 // col, which a character takes only before or after itself, and a mark
 // joined to one never apart from it.
-func (e *codeEditor) offsetAtColumn(line string, col int) int {
+func (e *Editor) offsetAtColumn(line string, col int) int {
 	c := 0
 	for i, r := range line {
-		w := runeCells(r)
+		w := RuneCells(r)
 		if r == '\t' {
 			w = e.tabSize - c%e.tabSize
 		}
@@ -259,8 +268,8 @@ func (e *codeEditor) offsetAtColumn(line string, col int) int {
 	return len(line)
 }
 
-func (e *codeEditor) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	p := e.prefs()
+func (e *Editor) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	p := e.style()
 	e.rect = r
 	fillGround(dst, r, e.ground)
 	dst.HitKey(r, e)
@@ -314,7 +323,7 @@ func (e *codeEditor) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if e.focused && lo == hi {
 		body.FillRect(ggui.Rct(ggui.Pt(e.textX, lineY(caretLine)), ggui.Sz(r.Size.W, e.lineH)), e.pal.Surface1)
 	}
-	var spans []styleSpan
+	var spans []StyleSpan
 	if e.colors != nil {
 		spans = e.colors(text, e.pal)
 	}
@@ -364,7 +373,7 @@ func (e *codeEditor) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // paintLine draws one line from its text's offset start: runs of plain
 // ASCII in one style together, and anything else a cell, or two, of its
 // own, so wide characters and fallback fonts keep to the grid.
-func (e *codeEditor) paintLine(dst *ggui.Canvas, line string, start int, spans []styleSpan, x0, y float64) {
+func (e *Editor) paintLine(dst *ggui.Canvas, line string, start int, spans []StyleSpan, x0, y float64) {
 	font := ggui.DefaultMonoFont()
 	si := sort.Search(len(spans), func(i int) bool { return spans[i].End > start })
 	colorAt := func(at int) color.Color {
@@ -417,12 +426,12 @@ func (e *codeEditor) paintLine(dst *ggui.Canvas, line string, start int, spans [
 			// Marks that join it go with it.
 			for j < len(line) {
 				r2, n2 := utf8.DecodeRuneInString(line[j:])
-				if runeCells(r2) != 0 {
+				if RuneCells(r2) != 0 {
 					break
 				}
 				j += n2
 			}
-			w := runeCells(r)
+			w := RuneCells(r)
 			dst.DrawTextStyle(line[i:j], ggui.TextStyle{Font: font, Size: e.fontSize, Color: colorAt(start + i)}, ggui.Pt(x, y))
 			col += max(w, 1)
 			i = j
@@ -431,7 +440,7 @@ func (e *codeEditor) paintLine(dst *ggui.Canvas, line string, start int, spans [
 }
 
 // reveal scrolls the least that brings the caret into view.
-func (e *codeEditor) reveal(line, col int, view ggui.Size) {
+func (e *Editor) reveal(line, col int, view ggui.Size) {
 	y := float64(line) * e.lineH
 	switch {
 	case y < e.scrollY:
@@ -452,7 +461,7 @@ func (e *codeEditor) reveal(line, col int, view ggui.Size) {
 // clampScroll keeps the view on the text: the last line can scroll up to
 // the top, as editors let it, and sideways to the widest line, or the
 // caret where tabs put it further.
-func (e *codeEditor) clampScroll(lines, caretCol int, view ggui.Size) {
+func (e *Editor) clampScroll(lines, caretCol int, view ggui.Size) {
 	e.scrollY = min(max(e.scrollY, 0), max(float64(lines-1)*e.lineH, 0))
 	right := float64(max(e.widest+e.tabSize, caretCol+4))*e.cellW - view.W
 	e.scrollX = min(max(e.scrollX, 0), max(right, 0))
@@ -461,8 +470,8 @@ func (e *codeEditor) clampScroll(lines, caretCol int, view ggui.Size) {
 // Keyboard ----------------------------------------------------------------------
 
 // HandleKey implements ggui.KeyHandler.
-func (e *codeEditor) HandleKey(ev ggui.KeyEvent) {
-	defer e.publish()
+func (e *Editor) HandleKey(ev ggui.KeyEvent) {
+	defer e.Publish()
 	switch ev.Kind {
 	case ggui.KeyFocus, ggui.KeyBlur:
 		e.focused = ev.Kind == ggui.KeyFocus
@@ -506,7 +515,7 @@ func readOnlyKey(ev ggui.KeyEvent) bool {
 
 // command handles the keys the editor does itself, and reports whether
 // it did.
-func (e *codeEditor) command(ev ggui.KeyEvent) bool {
+func (e *Editor) command(ev ggui.KeyEvent) bool {
 	m := ev.Mods
 	switch ev.Key {
 	case ggui.KeyArrowUp, ggui.KeyArrowDown:
@@ -549,7 +558,7 @@ func (e *codeEditor) command(ev ggui.KeyEvent) bool {
 // toggleComment is ⌘/: the lines of the selection, or the caret's, are
 // commented out, unless every one with text already is, when they are
 // uncommented. The comment goes after the indent the lines share.
-func (e *codeEditor) toggleComment() {
+func (e *Editor) toggleComment() {
 	st := e.input.EditingState()
 	text := st.Text
 	rpe := e.ensureRope(text)
@@ -620,7 +629,7 @@ func leadingSpace(s string) string {
 
 // indentUnit is what Tab inserts: a tab where the text indents with tabs,
 // else spaces to the next stop.
-func (e *codeEditor) indentUnit(text string, col int) string {
+func (e *Editor) indentUnit(text string, col int) string {
 	if strings.Contains(text, "\n\t") || strings.HasPrefix(text, "\t") {
 		return "\t"
 	}
@@ -630,7 +639,7 @@ func (e *codeEditor) indentUnit(text string, col int) string {
 // indent is Tab: in a selection over more than one line it indents each,
 // or with Shift takes an indent off each; otherwise it inserts an indent,
 // or with Shift takes one off the caret's line.
-func (e *codeEditor) indent(out bool) {
+func (e *Editor) indent(out bool) {
 	st := e.input.EditingState()
 	text := st.Text
 	rpe := e.ensureRope(text)
@@ -673,7 +682,7 @@ func (e *codeEditor) indent(out bool) {
 
 // moveLines moves the caret n lines up (n < 0) or down, keeping to the
 // column it had when it started moving.
-func (e *codeEditor) moveLines(n int, extend bool) {
+func (e *Editor) moveLines(n int, extend bool) {
 	st := e.input.EditingState()
 	text := st.Text
 	rpe := e.ensureRope(text)
@@ -703,12 +712,12 @@ func (e *codeEditor) moveLines(n int, extend bool) {
 
 // ConsumesKey implements ggui.KeyConsumer: the editor keeps the keys,
 // Tab among them, but lets Escape go unless the IME used it.
-func (e *codeEditor) ConsumesKey(ev ggui.KeyEvent) bool {
+func (e *Editor) ConsumesKey(ev ggui.KeyEvent) bool {
 	return ev.Kind == ggui.KeyPress && (ev.Key != ggui.KeyEscape || e.input.ConsumesKey(ev))
 }
 
 // ClaimsChord implements ggui.ChordClaimer.
-func (e *codeEditor) ClaimsChord(ev ggui.KeyEvent) bool {
+func (e *Editor) ClaimsChord(ev ggui.KeyEvent) bool {
 	if ev.Kind != ggui.KeyPress {
 		return false
 	}
@@ -726,13 +735,13 @@ func (e *codeEditor) ClaimsChord(ev ggui.KeyEvent) bool {
 
 // HandleTick implements ggui.TickHandler: it runs the platform IME while
 // focused.
-func (e *codeEditor) HandleTick() bool {
+func (e *Editor) HandleTick() bool {
 	if e.readOnly {
 		return false
 	}
 	more := e.input.HandleTick()
 	if e.input.EditingState().Composing {
-		e.publish()
+		e.Publish()
 	}
 	return more
 }
@@ -740,7 +749,7 @@ func (e *codeEditor) HandleTick() bool {
 // Pointer -------------------------------------------------------------------------
 
 // offsetAt is the text offset nearest a point.
-func (e *codeEditor) offsetAt(p ggui.Point) int {
+func (e *Editor) offsetAt(p ggui.Point) int {
 	text := e.input.EditingState().Text
 	rpe := e.ensureRope(text)
 	numLines := rpe.Lines()
@@ -760,9 +769,9 @@ func (e *codeEditor) offsetAt(p ggui.Point) int {
 // HandlePointer implements ggui.PointerHandler: a click places the caret,
 // a second selects a word and a third the line, a drag selects, Shift
 // extends, and the wheel scrolls.
-func (e *codeEditor) HandlePointer(ev ggui.PointerEvent) bool {
+func (e *Editor) HandlePointer(ev ggui.PointerEvent) bool {
 	if ev.Kind == ggui.PointerDown || ev.Kind == ggui.PointerDrag {
-		defer e.publish()
+		defer e.Publish()
 	}
 	switch ev.Kind {
 	case ggui.PointerDown:
@@ -864,4 +873,20 @@ func wordAt(s string, at int) (int, int) {
 		b += n
 	}
 	return a, b
+}
+
+func fillGround(dst *ggui.Canvas, r ggui.Rect, c color.Color) {
+	if c == nil {
+		return
+	}
+	if _, _, _, a := c.RGBA(); a > 0 {
+		dst.FillRect(r, c)
+	}
+}
+
+func cellWidth(advance, scale float64) float64 {
+	if advance <= 0 || scale <= 0 {
+		return advance
+	}
+	return max(math.Round(advance*scale), 1) / scale
 }
