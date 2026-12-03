@@ -347,7 +347,8 @@ func (h *heads) invalidate(projects ...string) {
 }
 
 func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*session.Session, error) {
-	parent, name, prompt := req.GetParentSessionId(), req.GetName(), req.GetPrompt()
+	parent, name, rawPrompt := req.GetParentSessionId(), req.GetName(), req.GetPrompt()
+	prompt := rawPrompt
 	req = proto.CloneOf(req)
 	req.ParentSessionId, req.Name, req.Prompt = "", "", ""
 	if parent != "" {
@@ -366,6 +367,9 @@ func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*s
 		// grant of the configured command does not cover (resolveLaunchSecrets).
 		ctx = withPeerLaunchArgs(ctx)
 	}
+	// Generate optional worktree branch slug outside lockRepo and outside
+	// WorktreeTimeout so slow/cold text models never block gitops.
+	d.maybeGenerateBranchSlug(ctx, req, rawPrompt)
 	s, err := d.startSessionAs(ctx, newSessionID(), req, parent)
 	if err != nil {
 		return nil, err
@@ -375,6 +379,7 @@ func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*s
 			return nil, fmt.Errorf("session %s started but could not be named: %w", s.ID(), err)
 		}
 	}
+	d.maybeGenerateSessionTitle(ctx, s, name, rawPrompt)
 	if prompt != "" {
 		if b := d.acpBridge(s.ID()); b != nil {
 			var perr error
@@ -625,6 +630,7 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 		}
 		made, err := gitops.AddWorktree(wtCtx, project, gitops.NewWorktree{
 			Branch:     w.GetBranch(),
+			Suggest:    w.GetSuggest(),
 			Start:      cmp.Or(w.GetStart(), w.GetBase()),
 			Base:       w.GetBase(),
 			Trusted:    trusted,
@@ -899,6 +905,7 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	s.SetConversation(conversationID, transcriptPath)
 	if existed {
 		s.SetName(previous.Info.GetName())
+		s.SetAutoTitle(previous.Info.GetAutoTitle())
 		s.SetTitle(previous.Info.GetTitle())
 	}
 	if d.saved == nil {
@@ -1342,6 +1349,7 @@ func (d *Daemon) resumeSession(ctx context.Context, id string) (*session.Session
 		next.Info = proto.CloneOf(info)
 		next.Info.Command = nil // as a start saves it: no ephemeral paths or secrets
 		next.Info.Name = cmp.Or(info.GetName(), entry.Info.GetName())
+		next.Info.AutoTitle = cmp.Or(info.GetAutoTitle(), entry.Info.GetAutoTitle())
 		next.Info.Title = cmp.Or(info.GetTitle(), entry.Info.GetTitle())
 		next.Info.ConversationId = cmp.Or(info.GetConversationId(), entry.Info.GetConversationId())
 		next.Info.State, next.Info.Busy, next.Info.Idle, next.Info.ExitCode = protocol.StateStopped, false, false, nil

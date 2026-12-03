@@ -195,6 +195,11 @@ type Envelope struct {
 	//	*Envelope_SshHostInstallEvent
 	//	*Envelope_RunTemplate
 	//	*Envelope_TemplateResult
+	//	*Envelope_GetTextModel
+	//	*Envelope_TextModelStatus
+	//	*Envelope_SetTextModel
+	//	*Envelope_TestTextModel
+	//	*Envelope_TextModelTestResult
 	//	*Envelope_PromoteToWorktree
 	//	*Envelope_PromoteToWorktreeResult
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
@@ -1630,6 +1635,51 @@ func (x *Envelope) GetTemplateResult() *TemplateResult {
 	return nil
 }
 
+func (x *Envelope) GetGetTextModel() *GetTextModel {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_GetTextModel); ok {
+			return x.GetTextModel
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetTextModelStatus() *TextModelStatus {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_TextModelStatus); ok {
+			return x.TextModelStatus
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetSetTextModel() *SetTextModel {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_SetTextModel); ok {
+			return x.SetTextModel
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetTestTextModel() *TestTextModel {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_TestTextModel); ok {
+			return x.TestTextModel
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetTextModelTestResult() *TextModelTestResult {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_TextModelTestResult); ok {
+			return x.TextModelTestResult
+		}
+	}
+	return nil
+}
+
 func (x *Envelope) GetPromoteToWorktree() *PromoteToWorktree {
 	if x != nil {
 		if x, ok := x.Body.(*Envelope_PromoteToWorktree); ok {
@@ -2295,6 +2345,28 @@ type Envelope_TemplateResult struct {
 	TemplateResult *TemplateResult `protobuf:"bytes,192,opt,name=template_result,json=templateResult,proto3,oneof"`
 }
 
+type Envelope_GetTextModel struct {
+	// Node-local lightweight text-generation model configuration and testing
+	// (revision 65).
+	GetTextModel *GetTextModel `protobuf:"bytes,193,opt,name=get_text_model,json=getTextModel,proto3,oneof"`
+}
+
+type Envelope_TextModelStatus struct {
+	TextModelStatus *TextModelStatus `protobuf:"bytes,194,opt,name=text_model_status,json=textModelStatus,proto3,oneof"`
+}
+
+type Envelope_SetTextModel struct {
+	SetTextModel *SetTextModel `protobuf:"bytes,195,opt,name=set_text_model,json=setTextModel,proto3,oneof"`
+}
+
+type Envelope_TestTextModel struct {
+	TestTextModel *TestTextModel `protobuf:"bytes,196,opt,name=test_text_model,json=testTextModel,proto3,oneof"`
+}
+
+type Envelope_TextModelTestResult struct {
+	TextModelTestResult *TextModelTestResult `protobuf:"bytes,197,opt,name=text_model_test_result,json=textModelTestResult,proto3,oneof"`
+}
+
 type Envelope_PromoteToWorktree struct {
 	// Mid-session worktree promotion (revision 64).
 	PromoteToWorktree *PromoteToWorktree `protobuf:"bytes,206,opt,name=promote_to_worktree,json=promoteToWorktree,proto3,oneof"`
@@ -2610,6 +2682,16 @@ func (*Envelope_RunTemplate) isEnvelope_Body() {}
 
 func (*Envelope_TemplateResult) isEnvelope_Body() {}
 
+func (*Envelope_GetTextModel) isEnvelope_Body() {}
+
+func (*Envelope_TextModelStatus) isEnvelope_Body() {}
+
+func (*Envelope_SetTextModel) isEnvelope_Body() {}
+
+func (*Envelope_TestTextModel) isEnvelope_Body() {}
+
+func (*Envelope_TextModelTestResult) isEnvelope_Body() {}
+
 func (*Envelope_PromoteToWorktree) isEnvelope_Body() {}
 
 func (*Envelope_PromoteToWorktreeResult) isEnvelope_Body() {}
@@ -2683,7 +2765,7 @@ var File_mako_v2_envelope_proto protoreflect.FileDescriptor
 
 const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\n" +
-	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\"\xdcH\n" +
+	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\xbeK\n" +
 	"\bEnvelope\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\twithin_ms\x18\x02 \x01(\rR\bwithinMs\x12&\n" +
@@ -2865,7 +2947,12 @@ const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\x10install_ssh_host\x18\xbd\x01 \x01(\v2\x17.mako.v2.InstallSSHHostH\x00R\x0einstallSshHost\x12T\n" +
 	"\x16ssh_host_install_event\x18\xbe\x01 \x01(\v2\x1c.mako.v2.SSHHostInstallEventH\x00R\x13sshHostInstallEvent\x12:\n" +
 	"\frun_template\x18\xbf\x01 \x01(\v2\x14.mako.v2.RunTemplateH\x00R\vrunTemplate\x12C\n" +
-	"\x0ftemplate_result\x18\xc0\x01 \x01(\v2\x17.mako.v2.TemplateResultH\x00R\x0etemplateResult\x12M\n" +
+	"\x0ftemplate_result\x18\xc0\x01 \x01(\v2\x17.mako.v2.TemplateResultH\x00R\x0etemplateResult\x12>\n" +
+	"\x0eget_text_model\x18\xc1\x01 \x01(\v2\x15.mako.v2.GetTextModelH\x00R\fgetTextModel\x12G\n" +
+	"\x11text_model_status\x18\xc2\x01 \x01(\v2\x18.mako.v2.TextModelStatusH\x00R\x0ftextModelStatus\x12>\n" +
+	"\x0eset_text_model\x18\xc3\x01 \x01(\v2\x15.mako.v2.SetTextModelH\x00R\fsetTextModel\x12A\n" +
+	"\x0ftest_text_model\x18\xc4\x01 \x01(\v2\x16.mako.v2.TestTextModelH\x00R\rtestTextModel\x12T\n" +
+	"\x16text_model_test_result\x18\xc5\x01 \x01(\v2\x1c.mako.v2.TextModelTestResultH\x00R\x13textModelTestResult\x12M\n" +
 	"\x13promote_to_worktree\x18\xce\x01 \x01(\v2\x1a.mako.v2.PromoteToWorktreeH\x00R\x11promoteToWorktree\x12`\n" +
 	"\x1apromote_to_worktree_result\x18\xcf\x01 \x01(\v2 .mako.v2.PromoteToWorktreeResultH\x00R\x17promoteToWorktreeResultB\x06\n" +
 	"\x04bodyJ\x04\b\x16\x10\x17R\x06gossip\"I\n" +
@@ -3042,8 +3129,13 @@ var file_mako_v2_envelope_proto_goTypes = []any{
 	(*SSHHostInstallEvent)(nil),      // 151: mako.v2.SSHHostInstallEvent
 	(*RunTemplate)(nil),              // 152: mako.v2.RunTemplate
 	(*TemplateResult)(nil),           // 153: mako.v2.TemplateResult
-	(*PromoteToWorktree)(nil),        // 154: mako.v2.PromoteToWorktree
-	(*PromoteToWorktreeResult)(nil),  // 155: mako.v2.PromoteToWorktreeResult
+	(*GetTextModel)(nil),             // 154: mako.v2.GetTextModel
+	(*TextModelStatus)(nil),          // 155: mako.v2.TextModelStatus
+	(*SetTextModel)(nil),             // 156: mako.v2.SetTextModel
+	(*TestTextModel)(nil),            // 157: mako.v2.TestTextModel
+	(*TextModelTestResult)(nil),      // 158: mako.v2.TextModelTestResult
+	(*PromoteToWorktree)(nil),        // 159: mako.v2.PromoteToWorktree
+	(*PromoteToWorktreeResult)(nil),  // 160: mako.v2.PromoteToWorktreeResult
 }
 var file_mako_v2_envelope_proto_depIdxs = []int32{
 	2,   // 0: mako.v2.Envelope.hello:type_name -> mako.v2.Hello
@@ -3199,13 +3291,18 @@ var file_mako_v2_envelope_proto_depIdxs = []int32{
 	151, // 150: mako.v2.Envelope.ssh_host_install_event:type_name -> mako.v2.SSHHostInstallEvent
 	152, // 151: mako.v2.Envelope.run_template:type_name -> mako.v2.RunTemplate
 	153, // 152: mako.v2.Envelope.template_result:type_name -> mako.v2.TemplateResult
-	154, // 153: mako.v2.Envelope.promote_to_worktree:type_name -> mako.v2.PromoteToWorktree
-	155, // 154: mako.v2.Envelope.promote_to_worktree_result:type_name -> mako.v2.PromoteToWorktreeResult
-	155, // [155:155] is the sub-list for method output_type
-	155, // [155:155] is the sub-list for method input_type
-	155, // [155:155] is the sub-list for extension type_name
-	155, // [155:155] is the sub-list for extension extendee
-	0,   // [0:155] is the sub-list for field type_name
+	154, // 153: mako.v2.Envelope.get_text_model:type_name -> mako.v2.GetTextModel
+	155, // 154: mako.v2.Envelope.text_model_status:type_name -> mako.v2.TextModelStatus
+	156, // 155: mako.v2.Envelope.set_text_model:type_name -> mako.v2.SetTextModel
+	157, // 156: mako.v2.Envelope.test_text_model:type_name -> mako.v2.TestTextModel
+	158, // 157: mako.v2.Envelope.text_model_test_result:type_name -> mako.v2.TextModelTestResult
+	159, // 158: mako.v2.Envelope.promote_to_worktree:type_name -> mako.v2.PromoteToWorktree
+	160, // 159: mako.v2.Envelope.promote_to_worktree_result:type_name -> mako.v2.PromoteToWorktreeResult
+	160, // [160:160] is the sub-list for method output_type
+	160, // [160:160] is the sub-list for method input_type
+	160, // [160:160] is the sub-list for extension type_name
+	160, // [160:160] is the sub-list for extension extendee
+	0,   // [0:160] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_envelope_proto_init() }
@@ -3229,6 +3326,7 @@ func file_mako_v2_envelope_proto_init() {
 	file_mako_v2_session_proto_init()
 	file_mako_v2_sync_proto_init()
 	file_mako_v2_project_agents_proto_init()
+	file_mako_v2_textmodel_proto_init()
 	file_mako_v2_envelope_proto_msgTypes[0].OneofWrappers = []any{
 		(*Envelope_Hello)(nil),
 		(*Envelope_Welcome)(nil),
@@ -3383,6 +3481,11 @@ func file_mako_v2_envelope_proto_init() {
 		(*Envelope_SshHostInstallEvent)(nil),
 		(*Envelope_RunTemplate)(nil),
 		(*Envelope_TemplateResult)(nil),
+		(*Envelope_GetTextModel)(nil),
+		(*Envelope_TextModelStatus)(nil),
+		(*Envelope_SetTextModel)(nil),
+		(*Envelope_TestTextModel)(nil),
+		(*Envelope_TextModelTestResult)(nil),
 		(*Envelope_PromoteToWorktree)(nil),
 		(*Envelope_PromoteToWorktreeResult)(nil),
 	}

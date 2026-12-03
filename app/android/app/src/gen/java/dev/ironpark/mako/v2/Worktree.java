@@ -25,6 +25,7 @@ public  final class Worktree extends
     base_ = "";
     start_ = "";
     skippedHooks_ = "";
+    suggest_ = "";
   }
   private int bitField0_;
   public static final int REPO_FIELD_NUMBER = 1;
@@ -441,6 +442,83 @@ public  final class Worktree extends
       com.google.protobuf.ByteString value) {
     checkByteStringIsUtf8(value);
     skippedHooks_ = value.toStringUtf8();
+
+  }
+
+  public static final int SUGGEST_FIELD_NUMBER = 7;
+  private java.lang.String suggest_;
+  /**
+   * <pre>
+   * suggest is an optional slug hint for the new branch name when branch is
+   * empty; AddWorktree resolves collisions under lockRepo and falls back to
+   * a random branch name when empty or invalid (revision 65).
+   * </pre>
+   *
+   * <code>string suggest = 7 [json_name = "suggest"];</code>
+   * @return The suggest.
+   */
+  @java.lang.Override
+  public java.lang.String getSuggest() {
+    return suggest_;
+  }
+  /**
+   * <pre>
+   * suggest is an optional slug hint for the new branch name when branch is
+   * empty; AddWorktree resolves collisions under lockRepo and falls back to
+   * a random branch name when empty or invalid (revision 65).
+   * </pre>
+   *
+   * <code>string suggest = 7 [json_name = "suggest"];</code>
+   * @return The bytes for suggest.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getSuggestBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(suggest_);
+  }
+  /**
+   * <pre>
+   * suggest is an optional slug hint for the new branch name when branch is
+   * empty; AddWorktree resolves collisions under lockRepo and falls back to
+   * a random branch name when empty or invalid (revision 65).
+   * </pre>
+   *
+   * <code>string suggest = 7 [json_name = "suggest"];</code>
+   * @param value The suggest to set.
+   */
+  private void setSuggest(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    suggest_ = value;
+  }
+  /**
+   * <pre>
+   * suggest is an optional slug hint for the new branch name when branch is
+   * empty; AddWorktree resolves collisions under lockRepo and falls back to
+   * a random branch name when empty or invalid (revision 65).
+   * </pre>
+   *
+   * <code>string suggest = 7 [json_name = "suggest"];</code>
+   */
+  private void clearSuggest() {
+
+    suggest_ = getDefaultInstance().getSuggest();
+  }
+  /**
+   * <pre>
+   * suggest is an optional slug hint for the new branch name when branch is
+   * empty; AddWorktree resolves collisions under lockRepo and falls back to
+   * a random branch name when empty or invalid (revision 65).
+   * </pre>
+   *
+   * <code>string suggest = 7 [json_name = "suggest"];</code>
+   * @param value The bytes for suggest to set.
+   */
+  private void setSuggestBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    suggest_ = value.toStringUtf8();
 
   }
 
@@ -1034,6 +1112,85 @@ public  final class Worktree extends
 
     /**
      * <pre>
+     * suggest is an optional slug hint for the new branch name when branch is
+     * empty; AddWorktree resolves collisions under lockRepo and falls back to
+     * a random branch name when empty or invalid (revision 65).
+     * </pre>
+     *
+     * <code>string suggest = 7 [json_name = "suggest"];</code>
+     * @return The suggest.
+     */
+    @java.lang.Override
+    public java.lang.String getSuggest() {
+      return instance.getSuggest();
+    }
+    /**
+     * <pre>
+     * suggest is an optional slug hint for the new branch name when branch is
+     * empty; AddWorktree resolves collisions under lockRepo and falls back to
+     * a random branch name when empty or invalid (revision 65).
+     * </pre>
+     *
+     * <code>string suggest = 7 [json_name = "suggest"];</code>
+     * @return The bytes for suggest.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getSuggestBytes() {
+      return instance.getSuggestBytes();
+    }
+    /**
+     * <pre>
+     * suggest is an optional slug hint for the new branch name when branch is
+     * empty; AddWorktree resolves collisions under lockRepo and falls back to
+     * a random branch name when empty or invalid (revision 65).
+     * </pre>
+     *
+     * <code>string suggest = 7 [json_name = "suggest"];</code>
+     * @param value The suggest to set.
+     * @return This builder for chaining.
+     */
+    public Builder setSuggest(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setSuggest(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * suggest is an optional slug hint for the new branch name when branch is
+     * empty; AddWorktree resolves collisions under lockRepo and falls back to
+     * a random branch name when empty or invalid (revision 65).
+     * </pre>
+     *
+     * <code>string suggest = 7 [json_name = "suggest"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearSuggest() {
+      copyOnWrite();
+      instance.clearSuggest();
+      return this;
+    }
+    /**
+     * <pre>
+     * suggest is an optional slug hint for the new branch name when branch is
+     * empty; AddWorktree resolves collisions under lockRepo and falls back to
+     * a random branch name when empty or invalid (revision 65).
+     * </pre>
+     *
+     * <code>string suggest = 7 [json_name = "suggest"];</code>
+     * @param value The bytes for suggest to set.
+     * @return This builder for chaining.
+     */
+    public Builder setSuggestBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setSuggestBytes(value);
+      return this;
+    }
+
+    /**
+     * <pre>
      * setup_async optionally overrides .mako/worktree.toml's setup_async
      * for automation and scripted launches (e.g. false forces synchronous
      * setup_cmd completion before returning). Revision 64.
@@ -1115,11 +1272,12 @@ public  final class Worktree extends
             "base_",
             "start_",
             "skippedHooks_",
+            "suggest_",
             "setupAsync_",
           };
           java.lang.String info =
-              "\u0000\u0007\u0000\u0001\u0001\b\u0007\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u0208\u0004\u0208\u0005\u0208\u0006\u0208\b\u1007\u0000";
+              "\u0000\b\u0000\u0001\u0001\b\b\u0000\u0000\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u0208\b\u1007\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

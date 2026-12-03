@@ -78,11 +78,15 @@ func TestProfileDescriptionEditor(t *testing.T) {
 }
 
 func TestSessionTitleUsesCustomName(t *testing.T) {
-	s := &protocol.SessionInfo{Agent: "claude", Profile: "work", Name: "API 작업"}
+	s := &protocol.SessionInfo{Agent: "claude", Profile: "work", Name: "API 작업", AutoTitle: "Auto title"}
 	if got := sessionTitle(s, "program title"); got != s.GetName() {
 		t.Fatalf("custom title = %q", got)
 	}
 	s.Name = ""
+	if got := sessionTitle(s, "program title"); got != "Auto title" {
+		t.Fatalf("auto_title precedence = %q, want Auto title", got)
+	}
+	s.AutoTitle = ""
 	if got := sessionTitle(s, "program title"); got != "program title" {
 		t.Fatalf("cleared title = %q", got)
 	}

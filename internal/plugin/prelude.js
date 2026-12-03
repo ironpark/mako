@@ -353,6 +353,7 @@ function makeContext(ctxJson) {
     watch: (req) => host.git.watch(withTarget(req)),
     unwatch: (req) => host.git.unwatch(withTarget(req)),
     run: (req) => host.git.run(withTarget(req)),
+    draftText: (req) => host.git.draftText(withTarget(req)),
   });
   const scopedForge = Object.freeze({
     branchStatus: (req) => host.forge.branchStatus(

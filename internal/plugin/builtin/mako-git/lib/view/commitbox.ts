@@ -13,6 +13,7 @@ export function renderCommitBox(s: PanelState, ui: Ui, ctx: ScopeContext): UiNod
   const files = (s.status && s.status.files) || [];
   const count = pickedCount(files, s.skip);
   const busy = Boolean(s.busy);
+  const drafting = Boolean(s.draftingCommit);
   const amend = Boolean(s.amend);
 
   let label;
@@ -31,6 +32,7 @@ export function renderCommitBox(s: PanelState, ui: Ui, ctx: ScopeContext): UiNod
   // commit until they are resolved.
   const conflicted = files.some((f) => f.status === "conflicted");
   const disabled = busy || conflicted || (!amend && count === 0);
+  const canGenerate = !busy && !drafting && !conflicted && count > 0;
 
   return ui.column([
     ui.divider({ key: "commit-div" }),
@@ -53,6 +55,13 @@ export function renderCommitBox(s: PanelState, ui: Ui, ctx: ScopeContext): UiNod
           onChange: ["toggleAmend"],
         }),
         ui.text(t("Amend"), { key: "commit-amend-label", size: "small", tone: "muted", grow: 1 }),
+        ui.button(drafting ? t("Generating…") : t("Generate"), {
+          key: "commit-generate",
+          variant: "outline",
+          size: "small",
+          disabled: !canGenerate,
+          onTap: ["generateCommitMessage"],
+        }),
         ui.button(label, {
           key: "commit-btn",
           variant: "primary",

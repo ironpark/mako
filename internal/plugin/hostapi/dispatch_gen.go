@@ -57,6 +57,10 @@ type Handler interface {
 	// Run executes a mutating git operation asynchronously in answer to a user
 	// gesture; the outcome arrives at on.gitDone.
 	GitRun(ctx context.Context, req *GitServiceRunRequest) (*GitServiceRunResponse, error)
+	// GitDraftText carries out git.draftText.
+	// DraftText drafts a commit message or pull request title and description
+	// for a repository using this node's configured lightweight text model.
+	GitDraftText(ctx context.Context, req *GitServiceDraftTextRequest) (*GitServiceDraftTextResponse, error)
 	// ForgeBranchStatus carries out forge.branchStatus.
 	// BranchStatus returns the pull request and CI runs of a branch, as the
 	// Git panel's forge line shows them.
@@ -280,6 +284,7 @@ var Methods = []Method{
 	{Name: "git.watch", Permission: PermGitRead},
 	{Name: "git.unwatch", Permission: PermGitRead},
 	{Name: "git.run", Permission: PermGitWrite},
+	{Name: "git.draftText", Permission: PermGitRead},
 	{Name: "forge.branchStatus", Permission: PermForgeRead},
 	{Name: "forge.pullRequestDetail", Permission: PermForgeRead},
 	{Name: "forge.failedLogs", Permission: PermForgeRead},
@@ -375,6 +380,11 @@ func Dispatch(ctx context.Context, grants Grants, h Handler, name string, req []
 			return nil, &DeniedError{Method: name, Permission: PermGitWrite}
 		}
 		return call(ctx, req, new(GitServiceRunRequest), h.GitRun)
+	case "git.draftText":
+		if !grants.Has(PermGitRead) {
+			return nil, &DeniedError{Method: name, Permission: PermGitRead}
+		}
+		return call(ctx, req, new(GitServiceDraftTextRequest), h.GitDraftText)
 	case "forge.branchStatus":
 		if !grants.Has(PermForgeRead) {
 			return nil, &DeniedError{Method: name, Permission: PermForgeRead}

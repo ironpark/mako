@@ -196,3 +196,108 @@ func TestP2PHostPortValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestSavePreservesDaemonOwnedSections(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MAKO_HOME", dir)
+
+	off := false
+	initial := Default()
+	initial.Name = "node-a"
+	initial.Decision = Decision{
+		Provider: "openai",
+		Model:    "gpt-6-luna",
+		Models:   map[string]string{"openai": "gpt-6-luna"},
+	}
+	initial.TextModel = TextModel{
+		Provider:  "ollama",
+		BaseURL:   "http://127.0.0.1:11434",
+		Model:     "qwen2.5:3b",
+		APIKeyEnv: "CUSTOM_KEY",
+		Tasks: TextModelTasks{
+			SessionTitle:  nil,
+			BranchName:    &off,
+			CommitMessage: nil,
+			PRDescription: &off,
+		},
+	}
+	// First write creates the file with Decision and TextModel intact.
+	if err := SaveWithDaemonOwned(initial); err != nil {
+		t.Fatalf("SaveWithDaemonOwned: %v", err)
+	}
+
+	// Simulate a stale GUI copy (with empty/old Decision and TextModel) editing Name and calling Save.
+	staleGUI := Default()
+	staleGUI.NodeID = initial.NodeID
+	staleGUI.Name = "node-b"
+	staleGUI.Decision = Decision{}
+	staleGUI.TextModel = TextModel{}
+	if err := Save(staleGUI); err != nil {
+		t.Fatalf("Save(staleGUI): %v", err)
+	}
+	// Caller's struct must not have been mutated in place.
+	if staleGUI.Decision.Provider != "" || staleGUI.TextModel.Provider != "" {
+		t.Fatalf("Save mutated caller struct: decision=%+v textModel=%+v", staleGUI.Decision, staleGUI.TextModel)
+	}
+
+	loaded, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if loaded.Name != "node-b" {
+		t.Fatalf("Name = %q, want node-b", loaded.Name)
+	}
+	if loaded.Decision.Provider != "openai" || loaded.Decision.Model != "gpt-6-luna" || loaded.Decision.Models["openai"] != "gpt-6-luna" {
+		t.Fatalf("Decision was clobbered: %+v", loaded.Decision)
+	}
+	if loaded.TextModel.Provider != "ollama" || loaded.TextModel.BaseURL != "http://127.0.0.1:11434" || loaded.TextModel.Model != "qwen2.5:3b" || loaded.TextModel.APIKeyEnv != "CUSTOM_KEY" {
+		t.Fatalf("TextModel was clobbered: %+v", loaded.TextModel)
+	}
+	if !loaded.TextModel.Tasks.SessionTitleEnabled() || loaded.TextModel.Tasks.BranchNameEnabled() || !loaded.TextModel.Tasks.CommitMessageEnabled() || loaded.TextModel.Tasks.PRDescriptionEnabled() {
+		t.Fatalf("TextModel.Tasks clobbered: %+v", loaded.TextModel.Tasks)
+	}
+
+	// Daemon clearing Decision and TextModel via SaveWithDaemonOwned must stick,
+	// and a subsequent stale GUI Save holding the old non-empty values must NOT resurrect them.
+	cleared := *loaded
+	cleared.Decision = Decision{}
+	cleared.TextModel = TextModel{}
+	if err := SaveWithDaemonOwned(&cleared); err != nil {
+		t.Fatalf("SaveWithDaemonOwned(cleared): %v", err)
+	}
+	staleResurrect := *loaded // still holds old Decision and TextModel
+	staleResurrect.Name = "node-c"
+	if err := Save(&staleResurrect); err != nil {
+		t.Fatalf("Save(staleResurrect): %v", err)
+	}
+	final, err := Load()
+	if err != nil {
+		t.Fatalf("Load(final): %v", err)
+	}
+	if final.Name != "node-c" {
+		t.Fatalf("final.Name = %q, want node-c", final.Name)
+	}
+	if final.Decision.Provider != "" || final.TextModel.Provider != "" {
+		t.Fatalf("stale Save resurrected cleared daemon sections: decision=%+v textModel=%+v", final.Decision, final.TextModel)
+	}
+}
+
+func TestTextModelCloneDeepCopiesTaskPointers(t *testing.T) {
+	on, off := true, false
+	orig := TextModel{
+		Provider: "openai",
+		Model:    "gpt-5-nano",
+		Tasks: TextModelTasks{
+			SessionTitle:  &on,
+			BranchName:    &off,
+			CommitMessage: &on,
+			PRDescription: &off,
+		},
+	}
+	cp := orig.Clone()
+	*cp.Tasks.SessionTitle = false
+	*cp.Tasks.BranchName = true
+	if !orig.Tasks.SessionTitleEnabled() || orig.Tasks.BranchNameEnabled() {
+		t.Fatalf("mutating clone affected original: %+v", orig.Tasks)
+	}
+}

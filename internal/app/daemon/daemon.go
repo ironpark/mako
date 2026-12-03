@@ -22,12 +22,14 @@ import (
 	"github.com/ironpark/mako/internal/agent/decision"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/skills"
+	"github.com/ironpark/mako/internal/agent/textgen"
 	"github.com/ironpark/mako/internal/agent/usage"
 	mcpresolver "github.com/ironpark/mako/internal/dev/mcp/resolver"
 	"github.com/ironpark/mako/internal/mesh/device"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/plugin/store"
+	"github.com/ironpark/mako/internal/sys/providervault"
 	"github.com/ironpark/mako/internal/sys/repotrust"
 	"github.com/ironpark/mako/internal/sys/secretref"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -140,18 +142,23 @@ type Daemon struct {
 	claims claims                 // the devices of this node lent to others
 	leases leases                 // the devices this node borrows
 
-	agentFile     agentFile
-	plugins       *plugin.Manager // the node's plugins; see plugins.go
-	pluginsDir    string          // the folder they are read from
-	store         *store.Store    // the registries the plugins are installed from; see pluginstore.go
-	decisionsMu   sync.Mutex
-	decisions     *decision.Store // provider API keys & decision models; see decisions.go
-	usageMu       sync.Mutex
-	usage         *usage.Collector      // global account quota collector; see account_usage.go
-	agentUI       *agentstore.Store     // the blocks agents show; see agent_ui.go
-	uiWatched     onceSet               // the sessions whose end closes their blocks
-	mcp           *mcpresolver.Resolver // nil without a configuration directory
-	projectAgents projectAgents
+	agentFile        agentFile
+	plugins          *plugin.Manager // the node's plugins; see plugins.go
+	pluginsDir       string          // the folder they are read from
+	store            *store.Store    // the registries the plugins are installed from; see pluginstore.go
+	decisionsMu      sync.Mutex
+	vault            *providervault.Vault    // shared provider API key vault; see decisions.go
+	decisions        *decision.Store         // decision models; see decisions.go
+	textGen          *textgen.Client         // lightweight text-generation client; see textmodel.go
+	textGenSem       chan struct{}           // bounds concurrent async session auto-title calls
+	branchBreaker    *textgen.CircuitBreaker // protects sync branch slug generation from cold/dead providers
+	textModelWarnKey string                  // last invalid text_model warning key logged once
+	usageMu          sync.Mutex
+	usage            *usage.Collector      // global account quota collector; see account_usage.go
+	agentUI          *agentstore.Store     // the blocks agents show; see agent_ui.go
+	uiWatched        onceSet               // the sessions whose end closes their blocks
+	mcp              *mcpresolver.Resolver // nil without a configuration directory
+	projectAgents    projectAgents
 
 	// repoTrust keeps the command files of repositories the user trusts,
 	// in the configuration directory; see repo_trust.go. nil before Run,
@@ -698,6 +705,12 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		return d.handleProviderAction(ctx, stream, env, fromPeer)
 	case protocol.TypeRunDecision:
 		return d.handleRunDecision(ctx, stream, env, fromPeer)
+	case protocol.TypeGetTextModel:
+		return d.handleGetTextModel(ctx, stream, env, fromPeer)
+	case protocol.TypeSetTextModel:
+		return d.handleSetTextModel(ctx, stream, env, fromPeer)
+	case protocol.TypeTestTextModel:
+		return d.handleTestTextModel(ctx, stream, env, fromPeer)
 	case protocol.TypeListPolicies:
 		return d.handleListPolicies(stream, env, fromPeer)
 	case protocol.TypeSetPolicies:

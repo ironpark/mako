@@ -71,6 +71,10 @@ type Config struct {
 	// Decision configures the default provider and model used by decision
 	// model calls in prompt templates.
 	Decision Decision `json:"decision,omitzero"`
+	// TextModel configures an optional node-local lightweight text-generation
+	// model for housekeeping tasks (session titles, branch names, commit
+	// messages, PR descriptions). Never synced over P2P.
+	TextModel TextModel `json:"text_model,omitzero"`
 	// Handoff configures mid-session agent switching context handoffs.
 	Handoff Handoff `json:"handoff,omitzero"`
 	// ProjectDirs are the node's default project storage locations (e.g.
@@ -87,6 +91,61 @@ type Decision struct {
 	Provider string            `json:"provider,omitempty"`
 	Model    string            `json:"model,omitempty"`
 	Models   map[string]string `json:"models,omitempty"`
+}
+
+// TextModel configures an optional node-local lightweight text-generation model
+// for housekeeping tasks. Never synced over P2P.
+type TextModel struct {
+	Provider  string         `json:"provider,omitempty"`
+	BaseURL   string         `json:"base_url,omitempty"`
+	Model     string         `json:"model,omitempty"`
+	APIKeyEnv string         `json:"api_key_env,omitempty"`
+	Tasks     TextModelTasks `json:"tasks,omitzero"`
+}
+
+// TextModelTasks controls which housekeeping tasks may use TextModel.
+// A nil pointer defaults to enabled when Provider and Model are configured.
+type TextModelTasks struct {
+	SessionTitle  *bool `json:"session_title,omitempty"`
+	BranchName    *bool `json:"branch_name,omitempty"`
+	CommitMessage *bool `json:"commit_message,omitempty"`
+	PRDescription *bool `json:"pr_description,omitempty"`
+}
+
+// SessionTitleEnabled reports whether async session auto-title generation is enabled.
+func (t TextModelTasks) SessionTitleEnabled() bool { return t.SessionTitle == nil || *t.SessionTitle }
+
+// BranchNameEnabled reports whether worktree branch slug generation is enabled.
+func (t TextModelTasks) BranchNameEnabled() bool { return t.BranchName == nil || *t.BranchName }
+
+// CommitMessageEnabled reports whether commit message drafting is enabled.
+func (t TextModelTasks) CommitMessageEnabled() bool {
+	return t.CommitMessage == nil || *t.CommitMessage
+}
+
+// PRDescriptionEnabled reports whether PR title and description drafting is enabled.
+func (t TextModelTasks) PRDescriptionEnabled() bool {
+	return t.PRDescription == nil || *t.PRDescription
+}
+
+// Clone returns a deep copy of tm, duplicating pointer fields in Tasks.
+func (tm TextModel) Clone() TextModel {
+	out := tm
+	out.Tasks = TextModelTasks{
+		SessionTitle:  cloneBoolPtr(tm.Tasks.SessionTitle),
+		BranchName:    cloneBoolPtr(tm.Tasks.BranchName),
+		CommitMessage: cloneBoolPtr(tm.Tasks.CommitMessage),
+		PRDescription: cloneBoolPtr(tm.Tasks.PRDescription),
+	}
+	return out
+}
+
+func cloneBoolPtr(p *bool) *bool {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
 }
 
 // Handoff configures mid-session agent switching context handoff behavior.
@@ -481,7 +540,22 @@ func (cfg *Config) TakeShell() {
 }
 
 // Save writes the config file, creating its directory as needed.
+//
+// When a config file already exists on disk, Save preserves the daemon-owned
+// sections (Decision and TextModel) from disk so front-end/GUI saves never
+// clobber RPC-updated values. Daemon config helpers that intentionally update
+// Decision or TextModel must call SaveWithDaemonOwned.
 func Save(cfg *Config) error {
+	return saveConfig(cfg, true)
+}
+
+// SaveWithDaemonOwned writes the config file including daemon-owned sections
+// (Decision and TextModel) without overlaying them from disk.
+func SaveWithDaemonOwned(cfg *Config) error {
+	return saveConfig(cfg, false)
+}
+
+func saveConfig(cfg *Config, preserveDaemonOwned bool) error {
 	path, err := Path()
 	if err != nil {
 		return err
@@ -489,13 +563,28 @@ func Save(cfg *Config) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	body, err := json.MarshalIndent(cfg, "", "  ")
+	toWrite := cfg
+	if preserveDaemonOwned && cfg != nil {
+		if existing, err := os.ReadFile(path); err == nil {
+			var onDisk struct {
+				Decision  Decision  `json:"decision"`
+				TextModel TextModel `json:"text_model"`
+			}
+			if json.Unmarshal(existing, &onDisk) == nil {
+				cp := *cfg
+				cp.Decision = onDisk.Decision
+				cp.TextModel = onDisk.TextModel
+				toWrite = &cp
+			}
+		}
+	}
+	body, err := json.MarshalIndent(toWrite, "", "  ")
 	if err != nil {
 		return err
 	}
 	// A save is the user's: what it changes of a consumer of secret
 	// references is theirs to grant, whatever a peer's sync did before.
-	approveLocalEdits(path, cfg)
+	approveLocalEdits(path, toWrite)
 	return fsutil.Write(path, append(body, '\n'))
 }
 

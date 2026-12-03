@@ -108,6 +108,10 @@ func cloneDecision(d config.Decision) config.Decision {
 	return d
 }
 
+func cloneTextModel(t config.TextModel) config.TextModel {
+	return t.Clone()
+}
+
 func cloneWorkspace(w config.Workspace) config.Workspace {
 	return config.Workspace{
 		Sync:        cloneBoolPtr(w.Sync),
@@ -134,6 +138,7 @@ func cloneConfig(c *config.Config) *config.Config {
 	out.Devices.Share = slices.Clone(c.Devices.Share)
 	out.Workspace = cloneWorkspace(c.Workspace)
 	out.Decision = cloneDecision(c.Decision)
+	out.TextModel = cloneTextModel(c.TextModel)
 	out.Handoff = c.Handoff
 	out.ProjectDirs = slices.Clone(c.ProjectDirs)
 	out.SSHHosts = config.CloneSSHHosts(c.SSHHosts)
@@ -163,6 +168,7 @@ type agentFile struct {
 	// workspace is how the node shares its workspace.
 	workspace   config.Workspace
 	decision    config.Decision
+	textModel   config.TextModel
 	handoff     config.Handoff
 	projectDirs []string
 	sshHosts    []config.SSHHost
@@ -175,6 +181,7 @@ func (f *agentFile) setFromConfigLocked(c *config.Config) {
 	f.servers = cloneContextServers(c.ContextServers)
 	f.workspace = cloneWorkspace(c.Workspace)
 	f.decision = cloneDecision(c.Decision)
+	f.textModel = cloneTextModel(c.TextModel)
 	f.handoff = c.Handoff
 	f.projectDirs = config.NormalizeProjectDirs(c.ProjectDirs)
 	f.sshHosts = config.NormalizeSSHHosts(c.SSHHosts)
@@ -189,6 +196,7 @@ func (d *Daemon) syncConfigFromAgentFileLocked(f *agentFile) {
 		c.ContextServers = cloneContextServers(f.servers)
 		c.Workspace = cloneWorkspace(f.workspace)
 		c.Decision = cloneDecision(f.decision)
+		c.TextModel = cloneTextModel(f.textModel)
 		c.Handoff = f.handoff
 		c.ProjectDirs = slices.Clone(f.projectDirs)
 		c.SSHHosts = config.CloneSSHHosts(f.sshHosts)
@@ -247,15 +255,19 @@ func (d *Daemon) decisionConfig() config.Decision {
 	return cloneDecision(d.followed().decision)
 }
 
+// textModelConfig returns the active lightweight text-generation model config.
+func (d *Daemon) textModelConfig() config.TextModel {
+	return cloneTextModel(d.followed().textModel)
+}
+
 // projectStorageDirs returns this node's configured default project storage locations.
 func (d *Daemon) projectStorageDirs() []string {
 	return slices.Clone(d.followed().projectDirs)
 }
 
-// setDecisionConfig updates the daemon's decision defaults and persists them
-// when FollowAgents is watching a configuration file.
-func (d *Daemon) setDecisionConfig(next config.Decision) error {
-	next = cloneDecision(next)
+// updateConfigFile atomically mutates daemon-owned fields on the config file
+// when FollowAgents is watching a path (or updates in-memory state when not).
+func (d *Daemon) updateConfigFile(mutate func(*config.Config)) error {
 	f := &d.agentFile
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -263,10 +275,10 @@ func (d *Daemon) setDecisionConfig(next config.Decision) error {
 		if !f.read {
 			f.setFromConfigLocked(d.config())
 		}
-		f.decision = cloneDecision(next)
 		d.updateConfig(func(c *config.Config) {
-			c.Decision = cloneDecision(next)
+			mutate(c)
 		})
+		f.setFromConfigLocked(d.config())
 		return nil
 	}
 	cfg := cloneConfig(d.config())
@@ -288,7 +300,7 @@ func (d *Daemon) setDecisionConfig(next config.Decision) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	cfg.Decision = cloneDecision(next)
+	mutate(cfg)
 	if err := os.MkdirAll(filepath.Dir(f.path), 0o700); err != nil {
 		return err
 	}
@@ -318,6 +330,28 @@ func (d *Daemon) setDecisionConfig(next config.Decision) error {
 	return nil
 }
 
+// setDecisionConfig updates the daemon's decision defaults and persists them
+// when FollowAgents is watching a configuration file.
+func (d *Daemon) setDecisionConfig(next config.Decision) error {
+	cp := cloneDecision(next)
+	return d.updateConfigFile(func(c *config.Config) {
+		c.Decision = cloneDecision(cp)
+	})
+}
+
+// setTextModelConfig updates the daemon's lightweight text model config and
+// persists it when FollowAgents is watching a configuration file.
+func (d *Daemon) setTextModelConfig(next config.TextModel) error {
+	cp := cloneTextModel(next)
+	if err := d.updateConfigFile(func(c *config.Config) {
+		c.TextModel = cloneTextModel(cp)
+	}); err != nil {
+		return err
+	}
+	d.resetBranchBreaker()
+	return nil
+}
+
 // followedConfig is what the daemon follows of its config file.
 type followedConfig struct {
 	agents      map[string]agentspec.Agent
@@ -326,6 +360,7 @@ type followedConfig struct {
 	servers     map[string]mcp.Server
 	workspace   config.Workspace
 	decision    config.Decision
+	textModel   config.TextModel
 	handoff     config.Handoff
 	projectDirs []string
 	sshHosts    []config.SSHHost
@@ -337,7 +372,7 @@ func (d *Daemon) followed() followedConfig {
 	if !f.read {
 		f.setFromConfigLocked(d.config())
 	}
-	now := followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts}
+	now := followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts}
 	reloaded := false
 	if f.path != "" {
 		fi, err := os.Stat(f.path)
@@ -364,7 +399,7 @@ func (d *Daemon) followed() followedConfig {
 							f.setFromConfigLocked(&file)
 							f.sum, f.hasSum, f.hasBadSum = sum, true, false
 							d.syncConfigFromAgentFileLocked(f)
-							now = followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts}
+							now = followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts}
 							reloaded = true
 							d.log.Info("configuration reloaded", "path", f.path)
 						}

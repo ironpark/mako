@@ -156,6 +156,7 @@ func (d *Daemon) followedSnapshot() followedConfig {
 		servers:     cloneContextServers(f.servers),
 		workspace:   cloneWorkspace(f.workspace),
 		decision:    cloneDecision(f.decision),
+		textModel:   cloneTextModel(f.textModel),
 		projectDirs: slices.Clone(f.projectDirs),
 	}
 }

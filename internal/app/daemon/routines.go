@@ -713,7 +713,7 @@ func (d *Daemon) executeRoutineWithHook(ctx context.Context, r routines.Routine,
 		req.Worktree = &protocol.Worktree{Branch: r.BranchName(time.Now()), SetupAsync: new(false)}
 		runWait += gitops.WorktreeTimeout
 	}
-	runCtx, cancel := context.WithTimeout(ctx, runWait)
+	runCtx, cancel := context.WithTimeout(withRoutineSession(ctx), runWait)
 	defer cancel()
 	s, err := d.openSession(runCtx, req)
 	if err != nil {

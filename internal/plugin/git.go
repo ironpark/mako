@@ -550,6 +550,74 @@ func (h *host) GitUnwatch(_ context.Context, req *hostapi.GitServiceUnwatchReque
 	return &hostapi.GitServiceUnwatchResponse{}, nil
 }
 
+// draftTextCallTimeout bounds GitService.DraftText strictly inside Limits.Wall
+// so a slow model never trips errWall and kills the plugin.
+var draftTextCallTimeout = 24 * time.Second
+
+func (h *host) GitDraftText(ctx context.Context, req *hostapi.GitServiceDraftTextRequest) (*hostapi.GitServiceDraftTextResponse, error) {
+	gh := h.p.m.cfg.Git
+	if gh == nil {
+		return nil, ErrGitUnavailable
+	}
+	if !h.p.gitReadRate.take() {
+		return nil, fmt.Errorf("the plugin called git reads more than %d times a minute", gitReadsPerMin)
+	}
+	t, _, err := h.resolveGitTarget(req.GetTarget(), gh)
+	if err != nil {
+		return nil, err
+	}
+	kind := strings.ToLower(strings.TrimSpace(req.GetKind()))
+	if kind != "commit" && kind != "pr" {
+		return &hostapi.GitServiceDraftTextResponse{
+			Available: false,
+			Error:     fmt.Sprintf("unsupported draft kind %q", req.GetKind()),
+		}, nil
+	}
+	drafter, ok := gh.(GitDrafter)
+	if !ok {
+		return &hostapi.GitServiceDraftTextResponse{
+			Available: false,
+			Error:     "lightweight text model is unavailable",
+		}, nil
+	}
+	timeout := draftTextCallTimeout
+	if b, ok := ctx.(*budget); ok {
+		left := b.wallLeft()
+		if left <= 50*time.Millisecond {
+			return &hostapi.GitServiceDraftTextResponse{
+				Available: true,
+				Error:     context.DeadlineExceeded.Error(),
+			}, nil
+		}
+		margin := min(2*time.Second, left/4)
+		if avail := left - margin; avail < timeout {
+			timeout = max(avail, 50*time.Millisecond)
+		}
+	}
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	res, err := drafter.DraftText(callCtx, t, kind, strings.TrimSpace(req.GetBase()))
+	if err != nil {
+		return &hostapi.GitServiceDraftTextResponse{
+			Available: true,
+			Error:     err.Error(),
+		}, nil
+	}
+	if res == nil {
+		return &hostapi.GitServiceDraftTextResponse{
+			Available: false,
+			Error:     "lightweight text model returned no result",
+		}, nil
+	}
+	return &hostapi.GitServiceDraftTextResponse{
+		Title:     res.Title,
+		Body:      res.Body,
+		Model:     res.Model,
+		Available: res.Available,
+		Error:     res.Error,
+	}, nil
+}
+
 func (h *host) GitRun(_ context.Context, req *hostapi.GitServiceRunRequest) (*hostapi.GitServiceRunResponse, error) {
 	gh := h.p.m.cfg.Git
 	if gh == nil {

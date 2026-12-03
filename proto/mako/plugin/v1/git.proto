@@ -47,6 +47,11 @@ service GitService {
   rpc Run(GitServiceRunRequest) returns (GitServiceRunResponse) {
     option (permission) = "git:write";
   }
+  // DraftText drafts a commit message or pull request title and description
+  // for a repository using this node's configured lightweight text model.
+  rpc DraftText(GitServiceDraftTextRequest) returns (GitServiceDraftTextResponse) {
+    option (permission) = "git:read";
+  }
 }
 
 // GitTarget names a work tree: scope, a canonical folder scope key (the
@@ -221,6 +226,26 @@ message GitServiceRunRequest {
 // arrives at on.gitDone({job, scopeKey, op, ok, output, error}).
 message GitServiceRunResponse {
   string job = 1;
+}
+
+// GitServiceDraftTextRequest asks the local daemon to draft text for a
+// repository's pending commit or pull request.
+message GitServiceDraftTextRequest {
+  GitTarget target = 1;
+  // kind is "commit" or "pr".
+  string kind = 2;
+  // base is the target base branch when kind is "pr"; empty lets the daemon
+  // resolve the worktree base or repository default branch.
+  string base = 3;
+}
+
+// GitServiceDraftTextResponse returns the drafted text or unavailability reason.
+message GitServiceDraftTextResponse {
+  string title = 1;
+  string body = 2;
+  string model = 3;
+  bool available = 4;
+  string error = 5;
 }
 
 // ForgeService reads pull request, review, and CI status/logs for a repository.

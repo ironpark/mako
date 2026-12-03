@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent/sshdirect"
+	"github.com/ironpark/mako/internal/agent/textgen"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/sys/pathscope"
@@ -410,6 +411,105 @@ func (g daemonGitHost) Run(ctx context.Context, t plugin.GitTarget, r *protocol.
 	}
 	res, err := forward[*protocol.GitResult](ctx, d, protocol.TypeGitRun, req)
 	return res.GetOutput(), err
+}
+
+func (g daemonGitHost) DraftText(ctx context.Context, t plugin.GitTarget, kind, base string) (*plugin.GitDraftResult, error) {
+	d := g.d
+	kind = strings.ToLower(strings.TrimSpace(kind))
+	if kind != "commit" && kind != "pr" {
+		return &plugin.GitDraftResult{Available: false, Error: fmt.Sprintf("unsupported draft kind %q", kind)}, nil
+	}
+
+	cfg, ok := d.activeTextModel()
+	if !ok {
+		return &plugin.GitDraftResult{
+			Available: false,
+			Error:     "Configure a lightweight text model in Settings ▸ API keys to generate drafts.",
+		}, nil
+	}
+	if kind == "commit" && !cfg.Tasks.CommitMessageEnabled() {
+		return &plugin.GitDraftResult{
+			Available: false,
+			Error:     "Commit message generation is disabled in Settings ▸ API keys.",
+		}, nil
+	}
+	if kind == "pr" && !cfg.Tasks.PRDescriptionEnabled() {
+		return &plugin.GitDraftResult{
+			Available: false,
+			Error:     "PR description generation is disabled in Settings ▸ API keys.",
+		}, nil
+	}
+	if _, _, err := textgen.ResolveKey(cfg, d.providerVault()); err != nil {
+		return &plugin.GitDraftResult{
+			Available: false,
+			Error:     err.Error(),
+		}, nil
+	}
+
+	local := d.isLocalGitNode(t.Node)
+	directSSH := !local && d.isDirectSSH(t.Node)
+
+	// When drafting a PR with no explicit base, prefer the session worktree's base if known.
+	if kind == "pr" && base == "" {
+		if local {
+			if wt := d.localWorktreeAt(t.Path); wt != nil && wt.GetBase() != "" {
+				base = wt.GetBase()
+			}
+		} else {
+			if wt := d.remoteWorktreeAt(t.Node, t.Path); wt != nil && wt.GetBase() != "" {
+				base = wt.GetBase()
+			}
+		}
+	}
+
+	// 1. Gather hardened diff/log context from the target node.
+	var diffCtx string
+	var err error
+	switch {
+	case local:
+		if err := absolute(t.Path); err != nil {
+			return &plugin.GitDraftResult{Available: true, Model: cfg.Model, Error: err.Error()}, nil
+		}
+		diffCtx, err = gitops.CollectDraftContext(ctx, realPath(t.Path), kind, base)
+	case directSSH:
+		diffCtx, err = onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (string, error) {
+			return sshdirect.GitDraftContext(ctx, host, ctrl, home, t.Path, kind, base)
+		})
+	default:
+		res, ferr := forward[*protocol.GitResult](ctx, d, protocol.TypeGitRun, &protocol.GitRun{
+			NodeId:  t.Node,
+			Root:    t.Path,
+			Op:      protocol.GitOpDraftContext,
+			Message: kind,
+			Branch:  base,
+		})
+		err = ferr
+		if err == nil {
+			diffCtx = res.GetOutput()
+		}
+	}
+	if err != nil {
+		return &plugin.GitDraftResult{Available: true, Model: cfg.Model, Error: err.Error()}, nil
+	}
+
+	// 2. Run text generation strictly on this local daemon using local keys.
+	genCtx, cancel := context.WithTimeout(ctx, textgen.TimeoutDraft)
+	defer cancel()
+	var title, body string
+	if kind == "commit" {
+		title, body, err = d.textGenClient().GenerateCommitMessage(genCtx, cfg, diffCtx)
+	} else {
+		title, body, err = d.textGenClient().GeneratePRDescription(genCtx, cfg, diffCtx)
+	}
+	if err != nil {
+		return &plugin.GitDraftResult{Available: true, Model: cfg.Model, Error: err.Error()}, nil
+	}
+	return &plugin.GitDraftResult{
+		Title:     title,
+		Body:      body,
+		Model:     cfg.Model,
+		Available: true,
+	}, nil
 }
 
 // Status names files from top. Only file-scoped operations and a message-only
