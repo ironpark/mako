@@ -3,8 +3,9 @@ package daemon
 import (
 	"encoding/json"
 
-	"github.com/ironpark/mako/internal/agent/claude"
+	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/codex"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -68,12 +69,13 @@ func (d *Daemon) observeCodexAuthNotification(s *session.Session, b *codexBridge
 }
 
 func classifyOneShotAuthError(agentName string, stdout, stderr []byte) *protocol.AuthError {
-	switch agentName {
-	case "claude":
-		return claude.ClassifyOneShotError(stdout, stderr)
-	case "codex":
-		return codex.ClassifyOneShotError(stdout, stderr)
-	default:
+	entry, ok := agentreg.Lookup(agentName)
+	if !ok {
 		return nil
 	}
+	classifier, ok := entry.Driver.(agent.OneShotErrorClassifier)
+	if !ok {
+		return nil
+	}
+	return classifier.ClassifyOneShotError(stdout, stderr)
 }

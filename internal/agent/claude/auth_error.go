@@ -217,6 +217,11 @@ func isSuccessfulModelMessage(raw json.RawMessage) bool {
 	return len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) && !bytes.Equal(trimmed, []byte("[]")) && !bytes.Equal(trimmed, []byte(`""`))
 }
 
+// ClassifyOneShotError implements agent.OneShotErrorClassifier.
+func (*Agent) ClassifyOneShotError(stdout, stderr []byte) *protocol.AuthError {
+	return ClassifyOneShotError(stdout, stderr)
+}
+
 // ClassifyOneShotError inspects stdout/stderr from a failed `claude --print`
 // invocation and returns a safe, fixed AuthError when Claude reported an
 // authentication failure or OAuth session expiration.

@@ -20,8 +20,9 @@ type Agent struct {
 }
 
 var (
-	_ agent.StdioMCP          = (*Agent)(nil)
-	_ agent.SandboxArgCleaner = (*Agent)(nil)
+	_ agent.StdioMCP               = (*Agent)(nil)
+	_ agent.SandboxArgCleaner      = (*Agent)(nil)
+	_ agent.OneShotErrorClassifier = (*Agent)(nil)
 )
 
 // New is the Codex driver.

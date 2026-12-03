@@ -695,6 +695,25 @@ type SignInDiagnoser interface {
 	SignInDiagnostic(env map[string]string) string
 }
 
+// SidecarDeliverer is an optional capability for drivers that receive Mako
+// messages pushed through a sidecar bridge (such as agy-sidecar).
+type SidecarDeliverer interface {
+	DeliverMessage(ctx context.Context, conversationID, title, text string, env map[string]string) error
+}
+
+// OneShotErrorClassifier is an optional capability for drivers that classify
+// provider authentication failures from a failed one-shot run's stdout/stderr.
+type OneShotErrorClassifier interface {
+	ClassifyOneShotError(stdout, stderr []byte) *protocol.AuthError
+}
+
+// TranscriptForker is an optional capability for drivers that rewind a
+// conversation by non-destructively forking its transcript file before a
+// target message ID or user turn index.
+type TranscriptForker interface {
+	ForkTranscriptBefore(srcPath, targetUUID string, userTurnIndex int) (newSessionID, newPath string, zeroTurns bool, err error)
+}
+
 // Caps are the protocol's Cap bits for what d has.
 func Caps(d Driver) uint32 {
 	var caps uint32

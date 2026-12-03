@@ -25,6 +25,11 @@ type rewindRecord struct {
 	} `json:"attachment"`
 }
 
+// ForkTranscriptBefore implements agent.TranscriptForker.
+func (*Agent) ForkTranscriptBefore(srcPath, targetUUID string, userTurnIndex int) (newSessionID, newPath string, zeroTurns bool, err error) {
+	return ForkTranscriptBefore(srcPath, targetUUID, userTurnIndex)
+}
+
 // ForkTranscriptBefore non-destructively copies Claude JSONL records strictly
 // before the target user turn into a new UUID-named transcript file in the same
 // project folder, rewriting sessionId to the new UUID.

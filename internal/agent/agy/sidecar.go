@@ -20,6 +20,8 @@ import (
 
 const deliverTimeout = 10 * time.Second
 
+var _ agent.SidecarDeliverer = (*Agent)(nil)
+
 var sidecarMu sync.Mutex
 
 // DeliverMessage pushes a message natively into an active agy conversation via

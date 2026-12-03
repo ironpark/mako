@@ -11,9 +11,9 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
-	"github.com/ironpark/mako/internal/agent/claude"
 	"github.com/ironpark/mako/internal/agent/codex"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
@@ -202,7 +202,15 @@ func (d *Daemon) rewindClaudeSession(
 			return "", "", false, errors.New("claude rewind: conversation transcript not found")
 		}
 	}
-	return claude.ForkTranscriptBefore(transcriptPath, messageID, userTurnIndex)
+	entry, ok := agentreg.Lookup("claude")
+	if !ok {
+		return "", "", false, errors.New("claude rewind: driver not registered")
+	}
+	forker, ok := entry.Driver.(agent.TranscriptForker)
+	if !ok {
+		return "", "", false, errors.New("claude rewind: driver does not support transcript forking")
+	}
+	return forker.ForkTranscriptBefore(transcriptPath, messageID, userTurnIndex)
 }
 
 func (d *Daemon) rewindCodexSession(

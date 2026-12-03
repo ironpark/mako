@@ -20,6 +20,11 @@ type Agent struct {
 	agent.CommonHooks
 }
 
+var (
+	_ agent.OneShotErrorClassifier = (*Agent)(nil)
+	_ agent.TranscriptForker       = (*Agent)(nil)
+)
+
 // New is the Claude Code driver.
 func New() *Agent {
 	return &Agent{

@@ -1,0 +1,950 @@
+package daemon
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"io"
+	"maps"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/codex"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
+	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/sys/homefs"
+	"github.com/ironpark/mako/internal/sys/safeexec"
+	"github.com/ironpark/mako/internal/sys/sandbox"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"google.golang.org/protobuf/proto"
+)
+
+func (d *Daemon) supportsCodexAppServer(ctx context.Context, program string) bool {
+	if program == "" {
+		return false
+	}
+	return probed(ctx, program, []string{"app-server", "--help"}, "--listen", 3*time.Second, func(out string) bool {
+		return strings.Contains(out, "--listen")
+	}) && probed(ctx, program, []string{"--help"}, "--remote", 3*time.Second, func(out string) bool {
+		return strings.Contains(out, "--remote")
+	})
+}
+
+func (d *Daemon) startCodexAppServerProcess(ctx context.Context, cfg codexServerLaunchConfig) (*codexStartedServer, error) {
+	// Serialize per-CODEX_HOME startup so concurrent launches do not collide on
+	// Codex's shared SQLite state database, and retry up to 3 times on SQLite
+	// runtime init failure.
+	queueCtx, queueCancel := context.WithTimeout(ctx, codexStartupQueueTimeout)
+	releaseLane, err := d.codexStartup.acquire(queueCtx, cfg.stateDirKey)
+	queueCancel()
+	if err != nil {
+		return nil, err
+	}
+	defer releaseLane()
+
+	var (
+		tr         *codexAppServerTransport
+		cmd        *exec.Cmd
+		exited     chan struct{}
+		client     *codex.AppServerClient
+		remoteAddr string
+		initRes    codex.InitializeResult
+	)
+	for attempt := 1; attempt <= codexStartupMaxAttempts; attempt++ {
+		var attemptErr error
+		tr, attemptErr = newCodexAppServerTransport(cfg.runDir, codexSandboxSockForSpec(cfg.sandbox), cfg.sessionID)
+		if attemptErr != nil {
+			return nil, attemptErr
+		}
+
+		serverArgs := make([]string, 0, 3+len(tr.extraServerArgs)+len(cfg.split.ServerArgs))
+		serverArgs = append(serverArgs, "app-server", "--listen", tr.listenArg)
+		serverArgs = append(serverArgs, tr.extraServerArgs...)
+		serverArgs = append(serverArgs, cfg.split.ServerArgs...)
+
+		argv := append([]string{cfg.split.Program}, serverArgs...)
+		if cfg.sandbox != nil {
+			if argv, attemptErr = sandbox.Command(*cfg.sandbox, argv); attemptErr != nil {
+				tr.cleanupFiles()
+				return nil, attemptErr
+			}
+		}
+		cmd = exec.Command(argv[0], argv[1:]...)
+		cmd.Dir = cfg.project
+		cmd.Stdout = io.Discard
+		stderrPipe, pipeErr := cmd.StderrPipe()
+		if pipeErr != nil {
+			tr.cleanupFiles()
+			return nil, pipeErr
+		}
+		cmd.Env = mergeEnvSlice(os.Environ(), cfg.serverEnv)
+		configureCodexServerCmd(cmd)
+
+		if startErr := safeexec.Start(cmd); startErr != nil {
+			tr.cleanupFiles()
+			return nil, startErr
+		}
+		exited = make(chan struct{})
+		go func(c *exec.Cmd, done chan struct{}) {
+			_ = c.Wait()
+			close(done)
+		}(cmd, exited)
+
+		tail := &stderrTail{}
+		bootCtx, bootCancel := context.WithTimeout(ctx, codexServerBootTimeout)
+		client, remoteAddr, attemptErr = tr.waitReady(bootCtx, exited, stderrPipe, tail)
+		if attemptErr == nil {
+			initRes, attemptErr = client.Initialize(bootCtx, codex.NonOriginatingClientName, codex.NonOriginatingClientVersion, true)
+		}
+		bootCancel()
+		if attemptErr == nil {
+			return &codexStartedServer{
+				tr:         tr,
+				cmd:        cmd,
+				exited:     exited,
+				client:     client,
+				remoteAddr: remoteAddr,
+				initRes:    initRes,
+			}, nil
+		}
+
+		if client != nil {
+			_ = client.Close()
+			client = nil
+		}
+		stopCodexServerCmd(cmd, exited)
+		tr.cleanupFiles()
+
+		stderrText := tail.String()
+		if attempt < codexStartupMaxAttempts && ctx.Err() == nil && isCodexSQLiteStartupError(stderrText) {
+			d.log.Warn("codex app-server: SQLite state startup failed; retrying with fresh process",
+				"session", cfg.sessionID, "attempt", attempt, "max_attempts", codexStartupMaxAttempts, "err", attemptErr)
+			continue
+		}
+		return nil, attemptErr
+	}
+	return nil, errors.New("codex app-server: startup attempts exhausted")
+}
+
+// buildCodexRemoteTUICommand constructs the `codex --remote` command line and
+// transport environment overrides for either a resumed thread or a fresh session.
+// Place `--` before positional args when a prompt is present so prompts starting
+// with `-` (e.g. `-fix-me`) are never misparsed as CLI flags.
+func buildCodexRemoteTUICommand(
+	split codex.RemoteLaunchSplit,
+	tr *codexAppServerTransport,
+	remoteAddr, threadID string,
+	includeInitialPrompt bool,
+) ([]string, map[string]string) {
+	var extraArgs []string
+	var extraEnv map[string]string
+	if tr != nil {
+		extraArgs = tr.extraTUIArgs
+		extraEnv = tr.extraTUIEnv
+	}
+	tuiCmd := make([]string, 0, 6+len(extraArgs)+len(split.TUIArgs)+len(split.NewTUIArgs))
+	tuiCmd = append(tuiCmd, split.Program, "--remote", remoteAddr)
+	tuiCmd = append(tuiCmd, extraArgs...)
+	if threadID != "" {
+		tuiCmd = append(tuiCmd, "resume")
+		tuiCmd = append(tuiCmd, split.TUIArgs...)
+		if includeInitialPrompt && split.HasPrompt {
+			tuiCmd = append(tuiCmd, "--", threadID, split.Prompt)
+		} else {
+			tuiCmd = append(tuiCmd, threadID)
+		}
+	} else {
+		tuiCmd = append(tuiCmd, split.TUIArgs...)
+		tuiCmd = append(tuiCmd, split.NewTUIArgs...)
+		if includeInitialPrompt && split.HasPrompt {
+			tuiCmd = append(tuiCmd, "--", split.Prompt)
+		}
+	}
+	return tuiCmd, extraEnv
+}
+
+func (d *Daemon) restartManagedCodexServer(ctx context.Context, cfg codexServerLaunchConfig, prevThreadID, serviceTier string) (*codexRestartOutcome, error) {
+	started, err := d.startCodexAppServerProcess(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	bootCtx, bootCancel := context.WithTimeout(ctx, codexServerBootTimeout)
+	defer bootCancel()
+
+	initUsage := &protocol.Usage{}
+	if rl, err := started.client.RateLimitsRead(bootCtx); err == nil {
+		applyRateLimits(initUsage, rl.RateLimits)
+	}
+	var initFastMode bool
+	if cfgRes, err := started.client.ConfigRead(bootCtx); err == nil {
+		initFastMode = codex.IsFastServiceTier(cfgRes.Config.ServiceTier)
+		if cfgRes.Config.ServiceTier != "" {
+			initUsage.FastMode = new(initFastMode)
+		}
+	}
+
+	var (
+		threadID      string
+		threadPath    string
+		resumedThread bool
+		initGoal      *protocol.GoalStatus
+	)
+	if prevThreadID != "" {
+		cwd := cmp.Or(cfg.split.Cwd, cfg.project)
+		res, err := resumeCodexThread(bootCtx, started.client, codex.ThreadResumeParams{
+			ThreadID:       prevThreadID,
+			ExcludeTurns:   true,
+			Cwd:            cwd,
+			Model:          cfg.split.Model,
+			ServiceTier:    serviceTier,
+			ApprovalPolicy: cfg.split.ApprovalPolicy,
+			Sandbox:        cfg.split.Sandbox,
+		})
+		if err != nil {
+			d.log.Warn("codex app-server: failed to resume thread after force restart",
+				"session", cfg.sessionID, "thread", prevThreadID, "err", err)
+		} else {
+			threadID = cmp.Or(res.Thread.ID, prevThreadID)
+			threadPath = res.Thread.Path
+			resumedThread = threadID != ""
+			applyThreadMetadata(initUsage, res.Model, res.ReasoningEffort, res.ApprovalPolicy, res.Sandbox)
+			if res.ServiceTier != "" {
+				initFastMode = codex.IsFastServiceTier(res.ServiceTier)
+				initUsage.FastMode = new(initFastMode)
+			} else if serviceTier != "" {
+				initFastMode = codex.IsFastServiceTier(serviceTier)
+				initUsage.FastMode = new(initFastMode)
+			}
+			if res.Thread.Goal != nil && threadID != "" {
+				initGoal = codex.MapThreadGoal(res.Thread.Goal, threadID, true, true, time.Now())
+			}
+		}
+	}
+
+	tuiCmd, tuiEnv := buildCodexRemoteTUICommand(cfg.split, started.tr, started.remoteAddr, threadID, false)
+	tuiCmd, err = sandboxedTUI(cfg.sandbox, tuiCmd)
+	if err != nil {
+		_ = started.client.Close()
+		stopCodexServerCmd(started.cmd, started.exited)
+		started.tr.cleanupFiles()
+		return nil, err
+	}
+	if agent.IsLoopbackURL(started.remoteAddr) {
+		tmp := agent.Launch{Env: map[string]string{}}
+		if v, ok := cfg.serverEnv["NO_PROXY"]; ok {
+			tmp.Env["NO_PROXY"] = v
+		}
+		if v, ok := cfg.serverEnv["no_proxy"]; ok {
+			tmp.Env["no_proxy"] = v
+		}
+		maps.Copy(tmp.Env, tuiEnv)
+		agent.EnsureLocalProxyBypass(&tmp)
+		tuiEnv = tmp.Env
+	}
+	if initUsage.IsZero() {
+		initUsage = nil
+	}
+	return &codexRestartOutcome{
+		client:        started.client,
+		cmd:           started.cmd,
+		exited:        started.exited,
+		cleanupFiles:  started.tr.cleanupFiles,
+		userAgent:     started.initRes.UserAgent,
+		initUsage:     initUsage,
+		initGoal:      initGoal,
+		initFastMode:  initFastMode,
+		threadID:      threadID,
+		threadPath:    threadPath,
+		resumedThread: resumedThread,
+		tuiCmd:        tuiCmd,
+		tuiEnv:        tuiEnv,
+	}, nil
+}
+
+// sandboxedTUI is the command of a restarted session's TUI, in box when
+// the session is sandboxed, as it was at the start: the TUI runs the
+// session's shell and its ! commands.
+func sandboxedTUI(box *sandbox.Spec, tuiCmd []string) ([]string, error) {
+	if box == nil {
+		return tuiCmd, nil
+	}
+	return sandbox.Command(*box, tuiCmd)
+}
+
+// prepareCodexAppServer starts a per-session `codex app-server` for native Codex
+// sessions when supported by the installed CLI, establishes Mako's JSON-RPC client,
+// pre-creates or resumes the thread, and rewrites launch.Command to `codex --remote`.
+// If unsupported or startup fails, launch is left untouched so Mako falls back cleanly
+// to direct PTY execution. A sandboxed session's app-server runs in box,
+// as it is what runs the session's tools.
+func (d *Daemon) prepareCodexAppServer(
+	ctx context.Context,
+	sessionID, project string,
+	launch *agentspec.Launch,
+	box *sandbox.Spec,
+	conversationID, transcriptPath *string,
+) (*codexBridge, func()) {
+	noop := func() {}
+	if len(launch.Command) == 0 {
+		return nil, noop
+	}
+	if _, native := agentreg.Native("codex", launch.Command[0]); !native {
+		return nil, noop
+	}
+	split := codex.SplitRemoteLaunch(launch.Command)
+	if split.SkipRemote {
+		return nil, noop
+	}
+	if !d.supportsCodexAppServer(ctx, split.Program) {
+		return nil, noop
+	}
+
+	runDir, err := d.runDir()
+	if err != nil {
+		d.log.Warn("codex app-server: no run dir; falling back to direct PTY", "session", sessionID, "err", err)
+		return nil, noop
+	}
+
+	serverEnv := maps.Clone(launch.Env)
+	if serverEnv == nil {
+		serverEnv = map[string]string{}
+	}
+	// Hooks configured via -c run inside codex app-server; pass MAKO_SESSION so
+	// `mako hook` routes events back to this session.
+	serverEnv["MAKO_SESSION"] = sessionID
+
+	cfg := codexServerLaunchConfig{
+		runDir:      runDir,
+		sessionID:   sessionID,
+		project:     project,
+		split:       split,
+		serverEnv:   serverEnv,
+		stateDirKey: codexStateDirKey(serverEnv),
+		sandbox:     box,
+	}
+
+	started, err := d.startCodexAppServerProcess(ctx, cfg)
+	if err != nil {
+		d.log.Warn("codex app-server: startup failed; falling back to direct PTY", "session", sessionID, "err", err)
+		return nil, noop
+	}
+
+	bridge := newCodexBridge(d.ctx, sessionID, started.client, started.cmd, started.exited, started.tr.cleanupFiles)
+	bridge.launchCfg = &cfg
+	bridge.serverUserAgent = started.initRes.UserAgent
+	fail := func(msg string, err error) (*codexBridge, func()) {
+		d.log.Warn("codex app-server: "+msg+"; falling back to direct PTY", "session", sessionID, "err", err)
+		bridge.Close()
+		return nil, noop
+	}
+
+	bootCtx, bootCancel := context.WithTimeout(ctx, codexServerBootTimeout)
+	defer bootCancel()
+
+	initUsage := &protocol.Usage{}
+	if rl, err := started.client.RateLimitsRead(bootCtx); err == nil {
+		applyRateLimits(initUsage, rl.RateLimits)
+	}
+	var initFastMode bool
+	if cfgRes, err := started.client.ConfigRead(bootCtx); err == nil {
+		initFastMode = codex.IsFastServiceTier(cfgRes.Config.ServiceTier)
+		if cfgRes.Config.ServiceTier != "" {
+			initUsage.FastMode = new(initFastMode)
+		}
+	}
+	if split.ServiceTier != "" {
+		initFastMode = codex.IsFastServiceTier(split.ServiceTier)
+		initUsage.FastMode = new(initFastMode)
+	}
+
+	cwd := cmp.Or(split.Cwd, project)
+	targetID := cmp.Or(*conversationID, split.ResumeID)
+	var threadID, threadPath string
+	if targetID != "" {
+		res, err := resumeCodexThread(bootCtx, started.client, codex.ThreadResumeParams{
+			ThreadID:       targetID,
+			ExcludeTurns:   true,
+			Cwd:            cwd,
+			Model:          split.Model,
+			ServiceTier:    split.ServiceTier,
+			ApprovalPolicy: split.ApprovalPolicy,
+			Sandbox:        split.Sandbox,
+		})
+		if err != nil {
+			return fail("thread/resume failed", err)
+		}
+		threadID = cmp.Or(res.Thread.ID, targetID)
+		if threadID == "" {
+			return fail("empty thread id", errors.New("server returned empty thread id"))
+		}
+		threadPath = res.Thread.Path
+		applyThreadMetadata(initUsage, res.Model, res.ReasoningEffort, res.ApprovalPolicy, res.Sandbox)
+		if res.ServiceTier != "" {
+			initFastMode = codex.IsFastServiceTier(res.ServiceTier)
+			initUsage.FastMode = new(initFastMode)
+		}
+
+		bridge.mu.Lock()
+		bridge.tid = threadID
+		bridge.pendingPath = threadPath
+		bridge.subscribed = true
+		bridge.initFastMode = initFastMode
+		bridge.fastMode = initFastMode
+		if split.ServiceTier != "" {
+			bridge.serviceTierOverride = split.ServiceTier
+		}
+		if !initUsage.IsZero() {
+			bridge.initUsage = initUsage
+		}
+		if res.Thread.Goal != nil {
+			bridge.initGoal = codex.MapThreadGoal(res.Thread.Goal, threadID, true, true, time.Now())
+		}
+		*conversationID = threadID
+		if threadPath != "" && *transcriptPath == "" && homefs.CheckConfined(threadPath) == nil {
+			if _, err := homefs.Stat(threadPath); err == nil {
+				*transcriptPath = threadPath
+			}
+		}
+		bridge.bound = *transcriptPath != ""
+		bridge.mu.Unlock()
+	} else {
+		// Brand-new session: let the connected `--remote` TUI bootstrap its own
+		// thread on this managed app-server rather than pre-creating an unmaterialized
+		// 0-turn thread and passing `resume <id>`, which Codex rejects with
+		// `no rollout found for thread id ... (code -32600)`.
+		// The bridge receives `thread/started` as soon as the TUI creates the thread
+		// and subscribes via `thread/resume` once the rollout materializes.
+		bridge.mu.Lock()
+		bridge.initFastMode = initFastMode
+		bridge.fastMode = initFastMode
+		if split.ServiceTier != "" {
+			bridge.serviceTierOverride = split.ServiceTier
+		}
+		if !initUsage.IsZero() {
+			bridge.initUsage = initUsage
+		}
+		bridge.mu.Unlock()
+	}
+
+	tuiCmd, tuiEnv := buildCodexRemoteTUICommand(split, started.tr, started.remoteAddr, threadID, true)
+	launch.Command = tuiCmd
+	for k, v := range tuiEnv {
+		launch.SetEnv(k, v)
+	}
+	if agent.IsLoopbackURL(started.remoteAddr) {
+		agent.EnsureLocalProxyBypass(&launch.Launch)
+	}
+
+	d.log.Info("codex app-server ready", "session", sessionID, "thread", threadID, "remote", started.remoteAddr)
+	return bridge, bridge.Close
+}
+
+func (d *Daemon) attachCodexBridge(s *session.Session, b *codexBridge) {
+	if s == nil || b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.ensureInitLocked()
+	initUsage := b.initUsage
+	initGoal := b.initGoal
+	initFastMode := b.initFastMode || b.fastMode
+	b.fastMode = initFastMode
+	b.mu.Unlock()
+
+	d.codexMu.Lock()
+	if d.codexBridges == nil {
+		d.codexBridges = map[string]*codexBridge{}
+	}
+	d.codexBridges[s.ID()] = b
+	d.codexMu.Unlock()
+
+	s.SetFastModeSupported(true)
+	s.ReportFastMode(initFastMode)
+	if initUsage != nil && !initUsage.IsZero() {
+		s.Report(initUsage)
+	}
+	if initGoal != nil {
+		s.ReportBridgeGoal(initGoal)
+	}
+	go d.runCodexBridge(s, b)
+	if b.threadID() != "" {
+		b.scheduleBackgroundRefresh(s)
+	}
+}
+
+func (d *Daemon) codexBridge(sessionID string) *codexBridge {
+	d.codexMu.Lock()
+	defer d.codexMu.Unlock()
+	return d.codexBridges[sessionID]
+}
+
+func (d *Daemon) removeCodexBridge(sessionID string, b *codexBridge) {
+	d.codexMu.Lock()
+	if d.codexBridges[sessionID] == b {
+		delete(d.codexBridges, sessionID)
+	}
+	d.codexMu.Unlock()
+}
+
+func (d *Daemon) closeAllCodexBridges() {
+	d.codexMu.Lock()
+	bridges := make([]*codexBridge, 0, len(d.codexBridges))
+	for id, b := range d.codexBridges {
+		bridges = append(bridges, b)
+		delete(d.codexBridges, id)
+	}
+	d.codexMu.Unlock()
+	for _, b := range bridges {
+		b.Close()
+	}
+}
+
+func (d *Daemon) deliverViaCodexBridge(ctx context.Context, sessionID, text string) bool {
+	b := d.codexBridge(sessionID)
+	if b == nil {
+		return false
+	}
+	if err := b.deliverMessage(ctx, text); err != nil {
+		d.log.Warn("codex app-server delivery failed; falling back to PTY", "session", sessionID, "err", err)
+		return false
+	}
+	return true
+}
+
+func (d *Daemon) abortViaCodexBridge(ctx context.Context, s *session.Session) bool {
+	if s == nil {
+		return false
+	}
+	b := d.codexBridge(s.ID())
+	if b == nil {
+		return false
+	}
+	res := d.abortCodexTurn(ctx, s, b, codexAbortOptions{})
+	return res.HadActiveTurn
+}
+
+// abortCodexTurn requests graceful turn cancellation (`turn/interrupt`) and
+// waits up to the configured grace period for the turn to settle. If the turn
+// stays wedged past the grace period, it force-restarts the managed
+// `codex app-server`, resumes the previous thread, and respawns the session's
+// `--remote` PTY TUI cleanly. Concurrent abort calls are deduplicated.
+func (d *Daemon) abortCodexTurn(ctx context.Context, s *session.Session, b *codexBridge, opts codexAbortOptions) codexAbortResult {
+	if b == nil {
+		return codexAbortResult{}
+	}
+	if ctx == nil {
+		ctx = b.ctx
+	}
+	grace := opts.GracePeriod
+	if grace <= 0 {
+		grace = codexAbortGracePeriod
+	}
+	forceRestart := true
+	if opts.ForceRestartOnTimeout != nil {
+		forceRestart = *opts.ForceRestartOnTimeout
+	}
+
+	b.mu.Lock()
+	b.ensureInitLocked()
+	if b.closed || b.ctx.Err() != nil {
+		b.mu.Unlock()
+		return codexAbortResult{}
+	}
+	if inFlight := b.aborting; inFlight != nil {
+		b.mu.Unlock()
+		select {
+		case <-inFlight.done:
+			return inFlight.result
+		case <-ctx.Done():
+			return codexAbortResult{HadActiveTurn: true, Err: ctx.Err()}
+		case <-b.ctx.Done():
+			return codexAbortResult{HadActiveTurn: true, Err: b.ctx.Err()}
+		}
+	}
+	hadTurn := b.turnActive || b.activeTurnID != ""
+	if !hadTurn && s != nil {
+		info := s.Info()
+		st := info.GetStatus()
+		if protocol.AtWork(st) || (st == protocol.AgentWaiting && info.GetApproval() != nil) {
+			hadTurn = true
+			b.noteTurnStartedLocked("")
+		}
+	}
+	if !hadTurn {
+		b.mu.Unlock()
+		return codexAbortResult{HadActiveTurn: false}
+	}
+	inFlight := &inFlightAbort{done: make(chan struct{})}
+	b.aborting = inFlight
+	b.mu.Unlock()
+
+	// Execute on a goroutine tied to b.ctx so an RPC caller cancelling mid-abort
+	// cannot leave a force-restart halfway completed.
+	go func() {
+		res := d.executeCodexAbort(s, b, grace, forceRestart)
+		b.mu.Lock()
+		inFlight.result = res
+		if b.aborting == inFlight {
+			b.aborting = nil
+		}
+		close(inFlight.done)
+		b.mu.Unlock()
+	}()
+
+	select {
+	case <-inFlight.done:
+		return inFlight.result
+	case <-ctx.Done():
+		return codexAbortResult{HadActiveTurn: true, Err: ctx.Err()}
+	case <-b.ctx.Done():
+		return codexAbortResult{HadActiveTurn: true, Err: b.ctx.Err()}
+	}
+}
+
+func (d *Daemon) executeCodexAbort(s *session.Session, b *codexBridge, grace time.Duration, forceRestart bool) codexAbortResult {
+	// Resolve any pending PermissionRequest approvals first so a blocked tool
+	// prompt does not wedge turn cancellation.
+	if s != nil {
+		d.approvals.abortSession(s.ID())
+		d.secretAsks.abortSession(s.ID())
+	}
+
+	b.mu.Lock()
+	client := b.client
+	tid := b.tid
+	turnID := b.activeTurnID
+	b.mu.Unlock()
+
+	if tid == "" && s != nil {
+		tid = s.Info().GetConversationId()
+	}
+
+	lookupTimeout := min(grace/2, codexTurnLookupTimeout)
+	if lookupTimeout <= 0 {
+		lookupTimeout = 50 * time.Millisecond
+	}
+	if tid == "" && client != nil {
+		lctx, lcancel := context.WithTimeout(b.ctx, lookupTimeout)
+		if res, err := client.ThreadLoadedList(lctx); err == nil && len(res.Data) == 1 && res.Data[0] != "" {
+			tid = res.Data[0]
+			b.mu.Lock()
+			if b.tid == "" && !b.ignored[tid] {
+				b.tid = tid
+			}
+			b.mu.Unlock()
+		}
+		lcancel()
+	}
+	if turnID == "" && tid != "" && client != nil {
+		lctx, lcancel := context.WithTimeout(b.ctx, lookupTimeout)
+		if res, err := client.ThreadRead(lctx, tid, true); err == nil {
+			for _, t := range slices.Backward(res.Thread.Turns) {
+
+				if t.ID != "" && (t.Status == "" || t.Status == "inProgress") {
+					turnID = t.ID
+					b.mu.Lock()
+					if b.turnActive && b.activeTurnID == "" {
+						b.activeTurnID = turnID
+					}
+					b.mu.Unlock()
+					break
+				}
+			}
+		}
+		lcancel()
+	}
+
+	// Best-effort turn/interrupt first without blocking the grace timer on the
+	// RPC itself: a wedged tool/subagent/MCP call can prevent the app-server
+	// from responding at all, and the restart fallback handles that case.
+	// StartTurnInterrupt registers the pending interrupt synchronously so a
+	// subsequent TurnStart/ThreadQueueAdd cannot slip ahead of it on fast settles.
+	if client != nil && tid != "" && turnID != "" {
+		intCtx, intCancel := context.WithTimeout(b.ctx, max(grace, time.Millisecond))
+		intDone := client.StartTurnInterrupt(intCtx, codex.TurnInterruptParams{
+			ThreadID: tid,
+			TurnID:   turnID,
+		})
+		go func() {
+			defer intCancel()
+			if err := <-intDone; err != nil && !errors.Is(err, context.Canceled) {
+				d.log.Debug("codex app-server: turn/interrupt error", "session", b.sessionID, "err", err)
+			}
+		}()
+	} else if s != nil {
+		// No server turn ID was discovered (e.g. brand-new unsubscribed turn);
+		// nudge the --remote PTY TUI with Escape before waiting out the grace window.
+		_, _ = s.Write([]byte("\x1b"))
+	}
+
+	if b.waitTurnSettled(s, grace) {
+		return codexAbortResult{HadActiveTurn: true, Aborted: true}
+	}
+	if !forceRestart {
+		return codexAbortResult{HadActiveTurn: true, Aborted: false}
+	}
+
+	d.log.Warn("codex app-server: interrupt did not settle turn within grace period; force-restarting backend",
+		"session", b.sessionID, "grace", grace)
+	resumed, err := d.forceRestartCodexBridge(s, b)
+	return codexAbortResult{
+		HadActiveTurn: true,
+		Aborted:       true,
+		ForcedRestart: true,
+		ResumedThread: resumed,
+		Err:           err,
+	}
+}
+
+func (b *codexBridge) waitTurnSettled(s *session.Session, timeout time.Duration) bool {
+	deadline := time.NewTimer(max(timeout, time.Millisecond))
+	defer deadline.Stop()
+	for {
+		b.mu.Lock()
+		active := b.turnActive
+		done := b.turnDone
+		noServerTurnID := b.activeTurnID == ""
+		b.mu.Unlock()
+		if !active || done == nil {
+			return true
+		}
+		var sessChanged <-chan struct{}
+		if s != nil {
+			sessChanged = s.Changed()
+			info := s.Info()
+			if info.GetState() == protocol.StateExited {
+				return true
+			}
+			if noServerTurnID && (info.GetStatus() == protocol.AgentIdle || info.GetStatus() == protocol.AgentDone) {
+				b.mu.Lock()
+				if b.activeTurnID == "" {
+					b.settleTurnLocked()
+				}
+				b.mu.Unlock()
+				return true
+			}
+		}
+		select {
+		case <-done:
+			return true
+		case <-sessChanged:
+			continue
+		case <-b.ctx.Done():
+			return true
+		case <-deadline.C:
+			return false
+		}
+	}
+}
+
+func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bool, error) {
+	b.mu.Lock()
+	b.ensureInitLocked()
+	if b.closed || b.ctx.Err() != nil {
+		b.mu.Unlock()
+		return false, context.Canceled
+	}
+	prevThreadID := b.tid
+	if prevThreadID == "" && s != nil {
+		prevThreadID = s.Info().GetConversationId()
+	}
+	if b.bgTimer != nil {
+		b.bgTimer.Stop()
+		b.bgTimer = nil
+	}
+	// Advance epoch and mark restarting BEFORE tearing down the old generation
+	// so runCodexBridge stays parked waiting for the new client and stale exits
+	// or late notifications from the previous generation are ignored.
+	b.epoch++
+	targetEpoch := b.epoch
+	b.restarting = true
+	b.settleTurnLocked()
+	b.resetTurnLocked("")
+	b.failSideWaitersLocked(errors.New("codex app-server: restarting"))
+	b.completedTurns = map[string]bool{}
+	b.bgStarted = map[string]int64{}
+	b.bgHasTasks = false
+	oldClient := b.client
+	oldCmd := b.cmd
+	oldExited := b.exited
+	oldCleanup := b.cleanupFiles
+	b.client = nil
+	b.cmd = nil
+	b.cleanupFiles = nil
+	b.signalSwapLocked()
+	restartFn := b.restartServer
+	launchCfg := b.launchCfg
+	desiredServiceTier := b.serviceTierOverride
+	if desiredServiceTier == "" && b.fastMode {
+		desiredServiceTier = codex.ServiceTierForFastMode(true)
+	}
+	b.mu.Unlock()
+
+	if s != nil {
+		d.live.clear(s.ID())
+		s.ReportBridgeTasks(nil)
+		s.SetStatus(protocol.AgentIdle)
+	}
+
+	var teardownOnce sync.Once
+	teardownOld := func() {
+		teardownOnce.Do(func() {
+			if oldClient != nil {
+				_ = oldClient.Close()
+			}
+			stopCodexServerCmd(oldCmd, oldExited)
+			if oldCleanup != nil {
+				oldCleanup()
+			}
+		})
+	}
+
+	var outcome *codexRestartOutcome
+	prepareRestart := func(rctx context.Context) ([]string, map[string]string, error) {
+		ctx, cancel := context.WithCancel(b.ctx)
+		defer cancel()
+		if rctx != nil {
+			stop := context.AfterFunc(rctx, cancel)
+			defer stop()
+		}
+
+		teardownOld()
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+
+		var err error
+		switch {
+		case restartFn != nil:
+			outcome, err = restartFn(ctx, prevThreadID)
+		case launchCfg != nil:
+			outcome, err = d.restartManagedCodexServer(ctx, *launchCfg, prevThreadID, desiredServiceTier)
+		default:
+			err = errors.New("codex app-server: restart unavailable")
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		if outcome == nil || outcome.client == nil {
+			return nil, nil, errors.New("codex app-server: restart returned nil client")
+		}
+
+		b.mu.Lock()
+		if b.closed || b.ctx.Err() != nil {
+			b.mu.Unlock()
+			_ = outcome.client.Close()
+			stopCodexServerCmd(outcome.cmd, outcome.exited)
+			if outcome.cleanupFiles != nil {
+				outcome.cleanupFiles()
+			}
+			return nil, nil, context.Canceled
+		}
+		b.client = outcome.client
+		b.attachSideRequestHandler(outcome.client)
+		b.cmd = outcome.cmd
+		b.exited = outcome.exited
+		b.cleanupFiles = outcome.cleanupFiles
+		if outcome.userAgent != "" {
+			b.serverUserAgent = outcome.userAgent
+		}
+		b.restarting = false
+		b.ignored = map[string]bool{}
+		b.abandoned = map[string]bool{}
+		b.fastMode = outcome.initFastMode
+		b.initFastMode = outcome.initFastMode
+		if outcome.resumedThread && outcome.threadID != "" {
+			b.serviceTierOverride = codex.ServiceTierForFastMode(outcome.initFastMode)
+		} else {
+			b.serviceTierOverride = ""
+		}
+		b.serviceTierDirty = false
+		if outcome.resumedThread && outcome.threadID != "" {
+			b.tid = outcome.threadID
+			b.subscribed = true
+			if outcome.threadPath != "" {
+				b.pendingPath = outcome.threadPath
+			}
+			b.bound = s != nil && s.TranscriptPath() != "" && s.Info().GetConversationId() == outcome.threadID
+		} else {
+			b.tid = ""
+			b.pendingPath = ""
+			b.subscribed = false
+			b.bound = false
+		}
+		b.signalSwapLocked()
+		gen := b.epoch
+		exited := outcome.exited
+		b.mu.Unlock()
+
+		if exited != nil {
+			b.watchProcessExit(exited, gen)
+		}
+		if s != nil {
+			s.ReportFastMode(outcome.initFastMode)
+			if outcome.initUsage != nil && !outcome.initUsage.IsZero() {
+				s.Report(outcome.initUsage)
+			}
+			if outcome.resumedThread && outcome.threadID != "" {
+				if outcome.initGoal != nil {
+					goal := proto.CloneOf(outcome.initGoal)
+					if goal.Active() {
+						canEdit, canClear := b.goalActionCapabilities()
+						goal.CanEdit = canEdit
+						goal.CanClear = canClear
+					}
+					s.ReportBridgeGoal(goal)
+				}
+			} else {
+				s.ClearGoal()
+			}
+		}
+		return outcome.tuiCmd, outcome.tuiEnv, nil
+	}
+
+	var restartErr error
+	if s != nil && s.Info().GetState() == protocol.StateRunning {
+		// The process the secrets were given to goes.
+		d.endSessionSecrets(s.ID())
+		restartErr = s.Restart(prepareRestart)
+	} else {
+		_, _, restartErr = prepareRestart(b.ctx)
+	}
+	if restartErr != nil {
+		teardownOld()
+		b.mu.Lock()
+		if b.epoch == targetEpoch && b.restarting {
+			b.restarting = false
+			b.signalSwapLocked()
+		}
+		b.mu.Unlock()
+	}
+
+	resumed := outcome != nil && outcome.resumedThread
+	if s != nil {
+		s.SetStatus(protocol.AgentIdle)
+		b.advanceSeq(s.StatusWatermark())
+		switch {
+		case restartErr != nil:
+			s.PostNotice("Codex task force-stopped",
+				"Force-stopped active task after interrupt timeout, but restarting Codex failed: "+restartErr.Error())
+		case resumed:
+			s.PostNotice("Codex task force-stopped",
+				"Force-stopped active task after interrupt timeout. Codex backend was restarted and the previous thread was resumed.")
+		default:
+			s.PostNotice("Codex task force-stopped",
+				"Force-stopped active task after interrupt timeout. Codex backend was restarted, but the previous thread could not be resumed.")
+		}
+		if restartErr == nil && resumed && b.threadID() != "" {
+			d.maybeBindCodexThread(s, b, targetEpoch)
+			b.scheduleBackgroundRefresh(s)
+		}
+	}
+	return resumed, restartErr
+}

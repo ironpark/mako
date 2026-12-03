@@ -1,0 +1,819 @@
+package daemon
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/codex"
+	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/wire/protocol"
+)
+
+func (d *Daemon) runCodexBridge(s *session.Session, b *codexBridge) {
+	defer d.removeCodexBridge(s.ID(), b)
+	var daemonDone <-chan struct{}
+	if d.ctx != nil {
+		daemonDone = d.ctx.Done()
+	}
+	for {
+		client, epoch, swapped, restarting := b.activeStream()
+		if client == nil {
+			if !restarting {
+				return
+			}
+			select {
+			case <-swapped:
+				continue
+			case <-b.ctx.Done():
+				return
+			case <-s.Done():
+				b.Close()
+				return
+			case <-daemonDone:
+				b.Close()
+				return
+			}
+		}
+		notifs := client.Notifications()
+		for {
+			select {
+			case n, ok := <-notifs:
+				if !ok {
+					if b.shouldContinueAfterEOF(epoch) {
+						goto nextClient
+					}
+					b.failSideWaiters(errors.New("codex app-server: disconnected"))
+					return
+				}
+				if !b.isCurrentEpoch(epoch) {
+					goto nextClient
+				}
+				d.handleCodexNotification(s, b, n, epoch)
+			case <-swapped:
+				goto nextClient
+			case <-b.ctx.Done():
+				return
+			case <-s.Done():
+				b.Close()
+				return
+			case <-daemonDone:
+				b.Close()
+				return
+			}
+		}
+	nextClient:
+	}
+}
+
+func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n codex.Notification, epoch uint64) {
+	if !b.isCurrentEpoch(epoch) {
+		return
+	}
+	defer d.observeCodexAuthNotification(s, b, n, epoch)
+	switch n.Method {
+	case "thread/started":
+		var p codex.ThreadStartedNotification
+		if json.Unmarshal(n.Params, &p) != nil || p.Thread.ID == "" {
+			return
+		}
+		if p.Thread.Ephemeral || p.Thread.IsSubagent() {
+			b.mu.Lock()
+			if b.epoch == epoch {
+				b.ignored[p.Thread.ID] = true
+			}
+			b.mu.Unlock()
+			return
+		}
+		b.waitSideFork(epoch)
+		b.mu.Lock()
+		if b.epoch != epoch || b.ignored[p.Thread.ID] {
+			b.mu.Unlock()
+			return
+		}
+		if p.Thread.ID == b.tid {
+			if p.Thread.Path != "" && b.pendingPath == "" {
+				b.pendingPath = p.Thread.Path
+			}
+			b.mu.Unlock()
+			d.maybeBindCodexThread(s, b, epoch)
+			return
+		}
+		// User switched to a new top-level conversation inside the TUI (e.g. /new).
+		if b.tid != "" {
+			b.abandoned[b.tid] = true
+		}
+		delete(b.abandoned, p.Thread.ID)
+		b.tid = p.Thread.ID
+		b.pendingPath = p.Thread.Path
+		b.subscribed = false
+		b.bound = false
+		b.settleTurnLocked()
+		b.fgItems = map[string]bool{}
+		b.fgProcesses = map[string]bool{}
+		b.mu.Unlock()
+		if b.isCurrentEpoch(epoch) {
+			s.ClearGoal()
+			if p.Thread.Goal != nil {
+				canEdit, canClear := b.goalActionCapabilities()
+				if goal := codex.MapThreadGoal(p.Thread.Goal, p.Thread.ID, canEdit, canClear, time.Now()); goal != nil {
+					s.ReportBridgeGoal(goal)
+				}
+			}
+		}
+		d.maybeBindCodexThread(s, b, epoch)
+		b.scheduleBackgroundRefresh(s)
+
+	case "thread/status/changed":
+		var p codex.ThreadStatusChangedNotification
+		if json.Unmarshal(n.Params, &p) != nil || p.ThreadID == "" {
+			return
+		}
+		b.mu.Lock()
+		if b.epoch != epoch {
+			b.mu.Unlock()
+			return
+		}
+		curTID := b.tid
+		subscribed := b.subscribed
+		ignored := b.ignored[p.ThreadID]
+		abandoned := b.abandoned[p.ThreadID]
+		b.mu.Unlock()
+
+		if ignored {
+			return
+		}
+
+		// Detect in-TUI /resume to another top-level thread, verifying it is neither
+		// ephemeral nor a subagent before switching, and never re-switching back to
+		// an abandoned previous thread merely because it went idle.
+		if p.ThreadID != curTID {
+			b.waitSideFork(epoch)
+			b.mu.Lock()
+			sameEpoch := b.epoch == epoch
+			curTID = b.tid
+			ignored = b.ignored[p.ThreadID]
+			abandoned = b.abandoned[p.ThreadID]
+			b.mu.Unlock()
+			if !sameEpoch || ignored {
+				return
+			}
+		}
+		if p.ThreadID != curTID {
+			if p.Status.Type != "active" && (p.Status.Type != "idle" || abandoned) {
+				return
+			}
+			if !d.maybeSwitchCodexThread(s, b, p.ThreadID, p.Status.Type, epoch) {
+				return
+			}
+			curTID = p.ThreadID
+			b.mu.Lock()
+			subscribed = b.subscribed
+			b.mu.Unlock()
+		}
+
+		if p.ThreadID == curTID && (p.Status.Type == "active" || p.Status.Type == "idle") {
+			if !subscribed {
+				d.trySubscribeCodexThread(s, b, p.ThreadID, epoch)
+			}
+			d.maybeBindCodexThread(s, b, epoch)
+		}
+		if !b.isCurrentEpoch(epoch) || p.ThreadID != b.threadID() {
+			return
+		}
+
+		seq := b.seqFor(n.EmittedAtMs)
+		switch p.Status.Type {
+		case "active":
+			b.mu.Lock()
+			if b.epoch == epoch && !b.turnActive {
+				b.noteTurnStartedLocked("")
+			}
+			b.mu.Unlock()
+			if slices.Contains(p.Status.ActiveFlags, "waitingOnApproval") || slices.Contains(p.Status.ActiveFlags, "waitingOnUserInput") {
+				s.ReportToolStatus(protocol.AgentWaiting, seq)
+			} else {
+				// Use ReportToolStatus so mid-turn active updates never withdraw a
+				// live PermissionRequest approval dialog.
+				s.ReportToolStatus(protocol.AgentWorking, seq)
+			}
+		case "idle":
+			b.mu.Lock()
+			aborting := b.aborting != nil
+			wasActive := b.turnActive
+			step := cmp.Or(b.activeTurn, "turn")
+			if b.epoch == epoch {
+				b.settleTurnLocked()
+			}
+			b.mu.Unlock()
+			if aborting && wasActive {
+				d.live.take(livePost{Session: s.ID(), Step: step, End: true})
+				s.ReportStatus(protocol.AgentIdle, seq)
+			} else if s.Info().GetStatus() == protocol.AgentWaiting {
+				// Clear AgentWaiting once approval/input resolves without clobbering AgentDone.
+				s.ReportStatus(protocol.AgentIdle, seq)
+			}
+		case "systemError":
+			b.mu.Lock()
+			wasActive := b.turnActive
+			step := cmp.Or(b.activeTurn, "turn")
+			if b.epoch == epoch {
+				b.settleTurnLocked()
+			}
+			b.mu.Unlock()
+			if wasActive {
+				d.live.take(livePost{Session: s.ID(), Step: step, End: true})
+			}
+			if s.Info().GetStatus() != protocol.AgentDone {
+				s.ReportStatus(protocol.AgentIdle, seq)
+			}
+		}
+
+	case "turn/started":
+		var p codex.TurnNotification
+		if json.Unmarshal(n.Params, &p) != nil {
+			return
+		}
+		if w := b.sideWaiter(p.ThreadID); w != nil {
+			w.setTurnID(p.Turn.ID)
+			return
+		}
+		if p.ThreadID != b.threadID() {
+			return
+		}
+		step := cmp.Or(p.Turn.ID, "turn")
+		b.mu.Lock()
+		if b.epoch != epoch {
+			b.mu.Unlock()
+			return
+		}
+		b.resetTurnLocked(step)
+		b.noteTurnStartedLocked(p.Turn.ID)
+		b.mu.Unlock()
+		d.maybeBindCodexThread(s, b, epoch)
+		s.ReportStatus(protocol.AgentWorking, b.seqFor(n.EmittedAtMs))
+		d.live.take(livePost{Session: s.ID(), Step: step})
+
+	case "item/started":
+		var p codex.ItemNotification
+		if json.Unmarshal(n.Params, &p) != nil || p.Item.ID == "" {
+			return
+		}
+		if w := b.sideWaiter(p.ThreadID); w != nil {
+			if !isCodexSideAllowedItemType(p.Item.Type) {
+				b.failSideToolAttempt(b.currentClient(), w, p.ThreadID, p.TurnID, p.Item.Type)
+			}
+			return
+		}
+		if p.ThreadID != b.threadID() {
+			return
+		}
+		b.mu.Lock()
+		if b.epoch != epoch {
+			b.mu.Unlock()
+			return
+		}
+		step := cmp.Or(p.TurnID, b.activeTurn, "turn")
+		idx := b.blockIndexLocked(p.Item.ID)
+		var pieces []livePiece
+		switch p.Item.Type {
+		case "reasoning":
+			if !b.thinkingSeen[p.Item.ID] {
+				b.thinkingSeen[p.Item.ID] = true
+				pieces = append(pieces, livePiece{Kind: "thinking", Index: idx})
+			}
+		case "commandExecution":
+			b.fgItems[p.Item.ID] = true
+			if p.Item.ProcessID != "" {
+				b.fgProcesses[p.Item.ProcessID] = true
+			}
+			pieces = append(pieces, livePiece{Kind: "tool", Index: idx, Tool: "Bash"})
+			if p.Item.Command != "" {
+				pieces = append(pieces, livePiece{Kind: "input", Index: idx, Text: p.Item.Command})
+			}
+		case "fileChange":
+			pieces = append(pieces, livePiece{Kind: "tool", Index: idx, Tool: "Edit"})
+		case "mcpToolCall":
+			pieces = append(pieces, livePiece{Kind: "tool", Index: idx, Tool: cmp.Or(p.Item.Tool, p.Item.Server, "mcp")})
+		case "webSearch":
+			pieces = append(pieces, livePiece{Kind: "tool", Index: idx, Tool: "WebSearch"})
+			if p.Item.Query != "" {
+				pieces = append(pieces, livePiece{Kind: "input", Index: idx, Text: p.Item.Query})
+			}
+		case "collabAgentToolCall":
+			pieces = append(pieces, livePiece{Kind: "tool", Index: idx, Tool: cmp.Or(p.Item.Tool, "Agent")})
+		}
+		b.mu.Unlock()
+		if len(pieces) > 0 {
+			d.live.take(livePost{Session: s.ID(), Step: step, Pieces: pieces})
+		}
+
+	case "item/agentMessage/delta":
+		var p codex.AgentMessageDeltaNotification
+		if json.Unmarshal(n.Params, &p) != nil || p.Delta == "" {
+			return
+		}
+		if w := b.sideWaiter(p.ThreadID); w != nil {
+			w.appendDelta(p.Delta)
+			return
+		}
+		if p.ThreadID != b.threadID() {
+			return
+		}
+		b.mu.Lock()
+		if b.epoch != epoch {
+			b.mu.Unlock()
+			return
+		}
+		step := cmp.Or(p.TurnID, b.activeTurn, "turn")
+		idx := b.blockIndexLocked(cmp.Or(p.ItemID, "msg"))
+		b.mu.Unlock()
+		d.live.take(livePost{
+			Session: s.ID(),
+			Step:    step,
+			Pieces:  []livePiece{{Kind: "text", Index: idx, Text: p.Delta}},
+		})
+
+	case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
+		var p codex.ReasoningDeltaNotification
+		if json.Unmarshal(n.Params, &p) != nil || p.ThreadID != b.threadID() {
+			return
+		}
+		itemID := cmp.Or(p.ItemID, "reasoning")
+		b.mu.Lock()
+		if b.epoch != epoch || b.thinkingSeen[itemID] {
+			b.mu.Unlock()
+			return
+		}
+		b.thinkingSeen[itemID] = true
+		step := cmp.Or(p.TurnID, b.activeTurn, "turn")
+		idx := b.blockIndexLocked(itemID)
+		b.mu.Unlock()
+		d.live.take(livePost{
+			Session: s.ID(),
+			Step:    step,
+			Pieces:  []livePiece{{Kind: "thinking", Index: idx}},
+		})
+
+	case "item/completed":
+		var p codex.ItemNotification
+		if json.Unmarshal(n.Params, &p) != nil {
+			return
+		}
+		if w := b.sideWaiter(p.ThreadID); w != nil {
+			switch {
+			case p.Item.Type == "agentMessage":
+				if p.Item.Text != "" {
+					w.setFinal(p.Item.Text)
+				}
+			case !isCodexSideAllowedItemType(p.Item.Type):
+				b.failSideToolAttempt(b.currentClient(), w, p.ThreadID, p.TurnID, p.Item.Type)
+			}
+			return
+		}
+		if p.ThreadID != b.threadID() {
+			return
+		}
+		if p.Item.Type == "commandExecution" {
+			b.mu.Lock()
+			if b.epoch == epoch {
+				delete(b.fgItems, p.Item.ID)
+				if p.Item.ProcessID != "" {
+					delete(b.fgProcesses, p.Item.ProcessID)
+				}
+			}
+			b.mu.Unlock()
+			b.scheduleBackgroundRefresh(s)
+		}
+
+	case "turn/completed":
+		var p codex.TurnNotification
+		if json.Unmarshal(n.Params, &p) != nil {
+			return
+		}
+		if w := b.sideWaiter(p.ThreadID); w != nil {
+			if p.Turn.Status != "" && p.Turn.Status != "completed" {
+				w.finish(errors.New("codex side turn ended with status " + p.Turn.Status))
+			} else {
+				w.finish(nil)
+			}
+			return
+		}
+		if p.ThreadID != b.threadID() {
+			return
+		}
+		d.completeCodexTurn(s, b, epoch, p.Turn.ID, p.Turn.Status == "completed", n.EmittedAtMs)
+
+	case "thread/tokenUsage/updated":
+		var p codex.ThreadTokenUsageNotification
+		if json.Unmarshal(n.Params, &p) != nil || p.ThreadID != b.threadID() {
+			return
+		}
+		u := tokenUsageToProto(p.TokenUsage)
+		if !u.IsZero() {
+			s.Report(u)
+		}
+
+	case "account/rateLimits/updated":
+		var p codex.AccountRateLimitsUpdatedNotification
+		if json.Unmarshal(n.Params, &p) != nil {
+			return
+		}
+		u := &protocol.Usage{}
+		applyRateLimits(u, p.RateLimits)
+		if !u.IsZero() {
+			s.Report(u)
+		}
+
+	case "thread/settings/updated":
+		var p codex.ThreadSettingsUpdatedNotification
+		if json.Unmarshal(n.Params, &p) != nil || p.ThreadID == "" {
+			return
+		}
+		hasServiceTier := p.ThreadSettings.ServiceTier != nil || threadSettingsHasServiceTier(n.Params)
+		var fast bool
+		if p.ThreadSettings.ServiceTier != nil {
+			fast = codex.IsFastServiceTier(*p.ThreadSettings.ServiceTier)
+		}
+		b.mu.Lock()
+		sameEpoch := b.epoch == epoch
+		curTID := b.tid
+		if sameEpoch && curTID != "" && p.ThreadID == curTID && hasServiceTier {
+			b.fastMode = fast
+			b.serviceTierOverride = codex.ServiceTierForFastMode(fast)
+			b.serviceTierDirty = false
+		}
+		b.mu.Unlock()
+		if !sameEpoch || curTID == "" || p.ThreadID != curTID {
+			return
+		}
+		if hasServiceTier && b.isCurrentEpoch(epoch) {
+			s.ReportFastMode(fast)
+		}
+		u := &protocol.Usage{}
+		applyThreadMetadata(u, p.ThreadSettings.Model, p.ThreadSettings.Effort, p.ThreadSettings.ApprovalPolicy, p.ThreadSettings.SandboxPolicy)
+		if hasServiceTier {
+			u.FastMode = new(fast)
+		}
+		if !u.IsZero() && b.isCurrentEpoch(epoch) {
+			s.Report(u)
+		}
+
+	case "thread/goal/updated":
+		var p codex.ThreadGoalUpdatedNotification
+		if json.Unmarshal(n.Params, &p) != nil {
+			return
+		}
+		b.mu.Lock()
+		sameEpoch := b.epoch == epoch
+		curTID := b.tid
+		b.mu.Unlock()
+		if !sameEpoch || curTID == "" {
+			return
+		}
+		if tid := p.ResolvedThreadID(); tid != "" && tid != curTID {
+			return
+		}
+		observed := time.Now()
+		if n.EmittedAtMs > 0 {
+			observed = time.UnixMilli(n.EmittedAtMs)
+		}
+		canEdit, canClear := b.goalActionCapabilities()
+		if goal := codex.MapGoalUpdated(p, curTID, canEdit, canClear, observed); goal != nil && b.isCurrentEpoch(epoch) {
+			s.ReportBridgeGoal(goal)
+		}
+
+	case "thread/goal/cleared":
+		var p codex.ThreadGoalClearedNotification
+		if json.Unmarshal(n.Params, &p) != nil {
+			return
+		}
+		b.mu.Lock()
+		sameEpoch := b.epoch == epoch
+		curTID := b.tid
+		b.mu.Unlock()
+		if !sameEpoch || curTID == "" {
+			return
+		}
+		if tid := p.ResolvedThreadID(); tid != "" && tid != curTID {
+			return
+		}
+		observed := time.Now()
+		if n.EmittedAtMs > 0 {
+			observed = time.UnixMilli(n.EmittedAtMs)
+		}
+		if goal := codex.MapGoalCleared(p, curTID, observed); goal != nil && b.isCurrentEpoch(epoch) {
+			s.ReportBridgeGoal(goal)
+		}
+
+	default:
+		if n.Method == "codex/event" || strings.HasPrefix(n.Method, "codex/event/") {
+			var p struct {
+				ThreadID       string `json:"threadId"`
+				ThreadIDSnake  string `json:"thread_id"`
+				ConversationID string `json:"conversationId"`
+				ConvIDSnake    string `json:"conversation_id"`
+				Msg            struct {
+					Type           string `json:"type"`
+					TurnID         string `json:"turn_id"`
+					TurnIDV2       string `json:"turnId"`
+					ThreadID       string `json:"thread_id"`
+					ThreadIDV2     string `json:"threadId"`
+					ConversationID string `json:"conversation_id"`
+					ConvIDV2       string `json:"conversationId"`
+				} `json:"msg"`
+			}
+			if json.Unmarshal(n.Params, &p) != nil || p.Msg.Type == "" {
+				return
+			}
+			evTID := cmp.Or(
+				p.ThreadID, p.ThreadIDSnake, p.ConversationID, p.ConvIDSnake,
+				p.Msg.ThreadID, p.Msg.ThreadIDV2, p.Msg.ConversationID, p.Msg.ConvIDV2,
+			)
+			if evTID != "" && evTID != b.threadID() {
+				return
+			}
+			turnID := cmp.Or(p.Msg.TurnID, p.Msg.TurnIDV2)
+			switch p.Msg.Type {
+			case "task_started":
+				b.mu.Lock()
+				if b.epoch == epoch {
+					b.noteTurnStartedLocked(turnID)
+				}
+				b.mu.Unlock()
+			case "task_complete":
+				d.completeCodexTurn(s, b, epoch, turnID, true, n.EmittedAtMs)
+			case "turn_aborted":
+				d.completeCodexTurn(s, b, epoch, turnID, false, n.EmittedAtMs)
+			}
+		}
+	}
+}
+
+func (d *Daemon) completeCodexTurn(s *session.Session, b *codexBridge, epoch uint64, turnID string, completed bool, emittedAtMs int64) {
+	b.mu.Lock()
+	if b.epoch != epoch {
+		b.mu.Unlock()
+		return
+	}
+	if b.isStaleTurnLocked(turnID) {
+		b.mu.Unlock()
+		return
+	}
+	if !b.markTurnCompletedLocked(turnID) {
+		b.settleTurnLocked()
+		b.mu.Unlock()
+		return
+	}
+	step := cmp.Or(turnID, b.activeTurn, "turn")
+	b.settleTurnLocked()
+	b.fgItems = map[string]bool{}
+	b.fgProcesses = map[string]bool{}
+	b.mu.Unlock()
+
+	d.live.take(livePost{Session: s.ID(), Step: step, End: true})
+	d.maybeBindCodexThread(s, b, epoch)
+	b.scheduleBackgroundRefresh(s)
+	seq := b.seqFor(emittedAtMs)
+	if completed {
+		d.refreshActivity(s)
+		// Told once, whether this or Codex's Stop hook tells of it first.
+		if s.ReportTurnEnd(seq) {
+			d.turnDoneHooks(s)
+		}
+	} else {
+		s.ReportStatus(protocol.AgentIdle, seq)
+	}
+}
+
+func (d *Daemon) maybeSwitchCodexThread(s *session.Session, b *codexBridge, threadID, statusType string, epoch uint64) bool {
+	client := b.currentClient()
+	if client == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(b.ctx, 3*time.Second)
+	defer cancel()
+	res, err := client.ThreadRead(ctx, threadID, false)
+	if err != nil {
+		return false
+	}
+	if res.Thread.Ephemeral || res.Thread.IsSubagent() {
+		b.mu.Lock()
+		if b.epoch == epoch {
+			b.ignored[threadID] = true
+		}
+		b.mu.Unlock()
+		return false
+	}
+	var (
+		reportFast  bool
+		fastModeVal bool
+	)
+	b.mu.Lock()
+	if b.epoch != epoch {
+		b.mu.Unlock()
+		return false
+	}
+	if b.abandoned[threadID] && statusType != "active" {
+		b.mu.Unlock()
+		return false
+	}
+	if b.tid != "" && b.tid != threadID {
+		b.abandoned[b.tid] = true
+	}
+	delete(b.abandoned, threadID)
+	b.tid = threadID
+	b.pendingPath = res.Thread.Path
+	b.subscribed = false
+	b.bound = false
+	if res.ServiceTier != "" && !b.serviceTierDirty {
+		fastModeVal = codex.IsFastServiceTier(res.ServiceTier)
+		b.fastMode = fastModeVal
+		b.serviceTierOverride = codex.ServiceTierForFastMode(fastModeVal)
+		reportFast = true
+	}
+	b.settleTurnLocked()
+	b.fgItems = map[string]bool{}
+	b.fgProcesses = map[string]bool{}
+	b.mu.Unlock()
+	if b.isCurrentEpoch(epoch) {
+		if reportFast && s != nil {
+			s.ReportFastMode(fastModeVal)
+		}
+		s.ClearGoal()
+		if res.Thread.Goal != nil {
+			canEdit, canClear := b.goalActionCapabilities()
+			if goal := codex.MapThreadGoal(res.Thread.Goal, threadID, canEdit, canClear, time.Now()); goal != nil {
+				s.ReportBridgeGoal(goal)
+			}
+		}
+	}
+	b.scheduleBackgroundRefresh(s)
+	return true
+}
+
+func (d *Daemon) trySubscribeCodexThread(s *session.Session, b *codexBridge, threadID string, epoch uint64) {
+	client := b.currentClient()
+	if client == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(b.ctx, 3*time.Second)
+	defer cancel()
+	res, err := resumeCodexThread(ctx, client, codex.ThreadResumeParams{
+		ThreadID:     threadID,
+		ExcludeTurns: true,
+	})
+	if err != nil {
+		return
+	}
+	var (
+		reportFast  bool
+		fastModeVal bool
+	)
+	b.mu.Lock()
+	if b.epoch == epoch && b.tid == threadID {
+		b.subscribed = true
+		if res.Thread.Path != "" {
+			b.pendingPath = res.Thread.Path
+		}
+		if res.ServiceTier != "" && !b.serviceTierDirty {
+			fastModeVal = codex.IsFastServiceTier(res.ServiceTier)
+			b.fastMode = fastModeVal
+			b.serviceTierOverride = codex.ServiceTierForFastMode(fastModeVal)
+			reportFast = true
+		}
+	}
+	b.mu.Unlock()
+	u := &protocol.Usage{}
+	applyThreadMetadata(u, res.Model, res.ReasoningEffort, res.ApprovalPolicy, res.Sandbox)
+	if reportFast {
+		u.FastMode = new(fastModeVal)
+	}
+	if !u.IsZero() && s != nil && b.isCurrentEpoch(epoch) {
+		s.Report(u)
+	}
+	if reportFast && s != nil && b.isCurrentEpoch(epoch) {
+		s.ReportFastMode(fastModeVal)
+	}
+	if res.Thread.Goal != nil && s != nil && b.isCurrentEpoch(epoch) && b.threadID() == threadID {
+		canEdit, canClear := b.goalActionCapabilities()
+		if goal := codex.MapThreadGoal(res.Thread.Goal, threadID, canEdit, canClear, time.Now()); goal != nil {
+			s.ReportBridgeGoal(goal)
+		}
+	}
+}
+
+// maybeBindCodexThread binds the active thread's ConversationId and rollout path
+// once its rollout file actually exists on disk and verifies.
+func (d *Daemon) maybeBindCodexThread(s *session.Session, b *codexBridge, epoch uint64) {
+	b.mu.Lock()
+	if b.epoch != epoch {
+		b.mu.Unlock()
+		return
+	}
+	tid := b.tid
+	path := b.pendingPath
+	bound := b.bound
+	client := b.client
+	b.mu.Unlock()
+	if tid == "" || bound {
+		return
+	}
+	if path == "" && client != nil {
+		ctx, cancel := context.WithTimeout(b.ctx, 2*time.Second)
+		res, err := client.ThreadRead(ctx, tid, false)
+		cancel()
+		if err == nil && res.Thread.Path != "" {
+			path = res.Thread.Path
+			b.mu.Lock()
+			if b.epoch == epoch && b.tid == tid {
+				b.pendingPath = path
+			}
+			b.mu.Unlock()
+		}
+	}
+	verified := verifiedTranscriptPath(s, tid, path)
+	if verified == "" {
+		return
+	}
+	if err := d.bindConversation(s, tid, verified); err == nil {
+		b.mu.Lock()
+		if b.epoch == epoch && b.tid == tid {
+			b.bound = true
+		}
+		b.mu.Unlock()
+	}
+}
+
+func verifiedTranscriptPath(s *session.Session, threadID, path string) string {
+	if path == "" || s == nil {
+		return ""
+	}
+	info := s.Info()
+	info.ConversationId = threadID
+	if transcript.Verify(info, path) == nil {
+		return path
+	}
+	return ""
+}
+
+func tokenUsageToProto(tu codex.ThreadTokenUsage) *protocol.Usage {
+	input := max(tu.Total.InputTokens-tu.Total.CachedInputTokens, 0)
+	u := &protocol.Usage{
+		Input:       input,
+		CachedInput: tu.Total.CachedInputTokens,
+		Output:      tu.Total.OutputTokens,
+		Context:     tu.Last.InputTokens,
+	}
+	if tu.ModelContextWindow != nil && *tu.ModelContextWindow > 0 {
+		u.Window = *tu.ModelContextWindow
+	}
+	return u
+}
+
+func applyRateLimits(u *protocol.Usage, snap codex.RateLimitSnapshot) {
+	for _, w := range []*codex.RateLimitWindow{snap.Primary, snap.Secondary} {
+		if w != nil && w.WindowDurationMins > 0 {
+			u.SetLimit(&protocol.RateLimit{
+				Minutes: w.WindowDurationMins,
+				Used:    w.UsedPercent,
+				Resets:  w.ResetsAt,
+			})
+		}
+	}
+}
+
+func applyThreadMetadata(u *protocol.Usage, model, effort string, rawApproval, rawSandbox json.RawMessage) {
+	if model != "" {
+		u.Model = model
+	}
+	if effort != "" {
+		u.Effort = effort
+	}
+	var approval string
+	_ = json.Unmarshal(rawApproval, &approval)
+	var sandbox struct {
+		Type string `json:"type"`
+	}
+	_ = json.Unmarshal(rawSandbox, &sandbox)
+	switch {
+	case (sandbox.Type == "dangerFullAccess" || sandbox.Type == "danger-full-access") && approval == "never":
+		u.PermissionMode = "bypassPermissions"
+	case sandbox.Type == "workspaceWrite" || sandbox.Type == "workspace-write":
+		u.PermissionMode = "acceptEdits"
+	case sandbox.Type == "readOnly" || sandbox.Type == "read-only":
+		u.PermissionMode = "readOnly"
+	case sandbox.Type != "":
+		u.PermissionMode = "default"
+	}
+}
+
+func mergeEnvSlice(base []string, overrides map[string]string) []string {
+	return agent.BuildChildEnv(base, overrides)
+}

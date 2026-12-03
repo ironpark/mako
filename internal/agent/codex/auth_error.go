@@ -195,6 +195,11 @@ func (*Agent) AuthErrorEvent(line []byte) agent.LogAuthEvent {
 	return agent.LogAuthEvent{}
 }
 
+// ClassifyOneShotError implements agent.OneShotErrorClassifier.
+func (*Agent) ClassifyOneShotError(stdout, stderr []byte) *protocol.AuthError {
+	return ClassifyOneShotError(stdout, stderr)
+}
+
 // ClassifyOneShotError inspects stdout/stderr from a failed `codex exec`
 // invocation for Codex's exact anchored token-refresh failure message.
 func ClassifyOneShotError(stdout, stderr []byte) *protocol.AuthError {

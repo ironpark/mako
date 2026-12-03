@@ -15,7 +15,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ironpark/mako/internal/agent/agy"
+	"github.com/ironpark/mako/internal/agent"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 )
 
 const sidecarTokenFile = "sidecar.token"
@@ -40,10 +41,6 @@ type sidecarAck struct {
 type sidecarFrame struct {
 	sidecarPush
 	Error string `json:"error,omitempty"`
-}
-
-type sidecarDeliverer interface {
-	DeliverMessage(ctx context.Context, conversationID, title, text string, env map[string]string) error
 }
 
 type agySidecarClient struct {
@@ -207,14 +204,22 @@ func runAgySidecar(args []string, stderr io.Writer) error {
 	if len(args) != 1 || args[0] == "" {
 		return errors.New("expected agent CLI socket path")
 	}
-	return runAgySidecarLoop(context.Background(), args[0], agy.New(), stderr, sidecarRetryPolicy{
+	entry, ok := agentreg.Lookup("agy")
+	if !ok {
+		return errors.New("agy driver is not registered")
+	}
+	driver, ok := entry.Driver.(agent.SidecarDeliverer)
+	if !ok {
+		return errors.New("agy driver does not support sidecar delivery")
+	}
+	return runAgySidecarLoop(context.Background(), args[0], driver, stderr, sidecarRetryPolicy{
 		initial:    2 * time.Second,
 		max:        30 * time.Second,
 		maxMissing: 60 * time.Second,
 	})
 }
 
-func runAgySidecarLoop(ctx context.Context, socket string, driver sidecarDeliverer, stderr io.Writer, policy sidecarRetryPolicy) error {
+func runAgySidecarLoop(ctx context.Context, socket string, driver agent.SidecarDeliverer, stderr io.Writer, policy sidecarRetryPolicy) error {
 	if policy.initial <= 0 {
 		policy.initial = 2 * time.Second
 	}
@@ -271,7 +276,7 @@ func isSidecarSocketMissing(socket string, err error) bool {
 	return errors.Is(statErr, os.ErrNotExist)
 }
 
-func runAgySidecarOnce(socket string, driver sidecarDeliverer) (bool, error) {
+func runAgySidecarOnce(socket string, driver agent.SidecarDeliverer) (bool, error) {
 	tokenPath := filepath.Join(filepath.Dir(socket), sidecarTokenFile)
 	tokenBytes, err := os.ReadFile(tokenPath)
 	if errors.Is(err, os.ErrPermission) {

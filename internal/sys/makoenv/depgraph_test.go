@@ -390,3 +390,26 @@ func TestAppIsolationBoundary(t *testing.T) {
 		})
 	}
 }
+
+// TestDaemonDirectDriverImports guards internal/app/daemon against directly
+// importing lightweight concrete drivers (agy, claude, opencode, pi) whose
+// capabilities belong on internal/agent interfaces looked up via registry.
+func TestDaemonDirectDriverImports(t *testing.T) {
+	t.Parallel()
+
+	out, err := exec.Command("go", "list", "-f", "{{join .Imports \"\\n\"}}", "github.com/ironpark/mako/internal/app/daemon").CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list internal/app/daemon: %v\n%s", err, out)
+	}
+	forbidden := map[string]bool{
+		"github.com/ironpark/mako/internal/agent/agy":      true,
+		"github.com/ironpark/mako/internal/agent/claude":   true,
+		"github.com/ironpark/mako/internal/agent/opencode": true,
+		"github.com/ironpark/mako/internal/agent/pi":       true,
+	}
+	for imp := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		if forbidden[imp] {
+			t.Errorf("internal/app/daemon directly imports concrete driver %q; use internal/agent capability interfaces via registry", imp)
+		}
+	}
+}

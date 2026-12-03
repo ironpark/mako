@@ -9,7 +9,7 @@ import (
 	"github.com/ironpark/mako/pkg/crdt"
 )
 
-// The scenarios of docs/workspace-sync-plan.md §4: two nodes edit apart,
+// The scenarios of docs/plans/workspace-sync-plan.md §4: two nodes edit apart,
 // then take in each other's states.
 
 // pair is two anchored nodes holding the same state, which setup made.

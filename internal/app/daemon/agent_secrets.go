@@ -26,7 +26,7 @@ import (
 )
 
 // The secrets an agent asks the user for out of band (docs/agent-mcp.md,
-// docs/secrets-plan.md part 1). request_secret, or `mako-secret request`,
+// docs/plans/secrets-plan.md part 1). request_secret, or `mako-secret request`,
 // asks the user as an approval of kind protocol.ToolSecret, which a
 // window of revision 62 or later draws as a masked card and answers with
 // the secret sealed to a key made for the request (internal/secretseal),

@@ -530,5 +530,5 @@ Phase 3의 최소 범위를 만든다. 사용법은 [`docs/ahp.md`](ahp.md)에 �
 - [AHP Implementations](https://microsoft.github.io/agent-host-protocol/draft/guide/implementations.html)
 - [VS Code: Agent Host architecture](https://code.visualstudio.com/docs/agents/concepts/agent-host)
 - [VS Code: Remote agent sessions](https://code.visualstudio.com/docs/agents/run/remote-agent-sessions)
-- mako: [`docs/protocol.md`](protocol.md), [`docs/workspace-sync-plan.md`](workspace-sync-plan.md)
+- mako: [`docs/protocol.md`](../protocol.md), [`docs/plans/workspace-sync-plan.md`](workspace-sync-plan.md)
 - 로드맵 번호(P1-5, P2-1)는 `docs/competitive-roadmap` 브랜치의 `docs/competitive-roadmap-plan.md`를 따른다. 그 문서는 아직 `main`에 없다.

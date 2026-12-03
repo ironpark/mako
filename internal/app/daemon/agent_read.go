@@ -23,7 +23,7 @@ import (
 // as the Agent Host Protocol's session and chat state are, a turn being
 // the user's message and the parts of the reply to it, so that it moves to
 // that protocol's channels without a change of meaning (see
-// docs/agent-host-protocol-plan.md).
+// docs/plans/agent-host-protocol-plan.md).
 
 // The bounds of what read_agent returns. The text of a turn's parts, in
 // all, stays under readAgentBudget: older turns go first, then a turn's
