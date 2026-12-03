@@ -1345,3 +1345,70 @@ func (d *Daemon) hasLiveSessionsOnLocked(nodeID string) bool {
 	}
 	return false
 }
+
+func sshHostFromProto(spec *protocol.SSHHostSpec) config.SSHHost {
+	if spec == nil {
+		return config.SSHHost{}
+	}
+	return config.SSHHost{
+		ID:           spec.GetId(),
+		Name:         spec.GetName(),
+		Host:         spec.GetHost(),
+		Port:         int(spec.GetPort()),
+		User:         spec.GetUser(),
+		IdentityFile: spec.GetIdentityFile(),
+		ProxyJump:    spec.GetProxyJump(),
+		DefaultDir:   spec.GetDefaultDir(),
+		Mode:         spec.GetMode(),
+		RemoteBinary: spec.GetRemoteBinary(),
+	}
+}
+
+func (d *Daemon) handleTestSSHHost(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, fromPeer bool) error {
+	if fromPeer {
+		return errors.New("SSH host test is local-only")
+	}
+	req, err := protocol.Body[*protocol.TestSSHHost](env)
+	if err != nil {
+		return err
+	}
+	res, err := sshremote.TestConnection(ctx, sshHostFromProto(req.GetHost()))
+	if err != nil {
+		return err
+	}
+	return stream.Send(protocol.TypeSSHHostTestResult, env.GetId(), &protocol.SSHHostTestResult{
+		Os:        res.OS,
+		Arch:      res.Arch,
+		Hostname:  res.Hostname,
+		Home:      res.Home,
+		Shell:     res.Shell,
+		MakodPath: res.MakodPath,
+		Agents:    res.Agents,
+		LatencyMs: res.Latency.Milliseconds(),
+	})
+}
+
+func (d *Daemon) handleInstallSSHHost(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, fromPeer bool) error {
+	if fromPeer {
+		return errors.New("SSH host install is local-only")
+	}
+	req, err := protocol.Body[*protocol.InstallSSHHost](env)
+	if err != nil {
+		return err
+	}
+	res, err := sshremote.InstallMakod(ctx, sshHostFromProto(req.GetHost()), sshremote.InstallOptions{
+		DestPath: req.GetRemoteDest(),
+		OnProgress: func(step string) {
+			_ = stream.Send(protocol.TypeSSHHostInstallEvent, env.GetId(), &protocol.SSHHostInstallEvent{Step: step})
+		},
+	})
+	if err != nil {
+		return err
+	}
+	return stream.Send(protocol.TypeSSHHostInstallEvent, env.GetId(), &protocol.SSHHostInstallEvent{
+		Done:       true,
+		RemotePath: res.RemotePath,
+		Version:    res.Version,
+		Method:     res.Method,
+	})
+}

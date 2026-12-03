@@ -692,6 +692,10 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		return d.handleSetPolicies(stream, env, fromPeer)
 	case protocol.TypeListMCPExtensionConfigs:
 		return d.handleListMCPExtensionConfigs(ctx, stream, env, fromPeer)
+	case protocol.TypeTestSSHHost:
+		return d.handleTestSSHHost(ctx, stream, env, fromPeer)
+	case protocol.TypeInstallSSHHost:
+		return d.handleInstallSSHHost(ctx, stream, env, fromPeer)
 
 	case protocol.TypeSearch:
 		return d.handleSearch(ctx, stream, env)

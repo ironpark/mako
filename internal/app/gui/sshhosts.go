@@ -17,6 +17,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -289,6 +290,21 @@ func (a *sshHostAsk) buildHost() (config.SSHHost, error) {
 	return h, nil
 }
 
+func sshHostToProto(h config.SSHHost) *protocol.SSHHostSpec {
+	return &protocol.SSHHostSpec{
+		Id:           h.ID,
+		Name:         h.Name,
+		Host:         h.Host,
+		Port:         int32(h.Port),
+		User:         h.User,
+		IdentityFile: h.IdentityFile,
+		ProxyJump:    h.ProxyJump,
+		DefaultDir:   h.DefaultDir,
+		Mode:         h.Mode,
+		RemoteBinary: h.RemoteBinary,
+	}
+}
+
 func (m *model) testSSHHostDraft() {
 	a := m.SSH
 	if ggui.Peek(a.Testing) {
@@ -305,10 +321,34 @@ func (m *model) testSSHHostDraft() {
 	a.TestMsg.Set(T("Testing SSH connection…"))
 
 	post := m.post
+	useDaemon := m.link != nil && m.link.isLinked()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		res, err := sshremote.TestConnection(ctx, h)
+		var res sshremote.ProbeResult
+		var err error
+		if useDaemon {
+			var c *client.Client
+			c, err = m.link.client(ctx)
+			if err == nil {
+				var out *protocol.SSHHostTestResult
+				out, err = c.TestSSHHost(ctx, &protocol.TestSSHHost{Host: sshHostToProto(h)})
+				if err == nil {
+					res = sshremote.ProbeResult{
+						OS:        out.GetOs(),
+						Arch:      out.GetArch(),
+						Hostname:  out.GetHostname(),
+						Home:      out.GetHome(),
+						Shell:     out.GetShell(),
+						MakodPath: out.GetMakodPath(),
+						Agents:    out.GetAgents(),
+						Latency:   time.Duration(out.GetLatencyMs()) * time.Millisecond,
+					}
+				}
+			}
+		} else {
+			res, err = sshremote.TestConnection(ctx, h)
+		}
 		finish := func() {
 			a.Testing.Set(false)
 			if err != nil {
@@ -360,6 +400,7 @@ func (m *model) installSSHHostMakod() {
 
 	post := m.post
 	editingID := ggui.Peek(a.EditingID)
+	useDaemon := m.link != nil && m.link.isLinked()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
@@ -371,9 +412,27 @@ func (m *model) installSSHHostMakod() {
 				update()
 			}
 		}
-		res, err := sshremote.InstallMakod(ctx, h, sshremote.InstallOptions{
-			OnProgress: setStep,
-		})
+		var res sshremote.InstallResult
+		var err error
+		if useDaemon {
+			var c *client.Client
+			c, err = m.link.client(ctx)
+			if err == nil {
+				var out *protocol.SSHHostInstallEvent
+				out, err = c.InstallSSHHost(ctx, &protocol.InstallSSHHost{Host: sshHostToProto(h)}, setStep)
+				if err == nil {
+					res = sshremote.InstallResult{
+						RemotePath: out.GetRemotePath(),
+						Version:    out.GetVersion(),
+						Method:     out.GetMethod(),
+					}
+				}
+			}
+		} else {
+			res, err = sshremote.InstallMakod(ctx, h, sshremote.InstallOptions{
+				OnProgress: setStep,
+			})
+		}
 		finish := func() {
 			a.Installing.Set(false)
 			if err != nil {

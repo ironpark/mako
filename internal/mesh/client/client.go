@@ -642,3 +642,43 @@ func (c *Client) RunDecision(ctx context.Context, req *protocol.RunDecision) (*p
 func (c *Client) ListMCPExtensionConfigs(ctx context.Context) (*protocol.MCPExtensionConfigs, error) {
 	return request[*protocol.MCPExtensionConfigs](ctx, c, protocol.TypeListMCPExtensionConfigs, &protocol.ListMCPExtensionConfigs{})
 }
+
+// TestSSHHost probes an SSH host from the daemon without leaving a persistent
+// ControlMaster behind.
+func (c *Client) TestSSHHost(ctx context.Context, req *protocol.TestSSHHost) (*protocol.SSHHostTestResult, error) {
+	return request[*protocol.SSHHostTestResult](ctx, c, protocol.TypeTestSSHHost, req)
+}
+
+// InstallSSHHost installs or updates makod on an SSH host from the daemon,
+// calling onStep with progress messages until completion.
+func (c *Client) InstallSSHHost(ctx context.Context, req *protocol.InstallSSHHost, onStep func(step string)) (*protocol.SSHHostInstallEvent, error) {
+	s, err := c.stream(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer s.Hangup()
+	stop := context.AfterFunc(ctx, func() { _ = s.Hangup() })
+	defer stop()
+	if err := s.Send(protocol.TypeInstallSSHHost, "", req); err != nil {
+		return nil, err
+	}
+	for {
+		env, err := s.Recv()
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return nil, err
+		}
+		ev, err := transport.Reply[*protocol.SSHHostInstallEvent](env)
+		if err != nil {
+			return nil, err
+		}
+		if ev.GetDone() {
+			return ev, nil
+		}
+		if onStep != nil && ev.GetStep() != "" {
+			onStep(ev.GetStep())
+		}
+	}
+}
