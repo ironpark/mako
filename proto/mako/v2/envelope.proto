@@ -254,6 +254,10 @@ message Envelope {
     SSHHostInstallEvent ssh_host_install_event = 190;
     RunTemplate run_template = 191;
     TemplateResult template_result = 192;
+
+    // Mid-session worktree promotion (revision 64).
+    PromoteToWorktree promote_to_worktree = 206;
+    PromoteToWorktreeResult promote_to_worktree_result = 207;
   }
 }
 

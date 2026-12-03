@@ -37,6 +37,8 @@ Usage:
   mako attach <session-id>          attach to a running session
   mako resume <session-id> [-attach]
                                      restart an exited or stopped session in place
+  mako worktree promote <session-id> [-branch <name>] [-base <branch>] [-keep-main] [-setup-sync]
+                                     move a session from main checkout into a new worktree
   mako kill <session-id>            terminate a session
   mako rename <session-id> [name]   name a session (no name clears it)
   mako goal <session-id> [set <objective...>|clear]
@@ -167,6 +169,7 @@ Flags:
   -project <dir>   working directory for a new session (default: cwd)
   -worktree        with run, start the session in a new git worktree
   -branch <name>   with run, branch name for the new worktree (implies -worktree)
+  -setup-sync      with run -worktree, wait for setup_cmd even when worktree.toml sets setup_async = true
   -device <dev>    with run, borrow a device for the session (repeatable,
                     or comma-separated)
 `
@@ -178,6 +181,7 @@ func main() {
 	project := flag.String("project", "", "project directory")
 	worktree := flag.Bool("worktree", false, "start run session in a new git worktree")
 	branch := flag.String("branch", "", "branch name for the new worktree (implies -worktree)")
+	setupSync := flag.Bool("setup-sync", false, "with -worktree, force synchronous setup_cmd completion")
 	var devices deviceFlag
 	flag.Var(&devices, "device", "a device to borrow for the session")
 	flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
@@ -189,13 +193,13 @@ func main() {
 		os.Exit(2)
 	}
 
-	if err := run(args, *daemonAddr, !*noAutostart, *nodeID, *project, *worktree || strings.TrimSpace(*branch) != "", strings.TrimSpace(*branch), devices); err != nil {
+	if err := run(args, *daemonAddr, !*noAutostart, *nodeID, *project, *worktree || strings.TrimSpace(*branch) != "", strings.TrimSpace(*branch), *setupSync, devices); err != nil {
 		fmt.Fprintln(os.Stderr, "mako:", protocol.Printable(err.Error()))
 		os.Exit(1)
 	}
 }
 
-func run(args []string, daemonAddr string, autoStart bool, nodeID, project string, useWorktree bool, branch string, devices []string) error {
+func run(args []string, daemonAddr string, autoStart bool, nodeID, project string, useWorktree bool, branch string, setupSync bool, devices []string) error {
 	if args[0] == "daemon" {
 		return daemonCmd(args[1:], daemonAddr, os.Stdout, os.Stderr)
 	}
@@ -253,7 +257,9 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 		if len(args) < 2 {
 			return fmt.Errorf("run needs an agent name")
 		}
-		return runAgent(ctx, c, nodeID, project, useWorktree, branch, args[1], args[2:], devices)
+		return runAgent(ctx, c, nodeID, project, useWorktree, branch, setupSync, args[1], args[2:], devices)
+	case "worktree":
+		return runWorktreeCmd(ctx, c, nodeID, args[1:])
 	case "attach":
 		if len(args) < 2 {
 			return fmt.Errorf("attach needs a session ID")
@@ -656,7 +662,7 @@ func listSessions(ctx context.Context, c *client.Client) error {
 	return nil
 }
 
-func runAgent(ctx context.Context, c *client.Client, nodeID, project string, useWorktree bool, branch, target string, extra, devices []string) error {
+func runAgent(ctx context.Context, c *client.Client, nodeID, project string, useWorktree bool, branch string, setupSync bool, target string, extra, devices []string) error {
 	agent, profile := agentspec.SplitTarget(target)
 	// "mako run <agent> -- args" separates agent arguments; the separator
 	// itself is not one of them.
@@ -688,7 +694,11 @@ func runAgent(ctx context.Context, c *client.Client, nodeID, project string, use
 	}
 	openCtx := ctx
 	if useWorktree {
-		req.Worktree = &protocol.Worktree{Branch: branch}
+		wt := &protocol.Worktree{Branch: branch}
+		if setupSync {
+			wt.SetupAsync = new(false)
+		}
+		req.Worktree = wt
 		// The node makes the worktree first, the repository's setup_cmd
 		// included, which takes longer than a node waits for another's
 		// reply to a request with no deadline.

@@ -68,6 +68,10 @@ message Worktree {
   // since the user does not trust the file as it reads (RepoTrust); ""
   // when none was skipped, as a daemon that does not know it leaves it.
   string skipped_hooks = 6;
+  // setup_async optionally overrides .mako/worktree.toml's setup_async
+  // for automation and scripted launches (e.g. false forces synchronous
+  // setup_cmd completion before returning). Revision 64.
+  optional bool setup_async = 8;
 }
 
 // SessionInfo describes one session.
@@ -173,6 +177,21 @@ message SessionInfo {
   // currently enabled on this session; false when off, unsupported, or once
   // the session has ended (revision 52).
   bool fast_mode = 44;
+  // worktree_setup reports the status of an asynchronous worktree setup_cmd
+  // hook for this session's worktree; unset when synchronous or none ran
+  // (revision 64).
+  WorktreeSetupStatus worktree_setup = 46;
+}
+
+// WorktreeSetupStatus reports the lifecycle state of an asynchronous
+// worktree setup_cmd hook (revision 64).
+message WorktreeSetupStatus {
+  // state is one of "queued", "running", "done", "failed", "canceled",
+  // "interrupted", or "skipped".
+  string state = 1;
+  // error is a concise single-line summary when state is "failed" or
+  // "interrupted"; raw hook output is kept locally on the daemon.
+  string error = 2;
 }
 
 // AuthError is a provider authentication failure reported by a session's
@@ -711,4 +730,28 @@ message RunTemplate {
 message TemplateResult {
   string output = 1;
   repeated SessionInfo spawned = 2;
+}
+
+// PromoteToWorktree moves an existing session from a repository's main
+// checkout into a freshly created git worktree in place, keeping the same
+// session_id (revision 64).
+message PromoteToWorktree {
+  string node_id = 1;
+  string session_id = 2;
+  string branch = 3;
+  string base = 4;
+  bool keep_main_changes = 5;
+  // setup_async optionally overrides .mako/worktree.toml's setup_async for
+  // automation and CLI callers (e.g. false forces synchronous setup_cmd).
+  optional bool setup_async = 6;
+}
+
+// PromoteToWorktreeResult answers PromoteToWorktree (revision 64).
+message PromoteToWorktreeResult {
+  SessionInfo session = 1;
+  // mode reports how conversation continuity was preserved: "native",
+  // "handoff", "fresh", or "stopped".
+  string mode = 2;
+  int32 moved_files = 3;
+  repeated string warnings = 4;
 }

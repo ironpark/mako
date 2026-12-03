@@ -1,0 +1,135 @@
+package gui
+
+import (
+	"testing"
+
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
+)
+
+func TestCanPromoteToWorktreeGating(t *testing.T) {
+	cfg := config.Default()
+	cfg.NodeID = "n1"
+	cfg.Agents = map[string]agentspec.Agent{
+		"claude": {Sandbox: agentspec.SandboxWorkspace},
+		"codex":  {},
+	}
+	m := newModel(cfg, "")
+	self := &protocol.Node{Id: "n1", Source: "self", Revision: protocol.RevisionWorktreeLifecycle}
+	m.Conn.Set(connState{OK: true, Self: self})
+	m.Nodes.Set([]*protocol.Node{
+		self,
+		{Id: "n-old", Revision: protocol.RevisionDaemonTools},
+	})
+	m.Sessions.Set([]*protocol.SessionInfo{
+		{Id: "s-ok", NodeId: "n1", Agent: "codex", Project: "/repo", Repo: "/repo", State: protocol.StateRunning},
+		{Id: "s-wt", NodeId: "n1", Agent: "codex", Project: "/repo.worktrees/b", Repo: "/repo", Worktree: &protocol.Worktree{Repo: "/repo", Path: "/repo.worktrees/b"}},
+		{Id: "s-nogit", NodeId: "n1", Agent: "codex", Project: "/tmp"},
+		{Id: "s-box", NodeId: "n1", Agent: "claude", Project: "/repo", Repo: "/repo"},
+		{Id: "s-ssh", NodeId: "ssh:host1", Agent: "codex", Project: "/repo", Repo: "/repo"},
+		{Id: "s-old", NodeId: "n-old", Agent: "codex", Project: "/repo", Repo: "/repo"},
+	})
+
+	if ok, reason := m.canPromoteToWorktree("s-ok"); !ok || reason != "" {
+		t.Fatalf("s-ok: ok=%v reason=%q", ok, reason)
+	}
+	if ok, _ := m.canPromoteToWorktree("s-wt"); ok {
+		t.Fatal("worktree session should not be promotable")
+	}
+	if ok, _ := m.canPromoteToWorktree("s-nogit"); ok {
+		t.Fatal("non-git session should not be promotable")
+	}
+	if ok, reason := m.canPromoteToWorktree("s-box"); ok || reason == "" {
+		t.Fatalf("sandboxed session should be refused: ok=%v reason=%q", ok, reason)
+	}
+	if ok, reason := m.canPromoteToWorktree("s-ssh"); ok || reason == "" {
+		t.Fatalf("direct SSH session should be refused: ok=%v reason=%q", ok, reason)
+	}
+	if ok, reason := m.canPromoteToWorktree("s-old"); ok || reason == "" {
+		t.Fatalf("old daemon should be refused: ok=%v reason=%q", ok, reason)
+	}
+}
+
+func TestAskPromoteWorktreeLocksKeepMainWhenShared(t *testing.T) {
+	cfg := config.Default()
+	cfg.NodeID = "n1"
+	m := newModel(cfg, "")
+	m.Nodes.Set([]*protocol.Node{{Id: "n1", Source: "self", Revision: protocol.RevisionWorktreeLifecycle}})
+	m.Sessions.Set([]*protocol.SessionInfo{
+		{Id: "s1", NodeId: "n1", Agent: "codex", Project: "/repo", Repo: "/repo", State: protocol.StateRunning},
+		{Id: "s2", NodeId: "n1", Agent: "shell", Project: "/repo/sub", Repo: "/repo", State: protocol.StateRunning},
+	})
+
+	m.askPromoteWorktree("s1")
+	if !ggui.Peek(m.PromoteWorktree.Open) {
+		t.Fatal("expected PromoteWorktree modal to open")
+	}
+	if !ggui.Peek(m.PromoteWorktree.KeepMain) || !ggui.Peek(m.PromoteWorktree.KeepMainLocked) {
+		t.Fatalf("expected KeepMain auto-checked & locked when another live session shares main: keep=%v locked=%v",
+			ggui.Peek(m.PromoteWorktree.KeepMain), ggui.Peek(m.PromoteWorktree.KeepMainLocked))
+	}
+
+	// Applying result updates session fields in place.
+	m.applyPromoteWorktreeResult("s1", "", &protocol.PromoteToWorktreeResult{
+		Session: &protocol.SessionInfo{
+			Id:       "s1",
+			NodeId:   "n1",
+			Agent:    "codex",
+			Project:  "/repo.worktrees/feat-x",
+			Repo:     "/repo",
+			Branch:   "feat-x",
+			State:    protocol.StateRunning,
+			Worktree: &protocol.Worktree{Repo: "/repo", Path: "/repo.worktrees/feat-x", Branch: "feat-x", Base: "main"},
+			WorktreeSetup: &protocol.WorktreeSetupStatus{
+				State: protocol.WorktreeSetupQueued,
+			},
+		},
+		Mode:       protocol.PromoteModeNative,
+		MovedFiles: 3,
+	})
+	got, ok := m.session("s1")
+	if !ok || got.GetWorktree().GetBranch() != "feat-x" || got.GetWorktreeSetup().GetState() != protocol.WorktreeSetupQueued {
+		t.Fatalf("updated session = %+v", got)
+	}
+}
+
+func TestWorktreeSetupChipAndFailureToast(t *testing.T) {
+	for _, tc := range []struct {
+		state   string
+		wantNil bool
+	}{
+		{"", true},
+		{protocol.WorktreeSetupDone, true},
+		{protocol.WorktreeSetupCanceled, true},
+		{protocol.WorktreeSetupSkipped, true},
+		{protocol.WorktreeSetupQueued, false},
+		{protocol.WorktreeSetupRunning, false},
+		{protocol.WorktreeSetupFailed, false},
+		{protocol.WorktreeSetupInterrupted, false},
+	} {
+		var ws *protocol.WorktreeSetupStatus
+		if tc.state != "" {
+			ws = &protocol.WorktreeSetupStatus{State: tc.state, Error: "boom"}
+		}
+		got := worktreeSetupChip(&protocol.SessionInfo{WorktreeSetup: ws})
+		if (got == nil) != tc.wantNil {
+			t.Errorf("state %q: chip nil=%v, want %v", tc.state, got == nil, tc.wantNil)
+		}
+	}
+
+	m := newModel(config.Default(), "")
+	s := &protocol.SessionInfo{
+		Id:            "s1",
+		NodeId:        "n1",
+		Project:       "/repo.worktrees/b",
+		Worktree:      &protocol.Worktree{Path: "/repo.worktrees/b"},
+		WorktreeSetup: &protocol.WorktreeSetupStatus{State: protocol.WorktreeSetupFailed, Error: "npm failed"},
+	}
+	m.noteWorktreeSetupStatuses([]*protocol.SessionInfo{s})
+	m.noteWorktreeSetupStatuses([]*protocol.SessionInfo{s}) // deduplicated
+	if len(m.hooksNoted) != 1 {
+		t.Fatalf("hooksNoted len = %d, want 1", len(m.hooksNoted))
+	}
+}

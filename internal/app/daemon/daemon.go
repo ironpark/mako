@@ -66,9 +66,11 @@ type Daemon struct {
 	sandboxSeeds map[string]string
 	// sandboxedWorktrees remembers canonical paths of worktrees that hosted a
 	// sandboxed session even after closeSession removes it from saved, so
-	// removeWorktreeLocal never runs unsandboxed teardown_cmd in them.
-	// Guarded by sessionMu.
-	sandboxedWorktrees map[string]bool
+	// removeWorktreeLocal and session_close_cmd never run unsandboxed hooks in
+	// them. Persisted to sandboxed-worktrees.json. Guarded by sessionMu.
+	sandboxedWorktrees     map[string]bool
+	sandboxedWorktreesPath string
+	worktreeHooks          worktreeHookManager
 
 	sessions      *registry
 	codexMu       sync.Mutex
@@ -351,6 +353,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if err := d.loadSessions(dir); err != nil {
 		return err
 	}
+	d.loadSandboxedWorktrees(dir)
+	d.worktreeHooks.load(dir)
+	d.sweepPendingPromotions(ctx)
 	if err := d.hosts.load(dir, func(id string) bool { _, ok := d.savedEntry(id); return ok }); err != nil {
 		return err
 	}
@@ -380,10 +385,12 @@ func (d *Daemon) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	d.ctx = ctx
-	// The lifecycle hooks running end with ctx, and are waited for.
+	// The lifecycle hooks and worktree hooks running end with ctx, and are
+	// waited for.
 	defer func() {
 		cancel()
 		d.hookRuns.closeAndWait()
+		d.worktreeHooks.closeAndWait()
 	}()
 	d.listenHooks(ctx, run)
 	d.listenLive(ctx, run)
@@ -667,6 +674,8 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		return d.handleAskSideQuestion(ctx, stream, env)
 	case protocol.TypeSwitchSessionAgent:
 		return d.handleSwitchSessionAgent(ctx, stream, env)
+	case protocol.TypePromoteToWorktree:
+		return d.handlePromoteToWorktree(ctx, stream, env)
 	case protocol.TypeListRoutines:
 		return d.handleListRoutines(ctx, stream, env)
 	case protocol.TypeRoutineAction:

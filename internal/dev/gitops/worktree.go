@@ -81,6 +81,10 @@ type NewWorktree struct {
 	// Trusted says whether the repository's setup_cmd may run; nil runs
 	// none.
 	Trusted HookTrust
+	// SetupAsync optionally overrides .mako/worktree.toml's setup_async.
+	// Nil honors the repo config; *false forces synchronous setup_cmd
+	// completion before AddWorktree returns.
+	SetupAsync *bool
 }
 
 // MadeWorktree is the worktree AddWorktree made.
@@ -100,6 +104,9 @@ type MadeWorktree struct {
 	// whose setup_cmd did not run because the user does not trust it as it
 	// reads; "" when none was skipped.
 	SkippedHooks string
+	// PendingSetup is set when setup_cmd was deferred for asynchronous
+	// execution (setup_async = true).
+	PendingSetup *PendingSetup
 }
 
 // AddWorktree makes a worktree on a new branch in the repository dir is
@@ -162,23 +169,32 @@ func AddWorktree(ctx context.Context, dir string, w NewWorktree) (MadeWorktree, 
 	}
 	// The base the setup_cmd is told of is the one the worktree records,
 	// which its teardown_cmd is told of in turn.
-	from := cmp.Or(w.Base, localBranch(ctx, repo, base), Branch(dir))
-	skipped, err := applyWorktreeBootstrap(ctx, repo, path, branch, from, cfg, w.Trusted)
+	from := cmp.Or(w.Base, localBranch(ctx, repo, base), localBranch(ctx, dir, "HEAD"))
+	pending, skipped, err := applyWorktreeBootstrap(ctx, repo, path, branch, from, cfg, w.Trusted, w.SetupAsync)
 	if err != nil {
-		// Roll back the newly created worktree and branch so failed setup
-		// hooks do not leave orphaned broken worktrees behind; on a context
-		// of its own, since ctx ending is often why the setup failed.
-		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
-		defer cancel()
-		_, _ = run(rctx, repo, nil, "worktree", "remove", "--force", "--", path)
-		_, _ = run(rctx, repo, nil, "branch", "-D", "--", branch)
+		rollbackWorktreeLocked(ctx, repo, path, branch)
 		return MadeWorktree{}, err
 	}
-	made := MadeWorktree{Repo: repo, Path: path, Branch: branch, Start: base, Base: from}
+	made := MadeWorktree{Repo: repo, Path: path, Branch: branch, Start: base, Base: from, PendingSetup: pending}
 	if skipped {
 		made.SkippedHooks = filepath.Join(repo, filepath.FromSlash(WorktreeConfigFile))
 	}
 	return made, nil
+}
+
+// rollbackWorktreeLocked removes a freshly created worktree and its branch
+// while the caller already holds lockRepo(repo). It uses an uncanceled
+// bounded timeout so context cancellation during setup does not leave an
+// orphaned broken worktree behind.
+func rollbackWorktreeLocked(ctx context.Context, repo, wtPath, branch string) {
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
+	defer cancel()
+	if wtPath != "" {
+		_, _ = run(rctx, repo, nil, "worktree", "remove", "--force", "--", wtPath)
+	}
+	if branch != "" {
+		_, _ = run(rctx, repo, nil, "branch", "-D", "--", branch)
+	}
 }
 
 // localBranch is the local branch name ref is, or follows on a remote:

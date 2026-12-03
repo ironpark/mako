@@ -26,3 +26,31 @@ func TestSkippedHooksNotice(t *testing.T) {
 		}
 	}
 }
+
+func TestParseWorktreePromoteArgs(t *testing.T) {
+	got, err := parseWorktreePromoteArgs([]string{"sess-1", "-branch", "feat/x", "-base=main", "-keep-main", "-setup-sync"})
+	if err != nil {
+		t.Fatalf("parseWorktreePromoteArgs: %v", err)
+	}
+	if got.sessionID != "sess-1" || got.branch != "feat/x" || got.base != "main" || !got.keepMain || !got.setupSync {
+		t.Fatalf("parsed = %+v", got)
+	}
+
+	got2, err := parseWorktreePromoteArgs([]string{"--branch=feat/y", "--keep-main", "sess-2"})
+	if err != nil {
+		t.Fatalf("parseWorktreePromoteArgs flags before id: %v", err)
+	}
+	if got2.sessionID != "sess-2" || got2.branch != "feat/y" || !got2.keepMain || got2.setupSync {
+		t.Fatalf("parsed2 = %+v", got2)
+	}
+
+	if _, err := parseWorktreePromoteArgs(nil); err == nil {
+		t.Fatal("expected error when session ID missing")
+	}
+	if _, err := parseWorktreePromoteArgs([]string{"sess-1", "-unknown"}); err == nil {
+		t.Fatal("expected error for unknown flag")
+	}
+	if _, err := parseWorktreePromoteArgs([]string{"sess-1", "-branch"}); err == nil {
+		t.Fatal("expected error when -branch missing value")
+	}
+}

@@ -959,6 +959,11 @@ func (d *Daemon) startACPSession(
 		rollbackSession()
 		return nil, fmt.Errorf("save session: %w", err)
 	}
+	if launch.Sandbox != "" {
+		if wtPath := req.GetWorktree().GetPath(); wtPath != "" {
+			d.noteSandboxedWorktreeLocked(wtPath)
+		}
+	}
 	d.setACPBridge(id, bridge)
 	bridge.attach(s)
 	cleanupDone := d.registerSessionCleanup(s)

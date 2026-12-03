@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/pkg/fsutil"
 )
 
 // The workspace sandbox (see internal/sandbox) runs a session's agent,
@@ -351,9 +353,77 @@ func canonicalWorktreePath(p string) string {
 	return filepath.Clean(p)
 }
 
+const sandboxedWorktreesFile = "sandboxed-worktrees.json"
+
+type sandboxedWorktreesDisk struct {
+	Paths []string `json:"paths"`
+}
+
+// loadSandboxedWorktrees restores persisted sandboxed worktree paths from
+// <dir>/sandboxed-worktrees.json and seeds any sandboxed worktrees already in
+// d.saved so daemon restarts never lose the sandbox taint flag for
+// teardown_cmd or session_close_cmd.
+func (d *Daemon) loadSandboxedWorktrees(dir string) {
+	d.sessionMu.Lock()
+	defer d.sessionMu.Unlock()
+	if dir != "" {
+		d.sandboxedWorktreesPath = filepath.Join(dir, sandboxedWorktreesFile)
+	} else {
+		d.sandboxedWorktreesPath = ""
+	}
+	if d.sandboxedWorktrees == nil {
+		d.sandboxedWorktrees = map[string]bool{}
+	}
+	if d.sandboxedWorktreesPath != "" {
+		if data, err := os.ReadFile(d.sandboxedWorktreesPath); err == nil {
+			var f sandboxedWorktreesDisk
+			if json.Unmarshal(data, &f) == nil {
+				for _, p := range f.Paths {
+					if key := canonicalWorktreePath(p); key != "" {
+						d.sandboxedWorktrees[key] = true
+					}
+				}
+			}
+		}
+	}
+	added := false
+	for _, entry := range d.saved {
+		if entry.Sandbox == "" {
+			continue
+		}
+		wt := cmp.Or(entry.Info.GetWorktree().GetPath(), entry.Request.GetWorktree().GetPath())
+		if key := canonicalWorktreePath(wt); key != "" && !d.sandboxedWorktrees[key] {
+			d.sandboxedWorktrees[key] = true
+			added = true
+		}
+	}
+	if added {
+		d.saveSandboxedWorktreesLocked()
+	}
+}
+
+func (d *Daemon) saveSandboxedWorktreesLocked() {
+	if d.sandboxedWorktreesPath == "" {
+		return
+	}
+	paths := make([]string, 0, len(d.sandboxedWorktrees))
+	for p := range d.sandboxedWorktrees {
+		paths = append(paths, p)
+	}
+	slices.Sort(paths)
+	data, err := json.MarshalIndent(sandboxedWorktreesDisk{Paths: paths}, "", "  ")
+	if err != nil {
+		return
+	}
+	if err := fsutil.Write(d.sandboxedWorktreesPath, data); err != nil {
+		d.log.Warn("sandboxed worktrees: failed to persist", "path", d.sandboxedWorktreesPath, "err", err)
+	}
+}
+
 // noteSandboxedWorktreeLocked records that wtPath hosted a sandboxed session
-// so removeWorktreeLocal will not run unsandboxed teardown_cmd in it even
-// after closeSession deletes the saved entry. Caller holds sessionMu.
+// so removeWorktreeLocal and session_close_cmd will not run unsandboxed hooks
+// in it even after closeSession deletes the saved entry or the daemon restarts.
+// Caller holds sessionMu.
 func (d *Daemon) noteSandboxedWorktreeLocked(wtPath string) {
 	key := canonicalWorktreePath(wtPath)
 	if key == "" {
@@ -362,7 +432,11 @@ func (d *Daemon) noteSandboxedWorktreeLocked(wtPath string) {
 	if d.sandboxedWorktrees == nil {
 		d.sandboxedWorktrees = map[string]bool{}
 	}
+	if d.sandboxedWorktrees[key] {
+		return
+	}
 	d.sandboxedWorktrees[key] = true
+	d.saveSandboxedWorktreesLocked()
 }
 
 // forgetSandboxedWorktree removes wtPath and any tracked subdirectories under
@@ -373,17 +447,29 @@ func (d *Daemon) forgetSandboxedWorktree(wtPath string) {
 		return
 	}
 	d.sessionMu.Lock()
+	removed := false
 	for p := range d.sandboxedWorktrees {
 		if p == key || homefs.Within(p, key) {
 			delete(d.sandboxedWorktrees, p)
+			removed = true
 		}
+	}
+	if removed {
+		d.saveSandboxedWorktreesLocked()
 	}
 	d.sessionMu.Unlock()
 }
 
 // worktreeSandboxed reports whether wtPath belongs to (or previously belonged
-// to) any sandboxed session, so unsandboxed teardown_cmd must not run there.
+// to) any sandboxed session, so unsandboxed teardown_cmd or session_close_cmd
+// must not run there.
 func (d *Daemon) worktreeSandboxed(wtPath string) bool {
+	d.sessionMu.Lock()
+	defer d.sessionMu.Unlock()
+	return d.worktreeSandboxedLocked(wtPath)
+}
+
+func (d *Daemon) worktreeSandboxedLocked(wtPath string) bool {
 	key := canonicalWorktreePath(wtPath)
 	if key == "" {
 		return false
@@ -392,8 +478,6 @@ func (d *Daemon) worktreeSandboxed(wtPath string) bool {
 		c := canonicalWorktreePath(p)
 		return c != "" && (c == key || homefs.Within(c, key))
 	}
-	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
 	for p := range d.sandboxedWorktrees {
 		if matches(p) {
 			return true

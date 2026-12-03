@@ -89,6 +89,7 @@ type model struct {
 	IsolateHome         *ggui.StateValue[bool]
 	HandoffBudget       *ggui.StateValue[int]
 	SwitchAgent         *switchAgentState
+	PromoteWorktree     *promoteWorktreeState
 	ProjectDirs         *ggui.StateValue[[]string]
 	SSHHosts            *ggui.StateValue[[]config.SSHHost]
 	SSH                 *sshHostAsk
@@ -394,6 +395,7 @@ func newModel(cfg *config.Config, addr string) *model {
 		IsolateHome:         ggui.State(cfg.IsolateHome),
 		HandoffBudget:       ggui.State(transcript.NormalizeHandoffBudget(cfg.Handoff.BudgetTokens)),
 		SwitchAgent:         newSwitchAgentState(),
+		PromoteWorktree:     newPromoteWorktreeState(),
 		ProjectDirs:         ggui.State(config.NormalizeProjectDirs(cfg.ProjectDirs)).WithEqual(slices.Equal),
 		SSHHosts:            ggui.State(config.NormalizeSSHHosts(cfg.SSHHosts)).WithEqual(equalSSHHosts),
 		SSH:                 newSSHHostAsk(),

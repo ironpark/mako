@@ -195,6 +195,8 @@ type Envelope struct {
 	//	*Envelope_SshHostInstallEvent
 	//	*Envelope_RunTemplate
 	//	*Envelope_TemplateResult
+	//	*Envelope_PromoteToWorktree
+	//	*Envelope_PromoteToWorktreeResult
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1628,6 +1630,24 @@ func (x *Envelope) GetTemplateResult() *TemplateResult {
 	return nil
 }
 
+func (x *Envelope) GetPromoteToWorktree() *PromoteToWorktree {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_PromoteToWorktree); ok {
+			return x.PromoteToWorktree
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetPromoteToWorktreeResult() *PromoteToWorktreeResult {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_PromoteToWorktreeResult); ok {
+			return x.PromoteToWorktreeResult
+		}
+	}
+	return nil
+}
+
 type isEnvelope_Body interface {
 	isEnvelope_Body()
 }
@@ -2275,6 +2295,15 @@ type Envelope_TemplateResult struct {
 	TemplateResult *TemplateResult `protobuf:"bytes,192,opt,name=template_result,json=templateResult,proto3,oneof"`
 }
 
+type Envelope_PromoteToWorktree struct {
+	// Mid-session worktree promotion (revision 64).
+	PromoteToWorktree *PromoteToWorktree `protobuf:"bytes,206,opt,name=promote_to_worktree,json=promoteToWorktree,proto3,oneof"`
+}
+
+type Envelope_PromoteToWorktreeResult struct {
+	PromoteToWorktreeResult *PromoteToWorktreeResult `protobuf:"bytes,207,opt,name=promote_to_worktree_result,json=promoteToWorktreeResult,proto3,oneof"`
+}
+
 func (*Envelope_Hello) isEnvelope_Body() {}
 
 func (*Envelope_Welcome) isEnvelope_Body() {}
@@ -2581,6 +2610,10 @@ func (*Envelope_RunTemplate) isEnvelope_Body() {}
 
 func (*Envelope_TemplateResult) isEnvelope_Body() {}
 
+func (*Envelope_PromoteToWorktree) isEnvelope_Body() {}
+
+func (*Envelope_PromoteToWorktreeResult) isEnvelope_Body() {}
+
 // Error reports a failed request, in place of its reply.
 type Error struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -2650,7 +2683,7 @@ var File_mako_v2_envelope_proto protoreflect.FileDescriptor
 
 const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\n" +
-	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\"\xabG\n" +
+	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\"\xdcH\n" +
 	"\bEnvelope\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\twithin_ms\x18\x02 \x01(\rR\bwithinMs\x12&\n" +
@@ -2832,7 +2865,9 @@ const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\x10install_ssh_host\x18\xbd\x01 \x01(\v2\x17.mako.v2.InstallSSHHostH\x00R\x0einstallSshHost\x12T\n" +
 	"\x16ssh_host_install_event\x18\xbe\x01 \x01(\v2\x1c.mako.v2.SSHHostInstallEventH\x00R\x13sshHostInstallEvent\x12:\n" +
 	"\frun_template\x18\xbf\x01 \x01(\v2\x14.mako.v2.RunTemplateH\x00R\vrunTemplate\x12C\n" +
-	"\x0ftemplate_result\x18\xc0\x01 \x01(\v2\x17.mako.v2.TemplateResultH\x00R\x0etemplateResultB\x06\n" +
+	"\x0ftemplate_result\x18\xc0\x01 \x01(\v2\x17.mako.v2.TemplateResultH\x00R\x0etemplateResult\x12M\n" +
+	"\x13promote_to_worktree\x18\xce\x01 \x01(\v2\x1a.mako.v2.PromoteToWorktreeH\x00R\x11promoteToWorktree\x12`\n" +
+	"\x1apromote_to_worktree_result\x18\xcf\x01 \x01(\v2 .mako.v2.PromoteToWorktreeResultH\x00R\x17promoteToWorktreeResultB\x06\n" +
 	"\x04bodyJ\x04\b\x16\x10\x17R\x06gossip\"I\n" +
 	"\x05Error\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
@@ -3007,6 +3042,8 @@ var file_mako_v2_envelope_proto_goTypes = []any{
 	(*SSHHostInstallEvent)(nil),      // 151: mako.v2.SSHHostInstallEvent
 	(*RunTemplate)(nil),              // 152: mako.v2.RunTemplate
 	(*TemplateResult)(nil),           // 153: mako.v2.TemplateResult
+	(*PromoteToWorktree)(nil),        // 154: mako.v2.PromoteToWorktree
+	(*PromoteToWorktreeResult)(nil),  // 155: mako.v2.PromoteToWorktreeResult
 }
 var file_mako_v2_envelope_proto_depIdxs = []int32{
 	2,   // 0: mako.v2.Envelope.hello:type_name -> mako.v2.Hello
@@ -3162,11 +3199,13 @@ var file_mako_v2_envelope_proto_depIdxs = []int32{
 	151, // 150: mako.v2.Envelope.ssh_host_install_event:type_name -> mako.v2.SSHHostInstallEvent
 	152, // 151: mako.v2.Envelope.run_template:type_name -> mako.v2.RunTemplate
 	153, // 152: mako.v2.Envelope.template_result:type_name -> mako.v2.TemplateResult
-	153, // [153:153] is the sub-list for method output_type
-	153, // [153:153] is the sub-list for method input_type
-	153, // [153:153] is the sub-list for extension type_name
-	153, // [153:153] is the sub-list for extension extendee
-	0,   // [0:153] is the sub-list for field type_name
+	154, // 153: mako.v2.Envelope.promote_to_worktree:type_name -> mako.v2.PromoteToWorktree
+	155, // 154: mako.v2.Envelope.promote_to_worktree_result:type_name -> mako.v2.PromoteToWorktreeResult
+	155, // [155:155] is the sub-list for method output_type
+	155, // [155:155] is the sub-list for method input_type
+	155, // [155:155] is the sub-list for extension type_name
+	155, // [155:155] is the sub-list for extension extendee
+	0,   // [0:155] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_envelope_proto_init() }
@@ -3344,6 +3383,8 @@ func file_mako_v2_envelope_proto_init() {
 		(*Envelope_SshHostInstallEvent)(nil),
 		(*Envelope_RunTemplate)(nil),
 		(*Envelope_TemplateResult)(nil),
+		(*Envelope_PromoteToWorktree)(nil),
+		(*Envelope_PromoteToWorktreeResult)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

@@ -30,7 +30,13 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = 63
+const Revision = 64
+
+// RevisionWorktreeLifecycle adds mid-session worktree promotion
+// (PromoteToWorktree / PromoteToWorktreeResult, Envelope 206-207),
+// asynchronous worktree setup status (SessionInfo.worktree_setup, field 46),
+// and tri-state Worktree.setup_async (field 8).
+const RevisionWorktreeLifecycle = 64
 
 // RevisionDaemonTools adds Node.p2p_error (IVNP startup failure reporting),
 // ListMCPExtensionConfigs (Envelope 185-186), TestSSHHost / InstallSSHHost
@@ -676,4 +682,23 @@ const (
 	// suggestion (e.g. Claude Code's post-turn prompt suggestion) in
 	// LiveBlock.Text for the Chat composer to show as dimmed ghost text.
 	LiveKindSuggestion = "suggestion"
+)
+
+// WorktreeSetupStatus.State values (revision 64).
+const (
+	WorktreeSetupQueued      = "queued"
+	WorktreeSetupRunning     = "running"
+	WorktreeSetupDone        = "done"
+	WorktreeSetupFailed      = "failed"
+	WorktreeSetupCanceled    = "canceled"
+	WorktreeSetupInterrupted = "interrupted"
+	WorktreeSetupSkipped     = "skipped"
+)
+
+// PromoteToWorktreeResult.Mode values (revision 64).
+const (
+	PromoteModeNative  = "native"
+	PromoteModeHandoff = "handoff"
+	PromoteModeFresh   = "fresh"
+	PromoteModeStopped = "stopped"
 )

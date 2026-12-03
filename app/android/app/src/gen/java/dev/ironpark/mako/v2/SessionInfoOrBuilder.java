@@ -679,4 +679,27 @@ public interface SessionInfoOrBuilder extends
    * @return The fastMode.
    */
   boolean getFastMode();
+
+  /**
+   * <pre>
+   * worktree_setup reports the status of an asynchronous worktree setup_cmd
+   * hook for this session's worktree; unset when synchronous or none ran
+   * (revision 64).
+   * </pre>
+   *
+   * <code>.mako.v2.WorktreeSetupStatus worktree_setup = 46 [json_name = "worktreeSetup"];</code>
+   * @return Whether the worktreeSetup field is set.
+   */
+  boolean hasWorktreeSetup();
+  /**
+   * <pre>
+   * worktree_setup reports the status of an asynchronous worktree setup_cmd
+   * hook for this session's worktree; unset when synchronous or none ran
+   * (revision 64).
+   * </pre>
+   *
+   * <code>.mako.v2.WorktreeSetupStatus worktree_setup = 46 [json_name = "worktreeSetup"];</code>
+   * @return The worktreeSetup.
+   */
+  dev.ironpark.mako.v2.WorktreeSetupStatus getWorktreeSetup();
 }

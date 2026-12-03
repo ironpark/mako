@@ -26,6 +26,7 @@ public  final class Worktree extends
     start_ = "";
     skippedHooks_ = "";
   }
+  private int bitField0_;
   public static final int REPO_FIELD_NUMBER = 1;
   private java.lang.String repo_;
   /**
@@ -441,6 +442,64 @@ public  final class Worktree extends
     checkByteStringIsUtf8(value);
     skippedHooks_ = value.toStringUtf8();
 
+  }
+
+  public static final int SETUP_ASYNC_FIELD_NUMBER = 8;
+  private boolean setupAsync_;
+  /**
+   * <pre>
+   * setup_async optionally overrides .mako/worktree.toml's setup_async
+   * for automation and scripted launches (e.g. false forces synchronous
+   * setup_cmd completion before returning). Revision 64.
+   * </pre>
+   *
+   * <code>optional bool setup_async = 8 [json_name = "setupAsync"];</code>
+   * @return Whether the setupAsync field is set.
+   */
+  @java.lang.Override
+  public boolean hasSetupAsync() {
+    return ((bitField0_ & 0x00000001) != 0);
+  }
+  /**
+   * <pre>
+   * setup_async optionally overrides .mako/worktree.toml's setup_async
+   * for automation and scripted launches (e.g. false forces synchronous
+   * setup_cmd completion before returning). Revision 64.
+   * </pre>
+   *
+   * <code>optional bool setup_async = 8 [json_name = "setupAsync"];</code>
+   * @return The setupAsync.
+   */
+  @java.lang.Override
+  public boolean getSetupAsync() {
+    return setupAsync_;
+  }
+  /**
+   * <pre>
+   * setup_async optionally overrides .mako/worktree.toml's setup_async
+   * for automation and scripted launches (e.g. false forces synchronous
+   * setup_cmd completion before returning). Revision 64.
+   * </pre>
+   *
+   * <code>optional bool setup_async = 8 [json_name = "setupAsync"];</code>
+   * @param value The setupAsync to set.
+   */
+  private void setSetupAsync(boolean value) {
+    bitField0_ |= 0x00000001;
+    setupAsync_ = value;
+  }
+  /**
+   * <pre>
+   * setup_async optionally overrides .mako/worktree.toml's setup_async
+   * for automation and scripted launches (e.g. false forces synchronous
+   * setup_cmd completion before returning). Revision 64.
+   * </pre>
+   *
+   * <code>optional bool setup_async = 8 [json_name = "setupAsync"];</code>
+   */
+  private void clearSetupAsync() {
+    bitField0_ = (bitField0_ & ~0x00000001);
+    setupAsync_ = false;
   }
 
   public static dev.ironpark.mako.v2.Worktree parseFrom(
@@ -973,6 +1032,66 @@ public  final class Worktree extends
       return this;
     }
 
+    /**
+     * <pre>
+     * setup_async optionally overrides .mako/worktree.toml's setup_async
+     * for automation and scripted launches (e.g. false forces synchronous
+     * setup_cmd completion before returning). Revision 64.
+     * </pre>
+     *
+     * <code>optional bool setup_async = 8 [json_name = "setupAsync"];</code>
+     * @return Whether the setupAsync field is set.
+     */
+    @java.lang.Override
+    public boolean hasSetupAsync() {
+      return instance.hasSetupAsync();
+    }
+    /**
+     * <pre>
+     * setup_async optionally overrides .mako/worktree.toml's setup_async
+     * for automation and scripted launches (e.g. false forces synchronous
+     * setup_cmd completion before returning). Revision 64.
+     * </pre>
+     *
+     * <code>optional bool setup_async = 8 [json_name = "setupAsync"];</code>
+     * @return The setupAsync.
+     */
+    @java.lang.Override
+    public boolean getSetupAsync() {
+      return instance.getSetupAsync();
+    }
+    /**
+     * <pre>
+     * setup_async optionally overrides .mako/worktree.toml's setup_async
+     * for automation and scripted launches (e.g. false forces synchronous
+     * setup_cmd completion before returning). Revision 64.
+     * </pre>
+     *
+     * <code>optional bool setup_async = 8 [json_name = "setupAsync"];</code>
+     * @param value The setupAsync to set.
+     * @return This builder for chaining.
+     */
+    public Builder setSetupAsync(boolean value) {
+      copyOnWrite();
+      instance.setSetupAsync(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * setup_async optionally overrides .mako/worktree.toml's setup_async
+     * for automation and scripted launches (e.g. false forces synchronous
+     * setup_cmd completion before returning). Revision 64.
+     * </pre>
+     *
+     * <code>optional bool setup_async = 8 [json_name = "setupAsync"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearSetupAsync() {
+      copyOnWrite();
+      instance.clearSetupAsync();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Worktree)
   }
   @java.lang.Override
@@ -989,16 +1108,18 @@ public  final class Worktree extends
       }
       case BUILD_MESSAGE_INFO: {
           java.lang.Object[] objects = new java.lang.Object[] {
+            "bitField0_",
             "repo_",
             "path_",
             "branch_",
             "base_",
             "start_",
             "skippedHooks_",
+            "setupAsync_",
           };
           java.lang.String info =
-              "\u0000\u0006\u0000\u0000\u0001\u0006\u0006\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u0208\u0004\u0208\u0005\u0208\u0006\u0208";
+              "\u0000\u0007\u0000\u0001\u0001\b\u0007\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u0208\u0004\u0208\u0005\u0208\u0006\u0208\b\u1007\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

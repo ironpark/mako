@@ -46,6 +46,7 @@ func TestEveryTypeHasABody(t *testing.T) {
 		TypeTestSSHHost, TypeSSHHostTestResult,
 		TypeInstallSSHHost, TypeSSHHostInstallEvent,
 		TypeRunTemplate, TypeTemplateResult,
+		TypePromoteToWorktree, TypePromoteToWorktreeResult,
 	}
 	for _, typ := range types {
 		if _, ok := bodyFields[typ]; !ok {

@@ -50,25 +50,45 @@ type savedSession struct {
 	// starts are in its sandbox too.
 	Sandbox string
 	// Segments records prior conversation segments before mid-session agent
-	// switches so Chat history and MCP on-demand turn lookup stay continuous.
+	// switches or worktree promotions so Chat history and MCP on-demand turn
+	// lookup stay continuous.
 	Segments []transcriptSegment
+	// PendingHandoff is a handoff/promotion notice queued for a stopped
+	// session that was promoted eagerly while stopped; delivered and cleared
+	// the next time the session starts.
+	PendingHandoff string
+	// PendingPromotion records an in-flight mid-session worktree promotion so
+	// a daemon crash mid-promotion can be swept cleanly on the next startup.
+	PendingPromotion *pendingPromotion
+}
+
+// pendingPromotion tracks an in-progress mid-session worktree promotion across
+// daemon restarts.
+type pendingPromotion struct {
+	Repo         string `json:"repo"`
+	WorktreePath string `json:"worktree_path"`
+	Branch       string `json:"branch"`
+	SnapshotRef  string `json:"snapshot_ref,omitempty"`
+	Phase        string `json:"phase"` // "prepared", "persisted"
 }
 
 // savedJSON is a savedSession as sessions.json has it. The messages are in
 // protojson with their proto names, as encoding/json wrote them before:
 // times are RFC 3339 either way.
 type savedJSON struct {
-	Info           json.RawMessage     `json:"info"`
-	Request        json.RawMessage     `json:"request"`
-	TranscriptPath string              `json:"transcript_path,omitempty"`
-	ACPSessionID   string              `json:"acp_session_id,omitempty"`
-	ParentID       string              `json:"parent_session,omitempty"`
-	ParentNodeID   string              `json:"parent_node,omitempty"`
-	PluginID       string              `json:"plugin_id,omitempty"`
-	PinnedRepo     *string             `json:"pinned_repo,omitempty"`
-	PinnedRemote   *string             `json:"pinned_remote,omitempty"`
-	Sandbox        string              `json:"sandbox,omitempty"`
-	Segments       []transcriptSegment `json:"segments,omitempty"`
+	Info             json.RawMessage     `json:"info"`
+	Request          json.RawMessage     `json:"request"`
+	TranscriptPath   string              `json:"transcript_path,omitempty"`
+	ACPSessionID     string              `json:"acp_session_id,omitempty"`
+	ParentID         string              `json:"parent_session,omitempty"`
+	ParentNodeID     string              `json:"parent_node,omitempty"`
+	PluginID         string              `json:"plugin_id,omitempty"`
+	PinnedRepo       *string             `json:"pinned_repo,omitempty"`
+	PinnedRemote     *string             `json:"pinned_remote,omitempty"`
+	Sandbox          string              `json:"sandbox,omitempty"`
+	Segments         []transcriptSegment `json:"segments,omitempty"`
+	PendingHandoff   string              `json:"pending_handoff,omitempty"`
+	PendingPromotion *pendingPromotion   `json:"pending_promotion,omitempty"`
 }
 
 var (
@@ -90,6 +110,7 @@ func (e savedSession) MarshalJSON() ([]byte, error) {
 		ParentID: e.ParentID, ParentNodeID: e.ParentNodeID, PluginID: e.PluginID,
 		PinnedRepo: e.PinnedRepo, PinnedRemote: e.PinnedRemote,
 		Sandbox: e.Sandbox, Segments: e.Segments,
+		PendingHandoff: e.PendingHandoff, PendingPromotion: e.PendingPromotion,
 	})
 }
 
@@ -107,6 +128,8 @@ func (e *savedSession) UnmarshalJSON(data []byte) error {
 	e.PinnedRemote = raw.PinnedRemote
 	e.Sandbox = raw.Sandbox
 	e.Segments = raw.Segments
+	e.PendingHandoff = raw.PendingHandoff
+	e.PendingPromotion = raw.PendingPromotion
 	if len(raw.Info) > 0 {
 		if err := savedUnmarshal.Unmarshal(raw.Info, e.Info); err != nil {
 			return fmt.Errorf("info: %w", err)
@@ -264,6 +287,9 @@ func (d *Daemon) withHead(info *protocol.SessionInfo) *protocol.SessionInfo {
 	}
 	h := d.heads.of(info.GetProject())
 	info.Branch, info.Repo, info.Owner, info.Remote, info.GitStamp = h.branch, h.repo, h.owner, h.remote, h.stamp
+	if wtPath := info.GetWorktree().GetPath(); wtPath != "" {
+		info.WorktreeSetup = d.worktreeHooks.status(wtPath)
+	}
 	return info
 }
 
@@ -302,6 +328,14 @@ func (h *heads) of(project string) projectHead {
 	h.known[project] = p
 	h.mu.Unlock()
 	return p
+}
+
+func (h *heads) invalidate(projects ...string) {
+	h.mu.Lock()
+	for _, p := range projects {
+		delete(h.known, p)
+	}
+	h.mu.Unlock()
 }
 
 func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*session.Session, error) {
@@ -562,6 +596,7 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	// fails before the session starts, roll back the freshly created
 	// worktree so failed launches (e.g. timed-out routines) do not leak.
 	var createdWorktree *protocol.Worktree
+	var pendingSetup *gitops.PendingSetup
 	startedOK := false
 	if w := req.GetWorktree(); w != nil && w.GetPath() == "" {
 		wtCtx, cancel := context.WithTimeout(ctx, gitops.WorktreeTimeout)
@@ -569,7 +604,17 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 		// repository's base_ref, or the project's HEAD. The repository's
 		// setup_cmd runs only while the user trusts its file as it reads;
 		// the worktree says it was skipped otherwise.
-		made, err := gitops.AddWorktree(wtCtx, project, gitops.NewWorktree{Branch: w.GetBranch(), Start: cmp.Or(w.GetStart(), w.GetBase()), Base: w.GetBase(), Trusted: d.repoTrust.Trusted})
+		var trusted gitops.HookTrust
+		if d.repoTrust != nil {
+			trusted = d.repoTrust.Trusted
+		}
+		made, err := gitops.AddWorktree(wtCtx, project, gitops.NewWorktree{
+			Branch:     w.GetBranch(),
+			Start:      cmp.Or(w.GetStart(), w.GetBase()),
+			Base:       w.GetBase(),
+			Trusted:    trusted,
+			SetupAsync: w.SetupAsync,
+		})
 		cancel()
 		if err != nil {
 			return nil, err
@@ -580,19 +625,24 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 			w.Start = made.Start // as origin/main, of base main
 		}
 		req.Project = w.GetPath()
+		pendingSetup = made.PendingSetup
 		createdWorktree = proto.CloneOf(w)
 		defer func() {
 			if !startedOK && createdWorktree != nil {
-				// Its teardown_cmd undoes what its setup_cmd did; never run
-				// unsandboxed teardown_cmd for a sandboxed session.
+				// Cancel any queued/running async hooks first, then roll back
+				// the worktree; never run unsandboxed teardown_cmd for a
+				// sandboxed session.
 				rmCtx, rmCancel := context.WithTimeout(context.Background(), gitops.RemoveWorktreeTimeout)
 				defer rmCancel()
+				_ = d.worktreeHooks.cancelAndWait(rmCtx, createdWorktree.GetPath())
 				var trusted gitops.HookTrust
-				if launch.Sandbox == "" {
+				if launch.Sandbox == "" && d.repoTrust != nil {
 					trusted = d.repoTrust.Trusted
 				}
 				if _, rmErr := gitops.RemoveWorktree(rmCtx, createdWorktree, gitops.RemoveWorktreeOptions{Trusted: trusted}); rmErr != nil {
 					d.log.Warn("failed to roll back worktree after session start error", "path", createdWorktree.GetPath(), "err", rmErr)
+				} else {
+					d.worktreeHooks.forgetStatus(createdWorktree.GetPath())
 				}
 			}
 		}()
@@ -687,6 +737,12 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 			return nil, err
 		}
 		startedOK = true
+		if pendingSetup != nil {
+			d.worktreeHooks.startSetup(d, *pendingSetup)
+		}
+		if previous.PendingHandoff != "" {
+			d.deliverSessionNotice(s, previous.PendingHandoff)
+		}
 		return s, nil
 	}
 
@@ -816,6 +872,11 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 		cleanup()
 		return nil, fmt.Errorf("save session: %w", err)
 	}
+	if launch.Sandbox != "" {
+		if wtPath := req.GetWorktree().GetPath(); wtPath != "" {
+			d.noteSandboxedWorktreeLocked(wtPath)
+		}
+	}
 	d.sessions.add(s)
 	d.seedDynamicModels(s)
 	if codexBridge != nil {
@@ -836,6 +897,12 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	}
 	d.log.Info("session started", "id", id, "agent", req.GetAgent(), "project", req.GetProject())
 	startedOK = true
+	if pendingSetup != nil {
+		d.worktreeHooks.startSetup(d, *pendingSetup)
+	}
+	if previous.PendingHandoff != "" {
+		d.deliverSessionNotice(s, previous.PendingHandoff)
+	}
 	if startsSession(ctx, existed) && launch.Sandbox == "" {
 		d.sessionStartHooks(s)
 	}
@@ -1035,21 +1102,30 @@ func (d *Daemon) closeSession(id string) error {
 		return err
 	}
 	root := entry.Info.GetProject()
-	wtRepo := entry.Info.GetWorktree().GetRepo()
-	wtPath := cmp.Or(entry.Info.GetWorktree().GetPath(), entry.Request.GetWorktree().GetPath())
+	closeWT := proto.CloneOf(entry.Info.GetWorktree())
+	if closeWT == nil || closeWT.GetPath() == "" {
+		closeWT = proto.CloneOf(entry.Request.GetWorktree())
+	}
+	wtRepo := closeWT.GetRepo()
+	wtPath := closeWT.GetPath()
 	if live {
 		info := s.Info()
 		root = info.GetProject()
-		if r := info.GetWorktree().GetRepo(); r != "" {
-			wtRepo = r
-		}
-		if p := info.GetWorktree().GetPath(); p != "" {
-			wtPath = p
+		if w := info.GetWorktree(); w != nil && w.GetPath() != "" {
+			closeWT = proto.CloneOf(w)
+			wtRepo = w.GetRepo()
+			wtPath = w.GetPath()
 		}
 		d.sessions.remove(id)
 	}
 	if entry.Sandbox != "" {
 		d.noteSandboxedWorktreeLocked(cmp.Or(wtPath, root))
+	}
+	runSessionClose := false
+	if closeWT != nil && closeWT.GetPath() != "" && closeWT.GetRepo() != "" {
+		if !d.hasSessionInWorktreeLocked(closeWT.GetPath()) && !d.worktreeSandboxedLocked(closeWT.GetPath()) {
+			runSessionClose = true
+		}
 	}
 	d.sessionMu.Unlock()
 	if entry.Sandbox != "" && d.plugins != nil {
@@ -1071,6 +1147,9 @@ func (d *Daemon) closeSession(id string) error {
 	d.forgetHost(id)
 	if err := d.projectAgents.messages.remove(id); err != nil {
 		d.log.Warn("agent inbox could not be removed", "session", id, "err", err)
+	}
+	if runSessionClose {
+		d.worktreeHooks.startSessionClose(d, closeWT, id)
 	}
 	return nil
 }

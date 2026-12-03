@@ -610,6 +610,9 @@ func agentMeta(s *protocol.SessionInfo, tag agentTag) ggui.Widget {
 			widget.Box(widget.Text(s.GetBranch()).Size(12).Color(skin.ExtraMuted).NoWrap().Ellipsis()).MaxWidth(110),
 		).Gap(3).Align(widget.AlignCenter))
 	}
+	if chip := worktreeSetupChip(s); chip != nil {
+		line = append(line, chip)
+	}
 	if badge := tasksBadge(s); badge != nil {
 		line = append(line, badge)
 	}

@@ -135,4 +135,27 @@ public interface WorktreeOrBuilder extends
    */
   com.google.protobuf.ByteString
       getSkippedHooksBytes();
+
+  /**
+   * <pre>
+   * setup_async optionally overrides .mako/worktree.toml's setup_async
+   * for automation and scripted launches (e.g. false forces synchronous
+   * setup_cmd completion before returning). Revision 64.
+   * </pre>
+   *
+   * <code>optional bool setup_async = 8 [json_name = "setupAsync"];</code>
+   * @return Whether the setupAsync field is set.
+   */
+  boolean hasSetupAsync();
+  /**
+   * <pre>
+   * setup_async optionally overrides .mako/worktree.toml's setup_async
+   * for automation and scripted launches (e.g. false forces synchronous
+   * setup_cmd completion before returning). Revision 64.
+   * </pre>
+   *
+   * <code>optional bool setup_async = 8 [json_name = "setupAsync"];</code>
+   * @return The setupAsync.
+   */
+  boolean getSetupAsync();
 }

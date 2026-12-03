@@ -68,6 +68,7 @@ func window(m *model) ggui.Widget {
 		folderPickerDialog(m),
 		renameDialog(m),
 		switchAgentDialog(m),
+		promoteWorktreeDialog(m),
 		goalDialog(m),
 		projectDialogs(m),
 		fileDialogs(m),
@@ -407,6 +408,9 @@ func workspaceHeader(m *model) ggui.Widget {
 			widget.Text(projectName(s.GetProject())).Size(13.5).Weight(ggui.WeightMedium).NoWrap(),
 			whereCrumb(host, path),
 		}
+		if chip := worktreeSetupChip(s); chip != nil {
+			row = append(row, chip)
+		}
 		if tasks := tasksMenu(m, s); tasks != nil {
 			row = append(row, tasks)
 		}
@@ -420,6 +424,9 @@ func workspaceHeader(m *model) ggui.Widget {
 		)
 		if ok, _ := m.canSwitchAgent(id); ok {
 			menuEntries = append(menuEntries, ui.MenuItem(T("Switch agent…"), func() { m.askSwitchAgent(id, "") }))
+		}
+		if ok, _ := m.canPromoteToWorktree(id); ok {
+			menuEntries = append(menuEntries, ui.MenuItem(T("Move to worktree…"), func() { m.askPromoteWorktree(id) }))
 		}
 		menuEntries = append(menuEntries,
 			ui.MenuItem(T("Detach tab"), func() { m.closeTab(id) }),
