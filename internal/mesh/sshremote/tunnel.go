@@ -20,11 +20,15 @@ import (
 	"github.com/ironpark/mako/internal/wire/transport"
 )
 
-// DaemonTunnel maintains an OpenSSH Unix-socket tunnel (`ssh -N -L`) to a
-// remote makod daemon running on an SSH host.
+// DaemonTunnel maintains an OpenSSH forwarded tunnel (`ssh -N -L`) to a
+// remote makod daemon running on an SSH host. On Unix it forwards to a local
+// Unix domain socket (LocalNet == "unix"); on Windows it forwards to a local
+// 127.0.0.1 ephemeral TCP port (LocalNet == "tcp") because Win32-OpenSSH does
+// not support local Unix-socket path specs containing drive letters.
 type DaemonTunnel struct {
 	Host       config.SSHHost
-	LocalSock  string
+	LocalNet   string // "unix" (default when empty) or "tcp"
+	LocalSock  string // local Unix socket path or "127.0.0.1:<port>"
 	RemoteSock string
 	RemoteNode *protocol.Node
 
@@ -110,12 +114,13 @@ sys.exit(1)
 }
 
 // StartDaemonTunnel ensures makod is running on the remote host, starts an SSH
-// local Unix-socket forwarder to it, and verifies the forwarded daemon responds
-// to a mako protocol Hello/Welcome handshake.
+// local forwarder to it, and verifies the forwarded daemon responds to a mako
+// protocol Hello/Welcome handshake.
 func StartDaemonTunnel(ctx context.Context, h config.SSHHost, makodPath, controlPath, localSock string, hello *protocol.Hello) (*DaemonTunnel, error) {
-	if runtime.GOOS == "windows" {
-		return nil, errors.New("SSH Unix-socket daemon tunnel is not supported on Windows; use direct SSH mode")
-	}
+	return startDaemonTunnel(ctx, h, makodPath, controlPath, localSock, hello, runtime.GOOS == "windows")
+}
+
+func startDaemonTunnel(ctx context.Context, h config.SSHHost, makodPath, controlPath, localSock string, hello *protocol.Hello, useTCP bool) (*DaemonTunnel, error) {
 	if makodPath == "" {
 		return nil, errors.New("remote makod binary not found")
 	}
@@ -143,8 +148,20 @@ func StartDaemonTunnel(ctx context.Context, h config.SSHHost, makodPath, control
 		return nil, errors.New("remote makod did not report its socket path")
 	}
 
-	// Step 2: Start `ssh -N -L localSock:remoteSock`.
-	_ = os.Remove(localSock)
+	// Step 2: Start `ssh -N -L <local>:<remoteSock>`.
+	localNet := "unix"
+	localAddr := localSock
+	if useTCP {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return nil, fmt.Errorf("allocate local tunnel port: %w", err)
+		}
+		localAddr = ln.Addr().String()
+		_ = ln.Close()
+		localNet = "tcp"
+	} else {
+		_ = os.Remove(localAddr)
+	}
 	fwdArgs, err := BaseArgs(h, Options{NoControlMaster: true})
 	if err != nil {
 		return nil, err
@@ -153,7 +170,7 @@ func StartDaemonTunnel(ctx context.Context, h config.SSHHost, makodPath, control
 	fullArgs := append([]string{
 		"-N",
 		"-o", "ExitOnForwardFailure=yes",
-		"-L", localSock + ":" + remoteSock,
+		"-L", localAddr + ":" + remoteSock,
 	}, fwdArgs...)
 
 	tctx, cancel := context.WithCancel(context.Background())
@@ -167,7 +184,8 @@ func StartDaemonTunnel(ctx context.Context, h config.SSHHost, makodPath, control
 
 	tun := &DaemonTunnel{
 		Host:       h,
-		LocalSock:  localSock,
+		LocalNet:   localNet,
+		LocalSock:  localAddr,
 		RemoteSock: remoteSock,
 		cmd:        cmd,
 		cancel:     cancel,
@@ -178,11 +196,14 @@ func StartDaemonTunnel(ctx context.Context, h config.SSHHost, makodPath, control
 		tun.mu.Lock()
 		tun.err = err
 		tun.mu.Unlock()
-		_ = os.Remove(localSock)
+		if localNet == "unix" {
+			_ = os.Remove(localAddr)
+		}
 		close(tun.done)
 	}()
 
-	// Step 3: Wait for localSock to become dialable and complete mako Hello/Welcome.
+	// Step 3: Wait for the forwarded endpoint to become dialable and complete
+	// the mako Hello/Welcome handshake.
 	deadline := time.Now().Add(10 * time.Second)
 	if dl, ok := ctx.Deadline(); ok && dl.Before(deadline) {
 		deadline = dl
@@ -200,9 +221,14 @@ func StartDaemonTunnel(ctx context.Context, h config.SSHHost, makodPath, control
 			return nil, ctx.Err()
 		default:
 		}
-		if _, err := os.Stat(localSock); err == nil {
+		ready := true
+		if localNet == "unix" {
+			_, err := os.Stat(localAddr)
+			ready = err == nil
+		}
+		if ready {
 			dialCtx, dialCancel := context.WithTimeout(ctx, 3*time.Second)
-			s, node, err := transport.Dial(dialCtx, localSock, hello)
+			s, node, err := dialGreeted(dialCtx, localNet, localAddr, hello)
 			dialCancel()
 			if err == nil {
 				_ = s.Close()
@@ -220,10 +246,36 @@ func StartDaemonTunnel(ctx context.Context, h config.SSHHost, makodPath, control
 	return nil, errors.New("timed out waiting for ssh tunnel socket")
 }
 
-// Dial opens a raw Unix-socket stream to the forwarded remote makod.
-func (t *DaemonTunnel) Dial(ctx context.Context) (*transport.Stream, error) {
+func dialGreeted(ctx context.Context, network, addr string, hello *protocol.Hello) (*transport.Stream, *protocol.Node, error) {
+	if network == "" || network == "unix" {
+		return transport.Dial(ctx, addr, hello)
+	}
 	var d net.Dialer
-	conn, err := d.DialContext(ctx, "unix", t.LocalSock)
+	conn, err := d.DialContext(ctx, network, addr)
+	if err != nil {
+		return nil, nil, fmt.Errorf("dial %s: %w", addr, err)
+	}
+	s := transport.NewStream(conn)
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	node, err := transport.Greet(s, hello)
+	_ = conn.SetDeadline(time.Time{})
+	if err != nil {
+		_ = conn.Close()
+		return nil, nil, err
+	}
+	return s, node, nil
+}
+
+// Dial opens a raw stream to the forwarded remote makod.
+func (t *DaemonTunnel) Dial(ctx context.Context) (*transport.Stream, error) {
+	network := t.LocalNet
+	if network == "" {
+		network = "unix"
+	}
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, network, t.LocalSock)
 	if err != nil {
 		return nil, err
 	}
@@ -240,14 +292,17 @@ func (t *DaemonTunnel) Err() error {
 	return t.err
 }
 
-// Close terminates the SSH tunnel process and removes the local Unix socket.
+// Close terminates the SSH tunnel process and removes the local Unix socket
+// when Unix-socket forwarding is used.
 func (t *DaemonTunnel) Close() error {
 	t.cancel()
 	select {
 	case <-t.done:
 	case <-time.After(2 * time.Second):
 	}
-	_ = os.Remove(t.LocalSock)
+	if t.LocalNet == "" || t.LocalNet == "unix" {
+		_ = os.Remove(t.LocalSock)
+	}
 	return nil
 }
 

@@ -2,6 +2,8 @@ package sshremote
 
 import (
 	"context"
+	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +15,8 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
 )
 
 func TestParseSSHConfigAndInclude(t *testing.T) {
@@ -596,5 +600,170 @@ func TestEnsureRemoteMakodReportsDaemonThatExits(t *testing.T) {
 	}
 	if took := time.Since(start); took > 8*time.Second {
 		t.Fatalf("a makod that exited was waited for %v", took)
+	}
+}
+
+// TestFakeSSHTCPTunnelHelper is an in-process helper binary used by
+// TestStartDaemonTunnelTCPForwarding to emulate OpenSSH's
+// `ssh -N -L 127.0.0.1:<port>:<remoteUnixSock>` without external tools.
+func TestFakeSSHTCPTunnelHelper(t *testing.T) {
+	if os.Getenv("MAKO_FAKE_SSH_TCP_HELPER") != "1" {
+		return
+	}
+	args := os.Args
+	idx := slices.Index(args, "--")
+	if idx < 0 {
+		os.Exit(2)
+	}
+	sshArgs := args[idx+1:]
+	remoteSock := os.Getenv("MAKO_FAKE_REMOTE_SOCK")
+
+	if len(sshArgs) > 0 && sshArgs[0] == "-N" {
+		var spec string
+		for i := 0; i < len(sshArgs)-1; i++ {
+			if sshArgs[i] == "-L" {
+				spec = sshArgs[i+1]
+				break
+			}
+		}
+		// Expect "127.0.0.1:<port>:<remoteSock>" where remoteSock starts with "/".
+		slash := strings.IndexByte(spec, '/')
+		if slash <= 1 || spec[slash-1] != ':' {
+			os.Exit(3)
+		}
+		localAddr := spec[:slash-1]
+		targetSock := spec[slash:]
+		if !strings.HasPrefix(localAddr, "127.0.0.1:") || targetSock != remoteSock {
+			os.Exit(4)
+		}
+		ln, err := net.Listen("tcp", localAddr)
+		if err != nil {
+			os.Exit(5)
+		}
+		defer ln.Close()
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				os.Exit(0)
+			}
+			go func(in net.Conn) {
+				defer in.Close()
+				out, err := net.Dial("unix", targetSock)
+				if err != nil {
+					return
+				}
+				defer out.Close()
+				go func() { _, _ = io.Copy(out, in); _ = out.Close() }()
+				_, _ = io.Copy(in, out)
+			}(c)
+		}
+	}
+
+	// Step 1: ensureRemoteMakodScript call -> report remote socket path.
+	_, _ = os.Stdout.WriteString("SOCK=" + remoteSock + "\n")
+	os.Exit(0)
+}
+
+// Property under attack: Windows SSH daemon tunneling forwards the remote
+// makod Unix socket (even with spaces in its path, as on macOS) over a local
+// 127.0.0.1:<ephemeral> TCP listener, completes Hello/Welcome, dials follow-up
+// streams over TCP, and closes cleanly without unlinking files.
+// Scope and seam: startDaemonTunnel(..., useTCP=true), DaemonTunnel.Dial, DaemonTunnel.Close.
+// Independent oracle: real in-process mako protocol Welcome server over Unix socket.
+// Distinct fault: Windows unconditionally returning "not supported on Windows"
+// and forcing direct-SSH mode (breaking remote Chat UI).
+func TestStartDaemonTunnelTCPForwarding(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX wrapper script test; TCP tunnel logic itself is cross-platform")
+	}
+	base, err := os.MkdirTemp("/tmp", "mako-tcp-tun-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+
+	// Include a space in the remote socket path (matching macOS "Application Support").
+	remoteDir := filepath.Join(base, "App Support")
+	if err := os.MkdirAll(remoteDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	remoteSock := filepath.Join(remoteDir, "daemon.sock")
+	ln, err := transport.Listen(remoteSock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				s := transport.NewStream(conn)
+				env, err := s.Recv()
+				if err != nil || env.Type() != protocol.TypeHello {
+					return
+				}
+				_ = s.Send(protocol.TypeWelcome, env.GetId(), &protocol.Welcome{
+					Node: &protocol.Node{Id: "remote-mac", Name: "mac", Version: "v0.10.2"},
+				})
+			}(c)
+		}
+	}()
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapper := filepath.Join(base, "fake-ssh")
+	script := "#!/bin/sh\nMAKO_FAKE_SSH_TCP_HELPER=1 MAKO_FAKE_REMOTE_SOCK=" + ShellQuote(remoteSock) +
+		" exec " + ShellQuote(exe) + " -test.run=^TestFakeSSHTCPTunnelHelper$ -- \"$@\"\n"
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := SSHBinary
+	SSHBinary = wrapper
+	t.Cleanup(func() { SSHBinary = old })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	tun, err := startDaemonTunnel(ctx, config.SSHHost{ID: "mac1", Host: "mac.local"}, "/usr/local/bin/makod", "", filepath.Join(base, "unused.sock"), &protocol.Hello{Name: "win"}, true)
+	if err != nil {
+		t.Fatalf("startDaemonTunnel(useTCP=true) failed: %v", err)
+	}
+	defer tun.Close()
+
+	if tun.LocalNet != "tcp" {
+		t.Fatalf("LocalNet = %q, want %q", tun.LocalNet, "tcp")
+	}
+	if !strings.HasPrefix(tun.LocalSock, "127.0.0.1:") {
+		t.Fatalf("LocalSock = %q, want 127.0.0.1:<port>", tun.LocalSock)
+	}
+	if tun.RemoteNode.GetId() != "remote-mac" || tun.RemoteNode.GetName() != "mac" {
+		t.Fatalf("RemoteNode = %+v, want remote-mac/mac", tun.RemoteNode)
+	}
+
+	// Follow-up Dial must use TCP and complete a fresh Hello/Welcome handshake.
+	stream, err := tun.Dial(ctx)
+	if err != nil {
+		t.Fatalf("tun.Dial over TCP failed: %v", err)
+	}
+	defer stream.Close()
+	if err := stream.Hail(&protocol.Hello{Name: "win"}); err != nil {
+		t.Fatalf("stream.Hail: %v", err)
+	}
+	node, err := stream.Welcomed()
+	if err != nil {
+		t.Fatalf("stream.Welcomed: %v", err)
+	}
+	if node.GetId() != "remote-mac" {
+		t.Fatalf("follow-up Welcome node = %q, want remote-mac", node.GetId())
+	}
+
+	if err := tun.Close(); err != nil {
+		t.Fatalf("tun.Close: %v", err)
 	}
 }
