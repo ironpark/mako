@@ -19,6 +19,7 @@ import (
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/sys/repotrust"
+	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -669,6 +670,9 @@ printf '%s\n' "$@" > '`+argsFile+`'; trap 'exit 0' TERM INT; while true; do slee
 func TestSandboxedLaunchesNeverRunUnconfinedSetupAndCancelExistingHook(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell hook test")
+	}
+	if err := sandbox.Supported(); err != nil {
+		t.Skip(err)
 	}
 	cfgDir := t.TempDir()
 	binDir := t.TempDir()
