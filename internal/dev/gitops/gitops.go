@@ -21,9 +21,8 @@ import (
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
-	"github.com/go-git/go-git/v5/utils/diff"
-	"github.com/sergi/go-diff/diffmatchpatch"
 
+	"github.com/ironpark/mako/internal/dev/gitops/gitref"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -34,9 +33,6 @@ const maxCounted = 4 << 20
 
 // MaxDiffLines caps a diff's lines; the rest is left out as truncated.
 const MaxDiffLines = 5000
-
-// contextLines is how many unchanged lines a hunk keeps around its changes.
-const contextLines = 3
 
 // Status reports the changes of the work tree dir is in, against HEAD,
 // staged or not. A dir in no repository reports NotRepo. git is given
@@ -382,16 +378,10 @@ func Binary[T string | []byte](s T) bool {
 
 // count is the lines added and removed between two texts.
 func count(old, cur string) (added, removed int) {
-	for _, d := range diff.Do(old, cur) {
-		switch d.Type {
-		case diffmatchpatch.DiffInsert:
-			added += lineCount(d.Text)
-		case diffmatchpatch.DiffDelete:
-			removed += lineCount(d.Text)
-		}
-	}
-	return added, removed
+	return gitref.CountLineChanges(old, cur)
 }
+
+func splitLines(s string) []string { return gitref.SplitLines(s) }
 
 func lineCount(s string) int {
 	if s == "" {
@@ -428,106 +418,9 @@ func Diff(root, p, from string) (*protocol.Diff, error) {
 // TextDiff is the change from old to cur as unified diff hunks, as Diff
 // gives a file's: for texts that are not files, such as an agent's edit.
 func TextDiff(old, cur string) []*protocol.DiffLine {
-	lines, _ := unified(old, cur)
-	return lines
+	return gitref.TextDiff(old, cur)
 }
 
-// line is one line of a diff before it is cut into hunks.
-type line struct {
-	op       byte
-	text     string
-	old, cur int // its numbers on each side, 0 where it has none
-}
-
-// unified cuts the line diff of two texts into hunks with context lines
-// around each change, as git diff writes them.
 func unified(old, cur string) ([]*protocol.DiffLine, bool) {
-	var lines []line
-	o, n := 1, 1
-	for _, d := range diff.Do(old, cur) {
-		for _, t := range splitLines(d.Text) {
-			switch d.Type {
-			case diffmatchpatch.DiffEqual:
-				lines = append(lines, line{' ', t, o, n})
-				o, n = o+1, n+1
-			case diffmatchpatch.DiffDelete:
-				lines = append(lines, line{'-', t, o, 0})
-				o++
-			case diffmatchpatch.DiffInsert:
-				lines = append(lines, line{'+', t, 0, n})
-				n++
-			}
-		}
-	}
-	var out []*protocol.DiffLine
-	var at, oldBefore, newBefore int // the lines ahead of a hunk, on each side
-	for i := 0; i < len(lines); {
-		// The next change, and the run of changes no more than two
-		// contexts apart that it starts.
-		first := i
-		for first < len(lines) && lines[first].op == ' ' {
-			first++
-		}
-		if first == len(lines) {
-			break
-		}
-		last := first
-		for j := first; j < len(lines) && j-last <= 2*contextLines; j++ {
-			if lines[j].op != ' ' {
-				last = j
-			}
-		}
-		start, end := max(first-contextLines, i), min(last+contextLines+1, len(lines))
-		for _, l := range lines[at:start] {
-			if l.op != '+' {
-				oldBefore = l.old
-			}
-			if l.op != '-' {
-				newBefore = l.cur
-			}
-		}
-		at = start
-		out = append(out, header(lines[start:end], oldBefore, newBefore))
-		for _, l := range lines[start:end] {
-			out = append(out, &protocol.DiffLine{Op: string(l.op), Text: l.text, Old: int64(l.old), New: int64(l.cur)})
-		}
-		if len(out) > MaxDiffLines {
-			return out[:MaxDiffLines], true
-		}
-		i = end
-	}
-	return out, false
-}
-
-// header is a hunk's @@ line: where it starts on each side and how many
-// lines it spans there. oldStart and newStart number the last line ahead
-// of the hunk on each side.
-func header(hunk []line, oldStart, newStart int) *protocol.DiffLine {
-	var oldN, newN int
-	for _, l := range hunk {
-		if l.op != '+' {
-			oldN++
-		}
-		if l.op != '-' {
-			newN++
-		}
-	}
-	// A side the hunk has lines on starts at its first; one it has none on
-	// is named by the line before, as git does.
-	if oldN > 0 {
-		oldStart++
-	}
-	if newN > 0 {
-		newStart++
-	}
-	return &protocol.DiffLine{Op: "@", Text: fmt.Sprintf("@@ -%d,%d +%d,%d @@", oldStart, oldN, newStart, newN)}
-}
-
-// splitLines splits text at its line breaks, without them.
-func splitLines(s string) []string {
-	s = strings.TrimSuffix(s, "\n")
-	if s == "" {
-		return []string{""}
-	}
-	return strings.Split(s, "\n")
+	return gitref.Unified(old, cur)
 }

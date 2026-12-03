@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ironpark/mako/internal/dev/gitops/gitref"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/zalando/go-keyring"
 	"go.yaml.in/yaml/v3"
@@ -31,18 +32,10 @@ const (
 
 // HTTPSCredential holds HTTP(S) basic-auth or token credentials for a git
 // remote origin. When Username is empty, "x-access-token" is used.
-type HTTPSCredential struct {
-	Username string
-	Password string
-}
+type HTTPSCredential = gitref.HTTPSCredential
 
 // HTTPSAuthRequest is the JSON payload carried by protocol.GitOpAuth.
-type HTTPSAuthRequest struct {
-	URL      string `json:"url,omitempty"`
-	Username string `json:"username,omitempty"`
-	Password string `json:"password"`
-	Save     bool   `json:"save,omitempty"`
-}
+type HTTPSAuthRequest = gitref.HTTPSAuthRequest
 
 var (
 	httpsCredsMu sync.RWMutex

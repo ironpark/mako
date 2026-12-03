@@ -16,7 +16,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/skin"
-	"github.com/ironpark/mako/internal/dev/gitops"
+	gitops "github.com/ironpark/mako/internal/dev/gitops/gitref"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/pkg/fsutil"
 )
@@ -210,58 +210,45 @@ func (m *model) submitCloneProject() {
 	}
 
 	post := m.post
-	useDaemon := !local || (m.link != nil && m.link.isLinked())
 	go func() {
 		defer cancel()
 		var clonedPath, owner, remote string
 		var err error
-		if useDaemon {
-			if m.link == nil {
-				err = errors.New("daemon unavailable")
+		if m.link == nil {
+			err = errors.New("daemon unavailable")
+		} else {
+			c, dialErr := m.link.client(ctx)
+			if dialErr != nil {
+				err = dialErr
 			} else {
-				c, dialErr := m.link.client(ctx)
-				if dialErr != nil {
-					err = dialErr
-				} else {
-					if cred != nil {
-						payload, _ := json.Marshal(gitops.HTTPSAuthRequest{
-							URL:      rawURL,
-							Username: cred.Username,
-							Password: cred.Password,
-							Save:     saveCreds,
-						})
-						_, err = c.GitRun(ctx, &protocol.GitRun{
-							NodeId:  remoteID,
-							Op:      protocol.GitOpAuth,
-							Message: string(payload),
-							Force:   saveCreds,
-						})
-					}
-					if err == nil {
-						res, runErr := c.GitRun(ctx, &protocol.GitRun{
-							NodeId:  remoteID,
-							Root:    dest,
-							Op:      protocol.GitOpClone,
-							Message: rawURL,
-						})
-						if runErr != nil {
-							err = runErr
-						} else {
-							clonedPath = cmp.Or(strings.TrimSpace(res.GetOutput()), dest)
-							owner, remote = parsedOwner, parsedRemote
-						}
+				if cred != nil {
+					payload, _ := json.Marshal(gitops.HTTPSAuthRequest{
+						URL:      rawURL,
+						Username: cred.Username,
+						Password: cred.Password,
+						Save:     saveCreds,
+					})
+					_, err = c.GitRun(ctx, &protocol.GitRun{
+						NodeId:  remoteID,
+						Op:      protocol.GitOpAuth,
+						Message: string(payload),
+						Force:   saveCreds,
+					})
+				}
+				if err == nil {
+					res, runErr := c.GitRun(ctx, &protocol.GitRun{
+						NodeId:  remoteID,
+						Root:    dest,
+						Op:      protocol.GitOpClone,
+						Message: rawURL,
+					})
+					if runErr != nil {
+						err = runErr
+					} else {
+						clonedPath = cmp.Or(strings.TrimSpace(res.GetOutput()), dest)
+						owner, remote = parsedOwner, parsedRemote
 					}
 				}
-			}
-		} else {
-			res, cloneErr := gitops.CloneWithOptions(ctx, rawURL, dest, gitops.CloneOptions{
-				Credential:     cred,
-				SaveCredential: saveCreds,
-			})
-			if cloneErr != nil {
-				err = cloneErr
-			} else {
-				clonedPath, owner, remote = res.Path, res.Owner, res.Remote
 			}
 		}
 		if post != nil {

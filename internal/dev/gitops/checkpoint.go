@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/ironpark/mako/internal/dev/gitops/gitref"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -121,14 +122,7 @@ const checkpointSubject = "mako checkpoint"
 var ErrNoWorkTree = errors.New("not a git work tree")
 
 // CheckpointEntry is one checkpoint, as ListCheckpoints finds it.
-type CheckpointEntry struct {
-	Key       string `json:"key"` // the last element of its ref, its own
-	Kind      string `json:"kind"`
-	Commit    string `json:"commit"`
-	SessionID string `json:"session_id,omitempty"` // a turn's
-	Prompt    string `json:"prompt,omitempty"`     // a turn's: PromptKey of the words that started it, if the agent said
-	CreatedAt int64  `json:"created_at"`           // unix milliseconds
-}
+type CheckpointEntry = gitref.CheckpointEntry
 
 // Checkpoint is what a capture is of: the session and its turn's prompt,
 // as PromptKey has it, for a turn.

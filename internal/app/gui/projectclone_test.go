@@ -8,13 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/wire/config"
-	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func TestSetProjectDirsPersistsAndRendersInGeneralSettings(t *testing.T) {
@@ -79,41 +77,45 @@ func TestCloneProjectDialogClonesBareRepoIntoDefaultProjectDir(t *testing.T) {
 
 	storeDir := filepath.Join(t.TempDir(), "my-projects")
 	cfg := config.Default()
-	cfg.NodeID = "local-node"
+	cfg.P2P.Listen = "127.0.0.1:0"
+	cfg.Discovery = config.Discovery{}
 	cfg.ProjectDirs = []string{storeDir}
+	useTestDaemon(t, cfg)
 
 	m := newModel(cfg, "")
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local-node", Name: "This Mac"}})
-	done := make(chan struct{}, 1)
-	m.post = func(fn func()) {
-		fn()
-		if !ggui.Peek(m.Proj.Clone.Cloning) {
-			select {
-			case done <- struct{}{}:
-			default:
-			}
-		}
-	}
+	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
+	p.Setup(func() {
+		setup(m)
+		m.start(t.Context(), p.Post)
+	})
+	defer p.Close()
+	defer m.shutdown()
 
-	m.openCloneProject()
+	probeUntil(t, p, "daemon connected", func() bool { return ggui.Peek(m.Conn).OK && m.link.isLinked() })
+
+	opened := false
+	p.Post(func() {
+		m.openCloneProject()
+		opened = true
+	})
+	probeUntil(t, p, "clone dialog opened", func() bool { return opened && ggui.Peek(m.Proj.Clone.Open) })
 	if got := ggui.Peek(m.Proj.Clone.BaseDir); got != storeDir {
 		t.Fatalf("openCloneProject BaseDir = %q, want %q", got, storeDir)
 	}
 
-	p := ggui.ProbeBuilder(func() ggui.Widget { return cloneProjectDialog(m) }, ggui.Sz(800, 700))
-	defer p.Close()
-	if _, ok := p.Find(T("Git URL")); !ok {
-		t.Fatalf("missing Git URL field in clone dialog:\n%s", p.Semantics().String())
+	dlg := ggui.ProbeBuilder(func() ggui.Widget { return cloneProjectDialog(m) }, ggui.Sz(800, 700))
+	defer dlg.Close()
+	if _, ok := dlg.Find(T("Git URL")); !ok {
+		t.Fatalf("missing Git URL field in clone dialog:\n%s", dlg.Semantics().String())
 	}
 
-	m.Proj.Clone.URL.Set("file://" + bare)
-	m.submitCloneProject()
-
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("timed out waiting for clone to finish")
-	}
+	started := false
+	p.Post(func() {
+		m.Proj.Clone.URL.Set("file://" + bare)
+		m.submitCloneProject()
+		started = true
+	})
+	probeUntil(t, p, "clone finished", func() bool { return started && !ggui.Peek(m.Proj.Clone.Cloning) })
 
 	if errMsg := ggui.Peek(m.Proj.Clone.Err); errMsg != "" {
 		t.Fatalf("clone failed with error: %s", errMsg)
@@ -188,36 +190,44 @@ func TestCloneProjectDialogHTTPSAuthAutoExpandAndClear(t *testing.T) {
 
 	storeDir := filepath.Join(t.TempDir(), "projects")
 	cfg := config.Default()
-	cfg.NodeID = "local-node"
+	cfg.P2P.Listen = "127.0.0.1:0"
+	cfg.Discovery = config.Discovery{}
 	cfg.ProjectDirs = []string{storeDir}
+	useTestDaemon(t, cfg)
 
 	m := newModel(cfg, "")
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local-node", Name: "This Mac"}})
-	done := make(chan struct{}, 2)
-	m.post = func(fn func()) {
-		fn()
-		if !ggui.Peek(m.Proj.Clone.Cloning) {
-			done <- struct{}{}
-		}
-	}
-
-	m.openCloneProject()
-	m.Proj.Clone.URL.Set(repoURL)
-	m.Proj.Clone.SaveCreds.Set(false)
-
-	p := ggui.ProbeBuilder(func() ggui.Widget { return cloneProjectDialog(m) }, ggui.Sz(800, 760))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
+	p.Setup(func() {
+		setup(m)
+		m.start(t.Context(), p.Post)
+	})
 	defer p.Close()
-	if _, ok := p.Find(T("HTTPS authentication")); !ok {
-		t.Fatalf("missing HTTPS authentication toggle for HTTP(S) URL:\n%s", p.Semantics().String())
+	defer m.shutdown()
+
+	probeUntil(t, p, "daemon connected", func() bool { return ggui.Peek(m.Conn).OK && m.link.isLinked() })
+
+	opened := false
+	p.Post(func() {
+		m.openCloneProject()
+		m.Proj.Clone.URL.Set(repoURL)
+		m.Proj.Clone.SaveCreds.Set(false)
+		opened = true
+	})
+	probeUntil(t, p, "clone dialog ready", func() bool { return opened && ggui.Peek(m.Proj.Clone.Open) })
+
+	dlg := ggui.ProbeBuilder(func() ggui.Widget { return cloneProjectDialog(m) }, ggui.Sz(800, 760))
+	defer dlg.Close()
+	if _, ok := dlg.Find(T("HTTPS authentication")); !ok {
+		t.Fatalf("missing HTTPS authentication toggle for HTTP(S) URL:\n%s", dlg.Semantics().String())
 	}
 
 	// 1. Submitting without credentials fails and auto-expands HTTPS authentication.
-	m.submitCloneProject()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("timed out waiting for unauthenticated clone failure")
-	}
+	submitted := false
+	p.Post(func() {
+		m.submitCloneProject()
+		submitted = true
+	})
+	probeUntil(t, p, "unauthenticated clone failed", func() bool { return submitted && !ggui.Peek(m.Proj.Clone.Cloning) })
 	if !ggui.Peek(m.Proj.Clone.AuthOpen) {
 		t.Fatalf("expected AuthOpen=true after HTTPS auth failure, err=%q", ggui.Peek(m.Proj.Clone.Err))
 	}
@@ -226,13 +236,13 @@ func TestCloneProjectDialogHTTPSAuthAutoExpandAndClear(t *testing.T) {
 	}
 
 	// 2. Entering token succeeds, clears secrets, closes dialog, and keeps .git/config clean.
-	m.Proj.Clone.Password.Set(wantToken)
-	m.submitCloneProject()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("timed out waiting for authenticated clone")
-	}
+	submitted2 := false
+	p.Post(func() {
+		m.Proj.Clone.Password.Set(wantToken)
+		m.submitCloneProject()
+		submitted2 = true
+	})
+	probeUntil(t, p, "authenticated clone finished", func() bool { return submitted2 && !ggui.Peek(m.Proj.Clone.Cloning) })
 	if errMsg := ggui.Peek(m.Proj.Clone.Err); errMsg != "" {
 		t.Fatalf("authenticated clone failed: %s", errMsg)
 	}

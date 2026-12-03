@@ -98,6 +98,7 @@ take it out before you commit.
     internal/agent/skills        embedded built-in skills synced to agent directories
     internal/agent/lifecycle     session lifecycle hooks (hooks.json and .mako/hooks.toml)
     internal/dev/gitops          git status, diffs, history and operations
+    internal/dev/gitops/gitref   pure-Go git URL, config, HEAD/worktree, checkpoint and diff helpers (no go-git)
     internal/dev/forge           GitHub, Forgejo and Gitea PR/issue/actions integration
     internal/wire/workspace      CRDT workspace state (spaces, projects, layouts) and GUI view mapping
     internal/wire/syncstate      CRDT sync for agent, MCP, skill, template and plugin configs
