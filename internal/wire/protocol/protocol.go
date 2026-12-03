@@ -173,6 +173,8 @@ const (
 	TypeSSHHostInstallEvent      Type = "ssh_host_install_event"
 	TypeRunTemplate              Type = "run_template"
 	TypeTemplateResult           Type = "template_result"
+	TypePromoteToWorktree        Type = "promote_to_worktree"
+	TypePromoteToWorktreeResult  Type = "promote_to_worktree_result"
 )
 
 // The ops of a RepoTrust.

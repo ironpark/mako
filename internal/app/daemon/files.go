@@ -305,13 +305,28 @@ func (d *Daemon) removeWorktreeLocal(ctx context.Context, r *protocol.GitRun) (*
 	}
 	ctx, cancel := context.WithTimeout(ctx, gitops.RemoveWorktreeTimeout)
 	defer cancel()
+	// Validate worktree registration and non-force dirtiness BEFORE canceling
+	// any healthy running setup_cmd so a rejected removal never disrupts it.
+	if err := gitops.PreflightRemoveWorktree(ctx, r.GetWorktree(), r.GetForce()); err != nil {
+		return nil, err
+	}
 	wtKey := canonicalWorktreePath(r.GetWorktree().GetPath())
+	// Atomically reserve this worktree for removal, closing new hook admission
+	// and draining any queued/running async setup_cmd or session_close_cmd.
+	release, err := d.worktreeHooks.reserveRemoval(ctx, wtKey)
+	if err != nil {
+		return nil, fmt.Errorf("waiting for worktree hooks to cancel: %w", err)
+	}
+	removed := false
+	defer func() { release(removed) }()
+
 	var trusted gitops.HookTrust
-	if !d.worktreeSandboxed(wtKey) {
+	if !d.worktreeSandboxed(wtKey) && d.repoTrust != nil {
 		trusted = d.repoTrust.Trusted
 	}
 	out, err := gitops.RemoveWorktree(ctx, r.GetWorktree(), gitops.RemoveWorktreeOptions{Force: r.GetForce(), Trusted: trusted})
 	if err == nil {
+		removed = true
 		d.forgetSandboxedWorktree(wtKey)
 	}
 	return &protocol.GitResult{Output: out}, err

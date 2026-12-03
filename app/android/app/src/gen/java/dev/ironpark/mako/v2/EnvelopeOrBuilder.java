@@ -1963,5 +1963,35 @@ public interface EnvelopeOrBuilder extends
    */
   dev.ironpark.mako.v2.TemplateResult getTemplateResult();
 
+  /**
+   * <pre>
+   * Mid-session worktree promotion (revision 64).
+   * </pre>
+   *
+   * <code>.mako.v2.PromoteToWorktree promote_to_worktree = 206 [json_name = "promoteToWorktree"];</code>
+   * @return Whether the promoteToWorktree field is set.
+   */
+  boolean hasPromoteToWorktree();
+  /**
+   * <pre>
+   * Mid-session worktree promotion (revision 64).
+   * </pre>
+   *
+   * <code>.mako.v2.PromoteToWorktree promote_to_worktree = 206 [json_name = "promoteToWorktree"];</code>
+   * @return The promoteToWorktree.
+   */
+  dev.ironpark.mako.v2.PromoteToWorktree getPromoteToWorktree();
+
+  /**
+   * <code>.mako.v2.PromoteToWorktreeResult promote_to_worktree_result = 207 [json_name = "promoteToWorktreeResult"];</code>
+   * @return Whether the promoteToWorktreeResult field is set.
+   */
+  boolean hasPromoteToWorktreeResult();
+  /**
+   * <code>.mako.v2.PromoteToWorktreeResult promote_to_worktree_result = 207 [json_name = "promoteToWorktreeResult"];</code>
+   * @return The promoteToWorktreeResult.
+   */
+  dev.ironpark.mako.v2.PromoteToWorktreeResult getPromoteToWorktreeResult();
+
   public dev.ironpark.mako.v2.Envelope.BodyCase getBodyCase();
 }

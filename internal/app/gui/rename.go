@@ -112,6 +112,9 @@ func sessionMenu(m *model, w ggui.Widget, id, label string, isTab bool) ggui.Wid
 			items = append(items, ui.MenuItem(resumeActionLabel(s, resuming), func() { m.resumeSession(id) }).Disabled(resuming))
 		}
 		items = append(items, ui.MenuItem(T("Rename…"), func() { m.askRename(id) }), ui.MenuItem(pin, func() { m.togglePin(id) }))
+		if ok, _ := m.canPromoteToWorktree(id); ok {
+			items = append(items, ui.MenuItem(T("Move to worktree…"), func() { m.askPromoteWorktree(id) }))
+		}
 		if isTab {
 			items = append(items, ui.MenuItem(T("Detach tab"), func() { m.closeTab(id) }))
 		}

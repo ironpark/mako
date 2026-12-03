@@ -542,6 +542,7 @@ func (m *model) poll(ctx context.Context) {
 		sessions = m.dropKilled(sessions, pollNow)
 		sessions = m.keepOpenedAt(sessions, pollStart, pollNow, self.GetId())
 		m.noteStatus(sessions)
+		m.noteWorktreeSetupStatuses(sessions)
 		m.Sessions.Set(sessions)
 		m.retainSecretDrafts(sessions)
 		m.dropLeftoverTabs(sessions, live, now)

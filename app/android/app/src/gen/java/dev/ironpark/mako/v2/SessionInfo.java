@@ -2505,6 +2505,83 @@ public  final class SessionInfo extends
     fastMode_ = false;
   }
 
+  public static final int WORKTREE_SETUP_FIELD_NUMBER = 46;
+  private dev.ironpark.mako.v2.WorktreeSetupStatus worktreeSetup_;
+  /**
+   * <pre>
+   * worktree_setup reports the status of an asynchronous worktree setup_cmd
+   * hook for this session's worktree; unset when synchronous or none ran
+   * (revision 64).
+   * </pre>
+   *
+   * <code>.mako.v2.WorktreeSetupStatus worktree_setup = 46 [json_name = "worktreeSetup"];</code>
+   */
+  @java.lang.Override
+  public boolean hasWorktreeSetup() {
+    return ((bitField0_ & 0x00001000) != 0);
+  }
+  /**
+   * <pre>
+   * worktree_setup reports the status of an asynchronous worktree setup_cmd
+   * hook for this session's worktree; unset when synchronous or none ran
+   * (revision 64).
+   * </pre>
+   *
+   * <code>.mako.v2.WorktreeSetupStatus worktree_setup = 46 [json_name = "worktreeSetup"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.WorktreeSetupStatus getWorktreeSetup() {
+    return worktreeSetup_ == null ? dev.ironpark.mako.v2.WorktreeSetupStatus.getDefaultInstance() : worktreeSetup_;
+  }
+  /**
+   * <pre>
+   * worktree_setup reports the status of an asynchronous worktree setup_cmd
+   * hook for this session's worktree; unset when synchronous or none ran
+   * (revision 64).
+   * </pre>
+   *
+   * <code>.mako.v2.WorktreeSetupStatus worktree_setup = 46 [json_name = "worktreeSetup"];</code>
+   */
+  private void setWorktreeSetup(dev.ironpark.mako.v2.WorktreeSetupStatus value) {
+    java.util.Objects.requireNonNull(value);
+    worktreeSetup_ = value;
+    bitField0_ |= 0x00001000;
+  }
+  /**
+   * <pre>
+   * worktree_setup reports the status of an asynchronous worktree setup_cmd
+   * hook for this session's worktree; unset when synchronous or none ran
+   * (revision 64).
+   * </pre>
+   *
+   * <code>.mako.v2.WorktreeSetupStatus worktree_setup = 46 [json_name = "worktreeSetup"];</code>
+   */
+  @java.lang.SuppressWarnings("ReferenceEquality")
+  private void mergeWorktreeSetup(dev.ironpark.mako.v2.WorktreeSetupStatus value) {
+    java.util.Objects.requireNonNull(value);
+    if (worktreeSetup_ != null &&
+        worktreeSetup_ != dev.ironpark.mako.v2.WorktreeSetupStatus.getDefaultInstance()) {
+      worktreeSetup_ =
+        dev.ironpark.mako.v2.WorktreeSetupStatus.newBuilder(worktreeSetup_).mergeFrom(value).buildPartial();
+    } else {
+      worktreeSetup_ = value;
+    }
+    bitField0_ |= 0x00001000;
+  }
+  /**
+   * <pre>
+   * worktree_setup reports the status of an asynchronous worktree setup_cmd
+   * hook for this session's worktree; unset when synchronous or none ran
+   * (revision 64).
+   * </pre>
+   *
+   * <code>.mako.v2.WorktreeSetupStatus worktree_setup = 46 [json_name = "worktreeSetup"];</code>
+   */
+  private void clearWorktreeSetup() {
+    worktreeSetup_ = null;
+    bitField0_ = (bitField0_ & ~0x00001000);
+  }
+
   public static dev.ironpark.mako.v2.SessionInfo parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -5178,6 +5255,89 @@ public  final class SessionInfo extends
       return this;
     }
 
+    /**
+     * <pre>
+     * worktree_setup reports the status of an asynchronous worktree setup_cmd
+     * hook for this session's worktree; unset when synchronous or none ran
+     * (revision 64).
+     * </pre>
+     *
+     * <code>.mako.v2.WorktreeSetupStatus worktree_setup = 46 [json_name = "worktreeSetup"];</code>
+     */
+    @java.lang.Override
+    public boolean hasWorktreeSetup() {
+      return instance.hasWorktreeSetup();
+    }
+    /**
+     * <pre>
+     * worktree_setup reports the status of an asynchronous worktree setup_cmd
+     * hook for this session's worktree; unset when synchronous or none ran
+     * (revision 64).
+     * </pre>
+     *
+     * <code>.mako.v2.WorktreeSetupStatus worktree_setup = 46 [json_name = "worktreeSetup"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.WorktreeSetupStatus getWorktreeSetup() {
+      return instance.getWorktreeSetup();
+    }
+    /**
+     * <pre>
+     * worktree_setup reports the status of an asynchronous worktree setup_cmd
+     * hook for this session's worktree; unset when synchronous or none ran
+     * (revision 64).
+     * </pre>
+     *
+     * <code>.mako.v2.WorktreeSetupStatus worktree_setup = 46 [json_name = "worktreeSetup"];</code>
+     */
+    public Builder setWorktreeSetup(dev.ironpark.mako.v2.WorktreeSetupStatus value) {
+      copyOnWrite();
+      instance.setWorktreeSetup(value);
+      return this;
+      }
+    /**
+     * <pre>
+     * worktree_setup reports the status of an asynchronous worktree setup_cmd
+     * hook for this session's worktree; unset when synchronous or none ran
+     * (revision 64).
+     * </pre>
+     *
+     * <code>.mako.v2.WorktreeSetupStatus worktree_setup = 46 [json_name = "worktreeSetup"];</code>
+     */
+    public Builder setWorktreeSetup(
+        dev.ironpark.mako.v2.WorktreeSetupStatus.Builder builderForValue) {
+      copyOnWrite();
+      instance.setWorktreeSetup(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * worktree_setup reports the status of an asynchronous worktree setup_cmd
+     * hook for this session's worktree; unset when synchronous or none ran
+     * (revision 64).
+     * </pre>
+     *
+     * <code>.mako.v2.WorktreeSetupStatus worktree_setup = 46 [json_name = "worktreeSetup"];</code>
+     */
+    public Builder mergeWorktreeSetup(dev.ironpark.mako.v2.WorktreeSetupStatus value) {
+      copyOnWrite();
+      instance.mergeWorktreeSetup(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * worktree_setup reports the status of an asynchronous worktree setup_cmd
+     * hook for this session's worktree; unset when synchronous or none ran
+     * (revision 64).
+     * </pre>
+     *
+     * <code>.mako.v2.WorktreeSetupStatus worktree_setup = 46 [json_name = "worktreeSetup"];</code>
+     */
+    public Builder clearWorktreeSetup() {  copyOnWrite();
+      instance.clearWorktreeSetup();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.SessionInfo)
   }
   @java.lang.Override
@@ -5240,15 +5400,16 @@ public  final class SessionInfo extends
             "authError_",
             "goal_",
             "fastMode_",
+            "worktreeSetup_",
           };
           java.lang.String info =
-              "\u0000,\u0000\u0001\u0001,,\u0000\u0002\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u0000-\u0000\u0001\u0001.-\u0000\u0002\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
               "\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u0208\b\u0208\t\u021a\n\u0208\u000b\u000b" +
               "\f\u000b\r\u1009\u0000\u000e\u1002\u0001\u000f\u0007\u0010\u0007\u0011\u0208\u0012" +
               "\u0208\u0013\u0208\u0014\u1009\u0002\u0015\u1009\u0003\u0016\u1009\u0004\u0017\u1009" +
               "\u0005\u0018\u0208\u0019\u000b\u001a\u0208\u001b\u1009\u0006\u001c\u0208\u001d\u0007" +
               "\u001e\u001b\u001f\u0208 \u0003!\u1009\u0007\"\u0003#\u1009\b$\u1009\t%\u0208&\u0003" +
-              "\'\u0003(\u0003)\u0208*\u1009\n+\u1009\u000b,\u0007";
+              "\'\u0003(\u0003)\u0208*\u1009\n+\u1009\u000b,\u0007.\u1009\f";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

@@ -558,6 +558,12 @@ func (c *Client) SwitchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 	return request[*protocol.SwitchSessionAgentResult](ctx, c, protocol.TypeSwitchSessionAgent, req)
 }
 
+// PromoteToWorktree moves an existing session from a repository's main
+// checkout into a freshly created git worktree in place, keeping its ID.
+func (c *Client) PromoteToWorktree(ctx context.Context, req *protocol.PromoteToWorktree) (*protocol.PromoteToWorktreeResult, error) {
+	return request[*protocol.PromoteToWorktreeResult](ctx, c, protocol.TypePromoteToWorktree, req)
+}
+
 // Sleep stops the program of a session whose agent rests, to resume it
 // when it is next attached, and returns the session as it is now.
 func (c *Client) Sleep(ctx context.Context, req *protocol.SleepSession) (*protocol.SessionInfo, error) {

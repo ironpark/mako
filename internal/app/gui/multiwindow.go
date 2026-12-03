@@ -133,6 +133,10 @@ func (m *model) closeAllSecondaryWindows() {
 			m.SwitchAgent.Open.Set(false)
 			m.SwitchAgent.WindowID.Set("")
 		}
+		if ggui.Peek(m.PromoteWorktree.WindowID) == id {
+			m.PromoteWorktree.Open.Set(false)
+			m.PromoteWorktree.WindowID.Set("")
+		}
 	}
 	if len(ggui.Peek(m.DetachedPanes)) > 0 {
 		m.DetachedPanes.Set(map[paneRef]bool{})
@@ -1053,6 +1057,10 @@ func (m *model) closeSpaceWindowDialogs(spaceID string) {
 		m.SwitchAgent.Open.Set(false)
 		m.SwitchAgent.WindowID.Set("")
 	}
+	if ggui.Peek(m.PromoteWorktree.WindowID) == spaceID {
+		m.PromoteWorktree.Open.Set(false)
+		m.PromoteWorktree.WindowID.Set("")
+	}
 	m.repoTrustClosed(spaceID)
 }
 
@@ -1203,6 +1211,7 @@ func spaceWindowView(m *model, sw *spaceWindowState) ggui.Widget {
 		// Below the confirmation, which picking a race's winner asks in.
 		raceDialogFor(m, sw.spaceID),
 		switchAgentDialogIn(m, sw.spaceID),
+		promoteWorktreeDialogIn(m, sw.spaceID),
 		confirmDialogFor(m, sw.spaceID),
 		repoTrustDialogFor(m, sw.spaceID),
 	}
@@ -1526,9 +1535,15 @@ func spaceWindowHeader(m *model, sw *spaceWindowState) ggui.Widget {
 				widget.Text(projectName(s.GetProject())).Size(13.5).Weight(ggui.WeightMedium).NoWrap(),
 				whereCrumb(host, path),
 			}
+			if chip := worktreeSetupChip(s); chip != nil {
+				row = append(row, chip)
+			}
 			var menuEntries []ggui.Widget
 			if ok, _ := m.canSwitchAgent(sid); ok {
 				menuEntries = append(menuEntries, ui.MenuItem(T("Switch agent…"), func() { m.askSwitchAgentIn(sw.spaceID, sid, "", "") }))
+			}
+			if ok, _ := m.canPromoteToWorktree(sid); ok {
+				menuEntries = append(menuEntries, ui.MenuItem(T("Move to worktree…"), func() { m.askPromoteWorktreeIn(sw.spaceID, sid) }))
 			}
 			menuEntries = append(menuEntries,
 				ui.MenuItem(T("Detach tab"), func() { m.closeTabInKey(sw.peekLayoutKey(), sid) }),

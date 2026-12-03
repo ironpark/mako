@@ -26,3 +26,79 @@ func TestSkippedHooksNotice(t *testing.T) {
 		}
 	}
 }
+
+func TestParseWorktreePromoteArgs(t *testing.T) {
+	got, err := parseWorktreePromoteArgs([]string{"sess-1", "-branch", "feat/x", "-base=main", "-keep-main", "-setup-sync"})
+	if err != nil {
+		t.Fatalf("parseWorktreePromoteArgs: %v", err)
+	}
+	if got.sessionID != "sess-1" || got.branch != "feat/x" || got.base != "main" || !got.keepMain || !got.setupSync {
+		t.Fatalf("parsed = %+v", got)
+	}
+
+	got2, err := parseWorktreePromoteArgs([]string{"--branch=feat/y", "--keep-main", "sess-2"})
+	if err != nil {
+		t.Fatalf("parseWorktreePromoteArgs flags before id: %v", err)
+	}
+	if got2.sessionID != "sess-2" || got2.branch != "feat/y" || !got2.keepMain || got2.setupSync {
+		t.Fatalf("parsed2 = %+v", got2)
+	}
+
+	if _, err := parseWorktreePromoteArgs(nil); err == nil {
+		t.Fatal("expected error when session ID missing")
+	}
+	if _, err := parseWorktreePromoteArgs([]string{"sess-1", "-unknown"}); err == nil {
+		t.Fatal("expected error for unknown flag")
+	}
+	if _, err := parseWorktreePromoteArgs([]string{"sess-1", "-branch"}); err == nil {
+		t.Fatal("expected error when -branch missing value")
+	}
+}
+
+func TestParseRunCmdArgs(t *testing.T) {
+	got, err := parseRunCmdArgs([]string{"-worktree", "-branch", "feat/a", "-setup-sync", "claude:opus", "--", "--verbose"}, false, "", false)
+	if err != nil {
+		t.Fatalf("parseRunCmdArgs: %v", err)
+	}
+	if !got.useWorktree || got.branch != "feat/a" || !got.setupSync || got.agent != "claude:opus" {
+		t.Fatalf("parsed = %+v", got)
+	}
+	if strings.Join(got.extraArgs, "|") != "--|--verbose" {
+		t.Fatalf("extraArgs = %v", got.extraArgs)
+	}
+
+	got2, err := parseRunCmdArgs([]string{"--branch=feat/b", "codex"}, false, "", false)
+	if err != nil {
+		t.Fatalf("parseRunCmdArgs --branch=: %v", err)
+	}
+	if !got2.useWorktree || got2.branch != "feat/b" || got2.agent != "codex" {
+		t.Fatalf("parsed2 = %+v", got2)
+	}
+
+	if _, err := parseRunCmdArgs([]string{"-worktree"}, false, "", false); err == nil {
+		t.Fatal("expected error when agent missing")
+	}
+	if _, err := parseRunCmdArgs([]string{"-unknown", "claude"}, false, "", false); err == nil {
+		t.Fatal("expected error for unknown run flag")
+	}
+}
+
+func TestCheckWorktreeLifecycleSupport(t *testing.T) {
+	oldLocal := &protocol.Node{Id: "local", Revision: protocol.RevisionWorktreeLifecycle - 1}
+	newLocal := &protocol.Node{Id: "local", Revision: protocol.RevisionWorktreeLifecycle}
+	oldPeer := &protocol.Node{Id: "peer", Name: "build-box", Revision: protocol.RevisionWorktreeLifecycle - 1}
+	newPeer := &protocol.Node{Id: "peer", Name: "build-box", Revision: protocol.RevisionWorktreeLifecycle}
+
+	if err := checkWorktreeLifecycleSupport(oldLocal, nil, "local"); err == nil || !strings.Contains(err.Error(), "local daemon") {
+		t.Fatalf("old local err = %v", err)
+	}
+	if err := checkWorktreeLifecycleSupport(newLocal, []*protocol.Node{oldPeer}, "peer"); err == nil || !strings.Contains(err.Error(), "build-box") {
+		t.Fatalf("old peer err = %v", err)
+	}
+	if err := checkWorktreeLifecycleSupport(newLocal, []*protocol.Node{newPeer}, "peer"); err != nil {
+		t.Fatalf("new peer err = %v", err)
+	}
+	if err := checkWorktreeLifecycleSupport(newLocal, nil, "local"); err != nil {
+		t.Fatalf("new local err = %v", err)
+	}
+}

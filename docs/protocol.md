@@ -533,6 +533,7 @@ is polled as before.
 | `session_action` | `SessionAction` | `session_action_result` | Changes the session's host: sets its draft, sends or queues a prompt, cancels a queued one, or answers an approval, each action taken once. See [Session host](#session-host). Routed by `node_id`. Revision 54. |
 | `ask_side_question` | `AskSideQuestion` | `side_question_answer` | Asks a quick side question (`/side` or `/btw`) about a session without interrupting an active turn or adding the exchange to the session's history. Uses Codex's ephemeral forked thread on managed app-server sessions (`mode: "appserver"`), a fork of the session's own conversation by Claude Code's `mako-live` mod while it polls for one, asked whatever the terminal shows (`mode: "fork"`), the agent's native `/btw` or `/side` overlay on Claude Code, Codex, and agy when the screen allows it (`mode: "native"`), and a read-only one-shot call over the session's transcript for other agents or multi-turn `/side` follow-ups (`mode: "fallback"`). Optional `history` carries prior side-chat exchanges (revision 60). Refused when an approval, dialog, form, modal overlay, compaction, or another side-question overlay is active. Routed by `node_id`. Revision 59 (multi-turn `history` in revision 60). |
 | `switch_session_agent` | `SwitchSessionAgent` | `switch_session_agent_result` | Switches an existing session in place to another agent, profile, or model (`agent`, `profile`, `model`, `effort`). Archives the outgoing agent's conversation segment on the session, builds a deterministic token-budgeted context handoff slice directly from `internal/transcript` (default `16000` tokens, configurable via `config.handoff.budget_tokens` or `budget_tokens`) containing the original request, recent turns, key command outputs, and Mako MCP pointers (`read_agent(session_id=..., from_turn=..., to_turn=...)`) for omitted earlier turns, starts the replacement agent under the same session ID, and delivers the handoff prompt. Returns `SwitchSessionAgentResult` (`session`, `handoff`). Routed by `node_id`. Revision 60. |
+| `promote_to_worktree` | `PromoteToWorktree` | `promote_to_worktree_result` | Moves an existing session in a git repository's main checkout into a newly created worktree in place, keeping the same `session_id`. Refuses sandboxed and direct-SSH sessions with `CodeUnsupported`, and refuses busy sessions or unsafe git states (unborn `HEAD`, active merge/rebase/conflicts, dirty submodules, untracked nested `.git`, sparse-checkout). Transfers staged, unstaged, and untracked changes via durable snapshot refs (`refs/mako/promote/<session_id>`), runs `shared_paths`/`copy_paths` and `setup_cmd` (honoring optional `setup_async` override), restarts/resumes/hands off the session before cleaning the main checkout last (unless `keep_main_changes` is set, another live session shares main, or main changed concurrently). Returns `PromoteToWorktreeResult` (`session`, `mode`, `moved_files`, `warnings`). Envelope `206`..`207`. Routed by `node_id`. Revision 64. |
 | `sleep_session` | `SleepSession` | `session_info` | Stops the program of a session whose agent rests, to free what it holds: running, with a `conversation_id` its agent resumes natively, not at work, waiting on nothing of the user's (`approval`, `dialog`, status `waiting`), with no background task running, no subagent at work and no session it started at work, and nothing attached to its terminal. The session stays, `stopped`, and the next `attach` starts its agent again on its conversation. Refused otherwise, saying why. Revision 21. |
 | `resume_session` | `ResumeSession` | `session_info` | Restarts an `exited` or `stopped` session in place, keeping its session ID, saved launch inputs, worktree, sandbox, name, title, and native `conversation_id` when available. Waits for the previous process's exit cleanup to finish before spawning its replacement; returns the current `SessionInfo` unchanged if the session is already live and has not exited. Routed by `node_id`. Revision 61. |
 | `see_session` | `SeeSession` | `session_info` | Says the user has looked at the session's attention up to `seq` (`SessionInfo.attention_seq`), as the front-end showing it saw: its `seen_seq` moves there, never past its `attention_seq`, and never back. Routed by `node_id`. Revision 36. |
@@ -579,7 +580,13 @@ The repository's `.mako/worktree.toml` can give a `setup_cmd`. The daemon
 runs it only if the user trusts that file as it reads (Repository trust).
 If not, the daemon makes the worktree without it and sets the worktree's
 `skipped_hooks` to the file's absolute path. A daemon that does not know
-`skipped_hooks` leaves it empty, so it needs no revision.
+`skipped_hooks` leaves it empty, so it needs no revision. `Worktree.setup_async`
+(field `8`, revision 64) optionally overrides `.mako/worktree.toml`'s
+`setup_async` for automation and CLI callers (e.g., `false` forces synchronous
+setup completion). When `setup_cmd` runs asynchronously, `SessionInfo.worktree_setup`
+(`WorktreeSetupStatus`, field `46`, revision 64) reports `state` (`queued`,
+`running`, `done`, `failed`, `canceled`, `interrupted`, `skipped`) and a
+concise single-line `error` when failed or interrupted.
 
 **`SessionInfo`** is what listings and most replies describe a session with.
 The fields a front-end usually needs:
@@ -1522,7 +1529,7 @@ Within version 2, the protocol changes by addition, as protobuf allows:
   daemon answers one it does not know with code `unsupported`.
 - **Features** (`Node.features`) name extensions a peer must speak before
   they are used on it. None are defined in version 2 yet.
-- **Revision** (`Node.revision`, `protocol.Revision`, currently 62) counts what
+- **Revision** (`Node.revision`, `protocol.Revision`, currently 64) counts what
   a build's daemon reports. A front-end that finds a daemon on a lower
   revision tells the user it is out of date, rather than leaving the newer
   parts blank. Bump it when a daemon starts reporting something a front-end

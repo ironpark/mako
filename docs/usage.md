@@ -286,34 +286,63 @@ base_ref = "origin/main"
 shared_paths = ["node_modules", ".cache"]
 copy_paths = [".env", ".env.local"]
 setup_cmd = "npm ci --prefer-offline"
+setup_async = false
 teardown_cmd = ""
+session_close_cmd = ""
 ```
 
 A path in `shared_paths` is a link to the same folder in the main
 repository, so every worktree and the main repository write into it.
-Mako makes and removes the worktrees of one repository one at a time, so
-two `setup_cmd` runs do not change a shared folder at the same time. An
-agent in a worktree can still change a shared folder while it works.
+Mako serializes worktree lifecycle hooks per repository so two hook runs
+do not mutate a shared folder at the same time. An agent in a worktree
+can still change a shared folder while it works.
 
-A path in `copy_paths` is copied into the worktree. Mako copies only
-folders, regular files, and links that lead to files of the repository,
-also through the links they lead on to. Mako refuses a link that leads
-out of the repository, and leaves out a link that leads nowhere. Mako also
-leaves out a `.git` in a copied folder, so that git does not use the
-config or hooks of a repository inside it in the worktree.
+A path in `copy_paths` is copied into the worktree. On macOS APFS volumes,
+regular files in `copy_paths` are cloned via Copy-on-Write (`fclonefileat`
+with `CLONE_NOOWNERCOPY`, normalizing permissions afterward; extended
+attributes carry over on APFS clones), falling back transparently to a
+standard file copy on non-APFS volumes. Mako copies only folders, regular
+files, and links that lead to files of the repository, also through the
+links they lead on to. Mako refuses a link that leads out of the
+repository, and leaves out a link that leads nowhere. Mako also leaves
+out a `.git` in a copied folder, so that git does not use the config or
+hooks of a repository inside it in the worktree.
 
-When you remove a worktree, Mako first refuses it if it has changes.
-Then Mako runs `teardown_cmd`, and takes out the links and the unchanged
+Set `setup_async = true` to run `setup_cmd` in the background after the
+worktree and bootstrap paths are ready, letting the session open
+immediately while the app shows a live setup status chip (`Setup queued…`
+/ `Setup running…` / `Setup failed`) and notifies the agent when setup
+starts and completes. Scripted launches and routines can pass
+`-setup-sync` (`mako run -worktree -setup-sync ...`) to wait for
+`setup_cmd` synchronously even when `setup_async = true`. Closing a
+session does not cancel an in-flight async `setup_cmd` because the
+worktree outlives the session; removing the worktree or shutting down the
+daemon cancels and reaps it cleanly.
+
+`session_close_cmd` runs asynchronously (with a 30-second timeout) when
+the last session using a worktree is permanently closed while the
+worktree remains on disk (never on sleep, agent switch, worktree
+promotion, natural process exit, or daemon shutdown). Execution is
+at-most-once: it is dropped on daemon shutdown or worktree removal and is
+never retried. In addition to the four worktree environment variables
+below, `session_close_cmd` receives `MAKO_SESSION_ID`.
+
+When you remove a worktree, Mako first refuses it if it has changes,
+cancels any queued or running `setup_cmd` or `session_close_cmd` for that
+worktree, runs `teardown_cmd`, and takes out the links and unchanged
 copies that it made. If `teardown_cmd` fails, Mako removes the worktree
 anyway and shows the failure. Mako removes only a worktree that git lists
 for the repository.
 
-Mako gives the two commands the worktree only in environment variables:
+Mako gives the commands the worktree only in environment variables:
 `MAKO_WORKTREE_PATH`, `MAKO_WORKTREE_REPO`, `MAKO_WORKTREE_BRANCH`, and
-`MAKO_WORKTREE_BASE`, the branch that the worktree came off. Both commands
-get the same base. Each command can run for two minutes. When the time
-is up, Mako stops the command and, on macOS and Linux, all that it
-started. A removal then continues without the command.
+`MAKO_WORKTREE_BASE`, the branch that the worktree came off (plus
+`MAKO_SESSION_ID` for `session_close_cmd`). `setup_cmd`,
+`session_close_cmd`, and `teardown_cmd` all get the same base. `setup_cmd`
+and `teardown_cmd` can run for two minutes each; `session_close_cmd` can
+run for 30 seconds. When the time is up, Mako stops the command and, on
+macOS and Linux, all that it started. A removal then continues without the
+command.
 
 On Windows, the commands run with `cmd /C`, which puts in the value of
 each `%NAME%` before it reads the line. So Mako does not run them for a
@@ -329,13 +358,38 @@ If `.mako/worktree.toml` is absent and `orca.yaml` defines
 automatically. Mako reads each file only if it is a regular file of at
 most 256 KiB in the repository.
 
-`setup_cmd` and `teardown_cmd` run with your permissions, so Mako runs
-them only after you trust the file as it reads (see Repository commands
-below). Until then, Mako still makes and removes the worktree, but skips
-the two commands. The app, `mako run` and `spawn_agent` then say so and
-tell you what to run. When the file changes, Mako skips them again until
-you trust it again. Set `MAKO_NO_WORKTREE_HOOKS=1` in the daemon's
-environment to never run them, trusted or not.
+`setup_cmd`, `session_close_cmd`, and `teardown_cmd` run with your
+permissions, so Mako runs them only after you trust the file as it reads
+(see Repository commands below), and never runs `teardown_cmd` or
+`session_close_cmd` in a worktree that hosted a sandboxed session (even
+across daemon restarts). Until then, Mako still makes and removes the
+worktree, but skips the commands. The app, `mako run`, `mako worktree
+promote`, and `spawn_agent` say so and tell you what to run. When the
+file changes, Mako skips them again until you trust it again. Set
+`MAKO_NO_WORKTREE_HOOKS=1` in the daemon's environment to never run them,
+trusted or not.
+
+**Promoting a session to a worktree.** A session started in a repository's
+main checkout can be moved mid-session into a fresh isolated worktree
+without losing its session ID or conversation history, using **Move to
+worktree…** in the app (session `⋯` menu, context menu, or command
+palette) or from the CLI:
+
+```sh
+mako worktree promote <session-id> [-branch <name>] [-base <branch>] [-keep-main] [-setup-sync]
+```
+
+Mako quiesces the running agent first, snapshots the staged index and
+working tree under `refs/mako/promote/<session-id>`, creates the worktree
+and transfers all staged, unstaged, and untracked changes before running
+`shared_paths`/`copy_paths` and `setup_cmd`, re-roots and restarts the
+session in place (resuming natively for `codex` and `agy`, using a
+budgeted transcript handoff for cwd-keyed and ACP drivers, and injecting
+a promotion notice on every agent), and cleans the main checkout last
+only if it did not change concurrently (preserving `shared_paths` and
+`copy_paths` sources). When another live session is active in the main
+checkout, uncommitted changes are copied instead of cleared from main.
+Sandboxed and direct-SSH sessions cannot be promoted.
 
 **Networking.** The CLI and the app talk to their daemon on a Unix socket
 in the configuration folder. Daemons communicate over an embedded IVNP

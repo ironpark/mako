@@ -143,6 +143,21 @@ func (f *Flags) Pin(command []string, id string) ([]string, bool) {
 // prompt would start the work twice.
 func (f *Flags) Resume(command []string, id string) []string {
 	args := []string{command[0], f.ResumeFlags[0], id}
+	return append(args, f.cleanArgs(command)...)
+}
+
+// Fresh returns command stripped of old conversation pickers (--resume,
+// --continue, --session-id, etc.) and initial positional/flag prompts while
+// retaining runtime settings (model, effort, permissions, add-dir, etc.).
+func (f *Flags) Fresh(command []string) []string {
+	if len(command) == 0 {
+		return nil
+	}
+	return append([]string{command[0]}, f.cleanArgs(command)...)
+}
+
+func (f *Flags) cleanArgs(command []string) []string {
+	var args []string
 	for i := 1; i < len(command); i++ {
 		arg := command[i]
 		if arg == "--" {

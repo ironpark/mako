@@ -29,6 +29,7 @@ type transcriptSegment struct {
 	Agent            string    `json:"agent"`
 	Profile          string    `json:"profile,omitempty"`
 	Model            string    `json:"model,omitempty"`
+	Project          string    `json:"project,omitempty"`
 	Sandbox          string    `json:"sandbox,omitempty"`
 	SandboxKnown     bool      `json:"sandbox_known,omitempty"`
 	ConversationID   string    `json:"conversation_id,omitempty"`
@@ -379,6 +380,7 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 			Agent:            fromAgent,
 			Profile:          fromProfile,
 			Model:            fromModel,
+			Project:          info.GetProject(),
 			Sandbox:          saved.Sandbox,
 			SandboxKnown:     true,
 			ConversationID:   fromConvID,
@@ -397,21 +399,8 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 	// Stop the old process cleanly and wait for its teardown goroutine to
 	// release MCP peers, token files, and bridges before reusing sessionID.
 	if hasLive {
-		var liveStartedAt int64
-		if ts := live.Info().GetStartedAt(); ts != nil && ts.IsValid() {
-			liveStartedAt = ts.AsTime().UnixNano()
-		}
-		endSwitchClose := d.beginSwitchClose(sessionID, liveStartedAt)
+		endSwitchClose := d.stopLiveSessionForTransition(sessionID, live)
 		defer endSwitchClose()
-		d.approvals.cancelSession(sessionID)
-		d.endSessionSecrets(sessionID)
-		d.sessionMu.Lock()
-		d.sessions.remove(sessionID)
-		d.sessionMu.Unlock()
-		_ = live.Close()
-		d.waitSessionCleanup(live)
-		d.live.forget(sessionID)
-		d.sideForks.forget(sessionID)
 	}
 
 	// Update d.saved[sessionID] with cleared native conversation bindings and
@@ -445,15 +434,7 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 	}
 	d.saved[sessionID] = switchedSaved
 	if err := d.saveSessionsLocked(); err != nil {
-		if hadPrev {
-			prevSaved.Info = proto.CloneOf(prevSaved.Info)
-			if prevSaved.Info != nil {
-				prevSaved.Info.State = protocol.StateStopped
-			}
-			d.saved[sessionID] = prevSaved
-		} else {
-			delete(d.saved, sessionID)
-		}
+		d.restoreSavedSessionLocked(sessionID, prevSaved, hadPrev)
 		d.sessionMu.Unlock()
 		d.invalidatePriorSegments(sessionID)
 		return nil, fmt.Errorf("switch agent: save session: %w", err)
@@ -465,19 +446,7 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 	if err != nil {
 		// Restore previous saved metadata on launch failure so the prior
 		// conversation remains resumable.
-		d.sessionMu.Lock()
-		if hadPrev {
-			prevSaved.Info = proto.CloneOf(prevSaved.Info)
-			if prevSaved.Info != nil {
-				prevSaved.Info.State = protocol.StateStopped
-			}
-			d.saved[sessionID] = prevSaved
-		} else {
-			delete(d.saved, sessionID)
-		}
-		_ = d.saveSessionsLocked()
-		d.sessionMu.Unlock()
-		d.invalidatePriorSegments(sessionID)
+		d.rollbackSavedSession(sessionID, prevSaved, hadPrev)
 		return nil, fmt.Errorf("switch agent: start %s: %w", targetAgent, err)
 	}
 
@@ -525,6 +494,55 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 		Session: d.withHead(nextSession.Info()),
 		Handoff: summary,
 	}, nil
+}
+
+// stopLiveSessionForTransition quiesces and closes an active session in place
+// during an agent switch or worktree promotion without emitting spurious exit
+// notifications or firing session_close_cmd. The caller must defer the returned
+// cleanup function until the transition finishes.
+func (d *Daemon) stopLiveSessionForTransition(sessionID string, live *session.Session) func() {
+	var liveStartedAt int64
+	if ts := live.Info().GetStartedAt(); ts != nil && ts.IsValid() {
+		liveStartedAt = ts.AsTime().UnixNano()
+	}
+	endSwitchClose := d.beginSwitchClose(sessionID, liveStartedAt)
+	d.approvals.cancelSession(sessionID)
+	d.endSessionSecrets(sessionID)
+	d.sessionMu.Lock()
+	d.sessions.remove(sessionID)
+	d.sessionMu.Unlock()
+	_ = live.Close()
+	d.waitSessionCleanup(live)
+	d.live.forget(sessionID)
+	d.sideForks.forget(sessionID)
+	return endSwitchClose
+}
+
+// restoreSavedSessionLocked restores prevSaved (in StateStopped) or deletes
+// sessionID from d.saved. Caller holds d.sessionMu.
+func (d *Daemon) restoreSavedSessionLocked(sessionID string, prevSaved savedSession, hadPrev bool) {
+	if hadPrev {
+		prevSaved.Info = proto.CloneOf(prevSaved.Info)
+		if prevSaved.Info != nil {
+			prevSaved.Info.State = protocol.StateStopped
+		}
+		d.saved[sessionID] = prevSaved
+	} else {
+		delete(d.saved, sessionID)
+	}
+}
+
+// rollbackSavedSession restores prevSaved on disk and invalidates cached prior
+// transcript segments after an in-place transition fails. Returns any disk
+// persistence error so callers do not destroy resources still referenced on
+// disk.
+func (d *Daemon) rollbackSavedSession(sessionID string, prevSaved savedSession, hadPrev bool) error {
+	d.sessionMu.Lock()
+	d.restoreSavedSessionLocked(sessionID, prevSaved, hadPrev)
+	err := d.saveSessionsLocked()
+	d.sessionMu.Unlock()
+	d.invalidatePriorSegments(sessionID)
+	return err
 }
 
 func (d *Daemon) sessionCurrentModel(info *protocol.SessionInfo, live *session.Session, hasLive bool, saved savedSession) string {
@@ -628,10 +646,11 @@ func (d *Daemon) deliverCodexOrInitialPrompt(s *session.Session, b *codexBridge,
 
 func (d *Daemon) readSegmentMessages(ctx context.Context, project string, seg transcriptSegment, sandboxMode string) ([]*protocol.ChatMessage, bool) {
 	sandboxMode = segmentSandbox(seg, sandboxMode)
+	segProject := cmp.Or(seg.Project, project)
 	segInfo := &protocol.SessionInfo{
 		Agent:          seg.Agent,
 		Profile:        seg.Profile,
-		Project:        project,
+		Project:        segProject,
 		ConversationId: seg.ConversationID,
 	}
 	if seg.TranscriptPath != "" {
@@ -642,7 +661,7 @@ func (d *Daemon) readSegmentMessages(ctx context.Context, project string, seg tr
 	if seg.ConversationID != "" {
 		env := d.savedTranscriptEnv(savedSession{
 			Info:    segInfo,
-			Request: &protocol.OpenSession{Agent: seg.Agent, Profile: seg.Profile, Project: project},
+			Request: &protocol.OpenSession{Agent: seg.Agent, Profile: seg.Profile, Project: segProject},
 			Sandbox: sandboxMode,
 		})
 		if path, err := transcript.Locate(ctx, segInfo, env); err == nil && path != "" {
@@ -695,6 +714,7 @@ type priorSegmentsKey struct {
 	count            int
 	lastSwitch       int64
 	lastAgent        string
+	lastProject      string
 	lastConv         string
 	lastPath         string
 	lastSandbox      string
@@ -726,6 +746,7 @@ func priorSegmentsKeyFor(saved savedSession) priorSegmentsKey {
 		count:            len(saved.Segments),
 		lastSwitch:       last.SwitchedAt.UnixNano(),
 		lastAgent:        last.Agent,
+		lastProject:      last.Project,
 		lastConv:         last.ConversationID,
 		lastPath:         last.TranscriptPath,
 		lastSandbox:      last.Sandbox,

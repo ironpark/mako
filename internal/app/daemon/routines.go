@@ -14,6 +14,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/routines"
 	"github.com/ironpark/mako/internal/dev/forge"
+	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -705,10 +706,14 @@ func (d *Daemon) executeRoutineWithHook(ctx context.Context, r routines.Routine,
 		Cols:    120,
 		Rows:    36,
 	}
+	runWait := 45 * time.Second
 	if r.Worktree {
-		req.Worktree = &protocol.Worktree{Branch: r.BranchName(time.Now())}
+		// Routines force synchronous worktree setup so the initial prompt
+		// runs against a fully bootstrapped worktree.
+		req.Worktree = &protocol.Worktree{Branch: r.BranchName(time.Now()), SetupAsync: new(false)}
+		runWait += gitops.WorktreeTimeout
 	}
-	runCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	runCtx, cancel := context.WithTimeout(ctx, runWait)
 	defer cancel()
 	s, err := d.openSession(runCtx, req)
 	if err != nil {

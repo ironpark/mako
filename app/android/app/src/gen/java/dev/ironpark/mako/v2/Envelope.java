@@ -179,6 +179,8 @@ public  final class Envelope extends
     SSH_HOST_INSTALL_EVENT(190),
     RUN_TEMPLATE(191),
     TEMPLATE_RESULT(192),
+    PROMOTE_TO_WORKTREE(206),
+    PROMOTE_TO_WORKTREE_RESULT(207),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -347,6 +349,8 @@ public  final class Envelope extends
         case 190: return SSH_HOST_INSTALL_EVENT;
         case 191: return RUN_TEMPLATE;
         case 192: return TEMPLATE_RESULT;
+        case 206: return PROMOTE_TO_WORKTREE;
+        case 207: return PROMOTE_TO_WORKTREE_RESULT;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -8725,6 +8729,126 @@ public  final class Envelope extends
     }
   }
 
+  public static final int PROMOTE_TO_WORKTREE_FIELD_NUMBER = 206;
+  /**
+   * <pre>
+   * Mid-session worktree promotion (revision 64).
+   * </pre>
+   *
+   * <code>.mako.v2.PromoteToWorktree promote_to_worktree = 206 [json_name = "promoteToWorktree"];</code>
+   */
+  @java.lang.Override
+  public boolean hasPromoteToWorktree() {
+    return bodyCase_ == 206;
+  }
+  /**
+   * <pre>
+   * Mid-session worktree promotion (revision 64).
+   * </pre>
+   *
+   * <code>.mako.v2.PromoteToWorktree promote_to_worktree = 206 [json_name = "promoteToWorktree"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.PromoteToWorktree getPromoteToWorktree() {
+    if (bodyCase_ == 206) {
+       return (dev.ironpark.mako.v2.PromoteToWorktree) body_;
+    }
+    return dev.ironpark.mako.v2.PromoteToWorktree.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * Mid-session worktree promotion (revision 64).
+   * </pre>
+   *
+   * <code>.mako.v2.PromoteToWorktree promote_to_worktree = 206 [json_name = "promoteToWorktree"];</code>
+   */
+  private void setPromoteToWorktree(dev.ironpark.mako.v2.PromoteToWorktree value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 206;
+  }
+  /**
+   * <pre>
+   * Mid-session worktree promotion (revision 64).
+   * </pre>
+   *
+   * <code>.mako.v2.PromoteToWorktree promote_to_worktree = 206 [json_name = "promoteToWorktree"];</code>
+   */
+  private void mergePromoteToWorktree(dev.ironpark.mako.v2.PromoteToWorktree value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 206 &&
+        body_ != dev.ironpark.mako.v2.PromoteToWorktree.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.PromoteToWorktree.newBuilder((dev.ironpark.mako.v2.PromoteToWorktree) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 206;
+  }
+  /**
+   * <pre>
+   * Mid-session worktree promotion (revision 64).
+   * </pre>
+   *
+   * <code>.mako.v2.PromoteToWorktree promote_to_worktree = 206 [json_name = "promoteToWorktree"];</code>
+   */
+  private void clearPromoteToWorktree() {
+    if (bodyCase_ == 206) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int PROMOTE_TO_WORKTREE_RESULT_FIELD_NUMBER = 207;
+  /**
+   * <code>.mako.v2.PromoteToWorktreeResult promote_to_worktree_result = 207 [json_name = "promoteToWorktreeResult"];</code>
+   */
+  @java.lang.Override
+  public boolean hasPromoteToWorktreeResult() {
+    return bodyCase_ == 207;
+  }
+  /**
+   * <code>.mako.v2.PromoteToWorktreeResult promote_to_worktree_result = 207 [json_name = "promoteToWorktreeResult"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.PromoteToWorktreeResult getPromoteToWorktreeResult() {
+    if (bodyCase_ == 207) {
+       return (dev.ironpark.mako.v2.PromoteToWorktreeResult) body_;
+    }
+    return dev.ironpark.mako.v2.PromoteToWorktreeResult.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.PromoteToWorktreeResult promote_to_worktree_result = 207 [json_name = "promoteToWorktreeResult"];</code>
+   */
+  private void setPromoteToWorktreeResult(dev.ironpark.mako.v2.PromoteToWorktreeResult value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 207;
+  }
+  /**
+   * <code>.mako.v2.PromoteToWorktreeResult promote_to_worktree_result = 207 [json_name = "promoteToWorktreeResult"];</code>
+   */
+  private void mergePromoteToWorktreeResult(dev.ironpark.mako.v2.PromoteToWorktreeResult value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 207 &&
+        body_ != dev.ironpark.mako.v2.PromoteToWorktreeResult.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.PromoteToWorktreeResult.newBuilder((dev.ironpark.mako.v2.PromoteToWorktreeResult) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 207;
+  }
+  /**
+   * <code>.mako.v2.PromoteToWorktreeResult promote_to_worktree_result = 207 [json_name = "promoteToWorktreeResult"];</code>
+   */
+  private void clearPromoteToWorktreeResult() {
+    if (bodyCase_ == 207) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
   public static dev.ironpark.mako.v2.Envelope parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -17012,6 +17136,126 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Mid-session worktree promotion (revision 64).
+     * </pre>
+     *
+     * <code>.mako.v2.PromoteToWorktree promote_to_worktree = 206 [json_name = "promoteToWorktree"];</code>
+     */
+    @java.lang.Override
+    public boolean hasPromoteToWorktree() {
+      return instance.hasPromoteToWorktree();
+    }
+    /**
+     * <pre>
+     * Mid-session worktree promotion (revision 64).
+     * </pre>
+     *
+     * <code>.mako.v2.PromoteToWorktree promote_to_worktree = 206 [json_name = "promoteToWorktree"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.PromoteToWorktree getPromoteToWorktree() {
+      return instance.getPromoteToWorktree();
+    }
+    /**
+     * <pre>
+     * Mid-session worktree promotion (revision 64).
+     * </pre>
+     *
+     * <code>.mako.v2.PromoteToWorktree promote_to_worktree = 206 [json_name = "promoteToWorktree"];</code>
+     */
+    public Builder setPromoteToWorktree(dev.ironpark.mako.v2.PromoteToWorktree value) {
+      copyOnWrite();
+      instance.setPromoteToWorktree(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Mid-session worktree promotion (revision 64).
+     * </pre>
+     *
+     * <code>.mako.v2.PromoteToWorktree promote_to_worktree = 206 [json_name = "promoteToWorktree"];</code>
+     */
+    public Builder setPromoteToWorktree(
+        dev.ironpark.mako.v2.PromoteToWorktree.Builder builderForValue) {
+      copyOnWrite();
+      instance.setPromoteToWorktree(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Mid-session worktree promotion (revision 64).
+     * </pre>
+     *
+     * <code>.mako.v2.PromoteToWorktree promote_to_worktree = 206 [json_name = "promoteToWorktree"];</code>
+     */
+    public Builder mergePromoteToWorktree(dev.ironpark.mako.v2.PromoteToWorktree value) {
+      copyOnWrite();
+      instance.mergePromoteToWorktree(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Mid-session worktree promotion (revision 64).
+     * </pre>
+     *
+     * <code>.mako.v2.PromoteToWorktree promote_to_worktree = 206 [json_name = "promoteToWorktree"];</code>
+     */
+    public Builder clearPromoteToWorktree() {
+      copyOnWrite();
+      instance.clearPromoteToWorktree();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.PromoteToWorktreeResult promote_to_worktree_result = 207 [json_name = "promoteToWorktreeResult"];</code>
+     */
+    @java.lang.Override
+    public boolean hasPromoteToWorktreeResult() {
+      return instance.hasPromoteToWorktreeResult();
+    }
+    /**
+     * <code>.mako.v2.PromoteToWorktreeResult promote_to_worktree_result = 207 [json_name = "promoteToWorktreeResult"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.PromoteToWorktreeResult getPromoteToWorktreeResult() {
+      return instance.getPromoteToWorktreeResult();
+    }
+    /**
+     * <code>.mako.v2.PromoteToWorktreeResult promote_to_worktree_result = 207 [json_name = "promoteToWorktreeResult"];</code>
+     */
+    public Builder setPromoteToWorktreeResult(dev.ironpark.mako.v2.PromoteToWorktreeResult value) {
+      copyOnWrite();
+      instance.setPromoteToWorktreeResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.PromoteToWorktreeResult promote_to_worktree_result = 207 [json_name = "promoteToWorktreeResult"];</code>
+     */
+    public Builder setPromoteToWorktreeResult(
+        dev.ironpark.mako.v2.PromoteToWorktreeResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setPromoteToWorktreeResult(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.PromoteToWorktreeResult promote_to_worktree_result = 207 [json_name = "promoteToWorktreeResult"];</code>
+     */
+    public Builder mergePromoteToWorktreeResult(dev.ironpark.mako.v2.PromoteToWorktreeResult value) {
+      copyOnWrite();
+      instance.mergePromoteToWorktreeResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.PromoteToWorktreeResult promote_to_worktree_result = 207 [json_name = "promoteToWorktreeResult"];</code>
+     */
+    public Builder clearPromoteToWorktreeResult() {
+      copyOnWrite();
+      instance.clearPromoteToWorktreeResult();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Envelope)
   }
   @java.lang.Override
@@ -17185,9 +17429,11 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.SSHHostInstallEvent.class,
             dev.ironpark.mako.v2.RunTemplate.class,
             dev.ironpark.mako.v2.TemplateResult.class,
+            dev.ironpark.mako.v2.PromoteToWorktree.class,
+            dev.ironpark.mako.v2.PromoteToWorktreeResult.class,
           };
           java.lang.String info =
-              "\u0000\u009b\u0001\u0000\u0001\u00c0\u009b\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u009d\u0001\u0000\u0001\u00cf\u009d\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -17207,7 +17453,7 @@ public  final class Envelope extends
               "<\u0000\u00ab<\u0000\u00ac<\u0000\u00ad<\u0000\u00ae<\u0000\u00af<\u0000\u00b0<\u0000" +
               "\u00b1<\u0000\u00b2<\u0000\u00b3<\u0000\u00b4<\u0000\u00b5<\u0000\u00b6<\u0000\u00b7" +
               "<\u0000\u00b8<\u0000\u00b9<\u0000\u00ba<\u0000\u00bb<\u0000\u00bc<\u0000\u00bd<\u0000" +
-              "\u00be<\u0000\u00bf<\u0000\u00c0<\u0000";
+              "\u00be<\u0000\u00bf<\u0000\u00c0<\u0000\u00ce<\u0000\u00cf<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {
