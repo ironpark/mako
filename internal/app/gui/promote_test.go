@@ -30,6 +30,7 @@ func TestCanPromoteToWorktreeGating(t *testing.T) {
 		{Id: "s-box", NodeId: "n1", Agent: "claude", Project: "/repo", Repo: "/repo"},
 		{Id: "s-ssh", NodeId: "ssh:host1", Agent: "codex", Project: "/repo", Repo: "/repo"},
 		{Id: "s-old", NodeId: "n-old", Agent: "codex", Project: "/repo", Repo: "/repo"},
+		{Id: "s-linked-by-path", NodeId: "n1", Agent: "codex", Project: "/repo.worktrees/other", Repo: "/repo"},
 	})
 
 	if ok, reason := m.canPromoteToWorktree("s-ok"); !ok || reason != "" {
@@ -50,13 +51,28 @@ func TestCanPromoteToWorktreeGating(t *testing.T) {
 	if ok, reason := m.canPromoteToWorktree("s-old"); ok || reason == "" {
 		t.Fatalf("old daemon should be refused: ok=%v reason=%q", ok, reason)
 	}
+	if ok, _ := m.canPromoteToWorktree("s-linked-by-path"); ok {
+		t.Fatal("linked worktree opened by path should not be promotable")
+	}
+
+	// Even when m.Nodes is empty, an outdated local Conn.Self must refuse promotion.
+	m2 := newModel(cfg, "")
+	m2.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n1", Source: "self", Revision: protocol.RevisionDaemonTools}})
+	m2.Sessions.Set([]*protocol.SessionInfo{
+		{Id: "s-local-old", NodeId: "n1", Agent: "codex", Project: "/repo", Repo: "/repo"},
+	})
+	if ok, reason := m2.canPromoteToWorktree("s-local-old"); ok || reason == "" {
+		t.Fatalf("outdated local daemon with empty Nodes should be refused: ok=%v reason=%q", ok, reason)
+	}
 }
 
 func TestAskPromoteWorktreeLocksKeepMainWhenShared(t *testing.T) {
 	cfg := config.Default()
 	cfg.NodeID = "n1"
 	m := newModel(cfg, "")
-	m.Nodes.Set([]*protocol.Node{{Id: "n1", Source: "self", Revision: protocol.RevisionWorktreeLifecycle}})
+	self := &protocol.Node{Id: "n1", Source: "self", Revision: protocol.RevisionWorktreeLifecycle}
+	m.Conn.Set(connState{OK: true, Self: self})
+	m.Nodes.Set([]*protocol.Node{self})
 	m.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "s1", NodeId: "n1", Agent: "codex", Project: "/repo", Repo: "/repo", State: protocol.StateRunning},
 		{Id: "s2", NodeId: "n1", Agent: "shell", Project: "/repo/sub", Repo: "/repo", State: protocol.StateRunning},

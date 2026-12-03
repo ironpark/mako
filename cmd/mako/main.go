@@ -32,7 +32,7 @@ Usage:
   mako addrs                        print this daemon's IVNP addresses (.b32.i2p and
                                      local hints), to list as another's peer
   mako ls                           list agent sessions
-  mako run <agent>[:<profile>] [-- args...]
+  mako run [-worktree] [-branch <name>] [-setup-sync] <agent>[:<profile>] [-- args...]
                                      start an agent, or one of its profiles, and attach
   mako attach <session-id>          attach to a running session
   mako resume <session-id> [-attach]
@@ -254,10 +254,11 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 	case "ls":
 		return listSessions(ctx, c)
 	case "run":
-		if len(args) < 2 {
-			return fmt.Errorf("run needs an agent name")
+		runOpts, err := parseRunCmdArgs(args[1:], useWorktree, branch, setupSync)
+		if err != nil {
+			return err
 		}
-		return runAgent(ctx, c, nodeID, project, useWorktree, branch, setupSync, args[1], args[2:], devices)
+		return runAgent(ctx, c, nodeID, project, runOpts.useWorktree, runOpts.branch, runOpts.setupSync, runOpts.agent, runOpts.extraArgs, devices)
 	case "worktree":
 		return runWorktreeCmd(ctx, c, nodeID, args[1:])
 	case "attach":

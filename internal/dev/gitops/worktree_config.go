@@ -42,7 +42,42 @@ const (
 	// read: as large as a command file the user can trust, which is
 	// repotrust.MaxSize.
 	maxWorktreeConfig = 256 << 10
+	// maxHookOutputBytes bounds the combined stdout/stderr tail retained in
+	// memory for any worktree hook so chatty commands cannot exhaust RAM.
+	maxHookOutputBytes = 64 << 10
 )
+
+// boundedTailWriter keeps at most limit trailing bytes written to it,
+// thread-safely, so hook stdout/stderr never grows unbounded in memory.
+type boundedTailWriter struct {
+	mu    sync.Mutex
+	limit int
+	buf   []byte
+}
+
+func (w *boundedTailWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.limit <= 0 {
+		return len(p), nil
+	}
+	if len(p) >= w.limit {
+		w.buf = append(w.buf[:0], p[len(p)-w.limit:]...)
+		return len(p), nil
+	}
+	w.buf = append(w.buf, p...)
+	if len(w.buf) > w.limit {
+		copy(w.buf, w.buf[len(w.buf)-w.limit:])
+		w.buf = w.buf[:w.limit]
+	}
+	return len(p), nil
+}
+
+func (w *boundedTailWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return string(w.buf)
+}
 
 var (
 	// ErrHookUntrusted reports that a deferred worktree hook's .mako/worktree.toml
@@ -344,6 +379,20 @@ func runOrDeferSetup(ctx context.Context, repo, wtPath, branch, base string, cfg
 		return nil, false, err
 	}
 	defer unlockHooks()
+	freshCfg, verifyErr := verifyWorktreeConfigFreshLocked(repo, cfg.data, trusted)
+	if verifyErr != nil {
+		if errors.Is(verifyErr, ErrHookDisabled) {
+			return nil, false, nil
+		}
+		if errors.Is(verifyErr, ErrHookUntrusted) {
+			return nil, cfg.data != nil, nil
+		}
+		return nil, false, verifyErr
+	}
+	cmdStr = strings.TrimSpace(freshCfg.SetupCmd)
+	if cmdStr == "" {
+		return nil, false, nil
+	}
 	if out, err := runWorktreeHook(ctx, 0, wtPath, repo, branch, base, cmdStr); err != nil {
 		if out != "" {
 			return nil, false, fmt.Errorf("worktree setup_cmd failed: %w\n%s", err, out)
@@ -353,8 +402,48 @@ func runOrDeferSetup(ctx context.Context, repo, wtPath, branch, base string, cfg
 	return nil, false, nil
 }
 
+// verifyWorktreeConfigFreshLocked re-reads .mako/worktree.toml from repo via
+// os.Root after acquiring repoHookLock, verifies MAKO_NO_WORKTREE_HOOKS != 1,
+// verifies its bytes still match expectedData (when non-nil), verifies
+// repotrust against the freshly read bytes, and decodes the config.
+func verifyWorktreeConfigFreshLocked(repo string, expectedData []byte, trusted HookTrust) (WorktreeConfig, error) {
+	if os.Getenv(worktreeHookDisableEnv) == "1" {
+		return WorktreeConfig{}, ErrHookDisabled
+	}
+	if trusted == nil {
+		return WorktreeConfig{}, ErrHookUntrusted
+	}
+	freshData, err := readRepoFile(repo, WorktreeConfigFile, maxWorktreeConfig)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return WorktreeConfig{}, ErrHookUntrusted
+		}
+		return WorktreeConfig{}, fmt.Errorf("read %s: %w", WorktreeConfigFile, err)
+	}
+	if expectedData != nil && !bytes.Equal(freshData, expectedData) {
+		return WorktreeConfig{}, ErrHookUntrusted
+	}
+	if !trusted(repo, WorktreeConfigFile, freshData) {
+		return WorktreeConfig{}, ErrHookUntrusted
+	}
+	var cfg WorktreeConfig
+	md, err := toml.Decode(string(freshData), &cfg)
+	if err != nil {
+		return WorktreeConfig{}, fmt.Errorf("parse %s: %w", WorktreeConfigFile, err)
+	}
+	if undec := md.Undecoded(); len(undec) > 0 {
+		return WorktreeConfig{}, fmt.Errorf("parse %s: unknown field %q", WorktreeConfigFile, undec[0].String())
+	}
+	if err := validateWorktreeConfig(cfg); err != nil {
+		return WorktreeConfig{}, fmt.Errorf("%s: %w", WorktreeConfigFile, err)
+	}
+	cfg.data = freshData
+	return cfg, nil
+}
+
 // RunPendingSetup executes a deferred asynchronous setup_cmd serialized by the
-// repository's hook mutex, re-verifying repotrust and MAKO_NO_WORKTREE_HOOKS
+// repository's hook mutex, re-reading .mako/worktree.toml and re-verifying
+// worktree registration, file identity, repotrust, and MAKO_NO_WORKTREE_HOOKS
 // at dequeue time and starting the 2-minute timeout once dequeued. onRunning,
 // if non-nil, is invoked just before spawning the hook process.
 func RunPendingSetup(ctx context.Context, ps PendingSetup, trusted HookTrust, onRunning func()) (string, error) {
@@ -367,6 +456,12 @@ func RunPendingSetup(ctx context.Context, ps PendingSetup, trusted HookTrust, on
 	if trusted == nil || len(ps.ConfigData) == 0 || !trusted(ps.Repo, WorktreeConfigFile, ps.ConfigData) {
 		return "", ErrHookUntrusted
 	}
+	if err := checkRegistered(ctx, ps.Repo, ps.Path); err != nil {
+		return "", err
+	}
+	if !samePath(Repo(ps.Path), ps.Repo) {
+		return "", fmt.Errorf("%s is no longer a worktree of %s", ps.Path, ps.Repo)
+	}
 	unlockHooks, err := lockRepoHooks(ctx, ps.Repo)
 	if err != nil {
 		return "", err
@@ -375,24 +470,33 @@ func RunPendingSetup(ctx context.Context, ps PendingSetup, trusted HookTrust, on
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if os.Getenv(worktreeHookDisableEnv) == "1" {
-		return "", ErrHookDisabled
+	if err := checkRegistered(ctx, ps.Repo, ps.Path); err != nil {
+		return "", err
 	}
-	if !trusted(ps.Repo, WorktreeConfigFile, ps.ConfigData) {
-		return "", ErrHookUntrusted
+	if !samePath(Repo(ps.Path), ps.Repo) {
+		return "", fmt.Errorf("%s is no longer a worktree of %s", ps.Path, ps.Repo)
+	}
+	freshCfg, err := verifyWorktreeConfigFreshLocked(ps.Repo, ps.ConfigData, trusted)
+	if err != nil {
+		return "", err
+	}
+	cmdStr := strings.TrimSpace(freshCfg.SetupCmd)
+	if cmdStr == "" {
+		return "", nil
 	}
 	if onRunning != nil {
 		onRunning()
 	}
-	return runWorktreeHookWithTimeout(ctx, worktreeHookTimeout, 0, ps.Path, ps.Repo, ps.Branch, ps.Base, ps.Command, nil)
+	return runWorktreeHookWithTimeout(ctx, worktreeHookTimeout, 0, ps.Path, ps.Repo, ps.Branch, ps.Base, cmdStr, nil)
 }
 
 // RunSessionCloseHook executes the repository's session_close_cmd for worktree
 // w after the last session in that worktree closes permanently while the
 // worktree remains on disk. It validates registration, repotrust, and
-// MAKO_NO_WORKTREE_HOOKS, serializes under the per-repo hook mutex, and
-// invokes onBeforeRun (if non-nil) right before execution to allow the caller
-// to re-verify last-session-out and sandbox invariants.
+// MAKO_NO_WORKTREE_HOOKS, serializes under the per-repo hook mutex, re-reads
+// .mako/worktree.toml after acquiring the lock, and invokes onBeforeRun (if
+// non-nil) right before execution to allow the caller to re-verify
+// last-session-out, occupancy generation, and sandbox invariants.
 func RunSessionCloseHook(ctx context.Context, w *protocol.Worktree, sessionID string, trusted HookTrust, onBeforeRun func() bool) (string, error) {
 	repo, wtPath := w.GetRepo(), w.GetPath()
 	if repo == "" || wtPath == "" {
@@ -411,8 +515,7 @@ func RunSessionCloseHook(ctx context.Context, w *protocol.Worktree, sessionID st
 	if err != nil {
 		return "", err
 	}
-	cmdStr := strings.TrimSpace(cfg.SessionCloseCmd)
-	if cmdStr == "" || !cfg.hooksRun(repo, trusted) {
+	if strings.TrimSpace(cfg.SessionCloseCmd) == "" || !cfg.hooksRun(repo, trusted) {
 		return "", nil
 	}
 	unlockHooks, err := lockRepoHooks(ctx, repo)
@@ -423,9 +526,6 @@ func RunSessionCloseHook(ctx context.Context, w *protocol.Worktree, sessionID st
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if os.Getenv(worktreeHookDisableEnv) == "1" {
-		return "", nil
-	}
 	if onBeforeRun != nil && !onBeforeRun() {
 		return "", nil
 	}
@@ -435,7 +535,15 @@ func RunSessionCloseHook(ctx context.Context, w *protocol.Worktree, sessionID st
 	if !samePath(Repo(wtPath), repo) {
 		return "", nil
 	}
-	if !cfg.hooksRun(repo, trusted) {
+	freshCfg, err := verifyWorktreeConfigFreshLocked(repo, nil, trusted)
+	if err != nil {
+		if errors.Is(err, ErrHookDisabled) || errors.Is(err, ErrHookUntrusted) {
+			return "", nil
+		}
+		return "", err
+	}
+	cmdStr := strings.TrimSpace(freshCfg.SessionCloseCmd)
+	if cmdStr == "" {
 		return "", nil
 	}
 	var extraEnv []string
@@ -466,6 +574,20 @@ func teardownWorktree(ctx context.Context, repo, wtPath, branch, base string, cf
 		return fmt.Sprintf("warning: teardown_cmd failed (%v); the worktree was removed anyway", err)
 	}
 	defer unlockHooks()
+	freshCfg, err := verifyWorktreeConfigFreshLocked(repo, nil, trusted)
+	if err != nil {
+		if errors.Is(err, ErrHookDisabled) {
+			return ""
+		}
+		if errors.Is(err, ErrHookUntrusted) {
+			return skippedHook(repo, "teardown_cmd")
+		}
+		return fmt.Sprintf("warning: teardown_cmd failed (%v); the worktree was removed anyway", err)
+	}
+	cmdStr = strings.TrimSpace(freshCfg.TeardownCmd)
+	if cmdStr == "" {
+		return ""
+	}
 	out, err := runWorktreeHook(ctx, removeReserve, wtPath, repo, branch, base, cmdStr)
 	if err == nil {
 		return ""
@@ -845,11 +967,14 @@ func runWorktreeHookWithTimeout(ctx context.Context, timeout, reserve time.Durat
 	if len(extraEnv) > 0 {
 		cmd.Env = append(cmd.Env, extraEnv...)
 	}
-	out, err := safeexec.CombinedOutput(cmd)
+	tail := &boundedTailWriter{limit: maxHookOutputBytes}
+	cmd.Stdout = tail
+	cmd.Stderr = tail
+	err := safeexec.Run(cmd)
 	if err != nil && errors.Is(hookCtx.Err(), context.DeadlineExceeded) {
-		err = fmt.Errorf("ran out of its %s", limit.Round(time.Second))
+		err = fmt.Errorf("ran out of its %s: %w", limit.Round(time.Second), context.DeadlineExceeded)
 	}
-	return strings.TrimSpace(string(out)), err
+	return strings.TrimSpace(tail.String()), err
 }
 
 // cmdSpecial are the characters cmd reads as its own in a line, after it

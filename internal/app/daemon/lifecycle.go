@@ -164,6 +164,7 @@ type hookRuns struct {
 // hookLane is what of one session's hooks waits to run.
 type hookLane struct {
 	queue []func()
+	done  chan struct{}
 }
 
 // start runs fn in the lane of session id after what is in it, false when
@@ -184,7 +185,7 @@ func (r *hookRuns) start(id string, fn func()) bool {
 	if r.lanes == nil {
 		r.lanes = map[string]*hookLane{}
 	}
-	lane := &hookLane{queue: []func(){fn}}
+	lane := &hookLane{queue: []func(){fn}, done: make(chan struct{})}
 	r.lanes[id] = lane
 	r.wg.Go(func() { r.drain(id, lane) })
 	return true
@@ -192,6 +193,7 @@ func (r *hookRuns) start(id string, fn func()) bool {
 
 // drain runs lane's functions until it is empty, then lets it go.
 func (r *hookRuns) drain(id string, lane *hookLane) {
+	defer close(lane.done)
 	for {
 		r.mu.Lock()
 		if len(lane.queue) == 0 {
@@ -203,6 +205,24 @@ func (r *hookRuns) drain(id string, lane *hookLane) {
 		lane.queue = lane.queue[1:]
 		r.mu.Unlock()
 		fn()
+	}
+}
+
+// waitSession waits until any currently queued or running lifecycle hooks for
+// session id finish, or ctx expires.
+func (r *hookRuns) waitSession(ctx context.Context, id string) error {
+	for {
+		r.mu.Lock()
+		lane := r.lanes[id]
+		r.mu.Unlock()
+		if lane == nil {
+			return nil
+		}
+		select {
+		case <-lane.done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 }
 

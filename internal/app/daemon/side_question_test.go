@@ -1782,7 +1782,7 @@ func TestAskSideQuestionClientDisconnectCancelsAndAllowsImmediateRetry(t *testin
 		d.sideQuestions.mu.Lock()
 		busy := d.sideQuestions.inFlight["side-cancel"]
 		d.sideQuestions.mu.Unlock()
-		return !busy
+		return busy == nil
 	})
 	res, err = cli.AskSideQuestion(t.Context(), &protocol.AskSideQuestion{
 		NodeId:    d.config().NodeID,
@@ -2013,7 +2013,7 @@ func TestAskSideQuestionCodexCancelReleasesLockDuringSlowTeardown(t *testing.T) 
 		d.sideQuestions.mu.Lock()
 		busy := d.sideQuestions.inFlight[s.ID()]
 		d.sideQuestions.mu.Unlock()
-		return !busy
+		return busy == nil
 	})
 	res, err := cli.AskSideQuestion(t.Context(), &protocol.AskSideQuestion{
 		NodeId:    d.config().NodeID,

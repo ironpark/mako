@@ -59,13 +59,21 @@ func (m *model) canPromoteToWorktree(id string) (ok bool, reason string) {
 	if s.GetRepo() == "" {
 		return false, ""
 	}
+	// A session opened directly inside a linked worktree by path has Repo set
+	// to the main checkout while Project lies outside Repo.
+	if s.GetProject() != "" && !pathscope.Within(s.GetProject(), s.GetRepo()) {
+		return false, ""
+	}
 	if config.IsSSHNodeID(s.GetNodeId()) {
 		return false, T("Moving to a worktree is not supported for direct SSH sessions.")
 	}
 	if m.sessionConfiguredSandboxed(s) {
 		return false, T("Moving to a worktree is not supported for sandboxed sessions.")
 	}
-	if s.GetNodeId() != "" && len(ggui.Peek(m.Nodes)) > 0 && !m.nodeHas(id, protocol.RevisionWorktreeLifecycle) {
+	conn := ggui.Peek(m.Conn)
+	nodes := ggui.Peek(m.Nodes)
+	if s.GetNodeId() != "" && (conn.Self != nil || len(nodes) > 0) &&
+		!nodeSupportsRevision(conn, nodes, s.GetNodeId(), protocol.RevisionWorktreeLifecycle) {
 		return false, T("Update this node's daemon to move sessions to a worktree.")
 	}
 	return true, ""
@@ -114,7 +122,7 @@ func (m *model) otherLiveSessionInMain(id string) bool {
 		if o.GetWorktree().GetPath() != "" {
 			continue
 		}
-		if o.GetRepo() == repo || pathscope.Within(o.GetProject(), repo) {
+		if (o.GetProject() == "" && o.GetRepo() == repo) || pathscope.Within(o.GetProject(), repo) {
 			return true
 		}
 	}

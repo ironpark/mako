@@ -53,10 +53,12 @@ type savedSession struct {
 	// switches or worktree promotions so Chat history and MCP on-demand turn
 	// lookup stay continuous.
 	Segments []transcriptSegment
-	// PendingHandoff is a handoff/promotion notice queued for a stopped
-	// session that was promoted eagerly while stopped; delivered and cleared
-	// the next time the session starts.
+	// PendingHandoff is a handoff/promotion notice queued for a session;
+	// delivered once the session starts and cleared only after delivery.
 	PendingHandoff string
+	// ForceFresh suppresses legacy transcript.Recover on the next start of a
+	// stopped session that was eagerly converted to handoff during promotion.
+	ForceFresh bool
 	// PendingPromotion records an in-flight mid-session worktree promotion so
 	// a daemon crash mid-promotion can be swept cleanly on the next startup.
 	PendingPromotion *pendingPromotion
@@ -65,11 +67,11 @@ type savedSession struct {
 // pendingPromotion tracks an in-progress mid-session worktree promotion across
 // daemon restarts.
 type pendingPromotion struct {
-	Repo         string `json:"repo"`
-	WorktreePath string `json:"worktree_path"`
-	Branch       string `json:"branch"`
-	SnapshotRef  string `json:"snapshot_ref,omitempty"`
-	Phase        string `json:"phase"` // "prepared", "persisted"
+	Repo           string `json:"repo"`
+	WorktreePath   string `json:"worktree_path"`
+	Branch         string `json:"branch"`
+	SnapshotPrefix string `json:"snapshot_prefix,omitempty"`
+	Phase          string `json:"phase"` // "preparing", "persisted"
 }
 
 // savedJSON is a savedSession as sessions.json has it. The messages are in
@@ -88,6 +90,7 @@ type savedJSON struct {
 	Sandbox          string              `json:"sandbox,omitempty"`
 	Segments         []transcriptSegment `json:"segments,omitempty"`
 	PendingHandoff   string              `json:"pending_handoff,omitempty"`
+	ForceFresh       bool                `json:"force_fresh,omitempty"`
 	PendingPromotion *pendingPromotion   `json:"pending_promotion,omitempty"`
 }
 
@@ -110,7 +113,7 @@ func (e savedSession) MarshalJSON() ([]byte, error) {
 		ParentID: e.ParentID, ParentNodeID: e.ParentNodeID, PluginID: e.PluginID,
 		PinnedRepo: e.PinnedRepo, PinnedRemote: e.PinnedRemote,
 		Sandbox: e.Sandbox, Segments: e.Segments,
-		PendingHandoff: e.PendingHandoff, PendingPromotion: e.PendingPromotion,
+		PendingHandoff: e.PendingHandoff, ForceFresh: e.ForceFresh, PendingPromotion: e.PendingPromotion,
 	})
 }
 
@@ -129,6 +132,7 @@ func (e *savedSession) UnmarshalJSON(data []byte) error {
 	e.Sandbox = raw.Sandbox
 	e.Segments = raw.Segments
 	e.PendingHandoff = raw.PendingHandoff
+	e.ForceFresh = raw.ForceFresh
 	e.PendingPromotion = raw.PendingPromotion
 	if len(raw.Info) > 0 {
 		if err := savedUnmarshal.Unmarshal(raw.Info, e.Info); err != nil {
@@ -287,7 +291,11 @@ func (d *Daemon) withHead(info *protocol.SessionInfo) *protocol.SessionInfo {
 	}
 	h := d.heads.of(info.GetProject())
 	info.Branch, info.Repo, info.Owner, info.Remote, info.GitStamp = h.branch, h.repo, h.owner, h.remote, h.stamp
-	if wtPath := info.GetWorktree().GetPath(); wtPath != "" {
+	wtPath := info.GetWorktree().GetPath()
+	if wtPath == "" {
+		wtPath = linkedWorktreeForPath(info.GetProject()).GetPath()
+	}
+	if wtPath != "" {
 		info.WorktreeSetup = d.worktreeHooks.status(wtPath)
 	}
 	return info
@@ -462,6 +470,11 @@ func projectTaskPromptFromNode(parent, parentNodeName, prompt string) string {
 }
 
 func (d *Daemon) attachSession(ctx context.Context, id string) (*session.Session, error) {
+	release, err := d.switchGuard.acquireWait(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	d.sessionMu.Lock()
 	s, live := d.sessions.get(id)
 	saved, ok := d.saved[id]
@@ -604,8 +617,10 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 		// repository's base_ref, or the project's HEAD. The repository's
 		// setup_cmd runs only while the user trusts its file as it reads;
 		// the worktree says it was skipped otherwise.
+		// Never run or schedule unconfined setup_cmd for sandboxed launches
+		// (both PTY and ACP).
 		var trusted gitops.HookTrust
-		if d.repoTrust != nil {
+		if launch.Sandbox == "" && d.repoTrust != nil {
 			trusted = d.repoTrust.Trusted
 		}
 		made, err := gitops.AddWorktree(wtCtx, project, gitops.NewWorktree{
@@ -647,6 +662,35 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 			}
 		}()
 	}
+	// For any sandboxed launch (worktree or project-only, PTY or ACP):
+	// 1. Durably persist canonical checkout taint BEFORE launching the sandboxed
+	//    process (fail closed on I/O error).
+	// 2. Cancel and drain any queued/running unconfined hooks on that worktree
+	//    so an unconfined setup_cmd/session_close_cmd never runs concurrently
+	//    with sandboxed agent write access.
+	if launch.Sandbox != "" {
+		if err := d.persistSandboxedCheckout(req.GetWorktree().GetPath(), req.GetProject()); err != nil {
+			return nil, err
+		}
+		if wtRoot := cmp.Or(req.GetWorktree().GetPath(), linkedWorktreeForPath(req.GetProject()).GetPath()); wtRoot != "" {
+			if err := d.worktreeHooks.cancelAndWait(ctx, wtRoot); err != nil {
+				return nil, fmt.Errorf("waiting for worktree hooks before sandboxed launch: %w", err)
+			}
+		}
+	}
+
+	// Normalize effective cwd flags on resolved driver commands (including
+	// profile-supplied flags) when running inside a worktree so stale -C/--cd/
+	// --cwd flags never override the worktree directory.
+	if req.GetWorktree().GetPath() != "" && len(launch.Command) > 1 {
+		switch req.GetAgent() {
+		case "codex":
+			launch.Command = append([]string{launch.Command[0]}, stripFlagWithValue(launch.Command[1:], "-C", "--cd")...)
+		case "pi", "omp":
+			launch.Command = append([]string{launch.Command[0]}, stripFlagWithValue(launch.Command[1:], "--cwd", "-C")...)
+		}
+	}
+
 	// A project that gives its folders gives them to an agent started in
 	// one: worked out at each start, so a resumed session has its
 	// project's folders as they are now.
@@ -731,17 +775,22 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 		launch.SetEnv("AGENT_MAKO_PARENT_NODE", parentNode)
 	}
 
+	if existed && previous.ForceFresh {
+		ctx = switching(ctx)
+	}
 	if launch.IsACP() {
 		s, err := d.startACPSession(ctx, id, req, &launch, previous, existed, parent, parentNode, pluginID, pinnedRepo, pinnedRemote, extraDirs, sandboxHome)
 		if err != nil {
 			return nil, err
 		}
 		startedOK = true
-		if pendingSetup != nil {
+		if pendingSetup != nil && launch.Sandbox == "" {
 			d.worktreeHooks.startSetup(d, *pendingSetup)
 		}
 		if previous.PendingHandoff != "" {
-			d.deliverSessionNotice(s, previous.PendingHandoff)
+			if d.deliverSessionNotice(d.ctx, s, previous.PendingHandoff) {
+				d.clearPendingHandoff(id, previous.PendingHandoff)
+			}
 		}
 		return s, nil
 	}
@@ -827,21 +876,23 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	}
 
 	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
 	previous, ok := d.saved[id]
 	if ok != existed {
+		d.sessionMu.Unlock()
 		cleanup()
 		return nil, fmt.Errorf("session %q changed while it was starting", id)
 	}
 	// A conversation recovered for an older saved session is only its own
 	// while no other session took it in the meantime.
-	if existed && previous.Info.GetConversationId() == "" && d.claimedLocked(id)[conversationID] {
+	if existed && previous.Info.GetConversationId() == "" && !isSwitching(ctx) && d.claimedLocked(id)[conversationID] {
+		d.sessionMu.Unlock()
 		cleanup()
 		return nil, fmt.Errorf("conversation %s already belongs to another session", conversationID)
 	}
 	s, err := session.Start(session.Spec{ID: id, NodeID: d.config().NodeID, Agent: req.GetAgent(), Profile: req.GetProfile(),
 		Project: req.GetProject(), Command: launch.Command, Shown: launch.Shown, Env: launch.Env, Cols: uint16(req.GetCols()), Rows: uint16(req.GetRows()), Worktree: req.GetWorktree(), OnChange: d.pokeStatus})
 	if err != nil {
+		d.sessionMu.Unlock()
 		cleanup()
 		return nil, err
 	}
@@ -856,11 +907,14 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	info := s.Info()
 	// Commands can embed ephemeral MCP config and secrets; only persist inputs.
 	info.Command = nil
+	pendingHandoff := previous.PendingHandoff
 	d.saved[id] = savedSession{
 		Info: info, Request: req, TranscriptPath: transcriptPath,
 		ParentID: parent, ParentNodeID: parentNode, PluginID: pluginID,
 		PinnedRepo: pinnedRepo, PinnedRemote: pinnedRemote,
 		Sandbox: launch.Sandbox, Segments: slices.Clone(previous.Segments),
+		PendingHandoff:   pendingHandoff,
+		PendingPromotion: previous.PendingPromotion,
 	}
 	if err := d.saveSessionsLocked(); err != nil {
 		if existed {
@@ -868,14 +922,10 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 		} else {
 			delete(d.saved, id)
 		}
+		d.sessionMu.Unlock()
 		_ = s.Close()
 		cleanup()
 		return nil, fmt.Errorf("save session: %w", err)
-	}
-	if launch.Sandbox != "" {
-		if wtPath := req.GetWorktree().GetPath(); wtPath != "" {
-			d.noteSandboxedWorktreeLocked(wtPath)
-		}
 	}
 	d.sessions.add(s)
 	d.seedDynamicModels(s)
@@ -895,18 +945,28 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 		d.reportProjectAgent(s, parent)
 		go d.followProjectAgent(s, parent)
 	}
-	d.log.Info("session started", "id", id, "agent", req.GetAgent(), "project", req.GetProject())
+	cleanupDone := d.registerSessionCleanup(s)
 	startedOK = true
-	if pendingSetup != nil {
+	d.sessionMu.Unlock()
+
+	// Strictly OUTSIDE d.sessionMu: post-start notifications, worktree hooks,
+	// and lifecycle hooks may call back into plugin/session readers that take
+	// d.sessionMu.
+	d.log.Info("session started", "id", id, "agent", req.GetAgent(), "project", req.GetProject())
+	if wtRoot := cmp.Or(req.GetWorktree().GetPath(), linkedWorktreeForPath(req.GetProject()).GetPath()); wtRoot != "" {
+		d.worktreeHooks.noteOccupied(wtRoot)
+	}
+	if pendingSetup != nil && launch.Sandbox == "" {
 		d.worktreeHooks.startSetup(d, *pendingSetup)
 	}
-	if previous.PendingHandoff != "" {
-		d.deliverSessionNotice(s, previous.PendingHandoff)
+	if pendingHandoff != "" {
+		if d.deliverSessionNotice(d.ctx, s, pendingHandoff) {
+			d.clearPendingHandoff(id, pendingHandoff)
+		}
 	}
 	if startsSession(ctx, existed) && launch.Sandbox == "" {
 		d.sessionStartHooks(s)
 	}
-	cleanupDone := d.registerSessionCleanup(s)
 	go func() {
 		defer d.finishSessionCleanup(s, cleanupDone)
 		<-s.Done()
@@ -918,6 +978,17 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 		d.releaseSession(id)
 	}()
 	return s, nil
+}
+
+func (d *Daemon) clearPendingHandoff(id, expected string) {
+	d.sessionMu.Lock()
+	defer d.sessionMu.Unlock()
+	if cur, ok := d.saved[id]; ok && cur.PendingHandoff == expected {
+		cur.PendingHandoff = ""
+		cur.ForceFresh = false
+		d.saved[id] = cur
+		_ = d.saveSessionsLocked()
+	}
 }
 
 // waitSessionCleanupByID waits for an exited or slept session with the same ID
@@ -1002,6 +1073,15 @@ func (d *Daemon) conversationFor(ctx context.Context, req *protocol.OpenSession,
 	}
 	// The launch has not started: the daemon's environment with its overrides.
 	env := transcript.Env(os.Environ(), launch.Env)
+	if isSwitching(ctx) {
+		// On a switching/handoff start, strip stale conversation pickers
+		// (--resume/--continue/--session-id) and old positional prompts so a
+		// fresh conversation always starts cleanly.
+		if fl, hasFresh := driver.(agent.FreshLauncher); hasFresh {
+			launch.Command = fl.Fresh(launch.Command)
+		}
+		conversationID, transcriptPath = "", ""
+	}
 	if conversationID == "" {
 		conversationID = native.ArgumentID(launch.Command)
 	}
@@ -1086,12 +1166,51 @@ func (d *Daemon) renameSession(id, name string) (*protocol.SessionInfo, error) {
 }
 
 func (d *Daemon) closeSession(id string) error {
+	release, err := d.switchGuard.acquireWait(d.ctx, id)
+	if err != nil {
+		return err
+	}
+	defer release()
 	d.sessionMu.Lock()
 	entry, ok := d.saved[id]
 	s, live := d.sessions.get(id)
 	if !ok && !live {
 		d.sessionMu.Unlock()
 		return fmt.Errorf("unknown session %q", id)
+	}
+	root := entry.Info.GetProject()
+	closeWT := proto.CloneOf(entry.Info.GetWorktree())
+	if closeWT == nil || closeWT.GetPath() == "" {
+		closeWT = proto.CloneOf(entry.Request.GetWorktree())
+	}
+	if live {
+		info := s.Info()
+		root = info.GetProject()
+		if w := info.GetWorktree(); w != nil && w.GetPath() != "" {
+			closeWT = proto.CloneOf(w)
+		}
+	}
+	// Resolve registered linked worktree for project-only sessions whose
+	// Worktree descriptor is nil so closing the final project-only occupant
+	// still fires session_close_cmd.
+	if closeWT == nil || closeWT.GetPath() == "" {
+		closeWT = linkedWorktreeForPath(root)
+	}
+	wtRepo := closeWT.GetRepo()
+	wtPath := closeWT.GetPath()
+	// Fail closed: persist sandbox taint BEFORE deleting the last durable
+	// saved record so a crash or I/O failure never loses sandbox taint.
+	if entry.Sandbox != "" {
+		if err := d.noteSandboxedWorktreeLocked(cmp.Or(wtPath, root)); err != nil {
+			d.sessionMu.Unlock()
+			return fmt.Errorf("close session: persist sandbox taint: %w", err)
+		}
+		if root != "" && canonicalWorktreePath(root) != canonicalWorktreePath(wtPath) {
+			if err := d.noteSandboxedWorktreeLocked(root); err != nil {
+				d.sessionMu.Unlock()
+				return fmt.Errorf("close session: persist sandbox taint: %w", err)
+			}
+		}
 	}
 	delete(d.saved, id)
 	if err := d.saveSessionsLocked(); err != nil {
@@ -1101,30 +1220,15 @@ func (d *Daemon) closeSession(id string) error {
 		d.sessionMu.Unlock()
 		return err
 	}
-	root := entry.Info.GetProject()
-	closeWT := proto.CloneOf(entry.Info.GetWorktree())
-	if closeWT == nil || closeWT.GetPath() == "" {
-		closeWT = proto.CloneOf(entry.Request.GetWorktree())
-	}
-	wtRepo := closeWT.GetRepo()
-	wtPath := closeWT.GetPath()
 	if live {
-		info := s.Info()
-		root = info.GetProject()
-		if w := info.GetWorktree(); w != nil && w.GetPath() != "" {
-			closeWT = proto.CloneOf(w)
-			wtRepo = w.GetRepo()
-			wtPath = w.GetPath()
-		}
 		d.sessions.remove(id)
 	}
-	if entry.Sandbox != "" {
-		d.noteSandboxedWorktreeLocked(cmp.Or(wtPath, root))
-	}
 	runSessionClose := false
+	var occGen uint64
 	if closeWT != nil && closeWT.GetPath() != "" && closeWT.GetRepo() != "" {
 		if !d.hasSessionInWorktreeLocked(closeWT.GetPath()) && !d.worktreeSandboxedLocked(closeWT.GetPath()) {
 			runSessionClose = true
+			occGen = d.worktreeHooks.occupancyGen(closeWT.GetPath())
 		}
 	}
 	d.sessionMu.Unlock()
@@ -1149,7 +1253,21 @@ func (d *Daemon) closeSession(id string) error {
 		d.log.Warn("agent inbox could not be removed", "session", id, "err", err)
 	}
 	if runSessionClose {
-		d.worktreeHooks.startSessionClose(d, closeWT, id)
+		closedSess := s
+		waitSessionEnd := func(ctx context.Context) error {
+			if closedSess != nil {
+				done := d.pendingSessionCleanup(id)
+				if done != nil {
+					select {
+					case <-done:
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+				}
+			}
+			return d.hookRuns.waitSession(ctx, id)
+		}
+		d.worktreeHooks.startSessionClose(d, closeWT, id, occGen, waitSessionEnd)
 	}
 	return nil
 }
@@ -1158,6 +1276,11 @@ func (d *Daemon) closeSession(id string) error {
 // keeping the session, stopped, to resume its conversation when it is next
 // attached. It refuses a session that is not resting (restless).
 func (d *Daemon) sleepSession(id string) (*protocol.SessionInfo, error) {
+	release, err := d.switchGuard.acquireWait(d.ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	d.sessionMu.Lock()
 	s, live := d.sessions.get(id)
 	entry, kept := d.saved[id]
@@ -1196,6 +1319,11 @@ func (d *Daemon) sleepSession(id string) (*protocol.SessionInfo, error) {
 // when available. A session that is already live and has not exited is
 // returned unchanged.
 func (d *Daemon) resumeSession(ctx context.Context, id string) (*session.Session, error) {
+	release, err := d.switchGuard.acquireWait(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	d.sessionMu.Lock()
 	s, live := d.sessions.get(id)
 	entry, kept := d.saved[id]
@@ -1241,10 +1369,8 @@ func (d *Daemon) resumeSession(ctx context.Context, id string) (*session.Session
 			return nil, fmt.Errorf("unknown session %q", id)
 		}
 	}
-	var (
-		resumed *session.Session
-		err     error
-	)
+	var resumed *session.Session
+	err = nil
 	if nodeID := entry.Request.GetNodeId(); config.IsSSHNodeID(nodeID) {
 		if !d.isDirectSSH(nodeID) {
 			err = fmt.Errorf("SSH host %q is no longer available in direct SSH mode", nodeID)

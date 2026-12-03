@@ -157,4 +157,61 @@ func TestCopyRegularFileAPFSCloneAndFallback(t *testing.T) {
 			t.Fatalf("calls = %d, want 1", calls.Load())
 		}
 	})
+
+	t.Run("restrictive_umask_matches_byte_copy_mode", func(t *testing.T) {
+		srcDir := t.TempDir()
+		dstCloneDir := t.TempDir()
+		dstCopyDir := t.TempDir()
+		srcFile := filepath.Join(srcDir, "world.txt")
+		if err := os.WriteFile(srcFile, []byte("hello"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(srcFile, 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		// Apply a restrictive process umask (0o077) for the duration of this subtest.
+		oldMask := unix.Umask(0o077)
+		t.Cleanup(func() { unix.Umask(oldMask) })
+
+		srcRoot, err := os.OpenRoot(srcDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer srcRoot.Close()
+		cloneRoot, err := os.OpenRoot(dstCloneDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer cloneRoot.Close()
+		copyRoot, err := os.OpenRoot(dstCopyDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer copyRoot.Close()
+
+		unsupportedFalse := false
+		if err := copyRegularFile(srcRoot, cloneRoot, "world.txt", &unsupportedFalse); err != nil {
+			t.Fatalf("clone copyRegularFile: %v", err)
+		}
+		unsupportedTrue := true
+		if err := copyRegularFile(srcRoot, copyRoot, "world.txt", &unsupportedTrue); err != nil {
+			t.Fatalf("fallback copyRegularFile: %v", err)
+		}
+
+		cloneInfo, err := os.Lstat(filepath.Join(dstCloneDir, "world.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		copyInfo, err := os.Lstat(filepath.Join(dstCopyDir, "world.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cloneInfo.Mode().Perm() != 0o600 {
+			t.Fatalf("cloned perm = %o, want 600 under umask 077", cloneInfo.Mode().Perm())
+		}
+		if cloneInfo.Mode().Perm() != copyInfo.Mode().Perm() {
+			t.Fatalf("cloned perm %o != byte-copy perm %o", cloneInfo.Mode().Perm(), copyInfo.Mode().Perm())
+		}
+	})
 }

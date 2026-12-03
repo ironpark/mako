@@ -68,9 +68,11 @@ type Daemon struct {
 	// sandboxed session even after closeSession removes it from saved, so
 	// removeWorktreeLocal and session_close_cmd never run unsandboxed hooks in
 	// them. Persisted to sandboxed-worktrees.json. Guarded by sessionMu.
-	sandboxedWorktrees     map[string]bool
-	sandboxedWorktreesPath string
-	worktreeHooks          worktreeHookManager
+	sandboxedWorktrees          map[string]bool
+	sandboxedWorktreesPersisted map[string]bool
+	sandboxedWorktreesPath      string
+	sandboxedWorktreesBroken    bool
+	worktreeHooks               worktreeHookManager
 
 	sessions      *registry
 	codexMu       sync.Mutex

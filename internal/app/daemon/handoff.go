@@ -533,13 +533,16 @@ func (d *Daemon) restoreSavedSessionLocked(sessionID string, prevSaved savedSess
 }
 
 // rollbackSavedSession restores prevSaved on disk and invalidates cached prior
-// transcript segments after an in-place transition fails.
-func (d *Daemon) rollbackSavedSession(sessionID string, prevSaved savedSession, hadPrev bool) {
+// transcript segments after an in-place transition fails. Returns any disk
+// persistence error so callers do not destroy resources still referenced on
+// disk.
+func (d *Daemon) rollbackSavedSession(sessionID string, prevSaved savedSession, hadPrev bool) error {
 	d.sessionMu.Lock()
 	d.restoreSavedSessionLocked(sessionID, prevSaved, hadPrev)
-	_ = d.saveSessionsLocked()
+	err := d.saveSessionsLocked()
 	d.sessionMu.Unlock()
 	d.invalidatePriorSegments(sessionID)
+	return err
 }
 
 func (d *Daemon) sessionCurrentModel(info *protocol.SessionInfo, live *session.Session, hasLive bool, saved savedSession) string {

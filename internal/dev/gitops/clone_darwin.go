@@ -3,6 +3,8 @@
 package gitops
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"io/fs"
 	"os"
@@ -16,22 +18,34 @@ import (
 // simulate APFS clonefile behavior without requiring a non-APFS mount.
 var fclonefileatFn = unix.Fclonefileat
 
+// currentUmask probes the process umask without mutating it (thread-safe) by
+// creating and unlinking an empty exclusive temp file with mode 0o777 and
+// inspecting its resulting mode bits. Falls back to 0o022 on error.
+func currentUmask() fs.FileMode {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	p := filepath.Join(os.TempDir(), ".mako-umask-"+hex.EncodeToString(b[:]))
+	fd, err := unix.Open(p, unix.O_CREAT|unix.O_EXCL|unix.O_WRONLY, 0o777)
+	if err != nil {
+		return 0o022
+	}
+	var st unix.Stat_t
+	statErr := unix.Fstat(fd, &st)
+	_ = unix.Close(fd)
+	_ = os.Remove(p)
+	if statErr != nil {
+		return 0o022
+	}
+	return 0o777 &^ fs.FileMode(st.Mode&0o777)
+}
+
 // tryCloneRegularFile attempts a Copy-on-Write APFS clone of the open regular
 // file in into wt at name using fclonefileat(2) with CLONE_NOOWNERCOPY.
 //
 // Extended attributes carry over on APFS clones; permissions are normalized
-// via wt.Chmod after the syscall Control closures return (clearing setuid and
-// setgid bits).
-//
-// Returns:
-//   - (true, nil): cloned successfully and mode normalized.
-//   - (true, err): fatal error that must NOT fall back (such as EEXIST or
-//     Chmod failure after creating the target).
-//   - (false, nil): clone not attempted or unsupported; caller should fall
-//     back to OpenFile(O_EXCL)+io.Copy. When a clone syscall fails with any
-//     error other than EEXIST, *cloneUnsupported is latched true for the rest
-//     of this bootstrapPaths call so non-APFS volumes pay at most one failed
-//     syscall.
+// via wt.Chmod after the syscall Control closures return using the current
+// process umask (matching the OpenFile(O_EXCL) fallback and clearing
+// setuid/setgid bits).
 func tryCloneRegularFile(in *os.File, info fs.FileInfo, wt *os.Root, name string, cloneUnsupported *bool) (handled bool, err error) {
 	if cloneUnsupported != nil && *cloneUnsupported {
 		return false, nil
@@ -75,9 +89,11 @@ func tryCloneRegularFile(in *os.File, info fs.FileInfo, wt *os.Root, name string
 		}
 		return false, nil
 	}
-	// Normalize file mode outside Control closures to clear setuid/setgid bits
-	// and match the regular-copy path's info.Mode().Perm().
-	if err := wt.Chmod(name, info.Mode().Perm()); err != nil {
+	// Apply umask-consistent permissions outside Control closures so APFS
+	// clones never widen permissions relative to OpenFile(O_EXCL) and always
+	// strip setuid/setgid bits.
+	mode := info.Mode().Perm() &^ currentUmask()
+	if err := wt.Chmod(name, mode); err != nil {
 		_ = wt.Remove(name)
 		return true, err
 	}

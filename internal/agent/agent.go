@@ -60,6 +60,13 @@ type Launcher interface {
 	Isolate() string
 }
 
+// FreshLauncher is implemented by launchers that can strip old conversation
+// pickers and initial prompts while keeping runtime settings for a fresh
+// handoff launch.
+type FreshLauncher interface {
+	Fresh(command []string) []string
+}
+
 // Prompter gives a newly launched interactive agent its initial task.
 type Prompter interface{ PromptArgs(text string) []string }
 

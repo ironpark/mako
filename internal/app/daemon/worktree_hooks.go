@@ -1,12 +1,12 @@
 package daemon
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -21,15 +21,22 @@ import (
 	"github.com/ironpark/mako/pkg/fsutil"
 )
 
-const (
-	worktreeSetupStatusFile = "worktree-setup.json"
-	maxWorktreeSetupErrLen  = 160
-)
+const worktreeSetupStatusFile = "worktree-setup.json"
 
 type wtHookJob struct {
 	kind   string // "setup" or "session_close"
+	gen    uint64
+	occGen uint64
 	cancel context.CancelFunc
 	done   chan struct{}
+}
+
+type wtHookEntry struct {
+	gen          uint64
+	removing     bool
+	promoting    bool
+	occupancyGen uint64
+	jobs         map[*wtHookJob]struct{}
 }
 
 type worktreeSetupRecord struct {
@@ -42,15 +49,28 @@ type worktreeSetupFile struct {
 }
 
 // worktreeHookManager coordinates per-worktree background hooks (async
-// setup_cmd and session_close_cmd), keyed by canonical worktree path, and
-// persists WorktreeSetupStatus across daemon restarts.
+// setup_cmd and session_close_cmd), keyed by canonical worktree path, manages
+// atomic removal/promotion reservations and occupancy generations, and persists
+// WorktreeSetupStatus across daemon restarts.
 type worktreeHookManager struct {
 	mu       sync.Mutex
 	path     string
 	closing  bool
-	jobs     map[string]map[*wtHookJob]struct{}
+	entries  map[string]*wtHookEntry
 	statuses map[string]*protocol.WorktreeSetupStatus
 	wg       sync.WaitGroup
+}
+
+func (m *worktreeHookManager) entryLocked(key string) *wtHookEntry {
+	if m.entries == nil {
+		m.entries = map[string]*wtHookEntry{}
+	}
+	e := m.entries[key]
+	if e == nil {
+		e = &wtHookEntry{jobs: map[*wtHookJob]struct{}{}}
+		m.entries[key] = e
+	}
+	return e
 }
 
 func (m *worktreeHookManager) load(dir string) {
@@ -123,12 +143,16 @@ func (m *worktreeHookManager) status(wtPath string) *protocol.WorktreeSetupStatu
 	return proto.CloneOf(st)
 }
 
-func (m *worktreeHookManager) setStatus(wtPath string, st *protocol.WorktreeSetupStatus) {
+func (m *worktreeHookManager) setStatusIfGen(wtPath string, gen uint64, st *protocol.WorktreeSetupStatus) {
 	key := canonicalWorktreePath(wtPath)
 	if key == "" {
 		return
 	}
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	if e := m.entries[key]; e != nil && e.gen != gen {
+		return // superseded by a removal/recreation generation
+	}
 	if m.statuses == nil {
 		m.statuses = map[string]*protocol.WorktreeSetupStatus{}
 	}
@@ -138,56 +162,131 @@ func (m *worktreeHookManager) setStatus(wtPath string, st *protocol.WorktreeSetu
 		m.statuses[key] = proto.CloneOf(st)
 	}
 	m.saveLocked()
-	m.mu.Unlock()
 }
 
 func (m *worktreeHookManager) forgetStatus(wtPath string) {
-	m.setStatus(wtPath, nil)
-}
-
-func (m *worktreeHookManager) registerJob(wtPath, kind string, baseCtx context.Context) (context.Context, *wtHookJob, bool) {
 	key := canonicalWorktreePath(wtPath)
 	if key == "" {
-		return nil, nil, false
-	}
-	if baseCtx == nil {
-		baseCtx = context.Background()
+		return
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.closing || baseCtx.Err() != nil {
-		return nil, nil, false
-	}
-	jobCtx, cancel := context.WithCancel(baseCtx)
-	job := &wtHookJob{
-		kind:   kind,
-		cancel: cancel,
-		done:   make(chan struct{}),
-	}
-	if m.jobs == nil {
-		m.jobs = map[string]map[*wtHookJob]struct{}{}
-	}
-	if m.jobs[key] == nil {
-		m.jobs[key] = map[*wtHookJob]struct{}{}
-	}
-	m.jobs[key][job] = struct{}{}
-	m.wg.Add(1)
-	return jobCtx, job, true
+	delete(m.statuses, key)
+	m.saveLocked()
+	m.mu.Unlock()
 }
 
-func (m *worktreeHookManager) finishJob(wtPath string, job *wtHookJob) {
+// noteOccupied marks wtPath as newly occupied by a session, bumping its
+// occupancy generation and canceling any queued/running session_close_cmd job
+// from an earlier empty generation.
+func (m *worktreeHookManager) noteOccupied(wtPath string) {
 	key := canonicalWorktreePath(wtPath)
+	if key == "" {
+		return
+	}
 	m.mu.Lock()
-	if set := m.jobs[key]; set != nil {
-		delete(set, job)
-		if len(set) == 0 {
-			delete(m.jobs, key)
+	e := m.entryLocked(key)
+	e.occupancyGen++
+	for job := range e.jobs {
+		if job.kind == "session_close" {
+			job.cancel()
 		}
 	}
 	m.mu.Unlock()
-	job.cancel()
-	close(job.done)
-	m.wg.Done()
+}
+
+// occupancyGen returns the current occupancy generation for wtPath.
+func (m *worktreeHookManager) occupancyGen(wtPath string) uint64 {
+	key := canonicalWorktreePath(wtPath)
+	if key == "" {
+		return 0
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if e := m.entries[key]; e != nil {
+		return e.occupancyGen
+	}
+	return 0
+}
+
+// reservePromotion marks wtPath as an active promotion destination so a
+// concurrent RemoveWorktree cannot invalidate it during setup/restart/cleanup.
+func (m *worktreeHookManager) reservePromotion(wtPath string) func() {
+	key := canonicalWorktreePath(wtPath)
+	if key == "" {
+		return func() {}
+	}
+	m.mu.Lock()
+	e := m.entryLocked(key)
+	e.promoting = true
+	m.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			m.mu.Lock()
+			if cur := m.entries[key]; cur != nil {
+				cur.promoting = false
+			}
+			m.mu.Unlock()
+		})
+	}
+}
+
+// reserveRemoval atomically closes new hook admission for wtPath, increments
+// its generation, cancels every queued or running hook for wtPath, and waits
+// for them to drain. Refuses removal if a promotion is currently in flight for
+// wtPath. The caller must invoke release(removed) when RemoveWorktree ends.
+func (m *worktreeHookManager) reserveRemoval(ctx context.Context, wtPath string) (release func(removed bool), err error) {
+	key := canonicalWorktreePath(wtPath)
+	if key == "" {
+		return func(bool) {}, nil
+	}
+	m.mu.Lock()
+	e := m.entryLocked(key)
+	if e.promoting {
+		m.mu.Unlock()
+		return nil, errors.New("worktree is currently being promoted; try again shortly")
+	}
+	if e.removing {
+		m.mu.Unlock()
+		return nil, errors.New("worktree removal is already in progress")
+	}
+	e.removing = true
+	e.gen++
+	m.markActiveCanceledLocked(key)
+	var waits []chan struct{}
+	for job := range e.jobs {
+		job.cancel()
+		waits = append(waits, job.done)
+	}
+	m.mu.Unlock()
+
+	for _, ch := range waits {
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			m.mu.Lock()
+			if cur := m.entries[key]; cur != nil {
+				cur.removing = false
+			}
+			m.mu.Unlock()
+			return nil, ctx.Err()
+		}
+	}
+
+	var once sync.Once
+	return func(removed bool) {
+		once.Do(func() {
+			m.mu.Lock()
+			if cur := m.entries[key]; cur != nil {
+				cur.removing = false
+			}
+			if removed {
+				delete(m.statuses, key)
+				m.saveLocked()
+			}
+			m.mu.Unlock()
+		})
+	}, nil
 }
 
 // cancelAndWait cancels every queued or running worktree hook (setup_cmd and
@@ -199,9 +298,13 @@ func (m *worktreeHookManager) cancelAndWait(ctx context.Context, wtPath string) 
 	}
 	m.mu.Lock()
 	var waits []chan struct{}
-	for job := range m.jobs[key] {
-		job.cancel()
-		waits = append(waits, job.done)
+	if e := m.entries[key]; e != nil {
+		e.gen++
+		m.markActiveCanceledLocked(key)
+		for job := range e.jobs {
+			job.cancel()
+			waits = append(waits, job.done)
+		}
 	}
 	m.mu.Unlock()
 	for _, ch := range waits {
@@ -214,13 +317,72 @@ func (m *worktreeHookManager) cancelAndWait(ctx context.Context, wtPath string) 
 	return nil
 }
 
+func (m *worktreeHookManager) registerJob(wtPath, kind string, baseCtx context.Context, wantOccGen *uint64) (context.Context, *wtHookJob, bool) {
+	key := canonicalWorktreePath(wtPath)
+	if key == "" {
+		return nil, nil, false
+	}
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closing || baseCtx.Err() != nil {
+		return nil, nil, false
+	}
+	e := m.entryLocked(key)
+	if e.removing {
+		return nil, nil, false
+	}
+	if wantOccGen != nil && e.occupancyGen != *wantOccGen {
+		return nil, nil, false
+	}
+	jobCtx, cancel := context.WithCancel(baseCtx)
+	job := &wtHookJob{
+		kind:   kind,
+		gen:    e.gen,
+		occGen: e.occupancyGen,
+		cancel: cancel,
+		done:   make(chan struct{}),
+	}
+	e.jobs[job] = struct{}{}
+	m.wg.Add(1)
+	return jobCtx, job, true
+}
+
+func (m *worktreeHookManager) isCloseJobValid(wtPath string, occGen, gen uint64) bool {
+	key := canonicalWorktreePath(wtPath)
+	if key == "" {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e := m.entries[key]
+	if e == nil {
+		return false
+	}
+	return !m.closing && !e.removing && e.gen == gen && e.occupancyGen == occGen
+}
+
+func (m *worktreeHookManager) finishJob(wtPath string, job *wtHookJob) {
+	key := canonicalWorktreePath(wtPath)
+	m.mu.Lock()
+	if e := m.entries[key]; e != nil {
+		delete(e.jobs, job)
+	}
+	m.mu.Unlock()
+	job.cancel()
+	close(job.done)
+	m.wg.Done()
+}
+
 // closeAndWait cancels all queued and running worktree hooks on daemon
 // shutdown and waits for every goroutine to finish.
 func (m *worktreeHookManager) closeAndWait() {
 	m.mu.Lock()
 	m.closing = true
-	for _, set := range m.jobs {
-		for job := range set {
+	for _, e := range m.entries {
+		for job := range e.jobs {
 			job.cancel()
 		}
 	}
@@ -230,14 +392,29 @@ func (m *worktreeHookManager) closeAndWait() {
 
 // startSetup enqueues an asynchronous setup_cmd for ps, updating
 // WorktreeSetupStatus as it transitions from queued -> running -> terminal
-// state and notifying live agents in that worktree.
+// state and notifying live agents in that worktree without holding repoHookLock
+// and without broadcasting raw hook output.
+// markActiveCanceledLocked transitions a queued or running status for key to
+// canceled when cancelAndWait/reserveRemoval bumps the entry generation before
+// the canceled job goroutine exits. Caller holds m.mu.
+func (m *worktreeHookManager) markActiveCanceledLocked(key string) {
+	if cur, ok := m.statuses[key]; ok && (cur.GetState() == protocol.WorktreeSetupQueued || cur.GetState() == protocol.WorktreeSetupRunning) {
+		m.statuses[key] = &protocol.WorktreeSetupStatus{State: protocol.WorktreeSetupCanceled}
+		m.saveLocked()
+	}
+}
+
 func (m *worktreeHookManager) startSetup(d *Daemon, ps gitops.PendingSetup) {
 	wtPath := ps.Path
-	jobCtx, job, ok := m.registerJob(wtPath, "setup", d.ctx)
+	if d.worktreeSandboxed(wtPath) {
+		return
+	}
+	jobCtx, job, ok := m.registerJob(wtPath, "setup", d.ctx, nil)
 	if !ok {
 		return
 	}
-	m.setStatus(wtPath, &protocol.WorktreeSetupStatus{State: protocol.WorktreeSetupQueued})
+	gen := job.gen
+	m.setStatusIfGen(wtPath, gen, &protocol.WorktreeSetupStatus{State: protocol.WorktreeSetupQueued})
 	d.pokeStatus()
 
 	go func() {
@@ -248,18 +425,21 @@ func (m *worktreeHookManager) startSetup(d *Daemon, ps gitops.PendingSetup) {
 			trusted = d.repoTrust.Trusted
 		}
 		out, err := gitops.RunPendingSetup(jobCtx, ps, trusted, func() {
-			m.setStatus(wtPath, &protocol.WorktreeSetupStatus{State: protocol.WorktreeSetupRunning})
+			m.setStatusIfGen(wtPath, gen, &protocol.WorktreeSetupStatus{State: protocol.WorktreeSetupRunning})
 			d.pokeStatus()
-			d.notifyWorktreeAgents(wtPath, fmt.Sprintf("[Mako worktree setup] Running repository setup_cmd in %s (branch %s). Dependencies or generated files may still be installing until setup completes.", ps.Path, ps.Branch))
+			// Dispatch agent notification asynchronously outside repoHookLock
+			// and bound to jobCtx so a slow peer never blocks hook execution
+			// or cancellation.
+			go d.notifyWorktreeAgents(jobCtx, wtPath, fmt.Sprintf("[Mako worktree setup] Running repository setup_cmd in %s (branch %s). Dependencies or generated files may still be installing until setup completes.", ps.Path, ps.Branch))
 		})
 
 		switch {
 		case err == nil:
-			m.setStatus(wtPath, &protocol.WorktreeSetupStatus{State: protocol.WorktreeSetupDone})
+			m.setStatusIfGen(wtPath, gen, &protocol.WorktreeSetupStatus{State: protocol.WorktreeSetupDone})
 			d.pokeStatus()
-			d.notifyWorktreeAgents(wtPath, fmt.Sprintf("[Mako worktree setup] Repository setup_cmd completed successfully in %s.", ps.Path))
+			go d.notifyWorktreeAgents(jobCtx, wtPath, fmt.Sprintf("[Mako worktree setup] Repository setup_cmd completed successfully in %s.", ps.Path))
 		case errors.Is(err, gitops.ErrHookUntrusted) || errors.Is(err, gitops.ErrHookDisabled):
-			m.setStatus(wtPath, &protocol.WorktreeSetupStatus{State: protocol.WorktreeSetupSkipped})
+			m.setStatusIfGen(wtPath, gen, &protocol.WorktreeSetupStatus{State: protocol.WorktreeSetupSkipped})
 			d.pokeStatus()
 		case errors.Is(jobCtx.Err(), context.Canceled):
 			state := protocol.WorktreeSetupCanceled
@@ -268,13 +448,13 @@ func (m *worktreeHookManager) startSetup(d *Daemon, ps gitops.PendingSetup) {
 				state = protocol.WorktreeSetupInterrupted
 				errMsg = "Setup interrupted by daemon shutdown"
 			}
-			m.setStatus(wtPath, &protocol.WorktreeSetupStatus{State: state, Error: errMsg})
+			m.setStatusIfGen(wtPath, gen, &protocol.WorktreeSetupStatus{State: state, Error: errMsg})
 			d.pokeStatus()
 		default:
-			concise := conciseWorktreeHookError(err, out)
-			m.setStatus(wtPath, &protocol.WorktreeSetupStatus{
+			safeErr := safeWorktreeSetupError(err)
+			m.setStatusIfGen(wtPath, gen, &protocol.WorktreeSetupStatus{
 				State: protocol.WorktreeSetupFailed,
-				Error: concise,
+				Error: safeErr,
 			})
 			d.log.Warn("worktree async setup_cmd failed",
 				"path", ps.Path,
@@ -284,31 +464,50 @@ func (m *worktreeHookManager) startSetup(d *Daemon, ps gitops.PendingSetup) {
 				"output", tailLines(out, 20),
 			)
 			d.pokeStatus()
-			d.notifyWorktreeAgents(wtPath, fmt.Sprintf("[Mako worktree setup] Repository setup_cmd failed in %s: %s", ps.Path, concise))
+			go d.notifyWorktreeAgents(jobCtx, wtPath, fmt.Sprintf("[Mako worktree setup] Repository setup_cmd failed in %s (%s). See daemon logs for details.", ps.Path, safeErr))
 		}
 	}()
 }
 
 // startSessionClose enqueues session_close_cmd for worktree w after the last
 // session in that worktree closes permanently. At-most-once: dropped on daemon
-// shutdown or worktree removal, never retried.
-func (m *worktreeHookManager) startSessionClose(d *Daemon, w *protocol.Worktree, sessionID string) {
+// shutdown, reoccupation (occupancyGen change), or worktree removal; never
+// retried.
+func (m *worktreeHookManager) startSessionClose(
+	d *Daemon,
+	w *protocol.Worktree,
+	sessionID string,
+	occGen uint64,
+	waitSessionEnd func(context.Context) error,
+) {
 	if w == nil || w.GetPath() == "" || w.GetRepo() == "" {
 		return
 	}
 	wtCopy := proto.CloneOf(w)
 	wtPath := wtCopy.GetPath()
-	jobCtx, job, ok := m.registerJob(wtPath, "session_close", d.ctx)
+	jobCtx, job, ok := m.registerJob(wtPath, "session_close", d.ctx, &occGen)
 	if !ok {
 		return
 	}
+	gen := job.gen
 	go func() {
 		defer m.finishJob(wtPath, job)
+		if waitSessionEnd != nil {
+			if err := waitSessionEnd(jobCtx); err != nil {
+				return
+			}
+		}
+		if !m.isCloseJobValid(wtPath, occGen, gen) {
+			return
+		}
 		var trusted gitops.HookTrust
 		if d.repoTrust != nil {
 			trusted = d.repoTrust.Trusted
 		}
 		onBeforeRun := func() bool {
+			if !m.isCloseJobValid(wtPath, occGen, gen) {
+				return false
+			}
 			d.sessionMu.Lock()
 			defer d.sessionMu.Unlock()
 			return !d.hasSessionInWorktreeLocked(wtPath) && !d.worktreeSandboxedLocked(wtPath)
@@ -327,9 +526,51 @@ func (m *worktreeHookManager) startSessionClose(d *Daemon, w *protocol.Worktree,
 	}()
 }
 
+// safeWorktreeSetupError converts a hook error into a fixed safe diagnostic
+// (timeout / exit status / failure class) that never includes raw stdout/stderr
+// lines or credentials.
+func safeWorktreeSetupError(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "Worktree setup timed out"
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return fmt.Sprintf("Worktree setup exited with status %d", exitErr.ExitCode())
+	}
+	return "Worktree setup failed"
+}
+
+// linkedWorktreeForPath returns a Worktree descriptor if dir lies inside a
+// linked git worktree (i.e. WorkTree(dir) reports top != repo), or nil
+// otherwise. Used for project-only sessions whose SessionInfo.Worktree is nil.
+func linkedWorktreeForPath(dir string) *protocol.Worktree {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return nil
+	}
+	top, repo := gitops.WorkTree(dir)
+	if top == "" || repo == "" {
+		return nil
+	}
+	if canonicalWorktreePath(top) == canonicalWorktreePath(repo) {
+		return nil
+	}
+	return &protocol.Worktree{
+		Repo:   repo,
+		Path:   top,
+		Branch: gitops.Branch(top),
+	}
+}
+
 // notifyWorktreeAgents delivers a concise system notice to live non-shell
-// agent sessions running inside wtPath.
-func (d *Daemon) notifyWorktreeAgents(wtPath, notice string) {
+// agent sessions running inside wtPath, bound to ctx.
+func (d *Daemon) notifyWorktreeAgents(ctx context.Context, wtPath, notice string) {
+	if ctx != nil && ctx.Err() != nil {
+		return
+	}
 	key := canonicalWorktreePath(wtPath)
 	if key == "" || strings.TrimSpace(notice) == "" {
 		return
@@ -351,40 +592,54 @@ func (d *Daemon) notifyWorktreeAgents(wtPath, notice string) {
 	}
 	d.sessionMu.Unlock()
 	for _, s := range targets {
-		d.deliverSessionNotice(s, notice)
+		if ctx != nil && ctx.Err() != nil {
+			return
+		}
+		d.deliverSessionNotice(ctx, s, notice)
 	}
 }
 
 // deliverSessionNotice delivers a concise system notice to a live agent
 // session using its native channel when available (ACP bridge, Codex bridge,
-// MCP inbox delivery) or PTY prompt delivery otherwise.
-func (d *Daemon) deliverSessionNotice(s *session.Session, notice string) {
+// MCP inbox delivery) or PTY prompt delivery otherwise. Must NEVER be called
+// while holding d.sessionMu (MCP inbox notes synchronously notify plugins which
+// call d.listSessions).
+func (d *Daemon) deliverSessionNotice(ctx context.Context, s *session.Session, notice string) bool {
 	if s == nil || strings.TrimSpace(notice) == "" {
-		return
+		return false
+	}
+	if ctx == nil {
+		ctx = d.ctx
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return false
 	}
 	info := s.Info()
 	if ag := info.GetAgent(); ag == "" || ag == agentspec.ShellName {
-		return
+		return false
 	}
 	id := s.ID()
 	if b := d.acpBridge(id); b != nil {
-		if err := b.sendPrompt(d.ctx, notice); err != nil {
+		if err := b.sendPrompt(ctx, notice); err != nil {
 			d.log.Warn("session notice: acp delivery failed", "session", id, "err", err)
+			return false
 		}
-		return
+		return true
 	}
 	if b := d.codexBridge(id); b != nil {
-		if b.threadID() == "" || !d.deliverViaCodexBridge(d.ctx, id, notice) {
-			go d.deliverCodexOrInitialPrompt(s, b, notice)
+		if b.threadID() != "" && d.deliverViaCodexBridge(ctx, id, notice) {
+			return true
 		}
-		return
+		go d.deliverCodexOrInitialPrompt(s, b, notice)
+		return true
 	}
 	if d.projectAgents.peer(id) != nil {
 		if _, err := d.projectAgents.messages.note(id, id, notice, info.GetProject()); err == nil {
-			return
+			return true
 		}
 	}
 	go d.deliverInitialPrompt(s, notice)
+	return true
 }
 
 func pathMatchesWorktree(p, canonicalWT string) bool {
@@ -414,21 +669,6 @@ func (d *Daemon) hasSessionInWorktreeLocked(wtPath string) bool {
 		}
 	}
 	return false
-}
-
-func conciseWorktreeHookError(err error, out string) string {
-	line := ""
-	for l := range strings.Lines(out) {
-		if t := strings.TrimSpace(l); t != "" {
-			line = t
-		}
-	}
-	msg := cmp.Or(line, err.Error())
-	msg = strings.Join(strings.Fields(protocol.Printable(msg)), " ")
-	if len(msg) > maxWorktreeSetupErrLen {
-		msg = truncateUTF8(msg, maxWorktreeSetupErrLen-1) + "…"
-	}
-	return msg
 }
 
 func tailLines(out string, maxLines int) string {

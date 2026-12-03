@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -31,7 +32,9 @@ func (d *Daemon) handlePromoteToWorktree(ctx context.Context, stream *transport.
 
 // busyForPromotion reports why a live session cannot be promoted right now, or
 // "" if it is quiescent enough to stop and re-root. Unlike restless (used for
-// sleepSession), attached viewers and non-resumable/shell sessions are allowed.
+// sleepSession), attached viewers and non-resumable/shell sessions are allowed;
+// plain shells running a foreground command are refused on Unix where
+// TIOCGPGRP reports foreground process group state.
 func busyForPromotion(s *session.Session, info *protocol.SessionInfo, childAtWork bool) string {
 	if s == nil || info == nil || info.GetState() != protocol.StateRunning {
 		return ""
@@ -39,6 +42,8 @@ func busyForPromotion(s *session.Session, info *protocol.SessionInfo, childAtWor
 	switch {
 	case protocol.AtWork(info.GetStatus()) || info.GetBusy():
 		return "session is currently busy"
+	case info.GetAgent() == agentspec.ShellName && runtime.GOOS != "windows" && !info.GetIdle():
+		return "shell session has an active foreground command"
 	case info.GetApproval() != nil || info.GetDialog() != nil || info.GetStatus() == protocol.AgentWaiting:
 		return "session is waiting on user approval or input"
 	case slices.ContainsFunc(info.GetTasks(), (*protocol.BackgroundTask).GetRunning):
@@ -94,12 +99,17 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 		}
 	}
 
-	// Refuse sandboxed sessions in v1 (unsandboxed daemon git filters/hooks and
-	// .git/shared_paths boundary escape).
-	if saved.Sandbox != "" || d.sandboxed(sessionID) {
+	// Refuse sandboxed sessions AND any checkout tainted by an active or
+	// previously closed sandboxed session BEFORE invoking any git subprocesses.
+	oldProject := strings.TrimSpace(info.GetProject())
+	_, mainRepo := gitops.WorkTree(oldProject)
+	if saved.Sandbox != "" || d.sandboxed(sessionID) ||
+		d.worktreeSandboxed(oldProject) ||
+		(mainRepo != "" && d.worktreeSandboxed(mainRepo)) ||
+		d.folderSandbox(oldProject) != "" {
 		return nil, &protocol.CodedError{
 			Code:    protocol.CodeUnsupported,
-			Message: "mid-session worktree promotion is not supported for sandboxed sessions",
+			Message: "mid-session worktree promotion is not supported for sandboxed or sandbox-tainted checkouts",
 		}
 	}
 
@@ -114,11 +124,12 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 		return nil, errors.New("promote to worktree: session is already in a worktree")
 	}
 
-	oldProject := strings.TrimSpace(info.GetProject())
 	if err := gitops.ValidatePromotion(ctx, oldProject, strings.TrimSpace(req.GetBranch()), strings.TrimSpace(req.GetBase())); err != nil {
 		return nil, fmt.Errorf("promote to worktree: %w", err)
 	}
-	mainRepo := gitops.Repo(oldProject)
+	if mainRepo == "" {
+		mainRepo = gitops.Repo(oldProject)
+	}
 
 	// Check for other live sessions sharing the main checkout and child sessions
 	// remaining in main.
@@ -137,7 +148,8 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 	}
 
 	// Build replacement OpenSession request and validate agent resolution BEFORE
-	// stopping the live session.
+	// stopping a live session. For stopped-only promotions, defer executable
+	// lookup if the binary isn't currently installed on this host.
 	var baseReq *protocol.OpenSession
 	if hasSaved && saved.Request != nil {
 		baseReq = proto.CloneOf(saved.Request)
@@ -168,8 +180,8 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 		nextReq.Rows = info.GetRows()
 	}
 
-	// Strip stale directory flags (-C/--cd on codex, --cwd on pi/omp) so the
-	// resumed or handed-off agent runs in the new worktree, not main.
+	// Strip stale directory flags (-C/--cd on codex, --cwd/-C on pi/omp) on the
+	// saved request args; resolved profile flags are also stripped at launch.
 	switch nextReq.GetAgent() {
 	case "codex":
 		nextReq.Args = stripFlagWithValue(nextReq.GetArgs(), "-C", "--cd")
@@ -177,18 +189,24 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 		nextReq.Args = stripFlagWithValue(nextReq.GetArgs(), "--cwd", "-C")
 	}
 
-	launch, err := agentspec.ResolveWith(nextReq.GetAgent(), nextReq.GetProfile(), nextReq.GetArgs(), nextReq.GetEnv(), agentspec.ResolveOptions{
+	wasRunning := hasLive && info.GetState() != protocol.StateExited
+	configuredAgents := d.agents()
+	var launchPtr *agentspec.Launch
+	resolved, resolveErr := agentspec.ResolveWith(nextReq.GetAgent(), nextReq.GetProfile(), nextReq.GetArgs(), nextReq.GetEnv(), agentspec.ResolveOptions{
 		Model:  nextReq.GetModel(),
 		Effort: nextReq.GetEffort(),
 		Yolo:   nextReq.Yolo,
-	}, d.agents())
-	if err != nil {
-		return nil, fmt.Errorf("promote to worktree: %w", err)
+	}, configuredAgents)
+	if resolveErr != nil {
+		if wasRunning {
+			return nil, fmt.Errorf("promote to worktree: %w", resolveErr)
+		}
+	} else {
+		launchPtr = &resolved
 	}
 
 	// Snapshot conversation turns and resolve any legacy ConversationId and
 	// TranscriptPath BEFORE stopping or changing Info.Project.
-	wasRunning := hasLive && info.GetState() != protocol.StateExited
 	fromAgent := info.GetAgent()
 	fromProfile := info.GetProfile()
 	fromModel := d.sessionCurrentModel(info, live, hasLive, saved)
@@ -200,13 +218,19 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 	if fromTranscriptPath == "" && hasSaved {
 		fromTranscriptPath = saved.TranscriptPath
 	}
+
+	isACP := (launchPtr != nil && launchPtr.IsACP()) || agentspec.IsACP(fromAgent, configuredAgents)
+	var recoverErr error
 	if fromConvID == "" || fromTranscriptPath == "" {
 		env := d.savedTranscriptEnv(savedSession{Info: info, Request: nextReq, Sandbox: saved.Sandbox})
-		if fromConvID == "" && hasSaved {
+		if fromConvID == "" && hasSaved && !saved.ForceFresh {
 			d.sessionMu.Lock()
 			claimed := d.claimedLocked(sessionID)
 			d.sessionMu.Unlock()
-			if recID, recPath, rerr := transcript.Recover(ctx, info, env, claimed); rerr == nil && recID != "" {
+			recID, recPath, rerr := transcript.Recover(ctx, info, env, claimed)
+			if rerr != nil {
+				recoverErr = rerr
+			} else if recID != "" {
 				fromConvID = recID
 				if recPath != "" {
 					fromTranscriptPath = recPath
@@ -222,7 +246,12 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 		}
 	}
 
-	continuity := classifyPromotionContinuity(fromAgent, &launch, fromConvID)
+	continuity := classifyPromotionContinuity(fromAgent, launchPtr, isACP, fromConvID)
+	// For native-resume drivers (codex/agy), refuse promotion BEFORE stopping
+	// if legacy conversation recovery was ambiguous.
+	if continuity == protocol.PromoteModeNative && fromConvID == "" && recoverErr != nil {
+		return nil, fmt.Errorf("promote to worktree: cannot identify native conversation to resume: %w", recoverErr)
+	}
 
 	var allTurns []transcript.Turn
 	var curSegTurns int
@@ -237,13 +266,38 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 		defer endSwitchClose()
 	}
 
-	// Step 3-8: Create snapshot refs, worktree, transfer files, bootstrapPaths,
-	// relSubdir, and sync setup_cmd (or capture PendingSetup if async).
+	// Helper to durably mark the stopped state if promotion fails AFTER we
+	// already stopped the live process, so clients never see a dead session as
+	// still running.
+	markStoppedAfterFailure := func() {
+		d.sessionMu.Lock()
+		if cur, ok := d.saved[sessionID]; ok {
+			cur.PendingPromotion = nil
+			if cur.Info != nil {
+				cur.Info = proto.CloneOf(cur.Info)
+				cur.Info.State = protocol.StateStopped
+				cur.Info.Busy = false
+				cur.Info.Idle = false
+				cur.Info.Status = ""
+				cur.Info.Approval = nil
+				cur.Info.Dialog = nil
+			}
+			d.saved[sessionID] = cur
+			_ = d.saveSessionsLocked()
+		}
+		d.sessionMu.Unlock()
+		d.pokeStatus()
+	}
+
+	// Step 3-8: Create snapshot refs (I and W), worktree, transfer files,
+	// bootstrapPaths, relSubdir, and sync setup_cmd (or PendingSetup if async).
+	// Journal intended PendingPromotion BEFORE git creates any resources.
 	wtCtx, wtCancel := context.WithTimeout(ctx, gitops.WorktreeTimeout)
 	var trusted gitops.HookTrust
 	if d.repoTrust != nil {
 		trusted = d.repoTrust.Trusted
 	}
+	var releasePromo func()
 	prep, err := gitops.PreparePromotion(wtCtx, gitops.PromoteOptions{
 		SessionID:  sessionID,
 		Project:    oldProject,
@@ -251,9 +305,38 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 		Base:       strings.TrimSpace(req.GetBase()),
 		Trusted:    trusted,
 		SetupAsync: req.SetupAsync,
+		OnBeforeCreate: func(repo, wtPath, branch, snapPrefix string) error {
+			releasePromo = d.worktreeHooks.reservePromotion(wtPath)
+			d.sessionMu.Lock()
+			defer d.sessionMu.Unlock()
+			cur, ok := d.saved[sessionID]
+			if !ok {
+				if !hasSaved {
+					return nil
+				}
+				return fmt.Errorf("session %q was removed during promotion", sessionID)
+			}
+			cur.PendingPromotion = &pendingPromotion{
+				Repo:           repo,
+				WorktreePath:   wtPath,
+				Branch:         branch,
+				SnapshotPrefix: snapPrefix,
+				Phase:          "preparing",
+			}
+			d.saved[sessionID] = cur
+			return d.saveSessionsLocked()
+		},
 	})
 	wtCancel()
+	if releasePromo != nil {
+		defer releasePromo()
+	}
 	if err != nil {
+		if hasLive {
+			markStoppedAfterFailure()
+		} else {
+			d.clearPendingPromotion(sessionID)
+		}
 		return nil, fmt.Errorf("promote to worktree: %w", err)
 	}
 	warnings = append(warnings, prep.Warnings...)
@@ -269,9 +352,9 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 	nextReq.Project = prep.NewProject
 	nextReq.Worktree = proto.CloneOf(wtProto)
 
-	// Build universal promotion notice (injected on EVERY non-shell driver) and
-	// optional budgeted handoff prompt (for cwd-keyed / ACP drivers).
-	notice := buildPromotionNotice(oldProject, prep.NewProject, prep.Made.Repo, prep.Made.Path, prep.Made.Branch, prep.MovedFiles, keepMainChanges)
+	// Build neutral universal promotion notice (injected on EVERY non-shell
+	// driver) and optional budgeted handoff prompt (for cwd-keyed/ACP drivers).
+	notice := buildPromotionNotice(prep.NewProject, prep.Made.Repo, prep.Made.Path, prep.Made.Branch, prep.MovedFiles)
 	deliverPrompt := ""
 	nextSegments := slices.Clone(saved.Segments)
 	switch continuity {
@@ -342,12 +425,21 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 	case protocol.PromoteModeNative:
 		deliverPrompt = notice
 	case protocol.PromoteModeFresh:
-		// Plain shell gets no prose typed into the PTY.
+		// Plain shell gets a UI/terminal notice via PostNotice, never prose typed
+		// as a shell command.
 	}
 
 	// Step 9: Persist re-rooted session BEFORE cleaning main.
 	d.sessionMu.Lock()
 	prevSaved, hadPrev := d.saved[sessionID]
+	if hadPrev && prevSaved.Info != nil && prevSaved.Info.GetProject() != oldProject {
+		d.sessionMu.Unlock()
+		_ = gitops.RollbackPromotionWorktree(ctx, prep.Made.Repo, prep.Made.Path, prep.Made.Branch, prep.SnapshotPrefix)
+		return nil, errors.New("promote to worktree: session changed concurrently during promotion")
+	}
+	// Restore prevSaved without PendingPromotion for clean rollback on error.
+	rollbackBase := prevSaved
+	rollbackBase.PendingPromotion = nil
 	parentID := prevSaved.ParentID
 	parentNodeID := prevSaved.ParentNodeID
 	promotedSaved := prevSaved
@@ -367,24 +459,28 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 	promotedSaved.Request = proto.CloneOf(nextReq)
 	promotedSaved.Segments = nextSegments
 	promotedSaved.PendingPromotion = &pendingPromotion{
-		Repo:         prep.Made.Repo,
-		WorktreePath: prep.Made.Path,
-		Branch:       prep.Made.Branch,
-		SnapshotRef:  prep.SnapshotRef,
-		Phase:        "persisted",
+		Repo:           prep.Made.Repo,
+		WorktreePath:   prep.Made.Path,
+		Branch:         prep.Made.Branch,
+		SnapshotPrefix: prep.SnapshotPrefix,
+		Phase:          "persisted",
 	}
 	switch continuity {
 	case protocol.PromoteModeNative:
 		promotedSaved.Info.ConversationId = fromConvID
 		promotedSaved.TranscriptPath = fromTranscriptPath
+		promotedSaved.ForceFresh = false
 	default:
 		// Cwd-keyed/ACP/fresh drivers start a fresh native conversation in the
-		// worktree (and stopped sessions are eagerly converted right here).
+		// worktree; ForceFresh suppresses legacy transcript.Recover on next start.
 		promotedSaved.Info.ConversationId = ""
 		promotedSaved.TranscriptPath = ""
 		promotedSaved.ACPSessionID = ""
+		promotedSaved.ForceFresh = true
 	}
-	if !wasRunning && deliverPrompt != "" {
+	// Persist PendingHandoff BEFORE restart for BOTH live and stopped sessions
+	// so delivery survives crashes and is cleared only after delivery succeeds.
+	if deliverPrompt != "" {
 		promotedSaved.PendingHandoff = deliverPrompt
 	}
 	if d.saved == nil {
@@ -392,10 +488,11 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 	}
 	d.saved[sessionID] = promotedSaved
 	if err := d.saveSessionsLocked(); err != nil {
-		d.restoreSavedSessionLocked(sessionID, prevSaved, hadPrev)
+		d.restoreSavedSessionLocked(sessionID, rollbackBase, hadPrev)
 		d.sessionMu.Unlock()
 		d.invalidatePriorSegments(sessionID)
-		gitops.RollbackPromotionWorktree(ctx, prep.Made.Repo, prep.Made.Path, prep.Made.Branch, prep.SnapshotRef)
+		_ = gitops.RollbackPromotionWorktree(ctx, prep.Made.Repo, prep.Made.Path, prep.Made.Branch, prep.SnapshotPrefix)
+		d.pokeStatus()
 		return nil, fmt.Errorf("promote to worktree: save session: %w", err)
 	}
 	d.sessionMu.Unlock()
@@ -415,17 +512,28 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 			rmCtx, rmCancel := context.WithTimeout(context.Background(), gitops.RemoveWorktreeTimeout)
 			_ = d.worktreeHooks.cancelAndWait(rmCtx, prep.Made.Path)
 			rmCancel()
-			d.rollbackSavedSession(sessionID, prevSaved, hadPrev)
-			gitops.RollbackPromotionWorktree(ctx, prep.Made.Repo, prep.Made.Path, prep.Made.Branch, prep.SnapshotRef)
+			if rbErr := d.rollbackSavedSession(sessionID, rollbackBase, hadPrev); rbErr != nil {
+				// Disk metadata may still reference the new worktree; do NOT
+				// delete it so the user's session remains recoverable.
+				d.log.Error("promote to worktree: rollback failed to restore sessions.json; keeping destination worktree",
+					"session", sessionID, "worktree", prep.Made.Path, "err", rbErr)
+				d.pokeStatus()
+				return nil, fmt.Errorf("promote to worktree: restart %s (%v); rollback save failed: %w", fromAgent, startErr, rbErr)
+			}
+			_ = gitops.RollbackPromotionWorktree(ctx, prep.Made.Repo, prep.Made.Path, prep.Made.Branch, prep.SnapshotPrefix)
 			d.worktreeHooks.forgetStatus(prep.Made.Path)
 			d.heads.invalidate(oldProject, prep.Made.Repo, prep.NewProject, prep.Made.Path)
+			d.pokeStatus()
 			return nil, fmt.Errorf("promote to worktree: restart %s: %w", fromAgent, startErr)
+		}
+		if canonicalWorktreePath(nextSession.Info().GetProject()) != canonicalWorktreePath(prep.NewProject) {
+			return nil, fmt.Errorf("promote to worktree: restarted session is in %q, expected %q", nextSession.Info().GetProject(), prep.NewProject)
 		}
 		if prep.PendingSetup != nil {
 			d.worktreeHooks.startSetup(d, *prep.PendingSetup)
 		}
-		if deliverPrompt != "" {
-			d.deliverSessionNotice(nextSession, deliverPrompt)
+		if continuity == protocol.PromoteModeFresh {
+			nextSession.PostNotice("Moved to worktree", fmt.Sprintf("Branch %s (%s)", prep.Made.Branch, prep.NewProject))
 		}
 		resultInfo = d.withHead(nextSession.Info())
 	} else {
@@ -437,25 +545,37 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 	}
 
 	// Step 10: Clean main LAST (only if !keepMainChanges and main had changes).
+	// Re-check main occupancy and verify destination integrity after setup so
+	// we never delete the only intact copy of the user's edits.
+	keepSnapshotRefs := false
 	if !keepMainChanges && prep.HasChanges {
-		warn, cleanErr := gitops.FinalizePromotionCleanMain(ctx, prep.Made.Repo, prep.SnapshotRef, prep.HeadSHA, prep.IndexTree, prep.WorkTree)
-		if cleanErr != nil {
-			warnings = append(warnings, fmt.Sprintf("Worktree created, but main checkout could not be cleaned: %v", cleanErr))
-		} else if warn != "" {
-			warnings = append(warnings, warn)
+		d.sessionMu.Lock()
+		arrivedInMain := d.otherLiveInMainLocked(sessionID, prep.Made.Repo)
+		d.sessionMu.Unlock()
+		switch {
+		case arrivedInMain:
+			warnings = append(warnings, "Another live session started in the main checkout during promotion; uncommitted changes were copied and kept in main.")
+		default:
+			if verr := gitops.VerifyPromotionDestination(ctx, prep.Made.Repo, prep.Made.Path, prep.HeadTree, prep.IndexTree, prep.WorkTree); verr != nil {
+				keepSnapshotRefs = true
+				warnings = append(warnings, fmt.Sprintf("Changes were copied to the worktree, but destination files changed during setup (%v); main checkout was left untouched and snapshot refs %s/* were retained.", verr, prep.SnapshotPrefix))
+			} else {
+				warn, cleanErr := gitops.FinalizePromotionCleanMain(ctx, prep.Made.Repo, prep.SnapshotPrefix, prep.HeadSHA, prep.HeadSymRef, prep.HeadTree, prep.IndexTree, prep.WorkTree, prep.WorkCommit)
+				if cleanErr != nil {
+					keepSnapshotRefs = true
+					warnings = append(warnings, fmt.Sprintf("Worktree created, but main checkout could not be cleaned: %v", cleanErr))
+				} else if warn != "" {
+					warnings = append(warnings, warn)
+				}
+			}
 		}
-	} else {
-		gitops.CleanupPromotionRef(ctx, prep.Made.Repo, prep.SnapshotRef)
+	}
+	if !keepSnapshotRefs {
+		_ = gitops.CleanupPromotionRef(ctx, prep.Made.Repo, prep.SnapshotPrefix)
 	}
 
-	// Clear PendingPromotion now that promotion completed.
-	d.sessionMu.Lock()
-	if cur, ok := d.saved[sessionID]; ok {
-		cur.PendingPromotion = nil
-		d.saved[sessionID] = cur
-		_ = d.saveSessionsLocked()
-	}
-	d.sessionMu.Unlock()
+	// Clear PendingPromotion now that promotion completed durably.
+	d.clearPendingPromotion(sessionID)
 	d.heads.invalidate(oldProject, prep.Made.Repo, prep.NewProject, prep.Made.Path)
 	d.pokeStatus()
 
@@ -479,8 +599,19 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 	}, nil
 }
 
-// sweepPendingPromotions cleans up any leftover PendingPromotion metadata
-// recorded before a daemon crash.
+func (d *Daemon) clearPendingPromotion(sessionID string) {
+	d.sessionMu.Lock()
+	if cur, ok := d.saved[sessionID]; ok && cur.PendingPromotion != nil {
+		cur.PendingPromotion = nil
+		d.saved[sessionID] = cur
+		_ = d.saveSessionsLocked()
+	}
+	d.sessionMu.Unlock()
+}
+
+// sweepPendingPromotions reconciles any leftover PendingPromotion journal
+// recorded before a daemon crash, without replaying destructive main cleanup,
+// and only clears each marker once cleanup/rollback succeeds durably.
 func (d *Daemon) sweepPendingPromotions(ctx context.Context) {
 	type sweepItem struct {
 		id         string
@@ -493,29 +624,42 @@ func (d *Daemon) sweepPendingPromotions(ctx context.Context) {
 		if entry.PendingPromotion == nil {
 			continue
 		}
+		applied := entry.Info.GetWorktree().GetPath() != "" &&
+			canonicalWorktreePath(entry.Info.GetWorktree().GetPath()) == canonicalWorktreePath(entry.PendingPromotion.WorktreePath)
 		items = append(items, sweepItem{
 			id:         id,
 			pp:         *entry.PendingPromotion,
-			wasApplied: entry.Info.GetWorktree().GetPath() != "",
+			wasApplied: applied,
 		})
 	}
 	d.sessionMu.Unlock()
 	if len(items) == 0 {
 		return
 	}
+	succeeded := map[string]bool{}
 	for _, it := range items {
+		var err error
 		if !it.wasApplied {
-			gitops.RollbackPromotionWorktree(ctx, it.pp.Repo, it.pp.WorktreePath, it.pp.Branch, it.pp.SnapshotRef)
+			err = gitops.RollbackPromotionWorktree(ctx, it.pp.Repo, it.pp.WorktreePath, it.pp.Branch, it.pp.SnapshotPrefix)
 		} else {
-			gitops.CleanupPromotionRef(ctx, it.pp.Repo, it.pp.SnapshotRef)
+			err = gitops.CleanupPromotionRef(ctx, it.pp.Repo, it.pp.SnapshotPrefix)
 		}
+		if err != nil {
+			d.log.Warn("sweep pending promotion failed; retaining journal marker",
+				"session", it.id, "worktree", it.pp.WorktreePath, "phase", it.pp.Phase, "err", err)
+			continue
+		}
+		succeeded[it.id] = true
+	}
+	if len(succeeded) == 0 {
+		return
 	}
 	d.sessionMu.Lock()
 	dirty := false
-	for _, it := range items {
-		if entry, ok := d.saved[it.id]; ok && entry.PendingPromotion != nil {
+	for id := range succeeded {
+		if entry, ok := d.saved[id]; ok && entry.PendingPromotion != nil {
 			entry.PendingPromotion = nil
-			d.saved[it.id] = entry
+			d.saved[id] = entry
 			dirty = true
 		}
 	}
@@ -527,16 +671,24 @@ func (d *Daemon) sweepPendingPromotions(ctx context.Context) {
 
 // classifyPromotionContinuity decides how conversation continuity is handled
 // for agentName when moving to a new worktree directory.
-func classifyPromotionContinuity(agentName string, launch *agentspec.Launch, convID string) string {
+func classifyPromotionContinuity(agentName string, launch *agentspec.Launch, isACP bool, convID string) string {
 	if agentName == "" || agentName == agentspec.ShellName {
 		return protocol.PromoteModeFresh
 	}
-	if launch != nil && launch.IsACP() {
+	if isACP || (launch != nil && launch.IsACP()) {
 		return protocol.PromoteModeHandoff
 	}
 	switch agentName {
 	case "codex", "agy":
-		if launch != nil && len(launch.Command) > 0 {
+		if launch == nil {
+			// Stopped-only promotion without locally resolved binary: treat
+			// codex/agy as native when conversation ID is known.
+			if convID != "" {
+				return protocol.PromoteModeNative
+			}
+			return protocol.PromoteModeNative
+		}
+		if len(launch.Command) > 0 {
 			if entry, ok := agentreg.Native(agentName, launch.Command[0]); ok {
 				_, launches := entry.Driver.(agent.Launcher)
 				_, logs := entry.Driver.(agent.Logs)
@@ -553,14 +705,10 @@ func classifyPromotionContinuity(agentName string, launch *agentspec.Launch, con
 	}
 }
 
-func buildPromotionNotice(oldProject, newProject, repo, wtPath, branch string, movedFiles int, keepMain bool) string {
+func buildPromotionNotice(newProject, repo, wtPath, branch string, movedFiles int) string {
 	transfer := "Your working tree is now isolated on this branch."
 	if movedFiles > 0 {
-		if keepMain {
-			transfer = fmt.Sprintf("Copied %d uncommitted file(s) from the main checkout into this worktree (copies were kept in main).", movedFiles)
-		} else {
-			transfer = fmt.Sprintf("Moved %d uncommitted file(s) from the main checkout into this worktree.", movedFiles)
-		}
+		transfer = fmt.Sprintf("Transferred %d uncommitted file(s) from the main checkout into this worktree.", movedFiles)
 	}
 	return fmt.Sprintf(
 		"[Mako worktree promotion] This session moved from main checkout %s to git worktree %s on branch %s (working directory: %s). %s Do NOT read or edit files in %s; perform all further edits and commands in %s.",

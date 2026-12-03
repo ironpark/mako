@@ -158,7 +158,7 @@ shared_paths = ["shared-cache"]
 	}
 
 	// Now finalize clean main.
-	warn, err := FinalizePromotionCleanMain(t.Context(), prep.Made.Repo, prep.SnapshotRef, prep.HeadSHA, prep.IndexTree, prep.WorkTree)
+	warn, err := FinalizePromotionCleanMain(t.Context(), prep.Made.Repo, prep.SnapshotPrefix, prep.HeadSHA, prep.HeadSymRef, prep.HeadTree, prep.IndexTree, prep.WorkTree, prep.WorkCommit)
 	if err != nil || warn != "" {
 		t.Fatalf("FinalizePromotionCleanMain: warn=%q err=%v", warn, err)
 	}
@@ -180,9 +180,11 @@ shared_paths = ["shared-cache"]
 	if gotShared, err := os.ReadFile(filepath.Join(root, "shared-cache", "item.bin")); err != nil || string(gotShared) != "cached\n" {
 		t.Fatalf("shared_paths source was not preserved in main: %q, %v", gotShared, err)
 	}
-	// Snapshot ref pruned.
-	if _, err := gitOut(t.Context(), root, nil, "show-ref", "--verify", "--quiet", prep.SnapshotRef); err == nil {
-		t.Fatalf("snapshot ref %s was not pruned", prep.SnapshotRef)
+	// Both snapshot refs (/work and /index) pruned.
+	for _, ref := range []string{prep.SnapshotPrefix + "/work", prep.SnapshotPrefix + "/index"} {
+		if _, err := gitOut(t.Context(), root, nil, "show-ref", "--verify", "--quiet", ref); err == nil {
+			t.Fatalf("snapshot ref %s was not pruned", ref)
+		}
 	}
 }
 
@@ -203,7 +205,7 @@ func TestFinalizePromotionCleanMainSkipsWhenMainChangedConcurrently(t *testing.T
 	if err := os.WriteFile(filepath.Join(root, "tracked.txt"), []byte("concurrent-edit\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	warn, err := FinalizePromotionCleanMain(t.Context(), prep.Made.Repo, prep.SnapshotRef, prep.HeadSHA, prep.IndexTree, prep.WorkTree)
+	warn, err := FinalizePromotionCleanMain(t.Context(), prep.Made.Repo, prep.SnapshotPrefix, prep.HeadSHA, prep.HeadSymRef, prep.HeadTree, prep.IndexTree, prep.WorkTree, prep.WorkCommit)
 	if err != nil {
 		t.Fatalf("FinalizePromotionCleanMain: %v", err)
 	}
@@ -224,14 +226,17 @@ func TestPromotionDetachedHeadSetsEmptyBase(t *testing.T) {
 		SessionID: "sess-detach",
 		Project:   root,
 		Branch:    "feat/from-detach",
+		Base:      "main",
 	})
 	if err != nil {
 		t.Fatalf("PreparePromotion on detached HEAD: %v", err)
 	}
 	if prep.Made.Base != "" {
-		t.Fatalf("detached HEAD Base = %q, want empty", prep.Made.Base)
+		t.Fatalf("detached HEAD Base = %q, want empty even with explicit Base", prep.Made.Base)
 	}
-	CleanupPromotionRef(t.Context(), prep.Made.Repo, prep.SnapshotRef)
+	if err := CleanupPromotionRef(t.Context(), prep.Made.Repo, prep.SnapshotPrefix); err != nil {
+		t.Fatalf("CleanupPromotionRef: %v", err)
+	}
 }
 
 func TestPromotionRejectsUnsafeRepoStates(t *testing.T) {
@@ -308,11 +313,14 @@ func TestPromotionRejectsUnsafeRepoStates(t *testing.T) {
 
 func TestAsyncSetupCmdAndRepoHookLockDoesNotBlockAddWorktree(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("shell test uses POSIX sleep/touch")
+		t.Skip("shell test uses POSIX barrier")
 	}
+	barrierDir := t.TempDir()
+	enterFile := filepath.Join(barrierDir, "entered")
+	releaseFile := filepath.Join(barrierDir, "release")
 	toml := `
 setup_async = true
-setup_cmd = "sleep 0.4 && touch \"$MAKO_WORKTREE_PATH/async.done\""
+setup_cmd = "touch '` + enterFile + `'; while [ ! -f '` + releaseFile + `' ]; do sleep 0.02; done; touch \"$MAKO_WORKTREE_PATH/async.done\""
 `
 	root, _ := initPromoteTestRepo(t, toml)
 	trustAll := func(repo, file string, data []byte) bool { return true }
@@ -329,30 +337,49 @@ setup_cmd = "sleep 0.4 && touch \"$MAKO_WORKTREE_PATH/async.done\""
 		t.Fatal("setup_cmd ran synchronously despite setup_async = true")
 	}
 
-	// 2. While async setup runs in background (holding repoHookLock), another
-	// async AddWorktree MUST NOT be blocked by repoHookLock!
-	started := make(chan struct{})
+	// 2. While async setup is deterministically blocked on a barrier while holding
+	// repoHookLock, another async AddWorktree MUST complete without waiting for
+	// releaseFile!
 	done := make(chan error, 1)
 	go func() {
-		_, runErr := RunPendingSetup(t.Context(), *made1.PendingSetup, trustAll, func() {
-			close(started)
-		})
+		_, runErr := RunPendingSetup(t.Context(), *made1.PendingSetup, trustAll, nil)
 		done <- runErr
 	}()
-	<-started
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(enterFile); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for async setup_cmd to enter barrier")
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
 
-	t0 := time.Now()
-	made2, err := AddWorktree(t.Context(), root, NewWorktree{Branch: "async-2", Trusted: trustAll})
-	if err != nil {
-		t.Fatalf("second AddWorktree while async hook running: %v", err)
+	addDone := make(chan error, 1)
+	var made2 MadeWorktree
+	go func() {
+		var addErr error
+		made2, addErr = AddWorktree(t.Context(), root, NewWorktree{Branch: "async-2", Trusted: trustAll})
+		addDone <- addErr
+	}()
+	select {
+	case err := <-addDone:
+		if err != nil {
+			t.Fatalf("second AddWorktree while async hook blocked: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		_ = os.WriteFile(releaseFile, []byte("go"), 0o600)
+		t.Fatal("second AddWorktree deadlocked/blocked on repoHookLock while async hook held barrier")
 	}
 	if made2.PendingSetup == nil {
 		t.Fatal("expected PendingSetup for second worktree")
 	}
-	if elapsed := time.Since(t0); elapsed >= 350*time.Millisecond {
-		t.Logf("second AddWorktree took %v (lockRepo remained unblocked by repoHookLock)", elapsed)
-	}
 
+	// Release barrier so setup_cmd #1 finishes cleanly.
+	if err := os.WriteFile(releaseFile, []byte("go"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := <-done; err != nil {
 		t.Fatalf("RunPendingSetup: %v", err)
 	}
@@ -377,6 +404,15 @@ setup_cmd = "sleep 0.4 && touch \"$MAKO_WORKTREE_PATH/async.done\""
 	trustRevoked := func(repo, file string, data []byte) bool { return false }
 	if _, err := RunPendingSetup(t.Context(), *made2.PendingSetup, trustRevoked, nil); !errors.Is(err, ErrHookUntrusted) {
 		t.Fatalf("revoked trust err = %v, want ErrHookUntrusted", err)
+	}
+
+	// 5. Editing .mako/worktree.toml while queued causes dequeue rejection even if
+	// the trust predicate would otherwise approve the new content.
+	if err := os.WriteFile(filepath.Join(root, ".mako", "worktree.toml"), []byte("setup_async = true\nsetup_cmd = \"echo tampered\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RunPendingSetup(t.Context(), *made2.PendingSetup, trustAll, nil); !errors.Is(err, ErrHookUntrusted) {
+		t.Fatalf("edited worktree.toml err = %v, want ErrHookUntrusted", err)
 	}
 }
 
@@ -433,5 +469,242 @@ session_close_cmd = "printf '%s|%s|%s' \"$MAKO_SESSION_ID\" \"$MAKO_WORKTREE_BRA
 	cancel()
 	if _, err := RunSessionCloseHook(cctx, w, "sid-99", trustAll, func() bool { return true }); err != nil && !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled err = %v", err)
+	}
+}
+
+func TestFinalizePromotionCleanMainPreservesObstructedIgnoredFiles(t *testing.T) {
+	root, git := initPromoteTestRepo(t, "")
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("*.secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".gitignore")
+	git("commit", "-q", "-m", "ignore secrets")
+
+	// Replace tracked file `tracked.txt` with a directory containing an ignored file!
+	if err := os.Remove(filepath.Join(root, "tracked.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "tracked.txt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ignoredPath := filepath.Join(root, "tracked.txt", "keep.secret")
+	if err := os.WriteFile(ignoredPath, []byte("precious\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	prep, err := PreparePromotion(t.Context(), PromoteOptions{
+		SessionID: "sess-obstruct",
+		Project:   root,
+		Branch:    "feat/obstruct",
+	})
+	if err != nil {
+		t.Fatalf("PreparePromotion: %v", err)
+	}
+
+	warn, err := FinalizePromotionCleanMain(t.Context(), prep.Made.Repo, prep.SnapshotPrefix, prep.HeadSHA, prep.HeadSymRef, prep.HeadTree, prep.IndexTree, prep.WorkTree, prep.WorkCommit)
+	if err != nil {
+		t.Fatalf("FinalizePromotionCleanMain: %v", err)
+	}
+	if warn == "" {
+		t.Fatal("expected copy-only warning when ignored file obstructs tracked path")
+	}
+	got, err := os.ReadFile(ignoredPath)
+	if err != nil || string(got) != "precious\n" {
+		t.Fatalf("obstructed ignored file was destroyed or altered: %q, %v", got, err)
+	}
+}
+
+func TestFinalizePromotionCleanMainDetectsIndexBranchAndMergeConcurrency(t *testing.T) {
+	t.Run("index_changed_with_same_worktree", func(t *testing.T) {
+		root, git := initPromoteTestRepo(t, "")
+		if err := os.WriteFile(filepath.Join(root, "tracked.txt"), []byte("dirty\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		prep, err := PreparePromotion(t.Context(), PromoteOptions{
+			SessionID: "sess-idx",
+			Project:   root,
+			Branch:    "feat/idx",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Stage tracked.txt in main: working tree W is identical, but real index I changed!
+		git("add", "tracked.txt")
+		warn, err := FinalizePromotionCleanMain(t.Context(), prep.Made.Repo, prep.SnapshotPrefix, prep.HeadSHA, prep.HeadSymRef, prep.HeadTree, prep.IndexTree, prep.WorkTree, prep.WorkCommit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if warn == "" {
+			t.Fatal("expected warning when real index I changed concurrently")
+		}
+		staged, err := gitOut(t.Context(), root, nil, "show", ":tracked.txt")
+		if err != nil || string(staged) != "dirty\n" {
+			t.Fatalf("main staged change was clobbered: %q, %v", staged, err)
+		}
+	})
+
+	t.Run("branch_switched_at_same_commit", func(t *testing.T) {
+		root, git := initPromoteTestRepo(t, "")
+		if err := os.WriteFile(filepath.Join(root, "tracked.txt"), []byte("dirty\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		prep, err := PreparePromotion(t.Context(), PromoteOptions{
+			SessionID: "sess-symref",
+			Project:   root,
+			Branch:    "feat/symref",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Switch branch at same commit SHA!
+		git("checkout", "-q", "-b", "other-branch")
+		warn, err := FinalizePromotionCleanMain(t.Context(), prep.Made.Repo, prep.SnapshotPrefix, prep.HeadSHA, prep.HeadSymRef, prep.HeadTree, prep.IndexTree, prep.WorkTree, prep.WorkCommit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if warn == "" {
+			t.Fatal("expected warning when symbolic HEAD switched at same commit")
+		}
+	})
+
+	t.Run("merge_head_appeared_before_cleanup", func(t *testing.T) {
+		root, _ := initPromoteTestRepo(t, "")
+		if err := os.WriteFile(filepath.Join(root, "tracked.txt"), []byte("dirty\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		prep, err := PreparePromotion(t.Context(), PromoteOptions{
+			SessionID: "sess-merge",
+			Project:   root,
+			Branch:    "feat/merge",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, ".git", "MERGE_HEAD"), []byte("deadbeef\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		warn, err := FinalizePromotionCleanMain(t.Context(), prep.Made.Repo, prep.SnapshotPrefix, prep.HeadSHA, prep.HeadSymRef, prep.HeadTree, prep.IndexTree, prep.WorkTree, prep.WorkCommit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if warn == "" {
+			t.Fatal("expected warning when MERGE_HEAD exists")
+		}
+	})
+}
+
+func TestVerifyPromotionDestinationDetectsSetupMutation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell hook test")
+	}
+	toml := `
+setup_cmd = "printf 'clobbered-by-setup\n' > \"$MAKO_WORKTREE_PATH/tracked.txt\""
+`
+	root, _ := initPromoteTestRepo(t, toml)
+	if err := os.WriteFile(filepath.Join(root, "tracked.txt"), []byte("user-work\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	trustAll := func(repo, file string, data []byte) bool { return true }
+	prep, err := PreparePromotion(t.Context(), PromoteOptions{
+		SessionID: "sess-mutate",
+		Project:   root,
+		Branch:    "feat/mutate",
+		Trusted:   trustAll,
+	})
+	if err != nil {
+		t.Fatalf("PreparePromotion: %v", err)
+	}
+	if err := VerifyPromotionDestination(t.Context(), prep.Made.Repo, prep.Made.Path, prep.HeadTree, prep.IndexTree, prep.WorkTree); err == nil {
+		t.Fatal("expected VerifyPromotionDestination to detect setup_cmd overwriting promoted file")
+	}
+}
+
+func TestPromotionValidationEdgeCases(t *testing.T) {
+	t.Run("assume_unchanged_rejected", func(t *testing.T) {
+		root, git := initPromoteTestRepo(t, "")
+		git("update-index", "--assume-unchanged", "tracked.txt")
+		err := ValidatePromotion(t.Context(), root, "", "")
+		if err == nil || !strings.Contains(err.Error(), "assume-unchanged") {
+			t.Fatalf("assume-unchanged err = %v", err)
+		}
+	})
+
+	t.Run("existing_branch_and_invalid_base_rejected_preflight", func(t *testing.T) {
+		root, _ := initPromoteTestRepo(t, "")
+		if err := ValidatePromotion(t.Context(), root, "main", ""); err == nil || !strings.Contains(err.Error(), "already exists") {
+			t.Fatalf("existing branch err = %v", err)
+		}
+		if err := ValidatePromotion(t.Context(), root, "feat/ok", "../bad"); err == nil {
+			t.Fatal("expected error for invalid base ref")
+		}
+	})
+
+	t.Run("staged_rename_does_not_mask_staged_gitlink", func(t *testing.T) {
+		root, git := initPromoteTestRepo(t, "")
+		// Stage a rename of tracked.txt -> renamed.txt, AND add a staged gitlink!
+		git("mv", "tracked.txt", "renamed.txt")
+		headSHA, err := gitOut(t.Context(), root, nil, "rev-parse", "HEAD")
+		if err != nil {
+			t.Fatal(err)
+		}
+		git("update-index", "--add", "--cacheinfo", "160000,"+strings.TrimSpace(string(headSHA))+",submod")
+		err = ValidatePromotion(t.Context(), root, "", "")
+		if err == nil || !strings.Contains(err.Error(), "submodule") {
+			t.Fatalf("staged gitlink after rename err = %v, want submodule rejection", err)
+		}
+	})
+
+	t.Run("onBeforeCreate_fires_before_refs_and_pins_both_refs", func(t *testing.T) {
+		root, _ := initPromoteTestRepo(t, "")
+		if err := os.WriteFile(filepath.Join(root, "tracked.txt"), []byte("snap\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var beforeCalled bool
+		var gotPrefix string
+		prep, err := PreparePromotion(t.Context(), PromoteOptions{
+			SessionID: "sess-journal",
+			Project:   root,
+			Branch:    "feat/journal",
+			OnBeforeCreate: func(repo, wtPath, branch, snapPrefix string) error {
+				beforeCalled = true
+				gotPrefix = snapPrefix
+				// Refs and worktree must NOT exist yet!
+				if _, err := os.Stat(wtPath); err == nil {
+					t.Errorf("worktree %s already existed in OnBeforeCreate", wtPath)
+				}
+				if _, err := gitOut(t.Context(), repo, nil, "show-ref", "--verify", "--quiet", snapPrefix+"/work"); err == nil {
+					t.Errorf("work ref already existed in OnBeforeCreate")
+				}
+				return nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("PreparePromotion: %v", err)
+		}
+		if !beforeCalled || gotPrefix != prep.SnapshotPrefix {
+			t.Fatalf("OnBeforeCreate called=%v prefix=%q want %q", beforeCalled, gotPrefix, prep.SnapshotPrefix)
+		}
+		// Both /work and /index refs MUST be pinned after PreparePromotion.
+		for _, suffix := range []string{"/work", "/index"} {
+			if _, err := gitOut(t.Context(), root, nil, "show-ref", "--verify", "--quiet", prep.SnapshotPrefix+suffix); err != nil {
+				t.Fatalf("missing pinned ref %s%s: %v", prep.SnapshotPrefix, suffix, err)
+			}
+		}
+		if err := CleanupPromotionRef(t.Context(), prep.Made.Repo, prep.SnapshotPrefix); err != nil {
+			t.Fatalf("CleanupPromotionRef: %v", err)
+		}
+	})
+}
+
+func TestBoundedTailWriterCapsMemory(t *testing.T) {
+	w := &boundedTailWriter{limit: 16}
+	_, _ = w.Write([]byte("0123456789"))
+	_, _ = w.Write([]byte("abcdefghij"))
+	if got := w.String(); got != "456789abcdefghij" {
+		t.Fatalf("tail = %q, want %q", got, "456789abcdefghij")
+	}
+	_, _ = w.Write([]byte("ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+	if got := w.String(); got != "KLMNOPQRSTUVWXYZ" {
+		t.Fatalf("tail after big write = %q, want %q", got, "KLMNOPQRSTUVWXYZ")
 	}
 }

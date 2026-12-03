@@ -362,10 +362,13 @@ type sandboxedWorktreesDisk struct {
 // loadSandboxedWorktrees restores persisted sandboxed worktree paths from
 // <dir>/sandboxed-worktrees.json and seeds any sandboxed worktrees already in
 // d.saved so daemon restarts never lose the sandbox taint flag for
-// teardown_cmd or session_close_cmd.
+// teardown_cmd, session_close_cmd, or promotion. If an existing ledger file
+// cannot be read or parsed, sandboxedWorktreesBroken is set so all unconfined
+// hooks fail closed.
 func (d *Daemon) loadSandboxedWorktrees(dir string) {
 	d.sessionMu.Lock()
 	defer d.sessionMu.Unlock()
+	d.sandboxedWorktreesBroken = false
 	if dir != "" {
 		d.sandboxedWorktreesPath = filepath.Join(dir, sandboxedWorktreesFile)
 	} else {
@@ -374,16 +377,28 @@ func (d *Daemon) loadSandboxedWorktrees(dir string) {
 	if d.sandboxedWorktrees == nil {
 		d.sandboxedWorktrees = map[string]bool{}
 	}
+	if d.sandboxedWorktreesPersisted == nil {
+		d.sandboxedWorktreesPersisted = map[string]bool{}
+	}
 	if d.sandboxedWorktreesPath != "" {
-		if data, err := os.ReadFile(d.sandboxedWorktreesPath); err == nil {
+		data, err := os.ReadFile(d.sandboxedWorktreesPath)
+		switch {
+		case err == nil:
 			var f sandboxedWorktreesDisk
-			if json.Unmarshal(data, &f) == nil {
+			if uerr := json.Unmarshal(data, &f); uerr != nil {
+				d.sandboxedWorktreesBroken = true
+				d.log.Error("sandboxed worktrees: corrupt ledger; suppressing all unconfined worktree hooks", "path", d.sandboxedWorktreesPath, "err", uerr)
+			} else {
 				for _, p := range f.Paths {
 					if key := canonicalWorktreePath(p); key != "" {
 						d.sandboxedWorktrees[key] = true
+						d.sandboxedWorktreesPersisted[key] = true
 					}
 				}
 			}
+		case !os.IsNotExist(err):
+			d.sandboxedWorktreesBroken = true
+			d.log.Error("sandboxed worktrees: unreadable ledger; suppressing all unconfined worktree hooks", "path", d.sandboxedWorktreesPath, "err", err)
 		}
 	}
 	added := false
@@ -391,20 +406,25 @@ func (d *Daemon) loadSandboxedWorktrees(dir string) {
 		if entry.Sandbox == "" {
 			continue
 		}
-		wt := cmp.Or(entry.Info.GetWorktree().GetPath(), entry.Request.GetWorktree().GetPath())
-		if key := canonicalWorktreePath(wt); key != "" && !d.sandboxedWorktrees[key] {
+		wt := cmp.Or(entry.Info.GetWorktree().GetPath(), entry.Request.GetWorktree().GetPath(), entry.Info.GetProject())
+		if key := canonicalWorktreePath(wt); key != "" && !d.sandboxedWorktreesPersisted[key] {
 			d.sandboxedWorktrees[key] = true
 			added = true
 		}
 	}
-	if added {
-		d.saveSandboxedWorktreesLocked()
+	if added && !d.sandboxedWorktreesBroken {
+		if err := d.saveSandboxedWorktreesLocked(); err != nil {
+			d.log.Error("sandboxed worktrees: failed to persist seeded entries", "path", d.sandboxedWorktreesPath, "err", err)
+		}
 	}
 }
 
-func (d *Daemon) saveSandboxedWorktreesLocked() {
+func (d *Daemon) saveSandboxedWorktreesLocked() error {
 	if d.sandboxedWorktreesPath == "" {
-		return
+		return nil
+	}
+	if d.sandboxedWorktreesBroken {
+		return fmt.Errorf("sandboxed worktree ledger %s is unreadable or corrupt", d.sandboxedWorktreesPath)
 	}
 	paths := make([]string, 0, len(d.sandboxedWorktrees))
 	for p := range d.sandboxedWorktrees {
@@ -413,30 +433,67 @@ func (d *Daemon) saveSandboxedWorktreesLocked() {
 	slices.Sort(paths)
 	data, err := json.MarshalIndent(sandboxedWorktreesDisk{Paths: paths}, "", "  ")
 	if err != nil {
-		return
+		return err
 	}
 	if err := fsutil.Write(d.sandboxedWorktreesPath, data); err != nil {
 		d.log.Warn("sandboxed worktrees: failed to persist", "path", d.sandboxedWorktreesPath, "err", err)
+		return err
 	}
+	if d.sandboxedWorktreesPersisted == nil {
+		d.sandboxedWorktreesPersisted = map[string]bool{}
+	}
+	clear(d.sandboxedWorktreesPersisted)
+	for _, p := range paths {
+		d.sandboxedWorktreesPersisted[p] = true
+	}
+	return nil
 }
 
-// noteSandboxedWorktreeLocked records that wtPath hosted a sandboxed session
-// so removeWorktreeLocal and session_close_cmd will not run unsandboxed hooks
-// in it even after closeSession deletes the saved entry or the daemon restarts.
-// Caller holds sessionMu.
-func (d *Daemon) noteSandboxedWorktreeLocked(wtPath string) {
+// noteSandboxedWorktreeLocked durably records that wtPath hosted a sandboxed
+// session so removeWorktreeLocal, session_close_cmd, and promotion will never
+// run unconfined operations in it even after closeSession deletes the saved
+// entry or the daemon restarts. Propagates persistence errors and retries on
+// subsequent calls if an earlier write failed. Caller holds sessionMu.
+func (d *Daemon) noteSandboxedWorktreeLocked(wtPath string) error {
 	key := canonicalWorktreePath(wtPath)
 	if key == "" {
-		return
+		return nil
 	}
 	if d.sandboxedWorktrees == nil {
 		d.sandboxedWorktrees = map[string]bool{}
 	}
-	if d.sandboxedWorktrees[key] {
-		return
+	if d.sandboxedWorktreesPersisted != nil && d.sandboxedWorktreesPersisted[key] && d.sandboxedWorktrees[key] {
+		return nil
 	}
 	d.sandboxedWorktrees[key] = true
-	d.saveSandboxedWorktreesLocked()
+	return d.saveSandboxedWorktreesLocked()
+}
+
+// persistSandboxedCheckout durably records canonical checkout/worktree paths
+// for a sandboxed session BEFORE launching the sandboxed process.
+func (d *Daemon) persistSandboxedCheckout(wtPath, project string) error {
+	var paths []string
+	add := func(p string) {
+		if k := canonicalWorktreePath(p); k != "" && !slices.Contains(paths, k) {
+			paths = append(paths, k)
+		}
+	}
+	add(wtPath)
+	add(project)
+	if top, _ := gitops.WorkTree(cmp.Or(wtPath, project)); top != "" {
+		add(top)
+	}
+	if len(paths) == 0 {
+		return nil
+	}
+	d.sessionMu.Lock()
+	defer d.sessionMu.Unlock()
+	for _, p := range paths {
+		if err := d.noteSandboxedWorktreeLocked(p); err != nil {
+			return fmt.Errorf("persist sandbox taint for %s: %w", p, err)
+		}
+	}
+	return nil
 }
 
 // forgetSandboxedWorktree removes wtPath and any tracked subdirectories under
@@ -447,21 +504,29 @@ func (d *Daemon) forgetSandboxedWorktree(wtPath string) {
 		return
 	}
 	d.sessionMu.Lock()
-	removed := false
+	defer d.sessionMu.Unlock()
+	if d.sandboxedWorktreesBroken {
+		return
+	}
+	var removed []string
 	for p := range d.sandboxedWorktrees {
 		if p == key || homefs.Within(p, key) {
+			removed = append(removed, p)
 			delete(d.sandboxedWorktrees, p)
-			removed = true
 		}
 	}
-	if removed {
-		d.saveSandboxedWorktreesLocked()
+	if len(removed) > 0 {
+		if err := d.saveSandboxedWorktreesLocked(); err != nil {
+			for _, p := range removed {
+				d.sandboxedWorktrees[p] = true
+			}
+		}
 	}
-	d.sessionMu.Unlock()
 }
 
 // worktreeSandboxed reports whether wtPath belongs to (or previously belonged
-// to) any sandboxed session, so unsandboxed teardown_cmd or session_close_cmd
+// to) any sandboxed session, or if the sandbox taint ledger failed to load
+// (fail closed), so unsandboxed teardown_cmd, session_close_cmd, or promotion
 // must not run there.
 func (d *Daemon) worktreeSandboxed(wtPath string) bool {
 	d.sessionMu.Lock()
@@ -470,13 +535,16 @@ func (d *Daemon) worktreeSandboxed(wtPath string) bool {
 }
 
 func (d *Daemon) worktreeSandboxedLocked(wtPath string) bool {
+	if d.sandboxedWorktreesBroken {
+		return true
+	}
 	key := canonicalWorktreePath(wtPath)
 	if key == "" {
 		return false
 	}
 	matches := func(p string) bool {
 		c := canonicalWorktreePath(p)
-		return c != "" && (c == key || homefs.Within(c, key))
+		return c != "" && (c == key || homefs.Within(c, key) || homefs.Within(key, c))
 	}
 	for p := range d.sandboxedWorktrees {
 		if matches(p) {

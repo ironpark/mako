@@ -936,17 +936,19 @@ func (d *Daemon) startACPSession(
 	info := s.Info()
 	info.Command = nil
 	d.saved[id] = savedSession{
-		Info:           info,
-		Request:        req,
-		TranscriptPath: transcriptPath,
-		ACPSessionID:   bridge.acpSessionID,
-		ParentID:       parent,
-		ParentNodeID:   parentNode,
-		PluginID:       pluginID,
-		PinnedRepo:     pinnedRepo,
-		PinnedRemote:   pinnedRemote,
-		Sandbox:        launch.Sandbox,
-		Segments:       slices.Clone(curPrev.Segments),
+		Info:             info,
+		Request:          req,
+		TranscriptPath:   transcriptPath,
+		ACPSessionID:     bridge.acpSessionID,
+		ParentID:         parent,
+		ParentNodeID:     parentNode,
+		PluginID:         pluginID,
+		PinnedRepo:       pinnedRepo,
+		PinnedRemote:     pinnedRemote,
+		Sandbox:          launch.Sandbox,
+		Segments:         slices.Clone(curPrev.Segments),
+		PendingHandoff:   curPrev.PendingHandoff,
+		PendingPromotion: curPrev.PendingPromotion,
 	}
 	if err := d.saveSessionsLocked(); err != nil {
 		if existed {
@@ -959,15 +961,14 @@ func (d *Daemon) startACPSession(
 		rollbackSession()
 		return nil, fmt.Errorf("save session: %w", err)
 	}
-	if launch.Sandbox != "" {
-		if wtPath := req.GetWorktree().GetPath(); wtPath != "" {
-			d.noteSandboxedWorktreeLocked(wtPath)
-		}
-	}
 	d.setACPBridge(id, bridge)
 	bridge.attach(s)
 	cleanupDone := d.registerSessionCleanup(s)
 	d.sessionMu.Unlock()
+
+	if wtRoot := cmp.Or(req.GetWorktree().GetPath(), linkedWorktreeForPath(req.GetProject()).GetPath()); wtRoot != "" {
+		d.worktreeHooks.noteOccupied(wtRoot)
+	}
 
 	// Apply startup model/effort/mode RPCs strictly OUTSIDE d.sessionMu.
 	bridge.applyStartupConfig(ctx)

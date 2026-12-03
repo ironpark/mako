@@ -55,24 +55,65 @@ const (
 // concurrent asks never interleave PTY input or overlays.
 type sideQuestionGuard struct {
 	mu       sync.Mutex
-	inFlight map[string]bool
+	inFlight map[string]chan struct{}
 }
 
 func (g *sideQuestionGuard) acquire(sessionID string) (func(), bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.inFlight == nil {
-		g.inFlight = map[string]bool{}
+		g.inFlight = map[string]chan struct{}{}
 	}
-	if g.inFlight[sessionID] {
+	if _, busy := g.inFlight[sessionID]; busy {
 		return nil, false
 	}
-	g.inFlight[sessionID] = true
+	done := make(chan struct{})
+	g.inFlight[sessionID] = done
+	var once sync.Once
 	return func() {
-		g.mu.Lock()
-		delete(g.inFlight, sessionID)
-		g.mu.Unlock()
+		once.Do(func() {
+			g.mu.Lock()
+			if g.inFlight[sessionID] == done {
+				delete(g.inFlight, sessionID)
+			}
+			g.mu.Unlock()
+			close(done)
+		})
 	}, true
+}
+
+// acquireWait waits until any in-flight transition for sessionID completes,
+// then acquires exclusive ownership of sessionID (or returns ctx.Err()).
+func (g *sideQuestionGuard) acquireWait(ctx context.Context, sessionID string) (func(), error) {
+	for {
+		g.mu.Lock()
+		if g.inFlight == nil {
+			g.inFlight = map[string]chan struct{}{}
+		}
+		done, busy := g.inFlight[sessionID]
+		if !busy {
+			ch := make(chan struct{})
+			g.inFlight[sessionID] = ch
+			g.mu.Unlock()
+			var once sync.Once
+			return func() {
+				once.Do(func() {
+					g.mu.Lock()
+					if g.inFlight[sessionID] == ch {
+						delete(g.inFlight, sessionID)
+					}
+					g.mu.Unlock()
+					close(ch)
+				})
+			}, nil
+		}
+		g.mu.Unlock()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 }
 
 // errCodexSideToolAttempt signals that a Codex app-server side-question thread

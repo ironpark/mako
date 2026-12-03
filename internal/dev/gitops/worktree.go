@@ -342,6 +342,45 @@ func samePath(a, b string) bool {
 	return err == nil && os.SameFile(fa, fb)
 }
 
+// PreflightRemoveWorktree performs a non-destructive validation of w before
+// the caller cancels any in-flight background hooks on the worktree: it checks
+// branch syntax, git worktree registration, and (unless force) whether the
+// worktree has uncommitted or untracked changes.
+func PreflightRemoveWorktree(ctx context.Context, w *protocol.Worktree, force bool) error {
+	repo, path, branch := w.GetRepo(), w.GetPath(), w.GetBranch()
+	if path == "" || repo == "" {
+		return errors.New("no worktree to remove")
+	}
+	if branch != "" {
+		if err := checkBranch(ctx, repo, branch); err != nil {
+			return err
+		}
+	}
+	if err := checkRegistered(ctx, repo, path); err != nil {
+		return err
+	}
+	if force {
+		return nil
+	}
+	cfg, err := LoadWorktreeConfig(repo)
+	if err != nil {
+		cfg = WorktreeConfig{}
+	}
+	_, changed, err := bootstrapLeft(ctx, repo, path, cfg)
+	if err != nil {
+		return err
+	}
+	if len(changed) > 0 {
+		shown := changed[:min(len(changed), 5)]
+		more := ""
+		if len(changed) > len(shown) {
+			more = fmt.Sprintf(" and %d more", len(changed)-len(shown))
+		}
+		return fmt.Errorf("%s has changes not committed or not tracked, %s%s: commit or remove them first", path, strings.Join(shown, ", "), more)
+	}
+	return nil
+}
+
 // RemoveWorktree removes a session's worktree, which must have no changes
 // left unless opts.Force, and its branch once merged, or with Force at
 // all. The worktree must be one git has of the repository w names, and
