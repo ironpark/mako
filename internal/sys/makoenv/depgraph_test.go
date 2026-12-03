@@ -123,6 +123,27 @@ func TestDependencyBoundaries(t *testing.T) {
 			},
 		},
 		{
+			target: "github.com/ironpark/mako/internal/app/mobiled",
+			forbidden: []string{
+				"modernc.org/sqlite",
+				"github.com/ironpark/wasmtime-pure-go",
+				"github.com/ironpark/qngg",
+				"github.com/ironpark/gostty",
+				"github.com/ironpark/acp-go",
+				"github.com/go-git/go-git/v5",
+				"github.com/modelcontextprotocol/go-sdk",
+				"github.com/ironpark/mako/internal/plugin",
+				"github.com/ironpark/mako/internal/app/daemon",
+				"github.com/ironpark/mako/internal/agent/session",
+				"github.com/ironpark/mako/internal/agent/registry",
+				"github.com/ironpark/mako/internal/agent/prompttmpl",
+				"github.com/ironpark/mako/internal/dev/gitops",
+				"github.com/ironpark/mako/internal/dev/forge",
+				"github.com/ironpark/mako/internal/dev/zedhost",
+				"github.com/ironpark/mako/internal/dev/mcp/resolver",
+			},
+		},
+		{
 			target: "github.com/ironpark/mako/cmd/mako-gui",
 			forbidden: []string{
 				"gosuda.org/ivnp",

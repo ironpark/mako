@@ -5,8 +5,10 @@ import (
 	"errors"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -412,5 +414,39 @@ func TestStartSocketRestartAndStop(t *testing.T) {
 	Stop()
 	if got := Socket(); got != "" {
 		t.Fatalf("Socket() after Stop = %q, want empty", got)
+	}
+}
+
+func TestMobileBinaryExcludesDesktopRuntimes(t *testing.T) {
+	cmd := exec.Command("go", "list", "-deps", ".")
+	cmd.Env = append(os.Environ(), "GOWORK=off")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list -deps .: %v\n%s", err, out)
+	}
+	forbidden := []string{
+		"modernc.org/sqlite",
+		"github.com/ironpark/wasmtime-pure-go",
+		"github.com/ironpark/qngg",
+		"github.com/ironpark/gostty",
+		"github.com/ironpark/acp-go",
+		"github.com/go-git/go-git/v5",
+		"github.com/modelcontextprotocol/go-sdk",
+		"github.com/ironpark/mako/internal/plugin",
+		"github.com/ironpark/mako/internal/app/daemon",
+		"github.com/ironpark/mako/internal/agent/session",
+		"github.com/ironpark/mako/internal/agent/registry",
+		"github.com/ironpark/mako/internal/agent/prompttmpl",
+		"github.com/ironpark/mako/internal/dev/gitops",
+		"github.com/ironpark/mako/internal/dev/forge",
+		"github.com/ironpark/mako/internal/dev/zedhost",
+		"github.com/ironpark/mako/internal/dev/mcp/resolver",
+	}
+	for dep := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		for _, bad := range forbidden {
+			if dep == bad || strings.HasPrefix(dep, bad+"/") {
+				t.Errorf("app/mobile transitively imports forbidden desktop runtime %q via %q", bad, dep)
+			}
+		}
 	}
 }

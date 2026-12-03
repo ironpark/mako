@@ -23,7 +23,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ironpark/mako/internal/app/daemon"
+	"github.com/ironpark/mako/internal/app/mobiled"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/wire/config"
 )
@@ -37,7 +37,7 @@ type SocketBinder interface {
 }
 
 type activeNode struct {
-	daemon *daemon.Daemon
+	daemon *mobiled.Daemon
 	ctx    context.Context
 }
 
@@ -401,7 +401,7 @@ func start() error {
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	d := daemon.New(cfg, slog.New(slog.NewTextHandler(logOut(), nil)))
+	d := mobiled.New(cfg, slog.New(slog.NewTextHandler(logOut(), nil)))
 	d.SetMobile(true)
 	d.SetSocketControl(mobileSocketControl)
 	done := make(chan struct{})

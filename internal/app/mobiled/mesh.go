@@ -1,0 +1,1143 @@
+package mobiled
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/ironpark/mako/internal/mesh/meshroute"
+	"github.com/ironpark/mako/internal/mesh/p2p"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
+	"github.com/ironpark/mako/pkg/fsutil"
+)
+
+const (
+	stateEvery    = 5 * time.Second
+	stateFresh    = 4 * stateEvery
+	statusSettle  = 100 * time.Millisecond
+	relinkFirst   = 2 * time.Second
+	relinkAfter   = 30 * time.Second
+	linkTimeout   = 15 * time.Second
+	approvalGrace = 15 * time.Second
+	maxHops       = meshroute.MaxHops
+)
+
+func (d *Daemon) startP2P(ctx context.Context, dir string) error {
+	cfg := d.config()
+	host, port, err := cfg.P2P.HostPort()
+	if err != nil {
+		return err
+	}
+	var mesh *p2p.MeshConfig
+	if !d.lanOnly {
+		if mesh, err = p2p.MeshConfigFrom(cfg.P2P); err != nil {
+			if cfg.P2P.Mesh.ExclusiveEffective() {
+				if cfg.P2P.Mesh.DecodeError() != nil {
+					return fmt.Errorf(`%w (a p2p.mesh that does not read counts as exclusive unless it says "exclusive": false)`, err)
+				}
+				return err
+			}
+			d.log.Error("the dedicated mesh cannot be read; IVNP starts without it", "err", err)
+			mesh = nil
+		}
+	}
+	var owner ssh.Signer
+	if cfg.SSHKey != "" {
+		if owner, err = p2p.LoadSigner(fsutil.ExpandHome(cfg.SSHKey)); err != nil {
+			d.log.Warn("the SSH key cannot vouch for this node; it is let in by its own key alone", "key", cfg.SSHKey, "err", err)
+		}
+	}
+	hostCfg := p2p.Config{
+		Dir:               dir,
+		Host:              host,
+		Port:              port,
+		ExplicitListen:    strings.TrimSpace(cfg.P2P.Listen) != "",
+		Node:              cfg.NodeID,
+		Name:              cfg.Name,
+		Owner:             owner,
+		SSHAuthorizedKeys: fsutil.ExpandHome("~/.ssh/authorized_keys"),
+		OnPeer:            d.onPeer,
+		OnDrop:            d.onDrop,
+		OnEvict:           d.onEvict,
+		OnLANChange:       d.notifyLANChange,
+		OnNetworkChange:   d.onNetworkChange,
+		SocketControl:     d.socketControl,
+		LAN:               cfg.P2P.LANEnabled(),
+		I2PFallback:       cfg.P2P.I2PFallbackEnabled(),
+		RelayedOnly:       cfg.P2P.RelayedOnly,
+		Participation:     cfg.P2P.EffectiveParticipation(),
+		Mesh:              mesh,
+		Mobile:            d.mobile,
+		LANOnly:           d.lanOnly,
+		UserAgent:         "mako/" + config.Version,
+		NoNAT:             host != "" && net.ParseIP(host).IsLoopback(),
+		Log:               d.log,
+	}
+	h, err := p2p.New(ctx, hostCfg)
+	if err != nil && ctx.Err() == nil && mesh != nil && !mesh.Exclusive {
+		d.log.Error("IVNP did not start with the dedicated mesh; starting it without", "err", err)
+		hostCfg.Mesh, mesh = nil, nil
+		first := err
+		if h, err = p2p.New(ctx, hostCfg); err != nil {
+			err = errors.Join(first, err)
+		}
+	}
+	if err != nil {
+		if c, ok := owner.(io.Closer); ok {
+			_ = c.Close()
+		}
+		return err
+	}
+	d.p2p = h
+	d.p2pPtr.Store(h)
+	d.keyPrint, d.ownerPrint = fingerprint(h.Key()), fingerprint(h.Owner())
+	h.HandleStreams(func(s *p2p.Stream) {
+		defer s.Close()
+		if err := d.serveStream(ctx, transport.NewPeerStream(s), true); err != nil && !isClosed(err) {
+			d.log.Debug("peer stream ended", "err", err)
+		}
+	})
+	h.HandleState(d.takeState)
+	h.HandleAccess(d.takeAccessRequest)
+	d.log.Info("IVNP listening", "peer", h.ID().String(), "addrs", h.Addrs(), "key", d.keyPrint)
+	if mesh != nil {
+		if hash, _, err := h.MeshRouterInfo(); err == nil {
+			d.log.Info("joined the dedicated IVNP mesh", "network", cfg.P2P.Mesh.NetworkName(), "net_id", mesh.NetID,
+				"router_hash", config.EncodeRouterHash(hash), "exclusive", mesh.Exclusive,
+				"admission", cfg.P2P.Mesh.AdmissionPolicy(),
+				"router_info", filepath.Join(dir, config.MeshRouterFile))
+		}
+	}
+	return nil
+}
+
+// NotifyNetworkChange forwards an OS-level network transition event to the
+// embedded IVNP host, refreshes mDNS discovery on recovery/topology changes,
+// and resets peer relink backoff so known peers reconnect immediately.
+func (d *Daemon) NotifyNetworkChange(ctx context.Context, change p2p.NetworkChange) error {
+	if d == nil {
+		return nil
+	}
+	h := d.p2pPtr.Load()
+	if h == nil {
+		return nil
+	}
+	err := h.NotifyNetworkChange(ctx, change)
+	if err != nil || (ctx != nil && ctx.Err() != nil) || d.ctx.Err() != nil {
+		return err
+	}
+	if change.Kind == p2p.NetworkChangeUp || change.Kind == p2p.NetworkChangeTopology {
+		if len(change.Networks) == 0 || slices.ContainsFunc(change.Networks, func(s string) bool {
+			return strings.TrimSpace(s) == "lan"
+		}) {
+			d.notifyLANChange()
+		}
+		d.relinkDisconnected()
+	}
+	return nil
+}
+
+func (d *Daemon) onNetworkChange() {
+	if d == nil || d.ctx.Err() != nil {
+		return
+	}
+	d.relinkDisconnected()
+}
+
+func (d *Daemon) notifyLANChange() {
+	if d == nil || d.ctx.Err() != nil {
+		return
+	}
+	select {
+	case d.mdnsAdvRefresh <- struct{}{}:
+	default:
+	}
+	select {
+	case d.mdnsBrowseRefresh <- struct{}{}:
+	default:
+	}
+}
+
+func (d *Daemon) relinkDisconnected() {
+	if d == nil || d.ctx.Err() != nil {
+		return
+	}
+	d.mu.Lock()
+	for _, try := range d.linking {
+		try.fails = 0
+		try.next = time.Time{}
+		if try.busy {
+			try.relink = true
+		}
+	}
+	if d.staticWake != nil {
+		close(d.staticWake)
+		d.staticWake = make(chan struct{})
+	}
+	d.mu.Unlock()
+	for _, node := range d.peers.list() {
+		d.link(node)
+	}
+}
+
+func (d *Daemon) staticWakeCh() <-chan struct{} {
+	d.mu.Lock()
+	ch := d.staticWake
+	d.mu.Unlock()
+	return ch
+}
+
+func (d *Daemon) peerID() string {
+	if d.p2p == nil {
+		return ""
+	}
+	return d.p2p.ID().String()
+}
+
+func (d *Daemon) multiaddrs() []string {
+	if d.p2p == nil {
+		return nil
+	}
+	return d.p2p.Addrs()
+}
+
+func (d *Daemon) addr() string {
+	if d.p2p == nil {
+		return ""
+	}
+	return d.p2p.HostPort()
+}
+
+func (d *Daemon) linkedPeer(node *protocol.Node) (p2p.Peer, bool) {
+	if d.p2p == nil || node.GetPeerId() == "" {
+		return p2p.Peer{}, false
+	}
+	return d.p2p.Peer(node.GetPeerId())
+}
+
+func (d *Daemon) nodes() []*protocol.Node {
+	out := []*protocol.Node{d.Self()}
+	routes := d.routing()
+	for _, node := range d.peers.list() {
+		p, _ := d.linkedPeer(node)
+		node.Trusted, node.TrustsUs = p.Trusts, p.TrustedBy
+		node.Key, node.Owner = fingerprint(p.Key), fingerprint(p.Owner)
+		r := routes[node.GetId()]
+		node.Hops, node.Via = r.hops, r.via
+		d.linkState(node)
+		out = append(out, node)
+	}
+	return out
+}
+
+func fingerprint(key ssh.PublicKey) string {
+	if key == nil {
+		return ""
+	}
+	return ssh.FingerprintSHA256(key)
+}
+
+func (d *Daemon) notePeer(node *protocol.Node) bool {
+	if node.GetId() == "" || node.GetId() == d.config().NodeID {
+		return false
+	}
+	moved := d.peers.upsert(node)
+	if moved {
+		d.changes.fire(true, false)
+	}
+	d.link(node)
+	return moved
+}
+
+func (d *Daemon) onPeer(p p2p.Peer) {
+	if p.Node == "" || p.Node == d.config().NodeID {
+		return
+	}
+	node, ok := d.peers.get(p.Node)
+	if !ok {
+		node = &protocol.Node{Id: p.Node, Source: "mesh"}
+	}
+	node.Name, node.PeerId = p.Name, p.ID.String()
+	if p.OS != "" {
+		node.Os, node.Arch = p.OS, p.Arch
+	}
+	if len(node.GetMultiaddrs()) == 0 && p.Addr != "" && p.Addr != p.ID.String() && strings.Contains(p.Addr, ":") {
+		node.Multiaddrs = []string{p.Addr}
+	}
+	d.peers.upsert(node)
+	if p.Trusts {
+		d.access.drop(p.Node)
+	}
+	if !p.Trusts || !p.TrustedBy {
+		d.stateSenders.drop(p.ID.String())
+	}
+	dropped := !p.TrustedBy && d.remote.drop(p.Node)
+	d.changes.fire(true, dropped)
+	routes := d.routing()
+	shared, full, public := d.encodeState(d.state(), routes, d.meshSessions(routes), true)
+	d.enqueueState(d.ctx, p, shared, full, public)
+}
+
+type linkTry struct {
+	busy   bool
+	relink bool
+	fails  int
+	next   time.Time
+	err    string
+}
+
+func relinkWait(fails int) time.Duration {
+	return min(relinkFirst<<min(max(fails-1, 0), 5), relinkAfter)
+}
+
+func (d *Daemon) link(node *protocol.Node) {
+	id := node.GetPeerId()
+	h := d.p2pPtr.Load()
+	if d.ctx.Err() != nil || h == nil || id == "" {
+		return
+	}
+	if h.Connected(id) {
+		d.mu.Lock()
+		if try := d.linking[id]; try != nil && !try.busy {
+			delete(d.linking, id)
+		}
+		d.mu.Unlock()
+		return
+	}
+	d.mu.Lock()
+	try := d.linking[id]
+	if try == nil {
+		try = &linkTry{}
+		d.linking[id] = try
+	}
+	if try.busy || time.Now().Before(try.next) {
+		d.mu.Unlock()
+		return
+	}
+	try.busy = true
+	d.mu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(d.ctx, linkTimeout)
+		defer cancel()
+		err := h.Ensure(ctx, id, node.GetMultiaddrs())
+		d.mu.Lock()
+		try.busy = false
+		retryNow := false
+		if err == nil {
+			if d.linking[id] == try {
+				delete(d.linking, id)
+			}
+		} else if try.relink {
+			try.relink = false
+			try.fails = 0
+			try.err = err.Error()
+			try.next = time.Time{}
+			retryNow = true
+		} else {
+			try.fails++
+			try.err = err.Error()
+			try.next = time.Now().Add(relinkWait(try.fails))
+			d.log.Debug("IVNP link failed", "node", node.GetName(), "err", err, "fails", try.fails)
+		}
+		d.mu.Unlock()
+		d.changes.fire(true, false)
+		if retryNow {
+			d.link(node)
+		}
+	}()
+}
+
+func (d *Daemon) onDrop(id string) {
+	d.stateSenders.drop(id)
+	if d.ctx.Err() != nil {
+		return
+	}
+	d.relink(id)
+}
+
+func (d *Daemon) onEvict(id string) {
+	d.stateSenders.drop(id)
+	d.mu.Lock()
+	delete(d.linking, id)
+	d.mu.Unlock()
+	removed := d.peers.dropMeshByPeerID(id)
+	droppedRemote := false
+	for _, nodeID := range removed {
+		if d.remote.drop(nodeID) {
+			droppedRemote = true
+		}
+		d.access.drop(nodeID)
+	}
+	if len(removed) > 0 || droppedRemote {
+		d.changes.fire(true, droppedRemote)
+	}
+}
+
+func (d *Daemon) relink(id string) {
+	d.mu.Lock()
+	if try := d.linking[id]; try != nil && !try.busy {
+		delete(d.linking, id)
+	}
+	d.mu.Unlock()
+	for _, node := range d.peers.list() {
+		if node.GetPeerId() == id {
+			d.link(node)
+			return
+		}
+	}
+	d.changes.fire(true, false)
+}
+
+func (d *Daemon) linkState(node *protocol.Node) {
+	id := node.GetPeerId()
+	if d.p2p == nil || id == "" {
+		return
+	}
+	if d.p2p.Connected(id) {
+		node.Link = protocol.LinkUp
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	node.Link = protocol.LinkDown
+	if try := d.linking[id]; try != nil {
+		if try.busy {
+			node.Link = protocol.LinkLinking
+		}
+		node.LinkError = try.err
+		if !try.next.IsZero() {
+			node.RelinkAt = protocol.Time(try.next)
+		}
+	}
+}
+
+func (d *Daemon) state() *protocol.NodeState {
+	node := d.Self()
+	node.LastSeen = nil
+	st := &protocol.NodeState{
+		Node:              node,
+		WatchingApprovals: d.approvals.watchedHere(),
+		WatchingSecrets:   d.approvals.watchedSecretsHere(),
+	}
+	if d.syncsWorkspace() {
+		st.Workspace = d.workspace.shared()
+	}
+	return st
+}
+
+func (d *Daemon) watchState(ctx context.Context) {
+	defer d.stateSenders.closeAndWait()
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	settle := time.NewTimer(0)
+	<-settle.C
+	var last *protocol.NodeState
+	var lastRoutes map[string]route
+	var lastRelayed []*protocol.SessionInfo
+	var sent time.Time
+	var sentDigest []byte
+	for {
+		if d.p2p != nil || d.changes.watched() {
+			st := d.state()
+			routes := d.routing()
+			relayed := d.meshSessions(routes)
+			routesChanged := !maps.Equal(routes, lastRoutes) || !sameSessions(relayed, lastRelayed)
+			lastRoutes, lastRelayed = routes, relayed
+			nodesChanged := last != nil && !proto.Equal(st.GetNode(), last.GetNode())
+			if nodesChanged {
+				d.changes.fire(true, false)
+			}
+			changed := last == nil || nodesChanged || routesChanged ||
+				st.GetWatchingApprovals() != last.GetWatchingApprovals() ||
+				st.GetWatchingSecrets() != last.GetWatchingSecrets() ||
+				!bytes.Equal(st.GetWorkspace().GetDigest(), last.GetWorkspace().GetDigest())
+			if d.p2p != nil && (changed || time.Since(sent) >= stateEvery) {
+				digest := st.GetWorkspace().GetDigest()
+				whole := !bytes.Equal(digest, sentDigest)
+				shared, full, public := d.encodeState(st, routes, relayed, whole)
+				if whole {
+					sentDigest = digest
+				}
+				for _, p := range d.p2p.Peers() {
+					d.enqueueState(ctx, p, shared, full, public)
+				}
+				sent = time.Now()
+			}
+			last = st
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			continue
+		case <-d.statusPoke:
+		}
+		settle.Reset(statusSettle)
+		select {
+		case <-ctx.Done():
+			return
+		case <-settle.C:
+		}
+	}
+}
+
+func (d *Daemon) pokeStatus() {
+	select {
+	case d.statusPoke <- struct{}{}:
+	default:
+	}
+}
+
+func (d *Daemon) encodeState(st *protocol.NodeState, routes map[string]route, relayed []*protocol.SessionInfo, wholeWorkspace bool) (shared, full, public []byte) {
+	node := proto.CloneOf(st.GetNode())
+	node.LastSeen = timestamppb.Now()
+	out := &protocol.NodeState{
+		Node:              node,
+		Sessions:          slices.Clone(relayed),
+		WatchingApprovals: st.GetWatchingApprovals(),
+		WatchingSecrets:   st.GetWatchingSecrets(),
+	}
+	for _, n := range d.peers.list() {
+		if n.GetPeerId() != "" {
+			r := routes[n.GetId()]
+			n.Hops, n.Via = r.hops, r.via
+			out.Peers = append(out.Peers, n)
+		}
+	}
+	full = marshalState(out)
+	out.Workspace = st.GetWorkspace()
+	if ws := out.GetWorkspace(); ws != nil && !wholeWorkspace {
+		out.Workspace = &protocol.Workspace{Digest: ws.GetDigest()}
+	}
+	shared = marshalState(out)
+	pub := d.publicSelf()
+	pub.LastSeen = out.Node.LastSeen
+	public = marshalState(&protocol.NodeState{
+		Node:              pub,
+		WatchingApprovals: st.GetWatchingApprovals(),
+		WatchingSecrets:   st.GetWatchingSecrets(),
+	})
+	return shared, full, public
+}
+
+func marshalState(st *protocol.NodeState) []byte {
+	b, _ := proto.Marshal(st)
+	return protocol.Compress(b)
+}
+
+type peerStateItem struct {
+	peer p2p.Peer
+	data []byte
+}
+
+type peerStateWorker struct {
+	mu      sync.Mutex
+	pending *peerStateItem
+	notify  chan struct{}
+	cancel  context.CancelFunc
+}
+
+type stateSenders struct {
+	mu      sync.Mutex
+	closed  bool
+	workers map[string]*peerStateWorker
+	wg      sync.WaitGroup
+}
+
+func statePayload(p p2p.Peer, shared, full, public []byte) []byte {
+	switch {
+	case p.Trusts && p.TrustedBy:
+		return shared
+	case p.Trusts:
+		return full
+	case p.TrustedBy:
+		return public
+	default:
+		return nil
+	}
+}
+
+func (s *stateSenders) enqueue(ctx context.Context, p p2p.Peer, data []byte, sendFn func(context.Context, p2p.Peer, []byte)) {
+	id := p.ID.String()
+	if data == nil {
+		s.drop(id)
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.mu.Lock()
+	if s.closed || ctx.Err() != nil {
+		s.mu.Unlock()
+		return
+	}
+	if s.workers == nil {
+		s.workers = map[string]*peerStateWorker{}
+	}
+	w := s.workers[id]
+	if w == nil {
+		wctx, cancel := context.WithCancel(ctx)
+		w = &peerStateWorker{
+			notify: make(chan struct{}, 1),
+			cancel: cancel,
+		}
+		s.workers[id] = w
+		s.wg.Add(1)
+		go s.runWorker(wctx, w, sendFn)
+	}
+	w.mu.Lock()
+	w.pending = &peerStateItem{peer: p, data: data}
+	w.mu.Unlock()
+	s.mu.Unlock()
+	select {
+	case w.notify <- struct{}{}:
+	default:
+	}
+}
+
+func (s *stateSenders) runWorker(ctx context.Context, w *peerStateWorker, sendFn func(context.Context, p2p.Peer, []byte)) {
+	defer s.wg.Done()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-w.notify:
+		}
+		for {
+			if ctx.Err() != nil {
+				return
+			}
+			w.mu.Lock()
+			item := w.pending
+			w.pending = nil
+			w.mu.Unlock()
+			if item == nil {
+				break
+			}
+			sendCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			sendFn(sendCtx, item.peer, item.data)
+			cancel()
+		}
+	}
+}
+
+func (s *stateSenders) drop(id string) {
+	s.mu.Lock()
+	w := s.workers[id]
+	if w != nil {
+		delete(s.workers, id)
+	}
+	s.mu.Unlock()
+	if w != nil {
+		w.cancel()
+	}
+}
+
+func (s *stateSenders) prune(keep map[string]bool) {
+	s.mu.Lock()
+	var stale []*peerStateWorker
+	for id, w := range s.workers {
+		if !keep[id] {
+			delete(s.workers, id)
+			stale = append(stale, w)
+		}
+	}
+	s.mu.Unlock()
+	for _, w := range stale {
+		w.cancel()
+	}
+}
+
+func (s *stateSenders) closeAndWait() {
+	s.mu.Lock()
+	s.closed = true
+	workers := make([]*peerStateWorker, 0, len(s.workers))
+	for _, w := range s.workers {
+		workers = append(workers, w)
+	}
+	clear(s.workers)
+	s.mu.Unlock()
+	for _, w := range workers {
+		w.cancel()
+	}
+	s.wg.Wait()
+}
+
+func (d *Daemon) enqueueState(ctx context.Context, p p2p.Peer, shared, full, public []byte) {
+	d.stateSenders.enqueue(ctx, p, statePayload(p, shared, full, public), d.sendStatePayload)
+}
+
+func (d *Daemon) sendStatePayload(ctx context.Context, p p2p.Peer, data []byte) {
+	if d.p2p == nil {
+		return
+	}
+	cur, ok := d.p2p.Peer(p.ID.String())
+	if !ok || (p.Trusts && !cur.Trusts) || (p.TrustedBy && !cur.TrustedBy) {
+		return
+	}
+	if err := d.p2p.SendStateFor(ctx, p.ID, p.Trusts, data); err != nil && ctx.Err() == nil {
+		d.log.Debug("state send failed", "node", p.Name, "err", err)
+	}
+}
+
+func sameSessions(a, b []*protocol.SessionInfo) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if proto.Equal(a[i], b[i]) {
+			continue
+		}
+		x, y := proto.CloneOf(a[i]), proto.CloneOf(b[i])
+		x.LastOutput, y.LastOutput = nil, nil
+		x.Title, y.Title = protocol.BareTitle(x.GetTitle()), protocol.BareTitle(y.GetTitle())
+		if !proto.Equal(x, y) {
+			return false
+		}
+	}
+	return true
+}
+
+func (d *Daemon) takeState(from p2p.Peer, data []byte) {
+	data, err := protocol.Decompress(data)
+	if err != nil {
+		return
+	}
+	st := &protocol.NodeState{}
+	if proto.Unmarshal(data, st) != nil {
+		return
+	}
+	node := st.GetNode()
+	nodeID := d.config().NodeID
+	if node.GetId() == "" || node.GetId() == nodeID || node.GetId() != from.Node || node.GetPeerId() != from.ID.String() {
+		return
+	}
+	node.Source = "mesh"
+	var digest []byte
+	if prev, ok := d.peers.get(node.GetId()); ok {
+		digest = prev.GetWorkspaceDigest()
+	}
+	d.notePeer(node)
+	if from.TrustedBy && len(node.GetWorkspaceDigest()) > 0 && !bytes.Equal(digest, node.GetWorkspaceDigest()) {
+		d.changes.fire(true, false)
+	}
+	if from.TrustedBy && from.Trusts && d.syncsWorkspace() {
+		d.takeWorkspace(node.GetId(), st.GetWorkspace())
+	}
+	if from.TrustedBy {
+		for _, other := range st.GetPeers() {
+			if other.GetId() == nodeID || other.GetPeerId() == "" || other.GetPeerId() == d.peerID() {
+				continue
+			}
+			d.peers.merge(other)
+			d.link(other)
+		}
+		sessionsChanged, routesChanged := d.remote.put(node.GetId(), st.GetSessions(), meshroute.Reach(st.GetPeers(), nodeID))
+		if sessionsChanged || routesChanged {
+			d.changes.fire(routesChanged, sessionsChanged)
+		}
+	}
+}
+
+type route struct {
+	hops uint32
+	via  string
+}
+
+type peerReports struct {
+	mu   sync.Mutex
+	from map[string]peerReport
+}
+
+type peerReport struct {
+	sessions []*protocol.SessionInfo
+	hops     map[string]uint32
+	at       time.Time
+}
+
+func (r *peerReports) put(peer string, sessions []*protocol.SessionInfo, hops map[string]uint32) (sessionsChanged, hopsChanged bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.from == nil {
+		r.from = map[string]peerReport{}
+	}
+	prev, ok := r.from[peer]
+	r.from[peer] = peerReport{sessions: sessions, hops: hops, at: time.Now()}
+	fresh := ok && time.Since(prev.at) <= stateFresh
+	return !fresh || !sameSessions(prev.sessions, sessions), !fresh || !maps.Equal(prev.hops, hops)
+}
+
+func (r *peerReports) drop(peer string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ok := r.from[peer]
+	delete(r.from, peer)
+	return ok
+}
+
+func (r *peerReports) freshMesh() map[string]meshroute.PeerReport {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make(map[string]meshroute.PeerReport, len(r.from))
+	for peer, p := range r.from {
+		if time.Since(p.at) <= stateFresh {
+			out[peer] = meshroute.PeerReport{
+				Hops:     p.hops,
+				Sessions: p.sessions,
+			}
+		}
+	}
+	return out
+}
+
+func (d *Daemon) routing() map[string]route {
+	out := map[string]route{}
+	if d.p2p == nil {
+		return out
+	}
+	peers := d.p2p.Peers()
+	trusted := make([]string, 0, len(peers))
+	for _, p := range peers {
+		if p.TrustedBy && p.Node != "" {
+			trusted = append(trusted, p.Node)
+		}
+	}
+	for id, r := range meshroute.Compute(d.config().NodeID, trusted, d.remote.freshMesh()) {
+		out[id] = route{hops: r.Hops, via: r.Via}
+	}
+	return out
+}
+
+func (d *Daemon) meshSessions(routes map[string]route) []*protocol.SessionInfo {
+	meshRoutes := make(map[string]meshroute.Route, len(routes))
+	for id, r := range routes {
+		meshRoutes[id] = meshroute.Route{Hops: r.hops, Via: r.via}
+	}
+	return meshroute.Sessions(meshRoutes, d.remote.freshMesh())
+}
+
+type peerTable struct {
+	mu    sync.RWMutex
+	nodes map[string]*protocol.Node
+}
+
+func newPeerTable() *peerTable {
+	return &peerTable{nodes: map[string]*protocol.Node{}}
+}
+
+func (p *peerTable) upsert(node *protocol.Node) bool {
+	if node.GetId() == "" {
+		return false
+	}
+	node = proto.CloneOf(node)
+	node.LastSeen = timestamppb.Now()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	prev, existed := p.nodes[node.GetId()]
+	if existed {
+		if node.GetOs() == "" {
+			node.Os, node.Arch, node.Version = prev.GetOs(), prev.GetArch(), prev.GetVersion()
+		}
+		if node.GetRevision() == 0 {
+			node.Revision = prev.GetRevision()
+		}
+		if node.GetAgents() == nil {
+			node.Agents = prev.GetAgents()
+			if node.GetProjects() == nil {
+				node.Projects = prev.GetProjects()
+			}
+		}
+		if node.GetWorkspaceDigest() == nil {
+			node.WorkspaceDigest = prev.GetWorkspaceDigest()
+		}
+		if node.GetPeerId() == "" {
+			node.PeerId, node.Multiaddrs = prev.GetPeerId(), prev.GetMultiaddrs()
+		}
+		if node.GetAddr() == "" {
+			node.Addr = prev.GetAddr()
+		}
+	}
+	p.nodes[node.GetId()] = node
+	return !existed || prev.GetAddr() != node.GetAddr() || prev.GetName() != node.GetName()
+}
+
+func (p *peerTable) merge(node *protocol.Node) {
+	if node.GetId() == "" || node.GetLastSeen() == nil {
+		return
+	}
+	node = proto.CloneOf(node)
+	if now := time.Now(); protocol.TimeOf(node.GetLastSeen()).After(now) {
+		node.LastSeen = timestamppb.New(now)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	prev, existed := p.nodes[node.GetId()]
+	if !existed {
+		node.Source = "mesh"
+		p.nodes[node.GetId()] = node
+		return
+	}
+	if prev.GetOs() == "" && node.GetOs() != "" {
+		prev.Os, prev.Arch = node.GetOs(), node.GetArch()
+	}
+	if protocol.TimeOf(node.GetLastSeen()).After(protocol.TimeOf(prev.GetLastSeen())) {
+		prev.LastSeen = node.GetLastSeen()
+		if node.GetRevision() != 0 {
+			prev.Revision = node.GetRevision()
+		}
+		if node.GetAgents() != nil {
+			prev.Agents = node.GetAgents()
+			prev.Projects = node.GetProjects()
+		}
+		if node.GetPeerId() != "" {
+			prev.PeerId, prev.Multiaddrs = node.GetPeerId(), node.GetMultiaddrs()
+		}
+	}
+}
+
+func (p *peerTable) get(id string) (*protocol.Node, bool) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	node, ok := p.nodes[id]
+	return proto.CloneOf(node), ok
+}
+
+func (p *peerTable) list() []*protocol.Node {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	out := make([]*protocol.Node, 0, len(p.nodes))
+	for _, node := range p.nodes {
+		out = append(out, proto.CloneOf(node))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].GetName() < out[j].GetName() })
+	return out
+}
+
+func (p *peerTable) prune(ttl time.Duration, linked func(*protocol.Node) bool) bool {
+	cutoff := time.Now().Add(-ttl)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	dropped := false
+	for id, node := range p.nodes {
+		if node.GetSource() != "self" && protocol.TimeOf(node.GetLastSeen()).Before(cutoff) && !linked(node) {
+			delete(p.nodes, id)
+			dropped = true
+		}
+	}
+	return dropped
+}
+
+func (p *peerTable) dropMeshByPeerID(peerID string) []string {
+	if peerID == "" {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var removed []string
+	for id, node := range p.nodes {
+		if node.GetPeerId() == peerID && node.GetSource() == "mesh" {
+			delete(p.nodes, id)
+			removed = append(removed, id)
+		}
+	}
+	return removed
+}
+
+type approvalTracker struct {
+	mu          sync.Mutex
+	here        time.Time
+	held        int
+	secretsHere time.Time
+	secretsHeld int
+}
+
+func (a *approvalTracker) watch(here bool) {
+	if !here {
+		return
+	}
+	a.mu.Lock()
+	a.here = time.Now()
+	a.mu.Unlock()
+}
+
+func (a *approvalTracker) hold() func() {
+	a.mu.Lock()
+	a.held++
+	a.mu.Unlock()
+	return func() {
+		a.mu.Lock()
+		a.held--
+		a.here = time.Now()
+		a.mu.Unlock()
+	}
+}
+
+func (a *approvalTracker) watchSecrets(here bool) {
+	if !here {
+		return
+	}
+	a.mu.Lock()
+	a.secretsHere = time.Now()
+	a.mu.Unlock()
+}
+
+func (a *approvalTracker) holdSecrets() func() {
+	a.mu.Lock()
+	a.secretsHeld++
+	a.mu.Unlock()
+	return func() {
+		a.mu.Lock()
+		a.secretsHeld--
+		a.secretsHere = time.Now()
+		a.mu.Unlock()
+	}
+}
+
+func (a *approvalTracker) watchedHere() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.held > 0 || time.Since(a.here) < approvalGrace
+}
+
+func (a *approvalTracker) watchedSecretsHere() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.secretsHeld > 0 || time.Since(a.secretsHere) < approvalGrace
+}
+
+type notifier struct {
+	mu       sync.Mutex
+	watchers map[chan *protocol.Changed]struct{}
+}
+
+func (n *notifier) fire(nodes, sessions bool) {
+	n.send(&protocol.Changed{Nodes: nodes, Sessions: sessions})
+}
+
+func (n *notifier) fireAccess()    { n.send(&protocol.Changed{Access: true}) }
+func (n *notifier) fireWorkspace() { n.send(&protocol.Changed{Workspace: true}) }
+
+func (n *notifier) send(c *protocol.Changed) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for ch := range n.watchers {
+		next := proto.CloneOf(c)
+		select {
+		case pending := <-ch:
+			next.Nodes = next.Nodes || pending.GetNodes()
+			next.Sessions = next.Sessions || pending.GetSessions()
+			next.Access = next.Access || pending.GetAccess()
+			next.Workspace = next.Workspace || pending.GetWorkspace()
+			next.Devices = next.Devices || pending.GetDevices()
+			next.Plugins = next.Plugins || pending.GetPlugins()
+			next.AgentBlocks = next.AgentBlocks || pending.GetAgentBlocks()
+			next.Config = next.Config || pending.GetConfig()
+		default:
+		}
+		ch <- next
+	}
+}
+
+func (n *notifier) watched() bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return len(n.watchers) > 0
+}
+
+func (n *notifier) watch() (<-chan *protocol.Changed, func()) {
+	ch := make(chan *protocol.Changed, 1)
+	n.mu.Lock()
+	if n.watchers == nil {
+		n.watchers = map[chan *protocol.Changed]struct{}{}
+	}
+	n.watchers[ch] = struct{}{}
+	n.mu.Unlock()
+	return ch, func() {
+		n.mu.Lock()
+		delete(n.watchers, ch)
+		n.mu.Unlock()
+	}
+}
+
+func (d *Daemon) handleWatch(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, fromPeer bool) (err error) {
+	req, _ := protocol.Body[*protocol.Watch](env)
+	if req.GetApprovals() && !fromPeer {
+		release := d.approvals.hold()
+		defer func() {
+			release()
+			d.pokeStatus()
+		}()
+		if req.GetSecrets() {
+			releaseSecrets := d.approvals.holdSecrets()
+			defer releaseSecrets()
+		}
+		d.pokeStatus()
+	}
+	feed, stop := d.changes.watch()
+	defer stop()
+	if err := stream.Send(protocol.TypeChanged, env.GetId(), &protocol.Changed{
+		Nodes: true, Sessions: true, Access: true,
+		Workspace: true, Devices: true, Plugins: true, AgentBlocks: true,
+	}); err != nil {
+		return err
+	}
+	gone := make(chan error, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, rerr := stream.Recv()
+		gone <- rerr
+	}()
+	defer func() {
+		if ctx.Err() == nil && err != nil && !isClosed(err) {
+			_ = protocol.WriteError(stream, env.GetId(), err)
+		}
+		_ = stream.Hangup()
+		<-done
+		if err == nil {
+			err = io.EOF
+		} else if !isClosed(err) {
+			err = errors.Join(err, net.ErrClosed)
+		}
+	}()
+	for {
+		select {
+		case c := <-feed:
+			if err := stream.Send(protocol.TypeChanged, env.GetId(), c); err != nil {
+				return err
+			}
+		case err := <-gone:
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+func meshRecordStale(p config.P2P, dir string) bool {
+	if p.Disabled || !p.Mesh.Enabled() {
+		return true
+	}
+	id, ok := p.Mesh.NetIDThatReads()
+	if !ok || !config.ValidMeshNetID(id) {
+		return false
+	}
+	rec, err := config.ReadMeshRouterRecord(dir)
+	return err == nil && rec.NetID != id
+}

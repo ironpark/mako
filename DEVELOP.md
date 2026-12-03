@@ -76,6 +76,7 @@ take it out before you commit.
     internal/mesh/p2p            the IVNP host: .b32.i2p identity, keys, one-way trust, LAN probe, roaming
     internal/mesh/discovery      Bonjour (mDNS) and Tailscale peer search
     internal/app/daemon          sessions, the peer table, mesh state, request routing, hooks
+    internal/app/mobiled         lightweight IVNP relay daemon for app/mobile (no PTY, Wasm, SQLite, or go-git)
     internal/mesh/meshroute      pure shortest-hop mesh routing and remote session filtering
     internal/app/daemon/migrate  agent-home isolation inspection and transactional migration
     internal/mesh/daemonctl      local makod process inspection, start/stop/restart and logs
