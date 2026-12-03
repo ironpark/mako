@@ -25,6 +25,8 @@ type providersState struct {
 	Loading          *ggui.StateValue[bool]
 	Note             *ggui.StateValue[string]
 	TextModel        *ggui.StateValue[*protocol.TextModelStatus]
+	TextModelLoaded  *ggui.StateValue[bool]
+	TextModelErr     *ggui.StateValue[string]
 	TextModelNote    *ggui.StateValue[string]
 	TextModelTesting *ggui.StateValue[bool]
 	TextModelTest    *ggui.StateValue[*protocol.TextModelTestResult]
@@ -41,6 +43,8 @@ func newProvidersState() *providersState {
 		TextModel: ggui.State((*protocol.TextModelStatus)(nil)).WithEqual(func(a, b *protocol.TextModelStatus) bool {
 			return proto.Equal(a, b)
 		}),
+		TextModelLoaded:  ggui.State(false),
+		TextModelErr:     ggui.State(""),
 		TextModelNote:    ggui.State(""),
 		TextModelTesting: ggui.State(false),
 		TextModelTest: ggui.State((*protocol.TextModelTestResult)(nil)).WithEqual(func(a, b *protocol.TextModelTestResult) bool {
@@ -81,14 +85,15 @@ func (m *model) loadProviders() {
 	type loaded struct {
 		providers *protocol.Providers
 		textModel *protocol.TextModelStatus
+		tmErr     error
 	}
 	fetch(m, 15*time.Second, func(ctx context.Context, c *client.Client) (loaded, error) {
 		provs, err := c.ListProviders(ctx)
 		if err != nil {
 			return loaded{}, err
 		}
-		tm, _ := c.GetTextModel(ctx)
-		return loaded{providers: provs, textModel: tm}, nil
+		tm, tmErr := c.GetTextModel(ctx)
+		return loaded{providers: provs, textModel: tm, tmErr: tmErr}, nil
 	}, func(res loaded, err error) {
 		m.providers.Loading.Set(false)
 		if err != nil {
@@ -97,9 +102,15 @@ func (m *model) loadProviders() {
 		}
 		m.providers.Note.Set("")
 		m.providers.Info.Set(res.providers)
-		if res.textModel != nil {
-			m.providers.TextModel.Set(res.textModel)
+		if res.tmErr != nil {
+			m.providers.TextModelLoaded.Set(false)
+			m.providers.TextModelErr.Set(errorText(res.tmErr))
+			m.providers.TextModel.Set(nil)
+			return
 		}
+		m.providers.TextModelLoaded.Set(true)
+		m.providers.TextModelErr.Set("")
+		m.providers.TextModel.Set(res.textModel)
 	})
 }
 
@@ -142,6 +153,8 @@ func (m *model) saveTextModel(req *protocol.SetTextModel, onOK func()) {
 			m.providers.TextModelNote.Set(errorText(err))
 			return
 		}
+		m.providers.TextModelLoaded.Set(true)
+		m.providers.TextModelErr.Set("")
 		m.providers.TextModel.Set(res)
 		m.providers.TextModelTest.Set(nil)
 		// Refresh providers in case a named cloud provider key was saved or cleared.
@@ -183,6 +196,8 @@ func providerSettings(m *model) ggui.Widget {
 		loading := m.providers.Loading.Get()
 		note := m.providers.Note.Get()
 		tm := m.providers.TextModel.Get()
+		tmLoaded := m.providers.TextModelLoaded.Get()
+		tmErr := m.providers.TextModelErr.Get()
 		var children []ggui.Widget
 
 		if note != "" {
@@ -215,7 +230,11 @@ func providerSettings(m *model) ggui.Widget {
 			return widget.Column(children...).Gap(sectionGap).Stretch()
 		}
 
-		children = append(children, lightweightTextModelCard(m, tm))
+		if !tmLoaded && tm == nil {
+			children = append(children, lightweightTextModelUnavailableCard(m, loading, tmErr))
+		} else {
+			children = append(children, lightweightTextModelCard(m, tm))
+		}
 		children = append(children, decisionDefaultsCard(m, info))
 		children = append(children, providerKeysCard(m, info))
 		return widget.Column(children...).Gap(sectionGap).Stretch()
@@ -265,7 +284,54 @@ func textModelModelPlaceholder(provider string) string {
 	return T("Enter explicit model ID")
 }
 
-func lightweightTextModelCard(m *model, tm *protocol.TextModelStatus) ggui.Widget {
+func textModelShowsKeyInput(provider string) bool {
+	return provider == textgen.ProviderOpenAICompatible || provider == textgen.ProviderAnthropic
+}
+
+// textModelDraftScope binds an unsaved GUI API key draft strictly to its
+// (provider, canonical origin) pair so switching providers or custom endpoints
+// can never submit a typed draft key to a different destination.
+func textModelDraftScope(provider, baseURL string) string {
+	p := textgen.NormalizeProvider(provider)
+	switch p {
+	case textgen.ProviderAnthropic:
+		return p
+	case textgen.ProviderOpenAICompatible:
+		if scheme, host, port, err := providervault.CanonicalOrigin(baseURL); err == nil {
+			return p + ":" + scheme + "://" + host + ":" + port
+		}
+		return p + ":raw:" + strings.TrimSpace(baseURL)
+	default:
+		return ""
+	}
+}
+
+func lightweightTextModelUnavailableCard(m *model, loading bool, tmErr string) ggui.Widget {
+	msg := T("Loading lightweight text model status…")
+	if tmErr != "" {
+		msg = Tf("Could not load lightweight text model settings: %s", tmErr)
+	} else if !loading {
+		msg = T("Lightweight text model settings are unavailable on this daemon.")
+	}
+	return section(T("Lightweight text model"), card(widget.Box(widget.Row(
+		widget.Expanded(warnLine("shield-alert", skin.DotWaiting, msg)),
+		ui.Button(T("Retry"), func() { m.loadProviders() }).Outline().Name(T("Retry loading text model")),
+	).Gap(12).Align(widget.AlignCenter)).Pad(14, 16)))
+}
+
+type textModelForm struct {
+	prov        *ggui.StateValue[string]
+	baseURL     *ggui.StateValue[string]
+	modelName   *ggui.StateValue[string]
+	apiKeyDraft *ggui.StateValue[string]
+	apiKeyScope *ggui.StateValue[string]
+	taskTitle   *ggui.StateValue[bool]
+	taskBranch  *ggui.StateValue[bool]
+	taskCommit  *ggui.StateValue[bool]
+	taskPR      *ggui.StateValue[bool]
+}
+
+func newTextModelForm(tm *protocol.TextModelStatus) *textModelForm {
 	initProvider := ""
 	initBaseURL := ""
 	initModel := ""
@@ -281,58 +347,105 @@ func lightweightTextModelCard(m *model, tm *protocol.TextModelStatus) ggui.Widge
 			initPR = tasks.GetPrDescription()
 		}
 	}
+	return &textModelForm{
+		prov:        ggui.State(initProvider),
+		baseURL:     ggui.State(initBaseURL),
+		modelName:   ggui.State(initModel),
+		apiKeyDraft: ggui.State(""),
+		apiKeyScope: ggui.State(textModelDraftScope(initProvider, initBaseURL)),
+		taskTitle:   ggui.State(initTitle),
+		taskBranch:  ggui.State(initBranch),
+		taskCommit:  ggui.State(initCommit),
+		taskPR:      ggui.State(initPR),
+	}
+}
 
-	prov := ggui.State(initProvider)
-	baseURL := ggui.State(initBaseURL)
-	modelName := ggui.State(initModel)
-	apiKeyDraft := ggui.State("")
-	taskTitle := ggui.State(initTitle)
-	taskBranch := ggui.State(initBranch)
-	taskCommit := ggui.State(initCommit)
-	taskPR := ggui.State(initPR)
+// syncKeyScope clears apiKeyDraft whenever the selected provider or custom
+// base URL canonical origin changes.
+func (f *textModelForm) syncKeyScope(selected, curBaseURL string) {
+	nextScope := textModelDraftScope(selected, curBaseURL)
+	if ggui.Peek(f.apiKeyScope) != nextScope {
+		f.apiKeyScope.Set(nextScope)
+		f.apiKeyDraft.Set("")
+	}
+}
+
+func (f *textModelForm) scopedAPIKey(p, bURL string) string {
+	if !textModelShowsKeyInput(p) {
+		return ""
+	}
+	scope := textModelDraftScope(p, bURL)
+	if scope == "" || scope != ggui.Peek(f.apiKeyScope) {
+		return ""
+	}
+	return strings.TrimSpace(ggui.Peek(f.apiKeyDraft))
+}
+
+func (f *textModelForm) buildSetRequest() *protocol.SetTextModel {
+	p := strings.TrimSpace(ggui.Peek(f.prov))
+	if p == "" {
+		return &protocol.SetTextModel{Clear: true}
+	}
+	bURL := ""
+	if p == textgen.ProviderOllama || p == textgen.ProviderOpenAICompatible {
+		bURL = strings.TrimSpace(ggui.Peek(f.baseURL))
+	}
+	return &protocol.SetTextModel{
+		Provider: p,
+		BaseUrl:  bURL,
+		Model:    strings.TrimSpace(ggui.Peek(f.modelName)),
+		ApiKey:   f.scopedAPIKey(p, bURL),
+		Tasks: &protocol.TextModelTasks{
+			SessionTitle:  ggui.Peek(f.taskTitle),
+			BranchName:    ggui.Peek(f.taskBranch),
+			CommitMessage: ggui.Peek(f.taskCommit),
+			PrDescription: ggui.Peek(f.taskPR),
+		},
+	}
+}
+
+func (f *textModelForm) buildTestRequest() *protocol.TestTextModel {
+	p := strings.TrimSpace(ggui.Peek(f.prov))
+	bURL := ""
+	if p == textgen.ProviderOllama || p == textgen.ProviderOpenAICompatible {
+		bURL = strings.TrimSpace(ggui.Peek(f.baseURL))
+	}
+	return &protocol.TestTextModel{
+		Provider: p,
+		BaseUrl:  bURL,
+		Model:    strings.TrimSpace(ggui.Peek(f.modelName)),
+		ApiKey:   f.scopedAPIKey(p, bURL),
+	}
+}
+
+func lightweightTextModelCard(m *model, tm *protocol.TextModelStatus) ggui.Widget {
+	f := newTextModelForm(tm)
+	prov := f.prov
+	baseURL := f.baseURL
+	modelName := f.modelName
+	apiKeyDraft := f.apiKeyDraft
+	taskTitle := f.taskTitle
+	taskBranch := f.taskBranch
+	taskCommit := f.taskCommit
+	taskPR := f.taskPR
 
 	save := func() {
-		p := strings.TrimSpace(ggui.Peek(prov))
-		if p == "" {
-			m.saveTextModel(&protocol.SetTextModel{Clear: true}, func() {
+		req := f.buildSetRequest()
+		if req.GetClear() {
+			m.saveTextModel(req, func() {
 				apiKeyDraft.Set("")
 				m.toaster.Push(ui.Toast(T("Saved"), T("Lightweight text model disabled.")))
 			})
 			return
 		}
-		bURL := ""
-		if p == textgen.ProviderOllama || p == textgen.ProviderOpenAICompatible {
-			bURL = strings.TrimSpace(ggui.Peek(baseURL))
-		}
-		m.saveTextModel(&protocol.SetTextModel{
-			Provider: p,
-			BaseUrl:  bURL,
-			Model:    strings.TrimSpace(ggui.Peek(modelName)),
-			ApiKey:   strings.TrimSpace(ggui.Peek(apiKeyDraft)),
-			Tasks: &protocol.TextModelTasks{
-				SessionTitle:  ggui.Peek(taskTitle),
-				BranchName:    ggui.Peek(taskBranch),
-				CommitMessage: ggui.Peek(taskCommit),
-				PrDescription: ggui.Peek(taskPR),
-			},
-		}, func() {
+		m.saveTextModel(req, func() {
 			apiKeyDraft.Set("")
 			m.toaster.Push(ui.Toast(T("Saved"), T("Lightweight text model updated.")))
 		})
 	}
 
 	runTest := func() {
-		p := strings.TrimSpace(ggui.Peek(prov))
-		bURL := ""
-		if p == textgen.ProviderOllama || p == textgen.ProviderOpenAICompatible {
-			bURL = strings.TrimSpace(ggui.Peek(baseURL))
-		}
-		m.runTestTextModel(&protocol.TestTextModel{
-			Provider: p,
-			BaseUrl:  bURL,
-			Model:    strings.TrimSpace(ggui.Peek(modelName)),
-			ApiKey:   strings.TrimSpace(ggui.Peek(apiKeyDraft)),
-		})
+		m.runTestTextModel(f.buildTestRequest())
 	}
 
 	clearModel := func() {
@@ -341,6 +454,7 @@ func lightweightTextModelCard(m *model, tm *protocol.TextModelStatus) ggui.Widge
 			baseURL.Set("")
 			modelName.Set("")
 			apiKeyDraft.Set("")
+			f.apiKeyScope.Set("")
 			m.toaster.Push(ui.Toast(T("Cleared"), T("Lightweight text model cleared.")))
 		})
 	}
@@ -350,6 +464,11 @@ func lightweightTextModelCard(m *model, tm *protocol.TextModelStatus) ggui.Widge
 
 	body := ggui.Reactive(func() ggui.Widget {
 		selected := prov.Get()
+		curBaseURL := ""
+		if selected == textgen.ProviderOpenAICompatible {
+			curBaseURL = baseURL.Get()
+		}
+		f.syncKeyScope(selected, curBaseURL)
 		tmNote := m.providers.TextModelNote.Get()
 		testing := m.providers.TextModelTesting.Get()
 		testRes := m.providers.TextModelTest.Get()
@@ -367,7 +486,7 @@ func lightweightTextModelCard(m *model, tm *protocol.TextModelStatus) ggui.Widge
 			rows = append(rows, widget.Box(warnLine("circle-slash", skin.DiffRemoved, tmNote)).Pad(10, 16))
 		}
 		if tm != nil && tm.GetWarning() != "" {
-			rows = append(rows, widget.Box(warnLine("alert-triangle", skin.DotWaiting, tm.GetWarning())).Pad(10, 16))
+			rows = append(rows, widget.Box(warnLine("shield-alert", skin.DotWaiting, tm.GetWarning())).Pad(10, 16))
 		}
 
 		rows = append(rows, row(T("Provider"), T("Choose a local or cloud provider for lightweight housekeeping text generation."), providerSelect))

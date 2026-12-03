@@ -2513,4 +2513,8 @@ var catalogKo = map[string]string{
 	"Suggest a short English kebab-case branch slug when creating session worktrees.":                            "세션 워크트리를 만들 때 짧은 영문 케밥 케이스 브랜치 이름을 제안합니다.",
 	"Enable the Generate button in the Git commit box.":                                                          "Git 커밋 입력창에서 생성 버튼을 활성화합니다.",
 	"Enable the Generate button in the New Pull Request dialog.":                                                 "새 풀 리퀘스트 대화상자에서 생성 버튼을 활성화합니다.",
+	"Loading lightweight text model status…":                                                                     "경량 텍스트 모델 상태를 불러오는 중…",
+	"Could not load lightweight text model settings: %s":                                                         "경량 텍스트 모델 설정을 불러오지 못했습니다: %s",
+	"Lightweight text model settings are unavailable on this daemon.":                                            "이 데몬에서는 경량 텍스트 모델 설정을 사용할 수 없습니다.",
+	"Retry loading text model": "텍스트 모델 다시 불러오기",
 }

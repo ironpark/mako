@@ -519,7 +519,7 @@ func agentInfo(name string) ahptypes.AgentInfo {
 }
 
 func title(s *protocol.SessionInfo) string {
-	for _, t := range []string{s.GetName(), s.GetTitle()} {
+	for _, t := range []string{s.GetName(), s.GetAutoTitle(), s.GetTitle()} {
 		if t = strings.TrimSpace(t); t != "" {
 			return t
 		}

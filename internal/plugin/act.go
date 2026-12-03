@@ -115,11 +115,14 @@ func (m *Manager) Act(ctx context.Context, a *protocol.PluginAction) (*protocol.
 		sc := m.resolveScope(scopeKey)
 		sc.Locale = normalizeLocale(a.GetLocale())
 		ctxJSON := marshalScopeContext(sc)
+		peerOrigin := IsPeerOrigin(ctx)
 		var done *protocol.PluginDone
 		err := p.do(ctx, func() error {
 			if err := p.ensure(); err != nil {
 				return err
 			}
+			prevPeer := p.setPeerOrigin(peerOrigin)
+			defer p.setPeerOrigin(prevPeer)
 			_, err := p.invoke("command", true, a.GetCommand(), ctxJSON, a.GetValue())
 			done = p.drainEffects()
 			p.afterCall(scopeKey)

@@ -21,7 +21,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/sys/providervault"
-	"github.com/ironpark/mako/internal/sys/textutil"
 	"github.com/ironpark/mako/internal/wire/config"
 )
 
@@ -48,12 +47,13 @@ const (
 	TimeoutBranchName   = 2500 * time.Millisecond
 	TimeoutDraft        = 20 * time.Second
 
-	MaxPromptClipBytes = 2048
-	maxResponseBytes   = 1 << 20 // 1 MiB
-	maxTitleRunes      = 60
-	maxPRTitleRunes    = 120
-	minSlugLen         = 3
-	maxSlugLen         = 40
+	MaxPromptClipBytes  = 2048
+	maxResponseBytes    = 1 << 20 // 1 MiB
+	maxTitleRunes       = 60
+	maxCommitTitleRunes = 72
+	maxPRTitleRunes     = 120
+	minSlugLen          = 3
+	maxSlugLen          = 40
 )
 
 // Providers lists all supported lightweight text model providers in display order.
@@ -108,9 +108,60 @@ func IsNamedCloudProvider(provider string) bool {
 	return false
 }
 
-// IsEmpty reports whether cfg has no text model fields set at all.
+// SameOrigin reports whether a and b target the same canonical provider and
+// endpoint origin (provider, scheme, host, port). Used to bind APIKeyEnv and
+// credentials strictly to their configured endpoint.
+func SameOrigin(a, b config.TextModel) bool {
+	pa := NormalizeProvider(a.Provider)
+	pb := NormalizeProvider(b.Provider)
+	if pa == "" || pa != pb {
+		return false
+	}
+	switch pa {
+	case ProviderOpenAICompatible:
+		sa, ha, portA, errA := providervault.CanonicalOrigin(a.BaseURL)
+		sb, hb, portB, errB := providervault.CanonicalOrigin(b.BaseURL)
+		return errA == nil && errB == nil && sa == sb && ha == hb && portA == portB
+	case ProviderOllama:
+		baseA := strings.TrimSpace(a.BaseURL)
+		if baseA == "" {
+			baseA = DefaultOllamaBaseURL
+		}
+		baseB := strings.TrimSpace(b.BaseURL)
+		if baseB == "" {
+			baseB = DefaultOllamaBaseURL
+		}
+		sa, ha, portA, errA := providervault.CanonicalOrigin(baseA)
+		sb, hb, portB, errB := providervault.CanonicalOrigin(baseB)
+		return errA == nil && errB == nil && sa == sb && ha == hb && portA == portB
+	default:
+		return true
+	}
+}
+
+// RedactBaseURL strips any userinfo, query string, and fragment from a URL so
+// diagnostics and status snapshots never disclose embedded credentials.
+func RedactBaseURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "<invalid URL>"
+	}
+	clean := url.URL{
+		Scheme: strings.ToLower(u.Scheme),
+		Host:   u.Host,
+		Path:   u.Path,
+	}
+	return clean.String()
+}
+
+// IsEmpty reports whether cfg has no text model fields set and no decode error.
 func IsEmpty(cfg config.TextModel) bool {
-	return strings.TrimSpace(cfg.Provider) == "" &&
+	return cfg.DecodeError() == "" &&
+		strings.TrimSpace(cfg.Provider) == "" &&
 		strings.TrimSpace(cfg.BaseURL) == "" &&
 		strings.TrimSpace(cfg.Model) == "" &&
 		strings.TrimSpace(cfg.APIKeyEnv) == ""
@@ -119,6 +170,9 @@ func IsEmpty(cfg config.TextModel) bool {
 // ValidateConfig checks cfg for structural and security validity.
 // Returns ErrUnconfigured when cfg is completely empty.
 func ValidateConfig(cfg config.TextModel) error {
+	if derr := cfg.DecodeError(); derr != "" {
+		return errors.New(derr)
+	}
 	if IsEmpty(cfg) {
 		return ErrUnconfigured
 	}
@@ -162,21 +216,8 @@ func ValidateConfig(cfg config.TextModel) error {
 }
 
 func validateBaseURL(raw string) error {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil {
-		return fmt.Errorf("invalid base_url: %w", err)
-	}
-	scheme := strings.ToLower(u.Scheme)
-	if scheme != "http" && scheme != "https" {
-		return fmt.Errorf("base_url scheme %q must be http or https", u.Scheme)
-	}
-	if u.User != nil {
-		return errors.New("base_url must not contain embedded userinfo")
-	}
-	if strings.TrimSpace(u.Hostname()) == "" {
-		return errors.New("base_url must include a host")
-	}
-	return nil
+	_, _, _, err := providervault.CanonicalOrigin(raw)
+	return err
 }
 
 // VaultSlot returns the providervault slot name for cfg, or "" when none applies
@@ -195,12 +236,21 @@ func VaultSlot(cfg config.TextModel) (string, error) {
 	}
 }
 
-// ResolveKey resolves the API key for cfg according to the security invariants:
+// ResolveKey resolves the API key for cfg without a context deadline.
+func ResolveKey(cfg config.TextModel, vault *providervault.Vault) (key, source string, err error) {
+	return ResolveKeyContext(context.Background(), cfg, vault)
+}
+
+// ResolveKeyContext resolves the API key for cfg respecting ctx cancellation
+// (so a slow or locked system keychain never exceeds caller deadlines):
 //  1. If cfg.APIKeyEnv is set, read os.Getenv(cfg.APIKeyEnv) and fail closed if empty.
 //  2. Otherwise consult vault (and named-provider env fallback via vault).
 //  3. Empty key is allowed ONLY for ollama and openai-compatible.
-func ResolveKey(cfg config.TextModel, vault *providervault.Vault) (key, source string, err error) {
+func ResolveKeyContext(ctx context.Context, cfg config.TextModel, vault *providervault.Vault) (key, source string, err error) {
 	if err := ValidateConfig(cfg); err != nil {
+		return "", "", err
+	}
+	if err := ctx.Err(); err != nil {
 		return "", "", err
 	}
 	p := NormalizeProvider(cfg.Provider)
@@ -219,19 +269,28 @@ func ResolveKey(cfg config.TextModel, vault *providervault.Vault) (key, source s
 		if err != nil {
 			return "", "", err
 		}
-		if vault != nil {
-			val, ok, err := vault.Get(slot)
-			if err != nil {
-				return "", "", err
+		if vault == nil {
+			return "", "none", nil
+		}
+		val, ok, err := vaultLookupWithContext(ctx, func() (string, string, error) {
+			v, exists, e := vault.Get(slot)
+			if !exists {
+				return "", "none", e
 			}
-			if ok && val != "" {
-				return val, "vault", nil
-			}
+			return v, "vault", e
+		})
+		if err != nil {
+			return "", "", err
+		}
+		if ok == "vault" && val != "" {
+			return val, "vault", nil
 		}
 		return "", "none", nil
 	default:
 		if vault != nil {
-			val, src, err := vault.ResolveKey(p)
+			val, src, err := vaultLookupWithContext(ctx, func() (string, string, error) {
+				return vault.ResolveKey(p)
+			})
 			if err != nil {
 				return "", "", err
 			}
@@ -242,6 +301,28 @@ func ResolveKey(cfg config.TextModel, vault *providervault.Vault) (key, source s
 			return val, "env", nil
 		}
 		return "", "", fmt.Errorf("%w for provider %q", ErrNoKey, p)
+	}
+}
+
+func vaultLookupWithContext(ctx context.Context, fn func() (string, string, error)) (string, string, error) {
+	if ctx.Done() == nil {
+		return fn()
+	}
+	type res struct {
+		key string
+		src string
+		err error
+	}
+	ch := make(chan res, 1)
+	go func() {
+		k, s, e := fn()
+		ch <- res{key: k, src: s, err: e}
+	}()
+	select {
+	case r := <-ch:
+		return r.key, r.src, r.err
+	case <-ctx.Done():
+		return "", "", fmt.Errorf("provider key lookup timed out: %w", ctx.Err())
 	}
 }
 
@@ -321,7 +402,7 @@ func (c *Client) GenerateWithKey(ctx context.Context, cfg config.TextModel, expl
 	apiKey := strings.TrimSpace(explicitKey)
 	if apiKey == "" {
 		var err error
-		apiKey, _, err = ResolveKey(cfg, c.Vault)
+		apiKey, _, err = ResolveKeyContext(ctx, cfg, c.Vault)
 		if err != nil {
 			return "", err
 		}
@@ -346,15 +427,15 @@ func (c *Client) GenerateWithKey(ctx context.Context, cfg config.TextModel, expl
 		if base == "" {
 			base = DefaultOpenAIBaseURL
 		}
-		raw, truncated, err = c.callOpenAI(ctx, base+"/v1/chat/completions", apiKey, model, req, true)
+		raw, truncated, err = c.callOpenAI(ctx, "openai", base+"/v1/chat/completions", apiKey, model, req, true)
 	case ProviderOpenRouter:
 		base := strings.TrimRight(c.Endpoints.OpenRouter, "/")
 		if base == "" {
 			base = DefaultOpenRouterBaseURL
 		}
-		raw, truncated, err = c.callOpenAI(ctx, openAICompatibleEndpoint(base), apiKey, model, req, false)
+		raw, truncated, err = c.callOpenAI(ctx, "openrouter", openAICompatibleEndpoint(base), apiKey, model, req, false)
 	case ProviderOpenAICompatible:
-		raw, truncated, err = c.callOpenAI(ctx, openAICompatibleEndpoint(cfg.BaseURL), apiKey, model, req, false)
+		raw, truncated, err = c.callOpenAI(ctx, "openai-compatible", openAICompatibleEndpoint(cfg.BaseURL), apiKey, model, req, false)
 	case ProviderAnthropic:
 		base := strings.TrimRight(c.Endpoints.Anthropic, "/")
 		if base == "" {
@@ -366,7 +447,7 @@ func (c *Client) GenerateWithKey(ctx context.Context, cfg config.TextModel, expl
 		if base == "" {
 			base = DefaultOllamaBaseURL
 		}
-		raw, truncated, err = c.callOllama(ctx, ollamaChatEndpoint(base), model, req)
+		raw, truncated, err = c.callOllama(ctx, ollamaChatEndpoint(base), apiKey, model, req)
 	case ProviderGoogle:
 		base := strings.TrimRight(c.Endpoints.Google, "/")
 		if base == "" {
@@ -412,6 +493,18 @@ func ollamaChatEndpoint(baseURL string) string {
 	return b + "/api/chat"
 }
 
+func sanitizeTransportErr(endpoint string, err error) error {
+	if err == nil {
+		return nil
+	}
+	safeEndpoint := RedactBaseURL(endpoint)
+	var uerr *url.Error
+	if errors.As(err, &uerr) {
+		return fmt.Errorf("request to %s failed: %w", safeEndpoint, uerr.Err)
+	}
+	return fmt.Errorf("request to %s failed", safeEndpoint)
+}
+
 func (c *Client) doJSON(ctx context.Context, endpoint string, headers map[string]string, payload any) (int, []byte, error) {
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
@@ -419,7 +512,7 @@ func (c *Client) doJSON(ctx context.Context, endpoint string, headers map[string
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, sanitizeTransportErr(endpoint, err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	for k, v := range headers {
@@ -427,13 +520,13 @@ func (c *Client) doJSON(ctx context.Context, endpoint string, headers map[string
 	}
 	resp, err := c.httpClient().Do(httpReq)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, sanitizeTransportErr(endpoint, err)
 	}
 	defer resp.Body.Close()
 
 	respBytes, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if readErr != nil {
-		return resp.StatusCode, nil, readErr
+		return resp.StatusCode, nil, fmt.Errorf("read response from %s: %w", RedactBaseURL(endpoint), readErr)
 	}
 	if len(respBytes) > maxResponseBytes {
 		return resp.StatusCode, nil, fmt.Errorf("provider response exceeded %d bytes", maxResponseBytes)
@@ -444,35 +537,28 @@ func (c *Client) doJSON(ctx context.Context, endpoint string, headers map[string
 	return resp.StatusCode, respBytes, nil
 }
 
-func httpError(provider string, status int, body []byte) error {
-	msg := extractAPIErrorMessage(body)
-	if msg != "" {
-		return fmt.Errorf("%s HTTP %d: %s", provider, status, textutil.OneLine(SanitizeText(msg, false), 200))
+// httpError returns a bounded allowlisted diagnostic based strictly on HTTP
+// status code/class, never forwarding raw provider response bodies (which may
+// echo auth headers, tokens, or prompt fragments).
+func httpError(provider string, status int) error {
+	switch status {
+	case http.StatusBadRequest:
+		return fmt.Errorf("%s HTTP 400 (bad request; verify model ID and endpoint)", provider)
+	case http.StatusUnauthorized:
+		return fmt.Errorf("%s HTTP 401 (unauthorized; check API key)", provider)
+	case http.StatusForbidden:
+		return fmt.Errorf("%s HTTP 403 (forbidden; check API key permissions)", provider)
+	case http.StatusNotFound:
+		return fmt.Errorf("%s HTTP 404 (model or endpoint not found)", provider)
+	case http.StatusRequestTimeout, http.StatusGatewayTimeout:
+		return fmt.Errorf("%s HTTP %d (request timed out)", provider, status)
+	case http.StatusTooManyRequests:
+		return fmt.Errorf("%s HTTP 429 (rate limited)", provider)
 	}
-	return fmt.Errorf("%s HTTP %d", provider, status)
-}
-
-func extractAPIErrorMessage(body []byte) string {
-	var parsed struct {
-		Error any    `json:"error"`
-		Msg   string `json:"message"`
+	if status >= 500 && status < 600 {
+		return fmt.Errorf("%s HTTP %d (provider server error)", provider, status)
 	}
-	if json.Unmarshal(body, &parsed) == nil {
-		switch e := parsed.Error.(type) {
-		case string:
-			if strings.TrimSpace(e) != "" {
-				return e
-			}
-		case map[string]any:
-			if m, ok := e["message"].(string); ok && strings.TrimSpace(m) != "" {
-				return m
-			}
-		}
-		if strings.TrimSpace(parsed.Msg) != "" {
-			return parsed.Msg
-		}
-	}
-	return strings.TrimSpace(string(body))
+	return fmt.Errorf("%s HTTP %d (request failed)", provider, status)
 }
 
 type chatMessage struct {
@@ -480,7 +566,7 @@ type chatMessage struct {
 	Content string `json:"content"`
 }
 
-func (c *Client) callOpenAI(ctx context.Context, endpoint, apiKey, model string, req Request, useMaxCompletionTokens bool) (string, bool, error) {
+func (c *Client) callOpenAI(ctx context.Context, providerLabel, endpoint, apiKey, model string, req Request, useMaxCompletionTokens bool) (string, bool, error) {
 	msgs := make([]chatMessage, 0, 2)
 	if strings.TrimSpace(req.System) != "" {
 		msgs = append(msgs, chatMessage{Role: "system", Content: req.System})
@@ -506,7 +592,7 @@ func (c *Client) callOpenAI(ctx context.Context, endpoint, apiKey, model string,
 		return "", false, err
 	}
 	if status < 200 || status >= 300 {
-		return "", false, httpError("openai", status, body)
+		return "", false, httpError(providerLabel, status)
 	}
 	var parsed struct {
 		Choices []struct {
@@ -546,7 +632,7 @@ func (c *Client) callAnthropic(ctx context.Context, endpoint, apiKey, model stri
 		return "", false, err
 	}
 	if status < 200 || status >= 300 {
-		return "", false, httpError("anthropic", status, body)
+		return "", false, httpError("anthropic", status)
 	}
 	var parsed struct {
 		StopReason string `json:"stop_reason"`
@@ -567,11 +653,16 @@ func (c *Client) callAnthropic(ctx context.Context, endpoint, apiKey, model stri
 	return b.String(), parsed.StopReason == "max_tokens", nil
 }
 
-func (c *Client) callOllama(ctx context.Context, endpoint, model string, req Request) (string, bool, error) {
+func (c *Client) callOllama(ctx context.Context, endpoint, apiKey, model string, req Request) (string, bool, error) {
 	key := endpoint + "\x00" + model
 	c.mu.Lock()
 	skipThink := c.noOllamaThink[key]
 	c.mu.Unlock()
+
+	headers := map[string]string{}
+	if apiKey != "" {
+		headers["Authorization"] = "Bearer " + apiKey
+	}
 
 	send := func(withThink bool) (int, []byte, error) {
 		msgs := make([]chatMessage, 0, 2)
@@ -590,27 +681,32 @@ func (c *Client) callOllama(ctx context.Context, endpoint, model string, req Req
 		if withThink {
 			payload["think"] = false
 		}
-		return c.doJSON(ctx, endpoint, nil, payload)
+		return c.doJSON(ctx, endpoint, headers, payload)
 	}
 
 	status, body, err := send(!skipThink)
 	if err != nil {
 		return "", false, err
 	}
+	retriedWithoutThink := false
 	if status == http.StatusBadRequest && !skipThink && rejectsThinkOption(body) {
-		c.mu.Lock()
-		if c.noOllamaThink == nil {
-			c.noOllamaThink = map[string]bool{}
-		}
-		c.noOllamaThink[key] = true
-		c.mu.Unlock()
+		retriedWithoutThink = true
 		status, body, err = send(false)
 		if err != nil {
 			return "", false, err
 		}
 	}
 	if status < 200 || status >= 300 {
-		return "", false, httpError("ollama", status, body)
+		return "", false, httpError("ollama", status)
+	}
+	if retriedWithoutThink {
+		// Cache thinking-option omission ONLY after the fallback succeeds.
+		c.mu.Lock()
+		if c.noOllamaThink == nil {
+			c.noOllamaThink = map[string]bool{}
+		}
+		c.noOllamaThink[key] = true
+		c.mu.Unlock()
 	}
 	var parsed struct {
 		DoneReason string `json:"done_reason"`
@@ -624,9 +720,27 @@ func (c *Client) callOllama(ctx context.Context, endpoint, model string, req Req
 	return parsed.Message.Content, parsed.DoneReason == "length", nil
 }
 
+func hasUnsupportedOptionCue(low string) bool {
+	return strings.Contains(low, "unknown") ||
+		strings.Contains(low, "unrecognized") ||
+		strings.Contains(low, "unsupported") ||
+		strings.Contains(low, "not supported") ||
+		strings.Contains(low, "does not support") ||
+		strings.Contains(low, "invalid") ||
+		strings.Contains(low, "cannot unmarshal") ||
+		strings.Contains(low, "unexpected field")
+}
+
 func rejectsThinkOption(body []byte) bool {
 	low := strings.ToLower(string(body))
-	return strings.Contains(low, "think")
+	if !hasUnsupportedOptionCue(low) {
+		return false
+	}
+	return strings.Contains(low, `"think"`) ||
+		strings.Contains(low, "'think'") ||
+		strings.Contains(low, "field think") ||
+		strings.Contains(low, "option think") ||
+		strings.Contains(low, "thinking")
 }
 
 func (c *Client) callGoogle(ctx context.Context, baseURL, apiKey, model string, req Request) (string, bool, error) {
@@ -672,20 +786,25 @@ func (c *Client) callGoogle(ctx context.Context, baseURL, apiKey, model string, 
 	if err != nil {
 		return "", false, err
 	}
+	retriedWithoutThink := false
 	if status == http.StatusBadRequest && !skipThink && rejectsThinkingConfig(body) {
-		c.mu.Lock()
-		if c.noGoogleThink == nil {
-			c.noGoogleThink = map[string]bool{}
-		}
-		c.noGoogleThink[model] = true
-		c.mu.Unlock()
+		retriedWithoutThink = true
 		status, body, err = send(false)
 		if err != nil {
 			return "", false, err
 		}
 	}
 	if status < 200 || status >= 300 {
-		return "", false, httpError("google", status, body)
+		return "", false, httpError("google", status)
+	}
+	if retriedWithoutThink {
+		// Cache thinkingConfig omission ONLY after the fallback succeeds.
+		c.mu.Lock()
+		if c.noGoogleThink == nil {
+			c.noGoogleThink = map[string]bool{}
+		}
+		c.noGoogleThink[model] = true
+		c.mu.Unlock()
 	}
 	var parsed struct {
 		Candidates []struct {
@@ -717,28 +836,66 @@ func (c *Client) callGoogle(ctx context.Context, baseURL, apiKey, model string, 
 
 func rejectsThinkingConfig(body []byte) bool {
 	low := strings.ToLower(string(body))
-	return strings.Contains(low, "thinking")
+	if !hasUnsupportedOptionCue(low) {
+		return false
+	}
+	return strings.Contains(low, "thinkingconfig") ||
+		strings.Contains(low, "thinking_config") ||
+		strings.Contains(low, "thinkingbudget") ||
+		strings.Contains(low, "thinking_budget") ||
+		strings.Contains(low, "thinking")
 }
 
-// stripThinkBlocks removes all complete <think>...</think> blocks.
-// An unterminated <think> block is treated as a failure so partial reasoning
-// never leaks into titles, branch names, commits, or PR descriptions.
+// indexASCIICaseFold locates lowercase ASCII needle inside s[start:] without
+// allocating or transforming non-ASCII Unicode characters (whose byte length
+// can change under strings.ToLower, e.g. 'İ' U+0130 or 'K' U+212A).
+func indexASCIICaseFold(s, needle string, start int) int {
+	n := len(needle)
+	if n == 0 || start < 0 || start+n > len(s) {
+		return -1
+	}
+	for i := start; i <= len(s)-n; i++ {
+		match := true
+		for j := 0; j < n; j++ {
+			b := s[i+j]
+			if b >= 'A' && b <= 'Z' {
+				b += 'a' - 'A'
+			}
+			if b != needle[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
+}
+
+// stripThinkBlocks removes all complete <think>...</think> blocks in a single
+// pass over the original UTF-8 bytes. An unterminated <think> block is treated
+// as a failure so partial reasoning never leaks into output.
 func stripThinkBlocks(s string) (string, error) {
 	const openTag = "<think>"
 	const closeTag = "</think>"
-	out := s
+	var out strings.Builder
+	pos := 0
 	for {
-		low := strings.ToLower(out)
-		i := strings.Index(low, openTag)
+		i := indexASCIICaseFold(s, openTag, pos)
 		if i < 0 {
-			return out, nil
+			if pos == 0 {
+				return s, nil
+			}
+			out.WriteString(s[pos:])
+			return out.String(), nil
 		}
-		j := strings.Index(low[i+len(openTag):], closeTag)
+		out.WriteString(s[pos:i])
+		j := indexASCIICaseFold(s, closeTag, i+len(openTag))
 		if j < 0 {
 			return "", errors.New("model output stopped inside an unterminated <think> block (choose a non-reasoning model or disable thinking)")
 		}
-		end := i + len(openTag) + j + len(closeTag)
-		out = out[:i] + out[end:]
+		pos = j + len(closeTag)
 	}
 }
 

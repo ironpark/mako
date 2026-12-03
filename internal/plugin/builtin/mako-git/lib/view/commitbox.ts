@@ -32,7 +32,7 @@ export function renderCommitBox(s: PanelState, ui: Ui, ctx: ScopeContext): UiNod
   // commit until they are resolved.
   const conflicted = files.some((f) => f.status === "conflicted");
   const disabled = busy || conflicted || (!amend && count === 0);
-  const canGenerate = !busy && !drafting && !conflicted && count > 0;
+  const canGenerate = !busy && !drafting && !conflicted && (amend || count > 0);
 
   return ui.column([
     ui.divider({ key: "commit-div" }),

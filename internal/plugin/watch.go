@@ -295,11 +295,14 @@ func (m *Manager) Event(ctx context.Context, ev *protocol.BlockEvent) (*protocol
 	sc.Tab = tabContextFor(instID, params)
 	ctxJSON := marshalScopeContext(sc)
 	stateKey := runtimeStateKey(scopeKey, instID)
+	peerOrigin := IsPeerOrigin(ctx)
 	var done *protocol.PluginDone
 	err = p.do(ctx, func() error {
 		if err := p.ensure(); err != nil {
 			return err
 		}
+		prevPeer := p.setPeerOrigin(peerOrigin)
+		defer p.setPeerOrigin(prevPeer)
 		prevInst := p.setActiveInstance(key)
 		defer p.setActiveInstance(prevInst)
 		_, err := p.invoke("event", true, block, stateKey, ctxJSON, name, args, string(valsJSON))

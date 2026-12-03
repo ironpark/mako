@@ -93,6 +93,33 @@ func TestAddWorktreeSuggestedSlugAndCollisions(t *testing.T) {
 	if strings.HasPrefix(made4.Branch, "12345") {
 		t.Fatalf("invalid suggest should fall back to freeBranch, got %q", made4.Branch)
 	}
+
+	// 5. Descendant ref namespace collision (refs/heads/feature/sub blocks "feature").
+	runGitCmd(t, repo, "branch", "feature/sub")
+	made5, err := AddWorktree(ctx, repo, NewWorktree{Suggest: "feature"})
+	if err != nil {
+		t.Fatalf("AddWorktree(5 descendant ref): %v", err)
+	}
+	if !strings.HasPrefix(made5.Branch, "feature-") {
+		t.Fatalf("made5.Branch = %q, want feature-<shortID> due to refs/heads/feature/sub", made5.Branch)
+	}
+
+	// 6. Dangling symlink at destination worktree path is detected via os.Lstat.
+	if err := os.Symlink(filepath.Join(parent, "nonexistent-target"), filepath.Join(parent, "symlink-target")); err != nil {
+		t.Fatal(err)
+	}
+	made6, err := AddWorktree(ctx, repo, NewWorktree{Suggest: "symlink-target"})
+	if err != nil {
+		t.Fatalf("AddWorktree(6 dangling symlink): %v", err)
+	}
+	if !strings.HasPrefix(made6.Branch, "symlink-target-") {
+		t.Fatalf("made6.Branch = %q, want symlink-target-<shortID> due to dangling symlink", made6.Branch)
+	}
+
+	// 7. Post-truncation all-digit slug rejected.
+	if got := sanitizeBranchSlug(strings.Repeat("1", 40) + "-abc"); got != "" {
+		t.Fatalf("post-truncation all-digit slug accepted: %q", got)
+	}
 }
 
 func TestIsExcludedDraftPath(t *testing.T) {
@@ -173,20 +200,45 @@ func TestCollectCommitDraftContextHardening(t *testing.T) {
 		t.Fatalf("small file z_small.go was starved by huge file:\n%s", got)
 	}
 
-	// 2. Staged mode mirrors staged changes only.
+	// 2. Partial selection, mixed staged/unstaged, deselection, renames, and amend.
 	runGitCmd(t, repo, "add", "z_small.go")
-	stagedCtx, err := CollectCommitDraftContext(ctx, repo)
+	selCtx, err := CollectCommitDraftContextWithOptions(ctx, repo, DraftOptions{
+		Kind:  "commit",
+		Paths: []string{"z_small.go"},
+	})
 	if err != nil {
-		t.Fatalf("CollectCommitDraftContext(staged): %v", err)
+		t.Fatalf("CollectCommitDraftContextWithOptions(selected): %v", err)
 	}
-	if !strings.Contains(stagedCtx, "Scope: staged changes") {
-		t.Errorf("expected staged scope:\n%s", stagedCtx)
+	if !strings.Contains(selCtx, "func Hello()") {
+		t.Errorf("expected selected z_small.go diff:\n%s", selCtx)
 	}
-	if !strings.Contains(stagedCtx, "func Hello()") {
-		t.Errorf("expected staged z_small.go diff:\n%s", stagedCtx)
+	if strings.Contains(selCtx, "giant line of text") {
+		t.Errorf("deselected a_huge.txt leaked into selected commit context")
 	}
-	if strings.Contains(stagedCtx, "giant line of text") {
-		t.Errorf("unstaged a_huge.txt leaked into staged commit context")
+
+	// Mixed staged + unstaged on the SAME selected file: both changes included without mutating index.
+	writeFile("z_small.go", "package main\nfunc Hello() string { return \"world\" }\nfunc Extra() {}\n")
+	mixedCtx, err := CollectCommitDraftContextWithOptions(ctx, repo, DraftOptions{
+		Kind:  "commit",
+		Paths: []string{"z_small.go"},
+	})
+	if err != nil {
+		t.Fatalf("CollectCommitDraftContextWithOptions(mixed): %v", err)
+	}
+	if !strings.Contains(mixedCtx, "func Hello()") || !strings.Contains(mixedCtx, "func Extra()") {
+		t.Errorf("mixed staged+unstaged changes missing:\n%s", mixedCtx)
+	}
+
+	// Amend mode includes HEAD commit message and diff.
+	amendCtx, err := CollectCommitDraftContextWithOptions(ctx, repo, DraftOptions{
+		Kind:  "commit",
+		Amend: true,
+	})
+	if err != nil {
+		t.Fatalf("CollectCommitDraftContextWithOptions(amend): %v", err)
+	}
+	if !strings.Contains(amendCtx, "feat: add baseline files") {
+		t.Errorf("amend context missing HEAD commit message:\n%s", amendCtx)
 	}
 
 	// 3. MERGE_MSG guard refuses commit drafting during merge.
@@ -195,6 +247,108 @@ func TestCollectCommitDraftContextHardening(t *testing.T) {
 	}
 	if _, err := CollectCommitDraftContext(ctx, repo); err == nil || !strings.Contains(err.Error(), "MERGE_MSG") {
 		t.Fatalf("expected MERGE_MSG refusal, got %v", err)
+	}
+}
+
+func TestLiteralPathspecsAndSubfolderScoping(t *testing.T) {
+	ctx := context.Background()
+	repo := initTestRepo(t)
+
+	writeFile := func(name, content string) {
+		t.Helper()
+		full := filepath.Join(repo, name)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// File with Git wildcard/pathspec characters alongside an excluded secret file.
+	writeFile("*.txt", "base\n")
+	writeFile(".env", "OLD=1\n")
+	writeFile("pkg/a.go", "package pkg\n")
+	writeFile("other/b.go", "package other\n")
+	runGitCmd(t, repo, "add", ".")
+	runGitCmd(t, repo, "commit", "-q", "-m", "chore: baseline")
+
+	writeFile("*.txt", "literal wildcard edit\n")
+	writeFile(".env", "SECRET_WILDCARD_MUST_NOT_LEAK=1\n")
+	writeFile("pkg/a.go", "package pkg\nfunc InScope() {}\n")
+	writeFile("other/b.go", "package other\nfunc OutOfScope() {}\n")
+
+	// 1. Literal pathspec prevents "*.txt" from expanding and pulling in other files.
+	got, err := CollectCommitDraftContextWithOptions(ctx, repo, DraftOptions{
+		Kind:  "commit",
+		Paths: []string{"*.txt"},
+	})
+	if err != nil {
+		t.Fatalf("literal pathspec diff: %v", err)
+	}
+	if !strings.Contains(got, "literal wildcard edit") {
+		t.Fatalf("missing literal wildcard file diff:\n%s", got)
+	}
+	if strings.Contains(got, "SECRET_WILDCARD_MUST_NOT_LEAK") || strings.Contains(got, "OutOfScope") {
+		t.Fatalf("pathspec wildcard expanded to other files:\n%s", got)
+	}
+
+	// 2. Subfolder scope restricts diffs strictly to pkg/ and refuses paths outside pkg/.
+	scoped, err := CollectCommitDraftContextWithOptions(ctx, repo, DraftOptions{
+		Kind:        "commit",
+		ScopeSubdir: "pkg",
+	})
+	if err != nil {
+		t.Fatalf("scoped diff: %v", err)
+	}
+	if !strings.Contains(scoped, "InScope") {
+		t.Fatalf("missing in-scope file:\n%s", scoped)
+	}
+	if strings.Contains(scoped, "OutOfScope") || strings.Contains(scoped, "SECRET_WILDCARD_MUST_NOT_LEAK") {
+		t.Fatalf("out-of-scope file leaked into subfolder draft:\n%s", scoped)
+	}
+	if _, err := CollectCommitDraftContextWithOptions(ctx, repo, DraftOptions{
+		Kind:        "commit",
+		ScopeSubdir: "pkg",
+		Paths:       []string{"other/b.go"},
+	}); err == nil {
+		t.Fatal("expected out-of-scope selected path to be rejected")
+	}
+}
+
+func TestPRBasePrefersRemoteTrackingRefOverDivergedLocal(t *testing.T) {
+	ctx := context.Background()
+	bare := filepath.Join(t.TempDir(), "origin.git")
+	runGitCmd(t, t.TempDir(), "init", "-q", "--bare", bare)
+	repo := initTestRepo(t)
+	runGitCmd(t, repo, "remote", "add", "origin", bare)
+	runGitCmd(t, repo, "push", "-q", "-u", "origin", "main")
+
+	// Create feature branch off origin/main.
+	runGitCmd(t, repo, "switch", "-c", "feat-remote-base")
+	if err := os.WriteFile(filepath.Join(repo, "feat.go"), []byte("package feat\nfunc FeatureChange() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitCmd(t, repo, "add", "feat.go")
+	runGitCmd(t, repo, "commit", "-q", "-m", "feat: add feature change")
+
+	// Advance local main (without pushing to origin/main) with a diverging commit.
+	runGitCmd(t, repo, "switch", "main")
+	if err := os.WriteFile(filepath.Join(repo, "local_only.txt"), []byte("LOCAL_DIVERGED\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitCmd(t, repo, "add", "local_only.txt")
+	runGitCmd(t, repo, "commit", "-q", "-m", "chore: local diverged main")
+	runGitCmd(t, repo, "switch", "feat-remote-base")
+
+	res, err := CollectPRDraftContextWithOptions(ctx, repo, DraftOptions{Kind: "pr", Base: "main"})
+	if err != nil {
+		t.Fatalf("CollectPRDraftContextWithOptions: %v", err)
+	}
+	if res.ResolvedBase != "main" {
+		t.Fatalf("ResolvedBase = %q, want main", res.ResolvedBase)
+	}
+	if !strings.Contains(res.Context, "FeatureChange") {
+		t.Fatalf("missing feature change:\n%s", res.Context)
 	}
 }
 

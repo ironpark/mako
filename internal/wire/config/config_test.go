@@ -301,3 +301,123 @@ func TestTextModelCloneDeepCopiesTaskPointers(t *testing.T) {
 		t.Fatalf("mutating clone affected original: %+v", orig.Tasks)
 	}
 }
+
+func TestSavePropagatesCorruptExistingConfigAndSerializesConcurrentWrites(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MAKO_HOME", dir)
+	path, err := Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Corrupt existing config.json must NOT be silently overwritten by Save.
+	if err := os.WriteFile(path, []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(Default()); err == nil {
+		t.Fatal("expected Save to fail when existing config.json is malformed")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || string(raw) != "{corrupt" {
+		t.Fatalf("corrupt config was overwritten: %q, %v", string(raw), err)
+	}
+
+	// Valid config: concurrent Save + SaveWithDaemonOwned must serialize cleanly
+	// without losing daemon-owned TextModel or failing with torn JSON.
+	base := Default()
+	base.Name = "init"
+	base.TextModel = TextModel{Provider: "ollama", Model: "qwen2.5:3b"}
+	if err := SaveWithDaemonOwned(base); err != nil {
+		t.Fatal(err)
+	}
+	errCh := make(chan error, 2)
+	go func() {
+		for range 10 {
+			c := Default()
+			c.NodeID = base.NodeID
+			c.Name = "gui-edit"
+			if err := Save(c); err != nil {
+				errCh <- err
+				return
+			}
+		}
+		errCh <- nil
+	}()
+	go func() {
+		for range 10 {
+			c := Default()
+			c.NodeID = base.NodeID
+			c.Name = "daemon-edit"
+			c.TextModel = TextModel{Provider: "ollama", Model: "qwen2.5:3b"}
+			if err := SaveWithDaemonOwned(c); err != nil {
+				errCh <- err
+				return
+			}
+		}
+		errCh <- nil
+	}()
+	for range 2 {
+		if err := <-errCh; err != nil {
+			t.Fatalf("concurrent save failed: %v", err)
+		}
+	}
+	loaded, err := Load()
+	if err != nil {
+		t.Fatalf("Load after concurrent writes: %v", err)
+	}
+	if loaded.TextModel.Provider != "ollama" || loaded.TextModel.Model != "qwen2.5:3b" {
+		t.Fatalf("TextModel lost under concurrent Save: %+v", loaded.TextModel)
+	}
+}
+
+func TestMalformedTextModelDoesNotBreakLoadOrReload(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MAKO_HOME", dir)
+	path, err := Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"scalar", `{"node_id":"n1","name":"keep-me","text_model":"bad"}`},
+		{"wrong_tasks_type", `{"node_id":"n1","name":"keep-me","text_model":{"provider":"openai","model":"gpt-5-nano","tasks":"yes"}}`},
+		{"wrong_model_type", `{"node_id":"n1","name":"keep-me","text_model":{"provider":"openai","model":123}}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(path, []byte(tc.body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("Load failed on malformed text_model: %v", err)
+			}
+			if cfg.Name != "keep-me" {
+				t.Fatalf("ordinary setting Name = %q, want keep-me", cfg.Name)
+			}
+			if cfg.TextModel.DecodeError() == "" {
+				t.Fatal("expected non-empty DecodeError")
+			}
+			if cfg.TextModel.Provider != "" || cfg.TextModel.Model != "" {
+				t.Fatalf("malformed text_model must disable text_model fields: %+v", cfg.TextModel)
+			}
+			// Unrelated GUI Save must succeed and preserve the malformed block until fixed.
+			unrelated := *cfg
+			unrelated.Name = "updated-name"
+			unrelated.TextModel = TextModel{}
+			if err := Save(&unrelated); err != nil {
+				t.Fatalf("Save with malformed text_model on disk: %v", err)
+			}
+			reloaded, err := Load()
+			if err != nil {
+				t.Fatalf("reload after Save: %v", err)
+			}
+			if reloaded.Name != "updated-name" || reloaded.TextModel.DecodeError() == "" {
+				t.Fatalf("after Save: name=%q decodeErr=%q", reloaded.Name, reloaded.TextModel.DecodeError())
+			}
+		})
+	}
+}

@@ -85,7 +85,7 @@ func (d *Daemon) activeTextModel() (config.TextModel, bool) {
 }
 
 func (d *Daemon) warnInvalidTextModelOnce(cfg config.TextModel, err error) {
-	key := fmt.Sprintf("%s|%s|%s|%s|%s", cfg.Provider, cfg.BaseURL, cfg.Model, cfg.APIKeyEnv, err.Error())
+	key := fmt.Sprintf("%s|%s|%s|%s|%s", cfg.Provider, textgen.RedactBaseURL(cfg.BaseURL), cfg.Model, cfg.APIKeyEnv, err.Error())
 	d.decisionsMu.Lock()
 	already := d.textModelWarnKey == key
 	if !already {
@@ -97,11 +97,26 @@ func (d *Daemon) warnInvalidTextModelOnce(cfg config.TextModel, err error) {
 	}
 }
 
+// preserveAPIKeyEnv preserves a config-only api_key_env across SetTextModel
+// and TestTextModel only when the canonical (provider, scheme, host, port)
+// origin matches prev, so testing or saving a different custom endpoint never
+// sends a saved env key to another host.
+func preserveAPIKeyEnv(prev, next config.TextModel) string {
+	envName := strings.TrimSpace(prev.APIKeyEnv)
+	if envName == "" {
+		return ""
+	}
+	if textgen.SameOrigin(prev, next) {
+		return envName
+	}
+	return ""
+}
+
 func (d *Daemon) textModelStatus() *protocol.TextModelStatus {
 	cfg := d.textModelConfig()
 	out := &protocol.TextModelStatus{
 		Provider:  strings.TrimSpace(cfg.Provider),
-		BaseUrl:   strings.TrimSpace(cfg.BaseURL),
+		BaseUrl:   textgen.RedactBaseURL(cfg.BaseURL),
 		Model:     strings.TrimSpace(cfg.Model),
 		ApiKeyEnv: strings.TrimSpace(cfg.APIKeyEnv),
 		Tasks: &protocol.TextModelTasks{
@@ -146,17 +161,29 @@ func (d *Daemon) handleSetTextModel(_ context.Context, stream *transport.Stream,
 	if err != nil {
 		return err
 	}
+
+	d.textModelSetMu.Lock()
+	defer d.textModelSetMu.Unlock()
+
 	vault := d.providerVault()
 	prev := d.textModelConfig()
 
-	if req.GetClear() {
-		if textgen.NormalizeProvider(prev.Provider) == textgen.ProviderOpenAICompatible {
-			if oldSlot, serr := providervault.CustomSlot(prev.BaseURL); serr == nil {
-				_ = vault.Delete(oldSlot)
-			}
+	var oldCustomSlot string
+	if textgen.NormalizeProvider(prev.Provider) == textgen.ProviderOpenAICompatible {
+		if slot, serr := providervault.CustomSlot(prev.BaseURL); serr == nil {
+			oldCustomSlot = slot
 		}
+	}
+
+	if req.GetClear() {
+		// Save config first; only delete the old custom slot after config save succeeds.
 		if err := d.setTextModelConfig(config.TextModel{}); err != nil {
 			return err
+		}
+		if oldCustomSlot != "" {
+			if delErr := vault.Delete(oldCustomSlot); delErr != nil {
+				return fmt.Errorf("cleared text model config, but failed to remove stored API key: %w", delErr)
+			}
 		}
 		return stream.Send(protocol.TypeTextModelStatus, env.GetId(), d.textModelStatus())
 	}
@@ -167,18 +194,7 @@ func (d *Daemon) handleSetTextModel(_ context.Context, stream *transport.Stream,
 		BaseURL:  strings.TrimSpace(req.GetBaseUrl()),
 		Model:    strings.TrimSpace(req.GetModel()),
 	}
-	// Preserve config-only api_key_env only when provider (and custom origin) stays the same.
-	if prev.APIKeyEnv != "" && textgen.NormalizeProvider(prev.Provider) == prov {
-		sameOrigin := true
-		if prov == textgen.ProviderOpenAICompatible {
-			s1, e1 := providervault.CustomSlot(prev.BaseURL)
-			s2, e2 := providervault.CustomSlot(next.BaseURL)
-			sameOrigin = e1 == nil && e2 == nil && s1 == s2
-		}
-		if sameOrigin {
-			next.APIKeyEnv = prev.APIKeyEnv
-		}
-	}
+	next.APIKeyEnv = preserveAPIKeyEnv(prev, next)
 	if t := req.GetTasks(); t != nil {
 		st, bn, cm, pr := t.GetSessionTitle(), t.GetBranchName(), t.GetCommitMessage(), t.GetPrDescription()
 		next.Tasks = config.TextModelTasks{
@@ -192,33 +208,53 @@ func (d *Daemon) handleSetTextModel(_ context.Context, stream *transport.Stream,
 		return err
 	}
 
-	// Clear old origin-bound custom slot if the origin changed or provider moved away.
-	if textgen.NormalizeProvider(prev.Provider) == textgen.ProviderOpenAICompatible {
-		if oldSlot, err := providervault.CustomSlot(prev.BaseURL); err == nil {
-			newSlot := ""
-			if next.Provider == textgen.ProviderOpenAICompatible {
-				newSlot, _ = providervault.CustomSlot(next.BaseURL)
+	newSlot, _ := textgen.VaultSlot(next)
+	// Write/clear the target slot before saving config, capturing prior state so
+	// we can roll back the vault mutation cleanly if saving config.json fails.
+	var rollback func()
+	if newSlot != "" {
+		clearKey := req.GetClearApiKey()
+		newKey := strings.TrimSpace(req.GetApiKey())
+		if clearKey || newKey != "" {
+			priorVal, hadPrior, priorErr := vault.Get(newSlot)
+			if priorErr != nil {
+				return priorErr
 			}
-			if oldSlot != newSlot {
-				_ = vault.Delete(oldSlot)
+			if clearKey {
+				if err := vault.Delete(newSlot); err != nil {
+					return err
+				}
+			} else {
+				if err := vault.Set(newSlot, newKey); err != nil {
+					return err
+				}
 			}
-		}
-	}
-
-	if slot, err := textgen.VaultSlot(next); err == nil && slot != "" {
-		if req.GetClearApiKey() {
-			if err := vault.Delete(slot); err != nil {
-				return err
-			}
-		} else if key := strings.TrimSpace(req.GetApiKey()); key != "" {
-			if err := vault.Set(slot, key); err != nil {
-				return err
+			rollback = func() {
+				if hadPrior {
+					if rerr := vault.Set(newSlot, priorVal); rerr != nil && d.log != nil {
+						d.log.Warn("failed to restore previous vault key after config save error", "err", rerr)
+					}
+					return
+				}
+				if rerr := vault.Delete(newSlot); rerr != nil && d.log != nil {
+					d.log.Warn("failed to roll back new vault key after config save error", "err", rerr)
+				}
 			}
 		}
 	}
 
 	if err := d.setTextModelConfig(next); err != nil {
+		if rollback != nil {
+			rollback()
+		}
 		return err
+	}
+
+	// Delete the previous origin-bound custom slot ONLY after config save succeeds.
+	if oldCustomSlot != "" && oldCustomSlot != newSlot {
+		if delErr := vault.Delete(oldCustomSlot); delErr != nil {
+			return fmt.Errorf("saved text model config, but failed to remove previous endpoint API key: %w", delErr)
+		}
 	}
 	return stream.Send(protocol.TypeTextModelStatus, env.GetId(), d.textModelStatus())
 }
@@ -238,9 +274,7 @@ func (d *Daemon) handleTestTextModel(ctx context.Context, stream *transport.Stre
 			BaseURL:  strings.TrimSpace(req.GetBaseUrl()),
 			Model:    strings.TrimSpace(req.GetModel()),
 		}
-		if prev := d.textModelConfig(); prev.APIKeyEnv != "" && textgen.NormalizeProvider(prev.Provider) == cfg.Provider {
-			cfg.APIKeyEnv = prev.APIKeyEnv
-		}
+		cfg.APIKeyEnv = preserveAPIKeyEnv(d.textModelConfig(), cfg)
 	} else {
 		cfg = d.textModelConfig()
 	}
@@ -312,8 +346,29 @@ func (d *Daemon) maybeGenerateBranchSlug(ctx context.Context, req *protocol.Open
 	w.Suggest = slug
 }
 
+// needsSessionAutoTitle reports whether session id still exists and has neither
+// a user-assigned Name nor an existing AutoTitle.
+func (d *Daemon) needsSessionAutoTitle(id string) bool {
+	d.sessionMu.Lock()
+	defer d.sessionMu.Unlock()
+	entry, ok := d.saved[id]
+	s, live := d.sessions.get(id)
+	if !ok && !live {
+		return false
+	}
+	if ok && (entry.Info.GetName() != "" || entry.Info.GetAutoTitle() != "") {
+		return false
+	}
+	if live && (s.Info().GetName() != "" || s.AutoTitle() != "") {
+		return false
+	}
+	return true
+}
+
 // maybeGenerateSessionTitle launches asynchronous auto-title generation off
-// the session-open critical path on d.ctx with a bounded concurrency semaphore.
+// the session-open critical path on d.ctx with bounded try-acquire admission,
+// pre-clipped prompts, admission-time deadlines, and pre-dispatch config/state
+// re-verification so disabling or switching endpoints never uploads stale data.
 func (d *Daemon) maybeGenerateSessionTitle(ctx context.Context, s *session.Session, explicitName, rawPrompt string) {
 	if peerOf(ctx) != "" || hopsOf(ctx) > 0 || isRoutineSession(ctx) {
 		return
@@ -328,22 +383,43 @@ func (d *Daemon) maybeGenerateSessionTitle(ctx context.Context, s *session.Sessi
 	if !ok || !cfg.Tasks.SessionTitleEnabled() {
 		return
 	}
+	clippedPrompt := textgen.ClipUTF8(rawPrompt, textgen.MaxPromptClipBytes)
+	if clippedPrompt == "" {
+		return
+	}
+	sem := d.textGenSemaphore()
+	select {
+	case sem <- struct{}{}:
+	default:
+		// Drop rather than spawning unbounded goroutines during bursts.
+		return
+	}
 	baseCtx := d.ctx
 	if baseCtx == nil {
 		baseCtx = context.Background()
 	}
+	deadline := time.Now().Add(textgen.TimeoutSessionTitle)
 	sessionID := s.ID()
-	sem := d.textGenSemaphore()
 	go func() {
-		select {
-		case sem <- struct{}{}:
-			defer func() { <-sem }()
-		case <-baseCtx.Done():
+		defer func() { <-sem }()
+		if baseCtx.Err() != nil {
 			return
 		}
-		genCtx, cancel := context.WithTimeout(baseCtx, textgen.TimeoutSessionTitle)
+		// Re-verify active text_model config and session state immediately
+		// before dispatching so opt-out or endpoint changes take effect cleanly.
+		curCfg, ok := d.activeTextModel()
+		if !ok || !curCfg.Tasks.SessionTitleEnabled() {
+			return
+		}
+		if !d.needsSessionAutoTitle(sessionID) {
+			return
+		}
+		genCtx, cancel := context.WithDeadline(baseCtx, deadline)
 		defer cancel()
-		title, err := d.textGenClient().GenerateSessionTitle(genCtx, cfg, rawPrompt)
+		if genCtx.Err() != nil {
+			return
+		}
+		title, err := d.textGenClient().GenerateSessionTitle(genCtx, curCfg, clippedPrompt)
 		if err != nil {
 			if d.log != nil {
 				d.log.Debug("text_model session title skipped", "session", sessionID, "err", err)
@@ -369,20 +445,34 @@ func (d *Daemon) setSessionAutoTitle(id, title string) {
 		d.sessionMu.Unlock()
 		return
 	}
-	changed := false
+	prevLive := ""
+	liveChanged := false
 	if live && s.AutoTitle() != title {
+		prevLive = s.AutoTitle()
 		s.SetAutoTitle(title)
-		changed = true
+		liveChanged = true
 	}
+	savedChanged := false
 	if ok && entry.Info.GetAutoTitle() != title {
+		prevEntry := entry
 		entry.Info = proto.CloneOf(entry.Info)
 		entry.Info.AutoTitle = title
 		d.saved[id] = entry
-		_ = d.saveSessionsLocked()
-		changed = true
+		if err := d.saveSessionsLocked(); err != nil {
+			d.saved[id] = prevEntry
+			if liveChanged {
+				s.SetAutoTitle(prevLive)
+			}
+			d.sessionMu.Unlock()
+			if d.log != nil {
+				d.log.Warn("failed to persist session auto_title", "session", id, "err", err)
+			}
+			return
+		}
+		savedChanged = true
 	}
 	d.sessionMu.Unlock()
-	if changed {
+	if liveChanged || savedChanged {
 		d.changes.fire(true, false)
 		d.pokeStatus()
 	}
@@ -418,10 +508,21 @@ func (d *Daemon) setSessionAutoTitleIfEmpty(id, title string) bool {
 		}
 	}
 	if ok {
+		prevEntry := entry
 		entry.Info = proto.CloneOf(entry.Info)
 		entry.Info.AutoTitle = title
 		d.saved[id] = entry
-		_ = d.saveSessionsLocked()
+		if err := d.saveSessionsLocked(); err != nil {
+			d.saved[id] = prevEntry
+			if live {
+				s.SetAutoTitle("")
+			}
+			d.sessionMu.Unlock()
+			if d.log != nil {
+				d.log.Warn("failed to persist session auto_title", "session", id, "err", err)
+			}
+			return false
+		}
 	}
 	d.sessionMu.Unlock()
 	d.changes.fire(true, false)

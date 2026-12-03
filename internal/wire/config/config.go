@@ -2,9 +2,11 @@
 package config
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -13,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	agentspec "github.com/ironpark/mako/internal/agent/agentspec/spec"
 	"github.com/ironpark/mako/internal/dev/mcp"
@@ -101,6 +104,95 @@ type TextModel struct {
 	Model     string         `json:"model,omitempty"`
 	APIKeyEnv string         `json:"api_key_env,omitempty"`
 	Tasks     TextModelTasks `json:"tasks,omitzero"`
+
+	decodeErr string
+	rawJSON   json.RawMessage
+}
+
+type textModelFields struct {
+	Provider  string         `json:"provider,omitempty"`
+	BaseURL   string         `json:"base_url,omitempty"`
+	Model     string         `json:"model,omitempty"`
+	APIKeyEnv string         `json:"api_key_env,omitempty"`
+	Tasks     TextModelTasks `json:"tasks,omitzero"`
+}
+
+// DecodeError returns a sanitized structural error recorded when decoding a
+// malformed hand-edited text_model JSON section, or "" when valid/empty.
+func (tm TextModel) DecodeError() string { return tm.decodeErr }
+
+// IsZero reports whether tm has no configured fields and no preserved malformed
+// JSON payload, allowing encoding/json omitzero to omit empty text_model blocks.
+func (tm TextModel) IsZero() bool {
+	return tm.Provider == "" &&
+		tm.BaseURL == "" &&
+		tm.Model == "" &&
+		tm.APIKeyEnv == "" &&
+		tm.Tasks.SessionTitle == nil &&
+		tm.Tasks.BranchName == nil &&
+		tm.Tasks.CommitMessage == nil &&
+		tm.Tasks.PRDescription == nil &&
+		tm.decodeErr == "" &&
+		len(tm.rawJSON) == 0
+}
+
+// UnmarshalJSON decodes text_model independently so a structurally malformed
+// hand-edited section (e.g. wrong field types) disables only text_model and
+// records a sanitized DecodeError instead of failing startup or hot-reload.
+func (tm *TextModel) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*tm = TextModel{}
+		return nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &obj); err != nil || obj == nil {
+		*tm = TextModel{
+			decodeErr: "invalid text_model section: expected a JSON object",
+			rawJSON:   bytes.Clone(trimmed),
+		}
+		return nil
+	}
+	if len(obj) == 0 {
+		*tm = TextModel{}
+		return nil
+	}
+	var f textModelFields
+	if err := json.Unmarshal(trimmed, &f); err != nil {
+		var typeErr *json.UnmarshalTypeError
+		msg := "invalid text_model section: check field types"
+		if errors.As(err, &typeErr) && typeErr.Field != "" {
+			msg = fmt.Sprintf("invalid text_model.%s: expected %s", typeErr.Field, typeErr.Type.String())
+		}
+		*tm = TextModel{
+			decodeErr: msg,
+			rawJSON:   bytes.Clone(trimmed),
+		}
+		return nil
+	}
+	*tm = TextModel{
+		Provider:  f.Provider,
+		BaseURL:   f.BaseURL,
+		Model:     f.Model,
+		APIKeyEnv: f.APIKeyEnv,
+		Tasks:     f.Tasks,
+	}
+	return nil
+}
+
+// MarshalJSON preserves a malformed hand-edited text_model block verbatim on
+// unrelated config saves until the user fixes or clears it via SetTextModel.
+func (tm TextModel) MarshalJSON() ([]byte, error) {
+	if tm.decodeErr != "" && len(tm.rawJSON) > 0 && json.Valid(tm.rawJSON) {
+		return bytes.Clone(tm.rawJSON), nil
+	}
+	return json.Marshal(textModelFields{
+		Provider:  tm.Provider,
+		BaseURL:   tm.BaseURL,
+		Model:     tm.Model,
+		APIKeyEnv: tm.APIKeyEnv,
+		Tasks:     tm.Tasks,
+	})
 }
 
 // TextModelTasks controls which housekeeping tasks may use TextModel.
@@ -137,6 +229,7 @@ func (tm TextModel) Clone() TextModel {
 		CommitMessage: cloneBoolPtr(tm.Tasks.CommitMessage),
 		PRDescription: cloneBoolPtr(tm.Tasks.PRDescription),
 	}
+	out.rawJSON = bytes.Clone(tm.rawJSON)
 	return out
 }
 
@@ -539,12 +632,50 @@ func (cfg *Config) TakeShell() {
 	}
 }
 
+var configFileLocks sync.Map // clean path -> *sync.Mutex
+
+// LockFile serializes read-modify-write updates to configPath across both
+// goroutines in this process and concurrent processes (e.g. GUI and makod)
+// using an adjacent lock file (<configPath>.lock).
+func LockFile(configPath string) (func(), error) {
+	if configPath == "" {
+		return func() {}, nil
+	}
+	clean := filepath.Clean(configPath)
+	if err := os.MkdirAll(filepath.Dir(clean), 0o700); err != nil {
+		return nil, err
+	}
+	v, _ := configFileLocks.LoadOrStore(clean, &sync.Mutex{})
+	mu := v.(*sync.Mutex)
+	mu.Lock()
+	f, err := os.OpenFile(clean+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		mu.Unlock()
+		return nil, err
+	}
+	if err := flockExclusive(f); err != nil {
+		_ = f.Close()
+		mu.Unlock()
+		return nil, err
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			flockUnlock(f)
+			_ = f.Close()
+			mu.Unlock()
+		})
+	}, nil
+}
+
 // Save writes the config file, creating its directory as needed.
 //
-// When a config file already exists on disk, Save preserves the daemon-owned
-// sections (Decision and TextModel) from disk so front-end/GUI saves never
-// clobber RPC-updated values. Daemon config helpers that intentionally update
-// Decision or TextModel must call SaveWithDaemonOwned.
+// When a config file already exists on disk, Save acquires the cross-process
+// config lock and preserves the daemon-owned sections (Decision and TextModel)
+// from disk so front-end/GUI saves never clobber RPC-updated values. Existing
+// file read or parse errors are propagated instead of silently overwriting.
+// Daemon config helpers that intentionally update Decision or TextModel must
+// call SaveWithDaemonOwned or acquire LockFile directly.
 func Save(cfg *Config) error {
 	return saveConfig(cfg, true)
 }
@@ -563,19 +694,30 @@ func saveConfig(cfg *Config, preserveDaemonOwned bool) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
+	unlock, err := LockFile(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
 	toWrite := cfg
 	if preserveDaemonOwned && cfg != nil {
-		if existing, err := os.ReadFile(path); err == nil {
+		existing, err := os.ReadFile(path)
+		if err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("read existing %s: %w", path, err)
+		}
+		if err == nil {
 			var onDisk struct {
 				Decision  Decision  `json:"decision"`
 				TextModel TextModel `json:"text_model"`
 			}
-			if json.Unmarshal(existing, &onDisk) == nil {
-				cp := *cfg
-				cp.Decision = onDisk.Decision
-				cp.TextModel = onDisk.TextModel
-				toWrite = &cp
+			if uerr := json.Unmarshal(existing, &onDisk); uerr != nil {
+				return fmt.Errorf("parse existing %s: %w", path, uerr)
 			}
+			cp := *cfg
+			cp.Decision = onDisk.Decision
+			cp.TextModel = onDisk.TextModel.Clone()
+			toWrite = &cp
 		}
 	}
 	body, err := json.MarshalIndent(toWrite, "", "  ")

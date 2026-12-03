@@ -14,10 +14,13 @@ func TestCustomSlotAndNormalize(t *testing.T) {
 		want    string
 		wantErr bool
 	}{
-		{"https://api.example.com/v1", "text_model:api.example.com:443", false},
-		{"HTTP://LocalHost:8080/v1/chat", "text_model:localhost:8080", false},
-		{"http://127.0.0.1/v1", "text_model:127.0.0.1:80", false},
-		{"http://[::1]:11434/v1", "text_model:[::1]:11434", false},
+		{"https://api.example.com/v1", "text_model:https://api.example.com:443", false},
+		{"HTTP://LocalHost:8080/v1/chat", "text_model:http://localhost:8080", false},
+		{"HTTPS://LocalHost:8080/v1/chat", "text_model:https://localhost:8080", false},
+		{"http://127.0.0.1/v1", "text_model:http://127.0.0.1:80", false},
+		{"http://[::1]:11434/v1", "text_model:http://[::1]:11434", false},
+		{"https://api.example.com/v1?api_key=secret", "", true},
+		{"https://api.example.com/v1#frag", "", true},
 		{"ftp://example.com/v1", "", true},
 		{"https://user:pass@example.com/v1", "", true},
 		{"not-a-url", "", true},
@@ -48,9 +51,12 @@ func TestCustomSlotAndNormalize(t *testing.T) {
 	if NormalizeSlot("text_model:bad") != "" {
 		t.Fatalf("expected invalid custom slot rejected")
 	}
+	if NormalizeSlot("text_model:example.com:8443") != "" {
+		t.Fatalf("expected schemeless custom slot rejected")
+	}
 }
 
-func TestVaultAnthropicAndCustomSlotIsolation(t *testing.T) {
+func TestVaultAnthropicAndSchemeOriginSlotIsolation(t *testing.T) {
 	dir := t.TempDir()
 	v := New(dir, nil, "no keychain")
 
@@ -65,22 +71,26 @@ func TestVaultAnthropicAndCustomSlotIsolation(t *testing.T) {
 		t.Fatalf("anthropic vault = %q %q %v", k, src, err)
 	}
 
-	slotA, err := CustomSlot("https://a.example.com/v1")
+	// Same explicit host:port with HTTPS vs HTTP MUST resolve to distinct slots.
+	slotHTTPS, err := CustomSlot("https://api.example.com:8443/v1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	slotB, err := CustomSlot("https://b.example.com/v1")
+	slotHTTP, err := CustomSlot("http://api.example.com:8443/v1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := v.Set(slotA, "secret-a"); err != nil {
+	if slotHTTPS == slotHTTP {
+		t.Fatalf("HTTPS and HTTP on same port collided: %q", slotHTTPS)
+	}
+	if err := v.Set(slotHTTPS, "https-secret"); err != nil {
 		t.Fatal(err)
 	}
-	if k, src, err := v.ResolveKey(slotA); err != nil || k != "secret-a" || src != "vault" {
-		t.Fatalf("slotA resolve = %q %q %v", k, src, err)
+	if k, src, err := v.ResolveKey(slotHTTPS); err != nil || k != "https-secret" || src != "vault" {
+		t.Fatalf("slotHTTPS resolve = %q %q %v", k, src, err)
 	}
-	if k, src, err := v.ResolveKey(slotB); err != nil || k != "" || src != "" {
-		t.Fatalf("slotB leaked key = %q %q %v", k, src, err)
+	if k, src, err := v.ResolveKey(slotHTTP); err != nil || k != "" || src != "" {
+		t.Fatalf("http downgrade leaked https key = %q %q %v", k, src, err)
 	}
 
 	// Verify file permissions and migration into keychain.
@@ -94,13 +104,13 @@ func TestVaultAnthropicAndCustomSlotIsolation(t *testing.T) {
 
 	kc := &keychain.Fake{}
 	v2 := New(dir, kc, "")
-	if k, ok, err := v2.Get(slotA); err != nil || !ok || k != "secret-a" {
+	if k, ok, err := v2.Get(slotHTTPS); err != nil || !ok || k != "https-secret" {
 		t.Fatalf("migrated custom slot = %q %v %v", k, ok, err)
 	}
-	if err := v2.Delete(slotA); err != nil {
+	if err := v2.Delete(slotHTTPS); err != nil {
 		t.Fatal(err)
 	}
-	if v2.Has(slotA) {
+	if v2.Has(slotHTTPS) {
 		t.Fatal("deleted custom slot still present")
 	}
 }

@@ -161,7 +161,7 @@ fun scopeOptions(
             val key = scopeKeyOf(BlockScopeKind.SESSION, s.id)
             if (key.isEmpty()) null
             else {
-                val title = s.name.ifEmpty { s.title.ifEmpty { s.agent } }.trimStart('✳', '◐', '◑', '◒', '◓', ' ')
+                val title = s.name.ifEmpty { s.autoTitle.ifEmpty { s.title.ifEmpty { s.agent } } }.trimStart('✳', '◐', '◑', '◒', '◓', ' ')
                 ScopeOption(key = key, label = title.ifEmpty { s.id.take(8) }, detail = s.agent)
             }
         }
@@ -230,7 +230,7 @@ fun scopeDisplayLabel(
             ?: view.projects.firstOrNull { it.id == id }?.name?.ifEmpty { null }
             ?: id
         BlockScopeKind.SESSION -> sessions.firstOrNull { it.id == id }?.let { s ->
-            s.name.ifEmpty { s.title.ifEmpty { s.agent } }.trimStart('✳', '◐', '◑', '◒', '◓', ' ').ifEmpty { null }
+            s.name.ifEmpty { s.autoTitle.ifEmpty { s.title.ifEmpty { s.agent } } }.trimStart('✳', '◐', '◑', '◒', '◓', ' ').ifEmpty { null }
         } ?: id.take(8)
         BlockScopeKind.FOLDER -> parseFolderScopeKey(scopeKey)?.second?.let { p ->
             p.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').ifEmpty { p }

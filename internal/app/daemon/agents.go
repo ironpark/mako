@@ -281,23 +281,39 @@ func (d *Daemon) updateConfigFile(mutate func(*config.Config)) error {
 		f.setFromConfigLocked(d.config())
 		return nil
 	}
-	cfg := cloneConfig(d.config())
+	unlock, err := config.LockFile(f.path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	// Unmarshal disk JSON into a fresh config.Default() so sections or nested
+	// fields removed on disk are never resurrected from in-memory state.
+	var cfg *config.Config
 	if body, err := os.ReadFile(f.path); err == nil {
 		var raw map[string]json.RawMessage
 		if err := json.Unmarshal(body, &raw); err != nil {
 			return err
 		}
+		cur := d.config()
+		cfg = config.Default()
+		if cur.NodeID != "" {
+			cfg.NodeID = cur.NodeID
+		}
+		if cur.Name != "" {
+			cfg.Name = cur.Name
+		}
+		cfg.SSHKey = config.DefaultSSHKey()
 		if _, ok := raw["agents"]; ok {
 			cfg.Agents = nil
-		}
-		if _, ok := raw["context_servers"]; ok {
-			cfg.ContextServers = nil
 		}
 		if err := json.Unmarshal(body, cfg); err != nil {
 			return err
 		}
 		cfg.TakeShell()
-	} else if !os.IsNotExist(err) {
+	} else if os.IsNotExist(err) {
+		cfg = cloneConfig(d.config())
+	} else {
 		return err
 	}
 	mutate(cfg)

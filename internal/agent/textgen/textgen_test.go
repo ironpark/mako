@@ -43,8 +43,16 @@ func TestValidateConfigAndSecurityInvariants(t *testing.T) {
 		t.Errorf("google rejected valid model: %v", err)
 	}
 
-	// openai-compatible requires http(s) base_url without userinfo.
-	for _, badURL := range []string{"", "file:///etc/passwd", "ftp://host/v1", "https://user:pass@host/v1", "http:///nohost"} {
+	// openai-compatible requires http(s) base_url without userinfo, query, or fragment.
+	for _, badURL := range []string{
+		"",
+		"file:///etc/passwd",
+		"ftp://host/v1",
+		"https://user:pass@host/v1",
+		"https://host/v1?api_key=secret",
+		"https://host/v1#section",
+		"http:///nohost",
+	} {
 		if err := ValidateConfig(config.TextModel{Provider: ProviderOpenAICompatible, Model: "m", BaseURL: badURL}); err == nil {
 			t.Errorf("openai-compatible accepted bad base_url %q", badURL)
 		}
@@ -434,5 +442,228 @@ func TestCircuitBreaker(t *testing.T) {
 	cb.RecordFailure()
 	if !cb.Allow() {
 		t.Fatal("success should have reset consecutive failure count")
+	}
+}
+
+func TestOpenRouterEndpointAndAuthHeader(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/chat/completions" {
+			http.Error(w, "wrong path "+r.URL.Path, http.StatusNotFound)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer sk-or-test" {
+			http.Error(w, "missing auth", http.StatusUnauthorized)
+			return
+		}
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if _, hasTemp := body["temperature"]; hasTemp {
+			t.Errorf("openrouter request must omit temperature")
+		}
+		if _, hasMax := body["max_tokens"]; !hasMax {
+			t.Errorf("openrouter request missing max_tokens")
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"stop","message":{"content":"Sync workspace state"}}]}`))
+	}))
+	defer srv.Close()
+
+	v := providervault.New(t.TempDir(), &keychain.Fake{}, "")
+	_ = v.Set(providervault.ProviderOpenRouter, "sk-or-test")
+	c := NewClient(v)
+	c.Endpoints.OpenRouter = srv.URL + "/api/v1"
+
+	got, err := c.GenerateSessionTitle(context.Background(), config.TextModel{
+		Provider: ProviderOpenRouter,
+		Model:    "openai/gpt-4o-mini",
+	}, "Sync workspace state across peers")
+	if err != nil || got != "Sync workspace state" {
+		t.Fatalf("openrouter got = (%q, %v)", got, err)
+	}
+}
+
+func TestNoCredentialDisclosureInHTTPErrorsOrURLRedaction(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":"invalid token: ` + r.Header.Get("Authorization") + `"}`))
+	}))
+	defer srv.Close()
+
+	v := providervault.New(t.TempDir(), &keychain.Fake{}, "")
+	_ = v.Set(providervault.ProviderOpenAI, "sk-super-secret-value")
+	c := NewClient(v)
+	c.Endpoints.OpenAI = srv.URL
+
+	_, err := c.Generate(context.Background(), config.TextModel{
+		Provider: ProviderOpenAI,
+		Model:    "gpt-5-nano",
+	}, Request{User: "hi"})
+	if err == nil {
+		t.Fatal("expected error on 401")
+	}
+	if strings.Contains(err.Error(), "sk-super-secret-value") || strings.Contains(err.Error(), "Bearer") {
+		t.Fatalf("HTTP error leaked secret from response body: %v", err)
+	}
+	if !strings.Contains(err.Error(), "HTTP 401") {
+		t.Fatalf("expected bounded HTTP 401 diagnostic, got: %v", err)
+	}
+
+	redacted := RedactBaseURL("https://alice:topsecret@api.example.com:8443/v1?api_key=leak#frag")
+	if strings.Contains(redacted, "topsecret") || strings.Contains(redacted, "leak") || strings.Contains(redacted, "frag") {
+		t.Fatalf("RedactBaseURL leaked credentials: %q", redacted)
+	}
+	if redacted != "https://api.example.com:8443/v1" {
+		t.Fatalf("RedactBaseURL = %q", redacted)
+	}
+}
+
+func TestStripThinkBlocksUnicodeSafety(t *testing.T) {
+	// 'İ' (U+0130, 2 bytes -> 3 bytes under strings.ToLower) and 'K' (U+212A, 3 bytes -> 1 byte).
+	cases := []struct {
+		name    string
+		in      string
+		want    string
+		wantErr bool
+	}{
+		{"dotted_I_before_and_inside", "İstanbul <think>İçerik Kelvin</think> Başlık", "İstanbul  Başlık", false},
+		{"kelvin_and_multiple_blocks", "K <THINK>one İ</THINK> mid <Think>two K</Think> end", "K  mid  end", false},
+		{"unterminated_with_unicode", "İK<think>never closed İ", "", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := stripThinkBlocks(tc.in)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error, got %q", got)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("stripThinkBlocks(%q) = (%q, %v), want (%q, nil)", tc.in, got, err, tc.want)
+			}
+		})
+	}
+}
+
+type slowFakeKeychain struct {
+	delay time.Duration
+	val   string
+}
+
+func (s *slowFakeKeychain) Name() string { return "slow-fake" }
+func (s *slowFakeKeychain) Get(service, account string) (string, error) {
+	time.Sleep(s.delay)
+	return s.val, nil
+}
+func (s *slowFakeKeychain) Set(service, account, value string) error { return nil }
+func (s *slowFakeKeychain) Delete(service, account string) error     { return nil }
+
+func TestResolveKeyContextHonorsDeadlineOnSlowKeychain(t *testing.T) {
+	dir := t.TempDir()
+	// Seed index via fast fake so vault.Get hits keychain.Get instead of short-circuiting.
+	fast := &keychain.Fake{}
+	vSeed := providervault.New(dir, fast, "")
+	if err := vSeed.Set(providervault.ProviderOpenAI, "sk-seeded"); err != nil {
+		t.Fatal(err)
+	}
+
+	slow := &slowFakeKeychain{delay: 500 * time.Millisecond, val: "sk-seeded"}
+	vSlow := providervault.New(dir, slow, "")
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, _, err := ResolveKeyContext(ctx, config.TextModel{Provider: ProviderOpenAI, Model: "gpt-5-nano"}, vSlow)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+	}
+	if elapsed := time.Since(start); elapsed > 250*time.Millisecond {
+		t.Fatalf("ResolveKeyContext blocked for %v past 40ms deadline", elapsed)
+	}
+}
+
+func TestOllamaBearerTokenAndFallbackCachingRules(t *testing.T) {
+	t.Run("honors_explicit_bearer_token", func(t *testing.T) {
+		var gotAuth string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotAuth = r.Header.Get("Authorization")
+			_, _ = w.Write([]byte(`{"done_reason":"stop","message":{"content":"Proxy ok"}}`))
+		}))
+		defer srv.Close()
+
+		t.Setenv("OLLAMA_PROXY_TOKEN", "ollama-secret")
+		c := NewClient(nil)
+		got, err := c.GenerateSessionTitle(context.Background(), config.TextModel{
+			Provider:  ProviderOllama,
+			BaseURL:   srv.URL,
+			Model:     "qwen2.5:3b",
+			APIKeyEnv: "OLLAMA_PROXY_TOKEN",
+		}, "test proxy auth")
+		if err != nil || got != "Proxy ok" || gotAuth != "Bearer ollama-secret" {
+			t.Fatalf("got=(%q, %v) auth=%q", got, err, gotAuth)
+		}
+	})
+
+	t.Run("unrelated_400_and_failed_fallback_do_not_cache", func(t *testing.T) {
+		var calls atomic.Int32
+		var sawThinkOnThird atomic.Bool
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			n := calls.Add(1)
+			switch n {
+			case 1:
+				// Unrelated 400 mentioning "think" in user message should NOT trigger retry or cache.
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":"context length exceeded while thinking about prompt"}`))
+			case 2:
+				// Unsupported field think, triggers retry...
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":"unknown field think"}`))
+			case 3:
+				// ...but fallback ALSO fails (500), so omission MUST NOT be cached.
+				w.WriteHeader(http.StatusInternalServerError)
+			case 4:
+				// Next request must still send think:false since fallback failed!
+				if _, ok := body["think"]; ok {
+					sawThinkOnThird.Store(true)
+				}
+				_, _ = w.Write([]byte(`{"done_reason":"stop","message":{"content":"Recovered"}}`))
+			}
+		}))
+		defer srv.Close()
+
+		c := NewClient(nil)
+		cfg := config.TextModel{Provider: ProviderOllama, BaseURL: srv.URL, Model: "qwen2.5:3b"}
+
+		if _, err := c.Generate(context.Background(), cfg, Request{User: "a"}); err == nil {
+			t.Fatal("expected error on unrelated 400")
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("unrelated 400 retried unexpectedly: calls=%d", calls.Load())
+		}
+
+		if _, err := c.Generate(context.Background(), cfg, Request{User: "b"}); err == nil {
+			t.Fatal("expected error on failed fallback")
+		}
+		if calls.Load() != 3 {
+			t.Fatalf("expected 1 retry on unsupported think (total 3 calls), got %d", calls.Load())
+		}
+
+		got, err := c.Generate(context.Background(), cfg, Request{User: "c"})
+		if err != nil || got != "Recovered" || !sawThinkOnThird.Load() {
+			t.Fatalf("got=(%q,%v) sawThink=%v", got, err, sawThinkOnThird.Load())
+		}
+	})
+}
+
+func TestPostTruncationSlugValidationAndRuneCaps(t *testing.T) {
+	// 40 digits followed by letters: truncating to 40 leaves digits only -> must be rejected!
+	if got := SanitizeBranchSlug(strings.Repeat("1", 40) + "-abc"); got != "" {
+		t.Fatalf("post-truncation all-digit slug accepted: %q", got)
+	}
+	// Rune cap including ellipsis must stay <= 60 for session titles.
+	longTitle := strings.Repeat("가", 80)
+	sanitized := SanitizeSessionTitle(longTitle)
+	if n := len([]rune(sanitized)); n > maxTitleRunes {
+		t.Fatalf("SanitizeSessionTitle runes = %d, want <= %d (%q)", n, maxTitleRunes, sanitized)
 	}
 }

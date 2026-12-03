@@ -1164,10 +1164,8 @@ export function createForgeActions(mako: Mako, getCtx: (s?: PanelState) => Scope
         d.draft = val === "on" || val === true || val === "true";
       } else if (field === "title" || field === "body" || field === "base") {
         d[field] = String(val ?? "");
-        if (field === "title" || field === "body") {
-          d.draftGen = (d.draftGen || 0) + 1;
-          d.confirmReplace = false;
-        }
+        d.draftGen = (d.draftGen || 0) + 1;
+        d.confirmReplace = false;
       }
     },
 
@@ -1198,11 +1196,16 @@ export function createForgeActions(mako: Mako, getCtx: (s?: PanelState) => Scope
 
       const gen = (d.draftGen || 0) + 1;
       d.draftGen = gen;
+      const reqId = (d.draftReqId || 0) + 1;
+      d.draftReqId = reqId;
       d.drafting = true;
       d.confirmReplace = false;
       d.err = "";
       const snapRoot = s.root;
       const snapScope = s.scopeKey;
+      const snapTitle = d.title;
+      const snapBody = d.body;
+      const snapBase = d.base;
       const dialogRef = d;
 
       let res: GitServiceDraftTextResponse;
@@ -1215,17 +1218,26 @@ export function createForgeActions(mako: Mako, getCtx: (s?: PanelState) => Scope
         }
       } catch (err) {
         if (asRuntimeState(s).dialog === dialogRef && d.draftGen === gen && s.root === snapRoot && s.scopeKey === snapScope) {
-          d.drafting = false;
           d.err = errMsg(err);
         }
         return;
+      } finally {
+        if (asRuntimeState(s).dialog === dialogRef && d.draftReqId === reqId) {
+          d.drafting = false;
+        }
       }
 
-      // Drop stale response if user edited fields, closed the dialog, or switched repo.
+      // Drop stale response if user edited fields, changed base, closed the dialog, or switched repo.
       if (asRuntimeState(s).dialog !== dialogRef || d.draftGen !== gen || s.root !== snapRoot || s.scopeKey !== snapScope) {
         return;
       }
-      d.drafting = false;
+      const latestVals = mako.blocks.values("panel") || {};
+      const latestTitle = latestVals["pr-title"] !== undefined ? String(latestVals["pr-title"]) : d.title;
+      const latestBody = latestVals["pr-body"] !== undefined ? String(latestVals["pr-body"]) : d.body;
+      const latestBase = latestVals["pr-base"] !== undefined ? String(latestVals["pr-base"]) : d.base;
+      if (latestTitle !== snapTitle || latestBody !== snapBody || latestBase !== snapBase) {
+        return;
+      }
       if (!res || !res.available || res.error) {
         d.err = (res && res.error) || t("Could not generate pull request description.");
         return;
@@ -1238,6 +1250,10 @@ export function createForgeActions(mako: Mako, getCtx: (s?: PanelState) => Scope
       }
       d.title = nextTitle;
       d.body = nextBody;
+      const resolvedBase = String(res.resolvedBase || "").trim();
+      if (resolvedBase && d.base.trim() === "") {
+        d.base = resolvedBase;
+      }
       d.err = "";
     },
 

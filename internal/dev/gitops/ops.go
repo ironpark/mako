@@ -107,7 +107,7 @@ func runOp(ctx context.Context, r *protocol.GitRun) (string, bool, error) {
 	case protocol.GitOpContinue, protocol.GitOpAbort:
 		out, err = resume(ctx, root, r.GetOp() == protocol.GitOpAbort)
 	case protocol.GitOpDraftContext:
-		out, err = CollectDraftContext(ctx, root, r.GetMessage(), r.GetBranch())
+		out, err = runDraftContextOp(ctx, r)
 	default:
 		return "", false, nil
 	}

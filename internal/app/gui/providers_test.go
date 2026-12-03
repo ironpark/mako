@@ -101,3 +101,83 @@ func TestProviderSettingsRendersAllProvidersAndLightweightTextModelCard(t *testi
 		t.Fatalf("Base URL field must not be shown for named cloud provider openai")
 	}
 }
+
+func TestTextModelDraftKeyClearedOnProviderOrOriginChange(t *testing.T) {
+	f := newTextModelForm(&protocol.TextModelStatus{
+		Provider: textgen.ProviderAnthropic,
+		Model:    "claude-haiku-4-5",
+	})
+	// User types an unsaved Anthropic API key.
+	f.apiKeyDraft.Set("sk-ant-unsaved-secret")
+	if got := f.buildTestRequest().GetApiKey(); got != "sk-ant-unsaved-secret" {
+		t.Fatalf("same-provider test ApiKey = %q, want sk-ant-unsaved-secret", got)
+	}
+
+	// Switching Anthropic -> custom endpoint before Test must NOT send Anthropic's draft key.
+	f.prov.Set(textgen.ProviderOpenAICompatible)
+	f.baseURL.Set("https://custom.example.com/v1")
+	if got := f.buildTestRequest().GetApiKey(); got != "" {
+		t.Fatalf("unsaved Anthropic key leaked to custom endpoint Test: %q", got)
+	}
+	f.syncKeyScope(textgen.ProviderOpenAICompatible, "https://custom.example.com/v1")
+	if got := ggui.Peek(f.apiKeyDraft); got != "" {
+		t.Fatalf("apiKeyDraft was not cleared on provider switch: %q", got)
+	}
+
+	// Typing a key for custom endpoint A, then changing origin to custom endpoint B must clear it.
+	f.apiKeyDraft.Set("custom-a-token")
+	if got := f.buildSetRequest().GetApiKey(); got != "custom-a-token" {
+		t.Fatalf("custom endpoint A ApiKey = %q, want custom-a-token", got)
+	}
+	// Same origin, different path keeps draft key.
+	f.baseURL.Set("https://custom.example.com/v2")
+	f.syncKeyScope(textgen.ProviderOpenAICompatible, "https://custom.example.com/v2")
+	if got := f.buildSetRequest().GetApiKey(); got != "custom-a-token" {
+		t.Fatalf("same-origin path change cleared draft key: %q", got)
+	}
+	// Different scheme (http vs https) on same host clears draft key.
+	f.baseURL.Set("http://custom.example.com/v2")
+	if got := f.buildTestRequest().GetApiKey(); got != "" {
+		t.Fatalf("scheme downgrade leaked custom key: %q", got)
+	}
+	f.syncKeyScope(textgen.ProviderOpenAICompatible, "http://custom.example.com/v2")
+	if got := ggui.Peek(f.apiKeyDraft); got != "" {
+		t.Fatalf("scheme downgrade did not clear draft key: %q", got)
+	}
+
+	// Switching Anthropic -> OpenAI (where key input is hidden) before Save must omit ApiKey.
+	f.prov.Set(textgen.ProviderAnthropic)
+	f.syncKeyScope(textgen.ProviderAnthropic, "")
+	f.apiKeyDraft.Set("sk-ant-another-secret")
+	f.prov.Set(textgen.ProviderOpenAI)
+	if got := f.buildSetRequest().GetApiKey(); got != "" {
+		t.Fatalf("unsaved Anthropic key leaked to OpenAI Save: %q", got)
+	}
+}
+
+func TestTextModelLoadFailureRendersRetryCardInsteadOfEditableSave(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	m.providers.Asked = true
+	m.providers.Info.Set(&protocol.Providers{
+		Secrets: "file",
+	})
+	m.providers.TextModelLoaded.Set(false)
+	m.providers.TextModelErr.Set("rpc unsupported")
+	m.providers.TextModel.Set(nil)
+
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(providerSettings(m)) }, ggui.Sz(900, 1400))
+	defer p.Close()
+	p.Frame()
+
+	sem := p.Semantics().String()
+	if !strings.Contains(sem, "rpc unsupported") {
+		t.Fatalf("expected load error message in provider settings:\n%s", sem)
+	}
+	if _, ok := p.Semantics().Find(ggui.RoleButton, T("Retry loading text model")); !ok {
+		t.Fatalf("expected Retry button when GetTextModel failed:\n%s", sem)
+	}
+	if _, ok := p.Semantics().Find(ggui.RoleButton, T("Save text model")); ok {
+		t.Fatalf("editable Save text model button must not be shown when GetTextModel failed:\n%s", sem)
+	}
+}

@@ -1,6 +1,7 @@
 package gitops
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -162,7 +163,7 @@ func AddWorktree(ctx context.Context, dir string, w NewWorktree) (MadeWorktree, 
 		}
 	}
 	path := filepath.Join(parent, strings.ReplaceAll(branch, "/", "-"))
-	if _, err := os.Stat(path); err == nil {
+	if _, err := os.Lstat(path); err == nil {
 		return MadeWorktree{}, fmt.Errorf("%s already exists", path)
 	}
 	args := []string{"worktree", "add", "-b", branch, "--", path}
@@ -275,16 +276,32 @@ func freeBranch(ctx context.Context, repo, parent string) (string, error) {
 	return "", errors.New("no free name for the worktree's branch")
 }
 
-// branchExists reports whether local branch b already exists in repo.
+// branchExists reports whether local branch b collides with an existing local
+// branch, an ancestor ref (e.g. "feature" blocking "feature/sub"), or a
+// descendant ref (e.g. "feature/sub" blocking "feature").
 func branchExists(ctx context.Context, repo, b string) bool {
-	_, err := gitOut(ctx, repo, nil, "show-ref", "--verify", "--quiet", "refs/heads/"+b)
-	return err == nil
+	if out, err := gitOut(ctx, repo, nil, "for-each-ref", "--count=1", "refs/heads/"+b, "refs/heads/"+b+"/*"); err == nil && len(bytes.TrimSpace(out)) > 0 {
+		return true
+	}
+	// Check ancestor prefixes in case b contains '/'.
+	for i := strings.IndexByte(b, '/'); i > 0; {
+		prefix := b[:i]
+		if _, err := gitOut(ctx, repo, nil, "show-ref", "--verify", "--quiet", "refs/heads/"+prefix); err == nil {
+			return true
+		}
+		next := strings.IndexByte(b[i+1:], '/')
+		if next < 0 {
+			break
+		}
+		i += 1 + next
+	}
+	return false
 }
 
-// branchSlotFree reports whether neither the worktree directory nor refs/heads/b
-// exists for candidate branch name b.
+// branchSlotFree reports whether neither the worktree directory (including a
+// dangling symlink via os.Lstat) nor a conflicting ref namespace exists for b.
 func branchSlotFree(ctx context.Context, repo, parent, b string) bool {
-	if _, err := os.Stat(filepath.Join(parent, strings.ReplaceAll(b, "/", "-"))); err == nil {
+	if _, err := os.Lstat(filepath.Join(parent, strings.ReplaceAll(b, "/", "-"))); err == nil {
 		return false
 	} else if !os.IsNotExist(err) {
 		return false
@@ -293,19 +310,15 @@ func branchSlotFree(ctx context.Context, repo, parent, b string) bool {
 }
 
 // sanitizeBranchSlug enforces a strict [a-z0-9-] slug of length 3..40 with at
-// least one ASCII letter.
+// least one ASCII letter verified AFTER truncation.
 func sanitizeBranchSlug(raw string) string {
 	raw = strings.ToLower(strings.TrimSpace(raw))
 	var b strings.Builder
 	b.Grow(len(raw))
 	prevDash := false
-	hasLetter := false
 	for i := 0; i < len(raw); i++ {
 		ch := raw[i]
 		if (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') {
-			if ch >= 'a' && ch <= 'z' {
-				hasLetter = true
-			}
 			b.WriteByte(ch)
 			prevDash = false
 		} else if !prevDash && b.Len() > 0 {
@@ -317,7 +330,17 @@ func sanitizeBranchSlug(raw string) string {
 	if len(slug) > 40 {
 		slug = strings.TrimRight(slug[:40], "-")
 	}
-	if len(slug) < 3 || !hasLetter {
+	if len(slug) < 3 {
+		return ""
+	}
+	hasLetter := false
+	for i := 0; i < len(slug); i++ {
+		if slug[i] >= 'a' && slug[i] <= 'z' {
+			hasLetter = true
+			break
+		}
+	}
+	if !hasLetter {
 		return ""
 	}
 	return slug

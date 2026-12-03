@@ -401,6 +401,7 @@ export interface PullRequestDialog {
   draft: boolean;
   drafting?: boolean;
   draftGen?: number;
+  draftReqId?: number;
   confirmReplace?: boolean;
   err?: string;
 }
@@ -500,6 +501,7 @@ export interface PanelState {
   message: string;
   draftingCommit?: boolean;
   commitMsgGen?: number;
+  commitDraftReqId?: number;
   amend: boolean;
   busy: string;
   note: PanelNote;

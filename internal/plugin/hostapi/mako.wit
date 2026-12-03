@@ -184,6 +184,11 @@ interface types {
     /// base is the target base branch when kind is "pr"; empty lets the daemon
     /// resolve the worktree base or repository default branch.
     base: string,
+    /// paths selects the exact files a commit draft represents; empty drafts the
+    /// default pending changes (or HEAD alone when amend is true).
+    paths: list<string>,
+    /// amend says a commit draft is amending HEAD rather than creating a new commit.
+    amend: bool,
   }
 
   /// GitServiceDraftTextResponse returns the drafted text or unavailability reason.
@@ -193,6 +198,8 @@ interface types {
     model: string,
     available: bool,
     error: string,
+    /// resolved_base is the exact base branch name diffed for a "pr" draft.
+    resolved-base: string,
   }
 
   /// ForgeServiceBranchStatusRequest asks for the forge status of a branch.

@@ -42,6 +42,27 @@ Rules:
 	testSamplePrompt = "Fix flaky WebSocket reconnect backoff when the local daemon restarts"
 )
 
+// clipOneLineRunes returns the first line of s with collapsed whitespace and
+// total length strictly <= maxRunes (including the trailing ellipsis when clipped).
+func clipOneLineRunes(s string, maxRunes int) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	s = strings.Join(strings.Fields(s), " ")
+	if maxRunes <= 0 {
+		return ""
+	}
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	if maxRunes == 1 {
+		return "…"
+	}
+	return strings.TrimRight(string(r[:maxRunes-1]), " ") + "…"
+}
+
 // GenerateSessionTitle generates a single-line <= 60 rune title for a session's
 // initial prompt.
 func (c *Client) GenerateSessionTitle(ctx context.Context, cfg config.TextModel, prompt string) (string, error) {
@@ -76,7 +97,7 @@ func (c *Client) Test(ctx context.Context, cfg config.TextModel, explicitKey str
 }
 
 // SanitizeSessionTitle normalizes model output into a safe single-line <= 60
-// rune session title.
+// rune session title (including any truncation ellipsis).
 func SanitizeSessionTitle(raw string) string {
 	s := SanitizeText(raw, true)
 	s = stripOuterCodeFence(s)
@@ -94,7 +115,7 @@ func SanitizeSessionTitle(raw string) string {
 	line = strings.TrimSpace(line)
 	line = strings.Trim(line, "\"'`*")
 	line = strings.TrimSpace(line)
-	return textutil.OneLine(line, maxTitleRunes)
+	return clipOneLineRunes(line, maxTitleRunes)
 }
 
 // GenerateBranchSlug generates a lowercase English kebab-case git branch slug
@@ -114,18 +135,17 @@ func (c *Client) GenerateBranchSlug(ctx context.Context, cfg config.TextModel, p
 	}
 	slug := SanitizeBranchSlug(raw)
 	if slug == "" {
-		return "", fmt.Errorf("model returned unusable branch slug: %q", textutil.OneLine(SanitizeText(raw, false), 60))
+		return "", errors.New("model returned unusable branch slug")
 	}
 	return slug, nil
 }
 
 // SanitizeBranchSlug strictly normalizes raw model text into a lowercase ASCII
 // kebab-case slug matching [a-z0-9-] with length 3..40 and at least one [a-z]
-// letter. Returns "" if the result is not a valid slug.
+// letter verified AFTER truncation. Returns "" if the result is not valid.
 func SanitizeBranchSlug(raw string) string {
 	s := SanitizeText(raw, true)
 	s = stripOuterCodeFence(s)
-	// First non-empty line only.
 	var line string
 	for l := range strings.Lines(s) {
 		l = strings.TrimSpace(l)
@@ -138,13 +158,9 @@ func SanitizeBranchSlug(raw string) string {
 	var b strings.Builder
 	b.Grow(len(line))
 	prevDash := false
-	hasLetter := false
 	for i := 0; i < len(line); i++ {
 		ch := line[i]
 		if (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') {
-			if ch >= 'a' && ch <= 'z' {
-				hasLetter = true
-			}
 			b.WriteByte(ch)
 			prevDash = false
 		} else if !prevDash && b.Len() > 0 {
@@ -156,13 +172,24 @@ func SanitizeBranchSlug(raw string) string {
 	if len(slug) > maxSlugLen {
 		slug = strings.TrimRight(slug[:maxSlugLen], "-")
 	}
-	if len(slug) < minSlugLen || !hasLetter {
+	if len(slug) < minSlugLen {
+		return ""
+	}
+	hasLetter := false
+	for i := 0; i < len(slug); i++ {
+		if slug[i] >= 'a' && slug[i] <= 'z' {
+			hasLetter = true
+			break
+		}
+	}
+	if !hasLetter {
 		return ""
 	}
 	return slug
 }
 
-// GenerateCommitMessage drafts a commit subject and optional body from diffContext.
+// GenerateCommitMessage drafts a commit subject (<= 72 runes) and optional body
+// from diffContext.
 func (c *Client) GenerateCommitMessage(ctx context.Context, cfg config.TextModel, diffContext string) (title, body string, err error) {
 	if strings.TrimSpace(diffContext) == "" {
 		return "", "", errors.New("no diff context available")
@@ -180,7 +207,7 @@ func (c *Client) GenerateCommitMessage(ctx context.Context, cfg config.TextModel
 		return "", "", ErrEmptyOutput
 	}
 	first, rest, hasRest := strings.Cut(cleaned, "\n")
-	title = strings.TrimSpace(first)
+	title = clipOneLineRunes(first, maxCommitTitleRunes)
 	if hasRest {
 		body = strings.TrimSpace(rest)
 	}
@@ -190,7 +217,7 @@ func (c *Client) GenerateCommitMessage(ctx context.Context, cfg config.TextModel
 	return title, body, nil
 }
 
-// GeneratePRDescription drafts a PR title and markdown body from prContext.
+// GeneratePRDescription drafts a PR title (<= 120 runes) and markdown body from prContext.
 func (c *Client) GeneratePRDescription(ctx context.Context, cfg config.TextModel, prContext string) (title, body string, err error) {
 	if strings.TrimSpace(prContext) == "" {
 		return "", "", errors.New("no pull request diff context available")
@@ -214,7 +241,7 @@ func (c *Client) GeneratePRDescription(ctx context.Context, cfg config.TextModel
 	if err := json.Unmarshal([]byte(extracted), &parsed); err != nil {
 		return "", "", fmt.Errorf("decode PR description JSON: %w", err)
 	}
-	title = textutil.OneLine(SanitizeText(parsed.Title, false), maxPRTitleRunes)
+	title = clipOneLineRunes(SanitizeText(parsed.Title, false), maxPRTitleRunes)
 	body = strings.TrimSpace(SanitizeText(parsed.Body, true))
 	if title == "" {
 		return "", "", ErrEmptyOutput

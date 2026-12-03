@@ -228,7 +228,10 @@ func (d *Daemon) handlePluginAction(ctx context.Context, stream *transport.Strea
 
 // handleBlockEvent gives the block's source the user's action on a node
 // of its tree, on the node the block is on.
-func (d *Daemon) handleBlockEvent(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, _ bool) error {
+func (d *Daemon) handleBlockEvent(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, fromPeer bool) error {
+	if fromPeer || peerOf(ctx) != "" || hopsOf(ctx) > 0 {
+		ctx = plugin.WithPeerOrigin(ctx)
+	}
 	return serve(d, ctx, stream, env, protocol.TypePluginDone, func(req *protocol.BlockEvent) (*protocol.PluginDone, error) {
 		src, err := d.blockSource(req.GetBlock())
 		if err != nil {

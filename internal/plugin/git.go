@@ -559,6 +559,9 @@ func (h *host) GitDraftText(ctx context.Context, req *hostapi.GitServiceDraftTex
 	if gh == nil {
 		return nil, ErrGitUnavailable
 	}
+	if !h.p.isLocalGesture() {
+		return nil, errors.New("git.draftText runs only in answer to a local user gesture")
+	}
 	if !h.p.gitReadRate.take() {
 		return nil, fmt.Errorf("the plugin called git reads more than %d times a minute", gitReadsPerMin)
 	}
@@ -596,7 +599,18 @@ func (h *host) GitDraftText(ctx context.Context, req *hostapi.GitServiceDraftTex
 	}
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	res, err := drafter.DraftText(callCtx, t, kind, strings.TrimSpace(req.GetBase()))
+	paths := make([]string, 0, len(req.GetPaths()))
+	for _, p := range req.GetPaths() {
+		if p = strings.TrimSpace(p); p != "" {
+			paths = append(paths, p)
+		}
+	}
+	res, err := drafter.DraftText(callCtx, t, GitDraftRequest{
+		Kind:  kind,
+		Base:  strings.TrimSpace(req.GetBase()),
+		Paths: paths,
+		Amend: req.GetAmend(),
+	})
 	if err != nil {
 		return &hostapi.GitServiceDraftTextResponse{
 			Available: true,
@@ -610,11 +624,12 @@ func (h *host) GitDraftText(ctx context.Context, req *hostapi.GitServiceDraftTex
 		}, nil
 	}
 	return &hostapi.GitServiceDraftTextResponse{
-		Title:     res.Title,
-		Body:      res.Body,
-		Model:     res.Model,
-		Available: res.Available,
-		Error:     res.Error,
+		Title:        res.Title,
+		Body:         res.Body,
+		Model:        res.Model,
+		Available:    res.Available,
+		Error:        res.Error,
+		ResolvedBase: res.ResolvedBase,
 	}, nil
 }
 

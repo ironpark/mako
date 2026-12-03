@@ -19,19 +19,19 @@ import (
 type fakeDraftGitHost struct {
 	*fakeGitScenarioHost
 	mu      sync.Mutex
-	draftFn func(ctx context.Context, t plugin.GitTarget, kind, base string) (*plugin.GitDraftResult, error)
-	calls   []string
+	draftFn func(ctx context.Context, t plugin.GitTarget, req plugin.GitDraftRequest) (*plugin.GitDraftResult, error)
+	calls   []plugin.GitDraftRequest
 }
 
 var _ plugin.GitDrafter = (*fakeDraftGitHost)(nil)
 
-func (g *fakeDraftGitHost) DraftText(ctx context.Context, t plugin.GitTarget, kind, base string) (*plugin.GitDraftResult, error) {
+func (g *fakeDraftGitHost) DraftText(ctx context.Context, t plugin.GitTarget, req plugin.GitDraftRequest) (*plugin.GitDraftResult, error) {
 	g.mu.Lock()
-	g.calls = append(g.calls, kind+":"+base)
+	g.calls = append(g.calls, req)
 	fn := g.draftFn
 	g.mu.Unlock()
 	if fn != nil {
-		return fn(ctx, t, kind, base)
+		return fn(ctx, t, req)
 	}
 	return &plugin.GitDraftResult{Available: false, Error: "not configured"}, nil
 }
@@ -55,8 +55,8 @@ func TestMakoGitDraftCommitAndPRWithNonOverwriteGuard(t *testing.T) {
 				Commits:     []*protocol.GitCommit{{Hash: "abc1234", Author: "Ada", Subject: "feat: initial"}},
 			},
 		},
-		draftFn: func(_ context.Context, _ plugin.GitTarget, kind, base string) (*plugin.GitDraftResult, error) {
-			if kind == "commit" {
+		draftFn: func(_ context.Context, _ plugin.GitTarget, req plugin.GitDraftRequest) (*plugin.GitDraftResult, error) {
+			if req.Kind == "commit" {
 				return &plugin.GitDraftResult{
 					Title:     "feat: add draft generation",
 					Body:      "- Wire commit message drafting",
@@ -65,10 +65,11 @@ func TestMakoGitDraftCommitAndPRWithNonOverwriteGuard(t *testing.T) {
 				}, nil
 			}
 			return &plugin.GitDraftResult{
-				Title:     "feat: lightweight text model",
-				Body:      "## Summary\n- Adds PR description drafting",
-				Model:     "gpt-5-nano",
-				Available: true,
+				Title:        "feat: lightweight text model",
+				Body:         "## Summary\n- Adds PR description drafting",
+				Model:        "gpt-5-nano",
+				Available:    true,
+				ResolvedBase: "main",
 			}, nil
 		},
 	}
@@ -160,13 +161,30 @@ func TestMakoGitDraftCommitAndPRWithNonOverwriteGuard(t *testing.T) {
 	prBodyID := findByKeySuffix(tree, "pr-body").GetId()
 	prBaseID := findByKeySuffix(tree, "pr-base").GetId()
 
-	r.sendEvent(scope, prGen.GetId(), protocol.UiTap, "", map[string]string{prTitleID: "", prBodyID: "", prBaseID: "main"})
-	w.until("pr-title and pr-body filled", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+	r.sendEvent(scope, prGen.GetId(), protocol.UiTap, "", map[string]string{prTitleID: "", prBodyID: "", prBaseID: ""})
+	w.until("pr-title, pr-body, and resolved pr-base filled", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
 		title := findByKeySuffix(n, "pr-title")
 		body := findByKeySuffix(n, "pr-body")
+		base := findByKeySuffix(n, "pr-base")
 		return title != nil && title.GetValue() == "feat: lightweight text model" &&
-			body != nil && strings.Contains(body.GetValue(), "Adds PR description drafting")
+			body != nil && strings.Contains(body.GetValue(), "Adds PR description drafting") &&
+			base != nil && base.GetValue() == "main"
 	})
+
+	// Verify commit draft request forwarded selected paths.
+	fg.mu.Lock()
+	var commitCall *plugin.GitDraftRequest
+	for i := range fg.calls {
+		if fg.calls[i].Kind == "commit" {
+			c := fg.calls[i]
+			commitCall = &c
+			break
+		}
+	}
+	fg.mu.Unlock()
+	if commitCall == nil || len(commitCall.Paths) != 1 || commitCall.Paths[0] != "main.go" || commitCall.Amend {
+		t.Fatalf("unexpected commit draft call: %+v", commitCall)
+	}
 
 	r.sendEvent(scope, prGen.GetId(), protocol.UiTap, "", map[string]string{prTitleID: "User PR title", prBodyID: "User body", prBaseID: "main"})
 	tree = w.until("pr inline replace confirmation", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {

@@ -237,6 +237,11 @@ message GitServiceDraftTextRequest {
   // base is the target base branch when kind is "pr"; empty lets the daemon
   // resolve the worktree base or repository default branch.
   string base = 3;
+  // paths selects the exact files a commit draft represents; empty drafts the
+  // default pending changes (or HEAD alone when amend is true).
+  repeated string paths = 4;
+  // amend says a commit draft is amending HEAD rather than creating a new commit.
+  bool amend = 5;
 }
 
 // GitServiceDraftTextResponse returns the drafted text or unavailability reason.
@@ -246,6 +251,8 @@ message GitServiceDraftTextResponse {
   string model = 3;
   bool available = 4;
   string error = 5;
+  // resolved_base is the exact base branch name diffed for a "pr" draft.
+  string resolved_base = 6;
 }
 
 // ForgeService reads pull request, review, and CI status/logs for a repository.

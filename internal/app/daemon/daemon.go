@@ -147,6 +147,7 @@ type Daemon struct {
 	pluginsDir       string          // the folder they are read from
 	store            *store.Store    // the registries the plugins are installed from; see pluginstore.go
 	decisionsMu      sync.Mutex
+	textModelSetMu   sync.Mutex              // serializes SetTextModel vault + config transitions
 	vault            *providervault.Vault    // shared provider API key vault; see decisions.go
 	decisions        *decision.Store         // decision models; see decisions.go
 	textGen          *textgen.Client         // lightweight text-generation client; see textmodel.go

@@ -87,8 +87,8 @@ const val KIND_SECRET = "secret"
 /** Whether the session's approval asks for a secret, typed into its card. */
 fun SessionInfo.wantsSecret(): Boolean = hasApproval() && approval.kind == KIND_SECRET
 
-/** What a session is called: its name, else its title, else its agent. */
-fun SessionInfo.label(): String = name.ifEmpty { title.ifEmpty { agent } }.trimStart('✳', '◐', '◑', '◒', '◓', ' ')
+/** What a session is called: its name, else its auto title, else its title, else its agent. */
+fun SessionInfo.label(): String = name.ifEmpty { autoTitle.ifEmpty { title.ifEmpty { agent } } }.trimStart('✳', '◐', '◑', '◒', '◓', ' ')
 
 /** Whether the session's agent waits for the user, one way or another. */
 fun SessionInfo.needsYou(): Boolean = (hasAuthError() && !ended()) || hasApproval() || status == "waiting"

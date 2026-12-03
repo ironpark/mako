@@ -67,30 +67,33 @@ func NormalizeNamedProvider(name string) string {
 	return ""
 }
 
-// CustomSlot derives the origin-bound vault slot name ("text_model:<host:port>")
-// for an OpenAI-compatible base URL. The URL must use http or https, have a
-// non-empty host, and carry no embedded userinfo.
-func CustomSlot(baseURL string) (string, error) {
+// CanonicalOrigin validates a custom base URL (http or https, non-empty host,
+// no userinfo, no query, no fragment) and returns its canonical lowercase
+// scheme, host, and explicit port.
+func CanonicalOrigin(baseURL string) (scheme, host, port string, err error) {
 	raw := strings.TrimSpace(baseURL)
 	if raw == "" {
-		return "", errors.New("base URL is required")
+		return "", "", "", errors.New("base URL is required")
 	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		return "", fmt.Errorf("invalid base URL: %w", err)
+	u, parseErr := url.Parse(raw)
+	if parseErr != nil {
+		return "", "", "", errors.New("invalid base URL")
 	}
-	scheme := strings.ToLower(u.Scheme)
+	scheme = strings.ToLower(u.Scheme)
 	if scheme != "http" && scheme != "https" {
-		return "", fmt.Errorf("base URL scheme %q must be http or https", u.Scheme)
+		return "", "", "", fmt.Errorf("base URL scheme %q must be http or https", u.Scheme)
 	}
 	if u.User != nil {
-		return "", errors.New("base URL must not contain userinfo")
+		return "", "", "", errors.New("base URL must not contain userinfo")
 	}
-	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return "", "", "", errors.New("base URL must not contain query or fragment components")
+	}
+	host = strings.ToLower(strings.TrimSpace(u.Hostname()))
 	if host == "" {
-		return "", errors.New("base URL must include a host")
+		return "", "", "", errors.New("base URL must include a host")
 	}
-	port := u.Port()
+	port = u.Port()
 	if port == "" {
 		if scheme == "https" {
 			port = "443"
@@ -98,24 +101,44 @@ func CustomSlot(baseURL string) (string, error) {
 			port = "80"
 		}
 	}
-	return customSlotPrefix + net.JoinHostPort(host, port), nil
+	return scheme, host, port, nil
 }
 
-// IsCustomSlot reports whether slot is a valid origin-bound custom text model slot.
+// CustomSlot derives the scheme- and origin-bound vault slot name
+// ("text_model:<scheme>://<host:port>") for an OpenAI-compatible base URL.
+func CustomSlot(baseURL string) (string, error) {
+	scheme, host, port, err := CanonicalOrigin(baseURL)
+	if err != nil {
+		return "", err
+	}
+	return customSlotPrefix + scheme + "://" + net.JoinHostPort(host, port), nil
+}
+
+// IsCustomSlot reports whether slot is a valid scheme- and origin-bound custom
+// text model slot ("text_model:<http|https>://<host:port>").
 func IsCustomSlot(slot string) bool {
 	rest, ok := strings.CutPrefix(slot, customSlotPrefix)
 	if !ok || rest == "" {
 		return false
 	}
-	if strings.ContainsAny(rest, " \t\r\n") {
+	if strings.ContainsAny(rest, " \t\r\n?#") {
 		return false
 	}
-	host, port, err := net.SplitHostPort(rest)
+	scheme, hp, ok := strings.Cut(rest, "://")
+	if !ok {
+		return false
+	}
+	scheme = strings.ToLower(scheme)
+	if scheme != "http" && scheme != "https" {
+		return false
+	}
+	host, port, err := net.SplitHostPort(hp)
 	return err == nil && host != "" && port != ""
 }
 
-// NormalizeSlot normalizes either a named provider slot or an origin-bound
-// custom text_model:<host:port> slot, returning "" when unrecognized or invalid.
+// NormalizeSlot normalizes either a named provider slot or a scheme- and
+// origin-bound custom text_model:<scheme>://<host:port> slot, returning ""
+// when unrecognized or invalid.
 func NormalizeSlot(slot string) string {
 	s := strings.TrimSpace(slot)
 	if s == "" {
@@ -126,11 +149,12 @@ func NormalizeSlot(slot string) string {
 	}
 	if IsCustomSlot(s) {
 		rest := strings.TrimPrefix(s, customSlotPrefix)
-		host, port, err := net.SplitHostPort(rest)
+		scheme, hp, _ := strings.Cut(rest, "://")
+		host, port, err := net.SplitHostPort(hp)
 		if err != nil {
 			return ""
 		}
-		return customSlotPrefix + net.JoinHostPort(strings.ToLower(host), port)
+		return customSlotPrefix + strings.ToLower(scheme) + "://" + net.JoinHostPort(strings.ToLower(host), port)
 	}
 	return ""
 }

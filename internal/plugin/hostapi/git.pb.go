@@ -1282,7 +1282,12 @@ type GitServiceDraftTextRequest struct {
 	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
 	// base is the target base branch when kind is "pr"; empty lets the daemon
 	// resolve the worktree base or repository default branch.
-	Base          string `protobuf:"bytes,3,opt,name=base,proto3" json:"base,omitempty"`
+	Base string `protobuf:"bytes,3,opt,name=base,proto3" json:"base,omitempty"`
+	// paths selects the exact files a commit draft represents; empty drafts the
+	// default pending changes (or HEAD alone when amend is true).
+	Paths []string `protobuf:"bytes,4,rep,name=paths,proto3" json:"paths,omitempty"`
+	// amend says a commit draft is amending HEAD rather than creating a new commit.
+	Amend         bool `protobuf:"varint,5,opt,name=amend,proto3" json:"amend,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1338,14 +1343,30 @@ func (x *GitServiceDraftTextRequest) GetBase() string {
 	return ""
 }
 
+func (x *GitServiceDraftTextRequest) GetPaths() []string {
+	if x != nil {
+		return x.Paths
+	}
+	return nil
+}
+
+func (x *GitServiceDraftTextRequest) GetAmend() bool {
+	if x != nil {
+		return x.Amend
+	}
+	return false
+}
+
 // GitServiceDraftTextResponse returns the drafted text or unavailability reason.
 type GitServiceDraftTextResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Title         string                 `protobuf:"bytes,1,opt,name=title,proto3" json:"title,omitempty"`
-	Body          string                 `protobuf:"bytes,2,opt,name=body,proto3" json:"body,omitempty"`
-	Model         string                 `protobuf:"bytes,3,opt,name=model,proto3" json:"model,omitempty"`
-	Available     bool                   `protobuf:"varint,4,opt,name=available,proto3" json:"available,omitempty"`
-	Error         string                 `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Title     string                 `protobuf:"bytes,1,opt,name=title,proto3" json:"title,omitempty"`
+	Body      string                 `protobuf:"bytes,2,opt,name=body,proto3" json:"body,omitempty"`
+	Model     string                 `protobuf:"bytes,3,opt,name=model,proto3" json:"model,omitempty"`
+	Available bool                   `protobuf:"varint,4,opt,name=available,proto3" json:"available,omitempty"`
+	Error     string                 `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
+	// resolved_base is the exact base branch name diffed for a "pr" draft.
+	ResolvedBase  string `protobuf:"bytes,6,opt,name=resolved_base,json=resolvedBase,proto3" json:"resolved_base,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1411,6 +1432,13 @@ func (x *GitServiceDraftTextResponse) GetAvailable() bool {
 func (x *GitServiceDraftTextResponse) GetError() string {
 	if x != nil {
 		return x.Error
+	}
+	return ""
+}
+
+func (x *GitServiceDraftTextResponse) GetResolvedBase() string {
+	if x != nil {
+		return x.ResolvedBase
 	}
 	return ""
 }
@@ -3443,17 +3471,20 @@ const file_mako_plugin_v1_git_proto_rawDesc = "" +
 	"\bworktree\x18\f \x01(\bR\bworktree\x12\x1a\n" +
 	"\bbranches\x18\r \x03(\tR\bbranches\")\n" +
 	"\x15GitServiceRunResponse\x12\x10\n" +
-	"\x03job\x18\x01 \x01(\tR\x03job\"w\n" +
+	"\x03job\x18\x01 \x01(\tR\x03job\"\xa3\x01\n" +
 	"\x1aGitServiceDraftTextRequest\x121\n" +
 	"\x06target\x18\x01 \x01(\v2\x19.mako.plugin.v1.GitTargetR\x06target\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x12\n" +
-	"\x04base\x18\x03 \x01(\tR\x04base\"\x91\x01\n" +
+	"\x04base\x18\x03 \x01(\tR\x04base\x12\x14\n" +
+	"\x05paths\x18\x04 \x03(\tR\x05paths\x12\x14\n" +
+	"\x05amend\x18\x05 \x01(\bR\x05amend\"\xb6\x01\n" +
 	"\x1bGitServiceDraftTextResponse\x12\x14\n" +
 	"\x05title\x18\x01 \x01(\tR\x05title\x12\x12\n" +
 	"\x04body\x18\x02 \x01(\tR\x04body\x12\x14\n" +
 	"\x05model\x18\x03 \x01(\tR\x05model\x12\x1c\n" +
 	"\tavailable\x18\x04 \x01(\bR\tavailable\x12\x14\n" +
-	"\x05error\x18\x05 \x01(\tR\x05error\"l\n" +
+	"\x05error\x18\x05 \x01(\tR\x05error\x12#\n" +
+	"\rresolved_base\x18\x06 \x01(\tR\fresolvedBase\"l\n" +
 	"\x1fForgeServiceBranchStatusRequest\x121\n" +
 	"\x06target\x18\x01 \x01(\v2\x19.mako.plugin.v1.GitTargetR\x06target\x12\x16\n" +
 	"\x06branch\x18\x02 \x01(\tR\x06branch\"\xec\x03\n" +

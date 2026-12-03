@@ -1420,6 +1420,13 @@ export interface GitServiceDraftTextRequest {
    * resolve the worktree base or repository default branch.
    */
   base?: string;
+  /**
+   * paths selects the exact files a commit draft represents; empty drafts the
+   * default pending changes (or HEAD alone when amend is true).
+   */
+  paths?: string[];
+  /** amend says a commit draft is amending HEAD rather than creating a new commit. */
+  amend?: boolean;
 }
 
 /** GitServiceDraftTextResponse returns the drafted text or unavailability reason. */
@@ -1429,6 +1436,8 @@ export interface GitServiceDraftTextResponse {
   model?: string;
   available?: boolean;
   error?: string;
+  /** resolved_base is the exact base branch name diffed for a "pr" draft. */
+  resolvedBase?: string;
 }
 
 /** ForgeServiceBranchStatusRequest asks for the forge status of a branch. */

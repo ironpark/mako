@@ -383,6 +383,7 @@ export function createActions(mako: Mako) {
           s.skip[p] = true;
         }
       }
+      s.commitMsgGen = (s.commitMsgGen || 0) + 1;
     },
 
     async openFile(s: PanelState, key?: string): Promise<void> {
@@ -434,6 +435,7 @@ export function createActions(mako: Mako) {
 
     toggleAmend(s: PanelState, val?: unknown): void {
       s.amend = isTruthyCheck(val);
+      s.commitMsgGen = (s.commitMsgGen || 0) + 1;
     },
 
     async generateCommitMessage(s: PanelState, mode?: unknown): Promise<void> {
@@ -445,7 +447,9 @@ export function createActions(mako: Mako) {
         setNote(s, t("Resolve conflicts before committing."), true);
         return;
       }
-      if (pickedCount(files, s.skip) === 0) {
+      const amend = Boolean(s.amend);
+      const count = pickedCount(files, s.skip);
+      if (!amend && count === 0) {
         setNote(s, t("No changes to describe."), true);
         return;
       }
@@ -467,27 +471,42 @@ export function createActions(mako: Mako) {
 
       const gen = (s.commitMsgGen || 0) + 1;
       s.commitMsgGen = gen;
+      const reqId = (s.commitDraftReqId || 0) + 1;
+      s.commitDraftReqId = reqId;
       const snapRoot = s.root;
       const snapScope = s.scopeKey;
+      const snapMsg = liveMsg;
+      const paths = commitPaths(files, s.skip);
+      const draftReq: GitServiceDraftTextRequest = { kind: "commit", amend };
+      if (paths !== undefined) {
+        draftReq.paths = paths;
+      }
       s.draftingCommit = true;
       clearNote(s);
 
       let res: GitServiceDraftTextResponse;
       try {
-        res = await callGitDraftText(ctx, mako, { kind: "commit" });
+        res = await callGitDraftText(ctx, mako, draftReq);
       } catch (err) {
         if (s.commitMsgGen === gen && s.root === snapRoot && s.scopeKey === snapScope) {
-          s.draftingCommit = false;
           setNote(s, err && typeof err === "object" && "message" in err ? String((err as { message?: unknown }).message) : String(err), true);
         }
         return;
+      } finally {
+        if (s.commitDraftReqId === reqId) {
+          s.draftingCommit = false;
+        }
       }
 
-      // Drop stale response if user edited the box or switched repository while generating.
+      // Drop stale response if user edited the box, changed selection/amend, or switched repo while generating.
       if (s.commitMsgGen !== gen || s.root !== snapRoot || s.scopeKey !== snapScope) {
         return;
       }
-      s.draftingCommit = false;
+      const latestVals = mako.blocks.values("panel") || {};
+      const latestLive = latestVals["commit-msg"] !== undefined ? String(latestVals["commit-msg"]) : s.message;
+      if (latestLive !== snapMsg) {
+        return;
+      }
       if (!res || !res.available || res.error) {
         setNote(s, (res && res.error) || t("Could not generate commit message."), true);
         return;
