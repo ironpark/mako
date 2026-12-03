@@ -56,7 +56,7 @@ fmt:
 vet:
 	go vet ./...
 	go vet -tags e2e ./internal/e2e
-	go test -tags e2e -run=^$ ./internal/e2e
+	go test -tags e2e -c -o $(if $(filter Windows_NT,$(OS)),NUL,/dev/null) ./internal/e2e
 
 # proto lints the protocol's schema and generates its messages into
 # internal/protocol, and the Android app's; the generated code is
