@@ -48,7 +48,7 @@ func TestSideQuestionPreservesDraftAndHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { close(link.in); conn.close() }()
+	defer func() { close(link.in); conn.Close() }()
 
 	m.conns["s1"] = conn
 	m.Attached.Set([]string{"s1"})

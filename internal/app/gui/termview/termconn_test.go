@@ -1,4 +1,4 @@
-package gui
+package termview
 
 import (
 	"strings"
@@ -13,7 +13,7 @@ import (
 func TestOutputRepaintsTheTerminalWhereItWasPainted(t *testing.T) {
 	var wakes atomic.Int32
 	var asked []ggui.Rect
-	conn := &termConn{wake: func() { wakes.Add(1) }}
+	conn := &Conn{wake: func() { wakes.Add(1) }}
 	repaint := func(r ggui.Rect) { asked = append(asked, r) }
 	conn.repaint.Store(&repaint)
 
@@ -43,7 +43,7 @@ func TestOutputRepaintsTheTerminalWhereItWasPainted(t *testing.T) {
 // holding back every later one.
 func TestAPaintThatDoesNotComeIsAskedOfTheWindow(t *testing.T) {
 	var wakes atomic.Int32
-	conn := &termConn{wake: func() { wakes.Add(1) }}
+	conn := &Conn{wake: func() { wakes.Add(1) }}
 	repaint := func(ggui.Rect) {} // painted nowhere
 	conn.repaint.Store(&repaint)
 	conn.painted(ggui.Rct(ggui.Pt(0, 0), ggui.Sz(100, 100)), true)
@@ -70,18 +70,18 @@ func TestAPaintThatDoesNotComeIsAskedOfTheWindow(t *testing.T) {
 // the first, so a paint shows it whole; what follows is fed once painted.
 func TestAScreenFinishedIsPaintedBeforeTheNextBegins(t *testing.T) {
 	link := newFakeLink()
-	conn, err := newTermConn("s1", link, 20, 4, func() {})
+	conn, err := New("s1", link, 20, 4, func() {})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.close()
+	defer conn.Close()
 	defer close(link.in)
 	link.output(t, "\x1b[?2026h\x1b[Hfirst\x1b[?2026l\x1b[?2026h\x1b[Hsecond")
 	waitFor(t, func() bool { conn.mu.Lock(); defer conn.mu.Unlock(); return len(conn.next) > 0 })
 	if got := screenText(conn); !strings.HasPrefix(got, "first") {
 		t.Fatalf("the screen to paint is %q, want the finished one", got)
 	}
-	if _, err := conn.frame(); err != nil {
+	if _, err := conn.Frame(); err != nil {
 		t.Fatal(err)
 	}
 	if got := screenText(conn); !strings.HasPrefix(got, "second") {
@@ -92,11 +92,11 @@ func TestAScreenFinishedIsPaintedBeforeTheNextBegins(t *testing.T) {
 // A piece that ends a screen it begins is fed whole: nothing waits.
 func TestAScreenEndedInItsPieceIsNotHeldBack(t *testing.T) {
 	link := newFakeLink()
-	conn, err := newTermConn("s1", link, 20, 4, func() {})
+	conn, err := New("s1", link, 20, 4, func() {})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.close()
+	defer conn.Close()
 	defer close(link.in)
 	link.output(t, "\x1b[?2026h\x1b[Hfirst\x1b[?2026l\x1b[?2026h\x1b[Hsecond\x1b[?2026l")
 	waitFor(t, func() bool { return strings.HasPrefix(screenText(conn), "second") })
@@ -114,11 +114,11 @@ func TestOutputRepaintsTheRowsItChanged(t *testing.T) {
 	link := newFakeLink()
 	var mu sync.Mutex
 	var asked []ggui.Rect
-	conn, err := newTermConn("s1", link, 20, 10, func() {})
+	conn, err := New("s1", link, 20, 10, func() {})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.close()
+	defer conn.Close()
 	defer close(link.in)
 	repaint := func(r ggui.Rect) { mu.Lock(); asked = append(asked, r); mu.Unlock() }
 	conn.repaint.Store(&repaint)
@@ -135,7 +135,7 @@ func TestOutputRepaintsTheRowsItChanged(t *testing.T) {
 	}
 	paint := func() {
 		t.Helper()
-		if _, err := conn.frame(); err != nil {
+		if _, err := conn.Frame(); err != nil {
 			t.Fatal(err)
 		}
 	}

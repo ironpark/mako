@@ -1,4 +1,4 @@
-package gui
+package termview
 
 import (
 	"fmt"
@@ -8,10 +8,10 @@ import (
 )
 
 // A terminal whose output stood still compresses its scrollback, and
-// ReadTerminalMemory counts it; a closed one is no longer counted.
+// ReadMemory counts it; a closed one is no longer counted.
 func TestATerminalCompressesItsScrollbackOnceQuiet(t *testing.T) {
 	link := newFakeLink()
-	conn, err := newTermConn("s", link, 120, 40, func() {})
+	conn, err := New("s", link, 120, 40, func() {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,7 +23,7 @@ func TestATerminalCompressesItsScrollbackOnceQuiet(t *testing.T) {
 	conn.feedLocked([]byte(b.String()))
 	conn.mu.Unlock()
 	deadline := time.Now().Add(5 * time.Second)
-	var m TerminalMemory
+	var m Memory
 	for time.Now().Before(deadline) {
 		if m = terminalMemoryOf(conn); m.Compressed > 0 {
 			break
@@ -40,17 +40,17 @@ func TestATerminalCompressesItsScrollbackOnceQuiet(t *testing.T) {
 		t.Fatalf("not compressed: %+v", m)
 	}
 	t.Logf("%+v", m)
-	conn.close()
+	conn.Close()
 	if terminalMemoryOf(conn).Terminals != 0 {
 		t.Fatal("a closed terminal is counted")
 	}
 }
 
-// terminalMemoryOf is ReadTerminalMemory of conn alone, as other tests'
+// terminalMemoryOf is ReadMemory of conn alone, as other tests'
 // terminals may be live.
-func terminalMemoryOf(conn *termConn) TerminalMemory {
-	var out TerminalMemory
-	for _, m := range readTerminalMemory(func(t *termConn) bool { return t == conn }) {
+func terminalMemoryOf(conn *Conn) Memory {
+	var out Memory
+	for _, m := range readTerminalMemory(func(t *Conn) bool { return t == conn }) {
 		out.Terminals += m.Terminals
 		out.Virtual += m.Virtual
 		out.Resident += m.Resident

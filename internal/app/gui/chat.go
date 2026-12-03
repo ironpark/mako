@@ -406,7 +406,7 @@ func sessionView(m *model, id string, group int) ggui.Widget {
 			OnPasteImage(func(png []byte, typed func([]string)) { m.pasteImage(id, png, typed) }).
 			OnRiskyPaste(m.confirmPaste).
 			OnLink(func(target, cwd string) { m.followLink(id, target, cwd) })
-		body := widget.DropZone(term, func(d widget.Dropped[pathDrag]) { term.setDropOver(false); term.typePaths([]string{d.Value.Path}) }).OnHover(term.setDropOver)
+		body := widget.DropZone(term, func(d widget.Dropped[pathDrag]) { term.SetDropOver(false); term.TypePaths([]string{d.Value.Path}) }).OnHover(term.SetDropOver)
 		return widget.Column(exitedBar(m, id), authErrorBar(m, id), approvalBar(m, id), widget.Expanded(widget.Stack(body, usageOverlay(m, id, nil, viewChip(m, id, group)), findBar(m, id, terminalFinder(m.conns[id]))).Expand())).Stretch()
 	})
 }

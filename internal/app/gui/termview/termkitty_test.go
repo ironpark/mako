@@ -1,4 +1,4 @@
-package gui
+package termview
 
 import (
 	"encoding/base64"
@@ -14,7 +14,7 @@ import (
 
 // withKeyFlags has the program push Kitty keyboard flags, and waits until
 // the terminal here has read them.
-func withKeyFlags(t *testing.T, link *fakeLink, conn *termConn, flags kitty.KeyFlags) {
+func withKeyFlags(t *testing.T, link *fakeLink, conn *Conn, flags kitty.KeyFlags) {
 	t.Helper()
 	link.output(t, flags.Restore())
 	waitFor(t, func() bool { return conn.keyFlags()&flags == flags })
@@ -87,7 +87,7 @@ func TestImagesTheProgramPlacesAreDrawn(t *testing.T) {
 	var f frameSnapshot
 	waitFor(t, func() bool {
 		var err error
-		f, err = conn.frame()
+		f, err = conn.Frame()
 		return err == nil && len(f.images) == 1
 	})
 	img := f.images[0]
@@ -104,7 +104,7 @@ func TestImagesTheProgramPlacesAreDrawn(t *testing.T) {
 
 	link.output(t, "\x1b_Ga=d,d=I,i=7\x1b\\")
 	waitFor(t, func() bool {
-		f, err := conn.frame()
+		f, err := conn.Frame()
 		return err == nil && len(f.images) == 0
 	})
 	conn.mu.Lock()

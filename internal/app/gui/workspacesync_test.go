@@ -727,13 +727,11 @@ func TestTabsLeavingHiddenLayoutsOnActiveOnlySync(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { conn.close(); close(link.in) })
+		t.Cleanup(func() { conn.Close(); close(link.in) })
 		conns[id], wa.conns[id] = conn, conn
 	}
 	closed := func(id string) bool {
-		conns[id].mu.Lock()
-		defer conns[id].mu.Unlock()
-		return conns[id].closed
+		return conns[id].Closed()
 	}
 
 	db.pull(da)

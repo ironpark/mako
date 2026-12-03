@@ -1,9 +1,12 @@
-package gui
+// Package termview implements the ghostty-backed terminal widget and stream connection.
+package termview
 
 import (
+	"fmt"
 	"image/color"
 	"math"
 	"runtime"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -18,7 +21,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/skin"
 )
 
-// terminalView draws a termConn's screen and sends it keyboard, mouse and
+// View draws a Conn's screen and sends it keyboard, mouse and
 // wheel input. It claims Tab and the Ctrl and Alt chords for the program, so
 // a shell completes and Ctrl+C interrupts; ⌘ chords stay with the app.
 //
@@ -28,9 +31,58 @@ import (
 // commits each jamo and rewrites the syllable before the caret as the next
 // joins it, so the last Hangul syllable committed is held, shown as it is
 // composed, until the next key shows it is done; see overHeldSyllable.
-type terminalView struct {
-	conn      *termConn
-	prefs     func() prefs
+// Style configures terminal font, cursor, scrollback, and status formatting.
+type Style struct {
+	FontSize     float64
+	LineHeight   float64
+	CursorStyle  string
+	CursorBlink  bool
+	CopyOnSelect bool
+	Scrollback   int
+	FormatExit   func(code int) string
+	FormatErr    func(err error) string
+}
+
+func defaultStyle() Style {
+	return Style{
+		FontSize:    13,
+		LineHeight:  1.4,
+		CursorStyle: "block",
+		CursorBlink: true,
+		Scrollback:  10000,
+	}
+}
+
+func fillGround(dst *ggui.Canvas, r ggui.Rect, c color.Color) {
+	if c == nil {
+		return
+	}
+	if _, _, _, a := c.RGBA(); a > 0 {
+		dst.FillRect(r, c)
+	}
+}
+
+func shellQuote(s string) string {
+	if s != "" && strings.IndexFunc(s, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-+=:,@%~", r) || r > 0x7f)
+	}) < 0 {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func shellPaths(paths []string) string {
+	var b strings.Builder
+	for _, p := range paths {
+		b.WriteString(shellQuote(p))
+		b.WriteByte(' ')
+	}
+	return b.String()
+}
+
+type View struct {
+	conn      *Conn
+	Style     func() Style
 	autoFocus bool // take the keyboard on first paint, as a new tab does
 	// onDrop hands over files dropped from the desktop, by their paths
 	// here, and types what it gives back; nil types the paths as they are.
@@ -110,10 +162,10 @@ const (
 	cursorRate = 530 * time.Millisecond
 )
 
-func newTerminalView(conn *termConn, prefs func() prefs, autoFocus bool) *terminalView {
+func NewView(conn *Conn, Style func() Style, autoFocus bool) *View {
 	text := ggui.State("")
-	return &terminalView{
-		conn: conn, prefs: prefs, autoFocus: autoFocus,
+	return &View{
+		conn: conn, Style: Style, autoFocus: autoFocus,
 		ime: widget.TextInput(text), imeText: text,
 		pal: skin.Dark, lastCell: [2]int{-1, -1}, probed: [2]int{-1, -1},
 	}
@@ -121,14 +173,14 @@ func newTerminalView(conn *termConn, prefs func() prefs, autoFocus bool) *termin
 
 // OnPasteImage takes a paste of a clipboard holding an image and no text:
 // fn hands the image over and calls typed with the path to type.
-func (t *terminalView) OnPasteImage(fn func(png []byte, typed func([]string))) *terminalView {
+func (t *View) OnPasteImage(fn func(png []byte, typed func([]string))) *View {
 	t.onPasteImage = fn
 	return t
 }
 
 // OnRiskyPaste asks with fn before a paste whose lines would run as
 // typed, the program not having asked for bracketed pastes.
-func (t *terminalView) OnRiskyPaste(fn func(text string, paste func())) *terminalView {
+func (t *View) OnRiskyPaste(fn func(text string, paste func())) *View {
 	t.onRiskyPaste = fn
 	return t
 }
@@ -136,18 +188,18 @@ func (t *terminalView) OnRiskyPaste(fn func(text string, paste func())) *termina
 // OnDrop hands over the files dropped on the terminal from the desktop
 // before their paths are typed, as to a session that cannot read them
 // where they are.
-func (t *terminalView) OnDrop(fn func(paths []string, typed func([]string))) *terminalView {
+func (t *View) OnDrop(fn func(paths []string, typed func([]string))) *View {
 	t.onDrop = fn
 	return t
 }
 
 // OnLink follows the links ⌘-clicked in the terminal.
-func (t *terminalView) OnLink(fn func(target, cwd string)) *terminalView {
+func (t *View) OnLink(fn func(target, cwd string)) *View {
 	t.onLink = fn
 	return t
 }
 
-func (t *terminalView) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+func (t *View) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if p, ok := uitheme.Of(env).Get(skin.Key); ok {
 		t.pal = p
 	}
@@ -158,8 +210,8 @@ func (t *terminalView) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	return c.Max()
 }
 
-func (t *terminalView) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	p := t.prefs()
+func (t *View) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	p := t.Style()
 	t.conn.configure(termOptionsFor(p, t.pal))
 	t.rect = r
 	at, placed := dst.WindowRect(r)
@@ -201,7 +253,7 @@ func (t *terminalView) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	f := t.shown
 	if !t.shownOK || dst.Image == nil || dst.Shows(r) {
 		var err error
-		f, err = t.conn.frame()
+		f, err = t.conn.Frame()
 		if err != nil && f.cols == 0 {
 			t.shown, t.shownOK = frameSnapshot{}, false
 			return
@@ -247,7 +299,7 @@ func (t *terminalView) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 // paintCursor draws the cursor in the shape the program asked for, lit or
 // dark in its blink. Unfocused, it is an outline that does not blink.
-func (t *terminalView) paintCursor(dst *ggui.Canvas, g grid, f frameSnapshot, p prefs) {
+func (t *View) paintCursor(dst *ggui.Canvas, g grid, f frameSnapshot, p Style) {
 	c := f.cursor
 	if !c.Visible || !c.ViewportHasValue || int(c.X) >= f.cols || int(c.Y) >= f.rows {
 		return
@@ -294,10 +346,21 @@ func (t *terminalView) paintCursor(dst *ggui.Canvas, g grid, f frameSnapshot, p 
 }
 
 // paintBanner states why the screen has stopped changing.
-func (t *terminalView) paintBanner(dst *ggui.Canvas, r ggui.Rect, f frameSnapshot) {
-	msg := Tf("Process exited with code %d", f.exitCode)
+func (t *View) paintBanner(dst *ggui.Canvas, r ggui.Rect, f frameSnapshot) {
+	p := t.Style()
+	var msg string
 	if !f.exited && f.err != nil {
-		msg = Tf("Disconnected: %v", f.err)
+		if p.FormatErr != nil {
+			msg = p.FormatErr(f.err)
+		} else {
+			msg = fmt.Sprintf("Disconnected: %v", f.err)
+		}
+	} else {
+		if p.FormatExit != nil {
+			msg = p.FormatExit(f.exitCode)
+		} else {
+			msg = fmt.Sprintf("Process exited with code %d", f.exitCode)
+		}
 	}
 	h := t.cellH + 12
 	band := ggui.Rect{Origin: ggui.Pt(r.Origin.X, r.Origin.Y+r.Size.H-h), Size: ggui.Sz(r.Size.W, h)}
@@ -309,7 +372,7 @@ func (t *terminalView) paintBanner(dst *ggui.Canvas, r ggui.Rect, f frameSnapsho
 // Keyboard --------------------------------------------------------------------
 
 // HandleKey implements ggui.KeyHandler.
-func (t *terminalView) HandleKey(ev ggui.KeyEvent) {
+func (t *View) HandleKey(ev ggui.KeyEvent) {
 	switch ev.Kind {
 	case ggui.KeyFocus, ggui.KeyBlur:
 		t.focused = ev.Kind == ggui.KeyFocus
@@ -379,7 +442,7 @@ func (t *terminalView) HandleKey(ev ggui.KeyEvent) {
 
 // HandleKeyRelease implements ggui.KeyReleaseHandler: a key sent as one is
 // reported let go of, to a program that asks.
-func (t *terminalView) HandleKeyRelease(ev ggui.KeyEvent) {
+func (t *View) HandleKeyRelease(ev ggui.KeyEvent) {
 	key, ok := t.down[ev.Key]
 	if !ok {
 		return
@@ -391,7 +454,7 @@ func (t *terminalView) HandleKeyRelease(ev ggui.KeyEvent) {
 
 // releaseAll lets go of the keys held as focus comes or goes, whose
 // releases would go elsewhere.
-func (t *terminalView) releaseAll() {
+func (t *View) releaseAll() {
 	for k, key := range t.down {
 		delete(t.down, k)
 		key.Action = input.KeyActionRelease
@@ -401,7 +464,7 @@ func (t *terminalView) releaseAll() {
 
 // sendKey sends key k, which typed text, if any: as a repeat while it is
 // held, as a press otherwise.
-func (t *terminalView) sendKey(k ggui.KeyboardKey, key input.KeyEvent, text string) {
+func (t *View) sendKey(k ggui.KeyboardKey, key input.KeyEvent, text string) {
 	if _, held := t.down[k]; held {
 		key.Action = input.KeyActionRepeat
 	}
@@ -425,7 +488,7 @@ type typedKey struct {
 // last keys typed the last characters, so they are matched from the end;
 // the text before them, the IME's own, goes as text. A syllable the IME
 // may still rewrite is no key's, and nor is Hangul: it is the IME's.
-func (t *terminalView) pairTyped() {
+func (t *View) pairTyped() {
 	if len(t.typed) == 0 || t.ime.EditingState().Composing {
 		return
 	}
@@ -473,7 +536,7 @@ func isHangul(r rune) bool {
 // syllable is not typed after the Enter that ended it. One the IME kept
 // composing through, or that took the composition back to nothing, as
 // Backspace does, was the IME's own and goes nowhere.
-func (t *terminalView) settleHeld() {
+func (t *View) settleHeld() {
 	defer func() { t.held = t.held[:0] }()
 	if len(t.held) == 0 || t.ime.EditingState().Composing {
 		return
@@ -490,7 +553,7 @@ func (t *terminalView) settleHeld() {
 // IME passed it on. Backspace takes the syllable back, unless the IME
 // rewrote it in the same keystroke; any other key sends the syllable
 // first, so Enter runs the line it ends.
-func (t *terminalView) overHeldSyllable(key input.KeyEvent) bool {
+func (t *View) overHeldSyllable(key input.KeyEvent) bool {
 	rw := t.rewritable()
 	if rw == "" {
 		return false
@@ -506,7 +569,7 @@ func (t *terminalView) overHeldSyllable(key input.KeyEvent) bool {
 	return true
 }
 
-func (t *terminalView) sendKeys(keys []input.KeyEvent) {
+func (t *View) sendKeys(keys []input.KeyEvent) {
 	for _, key := range keys {
 		t.conn.clearSelection()
 		t.conn.key(key, "")
@@ -519,7 +582,7 @@ func (t *terminalView) sendKeys(keys []input.KeyEvent) {
 // While the program wants keys that type text as keys, the text is kept a
 // frame for the presses that typed it, which come after the tick; what no
 // press took goes at the next tick, as text.
-func (t *terminalView) HandleTick() bool {
+func (t *View) HandleTick() bool {
 	t.typed = t.typed[:0] // presses whose text never came, as a dead key's
 	if t.pairing {
 		t.flushText(false)
@@ -543,7 +606,7 @@ const autoscrollRate = 50 * time.Millisecond
 
 // autoscroll keeps a selecting drag held past the top or bottom of the grid
 // scrolling, as it would were the pointer moving.
-func (t *terminalView) autoscroll() {
+func (t *View) autoscroll() {
 	pc := t.lastDrag
 	if !t.selecting || (pc.ypos >= 0 && pc.ypos < pc.height) {
 		return
@@ -560,7 +623,7 @@ func (t *terminalView) autoscroll() {
 // flushText sends text the editor holds once nothing is being composed,
 // but for a syllable the IME may still rewrite unless all is set, and
 // clears the editor once all of it is sent.
-func (t *terminalView) flushText(all bool) {
+func (t *View) flushText(all bool) {
 	text := ggui.Peek(t.imeText)
 	if t.ime.EditingState().Composing {
 		return
@@ -587,7 +650,7 @@ var holdsSyllables = runtime.GOOS == "darwin"
 
 // rewritable is the Hangul syllable or jamo the editor's text ends in,
 // which the Korean IME may still rewrite as the next jamo joins it, or "".
-func (t *terminalView) rewritable() string {
+func (t *View) rewritable() string {
 	if !holdsSyllables {
 		return ""
 	}
@@ -601,57 +664,57 @@ func (t *terminalView) rewritable() string {
 
 // HandleDrop implements ggui.DropHandler: files dropped on the terminal
 // are typed as their paths, quoted for a shell, as a terminal does.
-func (t *terminalView) HandleDrop(ev ggui.DropEvent) bool {
-	t.setDropOver(false)
+func (t *View) HandleDrop(ev ggui.DropEvent) bool {
+	t.SetDropOver(false)
 	paths := ev.Paths()
 	if len(paths) == 0 {
 		return false
 	}
 	if t.onDrop != nil {
-		t.onDrop(paths, t.typePaths)
+		t.onDrop(paths, t.TypePaths)
 		return true
 	}
-	t.typePaths(paths)
+	t.TypePaths(paths)
 	return true
 }
 
 // HandleDrag implements ggui.DragHandler.
-func (t *terminalView) HandleDrag(ev ggui.DragEvent) bool {
-	t.setDropOver(ev.Kind == ggui.DragOver)
+func (t *View) HandleDrag(ev ggui.DragEvent) bool {
+	t.SetDropOver(ev.Kind == ggui.DragOver)
 	return true
 }
 
-func (t *terminalView) setDropOver(over bool) {
+func (t *View) SetDropOver(over bool) {
 	if t.dropOver != over {
 		t.dropOver = over
 		t.conn.requestPaint()
 	}
 }
 
-// typePaths types paths at the prompt, after what the IME still holds.
-func (t *terminalView) typePaths(paths []string) {
+// TypePaths types paths at the prompt, after what the IME still holds.
+func (t *View) TypePaths(paths []string) {
 	t.flushText(true)
 	t.conn.clearSelection()
-	t.conn.paste(shellPaths(paths))
+	t.conn.Paste(shellPaths(paths))
 }
 
 // chord runs the terminal's own chords -- paste, copy, select all -- and
 // reports whether ev was one.
-func (t *terminalView) chord(ev ggui.KeyEvent) bool {
+func (t *View) chord(ev ggui.KeyEvent) bool {
 	switch {
 	case isPaste(ev):
 		t.conn.clearSelection()
 		clip := ggui.CurrentClipboard()
 		text := clip.Read()
 		if png, ok := platform.ReadImage(clip); text == "" && ok && t.onPasteImage != nil {
-			t.onPasteImage(png, t.typePaths)
-		} else if t.onRiskyPaste != nil && t.conn.runsLines(text) {
-			t.onRiskyPaste(text, func() { t.conn.paste(text) })
+			t.onPasteImage(png, t.TypePaths)
+		} else if t.onRiskyPaste != nil && t.conn.RunsLines(text) {
+			t.onRiskyPaste(text, func() { t.conn.Paste(text) })
 		} else {
-			t.conn.paste(text)
+			t.conn.Paste(text)
 		}
 	case isCopy(ev):
-		if text := t.conn.selection(); text != "" {
+		if text := t.conn.Selection(); text != "" {
 			ggui.CurrentClipboard().Write(text)
 		}
 	case isSelectAll(ev):
@@ -665,18 +728,18 @@ func (t *terminalView) chord(ev ggui.KeyEvent) bool {
 
 // ConsumesKey implements ggui.KeyConsumer: every bare key is the program's,
 // Escape included, so a dialog behind the terminal does not close on it.
-func (t *terminalView) ConsumesKey(ev ggui.KeyEvent) bool { return ev.Kind == ggui.KeyPress }
+func (t *View) ConsumesKey(ev ggui.KeyEvent) bool { return ev.Kind == ggui.KeyPress }
 
 // ClaimsChord implements ggui.ChordClaimer: Tab, the Ctrl and Alt chords and
 // the terminal's own chords reach it ahead of focus traversal and any
 // shortcut, so a shell completes on Tab and Ctrl+C interrupts. Copy is
 // claimed only while something is selected, so ⌘C otherwise stays the app's.
-func (t *terminalView) ClaimsChord(ev ggui.KeyEvent) bool {
+func (t *View) ClaimsChord(ev ggui.KeyEvent) bool {
 	switch {
 	case ev.Key == ggui.KeyTab, isPaste(ev), isSelectAll(ev):
 		return true
 	case isCopy(ev):
-		return t.conn.selection() != ""
+		return t.conn.Selection() != ""
 	case editKeyOf(ev, runtime.GOOS) != editNone:
 		return true
 	}
@@ -692,7 +755,7 @@ func (t *terminalView) ClaimsChord(ev ggui.KeyEvent) bool {
 // mouse gets presses, drags, motion and the wheel; Shift takes them back for
 // selection, as in every terminal. Otherwise a drag selects, two clicks a
 // word and three a line, and the wheel scrolls the scrollback.
-func (t *terminalView) HandlePointer(ev ggui.PointerEvent) bool {
+func (t *View) HandlePointer(ev ggui.PointerEvent) bool {
 	pc := t.cellAt(ev.Pos)
 	switch ev.Kind {
 	case ggui.PointerDown:
@@ -738,7 +801,7 @@ func (t *terminalView) HandlePointer(ev ggui.PointerEvent) bool {
 		}
 		if t.selecting {
 			t.selecting = false
-			if text := t.conn.selectRelease(pc); text != "" && t.prefs().CopyOnSelect {
+			if text := t.conn.selectRelease(pc); text != "" && t.Style().CopyOnSelect {
 				ggui.CurrentClipboard().Write(text)
 			}
 		}
@@ -777,7 +840,7 @@ func (t *terminalView) HandlePointer(ev ggui.PointerEvent) bool {
 
 // scrollLines is the lines a scroll event turns: a trackpad's pixels by
 // the cell's height, a wheel's notches wheelLines each.
-func (t *terminalView) scrollLines(ev ggui.PointerEvent) float64 {
+func (t *View) scrollLines(ev ggui.PointerEvent) float64 {
 	if ev.ScrollPixels && t.cellH > 0 {
 		return ev.Scroll.Y / t.cellH
 	}
@@ -794,7 +857,7 @@ const wheelGap = 150 * time.Millisecond
 
 // turnLines is the lines a scroll of dy at now turns, counted from those
 // before it.
-func (t *terminalView) turnLines(dy float64, now time.Time) int {
+func (t *View) turnLines(dy float64, now time.Time) int {
 	// The way it turns, by the last event's sign: the count left may be
 	// below zero, the line owed for a scroll's first.
 	fresh := now.Sub(t.wheelAt) > wheelGap || t.wheelDy*dy < 0
@@ -813,7 +876,7 @@ func (t *terminalView) turnLines(dy float64, now time.Time) int {
 
 // hoverLink underlines the link under the pointer while the keys that
 // follow it are held.
-func (t *terminalView) hoverLink(pc pointerCell, mods ggui.Mods) {
+func (t *View) hoverLink(pc pointerCell, mods ggui.Mods) {
 	was := t.link
 	switch {
 	case t.onLink == nil || !linkMods(mods):
@@ -833,7 +896,7 @@ func (t *terminalView) hoverLink(pc pointerCell, mods ggui.Mods) {
 
 // moved reports whether the pointer entered another cell since the last
 // report: the protocol has nothing finer.
-func (t *terminalView) moved(pc pointerCell) bool {
+func (t *View) moved(pc pointerCell) bool {
 	if pc.col == t.lastCell[0] && pc.row == t.lastCell[1] {
 		return false
 	}
@@ -841,14 +904,14 @@ func (t *terminalView) moved(pc pointerCell) bool {
 	return true
 }
 
-func (t *terminalView) reportMouse(action input.MouseAction, btn input.MouseButton, hasButton bool, pos ggui.Point, mods ggui.Mods, anyPressed bool) bool {
+func (t *View) reportMouse(action input.MouseAction, btn input.MouseButton, hasButton bool, pos ggui.Point, mods ggui.Mods, anyPressed bool) bool {
 	ev, size := t.mouseEvent(action, btn, hasButton, pos, mods)
 	return t.conn.mouse(ev, size, anyPressed)
 }
 
 // mouseEvent is a mouse event at pos, in the terms the program's modes
 // encode it in.
-func (t *terminalView) mouseEvent(action input.MouseAction, btn input.MouseButton, hasButton bool, pos ggui.Point, mods ggui.Mods) (input.MouseEvent, input.RenderSize) {
+func (t *View) mouseEvent(action input.MouseAction, btn input.MouseButton, hasButton bool, pos ggui.Point, mods ggui.Mods) (input.MouseEvent, input.RenderSize) {
 	x, cw := wholeCells(pos.X-t.origin.X, t.cellW)
 	ev := input.MouseEvent{
 		Action: action, Button: btn, HasButton: hasButton, Mods: keyMods(mods),
@@ -863,7 +926,7 @@ func (t *terminalView) mouseEvent(action input.MouseAction, btn input.MouseButto
 }
 
 // cellAt maps a window position onto the grid, clamped to it.
-func (t *terminalView) cellAt(p ggui.Point) pointerCell {
+func (t *View) cellAt(p ggui.Point) pointerCell {
 	x, y := p.X-t.origin.X, p.Y-t.origin.Y
 	col, row := 0, 0
 	if t.cellW > 0 && t.cellH > 0 {

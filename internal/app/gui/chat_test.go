@@ -13,7 +13,6 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
-	"github.com/ironpark/gostty"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -69,9 +68,7 @@ func TestChatSwitchKeepsLiveSessionAndComposer(t *testing.T) {
 	m.setComposerDraft(id, "live input")
 	m.sendComposer(id)
 	probeUntil(t, p, "live terminal output in chat mode", func() bool {
-		conn.mu.Lock()
-		defer conn.mu.Unlock()
-		text, _ := conn.vt.FormatString(gostty.FormatOptions{Format: gostty.FormatterFormatPlain})
+		text, _ := conn.PlainText()
 		return strings.Contains(text, "live input")
 	})
 	// A template's JavaScript runs off the UI goroutine, and what it makes
@@ -82,9 +79,7 @@ func TestChatSwitchKeepsLiveSessionAndComposer(t *testing.T) {
 	m.setComposerDraft(id, "//calc 7")
 	m.sendComposer(id)
 	probeUntil(t, p, "a template's script sent", func() bool {
-		conn.mu.Lock()
-		defer conn.mu.Unlock()
-		text, _ := conn.vt.FormatString(gostty.FormatOptions{Format: gostty.FormatterFormatPlain})
+		text, _ := conn.PlainText()
 		return strings.Contains(text, "21 apples")
 	})
 	if m.composerDraft(id) != "" {

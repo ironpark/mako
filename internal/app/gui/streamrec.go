@@ -161,6 +161,12 @@ func (t *streamTap) write(p []byte) {
 	t.written += int64(len(p))
 }
 
+// WriteTap records a chunk of raw terminal output when stream recording is on.
+func (t *streamTap) WriteTap(p []byte) { t.write(p) }
+
+// Close ends the currently open recording part.
+func (t *streamTap) Close() { t.close() }
+
 // close ends the part open.
 func (t *streamTap) close() {
 	if t == nil {

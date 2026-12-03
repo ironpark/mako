@@ -49,7 +49,7 @@ func TestChatQuestionInputReachesSession(t *testing.T) {
 	state := m.chatState("s")
 	state.draft.Set("keep this draft")
 	p := ggui.ProbeBuilder(func() ggui.Widget { return chatInput(m, "s", state) }, ggui.Sz(800, 450))
-	t.Cleanup(func() { p.Close(); close(link.in); conn.close() })
+	t.Cleanup(func() { p.Close(); close(link.in); conn.Close() })
 	p.Frame()
 	if _, ok := p.Find(T("Back to message")); !ok {
 		t.Fatal("question input did not open")
@@ -144,7 +144,7 @@ func TestKeyedQuestionsShowAForm(t *testing.T) {
 		}},
 	}}})
 	p := ggui.ProbeBuilder(func() ggui.Widget { return chatInput(m, "s", state) }, ggui.Sz(800, 450))
-	t.Cleanup(func() { p.Close(); close(link.in); conn.close() })
+	t.Cleanup(func() { p.Close(); close(link.in); conn.Close() })
 	p.Frame()
 	if _, ok := p.Find("Blue"); !ok {
 		t.Fatal("the form did not show")
@@ -175,7 +175,7 @@ func TestAgyMultiQuestionShowsAllSteps(t *testing.T) {
 		}},
 	}}})
 	p := ggui.ProbeBuilder(func() ggui.Widget { return chatInput(m, "s", state) }, ggui.Sz(800, 500))
-	t.Cleanup(func() { p.Close(); close(link.in); conn.close() })
+	t.Cleanup(func() { p.Close(); close(link.in); conn.Close() })
 	p.Frame()
 	if _, ok := p.Find("Blue"); !ok {
 		t.Fatal("first agy question did not show")

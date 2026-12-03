@@ -1,4 +1,4 @@
-package gui
+package termview
 
 import (
 	"bytes"
@@ -25,15 +25,21 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-// termConn is one attached session as the GUI sees it. The daemon streams
+// Conn is one attached session as the GUI sees it. The daemon streams
 // raw PTY bytes; a terminal here parses them again, so the screen is drawn
 // and input encoded locally, from the same modes the program set.
 //
 // The daemon's own terminal answers the program's queries, so replies from
 // this one are discarded rather than written back a second time.
-type termConn struct {
+// StreamTap receives raw terminal PTY bytes for developer stream recording.
+type StreamTap interface {
+	WriteTap(p []byte)
+	Close()
+}
+
+type Conn struct {
 	id  string
-	att sessionLink
+	att SessionLink
 
 	mu        sync.Mutex // guards everything below, the terminal included
 	vt        *gostty.Session
@@ -82,7 +88,7 @@ type termConn struct {
 	windowAway          bool            // its window does not
 	focusIn             bool            // what the program was last told of focus
 	nodeOS              string          // the GOOS of the session's node, "" for unknown; see edit
-	tap                 *streamTap      // records what it receives, for the developer option; nil for none
+	tap                 StreamTap       // records what it receives, for the developer option; nil for none
 	gesture             *gostty.Gesture // click counting and drag selection
 	dragging            bool
 	search              *gostty.Search // the find bar's, for searched, while it is open
@@ -131,15 +137,15 @@ type termConn struct {
 	textures   map[uint32]*imageTexture
 }
 
-// dialTerm attaches to a session and starts reading its stream.
+// Dial attaches to a session and starts reading its stream.
 // goos is the system of the session's node, "" for one not known.
 // tap, if not nil, records what it receives.
-func dialTerm(ctx context.Context, c *client.Client, info *protocol.SessionInfo, goos string, tap *streamTap, wake func(), titleChanged func()) (*termConn, error) {
+func Dial(ctx context.Context, c *client.Client, info *protocol.SessionInfo, goos string, tap StreamTap, wake func(), titleChanged func()) (*Conn, error) {
 	att, err := c.AttachStream(ctx, &protocol.Attach{SessionId: info.GetId(), NodeId: info.GetNodeId(), Replay: true})
 	if err != nil {
 		return nil, err
 	}
-	t, err := newTermConn(info.GetId(), att, uint16(info.GetCols()), uint16(info.GetRows()), wake, titleChanged)
+	t, err := New(info.GetId(), att, uint16(info.GetCols()), uint16(info.GetRows()), wake, titleChanged)
 	if err != nil {
 		_ = att.Close()
 		return nil, err
@@ -150,8 +156,8 @@ func dialTerm(ctx context.Context, c *client.Client, info *protocol.SessionInfo,
 	return t, nil
 }
 
-// newTermConn starts reading an attached link into a fresh terminal.
-func newTermConn(id string, link sessionLink, cols, rows uint16, wake func(), titleChanged ...func()) (*termConn, error) {
+// New starts reading an attached link into a fresh terminal.
+func New(id string, link SessionLink, cols, rows uint16, wake func(), titleChanged ...func()) (*Conn, error) {
 	cols, rows = max(cols, 2), max(rows, 2)
 	vt, err := gostty.New(cols, rows,
 		gostty.WithTerminalOptions(gostty.WithScrollbackMaxLines(10000)),
@@ -171,7 +177,7 @@ func newTermConn(id string, link sessionLink, cols, rows uint16, wake func(), ti
 	// One click places the anchor a drag grows from, two select a word,
 	// three the line.
 	gesture.SetBehaviors(gostty.GestureBehaviorCell, gostty.GestureBehaviorWord, gostty.GestureBehaviorLine)
-	t := &termConn{id: id, att: link, vt: vt, state: state, gesture: gesture, cols: cols, rows: rows, wake: wake}
+	t := &Conn{id: id, att: link, vt: vt, state: state, gesture: gesture, cols: cols, rows: rows, wake: wake}
 	t.compressTimer = time.AfterFunc(time.Hour, t.compressPass)
 	t.compressTimer.Stop()
 	liveTerms.Store(t, struct{}{})
@@ -205,10 +211,10 @@ type termOptions struct {
 }
 
 func defaultTermOptions() termOptions {
-	return termOptionsFor(defaultPrefs(), skin.Dark)
+	return termOptionsFor(defaultStyle(), skin.Dark)
 }
 
-func termOptionsFor(p prefs, pal skin.Palette) termOptions {
+func termOptionsFor(p Style, pal skin.Palette) termOptions {
 	style := gostty.CursorStyleBlock
 	switch p.CursorStyle {
 	case "bar":
@@ -221,7 +227,7 @@ func termOptionsFor(p prefs, pal skin.Palette) termOptions {
 
 // configure applies options that changed since the last call. It runs on
 // every paint, so it is cheap when nothing did.
-func (t *termConn) configure(o termOptions) {
+func (t *Conn) configure(o termOptions) {
 	t.mu.Lock()
 	if t.closed {
 		t.mu.Unlock()
@@ -253,7 +259,7 @@ func terminalColors(p skin.Palette) *protocol.TerminalColors {
 
 func rgbOf(c color.RGBA) uint32 { return uint32(c.R)<<16 | uint32(c.G)<<8 | uint32(c.B) }
 
-func (t *termConn) applyOptionsLocked(o termOptions) {
+func (t *Conn) applyOptionsLocked(o termOptions) {
 	vt := t.vt.Terminal()
 	if o.palette != t.opts.palette {
 		applyPalette(vt, o.palette)
@@ -280,7 +286,7 @@ var wordBoundaries = []rune{
 
 // read feeds the stream into the terminal until the session ends or the
 // attachment is closed.
-func (t *termConn) read() {
+func (t *Conn) read() {
 	defer t.requestPaint()
 	for {
 		ev, err := t.att.Recv()
@@ -323,7 +329,9 @@ func (t *termConn) read() {
 			owed := t.wheelLocked()
 			tap := t.tap
 			t.mu.Unlock()
-			tap.write(ev.Data)
+			if tap != nil {
+				tap.WriteTap(ev.Data)
+			}
 			if len(owed) > 0 {
 				t.write(owed) // what the wheel turned while the program was busy
 			}
@@ -344,7 +352,7 @@ func (t *termConn) read() {
 	}
 }
 
-func (t *termConn) feedLocked(p []byte) {
+func (t *Conn) feedLocked(p []byte) {
 	if t.closed {
 		return
 	}
@@ -354,7 +362,7 @@ func (t *termConn) feedLocked(p []byte) {
 
 // fedLocked takes in what feeding the terminal did: the replies it made,
 // to discard, and its events.
-func (t *termConn) fedLocked() {
+func (t *Conn) fedLocked() {
 	if t.closed {
 		return
 	}
@@ -396,7 +404,7 @@ var holdEnd = []byte("\x1b[?2026l")
 
 // feedOutputLocked feeds the program's output p through the end of the
 // last render hold it ends, holding back the rest.
-func (t *termConn) feedOutputLocked(p []byte) {
+func (t *Conn) feedOutputLocked(p []byte) {
 	if len(t.next) > 0 {
 		t.join = append(append(t.join[:0], t.next...), p...)
 		t.next = t.next[:0]
@@ -419,7 +427,7 @@ func (t *termConn) feedOutputLocked(p []byte) {
 
 // feedNextLocked feeds what feedOutputLocked held back, once the screen
 // before it is painted.
-func (t *termConn) feedNextLocked() {
+func (t *Conn) feedNextLocked() {
 	if len(t.next) == 0 {
 		return
 	}
@@ -436,7 +444,7 @@ func (t *termConn) feedNextLocked() {
 const renderHoldLimit = time.Second
 
 // holdLocked starts or ends a render hold.
-func (t *termConn) holdLocked(held bool, now time.Time) {
+func (t *Conn) holdLocked(held bool, now time.Time) {
 	if held == t.held {
 		return
 	}
@@ -457,7 +465,7 @@ func (t *termConn) holdLocked(held bool, now time.Time) {
 
 // Title notifications are independent of paint coalescing: hidden tabs may
 // never paint but must still update their labels.
-func (t *termConn) setTitleLocked(title string) {
+func (t *Conn) setTitleLocked(title string) {
 	changed := !t.titleKnown || t.title != title
 	t.title, t.titleKnown = title, true
 	if changed && t.titleChanged != nil {
@@ -468,7 +476,7 @@ func (t *termConn) setTitleLocked(title string) {
 // requestPaint asks for the terminal to be painted again: where a view
 // last painted it, and only there, when the window can do that; else the
 // window whole.
-func (t *termConn) requestPaint() {
+func (t *Conn) requestPaint() {
 	if was := t.pending.Swap(true); t.whole.Swap(true) && was {
 		return
 	}
@@ -491,7 +499,7 @@ type termRows struct{ top, height float64 }
 // view's place for them is known, so that an agent's spinner turning at
 // the foot of a terminal that fills the window does not have the window
 // painted whole; else all of the terminal, as requestPaint does.
-func (t *termConn) paintOutput() {
+func (t *Conn) paintOutput() {
 	repaint, at, rows := t.repaint.Load(), t.paintedAt.Load(), t.rowsAt.Load()
 	if repaint == nil || at == nil || rows == nil || t.pending.Load() && t.whole.Load() {
 		t.requestPaint()
@@ -522,7 +530,7 @@ func (t *termConn) paintOutput() {
 // that differ from the copy last painted, and false when that cannot be
 // told by rows or they are half the screen: nothing painted yet, a screen
 // half drawn, images, a scroll, the colours changed.
-func (t *termConn) changedRowsLocked() (first, last int, ok bool) {
+func (t *Conn) changedRowsLocked() (first, last int, ok bool) {
 	if t.closed || t.held || !t.hasFrame || t.exited || t.err != nil || len(t.placements) > 0 {
 		return 0, 0, false
 	}
@@ -570,7 +578,7 @@ const paintOverdue = 250 * time.Millisecond
 // copies the screen, every later output only waits on it, and the
 // terminal would show nothing new, the keys typed included, until
 // something painted the window whole, as a resize does.
-func (t *termConn) watchPaint() {
+func (t *Conn) watchPaint() {
 	n := t.asked.Add(1)
 	check := func() {
 		if t.pending.Load() && t.asked.Load() == n {
@@ -585,7 +593,7 @@ func (t *termConn) watchPaint() {
 
 // painted notes where a view painted the terminal, in the window, or that
 // it cannot be told.
-func (t *termConn) painted(at ggui.Rect, known bool) {
+func (t *Conn) painted(at ggui.Rect, known bool) {
 	switch old := t.paintedAt.Load(); {
 	case !known:
 		t.paintedAt.Store(nil)
@@ -597,7 +605,7 @@ func (t *termConn) painted(at ggui.Rect, known bool) {
 // paintedRows notes where a view painted the terminal's rows, in the
 // window: the top of the first and the height of each, none when that
 // cannot be told.
-func (t *termConn) paintedRows(top, height float64, known bool) {
+func (t *Conn) paintedRows(top, height float64, known bool) {
 	switch old := t.rowsAt.Load(); {
 	case !known || height <= 0:
 		t.rowsAt.Store(nil)
@@ -607,7 +615,7 @@ func (t *termConn) paintedRows(top, height float64, known bool) {
 }
 
 // frame copies the screen for one paint. It runs on the UI goroutine.
-func (t *termConn) frame() (frameSnapshot, error) {
+func (t *Conn) Frame() (frameSnapshot, error) {
 	t.pending.Store(false)
 	t.whole.Store(false)
 	t.mu.Lock()
@@ -705,7 +713,7 @@ const shownFor = 30 * time.Second
 
 // forgetFrame lets go of the copy of the screen, for a terminal no view
 // painted for shownFor.
-func (t *termConn) forgetFrame() {
+func (t *Conn) forgetFrame() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.cells, t.clusters, t.dirtyRows, t.hasFrame = nil, nil, nil, false
@@ -717,7 +725,7 @@ func (t *termConn) forgetFrame() {
 
 // refreshClustersLocked rebuilds the grapheme clusters of rows [y0, y1) from
 // the cells already copied for them.
-func (t *termConn) refreshClustersLocked(y0, y1, cols int) {
+func (t *Conn) refreshClustersLocked(y0, y1, cols int) {
 	if cols <= 0 {
 		return
 	}
@@ -741,7 +749,7 @@ func (t *termConn) refreshClustersLocked(y0, y1, cols int) {
 // resize follows the widget's size, cols by rows of cells cellW by cellH
 // device pixels: the local terminal at once, the session PTY by a message
 // to the daemon.
-func (t *termConn) resize(cols, rows, cellW, cellH uint16) {
+func (t *Conn) resize(cols, rows, cellW, cellH uint16) {
 	cols, rows = max(cols, 2), max(rows, 2)
 	t.mu.Lock()
 	if t.closed || (cols == t.cols && rows == t.rows && cellW == t.cellW && cellH == t.cellH) {
@@ -771,7 +779,7 @@ func (t *termConn) resize(cols, rows, cellW, cellH uint16) {
 const resizeSettle = 120 * time.Millisecond
 
 // sendSize tells the daemon the size the terminal settled on.
-func (t *termConn) sendSize() {
+func (t *Conn) sendSize() {
 	t.mu.Lock()
 	t.settle = nil
 	t.sentAt = time.Now()
@@ -784,7 +792,7 @@ func (t *termConn) sendSize() {
 }
 
 // key encodes one key event with the terminal's current modes and sends it.
-func (t *termConn) key(ev input.KeyEvent, text string) {
+func (t *Conn) key(ev input.KeyEvent, text string) {
 	var buf frameBuffer
 	t.mu.Lock()
 	if t.closed {
@@ -803,7 +811,7 @@ func (t *termConn) key(ev input.KeyEvent, text string) {
 	}
 	t.mu.Unlock()
 	if err == nil && len(buf) > 0 {
-		t.send(buf)
+		t.Send(buf)
 	}
 }
 
@@ -846,7 +854,7 @@ func consoleKey(ev input.KeyEvent, goos string, flags kitty.KeyFlags) (string, b
 }
 
 // keyFlags are the Kitty keyboard flags the program set.
-func (t *termConn) keyFlags() kitty.KeyFlags {
+func (t *Conn) keyFlags() kitty.KeyFlags {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed {
@@ -858,7 +866,7 @@ func (t *termConn) keyFlags() kitty.KeyFlags {
 // runsLines reports whether text pasted would run line by line, as if
 // typed: it breaks lines, and the program did not ask for bracketed
 // pastes, which a shell holds until Enter.
-func (t *termConn) runsLines(text string) bool {
+func (t *Conn) RunsLines(text string) bool {
 	if !strings.ContainsAny(text, "\r\n") {
 		return false
 	}
@@ -871,7 +879,7 @@ func (t *termConn) runsLines(text string) bool {
 // enabled bracketed paste, plain otherwise, its line breaks and all, as a
 // paste from the clipboard or the composer's lines. Only a paste's own end
 // marker, which would let the rest run as if typed, is refused.
-func (t *termConn) paste(text string) {
+func (t *Conn) Paste(text string) {
 	if text == "" || strings.Contains(text, "\x1b[201~") {
 		return
 	}
@@ -884,19 +892,19 @@ func (t *termConn) paste(text string) {
 	err := input.EncodePaste(&buf, t.vt.Terminal(), []byte(text))
 	t.mu.Unlock()
 	if err == nil {
-		t.send(buf)
+		t.Send(buf)
 	}
 }
 
 // sendText writes text followed by Enter, as the composer does, its line
 // breaks in it.
-func (t *termConn) sendText(text string) {
-	t.paste(text)
+func (t *Conn) SendText(text string) {
+	t.Paste(text)
 	t.key(input.KeyEvent{Action: input.KeyActionPress, Key: input.KeyEnter}, "")
 }
 
 // enter is Enter as the program asked for keys, nil once closed.
-func (t *termConn) enter() []byte {
+func (t *Conn) Enter() []byte {
 	var buf frameBuffer
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -909,7 +917,7 @@ func (t *termConn) enter() []byte {
 
 // wheel scrolls the scrollback, or on the alternate screen, where there is
 // none, sends the arrows a pager understands.
-func (t *termConn) wheel(lines int) {
+func (t *Conn) wheel(lines int) {
 	t.mu.Lock()
 	if t.closed {
 		t.mu.Unlock()
@@ -935,7 +943,7 @@ func (t *termConn) wheel(lines int) {
 
 // send sends the user's input p to the program, ending a turn of the
 // wheel still owed.
-func (t *termConn) send(p []byte) {
+func (t *Conn) Send(p []byte) {
 	t.mu.Lock()
 	t.owed = owedWheel{} // the user did something else: the turn is over
 	t.mu.Unlock()
@@ -943,7 +951,7 @@ func (t *termConn) send(p []byte) {
 }
 
 // write sends p to the program as it is.
-func (t *termConn) write(p []byte) {
+func (t *Conn) write(p []byte) {
 	if err := t.att.Input(p); err != nil {
 		t.mu.Lock()
 		if t.err == nil && !t.exited {
@@ -989,7 +997,7 @@ func wholeCells(x, cellW float64) (xpos, width float64) {
 	return x / cellW * width, width
 }
 
-func (t *termConn) selectPress(p pointerCell) {
+func (t *Conn) selectPress(p pointerCell) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed {
@@ -1012,7 +1020,7 @@ func (t *termConn) selectPress(p pointerCell) {
 
 // selectDrag grows the selection to the pointer; alt selects the block
 // between the corners rather than the flow of text.
-func (t *termConn) selectDrag(p pointerCell, rectangle bool) {
+func (t *Conn) selectDrag(p pointerCell, rectangle bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed || !t.dragging {
@@ -1034,7 +1042,7 @@ func (t *termConn) selectDrag(p pointerCell, rectangle bool) {
 
 // selectRelease ends a drag and reports the selected text, for
 // copy-on-select.
-func (t *termConn) selectRelease(p pointerCell) string {
+func (t *Conn) selectRelease(p pointerCell) string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed || !t.dragging {
@@ -1045,7 +1053,7 @@ func (t *termConn) selectRelease(p pointerCell) string {
 	return t.selectionLocked()
 }
 
-func (t *termConn) applySelectionLocked(sel gostty.Selection, ok bool) {
+func (t *Conn) applySelectionLocked(sel gostty.Selection, ok bool) {
 	screen := t.vt.Terminal().ActiveScreen()
 	if !ok {
 		screen.ClearSelection()
@@ -1055,7 +1063,7 @@ func (t *termConn) applySelectionLocked(sel gostty.Selection, ok bool) {
 }
 
 // selection is the selected text, or "" when nothing is selected.
-func (t *termConn) selection() string {
+func (t *Conn) Selection() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed {
@@ -1064,7 +1072,7 @@ func (t *termConn) selection() string {
 	return t.selectionLocked()
 }
 
-func (t *termConn) selectionLocked() string {
+func (t *Conn) selectionLocked() string {
 	text, ok, err := t.vt.Terminal().ActiveScreen().SelectionString()
 	if err != nil || !ok {
 		return ""
@@ -1072,7 +1080,7 @@ func (t *termConn) selectionLocked() string {
 	return text
 }
 
-func (t *termConn) clearSelection() {
+func (t *Conn) clearSelection() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed {
@@ -1084,7 +1092,7 @@ func (t *termConn) clearSelection() {
 }
 
 // selectAll selects the whole scrollback, not only what is on screen.
-func (t *termConn) selectAll() {
+func (t *Conn) selectAll() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed {
@@ -1099,7 +1107,7 @@ func (t *termConn) selectAll() {
 // selected, further up, or the one after with back, wrapping at the ends,
 // and scrolls it into view: the selection draws it. It reports which match that is, from 1, and how many
 // there are; at is 0 when there are none.
-func (t *termConn) find(needle string, back bool) (at, count int) {
+func (t *Conn) Find(needle string, back bool) (at, count int) {
 	defer t.requestPaint()
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -1139,7 +1147,7 @@ func (t *termConn) find(needle string, back bool) (at, count int) {
 }
 
 // endFind closes the find, and the match it selected.
-func (t *termConn) endFind() {
+func (t *Conn) EndFind() {
 	defer t.requestPaint()
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -1150,7 +1158,7 @@ func (t *termConn) endFind() {
 	t.vt.Terminal().ActiveScreen().ClearSelection()
 }
 
-func (t *termConn) endFindLocked() {
+func (t *Conn) endFindLocked() {
 	if t.search != nil {
 		_ = t.search.Close()
 		t.search, t.searched = nil, ""
@@ -1161,7 +1169,7 @@ func (t *termConn) endFindLocked() {
 
 // mouseReported reports whether the program asked for the mouse (DECSET
 // 1000 and friends), in which case presses, drags and the wheel are its.
-func (t *termConn) mouseReported() bool {
+func (t *Conn) mouseReported() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed {
@@ -1178,7 +1186,7 @@ func (t *termConn) mouseReported() bool {
 // program, not reading, misses moves it would have had only the last of.
 // Other input lets go of a turn of the wheel still owed; a move does not,
 // the pointer drifting as the fingers scroll.
-func (t *termConn) mouse(ev input.MouseEvent, size input.RenderSize, anyPressed bool) bool {
+func (t *Conn) mouse(ev input.MouseEvent, size input.RenderSize, anyPressed bool) bool {
 	t.mu.Lock()
 	buf := t.encodeMouseLocked(ev, size, anyPressed)
 	move := ev.Action == input.MouseActionMotion
@@ -1196,14 +1204,14 @@ func (t *termConn) mouse(ev input.MouseEvent, size input.RenderSize, anyPressed 
 	case move:
 		t.write(buf)
 	default:
-		t.send(buf)
+		t.Send(buf)
 	}
 	return true
 }
 
 // encodeMouseLocked is ev as the program's modes report it: nothing when
 // they report none, or the terminal is closed.
-func (t *termConn) encodeMouseLocked(ev input.MouseEvent, size input.RenderSize, anyPressed bool) frameBuffer {
+func (t *Conn) encodeMouseLocked(ev input.MouseEvent, size input.RenderSize, anyPressed bool) frameBuffer {
 	var buf frameBuffer
 	if t.closed || input.EncodeMouse(&buf, t.vt.Terminal(), ev, size, anyPressed) != nil {
 		return nil
@@ -1244,7 +1252,7 @@ type owedWheel struct {
 
 // mouseWheel sends n reports of ev, a wheel's turn, under the program's
 // modes, as many of them as it is keeping up with, owing it the rest.
-func (t *termConn) mouseWheel(ev input.MouseEvent, size input.RenderSize, n int) {
+func (t *Conn) mouseWheel(ev input.MouseEvent, size input.RenderSize, n int) {
 	t.mu.Lock()
 	owed := t.owed.n
 	if t.owed.ev.Button != ev.Button {
@@ -1261,7 +1269,7 @@ func (t *termConn) mouseWheel(ev input.MouseEvent, size input.RenderSize, n int)
 // wheelLocked is the reports of the turn owed that the program is to be
 // sent now: those within wheelBudget, one once it has been silent past
 // wheelPatience, or none.
-func (t *termConn) wheelLocked() frameBuffer {
+func (t *Conn) wheelLocked() frameBuffer {
 	w := &t.owed
 	if w.n == 0 {
 		return nil
@@ -1311,7 +1319,7 @@ func clipboardText(req *gostty.ClipboardRequest) (string, bool) {
 
 // takeCopied hands over what the program put on the clipboard since the
 // last call.
-func (t *termConn) takeCopied() (string, bool) {
+func (t *Conn) takeCopied() (string, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.copied == nil {
@@ -1323,14 +1331,14 @@ func (t *termConn) takeCopied() (string, bool) {
 }
 
 // busy reports whether the program says it is at work.
-func (t *termConn) busy() bool {
-	busy, _ := t.busyState()
+func (t *Conn) busy() bool {
+	busy, _ := t.BusyState()
 	return busy
 }
 
 // A received clear/error/pause overrides old polling data just as a busy
 // report does. A disconnected link falls back to the daemon's metadata.
-func (t *termConn) busyState() (bool, bool) {
+func (t *Conn) BusyState() (bool, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.exited {
@@ -1344,23 +1352,26 @@ func (t *termConn) busyState() (bool, bool) {
 
 // failed reports whether the terminal's stream broke off or it was closed,
 // rather than its session having ended.
-func (t *termConn) failed() bool {
+func (t *Conn) Failed() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.err != nil || t.closed
 }
 
-func (t *termConn) windowTitle() (string, bool) {
+func (t *Conn) WindowTitle() (string, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.title, t.titleKnown
 }
 
 // close detaches and releases the terminal. The session keeps running.
-func (t *termConn) close() {
+func (t *Conn) Close() {
 	_ = t.att.Close()
-	defer t.tap.close()
 	t.mu.Lock()
+	tap := t.tap
+	if tap != nil {
+		defer tap.Close()
+	}
 	defer t.mu.Unlock()
 	if t.closed {
 		return
@@ -1385,9 +1396,9 @@ func (t *termConn) close() {
 	_ = t.vt.Close()
 }
 
-// sessionLink is the daemon side of a termConn: a client.Attachment, or a
+// SessionLink is the daemon side of a Conn: a client.Attachment, or a
 // recorder in tests.
-type sessionLink interface {
+type SessionLink interface {
 	Recv() (*protocol.StreamEvent, error)
 	Input(p []byte) error
 	// Resize sizes the session's window, with a cell's size in pixels.
@@ -1443,3 +1454,40 @@ func applyPalette(vt *gostty.Terminal, p skin.Palette) {
 }
 
 func rgb(c color.RGBA) gostty.RGB { return gostty.NewRGB(c.R, c.G, c.B) }
+
+// SetRepaint installs a region-repaint callback used when terminal rows change.
+func (t *Conn) SetRepaint(fn func(ggui.Rect)) {
+	if fn == nil {
+		t.repaint.Store(nil)
+		return
+	}
+	t.repaint.Store(&fn)
+}
+
+// BracketedPasteEnabled reports whether the program currently enabled bracketed
+// paste mode.
+func (t *Conn) BracketedPasteEnabled() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed || t.vt == nil {
+		return false
+	}
+	return t.vt.Terminal().ModeEnabled(gostty.ModeBracketedPaste)
+}
+
+// Closed reports whether Close has released the terminal.
+func (t *Conn) Closed() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.closed
+}
+
+// PlainText returns the terminal screen formatted as plain text.
+func (t *Conn) PlainText() (string, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed || t.vt == nil {
+		return "", nil
+	}
+	return t.vt.FormatString(gostty.FormatOptions{Format: gostty.FormatterFormatPlain})
+}

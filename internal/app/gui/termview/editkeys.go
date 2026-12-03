@@ -1,4 +1,4 @@
-package gui
+package termview
 
 import (
 	"cmp"
@@ -99,7 +99,7 @@ func editBytes(e editKey, goos string) string {
 // edit sends e as the session's node reads it, and reports whether it
 // did: not on the alternate screen, where a full screen program reads its
 // keys as they are.
-func (t *termConn) edit(e editKey) bool {
+func (t *Conn) edit(e editKey) bool {
 	t.mu.Lock()
 	if t.closed || t.vt.Terminal().ActiveScreenKey() == gostty.ScreenKeyAlternate {
 		t.mu.Unlock()
@@ -108,6 +108,6 @@ func (t *termConn) edit(e editKey) bool {
 	t.vt.Terminal().ScrollViewport(gostty.ScrollViewportBottom())
 	goos := t.nodeOS
 	t.mu.Unlock()
-	t.send([]byte(editBytes(e, cmp.Or(goos, runtime.GOOS))))
+	t.Send([]byte(editBytes(e, cmp.Or(goos, runtime.GOOS))))
 	return true
 }

@@ -16,7 +16,7 @@ func TestTitlesUpdateWithoutPollingOrPainting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.close()
+	defer conn.Close()
 	defer close(link.in)
 	m := newModel(config.Default(), "")
 	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "shell", Title: "stale"}, {Id: "unattached", Title: "daemon title"}})

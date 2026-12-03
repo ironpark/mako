@@ -1,4 +1,4 @@
-package gui
+package termview
 
 import (
 	"sync"
@@ -24,7 +24,7 @@ const (
 
 // noteCompressionLocked asks for the pages to be compressed once they stand
 // still, when ghostty's activity says they changed since the last pass.
-func (t *termConn) noteCompressionLocked() {
+func (t *Conn) noteCompressionLocked() {
 	if t.closed || t.compressUnsupported {
 		return
 	}
@@ -36,7 +36,7 @@ func (t *termConn) noteCompressionLocked() {
 
 // compressPass runs one step of compression, and arranges the next while
 // ghostty has more. It never waits on the UI for the terminal's lock.
-func (t *termConn) compressPass() {
+func (t *Conn) compressPass() {
 	if !t.mu.TryLock() {
 		t.compressTimer.Reset(compressStep)
 		return
@@ -56,26 +56,26 @@ func (t *termConn) compressPass() {
 	t.compressSeen = term.CompressionActivity()
 }
 
-// TerminalMemory is what the terminals followed hold in ghostty's pages:
+// Memory is what the terminals followed hold in ghostty's pages:
 // how many there are, the address space their pages reserve, the memory
 // they use, and how much of it is compressed scrollback; the pages, those
 // compressed, and the most one terminal holds, as only full pages of
 // scrollback above the screen are compressed.
-type TerminalMemory struct {
+type Memory struct {
 	Terminals                     int
 	Virtual, Resident, Compressed uint64
 	Pages, CompressedPages        uint64
 	MostPages                     uint64
 }
 
-// liveTerms are the terminals followed, for ReadTerminalMemory.
-var liveTerms sync.Map // *termConn → struct{}
+// liveTerms are the terminals followed, for ReadMemory.
+var liveTerms sync.Map // *Conn → struct{}
 
-// ReadTerminalMemory sums what the terminals followed hold. It is safe to
+// ReadMemory sums what the terminals followed hold. It is safe to
 // call from any goroutine, and takes each terminal's lock a moment.
-func ReadTerminalMemory() TerminalMemory {
-	var out TerminalMemory
-	for _, m := range readTerminalMemory(func(*termConn) bool { return true }) {
+func ReadMemory() Memory {
+	var out Memory
+	for _, m := range readTerminalMemory(func(*Conn) bool { return true }) {
 		out.Terminals += m.Terminals
 		out.Virtual += m.Virtual
 		out.Resident += m.Resident
@@ -88,10 +88,10 @@ func ReadTerminalMemory() TerminalMemory {
 }
 
 // readTerminalMemory is what each live terminal that which picks holds.
-func readTerminalMemory(which func(*termConn) bool) []TerminalMemory {
-	var out []TerminalMemory
+func readTerminalMemory(which func(*Conn) bool) []Memory {
+	var out []Memory
 	liveTerms.Range(func(k, _ any) bool {
-		t := k.(*termConn)
+		t := k.(*Conn)
 		if !which(t) {
 			return true
 		}
@@ -100,7 +100,7 @@ func readTerminalMemory(which func(*termConn) bool) []TerminalMemory {
 		if t.closed {
 			return true
 		}
-		m := TerminalMemory{Terminals: 1}
+		m := Memory{Terminals: 1}
 		for _, key := range []gostty.ScreenKey{gostty.ScreenKeyPrimary, gostty.ScreenKeyAlternate} {
 			if s, ok := t.vt.Terminal().Screen(key); ok {
 				u := s.MemoryUsage()

@@ -84,7 +84,7 @@ func TestTabsLeavingHiddenLayoutsLetGoOfTheirTerminals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { conn.close(); close(link.in) })
+		t.Cleanup(func() { conn.Close(); close(link.in) })
 		conns[id], m.conns[id] = conn, conn
 		m.chatState(id)
 		m.usageState(id)
@@ -96,9 +96,7 @@ func TestTabsLeavingHiddenLayoutsLetGoOfTheirTerminals(t *testing.T) {
 		return m.conns[id] != nil || chat || usage || ggui.Peek(m.ChatModes)[id]
 	}
 	closed := func(id string) bool {
-		conns[id].mu.Lock()
-		defer conns[id].mu.Unlock()
-		return conns[id].closed
+		return conns[id].Closed()
 	}
 
 	live := map[string]bool{"n1": true}

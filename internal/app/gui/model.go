@@ -540,7 +540,7 @@ func newModel(cfg *config.Config, addr string) *model {
 // heard any it sent before the terminal here attached.
 func (m *model) busy(id string) bool {
 	if conn := m.conns[id]; conn != nil {
-		if busy, known := conn.busyState(); known {
+		if busy, known := conn.BusyState(); known {
 			return busy
 		}
 	}
@@ -632,7 +632,7 @@ func (m *model) attachVisible() {
 		}
 		conn := m.conns[id]
 		switch {
-		case conn != nil && !conn.failed():
+		case conn != nil && !conn.Failed():
 			m.heldUp(id)
 		case conn != nil && !m.sessionLive(id):
 			// exited: its last screen stays
@@ -695,7 +695,7 @@ func (m *model) attach(id string) {
 		return
 	}
 	if conn := m.conns[id]; conn != nil {
-		if !conn.failed() {
+		if !conn.Failed() {
 			return
 		}
 		m.dropConn(id)
@@ -722,7 +722,7 @@ func (m *model) attach(id string) {
 			// Output repaints the terminal alone, not the window (plus any
 			// secondary windows that may host detached panes or spaces).
 			repaint := m.repaintTerminalRect
-			conn.repaint.Store(&repaint)
+			conn.SetRepaint(repaint)
 		}
 		post(func() {
 			delete(m.dialing, id)
@@ -731,7 +731,7 @@ func (m *model) attach(id string) {
 				return
 			}
 			if !slices.Contains(m.allTabs(), id) {
-				conn.close() // the tab closed while dialing
+				conn.Close() // the tab closed while dialing
 				return
 			}
 			m.conns[id] = conn
@@ -1049,7 +1049,7 @@ func (m *model) syncTitles() {
 	}
 	live := map[string]bool{}
 	for id, conn := range m.conns {
-		if title, known := conn.windowTitle(); known {
+		if title, known := conn.WindowTitle(); known {
 			title = protocol.BareTitle(title)
 			live[id] = true
 			// Even an empty live title overrides an older polling result.

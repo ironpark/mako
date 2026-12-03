@@ -295,13 +295,3 @@ func (b *backdropView) clearSurfaces(env ggui.Env) ggui.Env {
 	}
 	return b.cleared.Apply(env)
 }
-
-// fillGround paints a surface's fill, but not one a background image cleared.
-func fillGround(dst *ggui.Canvas, r ggui.Rect, c color.Color) {
-	if c == nil {
-		return
-	}
-	if _, _, _, a := c.RGBA(); a > 0 {
-		dst.FillRect(r, c)
-	}
-}

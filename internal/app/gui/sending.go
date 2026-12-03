@@ -158,9 +158,9 @@ func pendingTurns(pending []pendingMessage) []chatTurnItem {
 // through the terminal only from a host that does not know the action.
 func (m *model) submit(id string, conn *termConn, draft, text string) {
 	s, ok := m.session(id)
-	enter := conn.enter()
+	enter := conn.Enter()
 	if !ok || enter == nil || !m.link.isLinked() {
-		conn.sendText(text)
+		conn.SendText(text)
 		return
 	}
 	var hosted *protocol.SessionAction
@@ -202,7 +202,7 @@ func (m *model) submit(id string, conn *termConn, draft, text string) {
 				}
 			}
 		case hosted == nil || protocol.HasCode(err, protocol.CodeUnsupported):
-			conn.sendText(text)
+			conn.SendText(text)
 		case protocol.HasCode(err, protocol.CodeNotTaken):
 			m.promptRefused(id, text, err)
 		default:

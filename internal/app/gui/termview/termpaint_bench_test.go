@@ -1,4 +1,4 @@
-package gui
+package termview
 
 import (
 	"strings"
@@ -13,13 +13,13 @@ import (
 // drawing, blocks and Hangul.
 func BenchmarkTerminalPaint(b *testing.B) {
 	link := newFakeLink()
-	conn, err := newTermConn("s1", link, 80, 24, func() {})
+	conn, err := New("s1", link, 80, 24, func() {})
 	if err != nil {
 		b.Fatal(err)
 	}
-	view := newTerminalView(conn, defaultPrefs, false)
+	view := NewView(conn, defaultStyle, false)
 	p := ggui.NewProbe(view, ggui.Sz(800, 500))
-	defer func() { p.Close(); close(link.in); conn.close() }()
+	defer func() { p.Close(); close(link.in); conn.Close() }()
 	var s strings.Builder
 	s.WriteString("\x1b[2J\x1b[H╭" + strings.Repeat("─", 60) + "╮\r\n")
 	for i := range 20 {

@@ -204,7 +204,7 @@ func (m *model) stopTurn(id string) {
 	conn := m.conns[id]
 	if !ok || !m.link.isLinked() {
 		if conn != nil {
-			conn.send(keys)
+			conn.Send(keys)
 		}
 		return
 	}
@@ -219,7 +219,7 @@ func (m *model) stopTurn(id string) {
 		return struct{}{}, err
 	}, func(_ struct{}, err error) {
 		if err != nil && conn != nil {
-			conn.send(keys)
+			conn.Send(keys)
 		}
 	})
 }

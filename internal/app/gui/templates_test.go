@@ -45,7 +45,7 @@ func TestTheComposerSendsATemplatesPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { close(link.in); conn.close() }()
+	defer func() { close(link.in); conn.Close() }()
 	m.conns["s"] = conn
 	m.Attached.Set([]string{"s"})
 	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp/p"}})
@@ -141,7 +141,7 @@ Deploy to {{env}} (dry={{dry_run}}).
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { close(link.in); conn.close() }()
+	defer func() { close(link.in); conn.Close() }()
 	m.conns["s"] = conn
 	m.Attached.Set([]string{"s"})
 	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp/p"}})
@@ -304,7 +304,7 @@ func TestReadTemplatesUsesMetadataAndStampCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { close(link.in); conn.close() }()
+	defer func() { close(link.in); conn.Close() }()
 	m.conns["s"] = conn
 	m.Attached.Set([]string{"s"})
 	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp/p"}})

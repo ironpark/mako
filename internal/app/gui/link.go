@@ -594,7 +594,7 @@ func (m *model) dropConn(id string) bool {
 	if conn == nil {
 		return false
 	}
-	conn.close()
+	conn.Close()
 	delete(m.conns, id)
 	return true
 }

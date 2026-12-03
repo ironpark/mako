@@ -1,0 +1,51 @@
+package gui
+
+import (
+	"context"
+
+	"github.com/ironpark/mako/internal/app/gui/termview"
+	"github.com/ironpark/mako/internal/mesh/client"
+	"github.com/ironpark/mako/internal/wire/protocol"
+)
+
+// TerminalMemory is what the terminals followed hold in ghostty's pages.
+type TerminalMemory = termview.Memory
+
+// ReadTerminalMemory sums what the terminals followed hold. It is safe to
+// call from any goroutine.
+func ReadTerminalMemory() TerminalMemory { return termview.ReadMemory() }
+
+type (
+	termConn     = termview.Conn
+	terminalView = termview.View
+	sessionLink  = termview.SessionLink
+)
+
+func termStyleOf(p prefs) termview.Style {
+	return termview.Style{
+		FontSize:     p.FontSize,
+		LineHeight:   p.LineHeight,
+		CursorStyle:  p.CursorStyle,
+		CursorBlink:  p.CursorBlink,
+		CopyOnSelect: p.CopyOnSelect,
+		Scrollback:   p.Scrollback,
+		FormatExit:   func(code int) string { return Tf("Process exited with code %d", code) },
+		FormatErr:    func(err error) string { return Tf("Disconnected: %v", err) },
+	}
+}
+
+func dialTerm(ctx context.Context, c *client.Client, info *protocol.SessionInfo, goos string, tap *streamTap, wake func(), titleChanged func()) (*termConn, error) {
+	var tapIf termview.StreamTap
+	if tap != nil {
+		tapIf = tap
+	}
+	return termview.Dial(ctx, c, info, goos, tapIf, wake, titleChanged)
+}
+
+func newTermConn(id string, link sessionLink, cols, rows uint16, wake func(), titleChanged ...func()) (*termConn, error) {
+	return termview.New(id, link, cols, rows, wake, titleChanged...)
+}
+
+func newTerminalView(conn *termConn, prefsFn func() prefs, autoFocus bool) *terminalView {
+	return termview.NewView(conn, func() termview.Style { return termStyleOf(prefsFn()) }, autoFocus)
+}

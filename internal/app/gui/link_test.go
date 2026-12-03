@@ -75,7 +75,7 @@ func TestAttachVisibleRedialsAFailedTerminal(t *testing.T) {
 			t.Fatal(err)
 		}
 		close(link.in)
-		for !conn.failed() {
+		for !conn.Failed() {
 			time.Sleep(time.Millisecond)
 		}
 		m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", State: state}})
@@ -87,7 +87,7 @@ func TestAttachVisibleRedialsAFailedTerminal(t *testing.T) {
 		if redialed := m.dialing["s"] && m.conns["s"] == nil; redialed != (state == protocol.StateRunning) {
 			t.Fatalf("%s: redialed=%v", state, redialed)
 		}
-		conn.close()
+		conn.Close()
 		delete(m.conns, "s")
 		delete(m.dialing, "s")
 	}

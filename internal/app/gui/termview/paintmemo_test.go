@@ -1,4 +1,4 @@
-package gui
+package termview
 
 import (
 	"image/color"

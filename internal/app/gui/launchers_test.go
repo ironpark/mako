@@ -168,13 +168,13 @@ func TestClosingATabEndsItsSession(t *testing.T) {
 		if conn == nil {
 			return false
 		}
-		_, _ = conn.frame()
-		return strings.TrimSpace(screenText(conn)) != "" && idle(true)()
+		text, _ := conn.PlainText()
+		return strings.TrimSpace(text) != "" && idle(true)()
 	}
 	m.launch("shell", "", "")
 	probeUntil(t, p, "the session", func() bool { return len(ggui.Peek(m.Tabs)) == 1 && m.conns[ggui.Peek(m.Selected)] != nil })
 	probeUntil(t, p, "its prompt", prompt)
-	m.conns[ggui.Peek(m.Selected)].sendText("sleep 30")
+	m.conns[ggui.Peek(m.Selected)].SendText("sleep 30")
 	probeUntil(t, p, "the command", idle(false))
 	// The tab goes by the title the shell gives its terminal, where its
 	// rc file sets one, as bash's on Ubuntu does.

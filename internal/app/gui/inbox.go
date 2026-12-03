@@ -282,7 +282,7 @@ func (m *model) sendInboxQuickReply(id, txt string) {
 	conn := m.conns[id]
 	var enter []byte
 	if conn != nil {
-		enter = conn.enter()
+		enter = conn.Enter()
 	}
 	if len(enter) == 0 {
 		enter = []byte{'\r'}
@@ -290,7 +290,7 @@ func (m *model) sendInboxQuickReply(id, txt string) {
 	m.notePending(id, txt)
 	if !m.link.isLinked() {
 		if conn != nil {
-			conn.sendText(txt)
+			conn.SendText(txt)
 		}
 		return
 	}
@@ -316,7 +316,7 @@ func (m *model) sendInboxQuickReply(id, txt string) {
 	finish := func(_ struct{}, err error) {
 		if err != nil {
 			if conn != nil {
-				conn.sendText(txt)
+				conn.SendText(txt)
 				return
 			}
 			m.connErr(err)

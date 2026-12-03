@@ -349,7 +349,7 @@ func (m *model) reattachSession(id string) {
 		}
 		if conn != nil && m.window != nil {
 			repaint := m.repaintTerminalRect
-			conn.repaint.Store(&repaint)
+			conn.SetRepaint(repaint)
 		}
 		post(func() {
 			delete(m.dialing, id)
@@ -358,7 +358,7 @@ func (m *model) reattachSession(id string) {
 				return
 			}
 			if !slices.Contains(m.allTabs(), id) {
-				conn.close()
+				conn.Close()
 				return
 			}
 			m.conns[id] = conn

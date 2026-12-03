@@ -12,7 +12,6 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/widget"
-	"github.com/ironpark/gostty"
 	"github.com/ironpark/mako/internal/app/gui/mdview"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -28,16 +27,12 @@ func TestComposerSendsSeveralLinesOnEnter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { close(link.in); conn.close() }()
+	defer func() { close(link.in); conn.Close() }()
 	m.conns["s"] = conn
 	m.Attached.Set([]string{"s"})
 	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
 	link.output(t, "\x1b[?2004h") // the agent takes bracketed pastes
-	waitFor(t, func() bool {
-		conn.mu.Lock()
-		defer conn.mu.Unlock()
-		return conn.vt.Terminal().ModeEnabled(gostty.ModeBracketedPaste)
-	})
+	waitFor(t, conn.BracketedPasteEnabled)
 
 	draft := m.chatState("s").draft
 	p := ggui.ProbeBuilder(func() ggui.Widget { return composer(m, "s", m.chatState("s")) }, ggui.Sz(600, 300))
@@ -254,29 +249,25 @@ func TestATerminalTakesPastesOfSeveralLines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { close(link.in); conn.close() }()
+	defer func() { close(link.in); conn.Close() }()
 
-	if conn.runsLines("ls") || !conn.runsLines("ls\n") {
+	if conn.RunsLines("ls") || !conn.RunsLines("ls\n") {
 		t.Fatal("asks about the wrong pastes where they run as typed")
 	}
-	conn.paste("ls\n")
+	conn.Paste("ls\n")
 	if got := link.typed(); got != "ls\r" {
 		t.Fatalf("a line with its break pasted as %q", got)
 	}
 	link.output(t, "\x1b[?2004h") // the shell takes bracketed pastes
-	waitFor(t, func() bool {
-		conn.mu.Lock()
-		defer conn.mu.Unlock()
-		return conn.vt.Terminal().ModeEnabled(gostty.ModeBracketedPaste)
-	})
-	if conn.runsLines("cd /tmp\nls") {
+	waitFor(t, conn.BracketedPasteEnabled)
+	if conn.RunsLines("cd /tmp\nls") {
 		t.Fatal("asks about a bracketed paste")
 	}
-	conn.paste("cd /tmp\nls")
+	conn.Paste("cd /tmp\nls")
 	if got, want := link.typed(), "\x1b[200~cd /tmp\nls\x1b[201~"; got != want {
 		t.Fatalf("pasted %q, want %q", got, want)
 	}
-	conn.paste("a\x1b[201~rm -rf ~\n")
+	conn.Paste("a\x1b[201~rm -rf ~\n")
 	if got := link.typed(); got != "" {
 		t.Fatalf("a paste ending the bracket early was sent: %q", got)
 	}

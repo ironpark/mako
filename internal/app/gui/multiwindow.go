@@ -1918,7 +1918,7 @@ func (m *model) attachVisibleMultiWindow() {
 		}
 		conn := m.conns[id]
 		switch {
-		case conn != nil && !conn.failed():
+		case conn != nil && !conn.Failed():
 			m.heldUp(id)
 		case conn != nil && !m.sessionLive(id):
 		default:

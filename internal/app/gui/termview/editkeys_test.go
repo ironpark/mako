@@ -1,4 +1,4 @@
-package gui
+package termview
 
 import (
 	"testing"
@@ -42,11 +42,11 @@ func TestEditKeysGoAsTheNodeReadsThem(t *testing.T) {
 // for it elsewhere.
 func TestModifiedEnterReachesAWindowsConsole(t *testing.T) {
 	link := newFakeLink()
-	conn, err := newTermConn("s", link, 80, 24, func() {})
+	conn, err := New("s", link, 80, 24, func() {})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { close(link.in); conn.close() }()
+	defer func() { close(link.in); conn.Close() }()
 	enter := func(m input.KeyMods) string {
 		conn.key(input.KeyEvent{Action: input.KeyActionPress, Key: input.KeyEnter, Mods: m}, "")
 		conn.key(input.KeyEvent{Action: input.KeyActionRelease, Key: input.KeyEnter, Mods: m}, "")

@@ -115,6 +115,7 @@ take it out before you commit.
     internal/app/gui/botavatar   procedural bot avatar rendering
     internal/app/gui/mdview      a Markdown page laid out as widgets; the window is its Host
     internal/app/gui/svgdraw     a Markdown page's SVGs, drawn, with their text set apart
+    internal/app/gui/termview    ghostty-backed terminal widget, stream connection, compression and link scanner
     internal/sys/keychain        the system's keychain without cgo: macOS's Security framework, the Secret Service, the Credential Manager
     internal/sys/secretref       1Password (op://) and keychain (keychain://) resolution and grants
     internal/sys/secretseal      P-256 ECDH + AES-GCM sealing for front-end secret replies

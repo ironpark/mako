@@ -106,10 +106,10 @@ func terminalFinder(conn *termConn) finder {
 	}
 	return finder{
 		run: func(needle string, forward bool) findPlace {
-			at, count := conn.find(needle, forward)
+			at, count := conn.Find(needle, forward)
 			return findPlace{At: at, Count: count}
 		},
-		end: conn.endFind,
+		end: conn.EndFind,
 	}
 }
 

@@ -118,10 +118,10 @@ func TestApplyResumedSessionDropsExitedConnAndRedials(t *testing.T) {
 		t.Fatal(err)
 	}
 	close(link.in)
-	for !conn.failed() {
+	for !conn.Failed() {
 		time.Sleep(time.Millisecond)
 	}
-	defer conn.close()
+	defer conn.Close()
 
 	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", State: protocol.StateExited}})
 	m.dialing["s1"] = true

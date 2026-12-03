@@ -1,4 +1,4 @@
-package gui
+package termview
 
 import (
 	"image"
@@ -38,7 +38,7 @@ const largeTexture = 512
 // updatePlacementsLocked reads the placements the last state update found
 // and makes the textures they need, letting go of those no longer placed.
 // It runs on the UI goroutine, where textures are made.
-func (t *termConn) updatePlacementsLocked() {
+func (t *Conn) updatePlacementsLocked() {
 	t.images = t.images[:0]
 	n := t.state.ImagePlacementCount()
 	if n == 0 && len(t.textures) == 0 {
@@ -69,7 +69,7 @@ func (t *termConn) updatePlacementsLocked() {
 
 // textureLocked is image id as a texture of its pixels of generation gen,
 // made again when they changed; nil when they cannot be read.
-func (t *termConn) textureLocked(id uint32, gen uint64) *ggfx.Image {
+func (t *Conn) textureLocked(id uint32, gen uint64) *ggfx.Image {
 	if tex := t.textures[id]; tex != nil && tex.gen == gen {
 		return tex.img
 	}

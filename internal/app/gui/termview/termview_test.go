@@ -1,4 +1,4 @@
-package gui
+package termview
 
 import (
 	"bytes"
@@ -77,21 +77,21 @@ func (f *fakeLink) output(t *testing.T, s string) {
 	f.in <- &protocol.StreamEvent{Kind: protocol.EventOutput, Data: []byte(s)}
 }
 
-func newTestTerminal(t *testing.T) (*fakeLink, *termConn, *ggui.Probe) {
+func newTestTerminal(t *testing.T) (*fakeLink, *Conn, *ggui.Probe) {
 	t.Helper()
 	link := newFakeLink()
-	conn, err := newTermConn("s1", link, 80, 24, func() {})
+	conn, err := New("s1", link, 80, 24, func() {})
 	if err != nil {
 		t.Fatal(err)
 	}
 	p := ggui.NewProbe(widget.Column(
 		otherTarget(), // a second focus target, which Tab must not reach
-		widget.Expanded(newTerminalView(conn, defaultPrefs, false)),
+		widget.Expanded(NewView(conn, defaultStyle, false)),
 	).Stretch(), ggui.Sz(800, 500))
 	t.Cleanup(func() {
 		p.Close()
 		close(link.in)
-		conn.close()
+		conn.Close()
 	})
 	p.Click(ggui.Pt(400, 300))
 	return link, conn, p
@@ -208,19 +208,19 @@ func waitFor(t *testing.T, cond func() bool) {
 
 // gridPoint is the window position of a cell's centre in the test terminal:
 // the view sits under a 40px focus target, its grid inset by the padding.
-func gridPoint(p *ggui.Probe, view *terminalView, col, row int) ggui.Point {
+func gridPoint(p *ggui.Probe, view *View, col, row int) ggui.Point {
 	return ggui.Pt(view.origin.X+(float64(col)+0.5)*view.cellW, view.origin.Y+(float64(row)+0.5)*view.cellH)
 }
 
 func TestDragSelectsAndCopies(t *testing.T) {
 	link := newFakeLink()
-	conn, err := newTermConn("s1", link, 80, 24, func() {})
+	conn, err := New("s1", link, 80, 24, func() {})
 	if err != nil {
 		t.Fatal(err)
 	}
-	view := newTerminalView(conn, defaultPrefs, false)
+	view := NewView(conn, defaultStyle, false)
 	p := ggui.NewProbe(view, ggui.Sz(800, 400))
-	defer func() { p.Close(); close(link.in); conn.close() }()
+	defer func() { p.Close(); close(link.in); conn.Close() }()
 	link.output(t, "hello world\r\n")
 	waitFor(t, func() bool { p.Frame(); return strings.Contains(screenText(conn), "hello world") })
 
@@ -233,14 +233,14 @@ func TestDragSelectsAndCopies(t *testing.T) {
 	p.Press(at(0, 0.1))
 	p.Move(at(4, 0.25))
 	p.Release(at(4, 0.25))
-	if got := conn.selection(); got != "hell" {
+	if got := conn.Selection(); got != "hell" {
 		t.Fatalf("selected %q short of the middle of the o, want %q", got, "hell")
 	}
 	conn.clearSelection() // a fresh press, not the second of a double-click
 	p.Press(at(0, 0.1))
 	p.Move(at(4, 0.75))
 	p.Release(at(4, 0.75))
-	if got := conn.selection(); got != "hello" {
+	if got := conn.Selection(); got != "hello" {
 		t.Fatalf("selected %q, want %q", got, "hello")
 	}
 	copyChord := ggui.Mods{Meta: true}
@@ -259,20 +259,20 @@ func TestDragSelectsAndCopies(t *testing.T) {
 	}
 	// Typing clears the selection.
 	p.Text("x")
-	if conn.selection() != "" {
+	if conn.Selection() != "" {
 		t.Fatal("selection survived typing")
 	}
 }
 
 func TestMouseGoesToAProgramThatAsks(t *testing.T) {
 	link := newFakeLink()
-	conn, err := newTermConn("s1", link, 80, 24, func() {})
+	conn, err := New("s1", link, 80, 24, func() {})
 	if err != nil {
 		t.Fatal(err)
 	}
-	view := newTerminalView(conn, defaultPrefs, false)
+	view := NewView(conn, defaultStyle, false)
 	p := ggui.NewProbe(view, ggui.Sz(800, 400))
-	defer func() { p.Close(); close(link.in); conn.close() }()
+	defer func() { p.Close(); close(link.in); conn.Close() }()
 	link.output(t, "\x1b[?1000h\x1b[?1006h") // button events, SGR encoding
 	waitFor(t, func() bool { return conn.mouseReported() })
 	p.Frame()
@@ -281,13 +281,13 @@ func TestMouseGoesToAProgramThatAsks(t *testing.T) {
 	if got := link.typed(); got != "\x1b[<0;3;4M\x1b[<0;3;4m" {
 		t.Fatalf("click sent %q, want an SGR press and release at column 3, row 4", got)
 	}
-	if conn.selection() != "" {
+	if conn.Selection() != "" {
 		t.Fatal("a click the program took also selected")
 	}
 }
 
 // screenText is the terminal's screen as plain text.
-func screenText(c *termConn) string {
+func screenText(c *Conn) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s, _ := c.vt.PlainText()
@@ -374,11 +374,11 @@ func TestProgramCopiesToTheClipboard(t *testing.T) {
 func TestTheWheelGoesToATUIThatAsked(t *testing.T) {
 	for _, replay := range []bool{false, true} {
 		link := newFakeLink()
-		conn, err := newTermConn("s1", link, 80, 24, func() {})
+		conn, err := New("s1", link, 80, 24, func() {})
 		if err != nil {
 			t.Fatal(err)
 		}
-		view := newTerminalView(conn, defaultPrefs, false)
+		view := NewView(conn, defaultStyle, false)
 		p := ggui.NewProbe(view, ggui.Sz(800, 400))
 		if replay {
 			// A snapshot resets the terminal, then its text follows.
@@ -396,7 +396,7 @@ func TestTheWheelGoesToATUIThatAsked(t *testing.T) {
 		}
 		p.Close()
 		close(link.in)
-		conn.close()
+		conn.Close()
 	}
 }
 
@@ -406,13 +406,13 @@ func TestTheWheelGoesToATUIThatAsked(t *testing.T) {
 // prints again; the rest is owed, and goes as it does.
 func TestTheWheelWaitsForTheProgram(t *testing.T) {
 	link := newFakeLink()
-	conn, err := newTermConn("s1", link, 80, 24, func() {})
+	conn, err := New("s1", link, 80, 24, func() {})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.close()
+	defer conn.Close()
 	defer close(link.in)
-	view := newTerminalView(conn, defaultPrefs, false)
+	view := NewView(conn, defaultStyle, false)
 	p := ggui.NewProbe(view, ggui.Sz(800, 400))
 	defer p.Close()
 	link.output(t, "\x1b[?1049h\x1b[?1003h\x1b[?1006hthe agent's screen")
@@ -442,11 +442,11 @@ func TestTheWheelWaitsForTheProgram(t *testing.T) {
 // wheelPatience still goes to a program that stays silent.
 func TestTheWheelOwesOnlyTheLatestTurn(t *testing.T) {
 	link := newFakeLink()
-	conn, err := newTermConn("s1", link, 80, 24, func() {})
+	conn, err := New("s1", link, 80, 24, func() {})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.close()
+	defer conn.Close()
 	defer close(link.in)
 	link.output(t, "\x1b[?1049h\x1b[?1003h\x1b[?1006hthe agent's screen")
 	waitFor(t, func() bool { return conn.mouseReported() })
@@ -494,13 +494,13 @@ func TestTheWheelOwesOnlyTheLatestTurn(t *testing.T) {
 // screen again.
 func TestATerminalNotShownKeepsTheScreenItCopied(t *testing.T) {
 	link := newFakeLink()
-	conn, err := newTermConn("s1", link, 80, 24, func() {})
+	conn, err := New("s1", link, 80, 24, func() {})
 	if err != nil {
 		t.Fatal(err)
 	}
-	view := newTerminalView(conn, defaultPrefs, false)
+	view := NewView(conn, defaultStyle, false)
 	p := ggui.NewProbe(widget.Column(otherTarget(), widget.Expanded(view)).Stretch(), ggui.Sz(800, 400))
-	defer func() { p.Close(); close(link.in); conn.close() }()
+	defer func() { p.Close(); close(link.in); conn.Close() }()
 	img := ggfx.NewImage(800, 400)
 	p.Draw(img)
 	link.output(t, "hello world\r\n")
@@ -530,7 +530,7 @@ func TestATerminalNotShownKeepsTheScreenItCopied(t *testing.T) {
 // and moves as far as it turned in all; one the other way, or after a
 // pause, starts afresh.
 func TestAScrollMovesAtOnce(t *testing.T) {
-	var v terminalView
+	var v View
 	now := time.Now()
 	step := func(dy float64) int { now = now.Add(10 * time.Millisecond); return v.turnLines(dy, now) }
 	if got := step(0.25); got != 1 {
@@ -555,7 +555,7 @@ func TestAScrollMovesAtOnce(t *testing.T) {
 // A trackpad's scroll, in pixels, turns lines by the cell's height; a
 // wheel's notch, three.
 func TestATrackpadScrollsByPixels(t *testing.T) {
-	v := terminalView{cellH: 16}
+	v := View{cellH: 16}
 	pad := ggui.PointerEvent{Scroll: ggui.Pt(0, 32), ScrollPixels: true, ScrollPhase: ggui.ScrollPhaseChanged}
 	if got := v.scrollLines(pad); got != 2 {
 		t.Fatalf("32 points turned %v lines", got)
@@ -569,11 +569,11 @@ func TestATrackpadScrollsByPixels(t *testing.T) {
 // a click does.
 func TestMovesKeepToTheBudgetAndClicksEndATurn(t *testing.T) {
 	link := newFakeLink()
-	conn, err := newTermConn("s1", link, 80, 24, func() {})
+	conn, err := New("s1", link, 80, 24, func() {})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.close()
+	defer conn.Close()
 	defer close(link.in)
 	link.output(t, "\x1b[?1049h\x1b[?1003h\x1b[?1006hthe agent's screen")
 	waitFor(t, func() bool { return conn.mouseReported() })
