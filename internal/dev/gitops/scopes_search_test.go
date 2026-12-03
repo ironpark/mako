@@ -12,7 +12,7 @@ import (
 
 func TestLatestTurnSnapshotHandlesUntrackedCommitsAndLargeFiles(t *testing.T) {
 	ctx := context.Background()
-	repo := initTestRepo(t)
+	repo := initScopeTestRepo(t)
 
 	// Pre-existing untracked files BEFORE the turn starts.
 	mustWrite(t, filepath.Join(repo, "keep_untracked.txt"), "preexisting untracked\n")
@@ -134,7 +134,7 @@ func TestCheckpointDivergenceDetectionAndUnbornRoot(t *testing.T) {
 
 	// 2. Normal repo: checkout -b right before capture in same second must NOT warn,
 	// commit --amend must NOT warn, and git reset --hard HEAD~1 MUST warn naming "reset".
-	repo := initTestRepo(t)
+	repo := initScopeTestRepo(t)
 	mustWrite(t, filepath.Join(repo, "f.txt"), "c1\n")
 	gitRunTest(t, repo, "add", "f.txt")
 	gitRunTest(t, repo, "commit", "-m", "c1")
@@ -251,7 +251,7 @@ func TestResolveBaseBranchPrefersOriginDefaultAndSubfolderBaseStatus(t *testing.
 
 func TestSearchDiffAllFourScopes(t *testing.T) {
 	ctx := context.Background()
-	repo := initTestRepo(t)
+	repo := initScopeTestRepo(t)
 	mustWrite(t, filepath.Join(repo, "a.go"), "package a\nfunc original() {}\n")
 	gitRunTest(t, repo, "add", "a.go")
 	gitRunTest(t, repo, "commit", "-m", "initial")
@@ -306,7 +306,7 @@ func TestSearchDiffAllFourScopes(t *testing.T) {
 	}
 }
 
-func initTestRepo(t *testing.T) string {
+func initScopeTestRepo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	gitRunTest(t, dir, "init", "-b", "main")
@@ -336,7 +336,7 @@ func mustWrite(t *testing.T, p, content string) {
 
 func TestOversizedUntrackedFileNotDeletedOnLatestTurn(t *testing.T) {
 	ctx := context.Background()
-	repo := initTestRepo(t)
+	repo := initScopeTestRepo(t)
 
 	// Create a >4 MiB untracked file BEFORE turn capture.
 	bigBefore := filepath.Join(repo, "big-before.bin")
@@ -383,7 +383,7 @@ func TestOversizedUntrackedFileNotDeletedOnLatestTurn(t *testing.T) {
 
 func TestWorktreeSnapshotDisablesCleanFilter(t *testing.T) {
 	ctx := context.Background()
-	repo := initTestRepo(t)
+	repo := initScopeTestRepo(t)
 	marker := filepath.Join(t.TempDir(), "filter-ran")
 	if err := os.WriteFile(filepath.Join(repo, ".gitattributes"), []byte("*.txt filter=evil\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -404,7 +404,7 @@ func TestWorktreeSnapshotDisablesCleanFilter(t *testing.T) {
 
 func TestSingleFileDiffConfinesIntermediateSymlink(t *testing.T) {
 	ctx := context.Background()
-	repo := initTestRepo(t)
+	repo := initScopeTestRepo(t)
 	outside := t.TempDir()
 	secret := filepath.Join(outside, "secret.txt")
 	if err := os.WriteFile(secret, []byte("TOP_SECRET_DATA\n"), 0o644); err != nil {
@@ -430,7 +430,7 @@ func TestSingleFileDiffConfinesIntermediateSymlink(t *testing.T) {
 
 func TestFindCheckpointRejectsOrdinaryCommitAndLiveCompareDetectsReset(t *testing.T) {
 	ctx := context.Background()
-	repo := initTestRepo(t)
+	repo := initScopeTestRepo(t)
 	head := strings.TrimSpace(gitRunTest(t, repo, "rev-parse", "HEAD"))
 
 	if _, ok, err := FindCheckpoint(ctx, repo, head); err != nil || ok {
@@ -478,7 +478,7 @@ func TestFindCheckpointRejectsOrdinaryCommitAndLiveCompareDetectsReset(t *testin
 
 func TestSubfolderPrefixAndReconciledBranchStatusAndOversizedTrackedSearch(t *testing.T) {
 	ctx := context.Background()
-	repo := initTestRepo(t)
+	repo := initScopeTestRepo(t)
 	if err := os.MkdirAll(filepath.Join(repo, "sub"), 0o755); err != nil {
 		t.Fatal(err)
 	}

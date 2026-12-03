@@ -395,11 +395,11 @@ type GitDiff struct {
 	Base   string                 `protobuf:"bytes,6,opt,name=base,proto3" json:"base,omitempty"`
 	Pull   int64                  `protobuf:"varint,7,opt,name=pull,proto3" json:"pull,omitempty"` // the pull request whose change it is, read from its forge
 	// checkpoint diffs from a captured turn checkpoint commit to the current work
-	// tree (or to checkpoint_to when set), revision 64.
+	// tree (or to checkpoint_to when set), revision 66.
 	Checkpoint   string `protobuf:"bytes,8,opt,name=checkpoint,proto3" json:"checkpoint,omitempty"`
 	CheckpointTo string `protobuf:"bytes,9,opt,name=checkpoint_to,json=checkpointTo,proto3" json:"checkpoint_to,omitempty"`
 	// session_id resolves the session's current turn checkpoint when checkpoint
-	// is empty (revision 64).
+	// is empty (revision 66).
 	SessionId     string `protobuf:"bytes,10,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -513,10 +513,10 @@ type Diff struct {
 	Lines     []*DiffLine            `protobuf:"bytes,3,rep,name=lines,proto3" json:"lines,omitempty"`
 	Truncated bool                   `protobuf:"varint,4,opt,name=truncated,proto3" json:"truncated,omitempty"`
 	// diff_scope echoes the diff scope that answered GitDiff ("uncommitted",
-	// "latest_turn", "commit", or "branch"), revision 64.
+	// "latest_turn", "commit", or "branch"), revision 66.
 	DiffScope string `protobuf:"bytes,5,opt,name=diff_scope,json=diffScope,proto3" json:"diff_scope,omitempty"`
 	// checkpoint echoes the checkpoint commit SHA resolved for "latest_turn"
-	// diffs (revision 64).
+	// diffs (revision 66).
 	Checkpoint    string `protobuf:"bytes,6,opt,name=checkpoint,proto3" json:"checkpoint,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -672,7 +672,7 @@ type GitLog struct {
 	Max    int64                  `protobuf:"varint,3,opt,name=max,proto3" json:"max,omitempty"`
 	Known  string                 `protobuf:"bytes,4,opt,name=known,proto3" json:"known,omitempty"` // the fingerprint the asker has
 	// base restricts commits to --first-parent <merge-base>..HEAD ("auto"
-	// resolves the branch's base automatically), revision 64.
+	// resolves the branch's base automatically), revision 66.
 	Base          string `protobuf:"bytes,5,opt,name=base,proto3" json:"base,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -751,11 +751,11 @@ type GitHistory struct {
 	More        bool                   `protobuf:"varint,3,opt,name=more,proto3" json:"more,omitempty"`
 	Fingerprint string                 `protobuf:"bytes,4,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
 	Unchanged   bool                   `protobuf:"varint,5,opt,name=unchanged,proto3" json:"unchanged,omitempty"` // as known; commits are left out
-	// resolved_base is the resolved base branch when GitLog.base was set (revision 64).
+	// resolved_base is the resolved base branch when GitLog.base was set (revision 66).
 	ResolvedBase string `protobuf:"bytes,6,opt,name=resolved_base,json=resolvedBase,proto3" json:"resolved_base,omitempty"`
-	// on_base_branch reports whether HEAD is currently on the resolved base branch (revision 64).
+	// on_base_branch reports whether HEAD is currently on the resolved base branch (revision 66).
 	OnBaseBranch bool `protobuf:"varint,7,opt,name=on_base_branch,json=onBaseBranch,proto3" json:"on_base_branch,omitempty"`
-	// disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+	// disabled_reason explains why a base-scoped commit list could not be resolved (revision 66).
 	DisabledReason string `protobuf:"bytes,8,opt,name=disabled_reason,json=disabledReason,proto3" json:"disabled_reason,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
@@ -1277,7 +1277,7 @@ func (x *GitResult) GetTruncated() bool {
 }
 
 // GitScopedChanges asks for the changed files of a repository in a read-only
-// diff scope ("latest_turn" or "branch"), revision 64.
+// diff scope ("latest_turn" or "branch"), revision 66.
 type GitScopedChanges struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	NodeId string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
@@ -1375,7 +1375,7 @@ func (x *GitScopedChanges) GetCheckpointTo() string {
 	return ""
 }
 
-// GitScopedChangesResult answers GitScopedChanges (revision 64).
+// GitScopedChangesResult answers GitScopedChanges (revision 66).
 type GitScopedChangesResult struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
 	Root              string                 `protobuf:"bytes,1,opt,name=root,proto3" json:"root,omitempty"`
@@ -1524,7 +1524,7 @@ func (x *GitScopedChangesResult) GetOnBaseBranch() bool {
 	return false
 }
 
-// GitDiffSearch searches across all changed files in a diff scope (revision 64).
+// GitDiffSearch searches across all changed files in a diff scope (revision 66).
 type GitDiffSearch struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	NodeId string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
@@ -1634,7 +1634,7 @@ func (x *GitDiffSearch) GetMaxMatches() int32 {
 	return 0
 }
 
-// GitDiffSearchMatch is one matched line in a diff search result (revision 64).
+// GitDiffSearchMatch is one matched line in a diff search result (revision 66).
 type GitDiffSearchMatch struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Path    string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
@@ -1736,7 +1736,7 @@ func (x *GitDiffSearchMatch) GetDrawerOnly() bool {
 	return false
 }
 
-// GitDiffSearchResult answers GitDiffSearch (revision 64).
+// GitDiffSearchResult answers GitDiffSearch (revision 66).
 type GitDiffSearchResult struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	DiffScope      string                 `protobuf:"bytes,1,opt,name=diff_scope,json=diffScope,proto3" json:"diff_scope,omitempty"`

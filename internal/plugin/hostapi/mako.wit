@@ -80,7 +80,7 @@ interface types {
   }
 
   /// GitServiceScopedChangesRequest asks for changed files in a read-only diff
-  /// scope ("latest_turn" or "branch"), revision 64.
+  /// scope ("latest_turn" or "branch"), revision 66.
   record git-service-scoped-changes-request {
     target: option<git-target>,
     /// diff_scope is "latest_turn" or "branch".
@@ -96,7 +96,7 @@ interface types {
   }
 
   /// GitServiceScopedChangesResponse holds changed files and scope metadata
-  /// for a read-only diff scope (revision 64).
+  /// for a read-only diff scope (revision 66).
   record git-service-scoped-changes-response {
     root: string,
     branch: string,
@@ -123,7 +123,7 @@ interface types {
     /// known is the fingerprint the caller already holds.
     known: string,
     /// base restricts commits to --first-parent <merge-base>..HEAD ("auto"
-    /// resolves the branch's base automatically), revision 64.
+    /// resolves the branch's base automatically), revision 66.
     base: string,
   }
 
@@ -134,11 +134,11 @@ interface types {
     more: bool,
     fingerprint: string,
     unchanged: bool,
-    /// resolved_base is the resolved base branch when base was requested (revision 64).
+    /// resolved_base is the resolved base branch when base was requested (revision 66).
     resolved-base: string,
-    /// on_base_branch reports whether HEAD is currently on the resolved base branch (revision 64).
+    /// on_base_branch reports whether HEAD is currently on the resolved base branch (revision 66).
     on-base-branch: bool,
-    /// disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+    /// disabled_reason explains why a base-scoped commit list could not be resolved (revision 66).
     disabled-reason: string,
   }
 
@@ -1463,7 +1463,7 @@ interface git {
   status: func(req: git-service-status-request) -> result<git-service-status-response, string>;
 
   /// ScopedChanges reads changed files in a read-only diff scope
-  /// ("latest_turn" or "branch"), revision 64.
+  /// ("latest_turn" or "branch"), revision 66.
   /// Needs the permission git:read.
   scoped-changes: func(req: git-service-scoped-changes-request) -> result<git-service-scoped-changes-response, string>;
 

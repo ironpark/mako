@@ -66,7 +66,7 @@ public interface GitHistoryOrBuilder extends
 
   /**
    * <pre>
-   * resolved_base is the resolved base branch when GitLog.base was set (revision 64).
+   * resolved_base is the resolved base branch when GitLog.base was set (revision 66).
    * </pre>
    *
    * <code>string resolved_base = 6 [json_name = "resolvedBase"];</code>
@@ -75,7 +75,7 @@ public interface GitHistoryOrBuilder extends
   java.lang.String getResolvedBase();
   /**
    * <pre>
-   * resolved_base is the resolved base branch when GitLog.base was set (revision 64).
+   * resolved_base is the resolved base branch when GitLog.base was set (revision 66).
    * </pre>
    *
    * <code>string resolved_base = 6 [json_name = "resolvedBase"];</code>
@@ -86,7 +86,7 @@ public interface GitHistoryOrBuilder extends
 
   /**
    * <pre>
-   * on_base_branch reports whether HEAD is currently on the resolved base branch (revision 64).
+   * on_base_branch reports whether HEAD is currently on the resolved base branch (revision 66).
    * </pre>
    *
    * <code>bool on_base_branch = 7 [json_name = "onBaseBranch"];</code>
@@ -96,7 +96,7 @@ public interface GitHistoryOrBuilder extends
 
   /**
    * <pre>
-   * disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+   * disabled_reason explains why a base-scoped commit list could not be resolved (revision 66).
    * </pre>
    *
    * <code>string disabled_reason = 8 [json_name = "disabledReason"];</code>
@@ -105,7 +105,7 @@ public interface GitHistoryOrBuilder extends
   java.lang.String getDisabledReason();
   /**
    * <pre>
-   * disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+   * disabled_reason explains why a base-scoped commit list could not be resolved (revision 66).
    * </pre>
    *
    * <code>string disabled_reason = 8 [json_name = "disabledReason"];</code>

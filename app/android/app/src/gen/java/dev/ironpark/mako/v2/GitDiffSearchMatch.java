@@ -7,7 +7,7 @@ package dev.ironpark.mako.v2;
 
 /**
  * <pre>
- * GitDiffSearchMatch is one matched line in a diff search result (revision 64).
+ * GitDiffSearchMatch is one matched line in a diff search result (revision 66).
  * </pre>
  *
  * Protobuf type {@code mako.v2.GitDiffSearchMatch}
@@ -455,7 +455,7 @@ public  final class GitDiffSearchMatch extends
 
   /**
    * <pre>
-   * GitDiffSearchMatch is one matched line in a diff search result (revision 64).
+   * GitDiffSearchMatch is one matched line in a diff search result (revision 66).
    * </pre>
    *
    * Protobuf type {@code mako.v2.GitDiffSearchMatch}

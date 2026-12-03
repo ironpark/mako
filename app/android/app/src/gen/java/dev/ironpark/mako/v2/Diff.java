@@ -222,7 +222,7 @@ public  final class Diff extends
   /**
    * <pre>
    * diff_scope echoes the diff scope that answered GitDiff ("uncommitted",
-   * "latest_turn", "commit", or "branch"), revision 64.
+   * "latest_turn", "commit", or "branch"), revision 66.
    * </pre>
    *
    * <code>string diff_scope = 5 [json_name = "diffScope"];</code>
@@ -235,7 +235,7 @@ public  final class Diff extends
   /**
    * <pre>
    * diff_scope echoes the diff scope that answered GitDiff ("uncommitted",
-   * "latest_turn", "commit", or "branch"), revision 64.
+   * "latest_turn", "commit", or "branch"), revision 66.
    * </pre>
    *
    * <code>string diff_scope = 5 [json_name = "diffScope"];</code>
@@ -249,7 +249,7 @@ public  final class Diff extends
   /**
    * <pre>
    * diff_scope echoes the diff scope that answered GitDiff ("uncommitted",
-   * "latest_turn", "commit", or "branch"), revision 64.
+   * "latest_turn", "commit", or "branch"), revision 66.
    * </pre>
    *
    * <code>string diff_scope = 5 [json_name = "diffScope"];</code>
@@ -264,7 +264,7 @@ public  final class Diff extends
   /**
    * <pre>
    * diff_scope echoes the diff scope that answered GitDiff ("uncommitted",
-   * "latest_turn", "commit", or "branch"), revision 64.
+   * "latest_turn", "commit", or "branch"), revision 66.
    * </pre>
    *
    * <code>string diff_scope = 5 [json_name = "diffScope"];</code>
@@ -276,7 +276,7 @@ public  final class Diff extends
   /**
    * <pre>
    * diff_scope echoes the diff scope that answered GitDiff ("uncommitted",
-   * "latest_turn", "commit", or "branch"), revision 64.
+   * "latest_turn", "commit", or "branch"), revision 66.
    * </pre>
    *
    * <code>string diff_scope = 5 [json_name = "diffScope"];</code>
@@ -294,7 +294,7 @@ public  final class Diff extends
   /**
    * <pre>
    * checkpoint echoes the checkpoint commit SHA resolved for "latest_turn"
-   * diffs (revision 64).
+   * diffs (revision 66).
    * </pre>
    *
    * <code>string checkpoint = 6 [json_name = "checkpoint"];</code>
@@ -307,7 +307,7 @@ public  final class Diff extends
   /**
    * <pre>
    * checkpoint echoes the checkpoint commit SHA resolved for "latest_turn"
-   * diffs (revision 64).
+   * diffs (revision 66).
    * </pre>
    *
    * <code>string checkpoint = 6 [json_name = "checkpoint"];</code>
@@ -321,7 +321,7 @@ public  final class Diff extends
   /**
    * <pre>
    * checkpoint echoes the checkpoint commit SHA resolved for "latest_turn"
-   * diffs (revision 64).
+   * diffs (revision 66).
    * </pre>
    *
    * <code>string checkpoint = 6 [json_name = "checkpoint"];</code>
@@ -336,7 +336,7 @@ public  final class Diff extends
   /**
    * <pre>
    * checkpoint echoes the checkpoint commit SHA resolved for "latest_turn"
-   * diffs (revision 64).
+   * diffs (revision 66).
    * </pre>
    *
    * <code>string checkpoint = 6 [json_name = "checkpoint"];</code>
@@ -348,7 +348,7 @@ public  final class Diff extends
   /**
    * <pre>
    * checkpoint echoes the checkpoint commit SHA resolved for "latest_turn"
-   * diffs (revision 64).
+   * diffs (revision 66).
    * </pre>
    *
    * <code>string checkpoint = 6 [json_name = "checkpoint"];</code>
@@ -672,7 +672,7 @@ public  final class Diff extends
     /**
      * <pre>
      * diff_scope echoes the diff scope that answered GitDiff ("uncommitted",
-     * "latest_turn", "commit", or "branch"), revision 64.
+     * "latest_turn", "commit", or "branch"), revision 66.
      * </pre>
      *
      * <code>string diff_scope = 5 [json_name = "diffScope"];</code>
@@ -685,7 +685,7 @@ public  final class Diff extends
     /**
      * <pre>
      * diff_scope echoes the diff scope that answered GitDiff ("uncommitted",
-     * "latest_turn", "commit", or "branch"), revision 64.
+     * "latest_turn", "commit", or "branch"), revision 66.
      * </pre>
      *
      * <code>string diff_scope = 5 [json_name = "diffScope"];</code>
@@ -699,7 +699,7 @@ public  final class Diff extends
     /**
      * <pre>
      * diff_scope echoes the diff scope that answered GitDiff ("uncommitted",
-     * "latest_turn", "commit", or "branch"), revision 64.
+     * "latest_turn", "commit", or "branch"), revision 66.
      * </pre>
      *
      * <code>string diff_scope = 5 [json_name = "diffScope"];</code>
@@ -715,7 +715,7 @@ public  final class Diff extends
     /**
      * <pre>
      * diff_scope echoes the diff scope that answered GitDiff ("uncommitted",
-     * "latest_turn", "commit", or "branch"), revision 64.
+     * "latest_turn", "commit", or "branch"), revision 66.
      * </pre>
      *
      * <code>string diff_scope = 5 [json_name = "diffScope"];</code>
@@ -729,7 +729,7 @@ public  final class Diff extends
     /**
      * <pre>
      * diff_scope echoes the diff scope that answered GitDiff ("uncommitted",
-     * "latest_turn", "commit", or "branch"), revision 64.
+     * "latest_turn", "commit", or "branch"), revision 66.
      * </pre>
      *
      * <code>string diff_scope = 5 [json_name = "diffScope"];</code>
@@ -746,7 +746,7 @@ public  final class Diff extends
     /**
      * <pre>
      * checkpoint echoes the checkpoint commit SHA resolved for "latest_turn"
-     * diffs (revision 64).
+     * diffs (revision 66).
      * </pre>
      *
      * <code>string checkpoint = 6 [json_name = "checkpoint"];</code>
@@ -759,7 +759,7 @@ public  final class Diff extends
     /**
      * <pre>
      * checkpoint echoes the checkpoint commit SHA resolved for "latest_turn"
-     * diffs (revision 64).
+     * diffs (revision 66).
      * </pre>
      *
      * <code>string checkpoint = 6 [json_name = "checkpoint"];</code>
@@ -773,7 +773,7 @@ public  final class Diff extends
     /**
      * <pre>
      * checkpoint echoes the checkpoint commit SHA resolved for "latest_turn"
-     * diffs (revision 64).
+     * diffs (revision 66).
      * </pre>
      *
      * <code>string checkpoint = 6 [json_name = "checkpoint"];</code>
@@ -789,7 +789,7 @@ public  final class Diff extends
     /**
      * <pre>
      * checkpoint echoes the checkpoint commit SHA resolved for "latest_turn"
-     * diffs (revision 64).
+     * diffs (revision 66).
      * </pre>
      *
      * <code>string checkpoint = 6 [json_name = "checkpoint"];</code>
@@ -803,7 +803,7 @@ public  final class Diff extends
     /**
      * <pre>
      * checkpoint echoes the checkpoint commit SHA resolved for "latest_turn"
-     * diffs (revision 64).
+     * diffs (revision 66).
      * </pre>
      *
      * <code>string checkpoint = 6 [json_name = "checkpoint"];</code>

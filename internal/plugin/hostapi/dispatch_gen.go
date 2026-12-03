@@ -40,7 +40,7 @@ type Handler interface {
 	GitStatus(ctx context.Context, req *GitServiceStatusRequest) (*GitServiceStatusResponse, error)
 	// GitScopedChanges carries out git.scopedChanges.
 	// ScopedChanges reads changed files in a read-only diff scope
-	// ("latest_turn" or "branch"), revision 64.
+	// ("latest_turn" or "branch"), revision 66.
 	GitScopedChanges(ctx context.Context, req *GitServiceScopedChangesRequest) (*GitServiceScopedChangesResponse, error)
 	// GitHistory carries out git.history.
 	// History lists recent commits of a repository, skipping the commit list

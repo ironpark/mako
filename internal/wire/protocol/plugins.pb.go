@@ -1121,7 +1121,7 @@ type PluginOpen struct {
 	// merging into base, from commit when set ("new_session", revision 57).
 	Worktree bool   `protobuf:"varint,23,opt,name=worktree,proto3" json:"worktree,omitempty"`
 	Branch   string `protobuf:"bytes,24,opt,name=branch,proto3" json:"branch,omitempty"`
-	// Diff scope and cross-file diff search intent fields (revision 64).
+	// Diff scope and cross-file diff search intent fields (revision 66).
 	// Used by "diff" and "search_diff" intents.
 	DiffScope     string `protobuf:"bytes,25,opt,name=diff_scope,json=diffScope,proto3" json:"diff_scope,omitempty"`
 	Checkpoint    string `protobuf:"bytes,26,opt,name=checkpoint,proto3" json:"checkpoint,omitempty"`

@@ -354,7 +354,7 @@ public  final class GitDiff extends
   /**
    * <pre>
    * checkpoint diffs from a captured turn checkpoint commit to the current work
-   * tree (or to checkpoint_to when set), revision 64.
+   * tree (or to checkpoint_to when set), revision 66.
    * </pre>
    *
    * <code>string checkpoint = 8 [json_name = "checkpoint"];</code>
@@ -367,7 +367,7 @@ public  final class GitDiff extends
   /**
    * <pre>
    * checkpoint diffs from a captured turn checkpoint commit to the current work
-   * tree (or to checkpoint_to when set), revision 64.
+   * tree (or to checkpoint_to when set), revision 66.
    * </pre>
    *
    * <code>string checkpoint = 8 [json_name = "checkpoint"];</code>
@@ -381,7 +381,7 @@ public  final class GitDiff extends
   /**
    * <pre>
    * checkpoint diffs from a captured turn checkpoint commit to the current work
-   * tree (or to checkpoint_to when set), revision 64.
+   * tree (or to checkpoint_to when set), revision 66.
    * </pre>
    *
    * <code>string checkpoint = 8 [json_name = "checkpoint"];</code>
@@ -396,7 +396,7 @@ public  final class GitDiff extends
   /**
    * <pre>
    * checkpoint diffs from a captured turn checkpoint commit to the current work
-   * tree (or to checkpoint_to when set), revision 64.
+   * tree (or to checkpoint_to when set), revision 66.
    * </pre>
    *
    * <code>string checkpoint = 8 [json_name = "checkpoint"];</code>
@@ -408,7 +408,7 @@ public  final class GitDiff extends
   /**
    * <pre>
    * checkpoint diffs from a captured turn checkpoint commit to the current work
-   * tree (or to checkpoint_to when set), revision 64.
+   * tree (or to checkpoint_to when set), revision 66.
    * </pre>
    *
    * <code>string checkpoint = 8 [json_name = "checkpoint"];</code>
@@ -473,7 +473,7 @@ public  final class GitDiff extends
   /**
    * <pre>
    * session_id resolves the session's current turn checkpoint when checkpoint
-   * is empty (revision 64).
+   * is empty (revision 66).
    * </pre>
    *
    * <code>string session_id = 10 [json_name = "sessionId"];</code>
@@ -486,7 +486,7 @@ public  final class GitDiff extends
   /**
    * <pre>
    * session_id resolves the session's current turn checkpoint when checkpoint
-   * is empty (revision 64).
+   * is empty (revision 66).
    * </pre>
    *
    * <code>string session_id = 10 [json_name = "sessionId"];</code>
@@ -500,7 +500,7 @@ public  final class GitDiff extends
   /**
    * <pre>
    * session_id resolves the session's current turn checkpoint when checkpoint
-   * is empty (revision 64).
+   * is empty (revision 66).
    * </pre>
    *
    * <code>string session_id = 10 [json_name = "sessionId"];</code>
@@ -515,7 +515,7 @@ public  final class GitDiff extends
   /**
    * <pre>
    * session_id resolves the session's current turn checkpoint when checkpoint
-   * is empty (revision 64).
+   * is empty (revision 66).
    * </pre>
    *
    * <code>string session_id = 10 [json_name = "sessionId"];</code>
@@ -527,7 +527,7 @@ public  final class GitDiff extends
   /**
    * <pre>
    * session_id resolves the session's current turn checkpoint when checkpoint
-   * is empty (revision 64).
+   * is empty (revision 66).
    * </pre>
    *
    * <code>string session_id = 10 [json_name = "sessionId"];</code>
@@ -978,7 +978,7 @@ public  final class GitDiff extends
     /**
      * <pre>
      * checkpoint diffs from a captured turn checkpoint commit to the current work
-     * tree (or to checkpoint_to when set), revision 64.
+     * tree (or to checkpoint_to when set), revision 66.
      * </pre>
      *
      * <code>string checkpoint = 8 [json_name = "checkpoint"];</code>
@@ -991,7 +991,7 @@ public  final class GitDiff extends
     /**
      * <pre>
      * checkpoint diffs from a captured turn checkpoint commit to the current work
-     * tree (or to checkpoint_to when set), revision 64.
+     * tree (or to checkpoint_to when set), revision 66.
      * </pre>
      *
      * <code>string checkpoint = 8 [json_name = "checkpoint"];</code>
@@ -1005,7 +1005,7 @@ public  final class GitDiff extends
     /**
      * <pre>
      * checkpoint diffs from a captured turn checkpoint commit to the current work
-     * tree (or to checkpoint_to when set), revision 64.
+     * tree (or to checkpoint_to when set), revision 66.
      * </pre>
      *
      * <code>string checkpoint = 8 [json_name = "checkpoint"];</code>
@@ -1021,7 +1021,7 @@ public  final class GitDiff extends
     /**
      * <pre>
      * checkpoint diffs from a captured turn checkpoint commit to the current work
-     * tree (or to checkpoint_to when set), revision 64.
+     * tree (or to checkpoint_to when set), revision 66.
      * </pre>
      *
      * <code>string checkpoint = 8 [json_name = "checkpoint"];</code>
@@ -1035,7 +1035,7 @@ public  final class GitDiff extends
     /**
      * <pre>
      * checkpoint diffs from a captured turn checkpoint commit to the current work
-     * tree (or to checkpoint_to when set), revision 64.
+     * tree (or to checkpoint_to when set), revision 66.
      * </pre>
      *
      * <code>string checkpoint = 8 [json_name = "checkpoint"];</code>
@@ -1101,7 +1101,7 @@ public  final class GitDiff extends
     /**
      * <pre>
      * session_id resolves the session's current turn checkpoint when checkpoint
-     * is empty (revision 64).
+     * is empty (revision 66).
      * </pre>
      *
      * <code>string session_id = 10 [json_name = "sessionId"];</code>
@@ -1114,7 +1114,7 @@ public  final class GitDiff extends
     /**
      * <pre>
      * session_id resolves the session's current turn checkpoint when checkpoint
-     * is empty (revision 64).
+     * is empty (revision 66).
      * </pre>
      *
      * <code>string session_id = 10 [json_name = "sessionId"];</code>
@@ -1128,7 +1128,7 @@ public  final class GitDiff extends
     /**
      * <pre>
      * session_id resolves the session's current turn checkpoint when checkpoint
-     * is empty (revision 64).
+     * is empty (revision 66).
      * </pre>
      *
      * <code>string session_id = 10 [json_name = "sessionId"];</code>
@@ -1144,7 +1144,7 @@ public  final class GitDiff extends
     /**
      * <pre>
      * session_id resolves the session's current turn checkpoint when checkpoint
-     * is empty (revision 64).
+     * is empty (revision 66).
      * </pre>
      *
      * <code>string session_id = 10 [json_name = "sessionId"];</code>
@@ -1158,7 +1158,7 @@ public  final class GitDiff extends
     /**
      * <pre>
      * session_id resolves the session's current turn checkpoint when checkpoint
-     * is empty (revision 64).
+     * is empty (revision 66).
      * </pre>
      *
      * <code>string session_id = 10 [json_name = "sessionId"];</code>

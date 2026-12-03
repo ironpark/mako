@@ -8,7 +8,7 @@ package dev.ironpark.mako.v2;
 /**
  * <pre>
  * GitScopedChanges asks for the changed files of a repository in a read-only
- * diff scope ("latest_turn" or "branch"), revision 64.
+ * diff scope ("latest_turn" or "branch"), revision 66.
  * </pre>
  *
  * Protobuf type {@code mako.v2.GitScopedChanges}
@@ -543,7 +543,7 @@ public  final class GitScopedChanges extends
   /**
    * <pre>
    * GitScopedChanges asks for the changed files of a repository in a read-only
-   * diff scope ("latest_turn" or "branch"), revision 64.
+   * diff scope ("latest_turn" or "branch"), revision 66.
    * </pre>
    *
    * Protobuf type {@code mako.v2.GitScopedChanges}

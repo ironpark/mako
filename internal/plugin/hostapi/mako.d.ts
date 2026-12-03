@@ -656,7 +656,7 @@ export interface GitApi {
   status(req?: GitServiceStatusRequest): Promise<GitServiceStatusResponse>;
   /**
    * ScopedChanges reads changed files in a read-only diff scope
-   * ("latest_turn" or "branch"), revision 64.
+   * ("latest_turn" or "branch"), revision 66.
    *
    * Needs git:read.
    */
@@ -1323,7 +1323,7 @@ export interface GitWorktreeInfo {
 
 /**
  * GitServiceScopedChangesRequest asks for changed files in a read-only diff
- * scope ("latest_turn" or "branch"), revision 64.
+ * scope ("latest_turn" or "branch"), revision 66.
  */
 export interface GitServiceScopedChangesRequest {
   target?: GitTarget | null;
@@ -1341,7 +1341,7 @@ export interface GitServiceScopedChangesRequest {
 
 /**
  * GitServiceScopedChangesResponse holds changed files and scope metadata
- * for a read-only diff scope (revision 64).
+ * for a read-only diff scope (revision 66).
  */
 export interface GitServiceScopedChangesResponse {
   root?: string;
@@ -1370,7 +1370,7 @@ export interface GitServiceHistoryRequest {
   known?: string;
   /**
    * base restricts commits to --first-parent <merge-base>..HEAD ("auto"
-   * resolves the branch's base automatically), revision 64.
+   * resolves the branch's base automatically), revision 66.
    */
   base?: string;
 }
@@ -1382,11 +1382,11 @@ export interface GitServiceHistoryResponse {
   more?: boolean;
   fingerprint?: string;
   unchanged?: boolean;
-  /** resolved_base is the resolved base branch when base was requested (revision 64). */
+  /** resolved_base is the resolved base branch when base was requested (revision 66). */
   resolvedBase?: string;
-  /** on_base_branch reports whether HEAD is currently on the resolved base branch (revision 64). */
+  /** on_base_branch reports whether HEAD is currently on the resolved base branch (revision 66). */
   onBaseBranch?: boolean;
-  /** disabled_reason explains why a base-scoped commit list could not be resolved (revision 64). */
+  /** disabled_reason explains why a base-scoped commit list could not be resolved (revision 66). */
   disabledReason?: string;
 }
 

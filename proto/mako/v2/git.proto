@@ -65,11 +65,11 @@ message GitDiff {
   string base = 6;
   int64 pull = 7; // the pull request whose change it is, read from its forge
   // checkpoint diffs from a captured turn checkpoint commit to the current work
-  // tree (or to checkpoint_to when set), revision 64.
+  // tree (or to checkpoint_to when set), revision 66.
   string checkpoint = 8;
   string checkpoint_to = 9;
   // session_id resolves the session's current turn checkpoint when checkpoint
-  // is empty (revision 64).
+  // is empty (revision 66).
   string session_id = 10;
 }
 
@@ -80,10 +80,10 @@ message Diff {
   repeated DiffLine lines = 3;
   bool truncated = 4;
   // diff_scope echoes the diff scope that answered GitDiff ("uncommitted",
-  // "latest_turn", "commit", or "branch"), revision 64.
+  // "latest_turn", "commit", or "branch"), revision 66.
   string diff_scope = 5;
   // checkpoint echoes the checkpoint commit SHA resolved for "latest_turn"
-  // diffs (revision 64).
+  // diffs (revision 66).
   string checkpoint = 6;
 }
 
@@ -103,7 +103,7 @@ message GitLog {
   int64 max = 3;
   string known = 4; // the fingerprint the asker has
   // base restricts commits to --first-parent <merge-base>..HEAD ("auto"
-  // resolves the branch's base automatically), revision 64.
+  // resolves the branch's base automatically), revision 66.
   string base = 5;
 }
 
@@ -114,11 +114,11 @@ message GitHistory {
   bool more = 3;
   string fingerprint = 4;
   bool unchanged = 5; // as known; commits are left out
-  // resolved_base is the resolved base branch when GitLog.base was set (revision 64).
+  // resolved_base is the resolved base branch when GitLog.base was set (revision 66).
   string resolved_base = 6;
-  // on_base_branch reports whether HEAD is currently on the resolved base branch (revision 64).
+  // on_base_branch reports whether HEAD is currently on the resolved base branch (revision 66).
   bool on_base_branch = 7;
-  // disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+  // disabled_reason explains why a base-scoped commit list could not be resolved (revision 66).
   string disabled_reason = 8;
 }
 
@@ -177,7 +177,7 @@ message GitResult {
 }
 
 // GitScopedChanges asks for the changed files of a repository in a read-only
-// diff scope ("latest_turn" or "branch"), revision 64.
+// diff scope ("latest_turn" or "branch"), revision 66.
 message GitScopedChanges {
   string node_id = 1;
   string path = 2;
@@ -193,7 +193,7 @@ message GitScopedChanges {
   string checkpoint_to = 7;
 }
 
-// GitScopedChangesResult answers GitScopedChanges (revision 64).
+// GitScopedChangesResult answers GitScopedChanges (revision 66).
 message GitScopedChangesResult {
   string root = 1;
   string branch = 2;
@@ -211,7 +211,7 @@ message GitScopedChangesResult {
   bool on_base_branch = 14;
 }
 
-// GitDiffSearch searches across all changed files in a diff scope (revision 64).
+// GitDiffSearch searches across all changed files in a diff scope (revision 66).
 message GitDiffSearch {
   string node_id = 1;
   string root = 2;
@@ -225,7 +225,7 @@ message GitDiffSearch {
   int32 max_matches = 9;
 }
 
-// GitDiffSearchMatch is one matched line in a diff search result (revision 64).
+// GitDiffSearchMatch is one matched line in a diff search result (revision 66).
 message GitDiffSearchMatch {
   string path = 1;
   string from = 2;
@@ -238,7 +238,7 @@ message GitDiffSearchMatch {
   bool drawer_only = 8;
 }
 
-// GitDiffSearchResult answers GitDiffSearch (revision 64).
+// GitDiffSearchResult answers GitDiffSearch (revision 66).
 message GitDiffSearchResult {
   string diff_scope = 1;
   repeated GitDiffSearchMatch matches = 2;

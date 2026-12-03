@@ -297,7 +297,7 @@ public interface PluginOpenOrBuilder extends
 
   /**
    * <pre>
-   * Diff scope and cross-file diff search intent fields (revision 64).
+   * Diff scope and cross-file diff search intent fields (revision 66).
    * Used by "diff" and "search_diff" intents.
    * </pre>
    *
@@ -307,7 +307,7 @@ public interface PluginOpenOrBuilder extends
   java.lang.String getDiffScope();
   /**
    * <pre>
-   * Diff scope and cross-file diff search intent fields (revision 64).
+   * Diff scope and cross-file diff search intent fields (revision 66).
    * Used by "diff" and "search_diff" intents.
    * </pre>
    *

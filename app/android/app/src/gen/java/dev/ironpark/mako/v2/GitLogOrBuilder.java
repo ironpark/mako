@@ -63,7 +63,7 @@ public interface GitLogOrBuilder extends
   /**
    * <pre>
    * base restricts commits to --first-parent &lt;merge-base&gt;..HEAD ("auto"
-   * resolves the branch's base automatically), revision 64.
+   * resolves the branch's base automatically), revision 66.
    * </pre>
    *
    * <code>string base = 5 [json_name = "base"];</code>
@@ -73,7 +73,7 @@ public interface GitLogOrBuilder extends
   /**
    * <pre>
    * base restricts commits to --first-parent &lt;merge-base&gt;..HEAD ("auto"
-   * resolves the branch's base automatically), revision 64.
+   * resolves the branch's base automatically), revision 66.
    * </pre>
    *
    * <code>string base = 5 [json_name = "base"];</code>

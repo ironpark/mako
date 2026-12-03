@@ -375,12 +375,6 @@ type projectHead struct {
 	at                          time.Time
 }
 
-func (h *heads) invalidate(project string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	delete(h.known, project)
-}
-
 // of is project's branch, repository, its origin's owner and repository,
 // and its repository's stamp, read again once headsFor has passed.
 func (h *heads) of(project string) projectHead {

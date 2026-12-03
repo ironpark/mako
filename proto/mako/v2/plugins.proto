@@ -243,7 +243,7 @@ message PluginOpen {
   // merging into base, from commit when set ("new_session", revision 57).
   bool worktree = 23;
   string branch = 24;
-  // Diff scope and cross-file diff search intent fields (revision 64).
+  // Diff scope and cross-file diff search intent fields (revision 66).
   // Used by "diff" and "search_diff" intents.
   string diff_scope = 25;
   string checkpoint = 26;

@@ -178,17 +178,17 @@ func TestFindDiffMatchLineAndSplitRowHighlighting(t *testing.T) {
 func TestDiffSearchRegressionsRevisionRetargetSpaceAndScrollPrune(t *testing.T) {
 	m := newModel(config.Default(), "")
 
-	// P1 #11: supportsDiffScopes uses nodeSupportsRevision (rejects unknown / rev 63 self or peer).
+	// P1 #11: supportsDiffScopes uses nodeSupportsRevision (rejects unknown / older-revision self or peer).
 	if m.supportsDiffScopes("") {
 		t.Fatal("supportsDiffScopes should return false when Conn.Self is nil")
 	}
-	m.Conn.Set(connState{Self: &protocol.Node{Id: "local", Revision: 63}})
+	m.Conn.Set(connState{Self: &protocol.Node{Id: "local", Revision: protocol.RevisionDiffScopes - 1}})
 	if m.supportsDiffScopes("") {
-		t.Fatal("supportsDiffScopes should return false when local daemon is revision 63")
+		t.Fatal("supportsDiffScopes should return false when local daemon predates RevisionDiffScopes")
 	}
 	m.Conn.Set(connState{Self: &protocol.Node{Id: "local", Revision: protocol.RevisionDiffScopes}})
 	m.Nodes.Set([]*protocol.Node{
-		{Id: "peer-old", Revision: 63},
+		{Id: "peer-old", Revision: protocol.RevisionDiffScopes - 1},
 		{Id: "peer-new", Revision: protocol.RevisionDiffScopes},
 	})
 	if !m.supportsDiffScopes("") || !m.supportsDiffScopes("peer-new") || m.supportsDiffScopes("peer-old") || m.supportsDiffScopes("unknown-node") {

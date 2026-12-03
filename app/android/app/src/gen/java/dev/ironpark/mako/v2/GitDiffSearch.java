@@ -7,7 +7,7 @@ package dev.ironpark.mako.v2;
 
 /**
  * <pre>
- * GitDiffSearch searches across all changed files in a diff scope (revision 64).
+ * GitDiffSearch searches across all changed files in a diff scope (revision 66).
  * </pre>
  *
  * Protobuf type {@code mako.v2.GitDiffSearch}
@@ -535,7 +535,7 @@ public  final class GitDiffSearch extends
 
   /**
    * <pre>
-   * GitDiffSearch searches across all changed files in a diff scope (revision 64).
+   * GitDiffSearch searches across all changed files in a diff scope (revision 66).
    * </pre>
    *
    * Protobuf type {@code mako.v2.GitDiffSearch}

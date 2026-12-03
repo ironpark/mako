@@ -656,6 +656,7 @@ export function createActions(mako: Mako) {
         return;
       }
       s.message = drafted;
+      setFolderCommitDraft(ctx.scopeKey, drafted);
     },
 
     async commit(s: PanelState, submittedText?: unknown): Promise<void> {

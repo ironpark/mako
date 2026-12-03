@@ -7,7 +7,7 @@ package dev.ironpark.mako.v2;
 
 /**
  * <pre>
- * GitScopedChangesResult answers GitScopedChanges (revision 64).
+ * GitScopedChangesResult answers GitScopedChanges (revision 66).
  * </pre>
  *
  * Protobuf type {@code mako.v2.GitScopedChangesResult}
@@ -736,7 +736,7 @@ public  final class GitScopedChangesResult extends
 
   /**
    * <pre>
-   * GitScopedChangesResult answers GitScopedChanges (revision 64).
+   * GitScopedChangesResult answers GitScopedChanges (revision 66).
    * </pre>
    *
    * Protobuf type {@code mako.v2.GitScopedChangesResult}

@@ -630,10 +630,6 @@ for l in lines:
 }
 `
 
-func gitBaseStatus(ctx context.Context, h config.SSHHost, controlPath, remoteHome, rawPath, base string) (*protocol.GitChanges, error) {
-	return gitBaseStatusIn(ctx, h, controlPath, remoteHome, rawPath, base, "")
-}
-
 func gitBaseStatusIn(ctx context.Context, h config.SSHHost, controlPath, remoteHome, rawPath, base, pathPrefix string) (*protocol.GitChanges, error) {
 	if strings.HasPrefix(base, "-") || base == "" {
 		return nil, fmt.Errorf("%q is not a branch or commit", base)

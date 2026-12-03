@@ -21,7 +21,7 @@ type TabContext struct {
 
 // FolderSession describes a session running in a folder scope so folder-scoped
 // panels (such as mako-git) can render a session picker without remounting or
-// mutating shared BlockScope.session_id (revision 64).
+// mutating shared BlockScope.session_id (revision 66).
 type FolderSession struct {
 	ID            string `json:"id"`
 	Name          string `json:"name"`

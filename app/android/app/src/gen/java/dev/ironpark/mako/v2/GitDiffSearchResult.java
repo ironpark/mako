@@ -7,7 +7,7 @@ package dev.ironpark.mako.v2;
 
 /**
  * <pre>
- * GitDiffSearchResult answers GitDiffSearch (revision 64).
+ * GitDiffSearchResult answers GitDiffSearch (revision 66).
  * </pre>
  *
  * Protobuf type {@code mako.v2.GitDiffSearchResult}
@@ -444,7 +444,7 @@ public  final class GitDiffSearchResult extends
 
   /**
    * <pre>
-   * GitDiffSearchResult answers GitDiffSearch (revision 64).
+   * GitDiffSearchResult answers GitDiffSearch (revision 66).
    * </pre>
    *
    * Protobuf type {@code mako.v2.GitDiffSearchResult}

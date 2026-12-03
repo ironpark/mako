@@ -1848,10 +1848,6 @@ func (v *treeView) nodeWith(n *protocol.UiNode, inLine, bare bool) ggui.Widget {
 	return v.ensureInner(n).NodeWith(n, inLine, bare)
 }
 
-func renderTreeNodeIn(m *model, block, scope, pluginID string, form *blockForm, root, node *protocol.UiNode, sw *spaceWindowState) ggui.Widget {
-	return renderTreeNodeInstanceIn(m, block, scope, "", pluginID, form, root, node, sw)
-}
-
 func renderTreeNodeInstanceIn(m *model, block, scope, instance, pluginID string, form *blockForm, root, node *protocol.UiNode, sw *spaceWindowState) ggui.Widget {
 	return blockview.RenderTreeNode(guiBlockHost{m: m, sw: sw}, block, scope, instance, pluginID, form.ensureInner(), root, node)
 }

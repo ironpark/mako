@@ -281,7 +281,7 @@ public  final class GitHistory extends
   private java.lang.String resolvedBase_;
   /**
    * <pre>
-   * resolved_base is the resolved base branch when GitLog.base was set (revision 64).
+   * resolved_base is the resolved base branch when GitLog.base was set (revision 66).
    * </pre>
    *
    * <code>string resolved_base = 6 [json_name = "resolvedBase"];</code>
@@ -293,7 +293,7 @@ public  final class GitHistory extends
   }
   /**
    * <pre>
-   * resolved_base is the resolved base branch when GitLog.base was set (revision 64).
+   * resolved_base is the resolved base branch when GitLog.base was set (revision 66).
    * </pre>
    *
    * <code>string resolved_base = 6 [json_name = "resolvedBase"];</code>
@@ -306,7 +306,7 @@ public  final class GitHistory extends
   }
   /**
    * <pre>
-   * resolved_base is the resolved base branch when GitLog.base was set (revision 64).
+   * resolved_base is the resolved base branch when GitLog.base was set (revision 66).
    * </pre>
    *
    * <code>string resolved_base = 6 [json_name = "resolvedBase"];</code>
@@ -320,7 +320,7 @@ public  final class GitHistory extends
   }
   /**
    * <pre>
-   * resolved_base is the resolved base branch when GitLog.base was set (revision 64).
+   * resolved_base is the resolved base branch when GitLog.base was set (revision 66).
    * </pre>
    *
    * <code>string resolved_base = 6 [json_name = "resolvedBase"];</code>
@@ -331,7 +331,7 @@ public  final class GitHistory extends
   }
   /**
    * <pre>
-   * resolved_base is the resolved base branch when GitLog.base was set (revision 64).
+   * resolved_base is the resolved base branch when GitLog.base was set (revision 66).
    * </pre>
    *
    * <code>string resolved_base = 6 [json_name = "resolvedBase"];</code>
@@ -348,7 +348,7 @@ public  final class GitHistory extends
   private boolean onBaseBranch_;
   /**
    * <pre>
-   * on_base_branch reports whether HEAD is currently on the resolved base branch (revision 64).
+   * on_base_branch reports whether HEAD is currently on the resolved base branch (revision 66).
    * </pre>
    *
    * <code>bool on_base_branch = 7 [json_name = "onBaseBranch"];</code>
@@ -360,7 +360,7 @@ public  final class GitHistory extends
   }
   /**
    * <pre>
-   * on_base_branch reports whether HEAD is currently on the resolved base branch (revision 64).
+   * on_base_branch reports whether HEAD is currently on the resolved base branch (revision 66).
    * </pre>
    *
    * <code>bool on_base_branch = 7 [json_name = "onBaseBranch"];</code>
@@ -372,7 +372,7 @@ public  final class GitHistory extends
   }
   /**
    * <pre>
-   * on_base_branch reports whether HEAD is currently on the resolved base branch (revision 64).
+   * on_base_branch reports whether HEAD is currently on the resolved base branch (revision 66).
    * </pre>
    *
    * <code>bool on_base_branch = 7 [json_name = "onBaseBranch"];</code>
@@ -386,7 +386,7 @@ public  final class GitHistory extends
   private java.lang.String disabledReason_;
   /**
    * <pre>
-   * disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+   * disabled_reason explains why a base-scoped commit list could not be resolved (revision 66).
    * </pre>
    *
    * <code>string disabled_reason = 8 [json_name = "disabledReason"];</code>
@@ -398,7 +398,7 @@ public  final class GitHistory extends
   }
   /**
    * <pre>
-   * disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+   * disabled_reason explains why a base-scoped commit list could not be resolved (revision 66).
    * </pre>
    *
    * <code>string disabled_reason = 8 [json_name = "disabledReason"];</code>
@@ -411,7 +411,7 @@ public  final class GitHistory extends
   }
   /**
    * <pre>
-   * disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+   * disabled_reason explains why a base-scoped commit list could not be resolved (revision 66).
    * </pre>
    *
    * <code>string disabled_reason = 8 [json_name = "disabledReason"];</code>
@@ -425,7 +425,7 @@ public  final class GitHistory extends
   }
   /**
    * <pre>
-   * disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+   * disabled_reason explains why a base-scoped commit list could not be resolved (revision 66).
    * </pre>
    *
    * <code>string disabled_reason = 8 [json_name = "disabledReason"];</code>
@@ -436,7 +436,7 @@ public  final class GitHistory extends
   }
   /**
    * <pre>
-   * disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+   * disabled_reason explains why a base-scoped commit list could not be resolved (revision 66).
    * </pre>
    *
    * <code>string disabled_reason = 8 [json_name = "disabledReason"];</code>
@@ -820,7 +820,7 @@ public  final class GitHistory extends
 
     /**
      * <pre>
-     * resolved_base is the resolved base branch when GitLog.base was set (revision 64).
+     * resolved_base is the resolved base branch when GitLog.base was set (revision 66).
      * </pre>
      *
      * <code>string resolved_base = 6 [json_name = "resolvedBase"];</code>
@@ -832,7 +832,7 @@ public  final class GitHistory extends
     }
     /**
      * <pre>
-     * resolved_base is the resolved base branch when GitLog.base was set (revision 64).
+     * resolved_base is the resolved base branch when GitLog.base was set (revision 66).
      * </pre>
      *
      * <code>string resolved_base = 6 [json_name = "resolvedBase"];</code>
@@ -845,7 +845,7 @@ public  final class GitHistory extends
     }
     /**
      * <pre>
-     * resolved_base is the resolved base branch when GitLog.base was set (revision 64).
+     * resolved_base is the resolved base branch when GitLog.base was set (revision 66).
      * </pre>
      *
      * <code>string resolved_base = 6 [json_name = "resolvedBase"];</code>
@@ -860,7 +860,7 @@ public  final class GitHistory extends
     }
     /**
      * <pre>
-     * resolved_base is the resolved base branch when GitLog.base was set (revision 64).
+     * resolved_base is the resolved base branch when GitLog.base was set (revision 66).
      * </pre>
      *
      * <code>string resolved_base = 6 [json_name = "resolvedBase"];</code>
@@ -873,7 +873,7 @@ public  final class GitHistory extends
     }
     /**
      * <pre>
-     * resolved_base is the resolved base branch when GitLog.base was set (revision 64).
+     * resolved_base is the resolved base branch when GitLog.base was set (revision 66).
      * </pre>
      *
      * <code>string resolved_base = 6 [json_name = "resolvedBase"];</code>
@@ -889,7 +889,7 @@ public  final class GitHistory extends
 
     /**
      * <pre>
-     * on_base_branch reports whether HEAD is currently on the resolved base branch (revision 64).
+     * on_base_branch reports whether HEAD is currently on the resolved base branch (revision 66).
      * </pre>
      *
      * <code>bool on_base_branch = 7 [json_name = "onBaseBranch"];</code>
@@ -901,7 +901,7 @@ public  final class GitHistory extends
     }
     /**
      * <pre>
-     * on_base_branch reports whether HEAD is currently on the resolved base branch (revision 64).
+     * on_base_branch reports whether HEAD is currently on the resolved base branch (revision 66).
      * </pre>
      *
      * <code>bool on_base_branch = 7 [json_name = "onBaseBranch"];</code>
@@ -915,7 +915,7 @@ public  final class GitHistory extends
     }
     /**
      * <pre>
-     * on_base_branch reports whether HEAD is currently on the resolved base branch (revision 64).
+     * on_base_branch reports whether HEAD is currently on the resolved base branch (revision 66).
      * </pre>
      *
      * <code>bool on_base_branch = 7 [json_name = "onBaseBranch"];</code>
@@ -929,7 +929,7 @@ public  final class GitHistory extends
 
     /**
      * <pre>
-     * disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+     * disabled_reason explains why a base-scoped commit list could not be resolved (revision 66).
      * </pre>
      *
      * <code>string disabled_reason = 8 [json_name = "disabledReason"];</code>
@@ -941,7 +941,7 @@ public  final class GitHistory extends
     }
     /**
      * <pre>
-     * disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+     * disabled_reason explains why a base-scoped commit list could not be resolved (revision 66).
      * </pre>
      *
      * <code>string disabled_reason = 8 [json_name = "disabledReason"];</code>
@@ -954,7 +954,7 @@ public  final class GitHistory extends
     }
     /**
      * <pre>
-     * disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+     * disabled_reason explains why a base-scoped commit list could not be resolved (revision 66).
      * </pre>
      *
      * <code>string disabled_reason = 8 [json_name = "disabledReason"];</code>
@@ -969,7 +969,7 @@ public  final class GitHistory extends
     }
     /**
      * <pre>
-     * disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+     * disabled_reason explains why a base-scoped commit list could not be resolved (revision 66).
      * </pre>
      *
      * <code>string disabled_reason = 8 [json_name = "disabledReason"];</code>
@@ -982,7 +982,7 @@ public  final class GitHistory extends
     }
     /**
      * <pre>
-     * disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+     * disabled_reason explains why a base-scoped commit list could not be resolved (revision 66).
      * </pre>
      *
      * <code>string disabled_reason = 8 [json_name = "disabledReason"];</code>

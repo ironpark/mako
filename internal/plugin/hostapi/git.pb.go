@@ -552,7 +552,7 @@ func (x *GitWorktreeInfo) GetStart() string {
 }
 
 // GitServiceScopedChangesRequest asks for changed files in a read-only diff
-// scope ("latest_turn" or "branch"), revision 64.
+// scope ("latest_turn" or "branch"), revision 66.
 type GitServiceScopedChangesRequest struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Target *GitTarget             `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
@@ -643,7 +643,7 @@ func (x *GitServiceScopedChangesRequest) GetFresh() bool {
 }
 
 // GitServiceScopedChangesResponse holds changed files and scope metadata
-// for a read-only diff scope (revision 64).
+// for a read-only diff scope (revision 66).
 type GitServiceScopedChangesResponse struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	Root         string                 `protobuf:"bytes,1,opt,name=root,proto3" json:"root,omitempty"`
@@ -802,7 +802,7 @@ type GitServiceHistoryRequest struct {
 	// known is the fingerprint the caller already holds.
 	Known string `protobuf:"bytes,3,opt,name=known,proto3" json:"known,omitempty"`
 	// base restricts commits to --first-parent <merge-base>..HEAD ("auto"
-	// resolves the branch's base automatically), revision 64.
+	// resolves the branch's base automatically), revision 66.
 	Base          string `protobuf:"bytes,4,opt,name=base,proto3" json:"base,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -874,11 +874,11 @@ type GitServiceHistoryResponse struct {
 	More        bool                   `protobuf:"varint,3,opt,name=more,proto3" json:"more,omitempty"`
 	Fingerprint string                 `protobuf:"bytes,4,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
 	Unchanged   bool                   `protobuf:"varint,5,opt,name=unchanged,proto3" json:"unchanged,omitempty"`
-	// resolved_base is the resolved base branch when base was requested (revision 64).
+	// resolved_base is the resolved base branch when base was requested (revision 66).
 	ResolvedBase string `protobuf:"bytes,6,opt,name=resolved_base,json=resolvedBase,proto3" json:"resolved_base,omitempty"`
-	// on_base_branch reports whether HEAD is currently on the resolved base branch (revision 64).
+	// on_base_branch reports whether HEAD is currently on the resolved base branch (revision 66).
 	OnBaseBranch bool `protobuf:"varint,7,opt,name=on_base_branch,json=onBaseBranch,proto3" json:"on_base_branch,omitempty"`
-	// disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+	// disabled_reason explains why a base-scoped commit list could not be resolved (revision 66).
 	DisabledReason string `protobuf:"bytes,8,opt,name=disabled_reason,json=disabledReason,proto3" json:"disabled_reason,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
