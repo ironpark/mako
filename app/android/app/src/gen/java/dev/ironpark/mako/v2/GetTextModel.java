@@ -8,7 +8,7 @@ package dev.ironpark.mako.v2;
 /**
  * <pre>
  * GetTextModel asks this node's daemon for its lightweight text-generation
- * model configuration and key status. Local front-ends only. Revision 64.
+ * model configuration and key status. Local front-ends only. Revision 65.
  * </pre>
  *
  * Protobuf type {@code mako.v2.GetTextModel}
@@ -107,7 +107,7 @@ public  final class GetTextModel extends
   /**
    * <pre>
    * GetTextModel asks this node's daemon for its lightweight text-generation
-   * model configuration and key status. Local front-ends only. Revision 64.
+   * model configuration and key status. Local front-ends only. Revision 65.
    * </pre>
    *
    * Protobuf type {@code mako.v2.GetTextModel}

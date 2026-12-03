@@ -8,7 +8,7 @@ package dev.ironpark.mako.v2;
 /**
  * <pre>
  * TextModelStatus answers GetTextModel and SetTextModel with the active
- * configuration and key status (never the secret key itself). Revision 64.
+ * configuration and key status (never the secret key itself). Revision 65.
  * </pre>
  *
  * Protobuf type {@code mako.v2.TextModelStatus}
@@ -515,7 +515,7 @@ public  final class TextModelStatus extends
   /**
    * <pre>
    * TextModelStatus answers GetTextModel and SetTextModel with the active
-   * configuration and key status (never the secret key itself). Revision 64.
+   * configuration and key status (never the secret key itself). Revision 65.
    * </pre>
    *
    * Protobuf type {@code mako.v2.TextModelStatus}

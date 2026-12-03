@@ -9,7 +9,7 @@ package dev.ironpark.mako.v2;
  * <pre>
  * SetTextModel updates this node's lightweight text-generation model config
  * and optionally writes or clears its vault API key. Local front-ends only.
- * Revision 64.
+ * Revision 65.
  * </pre>
  *
  * Protobuf type {@code mako.v2.SetTextModel}
@@ -401,7 +401,7 @@ public  final class SetTextModel extends
    * <pre>
    * SetTextModel updates this node's lightweight text-generation model config
    * and optionally writes or clears its vault API key. Local front-ends only.
-   * Revision 64.
+   * Revision 65.
    * </pre>
    *
    * Protobuf type {@code mako.v2.SetTextModel}

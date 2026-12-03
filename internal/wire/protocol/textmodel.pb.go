@@ -22,7 +22,7 @@ const (
 )
 
 // GetTextModel asks this node's daemon for its lightweight text-generation
-// model configuration and key status. Local front-ends only. Revision 64.
+// model configuration and key status. Local front-ends only. Revision 65.
 type GetTextModel struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -130,7 +130,7 @@ func (x *TextModelTasks) GetPrDescription() bool {
 }
 
 // TextModelStatus answers GetTextModel and SetTextModel with the active
-// configuration and key status (never the secret key itself). Revision 64.
+// configuration and key status (never the secret key itself). Revision 65.
 type TextModelStatus struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Provider      string                 `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
@@ -241,7 +241,7 @@ func (x *TextModelStatus) GetWarning() string {
 
 // SetTextModel updates this node's lightweight text-generation model config
 // and optionally writes or clears its vault API key. Local front-ends only.
-// Revision 64.
+// Revision 65.
 type SetTextModel struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Provider      string                 `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
@@ -337,7 +337,7 @@ func (x *SetTextModel) GetClear() bool {
 // TestTextModel runs the real session-title generation prompt at the real
 // token budget against either the draft parameters in this request (when
 // provider is non-empty) or the currently configured text_model. Local
-// front-ends only. Revision 64.
+// front-ends only. Revision 65.
 type TestTextModel struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Provider      string                 `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
@@ -406,7 +406,7 @@ func (x *TestTextModel) GetApiKey() string {
 	return ""
 }
 
-// TextModelTestResult answers TestTextModel. Revision 64.
+// TextModelTestResult answers TestTextModel. Revision 65.
 type TextModelTestResult struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Ok            bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`

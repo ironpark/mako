@@ -10,7 +10,7 @@ package dev.ironpark.mako.v2;
  * TestTextModel runs the real session-title generation prompt at the real
  * token budget against either the draft parameters in this request (when
  * provider is non-empty) or the currently configured text_model. Local
- * front-ends only. Revision 64.
+ * front-ends only. Revision 65.
  * </pre>
  *
  * Protobuf type {@code mako.v2.TestTextModel}
@@ -303,7 +303,7 @@ public  final class TestTextModel extends
    * TestTextModel runs the real session-title generation prompt at the real
    * token budget against either the draft parameters in this request (when
    * provider is non-empty) or the currently configured text_model. Local
-   * front-ends only. Revision 64.
+   * front-ends only. Revision 65.
    * </pre>
    *
    * Protobuf type {@code mako.v2.TestTextModel}

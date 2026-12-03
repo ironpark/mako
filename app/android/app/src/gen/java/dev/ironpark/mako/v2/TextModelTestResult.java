@@ -7,7 +7,7 @@ package dev.ironpark.mako.v2;
 
 /**
  * <pre>
- * TextModelTestResult answers TestTextModel. Revision 64.
+ * TextModelTestResult answers TestTextModel. Revision 65.
  * </pre>
  *
  * Protobuf type {@code mako.v2.TextModelTestResult}
@@ -349,7 +349,7 @@ public  final class TextModelTestResult extends
 
   /**
    * <pre>
-   * TextModelTestResult answers TestTextModel. Revision 64.
+   * TextModelTestResult answers TestTextModel. Revision 65.
    * </pre>
    *
    * Protobuf type {@code mako.v2.TextModelTestResult}

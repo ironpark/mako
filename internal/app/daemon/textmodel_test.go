@@ -6,6 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -26,10 +29,56 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-func TestTextModelRPCsAndOriginSlotCleanup(t *testing.T) {
-	d := meshDaemon(t, "tm")
+// newLightTextModelDaemon creates an in-process Daemon with its own temp dir,
+// file-backed provider vault, and followed config.json — no P2P/IVNP host and
+// no plugin runtime — so config/draft tests never flake on mesh/plugin teardown.
+func newLightTextModelDaemon(t *testing.T, name string) (*Daemon, string) {
+	t.Helper()
+	cfg := config.Default()
+	cfg.Name = name
+	cfg.P2P.Disabled = true
+	d := New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	d.dir = t.TempDir()
+	d.ctx = t.Context()
+	d.initDecisionStore(d.dir, nil, "test")
 	cfgPath := filepath.Join(d.dir, "config.json")
 	d.FollowAgents(cfgPath)
+	return d, cfgPath
+}
+
+// startTextModelSocketDaemon serves local Unix-socket RPCs on a lightweight
+// daemon without P2P/IVNP or plugins.
+func startTextModelSocketDaemon(t *testing.T, name string) (*Daemon, string) {
+	t.Helper()
+	d, cfgPath := newLightTextModelDaemon(t, name)
+	sockDir, err := os.MkdirTemp("", "mako-tm-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockPath := filepath.Join(sockDir, "mako.sock")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.ln = ln
+	d.socket = sockPath
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		d.serve(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		_ = ln.Close()
+		<-done
+	})
+	return d, cfgPath
+}
+
+func TestTextModelRPCsAndOriginSlotCleanup(t *testing.T) {
+	d, _ := startTextModelSocketDaemon(t, "tm")
 
 	var lastAuth atomic.Value
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -277,9 +326,7 @@ func TestDaemonGitHostDraftTextAndHotReload(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	d := meshDaemon(t, "draft")
-	cfgPath := filepath.Join(d.dir, "config.json")
-	d.FollowAgents(cfgPath)
+	d, cfgPath := newLightTextModelDaemon(t, "draft")
 
 	// Hot-reload text_model via config.json on disk (clone before mutating to avoid racing live daemon config).
 	off := false
@@ -379,9 +426,7 @@ func TestTextModelOriginIsolationForAPIKeyEnvAndRedactedStatus(t *testing.T) {
 	}))
 	defer srvB.Close()
 
-	d := meshDaemon(t, "origin-env")
-	cfgPath := filepath.Join(d.dir, "config.json")
-	d.FollowAgents(cfgPath)
+	d, cfgPath := startTextModelSocketDaemon(t, "origin-env")
 
 	// Save endpoint A with api_key_env in config.json.
 	if err := d.setTextModelConfig(config.TextModel{
@@ -489,9 +534,7 @@ func (m *mockKeychain) Delete(service, account string) error {
 }
 
 func TestSetTextModelAtomicVaultAndConfigRollback(t *testing.T) {
-	d := meshDaemon(t, "atomic-tm")
-	cfgPath := filepath.Join(d.dir, "config.json")
-	d.FollowAgents(cfgPath)
+	d, cfgPath := startTextModelSocketDaemon(t, "atomic-tm")
 
 	kc := &mockKeychain{}
 	d.decisionsMu.Lock()
@@ -602,9 +645,7 @@ func TestSetTextModelAtomicVaultAndConfigRollback(t *testing.T) {
 }
 
 func TestDaemonHotReloadMalformedTextModelAndDiskRemoval(t *testing.T) {
-	d := meshDaemon(t, "reload-tm")
-	cfgPath := filepath.Join(d.dir, "config.json")
-	d.FollowAgents(cfgPath)
+	d, cfgPath := newLightTextModelDaemon(t, "reload-tm")
 
 	// Start with a valid text_model and api_key_env.
 	if err := d.setTextModelConfig(config.TextModel{
@@ -713,9 +754,7 @@ func TestDaemonGitHostDraftTextSubfolderScope(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	d := meshDaemon(t, "subdir-draft")
-	cfgPath := filepath.Join(d.dir, "config.json")
-	d.FollowAgents(cfgPath)
+	d, _ := newLightTextModelDaemon(t, "subdir-draft")
 	if err := d.setTextModelConfig(config.TextModel{
 		Provider: textgen.ProviderOpenAICompatible,
 		BaseURL:  srv.URL + "/v1",
