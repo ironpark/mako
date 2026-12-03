@@ -290,7 +290,15 @@ func (d *Daemon) withHead(info *protocol.SessionInfo) *protocol.SessionInfo {
 		return info
 	}
 	h := d.heads.of(info.GetProject())
-	info.Branch, info.Repo, info.Owner, info.Remote, info.GitStamp = h.branch, h.repo, h.owner, h.remote, h.stamp
+	stamp := h.stamp
+	if cp := d.turns.stampPart(info.GetId()); cp != "" {
+		if stamp != "" {
+			stamp += "+cp:" + cp
+		} else {
+			stamp = "cp:" + cp
+		}
+	}
+	info.Branch, info.Repo, info.Owner, info.Remote, info.GitStamp = h.branch, h.repo, h.owner, h.remote, stamp
 	wtPath := info.GetWorktree().GetPath()
 	if wtPath == "" {
 		wtPath = linkedWorktreeForPath(info.GetProject()).GetPath()
@@ -315,6 +323,12 @@ type projectHead struct {
 	branch, repo, owner, remote string
 	stamp                       string // gitops.Stamp's
 	at                          time.Time
+}
+
+func (h *heads) invalidate(project string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.known, project)
 }
 
 // of is project's branch, repository, its origin's owner and repository,

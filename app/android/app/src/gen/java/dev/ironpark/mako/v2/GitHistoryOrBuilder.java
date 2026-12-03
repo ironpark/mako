@@ -63,4 +63,54 @@ public interface GitHistoryOrBuilder extends
    * @return The unchanged.
    */
   boolean getUnchanged();
+
+  /**
+   * <pre>
+   * resolved_base is the resolved base branch when GitLog.base was set (revision 64).
+   * </pre>
+   *
+   * <code>string resolved_base = 6 [json_name = "resolvedBase"];</code>
+   * @return The resolvedBase.
+   */
+  java.lang.String getResolvedBase();
+  /**
+   * <pre>
+   * resolved_base is the resolved base branch when GitLog.base was set (revision 64).
+   * </pre>
+   *
+   * <code>string resolved_base = 6 [json_name = "resolvedBase"];</code>
+   * @return The bytes for resolvedBase.
+   */
+  com.google.protobuf.ByteString
+      getResolvedBaseBytes();
+
+  /**
+   * <pre>
+   * on_base_branch reports whether HEAD is currently on the resolved base branch (revision 64).
+   * </pre>
+   *
+   * <code>bool on_base_branch = 7 [json_name = "onBaseBranch"];</code>
+   * @return The onBaseBranch.
+   */
+  boolean getOnBaseBranch();
+
+  /**
+   * <pre>
+   * disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+   * </pre>
+   *
+   * <code>string disabled_reason = 8 [json_name = "disabledReason"];</code>
+   * @return The disabledReason.
+   */
+  java.lang.String getDisabledReason();
+  /**
+   * <pre>
+   * disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+   * </pre>
+   *
+   * <code>string disabled_reason = 8 [json_name = "disabledReason"];</code>
+   * @return The bytes for disabledReason.
+   */
+  com.google.protobuf.ByteString
+      getDisabledReasonBytes();
 }

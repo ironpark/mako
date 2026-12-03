@@ -64,6 +64,13 @@ message GitDiff {
   string commit = 5;
   string base = 6;
   int64 pull = 7; // the pull request whose change it is, read from its forge
+  // checkpoint diffs from a captured turn checkpoint commit to the current work
+  // tree (or to checkpoint_to when set), revision 64.
+  string checkpoint = 8;
+  string checkpoint_to = 9;
+  // session_id resolves the session's current turn checkpoint when checkpoint
+  // is empty (revision 64).
+  string session_id = 10;
 }
 
 // Diff answers GitDiff.
@@ -72,6 +79,12 @@ message Diff {
   bool binary = 2;
   repeated DiffLine lines = 3;
   bool truncated = 4;
+  // diff_scope echoes the diff scope that answered GitDiff ("uncommitted",
+  // "latest_turn", "commit", or "branch"), revision 64.
+  string diff_scope = 5;
+  // checkpoint echoes the checkpoint commit SHA resolved for "latest_turn"
+  // diffs (revision 64).
+  string checkpoint = 6;
 }
 
 // DiffLine is one line of a diff: op is "+", "-", " " or "@" for a hunk's
@@ -89,6 +102,9 @@ message GitLog {
   string root = 2;
   int64 max = 3;
   string known = 4; // the fingerprint the asker has
+  // base restricts commits to --first-parent <merge-base>..HEAD ("auto"
+  // resolves the branch's base automatically), revision 64.
+  string base = 5;
 }
 
 // GitHistory answers GitLog.
@@ -98,6 +114,12 @@ message GitHistory {
   bool more = 3;
   string fingerprint = 4;
   bool unchanged = 5; // as known; commits are left out
+  // resolved_base is the resolved base branch when GitLog.base was set (revision 64).
+  string resolved_base = 6;
+  // on_base_branch reports whether HEAD is currently on the resolved base branch (revision 64).
+  bool on_base_branch = 7;
+  // disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+  string disabled_reason = 8;
 }
 
 // GitCommit is one commit as a history lists it.
@@ -152,4 +174,76 @@ message GitResult {
   // truncated says a pr_diff's output was cut at ForgeRun.max
   // (revision 58).
   bool truncated = 2;
+}
+
+// GitScopedChanges asks for the changed files of a repository in a read-only
+// diff scope ("latest_turn" or "branch"), revision 64.
+message GitScopedChanges {
+  string node_id = 1;
+  string path = 2;
+  // diff_scope is "latest_turn" or "branch".
+  string diff_scope = 3;
+  // base overrides the base branch for "branch" scope; "" or "auto" resolves automatically.
+  string base = 4;
+  // session_id selects which session's turn checkpoint to diff for "latest_turn".
+  string session_id = 5;
+  // checkpoint pins an explicit checkpoint commit SHA for "latest_turn".
+  string checkpoint = 6;
+  // checkpoint_to optionally pins the end commit/tree for "latest_turn".
+  string checkpoint_to = 7;
+}
+
+// GitScopedChangesResult answers GitScopedChanges (revision 64).
+message GitScopedChangesResult {
+  string root = 1;
+  string branch = 2;
+  string diff_scope = 3;
+  repeated GitFile files = 4;
+  string resolved_base = 5;
+  string checkpoint = 6;
+  google.protobuf.Timestamp checkpoint_time = 7;
+  string scope_warning = 8;
+  string disabled_reason = 9;
+  bool has_turn_checkpoint = 10;
+  string upstream = 11;
+  int64 ahead = 12;
+  int64 behind = 13;
+  bool on_base_branch = 14;
+}
+
+// GitDiffSearch searches across all changed files in a diff scope (revision 64).
+message GitDiffSearch {
+  string node_id = 1;
+  string root = 2;
+  string query = 3;
+  // diff_scope is "uncommitted", "latest_turn", "commit", or "branch".
+  string diff_scope = 4;
+  string base = 5;
+  string commit = 6;
+  string checkpoint = 7;
+  string session_id = 8;
+  int32 max_matches = 9;
+}
+
+// GitDiffSearchMatch is one matched line in a diff search result (revision 64).
+message GitDiffSearchMatch {
+  string path = 1;
+  string from = 2;
+  string status = 3;
+  string op = 4; // "+", "-", or " "
+  int64 old_line = 5;
+  int64 new_line = 6;
+  string text = 7;
+  // drawer_only marks matches past the inline diff display limit or in large files.
+  bool drawer_only = 8;
+}
+
+// GitDiffSearchResult answers GitDiffSearch (revision 64).
+message GitDiffSearchResult {
+  string diff_scope = 1;
+  repeated GitDiffSearchMatch matches = 2;
+  int32 total_files = 3;
+  bool truncated = 4;
+  string resolved_base = 5;
+  string checkpoint = 6;
 }

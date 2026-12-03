@@ -277,6 +277,17 @@ func (c *Client) GitRun(ctx context.Context, req *protocol.GitRun) (*protocol.Gi
 	return request[*protocol.GitResult](ctx, c, protocol.TypeGitRun, req)
 }
 
+// GitScopedChanges reads the changed files of a repository in a read-only diff
+// scope ("latest_turn" or "branch").
+func (c *Client) GitScopedChanges(ctx context.Context, req *protocol.GitScopedChanges) (*protocol.GitScopedChangesResult, error) {
+	return request[*protocol.GitScopedChangesResult](ctx, c, protocol.TypeGitScopedChanges, req)
+}
+
+// GitDiffSearch searches across all changed files in a diff scope on a node.
+func (c *Client) GitDiffSearch(ctx context.Context, req *protocol.GitDiffSearch) (*protocol.GitDiffSearchResult, error) {
+	return request[*protocol.GitDiffSearchResult](ctx, c, protocol.TypeGitDiffSearch, req)
+}
+
 // Rename names a session, "" for none, and returns it as it is now.
 func (c *Client) Rename(ctx context.Context, req *protocol.RenameSession) (*protocol.SessionInfo, error) {
 	return request[*protocol.SessionInfo](ctx, c, protocol.TypeRenameSess, req)

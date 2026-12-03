@@ -47,4 +47,48 @@ public interface DiffOrBuilder extends
    * @return The truncated.
    */
   boolean getTruncated();
+
+  /**
+   * <pre>
+   * diff_scope echoes the diff scope that answered GitDiff ("uncommitted",
+   * "latest_turn", "commit", or "branch"), revision 64.
+   * </pre>
+   *
+   * <code>string diff_scope = 5 [json_name = "diffScope"];</code>
+   * @return The diffScope.
+   */
+  java.lang.String getDiffScope();
+  /**
+   * <pre>
+   * diff_scope echoes the diff scope that answered GitDiff ("uncommitted",
+   * "latest_turn", "commit", or "branch"), revision 64.
+   * </pre>
+   *
+   * <code>string diff_scope = 5 [json_name = "diffScope"];</code>
+   * @return The bytes for diffScope.
+   */
+  com.google.protobuf.ByteString
+      getDiffScopeBytes();
+
+  /**
+   * <pre>
+   * checkpoint echoes the checkpoint commit SHA resolved for "latest_turn"
+   * diffs (revision 64).
+   * </pre>
+   *
+   * <code>string checkpoint = 6 [json_name = "checkpoint"];</code>
+   * @return The checkpoint.
+   */
+  java.lang.String getCheckpoint();
+  /**
+   * <pre>
+   * checkpoint echoes the checkpoint commit SHA resolved for "latest_turn"
+   * diffs (revision 64).
+   * </pre>
+   *
+   * <code>string checkpoint = 6 [json_name = "checkpoint"];</code>
+   * @return The bytes for checkpoint.
+   */
+  com.google.protobuf.ByteString
+      getCheckpointBytes();
 }

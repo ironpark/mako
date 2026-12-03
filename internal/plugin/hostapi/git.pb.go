@@ -551,6 +551,248 @@ func (x *GitWorktreeInfo) GetStart() string {
 	return ""
 }
 
+// GitServiceScopedChangesRequest asks for changed files in a read-only diff
+// scope ("latest_turn" or "branch"), revision 64.
+type GitServiceScopedChangesRequest struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Target *GitTarget             `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
+	// diff_scope is "latest_turn" or "branch".
+	DiffScope string `protobuf:"bytes,2,opt,name=diff_scope,json=diffScope,proto3" json:"diff_scope,omitempty"`
+	// base overrides the base branch for "branch" scope; "" or "auto" resolves automatically.
+	Base string `protobuf:"bytes,3,opt,name=base,proto3" json:"base,omitempty"`
+	// session_id selects which session's turn checkpoint to diff for "latest_turn".
+	SessionId string `protobuf:"bytes,4,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// checkpoint pins an explicit checkpoint commit SHA for "latest_turn".
+	Checkpoint string `protobuf:"bytes,5,opt,name=checkpoint,proto3" json:"checkpoint,omitempty"`
+	// fresh bypasses cached reads.
+	Fresh         bool `protobuf:"varint,6,opt,name=fresh,proto3" json:"fresh,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GitServiceScopedChangesRequest) Reset() {
+	*x = GitServiceScopedChangesRequest{}
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GitServiceScopedChangesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GitServiceScopedChangesRequest) ProtoMessage() {}
+
+func (x *GitServiceScopedChangesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GitServiceScopedChangesRequest.ProtoReflect.Descriptor instead.
+func (*GitServiceScopedChangesRequest) Descriptor() ([]byte, []int) {
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *GitServiceScopedChangesRequest) GetTarget() *GitTarget {
+	if x != nil {
+		return x.Target
+	}
+	return nil
+}
+
+func (x *GitServiceScopedChangesRequest) GetDiffScope() string {
+	if x != nil {
+		return x.DiffScope
+	}
+	return ""
+}
+
+func (x *GitServiceScopedChangesRequest) GetBase() string {
+	if x != nil {
+		return x.Base
+	}
+	return ""
+}
+
+func (x *GitServiceScopedChangesRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *GitServiceScopedChangesRequest) GetCheckpoint() string {
+	if x != nil {
+		return x.Checkpoint
+	}
+	return ""
+}
+
+func (x *GitServiceScopedChangesRequest) GetFresh() bool {
+	if x != nil {
+		return x.Fresh
+	}
+	return false
+}
+
+// GitServiceScopedChangesResponse holds changed files and scope metadata
+// for a read-only diff scope (revision 64).
+type GitServiceScopedChangesResponse struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Root         string                 `protobuf:"bytes,1,opt,name=root,proto3" json:"root,omitempty"`
+	Branch       string                 `protobuf:"bytes,2,opt,name=branch,proto3" json:"branch,omitempty"`
+	DiffScope    string                 `protobuf:"bytes,3,opt,name=diff_scope,json=diffScope,proto3" json:"diff_scope,omitempty"`
+	Files        []*GitFileEntry        `protobuf:"bytes,4,rep,name=files,proto3" json:"files,omitempty"`
+	ResolvedBase string                 `protobuf:"bytes,5,opt,name=resolved_base,json=resolvedBase,proto3" json:"resolved_base,omitempty"`
+	Checkpoint   string                 `protobuf:"bytes,6,opt,name=checkpoint,proto3" json:"checkpoint,omitempty"`
+	// checkpoint_time is RFC 3339 formatted; "" when unavailable.
+	CheckpointTime    string `protobuf:"bytes,7,opt,name=checkpoint_time,json=checkpointTime,proto3" json:"checkpoint_time,omitempty"`
+	ScopeWarning      string `protobuf:"bytes,8,opt,name=scope_warning,json=scopeWarning,proto3" json:"scope_warning,omitempty"`
+	DisabledReason    string `protobuf:"bytes,9,opt,name=disabled_reason,json=disabledReason,proto3" json:"disabled_reason,omitempty"`
+	HasTurnCheckpoint bool   `protobuf:"varint,10,opt,name=has_turn_checkpoint,json=hasTurnCheckpoint,proto3" json:"has_turn_checkpoint,omitempty"`
+	Upstream          string `protobuf:"bytes,11,opt,name=upstream,proto3" json:"upstream,omitempty"`
+	Ahead             int32  `protobuf:"varint,12,opt,name=ahead,proto3" json:"ahead,omitempty"`
+	Behind            int32  `protobuf:"varint,13,opt,name=behind,proto3" json:"behind,omitempty"`
+	OnBaseBranch      bool   `protobuf:"varint,14,opt,name=on_base_branch,json=onBaseBranch,proto3" json:"on_base_branch,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *GitServiceScopedChangesResponse) Reset() {
+	*x = GitServiceScopedChangesResponse{}
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GitServiceScopedChangesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GitServiceScopedChangesResponse) ProtoMessage() {}
+
+func (x *GitServiceScopedChangesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GitServiceScopedChangesResponse.ProtoReflect.Descriptor instead.
+func (*GitServiceScopedChangesResponse) Descriptor() ([]byte, []int) {
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *GitServiceScopedChangesResponse) GetRoot() string {
+	if x != nil {
+		return x.Root
+	}
+	return ""
+}
+
+func (x *GitServiceScopedChangesResponse) GetBranch() string {
+	if x != nil {
+		return x.Branch
+	}
+	return ""
+}
+
+func (x *GitServiceScopedChangesResponse) GetDiffScope() string {
+	if x != nil {
+		return x.DiffScope
+	}
+	return ""
+}
+
+func (x *GitServiceScopedChangesResponse) GetFiles() []*GitFileEntry {
+	if x != nil {
+		return x.Files
+	}
+	return nil
+}
+
+func (x *GitServiceScopedChangesResponse) GetResolvedBase() string {
+	if x != nil {
+		return x.ResolvedBase
+	}
+	return ""
+}
+
+func (x *GitServiceScopedChangesResponse) GetCheckpoint() string {
+	if x != nil {
+		return x.Checkpoint
+	}
+	return ""
+}
+
+func (x *GitServiceScopedChangesResponse) GetCheckpointTime() string {
+	if x != nil {
+		return x.CheckpointTime
+	}
+	return ""
+}
+
+func (x *GitServiceScopedChangesResponse) GetScopeWarning() string {
+	if x != nil {
+		return x.ScopeWarning
+	}
+	return ""
+}
+
+func (x *GitServiceScopedChangesResponse) GetDisabledReason() string {
+	if x != nil {
+		return x.DisabledReason
+	}
+	return ""
+}
+
+func (x *GitServiceScopedChangesResponse) GetHasTurnCheckpoint() bool {
+	if x != nil {
+		return x.HasTurnCheckpoint
+	}
+	return false
+}
+
+func (x *GitServiceScopedChangesResponse) GetUpstream() string {
+	if x != nil {
+		return x.Upstream
+	}
+	return ""
+}
+
+func (x *GitServiceScopedChangesResponse) GetAhead() int32 {
+	if x != nil {
+		return x.Ahead
+	}
+	return 0
+}
+
+func (x *GitServiceScopedChangesResponse) GetBehind() int32 {
+	if x != nil {
+		return x.Behind
+	}
+	return 0
+}
+
+func (x *GitServiceScopedChangesResponse) GetOnBaseBranch() bool {
+	if x != nil {
+		return x.OnBaseBranch
+	}
+	return false
+}
+
 // GitServiceHistoryRequest asks for recent commits of a repository.
 type GitServiceHistoryRequest struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
@@ -558,14 +800,17 @@ type GitServiceHistoryRequest struct {
 	// max caps the commits returned, at most 500.
 	Max int32 `protobuf:"varint,2,opt,name=max,proto3" json:"max,omitempty"`
 	// known is the fingerprint the caller already holds.
-	Known         string `protobuf:"bytes,3,opt,name=known,proto3" json:"known,omitempty"`
+	Known string `protobuf:"bytes,3,opt,name=known,proto3" json:"known,omitempty"`
+	// base restricts commits to --first-parent <merge-base>..HEAD ("auto"
+	// resolves the branch's base automatically), revision 64.
+	Base          string `protobuf:"bytes,4,opt,name=base,proto3" json:"base,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GitServiceHistoryRequest) Reset() {
 	*x = GitServiceHistoryRequest{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[6]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -577,7 +822,7 @@ func (x *GitServiceHistoryRequest) String() string {
 func (*GitServiceHistoryRequest) ProtoMessage() {}
 
 func (x *GitServiceHistoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[6]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -590,7 +835,7 @@ func (x *GitServiceHistoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitServiceHistoryRequest.ProtoReflect.Descriptor instead.
 func (*GitServiceHistoryRequest) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{6}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *GitServiceHistoryRequest) GetTarget() *GitTarget {
@@ -614,21 +859,34 @@ func (x *GitServiceHistoryRequest) GetKnown() string {
 	return ""
 }
 
+func (x *GitServiceHistoryRequest) GetBase() string {
+	if x != nil {
+		return x.Base
+	}
+	return ""
+}
+
 // GitServiceHistoryResponse holds recent commits and a fingerprint.
 type GitServiceHistoryResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Commits       []*GitCommitEntry      `protobuf:"bytes,1,rep,name=commits,proto3" json:"commits,omitempty"`
-	Current       string                 `protobuf:"bytes,2,opt,name=current,proto3" json:"current,omitempty"`
-	More          bool                   `protobuf:"varint,3,opt,name=more,proto3" json:"more,omitempty"`
-	Fingerprint   string                 `protobuf:"bytes,4,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
-	Unchanged     bool                   `protobuf:"varint,5,opt,name=unchanged,proto3" json:"unchanged,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Commits     []*GitCommitEntry      `protobuf:"bytes,1,rep,name=commits,proto3" json:"commits,omitempty"`
+	Current     string                 `protobuf:"bytes,2,opt,name=current,proto3" json:"current,omitempty"`
+	More        bool                   `protobuf:"varint,3,opt,name=more,proto3" json:"more,omitempty"`
+	Fingerprint string                 `protobuf:"bytes,4,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
+	Unchanged   bool                   `protobuf:"varint,5,opt,name=unchanged,proto3" json:"unchanged,omitempty"`
+	// resolved_base is the resolved base branch when base was requested (revision 64).
+	ResolvedBase string `protobuf:"bytes,6,opt,name=resolved_base,json=resolvedBase,proto3" json:"resolved_base,omitempty"`
+	// on_base_branch reports whether HEAD is currently on the resolved base branch (revision 64).
+	OnBaseBranch bool `protobuf:"varint,7,opt,name=on_base_branch,json=onBaseBranch,proto3" json:"on_base_branch,omitempty"`
+	// disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+	DisabledReason string `protobuf:"bytes,8,opt,name=disabled_reason,json=disabledReason,proto3" json:"disabled_reason,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *GitServiceHistoryResponse) Reset() {
 	*x = GitServiceHistoryResponse{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[7]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -640,7 +898,7 @@ func (x *GitServiceHistoryResponse) String() string {
 func (*GitServiceHistoryResponse) ProtoMessage() {}
 
 func (x *GitServiceHistoryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[7]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -653,7 +911,7 @@ func (x *GitServiceHistoryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitServiceHistoryResponse.ProtoReflect.Descriptor instead.
 func (*GitServiceHistoryResponse) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{7}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *GitServiceHistoryResponse) GetCommits() []*GitCommitEntry {
@@ -691,6 +949,27 @@ func (x *GitServiceHistoryResponse) GetUnchanged() bool {
 	return false
 }
 
+func (x *GitServiceHistoryResponse) GetResolvedBase() string {
+	if x != nil {
+		return x.ResolvedBase
+	}
+	return ""
+}
+
+func (x *GitServiceHistoryResponse) GetOnBaseBranch() bool {
+	if x != nil {
+		return x.OnBaseBranch
+	}
+	return false
+}
+
+func (x *GitServiceHistoryResponse) GetDisabledReason() string {
+	if x != nil {
+		return x.DisabledReason
+	}
+	return ""
+}
+
 // GitCommitEntry is one commit in a repository's history.
 type GitCommitEntry struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -707,7 +986,7 @@ type GitCommitEntry struct {
 
 func (x *GitCommitEntry) Reset() {
 	*x = GitCommitEntry{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[8]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -719,7 +998,7 @@ func (x *GitCommitEntry) String() string {
 func (*GitCommitEntry) ProtoMessage() {}
 
 func (x *GitCommitEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[8]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -732,7 +1011,7 @@ func (x *GitCommitEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitCommitEntry.ProtoReflect.Descriptor instead.
 func (*GitCommitEntry) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{8}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *GitCommitEntry) GetHash() string {
@@ -788,7 +1067,7 @@ type GitServiceShowCommitRequest struct {
 
 func (x *GitServiceShowCommitRequest) Reset() {
 	*x = GitServiceShowCommitRequest{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[9]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -800,7 +1079,7 @@ func (x *GitServiceShowCommitRequest) String() string {
 func (*GitServiceShowCommitRequest) ProtoMessage() {}
 
 func (x *GitServiceShowCommitRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[9]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -813,7 +1092,7 @@ func (x *GitServiceShowCommitRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitServiceShowCommitRequest.ProtoReflect.Descriptor instead.
 func (*GitServiceShowCommitRequest) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{9}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *GitServiceShowCommitRequest) GetTarget() *GitTarget {
@@ -843,7 +1122,7 @@ type GitServiceShowCommitResponse struct {
 
 func (x *GitServiceShowCommitResponse) Reset() {
 	*x = GitServiceShowCommitResponse{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[10]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -855,7 +1134,7 @@ func (x *GitServiceShowCommitResponse) String() string {
 func (*GitServiceShowCommitResponse) ProtoMessage() {}
 
 func (x *GitServiceShowCommitResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[10]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -868,7 +1147,7 @@ func (x *GitServiceShowCommitResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitServiceShowCommitResponse.ProtoReflect.Descriptor instead.
 func (*GitServiceShowCommitResponse) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{10}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *GitServiceShowCommitResponse) GetCommit() *GitCommitEntry {
@@ -909,7 +1188,7 @@ type GitServiceWatchRequest struct {
 
 func (x *GitServiceWatchRequest) Reset() {
 	*x = GitServiceWatchRequest{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[11]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -921,7 +1200,7 @@ func (x *GitServiceWatchRequest) String() string {
 func (*GitServiceWatchRequest) ProtoMessage() {}
 
 func (x *GitServiceWatchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[11]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -934,7 +1213,7 @@ func (x *GitServiceWatchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitServiceWatchRequest.ProtoReflect.Descriptor instead.
 func (*GitServiceWatchRequest) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{11}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *GitServiceWatchRequest) GetTarget() *GitTarget {
@@ -955,7 +1234,7 @@ type GitServiceWatchResponse struct {
 
 func (x *GitServiceWatchResponse) Reset() {
 	*x = GitServiceWatchResponse{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[12]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -967,7 +1246,7 @@ func (x *GitServiceWatchResponse) String() string {
 func (*GitServiceWatchResponse) ProtoMessage() {}
 
 func (x *GitServiceWatchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[12]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -980,7 +1259,7 @@ func (x *GitServiceWatchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitServiceWatchResponse.ProtoReflect.Descriptor instead.
 func (*GitServiceWatchResponse) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{12}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *GitServiceWatchResponse) GetRoot() string {
@@ -1000,7 +1279,7 @@ type GitServiceUnwatchRequest struct {
 
 func (x *GitServiceUnwatchRequest) Reset() {
 	*x = GitServiceUnwatchRequest{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[13]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1012,7 +1291,7 @@ func (x *GitServiceUnwatchRequest) String() string {
 func (*GitServiceUnwatchRequest) ProtoMessage() {}
 
 func (x *GitServiceUnwatchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[13]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1025,7 +1304,7 @@ func (x *GitServiceUnwatchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitServiceUnwatchRequest.ProtoReflect.Descriptor instead.
 func (*GitServiceUnwatchRequest) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{13}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *GitServiceUnwatchRequest) GetTarget() *GitTarget {
@@ -1044,7 +1323,7 @@ type GitServiceUnwatchResponse struct {
 
 func (x *GitServiceUnwatchResponse) Reset() {
 	*x = GitServiceUnwatchResponse{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[14]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1056,7 +1335,7 @@ func (x *GitServiceUnwatchResponse) String() string {
 func (*GitServiceUnwatchResponse) ProtoMessage() {}
 
 func (x *GitServiceUnwatchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[14]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1069,7 +1348,7 @@ func (x *GitServiceUnwatchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitServiceUnwatchResponse.ProtoReflect.Descriptor instead.
 func (*GitServiceUnwatchResponse) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{14}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{16}
 }
 
 // GitServiceRunRequest runs a mutating git operation asynchronously.
@@ -1108,7 +1387,7 @@ type GitServiceRunRequest struct {
 
 func (x *GitServiceRunRequest) Reset() {
 	*x = GitServiceRunRequest{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[15]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1120,7 +1399,7 @@ func (x *GitServiceRunRequest) String() string {
 func (*GitServiceRunRequest) ProtoMessage() {}
 
 func (x *GitServiceRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[15]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1133,7 +1412,7 @@ func (x *GitServiceRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitServiceRunRequest.ProtoReflect.Descriptor instead.
 func (*GitServiceRunRequest) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{15}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *GitServiceRunRequest) GetTarget() *GitTarget {
@@ -1238,7 +1517,7 @@ type GitServiceRunResponse struct {
 
 func (x *GitServiceRunResponse) Reset() {
 	*x = GitServiceRunResponse{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[16]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1250,7 +1529,7 @@ func (x *GitServiceRunResponse) String() string {
 func (*GitServiceRunResponse) ProtoMessage() {}
 
 func (x *GitServiceRunResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[16]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1263,7 +1542,7 @@ func (x *GitServiceRunResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitServiceRunResponse.ProtoReflect.Descriptor instead.
 func (*GitServiceRunResponse) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{16}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *GitServiceRunResponse) GetJob() string {
@@ -1294,7 +1573,7 @@ type GitServiceDraftTextRequest struct {
 
 func (x *GitServiceDraftTextRequest) Reset() {
 	*x = GitServiceDraftTextRequest{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[17]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1306,7 +1585,7 @@ func (x *GitServiceDraftTextRequest) String() string {
 func (*GitServiceDraftTextRequest) ProtoMessage() {}
 
 func (x *GitServiceDraftTextRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[17]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1319,7 +1598,7 @@ func (x *GitServiceDraftTextRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitServiceDraftTextRequest.ProtoReflect.Descriptor instead.
 func (*GitServiceDraftTextRequest) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{17}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *GitServiceDraftTextRequest) GetTarget() *GitTarget {
@@ -1373,7 +1652,7 @@ type GitServiceDraftTextResponse struct {
 
 func (x *GitServiceDraftTextResponse) Reset() {
 	*x = GitServiceDraftTextResponse{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[18]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1385,7 +1664,7 @@ func (x *GitServiceDraftTextResponse) String() string {
 func (*GitServiceDraftTextResponse) ProtoMessage() {}
 
 func (x *GitServiceDraftTextResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[18]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1398,7 +1677,7 @@ func (x *GitServiceDraftTextResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitServiceDraftTextResponse.ProtoReflect.Descriptor instead.
 func (*GitServiceDraftTextResponse) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{18}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *GitServiceDraftTextResponse) GetTitle() string {
@@ -1454,7 +1733,7 @@ type ForgeServiceBranchStatusRequest struct {
 
 func (x *ForgeServiceBranchStatusRequest) Reset() {
 	*x = ForgeServiceBranchStatusRequest{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[19]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1466,7 +1745,7 @@ func (x *ForgeServiceBranchStatusRequest) String() string {
 func (*ForgeServiceBranchStatusRequest) ProtoMessage() {}
 
 func (x *ForgeServiceBranchStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[19]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1479,7 +1758,7 @@ func (x *ForgeServiceBranchStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeServiceBranchStatusRequest.ProtoReflect.Descriptor instead.
 func (*ForgeServiceBranchStatusRequest) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{19}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ForgeServiceBranchStatusRequest) GetTarget() *GitTarget {
@@ -1534,7 +1813,7 @@ type ForgeServiceBranchStatusResponse struct {
 
 func (x *ForgeServiceBranchStatusResponse) Reset() {
 	*x = ForgeServiceBranchStatusResponse{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[20]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1546,7 +1825,7 @@ func (x *ForgeServiceBranchStatusResponse) String() string {
 func (*ForgeServiceBranchStatusResponse) ProtoMessage() {}
 
 func (x *ForgeServiceBranchStatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[20]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1559,7 +1838,7 @@ func (x *ForgeServiceBranchStatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeServiceBranchStatusResponse.ProtoReflect.Descriptor instead.
 func (*ForgeServiceBranchStatusResponse) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{20}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ForgeServiceBranchStatusResponse) GetForge() string {
@@ -1704,7 +1983,7 @@ type ForgeBranchPullRequest struct {
 
 func (x *ForgeBranchPullRequest) Reset() {
 	*x = ForgeBranchPullRequest{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[21]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1716,7 +1995,7 @@ func (x *ForgeBranchPullRequest) String() string {
 func (*ForgeBranchPullRequest) ProtoMessage() {}
 
 func (x *ForgeBranchPullRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[21]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1729,7 +2008,7 @@ func (x *ForgeBranchPullRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeBranchPullRequest.ProtoReflect.Descriptor instead.
 func (*ForgeBranchPullRequest) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{21}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *ForgeBranchPullRequest) GetNumber() int32 {
@@ -1836,7 +2115,7 @@ type ForgeServicePullRequestDetailRequest struct {
 
 func (x *ForgeServicePullRequestDetailRequest) Reset() {
 	*x = ForgeServicePullRequestDetailRequest{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[22]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1848,7 +2127,7 @@ func (x *ForgeServicePullRequestDetailRequest) String() string {
 func (*ForgeServicePullRequestDetailRequest) ProtoMessage() {}
 
 func (x *ForgeServicePullRequestDetailRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[22]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1861,7 +2140,7 @@ func (x *ForgeServicePullRequestDetailRequest) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use ForgeServicePullRequestDetailRequest.ProtoReflect.Descriptor instead.
 func (*ForgeServicePullRequestDetailRequest) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{22}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *ForgeServicePullRequestDetailRequest) GetTarget() *GitTarget {
@@ -1910,7 +2189,7 @@ type ForgeServicePullRequestDetailResponse struct {
 
 func (x *ForgeServicePullRequestDetailResponse) Reset() {
 	*x = ForgeServicePullRequestDetailResponse{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[23]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1922,7 +2201,7 @@ func (x *ForgeServicePullRequestDetailResponse) String() string {
 func (*ForgeServicePullRequestDetailResponse) ProtoMessage() {}
 
 func (x *ForgeServicePullRequestDetailResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[23]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1935,7 +2214,7 @@ func (x *ForgeServicePullRequestDetailResponse) ProtoReflect() protoreflect.Mess
 
 // Deprecated: Use ForgeServicePullRequestDetailResponse.ProtoReflect.Descriptor instead.
 func (*ForgeServicePullRequestDetailResponse) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{23}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ForgeServicePullRequestDetailResponse) GetForge() string {
@@ -2071,7 +2350,7 @@ type ForgeCheckEntry struct {
 
 func (x *ForgeCheckEntry) Reset() {
 	*x = ForgeCheckEntry{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[24]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2083,7 +2362,7 @@ func (x *ForgeCheckEntry) String() string {
 func (*ForgeCheckEntry) ProtoMessage() {}
 
 func (x *ForgeCheckEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[24]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2096,7 +2375,7 @@ func (x *ForgeCheckEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeCheckEntry.ProtoReflect.Descriptor instead.
 func (*ForgeCheckEntry) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{24}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ForgeCheckEntry) GetName() string {
@@ -2172,7 +2451,7 @@ type ForgeStepEntry struct {
 
 func (x *ForgeStepEntry) Reset() {
 	*x = ForgeStepEntry{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[25]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2184,7 +2463,7 @@ func (x *ForgeStepEntry) String() string {
 func (*ForgeStepEntry) ProtoMessage() {}
 
 func (x *ForgeStepEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[25]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2197,7 +2476,7 @@ func (x *ForgeStepEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeStepEntry.ProtoReflect.Descriptor instead.
 func (*ForgeStepEntry) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{25}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ForgeStepEntry) GetName() string {
@@ -2260,7 +2539,7 @@ type ForgeCommentEntry struct {
 
 func (x *ForgeCommentEntry) Reset() {
 	*x = ForgeCommentEntry{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[26]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2272,7 +2551,7 @@ func (x *ForgeCommentEntry) String() string {
 func (*ForgeCommentEntry) ProtoMessage() {}
 
 func (x *ForgeCommentEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[26]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2285,7 +2564,7 @@ func (x *ForgeCommentEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeCommentEntry.ProtoReflect.Descriptor instead.
 func (*ForgeCommentEntry) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{26}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *ForgeCommentEntry) GetAuthor() string {
@@ -2359,7 +2638,7 @@ type ForgeServiceFailedLogsRequest struct {
 
 func (x *ForgeServiceFailedLogsRequest) Reset() {
 	*x = ForgeServiceFailedLogsRequest{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[27]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2371,7 +2650,7 @@ func (x *ForgeServiceFailedLogsRequest) String() string {
 func (*ForgeServiceFailedLogsRequest) ProtoMessage() {}
 
 func (x *ForgeServiceFailedLogsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[27]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2384,7 +2663,7 @@ func (x *ForgeServiceFailedLogsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeServiceFailedLogsRequest.ProtoReflect.Descriptor instead.
 func (*ForgeServiceFailedLogsRequest) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{27}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *ForgeServiceFailedLogsRequest) GetTarget() *GitTarget {
@@ -2422,7 +2701,7 @@ type ForgeServiceFailedLogsResponse struct {
 
 func (x *ForgeServiceFailedLogsResponse) Reset() {
 	*x = ForgeServiceFailedLogsResponse{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[28]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2434,7 +2713,7 @@ func (x *ForgeServiceFailedLogsResponse) String() string {
 func (*ForgeServiceFailedLogsResponse) ProtoMessage() {}
 
 func (x *ForgeServiceFailedLogsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[28]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2447,7 +2726,7 @@ func (x *ForgeServiceFailedLogsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeServiceFailedLogsResponse.ProtoReflect.Descriptor instead.
 func (*ForgeServiceFailedLogsResponse) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{28}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *ForgeServiceFailedLogsResponse) GetLogs() string {
@@ -2507,7 +2786,7 @@ type ForgeServiceListRequest struct {
 
 func (x *ForgeServiceListRequest) Reset() {
 	*x = ForgeServiceListRequest{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[29]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2519,7 +2798,7 @@ func (x *ForgeServiceListRequest) String() string {
 func (*ForgeServiceListRequest) ProtoMessage() {}
 
 func (x *ForgeServiceListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[29]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2532,7 +2811,7 @@ func (x *ForgeServiceListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeServiceListRequest.ProtoReflect.Descriptor instead.
 func (*ForgeServiceListRequest) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{29}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *ForgeServiceListRequest) GetTarget() *GitTarget {
@@ -2591,7 +2870,7 @@ type ForgeServiceListResponse struct {
 
 func (x *ForgeServiceListResponse) Reset() {
 	*x = ForgeServiceListResponse{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[30]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2603,7 +2882,7 @@ func (x *ForgeServiceListResponse) String() string {
 func (*ForgeServiceListResponse) ProtoMessage() {}
 
 func (x *ForgeServiceListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[30]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2616,7 +2895,7 @@ func (x *ForgeServiceListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeServiceListResponse.ProtoReflect.Descriptor instead.
 func (*ForgeServiceListResponse) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{30}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *ForgeServiceListResponse) GetForge() string {
@@ -2684,7 +2963,7 @@ type ForgeItemEntry struct {
 
 func (x *ForgeItemEntry) Reset() {
 	*x = ForgeItemEntry{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[31]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2696,7 +2975,7 @@ func (x *ForgeItemEntry) String() string {
 func (*ForgeItemEntry) ProtoMessage() {}
 
 func (x *ForgeItemEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[31]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2709,7 +2988,7 @@ func (x *ForgeItemEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeItemEntry.ProtoReflect.Descriptor instead.
 func (*ForgeItemEntry) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{31}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *ForgeItemEntry) GetKind() string {
@@ -2855,7 +3134,7 @@ type ForgeServiceViewRequest struct {
 
 func (x *ForgeServiceViewRequest) Reset() {
 	*x = ForgeServiceViewRequest{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[32]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2867,7 +3146,7 @@ func (x *ForgeServiceViewRequest) String() string {
 func (*ForgeServiceViewRequest) ProtoMessage() {}
 
 func (x *ForgeServiceViewRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[32]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2880,7 +3159,7 @@ func (x *ForgeServiceViewRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeServiceViewRequest.ProtoReflect.Descriptor instead.
 func (*ForgeServiceViewRequest) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{32}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ForgeServiceViewRequest) GetTarget() *GitTarget {
@@ -2940,7 +3219,7 @@ type ForgeServiceViewResponse struct {
 
 func (x *ForgeServiceViewResponse) Reset() {
 	*x = ForgeServiceViewResponse{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[33]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2952,7 +3231,7 @@ func (x *ForgeServiceViewResponse) String() string {
 func (*ForgeServiceViewResponse) ProtoMessage() {}
 
 func (x *ForgeServiceViewResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[33]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2965,7 +3244,7 @@ func (x *ForgeServiceViewResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeServiceViewResponse.ProtoReflect.Descriptor instead.
 func (*ForgeServiceViewResponse) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{33}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *ForgeServiceViewResponse) GetForge() string {
@@ -3086,7 +3365,7 @@ type ForgeServiceRunRequest struct {
 
 func (x *ForgeServiceRunRequest) Reset() {
 	*x = ForgeServiceRunRequest{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[34]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3098,7 +3377,7 @@ func (x *ForgeServiceRunRequest) String() string {
 func (*ForgeServiceRunRequest) ProtoMessage() {}
 
 func (x *ForgeServiceRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[34]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3111,7 +3390,7 @@ func (x *ForgeServiceRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeServiceRunRequest.ProtoReflect.Descriptor instead.
 func (*ForgeServiceRunRequest) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{34}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *ForgeServiceRunRequest) GetTarget() *GitTarget {
@@ -3225,7 +3504,7 @@ type ForgeServiceDiffRequest struct {
 
 func (x *ForgeServiceDiffRequest) Reset() {
 	*x = ForgeServiceDiffRequest{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[35]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3237,7 +3516,7 @@ func (x *ForgeServiceDiffRequest) String() string {
 func (*ForgeServiceDiffRequest) ProtoMessage() {}
 
 func (x *ForgeServiceDiffRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[35]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3250,7 +3529,7 @@ func (x *ForgeServiceDiffRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeServiceDiffRequest.ProtoReflect.Descriptor instead.
 func (*ForgeServiceDiffRequest) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{35}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *ForgeServiceDiffRequest) GetTarget() *GitTarget {
@@ -3287,7 +3566,7 @@ type ForgeServiceDiffResponse struct {
 
 func (x *ForgeServiceDiffResponse) Reset() {
 	*x = ForgeServiceDiffResponse{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[36]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3299,7 +3578,7 @@ func (x *ForgeServiceDiffResponse) String() string {
 func (*ForgeServiceDiffResponse) ProtoMessage() {}
 
 func (x *ForgeServiceDiffResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[36]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3312,7 +3591,7 @@ func (x *ForgeServiceDiffResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeServiceDiffResponse.ProtoReflect.Descriptor instead.
 func (*ForgeServiceDiffResponse) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{36}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *ForgeServiceDiffResponse) GetDiff() string {
@@ -3340,7 +3619,7 @@ type ForgeServiceRunResponse struct {
 
 func (x *ForgeServiceRunResponse) Reset() {
 	*x = ForgeServiceRunResponse{}
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[37]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3352,7 +3631,7 @@ func (x *ForgeServiceRunResponse) String() string {
 func (*ForgeServiceRunResponse) ProtoMessage() {}
 
 func (x *ForgeServiceRunResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v1_git_proto_msgTypes[37]
+	mi := &file_mako_plugin_v1_git_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3365,7 +3644,7 @@ func (x *ForgeServiceRunResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeServiceRunResponse.ProtoReflect.Descriptor instead.
 func (*ForgeServiceRunResponse) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{37}
+	return file_mako_plugin_v1_git_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *ForgeServiceRunResponse) GetJob() string {
@@ -3422,17 +3701,51 @@ const file_mako_plugin_v1_git_proto_rawDesc = "" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x16\n" +
 	"\x06branch\x18\x03 \x01(\tR\x06branch\x12\x12\n" +
 	"\x04base\x18\x04 \x01(\tR\x04base\x12\x14\n" +
-	"\x05start\x18\x05 \x01(\tR\x05start\"u\n" +
+	"\x05start\x18\x05 \x01(\tR\x05start\"\xdb\x01\n" +
+	"\x1eGitServiceScopedChangesRequest\x121\n" +
+	"\x06target\x18\x01 \x01(\v2\x19.mako.plugin.v1.GitTargetR\x06target\x12\x1d\n" +
+	"\n" +
+	"diff_scope\x18\x02 \x01(\tR\tdiffScope\x12\x12\n" +
+	"\x04base\x18\x03 \x01(\tR\x04base\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x04 \x01(\tR\tsessionId\x12\x1e\n" +
+	"\n" +
+	"checkpoint\x18\x05 \x01(\tR\n" +
+	"checkpoint\x12\x14\n" +
+	"\x05fresh\x18\x06 \x01(\bR\x05fresh\"\xfc\x03\n" +
+	"\x1fGitServiceScopedChangesResponse\x12\x12\n" +
+	"\x04root\x18\x01 \x01(\tR\x04root\x12\x16\n" +
+	"\x06branch\x18\x02 \x01(\tR\x06branch\x12\x1d\n" +
+	"\n" +
+	"diff_scope\x18\x03 \x01(\tR\tdiffScope\x122\n" +
+	"\x05files\x18\x04 \x03(\v2\x1c.mako.plugin.v1.GitFileEntryR\x05files\x12#\n" +
+	"\rresolved_base\x18\x05 \x01(\tR\fresolvedBase\x12\x1e\n" +
+	"\n" +
+	"checkpoint\x18\x06 \x01(\tR\n" +
+	"checkpoint\x12'\n" +
+	"\x0fcheckpoint_time\x18\a \x01(\tR\x0echeckpointTime\x12#\n" +
+	"\rscope_warning\x18\b \x01(\tR\fscopeWarning\x12'\n" +
+	"\x0fdisabled_reason\x18\t \x01(\tR\x0edisabledReason\x12.\n" +
+	"\x13has_turn_checkpoint\x18\n" +
+	" \x01(\bR\x11hasTurnCheckpoint\x12\x1a\n" +
+	"\bupstream\x18\v \x01(\tR\bupstream\x12\x14\n" +
+	"\x05ahead\x18\f \x01(\x05R\x05ahead\x12\x16\n" +
+	"\x06behind\x18\r \x01(\x05R\x06behind\x12$\n" +
+	"\x0eon_base_branch\x18\x0e \x01(\bR\fonBaseBranch\"\x89\x01\n" +
 	"\x18GitServiceHistoryRequest\x121\n" +
 	"\x06target\x18\x01 \x01(\v2\x19.mako.plugin.v1.GitTargetR\x06target\x12\x10\n" +
 	"\x03max\x18\x02 \x01(\x05R\x03max\x12\x14\n" +
-	"\x05known\x18\x03 \x01(\tR\x05known\"\xc3\x01\n" +
+	"\x05known\x18\x03 \x01(\tR\x05known\x12\x12\n" +
+	"\x04base\x18\x04 \x01(\tR\x04base\"\xb7\x02\n" +
 	"\x19GitServiceHistoryResponse\x128\n" +
 	"\acommits\x18\x01 \x03(\v2\x1e.mako.plugin.v1.GitCommitEntryR\acommits\x12\x18\n" +
 	"\acurrent\x18\x02 \x01(\tR\acurrent\x12\x12\n" +
 	"\x04more\x18\x03 \x01(\bR\x04more\x12 \n" +
 	"\vfingerprint\x18\x04 \x01(\tR\vfingerprint\x12\x1c\n" +
-	"\tunchanged\x18\x05 \x01(\bR\tunchanged\"\x98\x01\n" +
+	"\tunchanged\x18\x05 \x01(\bR\tunchanged\x12#\n" +
+	"\rresolved_base\x18\x06 \x01(\tR\fresolvedBase\x12$\n" +
+	"\x0eon_base_branch\x18\a \x01(\bR\fonBaseBranch\x12'\n" +
+	"\x0fdisabled_reason\x18\b \x01(\tR\x0edisabledReason\"\x98\x01\n" +
 	"\x0eGitCommitEntry\x12\x12\n" +
 	"\x04hash\x18\x01 \x01(\tR\x04hash\x12\x18\n" +
 	"\aparents\x18\x02 \x03(\tR\aparents\x12\x16\n" +
@@ -3656,10 +3969,11 @@ const file_mako_plugin_v1_git_proto_rawDesc = "" +
 	"\x04diff\x18\x01 \x01(\tR\x04diff\x12\x1c\n" +
 	"\ttruncated\x18\x02 \x01(\bR\ttruncated\"+\n" +
 	"\x17ForgeServiceRunResponse\x12\x10\n" +
-	"\x03job\x18\x01 \x01(\tR\x03job2\x89\x06\n" +
+	"\x03job\x18\x01 \x01(\tR\x03job2\x89\a\n" +
 	"\n" +
 	"GitService\x12i\n" +
-	"\x06Status\x12'.mako.plugin.v1.GitServiceStatusRequest\x1a(.mako.plugin.v1.GitServiceStatusResponse\"\f\xca\xf3\x18\bgit:read\x12l\n" +
+	"\x06Status\x12'.mako.plugin.v1.GitServiceStatusRequest\x1a(.mako.plugin.v1.GitServiceStatusResponse\"\f\xca\xf3\x18\bgit:read\x12~\n" +
+	"\rScopedChanges\x12..mako.plugin.v1.GitServiceScopedChangesRequest\x1a/.mako.plugin.v1.GitServiceScopedChangesResponse\"\f\xca\xf3\x18\bgit:read\x12l\n" +
 	"\aHistory\x12(.mako.plugin.v1.GitServiceHistoryRequest\x1a).mako.plugin.v1.GitServiceHistoryResponse\"\f\xca\xf3\x18\bgit:read\x12u\n" +
 	"\n" +
 	"ShowCommit\x12+.mako.plugin.v1.GitServiceShowCommitRequest\x1a,.mako.plugin.v1.GitServiceShowCommitResponse\"\f\xca\xf3\x18\bgit:read\x12f\n" +
@@ -3695,7 +4009,7 @@ func file_mako_plugin_v1_git_proto_rawDescGZIP() []byte {
 	return file_mako_plugin_v1_git_proto_rawDescData
 }
 
-var file_mako_plugin_v1_git_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
+var file_mako_plugin_v1_git_proto_msgTypes = make([]protoimpl.MessageInfo, 40)
 var file_mako_plugin_v1_git_proto_goTypes = []any{
 	(*GitTarget)(nil),                             // 0: mako.plugin.v1.GitTarget
 	(*GitServiceStatusRequest)(nil),               // 1: mako.plugin.v1.GitServiceStatusRequest
@@ -3703,102 +4017,108 @@ var file_mako_plugin_v1_git_proto_goTypes = []any{
 	(*GitFileEntry)(nil),                          // 3: mako.plugin.v1.GitFileEntry
 	(*GitStashEntry)(nil),                         // 4: mako.plugin.v1.GitStashEntry
 	(*GitWorktreeInfo)(nil),                       // 5: mako.plugin.v1.GitWorktreeInfo
-	(*GitServiceHistoryRequest)(nil),              // 6: mako.plugin.v1.GitServiceHistoryRequest
-	(*GitServiceHistoryResponse)(nil),             // 7: mako.plugin.v1.GitServiceHistoryResponse
-	(*GitCommitEntry)(nil),                        // 8: mako.plugin.v1.GitCommitEntry
-	(*GitServiceShowCommitRequest)(nil),           // 9: mako.plugin.v1.GitServiceShowCommitRequest
-	(*GitServiceShowCommitResponse)(nil),          // 10: mako.plugin.v1.GitServiceShowCommitResponse
-	(*GitServiceWatchRequest)(nil),                // 11: mako.plugin.v1.GitServiceWatchRequest
-	(*GitServiceWatchResponse)(nil),               // 12: mako.plugin.v1.GitServiceWatchResponse
-	(*GitServiceUnwatchRequest)(nil),              // 13: mako.plugin.v1.GitServiceUnwatchRequest
-	(*GitServiceUnwatchResponse)(nil),             // 14: mako.plugin.v1.GitServiceUnwatchResponse
-	(*GitServiceRunRequest)(nil),                  // 15: mako.plugin.v1.GitServiceRunRequest
-	(*GitServiceRunResponse)(nil),                 // 16: mako.plugin.v1.GitServiceRunResponse
-	(*GitServiceDraftTextRequest)(nil),            // 17: mako.plugin.v1.GitServiceDraftTextRequest
-	(*GitServiceDraftTextResponse)(nil),           // 18: mako.plugin.v1.GitServiceDraftTextResponse
-	(*ForgeServiceBranchStatusRequest)(nil),       // 19: mako.plugin.v1.ForgeServiceBranchStatusRequest
-	(*ForgeServiceBranchStatusResponse)(nil),      // 20: mako.plugin.v1.ForgeServiceBranchStatusResponse
-	(*ForgeBranchPullRequest)(nil),                // 21: mako.plugin.v1.ForgeBranchPullRequest
-	(*ForgeServicePullRequestDetailRequest)(nil),  // 22: mako.plugin.v1.ForgeServicePullRequestDetailRequest
-	(*ForgeServicePullRequestDetailResponse)(nil), // 23: mako.plugin.v1.ForgeServicePullRequestDetailResponse
-	(*ForgeCheckEntry)(nil),                       // 24: mako.plugin.v1.ForgeCheckEntry
-	(*ForgeStepEntry)(nil),                        // 25: mako.plugin.v1.ForgeStepEntry
-	(*ForgeCommentEntry)(nil),                     // 26: mako.plugin.v1.ForgeCommentEntry
-	(*ForgeServiceFailedLogsRequest)(nil),         // 27: mako.plugin.v1.ForgeServiceFailedLogsRequest
-	(*ForgeServiceFailedLogsResponse)(nil),        // 28: mako.plugin.v1.ForgeServiceFailedLogsResponse
-	(*ForgeServiceListRequest)(nil),               // 29: mako.plugin.v1.ForgeServiceListRequest
-	(*ForgeServiceListResponse)(nil),              // 30: mako.plugin.v1.ForgeServiceListResponse
-	(*ForgeItemEntry)(nil),                        // 31: mako.plugin.v1.ForgeItemEntry
-	(*ForgeServiceViewRequest)(nil),               // 32: mako.plugin.v1.ForgeServiceViewRequest
-	(*ForgeServiceViewResponse)(nil),              // 33: mako.plugin.v1.ForgeServiceViewResponse
-	(*ForgeServiceRunRequest)(nil),                // 34: mako.plugin.v1.ForgeServiceRunRequest
-	(*ForgeServiceDiffRequest)(nil),               // 35: mako.plugin.v1.ForgeServiceDiffRequest
-	(*ForgeServiceDiffResponse)(nil),              // 36: mako.plugin.v1.ForgeServiceDiffResponse
-	(*ForgeServiceRunResponse)(nil),               // 37: mako.plugin.v1.ForgeServiceRunResponse
+	(*GitServiceScopedChangesRequest)(nil),        // 6: mako.plugin.v1.GitServiceScopedChangesRequest
+	(*GitServiceScopedChangesResponse)(nil),       // 7: mako.plugin.v1.GitServiceScopedChangesResponse
+	(*GitServiceHistoryRequest)(nil),              // 8: mako.plugin.v1.GitServiceHistoryRequest
+	(*GitServiceHistoryResponse)(nil),             // 9: mako.plugin.v1.GitServiceHistoryResponse
+	(*GitCommitEntry)(nil),                        // 10: mako.plugin.v1.GitCommitEntry
+	(*GitServiceShowCommitRequest)(nil),           // 11: mako.plugin.v1.GitServiceShowCommitRequest
+	(*GitServiceShowCommitResponse)(nil),          // 12: mako.plugin.v1.GitServiceShowCommitResponse
+	(*GitServiceWatchRequest)(nil),                // 13: mako.plugin.v1.GitServiceWatchRequest
+	(*GitServiceWatchResponse)(nil),               // 14: mako.plugin.v1.GitServiceWatchResponse
+	(*GitServiceUnwatchRequest)(nil),              // 15: mako.plugin.v1.GitServiceUnwatchRequest
+	(*GitServiceUnwatchResponse)(nil),             // 16: mako.plugin.v1.GitServiceUnwatchResponse
+	(*GitServiceRunRequest)(nil),                  // 17: mako.plugin.v1.GitServiceRunRequest
+	(*GitServiceRunResponse)(nil),                 // 18: mako.plugin.v1.GitServiceRunResponse
+	(*GitServiceDraftTextRequest)(nil),            // 19: mako.plugin.v1.GitServiceDraftTextRequest
+	(*GitServiceDraftTextResponse)(nil),           // 20: mako.plugin.v1.GitServiceDraftTextResponse
+	(*ForgeServiceBranchStatusRequest)(nil),       // 21: mako.plugin.v1.ForgeServiceBranchStatusRequest
+	(*ForgeServiceBranchStatusResponse)(nil),      // 22: mako.plugin.v1.ForgeServiceBranchStatusResponse
+	(*ForgeBranchPullRequest)(nil),                // 23: mako.plugin.v1.ForgeBranchPullRequest
+	(*ForgeServicePullRequestDetailRequest)(nil),  // 24: mako.plugin.v1.ForgeServicePullRequestDetailRequest
+	(*ForgeServicePullRequestDetailResponse)(nil), // 25: mako.plugin.v1.ForgeServicePullRequestDetailResponse
+	(*ForgeCheckEntry)(nil),                       // 26: mako.plugin.v1.ForgeCheckEntry
+	(*ForgeStepEntry)(nil),                        // 27: mako.plugin.v1.ForgeStepEntry
+	(*ForgeCommentEntry)(nil),                     // 28: mako.plugin.v1.ForgeCommentEntry
+	(*ForgeServiceFailedLogsRequest)(nil),         // 29: mako.plugin.v1.ForgeServiceFailedLogsRequest
+	(*ForgeServiceFailedLogsResponse)(nil),        // 30: mako.plugin.v1.ForgeServiceFailedLogsResponse
+	(*ForgeServiceListRequest)(nil),               // 31: mako.plugin.v1.ForgeServiceListRequest
+	(*ForgeServiceListResponse)(nil),              // 32: mako.plugin.v1.ForgeServiceListResponse
+	(*ForgeItemEntry)(nil),                        // 33: mako.plugin.v1.ForgeItemEntry
+	(*ForgeServiceViewRequest)(nil),               // 34: mako.plugin.v1.ForgeServiceViewRequest
+	(*ForgeServiceViewResponse)(nil),              // 35: mako.plugin.v1.ForgeServiceViewResponse
+	(*ForgeServiceRunRequest)(nil),                // 36: mako.plugin.v1.ForgeServiceRunRequest
+	(*ForgeServiceDiffRequest)(nil),               // 37: mako.plugin.v1.ForgeServiceDiffRequest
+	(*ForgeServiceDiffResponse)(nil),              // 38: mako.plugin.v1.ForgeServiceDiffResponse
+	(*ForgeServiceRunResponse)(nil),               // 39: mako.plugin.v1.ForgeServiceRunResponse
 }
 var file_mako_plugin_v1_git_proto_depIdxs = []int32{
 	0,  // 0: mako.plugin.v1.GitServiceStatusRequest.target:type_name -> mako.plugin.v1.GitTarget
 	3,  // 1: mako.plugin.v1.GitServiceStatusResponse.files:type_name -> mako.plugin.v1.GitFileEntry
 	4,  // 2: mako.plugin.v1.GitServiceStatusResponse.stashes:type_name -> mako.plugin.v1.GitStashEntry
 	5,  // 3: mako.plugin.v1.GitServiceStatusResponse.worktree:type_name -> mako.plugin.v1.GitWorktreeInfo
-	0,  // 4: mako.plugin.v1.GitServiceHistoryRequest.target:type_name -> mako.plugin.v1.GitTarget
-	8,  // 5: mako.plugin.v1.GitServiceHistoryResponse.commits:type_name -> mako.plugin.v1.GitCommitEntry
-	0,  // 6: mako.plugin.v1.GitServiceShowCommitRequest.target:type_name -> mako.plugin.v1.GitTarget
-	8,  // 7: mako.plugin.v1.GitServiceShowCommitResponse.commit:type_name -> mako.plugin.v1.GitCommitEntry
-	3,  // 8: mako.plugin.v1.GitServiceShowCommitResponse.files:type_name -> mako.plugin.v1.GitFileEntry
-	0,  // 9: mako.plugin.v1.GitServiceWatchRequest.target:type_name -> mako.plugin.v1.GitTarget
-	0,  // 10: mako.plugin.v1.GitServiceUnwatchRequest.target:type_name -> mako.plugin.v1.GitTarget
-	0,  // 11: mako.plugin.v1.GitServiceRunRequest.target:type_name -> mako.plugin.v1.GitTarget
-	0,  // 12: mako.plugin.v1.GitServiceDraftTextRequest.target:type_name -> mako.plugin.v1.GitTarget
-	0,  // 13: mako.plugin.v1.ForgeServiceBranchStatusRequest.target:type_name -> mako.plugin.v1.GitTarget
-	21, // 14: mako.plugin.v1.ForgeServiceBranchStatusResponse.prs:type_name -> mako.plugin.v1.ForgeBranchPullRequest
-	0,  // 15: mako.plugin.v1.ForgeServicePullRequestDetailRequest.target:type_name -> mako.plugin.v1.GitTarget
-	24, // 16: mako.plugin.v1.ForgeServicePullRequestDetailResponse.check_items:type_name -> mako.plugin.v1.ForgeCheckEntry
-	26, // 17: mako.plugin.v1.ForgeServicePullRequestDetailResponse.comments:type_name -> mako.plugin.v1.ForgeCommentEntry
-	25, // 18: mako.plugin.v1.ForgeCheckEntry.steps:type_name -> mako.plugin.v1.ForgeStepEntry
-	0,  // 19: mako.plugin.v1.ForgeServiceFailedLogsRequest.target:type_name -> mako.plugin.v1.GitTarget
-	0,  // 20: mako.plugin.v1.ForgeServiceListRequest.target:type_name -> mako.plugin.v1.GitTarget
-	31, // 21: mako.plugin.v1.ForgeServiceListResponse.items:type_name -> mako.plugin.v1.ForgeItemEntry
-	0,  // 22: mako.plugin.v1.ForgeServiceViewRequest.target:type_name -> mako.plugin.v1.GitTarget
-	31, // 23: mako.plugin.v1.ForgeServiceViewResponse.item:type_name -> mako.plugin.v1.ForgeItemEntry
-	26, // 24: mako.plugin.v1.ForgeServiceViewResponse.comments:type_name -> mako.plugin.v1.ForgeCommentEntry
-	3,  // 25: mako.plugin.v1.ForgeServiceViewResponse.files:type_name -> mako.plugin.v1.GitFileEntry
-	24, // 26: mako.plugin.v1.ForgeServiceViewResponse.checks:type_name -> mako.plugin.v1.ForgeCheckEntry
-	0,  // 27: mako.plugin.v1.ForgeServiceRunRequest.target:type_name -> mako.plugin.v1.GitTarget
-	0,  // 28: mako.plugin.v1.ForgeServiceDiffRequest.target:type_name -> mako.plugin.v1.GitTarget
-	1,  // 29: mako.plugin.v1.GitService.Status:input_type -> mako.plugin.v1.GitServiceStatusRequest
-	6,  // 30: mako.plugin.v1.GitService.History:input_type -> mako.plugin.v1.GitServiceHistoryRequest
-	9,  // 31: mako.plugin.v1.GitService.ShowCommit:input_type -> mako.plugin.v1.GitServiceShowCommitRequest
-	11, // 32: mako.plugin.v1.GitService.Watch:input_type -> mako.plugin.v1.GitServiceWatchRequest
-	13, // 33: mako.plugin.v1.GitService.Unwatch:input_type -> mako.plugin.v1.GitServiceUnwatchRequest
-	15, // 34: mako.plugin.v1.GitService.Run:input_type -> mako.plugin.v1.GitServiceRunRequest
-	17, // 35: mako.plugin.v1.GitService.DraftText:input_type -> mako.plugin.v1.GitServiceDraftTextRequest
-	19, // 36: mako.plugin.v1.ForgeService.BranchStatus:input_type -> mako.plugin.v1.ForgeServiceBranchStatusRequest
-	22, // 37: mako.plugin.v1.ForgeService.PullRequestDetail:input_type -> mako.plugin.v1.ForgeServicePullRequestDetailRequest
-	27, // 38: mako.plugin.v1.ForgeService.FailedLogs:input_type -> mako.plugin.v1.ForgeServiceFailedLogsRequest
-	29, // 39: mako.plugin.v1.ForgeService.List:input_type -> mako.plugin.v1.ForgeServiceListRequest
-	32, // 40: mako.plugin.v1.ForgeService.View:input_type -> mako.plugin.v1.ForgeServiceViewRequest
-	34, // 41: mako.plugin.v1.ForgeService.Run:input_type -> mako.plugin.v1.ForgeServiceRunRequest
-	35, // 42: mako.plugin.v1.ForgeService.Diff:input_type -> mako.plugin.v1.ForgeServiceDiffRequest
-	2,  // 43: mako.plugin.v1.GitService.Status:output_type -> mako.plugin.v1.GitServiceStatusResponse
-	7,  // 44: mako.plugin.v1.GitService.History:output_type -> mako.plugin.v1.GitServiceHistoryResponse
-	10, // 45: mako.plugin.v1.GitService.ShowCommit:output_type -> mako.plugin.v1.GitServiceShowCommitResponse
-	12, // 46: mako.plugin.v1.GitService.Watch:output_type -> mako.plugin.v1.GitServiceWatchResponse
-	14, // 47: mako.plugin.v1.GitService.Unwatch:output_type -> mako.plugin.v1.GitServiceUnwatchResponse
-	16, // 48: mako.plugin.v1.GitService.Run:output_type -> mako.plugin.v1.GitServiceRunResponse
-	18, // 49: mako.plugin.v1.GitService.DraftText:output_type -> mako.plugin.v1.GitServiceDraftTextResponse
-	20, // 50: mako.plugin.v1.ForgeService.BranchStatus:output_type -> mako.plugin.v1.ForgeServiceBranchStatusResponse
-	23, // 51: mako.plugin.v1.ForgeService.PullRequestDetail:output_type -> mako.plugin.v1.ForgeServicePullRequestDetailResponse
-	28, // 52: mako.plugin.v1.ForgeService.FailedLogs:output_type -> mako.plugin.v1.ForgeServiceFailedLogsResponse
-	30, // 53: mako.plugin.v1.ForgeService.List:output_type -> mako.plugin.v1.ForgeServiceListResponse
-	33, // 54: mako.plugin.v1.ForgeService.View:output_type -> mako.plugin.v1.ForgeServiceViewResponse
-	37, // 55: mako.plugin.v1.ForgeService.Run:output_type -> mako.plugin.v1.ForgeServiceRunResponse
-	36, // 56: mako.plugin.v1.ForgeService.Diff:output_type -> mako.plugin.v1.ForgeServiceDiffResponse
-	43, // [43:57] is the sub-list for method output_type
-	29, // [29:43] is the sub-list for method input_type
-	29, // [29:29] is the sub-list for extension type_name
-	29, // [29:29] is the sub-list for extension extendee
-	0,  // [0:29] is the sub-list for field type_name
+	0,  // 4: mako.plugin.v1.GitServiceScopedChangesRequest.target:type_name -> mako.plugin.v1.GitTarget
+	3,  // 5: mako.plugin.v1.GitServiceScopedChangesResponse.files:type_name -> mako.plugin.v1.GitFileEntry
+	0,  // 6: mako.plugin.v1.GitServiceHistoryRequest.target:type_name -> mako.plugin.v1.GitTarget
+	10, // 7: mako.plugin.v1.GitServiceHistoryResponse.commits:type_name -> mako.plugin.v1.GitCommitEntry
+	0,  // 8: mako.plugin.v1.GitServiceShowCommitRequest.target:type_name -> mako.plugin.v1.GitTarget
+	10, // 9: mako.plugin.v1.GitServiceShowCommitResponse.commit:type_name -> mako.plugin.v1.GitCommitEntry
+	3,  // 10: mako.plugin.v1.GitServiceShowCommitResponse.files:type_name -> mako.plugin.v1.GitFileEntry
+	0,  // 11: mako.plugin.v1.GitServiceWatchRequest.target:type_name -> mako.plugin.v1.GitTarget
+	0,  // 12: mako.plugin.v1.GitServiceUnwatchRequest.target:type_name -> mako.plugin.v1.GitTarget
+	0,  // 13: mako.plugin.v1.GitServiceRunRequest.target:type_name -> mako.plugin.v1.GitTarget
+	0,  // 14: mako.plugin.v1.GitServiceDraftTextRequest.target:type_name -> mako.plugin.v1.GitTarget
+	0,  // 15: mako.plugin.v1.ForgeServiceBranchStatusRequest.target:type_name -> mako.plugin.v1.GitTarget
+	23, // 16: mako.plugin.v1.ForgeServiceBranchStatusResponse.prs:type_name -> mako.plugin.v1.ForgeBranchPullRequest
+	0,  // 17: mako.plugin.v1.ForgeServicePullRequestDetailRequest.target:type_name -> mako.plugin.v1.GitTarget
+	26, // 18: mako.plugin.v1.ForgeServicePullRequestDetailResponse.check_items:type_name -> mako.plugin.v1.ForgeCheckEntry
+	28, // 19: mako.plugin.v1.ForgeServicePullRequestDetailResponse.comments:type_name -> mako.plugin.v1.ForgeCommentEntry
+	27, // 20: mako.plugin.v1.ForgeCheckEntry.steps:type_name -> mako.plugin.v1.ForgeStepEntry
+	0,  // 21: mako.plugin.v1.ForgeServiceFailedLogsRequest.target:type_name -> mako.plugin.v1.GitTarget
+	0,  // 22: mako.plugin.v1.ForgeServiceListRequest.target:type_name -> mako.plugin.v1.GitTarget
+	33, // 23: mako.plugin.v1.ForgeServiceListResponse.items:type_name -> mako.plugin.v1.ForgeItemEntry
+	0,  // 24: mako.plugin.v1.ForgeServiceViewRequest.target:type_name -> mako.plugin.v1.GitTarget
+	33, // 25: mako.plugin.v1.ForgeServiceViewResponse.item:type_name -> mako.plugin.v1.ForgeItemEntry
+	28, // 26: mako.plugin.v1.ForgeServiceViewResponse.comments:type_name -> mako.plugin.v1.ForgeCommentEntry
+	3,  // 27: mako.plugin.v1.ForgeServiceViewResponse.files:type_name -> mako.plugin.v1.GitFileEntry
+	26, // 28: mako.plugin.v1.ForgeServiceViewResponse.checks:type_name -> mako.plugin.v1.ForgeCheckEntry
+	0,  // 29: mako.plugin.v1.ForgeServiceRunRequest.target:type_name -> mako.plugin.v1.GitTarget
+	0,  // 30: mako.plugin.v1.ForgeServiceDiffRequest.target:type_name -> mako.plugin.v1.GitTarget
+	1,  // 31: mako.plugin.v1.GitService.Status:input_type -> mako.plugin.v1.GitServiceStatusRequest
+	6,  // 32: mako.plugin.v1.GitService.ScopedChanges:input_type -> mako.plugin.v1.GitServiceScopedChangesRequest
+	8,  // 33: mako.plugin.v1.GitService.History:input_type -> mako.plugin.v1.GitServiceHistoryRequest
+	11, // 34: mako.plugin.v1.GitService.ShowCommit:input_type -> mako.plugin.v1.GitServiceShowCommitRequest
+	13, // 35: mako.plugin.v1.GitService.Watch:input_type -> mako.plugin.v1.GitServiceWatchRequest
+	15, // 36: mako.plugin.v1.GitService.Unwatch:input_type -> mako.plugin.v1.GitServiceUnwatchRequest
+	17, // 37: mako.plugin.v1.GitService.Run:input_type -> mako.plugin.v1.GitServiceRunRequest
+	19, // 38: mako.plugin.v1.GitService.DraftText:input_type -> mako.plugin.v1.GitServiceDraftTextRequest
+	21, // 39: mako.plugin.v1.ForgeService.BranchStatus:input_type -> mako.plugin.v1.ForgeServiceBranchStatusRequest
+	24, // 40: mako.plugin.v1.ForgeService.PullRequestDetail:input_type -> mako.plugin.v1.ForgeServicePullRequestDetailRequest
+	29, // 41: mako.plugin.v1.ForgeService.FailedLogs:input_type -> mako.plugin.v1.ForgeServiceFailedLogsRequest
+	31, // 42: mako.plugin.v1.ForgeService.List:input_type -> mako.plugin.v1.ForgeServiceListRequest
+	34, // 43: mako.plugin.v1.ForgeService.View:input_type -> mako.plugin.v1.ForgeServiceViewRequest
+	36, // 44: mako.plugin.v1.ForgeService.Run:input_type -> mako.plugin.v1.ForgeServiceRunRequest
+	37, // 45: mako.plugin.v1.ForgeService.Diff:input_type -> mako.plugin.v1.ForgeServiceDiffRequest
+	2,  // 46: mako.plugin.v1.GitService.Status:output_type -> mako.plugin.v1.GitServiceStatusResponse
+	7,  // 47: mako.plugin.v1.GitService.ScopedChanges:output_type -> mako.plugin.v1.GitServiceScopedChangesResponse
+	9,  // 48: mako.plugin.v1.GitService.History:output_type -> mako.plugin.v1.GitServiceHistoryResponse
+	12, // 49: mako.plugin.v1.GitService.ShowCommit:output_type -> mako.plugin.v1.GitServiceShowCommitResponse
+	14, // 50: mako.plugin.v1.GitService.Watch:output_type -> mako.plugin.v1.GitServiceWatchResponse
+	16, // 51: mako.plugin.v1.GitService.Unwatch:output_type -> mako.plugin.v1.GitServiceUnwatchResponse
+	18, // 52: mako.plugin.v1.GitService.Run:output_type -> mako.plugin.v1.GitServiceRunResponse
+	20, // 53: mako.plugin.v1.GitService.DraftText:output_type -> mako.plugin.v1.GitServiceDraftTextResponse
+	22, // 54: mako.plugin.v1.ForgeService.BranchStatus:output_type -> mako.plugin.v1.ForgeServiceBranchStatusResponse
+	25, // 55: mako.plugin.v1.ForgeService.PullRequestDetail:output_type -> mako.plugin.v1.ForgeServicePullRequestDetailResponse
+	30, // 56: mako.plugin.v1.ForgeService.FailedLogs:output_type -> mako.plugin.v1.ForgeServiceFailedLogsResponse
+	32, // 57: mako.plugin.v1.ForgeService.List:output_type -> mako.plugin.v1.ForgeServiceListResponse
+	35, // 58: mako.plugin.v1.ForgeService.View:output_type -> mako.plugin.v1.ForgeServiceViewResponse
+	39, // 59: mako.plugin.v1.ForgeService.Run:output_type -> mako.plugin.v1.ForgeServiceRunResponse
+	38, // 60: mako.plugin.v1.ForgeService.Diff:output_type -> mako.plugin.v1.ForgeServiceDiffResponse
+	46, // [46:61] is the sub-list for method output_type
+	31, // [31:46] is the sub-list for method input_type
+	31, // [31:31] is the sub-list for extension type_name
+	31, // [31:31] is the sub-list for extension extendee
+	0,  // [0:31] is the sub-list for field type_name
 }
 
 func init() { file_mako_plugin_v1_git_proto_init() }
@@ -3813,7 +4133,7 @@ func file_mako_plugin_v1_git_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_plugin_v1_git_proto_rawDesc), len(file_mako_plugin_v1_git_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   38,
+			NumMessages:   40,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

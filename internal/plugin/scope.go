@@ -18,19 +18,31 @@ type TabContext struct {
 	Params json.RawMessage `json:"params,omitempty"`
 }
 
+// FolderSession describes a session running in a folder scope so folder-scoped
+// panels (such as mako-git) can render a session picker without remounting or
+// mutating shared BlockScope.session_id (revision 64).
+type FolderSession struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Agent         string `json:"agent"`
+	Status        string `json:"status"`
+	HasCheckpoint bool   `json:"hasCheckpoint,omitempty"`
+}
+
 // ScopeContext describes the active workspace scope passed into plugin blocks,
 // commands, and scoped MCP tools.
 type ScopeContext struct {
-	Scope       string   `json:"scope"`
-	ScopeKey    string   `json:"scopeKey"`
-	SpaceID     string   `json:"spaceId"`
-	SpaceName   string   `json:"spaceName"`
-	ProjectID   string   `json:"projectId"`
-	ProjectName string   `json:"projectName"`
-	SessionID   string   `json:"sessionId"`
-	Node        string   `json:"node"`
-	Folder      string   `json:"folder"`
-	Roots       []string `json:"roots"`
+	Scope       string          `json:"scope"`
+	ScopeKey    string          `json:"scopeKey"`
+	SpaceID     string          `json:"spaceId"`
+	SpaceName   string          `json:"spaceName"`
+	ProjectID   string          `json:"projectId"`
+	ProjectName string          `json:"projectName"`
+	SessionID   string          `json:"sessionId"`
+	Sessions    []FolderSession `json:"sessions,omitempty"`
+	Node        string          `json:"node"`
+	Folder      string          `json:"folder"`
+	Roots       []string        `json:"roots"`
 	// Folders are, for a folder scope, the folders of the project the
 	// folder is in on its node, when it has several: those a folder's
 	// block, as the source control tab, may be shown on instead
@@ -273,6 +285,9 @@ func (m *Manager) resolveScope(scopeKey string) ScopeContext {
 		}
 		if r.SessionID != "" {
 			sc.SessionID = r.SessionID
+		}
+		if len(r.Sessions) > 0 {
+			sc.Sessions = slices.Clone(r.Sessions)
 		}
 		if r.Node != "" {
 			sc.Node = r.Node

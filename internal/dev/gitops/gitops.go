@@ -406,7 +406,7 @@ func Diff(root, p, from string) (*protocol.Diff, error) {
 	}
 	old, _ := headContent(headTree(repo), cmp.Or(from, p))
 	cur, _ := diskContent(root, p)
-	out := &protocol.Diff{Path: p}
+	out := &protocol.Diff{Path: p, DiffScope: protocol.DiffScopeUncommitted}
 	if Binary(old) || Binary(cur) {
 		out.Binary = true
 		return out, nil

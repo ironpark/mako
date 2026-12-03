@@ -91,4 +91,60 @@ public interface GitDiffOrBuilder extends
    * @return The pull.
    */
   long getPull();
+
+  /**
+   * <pre>
+   * checkpoint diffs from a captured turn checkpoint commit to the current work
+   * tree (or to checkpoint_to when set), revision 64.
+   * </pre>
+   *
+   * <code>string checkpoint = 8 [json_name = "checkpoint"];</code>
+   * @return The checkpoint.
+   */
+  java.lang.String getCheckpoint();
+  /**
+   * <pre>
+   * checkpoint diffs from a captured turn checkpoint commit to the current work
+   * tree (or to checkpoint_to when set), revision 64.
+   * </pre>
+   *
+   * <code>string checkpoint = 8 [json_name = "checkpoint"];</code>
+   * @return The bytes for checkpoint.
+   */
+  com.google.protobuf.ByteString
+      getCheckpointBytes();
+
+  /**
+   * <code>string checkpoint_to = 9 [json_name = "checkpointTo"];</code>
+   * @return The checkpointTo.
+   */
+  java.lang.String getCheckpointTo();
+  /**
+   * <code>string checkpoint_to = 9 [json_name = "checkpointTo"];</code>
+   * @return The bytes for checkpointTo.
+   */
+  com.google.protobuf.ByteString
+      getCheckpointToBytes();
+
+  /**
+   * <pre>
+   * session_id resolves the session's current turn checkpoint when checkpoint
+   * is empty (revision 64).
+   * </pre>
+   *
+   * <code>string session_id = 10 [json_name = "sessionId"];</code>
+   * @return The sessionId.
+   */
+  java.lang.String getSessionId();
+  /**
+   * <pre>
+   * session_id resolves the session's current turn checkpoint when checkpoint
+   * is empty (revision 64).
+   * </pre>
+   *
+   * <code>string session_id = 10 [json_name = "sessionId"];</code>
+   * @return The bytes for sessionId.
+   */
+  com.google.protobuf.ByteString
+      getSessionIdBytes();
 }

@@ -346,6 +346,7 @@ function makeContext(ctxJson) {
   };
   const scopedGit = Object.freeze({
     status: (req) => host.git.status(withTarget(req)),
+    scopedChanges: (req) => host.git.scopedChanges(withTarget(req)),
     history: (req) => host.git.history(withTarget(req)),
     showCommit: (req) => host.git.showCommit(
       typeof req === "string" ? { target: defaultTarget(), hash: req } : withTarget(req),
@@ -382,6 +383,7 @@ function makeContext(ctxJson) {
   };
   const scopedUi = Object.freeze({
     openDiff: (o) => host.commands.runCommand({ id: "mako.openDiff", arg: JSON.stringify(withFolder(o)) }),
+    searchDiff: (o) => host.commands.runCommand({ id: "mako.searchDiff", arg: JSON.stringify(withFolder(o)) }),
     openFile: (o) => {
       const r = typeof o === "string" ? { path: o } : { ...(o || {}) };
       if (r.node === undefined || r.node === "") r.node = node;
@@ -422,6 +424,7 @@ function makeContext(ctxJson) {
     projectId: raw.projectId || "",
     projectName: raw.projectName || "",
     sessionId: raw.sessionId || "",
+    sessions: Object.freeze(Array.isArray(raw.sessions) ? raw.sessions.map((s) => Object.freeze({ ...(s || {}) })) : []),
     node,
     folder,
     view,

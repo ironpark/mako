@@ -22,6 +22,8 @@ public  final class GitHistory extends
     commits_ = emptyProtobufList();
     current_ = "";
     fingerprint_ = "";
+    resolvedBase_ = "";
+    disabledReason_ = "";
   }
   public static final int COMMITS_FIELD_NUMBER = 1;
   private com.google.protobuf.Internal.ProtobufList<dev.ironpark.mako.v2.GitCommit> commits_;
@@ -273,6 +275,178 @@ public  final class GitHistory extends
   private void clearUnchanged() {
 
     unchanged_ = false;
+  }
+
+  public static final int RESOLVED_BASE_FIELD_NUMBER = 6;
+  private java.lang.String resolvedBase_;
+  /**
+   * <pre>
+   * resolved_base is the resolved base branch when GitLog.base was set (revision 64).
+   * </pre>
+   *
+   * <code>string resolved_base = 6 [json_name = "resolvedBase"];</code>
+   * @return The resolvedBase.
+   */
+  @java.lang.Override
+  public java.lang.String getResolvedBase() {
+    return resolvedBase_;
+  }
+  /**
+   * <pre>
+   * resolved_base is the resolved base branch when GitLog.base was set (revision 64).
+   * </pre>
+   *
+   * <code>string resolved_base = 6 [json_name = "resolvedBase"];</code>
+   * @return The bytes for resolvedBase.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getResolvedBaseBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(resolvedBase_);
+  }
+  /**
+   * <pre>
+   * resolved_base is the resolved base branch when GitLog.base was set (revision 64).
+   * </pre>
+   *
+   * <code>string resolved_base = 6 [json_name = "resolvedBase"];</code>
+   * @param value The resolvedBase to set.
+   */
+  private void setResolvedBase(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    resolvedBase_ = value;
+  }
+  /**
+   * <pre>
+   * resolved_base is the resolved base branch when GitLog.base was set (revision 64).
+   * </pre>
+   *
+   * <code>string resolved_base = 6 [json_name = "resolvedBase"];</code>
+   */
+  private void clearResolvedBase() {
+
+    resolvedBase_ = getDefaultInstance().getResolvedBase();
+  }
+  /**
+   * <pre>
+   * resolved_base is the resolved base branch when GitLog.base was set (revision 64).
+   * </pre>
+   *
+   * <code>string resolved_base = 6 [json_name = "resolvedBase"];</code>
+   * @param value The bytes for resolvedBase to set.
+   */
+  private void setResolvedBaseBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    resolvedBase_ = value.toStringUtf8();
+
+  }
+
+  public static final int ON_BASE_BRANCH_FIELD_NUMBER = 7;
+  private boolean onBaseBranch_;
+  /**
+   * <pre>
+   * on_base_branch reports whether HEAD is currently on the resolved base branch (revision 64).
+   * </pre>
+   *
+   * <code>bool on_base_branch = 7 [json_name = "onBaseBranch"];</code>
+   * @return The onBaseBranch.
+   */
+  @java.lang.Override
+  public boolean getOnBaseBranch() {
+    return onBaseBranch_;
+  }
+  /**
+   * <pre>
+   * on_base_branch reports whether HEAD is currently on the resolved base branch (revision 64).
+   * </pre>
+   *
+   * <code>bool on_base_branch = 7 [json_name = "onBaseBranch"];</code>
+   * @param value The onBaseBranch to set.
+   */
+  private void setOnBaseBranch(boolean value) {
+    
+    onBaseBranch_ = value;
+  }
+  /**
+   * <pre>
+   * on_base_branch reports whether HEAD is currently on the resolved base branch (revision 64).
+   * </pre>
+   *
+   * <code>bool on_base_branch = 7 [json_name = "onBaseBranch"];</code>
+   */
+  private void clearOnBaseBranch() {
+
+    onBaseBranch_ = false;
+  }
+
+  public static final int DISABLED_REASON_FIELD_NUMBER = 8;
+  private java.lang.String disabledReason_;
+  /**
+   * <pre>
+   * disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+   * </pre>
+   *
+   * <code>string disabled_reason = 8 [json_name = "disabledReason"];</code>
+   * @return The disabledReason.
+   */
+  @java.lang.Override
+  public java.lang.String getDisabledReason() {
+    return disabledReason_;
+  }
+  /**
+   * <pre>
+   * disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+   * </pre>
+   *
+   * <code>string disabled_reason = 8 [json_name = "disabledReason"];</code>
+   * @return The bytes for disabledReason.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getDisabledReasonBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(disabledReason_);
+  }
+  /**
+   * <pre>
+   * disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+   * </pre>
+   *
+   * <code>string disabled_reason = 8 [json_name = "disabledReason"];</code>
+   * @param value The disabledReason to set.
+   */
+  private void setDisabledReason(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    disabledReason_ = value;
+  }
+  /**
+   * <pre>
+   * disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+   * </pre>
+   *
+   * <code>string disabled_reason = 8 [json_name = "disabledReason"];</code>
+   */
+  private void clearDisabledReason() {
+
+    disabledReason_ = getDefaultInstance().getDisabledReason();
+  }
+  /**
+   * <pre>
+   * disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+   * </pre>
+   *
+   * <code>string disabled_reason = 8 [json_name = "disabledReason"];</code>
+   * @param value The bytes for disabledReason to set.
+   */
+  private void setDisabledReasonBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    disabledReason_ = value.toStringUtf8();
+
   }
 
   public static dev.ironpark.mako.v2.GitHistory parseFrom(
@@ -644,6 +818,184 @@ public  final class GitHistory extends
       return this;
     }
 
+    /**
+     * <pre>
+     * resolved_base is the resolved base branch when GitLog.base was set (revision 64).
+     * </pre>
+     *
+     * <code>string resolved_base = 6 [json_name = "resolvedBase"];</code>
+     * @return The resolvedBase.
+     */
+    @java.lang.Override
+    public java.lang.String getResolvedBase() {
+      return instance.getResolvedBase();
+    }
+    /**
+     * <pre>
+     * resolved_base is the resolved base branch when GitLog.base was set (revision 64).
+     * </pre>
+     *
+     * <code>string resolved_base = 6 [json_name = "resolvedBase"];</code>
+     * @return The bytes for resolvedBase.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getResolvedBaseBytes() {
+      return instance.getResolvedBaseBytes();
+    }
+    /**
+     * <pre>
+     * resolved_base is the resolved base branch when GitLog.base was set (revision 64).
+     * </pre>
+     *
+     * <code>string resolved_base = 6 [json_name = "resolvedBase"];</code>
+     * @param value The resolvedBase to set.
+     * @return This builder for chaining.
+     */
+    public Builder setResolvedBase(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setResolvedBase(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * resolved_base is the resolved base branch when GitLog.base was set (revision 64).
+     * </pre>
+     *
+     * <code>string resolved_base = 6 [json_name = "resolvedBase"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearResolvedBase() {
+      copyOnWrite();
+      instance.clearResolvedBase();
+      return this;
+    }
+    /**
+     * <pre>
+     * resolved_base is the resolved base branch when GitLog.base was set (revision 64).
+     * </pre>
+     *
+     * <code>string resolved_base = 6 [json_name = "resolvedBase"];</code>
+     * @param value The bytes for resolvedBase to set.
+     * @return This builder for chaining.
+     */
+    public Builder setResolvedBaseBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setResolvedBaseBytes(value);
+      return this;
+    }
+
+    /**
+     * <pre>
+     * on_base_branch reports whether HEAD is currently on the resolved base branch (revision 64).
+     * </pre>
+     *
+     * <code>bool on_base_branch = 7 [json_name = "onBaseBranch"];</code>
+     * @return The onBaseBranch.
+     */
+    @java.lang.Override
+    public boolean getOnBaseBranch() {
+      return instance.getOnBaseBranch();
+    }
+    /**
+     * <pre>
+     * on_base_branch reports whether HEAD is currently on the resolved base branch (revision 64).
+     * </pre>
+     *
+     * <code>bool on_base_branch = 7 [json_name = "onBaseBranch"];</code>
+     * @param value The onBaseBranch to set.
+     * @return This builder for chaining.
+     */
+    public Builder setOnBaseBranch(boolean value) {
+      copyOnWrite();
+      instance.setOnBaseBranch(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * on_base_branch reports whether HEAD is currently on the resolved base branch (revision 64).
+     * </pre>
+     *
+     * <code>bool on_base_branch = 7 [json_name = "onBaseBranch"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearOnBaseBranch() {
+      copyOnWrite();
+      instance.clearOnBaseBranch();
+      return this;
+    }
+
+    /**
+     * <pre>
+     * disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+     * </pre>
+     *
+     * <code>string disabled_reason = 8 [json_name = "disabledReason"];</code>
+     * @return The disabledReason.
+     */
+    @java.lang.Override
+    public java.lang.String getDisabledReason() {
+      return instance.getDisabledReason();
+    }
+    /**
+     * <pre>
+     * disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+     * </pre>
+     *
+     * <code>string disabled_reason = 8 [json_name = "disabledReason"];</code>
+     * @return The bytes for disabledReason.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getDisabledReasonBytes() {
+      return instance.getDisabledReasonBytes();
+    }
+    /**
+     * <pre>
+     * disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+     * </pre>
+     *
+     * <code>string disabled_reason = 8 [json_name = "disabledReason"];</code>
+     * @param value The disabledReason to set.
+     * @return This builder for chaining.
+     */
+    public Builder setDisabledReason(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setDisabledReason(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+     * </pre>
+     *
+     * <code>string disabled_reason = 8 [json_name = "disabledReason"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearDisabledReason() {
+      copyOnWrite();
+      instance.clearDisabledReason();
+      return this;
+    }
+    /**
+     * <pre>
+     * disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+     * </pre>
+     *
+     * <code>string disabled_reason = 8 [json_name = "disabledReason"];</code>
+     * @param value The bytes for disabledReason to set.
+     * @return This builder for chaining.
+     */
+    public Builder setDisabledReasonBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setDisabledReasonBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.GitHistory)
   }
   @java.lang.Override
@@ -666,10 +1018,13 @@ public  final class GitHistory extends
             "more_",
             "fingerprint_",
             "unchanged_",
+            "resolvedBase_",
+            "onBaseBranch_",
+            "disabledReason_",
           };
           java.lang.String info =
-              "\u0000\u0005\u0000\u0000\u0001\u0005\u0005\u0000\u0001\u0000\u0001\u001b\u0002\u0208" +
-              "\u0003\u0007\u0004\u0208\u0005\u0007";
+              "\u0000\b\u0000\u0000\u0001\b\b\u0000\u0001\u0000\u0001\u001b\u0002\u0208\u0003\u0007" +
+              "\u0004\u0208\u0005\u0007\u0006\u0208\u0007\u0007\b\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

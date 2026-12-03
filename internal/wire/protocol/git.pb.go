@@ -386,14 +386,21 @@ func (x *GitFile) GetViewed() string {
 
 // GitDiff asks for one file's hunks.
 type GitDiff struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
-	Root          string                 `protobuf:"bytes,2,opt,name=root,proto3" json:"root,omitempty"`
-	Path          string                 `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
-	From          string                 `protobuf:"bytes,4,opt,name=from,proto3" json:"from,omitempty"`
-	Commit        string                 `protobuf:"bytes,5,opt,name=commit,proto3" json:"commit,omitempty"`
-	Base          string                 `protobuf:"bytes,6,opt,name=base,proto3" json:"base,omitempty"`
-	Pull          int64                  `protobuf:"varint,7,opt,name=pull,proto3" json:"pull,omitempty"` // the pull request whose change it is, read from its forge
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	NodeId string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	Root   string                 `protobuf:"bytes,2,opt,name=root,proto3" json:"root,omitempty"`
+	Path   string                 `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
+	From   string                 `protobuf:"bytes,4,opt,name=from,proto3" json:"from,omitempty"`
+	Commit string                 `protobuf:"bytes,5,opt,name=commit,proto3" json:"commit,omitempty"`
+	Base   string                 `protobuf:"bytes,6,opt,name=base,proto3" json:"base,omitempty"`
+	Pull   int64                  `protobuf:"varint,7,opt,name=pull,proto3" json:"pull,omitempty"` // the pull request whose change it is, read from its forge
+	// checkpoint diffs from a captured turn checkpoint commit to the current work
+	// tree (or to checkpoint_to when set), revision 64.
+	Checkpoint   string `protobuf:"bytes,8,opt,name=checkpoint,proto3" json:"checkpoint,omitempty"`
+	CheckpointTo string `protobuf:"bytes,9,opt,name=checkpoint_to,json=checkpointTo,proto3" json:"checkpoint_to,omitempty"`
+	// session_id resolves the session's current turn checkpoint when checkpoint
+	// is empty (revision 64).
+	SessionId     string `protobuf:"bytes,10,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -477,13 +484,40 @@ func (x *GitDiff) GetPull() int64 {
 	return 0
 }
 
+func (x *GitDiff) GetCheckpoint() string {
+	if x != nil {
+		return x.Checkpoint
+	}
+	return ""
+}
+
+func (x *GitDiff) GetCheckpointTo() string {
+	if x != nil {
+		return x.CheckpointTo
+	}
+	return ""
+}
+
+func (x *GitDiff) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
 // Diff answers GitDiff.
 type Diff struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
-	Binary        bool                   `protobuf:"varint,2,opt,name=binary,proto3" json:"binary,omitempty"`
-	Lines         []*DiffLine            `protobuf:"bytes,3,rep,name=lines,proto3" json:"lines,omitempty"`
-	Truncated     bool                   `protobuf:"varint,4,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Path      string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Binary    bool                   `protobuf:"varint,2,opt,name=binary,proto3" json:"binary,omitempty"`
+	Lines     []*DiffLine            `protobuf:"bytes,3,rep,name=lines,proto3" json:"lines,omitempty"`
+	Truncated bool                   `protobuf:"varint,4,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	// diff_scope echoes the diff scope that answered GitDiff ("uncommitted",
+	// "latest_turn", "commit", or "branch"), revision 64.
+	DiffScope string `protobuf:"bytes,5,opt,name=diff_scope,json=diffScope,proto3" json:"diff_scope,omitempty"`
+	// checkpoint echoes the checkpoint commit SHA resolved for "latest_turn"
+	// diffs (revision 64).
+	Checkpoint    string `protobuf:"bytes,6,opt,name=checkpoint,proto3" json:"checkpoint,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -544,6 +578,20 @@ func (x *Diff) GetTruncated() bool {
 		return x.Truncated
 	}
 	return false
+}
+
+func (x *Diff) GetDiffScope() string {
+	if x != nil {
+		return x.DiffScope
+	}
+	return ""
+}
+
+func (x *Diff) GetCheckpoint() string {
+	if x != nil {
+		return x.Checkpoint
+	}
+	return ""
 }
 
 // DiffLine is one line of a diff: op is "+", "-", " " or "@" for a hunk's
@@ -618,11 +666,14 @@ func (x *DiffLine) GetNew() int64 {
 
 // GitLog asks for a repository's recent commits.
 type GitLog struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
-	Root          string                 `protobuf:"bytes,2,opt,name=root,proto3" json:"root,omitempty"`
-	Max           int64                  `protobuf:"varint,3,opt,name=max,proto3" json:"max,omitempty"`
-	Known         string                 `protobuf:"bytes,4,opt,name=known,proto3" json:"known,omitempty"` // the fingerprint the asker has
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	NodeId string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	Root   string                 `protobuf:"bytes,2,opt,name=root,proto3" json:"root,omitempty"`
+	Max    int64                  `protobuf:"varint,3,opt,name=max,proto3" json:"max,omitempty"`
+	Known  string                 `protobuf:"bytes,4,opt,name=known,proto3" json:"known,omitempty"` // the fingerprint the asker has
+	// base restricts commits to --first-parent <merge-base>..HEAD ("auto"
+	// resolves the branch's base automatically), revision 64.
+	Base          string `protobuf:"bytes,5,opt,name=base,proto3" json:"base,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -685,16 +736,29 @@ func (x *GitLog) GetKnown() string {
 	return ""
 }
 
+func (x *GitLog) GetBase() string {
+	if x != nil {
+		return x.Base
+	}
+	return ""
+}
+
 // GitHistory answers GitLog.
 type GitHistory struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Commits       []*GitCommit           `protobuf:"bytes,1,rep,name=commits,proto3" json:"commits,omitempty"`
-	Current       string                 `protobuf:"bytes,2,opt,name=current,proto3" json:"current,omitempty"`
-	More          bool                   `protobuf:"varint,3,opt,name=more,proto3" json:"more,omitempty"`
-	Fingerprint   string                 `protobuf:"bytes,4,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
-	Unchanged     bool                   `protobuf:"varint,5,opt,name=unchanged,proto3" json:"unchanged,omitempty"` // as known; commits are left out
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Commits     []*GitCommit           `protobuf:"bytes,1,rep,name=commits,proto3" json:"commits,omitempty"`
+	Current     string                 `protobuf:"bytes,2,opt,name=current,proto3" json:"current,omitempty"`
+	More        bool                   `protobuf:"varint,3,opt,name=more,proto3" json:"more,omitempty"`
+	Fingerprint string                 `protobuf:"bytes,4,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
+	Unchanged   bool                   `protobuf:"varint,5,opt,name=unchanged,proto3" json:"unchanged,omitempty"` // as known; commits are left out
+	// resolved_base is the resolved base branch when GitLog.base was set (revision 64).
+	ResolvedBase string `protobuf:"bytes,6,opt,name=resolved_base,json=resolvedBase,proto3" json:"resolved_base,omitempty"`
+	// on_base_branch reports whether HEAD is currently on the resolved base branch (revision 64).
+	OnBaseBranch bool `protobuf:"varint,7,opt,name=on_base_branch,json=onBaseBranch,proto3" json:"on_base_branch,omitempty"`
+	// disabled_reason explains why a base-scoped commit list could not be resolved (revision 64).
+	DisabledReason string `protobuf:"bytes,8,opt,name=disabled_reason,json=disabledReason,proto3" json:"disabled_reason,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *GitHistory) Reset() {
@@ -760,6 +824,27 @@ func (x *GitHistory) GetUnchanged() bool {
 		return x.Unchanged
 	}
 	return false
+}
+
+func (x *GitHistory) GetResolvedBase() string {
+	if x != nil {
+		return x.ResolvedBase
+	}
+	return ""
+}
+
+func (x *GitHistory) GetOnBaseBranch() bool {
+	if x != nil {
+		return x.OnBaseBranch
+	}
+	return false
+}
+
+func (x *GitHistory) GetDisabledReason() string {
+	if x != nil {
+		return x.DisabledReason
+	}
+	return ""
 }
 
 // GitCommit is one commit as a history lists it.
@@ -1191,6 +1276,551 @@ func (x *GitResult) GetTruncated() bool {
 	return false
 }
 
+// GitScopedChanges asks for the changed files of a repository in a read-only
+// diff scope ("latest_turn" or "branch"), revision 64.
+type GitScopedChanges struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	NodeId string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	Path   string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	// diff_scope is "latest_turn" or "branch".
+	DiffScope string `protobuf:"bytes,3,opt,name=diff_scope,json=diffScope,proto3" json:"diff_scope,omitempty"`
+	// base overrides the base branch for "branch" scope; "" or "auto" resolves automatically.
+	Base string `protobuf:"bytes,4,opt,name=base,proto3" json:"base,omitempty"`
+	// session_id selects which session's turn checkpoint to diff for "latest_turn".
+	SessionId string `protobuf:"bytes,5,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// checkpoint pins an explicit checkpoint commit SHA for "latest_turn".
+	Checkpoint string `protobuf:"bytes,6,opt,name=checkpoint,proto3" json:"checkpoint,omitempty"`
+	// checkpoint_to optionally pins the end commit/tree for "latest_turn".
+	CheckpointTo  string `protobuf:"bytes,7,opt,name=checkpoint_to,json=checkpointTo,proto3" json:"checkpoint_to,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GitScopedChanges) Reset() {
+	*x = GitScopedChanges{}
+	mi := &file_mako_v2_git_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GitScopedChanges) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GitScopedChanges) ProtoMessage() {}
+
+func (x *GitScopedChanges) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_git_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GitScopedChanges.ProtoReflect.Descriptor instead.
+func (*GitScopedChanges) Descriptor() ([]byte, []int) {
+	return file_mako_v2_git_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *GitScopedChanges) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+func (x *GitScopedChanges) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *GitScopedChanges) GetDiffScope() string {
+	if x != nil {
+		return x.DiffScope
+	}
+	return ""
+}
+
+func (x *GitScopedChanges) GetBase() string {
+	if x != nil {
+		return x.Base
+	}
+	return ""
+}
+
+func (x *GitScopedChanges) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *GitScopedChanges) GetCheckpoint() string {
+	if x != nil {
+		return x.Checkpoint
+	}
+	return ""
+}
+
+func (x *GitScopedChanges) GetCheckpointTo() string {
+	if x != nil {
+		return x.CheckpointTo
+	}
+	return ""
+}
+
+// GitScopedChangesResult answers GitScopedChanges (revision 64).
+type GitScopedChangesResult struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Root              string                 `protobuf:"bytes,1,opt,name=root,proto3" json:"root,omitempty"`
+	Branch            string                 `protobuf:"bytes,2,opt,name=branch,proto3" json:"branch,omitempty"`
+	DiffScope         string                 `protobuf:"bytes,3,opt,name=diff_scope,json=diffScope,proto3" json:"diff_scope,omitempty"`
+	Files             []*GitFile             `protobuf:"bytes,4,rep,name=files,proto3" json:"files,omitempty"`
+	ResolvedBase      string                 `protobuf:"bytes,5,opt,name=resolved_base,json=resolvedBase,proto3" json:"resolved_base,omitempty"`
+	Checkpoint        string                 `protobuf:"bytes,6,opt,name=checkpoint,proto3" json:"checkpoint,omitempty"`
+	CheckpointTime    *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=checkpoint_time,json=checkpointTime,proto3" json:"checkpoint_time,omitempty"`
+	ScopeWarning      string                 `protobuf:"bytes,8,opt,name=scope_warning,json=scopeWarning,proto3" json:"scope_warning,omitempty"`
+	DisabledReason    string                 `protobuf:"bytes,9,opt,name=disabled_reason,json=disabledReason,proto3" json:"disabled_reason,omitempty"`
+	HasTurnCheckpoint bool                   `protobuf:"varint,10,opt,name=has_turn_checkpoint,json=hasTurnCheckpoint,proto3" json:"has_turn_checkpoint,omitempty"`
+	Upstream          string                 `protobuf:"bytes,11,opt,name=upstream,proto3" json:"upstream,omitempty"`
+	Ahead             int64                  `protobuf:"varint,12,opt,name=ahead,proto3" json:"ahead,omitempty"`
+	Behind            int64                  `protobuf:"varint,13,opt,name=behind,proto3" json:"behind,omitempty"`
+	OnBaseBranch      bool                   `protobuf:"varint,14,opt,name=on_base_branch,json=onBaseBranch,proto3" json:"on_base_branch,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *GitScopedChangesResult) Reset() {
+	*x = GitScopedChangesResult{}
+	mi := &file_mako_v2_git_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GitScopedChangesResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GitScopedChangesResult) ProtoMessage() {}
+
+func (x *GitScopedChangesResult) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_git_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GitScopedChangesResult.ProtoReflect.Descriptor instead.
+func (*GitScopedChangesResult) Descriptor() ([]byte, []int) {
+	return file_mako_v2_git_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *GitScopedChangesResult) GetRoot() string {
+	if x != nil {
+		return x.Root
+	}
+	return ""
+}
+
+func (x *GitScopedChangesResult) GetBranch() string {
+	if x != nil {
+		return x.Branch
+	}
+	return ""
+}
+
+func (x *GitScopedChangesResult) GetDiffScope() string {
+	if x != nil {
+		return x.DiffScope
+	}
+	return ""
+}
+
+func (x *GitScopedChangesResult) GetFiles() []*GitFile {
+	if x != nil {
+		return x.Files
+	}
+	return nil
+}
+
+func (x *GitScopedChangesResult) GetResolvedBase() string {
+	if x != nil {
+		return x.ResolvedBase
+	}
+	return ""
+}
+
+func (x *GitScopedChangesResult) GetCheckpoint() string {
+	if x != nil {
+		return x.Checkpoint
+	}
+	return ""
+}
+
+func (x *GitScopedChangesResult) GetCheckpointTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CheckpointTime
+	}
+	return nil
+}
+
+func (x *GitScopedChangesResult) GetScopeWarning() string {
+	if x != nil {
+		return x.ScopeWarning
+	}
+	return ""
+}
+
+func (x *GitScopedChangesResult) GetDisabledReason() string {
+	if x != nil {
+		return x.DisabledReason
+	}
+	return ""
+}
+
+func (x *GitScopedChangesResult) GetHasTurnCheckpoint() bool {
+	if x != nil {
+		return x.HasTurnCheckpoint
+	}
+	return false
+}
+
+func (x *GitScopedChangesResult) GetUpstream() string {
+	if x != nil {
+		return x.Upstream
+	}
+	return ""
+}
+
+func (x *GitScopedChangesResult) GetAhead() int64 {
+	if x != nil {
+		return x.Ahead
+	}
+	return 0
+}
+
+func (x *GitScopedChangesResult) GetBehind() int64 {
+	if x != nil {
+		return x.Behind
+	}
+	return 0
+}
+
+func (x *GitScopedChangesResult) GetOnBaseBranch() bool {
+	if x != nil {
+		return x.OnBaseBranch
+	}
+	return false
+}
+
+// GitDiffSearch searches across all changed files in a diff scope (revision 64).
+type GitDiffSearch struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	NodeId string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	Root   string                 `protobuf:"bytes,2,opt,name=root,proto3" json:"root,omitempty"`
+	Query  string                 `protobuf:"bytes,3,opt,name=query,proto3" json:"query,omitempty"`
+	// diff_scope is "uncommitted", "latest_turn", "commit", or "branch".
+	DiffScope     string `protobuf:"bytes,4,opt,name=diff_scope,json=diffScope,proto3" json:"diff_scope,omitempty"`
+	Base          string `protobuf:"bytes,5,opt,name=base,proto3" json:"base,omitempty"`
+	Commit        string `protobuf:"bytes,6,opt,name=commit,proto3" json:"commit,omitempty"`
+	Checkpoint    string `protobuf:"bytes,7,opt,name=checkpoint,proto3" json:"checkpoint,omitempty"`
+	SessionId     string `protobuf:"bytes,8,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	MaxMatches    int32  `protobuf:"varint,9,opt,name=max_matches,json=maxMatches,proto3" json:"max_matches,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GitDiffSearch) Reset() {
+	*x = GitDiffSearch{}
+	mi := &file_mako_v2_git_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GitDiffSearch) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GitDiffSearch) ProtoMessage() {}
+
+func (x *GitDiffSearch) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_git_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GitDiffSearch.ProtoReflect.Descriptor instead.
+func (*GitDiffSearch) Descriptor() ([]byte, []int) {
+	return file_mako_v2_git_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *GitDiffSearch) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+func (x *GitDiffSearch) GetRoot() string {
+	if x != nil {
+		return x.Root
+	}
+	return ""
+}
+
+func (x *GitDiffSearch) GetQuery() string {
+	if x != nil {
+		return x.Query
+	}
+	return ""
+}
+
+func (x *GitDiffSearch) GetDiffScope() string {
+	if x != nil {
+		return x.DiffScope
+	}
+	return ""
+}
+
+func (x *GitDiffSearch) GetBase() string {
+	if x != nil {
+		return x.Base
+	}
+	return ""
+}
+
+func (x *GitDiffSearch) GetCommit() string {
+	if x != nil {
+		return x.Commit
+	}
+	return ""
+}
+
+func (x *GitDiffSearch) GetCheckpoint() string {
+	if x != nil {
+		return x.Checkpoint
+	}
+	return ""
+}
+
+func (x *GitDiffSearch) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *GitDiffSearch) GetMaxMatches() int32 {
+	if x != nil {
+		return x.MaxMatches
+	}
+	return 0
+}
+
+// GitDiffSearchMatch is one matched line in a diff search result (revision 64).
+type GitDiffSearchMatch struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Path    string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	From    string                 `protobuf:"bytes,2,opt,name=from,proto3" json:"from,omitempty"`
+	Status  string                 `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	Op      string                 `protobuf:"bytes,4,opt,name=op,proto3" json:"op,omitempty"` // "+", "-", or " "
+	OldLine int64                  `protobuf:"varint,5,opt,name=old_line,json=oldLine,proto3" json:"old_line,omitempty"`
+	NewLine int64                  `protobuf:"varint,6,opt,name=new_line,json=newLine,proto3" json:"new_line,omitempty"`
+	Text    string                 `protobuf:"bytes,7,opt,name=text,proto3" json:"text,omitempty"`
+	// drawer_only marks matches past the inline diff display limit or in large files.
+	DrawerOnly    bool `protobuf:"varint,8,opt,name=drawer_only,json=drawerOnly,proto3" json:"drawer_only,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GitDiffSearchMatch) Reset() {
+	*x = GitDiffSearchMatch{}
+	mi := &file_mako_v2_git_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GitDiffSearchMatch) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GitDiffSearchMatch) ProtoMessage() {}
+
+func (x *GitDiffSearchMatch) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_git_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GitDiffSearchMatch.ProtoReflect.Descriptor instead.
+func (*GitDiffSearchMatch) Descriptor() ([]byte, []int) {
+	return file_mako_v2_git_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *GitDiffSearchMatch) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *GitDiffSearchMatch) GetFrom() string {
+	if x != nil {
+		return x.From
+	}
+	return ""
+}
+
+func (x *GitDiffSearchMatch) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *GitDiffSearchMatch) GetOp() string {
+	if x != nil {
+		return x.Op
+	}
+	return ""
+}
+
+func (x *GitDiffSearchMatch) GetOldLine() int64 {
+	if x != nil {
+		return x.OldLine
+	}
+	return 0
+}
+
+func (x *GitDiffSearchMatch) GetNewLine() int64 {
+	if x != nil {
+		return x.NewLine
+	}
+	return 0
+}
+
+func (x *GitDiffSearchMatch) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *GitDiffSearchMatch) GetDrawerOnly() bool {
+	if x != nil {
+		return x.DrawerOnly
+	}
+	return false
+}
+
+// GitDiffSearchResult answers GitDiffSearch (revision 64).
+type GitDiffSearchResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	DiffScope     string                 `protobuf:"bytes,1,opt,name=diff_scope,json=diffScope,proto3" json:"diff_scope,omitempty"`
+	Matches       []*GitDiffSearchMatch  `protobuf:"bytes,2,rep,name=matches,proto3" json:"matches,omitempty"`
+	TotalFiles    int32                  `protobuf:"varint,3,opt,name=total_files,json=totalFiles,proto3" json:"total_files,omitempty"`
+	Truncated     bool                   `protobuf:"varint,4,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	ResolvedBase  string                 `protobuf:"bytes,5,opt,name=resolved_base,json=resolvedBase,proto3" json:"resolved_base,omitempty"`
+	Checkpoint    string                 `protobuf:"bytes,6,opt,name=checkpoint,proto3" json:"checkpoint,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GitDiffSearchResult) Reset() {
+	*x = GitDiffSearchResult{}
+	mi := &file_mako_v2_git_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GitDiffSearchResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GitDiffSearchResult) ProtoMessage() {}
+
+func (x *GitDiffSearchResult) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_git_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GitDiffSearchResult.ProtoReflect.Descriptor instead.
+func (*GitDiffSearchResult) Descriptor() ([]byte, []int) {
+	return file_mako_v2_git_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *GitDiffSearchResult) GetDiffScope() string {
+	if x != nil {
+		return x.DiffScope
+	}
+	return ""
+}
+
+func (x *GitDiffSearchResult) GetMatches() []*GitDiffSearchMatch {
+	if x != nil {
+		return x.Matches
+	}
+	return nil
+}
+
+func (x *GitDiffSearchResult) GetTotalFiles() int32 {
+	if x != nil {
+		return x.TotalFiles
+	}
+	return 0
+}
+
+func (x *GitDiffSearchResult) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
+}
+
+func (x *GitDiffSearchResult) GetResolvedBase() string {
+	if x != nil {
+		return x.ResolvedBase
+	}
+	return ""
+}
+
+func (x *GitDiffSearchResult) GetCheckpoint() string {
+	if x != nil {
+		return x.Checkpoint
+	}
+	return ""
+}
+
 var File_mako_v2_git_proto protoreflect.FileDescriptor
 
 const file_mako_v2_git_proto_rawDesc = "" +
@@ -1227,7 +1857,7 @@ const file_mako_v2_git_proto_rawDesc = "" +
 	"\x05added\x18\x04 \x01(\x03R\x05added\x12\x18\n" +
 	"\aremoved\x18\x05 \x01(\x03R\aremoved\x12\x16\n" +
 	"\x06binary\x18\x06 \x01(\bR\x06binary\x12\x16\n" +
-	"\x06viewed\x18\a \x01(\tR\x06viewed\"\x9e\x01\n" +
+	"\x06viewed\x18\a \x01(\tR\x06viewed\"\x82\x02\n" +
 	"\aGitDiff\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
 	"\x04root\x18\x02 \x01(\tR\x04root\x12\x12\n" +
@@ -1235,29 +1865,45 @@ const file_mako_v2_git_proto_rawDesc = "" +
 	"\x04from\x18\x04 \x01(\tR\x04from\x12\x16\n" +
 	"\x06commit\x18\x05 \x01(\tR\x06commit\x12\x12\n" +
 	"\x04base\x18\x06 \x01(\tR\x04base\x12\x12\n" +
-	"\x04pull\x18\a \x01(\x03R\x04pull\"y\n" +
+	"\x04pull\x18\a \x01(\x03R\x04pull\x12\x1e\n" +
+	"\n" +
+	"checkpoint\x18\b \x01(\tR\n" +
+	"checkpoint\x12#\n" +
+	"\rcheckpoint_to\x18\t \x01(\tR\fcheckpointTo\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\n" +
+	" \x01(\tR\tsessionId\"\xb8\x01\n" +
 	"\x04Diff\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x16\n" +
 	"\x06binary\x18\x02 \x01(\bR\x06binary\x12'\n" +
 	"\x05lines\x18\x03 \x03(\v2\x11.mako.v2.DiffLineR\x05lines\x12\x1c\n" +
-	"\ttruncated\x18\x04 \x01(\bR\ttruncated\"R\n" +
+	"\ttruncated\x18\x04 \x01(\bR\ttruncated\x12\x1d\n" +
+	"\n" +
+	"diff_scope\x18\x05 \x01(\tR\tdiffScope\x12\x1e\n" +
+	"\n" +
+	"checkpoint\x18\x06 \x01(\tR\n" +
+	"checkpoint\"R\n" +
 	"\bDiffLine\x12\x0e\n" +
 	"\x02op\x18\x01 \x01(\tR\x02op\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x10\n" +
 	"\x03old\x18\x03 \x01(\x03R\x03old\x12\x10\n" +
-	"\x03new\x18\x04 \x01(\x03R\x03new\"]\n" +
+	"\x03new\x18\x04 \x01(\x03R\x03new\"q\n" +
 	"\x06GitLog\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
 	"\x04root\x18\x02 \x01(\tR\x04root\x12\x10\n" +
 	"\x03max\x18\x03 \x01(\x03R\x03max\x12\x14\n" +
-	"\x05known\x18\x04 \x01(\tR\x05known\"\xa8\x01\n" +
+	"\x05known\x18\x04 \x01(\tR\x05known\x12\x12\n" +
+	"\x04base\x18\x05 \x01(\tR\x04base\"\x9c\x02\n" +
 	"\n" +
 	"GitHistory\x12,\n" +
 	"\acommits\x18\x01 \x03(\v2\x12.mako.v2.GitCommitR\acommits\x12\x18\n" +
 	"\acurrent\x18\x02 \x01(\tR\acurrent\x12\x12\n" +
 	"\x04more\x18\x03 \x01(\bR\x04more\x12 \n" +
 	"\vfingerprint\x18\x04 \x01(\tR\vfingerprint\x12\x1c\n" +
-	"\tunchanged\x18\x05 \x01(\bR\tunchanged\"\xaf\x01\n" +
+	"\tunchanged\x18\x05 \x01(\bR\tunchanged\x12#\n" +
+	"\rresolved_base\x18\x06 \x01(\tR\fresolvedBase\x12$\n" +
+	"\x0eon_base_branch\x18\a \x01(\bR\fonBaseBranch\x12'\n" +
+	"\x0fdisabled_reason\x18\b \x01(\tR\x0edisabledReason\"\xaf\x01\n" +
 	"\tGitCommit\x12\x12\n" +
 	"\x04hash\x18\x01 \x01(\tR\x04hash\x12\x18\n" +
 	"\aparents\x18\x02 \x03(\tR\aparents\x12\x16\n" +
@@ -1293,7 +1939,74 @@ const file_mako_v2_git_proto_rawDesc = "" +
 	"\bbranches\x18\x0f \x03(\tR\bbranches\"A\n" +
 	"\tGitResult\x12\x16\n" +
 	"\x06output\x18\x01 \x01(\tR\x06output\x12\x1c\n" +
-	"\ttruncated\x18\x02 \x01(\bR\ttruncatedB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
+	"\ttruncated\x18\x02 \x01(\bR\ttruncated\"\xd6\x01\n" +
+	"\x10GitScopedChanges\x12\x17\n" +
+	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\x12\x1d\n" +
+	"\n" +
+	"diff_scope\x18\x03 \x01(\tR\tdiffScope\x12\x12\n" +
+	"\x04base\x18\x04 \x01(\tR\x04base\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x05 \x01(\tR\tsessionId\x12\x1e\n" +
+	"\n" +
+	"checkpoint\x18\x06 \x01(\tR\n" +
+	"checkpoint\x12#\n" +
+	"\rcheckpoint_to\x18\a \x01(\tR\fcheckpointTo\"\x83\x04\n" +
+	"\x16GitScopedChangesResult\x12\x12\n" +
+	"\x04root\x18\x01 \x01(\tR\x04root\x12\x16\n" +
+	"\x06branch\x18\x02 \x01(\tR\x06branch\x12\x1d\n" +
+	"\n" +
+	"diff_scope\x18\x03 \x01(\tR\tdiffScope\x12&\n" +
+	"\x05files\x18\x04 \x03(\v2\x10.mako.v2.GitFileR\x05files\x12#\n" +
+	"\rresolved_base\x18\x05 \x01(\tR\fresolvedBase\x12\x1e\n" +
+	"\n" +
+	"checkpoint\x18\x06 \x01(\tR\n" +
+	"checkpoint\x12C\n" +
+	"\x0fcheckpoint_time\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\x0echeckpointTime\x12#\n" +
+	"\rscope_warning\x18\b \x01(\tR\fscopeWarning\x12'\n" +
+	"\x0fdisabled_reason\x18\t \x01(\tR\x0edisabledReason\x12.\n" +
+	"\x13has_turn_checkpoint\x18\n" +
+	" \x01(\bR\x11hasTurnCheckpoint\x12\x1a\n" +
+	"\bupstream\x18\v \x01(\tR\bupstream\x12\x14\n" +
+	"\x05ahead\x18\f \x01(\x03R\x05ahead\x12\x16\n" +
+	"\x06behind\x18\r \x01(\x03R\x06behind\x12$\n" +
+	"\x0eon_base_branch\x18\x0e \x01(\bR\fonBaseBranch\"\xfd\x01\n" +
+	"\rGitDiffSearch\x12\x17\n" +
+	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
+	"\x04root\x18\x02 \x01(\tR\x04root\x12\x14\n" +
+	"\x05query\x18\x03 \x01(\tR\x05query\x12\x1d\n" +
+	"\n" +
+	"diff_scope\x18\x04 \x01(\tR\tdiffScope\x12\x12\n" +
+	"\x04base\x18\x05 \x01(\tR\x04base\x12\x16\n" +
+	"\x06commit\x18\x06 \x01(\tR\x06commit\x12\x1e\n" +
+	"\n" +
+	"checkpoint\x18\a \x01(\tR\n" +
+	"checkpoint\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\b \x01(\tR\tsessionId\x12\x1f\n" +
+	"\vmax_matches\x18\t \x01(\x05R\n" +
+	"maxMatches\"\xcf\x01\n" +
+	"\x12GitDiffSearchMatch\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
+	"\x04from\x18\x02 \x01(\tR\x04from\x12\x16\n" +
+	"\x06status\x18\x03 \x01(\tR\x06status\x12\x0e\n" +
+	"\x02op\x18\x04 \x01(\tR\x02op\x12\x19\n" +
+	"\bold_line\x18\x05 \x01(\x03R\aoldLine\x12\x19\n" +
+	"\bnew_line\x18\x06 \x01(\x03R\anewLine\x12\x12\n" +
+	"\x04text\x18\a \x01(\tR\x04text\x12\x1f\n" +
+	"\vdrawer_only\x18\b \x01(\bR\n" +
+	"drawerOnly\"\xef\x01\n" +
+	"\x13GitDiffSearchResult\x12\x1d\n" +
+	"\n" +
+	"diff_scope\x18\x01 \x01(\tR\tdiffScope\x125\n" +
+	"\amatches\x18\x02 \x03(\v2\x1b.mako.v2.GitDiffSearchMatchR\amatches\x12\x1f\n" +
+	"\vtotal_files\x18\x03 \x01(\x05R\n" +
+	"totalFiles\x12\x1c\n" +
+	"\ttruncated\x18\x04 \x01(\bR\ttruncated\x12#\n" +
+	"\rresolved_base\x18\x05 \x01(\tR\fresolvedBase\x12\x1e\n" +
+	"\n" +
+	"checkpoint\x18\x06 \x01(\tR\n" +
+	"checkpointB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_git_proto_rawDescOnce sync.Once
@@ -1307,42 +2020,50 @@ func file_mako_v2_git_proto_rawDescGZIP() []byte {
 	return file_mako_v2_git_proto_rawDescData
 }
 
-var file_mako_v2_git_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+var file_mako_v2_git_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
 var file_mako_v2_git_proto_goTypes = []any{
-	(*GitStatus)(nil),             // 0: mako.v2.GitStatus
-	(*GitChanges)(nil),            // 1: mako.v2.GitChanges
-	(*GitStash)(nil),              // 2: mako.v2.GitStash
-	(*GitFile)(nil),               // 3: mako.v2.GitFile
-	(*GitDiff)(nil),               // 4: mako.v2.GitDiff
-	(*Diff)(nil),                  // 5: mako.v2.Diff
-	(*DiffLine)(nil),              // 6: mako.v2.DiffLine
-	(*GitLog)(nil),                // 7: mako.v2.GitLog
-	(*GitHistory)(nil),            // 8: mako.v2.GitHistory
-	(*GitCommit)(nil),             // 9: mako.v2.GitCommit
-	(*GitShow)(nil),               // 10: mako.v2.GitShow
-	(*GitCommitInfo)(nil),         // 11: mako.v2.GitCommitInfo
-	(*GitRun)(nil),                // 12: mako.v2.GitRun
-	(*GitResult)(nil),             // 13: mako.v2.GitResult
-	(*Worktree)(nil),              // 14: mako.v2.Worktree
-	(*timestamppb.Timestamp)(nil), // 15: google.protobuf.Timestamp
+	(*GitStatus)(nil),              // 0: mako.v2.GitStatus
+	(*GitChanges)(nil),             // 1: mako.v2.GitChanges
+	(*GitStash)(nil),               // 2: mako.v2.GitStash
+	(*GitFile)(nil),                // 3: mako.v2.GitFile
+	(*GitDiff)(nil),                // 4: mako.v2.GitDiff
+	(*Diff)(nil),                   // 5: mako.v2.Diff
+	(*DiffLine)(nil),               // 6: mako.v2.DiffLine
+	(*GitLog)(nil),                 // 7: mako.v2.GitLog
+	(*GitHistory)(nil),             // 8: mako.v2.GitHistory
+	(*GitCommit)(nil),              // 9: mako.v2.GitCommit
+	(*GitShow)(nil),                // 10: mako.v2.GitShow
+	(*GitCommitInfo)(nil),          // 11: mako.v2.GitCommitInfo
+	(*GitRun)(nil),                 // 12: mako.v2.GitRun
+	(*GitResult)(nil),              // 13: mako.v2.GitResult
+	(*GitScopedChanges)(nil),       // 14: mako.v2.GitScopedChanges
+	(*GitScopedChangesResult)(nil), // 15: mako.v2.GitScopedChangesResult
+	(*GitDiffSearch)(nil),          // 16: mako.v2.GitDiffSearch
+	(*GitDiffSearchMatch)(nil),     // 17: mako.v2.GitDiffSearchMatch
+	(*GitDiffSearchResult)(nil),    // 18: mako.v2.GitDiffSearchResult
+	(*Worktree)(nil),               // 19: mako.v2.Worktree
+	(*timestamppb.Timestamp)(nil),  // 20: google.protobuf.Timestamp
 }
 var file_mako_v2_git_proto_depIdxs = []int32{
 	3,  // 0: mako.v2.GitChanges.files:type_name -> mako.v2.GitFile
 	2,  // 1: mako.v2.GitChanges.stashes:type_name -> mako.v2.GitStash
-	14, // 2: mako.v2.GitChanges.worktree:type_name -> mako.v2.Worktree
-	15, // 3: mako.v2.GitStash.time:type_name -> google.protobuf.Timestamp
+	19, // 2: mako.v2.GitChanges.worktree:type_name -> mako.v2.Worktree
+	20, // 3: mako.v2.GitStash.time:type_name -> google.protobuf.Timestamp
 	6,  // 4: mako.v2.Diff.lines:type_name -> mako.v2.DiffLine
 	9,  // 5: mako.v2.GitHistory.commits:type_name -> mako.v2.GitCommit
-	15, // 6: mako.v2.GitCommit.time:type_name -> google.protobuf.Timestamp
+	20, // 6: mako.v2.GitCommit.time:type_name -> google.protobuf.Timestamp
 	9,  // 7: mako.v2.GitCommitInfo.commit:type_name -> mako.v2.GitCommit
 	3,  // 8: mako.v2.GitCommitInfo.files:type_name -> mako.v2.GitFile
 	6,  // 9: mako.v2.GitRun.hunk:type_name -> mako.v2.DiffLine
-	14, // 10: mako.v2.GitRun.worktree:type_name -> mako.v2.Worktree
-	11, // [11:11] is the sub-list for method output_type
-	11, // [11:11] is the sub-list for method input_type
-	11, // [11:11] is the sub-list for extension type_name
-	11, // [11:11] is the sub-list for extension extendee
-	0,  // [0:11] is the sub-list for field type_name
+	19, // 10: mako.v2.GitRun.worktree:type_name -> mako.v2.Worktree
+	3,  // 11: mako.v2.GitScopedChangesResult.files:type_name -> mako.v2.GitFile
+	20, // 12: mako.v2.GitScopedChangesResult.checkpoint_time:type_name -> google.protobuf.Timestamp
+	17, // 13: mako.v2.GitDiffSearchResult.matches:type_name -> mako.v2.GitDiffSearchMatch
+	14, // [14:14] is the sub-list for method output_type
+	14, // [14:14] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_git_proto_init() }
@@ -1357,7 +2078,7 @@ func file_mako_v2_git_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_v2_git_proto_rawDesc), len(file_mako_v2_git_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   14,
+			NumMessages:   19,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

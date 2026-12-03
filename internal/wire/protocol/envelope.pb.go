@@ -200,6 +200,10 @@ type Envelope struct {
 	//	*Envelope_SetTextModel
 	//	*Envelope_TestTextModel
 	//	*Envelope_TextModelTestResult
+	//	*Envelope_GitScopedChanges
+	//	*Envelope_GitScopedChangesResult
+	//	*Envelope_GitDiffSearch
+	//	*Envelope_GitDiffSearchResult
 	//	*Envelope_PromoteToWorktree
 	//	*Envelope_PromoteToWorktreeResult
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
@@ -1680,6 +1684,42 @@ func (x *Envelope) GetTextModelTestResult() *TextModelTestResult {
 	return nil
 }
 
+func (x *Envelope) GetGitScopedChanges() *GitScopedChanges {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_GitScopedChanges); ok {
+			return x.GitScopedChanges
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetGitScopedChangesResult() *GitScopedChangesResult {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_GitScopedChangesResult); ok {
+			return x.GitScopedChangesResult
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetGitDiffSearch() *GitDiffSearch {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_GitDiffSearch); ok {
+			return x.GitDiffSearch
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetGitDiffSearchResult() *GitDiffSearchResult {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_GitDiffSearchResult); ok {
+			return x.GitDiffSearchResult
+		}
+	}
+	return nil
+}
+
 func (x *Envelope) GetPromoteToWorktree() *PromoteToWorktree {
 	if x != nil {
 		if x, ok := x.Body.(*Envelope_PromoteToWorktree); ok {
@@ -2367,6 +2407,23 @@ type Envelope_TextModelTestResult struct {
 	TextModelTestResult *TextModelTestResult `protobuf:"bytes,197,opt,name=text_model_test_result,json=textModelTestResult,proto3,oneof"`
 }
 
+type Envelope_GitScopedChanges struct {
+	// Per-turn diff scopes and cross-file diff search (revision 66).
+	GitScopedChanges *GitScopedChanges `protobuf:"bytes,200,opt,name=git_scoped_changes,json=gitScopedChanges,proto3,oneof"`
+}
+
+type Envelope_GitScopedChangesResult struct {
+	GitScopedChangesResult *GitScopedChangesResult `protobuf:"bytes,201,opt,name=git_scoped_changes_result,json=gitScopedChangesResult,proto3,oneof"`
+}
+
+type Envelope_GitDiffSearch struct {
+	GitDiffSearch *GitDiffSearch `protobuf:"bytes,202,opt,name=git_diff_search,json=gitDiffSearch,proto3,oneof"`
+}
+
+type Envelope_GitDiffSearchResult struct {
+	GitDiffSearchResult *GitDiffSearchResult `protobuf:"bytes,203,opt,name=git_diff_search_result,json=gitDiffSearchResult,proto3,oneof"`
+}
+
 type Envelope_PromoteToWorktree struct {
 	// Mid-session worktree promotion (revision 64).
 	PromoteToWorktree *PromoteToWorktree `protobuf:"bytes,206,opt,name=promote_to_worktree,json=promoteToWorktree,proto3,oneof"`
@@ -2692,6 +2749,14 @@ func (*Envelope_TestTextModel) isEnvelope_Body() {}
 
 func (*Envelope_TextModelTestResult) isEnvelope_Body() {}
 
+func (*Envelope_GitScopedChanges) isEnvelope_Body() {}
+
+func (*Envelope_GitScopedChangesResult) isEnvelope_Body() {}
+
+func (*Envelope_GitDiffSearch) isEnvelope_Body() {}
+
+func (*Envelope_GitDiffSearchResult) isEnvelope_Body() {}
+
 func (*Envelope_PromoteToWorktree) isEnvelope_Body() {}
 
 func (*Envelope_PromoteToWorktreeResult) isEnvelope_Body() {}
@@ -2765,7 +2830,7 @@ var File_mako_v2_envelope_proto protoreflect.FileDescriptor
 
 const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\n" +
-	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\xbeK\n" +
+	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\x82N\n" +
 	"\bEnvelope\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\twithin_ms\x18\x02 \x01(\rR\bwithinMs\x12&\n" +
@@ -2952,7 +3017,11 @@ const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\x11text_model_status\x18\xc2\x01 \x01(\v2\x18.mako.v2.TextModelStatusH\x00R\x0ftextModelStatus\x12>\n" +
 	"\x0eset_text_model\x18\xc3\x01 \x01(\v2\x15.mako.v2.SetTextModelH\x00R\fsetTextModel\x12A\n" +
 	"\x0ftest_text_model\x18\xc4\x01 \x01(\v2\x16.mako.v2.TestTextModelH\x00R\rtestTextModel\x12T\n" +
-	"\x16text_model_test_result\x18\xc5\x01 \x01(\v2\x1c.mako.v2.TextModelTestResultH\x00R\x13textModelTestResult\x12M\n" +
+	"\x16text_model_test_result\x18\xc5\x01 \x01(\v2\x1c.mako.v2.TextModelTestResultH\x00R\x13textModelTestResult\x12J\n" +
+	"\x12git_scoped_changes\x18\xc8\x01 \x01(\v2\x19.mako.v2.GitScopedChangesH\x00R\x10gitScopedChanges\x12]\n" +
+	"\x19git_scoped_changes_result\x18\xc9\x01 \x01(\v2\x1f.mako.v2.GitScopedChangesResultH\x00R\x16gitScopedChangesResult\x12A\n" +
+	"\x0fgit_diff_search\x18\xca\x01 \x01(\v2\x16.mako.v2.GitDiffSearchH\x00R\rgitDiffSearch\x12T\n" +
+	"\x16git_diff_search_result\x18\xcb\x01 \x01(\v2\x1c.mako.v2.GitDiffSearchResultH\x00R\x13gitDiffSearchResult\x12M\n" +
 	"\x13promote_to_worktree\x18\xce\x01 \x01(\v2\x1a.mako.v2.PromoteToWorktreeH\x00R\x11promoteToWorktree\x12`\n" +
 	"\x1apromote_to_worktree_result\x18\xcf\x01 \x01(\v2 .mako.v2.PromoteToWorktreeResultH\x00R\x17promoteToWorktreeResultB\x06\n" +
 	"\x04bodyJ\x04\b\x16\x10\x17R\x06gossip\"I\n" +
@@ -3134,8 +3203,12 @@ var file_mako_v2_envelope_proto_goTypes = []any{
 	(*SetTextModel)(nil),             // 156: mako.v2.SetTextModel
 	(*TestTextModel)(nil),            // 157: mako.v2.TestTextModel
 	(*TextModelTestResult)(nil),      // 158: mako.v2.TextModelTestResult
-	(*PromoteToWorktree)(nil),        // 159: mako.v2.PromoteToWorktree
-	(*PromoteToWorktreeResult)(nil),  // 160: mako.v2.PromoteToWorktreeResult
+	(*GitScopedChanges)(nil),         // 159: mako.v2.GitScopedChanges
+	(*GitScopedChangesResult)(nil),   // 160: mako.v2.GitScopedChangesResult
+	(*GitDiffSearch)(nil),            // 161: mako.v2.GitDiffSearch
+	(*GitDiffSearchResult)(nil),      // 162: mako.v2.GitDiffSearchResult
+	(*PromoteToWorktree)(nil),        // 163: mako.v2.PromoteToWorktree
+	(*PromoteToWorktreeResult)(nil),  // 164: mako.v2.PromoteToWorktreeResult
 }
 var file_mako_v2_envelope_proto_depIdxs = []int32{
 	2,   // 0: mako.v2.Envelope.hello:type_name -> mako.v2.Hello
@@ -3296,13 +3369,17 @@ var file_mako_v2_envelope_proto_depIdxs = []int32{
 	156, // 155: mako.v2.Envelope.set_text_model:type_name -> mako.v2.SetTextModel
 	157, // 156: mako.v2.Envelope.test_text_model:type_name -> mako.v2.TestTextModel
 	158, // 157: mako.v2.Envelope.text_model_test_result:type_name -> mako.v2.TextModelTestResult
-	159, // 158: mako.v2.Envelope.promote_to_worktree:type_name -> mako.v2.PromoteToWorktree
-	160, // 159: mako.v2.Envelope.promote_to_worktree_result:type_name -> mako.v2.PromoteToWorktreeResult
-	160, // [160:160] is the sub-list for method output_type
-	160, // [160:160] is the sub-list for method input_type
-	160, // [160:160] is the sub-list for extension type_name
-	160, // [160:160] is the sub-list for extension extendee
-	0,   // [0:160] is the sub-list for field type_name
+	159, // 158: mako.v2.Envelope.git_scoped_changes:type_name -> mako.v2.GitScopedChanges
+	160, // 159: mako.v2.Envelope.git_scoped_changes_result:type_name -> mako.v2.GitScopedChangesResult
+	161, // 160: mako.v2.Envelope.git_diff_search:type_name -> mako.v2.GitDiffSearch
+	162, // 161: mako.v2.Envelope.git_diff_search_result:type_name -> mako.v2.GitDiffSearchResult
+	163, // 162: mako.v2.Envelope.promote_to_worktree:type_name -> mako.v2.PromoteToWorktree
+	164, // 163: mako.v2.Envelope.promote_to_worktree_result:type_name -> mako.v2.PromoteToWorktreeResult
+	164, // [164:164] is the sub-list for method output_type
+	164, // [164:164] is the sub-list for method input_type
+	164, // [164:164] is the sub-list for extension type_name
+	164, // [164:164] is the sub-list for extension extendee
+	0,   // [0:164] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_envelope_proto_init() }
@@ -3486,6 +3563,10 @@ func file_mako_v2_envelope_proto_init() {
 		(*Envelope_SetTextModel)(nil),
 		(*Envelope_TestTextModel)(nil),
 		(*Envelope_TextModelTestResult)(nil),
+		(*Envelope_GitScopedChanges)(nil),
+		(*Envelope_GitScopedChangesResult)(nil),
+		(*Envelope_GitDiffSearch)(nil),
+		(*Envelope_GitDiffSearchResult)(nil),
 		(*Envelope_PromoteToWorktree)(nil),
 		(*Envelope_PromoteToWorktreeResult)(nil),
 	}

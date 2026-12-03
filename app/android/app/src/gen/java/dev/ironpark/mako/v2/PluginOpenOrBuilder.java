@@ -294,4 +294,50 @@ public interface PluginOpenOrBuilder extends
    */
   com.google.protobuf.ByteString
       getBranchBytes();
+
+  /**
+   * <pre>
+   * Diff scope and cross-file diff search intent fields (revision 64).
+   * Used by "diff" and "search_diff" intents.
+   * </pre>
+   *
+   * <code>string diff_scope = 25 [json_name = "diffScope"];</code>
+   * @return The diffScope.
+   */
+  java.lang.String getDiffScope();
+  /**
+   * <pre>
+   * Diff scope and cross-file diff search intent fields (revision 64).
+   * Used by "diff" and "search_diff" intents.
+   * </pre>
+   *
+   * <code>string diff_scope = 25 [json_name = "diffScope"];</code>
+   * @return The bytes for diffScope.
+   */
+  com.google.protobuf.ByteString
+      getDiffScopeBytes();
+
+  /**
+   * <code>string checkpoint = 26 [json_name = "checkpoint"];</code>
+   * @return The checkpoint.
+   */
+  java.lang.String getCheckpoint();
+  /**
+   * <code>string checkpoint = 26 [json_name = "checkpoint"];</code>
+   * @return The bytes for checkpoint.
+   */
+  com.google.protobuf.ByteString
+      getCheckpointBytes();
+
+  /**
+   * <code>string session_id = 27 [json_name = "sessionId"];</code>
+   * @return The sessionId.
+   */
+  java.lang.String getSessionId();
+  /**
+   * <code>string session_id = 27 [json_name = "sessionId"];</code>
+   * @return The bytes for sessionId.
+   */
+  com.google.protobuf.ByteString
+      getSessionIdBytes();
 }

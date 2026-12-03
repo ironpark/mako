@@ -5,6 +5,7 @@
 import type {
   AgentProfile,
   DagRow,
+  FolderSession,
   ForgeBranchPullRequest,
   ForgeCheckEntry,
   ForgeCommentEntry,
@@ -33,6 +34,8 @@ import type {
   GitServiceHistoryResponse,
   GitServiceRunRequest,
   GitServiceRunResponse,
+  GitServiceScopedChangesRequest,
+  GitServiceScopedChangesResponse,
   GitServiceShowCommitRequest,
   GitServiceShowCommitResponse,
   GitServiceStatusRequest,
@@ -55,6 +58,7 @@ import type {
 export type {
   AgentProfile,
   DagRow,
+  FolderSession,
   ForgeBranchPullRequest,
   ForgeCheckEntry,
   ForgeCommentEntry,
@@ -83,6 +87,8 @@ export type {
   GitServiceHistoryResponse,
   GitServiceRunRequest,
   GitServiceRunResponse,
+  GitServiceScopedChangesRequest,
+  GitServiceScopedChangesResponse,
   GitServiceShowCommitRequest,
   GitServiceShowCommitResponse,
   GitServiceStatusRequest,
@@ -114,6 +120,7 @@ export type ForgePR = ForgeBranchPullRequest;
 export type Translator = (key: string, params?: Record<string, string | number | boolean>) => string;
 
 export type PanelView = "changes" | "history" | "prs" | "issues" | "actions";
+export type DiffScope = "uncommitted" | "latest_turn" | "commits" | "branch";
 export type ForgeKind = "pr" | "issue" | "run";
 export type ForgeFilter = "open" | "closed" | "all";
 export type MergeMethod = "merge" | "squash" | "rebase";
@@ -484,6 +491,14 @@ export interface PanelState {
   statusErr: string;
   root: string;
   base: string;
+  diffScope: DiffScope;
+  turnSessionId: string;
+  scoped: GitServiceScopedChangesResponse | null;
+  scopedErr: string;
+  branchCommits: GitServiceHistoryResponse | null;
+  branchCommitsErr: string;
+  scopeCommitHash: string;
+  scopeCommit: CommitSelectionState;
   history: GitServiceHistoryResponse | null;
   fingerprint: string;
   historyErr: string;

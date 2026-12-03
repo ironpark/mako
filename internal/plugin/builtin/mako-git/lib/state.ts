@@ -179,6 +179,14 @@ export function initialState(): PanelState {
     statusErr: "",
     root: "",
     base: "",
+    diffScope: "uncommitted",
+    turnSessionId: "",
+    scoped: null,
+    scopedErr: "",
+    branchCommits: null,
+    branchCommitsErr: "",
+    scopeCommitHash: "",
+    scopeCommit: { hash: "", info: null, loading: false, err: "" },
     history: null,
     fingerprint: "",
     historyErr: "",
@@ -438,6 +446,14 @@ export function clearNote(s: PanelState, scopeKey?: string): void {
 export function resetForNewRepo(s: PanelState, nextRoot: string): void {
   s.root = nextRoot || "";
   s.base = "";
+  s.diffScope = "uncommitted";
+  s.turnSessionId = "";
+  s.scoped = null;
+  s.scopedErr = "";
+  s.branchCommits = null;
+  s.branchCommitsErr = "";
+  s.scopeCommitHash = "";
+  s.scopeCommit = { hash: "", info: null, loading: false, err: "" };
   s.skip = {};
   s.message = "";
   s.draftingCommit = false;

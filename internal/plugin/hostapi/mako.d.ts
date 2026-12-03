@@ -190,6 +190,7 @@ export interface ScopedDatafsApi {
 /** Scoped Git helper bound to a ScopeContext's target folder/scope. */
 export interface ScopedGitApi {
   status(req?: GitServiceStatusRequest): Promise<GitServiceStatusResponse>;
+  scopedChanges(req?: GitServiceScopedChangesRequest): Promise<GitServiceScopedChangesResponse>;
   history(req?: GitServiceHistoryRequest): Promise<GitServiceHistoryResponse>;
   showCommit(req?: string | GitServiceShowCommitRequest): Promise<GitServiceShowCommitResponse>;
   watch(req?: GitServiceWatchRequest): Promise<GitServiceWatchResponse>;
@@ -212,6 +213,7 @@ export interface ScopedForgeApi {
 /** Scoped window intent helpers bound to a ScopeContext's node/folder/scope. */
 export interface ScopedUiApi {
   openDiff(opts: Record<string, any>): Promise<RunCommandResponse>;
+  searchDiff(opts?: Record<string, any>): Promise<RunCommandResponse>;
   openFile(opts: string | Record<string, any>): Promise<RunCommandResponse>;
   openTab(opts: string | Record<string, any>): Promise<RunCommandResponse>;
   closeTab(opts?: string | Record<string, any>): Promise<RunCommandResponse>;
@@ -226,6 +228,15 @@ export interface ScopedUiApi {
   openUrl(url: string): Promise<RunCommandResponse>;
 }
 
+/** Session attached to a folder scope (revision 64). */
+export interface FolderSession {
+  readonly id: string;
+  readonly name: string;
+  readonly agent: string;
+  readonly status: string;
+  readonly hasCheckpoint?: boolean;
+}
+
 /** Active workspace scope context passed to block lifecycle hooks and scoped tools. */
 export interface ScopeContext {
   readonly scope: PluginScope;
@@ -235,6 +246,8 @@ export interface ScopeContext {
   readonly projectId: string;
   readonly projectName: string;
   readonly sessionId: string;
+  /** Sessions currently associated with this folder scope (revision 64). */
+  readonly sessions?: readonly FolderSession[];
   readonly node: string;
   readonly folder: string;
   readonly view: { readonly standalone: boolean };
@@ -641,6 +654,13 @@ export interface GitApi {
    * Needs git:read.
    */
   status(req?: GitServiceStatusRequest): Promise<GitServiceStatusResponse>;
+  /**
+   * ScopedChanges reads changed files in a read-only diff scope
+   * ("latest_turn" or "branch"), revision 64.
+   *
+   * Needs git:read.
+   */
+  scopedChanges(req?: GitServiceScopedChangesRequest): Promise<GitServiceScopedChangesResponse>;
   /**
    * History lists recent commits of a repository, skipping the commit list
    * when the repository fingerprint matches known.
@@ -1301,6 +1321,46 @@ export interface GitWorktreeInfo {
   start?: string;
 }
 
+/**
+ * GitServiceScopedChangesRequest asks for changed files in a read-only diff
+ * scope ("latest_turn" or "branch"), revision 64.
+ */
+export interface GitServiceScopedChangesRequest {
+  target?: GitTarget | null;
+  /** diff_scope is "latest_turn" or "branch". */
+  diffScope?: string;
+  /** base overrides the base branch for "branch" scope; "" or "auto" resolves automatically. */
+  base?: string;
+  /** session_id selects which session's turn checkpoint to diff for "latest_turn". */
+  sessionId?: string;
+  /** checkpoint pins an explicit checkpoint commit SHA for "latest_turn". */
+  checkpoint?: string;
+  /** fresh bypasses cached reads. */
+  fresh?: boolean;
+}
+
+/**
+ * GitServiceScopedChangesResponse holds changed files and scope metadata
+ * for a read-only diff scope (revision 64).
+ */
+export interface GitServiceScopedChangesResponse {
+  root?: string;
+  branch?: string;
+  diffScope?: string;
+  files?: GitFileEntry[];
+  resolvedBase?: string;
+  checkpoint?: string;
+  /** checkpoint_time is RFC 3339 formatted; "" when unavailable. */
+  checkpointTime?: string;
+  scopeWarning?: string;
+  disabledReason?: string;
+  hasTurnCheckpoint?: boolean;
+  upstream?: string;
+  ahead?: number;
+  behind?: number;
+  onBaseBranch?: boolean;
+}
+
 /** GitServiceHistoryRequest asks for recent commits of a repository. */
 export interface GitServiceHistoryRequest {
   target?: GitTarget | null;
@@ -1308,6 +1368,11 @@ export interface GitServiceHistoryRequest {
   max?: number;
   /** known is the fingerprint the caller already holds. */
   known?: string;
+  /**
+   * base restricts commits to --first-parent <merge-base>..HEAD ("auto"
+   * resolves the branch's base automatically), revision 64.
+   */
+  base?: string;
 }
 
 /** GitServiceHistoryResponse holds recent commits and a fingerprint. */
@@ -1317,6 +1382,12 @@ export interface GitServiceHistoryResponse {
   more?: boolean;
   fingerprint?: string;
   unchanged?: boolean;
+  /** resolved_base is the resolved base branch when base was requested (revision 64). */
+  resolvedBase?: string;
+  /** on_base_branch reports whether HEAD is currently on the resolved base branch (revision 64). */
+  onBaseBranch?: boolean;
+  /** disabled_reason explains why a base-scoped commit list could not be resolved (revision 64). */
+  disabledReason?: string;
 }
 
 /** GitCommitEntry is one commit in a repository's history. */

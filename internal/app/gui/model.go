@@ -239,6 +239,7 @@ type model struct {
 	winBase     *layoutdoc.Doc
 
 	diffChanges     *diffChangesState // open diff tabs' change lists; see diffchanges.go
+	diffSearch      *diffSearchState  // workspace-level cross-file diff search; see diffsearch.go
 	DraftReview     *ggui.StateValue[[]draftReviewComment]
 	DraftReviewOpen *ggui.StateValue[bool] // the draft review's drawer, under every diff tab
 	draftReviewSeq  int
@@ -474,6 +475,7 @@ func newModel(cfg *config.Config, addr string) *model {
 		AccountUsage:        newAccountUsageState(),
 		Races:               newRaceState(),
 		diffChanges:         newDiffChangesState(),
+		diffSearch:          newDiffSearchState(),
 		DraftReview:         ggui.State([]draftReviewComment(nil)),
 		DraftReviewOpen:     ggui.State(false),
 		Rewind:              newRewindDialogState(),

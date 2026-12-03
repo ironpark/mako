@@ -23,12 +23,13 @@ const (
 
 // CheckpointEntry describes one captured work-tree checkpoint.
 type CheckpointEntry struct {
-	Key       string `json:"key"`
-	Kind      string `json:"kind"`
-	Commit    string `json:"commit"`
-	SessionID string `json:"session_id,omitempty"`
-	Prompt    string `json:"prompt,omitempty"`
-	CreatedAt int64  `json:"created_at"`
+	Key         string `json:"key"`
+	Kind        string `json:"kind"`
+	Commit      string `json:"commit"`
+	SessionID   string `json:"session_id,omitempty"`
+	Prompt      string `json:"prompt,omitempty"`
+	WorktreeKey string `json:"worktree_key,omitempty"`
+	CreatedAt   int64  `json:"created_at"`
 }
 
 // PromptKey hashes the words that started a turn so checkpoints can be matched

@@ -1111,6 +1111,10 @@ func (m *sshManager) prepareDaemonRequest(nodeID string, req routed) routed {
 	case *protocol.GitRun:
 		r.Root = expand(r.GetRoot())
 		expandWorktree(r.GetWorktree())
+	case *protocol.GitScopedChanges:
+		r.Path = expand(r.GetPath())
+	case *protocol.GitDiffSearch:
+		r.Root = expand(r.GetRoot())
 	case *protocol.ForgeList:
 		r.Root = expand(r.GetRoot())
 	case *protocol.ForgeView:

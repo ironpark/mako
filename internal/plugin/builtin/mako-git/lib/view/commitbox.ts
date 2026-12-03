@@ -6,7 +6,7 @@ import type { PanelState, ScopeContext, Ui, UiNode } from "../types.js";
 import { isRepo, pickedCount } from "../state.js";
 
 export function renderCommitBox(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode | null {
-  if (!isRepo(s) || s.base) {
+  if (!isRepo(s) || s.base || (s.diffScope && s.diffScope !== "uncommitted")) {
     return null;
   }
   const t = ctx.t;

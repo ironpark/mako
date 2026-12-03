@@ -6,6 +6,7 @@ export function hostApi(call) {
   return Object.freeze({
     git: Object.freeze({
       status: (req) => call("git.status", req),
+      scopedChanges: (req) => call("git.scopedChanges", req),
       history: (req) => call("git.history", req),
       showCommit: (req) => call("git.showCommit", req),
       watch: (req) => call("git.watch", req),

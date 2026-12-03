@@ -38,6 +38,10 @@ type Handler interface {
 	// Status reads the working tree changes, branches, stashes, and operation
 	// state of a repository.
 	GitStatus(ctx context.Context, req *GitServiceStatusRequest) (*GitServiceStatusResponse, error)
+	// GitScopedChanges carries out git.scopedChanges.
+	// ScopedChanges reads changed files in a read-only diff scope
+	// ("latest_turn" or "branch"), revision 64.
+	GitScopedChanges(ctx context.Context, req *GitServiceScopedChangesRequest) (*GitServiceScopedChangesResponse, error)
 	// GitHistory carries out git.history.
 	// History lists recent commits of a repository, skipping the commit list
 	// when the repository fingerprint matches known.
@@ -279,6 +283,7 @@ type Handler interface {
 // schema's order.
 var Methods = []Method{
 	{Name: "git.status", Permission: PermGitRead},
+	{Name: "git.scopedChanges", Permission: PermGitRead},
 	{Name: "git.history", Permission: PermGitRead},
 	{Name: "git.showCommit", Permission: PermGitRead},
 	{Name: "git.watch", Permission: PermGitRead},
@@ -355,6 +360,11 @@ func Dispatch(ctx context.Context, grants Grants, h Handler, name string, req []
 			return nil, &DeniedError{Method: name, Permission: PermGitRead}
 		}
 		return call(ctx, req, new(GitServiceStatusRequest), h.GitStatus)
+	case "git.scopedChanges":
+		if !grants.Has(PermGitRead) {
+			return nil, &DeniedError{Method: name, Permission: PermGitRead}
+		}
+		return call(ctx, req, new(GitServiceScopedChangesRequest), h.GitScopedChanges)
 	case "git.history":
 		if !grants.Has(PermGitRead) {
 			return nil, &DeniedError{Method: name, Permission: PermGitRead}

@@ -42,6 +42,8 @@ var shortcutList = []shortcutSpec{
 	{ID: "quick_open", Chord: "cmd+p", Action: "Go to file"},
 	{ID: "search_project", Chord: "cmd+shift+f", Action: "Search the project"},
 	{ID: "find_in_session", Chord: "cmd+f", Action: "Find in the session"},
+	{ID: "find_next", Chord: "cmd+g", Action: "Next search match"},
+	{ID: "find_prev", Chord: "cmd+shift+g", Action: "Previous search match"},
 	{ID: "next_diff", Chord: "alt+cmd+down", Action: "Next changed file"},
 	{ID: "prev_diff", Chord: "alt+cmd+up", Action: "Previous changed file"},
 	{ID: "open_inbox", Chord: "cmd+shift+i", Action: "Open Needs You inbox"},
@@ -324,6 +326,10 @@ func (m *model) shortcutAction(id string) func() {
 		return m.openSearch
 	case "find_in_session":
 		return m.openFind
+	case "find_next":
+		return func() { m.stepDiffSearch(1) }
+	case "find_prev":
+		return func() { m.stepDiffSearch(-1) }
 	case "next_diff":
 		return func() { m.stepDiff(1) }
 	case "prev_diff":

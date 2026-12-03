@@ -25,6 +25,9 @@ public  final class GitDiff extends
     from_ = "";
     commit_ = "";
     base_ = "";
+    checkpoint_ = "";
+    checkpointTo_ = "";
+    sessionId_ = "";
   }
   public static final int NODE_ID_FIELD_NUMBER = 1;
   private java.lang.String nodeId_;
@@ -344,6 +347,197 @@ public  final class GitDiff extends
   private void clearPull() {
 
     pull_ = 0L;
+  }
+
+  public static final int CHECKPOINT_FIELD_NUMBER = 8;
+  private java.lang.String checkpoint_;
+  /**
+   * <pre>
+   * checkpoint diffs from a captured turn checkpoint commit to the current work
+   * tree (or to checkpoint_to when set), revision 64.
+   * </pre>
+   *
+   * <code>string checkpoint = 8 [json_name = "checkpoint"];</code>
+   * @return The checkpoint.
+   */
+  @java.lang.Override
+  public java.lang.String getCheckpoint() {
+    return checkpoint_;
+  }
+  /**
+   * <pre>
+   * checkpoint diffs from a captured turn checkpoint commit to the current work
+   * tree (or to checkpoint_to when set), revision 64.
+   * </pre>
+   *
+   * <code>string checkpoint = 8 [json_name = "checkpoint"];</code>
+   * @return The bytes for checkpoint.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getCheckpointBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(checkpoint_);
+  }
+  /**
+   * <pre>
+   * checkpoint diffs from a captured turn checkpoint commit to the current work
+   * tree (or to checkpoint_to when set), revision 64.
+   * </pre>
+   *
+   * <code>string checkpoint = 8 [json_name = "checkpoint"];</code>
+   * @param value The checkpoint to set.
+   */
+  private void setCheckpoint(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    checkpoint_ = value;
+  }
+  /**
+   * <pre>
+   * checkpoint diffs from a captured turn checkpoint commit to the current work
+   * tree (or to checkpoint_to when set), revision 64.
+   * </pre>
+   *
+   * <code>string checkpoint = 8 [json_name = "checkpoint"];</code>
+   */
+  private void clearCheckpoint() {
+
+    checkpoint_ = getDefaultInstance().getCheckpoint();
+  }
+  /**
+   * <pre>
+   * checkpoint diffs from a captured turn checkpoint commit to the current work
+   * tree (or to checkpoint_to when set), revision 64.
+   * </pre>
+   *
+   * <code>string checkpoint = 8 [json_name = "checkpoint"];</code>
+   * @param value The bytes for checkpoint to set.
+   */
+  private void setCheckpointBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    checkpoint_ = value.toStringUtf8();
+
+  }
+
+  public static final int CHECKPOINT_TO_FIELD_NUMBER = 9;
+  private java.lang.String checkpointTo_;
+  /**
+   * <code>string checkpoint_to = 9 [json_name = "checkpointTo"];</code>
+   * @return The checkpointTo.
+   */
+  @java.lang.Override
+  public java.lang.String getCheckpointTo() {
+    return checkpointTo_;
+  }
+  /**
+   * <code>string checkpoint_to = 9 [json_name = "checkpointTo"];</code>
+   * @return The bytes for checkpointTo.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getCheckpointToBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(checkpointTo_);
+  }
+  /**
+   * <code>string checkpoint_to = 9 [json_name = "checkpointTo"];</code>
+   * @param value The checkpointTo to set.
+   */
+  private void setCheckpointTo(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    checkpointTo_ = value;
+  }
+  /**
+   * <code>string checkpoint_to = 9 [json_name = "checkpointTo"];</code>
+   */
+  private void clearCheckpointTo() {
+
+    checkpointTo_ = getDefaultInstance().getCheckpointTo();
+  }
+  /**
+   * <code>string checkpoint_to = 9 [json_name = "checkpointTo"];</code>
+   * @param value The bytes for checkpointTo to set.
+   */
+  private void setCheckpointToBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    checkpointTo_ = value.toStringUtf8();
+
+  }
+
+  public static final int SESSION_ID_FIELD_NUMBER = 10;
+  private java.lang.String sessionId_;
+  /**
+   * <pre>
+   * session_id resolves the session's current turn checkpoint when checkpoint
+   * is empty (revision 64).
+   * </pre>
+   *
+   * <code>string session_id = 10 [json_name = "sessionId"];</code>
+   * @return The sessionId.
+   */
+  @java.lang.Override
+  public java.lang.String getSessionId() {
+    return sessionId_;
+  }
+  /**
+   * <pre>
+   * session_id resolves the session's current turn checkpoint when checkpoint
+   * is empty (revision 64).
+   * </pre>
+   *
+   * <code>string session_id = 10 [json_name = "sessionId"];</code>
+   * @return The bytes for sessionId.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getSessionIdBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(sessionId_);
+  }
+  /**
+   * <pre>
+   * session_id resolves the session's current turn checkpoint when checkpoint
+   * is empty (revision 64).
+   * </pre>
+   *
+   * <code>string session_id = 10 [json_name = "sessionId"];</code>
+   * @param value The sessionId to set.
+   */
+  private void setSessionId(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    sessionId_ = value;
+  }
+  /**
+   * <pre>
+   * session_id resolves the session's current turn checkpoint when checkpoint
+   * is empty (revision 64).
+   * </pre>
+   *
+   * <code>string session_id = 10 [json_name = "sessionId"];</code>
+   */
+  private void clearSessionId() {
+
+    sessionId_ = getDefaultInstance().getSessionId();
+  }
+  /**
+   * <pre>
+   * session_id resolves the session's current turn checkpoint when checkpoint
+   * is empty (revision 64).
+   * </pre>
+   *
+   * <code>string session_id = 10 [json_name = "sessionId"];</code>
+   * @param value The bytes for sessionId to set.
+   */
+  private void setSessionIdBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    sessionId_ = value.toStringUtf8();
+
   }
 
   public static dev.ironpark.mako.v2.GitDiff parseFrom(
@@ -781,6 +975,203 @@ public  final class GitDiff extends
       return this;
     }
 
+    /**
+     * <pre>
+     * checkpoint diffs from a captured turn checkpoint commit to the current work
+     * tree (or to checkpoint_to when set), revision 64.
+     * </pre>
+     *
+     * <code>string checkpoint = 8 [json_name = "checkpoint"];</code>
+     * @return The checkpoint.
+     */
+    @java.lang.Override
+    public java.lang.String getCheckpoint() {
+      return instance.getCheckpoint();
+    }
+    /**
+     * <pre>
+     * checkpoint diffs from a captured turn checkpoint commit to the current work
+     * tree (or to checkpoint_to when set), revision 64.
+     * </pre>
+     *
+     * <code>string checkpoint = 8 [json_name = "checkpoint"];</code>
+     * @return The bytes for checkpoint.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getCheckpointBytes() {
+      return instance.getCheckpointBytes();
+    }
+    /**
+     * <pre>
+     * checkpoint diffs from a captured turn checkpoint commit to the current work
+     * tree (or to checkpoint_to when set), revision 64.
+     * </pre>
+     *
+     * <code>string checkpoint = 8 [json_name = "checkpoint"];</code>
+     * @param value The checkpoint to set.
+     * @return This builder for chaining.
+     */
+    public Builder setCheckpoint(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setCheckpoint(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * checkpoint diffs from a captured turn checkpoint commit to the current work
+     * tree (or to checkpoint_to when set), revision 64.
+     * </pre>
+     *
+     * <code>string checkpoint = 8 [json_name = "checkpoint"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearCheckpoint() {
+      copyOnWrite();
+      instance.clearCheckpoint();
+      return this;
+    }
+    /**
+     * <pre>
+     * checkpoint diffs from a captured turn checkpoint commit to the current work
+     * tree (or to checkpoint_to when set), revision 64.
+     * </pre>
+     *
+     * <code>string checkpoint = 8 [json_name = "checkpoint"];</code>
+     * @param value The bytes for checkpoint to set.
+     * @return This builder for chaining.
+     */
+    public Builder setCheckpointBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setCheckpointBytes(value);
+      return this;
+    }
+
+    /**
+     * <code>string checkpoint_to = 9 [json_name = "checkpointTo"];</code>
+     * @return The checkpointTo.
+     */
+    @java.lang.Override
+    public java.lang.String getCheckpointTo() {
+      return instance.getCheckpointTo();
+    }
+    /**
+     * <code>string checkpoint_to = 9 [json_name = "checkpointTo"];</code>
+     * @return The bytes for checkpointTo.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getCheckpointToBytes() {
+      return instance.getCheckpointToBytes();
+    }
+    /**
+     * <code>string checkpoint_to = 9 [json_name = "checkpointTo"];</code>
+     * @param value The checkpointTo to set.
+     * @return This builder for chaining.
+     */
+    public Builder setCheckpointTo(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setCheckpointTo(value);
+      return this;
+    }
+    /**
+     * <code>string checkpoint_to = 9 [json_name = "checkpointTo"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearCheckpointTo() {
+      copyOnWrite();
+      instance.clearCheckpointTo();
+      return this;
+    }
+    /**
+     * <code>string checkpoint_to = 9 [json_name = "checkpointTo"];</code>
+     * @param value The bytes for checkpointTo to set.
+     * @return This builder for chaining.
+     */
+    public Builder setCheckpointToBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setCheckpointToBytes(value);
+      return this;
+    }
+
+    /**
+     * <pre>
+     * session_id resolves the session's current turn checkpoint when checkpoint
+     * is empty (revision 64).
+     * </pre>
+     *
+     * <code>string session_id = 10 [json_name = "sessionId"];</code>
+     * @return The sessionId.
+     */
+    @java.lang.Override
+    public java.lang.String getSessionId() {
+      return instance.getSessionId();
+    }
+    /**
+     * <pre>
+     * session_id resolves the session's current turn checkpoint when checkpoint
+     * is empty (revision 64).
+     * </pre>
+     *
+     * <code>string session_id = 10 [json_name = "sessionId"];</code>
+     * @return The bytes for sessionId.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getSessionIdBytes() {
+      return instance.getSessionIdBytes();
+    }
+    /**
+     * <pre>
+     * session_id resolves the session's current turn checkpoint when checkpoint
+     * is empty (revision 64).
+     * </pre>
+     *
+     * <code>string session_id = 10 [json_name = "sessionId"];</code>
+     * @param value The sessionId to set.
+     * @return This builder for chaining.
+     */
+    public Builder setSessionId(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setSessionId(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * session_id resolves the session's current turn checkpoint when checkpoint
+     * is empty (revision 64).
+     * </pre>
+     *
+     * <code>string session_id = 10 [json_name = "sessionId"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearSessionId() {
+      copyOnWrite();
+      instance.clearSessionId();
+      return this;
+    }
+    /**
+     * <pre>
+     * session_id resolves the session's current turn checkpoint when checkpoint
+     * is empty (revision 64).
+     * </pre>
+     *
+     * <code>string session_id = 10 [json_name = "sessionId"];</code>
+     * @param value The bytes for sessionId to set.
+     * @return This builder for chaining.
+     */
+    public Builder setSessionIdBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setSessionIdBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.GitDiff)
   }
   @java.lang.Override
@@ -804,10 +1195,13 @@ public  final class GitDiff extends
             "commit_",
             "base_",
             "pull_",
+            "checkpoint_",
+            "checkpointTo_",
+            "sessionId_",
           };
           java.lang.String info =
-              "\u0000\u0007\u0000\u0000\u0001\u0007\u0007\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u0208\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u0002";
+              "\u0000\n\u0000\u0000\u0001\n\n\u0000\u0000\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u0002\b\u0208\t\u0208\n\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

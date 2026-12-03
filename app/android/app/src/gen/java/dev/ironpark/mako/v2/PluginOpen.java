@@ -37,6 +37,9 @@ public  final class PluginOpen extends
     scope_ = "";
     text_ = "";
     branch_ = "";
+    diffScope_ = "";
+    checkpoint_ = "";
+    sessionId_ = "";
   }
   public static final int KIND_FIELD_NUMBER = 1;
   private java.lang.String kind_;
@@ -1116,6 +1119,172 @@ public  final class PluginOpen extends
       com.google.protobuf.ByteString value) {
     checkByteStringIsUtf8(value);
     branch_ = value.toStringUtf8();
+
+  }
+
+  public static final int DIFF_SCOPE_FIELD_NUMBER = 25;
+  private java.lang.String diffScope_;
+  /**
+   * <pre>
+   * Diff scope and cross-file diff search intent fields (revision 64).
+   * Used by "diff" and "search_diff" intents.
+   * </pre>
+   *
+   * <code>string diff_scope = 25 [json_name = "diffScope"];</code>
+   * @return The diffScope.
+   */
+  @java.lang.Override
+  public java.lang.String getDiffScope() {
+    return diffScope_;
+  }
+  /**
+   * <pre>
+   * Diff scope and cross-file diff search intent fields (revision 64).
+   * Used by "diff" and "search_diff" intents.
+   * </pre>
+   *
+   * <code>string diff_scope = 25 [json_name = "diffScope"];</code>
+   * @return The bytes for diffScope.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getDiffScopeBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(diffScope_);
+  }
+  /**
+   * <pre>
+   * Diff scope and cross-file diff search intent fields (revision 64).
+   * Used by "diff" and "search_diff" intents.
+   * </pre>
+   *
+   * <code>string diff_scope = 25 [json_name = "diffScope"];</code>
+   * @param value The diffScope to set.
+   */
+  private void setDiffScope(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    diffScope_ = value;
+  }
+  /**
+   * <pre>
+   * Diff scope and cross-file diff search intent fields (revision 64).
+   * Used by "diff" and "search_diff" intents.
+   * </pre>
+   *
+   * <code>string diff_scope = 25 [json_name = "diffScope"];</code>
+   */
+  private void clearDiffScope() {
+
+    diffScope_ = getDefaultInstance().getDiffScope();
+  }
+  /**
+   * <pre>
+   * Diff scope and cross-file diff search intent fields (revision 64).
+   * Used by "diff" and "search_diff" intents.
+   * </pre>
+   *
+   * <code>string diff_scope = 25 [json_name = "diffScope"];</code>
+   * @param value The bytes for diffScope to set.
+   */
+  private void setDiffScopeBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    diffScope_ = value.toStringUtf8();
+
+  }
+
+  public static final int CHECKPOINT_FIELD_NUMBER = 26;
+  private java.lang.String checkpoint_;
+  /**
+   * <code>string checkpoint = 26 [json_name = "checkpoint"];</code>
+   * @return The checkpoint.
+   */
+  @java.lang.Override
+  public java.lang.String getCheckpoint() {
+    return checkpoint_;
+  }
+  /**
+   * <code>string checkpoint = 26 [json_name = "checkpoint"];</code>
+   * @return The bytes for checkpoint.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getCheckpointBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(checkpoint_);
+  }
+  /**
+   * <code>string checkpoint = 26 [json_name = "checkpoint"];</code>
+   * @param value The checkpoint to set.
+   */
+  private void setCheckpoint(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    checkpoint_ = value;
+  }
+  /**
+   * <code>string checkpoint = 26 [json_name = "checkpoint"];</code>
+   */
+  private void clearCheckpoint() {
+
+    checkpoint_ = getDefaultInstance().getCheckpoint();
+  }
+  /**
+   * <code>string checkpoint = 26 [json_name = "checkpoint"];</code>
+   * @param value The bytes for checkpoint to set.
+   */
+  private void setCheckpointBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    checkpoint_ = value.toStringUtf8();
+
+  }
+
+  public static final int SESSION_ID_FIELD_NUMBER = 27;
+  private java.lang.String sessionId_;
+  /**
+   * <code>string session_id = 27 [json_name = "sessionId"];</code>
+   * @return The sessionId.
+   */
+  @java.lang.Override
+  public java.lang.String getSessionId() {
+    return sessionId_;
+  }
+  /**
+   * <code>string session_id = 27 [json_name = "sessionId"];</code>
+   * @return The bytes for sessionId.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getSessionIdBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(sessionId_);
+  }
+  /**
+   * <code>string session_id = 27 [json_name = "sessionId"];</code>
+   * @param value The sessionId to set.
+   */
+  private void setSessionId(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    sessionId_ = value;
+  }
+  /**
+   * <code>string session_id = 27 [json_name = "sessionId"];</code>
+   */
+  private void clearSessionId() {
+
+    sessionId_ = getDefaultInstance().getSessionId();
+  }
+  /**
+   * <code>string session_id = 27 [json_name = "sessionId"];</code>
+   * @param value The bytes for sessionId to set.
+   */
+  private void setSessionIdBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    sessionId_ = value.toStringUtf8();
 
   }
 
@@ -2350,6 +2519,178 @@ public  final class PluginOpen extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Diff scope and cross-file diff search intent fields (revision 64).
+     * Used by "diff" and "search_diff" intents.
+     * </pre>
+     *
+     * <code>string diff_scope = 25 [json_name = "diffScope"];</code>
+     * @return The diffScope.
+     */
+    @java.lang.Override
+    public java.lang.String getDiffScope() {
+      return instance.getDiffScope();
+    }
+    /**
+     * <pre>
+     * Diff scope and cross-file diff search intent fields (revision 64).
+     * Used by "diff" and "search_diff" intents.
+     * </pre>
+     *
+     * <code>string diff_scope = 25 [json_name = "diffScope"];</code>
+     * @return The bytes for diffScope.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getDiffScopeBytes() {
+      return instance.getDiffScopeBytes();
+    }
+    /**
+     * <pre>
+     * Diff scope and cross-file diff search intent fields (revision 64).
+     * Used by "diff" and "search_diff" intents.
+     * </pre>
+     *
+     * <code>string diff_scope = 25 [json_name = "diffScope"];</code>
+     * @param value The diffScope to set.
+     * @return This builder for chaining.
+     */
+    public Builder setDiffScope(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setDiffScope(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Diff scope and cross-file diff search intent fields (revision 64).
+     * Used by "diff" and "search_diff" intents.
+     * </pre>
+     *
+     * <code>string diff_scope = 25 [json_name = "diffScope"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearDiffScope() {
+      copyOnWrite();
+      instance.clearDiffScope();
+      return this;
+    }
+    /**
+     * <pre>
+     * Diff scope and cross-file diff search intent fields (revision 64).
+     * Used by "diff" and "search_diff" intents.
+     * </pre>
+     *
+     * <code>string diff_scope = 25 [json_name = "diffScope"];</code>
+     * @param value The bytes for diffScope to set.
+     * @return This builder for chaining.
+     */
+    public Builder setDiffScopeBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setDiffScopeBytes(value);
+      return this;
+    }
+
+    /**
+     * <code>string checkpoint = 26 [json_name = "checkpoint"];</code>
+     * @return The checkpoint.
+     */
+    @java.lang.Override
+    public java.lang.String getCheckpoint() {
+      return instance.getCheckpoint();
+    }
+    /**
+     * <code>string checkpoint = 26 [json_name = "checkpoint"];</code>
+     * @return The bytes for checkpoint.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getCheckpointBytes() {
+      return instance.getCheckpointBytes();
+    }
+    /**
+     * <code>string checkpoint = 26 [json_name = "checkpoint"];</code>
+     * @param value The checkpoint to set.
+     * @return This builder for chaining.
+     */
+    public Builder setCheckpoint(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setCheckpoint(value);
+      return this;
+    }
+    /**
+     * <code>string checkpoint = 26 [json_name = "checkpoint"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearCheckpoint() {
+      copyOnWrite();
+      instance.clearCheckpoint();
+      return this;
+    }
+    /**
+     * <code>string checkpoint = 26 [json_name = "checkpoint"];</code>
+     * @param value The bytes for checkpoint to set.
+     * @return This builder for chaining.
+     */
+    public Builder setCheckpointBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setCheckpointBytes(value);
+      return this;
+    }
+
+    /**
+     * <code>string session_id = 27 [json_name = "sessionId"];</code>
+     * @return The sessionId.
+     */
+    @java.lang.Override
+    public java.lang.String getSessionId() {
+      return instance.getSessionId();
+    }
+    /**
+     * <code>string session_id = 27 [json_name = "sessionId"];</code>
+     * @return The bytes for sessionId.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getSessionIdBytes() {
+      return instance.getSessionIdBytes();
+    }
+    /**
+     * <code>string session_id = 27 [json_name = "sessionId"];</code>
+     * @param value The sessionId to set.
+     * @return This builder for chaining.
+     */
+    public Builder setSessionId(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setSessionId(value);
+      return this;
+    }
+    /**
+     * <code>string session_id = 27 [json_name = "sessionId"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearSessionId() {
+      copyOnWrite();
+      instance.clearSessionId();
+      return this;
+    }
+    /**
+     * <code>string session_id = 27 [json_name = "sessionId"];</code>
+     * @param value The bytes for sessionId to set.
+     * @return This builder for chaining.
+     */
+    public Builder setSessionIdBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setSessionIdBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.PluginOpen)
   }
   @java.lang.Override
@@ -2390,12 +2731,16 @@ public  final class PluginOpen extends
             "text_",
             "worktree_",
             "branch_",
+            "diffScope_",
+            "checkpoint_",
+            "sessionId_",
           };
           java.lang.String info =
-              "\u0000\u0018\u0000\u0000\u0001\u0018\u0018\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
+              "\u0000\u001b\u0000\u0000\u0001\u001b\u001b\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
               "\u0003\u0208\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u0208\b\u0002\t\u0002\n\u0007" +
               "\u000b\u0208\f\u0208\r\u0002\u000e\u0007\u000f\u0004\u0010\u0208\u0011\u0208\u0012" +
-              "\u0208\u0013\u0208\u0014\u0208\u0015\u0208\u0016\u0208\u0017\u0007\u0018\u0208";
+              "\u0208\u0013\u0208\u0014\u0208\u0015\u0208\u0016\u0208\u0017\u0007\u0018\u0208\u0019" +
+              "\u0208\u001a\u0208\u001b\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

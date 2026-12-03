@@ -584,27 +584,31 @@ func mergeBase(ctx context.Context, root, base string) (string, error) {
 // BaseStatus is the work tree's changes since it left base: its commits
 // since and what it has not committed, untracked files included.
 func BaseStatus(ctx context.Context, root, base string) (*protocol.GitChanges, error) {
-	mb, err := mergeBase(ctx, root, base)
+	top, err := worktreeTop(ctx, root)
 	if err != nil {
 		return nil, err
 	}
-	names, err := gitOut(ctx, root, nil, "diff", "-M", "--name-status", "-z", mb)
+	mb, err := mergeBase(ctx, top, base)
 	if err != nil {
 		return nil, err
 	}
-	nums, err := gitOut(ctx, root, nil, "diff", "-M", "--numstat", "-z", mb)
+	names, err := gitOut(ctx, top, nil, "--no-optional-locks", "diff", "-M", "--name-status", "-z", mb)
 	if err != nil {
 		return nil, err
 	}
-	out := &protocol.GitChanges{Root: root, Branch: Branch(root), Files: treeChanges(string(names), string(nums))}
-	untracked, err := gitOut(ctx, root, nil, "ls-files", "--others", "--exclude-standard", "-z")
+	nums, err := gitOut(ctx, top, nil, "--no-optional-locks", "diff", "-M", "--numstat", "-z", mb)
+	if err != nil {
+		return nil, err
+	}
+	out := &protocol.GitChanges{Root: top, Branch: Branch(top), Files: treeChanges(string(names), string(nums))}
+	untracked, err := gitOut(ctx, top, nil, "--no-optional-locks", "ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--", ":/")
 	if err == nil {
 		for p := range strings.SplitSeq(string(untracked), "\x00") {
 			if p == "" {
 				continue
 			}
 			f := &protocol.GitFile{Path: p, Status: protocol.GitAdded}
-			if cur, ok := diskContent(root, p); !ok || Binary(cur) {
+			if cur, ok := diskContent(top, p); !ok || Binary(cur) {
 				f.Binary = true
 			} else {
 				f.Added = int64(lineCount(cur))
@@ -612,6 +616,7 @@ func BaseStatus(ctx context.Context, root, base string) (*protocol.GitChanges, e
 			out.Files = append(out.Files, f)
 		}
 	}
+	slices.SortFunc(out.Files, func(a, b *protocol.GitFile) int { return strings.Compare(a.GetPath(), b.GetPath()) })
 	return out, nil
 }
 
@@ -620,13 +625,17 @@ func BaseDiff(ctx context.Context, root, base, p, from string) (*protocol.Diff, 
 	if err := cmp.Or(inWorkTree(p), inWorkTree(from)); err != nil {
 		return nil, err
 	}
-	mb, err := mergeBase(ctx, root, base)
+	top, err := worktreeTop(ctx, root)
 	if err != nil {
 		return nil, err
 	}
-	old := blob(ctx, root, mb, cmp.Or(from, p))
-	cur, _ := diskContent(root, p)
-	out := &protocol.Diff{Path: p}
+	mb, err := mergeBase(ctx, top, base)
+	if err != nil {
+		return nil, err
+	}
+	old := blob(ctx, top, mb, cmp.Or(from, p))
+	cur, _ := diskContent(top, p)
+	out := &protocol.Diff{Path: p, DiffScope: protocol.DiffScopeBranch}
 	if Binary(old) || Binary(cur) {
 		out.Binary = true
 		return out, nil

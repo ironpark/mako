@@ -1119,8 +1119,13 @@ type PluginOpen struct {
 	Text string `protobuf:"bytes,22,opt,name=text,proto3" json:"text,omitempty"`
 	// worktree starts a new session in a worktree of its own, on branch,
 	// merging into base, from commit when set ("new_session", revision 57).
-	Worktree      bool   `protobuf:"varint,23,opt,name=worktree,proto3" json:"worktree,omitempty"`
-	Branch        string `protobuf:"bytes,24,opt,name=branch,proto3" json:"branch,omitempty"`
+	Worktree bool   `protobuf:"varint,23,opt,name=worktree,proto3" json:"worktree,omitempty"`
+	Branch   string `protobuf:"bytes,24,opt,name=branch,proto3" json:"branch,omitempty"`
+	// Diff scope and cross-file diff search intent fields (revision 64).
+	// Used by "diff" and "search_diff" intents.
+	DiffScope     string `protobuf:"bytes,25,opt,name=diff_scope,json=diffScope,proto3" json:"diff_scope,omitempty"`
+	Checkpoint    string `protobuf:"bytes,26,opt,name=checkpoint,proto3" json:"checkpoint,omitempty"`
+	SessionId     string `protobuf:"bytes,27,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1319,6 +1324,27 @@ func (x *PluginOpen) GetWorktree() bool {
 func (x *PluginOpen) GetBranch() string {
 	if x != nil {
 		return x.Branch
+	}
+	return ""
+}
+
+func (x *PluginOpen) GetDiffScope() string {
+	if x != nil {
+		return x.DiffScope
+	}
+	return ""
+}
+
+func (x *PluginOpen) GetCheckpoint() string {
+	if x != nil {
+		return x.Checkpoint
+	}
+	return ""
+}
+
+func (x *PluginOpen) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
 	}
 	return ""
 }
@@ -4020,7 +4046,7 @@ const file_mako_v2_plugins_proto_rawDesc = "" +
 	"\bopen_url\x18\x01 \x01(\tR\aopenUrl\x12\x14\n" +
 	"\x05toast\x18\x02 \x01(\tR\x05toast\x12\x1b\n" +
 	"\tcopy_text\x18\x03 \x01(\tR\bcopyText\x12'\n" +
-	"\x04open\x18\x04 \x03(\v2\x13.mako.v2.PluginOpenR\x04open\"\xa2\x04\n" +
+	"\x04open\x18\x04 \x03(\v2\x13.mako.v2.PluginOpenR\x04open\"\x80\x05\n" +
 	"\n" +
 	"PluginOpen\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
@@ -4047,7 +4073,14 @@ const file_mako_v2_plugins_proto_rawDesc = "" +
 	"\x05scope\x18\x15 \x01(\tR\x05scope\x12\x12\n" +
 	"\x04text\x18\x16 \x01(\tR\x04text\x12\x1a\n" +
 	"\bworktree\x18\x17 \x01(\bR\bworktree\x12\x16\n" +
-	"\x06branch\x18\x18 \x01(\tR\x06branch\"\xbd\x01\n" +
+	"\x06branch\x18\x18 \x01(\tR\x06branch\x12\x1d\n" +
+	"\n" +
+	"diff_scope\x18\x19 \x01(\tR\tdiffScope\x12\x1e\n" +
+	"\n" +
+	"checkpoint\x18\x1a \x01(\tR\n" +
+	"checkpoint\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x1b \x01(\tR\tsessionId\"\xbd\x01\n" +
 	"\n" +
 	"WatchBlock\x12\x14\n" +
 	"\x05block\x18\x01 \x01(\tR\x05block\x12\x17\n" +

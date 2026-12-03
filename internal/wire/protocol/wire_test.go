@@ -47,6 +47,8 @@ func TestEveryTypeHasABody(t *testing.T) {
 		TypeInstallSSHHost, TypeSSHHostInstallEvent,
 		TypeRunTemplate, TypeTemplateResult,
 		TypeGetTextModel, TypeTextModelStatus, TypeSetTextModel, TypeTestTextModel, TypeTextModelTestResult,
+		TypeGitScopedChanges, TypeGitScopedChangesResult,
+		TypeGitDiffSearch, TypeGitDiffSearchResult,
 		TypePromoteToWorktree, TypePromoteToWorktreeResult,
 	}
 	for _, typ := range types {

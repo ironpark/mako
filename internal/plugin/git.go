@@ -404,6 +404,74 @@ func (h *host) GitStatus(ctx context.Context, req *hostapi.GitServiceStatusReque
 	return resp, nil
 }
 
+func (h *host) GitScopedChanges(ctx context.Context, req *hostapi.GitServiceScopedChangesRequest) (*hostapi.GitServiceScopedChangesResponse, error) {
+	gh := h.p.m.cfg.Git
+	if gh == nil {
+		return nil, ErrGitUnavailable
+	}
+	if !h.p.gitReadRate.take() {
+		return nil, fmt.Errorf("the plugin called git reads more than %d times a minute", gitReadsPerMin)
+	}
+	t, _, err := h.resolveGitTarget(req.GetTarget(), gh)
+	if err != nil {
+		return nil, err
+	}
+	diffScope := strings.TrimSpace(req.GetDiffScope())
+	if diffScope != protocol.DiffScopeLatestTurn && diffScope != protocol.DiffScopeBranch {
+		return nil, fmt.Errorf("unknown diff_scope %q (want %q or %q)", diffScope, protocol.DiffScopeLatestTurn, protocol.DiffScopeBranch)
+	}
+	key := gitScopedKey{
+		repo:       cacheRepo(t),
+		diffScope:  diffScope,
+		base:       req.GetBase(),
+		checkpoint: req.GetCheckpoint(),
+		sessionID:  req.GetSessionId(),
+	}
+	if !req.GetFresh() && !h.p.isInBackground() {
+		if resp := h.p.gitCache.getScoped(key, h.p.watchedSince(key.repo)); resp != nil {
+			return resp, nil
+		}
+	}
+	stamp := h.p.gitCache.stamp(key.repo)
+	sh, ok := gh.(GitScopedHost)
+	if !ok {
+		return &hostapi.GitServiceScopedChangesResponse{
+			DiffScope:      diffScope,
+			DisabledReason: "Scoped diffs are not supported on this host.",
+		}, nil
+	}
+	res, err := sh.ScopedChanges(ctx, t, &protocol.GitScopedChanges{
+		Path:       t.Path,
+		DiffScope:  diffScope,
+		Base:       req.GetBase(),
+		SessionId:  req.GetSessionId(),
+		Checkpoint: req.GetCheckpoint(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	resp := &hostapi.GitServiceScopedChangesResponse{
+		Root:              res.GetRoot(),
+		Branch:            res.GetBranch(),
+		DiffScope:         res.GetDiffScope(),
+		ResolvedBase:      res.GetResolvedBase(),
+		Checkpoint:        res.GetCheckpoint(),
+		CheckpointTime:    formatProtoTime(res.GetCheckpointTime()),
+		ScopeWarning:      res.GetScopeWarning(),
+		DisabledReason:    res.GetDisabledReason(),
+		HasTurnCheckpoint: res.GetHasTurnCheckpoint(),
+		Upstream:          res.GetUpstream(),
+		Ahead:             clampInt32(res.GetAhead()),
+		Behind:            clampInt32(res.GetBehind()),
+		OnBaseBranch:      res.GetOnBaseBranch(),
+	}
+	for _, f := range res.GetFiles() {
+		resp.Files = append(resp.Files, toHostFile(f))
+	}
+	h.p.gitCache.putScoped(key, stamp, resp)
+	return resp, nil
+}
+
 func (h *host) GitHistory(ctx context.Context, req *hostapi.GitServiceHistoryRequest) (*hostapi.GitServiceHistoryResponse, error) {
 	gh := h.p.m.cfg.Git
 	if gh == nil {
@@ -420,21 +488,34 @@ func (h *host) GitHistory(ctx context.Context, req *hostapi.GitServiceHistoryReq
 	if maxCommits <= 0 || maxCommits > maxGitHistory {
 		maxCommits = maxGitHistory
 	}
+	base := strings.TrimSpace(req.GetBase())
 	repo := cacheRepo(t)
-	if resp := h.p.gitCache.unchangedHistory(repo, req.GetKnown(), h.p.watchedSince(repo)); resp != nil {
+	if resp := h.p.gitCache.unchangedHistory(repo, base, req.GetKnown(), h.p.watchedSince(repo)); resp != nil {
 		return resp, nil
 	}
 	stamp := h.p.gitCache.stamp(repo)
-	hist, err := gh.Log(ctx, t, maxCommits, req.GetKnown())
+	var hist *protocol.GitHistory
+	if base != "" {
+		if sh, ok := gh.(GitScopedHost); ok {
+			hist, err = sh.LogWithBase(ctx, t, maxCommits, req.GetKnown(), base)
+		} else {
+			hist, err = gh.Log(ctx, t, maxCommits, req.GetKnown())
+		}
+	} else {
+		hist, err = gh.Log(ctx, t, maxCommits, req.GetKnown())
+	}
 	if err != nil {
 		return nil, err
 	}
-	h.p.gitCache.putHistory(repo, stamp, hist.GetFingerprint(), hist.GetCurrent())
+	h.p.gitCache.putHistory(repo, base, stamp, hist.GetFingerprint(), hist.GetCurrent(), hist.GetResolvedBase(), hist.GetOnBaseBranch(), hist.GetDisabledReason())
 	resp := &hostapi.GitServiceHistoryResponse{
-		Current:     hist.GetCurrent(),
-		More:        hist.GetMore(),
-		Fingerprint: hist.GetFingerprint(),
-		Unchanged:   hist.GetUnchanged(),
+		Current:        hist.GetCurrent(),
+		More:           hist.GetMore(),
+		Fingerprint:    hist.GetFingerprint(),
+		Unchanged:      hist.GetUnchanged(),
+		ResolvedBase:   hist.GetResolvedBase(),
+		OnBaseBranch:   hist.GetOnBaseBranch(),
+		DisabledReason: hist.GetDisabledReason(),
 	}
 	for _, c := range hist.GetCommits() {
 		resp.Commits = append(resp.Commits, toHostCommit(c))

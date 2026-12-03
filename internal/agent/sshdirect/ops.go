@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/dev/gitops"
+	"github.com/ironpark/mako/internal/dev/gitops/gitref"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -530,7 +531,7 @@ printf '\0===NUMSTAT===\0'
 git -C "$_r" --no-optional-locks diff -M --numstat -z "$_mb"
 printf '\0===UNTRACKED===\0'
 if command -v python3 >/dev/null 2>&1; then
-  git -C "$_r" --no-optional-locks ls-files --others --exclude-standard -z | python3 -c '
+  git -C "$_r" --no-optional-locks ls-files --others --exclude-standard --full-name -z -- :/ | python3 -c '
 import os, sys
 root = sys.argv[1]
 raw = sys.stdin.buffer.read().split(b"\0")
@@ -540,6 +541,10 @@ for item in raw:
     rel = item.decode("utf-8", "surrogateescape")
     fp = os.path.join(root, rel)
     try:
+        st = os.lstat(fp)
+        if st.st_size > 4 * 1024 * 1024:
+            sys.stdout.buffer.write(b"-\t" + item + b"\0")
+            continue
         with open(fp, "rb") as f:
             data = f.read()
         if b"\0" in data[:8000]:
@@ -551,7 +556,7 @@ for item in raw:
         sys.stdout.buffer.write(b"-\t" + item + b"\0")
 ' "$_r"
 else
-  git -C "$_r" --no-optional-locks ls-files --others --exclude-standard -z | while IFS= read -r -d '' _u; do
+  git -C "$_r" --no-optional-locks ls-files --others --exclude-standard --full-name -z -- :/ | while IFS= read -r -d '' _u; do
     _n="$(wc -l < "$_r/$_u" 2>/dev/null | tr -d ' ' || echo 0)"
     printf '%%s\t%%s\0' "$_n" "$_u"
   done
@@ -878,29 +883,68 @@ func GitDiff(ctx context.Context, h config.SSHHost, controlPath, remoteHome stri
 	if err := rejectLeadingDash("base", req.GetBase()); err != nil {
 		return nil, err
 	}
+	if err := rejectLeadingDash("checkpoint", req.GetCheckpoint()); err != nil {
+		return nil, err
+	}
+	if err := rejectLeadingDash("checkpoint_to", req.GetCheckpointTo()); err != nil {
+		return nil, err
+	}
 	root := sshremote.ExpandRemotePath(req.GetRoot(), remoteHome)
-	var gitArgs []string
+	var (
+		script    string
+		diffScope string
+	)
 	switch {
 	case req.GetCommit() != "":
-		gitArgs = []string{"--no-optional-locks", "show", "--format=", "-U3", req.GetCommit(), "--", req.GetPath()}
+		diffScope = protocol.DiffScopeCommit
+		gitArgs := []string{"--no-optional-locks", "show", "--format=", "-U3", req.GetCommit(), "--", req.GetPath()}
+		script = fmt.Sprintf(`%s; _r=%s; %s; git -C "$_r" %s 2>/dev/null || true`,
+			sshremote.RemotePathPrelude, sshremote.ShellQuote(root), sshremote.ShellExpandRemotePath("_r", `"$HOME"`), sshremote.ShellJoin(gitArgs))
+	case req.GetCheckpoint() != "":
+		diffScope = protocol.DiffScopeLatestTurn
+		var diffCmd string
+		if req.GetCheckpointTo() != "" {
+			diffCmd = sshremote.ShellJoin([]string{"--no-optional-locks", "diff", "-U3", req.GetCheckpoint(), req.GetCheckpointTo(), "--", req.GetPath()})
+		} else {
+			diffCmd = sshremote.ShellJoin([]string{"--no-optional-locks", "diff", "-U3", req.GetCheckpoint(), "--", req.GetPath()})
+		}
+		script = fmt.Sprintf(`%s; _r=%s; %s; _f=%s; _out="$(git -C "$_r" %s 2>/dev/null || true)"
+if [ -z "$_out" ] && [ -f "$_r/$_f" ]; then
+  git -C "$_r" --no-optional-locks diff --no-index -U3 -- /dev/null "$_f" 2>/dev/null || true
+else
+  printf '%%s\n' "$_out"
+fi`, sshremote.RemotePathPrelude, sshremote.ShellQuote(root), sshremote.ShellExpandRemotePath("_r", `"$HOME"`), sshremote.ShellQuote(req.GetPath()), diffCmd)
 	case req.GetBase() != "":
-		gitArgs = []string{"--no-optional-locks", "diff", "-U3", req.GetBase() + "...HEAD", "--", req.GetPath()}
+		diffScope = protocol.DiffScopeBranch
+		// Align with local BaseDiff: diff merge-base(base, HEAD) -> working tree (not base...HEAD).
+		script = fmt.Sprintf(`%s; _r=%s; %s; _f=%s; _b=%s
+_top="$(git -C "$_r" --no-optional-locks rev-parse --show-toplevel 2>/dev/null || printf '%%s' "$_r")"
+_mb="$(git -C "$_top" --no-optional-locks merge-base "$_b" HEAD 2>/dev/null)" || exit 1
+_out="$(git -C "$_top" --no-optional-locks diff -U3 "$_mb" -- "$_f" 2>/dev/null || true)"
+if [ -z "$_out" ] && [ -f "$_top/$_f" ]; then
+  git -C "$_top" --no-optional-locks diff --no-index -U3 -- /dev/null "$_f" 2>/dev/null || true
+else
+  printf '%%s\n' "$_out"
+fi`, sshremote.RemotePathPrelude, sshremote.ShellQuote(root), sshremote.ShellExpandRemotePath("_r", `"$HOME"`), sshremote.ShellQuote(req.GetPath()), sshremote.ShellQuote(req.GetBase()))
 	default:
-		gitArgs = []string{"--no-optional-locks", "diff", "-U3", "HEAD", "--", req.GetPath()}
-	}
-	// If the file is untracked, `git diff HEAD` returns empty; fall back to `--no-index -- /dev/null <path>`.
-	script := fmt.Sprintf(`%s; _r=%s; %s; _f=%s; _out="$(git -C "$_r" %s 2>/dev/null || true)"
+		diffScope = protocol.DiffScopeUncommitted
+		gitArgs := []string{"--no-optional-locks", "diff", "-U3", "HEAD", "--", req.GetPath()}
+		script = fmt.Sprintf(`%s; _r=%s; %s; _f=%s; _out="$(git -C "$_r" %s 2>/dev/null || true)"
 if [ -z "$_out" ] && [ -f "$_r/$_f" ]; then
   git -C "$_r" --no-optional-locks diff --no-index -U3 -- /dev/null "$_f" 2>/dev/null || true
 else
   printf '%%s\n' "$_out"
 fi`, sshremote.RemotePathPrelude, sshremote.ShellQuote(root), sshremote.ShellExpandRemotePath("_r", `"$HOME"`), sshremote.ShellQuote(req.GetPath()), sshremote.ShellJoin(gitArgs))
+	}
 
 	out, err := sshremote.RunSSH(ctx, h, controlPath, script)
 	if err != nil {
 		return nil, err
 	}
-	return ParseUnifiedDiff(req.GetPath(), string(out)), nil
+	d := ParseUnifiedDiff(req.GetPath(), string(out))
+	d.DiffScope = diffScope
+	d.Checkpoint = req.GetCheckpoint()
+	return d, nil
 }
 
 // ParseUnifiedDiff converts a standard unified diff into protocol.Diff lines.
@@ -965,17 +1009,61 @@ func parseHunkHeader(hdr string) (oldStart, newStart int64) {
 	return parseRange(fields[0]), parseRange(fields[1])
 }
 
-// GitLog lists recent commits on the remote SSH host.
+// GitLog lists recent commits on the remote SSH host. When req.Base is set,
+// it lists --first-parent <merge-base>..HEAD (or recent HEAD commits if on base).
 func GitLog(ctx context.Context, h config.SSHHost, controlPath, remoteHome string, req *protocol.GitLog) (*protocol.GitHistory, error) {
+	if err := rejectLeadingDash("base", req.GetBase()); err != nil {
+		return nil, err
+	}
 	root := sshremote.ExpandRemotePath(req.GetRoot(), remoteHome)
 	limit := int(req.GetMax())
 	if limit <= 0 {
 		limit = 100
 	}
-	script := fmt.Sprintf(`%s; _r=%s; %s
+	base := strings.TrimSpace(req.GetBase())
+	var script string
+	if base != "" {
+		script = fmt.Sprintf(`%s; _r=%s; %s; _reqbase=%s
+_top="$(git -C "$_r" --no-optional-locks rev-parse --show-toplevel 2>/dev/null || printf '%%s' "$_r")"
+_br="$(git -C "$_top" --no-optional-locks symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+_cur="$(git -C "$_top" --no-optional-locks rev-parse HEAD 2>/dev/null || true)"
+printf 'CUR=%%s\n' "$_cur"
+_base="$_reqbase"
+if [ "$_base" = "auto" ]; then
+  _def="$(git -C "$_top" --no-optional-locks symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
+  if [ -n "$_def" ]; then
+    _base="$_def"
+  elif git -C "$_top" --no-optional-locks rev-parse --verify -q refs/remotes/origin/main >/dev/null 2>&1; then
+    _base="origin/main"
+  elif git -C "$_top" --no-optional-locks rev-parse --verify -q refs/remotes/origin/master >/dev/null 2>&1; then
+    _base="origin/master"
+  elif git -C "$_top" --no-optional-locks rev-parse --verify -q refs/heads/main >/dev/null 2>&1; then
+    _base="main"
+  elif git -C "$_top" --no-optional-locks rev-parse --verify -q refs/heads/master >/dev/null 2>&1; then
+    _base="master"
+  else
+    printf 'DISABLED=No base branch found.\n'
+    exit 0
+  fi
+fi
+printf 'RESOLVED_BASE=%%s\n' "$_base"
+if [ -n "$_br" ] && { [ "$_base" = "$_br" ] || [ "$_base" = "origin/$_br" ]; }; then
+  printf 'ON_BASE=1\n'
+  git -C "$_top" --no-optional-locks log --first-parent -n %d --format='%%H%%x1f%%P%%x1f%%an%%x1f%%ct%%x1f%%s%%x1f%%D' HEAD 2>/dev/null || true
+else
+  _mb="$(git -C "$_top" --no-optional-locks merge-base "$_base" HEAD 2>/dev/null || true)"
+  if [ -z "$_mb" ]; then
+    printf 'DISABLED=Cannot determine merge-base.\n'
+    exit 0
+  fi
+  git -C "$_top" --no-optional-locks log --first-parent -n %d --format='%%H%%x1f%%P%%x1f%%an%%x1f%%ct%%x1f%%s%%x1f%%D' "$_mb..HEAD" 2>/dev/null || true
+fi`, sshremote.RemotePathPrelude, sshremote.ShellQuote(root), sshremote.ShellExpandRemotePath("_r", `"$HOME"`), sshremote.ShellQuote(base), limit+1, limit+1)
+	} else {
+		script = fmt.Sprintf(`%s; _r=%s; %s
 _cur="$(git -C "$_r" --no-optional-locks rev-parse HEAD 2>/dev/null || true)"
 printf 'CUR=%%s\n' "$_cur"
 git -C "$_r" --no-optional-locks log -n %d --format='%%H%%x1f%%P%%x1f%%an%%x1f%%ct%%x1f%%s%%x1f%%D' 2>/dev/null || true`, sshremote.RemotePathPrelude, sshremote.ShellQuote(root), sshremote.ShellExpandRemotePath("_r", `"$HOME"`), limit+1)
+	}
 
 	out, err := sshremote.RunSSH(ctx, h, controlPath, script)
 	if err != nil {
@@ -987,6 +1075,18 @@ git -C "$_r" --no-optional-locks log -n %d --format='%%H%%x1f%%P%%x1f%%an%%x1f%%
 		if cur, ok := strings.CutPrefix(line, "CUR="); ok {
 			hist.Current = cur
 			hist.Fingerprint = cur
+			continue
+		}
+		if rb, ok := strings.CutPrefix(line, "RESOLVED_BASE="); ok {
+			hist.ResolvedBase = rb
+			continue
+		}
+		if line == "ON_BASE=1" {
+			hist.OnBaseBranch = true
+			continue
+		}
+		if dis, ok := strings.CutPrefix(line, "DISABLED="); ok {
+			hist.DisabledReason = dis
 			continue
 		}
 		if line == "" {
@@ -1027,10 +1127,202 @@ git -C "$_r" --no-optional-locks log -n %d --format='%%H%%x1f%%P%%x1f%%an%%x1f%%
 		}
 		hist.Commits = append(hist.Commits, c)
 	}
-	if req.GetKnown() != "" && req.GetKnown() == hist.Fingerprint {
+	if req.GetKnown() != "" && req.GetKnown() == hist.Fingerprint && base == "" {
 		return &protocol.GitHistory{Fingerprint: hist.Fingerprint, Current: hist.Current, Unchanged: true}, nil
 	}
 	return hist, nil
+}
+
+// GitScopedChanges reads scoped changes ("branch" or "latest_turn") on the remote SSH host.
+func GitScopedChanges(ctx context.Context, h config.SSHHost, controlPath, remoteHome string, req *protocol.GitScopedChanges) (*protocol.GitScopedChangesResult, error) {
+	switch req.GetDiffScope() {
+	case protocol.DiffScopeBranch:
+		base := strings.TrimSpace(req.GetBase())
+		if base == "" || base == "auto" {
+			resolved, onBase, up, ahead, behind, disabled, err := resolveRemoteBase(ctx, h, controlPath, remoteHome, req.GetPath())
+			if err != nil {
+				return nil, err
+			}
+			out := &protocol.GitScopedChangesResult{
+				DiffScope:      protocol.DiffScopeBranch,
+				ResolvedBase:   resolved,
+				OnBaseBranch:   onBase,
+				Upstream:       up,
+				Ahead:          ahead,
+				Behind:         behind,
+				DisabledReason: disabled,
+			}
+			if disabled != "" {
+				return out, nil
+			}
+			compareRef := resolved
+			if onBase && up != "" && ahead > 0 {
+				compareRef = up
+				out.ResolvedBase = up
+			}
+			ch, err := gitBaseStatus(ctx, h, controlPath, remoteHome, req.GetPath(), compareRef)
+			if err != nil {
+				out.DisabledReason = err.Error()
+				return out, nil
+			}
+			out.Root, out.Branch, out.Files = ch.GetRoot(), ch.GetBranch(), ch.GetFiles()
+			return out, nil
+		}
+		ch, err := gitBaseStatus(ctx, h, controlPath, remoteHome, req.GetPath(), base)
+		if err != nil {
+			return nil, err
+		}
+		return &protocol.GitScopedChangesResult{
+			Root:         ch.GetRoot(),
+			Branch:       ch.GetBranch(),
+			DiffScope:    protocol.DiffScopeBranch,
+			Files:        ch.GetFiles(),
+			ResolvedBase: base,
+		}, nil
+
+	case protocol.DiffScopeLatestTurn:
+		return &protocol.GitScopedChangesResult{
+			DiffScope:         protocol.DiffScopeLatestTurn,
+			HasTurnCheckpoint: false,
+			DisabledReason:    "Turn checkpoints require makod on the remote host.",
+		}, nil
+
+	default:
+		return nil, fmt.Errorf("unknown diff_scope %q", req.GetDiffScope())
+	}
+}
+
+func resolveRemoteBase(ctx context.Context, h config.SSHHost, controlPath, remoteHome, rawPath string) (resolved string, onBase bool, upstream string, ahead, behind int64, disabled string, err error) {
+	target := sshremote.ExpandRemotePath(rawPath, remoteHome)
+	script := fmt.Sprintf(`%s; _d=%s; %s
+_top="$(git -C "$_d" --no-optional-locks rev-parse --show-toplevel 2>/dev/null)" || { printf 'DISABLED=Not a git repository.\n'; exit 0; }
+_br="$(git -C "$_top" --no-optional-locks symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+_up="$(git -C "$_top" --no-optional-locks rev-parse --abbrev-ref --symbolic-full-name @{u} 2>/dev/null || true)"
+printf 'UP=%%s\n' "$_up"
+if [ -n "$_up" ]; then
+  _ab="$(git -C "$_top" --no-optional-locks rev-list --left-right --count "@{u}...HEAD" 2>/dev/null || true)"
+  printf 'AB=%%s\n' "$_ab"
+fi
+if [ -z "$_br" ]; then
+  printf 'DISABLED=HEAD is detached.\n'
+  exit 0
+fi
+_def="$(git -C "$_top" --no-optional-locks symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
+_base=""
+for _c in "$_def" "origin/main" "origin/master" "main" "master"; do
+  [ -n "$_c" ] || continue
+  if git -C "$_top" --no-optional-locks rev-parse --verify -q "$_c^{commit}" >/dev/null 2>&1 && git -C "$_top" --no-optional-locks merge-base "$_c" HEAD >/dev/null 2>&1; then
+    _base="$_c"
+    break
+  fi
+done
+if [ -z "$_base" ]; then
+  printf 'DISABLED=No base branch found.\n'
+  exit 0
+fi
+printf 'BASE=%%s\n' "$_base"
+if [ "$_base" = "$_br" ] || [ "$_base" = "origin/$_br" ] || { [ -n "$_up" ] && [ "$_base" = "$_up" ]; }; then
+  printf 'ON_BASE=1\n'
+fi`, sshremote.RemotePathPrelude, sshremote.ShellQuote(target), sshremote.ShellExpandRemotePath("_d", `"$HOME"`))
+	out, err := sshremote.RunSSH(ctx, h, controlPath, script)
+	if err != nil {
+		return "", false, "", 0, 0, "", err
+	}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		line = strings.TrimRight(line, "\r")
+		switch {
+		case strings.HasPrefix(line, "BASE="):
+			resolved = strings.TrimPrefix(line, "BASE=")
+		case line == "ON_BASE=1":
+			onBase = true
+		case strings.HasPrefix(line, "UP="):
+			upstream = strings.TrimPrefix(line, "UP=")
+		case strings.HasPrefix(line, "AB="):
+			f := strings.Fields(strings.TrimPrefix(line, "AB="))
+			if len(f) >= 2 {
+				behind, _ = strconv.ParseInt(f[0], 10, 64)
+				ahead, _ = strconv.ParseInt(f[1], 10, 64)
+			}
+		case strings.HasPrefix(line, "DISABLED="):
+			disabled = strings.TrimPrefix(line, "DISABLED=")
+		}
+	}
+	return resolved, onBase, upstream, ahead, behind, disabled, nil
+}
+
+// GitDiffSearch runs cross-file diff search on a direct-SSH remote host and
+// parses the unified diff stream using the shared gitref parser.
+func GitDiffSearch(ctx context.Context, h config.SSHHost, controlPath, remoteHome string, req *protocol.GitDiffSearch) (*protocol.GitDiffSearchResult, error) {
+	query := req.GetQuery()
+	if strings.TrimSpace(query) == "" {
+		return nil, errors.New("search query is empty")
+	}
+	if err := rejectLeadingDash("base", req.GetBase()); err != nil {
+		return nil, err
+	}
+	if err := rejectLeadingDash("commit", req.GetCommit()); err != nil {
+		return nil, err
+	}
+	scope := strings.TrimSpace(req.GetDiffScope())
+	if scope == "" {
+		scope = protocol.DiffScopeUncommitted
+	}
+	root := sshremote.ExpandRemotePath(req.GetRoot(), remoteHome)
+	const flags = `-c core.quotePath=false --no-optional-locks`
+	const dflags = `--no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ --ignore-submodules --no-color --unified=3`
+	var script string
+	switch scope {
+	case protocol.DiffScopeUncommitted:
+		script = fmt.Sprintf(`%s; _d=%s; %s
+_top="$(git -C "$_d" --no-optional-locks rev-parse --show-toplevel 2>/dev/null)" || exit 1
+if git -C "$_top" --no-optional-locks rev-parse --verify -q HEAD >/dev/null 2>&1; then
+  git -C "$_top" %s diff -M %s HEAD
+else
+  git -C "$_top" %s diff -M %s 4b825dc642cb6eb9a060e54bf8d69288fbee4904
+fi`, sshremote.RemotePathPrelude, sshremote.ShellQuote(root), sshremote.ShellExpandRemotePath("_d", `"$HOME"`), flags, dflags, flags, dflags)
+	case protocol.DiffScopeCommit:
+		script = fmt.Sprintf(`%s; _d=%s; %s; _h=%s
+_top="$(git -C "$_d" --no-optional-locks rev-parse --show-toplevel 2>/dev/null)" || exit 1
+_p="$(git -C "$_top" --no-optional-locks rev-parse --verify -q "$_h^" 2>/dev/null || echo 4b825dc642cb6eb9a060e54bf8d69288fbee4904)"
+git -C "$_top" %s diff-tree -p -r -M --root %s "$_p" "$_h"`, sshremote.RemotePathPrelude, sshremote.ShellQuote(root), sshremote.ShellExpandRemotePath("_d", `"$HOME"`), sshremote.ShellQuote(req.GetCommit()), flags, dflags)
+	case protocol.DiffScopeBranch:
+		base := strings.TrimSpace(req.GetBase())
+		if base == "" || base == "auto" {
+			resolved, onBase, up, ahead, _, disabled, err := resolveRemoteBase(ctx, h, controlPath, remoteHome, req.GetRoot())
+			if err != nil {
+				return nil, err
+			}
+			if disabled != "" {
+				return &protocol.GitDiffSearchResult{DiffScope: scope}, nil
+			}
+			base = resolved
+			if onBase && up != "" && ahead > 0 {
+				base = up
+			}
+		}
+		script = fmt.Sprintf(`%s; _d=%s; %s; _b=%s
+_top="$(git -C "$_d" --no-optional-locks rev-parse --show-toplevel 2>/dev/null)" || exit 1
+_mb="$(git -C "$_top" --no-optional-locks merge-base "$_b" HEAD 2>/dev/null)" || exit 0
+git -C "$_top" %s diff -M %s "$_mb"`, sshremote.RemotePathPrelude, sshremote.ShellQuote(root), sshremote.ShellExpandRemotePath("_d", `"$HOME"`), sshremote.ShellQuote(base), flags, dflags)
+	default:
+		return &protocol.GitDiffSearchResult{DiffScope: scope}, nil
+	}
+	raw, err := sshremote.RunSSH(ctx, h, controlPath, script)
+	if err != nil {
+		return nil, err
+	}
+	parsed, err := gitref.ParseDiffSearchStream(bytes.NewReader(raw), query, gitref.DiffSearchOptions{
+		MaxMatches: int(req.GetMaxMatches()),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &protocol.GitDiffSearchResult{
+		DiffScope:  scope,
+		Matches:    parsed.Matches,
+		TotalFiles: int32(parsed.TotalFiles),
+		Truncated:  parsed.Truncated,
+	}, nil
 }
 
 // GitShow inspects a single commit on the remote SSH host.

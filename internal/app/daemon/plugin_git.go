@@ -39,7 +39,10 @@ func (d *Daemon) pluginForgeHost() plugin.ForgeHost { return daemonForgeHost{d} 
 
 type daemonGitHost struct{ d *Daemon }
 
-var _ plugin.GitHost = daemonGitHost{}
+var (
+	_ plugin.GitHost       = daemonGitHost{}
+	_ plugin.GitScopedHost = daemonGitHost{}
+)
 
 type daemonForgeHost struct{ d *Daemon }
 
@@ -300,8 +303,12 @@ func (g daemonGitHost) Status(ctx context.Context, t plugin.GitTarget, base stri
 }
 
 func (g daemonGitHost) Log(ctx context.Context, t plugin.GitTarget, max int, known string) (*protocol.GitHistory, error) {
+	return g.LogWithBase(ctx, t, max, known, "")
+}
+
+func (g daemonGitHost) LogWithBase(ctx context.Context, t plugin.GitTarget, max int, known, base string) (*protocol.GitHistory, error) {
 	d := g.d
-	req := &protocol.GitLog{Root: t.Path, Max: int64(max), Known: known}
+	req := &protocol.GitLog{Root: t.Path, Max: int64(max), Known: known, Base: base}
 	if d.isLocalGitNode(t.Node) {
 		return d.gitLogLocal(ctx, req)
 	}
@@ -312,6 +319,25 @@ func (g daemonGitHost) Log(ctx context.Context, t plugin.GitTarget, max int, kno
 		})
 	}
 	return forward[*protocol.GitHistory](ctx, d, protocol.TypeGitLog, req)
+}
+
+func (g daemonGitHost) ScopedChanges(ctx context.Context, t plugin.GitTarget, r *protocol.GitScopedChanges) (*protocol.GitScopedChangesResult, error) {
+	d := g.d
+	req := proto.CloneOf(r)
+	if req == nil {
+		req = &protocol.GitScopedChanges{}
+	}
+	req.Path = t.Path
+	if d.isLocalGitNode(t.Node) {
+		return d.gitScopedChangesLocal(ctx, req)
+	}
+	req.NodeId = t.Node
+	if d.isDirectSSH(t.Node) {
+		return onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (*protocol.GitScopedChangesResult, error) {
+			return sshdirect.GitScopedChanges(ctx, host, ctrl, home, req)
+		})
+	}
+	return forward[*protocol.GitScopedChangesResult](ctx, d, protocol.TypeGitScopedChanges, req)
 }
 
 func (g daemonGitHost) Show(ctx context.Context, t plugin.GitTarget, hash string) (*protocol.GitCommitInfo, error) {
@@ -744,6 +770,7 @@ func (g daemonGitHost) watchLocal(ctx context.Context, t plugin.GitTarget, chang
 	}()
 
 	notify := func() {
+		d.snapCache.invalidate(dir)
 		if changed != nil {
 			changed()
 		}

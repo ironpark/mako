@@ -2095,6 +2095,23 @@ var catalogKo = map[string]string{
 	"Auto-fix pull requests by default":                                                  "풀 리퀘스트 자동 수정 기본으로 켜기",
 	"Turn on Auto-fix automatically for open pull requests you have not configured yet.": "아직 설정하지 않은 열린 풀 리퀘스트에 자동 수정을 자동으로 켭니다.",
 
+	// Per-turn diff scopes and cross-file diff search
+	"Turn":                                   "턴",
+	"Latest turn":                            "최근 턴",
+	"Uncommitted":                            "미커밋",
+	"Commit":                                 "커밋",
+	"Search diff":                            "Diff 검색",
+	"Search across changed files…":           "변경된 파일 전체에서 검색…",
+	"Next search match":                      "다음 검색 결과",
+	"Previous search match":                  "이전 검색 결과",
+	"Next match (⌘G)":                        "다음 일치 항목 (⌘G)",
+	"Previous match (⇧⌘G)":                   "이전 일치 항목 (⇧⌘G)",
+	"Show results":                           "검색 결과 보기",
+	"Hide results":                           "검색 결과 숨기기",
+	"Close diff search":                      "Diff 검색 닫기",
+	"drawer only":                            "목록 전용",
+	"Results truncated; refine your search.": "결과가 일부 생략되었습니다. 검색어를 더 구체화하세요.",
+
 	// Needs You inbox
 	"Needs you":                        "확인 필요",
 	"Open Needs You inbox":             "확인 필요 받은함 열기",

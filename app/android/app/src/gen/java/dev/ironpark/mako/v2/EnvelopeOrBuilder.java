@@ -2030,6 +2030,58 @@ public interface EnvelopeOrBuilder extends
 
   /**
    * <pre>
+   * Per-turn diff scopes and cross-file diff search (revision 66).
+   * </pre>
+   *
+   * <code>.mako.v2.GitScopedChanges git_scoped_changes = 200 [json_name = "gitScopedChanges"];</code>
+   * @return Whether the gitScopedChanges field is set.
+   */
+  boolean hasGitScopedChanges();
+  /**
+   * <pre>
+   * Per-turn diff scopes and cross-file diff search (revision 66).
+   * </pre>
+   *
+   * <code>.mako.v2.GitScopedChanges git_scoped_changes = 200 [json_name = "gitScopedChanges"];</code>
+   * @return The gitScopedChanges.
+   */
+  dev.ironpark.mako.v2.GitScopedChanges getGitScopedChanges();
+
+  /**
+   * <code>.mako.v2.GitScopedChangesResult git_scoped_changes_result = 201 [json_name = "gitScopedChangesResult"];</code>
+   * @return Whether the gitScopedChangesResult field is set.
+   */
+  boolean hasGitScopedChangesResult();
+  /**
+   * <code>.mako.v2.GitScopedChangesResult git_scoped_changes_result = 201 [json_name = "gitScopedChangesResult"];</code>
+   * @return The gitScopedChangesResult.
+   */
+  dev.ironpark.mako.v2.GitScopedChangesResult getGitScopedChangesResult();
+
+  /**
+   * <code>.mako.v2.GitDiffSearch git_diff_search = 202 [json_name = "gitDiffSearch"];</code>
+   * @return Whether the gitDiffSearch field is set.
+   */
+  boolean hasGitDiffSearch();
+  /**
+   * <code>.mako.v2.GitDiffSearch git_diff_search = 202 [json_name = "gitDiffSearch"];</code>
+   * @return The gitDiffSearch.
+   */
+  dev.ironpark.mako.v2.GitDiffSearch getGitDiffSearch();
+
+  /**
+   * <code>.mako.v2.GitDiffSearchResult git_diff_search_result = 203 [json_name = "gitDiffSearchResult"];</code>
+   * @return Whether the gitDiffSearchResult field is set.
+   */
+  boolean hasGitDiffSearchResult();
+  /**
+   * <code>.mako.v2.GitDiffSearchResult git_diff_search_result = 203 [json_name = "gitDiffSearchResult"];</code>
+   * @return The gitDiffSearchResult.
+   */
+  dev.ironpark.mako.v2.GitDiffSearchResult getGitDiffSearchResult();
+
+  /**
+   * <pre>
    * Mid-session worktree promotion (revision 64).
    * </pre>
    *

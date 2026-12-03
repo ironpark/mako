@@ -2,10 +2,28 @@
 // commit pick, its status letter and its added and removed lines, tap to
 // open its diff, and file and folder context menus.
 
-import type { DirGroup, GitFile, PanelState, ScopeContext, Tone, Translator, Ui, UiNode } from "../types.js";
-import { lineCount } from "../i18n.js";
+import type { DiffScope, DirGroup, FolderSession, GitFile, PanelState, ScopeContext, Tone, Translator, Ui, UiNode } from "../types.js";
+import { effectiveTurnSession } from "../data.js";
+import { ago, lineCount, shortHash } from "../i18n.js";
 import { pickedCount, safeKey, sanitizeText, stack } from "../state.js";
 import { dirGroups } from "../tree.js";
+
+function isReadOnlyScope(s: PanelState | null | undefined): boolean {
+  return Boolean(s && (s.base || (s.diffScope && s.diffScope !== "uncommitted")));
+}
+
+function scopeFiles(s: PanelState): GitFile[] {
+  const scope = s.diffScope || "uncommitted";
+  if (scope === "latest_turn" || scope === "branch") {
+    return (s.scoped && Array.isArray(s.scoped.files)) ? s.scoped.files : [];
+  }
+  if (scope === "commits") {
+    return (s.scopeCommit && s.scopeCommit.info && Array.isArray(s.scopeCommit.info.files))
+      ? s.scopeCommit.info.files
+      : [];
+  }
+  return (s.status && s.status.files) || [];
+}
 
 interface SectionHeader {
   key: string;
@@ -49,7 +67,7 @@ export function renderSectionHeader(ui: Ui, { key, title, count, open, toggleSec
 }
 
 export function renderChangeContextMenus(s: PanelState, ui: Ui, t: Translator): UiNode[] {
-  const readOnly = Boolean(s && s.base);
+  const readOnly = isReadOnlyScope(s);
   const fileItems = [
     ui.menuItem(t("Open diff"), { key: "open-diff", onTap: ["openFileDiff"] }),
     ui.menuItem(t("Open file"), { key: "open-file", onTap: ["openInEditor"] }),
@@ -129,7 +147,7 @@ function foldGroups(groups: DirGroup[]) {
 function renderFileRow(s: PanelState, ui: Ui, t: Translator, f: GitFile) {
   const path = String(f.path || "");
   const name = sanitizeText(path.slice(path.lastIndexOf("/") + 1));
-  const allowPick = !s.base;
+  const allowPick = !isReadOnlyScope(s);
   const picked = !(s.skip && s.skip[path]);
   const st = statusLetter(f.status);
   const kids = [];
@@ -171,25 +189,81 @@ function renderGroup(s: PanelState, ui: Ui, t: Translator, g: DirGroup) {
 export function renderChangesBody(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode {
   const t = ctx.t;
   const st = s.status;
-  const files = (st && st.files) || [];
+  const scope = s.diffScope || "uncommitted";
 
   if (st && st.notRepo) {
     return ui.card([
       ui.text(t("Not a git repository."), { key: "changes-not-repo", size: "small", tone: "muted" }),
     ], { key: "changes-not-repo-pad", variant: "section", gap: 0 });
   }
-  if (s.statusErr && files.length === 0) {
-    return ui.card([
-      ui.text(sanitizeText(s.statusErr), { key: "changes-err", size: "small", tone: "danger" }),
-    ], { key: "changes-err-pad", variant: "section", gap: 0 });
-  }
   if (!st) {
     return ui.card([
       ui.progress(0, { key: "changes-loading", variant: "spinner", text: t("Loading…") }),
     ], { key: "changes-loading-pad", variant: "section", gap: 0 });
   }
+
+  if (scope === "latest_turn" || scope === "branch") {
+    if (s.scopedErr && (!s.scoped || !s.scoped.files || s.scoped.files.length === 0)) {
+      return ui.card([
+        ui.text(sanitizeText(s.scopedErr), { key: "changes-scoped-err", size: "small", tone: "danger" }),
+      ], { key: "changes-scoped-err-pad", variant: "section", gap: 0 });
+    }
+    if (!s.scoped || s.scoped.diffScope !== scope) {
+      return ui.card([
+        ui.progress(0, { key: "changes-scoped-loading", variant: "spinner", text: t("Loading…") }),
+      ], { key: "changes-scoped-loading-pad", variant: "section", gap: 0 });
+    }
+    if (s.scoped.disabledReason) {
+      return ui.card([
+        ui.text(sanitizeText(s.scoped.disabledReason), { key: "changes-scoped-disabled", size: "small", tone: "muted" }),
+      ], { key: "changes-scoped-disabled-pad", variant: "section", gap: 0 });
+    }
+    if (scope === "latest_turn" && !s.scoped.hasTurnCheckpoint) {
+      return ui.card([
+        ui.text(t("No turn checkpoint yet."), { key: "changes-turn-none", size: "small", tone: "muted" }),
+      ], { key: "changes-turn-none-pad", variant: "section", gap: 0 });
+    }
+  } else if (scope === "commits") {
+    if (s.branchCommitsErr && (!s.branchCommits || !s.branchCommits.commits || s.branchCommits.commits.length === 0)) {
+      return ui.card([
+        ui.text(sanitizeText(s.branchCommitsErr), { key: "changes-commits-err", size: "small", tone: "danger" }),
+      ], { key: "changes-commits-err-pad", variant: "section", gap: 0 });
+    }
+    if (!s.branchCommits) {
+      return ui.card([
+        ui.progress(0, { key: "changes-commits-loading", variant: "spinner", text: t("Loading…") }),
+      ], { key: "changes-commits-loading-pad", variant: "section", gap: 0 });
+    }
+    if (s.branchCommits.disabledReason) {
+      return ui.card([
+        ui.text(sanitizeText(s.branchCommits.disabledReason), { key: "changes-commits-disabled", size: "small", tone: "muted" }),
+      ], { key: "changes-commits-disabled-pad", variant: "section", gap: 0 });
+    }
+    const commits = s.branchCommits.commits || [];
+    if (commits.length === 0) {
+      return ui.card([
+        ui.text(t("No commits on this branch yet."), { key: "changes-commits-empty", size: "small", tone: "muted" }),
+      ], { key: "changes-commits-empty-pad", variant: "section", gap: 0 });
+    }
+    if (s.scopeCommit && s.scopeCommit.loading) {
+      return ui.card([
+        ui.progress(0, { key: "changes-commit-files-loading", variant: "spinner", text: t("Loading…") }),
+      ], { key: "changes-commit-files-loading-pad", variant: "section", gap: 0 });
+    }
+    if (s.scopeCommit && s.scopeCommit.err) {
+      return ui.card([
+        ui.text(sanitizeText(s.scopeCommit.err), { key: "changes-commit-files-err", size: "small", tone: "danger" }),
+      ], { key: "changes-commit-files-err-pad", variant: "section", gap: 0 });
+    }
+  } else if (s.statusErr && ((st.files || []).length === 0)) {
+    return ui.card([
+      ui.text(sanitizeText(s.statusErr), { key: "changes-err", size: "small", tone: "danger" }),
+    ], { key: "changes-err-pad", variant: "section", gap: 0 });
+  }
+
+  const files = scopeFiles(s);
   // The files a conflict stopped on have their own list, above.
-  const listed = s.base ? files : files.filter((f) => f.status !== "conflicted");
+  const listed = isReadOnlyScope(s) ? files : files.filter((f) => f.status !== "conflicted");
   if (listed.length === 0) {
     if (files.length > 0) return stack(ui, [], { key: "changes-list" });
     return ui.card([
@@ -280,23 +354,175 @@ const CHANGES_SHOWN = 8;
 const CHANGES_PAGE_SIZE = 60;
 const MAX_CONFLICTS_SHOWN = 100;
 
+function renderScopeBar(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode {
+  const t = ctx.t;
+  const active: DiffScope = s.diffScope || "uncommitted";
+  const scopes: { id: DiffScope; label: string }[] = [
+    { id: "uncommitted", label: t("Uncommitted") },
+    { id: "latest_turn", label: t("Latest turn") },
+    { id: "commits", label: t("Commits") },
+    { id: "branch", label: t("Branch") },
+  ];
+  const seg = ui.row(
+    scopes.map((sc) => ui.button(sc.label, {
+      key: `scope-${sc.id}`,
+      variant: active === sc.id ? "secondary" : "ghost",
+      size: "small",
+      weight: active === sc.id ? "semibold" : undefined,
+      tone: active === sc.id ? "accent" : "muted",
+      onTap: ["setDiffScope", sc.id],
+    })),
+    { key: "scope-seg", variant: "segmented", grow: 1 },
+  );
+  const searchBtn = ui.button("", {
+    key: "changes-search",
+    icon: "search",
+    variant: "ghost",
+    size: "small",
+    placeholder: t("Search diff"),
+    onTap: ["searchDiff"],
+  });
+  return ui.card([
+    ui.row([seg, searchBtn], { key: "scope-bar-row", gap: 4 }),
+  ], { key: "scope-bar", variant: "section", size: "small", gap: 0 });
+}
+
+function renderScopeContextBar(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode | null {
+  const t = ctx.t;
+  const scope = s.diffScope || "uncommitted";
+  if (scope === "uncommitted") return null;
+
+  const nodes: UiNode[] = [];
+
+  if (scope === "latest_turn") {
+    const sessions: readonly FolderSession[] = Array.isArray(ctx.sessions) ? ctx.sessions : [];
+    const activeSid = effectiveTurnSession(s, ctx);
+    const metaKids: UiNode[] = [];
+    if (sessions.length > 1) {
+      const picked = sessions.find((item) => item && item.id === activeSid) || sessions[0];
+      const label = sanitizeText((picked && picked.name) || (picked && picked.agent) || activeSid);
+      const items = sessions.map((item) => ui.menuItem(
+        sanitizeText(item.name || item.agent || item.id),
+        {
+          key: safeKey("ts", item.id),
+          checked: item.id === activeSid,
+          onTap: ["selectTurnSession", item.id],
+        },
+      ));
+      metaKids.push(ui.menu(label, items, {
+        key: "turn-session-menu",
+        icon: "bot",
+        variant: "outline",
+        size: "small",
+        placeholder: t("Session"),
+      }));
+    }
+    if (s.scoped && s.scoped.diffScope === "latest_turn" && s.scoped.checkpointTime) {
+      const age = ago(s.scoped.checkpointTime, t);
+      metaKids.push(ui.text(t("Turn · {age}", { age }), {
+        key: "turn-age",
+        size: "small",
+        tone: "muted",
+        grow: 1,
+      }));
+    }
+    if (metaKids.length > 0) {
+      nodes.push(ui.card([ui.row(metaKids, { key: "turn-meta-row", gap: 6 })], {
+        key: "turn-meta",
+        variant: "section",
+        size: "small",
+        gap: 0,
+      }));
+    }
+    if (s.scoped && s.scoped.diffScope === "latest_turn" && s.scoped.scopeWarning) {
+      nodes.push(ui.card([
+        ui.row([
+          ui.icon("alert-triangle", { key: "warn-ic", size: "small", tone: "warning" }),
+          ui.text(sanitizeText(s.scoped.scopeWarning), { key: "turn-warning", size: "small", tone: "warning", grow: 1 }),
+        ], { key: "turn-warn-row", gap: 6 }),
+      ], { key: "turn-warn-card", variant: "section", size: "small", gap: 0 }));
+    }
+  } else if (scope === "commits") {
+    const commits = (s.branchCommits && Array.isArray(s.branchCommits.commits)) ? s.branchCommits.commits : [];
+    if (commits.length > 0) {
+      const cur = commits.find((c) => c && c.hash === s.scopeCommitHash) || commits[0];
+      const curLabel = `${shortHash(cur.hash)} ${sanitizeText(cur.subject || "")}`.trim();
+      const items = commits.slice(0, 50).map((c) => ui.menuItem(
+        `${shortHash(c.hash)}  ${sanitizeText(c.subject || "")}`.trim(),
+        {
+          key: safeKey("sc", c.hash || ""),
+          checked: c.hash === cur.hash,
+          onTap: ["selectScopeCommit", c.hash || ""],
+        },
+      ));
+      const rowKids: UiNode[] = [
+        ui.menu(curLabel, items, {
+          key: "scope-commit-menu",
+          icon: "git-commit-horizontal",
+          variant: "outline",
+          size: "small",
+          grow: 1,
+          placeholder: t("Commit"),
+        }),
+      ];
+      if (s.branchCommits && s.branchCommits.resolvedBase && !s.branchCommits.onBaseBranch) {
+        rowKids.push(ui.text(t("vs {base}", { base: sanitizeText(s.branchCommits.resolvedBase) }), {
+          key: "scope-commits-base",
+          size: "small",
+          tone: "faint",
+        }));
+      }
+      nodes.push(ui.card([ui.row(rowKids, { key: "scope-commit-row", gap: 6 })], {
+        key: "scope-commit-bar",
+        variant: "section",
+        size: "small",
+        gap: 0,
+      }));
+    }
+  } else if (scope === "branch") {
+    if (s.scoped && s.scoped.diffScope === "branch" && !s.scoped.disabledReason) {
+      const baseName = sanitizeText(s.scoped.resolvedBase || s.base || "");
+      const unpushed = Boolean(s.scoped.onBaseBranch && Number(s.scoped.ahead) > 0);
+      const label = unpushed
+        ? t("Unpushed · vs {base}", { base: sanitizeText(s.scoped.upstream || baseName) })
+        : (baseName ? t("vs {base}", { base: baseName }) : "");
+      if (label) {
+        nodes.push(ui.card([
+          ui.row([
+            ui.icon("git-compare", { key: "br-cmp-ic", size: "small", tone: "muted" }),
+            ui.text(label, { key: "branch-scope-label", size: "small", tone: "muted", grow: 1 }),
+          ], { key: "branch-scope-row", gap: 6 }),
+        ], { key: "branch-scope-bar", variant: "section", size: "small", gap: 0 }));
+      }
+    }
+  }
+
+  if (nodes.length === 0) return null;
+  return stack(ui, nodes, { key: "scope-context" });
+}
+
 export function renderChangesSection(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode {
   const t = ctx.t;
-  const files = (s.status && s.status.files) || [];
-  const listed = s.base ? files : files.filter((f) => f.status !== "conflicted");
-  const picked = s.base ? 0 : pickedCount(listed, s.skip);
+  const files = scopeFiles(s);
+  const readOnly = isReadOnlyScope(s);
+  const listed = readOnly ? files : files.filter((f) => f.status !== "conflicted");
+  const picked = readOnly ? 0 : pickedCount(listed, s.skip);
   const head = [
     ui.text(t("Changes"), { key: "changes-title", size: "small", weight: "semibold", tone: "muted" }),
   ];
   if (listed.length > 0) head.push(ui.text(String(listed.length), { key: "changes-count", size: "small", tone: "muted" }));
   head.push(ui.text("", { key: "changes-spacer", grow: 1 }));
-  if (listed.length > 0 && !s.base) {
+  if (listed.length > 0 && !readOnly) {
     head.push(ui.text(t("{count} selected", { count: picked }), { key: "changes-picked", size: "small", tone: "faint" }));
   }
-  return stack(ui, [
+  const kids: UiNode[] = [
     ui.card([ui.row(head, { key: "changes-head-row", gap: 8 })], { key: "changes-head", variant: "section", size: "small", gap: 0 }),
-    renderChangesBody(s, ui, ctx),
-  ], { key: "changes-section" });
+    renderScopeBar(s, ui, ctx),
+  ];
+  const ctxBar = renderScopeContextBar(s, ui, ctx);
+  if (ctxBar) kids.push(ctxBar);
+  kids.push(renderChangesBody(s, ui, ctx));
+  return stack(ui, kids, { key: "changes-section" });
 }
 
 // renderConflictsSection lists the files a merge, rebase, cherry-pick, or
@@ -304,7 +530,7 @@ export function renderChangesSection(s: PanelState, ui: Ui, ctx: ScopeContext): 
 export function renderConflictsSection(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode | null {
   const t = ctx.t;
   const files = ((s.status && s.status.files) || []).filter((f) => f.status === "conflicted");
-  if (files.length === 0 || s.base) return null;
+  if (files.length === 0 || isReadOnlyScope(s)) return null;
   const shownFiles = files.slice(0, MAX_CONFLICTS_SHOWN);
   const rows = shownFiles.map((f) => {
     const path = String(f.path || "");

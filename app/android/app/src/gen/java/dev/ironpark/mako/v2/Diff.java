@@ -21,6 +21,8 @@ public  final class Diff extends
   private Diff() {
     path_ = "";
     lines_ = emptyProtobufList();
+    diffScope_ = "";
+    checkpoint_ = "";
   }
   public static final int PATH_FIELD_NUMBER = 1;
   private java.lang.String path_;
@@ -213,6 +215,150 @@ public  final class Diff extends
   private void clearTruncated() {
 
     truncated_ = false;
+  }
+
+  public static final int DIFF_SCOPE_FIELD_NUMBER = 5;
+  private java.lang.String diffScope_;
+  /**
+   * <pre>
+   * diff_scope echoes the diff scope that answered GitDiff ("uncommitted",
+   * "latest_turn", "commit", or "branch"), revision 64.
+   * </pre>
+   *
+   * <code>string diff_scope = 5 [json_name = "diffScope"];</code>
+   * @return The diffScope.
+   */
+  @java.lang.Override
+  public java.lang.String getDiffScope() {
+    return diffScope_;
+  }
+  /**
+   * <pre>
+   * diff_scope echoes the diff scope that answered GitDiff ("uncommitted",
+   * "latest_turn", "commit", or "branch"), revision 64.
+   * </pre>
+   *
+   * <code>string diff_scope = 5 [json_name = "diffScope"];</code>
+   * @return The bytes for diffScope.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getDiffScopeBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(diffScope_);
+  }
+  /**
+   * <pre>
+   * diff_scope echoes the diff scope that answered GitDiff ("uncommitted",
+   * "latest_turn", "commit", or "branch"), revision 64.
+   * </pre>
+   *
+   * <code>string diff_scope = 5 [json_name = "diffScope"];</code>
+   * @param value The diffScope to set.
+   */
+  private void setDiffScope(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    diffScope_ = value;
+  }
+  /**
+   * <pre>
+   * diff_scope echoes the diff scope that answered GitDiff ("uncommitted",
+   * "latest_turn", "commit", or "branch"), revision 64.
+   * </pre>
+   *
+   * <code>string diff_scope = 5 [json_name = "diffScope"];</code>
+   */
+  private void clearDiffScope() {
+
+    diffScope_ = getDefaultInstance().getDiffScope();
+  }
+  /**
+   * <pre>
+   * diff_scope echoes the diff scope that answered GitDiff ("uncommitted",
+   * "latest_turn", "commit", or "branch"), revision 64.
+   * </pre>
+   *
+   * <code>string diff_scope = 5 [json_name = "diffScope"];</code>
+   * @param value The bytes for diffScope to set.
+   */
+  private void setDiffScopeBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    diffScope_ = value.toStringUtf8();
+
+  }
+
+  public static final int CHECKPOINT_FIELD_NUMBER = 6;
+  private java.lang.String checkpoint_;
+  /**
+   * <pre>
+   * checkpoint echoes the checkpoint commit SHA resolved for "latest_turn"
+   * diffs (revision 64).
+   * </pre>
+   *
+   * <code>string checkpoint = 6 [json_name = "checkpoint"];</code>
+   * @return The checkpoint.
+   */
+  @java.lang.Override
+  public java.lang.String getCheckpoint() {
+    return checkpoint_;
+  }
+  /**
+   * <pre>
+   * checkpoint echoes the checkpoint commit SHA resolved for "latest_turn"
+   * diffs (revision 64).
+   * </pre>
+   *
+   * <code>string checkpoint = 6 [json_name = "checkpoint"];</code>
+   * @return The bytes for checkpoint.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getCheckpointBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(checkpoint_);
+  }
+  /**
+   * <pre>
+   * checkpoint echoes the checkpoint commit SHA resolved for "latest_turn"
+   * diffs (revision 64).
+   * </pre>
+   *
+   * <code>string checkpoint = 6 [json_name = "checkpoint"];</code>
+   * @param value The checkpoint to set.
+   */
+  private void setCheckpoint(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    checkpoint_ = value;
+  }
+  /**
+   * <pre>
+   * checkpoint echoes the checkpoint commit SHA resolved for "latest_turn"
+   * diffs (revision 64).
+   * </pre>
+   *
+   * <code>string checkpoint = 6 [json_name = "checkpoint"];</code>
+   */
+  private void clearCheckpoint() {
+
+    checkpoint_ = getDefaultInstance().getCheckpoint();
+  }
+  /**
+   * <pre>
+   * checkpoint echoes the checkpoint commit SHA resolved for "latest_turn"
+   * diffs (revision 64).
+   * </pre>
+   *
+   * <code>string checkpoint = 6 [json_name = "checkpoint"];</code>
+   * @param value The bytes for checkpoint to set.
+   */
+  private void setCheckpointBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    checkpoint_ = value.toStringUtf8();
+
   }
 
   public static dev.ironpark.mako.v2.Diff parseFrom(
@@ -523,6 +669,154 @@ public  final class Diff extends
       return this;
     }
 
+    /**
+     * <pre>
+     * diff_scope echoes the diff scope that answered GitDiff ("uncommitted",
+     * "latest_turn", "commit", or "branch"), revision 64.
+     * </pre>
+     *
+     * <code>string diff_scope = 5 [json_name = "diffScope"];</code>
+     * @return The diffScope.
+     */
+    @java.lang.Override
+    public java.lang.String getDiffScope() {
+      return instance.getDiffScope();
+    }
+    /**
+     * <pre>
+     * diff_scope echoes the diff scope that answered GitDiff ("uncommitted",
+     * "latest_turn", "commit", or "branch"), revision 64.
+     * </pre>
+     *
+     * <code>string diff_scope = 5 [json_name = "diffScope"];</code>
+     * @return The bytes for diffScope.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getDiffScopeBytes() {
+      return instance.getDiffScopeBytes();
+    }
+    /**
+     * <pre>
+     * diff_scope echoes the diff scope that answered GitDiff ("uncommitted",
+     * "latest_turn", "commit", or "branch"), revision 64.
+     * </pre>
+     *
+     * <code>string diff_scope = 5 [json_name = "diffScope"];</code>
+     * @param value The diffScope to set.
+     * @return This builder for chaining.
+     */
+    public Builder setDiffScope(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setDiffScope(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * diff_scope echoes the diff scope that answered GitDiff ("uncommitted",
+     * "latest_turn", "commit", or "branch"), revision 64.
+     * </pre>
+     *
+     * <code>string diff_scope = 5 [json_name = "diffScope"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearDiffScope() {
+      copyOnWrite();
+      instance.clearDiffScope();
+      return this;
+    }
+    /**
+     * <pre>
+     * diff_scope echoes the diff scope that answered GitDiff ("uncommitted",
+     * "latest_turn", "commit", or "branch"), revision 64.
+     * </pre>
+     *
+     * <code>string diff_scope = 5 [json_name = "diffScope"];</code>
+     * @param value The bytes for diffScope to set.
+     * @return This builder for chaining.
+     */
+    public Builder setDiffScopeBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setDiffScopeBytes(value);
+      return this;
+    }
+
+    /**
+     * <pre>
+     * checkpoint echoes the checkpoint commit SHA resolved for "latest_turn"
+     * diffs (revision 64).
+     * </pre>
+     *
+     * <code>string checkpoint = 6 [json_name = "checkpoint"];</code>
+     * @return The checkpoint.
+     */
+    @java.lang.Override
+    public java.lang.String getCheckpoint() {
+      return instance.getCheckpoint();
+    }
+    /**
+     * <pre>
+     * checkpoint echoes the checkpoint commit SHA resolved for "latest_turn"
+     * diffs (revision 64).
+     * </pre>
+     *
+     * <code>string checkpoint = 6 [json_name = "checkpoint"];</code>
+     * @return The bytes for checkpoint.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getCheckpointBytes() {
+      return instance.getCheckpointBytes();
+    }
+    /**
+     * <pre>
+     * checkpoint echoes the checkpoint commit SHA resolved for "latest_turn"
+     * diffs (revision 64).
+     * </pre>
+     *
+     * <code>string checkpoint = 6 [json_name = "checkpoint"];</code>
+     * @param value The checkpoint to set.
+     * @return This builder for chaining.
+     */
+    public Builder setCheckpoint(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setCheckpoint(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * checkpoint echoes the checkpoint commit SHA resolved for "latest_turn"
+     * diffs (revision 64).
+     * </pre>
+     *
+     * <code>string checkpoint = 6 [json_name = "checkpoint"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearCheckpoint() {
+      copyOnWrite();
+      instance.clearCheckpoint();
+      return this;
+    }
+    /**
+     * <pre>
+     * checkpoint echoes the checkpoint commit SHA resolved for "latest_turn"
+     * diffs (revision 64).
+     * </pre>
+     *
+     * <code>string checkpoint = 6 [json_name = "checkpoint"];</code>
+     * @param value The bytes for checkpoint to set.
+     * @return This builder for chaining.
+     */
+    public Builder setCheckpointBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setCheckpointBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Diff)
   }
   @java.lang.Override
@@ -544,10 +838,12 @@ public  final class Diff extends
             "lines_",
             dev.ironpark.mako.v2.DiffLine.class,
             "truncated_",
+            "diffScope_",
+            "checkpoint_",
           };
           java.lang.String info =
-              "\u0000\u0004\u0000\u0000\u0001\u0004\u0004\u0000\u0001\u0000\u0001\u0208\u0002\u0007" +
-              "\u0003\u001b\u0004\u0007";
+              "\u0000\u0006\u0000\u0000\u0001\u0006\u0006\u0000\u0001\u0000\u0001\u0208\u0002\u0007" +
+              "\u0003\u001b\u0004\u0007\u0005\u0208\u0006\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

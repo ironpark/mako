@@ -59,4 +59,26 @@ public interface GitLogOrBuilder extends
    */
   com.google.protobuf.ByteString
       getKnownBytes();
+
+  /**
+   * <pre>
+   * base restricts commits to --first-parent &lt;merge-base&gt;..HEAD ("auto"
+   * resolves the branch's base automatically), revision 64.
+   * </pre>
+   *
+   * <code>string base = 5 [json_name = "base"];</code>
+   * @return The base.
+   */
+  java.lang.String getBase();
+  /**
+   * <pre>
+   * base restricts commits to --first-parent &lt;merge-base&gt;..HEAD ("auto"
+   * resolves the branch's base automatically), revision 64.
+   * </pre>
+   *
+   * <code>string base = 5 [json_name = "base"];</code>
+   * @return The bytes for base.
+   */
+  com.google.protobuf.ByteString
+      getBaseBytes();
 }
