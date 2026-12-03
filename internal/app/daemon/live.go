@@ -909,7 +909,7 @@ func (d *Daemon) handleWatchChat(ctx context.Context, stream *transport.Stream, 
 		return d.relayToPeer(ctx, protocol.TypeWatchChat, req, stream)
 	}
 	id, subagent := req.GetSessionId(), req.GetAgent()
-	s, ok := d.sessions.get(id)
+	s, ok := d.scopedSession(req.GetNodeId(), id)
 	if !ok {
 		return fmt.Errorf("unknown session %s", id)
 	}

@@ -11,6 +11,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -55,6 +56,47 @@ func (d *Daemon) ownsLocalSSHSession(nodeID, id string) bool {
 		return true
 	}
 	return false
+}
+
+// sessionMatchesTarget reports whether a local session belonging to
+// sessionNodeID is in scope for a request addressed to targetNodeID.
+// Empty targetNodeID preserves the legacy local default; explicit non-local
+// targets must match sessionNodeID exactly so a direct-SSH request cannot
+// address another SSH host's or the local machine's session by bare ID.
+func (d *Daemon) sessionMatchesTarget(targetNodeID, sessionNodeID string) bool {
+	if targetNodeID == "" {
+		return true
+	}
+	if d.local(targetNodeID) {
+		return !config.IsSSHNodeID(sessionNodeID)
+	}
+	return sessionNodeID == targetNodeID
+}
+
+// scopedSession looks up a live session by id and verifies it matches
+// targetNodeID.
+func (d *Daemon) scopedSession(targetNodeID, id string) (*session.Session, bool) {
+	s, ok := d.sessions.get(id)
+	if !ok {
+		return nil, false
+	}
+	if !d.sessionMatchesTarget(targetNodeID, s.Info().GetNodeId()) {
+		return nil, false
+	}
+	return s, true
+}
+
+// scopedSavedSession looks up a saved session by id and verifies it matches
+// targetNodeID.
+func (d *Daemon) scopedSavedSession(targetNodeID, id string) (savedSession, bool) {
+	saved, ok := d.savedSession(id)
+	if !ok || saved.Info == nil {
+		return savedSession{}, false
+	}
+	if !d.sessionMatchesTarget(targetNodeID, saved.Info.GetNodeId()) {
+		return savedSession{}, false
+	}
+	return saved, true
 }
 
 // onDirectSSH runs work with the connection of nodeID, a host reached over
@@ -115,7 +157,7 @@ func serveWithDirectCtx[Req routed, Reply proto.Message](d *Daemon, ctx context.
 	defer stop()
 
 	var reply Reply
-	if d.local(req.GetNodeId()) || d.isDirectSSH(req.GetNodeId()) {
+	if d.local(req.GetNodeId()) || d.isDirectSSH(req.GetNodeId()) || d.ownsLocalSSHSession(req.GetNodeId(), localSessionID(req)) {
 		reply, err = work(reqCtx, req)
 	} else {
 		reply, err = forward[Reply](reqCtx, d, env.Type(), req)

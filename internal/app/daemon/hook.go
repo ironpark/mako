@@ -22,6 +22,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/policy"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
+	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -82,6 +83,20 @@ func HookMain() bool {
 	if len(os.Args) > 1 && os.Args[1] == agySidecarArg {
 		if err := runAgySidecar(os.Args[2:], os.Stderr); err != nil {
 			fmt.Fprintln(os.Stderr, "mako agy-sidecar:", err)
+			os.Exit(1)
+		}
+		return true
+	}
+	if len(os.Args) > 1 && os.Args[1] == protocol.ArgSSHBridgeCheck {
+		return true
+	}
+	if len(os.Args) > 1 && os.Args[1] == protocol.ArgSSHBridge {
+		if len(os.Args) < 3 {
+			fmt.Fprintln(os.Stderr, "mako ssh-bridge: missing socket path")
+			os.Exit(1)
+		}
+		if err := sshremote.ServeSocketMux(os.Stdin, os.Stdout, os.Args[2]); err != nil {
+			fmt.Fprintln(os.Stderr, "mako ssh-bridge:", err)
 			os.Exit(1)
 		}
 		return true

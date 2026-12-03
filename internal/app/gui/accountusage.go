@@ -168,9 +168,10 @@ func (m *model) refreshSessionUsages() {
 	if ggui.Peek(st.Sessions).running() {
 		return
 	}
+	nodes := ggui.Peek(m.Nodes)
 	var ids []string
 	for _, s := range ggui.Peek(m.Sessions) {
-		if hasCap(s, protocol.CapChat) {
+		if sessionChatCapable(nodes, s) {
 			ids = append(ids, s.GetId())
 		}
 	}

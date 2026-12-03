@@ -16,6 +16,8 @@ const (
 	ArgHook               = "hook"
 	ArgClip               = "clip"
 	ArgStatusLine         = "statusline"
+	ArgSSHBridge          = "ssh-bridge"
+	ArgSSHBridgeCheck     = "--ssh-bridge-check"
 )
 
 var helperArgs = []string{
@@ -30,6 +32,8 @@ var helperArgs = []string{
 	ArgHook,
 	ArgClip,
 	ArgStatusLine,
+	ArgSSHBridge,
+	ArgSSHBridgeCheck,
 }
 
 // HelperArgs returns the first-argument subcommands that HookMain handles when

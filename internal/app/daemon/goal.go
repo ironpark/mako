@@ -11,6 +11,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
@@ -46,15 +47,21 @@ func (g *goalActionGuard) acquire(sessionID string) (func(), bool) {
 
 // handleGoalAction sets, edits, or clears a session's tracked long-running goal.
 func (d *Daemon) handleGoalAction(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
-	return serve(d, ctx, stream, env, protocol.TypeSessionInfo, func(r *protocol.GoalAction) (*protocol.SessionInfo, error) {
+	return serveWithDirect(d, ctx, stream, env, protocol.TypeSessionInfo, func(r *protocol.GoalAction) (*protocol.SessionInfo, error) {
 		return d.goalAction(ctx, r)
 	})
 }
 
 func (d *Daemon) goalAction(ctx context.Context, req *protocol.GoalAction) (*protocol.SessionInfo, error) {
-	s, ok := d.sessions.get(req.GetSessionId())
+	s, ok := d.scopedSession(req.GetNodeId(), req.GetSessionId())
 	if !ok {
 		return nil, fmt.Errorf("unknown session %q", req.GetSessionId())
+	}
+	if config.IsSSHNodeID(s.Info().GetNodeId()) {
+		return nil, &protocol.CodedError{
+			Code:    protocol.CodeUnsupported,
+			Message: "goal actions require a remote makod daemon on SSH hosts",
+		}
 	}
 
 	action := strings.ToLower(strings.TrimSpace(req.GetAction()))

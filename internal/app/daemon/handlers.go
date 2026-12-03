@@ -98,7 +98,7 @@ func (d *Daemon) handleAnswerApproval(ctx context.Context, stream *transport.Str
 		markExternalAnswer(ctx, req)
 	}
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeSessionInfo, func(r *protocol.AnswerApproval) (*protocol.SessionInfo, error) {
-		s, ok := d.sessions.get(r.GetSessionId())
+		s, ok := d.scopedSession(r.GetNodeId(), r.GetSessionId())
 		if !ok {
 			return nil, fmt.Errorf("unknown session %q", r.GetSessionId())
 		}
@@ -572,7 +572,7 @@ func (d *Daemon) handleResumeSession(ctx context.Context, stream *transport.Stre
 // its driver finds them on this node and its log names them.
 func (d *Daemon) handleListCommands(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeCommands, func(r *protocol.ListCommands) (*protocol.Commands, error) {
-		s, ok := d.sessions.get(r.GetSessionId())
+		s, ok := d.scopedSession(r.GetNodeId(), r.GetSessionId())
 		if !ok {
 			return nil, fmt.Errorf("unknown session %s", r.GetSessionId())
 		}

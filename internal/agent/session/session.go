@@ -374,11 +374,15 @@ func (s *Session) Info() *protocol.SessionInfo {
 	if s.headless {
 		idle = s.state == protocol.StateRunning && (status == protocol.AgentIdle || status == protocol.AgentDone)
 	}
+	caps := s.spec.Caps | registry.Caps(s.spec.Agent)
+	if s.spec.Remote {
+		caps = (caps &^ (protocol.CapChat | protocol.CapHooks | protocol.CapSubAgents)) | protocol.CapDirectSSH
+	}
 	return &protocol.SessionInfo{
 		Id:             s.spec.ID,
 		NodeId:         s.spec.NodeID,
 		Agent:          s.spec.Agent,
-		Caps:           s.spec.Caps | registry.Caps(s.spec.Agent),
+		Caps:           caps,
 		Profile:        s.spec.Profile,
 		Name:           s.name,
 		AutoTitle:      s.autoTitle,

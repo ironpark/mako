@@ -1233,7 +1233,7 @@ func (d *Daemon) handleSubscribeSession(ctx context.Context, stream *transport.S
 	if err := checkClient(req.GetClientId()); err != nil {
 		return err
 	}
-	s, ok := d.sessions.get(req.GetSessionId())
+	s, ok := d.scopedSession(req.GetNodeId(), req.GetSessionId())
 	if !ok {
 		return fmt.Errorf("unknown session %s", req.GetSessionId())
 	}

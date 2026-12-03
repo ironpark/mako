@@ -47,9 +47,9 @@ func (d *Daemon) handleReadChat(ctx context.Context, stream *transport.Stream, e
 }
 
 func (d *Daemon) readChatLocal(ctx context.Context, r *protocol.ReadChat) (*protocol.Chat, error) {
-	s, ok := d.sessions.get(r.GetSessionId())
+	s, ok := d.scopedSession(r.GetNodeId(), r.GetSessionId())
 	if !ok {
-		saved, hasSaved := d.savedSession(r.GetSessionId())
+		saved, hasSaved := d.scopedSavedSession(r.GetNodeId(), r.GetSessionId())
 		if !hasSaved || saved.Info == nil {
 			return nil, fmt.Errorf("unknown session %s", r.GetSessionId())
 		}

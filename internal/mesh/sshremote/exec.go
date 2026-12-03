@@ -52,13 +52,17 @@ func StreamSSH(ctx context.Context, h config.SSHHost, controlPath, script string
 	defer cmdCancel()
 
 	cmd := exec.CommandContext(cmdCtx, SSHBinary, args...)
+	if err := safeexec.Preflight(cmd); err != nil {
+		return fmt.Errorf("%s", CleanSSHError("", err))
+	}
+	safeexec.HideConsole(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
 	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	if err := safeexec.Start(cmd); err != nil {
+	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("%s", CleanSSHError(stderr.String(), err))
 	}
 	stopEarly, consumeErr := consume(stdout)
