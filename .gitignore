@@ -6,3 +6,7 @@
 # make app / release/repro-build.sh temporary ggui configs
 /.ggui-app.toml
 /.ggui-release.*
+
+# Local Go workspace
+/go.work
+/go.work.sum
