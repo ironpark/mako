@@ -58,6 +58,10 @@ type browserNote struct{ Text, Reveal string }
 // sel chosen when it is not "". A path that starts with ~ is the node's
 // home.
 func (m *model) openBrowser(node, path, sel string) {
+	if m.openBrowserHook != nil {
+		m.openBrowserHook(node, path, sel)
+		return
+	}
 	if m.window == nil {
 		return // a probe has no windows to open
 	}

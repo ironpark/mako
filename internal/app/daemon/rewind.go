@@ -226,9 +226,10 @@ func (d *Daemon) rewindCodexSession(
 	}
 
 	launch, err := agentspec.ResolveWith(nextReq.GetAgent(), nextReq.GetProfile(), nextReq.GetArgs(), nextReq.GetEnv(), agentspec.ResolveOptions{
-		Model:  nextReq.GetModel(),
-		Effort: nextReq.GetEffort(),
-		Yolo:   nextReq.Yolo,
+		Model:   nextReq.GetModel(),
+		Effort:  nextReq.GetEffort(),
+		Yolo:    nextReq.Yolo,
+		WorkDir: info.GetProject(),
 	}, d.agents())
 	if err != nil {
 		return "", "", false, fmt.Errorf("codex rewind: resolve launch: %w", err)

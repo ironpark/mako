@@ -1003,7 +1003,7 @@ func chatTurn(m *model, id string, info *protocol.SessionInfo, msg *protocol.Cha
 		}
 		return turn
 	}
-	host := pageHost{m: m, id: id, doc: docInfo{Node: info.GetNodeId(), Path: joinPath(info.GetProject(), "conversation.md")}}
+	host := sessionPageHostFor(m, id, info, "conversation.md")
 	return &withCopy{content: mdview.Column(host, msg.GetText()), button: copyButton(m, msg.GetText())}
 }
 
@@ -1120,7 +1120,7 @@ func toolRow(m *model, id string, state *chatState, msg *protocol.ChatMessage, a
 	if agent != nil {
 		rows = append(rows, widget.Padding(agentLink(m, id, agent, agentProgress(agent)), 0, 6, 2, 28))
 	}
-	rows = append(rows, reveal(open, func() ggui.Widget { return toolBody(m, msg) }))
+	rows = append(rows, reveal(open, func() ggui.Widget { return toolBodyFor(m, id, msg) }))
 	return widget.Column(rows...).Gap(2).Stretch()
 }
 

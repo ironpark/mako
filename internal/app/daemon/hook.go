@@ -22,6 +22,8 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/policy"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
+	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -466,8 +468,19 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 	}
 	name := s.Agent()
 	if msg.Kind == statusArg {
+		if filter, ok := agentreg.As[agent.StatusLineSubAgentFilter](name); ok && filter.IsSubAgentStatus(msg.Input) {
+			return
+		}
+		var statusEv agent.Event
+		var hasStatusEv bool
+		if events, ok := agentreg.As[agent.StatusLineEvents](name); ok {
+			statusEv, hasStatusEv = events.StatusHookEvent(msg.Input)
+		}
+		var u *protocol.Usage
+		var hasUsage bool
 		if line, ok := agentreg.As[agent.StatusLine](name); ok {
-			u := line.Status(msg.Input)
+			u = line.Status(msg.Input)
+			hasUsage = true
 			// Some agents' statusLine reports cycle_mode ("auto", "accept-edits", "plan")
 			// even when a YOLO CLI flag is active for the session.
 			// Surface "bypassPermissions" unless the session is explicitly in plan mode.
@@ -480,35 +493,83 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 					u.PermissionMode = "bypassPermissions"
 				}
 			}
-			s.Report(u)
 		}
-		if events, ok := agentreg.As[agent.StatusLineEvents](name); ok {
-			if ev, ok := events.StatusHookEvent(msg.Input); ok {
-				if isSubAgentEvent(name, s.Info().GetConversationId(), s.TranscriptPath(), ev) {
+		var validPath string
+		if hasStatusEv && statusEv.SessionID != "" {
+			var valid bool
+			validPath, valid = d.validatedConvLog(s, statusEv.SessionID, statusEv.Transcript)
+			if !valid {
+				d.log.Warn("statusline: conversation report dropped", "session", msg.Session,
+					"err", fmt.Sprintf("%s is not where %s keeps conversation %q", statusEv.Transcript, name, statusEv.SessionID))
+				return
+			}
+			statusEv.Transcript = validPath
+		}
+
+		var pendingToCheckpoint *pendingSwitch
+		d.conversations.binding.Lock()
+		statusID, statusSeq, convSeq, tracked := d.conversations.statusWatermark(s)
+		if tracked && msg.Seq > 0 && msg.Seq <= statusSeq {
+			d.conversations.binding.Unlock()
+			return
+		}
+		if hasStatusEv && statusEv.SessionID != "" {
+			curID := s.Info().GetConversationId()
+			if tracked && statusEv.SessionID != curID && msg.Seq > 0 && msg.Seq <= convSeq {
+				d.conversations.binding.Unlock()
+				return
+			}
+			if _, hasSubFilter := agentreg.As[agent.SubAgentHooks](name); hasSubFilter {
+				switch d.classifyConversation(s, statusEv.SessionID, validPath) {
+				case agent.ConversationSubAgent:
+					d.conversations.binding.Unlock()
+					return
+				case agent.ConversationUnknown:
+					d.conversations.deferCandidate(s, msg.Seq, statusEv.SessionID, validPath, statusEv, true, u)
+					d.conversations.binding.Unlock()
 					return
 				}
-				if ev.SessionID != "" && ev.SessionID != s.Info().GetConversationId() {
-					if err := d.reportConversation(s, msg.Seq, ev); err != nil {
+			}
+			pendingToCheckpoint = d.conversations.peekPending(s, statusEv.SessionID)
+			if statusEv.SessionID != curID || s.TranscriptPath() == "" {
+				candInfo := s.Info()
+				candInfo.ConversationId = statusEv.SessionID
+				written := transcript.Verify(candInfo, validPath) == nil
+				if bind, ok := d.conversations.report(s, msg.Seq, validPath, written); ok {
+					if err := d.bindConversation(s, statusEv.SessionID, bind); err != nil {
 						d.log.Warn("statusline: conversation report dropped", "session", msg.Session, "err", err)
-					}
-				}
-				switch ev.Kind {
-				case agent.Waiting:
-					s.ReportToolStatus(protocol.AgentWaiting, msg.Seq)
-				case agent.Prompted:
-					// Periodic statusLine heartbeats while a tool runs must not
-					// clear an active in-app approval (e.g. save_template, layout).
-					s.ReportToolStatus(protocol.AgentWorking, msg.Seq)
-				case agent.Idle:
-					d.turns.end(s.ID(), msg.Seq)
-					// Clear waiting state once a terminal confirmation finishes,
-					// without clobbering an active in-app approval or AgentDone.
-					if s.Info().GetStatus() == protocol.AgentWaiting {
-						s.ReportToolStatus(protocol.AgentIdle, msg.Seq)
+						d.conversations.binding.Unlock()
+						return
 					}
 				}
 			}
+			if pendingToCheckpoint != nil {
+				d.conversations.deletePending(s, statusEv.SessionID, pendingToCheckpoint.seq)
+			}
+			d.conversations.commitStatusPin(s, statusEv.SessionID, msg.Seq)
+			if hasUsage {
+				s.Report(u)
+			}
+			if pendingToCheckpoint != nil {
+				d.applyPendingLifecycleLocked(s, curID, pendingToCheckpoint)
+			}
+			d.applyStatusEventLocked(s, statusEv.Kind, msg.Seq)
+			d.conversations.binding.Unlock()
+			if pendingToCheckpoint != nil && pendingToCheckpoint.promptedSeq > 0 && !(statusEv.Kind == agent.Idle && msg.Seq > pendingToCheckpoint.promptedSeq) {
+				d.checkpointTurn(ctx, s, pendingToCheckpoint.promptedSeq, pendingToCheckpoint.promptedEv)
+			}
+			return
 		}
+		if tracked {
+			d.conversations.commitStatusPin(s, statusID, msg.Seq)
+		}
+		if hasUsage {
+			s.Report(u)
+		}
+		if hasStatusEv {
+			d.applyStatusEventLocked(s, statusEv.Kind, msg.Seq)
+		}
+		d.conversations.binding.Unlock()
 		return
 	}
 	hooks, ok := agentreg.As[agent.Hooks](name)
@@ -519,10 +580,55 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 	if !ok {
 		return
 	}
-	if parentID := s.Info().GetConversationId(); isSubAgentEvent(name, parentID, s.TranscriptPath(), ev) {
-		if ev.Kind == agent.Started || ev.Kind == agent.Stopped {
-			s.ReportSubagent(parentID, ev.SessionID, ev.Kind == agent.Started, msg.Seq)
+	if _, hasSubFilter := agentreg.As[agent.SubAgentHooks](name); hasSubFilter && ev.SessionID != "" {
+		validPath, validLog := d.validatedConvLog(s, ev.SessionID, ev.Transcript)
+		if ev.Transcript != "" && !validLog {
+			d.log.Warn("hooks: report dropped", "session", msg.Session,
+				"err", fmt.Sprintf("%s is not where %s keeps conversation %q", ev.Transcript, name, ev.SessionID))
+			return
 		}
+		if validLog {
+			ev.Transcript = validPath
+		}
+		var confirmedPending *pendingSwitch
+		d.conversations.binding.Lock()
+		role := d.classifyConversation(s, ev.SessionID, validPath)
+		if role == agent.ConversationSubAgent {
+			curParent := s.Info().GetConversationId()
+			d.conversations.binding.Unlock()
+			if ev.Kind == agent.Started || ev.Kind == agent.Stopped {
+				s.ReportSubagent(curParent, ev.SessionID, ev.Kind == agent.Started, msg.Seq)
+			}
+			return
+		}
+		statusID, statusSeq := d.conversations.statusPin(s)
+		pinnedElsewhere := statusID != "" && ev.SessionID != statusID
+		if role == agent.ConversationUnknown || pinnedElsewhere {
+			if validLog && (ev.Kind == agent.Started || ev.Kind == agent.Prompted) {
+				if !pinnedElsewhere || msg.Seq > statusSeq {
+					d.conversations.deferCandidate(s, msg.Seq, ev.SessionID, validPath, ev, false, nil)
+				}
+			}
+			d.conversations.binding.Unlock()
+			return
+		}
+		if p := d.conversations.takePending(s, ev.SessionID); p != nil {
+			prevConvID := s.Info().GetConversationId()
+			if prevConvID != ev.SessionID || s.TranscriptPath() == "" {
+				if bind, ok := d.conversations.report(s, p.seq, p.path, true); ok {
+					if err := d.bindConversation(s, ev.SessionID, bind); err != nil {
+						d.log.Warn("save conversation", "session", s.ID(), "err", err)
+					}
+				}
+			}
+			d.applyPendingLifecycleLocked(s, prevConvID, p)
+			confirmedPending = p
+		}
+		d.conversations.binding.Unlock()
+		if confirmedPending != nil && confirmedPending.promptedSeq > 0 && !(ev.Kind == agent.Stopped || ev.Kind == agent.Ended || ev.Kind == agent.Idle) {
+			d.checkpointTurn(ctx, s, confirmedPending.promptedSeq, confirmedPending.promptedEv)
+		}
+	} else if statusID, _ := d.conversations.statusPin(s); statusID != "" && ev.SessionID != "" && ev.SessionID != statusID {
 		return
 	}
 	switch ev.Kind {
@@ -662,12 +768,85 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 	}
 }
 
-// isSubAgentEvent reports whether ev came from a subagent/worker of the
-// session's currently bound parent conversation rather than the parent itself.
-func isSubAgentEvent(agentName, parentID, parentLog string, ev agent.Event) bool {
-	if parentID == "" || ev.SessionID == "" || ev.SessionID == parentID {
-		return false
+func (d *Daemon) applyStatusEventLocked(s *session.Session, kind agent.EventKind, seq int64) {
+	switch kind {
+	case agent.Waiting:
+		s.ReportToolStatus(protocol.AgentWaiting, seq)
+	case agent.Prompted:
+		// Periodic statusLine heartbeats while a tool runs must not
+		// clear an active in-app approval (e.g. save_template, layout).
+		s.ReportToolStatus(protocol.AgentWorking, seq)
+	case agent.Idle:
+		d.turns.end(s.ID(), seq)
+		// Clear waiting state once a terminal confirmation finishes,
+		// without clobbering an active in-app approval or AgentDone.
+		if s.Info().GetStatus() == protocol.AgentWaiting {
+			s.ReportToolStatus(protocol.AgentIdle, seq)
+		}
 	}
-	filter, ok := agentreg.As[agent.SubAgentHooks](agentName)
-	return ok && filter.IsSubAgent(parentID, parentLog, ev.SessionID, ev.Transcript)
+}
+
+func (d *Daemon) applyPendingLifecycleLocked(s *session.Session, prevConvID string, p *pendingSwitch) {
+	if p == nil {
+		return
+	}
+	if p.startedSeq > 0 {
+		d.turns.end(s.ID(), p.startedSeq)
+		if s.ReportConversationStart(p.startedSeq) {
+			s.ClearAuthError(p.startedSeq)
+		}
+	} else if p.promptedSeq > 0 && prevConvID != "" && prevConvID != p.id {
+		d.turns.end(s.ID(), p.promptedSeq-1)
+	}
+	if p.promptedSeq > 0 {
+		if s.ReportStatus(protocol.AgentWorking, p.promptedSeq) {
+			d.live.clearSuggestion(s.ID())
+		}
+	}
+	if p.fromStatus && p.statusSeq > 0 {
+		d.applyStatusEventLocked(s, p.statusKind, p.statusSeq)
+	}
+}
+
+// validatedConvLog resolves and validates the canonical conversation log path
+// for id under s's transcript environment before any disk read.
+func (d *Daemon) validatedConvLog(s *session.Session, id, rawPath string) (string, bool) {
+	if id == "" || !agent.ValidID.MatchString(id) {
+		return "", false
+	}
+	name := s.Info().GetAgent()
+	env := s.TranscriptEnv()
+	path := rawPath
+	if path == "" {
+		path = transcript.ExpectedLogPath(name, env, id)
+	}
+	if path == "" || !transcript.LogOf(name, env, id, path) {
+		return "", false
+	}
+	return path, true
+}
+
+// classifyConversation classifies convID (at validated path convLog) against
+// s's currently bound parent conversation.
+func (d *Daemon) classifyConversation(s *session.Session, convID, convLog string) agent.ConversationRole {
+	if convID == "" {
+		return agent.ConversationUnknown
+	}
+	info := s.Info()
+	filter, ok := agentreg.As[agent.SubAgentHooks](info.GetAgent())
+	if !ok {
+		return agent.ConversationForeground
+	}
+	parentID := info.GetConversationId()
+	if parentID != "" && convID == parentID {
+		return agent.ConversationForeground
+	}
+	parentLog := s.TranscriptPath()
+	if parentLog == "" {
+		_, parentLog = d.conversations.claim(s)
+	}
+	if parentLog == "" && parentID != "" {
+		parentLog = transcript.ExpectedLogPath(info.GetAgent(), s.TranscriptEnv(), parentID)
+	}
+	return filter.ClassifyConversation(parentID, parentLog, convID, convLog)
 }

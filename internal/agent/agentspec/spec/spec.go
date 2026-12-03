@@ -118,10 +118,55 @@ func InheritedSandbox(parent, own string) string {
 
 // ClaudeSettings holds Claude Code-specific settings for an agent or profile.
 type ClaudeSettings struct {
-	// CommitSignature allows Claude Code to append its commit attribution
-	// signature (e.g. Co-Authored-By). False (the default) disables commit
-	// attribution via Claude Code's --settings flag.
+	// CommitSignature allows Claude Code to append its commit and PR
+	// attribution signatures (e.g. Co-Authored-By and Generated with Claude
+	// Code). False (the default) disables both via Claude Code's --settings
+	// flag.
 	CommitSignature bool `json:"commit_signature,omitempty"`
+	// AgentsMDFallback enables Claude Code's AGENTS.md project-instruction
+	// fallback when no CLAUDE.md is present (default true when nil).
+	AgentsMDFallback *bool `json:"agents_md_fallback,omitempty"`
+	// AutoMemory enables Claude Code's automatic memory feature (default true
+	// when nil). False disables it via autoMemoryEnabled=false in --settings.
+	AutoMemory *bool `json:"auto_memory,omitempty"`
+}
+
+// AgentsMDFallbackEnabled reports whether Claude Code's AGENTS.md fallback is
+// enabled (default true).
+func (c ClaudeSettings) AgentsMDFallbackEnabled() bool {
+	return c.AgentsMDFallback == nil || *c.AgentsMDFallback
+}
+
+// AutoMemoryEnabled reports whether Claude Code's automatic memory is enabled
+// (default true).
+func (c ClaudeSettings) AutoMemoryEnabled() bool {
+	return c.AutoMemory == nil || *c.AutoMemory
+}
+
+// IsZero reports whether c has no explicit fields set. This is used by
+// encoding/json omitzero so an explicit true override on a profile is not
+// dropped when marshaling.
+func (c ClaudeSettings) IsZero() bool {
+	return !c.CommitSignature && c.AgentsMDFallback == nil && c.AutoMemory == nil
+}
+
+// IsDefault reports whether c matches an agent's built-in defaults
+// (CommitSignature off, AgentsMDFallback on, AutoMemory on).
+func (c ClaudeSettings) IsDefault() bool {
+	return !c.CommitSignature && c.AgentsMDFallbackEnabled() && c.AutoMemoryEnabled()
+}
+
+// Clone returns a copy of c with independent pointer fields.
+func (c ClaudeSettings) Clone() ClaudeSettings {
+	if c.AgentsMDFallback != nil {
+		v := *c.AgentsMDFallback
+		c.AgentsMDFallback = &v
+	}
+	if c.AutoMemory != nil {
+		v := *c.AutoMemory
+		c.AutoMemory = &v
+	}
+	return c
 }
 
 // Agent is how a node launches one agent: its command, the flags and
@@ -339,6 +384,24 @@ func sandboxMode(mode string) (string, error) {
 // p.Args, else a's.
 func (p Profile) EffectiveYolo(name string, a Agent) bool {
 	return p.EffectivePermission(name, a) == PermissionYOLO
+}
+
+// EffectiveAgentsMDFallback reports whether profile p enables Claude Code's
+// AGENTS.md fallback: p's own setting when set, else a's.
+func (p Profile) EffectiveAgentsMDFallback(a Agent) bool {
+	if p.Claude.AgentsMDFallback != nil {
+		return *p.Claude.AgentsMDFallback
+	}
+	return a.Claude.AgentsMDFallbackEnabled()
+}
+
+// EffectiveAutoMemory reports whether profile p enables Claude Code's
+// automatic memory feature: p's own setting when set, else a's.
+func (p Profile) EffectiveAutoMemory(a Agent) bool {
+	if p.Claude.AutoMemory != nil {
+		return *p.Claude.AutoMemory
+	}
+	return a.Claude.AutoMemoryEnabled()
 }
 
 // UnmarshalJSON also reads an agent written as its command alone, as

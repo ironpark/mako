@@ -142,12 +142,14 @@ func (l Launch) IsACP() bool {
 }
 
 // ResolveOptions overrides a profile's or agent's model, effort, fast mode,
-// and YOLO settings for a single launch.
+// and YOLO settings for a single launch, and optionally supplies WorkDir so
+// drivers can resolve project-relative settings files.
 type ResolveOptions struct {
-	Model  string
-	Effort string
-	Fast   *bool
-	Yolo   *bool
+	Model   string
+	Effort  string
+	Fast    *bool
+	Yolo    *bool
+	WorkDir string
 }
 
 // Resolve turns an agent name, a profile of it ("" for none) and extra
@@ -222,7 +224,10 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 	var yoloDriver agent.YoloFlag
 	var permDriver agent.PermissionFlag
 	var commitSigDriver agent.CommitSignatureFlag
+	var agentsMDDriver agent.AgentsMDFallbackFlag
+	var autoMemoryDriver agent.AutoMemoryFlag
 	var fastDriver agent.FastFlag
+	var settingsExtractor agent.SettingsArgsExtractor
 	if !isACP {
 		if e, ok := registry.Native(name, path); ok {
 			if norm, ok := e.Driver.(agent.ModelEffortNormalizer); ok {
@@ -237,8 +242,17 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 			if csf, ok := e.Driver.(agent.CommitSignatureFlag); ok {
 				commitSigDriver = csf
 			}
+			if amf, ok := e.Driver.(agent.AgentsMDFallbackFlag); ok {
+				agentsMDDriver = amf
+			}
+			if amem, ok := e.Driver.(agent.AutoMemoryFlag); ok {
+				autoMemoryDriver = amem
+			}
 			if ff, ok := e.Driver.(agent.FastFlag); ok {
 				fastDriver = ff
+			}
+			if se, ok := e.Driver.(agent.SettingsArgsExtractor); ok {
+				settingsExtractor = se
 			}
 		}
 	}
@@ -282,8 +296,7 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 	}
 
 	launch := Launch{ContextServers: p.ContextServers,
-		Command:    command,
-		Env:        merged,
+		Launch:     agent.Launch{Command: command, Env: merged, Dir: opts.WorkDir},
 		Sandbox:    effectiveSandbox,
 		Protocol:   strings.ToLower(strings.TrimSpace(a.Protocol)),
 		ACP:        a.ACP.Clone(),
@@ -298,12 +311,32 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 	} else if effectivePerm != "" && permDriver != nil {
 		permDriver.WithPermission(&launch.Launch, effectivePerm)
 	}
+	reqArgs := args
+	if settingsExtractor != nil && len(args) > 0 {
+		var reqSettings []string
+		reqSettings, reqArgs = settingsExtractor.ExtractSettingsArgs(args)
+		launch.Command = append(launch.Command, reqSettings...)
+	}
 	if commitSigDriver != nil {
 		commitSig := a.Claude.CommitSignature
 		if profile != "" {
 			commitSig = p.Claude.CommitSignature
 		}
 		commitSigDriver.WithCommitSignature(&launch.Launch, commitSig)
+	}
+	if agentsMDDriver != nil {
+		agentsMD := a.Claude.AgentsMDFallbackEnabled()
+		if profile != "" {
+			agentsMD = p.EffectiveAgentsMDFallback(a)
+		}
+		agentsMDDriver.WithAgentsMDFallback(&launch.Launch, agentsMD)
+	}
+	if autoMemoryDriver != nil {
+		autoMemory := a.Claude.AutoMemoryEnabled()
+		if profile != "" {
+			autoMemory = p.EffectiveAutoMemory(a)
+		}
+		autoMemoryDriver.WithAutoMemory(&launch.Launch, autoMemory)
 	}
 	if fastDriver != nil {
 		effectiveFast := a.Fast
@@ -317,7 +350,7 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 			fastDriver.WithFast(&launch.Launch, *effectiveFast)
 		}
 	}
-	launch.Command = append(launch.Command, args...)
+	launch.Command = append(launch.Command, reqArgs...)
 	return launch, nil
 }
 

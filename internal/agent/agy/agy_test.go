@@ -836,6 +836,153 @@ func TestIsSubAgentAndSubAgentHookFiltering(t *testing.T) {
 	if ev, ok := a.Event([]byte(`{"hook_event_name":"SubagentStart","conversationId":"sub","parentConversationId":"parent","agentId":"w1"}`)); !ok || ev.Kind != agent.ChildStarted || ev.SessionID != "parent" || ev.AgentID != "w1" {
 		t.Fatalf("SubagentStart = %+v %v", ev, ok)
 	}
+
+	// Grandchild (nested subagent), system-sender swarm worker, and >8KB
+	// SYSTEM_MESSAGE first line must all be detected as subagents.
+	grandchildID := "22222222-2222-4222-8222-222222222222"
+	systemWorkerID := "33333333-3333-4333-8333-333333333333"
+	hugePromptID := "44444444-4444-4444-8444-444444444444"
+	grandchildSubDir := filepath.Join(root, "brain", workerMetaID, ".system_generated", "subagents")
+	if err := os.MkdirAll(grandchildSubDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(grandchildSubDir, grandchildID+".json"), []byte(`{"conversationId":"`+grandchildID+`","state":"SUBAGENT_STATE_ALIVE"}`), 0o644)
+
+	systemWorkerLog := a.LogPath(root, systemWorkerID)
+	hugePromptLog := a.LogPath(root, hugePromptID)
+	for _, p := range []string{systemWorkerLog, hugePromptLog} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = os.WriteFile(systemWorkerLog, []byte(`{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","content":"[Message] sender=system brief"}`+"\n"), 0o644)
+	_ = os.WriteFile(hugePromptLog, []byte(`{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","content":"`+strings.Repeat("x", 16384)+`"}`+"\n"), 0o644)
+
+	if !a.IsSubAgent(parentID, parentLog, grandchildID, "") {
+		t.Fatal("expected grandchild subagent under child/subagents/*.json to be detected")
+	}
+	if !a.IsSubAgent(parentID, parentLog, systemWorkerID, systemWorkerLog) {
+		t.Fatal("expected swarm worker with sender=system SYSTEM_MESSAGE to be detected")
+	}
+	if !a.IsSubAgent(parentID, parentLog, systemWorkerID, "") {
+		t.Fatal("expected system worker to be detected via derived childLog when childLog arg is empty")
+	}
+	if !a.IsSubAgent(parentID, parentLog, hugePromptID, hugePromptLog) {
+		t.Fatal("expected subagent with >8KB first SYSTEM_MESSAGE line to be detected")
+	}
+
+	// Compact transcript.jsonl paths normalize to transcript_full.jsonl and
+	// snake_case subagent markers are filtered in both Event and StatusHookEvent.
+	shortPath := filepath.Join(filepath.Dir(parentLog), "transcript.jsonl")
+	if ev, ok := a.Event([]byte(`{"hookEventName":"PreInvocation","conversation_id":"` + parentID + `","transcript_path":"` + shortPath + `"}`)); !ok || ev.SessionID != parentID || ev.Transcript != parentLog {
+		t.Fatalf("normalized Event = %+v (%v), want transcript=%q", ev, ok, parentLog)
+	}
+	if ev, ok := a.Event([]byte(`{"hook_event_name":"SessionStart","conversation_id":"sub","is_subagent":true}`)); ok {
+		t.Fatalf("snake_case is_subagent should be ignored, got %+v", ev)
+	}
+	if ev, ok := a.StatusHookEvent([]byte(`{"conversation_id":"` + parentID + `","transcript_path":"` + shortPath + `","agent_state":"working"}`)); !ok || ev.Transcript != parentLog {
+		t.Fatalf("normalized StatusHookEvent = %+v (%v), want transcript=%q", ev, ok, parentLog)
+	}
+	if ev, ok := a.StatusHookEvent([]byte(`{"conversation_id":"sub","is_subagent":true,"agent_state":"working"}`)); ok {
+		t.Fatalf("subagent StatusHookEvent should be ignored, got %+v", ev)
+	}
+	if !a.IsSubAgentStatus([]byte(`{"conversation_id":"sub","is_subagent":true,"model":{"id":"x"}}`)) {
+		t.Fatal("expected IsSubAgentStatus=true for is_subagent=true")
+	}
+	if !a.IsSubAgentStatus([]byte(`{"conversation_id":"sub","agent_id":"w1"}`)) {
+		t.Fatal("expected IsSubAgentStatus=true for agent_id")
+	}
+	if !a.IsSubAgentStatus([]byte(`{"conversation_id":"sub","parent_conversation_id":"parent"}`)) {
+		t.Fatal("expected IsSubAgentStatus=true for parent_conversation_id != conversation_id")
+	}
+	if a.IsSubAgentStatus([]byte(`{"model":{"id":"Gemini 4 Neon"},"cycle_mode":"auto"}`)) {
+		t.Fatal("metrics-only heartbeat must not be flagged by IsSubAgentStatus")
+	}
+}
+
+func TestClassifyConversationEmptyPartialBoundedAndNonRegular(t *testing.T) {
+	a := New()
+	root := t.TempDir()
+	parentID := "0492e25a-38a3-40ec-8f63-03cd7b76b08a"
+	candID := "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	bigSysID := "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+	bigInconclusiveID := "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	dirID := "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+
+	parentLog := a.LogPath(root, parentID)
+	candLog := a.LogPath(root, candID)
+	bigSysLog := a.LogPath(root, bigSysID)
+	bigIncLog := a.LogPath(root, bigInconclusiveID)
+	dirLog := a.LogPath(root, dirID)
+
+	for _, p := range []string{parentLog, candLog, bigSysLog, bigIncLog} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = os.WriteFile(parentLog, []byte(`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"hi"}`+"\n"), 0o600)
+
+	// 1. Missing file -> Unknown.
+	if got := a.ClassifyConversation(parentID, parentLog, candID, candLog); got != agent.ConversationUnknown {
+		t.Fatalf("missing log = %v, want Unknown", got)
+	}
+	// 2. Empty 0-byte file -> Unknown.
+	if err := os.WriteFile(candLog, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.ClassifyConversation(parentID, parentLog, candID, candLog); got != agent.ConversationUnknown {
+		t.Fatalf("empty log = %v, want Unknown", got)
+	}
+	// 3. Partial / truncated JSON -> Unknown.
+	if err := os.WriteFile(candLog, []byte(`{"step_index":0,"source":"SYS`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.ClassifyConversation(parentID, parentLog, candID, candLog); got != agent.ConversationUnknown {
+		t.Fatalf("partial log = %v, want Unknown", got)
+	}
+	// 4. Completed as SYSTEM_MESSAGE -> SubAgent (even with empty parentID).
+	if err := os.WriteFile(candLog, []byte(`{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","content":"brief"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.ClassifyConversation("", "", candID, candLog); got != agent.ConversationSubAgent {
+		t.Fatalf("completed system log (no parent) = %v, want SubAgent", got)
+	}
+	// 5. Completed as USER_INPUT -> Foreground.
+	if err := os.WriteFile(candLog, []byte(`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"hello"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.ClassifyConversation(parentID, parentLog, candID, candLog); got != agent.ConversationForeground {
+		t.Fatalf("completed user log = %v, want Foreground", got)
+	}
+	// 6. Non-canonical / unvalidated path -> Unknown (must not read arbitrary files).
+	arbitrary := filepath.Join(root, "not-a-log.jsonl")
+	_ = os.WriteFile(arbitrary, []byte(`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"spoof"}`+"\n"), 0o600)
+	if got := a.ClassifyConversation("", "", candID, arbitrary); got != agent.ConversationUnknown {
+		t.Fatalf("non-canonical path = %v, want Unknown", got)
+	}
+	// 7. Non-regular file (directory at transcript path) -> Unknown.
+	if err := os.MkdirAll(dirLog, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.ClassifyConversation(parentID, parentLog, dirID, dirLog); got != agent.ConversationUnknown {
+		t.Fatalf("directory at transcript path = %v, want Unknown", got)
+	}
+	// 8. Oversized (>256 KiB) first record with source/type before content -> SubAgent (bounded).
+	bigSys := `{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","content":"` + strings.Repeat("a", maxClassifyRead+4096) + `"}` + "\n"
+	if err := os.WriteFile(bigSysLog, []byte(bigSys), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.ClassifyConversation(parentID, parentLog, bigSysID, bigSysLog); got != agent.ConversationSubAgent {
+		t.Fatalf("oversized system record = %v, want SubAgent", got)
+	}
+	// 9. Oversized (>256 KiB) first record with content before source/type -> Unknown (bounded, inconclusive).
+	bigInc := `{"content":"` + strings.Repeat("b", maxClassifyRead+4096) + `","source":"SYSTEM","type":"SYSTEM_MESSAGE"}` + "\n"
+	if err := os.WriteFile(bigIncLog, []byte(bigInc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.ClassifyConversation(parentID, parentLog, bigInconclusiveID, bigIncLog); got != agent.ConversationUnknown {
+		t.Fatalf("oversized inconclusive record = %v, want Unknown", got)
+	}
 }
 
 func TestAgyNewSubAgents(t *testing.T) {

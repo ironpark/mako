@@ -122,7 +122,7 @@ func TestTheAgentsListUnfoldsOneAgent(t *testing.T) {
 	m := newModel(cfg, "")
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Provide(ggui.ReducedMotionKey, true, widget.Scroll(agentSettings(m)))
-	}, ggui.Sz(760, 2000))
+	}, ggui.Sz(760, 2400))
 	defer p.Close()
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleButton, Tf("%s settings", "shell")); ok {
@@ -624,12 +624,14 @@ func TestProfileExecutionSwitchesRoundTripAndToggle(t *testing.T) {
 
 func TestClaudeCommitSignatureSettings(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
+	off, on := false, true
 	in := map[string]agentspec.Agent{
 		"claude": {
-			Claude: agentspec.ClaudeSettings{CommitSignature: true},
+			Claude: agentspec.ClaudeSettings{CommitSignature: true, AgentsMDFallback: &off, AutoMemory: &off},
 			Profiles: []agentspec.Profile{
 				{Name: "default-off"},
-				{Name: "sig-on", Claude: agentspec.ClaudeSettings{CommitSignature: true}},
+				{Name: "sig-on", Claude: agentspec.ClaudeSettings{CommitSignature: true, AgentsMDFallback: &on, AutoMemory: &on}},
+				{Name: "force-off", Claude: agentspec.ClaudeSettings{AgentsMDFallback: &off, AutoMemory: &off}},
 			},
 		},
 	}
@@ -637,15 +639,27 @@ func TestClaudeCommitSignatureSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got["claude"].Claude.CommitSignature {
-		t.Fatalf("agent CommitSignature lost in round-trip: %+v", got["claude"])
+	data, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = nil
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got["claude"].Claude.CommitSignature || got["claude"].Claude.AgentsMDFallbackEnabled() || got["claude"].Claude.AutoMemoryEnabled() {
+		t.Fatalf("agent ClaudeSettings lost in round-trip: %+v", got["claude"].Claude)
 	}
 	ps := got["claude"].Profiles
-	if len(ps) != 2 || ps[0].Claude.CommitSignature || !ps[1].Claude.CommitSignature {
-		t.Fatalf("profile CommitSignature round-trip = %+v", ps)
+	if len(ps) != 3 ||
+		ps[0].Claude.CommitSignature || ps[0].Claude.AgentsMDFallback != nil || ps[0].Claude.AutoMemory != nil ||
+		!ps[1].Claude.CommitSignature || ps[1].Claude.AgentsMDFallback == nil || !*ps[1].Claude.AgentsMDFallback || ps[1].Claude.AutoMemory == nil || !*ps[1].Claude.AutoMemory ||
+		ps[2].Claude.AgentsMDFallback == nil || *ps[2].Claude.AgentsMDFallback || ps[2].Claude.AutoMemory == nil || *ps[2].Claude.AutoMemory {
+		t.Fatalf("profile ClaudeSettings round-trip = %+v", ps)
 	}
 
-	// Default is off on both claude agent and profile; toggling turns them on.
+	// Default is off for commit signature and unset (on for agent, inherit for profile)
+	// for AGENTS.md fallback and auto memory.
 	m := newModel(&config.Config{Agents: map[string]agentspec.Agent{
 		"claude": {Profiles: []agentspec.Profile{{Name: "work"}}},
 		"codex":  {Profiles: []agentspec.Profile{{Name: "fast"}}},
@@ -666,6 +680,12 @@ func TestClaudeCommitSignatureSettings(t *testing.T) {
 	if claudeRow.ClaudeCommitSignature || claudeProfile.ClaudeCommitSignature {
 		t.Fatalf("expected commit signature off by default: agent=%v profile=%v", claudeRow.ClaudeCommitSignature, claudeProfile.ClaudeCommitSignature)
 	}
+	if claudeRow.ClaudeAgentsMDFallback != "" || claudeProfile.ClaudeAgentsMDFallback != "" {
+		t.Fatalf("expected AGENTS.md fallback unset (default/inherit): agent=%q profile=%q", claudeRow.ClaudeAgentsMDFallback, claudeProfile.ClaudeAgentsMDFallback)
+	}
+	if claudeRow.ClaudeAutoMemory != "" || claudeProfile.ClaudeAutoMemory != "" {
+		t.Fatalf("expected auto memory unset (default/inherit): agent=%q profile=%q", claudeRow.ClaudeAutoMemory, claudeProfile.ClaudeAutoMemory)
+	}
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(agentEditor(m, claudeRow, []agentDraft{claudeProfile})) }, ggui.Sz(700, 1800))
 	defer p.Close()
@@ -674,6 +694,8 @@ func TestClaudeCommitSignatureSettings(t *testing.T) {
 	for _, label := range []string{
 		Tf("%s commit signature", "claude"),
 		Tf("%s commit signature", "claude:work"),
+		Tf("%s AGENTS.md fallback", "claude"),
+		Tf("%s auto memory", "claude"),
 	} {
 		sw, ok := p.Find(label)
 		if !ok {
@@ -681,6 +703,15 @@ func TestClaudeCommitSignatureSettings(t *testing.T) {
 		}
 		p.Click(sw.Center())
 		p.Frame()
+	}
+	// Profile AGENTS.md fallback and auto memory render as Select controls.
+	for _, label := range []string{
+		Tf("%s AGENTS.md fallback", "claude:work"),
+		Tf("%s auto memory", "claude:work"),
+	} {
+		if _, ok := p.Find(label); !ok {
+			t.Fatalf("missing profile selector %q:\n%s", label, p.Semantics().String())
+		}
 	}
 
 	after, err := applyAgents(ggui.Peek(m.AgentDraft))
@@ -690,13 +721,32 @@ func TestClaudeCommitSignatureSettings(t *testing.T) {
 	if !after["claude"].Claude.CommitSignature || !after["claude"].Profiles[0].Claude.CommitSignature {
 		t.Fatalf("expected commit signature enabled after toggling, got %+v", after["claude"])
 	}
+	if after["claude"].Claude.AgentsMDFallbackEnabled() {
+		t.Fatalf("expected agent AGENTS.md fallback disabled after toggling, got %+v", after["claude"])
+	}
+	if after["claude"].Claude.AutoMemoryEnabled() {
+		t.Fatalf("expected agent auto memory disabled after toggling, got %+v", after["claude"])
+	}
+	// Profile still inherits disabled options from agent.
+	if after["claude"].Profiles[0].Claude.AgentsMDFallback != nil || after["claude"].Profiles[0].EffectiveAgentsMDFallback(after["claude"]) {
+		t.Fatalf("expected profile to inherit disabled AGENTS.md fallback, got %+v", after["claude"].Profiles[0])
+	}
+	if after["claude"].Profiles[0].Claude.AutoMemory != nil || after["claude"].Profiles[0].EffectiveAutoMemory(after["claude"]) {
+		t.Fatalf("expected profile to inherit disabled auto memory, got %+v", after["claude"].Profiles[0])
+	}
 
-	// Non-claude agents do not show the Claude commit signature switch.
+	// Non-claude agents do not show Claude switches.
 	pCodex := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(agentEditor(m, codexRow, []agentDraft{codexProfile})) }, ggui.Sz(700, 1800))
 	defer pCodex.Close()
 	pCodex.Frame()
 	if _, ok := pCodex.Find(Tf("%s commit signature", "codex")); ok {
 		t.Fatal("codex agent should not show Claude commit signature switch")
+	}
+	if _, ok := pCodex.Find(Tf("%s AGENTS.md fallback", "codex")); ok {
+		t.Fatal("codex agent should not show Claude AGENTS.md fallback switch")
+	}
+	if _, ok := pCodex.Find(Tf("%s auto memory", "codex")); ok {
+		t.Fatal("codex agent should not show Claude auto memory switch")
 	}
 	if _, ok := pCodex.Find(Tf("%s commit signature", "codex:fast")); ok {
 		t.Fatal("codex profile should not show Claude commit signature switch")

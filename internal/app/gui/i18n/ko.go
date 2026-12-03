@@ -2028,7 +2028,15 @@ var catalogKo = map[string]string{
 	"Claude settings":     "Claude 설정",
 	"Commit signature":    "커밋 시그니처",
 	"%s commit signature": "%s 커밋 시그니처",
-	"Include Claude's commit attribution signature (Co-Authored-By) in git commits. Off by default.": "Git 커밋에 Claude의 커밋 시그니처(Co-Authored-By)를 포함합니다. 기본값은 꺼짐입니다.",
+	"Include Claude's commit and PR attribution signatures (Co-Authored-By / Generated with Claude Code). Off by default.": "Git 커밋과 PR에 Claude의 시그니처(Co-Authored-By / Generated with Claude Code)를 포함합니다. 기본값은 꺼짐입니다.",
+	"AGENTS.md fallback":    "AGENTS.md 폴백",
+	"%s AGENTS.md fallback": "%s AGENTS.md 폴백",
+	"Read AGENTS.md as project instructions when no CLAUDE.md is present. On by default.":                      "CLAUDE.md가 없을 때 AGENTS.md를 프로젝트 지침으로 읽습니다. 기본값은 켜짐입니다.",
+	"Read AGENTS.md as project instructions when no CLAUDE.md is present. Inherits from the agent by default.": "CLAUDE.md가 없을 때 AGENTS.md를 프로젝트 지침으로 읽습니다. 기본값은 에이전트 설정을 따릅니다.",
+	"Auto memory":    "자동 메모리",
+	"%s auto memory": "%s 자동 메모리",
+	"Allow Claude to automatically save project memories across sessions. On by default.":                      "Claude가 세션 간 프로젝트 메모리를 자동으로 저장하도록 허용합니다. 기본값은 켜짐입니다.",
+	"Allow Claude to automatically save project memories across sessions. Inherits from the agent by default.": "Claude가 세션 간 프로젝트 메모리를 자동으로 저장하도록 허용합니다. 기본값은 에이전트 설정을 따릅니다.",
 
 	// Remote SSH hosts
 	"Local":            "로컬",

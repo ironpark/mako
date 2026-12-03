@@ -43,15 +43,17 @@ type agentDraft struct {
 	IsProfile bool // a profile's name may be blank while it is typed
 	// PickServers gives a profile's sessions the MCP servers in Servers,
 	// one ID a line, rather than every one enabled.
-	PickServers           bool
-	Servers               string
-	Model                 string // "" for default (agent) or inherit (profile)
-	Effort                string // "" for default (agent) or inherit (profile)
-	Fast                  string // "", "on", or "off"
-	Permission            string // "", "default", driver mode, or "yolo"
-	AllowAgent            bool   // allow models/agents to spawn via MCP
-	AllowTemplate         bool   // allow prompt templates to run
-	ClaudeCommitSignature bool   // claude: include commit attribution signature (off by default)
+	PickServers            bool
+	Servers                string
+	Model                  string // "" for default (agent) or inherit (profile)
+	Effort                 string // "" for default (agent) or inherit (profile)
+	Fast                   string // "", "on", or "off"
+	Permission             string // "", "default", driver mode, or "yolo"
+	AllowAgent             bool   // allow models/agents to spawn via MCP
+	AllowTemplate          bool   // allow prompt templates to run
+	ClaudeCommitSignature  bool   // claude: include commit and PR attribution signatures (off by default)
+	ClaudeAgentsMDFallback string // claude: "", "on", or "off" (agent: default on; profile: inherit)
+	ClaudeAutoMemory       string // claude: "", "on", or "off" (agent: default on; profile: inherit)
 	// Sandbox is the workspace sandbox sessions run in: "" for none (agent)
 	// or the agent's (profile), "workspace", or "off" (profile).
 	Sandbox string
@@ -84,9 +86,11 @@ func draftAgents(configured map[string]agentspec.Agent) []agentDraft {
 			Command: agentspec.JoinArgs(a.Command), Args: agentspec.JoinArgs(agentArgs), Env: envText(a.Env),
 			Model: a.Model, Effort: a.Effort, Fast: boolOptionString(a.Fast), Permission: agentPerm,
 			AllowAgent: a.AgentAllowed(), AllowTemplate: a.TemplateAllowed(),
-			ClaudeCommitSignature: a.Claude.CommitSignature,
-			Sandbox:               strings.TrimSpace(a.Sandbox),
-			Protocol:              strings.ToLower(strings.TrimSpace(a.Protocol)),
+			ClaudeCommitSignature:  a.Claude.CommitSignature,
+			ClaudeAgentsMDFallback: boolOptionString(a.Claude.AgentsMDFallback),
+			ClaudeAutoMemory:       boolOptionString(a.Claude.AutoMemory),
+			Sandbox:                strings.TrimSpace(a.Sandbox),
+			Protocol:               strings.ToLower(strings.TrimSpace(a.Protocol)),
 		}
 		if a.ACP != nil {
 			d.ACPVersion = strings.ToLower(strings.TrimSpace(a.ACP.Version))
@@ -123,8 +127,10 @@ func draftAgents(configured map[string]agentspec.Agent) []agentDraft {
 				Description: p.Description, Args: agentspec.JoinArgs(pArgs), ReplaceArgs: p.ReplaceArgs, Env: envText(p.Env),
 				Model: p.Model, Effort: p.Effort, Fast: boolOptionString(p.Fast), Permission: profPerm,
 				AllowAgent: p.AgentAllowed(), AllowTemplate: p.TemplateAllowed(),
-				ClaudeCommitSignature: p.Claude.CommitSignature,
-				Sandbox:               strings.TrimSpace(p.Sandbox),
+				ClaudeCommitSignature:  p.Claude.CommitSignature,
+				ClaudeAgentsMDFallback: boolOptionString(p.Claude.AgentsMDFallback),
+				ClaudeAutoMemory:       boolOptionString(p.Claude.AutoMemory),
+				Sandbox:                strings.TrimSpace(p.Sandbox),
 			}
 			if p.ContextServers != nil {
 				d.PickServers, d.Servers = true, strings.Join(*p.ContextServers, "\n")
@@ -186,7 +192,7 @@ func applyAgents(rows []agentDraft) (map[string]agentspec.Agent, error) {
 			Fast:       parseBoolOption(r.Fast),
 			Permission: perm,
 			Yolo:       perm == agentspec.PermissionYOLO,
-			Claude:     agentspec.ClaudeSettings{CommitSignature: r.ClaudeCommitSignature},
+			Claude:     claudeSettingsFromDraft(r),
 			Sandbox:    strings.TrimSpace(r.Sandbox),
 			Protocol:   strings.ToLower(strings.TrimSpace(r.Protocol)),
 		}
@@ -260,7 +266,7 @@ func applyAgents(rows []agentDraft) (map[string]agentspec.Agent, error) {
 			Effort:      strings.TrimSpace(r.Effort),
 			Fast:        parseBoolOption(r.Fast),
 			Permission:  perm,
-			Claude:      agentspec.ClaudeSettings{CommitSignature: r.ClaudeCommitSignature},
+			Claude:      claudeSettingsFromDraft(r),
 			Sandbox:     strings.TrimSpace(r.Sandbox),
 		}
 		if !r.AllowAgent {
@@ -779,7 +785,7 @@ func agentBaseBody(m *model, a agentDraft, mono ggui.TextStyle, showCommand bool
 	if fastCtrl := fastModeSection(m, a.ID, a.Agent, a.Agent, false); fastCtrl != nil {
 		children = append(children, fastCtrl)
 	}
-	if claudeCtrl := claudeSettingsSection(m, a.ID, a.Agent, a.Agent); claudeCtrl != nil {
+	if claudeCtrl := claudeSettingsSection(m, a.ID, a.Agent, a.Agent, false); claudeCtrl != nil {
 		children = append(children, claudeCtrl)
 	}
 	if showCommand || a.Protocol == agentspec.ProtocolACP {
@@ -901,7 +907,7 @@ func profileCardWithState(m *model, p agentDraft, mono ggui.TextStyle, advancedO
 	if fastCtrl := fastModeSection(m, id, p.Agent, target, true); fastCtrl != nil {
 		body = append(body, fastCtrl)
 	}
-	if claudeCtrl := claudeSettingsSection(m, id, p.Agent, target); claudeCtrl != nil {
+	if claudeCtrl := claudeSettingsSection(m, id, p.Agent, target, true); claudeCtrl != nil {
 		body = append(body, claudeCtrl)
 	}
 	body = append(body,
@@ -1058,27 +1064,111 @@ func fastModeSection(m *model, id int, agentName, target string, isProfile bool)
 		Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(10, 12)
 }
 
-func claudeSettingsSection(m *model, id int, agentName, target string) ggui.Widget {
+func claudeSettingsFromDraft(r agentDraft) agentspec.ClaudeSettings {
+	return agentspec.ClaudeSettings{
+		CommitSignature:  r.ClaudeCommitSignature,
+		AgentsMDFallback: parseBoolOption(r.ClaudeAgentsMDFallback),
+		AutoMemory:       parseBoolOption(r.ClaudeAutoMemory),
+	}
+}
+
+func claudeOverrideOptionLabel(mode string) string {
+	switch mode {
+	case "on":
+		return T("On")
+	case "off":
+		return T("Off")
+	default:
+		return T("Inherit from agent")
+	}
+}
+
+func claudeSettingsSection(m *model, id int, agentName, target string, isProfile bool) ggui.Widget {
 	entry, ok := registry.Lookup(agentName)
 	if !ok {
 		return nil
 	}
-	if _, ok := entry.Driver.(agent.CommitSignatureFlag); !ok {
+	_, hasCommitSig := entry.Driver.(agent.CommitSignatureFlag)
+	_, hasAgentsMD := entry.Driver.(agent.AgentsMDFallbackFlag)
+	_, hasAutoMemory := entry.Driver.(agent.AutoMemoryFlag)
+	if !hasCommitSig && !hasAgentsMD && !hasAutoMemory {
 		return nil
 	}
-	commitSigSwitch := widget.Row(
-		widget.Expanded(widget.Column(
-			widget.Text(T("Commit signature")).Size(12.5).Weight(ggui.WeightMedium),
-			muted(widget.Text(T("Include Claude's commit attribution signature (Co-Authored-By) in git commits. Off by default.")).Size(11.5)),
-		).Gap(2).Stretch()),
-		ui.Switch(m.agentBoolField(id, func(d *agentDraft) *bool { return &d.ClaudeCommitSignature }), "").
-			Name(Tf("%s commit signature", target)),
-	).Gap(10).Align(widget.AlignCenter)
-	return widget.Box(widget.Column(
+	items := []ggui.Widget{
 		widget.Text(T("Claude settings")).Size(12).Weight(ggui.WeightSemibold).Color(skin.Muted),
 		hline(),
-		commitSigSwitch,
-	).Gap(8).Stretch()).
+	}
+	if hasCommitSig {
+		items = append(items, widget.Row(
+			widget.Expanded(widget.Column(
+				widget.Text(T("Commit signature")).Size(12.5).Weight(ggui.WeightMedium),
+				muted(widget.Text(T("Include Claude's commit and PR attribution signatures (Co-Authored-By / Generated with Claude Code). Off by default.")).Size(11.5)),
+			).Gap(2).Stretch()),
+			ui.Switch(m.agentBoolField(id, func(d *agentDraft) *bool { return &d.ClaudeCommitSignature }), "").
+				Name(Tf("%s commit signature", target)),
+		).Gap(10).Align(widget.AlignCenter))
+	}
+	if hasAgentsMD {
+		desc := T("Read AGENTS.md as project instructions when no CLAUDE.md is present. On by default.")
+		var ctrl ggui.Widget
+		if isProfile {
+			desc = T("Read AGENTS.md as project instructions when no CLAUDE.md is present. Inherits from the agent by default.")
+			ctrl = widget.Box(ui.Select(m.agentField(id, func(d *agentDraft) *string { return &d.ClaudeAgentsMDFallback })).
+				Options([]string{"", "on", "off"}).Format(claudeOverrideOptionLabel).
+				Name(Tf("%s AGENTS.md fallback", target))).Width(164)
+		} else {
+			bind := ggui.Bind(func() bool {
+				return m.agentRow(id).ClaudeAgentsMDFallback != "off"
+			}, func(v bool) {
+				rows := slices.Clone(ggui.Peek(m.AgentDraft))
+				for i := range rows {
+					if rows[i].ID == id {
+						rows[i].ClaudeAgentsMDFallback = pick(v, "", "off")
+					}
+				}
+				m.AgentDraft.Set(rows)
+			})
+			ctrl = ui.Switch(bind, "").Name(Tf("%s AGENTS.md fallback", target))
+		}
+		items = append(items, widget.Row(
+			widget.Expanded(widget.Column(
+				widget.Text(T("AGENTS.md fallback")).Size(12.5).Weight(ggui.WeightMedium),
+				muted(widget.Text(desc).Size(11.5)),
+			).Gap(2).Stretch()),
+			ctrl,
+		).Gap(10).Align(widget.AlignCenter))
+	}
+	if hasAutoMemory {
+		desc := T("Allow Claude to automatically save project memories across sessions. On by default.")
+		var ctrl ggui.Widget
+		if isProfile {
+			desc = T("Allow Claude to automatically save project memories across sessions. Inherits from the agent by default.")
+			ctrl = widget.Box(ui.Select(m.agentField(id, func(d *agentDraft) *string { return &d.ClaudeAutoMemory })).
+				Options([]string{"", "on", "off"}).Format(claudeOverrideOptionLabel).
+				Name(Tf("%s auto memory", target))).Width(164)
+		} else {
+			bind := ggui.Bind(func() bool {
+				return m.agentRow(id).ClaudeAutoMemory != "off"
+			}, func(v bool) {
+				rows := slices.Clone(ggui.Peek(m.AgentDraft))
+				for i := range rows {
+					if rows[i].ID == id {
+						rows[i].ClaudeAutoMemory = pick(v, "", "off")
+					}
+				}
+				m.AgentDraft.Set(rows)
+			})
+			ctrl = ui.Switch(bind, "").Name(Tf("%s auto memory", target))
+		}
+		items = append(items, widget.Row(
+			widget.Expanded(widget.Column(
+				widget.Text(T("Auto memory")).Size(12.5).Weight(ggui.WeightMedium),
+				muted(widget.Text(desc).Size(11.5)),
+			).Gap(2).Stretch()),
+			ctrl,
+		).Gap(10).Align(widget.AlignCenter))
+	}
+	return widget.Box(widget.Column(items...).Gap(8).Stretch()).
 		Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(10, 12)
 }
 

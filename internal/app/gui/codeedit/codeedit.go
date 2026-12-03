@@ -38,13 +38,15 @@ type Style struct {
 
 // Editor edits a file's text in a grid of monospaced cells.
 type Editor struct {
-	input     *widget.TextInputWidget
-	readOnly  bool
-	colors    func(text string, pal skin.Palette) []StyleSpan // may be nil
-	autoFocus bool
-	tabSize   int
-	comment   string // the line comment ⌘/ toggles, as "// "
-	style     func() Style
+	text        *ggui.StateValue[string]
+	input       *widget.TextInputWidget
+	readOnly    bool
+	colors      func(text string, pal skin.Palette) []StyleSpan // may be nil
+	autoFocus   bool
+	pendingLine int
+	tabSize     int
+	comment     string // the line comment ⌘/ toggles, as "// "
+	style       func() Style
 	// Caret is where the caret is, for a status bar: set after each key,
 	// click and IME step that may have moved it.
 	Caret *ggui.StateValue[CaretPos]
@@ -96,6 +98,7 @@ const (
 
 func New(text *ggui.StateValue[string], style func() Style) *Editor {
 	e := &Editor{
+		text:  text,
 		input: widget.TextInput(text).NoWrap(),
 		style: style, tabSize: defaultTab, goalCol: -1, dragFrom: -1, pal: skin.Dark,
 		Caret: ggui.State(CaretPos{Line: 1, Col: 1, Lines: 1}),
@@ -103,12 +106,36 @@ func New(text *ggui.StateValue[string], style func() Style) *Editor {
 	// A file opens at its start, where a text field would put the caret
 	// at the end.
 	e.input.Select(0, 0)
+	// Follow external text updates after TextInput's own observer syncs them,
+	// applying any deferred GoToLine jump once the new text is active.
+	ggui.Observe(func() {
+		v := text.Get()
+		if e.pendingLine > 0 && e.input.EditingState().Text == v {
+			e.applyLine(e.pendingLine)
+			return
+		}
+		e.Publish()
+	})
 	return e
 }
 
-// goToLine puts the caret at the start of a line, from 1; the view
-// follows it there.
+// GoToLine puts the caret at the start of a line, from 1; the view
+// follows it there. If text was updated in the bound signal but not yet
+// observed by the underlying TextInput, the jump is deferred until it syncs.
 func (e *Editor) GoToLine(line int) {
+	if line <= 0 {
+		return
+	}
+	if e.text != nil && e.input.EditingState().Text != ggui.Peek(e.text) {
+		e.pendingLine = line
+		e.autoFocus = true
+		return
+	}
+	e.applyLine(line)
+}
+
+func (e *Editor) applyLine(line int) {
+	e.pendingLine = 0
 	r := e.ensureRope(e.input.EditingState().Text)
 	at := r.LineStart(min(max(line-1, 0), r.Lines()-1))
 	e.input.Select(at, at)
@@ -163,6 +190,9 @@ func (e *Editor) OnChange(fn func(string)) *Editor { e.input.OnChange(fn); retur
 func (e *Editor) AutoFocus(v bool) *Editor { e.autoFocus = v; return e }
 
 func (e *Editor) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	if e.pendingLine > 0 && (e.text == nil || e.input.EditingState().Text == ggui.Peek(e.text)) {
+		e.applyLine(e.pendingLine)
+	}
 	if p, ok := uitheme.Of(env).Get(skin.Key); ok {
 		e.pal = p
 	}

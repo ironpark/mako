@@ -4,6 +4,7 @@ import (
 	"context"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -21,15 +22,23 @@ func (m *model) followLink(id, target, cwd string) {
 	if !ok {
 		return
 	}
-	if termview.IsURL(target) && !strings.HasPrefix(target, "file://") {
+	if termview.IsURL(target) && !isFileURL(target) {
 		m.openWeb(s.GetNodeId(), target)
 		return
 	}
-	p, line := termview.LinkPath(target)
+	targetGOOS := runtime.GOOS
+	if !m.onThisMachine(s.GetNodeId()) {
+		if pathSep(s.GetProject()) == `\` {
+			targetGOOS = "windows"
+		} else {
+			targetGOOS = "unix"
+		}
+	}
+	p, line := termview.LinkPathForOS(target, targetGOOS)
 	if p == "" {
 		return
 	}
-	if !strings.HasPrefix(p, "~/") && !filepath.IsAbs(p) && !path.IsAbs(p) {
+	if p != "~" && !strings.HasPrefix(p, "~/") && !strings.HasPrefix(p, `\\`) && !filepath.IsAbs(p) && !path.IsAbs(p) && !winDrive(p) {
 		base := cwd
 		if base == "" {
 			base = s.GetProject()

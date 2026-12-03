@@ -30,6 +30,11 @@ type Consumer struct {
 	Args    []string
 	Refs    map[string]string
 	Policy  []string
+	// LegacyDigests holds equivalent digests computed under older policy
+	// encodings so an existing peer-synced hold recorded before an upgrade
+	// stays held instead of being mistaken for a local edit and auto-granted.
+	// LegacyDigests does not affect Digest() and never auto-grants a consumer.
+	LegacyDigests []string
 }
 
 // Digest is sha256 over the consumer's command, flags, references and
@@ -186,6 +191,18 @@ func (doc grantsDoc) isSyncedDigest(key, digest string) bool {
 	return slices.Contains(doc.SyncedPast[key], digest)
 }
 
+func (doc grantsDoc) isSyncedConsumer(key string, c Consumer) bool {
+	if doc.isSyncedDigest(key, c.Digest()) {
+		return true
+	}
+	for _, ld := range c.LegacyDigests {
+		if ld != "" && doc.isSyncedDigest(key, ld) {
+			return true
+		}
+	}
+	return false
+}
+
 // Check reports whether consumer key may have its references read as c
 // is now, granting it when it reads as the user left it.
 func (g *Grants) Check(key string, c Consumer) error {
@@ -202,7 +219,7 @@ func (g *Grants) Check(key string, c Consumer) error {
 	if doc.Granted[key] == d {
 		return nil
 	}
-	if doc.isSyncedDigest(key, d) {
+	if doc.isSyncedConsumer(key, c) {
 		return fmt.Errorf("%s: %w", key, ErrNotGranted)
 	}
 	return g.grantLocked(doc, key, d)
@@ -243,7 +260,7 @@ func (g *Grants) ApproveLocalEdit(key string, c Consumer) error {
 	if doc.Granted[key] == d && doc.Synced[key] == "" && len(doc.SyncedPast[key]) == 0 {
 		return nil
 	}
-	if doc.isSyncedDigest(key, d) {
+	if doc.isSyncedConsumer(key, c) {
 		return nil
 	}
 	return g.grantLocked(doc, key, d)
@@ -328,7 +345,7 @@ func (g *Grants) Held(consumers map[string]Consumer) ([]string, error) {
 		if !ok {
 			continue
 		}
-		if d := c.Digest(); doc.isSyncedDigest(key, d) && doc.Granted[key] != d {
+		if d := c.Digest(); doc.isSyncedConsumer(key, c) && doc.Granted[key] != d {
 			out = append(out, key)
 		}
 	}
@@ -352,7 +369,7 @@ func (g *Grants) ApproveHeld(key string, c Consumer) error {
 	}
 	d := c.Digest()
 	switch {
-	case doc.Synced[key] == d:
+	case doc.Synced[key] == d || (doc.Synced[key] != "" && slices.Contains(c.LegacyDigests, doc.Synced[key])):
 		return g.grantLocked(doc, key, d)
 	case doc.Synced[key] == "" && doc.Granted[key] == d:
 		return nil

@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -166,8 +167,9 @@ func filterClaudeNoToolsArgs(cmd []string) ([]string, []claudeSettingsOperand, e
 }
 
 // PrepareOneShot configures Claude Code for a single non-interactive print run.
-func (*Agent) PrepareOneShot(l *agent.Launch, req agent.OneShotRequest, _, _ string) (agent.OneShotPrepared, error) {
+func (a *Agent) PrepareOneShot(l *agent.Launch, req agent.OneShotRequest, workDir, _ string) (agent.OneShotPrepared, error) {
 	cmd := slices.Clone(l.Command)
+	dir := cmp.Or(workDir, l.Dir)
 	if req.NoTools {
 		filtered, settingsOps, err := filterClaudeNoToolsArgs(cmd)
 		if err != nil {
@@ -176,7 +178,7 @@ func (*Agent) PrepareOneShot(l *agent.Launch, req agent.OneShotRequest, _, _ str
 		// Sanitize and merge every collected --settings operand against the
 		// strict safe-key allowlist and fail closed on unreadable/invalid JSON
 		// or command-bearing credential helpers.
-		sanitizedSettings, err := sanitizeNoToolsSettingsOperands(settingsOps, l.Env)
+		sanitizedSettings, err := sanitizeNoToolsSettingsOperands(settingsOps, l.Env, dir)
 		if err != nil {
 			return agent.OneShotPrepared{}, err
 		}
@@ -194,8 +196,8 @@ func (*Agent) PrepareOneShot(l *agent.Launch, req agent.OneShotRequest, _, _ str
 		cmd = append(cmd, "--print", "--no-session-persistence")
 		// Internal one-shot runs (agents:ask, templates, summaries) must not trigger
 		// heavy user or project lifecycle hooks.
-		tmp := agent.Launch{Command: cmd, Env: l.Env}
-		mergeSettings(&tmp, func(doc map[string]any) {
+		tmp := agent.Launch{Command: cmd, Env: l.Env, Dir: dir}
+		a.mergeSettings(&tmp, func(doc map[string]any) {
 			doc["disableAllHooks"] = true
 		})
 		cmd = tmp.Command

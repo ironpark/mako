@@ -113,7 +113,7 @@ func approvalCard(m *model, id string) ggui.Widget {
 			).Gap(10).Stretch())
 		}
 		open, why := ggui.State(false), ggui.State("")
-		body := approvalBody(m, a)
+		body := approvalBody(m, id, a)
 		head := widget.Row(
 			icon("shield-alert").Size(16).Color(skin.DotWaiting),
 			widget.Text(Tf("Allow %s?", a.GetTool())).Size(13.5).Weight(ggui.WeightMedium).NoWrap(),
@@ -161,12 +161,12 @@ func approvalFrame(content ggui.Widget) ggui.Widget {
 // approvalBody is what an approval's call would do as its kind shows it,
 // as a call of that kind in Chat does: an edit as a diff, a command as
 // it would run; nil for a call of no kind, or arguments cut short.
-func approvalBody(m *model, a *protocol.Approval) ggui.Widget {
+func approvalBody(m *model, id string, a *protocol.Approval) ggui.Widget {
 	var in map[string]any
 	if a.GetKind() == "" || json.Unmarshal([]byte(a.GetInput()), &in) != nil {
 		return nil
 	}
-	rows := toolInput(m, a.GetKind(), a.GetInput(), in)
+	rows := toolInputForHost(m, sessionPageHost(m, id, "plan.md"), a.GetTool(), a.GetKind(), a.GetInput(), in)
 	if len(rows) == 0 {
 		return nil
 	}
@@ -203,7 +203,7 @@ func planCard(m *model, id string, a *protocol.Approval) ggui.Widget {
 		widget.Spacer(),
 		inTerminalButton(m.decide(id, a, protocol.DecisionTerminal)),
 	).Gap(8).Align(widget.AlignCenter)
-	plan := approvalBody(m, a)
+	plan := approvalBody(m, id, a)
 	if plan == nil {
 		plan = toolBlock(a.GetDetail(), false)
 	}

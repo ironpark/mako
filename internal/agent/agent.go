@@ -82,11 +82,13 @@ type DirTruster interface {
 	TrustDirs(l *Launch, dirs []string) error
 }
 
-// Launch is how mako starts an agent: its command line, and the variables
-// it adds to the agent's environment. Readying a launch changes both.
+// Launch is how mako starts an agent: its command line, the variables
+// it adds to the agent's environment, and optionally the working directory it
+// will run in. Readying a launch changes Command and Env.
 type Launch struct {
 	Command []string
 	Env     map[string]string
+	Dir     string
 }
 
 // SetEnv sets an environment variable of the launch.
@@ -175,6 +177,14 @@ type StatusLine interface {
 // hooks may not emit.
 type StatusLineEvents interface {
 	StatusHookEvent(input []byte) (Event, bool)
+}
+
+// StatusLineSubAgentFilter is an optional interface for StatusLine drivers
+// whose statusLine payloads can explicitly identify subagent/worker sessions so
+// the daemon discards the entire payload (including usage metrics) before
+// applying it to the parent session.
+type StatusLineSubAgentFilter interface {
+	IsSubAgentStatus(input []byte) bool
 }
 
 // Logs is an agent that writes its conversations down, a JSON record a
@@ -277,12 +287,26 @@ type ScreenGhost interface {
 	ExtractGhost(styledScreen string) string
 }
 
+// ConversationRole classifies whether a conversation reported by a hook or
+// statusLine belongs to the foreground interactive session, a background
+// subagent/worker, or cannot be determined yet (e.g. transcript missing,
+// empty, or partially written).
+type ConversationRole int
+
+const (
+	ConversationUnknown ConversationRole = iota
+	ConversationForeground
+	ConversationSubAgent
+)
+
 // SubAgentHooks is optionally implemented by Hooks drivers whose subagents
 // fire lifecycle hooks under their own conversation ID rather than an explicit
 // agent_id field. IsSubAgent reports whether childID belongs to a subagent of
-// parentID so its hooks never hijack the parent session's conversation or state.
+// parentID, and ClassifyConversation distinguishes confirmed foreground
+// conversations from confirmed subagents and unclassified/unwritten candidates.
 type SubAgentHooks interface {
 	IsSubAgent(parentID, parentLog, childID, childLog string) bool
+	ClassifyConversation(parentID, parentLog, convID, convLog string) ConversationRole
 }
 
 // Interrupter is an agent whose turn is stopped from its terminal by
@@ -405,10 +429,31 @@ type PermissionFlag interface {
 	WithPermission(l *Launch, mode string)
 }
 
-// CommitSignatureFlag is an agent whose git commit attribution signature
-// (such as Claude Code's Co-Authored-By trailer) can be toggled at launch.
+// CommitSignatureFlag is an agent whose git commit and pull request attribution
+// signatures (such as Claude Code's Co-Authored-By trailer and PR footer) can
+// be toggled at launch.
 type CommitSignatureFlag interface {
 	WithCommitSignature(l *Launch, enabled bool)
+}
+
+// AgentsMDFallbackFlag is an agent whose AGENTS.md project-instruction fallback
+// (when no CLAUDE.md is present) can be toggled at launch.
+type AgentsMDFallbackFlag interface {
+	WithAgentsMDFallback(l *Launch, enabled bool)
+}
+
+// AutoMemoryFlag is an agent whose automatic memory feature (such as Claude
+// Code's autoMemoryEnabled setting) can be toggled at launch.
+type AutoMemoryFlag interface {
+	WithAutoMemory(l *Launch, enabled bool)
+}
+
+// SettingsArgsExtractor is an optional capability for drivers that merge
+// structured launch settings flags (such as Claude Code's --settings) so
+// per-launch request args can be composed in precedence order before applying
+// managed settings while preserving remaining request args at the end.
+type SettingsArgsExtractor interface {
+	ExtractSettingsArgs(args []string) (settingsArgs, rest []string)
 }
 
 // FastFlag is an agent whose fast mode (higher-speed inference tier) can be

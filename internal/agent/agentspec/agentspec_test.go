@@ -7,6 +7,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ironpark/mako/internal/agent"
+	claudeagent "github.com/ironpark/mako/internal/agent/claude"
 )
 
 func TestAnAgentWrittenAsItsCommandStillReads(t *testing.T) {
@@ -171,7 +174,8 @@ func TestResolveGivesAProfilesModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(l.Command[1:], " "); got != `--a --b --model opus --effort high --settings {"attribution":{"commit":""}} req` {
+	const claudeDefaultSettings = `{"attribution":{"commit":"","pr":""},"pluginConfigs":{"agents-md@builtin":{"options":{"instructionFiles":"claude-md-or-agents-md"}}}}`
+	if got := strings.Join(l.Command[1:], " "); got != `--a --b --model opus --effort high --settings `+claudeDefaultSettings+` req` {
 		t.Fatalf("command %q", got)
 	}
 	l, err = Resolve("claude", "p", nil, nil, map[string]Agent{"claude": {Command: []string{"/bin/sh", "-c", "claude"}, Profiles: profiles}})
@@ -227,7 +231,8 @@ func TestResolveYoloAndOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(l.Command[1:], " "); got != `--dangerously-skip-permissions --settings {"attribution":{"commit":""}} do work` {
+	const claudeDefaultSettings = `{"attribution":{"commit":"","pr":""},"pluginConfigs":{"agents-md@builtin":{"options":{"instructionFiles":"claude-md-or-agents-md"}}}}`
+	if got := strings.Join(l.Command[1:], " "); got != `--dangerously-skip-permissions --settings `+claudeDefaultSettings+` do work` {
 		t.Fatalf("claude inherit = %q", got)
 	}
 
@@ -245,7 +250,7 @@ func TestResolveYoloAndOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(l.Command[1:], " "); got != `--model sonnet --effort low --dangerously-skip-permissions --settings {"attribution":{"commit":""}} hi` {
+	if got := strings.Join(l.Command[1:], " "); got != `--model sonnet --effort low --dangerously-skip-permissions --settings `+claudeDefaultSettings+` hi` {
 		t.Fatalf("claude override = %q", got)
 	}
 
@@ -315,15 +320,15 @@ func TestResolveYoloAndOverrides(t *testing.T) {
 		t.Fatalf("unexpected EffectiveYolo for legacy claude config")
 	}
 	l, err = Resolve("claude", "inherit", nil, nil, legacy)
-	if err != nil || !slices.Equal(l.Command[1:], []string{"--verbose", "--dangerously-skip-permissions", "--settings", `{"attribution":{"commit":""}}`}) {
+	if err != nil || !slices.Equal(l.Command[1:], []string{"--verbose", "--dangerously-skip-permissions", "--settings", claudeDefaultSettings}) {
 		t.Fatalf("legacy claude inherit = %q, %v", l.Command, err)
 	}
 	l, err = Resolve("claude", "safe", nil, nil, legacy)
-	if err != nil || !slices.Equal(l.Command[1:], []string{"--verbose", "--settings", `{"attribution":{"commit":""}}`}) {
+	if err != nil || !slices.Equal(l.Command[1:], []string{"--verbose", "--settings", claudeDefaultSettings}) {
 		t.Fatalf("legacy claude safe should strip flag: %q, %v", l.Command, err)
 	}
 	l, err = ResolveWith("claude", "", nil, nil, ResolveOptions{Yolo: &no}, legacy)
-	if err != nil || !slices.Equal(l.Command[1:], []string{"--verbose", "--settings", `{"attribution":{"commit":""}}`}) {
+	if err != nil || !slices.Equal(l.Command[1:], []string{"--verbose", "--settings", claudeDefaultSettings}) {
 		t.Fatalf("legacy claude opts.Yolo=false should strip flag: %q, %v", l.Command, err)
 	}
 	t.Setenv("OPENCODE_CONFIG_CONTENT", "")
@@ -384,7 +389,7 @@ func TestResolveAgentDefaultsAndPermissionModes(t *testing.T) {
 		},
 	}
 
-	const noCommitSig = ` --settings {"attribution":{"commit":""}}`
+	const noCommitSig = ` --settings {"attribution":{"commit":"","pr":""},"pluginConfigs":{"agents-md@builtin":{"options":{"instructionFiles":"claude-md-or-agents-md"}}}}`
 	cases := []struct {
 		agent, profile string
 		wantArgs       string
@@ -431,7 +436,7 @@ func TestResolveAgentDefaultsAndPermissionModes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(l.Command[1:], " "); got != `--model claude-opus-4-6 --effort high --permission-mode plan --settings {"attribution":{"commit":""}}` {
+	if got := strings.Join(l.Command[1:], " "); got != `--model claude-opus-4-6 --effort high --permission-mode plan`+noCommitSig {
 		t.Fatalf("claude:planner with opts.Yolo=false = %q", got)
 	}
 	l, err = ResolveWith("claude", "yolo", nil, nil, ResolveOptions{Yolo: &no}, agentsMap)
@@ -461,7 +466,8 @@ func TestResolveProfileReplaceArgs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(l.Command[1:], " "); got != `--verbose --debug --extra --permission-mode acceptEdits --settings {"attribution":{"commit":""}} req` {
+	const claudeDefaultSettings = `{"attribution":{"commit":"","pr":""},"pluginConfigs":{"agents-md@builtin":{"options":{"instructionFiles":"claude-md-or-agents-md"}}}}`
+	if got := strings.Join(l.Command[1:], " "); got != `--verbose --debug --extra --permission-mode acceptEdits --settings `+claudeDefaultSettings+` req` {
 		t.Fatalf("append = %q", got)
 	}
 
@@ -469,7 +475,7 @@ func TestResolveProfileReplaceArgs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(l.Command[1:], " "); got != `--only-this --permission-mode acceptEdits --settings {"attribution":{"commit":""}} req` {
+	if got := strings.Join(l.Command[1:], " "); got != `--only-this --permission-mode acceptEdits --settings `+claudeDefaultSettings+` req` {
 		t.Fatalf("overwrite = %q", got)
 	}
 
@@ -477,7 +483,7 @@ func TestResolveProfileReplaceArgs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(l.Command[1:], " "); got != `--permission-mode acceptEdits --settings {"attribution":{"commit":""}} req` {
+	if got := strings.Join(l.Command[1:], " "); got != `--permission-mode acceptEdits --settings `+claudeDefaultSettings+` req` {
 		t.Fatalf("clear = %q", got)
 	}
 
@@ -495,7 +501,7 @@ func TestResolveProfileReplaceArgs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(l.Command[1:], " "); got != `--quiet --settings {"attribution":{"commit":""}}` {
+	if got := strings.Join(l.Command[1:], " "); got != `--quiet --settings `+claudeDefaultSettings {
 		t.Fatalf("legacy replace = %q", got)
 	}
 }
@@ -516,35 +522,42 @@ func TestResolveClaudeCommitSignature(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(l.Command[1:], " "); got != `--settings {"attribution":{"commit":""}}` {
+	const (
+		defaultClaudeSettings = `--settings {"attribution":{"commit":"","pr":""},"pluginConfigs":{"agents-md@builtin":{"options":{"instructionFiles":"claude-md-or-agents-md"}}}}`
+		sigOnClaudeSettings   = `--settings {"pluginConfigs":{"agents-md@builtin":{"options":{"instructionFiles":"claude-md-or-agents-md"}}}}`
+	)
+	if got := strings.Join(l.Command[1:], " "); got != defaultClaudeSettings {
 		t.Fatalf("claude default = %q", got)
 	}
 
-	// Profile defaults to commit signature off.
+	// Profile defaults to commit signature off and AGENTS.md fallback on.
 	l, err = Resolve("claude", "default-off", nil, nil, agentsMap)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(l.Command[1:], " "); got != `--settings {"attribution":{"commit":""}}` {
+	if got := strings.Join(l.Command[1:], " "); got != defaultClaudeSettings {
 		t.Fatalf("claude:default-off = %q", got)
 	}
 
-	// Profile with CommitSignature=true omits attribution override.
+	// Profile with CommitSignature=true omits attribution override while keeping AGENTS.md fallback enabled.
 	l, err = Resolve("claude", "sig-on", nil, nil, agentsMap)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(l.Command) != 1 {
-		t.Fatalf("claude:sig-on should not pass --settings, got %q", l.Command)
+	if got := strings.Join(l.Command[1:], " "); got != sigOnClaudeSettings {
+		t.Fatalf("claude:sig-on = %q, want %q", got, sigOnClaudeSettings)
 	}
 
 	// Agent with CommitSignature=true omits attribution override on base launch,
-	// while a profile with default-off still disables commit signature.
+	// while a profile with default-off still disables commit & PR signature.
+	off := false
 	agentsOn := map[string]Agent{
 		"claude": {
 			Claude: ClaudeSettings{CommitSignature: true},
 			Profiles: []Profile{
 				{Name: "off"},
+				{Name: "no-agents-md", Claude: ClaudeSettings{CommitSignature: true, AgentsMDFallback: &off}},
+				{Name: "no-memory", Claude: ClaudeSettings{CommitSignature: true, AutoMemory: &off}},
 			},
 		},
 	}
@@ -552,24 +565,192 @@ func TestResolveClaudeCommitSignature(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(l.Command) != 1 {
-		t.Fatalf("claude with CommitSignature=true should not pass --settings, got %q", l.Command)
+	if got := strings.Join(l.Command[1:], " "); got != sigOnClaudeSettings {
+		t.Fatalf("claude with CommitSignature=true = %q, want %q", got, sigOnClaudeSettings)
 	}
 	l, err = Resolve("claude", "off", nil, nil, agentsOn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(l.Command[1:], " "); got != `--settings {"attribution":{"commit":""}}` {
+	if got := strings.Join(l.Command[1:], " "); got != defaultClaudeSettings {
 		t.Fatalf("claude:off = %q", got)
 	}
+	l, err = Resolve("claude", "no-agents-md", nil, nil, agentsOn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `--settings {"pluginConfigs":{"agents-md@builtin":{"options":{"instructionFiles":"claude-md"}}}}`; strings.Join(l.Command[1:], " ") != want {
+		t.Fatalf("claude:no-agents-md = %q, want %q", strings.Join(l.Command[1:], " "), want)
+	}
+	l, err = Resolve("claude", "no-memory", nil, nil, agentsOn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `--settings {"autoMemoryEnabled":false,"pluginConfigs":{"agents-md@builtin":{"options":{"instructionFiles":"claude-md-or-agents-md"}}}}`; strings.Join(l.Command[1:], " ") != want {
+		t.Fatalf("claude:no-memory = %q, want %q", strings.Join(l.Command[1:], " "), want)
+	}
 
-	// JSON omits zero-value ClaudeSettings.
+	// Agent-level AutoMemory=false and AgentsMDFallback=false inherit into
+	// profiles whose own fields are nil, while explicit true on a profile
+	// overrides the agent and survives JSON round-trip.
+	on := true
+	agentsNoMem := map[string]Agent{
+		"claude": {
+			Claude: ClaudeSettings{AgentsMDFallback: &off, AutoMemory: &off},
+			Profiles: []Profile{
+				{Name: "model-only", Model: "sonnet"},
+				{Name: "force-on", Claude: ClaudeSettings{AgentsMDFallback: &on, AutoMemory: &on}},
+			},
+		},
+	}
+	l, err = Resolve("claude", "", nil, nil, agentsNoMem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `--settings {"attribution":{"commit":"","pr":""},"autoMemoryEnabled":false,"pluginConfigs":{"agents-md@builtin":{"options":{"instructionFiles":"claude-md"}}}}`; strings.Join(l.Command[1:], " ") != want {
+		t.Fatalf("claude with disabled options = %q, want %q", strings.Join(l.Command[1:], " "), want)
+	}
+	l, err = Resolve("claude", "model-only", nil, nil, agentsNoMem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `--model sonnet --settings {"attribution":{"commit":"","pr":""},"autoMemoryEnabled":false,"pluginConfigs":{"agents-md@builtin":{"options":{"instructionFiles":"claude-md"}}}}`; strings.Join(l.Command[1:], " ") != want {
+		t.Fatalf("claude:model-only failed to inherit disabled agent options: %q, want %q", strings.Join(l.Command[1:], " "), want)
+	}
+	l, err = Resolve("claude", "force-on", nil, nil, agentsNoMem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `--settings {"attribution":{"commit":"","pr":""},"pluginConfigs":{"agents-md@builtin":{"options":{"instructionFiles":"claude-md-or-agents-md"}}}}`; strings.Join(l.Command[1:], " ") != want {
+		t.Fatalf("claude:force-on failed to override agent disabled options: %q, want %q", strings.Join(l.Command[1:], " "), want)
+	}
+
+	// JSON omits zero-value ClaudeSettings, but preserves explicit true pointers on profiles.
 	data, err := json.Marshal(Agent{Command: []string{"claude"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(data), "claude") && strings.Contains(string(data), "commit_signature") {
+	if strings.Contains(string(data), "commit_signature") || strings.Contains(string(data), "agents_md_fallback") || strings.Contains(string(data), "auto_memory") {
 		t.Fatalf("zero ClaudeSettings should be omitted: %s", data)
+	}
+	profData, err := json.Marshal(agentsNoMem["claude"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var roundTripped Agent
+	if err := json.Unmarshal(profData, &roundTripped); err != nil {
+		t.Fatal(err)
+	}
+	if p := roundTripped.Profiles[1]; p.Claude.AgentsMDFallback == nil || !*p.Claude.AgentsMDFallback || p.Claude.AutoMemory == nil || !*p.Claude.AutoMemory {
+		t.Fatalf("explicit true profile overrides dropped by json round-trip: %s (%+v)", profData, p.Claude)
+	}
+}
+
+func TestResolveClaudeMultipleSettingsProjectRelativeAndNoTools(t *testing.T) {
+	onPath(t, "claude")
+	project := t.TempDir()
+	relDir := filepath.Join(project, ".claude")
+	if err := os.MkdirAll(relDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(relDir, "agent.json"), []byte(`{"theme":"dark","model":"sonnet","language":"en"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(relDir, "profile.json"), []byte(`{"model":"opus","outputStyle":"concise"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	off, on := false, true
+	agentsMap := map[string]Agent{
+		"claude": {
+			Args:   []string{"--settings", ".claude/agent.json"},
+			Claude: ClaudeSettings{AutoMemory: &off},
+			Fast:   &on,
+			Profiles: []Profile{
+				{
+					Name: "team",
+					Args: []string{"--settings=.claude/profile.json"},
+				},
+			},
+		},
+	}
+
+	// Agent + profile (= form) + per-launch request args (= form) compose in
+	// final precedence order with project-relative resolution, keeping positional
+	// args and args after "--" untouched.
+	l, err := ResolveWith("claude", "team",
+		[]string{`--settings={"language":"ko","extra":"req"}`, "--verbose", "prompt-text", "--", "--settings", "literal"},
+		nil,
+		ResolveOptions{WorkDir: project},
+		agentsMap,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settingsDocs []map[string]any
+	for i := 1; i < len(l.Command); i++ {
+		if l.Command[i] == "--" {
+			break
+		}
+		var raw string
+		switch {
+		case l.Command[i] == "--settings" && i+1 < len(l.Command):
+			raw = l.Command[i+1]
+			i++
+		case strings.HasPrefix(l.Command[i], "--settings="):
+			raw = strings.TrimPrefix(l.Command[i], "--settings=")
+		default:
+			continue
+		}
+		var doc map[string]any
+		if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+			t.Fatalf("settings operand %q invalid JSON: %v", raw, err)
+		}
+		settingsDocs = append(settingsDocs, doc)
+	}
+	if len(settingsDocs) != 1 {
+		t.Fatalf("expected 1 merged --settings flag before '--', got %d in %q", len(settingsDocs), l.Command)
+	}
+	doc := settingsDocs[0]
+	if doc["theme"] != "dark" || doc["model"] != "opus" || doc["outputStyle"] != "concise" || doc["language"] != "ko" || doc["extra"] != "req" {
+		t.Fatalf("precedence merge mismatch: %+v", doc)
+	}
+	if v, ok := doc["autoMemoryEnabled"].(bool); !ok || v {
+		t.Fatalf("expected autoMemoryEnabled=false preserved, got %+v", doc)
+	}
+	if v, ok := doc["fastMode"].(bool); !ok || !v {
+		t.Fatalf("expected fastMode=true preserved, got %+v", doc)
+	}
+	// Remaining request args stay at the end including "-- --settings literal".
+	tail := l.Command[len(l.Command)-5:]
+	if !slices.Equal(tail, []string{"--verbose", "prompt-text", "--", "--settings", "literal"}) {
+		t.Fatalf("unexpected command tail: %q (full=%q)", tail, l.Command)
+	}
+
+	// ResolveWith -> PrepareOneShot(NoTools) preserves autoMemoryEnabled=false
+	// and allowlisted inference keys while stripping pluginConfigs/attribution.
+	lOneShot, err := ResolveWith("claude", "team", nil, nil, ResolveOptions{WorkDir: project}, agentsMap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := claudeagent.New().PrepareOneShot(&lOneShot.Launch, agent.OneShotRequest{Prompt: "side question", NoTools: true}, project, ""); err != nil {
+		t.Fatalf("PrepareOneShot(NoTools): %v", err)
+	}
+	idx := slices.Index(lOneShot.Command, "--settings")
+	if idx < 0 || idx+1 >= len(lOneShot.Command) {
+		t.Fatalf("missing --settings in NoTools argv: %q", lOneShot.Command)
+	}
+	var noToolsDoc map[string]any
+	if err := json.Unmarshal([]byte(lOneShot.Command[idx+1]), &noToolsDoc); err != nil {
+		t.Fatalf("NoTools --settings invalid JSON: %v", err)
+	}
+	if noToolsDoc["disableAllHooks"] != true || noToolsDoc["autoMemoryEnabled"] != false || noToolsDoc["fastMode"] != true || noToolsDoc["model"] != "opus" {
+		t.Fatalf("NoTools --settings lost expected keys: %+v", noToolsDoc)
+	}
+	for _, stripped := range []string{"pluginConfigs", "attribution", "theme"} {
+		if _, has := noToolsDoc[stripped]; has {
+			t.Fatalf("NoTools --settings should not admit %q: %+v", stripped, noToolsDoc)
+		}
 	}
 }
 
@@ -650,12 +831,12 @@ func TestResolveFastMode(t *testing.T) {
 		},
 	}
 
-	// Claude inherits agent Fast=true and merges with CommitSignature=false.
+	// Claude inherits agent Fast=true and merges with CommitSignature=false and default AGENTS.md fallback.
 	l, err := Resolve("claude", "inherit", nil, nil, agents)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(l.Command[1:], []string{"--settings", `{"attribution":{"commit":""},"fastMode":true}`}) {
+	if !slices.Equal(l.Command[1:], []string{"--settings", `{"attribution":{"commit":"","pr":""},"fastMode":true,"pluginConfigs":{"agents-md@builtin":{"options":{"instructionFiles":"claude-md-or-agents-md"}}}}`}) {
 		t.Fatalf("claude inherit fast = %q", l.Command[1:])
 	}
 
@@ -664,7 +845,7 @@ func TestResolveFastMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(l.Command[1:], []string{"--settings", `{"attribution":{"commit":""},"fastMode":false}`}) {
+	if !slices.Equal(l.Command[1:], []string{"--settings", `{"attribution":{"commit":"","pr":""},"fastMode":false,"pluginConfigs":{"agents-md@builtin":{"options":{"instructionFiles":"claude-md-or-agents-md"}}}}`}) {
 		t.Fatalf("claude slow = %q", l.Command[1:])
 	}
 

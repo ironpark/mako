@@ -150,7 +150,7 @@ func markedTurn(m *model, id string, info *protocol.SessionInfo, msg *protocol.C
 	sessions := ggui.Peek(m.Sessions)
 	var host mdview.Host = mdview.Base{}
 	if m != nil && info != nil {
-		host = pageHost{m: m, id: id, doc: docInfo{Node: info.GetNodeId(), Path: joinPath(info.GetProject(), "conversation.md")}}
+		host = sessionPageHostFor(m, id, info, "conversation.md")
 	}
 	rows := make([]ggui.Widget, 0, len(marks))
 	for i, mk := range marks {

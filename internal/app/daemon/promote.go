@@ -193,9 +193,10 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 	configuredAgents := d.agents()
 	var launchPtr *agentspec.Launch
 	resolved, resolveErr := agentspec.ResolveWith(nextReq.GetAgent(), nextReq.GetProfile(), nextReq.GetArgs(), nextReq.GetEnv(), agentspec.ResolveOptions{
-		Model:  nextReq.GetModel(),
-		Effort: nextReq.GetEffort(),
-		Yolo:   nextReq.Yolo,
+		Model:   nextReq.GetModel(),
+		Effort:  nextReq.GetEffort(),
+		Yolo:    nextReq.Yolo,
+		WorkDir: nextReq.GetProject(),
 	}, configuredAgents)
 	if resolveErr != nil {
 		if wasRunning {

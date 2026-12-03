@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/ironpark/mako/internal/agent"
@@ -27,15 +28,16 @@ var hookEvents = []agent.HookEvent{
 // them, alongside the user's own.
 const settingsFlag = "--settings"
 
-// WithCommitSignature configures Claude Code's git commit attribution
-// signature. When enabled is false, it sets attribution.commit to "" in
-// --settings so Claude Code omits its Co-Authored-By trailer. When enabled is
+// WithCommitSignature configures Claude Code's git commit and pull request
+// attribution signatures. When enabled is false, it sets both
+// attribution.commit and attribution.pr to "" in --settings so Claude Code
+// omits its Co-Authored-By trailer and PR attribution footer. When enabled is
 // true, Claude Code's own default or user settings apply.
-func (*Agent) WithCommitSignature(l *agent.Launch, enabled bool) {
+func (a *Agent) WithCommitSignature(l *agent.Launch, enabled bool) {
 	if enabled {
 		return
 	}
-	mergeSettings(l, func(doc map[string]any) {
+	a.mergeSettings(l, func(doc map[string]any) {
 		if b, ok := doc["attribution"].(bool); ok && !b {
 			return
 		}
@@ -44,34 +46,138 @@ func (*Agent) WithCommitSignature(l *agent.Launch, enabled bool) {
 			attr = map[string]any{}
 		}
 		attr["commit"] = ""
+		attr["pr"] = ""
 		doc["attribution"] = attr
 	})
 }
 
+const (
+	// agentsMDCompatPluginID is read by Claude Code v2.1.277+ (including
+	// v2.1.285+, which accepts either agents-md@builtin or
+	// cc-plugin-agents-md@builtin).
+	agentsMDCompatPluginID    = "agents-md@builtin"
+	agentsMDCanonicalPluginID = "cc-plugin-agents-md@builtin"
+)
+
+// WithAgentsMDFallback configures Claude Code's built-in AGENTS.md
+// project-instruction fallback via --settings. When enabled is true (the
+// default), it sets pluginConfigs["agents-md@builtin"].options.instructionFiles
+// to "claude-md-or-agents-md" unless the launch's --settings already specifies
+// an explicit instructionFiles mode. When enabled is false, it restricts any
+// mode that includes AGENTS.md (or unset) to "claude-md" without broadening
+// stricter policies such as "managed-only".
+func (a *Agent) WithAgentsMDFallback(l *agent.Launch, enabled bool) {
+	a.mergeSettings(l, func(doc map[string]any) {
+		plugins, _ := doc["pluginConfigs"].(map[string]any)
+		if plugins == nil {
+			plugins = map[string]any{}
+		}
+		if enabled {
+			for _, pid := range []string{agentsMDCanonicalPluginID, agentsMDCompatPluginID} {
+				if _, ok := instructionFilesMode(plugins, pid); ok {
+					return
+				}
+			}
+			setInstructionFiles(plugins, agentsMDCompatPluginID, "claude-md-or-agents-md")
+			doc["pluginConfigs"] = plugins
+			return
+		}
+		canonMode, hasCanonMode := instructionFilesMode(plugins, agentsMDCanonicalPluginID)
+		compatMode, hasCompatMode := instructionFilesMode(plugins, agentsMDCompatPluginID)
+		canonExcludes := hasCanonMode && !includesAgentsMD(canonMode)
+		compatExcludes := hasCompatMode && !includesAgentsMD(compatMode)
+		if hasCanonMode && includesAgentsMD(canonMode) {
+			target := "claude-md"
+			if compatExcludes {
+				target = compatMode
+			}
+			setInstructionFiles(plugins, agentsMDCanonicalPluginID, target)
+		}
+		if hasCompatMode && includesAgentsMD(compatMode) {
+			target := "claude-md"
+			if canonExcludes {
+				target = canonMode
+			}
+			setInstructionFiles(plugins, agentsMDCompatPluginID, target)
+		}
+		if !canonExcludes && !compatExcludes {
+			if _, hasCanonical := plugins[agentsMDCanonicalPluginID]; hasCanonical {
+				setInstructionFiles(plugins, agentsMDCanonicalPluginID, "claude-md")
+			}
+			setInstructionFiles(plugins, agentsMDCompatPluginID, "claude-md")
+		}
+		doc["pluginConfigs"] = plugins
+	})
+}
+
+func instructionFilesMode(plugins map[string]any, pluginID string) (string, bool) {
+	cfg, ok := plugins[pluginID].(map[string]any)
+	if !ok {
+		return "", false
+	}
+	opts, ok := cfg["options"].(map[string]any)
+	if !ok {
+		return "", false
+	}
+	v, ok := opts["instructionFiles"].(string)
+	if !ok {
+		return "", false
+	}
+	v = strings.TrimSpace(v)
+	return v, v != ""
+}
+
+func includesAgentsMD(mode string) bool {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "", "claude-md-or-agents-md", "claude-md-and-agents-md", "agents-md":
+		return true
+	}
+	return strings.Contains(strings.ToLower(mode), "agents-md")
+}
+
+func setInstructionFiles(plugins map[string]any, pluginID, mode string) {
+	cfg, _ := plugins[pluginID].(map[string]any)
+	if cfg == nil {
+		cfg = map[string]any{}
+	}
+	opts, _ := cfg["options"].(map[string]any)
+	if opts == nil {
+		opts = map[string]any{}
+	}
+	opts["instructionFiles"] = mode
+	cfg["options"] = opts
+	plugins[pluginID] = cfg
+}
+
+// WithAutoMemory configures Claude Code's automatic memory feature via
+// --settings. When enabled is true, Claude Code's own default or user settings
+// apply. When enabled is false, it sets autoMemoryEnabled to false.
+func (a *Agent) WithAutoMemory(l *agent.Launch, enabled bool) {
+	if enabled {
+		return
+	}
+	a.mergeSettings(l, func(doc map[string]any) {
+		doc["autoMemoryEnabled"] = false
+	})
+}
+
 // WithFast configures Claude Code's fast mode via --settings.
-func (*Agent) WithFast(l *agent.Launch, enabled bool) {
-	mergeSettings(l, func(doc map[string]any) {
+func (a *Agent) WithFast(l *agent.Launch, enabled bool) {
+	a.mergeSettings(l, func(doc map[string]any) {
 		doc["fastMode"] = enabled
 	})
 }
 
 // InitialFastMode reads Claude Code's initial fastMode state from the launch's
 // --settings flag, falling back to the user's settings.json.
-func (*Agent) InitialFastMode(l agent.Launch) (bool, bool) {
-	for i := len(l.Command) - 1; i >= 1; i-- {
-		arg := l.Command[i]
-		var raw string
-		switch {
-		case strings.HasPrefix(arg, settingsFlag+"="):
-			raw = strings.TrimPrefix(arg, settingsFlag+"=")
-		case i > 1 && l.Command[i-1] == settingsFlag:
-			raw = arg
-		default:
-			continue
-		}
-		if doc, ok := loadSettingsJSON(raw, l.Env); ok {
-			if v, ok := doc["fastMode"].(bool); ok {
-				return v, true
+func (a *Agent) InitialFastMode(l agent.Launch) (bool, bool) {
+	if len(l.Command) > 1 {
+		spans := a.scanSettingsSpans(l.Command[1:])
+		for i := len(spans) - 1; i >= 0; i-- {
+			if doc, ok := loadSettingsJSON(spans[i].raw, l.Env, l.Dir); ok {
+				if v, ok := doc["fastMode"].(bool); ok {
+					return v, true
+				}
 			}
 		}
 	}
@@ -86,7 +192,7 @@ func (*Agent) InitialFastMode(l agent.Launch) (bool, bool) {
 		}
 	}
 	if configDir != "" {
-		if doc, ok := loadSettingsJSON(filepath.Join(configDir, "settings.json"), l.Env); ok {
+		if doc, ok := loadSettingsJSON(filepath.Join(configDir, "settings.json"), l.Env, l.Dir); ok {
 			if v, ok := doc["fastMode"].(bool); ok {
 				return v, true
 			}
@@ -100,7 +206,7 @@ func (*Agent) InitialFastMode(l agent.Launch) (bool, bool) {
 // inline JSON object, mako merges its hooks (preserving existing matchers) and
 // sets statusLine unless already configured; an unreadable --settings is left
 // untouched and WithHooks returns false.
-func (*Agent) WithHooks(l *agent.Launch, hook, status, _ string) bool {
+func (a *Agent) WithHooks(l *agent.Launch, hook, status, _ string) bool {
 	type handler struct {
 		Type    string `json:"type"`
 		Command string `json:"command"`
@@ -118,7 +224,7 @@ func (*Agent) WithHooks(l *agent.Launch, hook, status, _ string) bool {
 		makoHooks[e.Name] = []matcher{{Hooks: []handler{h}}}
 	}
 
-	return mergeSettings(l, func(doc map[string]any) {
+	return a.mergeSettings(l, func(doc map[string]any) {
 		existingHooks, _ := doc["hooks"].(map[string]any)
 		if existingHooks == nil {
 			existingHooks = map[string]any{}
@@ -142,48 +248,149 @@ func (*Agent) WithHooks(l *agent.Launch, hook, status, _ string) bool {
 	})
 }
 
-// mergeSettings updates an existing --settings JSON document in l.Command in
-// place, or appends a new --settings flag when none is present. It returns
-// false without modifying l.Command if an existing --settings value cannot be
-// read or parsed as a JSON object.
-func mergeSettings(l *agent.Launch, mutate func(doc map[string]any)) bool {
-	for i := 1; i < len(l.Command); i++ {
-		arg := l.Command[i]
-		var raw string
-		inlineEq := false
+type settingsSpan struct {
+	start, end int
+	raw        string
+	inlineEq   bool
+}
+
+func (a *Agent) takesNextValue(name string) bool {
+	if a != nil && len(a.Values) > 0 {
+		return name == a.PinFlag || slices.Contains(a.Values, name) || slices.Contains(a.ResumeFlags, name) || slices.Contains(a.PickerValues, name)
+	}
+	return name == "--session-id" || name == "--resume" || name == "-r" || name == "--from-pr" || slices.Contains(claudeValueFlags, name)
+}
+
+// scanSettingsSpans locates every --settings / --settings=... occurrence in
+// args, stopping at "--" and skipping the value operand of other valued flags.
+func (a *Agent) scanSettingsSpans(args []string) []settingsSpan {
+	var spans []settingsSpan
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			break
+		}
 		switch {
-		case arg == settingsFlag && i+1 < len(l.Command):
-			raw = l.Command[i+1]
+		case arg == settingsFlag:
+			if i+1 < len(args) {
+				spans = append(spans, settingsSpan{start: i, end: i + 2, raw: args[i+1]})
+				i++
+			} else {
+				spans = append(spans, settingsSpan{start: i, end: i + 1, raw: ""})
+			}
 		case strings.HasPrefix(arg, settingsFlag+"="):
-			raw = strings.TrimPrefix(arg, settingsFlag+"=")
-			inlineEq = true
-		default:
-			continue
+			spans = append(spans, settingsSpan{start: i, end: i + 1, raw: strings.TrimPrefix(arg, settingsFlag+"="), inlineEq: true})
+		case strings.HasPrefix(arg, "-") && !strings.Contains(arg, "=") && a.takesNextValue(arg):
+			if i+1 < len(args) {
+				i++
+			}
 		}
-		doc, ok := loadSettingsJSON(raw, l.Env)
-		if !ok {
-			return false
+	}
+	return spans
+}
+
+// ExtractSettingsArgs splits any --settings operands from per-launch request
+// args (respecting "--" and valued flags) so ResolveWith can compose them in
+// precedence order with agent/profile --settings before applying managed
+// settings while keeping remaining request args at the end of the command.
+func (a *Agent) ExtractSettingsArgs(args []string) (settingsArgs, rest []string) {
+	spans := a.scanSettingsSpans(args)
+	if len(spans) == 0 {
+		return nil, args
+	}
+	pos := 0
+	for _, sp := range spans {
+		rest = append(rest, args[pos:sp.start]...)
+		settingsArgs = append(settingsArgs, args[sp.start:sp.end]...)
+		pos = sp.end
+	}
+	rest = append(rest, args[pos:]...)
+	return settingsArgs, rest
+}
+
+// mergeSettingsDocs merges src on top of dst in precedence order, recursively
+// merging nested JSON objects and preserving hooks matchers from both layers.
+func mergeSettingsDocs(dst, src map[string]any) {
+	for k, v := range src {
+		if k == "hooks" {
+			if srcHooks, ok := v.(map[string]any); ok {
+				dstHooks, _ := dst["hooks"].(map[string]any)
+				if dstHooks == nil {
+					dstHooks = map[string]any{}
+				}
+				for event, rawList := range srcHooks {
+					if srcList, ok := rawList.([]any); ok {
+						if dstList, ok := dstHooks[event].([]any); ok {
+							dstHooks[event] = append(slices.Clone(dstList), srcList...)
+							continue
+						}
+					}
+					dstHooks[event] = rawList
+				}
+				dst["hooks"] = dstHooks
+				continue
+			}
 		}
+		if srcMap, ok := v.(map[string]any); ok {
+			if dstMap, ok := dst[k].(map[string]any); ok {
+				mergeSettingsDocs(dstMap, srcMap)
+				continue
+			}
+		}
+		dst[k] = v
+	}
+}
+
+// mergeSettings merges all existing --settings JSON documents in l.Command in
+// precedence order and applies mutate, or appends a new --settings flag when
+// none is present. It returns false without modifying l.Command if any
+// existing --settings value cannot be read or parsed as a JSON object.
+func (a *Agent) mergeSettings(l *agent.Launch, mutate func(doc map[string]any)) bool {
+	if l == nil || len(l.Command) == 0 {
+		return false
+	}
+	args := l.Command[1:]
+	spans := a.scanSettingsSpans(args)
+	if len(spans) == 0 {
+		doc := map[string]any{}
 		mutate(doc)
-		merged, err := json.Marshal(doc)
+		settings, err := json.Marshal(doc)
 		if err != nil {
 			return false
 		}
-		if inlineEq {
-			l.Command[i] = settingsFlag + "=" + string(merged)
-		} else {
-			l.Command[i+1] = string(merged)
-		}
+		l.Command = append(l.Command, settingsFlag, string(settings))
 		return true
 	}
 
-	doc := map[string]any{}
-	mutate(doc)
-	settings, err := json.Marshal(doc)
+	mergedDoc := map[string]any{}
+	for _, sp := range spans {
+		doc, ok := loadSettingsJSON(sp.raw, l.Env, l.Dir)
+		if !ok {
+			return false
+		}
+		mergeSettingsDocs(mergedDoc, doc)
+	}
+	mutate(mergedDoc)
+	merged, err := json.Marshal(mergedDoc)
 	if err != nil {
 		return false
 	}
-	l.Command = append(l.Command, settingsFlag, string(settings))
+	out := make([]string, 0, len(l.Command))
+	out = append(out, l.Command[0])
+	pos := 0
+	for idx, sp := range spans {
+		out = append(out, args[pos:sp.start]...)
+		if idx == 0 {
+			if sp.inlineEq {
+				out = append(out, settingsFlag+"="+string(merged))
+			} else {
+				out = append(out, settingsFlag, string(merged))
+			}
+		}
+		pos = sp.end
+	}
+	out = append(out, args[pos:]...)
+	l.Command = out
 	return true
 }
 
@@ -222,12 +429,12 @@ type claudeSettingsOperand struct {
 // sanitized JSON object containing only allowlisted pure inference keys plus
 // disableAllHooks=true. It fails closed on unreadable/invalid JSON (without
 // echoing raw inline content or paths) or command-bearing credential helpers.
-func sanitizeNoToolsSettingsOperands(operands []claudeSettingsOperand, env map[string]string) (string, error) {
+func sanitizeNoToolsSettingsOperands(operands []claudeSettingsOperand, env map[string]string, workDir string) (string, error) {
 	sanitized := map[string]any{
 		"disableAllHooks": true,
 	}
 	for _, op := range operands {
-		doc, reason := loadSettingsJSONClassified(op.raw, env)
+		doc, reason := loadSettingsJSONClassified(op.raw, env, workDir)
 		if reason != "" {
 			return "", fmt.Errorf("claude: --settings at arg %d failed validation (%s)", op.argIdx, reason)
 		}
@@ -241,6 +448,15 @@ func sanitizeNoToolsSettingsOperands(operands []claudeSettingsOperand, env map[s
 				sanitized[allowedKey] = v
 			}
 		}
+		// Preserve explicit autoMemoryEnabled=false without admitting arbitrary
+		// plugin config or forcing autoMemoryEnabled=true.
+		if v, ok := doc["autoMemoryEnabled"].(bool); ok {
+			if !v {
+				sanitized["autoMemoryEnabled"] = false
+			} else {
+				delete(sanitized, "autoMemoryEnabled")
+			}
+		}
 	}
 	merged, err := json.Marshal(sanitized)
 	if err != nil {
@@ -249,15 +465,16 @@ func sanitizeNoToolsSettingsOperands(operands []claudeSettingsOperand, env map[s
 	return string(merged), nil
 }
 
-func loadSettingsJSON(raw string, env map[string]string) (map[string]any, bool) {
-	doc, reason := loadSettingsJSONClassified(raw, env)
+func loadSettingsJSON(raw string, env map[string]string, workDir string) (map[string]any, bool) {
+	doc, reason := loadSettingsJSONClassified(raw, env, workDir)
 	return doc, reason == ""
 }
 
 // loadSettingsJSONClassified parses a --settings value (inline JSON object or
 // file path) and returns a redacted error category on failure, never echoing
-// raw inline content or paths.
-func loadSettingsJSONClassified(raw string, env map[string]string) (map[string]any, string) {
+// raw inline content or paths. Relative paths are resolved against workDir and
+// rejected when workDir is unknown so the daemon's own CWD is never read.
+func loadSettingsJSONClassified(raw string, env map[string]string, workDir string) (map[string]any, string) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return nil, "empty value"
@@ -276,6 +493,12 @@ func loadSettingsJSONClassified(raw string, env map[string]string) (map[string]a
 			if home != "" {
 				p = filepath.Join(home, p[2:])
 			}
+		}
+		if !filepath.IsAbs(p) {
+			if strings.TrimSpace(workDir) == "" {
+				return nil, "relative file path without working directory"
+			}
+			p = filepath.Join(workDir, p)
 		}
 		var err error
 		body, err = os.ReadFile(p)

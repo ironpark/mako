@@ -277,3 +277,52 @@ func TestGrantsRefuseEarlierSyncedDigestAfterSecondSync(t *testing.T) {
 		t.Fatal("policy change did not alter digest")
 	}
 }
+
+func TestGrantsLegacyDigestsPreserveHoldsWithoutAutoGranting(t *testing.T) {
+	g := OpenGrants(t.TempDir())
+	refs := map[string]string{"TOKEN": "op://v/i/f"}
+	oldHeld := Consumer{Command: []string{"claude"}, Refs: refs, Policy: []string{"commit_signature=true"}}
+	if err := g.MarkSynced("agent:claude:p", oldHeld); err != nil {
+		t.Fatal(err)
+	}
+
+	upgraded := Consumer{
+		Command:       []string{"claude"},
+		Refs:          refs,
+		Policy:        []string{"commit_signature=false"},
+		LegacyDigests: []string{oldHeld.Digest()},
+	}
+	if err := g.Check("agent:claude:p", upgraded); !errors.Is(err, ErrNotGranted) {
+		t.Fatalf("upgraded held consumer was not refused: %v", err)
+	}
+	if err := g.ApproveLocalEdit("agent:claude:p", upgraded); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Check("agent:claude:p", upgraded); !errors.Is(err, ErrNotGranted) {
+		t.Fatalf("ApproveLocalEdit released legacy held consumer: %v", err)
+	}
+	held, err := g.Held(map[string]Consumer{"agent:claude:p": upgraded})
+	if err != nil || len(held) != 1 || held[0] != "agent:claude:p" {
+		t.Fatalf("Held = %v, %v; want [agent:claude:p]", held, err)
+	}
+	if err := g.ApproveHeld("agent:claude:p", upgraded); err != nil {
+		t.Fatalf("ApproveHeld(legacy): %v", err)
+	}
+	if err := g.Check("agent:claude:p", upgraded); err != nil {
+		t.Fatalf("Check after ApproveHeld: %v", err)
+	}
+
+	// LegacyDigests must NEVER auto-grant a new synced config just because
+	// Granted holds the legacy digest (e.g. when a peer flips commit_signature
+	// from true to false on an already-upgraded node).
+	g2 := OpenGrants(t.TempDir())
+	if err := g2.Check("agent:claude:p", oldHeld); err != nil {
+		t.Fatal(err)
+	}
+	if err := g2.MarkSynced("agent:claude:p", upgraded); err != nil {
+		t.Fatal(err)
+	}
+	if err := g2.Check("agent:claude:p", upgraded); !errors.Is(err, ErrNotGranted) {
+		t.Fatalf("peer change matching legacy Granted was auto-granted: %v", err)
+	}
+}

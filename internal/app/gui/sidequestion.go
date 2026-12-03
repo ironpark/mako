@@ -525,8 +525,7 @@ func sideChatPanel(m *model, id string, state *chatState) ggui.Widget {
 			widget.Text(T("Off-topic · not added to main history")).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis(),
 		).Gap(2).Stretch()).Pad(10, 12)
 
-		info, _ := m.session(id)
-		host := pageHost{m: m, id: id, doc: docInfo{Node: info.GetNodeId(), Path: joinPath(info.GetProject(), "side-chat.md")}}
+		host := sessionPageHost(m, id, "side-chat.md")
 
 		var feed ggui.Widget
 		if len(entries) == 0 {

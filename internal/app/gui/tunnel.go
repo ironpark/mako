@@ -101,6 +101,14 @@ func webPort(u *url.URL) int {
 	return 0
 }
 
+func (m *model) openExternal(raw string) {
+	if m != nil && m.openExternalURL != nil {
+		_ = m.openExternalURL(raw)
+		return
+	}
+	_ = platform.OpenURL(raw)
+}
+
 // openWeb opens a web address a session on node printed: through a tunnel
 // when it is on that node's loopback and the node is another, else as it
 // is.
@@ -111,7 +119,7 @@ func (m *model) openWeb(node, raw string) {
 		port = webPort(u)
 	}
 	if port == 0 || m.onThisMachine(node) || m.canTransfer(node) != nil {
-		_ = platform.OpenURL(raw)
+		m.openExternal(raw)
 		return
 	}
 	m.forward(node, port, func(t tunnelInfo) {
@@ -120,7 +128,7 @@ func (m *model) openWeb(node, raw string) {
 			host = "localhost" // the tunnel listens on IPv4's loopback, which this reaches
 		}
 		u.Host = net.JoinHostPort(host, strconv.Itoa(t.Local))
-		_ = platform.OpenURL(u.String())
+		m.openExternal(u.String())
 	})
 }
 

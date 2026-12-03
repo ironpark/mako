@@ -251,22 +251,61 @@ func agyCyclePermissionMode(mode string) string {
 	return ""
 }
 
+type statusLinePayload struct {
+	ConversationID          string `json:"conversation_id"`
+	CamelConversationID     string `json:"conversationId"`
+	SessionID               string `json:"session_id"`
+	TranscriptPath          string `json:"transcript_path"`
+	CamelTranscriptPath     string `json:"transcriptPath"`
+	AgentState              string `json:"agent_state"`
+	ToolConfirmationPending bool   `json:"tool_confirmation_pending"`
+	IsSubagent              bool   `json:"is_subagent"`
+	CamelIsSubagent         bool   `json:"isSubagent"`
+	AgentID                 string `json:"agent_id"`
+	CamelAgentID            string `json:"agentId"`
+	SubagentID              string `json:"subagent_id"`
+	CamelSubagentID         string `json:"subagentId"`
+	ParentConversationID    string `json:"parent_conversation_id"`
+	CamelParentID           string `json:"parentConversationId"`
+}
+
+func (s statusLinePayload) convID() string {
+	return cmp.Or(strings.TrimSpace(s.ConversationID), strings.TrimSpace(s.CamelConversationID), strings.TrimSpace(s.SessionID))
+}
+
+func (s statusLinePayload) isExplicitSubAgent() bool {
+	convID := s.convID()
+	parentID := cmp.Or(strings.TrimSpace(s.ParentConversationID), strings.TrimSpace(s.CamelParentID))
+	return s.IsSubagent || s.CamelIsSubagent ||
+		strings.TrimSpace(s.AgentID) != "" || strings.TrimSpace(s.CamelAgentID) != "" ||
+		strings.TrimSpace(s.SubagentID) != "" || strings.TrimSpace(s.CamelSubagentID) != "" ||
+		(parentID != "" && parentID != convID)
+}
+
+// IsSubAgentStatus reports whether input is a statusLine payload explicitly
+// marked as belonging to a subagent/worker so the daemon drops it completely
+// before updating parent usage metrics or foreground conversation pin.
+func (*Agent) IsSubAgentStatus(input []byte) bool {
+	var state statusLinePayload
+	if json.Unmarshal(input, &state) != nil {
+		return false
+	}
+	return state.isExplicitSubAgent()
+}
+
 // StatusHookEvent extracts live conversation identity and waiting/working state
 // from agy's statusLine JSON payload, supplementing hooks.json (which does not
 // fire on tool confirmation prompts).
 func (*Agent) StatusHookEvent(input []byte) (agent.Event, bool) {
-	var state struct {
-		ConversationID          string `json:"conversation_id"`
-		SessionID               string `json:"session_id"`
-		TranscriptPath          string `json:"transcript_path"`
-		AgentState              string `json:"agent_state"`
-		ToolConfirmationPending bool   `json:"tool_confirmation_pending"`
-	}
+	var state statusLinePayload
 	if json.Unmarshal(input, &state) != nil {
 		return agent.Event{}, false
 	}
-	convID := cmp.Or(strings.TrimSpace(state.ConversationID), strings.TrimSpace(state.SessionID))
-	transcript := strings.TrimSpace(state.TranscriptPath)
+	if state.isExplicitSubAgent() {
+		return agent.Event{}, false
+	}
+	convID := state.convID()
+	transcript := normalizeTranscriptPath(cmp.Or(state.TranscriptPath, state.CamelTranscriptPath))
 	switch {
 	case state.ToolConfirmationPending || state.AgentState == "reviewing":
 		return agent.Event{Kind: agent.Waiting, SessionID: convID, Transcript: transcript}, true

@@ -57,6 +57,9 @@ func AgentSecretConsumer(a agentspec.Agent, profile string) (c secretref.Consume
 	effort := a.Effort
 	fast := a.Fast
 	commitSig := a.Claude.CommitSignature
+	agentsMD := a.Claude.AgentsMDFallbackEnabled()
+	autoMemory := a.Claude.AutoMemoryEnabled()
+	legacyCommitSig := commitSig
 	var ctxServers *[]string
 	if profile != "" {
 		if p, found := a.Profile(profile); found {
@@ -83,30 +86,50 @@ func AgentSecretConsumer(a agentspec.Agent, profile string) (c secretref.Consume
 			if p.Fast != nil {
 				fast = p.Fast
 			}
+			commitSig = p.Claude.CommitSignature
 			if p.Claude.CommitSignature {
-				commitSig = true
+				legacyCommitSig = true
 			}
+			agentsMD = p.EffectiveAgentsMDFallback(a)
+			autoMemory = p.EffectiveAutoMemory(a)
 			ctxServers = p.ContextServers
 		}
 	}
-	policy := []string{
-		"yolo=" + strconv.FormatBool(yolo),
-		"permission=" + permission,
-		"sandbox=" + sandbox,
-		"model=" + model,
-		"effort=" + effort,
-		"commit_signature=" + strconv.FormatBool(commitSig),
-		"protocol=" + a.Protocol,
+	buildPolicy := func(sig, includeOverrides bool) []string {
+		p := []string{
+			"yolo=" + strconv.FormatBool(yolo),
+			"permission=" + permission,
+			"sandbox=" + sandbox,
+			"model=" + model,
+			"effort=" + effort,
+			"commit_signature=" + strconv.FormatBool(sig),
+			"protocol=" + a.Protocol,
+		}
+		if fast != nil {
+			p = append(p, "fast="+strconv.FormatBool(*fast))
+		}
+		if ctxServers != nil {
+			list := slices.Clone(*ctxServers)
+			slices.Sort(list)
+			p = append(p, "context_servers="+strings.Join(list, ","))
+		}
+		if includeOverrides {
+			if !agentsMD {
+				p = append(p, "agents_md_fallback=false")
+			}
+			if !autoMemory {
+				p = append(p, "auto_memory=false")
+			}
+		}
+		return p
 	}
-	if fast != nil {
-		policy = append(policy, "fast="+strconv.FormatBool(*fast))
+	cmd := slices.Clone(a.Command)
+	c = secretref.Consumer{Command: cmd, Args: args, Refs: refs, Policy: buildPolicy(commitSig, true)}
+	if legacyCommitSig != commitSig && agentsMD && autoMemory {
+		legacy := secretref.Consumer{Command: cmd, Args: args, Refs: refs, Policy: buildPolicy(legacyCommitSig, false)}
+		c.LegacyDigests = []string{legacy.Digest()}
 	}
-	if ctxServers != nil {
-		list := slices.Clone(*ctxServers)
-		slices.Sort(list)
-		policy = append(policy, "context_servers="+strings.Join(list, ","))
-	}
-	return secretref.Consumer{Command: slices.Clone(a.Command), Args: args, Refs: refs, Policy: policy}, true
+	return c, true
 }
 
 // MCPSecretConsumer is what an MCP server's command hands its references

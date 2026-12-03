@@ -148,14 +148,16 @@ type model struct {
 	Nodes *ggui.StateValue[[]*protocol.Node]
 	// Access is who the daemon lets in and the requests waiting; nil while
 	// unknown, or with the mesh off.
-	Access      *ggui.StateValue[*protocol.AccessInfo]
-	AccessNote  *ggui.StateValue[string] // the last access change's outcome
-	AccessKey   *ggui.StateValue[string] // a key being let in, as typed
-	asked       map[string]ui.ToastID    // requests told of, by their toasts; UI goroutine only
-	hooksNoted  map[string]time.Time     // command files told of as skipped, when; see worktreehooks.go
-	ws          *wsState                 // how the workspace is kept and written down; see wsstate.go
-	prefsWriter *fileWriter              // writes gui.json
-	titleCache  *titleCache              // titles.json; see titlecache.go
+	Access          *ggui.StateValue[*protocol.AccessInfo]
+	AccessNote      *ggui.StateValue[string]     // the last access change's outcome
+	AccessKey       *ggui.StateValue[string]     // a key being let in, as typed
+	asked           map[string]ui.ToastID        // requests told of, by their toasts; UI goroutine only
+	hooksNoted      map[string]time.Time         // command files told of as skipped, when; see worktreehooks.go
+	openExternalURL func(string) error           // optional override for platform.OpenURL in tests
+	openBrowserHook func(node, path, sel string) // optional override for openBrowser in headless tests
+	ws              *wsState                     // how the workspace is kept and written down; see wsstate.go
+	prefsWriter     *fileWriter                  // writes gui.json
+	titleCache      *titleCache                  // titles.json; see titlecache.go
 	// tabNodes are the nodes of session tabs, and missing when each tab's
 	// session went missing from the list; see leftover.go.
 	tabNodes map[string]string
