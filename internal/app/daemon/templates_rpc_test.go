@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"log/slog"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -20,9 +21,14 @@ func TestRunTemplateRPC(t *testing.T) {
 	cfg := config.Default()
 	cfg.P2P.Disabled = true
 	cfg.Discovery = config.Discovery{}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
 	cfg.Agents = map[string]agentspec.Agent{
 		"claude": {
-			Command:       []string{"claude"},
+			Command:       []string{exe},
+			Enabled:       &on,
 			AllowTemplate: &off,
 			Profiles: []agentspec.Profile{
 				{Name: "manual-only", AllowTemplate: &off},

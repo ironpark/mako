@@ -2390,11 +2390,34 @@ func (h *Host) dialControl(ctx context.Context, target PeerID) (*ctrlSession, er
 	h.ctrlMu.Unlock()
 
 	stopHost := context.AfterFunc(h.ctx, dialCancel)
-	conn, err := h.dest.DialStream(dialCtx, net.JoinHostPort(target.String(), strconv.Itoa(portControl)))
+	addr := net.JoinHostPort(target.String(), strconv.Itoa(portControl))
+	var (
+		conn net.Conn
+		sess *ctrlSession
+		err  error
+	)
+	for try := 0; try < 3; try++ {
+		if existing := h.getControl(target); existing != nil {
+			sess, err = existing, nil
+			break
+		}
+		conn, err = h.dest.DialStream(dialCtx, addr)
+		if err == nil || !isRetryableNetDBLookupErr(err) || dialCtx.Err() != nil {
+			break
+		}
+		timer := time.NewTimer(100 * time.Millisecond)
+		select {
+		case <-timer.C:
+		case <-dialCtx.Done():
+			timer.Stop()
+		}
+		if dialCtx.Err() != nil {
+			break
+		}
+	}
 	stopHost()
 	dialCancel()
-	var sess *ctrlSession
-	if err == nil {
+	if err == nil && conn != nil {
 		sess, err = h.installControl(target, conn, true)
 		if err != nil {
 			_ = conn.Close()
@@ -2402,7 +2425,7 @@ func (h *Host) dialControl(ctx context.Context, target PeerID) (*ctrlSession, er
 	}
 
 	h.ctrlMu.Lock()
-	if err != nil && !h.ctrlClosed {
+	if (err != nil || sess == nil) && !h.ctrlClosed {
 		if existing := h.ctrlPeers[target]; existing != nil {
 			sess, err = existing, nil
 		}
@@ -2412,6 +2435,10 @@ func (h *Host) dialControl(ctx context.Context, target PeerID) (*ctrlSession, er
 	close(attempt.done)
 	h.ctrlMu.Unlock()
 	return sess, err
+}
+
+func isRetryableNetDBLookupErr(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "netdb: lookup request expired")
 }
 
 func (h *Host) installControl(target PeerID, conn net.Conn, outbound bool) (*ctrlSession, error) {
