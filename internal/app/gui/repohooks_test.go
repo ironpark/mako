@@ -10,8 +10,8 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
-	"github.com/ironpark/mako/internal/agent/repotrust"
 	"github.com/ironpark/mako/internal/app/gui/i18n"
+	"github.com/ironpark/mako/internal/sys/repotrust"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 

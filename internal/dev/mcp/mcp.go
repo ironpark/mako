@@ -1,7 +1,7 @@
 // Package mcp defines the configuration types and pure-Go helpers for
 // MCP servers (Zed's context servers): those of installed Zed extensions
 // and those configured by hand. The runtime resolver that executes Zed
-// extension Wasm modules lives in internal/mcp/resolver.
+// extension Wasm modules lives in internal/dev/mcp/resolver.
 package mcp
 
 import (
@@ -33,6 +33,29 @@ type Command struct {
 	Path string            `json:"path"`
 	Args []string          `json:"args,omitempty"`
 	Env  map[string]string `json:"env,omitempty"`
+}
+
+// Launch is an MCP server resolved for an agent launch: one it runs with
+// Command, or one it reaches at URL over streamable HTTP, sending
+// BearerToken. A server may give both, and an agent that speaks HTTP takes
+// the URL, which spares a process for each session.
+type Launch struct {
+	ID      string
+	Command string
+	Args    []string
+	Env     map[string]string
+
+	URL         string
+	BearerToken string
+}
+
+// ArgList is the server's arguments, empty rather than nil, as a
+// configuration lists them.
+func (s Launch) ArgList() []string {
+	if s.Args == nil {
+		return []string{}
+	}
+	return s.Args
 }
 
 // ExpandHome is p with a leading ~ in the home directory.

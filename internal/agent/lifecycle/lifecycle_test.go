@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/agent/repotrust"
+	"github.com/ironpark/mako/internal/sys/repotrust"
 )
 
 func writeFile(t *testing.T, path, content string) {

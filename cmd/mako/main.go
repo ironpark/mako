@@ -15,11 +15,11 @@ import (
 	"time"
 
 	agentspec "github.com/ironpark/mako/internal/agent/agentspec/spec"
-	"github.com/ironpark/mako/internal/agent/repotrust"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/mesh/daemonctl"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
+	"github.com/ironpark/mako/internal/sys/repotrust"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"rsc.io/qr"

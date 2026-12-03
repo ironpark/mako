@@ -290,8 +290,7 @@ func TestAgentLayerBoundary(t *testing.T) {
 }
 
 // TestDevLayerBoundary guarantees packages under internal/dev/... never depend
-// on mesh/, plugin/, or app/ layers (sibling L2 agent/ core types such as
-// repotrust and agent.MCPServer are allowed).
+// on agent/, mesh/, plugin/, or app/ layers.
 func TestDevLayerBoundary(t *testing.T) {
 	t.Parallel()
 
@@ -300,6 +299,7 @@ func TestDevLayerBoundary(t *testing.T) {
 		t.Fatalf("go list internal/dev/...: %v\n%s", err, out)
 	}
 	forbidden := []string{
+		"github.com/ironpark/mako/internal/agent",
 		"github.com/ironpark/mako/internal/mesh/",
 		"github.com/ironpark/mako/internal/plugin",
 		"github.com/ironpark/mako/internal/app/",

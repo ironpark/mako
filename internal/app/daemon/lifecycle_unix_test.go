@@ -21,8 +21,8 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/codex"
 	"github.com/ironpark/mako/internal/agent/lifecycle"
-	"github.com/ironpark/mako/internal/agent/repotrust"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/sys/repotrust"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )

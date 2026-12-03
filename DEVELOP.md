@@ -117,7 +117,7 @@ take it out before you commit.
     internal/sys/secretref       1Password (op://) and keychain (keychain://) resolution and grants
     internal/sys/secretseal      P-256 ECDH + AES-GCM sealing for front-end secret replies
     internal/agent/policy        tool-call auto-allow/deny rules and shell command matching
-    internal/agent/repotrust     SHA-256 trust store for repository-defined command files
+    internal/sys/repotrust       SHA-256 trust store for repository-defined command files
     internal/sys/safeexec        fork(2) preflight checks, StartGate and binary discovery
     internal/sys/sandbox         macOS Seatbelt (sandbox-exec) process-tree isolation
     internal/sys/homefs          agent home directory file I/O with os.Root sandbox confinement

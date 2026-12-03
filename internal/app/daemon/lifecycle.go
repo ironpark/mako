@@ -9,9 +9,9 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/lifecycle"
-	"github.com/ironpark/mako/internal/agent/repotrust"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/dev/gitops"
+	"github.com/ironpark/mako/internal/sys/repotrust"
 )
 
 // A session's lifecycle hooks (internal/lifecycle) run in the background,

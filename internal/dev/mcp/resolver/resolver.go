@@ -16,7 +16,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/dev/mcp"
 	"github.com/ironpark/mako/internal/dev/zed"
 	"github.com/ironpark/mako/internal/dev/zedhost"
@@ -25,7 +24,7 @@ import (
 
 // Launch is a server resolved to the command that starts it, as an
 // agent's driver gives it to the agent.
-type Launch = agent.Server
+type Launch = mcp.Launch
 
 // Resolver turns the servers configured into commands, running the wasm
 // of the extensions that have them. What an extension answered is kept

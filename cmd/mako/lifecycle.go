@@ -7,7 +7,7 @@ import (
 
 	agentspec "github.com/ironpark/mako/internal/agent/agentspec/spec"
 	"github.com/ironpark/mako/internal/agent/lifecycle"
-	"github.com/ironpark/mako/internal/agent/repotrust"
+	"github.com/ironpark/mako/internal/sys/repotrust"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 

@@ -17,6 +17,7 @@ import (
 	"github.com/ironpark/gostty/input"
 
 	"github.com/ironpark/mako/internal/agent/detect"
+	"github.com/ironpark/mako/internal/dev/mcp"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -93,24 +94,7 @@ func (l *Launch) SetEnv(key, value string) {
 // with Command, or one it reaches at URL over streamable HTTP, sending
 // BearerToken. A server may give both, and an agent that speaks HTTP takes
 // the URL, which spares a process for each session.
-type Server struct {
-	ID      string
-	Command string
-	Args    []string
-	Env     map[string]string
-
-	URL         string
-	BearerToken string
-}
-
-// ArgList is the server's arguments, empty rather than nil, as a
-// configuration lists them.
-func (s Server) ArgList() []string {
-	if s.Args == nil {
-		return []string{}
-	}
-	return s.Args
-}
+type Server = mcp.Launch
 
 // Servers gives an agent MCP servers as it starts.
 type Servers interface {
