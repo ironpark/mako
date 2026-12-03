@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ironpark/mako/internal/plugin/hostapi"
 	pluginmanifest "github.com/ironpark/mako/internal/plugin/manifest"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -215,9 +216,11 @@ func splitInstanceKey(key string) (blockID, scopeKey string) {
 	return blockID, scopeKey
 }
 
-// tabContextFor builds a TabContext when instID is non-empty.
+// tabContextFor builds a TabContext when instID or params is non-empty so
+// viewers (including default folder viewers carrying an activeSession hint)
+// can pass per-viewer params into ctx.tab.
 func tabContextFor(instID, params string) *TabContext {
-	if instID == "" {
+	if instID == "" && params == "" {
 		return nil
 	}
 	tc := &TabContext{Key: instID}
@@ -225,6 +228,21 @@ func tabContextFor(instID, params string) *TabContext {
 		tc.Params = json.RawMessage(params)
 	}
 	return tc
+}
+
+// filterScopeForPlugin strips session-enumeration metadata (ctx.sessions) when
+// p does not hold the sessions:read grant.
+func (p *plugin) filterScopeForPlugin(sc ScopeContext) ScopeContext {
+	if p == nil || !p.hasGrant(hostapi.PermSessionsRead) {
+		sc.Sessions = nil
+	}
+	return sc
+}
+
+// resolveScopeForPlugin resolves scopeKey and gates session-list metadata on p's
+// sessions:read grant.
+func (p *plugin) resolveScopeForPlugin(scopeKey string) ScopeContext {
+	return p.filterScopeForPlugin(p.m.resolveScope(scopeKey))
 }
 
 // resolveScope builds a ScopeContext for a validated canonical scopeKey,

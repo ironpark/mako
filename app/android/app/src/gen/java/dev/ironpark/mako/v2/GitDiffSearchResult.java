@@ -23,6 +23,7 @@ public  final class GitDiffSearchResult extends
     matches_ = emptyProtobufList();
     resolvedBase_ = "";
     checkpoint_ = "";
+    disabledReason_ = "";
   }
   public static final int DIFF_SCOPE_FIELD_NUMBER = 1;
   private java.lang.String diffScope_;
@@ -308,6 +309,53 @@ public  final class GitDiffSearchResult extends
       com.google.protobuf.ByteString value) {
     checkByteStringIsUtf8(value);
     checkpoint_ = value.toStringUtf8();
+
+  }
+
+  public static final int DISABLED_REASON_FIELD_NUMBER = 7;
+  private java.lang.String disabledReason_;
+  /**
+   * <code>string disabled_reason = 7 [json_name = "disabledReason"];</code>
+   * @return The disabledReason.
+   */
+  @java.lang.Override
+  public java.lang.String getDisabledReason() {
+    return disabledReason_;
+  }
+  /**
+   * <code>string disabled_reason = 7 [json_name = "disabledReason"];</code>
+   * @return The bytes for disabledReason.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getDisabledReasonBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(disabledReason_);
+  }
+  /**
+   * <code>string disabled_reason = 7 [json_name = "disabledReason"];</code>
+   * @param value The disabledReason to set.
+   */
+  private void setDisabledReason(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    disabledReason_ = value;
+  }
+  /**
+   * <code>string disabled_reason = 7 [json_name = "disabledReason"];</code>
+   */
+  private void clearDisabledReason() {
+
+    disabledReason_ = getDefaultInstance().getDisabledReason();
+  }
+  /**
+   * <code>string disabled_reason = 7 [json_name = "disabledReason"];</code>
+   * @param value The bytes for disabledReason to set.
+   */
+  private void setDisabledReasonBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    disabledReason_ = value.toStringUtf8();
 
   }
 
@@ -717,6 +765,55 @@ public  final class GitDiffSearchResult extends
       return this;
     }
 
+    /**
+     * <code>string disabled_reason = 7 [json_name = "disabledReason"];</code>
+     * @return The disabledReason.
+     */
+    @java.lang.Override
+    public java.lang.String getDisabledReason() {
+      return instance.getDisabledReason();
+    }
+    /**
+     * <code>string disabled_reason = 7 [json_name = "disabledReason"];</code>
+     * @return The bytes for disabledReason.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getDisabledReasonBytes() {
+      return instance.getDisabledReasonBytes();
+    }
+    /**
+     * <code>string disabled_reason = 7 [json_name = "disabledReason"];</code>
+     * @param value The disabledReason to set.
+     * @return This builder for chaining.
+     */
+    public Builder setDisabledReason(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setDisabledReason(value);
+      return this;
+    }
+    /**
+     * <code>string disabled_reason = 7 [json_name = "disabledReason"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearDisabledReason() {
+      copyOnWrite();
+      instance.clearDisabledReason();
+      return this;
+    }
+    /**
+     * <code>string disabled_reason = 7 [json_name = "disabledReason"];</code>
+     * @param value The bytes for disabledReason to set.
+     * @return This builder for chaining.
+     */
+    public Builder setDisabledReasonBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setDisabledReasonBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.GitDiffSearchResult)
   }
   @java.lang.Override
@@ -740,10 +837,11 @@ public  final class GitDiffSearchResult extends
             "truncated_",
             "resolvedBase_",
             "checkpoint_",
+            "disabledReason_",
           };
           java.lang.String info =
-              "\u0000\u0006\u0000\u0000\u0001\u0006\u0006\u0000\u0001\u0000\u0001\u0208\u0002\u001b" +
-              "\u0003\u0004\u0004\u0007\u0005\u0208\u0006\u0208";
+              "\u0000\u0007\u0000\u0000\u0001\u0007\u0007\u0000\u0001\u0000\u0001\u0208\u0002\u001b" +
+              "\u0003\u0004\u0004\u0007\u0005\u0208\u0006\u0208\u0007\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

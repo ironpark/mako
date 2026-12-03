@@ -9,7 +9,7 @@ import { pickedCount, safeKey, sanitizeText, stack } from "../state.js";
 import { dirGroups } from "../tree.js";
 
 function isReadOnlyScope(s: PanelState | null | undefined): boolean {
-  return Boolean(s && (s.base || (s.diffScope && s.diffScope !== "uncommitted")));
+  return Boolean(s && s.diffScope && s.diffScope !== "uncommitted");
 }
 
 function scopeFiles(s: PanelState): GitFile[] {
@@ -374,11 +374,17 @@ function renderScopeBar(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode {
     })),
     { key: "scope-seg", variant: "segmented", grow: 1 },
   );
+  const searchDisabled = (
+    (active === "commits" && !s.scopeCommitHash)
+    || (active === "branch" && Boolean(s.scopedErr || (s.scoped && s.scoped.diffScope === "branch" && s.scoped.disabledReason)))
+    || (active === "latest_turn" && Boolean(s.scopedErr || (s.scoped && s.scoped.diffScope === "latest_turn" && (!s.scoped.hasTurnCheckpoint || s.scoped.disabledReason))))
+  );
   const searchBtn = ui.button("", {
     key: "changes-search",
     icon: "search",
     variant: "ghost",
     size: "small",
+    disabled: searchDisabled,
     placeholder: t("Search diff"),
     onTap: ["searchDiff"],
   });

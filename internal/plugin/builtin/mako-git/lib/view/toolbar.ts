@@ -131,7 +131,7 @@ export function renderToolbar(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode 
 
   // Session worktree base toggle: "vs HEAD" / "since <base>"
   if (wt && wt.base) {
-    const baseLabel = s.base ? t("since {base}", { base: wt.base }) : t("vs HEAD");
+    const baseLabel = (s.diffScope === "branch" && s.scoped !== null) ? t("since {base}", { base: wt.base }) : t("vs HEAD");
     leftItems.push(ui.button(baseLabel, {
       key: "base-toggle",
       variant: "ghost",

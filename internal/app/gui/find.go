@@ -41,6 +41,7 @@ func (m *model) openFind() {
 	if !isSessionTab(sel) {
 		return
 	}
+	m.closeDiffSearch()
 	m.findFocus = true
 	m.FindOpen.Set(true)
 }

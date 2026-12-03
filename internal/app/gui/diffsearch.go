@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -81,7 +80,10 @@ func (t diffSearchTarget) matchesGroup(g diffGroup) bool {
 	}
 	switch sc {
 	case protocol.DiffScopeLatestTurn:
-		return t.SessionID == g.SessionID
+		if t.SessionID != "" || g.SessionID != "" {
+			return t.SessionID == g.SessionID
+		}
+		return t.Checkpoint != "" && t.Checkpoint == g.Checkpoint
 	case protocol.DiffScopeBranch:
 		return t.Base == g.Base || t.Base == "auto" || g.Base == "auto"
 	default:
@@ -114,9 +116,13 @@ type diffSearchActiveForTab struct {
 	JumpSeq uint64
 }
 
-// diffSearchSnapshot holds the reactive result set of a workspace diff search.
+// diffSearchSnapshot holds the reactive result set of a workspace diff search,
+// bound to the exact Target, Query, and request generation that produced it.
 type diffSearchSnapshot struct {
+	Target     diffSearchTarget
 	Query      string
+	Gen        uint64
+	Complete   bool
 	Matches    []*protocol.GitDiffSearchMatch
 	TotalFiles int32
 	Truncated  bool
@@ -131,11 +137,14 @@ type diffSearchSnapshot struct {
 // search bar, drops focus, or resets match index. UI goroutine only.
 type diffSearchState struct {
 	Open       *ggui.StateValue[bool]
+	Owner      *ggui.StateValue[string] // "" = main window, spaceID = owning Space window
 	Query      *ggui.StateValue[string]
 	Target     *ggui.StateValue[diffSearchTarget]
 	Result     *ggui.StateValue[diffSearchSnapshot]
 	DrawerOpen *ggui.StateValue[bool]
 
+	ownerSW        *spaceWindowState
+	openedOverTab  string // non-diff tab active when search_diff intent opened the bar
 	focusField     bool
 	debounceTimer  *time.Timer
 	inFlightCancel context.CancelFunc
@@ -147,6 +156,7 @@ type diffSearchState struct {
 func newDiffSearchState() *diffSearchState {
 	return &diffSearchState{
 		Open:       ggui.State(false),
+		Owner:      ggui.State(""),
 		Query:      ggui.State(""),
 		Target:     ggui.State(diffSearchTarget{}),
 		Result:     ggui.State(diffSearchSnapshot{ActiveIdx: -1}),
@@ -176,6 +186,17 @@ func (s *diffSearchState) dropScroll(tabID string) {
 	}
 }
 
+func (s *diffSearchState) pruneScrolls(open map[string]diffTab) {
+	if s == nil || len(s.scrolls) == 0 {
+		return
+	}
+	for id := range s.scrolls {
+		if _, ok := open[id]; !ok {
+			delete(s.scrolls, id)
+		}
+	}
+}
+
 func (s *diffSearchState) cancelPending() {
 	if s == nil {
 		return
@@ -190,16 +211,16 @@ func (s *diffSearchState) cancelPending() {
 	}
 }
 
-// nodeSupportsRevision reports whether nodeID's daemon supports minRev (local
-// or unknown nodes are assumed compatible).
-func (m *model) nodeSupportsRevision(nodeID string, minRev int64) bool {
-	if nodeID == "" || nodeID == ggui.Peek(m.Conn).Self.GetId() {
-		return true
+// supportsDiffScopes reports whether both the local forwarding daemon and
+// nodeID's target daemon advertise at least RevisionDiffScopes, using the
+// shared nodeSupportsRevision helper from resume.go.
+func (m *model) supportsDiffScopes(nodeID string) bool {
+	conn := ggui.Peek(m.Conn)
+	target := nodeID
+	if target == "" {
+		target = conn.Self.GetId()
 	}
-	if n, ok := nodeIn(ggui.Peek(m.Nodes), nodeID); ok && n.GetRevision() > 0 && n.GetRevision() < minRev {
-		return false
-	}
-	return true
+	return nodeSupportsRevision(conn, ggui.Peek(m.Nodes), target, protocol.RevisionDiffScopes)
 }
 
 // openDiffSearchForTab opens the workspace-level diff search bar scoped to the
@@ -213,53 +234,115 @@ func (m *model) openDiffSearchForTab(tabID string) {
 		// Pull-request diffs are forge-sourced; only local/node git scopes are searched.
 		return
 	}
-	m.openDiffSearchTarget(diffSearchTarget{
-		Root:       d.Root,
-		Repo:       cmp.Or(d.Repo, d.Root.Path),
-		Scope:      d.effectiveScope(),
-		Base:       d.Base,
-		Commit:     d.Commit,
-		Checkpoint: d.Checkpoint,
-		SessionID:  d.SessionID,
-	})
+	target := diffSearchTarget{
+		Root:      d.Root,
+		Repo:      cmp.Or(d.Repo, d.Root.Path),
+		Scope:     d.effectiveScope(),
+		Base:      d.Base,
+		Commit:    d.Commit,
+		SessionID: d.SessionID,
+	}
+	if d.SessionID == "" {
+		target.Checkpoint = d.Checkpoint
+	}
+	m.openDiffSearchTargetIn(nil, target)
 }
 
-// openDiffSearchTarget opens (or retargets) the workspace-level diff search bar.
+// openDiffSearchTarget opens (or retargets) the workspace-level diff search bar
+// in the main window.
 func (m *model) openDiffSearchTarget(target diffSearchTarget) {
+	m.openDiffSearchTargetIn(nil, target)
+}
+
+// openDiffSearchTargetIn opens (or retargets) the workspace-level diff search
+// bar owned by sw (or the main window when sw is nil).
+func (m *model) openDiffSearchTargetIn(sw *spaceWindowState, target diffSearchTarget) {
 	if m.diffSearch == nil {
 		return
 	}
 	target.Scope = target.effectiveScope()
+	// Keep symbolic session targets symbolic.
+	if target.Scope == protocol.DiffScopeLatestTurn && target.SessionID != "" {
+		target.Checkpoint = ""
+	}
 	prev := ggui.Peek(m.diffSearch.Target)
+	retargeted := prev != target
+	if retargeted {
+		m.diffSearch.reqSeq++
+		m.diffSearch.cancelPending()
+	}
+
+	ownerID := ""
+	activeTab := ggui.Peek(m.Selected)
+	if sw != nil {
+		ownerID = sw.spaceID
+		activeTab = m.peekSpaceWindowActiveTab(sw)
+	}
+	m.diffSearch.ownerSW = sw
+	m.diffSearch.Owner.Set(ownerID)
+	if activeTab != "" && !isDiffTab(activeTab) {
+		m.diffSearch.openedOverTab = activeTab
+	} else {
+		m.diffSearch.openedOverTab = ""
+	}
+
 	m.diffSearch.Target.Set(target)
 	m.diffSearch.focusField = true
 	m.diffSearch.Open.Set(true)
-	if q := strings.TrimSpace(ggui.Peek(m.diffSearch.Query)); q != "" {
-		if prev != target || ggui.Peek(m.diffSearch.Result).Query != q {
+
+	q := ggui.Peek(m.diffSearch.Query)
+	curRes := ggui.Peek(m.diffSearch.Result)
+	if retargeted {
+		// Immediately clear stale matches from the previous scope/repo so
+		// clicking an old match cannot open the wrong path under the new scope.
+		m.diffSearch.Result.Set(diffSearchSnapshot{
+			Target:    target,
+			Query:     q,
+			Gen:       m.diffSearch.reqSeq,
+			ActiveIdx: -1,
+		})
+	}
+	if q != "" {
+		if retargeted || curRes.Target != target || curRes.Query != q || !curRes.Complete {
 			m.runDiffSearchNow(false)
 		}
 	}
 }
 
-// closeDiffSearch closes the workspace-level diff search bar and cancels any
-// pending or in-flight search request.
+// closeDiffSearch closes the workspace-level diff search bar, bumps the request
+// generation, cancels any pending or in-flight request, and marks an in-flight
+// read incomplete so reopening with the same query restarts cleanly.
 func (m *model) closeDiffSearch() {
 	if m.diffSearch == nil {
 		return
 	}
+	m.diffSearch.reqSeq++
 	m.diffSearch.cancelPending()
+	cur := ggui.Peek(m.diffSearch.Result)
+	if cur.Loading {
+		cur.Loading = false
+		cur.Complete = false
+		m.diffSearch.Result.Set(cur)
+	}
 	m.diffSearch.Open.Set(false)
 }
 
-// setDiffSearchQuery updates the search query and schedules a debounced search.
+// setDiffSearchQuery updates the search query (preserving literal whitespace)
+// and schedules a debounced search.
 func (m *model) setDiffSearchQuery(q string) {
 	if m.diffSearch == nil {
 		return
 	}
 	m.diffSearch.Query.Set(q)
+	m.diffSearch.reqSeq++
 	m.diffSearch.cancelPending()
-	if strings.TrimSpace(q) == "" {
-		m.diffSearch.Result.Set(diffSearchSnapshot{ActiveIdx: -1})
+	if q == "" {
+		m.diffSearch.Result.Set(diffSearchSnapshot{
+			Target:    ggui.Peek(m.diffSearch.Target),
+			Gen:       m.diffSearch.reqSeq,
+			Complete:  true,
+			ActiveIdx: -1,
+		})
 		return
 	}
 	delay := diffSearchDebounce
@@ -279,25 +362,36 @@ func (m *model) setDiffSearchQuery(q string) {
 }
 
 // runDiffSearchNow cancels any previous in-flight GitDiffSearch request and
-// runs a new search for the current target and query.
+// runs a new search for the current target and literal query.
 func (m *model) runDiffSearchNow(jumpFirst bool) {
 	if m.diffSearch == nil {
 		return
 	}
-	q := strings.TrimSpace(ggui.Peek(m.diffSearch.Query))
+	q := ggui.Peek(m.diffSearch.Query)
+	target := ggui.Peek(m.diffSearch.Target)
 	if q == "" {
+		m.diffSearch.reqSeq++
 		m.diffSearch.cancelPending()
-		m.diffSearch.Result.Set(diffSearchSnapshot{ActiveIdx: -1})
+		m.diffSearch.Result.Set(diffSearchSnapshot{
+			Target:    target,
+			Gen:       m.diffSearch.reqSeq,
+			Complete:  true,
+			ActiveIdx: -1,
+		})
 		return
 	}
-	target := ggui.Peek(m.diffSearch.Target)
 	repo := cmp.Or(target.Repo, target.Root.Path)
 	if repo == "" {
 		return
 	}
-	if !m.nodeSupportsRevision(target.Root.Node, protocol.RevisionDiffScopes) {
+	if !m.supportsDiffScopes(target.Root.Node) {
+		m.diffSearch.reqSeq++
+		m.diffSearch.cancelPending()
 		m.diffSearch.Result.Set(diffSearchSnapshot{
+			Target:    target,
 			Query:     q,
+			Gen:       m.diffSearch.reqSeq,
+			Complete:  true,
 			Err:       T("The mako on this node is older and cannot do this. Update it there."),
 			ActiveIdx: -1,
 		})
@@ -308,13 +402,27 @@ func (m *model) runDiffSearchNow(jumpFirst bool) {
 	seq := m.diffSearch.reqSeq
 
 	prev := ggui.Peek(m.diffSearch.Result)
+	sameTarget := prev.Target == target
+	var prevMatches []*protocol.GitDiffSearchMatch
+	prevFiles := int32(0)
+	prevTrunc := false
+	prevActive := -1
+	if sameTarget {
+		prevMatches = prev.Matches
+		prevFiles = prev.TotalFiles
+		prevTrunc = prev.Truncated
+		prevActive = prev.ActiveIdx
+	}
 	m.diffSearch.Result.Set(diffSearchSnapshot{
+		Target:     target,
 		Query:      q,
-		Matches:    prev.Matches,
-		TotalFiles: prev.TotalFiles,
-		Truncated:  prev.Truncated,
+		Gen:        seq,
+		Complete:   false,
+		Matches:    prevMatches,
+		TotalFiles: prevFiles,
+		Truncated:  prevTrunc,
 		Loading:    true,
-		ActiveIdx:  prev.ActiveIdx,
+		ActiveIdx:  prevActive,
 		JumpSeq:    prev.JumpSeq,
 	})
 
@@ -328,9 +436,12 @@ func (m *model) runDiffSearchNow(jumpFirst bool) {
 		DiffScope:  target.effectiveScope(),
 		Base:       target.Base,
 		Commit:     target.Commit,
-		Checkpoint: target.Checkpoint,
 		SessionId:  target.SessionID,
 		MaxMatches: gitref.DefaultSearchMaxMatches,
+	}
+	// Keep symbolic session requests symbolic; only send Checkpoint when pinned.
+	if target.SessionID == "" {
+		req.Checkpoint = target.Checkpoint
 	}
 
 	if m.post == nil || m.link == nil {
@@ -357,34 +468,59 @@ func (m *model) runDiffSearchNow(jumpFirst bool) {
 			m.diffSearch.inFlightCancel = nil
 			if err != nil {
 				m.diffSearch.Result.Set(diffSearchSnapshot{
+					Target:    target,
 					Query:     q,
+					Gen:       seq,
+					Complete:  true,
 					Err:       nodeErr(err),
 					ActiveIdx: -1,
 				})
 				return
 			}
+			if dis := res.GetDisabledReason(); dis != "" {
+				m.diffSearch.Result.Set(diffSearchSnapshot{
+					Target:    target,
+					Query:     q,
+					Gen:       seq,
+					Complete:  true,
+					Err:       dis,
+					ActiveIdx: -1,
+				})
+				return
+			}
+			// Verify echoed diff scope to guard against stale/older daemons.
+			if res.GetDiffScope() != "" && res.GetDiffScope() != target.effectiveScope() {
+				m.diffSearch.Result.Set(diffSearchSnapshot{
+					Target:    target,
+					Query:     q,
+					Gen:       seq,
+					Complete:  true,
+					Err:       T("The mako on this node is older and cannot do this. Update it there."),
+					ActiveIdx: -1,
+				})
+				return
+			}
 			matches := res.GetMatches()
-			// Update target with resolved base / checkpoint from daemon if newly resolved.
-			if res.GetResolvedBase() != "" || res.GetCheckpoint() != "" {
-				curT := ggui.Peek(m.diffSearch.Target)
-				if res.GetResolvedBase() != "" && (curT.Base == "" || curT.Base == "auto") {
-					curT.Base = res.GetResolvedBase()
-				}
-				if res.GetCheckpoint() != "" && curT.Checkpoint == "" {
-					curT.Checkpoint = res.GetCheckpoint()
-				}
+			// Update target with resolved base from daemon (keep symbolic
+			// latest_turn targets symbolic without pinning Checkpoint).
+			curT := ggui.Peek(m.diffSearch.Target)
+			if res.GetResolvedBase() != "" && (curT.Base == "" || curT.Base == "auto") {
+				curT.Base = res.GetResolvedBase()
 				m.diffSearch.Target.Set(curT)
 			}
 			activeIdx := -1
 			if len(matches) > 0 {
-				if !jumpFirst && prev.ActiveIdx >= 0 && prev.ActiveIdx < len(matches) {
-					activeIdx = prev.ActiveIdx
+				if !jumpFirst && sameTarget && prevActive >= 0 && prevActive < len(matches) {
+					activeIdx = prevActive
 				} else {
 					activeIdx = 0
 				}
 			}
 			m.diffSearch.Result.Set(diffSearchSnapshot{
+				Target:     curT,
 				Query:      q,
+				Gen:        seq,
+				Complete:   true,
 				Matches:    matches,
 				TotalFiles: res.GetTotalFiles(),
 				Truncated:  res.GetTruncated(),
@@ -399,8 +535,9 @@ func (m *model) runDiffSearchNow(jumpFirst bool) {
 }
 
 // diffSearchGroupReloaded re-runs an open cross-file diff search when
-// followDiffChanges reloads the matching scope group.
-func (m *model) diffSearchGroupReloaded(g diffGroup, newCheckpoint string) {
+// followDiffChanges reloads the matching scope group, clearing matches and
+// resolved checkpoints on disabled/failed turn responses.
+func (m *model) diffSearchGroupReloaded(g diffGroup, newCheckpoint, disabledReason string) {
 	if m.diffSearch == nil || !ggui.Peek(m.diffSearch.Open) {
 		return
 	}
@@ -408,11 +545,28 @@ func (m *model) diffSearchGroupReloaded(g diffGroup, newCheckpoint string) {
 	if !target.matchesGroup(g) {
 		return
 	}
-	if newCheckpoint != "" && target.Checkpoint != newCheckpoint {
+	if disabledReason != "" {
+		m.diffSearch.reqSeq++
+		m.diffSearch.cancelPending()
+		if target.SessionID != "" {
+			target.Checkpoint = ""
+			m.diffSearch.Target.Set(target)
+		}
+		m.diffSearch.Result.Set(diffSearchSnapshot{
+			Target:    target,
+			Query:     ggui.Peek(m.diffSearch.Query),
+			Gen:       m.diffSearch.reqSeq,
+			Complete:  true,
+			Err:       disabledReason,
+			ActiveIdx: -1,
+		})
+		return
+	}
+	if target.SessionID == "" && newCheckpoint != "" && target.Checkpoint != newCheckpoint {
 		target.Checkpoint = newCheckpoint
 		m.diffSearch.Target.Set(target)
 	}
-	if strings.TrimSpace(ggui.Peek(m.diffSearch.Query)) != "" {
+	if ggui.Peek(m.diffSearch.Query) != "" {
 		m.runDiffSearchNow(false)
 	}
 }
@@ -461,17 +615,27 @@ func (m *model) navigateDiffSearchMatch(idx int) {
 		return
 	}
 	target := ggui.Peek(m.diffSearch.Target)
+	if res.Target != target {
+		return
+	}
 	from := diffTab{
-		Root:       target.Root,
-		Repo:       cmp.Or(target.Repo, target.Root.Path),
-		Scope:      target.effectiveScope(),
-		Commit:     target.Commit,
-		Base:       target.Base,
-		SessionID:  target.SessionID,
-		Checkpoint: target.Checkpoint,
+		Root:      target.Root,
+		Repo:      cmp.Or(target.Repo, target.Root.Path),
+		Scope:     target.effectiveScope(),
+		Commit:    target.Commit,
+		Base:      target.Base,
+		SessionID: target.SessionID,
+	}
+	if target.SessionID == "" {
+		from.Checkpoint = target.Checkpoint
 	}
 	file := m.diffSearchFileEntry(from, match)
-	m.openDiffFrom(from, file, true)
+	m.diffSearch.openedOverTab = ""
+	if m.diffSearch.ownerSW != nil {
+		m.openDiffIn(m.diffSearch.ownerSW, from, file)
+	} else {
+		m.openDiffFrom(from, file, true)
+	}
 }
 
 func (m *model) diffSearchFileEntry(from diffTab, match *protocol.GitDiffSearchMatch) *protocol.GitFile {
@@ -490,13 +654,47 @@ func (m *model) diffSearchFileEntry(from diffTab, match *protocol.GitDiffSearchM
 // View -----------------------------------------------------------------------
 
 // diffSearchOverlay renders the workspace-level cross-file diff search bar and
-// grouped results drawer, mounted at window level so stepping across files
-// never unmounts the search input or loses focus.
+// grouped results drawer for the main window.
 func diffSearchOverlay(m *model) ggui.Widget {
+	return diffSearchOverlayIn(m, nil)
+}
+
+// diffSearchOverlayIn renders the cross-file diff search overlay bound to its
+// owning window (main when sw == nil, or Space window sw) and hides it over
+// non-diff surfaces such as Settings, session Find, or another switched tab.
+func diffSearchOverlayIn(m *model, sw *spaceWindowState) ggui.Widget {
 	if m.diffSearch == nil {
 		return widget.Box()
 	}
-	return ggui.If(m.diffSearch.Open, func() ggui.Widget {
+	wantOwner := ""
+	if sw != nil {
+		wantOwner = sw.spaceID
+	}
+	visible := ggui.Derived(func() bool {
+		ds := m.diffSearch
+		if !ds.Open.Get() || ds.Owner.Get() != wantOwner {
+			return false
+		}
+		if sw == nil {
+			if m.Page.Get() == "settings" || m.FindOpen.Get() {
+				return false
+			}
+			sel := m.Selected.Get()
+			if sel != "" && !isDiffTab(sel) && sel != ds.openedOverTab {
+				return false
+			}
+			return true
+		}
+		if sw.sidebarPage != nil && sw.sidebarPage.Get() != "" {
+			return false
+		}
+		tab := m.spaceWindowActiveTab(sw)
+		if tab != "" && !isDiffTab(tab) && tab != ds.openedOverTab {
+			return false
+		}
+		return true
+	})
+	return ggui.If(visible, func() ggui.Widget {
 		ds := m.diffSearch
 		field := ui.TextField(ds.Query).Placeholder(T("Search across changed files…")).Name(T("Search diff")).
 			OnChange(func(q string) { m.setDiffSearchQuery(q) }).
@@ -551,7 +749,7 @@ func diffSearchOverlay(m *model) ggui.Widget {
 			if r.Err != "" {
 				return widget.Text(T("Error")).Size(11.5).Color(skin.DotDown).NoWrap()
 			}
-			if strings.TrimSpace(ggui.Peek(ds.Query)) == "" {
+			if ggui.Peek(ds.Query) == "" {
 				return widget.Box()
 			}
 			if len(r.Matches) == 0 {

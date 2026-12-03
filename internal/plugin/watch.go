@@ -289,7 +289,7 @@ func (m *Manager) Event(ctx context.Context, ev *protocol.BlockEvent) (*protocol
 	name := msg.Name
 	argsJSON, _ := json.Marshal(msg.Args)
 	args := string(argsJSON)
-	sc := m.resolveScope(scopeKey)
+	sc := p.resolveScopeForPlugin(scopeKey)
 	sc.Locale = normalizeLocale(locale)
 	sc.View = View{Standalone: standalone}
 	sc.Tab = tabContextFor(instID, params)

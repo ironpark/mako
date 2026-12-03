@@ -1738,15 +1738,16 @@ func (x *GitDiffSearchMatch) GetDrawerOnly() bool {
 
 // GitDiffSearchResult answers GitDiffSearch (revision 64).
 type GitDiffSearchResult struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	DiffScope     string                 `protobuf:"bytes,1,opt,name=diff_scope,json=diffScope,proto3" json:"diff_scope,omitempty"`
-	Matches       []*GitDiffSearchMatch  `protobuf:"bytes,2,rep,name=matches,proto3" json:"matches,omitempty"`
-	TotalFiles    int32                  `protobuf:"varint,3,opt,name=total_files,json=totalFiles,proto3" json:"total_files,omitempty"`
-	Truncated     bool                   `protobuf:"varint,4,opt,name=truncated,proto3" json:"truncated,omitempty"`
-	ResolvedBase  string                 `protobuf:"bytes,5,opt,name=resolved_base,json=resolvedBase,proto3" json:"resolved_base,omitempty"`
-	Checkpoint    string                 `protobuf:"bytes,6,opt,name=checkpoint,proto3" json:"checkpoint,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	DiffScope      string                 `protobuf:"bytes,1,opt,name=diff_scope,json=diffScope,proto3" json:"diff_scope,omitempty"`
+	Matches        []*GitDiffSearchMatch  `protobuf:"bytes,2,rep,name=matches,proto3" json:"matches,omitempty"`
+	TotalFiles     int32                  `protobuf:"varint,3,opt,name=total_files,json=totalFiles,proto3" json:"total_files,omitempty"`
+	Truncated      bool                   `protobuf:"varint,4,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	ResolvedBase   string                 `protobuf:"bytes,5,opt,name=resolved_base,json=resolvedBase,proto3" json:"resolved_base,omitempty"`
+	Checkpoint     string                 `protobuf:"bytes,6,opt,name=checkpoint,proto3" json:"checkpoint,omitempty"`
+	DisabledReason string                 `protobuf:"bytes,7,opt,name=disabled_reason,json=disabledReason,proto3" json:"disabled_reason,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *GitDiffSearchResult) Reset() {
@@ -1817,6 +1818,13 @@ func (x *GitDiffSearchResult) GetResolvedBase() string {
 func (x *GitDiffSearchResult) GetCheckpoint() string {
 	if x != nil {
 		return x.Checkpoint
+	}
+	return ""
+}
+
+func (x *GitDiffSearchResult) GetDisabledReason() string {
+	if x != nil {
+		return x.DisabledReason
 	}
 	return ""
 }
@@ -1995,7 +2003,7 @@ const file_mako_v2_git_proto_rawDesc = "" +
 	"\bnew_line\x18\x06 \x01(\x03R\anewLine\x12\x12\n" +
 	"\x04text\x18\a \x01(\tR\x04text\x12\x1f\n" +
 	"\vdrawer_only\x18\b \x01(\bR\n" +
-	"drawerOnly\"\xef\x01\n" +
+	"drawerOnly\"\x98\x02\n" +
 	"\x13GitDiffSearchResult\x12\x1d\n" +
 	"\n" +
 	"diff_scope\x18\x01 \x01(\tR\tdiffScope\x125\n" +
@@ -2006,7 +2014,8 @@ const file_mako_v2_git_proto_rawDesc = "" +
 	"\rresolved_base\x18\x05 \x01(\tR\fresolvedBase\x12\x1e\n" +
 	"\n" +
 	"checkpoint\x18\x06 \x01(\tR\n" +
-	"checkpointB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
+	"checkpoint\x12'\n" +
+	"\x0fdisabled_reason\x18\a \x01(\tR\x0edisabledReasonB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_git_proto_rawDescOnce sync.Once

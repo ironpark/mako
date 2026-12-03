@@ -99,6 +99,12 @@ func checkHash(hash string) error {
 // inWorkTree refuses a path that leaves the work tree, as a GitFile path
 // never does; "" is no path, and passes.
 func inWorkTree(p string) error {
+	if p == "" {
+		return nil
+	}
+	if strings.ContainsAny(p, "\x00\\") || strings.HasPrefix(p, "/") {
+		return fmt.Errorf("%q is not in the work tree", p)
+	}
 	clean := path.Clean(p)
 	if path.IsAbs(p) || clean == ".." || strings.HasPrefix(clean, "../") {
 		return fmt.Errorf("%q is not in the work tree", p)

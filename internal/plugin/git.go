@@ -417,7 +417,16 @@ func (h *host) GitScopedChanges(ctx context.Context, req *hostapi.GitServiceScop
 		return nil, err
 	}
 	diffScope := strings.TrimSpace(req.GetDiffScope())
-	if diffScope != protocol.DiffScopeLatestTurn && diffScope != protocol.DiffScopeBranch {
+	switch diffScope {
+	case protocol.DiffScopeLatestTurn:
+		if strings.TrimSpace(req.GetBase()) != "" {
+			return nil, errors.New("conflicting selectors: base cannot be combined with latest_turn")
+		}
+	case protocol.DiffScopeBranch:
+		if strings.TrimSpace(req.GetCheckpoint()) != "" || strings.TrimSpace(req.GetSessionId()) != "" {
+			return nil, errors.New("conflicting selectors: checkpoint/session_id cannot be combined with branch")
+		}
+	default:
 		return nil, fmt.Errorf("unknown diff_scope %q (want %q or %q)", diffScope, protocol.DiffScopeLatestTurn, protocol.DiffScopeBranch)
 	}
 	key := gitScopedKey{
@@ -496,11 +505,13 @@ func (h *host) GitHistory(ctx context.Context, req *hostapi.GitServiceHistoryReq
 	stamp := h.p.gitCache.stamp(repo)
 	var hist *protocol.GitHistory
 	if base != "" {
-		if sh, ok := gh.(GitScopedHost); ok {
-			hist, err = sh.LogWithBase(ctx, t, maxCommits, req.GetKnown(), base)
-		} else {
-			hist, err = gh.Log(ctx, t, maxCommits, req.GetKnown())
+		sh, ok := gh.(GitScopedHost)
+		if !ok {
+			return &hostapi.GitServiceHistoryResponse{
+				DisabledReason: "Scoped history is not supported on this host.",
+			}, nil
 		}
+		hist, err = sh.LogWithBase(ctx, t, maxCommits, req.GetKnown(), base)
 	} else {
 		hist, err = gh.Log(ctx, t, maxCommits, req.GetKnown())
 	}

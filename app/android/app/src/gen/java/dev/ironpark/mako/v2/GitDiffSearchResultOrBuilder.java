@@ -71,4 +71,16 @@ public interface GitDiffSearchResultOrBuilder extends
    */
   com.google.protobuf.ByteString
       getCheckpointBytes();
+
+  /**
+   * <code>string disabled_reason = 7 [json_name = "disabledReason"];</code>
+   * @return The disabledReason.
+   */
+  java.lang.String getDisabledReason();
+  /**
+   * <code>string disabled_reason = 7 [json_name = "disabledReason"];</code>
+   * @return The bytes for disabledReason.
+   */
+  com.google.protobuf.ByteString
+      getDisabledReasonBytes();
 }

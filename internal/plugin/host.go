@@ -317,6 +317,9 @@ func (h *host) CommandsRunCommand(_ context.Context, req *hostapi.RunCommandRequ
 		if a.Pull < 0 || (a.Pull > 0 && a.Commit == "") {
 			return nil, fmt.Errorf("%s: a pull request's diff needs its number and head commit", cmdOpenDiff)
 		}
+		if err := validatePluginDiffSelectors(a.DiffScope, a.Base, a.Commit, a.Checkpoint, a.SessionID, a.Pull); err != nil {
+			return nil, fmt.Errorf("%s: %w", cmdOpenDiff, err)
+		}
 		if a.Folder == "" {
 			if node, folder, ok := h.activeFolder(); ok {
 				if a.Node == "" {
@@ -382,6 +385,9 @@ func (h *host) CommandsRunCommand(_ context.Context, req *hostapi.RunCommandRequ
 			if err := json.Unmarshal([]byte(raw), &a); err != nil {
 				return nil, fmt.Errorf("%s: invalid JSON argument: %w", cmdSearchDiff, err)
 			}
+		}
+		if err := validatePluginDiffSelectors(a.DiffScope, a.Base, a.Commit, a.Checkpoint, a.SessionID, 0); err != nil {
+			return nil, fmt.Errorf("%s: %w", cmdSearchDiff, err)
 		}
 		if a.Folder == "" {
 			if node, folder, ok := h.activeFolder(); ok {
@@ -1082,4 +1088,59 @@ func (h *host) DatafsDataStats(_ context.Context, req *hostapi.DataStatsRequest)
 		return nil, err
 	}
 	return h.p.datafs.stats(req.GetScope())
+}
+
+// validatePluginDiffSelectors rejects unknown diff scopes and conflicting
+// selector tuples at the plugin open-intent boundary before the GUI can derive
+// an unintended scope.
+func validatePluginDiffSelectors(diffScope, base, commit, checkpoint, sessionID string, pull int64) error {
+	scope := strings.TrimSpace(diffScope)
+	base = strings.TrimSpace(base)
+	commit = strings.TrimSpace(commit)
+	checkpoint = strings.TrimSpace(checkpoint)
+	sessionID = strings.TrimSpace(sessionID)
+
+	if pull > 0 {
+		if scope != "" || base != "" || checkpoint != "" || sessionID != "" {
+			return errors.New("conflicting selectors: pull cannot be combined with diffScope/base/checkpoint/sessionId")
+		}
+		return nil
+	}
+	if scope == "" {
+		// Legacy untagged openDiff / searchDiff: allow at most one selector family.
+		n := 0
+		for _, set := range []bool{commit != "", base != "", checkpoint != "" || sessionID != ""} {
+			if set {
+				n++
+			}
+		}
+		if n > 1 {
+			return errors.New("conflicting diff selectors: specify at most one of commit, base, or checkpoint/sessionId")
+		}
+		return nil
+	}
+	switch scope {
+	case protocol.DiffScopeUncommitted:
+		if base != "" || commit != "" || checkpoint != "" || sessionID != "" {
+			return errors.New("conflicting selectors for uncommitted scope")
+		}
+	case protocol.DiffScopeLatestTurn:
+		if base != "" || commit != "" {
+			return errors.New("conflicting selectors for latest_turn scope")
+		}
+	case protocol.DiffScopeCommit:
+		if commit == "" {
+			return errors.New("commit scope requires commit")
+		}
+		if base != "" || checkpoint != "" || sessionID != "" {
+			return errors.New("conflicting selectors for commit scope")
+		}
+	case protocol.DiffScopeBranch:
+		if commit != "" || checkpoint != "" || sessionID != "" {
+			return errors.New("conflicting selectors for branch scope")
+		}
+	default:
+		return fmt.Errorf("unknown diffScope %q", scope)
+	}
+	return nil
 }

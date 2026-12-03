@@ -75,7 +75,9 @@ func TestCmdFRoutingAndWorkspaceDiffSearchNavigation(t *testing.T) {
 	// 3. Stepping across files reuses the preview diff tab without closing or resetting search state.
 	m.diffSearch.Query.Set("needle")
 	m.diffSearch.Result.Set(diffSearchSnapshot{
-		Query: "needle",
+		Target:   ggui.Peek(m.diffSearch.Target),
+		Query:    "needle",
+		Complete: true,
 		Matches: []*protocol.GitDiffSearchMatch{
 			{Path: "a.go", Status: protocol.GitModified, Op: "+", NewLine: 5, Text: "needle one"},
 			{Path: "b.go", Status: protocol.GitAdded, Op: "+", NewLine: 12, Text: "needle two"},
@@ -123,7 +125,9 @@ func TestCmdFRoutingAndWorkspaceDiffSearchNavigation(t *testing.T) {
 		t.Fatal("search_diff intent did not open diffSearch")
 	}
 	tgt := ggui.Peek(m.diffSearch.Target)
-	if tgt.Scope != protocol.DiffScopeLatestTurn || tgt.SessionID != "s-99" || tgt.Checkpoint != "deadbeef1234" {
+	// Symbolic latest_turn targets keep SessionID and leave Checkpoint empty so
+	// a failed capture on the current turn never falls back to a prior SHA.
+	if tgt.Scope != protocol.DiffScopeLatestTurn || tgt.SessionID != "s-99" || tgt.Checkpoint != "" {
 		t.Fatalf("unexpected diffSearch target after intent: %+v", tgt)
 	}
 }
@@ -169,4 +173,118 @@ func TestFindDiffMatchLineAndSplitRowHighlighting(t *testing.T) {
 		}
 		p.Close()
 	}
+}
+
+func TestDiffSearchRegressionsRevisionRetargetSpaceAndScrollPrune(t *testing.T) {
+	m := newModel(config.Default(), "")
+
+	// P1 #11: supportsDiffScopes uses nodeSupportsRevision (rejects unknown / rev 63 self or peer).
+	if m.supportsDiffScopes("") {
+		t.Fatal("supportsDiffScopes should return false when Conn.Self is nil")
+	}
+	m.Conn.Set(connState{Self: &protocol.Node{Id: "local", Revision: 63}})
+	if m.supportsDiffScopes("") {
+		t.Fatal("supportsDiffScopes should return false when local daemon is revision 63")
+	}
+	m.Conn.Set(connState{Self: &protocol.Node{Id: "local", Revision: protocol.RevisionDiffScopes}})
+	m.Nodes.Set([]*protocol.Node{
+		{Id: "peer-old", Revision: 63},
+		{Id: "peer-new", Revision: protocol.RevisionDiffScopes},
+	})
+	if !m.supportsDiffScopes("") || !m.supportsDiffScopes("peer-new") || m.supportsDiffScopes("peer-old") || m.supportsDiffScopes("unknown-node") {
+		t.Fatal("supportsDiffScopes did not match nodeSupportsRevision semantics")
+	}
+
+	// P2 #7: Pinned checkpoint tab preserves Checkpoint in diffGroup; symbolic session tab keeps Checkpoint empty in diffGroup.
+	pinned := diffTab{
+		Root:       fileRoot{Node: "local", Path: "/repo"},
+		Repo:       "/repo",
+		Scope:      protocol.DiffScopeLatestTurn,
+		Checkpoint: "1111111111111111111111111111111111111111",
+		File:       &protocol.GitFile{Path: "a.go"},
+	}
+	symbolic := diffTab{
+		Root:       fileRoot{Node: "local", Path: "/repo"},
+		Repo:       "/repo",
+		Scope:      protocol.DiffScopeLatestTurn,
+		SessionID:  "s1",
+		Checkpoint: "2222222222222222222222222222222222222222",
+		File:       &protocol.GitFile{Path: "a.go"},
+	}
+	if pinned.group().Checkpoint != "1111111111111111111111111111111111111111" {
+		t.Fatalf("pinned group lost checkpoint: %+v", pinned.group())
+	}
+	if symbolic.group().Checkpoint != "" || symbolic.group().SessionID != "s1" {
+		t.Fatalf("symbolic group should not pin checkpoint: %+v", symbolic.group())
+	}
+
+	// P2 #6 & P2 #16: Literal whitespace preserved; retarget immediately clears old matches;
+	// closing while loading marks incomplete so reopen restarts.
+	t1 := diffSearchTarget{Root: fileRoot{Node: "local", Path: "/repoA"}, Repo: "/repoA", Scope: protocol.DiffScopeUncommitted}
+	t2 := diffSearchTarget{Root: fileRoot{Node: "local", Path: "/repoB"}, Repo: "/repoB", Scope: protocol.DiffScopeBranch, Base: "main"}
+	m.openDiffSearchTarget(t1)
+	m.diffSearch.Query.Set("  indented  ")
+	m.diffSearch.Result.Set(diffSearchSnapshot{
+		Target:    t1,
+		Query:     "  indented  ",
+		Complete:  true,
+		Matches:   []*protocol.GitDiffSearchMatch{{Path: "old.go", Op: "+", NewLine: 1, Text: "  indented  "}},
+		ActiveIdx: 0,
+	})
+	m.openDiffSearchTarget(t2)
+	afterRetarget := ggui.Peek(m.diffSearch.Result)
+	if len(afterRetarget.Matches) != 0 || afterRetarget.Target != t2 {
+		t.Fatalf("retarget retained stale matches: %+v", afterRetarget)
+	}
+	// Closing while Loading marks Complete=false so reopen triggers restart.
+	m.diffSearch.Result.Set(diffSearchSnapshot{Target: t2, Query: "  indented  ", Loading: true, Complete: false, ActiveIdx: -1})
+	m.closeDiffSearch()
+	if ggui.Peek(m.diffSearch.Result).Loading || ggui.Peek(m.diffSearch.Result).Complete {
+		t.Fatalf("expected closed in-flight snapshot to have Loading=false Complete=false, got %+v", ggui.Peek(m.diffSearch.Result))
+	}
+
+	// P1 #4: Disabled group reload clears symbolic checkpoint & search matches and surfaces error.
+	m.openDiffSearchTarget(diffSearchTarget{
+		Root:      fileRoot{Node: "local", Path: "/repo"},
+		Repo:      "/repo",
+		Scope:     protocol.DiffScopeLatestTurn,
+		SessionID: "s1",
+	})
+	m.diffSearch.Result.Set(diffSearchSnapshot{
+		Target:    ggui.Peek(m.diffSearch.Target),
+		Query:     "foo",
+		Complete:  true,
+		Matches:   []*protocol.GitDiffSearchMatch{{Path: "a.go"}},
+		ActiveIdx: 0,
+	})
+	m.diffSearchGroupReloaded(symbolic.group(), "", "No checkpoint was captured for the current turn.")
+	if res := ggui.Peek(m.diffSearch.Result); len(res.Matches) != 0 || res.Err == "" {
+		t.Fatalf("expected disabled reload to clear matches and set Err, got %+v", res)
+	}
+
+	// P2 #9: Preview tab replacement drops replaced scroll controller.
+	m.openDiffFrom(diffTab{Root: fileRoot{Node: "local", Path: "/repo"}, Repo: "/repo"}, &protocol.GitFile{Path: "one.go"}, true)
+	id1 := diffTabID("local", "/repo", protocol.DiffScopeUncommitted, "one.go")
+	_ = m.diffSearch.scrollFor(id1)
+	m.openDiffFrom(diffTab{Root: fileRoot{Node: "local", Path: "/repo"}, Repo: "/repo"}, &protocol.GitFile{Path: "two.go"}, true)
+	if _, stillThere := m.diffSearch.scrolls[id1]; stillThere {
+		t.Fatal("preview tab replacement retained obsolete scroll controller")
+	}
+
+	// P2 #8: Space-window search_diff binds overlay ownership to sw and hides main overlay;
+	// opening session Find closes diff search.
+	sw := &spaceWindowState{spaceID: "space-42", context: ggui.State(""), scope: ggui.State(scopeKey{}), focusGroup: ggui.State(0)}
+	m.openDiffSearchTargetIn(sw, t1)
+	if ggui.Peek(m.diffSearch.Owner) != "space-42" || m.diffSearch.ownerSW != sw {
+		t.Fatalf("expected Space window ownership space-42, got %q", ggui.Peek(m.diffSearch.Owner))
+	}
+	m.Selected.Set("sess-1")
+	m.openFind()
+	if ggui.Peek(m.diffSearch.Open) {
+		t.Fatal("opening session Find should close diff search overlay")
+	}
+
+	// P1 #14: Linear-time diffTextHighlighted on a long minified line with repeated hits.
+	longLine := strings.Repeat("a ", 50_000)
+	_ = diffTextHighlighted(&protocol.DiffLine{Op: "+", New: 1, Text: longLine}, wordSpan{}, diffMode{}, ggui.TextStyle{}, "+", "a", false)
 }

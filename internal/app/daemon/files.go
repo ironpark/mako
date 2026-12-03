@@ -104,6 +104,10 @@ func (d *Daemon) handleGitStatus(ctx context.Context, stream *transport.Stream, 
 }
 
 func (d *Daemon) gitStatusLocal(ctx context.Context, r *protocol.GitStatus) (*protocol.GitChanges, error) {
+	return d.gitStatusLocalIn(ctx, r, "")
+}
+
+func (d *Daemon) gitStatusLocalIn(ctx context.Context, r *protocol.GitStatus, pathPrefix string) (*protocol.GitChanges, error) {
 	if err := absolute(r.GetPath()); err != nil {
 		return nil, err
 	}
@@ -113,7 +117,7 @@ func (d *Daemon) gitStatusLocal(ctx context.Context, r *protocol.GitStatus) (*pr
 	)
 	if r.GetBase() != "" {
 		ch, err = inRepo(ctx, r.GetPath(), func(ctx context.Context) (*protocol.GitChanges, error) {
-			return gitops.BaseStatus(ctx, r.GetPath(), r.GetBase())
+			return gitops.BaseStatusIn(ctx, r.GetPath(), r.GetBase(), pathPrefix)
 		})
 	} else {
 		ch, err = gitops.Status(ctx, r.GetPath())
@@ -162,12 +166,24 @@ func (d *Daemon) handleGitDiff(ctx context.Context, stream *transport.Stream, en
 						}
 						return nil, errors.New("no turn checkpoint available")
 					}
-					return gitops.CheckpointDiff(ctx, r.GetRoot(), entry.Commit, r.GetCheckpointTo(), r.GetPath(), r.GetFrom())
+					toCP := strings.TrimSpace(r.GetCheckpointTo())
+					if toCP != "" {
+						if err := d.validateCheckpointEndpoint(ctx, r.GetRoot(), toCP); err != nil {
+							return nil, err
+						}
+					}
+					return gitops.CheckpointDiff(ctx, r.GetRoot(), entry.Commit, toCP, r.GetPath(), r.GetFrom())
 				}
 				if r.GetBase() != "" {
-					base := r.GetBase()
+					base := strings.TrimSpace(r.GetBase())
 					if base == "auto" {
 						res := gitops.ResolveBaseBranch(ctx, r.GetRoot(), d.localWorktreeBaseAt(r.GetRoot()))
+						if res.DisabledReason != "" {
+							return nil, errors.New(res.DisabledReason)
+						}
+						base = res.CompareRef
+					} else {
+						res := gitops.ResolveExplicitBase(ctx, r.GetRoot(), base)
 						if res.DisabledReason != "" {
 							return nil, errors.New(res.DisabledReason)
 						}
@@ -212,10 +228,24 @@ func (d *Daemon) localWorktreeBaseAt(dir string) string {
 	return ""
 }
 
+// validateCheckpointEndpoint verifies that sha is a genuine mako checkpoint
+// commit belonging to dir's worktree.
+func (d *Daemon) validateCheckpointEndpoint(ctx context.Context, dir, sha string) error {
+	found, exists, err := gitops.FindCheckpoint(ctx, dir, sha)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return errors.New("checkpoint_to is not a valid mako checkpoint")
+	}
+	return gitops.ValidateCheckpointWorktree(ctx, dir, found)
+}
+
 // resolveTurnCheckpoint resolves the checkpoint entry for a latest_turn request
-// and validates its worktree key against dir so a linked worktree's checkpoint
-// is never diffed against another worktree.
+// and validates its checkpoint provenance, worktree ownership, and (when both
+// sessionID and explicitSHA are supplied) session-to-SHA association.
 func (d *Daemon) resolveTurnCheckpoint(ctx context.Context, dir, sessionID, explicitSHA string) (entry gitops.CheckpointEntry, ok bool, disabled string, err error) {
+	sid := strings.TrimSpace(sessionID)
 	if sha := strings.TrimSpace(explicitSHA); sha != "" {
 		found, exists, findErr := gitops.FindCheckpoint(ctx, dir, sha)
 		if findErr != nil {
@@ -227,15 +257,36 @@ func (d *Daemon) resolveTurnCheckpoint(ctx context.Context, dir, sessionID, expl
 		if err := gitops.ValidateCheckpointWorktree(ctx, dir, found); err != nil {
 			return gitops.CheckpointEntry{}, false, "", err
 		}
+		if sid != "" {
+			matched := false
+			if rec, recorded := d.turns.latest(sid); recorded {
+				if rec.commit == sha {
+					matched = true
+				}
+			}
+			if !matched {
+				if found.SessionID == sid {
+					matched = true
+				} else if belongs, berr := gitops.CheckpointBelongsToSession(ctx, dir, sid, sha); berr == nil && belongs {
+					matched = true
+				}
+			}
+			if !matched {
+				return gitops.CheckpointEntry{}, false, "", errors.New("checkpoint does not belong to the specified session")
+			}
+		}
 		return found, true, "", nil
 	}
-	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		return gitops.CheckpointEntry{}, false, "Select a session to inspect latest turn changes.", nil
 	}
 	if rec, recorded := d.turns.latest(sid); recorded {
 		if rec.commit == "" {
-			return gitops.CheckpointEntry{}, false, "No checkpoint was captured for the current turn.", nil
+			msg := rec.disabled
+			if msg == "" {
+				msg = "No checkpoint was captured for the current turn."
+			}
+			return gitops.CheckpointEntry{}, false, msg, nil
 		}
 		cand := gitops.CheckpointEntry{
 			Kind:        gitops.CheckpointTurn,
@@ -262,24 +313,25 @@ func (d *Daemon) resolveTurnCheckpoint(ctx context.Context, dir, sessionID, expl
 	return found, true, "", nil
 }
 
-// cachedSnapshotTree returns a cached worktree snapshot tree T for root+stamp
-// or computes it on-demand via gitops.WorktreeSnapshotTree.
+// cachedSnapshotTree returns a cached worktree snapshot tree T for root's
+// canonical worktree top, gated by stamp + generation, or computes it on-demand.
 func (d *Daemon) cachedSnapshotTree(ctx context.Context, root string) (string, error) {
+	key, gen := d.snapCache.begin(root)
 	stamp := gitops.Stamp(root)
-	if tree, ok := d.snapCache.get(root, stamp); ok {
+	if tree, ok := d.snapCache.get(key, stamp); ok {
 		return tree, nil
 	}
 	tree, err := gitops.WorktreeSnapshotTree(ctx, root)
 	if err != nil {
 		return "", err
 	}
-	d.snapCache.put(root, stamp, tree)
+	d.snapCache.put(key, gen, stamp, tree)
 	return tree, nil
 }
 
 func (d *Daemon) handleGitScopedChanges(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
-	return serveWithDirect(d, ctx, stream, env, protocol.TypeGitScopedChangesResult,
-		func(r *protocol.GitScopedChanges) (*protocol.GitScopedChangesResult, error) {
+	return serveWithDirectCtx(d, ctx, stream, env, protocol.TypeGitScopedChangesResult,
+		func(reqCtx context.Context, r *protocol.GitScopedChanges) (*protocol.GitScopedChangesResult, error) {
 			if err := validateScopedChangesReq(r); err != nil {
 				return nil, err
 			}
@@ -288,9 +340,9 @@ func (d *Daemon) handleGitScopedChanges(ctx context.Context, stream *transport.S
 				if err != nil {
 					return nil, err
 				}
-				return sshdirect.GitScopedChanges(ctx, host, ctrl, home, r)
+				return sshdirect.GitScopedChanges(reqCtx, host, ctrl, home, r)
 			}
-			return d.gitScopedChangesLocal(ctx, r)
+			return d.gitScopedChangesLocal(reqCtx, r)
 		})
 }
 
@@ -312,13 +364,17 @@ func validateScopedChangesReq(r *protocol.GitScopedChanges) error {
 }
 
 func (d *Daemon) gitScopedChangesLocal(ctx context.Context, r *protocol.GitScopedChanges) (*protocol.GitScopedChangesResult, error) {
+	return d.gitScopedChangesLocalIn(ctx, r, "")
+}
+
+func (d *Daemon) gitScopedChangesLocalIn(ctx context.Context, r *protocol.GitScopedChanges, pathPrefix string) (*protocol.GitScopedChangesResult, error) {
 	if err := validateScopedChangesReq(r); err != nil {
 		return nil, err
 	}
 	return inRepo(ctx, r.GetPath(), func(ctx context.Context) (*protocol.GitScopedChangesResult, error) {
 		switch r.GetDiffScope() {
 		case protocol.DiffScopeBranch:
-			return gitops.BranchScopedChanges(ctx, r.GetPath(), d.localWorktreeBaseAt(r.GetPath()), r.GetBase())
+			return gitops.BranchScopedChangesIn(ctx, r.GetPath(), d.localWorktreeBaseAt(r.GetPath()), r.GetBase(), pathPrefix)
 		case protocol.DiffScopeLatestTurn:
 			entry, ok, disabled, err := d.resolveTurnCheckpoint(ctx, r.GetPath(), r.GetSessionId(), r.GetCheckpoint())
 			if err != nil {
@@ -333,14 +389,20 @@ func (d *Daemon) gitScopedChangesLocal(ctx context.Context, r *protocol.GitScope
 					HasTurnCheckpoint: false,
 				}, nil
 			}
-			target := strings.TrimSpace(r.GetCheckpointTo())
-			if target == "" {
+			toCP := strings.TrimSpace(r.GetCheckpointTo())
+			liveCompare := toCP == ""
+			target := toCP
+			if !liveCompare {
+				if err := d.validateCheckpointEndpoint(ctx, r.GetPath(), toCP); err != nil {
+					return nil, err
+				}
+			} else {
 				target, err = d.cachedSnapshotTree(ctx, r.GetPath())
 				if err != nil {
 					return nil, err
 				}
 			}
-			return gitops.CheckpointChanges(ctx, r.GetPath(), entry.Commit, target, entry.CreatedAt)
+			return gitops.CheckpointChangesIn(ctx, r.GetPath(), entry.Commit, target, entry.CreatedAt, liveCompare, pathPrefix)
 		default:
 			return nil, fmt.Errorf("unknown diff_scope %q", r.GetDiffScope())
 		}
@@ -348,24 +410,28 @@ func (d *Daemon) gitScopedChangesLocal(ctx context.Context, r *protocol.GitScope
 }
 
 func (d *Daemon) handleGitDiffSearch(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
-	return serveWithDirect(d, ctx, stream, env, protocol.TypeGitDiffSearchResult,
-		func(r *protocol.GitDiffSearch) (*protocol.GitDiffSearchResult, error) {
+	return serveWithDirectCtx(d, ctx, stream, env, protocol.TypeGitDiffSearchResult,
+		func(reqCtx context.Context, r *protocol.GitDiffSearch) (*protocol.GitDiffSearchResult, error) {
 			if err := validateDiffSearchReq(r); err != nil {
 				return nil, err
 			}
+			// Enforce the 5-second search budget across the entire RPC:
+			// checkpoint resolution, snapshot T construction, SSH, and parsing.
+			searchCtx, cancel := context.WithTimeout(reqCtx, gitops.DiffSearchTimeout)
+			defer cancel()
 			if d.isDirectSSH(r.GetNodeId()) {
 				host, ctrl, home, _, err := d.ssh.directConnInfo(r.GetNodeId())
 				if err != nil {
 					return nil, err
 				}
-				return sshdirect.GitDiffSearch(ctx, host, ctrl, home, r)
+				return sshdirect.GitDiffSearch(searchCtx, host, ctrl, home, r)
 			}
-			return d.gitDiffSearchLocal(ctx, r)
+			return d.gitDiffSearchLocal(searchCtx, r)
 		})
 }
 
 func validateDiffSearchReq(r *protocol.GitDiffSearch) error {
-	if strings.TrimSpace(r.GetQuery()) == "" {
+	if r.GetQuery() == "" {
 		return errors.New("search query is empty")
 	}
 	scope := strings.TrimSpace(r.GetDiffScope())
@@ -399,7 +465,7 @@ func (d *Daemon) gitDiffSearchLocal(ctx context.Context, r *protocol.GitDiffSear
 	if err := validateDiffSearchReq(r); err != nil {
 		return nil, err
 	}
-	return inRepo(ctx, r.GetRoot(), func(ctx context.Context) (*protocol.GitDiffSearchResult, error) {
+	return inRepoWithin(ctx, r.GetRoot(), gitops.DiffSearchTimeout, func(ctx context.Context) (*protocol.GitDiffSearchResult, error) {
 		scope := strings.TrimSpace(r.GetDiffScope())
 		if scope == "" {
 			scope = protocol.DiffScopeUncommitted
@@ -413,12 +479,15 @@ func (d *Daemon) gitDiffSearchLocal(ctx context.Context, r *protocol.GitDiffSear
 			MaxMatches:   int(r.GetMaxMatches()),
 		}
 		if scope == protocol.DiffScopeLatestTurn {
-			entry, ok, _, err := d.resolveTurnCheckpoint(ctx, r.GetRoot(), r.GetSessionId(), r.GetCheckpoint())
+			entry, ok, disabled, err := d.resolveTurnCheckpoint(ctx, r.GetRoot(), r.GetSessionId(), r.GetCheckpoint())
 			if err != nil {
 				return nil, err
 			}
 			if !ok {
-				return &protocol.GitDiffSearchResult{DiffScope: scope}, nil
+				return &protocol.GitDiffSearchResult{
+					DiffScope:      scope,
+					DisabledReason: disabled,
+				}, nil
 			}
 			snapTree, err := d.cachedSnapshotTree(ctx, r.GetRoot())
 			if err != nil {

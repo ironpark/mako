@@ -82,6 +82,7 @@ type diffTab struct {
 	Err        string
 	Loading    bool
 	Preview    bool // the next file opened takes this tab
+	readGen    uint64
 }
 
 // Name is the file's name.
@@ -161,6 +162,9 @@ func (m *model) openDiffFrom(from diffTab, f *protocol.GitFile, preview bool) {
 	m.putDiff(from, f, preview)
 	if replaced != "" {
 		m.replaceTab(replaced, id)
+		if m.diffSearch != nil {
+			m.diffSearch.dropScroll(replaced)
+		}
 		m.Diffs.Update(func(v map[string]diffTab) map[string]diffTab {
 			v = maps.Clone(v)
 			delete(v, replaced)
@@ -211,7 +215,7 @@ func (m *model) putDiff(from diffTab, f *protocol.GitFile, preview bool) string 
 			if !preview {
 				d.Preview = false
 			}
-			if from.Checkpoint != "" {
+			if from.SessionID == "" && from.Checkpoint != "" {
 				d.Checkpoint = from.Checkpoint
 			}
 		}
@@ -256,41 +260,79 @@ func (m *model) readDiff(id string) {
 	if !ok {
 		return
 	}
+	gen := d.readGen + 1
+	m.updateDiff(id, func(cur *diffTab) { cur.readGen = gen })
+
 	req := &protocol.GitDiff{
 		NodeId: m.remoteID(d.Root.Node),
 		Root:   d.Repo,
 		Path:   d.File.GetPath(),
 		From:   d.File.GetFrom(),
 	}
-	switch d.effectiveScope() {
+	wantScope := d.effectiveScope()
+	switch wantScope {
 	case "pull":
 		req.Pull = d.Pull
 		req.Commit = d.Commit
 	case protocol.DiffScopeCommit:
 		req.Commit = d.Commit
 	case protocol.DiffScopeLatestTurn:
-		if !m.nodeSupportsRevision(d.Root.Node, protocol.RevisionDiffScopes) {
-			m.updateDiff(id, func(d *diffTab) {
-				d.Loading = false
-				d.Err = T("The mako on this node is older and cannot do this. Update it there.")
+		if !m.supportsDiffScopes(d.Root.Node) {
+			m.updateDiff(id, func(cur *diffTab) {
+				if cur.readGen != gen {
+					return
+				}
+				cur.Diff, cur.Loading = nil, false
+				cur.Err = T("The mako on this node is older and cannot do this. Update it there.")
 			})
 			return
 		}
-		req.Checkpoint = d.Checkpoint
-		req.SessionId = d.SessionID
+		// Keep symbolic session requests symbolic so a failed turn capture
+		// never falls back to a prior turn's resolved SHA.
+		if d.SessionID != "" {
+			req.SessionId = d.SessionID
+		} else {
+			req.Checkpoint = d.Checkpoint
+		}
 	case protocol.DiffScopeBranch:
+		if d.Base == "auto" && !m.supportsDiffScopes(d.Root.Node) {
+			m.updateDiff(id, func(cur *diffTab) {
+				if cur.readGen != gen {
+					return
+				}
+				cur.Diff, cur.Loading = nil, false
+				cur.Err = T("The mako on this node is older and cannot do this. Update it there.")
+			})
+			return
+		}
 		req.Base = d.Base
 	}
 	fetch(m, 20*time.Second, func(ctx context.Context, c *client.Client) (*protocol.Diff, error) {
 		return c.GitDiff(ctx, req)
 	}, func(diff *protocol.Diff, err error) {
-		m.updateDiff(id, func(d *diffTab) {
-			d.Diff, d.Err, d.Loading = diff, "", false
-			if diff != nil && diff.GetCheckpoint() != "" {
-				d.Checkpoint = diff.GetCheckpoint()
+		m.updateDiff(id, func(cur *diffTab) {
+			if cur.readGen != gen {
+				return // discard late reply for a superseded read generation
 			}
+			if err == nil && diff != nil && wantScope == protocol.DiffScopeLatestTurn {
+				if diff.GetDiffScope() != protocol.DiffScopeLatestTurn ||
+					(cur.SessionID == "" && cur.Checkpoint != "" && diff.GetCheckpoint() != cur.Checkpoint) {
+					cur.Diff, cur.Loading = nil, false
+					cur.Err = T("The mako on this node is older and cannot do this. Update it there.")
+					return
+				}
+			}
+			cur.Diff, cur.Err, cur.Loading = diff, "", false
 			if err != nil {
-				d.Err = nodeErr(err)
+				cur.Diff = nil
+				if cur.SessionID != "" {
+					cur.Checkpoint = ""
+				}
+				cur.Err = nodeErr(err)
+				return
+			}
+			if diff != nil && diff.GetCheckpoint() != "" {
+				cur.Checkpoint = diff.GetCheckpoint()
 			}
 		})
 	})
@@ -313,28 +355,45 @@ func (m *model) updateDiff(id string, fn func(*diffTab)) {
 // its changes are read again: a file may have changed with the rest, or
 // have none left.
 func (m *model) followChanges(g diffGroup, ch *protocol.GitChanges) {
-	m.followChangesWithCheckpoint(g, ch, "")
+	m.followChangesWithCheckpoint(g, ch, "", "")
 }
 
-func (m *model) followChangesWithCheckpoint(g diffGroup, ch *protocol.GitChanges, newCheckpoint string) {
+func (m *model) followChangesWithCheckpoint(g diffGroup, ch *protocol.GitChanges, newCheckpoint, disabledReason string) {
 	for id, d := range ggui.Peek(m.Diffs) {
 		if d.Pull > 0 || d.Commit != "" || d.group() != g {
 			continue
 		}
-		i := slices.IndexFunc(ch.GetFiles(), func(f *protocol.GitFile) bool { return f.GetPath() == d.File.GetPath() })
-		if i < 0 {
-			m.updateDiff(id, func(d *diffTab) {
-				if newCheckpoint != "" {
-					d.Checkpoint = newCheckpoint
+		if disabledReason != "" {
+			m.updateDiff(id, func(cur *diffTab) {
+				cur.readGen++
+				if cur.SessionID != "" {
+					cur.Checkpoint = ""
 				}
-				d.Diff, d.Err = &protocol.Diff{}, ""
+				cur.Diff = nil
+				cur.Loading = false
+				cur.Err = disabledReason
 			})
 			continue
 		}
-		m.updateDiff(id, func(d *diffTab) {
-			d.File = ch.GetFiles()[i]
-			if newCheckpoint != "" {
-				d.Checkpoint = newCheckpoint
+		i := slices.IndexFunc(ch.GetFiles(), func(f *protocol.GitFile) bool { return f.GetPath() == d.File.GetPath() })
+		if i < 0 {
+			m.updateDiff(id, func(cur *diffTab) {
+				cur.readGen++
+				if cur.SessionID != "" {
+					cur.Checkpoint = newCheckpoint
+				} else if newCheckpoint != "" {
+					cur.Checkpoint = newCheckpoint
+				}
+				cur.Diff, cur.Err, cur.Loading = &protocol.Diff{}, "", false
+			})
+			continue
+		}
+		m.updateDiff(id, func(cur *diffTab) {
+			cur.File = ch.GetFiles()[i]
+			if cur.SessionID != "" {
+				cur.Checkpoint = newCheckpoint
+			} else if newCheckpoint != "" {
+				cur.Checkpoint = newCheckpoint
 			}
 		})
 		m.readDiff(id)

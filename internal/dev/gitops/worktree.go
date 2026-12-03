@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -584,6 +585,15 @@ func mergeBase(ctx context.Context, root, base string) (string, error) {
 // BaseStatus is the work tree's changes since it left base: its commits
 // since and what it has not committed, untracked files included.
 func BaseStatus(ctx context.Context, root, base string) (*protocol.GitChanges, error) {
+	return BaseStatusIn(ctx, root, base, "")
+}
+
+// BaseStatusIn is BaseStatus optionally restricted to a literal repo-relative
+// subfolder prefix while keeping all returned file paths repo-relative.
+func BaseStatusIn(ctx context.Context, root, base, pathPrefix string) (*protocol.GitChanges, error) {
+	if err := inWorkTree(pathPrefix); err != nil {
+		return nil, err
+	}
 	top, err := worktreeTop(ctx, root)
 	if err != nil {
 		return nil, err
@@ -592,32 +602,128 @@ func BaseStatus(ctx context.Context, root, base string) (*protocol.GitChanges, e
 	if err != nil {
 		return nil, err
 	}
-	names, err := gitOut(ctx, top, nil, "--no-optional-locks", "diff", "-M", "--name-status", "-z", mb)
+	diffArgs := func(format string) []string {
+		args := []string{"--no-optional-locks"}
+		if pathPrefix != "" {
+			args = append(args, "--literal-pathspecs")
+		}
+		args = append(args, "diff", "-M", format, "-z", mb)
+		if pathPrefix != "" {
+			args = append(args, "--", pathPrefix)
+		}
+		return args
+	}
+	names, err := gitOut(ctx, top, nil, diffArgs("--name-status")...)
 	if err != nil {
 		return nil, err
 	}
-	nums, err := gitOut(ctx, top, nil, "--no-optional-locks", "diff", "-M", "--numstat", "-z", mb)
+	nums, err := gitOut(ctx, top, nil, diffArgs("--numstat")...)
 	if err != nil {
 		return nil, err
 	}
-	out := &protocol.GitChanges{Root: top, Branch: Branch(top), Files: treeChanges(string(names), string(nums))}
-	untracked, err := gitOut(ctx, top, nil, "--no-optional-locks", "ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--", ":/")
+	files := treeChanges(string(names), string(nums))
+	byPath := make(map[string]int, len(files))
+	for i, f := range files {
+		byPath[f.GetPath()] = i
+	}
+
+	lsArgs := []string{"--no-optional-locks"}
+	if pathPrefix != "" {
+		lsArgs = append(lsArgs, "--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--", pathPrefix)
+	} else {
+		lsArgs = append(lsArgs, "ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--", ":/")
+	}
+	untracked, err := gitOut(ctx, top, nil, lsArgs...)
 	if err == nil {
-		for p := range strings.SplitSeq(string(untracked), "\x00") {
-			if p == "" {
-				continue
+		if rootHandle, rerr := os.OpenRoot(top); rerr == nil {
+			defer rootHandle.Close()
+			var dropped map[int]bool
+			for p := range strings.SplitSeq(string(untracked), "\x00") {
+				if p == "" {
+					continue
+				}
+				cur, eligible, ok := readEligibleUntrackedInRoot(rootHandle, p)
+				if !ok {
+					continue
+				}
+				if idx, dup := byPath[p]; dup {
+					if files[idx].GetStatus() == protocol.GitDeleted {
+						// Path existed at merge-base, was removed from the index,
+						// and recreated untracked on disk: reconcile against mb.
+						old := blob(ctx, top, mb, p)
+						if eligible && old == cur {
+							if dropped == nil {
+								dropped = map[int]bool{}
+							}
+							dropped[idx] = true
+						} else {
+							f := &protocol.GitFile{Path: p, Status: protocol.GitModified}
+							if !eligible || Binary(old) || Binary(cur) {
+								f.Binary = true
+							} else {
+								a, rm := count(old, cur)
+								f.Added, f.Removed = int64(a), int64(rm)
+							}
+							files[idx] = f
+						}
+					}
+					continue
+				}
+				if !eligible {
+					// Keep oversized/binary/non-regular untracked files consistent
+					// with search eligibility so Branch status and search agree.
+					continue
+				}
+				f := &protocol.GitFile{Path: p, Status: protocol.GitAdded, Added: int64(lineCount(cur))}
+				byPath[p] = len(files)
+				files = append(files, f)
 			}
-			f := &protocol.GitFile{Path: p, Status: protocol.GitAdded}
-			if cur, ok := diskContent(top, p); !ok || Binary(cur) {
-				f.Binary = true
-			} else {
-				f.Added = int64(lineCount(cur))
+			if len(dropped) > 0 {
+				kept := make([]*protocol.GitFile, 0, len(files)-len(dropped))
+				for i, f := range files {
+					if !dropped[i] {
+						kept = append(kept, f)
+					}
+				}
+				files = kept
 			}
-			out.Files = append(out.Files, f)
 		}
 	}
-	slices.SortFunc(out.Files, func(a, b *protocol.GitFile) int { return strings.Compare(a.GetPath(), b.GetPath()) })
-	return out, nil
+	slices.SortFunc(files, func(a, b *protocol.GitFile) int { return strings.Compare(a.GetPath(), b.GetPath()) })
+	return &protocol.GitChanges{Root: top, Branch: Branch(top), Files: files}, nil
+}
+
+// readEligibleUntrackedInRoot applies the shared untracked eligibility policy
+// (regular file confined to r, <= maxCounted bytes, non-binary). ok is false
+// when the path does not exist or is a directory/outside root; eligible is
+// false when the path exists on disk but is a symlink, special file, oversized,
+// or binary.
+func readEligibleUntrackedInRoot(r *os.Root, p string) (content string, eligible, ok bool) {
+	if err := inWorkTree(p); err != nil || p == "" {
+		return "", false, false
+	}
+	name := filepath.FromSlash(strings.TrimPrefix(path.Clean(p), "./"))
+	if name == "" || name == "." || !filepath.IsLocal(name) {
+		return "", false, false
+	}
+	info, err := r.Lstat(name)
+	if err != nil || info.IsDir() {
+		return "", false, false
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxCounted {
+		return "", false, true
+	}
+	b, err := readBoundedRegularInRoot(r, name, maxCounted)
+	if err != nil {
+		if errors.Is(err, errTooLarge) {
+			return "", false, true
+		}
+		return "", false, false
+	}
+	if Binary(b) {
+		return "", false, true
+	}
+	return string(b), true, true
 }
 
 // BaseDiff is one file's changes since the work tree left base.

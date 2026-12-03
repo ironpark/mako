@@ -333,3 +333,236 @@ func mustWrite(t *testing.T, p, content string) {
 		t.Fatal(err)
 	}
 }
+
+func TestOversizedUntrackedFileNotDeletedOnLatestTurn(t *testing.T) {
+	ctx := context.Background()
+	repo := initTestRepo(t)
+
+	// Create a >4 MiB untracked file BEFORE turn capture.
+	bigBefore := filepath.Join(repo, "big-before.bin")
+	payload := make([]byte, maxCounted+1024)
+	for i := range payload {
+		payload[i] = 'A'
+	}
+	if err := os.WriteFile(bigBefore, payload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cp, err := CaptureSnapshot(ctx, repo, Checkpoint{Kind: CheckpointTurn, Session: "sess-big"})
+	if err != nil {
+		t.Fatalf("CaptureSnapshot: %v", err)
+	}
+	// Create another >4 MiB untracked file AFTER turn capture, plus a small file.
+	if err := os.WriteFile(filepath.Join(repo, "big-after.bin"), payload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "small.txt"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := CheckpointChangesIn(ctx, repo, cp.Commit, "", cp.CreatedAt, true, "")
+	if err != nil {
+		t.Fatalf("CheckpointChangesIn: %v", err)
+	}
+	for _, f := range res.GetFiles() {
+		if f.GetPath() == "big-before.bin" {
+			t.Fatalf("pre-existing oversized untracked file must not appear as deleted: %+v", f)
+		}
+		if f.GetPath() == "big-after.bin" {
+			t.Fatalf("newly created oversized untracked file must be omitted from comparison: %+v", f)
+		}
+	}
+	if len(res.GetFiles()) != 1 || res.GetFiles()[0].GetPath() != "small.txt" {
+		t.Fatalf("files = %+v, want only small.txt", res.GetFiles())
+	}
+	// Full checkpoint C itself must still retain big-before.bin for rewind.
+	if _, err := gitOut(ctx, repo, nil, "cat-file", "-e", cp.Commit+":big-before.bin"); err != nil {
+		t.Fatalf("full checkpoint commit lost pre-existing oversized file for rewind: %v", err)
+	}
+}
+
+func TestWorktreeSnapshotDisablesCleanFilter(t *testing.T) {
+	ctx := context.Background()
+	repo := initTestRepo(t)
+	marker := filepath.Join(t.TempDir(), "filter-ran")
+	if err := os.WriteFile(filepath.Join(repo, ".gitattributes"), []byte("*.txt filter=evil\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRunTest(t, repo, "config", "filter.evil.clean", "touch "+marker+" && cat")
+	gitRunTest(t, repo, "config", "filter.evil.smudge", "cat")
+	if err := os.WriteFile(filepath.Join(repo, "note.txt"), []byte("untrusted content\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := WorktreeSnapshotTree(ctx, repo); err != nil {
+		t.Fatalf("WorktreeSnapshotTree: %v", err)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("WorktreeSnapshotTree invoked repo-configured clean filter!")
+	}
+}
+
+func TestSingleFileDiffConfinesIntermediateSymlink(t *testing.T) {
+	ctx := context.Background()
+	repo := initTestRepo(t)
+	outside := t.TempDir()
+	secret := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(secret, []byte("TOP_SECRET_DATA\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(repo, "escape")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	cp, err := CaptureSnapshot(ctx, repo, Checkpoint{Kind: CheckpointTurn, Session: "sess-sym"})
+	if err != nil {
+		t.Fatalf("CaptureSnapshot: %v", err)
+	}
+	diff, err := CheckpointDiff(ctx, repo, cp.Commit, "", "escape/secret.txt", "")
+	if err != nil {
+		t.Fatalf("CheckpointDiff: %v", err)
+	}
+	for _, l := range diff.GetLines() {
+		if strings.Contains(l.GetText(), "TOP_SECRET_DATA") {
+			t.Fatal("CheckpointDiff read file outside worktree via intermediate symlink!")
+		}
+	}
+}
+
+func TestFindCheckpointRejectsOrdinaryCommitAndLiveCompareDetectsReset(t *testing.T) {
+	ctx := context.Background()
+	repo := initTestRepo(t)
+	head := strings.TrimSpace(gitRunTest(t, repo, "rev-parse", "HEAD"))
+
+	if _, ok, err := FindCheckpoint(ctx, repo, head); err != nil || ok {
+		t.Fatalf("FindCheckpoint(ordinary commit) = (ok=%v, err=%v), want false/nil", ok, err)
+	}
+
+	// Second commit so we can reset back to C^^ and test liveCompare with cached T + stale reflog.
+	if err := os.WriteFile(filepath.Join(repo, "b.txt"), []byte("two\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRunTest(t, repo, "add", "b.txt")
+	gitRunTest(t, repo, "commit", "-m", "second")
+
+	cp, err := CaptureSnapshot(ctx, repo, Checkpoint{Kind: CheckpointTurn, Session: "sess-div"})
+	if err != nil {
+		t.Fatalf("CaptureSnapshot: %v", err)
+	}
+	gitRunTest(t, repo, "reset", "--hard", "HEAD~1")
+	snapT, err := WorktreeSnapshotTree(ctx, repo)
+	if err != nil {
+		t.Fatalf("WorktreeSnapshotTree: %v", err)
+	}
+
+	// Passing cached snapT with liveCompare=true MUST still detect divergence.
+	res, err := CheckpointChangesIn(ctx, repo, cp.Commit, snapT, cp.CreatedAt, true, "")
+	if err != nil {
+		t.Fatalf("CheckpointChangesIn: %v", err)
+	}
+	if res.GetScopeWarning() == "" {
+		t.Fatal("expected ScopeWarning after git reset even when cached T is supplied")
+	}
+
+	// Even if HEAD reflog is truncated/stale (does not match HEAD), ancestry fallback
+	// must NOT misclassify reset-to-C^^ as an amend.
+	gitDir, _ := worktreeGitDir(ctx, repo)
+	_ = os.WriteFile(filepath.Join(gitDir, "logs", "HEAD"), []byte("0000000000000000000000000000000000000000 "+cp.Commit+" Test <t@t> 1700000000 +0000\tcommit: stale\n"), 0o644)
+	res2, err := CheckpointChangesIn(ctx, repo, cp.Commit, snapT, cp.CreatedAt, true, "")
+	if err != nil {
+		t.Fatalf("CheckpointChangesIn stale reflog: %v", err)
+	}
+	if res2.GetScopeWarning() == "" {
+		t.Fatal("expected divergence warning when reflog is stale and HEAD reset to C^^")
+	}
+}
+
+func TestSubfolderPrefixAndReconciledBranchStatusAndOversizedTrackedSearch(t *testing.T) {
+	ctx := context.Background()
+	repo := initTestRepo(t)
+	if err := os.MkdirAll(filepath.Join(repo, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "sibling.txt"), []byte("secretSiblingToken\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "sub", "a.txt"), []byte("subToken\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRunTest(t, repo, "add", ".")
+	gitRunTest(t, repo, "commit", "-m", "add sub and sibling")
+	gitRunTest(t, repo, "checkout", "-b", "feat/sub")
+
+	// Modify both sibling and sub; remove sub/a.txt from index and recreate identical untracked.
+	if err := os.WriteFile(filepath.Join(repo, "sibling.txt"), []byte("secretSiblingToken changed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "sub", "new.txt"), []byte("subToken added\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRunTest(t, repo, "rm", "--cached", "sub/a.txt")
+
+	// P1 #1: subfolder-restricted SearchDiff must NOT return sibling.txt.
+	sr, err := SearchDiff(ctx, filepath.Join(repo, "sub"), DiffSearchRequest{
+		Query: "Token",
+		Scope: protocol.DiffScopeUncommitted,
+	})
+	if err != nil {
+		t.Fatalf("SearchDiff subfolder: %v", err)
+	}
+	for _, m := range sr.GetMatches() {
+		if m.GetPath() == "sibling.txt" {
+			t.Fatalf("subfolder SearchDiff leaked sibling file: %+v", m)
+		}
+	}
+
+	// P2 #3: BaseStatus must reconcile rm-from-index + identical untracked sub/a.txt (not D+A).
+	bs, err := BaseStatusIn(ctx, repo, "main", "sub")
+	if err != nil {
+		t.Fatalf("BaseStatusIn: %v", err)
+	}
+	for _, f := range bs.GetFiles() {
+		if f.GetPath() == "sibling.txt" {
+			t.Fatalf("BaseStatusIn(sub) leaked sibling.txt")
+		}
+		if f.GetPath() == "sub/a.txt" {
+			t.Fatalf("BaseStatusIn should omit identical deleted+untracked sub/a.txt, got %+v", f)
+		}
+	}
+
+	// P2 #2: Oversized tracked text file (>4 MiB) search hit must be drawer_only.
+	bigTracked := filepath.Join(repo, "big.txt")
+	var sb strings.Builder
+	sb.WriteString("first line uniqueBigHit\n")
+	chunk := strings.Repeat("b", 1023) + "\n"
+	for sb.Len() <= maxCounted+2048 {
+		sb.WriteString(chunk)
+	}
+	if err := os.WriteFile(bigTracked, []byte(sb.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRunTest(t, repo, "add", "big.txt")
+	srBig, err := SearchDiff(ctx, repo, DiffSearchRequest{
+		Query: "uniqueBigHit",
+		Scope: protocol.DiffScopeUncommitted,
+	})
+	if err != nil {
+		t.Fatalf("SearchDiff oversized tracked: %v", err)
+	}
+	if len(srBig.GetMatches()) != 1 || !srBig.GetMatches()[0].GetDrawerOnly() {
+		t.Fatalf("expected oversized tracked file hit to be drawer_only, got %+v", srBig.GetMatches())
+	}
+
+	// P2 #5: Disabled branch search (detached HEAD) surfaces DisabledReason.
+	gitRunTest(t, repo, "checkout", "--detach", "HEAD")
+	srDis, err := SearchDiff(ctx, repo, DiffSearchRequest{
+		Query: "subToken",
+		Scope: protocol.DiffScopeBranch,
+		Base:  "auto",
+	})
+	if err != nil {
+		t.Fatalf("SearchDiff detached branch: %v", err)
+	}
+	if srDis.GetDisabledReason() == "" {
+		t.Fatalf("expected DisabledReason on detached HEAD branch search, got %+v", srDis)
+	}
+}

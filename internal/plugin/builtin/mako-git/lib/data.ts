@@ -75,17 +75,45 @@ function callGitScopedChanges(
   return mako.git.scopedChanges({ target: { scope: ctx ? ctx.scopeKey : "" }, ...req });
 }
 
+// Shared per-folder commit draft cache so multiple concurrent viewers on the
+// same folder keep their commit draft even when using distinct viewer instances
+// to follow different turn sessions.
+const folderCommitDrafts = new Map<string, string>();
+
+export function setFolderCommitDraft(scopeKey: string | null | undefined, message: string): void {
+  const key = String(scopeKey || "");
+  if (!key) return;
+  if (message) {
+    folderCommitDrafts.set(key, message);
+  } else {
+    folderCommitDrafts.delete(key);
+  }
+}
+
+export function getFolderCommitDraft(scopeKey: string | null | undefined): string {
+  const key = String(scopeKey || "");
+  if (!key) return "";
+  return folderCommitDrafts.get(key) || "";
+}
+
+function viewerActiveSessionHint(ctx: ScopeContext | null | undefined): string {
+  const params = ctx && ctx.tab && ctx.tab.params;
+  if (!params || typeof params !== "object") return "";
+  const raw = (params as { activeSession?: unknown }).activeSession;
+  return typeof raw === "string" ? raw : "";
+}
+
 export function effectiveTurnSession(
   s: Pick<PanelState, "turnSessionId"> | null | undefined,
   ctx: ScopeContext | null | undefined,
 ): string {
   const sessions: readonly FolderSession[] = (ctx && Array.isArray(ctx.sessions)) ? ctx.sessions : [];
+  const valid = (id: string): boolean => Boolean(id) && (sessions.length === 0 || sessions.some((item) => item && item.id === id));
   const picked = (s && s.turnSessionId) || "";
-  if (picked) {
-    if (sessions.length === 0 || sessions.some((item) => item && item.id === picked)) {
-      return picked;
-    }
-  }
+  if (valid(picked)) return picked;
+  const hint = viewerActiveSessionHint(ctx);
+  if (valid(hint)) return hint;
+  if (ctx && ctx.sessionId && valid(ctx.sessionId)) return ctx.sessionId;
   if (ctx && ctx.sessionId) return ctx.sessionId;
   if (sessions.length > 0 && sessions[0] && sessions[0].id) return sessions[0].id;
   return "";
@@ -189,6 +217,12 @@ export async function loadPanel(s: PanelState, ctx: ScopeContext, mako: Mako): P
   attachStateSerializer(s);
   rememberLocale(s, ctx);
   expireNote(s);
+  const sharedDraft = getFolderCommitDraft(ctx && ctx.scopeKey);
+  if (!s.message && sharedDraft) {
+    s.message = sharedDraft;
+  } else if (s.message && !sharedDraft) {
+    setFolderCommitDraft(ctx && ctx.scopeKey, s.message);
+  }
   const rs = asRuntimeState(s);
   const light = Boolean(rs.lightLoad) && Boolean(s.status) && !s.status?.notRepo;
   rs.lightLoad = false;
@@ -210,14 +244,16 @@ export async function loadPanel(s: PanelState, ctx: ScopeContext, mako: Mako): P
     // Non-repo folders or unavailable watch should still surface status cleanly.
   }
 
-  const requestedBase = s.base || "";
   const diffScope = s.diffScope || "uncommitted";
+  const requestedBase = diffScope === "branch" ? (s.base || "") : "";
   const knownFingerprint = s.fingerprint || "";
   // Refreshed by hand, the work tree is read anew, not as last read.
   const fresh = Boolean(rs.statusFresh);
   rs.statusFresh = false;
 
-  const statusPromise = callGitStatus(ctx, mako, fresh ? { base: requestedBase, fresh: true } : { base: requestedBase });
+  // Always fetch uncommitted status for toolbar metadata and the Uncommitted
+  // scope so s.diffScope remains the single source of truth.
+  const statusPromise = callGitStatus(ctx, mako, fresh ? { base: "", fresh: true } : { base: "" });
   const historyPromise = callGitHistory(ctx, mako, { max: 500, known: knownFingerprint });
   const scopedPromise = (diffScope === "latest_turn" || diffScope === "branch")
     ? callGitScopedChanges(ctx, mako, diffScope === "latest_turn"
@@ -225,7 +261,7 @@ export async function loadPanel(s: PanelState, ctx: ScopeContext, mako: Mako): P
       : { diffScope: "branch", base: requestedBase || "auto", fresh })
     : null;
   const branchCommitsPromise = diffScope === "commits"
-    ? callGitHistory(ctx, mako, { max: 100, base: requestedBase || "auto" })
+    ? callGitHistory(ctx, mako, { max: 100, base: "auto" })
     : null;
 
   const [statusRes, historyRes, scopedRes, branchCommitsRes] = await Promise.allSettled([
@@ -311,9 +347,27 @@ export async function loadPanel(s: PanelState, ctx: ScopeContext, mako: Mako): P
 
   if (diffScope === "latest_turn" || diffScope === "branch") {
     if (scopedRes.status === "fulfilled" && scopedRes.value) {
-      s.scoped = scopedRes.value;
+      let sc = scopedRes.value;
+      // Legacy hosts without GitScopedHost can still serve explicit base diffs
+      // via git.status({ base }) when the worktree base toggle selected Branch.
+      if (diffScope === "branch" && requestedBase && sc.disabledReason && !sc.resolvedBase) {
+        try {
+          const legacyBase = await callGitStatus(ctx, mako, { base: requestedBase, fresh });
+          sc = {
+            root: legacyBase.root || "",
+            branch: legacyBase.branch || "",
+            diffScope: "branch",
+            resolvedBase: requestedBase,
+            files: Array.isArray(legacyBase.files) ? legacyBase.files : [],
+          };
+        } catch {
+          // Keep the original scoped response if legacy base status also fails.
+        }
+      }
+      s.scoped = sc;
       s.scopedErr = "";
     } else if (scopedRes.status === "rejected") {
+      s.scoped = null;
       s.scopedErr = errMsg(scopedRes.reason);
     }
   } else {

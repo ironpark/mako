@@ -287,17 +287,94 @@ func (g daemonGitHost) Allowed(t plugin.GitTarget) bool {
 	return false
 }
 
+// scopedReadPrefix checks whether a folder-scoped git read on t may widen to
+// its enclosing worktree top. When top is allowed, pathPrefix is "" and
+// effectivePath is top; when only the subfolder is allowed, effectivePath is
+// folder and pathPrefix is the repo-relative literal prefix (keeping returned
+// file paths repo-relative without leaking sibling files).
+func (g daemonGitHost) scopedReadPrefix(ctx context.Context, t plugin.GitTarget) (effectivePath, pathPrefix string, restricted bool, err error) {
+	d := g.d
+	if d.isLocalGitNode(t.Node) {
+		if err := absolute(t.Path); err != nil {
+			return "", "", false, err
+		}
+		folder := realPath(t.Path)
+		top := gitWorkTreeTop(folder)
+		if top == "" || top == folder {
+			return t.Path, "", false, nil
+		}
+		if g.Allowed(plugin.GitTarget{Node: t.Node, Path: top}) {
+			return top, "", false, nil
+		}
+		rel, rerr := filepath.Rel(top, folder)
+		if rerr != nil || rel == "." || !filepath.IsLocal(rel) {
+			return "", "", false, errors.New("repository root is outside allowed scope")
+		}
+		return folder, filepath.ToSlash(rel), true, nil
+	}
+	if d.isDirectSSH(t.Node) {
+		scope, serr := onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (sshdirect.GitWorkTreeScope, error) {
+			return sshdirect.ResolveGitWorkTree(ctx, host, ctrl, home, t.Path, nil)
+		})
+		if serr != nil {
+			return "", "", false, serr
+		}
+		if scope.Top == "" || scope.Folder == "" || sameRemotePath(scope.Top, scope.Folder) {
+			return t.Path, "", false, nil
+		}
+		if g.Allowed(plugin.GitTarget{Node: t.Node, Path: scope.Top}) {
+			return scope.Top, "", false, nil
+		}
+		cleanTop := cleanRemotePath(scope.Top)
+		cleanFolder := cleanRemotePath(scope.Folder)
+		prefix := cleanTop + "/"
+		if !strings.HasPrefix(cleanFolder, prefix) {
+			return "", "", false, errors.New("repository root is outside allowed scope")
+		}
+		return scope.Folder, strings.TrimPrefix(cleanFolder, prefix), true, nil
+	}
+	return t.Path, "", false, nil
+}
+
+func (d *Daemon) peerSupportsRevision(nodeID string, minRev int64) bool {
+	if nodeID == "" || d.local(nodeID) || d.isDirectSSH(nodeID) {
+		return true
+	}
+	n, err := d.node(nodeID)
+	if err != nil {
+		return false
+	}
+	return n.GetRevision() >= minRev
+}
+
 func (g daemonGitHost) Status(ctx context.Context, t plugin.GitTarget, base string) (*protocol.GitChanges, error) {
 	d := g.d
 	req := &protocol.GitStatus{Path: t.Path, Base: base}
+	var pathPrefix string
+	var restricted bool
+	if base != "" {
+		eff, pref, restr, err := g.scopedReadPrefix(ctx, t)
+		if err != nil {
+			return nil, err
+		}
+		req.Path, pathPrefix, restricted = eff, pref, restr
+	}
 	if d.isLocalGitNode(t.Node) {
-		return d.gitStatusLocal(ctx, req)
+		ch, err := d.gitStatusLocalIn(ctx, req, pathPrefix)
+		if err == nil && restricted && ch != nil {
+			ch.Root = req.Path
+		}
+		return ch, err
 	}
 	req.NodeId = t.Node
 	if d.isDirectSSH(t.Node) {
-		return onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (*protocol.GitChanges, error) {
-			return sshdirect.GitStatus(ctx, host, ctrl, home, req)
+		ch, err := onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (*protocol.GitChanges, error) {
+			return sshdirect.GitStatusIn(ctx, host, ctrl, home, req, pathPrefix)
 		})
+		if err == nil && restricted && ch != nil {
+			ch.Root = req.Path
+		}
+		return ch, err
 	}
 	return forward[*protocol.GitChanges](ctx, d, protocol.TypeGitStatus, req)
 }
@@ -318,6 +395,11 @@ func (g daemonGitHost) LogWithBase(ctx context.Context, t plugin.GitTarget, max 
 			return sshdirect.GitLog(ctx, host, ctrl, home, req)
 		})
 	}
+	if strings.TrimSpace(base) != "" && !d.peerSupportsRevision(t.Node, protocol.RevisionDiffScopes) {
+		return &protocol.GitHistory{
+			DisabledReason: "The mako on this node is older and cannot do this. Update it there.",
+		}, nil
+	}
 	return forward[*protocol.GitHistory](ctx, d, protocol.TypeGitLog, req)
 }
 
@@ -328,14 +410,36 @@ func (g daemonGitHost) ScopedChanges(ctx context.Context, t plugin.GitTarget, r 
 		req = &protocol.GitScopedChanges{}
 	}
 	req.Path = t.Path
+	if err := validateScopedChangesReq(req); err != nil {
+		return nil, err
+	}
+	eff, pathPrefix, restricted, err := g.scopedReadPrefix(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	req.Path = eff
 	if d.isLocalGitNode(t.Node) {
-		return d.gitScopedChangesLocal(ctx, req)
+		res, err := d.gitScopedChangesLocalIn(ctx, req, pathPrefix)
+		if err == nil && restricted && res != nil {
+			res.Root = eff
+		}
+		return res, err
 	}
 	req.NodeId = t.Node
 	if d.isDirectSSH(t.Node) {
-		return onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (*protocol.GitScopedChangesResult, error) {
-			return sshdirect.GitScopedChanges(ctx, host, ctrl, home, req)
+		res, err := onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (*protocol.GitScopedChangesResult, error) {
+			return sshdirect.GitScopedChangesIn(ctx, host, ctrl, home, req, pathPrefix)
 		})
+		if err == nil && restricted && res != nil {
+			res.Root = eff
+		}
+		return res, err
+	}
+	if !d.peerSupportsRevision(t.Node, protocol.RevisionDiffScopes) {
+		return &protocol.GitScopedChangesResult{
+			DiffScope:      req.GetDiffScope(),
+			DisabledReason: "The mako on this node is older and cannot do this. Update it there.",
+		}, nil
 	}
 	return forward[*protocol.GitScopedChangesResult](ctx, d, protocol.TypeGitScopedChanges, req)
 }

@@ -159,6 +159,14 @@ func (d *Daemon) handleWatchFiles(ctx context.Context, stream *transport.Stream,
 		if len(out.GetPaths()) == 0 && len(out.GetTrees()) == 0 && len(out.GetUnwatched()) == 0 {
 			continue
 		}
+		// Invalidate snapshot tree cache BEFORE notifying clients so reloads
+		// triggered by native tree/file watches never reuse a pre-edit snapshot.
+		for _, t := range out.GetTrees() {
+			d.snapCache.invalidate(t)
+		}
+		for _, p := range out.GetPaths() {
+			d.snapCache.invalidate(filepath.Dir(p))
+		}
 		if err := stream.Send(protocol.TypeFilesChanged, env.GetId(), out); err != nil {
 			return err
 		}

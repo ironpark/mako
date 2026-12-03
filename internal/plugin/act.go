@@ -112,7 +112,7 @@ func (m *Manager) Act(ctx context.Context, a *protocol.PluginAction) (*protocol.
 		if len(a.GetValue()) > maxCommandArg || !utf8.ValidString(a.GetValue()) {
 			return nil, fmt.Errorf("a command's argument is UTF-8 text of at most %d KiB", maxCommandArg>>10)
 		}
-		sc := m.resolveScope(scopeKey)
+		sc := p.resolveScopeForPlugin(scopeKey)
 		sc.Locale = normalizeLocale(a.GetLocale())
 		ctxJSON := marshalScopeContext(sc)
 		peerOrigin := IsPeerOrigin(ctx)

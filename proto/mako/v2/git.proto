@@ -246,4 +246,5 @@ message GitDiffSearchResult {
   bool truncated = 4;
   string resolved_base = 5;
   string checkpoint = 6;
+  string disabled_reason = 7;
 }

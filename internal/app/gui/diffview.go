@@ -2,6 +2,7 @@ package gui
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -112,17 +113,18 @@ func diffText(l *protocol.DiffLine, span wordSpan, mode diffMode, mono ggui.Text
 	return diffTextHighlighted(l, span, mode, mono, prefix, "", false)
 }
 
+// maxInlineSearchSpans caps highlighted search spans per line so a short query
+// on a huge minified line never creates unbounded UI rich-text spans.
+const maxInlineSearchSpans = 64
+
 // diffTextHighlighted is diffText with optional local search match spans
-// highlighted after untab().
+// computed on raw text (matching backend search, including literal tabs and
+// spaces) and mapped onto untab() byte offsets in O(N) time.
 func diffTextHighlighted(l *protocol.DiffLine, span wordSpan, mode diffMode, mono ggui.TextStyle, prefix, searchQuery string, activeMatch bool) ggui.Widget {
-	text := untab(l.GetText())
+	text, searchSpans := gitref.FindFoldSpansExpanded(l.GetText(), searchQuery, 4, maxInlineSearchSpans)
 	// Side by side, a long line is cut at its half; in one column it runs
 	// on, and the diff scrolls sideways.
 	cut := mode.Split && !mode.Wrap
-	var searchSpans [][2]int
-	if searchQuery != "" {
-		searchSpans = gitref.FindFoldSpans(text, searchQuery)
-	}
 	if span.Lo == span.Hi && len(searchSpans) == 0 {
 		t := widget.Text(prefix + text).Style(mono)
 		if !mode.Wrap {
@@ -142,8 +144,9 @@ func diffTextHighlighted(l *protocol.DiffLine, span wordSpan, mode diffMode, mon
 		searchColor = skin.DotWaiting
 	}
 
-	// Collect all cut boundaries across changed-word and search spans.
-	cuts := []int{0, len(text)}
+	// Collect cut boundaries across changed-word and search spans (O(K log K) with K <= 2*maxInlineSearchSpans+4).
+	cuts := make([]int, 0, 4+2*len(searchSpans))
+	cuts = append(cuts, 0, len(text))
 	if span.Lo < span.Hi && span.Lo >= 0 && span.Hi <= len(text) {
 		cuts = append(cuts, span.Lo, span.Hi)
 	}
@@ -152,16 +155,7 @@ func diffTextHighlighted(l *protocol.DiffLine, span wordSpan, mode diffMode, mon
 			cuts = append(cuts, sp[0], sp[1])
 		}
 	}
-	// Deduplicate and sort boundaries (small slice, insertion sort).
-	for i := 1; i < len(cuts); i++ {
-		v := cuts[i]
-		j := i - 1
-		for j >= 0 && cuts[j] > v {
-			cuts[j+1] = cuts[j]
-			j--
-		}
-		cuts[j+1] = v
-	}
+	slices.Sort(cuts)
 	uniq := cuts[:0]
 	for _, c := range cuts {
 		if len(uniq) == 0 || uniq[len(uniq)-1] != c {
@@ -169,27 +163,25 @@ func diffTextHighlighted(l *protocol.DiffLine, span wordSpan, mode diffMode, mon
 		}
 	}
 
-	inSearch := func(pos int) bool {
-		for _, sp := range searchSpans {
-			if pos >= sp[0] && pos < sp[1] {
-				return true
-			}
-		}
-		return false
-	}
-
+	// Merge sorted cut intervals against ordered non-overlapping searchSpans
+	// with a single moving cursor (strictly O(N)).
 	rich := make([]widget.TextSpan, 0, len(uniq)+1)
 	if prefix != "" {
 		rich = append(rich, widget.Span(prefix))
 	}
+	spIdx := 0
 	for i := 0; i+1 < len(uniq); i++ {
 		lo, hi := uniq[i], uniq[i+1]
 		if lo >= hi {
 			continue
 		}
+		for spIdx < len(searchSpans) && searchSpans[spIdx][1] <= lo {
+			spIdx++
+		}
+		inSearch := spIdx < len(searchSpans) && lo >= searchSpans[spIdx][0] && lo < searchSpans[spIdx][1]
 		seg := widget.Span(text[lo:hi])
 		switch {
-		case inSearch(lo):
+		case inSearch:
 			seg = seg.Color(searchColor).Weight(ggui.WeightBold)
 		case span.Lo < span.Hi && lo >= span.Lo && hi <= span.Hi:
 			seg = seg.Color(mark).Weight(ggui.WeightSemibold)

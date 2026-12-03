@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -42,6 +43,7 @@ type turnCheckpointRecord struct {
 	commit      string
 	worktreeKey string
 	createdAt   int64
+	disabled    string
 	captured    bool
 	seq         uint64
 }
@@ -71,8 +73,13 @@ func (t *turnCheckpoints) start(id string, seq int64, prompted bool) bool {
 	return true
 }
 
-// record stores the latest turn checkpoint outcome for session id.
-func (t *turnCheckpoints) record(id string, entry gitops.CheckpointEntry, ok bool) {
+// record stores the latest turn checkpoint outcome for session id and returns
+// the stored record for persistence.
+func (t *turnCheckpoints) record(id string, entry gitops.CheckpointEntry, ok bool) turnCheckpointRecord {
+	return t.recordOutcome(id, entry, ok, "")
+}
+
+func (t *turnCheckpoints) recordOutcome(id string, entry gitops.CheckpointEntry, ok bool, disabled string) turnCheckpointRecord {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.records == nil {
@@ -80,15 +87,33 @@ func (t *turnCheckpoints) record(id string, entry gitops.CheckpointEntry, ok boo
 	}
 	t.seq++
 	if !ok {
-		t.records[id] = turnCheckpointRecord{captured: true, seq: t.seq}
-		return
+		rec := turnCheckpointRecord{captured: true, disabled: disabled, seq: t.seq}
+		t.records[id] = rec
+		return rec
 	}
-	t.records[id] = turnCheckpointRecord{
+	rec := turnCheckpointRecord{
 		commit:      entry.Commit,
 		worktreeKey: entry.WorktreeKey,
 		createdAt:   entry.CreatedAt,
 		captured:    true,
 		seq:         t.seq,
+	}
+	t.records[id] = rec
+	return rec
+}
+
+// restore loads a persisted turn checkpoint record on daemon startup without
+// clobbering any newer in-memory capture.
+func (t *turnCheckpoints) restore(id string, rec turnCheckpointRecord) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.records == nil {
+		t.records = map[string]turnCheckpointRecord{}
+	}
+	if _, exists := t.records[id]; !exists {
+		t.seq++
+		rec.seq = t.seq
+		t.records[id] = rec
 	}
 }
 
@@ -143,59 +168,116 @@ func (t *turnCheckpoints) drop(id string) {
 	delete(t.records, id)
 }
 
-// snapshotTreeCache caches temporary worktree snapshot trees T per
-// (canonical worktree root, stamp) for latest_turn queries, computed strictly
-// on-demand and invalidated on git mutations or short TTL.
+// snapshotTreeCache caches temporary worktree snapshot trees T per canonical
+// worktree top, gated by both git stamp and a monotonic worktree generation
+// bumped on every watch/mutation invalidation so edits in open tabs are never
+// hidden and in-flight snapshots built before an invalidation are never stored.
 type snapshotTreeCache struct {
 	mu      sync.Mutex
 	entries map[string]snapshotTreeEntry
+	gen     map[string]uint64
+	allGen  uint64
 }
 
 type snapshotTreeEntry struct {
 	stamp string
 	tree  string
+	gen   uint64
 	at    time.Time
 }
 
 const snapshotTreeMaxAge = 2 * time.Second
 
-func (c *snapshotTreeCache) get(root, stamp string) (string, bool) {
-	key := cleanPath(root)
+func canonicalSnapKey(root string) string {
+	if root == "" {
+		return ""
+	}
+	if top := gitops.WorkTreeRoot(root); top != "" {
+		return realPath(top)
+	}
+	return realPath(root)
+}
+
+func (c *snapshotTreeCache) currentGenLocked(key string) uint64 {
+	return c.allGen + c.gen[key]
+}
+
+// begin snapshots the canonical key and current generation for root before
+// computing WorktreeSnapshotTree, so put can refuse stale results if an
+// invalidation occurred while the snapshot was being built.
+func (c *snapshotTreeCache) begin(root string) (string, uint64) {
+	key := canonicalSnapKey(root)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return key, c.currentGenLocked(key)
+}
+
+func (c *snapshotTreeCache) get(key, stamp string) (string, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, ok := c.entries[key]
-	if !ok || e.stamp != stamp || time.Since(e.at) > snapshotTreeMaxAge {
+	if !ok || e.stamp != stamp || e.gen != c.currentGenLocked(key) || time.Since(e.at) > snapshotTreeMaxAge {
 		return "", false
 	}
 	return e.tree, true
 }
 
-func (c *snapshotTreeCache) put(root, stamp, tree string) {
-	if tree == "" {
+func (c *snapshotTreeCache) put(key string, gen uint64, stamp, tree string) {
+	if key == "" || tree == "" {
 		return
 	}
-	key := cleanPath(root)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.currentGenLocked(key) != gen {
+		// Worktree was invalidated while this snapshot was being computed;
+		// refuse to store it so subsequent reads do not see stale contents.
+		return
+	}
 	if c.entries == nil || len(c.entries) >= 64 {
 		c.entries = map[string]snapshotTreeEntry{}
 	}
-	c.entries[key] = snapshotTreeEntry{stamp: stamp, tree: tree, at: time.Now()}
+	c.entries[key] = snapshotTreeEntry{stamp: stamp, tree: tree, gen: gen, at: time.Now()}
 }
 
 func (c *snapshotTreeCache) invalidate(root string) {
-	key := cleanPath(root)
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if root == "" {
+		c.mu.Lock()
+		c.allGen++
 		c.entries = nil
+		c.mu.Unlock()
 		return
 	}
-	delete(c.entries, key)
-	// Also clear entries sharing the same prefix when root is a subfolder or parent.
+	key := canonicalSnapKey(root)
+	raw := realPath(root)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.gen == nil {
+		c.gen = map[string]uint64{}
+	}
+	bump := func(k string) {
+		if k == "" {
+			return
+		}
+		c.gen[k]++
+		delete(c.entries, k)
+	}
+	bump(key)
+	if raw != key {
+		bump(raw)
+	}
+	sep := string(filepath.Separator)
 	for k := range c.entries {
-		if k == key || filepath.Dir(k) == key {
-			delete(c.entries, k)
+		if k == key || k == raw ||
+			strings.HasPrefix(k, key+sep) || strings.HasPrefix(key, k+sep) ||
+			strings.HasPrefix(k, raw+sep) || strings.HasPrefix(raw, k+sep) {
+			bump(k)
+		}
+	}
+	for k := range c.gen {
+		if k != key && k != raw &&
+			(strings.HasPrefix(k, key+sep) || strings.HasPrefix(key, k+sep) ||
+				strings.HasPrefix(k, raw+sep) || strings.HasPrefix(raw, k+sep)) {
+			c.gen[k]++
 		}
 	}
 }
@@ -213,16 +295,24 @@ func (d *Daemon) checkpointTurn(ctx context.Context, s *session.Session, seq int
 	entry, err := gitops.CaptureSnapshot(ctx, root, cp)
 	switch {
 	case err == nil:
-		d.turns.record(s.ID(), entry, true)
+		rec := d.turns.record(s.ID(), entry, true)
+		d.persistTurnCheckpoint(s.ID(), rec)
 		d.heads.invalidate(root)
 		d.snapCache.invalidate(root)
 		d.pokeStatus()
 	case errors.Is(err, gitops.ErrNoWorkTree):
-		// Not a git work tree: leave no checkpoint recorded.
+		// Record the no-worktree outcome so latest_turn does not fall back to
+		// any stale checkpoint from an earlier turn or worktree.
+		rec := d.turns.recordOutcome(s.ID(), gitops.CheckpointEntry{}, false, "Not a git repository.")
+		d.persistTurnCheckpoint(s.ID(), rec)
+		d.heads.invalidate(root)
+		d.snapCache.invalidate(root)
+		d.pokeStatus()
 	default:
 		// Capture timed out or failed: explicitly record "" so latest_turn
 		// does not silently diff against an older turn's checkpoint.
-		d.turns.record(s.ID(), gitops.CheckpointEntry{}, false)
+		rec := d.turns.recordOutcome(s.ID(), gitops.CheckpointEntry{}, false, "No checkpoint was captured for the current turn.")
+		d.persistTurnCheckpoint(s.ID(), rec)
 		d.heads.invalidate(root)
 		d.snapCache.invalidate(root)
 		d.pokeStatus()

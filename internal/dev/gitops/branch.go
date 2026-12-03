@@ -68,11 +68,13 @@ func ResolveExplicitBase(ctx context.Context, root, base string) BaseResolution 
 	remote := remoteFromUpstream(up)
 	onBase := isSameBranchRef(curBranch, base, remote, up)
 	compareRef := base
+	resolved := base
 	if onBase && up != "" && ahead > 0 {
 		compareRef = up
+		resolved = up
 	}
 	return BaseResolution{
-		Base:         base,
+		Base:         resolved,
 		CompareRef:   compareRef,
 		OnBaseBranch: onBase,
 		Upstream:     up,
@@ -223,6 +225,12 @@ func isShallowRepo(ctx context.Context, root string) bool {
 // BranchScopedChanges computes changed files for the "branch" diff scope,
 // resolving the base branch automatically when requestedBase is "" or "auto".
 func BranchScopedChanges(ctx context.Context, root, worktreeBase, requestedBase string) (*protocol.GitScopedChangesResult, error) {
+	return BranchScopedChangesIn(ctx, root, worktreeBase, requestedBase, "")
+}
+
+// BranchScopedChangesIn is BranchScopedChanges optionally restricted to a
+// literal repo-relative subfolder prefix (returned paths remain repo-relative).
+func BranchScopedChangesIn(ctx context.Context, root, worktreeBase, requestedBase, pathPrefix string) (*protocol.GitScopedChangesResult, error) {
 	top, err := worktreeTop(ctx, root)
 	if err != nil {
 		return nil, err
@@ -248,7 +256,7 @@ func BranchScopedChanges(ctx context.Context, root, worktreeBase, requestedBase 
 	if res.DisabledReason != "" {
 		return out, nil
 	}
-	ch, err := BaseStatus(ctx, top, res.CompareRef)
+	ch, err := BaseStatusIn(ctx, top, res.CompareRef, pathPrefix)
 	if err != nil {
 		out.DisabledReason = err.Error()
 		return out, nil

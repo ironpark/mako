@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -323,21 +324,37 @@ func headContent(tree *object.Tree, p string) (string, bool) {
 
 // diskContent is a file as the work tree has it, and whether it has it. A
 // symbolic link is the path it holds, as git has it, not what it points
-// to, which may be a device or a pipe with no end.
+// to, which may be a device or a pipe with no end. Reads are confined inside
+// root via os.OpenRoot so intermediate symlinks cannot escape the work tree.
 func diskContent(root, p string) (string, bool) {
-	full := filepath.Join(root, filepath.FromSlash(p))
-	info, err := os.Lstat(full)
+	if err := inWorkTree(p); err != nil || p == "" {
+		return "", false
+	}
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return "", false
+	}
+	defer r.Close()
+	return diskContentInRoot(r, p)
+}
+
+func diskContentInRoot(r *os.Root, p string) (string, bool) {
+	name := filepath.FromSlash(strings.TrimPrefix(path.Clean(p), "./"))
+	if name == "" || name == "." || !filepath.IsLocal(name) {
+		return "", false
+	}
+	info, err := r.Lstat(name)
 	if err != nil || info.IsDir() {
 		return "", false
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		target, err := os.Readlink(full)
+		target, err := r.Readlink(name)
 		return filepath.ToSlash(target), err == nil
 	}
 	if !info.Mode().IsRegular() || info.Size() > maxCounted {
 		return "\x00", true // not to be counted: shown as binary
 	}
-	b, err := readRegular(full, maxCounted)
+	b, err := readBoundedRegularInRoot(r, name, maxCounted)
 	if errors.Is(err, errTooLarge) {
 		return "\x00", true
 	}
@@ -351,6 +368,28 @@ var errTooLarge = errors.New("too large")
 // errTooLarge.
 func readRegular(full string, max int64) ([]byte, error) {
 	f, err := os.Open(full)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, cmp.Or(err, errors.New("not a regular file"))
+	}
+	b := bytes.NewBuffer(make([]byte, 0, min(info.Size(), max)+bytes.MinRead))
+	if _, err := b.ReadFrom(io.LimitReader(f, max+1)); err != nil {
+		return nil, err
+	}
+	if int64(b.Len()) > max {
+		return nil, errTooLarge
+	}
+	return b.Bytes(), nil
+}
+
+// readBoundedRegularInRoot reads a regular file confined to r through no more
+// than max bytes: a file grown past its stat is errTooLarge.
+func readBoundedRegularInRoot(r *os.Root, name string, max int64) ([]byte, error) {
+	f, err := r.Open(name)
 	if err != nil {
 		return nil, err
 	}

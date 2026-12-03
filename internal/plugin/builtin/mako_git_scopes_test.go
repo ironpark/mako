@@ -236,13 +236,13 @@ func TestMakoGitFourWayDiffScopesMultiSessionAndSearchIntent(t *testing.T) {
 		t.Fatal("toolbar branch-menu disappeared in latest_turn scope")
 	}
 
-	// Emit search_diff intent from latest_turn scope.
+	// Emit search_diff intent from latest_turn scope (symbolic: sessionId set, checkpoint empty).
 	searchBtn := findByKeySuffix(tree, "changes-search")
 	done := r.sendEvent(scope, searchBtn.GetId(), protocol.UiTap, "", nil)
 	if len(done.GetOpen()) != 1 || done.GetOpen()[0].GetKind() != "search_diff" ||
 		done.GetOpen()[0].GetDiffScope() != protocol.DiffScopeLatestTurn ||
 		done.GetOpen()[0].GetSessionId() != "s1" ||
-		done.GetOpen()[0].GetCheckpoint() != "1111111111111111111111111111111111111111" {
+		done.GetOpen()[0].GetCheckpoint() != "" {
 		t.Fatalf("unexpected search_diff intent: %+v", done.GetOpen())
 	}
 
@@ -289,5 +289,235 @@ func TestMakoGitFourWayDiffScopesMultiSessionAndSearchIntent(t *testing.T) {
 	})
 	if findByKeySuffix(tree, "commit-msg").GetValue() != "WIP: keep my commit message" {
 		t.Fatal("commit message was wiped on scope switch")
+	}
+}
+
+func TestMakoGitConcurrentViewersToggleBaseAndSessionsGrant(t *testing.T) {
+	repo := t.TempDir()
+	scope := protocol.FolderScope("local", repo)
+
+	fg := &scopedFakeGitHost{
+		status: &protocol.GitChanges{
+			Root:   repo,
+			Branch: "feat/scopes",
+			Worktree: &protocol.Worktree{
+				Repo:   repo,
+				Path:   repo,
+				Branch: "feat/scopes",
+				Base:   "main",
+			},
+			Files: []*protocol.GitFile{
+				{Path: "uncommitted.go", Status: protocol.GitModified, Added: 2, Removed: 1},
+			},
+		},
+		scopedByKey: map[string]*protocol.GitScopedChangesResult{
+			"latest_turn:s1:": {
+				Root:              repo,
+				Branch:            "feat/scopes",
+				DiffScope:         protocol.DiffScopeLatestTurn,
+				Checkpoint:        "1111111111111111111111111111111111111111",
+				HasTurnCheckpoint: true,
+				Files:             []*protocol.GitFile{{Path: "turn_s1.go", Status: protocol.GitAdded, Added: 5}},
+			},
+			"latest_turn:s2:": {
+				Root:              repo,
+				Branch:            "feat/scopes",
+				DiffScope:         protocol.DiffScopeLatestTurn,
+				Checkpoint:        "2222222222222222222222222222222222222222",
+				HasTurnCheckpoint: true,
+				Files:             []*protocol.GitFile{{Path: "turn_s2.go", Status: protocol.GitAdded, Added: 3}},
+			},
+			"branch": {
+				Root:         repo,
+				Branch:       "feat/scopes",
+				DiffScope:    protocol.DiffScopeBranch,
+				ResolvedBase: "main",
+				Files:        []*protocol.GitFile{{Path: "branch_file.go", Status: protocol.GitModified, Added: 4}},
+			},
+		},
+		branchLog: &protocol.GitHistory{
+			Current:      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			ResolvedBase: "main",
+			Commits:      nil, // empty commit list to test disabled search button
+		},
+	}
+
+	pluginsDir := t.TempDir()
+	dataDir := t.TempDir()
+	// Also write a third-party plugin WITHOUT sessions:read to verify P1 #12 filtering.
+	noReadDir := filepath.Join(pluginsDir, "no-sess-read")
+	if err := os.MkdirAll(noReadDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(noReadDir, "plugin.toml"), []byte(`id = "no-sess-read"
+version = "0.1.0"
+publisher = "test"
+api = 1
+entry = "main.js"
+permissions = []
+[[contributes.block]]
+id = "panel"
+title = "No Session Read"
+scope = "folder"
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(noReadDir, "main.js"), []byte(`export default {
+  activate(mako) {
+    mako.blocks.register("panel", {
+      state: { count: 0 },
+      load(s, ctx) { s.count = Array.isArray(ctx.sessions) ? ctx.sessions.length : 0; },
+      render(s, ui, ctx) {
+        const n = Array.isArray(ctx.sessions) ? ctx.sessions.length : 0;
+        return ui.text("sessions=" + n + "/" + s.count, { key: "cnt" });
+      },
+    });
+  },
+};
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	logs := &syncBuffer{}
+	m := plugin.New(plugin.Config{
+		Dir:     pluginsDir,
+		DataDir: dataDir,
+		Poll:    50 * time.Millisecond,
+		Log:     slog.New(slog.NewTextHandler(io.MultiWriter(logs), &slog.HandlerOptions{Level: slog.LevelDebug})),
+		Limits: plugin.Limits{
+			CPU:     10 * time.Second,
+			Wall:    20 * time.Second,
+			Memory:  32 << 20,
+			Updates: 20 * time.Millisecond,
+		},
+		Bundled: builtin.FS,
+		Git:     fg,
+		ResolveScope: func(sk string) plugin.ScopeContext {
+			return plugin.ScopeContext{
+				Scope:     protocol.ScopeFolder,
+				ScopeKey:  sk,
+				Node:      "local",
+				Folder:    repo,
+				Roots:     []string{repo},
+				SessionID: "s1",
+				Sessions: []plugin.FolderSession{
+					{ID: "s1", Name: "Claude #1", Agent: "claude", Status: "working", HasCheckpoint: true},
+					{ID: "s2", Name: "Codex #2", Agent: "codex", Status: "idle", HasCheckpoint: true},
+				},
+			}
+		},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	doneCh := make(chan struct{})
+	go func() { defer close(doneCh); m.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-doneCh })
+	r := &testRig{t: t, m: m, cancel: cancel, done: doneCh, logs: logs}
+	r.waitPlugin("mako-git", func(p *protocol.PluginInfo) bool {
+		return p.GetBundled() && (p.GetState() == protocol.PluginReady || p.GetState() == protocol.PluginRunning)
+	})
+
+	// P1 #12: Plugin without sessions:read receives empty ctx.sessions.
+	noReadInfo := r.waitPlugin("no-sess-read", func(p *protocol.PluginInfo) bool {
+		return p.GetState() == protocol.PluginWaiting || p.GetState() == protocol.PluginReady || p.GetState() == protocol.PluginRunning
+	})
+	if noReadInfo.GetState() == protocol.PluginWaiting {
+		if _, err := m.Act(ctx, &protocol.PluginAction{PluginId: "no-sess-read", Op: protocol.PluginGrant}); err != nil {
+			t.Fatalf("grant no-sess-read: %v", err)
+		}
+	}
+	wNoRead := make(chan *protocol.BlockUpdate, 8)
+	noReadCtx, noReadCancel := context.WithCancel(ctx)
+	go func() {
+		_ = m.WatchScoped(noReadCtx, "plugin:no-sess-read/panel", scope, func(u *protocol.BlockUpdate) error {
+			select {
+			case wNoRead <- u:
+			default:
+			}
+			return nil
+		})
+	}()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case u := <-wNoRead:
+			if u.GetTree() != nil && treeContainsText(u.GetTree(), "sessions=0/0") {
+				goto sessionsFilteredOK
+			}
+			if u.GetTree() != nil && treeContainsText(u.GetTree(), "sessions=2") {
+				t.Fatal("plugin without sessions:read received ctx.sessions metadata!")
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for no-sess-read render; logs:\n%s", logs.String())
+		}
+	}
+sessionsFilteredOK:
+	noReadCancel()
+
+	// P1 #13: Two concurrent viewers on the same folder select independent turn sessions
+	// while keeping their shared commit draft.
+	w1 := r.watch(scope, "en", plugin.View{Instance: "", Params: `{"activeSession":"s1"}`})
+	w2 := r.watch(scope, "en", plugin.View{Instance: "sw:space-2", Params: `{"activeSession":"s2"}`})
+
+	tree1 := w1.until("viewer1 uncommitted", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "commit-msg") != nil
+	})
+	tree2 := w2.until("viewer2 uncommitted", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "scope-latest_turn") != nil
+	})
+
+	// Viewer 1 types a commit draft.
+	r.sendEvent(scope, findByKeySuffix(tree1, "commit-msg").GetId(), protocol.UiChange, "shared draft", nil)
+	w1.until("draft saved", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		m := findByKeySuffix(n, "commit-msg")
+		return m != nil && m.GetValue() == "shared draft"
+	})
+
+	// Both viewers switch to Latest turn: viewer 1 sees s1, viewer 2 sees s2!
+	r.sendEvent(scope, findByKeySuffix(tree1, "scope-latest_turn").GetId(), protocol.UiTap, "", nil)
+	if _, err := m.Event(ctx, &protocol.BlockEvent{
+		Block:    gitBlockName,
+		Scope:    scope,
+		Instance: "sw:space-2",
+		Node:     findByKeySuffix(tree2, "scope-latest_turn").GetId(),
+		Kind:     protocol.UiTap,
+	}); err != nil {
+		t.Fatalf("viewer2 tap latest_turn: %v", err)
+	}
+	tree1 = w1.until("viewer1 sees s1", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return treeContainsText(n, "turn_s1.go")
+	})
+	tree2 = w2.until("viewer2 sees s2", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return treeContainsText(n, "turn_s2.go")
+	})
+	if treeContainsText(tree1, "turn_s2.go") || treeContainsText(tree2, "turn_s1.go") {
+		t.Fatal("concurrent viewers fought over shared turn session state!")
+	}
+
+	// P1 #18: Worktree toggleBase maps cleanly to Branch and returning to Uncommitted
+	// restores uncommitted files + commit box + shared draft.
+	r.sendEvent(scope, findByKeySuffix(tree1, "scope-uncommitted").GetId(), protocol.UiTap, "", nil)
+	tree1 = w1.until("viewer1 back to uncommitted", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "base-toggle") != nil && findByKeySuffix(n, "commit-box") != nil
+	})
+	r.sendEvent(scope, findByKeySuffix(tree1, "base-toggle").GetId(), protocol.UiTap, "", nil)
+	tree1 = w1.until("toggleBase switches to branch", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		btn := findByKeySuffix(n, "base-toggle")
+		return btn != nil && btn.GetText() == "since main" && treeContainsText(n, "branch_file.go") && findByKeySuffix(n, "commit-box") == nil
+	})
+	r.sendEvent(scope, findByKeySuffix(tree1, "scope-uncommitted").GetId(), protocol.UiTap, "", nil)
+	tree1 = w1.until("returning to uncommitted clears base and restores commit box", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		btn := findByKeySuffix(n, "base-toggle")
+		msg := findByKeySuffix(n, "commit-msg")
+		return btn != nil && btn.GetText() == "vs HEAD" && treeContainsText(n, "uncommitted.go") && msg != nil && msg.GetValue() == "shared draft"
+	})
+
+	// P2 #5: In Commits scope with 0 commits, search button is disabled.
+	r.sendEvent(scope, findByKeySuffix(tree1, "scope-commits").GetId(), protocol.UiTap, "", nil)
+	tree1 = w1.until("commits scope with disabled search", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		sb := findByKeySuffix(n, "changes-search")
+		return sb != nil && sb.GetDisabled()
+	})
+	if !findByKeySuffix(tree1, "changes-search").GetDisabled() {
+		t.Fatal("expected changes-search button to be disabled when no commit is selected")
 	}
 }

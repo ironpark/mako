@@ -2800,7 +2800,7 @@ export default JSON.stringify({
 	if !res.SectionPromptFits {
 		t.Fatal("sectionPrompt exceeded MAX_PROMPT_BYTES")
 	}
-	if strings.Join(res.HistCalls, ",") != "old-fp," || strings.Join(res.StatusCalls, ",") != "old-base," || res.RepoNewHead != "new1" {
+	if strings.Join(res.HistCalls, ",") != "old-fp," || strings.Join(res.StatusCalls, ",") != "" || res.RepoNewHead != "new1" {
 		t.Fatalf("repo switch did not cleanly re-fetch: histCalls=%v statusCalls=%v head=%q", res.HistCalls, res.StatusCalls, res.RepoNewHead)
 	}
 	if res.ForgeErr != "network down" {

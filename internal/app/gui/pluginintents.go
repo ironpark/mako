@@ -99,7 +99,7 @@ func (m *model) dispatchPluginOpenIn(sw *spaceWindowState, o *protocol.PluginOpe
 		if repo == "" {
 			return
 		}
-		m.openDiffSearchTarget(diffSearchTarget{
+		m.openDiffSearchTargetIn(sw, diffSearchTarget{
 			Root:       fileRoot{Node: node, Path: folder},
 			Repo:       repo,
 			Scope:      o.GetDiffScope(),

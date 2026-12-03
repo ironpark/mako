@@ -1,6 +1,7 @@
 package gitref
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -216,5 +217,98 @@ func TestSearchUntrackedReader(t *testing.T) {
 	}
 	if len(out.Matches) != 1 {
 		t.Fatalf("binary untracked file was matched: %+v", out.Matches)
+	}
+}
+
+func TestLinearFoldMatcherAndBoundedSnippet(t *testing.T) {
+	// Pathological input that causes O(|s|*|needle|) in naive matchers.
+	longLine := strings.Repeat("a", 200_000) + "b"
+	needle := strings.Repeat("A", 1000) + "B"
+	lo, hi := IndexFold(longLine, needle, 0)
+	if lo != 200_000-1000 || hi != 200_001 {
+		t.Fatalf("IndexFold = (%d, %d), want (%d, %d)", lo, hi, 199_000, 200_001)
+	}
+
+	// Bounded snippet clipping on a 1 MiB single line.
+	huge := strings.Repeat("x", 500_000) + "NEEDLE" + strings.Repeat("y", 500_000)
+	clip := ClipSearchSnippet(huge, "needle", 60)
+	if !strings.Contains(clip, "NEEDLE") || len([]rune(clip)) > 62 {
+		t.Fatalf("ClipSearchSnippet on huge line = %q (runes=%d)", clip, len([]rune(clip)))
+	}
+}
+
+func TestParseDiffSearchStreamImmediateStopAndContextCancel(t *testing.T) {
+	// Immediate stop when MaxMatches is appended, marking Truncated when stream isn't at EOF.
+	diff := `diff --git a/f.txt b/f.txt
+--- a/f.txt
++++ b/f.txt
+@@ -1,3 +1,3 @@
++hit 1
++hit 2
++hit 3
+`
+	out, err := ParseDiffSearchStream(strings.NewReader(diff), "hit", DiffSearchOptions{MaxMatches: 1})
+	if err != nil {
+		t.Fatalf("ParseDiffSearchStream: %v", err)
+	}
+	if len(out.Matches) != 1 || !out.BudgetReached || !out.Truncated {
+		t.Fatalf("got len=%d BudgetReached=%v Truncated=%v, want 1/true/true", len(out.Matches), out.BudgetReached, out.Truncated)
+	}
+
+	// Untracked phase entered at cap must set Truncated=true.
+	outAtCap := DiffSearchOutput{
+		Matches:       out.Matches,
+		TotalFiles:    1,
+		BudgetReached: true,
+		Truncated:     false,
+	}
+	if err := SearchUntrackedReader("new.txt", "hit", strings.NewReader("hit\n"), DiffSearchOptions{MaxMatches: 1}, &outAtCap); err != nil {
+		t.Fatalf("SearchUntrackedReader: %v", err)
+	}
+	if !outAtCap.Truncated {
+		t.Fatal("expected Truncated=true when untracked phase is skipped at MaxMatches cap")
+	}
+
+	// Context cancellation stops matching inside a long single line.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	longDiff := "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -0,0 +1,1 @@\n+" + strings.Repeat("z", 100_000) + "\n"
+	if _, err := ParseDiffSearchStreamCtx(ctx, strings.NewReader(longDiff), "needle", DiffSearchOptions{}); err == nil {
+		t.Fatal("expected context error on cancelled stream")
+	}
+}
+
+func TestFindFoldSpansExpandedTabAndWhitespaceParity(t *testing.T) {
+	raw := "\tfoo\tbar  baz"
+	exp, spans := FindFoldSpansExpanded(raw, "foo\tbar", 4, 64)
+	if exp != "    foo    bar  baz" {
+		t.Fatalf("expanded = %q", exp)
+	}
+	if len(spans) != 1 || exp[spans[0][0]:spans[0][1]] != "foo    bar" {
+		t.Fatalf("tab query spans = %v (slice=%q), want foo    bar", spans, exp[spans[0][0]:spans[0][1]])
+	}
+	// Literal 2-space query must match "  baz" in raw, NOT the expanded tab.
+	exp2, spans2 := FindFoldSpansExpanded(raw, "  ", 4, 64)
+	if len(spans2) != 1 || spans2[0][0] < 10 || exp2[spans2[0][0]:spans2[0][1]] != "  " {
+		t.Fatalf("space query spans = %v on %q", spans2, exp2)
+	}
+}
+
+func TestOversizedPathMarksDrawerOnly(t *testing.T) {
+	diff := `diff --git a/big.txt b/big.txt
+--- a/big.txt
++++ b/big.txt
+@@ -1,1 +1,1 @@
+-old
++new needle
+`
+	out, err := ParseDiffSearchStream(strings.NewReader(diff), "needle", DiffSearchOptions{
+		OversizedPath: func(p string) bool { return p == "big.txt" },
+	})
+	if err != nil {
+		t.Fatalf("ParseDiffSearchStream: %v", err)
+	}
+	if len(out.Matches) != 1 || !out.Matches[0].GetDrawerOnly() {
+		t.Fatalf("expected oversized file match to be drawer_only, got %+v", out.Matches)
 	}
 }

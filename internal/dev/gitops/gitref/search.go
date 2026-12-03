@@ -3,6 +3,7 @@ package gitref
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"io"
 	"strconv"
 	"strings"
@@ -29,29 +30,134 @@ const (
 	MaxSearchFileBytes = 4 << 20
 )
 
+// canonFold maps a rune to the unique canonical representative of its Unicode
+// simple case-folding equivalence class. Two runes match under simple case
+// folding if and only if canonFold(a) == canonFold(b).
+func canonFold(r rune) rune {
+	if r < utf8.RuneSelf {
+		if r >= 'A' && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}
+	best := r
+	if lo := unicode.ToLower(r); lo < utf8.RuneSelf {
+		return lo
+	} else if lo < best {
+		best = lo
+	}
+	for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+		if f < utf8.RuneSelf {
+			if f >= 'A' && f <= 'Z' {
+				return f + ('a' - 'A')
+			}
+			return f
+		}
+		if f < best {
+			best = f
+		}
+	}
+	return best
+}
+
 // runeFoldEqual reports whether a and b are equal under Unicode simple case folding.
 func runeFoldEqual(a, b rune) bool {
-	if a == b {
-		return true
+	return a == b || canonFold(a) == canonFold(b)
+}
+
+// FoldMatcher performs linear-time O(len(s) + len(needle)) Unicode
+// simple-case-folded substring matching with O(len(needle)) memory.
+type FoldMatcher struct {
+	pat []rune
+	lps []int
+}
+
+// NewFoldMatcher compiles needle for repeated linear-time case-folded searches.
+func NewFoldMatcher(needle string) *FoldMatcher {
+	if needle == "" {
+		return &FoldMatcher{}
 	}
-	if a < utf8.RuneSelf && b < utf8.RuneSelf {
-		if a >= 'A' && a <= 'Z' {
-			a += 'a' - 'A'
+	pat := make([]rune, 0, len(needle))
+	for _, r := range needle {
+		pat = append(pat, canonFold(r))
+	}
+	lps := make([]int, len(pat))
+	for i, l := 1, 0; i < len(pat); {
+		if pat[i] == pat[l] {
+			l++
+			lps[i] = l
+			i++
+		} else if l > 0 {
+			l = lps[l-1]
+		} else {
+			lps[i] = 0
+			i++
 		}
-		if b >= 'A' && b <= 'Z' {
-			b += 'a' - 'A'
+	}
+	return &FoldMatcher{pat: pat, lps: lps}
+}
+
+// Index returns the first byte range [lo, hi) in s at or after byte offset from
+// matching the compiled needle, or (-1, -1) if not found.
+func (m *FoldMatcher) Index(s string, from int) (lo, hi int) {
+	lo, hi, _ = m.IndexCtx(context.Background(), s, from)
+	return lo, hi
+}
+
+// IndexCtx is Index with periodic context cancellation checks on long lines so
+// search timeouts bound CPU work inside a single large line.
+func (m *FoldMatcher) IndexCtx(ctx context.Context, s string, from int) (lo, hi int, err error) {
+	if m == nil || len(m.pat) == 0 {
+		return -1, -1, nil
+	}
+	start := max(from, 0)
+	if start >= len(s) {
+		return -1, -1, nil
+	}
+	pat := m.pat
+	lps := m.lps
+	mLen := len(pat)
+	// Ring buffer of byte start offsets for the most recent mLen decoded runes.
+	ring := make([]int, mLen)
+	runeIdx := 0
+	j := 0
+	nextCheck := start + 4096
+
+	for i := start; i < len(s); {
+		if ctx != nil && i >= nextCheck {
+			if err := ctx.Err(); err != nil {
+				return -1, -1, err
+			}
+			nextCheck = i + 4096
 		}
-		return a == b
-	}
-	if unicode.ToLower(a) == unicode.ToLower(b) {
-		return true
-	}
-	for r := unicode.SimpleFold(a); r != a; r = unicode.SimpleFold(r) {
-		if r == b {
-			return true
+		var r rune
+		var w int
+		if b := s[i]; b < utf8.RuneSelf {
+			if b >= 'A' && b <= 'Z' {
+				r = rune(b + ('a' - 'A'))
+			} else {
+				r = rune(b)
+			}
+			w = 1
+		} else {
+			r, w = utf8.DecodeRuneInString(s[i:])
+			r = canonFold(r)
 		}
+		ring[runeIdx%mLen] = i
+		for j > 0 && r != pat[j] {
+			j = lps[j-1]
+		}
+		if r == pat[j] {
+			j++
+			if j == mLen {
+				matchStartIdx := runeIdx - mLen + 1
+				return ring[matchStartIdx%mLen], i + w, nil
+			}
+		}
+		runeIdx++
+		i += w
 	}
-	return false
+	return -1, -1, nil
 }
 
 // PrefixFold reports whether s begins with prefix under Unicode case folding,
@@ -78,88 +184,167 @@ func IndexFold(s, needle string, from int) (lo, hi int) {
 	if needle == "" {
 		return -1, -1
 	}
-	start := max(from, 0)
-	for i := start; i < len(s); {
-		if j, ok := PrefixFold(s[i:], needle); ok {
-			return i, i + j
-		}
-		_, w := utf8.DecodeRuneInString(s[i:])
-		i += w
-	}
-	return -1, -1
+	return NewFoldMatcher(needle).Index(s, from)
 }
 
 // FindFoldSpans returns all non-overlapping [lo, hi) byte ranges in s matching
 // needle under Unicode case folding.
 func FindFoldSpans(s, needle string) [][2]int {
+	return FindFoldSpansLimit(s, needle, 0)
+}
+
+// FindFoldSpansLimit returns up to maxSpans (unlimited when <= 0)
+// non-overlapping [lo, hi) byte ranges in s matching needle in O(len(s)) time.
+func FindFoldSpansLimit(s, needle string, maxSpans int) [][2]int {
 	if needle == "" || s == "" {
 		return nil
 	}
+	m := NewFoldMatcher(needle)
 	var spans [][2]int
 	for pos := 0; pos < len(s); {
-		lo, hi := IndexFold(s, needle, pos)
+		lo, hi := m.Index(s, pos)
 		if lo < 0 || hi <= lo {
 			break
 		}
 		spans = append(spans, [2]int{lo, hi})
+		if maxSpans > 0 && len(spans) >= maxSpans {
+			break
+		}
 		pos = hi
 	}
 	return spans
 }
 
+// FindFoldSpansExpanded expands tabs in raw to tabWidth spaces and returns the
+// expanded display string together with up to maxSpans non-overlapping match
+// spans computed against raw (so queries with literal tabs or spaces match the
+// exact same text as backend diff search) mapped onto byte offsets in expanded.
+func FindFoldSpansExpanded(raw, needle string, tabWidth, maxSpans int) (string, [][2]int) {
+	if tabWidth <= 0 {
+		tabWidth = 4
+	}
+	spaces := strings.Repeat(" ", tabWidth)
+	expanded := strings.ReplaceAll(raw, "\t", spaces)
+	if needle == "" || raw == "" {
+		return expanded, nil
+	}
+	rawSpans := FindFoldSpansLimit(raw, needle, maxSpans)
+	if len(rawSpans) == 0 {
+		return expanded, nil
+	}
+	if expanded == raw {
+		return expanded, rawSpans
+	}
+	// Map raw byte positions to expanded byte positions in a single linear pass.
+	out := make([][2]int, len(rawSpans))
+	rawIdx := 0
+	expIdx := 0
+	advanceTo := func(target int) int {
+		for rawIdx < target && rawIdx < len(raw) {
+			if raw[rawIdx] == '\t' {
+				expIdx += tabWidth
+			} else {
+				expIdx++
+			}
+			rawIdx++
+		}
+		return expIdx
+	}
+	for i, sp := range rawSpans {
+		lo := advanceTo(sp[0])
+		hi := advanceTo(sp[1])
+		out[i] = [2]int{lo, hi}
+	}
+	return expanded, out
+}
+
 // ClipSearchSnippet sanitizes s to valid UTF-8 and clips it to at most maxRunes
 // runes on rune boundaries, centering around the first case-folded match of
-// query when the line is longer than maxRunes.
+// query when the line is longer than maxRunes. Uses O(maxRunes) work and memory
+// rather than allocating per-byte offset slices for huge lines.
 func ClipSearchSnippet(s, query string, maxRunes int) string {
 	s = strings.TrimSuffix(s, "\r")
-	s = strings.ToValidUTF8(s, "\uFFFD")
 	if maxRunes <= 0 {
 		maxRunes = MaxSearchSnippetRunes
 	}
-	if utf8.RuneCountInString(s) <= maxRunes {
-		return s
+	// Fast check: if byte length <= maxRunes, rune count is guaranteed <= maxRunes.
+	if len(s) <= maxRunes {
+		return strings.ToValidUTF8(s, "\uFFFD")
 	}
-	// Collect rune byte offsets so clipping is strictly on rune boundaries.
-	offsets := make([]int, 0, len(s)+1)
-	for i := range s {
-		offsets = append(offsets, i)
+	// Check if total rune count fits within maxRunes without scanning past maxRunes+1.
+	pos := 0
+	count := 0
+	for pos < len(s) && count <= maxRunes {
+		_, w := utf8.DecodeRuneInString(s[pos:])
+		pos += w
+		count++
 	}
-	offsets = append(offsets, len(s))
-	totalRunes := len(offsets) - 1
-	if totalRunes <= maxRunes {
-		return s
+	if count <= maxRunes {
+		return strings.ToValidUTF8(s, "\uFFFD")
 	}
 
-	startRune := 0
-	if lo, hi := IndexFold(s, query, 0); lo >= 0 {
-		matchStart := 0
-		for matchStart < totalRunes && offsets[matchStart] < lo {
-			matchStart++
-		}
-		matchEnd := matchStart
-		for matchEnd < totalRunes && offsets[matchEnd] < hi {
-			matchEnd++
-		}
-		matchLen := max(matchEnd-matchStart, 1)
-		if matchLen >= maxRunes {
-			startRune = matchStart
-		} else {
-			margin := (maxRunes - matchLen) / 2
-			startRune = max(matchStart-margin, 0)
-		}
-		if startRune+maxRunes > totalRunes {
-			startRune = max(totalRunes-maxRunes, 0)
-		}
+	lo, hi := IndexFold(s, query, 0)
+	if lo < 0 {
+		// No match: take leading maxRunes runes.
+		end := stepForwardRunes(s, 0, maxRunes)
+		return strings.ToValidUTF8(s[:end], "\uFFFD") + "…"
 	}
-	endRune := min(startRune+maxRunes, totalRunes)
-	out := s[offsets[startRune]:offsets[endRune]]
-	if startRune > 0 {
+
+	// Count runes in the matched span (capped at maxRunes).
+	matchRunes := 0
+	for p := lo; p < hi && matchRunes < maxRunes; {
+		_, w := utf8.DecodeRuneInString(s[p:hi])
+		p += w
+		matchRunes++
+	}
+	if matchRunes == 0 {
+		matchRunes = 1
+	}
+
+	winStart := lo
+	if matchRunes < maxRunes {
+		margin := (maxRunes - matchRunes) / 2
+		winStart = stepBackwardRunes(s, lo, margin)
+	}
+	winEnd, took := stepForwardRunesCount(s, winStart, maxRunes)
+	if took < maxRunes && winStart > 0 {
+		// Near the end of the line: pull winStart back to use remaining budget.
+		winStart = stepBackwardRunes(s, winStart, maxRunes-took)
+		winEnd = len(s)
+	}
+
+	out := strings.ToValidUTF8(s[winStart:winEnd], "\uFFFD")
+	if winStart > 0 {
 		out = "…" + out
 	}
-	if endRune < totalRunes {
+	if winEnd < len(s) {
 		out += "…"
 	}
 	return out
+}
+
+func stepForwardRunes(s string, from, n int) int {
+	end, _ := stepForwardRunesCount(s, from, n)
+	return end
+}
+
+func stepForwardRunesCount(s string, from, n int) (end, count int) {
+	pos := from
+	for pos < len(s) && count < n {
+		_, w := utf8.DecodeRuneInString(s[pos:])
+		pos += w
+		count++
+	}
+	return pos, count
+}
+
+func stepBackwardRunes(s string, from, n int) int {
+	pos := from
+	for count := 0; pos > 0 && count < n; count++ {
+		_, w := utf8.DecodeLastRuneInString(s[:pos])
+		pos -= w
+	}
+	return pos
 }
 
 // DiffSearchOptions configures ParseDiffSearchStream and SearchUntrackedReader.
@@ -167,6 +352,9 @@ type DiffSearchOptions struct {
 	MaxMatches    int
 	PerFileMax    int
 	MaxShownLines int
+	// OversizedPath optionally reports whether matches in path should be marked
+	// drawer_only because the full file preview exceeds the binary/size limit.
+	OversizedPath func(path string) bool
 }
 
 func (o DiffSearchOptions) normalized() DiffSearchOptions {
@@ -198,18 +386,26 @@ type DiffSearchOutput struct {
 // deleted lines starting with "-- " or added lines starting with "++ " are
 // never misparsed as file headers.
 func ParseDiffSearchStream(r io.Reader, query string, opts DiffSearchOptions) (DiffSearchOutput, error) {
+	return ParseDiffSearchStreamCtx(context.Background(), r, query, opts)
+}
+
+// ParseDiffSearchStreamCtx is ParseDiffSearchStream with context cancellation
+// enforced both between lines and inside very long single lines.
+func ParseDiffSearchStreamCtx(ctx context.Context, r io.Reader, query string, opts DiffSearchOptions) (DiffSearchOutput, error) {
 	opts = opts.normalized()
 	var out DiffSearchOutput
 	if query == "" {
 		return out, nil
 	}
 
+	matcher := NewFoldMatcher(query)
 	br := bufio.NewReaderSize(r, 64*1024)
 	var (
 		curPath        string
 		curFrom        string
 		curStatus      string
 		curBinary      bool
+		curOversized   bool
 		curFileMatches int
 		curFileMatched bool
 		shownLineIdx   int
@@ -226,6 +422,7 @@ func ParseDiffSearchStream(r io.Reader, query string, opts DiffSearchOptions) (D
 		curFrom = ""
 		curStatus = protocol.GitModified
 		curBinary = false
+		curOversized = false
 		curFileMatches = 0
 		curFileMatched = false
 		shownLineIdx = 0
@@ -234,9 +431,23 @@ func ParseDiffSearchStream(r io.Reader, query string, opts DiffSearchOptions) (D
 		if curPath == "" {
 			curPath = aPath
 		}
+		if curPath != "" && opts.OversizedPath != nil {
+			curOversized = opts.OversizedPath(curPath)
+		}
+	}
+
+	updateOversized := func() {
+		if curPath != "" && opts.OversizedPath != nil {
+			curOversized = opts.OversizedPath(curPath)
+		}
 	}
 
 	for {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return out, err
+			}
+		}
 		raw, err := br.ReadString('\n')
 		if len(raw) == 0 && err == io.EOF {
 			break
@@ -304,7 +515,11 @@ func ParseDiffSearchStream(r io.Reader, query string, opts DiffSearchOptions) (D
 				}
 				if !curBinary && curPath != "" {
 					cleanText := strings.TrimSuffix(text, "\r")
-					if lo, _ := IndexFold(cleanText, query, 0); lo >= 0 {
+					lo, _, matchErr := matcher.IndexCtx(ctx, cleanText, 0)
+					if matchErr != nil {
+						return out, matchErr
+					}
+					if lo >= 0 {
 						if curFileMatches >= opts.PerFileMax {
 							out.Truncated = true
 						} else if len(out.Matches) >= opts.MaxMatches {
@@ -325,8 +540,18 @@ func ParseDiffSearchStream(r io.Reader, query string, opts DiffSearchOptions) (D
 								OldLine:    ol,
 								NewLine:    nl,
 								Text:       ClipSearchSnippet(cleanText, query, MaxSearchSnippetRunes),
-								DrawerOnly: shownLineIdx > opts.MaxShownLines,
+								DrawerOnly: curOversized || shownLineIdx > opts.MaxShownLines,
 							})
+							// Stop immediately once the global budget is filled so we do
+							// not keep streaming a huge patch, and mark the scan truncated
+							// unless we have already reached EOF.
+							if len(out.Matches) >= opts.MaxMatches {
+								out.BudgetReached = true
+								if err != io.EOF {
+									out.Truncated = true
+								}
+								return out, nil
+							}
 						}
 					}
 				}
@@ -353,6 +578,7 @@ func ParseDiffSearchStream(r io.Reader, query string, opts DiffSearchOptions) (D
 		case strings.HasPrefix(line, "rename to "):
 			curPath = trimDiffHeaderPath(strings.TrimPrefix(line, "rename to "))
 			curStatus = protocol.GitRenamed
+			updateOversized()
 		case strings.HasPrefix(line, "Binary files ") || line == "GIT binary patch":
 			curBinary = true
 		case strings.HasPrefix(line, "--- "):
@@ -362,6 +588,7 @@ func ParseDiffSearchStream(r io.Reader, query string, opts DiffSearchOptions) (D
 			} else if p, ok := strings.CutPrefix(p, "a/"); ok {
 				if curStatus == protocol.GitDeleted || curPath == "" {
 					curPath = p
+					updateOversized()
 				}
 			}
 		case strings.HasPrefix(line, "+++ "):
@@ -370,6 +597,7 @@ func ParseDiffSearchStream(r io.Reader, query string, opts DiffSearchOptions) (D
 				curStatus = protocol.GitDeleted
 			} else if p, ok := strings.CutPrefix(p, "b/"); ok {
 				curPath = p
+				updateOversized()
 			}
 		case strings.HasPrefix(line, "@@ "):
 			if os, oc, ns, nc, ok := ParseHunkRange(line); ok {
@@ -429,8 +657,8 @@ func parseRangeSpec(spec string) (start int64, count int, ok bool) {
 func parseDiffGitHeader(line string) (aPath, bPath string) {
 	rest := strings.TrimPrefix(line, "diff --git ")
 	// With -c core.quotePath=false --src-prefix=a/ --dst-prefix=b/, the format is
-	// "a/<path1> b/<path2>". Split on " b/" from the right when unquoted, or parse
-	// quoted tokens if a path contains control characters.
+	// "a/<path1> b/<path2>". Split on " b/" when unquoted, or parse quoted tokens
+	// if a path contains control characters.
 	if strings.HasPrefix(rest, `"`) {
 		aTok, after, ok := unquoteDiffToken(rest)
 		if ok {
@@ -483,12 +711,24 @@ func unquoteDiffToken(s string) (unquoted, rest string, ok bool) {
 // appending them to out. Files larger than MaxSearchFileBytes or containing a
 // NUL byte in the first 8000 bytes are skipped.
 func SearchUntrackedReader(filePath, query string, r io.Reader, opts DiffSearchOptions, out *DiffSearchOutput) error {
+	return SearchUntrackedReaderCtx(context.Background(), filePath, query, r, opts, out)
+}
+
+// SearchUntrackedReaderCtx is SearchUntrackedReader with context cancellation
+// and immediate stop + truncation marking when MaxMatches is reached.
+func SearchUntrackedReaderCtx(ctx context.Context, filePath, query string, r io.Reader, opts DiffSearchOptions, out *DiffSearchOutput) error {
 	if query == "" || filePath == "" || out == nil {
 		return nil
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
 	opts = opts.normalized()
 	if out.BudgetReached || len(out.Matches) >= opts.MaxMatches {
 		out.BudgetReached = true
+		out.Truncated = true
 		return nil
 	}
 
@@ -509,6 +749,7 @@ func SearchUntrackedReader(filePath, query string, r io.Reader, opts DiffSearchO
 		return nil // binary
 	}
 
+	matcher := NewFoldMatcher(query)
 	var (
 		lineNo      int64
 		fileMatches int
@@ -517,6 +758,11 @@ func SearchUntrackedReader(filePath, query string, r io.Reader, opts DiffSearchO
 	)
 	s := string(data)
 	for len(s) > 0 {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
 		var line string
 		if idx := strings.IndexByte(s, '\n'); idx >= 0 {
 			line = s[:idx]
@@ -527,7 +773,11 @@ func SearchUntrackedReader(filePath, query string, r io.Reader, opts DiffSearchO
 		}
 		lineNo++
 		line = strings.TrimSuffix(line, "\r")
-		if lo, _ := IndexFold(line, query, 0); lo < 0 {
+		lo, _, matchErr := matcher.IndexCtx(ctx, line, 0)
+		if matchErr != nil {
+			return matchErr
+		}
+		if lo < 0 {
 			continue
 		}
 		if fileMatches >= opts.PerFileMax {
@@ -553,6 +803,13 @@ func SearchUntrackedReader(filePath, query string, r io.Reader, opts DiffSearchO
 			Text:       ClipSearchSnippet(line, query, MaxSearchSnippetRunes),
 			DrawerOnly: int(lineNo+1) > opts.MaxShownLines,
 		})
+		if len(out.Matches) >= opts.MaxMatches {
+			out.BudgetReached = true
+			if len(s) > 0 {
+				out.Truncated = true
+			}
+			return nil
+		}
 	}
 	return nil
 }
