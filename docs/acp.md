@@ -16,7 +16,8 @@ When an agent in `config.json` sets `"protocol": "acp"`:
    - **Live streaming** of assistant text, thinking lines, tool calls, diffs, and prompt suggestions.
    - **Cross-agent permission policies** (`policies.json` and `.mako/policy.toml`) evaluated before surfacing interactive approval cards in Mako.
    - **Built-in Mako MCP & external MCP servers** passed in `session/new` / `session/resume` (using Mako's stdio MCP bridge with `0600` per-session token files).
-   - **Dynamic controls & slash commands** discovered from ACP `session/modes`, `configOptions` (`model`, `mode`, `thought_level`), and `available_commands_update`.
+   - **Dynamic controls, pre-launch model catalog & slash commands** discovered from ACP `session/modes`, `configOptions` (`model`, `mode`, `thought_level`), and `available_commands_update`. Discovered models and effort levels are cached per binary/command in `~/.mako/acp-catalog.json` and probed on demand from **Settings ▸ Agents** (or via `ListAgentModels`) even before a session starts.
+   - **Multimodal attachments**: files and pasted/dropped images referenced in composer prompts are resolved safely against workspace roots and Mako's staged/clipboard directories and forwarded as ACP `image`, embedded text `resource`, or baseline `resource_link` content blocks according to the agent's advertised `promptCapabilities`. Inline images returned by ACP agents are persisted locally and rendered in the chat transcript.
    - **Session lifecycle**: Sleep/Attach resume (`session/resume` or v1 `session/load`), Rewind (`session/fork` when advertised), one-shot execution (`RunAgentPrompt` / prompt templates), and multi-agent spawning (`spawn_agent` / inter-agent messaging).
    - **Workspace Sandbox** (`sandbox: "workspace"` / `"workspace-ssh"`) wrapping the ACP subprocess and any opted-in client terminal commands with isolated XDG homes under `~/.mako/sandbox/acp-<name>/`.
 

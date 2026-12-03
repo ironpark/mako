@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
@@ -967,5 +968,54 @@ func TestLocalAgentCatalogSkipsSubprocessesInTests(t *testing.T) {
 	hooked, err := localAgentCatalog(t.Context(), "codex", false, nil, true)
 	if err != nil || len(hooked) != 1 || hooked[0].GetId() != "stub-model" {
 		t.Fatalf("hooked localAgentCatalog = %v, %v; want %v", hooked, err, want)
+	}
+}
+
+func TestEnsureAgentCatalogTriggersForACPAgents(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	requested := make(chan string, 4)
+	prevHook := setLocalAgentCatalogHook(func(_ context.Context, agentName string, _ bool, _ map[string]agentspec.Agent, _ bool) ([]*protocol.AgentModel, error) {
+		requested <- agentName
+		return []*protocol.AgentModel{
+			{Id: "acp-model-1", Name: "ACP Model 1", Efforts: []string{"low", "high"}},
+		}, nil
+	})
+	t.Cleanup(func() { setLocalAgentCatalogHook(prevHook) })
+
+	m := newModel(&config.Config{
+		Agents: map[string]agentspec.Agent{
+			"copilot": {
+				Protocol: agentspec.ProtocolACP,
+				Command:  []string{"copilot", "--acp"},
+			},
+		},
+	}, "")
+	var base agentDraft
+	for _, r := range ggui.Peek(m.AgentDraft) {
+		if r.Agent == "copilot" && !r.IsProfile {
+			base = r
+		}
+	}
+	p := ggui.ProbeBuilder(func() ggui.Widget { return agentEditor(m, base, nil) }, ggui.Sz(800, 700))
+	defer m.shutdown()
+	defer p.Close()
+	p.Setup(func() { setup(m) })
+	p.Frame()
+
+	select {
+	case got := <-requested:
+		if got != "copilot" {
+			t.Fatalf("requested catalog for %q, want copilot", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for ensureAgentCatalog to request ACP agent catalog")
+	}
+	if _, ok := p.Find(Tf("Refresh %s models", "copilot")); !ok {
+		t.Fatal("expected Refresh models button for ACP agent")
+	}
+	// ACP agents (nil driver) without discovered efforts must not receive fake
+	// hardcoded effort tiers.
+	if got := effortChoices(nil, "", nil); len(got) != 0 {
+		t.Fatalf("effortChoices(nil, \"\", nil) = %v, want nil", got)
 	}
 }

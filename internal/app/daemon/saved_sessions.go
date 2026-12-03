@@ -335,8 +335,14 @@ func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*s
 	}
 	if prompt != "" {
 		if b := d.acpBridge(s.ID()); b != nil {
-			if err := b.sendPrompt(d.ctx, prompt); err != nil {
-				d.log.Warn("initial acp prompt: not sent", "session", s.ID(), "err", err)
+			var perr error
+			if parent == "" {
+				perr = b.sendUserPrompt(d.ctx, prompt)
+			} else {
+				perr = b.sendPrompt(d.ctx, prompt)
+			}
+			if perr != nil {
+				d.log.Warn("initial acp prompt: not sent", "session", s.ID(), "err", perr)
 			}
 		} else {
 			go d.deliverInitialPrompt(s, prompt)

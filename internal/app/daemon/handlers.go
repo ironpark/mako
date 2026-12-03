@@ -201,7 +201,7 @@ func (d *Daemon) sendToSession(ctx context.Context, s *session.Session, text str
 			return nil
 		}
 		if strings.TrimSpace(text) != "" {
-			if err := b.sendPrompt(ctx, text); err != nil {
+			if err := b.sendUserPrompt(ctx, text); err != nil {
 				return err
 			}
 			s.ClearAuthErrorNow()

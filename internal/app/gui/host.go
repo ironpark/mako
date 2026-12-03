@@ -422,6 +422,7 @@ func (m *model) saveHost() {
 	// needs it restarted.
 	agentsOnly := draftFrom(&next).live().withoutP2P() == draftFrom(&base).live().withoutP2P() && sameP2P(next.P2P, base.P2P)
 	*m.cfg = next
+	clear(m.catalogAsked)
 	m.meshEditsOverABreak = false
 	m.HostSaves.Set(ggui.Peek(m.HostSaves) + 1)
 	// The page shows what was saved, as config.json reads it back: a

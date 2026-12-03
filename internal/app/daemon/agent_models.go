@@ -22,6 +22,9 @@ func (d *Daemon) listAgentModelsLocal(ctx context.Context, name string, refresh 
 		return &protocol.AgentModels{}, nil
 	}
 	configured := d.agents()
+	if agentspec.IsACP(name, configured) {
+		return d.listACPModelsLocal(ctx, name, configured, refresh)
+	}
 	entry, driverOK := agentreg.Lookup(name)
 	if !driverOK {
 		return &protocol.AgentModels{}, nil

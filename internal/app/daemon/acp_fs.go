@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	acpgo "github.com/ironpark/acp-go"
 	"github.com/ironpark/acp-go/acp1"
 
 	"github.com/ironpark/mako/internal/agent"
@@ -33,9 +34,16 @@ const (
 	maxACPFSReadBytes         = 4 << 20
 	maxACPFSWriteBytes        = 8 << 20
 	maxACPTerminals           = 16
+	maxACPReleasedSnapshots   = 64
 	defaultACPTerminalOutSize = 256 << 10
 	maxACPTerminalOutSize     = 2 << 20
+	acpTerminalWaitDelay      = 2 * time.Second
 )
+
+type acpTerminalSnapshot struct {
+	output   string
+	exitCode *int32
+}
 
 // acpV1ClientFS embeds *acpV1Client and opts in to ACP v1 fs/read_text_file and
 // fs/write_text_file callbacks.
@@ -337,9 +345,12 @@ func isProtectedControlPath(p, _ string) bool {
 				}
 			}
 		}
+		if seg == ".gitmodules" && i == len(parts)-1 {
+			return true
+		}
 		if seg == ".mako" && i+1 < len(parts) {
 			next := strings.ToLower(parts[i+1])
-			if next == "policy.toml" || next == "hooks.toml" {
+			if next == "policy.toml" || next == "hooks.toml" || next == "worktree.toml" {
 				return true
 			}
 		}
@@ -428,6 +439,14 @@ func openConfinedDir(root *os.Root, dirRel string, create bool) (*os.Root, error
 }
 
 func (b *acpBridge) evaluateFSPolicy(toolName, kind, absPath string) error {
+	return b.evaluateFSPolicyMode(toolName, kind, absPath, false)
+}
+
+func (b *acpBridge) evaluateStrictFSPolicy(toolName, kind, absPath string) error {
+	return b.evaluateFSPolicyMode(toolName, kind, absPath, true)
+}
+
+func (b *acpBridge) evaluateFSPolicyMode(toolName, kind, absPath string, denyOnAsk bool) error {
 	cfgDir, err := b.d.configDir()
 	if err != nil {
 		return fmt.Errorf("acp fs: cannot resolve policy config dir: %w", err)
@@ -443,7 +462,7 @@ func (b *acpBridge) evaluateFSPolicy(toolName, kind, absPath string) error {
 		Input: canon,
 		Dir:   b.project,
 	})
-	if dec.Matched && dec.Action == policy.ActionDeny {
+	if dec.Matched && (dec.Action == policy.ActionDeny || (denyOnAsk && dec.Action != policy.ActionAllow)) {
 		_ = policy.AppendAudit(cfgDir, policy.AuditEntry{
 			Session: b.sessionID,
 			Agent:   b.agentName,
@@ -453,7 +472,10 @@ func (b *acpBridge) evaluateFSPolicy(toolName, kind, absPath string) error {
 			RuleID:  dec.Rule.ID,
 			Rule:    dec.Rule.Name,
 		})
-		return errors.New(dec.Reason)
+		if dec.Reason != "" {
+			return errors.New(dec.Reason)
+		}
+		return fmt.Errorf("acp fs: %s blocked by permission policy", toolName)
 	}
 	if perr != nil {
 		// Fail closed when policy rules are unreadable or invalid.
@@ -465,14 +487,14 @@ func (b *acpBridge) evaluateFSPolicy(toolName, kind, absPath string) error {
 
 func (b *acpBridge) readTextFile(_ context.Context, params *acp1.ReadTextFileRequest) (*acp1.ReadTextFileResponse, error) {
 	if params == nil {
-		return nil, errors.New("acp fs: missing read request")
+		return nil, acpgo.InvalidParams("acp fs: missing read request")
 	}
 	rootPath, rel, absPath, err := b.confinedACPPath(params.Path, false)
 	if err != nil {
-		return nil, err
+		return nil, acpgo.InvalidParams(err.Error())
 	}
 	if rel == "." {
-		return nil, fmt.Errorf("acp fs: %q is a directory", params.Path)
+		return nil, acpgo.InvalidParams(fmt.Sprintf("acp fs: %q is a directory", params.Path))
 	}
 	if err := b.evaluateFSPolicy("fs/read_text_file", protocol.ToolRead, absPath); err != nil {
 		return nil, err
@@ -486,22 +508,31 @@ func (b *acpBridge) readTextFile(_ context.Context, params *acp1.ReadTextFileReq
 	dir, base := filepath.Split(rel)
 	leafDir, err := openConfinedDir(root, dir, false)
 	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, acpgo.ResourceNotFound(params.Path)
+		}
 		return nil, err
 	}
 	defer leafDir.Close()
 
 	linfo, err := leafDir.Lstat(base)
 	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, acpgo.ResourceNotFound(params.Path)
+		}
 		return nil, err
 	}
 	if linfo.Mode()&fs.ModeSymlink != 0 {
-		return nil, fmt.Errorf("acp fs: refusing to read through symlink %q", params.Path)
+		return nil, acpgo.InvalidParams(fmt.Sprintf("acp fs: refusing to read through symlink %q", params.Path))
 	}
-	if !linfo.Mode().IsRegular() {
-		return nil, fmt.Errorf("acp fs: %q is not a regular file", params.Path)
+	if err := checkRegularNoHardlink(linfo); err != nil {
+		return nil, acpgo.InvalidParams(fmt.Sprintf("acp fs: %q: %v", params.Path, err))
 	}
 	f, err := openRootReadNonBlock(leafDir, base)
 	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, acpgo.ResourceNotFound(params.Path)
+		}
 		return nil, err
 	}
 	defer f.Close()
@@ -509,8 +540,8 @@ func (b *acpBridge) readTextFile(_ context.Context, params *acp1.ReadTextFileReq
 	if err != nil {
 		return nil, err
 	}
-	if !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("acp fs: %q is not a regular file", params.Path)
+	if err := checkRegularNoHardlink(fi); err != nil {
+		return nil, acpgo.InvalidParams(fmt.Sprintf("acp fs: %q: %v", params.Path, err))
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxACPFSReadBytes+1))
 	if err != nil {
@@ -547,17 +578,17 @@ func sliceLines(text string, linePtr, limitPtr *uint32) string {
 
 func (b *acpBridge) writeTextFile(_ context.Context, params *acp1.WriteTextFileRequest) (*acp1.WriteTextFileResponse, error) {
 	if params == nil {
-		return nil, errors.New("acp fs: missing write request")
+		return nil, acpgo.InvalidParams("acp fs: missing write request")
 	}
 	if len(params.Content) > maxACPFSWriteBytes {
-		return nil, fmt.Errorf("acp fs: write exceeds maximum size (%d bytes)", maxACPFSWriteBytes)
+		return nil, acpgo.InvalidParams(fmt.Sprintf("acp fs: write exceeds maximum size (%d bytes)", maxACPFSWriteBytes))
 	}
 	rootPath, rel, absPath, err := b.confinedACPPath(params.Path, true)
 	if err != nil {
-		return nil, err
+		return nil, acpgo.InvalidParams(err.Error())
 	}
 	if rel == "." {
-		return nil, fmt.Errorf("acp fs: cannot overwrite root directory %q", params.Path)
+		return nil, acpgo.InvalidParams(fmt.Sprintf("acp fs: cannot overwrite root directory %q", params.Path))
 	}
 	if err := b.evaluateFSPolicy("fs/write_text_file", protocol.ToolWrite, absPath); err != nil {
 		return nil, err
@@ -621,17 +652,18 @@ func (b *acpBridge) writeTextFile(_ context.Context, params *acp1.WriteTextFileR
 
 func (b *acpBridge) createTerminal(_ context.Context, params *acp1.CreateTerminalRequest) (*acp1.CreateTerminalResponse, error) {
 	if params == nil || strings.TrimSpace(params.Command) == "" {
-		return nil, errors.New("acp terminal: command is required")
+		return nil, acpgo.InvalidParams("acp terminal: command is required")
 	}
 	cwd := b.project
 	if reqCwd := strings.TrimSpace(params.GetCwd()); reqCwd != "" {
-		if !filepath.IsAbs(reqCwd) {
-			return nil, fmt.Errorf("acp terminal: cwd %q must be absolute", reqCwd)
+		_, _, resolvedCwd, cerr := b.confinedACPPath(reqCwd, false)
+		if cerr != nil {
+			if strings.Contains(cerr.Error(), "outside allowed workspace roots") {
+				return nil, acpgo.InvalidParams(fmt.Sprintf("acp terminal: cwd %q is outside workspace roots", reqCwd))
+			}
+			return nil, acpgo.InvalidParams(fmt.Sprintf("acp terminal: %v", cerr))
 		}
-		if !withinAnySandboxRoot(reqCwd, b.roots) {
-			return nil, fmt.Errorf("acp terminal: cwd %q is outside workspace roots", reqCwd)
-		}
-		cwd = filepath.Clean(reqCwd)
+		cwd = resolvedCwd
 	}
 
 	cfgDir, err := b.d.configDir()
@@ -728,6 +760,7 @@ func (b *acpBridge) createTerminal(_ context.Context, params *acp1.CreateTermina
 	cmd.Env = agent.BuildChildEnv(os.Environ(), env)
 	cmd.Stdout = outBuf
 	cmd.Stderr = outBuf
+	cmd.WaitDelay = acpTerminalWaitDelay
 	prepareACPCommand(cmd)
 
 	if err := cmd.Start(); err != nil {
@@ -759,8 +792,15 @@ func (b *acpBridge) createTerminal(_ context.Context, params *acp1.CreateTermina
 			code := uint32(0)
 			status.ExitCode = &code
 		} else if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
-			code := uint32(max(exitErr.ExitCode(), 0))
-			status.ExitCode = &code
+			if ec := exitErr.ExitCode(); ec >= 0 {
+				code := uint32(ec)
+				status.ExitCode = &code
+			} else if sig := extractExitSignal(exitErr); sig != nil {
+				status.Signal = sig
+			} else {
+				code := uint32(1)
+				status.ExitCode = &code
+			}
 		} else {
 			code := uint32(1)
 			status.ExitCode = &code
@@ -789,14 +829,14 @@ func (b *acpBridge) getTerminal(id acp1.TerminalID) (*acpManagedTerminal, error)
 	mt := b.terms[id]
 	b.termsMu.Unlock()
 	if mt == nil {
-		return nil, fmt.Errorf("acp terminal: unknown terminal %q", id)
+		return nil, acpgo.ResourceNotFound(fmt.Sprintf("acp terminal: unknown terminal %q", id))
 	}
 	return mt, nil
 }
 
 func (b *acpBridge) terminalOutput(_ context.Context, params *acp1.TerminalOutputRequest) (*acp1.TerminalOutputResponse, error) {
 	if params == nil {
-		return nil, errors.New("acp terminal: missing output request")
+		return nil, acpgo.InvalidParams("acp terminal: missing output request")
 	}
 	mt, err := b.getTerminal(params.TerminalID)
 	if err != nil {
@@ -815,7 +855,7 @@ func (b *acpBridge) terminalOutput(_ context.Context, params *acp1.TerminalOutpu
 
 func (b *acpBridge) waitForTerminalExit(ctx context.Context, params *acp1.WaitForTerminalExitRequest) (*acp1.WaitForTerminalExitResponse, error) {
 	if params == nil {
-		return nil, errors.New("acp terminal: missing wait request")
+		return nil, acpgo.InvalidParams("acp terminal: missing wait request")
 	}
 	mt, err := b.getTerminal(params.TerminalID)
 	if err != nil {
@@ -839,7 +879,7 @@ func (b *acpBridge) waitForTerminalExit(ctx context.Context, params *acp1.WaitFo
 
 func (b *acpBridge) killTerminal(_ context.Context, params *acp1.KillTerminalRequest) (*acp1.KillTerminalResponse, error) {
 	if params == nil {
-		return nil, errors.New("acp terminal: missing kill request")
+		return nil, acpgo.InvalidParams("acp terminal: missing kill request")
 	}
 	mt, err := b.getTerminal(params.TerminalID)
 	if err != nil {
@@ -856,7 +896,7 @@ func (b *acpBridge) killTerminal(_ context.Context, params *acp1.KillTerminalReq
 
 func (b *acpBridge) releaseTerminal(_ context.Context, params *acp1.ReleaseTerminalRequest) (*acp1.ReleaseTerminalResponse, error) {
 	if params == nil {
-		return nil, errors.New("acp terminal: missing release request")
+		return nil, acpgo.InvalidParams("acp terminal: missing release request")
 	}
 	b.termsMu.Lock()
 	mt := b.terms[params.TerminalID]
@@ -868,8 +908,59 @@ func (b *acpBridge) releaseTerminal(_ context.Context, params *acp1.ReleaseTermi
 		default:
 			killACPProcessGroup(mt.pid, mt.exited, 500*time.Millisecond)
 		}
+		// Preserve output and exit code briefly so a trailing ToolCallUpdate(completed)
+		// emitted after ReleaseTerminal still records them in the transcript.
+		out, _ := mt.out.Snapshot()
+		mt.mu.Lock()
+		status := mt.exitStatus
+		mt.mu.Unlock()
+		var code *int32
+		if status != nil && status.ExitCode != nil {
+			v := int32(*status.ExitCode)
+			code = &v
+		}
+		b.termsMu.Lock()
+		if b.releasedTerms == nil {
+			b.releasedTerms = map[acp1.TerminalID]acpTerminalSnapshot{}
+		}
+		if _, exists := b.releasedTerms[params.TerminalID]; !exists {
+			b.releasedOrder = append(b.releasedOrder, params.TerminalID)
+		}
+		b.releasedTerms[params.TerminalID] = acpTerminalSnapshot{output: out, exitCode: code}
+		for len(b.releasedOrder) > maxACPReleasedSnapshots {
+			evict := b.releasedOrder[0]
+			b.releasedOrder = b.releasedOrder[1:]
+			delete(b.releasedTerms, evict)
+		}
+		b.termsMu.Unlock()
 	}
 	return &acp1.ReleaseTerminalResponse{}, nil
+}
+
+// killActiveTerminals interrupts all running client-hosted v1 terminals without
+// releasing their IDs so a cancelled turn blocked in WaitForTerminalExit unwinds.
+func (b *acpBridge) killActiveTerminals() {
+	b.termsMu.Lock()
+	terms := make([]*acpManagedTerminal, 0, len(b.terms))
+	for _, mt := range b.terms {
+		if mt != nil {
+			terms = append(terms, mt)
+		}
+	}
+	b.termsMu.Unlock()
+	var wg sync.WaitGroup
+	for _, mt := range terms {
+		select {
+		case <-mt.exited:
+		default:
+			wg.Add(1)
+			go func(t *acpManagedTerminal) {
+				defer wg.Done()
+				killACPProcessGroup(t.pid, t.exited, 500*time.Millisecond)
+			}(mt)
+		}
+	}
+	wg.Wait()
 }
 
 func (b *acpBridge) closeAllTerminals() {
@@ -881,24 +972,41 @@ func (b *acpBridge) closeAllTerminals() {
 		}
 		delete(b.terms, id)
 	}
+	b.releasedTerms = nil
+	b.releasedOrder = nil
 	b.termsMu.Unlock()
+	var wg sync.WaitGroup
 	for _, mt := range terms {
 		select {
 		case <-mt.exited:
 		default:
-			killACPProcessGroup(mt.pid, mt.exited, 500*time.Millisecond)
+			wg.Add(1)
+			go func(t *acpManagedTerminal) {
+				defer wg.Done()
+				killACPProcessGroup(t.pid, t.exited, 500*time.Millisecond)
+			}(mt)
 		}
 	}
+	wg.Wait()
 }
 
-// terminalSnapshot returns any captured output from a client-hosted terminal ID.
+// terminalSnapshot returns any captured output from a client-hosted terminal ID
+// (either live or recently released) and consumes released snapshots once read.
 func (b *acpBridge) terminalSnapshot(id acp1.TerminalID) (string, *int32) {
 	b.termsMu.Lock()
 	mt := b.terms[id]
-	b.termsMu.Unlock()
 	if mt == nil {
+		snap, ok := b.releasedTerms[id]
+		if ok {
+			delete(b.releasedTerms, id)
+		}
+		b.termsMu.Unlock()
+		if ok {
+			return snap.output, snap.exitCode
+		}
 		return "", nil
 	}
+	b.termsMu.Unlock()
 	out, _ := mt.out.Snapshot()
 	mt.mu.Lock()
 	status := mt.exitStatus

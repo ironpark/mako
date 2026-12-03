@@ -18,9 +18,11 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -1329,6 +1331,15 @@ func equalCatalogMaps(a, b map[string][]*protocol.AgentModel) bool {
 	})
 }
 
+func (m *model) isConfiguredACP(agentName string) bool {
+	for _, r := range ggui.Peek(m.AgentDraft) {
+		if !r.IsProfile && r.Agent == agentName {
+			return r.Protocol == agentspec.ProtocolACP
+		}
+	}
+	return agentspec.IsACP(agentName, m.cfg.Agents)
+}
+
 func (m *model) ensureAgentCatalog(agentName string) {
 	if agentName == "" {
 		return
@@ -1339,13 +1350,23 @@ func (m *model) ensureAgentCatalog(agentName string) {
 	if m.catalogAsked[agentName] {
 		return
 	}
-	entry, ok := registry.Lookup(agentName)
-	if !ok {
-		return
-	}
-	if _, hasCat := entry.Driver.(agent.ModelCatalog); !hasCat {
-		if _, hasModels := entry.Driver.(agent.Models); !hasModels {
+	isACP := m.isConfiguredACP(agentName)
+	if isACP {
+		// Wait until a newly drafted ACP agent is saved in config before marking
+		// catalogAsked, otherwise the daemon returns empty before save and the
+		// saved agent would never be queried afterwards.
+		if !agentspec.IsACP(agentName, m.cfg.Agents) {
 			return
+		}
+	} else {
+		entry, ok := registry.Lookup(agentName)
+		if !ok {
+			return
+		}
+		if _, hasCat := entry.Driver.(agent.ModelCatalog); !hasCat {
+			if _, hasModels := entry.Driver.(agent.Models); !hasModels {
+				return
+			}
 		}
 	}
 	m.catalogAsked[agentName] = true
@@ -1362,9 +1383,12 @@ func (m *model) loadAgentCatalog(agentName string, refresh bool) {
 	}
 	linked := m.link != nil && m.link.isLinked()
 	cfgAgents := maps.Clone(m.cfg.Agents)
+	isACP := m.isConfiguredACP(agentName)
 	isolate := ggui.Peek(m.IsolateHome)
 	ggui.Async(func() ([]*protocol.AgentModel, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		// Longer than the daemon's 15s ACP catalog probe timeout so slow CLIs
+		// (npx/uvx first run) finish cleanly without racing the GUI deadline.
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		if linked {
 			c, err := m.link.client(ctx)
@@ -1373,6 +1397,11 @@ func (m *model) loadAgentCatalog(agentName string, refresh bool) {
 				if err == nil {
 					return res.GetModels(), nil
 				}
+				if isACP {
+					return nil, err
+				}
+			} else if isACP {
+				return nil, err
 			}
 		}
 		return localAgentCatalog(ctx, agentName, isolate, cfgAgents, refresh)
@@ -1431,6 +1460,25 @@ func localAgentCatalog(ctx context.Context, agentName string, isolate bool, conf
 	localAgentCatalogMu.RUnlock()
 	if hook != nil {
 		return hook(ctx, agentName, isolate, configured, refresh)
+	}
+	if agentspec.IsACP(agentName, configured) {
+		if !testing.Testing() {
+			if dir, err := config.Dir(); err == nil && dir != "" {
+				if cached, ok := acp.LoadCatalog(dir, agentName, "", 24*time.Hour); ok {
+					out := make([]*protocol.AgentModel, len(cached))
+					for i, info := range cached {
+						out[i] = &protocol.AgentModel{
+							Id:       info.ID,
+							Name:     info.Name,
+							Efforts:  slices.Clone(info.Efforts),
+							Overflow: info.Overflow,
+						}
+					}
+					return out, nil
+				}
+			}
+		}
+		return nil, nil
 	}
 	entry, ok := registry.Lookup(agentName)
 	if !ok {
@@ -1662,7 +1710,7 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 				ui.Tooltip(widget.Text(T("Model")).Size(12).Color(skin.Muted), hint),
 				widget.Spacer(),
 			}
-			if hasCatalog && !isACP {
+			if hasCatalog || isACP {
 				refreshBtn := ui.Tooltip(ui.ButtonWith(icon("refresh-cw").Size(12).Color(skin.Muted), func() {
 					m.loadAgentCatalog(rowDraft.Agent, true)
 				}).Ghost().Pad(2, 4).Radius(5).BindDisabled(ggui.Const(loading)).Name(Tf("Refresh %s models", rowDraft.Agent)), T("Refresh models"))
@@ -1679,35 +1727,37 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 		if hasEffort {
 			effortHint := T("The reasoning effort its sessions start with, over the agent's default.")
 			effortLabel := widget.Row(ui.Tooltip(widget.Text(T("Effort")).Size(12).Color(skin.Muted), effortHint)).Align(widget.AlignCenter)
-			if isACP {
+			effortModel := row.Model
+			if isProfile && effortModel == "" {
+				for _, r := range m.AgentDraft.Get() {
+					if !r.IsProfile && r.Agent == rowDraft.Agent {
+						effortModel = r.Model
+						break
+					}
+				}
+			}
+			var effortDriver agent.Driver
+			if !isACP {
+				effortDriver = entry.Driver
+			}
+			efforts := effortChoices(models, effortModel, effortDriver)
+			if isACP && len(efforts) == 0 {
 				effortBind := m.agentField(rowDraft.ID, func(d *agentDraft) *string { return &d.Effort })
 				effortCtrl := ui.TextField(effortBind).Style(mono).Placeholder(defaultLabel).Name(Tf("%s effort", target))
 				cols = append(cols, widget.Box(fieldCol(effortLabel, effortCtrl)).Width(132))
-			} else {
-				effortModel := row.Model
-				if isProfile && effortModel == "" {
-					for _, r := range m.AgentDraft.Get() {
-						if !r.IsProfile && r.Agent == rowDraft.Agent {
-							effortModel = r.Model
-							break
-						}
-					}
+			} else if len(efforts) > 0 || row.Effort != "" {
+				options := append([]string{""}, efforts...)
+				if row.Effort != "" && !slices.Contains(options, row.Effort) {
+					options = append(options, row.Effort)
 				}
-				efforts := effortChoices(models, effortModel, entry.Driver)
-				if len(efforts) > 0 || row.Effort != "" {
-					options := append([]string{""}, efforts...)
-					if row.Effort != "" && !slices.Contains(options, row.Effort) {
-						options = append(options, row.Effort)
+				effortBind := m.agentField(rowDraft.ID, func(d *agentDraft) *string { return &d.Effort })
+				effortCtrl := ui.Select(effortBind).Options(options).Format(func(s string) string {
+					if s == "" {
+						return defaultLabel
 					}
-					effortBind := m.agentField(rowDraft.ID, func(d *agentDraft) *string { return &d.Effort })
-					effortCtrl := ui.Select(effortBind).Options(options).Format(func(s string) string {
-						if s == "" {
-							return defaultLabel
-						}
-						return capitalized(s)
-					}).Name(Tf("%s effort", target))
-					cols = append(cols, widget.Box(fieldCol(effortLabel, effortCtrl)).Width(132))
-				}
+					return capitalized(s)
+				}).Name(Tf("%s effort", target))
+				cols = append(cols, widget.Box(fieldCol(effortLabel, effortCtrl)).Width(132))
 			}
 		}
 
@@ -1787,6 +1837,9 @@ func effortChoices(models []*protocol.AgentModel, selectedModel string, driver a
 	}
 	if known, ok := driver.(agent.Models); ok {
 		return slices.Clone(known.Efforts())
+	}
+	if driver == nil {
+		return nil
 	}
 	return []string{"low", "medium", "high", "xhigh", "max"}
 }
