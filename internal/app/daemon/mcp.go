@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"maps"
 	"slices"
@@ -12,8 +13,10 @@ import (
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/dev/mcp"
 	mcpresolver "github.com/ironpark/mako/internal/dev/mcp/resolver"
+	"github.com/ironpark/mako/internal/dev/zed"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
 )
 
 // resolveTimeout bounds how long a session's start waits on the MCP
@@ -31,6 +34,67 @@ func newResolver(log *slog.Logger) *mcpresolver.Resolver {
 		return nil
 	}
 	return &mcpresolver.Resolver{Extensions: ext, Work: work, Log: log}
+}
+
+func (d *Daemon) handleListMCPExtensionConfigs(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, fromPeer bool) error {
+	if fromPeer {
+		return errors.New("MCP extension configuration lookup is local-only")
+	}
+	res, err := d.listMCPExtensionConfigs(ctx)
+	if err != nil {
+		return err
+	}
+	return stream.Send(protocol.TypeMCPExtensionConfigs, env.GetId(), res)
+}
+
+func (d *Daemon) listMCPExtensionConfigs(ctx context.Context) (*protocol.MCPExtensionConfigs, error) {
+	out := &protocol.MCPExtensionConfigs{}
+	extDir := ""
+	workDir := ""
+	if d.mcp != nil {
+		extDir = d.mcp.Extensions
+		workDir = d.mcp.Work
+	}
+	if extDir == "" {
+		dir, err := config.ExtensionsDir()
+		if err != nil {
+			return out, nil
+		}
+		extDir = dir
+	}
+	if workDir == "" {
+		dir, err := config.ExtensionsWorkDir()
+		if err != nil {
+			return out, nil
+		}
+		workDir = dir
+	}
+	exts, err := (&zed.Store{Dir: extDir}).Installed()
+	if err != nil {
+		return out, nil
+	}
+	for _, e := range exts {
+		for _, id := range e.ContextServerIDs() {
+			cfgCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+			cfg, err := mcpresolver.Configuration(cfgCtx, e, workDir, id)
+			cancel()
+			item := &protocol.MCPExtensionConfig{
+				Id:        id,
+				Extension: e.Name,
+			}
+			if cfg != nil {
+				item.DefaultSettings = cfg.DefaultSettings
+				item.SettingsSchema = cfg.SettingsSchema
+				item.InstallationInstructions = cfg.InstallationInstructions
+			}
+			if err != nil {
+				d.log.Warn("mcp extension config lookup failed", "id", id, "err", err)
+				item.Error = err.Error()
+			}
+			out.Configs = append(out.Configs, item)
+		}
+	}
+	return out, nil
 }
 
 // warmContextServers resolves the servers once at start, so the first

@@ -636,3 +636,9 @@ func (c *Client) SetPolicies(ctx context.Context, req *protocol.SetPolicies) (*p
 func (c *Client) RunDecision(ctx context.Context, req *protocol.RunDecision) (*protocol.DecisionResult, error) {
 	return request[*protocol.DecisionResult](ctx, c, protocol.TypeRunDecision, req)
 }
+
+// ListMCPExtensionConfigs asks the local daemon for the setup schemas of MCP
+// servers provided by installed Zed extensions.
+func (c *Client) ListMCPExtensionConfigs(ctx context.Context) (*protocol.MCPExtensionConfigs, error) {
+	return request[*protocol.MCPExtensionConfigs](ctx, c, protocol.TypeListMCPExtensionConfigs, &protocol.ListMCPExtensionConfigs{})
+}

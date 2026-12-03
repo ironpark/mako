@@ -14,9 +14,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/dev/mcp"
-	mcpresolver "github.com/ironpark/mako/internal/dev/mcp/resolver"
 	"github.com/ironpark/mako/internal/dev/zed"
-	"github.com/ironpark/mako/internal/dev/zedhost"
 	"github.com/ironpark/mako/internal/wire/config"
 )
 
@@ -24,37 +22,71 @@ import (
 // servers) of the extensions installed, which this node's daemon gives its
 // claude and codex sessions, and edits their settings in config.json.
 
+type mcpExtensionConfig struct {
+	InstallationInstructions string
+	SettingsSchema           string
+	DefaultSettings          string
+}
+
 // mcpInfo is what the page knows of a server: the extension that has it
 // and what its wasm says about setting it up.
 type mcpInfo struct {
 	Extension string // its name
-	Config    *zedhost.ContextServerConfiguration
+	Config    *mcpExtensionConfig
 	Err       string
 }
 
-// loadMCPInfo asks each installed extension with context servers how to
-// set them up, off the window's goroutine: it runs their wasm.
+// loadMCPInfo asks the local daemon for each installed extension's MCP server
+// configuration schema (the daemon executes the extension's wasm module).
 func (m *model) loadMCPInfo(exts []zed.Extension) {
+	hasServers := false
+	for _, e := range exts {
+		if len(e.ContextServerIDs()) > 0 {
+			hasServers = true
+			break
+		}
+	}
+	if !hasServers {
+		if m.post != nil {
+			m.post(func() { m.ext.MCPInfo.Set(map[string]mcpInfo{}) })
+		}
+		return
+	}
+	if m.link == nil {
+		return
+	}
+	post := m.post
 	go func() {
-		work, err := config.ExtensionsWorkDir()
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		c, err := m.link.client(ctx)
 		if err != nil {
 			return
 		}
-		info := map[string]mcpInfo{}
-		for _, e := range exts {
-			for _, id := range e.ContextServerIDs() {
-				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-				cfg, err := mcpresolver.Configuration(ctx, e, work, id)
-				cancel()
-				i := mcpInfo{Extension: e.Name, Config: cfg}
-				if err != nil {
-					log.Printf("mako: %s: %v", id, err)
-					i.Err = err.Error()
+		res, err := c.ListMCPExtensionConfigs(ctx)
+		if err != nil {
+			log.Printf("mako: list mcp extension configs: %v", err)
+			return
+		}
+		info := make(map[string]mcpInfo, len(res.GetConfigs()))
+		for _, item := range res.GetConfigs() {
+			var cfg *mcpExtensionConfig
+			if item.GetDefaultSettings() != "" || item.GetSettingsSchema() != "" || item.GetInstallationInstructions() != "" {
+				cfg = &mcpExtensionConfig{
+					DefaultSettings:          item.GetDefaultSettings(),
+					SettingsSchema:           item.GetSettingsSchema(),
+					InstallationInstructions: item.GetInstallationInstructions(),
 				}
-				info[id] = i
+			}
+			info[item.GetId()] = mcpInfo{
+				Extension: item.GetExtension(),
+				Config:    cfg,
+				Err:       item.GetError(),
 			}
 		}
-		m.post(func() { m.ext.MCPInfo.Set(info) })
+		if post != nil {
+			post(func() { m.ext.MCPInfo.Set(info) })
+		}
 	}()
 }
 

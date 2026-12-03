@@ -116,6 +116,8 @@ func TestDependencyBoundaries(t *testing.T) {
 				"github.com/quic-go/quic-go",
 				"github.com/pion/webrtc/v4",
 				"modernc.org/sqlite",
+				"github.com/ironpark/mako/internal/dev/mcp/resolver",
+				"github.com/ironpark/mako/internal/dev/zedhost",
 				"github.com/ironpark/mako/internal/mesh/p2p",
 				"github.com/ironpark/mako/internal/plugin",
 				"github.com/ironpark/mako/internal/app/daemon",
