@@ -142,7 +142,11 @@ func (p *plugin) ensure() error {
 			return nil
 		}
 		p.closeRuntime()
-		p.m.cfg.Log.Warn("plugin stopped", "plugin", p.id, "state", state, "why", why)
+		if state == protocol.PluginBlocked {
+			p.m.cfg.Log.Warn("plugin stopped: blocked", "plugin", p.id, "why", why)
+		} else {
+			p.m.cfg.Log.Warn("plugin stopped", "plugin", p.id, "state", state, "why", why)
+		}
 		p.status(func() { p.running = false })
 	}
 	switch state {

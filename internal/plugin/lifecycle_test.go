@@ -81,3 +81,35 @@ func TestEnsureRestoreErrorKeepsSavedAndKillsRuntime(t *testing.T) {
 		}
 	})
 }
+
+func TestEnsureBlockedLogsPluginStoppedBlocked(t *testing.T) {
+	inst := &quietInstalls{}
+	r := startRig(t, Config{Limits: testLimits, Installs: inst})
+	r.write("blk", map[string]string{
+		ManifestName: manifest("blk", nil, ""),
+		"main.js":    block(``, `ui.text("ok")`),
+	})
+	r.state("blk", protocol.PluginReady)
+	p, ok := r.m.plugin("blk")
+	if !ok {
+		t.Fatal("plugin blk missing")
+	}
+	if err := p.do(context.Background(), p.ensure); err != nil {
+		t.Fatalf("initial ensure: %v", err)
+	}
+	if !r.runtimeUp("blk") {
+		t.Fatal("expected runtime to be up after initial ensure")
+	}
+
+	inst.block("blocked by test: steals tokens")
+	err := p.do(context.Background(), p.ensure)
+	if err == nil || !strings.Contains(err.Error(), "steals tokens") {
+		t.Fatalf("blocked ensure error = %v, want steals tokens", err)
+	}
+	if r.runtimeUp("blk") {
+		t.Fatal("expected runtime to be closed after blocked ensure")
+	}
+	if got := r.logs.String(); !strings.Contains(got, "plugin stopped: blocked") {
+		t.Fatalf("expected log to contain %q, got:\n%s", "plugin stopped: blocked", got)
+	}
+}

@@ -2456,6 +2456,10 @@ func TestPluginGraphMidFitViewInterruptions(t *testing.T) {
 				return v.node(graph, false)
 			})
 		}, ggui.Sz(760, 480))
+		// Pin the probe clock before any tween starts so layoutTween and
+		// camera tweens advance only on explicit p.Advance calls instead of
+		// wall-clock elapsed time between reading renderedPos and p.Press.
+		p.Advance(0)
 		for range 3 {
 			p.Frame()
 		}
@@ -2739,6 +2743,10 @@ func TestPluginGraphMidFitViewInterruptions(t *testing.T) {
 				return v.node(graph, false)
 			})
 		}, ggui.Sz(760, 480))
+		// Pin the probe clock before any tween starts so layoutTween and
+		// camera tweens advance only on explicit p.Advance calls instead of
+		// wall-clock elapsed time between reading renderedPos and p.Press.
+		p.Advance(0)
 		for range 3 {
 			p.Frame()
 		}
@@ -3103,6 +3111,10 @@ func TestPluginGraphMidDragLiveRerenderPreservesCursorTracking(t *testing.T) {
 				return v.node(graph, false)
 			})
 		}, ggui.Sz(760, 480))
+		// Pin the probe clock before any tween starts so layoutTween and
+		// camera tweens advance only on explicit p.Advance calls instead of
+		// wall-clock elapsed time between reading renderedPos and p.Press.
+		p.Advance(0)
 		for range 3 {
 			p.Frame()
 		}
