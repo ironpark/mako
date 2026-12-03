@@ -21,6 +21,14 @@ import (
 // Prompt dispatch & turn cancellation ----------------------------------------
 
 func (b *acpBridge) sendPrompt(ctx context.Context, text string) error {
+	return b.dispatchPrompt(ctx, text, false)
+}
+
+func (b *acpBridge) sendUserPrompt(ctx context.Context, text string) error {
+	return b.dispatchPrompt(ctx, text, true)
+}
+
+func (b *acpBridge) dispatchPrompt(ctx context.Context, text string, resolveAttachments bool) error {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return nil
@@ -34,7 +42,7 @@ func (b *acpBridge) sendPrompt(ctx context.Context, text string) error {
 		// transcript/streaming buffers so queued prompts never corrupt an
 		// in-flight turn's output or write phantom records on full queue.
 		select {
-		case b.v1Queue <- text:
+		case b.v1Queue <- acpQueuedPrompt{text: text, resolveAttachments: resolveAttachments}:
 			return nil
 		case <-b.ctx.Done():
 			return errors.New("acp session is closed")
@@ -44,13 +52,18 @@ func (b *acpBridge) sendPrompt(ctx context.Context, text string) error {
 	}
 
 	// ACP v2 accepts prompts asynchronously and reports turn completion via
-	// state_update (running -> idle).
-	b.beginTurnState(ctx, text)
+	// state_update (running -> idle). Serialize prompt submission so concurrent
+	// senders (composer + inter-agent delivery) preserve wire/transcript order.
+	b.v2PromptMu.Lock()
+	defer b.v2PromptMu.Unlock()
+
+	blocks, images := b.buildV2PromptBlocks(text, resolveAttachments)
+	b.beginTurnState(ctx, text, images)
 	promptCtx, cancel := context.WithTimeout(b.ctx, acpInitTimeout)
 	defer cancel()
 	if _, err := b.agent.V2.Prompt(promptCtx, &acp2.PromptRequest{
 		SessionID: acp2.SessionID(b.acpSessionID),
-		Prompt:    []acp2.ContentBlock{acp2.TextBlock(text)},
+		Prompt:    blocks,
 	}); err != nil {
 		b.handlePromptError(err)
 		return err
@@ -58,7 +71,7 @@ func (b *acpBridge) sendPrompt(ctx context.Context, text string) error {
 	return nil
 }
 
-func (b *acpBridge) beginTurnState(ctx context.Context, text string) {
+func (b *acpBridge) beginTurnState(ctx context.Context, text string, images []string) {
 	b.flushOpenMessage()
 
 	s := b.session()
@@ -72,9 +85,10 @@ func (b *acpBridge) beginTurnState(ctx context.Context, text string) {
 	}
 
 	b.appendRecord(acp.Record{
-		Type: "user",
-		ID:   conversationUUID(),
-		Text: text,
+		Type:   "user",
+		ID:     conversationUUID(),
+		Text:   text,
+		Images: slices.Clone(images),
 	})
 
 	b.stateMu.Lock()
@@ -86,6 +100,7 @@ func (b *acpBridge) beginTurnState(ctx context.Context, text string) {
 	b.curMsgID = ""
 	b.curText.Reset()
 	b.curThought.Reset()
+	b.curImages = nil
 	b.stateMu.Unlock()
 }
 
@@ -94,17 +109,26 @@ func (b *acpBridge) runV1TurnQueue() {
 		select {
 		case <-b.ctx.Done():
 			return
-		case text := <-b.v1Queue:
-			b.executeV1Turn(text)
+		case q := <-b.v1Queue:
+			b.executeV1Turn(q)
 		}
 	}
 }
 
-func (b *acpBridge) executeV1Turn(text string) {
-	b.beginTurnState(b.ctx, text)
+func (b *acpBridge) executeV1Turn(q acpQueuedPrompt) {
+	b.turnMu.Lock()
+	startGen := b.cancelGen
+	b.turnMu.Unlock()
+
+	blocks, images := b.buildV1PromptBlocks(q.text, q.resolveAttachments)
 
 	turnCtx, cancel := context.WithCancel(b.ctx)
 	b.turnMu.Lock()
+	if b.cancelGen != startGen || b.ctx.Err() != nil {
+		b.turnMu.Unlock()
+		cancel()
+		return
+	}
 	b.turnCancel = cancel
 	b.turnMu.Unlock()
 	defer func() {
@@ -114,7 +138,9 @@ func (b *acpBridge) executeV1Turn(text string) {
 		b.turnMu.Unlock()
 	}()
 
-	turn, err := b.v1Sess.Prompt(turnCtx, acp1.TextBlock(text))
+	b.beginTurnState(b.ctx, q.text, images)
+
+	turn, err := b.v1Sess.Prompt(turnCtx, blocks...)
 	if err != nil {
 		b.handlePromptError(err)
 		return
@@ -150,7 +176,13 @@ func (b *acpBridge) executeV1Turn(text string) {
 }
 
 func (b *acpBridge) cancelTurn(ctx context.Context) {
-	// Drain any queued v1 prompts so cancelling aborts pending work cleanly.
+	// Bump cancel generation first so an in-progress executeV1Turn building
+	// attachments aborts before starting its prompt, and drain queued v1 prompts.
+	b.turnMu.Lock()
+	b.cancelGen++
+	tc := b.turnCancel
+	b.turnMu.Unlock()
+
 	for {
 		select {
 		case <-b.v1Queue:
@@ -160,25 +192,24 @@ func (b *acpBridge) cancelTurn(ctx context.Context) {
 	}
 drained:
 	// Send session/cancel first, then release any blocked RequestPermission with
-	// ACP's cancelled outcome (per spec).
+	// ACP's cancelled outcome (per spec) and interrupt active client terminals.
 	cancelCtx, cancel := context.WithTimeout(ctx, acpCancelTimeout)
 	defer cancel()
 	if b.agent != nil && b.agent.V2 != nil {
 		_ = b.agent.V2.CancelSession(cancelCtx, &acp2.CancelSessionNotification{
 			SessionID: acp2.SessionID(b.acpSessionID),
 		})
+	} else if tc != nil {
+		// Cancelling turnCtx triggers acp1.ClientSession's AfterFunc which sends
+		// session/cancel once (avoiding duplicate session/cancel notifications).
+		tc()
 	} else if b.v1Sess != nil {
 		_ = b.v1Sess.Cancel(cancelCtx)
 	}
 	b.d.approvals.cancelSession(b.sessionID)
 	b.d.secretAsks.abortSession(b.sessionID)
+	b.killActiveTerminals()
 
-	b.turnMu.Lock()
-	tc := b.turnCancel
-	b.turnMu.Unlock()
-	if tc != nil {
-		tc()
-	}
 	b.flushOpenMessage()
 	b.d.live.clear(b.sessionID)
 	seq := b.nextSeq()
@@ -340,41 +371,54 @@ func (b *acpBridge) applyV1Modes(modes *acp1.SessionModeState) {
 	b.syncSessionControls()
 }
 
-func extractSelectValues(raw []byte) []string {
+func extractSelectItems(raw []byte) ([]acpSelectItem, []string) {
 	if len(raw) == 0 {
-		return nil
+		return nil, nil
 	}
 	var flat []struct {
 		Value string `json:"value"`
+		Name  string `json:"name"`
 	}
 	if json.Unmarshal(raw, &flat) == nil {
+		var items []acpSelectItem
 		var vals []string
 		for _, item := range flat {
 			if item.Value != "" {
+				items = append(items, acpSelectItem{value: item.Value, name: item.Name})
 				vals = append(vals, item.Value)
 			}
 		}
 		if len(vals) > 0 {
-			return vals
+			return items, vals
 		}
 	}
 	var grouped []struct {
 		Options []struct {
 			Value string `json:"value"`
+			Name  string `json:"name"`
 		} `json:"options"`
 	}
 	if json.Unmarshal(raw, &grouped) == nil {
+		var items []acpSelectItem
 		var vals []string
 		for _, g := range grouped {
 			for _, item := range g.Options {
 				if item.Value != "" {
+					items = append(items, acpSelectItem{value: item.Value, name: item.Name})
 					vals = append(vals, item.Value)
 				}
 			}
 		}
-		return vals
+		return items, vals
 	}
-	return nil
+	return nil, nil
+}
+
+func (b *acpBridge) discoveredModels() []agent.ModelInfo {
+	b.cfgMu.RLock()
+	models := buildACPModelInfos(b.modelOpt, b.effortOpt)
+	b.cfgMu.RUnlock()
+	return models
 }
 
 func (b *acpBridge) applyV1ConfigOptions(opts []acp1.SessionConfigOption) {
@@ -387,10 +431,12 @@ func (b *acpBridge) applyV1ConfigOptions(opts []acp1.SessionConfigOption) {
 		if !ok {
 			continue
 		}
+		items, vals := extractSelectItems(sel.Options.RawJSON())
 		choice := acpConfigChoice{
 			configID: string(sel.ID),
 			current:  string(sel.CurrentValue),
-			values:   extractSelectValues(sel.Options.RawJSON()),
+			items:    items,
+			values:   vals,
 		}
 		switch sel.GetCategory() {
 		case acp1.SessionConfigOptionCategoryMode:
@@ -413,7 +459,11 @@ func (b *acpBridge) applyV1ConfigOptions(opts []acp1.SessionConfigOption) {
 			}
 		}
 	}
+	models := buildACPModelInfos(b.modelOpt, b.effortOpt)
 	b.cfgMu.Unlock()
+	if len(models) > 0 && b.d != nil && b.profile == "" {
+		b.d.recordACPModelCatalog(b.agentName, b.launch, models)
+	}
 	b.syncSessionControls()
 }
 
@@ -427,10 +477,12 @@ func (b *acpBridge) applyV2ConfigOptions(opts []acp2.SessionConfigOption) {
 		if !ok {
 			continue
 		}
+		items, vals := extractSelectItems(sel.Options.RawJSON())
 		choice := acpConfigChoice{
 			configID: string(sel.ConfigID),
 			current:  string(sel.CurrentValue),
-			values:   extractSelectValues(sel.Options.RawJSON()),
+			items:    items,
+			values:   vals,
 		}
 		switch sel.GetCategory() {
 		case acp2.SessionConfigOptionCategoryMode:
@@ -453,7 +505,11 @@ func (b *acpBridge) applyV2ConfigOptions(opts []acp2.SessionConfigOption) {
 			}
 		}
 	}
+	models := buildACPModelInfos(b.modelOpt, b.effortOpt)
 	b.cfgMu.Unlock()
+	if len(models) > 0 && b.d != nil && b.profile == "" {
+		b.d.recordACPModelCatalog(b.agentName, b.launch, models)
+	}
 	b.syncSessionControls()
 }
 
@@ -462,7 +518,7 @@ func (b *acpBridge) syncSessionControls() {
 	if s == nil {
 		return
 	}
-	b.cfgMu.RLock()
+	b.cfgMu.Lock()
 	modes := b.modeOpt.values
 	if len(modes) == 0 {
 		modes = b.legacyModes
@@ -472,7 +528,14 @@ func (b *acpBridge) syncSessionControls() {
 	curMode := cmp.Or(b.modeOpt.current, b.currentMode)
 	curModel := b.modelOpt.current
 	curEffort := b.effortOpt.current
-	b.cfgMu.RUnlock()
+	usageChanged := (curModel != "" || curEffort != "" || curMode != "") &&
+		(curModel != b.lastUsageModel || curEffort != b.lastUsageEffort || curMode != b.lastUsageMode)
+	if usageChanged {
+		b.lastUsageModel = curModel
+		b.lastUsageEffort = curEffort
+		b.lastUsageMode = curMode
+	}
+	b.cfgMu.Unlock()
 
 	if len(modes) > 0 {
 		s.SetDynamicModes(slices.Clone(modes))
@@ -489,6 +552,14 @@ func (b *acpBridge) syncSessionControls() {
 			Effort:         curEffort,
 			PermissionMode: curMode,
 		})
+		if usageChanged && !b.replaying.Load() {
+			b.appendRecord(acp.Record{
+				Type:           "usage",
+				Model:          curModel,
+				Effort:         curEffort,
+				PermissionMode: curMode,
+			})
+		}
 	}
 }
 
@@ -551,17 +622,20 @@ func (b *acpBridge) appendAssistantDelta(msgID, delta string) {
 	if delta == "" || b.replaying.Load() {
 		return
 	}
+	var flushed *acp.Record
 	b.stateMu.Lock()
-	if msgID != "" && b.curMsgID != "" && msgID != b.curMsgID && b.curText.Len() > 0 {
-		prevText := b.curText.String()
-		prevID := b.curMsgID
+	if msgID != "" && b.curMsgID != "" && msgID != b.curMsgID && (b.curText.Len() > 0 || len(b.curImages) > 0) {
+		flushed = &acp.Record{
+			Type:   "assistant",
+			ID:     b.curMsgID,
+			Text:   b.curText.String(),
+			Images: slices.Clone(b.curImages),
+		}
 		b.curText.Reset()
+		b.curImages = nil
 		b.stepNum++
 		b.curStep = fmt.Sprintf("acp:%d", b.stepNum)
 		b.curMsgID = msgID
-		b.stateMu.Unlock()
-		b.appendRecord(acp.Record{Type: "assistant", ID: prevID, Text: prevText})
-		b.stateMu.Lock()
 	} else if msgID != "" && b.curMsgID == "" {
 		b.curMsgID = msgID
 	}
@@ -574,6 +648,9 @@ func (b *acpBridge) appendAssistantDelta(msgID, delta string) {
 	idx := b.textIdx
 	b.stateMu.Unlock()
 
+	if flushed != nil {
+		b.appendRecord(*flushed)
+	}
 	b.d.live.take(livePost{
 		Session: b.sessionID,
 		Step:    step,
@@ -584,34 +661,44 @@ func (b *acpBridge) appendAssistantDelta(msgID, delta string) {
 	}
 }
 
-func (b *acpBridge) replaceAssistantText(msgID, fullText string) {
+func (b *acpBridge) replaceAssistantText(msgID, fullText string, images []string) {
 	if b.replaying.Load() {
 		return
 	}
+	var flushed *acp.Record
 	b.stateMu.Lock()
-	if msgID != "" && b.curMsgID != "" && msgID != b.curMsgID && b.curText.Len() > 0 {
-		prevText := b.curText.String()
-		prevID := b.curMsgID
+	if msgID != "" && b.curMsgID != "" && msgID != b.curMsgID && (b.curText.Len() > 0 || len(b.curImages) > 0) {
+		flushed = &acp.Record{
+			Type:   "assistant",
+			ID:     b.curMsgID,
+			Text:   b.curText.String(),
+			Images: slices.Clone(b.curImages),
+		}
 		b.curText.Reset()
-		b.stateMu.Unlock()
-		b.appendRecord(acp.Record{Type: "assistant", ID: prevID, Text: prevText})
-		b.stateMu.Lock()
+		b.curImages = nil
 	}
 	b.curMsgID = msgID
 	b.curText.Reset()
 	b.curText.WriteString(fullText)
+	b.curImages = slices.Clone(images)
 	b.stepNum++
 	b.curStep = fmt.Sprintf("acp:%d", b.stepNum)
 	step := b.curStep
 	idx := b.textIdx
 	b.stateMu.Unlock()
 
+	if flushed != nil {
+		b.appendRecord(*flushed)
+	}
 	if fullText != "" {
 		b.d.live.take(livePost{
 			Session: b.sessionID,
 			Step:    step,
 			Pieces:  []livePiece{{Kind: "text", Index: idx, Text: fullText}},
 		})
+		if s := b.session(); s != nil {
+			s.FeedVirtual([]byte(strings.ReplaceAll(fullText, "\n", "\r\n")))
+		}
 	}
 }
 
@@ -681,16 +768,19 @@ func (b *acpBridge) flushOpenMessage() {
 	b.stateMu.Lock()
 	text := b.curText.String()
 	msgID := b.curMsgID
+	imgs := slices.Clone(b.curImages)
 	b.curText.Reset()
 	b.curThought.Reset()
+	b.curImages = nil
 	b.curMsgID = ""
 	b.stateMu.Unlock()
 
-	if strings.TrimSpace(text) != "" {
+	if strings.TrimSpace(text) != "" || len(imgs) > 0 {
 		b.appendRecord(acp.Record{
-			Type: "assistant",
-			ID:   cmp.Or(msgID, conversationUUID()),
-			Text: text,
+			Type:   "assistant",
+			ID:     cmp.Or(msgID, conversationUUID()),
+			Text:   text,
+			Images: imgs,
 		})
 	}
 }
@@ -772,7 +862,7 @@ func (b *acpBridge) emitToolUpdate(
 	if needEmitCall {
 		st.emitted = true
 	}
-	isTerminalStatus := status == "completed" || status == "failed"
+	isTerminalStatus := status == "completed" || status == "failed" || status == "cancelled"
 	needEmitResult := isTerminalStatus && !st.finished
 	if needEmitResult {
 		st.finished = true
@@ -802,6 +892,13 @@ func (b *acpBridge) emitToolUpdate(
 		if trackedTermID != "" {
 			delete(b.v2Terms, trackedTermID)
 			delete(b.v2TermCodes, trackedTermID)
+		}
+		if len(b.tools) > 128 {
+			for tid, entry := range b.tools {
+				if entry.finished && tid != id {
+					delete(b.tools, tid)
+				}
+			}
 		}
 	}
 
@@ -859,7 +956,7 @@ func (b *acpBridge) emitToolUpdate(
 			Kind:     kind,
 			Detail:   detail,
 			Text:     outText,
-			Error:    status == "failed",
+			Error:    status == "failed" || status == "cancelled",
 			ExitCode: exitCode,
 		})
 		b.stateMu.Lock()

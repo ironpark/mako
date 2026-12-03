@@ -78,8 +78,13 @@ func (a *fakeACPV2Agent) configOptions() []acp2.SessionConfigOption {
 		{Value: "ask", Name: "Ask"},
 		{Value: "code", Name: "Code"},
 	})
+	effortOpts, _ := acp2.NewSessionConfigSelectOptions([]acp2.SessionConfigSelectOption{
+		{Value: "low", Name: "Low"},
+		{Value: "high", Name: "High"},
+	})
 	catModel := acp2.SessionConfigOptionCategoryModel
 	catMode := acp2.SessionConfigOptionCategoryMode
+	catThought := acp2.SessionConfigOptionCategoryThoughtLevel
 	return []acp2.SessionConfigOption{
 		acp2.NewSessionConfigOption(acp2.SessionConfigOptionSelect{
 			ConfigID:     "model",
@@ -95,16 +100,42 @@ func (a *fakeACPV2Agent) configOptions() []acp2.SessionConfigOption {
 			CurrentValue: acp2.SessionConfigValueID(mode),
 			Options:      modeOpts,
 		}),
+		acp2.NewSessionConfigOption(acp2.SessionConfigOptionSelect{
+			ConfigID:     "effort",
+			Name:         "Effort",
+			Category:     &catThought,
+			CurrentValue: acp2.SessionConfigValueID("high"),
+			Options:      effortOpts,
+		}),
 	}
 }
 
 func (a *fakeACPV2Agent) Initialize(_ context.Context, _ *acp2.InitializeRequest) (*acp2.InitializeResponse, error) {
+	if logPath := os.Getenv("MAKO_TEST_ACP_PROBE_LOG"); logPath != "" {
+		if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+			_, _ = f.WriteString("v2-init\n")
+			_ = f.Close()
+		}
+	}
+	var promptCaps *acp2.PromptCapabilities
+	if raw := os.Getenv("MAKO_TEST_ACP_PROMPT_CAPS"); raw != "" {
+		promptCaps = &acp2.PromptCapabilities{}
+		for capName := range strings.SplitSeq(raw, ",") {
+			switch strings.TrimSpace(capName) {
+			case "image":
+				promptCaps.Image = &acp2.PromptImageCapabilities{}
+			case "embedded":
+				promptCaps.EmbeddedContext = &acp2.PromptEmbeddedContextCapabilities{}
+			}
+		}
+	}
 	return &acp2.InitializeResponse{
 		ProtocolVersion: acp2.ProtocolVersion,
 		Info:            acp2.Implementation{Name: "fake-acp-v2", Version: "1.0.0"},
 		Capabilities: &acp2.AgentCapabilities{
 			Session: &acp2.SessionCapabilities{
-				Fork: &acp2.SessionForkCapabilities{},
+				Fork:   &acp2.SessionForkCapabilities{},
+				Prompt: promptCaps,
 				MCP: &acp2.MCPCapabilities{
 					Stdio: &acp2.MCPStdioCapabilities{},
 					HTTP:  &acp2.MCPHTTPCapabilities{},
@@ -199,11 +230,11 @@ func (a *fakeACPV2Agent) CancelSession(ctx context.Context, params *acp2.CancelS
 func (a *fakeACPV2Agent) Prompt(ctx context.Context, params *acp2.PromptRequest) (*acp2.PromptResponse, error) {
 	promptText := acp2.JoinTexts(params.Prompt)
 	msgID := acp2.MessageID(fmt.Sprintf("msg-%d", time.Now().UnixNano()))
-	go a.runPrompt(params.SessionID, msgID, promptText)
+	go a.runPrompt(params.SessionID, msgID, promptText, params.Prompt)
 	return &acp2.PromptResponse{MessageID: msgID}, nil
 }
 
-func (a *fakeACPV2Agent) runPrompt(sid acp2.SessionID, msgID acp2.MessageID, promptText string) {
+func (a *fakeACPV2Agent) runPrompt(sid acp2.SessionID, msgID acp2.MessageID, promptText string, blocks []acp2.ContentBlock) {
 	ctx := context.Background()
 	send := func(u acp2.SessionUpdate) {
 		_ = a.conn.SessionUpdate(ctx, &acp2.UpdateSessionNotification{SessionID: sid, Update: u})
@@ -213,6 +244,46 @@ func (a *fakeACPV2Agent) runPrompt(sid acp2.SessionID, msgID acp2.MessageID, pro
 	}))
 
 	switch {
+	case strings.HasPrefix(promptText, "PERM_PATCH:"):
+		// First announce full tool call details, then send a patch-only
+		// RequestPermission carrying only ToolCallID (per ACP v1/v2 spec).
+		cmd := strings.TrimPrefix(promptText, "PERM_PATCH:")
+		tcKind := acp2.ToolKindExecute
+		stPending := acp2.ToolCallStatusPending
+		rawIn, _ := json.Marshal(map[string]any{"command": cmd})
+		send(acp2.NewSessionUpdate(acp2.SessionUpdateToolCallUpdate{
+			ToolCallID: "perm-patch-1",
+			Name:       optional.Of("bash"),
+			Title:      optional.Of("Run shell command"),
+			Kind:       optional.Of(tcKind),
+			Status:     optional.Of(stPending),
+			RawInput:   rawIn,
+		}))
+		resp, err := a.conn.RequestPermission(ctx, &acp2.RequestPermissionRequest{
+			SessionID: sid,
+			Subject: acp2.NewRequestPermissionSubject(acp2.RequestPermissionSubjectToolCall{
+				ToolCall: acp2.ToolCallUpdate{
+					ToolCallID: "perm-patch-1",
+				},
+			}),
+			Options: []acp2.PermissionOption{
+				{OptionID: "allow-once", Name: "Allow once", Kind: acp2.PermissionOptionKindAllowOnce},
+				{OptionID: "reject-once", Name: "Reject", Kind: acp2.PermissionOptionKindRejectOnce},
+			},
+		})
+		result := "err"
+		if err == nil && resp != nil {
+			if sel, ok := resp.Outcome.Variant().(acp2.RequestPermissionOutcomeSelected); ok {
+				result = "selected:" + string(sel.OptionID)
+			} else {
+				result = "cancelled"
+			}
+		}
+		send(acp2.NewSessionUpdate(acp2.SessionUpdateAgentMessageChunk{
+			MessageID: msgID,
+			Content:   acp2.TextBlock(result),
+		}))
+
 	case strings.HasPrefix(promptText, "PERM:"):
 		// Format: PERM:<kind>:<title>:<jsonInput>
 		parts := strings.SplitN(strings.TrimPrefix(promptText, "PERM:"), ":", 3)
@@ -279,6 +350,37 @@ func (a *fakeACPV2Agent) runPrompt(sid acp2.SessionID, msgID acp2.MessageID, pro
 		send(acp2.NewSessionUpdate(acp2.SessionUpdateAgentMessageChunk{
 			MessageID: msgID,
 			Content:   acp2.TextBlock(strings.Join(report, ";")),
+		}))
+
+	case strings.HasPrefix(promptText, "BLOCK_REPORT"):
+		var parts []string
+		for _, blk := range blocks {
+			switch v := blk.Variant().(type) {
+			case acp2.ContentBlockText:
+				parts = append(parts, "text")
+			case acp2.ContentBlockImage:
+				parts = append(parts, fmt.Sprintf("image:%s:%d:%s", v.MIMEType, len(v.Data), v.GetURI()))
+				if strings.Contains(promptText, "ECHO_IMAGE") {
+					send(acp2.NewSessionUpdate(acp2.SessionUpdateAgentMessageChunk{
+						MessageID: msgID,
+						Content: acp2.NewContentBlock(acp2.ContentBlockImage{
+							Data:     v.Data,
+							MIMEType: v.MIMEType,
+						}),
+					}))
+				}
+			case acp2.ContentBlockResource:
+				var tr acp2.TextResourceContents
+				if json.Unmarshal(v.Resource.RawJSON(), &tr) == nil {
+					parts = append(parts, fmt.Sprintf("resource:%s:%s", tr.URI, strings.TrimSpace(tr.Text)))
+				}
+			case acp2.ContentBlockResourceLink:
+				parts = append(parts, fmt.Sprintf("link:%s:%s", v.Name, v.URI))
+			}
+		}
+		send(acp2.NewSessionUpdate(acp2.SessionUpdateAgentMessageChunk{
+			MessageID: msgID,
+			Content:   acp2.TextBlock("blocks=" + strings.Join(parts, "|")),
 		}))
 
 	case promptText == "MCP_LIST":
@@ -373,10 +475,30 @@ type fakeACPV1Agent struct {
 }
 
 func (a *fakeACPV1Agent) Initialize(_ context.Context, _ *acp1.InitializeRequest) (*acp1.InitializeResponse, error) {
+	if logPath := os.Getenv("MAKO_TEST_ACP_PROBE_LOG"); logPath != "" {
+		if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+			_, _ = f.WriteString("v1-init\n")
+			_ = f.Close()
+		}
+	}
+	var promptCaps *acp1.PromptCapabilities
+	if raw := os.Getenv("MAKO_TEST_ACP_PROMPT_CAPS"); raw != "" {
+		promptCaps = &acp1.PromptCapabilities{}
+		t := true
+		for capName := range strings.SplitSeq(raw, ",") {
+			switch strings.TrimSpace(capName) {
+			case "image":
+				promptCaps.Image = &t
+			case "embedded":
+				promptCaps.EmbeddedContext = &t
+			}
+		}
+	}
 	return &acp1.InitializeResponse{
 		ProtocolVersion: acp1.ProtocolVersion,
 		AgentInfo:       &acp1.Implementation{Name: "fake-acp-v1", Version: "1.0.0"},
 		AgentCapabilities: &acp1.AgentCapabilities{
+			PromptCapabilities: promptCaps,
 			SessionCapabilities: &acp1.SessionCapabilities{
 				Resume: &acp1.SessionResumeCapabilities{},
 				Fork:   &acp1.SessionForkCapabilities{},
@@ -392,6 +514,11 @@ func (a *fakeACPV1Agent) NewSession(_ context.Context, _ *acp1.NewSessionRequest
 	a.sessions[id] = true
 	a.curMode = "default"
 	a.mu.Unlock()
+	modelOpts, _ := acp1.NewSessionConfigSelectOptions([]acp1.SessionConfigSelectOption{
+		{Value: "v1-fast", Name: "V1 Fast"},
+		{Value: "v1-deep", Name: "V1 Deep"},
+	})
+	catModel := acp1.SessionConfigOptionCategoryModel
 	return &acp1.NewSessionResponse{
 		SessionID: id,
 		Modes: &acp1.SessionModeState{
@@ -400,6 +527,15 @@ func (a *fakeACPV1Agent) NewSession(_ context.Context, _ *acp1.NewSessionRequest
 				{ID: "default", Name: "Default"},
 				{ID: "plan", Name: "Plan"},
 			},
+		},
+		ConfigOptions: []acp1.SessionConfigOption{
+			acp1.NewSessionConfigOption(acp1.SessionConfigOptionSelect{
+				ID:           "model",
+				Name:         "Model",
+				Category:     &catModel,
+				CurrentValue: "v1-fast",
+				Options:      modelOpts,
+			}),
 		},
 	}, nil
 }
@@ -446,6 +582,25 @@ func (a *fakeACPV1Agent) Prompt(ctx context.Context, params *acp1.PromptRequest)
 	}
 
 	switch {
+	case strings.HasPrefix(text, "BLOCK_REPORT"):
+		var parts []string
+		for _, blk := range params.Prompt {
+			switch v := blk.Variant().(type) {
+			case acp1.ContentBlockText:
+				parts = append(parts, "text")
+			case acp1.ContentBlockImage:
+				parts = append(parts, fmt.Sprintf("image:%s:%d:%s", v.MIMEType, len(v.Data), v.GetURI()))
+			case acp1.ContentBlockResource:
+				var tr acp1.TextResourceContents
+				if json.Unmarshal(v.Resource.RawJSON(), &tr) == nil {
+					parts = append(parts, fmt.Sprintf("resource:%s:%s", tr.URI, strings.TrimSpace(tr.Text)))
+				}
+			case acp1.ContentBlockResourceLink:
+				parts = append(parts, fmt.Sprintf("link:%s:%s", v.Name, v.URI))
+			}
+		}
+		sendText("blocks=" + strings.Join(parts, "|"))
+
 	case text == "CLIENT_CAPS":
 		caps := a.conn.ClientCapabilities()
 		hasFS := caps != nil && caps.GetFS() != nil && caps.GetFS().GetReadTextFile()
@@ -1052,11 +1207,13 @@ func TestACPV1FSAndTerminalSecurity(t *testing.T) {
 		sendAndWaitTurn(t, d, sOpt, "FS_READ:"+escapeLink, "outside allowed workspace roots")
 	}
 
-	// Protected .git/hooks, .git file, and .mako/policy.toml writes: refused!
+	// Protected .git/hooks, .git file, .gitmodules, .mako/policy.toml, and .mako/worktree.toml writes: refused!
 	for _, protected := range []string{
 		filepath.Join(project, ".git", "hooks", "pre-commit"),
 		filepath.Join(project, ".git"),
+		filepath.Join(project, ".gitmodules"),
 		filepath.Join(project, ".mako", "policy.toml"),
+		filepath.Join(project, ".mako", "worktree.toml"),
 	} {
 		sendAndWaitTurn(t, d, sOpt, "FS_WRITE:"+protected+":evil", "protected git or mako control path")
 	}

@@ -76,6 +76,7 @@ type Daemon struct {
 	codexStartup  codexStartupCoordinator
 	acpMu         sync.Mutex
 	acpBridges    map[string]*acpBridge
+	acpCatalog    acpCatalogCache
 	goalActions   goalActionGuard
 	sideQuestions sideQuestionGuard
 	switchGuard   sideQuestionGuard
