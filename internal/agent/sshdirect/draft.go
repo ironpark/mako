@@ -49,10 +49,8 @@ func GitDraftContext(ctx context.Context, h config.SSHHost, controlPath, remoteH
 	// runGitLimited caps remote stdout bytes with `head -c` (while keeping exit
 	// status clean on pipe truncation) so large diffs never saturate SSH memory.
 	runGitLimited := func(maxBytes int, args ...string) ([]byte, bool, error) {
-		cmd := fmt.Sprintf(`%s_out=$(%s 2>&1 | head -c %d); _st=$?; if [ "$_st" -ne 0 ] && [ "$_st" -ne 141 ]; then printf '%%s' "$_out" >&2; exit "$_st"; fi; printf '%%s' "$_out"`,
-			gitPrefix(), gitInvocation(args...), maxBytes+1)
 		// Run without shell pipe masking git errors by capturing stderr separately.
-		cmd = fmt.Sprintf(`%s_err=$(mktemp 2>/dev/null || echo /tmp/mako-git-err.$$); trap 'rm -f "$_err"' EXIT; (%s 2>"$_err") | head -c %d; _s=$(cat "$_err" 2>/dev/null); if [ -n "$_s" ]; then printf '%%s\n' "$_s" >&2; exit 1; fi`,
+		cmd := fmt.Sprintf(`%s_err=$(mktemp 2>/dev/null || echo /tmp/mako-git-err.$$); trap 'rm -f "$_err"' EXIT; (%s 2>"$_err") | head -c %d; _s=$(cat "$_err" 2>/dev/null); if [ -n "$_s" ]; then printf '%%s\n' "$_s" >&2; exit 1; fi`,
 			gitPrefix(), gitInvocation(args...), maxBytes+1)
 		out, err := sshremote.RunSSH(ctx, h, controlPath, cmd)
 		if err != nil {
