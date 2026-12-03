@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ironpark/mako/internal/agent/prompttmpl/spec"
 )
 
 const scripted = "---\nargs:\n  - name: depth\n    type: integer\n    default: 2\n  - name: tone\n    options: [kind, blunt]\n    default: kind\n---\n" +
@@ -144,7 +146,7 @@ func TestReturnInAFunctionIsTheFunctions(t *testing.T) {
 		"return `${await f()}`":                    true,
 		"x.return":                                 false,
 	} {
-		if got := needsFunction(code); got != want {
+		if got := spec.NeedsFunction(code); got != want {
 			t.Errorf("needsFunction(%q) = %v, want %v", code, got, want)
 		}
 	}

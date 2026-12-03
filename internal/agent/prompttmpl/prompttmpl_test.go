@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ironpark/mako/internal/agent/prompttmpl/spec"
 )
 
 const review = `---
@@ -185,10 +187,10 @@ func TestFormatReadsBackAsItWas(t *testing.T) {
 	no := "no"
 	for _, tm := range []*Template{
 		parse(t, review),
-		{Name: "plain", Body: "Just {{project}}\n"},
-		{Name: "dashes", Body: "---\nnot front matter\n"},
-		{Name: "tricky", Description: "a: b # c", Agents: []string{"claude:opus"},
-			Args: []Arg{{Name: "x", Type: String, Default: &no}}, Body: "{{x}}\n"},
+		{Template: spec.Template{Name: "plain", Body: "Just {{project}}\n"}},
+		{Template: spec.Template{Name: "dashes", Body: "---\nnot front matter\n"}},
+		{Template: spec.Template{Name: "tricky", Description: "a: b # c", Agents: []string{"claude:opus"},
+			Args: []Arg{{Name: "x", Type: String, Default: &no}}, Body: "{{x}}\n"}},
 	} {
 		got, err := Parse(tm.Name, Format(tm))
 		if err != nil {

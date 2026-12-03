@@ -1,35 +1,12 @@
-package prompttmpl
+package spec
 
 import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
-
-// The prompt is written as Svelte writes markup, its values in double
-// braces, so that the braces of JSON and code in a prompt stay text:
-//
-//	{{file}}                       an argument's value, or a built-in variable's
-//	{{args.depth * 2}}             a JavaScript expression's
-//	{#if expr} … {:else if expr} … {:else} … {/if}
-//	{#each expr as item, i} … {:else} … {/each}
-//	{@const area = box.width * box.height}
-//	{#match subject} {:pattern} … {:else} … {/match}
-//	{#snippet name(params)} … {/snippet}  {@render name(args)}
-//	```js … ```                    a script, its value in its place
-//	```js run … ```                a script that only runs
-//	{#raw} … {/raw}                text kept as it is written
-//
-// Expressions are JavaScript, run on QuickJS in a sandbox (run.go). They
-// read the arguments by name, or as args, and the built-in variables by
-// name, or as vars; a {{name}} of an argument is its value as the call
-// gave it. A line of tags alone goes with them, so blocks over lines of
-// their own leave no blank lines; a { that begins no tag is text.
-//
-// A raw block holds text as it is written, tags, braces and fences and
-// all, for a prompt that shows another its syntax; the raw blocks within
-// it pair up, so that one can show a raw block too.
 
 // Tag kinds.
 const (
@@ -56,6 +33,48 @@ type Tag struct {
 	Start, End  int
 	Arg         string
 	From, To    int
+}
+
+// Script is a fenced block of JavaScript or TypeScript in a prompt: its bytes
+// [Start, End), fences and all, its code, whether it runs only, and whether it
+// is TypeScript.
+type Script struct {
+	Start, End int
+	Code       string
+	Run        bool
+	TS         bool
+}
+
+// scriptFence is a fenced block of JavaScript or TypeScript, on lines of its
+// own: its info string, js, javascript, ts, or typescript, with run for one
+// run only, its code, and its closing fence.
+var scriptFence = regexp.MustCompile("(?m)^[ \t]*```[ \t]*(js|javascript|ts|typescript)([ \t]+run)?[ \t]*\n((?s:.*?))^[ \t]*```[ \t]*(?:\n|$)")
+
+// fences are the fenced blocks of JavaScript or TypeScript in body, in order,
+// raw blocks or not.
+func fences(body string) []Script {
+	var out []Script
+	for _, m := range scriptFence.FindAllStringSubmatchIndex(body, -1) {
+		lang := body[m[2]:m[3]]
+		out = append(out, Script{
+			Start: m[0],
+			End:   m[1],
+			Code:  body[m[6]:m[7]],
+			Run:   m[4] >= 0,
+			TS:    lang == "ts" || lang == "typescript",
+		})
+	}
+	return out
+}
+
+// scriptAt is the script that i, a byte of the prompt, is in.
+func scriptAt(scripts []Script, i int) (Script, bool) {
+	for _, s := range scripts {
+		if i >= s.Start && i < s.End {
+			return s, true
+		}
+	}
+	return Script{}, false
 }
 
 var (
@@ -111,8 +130,6 @@ func scan(body string) ([]Tag, []Placeholder, []Script) {
 		}
 		t.Start, t.End = i, end+1
 		if t.Kind == TagRaw {
-			// What it holds is text, up to the end that pairs with it, or
-			// the prompt's end, which the parser refuses.
 			tags = append(tags, t)
 			from, to := rawEnd(body, t.End)
 			if from < 0 {
@@ -138,17 +155,14 @@ func scan(body string) ([]Tag, []Placeholder, []Script) {
 	for i := range tags {
 		tags[i].From, tags[i].To = tags[i].Start, tags[i].End
 		if k := tags[i].Kind; k == TagArm || k == TagElse || k == TagElseIf {
-			// Its text starts after the spaces that follow it.
 			rest := body[tags[i].End:]
 			tags[i].To = tags[i].End + len(rest) - len(strings.TrimLeft(rest, " \t"))
 		}
 	}
-	standalone(body, tags, holes, scripts)
+	standalone(body, tags)
 	return tags, holes, scripts
 }
 
-// rawEnd is where the {/raw} that ends the raw block whose start ends at
-// from is, [start, end); -1s when none does.
 func rawEnd(body string, from int) (int, int) {
 	depth := 1
 	for _, m := range rawTagRe.FindAllStringSubmatchIndex(body[from:], -1) {
@@ -161,8 +175,6 @@ func rawEnd(body string, from int) (int, int) {
 	return -1, -1
 }
 
-// tagOf reads what a tag holds between its braces, within the blocks
-// open; ok is false for what is no tag, as a { : … } outside a block.
 func tagOf(in string, open []string) (Tag, bool) {
 	inner := ""
 	if len(open) > 0 {
@@ -192,9 +204,7 @@ func tagOf(in string, open []string) (Tag, bool) {
 	return Tag{}, false
 }
 
-// standalone has a line of tags alone, spaces aside, go with them: the
-// first takes the line's start and the last its end.
-func standalone(body string, tags []Tag, holes []Placeholder, scripts []Script) {
+func standalone(body string, tags []Tag) {
 	for i := 0; i < len(tags); {
 		lineStart := strings.LastIndexByte(body[:tags[i].Start], '\n') + 1
 		j, at := i, lineStart
@@ -219,8 +229,6 @@ func standalone(body string, tags []Tag, holes []Placeholder, scripts []Script) 
 	}
 }
 
-// closingBrace is the index of the } that closes the { before from, past
-// braces nested in it and those in quotes, on its line; -1 when none does.
 func closingBrace(s string, from int) int {
 	depth := 1
 	var quote byte
@@ -248,9 +256,6 @@ func closingBrace(s string, from int) int {
 	return -1
 }
 
-// closingDouble is the index of the }} that closes the {{ before from,
-// past braces nested in it and those in quotes, on its line; -1 when none
-// does.
 func closingDouble(s string, from int) int {
 	depth := 0
 	var quote byte
@@ -293,33 +298,50 @@ func Placeholders(body string) []Placeholder { _, holes, _ := scan(body); return
 // those in a raw block.
 func Scripts(body string) []Script { _, _, scripts := scan(body); return scripts }
 
-// node is a piece of a prompt read: text, a {{…}}, a script, a tag of its
+// Node is a piece of a prompt read: text, a {{…}}, a script, a tag of its
 // own or a block with what it holds.
-type node struct {
-	kind string // "text", "hole", "script", or a tag's kind
-	text string // text's; a hole's name or expression; a script's code; a tag's
-	raw  string // a hole as written, braces and all
-	name bool   // a hole holds a name alone
-	run  bool   // a script only runs
-	ts   bool   // a script is TypeScript
-	nl   bool   // a script's block ended a line
+type Node struct {
+	Kind string // "text", "hole", "script", or a tag's kind
+	Text string // text's; a hole's name or expression; a script's code; a tag's
+	Raw  string // a hole as written, braces and all
+	Name bool   // a hole holds a name alone
+	Run  bool   // a script only runs
+	TS   bool   // a script is TypeScript
+	NL   bool   // a script's block ended a line
 	// if's branches, the last's cond "" for else; each's iterable, item
 	// and index, its body and else; match's subject and arms; snippet's
 	// name, params and body.
-	branches     []branch
-	expr, as, at string
-	body, empty  []*node
-	arms         []arm
+	Branches     []Branch
+	Expr, As, At string
+	Body, Empty  []*Node
+	Arms         []Arm
 }
 
-type branch struct {
-	cond string
-	body []*node
+// Branch is one arm of an {#if} block.
+type Branch struct {
+	Cond string
+	Body []*Node
 }
 
-type arm struct {
-	patterns []string
-	body     []*node
+// Arm is one arm of a {#match} block.
+type Arm struct {
+	Patterns []string
+	Body     []*Node
+}
+
+// WalkNodes calls fn for each node in nodes and all nested block nodes.
+func WalkNodes(nodes []*Node, fn func(*Node)) {
+	for _, n := range nodes {
+		fn(n)
+		for _, b := range n.Branches {
+			WalkNodes(b.Body, fn)
+		}
+		for _, a := range n.Arms {
+			WalkNodes(a.Body, fn)
+		}
+		WalkNodes(n.Body, fn)
+		WalkNodes(n.Empty, fn)
+	}
 }
 
 // piece is a tag, a hole or a script, by where it is in the prompt.
@@ -330,8 +352,8 @@ type piece struct {
 	script   *Script
 }
 
-// parseBody reads body into what it holds.
-func parseBody(body string) ([]*node, error) {
+// ParseBody reads body into its AST nodes.
+func ParseBody(body string) ([]*Node, error) {
 	tags, holes, scripts := scan(body)
 	var pieces []piece
 	for i := range tags {
@@ -361,23 +383,21 @@ type parser struct {
 	i, at  int
 }
 
-// run reads up to a tag that ends a run, an else, an arm or an end, which
-// it gives, nil at the prompt's end.
-func (p *parser) run() ([]*node, *Tag, error) {
-	var nodes []*node
+func (p *parser) run() ([]*Node, *Tag, error) {
+	var nodes []*Node
 	for ; p.i < len(p.pieces); p.i++ {
 		pc := p.pieces[p.i]
 		if pc.from > p.at {
-			nodes = append(nodes, &node{kind: "text", text: p.body[p.at:pc.from]})
+			nodes = append(nodes, &Node{Kind: "text", Text: p.body[p.at:pc.from]})
 		}
 		p.at = max(p.at, pc.to)
 		switch {
 		case pc.hole != nil:
-			nodes = append(nodes, &node{kind: "hole", text: pc.hole.Name + pc.hole.Expr, name: pc.hole.Name != "",
-				raw: p.body[pc.hole.Start:pc.hole.End]})
+			nodes = append(nodes, &Node{Kind: "hole", Text: pc.hole.Name + pc.hole.Expr, Name: pc.hole.Name != "",
+				Raw: p.body[pc.hole.Start:pc.hole.End]})
 		case pc.script != nil:
-			nodes = append(nodes, &node{kind: "script", text: pc.script.Code, run: pc.script.Run, ts: pc.script.TS,
-				nl: strings.HasSuffix(p.body[pc.script.Start:pc.script.End], "\n")})
+			nodes = append(nodes, &Node{Kind: "script", Text: pc.script.Code, Run: pc.script.Run, TS: pc.script.TS,
+				NL: strings.HasSuffix(p.body[pc.script.Start:pc.script.End], "\n")})
 		default:
 			t := pc.tag
 			switch t.Kind {
@@ -387,7 +407,7 @@ func (p *parser) run() ([]*node, *Tag, error) {
 				if t.Arg == "" {
 					return nil, nil, fmt.Errorf("%s needs what to %s", tagText(t), t.Kind)
 				}
-				nodes = append(nodes, &node{kind: t.Kind, text: t.Arg})
+				nodes = append(nodes, &Node{Kind: t.Kind, Text: t.Arg})
 			default:
 				p.i++
 				n, err := p.block(t)
@@ -399,15 +419,14 @@ func (p *parser) run() ([]*node, *Tag, error) {
 		}
 	}
 	if p.at < len(p.body) {
-		nodes = append(nodes, &node{kind: "text", text: p.body[p.at:]})
+		nodes = append(nodes, &Node{Kind: "text", Text: p.body[p.at:]})
 		p.at = len(p.body)
 	}
 	return nodes, nil, nil
 }
 
-// block reads the block open opens, up to its end, which it takes.
-func (p *parser) block(open *Tag) (*node, error) {
-	n := &node{kind: open.Kind}
+func (p *parser) block(open *Tag) (*Node, error) {
+	n := &Node{Kind: open.Kind}
 	if open.Kind == TagRaw && open.Arg != "" {
 		return nil, fmt.Errorf("%s: a raw block takes nothing after raw", tagText(open))
 	}
@@ -431,35 +450,35 @@ func (p *parser) block(open *Tag) (*node, error) {
 	}
 	switch open.Kind {
 	case TagIf:
-		n.branches = []branch{{cond: open.Arg, body: body}}
+		n.Branches = []Branch{{Cond: open.Arg, Body: body}}
 		for stop != nil && (stop.Kind == TagElseIf || stop.Kind == TagElse) {
 			cond := stop.Arg
 			if stop.Kind == TagElseIf && cond == "" {
 				return nil, fmt.Errorf("{:else if} in %s needs a condition", tagText(open))
 			}
-			if n.branches[len(n.branches)-1].cond == "" {
+			if n.Branches[len(n.Branches)-1].Cond == "" {
 				return nil, fmt.Errorf("%s after {:else} in %s", tagText(stop), tagText(open))
 			}
 			p.i++
 			if body, stop, err = p.run(); err != nil {
 				return nil, err
 			}
-			n.branches = append(n.branches, branch{cond: cond, body: body})
+			n.Branches = append(n.Branches, Branch{Cond: cond, Body: body})
 		}
 	case TagEach:
 		var err error
-		if n.expr, n.as, n.at, err = eachParts(open.Arg); err != nil {
+		if n.Expr, n.As, n.At, err = eachParts(open.Arg); err != nil {
 			return nil, fmt.Errorf("%s: %w", tagText(open), err)
 		}
-		n.body = body
+		n.Body = body
 		if stop != nil && stop.Kind == TagElse {
 			p.i++
-			if n.empty, stop, err = p.run(); err != nil {
+			if n.Empty, stop, err = p.run(); err != nil {
 				return nil, err
 			}
 		}
 	case TagMatch:
-		n.expr = open.Arg
+		n.Expr = open.Arg
 		if strings.TrimSpace(nodesText(body)) != "" {
 			return nil, fmt.Errorf("%s: text before its first {:pattern}", tagText(open))
 		}
@@ -475,9 +494,9 @@ func (p *parser) block(open *Tag) (*node, error) {
 			if body, stop, err = p.run(); err != nil {
 				return nil, err
 			}
-			n.arms = append(n.arms, arm{patterns: patternOne.FindAllString(pats, -1), body: body})
+			n.Arms = append(n.Arms, Arm{Patterns: patternOne.FindAllString(pats, -1), Body: body})
 		}
-		if len(n.arms) == 0 && stop != nil && stop.Kind == TagEnd {
+		if len(n.Arms) == 0 && stop != nil && stop.Kind == TagEnd {
 			return nil, fmt.Errorf("%s has no arms", tagText(open))
 		}
 	case TagSnippet:
@@ -485,10 +504,9 @@ func (p *parser) block(open *Tag) (*node, error) {
 		if m == nil {
 			return nil, fmt.Errorf("%s: a snippet is name(params)", tagText(open))
 		}
-		n.expr, n.as, n.body = m[1], m[2], body
+		n.Expr, n.As, n.Body = m[1], m[2], body
 	case TagRaw:
-		// It is the text it holds, which the scan left as text.
-		n.kind, n.text = "text", nodesText(body)
+		n.Kind, n.Text = "text", nodesText(body)
 	}
 	if err := end(stop); err != nil {
 		return nil, err
@@ -496,10 +514,8 @@ func (p *parser) block(open *Tag) (*node, error) {
 	return n, nil
 }
 
-// snippetRe is a snippet's name and its parameters.
 var snippetRe = regexp.MustCompile(`^([A-Za-z_$][\w$]*)\s*\((.*)\)\s*$`)
 
-// eachParts reads an each's "list as item, index (key)".
 func eachParts(arg string) (list, item, index string, err error) {
 	at := lastTopLevel(arg, " as ")
 	if at < 0 {
@@ -507,7 +523,7 @@ func eachParts(arg string) (list, item, index string, err error) {
 	}
 	list, rest := strings.TrimSpace(arg[:at]), strings.TrimSpace(arg[at+4:])
 	if k := strings.LastIndexByte(rest, '('); k > 0 && strings.HasSuffix(rest, ")") && topLevel(rest, k) {
-		rest = strings.TrimSpace(rest[:k]) // a key, which a prompt has no use for
+		rest = strings.TrimSpace(rest[:k])
 	}
 	if c := lastTopLevel(rest, ","); c >= 0 {
 		item, index = strings.TrimSpace(rest[:c]), strings.TrimSpace(rest[c+1:])
@@ -520,8 +536,6 @@ func eachParts(arg string) (list, item, index string, err error) {
 	return list, item, index, nil
 }
 
-// lastTopLevel is the index of the last sep in s outside brackets and
-// quotes, -1 for none.
 func lastTopLevel(s, sep string) int {
 	last := -1
 	for i := 0; i+len(sep) <= len(s); i++ {
@@ -532,7 +546,6 @@ func lastTopLevel(s, sep string) int {
 	return last
 }
 
-// topLevel reports whether s's byte i is outside brackets and quotes.
 func topLevel(s string, i int) bool {
 	depth := 0
 	var quote byte
@@ -556,12 +569,11 @@ func topLevel(s string, i int) bool {
 	return depth == 0 && quote == 0
 }
 
-// nodesText is the text of nodes, for a match's body before its first arm.
-func nodesText(nodes []*node) string {
+func nodesText(nodes []*Node) string {
 	var b strings.Builder
 	for _, n := range nodes {
-		if n.kind == "text" {
-			b.WriteString(n.text)
+		if n.Kind == "text" {
+			b.WriteString(n.Text)
 		} else {
 			b.WriteString("x")
 		}
@@ -569,7 +581,6 @@ func nodesText(nodes []*node) string {
 	return b.String()
 }
 
-// tagText is a tag as it is written, for a message.
 func tagText(t *Tag) string {
 	switch t.Kind {
 	case TagEnd:
@@ -586,4 +597,65 @@ func tagText(t *Tag) string {
 		return "{@render " + t.Arg + "}"
 	}
 	return strings.TrimSpace("{#"+t.Block+" "+t.Arg) + "}"
+}
+
+// patternWord is one pattern of a match's arm, and patternList an arm's
+// patterns, joined by |.
+var (
+	patternWord = `"[^"\n]*"|(?:-?\d+(?:\.\d+)?)?\.\.=?(?:-?\d+(?:\.\d+)?)?|[^\s|"]+`
+	patternList = regexp.MustCompile(`^\s*(?:` + patternWord + `)(?:\s*\|\s*(?:` + patternWord + `))*\s*$`)
+	patternOne  = regexp.MustCompile(patternWord)
+	rangeWord   = regexp.MustCompile(`^(-?\d+(?:\.\d+)?)?\.\.(=)?(-?\d+(?:\.\d+)?)?$`)
+)
+
+// Matches reports whether value matches pattern, as the compiled test of
+// it does: what the arms of a match cover is worked out by it.
+func Matches(pattern, value string) bool {
+	switch {
+	case pattern == "_":
+		return true
+	case len(pattern) >= 2 && pattern[0] == '"':
+		return pattern[1:len(pattern)-1] == value
+	}
+	if m := rangeWord.FindStringSubmatch(pattern); m != nil {
+		v, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+		if err != nil {
+			return false
+		}
+		if m[1] != "" {
+			if lo, _ := strconv.ParseFloat(m[1], 64); v < lo {
+				return false
+			}
+		}
+		if m[3] != "" {
+			hi, _ := strconv.ParseFloat(m[3], 64)
+			return v < hi || (m[2] == "=" && v == hi)
+		}
+		return true
+	}
+	return pattern == value
+}
+
+// CheckPattern finds what is wrong with pattern p for arg, nil for any
+// other subject: a range of what is not a number, or a value the
+// argument does not take, or spells another way, which no call matches.
+func CheckPattern(arg *Arg, p string) error {
+	if p == "_" || p == `""` || arg == nil {
+		return nil
+	}
+	if rangeWord.MatchString(p) && p != ".." {
+		if arg.Type != Integer && arg.Type != Number {
+			return fmt.Errorf("%s: a range matches only numbers", p)
+		}
+		return nil
+	}
+	v := strings.Trim(p, `"`)
+	as, err := arg.Convert(v)
+	if err != nil {
+		return err
+	}
+	if as != v {
+		return fmt.Errorf("%s: a call gives it as %s", p, as)
+	}
+	return nil
 }

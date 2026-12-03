@@ -1694,6 +1694,7 @@ var catalogKo = map[string]string{
 	"Predefined choices separated by commas.": "쉼표로 구분해 미리 정해진 선택지 목록을 입력합니다.",
 	"Toggle template preview":                 "템플릿 미리보기 펼치기/접기",
 	"This template calls live session scripts (mako.*), which execute when sent in Chat.": "이 템플릿은 챗에서 전송할 때 실행되는 라이브 세션 스크립트(`mako.*`)를 포함합니다.",
+	"This template runs scripts on the daemon when sent in Chat.":                         "이 템플릿은 챗에서 전송할 때 데몬에서 스크립트를 실행합니다.",
 	"default":           "기본값",
 	"argument":          "인자",
 	"no arguments":      "인자 없음",

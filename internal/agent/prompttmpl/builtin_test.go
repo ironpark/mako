@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ironpark/mako/internal/agent/prompttmpl/spec"
 )
 
 var updateReference = flag.Bool("update", false, "write the built-in //template's language reference into docs/usage.md")
@@ -13,8 +15,8 @@ var updateReference = flag.Bool("update", false, "write the built-in //template'
 // Every built-in template reads, and is listed, marked built in.
 func TestBuiltinsRead(t *testing.T) {
 	got := BuiltinTemplates()
-	if len(got) != len(builtinSources) {
-		t.Fatalf("%d of %d built-in templates read", len(got), len(builtinSources))
+	if len(got) != len(spec.BuiltinNames()) {
+		t.Fatalf("%d of %d built-in templates read", len(got), len(spec.BuiltinNames()))
 	}
 	for _, b := range got {
 		if !b.Builtin || b.Path != "" || BuiltinTemplate(b.Name) != b {

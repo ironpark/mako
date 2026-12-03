@@ -10,7 +10,7 @@ import (
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
-	"github.com/ironpark/mako/internal/agent/prompttmpl"
+	prompttmpl "github.com/ironpark/mako/internal/agent/prompttmpl/spec"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 )
 

@@ -12,7 +12,7 @@ import (
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
-	"github.com/ironpark/mako/internal/agent/prompttmpl"
+	prompttmpl "github.com/ironpark/mako/internal/agent/prompttmpl/spec"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -61,7 +61,7 @@ func readTemplateRequest(a *protocol.Approval) templateRequest {
 		r.err = fmt.Errorf("%q is not a template's name", r.Name)
 		return r
 	}
-	if r.t, r.err = prompttmpl.Parse(r.Name, []byte(r.Content)); r.err != nil {
+	if r.t, r.err = prompttmpl.ParseStatic(r.Name, []byte(r.Content)); r.err != nil {
 		return r
 	}
 	if dir, err := config.TemplatesDir(); err == nil {

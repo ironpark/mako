@@ -643,6 +643,12 @@ func (c *Client) ListMCPExtensionConfigs(ctx context.Context) (*protocol.MCPExte
 	return request[*protocol.MCPExtensionConfigs](ctx, c, protocol.TypeListMCPExtensionConfigs, &protocol.ListMCPExtensionConfigs{})
 }
 
+// RunTemplate executes a prompt template (including sandboxed JS scripts and
+// mako.* host calls) on the local daemon.
+func (c *Client) RunTemplate(ctx context.Context, req *protocol.RunTemplate) (*protocol.TemplateResult, error) {
+	return request[*protocol.TemplateResult](ctx, c, protocol.TypeRunTemplate, req)
+}
+
 // TestSSHHost probes an SSH host from the daemon without leaving a persistent
 // ControlMaster behind.
 func (c *Client) TestSSHHost(ctx context.Context, req *protocol.TestSSHHost) (*protocol.SSHHostTestResult, error) {

@@ -9,7 +9,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
-	"github.com/ironpark/mako/internal/agent/prompttmpl"
+	prompttmpl "github.com/ironpark/mako/internal/agent/prompttmpl/spec"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )

@@ -245,7 +245,7 @@ func TestHostCallRespectsHostWallTimeout(t *testing.T) {
 
 	b := newBudget(context.Background(), 50*time.Millisecond, 90*time.Millisecond)
 	defer b.release()
-	_, err = evalPromptJS(b, tm, comp.program, nil, nil, host)
+	_, err = evalPromptJS(b, tm, comp.Program, nil, nil, host)
 	if !sawDeadline {
 		t.Fatal("host.Ask ctx did not carry a deadline")
 	}
@@ -280,7 +280,7 @@ func TestHostCallRespectsParentCancelAndPauseGuard(t *testing.T) {
 		<-started
 		cancel()
 	}()
-	if _, err := evalPromptJS(b, tm, comp.program, nil, nil, host); err == nil {
+	if _, err := evalPromptJS(b, tm, comp.Program, nil, nil, host); err == nil {
 		t.Fatal("expected error when parent ctx is canceled")
 	}
 

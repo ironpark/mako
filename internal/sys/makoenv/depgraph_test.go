@@ -116,6 +116,13 @@ func TestDependencyBoundaries(t *testing.T) {
 			},
 		},
 		{
+			target: "github.com/ironpark/mako/internal/agent/prompttmpl/spec",
+			forbidden: []string{
+				"github.com/ironpark/qngg",
+				"github.com/ironpark/wasmtime-pure-go",
+			},
+		},
+		{
 			target: "github.com/ironpark/mako/cmd/mako-gui",
 			forbidden: []string{
 				"gosuda.org/ivnp",
@@ -124,6 +131,8 @@ func TestDependencyBoundaries(t *testing.T) {
 				"github.com/pion/webrtc/v4",
 				"modernc.org/sqlite",
 				"github.com/go-git/go-git/v5",
+				"github.com/ironpark/qngg",
+				"github.com/ironpark/mako/internal/agent/prompttmpl",
 				"github.com/ironpark/mako/internal/dev/gitops",
 				"github.com/ironpark/mako/internal/dev/mcp/resolver",
 				"github.com/ironpark/mako/internal/dev/zedhost",

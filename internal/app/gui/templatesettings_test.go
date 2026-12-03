@@ -9,7 +9,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
-	"github.com/ironpark/mako/internal/agent/prompttmpl"
+	prompttmpl "github.com/ironpark/mako/internal/agent/prompttmpl/spec"
 	"github.com/ironpark/mako/internal/wire/config"
 )
 
@@ -46,7 +46,7 @@ func TestTemplateSettingsSaveRenameAndDelete(t *testing.T) {
 	if e := ggui.Peek(pg.drafts)[0].Err; e != "" {
 		t.Fatalf("save: %s", e)
 	}
-	got, broken := prompttmpl.LoadDir(dir)
+	got, broken := prompttmpl.LoadDirStatic(dir)
 	if len(got) != 1 || len(broken) != 0 {
 		t.Fatalf("read back %v, %v", got, broken)
 	}
@@ -79,7 +79,7 @@ func TestTemplateSettingsSaveRenameAndDelete(t *testing.T) {
 	}
 
 	pg.remove(m, id)
-	if got, _ := prompttmpl.LoadDir(dir); len(got) != 0 || len(ggui.Peek(pg.drafts)) != 0 {
+	if got, _ := prompttmpl.LoadDirStatic(dir); len(got) != 0 || len(ggui.Peek(pg.drafts)) != 0 {
 		t.Fatal("a deleted template stayed")
 	}
 }

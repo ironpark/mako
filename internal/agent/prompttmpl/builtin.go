@@ -1,39 +1,24 @@
 package prompttmpl
 
 import (
-	"embed"
 	"errors"
 	"io/fs"
 	"slices"
 	"strings"
 	"sync"
-)
 
-// Built-in templates come with mako, in the binary: listed with the
-// user's own, and called as theirs are. A file of the user's of the same
-// name stands in for one, so a built-in is changed by copying it, and
-// comes back once the copy is deleted; it is never deleted itself.
+	"github.com/ironpark/mako/internal/agent/prompttmpl/spec"
+)
 
 // MakerName is the built-in template that has the agent write a template
 // from a description and save it through the mako MCP server's
 // save_template: //template.
-const MakerName = "template"
+const MakerName = spec.MakerName
 
 // PluginMakerName is the built-in template that has the agent build a Mako
 // plugin from a description into the node's plugins directory: //plugin.
-const PluginMakerName = "plugin"
+const PluginMakerName = spec.PluginMakerName
 
-//go:embed builtin
-var builtinFiles embed.FS
-
-// builtinSources are the built-in templates' files, by name.
-var builtinSources = map[string]string{
-	MakerName:       "builtin/maker.md",
-	PluginMakerName: "builtin/plugin.md",
-}
-
-// builtins are the built-in templates read, by name in order. One that
-// does not read is left out, which the tests catch.
 var builtins = sync.OnceValue(func() []*Template {
 	return loadBuiltins(Parse)
 })
@@ -44,9 +29,9 @@ var builtinsMetadata = sync.OnceValue(func() []*Template {
 
 func loadBuiltins(parse func(string, []byte) (*Template, error)) []*Template {
 	var out []*Template
-	for name, path := range builtinSources {
-		data, err := builtinFiles.ReadFile(path)
-		if err != nil {
+	for _, name := range spec.BuiltinNames() {
+		data := spec.BuiltinSource(name)
+		if data == nil {
 			continue
 		}
 		t, err := parse(name, data)
@@ -75,27 +60,10 @@ func BuiltinTemplate(name string) *Template {
 
 // BuiltinSource is the file of the built-in template called name, as it
 // is written; nil for none.
-func BuiltinSource(name string) []byte {
-	path, ok := builtinSources[name]
-	if !ok {
-		return nil
-	}
-	data, _ := builtinFiles.ReadFile(path)
-	return data
-}
+func BuiltinSource(name string) []byte { return spec.BuiltinSource(name) }
 
-// Reference is the template language's reference, in Markdown: what the
-// built-in //template tells the agent of it, in its raw block, and what
-// docs/usage.md and Settings ▸ Templates show, word for word.
-func Reference() string {
-	src := string(BuiltinSource(MakerName))
-	start := strings.Index(src, "\n{#raw}\n")
-	end := strings.LastIndex(src, "{/raw}\n")
-	if start < 0 || end < start {
-		return ""
-	}
-	return src[start+len("\n{#raw}\n") : end]
-}
+// Reference is the template language's reference, in Markdown.
+func Reference() string { return spec.Reference() }
 
 // Find reads the template called name: the user's, from dir, or the
 // built-in of the name when dir has none.

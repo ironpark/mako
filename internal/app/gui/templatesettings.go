@@ -2,7 +2,6 @@ package gui
 
 import (
 	"cmp"
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -17,7 +16,7 @@ import (
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
-	"github.com/ironpark/mako/internal/agent/prompttmpl"
+	prompttmpl "github.com/ironpark/mako/internal/agent/prompttmpl/spec"
 	"github.com/ironpark/mako/internal/app/gui/mdview"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -148,7 +147,7 @@ func (pg *templatePage) reload() {
 	if err != nil {
 		return
 	}
-	got, broken := prompttmpl.LoadDir(dir)
+	got, broken := prompttmpl.LoadDirStatic(dir)
 	drafts := make([]templateDraft, len(got))
 	for i, t := range got {
 		drafts[i] = pg.draftOf(t)
@@ -308,7 +307,7 @@ func (pg *templatePage) save(id int) {
 		return
 	}
 	data := prompttmpl.Format(t)
-	if _, err := prompttmpl.Parse(t.Name, data); err != nil {
+	if _, err := prompttmpl.ParseStatic(t.Name, data); err != nil {
 		fail(err)
 		return
 	}
@@ -781,13 +780,17 @@ func templatePreviewCard(pg *templatePage, id int, open *ggui.StateValue[bool], 
 			cur := pg.draft(id)
 			t := cur.template()
 			data := prompttmpl.Format(t)
-			parsed, err := prompttmpl.Parse(cmp.Or(t.Name, "preview"), data)
+			parsed, err := prompttmpl.ParseStatic(cmp.Or(t.Name, "preview"), data)
 			if err != nil {
 				return widget.Box(widget.Text(err.Error()).Size(12).Color(uitheme.Destructive)).
 					Pad(10, 12).Radius(7).Fill(skin.Surface0).Border(1, skin.Border)
 			}
 			if strings.Contains(cur.Body, "mako.") {
 				return widget.Box(muted(widget.Text(T("This template calls live session scripts (mako.*), which execute when sent in Chat.")).Size(12))).
+					Pad(10, 12).Radius(7).Fill(skin.Surface0).Border(1, skin.Border)
+			}
+			if parsed.HasScripts() {
+				return widget.Box(muted(widget.Text(T("This template runs scripts on the daemon when sent in Chat.")).Size(12))).
 					Pad(10, 12).Radius(7).Fill(skin.Surface0).Border(1, skin.Border)
 			}
 			vals := map[string]string{}
@@ -810,9 +813,7 @@ func templatePreviewCard(pg *templatePage, id int, open *ggui.StateValue[bool], 
 				"project": "/path/to/project", "branch": "main", "repo": "mako",
 				"date": time.Now().Format(time.DateOnly),
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-			defer cancel()
-			out, err := parsed.Fill(ctx, vals, builtins)
+			out, err := parsed.FillPlain(vals, builtins)
 			if err != nil {
 				return widget.Box(widget.Text(err.Error()).Size(12).Color(uitheme.Destructive)).
 					Pad(10, 12).Radius(7).Fill(skin.Surface0).Border(1, skin.Border)

@@ -12,7 +12,7 @@ import (
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
-	"github.com/ironpark/mako/internal/agent/prompttmpl"
+	prompttmpl "github.com/ironpark/mako/internal/agent/prompttmpl/spec"
 	"github.com/ironpark/mako/internal/app/daemon"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -198,90 +198,6 @@ Deploy to {{env}} (dry={{dry_run}}).
 	}
 }
 
-func TestTemplateHostAgentsCatalogSnapshot(t *testing.T) {
-	t.Setenv("MAKO_HOME", t.TempDir())
-	m := newModel(config.Default(), "")
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "n1", Agent: "claude", Project: "/tmp/p"}})
-	m.Nodes.Set([]*protocol.Node{{
-		Id: "n1",
-		Agents: []*protocol.AgentInfo{{
-			Name: "claude",
-			Yolo: true,
-			ProfileDetails: []*protocol.AgentProfileInfo{{
-				Name:        "reviewer",
-				Description: "Reviews PRs",
-				Model:       "claude-opus-4-6",
-				Effort:      "high",
-				Yolo:        true,
-				Spawnable:   true,
-			}},
-		}},
-	}})
-	m.AgentCatalogs.Set(map[string][]*protocol.AgentModel{
-		"claude": {{Id: "claude-opus-4-6", Name: "Opus", Efforts: []string{"medium", "high"}}},
-	})
-
-	host := m.templateHost("s")
-	cat, err := host.Agents(t.Context(), "", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cat.NodeID != "n1" || len(cat.Agents) != 1 || !cat.Agents[0].Yolo || len(cat.Agents[0].Profiles) != 1 || !cat.Agents[0].Profiles[0].Spawnable || len(cat.Agents[0].Models) != 1 {
-		t.Fatalf("unexpected catalog = %+v", cat)
-	}
-}
-
-func TestTemplateHostRejectsDisallowedProfile(t *testing.T) {
-	t.Setenv("MAKO_HOME", t.TempDir())
-	off := false
-	on := true
-	m := newModel(config.Default(), "")
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "n1", Agent: "claude", Project: "/tmp/p"}})
-	m.Nodes.Set([]*protocol.Node{{
-		Id: "n1",
-		Agents: []*protocol.AgentInfo{{
-			Name:          "claude",
-			AllowAgent:    &off,
-			AllowTemplate: &off,
-			ProfileDetails: []*protocol.AgentProfileInfo{{
-				Name:          "manual-only",
-				AllowAgent:    &off,
-				AllowTemplate: &off,
-				Spawnable:     false,
-			}, {
-				Name:          "auto",
-				AllowAgent:    &on,
-				AllowTemplate: &on,
-				Spawnable:     true,
-			}},
-		}},
-	}})
-
-	host := m.templateHost("s")
-	cat, err := host.Agents(t.Context(), "", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(cat.Agents) != 1 || len(cat.Agents[0].Profiles) != 2 || cat.Agents[0].AllowAgent || cat.Agents[0].AllowTemplate {
-		t.Fatalf("unexpected catalog: %+v", cat)
-	}
-	if cat.Agents[0].Profiles[0].AllowAgent || cat.Agents[0].Profiles[0].AllowTemplate {
-		t.Fatalf("manual-only flags should be false: %+v", cat.Agents[0].Profiles[0])
-	}
-	if _, err := host.Spawn(t.Context(), prompttmpl.SpawnRequest{Agent: "claude", Prompt: "run"}); err == nil || !strings.Contains(err.Error(), "not enabled for prompt templates") {
-		t.Fatalf("Spawn allowed disallowed bare agent default: %v", err)
-	}
-	if _, err := host.Ask(t.Context(), prompttmpl.AskRequest{Agent: "claude", Prompt: "hi"}); err == nil || !strings.Contains(err.Error(), "not enabled for prompt templates") {
-		t.Fatalf("Ask allowed disallowed bare agent default: %v", err)
-	}
-	if _, err := host.Spawn(t.Context(), prompttmpl.SpawnRequest{Agent: "claude", Profile: "manual-only", Prompt: "run"}); err == nil || !strings.Contains(err.Error(), "not enabled for prompt templates") {
-		t.Fatalf("Spawn allowed disallowed profile: %v", err)
-	}
-	if _, err := host.Ask(t.Context(), prompttmpl.AskRequest{Agent: "claude", Profile: "manual-only", Prompt: "hi"}); err == nil || !strings.Contains(err.Error(), "not enabled for prompt templates") {
-		t.Fatalf("Ask allowed disallowed profile: %v", err)
-	}
-}
-
 func TestReadTemplatesUsesMetadataAndStampCache(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	dir, err := config.TemplatesDir()
@@ -292,13 +208,36 @@ func TestReadTemplatesUsesMetadataAndStampCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Broken JS in body must not prevent metadata listing (no Wasm startup on refresh),
-	// and only surfaces when Enter runs the template.
+	// and only surfaces when Enter runs the template on the daemon.
 	brokenJS := "---\ndescription: Broken JS\n---\n```js\nconst = ;\n```\n"
 	if err := os.WriteFile(filepath.Join(dir, "brokenjs.md"), []byte(brokenJS), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	m := newModel(config.Default(), "")
+	cfg := config.Default()
+	cfg.P2P.Disabled = true
+	cfg.Discovery = config.Discovery{}
+	d := daemon.New(cfg, slog.New(slog.DiscardHandler))
+	dctx, dcancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- d.Run(dctx) }()
+	t.Cleanup(func() {
+		dcancel()
+		<-done
+	})
+	select {
+	case <-d.Ready():
+	case err := <-done:
+		t.Fatalf("daemon exited before ready: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("daemon did not become ready")
+	}
+
+	m := newModel(cfg, d.Socket())
+	m.link.setEmbedded(d.Socket())
+	m.link.setLinked(true)
+	t.Cleanup(func() { m.link.hangUp() })
+
 	link := newFakeLink()
 	conn, err := newTermConn("s", link, 80, 24, func() {})
 	if err != nil {
@@ -311,6 +250,7 @@ func TestReadTemplatesUsesMetadataAndStampCache(t *testing.T) {
 	state := m.chatState("s")
 	p := ggui.ProbeBuilder(func() ggui.Widget { return composer(m, "s", state) }, ggui.Sz(600, 400))
 	defer p.Close()
+	m.post = p.Post
 	p.Frame()
 
 	field, ok := p.Semantics().Find(ggui.RoleTextField, T("Message"))
@@ -319,18 +259,16 @@ func TestReadTemplatesUsesMetadataAndStampCache(t *testing.T) {
 	}
 	p.Click(field.Rect.Origin.Add(ggui.Pt(10, field.Rect.Size.H/2)))
 	p.Text("//")
-	p.Frame()
-
-	var names []string
-	ggui.Untrack(func() int {
-		for _, it := range m.menuItems("s", state) {
-			names = append(names, it.name)
-		}
-		return 0
+	probeUntil(t, p, "brokenjs listed in metadata autocomplete", func() bool {
+		return ggui.Untrack(func() bool {
+			for _, it := range m.menuItems("s", state) {
+				if it.name == "//brokenjs" {
+					return true
+				}
+			}
+			return false
+		})
 	})
-	if !strings.Contains(strings.Join(names, ","), "//brokenjs") {
-		t.Fatalf("brokenjs not listed in metadata autocomplete: %v", names)
-	}
 	loadsBefore := state.templates.loads
 	if loadsBefore == 0 {
 		t.Fatal("expected initial LoadAllMetadata load")
@@ -338,6 +276,7 @@ func TestReadTemplatesUsesMetadataAndStampCache(t *testing.T) {
 
 	// Expire stale timer without changing dir: stamp check must skip LoadAllMetadata.
 	state.templates.read = time.Now().Add(-templatesStale - time.Second)
+	m.post = nil
 	m.readTemplates(state, false)
 	if state.templates.loads != loadsBefore {
 		t.Fatalf("unchanged dir reloaded metadata: %d -> %d", loadsBefore, state.templates.loads)
@@ -353,14 +292,14 @@ func TestReadTemplatesUsesMetadataAndStampCache(t *testing.T) {
 		t.Fatalf("changed dir did not reload metadata: %d -> %d", loadsBefore, state.templates.loads)
 	}
 
-	// Submitting //brokenjs still evaluates JS and surfaces the syntax error.
+	// Submitting //brokenjs evaluates JS on the daemon and surfaces the syntax error.
+	m.post = p.Post
 	m.setComposerDraft("s", "//brokenjs")
 	p.Frame()
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
-	p.Frame()
-	if f := ggui.Peek(state.templates.failed); f.why == "" {
-		t.Fatal("expected JS syntax error on Enter for //brokenjs")
-	}
+	probeUntil(t, p, "JS syntax error on Enter for //brokenjs", func() bool {
+		return ggui.Peek(state.templates.failed).why != ""
+	})
 }
 
 func TestReadTemplatesAsyncPostAndInvalidation(t *testing.T) {
@@ -543,26 +482,28 @@ func TestTemplateHostDoesNotCloseSharedDaemonClient(t *testing.T) {
 
 	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: home}})
 	m.Nodes.Set([]*protocol.Node{d.Self()})
-	// Empty AgentCatalogs forces guiTemplateHost.Agents to call ListAgentModels
-	// through m.link.client for every offered agent.
-	m.AgentCatalogs.Set(nil)
 
-	host := m.templateHost("s")
-	if _, err := host.Agents(ctx, "", false); err != nil {
-		t.Fatalf("host.Agents: %v", err)
+	res, err := shared.RunTemplate(ctx, &protocol.RunTemplate{
+		Name:      "agents",
+		Source:    []byte("```js\nconst cat = await mako.agents();\nreturn cat.nodeId;\n```\n"),
+		SessionId: "s",
+		NodeId:    cfg.NodeID,
+	})
+	if err != nil {
+		t.Fatalf("RunTemplate agents: %v", err)
 	}
-	// Decide may return an error when no decision key is configured, but must
-	// still leave the shared daemon client open.
-	_, _ = host.Decide(ctx, []byte(`{}`))
+	if res.GetOutput() != cfg.NodeID {
+		t.Fatalf("RunTemplate output = %q, want %q", res.GetOutput(), cfg.NodeID)
+	}
 
 	after, err := m.link.client(ctx)
 	if err != nil {
-		t.Fatalf("link.client after template host calls: %v", err)
+		t.Fatalf("link.client after RunTemplate: %v", err)
 	}
 	if after != shared {
-		t.Fatal("template host replaced the shared daemon client")
+		t.Fatal("RunTemplate replaced the shared daemon client")
 	}
 	if _, err := shared.Nodes(ctx); err != nil {
-		t.Fatalf("shared daemon client was closed by template host: %v", err)
+		t.Fatalf("shared daemon client was closed by RunTemplate: %v", err)
 	}
 }

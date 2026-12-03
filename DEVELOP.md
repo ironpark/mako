@@ -94,7 +94,8 @@ take it out before you commit.
     internal/agent/transcript    agent conversation log readers and handoff slicing
     internal/agent/usage         account quota and rate-limit snapshots across agents
     internal/agent/routines      scheduled and event-driven agent routines
-    internal/agent/prompttmpl    //name prompt template compiler and runner
+    internal/agent/prompttmpl    //name prompt template QuickJS runtime and host runner
+    internal/agent/prompttmpl/spec pure-Go prompt template parser, static validator, completion and plain filler
     internal/agent/skills        embedded built-in skills synced to agent directories
     internal/agent/lifecycle     session lifecycle hooks (hooks.json and .mako/hooks.toml)
     internal/dev/gitops          git status, diffs, history and operations

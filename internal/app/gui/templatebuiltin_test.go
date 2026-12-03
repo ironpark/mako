@@ -8,7 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
-	"github.com/ironpark/mako/internal/agent/prompttmpl"
+	prompttmpl "github.com/ironpark/mako/internal/agent/prompttmpl/spec"
 	"github.com/ironpark/mako/internal/wire/config"
 )
 
@@ -47,7 +47,7 @@ func TestTemplateSettingsBuiltins(t *testing.T) {
 	if e := pg.draft(id).Err; e != "" {
 		t.Fatalf("save: %s", e)
 	}
-	saved, err := prompttmpl.Load(dir, prompttmpl.MakerName)
+	saved, err := prompttmpl.LoadStatic(dir, prompttmpl.MakerName)
 	if err != nil || saved.Builtin || !saved.Args[0].Rest || saved.Body != prompttmpl.BuiltinTemplate(prompttmpl.MakerName).Body {
 		t.Fatalf("saved %+v, %v", saved, err)
 	}

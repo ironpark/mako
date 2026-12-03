@@ -6,7 +6,6 @@ import (
 	"errors"
 	"image/color"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,12 +18,9 @@ import (
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
-	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
-	"github.com/ironpark/mako/internal/agent/prompttmpl"
-	"github.com/ironpark/mako/internal/agent/registry"
+	prompttmpl "github.com/ironpark/mako/internal/agent/prompttmpl/spec"
 	"github.com/ironpark/mako/internal/app/gui/skin"
-	"github.com/ironpark/mako/internal/dev/mcp"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -487,7 +483,7 @@ func (m *model) expandDraft(id string, state *chatState, draft string, send func
 		send(draft)
 		return
 	}
-	t, err := prompttmpl.Find(dir, call.Name)
+	t, err := prompttmpl.FindStatic(dir, call.Name)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		send(draft)
@@ -515,20 +511,58 @@ func (m *model) expandDraft(id string, state *chatState, draft string, send func
 		send(out)
 	}
 	if !t.HasScripts() {
-		done(t.Expand(context.Background(), call.Args, builtins))
+		done(t.ExpandPlain(call.Args, builtins))
+		return
+	}
+	if _, err := t.Bind(call.Args); err != nil {
+		fail(templateError(err))
 		return
 	}
 	if ggui.Peek(state.templates.running) {
 		return // Enter again while its scripts run
 	}
+	var source []byte
+	if t.Path != "" {
+		source, _ = os.ReadFile(t.Path)
+	} else if t.Builtin {
+		source = prompttmpl.BuiltinSource(t.Name)
+	}
+	conn := ggui.Peek(m.Conn)
+	req := &protocol.RunTemplate{
+		Name:      t.Name,
+		Source:    source,
+		Args:      call.Args,
+		Builtins:  builtins,
+		SessionId: id,
+		NodeId:    cmp.Or(s.GetNodeId(), conn.Self.GetId()),
+	}
 	state.templates.running.Set(true)
-	host := m.templateHost(id)
 	post := m.post
 	go func() {
-		out, err := t.ExpandWith(context.Background(), call.Args, builtins, host)
+		var (
+			res *protocol.TemplateResult
+			err error
+		)
+		if m.link == nil {
+			err = errors.New("daemon link is unavailable")
+		} else {
+			c, cerr := m.link.client(context.Background())
+			if cerr != nil {
+				err = cerr
+			} else {
+				res, err = c.RunTemplate(context.Background(), req)
+			}
+		}
 		finish := func() {
 			state.templates.running.Set(false)
-			done(out, err)
+			for _, info := range res.GetSpawned() {
+				m.noteRepoHooks(info)
+				m.noteOpenedSession(info)
+				if _, known := m.session(info.GetId()); !known {
+					m.Sessions.Set(append(slices.Clone(ggui.Peek(m.Sessions)), info))
+				}
+			}
+			done(res.GetOutput(), err)
 		}
 		if post != nil {
 			post(finish)
@@ -536,369 +570,6 @@ func (m *model) expandDraft(id string, state *chatState, draft string, send func
 			finish()
 		}
 	}()
-}
-
-// templateHost snapshots the current session/node state on the UI goroutine and
-// exposes Agents/Spawn/Ask/Decide to background prompt template scripts.
-func (m *model) templateHost(sessionID string) prompttmpl.Host {
-	s, _ := m.session(sessionID)
-	conn := ggui.Peek(m.Conn)
-	nodeID := cmp.Or(s.GetNodeId(), conn.Self.GetId())
-	var ctxServers map[string]mcp.Server
-	if m.ext != nil && m.ext.MCPServers != nil {
-		ctxServers = maps.Clone(ggui.Peek(m.ext.MCPServers))
-	}
-	return &guiTemplateHost{
-		m:          m,
-		sessionID:  sessionID,
-		nodeID:     nodeID,
-		remoteNode: m.remoteID(nodeID),
-		defAgent:   s.GetAgent(),
-		defProfile: s.GetProfile(),
-		defProject: cmp.Or(s.GetProject(), m.launchProject(nodeID)),
-		nodes:      slices.Clone(ggui.Peek(m.Nodes)),
-		cfgAgents:  maps.Clone(m.cfg.Agents),
-		ctxServers: ctxServers,
-		catalogs:   maps.Clone(ggui.Peek(m.AgentCatalogs)),
-		isolate:    ggui.Peek(m.IsolateHome),
-	}
-}
-
-type guiTemplateHost struct {
-	m          *model
-	sessionID  string
-	nodeID     string
-	remoteNode string
-	defAgent   string
-	defProfile string
-	defProject string
-	nodes      []*protocol.Node
-	cfgAgents  map[string]agentspec.Agent
-	ctxServers map[string]mcp.Server
-	catalogs   map[string][]*protocol.AgentModel
-	isolate    bool
-}
-
-func (h *guiTemplateHost) localAgentInfos() []*protocol.AgentInfo {
-	nodeMCPEnabled := true
-	if srv, ok := h.ctxServers["mako"]; ok {
-		nodeMCPEnabled = srv.On()
-	}
-	agentMCPEnabled := func(picks *[]string) bool {
-		if picks != nil {
-			return slices.Contains(*picks, "mako")
-		}
-		return nodeMCPEnabled
-	}
-	names := agentspec.Offered(h.cfgAgents)
-	infos := make([]*protocol.AgentInfo, 0, len(names))
-	for _, name := range names {
-		a, _ := agentspec.Lookup(name, h.cfgAgents)
-		allowAgent := a.AgentAllowed()
-		allowTemplate := a.TemplateAllowed()
-		info := &protocol.AgentInfo{
-			Name:          name,
-			Profiles:      a.ProfileNames(),
-			Yolo:          a.EffectiveYolo(name),
-			AllowAgent:    &allowAgent,
-			AllowTemplate: &allowTemplate,
-		}
-		var hasServers, hasPrompter bool
-		if a.IsACP() {
-			hasServers, hasPrompter = true, true
-		} else if e, ok := registry.Lookup(name); ok {
-			_, hasServers = e.Driver.(agent.Servers)
-			_, hasPrompter = e.Driver.(agent.Prompter)
-		}
-		if !hasServers && len(a.Command) > 0 {
-			if drv, ok := registry.ByProgram(a.Command[0]); ok {
-				_, hasServers = drv.Driver.(agent.Servers)
-				_, hasPrompter = drv.Driver.(agent.Prompter)
-			}
-		}
-		info.Spawnable = len(a.Command) > 0 && hasServers && hasPrompter && agentMCPEnabled(nil) && allowAgent
-		for _, p := range a.Profiles {
-			y := p.EffectiveYolo(name, a)
-			allowAgent := p.AgentAllowed()
-			allowTemplate := p.TemplateAllowed()
-			info.ProfileDetails = append(info.ProfileDetails, &protocol.AgentProfileInfo{
-				Name:          p.Name,
-				Description:   p.Description,
-				Model:         cmp.Or(p.Model, a.Model),
-				Effort:        cmp.Or(p.Effort, a.Effort),
-				Yolo:          y,
-				Spawnable:     hasServers && hasPrompter && agentMCPEnabled(p.ContextServers) && allowAgent,
-				AllowAgent:    &allowAgent,
-				AllowTemplate: &allowTemplate,
-			})
-		}
-		infos = append(infos, info)
-	}
-	return infos
-}
-
-func (h *guiTemplateHost) Agents(ctx context.Context, agentName string, refresh bool) (prompttmpl.AgentCatalog, error) {
-	var node *protocol.Node
-	for _, n := range h.nodes {
-		if n.GetId() == h.nodeID {
-			node = n
-			break
-		}
-	}
-	var infos []*protocol.AgentInfo
-	switch {
-	case h.remoteNode == "" && len(h.cfgAgents) > 0:
-		infos = h.localAgentInfos()
-	case node != nil && len(node.GetAgents()) > 0:
-		infos = node.GetAgents()
-	default:
-		infos = h.localAgentInfos()
-	}
-
-	out := prompttmpl.AgentCatalog{NodeID: h.nodeID}
-	for _, ai := range infos {
-		name := ai.GetName()
-		if agentName != "" && name != agentName {
-			continue
-		}
-		ae := prompttmpl.AgentEntry{
-			Name:          name,
-			Yolo:          ai.GetYolo(),
-			AllowAgent:    ai.AllowAgent == nil || ai.GetAllowAgent(),
-			AllowTemplate: ai.AllowTemplate == nil || ai.GetAllowTemplate(),
-		}
-		if a, ok := agentspec.Lookup(name, h.cfgAgents); ok {
-			if len(a.Command) > 0 {
-				ae.Command = a.Command[0]
-			}
-			if a.IsACP() {
-				ae.SupportsYolo = true
-				ae.SupportsModel = true
-				ae.SupportsEffort = true
-				ae.SupportsOneShot = true
-				ae.SupportsSpawn = true
-			}
-		}
-		if _, ok := registry.As[agent.YoloFlag](name); ok {
-			ae.SupportsYolo = true
-		}
-		if mf, ok := registry.As[agent.ModelFlag](name); ok && mf.ModelArgs("x") != nil {
-			ae.SupportsModel = true
-		}
-		if ef, ok := registry.As[agent.EffortFlag](name); ok && ef.EffortArgs("high") != nil {
-			ae.SupportsEffort = true
-		}
-		if _, ok := registry.As[agent.OneShot](name); ok {
-			ae.SupportsOneShot = true
-		}
-		if _, ok := registry.As[agent.Prompter](name); ok {
-			ae.SupportsSpawn = true
-		}
-
-		if details := ai.GetProfileDetails(); len(details) > 0 {
-			for _, p := range details {
-				allowAgent := p.AllowAgent == nil || p.GetAllowAgent()
-				allowTemplate := p.AllowTemplate == nil || p.GetAllowTemplate()
-				ae.Profiles = append(ae.Profiles, prompttmpl.ProfileEntry{
-					Name:          p.GetName(),
-					Description:   p.GetDescription(),
-					Model:         p.GetModel(),
-					Effort:        p.GetEffort(),
-					Yolo:          p.GetYolo(),
-					Spawnable:     p.GetSpawnable(),
-					AllowAgent:    allowAgent,
-					AllowTemplate: allowTemplate,
-				})
-			}
-		} else {
-			for _, pName := range ai.GetProfiles() {
-				ae.Profiles = append(ae.Profiles, prompttmpl.ProfileEntry{Name: pName, AllowAgent: true, AllowTemplate: true})
-			}
-		}
-
-		var models []*protocol.AgentModel
-		if !refresh && len(h.catalogs[name]) > 0 {
-			models = h.catalogs[name]
-		} else if agentName == name || refresh || len(h.catalogs[name]) == 0 {
-			if h.m != nil && h.m.link != nil && h.m.link.isLinked() {
-				if c, err := h.m.link.client(ctx); err == nil {
-					if res, err := c.ListAgentModels(ctx, &protocol.ListAgentModels{NodeId: h.remoteNode, Agent: name, Refresh: refresh}); err == nil {
-						models = res.GetModels()
-					}
-				}
-			}
-			if len(models) == 0 {
-				if local, err := localAgentCatalog(ctx, name, h.isolate, h.cfgAgents, refresh); err == nil {
-					models = local
-				}
-			}
-		}
-		for _, m := range models {
-			ae.Models = append(ae.Models, prompttmpl.ModelEntry{
-				ID:      m.GetId(),
-				Name:    m.GetName(),
-				Efforts: slices.Clone(m.GetEfforts()),
-			})
-		}
-		out.Agents = append(out.Agents, ae)
-	}
-	return out, nil
-}
-
-func (h *guiTemplateHost) checkTemplateProfileAllowed(agentName, profile string) error {
-	var infos []*protocol.AgentInfo
-	if h.remoteNode == "" && len(h.cfgAgents) > 0 {
-		infos = h.localAgentInfos()
-	} else {
-		for _, n := range h.nodes {
-			if n.GetId() == h.nodeID {
-				infos = n.GetAgents()
-				break
-			}
-		}
-	}
-	for _, ai := range infos {
-		if ai.GetName() != agentName {
-			continue
-		}
-		if profile == "" {
-			if ai.AllowTemplate != nil && !ai.GetAllowTemplate() {
-				return errors.New("agent " + agentName + " default configuration is not enabled for prompt templates")
-			}
-			return nil
-		}
-		for _, p := range ai.GetProfileDetails() {
-			if p.GetName() == profile && p.AllowTemplate != nil && !p.GetAllowTemplate() {
-				return errors.New("profile " + agentspec.Target(agentName, profile) + " is not enabled for prompt templates")
-			}
-		}
-	}
-	return nil
-}
-
-func (h *guiTemplateHost) Spawn(ctx context.Context, req prompttmpl.SpawnRequest) (prompttmpl.SpawnResult, error) {
-	if h.m == nil || h.m.link == nil {
-		return prompttmpl.SpawnResult{}, errors.New("daemon link is unavailable")
-	}
-	agentName, profile := prompttmpl.SplitTarget(req.Target, req.Agent, req.Profile)
-	if agentName == "" {
-		agentName = h.defAgent
-		if profile == "" {
-			profile = h.defProfile
-		}
-	}
-	if agentName == "" {
-		return prompttmpl.SpawnResult{}, errors.New("spawn requires an agent")
-	}
-	if err := h.checkTemplateProfileAllowed(agentName, profile); err != nil {
-		return prompttmpl.SpawnResult{}, err
-	}
-	project := cmp.Or(strings.TrimSpace(req.Project), h.defProject)
-	c, err := h.m.link.client(ctx)
-	if err != nil {
-		return prompttmpl.SpawnResult{}, err
-	}
-
-	info, err := c.Open(ctx, &protocol.OpenSession{
-		NodeId:          h.remoteNode,
-		Agent:           agentName,
-		Profile:         profile,
-		Model:           strings.TrimSpace(req.Model),
-		Effort:          strings.TrimSpace(req.Effort),
-		Yolo:            req.Yolo,
-		Name:            strings.TrimSpace(req.Name),
-		Project:         project,
-		Prompt:          req.Prompt,
-		ParentSessionId: h.sessionID,
-		Cols:            120,
-		Rows:            36,
-	})
-	if err != nil {
-		return prompttmpl.SpawnResult{}, err
-	}
-	if h.m.post != nil {
-		h.m.post(func() {
-			h.m.noteRepoHooks(info)
-			h.m.noteOpenedSession(info)
-			if _, known := h.m.session(info.GetId()); !known {
-				h.m.Sessions.Set(append(slices.Clone(ggui.Peek(h.m.Sessions)), info))
-			}
-		})
-	}
-	return prompttmpl.SpawnResult{
-		SessionID: info.GetId(),
-		Agent:     info.GetAgent(),
-		Profile:   info.GetProfile(),
-		Name:      info.GetName(),
-		Project:   info.GetProject(),
-	}, nil
-}
-
-func (h *guiTemplateHost) Ask(ctx context.Context, req prompttmpl.AskRequest) (prompttmpl.AskResult, error) {
-	if h.m == nil || h.m.link == nil {
-		return prompttmpl.AskResult{}, errors.New("daemon link is unavailable")
-	}
-	agentName, profile := prompttmpl.SplitTarget(req.Target, req.Agent, req.Profile)
-	if req.Target == "" && req.Agent == "" {
-		agentName = h.defAgent
-		if profile == "" {
-			profile = h.defProfile
-		}
-	}
-	if agentName == "" {
-		return prompttmpl.AskResult{}, errors.New("ask requires an agent")
-	}
-	if err := h.checkTemplateProfileAllowed(agentName, profile); err != nil {
-		return prompttmpl.AskResult{}, err
-	}
-	schemaJSON, err := prompttmpl.SchemaJSON(req.Schema)
-	if err != nil {
-		return prompttmpl.AskResult{}, err
-	}
-	format := strings.TrimSpace(req.Format)
-	if format == "" && schemaJSON != "" {
-		format = "json"
-	}
-	project := cmp.Or(strings.TrimSpace(req.Project), h.defProject)
-
-	c, err := h.m.link.client(ctx)
-	if err != nil {
-		return prompttmpl.AskResult{}, err
-	}
-
-	res, err := c.RunAgentPrompt(ctx, &protocol.RunAgentPrompt{
-		NodeId:          h.remoteNode,
-		Agent:           agentName,
-		Profile:         profile,
-		Model:           strings.TrimSpace(req.Model),
-		Effort:          strings.TrimSpace(req.Effort),
-		Yolo:            req.Yolo,
-		Project:         project,
-		Prompt:          req.Prompt,
-		Format:          format,
-		JsonSchema:      schemaJSON,
-		ParentSessionId: h.sessionID,
-	})
-	if err != nil {
-		return prompttmpl.AskResult{}, err
-	}
-	return prompttmpl.AskResult{Output: res.GetOutput(), Format: res.GetFormat()}, nil
-}
-
-func (h *guiTemplateHost) Decide(ctx context.Context, rawJSON []byte) ([]byte, error) {
-	if h.m == nil || h.m.link == nil {
-		return nil, errors.New("daemon link is unavailable")
-	}
-	c, err := h.m.link.client(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	res, err := c.RunDecision(ctx, &protocol.RunDecision{RequestJson: string(rawJSON)})
-	if err != nil {
-		return nil, err
-	}
-	return []byte(res.GetResponseJson()), nil
 }
 
 // templateBuiltins are the built-in variables' values for session id.
