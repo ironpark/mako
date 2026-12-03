@@ -1,26 +1,24 @@
-// Package keychain keeps small secrets in the system's own store of them:
-// the macOS Keychain, the Secret Service of a Linux desktop over D-Bus, or
-// Windows' Credential Manager, each reached without cgo. A secret is a
-// value under a service and an account, as all three name them.
+// Package keychain adapts github.com/ironpark/keychain for mako, adding
+// mako's MAKO_KEYCHAIN=file override and the test Fake used across mako's
+// daemon, plugin, provider vault, and CLI tests.
 //
-// A node may have none of them: a Linux server with no desktop session,
-// say. System then says why, and the caller keeps its secrets elsewhere
-// and tells the user so. A test binary never reaches the user's own
-// store: System answers none there, and a test hands its code a Fake.
+// All platform implementations (macOS Keychain via purego, Linux/BSD
+// Secret Service via pure-Go D-Bus, and Windows Credential Manager via
+// advapi32.dll) live in github.com/ironpark/keychain without cgo.
 package keychain
 
 import (
-	"errors"
+	"context"
 	"fmt"
 	"os"
 	"slices"
 	"strings"
 	"sync"
-	"testing"
-	"time"
+
+	oskeychain "github.com/ironpark/keychain"
 )
 
-// Keychain is a store of secrets.
+// Keychain is a store of secrets keyed by (service, account).
 type Keychain interface {
 	// Name is the store as the user knows it: "macOS Keychain", ...
 	Name() string
@@ -34,65 +32,66 @@ type Keychain interface {
 
 var (
 	// ErrNotFound is a secret the store does not hold.
-	ErrNotFound = errors.New("the keychain holds no such secret")
+	ErrNotFound = oskeychain.ErrNotFound
 	// ErrTimeout is a store that did not answer in time: it may be
 	// waiting for the user to unlock it or to allow mako in.
-	ErrTimeout = fmt.Errorf("the keychain did not answer within %v; it may be waiting for you to unlock it", opTimeout)
+	ErrTimeout = oskeychain.ErrTimeout
 )
-
-// opTimeout bounds each call of the system's store, which may hold it
-// on a prompt nobody answers.
-const opTimeout = 20 * time.Second
 
 // EnvVar, set to "file", has a node keep its secrets in a file of its own
 // even when the system has a keychain: for a headless node, or a harness
 // that must not touch the user's keychain.
 const EnvVar = "MAKO_KEYCHAIN"
 
-// System is the system's store of secrets, or nil and why there is none.
+// System opens the system's store of secrets, or returns nil and why there
+// is none. Under `go test`, github.com/ironpark/keychain.System refuses to
+// touch the user's keychain and returns ErrUnavailable.
 func System() (Keychain, error) {
-	if testing.Testing() {
-		return nil, errors.New("a test does not reach the user's keychain")
-	}
+	return SystemContext(context.Background())
+}
+
+// SystemContext opens the system's store of secrets with ctx, honoring
+// MAKO_KEYCHAIN=file.
+func SystemContext(ctx context.Context) (Keychain, error) {
 	if strings.EqualFold(os.Getenv(EnvVar), "file") {
 		return nil, fmt.Errorf("%s=file", EnvVar)
 	}
-	kc, err := system()
+	store, err := oskeychain.System(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return timed{kc}, nil
+	return Wrap(store), nil
 }
 
-// timed bounds each call of a store in time. A call that runs over is
-// left to finish on its own; the caller goes on without its answer.
-type timed struct{ k Keychain }
-
-func (t timed) Name() string { return t.k.Name() }
-
-func (t timed) Get(service, account string) (string, error) {
-	var v string
-	err := within(func() (err error) { v, err = t.k.Get(service, account); return })
-	return v, err
-}
-
-func (t timed) Set(service, account, value string) error {
-	return within(func() error { return t.k.Set(service, account, value) })
-}
-
-func (t timed) Delete(service, account string) error {
-	return within(func() error { return t.k.Delete(service, account) })
-}
-
-func within(fn func() error) error {
-	done := make(chan error, 1)
-	go func() { done <- fn() }()
-	select {
-	case err := <-done:
-		return err
-	case <-time.After(opTimeout):
-		return ErrTimeout
+// Wrap adapts a github.com/ironpark/keychain.Store to mako's Keychain
+// interface. It returns nil if store is nil.
+func Wrap(store oskeychain.Store) Keychain {
+	if store == nil {
+		return nil
 	}
+	return storeAdapter{store: store}
+}
+
+type storeAdapter struct {
+	store oskeychain.Store
+}
+
+func (a storeAdapter) Name() string { return a.store.Name() }
+
+func (a storeAdapter) Get(service, account string) (string, error) {
+	return a.store.Get(context.Background(), service, account)
+}
+
+func (a storeAdapter) GetContext(ctx context.Context, service, account string) (string, error) {
+	return a.store.Get(ctx, service, account)
+}
+
+func (a storeAdapter) Set(service, account, value string) error {
+	return a.store.Set(context.Background(), service, account, value)
+}
+
+func (a storeAdapter) Delete(service, account string) error {
+	return a.store.Delete(context.Background(), service, account)
 }
 
 // Fake is a store in memory, for tests. Its zero value is empty and

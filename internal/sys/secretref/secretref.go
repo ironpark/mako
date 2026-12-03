@@ -389,23 +389,34 @@ func (r *Resolver) ResolveEnv(ctx context.Context, env map[string]string) (map[s
 
 func (r *Resolver) read(ctx context.Context, ref Ref) (string, error) {
 	if ref.Keychain {
-		return r.readKeychain(ref)
+		return r.readKeychain(ctx, ref)
 	}
 	return r.readOp(ctx, ref)
 }
 
-func (r *Resolver) readKeychain(ref Ref) (string, error) {
-	open := r.Keychain
-	if open == nil {
-		open = keychain.System
-	}
+func (r *Resolver) readKeychain(ctx context.Context, ref Ref) (string, error) {
+	var (
+		kc  keychain.Keychain
+		err error
+	)
 	// No keychain, or MAKO_KEYCHAIN=file, is an error: never a file of
 	// secrets in plain text in its place.
-	kc, err := open()
+	if r.Keychain != nil {
+		kc, err = r.Keychain()
+	} else {
+		kc, err = keychain.SystemContext(ctx)
+	}
 	if err != nil {
 		return "", fmt.Errorf("%s: this node has no keychain to read: %w", redactRef(ref.Raw), err)
 	}
-	v, err := kc.Get(ref.Service, ref.Account)
+	var v string
+	if cg, ok := kc.(interface {
+		GetContext(context.Context, string, string) (string, error)
+	}); ok {
+		v, err = cg.GetContext(ctx, ref.Service, ref.Account)
+	} else {
+		v, err = kc.Get(ref.Service, ref.Account)
+	}
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", redactRef(ref.Raw), err)
 	}
