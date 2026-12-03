@@ -262,6 +262,9 @@ func (d *Daemon) persistTurnCheckpoint(id string, rec turnCheckpointRecord) {
 	}
 	d.sessionMu.Lock()
 	defer d.sessionMu.Unlock()
+	if cur, ok := d.turns.latest(id); !ok || cur.seq > rec.seq {
+		return
+	}
 	entry, ok := d.saved[id]
 	if !ok {
 		return

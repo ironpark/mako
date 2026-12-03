@@ -296,7 +296,7 @@ func (d *Daemon) checkpointTurn(ctx context.Context, s *session.Session, seq int
 	switch {
 	case err == nil:
 		rec := d.turns.record(s.ID(), entry, true)
-		d.persistTurnCheckpoint(s.ID(), rec)
+		go d.persistTurnCheckpoint(s.ID(), rec)
 		d.heads.invalidate(root)
 		d.snapCache.invalidate(root)
 		d.pokeStatus()
@@ -304,7 +304,7 @@ func (d *Daemon) checkpointTurn(ctx context.Context, s *session.Session, seq int
 		// Record the no-worktree outcome so latest_turn does not fall back to
 		// any stale checkpoint from an earlier turn or worktree.
 		rec := d.turns.recordOutcome(s.ID(), gitops.CheckpointEntry{}, false, "Not a git repository.")
-		d.persistTurnCheckpoint(s.ID(), rec)
+		go d.persistTurnCheckpoint(s.ID(), rec)
 		d.heads.invalidate(root)
 		d.snapCache.invalidate(root)
 		d.pokeStatus()
@@ -312,7 +312,7 @@ func (d *Daemon) checkpointTurn(ctx context.Context, s *session.Session, seq int
 		// Capture timed out or failed: explicitly record "" so latest_turn
 		// does not silently diff against an older turn's checkpoint.
 		rec := d.turns.recordOutcome(s.ID(), gitops.CheckpointEntry{}, false, "No checkpoint was captured for the current turn.")
-		d.persistTurnCheckpoint(s.ID(), rec)
+		go d.persistTurnCheckpoint(s.ID(), rec)
 		d.heads.invalidate(root)
 		d.snapCache.invalidate(root)
 		d.pokeStatus()
