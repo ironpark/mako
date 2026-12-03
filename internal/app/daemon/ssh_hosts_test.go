@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1294,5 +1295,145 @@ exit 0
 			t.Fatalf("features of an SSH host whose makod runs another version than installed = %v, want %q", feats, want)
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// Property under attack: For any session owned locally by a direct-SSH host
+// (running or saved/stopped), ReadChat (full and UsageOnly), WatchChat,
+// ListCommands, and AnswerApproval must stay on the local daemon instead of
+// forwarding through peerStream and failing with "not linked over IVNP".
+// Scope and seam: daemon client RPCs (ReadChat, WatchChat, Commands, AnswerApproval).
+// Independent oracle: direct-SSH sessions have no remote makod or IVNP peer;
+// ReadChat reports Supported=false, WatchChat holds open until cancellation,
+// Commands returns empty, and AnswerApproval reaches local approval handling.
+// Distinct fault: handleReadChat, handleWatchChat, handleListCommands, and
+// handleAnswerApproval only checking d.local(nodeID) and falling into peerStream.
+func TestDirectSSHSessionChatAndCommandRPCsDoNotFallBackToIVNP(t *testing.T) {
+	installFakeSSH(t, "")
+	dir := t.TempDir()
+	cfg := config.Default()
+	cfg.NodeID = "local-node"
+	cfg.Name = "laptop"
+	cfg.P2P.Disabled = true
+	cfg.SSHHosts = []config.SSHHost{{
+		ID:   "mac1",
+		Name: "mac",
+		Host: "mac.local",
+		User: "dev",
+		Mode: config.SSHModeDirect,
+	}}
+
+	d := New(cfg, nil)
+	d.dir = dir
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- d.Run(ctx) }()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	<-d.Ready()
+
+	cli, err := client.Dial(ctx, d.Socket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cli.Close()
+
+	nodeID := "ssh:mac1"
+	waitForSSHNode(t, cli, nodeID, protocol.LinkUp)
+
+	work := t.TempDir()
+	sess, err := cli.Open(ctx, &protocol.OpenSession{
+		NodeId:  nodeID,
+		Agent:   "claude",
+		Project: work,
+		Args:    []string{"-c", "sleep 30"},
+		Cols:    80,
+		Rows:    24,
+	})
+	if err != nil {
+		// In fake-ssh, claude may not exist on PATH; fall back to opening a
+		// direct-SSH shell session and testing the RPC routing on it.
+		sess, err = cli.Open(ctx, &protocol.OpenSession{
+			NodeId:  nodeID,
+			Agent:   "shell",
+			Project: work,
+			Args:    []string{"-c", "sleep 30"},
+			Cols:    80,
+			Rows:    24,
+		})
+		if err != nil {
+			t.Fatalf("Open direct SSH session: %v", err)
+		}
+	}
+
+	// ReadChat (full) must return Supported=false without IVNP error.
+	chat, err := cli.ReadChat(ctx, &protocol.ReadChat{NodeId: nodeID, SessionId: sess.GetId()})
+	if err != nil {
+		t.Fatalf("ReadChat on running direct-SSH session failed: %v", err)
+	}
+	if chat.GetSupported() {
+		t.Fatalf("ReadChat on direct-SSH session reported Supported=true")
+	}
+
+	// ReadChat (UsageOnly) must succeed cleanly with no error.
+	if _, err := cli.ReadChat(ctx, &protocol.ReadChat{NodeId: nodeID, SessionId: sess.GetId(), UsageOnly: true}); err != nil {
+		t.Fatalf("ReadChat(UsageOnly) on running direct-SSH session failed: %v", err)
+	}
+
+	// WatchChat must hold the stream until client cancellation, not fail with IVNP error.
+	wctx, wcancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer wcancel()
+	werr := cli.WatchChat(wctx, &protocol.WatchChat{NodeId: nodeID, SessionId: sess.GetId()}, func(*protocol.ChatLive) {})
+	if werr != nil && strings.Contains(werr.Error(), "IVNP") {
+		t.Fatalf("WatchChat fell back to IVNP: %v", werr)
+	}
+	if werr != nil && wctx.Err() == nil {
+		t.Fatalf("WatchChat returned early error before cancel: %v", werr)
+	}
+
+	// ListCommands must succeed cleanly with empty commands, not fail with IVNP error.
+	cmds, err := cli.Commands(ctx, &protocol.ListCommands{NodeId: nodeID, SessionId: sess.GetId()})
+	if err != nil {
+		t.Fatalf("ListCommands on direct-SSH session failed: %v", err)
+	}
+	if len(cmds.GetCommands()) != 0 {
+		t.Fatalf("ListCommands on direct-SSH session = %v, want empty", cmds.GetCommands())
+	}
+
+	// AnswerApproval must route locally rather than failing with IVNP error.
+	_, aerr := cli.AnswerApproval(ctx, &protocol.AnswerApproval{
+		NodeId:     nodeID,
+		SessionId:  sess.GetId(),
+		ApprovalId: "no-such-approval",
+		Decision:   protocol.DecisionDeny,
+	})
+	if aerr != nil && strings.Contains(aerr.Error(), "IVNP") {
+		t.Fatalf("AnswerApproval fell back to IVNP: %v", aerr)
+	}
+
+	// A saved/stopped direct-SSH session (e.g. after daemon restart) must also
+	// answer ReadChat locally with Supported=false rather than falling back to IVNP.
+	d.sessionMu.Lock()
+	if d.saved == nil {
+		d.saved = map[string]savedSession{}
+	}
+	d.saved["saved-direct-1"] = savedSession{
+		Info:    &protocol.SessionInfo{Id: "saved-direct-1", NodeId: nodeID, Agent: "claude", State: protocol.StateStopped},
+		Request: &protocol.OpenSession{NodeId: nodeID, Agent: "claude"},
+	}
+	d.sessionMu.Unlock()
+
+	savedChat, err := cli.ReadChat(ctx, &protocol.ReadChat{NodeId: nodeID, SessionId: "saved-direct-1"})
+	if err != nil {
+		t.Fatalf("ReadChat on saved direct-SSH session failed: %v", err)
+	}
+	if savedChat.GetSupported() {
+		t.Fatalf("ReadChat on saved direct-SSH session reported Supported=true")
+	}
+
+	if err := cli.Kill(ctx, &protocol.CloseSession{NodeId: nodeID, SessionId: sess.GetId()}); err != nil {
+		t.Fatalf("Kill direct SSH session: %v", err)
 	}
 }

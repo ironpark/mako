@@ -465,6 +465,9 @@ func (d *Daemon) bindConversation(s *session.Session, id, path string) error {
 // cannot silently select unrelated history while typing into this PTY.
 func (d *Daemon) chatForSession(ctx context.Context, s *session.Session, span transcript.Span) (*protocol.Chat, error) {
 	info := s.Info()
+	if config.IsSSHNodeID(info.GetNodeId()) {
+		return &protocol.Chat{Supported: false}, nil
+	}
 	if path := s.TranscriptPath(); path != "" {
 		if cache := d.conversations.chatCache(s); cache != nil {
 			return cache.ReadBound(info, path, span)

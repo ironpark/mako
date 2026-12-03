@@ -24,7 +24,7 @@ func (d *Daemon) handleReadChat(ctx context.Context, stream *transport.Stream, e
 		return err
 	}
 	var reply *protocol.Chat
-	if d.local(r.GetNodeId()) {
+	if d.local(r.GetNodeId()) || d.isDirectSSH(r.GetNodeId()) || d.ownsLocalSSHSession(r.GetNodeId(), r.GetSessionId()) {
 		reply, err = d.readChatLocal(ctx, r)
 	} else {
 		// The asker's bound goes on with it.
@@ -104,6 +104,9 @@ func (d *Daemon) readChatLocal(ctx context.Context, r *protocol.ReadChat) (*prot
 		return reply, nil
 	}
 	if r.GetUsageOnly() {
+		if config.IsSSHNodeID(s.Info().GetNodeId()) {
+			return &protocol.Chat{}, nil
+		}
 		u, err := d.usageForSession(s)
 		if err != nil {
 			return nil, err

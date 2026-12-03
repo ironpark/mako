@@ -14,6 +14,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -301,6 +302,59 @@ func TestShellHasNoChat(t *testing.T) {
 	m.Sessions.Set([]*protocol.SessionInfo{{Id: "c", Agent: "claude"}})
 	if !m.chatCapable("c") {
 		t.Fatal("a claude session does not count as chat-capable")
+	}
+}
+
+// Property under attack: A session running on a direct-SSH node (no remote
+// makod) must never count as chat-capable or open Chat view, even when the
+// agent carries CapChat, openChat is enabled, or ChatModes was previously true;
+// switching the node to daemon-tunneled SSH restores Chat capability.
+// Scope and seam: model.chatCapable, model.chatOn, model.toggleChat.
+// Independent oracle: direct-SSH has no remote transcript reader; daemon-mode
+// SSH forwards ReadChat/WatchChat to remote makod.
+// Distinct fault: GUI opening broken Chat UI over working Terminal on direct-SSH.
+func TestDirectSSHSessionStaysInTerminalNotChat(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	m.Prefs.Update(func(p prefs) prefs { p.OpenView = openChat; return p })
+	m.Nodes.Set([]*protocol.Node{{
+		Id:       "ssh:mac",
+		Name:     "mac",
+		Source:   "ssh",
+		Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDirect},
+	}})
+	m.Sessions.Set([]*protocol.SessionInfo{{
+		Id:     "s-mac",
+		NodeId: "ssh:mac",
+		Agent:  "claude",
+		Caps:   protocol.CapChat | protocol.CapHooks,
+	}})
+	m.Selected.Set("s-mac")
+	m.setChatMode("s-mac", true)
+
+	if m.chatCapable("s-mac") {
+		t.Fatal("direct-SSH session must not be chat-capable")
+	}
+	if m.chatOn("s-mac") {
+		t.Fatal("direct-SSH session must show Terminal, not Chat")
+	}
+	m.toggleChat()
+	if m.chatOn("s-mac") {
+		t.Fatal("toggleChat must not enable Chat on a direct-SSH session")
+	}
+
+	// Once the same SSH host connects via remote makod, Chat becomes available.
+	m.Nodes.Set([]*protocol.Node{{
+		Id:       "ssh:mac",
+		Name:     "mac",
+		Source:   "ssh",
+		Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDaemon},
+	}})
+	if !m.chatCapable("s-mac") {
+		t.Fatal("daemon-tunneled SSH session should be chat-capable")
+	}
+	if !m.chatOn("s-mac") {
+		t.Fatal("daemon-tunneled SSH session should allow Chat view")
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
@@ -96,7 +97,7 @@ func (d *Daemon) handleAnswerApproval(ctx context.Context, stream *transport.Str
 	if req, err := protocol.Body[*protocol.AnswerApproval](env); err == nil {
 		markExternalAnswer(ctx, req)
 	}
-	return serve(d, ctx, stream, env, protocol.TypeSessionInfo, func(r *protocol.AnswerApproval) (*protocol.SessionInfo, error) {
+	return serveWithDirect(d, ctx, stream, env, protocol.TypeSessionInfo, func(r *protocol.AnswerApproval) (*protocol.SessionInfo, error) {
 		s, ok := d.sessions.get(r.GetSessionId())
 		if !ok {
 			return nil, fmt.Errorf("unknown session %q", r.GetSessionId())
@@ -570,7 +571,7 @@ func (d *Daemon) handleResumeSession(ctx context.Context, stream *transport.Stre
 // handleListCommands lists the slash commands a session's agent takes, as
 // its driver finds them on this node and its log names them.
 func (d *Daemon) handleListCommands(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
-	return serve(d, ctx, stream, env, protocol.TypeCommands, func(r *protocol.ListCommands) (*protocol.Commands, error) {
+	return serveWithDirect(d, ctx, stream, env, protocol.TypeCommands, func(r *protocol.ListCommands) (*protocol.Commands, error) {
 		s, ok := d.sessions.get(r.GetSessionId())
 		if !ok {
 			return nil, fmt.Errorf("unknown session %s", r.GetSessionId())
@@ -580,6 +581,9 @@ func (d *Daemon) handleListCommands(ctx context.Context, stream *transport.Strea
 		}
 		info := s.Info()
 		out := &protocol.Commands{}
+		if config.IsSSHNodeID(info.GetNodeId()) {
+			return out, nil
+		}
 		commands, ok := agentreg.As[agent.Commands](info.GetAgent())
 		if !ok {
 			return out, nil

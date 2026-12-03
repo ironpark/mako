@@ -171,13 +171,16 @@ func (m *model) toggleChat() {
 // reads. A session not listed yet, as the window starts, keeps the
 // setting, rather than showing its terminal until the list comes. Reactive.
 func (m *model) chatOn(id string) bool {
+	s, ok := sessionIn(m.Sessions.Get(), id)
+	if ok && directSSHIn(m.Nodes.Get(), s.GetNodeId()) {
+		return false
+	}
 	if chat, ok := m.ChatModes.Get()[id]; ok {
 		return chat
 	}
 	if !isSessionTab(id) || !m.openChat.Get() {
 		return false
 	}
-	s, ok := sessionIn(m.Sessions.Get(), id)
 	return !ok || hasCap(s, protocol.CapChat)
 }
 
@@ -378,7 +381,7 @@ func joinChat(older, newer []*protocol.ChatMessage) []*protocol.ChatMessage {
 // show. A plain shell has none, so it keeps its terminal alone.
 func (m *model) chatCapable(id string) bool {
 	s, ok := m.session(id)
-	return ok && hasCap(s, protocol.CapChat)
+	return ok && hasCap(s, protocol.CapChat) && !m.directSSH(s.GetNodeId())
 }
 
 // hasCap reports whether mako follows what c says of s's agent: as the
