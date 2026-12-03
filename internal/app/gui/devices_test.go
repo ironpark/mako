@@ -42,7 +42,7 @@ func TestTheDevicesMenuListsWhatToBorrow(t *testing.T) {
 	p.Frame()
 	page := p.Semantics().String()
 	for _, want := range []string{
-		"Pixel 8 (P1) of desktop · " + T("not attached"),
+		Tf("%s of %s", "Pixel 8 (P1)", "desktop") + " · " + T("not attached"),
 		T("Copy its adb environment"),
 		T("Give it back"),
 		Tf("Borrow %s of %s", "Tab (T1)", "desktop"),

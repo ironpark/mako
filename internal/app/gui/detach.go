@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"testing"
 
 	"github.com/ironpark/mako/internal/mesh/daemonctl"
 	"github.com/ironpark/mako/internal/sys/safeexec"
@@ -17,6 +18,9 @@ var (
 	detachedMu            sync.RWMutex
 	detachedDaemonSpawner func(ctx context.Context, addr string) error
 	detachedDaemonStopper func(ctx context.Context, addr string) error
+
+	errTestDetachedDaemonSpawnBlocked = errors.New("gui: detached daemon spawn blocked in tests without SetDetachedDaemonSpawner")
+	errTestDetachedDaemonStopBlocked  = errors.New("gui: detached daemon stop blocked in tests without SetDetachedDaemonStopper")
 )
 
 // SetDetachedDaemonSpawner sets the launcher used in auto mode when no daemon
@@ -48,12 +52,34 @@ func SetDetachedDaemonStopper(fn func(ctx context.Context, addr string) error) f
 	return prev
 }
 
-func stopDetachedDaemon(ctx context.Context, addr string) error {
+func getDetachedDaemonStopper() func(ctx context.Context, addr string) error {
 	detachedMu.RLock()
 	fn := detachedDaemonStopper
 	detachedMu.RUnlock()
-	if fn != nil {
-		return fn(ctx, addr)
+	return fn
+}
+
+func startDetachedDaemonWith(ctx context.Context, addr string, spawner func(ctx context.Context, addr string) error) error {
+	if spawner != nil {
+		return spawner(ctx, addr)
+	}
+	if testing.Testing() {
+		return errTestDetachedDaemonSpawnBlocked
+	}
+	_, err := daemonctl.Start(ctx, daemonctl.StartOptions{Addr: addr})
+	return err
+}
+
+func stopDetachedDaemon(ctx context.Context, addr string) error {
+	return stopDetachedDaemonWith(ctx, addr, getDetachedDaemonStopper())
+}
+
+func stopDetachedDaemonWith(ctx context.Context, addr string, stopper func(ctx context.Context, addr string) error) error {
+	if stopper != nil {
+		return stopper(ctx, addr)
+	}
+	if testing.Testing() {
+		return errTestDetachedDaemonStopBlocked
 	}
 	_, err := daemonctl.Stop(ctx, daemonctl.StopOptions{Addr: addr})
 	return err

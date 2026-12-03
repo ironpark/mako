@@ -9,7 +9,6 @@ import (
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/mesh/client"
-	"github.com/ironpark/mako/internal/mesh/daemonctl"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -95,12 +94,7 @@ func (m *model) startAutoDaemon(addr string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		var err error
-		if spawner != nil {
-			err = spawner(ctx, addr)
-		} else {
-			_, err = daemonctl.Start(ctx, daemonctl.StartOptions{Addr: addr})
-		}
+		err := startDetachedDaemonWith(ctx, addr, spawner)
 		post(func() {
 			if m.daemonGen != gen || ggui.Peek(m.Prefs).DaemonMode != "auto" {
 				return
@@ -187,10 +181,11 @@ func (m *model) stopExternal() {
 	m.daemonGen++
 	gen := m.daemonGen
 	post := m.post
+	stopper := getDetachedDaemonStopper()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
-		err := stopDetachedDaemon(ctx, addr)
+		err := stopDetachedDaemonWith(ctx, addr, stopper)
 		post(func() {
 			if m.daemonGen != gen {
 				return
@@ -230,12 +225,7 @@ func (m *model) startExternal() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		var err error
-		if spawner != nil {
-			err = spawner(ctx, addr)
-		} else {
-			_, err = daemonctl.Start(ctx, daemonctl.StartOptions{Addr: addr})
-		}
+		err := startDetachedDaemonWith(ctx, addr, spawner)
 		post(func() {
 			if m.daemonGen != gen {
 				return
@@ -267,10 +257,11 @@ func (m *model) restartExternal() {
 	gen := m.daemonGen
 	post := m.post
 	spawner := getDetachedDaemonSpawner()
+	stopper := getDetachedDaemonStopper()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		if err := stopDetachedDaemon(ctx, addr); err != nil {
+		if err := stopDetachedDaemonWith(ctx, addr, stopper); err != nil {
 			post(func() {
 				if m.daemonGen != gen {
 					return
@@ -283,12 +274,7 @@ func (m *model) restartExternal() {
 			})
 			return
 		}
-		var err error
-		if spawner != nil {
-			err = spawner(ctx, addr)
-		} else {
-			_, err = daemonctl.Start(ctx, daemonctl.StartOptions{Addr: addr})
-		}
+		err := startDetachedDaemonWith(ctx, addr, spawner)
 		post(func() {
 			if m.daemonGen != gen {
 				return

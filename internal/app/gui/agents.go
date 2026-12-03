@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"testing"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -1410,27 +1412,48 @@ func (m *model) setCatalogLoading(agentName string, loading bool) {
 	})
 }
 
+var (
+	localAgentCatalogMu   sync.RWMutex
+	localAgentCatalogHook func(ctx context.Context, agentName string, isolate bool, configured map[string]agentspec.Agent, refresh bool) ([]*protocol.AgentModel, error)
+)
+
+func setLocalAgentCatalogHook(fn func(ctx context.Context, agentName string, isolate bool, configured map[string]agentspec.Agent, refresh bool) ([]*protocol.AgentModel, error)) func(ctx context.Context, agentName string, isolate bool, configured map[string]agentspec.Agent, refresh bool) ([]*protocol.AgentModel, error) {
+	localAgentCatalogMu.Lock()
+	prev := localAgentCatalogHook
+	localAgentCatalogHook = fn
+	localAgentCatalogMu.Unlock()
+	return prev
+}
+
 func localAgentCatalog(ctx context.Context, agentName string, isolate bool, configured map[string]agentspec.Agent, refresh bool) ([]*protocol.AgentModel, error) {
+	localAgentCatalogMu.RLock()
+	hook := localAgentCatalogHook
+	localAgentCatalogMu.RUnlock()
+	if hook != nil {
+		return hook(ctx, agentName, isolate, configured, refresh)
+	}
 	entry, ok := registry.Lookup(agentName)
 	if !ok {
 		return nil, nil
 	}
-	env := agentspec.IsolatedHomeEnvForAgent(agentName, isolate, configured)
-	if cat, ok := entry.Driver.(agent.ModelCatalog); ok {
-		got, err := cat.Catalog(ctx, env, refresh)
-		if err != nil {
-			return nil, err
-		}
-		out := make([]*protocol.AgentModel, len(got))
-		for i, info := range got {
-			out[i] = &protocol.AgentModel{
-				Id:       info.ID,
-				Name:     info.Name,
-				Efforts:  slices.Clone(info.Efforts),
-				Overflow: info.Overflow,
+	if !testing.Testing() {
+		env := agentspec.IsolatedHomeEnvForAgent(agentName, isolate, configured)
+		if cat, ok := entry.Driver.(agent.ModelCatalog); ok {
+			got, err := cat.Catalog(ctx, env, refresh)
+			if err != nil {
+				return nil, err
 			}
+			out := make([]*protocol.AgentModel, len(got))
+			for i, info := range got {
+				out[i] = &protocol.AgentModel{
+					Id:       info.ID,
+					Name:     info.Name,
+					Efforts:  slices.Clone(info.Efforts),
+					Overflow: info.Overflow,
+				}
+			}
+			return out, nil
 		}
-		return out, nil
 	}
 	if known, ok := entry.Driver.(agent.Models); ok {
 		efforts := known.Efforts()

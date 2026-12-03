@@ -2,6 +2,7 @@ package gui
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -386,4 +387,20 @@ func TestDetachedDaemonControlsAndLogsInSettings(t *testing.T) {
 		s := ggui.Peek(m.DaemonState)
 		return s.Mode == "external" && !s.Stopped && !s.Starting && ggui.Peek(m.Conn).OK && stops.Load() == 2 && spawns.Load() == 3
 	})
+}
+
+func TestDetachedDaemonImplicitFallbackBlockedInTests(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	prevSpawn := SetDetachedDaemonSpawner(nil)
+	t.Cleanup(func() { SetDetachedDaemonSpawner(prevSpawn) })
+	prevStop := SetDetachedDaemonStopper(nil)
+	t.Cleanup(func() { SetDetachedDaemonStopper(prevStop) })
+
+	addr := filepath.Join(t.TempDir(), "mako.sock")
+	if err := startDetachedDaemonWith(t.Context(), addr, nil); !errors.Is(err, errTestDetachedDaemonSpawnBlocked) {
+		t.Fatalf("startDetachedDaemonWith(nil) err = %v, want %v", err, errTestDetachedDaemonSpawnBlocked)
+	}
+	if err := stopDetachedDaemon(t.Context(), addr); !errors.Is(err, errTestDetachedDaemonStopBlocked) {
+		t.Fatalf("stopDetachedDaemon(nil) err = %v, want %v", err, errTestDetachedDaemonStopBlocked)
+	}
 }

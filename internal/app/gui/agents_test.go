@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"context"
 	"encoding/json"
 	"runtime"
 	"slices"
@@ -927,5 +928,44 @@ func TestACPAgentSettingsRoundTripAndUI(t *testing.T) {
 	}
 	if !after["my-acp"].IsACP() || after["my-acp"].ACP == nil || !after["my-acp"].ACP.AllowFS || after["my-acp"].ACP.AllowTerminal {
 		t.Fatalf("after toggling ACP in UI, got %+v", after["my-acp"])
+	}
+}
+
+func TestLocalAgentCatalogSkipsSubprocessesInTests(t *testing.T) {
+	// Without a hook, dynamic ModelCatalog drivers (codex, agy) must not spawn
+	// external CLIs during unit tests; static Models drivers (claude) still return
+	// their in-memory list.
+	prev := setLocalAgentCatalogHook(nil)
+	t.Cleanup(func() { setLocalAgentCatalogHook(prev) })
+
+	for _, name := range []string{"codex", "agy"} {
+		got, err := localAgentCatalog(t.Context(), name, false, nil, true)
+		if err != nil {
+			t.Fatalf("localAgentCatalog(%q) err = %v, want nil", name, err)
+		}
+		if len(got) != 0 {
+			t.Fatalf("localAgentCatalog(%q) = %v, want empty without hook in tests", name, got)
+		}
+	}
+	got, err := localAgentCatalog(t.Context(), "claude", false, nil, false)
+	if err != nil {
+		t.Fatalf("localAgentCatalog(claude) err = %v, want nil", err)
+	}
+	if len(got) == 0 {
+		t.Fatal("localAgentCatalog(claude) returned empty, want static in-memory models")
+	}
+
+	// An explicit hook overrides the test guard for tests exercising catalog UI.
+	want := []*protocol.AgentModel{{Id: "stub-model", Name: "Stub"}}
+	prevHook := setLocalAgentCatalogHook(func(_ context.Context, agentName string, _ bool, _ map[string]agentspec.Agent, _ bool) ([]*protocol.AgentModel, error) {
+		if agentName != "codex" {
+			t.Fatalf("hook agentName = %q, want codex", agentName)
+		}
+		return want, nil
+	})
+	t.Cleanup(func() { setLocalAgentCatalogHook(prevHook) })
+	hooked, err := localAgentCatalog(t.Context(), "codex", false, nil, true)
+	if err != nil || len(hooked) != 1 || hooked[0].GetId() != "stub-model" {
+		t.Fatalf("hooked localAgentCatalog = %v, %v; want %v", hooked, err, want)
 	}
 }
