@@ -3,6 +3,7 @@
 import type { RunCommandResponse } from "@mako/plugin";
 import type {
   AgentOption,
+  DiffScope,
   ForgeBranchState,
   GitDoneEvent,
   GitFile,
@@ -35,6 +36,7 @@ import {
   saveAutoFixState,
   wakeViews,
 } from "./autofix.js";
+import { effectiveTurnSession, setFolderCommitDraft } from "./data.js";
 import { lastLines, shortHash } from "./i18n.js";
 import { createForgeActions, openItem, openPrDialog } from "./forge.js";
 import {
@@ -97,7 +99,7 @@ function sendStringIntent(
 function sendObjectIntent(
   ctx: ScopeContext | null | undefined,
   mako: Mako,
-  uiMethod: "openDiff" | "openFile" | "showRepository" | "openSession",
+  uiMethod: "openDiff" | "searchDiff" | "openFile" | "showRepository" | "openSession",
   cmdId: string,
   arg: Record<string, unknown>,
 ): Promise<RunCommandResponse> {
@@ -283,8 +285,21 @@ export function createActions(mako: Mako) {
     }
   }
 
+  function activeScopeFiles(s: PanelState): GitFile[] {
+    const scope = s.diffScope || "uncommitted";
+    if (scope === "latest_turn" || scope === "branch") {
+      return (s.scoped && Array.isArray(s.scoped.files)) ? s.scoped.files : [];
+    }
+    if (scope === "commits") {
+      return (s.scopeCommit && s.scopeCommit.info && Array.isArray(s.scopeCommit.info.files))
+        ? s.scopeCommit.info.files
+        : [];
+    }
+    return (s.status && s.status.files) || [];
+  }
+
   function findChangedFile(s: PanelState, path: string | null | undefined): GitFile | null {
-    const files = (s.status && s.status.files) || [];
+    const files = activeScopeFiles(s);
     return files.find((f) => f.path === path) || null;
   }
 
@@ -293,10 +308,58 @@ export function createActions(mako: Mako) {
     return files.find((f) => f.path === path) || null;
   }
 
+  function diffScopePayload(s: PanelState, ctx: ScopeContext): {
+    diffScope: string;
+    commit: string;
+    base: string;
+    checkpoint: string;
+    sessionId: string;
+  } {
+    const scope = s.diffScope || "uncommitted";
+    if (scope === "latest_turn") {
+      const sid = effectiveTurnSession(s, ctx);
+      return {
+        diffScope: "latest_turn",
+        commit: "",
+        base: "",
+        // Keep symbolic session requests symbolic so a failed capture on the
+        // current turn never falls back to a cached SHA from a prior turn.
+        checkpoint: sid ? "" : ((s.scoped && s.scoped.checkpoint) || ""),
+        sessionId: sid,
+      };
+    }
+    if (scope === "commits") {
+      return {
+        diffScope: "commit",
+        commit: s.scopeCommitHash || "",
+        base: "",
+        checkpoint: "",
+        sessionId: "",
+      };
+    }
+    if (scope === "branch") {
+      return {
+        diffScope: "branch",
+        commit: "",
+        base: (s.scoped && s.scoped.resolvedBase) || s.base || "auto",
+        checkpoint: "",
+        sessionId: "",
+      };
+    }
+    return {
+      diffScope: "uncommitted",
+      commit: "",
+      base: "",
+      checkpoint: "",
+      sessionId: "",
+    };
+  }
+
   async function openWorkingDiff(s: PanelState, file: GitFile | null, preview: boolean): Promise<void> {
     if (!file) return;
     const ctx = getCtx();
     const loc = repoLocation(s, ctx);
+    const sp = diffScopePayload(s, ctx);
     await sendObjectIntent(ctx, mako, "openDiff", "mako.openDiff", {
       node: loc.node,
       folder: loc.folder,
@@ -307,8 +370,11 @@ export function createActions(mako: Mako) {
       added: Number(file.added) || 0,
       removed: Number(file.removed) || 0,
       binary: Boolean(file.binary),
-      commit: "",
-      base: s.base || "",
+      commit: sp.commit,
+      base: sp.base,
+      diffScope: sp.diffScope,
+      checkpoint: sp.checkpoint,
+      sessionId: sp.sessionId,
       preview: Boolean(preview),
     });
   }
@@ -359,8 +425,78 @@ export function createActions(mako: Mako) {
     toggleBase(s: PanelState): void {
       const base = (s.status && s.status.worktree && s.status.worktree.base) || "";
       if (!base) return;
-      s.base = s.base ? "" : base;
+      if (s.diffScope === "branch") {
+        s.diffScope = "uncommitted";
+        s.base = "";
+      } else {
+        s.diffScope = "branch";
+        s.base = base;
+      }
+      s.scoped = null;
+      s.scopedErr = "";
+      s.allChanges = false;
+      s.changesPage = 0;
       mako.blocks.reload("panel");
+    },
+
+    setDiffScope(s: PanelState, next?: string): void {
+      const scope = String(next || "") as DiffScope;
+      if (scope !== "uncommitted" && scope !== "latest_turn" && scope !== "commits" && scope !== "branch") {
+        return;
+      }
+      if (s.diffScope === scope && (scope === "branch" || !s.base)) return;
+      s.diffScope = scope;
+      if (scope !== "branch") {
+        s.base = "";
+      }
+      s.allChanges = false;
+      s.changesPage = 0;
+      if (scope === "latest_turn" || scope === "branch") {
+        s.scoped = null;
+        s.scopedErr = "";
+      }
+      mako.blocks.reload("panel");
+    },
+
+    selectTurnSession(s: PanelState, sessionId?: string): void {
+      const sid = String(sessionId || "");
+      if (!sid || s.turnSessionId === sid) return;
+      s.turnSessionId = sid;
+      s.scoped = null;
+      s.scopedErr = "";
+      s.allChanges = false;
+      s.changesPage = 0;
+      mako.blocks.reload("panel");
+    },
+
+    selectScopeCommit(s: PanelState, hash?: string): void {
+      const h = String(hash || "");
+      if (!h || s.scopeCommitHash === h) return;
+      s.scopeCommitHash = h;
+      s.scopeCommit = { hash: h, info: null, loading: true, err: "" };
+      s.allChanges = false;
+      s.changesPage = 0;
+      mako.blocks.reload("panel");
+    },
+
+    async searchDiff(s: PanelState): Promise<void> {
+      if (!isRepo(s)) return;
+      const ctx = getCtx(s);
+      const loc = repoLocation(s, ctx);
+      const sp = diffScopePayload(s, ctx);
+      if (sp.diffScope === "commit" && !sp.commit) return;
+      if (sp.diffScope === "branch" && (s.scopedErr || (s.scoped && s.scoped.diffScope === "branch" && s.scoped.disabledReason))) return;
+      if (sp.diffScope === "latest_turn" && (s.scopedErr || (s.scoped && s.scoped.diffScope === "latest_turn" && (!s.scoped.hasTurnCheckpoint || s.scoped.disabledReason)))) return;
+      await sendObjectIntent(ctx, mako, "searchDiff", "mako.searchDiff", {
+        node: loc.node,
+        folder: loc.folder,
+        repo: loc.repo,
+        diffScope: sp.diffScope,
+        base: sp.base,
+        commit: sp.commit,
+        checkpoint: sp.checkpoint,
+        sessionId: sp.sessionId,
+      });
     },
 
     dismissNote(s: PanelState): void {
@@ -431,6 +567,7 @@ export function createActions(mako: Mako) {
     setMessage(s: PanelState, val?: unknown): void {
       s.message = String(val ?? "");
       s.commitMsgGen = (s.commitMsgGen || 0) + 1;
+      setFolderCommitDraft(getCtx(s).scopeKey, s.message);
     },
 
     toggleAmend(s: PanelState, val?: unknown): void {
@@ -519,6 +656,7 @@ export function createActions(mako: Mako) {
         return;
       }
       s.message = drafted;
+      setFolderCommitDraft(ctx.scopeKey, drafted);
     },
 
     async commit(s: PanelState, submittedText?: unknown): Promise<void> {
@@ -1271,6 +1409,7 @@ export function createActions(mako: Mako) {
       setNote(s, syncSummary(op, ev.output, upstream, t) || lastLines(ev.output || "", 4), false, null, scopeKey);
       if (meta.clearCommit || ev.op === "commit") {
         s.message = "";
+        setFolderCommitDraft(scopeKey, "");
         s.amend = false;
         s.skip = {};
       }

@@ -67,17 +67,53 @@ func TestGitCacheUnchangedHistory(t *testing.T) {
 	repo := gitCacheRepo{node: "local", path: "/r"}
 	settled := time.Now().Add(-time.Minute)
 	var c gitCache
-	c.putHistory(repo, c.stamp(repo), "fp1", "main")
-	if got := c.unchangedHistory(repo, "fp1", settled); got == nil || !got.GetUnchanged() || got.GetFingerprint() != "fp1" || got.GetCurrent() != "main" {
+	c.putHistory(repo, "", c.stamp(repo), "fp1", "main", "", false, "")
+	if got := c.unchangedHistory(repo, "", "fp1", settled); got == nil || !got.GetUnchanged() || got.GetFingerprint() != "fp1" || got.GetCurrent() != "main" {
 		t.Fatalf("unchanged history = %v", got)
 	}
+	if got := c.unchangedHistory(repo, "auto", "fp1", settled); got != nil {
+		t.Fatalf("different base answered unchanged: %v", got)
+	}
 	for _, known := range []string{"", "fp0"} {
-		if got := c.unchangedHistory(repo, known, settled); got != nil {
+		if got := c.unchangedHistory(repo, "", known, settled); got != nil {
 			t.Fatalf("known %q answered %v", known, got)
 		}
 	}
 	c.changed(repo)
-	if got := c.unchangedHistory(repo, "fp1", settled); got != nil {
+	if got := c.unchangedHistory(repo, "", "fp1", settled); got != nil {
 		t.Fatal("history answered unchanged after its watch saw a change")
+	}
+}
+
+// Scoped reads are keyed by (repo, diffScope, base, checkpoint, sessionID) and
+// invalidated on watch change or job completion.
+func TestGitCacheScopedChangesIsolationAndInvalidation(t *testing.T) {
+	repo := gitCacheRepo{node: "local", path: "/r"}
+	settled := time.Now().Add(-time.Minute)
+	var c gitCache
+
+	turnS1 := gitScopedKey{repo: repo, diffScope: "latest_turn", sessionID: "s1"}
+	turnS2 := gitScopedKey{repo: repo, diffScope: "latest_turn", sessionID: "s2"}
+	branchMain := gitScopedKey{repo: repo, diffScope: "branch", base: "origin/main"}
+
+	respS1 := &hostapi.GitServiceScopedChangesResponse{DiffScope: "latest_turn", Checkpoint: "aaa1111"}
+	respBranch := &hostapi.GitServiceScopedChangesResponse{DiffScope: "branch", ResolvedBase: "origin/main"}
+
+	c.putScoped(turnS1, c.stamp(repo), respS1)
+	c.putScoped(branchMain, c.stamp(repo), respBranch)
+
+	if got := c.getScoped(turnS1, settled); got != respS1 {
+		t.Fatalf("turnS1 = %v; want %v", got, respS1)
+	}
+	if got := c.getScoped(turnS2, settled); got != nil {
+		t.Fatalf("turnS2 collided with turnS1: %v", got)
+	}
+	if got := c.getScoped(branchMain, settled); got != respBranch {
+		t.Fatalf("branchMain = %v; want %v", got, respBranch)
+	}
+
+	c.changed(repo)
+	if c.getScoped(turnS1, settled) != nil || c.getScoped(branchMain, settled) != nil {
+		t.Fatal("scoped entries survived watch change")
 	}
 }

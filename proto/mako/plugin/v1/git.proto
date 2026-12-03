@@ -23,6 +23,11 @@ service GitService {
   rpc Status(GitServiceStatusRequest) returns (GitServiceStatusResponse) {
     option (permission) = "git:read";
   }
+  // ScopedChanges reads changed files in a read-only diff scope
+  // ("latest_turn" or "branch"), revision 66.
+  rpc ScopedChanges(GitServiceScopedChangesRequest) returns (GitServiceScopedChangesResponse) {
+    option (permission) = "git:read";
+  }
   // History lists recent commits of a repository, skipping the commit list
   // when the repository fingerprint matches known.
   rpc History(GitServiceHistoryRequest) returns (GitServiceHistoryResponse) {
@@ -129,6 +134,42 @@ message GitWorktreeInfo {
   string start = 5;
 }
 
+// GitServiceScopedChangesRequest asks for changed files in a read-only diff
+// scope ("latest_turn" or "branch"), revision 66.
+message GitServiceScopedChangesRequest {
+  GitTarget target = 1;
+  // diff_scope is "latest_turn" or "branch".
+  string diff_scope = 2;
+  // base overrides the base branch for "branch" scope; "" or "auto" resolves automatically.
+  string base = 3;
+  // session_id selects which session's turn checkpoint to diff for "latest_turn".
+  string session_id = 4;
+  // checkpoint pins an explicit checkpoint commit SHA for "latest_turn".
+  string checkpoint = 5;
+  // fresh bypasses cached reads.
+  bool fresh = 6;
+}
+
+// GitServiceScopedChangesResponse holds changed files and scope metadata
+// for a read-only diff scope (revision 66).
+message GitServiceScopedChangesResponse {
+  string root = 1;
+  string branch = 2;
+  string diff_scope = 3;
+  repeated GitFileEntry files = 4;
+  string resolved_base = 5;
+  string checkpoint = 6;
+  // checkpoint_time is RFC 3339 formatted; "" when unavailable.
+  string checkpoint_time = 7;
+  string scope_warning = 8;
+  string disabled_reason = 9;
+  bool has_turn_checkpoint = 10;
+  string upstream = 11;
+  int32 ahead = 12;
+  int32 behind = 13;
+  bool on_base_branch = 14;
+}
+
 // GitServiceHistoryRequest asks for recent commits of a repository.
 message GitServiceHistoryRequest {
   GitTarget target = 1;
@@ -136,6 +177,9 @@ message GitServiceHistoryRequest {
   int32 max = 2;
   // known is the fingerprint the caller already holds.
   string known = 3;
+  // base restricts commits to --first-parent <merge-base>..HEAD ("auto"
+  // resolves the branch's base automatically), revision 66.
+  string base = 4;
 }
 
 // GitServiceHistoryResponse holds recent commits and a fingerprint.
@@ -145,6 +189,12 @@ message GitServiceHistoryResponse {
   bool more = 3;
   string fingerprint = 4;
   bool unchanged = 5;
+  // resolved_base is the resolved base branch when base was requested (revision 66).
+  string resolved_base = 6;
+  // on_base_branch reports whether HEAD is currently on the resolved base branch (revision 66).
+  bool on_base_branch = 7;
+  // disabled_reason explains why a base-scoped commit list could not be resolved (revision 66).
+  string disabled_reason = 8;
 }
 
 // GitCommitEntry is one commit in a repository's history.

@@ -333,6 +333,7 @@ export interface ScopedDatafsApi {
 /** Scoped Git helper bound to a ScopeContext's target folder/scope. */
 export interface ScopedGitApi {
   status(req?: GitServiceStatusRequest): Promise<GitServiceStatusResponse>;
+  scopedChanges(req?: GitServiceScopedChangesRequest): Promise<GitServiceScopedChangesResponse>;
   history(req?: GitServiceHistoryRequest): Promise<GitServiceHistoryResponse>;
   showCommit(req?: string | GitServiceShowCommitRequest): Promise<GitServiceShowCommitResponse>;
   watch(req?: GitServiceWatchRequest): Promise<GitServiceWatchResponse>;
@@ -355,6 +356,7 @@ export interface ScopedForgeApi {
 /** Scoped window intent helpers bound to a ScopeContext's node/folder/scope. */
 export interface ScopedUiApi {
   openDiff(opts: Record<string, any>): Promise<RunCommandResponse>;
+  searchDiff(opts?: Record<string, any>): Promise<RunCommandResponse>;
   openFile(opts: string | Record<string, any>): Promise<RunCommandResponse>;
   openTab(opts: string | Record<string, any>): Promise<RunCommandResponse>;
   closeTab(opts?: string | Record<string, any>): Promise<RunCommandResponse>;
@@ -369,6 +371,15 @@ export interface ScopedUiApi {
   openUrl(url: string): Promise<RunCommandResponse>;
 }
 
+/** Session attached to a folder scope (revision 64). */
+export interface FolderSession {
+  readonly id: string;
+  readonly name: string;
+  readonly agent: string;
+  readonly status: string;
+  readonly hasCheckpoint?: boolean;
+}
+
 /** Active workspace scope context passed to block lifecycle hooks and scoped tools. */
 export interface ScopeContext {
   readonly scope: PluginScope;
@@ -378,6 +389,8 @@ export interface ScopeContext {
   readonly projectId: string;
   readonly projectName: string;
   readonly sessionId: string;
+  /** Sessions currently associated with this folder scope (revision 64). */
+  readonly sessions?: readonly FolderSession[];
   readonly node: string;
   readonly folder: string;
   readonly view: { readonly standalone: boolean };

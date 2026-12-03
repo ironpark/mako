@@ -2,6 +2,8 @@ package gui
 
 import (
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -10,6 +12,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/dev/gitops/gitref"
 	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -107,11 +110,22 @@ func isWord(c byte) bool {
 
 // diffText is a line's text, the differing words in its side's colour.
 func diffText(l *protocol.DiffLine, span wordSpan, mode diffMode, mono ggui.TextStyle, prefix string) ggui.Widget {
-	text := untab(l.GetText())
+	return diffTextHighlighted(l, span, mode, mono, prefix, "", false)
+}
+
+// maxInlineSearchSpans caps highlighted search spans per line so a short query
+// on a huge minified line never creates unbounded UI rich-text spans.
+const maxInlineSearchSpans = 64
+
+// diffTextHighlighted is diffText with optional local search match spans
+// computed on raw text (matching backend search, including literal tabs and
+// spaces) and mapped onto untab() byte offsets in O(N) time.
+func diffTextHighlighted(l *protocol.DiffLine, span wordSpan, mode diffMode, mono ggui.TextStyle, prefix, searchQuery string, activeMatch bool) ggui.Widget {
+	text, searchSpans := gitref.FindFoldSpansExpanded(l.GetText(), searchQuery, 4, maxInlineSearchSpans)
 	// Side by side, a long line is cut at its half; in one column it runs
 	// on, and the diff scrolls sideways.
 	cut := mode.Split && !mode.Wrap
-	if span.Lo == span.Hi {
+	if span.Lo == span.Hi && len(searchSpans) == 0 {
 		t := widget.Text(prefix + text).Style(mono)
 		if !mode.Wrap {
 			t = t.NoWrap()
@@ -125,11 +139,56 @@ func diffText(l *protocol.DiffLine, span wordSpan, mode diffMode, mono ggui.Text
 	if l.GetOp() == "-" {
 		mark = skin.DiffRemoved
 	}
-	t := widget.RichText(
-		widget.Span(prefix+text[:span.Lo]),
-		widget.Span(text[span.Lo:span.Hi]).Color(mark).Weight(ggui.WeightSemibold),
-		widget.Span(text[span.Hi:]),
-	).Style(mono)
+	searchColor := skin.AccentBright
+	if activeMatch {
+		searchColor = skin.DotWaiting
+	}
+
+	// Collect cut boundaries across changed-word and search spans (O(K log K) with K <= 2*maxInlineSearchSpans+4).
+	cuts := make([]int, 0, 4+2*len(searchSpans))
+	cuts = append(cuts, 0, len(text))
+	if span.Lo < span.Hi && span.Lo >= 0 && span.Hi <= len(text) {
+		cuts = append(cuts, span.Lo, span.Hi)
+	}
+	for _, sp := range searchSpans {
+		if sp[0] >= 0 && sp[1] <= len(text) && sp[0] < sp[1] {
+			cuts = append(cuts, sp[0], sp[1])
+		}
+	}
+	slices.Sort(cuts)
+	uniq := cuts[:0]
+	for _, c := range cuts {
+		if len(uniq) == 0 || uniq[len(uniq)-1] != c {
+			uniq = append(uniq, c)
+		}
+	}
+
+	// Merge sorted cut intervals against ordered non-overlapping searchSpans
+	// with a single moving cursor (strictly O(N)).
+	rich := make([]widget.TextSpan, 0, len(uniq)+1)
+	if prefix != "" {
+		rich = append(rich, widget.Span(prefix))
+	}
+	spIdx := 0
+	for i := 0; i+1 < len(uniq); i++ {
+		lo, hi := uniq[i], uniq[i+1]
+		if lo >= hi {
+			continue
+		}
+		for spIdx < len(searchSpans) && searchSpans[spIdx][1] <= lo {
+			spIdx++
+		}
+		inSearch := spIdx < len(searchSpans) && lo >= searchSpans[spIdx][0] && lo < searchSpans[spIdx][1]
+		seg := widget.Span(text[lo:hi])
+		switch {
+		case inSearch:
+			seg = seg.Color(searchColor).Weight(ggui.WeightBold)
+		case span.Lo < span.Hi && lo >= span.Lo && hi <= span.Hi:
+			seg = seg.Color(mark).Weight(ggui.WeightSemibold)
+		}
+		rich = append(rich, seg)
+	}
+	t := widget.RichText(rich...).Style(mono)
 	if !mode.Wrap {
 		t = t.NoWrap()
 	}
@@ -139,13 +198,138 @@ func diffText(l *protocol.DiffLine, span wordSpan, mode diffMode, mono ggui.Text
 	return t
 }
 
+// diffRowSearchOpts carries optional cross-file diff search highlight and
+// scroll-to-match jump state into diffRowsWithSearch.
+type diffRowSearchOpts struct {
+	Query       string
+	ActiveMatch *protocol.GitDiffSearchMatch
+	JumpSeq     uint64
+	Scroll      *diffScrollState
+}
+
+// diffKeyedRow is one virtualized row in diffRowsWithSearch, keyed stably for
+// widget.EachKeyed + ScrollController.JumpToKey.
+type diffKeyedRow struct {
+	Key   string
+	Build func() ggui.Widget
+}
+
+// diffScrollState keeps a persistent ScrollController and retry-until-painted
+// jump tracker per open diff tab (matching chatFinder in find.go).
+type diffScrollState struct {
+	scroll      *widget.ScrollController
+	marks       map[string]rowMark
+	serial      int
+	jumpKey     string
+	jumpTries   int
+	lastJumpSeq uint64
+}
+
+func newDiffScrollState() *diffScrollState {
+	return &diffScrollState{
+		scroll: &widget.ScrollController{},
+		marks:  map[string]rowMark{},
+	}
+}
+
+func (s *diffScrollState) jumpTo(key string, seq uint64) {
+	if s == nil || key == "" || seq == s.lastJumpSeq {
+		return
+	}
+	s.lastJumpSeq = seq
+	s.jumpKey = key
+	s.jumpTries = 0
+	s.scroll.JumpToKey(key)
+}
+
+func (s *diffScrollState) mark(key string, row ggui.Widget) ggui.Widget {
+	if s == nil {
+		return row
+	}
+	return &markedRow{child: row, note: func(r ggui.Rect) { s.marks[key] = rowMark{at: r, serial: s.serial} }}
+}
+
+func (s *diffScrollState) painted(dst *ggui.Canvas) {
+	if s == nil {
+		return
+	}
+	defer func() { s.serial++ }()
+	if s.jumpKey == "" {
+		return
+	}
+	if mk, ok := s.marks[s.jumpKey]; ok && mk.serial == s.serial {
+		s.jumpKey = ""
+		const room = 24
+		dst.RequestReveal(ggui.Rct(mk.at.Origin.Sub(ggui.Pt(0, room)), ggui.Sz(mk.at.Size.W, mk.at.Size.H+2*room)))
+		return
+	}
+	if s.jumpTries++; s.jumpTries < 6 {
+		s.scroll.JumpToKey(s.jumpKey)
+	} else {
+		s.jumpKey = ""
+	}
+}
+
+// findDiffMatchLine resolves a GitDiffSearchMatch to an index inside lines:
+// first matching exact (op, sideLine), then falling back to newLine or oldLine.
+func findDiffMatchLine(lines []*protocol.DiffLine, m *protocol.GitDiffSearchMatch) int {
+	if m == nil || len(lines) == 0 {
+		return -1
+	}
+	op := m.GetOp()
+	oldLine := m.GetOldLine()
+	newLine := m.GetNewLine()
+	for i, l := range lines {
+		if l.GetOp() != op {
+			continue
+		}
+		switch op {
+		case "-":
+			if oldLine > 0 && l.GetOld() == oldLine {
+				return i
+			}
+		case "+":
+			if newLine > 0 && l.GetNew() == newLine {
+				return i
+			}
+		case " ":
+			if (newLine > 0 && l.GetNew() == newLine) || (oldLine > 0 && l.GetOld() == oldLine) {
+				return i
+			}
+		}
+	}
+	// Fallback: match by newLine, then oldLine regardless of op.
+	if newLine > 0 {
+		for i, l := range lines {
+			if l.GetOp() != "@" && l.GetNew() == newLine {
+				return i
+			}
+		}
+	}
+	if oldLine > 0 {
+		for i, l := range lines {
+			if l.GetOp() != "@" && l.GetOld() == oldLine {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
 // diffRows draws a diff's lines, as many as the pane shows, in one column
 // or side by side. pick is called with a line clicked and whether Shift
 // was held; hunk with a hunk header's index, for its actions.
 func diffRows(d *protocol.Diff, mode diffMode, sel lineSel, pick func(i int, extend bool), hunk func(i int) ggui.Widget) ggui.Widget {
+	return diffRowsWithSearch(d, mode, sel, pick, hunk, diffRowSearchOpts{})
+}
+
+func diffRowsWithSearch(d *protocol.Diff, mode diffMode, sel lineSel, pick func(i int, extend bool), hunk func(i int) ggui.Widget, search diffRowSearchOpts) ggui.Widget {
 	mono := ggui.TextStyle{Font: ggui.DefaultMonoFont(), Size: 11.5}
 	lines := d.GetLines()[:min(len(d.GetLines()), maxShownDiffLines)]
 	words := changedWords(lines)
+	activeLineIdx := findDiffMatchLine(lines, search.ActiveMatch)
+	searchQuery := search.Query
+
 	num := func(n int) ggui.Widget {
 		s := ""
 		if n > 0 {
@@ -153,10 +337,12 @@ func diffRows(d *protocol.Diff, mode diffMode, sel lineSel, pick func(i int, ext
 		}
 		return widget.Box(widget.Text(s).Style(mono).Color(skin.ExtraMuted).NoWrap()).Width(34)
 	}
-	tint := func(op string, picked bool, w *widget.BoxWidget) ggui.Widget {
+	tint := func(op string, picked, isActive bool, w *widget.BoxWidget) ggui.Widget {
 		switch {
 		case picked:
 			return w.Fill(skin.AccentBright.Alpha(0.22))
+		case isActive:
+			return w.Fill(skin.DotWaiting.Alpha(0.20))
 		case op == "+":
 			return w.Fill(skin.DiffAddedBg)
 		case op == "-":
@@ -169,20 +355,39 @@ func diffRows(d *protocol.Diff, mode diffMode, sel lineSel, pick func(i int, ext
 	}
 	// A row is made as it comes into view: a diff of thousands of lines
 	// lays out the few dozen the pane shows.
-	var rows []func() ggui.Widget
+	var rows []diffKeyedRow
+	lineToRowKey := map[int]string{}
 	widest, widestCells := -1, 0 // the longest line's row, in one column
 	if !mode.Split {
 		for i, l := range lines {
 			if l.GetOp() == "@" {
-				rows = append(rows, func() ggui.Widget { return hunkRow(l, mono, hunk(i)) })
+				at := i
+				line := l
+				key := "h:" + strconv.Itoa(at)
+				rows = append(rows, diffKeyedRow{
+					Key:   key,
+					Build: func() ggui.Widget { return hunkRow(line, mono, hunk(at)) },
+				})
 				continue
 			}
 			if n := textCells(untab(l.GetText())); n > widestCells {
 				widest, widestCells = len(rows), n
 			}
-			rows = append(rows, func() ggui.Widget {
-				row := widget.Box(widget.Row(num(int(l.GetOld())), num(int(l.GetNew())), widget.Expanded(diffText(l, words[i], mode, mono, l.GetOp()+" "))).Gap(4)).Pad(1, 8)
-				return clickable(tint(l.GetOp(), sel.has(i), row), i)
+			at := i
+			line := l
+			key := "u:" + strconv.Itoa(at)
+			lineToRowKey[at] = key
+			isActive := at == activeLineIdx
+			rows = append(rows, diffKeyedRow{
+				Key: key,
+				Build: func() ggui.Widget {
+					row := widget.Box(widget.Row(
+						num(int(line.GetOld())),
+						num(int(line.GetNew())),
+						widget.Expanded(diffTextHighlighted(line, words[at], mode, mono, line.GetOp()+" ", searchQuery, isActive)),
+					).Gap(4)).Pad(1, 8)
+					return clickable(tint(line.GetOp(), sel.has(at), isActive, row), at)
+				},
 			})
 		}
 	} else {
@@ -197,20 +402,31 @@ func diffRows(d *protocol.Diff, mode diffMode, sel lineSel, pick func(i int, ext
 			if newSide {
 				n = l.GetNew()
 			}
-			cell := widget.Box(widget.Row(num(int(n)), widget.Expanded(diffText(l, words[i], mode, mono, ""))).Gap(4)).Pad(1, 8)
-			return clickable(tint(l.GetOp(), sel.has(i), cell), i)
+			isActive := i == activeLineIdx
+			cell := widget.Box(widget.Row(num(int(n)), widget.Expanded(diffTextHighlighted(l, words[i], mode, mono, "", searchQuery, isActive))).Gap(4)).Pad(1, 8)
+			return clickable(tint(l.GetOp(), sel.has(i), isActive, cell), i)
 		}
 		for i := 0; i < len(lines); {
 			l := lines[i]
 			switch l.GetOp() {
 			case "@":
 				at := i
-				rows = append(rows, func() ggui.Widget { return hunkRow(l, mono, hunk(at)) })
+				line := l
+				key := "h:" + strconv.Itoa(at)
+				rows = append(rows, diffKeyedRow{
+					Key:   key,
+					Build: func() ggui.Widget { return hunkRow(line, mono, hunk(at)) },
+				})
 				i++
 			case " ":
 				at := i
-				rows = append(rows, func() ggui.Widget {
-					return widget.Row(widget.Expanded(side(at, false)), vline(), widget.Expanded(side(at, true))).Stretch()
+				key := "s:" + strconv.Itoa(at) + ":" + strconv.Itoa(at)
+				lineToRowKey[at] = key
+				rows = append(rows, diffKeyedRow{
+					Key: key,
+					Build: func() ggui.Widget {
+						return widget.Row(widget.Expanded(side(at, false)), vline(), widget.Expanded(side(at, true))).Stretch()
+					},
 				})
 				i++
 			default:
@@ -231,30 +447,65 @@ func diffRows(d *protocol.Diff, mode diffMode, sel lineSel, pick func(i int, ext
 					if k < len(added) {
 						right = added[k]
 					}
-					rows = append(rows, func() ggui.Widget {
-						return widget.Row(widget.Expanded(side(left, false)), vline(), widget.Expanded(side(right, true))).Stretch()
+					key := "s:" + strconv.Itoa(left) + ":" + strconv.Itoa(right)
+					if left >= 0 {
+						lineToRowKey[left] = key
+					}
+					if right >= 0 {
+						lineToRowKey[right] = key
+					}
+					lIdx, rIdx := left, right
+					rows = append(rows, diffKeyedRow{
+						Key: key,
+						Build: func() ggui.Widget {
+							return widget.Row(widget.Expanded(side(lIdx, false)), vline(), widget.Expanded(side(rIdx, true))).Stretch()
+						},
 					})
 				}
 			}
 		}
 	}
 	if len(lines) < len(d.GetLines()) || d.GetTruncated() {
-		rows = append(rows, func() ggui.Widget {
-			return widget.Box(muted(widget.Text(T("The rest of the diff is not shown.")).Size(11.5))).Pad(8, 12)
+		rows = append(rows, diffKeyedRow{
+			Key: "trunc",
+			Build: func() ggui.Widget {
+				return widget.Box(muted(widget.Text(T("The rest of the diff is not shown.")).Size(11.5))).Pad(8, 12)
+			},
 		})
 	}
-	col := widget.Each(ggui.State(rows), func(row widget.EachItem[func() ggui.Widget]) ggui.Widget { return row.Initial()() }).
-		Stretch().EstimatedExtent(diffRowEstimate)
+
+	if search.Scroll != nil && activeLineIdx >= 0 && search.JumpSeq > 0 {
+		if key, ok := lineToRowKey[activeLineIdx]; ok {
+			search.Scroll.jumpTo(key, search.JumpSeq)
+		}
+	}
+
+	col := widget.EachKeyed(ggui.State(rows), func(r diffKeyedRow) string { return r.Key }, func(item widget.EachItem[diffKeyedRow]) ggui.Widget {
+		r := item.Initial()
+		w := r.Build()
+		if search.Scroll != nil {
+			return search.Scroll.mark(r.Key, w)
+		}
+		return w
+	}).Stretch().EstimatedExtent(diffRowEstimate)
+
+	var scrollWidget *widget.ScrollWidget
 	if mode.Wrap || mode.Split {
-		return widget.Scroll(col).Bar(skin.Surface3)
+		scrollWidget = widget.Scroll(col).Bar(skin.Surface3)
+	} else {
+		// Long lines run on, and the whole diff scrolls sideways to them, as
+		// far as the longest, which is laid out for its width alone.
+		var wide ggui.Widget = col
+		if widest >= 0 {
+			wide = &asWideAs{like: rows[widest].Build(), child: col}
+		}
+		scrollWidget = widget.Scroll(widget.Scroll(wide).Horizontal().Bar(skin.Surface3)).Bar(skin.Surface3)
 	}
-	// Long lines run on, and the whole diff scrolls sideways to them, as
-	// far as the longest, which is laid out for its width alone.
-	var wide ggui.Widget = col
-	if widest >= 0 {
-		wide = &asWideAs{like: rows[widest](), child: col}
+	if search.Scroll != nil {
+		scrollWidget = scrollWidget.Controller(search.Scroll.scroll)
+		return widget.Stack(scrollWidget, &afterPaint{fn: search.Scroll.painted}).Expand()
 	}
-	return widget.Scroll(widget.Scroll(wide).Horizontal().Bar(skin.Surface3)).Bar(skin.Surface3)
+	return scrollWidget
 }
 
 // diffRowEstimate is how tall a diff's row is taken to be until it is laid

@@ -62,6 +62,10 @@ type savedSession struct {
 	// PendingPromotion records an in-flight mid-session worktree promotion so
 	// a daemon crash mid-promotion can be swept cleanly on the next startup.
 	PendingPromotion *pendingPromotion
+	// TurnCheckpoint persists the latest turn checkpoint capture outcome
+	// (including failures/no-worktree) so daemon restarts never fall back to an
+	// older turn's checkpoint ref.
+	TurnCheckpoint *savedTurnCheckpoint
 }
 
 // pendingPromotion tracks an in-progress mid-session worktree promotion across
@@ -74,24 +78,33 @@ type pendingPromotion struct {
 	Phase          string `json:"phase"` // "preparing", "persisted"
 }
 
+type savedTurnCheckpoint struct {
+	Commit      string `json:"commit,omitempty"`
+	WorktreeKey string `json:"worktree_key,omitempty"`
+	CreatedAt   int64  `json:"created_at,omitempty"`
+	Captured    bool   `json:"captured,omitempty"`
+	Disabled    string `json:"disabled,omitempty"`
+}
+
 // savedJSON is a savedSession as sessions.json has it. The messages are in
 // protojson with their proto names, as encoding/json wrote them before:
 // times are RFC 3339 either way.
 type savedJSON struct {
-	Info             json.RawMessage     `json:"info"`
-	Request          json.RawMessage     `json:"request"`
-	TranscriptPath   string              `json:"transcript_path,omitempty"`
-	ACPSessionID     string              `json:"acp_session_id,omitempty"`
-	ParentID         string              `json:"parent_session,omitempty"`
-	ParentNodeID     string              `json:"parent_node,omitempty"`
-	PluginID         string              `json:"plugin_id,omitempty"`
-	PinnedRepo       *string             `json:"pinned_repo,omitempty"`
-	PinnedRemote     *string             `json:"pinned_remote,omitempty"`
-	Sandbox          string              `json:"sandbox,omitempty"`
-	Segments         []transcriptSegment `json:"segments,omitempty"`
-	PendingHandoff   string              `json:"pending_handoff,omitempty"`
-	ForceFresh       bool                `json:"force_fresh,omitempty"`
-	PendingPromotion *pendingPromotion   `json:"pending_promotion,omitempty"`
+	Info             json.RawMessage      `json:"info"`
+	Request          json.RawMessage      `json:"request"`
+	TranscriptPath   string               `json:"transcript_path,omitempty"`
+	ACPSessionID     string               `json:"acp_session_id,omitempty"`
+	ParentID         string               `json:"parent_session,omitempty"`
+	ParentNodeID     string               `json:"parent_node,omitempty"`
+	PluginID         string               `json:"plugin_id,omitempty"`
+	PinnedRepo       *string              `json:"pinned_repo,omitempty"`
+	PinnedRemote     *string              `json:"pinned_remote,omitempty"`
+	Sandbox          string               `json:"sandbox,omitempty"`
+	Segments         []transcriptSegment  `json:"segments,omitempty"`
+	PendingHandoff   string               `json:"pending_handoff,omitempty"`
+	ForceFresh       bool                 `json:"force_fresh,omitempty"`
+	PendingPromotion *pendingPromotion    `json:"pending_promotion,omitempty"`
+	TurnCheckpoint   *savedTurnCheckpoint `json:"turn_checkpoint,omitempty"`
 }
 
 var (
@@ -114,6 +127,7 @@ func (e savedSession) MarshalJSON() ([]byte, error) {
 		PinnedRepo: e.PinnedRepo, PinnedRemote: e.PinnedRemote,
 		Sandbox: e.Sandbox, Segments: e.Segments,
 		PendingHandoff: e.PendingHandoff, ForceFresh: e.ForceFresh, PendingPromotion: e.PendingPromotion,
+		TurnCheckpoint: e.TurnCheckpoint,
 	})
 }
 
@@ -134,6 +148,7 @@ func (e *savedSession) UnmarshalJSON(data []byte) error {
 	e.PendingHandoff = raw.PendingHandoff
 	e.ForceFresh = raw.ForceFresh
 	e.PendingPromotion = raw.PendingPromotion
+	e.TurnCheckpoint = raw.TurnCheckpoint
 	if len(raw.Info) > 0 {
 		if err := savedUnmarshal.Unmarshal(raw.Info, e.Info); err != nil {
 			return fmt.Errorf("info: %w", err)
@@ -224,10 +239,45 @@ func (d *Daemon) loadSessions(dir string) error {
 				entry.Info.Caps = agentreg.Caps(entry.Info.GetAgent())
 			}
 		}
+		if entry.TurnCheckpoint != nil && entry.TurnCheckpoint.Captured {
+			d.turns.restore(id, turnCheckpointRecord{
+				commit:      entry.TurnCheckpoint.Commit,
+				worktreeKey: entry.TurnCheckpoint.WorktreeKey,
+				createdAt:   entry.TurnCheckpoint.CreatedAt,
+				disabled:    entry.TurnCheckpoint.Disabled,
+				captured:    true,
+			})
+		}
 		saved.Sessions[id] = entry
 	}
 	d.saved, d.sessionPath = saved.Sessions, path
 	return nil
+}
+
+// persistTurnCheckpoint saves session id's latest turn checkpoint outcome in
+// sessions.json so daemon restarts do not resurrect a previous turn's ref.
+func (d *Daemon) persistTurnCheckpoint(id string, rec turnCheckpointRecord) {
+	if id == "" {
+		return
+	}
+	d.sessionMu.Lock()
+	defer d.sessionMu.Unlock()
+	if cur, ok := d.turns.latest(id); !ok || cur.seq > rec.seq {
+		return
+	}
+	entry, ok := d.saved[id]
+	if !ok {
+		return
+	}
+	entry.TurnCheckpoint = &savedTurnCheckpoint{
+		Commit:      rec.commit,
+		WorktreeKey: rec.worktreeKey,
+		CreatedAt:   rec.createdAt,
+		Captured:    rec.captured,
+		Disabled:    rec.disabled,
+	}
+	d.saved[id] = entry
+	_ = d.saveSessionsLocked()
 }
 
 // saveSessionsLocked atomically replaces the node's private launch history.
@@ -290,7 +340,15 @@ func (d *Daemon) withHead(info *protocol.SessionInfo) *protocol.SessionInfo {
 		return info
 	}
 	h := d.heads.of(info.GetProject())
-	info.Branch, info.Repo, info.Owner, info.Remote, info.GitStamp = h.branch, h.repo, h.owner, h.remote, h.stamp
+	stamp := h.stamp
+	if cp := d.turns.stampPart(info.GetId()); cp != "" {
+		if stamp != "" {
+			stamp += "+cp:" + cp
+		} else {
+			stamp = "cp:" + cp
+		}
+	}
+	info.Branch, info.Repo, info.Owner, info.Remote, info.GitStamp = h.branch, h.repo, h.owner, h.remote, stamp
 	wtPath := info.GetWorktree().GetPath()
 	if wtPath == "" {
 		wtPath = linkedWorktreeForPath(info.GetProject()).GetPath()

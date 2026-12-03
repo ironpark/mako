@@ -237,6 +237,7 @@ const (
 	cmdToast             = "mako.toast"
 	cmdCopyText          = "mako.copyText"
 	cmdOpenDiff          = "mako.openDiff"
+	cmdSearchDiff        = "mako.searchDiff"
 	cmdOpenFile          = "mako.openFile"
 	cmdOpenForge         = "mako.openForge"
 	cmdShowRepository    = "mako.showRepository"
@@ -305,13 +306,19 @@ func (h *host) CommandsRunCommand(_ context.Context, req *hostapi.RunCommandRequ
 			Preview bool   `json:"preview"`
 			// Pull is the pull request whose change at Commit, its
 			// head, the diff is of.
-			Pull int64 `json:"pull"`
+			Pull       int64  `json:"pull"`
+			DiffScope  string `json:"diffScope"`
+			Checkpoint string `json:"checkpoint"`
+			SessionID  string `json:"sessionId"`
 		}
 		if err := json.Unmarshal([]byte(req.GetArg()), &a); err != nil {
 			return nil, fmt.Errorf("%s: invalid JSON argument: %w", cmdOpenDiff, err)
 		}
 		if a.Pull < 0 || (a.Pull > 0 && a.Commit == "") {
 			return nil, fmt.Errorf("%s: a pull request's diff needs its number and head commit", cmdOpenDiff)
+		}
+		if err := validatePluginDiffSelectors(a.DiffScope, a.Base, a.Commit, a.Checkpoint, a.SessionID, a.Pull); err != nil {
+			return nil, fmt.Errorf("%s: %w", cmdOpenDiff, err)
 		}
 		if a.Folder == "" {
 			if node, folder, ok := h.activeFolder(); ok {
@@ -336,20 +343,78 @@ func (h *host) CommandsRunCommand(_ context.Context, req *hostapi.RunCommandRequ
 			}
 		}
 		if err := h.p.appendIntent(&protocol.PluginOpen{
-			Kind:    "diff",
-			Node:    intentNode(a.Node),
-			Folder:  a.Folder,
-			Repo:    a.Repo,
-			Path:    a.Path,
-			From:    a.From,
-			Status:  a.Status,
-			Added:   a.Added,
-			Removed: a.Removed,
-			Binary:  a.Binary,
-			Commit:  a.Commit,
-			Base:    a.Base,
-			Preview: a.Preview,
-			Number:  a.Pull,
+			Kind:       "diff",
+			Node:       intentNode(a.Node),
+			Folder:     a.Folder,
+			Repo:       a.Repo,
+			Path:       a.Path,
+			From:       a.From,
+			Status:     a.Status,
+			Added:      a.Added,
+			Removed:    a.Removed,
+			Binary:     a.Binary,
+			Commit:     a.Commit,
+			Base:       a.Base,
+			Preview:    a.Preview,
+			Number:     a.Pull,
+			DiffScope:  a.DiffScope,
+			Checkpoint: a.Checkpoint,
+			SessionId:  a.SessionID,
+		}); err != nil {
+			return nil, err
+		}
+		return &hostapi.RunCommandResponse{}, nil
+	case cmdSearchDiff:
+		if !h.p.isGesture() {
+			return nil, fmt.Errorf("%s runs only in answer to the user's tap or command", cmdSearchDiff)
+		}
+		if !h.p.canQueueIntent() {
+			return nil, fmt.Errorf("at most %d window intents may be queued per gesture", maxPluginIntents)
+		}
+		var a struct {
+			Node       string `json:"node"`
+			Folder     string `json:"folder"`
+			Repo       string `json:"repo"`
+			DiffScope  string `json:"diffScope"`
+			Base       string `json:"base"`
+			Commit     string `json:"commit"`
+			Checkpoint string `json:"checkpoint"`
+			SessionID  string `json:"sessionId"`
+		}
+		if raw := strings.TrimSpace(req.GetArg()); raw != "" {
+			if err := json.Unmarshal([]byte(raw), &a); err != nil {
+				return nil, fmt.Errorf("%s: invalid JSON argument: %w", cmdSearchDiff, err)
+			}
+		}
+		if err := validatePluginDiffSelectors(a.DiffScope, a.Base, a.Commit, a.Checkpoint, a.SessionID, 0); err != nil {
+			return nil, fmt.Errorf("%s: %w", cmdSearchDiff, err)
+		}
+		if a.Folder == "" {
+			if node, folder, ok := h.activeFolder(); ok {
+				if a.Node == "" {
+					a.Node = node
+				}
+				a.Folder = folder
+			}
+		}
+		if err := h.allowIntentPath(a.Node, a.Folder); err != nil {
+			return nil, fmt.Errorf("%s: %w", cmdSearchDiff, err)
+		}
+		if a.Repo != "" {
+			if err := h.allowIntentPath(a.Node, a.Repo); err != nil {
+				return nil, fmt.Errorf("%s: repo %q is not allowed", cmdSearchDiff, a.Repo)
+			}
+		}
+		if err := h.p.appendIntent(&protocol.PluginOpen{
+			Kind:       "search_diff",
+			Node:       intentNode(a.Node),
+			Folder:     a.Folder,
+			Repo:       a.Repo,
+			DiffScope:  a.DiffScope,
+			Base:       a.Base,
+			Commit:     a.Commit,
+			Checkpoint: a.Checkpoint,
+			SessionId:  a.SessionID,
 		}); err != nil {
 			return nil, err
 		}
@@ -1023,4 +1088,59 @@ func (h *host) DatafsDataStats(_ context.Context, req *hostapi.DataStatsRequest)
 		return nil, err
 	}
 	return h.p.datafs.stats(req.GetScope())
+}
+
+// validatePluginDiffSelectors rejects unknown diff scopes and conflicting
+// selector tuples at the plugin open-intent boundary before the GUI can derive
+// an unintended scope.
+func validatePluginDiffSelectors(diffScope, base, commit, checkpoint, sessionID string, pull int64) error {
+	scope := strings.TrimSpace(diffScope)
+	base = strings.TrimSpace(base)
+	commit = strings.TrimSpace(commit)
+	checkpoint = strings.TrimSpace(checkpoint)
+	sessionID = strings.TrimSpace(sessionID)
+
+	if pull > 0 {
+		if scope != "" || base != "" || checkpoint != "" || sessionID != "" {
+			return errors.New("conflicting selectors: pull cannot be combined with diffScope/base/checkpoint/sessionId")
+		}
+		return nil
+	}
+	if scope == "" {
+		// Legacy untagged openDiff / searchDiff: allow at most one selector family.
+		n := 0
+		for _, set := range []bool{commit != "", base != "", checkpoint != "" || sessionID != ""} {
+			if set {
+				n++
+			}
+		}
+		if n > 1 {
+			return errors.New("conflicting diff selectors: specify at most one of commit, base, or checkpoint/sessionId")
+		}
+		return nil
+	}
+	switch scope {
+	case protocol.DiffScopeUncommitted:
+		if base != "" || commit != "" || checkpoint != "" || sessionID != "" {
+			return errors.New("conflicting selectors for uncommitted scope")
+		}
+	case protocol.DiffScopeLatestTurn:
+		if base != "" || commit != "" {
+			return errors.New("conflicting selectors for latest_turn scope")
+		}
+	case protocol.DiffScopeCommit:
+		if commit == "" {
+			return errors.New("commit scope requires commit")
+		}
+		if base != "" || checkpoint != "" || sessionID != "" {
+			return errors.New("conflicting selectors for commit scope")
+		}
+	case protocol.DiffScopeBranch:
+		if commit != "" || checkpoint != "" || sessionID != "" {
+			return errors.New("conflicting selectors for branch scope")
+		}
+	default:
+		return fmt.Errorf("unknown diffScope %q", scope)
+	}
+	return nil
 }

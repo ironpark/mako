@@ -264,6 +264,12 @@ message Envelope {
     TestTextModel test_text_model = 196;
     TextModelTestResult text_model_test_result = 197;
 
+    // Per-turn diff scopes and cross-file diff search (revision 66).
+    GitScopedChanges git_scoped_changes = 200;
+    GitScopedChangesResult git_scoped_changes_result = 201;
+    GitDiffSearch git_diff_search = 202;
+    GitDiffSearchResult git_diff_search_result = 203;
+
     // Mid-session worktree promotion (revision 64).
     PromoteToWorktree promote_to_worktree = 206;
     PromoteToWorktreeResult promote_to_worktree_result = 207;

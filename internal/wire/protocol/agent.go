@@ -30,7 +30,13 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = 65
+const Revision = 66
+
+// RevisionDiffScopes adds per-turn diff scopes and cross-file diff search:
+// GitScopedChanges / GitScopedChangesResult (Envelope 200-201), GitDiffSearch /
+// GitDiffSearchResult (Envelope 202-203), GitDiff checkpoint/session fields,
+// GitLog.base, and PluginOpen diff_scope/checkpoint/session_id fields.
+const RevisionDiffScopes = 66
 
 // RevisionTextModel adds node-local lightweight text-generation model
 // configuration and testing (GetTextModel, TextModelStatus, SetTextModel,

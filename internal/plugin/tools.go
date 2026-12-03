@@ -114,6 +114,7 @@ func (m *Manager) CallToolScoped(ctx context.Context, pluginID, toolID string, a
 	if err != nil {
 		return "", err
 	}
+	resolvedScope = p.filterScopeForPlugin(resolvedScope)
 	if len(argsJSON) == 0 {
 		argsJSON = []byte(`{}`)
 	}

@@ -69,31 +69,72 @@ func (m *model) bringBack(id string) bool {
 
 // diffTab is what a diff tab shows.
 type diffTab struct {
-	Root    fileRoot // the project it was opened from, which the panels keep showing
-	Repo    string   // the work tree on the node
-	Commit  string   // the commit whose change it is, "" for the work tree's
-	Base    string   // the branch the work tree's changes are read since, "" for HEAD
-	Pull    int64    // the pull request whose change it is, read from its forge at Commit, its head
-	File    *protocol.GitFile
-	Diff    *protocol.Diff
-	Err     string
-	Loading bool
-	Preview bool // the next file opened takes this tab
+	Root       fileRoot // the project it was opened from, which the panels keep showing
+	Repo       string   // the work tree on the node
+	Scope      string   // "", "uncommitted", "latest_turn", "commit", "branch"
+	Commit     string   // the commit whose change it is, "" for non-commit
+	Base       string   // the branch the work tree's changes are read since, "" for HEAD
+	SessionID  string   // symbolic session ID for latest_turn scope
+	Checkpoint string   // resolved checkpoint commit SHA for latest_turn scope
+	Pull       int64    // the pull request whose change it is, read from its forge at Commit, its head
+	File       *protocol.GitFile
+	Diff       *protocol.Diff
+	Err        string
+	Loading    bool
+	Preview    bool // the next file opened takes this tab
+	readGen    uint64
 }
 
 // Name is the file's name.
 func (d diffTab) Name() string { return baseName(d.File.GetPath()) }
 
-// workTree reports whether the diff is of the work tree against HEAD, the
-// changes a hunk can be undone in.
-func (d diffTab) workTree() bool { return d.Commit == "" && d.Base == "" }
+// effectiveScope returns the canonical scope for d.
+func (d diffTab) effectiveScope() string {
+	if d.Pull > 0 {
+		return "pull"
+	}
+	switch d.Scope {
+	case protocol.DiffScopeUncommitted, protocol.DiffScopeLatestTurn, protocol.DiffScopeCommit, protocol.DiffScopeBranch:
+		return d.Scope
+	}
+	if d.Commit != "" {
+		return protocol.DiffScopeCommit
+	}
+	if d.Checkpoint != "" || d.SessionID != "" {
+		return protocol.DiffScopeLatestTurn
+	}
+	if d.Base != "" {
+		return protocol.DiffScopeBranch
+	}
+	return protocol.DiffScopeUncommitted
+}
 
-// against is what the diff is read against, as its tab's ID has it.
+// workTree reports whether the diff is of the mutable work tree against HEAD
+// ("uncommitted"), the only scope where Discard Hunk is permitted.
+func (d diffTab) workTree() bool {
+	return d.effectiveScope() == protocol.DiffScopeUncommitted &&
+		d.Pull == 0 && d.Commit == "" && d.Base == "" && d.Checkpoint == "" && d.SessionID == ""
+}
+
+// against is the scope-tagged identity segment used in a diff tab's ID:
+// uncommitted | turn:<sessionID> | commit:<hash> | branch:<base> | #<pull>@<head>.
 func (d diffTab) against() string {
 	if d.Pull > 0 {
 		return fmt.Sprintf("#%d@%s", d.Pull, d.Commit)
 	}
-	return d.Commit + d.Base
+	switch d.effectiveScope() {
+	case protocol.DiffScopeLatestTurn:
+		if d.SessionID != "" {
+			return "turn:" + d.SessionID
+		}
+		return "turn@" + d.Checkpoint
+	case protocol.DiffScopeCommit:
+		return "commit:" + d.Commit
+	case protocol.DiffScopeBranch:
+		return "branch:" + d.Base
+	default:
+		return protocol.DiffScopeUncommitted
+	}
 }
 
 func diffTabID(node, repo, against, path string) string {
@@ -121,6 +162,9 @@ func (m *model) openDiffFrom(from diffTab, f *protocol.GitFile, preview bool) {
 	m.putDiff(from, f, preview)
 	if replaced != "" {
 		m.replaceTab(replaced, id)
+		if m.diffSearch != nil {
+			m.diffSearch.dropScroll(replaced)
+		}
 		m.Diffs.Update(func(v map[string]diffTab) map[string]diffTab {
 			v = maps.Clone(v)
 			delete(v, replaced)
@@ -155,9 +199,25 @@ func (m *model) putDiff(from diffTab, f *protocol.GitFile, preview bool) string 
 		v = maps.Clone(v)
 		d, ok := v[id]
 		if !ok {
-			d = diffTab{Root: from.Root, Repo: from.Repo, Commit: from.Commit, Base: from.Base, Pull: from.Pull, Loading: true, Preview: preview}
-		} else if !preview {
-			d.Preview = false
+			d = diffTab{
+				Root:       from.Root,
+				Repo:       from.Repo,
+				Scope:      from.Scope,
+				Commit:     from.Commit,
+				Base:       from.Base,
+				SessionID:  from.SessionID,
+				Checkpoint: from.Checkpoint,
+				Pull:       from.Pull,
+				Loading:    true,
+				Preview:    preview,
+			}
+		} else {
+			if !preview {
+				d.Preview = false
+			}
+			if from.SessionID == "" && from.Checkpoint != "" {
+				d.Checkpoint = from.Checkpoint
+			}
 		}
 		d.File = f
 		v[id] = d
@@ -200,14 +260,79 @@ func (m *model) readDiff(id string) {
 	if !ok {
 		return
 	}
-	req := &protocol.GitDiff{NodeId: m.remoteID(d.Root.Node), Root: d.Repo, Path: d.File.GetPath(), From: d.File.GetFrom(), Commit: d.Commit, Base: d.Base, Pull: d.Pull}
+	gen := d.readGen + 1
+	m.updateDiff(id, func(cur *diffTab) { cur.readGen = gen })
+
+	req := &protocol.GitDiff{
+		NodeId: m.remoteID(d.Root.Node),
+		Root:   d.Repo,
+		Path:   d.File.GetPath(),
+		From:   d.File.GetFrom(),
+	}
+	wantScope := d.effectiveScope()
+	switch wantScope {
+	case "pull":
+		req.Pull = d.Pull
+		req.Commit = d.Commit
+	case protocol.DiffScopeCommit:
+		req.Commit = d.Commit
+	case protocol.DiffScopeLatestTurn:
+		if !m.supportsDiffScopes(d.Root.Node) {
+			m.updateDiff(id, func(cur *diffTab) {
+				if cur.readGen != gen {
+					return
+				}
+				cur.Diff, cur.Loading = nil, false
+				cur.Err = T("The mako on this node is older and cannot do this. Update it there.")
+			})
+			return
+		}
+		// Keep symbolic session requests symbolic so a failed turn capture
+		// never falls back to a prior turn's resolved SHA.
+		if d.SessionID != "" {
+			req.SessionId = d.SessionID
+		} else {
+			req.Checkpoint = d.Checkpoint
+		}
+	case protocol.DiffScopeBranch:
+		if d.Base == "auto" && !m.supportsDiffScopes(d.Root.Node) {
+			m.updateDiff(id, func(cur *diffTab) {
+				if cur.readGen != gen {
+					return
+				}
+				cur.Diff, cur.Loading = nil, false
+				cur.Err = T("The mako on this node is older and cannot do this. Update it there.")
+			})
+			return
+		}
+		req.Base = d.Base
+	}
 	fetch(m, 20*time.Second, func(ctx context.Context, c *client.Client) (*protocol.Diff, error) {
 		return c.GitDiff(ctx, req)
 	}, func(diff *protocol.Diff, err error) {
-		m.updateDiff(id, func(d *diffTab) {
-			d.Diff, d.Err, d.Loading = diff, "", false
+		m.updateDiff(id, func(cur *diffTab) {
+			if cur.readGen != gen {
+				return // discard late reply for a superseded read generation
+			}
+			if err == nil && diff != nil && wantScope == protocol.DiffScopeLatestTurn {
+				if diff.GetDiffScope() != protocol.DiffScopeLatestTurn ||
+					(cur.SessionID == "" && cur.Checkpoint != "" && diff.GetCheckpoint() != cur.Checkpoint) {
+					cur.Diff, cur.Loading = nil, false
+					cur.Err = T("The mako on this node is older and cannot do this. Update it there.")
+					return
+				}
+			}
+			cur.Diff, cur.Err, cur.Loading = diff, "", false
 			if err != nil {
-				d.Err = nodeErr(err)
+				cur.Diff = nil
+				if cur.SessionID != "" {
+					cur.Checkpoint = ""
+				}
+				cur.Err = nodeErr(err)
+				return
+			}
+			if diff != nil && diff.GetCheckpoint() != "" {
+				cur.Checkpoint = diff.GetCheckpoint()
 			}
 		})
 	})
@@ -230,16 +355,47 @@ func (m *model) updateDiff(id string, fn func(*diffTab)) {
 // its changes are read again: a file may have changed with the rest, or
 // have none left.
 func (m *model) followChanges(g diffGroup, ch *protocol.GitChanges) {
+	m.followChangesWithCheckpoint(g, ch, "", "")
+}
+
+func (m *model) followChangesWithCheckpoint(g diffGroup, ch *protocol.GitChanges, newCheckpoint, disabledReason string) {
 	for id, d := range ggui.Peek(m.Diffs) {
 		if d.Pull > 0 || d.Commit != "" || d.group() != g {
 			continue
 		}
-		i := slices.IndexFunc(ch.GetFiles(), func(f *protocol.GitFile) bool { return f.GetPath() == d.File.GetPath() })
-		if i < 0 {
-			m.updateDiff(id, func(d *diffTab) { d.Diff, d.Err = &protocol.Diff{}, "" })
+		if disabledReason != "" {
+			m.updateDiff(id, func(cur *diffTab) {
+				cur.readGen++
+				if cur.SessionID != "" {
+					cur.Checkpoint = ""
+				}
+				cur.Diff = nil
+				cur.Loading = false
+				cur.Err = disabledReason
+			})
 			continue
 		}
-		m.updateDiff(id, func(d *diffTab) { d.File = ch.GetFiles()[i] })
+		i := slices.IndexFunc(ch.GetFiles(), func(f *protocol.GitFile) bool { return f.GetPath() == d.File.GetPath() })
+		if i < 0 {
+			m.updateDiff(id, func(cur *diffTab) {
+				cur.readGen++
+				if cur.SessionID != "" {
+					cur.Checkpoint = newCheckpoint
+				} else if newCheckpoint != "" {
+					cur.Checkpoint = newCheckpoint
+				}
+				cur.Diff, cur.Err, cur.Loading = &protocol.Diff{}, "", false
+			})
+			continue
+		}
+		m.updateDiff(id, func(cur *diffTab) {
+			cur.File = ch.GetFiles()[i]
+			if cur.SessionID != "" {
+				cur.Checkpoint = newCheckpoint
+			} else if newCheckpoint != "" {
+				cur.Checkpoint = newCheckpoint
+			}
+		})
 		m.readDiff(id)
 	}
 }
@@ -247,6 +403,9 @@ func (m *model) followChanges(g diffGroup, ch *protocol.GitChanges) {
 // closeDiff closes a diff's tab.
 func (m *model) closeDiff(id string) {
 	m.closeTab(id)
+	if m.diffSearch != nil {
+		m.diffSearch.dropScroll(id)
+	}
 	m.Diffs.Update(func(v map[string]diffTab) map[string]diffTab {
 		v = maps.Clone(v)
 		delete(v, id)
@@ -331,6 +490,8 @@ func diffTabFace(m *model, id string, d diffTab, selected, focused bool) ggui.Wi
 	switch {
 	case d.Pull > 0:
 		label += fmt.Sprintf(" · #%d", d.Pull)
+	case d.effectiveScope() == protocol.DiffScopeLatestTurn:
+		label += " · " + T("Turn")
 	case d.Commit != "":
 		label += " @ " + shortHash(d.Commit)
 	case d.Base != "":
@@ -368,10 +529,12 @@ func diffTabView(m *model, id string) ggui.Widget {
 		return len(m.diffChanges.Groups.Get()[cur.group()].GetFiles())
 	})
 	type shown struct {
-		D    diffTab
-		Mode diffMode
-		Sel  lineSel
-		Sibs int
+		D          diffTab
+		Mode       diffMode
+		Sel        lineSel
+		Sibs       int
+		SearchQ    string
+		ActiveJump diffSearchActiveForTab
 	}
 	state := ggui.Derived(func() shown {
 		cur := d.Get()
@@ -379,9 +542,29 @@ func diffTabView(m *model, id string) ggui.Widget {
 		if s.To >= len(cur.Diff.GetLines()) {
 			s = noSel // the diff was read again, shorter
 		}
-		return shown{cur, mode.Get(), s, sibs.Get()}
+		sq, aj := "", diffSearchActiveForTab{}
+		if m.diffSearch != nil && m.diffSearch.Open.Get() {
+			target := m.diffSearch.Target.Get()
+			if target.matchesTab(cur) {
+				res := m.diffSearch.Result.Get()
+				sq = res.Query
+				if sq == "" {
+					sq = m.diffSearch.Query.Get()
+				}
+				if res.ActiveIdx >= 0 && res.ActiveIdx < len(res.Matches) {
+					mt := res.Matches[res.ActiveIdx]
+					if mt.GetPath() == cur.File.GetPath() && !mt.GetDrawerOnly() {
+						aj = diffSearchActiveForTab{Match: mt, JumpSeq: res.JumpSeq}
+					}
+				}
+			}
+		}
+		return shown{cur, mode.Get(), s, sibs.Get(), sq, aj}
 	}).WithEqual(func(a, b shown) bool {
-		return a.Mode == b.Mode && a.Sel == b.Sel && a.Sibs == b.Sibs && a.D.Err == b.D.Err && a.D.Loading == b.D.Loading &&
+		return a.Mode == b.Mode && a.Sel == b.Sel && a.Sibs == b.Sibs &&
+			a.SearchQ == b.SearchQ && a.ActiveJump.JumpSeq == b.ActiveJump.JumpSeq &&
+			protocol.Same(a.ActiveJump.Match, b.ActiveJump.Match) &&
+			a.D.Err == b.D.Err && a.D.Loading == b.D.Loading &&
 			protocol.Same(a.D.File, b.D.File) && protocol.Same(a.D.Diff, b.D.Diff)
 	})
 	return ggui.View(state, func(v shown) ggui.Widget {
@@ -411,7 +594,13 @@ func diffTabView(m *model, id string) ggui.Widget {
 		if note := diffNote(dt.Loading, dt.Err, dt.Diff); note != nil {
 			body = note
 		} else {
-			body = diffRows(dt.Diff, v.Mode, v.Sel, pick, hunk)
+			scrollState := m.diffSearch.scrollFor(id)
+			body = diffRowsWithSearch(dt.Diff, v.Mode, v.Sel, pick, hunk, diffRowSearchOpts{
+				Query:       v.SearchQ,
+				ActiveMatch: v.ActiveJump.Match,
+				JumpSeq:     v.ActiveJump.JumpSeq,
+				Scroll:      scrollState,
+			})
 		}
 		rows := []ggui.Widget{
 			diffHeader(dt.File, diffTools(m, id, dt, v.Mode)),
@@ -462,6 +651,7 @@ func diffTools(m *model, id string, d diffTab, mode diffMode) ggui.Widget {
 		)
 	}
 	return widget.Row(append(tools,
+		iconButton("search", T("Search diff"), func() { m.openDiffSearchForTab(id) }),
 		toggle("columns-2", T("Side by side"), mode.Split, func(p *prefs) { p.DiffSplit = !p.DiffSplit }),
 		toggle("wrap-text", T("Wrap long lines"), mode.Wrap, func(p *prefs) { p.DiffWrap = !p.DiffWrap }),
 		iconButton("refresh-cw", T("Refresh"), func() { m.readDiff(id) }),
@@ -474,6 +664,8 @@ func diffHeaderBar(m *model, id string, d diffTab) ggui.Widget {
 	host := nodeName(ggui.Peek(m.Nodes), d.Root.Node)
 	what := T("Changes")
 	switch {
+	case d.effectiveScope() == protocol.DiffScopeLatestTurn:
+		what = T("Latest turn")
 	case d.Commit != "":
 		what = shortHash(d.Commit)
 	case d.Base != "":

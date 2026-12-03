@@ -54,6 +54,16 @@ const en = {
   "Remove worktree": "Remove worktree",
 
   // Changes & commit box
+  "Uncommitted": "Uncommitted",
+  "Latest turn": "Latest turn",
+  "Commits": "Commits",
+  "Search diff": "Search diff",
+  "Commit": "Commit",
+  "Turn · {age}": "Turn · {age}",
+  "No turn checkpoint yet.": "No turn checkpoint yet.",
+  "No commits on this branch yet.": "No commits on this branch yet.",
+  "vs {base}": "vs {base}",
+  "Unpushed · vs {base}": "Unpushed · vs {base}",
   "Commit {name}": "Commit {name}",
   "Commit message": "Commit message",
   "Enter a commit message.": "Enter a commit message.",
@@ -505,6 +515,16 @@ const ko: Record<I18nKey, string> = {
   "Remove worktree": "worktree 제거",
 
   // Changes & commit box
+  "Uncommitted": "미커밋",
+  "Latest turn": "최근 턴",
+  "Commits": "커밋",
+  "Search diff": "Diff 검색",
+  "Commit": "커밋",
+  "Turn · {age}": "턴 · {age}",
+  "No turn checkpoint yet.": "아직 턴 체크포인트가 없습니다.",
+  "No commits on this branch yet.": "이 브랜치에 아직 커밋이 없습니다.",
+  "vs {base}": "{base} 대비",
+  "Unpushed · vs {base}": "미푸시 · {base} 대비",
   "Commit {name}": "{name} 커밋에 포함",
   "Commit message": "커밋 메시지",
   "Enter a commit message.": "커밋 메시지를 입력하세요.",

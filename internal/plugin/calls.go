@@ -135,7 +135,7 @@ func (p *plugin) render(key string) {
 	}
 	blockID, scopeKey, instID, params, locale, standalone := in.id, in.scopeKey, in.instID, in.params, in.locale, in.standaloneLocked()
 	p.mu.Unlock()
-	sc := p.m.resolveScope(scopeKey)
+	sc := p.resolveScopeForPlugin(scopeKey)
 	sc.Locale = normalizeLocale(locale)
 	sc.View = View{Standalone: standalone}
 	sc.Tab = tabContextFor(instID, params)
@@ -323,7 +323,7 @@ func (p *plugin) load(in *instance) {
 	if p.rt == nil {
 		return
 	}
-	sc := p.m.resolveScope(in.scopeKey)
+	sc := p.resolveScopeForPlugin(in.scopeKey)
 	sc.Locale = normalizeLocale(locale)
 	sc.View = View{Standalone: standalone}
 	sc.Tab = tabContextFor(instID, params)

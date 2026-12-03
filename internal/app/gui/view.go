@@ -62,6 +62,7 @@ func window(m *model) ggui.Widget {
 				return main
 			})),
 		// Outside the document, so that no layout hides it.
+		diffSearchOverlay(m),
 		layoutBar(m),
 		pluginAskBar(m),
 		pluginAgentBar(m),

@@ -18,11 +18,27 @@ import (
 // live refresh via watchTree / session gitStamp / fallback poll) and commit
 // file lists (for stepping through a commit's files).
 
-// diffGroup identifies a set of working-tree changes shared by open diff tabs.
+// diffGroup identifies a set of scoped changes shared by open diff tabs.
+// Scope is "" for uncommitted, "latest_turn", or "branch".
+// For symbolic latest_turn groups, SessionID is set and Checkpoint is "";
+// for pinned checkpoint groups (no session), Checkpoint is set.
 type diffGroup struct {
-	Root fileRoot
-	Repo string
-	Base string
+	Root       fileRoot
+	Repo       string
+	Scope      string
+	Base       string
+	SessionID  string
+	Checkpoint string
+}
+
+func (g diffGroup) effectiveScope() string {
+	if g.Scope != "" {
+		return g.Scope
+	}
+	if g.Base != "" {
+		return protocol.DiffScopeBranch
+	}
+	return protocol.DiffScopeUncommitted
 }
 
 // watchRoot is the work tree watched for changes in g.
@@ -67,7 +83,15 @@ func newDiffChangesState() *diffChangesState {
 }
 
 func (d diffTab) group() diffGroup {
-	return diffGroup{Root: d.Root, Repo: d.Repo, Base: d.Base}
+	sc := d.effectiveScope()
+	if sc == protocol.DiffScopeUncommitted {
+		sc = ""
+	}
+	cp := ""
+	if sc == protocol.DiffScopeLatestTurn && d.SessionID == "" {
+		cp = d.Checkpoint
+	}
+	return diffGroup{Root: d.Root, Repo: d.Repo, Scope: sc, Base: d.Base, SessionID: d.SessionID, Checkpoint: cp}
 }
 
 func (d diffTab) commitKey() diffCommitKey {
@@ -96,10 +120,13 @@ func openDiffGroups(diffs map[string]diffTab) (map[diffGroup]bool, map[diffCommi
 // working-tree diff tabs, and polls those whose nodes do not watch them.
 // It runs under the window's owner (setup).
 func followDiffChanges(m *model) {
-	// Prune cached state when diff tabs close.
+	// Prune cached state and scroll controllers when diff tabs close or replace previews.
 	ggui.Watch(m.Diffs, func(diffs map[string]diffTab) {
 		groups, commits := openDiffGroups(diffs)
 		m.pruneDiffChanges(groups, commits)
+		if m.diffSearch != nil {
+			m.diffSearch.pruneScrolls(diffs)
+		}
 	})
 
 	// Track open working-tree groups.
@@ -117,6 +144,15 @@ func followDiffChanges(m *model) {
 				return c
 			}
 			if c := cmp.Compare(a.Repo, b.Repo); c != 0 {
+				return c
+			}
+			if c := cmp.Compare(a.Scope, b.Scope); c != 0 {
+				return c
+			}
+			if c := cmp.Compare(a.SessionID, b.SessionID); c != 0 {
+				return c
+			}
+			if c := cmp.Compare(a.Checkpoint, b.Checkpoint); c != 0 {
 				return c
 			}
 			return cmp.Compare(a.Base, b.Base)
@@ -233,10 +269,11 @@ func (m *model) loadDiffChanges(g diffGroup, refreshOpen bool) {
 		return
 	}
 	st.busy = true
-	req := &protocol.GitStatus{NodeId: m.remoteID(g.Root.Node), Path: path, Base: g.Base}
-	fetch(m, 20*time.Second, func(ctx context.Context, c *client.Client) (*protocol.GitChanges, error) {
-		return c.GitStatus(ctx, req)
-	}, func(ch *protocol.GitChanges, err error) {
+	scope := g.effectiveScope()
+	useScoped := (scope == protocol.DiffScopeLatestTurn || scope == protocol.DiffScopeBranch) &&
+		m.supportsDiffScopes(g.Root.Node)
+
+	finish := func(ch *protocol.GitChanges, checkpoint, disabledReason string, err error) {
 		again, againRefresh := st.again, st.refresh
 		st.busy, st.again, st.refresh = false, false, false
 		if !again {
@@ -249,13 +286,60 @@ func (m *model) loadDiffChanges(g diffGroup, refreshOpen bool) {
 				next[g] = ch
 				return next
 			})
-			if refreshOpen {
-				m.followChanges(g, ch)
+			if refreshOpen || disabledReason != "" {
+				m.followChangesWithCheckpoint(g, ch, checkpoint, disabledReason)
 			}
+			m.diffSearchGroupReloaded(g, checkpoint, disabledReason)
 		}
 		if again && groups[g] {
 			m.loadDiffChanges(g, againRefresh)
 		}
+	}
+
+	if useScoped {
+		req := &protocol.GitScopedChanges{
+			NodeId:    m.remoteID(g.Root.Node),
+			Path:      path,
+			DiffScope: scope,
+			Base:      g.Base,
+			SessionId: g.SessionID,
+		}
+		if g.SessionID == "" {
+			req.Checkpoint = g.Checkpoint
+		}
+		fetch(m, 20*time.Second, func(ctx context.Context, c *client.Client) (*protocol.GitScopedChangesResult, error) {
+			return c.GitScopedChanges(ctx, req)
+		}, func(res *protocol.GitScopedChangesResult, err error) {
+			if err != nil {
+				finish(nil, "", "", err)
+				return
+			}
+			disabled := res.GetDisabledReason()
+			if scope == protocol.DiffScopeLatestTurn && disabled == "" && !res.GetHasTurnCheckpoint() {
+				disabled = T("No checkpoint was captured for the current turn.")
+			}
+			ch := &protocol.GitChanges{
+				Root:     res.GetRoot(),
+				Branch:   res.GetBranch(),
+				Files:    res.GetFiles(),
+				Upstream: res.GetUpstream(),
+				Ahead:    res.GetAhead(),
+				Behind:   res.GetBehind(),
+			}
+			finish(ch, res.GetCheckpoint(), disabled, nil)
+		})
+		return
+	}
+	if scope == protocol.DiffScopeLatestTurn {
+		// Remote node predates RevisionDiffScopes.
+		finish(nil, "", T("The mako on this node is older and cannot do this. Update it there."), nil)
+		return
+	}
+	req := &protocol.GitStatus{NodeId: m.remoteID(g.Root.Node), Path: path, Base: g.Base}
+	fetch(m, 20*time.Second, func(ctx context.Context, c *client.Client) (*protocol.GitChanges, error) {
+		return c.GitStatus(ctx, req)
+	}, func(ch *protocol.GitChanges, err error) {
+		finish(ch, "", "", err)
 	})
 }
 

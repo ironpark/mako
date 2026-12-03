@@ -1167,6 +1167,31 @@ func (m *model) spaceWindowActiveTab(sw *spaceWindowState) string {
 	return ""
 }
 
+// peekSpaceWindowActiveTab is spaceWindowActiveTab safe to call from imperative
+// event handlers outside a ggui reactive owner.
+func (m *model) peekSpaceWindowActiveTab(sw *spaceWindowState) string {
+	if sw == nil || sw.context == nil || sw.focusGroup == nil {
+		return ""
+	}
+	key := sw.peekLayoutKey()
+	var root *layoutNode
+	if key == m.ws.layoutKey {
+		root = ggui.Peek(m.Layout)
+	} else if r := m.ws.layouts[key]; r != nil {
+		root = r
+	} else {
+		root = newLayout()
+	}
+	fg := ggui.Peek(sw.focusGroup)
+	if g := root.group(fg); g != nil {
+		return g.Active
+	}
+	if groups := root.groups(); len(groups) > 0 {
+		return groups[0].Active
+	}
+	return ""
+}
+
 // Space window views ---------------------------------------------------------
 
 func spaceWindowRoot(m *model, sw *spaceWindowState) ggui.Widget {
@@ -1205,6 +1230,7 @@ func spaceWindowView(m *model, sw *spaceWindowState) ggui.Widget {
 	).Stretch()
 	layers := []ggui.Widget{
 		widget.Row(left, widget.Expanded(right)).Stretch(),
+		diffSearchOverlayIn(m, sw),
 		folderPickerDialogFor(m, sw.spaceID),
 		addFolderDialogFor(m, sw.spaceID),
 		sshHostDialogFor(m, sw.spaceID),

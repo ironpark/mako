@@ -363,9 +363,20 @@ func (d *Daemon) enrichFolderScope(sc *plugin.ScopeContext, st *protocol.Workspa
 		for _, info := range d.localSessionSnapshots() {
 			if sameLocalPath(info.GetProject(), folder) ||
 				(info.GetWorktree() != nil && sameLocalPath(info.GetWorktree().GetPath(), folder)) {
-				sc.SessionID = info.GetId()
-				sessionRepo = cmp.Or(info.GetWorktree().GetRepo(), info.GetRepo())
-				break
+				hasCP := d.turns.hasCheckpoint(info.GetId())
+				sc.Sessions = append(sc.Sessions, plugin.FolderSession{
+					ID:            info.GetId(),
+					Name:          cmp.Or(info.GetName(), info.GetAgent()),
+					Agent:         info.GetAgent(),
+					Status:        info.GetStatus(),
+					HasCheckpoint: hasCP,
+				})
+				if sc.SessionID == "" {
+					sc.SessionID = info.GetId()
+					sessionRepo = cmp.Or(info.GetWorktree().GetRepo(), info.GetRepo())
+				} else if hasCP && !d.turns.hasCheckpoint(sc.SessionID) {
+					sc.SessionID = info.GetId()
+				}
 			}
 		}
 		proj, _ := d.projectFor(folder, sessionRepo)
@@ -396,9 +407,16 @@ func (d *Daemon) enrichFolderScope(sc *plugin.ScopeContext, st *protocol.Workspa
 		}
 		if sameRemotePath(info.GetProject(), folder) ||
 			(info.GetWorktree() != nil && sameRemotePath(info.GetWorktree().GetPath(), folder)) {
-			sc.SessionID = info.GetId()
-			sessionRepo = cmp.Or(info.GetWorktree().GetRepo(), info.GetRepo())
-			break
+			sc.Sessions = append(sc.Sessions, plugin.FolderSession{
+				ID:     info.GetId(),
+				Name:   cmp.Or(info.GetName(), info.GetAgent()),
+				Agent:  info.GetAgent(),
+				Status: info.GetStatus(),
+			})
+			if sc.SessionID == "" {
+				sc.SessionID = info.GetId()
+				sessionRepo = cmp.Or(info.GetWorktree().GetRepo(), info.GetRepo())
+			}
 		}
 	}
 	if st == nil || nodeID == "" {

@@ -543,6 +543,12 @@ func TestPrepareDaemonRequestCoverageAndSafety(t *testing.T) {
 		gr.GetWorktree().GetPath() != "/home/proj-wt" {
 		t.Fatalf("GitRun = %+v", gr)
 	}
+	if gsc := m.prepareDaemonRequest(nodeID, &protocol.GitScopedChanges{NodeId: nodeID, Path: "~/proj", DiffScope: protocol.DiffScopeBranch}).(*protocol.GitScopedChanges); gsc.GetPath() != "/home/dev/proj" || gsc.GetNodeId() != "" {
+		t.Fatalf("GitScopedChanges = %+v", gsc)
+	}
+	if gds := m.prepareDaemonRequest(nodeID, &protocol.GitDiffSearch{NodeId: nodeID, Root: "proj", Query: "hi"}).(*protocol.GitDiffSearch); gds.GetRoot() != "/home/dev/proj" || gds.GetNodeId() != "" {
+		t.Fatalf("GitDiffSearch = %+v", gds)
+	}
 	if fl := m.prepareDaemonRequest(nodeID, &protocol.ForgeList{NodeId: nodeID, Root: "proj"}).(*protocol.ForgeList); fl.GetRoot() != "/home/dev/proj" {
 		t.Fatalf("ForgeList = %q", fl.GetRoot())
 	}

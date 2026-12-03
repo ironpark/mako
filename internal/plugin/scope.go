@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ironpark/mako/internal/plugin/hostapi"
 	pluginmanifest "github.com/ironpark/mako/internal/plugin/manifest"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -18,19 +19,31 @@ type TabContext struct {
 	Params json.RawMessage `json:"params,omitempty"`
 }
 
+// FolderSession describes a session running in a folder scope so folder-scoped
+// panels (such as mako-git) can render a session picker without remounting or
+// mutating shared BlockScope.session_id (revision 66).
+type FolderSession struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Agent         string `json:"agent"`
+	Status        string `json:"status"`
+	HasCheckpoint bool   `json:"hasCheckpoint,omitempty"`
+}
+
 // ScopeContext describes the active workspace scope passed into plugin blocks,
 // commands, and scoped MCP tools.
 type ScopeContext struct {
-	Scope       string   `json:"scope"`
-	ScopeKey    string   `json:"scopeKey"`
-	SpaceID     string   `json:"spaceId"`
-	SpaceName   string   `json:"spaceName"`
-	ProjectID   string   `json:"projectId"`
-	ProjectName string   `json:"projectName"`
-	SessionID   string   `json:"sessionId"`
-	Node        string   `json:"node"`
-	Folder      string   `json:"folder"`
-	Roots       []string `json:"roots"`
+	Scope       string          `json:"scope"`
+	ScopeKey    string          `json:"scopeKey"`
+	SpaceID     string          `json:"spaceId"`
+	SpaceName   string          `json:"spaceName"`
+	ProjectID   string          `json:"projectId"`
+	ProjectName string          `json:"projectName"`
+	SessionID   string          `json:"sessionId"`
+	Sessions    []FolderSession `json:"sessions,omitempty"`
+	Node        string          `json:"node"`
+	Folder      string          `json:"folder"`
+	Roots       []string        `json:"roots"`
 	// Folders are, for a folder scope, the folders of the project the
 	// folder is in on its node, when it has several: those a folder's
 	// block, as the source control tab, may be shown on instead
@@ -203,9 +216,11 @@ func splitInstanceKey(key string) (blockID, scopeKey string) {
 	return blockID, scopeKey
 }
 
-// tabContextFor builds a TabContext when instID is non-empty.
+// tabContextFor builds a TabContext when instID or params is non-empty so
+// viewers (including default folder viewers carrying an activeSession hint)
+// can pass per-viewer params into ctx.tab.
 func tabContextFor(instID, params string) *TabContext {
-	if instID == "" {
+	if instID == "" && params == "" {
 		return nil
 	}
 	tc := &TabContext{Key: instID}
@@ -213,6 +228,21 @@ func tabContextFor(instID, params string) *TabContext {
 		tc.Params = json.RawMessage(params)
 	}
 	return tc
+}
+
+// filterScopeForPlugin strips session-enumeration metadata (ctx.sessions) when
+// p does not hold the sessions:read grant.
+func (p *plugin) filterScopeForPlugin(sc ScopeContext) ScopeContext {
+	if p == nil || !p.hasGrant(hostapi.PermSessionsRead) {
+		sc.Sessions = nil
+	}
+	return sc
+}
+
+// resolveScopeForPlugin resolves scopeKey and gates session-list metadata on p's
+// sessions:read grant.
+func (p *plugin) resolveScopeForPlugin(scopeKey string) ScopeContext {
+	return p.filterScopeForPlugin(p.m.resolveScope(scopeKey))
 }
 
 // resolveScope builds a ScopeContext for a validated canonical scopeKey,
@@ -273,6 +303,9 @@ func (m *Manager) resolveScope(scopeKey string) ScopeContext {
 		}
 		if r.SessionID != "" {
 			sc.SessionID = r.SessionID
+		}
+		if len(r.Sessions) > 0 {
+			sc.Sessions = slices.Clone(r.Sessions)
 		}
 		if r.Node != "" {
 			sc.Node = r.Node

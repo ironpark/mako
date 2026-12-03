@@ -219,19 +219,80 @@ func captureCommit(ctx context.Context, root, gitDir string, cp Checkpoint) (Che
 		return CheckpointEntry{}, fmt.Errorf("checkpoint: %w", err)
 	}
 	env := checkpointEnv(index)
-	if _, err := gitEnvOut(ctx, root, env, nil, "add", "-A"); err != nil {
+	top, err := worktreeTop(ctx, root)
+	if err != nil {
+		return CheckpointEntry{}, fmt.Errorf("checkpoint: %w", err)
+	}
+	if _, err := gitEnvOut(ctx, top, env, nil, "add", "-u"); err != nil {
+		return CheckpointEntry{}, fmt.Errorf("checkpoint add -u: %w", cmp.Or(ctx.Err(), err))
+	}
+	untracked, err := gitOut(ctx, top, nil, "--no-optional-locks", "ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--", ":/")
+	if err != nil {
+		return CheckpointEntry{}, fmt.Errorf("checkpoint ls-files: %w", cmp.Or(ctx.Err(), err))
+	}
+	var smallUntracked, largeUntracked []string
+	if rootHandle, rerr := os.OpenRoot(top); rerr == nil {
+		defer rootHandle.Close()
+		for p := range strings.SplitSeq(string(untracked), "\x00") {
+			if p == "" {
+				continue
+			}
+			name := filepath.FromSlash(p)
+			if !filepath.IsLocal(name) {
+				continue
+			}
+			info, lerr := rootHandle.Lstat(name)
+			if lerr != nil || info.IsDir() {
+				continue
+			}
+			if info.Mode().IsRegular() && info.Size() > maxCounted {
+				largeUntracked = append(largeUntracked, p)
+			} else {
+				smallUntracked = append(smallUntracked, p)
+			}
+		}
+	}
+	const addChunk = 400
+	stagePaths := func(paths []string) error {
+		for i := 0; i < len(paths); i += addChunk {
+			batch := paths[i:min(i+addChunk, len(paths))]
+			args := append([]string{"--literal-pathspecs", "add", "--"}, batch...)
+			if _, err := gitEnvOut(ctx, top, env, nil, args...); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := stagePaths(smallUntracked); err != nil {
 		return CheckpointEntry{}, fmt.Errorf("checkpoint add: %w", cmp.Or(ctx.Err(), err))
 	}
-	tree, err := gitEnvOut(ctx, root, env, nil, "write-tree")
+	cmpTreeBytes, err := gitEnvOut(ctx, top, env, nil, "write-tree")
 	if err != nil {
 		return CheckpointEntry{}, fmt.Errorf("checkpoint write-tree: %w", cmp.Or(ctx.Err(), err))
 	}
+	cmpTree := strings.TrimSpace(string(cmpTreeBytes))
+	fullTree := cmpTree
+	if len(largeUntracked) > 0 {
+		if err := stagePaths(largeUntracked); err != nil {
+			return CheckpointEntry{}, fmt.Errorf("checkpoint add large: %w", cmp.Or(ctx.Err(), err))
+		}
+		fullTreeBytes, err := gitEnvOut(ctx, top, env, nil, "write-tree")
+		if err != nil {
+			return CheckpointEntry{}, fmt.Errorf("checkpoint write-tree: %w", cmp.Or(ctx.Err(), err))
+		}
+		fullTree = strings.TrimSpace(string(fullTreeBytes))
+	}
 	now := time.Now().UnixMilli()
-	subject := fmt.Sprintf("%s kind=%s time=%d", checkpointSubject, cp.Kind, now)
+	wtKey := worktreeKey(gitDir)
+	rl := headReflogCount(gitDir)
+	subject := fmt.Sprintf("%s kind=%s time=%d wt=%s rl=%d", checkpointSubject, cp.Kind, now, wtKey, rl)
+	if len(largeUntracked) > 0 && checkHash(cmpTree) == nil {
+		subject += " cmp=" + cmpTree
+	}
 	if key := strings.TrimSpace(cp.Prompt); cp.Kind == CheckpointTurn && key != "" && !strings.ContainsFunc(key, unicode.IsSpace) {
 		subject += " prompt=" + key
 	}
-	args := []string{"commit-tree", "--no-gpg-sign", strings.TrimSpace(string(tree)), "-m", subject}
+	args := []string{"commit-tree", "--no-gpg-sign", fullTree, "-m", subject}
 	hasHead, err := repoHasHead(ctx, root)
 	if err != nil {
 		return CheckpointEntry{}, fmt.Errorf("checkpoint: %w", err)
@@ -243,7 +304,7 @@ func captureCommit(ctx context.Context, root, gitDir string, cp Checkpoint) (Che
 	if err != nil {
 		return CheckpointEntry{}, fmt.Errorf("checkpoint commit-tree: %w", cmp.Or(ctx.Err(), err))
 	}
-	e := CheckpointEntry{Kind: cp.Kind, Commit: strings.TrimSpace(string(commit)), SessionID: cp.Session, CreatedAt: now}
+	e := CheckpointEntry{Kind: cp.Kind, Commit: strings.TrimSpace(string(commit)), SessionID: cp.Session, WorktreeKey: wtKey, CreatedAt: now}
 	if cp.Kind == CheckpointTurn {
 		e.Prompt = strings.TrimSpace(cp.Prompt)
 	} else {
@@ -337,6 +398,8 @@ func readCheckpoints(ctx context.Context, root string, prefixes ...string) ([]ch
 				c.CreatedAt, _ = strconv.ParseInt(value, 10, 64)
 			case "prompt":
 				c.Prompt = value
+			case "wt":
+				c.WorktreeKey = value
 			}
 		}
 		switch {
@@ -344,6 +407,9 @@ func readCheckpoints(ctx context.Context, root string, prefixes ...string) ([]ch
 			tail := strings.TrimPrefix(c.Ref, restoreRefs)
 			if wt, key, hasWT := strings.Cut(tail, "/"); hasWT {
 				c.Worktree, c.Key = wt, key
+				if c.WorktreeKey == "" {
+					c.WorktreeKey = wt
+				}
 			} else {
 				c.Key = tail
 			}
@@ -674,4 +740,548 @@ func runCheckpointOp(ctx context.Context, op, root, commit, session string) (str
 		return string(raw), err
 	}
 	return "", fmt.Errorf("unknown git operation %q", op)
+}
+
+// WorktreeKey returns the stable hash key identifying root's worktree git directory.
+func WorktreeKey(ctx context.Context, root string) (string, error) {
+	gitDir, err := worktreeGitDir(ctx, root)
+	if err != nil {
+		return "", err
+	}
+	return worktreeKey(gitDir), nil
+}
+
+// FindCheckpoint looks up metadata for checkpoint commit sha (from refs/mako/
+// or, if pruned/passed directly, from the commit's subject line).
+func FindCheckpoint(ctx context.Context, root, sha string) (CheckpointEntry, bool, error) {
+	sha = strings.TrimSpace(sha)
+	if err := checkHash(sha); err != nil {
+		return CheckpointEntry{}, false, err
+	}
+	// Verify object type is a commit (rejecting trees, blobs, and tags).
+	objType, err := gitOut(ctx, root, nil, "--no-optional-locks", "cat-file", "-t", sha)
+	if err != nil || strings.TrimSpace(string(objType)) != "commit" {
+		return CheckpointEntry{}, false, nil
+	}
+	refs, err := readCheckpoints(ctx, root, checkpointRefs, restoreRefs)
+	if err == nil {
+		for _, r := range refs {
+			if r.Commit == sha {
+				return r.CheckpointEntry, true, nil
+			}
+		}
+	}
+	out, err := gitOut(ctx, root, nil, "--no-optional-locks", "show", "-s", "--format=%s", sha)
+	if err != nil {
+		return CheckpointEntry{}, false, nil
+	}
+	subj := strings.TrimSpace(string(out))
+	rest, ok := strings.CutPrefix(subj, checkpointSubject+" ")
+	if !ok {
+		// Refuse ordinary commits that lack the mako checkpoint marker.
+		return CheckpointEntry{}, false, nil
+	}
+	entry := CheckpointEntry{Commit: sha}
+	for field := range strings.FieldsSeq(rest) {
+		name, value, _ := strings.Cut(field, "=")
+		switch name {
+		case "kind":
+			entry.Kind = value
+		case "time":
+			entry.CreatedAt, _ = strconv.ParseInt(value, 10, 64)
+		case "prompt":
+			entry.Prompt = value
+		case "wt":
+			entry.WorktreeKey = value
+		}
+	}
+	if entry.Kind != CheckpointTurn && entry.Kind != CheckpointPreRestore {
+		return CheckpointEntry{}, false, nil
+	}
+	return entry, true, nil
+}
+
+// CheckpointBelongsToSession reports whether sha is a recorded turn checkpoint
+// under refs/mako/checkpoints/<sessionID>/ in root.
+func CheckpointBelongsToSession(ctx context.Context, root, sessionID, sha string) (bool, error) {
+	sid := sessionRefPart(sessionID)
+	if sid == "" {
+		return false, nil
+	}
+	if err := checkHash(sha); err != nil {
+		return false, err
+	}
+	refs, err := readCheckpoints(ctx, root, checkpointRefs+sid+"/")
+	if err != nil {
+		return false, err
+	}
+	for _, r := range refs {
+		if r.Commit == sha {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// LatestTurnCheckpoint returns the newest turn checkpoint for sessionID in root
+// matching root's worktree key (when tagged), or ok=false if none exists.
+func LatestTurnCheckpoint(ctx context.Context, root, sessionID string) (CheckpointEntry, bool, error) {
+	sid := sessionRefPart(sessionID)
+	if sid == "" {
+		return CheckpointEntry{}, false, nil
+	}
+	gitDir, err := worktreeGitDir(ctx, root)
+	if err != nil {
+		return CheckpointEntry{}, false, err
+	}
+	wantWT := worktreeKey(gitDir)
+	refs, err := readCheckpoints(ctx, root, checkpointRefs+sid+"/")
+	if err != nil {
+		return CheckpointEntry{}, false, err
+	}
+	for _, r := range refs {
+		if r.WorktreeKey != "" && r.WorktreeKey != wantWT {
+			continue
+		}
+		return r.CheckpointEntry, true, nil
+	}
+	return CheckpointEntry{}, false, nil
+}
+
+// ValidateCheckpointWorktree verifies that entry's WorktreeKey (when present)
+// matches root's canonical git directory so a linked worktree's checkpoint can
+// never be diffed against another worktree.
+func ValidateCheckpointWorktree(ctx context.Context, root string, entry CheckpointEntry) error {
+	if entry.WorktreeKey == "" {
+		return nil
+	}
+	got, err := WorktreeKey(ctx, root)
+	if err != nil {
+		return err
+	}
+	if entry.WorktreeKey != got {
+		return errors.New("checkpoint belongs to a different worktree")
+	}
+	return nil
+}
+
+// safeSnapshotPrefix returns read-only git flags that prevent snapshot index
+// staging from invoking repository hooks, fsmonitor daemons, or external
+// clean/smudge/process filters.
+func safeSnapshotPrefix(ctx context.Context, top string) []string {
+	args := []string{
+		"--no-optional-locks",
+		"-c", "core.hooksPath=/dev/null",
+		"-c", "core.fsmonitor=false",
+	}
+	out, err := gitOut(ctx, top, nil, "--no-optional-locks", "config", "--name-only", "--get-regexp", `^filter\..*\.(clean|process|smudge)$`)
+	if err != nil || len(out) == 0 {
+		return args
+	}
+	seen := map[string]bool{}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		key := strings.TrimSpace(line)
+		rest, ok := strings.CutPrefix(key, "filter.")
+		if !ok {
+			continue
+		}
+		lastDot := strings.LastIndexByte(rest, '.')
+		if lastDot <= 0 {
+			continue
+		}
+		name := rest[:lastDot]
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		args = append(args,
+			"-c", "filter."+name+".clean=",
+			"-c", "filter."+name+".process=",
+			"-c", "filter."+name+".smudge=",
+			"-c", "filter."+name+".required=false",
+		)
+	}
+	return args
+}
+
+// comparisonBaseline returns the filtered comparison tree SHA stored in a
+// checkpoint commit's subject (when oversized untracked files were present at
+// capture time so C and T apply the same inclusion rule), or fromCommit itself.
+func comparisonBaseline(ctx context.Context, top, fromCommit string) string {
+	out, err := gitOut(ctx, top, nil, "--no-optional-locks", "show", "-s", "--format=%s", fromCommit)
+	if err != nil {
+		return fromCommit
+	}
+	rest, ok := strings.CutPrefix(strings.TrimSpace(string(out)), checkpointSubject+" ")
+	if !ok {
+		return fromCommit
+	}
+	for field := range strings.FieldsSeq(rest) {
+		if k, v, ok := strings.Cut(field, "="); ok && k == "cmp" {
+			if checkHash(v) == nil {
+				return v
+			}
+		}
+	}
+	return fromCommit
+}
+
+// WorktreeSnapshotTree computes a temporary tree object T representing root's
+// current work tree (tracked changes + non-ignored untracked files <= 4 MiB)
+// using a temporary index seeded from .git/index so the real index is untouched.
+func WorktreeSnapshotTree(ctx context.Context, root string) (string, error) {
+	gitDir, err := worktreeGitDir(ctx, root)
+	if err != nil {
+		return "", err
+	}
+	top, err := worktreeTop(ctx, root)
+	if err != nil {
+		return "", err
+	}
+	index, done, err := tempIndex()
+	if err != nil {
+		return "", err
+	}
+	defer done()
+	if err := copyFile(filepath.Join(gitDir, "index"), index); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("snapshot index: %w", err)
+	}
+	env := checkpointEnv(index)
+	safe := safeSnapshotPrefix(ctx, top)
+	// Stage tracked modifications and deletions across the entire worktree.
+	// Avoid passing ":/" here because git add -u -- :/ errors on unborn repos
+	// with zero tracked files; top is already the worktree root.
+	addUArgs := append(slices.Clone(safe), "add", "-u")
+	if _, err := gitEnvOut(ctx, top, env, nil, addUArgs...); err != nil {
+		return "", fmt.Errorf("snapshot add -u: %w", cmp.Or(ctx.Err(), err))
+	}
+	// List non-ignored untracked files, skipping regular files > 4 MiB so giant
+	// build artifacts never bloat .git/objects or blow timeouts.
+	untracked, err := gitOut(ctx, top, nil, "--no-optional-locks", "ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--", ":/")
+	if err != nil {
+		return "", fmt.Errorf("snapshot ls-files: %w", cmp.Or(ctx.Err(), err))
+	}
+	var addPaths []string
+	if rootHandle, rerr := os.OpenRoot(top); rerr == nil {
+		defer rootHandle.Close()
+		for p := range strings.SplitSeq(string(untracked), "\x00") {
+			if p == "" {
+				continue
+			}
+			name := filepath.FromSlash(p)
+			if !filepath.IsLocal(name) {
+				continue
+			}
+			info, err := rootHandle.Lstat(name)
+			if err != nil || info.IsDir() {
+				continue
+			}
+			if info.Mode().IsRegular() && info.Size() > maxCounted {
+				continue
+			}
+			addPaths = append(addPaths, p)
+		}
+	}
+	const addChunk = 400
+	for i := 0; i < len(addPaths); i += addChunk {
+		batch := addPaths[i:min(i+addChunk, len(addPaths))]
+		args := append(slices.Clone(safe), "--literal-pathspecs", "add", "--")
+		args = append(args, batch...)
+		if _, err := gitEnvOut(ctx, top, env, nil, args...); err != nil {
+			return "", fmt.Errorf("snapshot add untracked: %w", cmp.Or(ctx.Err(), err))
+		}
+	}
+	writeArgs := append(slices.Clone(safe), "write-tree")
+	treeBytes, err := gitEnvOut(ctx, top, env, nil, writeArgs...)
+	if err != nil {
+		return "", fmt.Errorf("snapshot write-tree: %w", cmp.Or(ctx.Err(), err))
+	}
+	tree := strings.TrimSpace(string(treeBytes))
+	if err := checkHash(tree); err != nil {
+		return "", fmt.Errorf("snapshot write-tree: %w", err)
+	}
+	return tree, nil
+}
+
+// CheckpointChanges computes the changed files between checkpoint commit
+// fromCommit and toTreeOrCommit (or a freshly computed WorktreeSnapshotTree
+// when toTreeOrCommit is empty), plus any divergence warning.
+func CheckpointChanges(ctx context.Context, root, fromCommit, toTreeOrCommit string, createdAtMs int64) (*protocol.GitScopedChangesResult, error) {
+	return CheckpointChangesIn(ctx, root, fromCommit, toTreeOrCommit, createdAtMs, strings.TrimSpace(toTreeOrCommit) == "", "")
+}
+
+// CheckpointChangesIn is CheckpointChanges with an explicit liveCompare flag
+// (so divergence checks still run when a precomputed snapshot tree T is passed)
+// and an optional literal repo-relative pathPrefix restriction.
+func CheckpointChangesIn(ctx context.Context, root, fromCommit, toTreeOrCommit string, createdAtMs int64, liveCompare bool, pathPrefix string) (*protocol.GitScopedChangesResult, error) {
+	if err := cmp.Or(checkHash(fromCommit), inWorkTree(pathPrefix)); err != nil {
+		return nil, err
+	}
+	top, err := worktreeTop(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	baseTree := comparisonBaseline(ctx, top, fromCommit)
+	target := strings.TrimSpace(toTreeOrCommit)
+	if target != "" {
+		if err := checkHash(target); err != nil {
+			return nil, err
+		}
+		if !liveCompare {
+			target = comparisonBaseline(ctx, top, target)
+		}
+	} else {
+		liveCompare = true
+		target, err = WorktreeSnapshotTree(ctx, top)
+		if err != nil {
+			return nil, err
+		}
+	}
+	diffTree := func(format string) ([]byte, error) {
+		args := []string{"--no-optional-locks"}
+		if pathPrefix != "" {
+			args = append(args, "--literal-pathspecs")
+		}
+		args = append(args, "diff-tree", "-r", "-M", "-z", format, baseTree, target)
+		if pathPrefix != "" {
+			args = append(args, "--", pathPrefix)
+		}
+		return gitOut(ctx, top, nil, args...)
+	}
+	var (
+		nums    []byte
+		numsErr error
+		warn    string
+	)
+	doneNums := make(chan struct{})
+	go func() { defer close(doneNums); nums, numsErr = diffTree("--numstat") }()
+	doneWarn := make(chan struct{})
+	go func() {
+		defer close(doneWarn)
+		if liveCompare {
+			warn = detectCheckpointDivergence(ctx, top, fromCommit, createdAtMs)
+		}
+	}()
+	names, err := diffTree("--name-status")
+	<-doneNums
+	<-doneWarn
+	if err = cmp.Or(err, numsErr); err != nil {
+		return nil, err
+	}
+	out := &protocol.GitScopedChangesResult{
+		Root:              top,
+		Branch:            Branch(top),
+		DiffScope:         protocol.DiffScopeLatestTurn,
+		Files:             treeChanges(string(names), string(nums)),
+		Checkpoint:        fromCommit,
+		ScopeWarning:      warn,
+		HasTurnCheckpoint: true,
+	}
+	if createdAtMs > 0 {
+		out.CheckpointTime = protocol.Time(time.UnixMilli(createdAtMs))
+	}
+	return out, nil
+}
+
+// headReflogCount returns the number of lines currently in gitDir/logs/HEAD
+// (0 when reflogs are disabled or absent).
+func headReflogCount(gitDir string) int {
+	b, err := os.ReadFile(filepath.Join(gitDir, "logs", "HEAD"))
+	if err != nil || len(b) == 0 {
+		return 0
+	}
+	n := strings.Count(string(b), "\n")
+	if b[len(b)-1] != '\n' {
+		n++
+	}
+	return n
+}
+
+// checkpointReflogCount extracts rl=<n> from a checkpoint commit's subject,
+// returning (-1, false) when absent (legacy checkpoints).
+func checkpointReflogCount(ctx context.Context, root, commit string) (int, bool) {
+	out, err := gitOut(ctx, root, nil, "--no-optional-locks", "show", "-s", "--format=%s", commit)
+	if err != nil {
+		return -1, false
+	}
+	rest, ok := strings.CutPrefix(strings.TrimSpace(string(out)), checkpointSubject+" ")
+	if !ok {
+		return -1, false
+	}
+	for field := range strings.FieldsSeq(rest) {
+		if k, v, ok := strings.Cut(field, "="); ok && k == "rl" {
+			if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+				return n, true
+			}
+		}
+	}
+	return -1, false
+}
+
+// detectCheckpointDivergence checks whether HEAD moved via a non-commit
+// operation (pull, merge, rebase, checkout, reset) since the turn checkpoint
+// was captured, falling back to commit ancestry when the reflog is disabled or
+// stale.
+func detectCheckpointDivergence(ctx context.Context, root, fromCommit string, createdAtMs int64) string {
+	var parentSHA, headSHA string
+	if pBytes, err := gitOut(ctx, root, nil, "--no-optional-locks", "rev-parse", "--verify", "-q", fromCommit+"^"); err == nil {
+		parentSHA = strings.TrimSpace(string(pBytes))
+	}
+	if hBytes, err := gitOut(ctx, root, nil, "--no-optional-locks", "rev-parse", "--verify", "-q", "HEAD"); err == nil {
+		headSHA = strings.TrimSpace(string(hBytes))
+	}
+
+	// 1. Scan the worktree's HEAD reflog directly (<gitDir>/logs/HEAD) so we get
+	// exact reflog timestamps and operation subjects without committer-date skew.
+	// Only trust the reflog as authoritative when its tail entry matches current
+	// HEAD (i.e. reflog logging did not stop advancing).
+	if gitDir, err := worktreeGitDir(ctx, root); err == nil {
+		if raw, err := os.ReadFile(filepath.Join(gitDir, "logs", "HEAD")); err == nil && len(raw) > 0 {
+			lines := strings.Split(strings.TrimRight(string(raw), "\r\n"), "\n")
+			if len(lines) > 0 && lines[0] != "" {
+				tailNew, _, _, tailOK := parseReflogLine(lines[len(lines)-1])
+				if tailOK && (headSHA == "" || tailNew == headSHA) {
+					rl, hasRL := checkpointReflogCount(ctx, root, fromCommit)
+					startIdx := -1
+					if hasRL && rl <= len(lines) {
+						startIdx = rl
+					} else if !hasRL && createdAtMs > 0 {
+						cutoffSec := createdAtMs / 1000
+						startIdx = len(lines)
+						for i := len(lines) - 1; i >= 0; i-- {
+							_, ts, _, ok := parseReflogLine(lines[i])
+							if !ok || ts < cutoffSec {
+								break
+							}
+							startIdx = i
+						}
+					}
+					if startIdx >= 0 {
+						for i := len(lines) - 1; i >= startIdx; i-- {
+							_, _, subj, ok := parseReflogLine(lines[i])
+							if !ok {
+								continue
+							}
+							if op := reflogDivergenceOp(subj); op != "" {
+								return fmt.Sprintf("History changed (%s) since this turn started; diff may include unrelated changes.", op)
+							}
+						}
+						return ""
+					}
+				}
+			}
+		}
+	}
+
+	// 2. Fallback when reflog is disabled, empty, or stale: check ancestry of C^
+	// (or a single amend on top of C^^) against HEAD. Parentless root C (unborn
+	// HEAD at checkpoint time) is handled cleanly without error.
+	if parentSHA == "" {
+		return "" // unborn root checkpoint: no parent to diverge from
+	}
+	if _, err := gitOut(ctx, root, nil, "--no-optional-locks", "merge-base", "--is-ancestor", parentSHA, "HEAD"); err == nil {
+		return ""
+	}
+	// Check C^^ (single amend on top of C^): require HEAD != C^^ so resetting
+	// backwards to C^^ is reported as divergence rather than treated as an amend.
+	if gpBytes, err := gitOut(ctx, root, nil, "--no-optional-locks", "rev-parse", "--verify", "-q", fromCommit+"^^"); err == nil {
+		gp := strings.TrimSpace(string(gpBytes))
+		if gp != "" && headSHA != "" && headSHA != gp {
+			if _, err := gitOut(ctx, root, nil, "--no-optional-locks", "merge-base", "--is-ancestor", gp, "HEAD"); err == nil {
+				return ""
+			}
+		}
+	}
+	return "HEAD diverged since this turn started; diff may include unrelated changes."
+}
+
+// parseReflogLine parses one line of .git/logs/HEAD:
+// "<old> <new> <name> <<email>> <unix_sec> <tz>\t<subject>".
+func parseReflogLine(line string) (newSHA string, ts int64, subject string, ok bool) {
+	meta, subj, found := strings.Cut(line, "\t")
+	if !found {
+		return "", 0, "", false
+	}
+	fields := strings.Fields(meta)
+	if len(fields) < 4 {
+		return "", 0, "", false
+	}
+	sec, err := strconv.ParseInt(fields[len(fields)-2], 10, 64)
+	if err != nil {
+		return "", 0, "", false
+	}
+	return fields[1], sec, strings.TrimSpace(subj), true
+}
+
+// reflogDivergenceOp returns a human-readable operation name when a HEAD reflog
+// subject represents a history divergence (whitelisting normal commits/amends).
+func reflogDivergenceOp(subj string) string {
+	s := strings.ToLower(strings.TrimSpace(subj))
+	if s == "" {
+		return ""
+	}
+	// Whitelist normal commits and amends made during a turn.
+	if strings.HasPrefix(s, "commit:") || strings.HasPrefix(s, "commit (initial):") || strings.HasPrefix(s, "commit (amend):") {
+		return ""
+	}
+	switch {
+	case strings.HasPrefix(s, "pull"):
+		return "pull"
+	case strings.HasPrefix(s, "merge"):
+		return "merge"
+	case strings.HasPrefix(s, "rebase"):
+		return "rebase"
+	case strings.HasPrefix(s, "checkout: moving"):
+		return "branch switch"
+	case strings.HasPrefix(s, "reset:"):
+		return "reset"
+	}
+	return ""
+}
+
+// CheckpointDiff returns one file's unified diff from checkpoint commit
+// fromCommit to the current work tree (or toCommit when non-empty).
+func CheckpointDiff(ctx context.Context, root, fromCommit, toCommit, p, from string) (*protocol.Diff, error) {
+	if err := cmp.Or(checkHash(fromCommit), inWorkTree(p), inWorkTree(from)); err != nil {
+		return nil, err
+	}
+	top, err := worktreeTop(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	baseTree := comparisonBaseline(ctx, top, fromCommit)
+	old := blob(ctx, top, baseTree, cmp.Or(from, p))
+	var cur string
+	if toCommit = strings.TrimSpace(toCommit); toCommit != "" {
+		if err := checkHash(toCommit); err != nil {
+			return nil, err
+		}
+		cur = blob(ctx, top, comparisonBaseline(ctx, top, toCommit), p)
+	} else {
+		cur, _ = diskContent(top, p)
+	}
+	out := &protocol.Diff{
+		Path:       p,
+		DiffScope:  protocol.DiffScopeLatestTurn,
+		Checkpoint: fromCommit,
+	}
+	if Binary(old) || Binary(cur) {
+		out.Binary = true
+		return out, nil
+	}
+	out.Lines, out.Truncated = unified(old, cur)
+	return out, nil
+}
+
+// worktreeTop returns the canonical top-level work tree directory for root.
+func worktreeTop(ctx context.Context, root string) (string, error) {
+	out, err := gitOut(ctx, root, nil, "--no-optional-locks", "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", err
+	}
+	top := strings.TrimSpace(string(out))
+	if top == "" {
+		return "", ErrNoWorkTree
+	}
+	return top, nil
 }

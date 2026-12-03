@@ -184,6 +184,10 @@ public  final class Envelope extends
     SET_TEXT_MODEL(195),
     TEST_TEXT_MODEL(196),
     TEXT_MODEL_TEST_RESULT(197),
+    GIT_SCOPED_CHANGES(200),
+    GIT_SCOPED_CHANGES_RESULT(201),
+    GIT_DIFF_SEARCH(202),
+    GIT_DIFF_SEARCH_RESULT(203),
     PROMOTE_TO_WORKTREE(206),
     PROMOTE_TO_WORKTREE_RESULT(207),
     BODY_NOT_SET(0);
@@ -359,6 +363,10 @@ public  final class Envelope extends
         case 195: return SET_TEXT_MODEL;
         case 196: return TEST_TEXT_MODEL;
         case 197: return TEXT_MODEL_TEST_RESULT;
+        case 200: return GIT_SCOPED_CHANGES;
+        case 201: return GIT_SCOPED_CHANGES_RESULT;
+        case 202: return GIT_DIFF_SEARCH;
+        case 203: return GIT_DIFF_SEARCH_RESULT;
         case 206: return PROMOTE_TO_WORKTREE;
         case 207: return PROMOTE_TO_WORKTREE_RESULT;
         case 0: return BODY_NOT_SET;
@@ -9009,6 +9017,226 @@ public  final class Envelope extends
    */
   private void clearTextModelTestResult() {
     if (bodyCase_ == 197) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int GIT_SCOPED_CHANGES_FIELD_NUMBER = 200;
+  /**
+   * <pre>
+   * Per-turn diff scopes and cross-file diff search (revision 66).
+   * </pre>
+   *
+   * <code>.mako.v2.GitScopedChanges git_scoped_changes = 200 [json_name = "gitScopedChanges"];</code>
+   */
+  @java.lang.Override
+  public boolean hasGitScopedChanges() {
+    return bodyCase_ == 200;
+  }
+  /**
+   * <pre>
+   * Per-turn diff scopes and cross-file diff search (revision 66).
+   * </pre>
+   *
+   * <code>.mako.v2.GitScopedChanges git_scoped_changes = 200 [json_name = "gitScopedChanges"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.GitScopedChanges getGitScopedChanges() {
+    if (bodyCase_ == 200) {
+       return (dev.ironpark.mako.v2.GitScopedChanges) body_;
+    }
+    return dev.ironpark.mako.v2.GitScopedChanges.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * Per-turn diff scopes and cross-file diff search (revision 66).
+   * </pre>
+   *
+   * <code>.mako.v2.GitScopedChanges git_scoped_changes = 200 [json_name = "gitScopedChanges"];</code>
+   */
+  private void setGitScopedChanges(dev.ironpark.mako.v2.GitScopedChanges value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 200;
+  }
+  /**
+   * <pre>
+   * Per-turn diff scopes and cross-file diff search (revision 66).
+   * </pre>
+   *
+   * <code>.mako.v2.GitScopedChanges git_scoped_changes = 200 [json_name = "gitScopedChanges"];</code>
+   */
+  private void mergeGitScopedChanges(dev.ironpark.mako.v2.GitScopedChanges value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 200 &&
+        body_ != dev.ironpark.mako.v2.GitScopedChanges.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.GitScopedChanges.newBuilder((dev.ironpark.mako.v2.GitScopedChanges) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 200;
+  }
+  /**
+   * <pre>
+   * Per-turn diff scopes and cross-file diff search (revision 66).
+   * </pre>
+   *
+   * <code>.mako.v2.GitScopedChanges git_scoped_changes = 200 [json_name = "gitScopedChanges"];</code>
+   */
+  private void clearGitScopedChanges() {
+    if (bodyCase_ == 200) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int GIT_SCOPED_CHANGES_RESULT_FIELD_NUMBER = 201;
+  /**
+   * <code>.mako.v2.GitScopedChangesResult git_scoped_changes_result = 201 [json_name = "gitScopedChangesResult"];</code>
+   */
+  @java.lang.Override
+  public boolean hasGitScopedChangesResult() {
+    return bodyCase_ == 201;
+  }
+  /**
+   * <code>.mako.v2.GitScopedChangesResult git_scoped_changes_result = 201 [json_name = "gitScopedChangesResult"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.GitScopedChangesResult getGitScopedChangesResult() {
+    if (bodyCase_ == 201) {
+       return (dev.ironpark.mako.v2.GitScopedChangesResult) body_;
+    }
+    return dev.ironpark.mako.v2.GitScopedChangesResult.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.GitScopedChangesResult git_scoped_changes_result = 201 [json_name = "gitScopedChangesResult"];</code>
+   */
+  private void setGitScopedChangesResult(dev.ironpark.mako.v2.GitScopedChangesResult value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 201;
+  }
+  /**
+   * <code>.mako.v2.GitScopedChangesResult git_scoped_changes_result = 201 [json_name = "gitScopedChangesResult"];</code>
+   */
+  private void mergeGitScopedChangesResult(dev.ironpark.mako.v2.GitScopedChangesResult value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 201 &&
+        body_ != dev.ironpark.mako.v2.GitScopedChangesResult.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.GitScopedChangesResult.newBuilder((dev.ironpark.mako.v2.GitScopedChangesResult) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 201;
+  }
+  /**
+   * <code>.mako.v2.GitScopedChangesResult git_scoped_changes_result = 201 [json_name = "gitScopedChangesResult"];</code>
+   */
+  private void clearGitScopedChangesResult() {
+    if (bodyCase_ == 201) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int GIT_DIFF_SEARCH_FIELD_NUMBER = 202;
+  /**
+   * <code>.mako.v2.GitDiffSearch git_diff_search = 202 [json_name = "gitDiffSearch"];</code>
+   */
+  @java.lang.Override
+  public boolean hasGitDiffSearch() {
+    return bodyCase_ == 202;
+  }
+  /**
+   * <code>.mako.v2.GitDiffSearch git_diff_search = 202 [json_name = "gitDiffSearch"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.GitDiffSearch getGitDiffSearch() {
+    if (bodyCase_ == 202) {
+       return (dev.ironpark.mako.v2.GitDiffSearch) body_;
+    }
+    return dev.ironpark.mako.v2.GitDiffSearch.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.GitDiffSearch git_diff_search = 202 [json_name = "gitDiffSearch"];</code>
+   */
+  private void setGitDiffSearch(dev.ironpark.mako.v2.GitDiffSearch value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 202;
+  }
+  /**
+   * <code>.mako.v2.GitDiffSearch git_diff_search = 202 [json_name = "gitDiffSearch"];</code>
+   */
+  private void mergeGitDiffSearch(dev.ironpark.mako.v2.GitDiffSearch value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 202 &&
+        body_ != dev.ironpark.mako.v2.GitDiffSearch.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.GitDiffSearch.newBuilder((dev.ironpark.mako.v2.GitDiffSearch) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 202;
+  }
+  /**
+   * <code>.mako.v2.GitDiffSearch git_diff_search = 202 [json_name = "gitDiffSearch"];</code>
+   */
+  private void clearGitDiffSearch() {
+    if (bodyCase_ == 202) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int GIT_DIFF_SEARCH_RESULT_FIELD_NUMBER = 203;
+  /**
+   * <code>.mako.v2.GitDiffSearchResult git_diff_search_result = 203 [json_name = "gitDiffSearchResult"];</code>
+   */
+  @java.lang.Override
+  public boolean hasGitDiffSearchResult() {
+    return bodyCase_ == 203;
+  }
+  /**
+   * <code>.mako.v2.GitDiffSearchResult git_diff_search_result = 203 [json_name = "gitDiffSearchResult"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.GitDiffSearchResult getGitDiffSearchResult() {
+    if (bodyCase_ == 203) {
+       return (dev.ironpark.mako.v2.GitDiffSearchResult) body_;
+    }
+    return dev.ironpark.mako.v2.GitDiffSearchResult.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.GitDiffSearchResult git_diff_search_result = 203 [json_name = "gitDiffSearchResult"];</code>
+   */
+  private void setGitDiffSearchResult(dev.ironpark.mako.v2.GitDiffSearchResult value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 203;
+  }
+  /**
+   * <code>.mako.v2.GitDiffSearchResult git_diff_search_result = 203 [json_name = "gitDiffSearchResult"];</code>
+   */
+  private void mergeGitDiffSearchResult(dev.ironpark.mako.v2.GitDiffSearchResult value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 203 &&
+        body_ != dev.ironpark.mako.v2.GitDiffSearchResult.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.GitDiffSearchResult.newBuilder((dev.ironpark.mako.v2.GitDiffSearchResult) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 203;
+  }
+  /**
+   * <code>.mako.v2.GitDiffSearchResult git_diff_search_result = 203 [json_name = "gitDiffSearchResult"];</code>
+   */
+  private void clearGitDiffSearchResult() {
+    if (bodyCase_ == 203) {
       bodyCase_ = 0;
       body_ = null;
     }
@@ -17693,6 +17921,222 @@ public  final class Envelope extends
 
     /**
      * <pre>
+     * Per-turn diff scopes and cross-file diff search (revision 66).
+     * </pre>
+     *
+     * <code>.mako.v2.GitScopedChanges git_scoped_changes = 200 [json_name = "gitScopedChanges"];</code>
+     */
+    @java.lang.Override
+    public boolean hasGitScopedChanges() {
+      return instance.hasGitScopedChanges();
+    }
+    /**
+     * <pre>
+     * Per-turn diff scopes and cross-file diff search (revision 66).
+     * </pre>
+     *
+     * <code>.mako.v2.GitScopedChanges git_scoped_changes = 200 [json_name = "gitScopedChanges"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.GitScopedChanges getGitScopedChanges() {
+      return instance.getGitScopedChanges();
+    }
+    /**
+     * <pre>
+     * Per-turn diff scopes and cross-file diff search (revision 66).
+     * </pre>
+     *
+     * <code>.mako.v2.GitScopedChanges git_scoped_changes = 200 [json_name = "gitScopedChanges"];</code>
+     */
+    public Builder setGitScopedChanges(dev.ironpark.mako.v2.GitScopedChanges value) {
+      copyOnWrite();
+      instance.setGitScopedChanges(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Per-turn diff scopes and cross-file diff search (revision 66).
+     * </pre>
+     *
+     * <code>.mako.v2.GitScopedChanges git_scoped_changes = 200 [json_name = "gitScopedChanges"];</code>
+     */
+    public Builder setGitScopedChanges(
+        dev.ironpark.mako.v2.GitScopedChanges.Builder builderForValue) {
+      copyOnWrite();
+      instance.setGitScopedChanges(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Per-turn diff scopes and cross-file diff search (revision 66).
+     * </pre>
+     *
+     * <code>.mako.v2.GitScopedChanges git_scoped_changes = 200 [json_name = "gitScopedChanges"];</code>
+     */
+    public Builder mergeGitScopedChanges(dev.ironpark.mako.v2.GitScopedChanges value) {
+      copyOnWrite();
+      instance.mergeGitScopedChanges(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Per-turn diff scopes and cross-file diff search (revision 66).
+     * </pre>
+     *
+     * <code>.mako.v2.GitScopedChanges git_scoped_changes = 200 [json_name = "gitScopedChanges"];</code>
+     */
+    public Builder clearGitScopedChanges() {
+      copyOnWrite();
+      instance.clearGitScopedChanges();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.GitScopedChangesResult git_scoped_changes_result = 201 [json_name = "gitScopedChangesResult"];</code>
+     */
+    @java.lang.Override
+    public boolean hasGitScopedChangesResult() {
+      return instance.hasGitScopedChangesResult();
+    }
+    /**
+     * <code>.mako.v2.GitScopedChangesResult git_scoped_changes_result = 201 [json_name = "gitScopedChangesResult"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.GitScopedChangesResult getGitScopedChangesResult() {
+      return instance.getGitScopedChangesResult();
+    }
+    /**
+     * <code>.mako.v2.GitScopedChangesResult git_scoped_changes_result = 201 [json_name = "gitScopedChangesResult"];</code>
+     */
+    public Builder setGitScopedChangesResult(dev.ironpark.mako.v2.GitScopedChangesResult value) {
+      copyOnWrite();
+      instance.setGitScopedChangesResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.GitScopedChangesResult git_scoped_changes_result = 201 [json_name = "gitScopedChangesResult"];</code>
+     */
+    public Builder setGitScopedChangesResult(
+        dev.ironpark.mako.v2.GitScopedChangesResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setGitScopedChangesResult(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.GitScopedChangesResult git_scoped_changes_result = 201 [json_name = "gitScopedChangesResult"];</code>
+     */
+    public Builder mergeGitScopedChangesResult(dev.ironpark.mako.v2.GitScopedChangesResult value) {
+      copyOnWrite();
+      instance.mergeGitScopedChangesResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.GitScopedChangesResult git_scoped_changes_result = 201 [json_name = "gitScopedChangesResult"];</code>
+     */
+    public Builder clearGitScopedChangesResult() {
+      copyOnWrite();
+      instance.clearGitScopedChangesResult();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.GitDiffSearch git_diff_search = 202 [json_name = "gitDiffSearch"];</code>
+     */
+    @java.lang.Override
+    public boolean hasGitDiffSearch() {
+      return instance.hasGitDiffSearch();
+    }
+    /**
+     * <code>.mako.v2.GitDiffSearch git_diff_search = 202 [json_name = "gitDiffSearch"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.GitDiffSearch getGitDiffSearch() {
+      return instance.getGitDiffSearch();
+    }
+    /**
+     * <code>.mako.v2.GitDiffSearch git_diff_search = 202 [json_name = "gitDiffSearch"];</code>
+     */
+    public Builder setGitDiffSearch(dev.ironpark.mako.v2.GitDiffSearch value) {
+      copyOnWrite();
+      instance.setGitDiffSearch(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.GitDiffSearch git_diff_search = 202 [json_name = "gitDiffSearch"];</code>
+     */
+    public Builder setGitDiffSearch(
+        dev.ironpark.mako.v2.GitDiffSearch.Builder builderForValue) {
+      copyOnWrite();
+      instance.setGitDiffSearch(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.GitDiffSearch git_diff_search = 202 [json_name = "gitDiffSearch"];</code>
+     */
+    public Builder mergeGitDiffSearch(dev.ironpark.mako.v2.GitDiffSearch value) {
+      copyOnWrite();
+      instance.mergeGitDiffSearch(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.GitDiffSearch git_diff_search = 202 [json_name = "gitDiffSearch"];</code>
+     */
+    public Builder clearGitDiffSearch() {
+      copyOnWrite();
+      instance.clearGitDiffSearch();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.GitDiffSearchResult git_diff_search_result = 203 [json_name = "gitDiffSearchResult"];</code>
+     */
+    @java.lang.Override
+    public boolean hasGitDiffSearchResult() {
+      return instance.hasGitDiffSearchResult();
+    }
+    /**
+     * <code>.mako.v2.GitDiffSearchResult git_diff_search_result = 203 [json_name = "gitDiffSearchResult"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.GitDiffSearchResult getGitDiffSearchResult() {
+      return instance.getGitDiffSearchResult();
+    }
+    /**
+     * <code>.mako.v2.GitDiffSearchResult git_diff_search_result = 203 [json_name = "gitDiffSearchResult"];</code>
+     */
+    public Builder setGitDiffSearchResult(dev.ironpark.mako.v2.GitDiffSearchResult value) {
+      copyOnWrite();
+      instance.setGitDiffSearchResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.GitDiffSearchResult git_diff_search_result = 203 [json_name = "gitDiffSearchResult"];</code>
+     */
+    public Builder setGitDiffSearchResult(
+        dev.ironpark.mako.v2.GitDiffSearchResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setGitDiffSearchResult(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.GitDiffSearchResult git_diff_search_result = 203 [json_name = "gitDiffSearchResult"];</code>
+     */
+    public Builder mergeGitDiffSearchResult(dev.ironpark.mako.v2.GitDiffSearchResult value) {
+      copyOnWrite();
+      instance.mergeGitDiffSearchResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.GitDiffSearchResult git_diff_search_result = 203 [json_name = "gitDiffSearchResult"];</code>
+     */
+    public Builder clearGitDiffSearchResult() {
+      copyOnWrite();
+      instance.clearGitDiffSearchResult();
+      return this;
+    }
+
+    /**
+     * <pre>
      * Mid-session worktree promotion (revision 64).
      * </pre>
      *
@@ -17989,11 +18433,15 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.SetTextModel.class,
             dev.ironpark.mako.v2.TestTextModel.class,
             dev.ironpark.mako.v2.TextModelTestResult.class,
+            dev.ironpark.mako.v2.GitScopedChanges.class,
+            dev.ironpark.mako.v2.GitScopedChangesResult.class,
+            dev.ironpark.mako.v2.GitDiffSearch.class,
+            dev.ironpark.mako.v2.GitDiffSearchResult.class,
             dev.ironpark.mako.v2.PromoteToWorktree.class,
             dev.ironpark.mako.v2.PromoteToWorktreeResult.class,
           };
           java.lang.String info =
-              "\u0000\u00a2\u0001\u0000\u0001\u00cf\u00a2\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u00a6\u0001\u0000\u0001\u00cf\u00a6\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -18014,7 +18462,8 @@ public  final class Envelope extends
               "\u00b1<\u0000\u00b2<\u0000\u00b3<\u0000\u00b4<\u0000\u00b5<\u0000\u00b6<\u0000\u00b7" +
               "<\u0000\u00b8<\u0000\u00b9<\u0000\u00ba<\u0000\u00bb<\u0000\u00bc<\u0000\u00bd<\u0000" +
               "\u00be<\u0000\u00bf<\u0000\u00c0<\u0000\u00c1<\u0000\u00c2<\u0000\u00c3<\u0000\u00c4" +
-              "<\u0000\u00c5<\u0000\u00ce<\u0000\u00cf<\u0000";
+              "<\u0000\u00c5<\u0000\u00c8<\u0000\u00c9<\u0000\u00ca<\u0000\u00cb<\u0000\u00ce<\u0000" +
+              "\u00cf<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

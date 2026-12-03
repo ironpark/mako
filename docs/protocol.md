@@ -895,8 +895,10 @@ claim of its daemon changed.
 | Request | Payload | Reply | |
 |---|---|---|---|
 | `git_status` | `GitStatus` | `git_changes` | The work tree's changes against HEAD, or with `base` since it left that branch. Also branch, upstream, ahead and behind, the local and remote branches, the stashes, a merge, rebase, cherry-pick or revert under way (`operation`, whose unmerged files have status `conflicted`), and the session `worktree` at `path` if any (field 12, revision 46). `default_branch` (revision 58) is the default branch of the upstream's remote, or of origin, as its HEAD names it; `""` when the clone does not know it. |
-| `git_diff` | `GitDiff` | `diff` | One file's hunks: against HEAD, against `base`, or as `commit` changed it. |
-| `git_log` | `GitLog` | `git_history` | Recent commits of every branch and tag, newest first. |
+| `git_diff` | `GitDiff` | `diff` | One file's hunks: against HEAD, against `base`, as `commit` changed it, or from a turn `checkpoint`/`session_id` (revision 66). |
+| `git_log` | `GitLog` | `git_history` | Recent commits of every branch and tag, newest first, or first-parent commits since `base` (`"auto"` resolves the base branch, revision 66). |
+| `git_scoped_changes` | `GitScopedChanges` | `git_scoped_changes_result` | Changed files in a read-only diff scope (`"latest_turn"` via session/checkpoint snapshot tree or `"branch"` against resolved base). Envelope `200`..`201`. Requires revision 66. |
+| `git_diff_search` | `GitDiffSearch` | `git_diff_search_result` | Cross-file unified-diff search across `"uncommitted"`, `"latest_turn"`, `"commit"`, or `"branch"` scopes (streaming, 5s budget, bounded matches). Envelope `202`..`203`. Requires revision 66. |
 | `git_show` | `GitShow` | `git_commit_info` | One commit's message and changed files. |
 | `git_run` | `GitRun` | `git_result` | An operation, and what git printed. |
 

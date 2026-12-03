@@ -16,24 +16,36 @@ const gitCacheMaxAge = 15 * time.Second
 // missed.
 const gitCacheSettle = 2 * time.Second
 
-// gitCache keeps what a plugin last read of a repository's status and
-// whether its history moved, by the repository, for as long as nothing
-// says it changed since: a watch of the repository running, quiet since
-// the read, no git or forge job of the plugin's ended since, and the read
-// not older than gitCacheMaxAge. A panel's load reads both on every tab
-// it opens and every action it takes, and the work tree's status is the
-// slowest of what it reads.
+// gitCache keeps what a plugin last read of a repository's status, scoped
+// changes, and history, keyed by (repo, diffScope, base, checkpoint, sessionID)
+// so different scopes never collide and HEAD/ref/checkpoint changes invalidate
+// latest_turn and branch entries alongside uncommitted status.
 type gitCache struct {
 	mu      sync.Mutex
 	epoch   uint64                  // bumped by every job's end
 	gen     map[gitCacheRepo]uint64 // bumped by the repository's watch
 	status  map[gitStatusKey]gitCachedStatus
-	history map[gitCacheRepo]gitCachedHistory
+	scoped  map[gitScopedKey]gitCachedScoped
+	history map[gitHistoryKey]gitCachedHistory
 }
 
 type gitCacheRepo struct{ node, path string }
 
 type gitStatusKey struct {
+	repo gitCacheRepo
+	base string
+}
+
+// gitScopedKey uniquely keys a read-only scoped changes response.
+type gitScopedKey struct {
+	repo       gitCacheRepo
+	diffScope  string
+	base       string
+	checkpoint string
+	sessionID  string
+}
+
+type gitHistoryKey struct {
 	repo gitCacheRepo
 	base string
 }
@@ -49,16 +61,25 @@ type gitCachedStatus struct {
 	resp  *hostapi.GitServiceStatusResponse
 }
 
+type gitCachedScoped struct {
+	stamp gitCacheStamp
+	resp  *hostapi.GitServiceScopedChangesResponse
+}
+
 type gitCachedHistory struct {
 	stamp            gitCacheStamp
 	fingerprint, cur string
+	resolvedBase     string
+	onBaseBranch     bool
+	disabledReason   string
 }
 
 func cacheRepo(t GitTarget) gitCacheRepo {
 	return gitCacheRepo{node: canonicalNode(t.Node), path: cleanSlashPath(t.Path)}
 }
 
-// changed notes that the repository's watch saw it change.
+// changed notes that the repository's watch saw it change (worktree files,
+// HEAD/refs, or session turn checkpoint gitStamp).
 func (c *gitCache) changed(repo gitCacheRepo) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -66,10 +87,19 @@ func (c *gitCache) changed(repo gitCacheRepo) {
 		c.gen = map[gitCacheRepo]uint64{}
 	}
 	c.gen[repo]++
-	delete(c.history, repo)
+	for k := range c.history {
+		if k.repo == repo {
+			delete(c.history, k)
+		}
+	}
 	for k := range c.status {
 		if k.repo == repo {
 			delete(c.status, k)
+		}
+	}
+	for k := range c.scoped {
+		if k.repo == repo {
+			delete(c.scoped, k)
 		}
 	}
 }
@@ -80,7 +110,7 @@ func (c *gitCache) jobEnded() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.epoch++
-	c.status, c.history = nil, nil
+	c.status, c.scoped, c.history = nil, nil, nil
 }
 
 // stamp is the repository's state as a read now begins.
@@ -90,7 +120,7 @@ func (c *gitCache) stamp(repo gitCacheRepo) gitCacheStamp {
 	return gitCacheStamp{epoch: c.epoch, gen: c.gen[repo], at: time.Now()}
 }
 
-// fresh says whether a read stamped s may be given again, its repository
+// freshLocked says whether a read stamped s may be given again, its repository
 // watched since watchedSince.
 func (c *gitCache) freshLocked(repo gitCacheRepo, s gitCacheStamp, watchedSince time.Time) bool {
 	return !watchedSince.IsZero() && s.at.Sub(watchedSince) >= gitCacheSettle &&
@@ -120,31 +150,68 @@ func (c *gitCache) putStatus(key gitStatusKey, s gitCacheStamp, resp *hostapi.Gi
 	c.status[key] = gitCachedStatus{stamp: s, resp: resp}
 }
 
+func (c *gitCache) getScoped(key gitScopedKey, watchedSince time.Time) *hostapi.GitServiceScopedChangesResponse {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.scoped[key]
+	if !ok || !c.freshLocked(key.repo, e.stamp, watchedSince) {
+		return nil
+	}
+	return e.resp
+}
+
+func (c *gitCache) putScoped(key gitScopedKey, s gitCacheStamp, resp *hostapi.GitServiceScopedChangesResponse) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if s.epoch != c.epoch || s.gen != c.gen[key.repo] {
+		return
+	}
+	if c.scoped == nil {
+		c.scoped = map[gitScopedKey]gitCachedScoped{}
+	}
+	c.scoped[key] = gitCachedScoped{stamp: s, resp: resp}
+}
+
 // unchangedHistory is the answer to a history read that knows the
 // fingerprint kept, when the history is known not to have moved since.
-func (c *gitCache) unchangedHistory(repo gitCacheRepo, known string, watchedSince time.Time) *hostapi.GitServiceHistoryResponse {
+func (c *gitCache) unchangedHistory(repo gitCacheRepo, base, known string, watchedSince time.Time) *hostapi.GitServiceHistoryResponse {
 	if known == "" {
 		return nil
 	}
+	key := gitHistoryKey{repo: repo, base: base}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	e, ok := c.history[repo]
+	e, ok := c.history[key]
 	if !ok || e.fingerprint != known || !c.freshLocked(repo, e.stamp, watchedSince) {
 		return nil
 	}
-	return &hostapi.GitServiceHistoryResponse{Current: e.cur, Fingerprint: e.fingerprint, Unchanged: true}
+	return &hostapi.GitServiceHistoryResponse{
+		Current:        e.cur,
+		Fingerprint:    e.fingerprint,
+		Unchanged:      true,
+		ResolvedBase:   e.resolvedBase,
+		OnBaseBranch:   e.onBaseBranch,
+		DisabledReason: e.disabledReason,
+	}
 }
 
-func (c *gitCache) putHistory(repo gitCacheRepo, s gitCacheStamp, fingerprint, cur string) {
+func (c *gitCache) putHistory(repo gitCacheRepo, base string, s gitCacheStamp, fingerprint, cur, resolvedBase string, onBase bool, disabledReason string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if fingerprint == "" || s.epoch != c.epoch || s.gen != c.gen[repo] {
 		return
 	}
 	if c.history == nil {
-		c.history = map[gitCacheRepo]gitCachedHistory{}
+		c.history = map[gitHistoryKey]gitCachedHistory{}
 	}
-	c.history[repo] = gitCachedHistory{stamp: s, fingerprint: fingerprint, cur: cur}
+	c.history[gitHistoryKey{repo: repo, base: base}] = gitCachedHistory{
+		stamp:          s,
+		fingerprint:    fingerprint,
+		cur:            cur,
+		resolvedBase:   resolvedBase,
+		onBaseBranch:   onBase,
+		disabledReason: disabledReason,
+	}
 }
 
 // watchedSince is since when a watch of the plugin's has watched repo:

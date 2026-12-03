@@ -99,6 +99,12 @@ func checkHash(hash string) error {
 // inWorkTree refuses a path that leaves the work tree, as a GitFile path
 // never does; "" is no path, and passes.
 func inWorkTree(p string) error {
+	if p == "" {
+		return nil
+	}
+	if strings.ContainsAny(p, "\x00\\") || strings.HasPrefix(p, "/") {
+		return fmt.Errorf("%q is not in the work tree", p)
+	}
 	clean := path.Clean(p)
 	if path.IsAbs(p) || clean == ".." || strings.HasPrefix(clean, "../") {
 		return fmt.Errorf("%q is not in the work tree", p)
@@ -130,8 +136,19 @@ func parseCommit(f []string) (*protocol.GitCommit, bool) {
 // history is fingerprinted by its refs and HEAD: when it matches known, the
 // commits are not read again and Unchanged is set.
 func Log(ctx context.Context, root string, max int, known string) (*protocol.GitHistory, error) {
+	return LogWithBase(ctx, root, max, known, "", "")
+}
+
+// LogWithBase lists commits of root. When base is empty, it returns the full
+// repository log across branches/remotes/tags. When base is non-empty (or
+// "auto"), it returns --first-parent <merge-base>..HEAD (or recent first-parent
+// HEAD commits when already on the base branch).
+func LogWithBase(ctx context.Context, root string, max int, known, base, worktreeBase string) (*protocol.GitHistory, error) {
 	if max <= 0 || max > maxLog {
 		max = maxLog
+	}
+	if base = strings.TrimSpace(base); base != "" {
+		return logSinceBase(ctx, root, max, known, base, worktreeBase)
 	}
 	out := &protocol.GitHistory{}
 	if cur, err := gitOut(ctx, root, nil, "symbolic-ref", "--quiet", "--short", "HEAD"); err == nil {
@@ -155,6 +172,67 @@ func Log(ctx context.Context, root string, max int, known string) (*protocol.Git
 		return out, err
 	}
 	for r := range strings.SplitSeq(string(log), "\x00") {
+		if c, ok := parseCommit(strings.Split(strings.TrimPrefix(r, "\n"), "\x1f")); ok {
+			out.Commits = append(out.Commits, c)
+		}
+	}
+	if len(out.GetCommits()) > max {
+		out.Commits, out.More = out.GetCommits()[:max], true
+	}
+	return out, nil
+}
+
+func logSinceBase(ctx context.Context, root string, max int, known, base, worktreeBase string) (*protocol.GitHistory, error) {
+	out := &protocol.GitHistory{}
+	top, err := worktreeTop(ctx, root)
+	if err != nil {
+		return out, err
+	}
+	if cur, err := gitOut(ctx, top, nil, "--no-optional-locks", "symbolic-ref", "--quiet", "--short", "HEAD"); err == nil {
+		out.Current = strings.TrimSpace(string(cur))
+	}
+	var res BaseResolution
+	if base == "auto" {
+		res = ResolveBaseBranch(ctx, top, worktreeBase)
+	} else {
+		res = ResolveExplicitBase(ctx, top, base)
+	}
+	out.ResolvedBase = res.Base
+	out.OnBaseBranch = res.OnBaseBranch
+	if res.DisabledReason != "" {
+		out.DisabledReason = res.DisabledReason
+		return out, nil
+	}
+
+	headSHA, err := gitOut(ctx, top, nil, "--no-optional-locks", "rev-parse", "--verify", "-q", "HEAD")
+	if err != nil {
+		return out, nil // unborn HEAD
+	}
+	baseSHA, _ := gitOut(ctx, top, nil, "--no-optional-locks", "rev-parse", "--verify", "-q", res.CompareRef)
+	sum := sha256.Sum256([]byte("base:" + res.Base + "\x00" + strings.TrimSpace(string(headSHA)) + "\x00" + strings.TrimSpace(string(baseSHA)) + "\x00" + out.Current))
+	out.Fingerprint = hex.EncodeToString(sum[:8])
+	if known != "" && out.Fingerprint == known {
+		out.Unchanged = true
+		return out, nil
+	}
+
+	var rangeArg string
+	if res.OnBaseBranch {
+		rangeArg = "HEAD"
+	} else {
+		mb, err := mergeBase(ctx, top, res.CompareRef)
+		if err != nil {
+			out.DisabledReason = "Cannot determine merge-base with " + res.Base + "."
+			return out, nil
+		}
+		rangeArg = mb + "..HEAD"
+	}
+	logOut, err := gitOut(ctx, top, nil, "--no-optional-locks", "log", "--first-parent", rangeArg,
+		"-z", "--format="+logFormat, "-n", strconv.Itoa(max+1))
+	if err != nil {
+		return out, err
+	}
+	for r := range strings.SplitSeq(string(logOut), "\x00") {
 		if c, ok := parseCommit(strings.Split(strings.TrimPrefix(r, "\n"), "\x1f")); ok {
 			out.Commits = append(out.Commits, c)
 		}
@@ -284,7 +362,7 @@ func CommitDiff(ctx context.Context, root, hash, p, from string) (*protocol.Diff
 	// A root commit has no parent, whose blob then reads as none.
 	old := blob(ctx, root, hash+"^", cmp.Or(from, p))
 	cur := blob(ctx, root, hash, p)
-	out := &protocol.Diff{Path: p}
+	out := &protocol.Diff{Path: p, DiffScope: protocol.DiffScopeCommit}
 	if Binary(old) || Binary(cur) {
 		out.Binary = true
 		return out, nil

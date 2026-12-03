@@ -22,6 +22,7 @@ public  final class GitLog extends
     nodeId_ = "";
     root_ = "";
     known_ = "";
+    base_ = "";
   }
   public static final int NODE_ID_FIELD_NUMBER = 1;
   private java.lang.String nodeId_;
@@ -207,6 +208,78 @@ public  final class GitLog extends
       com.google.protobuf.ByteString value) {
     checkByteStringIsUtf8(value);
     known_ = value.toStringUtf8();
+
+  }
+
+  public static final int BASE_FIELD_NUMBER = 5;
+  private java.lang.String base_;
+  /**
+   * <pre>
+   * base restricts commits to --first-parent &lt;merge-base&gt;..HEAD ("auto"
+   * resolves the branch's base automatically), revision 66.
+   * </pre>
+   *
+   * <code>string base = 5 [json_name = "base"];</code>
+   * @return The base.
+   */
+  @java.lang.Override
+  public java.lang.String getBase() {
+    return base_;
+  }
+  /**
+   * <pre>
+   * base restricts commits to --first-parent &lt;merge-base&gt;..HEAD ("auto"
+   * resolves the branch's base automatically), revision 66.
+   * </pre>
+   *
+   * <code>string base = 5 [json_name = "base"];</code>
+   * @return The bytes for base.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getBaseBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(base_);
+  }
+  /**
+   * <pre>
+   * base restricts commits to --first-parent &lt;merge-base&gt;..HEAD ("auto"
+   * resolves the branch's base automatically), revision 66.
+   * </pre>
+   *
+   * <code>string base = 5 [json_name = "base"];</code>
+   * @param value The base to set.
+   */
+  private void setBase(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    base_ = value;
+  }
+  /**
+   * <pre>
+   * base restricts commits to --first-parent &lt;merge-base&gt;..HEAD ("auto"
+   * resolves the branch's base automatically), revision 66.
+   * </pre>
+   *
+   * <code>string base = 5 [json_name = "base"];</code>
+   */
+  private void clearBase() {
+
+    base_ = getDefaultInstance().getBase();
+  }
+  /**
+   * <pre>
+   * base restricts commits to --first-parent &lt;merge-base&gt;..HEAD ("auto"
+   * resolves the branch's base automatically), revision 66.
+   * </pre>
+   *
+   * <code>string base = 5 [json_name = "base"];</code>
+   * @param value The bytes for base to set.
+   */
+  private void setBaseBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    base_ = value.toStringUtf8();
 
   }
 
@@ -506,6 +579,80 @@ public  final class GitLog extends
       return this;
     }
 
+    /**
+     * <pre>
+     * base restricts commits to --first-parent &lt;merge-base&gt;..HEAD ("auto"
+     * resolves the branch's base automatically), revision 66.
+     * </pre>
+     *
+     * <code>string base = 5 [json_name = "base"];</code>
+     * @return The base.
+     */
+    @java.lang.Override
+    public java.lang.String getBase() {
+      return instance.getBase();
+    }
+    /**
+     * <pre>
+     * base restricts commits to --first-parent &lt;merge-base&gt;..HEAD ("auto"
+     * resolves the branch's base automatically), revision 66.
+     * </pre>
+     *
+     * <code>string base = 5 [json_name = "base"];</code>
+     * @return The bytes for base.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getBaseBytes() {
+      return instance.getBaseBytes();
+    }
+    /**
+     * <pre>
+     * base restricts commits to --first-parent &lt;merge-base&gt;..HEAD ("auto"
+     * resolves the branch's base automatically), revision 66.
+     * </pre>
+     *
+     * <code>string base = 5 [json_name = "base"];</code>
+     * @param value The base to set.
+     * @return This builder for chaining.
+     */
+    public Builder setBase(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setBase(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * base restricts commits to --first-parent &lt;merge-base&gt;..HEAD ("auto"
+     * resolves the branch's base automatically), revision 66.
+     * </pre>
+     *
+     * <code>string base = 5 [json_name = "base"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearBase() {
+      copyOnWrite();
+      instance.clearBase();
+      return this;
+    }
+    /**
+     * <pre>
+     * base restricts commits to --first-parent &lt;merge-base&gt;..HEAD ("auto"
+     * resolves the branch's base automatically), revision 66.
+     * </pre>
+     *
+     * <code>string base = 5 [json_name = "base"];</code>
+     * @param value The bytes for base to set.
+     * @return This builder for chaining.
+     */
+    public Builder setBaseBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setBaseBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.GitLog)
   }
   @java.lang.Override
@@ -526,10 +673,11 @@ public  final class GitLog extends
             "root_",
             "max_",
             "known_",
+            "base_",
           };
           java.lang.String info =
-              "\u0000\u0004\u0000\u0000\u0001\u0004\u0004\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u0002\u0004\u0208";
+              "\u0000\u0005\u0000\u0000\u0001\u0005\u0005\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u0002\u0004\u0208\u0005\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

@@ -79,7 +79,35 @@ func (m *model) dispatchPluginOpenIn(sw *spaceWindowState, o *protocol.PluginOpe
 			m.openDiffFrom(diffTab{Root: fileRoot{Node: node, Path: folder}, Repo: repo, Commit: o.GetCommit(), Pull: o.GetNumber()}, f, o.GetPreview())
 			return
 		}
-		m.openDiffTab(fileRoot{Node: node, Path: folder}, repo, o.GetCommit(), o.GetBase(), f, o.GetPreview())
+		m.openDiffFrom(diffTab{
+			Root:       fileRoot{Node: node, Path: folder},
+			Repo:       repo,
+			Scope:      o.GetDiffScope(),
+			Commit:     o.GetCommit(),
+			Base:       o.GetBase(),
+			Checkpoint: o.GetCheckpoint(),
+			SessionID:  o.GetSessionId(),
+		}, f, o.GetPreview())
+
+	case "search_diff":
+		if repo == "" {
+			repo = folder
+		}
+		if folder == "" {
+			folder = repo
+		}
+		if repo == "" {
+			return
+		}
+		m.openDiffSearchTargetIn(sw, diffSearchTarget{
+			Root:       fileRoot{Node: node, Path: folder},
+			Repo:       repo,
+			Scope:      o.GetDiffScope(),
+			Base:       o.GetBase(),
+			Commit:     o.GetCommit(),
+			Checkpoint: o.GetCheckpoint(),
+			SessionID:  o.GetSessionId(),
+		})
 
 	case "file":
 		p := o.GetPath()

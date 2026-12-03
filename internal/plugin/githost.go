@@ -208,11 +208,21 @@ type GitDrafter interface {
 	DraftText(ctx context.Context, t GitTarget, req GitDraftRequest) (*GitDraftResult, error)
 }
 
+// GitScopedHost is an optional GitHost extension supporting read-only diff
+// scopes ("latest_turn", "branch") and base-scoped commit history (revision 66).
+type GitScopedHost interface {
+	ScopedChanges(ctx context.Context, t GitTarget, req *protocol.GitScopedChanges) (*protocol.GitScopedChangesResult, error)
+	LogWithBase(ctx context.Context, t GitTarget, max int, known, base string) (*protocol.GitHistory, error)
+}
+
 // LocalGit implements GitHost directly via gitops on this machine, polling
 // gitops.Stamp every second for Watch. Intended for tests and single-node use.
 type LocalGit struct{}
 
-var _ GitHost = LocalGit{}
+var (
+	_ GitHost       = LocalGit{}
+	_ GitScopedHost = LocalGit{}
+)
 
 func localGitTarget(t GitTarget) (string, error) {
 	if t.Node != "" && t.Node != protocol.LocalScopeNode {
@@ -249,6 +259,62 @@ func (LocalGit) Log(ctx context.Context, t GitTarget, max int, known string) (*p
 		return nil, err
 	}
 	return gitops.Log(ctx, dir, max, known)
+}
+
+// LogWithBase reads local commit history optionally filtered to a base branch.
+func (LocalGit) LogWithBase(ctx context.Context, t GitTarget, max int, known, base string) (*protocol.GitHistory, error) {
+	dir, err := localGitTarget(t)
+	if err != nil {
+		return nil, err
+	}
+	return gitops.LogWithBase(ctx, dir, max, known, base, "")
+}
+
+// ScopedChanges reads read-only diff scope changes locally via gitops.
+func (LocalGit) ScopedChanges(ctx context.Context, t GitTarget, req *protocol.GitScopedChanges) (*protocol.GitScopedChangesResult, error) {
+	dir, err := localGitTarget(t)
+	if err != nil {
+		return nil, err
+	}
+	switch req.GetDiffScope() {
+	case protocol.DiffScopeBranch:
+		return gitops.BranchScopedChanges(ctx, dir, "", req.GetBase())
+	case protocol.DiffScopeLatestTurn:
+		var (
+			entry gitops.CheckpointEntry
+			ok    bool
+		)
+		if sha := req.GetCheckpoint(); sha != "" {
+			var findErr error
+			entry, ok, findErr = gitops.FindCheckpoint(ctx, dir, sha)
+			if findErr != nil {
+				return nil, findErr
+			}
+			if ok {
+				if err := gitops.ValidateCheckpointWorktree(ctx, dir, entry); err != nil {
+					return nil, err
+				}
+			}
+		} else if sid := req.GetSessionId(); sid != "" {
+			var findErr error
+			entry, ok, findErr = gitops.LatestTurnCheckpoint(ctx, dir, sid)
+			if findErr != nil {
+				return nil, findErr
+			}
+		}
+		if !ok {
+			return &protocol.GitScopedChangesResult{
+				Root:              gitops.WorkTreeRoot(dir),
+				Branch:            gitops.Branch(dir),
+				DiffScope:         protocol.DiffScopeLatestTurn,
+				HasTurnCheckpoint: false,
+				DisabledReason:    "No turn checkpoint yet for this session.",
+			}, nil
+		}
+		return gitops.CheckpointChanges(ctx, dir, entry.Commit, req.GetCheckpointTo(), entry.CreatedAt)
+	default:
+		return nil, fmt.Errorf("unknown diff_scope %q", req.GetDiffScope())
+	}
 }
 
 // Show reads a local commit's metadata and changed files via gitops.

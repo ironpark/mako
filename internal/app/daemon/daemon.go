@@ -122,6 +122,7 @@ type Daemon struct {
 	access               accessRequests            // the peers asking to be let in
 	pairing              pairing                   // the pairing code waiting to be read
 	heads                heads                     // the projects' branches
+	snapCache            snapshotTreeCache         // on-demand temp-index snapshot cache for latest_turn diffs
 	remote               peerReports               // what peers say of their sessions and routes; see routes.go
 	changes              notifier                  // tells watching front-ends what changed
 	statusPoke           chan struct{}             // a session's status changed; see watchState
@@ -637,6 +638,12 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 
 	case protocol.TypeGitRun:
 		return d.handleGitRun(ctx, stream, env)
+
+	case protocol.TypeGitScopedChanges:
+		return d.handleGitScopedChanges(ctx, stream, env)
+
+	case protocol.TypeGitDiffSearch:
+		return d.handleGitDiffSearch(ctx, stream, env)
 
 	case protocol.TypeRepoTrust:
 		return d.handleRepoTrust(ctx, stream, env)

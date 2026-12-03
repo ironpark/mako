@@ -2,6 +2,7 @@ package gui
 
 import (
 	"context"
+	"fmt"
 	"image/color"
 	"slices"
 	"strings"
@@ -619,12 +620,23 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 	thirdParty := origin.plugin != "" && !m.isBundledPlugin(origin.plugin)
 	isAgent := origin.plugin == ""
 	hasStaticAccessory := showScopeChip || thirdParty || isAgent
+	viewerInst := ""
+	if name == gitPluginBlock && at.SpaceWindow != nil {
+		viewerInst = gitViewerInstance(at.SpaceWindow)
+	}
+	viewerParams := ggui.Derived(func() string {
+		if name != gitPluginBlock {
+			return ""
+		}
+		return m.gitViewerSessionParams(at.SpaceWindow, resolved.Get())
+	})
 
 	body := ggui.Component(func() ggui.Widget {
 		ggui.Effect(func() ggui.Cleanup {
 			scopeKey := resolved.Get()
 			locale := m.activeLocale()
 			isSolo := solo.Get()
+			params := viewerParams.Get()
 			gen := blockTreeGen.Add(1)
 			if ggui.Peek(feed).Scope != scopeKey {
 				if cached := m.cachedBlock(name, scopeKey); cached != nil && cached.feed.Scope == scopeKey {
@@ -648,7 +660,7 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 			if cur := ggui.Peek(feed); cur.Scope == scopeKey && cur.Update != nil && cur.Update.GetTree() != nil {
 				recordBlockTree(m, name, scopeKey, cur.Update.GetTree(), gen)
 			}
-			if m.post == nil && watchBlockFunc == nil {
+			if m.post == nil && watchBlockFunc == nil && watchBlockRequestFunc == nil {
 				return nil // not started, as under a test without a watch hook
 			}
 			post := m.post
@@ -656,7 +668,7 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 				post = func(fn func()) { fn() }
 			}
 			ctx, cancel := context.WithCancel(context.Background())
-			go m.followBlockScoped(ctx, name, scopeKey, locale, isSolo, func(u *protocol.BlockUpdate) {
+			go m.followBlockInstance(ctx, name, scopeKey, locale, isSolo, viewerInst, params, func(u *protocol.BlockUpdate) {
 				post(func() {
 					if ctx.Err() != nil {
 						return
@@ -683,7 +695,7 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 			scopeKey := resolved.Get()
 			u := currentUpdate()
 			st := blockScopeState{BlockScope: blockScope, Pinned: pinned, Key: scopeKey}
-			return blockBodyContentIn(m, name, "", origin, st, u, form, true, at.SpaceWindow)
+			return blockBodyContentIn(m, name, viewerInst, origin, st, u, form, true, at.SpaceWindow)
 		})
 	})
 
@@ -697,7 +709,7 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 		if tb == nil {
 			return widget.Box()
 		}
-		return renderTreeNodeIn(m, name, resolved.Get(), origin.plugin, form, tree, tb, at.SpaceWindow)
+		return renderTreeNodeInstanceIn(m, name, resolved.Get(), viewerInst, origin.plugin, form, tree, tb, at.SpaceWindow)
 	})
 
 	var accessory ggui.Widget
@@ -835,6 +847,56 @@ func treeBlock(m *model, name string, origin blockOrigin, title, blockScope stri
 			return blockFrame(m, name, origin, title, st, u, form)
 		})
 	})
+}
+
+// gitViewerInstance returns a stable, tabKeyRe-safe instance key for a Space
+// window's Git panel so concurrent viewers on the same folder do not overwrite
+// each other's turn session selection.
+func gitViewerInstance(sw *spaceWindowState) string {
+	if sw == nil || sw.spaceID == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("sw:")
+	for _, r := range sw.spaceID {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+		if b.Len() >= 120 {
+			break
+		}
+	}
+	return b.String()
+}
+
+// gitViewerSessionParams returns a JSON object carrying the active session hint
+// for sw (or the main window when sw == nil) when that session belongs to
+// scopeKey's folder.
+func (m *model) gitViewerSessionParams(sw *spaceWindowState, scopeKey string) string {
+	node, folder, ok := protocol.ParseFolderScope(scopeKey)
+	if !ok || folder == "" {
+		return ""
+	}
+	tabID := m.activeTabID()
+	if sw != nil {
+		tabID = m.spaceWindowActiveTab(sw)
+	}
+	if !isSessionTab(tabID) {
+		return ""
+	}
+	s, ok := sessionIn(m.Sessions.Get(), tabID)
+	if !ok {
+		return ""
+	}
+	if node != "" && s.GetNodeId() != "" && s.GetNodeId() != node {
+		return ""
+	}
+	if s.GetProject() != folder && (s.GetWorktree() == nil || s.GetWorktree().GetPath() != folder) {
+		return ""
+	}
+	return fmt.Sprintf(`{"activeSession":%q}`, s.GetId())
 }
 
 // followBlockScoped watches a block on the daemon under scope, locale, and
@@ -1784,10 +1846,6 @@ func (v *treeView) node(n *protocol.UiNode, inLine bool) ggui.Widget {
 
 func (v *treeView) nodeWith(n *protocol.UiNode, inLine, bare bool) ggui.Widget {
 	return v.ensureInner(n).NodeWith(n, inLine, bare)
-}
-
-func renderTreeNodeIn(m *model, block, scope, pluginID string, form *blockForm, root, node *protocol.UiNode, sw *spaceWindowState) ggui.Widget {
-	return renderTreeNodeInstanceIn(m, block, scope, "", pluginID, form, root, node, sw)
 }
 
 func renderTreeNodeInstanceIn(m *model, block, scope, instance, pluginID string, form *blockForm, root, node *protocol.UiNode, sw *spaceWindowState) ggui.Widget {

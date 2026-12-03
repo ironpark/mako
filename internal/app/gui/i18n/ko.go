@@ -761,9 +761,10 @@ var catalogKo = map[string]string{
 	"Find in session":               "세션에서 찾기",
 	"Find in the session":           "세션에서 찾기",
 	"No matches":                    "일치 항목 없음",
-	"Previous match":                "이전 항목",
-	"Next match":                    "다음 항목",
-	"Close find":                    "찾기 닫기",
+	"No checkpoint was captured for the current turn.": "현재 턴의 체크포인트가 캡처되지 않았습니다.",
+	"Previous match": "이전 항목",
+	"Next match":     "다음 항목",
+	"Close find":     "찾기 닫기",
 	"Closing the window hides it to an icon in the menu bar, and the sessions and the app's daemon carry on. Quit from the icon or with ⌘Q.": "창을 닫으면 메뉴 막대 아이콘으로 숨기고, 세션과 앱의 데몬은 계속 실행됩니다. 아이콘 메뉴나 ⌘Q로 끝냅니다.",
 	"Hide from the Dock": "Dock에서 숨기기",
 	"While the window is hidden in the menu bar, the app leaves the Dock and ⌘-Tab. It comes back with the window.": "창이 메뉴 막대에 숨어 있는 동안 Dock과 ⌘-Tab에서 빠집니다. 창을 열면 돌아옵니다.",
@@ -2094,6 +2095,23 @@ var catalogKo = map[string]string{
 	// mako-git plugin settings
 	"Auto-fix pull requests by default":                                                  "풀 리퀘스트 자동 수정 기본으로 켜기",
 	"Turn on Auto-fix automatically for open pull requests you have not configured yet.": "아직 설정하지 않은 열린 풀 리퀘스트에 자동 수정을 자동으로 켭니다.",
+
+	// Per-turn diff scopes and cross-file diff search
+	"Turn":                                   "턴",
+	"Latest turn":                            "최근 턴",
+	"Uncommitted":                            "미커밋",
+	"Commit":                                 "커밋",
+	"Search diff":                            "Diff 검색",
+	"Search across changed files…":           "변경된 파일 전체에서 검색…",
+	"Next search match":                      "다음 검색 결과",
+	"Previous search match":                  "이전 검색 결과",
+	"Next match (⌘G)":                        "다음 일치 항목 (⌘G)",
+	"Previous match (⇧⌘G)":                   "이전 일치 항목 (⇧⌘G)",
+	"Show results":                           "검색 결과 보기",
+	"Hide results":                           "검색 결과 숨기기",
+	"Close diff search":                      "Diff 검색 닫기",
+	"drawer only":                            "목록 전용",
+	"Results truncated; refine your search.": "결과가 일부 생략되었습니다. 검색어를 더 구체화하세요.",
 
 	// Needs You inbox
 	"Needs you":                        "확인 필요",
