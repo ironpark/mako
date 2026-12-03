@@ -15,7 +15,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/ironpark/mako/internal/mesh/sshremote"
+	"github.com/ironpark/mako/internal/agent/sshdirect"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -42,7 +42,7 @@ func (d *Daemon) handleSearch(ctx context.Context, stream *transport.Stream, env
 				}
 				ctx, cancel := context.WithTimeout(ctx, searchTimeout)
 				defer cancel()
-				return sshremote.Search(ctx, host, ctrl, home, r)
+				return sshdirect.Search(ctx, host, ctrl, home, r)
 			}
 			if err := absolute(r.GetRoot()); err != nil {
 				return nil, err

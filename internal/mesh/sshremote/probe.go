@@ -9,11 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ironpark/mako/internal/agent/agentspec"
-	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/config"
-	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // Feature flags reported on Node.Features for SSH hosts.
@@ -41,9 +38,9 @@ type ProbeResult struct {
 	Latency     time.Duration
 }
 
-// remotePathPrelude adds common user tool directories to PATH so non-interactive
+// RemotePathPrelude adds common user tool directories to PATH so non-interactive
 // SSH commands find agents (claude, codex, agy, etc.) and makod.
-const remotePathPrelude = `export PATH="$HOME/.local/bin:$HOME/.mako/bin:$HOME/go/bin:$HOME/.npm-global/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; ` +
+const RemotePathPrelude = `export PATH="$HOME/.local/bin:$HOME/.mako/bin:$HOME/go/bin:$HOME/.npm-global/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; ` +
 	`for _d in "$HOME"/.nvm/versions/node/*/bin "$HOME"/.fnm/aliases/default/bin "$HOME"/.volta/bin; do [ -d "$_d" ] && PATH="$_d:$PATH"; done; export PATH`
 
 // probeScript returns a single POSIX sh probe command that gathers OS, arch,
@@ -51,14 +48,14 @@ const remotePathPrelude = `export PATH="$HOME/.local/bin:$HOME/.mako/bin:$HOME/g
 // SSH roundtrip.
 func probeScript(remoteBinary string) string {
 	var b strings.Builder
-	b.WriteString(remotePathPrelude)
+	b.WriteString(RemotePathPrelude)
 	b.WriteString("; printf 'OS=%s\\n' \"$(uname -s 2>/dev/null)\"; ")
 	b.WriteString("printf 'ARCH=%s\\n' \"$(uname -m 2>/dev/null)\"; ")
 	b.WriteString("printf 'HOSTNAME=%s\\n' \"$(hostname 2>/dev/null)\"; ")
 	b.WriteString("printf 'HOME=%s\\n' \"$HOME\"; ")
 	b.WriteString("printf 'SHELL=%s\\n' \"$SHELL\"; ")
 	if bin := strings.TrimSpace(remoteBinary); bin != "" {
-		fmt.Fprintf(&b, "_mb=%s; %s; [ -f \"$_mb\" ] && [ -x \"$_mb\" ] && printf 'MAKOD=%%s\\n' \"$_mb\"; ", ShellQuote(bin), shellExpandRemotePath("_mb", `"$HOME"`))
+		fmt.Fprintf(&b, "_mb=%s; %s; [ -f \"$_mb\" ] && [ -x \"$_mb\" ] && printf 'MAKOD=%%s\\n' \"$_mb\"; ", ShellQuote(bin), ShellExpandRemotePath("_mb", `"$HOME"`))
 	} else {
 		b.WriteString("_mb=\"$(command -v makod 2>/dev/null || true)\"; ")
 		b.WriteString("[ -n \"$_mb\" ] || { [ -f \"$HOME/.mako/bin/makod\" ] && [ -x \"$HOME/.mako/bin/makod\" ] && _mb=\"$HOME/.mako/bin/makod\"; }; ")
@@ -188,35 +185,4 @@ func TestConnection(ctx context.Context, h config.SSHHost) (ProbeResult, error) 
 		return ProbeResult{}, fmt.Errorf("unexpected empty probe output from %s", h.DisplayName())
 	}
 	return res, nil
-}
-
-// AgentInfos turns a list of remote installed agent names into protocol.AgentInfo
-// records (always including shell so users can open a remote terminal).
-func AgentInfos(installed []string) []*protocol.AgentInfo {
-	seen := map[string]bool{}
-	var out []*protocol.AgentInfo
-
-	add := func(name string) {
-		if seen[name] {
-			return
-		}
-		seen[name] = true
-		info := &protocol.AgentInfo{Name: name}
-		if e, ok := registry.Lookup(name); ok {
-			info.Icon = e.Info.Icon
-			c := e.Info.Color
-			if c.A > 0 {
-				info.Color = protocol.RGBA(c.R, c.G, c.B, c.A)
-			}
-			// In direct SSH mode we do not run remote hooks/log readers, so
-			// capabilities are terminal-driven (screen rules still run locally).
-		}
-		out = append(out, info)
-	}
-
-	for _, name := range installed {
-		add(name)
-	}
-	add(agentspec.ShellName)
-	return out
 }

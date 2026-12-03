@@ -16,8 +16,8 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/agent/sshdirect"
 	"github.com/ironpark/mako/internal/dev/gitops"
-	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -291,7 +291,7 @@ func (g daemonGitHost) Status(ctx context.Context, t plugin.GitTarget, base stri
 	req.NodeId = t.Node
 	if d.isDirectSSH(t.Node) {
 		return onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (*protocol.GitChanges, error) {
-			return sshremote.GitStatus(ctx, host, ctrl, home, req)
+			return sshdirect.GitStatus(ctx, host, ctrl, home, req)
 		})
 	}
 	return forward[*protocol.GitChanges](ctx, d, protocol.TypeGitStatus, req)
@@ -306,7 +306,7 @@ func (g daemonGitHost) Log(ctx context.Context, t plugin.GitTarget, max int, kno
 	req.NodeId = t.Node
 	if d.isDirectSSH(t.Node) {
 		return onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (*protocol.GitHistory, error) {
-			return sshremote.GitLog(ctx, host, ctrl, home, req)
+			return sshdirect.GitLog(ctx, host, ctrl, home, req)
 		})
 	}
 	return forward[*protocol.GitHistory](ctx, d, protocol.TypeGitLog, req)
@@ -321,7 +321,7 @@ func (g daemonGitHost) Show(ctx context.Context, t plugin.GitTarget, hash string
 	req.NodeId = t.Node
 	if d.isDirectSSH(t.Node) {
 		return onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (*protocol.GitCommitInfo, error) {
-			return sshremote.GitShow(ctx, host, ctrl, home, req)
+			return sshdirect.GitShow(ctx, host, ctrl, home, req)
 		})
 	}
 	return forward[*protocol.GitCommitInfo](ctx, d, protocol.TypeGitShow, req)
@@ -360,8 +360,8 @@ func (g daemonGitHost) Run(ctx context.Context, t plugin.GitTarget, r *protocol.
 				return "", fmt.Errorf("path %q is outside the target folder", p)
 			}
 		}
-		scope, err := onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (sshremote.GitWorkTreeScope, error) {
-			return sshremote.ResolveGitWorkTree(ctx, host, ctrl, home, t.Path, req.GetPaths())
+		scope, err := onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (sshdirect.GitWorkTreeScope, error) {
+			return sshdirect.ResolveGitWorkTree(ctx, host, ctrl, home, t.Path, req.GetPaths())
 		})
 		if err != nil {
 			return "", err
@@ -404,7 +404,7 @@ func (g daemonGitHost) Run(ctx context.Context, t plugin.GitTarget, r *protocol.
 	req.NodeId = t.Node
 	if directSSH {
 		res, err := onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (*protocol.GitResult, error) {
-			return sshremote.GitRun(ctx, host, ctrl, home, req)
+			return sshdirect.GitRun(ctx, host, ctrl, home, req)
 		})
 		return res.GetOutput(), err
 	}

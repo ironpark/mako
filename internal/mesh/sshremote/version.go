@@ -15,7 +15,7 @@ func InstalledMakodVersion(ctx context.Context, h config.SSHHost, controlPath, m
 	if strings.TrimSpace(makodPath) == "" {
 		return "", fmt.Errorf("no makod path")
 	}
-	out, err := runSSH(ctx, h, controlPath, remotePathPrelude+"; "+ShellQuote(makodPath)+" -version")
+	out, err := RunSSH(ctx, h, controlPath, RemotePathPrelude+"; "+ShellQuote(makodPath)+" -version")
 	if err != nil {
 		return "", err
 	}

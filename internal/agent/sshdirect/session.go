@@ -1,18 +1,15 @@
-package sshremote
+package sshdirect
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"math/rand/v2"
-	"os/exec"
 	"slices"
 	"sort"
 	"strings"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
-	"github.com/ironpark/mako/internal/sys/safeexec"
+	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/sys/secretref"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -43,7 +40,7 @@ func BuildSessionCommand(spec SessionLaunch) (cmd []string, shown []string, err 
 	if err := RefuseSecretRefs(spec); err != nil {
 		return nil, nil, err
 	}
-	base, err := BaseArgs(spec.Host, Options{
+	base, err := sshremote.BaseArgs(spec.Host, sshremote.Options{
 		ControlPath: spec.ControlPath,
 		Interactive: true,
 		ForceTTY:    true,
@@ -58,7 +55,7 @@ func BuildSessionCommand(spec SessionLaunch) (cmd []string, shown []string, err 
 	}
 
 	var script strings.Builder
-	script.WriteString(remotePathPrelude)
+	script.WriteString(sshremote.RemotePathPrelude)
 	script.WriteString("; ")
 	script.WriteString("export TERM=xterm-256color COLORTERM=truecolor TERM_PROGRAM=ghostty; ")
 
@@ -72,7 +69,7 @@ func BuildSessionCommand(spec SessionLaunch) (cmd []string, shown []string, err 
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			fmt.Fprintf(&script, "export %s=%s; ", k, ShellQuote(spec.Env[k]))
+			fmt.Fprintf(&script, "export %s=%s; ", k, sshremote.ShellQuote(spec.Env[k]))
 		}
 	}
 
@@ -82,7 +79,7 @@ func BuildSessionCommand(spec SessionLaunch) (cmd []string, shown []string, err 
 		dir = strings.TrimSpace(spec.Host.DefaultDir)
 	}
 	if spec.RemoteHome != "" {
-		dir = ExpandRemotePath(dir, spec.RemoteHome)
+		dir = sshremote.ExpandRemotePath(dir, spec.RemoteHome)
 	}
 	switch {
 	case dir == "" || dir == "~" || dir == "~/" || dir == `~\` || dir == ".":
@@ -92,35 +89,35 @@ func BuildSessionCommand(spec SessionLaunch) (cmd []string, shown []string, err 
 		if rest == "" {
 			script.WriteString("cd -- \"$HOME\" && ")
 		} else {
-			fmt.Fprintf(&script, "cd -- \"$HOME\"/%s && ", ShellQuote(rest))
+			fmt.Fprintf(&script, "cd -- \"$HOME\"/%s && ", sshremote.ShellQuote(rest))
 		}
 	case strings.HasPrefix(dir, `~\`):
 		rest := strings.TrimLeft(dir[2:], `/\`)
 		if rest == "" {
 			script.WriteString("cd -- \"$HOME\" && ")
 		} else {
-			fmt.Fprintf(&script, "cd -- \"$HOME\"/%s && ", ShellQuote(rest))
+			fmt.Fprintf(&script, "cd -- \"$HOME\"/%s && ", sshremote.ShellQuote(rest))
 		}
-	case IsRemoteAbsPath(dir):
-		fmt.Fprintf(&script, "cd -- %s && ", ShellQuote(dir))
+	case sshremote.IsRemoteAbsPath(dir):
+		fmt.Fprintf(&script, "cd -- %s && ", sshremote.ShellQuote(dir))
 	default:
-		fmt.Fprintf(&script, "cd -- \"$HOME\"/%s && ", ShellQuote(strings.TrimPrefix(dir, "./")))
+		fmt.Fprintf(&script, "cd -- \"$HOME\"/%s && ", sshremote.ShellQuote(strings.TrimPrefix(dir, "./")))
 	}
 
 	if spec.Agent == "" || spec.Agent == agentspec.ShellName {
 		if len(remoteArgs) > 0 {
-			fmt.Fprintf(&script, "exec %s", ShellJoin(remoteArgs))
+			fmt.Fprintf(&script, "exec %s", sshremote.ShellJoin(remoteArgs))
 		} else {
 			script.WriteString(`exec "${SHELL:-/bin/sh}" -l`)
 		}
 	} else {
-		fmt.Fprintf(&script, "exec %s", ShellJoin(remoteArgs))
+		fmt.Fprintf(&script, "exec %s", sshremote.ShellJoin(remoteArgs))
 	}
 
-	argv := append([]string{SSHBinary}, base...)
-	argv = append(argv, "sh -c "+ShellQuote(script.String()))
+	argv := append([]string{sshremote.SSHBinary}, base...)
+	argv = append(argv, "sh -c "+sshremote.ShellQuote(script.String()))
 
-	shown = append([]string{"ssh", Target(spec.Host)}, remoteArgs...)
+	shown = append([]string{"ssh", sshremote.Target(spec.Host)}, remoteArgs...)
 	if len(remoteArgs) == 0 {
 		shown = append(shown, "${SHELL}")
 	}
@@ -179,31 +176,6 @@ func validEnvName(k string) bool {
 	return true
 }
 
-// runSSH executes a POSIX shell script on h over the multiplexed SSH control
-// socket and returns stdout.
-func runSSH(ctx context.Context, h config.SSHHost, controlPath, script string) ([]byte, error) {
-	return runSSHStdin(ctx, h, controlPath, script, nil)
-}
-
-func runSSHStdin(ctx context.Context, h config.SSHHost, controlPath, script string, stdin io.Reader) ([]byte, error) {
-	args, err := BaseArgs(h, Options{ControlPath: controlPath})
-	if err != nil {
-		return nil, err
-	}
-	args = append(args, "sh -c "+ShellQuote(script))
-	cmd := exec.CommandContext(ctx, SSHBinary, args...)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if stdin != nil {
-		cmd.Stdin = stdin
-	}
-	if err := safeexec.Run(cmd); err != nil {
-		return stdout.Bytes(), fmt.Errorf("%s", CleanSSHError(stderr.String(), err))
-	}
-	return stdout.Bytes(), nil
-}
-
 // AddWorktree creates a new git worktree on the remote SSH host beside repoDir
 // and returns the repository root, the created worktree path and its branch.
 // Without a branch it names one as a local worktree's is named: after the
@@ -218,14 +190,14 @@ func AddWorktree(ctx context.Context, h config.SSHHost, controlPath, repoDir, br
 		return "", "", "", fmt.Errorf("invalid worktree start point %q", startPoint)
 	}
 	var b strings.Builder
-	b.WriteString(remotePathPrelude)
+	b.WriteString(sshremote.RemotePathPrelude)
 	b.WriteString("; set -e; ")
-	fmt.Fprintf(&b, "_dir=%s; %s; ", ShellQuote(repoDir), shellExpandRemotePath("_dir", `"$HOME"`))
+	fmt.Fprintf(&b, "_dir=%s; %s; ", sshremote.ShellQuote(repoDir), sshremote.ShellExpandRemotePath("_dir", `"$HOME"`))
 	b.WriteString(`_root="$(git -C "$_dir" rev-parse --show-toplevel)"; `)
 	b.WriteString(`_parent="$(dirname "$_root")"; _base="$(basename "$_root")"; `)
 	if branch != "" {
-		fmt.Fprintf(&b, "_branch=%s; ", ShellQuote(branch))
-		fmt.Fprintf(&b, `_wt="$_parent/${_base}-"%s; `, ShellQuote(sanitizeWorktreeSlug(branch)))
+		fmt.Fprintf(&b, "_branch=%s; ", sshremote.ShellQuote(branch))
+		fmt.Fprintf(&b, `_wt="$_parent/${_base}-"%s; `, sshremote.ShellQuote(sanitizeWorktreeSlug(branch)))
 	} else {
 		// The folder's name as a branch begins with it: each run of what
 		// is not a letter, a digit or _ one -, and "worktree" when nothing
@@ -242,13 +214,13 @@ func AddWorktree(ctx context.Context, h config.SSHHost, controlPath, repoDir, br
 		b.WriteString(`[ -n "$_branch" ] || { echo "no free name for the worktree's branch" >&2; exit 1; }; `)
 	}
 	if startPoint != "" {
-		fmt.Fprintf(&b, `git -C "$_root" worktree add -b "$_branch" "$_wt" %s >/dev/null; `, ShellQuote(startPoint))
+		fmt.Fprintf(&b, `git -C "$_root" worktree add -b "$_branch" "$_wt" %s >/dev/null; `, sshremote.ShellQuote(startPoint))
 	} else {
 		b.WriteString(`git -C "$_root" worktree add -b "$_branch" "$_wt" >/dev/null; `)
 	}
 	b.WriteString(`printf 'ROOT=%s\nPATH=%s\nBRANCH=%s\n' "$_root" "$_wt" "$_branch"`)
 
-	out, err := runSSH(ctx, h, controlPath, b.String())
+	out, err := sshremote.RunSSH(ctx, h, controlPath, b.String())
 	if err != nil {
 		return "", "", "", err
 	}

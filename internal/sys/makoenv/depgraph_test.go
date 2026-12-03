@@ -102,6 +102,8 @@ func TestDependencyBoundaries(t *testing.T) {
 				"github.com/ironpark/wasmtime-pure-go",
 				"github.com/ironpark/qngg",
 				"modernc.org/sqlite",
+				"github.com/ironpark/gostty",
+				"github.com/ironpark/mako/internal/agent/registry",
 				"github.com/ironpark/mako/internal/dev/mcp/resolver",
 				"github.com/ironpark/mako/internal/plugin",
 			},
@@ -209,10 +211,9 @@ func TestWireLayerBoundary(t *testing.T) {
 	}
 }
 
-// TestMeshLayerBoundary guarantees packages under internal/mesh/... never
-// depend on app composition packages (daemon, gui, ahp) or plugins, and that
-// core transport/client packages (everything except sshremote's direct agent
-// execution) depend only on sys/, wire/, and mesh/.
+// TestMeshLayerBoundary guarantees every package under internal/mesh/...
+// depends only on sys/, wire/, mesh/, or the pure L0 schema packages
+// (agentspec/spec, mcp).
 func TestMeshLayerBoundary(t *testing.T) {
 	t.Parallel()
 
@@ -225,15 +226,10 @@ func TestMeshLayerBoundary(t *testing.T) {
 		sysPrefix      = "github.com/ironpark/mako/internal/sys/"
 		wirePrefix     = "github.com/ironpark/mako/internal/wire/"
 		meshPrefix     = "github.com/ironpark/mako/internal/mesh/"
-		sshRemotePkg   = "github.com/ironpark/mako/internal/mesh/sshremote"
 	)
 	allowedCoreSchema := map[string]bool{
 		"github.com/ironpark/mako/internal/agent/agentspec/spec": true,
 		"github.com/ironpark/mako/internal/dev/mcp":              true,
-	}
-	forbiddenForSSHRemote := []string{
-		"github.com/ironpark/mako/internal/plugin",
-		"github.com/ironpark/mako/internal/app/",
 	}
 	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 		pkg, depsStr, ok := strings.Cut(line, "|")
@@ -242,14 +238,6 @@ func TestMeshLayerBoundary(t *testing.T) {
 		}
 		for dep := range strings.FieldsSeq(depsStr) {
 			if !strings.HasPrefix(dep, internalPrefix) {
-				continue
-			}
-			if pkg == sshRemotePkg {
-				for _, bad := range forbiddenForSSHRemote {
-					if dep == bad || strings.HasPrefix(dep, bad+"/") || (strings.HasSuffix(bad, "/") && strings.HasPrefix(dep, bad)) {
-						t.Errorf("%s depends on forbidden package %q", pkg, dep)
-					}
-				}
 				continue
 			}
 			if strings.HasPrefix(dep, sysPrefix) || strings.HasPrefix(dep, wirePrefix) || strings.HasPrefix(dep, meshPrefix) || allowedCoreSchema[dep] {

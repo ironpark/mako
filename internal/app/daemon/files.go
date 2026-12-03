@@ -16,9 +16,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/ironpark/mako/internal/agent/sshdirect"
 	"github.com/ironpark/mako/internal/dev/forge"
 	"github.com/ironpark/mako/internal/dev/gitops"
-	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -45,7 +45,7 @@ func (d *Daemon) handleListDir(ctx context.Context, stream *transport.Stream, en
 				if err != nil {
 					return nil, err
 				}
-				return sshremote.ListDir(ctx, host, ctrl, home, r.GetPath())
+				return sshdirect.ListDir(ctx, host, ctrl, home, r.GetPath())
 			}
 			return listDir(fsutil.ExpandHome(r.GetPath()))
 		})
@@ -59,7 +59,7 @@ func (d *Daemon) handleReadFile(ctx context.Context, stream *transport.Stream, e
 				if err != nil {
 					return nil, err
 				}
-				return sshremote.ReadFile(ctx, host, ctrl, home, r)
+				return sshdirect.ReadFile(ctx, host, ctrl, home, r)
 			}
 			path := fsutil.ExpandHome(r.GetPath()) // as a terminal may write it
 			switch {
@@ -80,7 +80,7 @@ func (d *Daemon) handleWriteFile(ctx context.Context, stream *transport.Stream, 
 				if err != nil {
 					return nil, err
 				}
-				return sshremote.WriteFile(ctx, host, ctrl, home, r)
+				return sshdirect.WriteFile(ctx, host, ctrl, home, r)
 			}
 			if r.GetOffset() > 0 {
 				return writePiece(r.GetPath(), r.GetOffset(), r.GetData())
@@ -97,7 +97,7 @@ func (d *Daemon) handleGitStatus(ctx context.Context, stream *transport.Stream, 
 				if err != nil {
 					return nil, err
 				}
-				return sshremote.GitStatus(ctx, host, ctrl, home, r)
+				return sshdirect.GitStatus(ctx, host, ctrl, home, r)
 			}
 			return d.gitStatusLocal(ctx, r)
 		})
@@ -139,7 +139,7 @@ func (d *Daemon) handleGitDiff(ctx context.Context, stream *transport.Stream, en
 				if err != nil {
 					return nil, err
 				}
-				return sshremote.GitDiff(ctx, host, ctrl, home, r)
+				return sshdirect.GitDiff(ctx, host, ctrl, home, r)
 			}
 			return inRepo(ctx, r.GetRoot(), func(ctx context.Context) (*protocol.Diff, error) {
 				if r.GetPull() > 0 {
@@ -163,7 +163,7 @@ func (d *Daemon) handleFileOp(ctx context.Context, stream *transport.Stream, env
 			if err != nil {
 				return nil, err
 			}
-			return sshremote.FileOp(ctx, host, ctrl, home, r)
+			return sshdirect.FileOp(ctx, host, ctrl, home, r)
 		}
 		return fileOp(r)
 	})
@@ -208,7 +208,7 @@ func (d *Daemon) handleGitLog(ctx context.Context, stream *transport.Stream, env
 				if err != nil {
 					return nil, err
 				}
-				return sshremote.GitLog(ctx, host, ctrl, home, r)
+				return sshdirect.GitLog(ctx, host, ctrl, home, r)
 			}
 			return d.gitLogLocal(ctx, r)
 		})
@@ -228,7 +228,7 @@ func (d *Daemon) handleGitShow(ctx context.Context, stream *transport.Stream, en
 				if err != nil {
 					return nil, err
 				}
-				return sshremote.GitShow(ctx, host, ctrl, home, r)
+				return sshdirect.GitShow(ctx, host, ctrl, home, r)
 			}
 			return d.gitShowLocal(ctx, r)
 		})
@@ -248,7 +248,7 @@ func (d *Daemon) handleGitRun(ctx context.Context, stream *transport.Stream, env
 				if err != nil {
 					return nil, err
 				}
-				return sshremote.GitRun(ctx, host, ctrl, home, r)
+				return sshdirect.GitRun(ctx, host, ctrl, home, r)
 			}
 			return d.gitRunLocal(ctx, r)
 		})

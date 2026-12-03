@@ -102,7 +102,8 @@ take it out before you commit.
     internal/wire/workspace      CRDT workspace state (spaces, projects, layouts) and GUI view mapping
     internal/wire/syncstate      CRDT sync for agent, MCP, skill, template and plugin configs
     internal/wire/crdtwire       protocol.HLC <-> crdt.HLC conversion helpers
-    internal/mesh/sshremote      SSH host tunneling, makod install and direct remote ops
+    internal/mesh/sshremote      SSH host config, probe, makod install and daemon tunneling
+    internal/agent/sshdirect     direct-SSH remote sessions, files, search and git operations
     internal/app/gui             the window: sidebar, panes and tabs, terminal, chat, editor
     internal/app/gui/blockview   UI block tree and graph widget renderers for plugins and agents
     internal/app/gui/skin        the window's palettes, theme tokens and what a theme sets

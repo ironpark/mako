@@ -17,6 +17,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/agent/sshdirect"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -40,7 +41,7 @@ type sshManager struct {
 }
 
 type cachedSSHHead struct {
-	head     sshremote.RemoteGitHead
+	head     sshdirect.RemoteGitHead
 	at       time.Time
 	fetching bool
 }
@@ -807,7 +808,7 @@ func (e *sshEntry) protocolNode() *protocol.Node {
 			}
 		}
 	} else if up {
-		n.Agents = sshremote.AgentInfos(e.probe.Agents)
+		n.Agents = sshdirect.AgentInfos(e.probe.Agents)
 	}
 	return n
 }
@@ -1017,7 +1018,7 @@ func (m *sshManager) gitHead(nodeID, dir string) projectHead {
 		go func() {
 			ctx, cancel := context.WithTimeout(m.d.ctx, 8*time.Second)
 			defer cancel()
-			h := sshremote.GitHead(ctx, host, ctrl, home, dir)
+			h := sshdirect.GitHead(ctx, host, ctrl, home, dir)
 			e.mu.Lock()
 			e.heads[dir] = cachedSSHHead{head: h, at: time.Now()}
 			e.mu.Unlock()
@@ -1188,7 +1189,7 @@ func (d *Daemon) startDirectSSHSession(ctx context.Context, id string, req *prot
 	localAgents := d.agents()
 	// Refuse direct-SSH sessions with secret references before creating a
 	// remote git worktree so a refused launch does not leak one.
-	if err := sshremote.RefuseSecretRefs(sshremote.SessionLaunch{
+	if err := sshdirect.RefuseSecretRefs(sshdirect.SessionLaunch{
 		Agent:       req.GetAgent(),
 		Profile:     req.GetProfile(),
 		Env:         req.GetEnv(),
@@ -1199,14 +1200,14 @@ func (d *Daemon) startDirectSSHSession(ctx context.Context, id string, req *prot
 
 	if req.GetWorktree() != nil && req.GetWorktree().GetPath() == "" {
 		wtCtx, cancel := context.WithTimeout(ctx, time.Minute)
-		err := sshremote.EnsureWorktree(wtCtx, host, ctrl, req)
+		err := sshdirect.EnsureWorktree(wtCtx, host, ctrl, req)
 		cancel()
 		if err != nil {
 			return nil, err
 		}
 	}
 
-	argv, shown, err := sshremote.BuildSessionCommand(sshremote.SessionLaunch{
+	argv, shown, err := sshdirect.BuildSessionCommand(sshdirect.SessionLaunch{
 		Host:        host,
 		ControlPath: ctrl,
 		RemoteHome:  remoteHome,

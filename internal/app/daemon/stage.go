@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ironpark/mako/internal/mesh/sshremote"
+	"github.com/ironpark/mako/internal/agent/sshdirect"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
@@ -50,7 +50,7 @@ func (d *Daemon) handleStageFile(ctx context.Context, stream *transport.Stream, 
 			if err != nil {
 				return nil, err
 			}
-			return sshremote.StageFile(ctx, host, ctrl, home, r)
+			return sshdirect.StageFile(ctx, host, ctrl, home, r)
 		}
 		root, err := d.stageRoot()
 		if err != nil {

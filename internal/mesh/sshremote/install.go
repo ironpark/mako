@@ -227,7 +227,7 @@ func crossCompileMakod(ctx context.Context, goBin, srcDir, targetOS, targetArch 
 	}
 	cleanup = func() { _ = os.RemoveAll(tmpDir) }
 	outPath := filepath.Join(tmpDir, "makod")
-	ldflags := fmt.Sprintf("-X github.com/ironpark/mako/internal/config.Version=%s", config.Version)
+	ldflags := fmt.Sprintf("-X github.com/ironpark/mako/internal/wire/config.Version=%s", config.Version)
 	cmd := exec.CommandContext(ctx, goBin, "build", "-ldflags", ldflags, "-o", outPath, "./cmd/makod")
 	cmd.Dir = srcDir
 	cmd.Env = append(os.Environ(),
@@ -271,9 +271,9 @@ trap 'rm -f "$_tmp"' EXIT
 cat > "$_tmp"
 chmod 755 "$_tmp"
 mv -f -- "$_tmp" "$_dst"
-trap - EXIT`, ShellQuote(remoteDest), shellExpandRemotePath("_dst", `"$HOME/makod"`))
+trap - EXIT`, ShellQuote(remoteDest), ShellExpandRemotePath("_dst", `"$HOME/makod"`))
 
-	_, err = runSSHStdin(ctx, h, controlPath, script, f)
+	_, err = RunSSHStdin(ctx, h, controlPath, script, f)
 	return err
 }
 
@@ -291,9 +291,9 @@ mkdir -p "$_dir"
 CGO_ENABLED=0 GOBIN="$_dir" go install github.com/ironpark/mako/cmd/makod@latest
 if [ "$_dir/makod" != "$_dst" ] && [ -f "$_dir/makod" ] && [ -x "$_dir/makod" ]; then
   mv -f "$_dir/makod" "$_dst"
-fi`, remotePathPrelude, ShellQuote(remoteDest), shellExpandRemotePath("_dst", `"$HOME/makod"`))
+fi`, RemotePathPrelude, ShellQuote(remoteDest), ShellExpandRemotePath("_dst", `"$HOME/makod"`))
 
-	_, err := runSSH(ctx, h, controlPath, script)
+	_, err := RunSSH(ctx, h, controlPath, script)
 	return err
 }
 
@@ -301,9 +301,9 @@ func verifyRemoteMakod(ctx context.Context, h config.SSHHost, controlPath, remot
 	script := fmt.Sprintf(`_dst=%s
 %s
 [ -f "$_dst" ] && [ -x "$_dst" ] || { echo "makod binary not executable at $_dst" >&2; exit 1; }
-"$_dst" -version`, ShellQuote(remoteDest), shellExpandRemotePath("_dst", `"$HOME/makod"`))
+"$_dst" -version`, ShellQuote(remoteDest), ShellExpandRemotePath("_dst", `"$HOME/makod"`))
 
-	out, err := runSSH(ctx, h, controlPath, script)
+	out, err := RunSSH(ctx, h, controlPath, script)
 	if err != nil {
 		return "", err
 	}

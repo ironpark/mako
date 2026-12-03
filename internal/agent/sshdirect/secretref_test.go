@@ -1,4 +1,4 @@
-package sshremote
+package sshdirect
 
 import (
 	"strings"

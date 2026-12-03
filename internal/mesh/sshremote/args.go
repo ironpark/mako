@@ -149,12 +149,12 @@ func ExpandRemotePath(p, remoteHome string) string {
 		return remoteHome
 	}
 	if strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
-		return joinRemotePath(remoteHome, p[2:])
+		return JoinRemotePath(remoteHome, p[2:])
 	}
 	if IsRemoteAbsPath(p) {
 		return p
 	}
-	return joinRemotePath(remoteHome, p)
+	return JoinRemotePath(remoteHome, p)
 }
 
 // IsRemoteAbsPath reports whether p is an absolute path on either a POSIX host
@@ -199,7 +199,8 @@ func splitWindowsUNC(p string) (vol, rest string, ok bool) {
 	return `\\` + host + `\` + s2[:j], s2[j:], true
 }
 
-func joinRemotePath(base, rel string) string {
+// JoinRemotePath appends rel to base using the remote host's path separator.
+func JoinRemotePath(base, rel string) string {
 	if isWindowsDriveAbs(base) {
 		sep := base[2]
 		cleaned := path.Clean("/" + strings.ReplaceAll(base[2:], `\`, "/") + "/" + strings.ReplaceAll(rel, `\`, "/"))
@@ -272,10 +273,10 @@ func canonicalRemoteCompareKey(p string) (key string, windows bool) {
 	return clean, false
 }
 
-// sameRemotePath reports whether two remote paths refer to the same location,
+// SameRemotePath reports whether two remote paths refer to the same location,
 // comparing Windows drive/UNC paths case- and separator-insensitively while
 // keeping POSIX paths exact.
-func sameRemotePath(a, b string) bool {
+func SameRemotePath(a, b string) bool {
 	ka, winA := canonicalRemoteCompareKey(a)
 	kb, winB := canonicalRemoteCompareKey(b)
 	if winA || winB {
@@ -284,8 +285,8 @@ func sameRemotePath(a, b string) bool {
 	return ka == kb
 }
 
-// isRemoteSubPath reports whether child equals parent or lies beneath parent.
-func isRemoteSubPath(child, parent string) bool {
+// IsRemoteSubPath reports whether child equals parent or lies beneath parent.
+func IsRemoteSubPath(child, parent string) bool {
 	kc, winC := canonicalRemoteCompareKey(child)
 	kp, winP := canonicalRemoteCompareKey(parent)
 	if winC || winP {
@@ -302,7 +303,9 @@ func isRemoteSubPath(child, parent string) bool {
 	return strings.HasPrefix(kc, prefix)
 }
 
-func validateRemoteFileOpPath(raw string) (string, error) {
+// ValidateRemoteFileOpPath verifies that raw is an absolute, non-root remote
+// path and returns its cleaned form.
+func ValidateRemoteFileOpPath(raw string) (string, error) {
 	if !IsRemoteAbsPath(raw) {
 		return "", fmt.Errorf("the path must be absolute")
 	}
@@ -313,11 +316,11 @@ func validateRemoteFileOpPath(raw string) (string, error) {
 	return clean, nil
 }
 
-// shellExpandRemotePath returns a POSIX sh case block that expands varName
+// ShellExpandRemotePath returns a POSIX sh case block that expands varName
 // against $HOME when empty, "~"/"~/"/"~\", or relative, while keeping POSIX
 // absolute ("/..."), Windows drive ("C:/...", "C:\..."), and UNC ("\\...")
 // paths untouched.
-func shellExpandRemotePath(varName, tildeValue string) string {
+func ShellExpandRemotePath(varName, tildeValue string) string {
 	if tildeValue == "" {
 		tildeValue = `"$HOME"`
 	}

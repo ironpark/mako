@@ -46,7 +46,7 @@ func ensureRemoteMakodScript(makodPath string) string {
 	// Never unlink an existing socket before starting makod: makod itself holds an
 	// exclusive lock on MAKO_HOME and replaces dead sockets inside transport.Listen.
 	var b strings.Builder
-	b.WriteString(remotePathPrelude)
+	b.WriteString(RemotePathPrelude)
 	b.WriteString("; ")
 	fmt.Fprintf(&b, "_bin=%s; ", ShellQuote(makodPath))
 	b.WriteString(`_os="$(uname -s 2>/dev/null)"; `)
