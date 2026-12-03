@@ -210,11 +210,12 @@ func (m *model) submitCloneProject() {
 	}
 
 	post := m.post
+	useDaemon := !local || (m.link != nil && m.link.isLinked())
 	go func() {
 		defer cancel()
 		var clonedPath, owner, remote string
 		var err error
-		if !local {
+		if useDaemon {
 			if m.link == nil {
 				err = errors.New("daemon unavailable")
 			} else {
@@ -261,30 +262,6 @@ func (m *model) submitCloneProject() {
 				err = cloneErr
 			} else {
 				clonedPath, owner, remote = res.Path, res.Owner, res.Remote
-				if cred != nil && m.link != nil {
-					// Best-effort: keep the local daemon's in-memory credential
-					// cache in sync without blocking the clone completion UI.
-					credCopy := *cred
-					go func() {
-						syncCtx, syncCancel := context.WithTimeout(context.Background(), 2*time.Second)
-						defer syncCancel()
-						c, dialErr := m.link.client(syncCtx)
-						if dialErr != nil {
-							return
-						}
-						payload, _ := json.Marshal(gitops.HTTPSAuthRequest{
-							URL:      rawURL,
-							Username: credCopy.Username,
-							Password: credCopy.Password,
-							Save:     saveCreds,
-						})
-						_, _ = c.GitRun(syncCtx, &protocol.GitRun{
-							Op:      protocol.GitOpAuth,
-							Message: string(payload),
-							Force:   saveCreds,
-						})
-					}()
-				}
 			}
 		}
 		if post != nil {

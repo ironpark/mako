@@ -250,3 +250,75 @@ func TestCloneProjectDialogHTTPSAuthAutoExpandAndClear(t *testing.T) {
 		t.Fatalf(".git/config leaked token:\n%s", cfgBytes)
 	}
 }
+
+func TestCloneProjectDialogUsesDaemonRPCWhenLinked(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	t.Setenv("MAKO_HOME", t.TempDir())
+
+	bare := filepath.Join(t.TempDir(), "rpc-app.git")
+	if out, err := exec.Command("git", "init", "--bare", bare).CombinedOutput(); err != nil {
+		t.Fatalf("git init --bare: %v: %s", err, out)
+	}
+	seed := filepath.Join(t.TempDir(), "seed")
+	runGit := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	if err := os.MkdirAll(seed, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(seed, "init")
+	if err := os.WriteFile(filepath.Join(seed, "README.md"), []byte("via-daemon\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(seed, "add", "README.md")
+	runGit(seed, "commit", "-m", "init")
+	runGit(seed, "remote", "add", "origin", bare)
+	runGit(seed, "push", "-u", "origin", "HEAD")
+
+	storeDir := filepath.Join(t.TempDir(), "projects")
+	cfg := config.Default()
+	cfg.P2P.Listen = "127.0.0.1:0"
+	cfg.Discovery = config.Discovery{}
+	cfg.ProjectDirs = []string{storeDir}
+	useTestDaemon(t, cfg)
+
+	m := newModel(cfg, "")
+	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
+	p.Setup(func() {
+		setup(m)
+		m.start(t.Context(), p.Post)
+	})
+	defer p.Close()
+	defer m.shutdown()
+
+	probeUntil(t, p, "daemon connected", func() bool { return ggui.Peek(m.Conn).OK && m.link.isLinked() })
+
+	started := false
+	p.Post(func() {
+		m.openCloneProject()
+		m.Proj.Clone.URL.Set("file://" + bare)
+		m.submitCloneProject()
+		started = true
+	})
+
+	probeUntil(t, p, "clone completed via daemon RPC", func() bool {
+		return started && !ggui.Peek(m.Proj.Clone.Cloning)
+	})
+	if errMsg := ggui.Peek(m.Proj.Clone.Err); errMsg != "" {
+		t.Fatalf("clone via daemon RPC failed: %s", errMsg)
+	}
+	wantCloned := filepath.Join(storeDir, "rpc-app")
+	if _, err := os.Stat(filepath.Join(wantCloned, "README.md")); err != nil {
+		t.Fatalf("cloned repo missing at %s: %v", wantCloned, err)
+	}
+}
