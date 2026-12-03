@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/decision"
 	"github.com/ironpark/mako/internal/sys/keychain"
+	"github.com/ironpark/mako/internal/sys/providervault"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -23,15 +24,16 @@ func (d *Daemon) initDecisionStore(dir string, kc keychain.Keychain, note string
 	}
 	d.decisionsMu.Lock()
 	defer d.decisionsMu.Unlock()
+	if d.vault == nil {
+		d.vault = providervault.New(dir, kc, note)
+	}
 	if d.decisions == nil {
-		d.decisions = decision.NewStore(dir, kc, note)
+		d.decisions = decision.NewStoreWithVault(d.vault)
 	}
 }
 
-func (d *Daemon) decisionStore() *decision.Store {
-	d.decisionsMu.Lock()
-	defer d.decisionsMu.Unlock()
-	if d.decisions == nil {
+func (d *Daemon) providerVaultLocked() *providervault.Vault {
+	if d.vault == nil {
 		dir := d.dir
 		if dir == "" {
 			if cfgDir, err := config.Dir(); err == nil {
@@ -43,25 +45,49 @@ func (d *Daemon) decisionStore() *decision.Store {
 		if why != nil {
 			note = why.Error()
 		}
-		d.decisions = decision.NewStore(dir, kc, note)
+		d.vault = providervault.New(dir, kc, note)
+	}
+	return d.vault
+}
+
+func (d *Daemon) providerVault() *providervault.Vault {
+	d.decisionsMu.Lock()
+	defer d.decisionsMu.Unlock()
+	return d.providerVaultLocked()
+}
+
+func (d *Daemon) decisionStore() *decision.Store {
+	d.decisionsMu.Lock()
+	defer d.decisionsMu.Unlock()
+	if d.decisions == nil {
+		d.decisions = decision.NewStoreWithVault(d.providerVaultLocked())
 	}
 	return d.decisions
 }
 
 func (d *Daemon) providersSnapshot() *protocol.Providers {
 	store := d.decisionStore()
+	vault := d.providerVault()
 	cfg := d.decisionConfig()
 	statuses := store.Vault.ListStatuses(cfg.Models)
-	infos := make([]*protocol.ProviderInfo, len(statuses))
-	for i, s := range statuses {
-		infos[i] = &protocol.ProviderInfo{
+	infos := make([]*protocol.ProviderInfo, 0, len(statuses)+1)
+	for _, s := range statuses {
+		infos = append(infos, &protocol.ProviderInfo{
 			Id:           s.ID,
 			Set:          s.Set,
 			EnvSet:       s.EnvSet,
 			DefaultModel: s.DefaultModel,
-		}
+		})
 	}
-	secrets, note := store.Vault.SecretStore()
+	// Anthropic is kept in the shared vault for lightweight text models without
+	// being added to decision.Providers.
+	_, antEnvOK := providervault.EnvKey(providervault.ProviderAnthropic)
+	infos = append(infos, &protocol.ProviderInfo{
+		Id:     providervault.ProviderAnthropic,
+		Set:    vault.Has(providervault.ProviderAnthropic),
+		EnvSet: antEnvOK,
+	})
+	secrets, note := vault.SecretStore()
 	return &protocol.Providers{
 		Providers:       infos,
 		Secrets:         secrets,
@@ -86,14 +112,22 @@ func (d *Daemon) handleProviderAction(_ context.Context, stream *transport.Strea
 	if err != nil {
 		return err
 	}
-	store := d.decisionStore()
+	vault := d.providerVault()
 	switch strings.ToLower(strings.TrimSpace(req.GetOp())) {
 	case "set_key":
-		if err := store.Vault.Set(req.GetProvider(), req.GetValue()); err != nil {
+		p := providervault.NormalizeNamedProvider(req.GetProvider())
+		if p == "" {
+			return fmt.Errorf("unknown provider %q", req.GetProvider())
+		}
+		if err := vault.Set(p, req.GetValue()); err != nil {
 			return err
 		}
 	case "clear_key":
-		if err := store.Vault.Delete(req.GetProvider()); err != nil {
+		p := providervault.NormalizeNamedProvider(req.GetProvider())
+		if p == "" {
+			return fmt.Errorf("unknown provider %q", req.GetProvider())
+		}
+		if err := vault.Delete(p); err != nil {
 			return err
 		}
 	case "set_defaults":

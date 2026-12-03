@@ -643,6 +643,23 @@ func (c *Client) RunDecision(ctx context.Context, req *protocol.RunDecision) (*p
 	return request[*protocol.DecisionResult](ctx, c, protocol.TypeRunDecision, req)
 }
 
+// GetTextModel returns this daemon's lightweight text-generation model status.
+func (c *Client) GetTextModel(ctx context.Context) (*protocol.TextModelStatus, error) {
+	return request[*protocol.TextModelStatus](ctx, c, protocol.TypeGetTextModel, &protocol.GetTextModel{})
+}
+
+// SetTextModel updates this daemon's lightweight text-generation model config
+// and optional vault API key.
+func (c *Client) SetTextModel(ctx context.Context, req *protocol.SetTextModel) (*protocol.TextModelStatus, error) {
+	return request[*protocol.TextModelStatus](ctx, c, protocol.TypeSetTextModel, req)
+}
+
+// TestTextModel tests the lightweight text-generation model with the real
+// session-title prompt and token cap.
+func (c *Client) TestTextModel(ctx context.Context, req *protocol.TestTextModel) (*protocol.TextModelTestResult, error) {
+	return request[*protocol.TextModelTestResult](ctx, c, protocol.TypeTestTextModel, req)
+}
+
 // ListMCPExtensionConfigs asks the local daemon for the setup schemas of MCP
 // servers provided by installed Zed extensions.
 func (c *Client) ListMCPExtensionConfigs(ctx context.Context) (*protocol.MCPExtensionConfigs, error) {

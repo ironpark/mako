@@ -55,8 +55,28 @@ func TestProvidersAndRunDecisionOverSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list.GetProviders()) != 4 {
-		t.Fatalf("providers len = %d", len(list.GetProviders()))
+	if len(list.GetProviders()) != 5 {
+		t.Fatalf("providers len = %d, want 5", len(list.GetProviders()))
+	}
+	// Anthropic is allowed in the shared vault, but rejected as a decision default provider.
+	if _, err := c.ActProvider(ctx, &protocol.ProviderAction{
+		Op:       "set_key",
+		Provider: "anthropic",
+		Value:    "ant-secret-123",
+	}); err != nil {
+		t.Fatalf("set_key anthropic: %v", err)
+	}
+	if _, err := c.ActProvider(ctx, &protocol.ProviderAction{
+		Op:              "set_defaults",
+		DefaultProvider: "anthropic",
+	}); err == nil {
+		t.Fatalf("expected set_defaults anthropic to be rejected")
+	}
+	if _, err := c.ActProvider(ctx, &protocol.ProviderAction{
+		Op:       "clear_key",
+		Provider: "anthropic",
+	}); err != nil {
+		t.Fatalf("clear_key anthropic: %v", err)
 	}
 
 	updated, err := c.ActProvider(ctx, &protocol.ProviderAction{

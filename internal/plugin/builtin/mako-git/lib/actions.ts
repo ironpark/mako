@@ -6,6 +6,8 @@ import type {
   ForgeBranchState,
   GitDoneEvent,
   GitFile,
+  GitServiceDraftTextRequest,
+  GitServiceDraftTextResponse,
   GitServiceRunRequest,
   GitServiceRunResponse,
   Mako,
@@ -66,6 +68,17 @@ function callGitRun(
     return ctx.git.run(req);
   }
   return mako.git.run({ target: { scope: ctx ? ctx.scopeKey : "" }, ...req });
+}
+
+function callGitDraftText(
+  ctx: ScopeContext | null | undefined,
+  mako: Mako,
+  req: GitServiceDraftTextRequest = {},
+): Promise<GitServiceDraftTextResponse> {
+  if (ctx && ctx.git && typeof ctx.git.draftText === "function") {
+    return ctx.git.draftText(req);
+  }
+  return mako.git.draftText({ target: { scope: ctx ? ctx.scopeKey : "" }, ...req });
 }
 
 function sendStringIntent(
@@ -370,6 +383,7 @@ export function createActions(mako: Mako) {
           s.skip[p] = true;
         }
       }
+      s.commitMsgGen = (s.commitMsgGen || 0) + 1;
     },
 
     async openFile(s: PanelState, key?: string): Promise<void> {
@@ -416,10 +430,95 @@ export function createActions(mako: Mako) {
     // Commit box -------------------------------------------------------------
     setMessage(s: PanelState, val?: unknown): void {
       s.message = String(val ?? "");
+      s.commitMsgGen = (s.commitMsgGen || 0) + 1;
     },
 
     toggleAmend(s: PanelState, val?: unknown): void {
       s.amend = isTruthyCheck(val);
+      s.commitMsgGen = (s.commitMsgGen || 0) + 1;
+    },
+
+    async generateCommitMessage(s: PanelState, mode?: unknown): Promise<void> {
+      const ctx = getCtx(s);
+      const t = ctx.t;
+      if (s.busy || s.draftingCommit) return;
+      const files = (s.status && s.status.files) || [];
+      if (files.some((f) => f.status === "conflicted")) {
+        setNote(s, t("Resolve conflicts before committing."), true);
+        return;
+      }
+      const amend = Boolean(s.amend);
+      const count = pickedCount(files, s.skip);
+      if (!amend && count === 0) {
+        setNote(s, t("No changes to describe."), true);
+        return;
+      }
+      const force = mode === "force" || mode === true;
+      const vals = mako.blocks.values("panel") || {};
+      const liveMsg = String(vals["commit-msg"] !== undefined ? vals["commit-msg"] : (s.message || ""));
+      s.message = liveMsg;
+      if (!force && liveMsg.trim() !== "") {
+        openDialog(s, {
+          kind: "confirm",
+          op: "generate_commit_message",
+          titleKey: "Replace commit message?",
+          bodyKey: "Generating a new commit message will replace your current draft.",
+          actionKey: "Replace",
+          busyKey: "",
+        });
+        return;
+      }
+
+      const gen = (s.commitMsgGen || 0) + 1;
+      s.commitMsgGen = gen;
+      const reqId = (s.commitDraftReqId || 0) + 1;
+      s.commitDraftReqId = reqId;
+      const snapRoot = s.root;
+      const snapScope = s.scopeKey;
+      const snapMsg = liveMsg;
+      const paths = commitPaths(files, s.skip);
+      const draftReq: GitServiceDraftTextRequest = { kind: "commit", amend };
+      if (paths !== undefined) {
+        draftReq.paths = paths;
+      }
+      s.draftingCommit = true;
+      clearNote(s);
+
+      let res: GitServiceDraftTextResponse;
+      try {
+        res = await callGitDraftText(ctx, mako, draftReq);
+      } catch (err) {
+        if (s.commitMsgGen === gen && s.root === snapRoot && s.scopeKey === snapScope) {
+          setNote(s, err && typeof err === "object" && "message" in err ? String((err as { message?: unknown }).message) : String(err), true);
+        }
+        return;
+      } finally {
+        if (s.commitDraftReqId === reqId) {
+          s.draftingCommit = false;
+        }
+      }
+
+      // Drop stale response if user edited the box, changed selection/amend, or switched repo while generating.
+      if (s.commitMsgGen !== gen || s.root !== snapRoot || s.scopeKey !== snapScope) {
+        return;
+      }
+      const latestVals = mako.blocks.values("panel") || {};
+      const latestLive = latestVals["commit-msg"] !== undefined ? String(latestVals["commit-msg"]) : s.message;
+      if (latestLive !== snapMsg) {
+        return;
+      }
+      if (!res || !res.available || res.error) {
+        setNote(s, (res && res.error) || t("Could not generate commit message."), true);
+        return;
+      }
+      const title = String(res.title || "").trim();
+      const body = String(res.body || "").trim();
+      const drafted = body ? `${title}\n\n${body}` : title;
+      if (!drafted) {
+        setNote(s, t("Model returned an empty commit message."), true);
+        return;
+      }
+      s.message = drafted;
     },
 
     async commit(s: PanelState, submittedText?: unknown): Promise<void> {
@@ -435,6 +534,7 @@ export function createActions(mako: Mako) {
         ? submittedText
         : (vals["commit-msg"] !== undefined ? vals["commit-msg"] : s.message);
       s.message = String(raw ?? "");
+      s.commitMsgGen = (s.commitMsgGen || 0) + 1;
       const count = pickedCount(files, s.skip);
       const trimmed = s.message.trim();
       if (!canCommit(count, trimmed, s.amend)) {
@@ -1119,6 +1219,10 @@ export function createActions(mako: Mako) {
         return;
       }
       closeDialog(s);
+      if (d.op === "generate_commit_message") {
+        await on.generateCommitMessage(s, "force");
+        return;
+      }
       const req: GitServiceRunRequest = { op: d.op };
       if (d.paths) req.paths = d.paths;
       if (d.branch) req.branch = d.branch;

@@ -11,6 +11,7 @@ export function hostApi(call) {
       watch: (req) => call("git.watch", req),
       unwatch: (req) => call("git.unwatch", req),
       run: (req) => call("git.run", req),
+      draftText: (req) => call("git.draftText", req),
     }),
     forge: Object.freeze({
       branchStatus: (req) => call("forge.branchStatus", req),

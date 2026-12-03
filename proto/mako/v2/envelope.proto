@@ -24,6 +24,7 @@ import "mako/v2/routines.proto";
 import "mako/v2/session.proto";
 import "mako/v2/sync.proto";
 import "mako/v2/project_agents.proto";
+import "mako/v2/textmodel.proto";
 
 option go_package = "github.com/ironpark/mako/internal/wire/protocol";
 
@@ -254,6 +255,14 @@ message Envelope {
     SSHHostInstallEvent ssh_host_install_event = 190;
     RunTemplate run_template = 191;
     TemplateResult template_result = 192;
+
+    // Node-local lightweight text-generation model configuration and testing
+    // (revision 65).
+    GetTextModel get_text_model = 193;
+    TextModelStatus text_model_status = 194;
+    SetTextModel set_text_model = 195;
+    TestTextModel test_text_model = 196;
+    TextModelTestResult text_model_test_result = 197;
 
     // Mid-session worktree promotion (revision 64).
     PromoteToWorktree promote_to_worktree = 206;

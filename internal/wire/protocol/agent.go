@@ -30,7 +30,13 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = 64
+const Revision = 65
+
+// RevisionTextModel adds node-local lightweight text-generation model
+// configuration and testing (GetTextModel, TextModelStatus, SetTextModel,
+// TestTextModel, TextModelTestResult, Envelope 193-197), SessionInfo.auto_title
+// (field 45), Worktree.suggest (field 7), and GitService.DraftText.
+const RevisionTextModel = 65
 
 // RevisionWorktreeLifecycle adds mid-session worktree promotion
 // (PromoteToWorktree / PromoteToWorktreeResult, Envelope 206-207),

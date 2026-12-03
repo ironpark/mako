@@ -359,7 +359,7 @@ func projectAgentRows(agents []*protocol.ProjectAgent) []projectAgentRowItem {
 }
 
 func projectAgentName(s *protocol.SessionInfo) string {
-	return cmp.Or(s.GetName(), s.GetTitle(), sessionLabel(s), s.GetId())
+	return cmp.Or(s.GetName(), s.GetAutoTitle(), s.GetTitle(), sessionLabel(s), s.GetId())
 }
 
 func projectAgentStatus(s *protocol.SessionInfo) (string, color.Color) {

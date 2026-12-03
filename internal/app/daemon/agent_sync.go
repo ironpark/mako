@@ -156,6 +156,7 @@ func (d *Daemon) followedSnapshot() followedConfig {
 		servers:     cloneContextServers(f.servers),
 		workspace:   cloneWorkspace(f.workspace),
 		decision:    cloneDecision(f.decision),
+		textModel:   cloneTextModel(f.textModel),
 		projectDirs: slices.Clone(f.projectDirs),
 	}
 }
@@ -446,27 +447,43 @@ func (d *Daemon) applySyncedAgentsAndServers(agentRegs, serverRegs map[string]*p
 		f.setFromConfigLocked(d.config())
 	}
 
-	// Read current config (from disk if FollowAgents is active, else memory).
-	cfg := cloneConfig(d.config())
+	// Read current config from disk into a fresh config.Default() under the
+	// cross-process lock so removed fields/sections on disk are never resurrected.
+	var cfg *config.Config
 	if f.path != "" {
+		unlock, err := config.LockFile(f.path)
+		if err != nil {
+			return false, err
+		}
+		defer unlock()
 		if body, err := os.ReadFile(f.path); err == nil {
 			var raw map[string]json.RawMessage
 			if err := json.Unmarshal(body, &raw); err != nil {
 				return false, err
 			}
+			cur := d.config()
+			cfg = config.Default()
+			if cur.NodeID != "" {
+				cfg.NodeID = cur.NodeID
+			}
+			if cur.Name != "" {
+				cfg.Name = cur.Name
+			}
+			cfg.SSHKey = config.DefaultSSHKey()
 			if _, ok := raw["agents"]; ok {
 				cfg.Agents = nil
-			}
-			if _, ok := raw["context_servers"]; ok {
-				cfg.ContextServers = nil
 			}
 			if err := json.Unmarshal(body, cfg); err != nil {
 				return false, err
 			}
 			cfg.TakeShell()
-		} else if !os.IsNotExist(err) {
+		} else if os.IsNotExist(err) {
+			cfg = cloneConfig(d.config())
+		} else {
 			return false, err
 		}
+	} else {
+		cfg = cloneConfig(d.config())
 	}
 
 	// What hands each secret reference to which command before the sync,

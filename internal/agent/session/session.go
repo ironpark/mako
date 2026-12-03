@@ -103,6 +103,7 @@ type Session struct {
 	conversationID string              // guarded by mu
 	transcriptPath string              // guarded by mu
 	name           string              // guarded by mu
+	autoTitle      string              // guarded by mu
 	title          string              // latest terminal title, guarded by mu
 	notice         *protocol.Notice    // the program's last notification, guarded by mu
 	noticeSeq      uint64              // monotonic notice sequence, survives notice clearing; guarded by mu
@@ -380,6 +381,7 @@ func (s *Session) Info() *protocol.SessionInfo {
 		Caps:           s.spec.Caps | registry.Caps(s.spec.Agent),
 		Profile:        s.spec.Profile,
 		Name:           s.name,
+		AutoTitle:      s.autoTitle,
 		ConversationId: s.conversationID,
 		Title:          s.title,
 		Project:        s.spec.Project,
@@ -958,6 +960,41 @@ func (s *Session) SetTitle(title string) {
 	s.mu.Lock()
 	s.title = title
 	s.mu.Unlock()
+}
+
+// AutoTitle returns the session's auto-generated or agent-reported title.
+func (s *Session) AutoTitle() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.autoTitle
+}
+
+// SetAutoTitle sets the session's auto_title unconditionally (e.g. from an ACP
+// SessionInfoUpdate or restored saved metadata).
+func (s *Session) SetAutoTitle(title string) {
+	s.mu.Lock()
+	changed := s.autoTitle != title
+	s.autoTitle = title
+	if changed {
+		s.changedLocked()
+	}
+	s.mu.Unlock()
+}
+
+// SetAutoTitleIfEmpty atomically sets auto_title only when both name and
+// auto_title are currently empty.
+func (s *Session) SetAutoTitleIfEmpty(title string) bool {
+	if title == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.name != "" || s.autoTitle != "" {
+		return false
+	}
+	s.autoTitle = title
+	s.changedLocked()
+	return true
 }
 
 // PostNotice records a daemon-generated notice on the session and notifies

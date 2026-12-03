@@ -173,6 +173,11 @@ const (
 	TypeSSHHostInstallEvent      Type = "ssh_host_install_event"
 	TypeRunTemplate              Type = "run_template"
 	TypeTemplateResult           Type = "template_result"
+	TypeGetTextModel             Type = "get_text_model"
+	TypeTextModelStatus          Type = "text_model_status"
+	TypeSetTextModel             Type = "set_text_model"
+	TypeTestTextModel            Type = "test_text_model"
+	TypeTextModelTestResult      Type = "text_model_test_result"
 	TypePromoteToWorktree        Type = "promote_to_worktree"
 	TypePromoteToWorktreeResult  Type = "promote_to_worktree_result"
 )
@@ -579,6 +584,7 @@ const (
 	// each turn of an agent's starts (gitops's CaptureSnapshot).
 	GitOpRestoreCheckpoint = "restore_checkpoint" // the files of Root and under it as checkpoint Commit has them, after a safety snapshot it returns as JSON
 	GitOpListCheckpoints   = "list_checkpoints"   // Message's (a session ID) and Root's restores' checkpoints, newest first, as JSON
+	GitOpDraftContext      = "draft_context"      // collects hardened bounded diff/log context for drafting commit (Message="commit") or PR (Message="pr", Branch=base) text
 )
 
 // What a ForgeList and a ForgeView are of.

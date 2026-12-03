@@ -1,6 +1,7 @@
 package gitops
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -68,9 +69,14 @@ func lockRepo(ctx context.Context, repo string) (unlock func(), err error) {
 
 // NewWorktree is a worktree for AddWorktree to make.
 type NewWorktree struct {
-	// Branch is the new branch; "" names one after the repository and a
-	// short random ID, such as mako-k3x9q2.
+	// Branch is the new branch; "" names one after Suggest (if provided and
+	// valid) or after the repository and a short random ID, such as mako-k3x9q2.
 	Branch string
+	// Suggest is an optional lowercase kebab-case slug hint used when Branch is
+	// empty. Collision resolution runs under lockRepo: Suggest, then
+	// Suggest-<shortID>, checking both git refs and worktree directory path,
+	// falling back to freeBranch when invalid or exhausted.
+	Suggest string
 	// Start is the branch or commit it starts at; "" for the repository's
 	// base_ref, or without one dir's HEAD.
 	Start string
@@ -150,12 +156,14 @@ func AddWorktree(ctx context.Context, dir string, w NewWorktree) (MadeWorktree, 
 	}
 	parent := filepath.Join(filepath.Dir(repo), filepath.Base(repo)+".worktrees")
 	if branch == "" {
-		if branch, err = freeBranch(ctx, repo, parent); err != nil {
+		if b, ok := resolveSuggestedBranch(ctx, repo, parent, w.Suggest); ok {
+			branch = b
+		} else if branch, err = freeBranch(ctx, repo, parent); err != nil {
 			return MadeWorktree{}, err
 		}
 	}
 	path := filepath.Join(parent, strings.ReplaceAll(branch, "/", "-"))
-	if _, err := os.Stat(path); err == nil {
+	if _, err := os.Lstat(path); err == nil {
 		return MadeWorktree{}, fmt.Errorf("%s already exists", path)
 	}
 	args := []string{"worktree", "add", "-b", branch, "--", path}
@@ -260,15 +268,102 @@ func freeBranch(ctx context.Context, repo, parent string) (string, error) {
 	name := branchStem(filepath.Base(repo))
 	for range 8 {
 		b := name + "-" + shortID()
-		if _, err := os.Stat(filepath.Join(parent, b)); err == nil {
-			continue
-		}
-		if _, err := gitOut(ctx, repo, nil, "show-ref", "--verify", "--quiet", "refs/heads/"+b); err == nil {
+		if !branchSlotFree(ctx, repo, parent, b) {
 			continue
 		}
 		return b, nil
 	}
 	return "", errors.New("no free name for the worktree's branch")
+}
+
+// branchExists reports whether local branch b collides with an existing local
+// branch, an ancestor ref (e.g. "feature" blocking "feature/sub"), or a
+// descendant ref (e.g. "feature/sub" blocking "feature").
+func branchExists(ctx context.Context, repo, b string) bool {
+	if out, err := gitOut(ctx, repo, nil, "for-each-ref", "--count=1", "refs/heads/"+b, "refs/heads/"+b+"/*"); err == nil && len(bytes.TrimSpace(out)) > 0 {
+		return true
+	}
+	// Check ancestor prefixes in case b contains '/'.
+	for i := strings.IndexByte(b, '/'); i > 0; {
+		prefix := b[:i]
+		if _, err := gitOut(ctx, repo, nil, "show-ref", "--verify", "--quiet", "refs/heads/"+prefix); err == nil {
+			return true
+		}
+		next := strings.IndexByte(b[i+1:], '/')
+		if next < 0 {
+			break
+		}
+		i += 1 + next
+	}
+	return false
+}
+
+// branchSlotFree reports whether neither the worktree directory (including a
+// dangling symlink via os.Lstat) nor a conflicting ref namespace exists for b.
+func branchSlotFree(ctx context.Context, repo, parent, b string) bool {
+	if _, err := os.Lstat(filepath.Join(parent, strings.ReplaceAll(b, "/", "-"))); err == nil {
+		return false
+	} else if !os.IsNotExist(err) {
+		return false
+	}
+	return !branchExists(ctx, repo, b)
+}
+
+// sanitizeBranchSlug enforces a strict [a-z0-9-] slug of length 3..40 with at
+// least one ASCII letter verified AFTER truncation.
+func sanitizeBranchSlug(raw string) string {
+	raw = strings.ToLower(strings.TrimSpace(raw))
+	var b strings.Builder
+	b.Grow(len(raw))
+	prevDash := false
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') {
+			b.WriteByte(ch)
+			prevDash = false
+		} else if !prevDash && b.Len() > 0 {
+			b.WriteByte('-')
+			prevDash = true
+		}
+	}
+	slug := strings.Trim(b.String(), "-")
+	if len(slug) > 40 {
+		slug = strings.TrimRight(slug[:40], "-")
+	}
+	if len(slug) < 3 {
+		return ""
+	}
+	hasLetter := false
+	for i := 0; i < len(slug); i++ {
+		if slug[i] >= 'a' && slug[i] <= 'z' {
+			hasLetter = true
+			break
+		}
+	}
+	if !hasLetter {
+		return ""
+	}
+	return slug
+}
+
+// resolveSuggestedBranch resolves a suggested branch slug under lockRepo,
+// trying slug, then slug-<shortID>, checking both git refs and the worktree
+// directory path. Returns ("", false) when suggest is invalid or exhausted.
+func resolveSuggestedBranch(ctx context.Context, repo, parent, suggest string) (string, bool) {
+	slug := sanitizeBranchSlug(suggest)
+	if slug == "" {
+		return "", false
+	}
+	if checkBranch(ctx, repo, slug) == nil && branchSlotFree(ctx, repo, parent, slug) {
+		return slug, true
+	}
+	for range 8 {
+		cand := slug + "-" + shortID()
+		if checkBranch(ctx, repo, cand) == nil && branchSlotFree(ctx, repo, parent, cand) {
+			return cand, true
+		}
+	}
+	return "", false
 }
 
 // nonBranch is a run of what a worktree's branch does not take of its

@@ -1255,6 +1255,9 @@ func (d *Daemon) startDirectSSHSession(ctx context.Context, id string, req *prot
 		if prev.Info.GetName() != "" {
 			s.SetName(prev.Info.GetName())
 		}
+		if prev.Info.GetAutoTitle() != "" {
+			s.SetAutoTitle(prev.Info.GetAutoTitle())
+		}
 		if prev.Info.GetTitle() != "" {
 			s.SetTitle(prev.Info.GetTitle())
 		}

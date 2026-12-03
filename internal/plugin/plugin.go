@@ -29,6 +29,21 @@ const maxSavedState = 256 << 10
 // minRefresh is the shortest time between a block's loads while it shows.
 const minRefresh = 15 * time.Second
 
+type peerOriginKey struct{}
+
+// WithPeerOrigin marks ctx as originating from a remote peer rather than a
+// local front-end, so host capabilities restricted to local user gestures
+// (such as spending this node's local lightweight text model key) refuse it.
+func WithPeerOrigin(ctx context.Context) context.Context {
+	return context.WithValue(ctx, peerOriginKey{}, true)
+}
+
+// IsPeerOrigin reports whether ctx was marked by WithPeerOrigin.
+func IsPeerOrigin(ctx context.Context) bool {
+	v, _ := ctx.Value(peerOriginKey{}).(bool)
+	return v
+}
+
 var errGone = errors.New("the plugin was removed")
 
 type plugin struct {
@@ -114,6 +129,7 @@ type plugin struct {
 	inBackground   bool
 	bgDispatches   []bgDispatch
 	gesture        bool                   // the call under way answers the user
+	peerOrigin     bool                   // the call under way originated from a mesh peer
 	activeInstance string                 // block instance key during load, render, or event
 	openURL        string                 // a link the call asked to open
 	toast          string                 // a short notice the call asked to show
@@ -417,6 +433,20 @@ func (p *plugin) setGesture(v bool) {
 	p.effectMu.Lock()
 	p.gesture = v
 	p.effectMu.Unlock()
+}
+
+func (p *plugin) setPeerOrigin(v bool) bool {
+	p.effectMu.Lock()
+	prev := p.peerOrigin
+	p.peerOrigin = v
+	p.effectMu.Unlock()
+	return prev
+}
+
+func (p *plugin) isLocalGesture() bool {
+	p.effectMu.Lock()
+	defer p.effectMu.Unlock()
+	return p.gesture && !p.peerOrigin
 }
 
 func (p *plugin) isInBackground() bool {

@@ -22,6 +22,8 @@ import type {
   ForgeServiceRunResponse,
   ForgeServiceViewRequest,
   ForgeServiceViewResponse,
+  GitServiceDraftTextRequest,
+  GitServiceDraftTextResponse,
   KeptForgeItem,
   Mako,
   MergeMethod,
@@ -1162,7 +1164,97 @@ export function createForgeActions(mako: Mako, getCtx: (s?: PanelState) => Scope
         d.draft = val === "on" || val === true || val === "true";
       } else if (field === "title" || field === "body" || field === "base") {
         d[field] = String(val ?? "");
+        d.draftGen = (d.draftGen || 0) + 1;
+        d.confirmReplace = false;
       }
+    },
+
+    cancelPrDraftReplace(s: PanelState): void {
+      const d = asRuntimeState(s).dialog;
+      if (!d || d.kind !== "pr") return;
+      d.confirmReplace = false;
+    },
+
+    async generatePrDraft(s: PanelState, mode?: unknown): Promise<void> {
+      const d = asRuntimeState(s).dialog;
+      if (!d || d.kind !== "pr") return;
+      const ctx = getCtx();
+      const t = ctx.t;
+      if (s.busy || d.drafting) return;
+
+      const vals = mako.blocks.values("panel") || {};
+      const pick = (key: string, fallback: string) => String(vals[key] !== undefined ? vals[key] : fallback || "");
+      d.title = pick("pr-title", d.title);
+      d.body = pick("pr-body", d.body);
+      d.base = pick("pr-base", d.base);
+
+      const force = mode === "force" || mode === true;
+      if (!force && (d.title.trim() !== "" || d.body.trim() !== "")) {
+        d.confirmReplace = true;
+        return;
+      }
+
+      const gen = (d.draftGen || 0) + 1;
+      d.draftGen = gen;
+      const reqId = (d.draftReqId || 0) + 1;
+      d.draftReqId = reqId;
+      d.drafting = true;
+      d.confirmReplace = false;
+      d.err = "";
+      const snapRoot = s.root;
+      const snapScope = s.scopeKey;
+      const snapTitle = d.title;
+      const snapBody = d.body;
+      const snapBase = d.base;
+      const dialogRef = d;
+
+      let res: GitServiceDraftTextResponse;
+      try {
+        const draftReq: GitServiceDraftTextRequest = { kind: "pr", base: d.base.trim() };
+        if (ctx && ctx.git && typeof ctx.git.draftText === "function") {
+          res = await ctx.git.draftText(draftReq);
+        } else {
+          res = await mako.git.draftText({ target: { scope: ctx ? ctx.scopeKey : "" }, ...draftReq });
+        }
+      } catch (err) {
+        if (asRuntimeState(s).dialog === dialogRef && d.draftGen === gen && s.root === snapRoot && s.scopeKey === snapScope) {
+          d.err = errMsg(err);
+        }
+        return;
+      } finally {
+        if (asRuntimeState(s).dialog === dialogRef && d.draftReqId === reqId) {
+          d.drafting = false;
+        }
+      }
+
+      // Drop stale response if user edited fields, changed base, closed the dialog, or switched repo.
+      if (asRuntimeState(s).dialog !== dialogRef || d.draftGen !== gen || s.root !== snapRoot || s.scopeKey !== snapScope) {
+        return;
+      }
+      const latestVals = mako.blocks.values("panel") || {};
+      const latestTitle = latestVals["pr-title"] !== undefined ? String(latestVals["pr-title"]) : d.title;
+      const latestBody = latestVals["pr-body"] !== undefined ? String(latestVals["pr-body"]) : d.body;
+      const latestBase = latestVals["pr-base"] !== undefined ? String(latestVals["pr-base"]) : d.base;
+      if (latestTitle !== snapTitle || latestBody !== snapBody || latestBase !== snapBase) {
+        return;
+      }
+      if (!res || !res.available || res.error) {
+        d.err = (res && res.error) || t("Could not generate pull request description.");
+        return;
+      }
+      const nextTitle = String(res.title || "").trim();
+      const nextBody = String(res.body || "").trim();
+      if (!nextTitle && !nextBody) {
+        d.err = t("Model returned an empty pull request draft.");
+        return;
+      }
+      d.title = nextTitle;
+      d.body = nextBody;
+      const resolvedBase = String(res.resolvedBase || "").trim();
+      if (resolvedBase && d.base.trim() === "") {
+        d.base = resolvedBase;
+      }
+      d.err = "";
     },
 
     async submitPrDialog(s: PanelState): Promise<void> {

@@ -138,6 +138,30 @@ public interface WorktreeOrBuilder extends
 
   /**
    * <pre>
+   * suggest is an optional slug hint for the new branch name when branch is
+   * empty; AddWorktree resolves collisions under lockRepo and falls back to
+   * a random branch name when empty or invalid (revision 65).
+   * </pre>
+   *
+   * <code>string suggest = 7 [json_name = "suggest"];</code>
+   * @return The suggest.
+   */
+  java.lang.String getSuggest();
+  /**
+   * <pre>
+   * suggest is an optional slug hint for the new branch name when branch is
+   * empty; AddWorktree resolves collisions under lockRepo and falls back to
+   * a random branch name when empty or invalid (revision 65).
+   * </pre>
+   *
+   * <code>string suggest = 7 [json_name = "suggest"];</code>
+   * @return The bytes for suggest.
+   */
+  com.google.protobuf.ByteString
+      getSuggestBytes();
+
+  /**
+   * <pre>
    * setup_async optionally overrides .mako/worktree.toml's setup_async
    * for automation and scripted launches (e.g. false forces synchronous
    * setup_cmd completion before returning). Revision 64.

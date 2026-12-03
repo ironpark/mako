@@ -3,6 +3,7 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -17,6 +18,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent/sshdirect"
+	"github.com/ironpark/mako/internal/agent/textgen"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/sys/pathscope"
@@ -410,6 +412,213 @@ func (g daemonGitHost) Run(ctx context.Context, t plugin.GitTarget, r *protocol.
 	}
 	res, err := forward[*protocol.GitResult](ctx, d, protocol.TypeGitRun, req)
 	return res.GetOutput(), err
+}
+
+func (g daemonGitHost) DraftText(ctx context.Context, t plugin.GitTarget, req plugin.GitDraftRequest) (*plugin.GitDraftResult, error) {
+	d := g.d
+	kind := strings.ToLower(strings.TrimSpace(req.Kind))
+	base := strings.TrimSpace(req.Base)
+	if kind != "commit" && kind != "pr" {
+		return &plugin.GitDraftResult{Available: false, Error: fmt.Sprintf("unsupported draft kind %q", kind)}, nil
+	}
+
+	cfg, ok := d.activeTextModel()
+	if !ok {
+		return &plugin.GitDraftResult{
+			Available: false,
+			Error:     "Configure a lightweight text model in Settings ▸ API keys to generate drafts.",
+		}, nil
+	}
+	if kind == "commit" && !cfg.Tasks.CommitMessageEnabled() {
+		return &plugin.GitDraftResult{
+			Available: false,
+			Error:     "Commit message generation is disabled in Settings ▸ API keys.",
+		}, nil
+	}
+	if kind == "pr" && !cfg.Tasks.PRDescriptionEnabled() {
+		return &plugin.GitDraftResult{
+			Available: false,
+			Error:     "PR description generation is disabled in Settings ▸ API keys.",
+		}, nil
+	}
+	if _, _, err := textgen.ResolveKeyContext(ctx, cfg, d.providerVault()); err != nil {
+		return &plugin.GitDraftResult{
+			Available: false,
+			Error:     err.Error(),
+		}, nil
+	}
+
+	local := d.isLocalGitNode(t.Node)
+	directSSH := !local && d.isDirectSSH(t.Node)
+
+	// When drafting a PR with no explicit base, prefer the session worktree's base if known.
+	if kind == "pr" && base == "" {
+		if local {
+			if wt := d.localWorktreeAt(t.Path); wt != nil && wt.GetBase() != "" {
+				base = wt.GetBase()
+			}
+		} else {
+			if wt := d.remoteWorktreeAt(t.Node, t.Path); wt != nil && wt.GetBase() != "" {
+				base = wt.GetBase()
+			}
+		}
+	}
+
+	opts := gitops.DraftOptions{
+		Kind:  kind,
+		Base:  base,
+		Paths: slices.Clone(req.Paths),
+		Amend: req.Amend,
+	}
+
+	// 1. Gather hardened diff/log context from the target node, enforcing
+	// subfolder authorization when the plugin only has access to a subdirectory
+	// rather than the enclosing git worktree root.
+	var draftRes gitops.DraftContextResult
+	var err error
+	switch {
+	case local:
+		if err := absolute(t.Path); err != nil {
+			return &plugin.GitDraftResult{Available: true, Model: cfg.Model, Error: err.Error()}, nil
+		}
+		folder := realPath(t.Path)
+		top := gitWorkTreeTop(folder)
+		if top != "" && top != folder && !g.Allowed(plugin.GitTarget{Node: t.Node, Path: top}) {
+			rel, rerr := filepath.Rel(top, folder)
+			if rerr != nil || !filepath.IsLocal(rel) || rel == "." || hasDotDotPath(rel) {
+				return &plugin.GitDraftResult{Available: true, Model: cfg.Model, Error: "target folder is outside the authorized repository scope"}, nil
+			}
+			opts.ScopeSubdir = filepath.ToSlash(rel)
+			for _, p := range opts.Paths {
+				name := filepath.FromSlash(p)
+				if name == "" || !filepath.IsLocal(name) || hasDotDotPath(name) {
+					return &plugin.GitDraftResult{Available: true, Model: cfg.Model, Error: fmt.Sprintf("path %q is outside the target folder", p)}, nil
+				}
+				full := filepath.Join(top, name)
+				subRel, serr := filepath.Rel(folder, full)
+				if serr != nil || !filepath.IsLocal(subRel) || subRel == "." || !pathscope.Within(realPath(full), folder) {
+					return &plugin.GitDraftResult{Available: true, Model: cfg.Model, Error: fmt.Sprintf("path %q is outside the target folder", p)}, nil
+				}
+			}
+		}
+		draftRes, err = gitops.CollectDraftContextWithOptions(ctx, folder, opts)
+	case directSSH:
+		for _, p := range opts.Paths {
+			norm := strings.ReplaceAll(p, `\`, "/")
+			if norm == "" || strings.HasPrefix(norm, "/") || hasDotDotPath(norm) {
+				return &plugin.GitDraftResult{Available: true, Model: cfg.Model, Error: fmt.Sprintf("path %q is outside the target folder", p)}, nil
+			}
+		}
+		scope, serr := onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (sshdirect.GitWorkTreeScope, error) {
+			return sshdirect.ResolveGitWorkTree(ctx, host, ctrl, home, t.Path, opts.Paths)
+		})
+		if serr != nil {
+			return &plugin.GitDraftResult{Available: true, Model: cfg.Model, Error: serr.Error()}, nil
+		}
+		root := t.Path
+		if scope.Folder != "" {
+			root = scope.Folder
+		}
+		if scope.Top != "" && scope.Folder != "" && !sameRemotePath(scope.Top, scope.Folder) && !g.Allowed(plugin.GitTarget{Node: t.Node, Path: scope.Top}) {
+			cleanTop := cleanRemotePath(scope.Top)
+			cleanFolder := cleanRemotePath(scope.Folder)
+			if !remotePathWithin(cleanFolder, cleanTop) {
+				return &plugin.GitDraftResult{Available: true, Model: cfg.Model, Error: "target folder is outside the authorized repository scope"}, nil
+			}
+			opts.ScopeSubdir = strings.TrimPrefix(cleanFolder, cleanTop+"/")
+			folderPrefix := cleanFolder + "/"
+			for i, p := range opts.Paths {
+				norm := strings.ReplaceAll(p, `\`, "/")
+				full := cleanRemotePath(cleanTop + "/" + norm)
+				if full == cleanFolder || !strings.HasPrefix(full, folderPrefix) || !remotePathWithin(full, cleanFolder) {
+					return &plugin.GitDraftResult{Available: true, Model: cfg.Model, Error: fmt.Sprintf("path %q is outside the target folder", p)}, nil
+				}
+				if i < len(scope.ResolvedPaths) && scope.ResolvedPaths[i] != "" {
+					phys := cleanRemotePath(scope.ResolvedPaths[i])
+					if phys == cleanFolder || !strings.HasPrefix(phys, folderPrefix) || !remotePathWithin(phys, cleanFolder) {
+						return &plugin.GitDraftResult{Available: true, Model: cfg.Model, Error: fmt.Sprintf("path %q is outside the target folder", p)}, nil
+					}
+				}
+			}
+		}
+		draftRes, err = onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (gitops.DraftContextResult, error) {
+			return sshdirect.GitDraftContext(ctx, host, ctrl, home, root, opts)
+		})
+	default:
+		for _, p := range opts.Paths {
+			norm := strings.ReplaceAll(p, `\`, "/")
+			if norm == "" || strings.HasPrefix(norm, "/") || hasDotDotPath(norm) {
+				return &plugin.GitDraftResult{Available: true, Model: cfg.Model, Error: fmt.Sprintf("path %q is outside the target folder", p)}, nil
+			}
+		}
+		st, serr := g.Status(ctx, t, "")
+		if serr != nil {
+			return &plugin.GitDraftResult{Available: true, Model: cfg.Model, Error: serr.Error()}, nil
+		}
+		if st.GetRoot() != "" && !sameRemotePath(st.GetRoot(), t.Path) && !g.Allowed(plugin.GitTarget{Node: t.Node, Path: st.GetRoot()}) {
+			cleanTop := cleanRemotePath(st.GetRoot())
+			cleanFolder := cleanRemotePath(t.Path)
+			if !remotePathWithin(cleanFolder, cleanTop) {
+				return &plugin.GitDraftResult{Available: true, Model: cfg.Model, Error: "target folder is outside the authorized repository scope"}, nil
+			}
+			opts.ScopeSubdir = strings.TrimPrefix(cleanFolder, cleanTop+"/")
+			folderPrefix := cleanFolder + "/"
+			for _, p := range opts.Paths {
+				norm := strings.ReplaceAll(p, `\`, "/")
+				full := cleanRemotePath(cleanTop + "/" + norm)
+				if full == cleanFolder || !strings.HasPrefix(full, folderPrefix) || !remotePathWithin(full, cleanFolder) {
+					return &plugin.GitDraftResult{Available: true, Model: cfg.Model, Error: fmt.Sprintf("path %q is outside the target folder", p)}, nil
+				}
+			}
+		}
+		encodedOpts, merr := json.Marshal(opts)
+		if merr != nil {
+			return &plugin.GitDraftResult{Available: true, Model: cfg.Model, Error: merr.Error()}, nil
+		}
+		res, ferr := forward[*protocol.GitResult](ctx, d, protocol.TypeGitRun, &protocol.GitRun{
+			NodeId:  t.Node,
+			Root:    t.Path,
+			Op:      protocol.GitOpDraftContext,
+			Message: string(encodedOpts),
+			Branch:  opts.Base,
+			Paths:   opts.Paths,
+			Amend:   opts.Amend,
+		})
+		err = ferr
+		if err == nil {
+			raw := res.GetOutput()
+			if strings.HasPrefix(strings.TrimSpace(raw), "{") {
+				if uerr := json.Unmarshal([]byte(raw), &draftRes); uerr != nil {
+					draftRes.Context = raw
+				}
+			} else {
+				draftRes.Context = raw
+			}
+		}
+	}
+	if err != nil {
+		return &plugin.GitDraftResult{Available: true, Model: cfg.Model, Error: err.Error()}, nil
+	}
+
+	// 2. Run text generation strictly on this local daemon using local keys.
+	genCtx, cancel := context.WithTimeout(ctx, textgen.TimeoutDraft)
+	defer cancel()
+	var title, body string
+	if kind == "commit" {
+		title, body, err = d.textGenClient().GenerateCommitMessage(genCtx, cfg, draftRes.Context)
+	} else {
+		title, body, err = d.textGenClient().GeneratePRDescription(genCtx, cfg, draftRes.Context)
+	}
+	if err != nil {
+		return &plugin.GitDraftResult{Available: true, Model: cfg.Model, Error: err.Error()}, nil
+	}
+	return &plugin.GitDraftResult{
+		Title:        title,
+		Body:         body,
+		Model:        cfg.Model,
+		Available:    true,
+		ResolvedBase: draftRes.ResolvedBase,
+	}, nil
 }
 
 // Status names files from top. Only file-scoped operations and a message-only

@@ -1,0 +1,66 @@
+syntax = "proto3";
+
+package mako.v2;
+
+option go_package = "github.com/ironpark/mako/internal/wire/protocol";
+
+// GetTextModel asks this node's daemon for its lightweight text-generation
+// model configuration and key status. Local front-ends only. Revision 65.
+message GetTextModel {}
+
+// TextModelTasks toggles individual housekeeping tasks for the lightweight
+// text-generation model.
+message TextModelTasks {
+  bool session_title = 1;
+  bool branch_name = 2;
+  bool commit_message = 3;
+  bool pr_description = 4;
+}
+
+// TextModelStatus answers GetTextModel and SetTextModel with the active
+// configuration and key status (never the secret key itself). Revision 65.
+message TextModelStatus {
+  string provider = 1;
+  string base_url = 2;
+  string model = 3;
+  string api_key_env = 4;
+  TextModelTasks tasks = 5;
+  bool configured = 6;
+  bool has_api_key = 7;
+  string key_source = 8; // "vault", "env", "api_key_env", "none", ""
+  string warning = 9;
+}
+
+// SetTextModel updates this node's lightweight text-generation model config
+// and optionally writes or clears its vault API key. Local front-ends only.
+// Revision 65.
+message SetTextModel {
+  string provider = 1;
+  string base_url = 2;
+  string model = 3;
+  TextModelTasks tasks = 4;
+  string api_key = 5;
+  bool clear_api_key = 6;
+  bool clear = 7;
+}
+
+// TestTextModel runs the real session-title generation prompt at the real
+// token budget against either the draft parameters in this request (when
+// provider is non-empty) or the currently configured text_model. Local
+// front-ends only. Revision 65.
+message TestTextModel {
+  string provider = 1;
+  string base_url = 2;
+  string model = 3;
+  string api_key = 4;
+}
+
+// TextModelTestResult answers TestTextModel. Revision 65.
+message TextModelTestResult {
+  bool ok = 1;
+  string output = 2;
+  string error = 3;
+  uint32 latency_ms = 4;
+  string provider = 5;
+  string model = 6;
+}

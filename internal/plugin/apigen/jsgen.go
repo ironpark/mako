@@ -338,6 +338,7 @@ export interface ScopedGitApi {
   watch(req?: GitServiceWatchRequest): Promise<GitServiceWatchResponse>;
   unwatch(req?: GitServiceUnwatchRequest): Promise<GitServiceUnwatchResponse>;
   run(req?: GitServiceRunRequest): Promise<GitServiceRunResponse>;
+  draftText(req?: GitServiceDraftTextRequest): Promise<GitServiceDraftTextResponse>;
 }
 
 /** Scoped Forge helper bound to a ScopeContext's target folder/scope. */

@@ -27,6 +27,8 @@ import type {
   GitCommitEntry,
   GitDoneEvent,
   GitFileEntry,
+  GitServiceDraftTextRequest,
+  GitServiceDraftTextResponse,
   GitServiceHistoryRequest,
   GitServiceHistoryResponse,
   GitServiceRunRequest,
@@ -75,6 +77,8 @@ export type {
   GitCommitEntry,
   GitDoneEvent,
   GitFileEntry,
+  GitServiceDraftTextRequest,
+  GitServiceDraftTextResponse,
   GitServiceHistoryRequest,
   GitServiceHistoryResponse,
   GitServiceRunRequest,
@@ -395,6 +399,10 @@ export interface PullRequestDialog {
   body: string;
   base: string;
   draft: boolean;
+  drafting?: boolean;
+  draftGen?: number;
+  draftReqId?: number;
+  confirmReplace?: boolean;
   err?: string;
 }
 
@@ -491,6 +499,9 @@ export interface PanelState {
   commit: CommitSelectionState;
   skip: Record<string, boolean>;
   message: string;
+  draftingCommit?: boolean;
+  commitMsgGen?: number;
+  commitDraftReqId?: number;
   amend: boolean;
   busy: string;
   note: PanelNote;

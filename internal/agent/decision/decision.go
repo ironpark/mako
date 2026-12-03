@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/sys/keychain"
+	"github.com/ironpark/mako/internal/sys/providervault"
 	"github.com/ironpark/mako/internal/wire/config"
 )
 
@@ -103,8 +104,13 @@ type Store struct {
 
 // NewStore creates a Store backed by dir and keychain kc.
 func NewStore(dir string, kc keychain.Keychain, note string) *Store {
+	return NewStoreWithVault(providervault.New(dir, kc, note))
+}
+
+// NewStoreWithVault creates a Store sharing an existing providervault.Vault.
+func NewStoreWithVault(v *providervault.Vault) *Store {
 	return &Store{
-		Vault:     NewVault(dir, kc, note),
+		Vault:     NewVaultWith(v),
 		Client:    &http.Client{Timeout: defaultHTTPTimeout},
 		Endpoints: defaultEndpoints(),
 	}

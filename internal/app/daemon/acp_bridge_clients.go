@@ -248,9 +248,7 @@ func (c *acpV1Client) SessionUpdate(_ context.Context, params *acp1.SessionNotif
 		b.applyV1ConfigOptions(u.ConfigOptions)
 	case acp1.SessionUpdateSessionInfoUpdate:
 		if title := strings.TrimSpace(u.GetTitle()); title != "" {
-			if s := b.session(); s != nil {
-				s.SetTitle(title)
-			}
+			b.d.setSessionAutoTitle(b.sessionID, title)
 		}
 	case acp1.SessionUpdateUsageUpdate:
 		costUSD := 0.0
@@ -491,9 +489,7 @@ func (c *acpV2Client) SessionUpdate(_ context.Context, params *acp2.UpdateSessio
 		b.applyV2ConfigOptions(u.ConfigOptions)
 	case acp2.SessionUpdateSessionInfoUpdate:
 		if title := strings.TrimSpace(u.GetTitle()); title != "" {
-			if s := b.session(); s != nil {
-				s.SetTitle(title)
-			}
+			b.d.setSessionAutoTitle(b.sessionID, title)
 		}
 	case acp2.SessionUpdateUsageUpdate:
 		costUSD := 0.0
@@ -889,6 +885,7 @@ func (d *Daemon) startACPSession(
 	s.SetConversation(conversationID, transcriptPath)
 	if existed {
 		s.SetName(previous.Info.GetName())
+		s.SetAutoTitle(previous.Info.GetAutoTitle())
 		s.SetTitle(previous.Info.GetTitle())
 	}
 
@@ -925,6 +922,9 @@ func (d *Daemon) startACPSession(
 	if existed {
 		if prevName := curPrev.Info.GetName(); prevName != "" {
 			s.SetName(prevName)
+		}
+		if prevAuto := curPrev.Info.GetAutoTitle(); prevAuto != "" && s.AutoTitle() == "" {
+			s.SetAutoTitle(prevAuto)
 		}
 		if prevTitle := curPrev.Info.GetTitle(); prevTitle != "" && s.Info().GetTitle() == "" {
 			s.SetTitle(prevTitle)

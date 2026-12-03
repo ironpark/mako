@@ -68,6 +68,10 @@ message Worktree {
   // since the user does not trust the file as it reads (RepoTrust); ""
   // when none was skipped, as a daemon that does not know it leaves it.
   string skipped_hooks = 6;
+  // suggest is an optional slug hint for the new branch name when branch is
+  // empty; AddWorktree resolves collisions under lockRepo and falls back to
+  // a random branch name when empty or invalid (revision 65).
+  string suggest = 7;
   // setup_async optionally overrides .mako/worktree.toml's setup_async
   // for automation and scripted launches (e.g. false forces synchronous
   // setup_cmd completion before returning). Revision 64.
@@ -177,6 +181,10 @@ message SessionInfo {
   // currently enabled on this session; false when off, unsupported, or once
   // the session has ended (revision 52).
   bool fast_mode = 44;
+  // auto_title is an automatically generated or agent-reported session title
+  // (e.g. from ACP SessionInfoUpdate or the local lightweight text model).
+  // Display precedence is name > auto_title > title > label (revision 65).
+  string auto_title = 45;
   // worktree_setup reports the status of an asynchronous worktree setup_cmd
   // hook for this session's worktree; unset when synchronous or none ran
   // (revision 64).

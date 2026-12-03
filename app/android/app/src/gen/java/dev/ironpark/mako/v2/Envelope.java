@@ -179,6 +179,11 @@ public  final class Envelope extends
     SSH_HOST_INSTALL_EVENT(190),
     RUN_TEMPLATE(191),
     TEMPLATE_RESULT(192),
+    GET_TEXT_MODEL(193),
+    TEXT_MODEL_STATUS(194),
+    SET_TEXT_MODEL(195),
+    TEST_TEXT_MODEL(196),
+    TEXT_MODEL_TEST_RESULT(197),
     PROMOTE_TO_WORKTREE(206),
     PROMOTE_TO_WORKTREE_RESULT(207),
     BODY_NOT_SET(0);
@@ -349,6 +354,11 @@ public  final class Envelope extends
         case 190: return SSH_HOST_INSTALL_EVENT;
         case 191: return RUN_TEMPLATE;
         case 192: return TEMPLATE_RESULT;
+        case 193: return GET_TEXT_MODEL;
+        case 194: return TEXT_MODEL_STATUS;
+        case 195: return SET_TEXT_MODEL;
+        case 196: return TEST_TEXT_MODEL;
+        case 197: return TEXT_MODEL_TEST_RESULT;
         case 206: return PROMOTE_TO_WORKTREE;
         case 207: return PROMOTE_TO_WORKTREE_RESULT;
         case 0: return BODY_NOT_SET;
@@ -8724,6 +8734,281 @@ public  final class Envelope extends
    */
   private void clearTemplateResult() {
     if (bodyCase_ == 192) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int GET_TEXT_MODEL_FIELD_NUMBER = 193;
+  /**
+   * <pre>
+   * Node-local lightweight text-generation model configuration and testing
+   * (revision 65).
+   * </pre>
+   *
+   * <code>.mako.v2.GetTextModel get_text_model = 193 [json_name = "getTextModel"];</code>
+   */
+  @java.lang.Override
+  public boolean hasGetTextModel() {
+    return bodyCase_ == 193;
+  }
+  /**
+   * <pre>
+   * Node-local lightweight text-generation model configuration and testing
+   * (revision 65).
+   * </pre>
+   *
+   * <code>.mako.v2.GetTextModel get_text_model = 193 [json_name = "getTextModel"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.GetTextModel getGetTextModel() {
+    if (bodyCase_ == 193) {
+       return (dev.ironpark.mako.v2.GetTextModel) body_;
+    }
+    return dev.ironpark.mako.v2.GetTextModel.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * Node-local lightweight text-generation model configuration and testing
+   * (revision 65).
+   * </pre>
+   *
+   * <code>.mako.v2.GetTextModel get_text_model = 193 [json_name = "getTextModel"];</code>
+   */
+  private void setGetTextModel(dev.ironpark.mako.v2.GetTextModel value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 193;
+  }
+  /**
+   * <pre>
+   * Node-local lightweight text-generation model configuration and testing
+   * (revision 65).
+   * </pre>
+   *
+   * <code>.mako.v2.GetTextModel get_text_model = 193 [json_name = "getTextModel"];</code>
+   */
+  private void mergeGetTextModel(dev.ironpark.mako.v2.GetTextModel value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 193 &&
+        body_ != dev.ironpark.mako.v2.GetTextModel.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.GetTextModel.newBuilder((dev.ironpark.mako.v2.GetTextModel) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 193;
+  }
+  /**
+   * <pre>
+   * Node-local lightweight text-generation model configuration and testing
+   * (revision 65).
+   * </pre>
+   *
+   * <code>.mako.v2.GetTextModel get_text_model = 193 [json_name = "getTextModel"];</code>
+   */
+  private void clearGetTextModel() {
+    if (bodyCase_ == 193) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int TEXT_MODEL_STATUS_FIELD_NUMBER = 194;
+  /**
+   * <code>.mako.v2.TextModelStatus text_model_status = 194 [json_name = "textModelStatus"];</code>
+   */
+  @java.lang.Override
+  public boolean hasTextModelStatus() {
+    return bodyCase_ == 194;
+  }
+  /**
+   * <code>.mako.v2.TextModelStatus text_model_status = 194 [json_name = "textModelStatus"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.TextModelStatus getTextModelStatus() {
+    if (bodyCase_ == 194) {
+       return (dev.ironpark.mako.v2.TextModelStatus) body_;
+    }
+    return dev.ironpark.mako.v2.TextModelStatus.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.TextModelStatus text_model_status = 194 [json_name = "textModelStatus"];</code>
+   */
+  private void setTextModelStatus(dev.ironpark.mako.v2.TextModelStatus value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 194;
+  }
+  /**
+   * <code>.mako.v2.TextModelStatus text_model_status = 194 [json_name = "textModelStatus"];</code>
+   */
+  private void mergeTextModelStatus(dev.ironpark.mako.v2.TextModelStatus value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 194 &&
+        body_ != dev.ironpark.mako.v2.TextModelStatus.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.TextModelStatus.newBuilder((dev.ironpark.mako.v2.TextModelStatus) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 194;
+  }
+  /**
+   * <code>.mako.v2.TextModelStatus text_model_status = 194 [json_name = "textModelStatus"];</code>
+   */
+  private void clearTextModelStatus() {
+    if (bodyCase_ == 194) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int SET_TEXT_MODEL_FIELD_NUMBER = 195;
+  /**
+   * <code>.mako.v2.SetTextModel set_text_model = 195 [json_name = "setTextModel"];</code>
+   */
+  @java.lang.Override
+  public boolean hasSetTextModel() {
+    return bodyCase_ == 195;
+  }
+  /**
+   * <code>.mako.v2.SetTextModel set_text_model = 195 [json_name = "setTextModel"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.SetTextModel getSetTextModel() {
+    if (bodyCase_ == 195) {
+       return (dev.ironpark.mako.v2.SetTextModel) body_;
+    }
+    return dev.ironpark.mako.v2.SetTextModel.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.SetTextModel set_text_model = 195 [json_name = "setTextModel"];</code>
+   */
+  private void setSetTextModel(dev.ironpark.mako.v2.SetTextModel value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 195;
+  }
+  /**
+   * <code>.mako.v2.SetTextModel set_text_model = 195 [json_name = "setTextModel"];</code>
+   */
+  private void mergeSetTextModel(dev.ironpark.mako.v2.SetTextModel value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 195 &&
+        body_ != dev.ironpark.mako.v2.SetTextModel.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.SetTextModel.newBuilder((dev.ironpark.mako.v2.SetTextModel) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 195;
+  }
+  /**
+   * <code>.mako.v2.SetTextModel set_text_model = 195 [json_name = "setTextModel"];</code>
+   */
+  private void clearSetTextModel() {
+    if (bodyCase_ == 195) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int TEST_TEXT_MODEL_FIELD_NUMBER = 196;
+  /**
+   * <code>.mako.v2.TestTextModel test_text_model = 196 [json_name = "testTextModel"];</code>
+   */
+  @java.lang.Override
+  public boolean hasTestTextModel() {
+    return bodyCase_ == 196;
+  }
+  /**
+   * <code>.mako.v2.TestTextModel test_text_model = 196 [json_name = "testTextModel"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.TestTextModel getTestTextModel() {
+    if (bodyCase_ == 196) {
+       return (dev.ironpark.mako.v2.TestTextModel) body_;
+    }
+    return dev.ironpark.mako.v2.TestTextModel.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.TestTextModel test_text_model = 196 [json_name = "testTextModel"];</code>
+   */
+  private void setTestTextModel(dev.ironpark.mako.v2.TestTextModel value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 196;
+  }
+  /**
+   * <code>.mako.v2.TestTextModel test_text_model = 196 [json_name = "testTextModel"];</code>
+   */
+  private void mergeTestTextModel(dev.ironpark.mako.v2.TestTextModel value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 196 &&
+        body_ != dev.ironpark.mako.v2.TestTextModel.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.TestTextModel.newBuilder((dev.ironpark.mako.v2.TestTextModel) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 196;
+  }
+  /**
+   * <code>.mako.v2.TestTextModel test_text_model = 196 [json_name = "testTextModel"];</code>
+   */
+  private void clearTestTextModel() {
+    if (bodyCase_ == 196) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int TEXT_MODEL_TEST_RESULT_FIELD_NUMBER = 197;
+  /**
+   * <code>.mako.v2.TextModelTestResult text_model_test_result = 197 [json_name = "textModelTestResult"];</code>
+   */
+  @java.lang.Override
+  public boolean hasTextModelTestResult() {
+    return bodyCase_ == 197;
+  }
+  /**
+   * <code>.mako.v2.TextModelTestResult text_model_test_result = 197 [json_name = "textModelTestResult"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.TextModelTestResult getTextModelTestResult() {
+    if (bodyCase_ == 197) {
+       return (dev.ironpark.mako.v2.TextModelTestResult) body_;
+    }
+    return dev.ironpark.mako.v2.TextModelTestResult.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.TextModelTestResult text_model_test_result = 197 [json_name = "textModelTestResult"];</code>
+   */
+  private void setTextModelTestResult(dev.ironpark.mako.v2.TextModelTestResult value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 197;
+  }
+  /**
+   * <code>.mako.v2.TextModelTestResult text_model_test_result = 197 [json_name = "textModelTestResult"];</code>
+   */
+  private void mergeTextModelTestResult(dev.ironpark.mako.v2.TextModelTestResult value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 197 &&
+        body_ != dev.ironpark.mako.v2.TextModelTestResult.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.TextModelTestResult.newBuilder((dev.ironpark.mako.v2.TextModelTestResult) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 197;
+  }
+  /**
+   * <code>.mako.v2.TextModelTestResult text_model_test_result = 197 [json_name = "textModelTestResult"];</code>
+   */
+  private void clearTextModelTestResult() {
+    if (bodyCase_ == 197) {
       bodyCase_ = 0;
       body_ = null;
     }
@@ -17138,6 +17423,276 @@ public  final class Envelope extends
 
     /**
      * <pre>
+     * Node-local lightweight text-generation model configuration and testing
+     * (revision 65).
+     * </pre>
+     *
+     * <code>.mako.v2.GetTextModel get_text_model = 193 [json_name = "getTextModel"];</code>
+     */
+    @java.lang.Override
+    public boolean hasGetTextModel() {
+      return instance.hasGetTextModel();
+    }
+    /**
+     * <pre>
+     * Node-local lightweight text-generation model configuration and testing
+     * (revision 65).
+     * </pre>
+     *
+     * <code>.mako.v2.GetTextModel get_text_model = 193 [json_name = "getTextModel"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.GetTextModel getGetTextModel() {
+      return instance.getGetTextModel();
+    }
+    /**
+     * <pre>
+     * Node-local lightweight text-generation model configuration and testing
+     * (revision 65).
+     * </pre>
+     *
+     * <code>.mako.v2.GetTextModel get_text_model = 193 [json_name = "getTextModel"];</code>
+     */
+    public Builder setGetTextModel(dev.ironpark.mako.v2.GetTextModel value) {
+      copyOnWrite();
+      instance.setGetTextModel(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Node-local lightweight text-generation model configuration and testing
+     * (revision 65).
+     * </pre>
+     *
+     * <code>.mako.v2.GetTextModel get_text_model = 193 [json_name = "getTextModel"];</code>
+     */
+    public Builder setGetTextModel(
+        dev.ironpark.mako.v2.GetTextModel.Builder builderForValue) {
+      copyOnWrite();
+      instance.setGetTextModel(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Node-local lightweight text-generation model configuration and testing
+     * (revision 65).
+     * </pre>
+     *
+     * <code>.mako.v2.GetTextModel get_text_model = 193 [json_name = "getTextModel"];</code>
+     */
+    public Builder mergeGetTextModel(dev.ironpark.mako.v2.GetTextModel value) {
+      copyOnWrite();
+      instance.mergeGetTextModel(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Node-local lightweight text-generation model configuration and testing
+     * (revision 65).
+     * </pre>
+     *
+     * <code>.mako.v2.GetTextModel get_text_model = 193 [json_name = "getTextModel"];</code>
+     */
+    public Builder clearGetTextModel() {
+      copyOnWrite();
+      instance.clearGetTextModel();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.TextModelStatus text_model_status = 194 [json_name = "textModelStatus"];</code>
+     */
+    @java.lang.Override
+    public boolean hasTextModelStatus() {
+      return instance.hasTextModelStatus();
+    }
+    /**
+     * <code>.mako.v2.TextModelStatus text_model_status = 194 [json_name = "textModelStatus"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.TextModelStatus getTextModelStatus() {
+      return instance.getTextModelStatus();
+    }
+    /**
+     * <code>.mako.v2.TextModelStatus text_model_status = 194 [json_name = "textModelStatus"];</code>
+     */
+    public Builder setTextModelStatus(dev.ironpark.mako.v2.TextModelStatus value) {
+      copyOnWrite();
+      instance.setTextModelStatus(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.TextModelStatus text_model_status = 194 [json_name = "textModelStatus"];</code>
+     */
+    public Builder setTextModelStatus(
+        dev.ironpark.mako.v2.TextModelStatus.Builder builderForValue) {
+      copyOnWrite();
+      instance.setTextModelStatus(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.TextModelStatus text_model_status = 194 [json_name = "textModelStatus"];</code>
+     */
+    public Builder mergeTextModelStatus(dev.ironpark.mako.v2.TextModelStatus value) {
+      copyOnWrite();
+      instance.mergeTextModelStatus(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.TextModelStatus text_model_status = 194 [json_name = "textModelStatus"];</code>
+     */
+    public Builder clearTextModelStatus() {
+      copyOnWrite();
+      instance.clearTextModelStatus();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.SetTextModel set_text_model = 195 [json_name = "setTextModel"];</code>
+     */
+    @java.lang.Override
+    public boolean hasSetTextModel() {
+      return instance.hasSetTextModel();
+    }
+    /**
+     * <code>.mako.v2.SetTextModel set_text_model = 195 [json_name = "setTextModel"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.SetTextModel getSetTextModel() {
+      return instance.getSetTextModel();
+    }
+    /**
+     * <code>.mako.v2.SetTextModel set_text_model = 195 [json_name = "setTextModel"];</code>
+     */
+    public Builder setSetTextModel(dev.ironpark.mako.v2.SetTextModel value) {
+      copyOnWrite();
+      instance.setSetTextModel(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SetTextModel set_text_model = 195 [json_name = "setTextModel"];</code>
+     */
+    public Builder setSetTextModel(
+        dev.ironpark.mako.v2.SetTextModel.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSetTextModel(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SetTextModel set_text_model = 195 [json_name = "setTextModel"];</code>
+     */
+    public Builder mergeSetTextModel(dev.ironpark.mako.v2.SetTextModel value) {
+      copyOnWrite();
+      instance.mergeSetTextModel(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SetTextModel set_text_model = 195 [json_name = "setTextModel"];</code>
+     */
+    public Builder clearSetTextModel() {
+      copyOnWrite();
+      instance.clearSetTextModel();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.TestTextModel test_text_model = 196 [json_name = "testTextModel"];</code>
+     */
+    @java.lang.Override
+    public boolean hasTestTextModel() {
+      return instance.hasTestTextModel();
+    }
+    /**
+     * <code>.mako.v2.TestTextModel test_text_model = 196 [json_name = "testTextModel"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.TestTextModel getTestTextModel() {
+      return instance.getTestTextModel();
+    }
+    /**
+     * <code>.mako.v2.TestTextModel test_text_model = 196 [json_name = "testTextModel"];</code>
+     */
+    public Builder setTestTextModel(dev.ironpark.mako.v2.TestTextModel value) {
+      copyOnWrite();
+      instance.setTestTextModel(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.TestTextModel test_text_model = 196 [json_name = "testTextModel"];</code>
+     */
+    public Builder setTestTextModel(
+        dev.ironpark.mako.v2.TestTextModel.Builder builderForValue) {
+      copyOnWrite();
+      instance.setTestTextModel(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.TestTextModel test_text_model = 196 [json_name = "testTextModel"];</code>
+     */
+    public Builder mergeTestTextModel(dev.ironpark.mako.v2.TestTextModel value) {
+      copyOnWrite();
+      instance.mergeTestTextModel(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.TestTextModel test_text_model = 196 [json_name = "testTextModel"];</code>
+     */
+    public Builder clearTestTextModel() {
+      copyOnWrite();
+      instance.clearTestTextModel();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.TextModelTestResult text_model_test_result = 197 [json_name = "textModelTestResult"];</code>
+     */
+    @java.lang.Override
+    public boolean hasTextModelTestResult() {
+      return instance.hasTextModelTestResult();
+    }
+    /**
+     * <code>.mako.v2.TextModelTestResult text_model_test_result = 197 [json_name = "textModelTestResult"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.TextModelTestResult getTextModelTestResult() {
+      return instance.getTextModelTestResult();
+    }
+    /**
+     * <code>.mako.v2.TextModelTestResult text_model_test_result = 197 [json_name = "textModelTestResult"];</code>
+     */
+    public Builder setTextModelTestResult(dev.ironpark.mako.v2.TextModelTestResult value) {
+      copyOnWrite();
+      instance.setTextModelTestResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.TextModelTestResult text_model_test_result = 197 [json_name = "textModelTestResult"];</code>
+     */
+    public Builder setTextModelTestResult(
+        dev.ironpark.mako.v2.TextModelTestResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setTextModelTestResult(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.TextModelTestResult text_model_test_result = 197 [json_name = "textModelTestResult"];</code>
+     */
+    public Builder mergeTextModelTestResult(dev.ironpark.mako.v2.TextModelTestResult value) {
+      copyOnWrite();
+      instance.mergeTextModelTestResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.TextModelTestResult text_model_test_result = 197 [json_name = "textModelTestResult"];</code>
+     */
+    public Builder clearTextModelTestResult() {
+      copyOnWrite();
+      instance.clearTextModelTestResult();
+      return this;
+    }
+
+    /**
+     * <pre>
      * Mid-session worktree promotion (revision 64).
      * </pre>
      *
@@ -17429,11 +17984,16 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.SSHHostInstallEvent.class,
             dev.ironpark.mako.v2.RunTemplate.class,
             dev.ironpark.mako.v2.TemplateResult.class,
+            dev.ironpark.mako.v2.GetTextModel.class,
+            dev.ironpark.mako.v2.TextModelStatus.class,
+            dev.ironpark.mako.v2.SetTextModel.class,
+            dev.ironpark.mako.v2.TestTextModel.class,
+            dev.ironpark.mako.v2.TextModelTestResult.class,
             dev.ironpark.mako.v2.PromoteToWorktree.class,
             dev.ironpark.mako.v2.PromoteToWorktreeResult.class,
           };
           java.lang.String info =
-              "\u0000\u009d\u0001\u0000\u0001\u00cf\u009d\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u00a2\u0001\u0000\u0001\u00cf\u00a2\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -17453,7 +18013,8 @@ public  final class Envelope extends
               "<\u0000\u00ab<\u0000\u00ac<\u0000\u00ad<\u0000\u00ae<\u0000\u00af<\u0000\u00b0<\u0000" +
               "\u00b1<\u0000\u00b2<\u0000\u00b3<\u0000\u00b4<\u0000\u00b5<\u0000\u00b6<\u0000\u00b7" +
               "<\u0000\u00b8<\u0000\u00b9<\u0000\u00ba<\u0000\u00bb<\u0000\u00bc<\u0000\u00bd<\u0000" +
-              "\u00be<\u0000\u00bf<\u0000\u00c0<\u0000\u00ce<\u0000\u00cf<\u0000";
+              "\u00be<\u0000\u00bf<\u0000\u00c0<\u0000\u00c1<\u0000\u00c2<\u0000\u00c3<\u0000\u00c4" +
+              "<\u0000\u00c5<\u0000\u00ce<\u0000\u00cf<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

@@ -438,6 +438,19 @@ const en = {
   "{count} more checks": "{count} more checks",
   "{count} earlier comments not shown": "{count} earlier comments not shown",
   "{count} more items": "{count} more items",
+  // Lightweight text model drafting
+  "Generate": "Generate",
+  "Generating…": "Generating…",
+  "No changes to describe.": "No changes to describe.",
+  "Replace commit message?": "Replace commit message?",
+  "Generating a new commit message will replace your current draft.": "Generating a new commit message will replace your current draft.",
+  "Replace": "Replace",
+  "Keep": "Keep",
+  "Could not generate commit message.": "Could not generate commit message.",
+  "Model returned an empty commit message.": "Model returned an empty commit message.",
+  "Replace the current title and description?": "Replace the current title and description?",
+  "Could not generate pull request description.": "Could not generate pull request description.",
+  "Model returned an empty pull request draft.": "Model returned an empty pull request draft.",
 } as const;
 
 export type I18nKey = keyof typeof en;
@@ -876,6 +889,19 @@ const ko: Record<I18nKey, string> = {
   "{count} more checks": "체크 {count}개 더 있음",
   "{count} earlier comments not shown": "이전 코멘트 {count}개 생략됨",
   "{count} more items": "항목 {count}개 더 있음",
+  // Lightweight text model drafting
+  "Generate": "생성",
+  "Generating…": "생성 중…",
+  "No changes to describe.": "설명할 변경 사항이 없습니다.",
+  "Replace commit message?": "커밋 메시지를 바꿀까요?",
+  "Generating a new commit message will replace your current draft.": "새 커밋 메시지를 생성하면 현재 작성 중인 내용이 바뀝니다.",
+  "Replace": "바꾸기",
+  "Keep": "유지",
+  "Could not generate commit message.": "커밋 메시지를 생성하지 못했습니다.",
+  "Model returned an empty commit message.": "모델이 빈 커밋 메시지를 반환했습니다.",
+  "Replace the current title and description?": "현재 제목과 설명을 바꿀까요?",
+  "Could not generate pull request description.": "풀 리퀘스트 설명을 생성하지 못했습니다.",
+  "Model returned an empty pull request draft.": "모델이 빈 풀 리퀘스트 초안을 반환했습니다.",
 };
 
 export const catalog = { en, ko };

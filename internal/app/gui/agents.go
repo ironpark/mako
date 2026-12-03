@@ -333,10 +333,13 @@ func targetLabel(target string) string {
 	return agent + " · " + profile
 }
 
-// sessionTitle is the title a session's program set, or its label.
+// sessionTitle is the title a session displays: Name > AutoTitle > Title > label.
 func sessionTitle(s *protocol.SessionInfo, title string) string {
 	if s.GetName() != "" {
 		return s.GetName()
+	}
+	if s.GetAutoTitle() != "" {
+		return s.GetAutoTitle()
 	}
 	if title != "" {
 		return title

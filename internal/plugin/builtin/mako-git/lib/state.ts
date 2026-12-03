@@ -267,6 +267,8 @@ export function attachStateSerializer<T extends PanelState | null | undefined>(s
       for (const [k, v] of Object.entries(this)) {
         if (k === "busy") {
           out.busy = "";
+        } else if (k === "draftingCommit" || k === "commitMsgGen" || k === "commitDraftReqId") {
+          continue;
         } else if (k === "jobs") {
           out.jobs = {};
         } else if (k === "dialog") {
@@ -438,6 +440,9 @@ export function resetForNewRepo(s: PanelState, nextRoot: string): void {
   s.base = "";
   s.skip = {};
   s.message = "";
+  s.draftingCommit = false;
+  s.commitMsgGen = (s.commitMsgGen || 0) + 1;
+  s.commitDraftReqId = (s.commitDraftReqId || 0) + 1;
   s.amend = false;
   s.allChanges = false;
   s.changesPage = 0;

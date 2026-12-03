@@ -183,6 +183,31 @@ type WorkTreeWatcher interface {
 	WatchesWorkTree() bool
 }
 
+// GitDraftRequest holds the parameters of GitDrafter.DraftText.
+type GitDraftRequest struct {
+	Kind  string
+	Base  string
+	Paths []string
+	Amend bool
+}
+
+// GitDraftResult holds the response of GitDrafter.DraftText.
+type GitDraftResult struct {
+	Title        string
+	Body         string
+	Model        string
+	Available    bool
+	Error        string
+	ResolvedBase string
+}
+
+// GitDrafter is an optional interface implemented by a GitHost that can draft
+// commit messages and PR descriptions using the local node's configured
+// lightweight text-generation model.
+type GitDrafter interface {
+	DraftText(ctx context.Context, t GitTarget, req GitDraftRequest) (*GitDraftResult, error)
+}
+
 // LocalGit implements GitHost directly via gitops on this machine, polling
 // gitops.Stamp every second for Watch. Intended for tests and single-node use.
 type LocalGit struct{}

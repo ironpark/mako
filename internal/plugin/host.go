@@ -146,7 +146,7 @@ func session(s *protocol.SessionInfo) *hostapi.Session {
 	)
 	return &hostapi.Session{
 		Id:              s.GetId(),
-		Name:            cmp.Or(s.GetName(), protocol.BareTitle(s.GetTitle())),
+		Name:            cmp.Or(s.GetName(), s.GetAutoTitle(), protocol.BareTitle(s.GetTitle())),
 		Agent:           s.GetAgent(),
 		Project:         s.GetProject(),
 		State:           s.GetState(),

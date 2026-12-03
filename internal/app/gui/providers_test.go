@@ -8,11 +8,13 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent/decision"
+	"github.com/ironpark/mako/internal/agent/textgen"
+	"github.com/ironpark/mako/internal/sys/providervault"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-func TestProviderSettingsRendersAllFourProviders(t *testing.T) {
+func TestProviderSettingsRendersAllProvidersAndLightweightTextModelCard(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	m.providers.Asked = true
@@ -26,19 +28,156 @@ func TestProviderSettingsRendersAllFourProviders(t *testing.T) {
 			{Id: decision.ProviderTypeSafe, EnvSet: true, DefaultModel: "jev-latest"},
 			{Id: decision.ProviderOpenAI, DefaultModel: "gpt-6-luna"},
 			{Id: decision.ProviderGoogle, DefaultModel: "gemini-decision-1"},
+			{Id: providervault.ProviderAnthropic, Set: true},
 		},
 	})
-	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(providerSettings(m)) }, ggui.Sz(900, 1000))
+	m.providers.TextModel.Set(&protocol.TextModelStatus{
+		Provider:   textgen.ProviderOllama,
+		BaseUrl:    textgen.DefaultOllamaBaseURL,
+		Model:      "qwen2.5:3b",
+		Configured: true,
+		KeySource:  "none",
+		Tasks: &protocol.TextModelTasks{
+			SessionTitle:  true,
+			BranchName:    true,
+			CommitMessage: false,
+			PrDescription: true,
+		},
+	})
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(providerSettings(m)) }, ggui.Sz(900, 1800))
 	defer p.Close()
 	p.Frame()
 
 	sem := p.Semantics().String()
-	for _, want := range []string{"OpenRouter", "TypeSafe AI", "OpenAI", "Google AI Studio", "OPENROUTER_API_KEY", "TYPESAFE_API_KEY", "gpt-6-luna", "gemini-decision-1"} {
+	for _, want := range []string{
+		T("Lightweight text model"),
+		T("Session prompts and diffs are sent to this model when enabled. Strictly node-local; never synced to peers."),
+		"OpenRouter", "TypeSafe AI", "OpenAI", "Google AI Studio", "Anthropic",
+		"OPENROUTER_API_KEY", "TYPESAFE_API_KEY", "ANTHROPIC_API_KEY",
+		"gpt-6-luna", "gemini-decision-1", T("Lightweight text model only"),
+	} {
 		if !strings.Contains(sem, want) {
 			t.Fatalf("missing %q in provider settings:\n%s", want, sem)
 		}
 	}
 	if _, ok := p.Semantics().Find(ggui.RoleButton, Tf("Clear %s API key", "OpenRouter")); !ok {
 		t.Fatalf("expected Clear button for configured OpenRouter key:\n%s", sem)
+	}
+	if _, ok := p.Semantics().Find(ggui.RoleButton, Tf("Clear %s API key", "Anthropic")); !ok {
+		t.Fatalf("expected Clear button for configured Anthropic key:\n%s", sem)
+	}
+	// Ollama must show Base URL, Test, Save, Clear, and all 4 task toggles.
+	for _, name := range []string{
+		T("Text model base URL"),
+		T("Text model ID"),
+		T("Text model session titles"),
+		T("Text model worktree branch names"),
+		T("Text model commit messages"),
+		T("Text model PR descriptions"),
+	} {
+		if !strings.Contains(sem, name) {
+			t.Fatalf("missing control %q in lightweight text model card:\n%s", name, sem)
+		}
+	}
+	for _, btn := range []string{T("Test text model"), T("Save text model"), T("Clear text model")} {
+		if _, ok := p.Semantics().Find(ggui.RoleButton, btn); !ok {
+			t.Fatalf("missing button %q:\n%s", btn, sem)
+		}
+	}
+
+	// Switching to a named cloud provider (openai) must hide Base URL.
+	m.providers.TextModel.Set(&protocol.TextModelStatus{
+		Provider:   textgen.ProviderOpenAI,
+		Model:      "gpt-5-nano",
+		Configured: true,
+		HasApiKey:  true,
+		KeySource:  "vault",
+		Tasks:      &protocol.TextModelTasks{SessionTitle: true, BranchName: true, CommitMessage: true, PrDescription: true},
+	})
+	p2 := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(providerSettings(m)) }, ggui.Sz(900, 1800))
+	defer p2.Close()
+	p2.Frame()
+	if strings.Contains(p2.Semantics().String(), T("Text model base URL")) {
+		t.Fatalf("Base URL field must not be shown for named cloud provider openai")
+	}
+}
+
+func TestTextModelDraftKeyClearedOnProviderOrOriginChange(t *testing.T) {
+	f := newTextModelForm(&protocol.TextModelStatus{
+		Provider: textgen.ProviderAnthropic,
+		Model:    "claude-haiku-4-5",
+	})
+	// User types an unsaved Anthropic API key.
+	f.apiKeyDraft.Set("sk-ant-unsaved-secret")
+	if got := f.buildTestRequest().GetApiKey(); got != "sk-ant-unsaved-secret" {
+		t.Fatalf("same-provider test ApiKey = %q, want sk-ant-unsaved-secret", got)
+	}
+
+	// Switching Anthropic -> custom endpoint before Test must NOT send Anthropic's draft key.
+	f.prov.Set(textgen.ProviderOpenAICompatible)
+	f.baseURL.Set("https://custom.example.com/v1")
+	if got := f.buildTestRequest().GetApiKey(); got != "" {
+		t.Fatalf("unsaved Anthropic key leaked to custom endpoint Test: %q", got)
+	}
+	f.syncKeyScope(textgen.ProviderOpenAICompatible, "https://custom.example.com/v1")
+	if got := ggui.Peek(f.apiKeyDraft); got != "" {
+		t.Fatalf("apiKeyDraft was not cleared on provider switch: %q", got)
+	}
+
+	// Typing a key for custom endpoint A, then changing origin to custom endpoint B must clear it.
+	f.apiKeyDraft.Set("custom-a-token")
+	if got := f.buildSetRequest().GetApiKey(); got != "custom-a-token" {
+		t.Fatalf("custom endpoint A ApiKey = %q, want custom-a-token", got)
+	}
+	// Same origin, different path keeps draft key.
+	f.baseURL.Set("https://custom.example.com/v2")
+	f.syncKeyScope(textgen.ProviderOpenAICompatible, "https://custom.example.com/v2")
+	if got := f.buildSetRequest().GetApiKey(); got != "custom-a-token" {
+		t.Fatalf("same-origin path change cleared draft key: %q", got)
+	}
+	// Different scheme (http vs https) on same host clears draft key.
+	f.baseURL.Set("http://custom.example.com/v2")
+	if got := f.buildTestRequest().GetApiKey(); got != "" {
+		t.Fatalf("scheme downgrade leaked custom key: %q", got)
+	}
+	f.syncKeyScope(textgen.ProviderOpenAICompatible, "http://custom.example.com/v2")
+	if got := ggui.Peek(f.apiKeyDraft); got != "" {
+		t.Fatalf("scheme downgrade did not clear draft key: %q", got)
+	}
+
+	// Switching Anthropic -> OpenAI (where key input is hidden) before Save must omit ApiKey.
+	f.prov.Set(textgen.ProviderAnthropic)
+	f.syncKeyScope(textgen.ProviderAnthropic, "")
+	f.apiKeyDraft.Set("sk-ant-another-secret")
+	f.prov.Set(textgen.ProviderOpenAI)
+	if got := f.buildSetRequest().GetApiKey(); got != "" {
+		t.Fatalf("unsaved Anthropic key leaked to OpenAI Save: %q", got)
+	}
+}
+
+func TestTextModelLoadFailureRendersRetryCardInsteadOfEditableSave(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	m.providers.Asked = true
+	m.providers.Info.Set(&protocol.Providers{
+		Secrets: "file",
+	})
+	m.providers.TextModelLoaded.Set(false)
+	m.providers.TextModelErr.Set("rpc unsupported")
+	m.providers.TextModel.Set(nil)
+
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(providerSettings(m)) }, ggui.Sz(900, 1400))
+	defer p.Close()
+	p.Frame()
+
+	sem := p.Semantics().String()
+	if !strings.Contains(sem, "rpc unsupported") {
+		t.Fatalf("expected load error message in provider settings:\n%s", sem)
+	}
+	if _, ok := p.Semantics().Find(ggui.RoleButton, T("Retry loading text model")); !ok {
+		t.Fatalf("expected Retry button when GetTextModel failed:\n%s", sem)
+	}
+	if _, ok := p.Semantics().Find(ggui.RoleButton, T("Save text model")); ok {
+		t.Fatalf("editable Save text model button must not be shown when GetTextModel failed:\n%s", sem)
 	}
 }

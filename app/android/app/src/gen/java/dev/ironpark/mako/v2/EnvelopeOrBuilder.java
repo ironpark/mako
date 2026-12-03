@@ -1965,6 +1965,71 @@ public interface EnvelopeOrBuilder extends
 
   /**
    * <pre>
+   * Node-local lightweight text-generation model configuration and testing
+   * (revision 65).
+   * </pre>
+   *
+   * <code>.mako.v2.GetTextModel get_text_model = 193 [json_name = "getTextModel"];</code>
+   * @return Whether the getTextModel field is set.
+   */
+  boolean hasGetTextModel();
+  /**
+   * <pre>
+   * Node-local lightweight text-generation model configuration and testing
+   * (revision 65).
+   * </pre>
+   *
+   * <code>.mako.v2.GetTextModel get_text_model = 193 [json_name = "getTextModel"];</code>
+   * @return The getTextModel.
+   */
+  dev.ironpark.mako.v2.GetTextModel getGetTextModel();
+
+  /**
+   * <code>.mako.v2.TextModelStatus text_model_status = 194 [json_name = "textModelStatus"];</code>
+   * @return Whether the textModelStatus field is set.
+   */
+  boolean hasTextModelStatus();
+  /**
+   * <code>.mako.v2.TextModelStatus text_model_status = 194 [json_name = "textModelStatus"];</code>
+   * @return The textModelStatus.
+   */
+  dev.ironpark.mako.v2.TextModelStatus getTextModelStatus();
+
+  /**
+   * <code>.mako.v2.SetTextModel set_text_model = 195 [json_name = "setTextModel"];</code>
+   * @return Whether the setTextModel field is set.
+   */
+  boolean hasSetTextModel();
+  /**
+   * <code>.mako.v2.SetTextModel set_text_model = 195 [json_name = "setTextModel"];</code>
+   * @return The setTextModel.
+   */
+  dev.ironpark.mako.v2.SetTextModel getSetTextModel();
+
+  /**
+   * <code>.mako.v2.TestTextModel test_text_model = 196 [json_name = "testTextModel"];</code>
+   * @return Whether the testTextModel field is set.
+   */
+  boolean hasTestTextModel();
+  /**
+   * <code>.mako.v2.TestTextModel test_text_model = 196 [json_name = "testTextModel"];</code>
+   * @return The testTextModel.
+   */
+  dev.ironpark.mako.v2.TestTextModel getTestTextModel();
+
+  /**
+   * <code>.mako.v2.TextModelTestResult text_model_test_result = 197 [json_name = "textModelTestResult"];</code>
+   * @return Whether the textModelTestResult field is set.
+   */
+  boolean hasTextModelTestResult();
+  /**
+   * <code>.mako.v2.TextModelTestResult text_model_test_result = 197 [json_name = "textModelTestResult"];</code>
+   * @return The textModelTestResult.
+   */
+  dev.ironpark.mako.v2.TextModelTestResult getTextModelTestResult();
+
+  /**
+   * <pre>
    * Mid-session worktree promotion (revision 64).
    * </pre>
    *

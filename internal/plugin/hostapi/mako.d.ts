@@ -195,6 +195,7 @@ export interface ScopedGitApi {
   watch(req?: GitServiceWatchRequest): Promise<GitServiceWatchResponse>;
   unwatch(req?: GitServiceUnwatchRequest): Promise<GitServiceUnwatchResponse>;
   run(req?: GitServiceRunRequest): Promise<GitServiceRunResponse>;
+  draftText(req?: GitServiceDraftTextRequest): Promise<GitServiceDraftTextResponse>;
 }
 
 /** Scoped Forge helper bound to a ScopeContext's target folder/scope. */
@@ -674,6 +675,13 @@ export interface GitApi {
    * Needs git:write.
    */
   run(req?: GitServiceRunRequest): Promise<GitServiceRunResponse>;
+  /**
+   * DraftText drafts a commit message or pull request title and description
+   * for a repository using this node's configured lightweight text model.
+   *
+   * Needs git:read.
+   */
+  draftText(req?: GitServiceDraftTextRequest): Promise<GitServiceDraftTextResponse>;
 }
 
 /**
@@ -1397,6 +1405,39 @@ export interface GitServiceRunRequest {
  */
 export interface GitServiceRunResponse {
   job?: string;
+}
+
+/**
+ * GitServiceDraftTextRequest asks the local daemon to draft text for a
+ * repository's pending commit or pull request.
+ */
+export interface GitServiceDraftTextRequest {
+  target?: GitTarget | null;
+  /** kind is "commit" or "pr". */
+  kind?: string;
+  /**
+   * base is the target base branch when kind is "pr"; empty lets the daemon
+   * resolve the worktree base or repository default branch.
+   */
+  base?: string;
+  /**
+   * paths selects the exact files a commit draft represents; empty drafts the
+   * default pending changes (or HEAD alone when amend is true).
+   */
+  paths?: string[];
+  /** amend says a commit draft is amending HEAD rather than creating a new commit. */
+  amend?: boolean;
+}
+
+/** GitServiceDraftTextResponse returns the drafted text or unavailability reason. */
+export interface GitServiceDraftTextResponse {
+  title?: string;
+  body?: string;
+  model?: string;
+  available?: boolean;
+  error?: string;
+  /** resolved_base is the exact base branch name diffed for a "pr" draft. */
+  resolvedBase?: string;
 }
 
 /** ForgeServiceBranchStatusRequest asks for the forge status of a branch. */

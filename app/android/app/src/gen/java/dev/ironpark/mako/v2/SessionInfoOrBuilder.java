@@ -682,6 +682,30 @@ public interface SessionInfoOrBuilder extends
 
   /**
    * <pre>
+   * auto_title is an automatically generated or agent-reported session title
+   * (e.g. from ACP SessionInfoUpdate or the local lightweight text model).
+   * Display precedence is name &gt; auto_title &gt; title &gt; label (revision 65).
+   * </pre>
+   *
+   * <code>string auto_title = 45 [json_name = "autoTitle"];</code>
+   * @return The autoTitle.
+   */
+  java.lang.String getAutoTitle();
+  /**
+   * <pre>
+   * auto_title is an automatically generated or agent-reported session title
+   * (e.g. from ACP SessionInfoUpdate or the local lightweight text model).
+   * Display precedence is name &gt; auto_title &gt; title &gt; label (revision 65).
+   * </pre>
+   *
+   * <code>string auto_title = 45 [json_name = "autoTitle"];</code>
+   * @return The bytes for autoTitle.
+   */
+  com.google.protobuf.ByteString
+      getAutoTitleBytes();
+
+  /**
+   * <pre>
    * worktree_setup reports the status of an asynchronous worktree setup_cmd
    * hook for this session's worktree; unset when synchronous or none ran
    * (revision 64).

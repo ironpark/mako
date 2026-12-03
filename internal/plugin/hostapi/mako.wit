@@ -175,6 +175,33 @@ interface types {
     job: string,
   }
 
+  /// GitServiceDraftTextRequest asks the local daemon to draft text for a
+  /// repository's pending commit or pull request.
+  record git-service-draft-text-request {
+    target: option<git-target>,
+    /// kind is "commit" or "pr".
+    kind: string,
+    /// base is the target base branch when kind is "pr"; empty lets the daemon
+    /// resolve the worktree base or repository default branch.
+    base: string,
+    /// paths selects the exact files a commit draft represents; empty drafts the
+    /// default pending changes (or HEAD alone when amend is true).
+    paths: list<string>,
+    /// amend says a commit draft is amending HEAD rather than creating a new commit.
+    amend: bool,
+  }
+
+  /// GitServiceDraftTextResponse returns the drafted text or unavailability reason.
+  record git-service-draft-text-response {
+    title: string,
+    body: string,
+    model: string,
+    available: bool,
+    error: string,
+    /// resolved_base is the exact base branch name diffed for a "pr" draft.
+    resolved-base: string,
+  }
+
   /// ForgeServiceBranchStatusRequest asks for the forge status of a branch.
   record forge-service-branch-status-request {
     target: option<git-target>,
@@ -1383,7 +1410,7 @@ interface types {
 /// default export's on.gitDone. Watches: 16 at a time, bound to the calling
 /// block instance.
 interface git {
-  use types.{git-service-status-request, git-service-status-response, git-service-history-request, git-service-history-response, git-service-show-commit-request, git-service-show-commit-response, git-service-watch-request, git-service-watch-response, git-service-unwatch-request, git-service-run-request, git-service-run-response};
+  use types.{git-service-status-request, git-service-status-response, git-service-history-request, git-service-history-response, git-service-show-commit-request, git-service-show-commit-response, git-service-watch-request, git-service-watch-response, git-service-unwatch-request, git-service-run-request, git-service-run-response, git-service-draft-text-request, git-service-draft-text-response};
 
   /// Status reads the working tree changes, branches, stashes, and operation
   /// state of a repository.
@@ -1413,6 +1440,11 @@ interface git {
   /// gesture; the outcome arrives at on.gitDone.
   /// Needs the permission git:write.
   run: func(req: git-service-run-request) -> result<git-service-run-response, string>;
+
+  /// DraftText drafts a commit message or pull request title and description
+  /// for a repository using this node's configured lightweight text model.
+  /// Needs the permission git:read.
+  draft-text: func(req: git-service-draft-text-request) -> result<git-service-draft-text-response, string>;
 }
 
 /// ForgeService reads pull request, review, and CI status/logs for a repository.

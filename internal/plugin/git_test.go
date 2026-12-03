@@ -25,6 +25,7 @@ type fakeGitHost struct {
 	logFn        func(ctx context.Context, t GitTarget, max int, known string) (*protocol.GitHistory, error)
 	showFn       func(ctx context.Context, t GitTarget, hash string) (*protocol.GitCommitInfo, error)
 	runFn        func(ctx context.Context, t GitTarget, r *protocol.GitRun, worktree bool) (string, error)
+	draftFn      func(ctx context.Context, t GitTarget, req GitDraftRequest) (*GitDraftResult, error)
 	watches      map[GitTarget][]func()
 	activeWatch  atomic.Int32
 	watchStarted chan GitTarget
@@ -105,6 +106,13 @@ func (f *fakeGitHost) Run(ctx context.Context, t GitTarget, r *protocol.GitRun, 
 		return f.runFn(ctx, t, r, worktree)
 	}
 	return "ran " + r.GetOp(), nil
+}
+
+func (f *fakeGitHost) DraftText(ctx context.Context, t GitTarget, req GitDraftRequest) (*GitDraftResult, error) {
+	if f.draftFn != nil {
+		return f.draftFn(ctx, t, req)
+	}
+	return &GitDraftResult{Title: "draft", Available: true}, nil
 }
 
 func (f *fakeGitHost) Watch(ctx context.Context, t GitTarget, changed func()) error {
@@ -970,4 +978,135 @@ func TestForgeBranchStatusListsEveryPullRequest(t *testing.T) {
 	if len(bs.GetPrs()) != 1 || bs.GetPrs()[0].GetNumber() != 7 || bs.GetPrs()[0].GetTitle() != "Only" {
 		t.Fatalf("prs = %+v; want the one picked", bs.GetPrs())
 	}
+}
+
+func TestGitDraftTextRequiresLocalGesture(t *testing.T) {
+	fg := newFakeGitHost()
+	remoteTarget := GitTarget{Node: "peer-1", Path: "/srv/remote-repo"}
+	fg.allowed[remoteTarget] = true
+	var calls atomic.Int32
+	var mu sync.Mutex
+	var gotTarget GitTarget
+	var gotReq GitDraftRequest
+	fg.draftFn = func(_ context.Context, target GitTarget, req GitDraftRequest) (*GitDraftResult, error) {
+		calls.Add(1)
+		mu.Lock()
+		gotTarget = target
+		gotReq = req
+		mu.Unlock()
+		if req.Kind == "pr" {
+			return &GitDraftResult{
+				Title:        "PR title",
+				Body:         "PR body",
+				Model:        "gpt-4o-mini",
+				Available:    true,
+				ResolvedBase: "main",
+			}, nil
+		}
+		return &GitDraftResult{
+			Title:     "feat: draft commit",
+			Model:     "gpt-4o-mini",
+			Available: true,
+		}, nil
+	}
+
+	r := startRig(t, Config{Limits: testLimits, Git: fg})
+	r.write("draftplug", map[string]string{
+		"plugin.toml": manifest("draftplug", []string{"git:read"}, `
+[[contributes.block]]
+id = "panel"
+title = "Draft Panel"
+scope = "folder"
+`),
+		"main.js": `export default {
+  activate(mako) {
+    mako.blocks.register("panel", {
+      state: { loadErr: "", last: "" },
+      async load(state, ctx) {
+        try {
+          await ctx.git.draftText({ kind: "commit" });
+          state.loadErr = "unexpected-ok";
+        } catch (e) {
+          state.loadErr = String(e.message || e);
+        }
+      },
+      render(state, ui) {
+        return ui.column([
+          ui.text("loadErr=" + state.loadErr),
+          ui.text("last=" + state.last),
+          ui.button("DraftCommit").onTap("draftCommit"),
+          ui.button("DraftPR").onTap("draftPR"),
+        ]);
+      },
+      on: {
+        async draftCommit(state) {
+          const ctx = mako.blocks.context("panel");
+          const res = await ctx.git.draftText({ kind: "commit", paths: ["a.go"], amend: true });
+          state.last = res.title + ":" + res.model;
+        },
+        async draftPR(state) {
+          const ctx = mako.blocks.context("panel");
+          const res = await ctx.git.draftText({ kind: "pr", base: "" });
+          state.last = res.title + ":" + res.resolvedBase;
+        },
+      },
+    });
+  },
+};`,
+	})
+	r.state("draftplug", protocol.PluginWaiting)
+	r.grant("draftplug")
+
+	scopeKey := protocol.FolderScope(remoteTarget.Node, remoteTarget.Path)
+	w := r.watchScopedView("plugin:draftplug/panel", scopeKey, "en", View{})
+	tree := w.until("loaded", func(tr *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return hasText(tr, "local user gesture")
+	})
+	if calls.Load() != 0 {
+		t.Fatalf("expected 0 draft calls during load, got %d", calls.Load())
+	}
+
+	commitBtn := find(tree, "DraftCommit")
+	prBtn := find(tree, "DraftPR")
+	if commitBtn == nil || prBtn == nil {
+		t.Fatal("missing DraftCommit or DraftPR buttons")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// Peer-originated panel event must be denied so remote peers cannot spend local key.
+	if _, err := r.m.Event(WithPeerOrigin(ctx), &protocol.BlockEvent{
+		Block: "plugin:draftplug/panel", Scope: scopeKey, Node: commitBtn.GetId(), Kind: "tap",
+	}); err == nil || !strings.Contains(err.Error(), "local user gesture") {
+		t.Fatalf("peer-originated draftText err = %v; want local user gesture error", err)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("expected 0 draft calls after peer event, got %d", calls.Load())
+	}
+
+	// Local-originated panel event targeting a remote repo must succeed and forward paths/amend.
+	if _, err := r.m.Event(ctx, &protocol.BlockEvent{
+		Block: "plugin:draftplug/panel", Scope: scopeKey, Node: commitBtn.GetId(), Kind: "tap",
+	}); err != nil {
+		t.Fatalf("local DraftCommit event failed: %v", err)
+	}
+	w.until("commit draft", func(tr *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return hasText(tr, "last=feat: draft commit:gpt-4o-mini")
+	})
+	mu.Lock()
+	if gotTarget != remoteTarget || gotReq.Kind != "commit" || !gotReq.Amend || len(gotReq.Paths) != 1 || gotReq.Paths[0] != "a.go" {
+		t.Fatalf("gotTarget=%+v gotReq=%+v", gotTarget, gotReq)
+	}
+	mu.Unlock()
+
+	// PR draft returns resolvedBase back through Host API.
+	if _, err := r.m.Event(ctx, &protocol.BlockEvent{
+		Block: "plugin:draftplug/panel", Scope: scopeKey, Node: prBtn.GetId(), Kind: "tap",
+	}); err != nil {
+		t.Fatalf("local DraftPR event failed: %v", err)
+	}
+	w.until("pr draft", func(tr *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return hasText(tr, "last=PR title:main")
+	})
 }

@@ -196,11 +196,24 @@ function renderPullRequestDialog(s: PanelState, d: PullRequestDialog, ui: Ui, t:
       ? t("{branch} is pushed first, its upstream set if it has none.", { branch: sanitizeText(branch) })
       : t("The branch is pushed first, its upstream set if it has none."), { key: "pr-note", size: "small", tone: "muted" }),
   ];
+  if (d.confirmReplace) {
+    kids.push(ui.row([
+      ui.text(t("Replace the current title and description?"), { key: "pr-replace-msg", size: "small", tone: "warning", grow: 1 }),
+      ui.button(t("Keep"), { key: "pr-replace-keep", variant: "ghost", size: "small", onTap: ["cancelPrDraftReplace"] }),
+      ui.button(t("Replace"), { key: "pr-replace-ok", variant: "outline", size: "small", disabled: Boolean(s.busy || d.drafting), onTap: ["generatePrDraft", "force"] }),
+    ], { key: "pr-replace-row", gap: 8 }));
+  }
   if (d.err) kids.push(ui.text(sanitizeText(d.err), { key: "dlg-err", size: "small", tone: "danger" }));
   kids.push(ui.row([
+    ui.button(d.drafting ? t("Generating…") : t("Generate"), {
+      key: "pr-generate",
+      variant: "outline",
+      disabled: Boolean(s.busy || d.drafting),
+      onTap: ["generatePrDraft"],
+    }),
     ui.text("", { key: "dlg-spacer", grow: 1 }),
     ui.button(t("Cancel"), { key: "dlg-cancel", variant: "outline", onTap: ["closeDialog"] }),
-    ui.button(t("Create pull request"), { key: "dlg-submit", variant: "primary", disabled: Boolean(s.busy), onTap: ["submitPrDialog"] }),
+    ui.button(t("Create pull request"), { key: "dlg-submit", variant: "primary", disabled: Boolean(s.busy || d.drafting), onTap: ["submitPrDialog"] }),
   ], { key: "dlg-actions", gap: 8 }));
   return ui.dialog(t("New pull request"), kids, { key: "git-dialog", onChange: ["closeDialog"] });
 }
