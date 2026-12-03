@@ -47,13 +47,24 @@ class Tunnels(private val daemon: Daemon) {
         }
     }
 
+    /** Closes every forwarded loopback listener (e.g. when the mobile node stops). */
+    suspend fun closeAll() = mutex.withLock {
+        val sockets = open.values.toList()
+        open.clear()
+        withContext(Dispatchers.IO) {
+            sockets.forEach { runCatching { it.close() } }
+        }
+    }
+
     /** Connects to port on node: a stream that carries its bytes from then on. */
     private fun dial(node: String, port: Int): Stream {
         val s = daemon.open()
         try {
+            s.setTimeout(Stream.HANDSHAKE_TIMEOUT_MS)
             s.send(envelope { tunnel = Tunnel.newBuilder().setNodeId(node).setPort(port).build() })
             s.recv() // Tunneled
-        } catch (e: IOException) {
+            s.setTimeout(0)
+        } catch (e: Throwable) {
             s.close()
             throw e
         }
@@ -74,29 +85,39 @@ class Tunnels(private val daemon: Daemon) {
         }
     }
 
-    /** Copies both ways until both have ended, then closes both. */
+    /** Copies both ways until either side breaks or both end, then closes both. */
     private fun splice(conn: Socket, far: Stream) {
         val back = Thread {
-            pipe(far.rawInput, conn.getOutputStream())
-            runCatching { conn.shutdownOutput() }
+            val ok = pipe(far.rawInput, conn.getOutputStream())
+            if (ok) runCatching { conn.shutdownOutput() }
+            else {
+                runCatching { conn.close() }
+                far.close()
+            }
         }.apply { isDaemon = true; start() }
-        pipe(conn.getInputStream(), far.rawOutput)
-        far.shutdownOutput()
+        val ok = pipe(conn.getInputStream(), far.rawOutput)
+        if (ok) far.shutdownOutput()
+        else {
+            runCatching { conn.close() }
+            far.close()
+        }
         back.join()
         runCatching { conn.close() }
         far.close()
     }
 
-    private fun pipe(from: InputStream, to: OutputStream) {
+    private fun pipe(from: InputStream, to: OutputStream): Boolean {
         val buf = ByteArray(32 * 1024)
-        try {
+        return try {
             while (true) {
                 val n = from.read(buf)
                 if (n < 0) break
                 to.write(buf, 0, n)
                 to.flush()
             }
+            true
         } catch (_: IOException) {
+            false
         }
     }
 }

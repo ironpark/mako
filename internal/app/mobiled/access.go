@@ -443,7 +443,7 @@ func (d *Daemon) keepAddr(addr string) {
 		c.Peers = updated
 		existed = ex
 	})
-	if !existed && d.ctx != nil && d.ctx.Err() == nil {
-		go d.keepStatic(d.ctx, addr)
+	if !existed {
+		d.startStaticPeer(addr)
 	}
 }

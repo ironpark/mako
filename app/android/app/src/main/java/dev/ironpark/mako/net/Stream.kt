@@ -3,6 +3,7 @@ package dev.ironpark.mako.net
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import dev.ironpark.mako.BuildConfig
+import dev.ironpark.mako.core.mobile.Mobile
 import dev.ironpark.mako.v2.Envelope
 import dev.ironpark.mako.v2.Hello
 import java.io.BufferedInputStream
@@ -48,6 +49,11 @@ class Stream private constructor(private val socket: LocalSocket) : Closeable {
     private val input = DataInputStream(BufferedInputStream(socket.inputStream))
     private val output = DataOutputStream(BufferedOutputStream(socket.outputStream))
 
+    /** Sets the socket's read/write timeout in milliseconds (0 disables it). */
+    fun setTimeout(timeoutMs: Int) {
+        runCatching { socket.soTimeout = timeoutMs.coerceAtLeast(0) }
+    }
+
     fun send(env: Envelope) {
         val bytes = env.toByteArray()
         synchronized(output) {
@@ -57,16 +63,8 @@ class Stream private constructor(private val socket: LocalSocket) : Closeable {
         }
     }
 
-    /** Receives a frame; an error frame is thrown, as the node's refusal. */
-    fun recv(): Envelope {
-        val n = input.readInt()
-        if (n < 0 || n > MAX_FRAME) throw MakoException("a frame of $n bytes")
-        val bytes = ByteArray(n)
-        input.readFully(bytes)
-        val env = Envelope.parseFrom(bytes)
-        if (env.hasError()) throw MakoException(env.error.message, env.error.code)
-        return env
-    }
+    /** Receives a frame (plain or zstd-packed); an error frame is thrown, as the node's refusal. */
+    fun recv(): Envelope = readFrame(input)
 
     /**
      * The stream's bytes as they are, for a stream a tunnel turned into a
@@ -92,13 +90,56 @@ class Stream private constructor(private val socket: LocalSocket) : Closeable {
         /** A frame is at most this long (protocol.MaxFrameSize). */
         const val MAX_FRAME = 8 shl 20
 
+        /** Header flag marking a single zstd-compressed envelope (protocol.packedBit). */
+        internal const val PACKED_BIT = 1 shl 31
+
+        /** Header flag marking a streamed zstd envelope (protocol.streamedBit). */
+        internal const val STREAMED_BIT = 1 shl 30
+
+        /** Handshake timeout for local daemon Hello/Welcome exchange. */
+        const val HANDSHAKE_TIMEOUT_MS = 10_000
+
+        /**
+         * Reads one protocol frame from [input], transparently decompressing
+         * zstd-packed frames ([PACKED_BIT]) via [decompress].
+         */
+        internal fun readFrame(
+            input: DataInputStream,
+            decompress: (ByteArray) -> ByteArray = Mobile::decompressFrame,
+        ): Envelope {
+            val header = input.readInt()
+            if ((header and STREAMED_BIT) != 0) {
+                throw MakoException("frame: streamed on a stream that did not ask for it")
+            }
+            val packed = (header and PACKED_BIT) != 0
+            val n = header and (PACKED_BIT or STREAMED_BIT).inv()
+            if (n < 0 || n > MAX_FRAME) throw MakoException("a frame of $n bytes")
+            val raw = ByteArray(n)
+            input.readFully(raw)
+            val payload = if (packed) {
+                try {
+                    decompress(raw)
+                } catch (e: Exception) {
+                    throw MakoException("frame: ${e.message ?: "decompress failed"}")
+                }
+            } else {
+                raw
+            }
+            val env = Envelope.parseFrom(payload)
+            if (env.hasError()) throw MakoException(env.error.message, env.error.code)
+            return env
+        }
+
         /** Opens a stream to the node listening on the socket at path. */
-        fun open(path: String): Stream {
+        fun open(path: String, handshakeTimeoutMs: Int = HANDSHAKE_TIMEOUT_MS): Stream {
             val socket = LocalSocket()
             try {
                 socket.connect(LocalSocketAddress(path, LocalSocketAddress.Namespace.FILESYSTEM))
+                if (handshakeTimeoutMs > 0) {
+                    socket.soTimeout = handshakeTimeoutMs
+                }
             } catch (e: IOException) {
-                socket.close()
+                runCatching { socket.close() }
                 throw e
             }
             val s = Stream(socket)
@@ -107,7 +148,8 @@ class Stream private constructor(private val socket: LocalSocket) : Closeable {
                     hello = Hello.newBuilder().setName("mako-android").setVersion(BuildConfig.VERSION_NAME).build()
                 })
                 s.recv() // its welcome
-            } catch (e: IOException) {
+                s.setTimeout(0)
+            } catch (e: Throwable) {
                 s.close()
                 throw e
             }

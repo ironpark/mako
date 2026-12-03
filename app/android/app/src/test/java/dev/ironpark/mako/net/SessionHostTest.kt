@@ -172,4 +172,29 @@ class SessionHostTest {
             ),
         )
     }
+
+    @Test
+    fun idempotentAttemptReusesSeqAcrossTransientErrorsAndResetsOnSuccessOrNotTaken() {
+        var counter = 100L
+        val attempt = IdempotentAttempt { ++counter }
+
+        val first = attempt.seqFor("deploy now")
+        assertEquals(101L, first)
+
+        // Transient IO/timeout failure keeps the same client_seq for retry.
+        attempt.onError(java.io.IOException("connection reset"))
+        assertEquals(101L, attempt.seqFor("deploy now"))
+
+        // Editing the prompt allocates a fresh client_seq.
+        val edited = attempt.seqFor("deploy now --dry-run")
+        assertEquals(102L, edited)
+
+        // Explicit server refusal (CodeNotTaken) releases the pending attempt.
+        attempt.onError(MakoException("session busy", MakoException.NOT_TAKEN))
+        assertEquals(103L, attempt.seqFor("deploy now --dry-run"))
+
+        // After success, sending identical text later allocates a fresh client_seq.
+        attempt.onSuccess()
+        assertEquals(104L, attempt.seqFor("deploy now --dry-run"))
+    }
 }

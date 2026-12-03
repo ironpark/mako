@@ -19,12 +19,10 @@ func (d *Daemon) discover(ctx context.Context) {
 		<-ctx.Done()
 		return
 	}
+	defer d.stopAllStaticPeers()
 	cfg := d.config()
 	for _, addr := range cfg.Peers {
-		if p2p.IsLegacyMultiaddr(addr) {
-			continue
-		}
-		go d.keepStatic(ctx, addr)
+		d.startStaticPeer(addr)
 	}
 
 	var backends []discovery.Backend
@@ -215,6 +213,121 @@ func (d *Daemon) relinkPeers(due map[string]bool) {
 	d.mu.Unlock()
 }
 
+// AddPeer registers a static peer address on the running daemon and begins
+// maintaining its link without restarting the IVNP host or dropping streams.
+func (d *Daemon) AddPeer(addr string) {
+	addr = strings.TrimSpace(addr)
+	if d == nil || addr == "" || p2p.IsLegacyMultiaddr(addr) {
+		return
+	}
+	d.updateConfig(func(c *config.Config) {
+		updated, _, _ := upsertPeerSpec(c.Peers, addr)
+		c.Peers = updated
+	})
+	d.startStaticPeer(addr)
+	d.wakeStatic()
+	d.changes.fire(true, false)
+}
+
+// RemovePeer stops maintaining a static peer address on the running daemon
+// without restarting the IVNP host or dropping other streams.
+func (d *Daemon) RemovePeer(addr string) {
+	addr = strings.TrimSpace(addr)
+	if d == nil || addr == "" {
+		return
+	}
+	d.updateConfig(func(c *config.Config) {
+		filtered := c.Peers[:0]
+		for _, p := range c.Peers {
+			if strings.TrimSpace(p) != addr {
+				filtered = append(filtered, p)
+			}
+		}
+		c.Peers = filtered
+	})
+	d.stopStaticPeer(addr)
+	d.changes.fire(true, false)
+}
+
+// Rename updates this node's display name on the running daemon and broadcasts
+// the update to peers without restarting the IVNP host.
+func (d *Daemon) Rename(name string) {
+	name = strings.TrimSpace(name)
+	if d == nil {
+		return
+	}
+	d.updateConfig(func(c *config.Config) {
+		c.Name = name
+	})
+	if h := d.p2pPtr.Load(); h != nil {
+		h.SetName(name)
+	}
+	d.changes.fire(true, false)
+	d.pokeStatus()
+}
+
+func (d *Daemon) wakeStatic() {
+	d.mu.Lock()
+	if d.staticWake != nil {
+		close(d.staticWake)
+		d.staticWake = make(chan struct{})
+	}
+	d.mu.Unlock()
+}
+
+func (d *Daemon) startStaticPeer(addr string) {
+	addr = strings.TrimSpace(addr)
+	if addr == "" || p2p.IsLegacyMultiaddr(addr) || d.p2pPtr.Load() == nil || d.ctx == nil || d.ctx.Err() != nil {
+		return
+	}
+	d.mu.Lock()
+	if _, exists := d.staticPeers[addr]; exists {
+		d.mu.Unlock()
+		return
+	}
+	peerCtx, cancel := context.WithCancel(d.ctx)
+	d.staticPeers[addr] = cancel
+	d.mu.Unlock()
+	d.staticWG.Go(func() {
+		defer func() {
+			cancel()
+			d.mu.Lock()
+			if cur, ok := d.staticPeers[addr]; ok && cur != nil {
+				delete(d.staticPeers, addr)
+			}
+			d.mu.Unlock()
+		}()
+		d.keepStatic(peerCtx, addr)
+	})
+}
+
+func (d *Daemon) stopStaticPeer(addr string) {
+	addr = strings.TrimSpace(addr)
+	d.mu.Lock()
+	cancel := d.staticPeers[addr]
+	delete(d.staticPeers, addr)
+	d.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (d *Daemon) stopAllStaticPeers() {
+	d.mu.Lock()
+	cancels := make([]context.CancelFunc, 0, len(d.staticPeers))
+	for addr, cancel := range d.staticPeers {
+		if cancel != nil {
+			cancels = append(cancels, cancel)
+		}
+		delete(d.staticPeers, addr)
+	}
+	d.mu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
+	d.staticWG.Wait()
+}
+
 func (d *Daemon) keepStatic(ctx context.Context, addr string) {
 	if d.p2p == nil || p2p.IsLegacyMultiaddr(addr) {
 		return
@@ -223,14 +336,38 @@ func (d *Daemon) keepStatic(ctx context.Context, addr string) {
 	for {
 		wake := d.staticWakeCh()
 		current := d.currentStaticPeer(addr, id)
+		wokeDuringLink := false
 		if id == "" || !d.p2p.Connected(id) {
-			got, err := d.linkStatic(ctx, current)
+			attemptCtx, attemptCancel := context.WithCancel(ctx)
+			attemptDone := make(chan struct{})
+			go func() {
+				select {
+				case <-wake:
+					attemptCancel()
+				case <-attemptDone:
+				case <-ctx.Done():
+				}
+			}()
+			got, err := d.linkStatic(attemptCtx, current)
+			close(attemptDone)
+			attemptCancel()
+			select {
+			case <-wake:
+				wokeDuringLink = true
+			default:
+			}
 			if err != nil && ctx.Err() == nil {
 				d.log.Debug("static peer unreachable", "peer", current, "err", err)
 			}
 			if got != "" {
 				id = got
 			}
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if wokeDuringLink {
+			continue
 		}
 		timer := time.NewTimer(relinkAfter)
 		select {

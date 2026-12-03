@@ -32,8 +32,9 @@ import (
 )
 
 const (
-	peerTTL       = 2 * time.Minute
-	forwardWithin = 2 * time.Minute
+	peerTTL         = 2 * time.Minute
+	forwardWithin   = 2 * time.Minute
+	relayOpenWithin = 30 * time.Second
 )
 
 // routed is a protocol request addressed to a target node.
@@ -68,6 +69,8 @@ type Daemon struct {
 	mu                sync.Mutex
 	linking           map[string]*linkTry
 	fetching          map[string]bool
+	staticPeers       map[string]context.CancelFunc
+	staticWG          sync.WaitGroup
 	ctx               context.Context
 	ready             chan struct{}
 	statusPoke        chan struct{}
@@ -90,6 +93,7 @@ func New(cfg *config.Config, log *slog.Logger) *Daemon {
 		log:               log,
 		peers:             newPeerTable(),
 		linking:           map[string]*linkTry{},
+		staticPeers:       map[string]context.CancelFunc{},
 		ctx:               context.Background(),
 		ready:             make(chan struct{}),
 		statusPoke:        make(chan struct{}, 1),
@@ -256,6 +260,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 }
 
 func (d *Daemon) serve(ctx context.Context) {
+	var streamWG sync.WaitGroup
+	defer streamWG.Wait()
 	for {
 		conn, err := d.ln.Accept()
 		if err != nil {
@@ -265,13 +271,14 @@ func (d *Daemon) serve(ctx context.Context) {
 			d.log.Warn("accept failed", "err", err)
 			continue
 		}
-		go func() {
+		streamWG.Go(func() {
 			stream := transport.NewStream(conn)
+			transport.CloseWith(stream, ctx)
 			defer stream.Close()
 			if err := d.serveStream(ctx, stream, false); err != nil && !isClosed(err) {
 				d.log.Debug("stream ended", "err", err)
 			}
-		}()
+		})
 	}
 }
 
@@ -492,33 +499,58 @@ func (d *Daemon) forwardUnary(ctx context.Context, stream *transport.Stream, env
 }
 
 // relayToPeer splices a streaming request between the local front-end and the
-// target peer node, unpacking zstd-streamed frames when the front-end is on an
-// unpacked local socket.
+// target peer node, unpacking zstd-compressed and zstd-streamed frames when
+// the front-end is on an unpacked local socket.
 func (d *Daemon) relayToPeer(ctx context.Context, typ protocol.Type, req routed, client *transport.Stream) error {
 	node, err := d.node(req.GetNodeId())
 	if err != nil {
 		return err
 	}
-	peer, err := d.peerStream(ctx, node)
+	openCtx, openCancel := context.WithTimeout(ctx, relayOpenWithin)
+	peer, err := d.peerStream(openCtx, node)
 	if err != nil {
+		openCancel()
 		return err
 	}
-	if err := peer.Send(typ, "", req); err != nil {
-		peer.Close()
+	stopOpen := context.AfterFunc(openCtx, func() { _ = peer.Close() })
+	handshakeErr := func() error {
+		if err := peer.Send(typ, "", req); err != nil {
+			return err
+		}
+		_, err := peer.Welcomed()
 		return err
+	}()
+	stopped := stopOpen()
+	openCancel()
+	if !stopped {
+		peer.Close()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return context.DeadlineExceeded
 	}
-	if _, err := peer.Welcomed(); err != nil {
+	if handshakeErr != nil {
 		peer.Close()
-		return err
+		return handshakeErr
 	}
 	splice := transport.Splice
-	if (typ == protocol.TypeAttach || typ == protocol.TypeWatchBlock) && !client.Packs() {
+	if isFramedRelay(typ) && !client.Packs() {
 		splice = transport.SpliceUnpacking
 	}
 	if err := splice(ctx, client, peer); err != nil && !isClosed(err) {
 		d.log.Debug("relay ended", "node", node.GetName(), "type", typ, "err", err)
 	}
 	return nil
+}
+
+func isFramedRelay(typ protocol.Type) bool {
+	switch typ {
+	case protocol.TypeAttach, protocol.TypeWatchBlock, protocol.TypeWatchChat,
+		protocol.TypeSubscribeSession, protocol.TypeWatchFiles:
+		return true
+	default:
+		return false
+	}
 }
 
 func isClosed(err error) bool {

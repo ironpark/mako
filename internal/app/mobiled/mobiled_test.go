@@ -2,6 +2,7 @@ package mobiled_test
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"log/slog"
@@ -12,11 +13,14 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/ironpark/mako/internal/app/daemon"
 	"github.com/ironpark/mako/internal/app/mobiled"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
 )
 
 func startFullDaemon(t *testing.T, name string) (*daemon.Daemon, *config.Config, string) {
@@ -271,5 +275,74 @@ func TestMobiledPeersAndRelaysToFullDaemon(t *testing.T) {
 	// 9. Relaying WatchChat for a nonexistent remote session surfaces remote error cleanly.
 	if err := mobClient.WatchChat(ctx, &protocol.WatchChat{NodeId: deskCfg.NodeID, SessionId: "no-such-session"}, func(*protocol.ChatLive) {}); err == nil || !strings.Contains(err.Error(), "no-such-session") {
 		t.Fatalf("expected remote unknown session error from WatchChat relay, got: %v", err)
+	}
+
+	// 10. Relayed SubscribeSession unpacks zstd-packed frames (>1 KiB compressible)
+	// before delivering them to an unpacked local front-end socket (such as Android).
+	opened, err := mobClient.Open(ctx, &protocol.OpenSession{
+		NodeId:  deskCfg.NodeID,
+		Project: workDir,
+		Agent:   "shell",
+	})
+	if err != nil {
+		t.Fatalf("relayed StartSession: %v", err)
+	}
+	largeDraft := strings.Repeat("compressible draft text for mobile relay unpacking test. ", 64)
+	if _, err := mobClient.SessionAction(ctx, &protocol.SessionAction{
+		NodeId:    deskCfg.NodeID,
+		SessionId: opened.GetId(),
+		ClientId:  "phone-test",
+		ClientSeq: 1,
+		Action:    &protocol.SessionAction_SetDraft{SetDraft: &protocol.HostSetDraft{Text: largeDraft}},
+	}); err != nil {
+		t.Fatalf("relayed SessionAction(SetDraft): %v", err)
+	}
+
+	rawConn, err := net.DialTimeout("unix", mob.Socket(), 5*time.Second)
+	if err != nil {
+		t.Fatalf("dial mobiled unix socket: %v", err)
+	}
+	defer rawConn.Close()
+	_ = rawConn.SetDeadline(time.Now().Add(10 * time.Second))
+	localStream := transport.NewStream(rawConn)
+	if _, err := transport.Greet(localStream, &protocol.Hello{Name: "android-sim", Version: config.Version}); err != nil {
+		t.Fatalf("greet mobiled: %v", err)
+	}
+	if err := localStream.Send(protocol.TypeSubscribeSession, "sub1", &protocol.SubscribeSession{
+		NodeId:    deskCfg.NodeID,
+		SessionId: opened.GetId(),
+		ClientId:  "android-sim",
+	}); err != nil {
+		t.Fatalf("send SubscribeSession: %v", err)
+	}
+	// Read raw length header directly like Android Stream.kt (no packedBit tolerance).
+	var hdr [4]byte
+	if _, err := io.ReadFull(rawConn, hdr[:]); err != nil {
+		t.Fatalf("read HostSubscribed header: %v", err)
+	}
+	rawLen := binary.BigEndian.Uint32(hdr[:])
+	if rawLen&(1<<31) != 0 || rawLen&(1<<30) != 0 {
+		t.Fatalf("expected unpacked plain frame on local socket, got header 0x%08x", rawLen)
+	}
+	payload := make([]byte, rawLen)
+	if _, err := io.ReadFull(rawConn, payload); err != nil {
+		t.Fatalf("read HostSubscribed payload: %v", err)
+	}
+	var env protocol.Envelope
+	if err := proto.Unmarshal(payload, &env); err != nil {
+		t.Fatalf("unmarshal plain HostSubscribed envelope: %v", err)
+	}
+	sub := env.GetHostSubscribed()
+	if sub == nil || sub.GetState().GetDraft().GetText() != largeDraft {
+		t.Fatalf("unexpected HostSubscribed draft len=%d, want %d", len(sub.GetState().GetDraft().GetText()), len(largeDraft))
+	}
+
+	// 11. Live Rename updates Self().Name without dropping the peer link.
+	mob.Rename("phone-live")
+	if got := mob.Self().GetName(); got != "phone-live" {
+		t.Fatalf("Self().Name after live Rename = %q, want %q", got, "phone-live")
+	}
+	if _, err := mobClient.ReadFile(ctx, &protocol.ReadFile{NodeId: deskCfg.NodeID, Path: helloPath}); err != nil {
+		t.Fatalf("relayed ReadFile after live Rename failed: %v", err)
 	}
 }

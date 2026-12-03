@@ -164,9 +164,16 @@ internal fun SessionScreen(
     val resources = LocalResources.current
     val lifecycle = LocalLifecycleOwner.current
     val term = remember(node, id) {
-        TermSession(mesh.daemon, id, node, scope, onCopy = { text ->
-            context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("mako", text))
-        })
+        TermSession(
+            daemon = mesh.daemon,
+            sessionId = id,
+            nodeId = node,
+            scope = scope,
+            onCopy = { text ->
+                context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("mako", text))
+            },
+            awaitReconnect = { waitMs -> mesh.awaitReconnectOrDelay(node, waitMs) },
+        )
     }
     val chat = session == null || session.caps and CAP_CHAT != 0
     // An agent whose conversation is not read shows its terminal alone.
@@ -221,7 +228,9 @@ internal fun SessionScreen(
     val clientId = remember(mesh) { mesh.clientId() }
     val clientName = remember(mesh) { mesh.clientName() }
     var hostState by remember(node, id) { mutableStateOf<HostState?>(null) }
-    var hostClientSeq by remember(node, id) { mutableLongStateOf(0L) }
+    val sendAttempt = remember(node, id) { dev.ironpark.mako.net.IdempotentAttempt(mesh::nextClientSeq) }
+    val queueAttempt = remember(node, id) { dev.ironpark.mako.net.IdempotentAttempt(mesh::nextClientSeq) }
+    var sendingPrompt by remember(node, id) { mutableStateOf(false) }
     var lastAdoptedHostDraft by remember(node, id) { mutableStateOf<String?>(null) }
     LaunchedEffect(lifecycle, node, id, session?.state, canSessionHost) {
         if (!canSessionHost || session?.state != "running") {
@@ -265,21 +274,22 @@ internal fun SessionScreen(
                 } catch (_: Exception) {
                     // Reconnect silently; WatchChat/Send remain functional fallback.
                 }
-                delay(backoffMs)
+                mesh.awaitReconnectOrDelay(node, backoffMs)
                 backoffMs = (backoffMs * 2L).coerceAtMost(10_000L)
             }
         }
     }
-    LaunchedEffect(draft, canSessionHost, session?.state) {
-        if (!canSessionHost || session?.state != "running") return@LaunchedEffect
+    LaunchedEffect(draft, canSessionHost, session?.state, sendingPrompt) {
+        if (!canSessionHost || session?.state != "running" || sendingPrompt) return@LaunchedEffect
         if (lastAdoptedHostDraft == draft) {
             lastAdoptedHostDraft = null
             return@LaunchedEffect
         }
         if (hostState?.hasDraft() == true && hostState?.draft?.text == draft) return@LaunchedEffect
         delay(350L)
+        if (sendingPrompt) return@LaunchedEffect
         runCatching {
-            val seq = ++hostClientSeq
+            val seq = mesh.nextClientSeq()
             mesh.daemon.sessionAction(
                 SessionAction.newBuilder()
                     .setNodeId(node)
@@ -728,9 +738,10 @@ internal fun SessionScreen(
                             val now = System.currentTimeMillis()
                             val msgId = ++pendingSeq
                             pendingMessages = notePending(pendingMessages, latestMessages, text, nowMs = now, id = msgId)
+                            sendingPrompt = true
                             try {
                                 if (canSessionHost) {
-                                    val seq = ++hostClientSeq
+                                    val seq = sendAttempt.seqFor(text)
                                     mesh.daemon.sessionAction(
                                         SessionAction.newBuilder()
                                             .setNodeId(node)
@@ -747,14 +758,18 @@ internal fun SessionScreen(
                                             )
                                             .build(),
                                     )
+                                    sendAttempt.onSuccess()
                                 } else if (canSend) {
                                     mesh.send(session, text, keys = "\r")
                                 } else {
                                     term.submit(text)
                                 }
                             } catch (e: Throwable) {
+                                if (canSessionHost) sendAttempt.onError(e)
                                 pendingMessages = pendingMessages.filterNot { it.id == msgId }
                                 throw e
+                            } finally {
+                                sendingPrompt = false
                             }
                         },
                         onInterrupt = { if (canSend) act { mesh.send(session, keys = "\u001b") } else term.send("\u001b") },
@@ -764,7 +779,7 @@ internal fun SessionScreen(
                         queuedPrompts = queued,
                         onCancelQueued = if (canSessionHost) ({ qid ->
                             act {
-                                val seq = ++hostClientSeq
+                                val seq = mesh.nextClientSeq()
                                 mesh.daemon.sessionAction(
                                     SessionAction.newBuilder()
                                         .setNodeId(node)
@@ -778,23 +793,32 @@ internal fun SessionScreen(
                         }) else null,
                         canQueue = canSessionHost,
                         onQueue = if (canSessionHost) ({ text ->
-                            val seq = ++hostClientSeq
-                            mesh.daemon.sessionAction(
-                                SessionAction.newBuilder()
-                                    .setNodeId(node)
-                                    .setSessionId(id)
-                                    .setClientId(clientId)
-                                    .setClientSeq(seq)
-                                    .setSendPrompt(
-                                        HostSendPrompt.newBuilder()
-                                            .setText(text)
-                                            .setQueue(true)
-                                            .setClearDraft(true)
-                                            .setKeys(ByteString.copyFromUtf8("\r"))
-                                            .build(),
-                                    )
-                                    .build(),
-                            )
+                            sendingPrompt = true
+                            try {
+                                val seq = queueAttempt.seqFor(text)
+                                mesh.daemon.sessionAction(
+                                    SessionAction.newBuilder()
+                                        .setNodeId(node)
+                                        .setSessionId(id)
+                                        .setClientId(clientId)
+                                        .setClientSeq(seq)
+                                        .setSendPrompt(
+                                            HostSendPrompt.newBuilder()
+                                                .setText(text)
+                                                .setQueue(true)
+                                                .setClearDraft(true)
+                                                .setKeys(ByteString.copyFromUtf8("\r"))
+                                                .build(),
+                                        )
+                                        .build(),
+                                )
+                                queueAttempt.onSuccess()
+                            } catch (e: Throwable) {
+                                queueAttempt.onError(e)
+                                throw e
+                            } finally {
+                                sendingPrompt = false
+                            }
                         }) else null,
                         canSideQuestion = canSideQuestion,
                         onSideQuestion = if (canSideQuestion) ({ q -> openSideQuestion(q) }) else null,

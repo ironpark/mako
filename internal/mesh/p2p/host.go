@@ -1924,6 +1924,18 @@ func (h *Host) Reconsider() {
 	h.shutUntrustedInbound()
 }
 
+// SetName updates this host's announced display name and re-introduces it to
+// live peers without restarting the IVNP host or dropping streams.
+func (h *Host) SetName(name string) {
+	if h == nil || h.trust == nil {
+		return
+	}
+	h.trust.mu.Lock()
+	h.trust.self.Name = name
+	h.trust.mu.Unlock()
+	h.Reconsider()
+}
+
 func (h *Host) shutUntrustedInbound() {
 	h.inboundMu.Lock()
 	peers := make(map[PeerID]struct{}, len(h.inbound)+len(h.stateConns))

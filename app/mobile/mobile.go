@@ -26,6 +26,7 @@ import (
 	"github.com/ironpark/mako/internal/app/mobiled"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // SocketBinder binds newly created OS socket file descriptors to a platform
@@ -400,6 +401,7 @@ func start() error {
 			return err
 		}
 	}
+	netChanges.reset()
 	ctx, cancel := context.WithCancel(context.Background())
 	d := mobiled.New(cfg, slog.New(slog.NewTextHandler(logOut(), nil)))
 	d.SetMobile(true)
@@ -425,7 +427,6 @@ func start() error {
 		}
 		return err
 	}
-	netChanges.reset()
 	activeMu.Lock()
 	active = &activeNode{daemon: d, ctx: ctx}
 	activeMu.Unlock()
@@ -475,40 +476,54 @@ func Peers() (string, error) {
 	return strings.Join(cfg.Peers, "\n"), nil
 }
 
+// DecompressFrame decompresses a zstd-packed Mako protocol frame payload,
+// enforcing protocol.MaxFrameSize.
+func DecompressFrame(data []byte) ([]byte, error) {
+	return protocol.Decompress(data)
+}
+
 // AddPeer has the node link to addr: an IVNP .b32.i2p address, or a local
-// host with its port (or the default port). The node starts again to take it.
+// host with its port (or the default port). Applied live when running so
+// existing peer links and streams stay up.
 func AddPeer(addr string) error {
 	addr = strings.TrimSpace(addr)
 	if addr == "" {
 		return errors.New("no address")
 	}
-	return changePeers(func(peers []string) []string {
-		if slices.Contains(peers, addr) {
-			return peers
-		}
-		return append(peers, addr)
-	})
+	return changeLive(
+		func(cfg *config.Config) {
+			if !slices.Contains(cfg.Peers, addr) {
+				cfg.Peers = append(cfg.Peers, addr)
+			}
+		},
+		func(d *mobiled.Daemon) { d.AddPeer(addr) },
+	)
 }
 
 // RemovePeer stops the node linking to addr, which AddPeer added.
 func RemovePeer(addr string) error {
-	return changePeers(func(peers []string) []string {
-		return slices.DeleteFunc(peers, func(p string) bool { return p == addr })
-	})
+	addr = strings.TrimSpace(addr)
+	return changeLive(
+		func(cfg *config.Config) {
+			cfg.Peers = slices.DeleteFunc(cfg.Peers, func(p string) bool { return strings.TrimSpace(p) == addr })
+		},
+		func(d *mobiled.Daemon) { d.RemovePeer(addr) },
+	)
 }
 
-// Rename names the node, as the mesh shows it.
+// Rename names the node, as the mesh shows it, updating live peers without
+// restarting the IVNP node.
 func Rename(nodeName string) error {
-	return change(func(cfg *config.Config) { cfg.Name = strings.TrimSpace(nodeName) })
+	trimmed := strings.TrimSpace(nodeName)
+	return changeLive(
+		func(cfg *config.Config) { cfg.Name = trimmed },
+		func(d *mobiled.Daemon) { d.Rename(trimmed) },
+	)
 }
 
-func changePeers(edit func([]string) []string) error {
-	return change(func(cfg *config.Config) { cfg.Peers = edit(cfg.Peers) })
-}
-
-// change edits the saved configuration, and starts a running node again
-// to take it.
-func change(edit func(*config.Config)) error {
+// changeLive edits the saved configuration and applies the change directly to
+// a running node without tearing down its IVNP router or active streams.
+func changeLive(edit func(*config.Config), apply func(*mobiled.Daemon)) error {
 	mu.Lock()
 	defer mu.Unlock()
 	cfg, err := config.Load()
@@ -519,11 +534,13 @@ func change(edit func(*config.Config)) error {
 	if err := config.Save(cfg); err != nil {
 		return err
 	}
-	if stop == nil {
-		return nil
+	activeMu.RLock()
+	cur := active
+	activeMu.RUnlock()
+	if cur != nil && cur.daemon != nil && apply != nil {
+		apply(cur.daemon)
 	}
-	halt()
-	return start()
+	return nil
 }
 
 // logOut is where the node logs: node.log beside its configuration, begun

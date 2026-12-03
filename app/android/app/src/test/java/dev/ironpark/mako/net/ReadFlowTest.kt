@@ -5,13 +5,14 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import java.io.Closeable
 
 class ReadFlowTest {
     private class Numbers(val count: Int) : Closeable {
         var next = 0
-        var closed = false
+        @Volatile var closed = false
         override fun close() {
             closed = true
         }
@@ -28,6 +29,25 @@ class ReadFlowTest {
             .map { if (it == 0) Thread.sleep(300); it }
             .toList()
         assertEquals((0 until src.count).toList(), got)
+        assertTrue(src.closed)
+    }
+
+    /**
+     * A non-IOException thrown by [read] must close the flow with that error
+     * and release the underlying stream rather than hanging callbackFlow.
+     */
+    @Test
+    fun runtimeFailureFromReaderClosesFlowAndStream() = runBlocking {
+        val src = Numbers(10)
+        try {
+            readFlow({ src }, read = {
+                if (it.next == 1) throw IllegalStateException("corrupt frame")
+                it.next++
+            }).toList()
+            fail("expected IllegalStateException")
+        } catch (e: IllegalStateException) {
+            assertEquals("corrupt frame", e.message)
+        }
         assertTrue(src.closed)
     }
 }

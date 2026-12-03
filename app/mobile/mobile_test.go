@@ -15,6 +15,7 @@ import (
 
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func setupMobileTestEnv(t *testing.T) string {
@@ -403,17 +404,32 @@ func TestStartSocketRestartAndStop(t *testing.T) {
 		t.Fatalf("Socket() changed on second Start: got %q, want %q", got, sock)
 	}
 
-	// Rename while running restarts the node cleanly.
+	// Rename while running updates live without restarting the node or changing the socket.
 	if err := Rename("renamed-phone"); err != nil {
 		t.Fatalf("Rename while running: %v", err)
 	}
-	if Socket() == "" {
-		t.Fatal("Socket() is empty after Rename restart")
+	if got := Socket(); got != sock {
+		t.Fatalf("Socket() changed on live Rename: got %q, want %q", got, sock)
 	}
 
 	Stop()
 	if got := Socket(); got != "" {
 		t.Fatalf("Socket() after Stop = %q, want empty", got)
+	}
+}
+
+func TestDecompressFrame(t *testing.T) {
+	plain := []byte(strings.Repeat("hello compressed mako frame! ", 64))
+	packed := protocol.Compress(plain)
+	got, err := DecompressFrame(packed)
+	if err != nil {
+		t.Fatalf("DecompressFrame: %v", err)
+	}
+	if string(got) != string(plain) {
+		t.Fatalf("DecompressFrame roundtrip mismatch: got %d bytes, want %d", len(got), len(plain))
+	}
+	if _, err := DecompressFrame([]byte("not valid zstd")); err == nil {
+		t.Fatal("expected error for invalid zstd payload")
 	}
 }
 

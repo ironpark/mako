@@ -178,12 +178,16 @@ func (d *Daemon) relinkDisconnected() {
 	if d == nil || d.ctx.Err() != nil {
 		return
 	}
+	var cancels []context.CancelFunc
 	d.mu.Lock()
 	for _, try := range d.linking {
 		try.fails = 0
 		try.next = time.Time{}
 		if try.busy {
 			try.relink = true
+			if try.cancel != nil {
+				cancels = append(cancels, try.cancel)
+			}
 		}
 	}
 	if d.staticWake != nil {
@@ -191,6 +195,9 @@ func (d *Daemon) relinkDisconnected() {
 		d.staticWake = make(chan struct{})
 	}
 	d.mu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
 	for _, node := range d.peers.list() {
 		d.link(node)
 	}
@@ -297,6 +304,7 @@ func (d *Daemon) onPeer(p p2p.Peer) {
 type linkTry struct {
 	busy   bool
 	relink bool
+	cancel context.CancelFunc
 	fails  int
 	next   time.Time
 	err    string
@@ -330,14 +338,16 @@ func (d *Daemon) link(node *protocol.Node) {
 		d.mu.Unlock()
 		return
 	}
+	ctx, cancel := context.WithTimeout(d.ctx, linkTimeout)
 	try.busy = true
+	try.cancel = cancel
 	d.mu.Unlock()
 	go func() {
-		ctx, cancel := context.WithTimeout(d.ctx, linkTimeout)
 		defer cancel()
 		err := h.Ensure(ctx, id, node.GetMultiaddrs())
 		d.mu.Lock()
 		try.busy = false
+		try.cancel = nil
 		retryNow := false
 		if err == nil {
 			if d.linking[id] == try {

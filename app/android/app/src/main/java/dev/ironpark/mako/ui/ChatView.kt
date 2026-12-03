@@ -259,6 +259,7 @@ fun ChatView(
         }
         lifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             var backoffMs = 1_000L
+            var hadDisconnect = false
             try {
                 while (isActive) {
                     var waitingLoggedReads = 0
@@ -266,8 +267,17 @@ fun ChatView(
                     try {
                         coroutineScope {
                             mesh.daemon.watchChat(session.nodeId, session.id, agent).collect { live ->
+                                val reconnected = !watchConnected && hadDisconnect
                                 watchConnected = true
                                 backoffMs = 1_000L
+                                if (reconnected) {
+                                    hadDisconnect = false
+                                    // Catch up on any messages logged while disconnected instead of
+                                    // waiting up to 15s for the safety poll.
+                                    if (!live.logged) {
+                                        launch { read() }
+                                    }
+                                }
                                 if (live.logged) {
                                     waitingLoggedReads++
                                     heldLiveBlocks = live.blocksList
@@ -296,7 +306,8 @@ fun ChatView(
                         watchConnected = false
                         liveBlocks = emptyList()
                     }
-                    delay(backoffMs)
+                    hadDisconnect = true
+                    mesh.awaitReconnectOrDelay(session.nodeId, backoffMs)
                     backoffMs = (backoffMs * 2L).coerceAtMost(10_000L)
                 }
             } finally {

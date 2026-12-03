@@ -55,9 +55,13 @@ import dev.ironpark.mako.v2.WatchBlock
 import dev.ironpark.mako.v2.WatchChat
 import dev.ironpark.mako.v2.Workspace
 import dev.ironpark.mako.v2.WorkspaceState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.channels.trySendBlocking
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
@@ -65,6 +69,8 @@ import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Daemon is the app's link to its node, which relays to the rest of the
@@ -76,11 +82,53 @@ class Daemon(private val socket: () -> String?) {
     /** Opens a greeted stream to the node. */
     fun open(): Stream = Stream.open(socket() ?: throw MakoException("This device's node is not running"))
 
-    /** Sends req on a stream of its own, and returns the reply. */
-    suspend fun call(req: Envelope): Envelope = withContext(Dispatchers.IO) {
-        open().use { s ->
-            s.send(req)
-            s.recv()
+    /**
+     * Sends [req] on a stream of its own, and returns the reply.
+     *
+     * Bounds the call with [withinMs] (propagated to `mobiled` via `Envelope.within_ms`
+     * and enforced locally via socket timeout) and immediately closes the underlying
+     * socket if the calling coroutine is cancelled so IO threads do not hang.
+     */
+    suspend fun call(req: Envelope, withinMs: Int = DEFAULT_CALL_TIMEOUT_MS): Envelope = withContext(Dispatchers.IO) {
+        val wireReq = if (req.withinMs == 0 && withinMs > 0) {
+            req.toBuilder().setWithinMs(withinMs).build()
+        } else {
+            req
+        }
+        val streamRef = AtomicReference<Stream?>(null)
+        val cancelled = AtomicBoolean(false)
+        val job = currentCoroutineContext()[Job]
+        val handle = job?.invokeOnCompletion { cause ->
+            if (cause != null) {
+                cancelled.set(true)
+                streamRef.getAndSet(null)?.close()
+            }
+        }
+        try {
+            currentCoroutineContext().ensureActive()
+            val s = open()
+            streamRef.set(s)
+            if (cancelled.get()) {
+                streamRef.getAndSet(null)?.close()
+                throw CancellationException("call cancelled")
+            }
+            if (withinMs > 0) {
+                // Leave a small grace window past withinMs so mobiled's own timeout
+                // error frame arrives before the local socket times out.
+                s.setTimeout(withinMs + CALL_SOCKET_GRACE_MS)
+            }
+            try {
+                s.send(wireReq)
+                s.recv()
+            } finally {
+                streamRef.getAndSet(null)?.close()
+                s.close()
+            }
+        } catch (e: IOException) {
+            if (cancelled.get()) throw CancellationException("call cancelled", e)
+            throw e
+        } finally {
+            handle?.dispose()
         }
     }
 
@@ -123,8 +171,8 @@ class Daemon(private val socket: () -> String?) {
             seeSession = SeeSession.newBuilder().setNodeId(node).setSessionId(id).setSeq(seq).build()
         }).sessionInfo
 
-    suspend fun answer(req: AnswerApproval) {
-        call(envelope { answerApproval = req })
+    suspend fun answer(req: AnswerApproval, withinMs: Int = DEFAULT_CALL_TIMEOUT_MS) {
+        call(envelope { answerApproval = req }, withinMs = withinMs)
     }
 
     /**
@@ -366,6 +414,12 @@ class Daemon(private val socket: () -> String?) {
     companion object {
         /** How much of a file one staged piece carries, well inside a frame. */
         const val STAGE_CHUNK = 4 shl 20
+
+        /** Default RPC deadline propagated to mobiled (`within_ms`). */
+        const val DEFAULT_CALL_TIMEOUT_MS = 30_000
+
+        /** Extra socket timeout margin above `within_ms` so remote error frames surface cleanly. */
+        private const val CALL_SOCKET_GRACE_MS = 5_000
     }
 }
 
@@ -460,20 +514,48 @@ internal fun <S : Closeable> watchChatFlow(
  * lost gone the block followed for ever.
  */
 internal fun <S : Closeable, T> readFlow(open: () -> S, read: (S) -> T, last: (T) -> Boolean = { false }): Flow<T> = callbackFlow {
-    val s = open()
+    val streamRef = AtomicReference<S?>(null)
+    val cancelled = AtomicBoolean(false)
+    val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
+        if (cause != null) {
+            cancelled.set(true)
+            streamRef.getAndSet(null)?.close()
+        }
+    }
+    val s = try {
+        val opened = open()
+        streamRef.set(opened)
+        if (cancelled.get()) {
+            streamRef.getAndSet(null)?.close()
+            opened.close()
+            throw CancellationException("stream cancelled during open")
+        }
+        opened
+    } catch (e: Throwable) {
+        cancelHandle?.dispose()
+        throw e
+    }
     val reader = Thread {
         try {
-            while (true) {
+            while (!cancelled.get()) {
                 val v = read(s)
                 // Fails only once the flow is cancelled, and nothing waits for more.
                 if (trySendBlocking(v).isFailure || last(v)) break
             }
             close()
-        } catch (e: IOException) {
+        } catch (e: Throwable) {
             close(e)
+        } finally {
+            streamRef.getAndSet(null)?.close()
+            runCatching { s.close() }
         }
     }
     reader.isDaemon = true
     reader.start()
-    awaitClose { s.close() }
+    awaitClose {
+        cancelled.set(true)
+        cancelHandle?.dispose()
+        streamRef.getAndSet(null)?.close()
+        runCatching { s.close() }
+    }
 }.flowOn(Dispatchers.IO)

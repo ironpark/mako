@@ -115,16 +115,30 @@ func (d *Daemon) relayToPeer(ctx context.Context, typ protocol.Type, req routed,
 		return nil
 	}
 	splice := transport.Splice
-	if (typ == protocol.TypeAttach || typ == protocol.TypeWatchBlock) && !client.Packs() {
-		// The socket carries frames plain. An attached session's and a
-		// block's streams are frames; a tunnel's and a device's bytes are
-		// not, and are copied as they come.
+	if isFramedRelay(typ) && !client.Packs() {
+		// The socket carries frames plain. Framed streams (attach, block,
+		// chat, session host, file watches) may carry zstd-packed or streamed
+		// frames from peers; a tunnel's and a device's bytes are raw and are
+		// copied as they come.
 		splice = transport.SpliceUnpacking
 	}
 	if err := splice(ctx, client, peer); err != nil && !isClosed(err) {
 		d.log.Debug("relay ended", "node", node.GetName(), "type", typ, "err", err)
 	}
 	return nil
+}
+
+// isFramedRelay reports whether a relayed stream of type typ carries Mako
+// protocol envelopes (which peers may compress with packedBit or streamedBit)
+// rather than raw application bytes (tunnels, device relays).
+func isFramedRelay(typ protocol.Type) bool {
+	switch typ {
+	case protocol.TypeAttach, protocol.TypeWatchBlock, protocol.TypeWatchChat,
+		protocol.TypeSubscribeSession, protocol.TypeWatchFiles:
+		return true
+	default:
+		return false
+	}
 }
 
 // relayTunneledWatchFiles relays a WatchFiles stream to a tunneled remote

@@ -41,17 +41,23 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Mesh is what the app knows of the mesh, through the node it runs: the
@@ -106,6 +112,33 @@ class Mesh(
     private val _peers = MutableStateFlow<List<String>>(emptyList())
     /** The addresses this device always links to. */
     val peers: StateFlow<List<String>> = _peers.asStateFlow()
+
+    private val _nodeRecovered = MutableSharedFlow<String>(extraBufferCapacity = 32)
+    /**
+     * Emits a node ID whenever that peer transitions from unreachable/linking to
+     * reachable, or `"*"` when the local daemon watch reconnects, so streaming
+     * subscribers can wake immediately from reconnect backoff.
+     */
+    val nodeRecovered: SharedFlow<String> = _nodeRecovered.asSharedFlow()
+
+    /**
+     * Monotonic client_seq generator for idempotent SessionActions, seeded from
+     * wall time so re-entering a session or restarting the app never collides
+     * with recently remembered server sequence numbers.
+     */
+    private val clientSeqGen = AtomicLong(System.currentTimeMillis() * 1_000L)
+    fun nextClientSeq(): Long = clientSeqGen.incrementAndGet()
+
+    /**
+     * Sleeps up to [delayMs], returning early if [nodeId] (or the local node watch)
+     * recovers connectivity in the meantime.
+     */
+    suspend fun awaitReconnectOrDelay(nodeId: String, delayMs: Long) {
+        if (delayMs <= 0L) return
+        withTimeoutOrNull(delayMs) {
+            nodeRecovered.first { it == "*" || it == nodeId }
+        }
+    }
 
     val daemon = Daemon { Mobile.socket().ifEmpty { null } }
 
@@ -172,6 +205,7 @@ class Mesh(
         scope.launch(Dispatchers.IO) {
             lifecycleMutex.withLock {
                 if (!wantRunning) {
+                    tunnels.closeAll()
                     Mobile.stop()
                 }
             }
@@ -184,6 +218,8 @@ class Mesh(
      * once.
      */
     private suspend fun follow() {
+        var backoffMs = 250L
+        var hadDisconnect = false
         while (true) {
             refreshAll()
             try {
@@ -203,6 +239,11 @@ class Mesh(
                     }
                     try {
                         daemon.watch().collect { c ->
+                            backoffMs = 250L
+                            if (hadDisconnect) {
+                                hadDisconnect = false
+                                _nodeRecovered.tryEmit("*")
+                            }
                             changed.updateAndGet {
                                 it or (if (c.nodes) NODES else 0) or (if (c.sessions) SESSIONS else 0) or
                                     (if (c.access) ACCESS else 0) or (if (c.workspace) WORKSPACE else 0)
@@ -218,7 +259,9 @@ class Mesh(
             } catch (e: Exception) {
                 Log.d(TAG, "watch ended: ${e.message}")
             }
-            delay(1000)
+            hadDisconnect = true
+            delay(backoffMs)
+            backoffMs = (backoffMs * 2L).coerceAtMost(5_000L)
         }
     }
 
@@ -231,10 +274,20 @@ class Mesh(
 
     suspend fun refreshNodes() {
         quietly {
+            val prevById = _nodes.value.associateBy { it.id }
             val all = daemon.nodes()
             val me = all.firstOrNull { it.source == "self" }
+            val others = all.filter { it.source != "self" }.sortedBy { it.name.lowercase() }
             _self.value = me
-            _nodes.value = all.filter { it.source != "self" }.sortedBy { it.name.lowercase() }
+            _nodes.value = others
+            for (n in others) {
+                val nowUp = n.link != LINK_DOWN && n.link != LINK_LINKING && (n.trustsUs || n.hops > 0)
+                val prev = prevById[n.id]
+                val wasUp = prev != null && prev.link != LINK_DOWN && prev.link != LINK_LINKING && (prev.trustsUs || prev.hops > 0)
+                if (nowUp && !wasUp) {
+                    _nodeRecovered.tryEmit(n.id)
+                }
+            }
         }
     }
 
@@ -392,6 +445,7 @@ class Mesh(
     suspend fun answer(
         node: String, session: String, approval: String, decision: String,
         answers: List<QuestionAnswer> = emptyList(), option: String = "", message: String = "",
+        withinMs: Int = Daemon.DEFAULT_CALL_TIMEOUT_MS,
     ) {
         daemon.answer(
             AnswerApproval.newBuilder()
@@ -402,7 +456,8 @@ class Mesh(
                 .addAllAnswers(answers)
                 .setOption(option)
                 .setMessage(message)
-                .build()
+                .build(),
+            withinMs = withinMs,
         )
         refreshSessions()
     }

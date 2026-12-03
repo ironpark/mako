@@ -74,3 +74,34 @@ fun applyHostSubscribed(current: HostState?, frame: HostSubscribed): HostState? 
     }
     return st
 }
+
+/**
+ * Tracks a single in-flight/retrying idempotent SessionAction payload so
+ * transient network or timeout failures reuse the exact same `(client_id, client_seq)`
+ * on retry, while explicit server refusals ([MakoException.NOT_TAKEN]) or edited
+ * text allocate a fresh sequence number.
+ */
+internal class IdempotentAttempt(private val nextSeq: () -> Long) {
+    private var lastText: String? = null
+    private var lastSeq: Long = 0L
+
+    fun seqFor(text: String): Long {
+        if (lastText == text && lastSeq != 0L) return lastSeq
+        val seq = nextSeq()
+        lastText = text
+        lastSeq = seq
+        return seq
+    }
+
+    fun onSuccess() {
+        lastText = null
+        lastSeq = 0L
+    }
+
+    fun onError(e: Throwable) {
+        if (e is MakoException && e.code == MakoException.NOT_TAKEN) {
+            lastText = null
+            lastSeq = 0L
+        }
+    }
+}

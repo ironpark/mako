@@ -42,6 +42,8 @@ class TermSession(
     private val scope: CoroutineScope,
     /** Puts on the phone's clipboard what the session's program copied, with OSC 52 or its node's clipboard tools. */
     private val onCopy: (String) -> Unit = {},
+    /** Sleeps up to delayMs between reconnect attempts, waking early if the peer reconnects. */
+    private val awaitReconnect: suspend (Long) -> Unit = { delay(it) },
 ) : TerminalOutput() {
     sealed interface Status {
         data object Connecting : Status
@@ -64,48 +66,69 @@ class TermSession(
         private set
 
     private val outbox = Channel<ByteArray>(Channel.UNLIMITED)
+    private val streamLock = Any()
     @Volatile private var stream: Stream? = null
+    @Volatile private var stopped = false
     private var job: Job? = null
 
     fun start() {
-        if (job != null) return
+        synchronized(streamLock) {
+            if (job != null) return
+            stopped = false
+        }
         _status.value = Status.Connecting
         job = scope.launch(Dispatchers.IO) {
             launch { pump() }
-            while (isActive) {
+            var backoffMs = 500L
+            while (isActive && !stopped) {
                 try {
-                    attach()
+                    attach(onConnected = { backoffMs = 500L })
                     return@launch // exited
                 } catch (e: IOException) {
-                    if (!isActive) return@launch
+                    if (!isActive || stopped) return@launch
                     Log.d("mako", "attach $sessionId: ${e.message}")
                     _status.value = Status.Failed(e.message ?: e.toString())
                 }
-                delay(2000)
-                _status.value = Status.Connecting
+                awaitReconnect(backoffMs)
+                backoffMs = (backoffMs * 2L).coerceAtMost(10_000L)
+                if (isActive && !stopped) {
+                    _status.value = Status.Connecting
+                }
             }
         }
     }
 
     fun stop() {
-        job?.cancel()
-        job = null
-        stream?.close()
-        stream = null
+        val toClose: Stream?
+        synchronized(streamLock) {
+            stopped = true
+            job?.cancel()
+            job = null
+            toClose = stream
+            stream = null
+        }
+        toClose?.close()
     }
 
     /** Attaches, and reads the session's output until it ends. */
-    private fun attach() {
+    private fun attach(onConnected: () -> Unit = {}) {
         val s = daemon.open()
-        stream = s
+        synchronized(streamLock) {
+            if (stopped) {
+                s.close()
+                return
+            }
+            stream = s
+        }
         try {
             s.send(envelope {
                 attach = Attach.newBuilder().setSessionId(sessionId).setNodeId(nodeId).setReplay(true).build()
             })
-            while (true) {
+            while (!stopped) {
                 val env = s.recv()
                 when {
                     env.hasSnapshot() -> {
+                        onConnected()
                         val snap = env.snapshot
                         synchronized(lock) {
                             emulator = TerminalEmulator(
@@ -117,6 +140,7 @@ class TermSession(
                         changed()
                     }
                     env.hasOutput() -> {
+                        onConnected()
                         val data = env.output.data.toByteArray()
                         synchronized(lock) { emulator.append(data, data.size) }
                         _status.value = Status.Live
@@ -130,7 +154,9 @@ class TermSession(
             }
         } finally {
             s.close()
-            if (stream === s) stream = null
+            synchronized(streamLock) {
+                if (stream === s) stream = null
+            }
         }
     }
 
@@ -201,8 +227,13 @@ class TermSession(
 
     fun send(text: String) = send(text.toByteArray())
 
-    /** Pastes text, as the session's program asked for pastes, and presses Enter. */
+    /**
+     * Pastes text, as the session's program asked for pastes, and presses Enter.
+     * Throws when not currently attached so callers preserve the user's draft
+     * instead of silently dropping it during a reconnect.
+     */
     fun submit(text: String) {
+        if (stream == null) throw dev.ironpark.mako.net.MakoException("Terminal is reconnecting")
         paste(text)
         send("\r")
     }
@@ -229,10 +260,12 @@ class TermSession(
     fun resize(cols: Int, rows: Int) {
         val s = stream ?: return
         scope.launch(Dispatchers.IO) {
-            runCatching {
+            try {
                 s.send(envelope {
                     resize = Resize.newBuilder().setSessionId(sessionId).setCols(cols).setRows(rows).build()
                 })
+            } catch (_: IOException) {
+                s.close() // trigger reconnect on broken pipe
             }
         }
         follow(cols, rows)

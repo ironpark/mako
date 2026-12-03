@@ -31,7 +31,8 @@ class ApprovalReceiver : BroadcastReceiver() {
         val pending = goAsync()
         app.scope.launch {
             try {
-                app.mesh.answer(node, id, approval, decision)
+                // Keep strictly below Android's ~10s BroadcastReceiver goAsync() ANR window.
+                app.mesh.answer(node, id, approval, decision, withinMs = 8_000)
                 NotificationManagerCompat.from(context).cancel(id, MeshService.AGENT_NOTICE_ID)
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
