@@ -30,11 +30,6 @@ const maxToolLines = 400
 // maxToolHeight caps a fold's code, diff or output, which scrolls inside.
 const maxToolHeight = 360
 
-// toolBody is a tool call's fold without session context.
-func toolBody(m *model, msg *protocol.ChatMessage) ggui.Widget {
-	return toolBodyFor(m, "", msg)
-}
-
 // toolBodyFor is a tool call's fold rendered in the context of sessionID.
 func toolBodyFor(m *model, sessionID string, msg *protocol.ChatMessage) ggui.Widget {
 	_, _, args, result, failed := toolParts(msg)
@@ -55,17 +50,6 @@ func toolBodyFor(m *model, sessionID string, msg *protocol.ChatMessage) ggui.Wid
 		return widget.Padding(muted(widget.Text(T("No output")).Size(12)), 4, 6, 6, 6)
 	}
 	return widget.Padding(widget.Column(rows...).Gap(6).Stretch(), 4, 6, 6, 18)
-}
-
-// toolInput is what a call asked for, as its kind reads.
-func toolInput(m *model, kind string, args string, in map[string]any) []ggui.Widget {
-	return toolInputFor(m, "", kind, args, in)
-}
-
-// toolInputFor renders structured inputs for a tool call, supporting both
-// canonical protocol kinds and agy swarm/task coordination tools.
-func toolInputFor(m *model, tool, kind, args string, in map[string]any) []ggui.Widget {
-	return toolInputForHost(m, pageHost{m: m}, tool, kind, args, in)
 }
 
 // toolInputForHost renders structured inputs for a tool call using host for
