@@ -183,3 +183,44 @@ func TestStartGateSuppressesUnchangedAndRecoversOnChange(t *testing.T) {
 		t.Fatal("transient failure should recover after backoff")
 	}
 }
+
+// Property under attack: Windows console-suppression bitmask calculation adds
+// CREATE_NO_WINDOW (0x08000000) to any flag set lacking DETACHED_PROCESS
+// (0x00000008) and CREATE_NEW_CONSOLE (0x00000010), preserves all other bits,
+// is idempotent, and never combines mutually exclusive Win32 console flags.
+// Scope and seam: noWindowCreationFlags bitmask rule used by HideConsole.
+// Independent oracle: Win32 CreateProcess dwCreationFlags specification.
+// Distinct fault: omitting CREATE_NO_WINDOW or combining mutually exclusive
+// console flags (which causes Win32 CreateProcess to fail).
+func TestNoWindowCreationFlags(t *testing.T) {
+	const (
+		detachedProcess  = 0x00000008
+		createNewConsole = 0x00000010
+		createNewGroup   = 0x00000200
+		createNoWindow   = 0x08000000
+	)
+	for _, tc := range []struct {
+		name string
+		in   uint32
+		want uint32
+	}{
+		{"zero", 0, createNoWindow},
+		{"process group", createNewGroup, createNewGroup | createNoWindow},
+		{"already no window", createNoWindow, createNoWindow},
+		{"detached unchanged", detachedProcess | createNewGroup, detachedProcess | createNewGroup},
+		{"new console unchanged", createNewConsole, createNewConsole},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := noWindowCreationFlags(tc.in)
+			if got != tc.want {
+				t.Fatalf("noWindowCreationFlags(0x%x) = 0x%x, want 0x%x", tc.in, got, tc.want)
+			}
+			// Idempotence.
+			if again := noWindowCreationFlags(got); again != got {
+				t.Fatalf("not idempotent: second call = 0x%x, want 0x%x", again, got)
+			}
+		})
+	}
+	// HideConsole must accept nil safely on every platform.
+	HideConsole(nil)
+}

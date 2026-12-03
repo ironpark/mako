@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/sys/secretseal"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/pkg/fsutil"
@@ -308,7 +309,7 @@ func runSecretExec(args []string, stdin io.Reader, stdout, stderr io.Writer, get
 		return 1
 	default:
 	}
-	if err := cmd.Start(); err != nil {
+	if err := safeexec.Start(cmd); err != nil {
 		fmt.Fprintln(stderr, "mako-secret exec:", err)
 		return 127
 	}

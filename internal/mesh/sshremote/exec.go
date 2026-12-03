@@ -58,7 +58,7 @@ func StreamSSH(ctx context.Context, h config.SSHHost, controlPath, script string
 	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	if err := cmd.Start(); err != nil {
+	if err := safeexec.Start(cmd); err != nil {
 		return fmt.Errorf("%s", CleanSSHError(stderr.String(), err))
 	}
 	stopEarly, consumeErr := consume(stdout)

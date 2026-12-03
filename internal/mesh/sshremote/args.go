@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/config"
 )
 
@@ -386,7 +387,7 @@ func CloseControlMaster(h config.SSHHost, controlPath string) {
 		return
 	}
 	args := []string{"-S", controlPathArg(controlPath), "-O", "exit", "--", Target(h)}
-	_ = exec.Command(SSHBinary, args...).Run()
+	_ = safeexec.Run(exec.Command(SSHBinary, args...))
 	_ = os.Remove(controlPath)
 }
 
