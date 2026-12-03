@@ -111,7 +111,9 @@ internal fun FilesScreen(files: ProjectFiles, root: String, nodeName: String, on
             else -> onBack()
         }
     }
-    BackHandler { back() }
+    val canStepBack = trail.isNotEmpty() || selected.isNotEmpty() || searching ||
+        (section == 0 && resolvedRoot.isNotEmpty() && relativeRemote(resolvedRoot, currentPath).isNotEmpty())
+    BackHandler(enabled = canStepBack) { back() }
     if (selected.isNotEmpty()) {
         key(selected, diffPath) {
             ProjectFileScreen(files, selectedRoot, selected, selectedLine, diffPath, diffFrom, deleted, onBack = { back() },

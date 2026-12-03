@@ -31,6 +31,18 @@ import dev.ironpark.mako.workspace.view
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 
+internal enum class PopTransitionKind {
+    Modal,
+    SharedToHome,
+    Drill,
+}
+
+internal fun popTransitionKind(fromRoute: String?, toRoute: String?): PopTransitionKind = when {
+    fromRoute == "scan" || fromRoute?.startsWith("new") == true -> PopTransitionKind.Modal
+    fromRoute?.startsWith("project") == true && toRoute == "home" -> PopTransitionKind.SharedToHome
+    else -> PopTransitionKind.Drill
+}
+
 private fun NavBackStackEntry.isProjectRoute(): Boolean =
     destination.route?.startsWith("project") == true
 
@@ -89,10 +101,20 @@ fun MakoNav(mesh: Mesh, target: MutableStateFlow<SessionRef?>, pairing: MutableS
     val drillExit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
         if (targetState.isModalRoute()) MakoMotion.modalBackgroundExit() else MakoMotion.drillExit()
     }
-    val drillPopEnter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
-        if (initialState.isModalRoute()) MakoMotion.modalBackgroundPopEnter() else MakoMotion.drillPopEnter()
+    val routePopEnter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
+        when (popTransitionKind(initialState.destination.route, targetState.destination.route)) {
+            PopTransitionKind.Modal -> MakoMotion.modalBackgroundPopEnter()
+            PopTransitionKind.SharedToHome -> MakoMotion.sharedEnter()
+            PopTransitionKind.Drill -> MakoMotion.drillPopEnter()
+        }
     }
-    val drillPopExit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = { MakoMotion.drillPopExit() }
+    val routePopExit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
+        when (popTransitionKind(initialState.destination.route, targetState.destination.route)) {
+            PopTransitionKind.Modal -> MakoMotion.modalPopExit()
+            PopTransitionKind.SharedToHome -> MakoMotion.sharedPopExit()
+            PopTransitionKind.Drill -> MakoMotion.drillPopExit()
+        }
+    }
 
     val modalEnter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = { MakoMotion.modalEnter() }
     val modalExit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = { MakoMotion.modalPopExit() }
@@ -104,8 +126,10 @@ fun MakoNav(mesh: Mesh, target: MutableStateFlow<SessionRef?>, pairing: MutableS
                 startDestination = "home",
                 enterTransition = drillEnter,
                 exitTransition = drillExit,
-                popEnterTransition = drillPopEnter,
-                popExitTransition = drillPopExit,
+                popEnterTransition = routePopEnter,
+                popExitTransition = routePopExit,
+                predictivePopEnterTransition = { _ -> routePopEnter() },
+                predictivePopExitTransition = { _ -> routePopExit() },
             ) {
                 screen(
                     "home",
@@ -115,13 +139,6 @@ fun MakoNav(mesh: Mesh, target: MutableStateFlow<SessionRef?>, pairing: MutableS
                             targetState.isProjectRoute() -> MakoMotion.sharedExit()
                             targetState.isModalRoute() -> MakoMotion.modalBackgroundExit()
                             else -> MakoMotion.drillExit()
-                        }
-                    },
-                    popEnter = {
-                        when {
-                            initialState.isProjectRoute() -> MakoMotion.sharedEnter()
-                            initialState.isModalRoute() -> MakoMotion.modalBackgroundPopEnter()
-                            else -> MakoMotion.drillPopEnter()
                         }
                     },
                 ) {
@@ -144,8 +161,6 @@ fun MakoNav(mesh: Mesh, target: MutableStateFlow<SessionRef?>, pairing: MutableS
                     "project?key={key}&tab={tab}",
                     enter = { if (initialState.destination.route == "home") MakoMotion.sharedEnter() else MakoMotion.drillEnter() },
                     exit = drillExit,
-                    popEnter = drillPopEnter,
-                    popExit = { if (targetState.destination.route == "home") MakoMotion.sharedPopExit() else MakoMotion.drillPopExit() },
                 ) { entry ->
                     val key = keyOfRoute(entry.arguments?.getString("key").orEmpty())
                     val tab = entry.arguments?.getString("tab").orEmpty().ifEmpty { null }
@@ -325,10 +340,10 @@ fun MakoNav(mesh: Mesh, target: MutableStateFlow<SessionRef?>, pairing: MutableS
                     UpdatesScreen(updates, onBack = { nav.popBackStack() })
                 }
                 screen("mesh") { MeshScreen(mesh, onBack = { nav.popBackStack() }, onScan = { nav.navigate("scan") }) }
-                screen("scan", enter = modalEnter, exit = modalExit, popEnter = modalEnter, popExit = modalExit) {
+                screen("scan", enter = modalEnter, exit = modalExit, popEnter = modalEnter) {
                     ScanScreen(mesh, onBack = { nav.popBackStack() })
                 }
-                screen("new?project={project}&node={node}&folder={folder}&prompt={prompt}&worktree={worktree}&branch={branch}&base={base}&start={start}", enter = modalEnter, exit = modalExit, popEnter = modalEnter, popExit = modalExit) { entry ->
+                screen("new?project={project}&node={node}&folder={folder}&prompt={prompt}&worktree={worktree}&branch={branch}&base={base}&start={start}", enter = modalEnter, exit = modalExit, popEnter = modalEnter) { entry ->
                     val key = keyOfRoute(entry.arguments?.getString("project").orEmpty())
                     val workspace by mesh.workspace.collectAsState()
                     val view = remember(workspace.state) { workspace.state.view() }
