@@ -30,7 +30,12 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = 62
+const Revision = 63
+
+// RevisionDaemonTools adds Node.p2p_error (IVNP startup failure reporting),
+// ListMCPExtensionConfigs (Envelope 185-186), TestSSHHost / InstallSSHHost
+// (Envelope 187-190), and RunTemplate (Envelope 191-192).
+const RevisionDaemonTools = 63
 
 // RevisionSecretPrompt adds the secrets an agent asks the user for out of
 // band (request_secret, mako-secret): Approval.kind "secret" with

@@ -165,6 +165,14 @@ const (
 	TypeSideQuestionAnswer       Type = "side_question_answer"
 	TypeSwitchSessionAgent       Type = "switch_session_agent"
 	TypeSwitchSessionAgentResult Type = "switch_session_agent_result"
+	TypeListMCPExtensionConfigs  Type = "list_mcp_extension_configs"
+	TypeMCPExtensionConfigs      Type = "mcp_extension_configs"
+	TypeTestSSHHost              Type = "test_ssh_host"
+	TypeSSHHostTestResult        Type = "ssh_host_test_result"
+	TypeInstallSSHHost           Type = "install_ssh_host"
+	TypeSSHHostInstallEvent      Type = "ssh_host_install_event"
+	TypeRunTemplate              Type = "run_template"
+	TypeTemplateResult           Type = "template_result"
 )
 
 // The ops of a RepoTrust.

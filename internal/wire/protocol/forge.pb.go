@@ -1200,7 +1200,7 @@ const file_mako_v2_forge_proto_rawDesc = "" +
 	"\x06method\x18\r \x01(\tR\x06method\x12\x18\n" +
 	"\anumbers\x18\x0e \x03(\x03R\anumbers\x12\x14\n" +
 	"\x05heads\x18\x0f \x03(\tR\x05heads\x12\x10\n" +
-	"\x03max\x18\x10 \x01(\x03R\x03maxB,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
+	"\x03max\x18\x10 \x01(\x03R\x03maxB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_forge_proto_rawDescOnce sync.Once

@@ -171,6 +171,14 @@ public  final class Envelope extends
     SWITCH_SESSION_AGENT(182),
     SWITCH_SESSION_AGENT_RESULT(183),
     RESUME_SESSION(184),
+    LIST_MCP_EXTENSION_CONFIGS(185),
+    MCP_EXTENSION_CONFIGS(186),
+    TEST_SSH_HOST(187),
+    SSH_HOST_TEST_RESULT(188),
+    INSTALL_SSH_HOST(189),
+    SSH_HOST_INSTALL_EVENT(190),
+    RUN_TEMPLATE(191),
+    TEMPLATE_RESULT(192),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -331,6 +339,14 @@ public  final class Envelope extends
         case 182: return SWITCH_SESSION_AGENT;
         case 183: return SWITCH_SESSION_AGENT_RESULT;
         case 184: return RESUME_SESSION;
+        case 185: return LIST_MCP_EXTENSION_CONFIGS;
+        case 186: return MCP_EXTENSION_CONFIGS;
+        case 187: return TEST_SSH_HOST;
+        case 188: return SSH_HOST_TEST_RESULT;
+        case 189: return INSTALL_SSH_HOST;
+        case 190: return SSH_HOST_INSTALL_EVENT;
+        case 191: return RUN_TEMPLATE;
+        case 192: return TEMPLATE_RESULT;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -8284,6 +8300,431 @@ public  final class Envelope extends
     }
   }
 
+  public static final int LIST_MCP_EXTENSION_CONFIGS_FIELD_NUMBER = 185;
+  /**
+   * <pre>
+   * Daemon-side MCP extension config lookup, SSH test/install, and prompt
+   * template script execution (revision 63).
+   * </pre>
+   *
+   * <code>.mako.v2.ListMCPExtensionConfigs list_mcp_extension_configs = 185 [json_name = "listMcpExtensionConfigs"];</code>
+   */
+  @java.lang.Override
+  public boolean hasListMcpExtensionConfigs() {
+    return bodyCase_ == 185;
+  }
+  /**
+   * <pre>
+   * Daemon-side MCP extension config lookup, SSH test/install, and prompt
+   * template script execution (revision 63).
+   * </pre>
+   *
+   * <code>.mako.v2.ListMCPExtensionConfigs list_mcp_extension_configs = 185 [json_name = "listMcpExtensionConfigs"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ListMCPExtensionConfigs getListMcpExtensionConfigs() {
+    if (bodyCase_ == 185) {
+       return (dev.ironpark.mako.v2.ListMCPExtensionConfigs) body_;
+    }
+    return dev.ironpark.mako.v2.ListMCPExtensionConfigs.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * Daemon-side MCP extension config lookup, SSH test/install, and prompt
+   * template script execution (revision 63).
+   * </pre>
+   *
+   * <code>.mako.v2.ListMCPExtensionConfigs list_mcp_extension_configs = 185 [json_name = "listMcpExtensionConfigs"];</code>
+   */
+  private void setListMcpExtensionConfigs(dev.ironpark.mako.v2.ListMCPExtensionConfigs value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 185;
+  }
+  /**
+   * <pre>
+   * Daemon-side MCP extension config lookup, SSH test/install, and prompt
+   * template script execution (revision 63).
+   * </pre>
+   *
+   * <code>.mako.v2.ListMCPExtensionConfigs list_mcp_extension_configs = 185 [json_name = "listMcpExtensionConfigs"];</code>
+   */
+  private void mergeListMcpExtensionConfigs(dev.ironpark.mako.v2.ListMCPExtensionConfigs value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 185 &&
+        body_ != dev.ironpark.mako.v2.ListMCPExtensionConfigs.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.ListMCPExtensionConfigs.newBuilder((dev.ironpark.mako.v2.ListMCPExtensionConfigs) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 185;
+  }
+  /**
+   * <pre>
+   * Daemon-side MCP extension config lookup, SSH test/install, and prompt
+   * template script execution (revision 63).
+   * </pre>
+   *
+   * <code>.mako.v2.ListMCPExtensionConfigs list_mcp_extension_configs = 185 [json_name = "listMcpExtensionConfigs"];</code>
+   */
+  private void clearListMcpExtensionConfigs() {
+    if (bodyCase_ == 185) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int MCP_EXTENSION_CONFIGS_FIELD_NUMBER = 186;
+  /**
+   * <code>.mako.v2.MCPExtensionConfigs mcp_extension_configs = 186 [json_name = "mcpExtensionConfigs"];</code>
+   */
+  @java.lang.Override
+  public boolean hasMcpExtensionConfigs() {
+    return bodyCase_ == 186;
+  }
+  /**
+   * <code>.mako.v2.MCPExtensionConfigs mcp_extension_configs = 186 [json_name = "mcpExtensionConfigs"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.MCPExtensionConfigs getMcpExtensionConfigs() {
+    if (bodyCase_ == 186) {
+       return (dev.ironpark.mako.v2.MCPExtensionConfigs) body_;
+    }
+    return dev.ironpark.mako.v2.MCPExtensionConfigs.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.MCPExtensionConfigs mcp_extension_configs = 186 [json_name = "mcpExtensionConfigs"];</code>
+   */
+  private void setMcpExtensionConfigs(dev.ironpark.mako.v2.MCPExtensionConfigs value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 186;
+  }
+  /**
+   * <code>.mako.v2.MCPExtensionConfigs mcp_extension_configs = 186 [json_name = "mcpExtensionConfigs"];</code>
+   */
+  private void mergeMcpExtensionConfigs(dev.ironpark.mako.v2.MCPExtensionConfigs value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 186 &&
+        body_ != dev.ironpark.mako.v2.MCPExtensionConfigs.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.MCPExtensionConfigs.newBuilder((dev.ironpark.mako.v2.MCPExtensionConfigs) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 186;
+  }
+  /**
+   * <code>.mako.v2.MCPExtensionConfigs mcp_extension_configs = 186 [json_name = "mcpExtensionConfigs"];</code>
+   */
+  private void clearMcpExtensionConfigs() {
+    if (bodyCase_ == 186) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int TEST_SSH_HOST_FIELD_NUMBER = 187;
+  /**
+   * <code>.mako.v2.TestSSHHost test_ssh_host = 187 [json_name = "testSshHost"];</code>
+   */
+  @java.lang.Override
+  public boolean hasTestSshHost() {
+    return bodyCase_ == 187;
+  }
+  /**
+   * <code>.mako.v2.TestSSHHost test_ssh_host = 187 [json_name = "testSshHost"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.TestSSHHost getTestSshHost() {
+    if (bodyCase_ == 187) {
+       return (dev.ironpark.mako.v2.TestSSHHost) body_;
+    }
+    return dev.ironpark.mako.v2.TestSSHHost.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.TestSSHHost test_ssh_host = 187 [json_name = "testSshHost"];</code>
+   */
+  private void setTestSshHost(dev.ironpark.mako.v2.TestSSHHost value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 187;
+  }
+  /**
+   * <code>.mako.v2.TestSSHHost test_ssh_host = 187 [json_name = "testSshHost"];</code>
+   */
+  private void mergeTestSshHost(dev.ironpark.mako.v2.TestSSHHost value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 187 &&
+        body_ != dev.ironpark.mako.v2.TestSSHHost.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.TestSSHHost.newBuilder((dev.ironpark.mako.v2.TestSSHHost) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 187;
+  }
+  /**
+   * <code>.mako.v2.TestSSHHost test_ssh_host = 187 [json_name = "testSshHost"];</code>
+   */
+  private void clearTestSshHost() {
+    if (bodyCase_ == 187) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int SSH_HOST_TEST_RESULT_FIELD_NUMBER = 188;
+  /**
+   * <code>.mako.v2.SSHHostTestResult ssh_host_test_result = 188 [json_name = "sshHostTestResult"];</code>
+   */
+  @java.lang.Override
+  public boolean hasSshHostTestResult() {
+    return bodyCase_ == 188;
+  }
+  /**
+   * <code>.mako.v2.SSHHostTestResult ssh_host_test_result = 188 [json_name = "sshHostTestResult"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.SSHHostTestResult getSshHostTestResult() {
+    if (bodyCase_ == 188) {
+       return (dev.ironpark.mako.v2.SSHHostTestResult) body_;
+    }
+    return dev.ironpark.mako.v2.SSHHostTestResult.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.SSHHostTestResult ssh_host_test_result = 188 [json_name = "sshHostTestResult"];</code>
+   */
+  private void setSshHostTestResult(dev.ironpark.mako.v2.SSHHostTestResult value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 188;
+  }
+  /**
+   * <code>.mako.v2.SSHHostTestResult ssh_host_test_result = 188 [json_name = "sshHostTestResult"];</code>
+   */
+  private void mergeSshHostTestResult(dev.ironpark.mako.v2.SSHHostTestResult value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 188 &&
+        body_ != dev.ironpark.mako.v2.SSHHostTestResult.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.SSHHostTestResult.newBuilder((dev.ironpark.mako.v2.SSHHostTestResult) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 188;
+  }
+  /**
+   * <code>.mako.v2.SSHHostTestResult ssh_host_test_result = 188 [json_name = "sshHostTestResult"];</code>
+   */
+  private void clearSshHostTestResult() {
+    if (bodyCase_ == 188) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int INSTALL_SSH_HOST_FIELD_NUMBER = 189;
+  /**
+   * <code>.mako.v2.InstallSSHHost install_ssh_host = 189 [json_name = "installSshHost"];</code>
+   */
+  @java.lang.Override
+  public boolean hasInstallSshHost() {
+    return bodyCase_ == 189;
+  }
+  /**
+   * <code>.mako.v2.InstallSSHHost install_ssh_host = 189 [json_name = "installSshHost"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.InstallSSHHost getInstallSshHost() {
+    if (bodyCase_ == 189) {
+       return (dev.ironpark.mako.v2.InstallSSHHost) body_;
+    }
+    return dev.ironpark.mako.v2.InstallSSHHost.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.InstallSSHHost install_ssh_host = 189 [json_name = "installSshHost"];</code>
+   */
+  private void setInstallSshHost(dev.ironpark.mako.v2.InstallSSHHost value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 189;
+  }
+  /**
+   * <code>.mako.v2.InstallSSHHost install_ssh_host = 189 [json_name = "installSshHost"];</code>
+   */
+  private void mergeInstallSshHost(dev.ironpark.mako.v2.InstallSSHHost value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 189 &&
+        body_ != dev.ironpark.mako.v2.InstallSSHHost.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.InstallSSHHost.newBuilder((dev.ironpark.mako.v2.InstallSSHHost) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 189;
+  }
+  /**
+   * <code>.mako.v2.InstallSSHHost install_ssh_host = 189 [json_name = "installSshHost"];</code>
+   */
+  private void clearInstallSshHost() {
+    if (bodyCase_ == 189) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int SSH_HOST_INSTALL_EVENT_FIELD_NUMBER = 190;
+  /**
+   * <code>.mako.v2.SSHHostInstallEvent ssh_host_install_event = 190 [json_name = "sshHostInstallEvent"];</code>
+   */
+  @java.lang.Override
+  public boolean hasSshHostInstallEvent() {
+    return bodyCase_ == 190;
+  }
+  /**
+   * <code>.mako.v2.SSHHostInstallEvent ssh_host_install_event = 190 [json_name = "sshHostInstallEvent"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.SSHHostInstallEvent getSshHostInstallEvent() {
+    if (bodyCase_ == 190) {
+       return (dev.ironpark.mako.v2.SSHHostInstallEvent) body_;
+    }
+    return dev.ironpark.mako.v2.SSHHostInstallEvent.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.SSHHostInstallEvent ssh_host_install_event = 190 [json_name = "sshHostInstallEvent"];</code>
+   */
+  private void setSshHostInstallEvent(dev.ironpark.mako.v2.SSHHostInstallEvent value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 190;
+  }
+  /**
+   * <code>.mako.v2.SSHHostInstallEvent ssh_host_install_event = 190 [json_name = "sshHostInstallEvent"];</code>
+   */
+  private void mergeSshHostInstallEvent(dev.ironpark.mako.v2.SSHHostInstallEvent value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 190 &&
+        body_ != dev.ironpark.mako.v2.SSHHostInstallEvent.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.SSHHostInstallEvent.newBuilder((dev.ironpark.mako.v2.SSHHostInstallEvent) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 190;
+  }
+  /**
+   * <code>.mako.v2.SSHHostInstallEvent ssh_host_install_event = 190 [json_name = "sshHostInstallEvent"];</code>
+   */
+  private void clearSshHostInstallEvent() {
+    if (bodyCase_ == 190) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int RUN_TEMPLATE_FIELD_NUMBER = 191;
+  /**
+   * <code>.mako.v2.RunTemplate run_template = 191 [json_name = "runTemplate"];</code>
+   */
+  @java.lang.Override
+  public boolean hasRunTemplate() {
+    return bodyCase_ == 191;
+  }
+  /**
+   * <code>.mako.v2.RunTemplate run_template = 191 [json_name = "runTemplate"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.RunTemplate getRunTemplate() {
+    if (bodyCase_ == 191) {
+       return (dev.ironpark.mako.v2.RunTemplate) body_;
+    }
+    return dev.ironpark.mako.v2.RunTemplate.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.RunTemplate run_template = 191 [json_name = "runTemplate"];</code>
+   */
+  private void setRunTemplate(dev.ironpark.mako.v2.RunTemplate value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 191;
+  }
+  /**
+   * <code>.mako.v2.RunTemplate run_template = 191 [json_name = "runTemplate"];</code>
+   */
+  private void mergeRunTemplate(dev.ironpark.mako.v2.RunTemplate value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 191 &&
+        body_ != dev.ironpark.mako.v2.RunTemplate.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.RunTemplate.newBuilder((dev.ironpark.mako.v2.RunTemplate) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 191;
+  }
+  /**
+   * <code>.mako.v2.RunTemplate run_template = 191 [json_name = "runTemplate"];</code>
+   */
+  private void clearRunTemplate() {
+    if (bodyCase_ == 191) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int TEMPLATE_RESULT_FIELD_NUMBER = 192;
+  /**
+   * <code>.mako.v2.TemplateResult template_result = 192 [json_name = "templateResult"];</code>
+   */
+  @java.lang.Override
+  public boolean hasTemplateResult() {
+    return bodyCase_ == 192;
+  }
+  /**
+   * <code>.mako.v2.TemplateResult template_result = 192 [json_name = "templateResult"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.TemplateResult getTemplateResult() {
+    if (bodyCase_ == 192) {
+       return (dev.ironpark.mako.v2.TemplateResult) body_;
+    }
+    return dev.ironpark.mako.v2.TemplateResult.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.TemplateResult template_result = 192 [json_name = "templateResult"];</code>
+   */
+  private void setTemplateResult(dev.ironpark.mako.v2.TemplateResult value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 192;
+  }
+  /**
+   * <code>.mako.v2.TemplateResult template_result = 192 [json_name = "templateResult"];</code>
+   */
+  private void mergeTemplateResult(dev.ironpark.mako.v2.TemplateResult value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 192 &&
+        body_ != dev.ironpark.mako.v2.TemplateResult.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.TemplateResult.newBuilder((dev.ironpark.mako.v2.TemplateResult) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 192;
+  }
+  /**
+   * <code>.mako.v2.TemplateResult template_result = 192 [json_name = "templateResult"];</code>
+   */
+  private void clearTemplateResult() {
+    if (bodyCase_ == 192) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
   public static dev.ironpark.mako.v2.Envelope parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -16157,6 +16598,420 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Daemon-side MCP extension config lookup, SSH test/install, and prompt
+     * template script execution (revision 63).
+     * </pre>
+     *
+     * <code>.mako.v2.ListMCPExtensionConfigs list_mcp_extension_configs = 185 [json_name = "listMcpExtensionConfigs"];</code>
+     */
+    @java.lang.Override
+    public boolean hasListMcpExtensionConfigs() {
+      return instance.hasListMcpExtensionConfigs();
+    }
+    /**
+     * <pre>
+     * Daemon-side MCP extension config lookup, SSH test/install, and prompt
+     * template script execution (revision 63).
+     * </pre>
+     *
+     * <code>.mako.v2.ListMCPExtensionConfigs list_mcp_extension_configs = 185 [json_name = "listMcpExtensionConfigs"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ListMCPExtensionConfigs getListMcpExtensionConfigs() {
+      return instance.getListMcpExtensionConfigs();
+    }
+    /**
+     * <pre>
+     * Daemon-side MCP extension config lookup, SSH test/install, and prompt
+     * template script execution (revision 63).
+     * </pre>
+     *
+     * <code>.mako.v2.ListMCPExtensionConfigs list_mcp_extension_configs = 185 [json_name = "listMcpExtensionConfigs"];</code>
+     */
+    public Builder setListMcpExtensionConfigs(dev.ironpark.mako.v2.ListMCPExtensionConfigs value) {
+      copyOnWrite();
+      instance.setListMcpExtensionConfigs(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Daemon-side MCP extension config lookup, SSH test/install, and prompt
+     * template script execution (revision 63).
+     * </pre>
+     *
+     * <code>.mako.v2.ListMCPExtensionConfigs list_mcp_extension_configs = 185 [json_name = "listMcpExtensionConfigs"];</code>
+     */
+    public Builder setListMcpExtensionConfigs(
+        dev.ironpark.mako.v2.ListMCPExtensionConfigs.Builder builderForValue) {
+      copyOnWrite();
+      instance.setListMcpExtensionConfigs(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Daemon-side MCP extension config lookup, SSH test/install, and prompt
+     * template script execution (revision 63).
+     * </pre>
+     *
+     * <code>.mako.v2.ListMCPExtensionConfigs list_mcp_extension_configs = 185 [json_name = "listMcpExtensionConfigs"];</code>
+     */
+    public Builder mergeListMcpExtensionConfigs(dev.ironpark.mako.v2.ListMCPExtensionConfigs value) {
+      copyOnWrite();
+      instance.mergeListMcpExtensionConfigs(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Daemon-side MCP extension config lookup, SSH test/install, and prompt
+     * template script execution (revision 63).
+     * </pre>
+     *
+     * <code>.mako.v2.ListMCPExtensionConfigs list_mcp_extension_configs = 185 [json_name = "listMcpExtensionConfigs"];</code>
+     */
+    public Builder clearListMcpExtensionConfigs() {
+      copyOnWrite();
+      instance.clearListMcpExtensionConfigs();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.MCPExtensionConfigs mcp_extension_configs = 186 [json_name = "mcpExtensionConfigs"];</code>
+     */
+    @java.lang.Override
+    public boolean hasMcpExtensionConfigs() {
+      return instance.hasMcpExtensionConfigs();
+    }
+    /**
+     * <code>.mako.v2.MCPExtensionConfigs mcp_extension_configs = 186 [json_name = "mcpExtensionConfigs"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.MCPExtensionConfigs getMcpExtensionConfigs() {
+      return instance.getMcpExtensionConfigs();
+    }
+    /**
+     * <code>.mako.v2.MCPExtensionConfigs mcp_extension_configs = 186 [json_name = "mcpExtensionConfigs"];</code>
+     */
+    public Builder setMcpExtensionConfigs(dev.ironpark.mako.v2.MCPExtensionConfigs value) {
+      copyOnWrite();
+      instance.setMcpExtensionConfigs(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.MCPExtensionConfigs mcp_extension_configs = 186 [json_name = "mcpExtensionConfigs"];</code>
+     */
+    public Builder setMcpExtensionConfigs(
+        dev.ironpark.mako.v2.MCPExtensionConfigs.Builder builderForValue) {
+      copyOnWrite();
+      instance.setMcpExtensionConfigs(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.MCPExtensionConfigs mcp_extension_configs = 186 [json_name = "mcpExtensionConfigs"];</code>
+     */
+    public Builder mergeMcpExtensionConfigs(dev.ironpark.mako.v2.MCPExtensionConfigs value) {
+      copyOnWrite();
+      instance.mergeMcpExtensionConfigs(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.MCPExtensionConfigs mcp_extension_configs = 186 [json_name = "mcpExtensionConfigs"];</code>
+     */
+    public Builder clearMcpExtensionConfigs() {
+      copyOnWrite();
+      instance.clearMcpExtensionConfigs();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.TestSSHHost test_ssh_host = 187 [json_name = "testSshHost"];</code>
+     */
+    @java.lang.Override
+    public boolean hasTestSshHost() {
+      return instance.hasTestSshHost();
+    }
+    /**
+     * <code>.mako.v2.TestSSHHost test_ssh_host = 187 [json_name = "testSshHost"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.TestSSHHost getTestSshHost() {
+      return instance.getTestSshHost();
+    }
+    /**
+     * <code>.mako.v2.TestSSHHost test_ssh_host = 187 [json_name = "testSshHost"];</code>
+     */
+    public Builder setTestSshHost(dev.ironpark.mako.v2.TestSSHHost value) {
+      copyOnWrite();
+      instance.setTestSshHost(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.TestSSHHost test_ssh_host = 187 [json_name = "testSshHost"];</code>
+     */
+    public Builder setTestSshHost(
+        dev.ironpark.mako.v2.TestSSHHost.Builder builderForValue) {
+      copyOnWrite();
+      instance.setTestSshHost(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.TestSSHHost test_ssh_host = 187 [json_name = "testSshHost"];</code>
+     */
+    public Builder mergeTestSshHost(dev.ironpark.mako.v2.TestSSHHost value) {
+      copyOnWrite();
+      instance.mergeTestSshHost(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.TestSSHHost test_ssh_host = 187 [json_name = "testSshHost"];</code>
+     */
+    public Builder clearTestSshHost() {
+      copyOnWrite();
+      instance.clearTestSshHost();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.SSHHostTestResult ssh_host_test_result = 188 [json_name = "sshHostTestResult"];</code>
+     */
+    @java.lang.Override
+    public boolean hasSshHostTestResult() {
+      return instance.hasSshHostTestResult();
+    }
+    /**
+     * <code>.mako.v2.SSHHostTestResult ssh_host_test_result = 188 [json_name = "sshHostTestResult"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.SSHHostTestResult getSshHostTestResult() {
+      return instance.getSshHostTestResult();
+    }
+    /**
+     * <code>.mako.v2.SSHHostTestResult ssh_host_test_result = 188 [json_name = "sshHostTestResult"];</code>
+     */
+    public Builder setSshHostTestResult(dev.ironpark.mako.v2.SSHHostTestResult value) {
+      copyOnWrite();
+      instance.setSshHostTestResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SSHHostTestResult ssh_host_test_result = 188 [json_name = "sshHostTestResult"];</code>
+     */
+    public Builder setSshHostTestResult(
+        dev.ironpark.mako.v2.SSHHostTestResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSshHostTestResult(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SSHHostTestResult ssh_host_test_result = 188 [json_name = "sshHostTestResult"];</code>
+     */
+    public Builder mergeSshHostTestResult(dev.ironpark.mako.v2.SSHHostTestResult value) {
+      copyOnWrite();
+      instance.mergeSshHostTestResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SSHHostTestResult ssh_host_test_result = 188 [json_name = "sshHostTestResult"];</code>
+     */
+    public Builder clearSshHostTestResult() {
+      copyOnWrite();
+      instance.clearSshHostTestResult();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.InstallSSHHost install_ssh_host = 189 [json_name = "installSshHost"];</code>
+     */
+    @java.lang.Override
+    public boolean hasInstallSshHost() {
+      return instance.hasInstallSshHost();
+    }
+    /**
+     * <code>.mako.v2.InstallSSHHost install_ssh_host = 189 [json_name = "installSshHost"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.InstallSSHHost getInstallSshHost() {
+      return instance.getInstallSshHost();
+    }
+    /**
+     * <code>.mako.v2.InstallSSHHost install_ssh_host = 189 [json_name = "installSshHost"];</code>
+     */
+    public Builder setInstallSshHost(dev.ironpark.mako.v2.InstallSSHHost value) {
+      copyOnWrite();
+      instance.setInstallSshHost(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.InstallSSHHost install_ssh_host = 189 [json_name = "installSshHost"];</code>
+     */
+    public Builder setInstallSshHost(
+        dev.ironpark.mako.v2.InstallSSHHost.Builder builderForValue) {
+      copyOnWrite();
+      instance.setInstallSshHost(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.InstallSSHHost install_ssh_host = 189 [json_name = "installSshHost"];</code>
+     */
+    public Builder mergeInstallSshHost(dev.ironpark.mako.v2.InstallSSHHost value) {
+      copyOnWrite();
+      instance.mergeInstallSshHost(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.InstallSSHHost install_ssh_host = 189 [json_name = "installSshHost"];</code>
+     */
+    public Builder clearInstallSshHost() {
+      copyOnWrite();
+      instance.clearInstallSshHost();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.SSHHostInstallEvent ssh_host_install_event = 190 [json_name = "sshHostInstallEvent"];</code>
+     */
+    @java.lang.Override
+    public boolean hasSshHostInstallEvent() {
+      return instance.hasSshHostInstallEvent();
+    }
+    /**
+     * <code>.mako.v2.SSHHostInstallEvent ssh_host_install_event = 190 [json_name = "sshHostInstallEvent"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.SSHHostInstallEvent getSshHostInstallEvent() {
+      return instance.getSshHostInstallEvent();
+    }
+    /**
+     * <code>.mako.v2.SSHHostInstallEvent ssh_host_install_event = 190 [json_name = "sshHostInstallEvent"];</code>
+     */
+    public Builder setSshHostInstallEvent(dev.ironpark.mako.v2.SSHHostInstallEvent value) {
+      copyOnWrite();
+      instance.setSshHostInstallEvent(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SSHHostInstallEvent ssh_host_install_event = 190 [json_name = "sshHostInstallEvent"];</code>
+     */
+    public Builder setSshHostInstallEvent(
+        dev.ironpark.mako.v2.SSHHostInstallEvent.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSshHostInstallEvent(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SSHHostInstallEvent ssh_host_install_event = 190 [json_name = "sshHostInstallEvent"];</code>
+     */
+    public Builder mergeSshHostInstallEvent(dev.ironpark.mako.v2.SSHHostInstallEvent value) {
+      copyOnWrite();
+      instance.mergeSshHostInstallEvent(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SSHHostInstallEvent ssh_host_install_event = 190 [json_name = "sshHostInstallEvent"];</code>
+     */
+    public Builder clearSshHostInstallEvent() {
+      copyOnWrite();
+      instance.clearSshHostInstallEvent();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.RunTemplate run_template = 191 [json_name = "runTemplate"];</code>
+     */
+    @java.lang.Override
+    public boolean hasRunTemplate() {
+      return instance.hasRunTemplate();
+    }
+    /**
+     * <code>.mako.v2.RunTemplate run_template = 191 [json_name = "runTemplate"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.RunTemplate getRunTemplate() {
+      return instance.getRunTemplate();
+    }
+    /**
+     * <code>.mako.v2.RunTemplate run_template = 191 [json_name = "runTemplate"];</code>
+     */
+    public Builder setRunTemplate(dev.ironpark.mako.v2.RunTemplate value) {
+      copyOnWrite();
+      instance.setRunTemplate(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.RunTemplate run_template = 191 [json_name = "runTemplate"];</code>
+     */
+    public Builder setRunTemplate(
+        dev.ironpark.mako.v2.RunTemplate.Builder builderForValue) {
+      copyOnWrite();
+      instance.setRunTemplate(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.RunTemplate run_template = 191 [json_name = "runTemplate"];</code>
+     */
+    public Builder mergeRunTemplate(dev.ironpark.mako.v2.RunTemplate value) {
+      copyOnWrite();
+      instance.mergeRunTemplate(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.RunTemplate run_template = 191 [json_name = "runTemplate"];</code>
+     */
+    public Builder clearRunTemplate() {
+      copyOnWrite();
+      instance.clearRunTemplate();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.TemplateResult template_result = 192 [json_name = "templateResult"];</code>
+     */
+    @java.lang.Override
+    public boolean hasTemplateResult() {
+      return instance.hasTemplateResult();
+    }
+    /**
+     * <code>.mako.v2.TemplateResult template_result = 192 [json_name = "templateResult"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.TemplateResult getTemplateResult() {
+      return instance.getTemplateResult();
+    }
+    /**
+     * <code>.mako.v2.TemplateResult template_result = 192 [json_name = "templateResult"];</code>
+     */
+    public Builder setTemplateResult(dev.ironpark.mako.v2.TemplateResult value) {
+      copyOnWrite();
+      instance.setTemplateResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.TemplateResult template_result = 192 [json_name = "templateResult"];</code>
+     */
+    public Builder setTemplateResult(
+        dev.ironpark.mako.v2.TemplateResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setTemplateResult(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.TemplateResult template_result = 192 [json_name = "templateResult"];</code>
+     */
+    public Builder mergeTemplateResult(dev.ironpark.mako.v2.TemplateResult value) {
+      copyOnWrite();
+      instance.mergeTemplateResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.TemplateResult template_result = 192 [json_name = "templateResult"];</code>
+     */
+    public Builder clearTemplateResult() {
+      copyOnWrite();
+      instance.clearTemplateResult();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Envelope)
   }
   @java.lang.Override
@@ -16322,9 +17177,17 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.SwitchSessionAgent.class,
             dev.ironpark.mako.v2.SwitchSessionAgentResult.class,
             dev.ironpark.mako.v2.ResumeSession.class,
+            dev.ironpark.mako.v2.ListMCPExtensionConfigs.class,
+            dev.ironpark.mako.v2.MCPExtensionConfigs.class,
+            dev.ironpark.mako.v2.TestSSHHost.class,
+            dev.ironpark.mako.v2.SSHHostTestResult.class,
+            dev.ironpark.mako.v2.InstallSSHHost.class,
+            dev.ironpark.mako.v2.SSHHostInstallEvent.class,
+            dev.ironpark.mako.v2.RunTemplate.class,
+            dev.ironpark.mako.v2.TemplateResult.class,
           };
           java.lang.String info =
-              "\u0000\u0093\u0001\u0000\u0001\u00b8\u0093\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u009b\u0001\u0000\u0001\u00c0\u009b\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -16343,7 +17206,8 @@ public  final class Envelope extends
               "\u00a4<\u0000\u00a5<\u0000\u00a6<\u0000\u00a7<\u0000\u00a8<\u0000\u00a9<\u0000\u00aa" +
               "<\u0000\u00ab<\u0000\u00ac<\u0000\u00ad<\u0000\u00ae<\u0000\u00af<\u0000\u00b0<\u0000" +
               "\u00b1<\u0000\u00b2<\u0000\u00b3<\u0000\u00b4<\u0000\u00b5<\u0000\u00b6<\u0000\u00b7" +
-              "<\u0000\u00b8<\u0000";
+              "<\u0000\u00b8<\u0000\u00b9<\u0000\u00ba<\u0000\u00bb<\u0000\u00bc<\u0000\u00bd<\u0000" +
+              "\u00be<\u0000\u00bf<\u0000\u00c0<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

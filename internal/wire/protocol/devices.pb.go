@@ -1023,7 +1023,7 @@ const file_mako_v2_devices_proto_rawDesc = "" +
 	"\fDeviceAccept\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x19\n" +
 	"\bclaim_id\x18\x02 \x01(\tR\aclaimId\x12\x12\n" +
-	"\x04addr\x18\x03 \x01(\tR\x04addrB,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
+	"\x04addr\x18\x03 \x01(\tR\x04addrB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_devices_proto_rawDescOnce sync.Once

@@ -532,7 +532,7 @@ const file_mako_v2_routines_proto_rawDesc = "" +
 	"\x02op\x18\x02 \x01(\tR\x02op\x12\x18\n" +
 	"\aroutine\x18\x03 \x01(\tR\aroutine\x12$\n" +
 	"\x04spec\x18\x04 \x01(\v2\x10.mako.v2.RoutineR\x04spec\x12\x12\n" +
-	"\x04runs\x18\x05 \x01(\rR\x04runsB,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
+	"\x04runs\x18\x05 \x01(\rR\x04runsB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_routines_proto_rawDescOnce sync.Once

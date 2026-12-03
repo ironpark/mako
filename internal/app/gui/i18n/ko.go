@@ -473,7 +473,8 @@ var catalogKo = map[string]string{
 	"Always route overlay traffic through 1-hop IVNP tunnels and disable direct 0-hop paths and LAN roaming.": "오버레이 트래픽을 항상 1-홉 IVNP 터널로 라우팅하고 직접 0-홉 경로 및 LAN 로밍을 비활성화합니다.",
 	"This node's addresses": "이 노드의 주소",
 	"Share the .b32.i2p address or local host:port to add this node as a peer.": "다른 노드에 피어로 추가할 .b32.i2p 주소 또는 로컬 host:port입니다.",
-	"Not on IVNP": "IVNP 꺼짐",
+	"Not on IVNP":          "IVNP 꺼짐",
+	"IVNP failed to start": "IVNP 시작 실패",
 
 	// Settings: dedicated mesh
 	"Dedicated mesh": "전용 메시",

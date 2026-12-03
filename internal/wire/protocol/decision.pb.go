@@ -397,7 +397,7 @@ const file_mako_v2_decision_proto_rawDesc = "" +
 	"\vRunDecision\x12!\n" +
 	"\frequest_json\x18\x01 \x01(\tR\vrequestJson\"5\n" +
 	"\x0eDecisionResult\x12#\n" +
-	"\rresponse_json\x18\x01 \x01(\tR\fresponseJsonB,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
+	"\rresponse_json\x18\x01 \x01(\tR\fresponseJsonB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_decision_proto_rawDescOnce sync.Once

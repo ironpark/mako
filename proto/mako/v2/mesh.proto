@@ -80,6 +80,10 @@ message Node {
   // peers this node lets in (revision 48), so agents on other nodes know
   // which folders belong to a shared project even before any session runs.
   repeated ProjectScope projects = 24;
+  // p2p_error records why IVNP failed to start on this daemon (for example,
+  // port :4243 already in use), empty when IVNP is running or disabled
+  // (revision 63).
+  string p2p_error = 25;
 }
 
 // AgentInfo names an agent a node can launch and its profiles, and what
@@ -314,4 +318,54 @@ message AccessRequest {
   AccessKey owner = 3; // the SSH key vouching for it, if one does
   string note = 4;
   google.protobuf.Timestamp at = 5;
+}
+
+// SSHHostSpec carries the SSH connection fields a front-end tests or installs
+// makod onto through its daemon (revision 63).
+message SSHHostSpec {
+  string id = 1;
+  string name = 2;
+  string host = 3;
+  int32 port = 4;
+  string user = 5;
+  string identity_file = 6;
+  string proxy_jump = 7;
+  string default_dir = 8;
+  string mode = 9;
+  string remote_binary = 10;
+}
+
+// TestSSHHost probes an SSH host from the daemon without leaving a persistent
+// ControlMaster behind (revision 63).
+message TestSSHHost {
+  SSHHostSpec host = 1;
+}
+
+// SSHHostTestResult answers TestSSHHost (revision 63).
+message SSHHostTestResult {
+  string os = 1;
+  string arch = 2;
+  string hostname = 3;
+  string home = 4;
+  string shell = 5;
+  string makod_path = 6;
+  repeated string agents = 7;
+  int64 latency_ms = 8;
+}
+
+// InstallSSHHost installs or updates makod on an SSH host from the daemon,
+// streaming SSHHostInstallEvent progress frames until done=true (revision 63).
+message InstallSSHHost {
+  SSHHostSpec host = 1;
+  string remote_dest = 2;
+}
+
+// SSHHostInstallEvent is one progress or completion frame for InstallSSHHost
+// (revision 63).
+message SSHHostInstallEvent {
+  string step = 1;
+  bool done = 2;
+  string remote_path = 3;
+  string version = 4;
+  string method = 5;
 }

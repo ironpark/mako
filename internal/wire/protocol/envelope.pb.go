@@ -187,6 +187,14 @@ type Envelope struct {
 	//	*Envelope_SwitchSessionAgent
 	//	*Envelope_SwitchSessionAgentResult
 	//	*Envelope_ResumeSession
+	//	*Envelope_ListMcpExtensionConfigs
+	//	*Envelope_McpExtensionConfigs
+	//	*Envelope_TestSshHost
+	//	*Envelope_SshHostTestResult
+	//	*Envelope_InstallSshHost
+	//	*Envelope_SshHostInstallEvent
+	//	*Envelope_RunTemplate
+	//	*Envelope_TemplateResult
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1548,6 +1556,78 @@ func (x *Envelope) GetResumeSession() *ResumeSession {
 	return nil
 }
 
+func (x *Envelope) GetListMcpExtensionConfigs() *ListMCPExtensionConfigs {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ListMcpExtensionConfigs); ok {
+			return x.ListMcpExtensionConfigs
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetMcpExtensionConfigs() *MCPExtensionConfigs {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_McpExtensionConfigs); ok {
+			return x.McpExtensionConfigs
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetTestSshHost() *TestSSHHost {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_TestSshHost); ok {
+			return x.TestSshHost
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetSshHostTestResult() *SSHHostTestResult {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_SshHostTestResult); ok {
+			return x.SshHostTestResult
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetInstallSshHost() *InstallSSHHost {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_InstallSshHost); ok {
+			return x.InstallSshHost
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetSshHostInstallEvent() *SSHHostInstallEvent {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_SshHostInstallEvent); ok {
+			return x.SshHostInstallEvent
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetRunTemplate() *RunTemplate {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_RunTemplate); ok {
+			return x.RunTemplate
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetTemplateResult() *TemplateResult {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_TemplateResult); ok {
+			return x.TemplateResult
+		}
+	}
+	return nil
+}
+
 type isEnvelope_Body interface {
 	isEnvelope_Body()
 }
@@ -2161,6 +2241,40 @@ type Envelope_ResumeSession struct {
 	ResumeSession *ResumeSession `protobuf:"bytes,184,opt,name=resume_session,json=resumeSession,proto3,oneof"`
 }
 
+type Envelope_ListMcpExtensionConfigs struct {
+	// Daemon-side MCP extension config lookup, SSH test/install, and prompt
+	// template script execution (revision 63).
+	ListMcpExtensionConfigs *ListMCPExtensionConfigs `protobuf:"bytes,185,opt,name=list_mcp_extension_configs,json=listMcpExtensionConfigs,proto3,oneof"`
+}
+
+type Envelope_McpExtensionConfigs struct {
+	McpExtensionConfigs *MCPExtensionConfigs `protobuf:"bytes,186,opt,name=mcp_extension_configs,json=mcpExtensionConfigs,proto3,oneof"`
+}
+
+type Envelope_TestSshHost struct {
+	TestSshHost *TestSSHHost `protobuf:"bytes,187,opt,name=test_ssh_host,json=testSshHost,proto3,oneof"`
+}
+
+type Envelope_SshHostTestResult struct {
+	SshHostTestResult *SSHHostTestResult `protobuf:"bytes,188,opt,name=ssh_host_test_result,json=sshHostTestResult,proto3,oneof"`
+}
+
+type Envelope_InstallSshHost struct {
+	InstallSshHost *InstallSSHHost `protobuf:"bytes,189,opt,name=install_ssh_host,json=installSshHost,proto3,oneof"`
+}
+
+type Envelope_SshHostInstallEvent struct {
+	SshHostInstallEvent *SSHHostInstallEvent `protobuf:"bytes,190,opt,name=ssh_host_install_event,json=sshHostInstallEvent,proto3,oneof"`
+}
+
+type Envelope_RunTemplate struct {
+	RunTemplate *RunTemplate `protobuf:"bytes,191,opt,name=run_template,json=runTemplate,proto3,oneof"`
+}
+
+type Envelope_TemplateResult struct {
+	TemplateResult *TemplateResult `protobuf:"bytes,192,opt,name=template_result,json=templateResult,proto3,oneof"`
+}
+
 func (*Envelope_Hello) isEnvelope_Body() {}
 
 func (*Envelope_Welcome) isEnvelope_Body() {}
@@ -2451,6 +2565,22 @@ func (*Envelope_SwitchSessionAgentResult) isEnvelope_Body() {}
 
 func (*Envelope_ResumeSession) isEnvelope_Body() {}
 
+func (*Envelope_ListMcpExtensionConfigs) isEnvelope_Body() {}
+
+func (*Envelope_McpExtensionConfigs) isEnvelope_Body() {}
+
+func (*Envelope_TestSshHost) isEnvelope_Body() {}
+
+func (*Envelope_SshHostTestResult) isEnvelope_Body() {}
+
+func (*Envelope_InstallSshHost) isEnvelope_Body() {}
+
+func (*Envelope_SshHostInstallEvent) isEnvelope_Body() {}
+
+func (*Envelope_RunTemplate) isEnvelope_Body() {}
+
+func (*Envelope_TemplateResult) isEnvelope_Body() {}
+
 // Error reports a failed request, in place of its reply.
 type Error struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -2520,7 +2650,7 @@ var File_mako_v2_envelope_proto protoreflect.FileDescriptor
 
 const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\n" +
-	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\"\xcaB\n" +
+	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\"\xabG\n" +
 	"\bEnvelope\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\twithin_ms\x18\x02 \x01(\rR\bwithinMs\x12&\n" +
@@ -2694,12 +2824,20 @@ const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\x14side_question_answer\x18\xb5\x01 \x01(\v2\x1b.mako.v2.SideQuestionAnswerH\x00R\x12sideQuestionAnswer\x12P\n" +
 	"\x14switch_session_agent\x18\xb6\x01 \x01(\v2\x1b.mako.v2.SwitchSessionAgentH\x00R\x12switchSessionAgent\x12c\n" +
 	"\x1bswitch_session_agent_result\x18\xb7\x01 \x01(\v2!.mako.v2.SwitchSessionAgentResultH\x00R\x18switchSessionAgentResult\x12@\n" +
-	"\x0eresume_session\x18\xb8\x01 \x01(\v2\x16.mako.v2.ResumeSessionH\x00R\rresumeSessionB\x06\n" +
+	"\x0eresume_session\x18\xb8\x01 \x01(\v2\x16.mako.v2.ResumeSessionH\x00R\rresumeSession\x12`\n" +
+	"\x1alist_mcp_extension_configs\x18\xb9\x01 \x01(\v2 .mako.v2.ListMCPExtensionConfigsH\x00R\x17listMcpExtensionConfigs\x12S\n" +
+	"\x15mcp_extension_configs\x18\xba\x01 \x01(\v2\x1c.mako.v2.MCPExtensionConfigsH\x00R\x13mcpExtensionConfigs\x12;\n" +
+	"\rtest_ssh_host\x18\xbb\x01 \x01(\v2\x14.mako.v2.TestSSHHostH\x00R\vtestSshHost\x12N\n" +
+	"\x14ssh_host_test_result\x18\xbc\x01 \x01(\v2\x1a.mako.v2.SSHHostTestResultH\x00R\x11sshHostTestResult\x12D\n" +
+	"\x10install_ssh_host\x18\xbd\x01 \x01(\v2\x17.mako.v2.InstallSSHHostH\x00R\x0einstallSshHost\x12T\n" +
+	"\x16ssh_host_install_event\x18\xbe\x01 \x01(\v2\x1c.mako.v2.SSHHostInstallEventH\x00R\x13sshHostInstallEvent\x12:\n" +
+	"\frun_template\x18\xbf\x01 \x01(\v2\x14.mako.v2.RunTemplateH\x00R\vrunTemplate\x12C\n" +
+	"\x0ftemplate_result\x18\xc0\x01 \x01(\v2\x17.mako.v2.TemplateResultH\x00R\x0etemplateResultB\x06\n" +
 	"\x04bodyJ\x04\b\x16\x10\x17R\x06gossip\"I\n" +
 	"\x05Error\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
 	"\x04code\x18\x02 \x01(\tR\x04code\x12\x12\n" +
-	"\x04args\x18\x03 \x03(\tR\x04argsB,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
+	"\x04args\x18\x03 \x03(\tR\x04argsB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_envelope_proto_rawDescOnce sync.Once
@@ -2861,6 +2999,14 @@ var file_mako_v2_envelope_proto_goTypes = []any{
 	(*SwitchSessionAgent)(nil),       // 143: mako.v2.SwitchSessionAgent
 	(*SwitchSessionAgentResult)(nil), // 144: mako.v2.SwitchSessionAgentResult
 	(*ResumeSession)(nil),            // 145: mako.v2.ResumeSession
+	(*ListMCPExtensionConfigs)(nil),  // 146: mako.v2.ListMCPExtensionConfigs
+	(*MCPExtensionConfigs)(nil),      // 147: mako.v2.MCPExtensionConfigs
+	(*TestSSHHost)(nil),              // 148: mako.v2.TestSSHHost
+	(*SSHHostTestResult)(nil),        // 149: mako.v2.SSHHostTestResult
+	(*InstallSSHHost)(nil),           // 150: mako.v2.InstallSSHHost
+	(*SSHHostInstallEvent)(nil),      // 151: mako.v2.SSHHostInstallEvent
+	(*RunTemplate)(nil),              // 152: mako.v2.RunTemplate
+	(*TemplateResult)(nil),           // 153: mako.v2.TemplateResult
 }
 var file_mako_v2_envelope_proto_depIdxs = []int32{
 	2,   // 0: mako.v2.Envelope.hello:type_name -> mako.v2.Hello
@@ -3008,11 +3154,19 @@ var file_mako_v2_envelope_proto_depIdxs = []int32{
 	143, // 142: mako.v2.Envelope.switch_session_agent:type_name -> mako.v2.SwitchSessionAgent
 	144, // 143: mako.v2.Envelope.switch_session_agent_result:type_name -> mako.v2.SwitchSessionAgentResult
 	145, // 144: mako.v2.Envelope.resume_session:type_name -> mako.v2.ResumeSession
-	145, // [145:145] is the sub-list for method output_type
-	145, // [145:145] is the sub-list for method input_type
-	145, // [145:145] is the sub-list for extension type_name
-	145, // [145:145] is the sub-list for extension extendee
-	0,   // [0:145] is the sub-list for field type_name
+	146, // 145: mako.v2.Envelope.list_mcp_extension_configs:type_name -> mako.v2.ListMCPExtensionConfigs
+	147, // 146: mako.v2.Envelope.mcp_extension_configs:type_name -> mako.v2.MCPExtensionConfigs
+	148, // 147: mako.v2.Envelope.test_ssh_host:type_name -> mako.v2.TestSSHHost
+	149, // 148: mako.v2.Envelope.ssh_host_test_result:type_name -> mako.v2.SSHHostTestResult
+	150, // 149: mako.v2.Envelope.install_ssh_host:type_name -> mako.v2.InstallSSHHost
+	151, // 150: mako.v2.Envelope.ssh_host_install_event:type_name -> mako.v2.SSHHostInstallEvent
+	152, // 151: mako.v2.Envelope.run_template:type_name -> mako.v2.RunTemplate
+	153, // 152: mako.v2.Envelope.template_result:type_name -> mako.v2.TemplateResult
+	153, // [153:153] is the sub-list for method output_type
+	153, // [153:153] is the sub-list for method input_type
+	153, // [153:153] is the sub-list for extension type_name
+	153, // [153:153] is the sub-list for extension extendee
+	0,   // [0:153] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_envelope_proto_init() }
@@ -3182,6 +3336,14 @@ func file_mako_v2_envelope_proto_init() {
 		(*Envelope_SwitchSessionAgent)(nil),
 		(*Envelope_SwitchSessionAgentResult)(nil),
 		(*Envelope_ResumeSession)(nil),
+		(*Envelope_ListMcpExtensionConfigs)(nil),
+		(*Envelope_McpExtensionConfigs)(nil),
+		(*Envelope_TestSshHost)(nil),
+		(*Envelope_SshHostTestResult)(nil),
+		(*Envelope_InstallSshHost)(nil),
+		(*Envelope_SshHostInstallEvent)(nil),
+		(*Envelope_RunTemplate)(nil),
+		(*Envelope_TemplateResult)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

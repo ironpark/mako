@@ -675,3 +675,40 @@ message HandoffSummary {
   int32 budget_tokens = 11;
   bool mcp_pointers = 12;
 }
+
+// ListMCPExtensionConfigs asks the local daemon for the setup schemas of MCP
+// servers provided by installed Zed extensions (revision 63).
+message ListMCPExtensionConfigs {}
+
+// MCPExtensionConfig describes one Zed extension's MCP server configuration
+// schema (revision 63).
+message MCPExtensionConfig {
+  string id = 1;
+  string extension = 2;
+  string default_settings = 3;
+  string settings_schema = 4;
+  string installation_instructions = 5;
+  string error = 6;
+}
+
+// MCPExtensionConfigs answers ListMCPExtensionConfigs (revision 63).
+message MCPExtensionConfigs {
+  repeated MCPExtensionConfig configs = 1;
+}
+
+// RunTemplate executes a prompt template (including sandboxed JS scripts) on
+// the daemon so front-ends do not link the JS runtime (revision 63).
+message RunTemplate {
+  string name = 1;
+  bytes source = 2;
+  string args = 3;
+  map<string, string> builtins = 4;
+  string session_id = 5;
+  string node_id = 6;
+}
+
+// TemplateResult answers RunTemplate (revision 63).
+message TemplateResult {
+  string output = 1;
+  repeated SessionInfo spawned = 2;
+}

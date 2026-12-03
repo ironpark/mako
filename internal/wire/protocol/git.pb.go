@@ -1293,7 +1293,7 @@ const file_mako_v2_git_proto_rawDesc = "" +
 	"\bbranches\x18\x0f \x03(\tR\bbranches\"A\n" +
 	"\tGitResult\x12\x16\n" +
 	"\x06output\x18\x01 \x01(\tR\x06output\x12\x1c\n" +
-	"\ttruncated\x18\x02 \x01(\bR\ttruncatedB,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
+	"\ttruncated\x18\x02 \x01(\bR\ttruncatedB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_git_proto_rawDescOnce sync.Once

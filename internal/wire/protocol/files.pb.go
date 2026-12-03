@@ -1187,7 +1187,7 @@ const file_mako_v2_files_proto_rawDesc = "" +
 	"\x04data\x18\x05 \x01(\fR\x04data\"0\n" +
 	"\x06Staged\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
-	"\x04size\x18\x02 \x01(\x03R\x04sizeB,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
+	"\x04size\x18\x02 \x01(\x03R\x04sizeB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_files_proto_rawDescOnce sync.Once

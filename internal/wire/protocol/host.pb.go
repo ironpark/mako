@@ -1562,7 +1562,7 @@ const file_mako_v2_host_proto_rawDesc = "" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x1c\n" +
 	"\tduplicate\x18\x02 \x01(\bR\tduplicate\x12\x16\n" +
 	"\x06queued\x18\x03 \x01(\bR\x06queued\x12\x1b\n" +
-	"\tqueued_id\x18\x04 \x01(\tR\bqueuedIdB,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
+	"\tqueued_id\x18\x04 \x01(\tR\bqueuedIdB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_host_proto_rawDescOnce sync.Once

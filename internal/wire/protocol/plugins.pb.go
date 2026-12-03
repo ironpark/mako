@@ -4297,7 +4297,7 @@ const file_mako_v2_plugins_proto_rawDesc = "" +
 	"\x06digest\x18\x01 \x01(\fR\x06digest\x123\n" +
 	"\abuckets\x18\x02 \x03(\v2\x19.mako.v2.PluginSyncBucketR\abuckets\"A\n" +
 	"\fSyncPluginDB\x121\n" +
-	"\x06bundle\x18\x01 \x01(\v2\x19.mako.v2.PluginSyncBundleR\x06bundleB,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
+	"\x06bundle\x18\x01 \x01(\v2\x19.mako.v2.PluginSyncBundleR\x06bundleB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_plugins_proto_rawDescOnce sync.Once

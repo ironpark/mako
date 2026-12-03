@@ -958,7 +958,7 @@ const file_mako_v2_workspace_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\v2\x14.mako.v2.LayoutEntryR\x05value:\x028\x01\x1aV\n" +
 	"\x12WindowLayoutsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12*\n" +
-	"\x05value\x18\x02 \x01(\v2\x14.mako.v2.LayoutEntryR\x05value:\x028\x01J\x04\b\x01\x10\x02B,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
+	"\x05value\x18\x02 \x01(\v2\x14.mako.v2.LayoutEntryR\x05value:\x028\x01J\x04\b\x01\x10\x02B1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_workspace_proto_rawDescOnce sync.Once

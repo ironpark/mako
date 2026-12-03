@@ -4204,6 +4204,314 @@ func (x *HandoffSummary) GetMcpPointers() bool {
 	return false
 }
 
+// ListMCPExtensionConfigs asks the local daemon for the setup schemas of MCP
+// servers provided by installed Zed extensions (revision 63).
+type ListMCPExtensionConfigs struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListMCPExtensionConfigs) Reset() {
+	*x = ListMCPExtensionConfigs{}
+	mi := &file_mako_v2_session_proto_msgTypes[50]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListMCPExtensionConfigs) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListMCPExtensionConfigs) ProtoMessage() {}
+
+func (x *ListMCPExtensionConfigs) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_session_proto_msgTypes[50]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListMCPExtensionConfigs.ProtoReflect.Descriptor instead.
+func (*ListMCPExtensionConfigs) Descriptor() ([]byte, []int) {
+	return file_mako_v2_session_proto_rawDescGZIP(), []int{50}
+}
+
+// MCPExtensionConfig describes one Zed extension's MCP server configuration
+// schema (revision 63).
+type MCPExtensionConfig struct {
+	state                    protoimpl.MessageState `protogen:"open.v1"`
+	Id                       string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Extension                string                 `protobuf:"bytes,2,opt,name=extension,proto3" json:"extension,omitempty"`
+	DefaultSettings          string                 `protobuf:"bytes,3,opt,name=default_settings,json=defaultSettings,proto3" json:"default_settings,omitempty"`
+	SettingsSchema           string                 `protobuf:"bytes,4,opt,name=settings_schema,json=settingsSchema,proto3" json:"settings_schema,omitempty"`
+	InstallationInstructions string                 `protobuf:"bytes,5,opt,name=installation_instructions,json=installationInstructions,proto3" json:"installation_instructions,omitempty"`
+	Error                    string                 `protobuf:"bytes,6,opt,name=error,proto3" json:"error,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
+}
+
+func (x *MCPExtensionConfig) Reset() {
+	*x = MCPExtensionConfig{}
+	mi := &file_mako_v2_session_proto_msgTypes[51]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MCPExtensionConfig) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MCPExtensionConfig) ProtoMessage() {}
+
+func (x *MCPExtensionConfig) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_session_proto_msgTypes[51]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MCPExtensionConfig.ProtoReflect.Descriptor instead.
+func (*MCPExtensionConfig) Descriptor() ([]byte, []int) {
+	return file_mako_v2_session_proto_rawDescGZIP(), []int{51}
+}
+
+func (x *MCPExtensionConfig) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *MCPExtensionConfig) GetExtension() string {
+	if x != nil {
+		return x.Extension
+	}
+	return ""
+}
+
+func (x *MCPExtensionConfig) GetDefaultSettings() string {
+	if x != nil {
+		return x.DefaultSettings
+	}
+	return ""
+}
+
+func (x *MCPExtensionConfig) GetSettingsSchema() string {
+	if x != nil {
+		return x.SettingsSchema
+	}
+	return ""
+}
+
+func (x *MCPExtensionConfig) GetInstallationInstructions() string {
+	if x != nil {
+		return x.InstallationInstructions
+	}
+	return ""
+}
+
+func (x *MCPExtensionConfig) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+// MCPExtensionConfigs answers ListMCPExtensionConfigs (revision 63).
+type MCPExtensionConfigs struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Configs       []*MCPExtensionConfig  `protobuf:"bytes,1,rep,name=configs,proto3" json:"configs,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MCPExtensionConfigs) Reset() {
+	*x = MCPExtensionConfigs{}
+	mi := &file_mako_v2_session_proto_msgTypes[52]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MCPExtensionConfigs) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MCPExtensionConfigs) ProtoMessage() {}
+
+func (x *MCPExtensionConfigs) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_session_proto_msgTypes[52]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MCPExtensionConfigs.ProtoReflect.Descriptor instead.
+func (*MCPExtensionConfigs) Descriptor() ([]byte, []int) {
+	return file_mako_v2_session_proto_rawDescGZIP(), []int{52}
+}
+
+func (x *MCPExtensionConfigs) GetConfigs() []*MCPExtensionConfig {
+	if x != nil {
+		return x.Configs
+	}
+	return nil
+}
+
+// RunTemplate executes a prompt template (including sandboxed JS scripts) on
+// the daemon so front-ends do not link the JS runtime (revision 63).
+type RunTemplate struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Source        []byte                 `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
+	Args          string                 `protobuf:"bytes,3,opt,name=args,proto3" json:"args,omitempty"`
+	Builtins      map[string]string      `protobuf:"bytes,4,rep,name=builtins,proto3" json:"builtins,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	SessionId     string                 `protobuf:"bytes,5,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	NodeId        string                 `protobuf:"bytes,6,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RunTemplate) Reset() {
+	*x = RunTemplate{}
+	mi := &file_mako_v2_session_proto_msgTypes[53]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RunTemplate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RunTemplate) ProtoMessage() {}
+
+func (x *RunTemplate) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_session_proto_msgTypes[53]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RunTemplate.ProtoReflect.Descriptor instead.
+func (*RunTemplate) Descriptor() ([]byte, []int) {
+	return file_mako_v2_session_proto_rawDescGZIP(), []int{53}
+}
+
+func (x *RunTemplate) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *RunTemplate) GetSource() []byte {
+	if x != nil {
+		return x.Source
+	}
+	return nil
+}
+
+func (x *RunTemplate) GetArgs() string {
+	if x != nil {
+		return x.Args
+	}
+	return ""
+}
+
+func (x *RunTemplate) GetBuiltins() map[string]string {
+	if x != nil {
+		return x.Builtins
+	}
+	return nil
+}
+
+func (x *RunTemplate) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *RunTemplate) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+// TemplateResult answers RunTemplate (revision 63).
+type TemplateResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Output        string                 `protobuf:"bytes,1,opt,name=output,proto3" json:"output,omitempty"`
+	Spawned       []*SessionInfo         `protobuf:"bytes,2,rep,name=spawned,proto3" json:"spawned,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TemplateResult) Reset() {
+	*x = TemplateResult{}
+	mi := &file_mako_v2_session_proto_msgTypes[54]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TemplateResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TemplateResult) ProtoMessage() {}
+
+func (x *TemplateResult) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_session_proto_msgTypes[54]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TemplateResult.ProtoReflect.Descriptor instead.
+func (*TemplateResult) Descriptor() ([]byte, []int) {
+	return file_mako_v2_session_proto_rawDescGZIP(), []int{54}
+}
+
+func (x *TemplateResult) GetOutput() string {
+	if x != nil {
+		return x.Output
+	}
+	return ""
+}
+
+func (x *TemplateResult) GetSpawned() []*SessionInfo {
+	if x != nil {
+		return x.Spawned
+	}
+	return nil
+}
+
 var File_mako_v2_session_proto protoreflect.FileDescriptor
 
 const file_mako_v2_session_proto_rawDesc = "" +
@@ -4586,7 +4894,31 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\x10estimated_tokens\x18\n" +
 	" \x01(\x05R\x0festimatedTokens\x12#\n" +
 	"\rbudget_tokens\x18\v \x01(\x05R\fbudgetTokens\x12!\n" +
-	"\fmcp_pointers\x18\f \x01(\bR\vmcpPointersB,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
+	"\fmcp_pointers\x18\f \x01(\bR\vmcpPointers\"\x19\n" +
+	"\x17ListMCPExtensionConfigs\"\xe9\x01\n" +
+	"\x12MCPExtensionConfig\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1c\n" +
+	"\textension\x18\x02 \x01(\tR\textension\x12)\n" +
+	"\x10default_settings\x18\x03 \x01(\tR\x0fdefaultSettings\x12'\n" +
+	"\x0fsettings_schema\x18\x04 \x01(\tR\x0esettingsSchema\x12;\n" +
+	"\x19installation_instructions\x18\x05 \x01(\tR\x18installationInstructions\x12\x14\n" +
+	"\x05error\x18\x06 \x01(\tR\x05error\"L\n" +
+	"\x13MCPExtensionConfigs\x125\n" +
+	"\aconfigs\x18\x01 \x03(\v2\x1b.mako.v2.MCPExtensionConfigR\aconfigs\"\x82\x02\n" +
+	"\vRunTemplate\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
+	"\x06source\x18\x02 \x01(\fR\x06source\x12\x12\n" +
+	"\x04args\x18\x03 \x01(\tR\x04args\x12>\n" +
+	"\bbuiltins\x18\x04 \x03(\v2\".mako.v2.RunTemplate.BuiltinsEntryR\bbuiltins\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x05 \x01(\tR\tsessionId\x12\x17\n" +
+	"\anode_id\x18\x06 \x01(\tR\x06nodeId\x1a;\n" +
+	"\rBuiltinsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"X\n" +
+	"\x0eTemplateResult\x12\x16\n" +
+	"\x06output\x18\x01 \x01(\tR\x06output\x12.\n" +
+	"\aspawned\x18\x02 \x03(\v2\x14.mako.v2.SessionInfoR\aspawnedB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_session_proto_rawDescOnce sync.Once
@@ -4600,7 +4932,7 @@ func file_mako_v2_session_proto_rawDescGZIP() []byte {
 	return file_mako_v2_session_proto_rawDescData
 }
 
-var file_mako_v2_session_proto_msgTypes = make([]protoimpl.MessageInfo, 51)
+var file_mako_v2_session_proto_msgTypes = make([]protoimpl.MessageInfo, 57)
 var file_mako_v2_session_proto_goTypes = []any{
 	(*ListSessions)(nil),             // 0: mako.v2.ListSessions
 	(*Sessions)(nil),                 // 1: mako.v2.Sessions
@@ -4652,28 +4984,34 @@ var file_mako_v2_session_proto_goTypes = []any{
 	(*SwitchSessionAgent)(nil),       // 47: mako.v2.SwitchSessionAgent
 	(*SwitchSessionAgentResult)(nil), // 48: mako.v2.SwitchSessionAgentResult
 	(*HandoffSummary)(nil),           // 49: mako.v2.HandoffSummary
-	nil,                              // 50: mako.v2.OpenSession.EnvEntry
-	(*timestamppb.Timestamp)(nil),    // 51: google.protobuf.Timestamp
+	(*ListMCPExtensionConfigs)(nil),  // 50: mako.v2.ListMCPExtensionConfigs
+	(*MCPExtensionConfig)(nil),       // 51: mako.v2.MCPExtensionConfig
+	(*MCPExtensionConfigs)(nil),      // 52: mako.v2.MCPExtensionConfigs
+	(*RunTemplate)(nil),              // 53: mako.v2.RunTemplate
+	(*TemplateResult)(nil),           // 54: mako.v2.TemplateResult
+	nil,                              // 55: mako.v2.OpenSession.EnvEntry
+	nil,                              // 56: mako.v2.RunTemplate.BuiltinsEntry
+	(*timestamppb.Timestamp)(nil),    // 57: google.protobuf.Timestamp
 }
 var file_mako_v2_session_proto_depIdxs = []int32{
 	4,  // 0: mako.v2.Sessions.sessions:type_name -> mako.v2.SessionInfo
-	50, // 1: mako.v2.OpenSession.env:type_name -> mako.v2.OpenSession.EnvEntry
+	55, // 1: mako.v2.OpenSession.env:type_name -> mako.v2.OpenSession.EnvEntry
 	3,  // 2: mako.v2.OpenSession.worktree:type_name -> mako.v2.Worktree
-	51, // 3: mako.v2.SessionInfo.started_at:type_name -> google.protobuf.Timestamp
-	51, // 4: mako.v2.SessionInfo.status_at:type_name -> google.protobuf.Timestamp
-	51, // 5: mako.v2.SessionInfo.last_output:type_name -> google.protobuf.Timestamp
+	57, // 3: mako.v2.SessionInfo.started_at:type_name -> google.protobuf.Timestamp
+	57, // 4: mako.v2.SessionInfo.status_at:type_name -> google.protobuf.Timestamp
+	57, // 5: mako.v2.SessionInfo.last_output:type_name -> google.protobuf.Timestamp
 	14, // 6: mako.v2.SessionInfo.approval:type_name -> mako.v2.Approval
 	3,  // 7: mako.v2.SessionInfo.worktree:type_name -> mako.v2.Worktree
-	51, // 8: mako.v2.SessionInfo.last_message:type_name -> google.protobuf.Timestamp
+	57, // 8: mako.v2.SessionInfo.last_message:type_name -> google.protobuf.Timestamp
 	13, // 9: mako.v2.SessionInfo.tasks:type_name -> mako.v2.BackgroundTask
 	12, // 10: mako.v2.SessionInfo.notice:type_name -> mako.v2.Notice
 	10, // 11: mako.v2.SessionInfo.dialog:type_name -> mako.v2.ScreenDialog
 	8,  // 12: mako.v2.SessionInfo.controls:type_name -> mako.v2.AgentControls
 	5,  // 13: mako.v2.SessionInfo.auth_error:type_name -> mako.v2.AuthError
 	6,  // 14: mako.v2.SessionInfo.goal:type_name -> mako.v2.GoalStatus
-	51, // 15: mako.v2.AuthError.detected_at:type_name -> google.protobuf.Timestamp
-	51, // 16: mako.v2.GoalStatus.observed_at:type_name -> google.protobuf.Timestamp
-	51, // 17: mako.v2.Approval.since:type_name -> google.protobuf.Timestamp
+	57, // 15: mako.v2.AuthError.detected_at:type_name -> google.protobuf.Timestamp
+	57, // 16: mako.v2.GoalStatus.observed_at:type_name -> google.protobuf.Timestamp
+	57, // 17: mako.v2.Approval.since:type_name -> google.protobuf.Timestamp
 	16, // 18: mako.v2.Approval.questions:type_name -> mako.v2.Question
 	15, // 19: mako.v2.Approval.options:type_name -> mako.v2.ApprovalOption
 	17, // 20: mako.v2.Question.options:type_name -> mako.v2.QuestionOption
@@ -4686,11 +5024,14 @@ var file_mako_v2_session_proto_depIdxs = []int32{
 	39, // 27: mako.v2.AgentModels.models:type_name -> mako.v2.AgentModel
 	4,  // 28: mako.v2.SwitchSessionAgentResult.session:type_name -> mako.v2.SessionInfo
 	49, // 29: mako.v2.SwitchSessionAgentResult.handoff:type_name -> mako.v2.HandoffSummary
-	30, // [30:30] is the sub-list for method output_type
-	30, // [30:30] is the sub-list for method input_type
-	30, // [30:30] is the sub-list for extension type_name
-	30, // [30:30] is the sub-list for extension extendee
-	0,  // [0:30] is the sub-list for field type_name
+	51, // 30: mako.v2.MCPExtensionConfigs.configs:type_name -> mako.v2.MCPExtensionConfig
+	56, // 31: mako.v2.RunTemplate.builtins:type_name -> mako.v2.RunTemplate.BuiltinsEntry
+	4,  // 32: mako.v2.TemplateResult.spawned:type_name -> mako.v2.SessionInfo
+	33, // [33:33] is the sub-list for method output_type
+	33, // [33:33] is the sub-list for method input_type
+	33, // [33:33] is the sub-list for extension type_name
+	33, // [33:33] is the sub-list for extension extendee
+	0,  // [0:33] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_session_proto_init() }
@@ -4709,7 +5050,7 @@ func file_mako_v2_session_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_v2_session_proto_rawDesc), len(file_mako_v2_session_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   51,
+			NumMessages:   57,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

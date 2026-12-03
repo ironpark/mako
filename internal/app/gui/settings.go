@@ -9,6 +9,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
+	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
@@ -601,11 +602,16 @@ func daemonSettings(m *model) ggui.Widget {
 				ui.Switch(m.Host.Field(func(d *hostDraft) *bool { return &d.RelayedOnly }), "").Name(T("Relayed-only mode"))),
 			stackedRow(T("This node's addresses"), T("Share the .b32.i2p address or local host:port to add this node as a peer."),
 				ggui.View(m.Conn, func(c connState) ggui.Widget {
-					text := T("Not on IVNP")
 					if addrs := c.Self.DialAddrs(); len(addrs) > 0 {
-						text = strings.Join(addrs, "\n")
+						return widget.Text(strings.Join(addrs, "\n")).Size(12).Color(skin.Muted).Selectable()
 					}
-					return widget.Text(text).Size(12).Color(skin.Muted).Selectable()
+					if p2pErr := strings.TrimSpace(c.Self.GetP2PError()); p2pErr != "" {
+						return widget.Column(
+							widget.Text(T("IVNP failed to start")).Size(12).Color(uitheme.Destructive),
+							widget.Text(p2pErr).Size(11.5).Color(skin.Muted).Selectable(),
+						).Gap(4)
+					}
+					return widget.Text(T("Not on IVNP")).Size(12).Color(skin.Muted).Selectable()
 				})),
 		),
 	)

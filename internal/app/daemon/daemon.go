@@ -108,6 +108,7 @@ type Daemon struct {
 	// or could not start, leaving the daemon to itself.
 	p2p    *p2p.Host
 	p2pPtr atomic.Pointer[p2p.Host]
+	p2pErr atomic.Pointer[string]
 	// keyPrint and ownerPrint are the fingerprints of the host's own key
 	// and of the SSH key vouching for it.
 	keyPrint, ownerPrint string
@@ -276,7 +277,15 @@ func (d *Daemon) Self() *protocol.Node {
 		// it, that it changed: a phone, which lets no one in.
 		WorkspaceDigest: d.workspace.currentDigest(),
 		Projects:        d.projects.get(),
+		P2PError:        d.p2pError(),
 	}
+}
+
+func (d *Daemon) p2pError() string {
+	if p := d.p2pErr.Load(); p != nil {
+		return *p
+	}
+	return ""
 }
 
 // publicSelf is this daemon as it shows itself to a node it does not let
@@ -286,6 +295,7 @@ func (d *Daemon) publicSelf() *protocol.Node {
 	self.Agents = nil
 	self.Projects = nil
 	self.WorkspaceDigest = nil
+	self.P2PError = ""
 	return self
 }
 
@@ -397,8 +407,11 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.configSyncWG.Wait()
 		d.conversations.stopAndWait()
 	}()
+	d.p2pErr.Store(nil)
 	if !cfg.P2P.Disabled {
 		if err := d.startP2P(ctx, dir); err != nil {
+			msg := err.Error()
+			d.p2pErr.Store(&msg)
 			d.log.Warn("IVNP did not start; this daemon has no peers", "err", err)
 		} else {
 			defer func() {

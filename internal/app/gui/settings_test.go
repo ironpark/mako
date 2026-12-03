@@ -17,6 +17,7 @@ import (
 	"github.com/ironpark/mako/internal/dev/mcp"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func TestPrefsNormalizeOutOfRangeValues(t *testing.T) {
@@ -2332,5 +2333,34 @@ func TestSaveHostKeepsFloodfillsEditedOverAChangeOnDisk(t *testing.T) {
 	}
 	if !slices.Equal(got.P2P.Mesh.Floodfills, []string{one, two}) {
 		t.Fatalf("floodfills written %q (%s)", got.P2P.Mesh.Floodfills, ggui.Peek(m.HostNote))
+	}
+}
+
+func TestDaemonSettingsShowsIVNPStartupFailure(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	m.Conn.Set(connState{
+		OK: true,
+		Self: &protocol.Node{
+			Id:       "local",
+			Name:     "This Mac",
+			P2PError: "listen tcp :4243: bind: address already in use",
+		},
+	})
+	m.Section.Set("daemon")
+
+	p := ggui.ProbeBuilder(func() ggui.Widget { return daemonSettings(m) }, ggui.Sz(1100, 1200))
+	defer p.Close()
+	p.Frame()
+
+	sem := p.Semantics().String()
+	if !strings.Contains(sem, T("IVNP failed to start")) {
+		t.Fatalf("expected IVNP startup failure label in settings:\n%s", sem)
+	}
+	if !strings.Contains(sem, "address already in use") {
+		t.Fatalf("expected IVNP startup failure reason in settings:\n%s", sem)
+	}
+	if strings.Contains(sem, T("Not on IVNP")) {
+		t.Fatalf("must not show 'Not on IVNP' when P2PError is set:\n%s", sem)
 	}
 }

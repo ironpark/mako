@@ -472,7 +472,7 @@ const file_mako_v2_sync_proto_rawDesc = "" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12'\n" +
 	"\x05value\x18\x02 \x01(\v2\x11.mako.v2.BytesRegR\x05value:\x028\x01\"@\n" +
 	"\x0fSyncAgentConfig\x12-\n" +
-	"\x05state\x18\x01 \x01(\v2\x17.mako.v2.AgentSyncStateR\x05stateB,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
+	"\x05state\x18\x01 \x01(\v2\x17.mako.v2.AgentSyncStateR\x05stateB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_sync_proto_rawDescOnce sync.Once

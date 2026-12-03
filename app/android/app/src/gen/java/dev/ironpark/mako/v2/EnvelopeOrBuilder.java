@@ -1865,5 +1865,103 @@ public interface EnvelopeOrBuilder extends
    */
   dev.ironpark.mako.v2.ResumeSession getResumeSession();
 
+  /**
+   * <pre>
+   * Daemon-side MCP extension config lookup, SSH test/install, and prompt
+   * template script execution (revision 63).
+   * </pre>
+   *
+   * <code>.mako.v2.ListMCPExtensionConfigs list_mcp_extension_configs = 185 [json_name = "listMcpExtensionConfigs"];</code>
+   * @return Whether the listMcpExtensionConfigs field is set.
+   */
+  boolean hasListMcpExtensionConfigs();
+  /**
+   * <pre>
+   * Daemon-side MCP extension config lookup, SSH test/install, and prompt
+   * template script execution (revision 63).
+   * </pre>
+   *
+   * <code>.mako.v2.ListMCPExtensionConfigs list_mcp_extension_configs = 185 [json_name = "listMcpExtensionConfigs"];</code>
+   * @return The listMcpExtensionConfigs.
+   */
+  dev.ironpark.mako.v2.ListMCPExtensionConfigs getListMcpExtensionConfigs();
+
+  /**
+   * <code>.mako.v2.MCPExtensionConfigs mcp_extension_configs = 186 [json_name = "mcpExtensionConfigs"];</code>
+   * @return Whether the mcpExtensionConfigs field is set.
+   */
+  boolean hasMcpExtensionConfigs();
+  /**
+   * <code>.mako.v2.MCPExtensionConfigs mcp_extension_configs = 186 [json_name = "mcpExtensionConfigs"];</code>
+   * @return The mcpExtensionConfigs.
+   */
+  dev.ironpark.mako.v2.MCPExtensionConfigs getMcpExtensionConfigs();
+
+  /**
+   * <code>.mako.v2.TestSSHHost test_ssh_host = 187 [json_name = "testSshHost"];</code>
+   * @return Whether the testSshHost field is set.
+   */
+  boolean hasTestSshHost();
+  /**
+   * <code>.mako.v2.TestSSHHost test_ssh_host = 187 [json_name = "testSshHost"];</code>
+   * @return The testSshHost.
+   */
+  dev.ironpark.mako.v2.TestSSHHost getTestSshHost();
+
+  /**
+   * <code>.mako.v2.SSHHostTestResult ssh_host_test_result = 188 [json_name = "sshHostTestResult"];</code>
+   * @return Whether the sshHostTestResult field is set.
+   */
+  boolean hasSshHostTestResult();
+  /**
+   * <code>.mako.v2.SSHHostTestResult ssh_host_test_result = 188 [json_name = "sshHostTestResult"];</code>
+   * @return The sshHostTestResult.
+   */
+  dev.ironpark.mako.v2.SSHHostTestResult getSshHostTestResult();
+
+  /**
+   * <code>.mako.v2.InstallSSHHost install_ssh_host = 189 [json_name = "installSshHost"];</code>
+   * @return Whether the installSshHost field is set.
+   */
+  boolean hasInstallSshHost();
+  /**
+   * <code>.mako.v2.InstallSSHHost install_ssh_host = 189 [json_name = "installSshHost"];</code>
+   * @return The installSshHost.
+   */
+  dev.ironpark.mako.v2.InstallSSHHost getInstallSshHost();
+
+  /**
+   * <code>.mako.v2.SSHHostInstallEvent ssh_host_install_event = 190 [json_name = "sshHostInstallEvent"];</code>
+   * @return Whether the sshHostInstallEvent field is set.
+   */
+  boolean hasSshHostInstallEvent();
+  /**
+   * <code>.mako.v2.SSHHostInstallEvent ssh_host_install_event = 190 [json_name = "sshHostInstallEvent"];</code>
+   * @return The sshHostInstallEvent.
+   */
+  dev.ironpark.mako.v2.SSHHostInstallEvent getSshHostInstallEvent();
+
+  /**
+   * <code>.mako.v2.RunTemplate run_template = 191 [json_name = "runTemplate"];</code>
+   * @return Whether the runTemplate field is set.
+   */
+  boolean hasRunTemplate();
+  /**
+   * <code>.mako.v2.RunTemplate run_template = 191 [json_name = "runTemplate"];</code>
+   * @return The runTemplate.
+   */
+  dev.ironpark.mako.v2.RunTemplate getRunTemplate();
+
+  /**
+   * <code>.mako.v2.TemplateResult template_result = 192 [json_name = "templateResult"];</code>
+   * @return Whether the templateResult field is set.
+   */
+  boolean hasTemplateResult();
+  /**
+   * <code>.mako.v2.TemplateResult template_result = 192 [json_name = "templateResult"];</code>
+   * @return The templateResult.
+   */
+  dev.ironpark.mako.v2.TemplateResult getTemplateResult();
+
   public dev.ironpark.mako.v2.Envelope.BodyCase getBodyCase();
 }

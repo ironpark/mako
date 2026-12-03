@@ -243,6 +243,17 @@ message Envelope {
 
     // Restart an exited or stopped session in place (revision 61).
     ResumeSession resume_session = 184;
+
+    // Daemon-side MCP extension config lookup, SSH test/install, and prompt
+    // template script execution (revision 63).
+    ListMCPExtensionConfigs list_mcp_extension_configs = 185;
+    MCPExtensionConfigs mcp_extension_configs = 186;
+    TestSSHHost test_ssh_host = 187;
+    SSHHostTestResult ssh_host_test_result = 188;
+    InstallSSHHost install_ssh_host = 189;
+    SSHHostInstallEvent ssh_host_install_event = 190;
+    RunTemplate run_template = 191;
+    TemplateResult template_result = 192;
   }
 }
 

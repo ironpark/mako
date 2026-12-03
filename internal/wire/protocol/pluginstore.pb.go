@@ -731,7 +731,7 @@ const file_mako_v2_pluginstore_proto_rawDesc = "" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x14\n" +
 	"\x05added\x18\x03 \x03(\tR\x05added\x121\n" +
 	"\x14previous_fingerprint\x18\x04 \x01(\tR\x13previousFingerprint\x12 \n" +
-	"\vfingerprint\x18\x05 \x01(\tR\vfingerprintB,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
+	"\vfingerprint\x18\x05 \x01(\tR\vfingerprintB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_pluginstore_proto_rawDescOnce sync.Once

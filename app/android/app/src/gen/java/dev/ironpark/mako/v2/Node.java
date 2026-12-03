@@ -37,6 +37,7 @@ public  final class Node extends
     linkError_ = "";
     workspaceDigest_ = com.google.protobuf.ByteString.EMPTY;
     projects_ = emptyProtobufList();
+    p2PError_ = "";
   }
   private int bitField0_;
   public static final int ID_FIELD_NUMBER = 1;
@@ -744,8 +745,8 @@ public  final class Node extends
   private java.lang.String peerId_;
   /**
    * <pre>
-   * peer_id is its libp2p identity, and multiaddrs where it listens for
-   * libp2p, relayed addresses included; empty from a daemon without it.
+   * peer_id is its IVNP destination identity (&lt;52&gt;.b32.i2p), and multiaddrs
+   * holds local host:port hints; empty from a daemon without P2P.
    * </pre>
    *
    * <code>string peer_id = 12 [json_name = "peerId"];</code>
@@ -757,8 +758,8 @@ public  final class Node extends
   }
   /**
    * <pre>
-   * peer_id is its libp2p identity, and multiaddrs where it listens for
-   * libp2p, relayed addresses included; empty from a daemon without it.
+   * peer_id is its IVNP destination identity (&lt;52&gt;.b32.i2p), and multiaddrs
+   * holds local host:port hints; empty from a daemon without P2P.
    * </pre>
    *
    * <code>string peer_id = 12 [json_name = "peerId"];</code>
@@ -771,8 +772,8 @@ public  final class Node extends
   }
   /**
    * <pre>
-   * peer_id is its libp2p identity, and multiaddrs where it listens for
-   * libp2p, relayed addresses included; empty from a daemon without it.
+   * peer_id is its IVNP destination identity (&lt;52&gt;.b32.i2p), and multiaddrs
+   * holds local host:port hints; empty from a daemon without P2P.
    * </pre>
    *
    * <code>string peer_id = 12 [json_name = "peerId"];</code>
@@ -786,8 +787,8 @@ public  final class Node extends
   }
   /**
    * <pre>
-   * peer_id is its libp2p identity, and multiaddrs where it listens for
-   * libp2p, relayed addresses included; empty from a daemon without it.
+   * peer_id is its IVNP destination identity (&lt;52&gt;.b32.i2p), and multiaddrs
+   * holds local host:port hints; empty from a daemon without P2P.
    * </pre>
    *
    * <code>string peer_id = 12 [json_name = "peerId"];</code>
@@ -798,8 +799,8 @@ public  final class Node extends
   }
   /**
    * <pre>
-   * peer_id is its libp2p identity, and multiaddrs where it listens for
-   * libp2p, relayed addresses included; empty from a daemon without it.
+   * peer_id is its IVNP destination identity (&lt;52&gt;.b32.i2p), and multiaddrs
+   * holds local host:port hints; empty from a daemon without P2P.
    * </pre>
    *
    * <code>string peer_id = 12 [json_name = "peerId"];</code>
@@ -1198,10 +1199,10 @@ public  final class Node extends
   private java.lang.String link_;
   /**
    * <pre>
-   * How the daemon answering stands linked to the node over libp2p: "up";
+   * How the daemon answering stands linked to the node over IVNP: "up";
    * "linking" while it tries; "down" while it waits to try again, at
    * relink_at, link_error saying why the last try failed. Empty for
-   * itself, a node without a libp2p identity, and a daemon too old to say.
+   * itself, a node without an IVNP identity, and a daemon too old to say.
    * </pre>
    *
    * <code>string link = 20 [json_name = "link"];</code>
@@ -1213,10 +1214,10 @@ public  final class Node extends
   }
   /**
    * <pre>
-   * How the daemon answering stands linked to the node over libp2p: "up";
+   * How the daemon answering stands linked to the node over IVNP: "up";
    * "linking" while it tries; "down" while it waits to try again, at
    * relink_at, link_error saying why the last try failed. Empty for
-   * itself, a node without a libp2p identity, and a daemon too old to say.
+   * itself, a node without an IVNP identity, and a daemon too old to say.
    * </pre>
    *
    * <code>string link = 20 [json_name = "link"];</code>
@@ -1229,10 +1230,10 @@ public  final class Node extends
   }
   /**
    * <pre>
-   * How the daemon answering stands linked to the node over libp2p: "up";
+   * How the daemon answering stands linked to the node over IVNP: "up";
    * "linking" while it tries; "down" while it waits to try again, at
    * relink_at, link_error saying why the last try failed. Empty for
-   * itself, a node without a libp2p identity, and a daemon too old to say.
+   * itself, a node without an IVNP identity, and a daemon too old to say.
    * </pre>
    *
    * <code>string link = 20 [json_name = "link"];</code>
@@ -1246,10 +1247,10 @@ public  final class Node extends
   }
   /**
    * <pre>
-   * How the daemon answering stands linked to the node over libp2p: "up";
+   * How the daemon answering stands linked to the node over IVNP: "up";
    * "linking" while it tries; "down" while it waits to try again, at
    * relink_at, link_error saying why the last try failed. Empty for
-   * itself, a node without a libp2p identity, and a daemon too old to say.
+   * itself, a node without an IVNP identity, and a daemon too old to say.
    * </pre>
    *
    * <code>string link = 20 [json_name = "link"];</code>
@@ -1260,10 +1261,10 @@ public  final class Node extends
   }
   /**
    * <pre>
-   * How the daemon answering stands linked to the node over libp2p: "up";
+   * How the daemon answering stands linked to the node over IVNP: "up";
    * "linking" while it tries; "down" while it waits to try again, at
    * relink_at, link_error saying why the last try failed. Empty for
-   * itself, a node without a libp2p identity, and a daemon too old to say.
+   * itself, a node without an IVNP identity, and a daemon too old to say.
    * </pre>
    *
    * <code>string link = 20 [json_name = "link"];</code>
@@ -1576,6 +1577,83 @@ public  final class Node extends
   private void removeProjects(int index) {
     ensureProjectsIsMutable();
     projects_.remove(index);
+  }
+
+  public static final int P2P_ERROR_FIELD_NUMBER = 25;
+  private java.lang.String p2PError_;
+  /**
+   * <pre>
+   * p2p_error records why IVNP failed to start on this daemon (for example,
+   * port :4243 already in use), empty when IVNP is running or disabled
+   * (revision 63).
+   * </pre>
+   *
+   * <code>string p2p_error = 25 [json_name = "p2pError"];</code>
+   * @return The p2pError.
+   */
+  @java.lang.Override
+  public java.lang.String getP2PError() {
+    return p2PError_;
+  }
+  /**
+   * <pre>
+   * p2p_error records why IVNP failed to start on this daemon (for example,
+   * port :4243 already in use), empty when IVNP is running or disabled
+   * (revision 63).
+   * </pre>
+   *
+   * <code>string p2p_error = 25 [json_name = "p2pError"];</code>
+   * @return The bytes for p2pError.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getP2PErrorBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(p2PError_);
+  }
+  /**
+   * <pre>
+   * p2p_error records why IVNP failed to start on this daemon (for example,
+   * port :4243 already in use), empty when IVNP is running or disabled
+   * (revision 63).
+   * </pre>
+   *
+   * <code>string p2p_error = 25 [json_name = "p2pError"];</code>
+   * @param value The p2pError to set.
+   */
+  private void setP2PError(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    p2PError_ = value;
+  }
+  /**
+   * <pre>
+   * p2p_error records why IVNP failed to start on this daemon (for example,
+   * port :4243 already in use), empty when IVNP is running or disabled
+   * (revision 63).
+   * </pre>
+   *
+   * <code>string p2p_error = 25 [json_name = "p2pError"];</code>
+   */
+  private void clearP2PError() {
+
+    p2PError_ = getDefaultInstance().getP2PError();
+  }
+  /**
+   * <pre>
+   * p2p_error records why IVNP failed to start on this daemon (for example,
+   * port :4243 already in use), empty when IVNP is running or disabled
+   * (revision 63).
+   * </pre>
+   *
+   * <code>string p2p_error = 25 [json_name = "p2pError"];</code>
+   * @param value The bytes for p2pError to set.
+   */
+  private void setP2PErrorBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    p2PError_ = value.toStringUtf8();
+
   }
 
   public static dev.ironpark.mako.v2.Node parseFrom(
@@ -2409,8 +2487,8 @@ public  final class Node extends
 
     /**
      * <pre>
-     * peer_id is its libp2p identity, and multiaddrs where it listens for
-     * libp2p, relayed addresses included; empty from a daemon without it.
+     * peer_id is its IVNP destination identity (&lt;52&gt;.b32.i2p), and multiaddrs
+     * holds local host:port hints; empty from a daemon without P2P.
      * </pre>
      *
      * <code>string peer_id = 12 [json_name = "peerId"];</code>
@@ -2422,8 +2500,8 @@ public  final class Node extends
     }
     /**
      * <pre>
-     * peer_id is its libp2p identity, and multiaddrs where it listens for
-     * libp2p, relayed addresses included; empty from a daemon without it.
+     * peer_id is its IVNP destination identity (&lt;52&gt;.b32.i2p), and multiaddrs
+     * holds local host:port hints; empty from a daemon without P2P.
      * </pre>
      *
      * <code>string peer_id = 12 [json_name = "peerId"];</code>
@@ -2436,8 +2514,8 @@ public  final class Node extends
     }
     /**
      * <pre>
-     * peer_id is its libp2p identity, and multiaddrs where it listens for
-     * libp2p, relayed addresses included; empty from a daemon without it.
+     * peer_id is its IVNP destination identity (&lt;52&gt;.b32.i2p), and multiaddrs
+     * holds local host:port hints; empty from a daemon without P2P.
      * </pre>
      *
      * <code>string peer_id = 12 [json_name = "peerId"];</code>
@@ -2452,8 +2530,8 @@ public  final class Node extends
     }
     /**
      * <pre>
-     * peer_id is its libp2p identity, and multiaddrs where it listens for
-     * libp2p, relayed addresses included; empty from a daemon without it.
+     * peer_id is its IVNP destination identity (&lt;52&gt;.b32.i2p), and multiaddrs
+     * holds local host:port hints; empty from a daemon without P2P.
      * </pre>
      *
      * <code>string peer_id = 12 [json_name = "peerId"];</code>
@@ -2466,8 +2544,8 @@ public  final class Node extends
     }
     /**
      * <pre>
-     * peer_id is its libp2p identity, and multiaddrs where it listens for
-     * libp2p, relayed addresses included; empty from a daemon without it.
+     * peer_id is its IVNP destination identity (&lt;52&gt;.b32.i2p), and multiaddrs
+     * holds local host:port hints; empty from a daemon without P2P.
      * </pre>
      *
      * <code>string peer_id = 12 [json_name = "peerId"];</code>
@@ -2876,10 +2954,10 @@ public  final class Node extends
 
     /**
      * <pre>
-     * How the daemon answering stands linked to the node over libp2p: "up";
+     * How the daemon answering stands linked to the node over IVNP: "up";
      * "linking" while it tries; "down" while it waits to try again, at
      * relink_at, link_error saying why the last try failed. Empty for
-     * itself, a node without a libp2p identity, and a daemon too old to say.
+     * itself, a node without an IVNP identity, and a daemon too old to say.
      * </pre>
      *
      * <code>string link = 20 [json_name = "link"];</code>
@@ -2891,10 +2969,10 @@ public  final class Node extends
     }
     /**
      * <pre>
-     * How the daemon answering stands linked to the node over libp2p: "up";
+     * How the daemon answering stands linked to the node over IVNP: "up";
      * "linking" while it tries; "down" while it waits to try again, at
      * relink_at, link_error saying why the last try failed. Empty for
-     * itself, a node without a libp2p identity, and a daemon too old to say.
+     * itself, a node without an IVNP identity, and a daemon too old to say.
      * </pre>
      *
      * <code>string link = 20 [json_name = "link"];</code>
@@ -2907,10 +2985,10 @@ public  final class Node extends
     }
     /**
      * <pre>
-     * How the daemon answering stands linked to the node over libp2p: "up";
+     * How the daemon answering stands linked to the node over IVNP: "up";
      * "linking" while it tries; "down" while it waits to try again, at
      * relink_at, link_error saying why the last try failed. Empty for
-     * itself, a node without a libp2p identity, and a daemon too old to say.
+     * itself, a node without an IVNP identity, and a daemon too old to say.
      * </pre>
      *
      * <code>string link = 20 [json_name = "link"];</code>
@@ -2925,10 +3003,10 @@ public  final class Node extends
     }
     /**
      * <pre>
-     * How the daemon answering stands linked to the node over libp2p: "up";
+     * How the daemon answering stands linked to the node over IVNP: "up";
      * "linking" while it tries; "down" while it waits to try again, at
      * relink_at, link_error saying why the last try failed. Empty for
-     * itself, a node without a libp2p identity, and a daemon too old to say.
+     * itself, a node without an IVNP identity, and a daemon too old to say.
      * </pre>
      *
      * <code>string link = 20 [json_name = "link"];</code>
@@ -2941,10 +3019,10 @@ public  final class Node extends
     }
     /**
      * <pre>
-     * How the daemon answering stands linked to the node over libp2p: "up";
+     * How the daemon answering stands linked to the node over IVNP: "up";
      * "linking" while it tries; "down" while it waits to try again, at
      * relink_at, link_error saying why the last try failed. Empty for
-     * itself, a node without a libp2p identity, and a daemon too old to say.
+     * itself, a node without an IVNP identity, and a daemon too old to say.
      * </pre>
      *
      * <code>string link = 20 [json_name = "link"];</code>
@@ -3277,6 +3355,85 @@ public  final class Node extends
       return this;
     }
 
+    /**
+     * <pre>
+     * p2p_error records why IVNP failed to start on this daemon (for example,
+     * port :4243 already in use), empty when IVNP is running or disabled
+     * (revision 63).
+     * </pre>
+     *
+     * <code>string p2p_error = 25 [json_name = "p2pError"];</code>
+     * @return The p2pError.
+     */
+    @java.lang.Override
+    public java.lang.String getP2PError() {
+      return instance.getP2PError();
+    }
+    /**
+     * <pre>
+     * p2p_error records why IVNP failed to start on this daemon (for example,
+     * port :4243 already in use), empty when IVNP is running or disabled
+     * (revision 63).
+     * </pre>
+     *
+     * <code>string p2p_error = 25 [json_name = "p2pError"];</code>
+     * @return The bytes for p2pError.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getP2PErrorBytes() {
+      return instance.getP2PErrorBytes();
+    }
+    /**
+     * <pre>
+     * p2p_error records why IVNP failed to start on this daemon (for example,
+     * port :4243 already in use), empty when IVNP is running or disabled
+     * (revision 63).
+     * </pre>
+     *
+     * <code>string p2p_error = 25 [json_name = "p2pError"];</code>
+     * @param value The p2pError to set.
+     * @return This builder for chaining.
+     */
+    public Builder setP2PError(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setP2PError(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * p2p_error records why IVNP failed to start on this daemon (for example,
+     * port :4243 already in use), empty when IVNP is running or disabled
+     * (revision 63).
+     * </pre>
+     *
+     * <code>string p2p_error = 25 [json_name = "p2pError"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearP2PError() {
+      copyOnWrite();
+      instance.clearP2PError();
+      return this;
+    }
+    /**
+     * <pre>
+     * p2p_error records why IVNP failed to start on this daemon (for example,
+     * port :4243 already in use), empty when IVNP is running or disabled
+     * (revision 63).
+     * </pre>
+     *
+     * <code>string p2p_error = 25 [json_name = "p2pError"];</code>
+     * @param value The bytes for p2pError to set.
+     * @return This builder for chaining.
+     */
+    public Builder setP2PErrorBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setP2PErrorBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Node)
   }
   @java.lang.Override
@@ -3320,13 +3477,14 @@ public  final class Node extends
             "workspaceDigest_",
             "projects_",
             dev.ironpark.mako.v2.ProjectScope.class,
+            "p2PError_",
           };
           java.lang.String info =
-              "\u0000\u0018\u0000\u0001\u0001\u0018\u0018\u0000\u0004\u0000\u0001\u0208\u0002\u0208" +
+              "\u0000\u0019\u0000\u0001\u0001\u0019\u0019\u0000\u0004\u0000\u0001\u0208\u0002\u0208" +
               "\u0003\u0208\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u0208\b\u1009\u0000\t\u021a" +
               "\n\u001b\u000b\u0002\f\u0208\r\u021a\u000e\u0007\u000f\u0007\u0010\u0208\u0011\u0208" +
               "\u0012\u000b\u0013\u0208\u0014\u0208\u0015\u0208\u0016\u1009\u0001\u0017\n\u0018" +
-              "\u001b";
+              "\u001b\u0019\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

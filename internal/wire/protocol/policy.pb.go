@@ -411,7 +411,7 @@ const file_mako_v2_policy_proto_rawDesc = "" +
 	"\x06detail\x18\x05 \x01(\tR\x06detail\x12\x16\n" +
 	"\x06action\x18\x06 \x01(\tR\x06action\x12\x17\n" +
 	"\arule_id\x18\a \x01(\tR\x06ruleId\x12\x12\n" +
-	"\x04rule\x18\b \x01(\tR\x04ruleB,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
+	"\x04rule\x18\b \x01(\tR\x04ruleB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_policy_proto_rawDescOnce sync.Once

@@ -192,8 +192,8 @@ public interface NodeOrBuilder extends
 
   /**
    * <pre>
-   * peer_id is its libp2p identity, and multiaddrs where it listens for
-   * libp2p, relayed addresses included; empty from a daemon without it.
+   * peer_id is its IVNP destination identity (&lt;52&gt;.b32.i2p), and multiaddrs
+   * holds local host:port hints; empty from a daemon without P2P.
    * </pre>
    *
    * <code>string peer_id = 12 [json_name = "peerId"];</code>
@@ -202,8 +202,8 @@ public interface NodeOrBuilder extends
   java.lang.String getPeerId();
   /**
    * <pre>
-   * peer_id is its libp2p identity, and multiaddrs where it listens for
-   * libp2p, relayed addresses included; empty from a daemon without it.
+   * peer_id is its IVNP destination identity (&lt;52&gt;.b32.i2p), and multiaddrs
+   * holds local host:port hints; empty from a daemon without P2P.
    * </pre>
    *
    * <code>string peer_id = 12 [json_name = "peerId"];</code>
@@ -318,10 +318,10 @@ public interface NodeOrBuilder extends
 
   /**
    * <pre>
-   * How the daemon answering stands linked to the node over libp2p: "up";
+   * How the daemon answering stands linked to the node over IVNP: "up";
    * "linking" while it tries; "down" while it waits to try again, at
    * relink_at, link_error saying why the last try failed. Empty for
-   * itself, a node without a libp2p identity, and a daemon too old to say.
+   * itself, a node without an IVNP identity, and a daemon too old to say.
    * </pre>
    *
    * <code>string link = 20 [json_name = "link"];</code>
@@ -330,10 +330,10 @@ public interface NodeOrBuilder extends
   java.lang.String getLink();
   /**
    * <pre>
-   * How the daemon answering stands linked to the node over libp2p: "up";
+   * How the daemon answering stands linked to the node over IVNP: "up";
    * "linking" while it tries; "down" while it waits to try again, at
    * relink_at, link_error saying why the last try failed. Empty for
-   * itself, a node without a libp2p identity, and a daemon too old to say.
+   * itself, a node without an IVNP identity, and a daemon too old to say.
    * </pre>
    *
    * <code>string link = 20 [json_name = "link"];</code>
@@ -409,4 +409,28 @@ public interface NodeOrBuilder extends
    * <code>repeated .mako.v2.ProjectScope projects = 24 [json_name = "projects"];</code>
    */
   int getProjectsCount();
+
+  /**
+   * <pre>
+   * p2p_error records why IVNP failed to start on this daemon (for example,
+   * port :4243 already in use), empty when IVNP is running or disabled
+   * (revision 63).
+   * </pre>
+   *
+   * <code>string p2p_error = 25 [json_name = "p2pError"];</code>
+   * @return The p2pError.
+   */
+  java.lang.String getP2PError();
+  /**
+   * <pre>
+   * p2p_error records why IVNP failed to start on this daemon (for example,
+   * port :4243 already in use), empty when IVNP is running or disabled
+   * (revision 63).
+   * </pre>
+   *
+   * <code>string p2p_error = 25 [json_name = "p2pError"];</code>
+   * @return The bytes for p2pError.
+   */
+  com.google.protobuf.ByteString
+      getP2PErrorBytes();
 }

@@ -261,7 +261,7 @@ const file_mako_v2_repotrust_proto_rawDesc = "" +
 	"\atrusted\x18\x04 \x01(\bR\atrusted\x12\x18\n" +
 	"\acontent\x18\x05 \x01(\fR\acontent\x129\n" +
 	"\n" +
-	"trusted_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\ttrustedAtB,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
+	"trusted_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\ttrustedAtB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_repotrust_proto_rawDescOnce sync.Once

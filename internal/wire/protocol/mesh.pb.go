@@ -183,7 +183,11 @@ type Node struct {
 	// projects are the multi-folder project scopes this node holds, sent to
 	// peers this node lets in (revision 48), so agents on other nodes know
 	// which folders belong to a shared project even before any session runs.
-	Projects      []*ProjectScope `protobuf:"bytes,24,rep,name=projects,proto3" json:"projects,omitempty"`
+	Projects []*ProjectScope `protobuf:"bytes,24,rep,name=projects,proto3" json:"projects,omitempty"`
+	// p2p_error records why IVNP failed to start on this daemon (for example,
+	// port :4243 already in use), empty when IVNP is running or disabled
+	// (revision 63).
+	P2PError      string `protobuf:"bytes,25,opt,name=p2p_error,json=p2pError,proto3" json:"p2p_error,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -384,6 +388,13 @@ func (x *Node) GetProjects() []*ProjectScope {
 		return x.Projects
 	}
 	return nil
+}
+
+func (x *Node) GetP2PError() string {
+	if x != nil {
+		return x.P2PError
+	}
+	return ""
 }
 
 // AgentInfo names an agent a node can launch and its profiles, and what
@@ -1744,6 +1755,403 @@ func (x *AccessRequest) GetAt() *timestamppb.Timestamp {
 	return nil
 }
 
+// SSHHostSpec carries the SSH connection fields a front-end tests or installs
+// makod onto through its daemon (revision 63).
+type SSHHostSpec struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Host          string                 `protobuf:"bytes,3,opt,name=host,proto3" json:"host,omitempty"`
+	Port          int32                  `protobuf:"varint,4,opt,name=port,proto3" json:"port,omitempty"`
+	User          string                 `protobuf:"bytes,5,opt,name=user,proto3" json:"user,omitempty"`
+	IdentityFile  string                 `protobuf:"bytes,6,opt,name=identity_file,json=identityFile,proto3" json:"identity_file,omitempty"`
+	ProxyJump     string                 `protobuf:"bytes,7,opt,name=proxy_jump,json=proxyJump,proto3" json:"proxy_jump,omitempty"`
+	DefaultDir    string                 `protobuf:"bytes,8,opt,name=default_dir,json=defaultDir,proto3" json:"default_dir,omitempty"`
+	Mode          string                 `protobuf:"bytes,9,opt,name=mode,proto3" json:"mode,omitempty"`
+	RemoteBinary  string                 `protobuf:"bytes,10,opt,name=remote_binary,json=remoteBinary,proto3" json:"remote_binary,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SSHHostSpec) Reset() {
+	*x = SSHHostSpec{}
+	mi := &file_mako_v2_mesh_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SSHHostSpec) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SSHHostSpec) ProtoMessage() {}
+
+func (x *SSHHostSpec) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_mesh_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SSHHostSpec.ProtoReflect.Descriptor instead.
+func (*SSHHostSpec) Descriptor() ([]byte, []int) {
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *SSHHostSpec) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *SSHHostSpec) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *SSHHostSpec) GetHost() string {
+	if x != nil {
+		return x.Host
+	}
+	return ""
+}
+
+func (x *SSHHostSpec) GetPort() int32 {
+	if x != nil {
+		return x.Port
+	}
+	return 0
+}
+
+func (x *SSHHostSpec) GetUser() string {
+	if x != nil {
+		return x.User
+	}
+	return ""
+}
+
+func (x *SSHHostSpec) GetIdentityFile() string {
+	if x != nil {
+		return x.IdentityFile
+	}
+	return ""
+}
+
+func (x *SSHHostSpec) GetProxyJump() string {
+	if x != nil {
+		return x.ProxyJump
+	}
+	return ""
+}
+
+func (x *SSHHostSpec) GetDefaultDir() string {
+	if x != nil {
+		return x.DefaultDir
+	}
+	return ""
+}
+
+func (x *SSHHostSpec) GetMode() string {
+	if x != nil {
+		return x.Mode
+	}
+	return ""
+}
+
+func (x *SSHHostSpec) GetRemoteBinary() string {
+	if x != nil {
+		return x.RemoteBinary
+	}
+	return ""
+}
+
+// TestSSHHost probes an SSH host from the daemon without leaving a persistent
+// ControlMaster behind (revision 63).
+type TestSSHHost struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Host          *SSHHostSpec           `protobuf:"bytes,1,opt,name=host,proto3" json:"host,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TestSSHHost) Reset() {
+	*x = TestSSHHost{}
+	mi := &file_mako_v2_mesh_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TestSSHHost) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TestSSHHost) ProtoMessage() {}
+
+func (x *TestSSHHost) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_mesh_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TestSSHHost.ProtoReflect.Descriptor instead.
+func (*TestSSHHost) Descriptor() ([]byte, []int) {
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *TestSSHHost) GetHost() *SSHHostSpec {
+	if x != nil {
+		return x.Host
+	}
+	return nil
+}
+
+// SSHHostTestResult answers TestSSHHost (revision 63).
+type SSHHostTestResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Os            string                 `protobuf:"bytes,1,opt,name=os,proto3" json:"os,omitempty"`
+	Arch          string                 `protobuf:"bytes,2,opt,name=arch,proto3" json:"arch,omitempty"`
+	Hostname      string                 `protobuf:"bytes,3,opt,name=hostname,proto3" json:"hostname,omitempty"`
+	Home          string                 `protobuf:"bytes,4,opt,name=home,proto3" json:"home,omitempty"`
+	Shell         string                 `protobuf:"bytes,5,opt,name=shell,proto3" json:"shell,omitempty"`
+	MakodPath     string                 `protobuf:"bytes,6,opt,name=makod_path,json=makodPath,proto3" json:"makod_path,omitempty"`
+	Agents        []string               `protobuf:"bytes,7,rep,name=agents,proto3" json:"agents,omitempty"`
+	LatencyMs     int64                  `protobuf:"varint,8,opt,name=latency_ms,json=latencyMs,proto3" json:"latency_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SSHHostTestResult) Reset() {
+	*x = SSHHostTestResult{}
+	mi := &file_mako_v2_mesh_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SSHHostTestResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SSHHostTestResult) ProtoMessage() {}
+
+func (x *SSHHostTestResult) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_mesh_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SSHHostTestResult.ProtoReflect.Descriptor instead.
+func (*SSHHostTestResult) Descriptor() ([]byte, []int) {
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *SSHHostTestResult) GetOs() string {
+	if x != nil {
+		return x.Os
+	}
+	return ""
+}
+
+func (x *SSHHostTestResult) GetArch() string {
+	if x != nil {
+		return x.Arch
+	}
+	return ""
+}
+
+func (x *SSHHostTestResult) GetHostname() string {
+	if x != nil {
+		return x.Hostname
+	}
+	return ""
+}
+
+func (x *SSHHostTestResult) GetHome() string {
+	if x != nil {
+		return x.Home
+	}
+	return ""
+}
+
+func (x *SSHHostTestResult) GetShell() string {
+	if x != nil {
+		return x.Shell
+	}
+	return ""
+}
+
+func (x *SSHHostTestResult) GetMakodPath() string {
+	if x != nil {
+		return x.MakodPath
+	}
+	return ""
+}
+
+func (x *SSHHostTestResult) GetAgents() []string {
+	if x != nil {
+		return x.Agents
+	}
+	return nil
+}
+
+func (x *SSHHostTestResult) GetLatencyMs() int64 {
+	if x != nil {
+		return x.LatencyMs
+	}
+	return 0
+}
+
+// InstallSSHHost installs or updates makod on an SSH host from the daemon,
+// streaming SSHHostInstallEvent progress frames until done=true (revision 63).
+type InstallSSHHost struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Host          *SSHHostSpec           `protobuf:"bytes,1,opt,name=host,proto3" json:"host,omitempty"`
+	RemoteDest    string                 `protobuf:"bytes,2,opt,name=remote_dest,json=remoteDest,proto3" json:"remote_dest,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InstallSSHHost) Reset() {
+	*x = InstallSSHHost{}
+	mi := &file_mako_v2_mesh_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InstallSSHHost) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InstallSSHHost) ProtoMessage() {}
+
+func (x *InstallSSHHost) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_mesh_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InstallSSHHost.ProtoReflect.Descriptor instead.
+func (*InstallSSHHost) Descriptor() ([]byte, []int) {
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *InstallSSHHost) GetHost() *SSHHostSpec {
+	if x != nil {
+		return x.Host
+	}
+	return nil
+}
+
+func (x *InstallSSHHost) GetRemoteDest() string {
+	if x != nil {
+		return x.RemoteDest
+	}
+	return ""
+}
+
+// SSHHostInstallEvent is one progress or completion frame for InstallSSHHost
+// (revision 63).
+type SSHHostInstallEvent struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Step          string                 `protobuf:"bytes,1,opt,name=step,proto3" json:"step,omitempty"`
+	Done          bool                   `protobuf:"varint,2,opt,name=done,proto3" json:"done,omitempty"`
+	RemotePath    string                 `protobuf:"bytes,3,opt,name=remote_path,json=remotePath,proto3" json:"remote_path,omitempty"`
+	Version       string                 `protobuf:"bytes,4,opt,name=version,proto3" json:"version,omitempty"`
+	Method        string                 `protobuf:"bytes,5,opt,name=method,proto3" json:"method,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SSHHostInstallEvent) Reset() {
+	*x = SSHHostInstallEvent{}
+	mi := &file_mako_v2_mesh_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SSHHostInstallEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SSHHostInstallEvent) ProtoMessage() {}
+
+func (x *SSHHostInstallEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_mesh_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SSHHostInstallEvent.ProtoReflect.Descriptor instead.
+func (*SSHHostInstallEvent) Descriptor() ([]byte, []int) {
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *SSHHostInstallEvent) GetStep() string {
+	if x != nil {
+		return x.Step
+	}
+	return ""
+}
+
+func (x *SSHHostInstallEvent) GetDone() bool {
+	if x != nil {
+		return x.Done
+	}
+	return false
+}
+
+func (x *SSHHostInstallEvent) GetRemotePath() string {
+	if x != nil {
+		return x.RemotePath
+	}
+	return ""
+}
+
+func (x *SSHHostInstallEvent) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+func (x *SSHHostInstallEvent) GetMethod() string {
+	if x != nil {
+		return x.Method
+	}
+	return ""
+}
+
 var File_mako_v2_mesh_proto protoreflect.FileDescriptor
 
 const file_mako_v2_mesh_proto_rawDesc = "" +
@@ -1754,7 +2162,7 @@ const file_mako_v2_mesh_proto_rawDesc = "" +
 	"\aversion\x18\x03 \x01(\tR\aversion\x12\x12\n" +
 	"\x04hops\x18\x06 \x01(\rR\x04hopsJ\x04\b\x01\x10\x02J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06R\anode_idR\ais_peerR\bauth_tagR\x05token\",\n" +
 	"\aWelcome\x12!\n" +
-	"\x04node\x18\x01 \x01(\v2\r.mako.v2.NodeR\x04node\"\xb9\x05\n" +
+	"\x04node\x18\x01 \x01(\v2\r.mako.v2.NodeR\x04node\"\xd6\x05\n" +
 	"\x04Node\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -1783,7 +2191,8 @@ const file_mako_v2_mesh_proto_rawDesc = "" +
 	"link_error\x18\x15 \x01(\tR\tlinkError\x127\n" +
 	"\trelink_at\x18\x16 \x01(\v2\x1a.google.protobuf.TimestampR\brelinkAt\x12)\n" +
 	"\x10workspace_digest\x18\x17 \x01(\fR\x0fworkspaceDigest\x121\n" +
-	"\bprojects\x18\x18 \x03(\v2\x15.mako.v2.ProjectScopeR\bprojects\"\x86\x03\n" +
+	"\bprojects\x18\x18 \x03(\v2\x15.mako.v2.ProjectScopeR\bprojects\x12\x1b\n" +
+	"\tp2p_error\x18\x19 \x01(\tR\bp2pError\"\x86\x03\n" +
 	"\tAgentInfo\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1a\n" +
 	"\bprofiles\x18\x02 \x03(\tR\bprofiles\x12\x12\n" +
@@ -1895,7 +2304,45 @@ const file_mako_v2_mesh_proto_rawDesc = "" +
 	"\x03key\x18\x02 \x01(\v2\x12.mako.v2.AccessKeyR\x03key\x12(\n" +
 	"\x05owner\x18\x03 \x01(\v2\x12.mako.v2.AccessKeyR\x05owner\x12\x12\n" +
 	"\x04note\x18\x04 \x01(\tR\x04note\x12*\n" +
-	"\x02at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x02atB,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
+	"\x02at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\"\x8b\x02\n" +
+	"\vSSHHostSpec\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
+	"\x04host\x18\x03 \x01(\tR\x04host\x12\x12\n" +
+	"\x04port\x18\x04 \x01(\x05R\x04port\x12\x12\n" +
+	"\x04user\x18\x05 \x01(\tR\x04user\x12#\n" +
+	"\ridentity_file\x18\x06 \x01(\tR\fidentityFile\x12\x1d\n" +
+	"\n" +
+	"proxy_jump\x18\a \x01(\tR\tproxyJump\x12\x1f\n" +
+	"\vdefault_dir\x18\b \x01(\tR\n" +
+	"defaultDir\x12\x12\n" +
+	"\x04mode\x18\t \x01(\tR\x04mode\x12#\n" +
+	"\rremote_binary\x18\n" +
+	" \x01(\tR\fremoteBinary\"7\n" +
+	"\vTestSSHHost\x12(\n" +
+	"\x04host\x18\x01 \x01(\v2\x14.mako.v2.SSHHostSpecR\x04host\"\xd3\x01\n" +
+	"\x11SSHHostTestResult\x12\x0e\n" +
+	"\x02os\x18\x01 \x01(\tR\x02os\x12\x12\n" +
+	"\x04arch\x18\x02 \x01(\tR\x04arch\x12\x1a\n" +
+	"\bhostname\x18\x03 \x01(\tR\bhostname\x12\x12\n" +
+	"\x04home\x18\x04 \x01(\tR\x04home\x12\x14\n" +
+	"\x05shell\x18\x05 \x01(\tR\x05shell\x12\x1d\n" +
+	"\n" +
+	"makod_path\x18\x06 \x01(\tR\tmakodPath\x12\x16\n" +
+	"\x06agents\x18\a \x03(\tR\x06agents\x12\x1d\n" +
+	"\n" +
+	"latency_ms\x18\b \x01(\x03R\tlatencyMs\"[\n" +
+	"\x0eInstallSSHHost\x12(\n" +
+	"\x04host\x18\x01 \x01(\v2\x14.mako.v2.SSHHostSpecR\x04host\x12\x1f\n" +
+	"\vremote_dest\x18\x02 \x01(\tR\n" +
+	"remoteDest\"\x90\x01\n" +
+	"\x13SSHHostInstallEvent\x12\x12\n" +
+	"\x04step\x18\x01 \x01(\tR\x04step\x12\x12\n" +
+	"\x04done\x18\x02 \x01(\bR\x04done\x12\x1f\n" +
+	"\vremote_path\x18\x03 \x01(\tR\n" +
+	"remotePath\x12\x18\n" +
+	"\aversion\x18\x04 \x01(\tR\aversion\x12\x16\n" +
+	"\x06method\x18\x05 \x01(\tR\x06methodB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_mesh_proto_rawDescOnce sync.Once
@@ -1909,7 +2356,7 @@ func file_mako_v2_mesh_proto_rawDescGZIP() []byte {
 	return file_mako_v2_mesh_proto_rawDescData
 }
 
-var file_mako_v2_mesh_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_mako_v2_mesh_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
 var file_mako_v2_mesh_proto_goTypes = []any{
 	(*Hello)(nil),                 // 0: mako.v2.Hello
 	(*Welcome)(nil),               // 1: mako.v2.Welcome
@@ -1930,40 +2377,47 @@ var file_mako_v2_mesh_proto_goTypes = []any{
 	(*Pairing)(nil),               // 16: mako.v2.Pairing
 	(*AccessKey)(nil),             // 17: mako.v2.AccessKey
 	(*AccessRequest)(nil),         // 18: mako.v2.AccessRequest
-	(*timestamppb.Timestamp)(nil), // 19: google.protobuf.Timestamp
-	(*ProjectScope)(nil),          // 20: mako.v2.ProjectScope
-	(*SessionInfo)(nil),           // 21: mako.v2.SessionInfo
-	(*WorkspaceState)(nil),        // 22: mako.v2.WorkspaceState
+	(*SSHHostSpec)(nil),           // 19: mako.v2.SSHHostSpec
+	(*TestSSHHost)(nil),           // 20: mako.v2.TestSSHHost
+	(*SSHHostTestResult)(nil),     // 21: mako.v2.SSHHostTestResult
+	(*InstallSSHHost)(nil),        // 22: mako.v2.InstallSSHHost
+	(*SSHHostInstallEvent)(nil),   // 23: mako.v2.SSHHostInstallEvent
+	(*timestamppb.Timestamp)(nil), // 24: google.protobuf.Timestamp
+	(*ProjectScope)(nil),          // 25: mako.v2.ProjectScope
+	(*SessionInfo)(nil),           // 26: mako.v2.SessionInfo
+	(*WorkspaceState)(nil),        // 27: mako.v2.WorkspaceState
 }
 var file_mako_v2_mesh_proto_depIdxs = []int32{
 	2,  // 0: mako.v2.Welcome.node:type_name -> mako.v2.Node
-	19, // 1: mako.v2.Node.last_seen:type_name -> google.protobuf.Timestamp
+	24, // 1: mako.v2.Node.last_seen:type_name -> google.protobuf.Timestamp
 	3,  // 2: mako.v2.Node.agents:type_name -> mako.v2.AgentInfo
-	19, // 3: mako.v2.Node.relink_at:type_name -> google.protobuf.Timestamp
-	20, // 4: mako.v2.Node.projects:type_name -> mako.v2.ProjectScope
+	24, // 3: mako.v2.Node.relink_at:type_name -> google.protobuf.Timestamp
+	25, // 4: mako.v2.Node.projects:type_name -> mako.v2.ProjectScope
 	4,  // 5: mako.v2.AgentInfo.profile_details:type_name -> mako.v2.AgentProfileInfo
 	2,  // 6: mako.v2.Nodes.nodes:type_name -> mako.v2.Node
 	2,  // 7: mako.v2.NodeState.node:type_name -> mako.v2.Node
-	21, // 8: mako.v2.NodeState.sessions:type_name -> mako.v2.SessionInfo
+	26, // 8: mako.v2.NodeState.sessions:type_name -> mako.v2.SessionInfo
 	2,  // 9: mako.v2.NodeState.peers:type_name -> mako.v2.Node
 	8,  // 10: mako.v2.NodeState.workspace:type_name -> mako.v2.Workspace
-	22, // 11: mako.v2.Workspace.state:type_name -> mako.v2.WorkspaceState
+	27, // 11: mako.v2.Workspace.state:type_name -> mako.v2.WorkspaceState
 	9,  // 12: mako.v2.Workspace.stage:type_name -> mako.v2.LayoutStage
 	17, // 13: mako.v2.AccessInfo.key:type_name -> mako.v2.AccessKey
 	17, // 14: mako.v2.AccessInfo.owner:type_name -> mako.v2.AccessKey
 	18, // 15: mako.v2.AccessInfo.requests:type_name -> mako.v2.AccessRequest
 	17, // 16: mako.v2.AccessInfo.keys:type_name -> mako.v2.AccessKey
 	16, // 17: mako.v2.AccessInfo.pairing:type_name -> mako.v2.Pairing
-	19, // 18: mako.v2.Pairing.expires:type_name -> google.protobuf.Timestamp
+	24, // 18: mako.v2.Pairing.expires:type_name -> google.protobuf.Timestamp
 	2,  // 19: mako.v2.AccessRequest.node:type_name -> mako.v2.Node
 	17, // 20: mako.v2.AccessRequest.key:type_name -> mako.v2.AccessKey
 	17, // 21: mako.v2.AccessRequest.owner:type_name -> mako.v2.AccessKey
-	19, // 22: mako.v2.AccessRequest.at:type_name -> google.protobuf.Timestamp
-	23, // [23:23] is the sub-list for method output_type
-	23, // [23:23] is the sub-list for method input_type
-	23, // [23:23] is the sub-list for extension type_name
-	23, // [23:23] is the sub-list for extension extendee
-	0,  // [0:23] is the sub-list for field type_name
+	24, // 22: mako.v2.AccessRequest.at:type_name -> google.protobuf.Timestamp
+	19, // 23: mako.v2.TestSSHHost.host:type_name -> mako.v2.SSHHostSpec
+	19, // 24: mako.v2.InstallSSHHost.host:type_name -> mako.v2.SSHHostSpec
+	25, // [25:25] is the sub-list for method output_type
+	25, // [25:25] is the sub-list for method input_type
+	25, // [25:25] is the sub-list for extension type_name
+	25, // [25:25] is the sub-list for extension extendee
+	0,  // [0:25] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_mesh_proto_init() }
@@ -1982,7 +2436,7 @@ func file_mako_v2_mesh_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_v2_mesh_proto_rawDesc), len(file_mako_v2_mesh_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   19,
+			NumMessages:   24,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

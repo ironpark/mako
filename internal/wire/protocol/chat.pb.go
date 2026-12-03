@@ -1635,7 +1635,7 @@ const file_mako_v2_chat_proto_rawDesc = "" +
 	"\x12SideQuestionAnswer\x12\x1a\n" +
 	"\bquestion\x18\x01 \x01(\tR\bquestion\x12\x16\n" +
 	"\x06answer\x18\x02 \x01(\tR\x06answer\x12\x12\n" +
-	"\x04mode\x18\x03 \x01(\tR\x04modeB,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
+	"\x04mode\x18\x03 \x01(\tR\x04modeB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_chat_proto_rawDescOnce sync.Once

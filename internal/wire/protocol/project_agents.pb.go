@@ -814,7 +814,7 @@ const file_mako_v2_project_agents_proto_rawDesc = "" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\x12*\n" +
 	"\x11parent_session_id\x18\x03 \x01(\tR\x0fparentSessionId\x12$\n" +
 	"\x0eparent_node_id\x18\x04 \x01(\tR\fparentNodeId\x12\x14\n" +
-	"\x05scope\x18\x05 \x01(\tR\x05scopeB,Z*github.com/ironpark/mako/internal/protocolb\x06proto3"
+	"\x05scope\x18\x05 \x01(\tR\x05scopeB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_project_agents_proto_rawDescOnce sync.Once
