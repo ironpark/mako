@@ -12,6 +12,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -41,6 +42,9 @@ func TestFilesTabBrowsesTheProject(t *testing.T) {
 	cfg := config.Default()
 	cfg.P2P.Listen = "127.0.0.1:0"
 	cfg.Discovery = config.Discovery{}
+	// Use a chat-capable agent backed by the default shell so switching to Chat
+	// mode below exercises the composer on every platform.
+	cfg.Agents = map[string]agentspec.Agent{"claude": {Command: []string{agentspec.DefaultShell()}}}
 	if err := savePrefs(prefs{DaemonMode: "auto"}.normalized()); err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +60,7 @@ func TestFilesTabBrowsesTheProject(t *testing.T) {
 	defer m.shutdown()
 
 	probeUntil(t, p, "the window to reach the app's daemon", func() bool { return ggui.Peek(m.Conn).OK })
-	m.launch("shell", "", project)
+	m.launch("claude", "", project)
 	probeUntil(t, p, "the session", func() bool { return ggui.Peek(m.Selected) != "" })
 	session := ggui.Peek(m.Selected)
 
