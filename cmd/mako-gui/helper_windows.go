@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+
+	"github.com/ironpark/mako/internal/sys/safeexec"
 )
 
 // execHelper runs prog with this process's standard streams and returns its
@@ -14,7 +16,7 @@ import (
 func execHelper(prog string, args []string) int {
 	cmd := exec.Command(prog, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	err := cmd.Run()
+	err := safeexec.Run(cmd)
 	var exit *exec.ExitError
 	switch {
 	case err == nil:

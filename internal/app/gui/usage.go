@@ -151,7 +151,7 @@ func usageOverlay(m *model, id string, src ggui.Readable[*protocol.Usage], topRi
 			return false
 		}
 		s, ok := sessionIn(m.Sessions.Get(), id)
-		return ok && hasCap(s, protocol.CapChat)
+		return ok && sessionChatCapable(m.Nodes.Get(), s)
 	})
 	chip := func() ggui.Widget {
 		return ggui.If(shown, func() ggui.Widget {

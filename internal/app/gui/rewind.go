@@ -124,11 +124,17 @@ func turnCheckpoint(list []gitops.CheckpointEntry, t turnPrompt) string {
 	return ""
 }
 
+// directSSHIn reports whether node in nodes is an SSH host reached without
+// makod (direct SSH mode).
+func directSSHIn(nodes []*protocol.Node, node string) bool {
+	n, ok := nodeIn(nodes, node)
+	return ok && n.HasFeature(sshremote.FeatureSSH) && !n.HasFeature(sshremote.FeatureSSHDaemon)
+}
+
 // directSSH reports whether node is an SSH host reached without makod,
 // whose git operations are a few the daemon runs over SSH.
 func (m *model) directSSH(node string) bool {
-	n, ok := nodeIn(ggui.Peek(m.Nodes), node)
-	return ok && n.HasFeature(sshremote.FeatureSSH) && !n.HasFeature(sshremote.FeatureSSHDaemon)
+	return directSSHIn(ggui.Peek(m.Nodes), node)
 }
 
 // codeRewind says whether a session's code can be rewound, and when it is

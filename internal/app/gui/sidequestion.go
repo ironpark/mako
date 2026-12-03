@@ -122,7 +122,8 @@ func (m *model) sideQuestionCapable(id string) (ok bool, reason string) {
 	if !found {
 		return false, ""
 	}
-	if !hasCap(s, protocol.CapSideQuestion) && !hasCap(s, protocol.CapChat) {
+	nodes := ggui.Peek(m.Nodes)
+	if !hasCap(s, protocol.CapSideQuestion) && !sessionChatCapable(nodes, s) {
 		return false, T("This agent does not support side chats.")
 	}
 	if s.GetNodeId() != "" && len(ggui.Peek(m.Nodes)) > 0 && !m.nodeHas(id, protocol.RevisionSideQuestion) {

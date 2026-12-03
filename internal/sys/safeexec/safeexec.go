@@ -81,35 +81,56 @@ func CheckExecutable(path string) error {
 	return checkExecutable(path, "", 0)
 }
 
-// Start runs Preflight before cmd.Start.
+// Win32 CreateProcess creation flags mirrored here so noWindowCreationFlags
+// can be tested on every platform while safeexec_windows.go applies it.
+const (
+	winDetachedProcess  uint32 = 0x00000008
+	winCreateNewConsole uint32 = 0x00000010
+	winCreateNoWindow   uint32 = 0x08000000
+)
+
+// noWindowCreationFlags adds CREATE_NO_WINDOW unless a mutually exclusive
+// console creation flag (DETACHED_PROCESS or CREATE_NEW_CONSOLE) is already set.
+func noWindowCreationFlags(flags uint32) uint32 {
+	if flags&(winDetachedProcess|winCreateNewConsole) != 0 {
+		return flags
+	}
+	return flags | winCreateNoWindow
+}
+
+// Start runs Preflight and HideConsole before cmd.Start.
 func Start(cmd *exec.Cmd) error {
 	if err := Preflight(cmd); err != nil {
 		return err
 	}
+	HideConsole(cmd)
 	return cmd.Start()
 }
 
-// Run runs Preflight before cmd.Run.
+// Run runs Preflight and HideConsole before cmd.Run.
 func Run(cmd *exec.Cmd) error {
 	if err := Preflight(cmd); err != nil {
 		return err
 	}
+	HideConsole(cmd)
 	return cmd.Run()
 }
 
-// Output runs Preflight before cmd.Output.
+// Output runs Preflight and HideConsole before cmd.Output.
 func Output(cmd *exec.Cmd) ([]byte, error) {
 	if err := Preflight(cmd); err != nil {
 		return nil, err
 	}
+	HideConsole(cmd)
 	return cmd.Output()
 }
 
-// CombinedOutput runs Preflight before cmd.CombinedOutput.
+// CombinedOutput runs Preflight and HideConsole before cmd.CombinedOutput.
 func CombinedOutput(cmd *exec.Cmd) ([]byte, error) {
 	if err := Preflight(cmd); err != nil {
 		return nil, err
 	}
+	HideConsole(cmd)
 	return cmd.CombinedOutput()
 }
 

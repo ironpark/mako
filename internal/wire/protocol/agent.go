@@ -414,6 +414,7 @@ const (
 	CapSubAgents                       // the subagents its calls start are followed
 	CapAnswerKeys                      // its questions are answered by AnswerQuestion
 	CapSideQuestion                    // its terminal or bridge answers side questions (/btw) natively
+	CapDirectSSH                       // direct-SSH PTY managed locally with no remote makod (no chat/hooks)
 )
 
 // Modes reported on SideQuestionAnswer.Mode.

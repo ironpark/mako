@@ -238,6 +238,8 @@ func (d *Daemon) loadSessions(dir string) error {
 			} else {
 				entry.Info.Caps = agentreg.Caps(entry.Info.GetAgent())
 			}
+		} else {
+			entry.Info.Caps = (agentreg.Caps(entry.Info.GetAgent()) &^ (protocol.CapChat | protocol.CapHooks | protocol.CapSubAgents)) | protocol.CapDirectSSH
 		}
 		if entry.TurnCheckpoint != nil && entry.TurnCheckpoint.Captured {
 			d.turns.restore(id, turnCheckpointRecord{

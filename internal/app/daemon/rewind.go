@@ -20,6 +20,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/sys/homefs"
 	"github.com/ironpark/mako/internal/sys/sandbox"
+	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
@@ -27,7 +28,7 @@ import (
 const rewindTimeout = 30 * time.Second
 
 func (d *Daemon) handleRewindSession(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
-	return serve(d, ctx, stream, env, protocol.TypeSessionInfo, func(r *protocol.RewindSession) (*protocol.SessionInfo, error) {
+	return serveWithDirect(d, ctx, stream, env, protocol.TypeSessionInfo, func(r *protocol.RewindSession) (*protocol.SessionInfo, error) {
 		return d.rewindSession(ctx, r)
 	})
 }
@@ -38,9 +39,16 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 		return nil, errors.New("rewind: missing session_id")
 	}
 
+	target := req.GetNodeId()
 	d.sessionMu.Lock()
 	live, hasLive := d.sessions.get(sessionID)
+	if hasLive && !d.sessionMatchesTarget(target, live.Info().GetNodeId()) {
+		live, hasLive = nil, false
+	}
 	saved, hasSaved := d.saved[sessionID]
+	if hasSaved && (saved.Info == nil || !d.sessionMatchesTarget(target, saved.Info.GetNodeId())) {
+		saved, hasSaved = savedSession{}, false
+	}
 	d.sessionMu.Unlock()
 	if !hasLive && !hasSaved {
 		return nil, fmt.Errorf("unknown session %q", sessionID)
@@ -57,6 +65,12 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 	} else {
 		info = proto.CloneOf(saved.Info)
 		transcriptPath = saved.TranscriptPath
+	}
+	if config.IsSSHNodeID(info.GetNodeId()) {
+		return nil, &protocol.CodedError{
+			Code:    protocol.CodeUnsupported,
+			Message: "rewind requires a remote makod daemon on SSH hosts",
+		}
 	}
 	if transcriptPath == "" && hasSaved {
 		transcriptPath = saved.TranscriptPath

@@ -159,8 +159,8 @@ func (d *Daemon) askSideQuestion(ctx context.Context, req *protocol.AskSideQuest
 	}
 	defer release()
 
-	s, hasLive := d.sessions.get(sessionID)
-	saved, hasSaved := d.savedSession(sessionID)
+	s, hasLive := d.scopedSession(req.GetNodeId(), sessionID)
+	saved, hasSaved := d.scopedSavedSession(req.GetNodeId(), sessionID)
 	if !hasLive && (!hasSaved || saved.Info == nil) {
 		return nil, fmt.Errorf("unknown session %q", sessionID)
 	}

@@ -171,14 +171,17 @@ func (m *model) toggleChat() {
 // reads. A session not listed yet, as the window starts, keeps the
 // setting, rather than showing its terminal until the list comes. Reactive.
 func (m *model) chatOn(id string) bool {
+	s, ok := sessionIn(m.Sessions.Get(), id)
+	if ok && !sessionChatCapable(m.Nodes.Get(), s) {
+		return false
+	}
 	if chat, ok := m.ChatModes.Get()[id]; ok {
 		return chat
 	}
 	if !isSessionTab(id) || !m.openChat.Get() {
 		return false
 	}
-	s, ok := sessionIn(m.Sessions.Get(), id)
-	return !ok || hasCap(s, protocol.CapChat)
+	return !ok || sessionChatCapable(m.Nodes.Get(), s)
 }
 
 func (m *model) loadChat(id string, state *chatState) {
@@ -374,11 +377,26 @@ func joinChat(older, newer []*protocol.ChatMessage) []*protocol.ChatMessage {
 	return out
 }
 
+// sessionChatCapable reports whether session s supports a readable Chat
+// transcript and usage view, combining per-session capability bits (which stay
+// accurate for locally retained direct-SSH sessions even after their host
+// upgrades to daemon mode) with the host's current direct-SSH fallback check
+// for older daemons.
+func sessionChatCapable(nodes []*protocol.Node, s *protocol.SessionInfo) bool {
+	if s == nil {
+		return false
+	}
+	if hasCap(s, protocol.CapDirectSSH) || directSSHIn(nodes, s.GetNodeId()) {
+		return false
+	}
+	return hasCap(s, protocol.CapChat)
+}
+
 // chatCapable reports whether a session's agent has a native conversation to
-// show. A plain shell has none, so it keeps its terminal alone.
+// show. A plain shell or direct-SSH session has none, so it keeps its terminal.
 func (m *model) chatCapable(id string) bool {
 	s, ok := m.session(id)
-	return ok && hasCap(s, protocol.CapChat)
+	return ok && sessionChatCapable(ggui.Peek(m.Nodes), s)
 }
 
 // hasCap reports whether mako follows what c says of s's agent: as the

@@ -6,9 +6,13 @@ import (
 	"os"
 	"os/exec"
 	"time"
+
+	"github.com/ironpark/mako/internal/sys/safeexec"
 )
 
-func prepareACPCommand(*exec.Cmd) {}
+func prepareACPCommand(cmd *exec.Cmd) {
+	safeexec.HideConsole(cmd)
+}
 
 func killACPProcessGroup(pid int, _ <-chan struct{}, _ time.Duration) {
 	if pid <= 0 {

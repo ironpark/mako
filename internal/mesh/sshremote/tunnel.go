@@ -20,19 +20,208 @@ import (
 	"github.com/ironpark/mako/internal/wire/transport"
 )
 
-// DaemonTunnel maintains an OpenSSH Unix-socket tunnel (`ssh -N -L`) to a
-// remote makod daemon running on an SSH host.
+// DaemonTunnel maintains an SSH tunnel to a remote makod daemon running on an
+// SSH host. On Unix with a `-L`-safe remote socket path it forwards to a local
+// 0600 Unix domain socket (LocalNet == "unix"). On Windows (or when a remote
+// socket path cannot be expressed safely in OpenSSH `-L` grammar), it runs a
+// private multiplexed stdio bridge over the SSH process's stdin/stdout pipes
+// (LocalNet == "stdio") so no local TCP port is ever exposed to other accounts.
 type DaemonTunnel struct {
 	Host       config.SSHHost
-	LocalSock  string
+	LocalNet   string // "unix" (default when empty) or "stdio"
+	LocalSock  string // local Unix socket path (empty for "stdio")
 	RemoteSock string
 	RemoteNode *protocol.Node
 
 	mu     sync.Mutex
 	cmd    *exec.Cmd
+	mux    *muxClient
+	job    io.Closer
 	cancel context.CancelFunc
 	done   chan struct{}
 	err    error
+}
+
+// validateRemoteSockPath rejects empty, relative, overly long, or
+// control-character socket paths returned by a remote host.
+func validateRemoteSockPath(p string) error {
+	if p == "" {
+		return errors.New("remote makod did not report its socket path")
+	}
+	if !strings.HasPrefix(p, "/") {
+		return fmt.Errorf("remote makod socket path %q is not absolute", p)
+	}
+	if len(p) > 1024 {
+		return errors.New("remote makod socket path is too long")
+	}
+	for i := 0; i < len(p); i++ {
+		if p[i] < 0x20 || p[i] == 0x7f {
+			return errors.New("remote makod socket path contains control characters")
+		}
+	}
+	return nil
+}
+
+// safeForSSHLocalForward reports whether p can be embedded verbatim as the
+// remote socket operand of OpenSSH `-L <local>:<remote>` without triggering
+// token/environment expansion or host:port splitting.
+func safeForSSHLocalForward(p string) bool {
+	if err := validateRemoteSockPath(p); err != nil {
+		return false
+	}
+	return !strings.ContainsAny(p, "%$:\\")
+}
+
+// pythonStdioMuxScript is a compact Python 3 fallback for remote hosts running
+// an older makod binary that does not yet implement `makod ssh-bridge`.
+const pythonStdioMuxScript = `import queue,socket,struct,sys,threading
+sock_path=sys.argv[1]
+inp,out=sys.stdin.buffer,sys.stdout.buffer
+wlock=threading.Lock()
+slock=threading.Lock()
+streams={}
+INIT_WIN,WIN_STEP,MAX_PAY=262144,65536,32768
+def send(op,sid,arg=0,data=b""):
+    hdr=struct.pack("!BII",op,sid,arg)
+    with wlock:
+        out.write(hdr)
+        if data: out.write(data)
+        out.flush()
+def read_exact(n):
+    buf=bytearray()
+    while len(buf)<n:
+        chunk=inp.read(n-len(buf))
+        if not chunk: return None
+        buf.extend(chunk)
+    return bytes(buf)
+class S:
+    def __init__(self,sid,conn):
+        self.sid,self.conn=sid,conn
+        self.cond=threading.Condition()
+        self.win=INIT_WIN
+        self.closed=False
+        self.q=queue.Queue(maxsize=32)
+        self.unacked=0
+    def close(self):
+        with self.cond:
+            if self.closed: return
+            self.closed=True
+            self.cond.notify_all()
+        try: self.q.put_nowait(False)
+        except Exception: pass
+        try: self.conn.close()
+        except Exception: pass
+        with slock:
+            if streams.get(self.sid) is self: del streams[self.sid]
+def writer(st):
+    while True:
+        item=st.q.get()
+        if item is False: return
+        if item is None:
+            try: st.conn.shutdown(socket.SHUT_WR)
+            except Exception: pass
+            continue
+        try: st.conn.sendall(item)
+        except Exception:
+            st.close()
+            try: send(6,st.sid)
+            except Exception: pass
+            return
+        st.unacked+=len(item)
+        if st.unacked>=WIN_STEP and not st.closed:
+            ack=st.unacked; st.unacked=0
+            try: send(4,st.sid,ack)
+            except Exception: return
+def opener(sid):
+    c=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+    c.settimeout(5.0)
+    try:
+        c.connect(sock_path)
+        c.settimeout(None)
+    except Exception as e:
+        try: c.close()
+        except Exception: pass
+        msg=str(e).encode("utf-8","replace")[:MAX_PAY]
+        try: send(7,sid,len(msg),msg)
+        except Exception: pass
+        return
+    st=S(sid,c)
+    with slock: streams[sid]=st
+    try: send(2,sid)
+    except Exception:
+        st.close(); return
+    threading.Thread(target=writer,args=(st,),daemon=True).start()
+    while True:
+        with st.cond:
+            while st.win<=0 and not st.closed: st.cond.wait()
+            if st.closed: return
+            n=min(MAX_PAY,st.win)
+        try: data=c.recv(n)
+        except Exception: data=b""
+        if data:
+            with st.cond:
+                st.win-=len(data)
+                if st.closed: return
+            try: send(3,sid,len(data),data)
+            except Exception:
+                st.close(); return
+        else:
+            if not st.closed:
+                try: send(5,sid)
+                except Exception: pass
+            return
+with wlock:
+    out.write(b"MKMUX01\n"); out.flush()
+try:
+    while True:
+        hdr=read_exact(9)
+        if not hdr: break
+        op,sid,arg=struct.unpack("!BII",hdr)
+        payload=b""
+        if op in (3,7):
+            if arg>MAX_PAY: break
+            if arg:
+                payload=read_exact(arg)
+                if payload is None: break
+        if op==1:
+            threading.Thread(target=opener,args=(sid,),daemon=True).start()
+        elif op==3:
+            with slock: st=streams.get(sid)
+            if st is not None:
+                try: st.q.put_nowait(payload)
+                except Exception:
+                    st.close()
+                    try: send(6,sid)
+                    except Exception: pass
+        elif op==4:
+            with slock: st=streams.get(sid)
+            if st is not None:
+                with st.cond:
+                    st.win+=arg; st.cond.notify_all()
+        elif op==5:
+            with slock: st=streams.get(sid)
+            if st is not None:
+                try: st.q.put_nowait(None)
+                except Exception: pass
+        elif op==6:
+            with slock: st=streams.get(sid)
+            if st is not None: st.close()
+finally:
+    with slock: rem=list(streams.values()); streams.clear()
+    for st in rem: st.close()
+`
+
+func stdioBridgeScript(makodPath, remoteSock string) string {
+	var b strings.Builder
+	b.WriteString(RemotePathPrelude)
+	b.WriteString("; ")
+	fmt.Fprintf(&b, "_bin=%s; _sock=%s; ", ShellQuote(makodPath), ShellQuote(remoteSock))
+	fmt.Fprintf(&b, `if "$_bin" %s >/dev/null 2>&1; then exec "$_bin" %s "$_sock"; fi; `,
+		ShellQuote(protocol.ArgSSHBridgeCheck), ShellQuote(protocol.ArgSSHBridge))
+	fmt.Fprintf(&b, `if command -v python3 >/dev/null 2>&1; then exec python3 -u -c %s "$_sock"; fi; `,
+		ShellQuote(pythonStdioMuxScript))
+	b.WriteString(`echo "remote host needs updated makod or python3 for SSH stdio bridge" >&2; exit 1`)
+	return b.String()
 }
 
 // ensureRemoteMakodScript starts makod in the background on the remote host if
@@ -109,13 +298,31 @@ sys.exit(1)
 	return b.String()
 }
 
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 // StartDaemonTunnel ensures makod is running on the remote host, starts an SSH
-// local Unix-socket forwarder to it, and verifies the forwarded daemon responds
-// to a mako protocol Hello/Welcome handshake.
+// tunnel to it, and verifies the forwarded daemon responds to a mako protocol
+// Hello/Welcome handshake.
 func StartDaemonTunnel(ctx context.Context, h config.SSHHost, makodPath, controlPath, localSock string, hello *protocol.Hello) (*DaemonTunnel, error) {
-	if runtime.GOOS == "windows" {
-		return nil, errors.New("SSH Unix-socket daemon tunnel is not supported on Windows; use direct SSH mode")
-	}
+	return startDaemonTunnel(ctx, h, makodPath, controlPath, localSock, hello, runtime.GOOS == "windows")
+}
+
+func startDaemonTunnel(ctx context.Context, h config.SSHHost, makodPath, controlPath, localSock string, hello *protocol.Hello, forceStdio bool) (*DaemonTunnel, error) {
 	if makodPath == "" {
 		return nil, errors.New("remote makod binary not found")
 	}
@@ -139,11 +346,103 @@ func StartDaemonTunnel(ctx context.Context, h config.SSHHost, makodPath, control
 			break
 		}
 	}
-	if remoteSock == "" {
-		return nil, errors.New("remote makod did not report its socket path")
+	if err := validateRemoteSockPath(remoteSock); err != nil {
+		return nil, err
 	}
 
-	// Step 2: Start `ssh -N -L localSock:remoteSock`.
+	// Step 2: Use private multiplexed stdio on Windows, or on Unix whenever the
+	// remote socket path cannot be safely embedded in OpenSSH's `-L` grammar.
+	if forceStdio || !safeForSSHLocalForward(remoteSock) {
+		return startStdioDaemonTunnel(ctx, h, makodPath, remoteSock, hello)
+	}
+	return startUnixDaemonTunnel(ctx, h, localSock, remoteSock, hello)
+}
+
+func startStdioDaemonTunnel(ctx context.Context, h config.SSHHost, makodPath, remoteSock string, hello *protocol.Hello) (*DaemonTunnel, error) {
+	fwdArgs, err := BaseArgs(h, Options{NoControlMaster: true})
+	if err != nil {
+		return nil, err
+	}
+	fullArgs := append(fwdArgs, "sh -c "+ShellQuote(stdioBridgeScript(makodPath, remoteSock)))
+
+	tctx, cancel := context.WithCancel(context.Background())
+	cmd := exec.CommandContext(tctx, SSHBinary, fullArgs...)
+	if err := safeexec.Preflight(cmd); err != nil {
+		cancel()
+		return nil, fmt.Errorf("start ssh stdio bridge: %w", err)
+	}
+	safeexec.HideConsole(cmd)
+	var tunStderr syncBuffer
+	cmd.Stderr = &tunStderr
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		cancel()
+		return nil, fmt.Errorf("start ssh stdio bridge: %w", err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = stdin.Close()
+		cancel()
+		return nil, fmt.Errorf("start ssh stdio bridge: %w", err)
+	}
+	if err := cmd.Start(); err != nil {
+		_ = stdin.Close()
+		_ = stdout.Close()
+		cancel()
+		return nil, fmt.Errorf("start ssh stdio bridge: %w", err)
+	}
+	job, _ := attachKillOnCloseJob(cmd)
+
+	tun := &DaemonTunnel{
+		Host:       h,
+		LocalNet:   "stdio",
+		RemoteSock: remoteSock,
+		cmd:        cmd,
+		job:        job,
+		cancel:     cancel,
+		done:       make(chan struct{}),
+	}
+	go func() {
+		err := cmd.Wait()
+		tun.mu.Lock()
+		tun.err = err
+		tun.mu.Unlock()
+		close(tun.done)
+	}()
+
+	setupCtx, setupCancel := context.WithTimeout(ctx, 10*time.Second)
+	defer setupCancel()
+
+	mux, err := newMuxClient(setupCtx, stdout, stdin, h.DisplayName())
+	if err != nil {
+		_ = stdin.Close()
+		_ = stdout.Close()
+		tun.Close()
+		if msg := CleanSSHError(tunStderr.String(), err); msg != "" {
+			return nil, fmt.Errorf("ssh stdio bridge failed: %s", msg)
+		}
+		return nil, fmt.Errorf("ssh stdio bridge failed: %w", err)
+	}
+	tun.mu.Lock()
+	tun.mux = mux
+	tun.mu.Unlock()
+
+	dialCtx, dialCancel := context.WithTimeout(setupCtx, 5*time.Second)
+	s, node, err := tun.dialGreeted(dialCtx, hello)
+	dialCancel()
+	if err != nil {
+		tun.Close()
+		if msg := CleanSSHError(tunStderr.String(), err); msg != "" {
+			return nil, fmt.Errorf("ssh tunnel to remote makod failed: %s", msg)
+		}
+		return nil, fmt.Errorf("ssh tunnel to remote makod failed: %w", err)
+	}
+	_ = s.Close()
+	tun.RemoteNode = node
+	return tun, nil
+}
+
+func startUnixDaemonTunnel(ctx context.Context, h config.SSHHost, localSock, remoteSock string, hello *protocol.Hello) (*DaemonTunnel, error) {
 	_ = os.Remove(localSock)
 	fwdArgs, err := BaseArgs(h, Options{NoControlMaster: true})
 	if err != nil {
@@ -158,18 +457,21 @@ func StartDaemonTunnel(ctx context.Context, h config.SSHHost, makodPath, control
 
 	tctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(tctx, SSHBinary, fullArgs...)
-	var tunStderr bytes.Buffer
+	var tunStderr syncBuffer
 	cmd.Stderr = &tunStderr
 	if err := safeexec.Start(cmd); err != nil {
 		cancel()
 		return nil, fmt.Errorf("start ssh tunnel: %w", err)
 	}
+	job, _ := attachKillOnCloseJob(cmd)
 
 	tun := &DaemonTunnel{
 		Host:       h,
+		LocalNet:   "unix",
 		LocalSock:  localSock,
 		RemoteSock: remoteSock,
 		cmd:        cmd,
+		job:        job,
 		cancel:     cancel,
 		done:       make(chan struct{}),
 	}
@@ -182,7 +484,8 @@ func StartDaemonTunnel(ctx context.Context, h config.SSHHost, makodPath, control
 		close(tun.done)
 	}()
 
-	// Step 3: Wait for localSock to become dialable and complete mako Hello/Welcome.
+	// Wait for the forwarded Unix socket to become dialable and complete the
+	// mako Hello/Welcome handshake.
 	deadline := time.Now().Add(10 * time.Second)
 	if dl, ok := ctx.Deadline(); ok && dl.Before(deadline) {
 		deadline = dl
@@ -220,8 +523,48 @@ func StartDaemonTunnel(ctx context.Context, h config.SSHHost, makodPath, control
 	return nil, errors.New("timed out waiting for ssh tunnel socket")
 }
 
-// Dial opens a raw Unix-socket stream to the forwarded remote makod.
+func (t *DaemonTunnel) dialGreeted(ctx context.Context, hello *protocol.Hello) (*transport.Stream, *protocol.Node, error) {
+	if t.LocalNet == "" || t.LocalNet == "unix" {
+		return transport.Dial(ctx, t.LocalSock, hello)
+	}
+	t.mu.Lock()
+	mux := t.mux
+	t.mu.Unlock()
+	if mux == nil {
+		return nil, nil, errMuxClosed
+	}
+	conn, err := mux.Dial(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	s := transport.NewStream(conn)
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	node, err := transport.Greet(s, hello)
+	_ = conn.SetDeadline(time.Time{})
+	if err != nil {
+		_ = conn.Close()
+		return nil, nil, err
+	}
+	return s, node, nil
+}
+
+// Dial opens a raw stream to the forwarded remote makod.
 func (t *DaemonTunnel) Dial(ctx context.Context) (*transport.Stream, error) {
+	if t.LocalNet == "stdio" {
+		t.mu.Lock()
+		mux := t.mux
+		t.mu.Unlock()
+		if mux == nil {
+			return nil, errMuxClosed
+		}
+		conn, err := mux.Dial(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return transport.NewPeerStream(conn), nil
+	}
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "unix", t.LocalSock)
 	if err != nil {
@@ -240,14 +583,28 @@ func (t *DaemonTunnel) Err() error {
 	return t.err
 }
 
-// Close terminates the SSH tunnel process and removes the local Unix socket.
+// Close terminates the SSH tunnel process, closes any private stdio mux and OS
+// job object, and removes the local Unix socket when Unix forwarding is used.
 func (t *DaemonTunnel) Close() error {
+	t.mu.Lock()
+	mux := t.mux
+	job := t.job
+	t.job = nil
+	t.mu.Unlock()
+	if mux != nil {
+		_ = mux.Close()
+	}
 	t.cancel()
 	select {
 	case <-t.done:
 	case <-time.After(2 * time.Second):
 	}
-	_ = os.Remove(t.LocalSock)
+	if job != nil {
+		_ = job.Close()
+	}
+	if t.LocalNet == "" || t.LocalNet == "unix" {
+		_ = os.Remove(t.LocalSock)
+	}
 	return nil
 }
 
@@ -257,6 +614,7 @@ type stdioConn struct {
 	cmd    *exec.Cmd
 	stdin  io.WriteCloser
 	stdout io.ReadCloser
+	job    io.Closer
 	once   sync.Once
 }
 
@@ -271,6 +629,9 @@ func (c *stdioConn) Close() error {
 			_ = c.cmd.Process.Kill()
 		}
 		_ = c.cmd.Wait()
+		if c.job != nil {
+			_ = c.job.Close()
+		}
 	})
 	return nil
 }
@@ -287,6 +648,10 @@ func OpenPortTunnel(ctx context.Context, h config.SSHHost, controlPath string, p
 	}
 	args := append([]string{"-W", fmt.Sprintf("127.0.0.1:%d", port)}, base...)
 	cmd := exec.CommandContext(ctx, SSHBinary, args...)
+	if err := safeexec.Preflight(cmd); err != nil {
+		return nil, err
+	}
+	safeexec.HideConsole(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -296,10 +661,11 @@ func OpenPortTunnel(ctx context.Context, h config.SSHHost, controlPath string, p
 		_ = stdin.Close()
 		return nil, err
 	}
-	if err := safeexec.Start(cmd); err != nil {
+	if err := cmd.Start(); err != nil {
 		_ = stdin.Close()
 		_ = stdout.Close()
 		return nil, err
 	}
-	return &stdioConn{cmd: cmd, stdin: stdin, stdout: stdout}, nil
+	job, _ := attachKillOnCloseJob(cmd)
+	return &stdioConn{cmd: cmd, stdin: stdin, stdout: stdout, job: job}, nil
 }

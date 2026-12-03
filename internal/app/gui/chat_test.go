@@ -14,6 +14,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -301,6 +302,101 @@ func TestShellHasNoChat(t *testing.T) {
 	m.Sessions.Set([]*protocol.SessionInfo{{Id: "c", Agent: "claude"}})
 	if !m.chatCapable("c") {
 		t.Fatal("a claude session does not count as chat-capable")
+	}
+}
+
+// Property under attack: A session running on a direct-SSH node (no remote
+// makod) or carrying per-session CapDirectSSH (retained locally even after its
+// host upgrades to daemon-tunneled SSH) must never count as chat-capable or
+// open Chat view, even when openChat is enabled or ChatModes was previously
+// true; new daemon-tunneled sessions on the upgraded host have Chat enabled.
+// Scope and seam: sessionChatCapable, model.chatCapable, model.chatOn, model.toggleChat, model.sideQuestionCapable.
+// Independent oracle: direct-SSH has no remote transcript reader; daemon-mode
+// SSH forwards ReadChat/WatchChat to remote makod.
+// Distinct fault: GUI opening broken Chat UI over working Terminal on direct-SSH
+// or re-enabling Chat on old direct sessions after host auto-upgrade.
+func TestDirectSSHSessionStaysInTerminalNotChat(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	m.Prefs.Update(func(p prefs) prefs { p.OpenView = openChat; return p })
+	m.Nodes.Set([]*protocol.Node{{
+		Id:       "ssh:mac",
+		Name:     "mac",
+		Source:   "ssh",
+		Revision: protocol.RevisionSideQuestion,
+		Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDirect},
+	}})
+	m.Sessions.Set([]*protocol.SessionInfo{
+		{
+			Id:     "s-direct-old",
+			NodeId: "ssh:mac",
+			Agent:  "claude",
+			Caps:   protocol.CapDirectSSH | protocol.CapSideQuestion,
+		},
+		{
+			Id:     "s-direct-legacy",
+			NodeId: "ssh:mac",
+			Agent:  "codex",
+			Caps:   protocol.CapChat | protocol.CapHooks,
+		},
+	})
+	m.Selected.Set("s-direct-old")
+	m.setChatMode("s-direct-old", true)
+	m.setChatMode("s-direct-legacy", true)
+
+	for _, id := range []string{"s-direct-old", "s-direct-legacy"} {
+		if m.chatCapable(id) {
+			t.Fatalf("%s must not be chat-capable on direct SSH", id)
+		}
+		if m.chatOn(id) {
+			t.Fatalf("%s must show Terminal even with ChatModes override", id)
+		}
+	}
+	m.toggleChat()
+	if m.chatOn("s-direct-old") {
+		t.Fatal("toggleChat must not enable Chat on a direct-SSH session")
+	}
+	// Native PTY side questions stay allowed on s-direct-old, while
+	// transcript-only side chats are disallowed on s-direct-legacy.
+	if ok, reason := m.sideQuestionCapable("s-direct-old"); !ok {
+		t.Fatalf("native PTY CapSideQuestion on direct SSH was blocked: %s", reason)
+	}
+	if ok, _ := m.sideQuestionCapable("s-direct-legacy"); ok {
+		t.Fatal("transcript-only side chat must be disallowed on direct SSH")
+	}
+
+	// After the SSH host upgrades to daemon-tunneled mode, the retained old
+	// direct-SSH session (CapDirectSSH) STILL stays Terminal-only, while a new
+	// daemon-tunneled session on the same host gets full Chat capability.
+	m.Nodes.Set([]*protocol.Node{{
+		Id:       "ssh:mac",
+		Name:     "mac",
+		Source:   "ssh",
+		Revision: protocol.RevisionSideQuestion,
+		Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDaemon},
+	}})
+	m.Sessions.Set([]*protocol.SessionInfo{
+		{
+			Id:     "s-direct-old",
+			NodeId: "ssh:mac",
+			Agent:  "claude",
+			Caps:   protocol.CapDirectSSH | protocol.CapSideQuestion,
+		},
+		{
+			Id:     "s-daemon-new",
+			NodeId: "ssh:mac",
+			Agent:  "claude",
+			Caps:   protocol.CapChat | protocol.CapHooks,
+		},
+	})
+	if m.chatCapable("s-direct-old") || m.chatOn("s-direct-old") {
+		t.Fatal("retained direct-SSH session must remain Terminal-only after host upgrade")
+	}
+	if !m.chatCapable("s-daemon-new") {
+		t.Fatal("daemon-tunneled SSH session should be chat-capable")
+	}
+	if !m.chatOn("s-daemon-new") {
+		t.Fatal("daemon-tunneled SSH session should allow Chat view")
 	}
 }
 

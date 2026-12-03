@@ -763,7 +763,7 @@ func (b *acpBridge) createTerminal(_ context.Context, params *acp1.CreateTermina
 	cmd.WaitDelay = acpTerminalWaitDelay
 	prepareACPCommand(cmd)
 
-	if err := cmd.Start(); err != nil {
+	if err := safeexec.Start(cmd); err != nil {
 		releaseSlot()
 		return nil, err
 	}

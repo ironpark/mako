@@ -1221,7 +1221,7 @@ func (d *Daemon) handleSubscribeSession(ctx context.Context, stream *transport.S
 		if isLocalOnlyAHP(ctx) {
 			return fmt.Errorf("ahp scope is local; remote node %q is not allowed", req.GetNodeId())
 		}
-		if !d.isDirectSSH(req.GetNodeId()) {
+		if !d.isDirectSSH(req.GetNodeId()) && !d.ownsLocalSSHSession(req.GetNodeId(), req.GetSessionId()) {
 			wireReq := req
 			if isExternalFrontEnd(ctx) && !req.GetExternal() {
 				wireReq = proto.CloneOf(req)
@@ -1233,7 +1233,7 @@ func (d *Daemon) handleSubscribeSession(ctx context.Context, stream *transport.S
 	if err := checkClient(req.GetClientId()); err != nil {
 		return err
 	}
-	s, ok := d.sessions.get(req.GetSessionId())
+	s, ok := d.scopedSession(req.GetNodeId(), req.GetSessionId())
 	if !ok {
 		return fmt.Errorf("unknown session %s", req.GetSessionId())
 	}

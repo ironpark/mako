@@ -20,6 +20,7 @@ import (
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/sys/homefs"
+	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
@@ -904,13 +905,25 @@ func (d *Daemon) handleWatchChat(ctx context.Context, stream *transport.Stream, 
 	if err != nil {
 		return err
 	}
-	if !d.local(req.GetNodeId()) {
+	if !d.local(req.GetNodeId()) && !d.isDirectSSH(req.GetNodeId()) && !d.ownsLocalSSHSession(req.GetNodeId(), req.GetSessionId()) {
 		return d.relayToPeer(ctx, protocol.TypeWatchChat, req, stream)
 	}
 	id, subagent := req.GetSessionId(), req.GetAgent()
-	s, ok := d.sessions.get(id)
+	s, ok := d.scopedSession(req.GetNodeId(), id)
 	if !ok {
 		return fmt.Errorf("unknown session %s", id)
+	}
+	if config.IsSSHNodeID(s.Info().GetNodeId()) {
+		h := watchStreamHangup(stream, nil)
+		defer func() {
+			err = h.finish(ctx, env.GetId(), err)
+		}()
+		select {
+		case err := <-h.gone:
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 	key := liveKey(id, subagent)
 	size := func() int64 {

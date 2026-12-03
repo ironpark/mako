@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -93,3 +94,6 @@ func isTransientStartError(err error) bool {
 		errors.Is(err, syscall.ENFILE) ||
 		errors.Is(err, syscall.EINTR)
 }
+
+// HideConsole is a no-op on non-Windows platforms.
+func HideConsole(*exec.Cmd) {}

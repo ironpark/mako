@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/sys/secretseal"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/pkg/fsutil"
@@ -308,18 +309,29 @@ func runSecretExec(args []string, stdin io.Reader, stdout, stderr io.Writer, get
 		return 1
 	default:
 	}
+	// mako-secret exec is a foreground CLI helper run inside an interactive
+	// terminal/PTY: preflight the command without setting CREATE_NO_WINDOW so
+	// Windows console Ctrl+C signals still reach the child cleanly.
+	if err := safeexec.Preflight(cmd); err != nil {
+		fmt.Fprintln(stderr, "mako-secret exec:", err)
+		return 127
+	}
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintln(stderr, "mako-secret exec:", err)
 		return 127
 	}
 	// A signal goes to the command, which ends first: what it was given
-	// is cleaned up after.
+	// is cleaned up after. On Windows, Process.Signal(os.Interrupt) is
+	// unsupported, so fall back to Kill so cancellation still tears down
+	// the child and releases temporary secret files / askpass services.
 	stopSigs := make(chan struct{})
 	go func() {
 		for {
 			select {
 			case sig := <-sigs:
-				_ = cmd.Process.Signal(sig)
+				if err := cmd.Process.Signal(sig); err != nil {
+					_ = cmd.Process.Kill()
+				}
 			case <-stopSigs:
 				return
 			}
