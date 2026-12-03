@@ -251,4 +251,16 @@ class ChatActionsTest {
         val t4 = BackgroundTask.newBuilder().setId("4").setRunning(true).build()
         assertEquals(listOf("4", "2", "3", "1"), sortBackgroundTasks(listOf(t1, t2, t3, t4)).map { it.id })
     }
+
+    @Test fun toolLabelPrefersWhatTheAgentCalledIt() {
+        // What its arguments call it, over the detail made of them.
+        assertEquals("Check repo status", toolLabel("git status", """{"command":"git status","description":"Check repo status"}"""))
+        // Arguments that do not say: the detail, else what of them reads best.
+        assertEquals("git status", toolLabel("git status", """{"command":"git status"}"""))
+        assertEquals("/tmp/a.kt", toolLabel("", """{"file_path":"/tmp/a.kt","old_string":"foo"}"""))
+        // Arguments that are not JSON: the detail, else themselves, in one line.
+        assertEquals("ls -la", toolLabel("ls -la", "ls -la\n/tmp"))
+        assertEquals("ls -la /tmp", toolLabel("", "ls -la\n/tmp"))
+        assertEquals("", toolLabel("", ""))
+    }
 }

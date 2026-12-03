@@ -1,5 +1,26 @@
 package dev.ironpark.mako.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.widget.Toast
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PriorityHigh
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.RepeatMode
@@ -393,20 +414,27 @@ fun ChatView(
     if (sortedTasks.isNotEmpty()) lastTasks = sortedTasks
 
     Column(modifier) {
-        chat?.takeIf { it.hasUsage() }?.let { UsageStrip(it.usage) }
-        if (session.hasControls()) {
-            val fastModeActive = session.fastMode || (chat?.usage?.hasFastMode() == true && chat?.usage?.fastMode == true)
-            AgentControlsRow(
-                c = session.controls,
-                usage = chat?.usage,
-                catalog = modelCatalog,
-                fastMode = fastModeActive,
-                onSetFastMode = if (session.controls.fastMode) ({ on ->
-                    scope.launch { runCatching { mesh.configure(session, fastMode = on) }.onFailure { error = it.message } }
-                }) else null,
-            ) { mode, model, effort ->
-                scope.launch { runCatching { mesh.configure(session, mode, model, effort) }.onFailure { error = it.message } }
+        // One row over the conversation: what the agent may do, its model, and how full its context is.
+        val usage = chat?.takeIf { it.hasUsage() }?.usage
+        if (session.hasControls() || usage != null) Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (session.hasControls()) {
+                val fastModeActive = session.fastMode || (chat?.usage?.hasFastMode() == true && chat?.usage?.fastMode == true)
+                AgentControlsRow(
+                    c = session.controls,
+                    usage = chat?.usage,
+                    catalog = modelCatalog,
+                    fastMode = fastModeActive,
+                    onSetFastMode = if (session.controls.fastMode) ({ on ->
+                        scope.launch { runCatching { mesh.configure(session, fastMode = on) }.onFailure { error = it.message } }
+                    }) else null,
+                ) { mode, model, effort ->
+                    scope.launch { runCatching { mesh.configure(session, mode, model, effort) }.onFailure { error = it.message } }
+                }
             }
+            if (usage != null) UsageChip(usage)
         }
         AnimatedVisibility(
             visible = error != null,
@@ -648,13 +676,22 @@ private fun QuestionBanner(question: String, onAnswer: () -> Unit) {
 
 private data class UsageMetric(val name: String, val used: Float, val resetText: String = "")
 
+/** The colour of a share used: as it is, a warning past seven tenths, red past nine. */
+@Composable
+private fun usageColor(used: Float): Color = when {
+    used >= 0.9f -> StatusColors.Approval
+    used >= 0.7f -> StatusColors.Waiting
+    else -> MaterialTheme.colorScheme.primary
+}
+
 /**
- * UsageStrip shows context window fill, account rate limits (with reset time),
- * and estimated cost. Tapping toggles between Used % and Remaining %.
+ * UsageChip is how full the conversation's context is, as a ring and its
+ * percent, beside the agent's controls; tapped, it lists the context and
+ * the account's limits, each with when it resets, and what the session
+ * has cost.
  */
 @Composable
-private fun UsageStrip(u: Usage) {
-    var showRemaining by rememberSaveable { mutableStateOf(false) }
+private fun UsageChip(u: Usage) {
     val hasResets = remember(u.limitsList) { u.limitsList.any { it.resets > 0L } }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(hasResets) {
@@ -682,74 +719,80 @@ private fun UsageStrip(u: Usage) {
     val costText = remember(u.costUsd) { formatCost(u.costUsd) }
     if (parts.isEmpty() && costText.isEmpty()) return
 
-    val toggleLabel = stringResource(R.string.usage_toggle_mode)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable(
-                enabled = parts.isNotEmpty(),
-                role = Role.Button,
-                onClickLabel = toggleLabel,
-            ) { showRemaining = !showRemaining }
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 5.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        for (metric in parts) {
-            val color = when {
-                metric.used >= 0.9f -> StatusColors.Approval
-                metric.used >= 0.7f -> StatusColors.Waiting
-                else -> MaterialTheme.colorScheme.primary
-            }
-            val targetProgress = if (showRemaining) (1f - metric.used).coerceIn(0f, 1f) else metric.used.coerceIn(0f, 1f)
-            val animatedProgress by animateFloatAsState(
-                targetValue = targetProgress,
-                animationSpec = MakoMotion.GentleSpring,
-                label = "usageBar",
-            )
-            val usedPct = (metric.used * 100f + 0.5f).toInt().coerceIn(0, 100)
-            val leftPct = 100 - usedPct
-            val pctText = if (showRemaining) stringResource(R.string.usage_left_pct, leftPct) else "$usedPct%"
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(metric.name, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.width(6.dp))
-                LinearProgressIndicator(
-                    progress = { animatedProgress },
-                    modifier = Modifier.width(48.dp),
-                    color = color,
-                    strokeCap = StrokeCap.Round,
-                    gapSize = 0.dp,
-                    drawStopIndicator = {},
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(pctText, style = MaterialTheme.typography.labelSmall.tabular(), color = color)
-                if (metric.resetText.isNotEmpty()) {
+    var open by remember { mutableStateOf(false) }
+    val lead = parts.firstOrNull()
+    val said = stringResource(R.string.usage_title) + lead?.let { ", ${it.name} ${pct(it.used)}%" }.orEmpty()
+    Box {
+        Surface(
+            onClick = { open = true },
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = MakoColors.cardBorderStroke,
+            modifier = Modifier.clearAndSetSemantics { contentDescription = said; role = Role.Button },
+        ) {
+            Row(Modifier.heightIn(min = 36.dp).padding(start = 10.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (lead != null) {
+                    val color = usageColor(lead.used)
+                    val track = MaterialTheme.colorScheme.surfaceContainerHighest
+                    val sweep by animateFloatAsState(lead.used, MakoMotion.GentleSpring, label = "usageRing")
+                    Canvas(Modifier.size(16.dp)) {
+                        val stroke = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round)
+                        val inset = stroke.width / 2
+                        val arc = Size(size.width - stroke.width, size.height - stroke.width)
+                        drawArc(track, 0f, 360f, false, Offset(inset, inset), arc, style = stroke)
+                        drawArc(color, -90f, 360f * sweep, false, Offset(inset, inset), arc, style = stroke)
+                    }
+                    Spacer(Modifier.width(7.dp))
                     Text(
-                        " · ${metric.resetText}",
-                        style = MaterialTheme.typography.labelSmall.tabular(),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        "${pct(lead.used)}%", style = MaterialTheme.typography.labelMedium.tabular(), fontWeight = FontWeight.Medium,
+                        color = if (lead.used >= 0.7f) MakoColors.statusInk(color) else MaterialTheme.colorScheme.onSurface,
                     )
-                }
+                } else Text(costText, style = MaterialTheme.typography.labelMedium.tabular(), fontWeight = FontWeight.Medium)
             }
         }
-        if (costText.isNotEmpty()) {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(50),
-                border = MakoColors.cardBorderStroke,
-            ) {
-                Text(
-                    costText,
-                    style = MaterialTheme.typography.labelSmall.tabular(),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                )
+        DropdownMenu(open, onDismissRequest = { open = false }) {
+            Column(Modifier.width(248.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                for (metric in parts) {
+                    val color = usageColor(metric.used)
+                    Column(Modifier.semantics(mergeDescendants = true) {}) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(metric.name, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                            Text(
+                                "${pct(metric.used)}%", style = MaterialTheme.typography.labelLarge.tabular(), fontWeight = FontWeight.SemiBold,
+                                color = if (metric.used >= 0.7f) MakoColors.statusInk(color) else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        LinearProgressIndicator(
+                            progress = { metric.used },
+                            modifier = Modifier.fillMaxWidth().height(5.dp),
+                            color = color,
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            strokeCap = StrokeCap.Round,
+                            gapSize = 0.dp,
+                            drawStopIndicator = {},
+                        )
+                        Text(
+                            dotted(
+                                stringResource(R.string.usage_left_pct, 100 - pct(metric.used)),
+                                metric.resetText.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.usage_resets_in, it) },
+                            ),
+                            style = MaterialTheme.typography.labelSmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 5.dp),
+                        )
+                    }
+                }
+                if (costText.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.usage_cost), style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                    Text(costText, style = MaterialTheme.typography.labelLarge.tabular(), fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }
 }
+
+/** A share as a whole percent. */
+private fun pct(used: Float): Int = (used * 100f + 0.5f).toInt().coerceIn(0, 100)
 
 /** Working says the agent is at work, and how many of its subagents. */
 @Composable
@@ -783,15 +826,14 @@ private fun PendingUserBubble(pending: PendingMessage, modifier: Modifier = Modi
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Surface(
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.62f),
+            color = MakoColors.userBubble.copy(alpha = 0.62f),
             shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp),
-            border = MakoColors.cardBorderStroke,
             modifier = Modifier.widthIn(max = 320.dp),
         ) {
             Text(
                 pending.text,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+                color = MakoColors.onUserBubble.copy(alpha = 0.9f),
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
@@ -1087,7 +1129,7 @@ private fun MessageItem(
                 for (p in named) RemoteThumbnail(mesh.daemon, session.nodeId, p, named = true, onOpen = { onImage(p) })
             }
             if (m.text.isNotBlank()) Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
+                color = MakoColors.userBubble,
                 shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp),
                 modifier = Modifier
                     .widthIn(max = 320.dp)
@@ -1100,8 +1142,8 @@ private fun MessageItem(
                     ),
             ) {
                 Text(
-                    m.text, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.bodyMedium,
+                    m.text, modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
+                    color = MakoColors.onUserBubble, style = MaterialTheme.typography.bodyMedium,
                 )
             }
         }
@@ -1110,85 +1152,193 @@ private fun MessageItem(
 }
 
 /**
- * ToolRun is a run of tool calls in a row, as one card whose rows fold. A
- * long run folds into one line that counts them and names their tools, as
- * on the desktop; the last run starts open, as the agent's work in hand.
+ * ToolRun is a run of tool calls in a row, as one card: how the run
+ * stands, what it is at, and how many steps it took, over the steps as a
+ * timeline. A long run folds into that head, as on the desktop; the last
+ * run starts open, as the agent's work in hand.
  */
 @Composable
 private fun ToolRun(t: ChatTurn, modifier: Modifier = Modifier) {
     // Unless it is turned by hand, a run's fold follows whether it is the last.
     var turned by rememberSaveable(t.key) { mutableStateOf<Boolean?>(null) }
-    val open = t.messages.size < FOLD_RUN || (turned ?: !t.folded)
+    val folds = t.messages.size >= FOLD_RUN
+    val open = !folds || (turned ?: !t.folded)
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(16.dp),
         border = MakoColors.cardBorderStroke,
         modifier = modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.animateContentSize(animationSpec = MakoMotion.GentleIntSizeSpring).padding(vertical = 2.dp)) {
-            if (t.messages.size >= FOLD_RUN) {
+        Column(Modifier.animateContentSize(animationSpec = MakoMotion.GentleIntSizeSpring)) {
+            if (folds) {
                 val names = remember(t.messages) { t.messages.map { it.tool.ifEmpty { it.kind } }.filter { it.isNotEmpty() }.distinct() }
                 val pending = t.messages.any { it.pending }
                 val failed = t.messages.count { it.error }
+                // What it is at now, else what it did last.
+                val lead = remember(t.messages) { t.messages.lastOrNull { it.pending } ?: t.messages.last() }
+                val title = remember(lead) { toolLabel(lead.detail, lead.text) }.ifEmpty { names.joinToString(", ") }
                 Row(
                     Modifier.fillMaxWidth().clickable(
                         role = Role.Button,
                         onClickLabel = stringResource(if (open) R.string.tool_run_collapse else R.string.tool_run_expand),
-                    ) { turned = !open }.heightIn(min = 40.dp).padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) { turned = !open }.heightIn(min = 54.dp).padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (pending) PulsingStatusDot(StatusColors.Working, active = true, size = 8.dp)
-                    else Icon(Icons.Outlined.Layers, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    ToolNode(pending, failed > 0)
                     Spacer(Modifier.width(10.dp))
-                    Text(stringResource(R.string.tool_calls, t.messages.size), style = MaterialTheme.typography.labelLarge.tabular(),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (failed > 0) Text(" · " + stringResource(R.string.tool_calls_failed, failed), style = MaterialTheme.typography.labelSmall.tabular(),
-                        color = MaterialTheme.colorScheme.error)
-                    Spacer(Modifier.width(8.dp))
-                    Text(names.joinToString(", "), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Column(Modifier.weight(1f)) {
+                        Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            dotted(pluralStringResource(R.plurals.tool_steps, t.messages.size, t.messages.size), names.joinToString(", ")),
+                            style = MaterialTheme.typography.labelSmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (failed > 0) {
+                        Spacer(Modifier.width(8.dp))
+                        ToneChip(stringResource(R.string.tool_calls_failed, failed), StatusColors.Approval)
+                    }
+                    Spacer(Modifier.width(4.dp))
                     Icon(if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null,
-                        Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                if (open) HorizontalDivider(Modifier.padding(start = 12.dp), color = MakoColors.subtleDivider)
             }
-            if (open) for (m in t.messages) key(messageKey(m)) { ToolItem(m) }
+            if (open) Column(Modifier.padding(vertical = 4.dp)) {
+                for (m in t.messages) key(messageKey(m)) { ToolItem(m) }
+            }
         }
     }
 }
 
+/** ToolNode is how a run of tool calls stands, as a mark on a tint: at work, with a failure, or done. */
+@Composable
+private fun ToolNode(pending: Boolean, failed: Boolean) {
+    val color = when {
+        pending -> StatusColors.Working
+        failed -> StatusColors.Approval
+        else -> StatusColors.Done
+    }
+    Box(Modifier.size(28.dp).background(color.copy(alpha = 0.14f), CircleShape), contentAlignment = Alignment.Center) {
+        when {
+            pending -> PulsingStatusDot(color, active = true, size = 8.dp)
+            failed -> Icon(Icons.Filled.PriorityHigh, null, Modifier.size(15.dp), tint = MakoColors.statusInk(color))
+            else -> Icon(Icons.Filled.Check, null, Modifier.size(15.dp), tint = MakoColors.statusInk(color))
+        }
+    }
+}
+
+/** A word in a status's colour on a tint of it. */
+@Composable
+private fun ToneChip(text: String, color: Color, modifier: Modifier = Modifier) {
+    Text(
+        text, style = MaterialTheme.typography.labelSmall.tabular(), fontWeight = FontWeight.SemiBold,
+        color = MakoColors.statusInk(color), maxLines = 1,
+        modifier = modifier.background(color.copy(alpha = 0.14f), CircleShape).padding(horizontal = 8.dp, vertical = 3.dp),
+    )
+}
+
+/**
+ * ToolItem is one tool call, a step of its run: how it stands, its tool,
+ * and what it was for. Tapped, it shows what was given it and what came
+ * back, each short, with the whole a tap away rather than scrolled within
+ * the conversation.
+ */
 @Composable
 private fun ToolItem(m: ChatMessage) {
     var open by remember(m.id, m.text) { mutableStateOf(m.error) }
-    val tint = if (m.error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+    val label = remember(m.detail, m.text) { toolLabel(m.detail, m.text) }
     Column(
         Modifier.fillMaxWidth().clickable(enabled = m.result.isNotEmpty() || m.text.isNotEmpty()) { open = !open }
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(start = 12.dp, end = 12.dp, top = 7.dp, bottom = 7.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (m.pending) PulsingStatusDot(StatusColors.Working, active = true, size = 8.dp)
-            else Icon(toolIcon(m.kind), null, Modifier.size(16.dp), tint = tint)
+        Row(Modifier.heightIn(min = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(28.dp), contentAlignment = Alignment.Center) {
+                when {
+                    m.pending -> PulsingStatusDot(StatusColors.Working, active = true, size = 7.dp)
+                    m.error -> Dot(StatusColors.Approval, size = 7.dp)
+                    else -> Dot(MaterialTheme.colorScheme.outline, size = 6.dp)
+                }
+            }
             Spacer(Modifier.width(10.dp))
-            Text(m.tool.ifEmpty { m.kind }, style = MaterialTheme.typography.labelLarge, color = tint)
+            Text(
+                m.tool.ifEmpty { m.kind }, style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Medium, maxLines = 1,
+                color = if (m.error) MakoColors.statusInk(StatusColors.Approval) else MaterialTheme.colorScheme.onSurface,
+            )
             Spacer(Modifier.width(8.dp))
             Text(
-                m.detail.ifEmpty { m.text }, style = MaterialTheme.typography.bodySmall,
-                fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             )
             if (m.hasExitCode() && m.exitCode != 0) {
-                Text(" ${m.exitCode}", style = MaterialTheme.typography.labelSmall.tabular(), color = MaterialTheme.colorScheme.error)
+                Spacer(Modifier.width(8.dp))
+                ToneChip(stringResource(R.string.tool_exit, m.exitCode), StatusColors.Approval)
             }
         }
-        if (open) {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(max = 320.dp),
-            ) {
-                Text(
-                    listOf(m.text, m.result).filter { it.isNotBlank() }.joinToString("\n\n"), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace,
-                    modifier = Modifier.padding(8.dp).verticalScroll(rememberScrollState()),
-                )
+        if (open) Column(Modifier.padding(start = 38.dp, top = 8.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val shell = m.kind == "shell" || m.kind == "command"
+            if (m.text.isNotBlank()) ToolDetail(stringResource(if (shell) R.string.tool_command else R.string.tool_input), m.text)
+            if (m.result.isNotBlank()) ToolDetail(stringResource(R.string.tool_result), m.result)
+        }
+    }
+}
+
+/** How many lines of what a tool was given, or gave back, the conversation shows of it. */
+private const val TOOL_DETAIL_LINES = 10
+
+/**
+ * ToolDetail is what a tool call was given, or what came back, under its
+ * name: its first lines, and the whole on a screen of its own when there
+ * is more, so that nothing scrolls within the conversation.
+ */
+@Composable
+private fun ToolDetail(name: String, body: String) {
+    val text = remember(body) { body.trimEnd() }
+    var more by remember(body) { mutableStateOf(false) }
+    var full by remember { mutableStateOf(false) }
+    Column {
+        Row(Modifier.heightIn(min = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                name, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
+            )
+            if (more) Text(
+                stringResource(R.string.show_all), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { full = true }.padding(horizontal = 8.dp, vertical = 5.dp),
+            )
+        }
+        Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MakoShapes.Inset, modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace,
+                maxLines = TOOL_DETAIL_LINES, overflow = TextOverflow.Ellipsis,
+                onTextLayout = { more = it.hasVisualOverflow },
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            )
+        }
+    }
+    if (full) FullText(name, text) { full = false }
+}
+
+/** FullText is the whole of a long text on a screen of its own, to read, select and copy. */
+@Composable
+private fun FullText(title: String, text: String, onClose: () -> Unit) {
+    val context = LocalContext.current
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onClose) { Icon(Icons.Filled.Close, stringResource(R.string.close)) }
+                    Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    TextButton(onClick = {
+                        context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("mako", text))
+                        Toast.makeText(context, R.string.copied, Toast.LENGTH_SHORT).show()
+                    }) { Text(stringResource(R.string.copy)) }
+                }
+                HorizontalDivider(color = MakoColors.subtleDivider)
+                SelectionContainer(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    Text(text, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(16.dp))
+                }
             }
         }
     }

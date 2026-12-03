@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="launch_prompt">First prompt</string>
-    <string name="launch_prompt_hint">Describe a task to run as soon as the session starts (optional)</string>
+    <string name="launch_prompt_hint">A task to run as soon as the session starts</string>
     <string name="launch_start_and_send">Start &amp; send</string>
     <string name="launch_model_effort">Model &amp; effort</string>
     <string name="launch_effort">Effort</string>

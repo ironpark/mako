@@ -1,5 +1,24 @@
 package dev.ironpark.mako.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.sp
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -147,6 +166,8 @@ internal fun NewSessionScreen(
     // First prompt and expandable launch options.
     var prompt by rememberSaveable { mutableStateOf(initialPrompt) }
     var optionsExpanded by rememberSaveable { mutableStateOf(initialWorktree || initialBranch.isNotEmpty()) }
+    var settingsExpanded by rememberSaveable { mutableStateOf(false) }
+    var folderTyping by rememberSaveable { mutableStateOf(false) }
     var sessionName by rememberSaveable { mutableStateOf("") }
     var yolo by rememberSaveable(node?.id, agent, profile) { mutableStateOf(defaultYolo) }
     var useWorktree by rememberSaveable { mutableStateOf(initialWorktree) }
@@ -220,21 +241,20 @@ internal fun NewSessionScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
-                    }
+                    IconButton(onClick = onBack) { Icon(Icons.Filled.Close, stringResource(R.string.close)) }
                 },
             )
         },
         bottomBar = {
             if (node != null) Surface(color = MaterialTheme.colorScheme.surface) {
                 Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Box(Modifier.fillMaxWidth().padding(16.dp)) {
+                    Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp)) {
                         Button(
                             enabled = agent.isNotEmpty() && !starting,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth().height(52.dp),
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(start = 24.dp, end = 9.dp),
+                            elevation = ButtonDefaults.buttonElevation(defaultElevation = if (LocalMakoDark.current) 0.dp else 6.dp),
+                            modifier = Modifier.fillMaxWidth().height(56.dp),
                             onClick = {
                                 starting = true
                                 act {
@@ -290,28 +310,23 @@ internal fun NewSessionScreen(
                                 }
                             },
                         ) {
-                            AnimatedContent(
-                                targetState = Triple(starting, willSendPrompt, agent),
-                                transitionSpec = { fadeIn() togetherWith fadeOut() },
-                                label = "launchButton",
-                            ) { (isStarting, sendPrompt, agentName) ->
-                                if (isStarting) {
-                                    CircularProgressIndicator(
-                                        Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                    )
-                                } else if (sendPrompt) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Icon(Icons.AutoMirrored.Rounded.Send, null, Modifier.size(18.dp))
-                                        Text(stringResource(R.string.launch_start_and_send))
-                                    }
-                                } else {
-                                    Text(stringResource(R.string.start_agent, agentName))
-                                }
+                            // Where it starts and with whom, as the button's own words; an arrow, or a plane when it sends the prompt too.
+                            val where = folder.trim().takeIf { it.isNotEmpty() }?.let { baseName(it) }
+                            Text(
+                                if (where != null) stringResource(R.string.launch_start_in, where, agent) else stringResource(R.string.start_agent, agent),
+                                style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Box(
+                                Modifier.size(38.dp).background(MaterialTheme.colorScheme.onPrimary.copy(alpha = if (agent.isNotEmpty() && !starting) 1f else 0.5f), CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (starting) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
+                                else Icon(
+                                    if (willSendPrompt) Icons.AutoMirrored.Rounded.Send else Icons.AutoMirrored.Filled.ArrowForward,
+                                    if (willSendPrompt) stringResource(R.string.launch_start_and_send) else null,
+                                    Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary,
+                                )
                             }
                         }
                     }
@@ -340,15 +355,148 @@ internal fun NewSessionScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Card 1: Computer, Agent, and Profile
-            LaunchCard {
+            // What to start on leads: the first prompt, and the folder it is given in.
+            val recent = if (own.isNotEmpty()) own else (
+                sessions.filter { it.nodeId == node.id && it.project.isNotEmpty() }
+                    .sortedByDescending { it.startedAt.seconds }
+                    .map { it.worktree.repo.ifEmpty { it.project } }
+                ).distinct().take(8)
+            val typed = folderTyping || recent.isEmpty() || (folder.isNotBlank() && folder !in recent)
+            Surface(
+                shape = MakoShapes.Hero,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = MakoColors.cardBorderStroke,
+                shadowElevation = if (LocalMakoDark.current) 0.dp else 4.dp,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.animateContentSize(spring(stiffness = Spring.StiffnessMediumLow)).padding(start = 18.dp, end = 12.dp, top = 16.dp, bottom = 8.dp)) {
+                    if (!isShell) {
+                        Text(
+                            buildAnnotatedString {
+                                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(stringResource(R.string.launch_prompt)) }
+                                append(" · ")
+                                append(stringResource(R.string.optional))
+                            },
+                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        val promptStyle = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Normal, fontSize = 17.sp, lineHeight = 25.sp, color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        BasicTextField(
+                            value = prompt, onValueChange = { prompt = it },
+                            textStyle = promptStyle, cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            minLines = 4, maxLines = 8,
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp, end = 6.dp, bottom = 10.dp),
+                        ) { field ->
+                            Box {
+                                if (prompt.isEmpty()) Text(stringResource(R.string.launch_prompt_hint), style = promptStyle, color = MaterialTheme.colorScheme.outline)
+                                field()
+                            }
+                        }
+                        HorizontalDivider(Modifier.padding(end = 6.dp), color = MakoColors.subtleDivider)
+                    }
+                    val folderLabel = stringResource(R.string.folder)
+                    FlowRow(
+                        Modifier.padding(top = 4.dp).semantics { contentDescription = folderLabel },
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp),
+                    ) {
+                        for (p in recent) {
+                            LaunchChip(
+                                selected = folder == p,
+                                onClick = { folder = p; folderTyping = false },
+                                label = { Text(baseName(p)) },
+                                leadingIcon = { Icon(Icons.Outlined.Folder, null, Modifier.size(16.dp)) },
+                            )
+                        }
+                        if (recent.isNotEmpty()) LaunchChip(
+                            selected = typed && folder !in recent,
+                            onClick = { folderTyping = !typed },
+                            label = { Text(stringResource(R.string.folder_other)) },
+                            leadingIcon = { Icon(Icons.Outlined.Edit, null, Modifier.size(16.dp)) },
+                        )
+                    }
+                    AnimatedVisibility(visible = typed) {
+                        OutlinedTextField(
+                            value = folder,
+                            onValueChange = { folder = it },
+                            placeholder = { Text(stringResource(R.string.folder_hint)) },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp, end = 6.dp, bottom = 8.dp),
+                        )
+                    }
+                }
+            }
+
+            // Who answers it, where, and with what: as it stands in two lines, opened to change.
+            val settingsChevron by animateFloatAsState(
+                targetValue = if (settingsExpanded) 180f else 0f,
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                label = "settingsChevron",
+            )
+            val modelLabel = if (selectedModel.isEmpty()) stringResource(R.string.launch_default)
+            else findCatalogModel(models, selectedModel)?.let(::modelDisplayName) ?: shortModel(selectedModel)
+            val effortLabel = if (selectedEffort.isEmpty()) stringResource(R.string.launch_default) else effortDisplayName(selectedEffort)
+            val overridable = supportsOverrides && !isShell && models.isNotEmpty()
+            Surface(
+                shape = MakoShapes.Card,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = MakoColors.cardBorderStroke,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))) {
+                    val state = stringResource(if (settingsExpanded) R.string.expanded else R.string.collapsed)
+                    Row(
+                        Modifier.fillMaxWidth().semantics { stateDescription = state }
+                            .clickable(role = Role.Button) { settingsExpanded = !settingsExpanded }
+                            .heightIn(min = 66.dp).padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        AgentAvatar(agent, agentColor(nodes, node.id, agent), null, size = 38.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                dotted(agent, stringResource(R.string.launch_profile_named, profile.ifEmpty { stringResource(R.string.profile_default) })),
+                                style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                dotted(
+                                    node.name,
+                                    stringResource(R.string.launch_model_named, modelLabel).takeIf { overridable },
+                                    stringResource(R.string.launch_effort_named, effortLabel).takeIf { overridable && efforts.isNotEmpty() },
+                                ),
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
+                        Text(
+                            stringResource(if (settingsExpanded) R.string.fold else R.string.change),
+                            style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(start = 8.dp, end = 2.dp),
+                        )
+                        Icon(
+                            Icons.Outlined.KeyboardArrowDown, null,
+                            modifier = Modifier.size(18.dp).rotate(settingsChevron),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    AnimatedVisibility(
+                        visible = settingsExpanded,
+                        enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+                        exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(),
+                    ) {
+                        Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
+                            HorizontalDivider(Modifier.padding(bottom = 12.dp), color = MakoColors.subtleDivider)
+            Column(Modifier.fillMaxWidth()) {
                 CardSectionTitle(stringResource(R.string.computer))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     for (n in usable) {
-                        FilterChip(
+                        LaunchChip(
                             selected = n.id == node.id,
                             onClick = { nodeId = n.id },
                             label = { Text(n.name) },
@@ -358,7 +506,7 @@ internal fun NewSessionScreen(
 
                 HorizontalDivider(
                     Modifier.padding(vertical = 8.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant,
+                    color = MakoColors.subtleDivider,
                 )
 
                 CardSectionTitle(stringResource(R.string.agent))
@@ -367,7 +515,7 @@ internal fun NewSessionScreen(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     for (a in node.agentsList) {
-                        FilterChip(
+                        LaunchChip(
                             selected = a.name == agent,
                             onClick = { agent = a.name },
                             label = { Text(a.name) },
@@ -399,20 +547,20 @@ internal fun NewSessionScreen(
                     Column(Modifier.padding(top = 8.dp)) {
                         HorizontalDivider(
                             Modifier.padding(bottom = 8.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant,
+                            color = MakoColors.subtleDivider,
                         )
                         CardSectionTitle(stringResource(R.string.profile))
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            FilterChip(
+                            LaunchChip(
                                 selected = profile.isEmpty(),
                                 onClick = { profile = "" },
                                 label = { Text(stringResource(R.string.profile_default)) },
                             )
                             for (p in profiles) {
-                                FilterChip(
+                                LaunchChip(
                                     selected = p == profile,
                                     onClick = { profile = p },
                                     label = { Text(p) },
@@ -432,48 +580,13 @@ internal fun NewSessionScreen(
                 }
             }
 
-            // Card 2: Folder + recent folders
-            LaunchCard {
-                CardSectionTitle(stringResource(R.string.folder))
-                OutlinedTextField(
-                    value = folder,
-                    onValueChange = { folder = it },
-                    placeholder = { Text(stringResource(R.string.folder_hint)) },
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                val recent = if (own.isNotEmpty()) own else (
-                    sessions.filter { it.nodeId == node.id && it.project.isNotEmpty() }
-                        .sortedByDescending { it.startedAt.seconds }
-                        .map { it.worktree.repo.ifEmpty { it.project } }
-                    ).distinct().take(8)
-                AnimatedVisibility(visible = recent.isNotEmpty()) {
-                    FlowRow(
-                        Modifier.padding(top = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        for (p in recent) {
-                            FilterChip(
-                                selected = folder == p,
-                                onClick = { folder = p },
-                                label = { Text(baseName(p)) },
-                                leadingIcon = { Icon(Icons.Outlined.Folder, null, Modifier.size(18.dp)) },
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Card 3: Model & Effort (when node supports overrides and agent exposes a catalog)
             AnimatedVisibility(
                 visible = supportsOverrides && !isShell && (catalogLoading || models.isNotEmpty()),
                 enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
                 exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(),
             ) {
-                LaunchCard {
+                Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    HorizontalDivider(Modifier.padding(bottom = 10.dp), color = MakoColors.subtleDivider)
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -531,7 +644,7 @@ internal fun NewSessionScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            FilterChip(
+                            LaunchChip(
                                 selected = selectedModel.isEmpty(),
                                 onClick = { selectedModel = "" },
                                 label = {
@@ -542,14 +655,14 @@ internal fun NewSessionScreen(
                                 },
                             )
                             for (m in visibleModels) {
-                                FilterChip(
+                                LaunchChip(
                                     selected = selectedModel == m.id,
                                     onClick = { selectedModel = if (selectedModel == m.id) "" else m.id },
                                     label = { Text(modelDisplayName(m)) },
                                 )
                             }
                             if (overflowModels.isNotEmpty()) {
-                                FilterChip(
+                                LaunchChip(
                                     selected = false,
                                     onClick = { showOverflowModels = !showOverflowModels },
                                     label = {
@@ -570,7 +683,7 @@ internal fun NewSessionScreen(
                             Column(Modifier.padding(top = 8.dp)) {
                                 HorizontalDivider(
                                     Modifier.padding(bottom = 8.dp),
-                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                    color = MakoColors.subtleDivider,
                                 )
                                 CardSectionTitle(stringResource(R.string.launch_effort))
                                 val defaultEffortLabel = profileInfo?.effort?.takeIf { it.isNotBlank() }?.let(::effortDisplayName)
@@ -578,7 +691,7 @@ internal fun NewSessionScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
-                                    FilterChip(
+                                    LaunchChip(
                                         selected = selectedEffort.isEmpty(),
                                         onClick = { selectedEffort = "" },
                                         label = {
@@ -589,7 +702,7 @@ internal fun NewSessionScreen(
                                         },
                                     )
                                     for (e in efforts) {
-                                        FilterChip(
+                                        LaunchChip(
                                             selected = selectedEffort == e,
                                             onClick = { selectedEffort = if (selectedEffort == e) "" else e },
                                             label = { Text(effortDisplayName(e)) },
@@ -602,23 +715,8 @@ internal fun NewSessionScreen(
                 }
             }
 
-            // Card 4: First prompt (hidden for shell)
-            AnimatedVisibility(
-                visible = !isShell,
-                enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
-                exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(),
-            ) {
-                LaunchCard {
-                    CardSectionTitle(stringResource(R.string.launch_prompt))
-                    OutlinedTextField(
-                        value = prompt,
-                        onValueChange = { prompt = it },
-                        placeholder = { Text(stringResource(R.string.launch_prompt_hint)) },
-                        minLines = 3,
-                        maxLines = 6,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                        }
+                    }
                 }
             }
 
@@ -637,9 +735,9 @@ internal fun NewSessionScreen(
             )
 
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = MakoShapes.Card,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                border = MakoColors.cardBorderStroke,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))) {
@@ -689,7 +787,7 @@ internal fun NewSessionScreen(
                         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
                             HorizontalDivider(
                                 Modifier.padding(bottom = 12.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant,
+                                color = MakoColors.subtleDivider,
                             )
 
                             // Session name
@@ -708,7 +806,7 @@ internal fun NewSessionScreen(
                                 Column {
                                     HorizontalDivider(
                                         Modifier.padding(vertical = 12.dp),
-                                        color = MaterialTheme.colorScheme.outlineVariant,
+                                        color = MakoColors.subtleDivider,
                                     )
                                     OptionToggleRow(
                                         title = stringResource(R.string.launch_yolo),
@@ -723,7 +821,7 @@ internal fun NewSessionScreen(
                             // New Git Worktree toggle + optional branch name
                             HorizontalDivider(
                                 Modifier.padding(vertical = 12.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant,
+                                color = MakoColors.subtleDivider,
                             )
                             OptionToggleRow(
                                 title = stringResource(R.string.launch_worktree),
@@ -766,9 +864,9 @@ private fun LaunchCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = MakoShapes.Card,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = MakoColors.cardBorderStroke,
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(
@@ -786,9 +884,9 @@ private fun CardSectionTitle(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text,
         style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier.padding(bottom = 6.dp),
+        modifier = modifier.padding(bottom = 4.dp),
     )
 }
 
@@ -860,4 +958,25 @@ internal fun resolveWorktreeBranch(
     val slug = rawSeed.replace(NON_BRANCH_SLUG, "-").trim('-').take(24).trimEnd('-').ifEmpty { "session" }
     val stamp = SimpleDateFormat("MMdd-HHmmss", Locale.US).format(Date(nowMillis))
     return "mako/$slug-$stamp"
+}
+
+/** LaunchChip is one of a few to pick from: the app's black when picked, a grey set into the card when not. */
+@Composable
+private fun LaunchChip(
+    selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit,
+    leadingIcon: (@Composable () -> Unit)? = null,
+) {
+    FilterChip(
+        selected = selected, onClick = onClick, label = label, leadingIcon = leadingIcon,
+        shape = CircleShape,
+        border = null,
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            labelColor = MaterialTheme.colorScheme.onSurface,
+            iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            selectedContainerColor = MaterialTheme.colorScheme.primary,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
+        ),
+    )
 }

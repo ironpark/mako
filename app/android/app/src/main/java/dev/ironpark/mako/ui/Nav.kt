@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.edit
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.NavHost
@@ -67,7 +68,10 @@ fun MakoNav(mesh: Mesh, target: MutableStateFlow<SessionRef?>, pairing: MutableS
     val context = LocalContext.current
     val sessions by mesh.sessions.collectAsState()
     // The project and tab seen last, as "key\ntab", for a swipe from the right edge of home to bring back.
-    var lastSeen by rememberSaveable { mutableStateOf("") }
+    // It outlasts the app, for home to lead with the session left last.
+    val homePrefs = remember(context) { context.getSharedPreferences("home", android.content.Context.MODE_PRIVATE) }
+    var lastSeen by rememberSaveable { mutableStateOf(homePrefs.getString("lastSeen", "").orEmpty()) }
+    LaunchedEffect(lastSeen) { homePrefs.edit { putString("lastSeen", lastSeen) } }
     val last = lastSeen.substringAfter('\n').takeIf { it.isNotEmpty() }?.let { id -> sessions.firstOrNull { it.id == id } }
 
     LaunchedEffect(pair) {
@@ -154,6 +158,7 @@ fun MakoNav(mesh: Mesh, target: MutableStateFlow<SessionRef?>, pairing: MutableS
                         onRoutines = { node -> nav.navigate("routines?node=${Uri.encode(node)}") },
                         last = last,
                         onLast = { last?.let { openProject(lastSeen.substringBefore('\n'), it.id) } },
+                        askNotifications = true,
                         state = homeState,
                     )
                 }

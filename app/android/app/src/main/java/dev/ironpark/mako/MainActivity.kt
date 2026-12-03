@@ -1,15 +1,12 @@
 package dev.ironpark.mako
 
-import android.Manifest
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import dev.ironpark.mako.ui.MakoNav
 import dev.ironpark.mako.ui.MakoTheme
 import dev.ironpark.mako.v2.SessionInfo
@@ -22,12 +19,10 @@ class MainActivity : ComponentActivity() {
     /** The pairing code's link another app opened this with, for the navigation to join. */
     private val pairing = MutableStateFlow<String?>(null)
 
-    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
-
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (Build.VERSION.SDK_INT >= 33) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        // Notifications are asked for on home, once a computer is linked, with what they are for.
         MeshService.start(this)
         take(intent)
         setContent {

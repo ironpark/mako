@@ -1,5 +1,29 @@
 package dev.ironpark.mako.term
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import dev.ironpark.mako.R
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import android.graphics.Typeface
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.Canvas
@@ -13,11 +37,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -35,11 +55,17 @@ import kotlin.math.roundToInt
 /**
  * TerminalPane draws a session's screen at the session's own size, which
  * its desktop window set: the text is sized for its columns to fill the
- * width. One finger scrolls vertically; two fingers zoom and pan. Single
- * finger horizontal drags stay available to the session's page navigation.
+ * width, unless textSp sets a size, in sp, to read at; onShown hears the
+ * size drawn. One finger scrolls vertically, and across a screen wider
+ * than the pane until its edge, past which the drag is the session's page
+ * navigation's; two fingers zoom and pan. Tapped twice it goes back to
+ * its size and its start, and says so to onReset.
  */
 @Composable
-fun TerminalPane(term: TermSession, modifier: Modifier = Modifier, onTap: () -> Unit = {}) {
+fun TerminalPane(
+    term: TermSession, modifier: Modifier = Modifier, textSp: Int = 0,
+    onShown: (Int) -> Unit = {}, onReset: () -> Unit = {}, onTap: () -> Unit = {},
+) {
     val frame by term.frame.collectAsState()
     val density = LocalDensity.current
     val context = LocalContext.current
@@ -53,9 +79,16 @@ fun TerminalPane(term: TermSession, modifier: Modifier = Modifier, onTap: () -> 
         val height = constraints.maxHeight.toFloat()
         val columns = synchronized(term.lock) { term.emulator.mColumns }
         val fit = remember(columns, width, density, font) { fitTextSize(width, columns, with(density) { 7.dp.toPx() }, font) }
-        val size = (fit * zoom).roundToInt().coerceIn(4, 96)
+        val base = if (textSp > 0) with(density) { textSp.sp.toPx() } else fit.toFloat()
+        val size = (base * zoom).roundToInt().coerceIn(4, 96)
+        val shownSp = with(density) { size.toSp().value.roundToInt() }
+        LaunchedEffect(shownSp) { onShown(shownSp) }
+        // A size set anew is read from the start of the lines, unzoomed.
+        LaunchedEffect(textSp) { zoom = 1f; panX = 0f }
         val renderer = remember(size, font) { TerminalRenderer(size, font) }
         val maxPan = (renderer.fontWidth * columns - width).coerceAtLeast(0f)
+        var panned by remember(term) { mutableStateOf(false) }
+        val reset by rememberUpdatedState(onReset)
         // The gestures go on through a pinch, as the renderer changes under them.
         val current by rememberUpdatedState(renderer)
         val bound by rememberUpdatedState(maxPan)
@@ -66,7 +99,7 @@ fun TerminalPane(term: TermSession, modifier: Modifier = Modifier, onTap: () -> 
                 .pointerInput(term) {
                     detectTapGestures(
                         onTap = { onTap() },
-                        onDoubleTap = { zoom = 1f; panX = 0f; scroll = 0f },
+                        onDoubleTap = { zoom = 1f; panX = 0f; scroll = 0f; reset() },
                     )
                 }
                 .pointerInput(term) {
@@ -76,6 +109,7 @@ fun TerminalPane(term: TermSession, modifier: Modifier = Modifier, onTap: () -> 
                         var totalZoom = 1f
                         var transforming = false
                         var owned = false
+                        var across = false
                         do {
                             val event = awaitPointerEvent()
                             if (event.changes.any { it.isConsumed }) break
@@ -90,8 +124,12 @@ fun TerminalPane(term: TermSession, modifier: Modifier = Modifier, onTap: () -> 
                                     val zoomMotion = abs(1 - totalZoom) * event.calculateCentroidSize(useCurrent = false)
                                     owned = totalPan.getDistance() > slop || zoomMotion > slop
                                 } else if (abs(totalPan.x) > slop || abs(totalPan.y) > slop) {
-                                    // Let the pager own horizontal drags before consuming any movement.
-                                    if (abs(totalPan.x) >= abs(totalPan.y)) break
+                                    if (abs(totalPan.x) >= abs(totalPan.y)) {
+                                        // Across a wider screen until its edge; past it, and on one that fits, the pager's.
+                                        val room = if (totalPan.x < 0) panX < bound - 0.5f else panX > 0.5f
+                                        if (!room) break
+                                        across = true
+                                    }
                                     owned = true
                                 }
                             }
@@ -99,9 +137,14 @@ fun TerminalPane(term: TermSession, modifier: Modifier = Modifier, onTap: () -> 
                                 if (transforming) {
                                     zoom = (zoom * gesture).coerceIn(0.5f, 4f)
                                     panX = (panX - pan.x).coerceIn(0f, bound)
+                                } else if (across) {
+                                    panX = (panX - pan.x).coerceIn(0f, bound)
+                                    panned = true
                                 }
-                                val back = synchronized(term.lock) { term.emulator.screen.activeTranscriptRows }
-                                scroll = (scroll + pan.y / current.fontLineSpacing).coerceIn(0f, back.toFloat())
+                                if (!across || transforming) {
+                                    val back = synchronized(term.lock) { term.emulator.screen.activeTranscriptRows }
+                                    scroll = (scroll + pan.y / current.fontLineSpacing).coerceIn(0f, back.toFloat())
+                                }
                                 event.changes.forEach { if (it.positionChanged()) it.consume() }
                             }
                         } while (event.changes.any { it.pressed })
@@ -123,6 +166,24 @@ fun TerminalPane(term: TermSession, modifier: Modifier = Modifier, onTap: () -> 
                     renderer.render(emu, native, top, -1, -1, -1, -1)
                     native.restore()
                 }
+            }
+        }
+        // Said until it is done once: there is more of the lines to the right.
+        androidx.compose.animation.AnimatedVisibility(
+            visible = maxPan > 1f && !panned && panX == 0f,
+            enter = androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+        ) {
+            Row(
+                Modifier.background(Color(0xEB27272A), RoundedCornerShape(15.dp)).padding(start = 10.dp, end = 12.dp).heightIn(min = 30.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(14.dp), tint = Color(0xFFE4E4E7))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    stringResource(R.string.terminal_pan_hint), color = Color(0xFFE4E4E7),
+                    fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+                )
             }
         }
     }

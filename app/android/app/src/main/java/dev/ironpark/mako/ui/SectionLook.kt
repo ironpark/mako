@@ -2,7 +2,6 @@ package dev.ironpark.mako.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -96,8 +95,8 @@ internal fun LookGlyph(look: Look, modifier: Modifier = Modifier, size: Dp = 16.
 
 /**
  * ProjectTile is a project's mark at the size of a row's leading icon: its
- * look's glyph on a tile of its colour, faint with a hairline edge, so that
- * the colour leads without filling.
+ * look's glyph on a faint tile of its colour, so that the colour leads
+ * without filling.
  */
 @Composable
 internal fun ProjectTile(look: Look, modifier: Modifier = Modifier, size: Dp = 40.dp) {
@@ -107,8 +106,7 @@ internal fun ProjectTile(look: Look, modifier: Modifier = Modifier, size: Dp = 4
         modifier
             .size(size)
             .clip(shape)
-            .background(tint.copy(alpha = 0.14f))
-            .border(MakoColors.hairlineWidth, tint.copy(alpha = 0.22f), shape),
+            .background(tint.copy(alpha = 0.16f)),
         contentAlignment = Alignment.Center,
     ) { LookGlyph(look, size = size * 0.5f) }
 }

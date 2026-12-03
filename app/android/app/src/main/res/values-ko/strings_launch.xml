@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="launch_prompt">첫 프롬프트</string>
-    <string name="launch_prompt_hint">세션이 시작되자마자 실행할 작업을 입력하세요 (선택)</string>
+    <string name="launch_prompt_hint">세션이 시작되면 바로 실행할 작업</string>
     <string name="launch_start_and_send">시작하고 보내기</string>
     <string name="launch_model_effort">모델 및 추론 강도</string>
     <string name="launch_effort">추론 강도</string>

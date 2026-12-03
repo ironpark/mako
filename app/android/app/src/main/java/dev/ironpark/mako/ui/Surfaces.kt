@@ -44,6 +44,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -82,7 +83,7 @@ fun EmptyState(
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         if (icon != null) {
             Surface(
-                shape = RoundedCornerShape(20.dp),
+                shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 border = MakoColors.cardBorderStroke,
                 modifier = Modifier.size(64.dp),
@@ -119,7 +120,7 @@ fun Section(title: String, modifier: Modifier = Modifier, content: @Composable (
         if (title.isNotEmpty()) SectionLabel(title, Modifier.padding(start = 4.dp, bottom = 8.dp))
         Card(
             Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = MakoShapes.Card,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
             border = MakoColors.cardBorderStroke,
         ) { content() }
@@ -130,14 +131,14 @@ fun Section(title: String, modifier: Modifier = Modifier, content: @Composable (
 @Composable
 fun SectionLabel(text: String, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
     Text(
-        text, style = MaterialTheme.typography.labelLarge, color = color, fontWeight = FontWeight.Medium,
+        text, style = MaterialTheme.typography.labelLarge, color = color, fontWeight = FontWeight.SemiBold,
         modifier = modifier.semantics { heading() },
     )
 }
 
 /** The shape of the i-th of n rows of one card: its outer corners round, its inner ones square. */
 internal fun groupShape(i: Int, n: Int): RoundedCornerShape {
-    val outer = 16.dp
+    val outer = MakoShapes.CardRadius
     val inner = 0.dp
     return RoundedCornerShape(
         topStart = if (i == 0) outer else inner, topEnd = if (i == 0) outer else inner,
@@ -153,7 +154,7 @@ fun Modifier.groupedCardBorder(
     index: Int,
     count: Int,
     color: Color,
-    cornerRadius: Dp = 16.dp,
+    cornerRadius: Dp = MakoShapes.CardRadius,
     width: Dp = MakoColors.hairlineWidth,
 ): Modifier = drawWithContent {
     drawContent()
@@ -206,11 +207,11 @@ fun Modifier.groupedCardBorder(
 
 /** CountBadge is a count in a dot of its colour. */
 @Composable
-internal fun CountBadge(count: Int, color: Color, modifier: Modifier = Modifier) {
+internal fun CountBadge(count: Int, color: Color, modifier: Modifier = Modifier, contentColor: Color = Color.White) {
     Surface(color = color, shape = CircleShape, modifier = modifier.heightIn(min = 18.dp)) {
         Text(
             "$count",
-            color = Color.White,
+            color = contentColor,
             style = MaterialTheme.typography.labelSmall.tabular(),
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 5.5.dp, vertical = 1.dp),
@@ -258,7 +259,7 @@ internal fun PlaceholderRows(count: Int = 4, label: String = "", modifier: Modif
         }
         Card(
             Modifier.fillMaxWidth().alpha(a),
-            shape = RoundedCornerShape(16.dp),
+            shape = MakoShapes.Card,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
             border = MakoColors.cardBorderStroke,
         ) {
@@ -278,5 +279,52 @@ internal fun PlaceholderRows(count: Int = 4, label: String = "", modifier: Modif
                 }
             }
         }
+    }
+}
+
+/**
+ * CircleIconButton is an action of a screen's header: its icon on a round
+ * card, in a target a finger finds. marked puts a dot on its corner, as
+ * for a computer that cannot be reached.
+ */
+@Composable
+internal fun CircleIconButton(
+    icon: ImageVector, description: String, onClick: () -> Unit,
+    modifier: Modifier = Modifier, marked: Boolean = false, selected: Boolean = false,
+) {
+    Box(modifier.size(46.dp), contentAlignment = Alignment.Center) {
+        Surface(
+            onClick = onClick,
+            shape = CircleShape,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+            border = if (selected) null else MakoColors.cardBorderStroke,
+            modifier = Modifier.size(40.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) { Icon(icon, description, Modifier.size(20.dp)) }
+        }
+        if (marked) Box(
+            Modifier.align(Alignment.TopEnd).padding(top = 3.dp, end = 3.dp).size(10.dp)
+                .background(MaterialTheme.colorScheme.surface, CircleShape).padding(2.dp)
+                .background(StatusColors.Approval, CircleShape),
+        )
+    }
+}
+
+/**
+ * StatusChip is a status as a word in its colour on a tint of it, with its
+ * dot, breathing while it is live.
+ */
+@Composable
+internal fun StatusChip(text: String, color: Color, modifier: Modifier = Modifier, live: Boolean = false, onDark: Boolean = false) {
+    val ink = if (onDark) lerp(color, Color.White, 0.45f) else MakoColors.statusInk(color)
+    Row(
+        modifier.clip(CircleShape).background(color.copy(alpha = if (onDark) 0.22f else 0.14f)).padding(start = 8.dp, end = 9.dp)
+            .heightIn(min = 22.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PulsingStatusDot(if (onDark) lerp(color, Color.White, 0.25f) else color, active = live, size = 6.dp)
+        Spacer(Modifier.width(6.dp))
+        Text(text, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1)
     }
 }

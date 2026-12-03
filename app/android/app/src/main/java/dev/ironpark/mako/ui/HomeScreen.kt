@@ -1,21 +1,25 @@
 package dev.ironpark.mako.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.BackEventCompat
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -32,35 +36,39 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Inbox
-import androidx.compose.material.icons.outlined.Lan
+import androidx.compose.material.icons.outlined.LaptopMac
+import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -70,6 +78,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarState
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -91,7 +100,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
@@ -101,6 +112,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
@@ -110,6 +122,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
@@ -179,6 +192,7 @@ internal fun HomeScreen(
     onUsage: ((String) -> Unit)? = null,
     onRoutines: ((String) -> Unit)? = null,
     last: SessionInfo? = null, onLast: () -> Unit = {},
+    askNotifications: Boolean = false,
     state: HomeState = rememberHomeState(),
 ) {
     val running by mesh.state.collectAsState()
@@ -193,6 +207,11 @@ internal fun HomeScreen(
     val bar = TopAppBarDefaults.enterAlwaysScrollBehavior(state.bar)
     val view = remember(workspace.state) { workspace.state.view() }
     val spaceAt = if (view.held) view.spaceIndex(state.space.value) else 0
+    val panelsNode = remember(view, nodes) { mesh.panelsNode() }
+    // The computer's panels by their titles, asked for now and then: home names them, the panels' page follows them.
+    val homePanels = rememberPanelSources(mesh, panelsNode.takeIf { onPanels != null }, view.spaceId(spaceAt), poll = HOME_PANELS_POLL)
+    val tools = homeTools(mesh, nodes, panelsNode, homePanels, onPanels, onUsage, onRoutines)
+    var toolsOpen by remember { mutableStateOf(false) }
 
     // How far a swipe from the right edge has pulled the last session in.
     var pull by remember { mutableFloatStateOf(0f) }
@@ -227,27 +246,22 @@ internal fun HomeScreen(
         modifier = Modifier.nestedScroll(bar.nestedScrollConnection).edgeSwipes(::pulled, ::released),
         topBar = {
             TopAppBar(
+                expandedHeight = 84.dp,
                 title = {
                     Column {
+                        if (linked.isNotEmpty()) LinkStatus(linked, sessions.size)
                         if (view.held && view.spaces.isNotEmpty()) SpaceSwitcher(view, spaceAt) { state.space.value = view.spaceId(it) }
-                        else Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                        if (linked.isNotEmpty()) Text(
-                            dotted(
-                                if (linked.size == 1) linked[0].name else pluralStringResource(R.plurals.computers_count, linked.size, linked.size),
-                                pluralStringResource(R.plurals.sessions_count, sessions.size, sessions.size),
-                            ),
-                            style = MaterialTheme.typography.bodySmall.tabular(),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        else Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium, maxLines = 1)
                     }
                 },
                 actions = {
-                    IconButton(onClick = onMesh) {
-                        BadgedBox(badge = { if (linked.isEmpty() || linked.any { it.linkDown() }) Badge() }) {
-                            Icon(Icons.Outlined.Devices, stringResource(R.string.computers))
-                        }
-                    }
-                    IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, stringResource(R.string.settings)) }
+                    if (tools.isNotEmpty()) CircleIconButton(Icons.Outlined.GridView, stringResource(R.string.tools), { toolsOpen = true })
+                    CircleIconButton(
+                        Icons.Outlined.Devices, stringResource(R.string.computers), onMesh,
+                        marked = linked.isEmpty() || linked.any { it.linkDown() },
+                    )
+                    CircleIconButton(Icons.Outlined.Settings, stringResource(R.string.settings), onSettings)
+                    Spacer(Modifier.width(8.dp))
                 },
                 scrollBehavior = bar,
                 colors = TopAppBarDefaults.topAppBarColors(scrolledContainerColor = MaterialTheme.colorScheme.surface),
@@ -264,8 +278,9 @@ internal fun HomeScreen(
                 }
                 ExtendedFloatingActionButton(
                     onClick = { onNew(null) }, expanded = top,
+                    shape = CircleShape,
                     icon = { Icon(Icons.Filled.Add, null) },
-                    text = { Text(stringResource(R.string.new_session)) },
+                    text = { Text(stringResource(R.string.new_session), fontWeight = FontWeight.SemiBold) },
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                 )
@@ -295,11 +310,7 @@ internal fun HomeScreen(
                             secondary = stringResource(R.string.computers), onSecondary = onMesh,
                         )
                     }
-                    linked.isEmpty() && sessions.isEmpty() -> Message(
-                        stringResource(R.string.connect_title), stringResource(R.string.connect_body),
-                        stringResource(R.string.scan_qr), onScan, icon = Icons.Outlined.Lan,
-                        secondary = stringResource(R.string.computers), onSecondary = onMesh,
-                    )
+                    linked.isEmpty() && sessions.isEmpty() -> ConnectFirst(onScan = onScan, onFind = onMesh)
                     else -> PullToRefreshBox(
                         isRefreshing = refreshing,
                         onRefresh = {
@@ -312,11 +323,177 @@ internal fun HomeScreen(
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         ProjectList(mesh, nodes, sessions, view, spaceAt, state, onProject, onNew.takeIf { linked.isNotEmpty() },
-                            onPanels = onPanels, onUsage = onUsage, onRoutines = onRoutines, workspaceEditable = workspace.editable)
+                            last = last, onLast = onLast, askNotifications = askNotifications && linked.isNotEmpty(),
+                            workspaceEditable = workspace.editable)
                     }
                 }
             }
             if (last != null) LastSessionPeek(last, nodes, pull, Modifier.align(Alignment.CenterEnd))
+        }
+    }
+    if (toolsOpen && tools.isNotEmpty()) {
+        val owner = panelsNode ?: linked.firstOrNull()?.id
+        ToolsSheet(
+            if (owner != null) stringResource(R.string.tools_of, mesh.nodeName(owner)) else stringResource(R.string.tools),
+            tools, onDismiss = { toolsOpen = false },
+        )
+    }
+}
+
+/** One of a computer's tools home opens from its header: its panels, the accounts' usage, its routines. */
+private class HomeTool(val icon: ImageVector, val title: String, val note: String, val open: () -> Unit)
+
+/** The tools the computers offer, each only where a computer has it. */
+@Composable
+private fun homeTools(
+    mesh: Mesh, nodes: List<Node>, panelsNode: String?, panels: PanelSources,
+    onPanels: ((String) -> Unit)?, onUsage: ((String) -> Unit)?, onRoutines: ((String) -> Unit)?,
+): List<HomeTool> {
+    val panelTitles = panels.listed?.let { panels.panels.filter { it.kind != KIND_MISSING }.map { it.title } }
+    // A computer that lists its panels and has none offers none; an older one is offered, as it cannot say.
+    val anyPanels = panelTitles == null || panels.panels.isNotEmpty()
+    val usageNode = nodes.firstOrNull { it.id == panelsNode && it.trustsUs && it.revision >= Mesh.REVISION_ACCOUNT_USAGE_REWIND }?.id
+        ?: nodes.firstOrNull { it.trustsUs && it.revision >= Mesh.REVISION_ACCOUNT_USAGE_REWIND }?.id
+    val routinesNode = nodes.firstOrNull { it.id == panelsNode && it.trustsUs && it.revision >= Mesh.REVISION_ROUTINES }?.id
+        ?: nodes.firstOrNull { it.trustsUs && it.revision >= Mesh.REVISION_ROUTINES }?.id
+    val out = mutableListOf<HomeTool>()
+    if (onPanels != null && panelsNode != null && mesh.showsBlocks(panelsNode) && anyPanels) out += HomeTool(
+        Icons.Outlined.Dashboard, stringResource(R.string.panels),
+        panelTitles?.takeIf { it.isNotEmpty() }?.joinToString(" · ") ?: stringResource(R.string.panels_note),
+    ) { onPanels(panelsNode) }
+    if (onUsage != null && usageNode != null) out += HomeTool(
+        Icons.Outlined.Analytics, stringResource(R.string.account_usage), stringResource(R.string.account_usage_summary),
+    ) { onUsage(usageNode) }
+    if (onRoutines != null && routinesNode != null) out += HomeTool(
+        Icons.Outlined.Schedule, stringResource(R.string.routines), stringResource(R.string.routines_summary),
+    ) { onRoutines(routinesNode) }
+    return out
+}
+
+/** ToolsSheet is the computer's tools, from home's header: each a row that opens it. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ToolsSheet(title: String, tools: List<HomeTool>, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 20.dp)) {
+            Text(
+                title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 6.dp).semantics { heading() },
+            )
+            for (t in tools) Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button) { onDismiss(); t.open() }
+                    .heightIn(min = 68.dp).padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(t.icon, null, Modifier.size(22.dp)) }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(t.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        t.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.outline)
+            }
+        }
+    }
+}
+
+/** LinkStatus says, over home's title, which computers this device is linked to and how many sessions they have. */
+@Composable
+private fun LinkStatus(linked: List<Node>, sessions: Int) {
+    val down = linked.any { it.linkDown() }
+    val who = if (linked.size == 1) linked[0].name else pluralStringResource(R.plurals.computers_count, linked.size, linked.size)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Dot(if (down) StatusColors.Waiting else StatusColors.Done, size = 7.dp)
+        Spacer(Modifier.width(6.dp))
+        Text(
+            dotted(
+                stringResource(if (down) R.string.home_link_down else R.string.home_linked, who),
+                pluralStringResource(R.plurals.sessions_count, sessions, sessions),
+            ),
+            style = MaterialTheme.typography.labelMedium.tabular(),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * ConnectFirst is home before any computer lets this device in: where on
+ * the computer its pairing code is, and the two ways to it, the code first.
+ */
+@Composable
+private fun ConnectFirst(onScan: () -> Unit, onFind: () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).heightIn(min = maxHeight).fillMaxWidth()
+                .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Spacer(Modifier.height(1.dp))
+            Column {
+                Box(
+                    Modifier.size(64.dp).shadow(8.dp, RoundedCornerShape(22.dp)).background(MakoColors.hero, RoundedCornerShape(22.dp)),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Outlined.LaptopMac, null, Modifier.size(28.dp), tint = MakoColors.onHero) }
+                Spacer(Modifier.height(24.dp))
+                Text(
+                    stringResource(R.string.connect_title), style = MaterialTheme.typography.headlineMedium,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    stringResource(R.string.connect_open), style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(14.dp))
+                val steps = listOf(R.string.connect_step_settings, R.string.connect_step_access, R.string.connect_step_pairing)
+                val path = steps.map { stringResource(it) }.joinToString(", ")
+                Row(
+                    Modifier.clearAndSetSemantics { contentDescription = path },
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    steps.forEachIndexed { i, step ->
+                        if (i > 0) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.outline)
+                        val here = i == steps.size - 1
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (here) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow,
+                            contentColor = if (here) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                            border = if (here) null else MakoColors.cardBorderStroke,
+                        ) {
+                            Text(
+                                stringResource(step), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            Column(Modifier.padding(top = 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onScan, shape = CircleShape, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+                    Icon(Icons.Outlined.QrCodeScanner, null, Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text(stringResource(R.string.scan_qr), style = MaterialTheme.typography.titleMedium)
+                }
+                OutlinedButton(
+                    onClick = onFind, shape = CircleShape, border = MakoColors.cardBorderStroke,
+                    colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                ) {
+                    Icon(Icons.Outlined.Wifi, null, Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text(stringResource(R.string.connect_find), style = MaterialTheme.typography.titleMedium)
+                }
+            }
         }
     }
 }
@@ -331,9 +508,9 @@ private fun ProjectList(
     state: HomeState,
     onProject: (ProjectItem, String?) -> Unit,
     onNew: ((ProjectItem?) -> Unit)?,
-    onPanels: ((String) -> Unit)?,
-    onUsage: ((String) -> Unit)?,
-    onRoutines: ((String) -> Unit)?,
+    last: SessionInfo?,
+    onLast: () -> Unit,
+    askNotifications: Boolean,
     workspaceEditable: Boolean,
 ) {
     // Times shown as "ago" move on with the clock.
@@ -363,10 +540,13 @@ private fun ProjectList(
     var trayOpen by remember { mutableStateOf(!prefs.getBoolean("trayFolded", false)) }
     var trayAll by rememberSaveable { mutableStateOf(false) }
     val act = actor()
-    val panelsNode = remember(view, nodes) { mesh.panelsNode() }
-    // The computer's panels by their titles, asked for now and then: home names them, the panels' page follows them.
-    val homePanels = rememberPanelSources(mesh, panelsNode.takeIf { onPanels != null }, view.spaceId(spaceAt), poll = HOME_PANELS_POLL)
-    val panelTitles = homePanels.listed?.let { homePanels.panels.filter { it.kind != KIND_MISSING }.map { it.title } }
+    // Asked once, after a computer is linked, with what the notifications are for.
+    val context = LocalContext.current
+    var notifyAsked by remember { mutableStateOf(prefs.getBoolean("notifyAsked", false)) }
+    val wantsNotify = askNotifications && !notifyAsked && Build.VERSION.SDK_INT >= 33 &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+    // The session left last leads home, unless the tray has it already.
+    val resume = last?.takeIf { filter == Filter.All && !it.needsYou() }
     val cardBorder = MakoColors.cardBorder
     val subtleDivider = MakoColors.subtleDivider
     // Cache last non-empty lists so AnimatedVisibility exit transitions stay populated while shrinking out.
@@ -388,31 +568,23 @@ private fun ProjectList(
                         LinkBanner(shownDown) { node -> act { mesh.relink(node) } }
                     }
                 }
-                if (sessions.isNotEmpty()) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        for (f in Filter.entries) {
-                            val (label, count) = when (f) {
-                                Filter.All -> stringResource(R.string.filter_all) to 0
-                                Filter.NeedsYou -> stringResource(R.string.filter_needs_you) to tray.size
-                                Filter.Working -> stringResource(R.string.filter_working) to working
-                            }
-                            AnimatedFilterChip(
-                                selected = filter == f,
-                                label = label,
-                                count = count,
-                                accent = if (f == Filter.NeedsYou) StatusColors.Approval else StatusColors.Working,
-                                pulsing = count > 0 && f != Filter.All,
-                                onClick = { filter = f },
-                            )
-                        }
-                    }
+                if (sessions.isNotEmpty()) FilterTabs(
+                    filter, needs = tray.size, working = working, onPick = { filter = it },
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 2.dp),
+                )
+                AnimatedVisibility(visible = wantsNotify, enter = MakoMotion.cardEnter, exit = MakoMotion.cardExit) {
+                    NotifyCard(
+                        onDone = {
+                            notifyAsked = true
+                            prefs.edit { putBoolean("notifyAsked", true) }
+                        },
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
                 }
+                if (resume != null) ContinueCard(
+                    mesh, resume, items.projectOf(resume.id), now, onLast,
+                    Modifier.padding(top = 14.dp),
+                )
             }
         }
         // What waits for you, from every space, answerable here.
@@ -445,7 +617,7 @@ private fun ProjectList(
                             val list = visibleTray.take(cap)
                             Column(Modifier.fillMaxWidth()) {
                                 Surface(
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = MakoShapes.Card,
                                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                                     border = MakoColors.cardBorderStroke,
                                     modifier = Modifier
@@ -504,26 +676,32 @@ private fun ProjectList(
                         .background(MaterialTheme.colorScheme.surfaceContainerLow)
                         .groupedCardBorder(i, pinnedSessions.size, cardBorder),
                 ) {
-                    if (i > 0) HorizontalDivider(Modifier.padding(start = 68.dp), color = subtleDivider)
+                    if (i > 0) HorizontalDivider(Modifier.padding(start = 66.dp), color = subtleDivider)
                     PinnedSessionRow(mesh, nodes, s, p, now,
                         onClick = { if (p != null) onProject(p, s.id) },
                         onUnpin = { act { mesh.pinSession(s, false) } }.takeIf { workspaceEditable })
                 }
             }
         }
-        val (pinned, rest) = shown.partition { it.pinned }
+        // Filtered, the projects are one list under what the filter counts; else the pinned lead.
+        val (pinned, rest) = if (filter == Filter.All) shown.partition { it.pinned } else emptyList<ProjectItem>() to shown
         val pinnedLabel = if (filter == Filter.All && pinnedSessions.isNotEmpty()) R.string.pinned_projects else R.string.pinned
         for ((label, list) in listOf(pinnedLabel to pinned, R.string.projects to rest)) {
             if (list.isEmpty()) continue
             item(key = "h:$label") {
+                val atWork = filter == Filter.Working && label == R.string.projects
                 Label(
-                    stringResource(label),
+                    if (atWork) pluralStringResource(R.plurals.n_sessions_working, working, working) else stringResource(label),
                     Modifier.animateItem(
                         fadeInSpec = MakoMotion.standardTween(),
                         placementSpec = MakoMotion.SnappyIntOffsetSpring,
                         fadeOutSpec = MakoMotion.fastTween(),
                     ),
-                    count = if (label == R.string.projects && list.size > 1) list.size else null,
+                    count = when {
+                        atWork -> pluralStringResource(R.plurals.projects_count, list.size, list.size)
+                        list.size > 1 -> "${list.size}"
+                        else -> null
+                    },
                 )
             }
             itemsIndexed(list, key = { _, p -> "p:" + p.key }) { i, p ->
@@ -540,7 +718,7 @@ private fun ProjectList(
                         .background(MaterialTheme.colorScheme.surfaceContainerLow)
                         .groupedCardBorder(i, list.size, cardBorder),
                 ) {
-                    if (i > 0) HorizontalDivider(Modifier.padding(start = 70.dp), color = subtleDivider)
+                    if (i > 0) HorizontalDivider(Modifier.padding(start = 66.dp), color = subtleDivider)
                     ProjectRow(
                         mesh, p, now, manyNodes,
                         onClick = { onProject(p, null) },
@@ -554,14 +732,25 @@ private fun ProjectList(
                 }
             }
         }
-        if (shown.isEmpty()) item(key = "empty") {
+        // Under the filter for what waits for you, the tray is the list: empty only when it is.
+        if (shown.isEmpty() && !(filter == Filter.NeedsYou && tray.isNotEmpty())) item(key = "empty") {
             val all = filter == Filter.All
             EmptyState(
-                stringResource(if (all) R.string.no_sessions else R.string.nothing_here),
-                if (all) stringResource(R.string.no_sessions_body) else "",
+                stringResource(
+                    when (filter) {
+                        Filter.All -> R.string.no_sessions
+                        Filter.NeedsYou -> R.string.nothing_needs_you
+                        Filter.Working -> R.string.nothing_working
+                    },
+                ),
+                when (filter) {
+                    Filter.All -> stringResource(R.string.no_sessions_body)
+                    Filter.NeedsYou -> stringResource(R.string.nothing_needs_you_body)
+                    Filter.Working -> ""
+                },
                 action = if (all && onNew != null) stringResource(R.string.new_session) else null,
                 onAction = { onNew?.invoke(null) },
-                icon = Icons.Outlined.Inbox,
+                icon = if (filter == Filter.NeedsYou) Icons.Filled.Check else Icons.Outlined.Inbox,
                 modifier = Modifier
                     .animateItem(
                         fadeInSpec = MakoMotion.standardTween(),
@@ -572,180 +761,165 @@ private fun ProjectList(
                     .padding(horizontal = 32.dp, vertical = 56.dp),
             )
         }
-        // The computer's panels, for those beside no project in view.
-        // A computer that lists its panels and has none offers none; an older one is offered, as it cannot say.
-        val anyPanels = panelTitles == null || homePanels.panels.isNotEmpty()
-        if (onPanels != null && panelsNode != null && mesh.showsBlocks(panelsNode) && anyPanels && filter == Filter.All) item(key = "panels") {
-            val panelsInteraction = remember { MutableInteractionSource() }
-            Column(
-                Modifier
-                    .animateItem(
-                        fadeInSpec = MakoMotion.standardTween(),
-                        placementSpec = MakoMotion.SnappyIntOffsetSpring,
-                        fadeOutSpec = MakoMotion.fastTween(),
-                    )
-                    .padding(top = 8.dp),
-            ) {
-                Surface(
-                    onClick = { onPanels(panelsNode) },
-                    interactionSource = panelsInteraction,
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = MakoColors.cardBorderStroke,
-                    modifier = Modifier
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                        .fillMaxWidth()
-                        .pressScale(interactionSource = panelsInteraction),
-                ) {
-                    Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Dashboard, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.width(16.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(stringResource(R.string.panels_of, mesh.nodeName(panelsNode)), style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                panelTitles?.takeIf { it.isNotEmpty() }?.joinToString(" · ") ?: stringResource(R.string.panels_note),
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.outline)
-                    }
-                }
+    }
+}
+
+/**
+ * FilterTabs is what home shows of the projects, as three segments of one
+ * control: all, those with a session waiting for you, those at work, the
+ * last two counting theirs.
+ */
+@Composable
+private fun FilterTabs(filter: Filter, needs: Int, working: Int, onPick: (Filter) -> Unit, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val dark = LocalMakoDark.current
+    val thumb = if (dark) colors.surfaceContainerHighest else colors.surfaceContainerLow
+    Row(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp))
+            .background(if (dark) colors.surfaceContainerLow else colors.surfaceContainerHighest)
+            .padding(3.dp).selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        for (f in Filter.entries) {
+            val selected = filter == f
+            val label = stringResource(
+                when (f) {
+                    Filter.All -> R.string.filter_all
+                    Filter.NeedsYou -> R.string.filter_needs_you
+                    Filter.Working -> R.string.filter_working
+                },
+            )
+            val count = when (f) {
+                Filter.All -> 0
+                Filter.NeedsYou -> needs
+                Filter.Working -> working
             }
-        }
-        val usageNode = nodes.firstOrNull { it.id == panelsNode && it.trustsUs && it.revision >= Mesh.REVISION_ACCOUNT_USAGE_REWIND }?.id
-            ?: nodes.firstOrNull { it.trustsUs && it.revision >= Mesh.REVISION_ACCOUNT_USAGE_REWIND }?.id
-        val routinesNode = nodes.firstOrNull { it.id == panelsNode && it.trustsUs && it.revision >= Mesh.REVISION_ROUTINES }?.id
-            ?: nodes.firstOrNull { it.trustsUs && it.revision >= Mesh.REVISION_ROUTINES }?.id
-        if (filter == Filter.All && ((onUsage != null && usageNode != null) || (onRoutines != null && routinesNode != null))) {
-            item(key = "computer-tools") {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = MakoColors.cardBorderStroke,
-                    modifier = Modifier
-                        .animateItem(
-                            fadeInSpec = MakoMotion.standardTween(),
-                            placementSpec = MakoMotion.SnappyIntOffsetSpring,
-                            fadeOutSpec = MakoMotion.fastTween(),
-                        )
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                        .fillMaxWidth(),
-                ) {
-                    Column {
-                        if (onUsage != null && usageNode != null) {
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onUsage(usageNode) }
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(Icons.Outlined.Analytics, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Spacer(Modifier.width(16.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(stringResource(R.string.account_usage), style = MaterialTheme.typography.bodyLarge)
-                                    Text(
-                                        stringResource(R.string.account_usage_summary),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.outline)
-                            }
-                        }
-                        if (onUsage != null && usageNode != null && onRoutines != null && routinesNode != null) {
-                            HorizontalDivider(Modifier.padding(start = 56.dp), color = subtleDivider)
-                        }
-                        if (onRoutines != null && routinesNode != null) {
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onRoutines(routinesNode) }
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(Icons.Outlined.Schedule, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Spacer(Modifier.width(16.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(stringResource(R.string.routines), style = MaterialTheme.typography.bodyLarge)
-                                    Text(
-                                        stringResource(R.string.routines_summary),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.outline)
-                            }
-                        }
-                    }
+            val fill by animateColorAsState(if (selected) thumb else thumb.copy(alpha = 0f), MakoMotion.fastTween(), label = "segment")
+            val shape = RoundedCornerShape(12.dp)
+            Row(
+                Modifier.weight(1f).heightIn(min = 44.dp)
+                    .then(if (selected && !dark) Modifier.shadow(1.5.dp, shape) else Modifier)
+                    .clip(shape).background(fill)
+                    .selectable(selected = selected, role = Role.Tab, onClick = { onPick(f) })
+                    .padding(horizontal = 6.dp),
+                horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (selected) colors.onSurface else colors.onSurfaceVariant,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (count > 0) {
+                    Spacer(Modifier.width(6.dp))
+                    TintBadge(count, if (f == Filter.NeedsYou) StatusColors.Approval else StatusColors.Working)
                 }
             }
         }
     }
 }
 
+/** A count in its status's colour on a tint of it, quieter than [CountBadge]. */
 @Composable
-private fun AnimatedFilterChip(
-    selected: Boolean,
-    label: String,
-    count: Int,
-    accent: Color,
-    pulsing: Boolean,
-    onClick: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val containerColor by animateColorAsState(
-        targetValue = if (selected) colors.secondaryContainer else colors.surfaceContainerLow,
-        animationSpec = MakoMotion.fastTween(),
-        label = "chipContainer",
-    )
-    val labelColor by animateColorAsState(
-        targetValue = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant,
-        animationSpec = MakoMotion.fastTween(),
-        label = "chipLabel",
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (selected) colors.outline.copy(alpha = 0.55f) else MakoColors.cardBorder,
-        animationSpec = MakoMotion.fastTween(),
-        label = "chipBorder",
-    )
-    FilterChip(
-        selected = selected,
+private fun TintBadge(count: Int, color: Color) {
+    Box(
+        Modifier.heightIn(min = 18.dp).clip(CircleShape).background(color.copy(alpha = 0.16f)).padding(horizontal = 5.5.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            "$count", style = MaterialTheme.typography.labelSmall.tabular(), fontWeight = FontWeight.SemiBold,
+            color = MakoColors.statusInk(color),
+        )
+    }
+}
+
+/**
+ * ContinueCard is the session left last, leading home: how it stands, its
+ * name and project, and the last it said, to go on with it in one tap.
+ */
+@Composable
+private fun ContinueCard(mesh: Mesh, s: SessionInfo, project: ProjectItem?, now: Long, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val preview = rememberPreview(mesh, s)
+    val interaction = remember { MutableInteractionSource() }
+    Surface(
         onClick = onClick,
-        label = {
-            Text(
-                label,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            )
-        },
-        trailingIcon = if (count == 0) null else ({
+        interactionSource = interaction,
+        shape = MakoShapes.Hero,
+        color = MakoColors.hero,
+        contentColor = MakoColors.onHero,
+        shadowElevation = 6.dp,
+        modifier = modifier.padding(horizontal = 16.dp).fillMaxWidth().pressScale(interaction, pressedScale = 0.985f),
+    ) {
+        Column(Modifier.padding(start = 18.dp, end = 16.dp, top = 16.dp, bottom = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (pulsing) {
-                    PulsingStatusDot(accent, active = true, size = 6.dp)
-                    Spacer(Modifier.width(5.dp))
-                }
-                Text(
-                    "$count",
-                    style = MaterialTheme.typography.labelMedium.tabular(),
-                    fontWeight = FontWeight.SemiBold,
-                    color = accent,
-                )
+                StatusChip(s.statusText(), s.statusColor(), live = s.hasActivePulse(), onDark = true)
+                Spacer(Modifier.weight(1f))
+                Text(stringResource(R.string.continue_session), style = MaterialTheme.typography.labelMedium, color = MakoColors.onHeroMuted)
             }
-        }),
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(MakoColors.hairlineWidth, borderColor),
-        colors = FilterChipDefaults.filterChipColors(
-            containerColor = containerColor,
-            selectedContainerColor = containerColor,
-            labelColor = labelColor,
-            selectedLabelColor = labelColor,
-        ),
-    )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                s.label(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            now // the time below follows the clock
+            Text(
+                dotted(project?.label, s.agent.takeUnless { s.label().equals(it, true) }, ago(s.lastActive())),
+                style = MaterialTheme.typography.bodySmall.tabular(), color = MakoColors.onHeroMuted,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+            HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    preview.text, style = MaterialTheme.typography.bodyMedium, color = Color(0xFFD4D4D8),
+                    fontFamily = if (preview.code) FontFamily.Monospace else null,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(14.dp))
+                Box(Modifier.size(36.dp).background(Color.White, CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(18.dp), tint = Color(0xFF18181B))
+                }
+            }
+        }
+    }
+}
+
+/**
+ * NotifyCard asks, once a computer is linked, whether this device may say
+ * when an agent waits for you: what the notifications are for, before
+ * Android asks.
+ */
+@Composable
+private fun NotifyCard(onDone: () -> Unit, modifier: Modifier = Modifier) {
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { onDone() }
+    Surface(
+        shape = MakoShapes.Card,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = MakoColors.cardBorderStroke,
+        modifier = modifier.padding(horizontal = 16.dp).fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 8.dp)) {
+            Row {
+                Icon(Icons.Outlined.NotificationsNone, null, Modifier.padding(top = 1.dp).size(20.dp))
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.notify_ask_title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        stringResource(R.string.notify_ask_body), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)) {
+                TextButton(onClick = onDone) { Text(stringResource(R.string.later)) }
+                Button(
+                    onClick = { if (Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS) else onDone() },
+                    shape = CircleShape, contentPadding = SmallButton,
+                ) { Text(stringResource(R.string.enable_notifications)) }
+            }
+        }
+    }
 }
 
 /**
@@ -761,12 +935,12 @@ private const val HOME_PANELS_POLL = 20_000L
 private const val TRAY_CAP = 3
 
 @Composable
-private fun Label(text: String, modifier: Modifier = Modifier, count: Int? = null) {
-    Row(modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        SectionLabel(text, Modifier.weight(1f))
+private fun Label(text: String, modifier: Modifier = Modifier, count: String? = null) {
+    Row(modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 22.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        SectionLabel(text, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f))
         if (count != null) {
             Text(
-                "$count",
+                count,
                 style = MaterialTheme.typography.labelMedium.tabular(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -793,7 +967,7 @@ internal fun FoldHeading(
     )
     Row(
         modifier.fillMaxWidth().semantics { stateDescription = state }.clickable(role = Role.Button, onClick = onToggle)
-            .padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
+            .padding(start = 22.dp, end = 16.dp, top = 18.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (color != null) {
@@ -801,12 +975,15 @@ internal fun FoldHeading(
             Spacer(Modifier.width(8.dp))
         }
         SectionLabel(text)
-        Spacer(Modifier.width(6.dp))
-        Text(
-            "$count",
-            style = MaterialTheme.typography.labelLarge.tabular(),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        // A heading that counts in its own words is given none.
+        if (count > 0) {
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "$count",
+                style = MaterialTheme.typography.labelLarge.tabular(),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Spacer(Modifier.weight(1f))
         Icon(Icons.Filled.KeyboardArrowDown, null, Modifier.size(20.dp).rotate(turn), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -824,11 +1001,16 @@ private fun ProjectRow(
     onClick: () -> Unit, onPin: (() -> Unit)?, onNew: (() -> Unit)?,
 ) {
     val sum = remember(p) { p.summary() }
-    val hasUnread = remember(p.sessions) { p.sessions.any { it.isUnread() } }
+    val unread = remember(p.sessions) { p.sessions.count { it.isUnread() } }
     var menu by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
     val empty = sum.total == 0
     val interaction = remember { MutableInteractionSource() }
+    val live = when {
+        sum.needsYou > 0 -> StatusColors.Approval
+        sum.working > 0 -> StatusColors.Working
+        else -> null
+    }
     Box {
         Row(
             Modifier
@@ -843,56 +1025,60 @@ private fun ProjectRow(
                     }) else null,
                 )
                 .pressScale(interactionSource = interaction, pressedScale = 0.99f)
-                .padding(start = 12.dp, end = 16.dp, top = 11.dp, bottom = 12.dp)
+                .heightIn(min = 66.dp)
+                .padding(start = 14.dp, end = 16.dp, top = 11.dp, bottom = 11.dp)
                 .alpha(if (empty) 0.6f else 1f),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ProjectTile(p.look, Modifier.shared("tile:" + p.key))
+            ProjectTile(p.look)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            p.label,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = if (hasUnread || sum.needsYou > 0) FontWeight.SemiBold else FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false).sharedBounds("name:" + p.key),
-                        )
-                        if (p.pinned) {
-                            Icon(
-                                Icons.Outlined.PushPin,
-                                stringResource(R.string.pinned),
-                                Modifier.padding(start = 6.dp).size(14.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    if (hasUnread) {
-                        Spacer(Modifier.width(8.dp))
-                        Dot(
-                            color = if (sum.needsYou > 0) StatusColors.Approval else StatusColors.Unread,
-                            size = 7.dp,
-                        )
-                    }
-                    now // the time below follows the clock
-                    if (sum.latest > 0) {
-                        Text(
-                            ago(sum.latest),
-                            style = MaterialTheme.typography.labelSmall.tabular(),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 8.dp),
+                    Text(
+                        p.label,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = if (unread > 0 || sum.needsYou > 0) FontWeight.Bold else FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (p.pinned) {
+                        Icon(
+                            Icons.Outlined.PushPin,
+                            stringResource(R.string.pinned),
+                            Modifier.padding(start = 6.dp).size(14.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
                 Spacer(Modifier.height(2.dp))
-                StatusLine(sum, if (manyNodes) p.nodes.map(mesh::nodeName) else emptyList())
-                val head = sum.headline
-                if (head != null) Text(
-                    head.label(), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 1.dp),
+                // One line under the name: how its sessions stand, then the one it would open on.
+                StatusLine(
+                    sum, if (manyNodes) p.nodes.map(mesh::nodeName) else emptyList(),
+                    dot = false, headline = sum.headline?.label(),
                 )
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                now // the time below follows the clock
+                if (sum.latest > 0) {
+                    Text(
+                        ago(sum.latest),
+                        style = MaterialTheme.typography.labelSmall.tabular(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                // What is new in it counts; else a dot breathes while it is live.
+                val unreadLabel = pluralStringResource(R.plurals.n_unread, unread, unread)
+                when {
+                    unread > 0 -> CountBadge(
+                        unread,
+                        if (sum.needsYou > 0) StatusColors.Approval else MaterialTheme.colorScheme.primary,
+                        Modifier.clearAndSetSemantics { contentDescription = unreadLabel },
+                        contentColor = if (sum.needsYou > 0) Color.White else MaterialTheme.colorScheme.onPrimary,
+                    )
+                    live != null -> PulsingStatusDot(live, active = true, modifier = Modifier.padding(end = 2.dp), size = 8.dp)
+                }
             }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -909,7 +1095,10 @@ private fun ProjectRow(
  * the colours of their statuses, then how many there are and where.
  */
 @Composable
-internal fun StatusLine(sum: ProjectSummary, nodes: List<String>, modifier: Modifier = Modifier) {
+internal fun StatusLine(
+    sum: ProjectSummary, nodes: List<String>, modifier: Modifier = Modifier,
+    dot: Boolean = true, headline: String? = null,
+) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val needs = if (sum.needsYou > 0) pluralStringResource(R.plurals.n_need_you, sum.needsYou, sum.needsYou) else null
     val working = if (sum.working > 0) pluralStringResource(R.plurals.n_working, sum.working, sum.working) else null
@@ -920,18 +1109,21 @@ internal fun StatusLine(sum: ProjectSummary, nodes: List<String>, modifier: Modi
         sum.working > 0 -> StatusColors.Working
         else -> null
     }
+    val needsInk = MakoColors.statusInk(StatusColors.Approval)
+    val workingInk = MakoColors.statusInk(StatusColors.Working)
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        if (liveColor != null) {
+        if (dot && liveColor != null) {
             PulsingStatusDot(liveColor, active = true, size = 6.dp)
             Spacer(Modifier.width(6.dp))
         }
         Text(
             buildAnnotatedString {
-                fun sep() { if (length > 0) append("  ·  ") }
-                if (needs != null) withStyle(SpanStyle(color = StatusColors.Approval, fontWeight = FontWeight.SemiBold)) { append(needs) }
-                if (working != null) { sep(); withStyle(SpanStyle(color = StatusColors.Working, fontWeight = FontWeight.Medium)) { append(working) } }
+                fun sep() { if (length > 0) append(" · ") }
+                if (needs != null) withStyle(SpanStyle(color = needsInk, fontWeight = FontWeight.SemiBold)) { append(needs) }
+                if (working != null) { sep(); withStyle(SpanStyle(color = workingInk, fontWeight = FontWeight.SemiBold)) { append(working) } }
                 sep(); append(total)
                 if (nodes.isNotEmpty()) { sep(); append(nodes.joinToString(", ")) }
+                if (!headline.isNullOrEmpty() && sum.total > 0) { sep(); append(headline) }
             },
             style = MaterialTheme.typography.bodySmall.tabular(),
             color = muted,
@@ -967,17 +1159,18 @@ private fun PinnedSessionRow(
                     },
                 )
                 .pressScale(interactionSource = interaction, pressedScale = 0.99f)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .heightIn(min = 66.dp)
+                .padding(horizontal = 14.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AgentAvatar(s.agent, agentColor(nodes, s.nodeId, s.agent), s.statusColor().takeIf { !s.ended() }, size = 36.dp)
-            Spacer(Modifier.width(14.dp))
+            AgentAvatar(s.agent, agentColor(nodes, s.nodeId, s.agent), s.statusColor().takeIf { !s.ended() }, size = 40.dp)
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         s.label(),
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = if (unread) FontWeight.Bold else FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
@@ -1026,8 +1219,8 @@ internal fun StatusText(s: SessionInfo) {
             Text(
                 s.statusText(),
                 style = MaterialTheme.typography.labelMedium,
-                color = tone,
-                fontWeight = if (s.working() || s.needsYou()) FontWeight.SemiBold else FontWeight.Normal,
+                color = MakoColors.statusInk(tone),
+                fontWeight = if (s.working() || s.needsYou()) FontWeight.SemiBold else FontWeight.Medium,
             )
         }
     } else {
@@ -1088,7 +1281,7 @@ private fun AttentionRow(mesh: Mesh, nodes: List<Node>, s: SessionInfo, p: Proje
                     Text(
                         s.waitText(),
                         style = MaterialTheme.typography.labelMedium,
-                        color = tone,
+                        color = MakoColors.statusInk(tone),
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
@@ -1120,8 +1313,7 @@ private fun AttentionRow(mesh: Mesh, nodes: List<Node>, s: SessionInfo, p: Proje
         if (approves) {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = RoundedCornerShape(10.dp),
-                border = MakoColors.cardBorderStroke,
+                shape = MakoShapes.Inset,
                 modifier = Modifier.padding(start = 48.dp, top = 8.dp).fillMaxWidth(),
             ) {
                 Text(
@@ -1131,10 +1323,10 @@ private fun AttentionRow(mesh: Mesh, nodes: List<Node>, s: SessionInfo, p: Proje
                 )
             }
             Row(Modifier.fillMaxWidth().padding(start = 48.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                OutlinedButton(onClick = { act { mesh.answer(s, "deny") } }, contentPadding = SmallButton, modifier = Modifier.heightIn(min = 40.dp)) {
+                OutlinedButton(onClick = { act { mesh.answer(s, "deny") } }, shape = CircleShape, contentPadding = SmallButton, modifier = Modifier.heightIn(min = 40.dp)) {
                     Text(stringResource(R.string.deny))
                 }
-                Button(onClick = { act { mesh.answer(s, "allow") } }, contentPadding = SmallButton, modifier = Modifier.heightIn(min = 40.dp)) {
+                Button(onClick = { act { mesh.answer(s, "allow") } }, shape = CircleShape, contentPadding = SmallButton, modifier = Modifier.heightIn(min = 40.dp)) {
                     Text(stringResource(R.string.allow))
                 }
             }
@@ -1142,7 +1334,7 @@ private fun AttentionRow(mesh: Mesh, nodes: List<Node>, s: SessionInfo, p: Proje
     }
 }
 
-private val SmallButton = PaddingValues(horizontal = 18.dp, vertical = 6.dp)
+internal val SmallButton = PaddingValues(horizontal = 18.dp, vertical = 6.dp)
 
 /** What a session waiting for you waits on, in a word or two. */
 @Composable
@@ -1157,8 +1349,8 @@ internal fun SessionInfo.waitText(): String = when {
 @Composable
 private fun LinkBanner(down: List<Node>, modifier: Modifier = Modifier, onRetry: (String) -> Unit) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = MakoShapes.Card,
         border = MakoColors.cardBorderStroke,
         modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
@@ -1211,12 +1403,14 @@ private fun SpaceSwitcher(view: WorkspaceView, current: Int, onChoose: (Int) -> 
                 .heightIn(min = 40.dp).padding(end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            color(current)?.let {
-                Dot(it, size = 10.dp)
-                Spacer(Modifier.width(10.dp))
-            }
-            Text(label, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Icon(Icons.Filled.ArrowDropDown, null, Modifier.rotate(chevronRotation))
+            Text(
+                label, style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Icon(
+                Icons.Filled.KeyboardArrowDown, null, Modifier.padding(start = 4.dp).size(22.dp).rotate(chevronRotation),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             for (i in view.firstSpace()..view.spaces.size) {

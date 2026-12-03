@@ -1,5 +1,7 @@
 package dev.ironpark.mako.ui
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -266,8 +268,9 @@ internal fun effortDisplayName(effort: String): String =
 
 /**
  * AgentControlsRow is what the agent may do unasked, and the model it
- * replies with, at its effort, each a menu of what it may be set to; the
- * agent keeps a model or effort set as your default.
+ * replies with, at its effort, each a pill with a menu of what it may be
+ * set to; the agent keeps a model or effort set as your default. The
+ * pills go into the row of whoever calls it, beside what else it shows.
  */
 @Composable
 internal fun AgentControlsRow(
@@ -289,12 +292,8 @@ internal fun AgentControlsRow(
     val hasFastMode = c.fastMode && onSetFastMode != null
     if (!hasModeMenu && !hasModelOrEffortMenu && !hasFastMode) return
 
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    run {
+        run {
             if (hasModeMenu) {
                 Box {
                     var open by remember { mutableStateOf(false) }
@@ -332,14 +331,10 @@ internal fun AgentControlsRow(
                     onClick = { onSetFastMode(!fastMode) },
                 )
             }
-            if (!hasModeMenu && !hasFastMode) {
-                Spacer(Modifier.width(1.dp))
-            }
         }
 
         if (hasModelOrEffortMenu) {
-            Spacer(Modifier.width(8.dp))
-            Box(Modifier.weight(1f, fill = false)) {
+            Box {
                 var open by remember { mutableStateOf(false) }
                 val activeModelLabel = remember(model, catalog) {
                     if (model.isEmpty()) null
@@ -433,7 +428,7 @@ private fun ControlPill(
         label = "controlPillBg",
     )
     val borderColor by animateColorAsState(
-        targetValue = if (expanded) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant,
+        targetValue = if (expanded) MaterialTheme.colorScheme.outline else MakoColors.cardBorder,
         animationSpec = tween(160),
         label = "controlPillBorder",
     )
@@ -451,7 +446,7 @@ private fun ControlPill(
         modifier = modifier.semantics { this.contentDescription = contentDescription },
     ) {
         Row(
-            Modifier.padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+            Modifier.heightIn(min = 36.dp).widthIn(max = 220.dp).padding(start = 11.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
@@ -493,7 +488,7 @@ private fun FastModePill(
         label = "fastModeBg",
     )
     val borderColor by animateColorAsState(
-        targetValue = if (enabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant,
+        targetValue = if (enabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else MakoColors.cardBorder,
         animationSpec = tween(160),
         label = "fastModeBorder",
     )
@@ -507,7 +502,7 @@ private fun FastModePill(
         modifier = modifier.semantics { contentDescription = desc },
     ) {
         Row(
-            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            Modifier.heightIn(min = 36.dp).padding(horizontal = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -529,12 +524,12 @@ private fun FastModePill(
 }
 
 @Composable
-private fun MenuSectionHeader(text: String) {
+internal fun MenuSectionHeader(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        fontWeight = FontWeight.Medium,
-        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 4.dp),
     )
 }

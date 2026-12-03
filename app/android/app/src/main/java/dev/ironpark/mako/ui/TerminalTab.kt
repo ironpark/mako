@@ -1,10 +1,12 @@
 package dev.ironpark.mako.ui
 
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.foundation.layout.Box
 import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -54,14 +56,66 @@ import dev.ironpark.mako.term.cell
 import dev.ironpark.mako.term.terminalTypeface
 import kotlinx.coroutines.launch
 
+/** The ground a terminal stands on, and what stands around it: its header, its keys. */
+val TerminalGround = Color(0xFF000000)
+
+/**
+ * TerminalText is the size a terminal's text is read at on this device:
+ * sp, or 0 to fit the session's columns to the width; kept across
+ * sessions. shown is the size drawn now.
+ */
+class TerminalText(initial: Int, private val keep: (Int) -> Unit) {
+    var sp by mutableIntStateOf(initial)
+        private set
+    var shown by mutableIntStateOf(if (initial > 0) initial else 0)
+
+    /** A size by sizes larger, or smaller, than the one drawn. */
+    fun step(by: Int) {
+        val from = if (sp > 0) sp else shown.coerceAtLeast(MIN)
+        sp = (from + by).coerceIn(MIN, MAX)
+        keep(sp)
+    }
+
+    /** Back to fitting the columns to the width. */
+    fun fit() {
+        if (sp == 0) return
+        sp = 0
+        keep(0)
+    }
+
+    val smallest: Boolean get() = (if (sp > 0) sp else shown) <= MIN
+    val largest: Boolean get() = (if (sp > 0) sp else shown) >= MAX
+
+    companion object {
+        const val MIN = 6
+        const val MAX = 22
+    }
+}
+
+/** The size of terminals' text on this device, as it was left. */
+@Composable
+fun rememberTerminalText(): TerminalText {
+    val context = LocalContext.current
+    return remember(context) {
+        val prefs = context.getSharedPreferences("terminal", android.content.Context.MODE_PRIVATE)
+        TerminalText(prefs.getInt("textSp", 0)) { v -> prefs.edit().putInt("textSp", v).apply() }
+    }
+}
+
 /**
  * TerminalTab is the session's terminal, with the keys a phone lacks
- * beneath it, and the keyboard typing into it as it types. Each time
- * [fits] goes up, the session is resized to the pane, at a size of text
- * that reads on a phone.
+ * beneath it, and the keyboard typing into it as it types; dark, as a
+ * terminal is, whatever the theme. Its text is the size of [text]. Each
+ * time [fits] goes up, the session is resized to the pane, at that size,
+ * or one that reads on a phone.
  */
 @Composable
-fun TerminalTab(term: TermSession, fits: Int, modifier: Modifier = Modifier) {
+fun TerminalTab(term: TermSession, fits: Int, modifier: Modifier = Modifier, text: TerminalText = rememberTerminalText()) {
+    MakoTheme(dark = true) { TerminalTabContent(term, fits, modifier, text) }
+}
+
+@Composable
+private fun TerminalTabContent(term: TermSession, fits: Int, modifier: Modifier, text: TerminalText) {
     val status by term.status.collectAsState()
     var keyboard by remember { mutableStateOf<KeyboardView?>(null) }
     val density = LocalDensity.current
@@ -69,15 +123,18 @@ fun TerminalTab(term: TermSession, fits: Int, modifier: Modifier = Modifier) {
     val font = remember(context) { terminalTypeface(context) }
 
     Column(modifier) {
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().background(Color.Black)) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().background(TerminalGround)) {
             val w = constraints.maxWidth
             val h = constraints.maxHeight
             LaunchedEffect(fits) {
                 if (fits == 0) return@LaunchedEffect
-                val c = cell(with(density) { 12.sp.toPx() }, font)
+                val c = cell(with(density) { (if (text.sp > 0) text.sp else 12).sp.toPx() }, font)
                 term.resize((w / c.width).toInt().coerceAtLeast(20), (h / c.height).coerceAtLeast(5))
             }
-            TerminalPane(term, Modifier.matchParentSize(), onTap = { keyboard?.showKeyboard() })
+            TerminalPane(
+                term, Modifier.matchParentSize(), textSp = text.sp,
+                onShown = { text.shown = it }, onReset = { text.fit() }, onTap = { keyboard?.showKeyboard() },
+            )
             when (val s = status) {
                 TermSession.Status.Connecting -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(32.dp))
                 is TermSession.Status.Failed -> Banner(stringResource(R.string.attach_failed, s.message))
@@ -85,10 +142,19 @@ fun TerminalTab(term: TermSession, fits: Int, modifier: Modifier = Modifier) {
                 TermSession.Status.Live -> {}
             }
         }
-        Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-            Row(Modifier.fillMaxWidth().navigationBarsPadding(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { keyboard?.showKeyboard() }) { Icon(Icons.Outlined.Keyboard, stringResource(R.string.keyboard)) }
-                KeyBar(term, Modifier.weight(1f))
+        Surface(color = TerminalGround, contentColor = Color(0xFFE4E4E7)) {
+            Column {
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        onClick = { keyboard?.showKeyboard() }, shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh, border = MakoColors.cardBorderStroke,
+                        modifier = Modifier.size(48.dp, 44.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Keyboard, stringResource(R.string.keyboard), Modifier.size(20.dp)) }
+                    }
+                    KeyBar(term, Modifier.weight(1f))
+                }
             }
         }
         KeyboardSink(term) { keyboard = it }
@@ -133,7 +199,7 @@ private fun KeyBar(term: TermSession, modifier: Modifier = Modifier) {
         "PgUp" to KeyEvent.KEYCODE_PAGE_UP, "PgDn" to KeyEvent.KEYCODE_PAGE_DOWN,
     )
     Row(
-        modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 6.dp),
+        modifier.horizontalScroll(rememberScrollState()).padding(start = 6.dp, end = 10.dp, top = 9.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -159,14 +225,13 @@ private fun KeyBar(term: TermSession, modifier: Modifier = Modifier) {
 private fun Key(label: String, selected: Boolean = false, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(8.dp),
-        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+        border = if (selected) null else MakoColors.cardBorderStroke,
     ) {
-        Text(
-            label, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp).padding(horizontal = 10.dp, vertical = 8.dp),
-            textAlign = TextAlign.Center,
-        )
+        Box(Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 44.dp).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+            Text(label, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
+        }
     }
 }

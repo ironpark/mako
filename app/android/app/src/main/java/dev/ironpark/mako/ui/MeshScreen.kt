@@ -1,5 +1,19 @@
 package dev.ironpark.mako.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Smartphone
+import androidx.compose.material3.Button
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import android.content.ClipData
 import android.content.Intent
 import android.widget.Toast
@@ -90,61 +104,48 @@ fun MeshScreen(mesh: Mesh, onBack: () -> Unit, onScan: () -> Unit) {
             )
         },
     ) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState())) {
-            Section(stringResource(R.string.this_device)) {
+        // Those that let this device in, or did and cannot be reached; and those found that have yet to.
+        val (mine, found) = nodes.partition { it.trustsUs || it.linkDown() }
+        var advanced by rememberSaveable { mutableStateOf(false) }
+        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+            if (mine.isNotEmpty()) Section(stringResource(R.string.my_computers)) {
                 Column {
-                    ListItem(
-                        headlineContent = { Text(self?.name.orEmpty()) },
-                        supportingContent = { Text(stringResource(R.string.device_name_note)) },
-                        trailingContent = {
-                            IconButton(onClick = { naming = true }) { Icon(Icons.Outlined.Edit, stringResource(R.string.rename)) }
-                        },
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    )
-                    val key = access?.key
-                    if (key != null && key.line.isNotEmpty()) {
-                        HorizontalDivider()
-                        ListItem(
-                            headlineContent = { Text(stringResource(R.string.device_key)) },
-                            supportingContent = { Text(key.fingerprint, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) },
-                            trailingContent = {
-                                Row {
-                                    IconButton(onClick = {
-                                        scope.launch {
-                                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("mako", key.line)))
-                                            Toast.makeText(context, R.string.key_copied, Toast.LENGTH_SHORT).show()
-                                        }
-                                    }) { Icon(Icons.Outlined.ContentCopy, stringResource(R.string.copy)) }
-                                    IconButton(onClick = {
-                                        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, key.line)
-                                        context.startActivity(Intent.createChooser(send, null))
-                                    }) { Icon(Icons.Outlined.Share, stringResource(R.string.share)) }
-                                }
-                            },
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        )
+                    mine.forEachIndexed { i, n ->
+                        if (i > 0) HorizontalDivider(Modifier.padding(start = 72.dp), color = MakoColors.subtleDivider)
+                        NodeItem(n, asked = false, onAsk = {}, onRelink = { act { mesh.relink(n.id) } })
                     }
                 }
             }
 
-            Section(stringResource(R.string.computers)) {
+            Section(stringResource(R.string.connect_new)) {
                 Column {
-                    ListItem(
-                        leadingContent = { Icon(Icons.Outlined.QrCodeScanner, null, tint = MaterialTheme.colorScheme.primary) },
-                        headlineContent = { Text(stringResource(R.string.scan_qr)) },
-                        supportingContent = { Text(stringResource(R.string.scan_qr_hint), style = MaterialTheme.typography.bodySmall) },
-                        modifier = Modifier.clickable(onClick = onScan),
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    )
-                    HorizontalDivider()
-                    if (nodes.isEmpty()) {
-                        Text(
-                            stringResource(R.string.no_computers), style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp),
-                        )
+                    Row(
+                        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onScan).heightIn(min = 76.dp)
+                            .padding(start = 14.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier.size(44.dp).background(MakoColors.hero, RoundedCornerShape(14.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(Icons.Outlined.QrCodeScanner, null, Modifier.size(22.dp), tint = MakoColors.onHero) }
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(R.string.scan_qr), style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                stringResource(R.string.scan_qr_where), style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.outline)
                     }
-                    nodes.forEachIndexed { i, n ->
-                        if (i > 0) HorizontalDivider()
+                    HorizontalDivider(Modifier.padding(start = 72.dp), color = MakoColors.subtleDivider)
+                    if (found.isEmpty()) Text(
+                        stringResource(if (mine.isEmpty()) R.string.no_computers else R.string.no_more_computers),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 16.dp),
+                    )
+                    found.forEachIndexed { i, n ->
+                        if (i > 0) HorizontalDivider(Modifier.padding(start = 72.dp), color = MakoColors.subtleDivider)
                         NodeItem(n, asked = n.id in asked, onAsk = {
                             act {
                                 mesh.askToJoin(n.id, resources.getString(R.string.ask_note, Mesh.deviceName()))
@@ -155,28 +156,72 @@ fun MeshScreen(mesh: Mesh, onBack: () -> Unit, onScan: () -> Unit) {
                 }
             }
 
-            Section(stringResource(R.string.addresses)) {
-                Column {
-                    Text(
-                        stringResource(R.string.addresses_note), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp),
-                    )
-                    for (p in peers) {
-                        ListItem(
-                            headlineContent = { Text(p, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) },
-                            trailingContent = {
-                                IconButton(onClick = { act { mesh.removePeer(p) } }) {
-                                    Icon(Icons.Outlined.Close, stringResource(R.string.remove))
-                                }
-                            },
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            Section(stringResource(R.string.this_device)) {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(start = 14.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier.size(44.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(14.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Outlined.Smartphone, null, Modifier.size(22.dp)) }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(self?.name.orEmpty(), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            stringResource(R.string.device_name_note), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    TextButton(onClick = { adding = true }, modifier = Modifier.padding(8.dp)) {
-                        Icon(Icons.Outlined.Add, null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.add_address))
+                    IconButton(onClick = { naming = true }) { Icon(Icons.Outlined.Edit, stringResource(R.string.rename), Modifier.size(20.dp)) }
+                }
+            }
+
+            // What pairing by code never needs: the key to copy to a computer by hand, and addresses mDNS does not find.
+            FoldHeading(stringResource(R.string.advanced_mesh), 0, advanced, Modifier.padding(top = 4.dp)) { advanced = !advanced }
+            AnimatedVisibility(advanced, enter = MakoMotion.cardEnter, exit = MakoMotion.cardExit) {
+                Section("") {
+                    Column {
+                        val key = access?.key
+                        if (key != null && key.line.isNotEmpty()) {
+                            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(stringResource(R.string.device_key), style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        key.fingerprint, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp),
+                                    )
+                                }
+                                IconButton(onClick = {
+                                    scope.launch {
+                                        clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("mako", key.line)))
+                                        Toast.makeText(context, R.string.key_copied, Toast.LENGTH_SHORT).show()
+                                    }
+                                }) { Icon(Icons.Outlined.ContentCopy, stringResource(R.string.copy), Modifier.size(20.dp)) }
+                                IconButton(onClick = {
+                                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, key.line)
+                                    context.startActivity(Intent.createChooser(send, null))
+                                }) { Icon(Icons.Outlined.Share, stringResource(R.string.share), Modifier.size(20.dp)) }
+                            }
+                            HorizontalDivider(Modifier.padding(start = 16.dp), color = MakoColors.subtleDivider)
+                        }
+                        Text(stringResource(R.string.addresses), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp))
+                        Text(
+                            stringResource(R.string.addresses_note), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 4.dp),
+                        )
+                        for (p in peers) Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(p, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { act { mesh.removePeer(p) } }) {
+                                Icon(Icons.Outlined.Close, stringResource(R.string.remove), Modifier.size(18.dp))
+                            }
+                        }
+                        TextButton(onClick = { adding = true }, modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
+                            Icon(Icons.Outlined.Add, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.add_address))
+                        }
                     }
                 }
             }
@@ -235,40 +280,54 @@ private fun linkText(n: Node): String {
     return dotted(text, n.linkError)
 }
 
+/**
+ * NodeItem is a computer: what it runs, its name and where it is, and how
+ * this device stands with it: let in, to be linked again, asked, or to ask.
+ */
 @Composable
 private fun NodeItem(n: Node, asked: Boolean, onAsk: () -> Unit, onRelink: () -> Unit) {
-    ListItem(
-        leadingContent = {
+    val linked = n.trustsUs && !n.linkDown()
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 76.dp).padding(start = 14.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(44.dp).background(
+                if (linked) StatusColors.Done.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(14.dp),
+            ),
+            contentAlignment = Alignment.Center,
+        ) {
             Icon(
-                osIcon(n.os), null,
-                tint = if (n.trustsUs) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                osIcon(n.os), null, Modifier.size(22.dp),
+                tint = if (linked) MakoColors.statusInk(StatusColors.Done) else MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        },
-        headlineContent = { Text(n.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        supportingContent = {
-            Column {
-                Text(
-                    dotted(osName(n.os), n.addr.ifEmpty { n.source }),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                if (n.linkDown()) Text(
-                    linkText(n), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    color = if (n.link == Mesh.LINK_LINKING) StatusColors.Waiting else MaterialTheme.colorScheme.error,
-                )
-            }
-        },
-        trailingContent = {
-            when {
-                // Not let in reads the same as not linked: only a link made says which.
-                n.linkDown() -> OutlinedButton(onClick = onRelink, enabled = n.link != Mesh.LINK_LINKING) { Text(stringResource(R.string.reconnect)) }
-                n.trustsUs -> Pill(stringResource(R.string.lets_in), StatusColors.Done)
-                asked -> Text(
-                    stringResource(R.string.asked, n.name), style = MaterialTheme.typography.labelSmall,
-                    color = StatusColors.Waiting, modifier = Modifier.width(120.dp),
-                )
-                else -> FilledTonalButton(onClick = onAsk) { Text(stringResource(R.string.ask_to_join)) }
-            }
-        },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-    )
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(n.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                dotted(osName(n.os), n.addr.ifEmpty { n.source }),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp),
+            )
+            if (n.linkDown()) Text(
+                linkText(n), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                color = MakoColors.statusInk(if (n.link == Mesh.LINK_LINKING) StatusColors.Waiting else StatusColors.Approval),
+            )
+            else if (asked) Text(
+                stringResource(R.string.asked, n.name), style = MaterialTheme.typography.bodySmall,
+                color = MakoColors.statusInk(StatusColors.Waiting), maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        when {
+            // Not let in reads the same as not linked: only a link made says which.
+            n.linkDown() -> OutlinedButton(
+                onClick = onRelink, enabled = n.link != Mesh.LINK_LINKING, shape = CircleShape, contentPadding = SmallButton,
+            ) { Text(stringResource(R.string.reconnect)) }
+            n.trustsUs -> StatusChip(stringResource(R.string.lets_in), StatusColors.Done)
+            asked -> {}
+            else -> Button(onClick = onAsk, shape = CircleShape, contentPadding = SmallButton) { Text(stringResource(R.string.ask_to_join)) }
+        }
+    }
 }

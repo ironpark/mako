@@ -1,5 +1,31 @@
 package dev.ironpark.mako.ui
 
+import android.app.Activity
+import android.content.ContextWrapper
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.compose.runtime.DisposableEffect
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.widget.Toast
@@ -7,7 +33,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -53,7 +78,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -129,7 +153,8 @@ internal fun SessionScreen(
     family: List<SessionInfo> = emptyList(),
     onSelectMember: (String) -> Unit = {},
     onOpenSession: (SessionInfo) -> Unit = {},
-    footer: @Composable (SessionMenu) -> Unit = {},
+    elsewhere: Int = 0,
+    footer: @Composable () -> Unit = {},
 ) {
     val sessions by mesh.sessions.collectAsState()
     val nodes by mesh.nodes.collectAsState()
@@ -385,13 +410,7 @@ internal fun SessionScreen(
     val onTerminalPage = pager.currentPage == terminalPage
     // The session's actions, which the bar at the bottom offers from its menu.
     val menu = SessionMenu { close ->
-        DropdownMenuItem(text = { Text(stringResource(R.string.project_files)) },
-            leadingIcon = { Icon(Icons.Outlined.Folder, null) }, enabled = session != null,
-            onClick = { close(); onFiles(session?.project.orEmpty().ifBlank { "~" }) })
-        DropdownMenuItem(text = { Text(stringResource(R.string.project_agents)) },
-            leadingIcon = { Icon(Icons.Outlined.Groups, null) },
-            enabled = session != null && session.project.isNotEmpty() && mesh.readsProjectAgents(node),
-            onClick = { close(); onAgents(session?.project.orEmpty()) })
+        MenuSectionHeader(stringResource(R.string.menu_conversation))
         DropdownMenuItem(text = { Text(stringResource(R.string.answer_agent)) },
             leadingIcon = { Icon(Icons.Outlined.QuestionAnswer, null) },
             enabled = session?.state == "running", onClick = { close(); question = true })
@@ -412,19 +431,29 @@ internal fun SessionScreen(
                 onClick = { close(); goalEditorOpen = true },
             )
         }
-        DropdownMenuItem(text = { Text(stringResource(R.string.fit_screen)) },
-            leadingIcon = { Icon(Icons.Outlined.FitScreen, null) }, onClick = {
-                close()
-                scope.launch { pager.animateScrollToPage(terminalPage) }
-                fits++
-            })
-        HorizontalDivider()
+        HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MakoColors.subtleDivider)
+        MenuSectionHeader(stringResource(R.string.menu_project))
+        DropdownMenuItem(text = { Text(stringResource(R.string.project_files)) },
+            leadingIcon = { Icon(Icons.Outlined.Folder, null) }, enabled = session != null,
+            onClick = { close(); onFiles(session?.project.orEmpty().ifBlank { "~" }) })
+        DropdownMenuItem(text = { Text(stringResource(R.string.project_agents)) },
+            leadingIcon = { Icon(Icons.Outlined.Groups, null) },
+            enabled = session != null && session.project.isNotEmpty() && mesh.readsProjectAgents(node),
+            onClick = { close(); onAgents(session?.project.orEmpty()) })
+        HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MakoColors.subtleDivider)
+        MenuSectionHeader(stringResource(R.string.menu_session))
         if (onPin != null) DropdownMenuItem(text = { Text(stringResource(if (pinned) R.string.unpin else R.string.pin_to_top)) },
             leadingIcon = { Icon(Icons.Outlined.PushPin, null) }, onClick = { close(); onPin(!pinned) })
         DropdownMenuItem(text = { Text(stringResource(R.string.rename)) },
             leadingIcon = { Icon(Icons.Outlined.Edit, null) }, enabled = session != null, onClick = {
                 close()
                 renaming = true
+            })
+        DropdownMenuItem(text = { Text(stringResource(R.string.fit_screen)) },
+            leadingIcon = { Icon(Icons.Outlined.FitScreen, null) }, onClick = {
+                close()
+                scope.launch { pager.animateScrollToPage(terminalPage) }
+                fits++
             })
         DropdownMenuItem(
             text = { Text(stringResource(R.string.sleep_session_menu)) },
@@ -443,24 +472,46 @@ internal fun SessionScreen(
                 stopping = true
             })
     }
+    // Over its terminal the session's header and bar are dark with it, and the system's bars read light.
+    val terminalText = rememberTerminalText()
+    val systemDark = isSystemInDarkTheme()
+    val darkChrome = onTerminalPage
+    val chrome by animateColorAsState(if (darkChrome) TerminalGround else MaterialTheme.colorScheme.surface, tween(180), label = "chrome")
+    val hostView = LocalView.current
+    DisposableEffect(darkChrome, systemDark) {
+        val bars = generateSequence(hostView.context) { (it as? ContextWrapper)?.baseContext }
+            .filterIsInstance<Activity>().firstOrNull()?.window?.let { WindowCompat.getInsetsController(it, hostView) }
+        bars?.isAppearanceLightStatusBars = !(darkChrome || systemDark)
+        bars?.isAppearanceLightNavigationBars = !(darkChrome || systemDark)
+        onDispose {
+            bars?.isAppearanceLightStatusBars = !systemDark
+            bars?.isAppearanceLightNavigationBars = !systemDark
+        }
+    }
+    // Back from the terminal is to the conversation, as its header's arrow says.
+    BackHandler(onTerminalPage && chat) { scope.launch { pager.animateScrollToPage(1) } }
     val keyboardUp = WindowInsets.isImeVisible
     // A tab opened from the one beside it comes in from that side.
     val arrive = remember(node, id) { Animatable(if (enterFrom == 0) 1f else 0f) }
     LaunchedEffect(arrive) { arrive.animateTo(1f, tween(220)) }
     // The insets beneath are the panes' own: the keyboard's, or the
     // navigation bar's under the bar at the bottom.
-    SessionPager(pager, onHome = onBack, modifier = Modifier.semantics { contentDescription = swipeHint }, footer = { footer(menu) },
+    SessionPager(pager, onHome = onBack, modifier = Modifier.semantics { contentDescription = swipeHint },
+        footer = {
+            MakoTheme(dark = darkChrome || systemDark) {
+                Surface(color = chrome, contentColor = MaterialTheme.colorScheme.onSurface) { footer() }
+            }
+        },
         footerShown = !keyboardUp, header = {
         // One header over chat and terminal, which stays as they change.
-        Surface(color = MaterialTheme.colorScheme.surface) {
+        MakoTheme(dark = darkChrome || systemDark) {
+        Surface(color = chrome, contentColor = MaterialTheme.colorScheme.onSurface) {
             Column {
                 SessionHeader(
-                    mesh, node, session, project,
-                    switch = {
-                        if (chat) SessionViewSwitch(terminal = onTerminalPage, onTerminal = { terminal ->
-                            scope.launch { pager.animateScrollToPage(if (terminal) terminalPage else 1) }
-                        })
-                    },
+                    mesh, node, session, project, elsewhere,
+                    terminal = onTerminalPage, canSwitch = chat, text = terminalText, menu = menu,
+                    onBack = onBack,
+                    onSwitch = { terminal -> scope.launch { pager.animateScrollToPage(if (terminal) terminalPage else 1) } },
                 )
                 AnimatedVisibility(
                     visible = family.size >= 2,
@@ -603,6 +654,7 @@ internal fun SessionScreen(
                 }
             }
         }
+        }
     }) { page ->
         if (page == 0) {
             home()
@@ -639,7 +691,7 @@ internal fun SessionScreen(
                             family.drop(1).count { it.working() }
                         } else 0,
                     )
-                    else if (pageTab == 1) TerminalTab(term, fits, Modifier.fillMaxSize())
+                    else if (pageTab == 1) TerminalTab(term, fits, Modifier.fillMaxSize(), terminalText)
                 }
                 if (pageTab == 0 && session != null) {
                     val links = rememberLinkOpener(mesh, session, onFile)
@@ -900,33 +952,74 @@ private fun QuestionCard(questions: List<Question>, onAnswer: () -> Unit, onDeci
 internal class SessionMenu(val items: @Composable ColumnScope.(close: () -> Unit) -> Unit)
 
 /**
- * SessionHeader says where the session shown is: its project, by its mark
- * and name, as home listed it, and its folder of the project, branch and
- * computer; with the switch between its chat and its terminal.
+ * SessionHeader is over the session shown: back, to the projects, marked
+ * when a session elsewhere waits for you; the session's name, over its
+ * project, folder of it, branch and computer; its terminal, a tap away;
+ * and its actions. Over its terminal back is to the conversation, the
+ * line under the name says the size of its text, and the size's two steps
+ * stand where the terminal's button did.
  */
 @Composable
-private fun SessionHeader(mesh: Mesh, node: String, session: SessionInfo?, project: ProjectItem?, switch: @Composable () -> Unit) {
-    // Collected, not read: an agent's colour may come after the header.
-    val nodes by mesh.nodes.collectAsState()
+private fun SessionHeader(
+    mesh: Mesh, node: String, session: SessionInfo?, project: ProjectItem?, elsewhere: Int,
+    terminal: Boolean, canSwitch: Boolean, text: TerminalText, menu: SessionMenu,
+    onBack: () -> Unit, onSwitch: (Boolean) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    val toChat = terminal && canSwitch
     Row(
-        Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 56.dp).padding(start = 12.dp, end = 4.dp),
+        Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 60.dp).padding(start = 4.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (project != null) ProjectTile(project.look, Modifier.shared("tile:" + project.key), size = 32.dp)
-        else if (session != null) AgentAvatar(session.agent, agentColor(nodes, node, session.agent), session.statusColor(), size = 32.dp)
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
+        // Back says, to TalkBack too, when a session elsewhere waits for you.
+        val back = if (toChat) stringResource(R.string.back_to_chat)
+        else stringResource(R.string.projects) + (if (elsewhere > 0) ", " + pluralStringResource(R.plurals.n_need_you, elsewhere, elsewhere) else "")
+        IconButton(onClick = { if (toChat) onSwitch(false) else onBack() }) {
+            BadgedBox(badge = { if (elsewhere > 0 && !toChat) Badge(containerColor = StatusColors.Approval) }) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, back)
+            }
+        }
+        Column(Modifier.weight(1f).padding(start = 2.dp, end = 8.dp)) {
             Text(
-                project?.label ?: session?.label().orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.titleMedium,
-                modifier = if (project != null) Modifier.sharedBounds("name:" + project.key) else Modifier,
+                session?.label() ?: project?.label.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.semantics { heading() },
             )
             Text(
-                dotted(session?.let { project?.tags?.get(it.id) }, session?.branch, mesh.nodeName(node)),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                if (terminal) dotted(stringResource(R.string.tab_terminal), text.shown.takeIf { it > 0 }?.let { stringResource(R.string.terminal_text_size, it) })
+                else dotted(project?.label, session?.let { project?.tags?.get(it.id) }, session?.branch, mesh.nodeName(node)),
+                style = MaterialTheme.typography.bodySmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
-        switch()
+        if (terminal) TextSizeSteps(text)
+        else if (canSwitch) IconButton(onClick = { onSwitch(true) }) { Icon(Icons.Outlined.Terminal, stringResource(R.string.tab_terminal)) }
+        Box {
+            IconButton(onClick = { open = true }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.session_actions)) }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) { menu.items(this) { open = false } }
+        }
+    }
+}
+
+/** TextSizeSteps is the terminal's text a size smaller and a size larger, as two halves of a pill. */
+@Composable
+private fun TextSizeSteps(text: TerminalText) {
+    val glyph = stringResource(R.string.text_size_glyph)
+    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, border = MakoColors.cardBorderStroke) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val smaller = stringResource(R.string.text_smaller)
+            val larger = stringResource(R.string.text_larger)
+            Box(
+                Modifier.size(46.dp, 40.dp).clickable(enabled = !text.smallest, role = Role.Button) { text.step(-1) }
+                    .clearAndSetSemantics { contentDescription = smaller },
+                contentAlignment = Alignment.Center,
+            ) { Text("$glyph\u2212", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.alpha(if (text.smallest) 0.4f else 1f)) }
+            Box(Modifier.size(1.dp, 16.dp).background(MaterialTheme.colorScheme.outlineVariant))
+            Box(
+                Modifier.size(46.dp, 40.dp).clickable(enabled = !text.largest, role = Role.Button) { text.step(1) }
+                    .clearAndSetSemantics { contentDescription = larger },
+                contentAlignment = Alignment.Center,
+            ) { Text("$glyph+", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.alpha(if (text.largest) 0.4f else 1f)) }
+        }
     }
 }

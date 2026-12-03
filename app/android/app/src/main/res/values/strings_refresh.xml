@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Home. -->
+    <string name="tools">Tools</string>
+    <string name="tools_of">%1$s\'s tools</string>
+    <string name="home_linked">%1$s connected</string>
+    <string name="home_link_down">%1$s disconnected</string>
+    <string name="continue_session">Continue</string>
+    <string name="nothing_needs_you">No session is waiting for you</string>
+    <string name="nothing_needs_you_body">Sessions gather here when an agent asks for an approval or an answer.</string>
+    <string name="nothing_working">No session is working</string>
+    <plurals name="n_sessions_working">
+        <item quantity="one">%d session working</item>
+        <item quantity="other">%d sessions working</item>
+    </plurals>
+    <plurals name="projects_count">
+        <item quantity="one">%d project</item>
+        <item quantity="other">%d projects</item>
+    </plurals>
+    <plurals name="n_unread">
+        <item quantity="one">%d new reply</item>
+        <item quantity="other">%d new replies</item>
+    </plurals>
+
+    <!-- The first connection, and what follows it. -->
+    <string name="connect_open">In mako on the computer, open this screen.</string>
+    <string name="connect_step_settings">Settings</string>
+    <string name="connect_step_access">Access</string>
+    <string name="connect_step_pairing">Pairing</string>
+    <string name="connect_find">Find a computer on this Wi-Fi</string>
+    <string name="notify_ask_title">Hear when an agent waits for you?</string>
+    <string name="notify_ask_body">mako can notify you when an agent needs an approval or an answer, or finishes its work.</string>
+    <string name="later">Later</string>
+
+    <!-- A session's conversation. -->
+    <string name="usage_title">Usage</string>
+    <string name="usage_resets_in">resets in %1$s</string>
+    <string name="usage_cost">Estimated cost</string>
+    <plurals name="tool_steps">
+        <item quantity="one">%d step</item>
+        <item quantity="other">%d steps</item>
+    </plurals>
+    <string name="tool_exit">exit %1$d</string>
+    <string name="tool_command">Command</string>
+    <string name="tool_input">Input</string>
+    <string name="tool_result">Result</string>
+    <string name="show_all">Show all</string>
+    <string name="side_question_leave">Leave side question</string>
+
+    <!-- A session: its header, its terminal, the project's sessions. -->
+    <string name="menu_conversation">Conversation</string>
+    <string name="menu_project">Project</string>
+    <string name="menu_session">Session</string>
+    <string name="back_to_chat">Back to chat</string>
+    <string name="terminal_text_size">text %1$dsp</string>
+    <string name="text_size_glyph">A</string>
+    <string name="text_smaller">Smaller text</string>
+    <string name="text_larger">Larger text</string>
+    <string name="terminal_pan_hint">Drag sideways for the rest of the columns</string>
+    <string name="recent_sessions">Recent</string>
+    <string name="session_shown">Showing now</string>
+    <plurals name="n_asleep_sessions">
+        <item quantity="one">%d session asleep</item>
+        <item quantity="other">%d sessions asleep</item>
+    </plurals>
+
+    <!-- The computers. -->
+    <string name="my_computers">My computers</string>
+    <string name="connect_new">Connect a new computer</string>
+    <string name="scan_qr_where">The code is in mako on the computer: Settings ▸ Access ▸ Pairing.</string>
+    <string name="no_more_computers">Other computers on this Wi-Fi appear here by themselves.</string>
+    <string name="advanced_mesh">Advanced: device key and fixed addresses</string>
+
+    <!-- A new session. -->
+    <string name="optional">optional</string>
+    <string name="folder_other">Another folder</string>
+    <string name="launch_profile_named">%1$s profile</string>
+    <string name="launch_model_named">model %1$s</string>
+    <string name="launch_effort_named">effort %1$s</string>
+    <string name="launch_start_in">Start %2$s in %1$s</string>
+    <string name="change">Change</string>
+    <string name="fold">Fold</string>
+    <string name="computers_and_more">%1$s and %2$d more</string>
+</resources>

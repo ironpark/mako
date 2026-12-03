@@ -285,6 +285,22 @@ internal fun liveToolArgsPreview(rawJson: String): String {
     return singleLinePreview(rawJson.trim())
 }
 
+/**
+ * What a tool call is for, in a line: what its agent called it when its
+ * arguments say, else the detail its node made of them, else the
+ * arguments themselves.
+ */
+internal fun toolLabel(detail: String, text: String): String {
+    val raw = text.trimStart()
+    if (raw.startsWith("{")) {
+        val described = PARTIAL_JSON_STRING_FIELD.findAll(raw).firstOrNull { it.groupValues[1] == "description" }
+            ?.let { unescapePartialJsonString(it.groupValues[2]).trim() }
+        if (!described.isNullOrEmpty()) return singleLinePreview(described)
+        if (detail.isBlank()) return liveToolArgsPreview(raw)
+    }
+    return singleLinePreview(detail.ifBlank { text })
+}
+
 private fun unescapePartialJsonString(raw: String): String {
     val clean = raw.removeSuffix("\\")
     val out = StringBuilder(clean.length)

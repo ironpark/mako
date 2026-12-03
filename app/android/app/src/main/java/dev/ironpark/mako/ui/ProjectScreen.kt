@@ -1,5 +1,13 @@
 package dev.ironpark.mako.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.Button
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.semantics.heading
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -241,11 +249,11 @@ internal fun ProjectScreen(
                     enterFrom = 0
                     current = forked.id
                 },
-                footer = { menu ->
+                elsewhere = elsewhere,
+                footer = {
                     TabBar(
-                        topTabs, tabs, shown, activeHostId, activeFamily.drop(1), nodes, elsewhere,
-                        onBack = onBack, onOverview = { overview = true },
-                        onNew = { project?.let(onNew) }, onStep = ::go, menu = menu,
+                        topTabs, tabs, shown, activeHostId,
+                        onOverview = { overview = true }, onNew = { project?.let(onNew) }, onStep = ::go,
                     )
                 },
             )
@@ -283,82 +291,62 @@ internal fun ProjectScreen(
 }
 
 /**
- * TabBar is the workspace's bar at the bottom, in reach of a thumb: back
- * to the projects, marked when a session elsewhere waits for you; the tab
- * shown, with how many there are, which opens them all and goes to the
- * one beside it when swiped; a new tab; and the session's actions.
+ * TabBar is the project's dock at the bottom, in reach of a thumb: its
+ * sessions as one pill, which opens them all and goes to the one beside
+ * the one shown when swiped, and a new session beside it. Back and the
+ * session's actions are in the session's header.
  */
 @Composable
 private fun TabBar(
     topTabs: List<SessionInfo>, allTabs: List<SessionInfo>, shown: SessionInfo, activeHostId: String,
-    activeKids: List<SessionInfo>, nodes: List<Node>, elsewhere: Int,
-    onBack: () -> Unit, onOverview: () -> Unit, onNew: () -> Unit, onStep: (Int) -> Unit, menu: SessionMenu,
+    onOverview: () -> Unit, onNew: () -> Unit, onStep: (Int) -> Unit,
 ) {
-    var open by remember { mutableStateOf(false) }
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-        Column {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Row(
-                Modifier.fillMaxWidth().navigationBarsPadding().height(60.dp).padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // Back says, to TalkBack too, when a session elsewhere waits for you.
-                val back = stringResource(R.string.projects) +
-                    (if (elsewhere > 0) ", " + pluralStringResource(R.plurals.n_need_you, elsewhere, elsewhere) else "")
-                IconButton(onClick = onBack) {
-                    BadgedBox(badge = { if (elsewhere > 0) Badge(containerColor = StatusColors.Approval) }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, back)
-                    }
-                }
-                // As wide as the bar allows on a phone, not wider than reads on a tablet or turned.
-                Box(Modifier.weight(1f)) {
-                    TabPill(
-                        topTabs, allTabs, shown, activeHostId, activeKids, nodes,
-                        Modifier.widthIn(max = 520.dp).fillMaxWidth(), onOverview, onStep,
-                    )
-                }
-                IconButton(onClick = onNew) { Icon(Icons.Filled.Add, stringResource(R.string.new_tab)) }
-                Box {
-                    IconButton(onClick = { open = true }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.session_actions)) }
-                    DropdownMenu(expanded = open, onDismissRequest = { open = false }) { menu.items(this) { open = false } }
-                }
-            }
+    Row(
+        Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        // As wide as the bar allows on a phone, not wider than reads on a tablet or turned.
+        Box(Modifier.weight(1f)) {
+            TabPill(topTabs, allTabs, shown, activeHostId, Modifier.widthIn(max = 520.dp).fillMaxWidth(), onOverview, onStep)
+        }
+        Surface(
+            onClick = onNew, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = MakoColors.cardBorderStroke, modifier = Modifier.size(46.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.Add, stringResource(R.string.new_tab), Modifier.size(20.dp)) }
         }
     }
 }
 
+/** How many of a project's sessions the dock marks each with a dot. */
+private const val DOCK_DOTS = 8
+
 /**
- * TabPill is the tab shown, as a browser's address bar names its page:
- * how many top-level tabs there are, marked when another waits for you, then
- * the session's agent, status, name, and compact Mako subagent status dots.
- * Tapped it shows every tab; swiped, it follows the finger and goes to the
- * top-level tab on that side.
+ * TabPill is the project's sessions in a line: how many there are, how
+ * many wait for you or are at work, and a dot for each in its status's
+ * colour, the one shown larger. Tapped it shows them all; swiped, the
+ * dots follow the finger and it goes to the session on that side.
  */
 @Composable
 private fun TabPill(
     topTabs: List<SessionInfo>, allTabs: List<SessionInfo>, shown: SessionInfo, activeHostId: String,
-    activeKids: List<SessionInfo>, nodes: List<Node>, modifier: Modifier,
-    onOverview: () -> Unit, onStep: (Int) -> Unit,
+    modifier: Modifier, onOverview: () -> Unit, onStep: (Int) -> Unit,
 ) {
     val drag = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val threshold = with(LocalDensity.current) { 56.dp.toPx() }
-    val activeFamilyIds = remember(activeHostId, activeKids) {
-        buildSet {
-            add(activeHostId)
-            for (k in activeKids) add(k.id)
-        }
-    }
-    val othersWait = allTabs.any { it.id !in activeFamilyIds && it.needsYou() }
+    val waiting = allTabs.count { it.needsYou() }
+    val working = allTabs.count { it.working() }
     val at = topTabs.indexOfFirst { it.id == activeHostId }.coerceAtLeast(0)
     val label = stringResource(R.string.tabs_of, at + 1, topTabs.size.coerceAtLeast(1), shown.label())
     val previous = stringResource(R.string.previous_tab)
     val next = stringResource(R.string.next_tab)
     Surface(
         onClick = onOverview,
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        modifier = modifier.padding(horizontal = 4.dp).heightIn(min = 44.dp)
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = MakoColors.cardBorderStroke,
+        modifier = modifier.heightIn(min = 46.dp)
             .semantics {
                 contentDescription = label
                 customActions = listOfNotNull(
@@ -382,46 +370,50 @@ private fun TabPill(
                 }
             },
     ) {
-        Row(Modifier.padding(start = 8.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            TabCount(topTabs.size.coerceAtLeast(1), othersWait)
+        Row(Modifier.padding(start = 16.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            val n = topTabs.size.coerceAtLeast(1)
+            Text(
+                pluralStringResource(R.plurals.sessions_count, n, n), style = MaterialTheme.typography.labelLarge.tabular(),
+                fontWeight = FontWeight.SemiBold, maxLines = 1,
+            )
+            val live = when {
+                waiting > 0 -> pluralStringResource(R.plurals.n_need_you, waiting, waiting) to StatusColors.Approval
+                working > 0 -> pluralStringResource(R.plurals.n_working, working, working) to StatusColors.Working
+                else -> null
+            }
+            if (live != null) Text(
+                live.first, style = MaterialTheme.typography.labelLarge.tabular(), fontWeight = FontWeight.SemiBold,
+                color = if (LocalMakoDark.current) lerp(live.second, Color.White, 0.4f) else MakoColors.statusInk(live.second),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp).weight(1f, fill = false),
+            )
+            Spacer(Modifier.weight(1f))
+            // The dots about the one shown, when there are more than fit.
+            val from = (at - DOCK_DOTS / 2).coerceIn(0, (topTabs.size - DOCK_DOTS).coerceAtLeast(0))
             Row(
-                Modifier.weight(1f).padding(start = 10.dp).offset { IntOffset(drag.value.roundToInt(), 0) }
+                Modifier.padding(start = 8.dp).offset { IntOffset((drag.value * 0.5f).roundToInt(), 0) }
                     .graphicsLayer { alpha = 1f - (abs(drag.value) / (threshold * 3)).coerceIn(0f, 0.6f) },
-                verticalAlignment = Alignment.CenterVertically,
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                AgentAvatar(shown.agent, agentColor(nodes, shown.nodeId, shown.agent), shown.statusColor().takeIf { !shown.ended() }, size = 22.dp)
-                Spacer(Modifier.width(8.dp))
-                Text(shown.label(), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                if (activeKids.isNotEmpty()) {
-                    Spacer(Modifier.width(6.dp))
-                    FamilyDotsPill(activeKids)
+                for (s in topTabs.drop(from).take(DOCK_DOTS)) {
+                    val here = s.id == activeHostId
+                    val size = if (here) 9.dp else 6.dp
+                    if (s.ended() || s.state == "stopped") Box(Modifier.size(size).border(1.5.dp, MaterialTheme.colorScheme.outline, CircleShape))
+                    else Dot(s.statusColor(), size = size)
                 }
             }
+            Spacer(Modifier.width(8.dp))
+            Icon(Icons.Filled.KeyboardArrowUp, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-    }
-}
-
-/** TabCount is how many tabs there are, in a square as a browser counts them, with a dot when one waits for you. */
-@Composable
-private fun TabCount(n: Int, waits: Boolean) {
-    Box(Modifier.size(28.dp)) {
-        Box(
-            Modifier.size(22.dp).align(Alignment.Center).border(1.5.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(6.dp)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(if (n > 99) ":)" else "$n", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-        }
-        if (waits) Dot(StatusColors.Approval, Modifier.align(Alignment.TopEnd).border(1.5.dp, MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape), size = 9.dp)
     }
 }
 
 /**
- * TabOverview is every tab of the project, as cards a browser's tab
- * switcher shows, the one shown outlined; those whose program has ended
- * after them; and the panels beside the project. A card's menu renames
- * the session, pins it, or stops it, which ends its agent on its computer,
- * after asking.
+ * TabOverview is every session of the project: the one shown, leading as
+ * a card; the others in a list, those that wait for you first as they
+ * come; those asleep and those whose program has ended folded after
+ * them; and the panels beside the project. A session's menu renames it,
+ * pins it, or stops it, which ends its agent on its computer, after
+ * asking.
  */
 @Composable
 private fun TabOverview(
@@ -430,67 +422,116 @@ private fun TabOverview(
     panels: List<Panel>, panelsNode: String?, pinned: Set<String>, canPin: Boolean,
     onClose: () -> Unit, onPick: (String) -> Unit, onNew: () -> Unit, onPanel: (Panel) -> Unit,
 ) {
-    val (ended, live) = topTabs.partition { it.state == "exited" }
+    val here = topTabs.firstOrNull { it.id == activeHostId }
+    val others = topTabs.filter { it.id != activeHostId }
+    val ended = others.filter { it.state == "exited" }
+    val asleep = others.filter { it.state == "stopped" }
+    val live = others.filter { it.state != "exited" && it.state != "stopped" }
+    var showAsleep by rememberSaveable { mutableStateOf(false) }
     var showEnded by rememberSaveable { mutableStateOf(false) }
     val sum = remember(project) { project?.summary() }
-    val grid = rememberLazyGridState(initialFirstVisibleItemIndex = maxOf(0, live.indexOfFirst { it.id == activeHostId }))
+    val cardBorder = MakoColors.cardBorder
+    val subtleDivider = MakoColors.subtleDivider
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.fillMaxSize()) {
             Row(
-                Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 64.dp).padding(start = 4.dp, end = 12.dp),
+                Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 64.dp).padding(start = 4.dp, end = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onClose) { Icon(Icons.Filled.Close, stringResource(R.string.close)) }
-                if (project != null) ProjectTile(project.look, size = 32.dp)
-                Spacer(Modifier.width(10.dp))
-                Text(project?.label.orEmpty(), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f))
-                FilledTonalButton(onClick = onNew, contentPadding = PaddingValues(start = 12.dp, end = 16.dp)) {
+                Column(Modifier.weight(1f).padding(start = 2.dp, end = 10.dp)) {
+                    Text(
+                        project?.label.orEmpty(), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    if (sum != null && project != null) {
+                        // Its computers when it is on several: one or two by name, more as the first and how many besides.
+                        val names = project.nodes.map(mesh::nodeName)
+                        val on = when {
+                            names.size < 2 -> emptyList()
+                            names.size == 2 -> names
+                            else -> listOf(stringResource(R.string.computers_and_more, names[0], names.size - 1))
+                        }
+                        StatusLine(sum, on, dot = false)
+                    }
+                }
+                Button(
+                    onClick = onNew, shape = CircleShape, contentPadding = PaddingValues(start = 12.dp, end = 16.dp),
+                    modifier = Modifier.heightIn(min = 40.dp),
+                ) {
                     Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.new_tab))
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.new_session), fontWeight = FontWeight.SemiBold)
                 }
             }
-            if (sum != null && project != null) StatusLine(sum, project.nodes.map(mesh::nodeName).takeIf { it.size > 1 }.orEmpty(),
-                Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp))
-            LazyVerticalGrid(
-                GridCells.Adaptive(160.dp), state = grid,
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
+            LazyColumn(
+                contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                if (topTabs.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }, key = "empty") {
+                if (topTabs.isEmpty()) item(key = "empty") {
                     EmptyState(
                         stringResource(R.string.no_tabs, project?.label.orEmpty()), stringResource(R.string.no_tabs_body),
                         action = stringResource(R.string.new_session_here), onAction = onNew, icon = Icons.Outlined.Inbox,
                         modifier = Modifier.padding(horizontal = 24.dp, vertical = 48.dp),
                     )
                 }
-                items(live, key = { it.id }) { s ->
-                    val kids = remember(familyIndex, s.id) { familyIndex.spawned(s.id) }
-                    val target = remember(familyIndex, s.id, current) {
-                        familyIndex.waitingMember(s.id)?.id ?: if (s.id == activeHostId) current else s.id
+                if (here != null) item(key = "here") {
+                    val kids = remember(familyIndex, here.id) { familyIndex.spawned(here.id) }
+                    TabEntry(
+                        mesh, here, kids, project, nodes, hero = true, pinned = here.id in pinned, canPin = canPin,
+                        modifier = Modifier.padding(horizontal = 16.dp).animateItem(),
+                    ) { onPick(familyIndex.waitingMember(here.id)?.id ?: current) }
+                }
+                fun rows(list: List<SessionInfo>) {
+                    itemsIndexed(list, key = { _, s -> s.id }) { i, s ->
+                        val kids = remember(familyIndex, s.id) { familyIndex.spawned(s.id) }
+                        Column(
+                            Modifier.animateItem().padding(horizontal = 16.dp).clip(groupShape(i, list.size))
+                                .background(MaterialTheme.colorScheme.surfaceContainerLow).groupedCardBorder(i, list.size, cardBorder),
+                        ) {
+                            if (i > 0) HorizontalDivider(Modifier.padding(start = 66.dp), color = subtleDivider)
+                            TabEntry(mesh, s, kids, project, nodes, hero = false, pinned = s.id in pinned, canPin = canPin) {
+                                onPick(familyIndex.waitingMember(s.id)?.id ?: s.id)
+                            }
+                        }
                     }
-                    TabCard(mesh, s, kids, project, nodes, s.id == activeHostId, s.id in pinned, canPin, Modifier.animateItem()) { onPick(target) }
+                }
+                if (live.isNotEmpty()) {
+                    item(key = "live-h") {
+                        SectionLabel(
+                            stringResource(R.string.recent_sessions), Modifier.padding(start = 22.dp, end = 22.dp, top = 22.dp, bottom = 8.dp),
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+                        )
+                    }
+                    rows(live)
+                }
+                if (asleep.isNotEmpty()) {
+                    item(key = "asleep-h") {
+                        FoldHeading(pluralStringResource(R.plurals.n_asleep_sessions, asleep.size, asleep.size), 0, showAsleep) { showAsleep = !showAsleep }
+                    }
+                    if (showAsleep) rows(asleep)
                 }
                 if (ended.isNotEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }, key = "ended") {
-                        FoldHeading(stringResource(R.string.group_ended), ended.size, showEnded, Modifier.offset(x = (-8).dp)) { showEnded = !showEnded }
+                    item(key = "ended-h") {
+                        FoldHeading(stringResource(R.string.group_ended), ended.size, showEnded) { showEnded = !showEnded }
                     }
-                    if (showEnded) items(ended, key = { it.id }) { s ->
-                        val kids = remember(familyIndex, s.id) { familyIndex.spawned(s.id) }
-                        TabCard(mesh, s, kids, project, nodes, s.id == activeHostId, s.id in pinned, canPin, Modifier.animateItem()) { onPick(s.id) }
-                    }
+                    if (showEnded) rows(ended)
                 }
                 if (panels.isNotEmpty() && panelsNode != null) {
-                    item(span = { GridItemSpan(maxLineSpan) }, key = "panels-h") {
-                        SectionLabel(stringResource(R.string.panels), Modifier.padding(start = 8.dp, top = 16.dp, bottom = 0.dp))
+                    item(key = "panels-h") {
+                        SectionLabel(
+                            stringResource(R.string.panels), Modifier.padding(start = 22.dp, end = 22.dp, top = 22.dp, bottom = 8.dp),
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+                        )
                     }
-                    item(span = { GridItemSpan(maxLineSpan) }, key = "panels") {
-                        Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    item(key = "panels") {
+                        Surface(
+                            shape = MakoShapes.Card, color = MaterialTheme.colorScheme.surfaceContainerLow, border = MakoColors.cardBorderStroke,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        ) {
                             Column {
                                 panels.forEachIndexed { i, p ->
-                                    if (i > 0) HorizontalDivider(Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                                    if (i > 0) HorizontalDivider(Modifier.padding(start = 56.dp), color = subtleDivider)
                                     // An agent's panel is named by its session rather than its ID.
                                     val owner = allTabs.firstOrNull { p.block.startsWith("agent:" + it.id + "/") }
                                     PanelRow(if (owner != null) p.copy(detail = dotted(owner.agent, owner.label())) else p, mesh.nodeName(panelsNode)) { onPanel(p) }
@@ -499,22 +540,23 @@ private fun TabOverview(
                         }
                     }
                 }
-                item(span = { GridItemSpan(maxLineSpan) }, key = "inset") { Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars)) }
+                item(key = "inset") { Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars)) }
             }
         }
     }
 }
 
 /**
- * TabCard is a tab in the overview: its agent and status, its name, and
- * what it shows now, the question it waits on or the last it said; the
- * one shown outlined. When the session has Mako-spawned subagents, the card
- * displays their compact live status dots and highlights if any child waits.
+ * TabEntry is a session in the overview: its agent and status, its name,
+ * and what it shows now, the question it waits on, what was typed to it
+ * and not sent, or the last it said. The one shown is a card that leads,
+ * dark; the others are rows. When the session has Mako-spawned subagents
+ * it shows their status dots, and what one of them waits on in its stead.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun TabCard(
-    mesh: Mesh, s: SessionInfo, kids: List<SessionInfo>, project: ProjectItem?, nodes: List<Node>, current: Boolean, pinned: Boolean, canPin: Boolean,
+private fun TabEntry(
+    mesh: Mesh, s: SessionInfo, kids: List<SessionInfo>, project: ProjectItem?, nodes: List<Node>, hero: Boolean, pinned: Boolean, canPin: Boolean,
     modifier: Modifier = Modifier, onClick: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -523,84 +565,128 @@ private fun TabCard(
     val haptic = LocalHapticFeedback.current
     val act = actor()
     val waitingKid = remember(kids) { kids.filter { it.needsYou() }.maxByOrNull { it.waitingSince() } }
-    val displayFocus = if (s.needsYou()) s else (waitingKid ?: s)
-    // What was typed and not sent shows in the card's stead, as messengers have it.
+    val focus = if (s.needsYou()) s else (waitingKid ?: s)
+    // What was typed and not sent shows in the last words' stead, as messengers have it.
     val draft = rememberDrafts()[s.nodeId, s.id].trim().replace(Regex("\\s+"), " ")
-    val preview = rememberPreview(mesh, displayFocus)
-    val shape = RoundedCornerShape(16.dp)
-    val outline = when {
-        current -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-        displayFocus.needsYou() -> displayFocus.statusColor().copy(alpha = 0.5f)
-        else -> MakoColors.cardBorder
+    val preview = rememberPreview(mesh, focus)
+    val showDraft = draft.isNotEmpty() && !focus.needsYou()
+    val draftLabel = stringResource(R.string.draft)
+    val draftInk = if (hero) Color(0xFFFCA5A5) else MaterialTheme.colorScheme.error
+    val words = if (showDraft) buildAnnotatedString {
+        withStyle(SpanStyle(color = draftInk, fontWeight = FontWeight.Medium)) { append(draftLabel) }
+        append(" ")
+        append(draft)
+    } else AnnotatedString(preview.text)
+    val mono = if (preview.code && !showDraft) FontFamily.Monospace else null
+    val meta = dotted(project?.tags?.get(s.id), s.agent.takeUnless { s.label().equals(it, true) }, ago(s.lastActive()))
+    val hold = {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        menu = true
     }
     Box(modifier) {
-        Surface(
-            shape = shape, color = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier = Modifier.fillMaxWidth().height(if (kids.isNotEmpty()) 192.dp else 172.dp).border(if (current) 1.5.dp else 1.dp, outline, shape).clip(shape)
-                .semantics { selected = current; role = Role.Button }
-                .combinedClickable(onClick = onClick, onLongClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    menu = true
-                }),
+        if (hero) Surface(
+            shape = MakoShapes.Hero, color = MakoColors.hero, contentColor = MakoColors.onHero,
+            shadowElevation = if (LocalMakoDark.current) 0.dp else 6.dp,
+            modifier = Modifier.fillMaxWidth().clip(MakoShapes.Hero)
+                .semantics { selected = true; role = Role.Button }
+                .combinedClickable(onClick = onClick, onLongClick = hold),
         ) {
-            Column(Modifier.padding(start = 12.dp, top = 10.dp, bottom = 12.dp, end = 4.dp).alpha(if (s.ended()) 0.7f else 1f)) {
+            Column(Modifier.padding(start = 18.dp, end = 6.dp, top = 8.dp, bottom = 16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    AgentAvatar(s.agent, agentColor(nodes, s.nodeId, s.agent), null, size = 22.dp)
+                    StatusChip(focus.statusText(), focus.statusColor(), live = focus.hasActivePulse(), onDark = true)
                     Spacer(Modifier.width(8.dp))
-                    Text(displayFocus.statusText(), style = MaterialTheme.typography.labelMedium, color = displayFocus.statusColor(),
-                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    if (pinned) Icon(Icons.Outlined.PushPin, stringResource(R.string.pinned), Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    IconButton(onClick = { menu = true }, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Filled.MoreVert, stringResource(R.string.session_actions), Modifier.size(18.dp))
+                    Text(
+                        stringResource(R.string.session_shown), style = MaterialTheme.typography.labelMedium, color = MakoColors.onHeroMuted,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                    )
+                    if (pinned) Icon(Icons.Outlined.PushPin, stringResource(R.string.pinned), Modifier.size(14.dp), tint = MakoColors.onHeroMuted)
+                    IconButton(onClick = { menu = true }) {
+                        Icon(Icons.Filled.MoreVert, stringResource(R.string.session_actions), Modifier.size(20.dp), tint = MakoColors.onHeroMuted)
                     }
                 }
-                Text(s.label(), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 4.dp, end = 8.dp))
-                val error = MaterialTheme.colorScheme.error
-                val draftLabel = stringResource(R.string.draft)
                 Text(
-                    if (draft.isNotEmpty() && !displayFocus.needsYou()) buildAnnotatedString {
-                        withStyle(SpanStyle(color = error, fontWeight = FontWeight.Medium)) { append(draftLabel) }
-                        append(" ")
-                        append(draft)
-                    } else AnnotatedString(preview.text),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontFamily = if (preview.code && (draft.isEmpty() || displayFocus.needsYou())) FontFamily.Monospace else null,
-                    maxLines = if (kids.isNotEmpty()) 2 else 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp, end = 8.dp).weight(1f),
+                    s.label(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 12.dp),
                 )
-                if (kids.isNotEmpty()) {
-                    Row(
-                        Modifier.padding(top = 6.dp, bottom = 4.dp, end = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
+                Text(
+                    meta, style = MaterialTheme.typography.bodySmall.tabular(), color = MakoColors.onHeroMuted,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp, end = 12.dp),
+                )
+                if (words.isNotEmpty()) Text(
+                    words, style = MaterialTheme.typography.bodyMedium, color = Color(0xFFD4D4D8), fontFamily = mono,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 12.dp, end = 12.dp),
+                )
+                if (kids.isNotEmpty()) Row(
+                    Modifier.padding(top = 10.dp, end = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FamilyDotsPill(kids)
+                    Text(
+                        pluralStringResource(R.plurals.subagents_spawned_count, kids.size, kids.size),
+                        style = MaterialTheme.typography.labelSmall.tabular(), color = MakoColors.onHeroMuted, maxLines = 1,
+                    )
+                }
+            }
+        } else Row(
+            Modifier.fillMaxWidth()
+                .semantics { role = Role.Button }
+                .combinedClickable(onClick = onClick, onLongClick = hold)
+                .heightIn(min = 66.dp).padding(start = 14.dp, top = 10.dp, bottom = 10.dp)
+                .alpha(if (s.ended()) 0.7f else 1f),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AgentAvatar(s.agent, agentColor(nodes, s.nodeId, s.agent), focus.statusColor().takeIf { !s.ended() }, size = 40.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        s.label(), style = MaterialTheme.typography.titleMedium,
+                        fontWeight = if (focus.needsYou()) FontWeight.Bold else FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (pinned) Icon(
+                        Icons.Outlined.PushPin, stringResource(R.string.pinned), Modifier.padding(start = 6.dp).size(14.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (kids.isNotEmpty()) {
+                        Spacer(Modifier.width(6.dp))
                         FamilyDotsPill(kids)
-                        Text(
-                            pluralStringResource(R.plurals.subagents_spawned_count, kids.size, kids.size),
-                            style = MaterialTheme.typography.labelSmall.tabular(),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
                     }
                 }
-                Text(dotted(project?.tags?.get(s.id), s.agent, ago(s.lastActive())), style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (words.isNotEmpty()) words else AnnotatedString(meta),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, fontFamily = mono,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(ago(s.lastActive()), style = MaterialTheme.typography.labelSmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    focus.statusText(), style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                    fontWeight = if (focus.needsYou() || focus.working()) FontWeight.SemiBold else FontWeight.Medium,
+                    color = MakoColors.statusInk(focus.statusColor()),
+                )
+            }
+            IconButton(onClick = { menu = true }, modifier = Modifier.padding(start = 2.dp, end = 2.dp).size(40.dp)) {
+                Icon(Icons.Filled.MoreVert, stringResource(R.string.session_actions), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(text = { Text(stringResource(R.string.rename)) }, leadingIcon = { Icon(Icons.Outlined.Edit, null) },
-                onClick = { menu = false; renaming = true })
-            if (canPin) DropdownMenuItem(text = { Text(stringResource(if (pinned) R.string.unpin else R.string.pin_to_top)) },
-                leadingIcon = { Icon(Icons.Outlined.PushPin, null) }, onClick = { menu = false; act { mesh.pinSession(s, !pinned) } })
-            HorizontalDivider()
-            if (s.state == "exited") DropdownMenuItem(text = { Text(stringResource(R.string.remove_from_list)) },
-                leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null) }, onClick = { menu = false; act { mesh.closeSession(s) } })
-            else DropdownMenuItem(
-                text = { Text(stringResource(R.string.stop_session_menu), color = MaterialTheme.colorScheme.error) },
-                leadingIcon = { Icon(Icons.Outlined.StopCircle, null, tint = MaterialTheme.colorScheme.error) },
-                onClick = { menu = false; stopping = true },
-            )
+        Box(Modifier.align(Alignment.TopEnd)) {
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text(stringResource(R.string.rename)) }, leadingIcon = { Icon(Icons.Outlined.Edit, null) },
+                    onClick = { menu = false; renaming = true })
+                if (canPin) DropdownMenuItem(text = { Text(stringResource(if (pinned) R.string.unpin else R.string.pin_to_top)) },
+                    leadingIcon = { Icon(Icons.Outlined.PushPin, null) }, onClick = { menu = false; act { mesh.pinSession(s, !pinned) } })
+                HorizontalDivider()
+                if (s.state == "exited") DropdownMenuItem(text = { Text(stringResource(R.string.remove_from_list)) },
+                    leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null) }, onClick = { menu = false; act { mesh.closeSession(s) } })
+                else DropdownMenuItem(
+                    text = { Text(stringResource(R.string.stop_session_menu), color = MaterialTheme.colorScheme.error) },
+                    leadingIcon = { Icon(Icons.Outlined.StopCircle, null, tint = MaterialTheme.colorScheme.error) },
+                    onClick = { menu = false; stopping = true },
+                )
+            }
         }
     }
     if (renaming) RenameDialog(mesh, s, onDismiss = { renaming = false })
@@ -608,7 +694,7 @@ private fun TabCard(
 }
 
 /** What a tab card shows of its session: words, and whether they are a command's. */
-private data class Preview(val text: String, val code: Boolean = false)
+internal data class Preview(val text: String, val code: Boolean = false)
 
 /** The last thing each session said, by its ID, with when, so that the overview asks again only after it says more. */
 private val said = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, String>>()
@@ -619,7 +705,7 @@ private val said = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Str
  * wrote, read once from its conversation and again only after it writes.
  */
 @Composable
-private fun rememberPreview(mesh: Mesh, s: SessionInfo): Preview {
+internal fun rememberPreview(mesh: Mesh, s: SessionInfo): Preview {
     val asks = when {
         s.asks() -> Preview(s.approval.getQuestions(0).question)
         s.plans() -> Preview(s.approval.detail.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().trimStart('#', ' '))
@@ -637,7 +723,9 @@ private fun rememberPreview(mesh: Mesh, s: SessionInfo): Preview {
         try {
             val chat = mesh.daemon.chat(ReadChat.newBuilder().setNodeId(s.nodeId).setSessionId(s.id).build())
             val last = chat.messagesList.lastOrNull { it.role != "tool" && it.tool.isEmpty() && it.text.isNotBlank() }
-            val words = last?.text.orEmpty().replace(Regex("[*_`#>]"), "").replace(Regex("\\s+"), " ").trim().take(240)
+            // A link reads as its words, without where it leads.
+            val words = last?.text.orEmpty().replace(Regex("\\[([^\\]]*)]\\([^)]*\\)"), "$1")
+                .replace(Regex("[*_`#>]"), "").replace(Regex("\\s+"), " ").trim().take(240)
             said[s.id] = stamp to words
             text = words
         } catch (e: CancellationException) {

@@ -1,5 +1,15 @@
 package dev.ironpark.mako.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
@@ -34,10 +44,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
@@ -135,8 +143,11 @@ internal fun Composer(
         else ghostSuffix(text, suggestion)
     }
     val showQueueAction = canQueue && onQueue != null && session.working() && text.isNotBlank() && !sending && uploads.isEmpty()
+    // Asking beside the work: what is sent then goes as a side question, not into the conversation.
+    var side by remember(session.id) { mutableStateOf(false) }
+    val sideOn = side && canSideQuestion && onSideQuestion != null
 
-    Surface(color = MaterialTheme.colorScheme.surface) {
+    Surface(color = Color.Transparent) {
         Column(Modifier.navigationBarsPadding()) {
             AnimatedVisibility(
                 visible = queuedPrompts.isNotEmpty(),
@@ -263,31 +274,59 @@ internal fun Composer(
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                // One pill holds the field and what it attaches, as messengers have it.
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(26.dp),
-                    border = MakoColors.cardBorderStroke,
-                    modifier = Modifier.weight(1f),
-                ) {
+            // One pill holds the field, what it attaches and what sends it, as messengers have it.
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(28.dp),
+                border = MakoColors.cardBorderStroke,
+                shadowElevation = if (LocalMakoDark.current) 0.dp else 3.dp,
+                modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 8.dp),
+            ) {
+                Column {
+                    AnimatedVisibility(visible = sideOn, enter = MakoMotion.cardEnter, exit = MakoMotion.cardExit) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.primary).padding(start = 8.dp, end = 10.dp)
+                                    .heightIn(min = 26.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onPrimary)
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    stringResource(R.string.side_question_title), style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onPrimary, maxLines = 1,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                stringResource(R.string.side_question_not_logged), style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(onClick = { side = false }, modifier = Modifier.size(40.dp)) {
+                                Icon(Icons.Filled.Close, stringResource(R.string.side_question_leave), Modifier.size(16.dp))
+                            }
+                        }
+                    }
                     Row(verticalAlignment = Alignment.Bottom) {
                         IconButton(
                             onClick = { pick.launch("*/*") },
                             enabled = session.state == "running" && mesh.canTransfer(session.nodeId),
-                            modifier = Modifier.padding(start = 2.dp, bottom = 2.dp),
+                            modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
                         ) { Icon(Icons.Outlined.AttachFile, stringResource(R.string.attach)) }
-                        if (canSideQuestion && onSideQuestion != null && text.isEmpty()) {
+                        if (canSideQuestion && onSideQuestion != null && (text.isEmpty() || sideOn)) {
+                            val sideLabel = stringResource(R.string.side_question_title)
                             IconButton(
-                                onClick = { onSideQuestion("") },
+                                onClick = { side = !side },
                                 enabled = session.state == "running",
-                                modifier = Modifier.padding(bottom = 2.dp),
+                                modifier = Modifier.padding(bottom = 4.dp).semantics { selected = sideOn },
                             ) {
                                 Icon(
-                                    Icons.Outlined.AutoAwesome,
-                                    stringResource(R.string.side_question_title),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    Icons.Outlined.AutoAwesome, sideLabel,
+                                    tint = if (sideOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
@@ -296,19 +335,24 @@ internal fun Composer(
                         val style = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface)
                         BasicTextField(
                             value = editing, onValueChange = { editing = it; onText(it.text) },
-                            modifier = Modifier.weight(1f).heightIn(min = 52.dp, max = 168.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 56.dp, max = 168.dp),
                             textStyle = style, interactionSource = interaction,
                             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         ) { field ->
                             TextFieldDefaults.DecorationBox(
                                 value = editing.text, innerTextField = field, enabled = true, singleLine = false,
                                 visualTransformation = VisualTransformation.None, interactionSource = interaction,
-                                placeholder = { Text(stringResource(R.string.composer_hint), style = style) },
-                                contentPadding = PaddingValues(start = 4.dp, end = if (showQueueAction) 4.dp else 16.dp, top = 14.dp, bottom = 14.dp),
+                                placeholder = {
+                                    Text(
+                                        stringResource(if (sideOn) R.string.side_question_hint else R.string.composer_hint),
+                                        style = style, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 16.dp, bottom = 16.dp),
                                 container = {},
                             )
                         }
-                        if (showQueueAction) {
+                        if (showQueueAction && !sideOn) {
                             IconButton(
                                 onClick = {
                                     val submitted = text
@@ -320,7 +364,7 @@ internal fun Composer(
                                         } finally { sending = false }
                                     }
                                 },
-                                modifier = Modifier.padding(end = 2.dp, bottom = 2.dp),
+                                modifier = Modifier.padding(bottom = 4.dp),
                             ) {
                                 Icon(
                                     Icons.AutoMirrored.Outlined.ScheduleSend,
@@ -329,53 +373,56 @@ internal fun Composer(
                                 )
                             }
                         }
-                    }
-                }
-                // While the agent works and nothing is typed, the button stops it instead.
-                AnimatedContent(
-                    targetState = showInterrupt,
-                    transitionSpec = { MakoMotion.scaleFadeEnter togetherWith MakoMotion.scaleFadeExit },
-                    label = "composerAction",
-                ) { interrupt ->
-                    if (interrupt) {
-                        val stopInteraction = remember { MutableInteractionSource() }
-                        FilledTonalIconButton(
-                            onClick = onInterrupt,
-                            interactionSource = stopInteraction,
-                            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = MaterialTheme.colorScheme.errorContainer,
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                            ),
-                            modifier = Modifier.size(52.dp).pressScale(stopInteraction, pressedScale = 0.94f),
-                        ) { Icon(Icons.Filled.Stop, stringResource(R.string.interrupt)) }
-                    } else {
-                        val sendEnabled = text.isNotBlank() && !sending && uploads.isEmpty() && session.state == "running"
-                        val sendInteraction = remember { MutableInteractionSource() }
-                        FilledIconButton(
-                            enabled = sendEnabled,
-                            interactionSource = sendInteraction,
-                            modifier = Modifier.size(52.dp).pressScale(sendInteraction, pressedScale = 0.94f, enabled = sendEnabled),
-                            onClick = {
-                                val submitted = text
-                                val sideCmd = if (canSideQuestion && onSideQuestion != null) {
-                                    parseSideQuestionCommand(session.agent, submitted)
-                                } else null
-                                if (sideCmd != null) {
-                                    set("")
-                                    onSideQuestion?.invoke(sideCmd.question)
-                                    return@FilledIconButton
+                        // While the agent works and nothing is typed, the button stops it instead.
+                        AnimatedContent(
+                            targetState = showInterrupt && !sideOn,
+                            transitionSpec = { MakoMotion.scaleFadeEnter togetherWith MakoMotion.scaleFadeExit },
+                            label = "composerAction",
+                            modifier = Modifier.padding(end = 6.dp, bottom = 6.dp),
+                        ) { interrupt ->
+                            if (interrupt) {
+                                val stopInteraction = remember { MutableInteractionSource() }
+                                FilledIconButton(
+                                    onClick = onInterrupt,
+                                    interactionSource = stopInteraction,
+                                    modifier = Modifier.size(44.dp).pressScale(stopInteraction, pressedScale = 0.94f),
+                                ) { Icon(Icons.Filled.Stop, stringResource(R.string.interrupt), Modifier.size(20.dp)) }
+                            } else {
+                                val sendEnabled = text.isNotBlank() && !sending && uploads.isEmpty() && session.state == "running"
+                                val sendInteraction = remember { MutableInteractionSource() }
+                                FilledIconButton(
+                                    enabled = sendEnabled,
+                                    interactionSource = sendInteraction,
+                                    modifier = Modifier.size(44.dp).pressScale(sendInteraction, pressedScale = 0.94f, enabled = sendEnabled),
+                                    onClick = {
+                                        val submitted = text
+                                        if (sideOn) {
+                                            set("")
+                                            side = false
+                                            onSideQuestion?.invoke(submitted.trim())
+                                            return@FilledIconButton
+                                        }
+                                        val sideCmd = if (canSideQuestion && onSideQuestion != null) {
+                                            parseSideQuestionCommand(session.agent, submitted)
+                                        } else null
+                                        if (sideCmd != null) {
+                                            set("")
+                                            onSideQuestion?.invoke(sideCmd.question)
+                                            return@FilledIconButton
+                                        }
+                                        sending = true
+                                        act {
+                                            try {
+                                                onSend(submitted)
+                                                if (editing.text == submitted) set("")
+                                            } finally { sending = false }
+                                        }
+                                    },
+                                ) {
+                                    if (sending) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                    else Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.send), Modifier.size(19.dp))
                                 }
-                                sending = true
-                                act {
-                                    try {
-                                        onSend(submitted)
-                                        if (editing.text == submitted) set("")
-                                    } finally { sending = false }
-                                }
-                            },
-                        ) {
-                            if (sending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                            else Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.send))
+                            }
                         }
                     }
                 }
@@ -384,7 +431,6 @@ internal fun Composer(
     }
 }
 
-/** The name uri's file goes by, as a staged file keeps it: with an extension for its type. */
 private fun displayName(context: android.content.Context, uri: Uri): String {
     val name = runCatching {
         context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
