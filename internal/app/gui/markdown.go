@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/app/gui/mdview"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A Markdown file's tab shows it rendered as well as its source: the
@@ -34,10 +35,36 @@ func markdownView(m *model, id string, src string) ggui.Widget {
 }
 
 // markdownText is Markdown written somewhere other than a file, as on
-// GitHub: its blocks, to set in a column of their own. Its relative links
-// lead nowhere.
+// GitHub: its blocks, to set in a column of their own. Its file links
+// lead nowhere because it has no document or session context.
 func markdownText(m *model, src string) ggui.Widget {
 	return mdview.Column(pageHost{m: m}, src)
+}
+
+// sessionPageHost returns a pageHost bound to sessionID's owning node and
+// project directory. When sessionID cannot be resolved, it falls back to a
+// context-less host whose file links are disabled.
+func sessionPageHost(m *model, sessionID, name string) pageHost {
+	if m == nil || sessionID == "" {
+		return pageHost{m: m}
+	}
+	info, ok := m.session(sessionID)
+	if !ok || info == nil {
+		return pageHost{m: m}
+	}
+	return sessionPageHostFor(m, sessionID, info, name)
+}
+
+// sessionPageHostFor builds a pageHost from a known session's metadata.
+func sessionPageHostFor(m *model, sessionID string, info *protocol.SessionInfo, name string) pageHost {
+	if m == nil || info == nil {
+		return pageHost{m: m}
+	}
+	doc := docInfo{Node: info.GetNodeId()}
+	if project := info.GetProject(); project != "" {
+		doc.Path = joinPath(project, name)
+	}
+	return pageHost{m: m, id: sessionID, doc: doc}
 }
 
 // webImageLimit bounds an image read from the web.

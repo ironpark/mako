@@ -540,11 +540,36 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 		}
 		maps.Copy(env, lent)
 	}
+	project := strings.TrimSpace(req.GetProject())
+	if project == "" {
+		project, err = os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		project = fsutil.ExpandHome(project)
+		if !filepath.IsAbs(project) {
+			if home, herr := os.UserHomeDir(); herr == nil && home != "" {
+				project = filepath.Join(home, project)
+			}
+		}
+		project, err = filepath.Abs(project)
+		if err != nil {
+			return nil, err
+		}
+	}
+	// Windows takes a folder in whatever case it is typed, which the
+	// projects' paths, and the window's, are not in.
+	if real, err := filepath.EvalSymlinks(project); runtime.GOOS == "windows" && err == nil && strings.EqualFold(real, project) {
+		project = real
+	}
+	req.Project = project
 	configured := d.agents()
 	launch, err := agentspec.ResolveWith(req.GetAgent(), req.GetProfile(), req.GetArgs(), env, agentspec.ResolveOptions{
-		Model:  req.GetModel(),
-		Effort: req.GetEffort(),
-		Yolo:   req.Yolo,
+		Model:   req.GetModel(),
+		Effort:  req.GetEffort(),
+		Yolo:    req.Yolo,
+		WorkDir: project,
 	}, configured)
 	if err != nil {
 		return nil, err
@@ -574,30 +599,6 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 			return nil, fmt.Errorf("agent %q runs in the workspace sandbox: %w", agentspec.Target(req.GetAgent(), req.GetProfile()), err)
 		}
 	}
-	project := strings.TrimSpace(req.GetProject())
-	if project == "" {
-		project, err = os.UserHomeDir()
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		project = fsutil.ExpandHome(project)
-		if !filepath.IsAbs(project) {
-			if home, herr := os.UserHomeDir(); herr == nil && home != "" {
-				project = filepath.Join(home, project)
-			}
-		}
-		project, err = filepath.Abs(project)
-		if err != nil {
-			return nil, err
-		}
-	}
-	// Windows takes a folder in whatever case it is typed, which the
-	// projects' paths, and the window's, are not in.
-	if real, err := filepath.EvalSymlinks(project); runtime.GOOS == "windows" && err == nil && strings.EqualFold(real, project) {
-		project = real
-	}
-	req.Project = project
 	// A sandbox that would be refused is refused before its home, or a
 	// worktree, is made for it.
 	if launch.Sandbox != "" {
@@ -646,6 +647,7 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 			w.Start = made.Start // as origin/main, of base main
 		}
 		req.Project = w.GetPath()
+		launch.Dir = req.Project
 		pendingSetup = made.PendingSetup
 		createdWorktree = proto.CloneOf(w)
 		defer func() {

@@ -1,6 +1,7 @@
 package mdview
 
 import (
+	"runtime"
 	"testing"
 
 	"github.com/ironpark/ggui"
@@ -77,5 +78,53 @@ func TestEscapedAngleBracketsRenderLiterally(t *testing.T) {
 		if _, ok := p.Semantics().Find(ggui.RoleText, want); !ok {
 			t.Fatalf("expected literal rendered text %q in semantics tree", want)
 		}
+	}
+}
+
+type linkSpyHost struct {
+	Base
+	opened   []string
+	external []string
+}
+
+func (h *linkSpyHost) Open(dest string)         { h.opened = append(h.opened, dest) }
+func (h *linkSpyHost) OpenExternal(dest string) { h.external = append(h.external, dest) }
+
+func TestMarkdownLinkClickAndCmdClick(t *testing.T) {
+	host := &linkSpyHost{}
+	dest := "file:///Users/dev/project/main.go#L42"
+	p := ggui.NewProbe(Column(host, "See [main.go]("+dest+").\n"), ggui.Sz(600, 200))
+	defer p.Close()
+	p.Frame()
+
+	link, ok := p.Semantics().Find(ggui.RoleLink, dest)
+	if !ok {
+		t.Fatalf("link %q not found in semantics", dest)
+	}
+	center := ggui.Pt(link.Rect.Origin.X+link.Rect.Size.W/2, link.Rect.Origin.Y+link.Rect.Size.H/2)
+
+	// Plain click routes to Host.Open.
+	p.Click(center)
+	p.Frame()
+	if len(host.opened) != 1 || host.opened[0] != dest || len(host.external) != 0 {
+		t.Fatalf("plain click: opened=%v external=%v", host.opened, host.external)
+	}
+
+	// Cmd+click (Ctrl+click outside macOS) routes to ExternalOpener.OpenExternal.
+	cmdMods := ggui.Mods{Ctrl: true}
+	if runtime.GOOS == "darwin" {
+		cmdMods = ggui.Mods{Meta: true}
+	}
+	p.ClickWith(center, cmdMods)
+	p.Frame()
+	if len(host.opened) != 1 || len(host.external) != 1 || host.external[0] != dest {
+		t.Fatalf("cmd+click: opened=%v external=%v", host.opened, host.external)
+	}
+
+	// Subsequent plain click does not retain stale command modifier.
+	p.Click(center)
+	p.Frame()
+	if len(host.opened) != 2 || len(host.external) != 1 {
+		t.Fatalf("second plain click: opened=%v external=%v", host.opened, host.external)
 	}
 }

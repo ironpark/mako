@@ -16,6 +16,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"google.golang.org/protobuf/proto"
@@ -687,6 +688,132 @@ func TestAgySubagentHooksDoNotHijackParentConversation(t *testing.T) {
 	}
 }
 
+// Early subagent SessionStart before metadata/transcript files exist on disk
+// must not clobber the parent conversation, and once statusLine reports the
+// foreground conversation, background child/workflow hooks for other
+// conversations cannot hijack parent context or status.
+func TestAgyEarlySubagentSessionStartAndStatusLinePinning(t *testing.T) {
+	home := t.TempDir()
+	project := t.TempDir()
+	agyRoot := filepath.Join(home, ".gemini", "antigravity-cli")
+
+	parentID := "0492e25a-38a3-40ec-8f63-03cd7b76b08a"
+	earlySubID := "55555555-5555-4555-8555-555555555555"
+	workflowID := "66666666-6666-4666-8666-666666666666"
+	newConvID := "77777777-7777-4777-8777-777777777777"
+
+	logPath := func(id string) string {
+		return filepath.Join(agyRoot, "brain", id, ".system_generated", "logs", "transcript_full.jsonl")
+	}
+	writeLog := func(id, content string) string {
+		p := logPath(id)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	parentLog := writeLog(parentID, `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"<USER_REQUEST>\nParent task\n</USER_REQUEST>"}`)
+	earlySubLog := logPath(earlySubID) // intentionally does NOT exist yet!
+	workflowLog := writeLog(workflowID, `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"<USER_REQUEST>\nWorkflow child prompt\n</USER_REQUEST>"}`)
+	newLog := logPath(newConvID)
+
+	d := meshDaemon(t, "agy-subagent-race")
+	s, err := session.Start(session.Spec{
+		ID: "agy-race", NodeID: d.config().NodeID, Agent: "agy", Project: project,
+		Command: []string{"/bin/sh", "-c", "sleep 30"},
+		Env:     map[string]string{"HOME": home},
+		Cols:    80, Rows: 24,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	d.sessions.add(s)
+	d.sessionMu.Lock()
+	if d.saved == nil {
+		d.saved = map[string]savedSession{}
+	}
+	d.saved[s.ID()] = savedSession{Info: s.Info(), Request: &protocol.OpenSession{Agent: "agy", Project: project}}
+	d.sessionMu.Unlock()
+	d.trackConversation(s)
+
+	send := func(kind string, seq int64, payload string) {
+		t.Helper()
+		client, server := net.Pipe()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			d.serveHook(t.Context(), server)
+		}()
+		data, err := json.Marshal(hookMessage{Kind: kind, Session: s.ID(), Token: d.hookToken(s.ID()), Seq: seq, Input: json.RawMessage(payload)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.Write(data); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, client)
+		_ = client.Close()
+		<-done
+	}
+
+	// 1. Bind parent conversation and enter working state.
+	send(hookArg, 1, `{"hook_event_name":"SessionStart","conversationId":"`+parentID+`","transcriptPath":"`+parentLog+`"}`)
+	send(hookArg, 2, `{"hook_event_name":"PreInvocation","conversationId":"`+parentID+`","transcriptPath":"`+parentLog+`"}`)
+	if gotID, gotLog := s.Info().GetConversationId(), s.TranscriptPath(); gotID != parentID || gotLog != parentLog {
+		t.Fatalf("parent bind = (%q, %q), want (%q, %q)", gotID, gotLog, parentID, parentLog)
+	}
+
+	// 2. Subagent fires SessionStart BEFORE its subagents/*.json or transcript
+	// file exists on disk: parent conversation and working state must stay intact.
+	send(hookArg, 3, `{"hook_event_name":"SessionStart","conversationId":"`+earlySubID+`","transcriptPath":"`+earlySubLog+`"}`)
+	if gotID, gotLog := s.Info().GetConversationId(), s.TranscriptPath(); gotID != parentID || gotLog != parentLog {
+		t.Fatalf("early subagent SessionStart clobbered parent: got (%q, %q), want (%q, %q)", gotID, gotLog, parentID, parentLog)
+	}
+	if s.Info().GetStatus() != protocol.AgentWorking {
+		t.Fatalf("early subagent SessionStart changed status to %s, want working", s.Info().GetStatus())
+	}
+
+	// Once the subagent writes its SYSTEM_MESSAGE transcript, checkReported must
+	// recognize it as a subagent and discard the pending switch.
+	writeLog(earlySubID, `{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","content":"[Message] sender=system task"}`)
+	d.checkReported(s)
+	if gotID, gotLog := s.Info().GetConversationId(), s.TranscriptPath(); gotID != parentID || gotLog != parentLog {
+		t.Fatalf("checkReported switched parent to subagent: got (%q, %q), want (%q, %q)", gotID, gotLog, parentID, parentLog)
+	}
+
+	// 3. Once statusLine reports parentID as the foreground conversation (even
+	// without transcript_path), a background workflow child with USER_INPUT and
+	// no subagents/*.json cannot hijack parent conversation or turn status.
+	send(statusArg, 4, `{"conversation_id":"`+parentID+`","agent_state":"working","context_window":{"total_input_tokens":5000}}`)
+	send(hookArg, 5, `{"hook_event_name":"SessionStart","conversationId":"`+workflowID+`","transcriptPath":"`+workflowLog+`"}`)
+	send(hookArg, 6, `{"hook_event_name":"PreInvocation","conversationId":"`+workflowID+`","transcriptPath":"`+workflowLog+`"}`)
+	send(hookArg, 7, `{"hook_event_name":"Stop","conversationId":"`+workflowID+`","transcriptPath":"`+workflowLog+`"}`)
+	if gotID, gotLog := s.Info().GetConversationId(), s.TranscriptPath(); gotID != parentID || gotLog != parentLog {
+		t.Fatalf("workflow child hijacked statusLine-pinned parent: got (%q, %q), want (%q, %q)", gotID, gotLog, parentID, parentLog)
+	}
+	if s.Info().GetStatus() != protocol.AgentWorking {
+		t.Fatalf("workflow child Stop changed parent status to %s, want working", s.Info().GetStatus())
+	}
+
+	// A subagent statusLine payload must not overwrite parent usage metrics.
+	send(statusArg, 8, `{"conversation_id":"`+earlySubID+`","agent_state":"idle","context_window":{"total_input_tokens":99}}`)
+	if got := s.Reported().GetInput(); got != 5000 {
+		t.Fatalf("subagent statusLine overwrote parent usage input: got %d, want 5000", got)
+	}
+
+	// 4. Genuine /new reported by statusLine switches foreground cleanly even
+	// when transcript_path is omitted and resolved via ExpectedLogPath.
+	writeLog(newConvID, `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"<USER_REQUEST>\nBrand new\n</USER_REQUEST>"}`)
+	send(statusArg, 9, `{"conversation_id":"`+newConvID+`","agent_state":"idle"}`)
+	if gotID, gotLog := s.Info().GetConversationId(), s.TranscriptPath(); gotID != newConvID || gotLog != newLog {
+		t.Fatalf("statusLine /new switch = (%q, %q), want (%q, %q)", gotID, gotLog, newConvID, newLog)
+	}
+}
+
 func TestServeHookDoesNotStallWhenSessionMuHeld(t *testing.T) {
 	d := New(&config.Config{NodeID: "node"}, nil)
 	s, err := session.Start(session.Spec{
@@ -812,5 +939,414 @@ func TestAgyStatusLineYoloPermissionModeAndLiveUpdates(t *testing.T) {
 	sendStatus(normalSess.ID(), 3, `{"cycle_mode":"plan"}`)
 	if got := normalSess.Reported().GetPermissionMode(); got != "plan" {
 		t.Fatalf("non-YOLO agy plan = %q, want plan", got)
+	}
+}
+
+func TestAgyUnclassifiedWorkerCannotBecomeParent(t *testing.T) {
+	home := t.TempDir()
+	project := t.TempDir()
+	agyRoot := filepath.Join(home, ".gemini", "antigravity-cli")
+
+	parentID := "0492e25a-38a3-40ec-8f63-03cd7b76b08a"
+	emptyWorkerID := "11111111-1111-4111-8111-111111111111"
+	partialWorkerID := "22222222-2222-4222-8222-222222222222"
+	statusWorkerID := "33333333-3333-4333-8333-333333333333"
+
+	logPath := func(id string) string {
+		return filepath.Join(agyRoot, "brain", id, ".system_generated", "logs", "transcript_full.jsonl")
+	}
+	writeRaw := func(id, content string) string {
+		p := logPath(id)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	d := meshDaemon(t, "agy-unclassified")
+	s, err := session.Start(session.Spec{
+		ID: "agy-unclass", NodeID: d.config().NodeID, Agent: "agy", Project: project,
+		Command: []string{"/bin/sh", "-c", "sleep 30"},
+		Env:     map[string]string{"HOME": home},
+		Cols:    80, Rows: 24,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	d.sessions.add(s)
+	d.sessionMu.Lock()
+	if d.saved == nil {
+		d.saved = map[string]savedSession{}
+	}
+	d.saved[s.ID()] = savedSession{Info: s.Info(), Request: &protocol.OpenSession{Agent: "agy", Project: project}}
+	d.sessionMu.Unlock()
+	d.trackConversation(s)
+
+	send := func(kind string, seq int64, payload string) {
+		t.Helper()
+		client, server := net.Pipe()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			d.serveHook(t.Context(), server)
+		}()
+		if err := json.NewEncoder(client).Encode(hookMessage{Kind: kind, Session: s.ID(), Token: d.hookToken(s.ID()), Seq: seq, Input: json.RawMessage(payload)}); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, client)
+		_ = client.Close()
+		<-done
+	}
+
+	// 1. Even BEFORE any parent binds, an empty or partial worker transcript
+	// (via hook or statusLine) must NOT bind as the parent.
+	emptyLog := writeRaw(emptyWorkerID, "")
+	partialLog := writeRaw(partialWorkerID, `{"step_index":0,"source":"SYS`)
+	send(hookArg, 1, `{"hook_event_name":"SessionStart","conversationId":"`+emptyWorkerID+`","transcriptPath":"`+emptyLog+`"}`)
+	send(hookArg, 2, `{"hook_event_name":"SessionStart","conversationId":"`+partialWorkerID+`","transcriptPath":"`+partialLog+`"}`)
+	send(statusArg, 3, `{"conversation_id":"`+statusWorkerID+`","agent_state":"working","context_window":{"total_input_tokens":777}}`)
+	if got := s.Info().GetConversationId(); got != "" {
+		t.Fatalf("unclassified worker bound as initial parent: %q", got)
+	}
+	if got := s.Reported().GetInput(); got != 0 {
+		t.Fatalf("unclassified worker statusLine polluted usage: %d", got)
+	}
+
+	// Complete the workers as SYSTEM_MESSAGE: checkReported discards them.
+	writeRaw(emptyWorkerID, `{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","content":"brief"}`+"\n")
+	writeRaw(partialWorkerID, `{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","content":"brief"}`+"\n")
+	writeRaw(statusWorkerID, `{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","content":"brief"}`+"\n")
+	d.checkReported(s)
+	if got := s.Info().GetConversationId(); got != "" {
+		t.Fatalf("completed system workers bound as parent: %q", got)
+	}
+
+	// 2. Real parent with USER_INPUT binds cleanly; a subsequent worker with
+	// empty/partial transcript or early statusLine cannot hijack it.
+	parentLog := writeRaw(parentID, `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"<USER_REQUEST>\nhi\n</USER_REQUEST>"}`+"\n")
+	send(hookArg, 4, `{"hook_event_name":"SessionStart","conversationId":"`+parentID+`","transcriptPath":"`+parentLog+`"}`)
+	send(statusArg, 5, `{"conversation_id":"`+parentID+`","agent_state":"working","context_window":{"total_input_tokens":4200}}`)
+	if got := s.Info().GetConversationId(); got != parentID {
+		t.Fatalf("parent did not bind: got %q, want %q", got, parentID)
+	}
+
+	lateWorkerID := "44444444-4444-4444-8444-444444444444"
+	writeRaw(lateWorkerID, "")
+	send(statusArg, 6, `{"conversation_id":"`+lateWorkerID+`","agent_state":"idle","context_window":{"total_input_tokens":12}}`)
+	if got := s.Info().GetConversationId(); got != parentID {
+		t.Fatalf("early worker statusLine hijacked parent: %q", got)
+	}
+	if got := s.Reported().GetInput(); got != 4200 {
+		t.Fatalf("early worker statusLine overwrote usage: got %d, want 4200", got)
+	}
+	writeRaw(lateWorkerID, `{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","content":"worker"}`+"\n")
+	d.checkReported(s)
+	if got := s.Info().GetConversationId(); got != parentID {
+		t.Fatalf("late worker promoted after SYSTEM_MESSAGE: %q", got)
+	}
+}
+
+func TestAgyStatusLineWatermarkMarkedChildAndInvalidPath(t *testing.T) {
+	home := t.TempDir()
+	project := t.TempDir()
+	agyRoot := filepath.Join(home, ".gemini", "antigravity-cli")
+
+	convA := "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	convB := "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+	writeUserLog := func(id string) string {
+		p := filepath.Join(agyRoot, "brain", id, ".system_generated", "logs", "transcript_full.jsonl")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"hi"}`+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	logA := writeUserLog(convA)
+	logB := writeUserLog(convB)
+
+	d := meshDaemon(t, "agy-watermark")
+	s, err := session.Start(session.Spec{
+		ID: "agy-wm", NodeID: d.config().NodeID, Agent: "agy", Project: project,
+		Command: []string{"/bin/sh", "-c", "sleep 30"},
+		Env:     map[string]string{"HOME": home},
+		Cols:    80, Rows: 24,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	d.sessions.add(s)
+	d.sessionMu.Lock()
+	if d.saved == nil {
+		d.saved = map[string]savedSession{}
+	}
+	d.saved[s.ID()] = savedSession{Info: s.Info(), Request: &protocol.OpenSession{Agent: "agy", Project: project}}
+	d.sessionMu.Unlock()
+	d.trackConversation(s)
+
+	send := func(kind string, seq int64, payload string) {
+		t.Helper()
+		client, server := net.Pipe()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			d.serveHook(t.Context(), server)
+		}()
+		if err := json.NewEncoder(client).Encode(hookMessage{Kind: kind, Session: s.ID(), Token: d.hookToken(s.ID()), Seq: seq, Input: json.RawMessage(payload)}); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, client)
+		_ = client.Close()
+		<-done
+	}
+
+	// 1. Reversed delivery: B(seq 20) arrives before delayed A(seq 19).
+	send(statusArg, 20, `{"conversation_id":"`+convB+`","transcript_path":"`+logB+`","agent_state":"working","model":{"id":"Gemini 4 Neon"},"cycle_mode":"auto","context_window":{"total_input_tokens":5000}}`)
+	send(statusArg, 19, `{"conversation_id":"`+convA+`","transcript_path":"`+logA+`","agent_state":"idle","model":{"id":"Stale Model"},"cycle_mode":"plan","context_window":{"total_input_tokens":100}}`)
+	if gotID := s.Info().GetConversationId(); gotID != convB {
+		t.Fatalf("stale heartbeat overwrote conversation: got %q, want %q", gotID, convB)
+	}
+	if pinID, pinSeq := d.conversations.statusPin(s); pinID != convB || pinSeq != 20 {
+		t.Fatalf("statusPin = (%q, %d), want (%q, 20)", pinID, pinSeq, convB)
+	}
+	if r := s.Reported(); r.GetInput() != 5000 || r.GetModel() != "Gemini 4 Neon" {
+		t.Fatalf("stale heartbeat overwrote usage: %+v", r)
+	}
+
+	// 2. Same-ID heartbeat B(seq 25) advances pin watermark so delayed A(seq 22) is rejected.
+	send(statusArg, 25, `{"conversation_id":"`+convB+`","transcript_path":"`+logB+`","agent_state":"working","context_window":{"total_input_tokens":6000}}`)
+	send(statusArg, 22, `{"conversation_id":"`+convA+`","transcript_path":"`+logA+`","agent_state":"idle","context_window":{"total_input_tokens":222}}`)
+	if pinID, pinSeq := d.conversations.statusPin(s); pinID != convB || pinSeq != 25 {
+		t.Fatalf("statusPin after same-ID advance = (%q, %d), want (%q, 25)", pinID, pinSeq, convB)
+	}
+	if r := s.Reported(); r.GetInput() != 6000 {
+		t.Fatalf("delayed A(22) overwrote usage after same-ID B(25): %+v", r)
+	}
+
+	// 3. Invalid transcript_path is rejected before touching pin or usage.
+	send(statusArg, 30, `{"conversation_id":"`+convA+`","transcript_path":"/etc/passwd","agent_state":"idle","context_window":{"total_input_tokens":999}}`)
+	if pinID, pinSeq := d.conversations.statusPin(s); pinID != convB || pinSeq != 25 {
+		t.Fatalf("invalid transcript_path poisoned statusPin: (%q, %d)", pinID, pinSeq)
+	}
+	if r := s.Reported(); r.GetInput() != 6000 {
+		t.Fatalf("invalid transcript_path overwrote usage: %+v", r)
+	}
+
+	// 4. Explicitly marked child statusLine does not overwrite parent model/mode/usage.
+	send(statusArg, 35, `{"conversation_id":"`+convA+`","is_subagent":true,"model":{"id":"Child Model"},"cycle_mode":"plan","context_window":{"total_input_tokens":42}}`)
+	send(statusArg, 36, `{"conversation_id":"`+convA+`","agent_id":"worker-1","model":{"id":"Child Model 2"},"context_window":{"total_input_tokens":43}}`)
+	if r := s.Reported(); r.GetInput() != 6000 || r.GetModel() != "Gemini 4 Neon" || r.GetPermissionMode() != "auto" {
+		t.Fatalf("marked child statusLine overwrote parent usage: %+v", r)
+	}
+	// Metrics-only foreground heartbeat (no conversation_id, no child marker) still applies.
+	send(statusArg, 40, `{"model":{"id":"Gemini 4 Neon"},"cycle_mode":"plan","context_window":{"total_input_tokens":7000}}`)
+	if r := s.Reported(); r.GetInput() != 7000 || r.GetPermissionMode() != "plan" {
+		t.Fatalf("metrics-only heartbeat did not update parent usage: %+v", r)
+	}
+	// Hooks for B still work (pin stayed on B).
+	send(hookArg, 41, `{"hook_event_name":"Stop","conversationId":"`+convB+`","transcriptPath":"`+logB+`"}`)
+	if got := s.Info().GetStatus(); got != protocol.AgentDone {
+		t.Fatalf("Stop hook for B dropped: status=%s, want done", got)
+	}
+}
+
+func TestDeferredSwitchSeqZeroAndOlderReportPreservation(t *testing.T) {
+	home := t.TempDir()
+	project := t.TempDir()
+	agyRoot := filepath.Join(home, ".gemini", "antigravity-cli")
+
+	parentID := "0492e25a-38a3-40ec-8f63-03cd7b76b08a"
+	newID := "55555555-5555-4555-8555-555555555555"
+	logPath := func(id string) string {
+		return filepath.Join(agyRoot, "brain", id, ".system_generated", "logs", "transcript_full.jsonl")
+	}
+	writeUserLog := func(id string) string {
+		p := logPath(id)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"hi"}`+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	parentLog := writeUserLog(parentID)
+	newLog := logPath(newID)
+
+	d := meshDaemon(t, "agy-seqzero")
+	s, err := session.Start(session.Spec{
+		ID: "agy-polled", NodeID: d.config().NodeID, Agent: "agy", Project: project,
+		Command: []string{"/bin/sh", "-c", "sleep 30"},
+		Env:     map[string]string{"HOME": home},
+		Cols:    80, Rows: 24,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	d.sessions.add(s)
+	d.sessionMu.Lock()
+	if d.saved == nil {
+		d.saved = map[string]savedSession{}
+	}
+	d.saved[s.ID()] = savedSession{Info: s.Info(), Request: &protocol.OpenSession{Agent: "agy", Project: project}}
+	d.sessionMu.Unlock()
+	d.trackConversation(s)
+
+	// 1. Bind parent via polling (conv.seq stays 0).
+	d.bindPolled(s, parentID, parentLog)
+	if s.Info().GetConversationId() != parentID {
+		t.Fatalf("bindPolled failed: %q", s.Info().GetConversationId())
+	}
+
+	// Defer a switch at seq=20 while conv.seq == 0.
+	if !d.conversations.deferCandidate(s, 20, newID, newLog, agent.Event{Kind: agent.Started, SessionID: newID, Transcript: newLog}, false, nil) {
+		t.Fatal("deferCandidate returned false")
+	}
+	_, unseen, _, ok := d.conversations.due()
+	if !ok || !slices.Contains(unseen, s) {
+		t.Fatalf("due() failed to schedule pending switch when conv.seq == 0: unseen=%v ok=%v", unseen, ok)
+	}
+
+	// 2. Accepting an older report (seq=15 < pendingSeq=20) must NOT erase pendingSeq=20.
+	if _, ok := d.conversations.report(s, 15, parentLog, true); !ok {
+		t.Fatal("older report(15) was not accepted")
+	}
+	if p := d.conversations.peekPending(s, newID); p == nil || p.seq != 20 {
+		t.Fatalf("older report erased newer pending switch: %+v", p)
+	}
+
+	// Once newLog gets USER_INPUT, checkReported promotes newID.
+	writeUserLog(newID)
+	d.checkReported(s)
+	if gotID, gotLog := s.Info().GetConversationId(), s.TranscriptPath(); gotID != newID || gotLog != newLog {
+		t.Fatalf("checkReported after seq==0/older report = (%q, %q), want (%q, %q)", gotID, gotLog, newID, newLog)
+	}
+}
+
+func TestAgyGenuineNewBeforeTranscriptAndFooterReconcilesTurnAndCheckpoint(t *testing.T) {
+	project, _ := gitRepo(t)
+	home := t.TempDir()
+	agyRoot := filepath.Join(home, ".gemini", "antigravity-cli")
+
+	parentID := "0492e25a-38a3-40ec-8f63-03cd7b76b08a"
+	newID1 := "66666666-6666-4666-8666-666666666666"
+	newID2 := "77777777-7777-4777-8777-777777777777"
+	logPath := func(id string) string {
+		return filepath.Join(agyRoot, "brain", id, ".system_generated", "logs", "transcript_full.jsonl")
+	}
+	writeUserLog := func(id string) string {
+		p := logPath(id)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"<USER_REQUEST>\nnew turn\n</USER_REQUEST>"}`+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	parentLog := writeUserLog(parentID)
+
+	d := meshDaemon(t, "agy-new-reconcile")
+	s, err := session.Start(session.Spec{
+		ID: "agy-new", NodeID: d.config().NodeID, Agent: "agy", Project: project,
+		Command: []string{"/bin/sh", "-c", "sleep 30"},
+		Env:     map[string]string{"HOME": home},
+		Cols:    80, Rows: 24,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	d.sessions.add(s)
+	d.sessionMu.Lock()
+	if d.saved == nil {
+		d.saved = map[string]savedSession{}
+	}
+	d.saved[s.ID()] = savedSession{Info: s.Info(), Request: &protocol.OpenSession{Agent: "agy", Project: project}}
+	d.sessionMu.Unlock()
+	d.trackConversation(s)
+
+	send := func(kind string, seq int64, payload string) {
+		t.Helper()
+		client, server := net.Pipe()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			d.serveHook(t.Context(), server)
+		}()
+		if err := json.NewEncoder(client).Encode(hookMessage{Kind: kind, Session: s.ID(), Token: d.hookToken(s.ID()), Seq: seq, Input: json.RawMessage(payload)}); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, client)
+		_ = client.Close()
+		<-done
+	}
+	listCP := func() []gitops.CheckpointEntry {
+		t.Helper()
+		cps, err := gitops.ListCheckpoints(t.Context(), project, s.ID())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cps
+	}
+
+	// Bind parent and finish its turn.
+	send(hookArg, 1, `{"hook_event_name":"SessionStart","conversationId":"`+parentID+`","transcriptPath":"`+parentLog+`"}`)
+	send(hookArg, 2, `{"hook_event_name":"Stop","conversationId":"`+parentID+`","transcriptPath":"`+parentLog+`"}`)
+	if len(listCP()) != 0 {
+		t.Fatalf("unexpected initial checkpoints: %+v", listCP())
+	}
+
+	// Case A: Genuine /new arrives (SessionStart + PreInvocation) BEFORE transcript
+	// or footer exist. No checkpoint should be captured while unconfirmed.
+	if err := os.WriteFile(filepath.Join(project, "a.txt"), []byte("before turn 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	send(hookArg, 10, `{"hook_event_name":"SessionStart","conversationId":"`+newID1+`","transcriptPath":"`+logPath(newID1)+`"}`)
+	send(hookArg, 11, `{"hook_event_name":"PreInvocation","conversationId":"`+newID1+`","transcriptPath":"`+logPath(newID1)+`"}`)
+	if s.Info().GetConversationId() != parentID {
+		t.Fatalf("unconfirmed /new bound prematurely: %q", s.Info().GetConversationId())
+	}
+	if len(listCP()) != 0 {
+		t.Fatalf("checkpoint captured before /new was confirmed: %+v", listCP())
+	}
+	// Once transcript step 0 (USER_INPUT) appears, checkReported binds newID1,
+	// transitions to AgentWorking, and captures the pre-turn checkpoint.
+	writeUserLog(newID1)
+	d.checkReported(s)
+	if gotID, gotStatus := s.Info().GetConversationId(), s.Info().GetStatus(); gotID != newID1 || gotStatus != protocol.AgentWorking {
+		t.Fatalf("after checkReported confirm: id=%q status=%s, want (%q, working)", gotID, gotStatus, newID1)
+	}
+	if cps := listCP(); len(cps) != 1 {
+		t.Fatalf("expected 1 reconciled turn checkpoint after /new confirm, got %d", len(cps))
+	}
+
+	// Case B: Footer is pinned to newID1, then genuine /new to newID2 fires
+	// SessionStart + PreInvocation BEFORE footer switches to newID2.
+	send(statusArg, 15, `{"conversation_id":"`+newID1+`","agent_state":"idle"}`)
+	send(hookArg, 16, `{"hook_event_name":"Stop","conversationId":"`+newID1+`","transcriptPath":"`+logPath(newID1)+`"}`)
+	if err := os.WriteFile(filepath.Join(project, "a.txt"), []byte("before turn 2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	send(hookArg, 20, `{"hook_event_name":"SessionStart","conversationId":"`+newID2+`","transcriptPath":"`+logPath(newID2)+`"}`)
+	send(hookArg, 21, `{"hook_event_name":"PreInvocation","conversationId":"`+newID2+`","transcriptPath":"`+logPath(newID2)+`"}`)
+	if s.Info().GetConversationId() != newID1 || len(listCP()) != 1 {
+		t.Fatalf("pinned /new2 applied prematurely: id=%q cps=%d", s.Info().GetConversationId(), len(listCP()))
+	}
+	// Transcript appears AND footer updates to newID2: reconciles Started, Working, and checkpoint!
+	writeUserLog(newID2)
+	send(statusArg, 22, `{"conversation_id":"`+newID2+`","agent_state":"working"}`)
+	if gotID, gotStatus := s.Info().GetConversationId(), s.Info().GetStatus(); gotID != newID2 || gotStatus != protocol.AgentWorking {
+		t.Fatalf("after footer confirm: id=%q status=%s, want (%q, working)", gotID, gotStatus, newID2)
+	}
+	if cps := listCP(); len(cps) != 2 {
+		t.Fatalf("expected 2nd reconciled turn checkpoint after footer confirm, got %d", len(cps))
 	}
 }

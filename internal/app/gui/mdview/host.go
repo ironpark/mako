@@ -30,6 +30,14 @@ type Host interface {
 	Fold(n int, open bool) *ggui.StateValue[bool]
 }
 
+// ExternalOpener is optionally implemented by a Host to open a link
+// externally (for example via the OS opener) when the reader activates it
+// with the platform command modifier (Cmd+click on macOS, Ctrl+click
+// elsewhere).
+type ExternalOpener interface {
+	OpenExternal(dest string)
+}
+
 // Base is a host for a page with nowhere to go: links lead nowhere, no
 // pictures are read, code is plain and folds are forgotten.
 type Base struct{}

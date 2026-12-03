@@ -64,7 +64,7 @@ func TestPrepareOneShotDisablesHooksByDefault(t *testing.T) {
 	if idx4 < 0 || idx4+1 >= len(l4.Command) {
 		t.Fatalf("expected --settings in %q", l4.Command)
 	}
-	if l4.Command[idx4+1] != `{"attribution":{"commit":""},"disableAllHooks":true}` {
+	if l4.Command[idx4+1] != `{"attribution":{"commit":"","pr":""},"disableAllHooks":true}` {
 		t.Fatalf("merged one-shot settings = %q", l4.Command[idx4+1])
 	}
 }
@@ -372,5 +372,38 @@ func TestPrepareOneShotNoToolsSettingsSanitizationAndFailClosed(t *testing.T) {
 	sIdx := slices.Index(rest, "--settings")
 	if sIdx < 0 || sIdx+1 >= len(rest) || rest[sIdx+1] != `{"disableAllHooks":true}` {
 		t.Fatalf("expected appended --settings {\"disableAllHooks\":true} after --system-prompt, got %q", lSettingsPrompt.Command)
+	}
+
+	// 9. autoMemoryEnabled=false is preserved under NoTools without admitting
+	// pluginConfigs, and relative --settings files resolve against workDir (and
+	// fail closed when workDir is empty).
+	relCfg := filepath.Join(dir, ".claude", "rel.json")
+	if err := os.MkdirAll(filepath.Dir(relCfg), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(relCfg, []byte(`{"autoMemoryEnabled":false,"pluginConfigs":{"agents-md@builtin":{"options":{"instructionFiles":"claude-md"}}},"model":"claude-sonnet-4-6"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lNoMemNoDir := agent.Launch{Command: []string{"claude", "--settings", ".claude/rel.json"}}
+	if _, err := a.PrepareOneShot(&lNoMemNoDir, agent.OneShotRequest{Prompt: "hi", NoTools: true}, "", ""); err == nil {
+		t.Fatal("expected relative --settings without workDir to fail closed under NoTools")
+	}
+	lNoMem := agent.Launch{Command: []string{"claude", "--settings", ".claude/rel.json"}}
+	if _, err := a.PrepareOneShot(&lNoMem, agent.OneShotRequest{Prompt: "hi", NoTools: true}, dir, ""); err != nil {
+		t.Fatalf("PrepareOneShot(relative with workDir): %v", err)
+	}
+	nmIdx := slices.Index(lNoMem.Command, "--settings")
+	if nmIdx < 0 || nmIdx+1 >= len(lNoMem.Command) {
+		t.Fatalf("missing --settings in %q", lNoMem.Command)
+	}
+	var nmDoc map[string]any
+	if err := json.Unmarshal([]byte(lNoMem.Command[nmIdx+1]), &nmDoc); err != nil {
+		t.Fatal(err)
+	}
+	if nmDoc["autoMemoryEnabled"] != false || nmDoc["disableAllHooks"] != true || nmDoc["model"] != "claude-sonnet-4-6" {
+		t.Fatalf("unexpected sanitized doc: %+v", nmDoc)
+	}
+	if _, has := nmDoc["pluginConfigs"]; has {
+		t.Fatalf("pluginConfigs should not be admitted under NoTools: %+v", nmDoc)
 	}
 }

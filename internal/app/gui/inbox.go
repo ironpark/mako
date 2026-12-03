@@ -707,7 +707,7 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 			)
 		} else {
 			rows = append(rows, widget.Text(Tf("Allow %s?", a.GetTool())).Size(13).Weight(ggui.WeightMedium))
-			if body := approvalBody(m, a); body != nil {
+			if body := approvalBody(m, id, a); body != nil {
 				rows = append(rows, widget.Box(body).MaxHeight(200))
 			} else if a.GetDetail() != "" {
 				rows = append(rows, toolBlock(a.GetDetail(), false))

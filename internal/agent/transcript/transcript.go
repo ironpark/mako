@@ -754,6 +754,29 @@ func LogOf(name string, env map[string]string, id, path string) bool {
 	return homefs.CheckConfined(path) == nil
 }
 
+// ExpectedLogPath returns the canonical transcript path for conversation id
+// under env when the agent's driver keeps conversations at deterministic
+// folder paths (agent.Folders), or "" otherwise.
+func ExpectedLogPath(name string, env map[string]string, id string) string {
+	a, ok := logsOf(name)
+	if !ok || !agent.ValidID.MatchString(id) {
+		return ""
+	}
+	folders, ok := a.(agent.Folders)
+	if !ok {
+		return ""
+	}
+	root := a.Place().Root(env)
+	if root == "" {
+		return ""
+	}
+	p := filepath.Clean(folders.LogPath(root, id))
+	if !filepath.IsAbs(p) || homefs.CheckConfined(p) != nil {
+		return ""
+	}
+	return p
+}
+
 // Locate finds a known native ID without depending on a rollout filename.
 func Locate(ctx context.Context, info *protocol.SessionInfo, env map[string]string) (string, error) {
 	a, ok := logsOf(info.GetAgent())

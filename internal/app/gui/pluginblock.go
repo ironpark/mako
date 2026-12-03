@@ -1450,6 +1450,8 @@ func (p pluginPage) Open(dest string) {
 	openPluginLink(dest)
 }
 
+func (p pluginPage) OpenExternal(dest string) { p.Open(dest) }
+
 // missingPluginBlock stands for a plugin's block this node lacks.
 func missingPluginBlock(m *model, name string) ggui.Widget {
 	rest, ok := strings.CutPrefix(name, "plugin:")

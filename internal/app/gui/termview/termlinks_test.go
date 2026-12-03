@@ -173,3 +173,64 @@ func TestCommandClickFollowsALink(t *testing.T) {
 		t.Fatal("a plain click followed the link, or the program missed it")
 	}
 }
+
+func TestLinkPathParsesFileURLLineFragments(t *testing.T) {
+	cases := []struct {
+		target string
+		path   string
+		line   int
+	}{
+		{"file:///Users/dev/main.go#L42-L50", "/Users/dev/main.go", 42},
+		{"file:///Users/dev/main.go#L12", "/Users/dev/main.go", 12},
+		{"file:///Users/dev/main.go#L12C4", "/Users/dev/main.go", 12},
+		{"file:///Users/dev/main.go:19:3", "/Users/dev/main.go", 19},
+		{"file:///Users/dev/my%20notes.md#L5", "/Users/dev/my notes.md", 5},
+		{"file:///Users/dev/a%23b.go", "/Users/dev/a#b.go", 0},
+		{"file:///C:/repo/app.go#L8", "C:/repo/app.go", 8},
+		{"docs/guide.md#L15-L20", "docs/guide.md", 15},
+		// Raw terminal paths preserve literal '#' unless it introduces a line anchor.
+		{"C#/Program.cs:12", "C#/Program.cs", 12},
+		{"C#/Program.cs#L12", "C#/Program.cs", 12},
+		{"notes#1.md", "notes#1.md", 0},
+		{"dir/#draft/a.go", "dir/#draft/a.go", 0},
+		{"docs/guide.md#section", "docs/guide.md#section", 0},
+	}
+	for _, tc := range cases {
+		gotPath, gotLine := LinkPath(tc.target)
+		if gotPath != tc.path || gotLine != tc.line {
+			t.Errorf("LinkPath(%q) = (%q, %d), want (%q, %d)", tc.target, gotPath, gotLine, tc.path, tc.line)
+		}
+	}
+}
+
+func TestLinkPathFileURLAuthorities(t *testing.T) {
+	cases := []struct {
+		name   string
+		target string
+		goos   string
+		path   string
+		line   int
+	}{
+		{"empty authority unix", "file:///Users/dev/main.go#L42", "darwin", "/Users/dev/main.go", 42},
+		{"localhost unix", "file://localhost/Users/dev/main.go#L12", "linux", "/Users/dev/main.go", 12},
+		{"localhost uppercase windows drive", "FILE://LOCALHOST/C:/repo/app.go#L8", "windows", "C:/repo/app.go", 8},
+		{"windows unc file", "file://fileserver/share/dir/a%20b.go#L9", "windows", `\\fileserver\share\dir\a b.go`, 9},
+		{"windows unc share root", "file://fileserver/share", "windows", `\\fileserver\share`, 0},
+		{"remote host rejected on darwin", "file://fileserver/share/a.go#L9", "darwin", "", 0},
+		{"remote host rejected on linux", "file://remote-host/etc/passwd", "linux", "", 0},
+		{"windows unc missing share", "file://fileserver/", "windows", "", 0},
+		{"windows unc empty share", "file://fileserver//a.go", "windows", "", 0},
+		{"windows unc no path", "file://fileserver", "windows", "", 0},
+		{"port rejected on windows", "file://fileserver:8080/share/a.go", "windows", "", 0},
+		{"port rejected on localhost", "file://localhost:8080/Users/dev/main.go", "darwin", "", 0},
+		{"userinfo rejected", "file://user@localhost/Users/dev/main.go", "darwin", "", 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotPath, gotLine := LinkPathForOS(tc.target, tc.goos)
+			if gotPath != tc.path || gotLine != tc.line {
+				t.Errorf("LinkPathForOS(%q, %q) = (%q, %d), want (%q, %d)", tc.target, tc.goos, gotPath, gotLine, tc.path, tc.line)
+			}
+		})
+	}
+}

@@ -101,10 +101,26 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 		f := false
 		yolo = &f
 	}
+	workDir := req.GetProject()
+	var err error
+	if workDir == "" {
+		workDir, err = os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+	}
+	workDir, err = filepath.Abs(workDir)
+	if err != nil {
+		return nil, err
+	}
+	if realDir, err := filepath.EvalSymlinks(workDir); runtime.GOOS == "windows" && err == nil && strings.EqualFold(realDir, workDir) {
+		workDir = realDir
+	}
 	launch, err := agentspec.ResolveWith(agentName, req.GetProfile(), nil, nil, agentspec.ResolveOptions{
-		Model:  req.GetModel(),
-		Effort: req.GetEffort(),
-		Yolo:   yolo,
+		Model:   req.GetModel(),
+		Effort:  req.GetEffort(),
+		Yolo:    yolo,
+		WorkDir: workDir,
 	}, configured)
 	if err != nil {
 		return nil, err
@@ -139,21 +155,6 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 		if err := sandbox.Supported(); err != nil {
 			return nil, fmt.Errorf("agent %q runs in the workspace sandbox: %w", agentspec.Target(agentName, req.GetProfile()), err)
 		}
-	}
-
-	workDir := req.GetProject()
-	if workDir == "" {
-		workDir, err = os.UserHomeDir()
-		if err != nil {
-			return nil, err
-		}
-	}
-	workDir, err = filepath.Abs(workDir)
-	if err != nil {
-		return nil, err
-	}
-	if realDir, err := filepath.EvalSymlinks(workDir); runtime.GOOS == "windows" && err == nil && strings.EqualFold(realDir, workDir) {
-		workDir = realDir
 	}
 	if err := d.resolveLaunchSecretsWith(ctx, agentName, req.GetProfile(), nil, configured, &launch); err != nil {
 		return nil, err

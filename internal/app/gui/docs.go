@@ -221,12 +221,18 @@ func (m *model) ensureDoc(it fileItem, root fileRoot) string {
 	return id
 }
 
-// openFileAt opens a file with its caret at a line, from 1.
+// openFileAt opens a file with its caret at a line, from 1. When jumping to a
+// specific line in a Markdown file currently in Preview mode, it switches back
+// to source/edit mode so the line jump is immediately visible.
 func (m *model) openFileAt(it fileItem, line int) {
 	m.openFile(it)
-	if doc := m.docs[docTabID(it.Node, it.Path)]; doc != nil {
+	id := docTabID(it.Node, it.Path)
+	if doc := m.docs[id]; doc != nil {
+		if line > 0 && doc.preview != nil && ggui.Peek(doc.preview) {
+			doc.preview.Set(false)
+		}
 		doc.line = line
-		m.goToLine(docTabID(it.Node, it.Path))
+		m.goToLine(id)
 	}
 }
 

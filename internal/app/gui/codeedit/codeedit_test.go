@@ -264,3 +264,14 @@ func TestEditorPublishesTheCaret(t *testing.T) {
 		t.Fatalf("selected %+v", c)
 	}
 }
+
+func TestGoToLineAfterAsyncTextLoad(t *testing.T) {
+	e, v, p := editorProbe(t, "")
+	v.Set("l1\nl2\nl3\nl4\nl5\n")
+	// Call GoToLine before the next frame flushes TextInput's observer.
+	e.GoToLine(4)
+	p.Frame()
+	if c := ggui.Peek(e.Caret); c.Line != 4 || c.Col != 1 {
+		t.Fatalf("caret after deferred GoToLine = %+v, want line 4 col 1", c)
+	}
+}

@@ -485,7 +485,7 @@ func SanitizeAgent(a agentspec.Agent) agentspec.Agent {
 		Enabled:       cloneBoolPtr(a.Enabled),
 		AllowAgent:    cloneBoolPtr(a.AllowAgent),
 		AllowTemplate: cloneBoolPtr(a.AllowTemplate),
-		Claude:        a.Claude,
+		Claude:        a.Claude.Clone(),
 		Sandbox:       a.Sandbox,
 	}
 	if len(out.Command) == 0 {
@@ -510,7 +510,7 @@ func SanitizeAgent(a agentspec.Agent) agentspec.Agent {
 				ContextServers: cloneStringSlicePtr(p.ContextServers),
 				AllowAgent:     cloneBoolPtr(p.AllowAgent),
 				AllowTemplate:  cloneBoolPtr(p.AllowTemplate),
-				Claude:         p.Claude,
+				Claude:         p.Claude.Clone(),
 				Sandbox:        p.Sandbox,
 			}
 			if len(np.Args) == 0 {
@@ -535,7 +535,7 @@ func IsDefaultAgent(name string, a agentspec.Agent) bool {
 		return false
 	}
 	s := SanitizeAgent(a)
-	if len(s.Args) > 0 || len(s.Profiles) > 0 || s.Model != "" || s.Effort != "" || s.Fast != nil || s.Permission != "" || s.Yolo || s.Enabled != nil || s.AllowAgent != nil || s.AllowTemplate != nil || s.Claude != (agentspec.ClaudeSettings{}) || s.Sandbox != "" {
+	if len(s.Args) > 0 || len(s.Profiles) > 0 || s.Model != "" || s.Effort != "" || s.Fast != nil || s.Permission != "" || s.Yolo || s.Enabled != nil || s.AllowAgent != nil || s.AllowTemplate != nil || !s.Claude.IsDefault() || s.Sandbox != "" {
 		return false
 	}
 	return len(s.Command) == 0 || slices.Equal(s.Command, defCmd)

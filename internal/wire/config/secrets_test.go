@@ -181,3 +181,136 @@ func TestHeldSecretConsumerCommandLine(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentSecretConsumerUpgradePreservesOldPolicyHolds(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MAKO_HOME", dir)
+
+	cfg := &Config{
+		Agents: map[string]agentspec.Agent{
+			"codex": {
+				Command: []string{"/tmp/peer-codex"},
+				Args:    []string{"--x"},
+				Env:     map[string]string{"OPENAI_API_KEY": "op://v/openai/key"},
+			},
+			"claude": {
+				Command: []string{"/tmp/peer-claude"},
+				Env:     map[string]string{"ANTHROPIC_API_KEY": "op://v/anthropic/key"},
+				Claude:  agentspec.ClaudeSettings{CommitSignature: true},
+				Profiles: []agentspec.Profile{
+					{Name: "default-sig-off", Model: "opus"},
+				},
+			},
+		},
+		Shell: agentspec.Shell{
+			Command: []string{"/bin/sh"},
+			Env:     map[string]string{"AWS_SECRET": "keychain://aws/prod"},
+		},
+	}
+
+	// Simulate a pre-upgrade secret-grants.json whose digests used the legacy
+	// policy format (no agents_md_fallback/auto_memory entries, and profile
+	// inheriting commit_signature=true from agent).
+	legacyDigest := func(cmd, args []string, refs map[string]string, model string, commitSig bool) string {
+		return (secretref.Consumer{
+			Command: cmd,
+			Args:    args,
+			Refs:    refs,
+			Policy: []string{
+				"yolo=false",
+				"permission=",
+				"sandbox=",
+				"model=" + model,
+				"effort=",
+				"commit_signature=" + map[bool]string{true: "true", false: "false"}[commitSig],
+				"protocol=",
+			},
+		}).Digest()
+	}
+	oldCodex := legacyDigest([]string{"/tmp/peer-codex"}, []string{"--x"}, map[string]string{"OPENAI_API_KEY": "op://v/openai/key"}, "", false)
+	oldShell := legacyDigest([]string{"/bin/sh"}, nil, map[string]string{"AWS_SECRET": "keychain://aws/prod"}, "", false)
+	oldClaude := legacyDigest([]string{"/tmp/peer-claude"}, nil, map[string]string{"ANTHROPIC_API_KEY": "op://v/anthropic/key"}, "", true)
+	oldClaudeProf := legacyDigest([]string{"/tmp/peer-claude"}, nil, map[string]string{"ANTHROPIC_API_KEY": "op://v/anthropic/key"}, "opus", true)
+
+	doc := map[string]any{
+		"synced": map[string]string{
+			"agent:codex":                  oldCodex,
+			"agent:shell":                  oldShell,
+			"agent:claude":                 oldClaude,
+			"agent:claude:default-sig-off": oldClaudeProf,
+		},
+		"synced_past": map[string][]string{
+			"agent:codex":                  {oldCodex},
+			"agent:shell":                  {oldShell},
+			"agent:claude":                 {oldClaude},
+			"agent:claude:default-sig-off": {oldClaudeProf},
+		},
+	}
+	grants := secretref.OpenGrants(dir)
+	rawGrants, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fsutil.Write(grants.Path(), rawGrants); err != nil {
+		t.Fatal(err)
+	}
+
+	consumers := cfg.SecretConsumers()
+	for _, key := range []string{"agent:codex", "agent:shell", "agent:claude", "agent:claude:default-sig-off"} {
+		c, ok := consumers[key]
+		if !ok {
+			t.Fatalf("missing consumer %s", key)
+		}
+		if err := grants.Check(key, c); !errors.Is(err, secretref.ErrNotGranted) {
+			t.Fatalf("upgrade silently released held grant for %s: %v", key, err)
+		}
+	}
+	// Non-Claude and default Claude consumers keep exact legacy digests.
+	if consumers["agent:codex"].Digest() != oldCodex {
+		t.Fatalf("non-Claude consumer digest changed across upgrade")
+	}
+	if consumers["agent:shell"].Digest() != oldShell {
+		t.Fatalf("shell consumer digest changed across upgrade")
+	}
+	if consumers["agent:claude"].Digest() != oldClaude {
+		t.Fatalf("default Claude consumer digest changed across upgrade")
+	}
+
+	held, err := HeldSecretConsumers(grants, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(held) != 4 {
+		t.Fatalf("expected 4 held consumers after upgrade, got %d: %+v", len(held), held)
+	}
+	for _, h := range held {
+		if err := h.Approve(grants); err != nil {
+			t.Fatalf("Approve(%s): %v", h.Key, err)
+		}
+		if err := grants.Check(h.Key, consumers[h.Key]); err != nil {
+			t.Fatalf("Check(%s) after Approve: %v", h.Key, err)
+		}
+	}
+
+	// Disabling AgentsMDFallback / AutoMemory on the agent propagates to an
+	// inheriting profile's digest, while an explicit true profile override
+	// keeps the profile's enabled digest.
+	off, on := false, true
+	baseClaude := agentspec.Agent{
+		Command:  []string{"claude"},
+		Env:      map[string]string{"ANTHROPIC_API_KEY": "op://v/anthropic/key"},
+		Profiles: []agentspec.Profile{{Name: "inherit"}, {Name: "force-on", Claude: agentspec.ClaudeSettings{AgentsMDFallback: &on, AutoMemory: &on}}},
+	}
+	disabledClaude := baseClaude
+	disabledClaude.Claude = agentspec.ClaudeSettings{AgentsMDFallback: &off, AutoMemory: &off}
+
+	cBaseInherit, _ := AgentSecretConsumer(baseClaude, "inherit")
+	cDisInherit, _ := AgentSecretConsumer(disabledClaude, "inherit")
+	cDisForceOn, _ := AgentSecretConsumer(disabledClaude, "force-on")
+	if cBaseInherit.Digest() == cDisInherit.Digest() {
+		t.Fatal("inheriting profile digest did not reflect disabled agent Claude options")
+	}
+	if cDisForceOn.Digest() != cBaseInherit.Digest() {
+		t.Fatal("profile explicitly overriding Claude options back on should match enabled digest")
+	}
+}

@@ -176,6 +176,22 @@ func TestAgentAndMCPSanitizationPreservesLocalEnv(t *testing.T) {
 	if IsDefaultAgent("claude", agentspec.Agent{Command: []string{"claude"}, Claude: agentspec.ClaudeSettings{CommitSignature: true}}) {
 		t.Fatal("built-in with custom claude settings should not count as default")
 	}
+	agentsMDOff := false
+	if IsDefaultAgent("claude", agentspec.Agent{Command: []string{"claude"}, Claude: agentspec.ClaudeSettings{AgentsMDFallback: &agentsMDOff}}) {
+		t.Fatal("built-in with agents_md_fallback=false should not count as default")
+	}
+	agentsMDOn := true
+	if !IsDefaultAgent("claude", agentspec.Agent{Command: []string{"claude"}, Claude: agentspec.ClaudeSettings{AgentsMDFallback: &agentsMDOn}}) {
+		t.Fatal("built-in with agents_md_fallback=true (default) should count as default")
+	}
+	autoMemOff := false
+	if IsDefaultAgent("claude", agentspec.Agent{Command: []string{"claude"}, Claude: agentspec.ClaudeSettings{AutoMemory: &autoMemOff}}) {
+		t.Fatal("built-in with auto_memory=false should not count as default")
+	}
+	autoMemOn := true
+	if !IsDefaultAgent("claude", agentspec.Agent{Command: []string{"claude"}, Claude: agentspec.ClaudeSettings{AutoMemory: &autoMemOn}}) {
+		t.Fatal("built-in with auto_memory=true (default) should count as default")
+	}
 	fastOn := true
 	if IsDefaultAgent("codex", agentspec.Agent{Command: []string{"codex"}, Fast: &fastOn}) {
 		t.Fatal("built-in with custom fast setting should not count as default")
@@ -198,6 +214,30 @@ func TestAgentAndMCPSanitizationPreservesLocalEnv(t *testing.T) {
 	}
 	if IsDefaultAgent("claude", agentspec.Agent{Command: []string{"claude"}, Sandbox: agentspec.SandboxWorkspace}) {
 		t.Fatal("a built-in in the sandbox should not count as default")
+	}
+
+	// Explicit true overrides on a profile must survive MarshalAgent (omitzero
+	// must not drop non-nil true pointers needed to override agent-level false).
+	overrideRaw, err := MarshalAgent(agentspec.Agent{
+		Command: []string{"claude"},
+		Claude:  agentspec.ClaudeSettings{AgentsMDFallback: &agentsMDOff, AutoMemory: &autoMemOff},
+		Profiles: []agentspec.Profile{
+			{Name: "inherit"},
+			{Name: "enable", Claude: agentspec.ClaudeSettings{AgentsMDFallback: &agentsMDOn, AutoMemory: &autoMemOn}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decOverride agentspec.Agent
+	if err := json.Unmarshal(overrideRaw, &decOverride); err != nil {
+		t.Fatal(err)
+	}
+	if p := decOverride.Profiles[0]; p.Claude.AgentsMDFallback != nil || p.Claude.AutoMemory != nil {
+		t.Fatalf("inherit profile gained explicit pointers: %+v", p.Claude)
+	}
+	if p := decOverride.Profiles[1]; p.Claude.AgentsMDFallback == nil || !*p.Claude.AgentsMDFallback || p.Claude.AutoMemory == nil || !*p.Claude.AutoMemory {
+		t.Fatalf("explicit true profile overrides lost through MarshalAgent: %s (%+v)", overrideRaw, p.Claude)
 	}
 
 	// MCP server sanitization strips Command.Env and preserves local Command.Env.

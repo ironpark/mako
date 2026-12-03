@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -226,13 +227,18 @@ type hookInput struct {
 	Event                string `json:"hook_event_name"`
 	CamelEvent           string `json:"hookEventName"`
 	ConversationID       string `json:"conversationId"`
+	SnakeConversationID  string `json:"conversation_id"`
+	SessionID            string `json:"session_id"`
 	TranscriptPath       string `json:"transcriptPath"`
+	SnakeTranscriptPath  string `json:"transcript_path"`
 	AgentID              string `json:"agent_id"`
 	CamelAgentID         string `json:"agentId"`
 	SubagentID           string `json:"subagentId"`
+	SnakeSubagentID      string `json:"subagent_id"`
 	ParentConversationID string `json:"parentConversationId"`
 	SnakeParentID        string `json:"parent_conversation_id"`
 	IsSubagent           bool   `json:"isSubagent"`
+	SnakeIsSubagent      bool   `json:"is_subagent"`
 	ToolCall             struct {
 		Name string          `json:"name"`
 		Args json.RawMessage `json:"args"`
@@ -248,6 +254,17 @@ func (*Agent) Event(input []byte) (agent.Event, bool) {
 	if eventName == "" {
 		eventName = in.CamelEvent
 	}
+	convID := in.ConversationID
+	if convID == "" {
+		convID = in.SnakeConversationID
+	}
+	if convID == "" {
+		convID = in.SessionID
+	}
+	transcript := normalizeTranscriptPath(in.TranscriptPath)
+	if transcript == "" {
+		transcript = normalizeTranscriptPath(in.SnakeTranscriptPath)
+	}
 	// If agy marks the hook payload as belonging to a subagent, only surface
 	// explicit subagent lifecycle events and never let it overwrite parent state.
 	agentID := in.AgentID
@@ -257,16 +274,19 @@ func (*Agent) Event(input []byte) (agent.Event, bool) {
 	if agentID == "" {
 		agentID = in.SubagentID
 	}
+	if agentID == "" {
+		agentID = in.SnakeSubagentID
+	}
 	parentID := in.ParentConversationID
 	if parentID == "" {
 		parentID = in.SnakeParentID
 	}
-	if in.IsSubagent || agentID != "" || (parentID != "" && parentID != in.ConversationID) {
+	if in.IsSubagent || in.SnakeIsSubagent || agentID != "" || (parentID != "" && parentID != convID) {
 		if agentID == "" {
-			agentID = in.ConversationID
+			agentID = convID
 		}
 		if parentID == "" {
-			parentID = in.ConversationID
+			parentID = convID
 		}
 		switch eventName {
 		case "SubagentStart":
@@ -276,7 +296,7 @@ func (*Agent) Event(input []byte) (agent.Event, bool) {
 		}
 		return agent.Event{}, false
 	}
-	ev := agent.Event{SessionID: in.ConversationID, Transcript: in.TranscriptPath, Tool: in.ToolCall.Name, Input: in.ToolCall.Args}
+	ev := agent.Event{SessionID: convID, Transcript: transcript, Tool: in.ToolCall.Name, Input: in.ToolCall.Args}
 	switch eventName {
 	case "SessionStart":
 		ev.Kind = agent.Started
@@ -292,99 +312,330 @@ func (*Agent) Event(input []byte) (agent.Event, bool) {
 	return ev, true
 }
 
+// normalizeTranscriptPath maps agy's compact transcript.jsonl sibling path to
+// the full transcript_full.jsonl path expected by LogPath.
+func normalizeTranscriptPath(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	clean := filepath.Clean(p)
+	if filepath.Base(clean) == "transcript.jsonl" &&
+		filepath.Base(filepath.Dir(clean)) == "logs" &&
+		filepath.Base(filepath.Dir(filepath.Dir(clean))) == ".system_generated" {
+		return filepath.Join(filepath.Dir(clean), logFile)
+	}
+	return p
+}
+
+// maxClassifyRead caps hook/statusLine disk reads when inspecting agy
+// transcript step 0 or swarm metadata so a huge record or non-regular file
+// can never trigger unbounded memory allocation or blocking in the daemon.
+const maxClassifyRead = 256 << 10
+
 // IsSubAgent reports whether childID is a subagent or swarm worker spawned by
-// parentID so that its lifecycle hooks never hijack the parent session's bound
-// conversation or working/idle state.
-func (*Agent) IsSubAgent(parentID, parentLog, childID, childLog string) bool {
+// parentID (directly or transitively) so that its lifecycle hooks never hijack
+// the parent session's bound conversation or working/idle state.
+func (a *Agent) IsSubAgent(parentID, parentLog, childID, childLog string) bool {
 	if parentID == "" || childID == "" || childID == parentID {
 		return false
 	}
-	if !agent.ValidID.MatchString(parentID) || !agent.ValidID.MatchString(childID) {
-		return false
+	return a.ClassifyConversation(parentID, parentLog, childID, childLog) == agent.ConversationSubAgent
+}
+
+// ClassifyConversation classifies convID as a confirmed foreground interactive
+// conversation, a confirmed subagent/swarm worker, or unknown (missing, empty,
+// partial, non-regular, or inconclusive record).
+func (*Agent) ClassifyConversation(parentID, parentLog, convID, convLog string) agent.ConversationRole {
+	if convID == "" || !agent.ValidID.MatchString(convID) {
+		return agent.ConversationUnknown
 	}
-	brainDir := brainDirFromLog(parentLog)
-	if brainDir == "" {
-		brainDir = brainDirFromLog(childLog)
+	if parentID != "" && convID == parentID {
+		return agent.ConversationForeground
 	}
+	brainDir, _ := convPathParts(parentLog)
+	convBrain, logConvID := convPathParts(convLog)
+	validConvLog := ""
+	if convBrain != "" && logConvID == convID {
+		validConvLog = filepath.Clean(convLog)
+		if brainDir == "" {
+			brainDir = convBrain
+		}
+	}
+	if parentID != "" && agent.ValidID.MatchString(parentID) && brainDir != "" {
+		if isDescendantSubAgent(brainDir, parentID, convID) {
+			return agent.ConversationSubAgent
+		}
+	}
+	canonicalLog := ""
 	if brainDir != "" {
-		// 1. Primary signal: agy writes .system_generated/subagents/<childID>.json
-		//    under the parent conversation's brain directory for every subagent
-		//    and swarm worker (including workers inheriting the parent workspace).
-		subMeta := filepath.Join(brainDir, parentID, ".system_generated", "subagents", childID+".json")
-		if homefs.CheckConfined(subMeta) == nil {
-			if _, err := homefs.Stat(subMeta); err == nil {
-				return true
-			}
-		}
-		// 2. Secondary signal: swarm/members.json lists every swarm member's
-		//    conversation_id under the parent conversation.
-		membersPath := filepath.Join(brainDir, parentID, ".system_generated", "swarm", "members.json")
-		if homefs.CheckConfined(membersPath) == nil {
-			if body, err := homefs.ReadFile(membersPath); err == nil && bytes.Contains(body, []byte(`"`+childID+`"`)) {
-				return true
-			}
+		canonicalLog = filepath.Join(brainDir, convID, ".system_generated", "logs", logFile)
+	}
+	if canonicalLog != "" {
+		if role := classifyFirstRecord(canonicalLog); role != agent.ConversationUnknown {
+			return role
 		}
 	}
-	// 3. Fallback: a worker/subagent transcript starts with a SYSTEM_MESSAGE
-	//    step delivered by sender=<parentID> rather than a USER_INPUT step.
-	if childLog != "" {
-		if firstLineHasParentSender(childLog, parentID) {
-			return true
+	if validConvLog != "" && validConvLog != canonicalLog {
+		if role := classifyFirstRecord(validConvLog); role != agent.ConversationUnknown {
+			return role
+		}
+	}
+	return agent.ConversationUnknown
+}
+
+// isDescendantSubAgent walks <brainDir>/<id>/.system_generated/{subagents,swarm}
+// breadth-first from parentID to catch direct subagents, swarm workers, and
+// nested subagents spawned by subagents.
+func isDescendantSubAgent(brainDir, parentID, targetID string) bool {
+	const maxVisit = 256
+	visited := map[string]bool{parentID: true}
+	queue := []string{parentID}
+	for len(queue) > 0 && len(visited) <= maxVisit {
+		cur := queue[0]
+		queue = queue[1:]
+
+		// 1. Direct metadata check for fast-path hit.
+		subDir := filepath.Join(brainDir, cur, ".system_generated", "subagents")
+		subMeta := filepath.Join(subDir, targetID+".json")
+		if homefs.CheckConfined(subMeta) == nil {
+			if fi, err := homefs.Stat(subMeta); err == nil && fi.Mode().IsRegular() {
+				return true
+			}
+		}
+
+		// 2. Swarm members list under cur (bounded regular-file read).
+		membersPath := filepath.Join(brainDir, cur, ".system_generated", "swarm", "members.json")
+		if body, ok := readBoundedRegularFile(membersPath, maxClassifyRead); ok {
+			if bytes.Contains(body, []byte(`"`+targetID+`"`)) {
+				return true
+			}
+			for _, mid := range swarmMemberIDs(body) {
+				if !visited[mid] && len(visited) < maxVisit {
+					visited[mid] = true
+					queue = append(queue, mid)
+				}
+			}
+		}
+
+		// 3. Queue child subagents to inspect nested descendants.
+		if homefs.CheckConfined(subDir) == nil {
+			if entries, err := homefs.ReadDir(subDir); err == nil {
+				for _, e := range entries {
+					name := e.Name()
+					if !strings.HasSuffix(name, ".json") {
+						continue
+					}
+					cid := strings.TrimSuffix(name, ".json")
+					if cid == targetID {
+						return true
+					}
+					if agent.ValidID.MatchString(cid) && !visited[cid] && len(visited) < maxVisit {
+						visited[cid] = true
+						queue = append(queue, cid)
+					}
+				}
+			}
 		}
 	}
 	return false
 }
 
-// brainDirFromLog extracts <root>/brain from an agy transcript path of the form
-// <root>/brain/<id>/.system_generated/logs/<file>.
+func swarmMemberIDs(body []byte) []string {
+	var doc struct {
+		Members map[string]struct {
+			ConversationID string `json:"conversation_id"`
+		} `json:"members"`
+	}
+	if json.Unmarshal(body, &doc) != nil || len(doc.Members) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(doc.Members))
+	for _, m := range doc.Members {
+		if agent.ValidID.MatchString(m.ConversationID) {
+			out = append(out, m.ConversationID)
+		}
+	}
+	return out
+}
+
+// brainDirFromLog extracts <root>/brain from a canonical agy transcript path.
 func brainDirFromLog(logPath string) string {
-	if logPath == "" {
-		return ""
-	}
-	logsDir := filepath.Dir(filepath.Clean(logPath))
-	if filepath.Base(logsDir) != "logs" {
-		return ""
-	}
-	sysDir := filepath.Dir(logsDir)
-	if filepath.Base(sysDir) != ".system_generated" {
-		return ""
-	}
-	convDir := filepath.Dir(sysDir)
-	brainDir := filepath.Dir(convDir)
-	if filepath.Base(brainDir) != "brain" {
-		return ""
-	}
+	brainDir, _ := convPathParts(logPath)
 	return brainDir
 }
 
-func firstLineHasParentSender(path, parentID string) bool {
+// convPathParts extracts (brainDir, convID) from a canonical agy transcript
+// path of the form <root>/brain/<id>/.system_generated/logs/(transcript_full.jsonl|transcript.jsonl).
+func convPathParts(logPath string) (brainDir, convID string) {
+	if logPath == "" {
+		return "", ""
+	}
+	clean := filepath.Clean(logPath)
+	base := filepath.Base(clean)
+	if base != logFile && base != "transcript.jsonl" {
+		return "", ""
+	}
+	logsDir := filepath.Dir(clean)
+	if filepath.Base(logsDir) != "logs" {
+		return "", ""
+	}
+	sysDir := filepath.Dir(logsDir)
+	if filepath.Base(sysDir) != ".system_generated" {
+		return "", ""
+	}
+	convDir := filepath.Dir(sysDir)
+	id := filepath.Base(convDir)
+	if !agent.ValidID.MatchString(id) {
+		return "", ""
+	}
+	brainDir = filepath.Dir(convDir)
+	if filepath.Base(brainDir) != "brain" {
+		return "", ""
+	}
+	return brainDir, id
+}
+
+// readBoundedRegularFile opens path confined under home, verifies it is a
+// regular file (never blocking on FIFOs/devices), and reads at most limit bytes.
+func readBoundedRegularFile(path string, limit int64) ([]byte, bool) {
 	if homefs.CheckConfined(path) != nil {
-		return false
+		return nil, false
+	}
+	fi, err := homefs.Stat(path)
+	if err != nil || !fi.Mode().IsRegular() {
+		return nil, false
 	}
 	f, err := homefs.Open(path)
 	if err != nil {
-		return false
+		return nil, false
 	}
 	defer f.Close()
-	buf := make([]byte, 8192)
-	n, _ := f.Read(buf)
-	if n == 0 {
-		return false
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return nil, false
 	}
-	line := buf[:n]
-	if i := bytes.IndexByte(line, '\n'); i >= 0 {
-		line = line[:i]
+	buf, err := io.ReadAll(io.LimitReader(f, limit))
+	if err != nil {
+		return nil, false
+	}
+	return buf, true
+}
+
+func classifyFirstRecord(path string) agent.ConversationRole {
+	buf, ok := readBoundedRegularFile(path, maxClassifyRead)
+	if !ok || len(buf) == 0 {
+		return agent.ConversationUnknown
+	}
+	if nl := bytes.IndexByte(buf, '\n'); nl >= 0 {
+		return classifyCompleteRecord(buf[:nl])
+	}
+	if len(buf) < maxClassifyRead {
+		return classifyCompleteRecord(buf)
+	}
+	// First record exceeded maxClassifyRead; scan top-level JSON fields safely
+	// within the bounded prefix without unbounded memory allocation.
+	return classifyLongRecordPrefix(buf)
+}
+
+func classifyCompleteRecord(raw []byte) agent.ConversationRole {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return agent.ConversationUnknown
 	}
 	var first struct {
-		Source  string `json:"source"`
-		Type    string `json:"type"`
-		Content string `json:"content"`
+		Source string `json:"source"`
+		Type   string `json:"type"`
 	}
-	if json.Unmarshal(line, &first) != nil {
+	if json.Unmarshal(trimmed, &first) != nil {
+		return agent.ConversationUnknown
+	}
+	return classifyStepFields(first.Source, first.Type)
+}
+
+func classifyLongRecordPrefix(buf []byte) agent.ConversationRole {
+	dec := json.NewDecoder(bytes.NewReader(buf))
+	tok, err := dec.Token()
+	if err != nil {
+		return agent.ConversationUnknown
+	}
+	if d, ok := tok.(json.Delim); !ok || d != '{' {
+		return agent.ConversationUnknown
+	}
+	var stepSource, stepType string
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			break
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return agent.ConversationUnknown
+		}
+		if key == "source" || key == "type" {
+			valTok, err := dec.Token()
+			if err != nil {
+				break
+			}
+			if s, ok := valTok.(string); ok {
+				if key == "source" {
+					stepSource = s
+				} else {
+					stepType = s
+				}
+				if stepType == "SYSTEM_MESSAGE" || stepSource == "SYSTEM" {
+					return agent.ConversationSubAgent
+				}
+				if stepSource != "" && stepType != "" {
+					return classifyStepFields(stepSource, stepType)
+				}
+			}
+			continue
+		}
+		if !skipJSONValue(dec) {
+			break
+		}
+	}
+	return classifyStepFields(stepSource, stepType)
+}
+
+func skipJSONValue(dec *json.Decoder) bool {
+	tok, err := dec.Token()
+	if err != nil {
 		return false
 	}
-	return (first.Type == "SYSTEM_MESSAGE" || first.Source == "SYSTEM") &&
-		strings.Contains(first.Content, "sender="+parentID)
+	d, ok := tok.(json.Delim)
+	if !ok {
+		return true
+	}
+	if d != '{' && d != '[' {
+		return false
+	}
+	depth := 1
+	for depth > 0 {
+		t, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		if delim, ok := t.(json.Delim); ok {
+			switch delim {
+			case '{', '[':
+				depth++
+			case '}', ']':
+				depth--
+			}
+		}
+	}
+	return true
+}
+
+func classifyStepFields(source, typ string) agent.ConversationRole {
+	if typ == "SYSTEM_MESSAGE" || source == "SYSTEM" {
+		return agent.ConversationSubAgent
+	}
+	if typ == "USER_INPUT" || source == "USER_EXPLICIT" {
+		return agent.ConversationForeground
+	}
+	return agent.ConversationUnknown
 }
 
 // Reply: mako does not hook agy's approvals, so it never answers one.

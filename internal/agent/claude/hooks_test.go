@@ -136,10 +136,10 @@ func TestClaudeWithCommitSignature(t *testing.T) {
 		t.Fatalf("enabled modified command: %q", lOn.Command)
 	}
 
-	// Disabled adds --settings with attribution.commit = "".
+	// Disabled adds --settings with attribution.commit = "" and attribution.pr = "".
 	lOff := agent.Launch{Command: []string{"claude", "--model", "opus"}}
 	c.WithCommitSignature(&lOff, false)
-	if len(lOff.Command) != 5 || lOff.Command[3] != "--settings" || lOff.Command[4] != `{"attribution":{"commit":""}}` {
+	if len(lOff.Command) != 5 || lOff.Command[3] != "--settings" || lOff.Command[4] != `{"attribution":{"commit":"","pr":""}}` {
 		t.Fatalf("disabled command = %q", lOff.Command)
 	}
 
@@ -155,11 +155,14 @@ func TestClaudeWithCommitSignature(t *testing.T) {
 	if v, ok := attr["commit"].(string); !ok || v != "" {
 		t.Fatalf("attribution.commit lost after WithHooks: %+v", doc)
 	}
+	if v, ok := attr["pr"].(string); !ok || v != "" {
+		t.Fatalf("attribution.pr lost after WithHooks: %+v", doc)
+	}
 	if doc["hooks"] == nil || doc["statusLine"] == nil {
 		t.Fatalf("hooks/statusLine missing: %+v", doc)
 	}
 
-	// Preserves existing attribution.pr and other settings when merging.
+	// Disabling clears both commit and pr attribution while preserving unrelated settings.
 	lExisting := agent.Launch{Command: []string{"claude", "--settings", `{"theme":"dark","attribution":{"pr":"custom"}}`}}
 	c.WithCommitSignature(&lExisting, false)
 	var doc2 map[string]any
@@ -167,7 +170,7 @@ func TestClaudeWithCommitSignature(t *testing.T) {
 		t.Fatal(err)
 	}
 	attr2, _ := doc2["attribution"].(map[string]any)
-	if doc2["theme"] != "dark" || attr2["pr"] != "custom" || attr2["commit"] != "" {
+	if doc2["theme"] != "dark" || attr2["pr"] != "" || attr2["commit"] != "" {
 		t.Fatalf("unexpected merged attribution: %+v", doc2)
 	}
 
@@ -180,6 +183,116 @@ func TestClaudeWithCommitSignature(t *testing.T) {
 	}
 	if b, ok := doc3["attribution"].(bool); !ok || b {
 		t.Fatalf("expected attribution=false preserved, got %+v", doc3)
+	}
+}
+
+func TestClaudeWithAgentsMDFallback(t *testing.T) {
+	c := New()
+
+	// Enabled sets pluginConfigs["agents-md@builtin"].options.instructionFiles = "claude-md-or-agents-md".
+	lOn := agent.Launch{Command: []string{"claude", "--model", "opus"}}
+	c.WithAgentsMDFallback(&lOn, true)
+	wantOn := `{"pluginConfigs":{"agents-md@builtin":{"options":{"instructionFiles":"claude-md-or-agents-md"}}}}`
+	if len(lOn.Command) != 5 || lOn.Command[3] != "--settings" || lOn.Command[4] != wantOn {
+		t.Fatalf("enabled command = %q, want settings %s", lOn.Command, wantOn)
+	}
+
+	// Respects an explicit instructionFiles mode already in --settings when enabled.
+	lBoth := agent.Launch{Command: []string{"claude", "--settings", `{"pluginConfigs":{"cc-plugin-agents-md@builtin":{"options":{"instructionFiles":"claude-md-and-agents-md"}}}}`}}
+	c.WithAgentsMDFallback(&lBoth, true)
+	if !strings.Contains(lBoth.Command[2], `"claude-md-and-agents-md"`) {
+		t.Fatalf("explicit instructionFiles was overwritten: %q", lBoth.Command[2])
+	}
+
+	// Disabled forces "claude-md" (including canonical plugin ID if present).
+	c.WithAgentsMDFallback(&lBoth, false)
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(lBoth.Command[2]), &doc); err != nil {
+		t.Fatal(err)
+	}
+	plugins, _ := doc["pluginConfigs"].(map[string]any)
+	for _, pid := range []string{agentsMDCanonicalPluginID, agentsMDCompatPluginID} {
+		cfg, _ := plugins[pid].(map[string]any)
+		opts, _ := cfg["options"].(map[string]any)
+		if opts["instructionFiles"] != "claude-md" {
+			t.Fatalf("%s instructionFiles = %v, want claude-md", pid, opts["instructionFiles"])
+		}
+	}
+
+	// Disabled must NOT broaden stricter policies (like "managed-only") on either plugin ID.
+	for _, pid := range []string{agentsMDCanonicalPluginID, agentsMDCompatPluginID} {
+		lStrict := agent.Launch{Command: []string{"claude", "--settings", `{"pluginConfigs":{"` + pid + `":{"options":{"instructionFiles":"managed-only"}}}}`}}
+		c.WithAgentsMDFallback(&lStrict, false)
+		var strictDoc map[string]any
+		if err := json.Unmarshal([]byte(lStrict.Command[2]), &strictDoc); err != nil {
+			t.Fatal(err)
+		}
+		pMap, _ := strictDoc["pluginConfigs"].(map[string]any)
+		if len(pMap) != 1 {
+			t.Fatalf("%s managed-only added extra plugin entry: %+v", pid, pMap)
+		}
+		cfg, _ := pMap[pid].(map[string]any)
+		opts, _ := cfg["options"].(map[string]any)
+		if opts["instructionFiles"] != "managed-only" {
+			t.Fatalf("%s managed-only was broadened to %v", pid, opts["instructionFiles"])
+		}
+	}
+
+	// Disabled translates "agents-md" to "claude-md" and preserves "claude-md".
+	lAgentsOnly := agent.Launch{Command: []string{"claude", "--settings", `{"pluginConfigs":{"agents-md@builtin":{"options":{"instructionFiles":"agents-md"}}}}`}}
+	c.WithAgentsMDFallback(&lAgentsOnly, false)
+	if !strings.Contains(lAgentsOnly.Command[2], `"instructionFiles":"claude-md"`) {
+		t.Fatalf("agents-md mode was not translated to claude-md: %q", lAgentsOnly.Command[2])
+	}
+
+	// Project-relative --settings resolves via Launch.Dir instead of daemon CWD.
+	projDir := t.TempDir()
+	relPath := filepath.Join(projDir, ".claude", "team.json")
+	if err := os.MkdirAll(filepath.Dir(relPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(relPath, []byte(`{"theme":"dark"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lRel := agent.Launch{Command: []string{"claude", "--settings", ".claude/team.json"}, Dir: projDir}
+	c.WithAutoMemory(&lRel, false)
+	var relDoc map[string]any
+	if err := json.Unmarshal([]byte(lRel.Command[2]), &relDoc); err != nil {
+		t.Fatalf("relative --settings not merged with Launch.Dir: %q (%v)", lRel.Command, err)
+	}
+	if relDoc["theme"] != "dark" || relDoc["autoMemoryEnabled"] != false {
+		t.Fatalf("unexpected merged relative --settings: %+v", relDoc)
+	}
+}
+
+func TestClaudeWithAutoMemory(t *testing.T) {
+	c := New()
+
+	// Enabled leaves command untouched so Claude's own default/user settings apply.
+	lOn := agent.Launch{Command: []string{"claude", "--model", "opus"}}
+	c.WithAutoMemory(&lOn, true)
+	if len(lOn.Command) != 3 {
+		t.Fatalf("enabled modified command: %q", lOn.Command)
+	}
+
+	// Disabled sets autoMemoryEnabled=false in --settings and merges cleanly with
+	// WithCommitSignature, WithAgentsMDFallback, and WithHooks.
+	lOff := agent.Launch{Command: []string{"claude", "--model", "opus"}}
+	c.WithCommitSignature(&lOff, false)
+	c.WithAgentsMDFallback(&lOff, true)
+	c.WithAutoMemory(&lOff, false)
+	if !c.WithHooks(&lOff, "/bin/makod hook /s", "/bin/makod statusline /s", "") {
+		t.Fatal("WithHooks failed after WithAutoMemory")
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(lOff.Command[4]), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := doc["autoMemoryEnabled"].(bool); !ok || v {
+		t.Fatalf("autoMemoryEnabled = %v (ok=%v), want false", doc["autoMemoryEnabled"], ok)
+	}
+	if _, ok := doc["hooks"]; !ok {
+		t.Fatalf("hooks missing after merging WithAutoMemory: %+v", doc)
 	}
 }
 

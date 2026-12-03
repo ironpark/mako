@@ -38,17 +38,47 @@ const mdBodySize = 14
 
 // mdRenderer turns one file's syntax tree into widgets.
 type mdRenderer struct {
-	host  Host
-	src   []byte
-	depth int // how deep the list being rendered is nested
-	folds int // the details rendered so far
+	host      Host
+	src       []byte
+	depth     int       // how deep the list being rendered is nested
+	folds     int       // the details rendered so far
+	clickMods ggui.Mods // modifiers held on the most recent left pointer-down inside this view
+}
+
+// linkModWatcher observes left pointer-down modifiers inside rendered Markdown
+// so activating a link with Cmd+click (Ctrl+click outside macOS) can route to
+// Host.(ExternalOpener).OpenExternal without stealing the click from links or
+// text selection.
+type linkModWatcher struct {
+	r     *mdRenderer
+	child ggui.Widget
+}
+
+func (w *linkModWatcher) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	return w.child.Layout(c, env)
+}
+
+func (w *linkModWatcher) Baseline() (float64, bool) { return ggui.BaselineOf(w.child) }
+
+func (w *linkModWatcher) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.ObserveInput(r, func() { w.r.clickMods = ggui.Mods{} })
+	dst.HitWithin(r, w)
+	dst.Paint(w.child, r)
+}
+
+func (w *linkModWatcher) HandlePointerWithin(ev ggui.PointerEvent) bool {
+	if ev.Kind == ggui.PointerDown && ev.Button == ggui.MouseButtonLeft {
+		w.r.clickMods = ev.Mods
+	}
+	return false
 }
 
 // Page is a Markdown file rendered, scrolling. Its text selects as one
 // page: a drag runs from one block into the next, and a click anywhere in
 // the view, a block or the space around them, drops the whole selection.
 func Page(h Host, src string) ggui.Widget {
-	page := widget.Box(widget.Column(render(h, src)...).Gap(14).Stretch()).MaxWidth(880)
+	r, blocks := render(h, src)
+	page := widget.Box(&linkModWatcher{r: r, child: widget.Column(blocks...).Gap(14).Stretch()}).MaxWidth(880)
 	scroll := widget.Scroll(widget.Align(widget.Padding(page, 28, 36, 48, 36)).Top()).Bar(skin.Surface3)
 	return widget.Box(widget.SelectionArea(scroll)).Fill(skin.Surface0)
 }
@@ -56,13 +86,14 @@ func Page(h Host, src string) ggui.Widget {
 // Column is Markdown's blocks alone, to set in a column of their own: a
 // message, or text written somewhere other than a file, as on GitHub.
 func Column(h Host, src string) ggui.Widget {
-	return widget.Column(render(h, src)...).Gap(10).Stretch()
+	r, blocks := render(h, src)
+	return &linkModWatcher{r: r, child: widget.Column(blocks...).Gap(10).Stretch()}
 }
 
 // render is src's blocks, parsed and laid out.
-func render(h Host, src string) []ggui.Widget {
+func render(h Host, src string) (*mdRenderer, []ggui.Widget) {
 	r := &mdRenderer{host: h, src: []byte(src)}
-	return r.blocks(markdown.Parser().Parse(text.NewReader(r.src)))
+	return r, r.blocks(markdown.Parser().Parse(text.NewReader(r.src)))
 }
 
 // blocks renders the block children of n.
@@ -552,8 +583,20 @@ func (r *mdRenderer) linked(style mdStyle, dest string) mdStyle {
 	return style
 }
 
-// open follows a link, as the host has it.
-func (r *mdRenderer) open(dest string) { r.host.Open(dest) }
+// open follows a link, as the host has it. When activated with the command
+// modifier (Cmd+click on macOS, Ctrl+click elsewhere) and the host implements
+// ExternalOpener, it opens externally instead.
+func (r *mdRenderer) open(dest string) {
+	mods := r.clickMods
+	r.clickMods = ggui.Mods{}
+	if mods.Cmd() {
+		if ext, ok := r.host.(ExternalOpener); ok {
+			ext.OpenExternal(dest)
+			return
+		}
+	}
+	r.host.Open(dest)
+}
 
 // code is a code block, highlighted in its language when there is one,
 // selectable, and scrolling sideways rather than wrapping.

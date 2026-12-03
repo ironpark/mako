@@ -1,12 +1,14 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"fmt"
 	"maps"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -113,6 +115,37 @@ func (c *conversations) stopAndWait() {
 	c.wg.Wait()
 }
 
+// pendingSwitch holds an unconfirmed conversation candidate (e.g. an agy
+// conversation whose transcript step 0 is missing/empty/partial or whose
+// statusLine footer has not switched yet) so checkReported or a confirming
+// statusLine can promote it and reconcile its deferred turn lifecycle safely.
+type pendingSwitch struct {
+	seq         int64
+	id          string
+	path        string
+	fromStatus  bool
+	startedSeq  int64
+	promptedSeq int64
+	promptedEv  agent.Event
+	statusKind  agent.EventKind
+	statusSeq   int64
+	usage       *protocol.Usage
+}
+
+func (p *pendingSwitch) clone() *pendingSwitch {
+	if p == nil {
+		return nil
+	}
+	cp := *p
+	if p.usage != nil {
+		cp.usage = proto.CloneOf(p.usage)
+	}
+	return &cp
+}
+
+// maxPendingSwitches bounds per-session unconfirmed conversation candidates.
+const maxPendingSwitches = 16
+
 // conversation is what the daemon keeps of one session's conversation.
 type conversation struct {
 	outputs    uint64 // the session's output count when it was last checked
@@ -125,6 +158,13 @@ type conversation struct {
 	// listing does; older reports arrive too late.
 	seq    int64
 	unseen string // the reported log, until the agent writes it
+	// statusConvID is the latest foreground conversation reported by the
+	// agent's statusLine (such as agy's TUI footer), guarded by statusSeq so
+	// delayed heartbeats cannot roll the pin or usage back.
+	statusConvID string
+	statusSeq    int64
+	// pending holds unconfirmed conversation candidates by conversation ID.
+	pending map[string]*pendingSwitch
 }
 
 // trackConversation follows s's conversation for as long as it runs.
@@ -200,10 +240,13 @@ func (c *conversations) due() (due, unseen, live []*session.Session, ok bool) {
 			continue
 		}
 		if conv.seq > 0 {
-			if conv.unseen != "" {
+			if conv.unseen != "" || len(conv.pending) > 0 {
 				unseen = append(unseen, s)
 			}
 			continue
+		}
+		if len(conv.pending) > 0 {
+			unseen = append(unseen, s)
 		}
 		outputs := s.Outputs()
 		if s.TranscriptPath() == "" || outputs != conv.outputs {
@@ -228,10 +271,168 @@ func (c *conversations) report(s *session.Session, seq int64, path string, writt
 		return "", false
 	}
 	conv.seq, conv.unseen = seq, path
+	for id, p := range conv.pending {
+		if p.seq <= seq {
+			delete(conv.pending, id)
+		}
+	}
 	if written {
 		conv.unseen, bind = "", path
 	}
 	return bind, true
+}
+
+func (c *conversations) statusWatermark(s *session.Session) (id string, statusSeq, convSeq int64, tracked bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if conv, ok := c.sessions[s]; ok {
+		return conv.statusConvID, conv.statusSeq, conv.seq, true
+	}
+	return "", 0, 0, false
+}
+
+func (c *conversations) statusPin(s *session.Session) (id string, seq int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if conv, ok := c.sessions[s]; ok {
+		return conv.statusConvID, conv.statusSeq
+	}
+	return "", 0
+}
+
+func (c *conversations) commitStatusPin(s *session.Session, id string, seq int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	conv, ok := c.sessions[s]
+	if !ok {
+		return
+	}
+	if seq > conv.statusSeq {
+		conv.statusSeq = seq
+	}
+	if id != "" {
+		conv.statusConvID = id
+		for pid, p := range conv.pending {
+			if pid != id && p.seq <= conv.statusSeq {
+				delete(conv.pending, pid)
+			}
+		}
+	}
+}
+
+func (c *conversations) deferCandidate(s *session.Session, seq int64, id, path string, ev agent.Event, fromStatus bool, usage *protocol.Usage) bool {
+	if id == "" || path == "" {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	conv, ok := c.sessions[s]
+	if !ok || (seq > 0 && seq <= conv.seq) {
+		return false
+	}
+	if conv.pending == nil {
+		conv.pending = map[string]*pendingSwitch{}
+	}
+	cur := conv.pending[id]
+	if cur == nil {
+		if len(conv.pending) >= maxPendingSwitches {
+			var oldestID string
+			var oldestSeq int64
+			for pid, p := range conv.pending {
+				if oldestID == "" || p.seq < oldestSeq {
+					oldestID, oldestSeq = pid, p.seq
+				}
+			}
+			if oldestID != "" {
+				delete(conv.pending, oldestID)
+			}
+		}
+		cur = &pendingSwitch{id: id, path: path, seq: seq}
+		conv.pending[id] = cur
+	} else {
+		if seq > cur.seq {
+			cur.seq = seq
+		}
+		cur.path = path
+	}
+	if fromStatus {
+		if seq >= cur.statusSeq {
+			cur.fromStatus = true
+			cur.statusSeq = seq
+			cur.statusKind = ev.Kind
+			if usage != nil {
+				cur.usage = proto.CloneOf(usage)
+			}
+		}
+	} else {
+		switch ev.Kind {
+		case agent.Started:
+			if seq > cur.startedSeq {
+				cur.startedSeq = seq
+			}
+		case agent.Prompted:
+			if seq > cur.promptedSeq {
+				cur.promptedSeq = seq
+				cur.promptedEv = ev
+			}
+		}
+	}
+	return true
+}
+
+func (c *conversations) pendingList(s *session.Session) []*pendingSwitch {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	conv, ok := c.sessions[s]
+	if !ok || len(conv.pending) == 0 {
+		return nil
+	}
+	out := make([]*pendingSwitch, 0, len(conv.pending))
+	for _, p := range conv.pending {
+		out = append(out, p.clone())
+	}
+	slices.SortFunc(out, func(a, b *pendingSwitch) int {
+		if n := cmp.Compare(a.seq, b.seq); n != 0 {
+			return n
+		}
+		return cmp.Compare(a.id, b.id)
+	})
+	return out
+}
+
+func (c *conversations) peekPending(s *session.Session, id string) *pendingSwitch {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if conv, ok := c.sessions[s]; ok {
+		return conv.pending[id].clone()
+	}
+	return nil
+}
+
+func (c *conversations) takePending(s *session.Session, id string) *pendingSwitch {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	conv, ok := c.sessions[s]
+	if !ok {
+		return nil
+	}
+	p := conv.pending[id]
+	if p != nil {
+		delete(conv.pending, id)
+	}
+	return p.clone()
+}
+
+func (c *conversations) deletePending(s *session.Session, id string, seq int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	conv, ok := c.sessions[s]
+	if !ok {
+		return
+	}
+	if p := conv.pending[id]; p != nil && p.seq <= seq {
+		delete(conv.pending, id)
+	}
 }
 
 // claim is what the hook has said of s: whether it follows s at all, and
@@ -389,9 +590,19 @@ func (d *Daemon) checkConversations(ctx context.Context, sessions []*session.Ses
 // after a fresh start or /clear: then the ID is bound now, and the log once
 // the agent writes it.
 func (d *Daemon) reportConversation(s *session.Session, seq int64, ev agent.Event) error {
+	return d.reportConversationFrom(s, seq, ev, false)
+}
+
+func (d *Daemon) reportConversationFrom(s *session.Session, seq int64, ev agent.Event, fromStatus bool) error {
 	info := s.Info()
 	id, path := ev.SessionID, ev.Transcript
-	if id == "" || path == "" {
+	if id == "" {
+		return nil // nothing to bind yet; the listing finds it
+	}
+	if path == "" {
+		path = transcript.ExpectedLogPath(info.GetAgent(), s.TranscriptEnv(), id)
+	}
+	if path == "" {
 		return nil // nothing to bind yet; the listing finds it
 	}
 	if !transcript.LogOf(info.GetAgent(), s.TranscriptEnv(), id, path) {
@@ -401,6 +612,20 @@ func (d *Daemon) reportConversation(s *session.Session, seq int64, ev agent.Even
 	written := transcript.Verify(info, path) == nil
 	d.conversations.binding.Lock()
 	defer d.conversations.binding.Unlock()
+	if _, hasSubFilter := agentreg.As[agent.SubAgentHooks](info.GetAgent()); hasSubFilter {
+		switch d.classifyConversation(s, id, path) {
+		case agent.ConversationSubAgent:
+			return nil
+		case agent.ConversationUnknown:
+			d.conversations.deferCandidate(s, seq, id, path, ev, fromStatus, nil)
+			return nil
+		}
+	}
+	if !fromStatus {
+		if statusID, _ := d.conversations.statusPin(s); statusID != "" && id != statusID {
+			return nil
+		}
+	}
 	bind, ok := d.conversations.report(s, seq, path, written)
 	if !ok {
 		return nil
@@ -421,20 +646,74 @@ func (d *Daemon) bindPolled(s *session.Session, id, path string) {
 	}
 }
 
-// checkReported binds the log a hook reported once the agent has written it.
+// checkReported binds the log a hook reported once the agent has written it,
+// and re-evaluates deferred conversation candidates once their first record
+// or subagent metadata lands on disk.
 func (d *Daemon) checkReported(s *session.Session) {
+	var toCheckpoint []*pendingSwitch
 	d.conversations.binding.Lock()
-	defer d.conversations.binding.Unlock()
+	for _, p := range d.conversations.pendingList(s) {
+		role := d.classifyConversation(s, p.id, p.path)
+		switch role {
+		case agent.ConversationSubAgent:
+			d.conversations.deletePending(s, p.id, p.seq)
+			if p.startedSeq > 0 {
+				if parentID := s.Info().GetConversationId(); parentID != "" && parentID != p.id {
+					s.ReportSubagent(parentID, p.id, true, p.startedSeq)
+				}
+			}
+		case agent.ConversationUnknown:
+			// Still missing, empty, or partially written: keep waiting.
+		case agent.ConversationForeground:
+			statusID, statusSeq := d.conversations.statusPin(s)
+			if statusID != "" && p.id != statusID {
+				if !p.fromStatus || (p.statusSeq > 0 && p.statusSeq <= statusSeq) {
+					if statusSeq >= p.seq {
+						d.conversations.deletePending(s, p.id, p.seq)
+					}
+					continue
+				}
+			}
+			prevConvID := s.Info().GetConversationId()
+			d.conversations.deletePending(s, p.id, p.seq)
+			if bind, ok := d.conversations.report(s, p.seq, p.path, true); ok {
+				if err := d.bindConversation(s, p.id, bind); err != nil {
+					d.log.Warn("save conversation", "session", s.ID(), "err", err)
+					continue
+				}
+				if p.fromStatus && p.statusSeq > statusSeq {
+					d.conversations.commitStatusPin(s, p.id, p.statusSeq)
+				}
+				if p.usage != nil {
+					s.Report(p.usage)
+				}
+				d.applyPendingLifecycleLocked(s, prevConvID, p)
+				if p.promptedSeq > 0 && !(p.fromStatus && p.statusKind == agent.Idle && p.statusSeq > p.promptedSeq) {
+					toCheckpoint = append(toCheckpoint, p)
+				}
+			}
+		}
+	}
 	info := s.Info()
 	_, path := d.conversations.claim(s)
-	if path == "" || transcript.Verify(info, path) != nil {
-		return
+	if path != "" && transcript.Verify(info, path) == nil {
+		if err := d.bindConversation(s, info.GetConversationId(), path); err != nil {
+			d.log.Warn("save conversation", "session", s.ID(), "err", err)
+		} else {
+			d.conversations.seen(s)
+		}
 	}
-	if err := d.bindConversation(s, info.GetConversationId(), path); err != nil {
-		d.log.Warn("save conversation", "session", s.ID(), "err", err)
-		return
+	d.conversations.binding.Unlock()
+
+	if len(toCheckpoint) > 0 {
+		ctx := d.ctx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		for _, p := range toCheckpoint {
+			d.checkpointTurn(ctx, s, p.promptedSeq, p.promptedEv)
+		}
 	}
-	d.conversations.seen(s)
 }
 
 func (d *Daemon) bindConversation(s *session.Session, id, path string) error {
@@ -491,9 +770,10 @@ func (d *Daemon) savedTranscriptEnv(saved savedSession) map[string]string {
 		return transcript.Env(os.Environ(), nil)
 	}
 	launch, err := agentspec.ResolveWith(req.GetAgent(), req.GetProfile(), req.GetArgs(), req.GetEnv(), agentspec.ResolveOptions{
-		Model:  req.GetModel(),
-		Effort: req.GetEffort(),
-		Yolo:   req.Yolo,
+		Model:   req.GetModel(),
+		Effort:  req.GetEffort(),
+		Yolo:    req.Yolo,
+		WorkDir: req.GetProject(),
 	}, d.agents())
 	if err != nil {
 		return transcript.Env(os.Environ(), req.GetEnv())

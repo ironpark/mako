@@ -12,6 +12,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/app/gui/mdview"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	gitops "github.com/ironpark/mako/internal/dev/gitops/gitref"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -29,8 +30,13 @@ const maxToolLines = 400
 // maxToolHeight caps a fold's code, diff or output, which scrolls inside.
 const maxToolHeight = 360
 
-// toolBody is a tool call's fold.
+// toolBody is a tool call's fold without session context.
 func toolBody(m *model, msg *protocol.ChatMessage) ggui.Widget {
+	return toolBodyFor(m, "", msg)
+}
+
+// toolBodyFor is a tool call's fold rendered in the context of sessionID.
+func toolBodyFor(m *model, sessionID string, msg *protocol.ChatMessage) ggui.Widget {
 	_, _, args, result, failed := toolParts(msg)
 	kind := msg.GetKind()
 	if failed && result == "" {
@@ -40,7 +46,7 @@ func toolBody(m *model, msg *protocol.ChatMessage) ggui.Widget {
 	_ = json.Unmarshal([]byte(args), &in)
 	var rows []ggui.Widget
 	if !msg.GetOutput() {
-		rows = toolInputFor(m, msg.GetTool(), kind, args, in)
+		rows = toolInputForHost(m, sessionPageHost(m, sessionID, "plan.md"), msg.GetTool(), kind, args, in)
 	}
 	if result != "" {
 		rows = append(rows, toolOutput(m, msg, in, result, failed))
@@ -59,6 +65,12 @@ func toolInput(m *model, kind string, args string, in map[string]any) []ggui.Wid
 // toolInputFor renders structured inputs for a tool call, supporting both
 // canonical protocol kinds and agy swarm/task coordination tools.
 func toolInputFor(m *model, tool, kind, args string, in map[string]any) []ggui.Widget {
+	return toolInputForHost(m, pageHost{m: m}, tool, kind, args, in)
+}
+
+// toolInputForHost renders structured inputs for a tool call using host for
+// embedded Markdown (such as ExitPlanMode plans).
+func toolInputForHost(m *model, host pageHost, tool, kind, args string, in map[string]any) []ggui.Widget {
 	if in == nil {
 		if args == "" {
 			return nil
@@ -104,7 +116,7 @@ func toolInputFor(m *model, tool, kind, args string, in map[string]any) []ggui.W
 		}
 		return append(rows, checklist(agent.List(in, "items")))
 	case protocol.ToolExitPlan:
-		return []ggui.Widget{scrolled(toolFrame(markdownText(m, agent.Str(in, "plan"))).Pad(8, 12))}
+		return []ggui.Widget{scrolled(toolFrame(mdview.Column(host, agent.Str(in, "plan"))).Pad(8, 12))}
 	case protocol.ToolFetch:
 		return []ggui.Widget{fieldChips(in, "url"), proseBlock(agent.Str(in, "prompt"))}
 	case protocol.ToolWebSearch:

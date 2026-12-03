@@ -23,14 +23,17 @@ type Agent struct {
 var (
 	_ agent.OneShotErrorClassifier = (*Agent)(nil)
 	_ agent.TranscriptForker       = (*Agent)(nil)
+	_ agent.SettingsArgsExtractor  = (*Agent)(nil)
 )
+
+var claudeValueFlags = strings.Fields("--model --effort --settings --setting-sources --system-prompt --system-prompt-file --append-system-prompt --append-system-prompt-file --permission-mode --permission-prompts --permission-prompt-tool --plugin-dir --plugin-url --agent --agents --name -n --debug-file --input-format --output-format --json-schema --max-budget-usd --max-turns --fallback-model --system-prompt-snapshot --remote-control-session-name-prefix")
 
 // New is the Claude Code driver.
 func New() *Agent {
 	return &Agent{
 		PinFlag: "--session-id", ResumeFlags: []string{"--resume", "-r"}, ForkFlag: "--fork-session",
 		PickerValues: []string{"--from-pr"}, PickerFlags: []string{"--continue", "-c"},
-		Values:   strings.Fields("--model --effort --settings --setting-sources --system-prompt --system-prompt-file --append-system-prompt --append-system-prompt-file --permission-mode --permission-prompts --permission-prompt-tool --plugin-dir --plugin-url --agent --agents --name -n --debug-file --input-format --output-format --json-schema --max-budget-usd --max-turns --fallback-model --system-prompt-snapshot --remote-control-session-name-prefix"),
+		Values:   claudeValueFlags,
 		Variadic: strings.Fields("--add-dir --allowedTools --allowed-tools --disallowedTools --disallowed-tools --tools --mcp-config --betas --file")}
 }
 

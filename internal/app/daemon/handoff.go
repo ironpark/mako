@@ -325,9 +325,10 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 	}
 
 	if _, err := agentspec.ResolveWith(nextReq.GetAgent(), nextReq.GetProfile(), nextReq.GetArgs(), nextReq.GetEnv(), agentspec.ResolveOptions{
-		Model:  nextReq.GetModel(),
-		Effort: nextReq.GetEffort(),
-		Yolo:   nextReq.Yolo,
+		Model:   nextReq.GetModel(),
+		Effort:  nextReq.GetEffort(),
+		Yolo:    nextReq.Yolo,
+		WorkDir: nextReq.GetProject(),
 	}, d.agents()); err != nil {
 		return nil, fmt.Errorf("switch agent: %w", err)
 	}

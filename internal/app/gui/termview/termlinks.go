@@ -316,24 +316,95 @@ func looksLinked(word string) bool {
 	return fileName.MatchString(p) && (len(p)-dot-1 > 1 || dot > 1)
 }
 
-// linkPath is the path a link names, and the line it names, from 1, or 0.
+// SplitLineSuffix strips a trailing :line or :line:col suffix from s.
+func SplitLineSuffix(s string) (string, int) {
+	if m := lineSuffix.FindStringSubmatch(s); m != nil {
+		line, _ := strconv.Atoi(m[1])
+		return s[:len(s)-len(m[0])], line
+	}
+	return s, 0
+}
+
+// LinkPath is the path a link names, and the line it names, from 1, or 0.
 func LinkPath(target string) (string, int) {
-	if strings.HasPrefix(target, "file://") {
+	return LinkPathForOS(target, runtime.GOOS)
+}
+
+// LinkPathForOS resolves target like LinkPath, applying GOOS-specific rules
+// for file:// authorities (preserving Windows UNC paths only when goos is
+// "windows").
+func LinkPathForOS(target, goos string) (string, int) {
+	if len(target) >= len("file://") && strings.EqualFold(target[:len("file://")], "file://") {
 		u, err := url.Parse(target)
-		if err != nil {
+		if err != nil || u.User != nil || u.Opaque != "" {
 			return "", 0
 		}
-		// file:///C:/x is C:/x.
-		if p := u.Path; len(p) > 2 && p[0] == '/' && p[2] == ':' && unicode.IsLetter(rune(p[1])) {
-			return p[1:], 0
+		var p string
+		switch {
+		case u.Host == "" || strings.EqualFold(u.Host, "localhost"):
+			p = u.Path
+			// file:///C:/x is C:/x.
+			if len(p) > 2 && p[0] == '/' && p[2] == ':' && unicode.IsLetter(rune(p[1])) {
+				p = p[1:]
+			}
+		case goos == "windows" && !strings.Contains(u.Host, ":") && strings.HasPrefix(u.Path, "/"):
+			// Preserve Windows UNC paths: file://server/share/a.go -> \\server\share\a.go.
+			share, _, _ := strings.Cut(strings.TrimPrefix(u.Path, "/"), "/")
+			if share == "" {
+				return "", 0
+			}
+			p = `\\` + u.Host + strings.ReplaceAll(u.Path, "/", `\`)
+		default:
+			// Reject unsupported remote host authorities instead of discarding
+			// u.Host and opening an unrelated local path.
+			return "", 0
 		}
-		return u.Path, 0
+		line := ParseLineFragment(u.Fragment)
+		if line == 0 {
+			p, line = SplitLineSuffix(p)
+		}
+		return p, line
 	}
 	target = strings.ReplaceAll(target, `\ `, " ")
 	line := 0
-	if m := lineSuffix.FindStringSubmatch(target); m != nil {
-		line, _ = strconv.Atoi(m[1])
-		target = target[:len(target)-len(m[0])]
+	// On raw terminal paths, only strip #... when it is a recognized line
+	// anchor so filenames with literal '#' (e.g. C#/Program.cs:12) survive.
+	if i := strings.LastIndexByte(target, '#'); i >= 0 {
+		if n := ParseLineFragment(target[i+1:]); n > 0 {
+			line = n
+			target = target[:i]
+		}
+	}
+	if line == 0 {
+		target, line = SplitLineSuffix(target)
 	}
 	return target, line
+}
+
+// ParseLineFragment parses GitHub/IDE-style line anchors such as "L42",
+// "L42-L50", "L42C5", or "42" into a 1-based line number, or 0 when absent.
+func ParseLineFragment(frag string) int {
+	frag = strings.TrimSpace(frag)
+	if frag == "" {
+		return 0
+	}
+	if frag[0] == 'L' || frag[0] == 'l' {
+		frag = frag[1:]
+	}
+	end := 0
+	for end < len(frag) && frag[end] >= '0' && frag[end] <= '9' {
+		end++
+	}
+	if end == 0 {
+		return 0
+	}
+	rest := frag[end:]
+	if rest != "" && rest[0] != '-' && rest[0] != 'C' && rest[0] != 'c' && rest[0] != ':' {
+		return 0
+	}
+	n, err := strconv.Atoi(frag[:end])
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
 }
