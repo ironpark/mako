@@ -96,7 +96,7 @@ func projectAgentsPanelView(m *model, at blockPlace) blockView {
 			items = append(items, icon("users").Size(14).Color(skin.Muted))
 		}
 		items = append(items,
-			widget.Expanded(widget.Text(projectName(r.Path)).Size(12.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis()),
+			widget.Expanded(ui.OverflowTooltip(widget.Text(projectName(r.Path)).Size(12.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis())),
 			ui.Tooltip(iconButton("refresh-cw", T("Refresh agents"), func() { m.loadProjectAgents(r) }), meta),
 		)
 		return widget.Row(items...).Gap(7).Align(widget.AlignCenter)
@@ -138,7 +138,7 @@ func sessionCard(m *model) ggui.Widget {
 		chevron := pick(open, "chevron-down", "chevron-right")
 		head := ui.ButtonWith(widget.Row(
 			agentGlyph(s.GetAgent(), skin.Muted).Size(14),
-			widget.Expanded(widget.Text(projectAgentName(s)).Size(13).Weight(ggui.WeightMedium).NoWrap().Ellipsis()),
+			widget.Expanded(ui.OverflowTooltip(widget.Text(projectAgentName(s)).Size(13).Weight(ggui.WeightMedium).NoWrap().Ellipsis())),
 			dot(tint),
 			widget.Text(status).Size(11.5).Color(skin.Muted).NoWrap(),
 			icon(chevron).Size(13).Color(skin.ExtraMuted),
@@ -184,12 +184,12 @@ func projectAgentsBody(m *model, root fileRoot) ggui.Widget {
 func projectAgentsBodyWithHeader(m *model, root fileRoot, withHeader bool) ggui.Widget {
 	filter := ggui.State("")
 	expanded := ggui.State(uint64(0))
-	data := ggui.Map(m.ProjectAgents, func(v projectAgentsView) *protocol.ProjectAgents {
+	data := ggui.Distinct(ggui.Map(m.ProjectAgents, func(v projectAgentsView) *protocol.ProjectAgents {
 		if v.Root != root {
 			return nil
 		}
 		return v.Data
-	}).WithEqual(protocol.Same)
+	}), protocol.Same)
 	header := ggui.Reactive(func() ggui.Widget {
 		v := m.ProjectAgents.Get()
 		meta := T("Loading agents…")
@@ -198,7 +198,7 @@ func projectAgentsBodyWithHeader(m *model, root fileRoot, withHeader bool) ggui.
 		}
 		return widget.Box(widget.Row(
 			icon("users").Size(14).Color(skin.Muted),
-			widget.Expanded(widget.Text(projectName(root.Path)).Size(12.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis()),
+			widget.Expanded(ui.OverflowTooltip(widget.Text(projectName(root.Path)).Size(12.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis())),
 			ui.Tooltip(iconButton("refresh-cw", T("Refresh agents"), func() { m.loadProjectAgents(root) }), meta),
 		).Gap(7).Align(widget.AlignCenter)).Pad(4, 6, 4, 12)
 	})
@@ -286,7 +286,7 @@ func projectAgentsBodyWithHeader(m *model, root fileRoot, withHeader bool) ggui.
 // what it says of the section, and an action at the end.
 func panelHead(title string, about, action ggui.Widget) ggui.Widget {
 	return widget.Box(widget.Row(
-		widget.Text(title).Size(11.5).Weight(ggui.WeightSemibold).NoWrap(),
+		widget.Shrinkable(ui.OverflowTooltip(widget.Text(title).Size(11.5).Weight(ggui.WeightSemibold).NoWrap().Ellipsis())),
 		widget.Expanded(about),
 		action,
 	).Gap(8).Align(widget.AlignCenter)).Height(28).Pad(0, 8, 0, 12)
@@ -482,7 +482,7 @@ func projectAgentMessage(msg *protocol.AgentMessage, byID map[string]*protocol.P
 	return ggui.Reactive(func() ggui.Widget {
 		open := expanded.Get() == msg.GetId()
 		meta := []ggui.Widget{
-			widget.Expanded(widget.Text(who).Size(10.5).Weight(ggui.WeightMedium).Color(skin.Muted).NoWrap().Ellipsis().Align(pick(mine, 1.0, 0.0))),
+			widget.Expanded(ui.OverflowTooltip(widget.Text(who).Size(10.5).Weight(ggui.WeightMedium).Color(skin.Muted).NoWrap().Ellipsis().Align(pick(mine, 1.0, 0.0)))),
 		}
 		if state != "" {
 			meta = append(meta, widget.Text(state).Size(10).Color(tint).NoWrap())

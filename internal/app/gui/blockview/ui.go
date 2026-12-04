@@ -440,7 +440,11 @@ func (v *treeView) nodeLayout(n *protocol.UiNode, inLine, bare, fullWidth bool) 
 	case "spacer":
 		return v.spacerNode(n)
 	case "text":
-		out = v.maybeDragDrop(tappableWhen(appendBadges(v.textNode(n, inLine), n.GetBadges()), n, isTap, tap), n, bare)
+		txt := v.textNode(n, inLine)
+		if tw, ok := txt.(*widget.TextWidget); ok && inLine && !bare {
+			txt = ui.OverflowTooltip(tw)
+		}
+		out = v.maybeDragDrop(tappableWhen(appendBadges(txt, n.GetBadges()), n, isTap, tap), n, bare)
 	case "icon":
 		w := tappableWhen(pluginIcon(n.GetIcon()).Size(textSize(n.GetSize())+2).Color(toneColor(cmpTone(n.GetTone(), "muted"))), n, isTap, tap)
 		if ph := n.GetPlaceholder(); ph != "" && !bare {
@@ -644,12 +648,17 @@ func relativeLuminance(c color.Color) float64 {
 func (v *treeView) pillNode(n *protocol.UiNode) ggui.Widget {
 	c := toneColor(cmpTone(n.GetTone(), "muted"))
 	iconName := n.GetIcon()
+	overflowTip := n.GetPlaceholder() == ""
 	content := func(fg color.Color) ggui.Widget {
-		lbl := widget.Text(n.GetText()).Size(11.5).Weight(ggui.WeightMedium).Color(fg).NoWrap().Ellipsis()
+		txt := widget.Text(n.GetText()).Size(11.5).Weight(ggui.WeightMedium).Color(fg).NoWrap().Ellipsis()
+		var lbl ggui.Widget = txt
+		if overflowTip {
+			lbl = ui.OverflowTooltip(txt)
+		}
 		if iconName == "" {
 			return lbl
 		}
-		return widget.Row(pluginIcon(iconName).Size(11.5).Color(fg), lbl).Gap(4).Align(widget.AlignCenter)
+		return widget.Row(pluginIcon(iconName).Size(11.5).Color(fg), widget.Shrinkable(lbl)).Gap(4).Align(widget.AlignCenter)
 	}
 	switch n.GetVariant() {
 	case "solid":
@@ -666,20 +675,27 @@ func (v *treeView) pillNode(n *protocol.UiNode) ggui.Widget {
 // outline variants and an optional leading icon.
 func (v *treeView) chipNode(n *protocol.UiNode) ggui.Widget {
 	iconName := n.GetIcon()
+	overflowTip := n.GetPlaceholder() == ""
+	wrapLabel := func(txt *widget.TextWidget) ggui.Widget {
+		if overflowTip {
+			return ui.OverflowTooltip(txt)
+		}
+		return txt
+	}
 	withIcon := func(fg color.Color, lbl ggui.Widget) ggui.Widget {
 		if iconName == "" {
 			return lbl
 		}
-		return widget.Row(pluginIcon(iconName).Size(11).Color(fg), lbl).Gap(4).Align(widget.AlignCenter)
+		return widget.Row(pluginIcon(iconName).Size(11).Color(fg), widget.Shrinkable(lbl)).Gap(4).Align(widget.AlignCenter)
 	}
 	switch n.GetVariant() {
 	case "soft":
 		c := toneColor(cmpTone(n.GetTone(), "muted"))
-		lbl := widget.Text(n.GetText()).Size(11.5).Color(c).NoWrap().Ellipsis()
+		lbl := wrapLabel(widget.Text(n.GetText()).Size(11.5).Color(c).NoWrap().Ellipsis())
 		return widget.Box(&washed{child: widget.Box(withIcon(c, lbl)).Pad(2, 8).Clip(), color: c}).MaxWidth(200)
 	case "solid":
 		fill, fg := solidToneColors(n.GetTone())
-		lbl := widget.Text(n.GetText()).Size(11.5).Weight(ggui.WeightMedium).Color(fg).NoWrap().Ellipsis()
+		lbl := wrapLabel(widget.Text(n.GetText()).Size(11.5).Weight(ggui.WeightMedium).Color(fg).NoWrap().Ellipsis())
 		return widget.Box(withIcon(fg, lbl)).Pad(2, 8).Radius(999).Fill(fill).Clip().MaxWidth(200)
 	case "outline":
 		// The tone is the icon's: the label stays the text's, and the
@@ -697,14 +713,14 @@ func (v *treeView) chipNode(n *protocol.UiNode) ggui.Widget {
 			ink = fg
 			border = &fadedColor{of: fg, alpha: 0x80}
 		}
-		lbl := widget.Text(n.GetText()).Size(12).Color(ink).NoWrap().Ellipsis()
+		lbl := wrapLabel(widget.Text(n.GetText()).Size(12).Color(ink).NoWrap().Ellipsis())
 		var face ggui.Widget = lbl
 		if iconName != "" {
-			face = widget.Row(pluginIcon(iconName).Size(13).Color(fg), lbl).Gap(4).Align(widget.AlignCenter)
+			face = widget.Row(pluginIcon(iconName).Size(13).Color(fg), widget.Shrinkable(lbl)).Gap(4).Align(widget.AlignCenter)
 		}
 		return widget.Box(face).Pad(2, 8, 2, pick(iconName != "", 5.0, 8.0)).Radius(999).Border(1, border).Clip().MaxWidth(200)
 	default:
-		lbl := widget.Text(n.GetText()).Size(11).Font(ggui.DefaultMonoFont()).Color(skin.Muted).NoWrap().Ellipsis()
+		lbl := wrapLabel(widget.Text(n.GetText()).Size(11).Font(ggui.DefaultMonoFont()).Color(skin.Muted).NoWrap().Ellipsis())
 		return widget.Box(withIcon(skin.Muted, lbl)).Pad(1, 6).Radius(5).Fill(skin.Surface2).Clip().MaxWidth(180)
 	}
 }
@@ -783,7 +799,7 @@ func appendBadges(w ggui.Widget, badges []*protocol.UiBadge) ggui.Widget {
 		return w
 	}
 	parts := make([]ggui.Widget, 0, 1+len(badges))
-	parts = append(parts, w)
+	parts = append(parts, widget.Shrinkable(w))
 	parts = append(parts, renderBadges(badges)...)
 	return widget.Row(parts...).Gap(5).Align(widget.AlignCenter)
 }
@@ -877,27 +893,6 @@ func fadeColor(c color.Color, a uint8) color.Color {
 	n := color.NRGBAModel.Convert(c).(color.NRGBA)
 	n.A = a
 	return n
-}
-
-// leftFill aligns child to the left edge while filling all bounded width so
-// stretched or expanded ghost buttons do not center their labels.
-type leftFill struct {
-	child ggui.Widget
-	size  ggui.Size
-}
-
-func (l *leftFill) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	l.size = l.child.Layout(c.Loosen(), env)
-	w := l.size.W
-	if !math.IsInf(c.MaxW, 0) && c.MaxW > w {
-		w = c.MaxW
-	}
-	return c.Constrain(ggui.Sz(w, l.size.H))
-}
-
-func (l *leftFill) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	y := r.Origin.Y + (r.Size.H-l.size.H)/2
-	dst.Paint(l.child, ggui.Rct(ggui.Pt(r.Origin.X, y), l.size))
 }
 
 // buttonNode renders a plugin button respecting variant, size, tone, weight,
@@ -994,23 +989,24 @@ func (v *treeView) buttonNode(n *protocol.UiNode, tap func(), bare, fullWidth bo
 			parts = append(parts, pluginIcon(iconName).Size(iconSz).Color(iconCol))
 		}
 		if text != "" {
-			lbl := widget.Text(text).Size(textSize(size)).Weight(textWeight(weight)).Color(txtCol).NoWrap().Ellipsis()
-			switch {
-			case leftAlign && allMono:
+			txt := widget.Text(text).Size(textSize(size)).Weight(textWeight(weight)).Color(txtCol).NoWrap().Ellipsis()
+			var lbl ggui.Widget = txt
+			if n.GetPlaceholder() == "" && !bare {
+				lbl = ui.OverflowTooltip(txt)
+			}
+			if leftAlign && allMono {
 				parts = append(parts, widget.Expanded(lbl))
-			case leftAlign:
-				parts = append(parts, widget.Flexible(lbl))
-			default:
-				parts = append(parts, lbl)
+			} else {
+				parts = append(parts, widget.Shrinkable(lbl))
 			}
 		}
 		if len(badges) > 0 {
 			parts = append(parts, renderBadges(badges)...)
 		}
-		var content ggui.Widget = widget.Row(parts...).Gap(gap).Align(widget.AlignCenter)
 		if leftAlign && !allMono {
-			content = &leftFill{child: content}
+			parts = append(parts, widget.Spacer())
 		}
+		content := widget.Row(parts...).Gap(gap).Align(widget.AlignCenter)
 		b = ui.ButtonWith(content, tap)
 		switch size {
 		case "small":
@@ -1104,7 +1100,12 @@ func (v *treeView) menuNode(n *protocol.UiNode, bare bool) ggui.Widget {
 			if n.GetWeight() != "" {
 				w = textWeight(n.GetWeight())
 			}
-			parts = append(parts, widget.Box(widget.Text(text).Size(13).Weight(w).Color(toneColor(n.GetTone())).NoWrap().Ellipsis()).MaxWidth(150))
+			txt := widget.Text(text).Size(13).Weight(w).Color(toneColor(n.GetTone())).NoWrap().Ellipsis()
+			var lbl ggui.Widget = txt
+			if n.GetPlaceholder() == "" && !bare {
+				lbl = ui.OverflowTooltip(txt)
+			}
+			parts = append(parts, widget.Box(lbl).MaxWidth(150))
 		}
 		if len(badges) > 0 {
 			parts = append(parts, renderBadges(badges)...)
@@ -1413,7 +1414,7 @@ func (v *treeView) collapsibleNode(n *protocol.UiNode, bare bool) ggui.Widget {
 		if n.GetIcon() != "" {
 			head = append(head, pluginIcon(n.GetIcon()).Size(14).Color(toneColor(cmpTone(n.GetTone(), "muted"))))
 		}
-		head = append(head, widget.Expanded(widget.Text(n.GetText()).Size(12.5).Weight(ggui.WeightMedium).Color(toneColor(n.GetTone())).NoWrap().Ellipsis()))
+		head = append(head, widget.Expanded(ui.OverflowTooltip(widget.Text(n.GetText()).Size(12.5).Weight(ggui.WeightMedium).Color(toneColor(n.GetTone())).NoWrap().Ellipsis())))
 		if len(n.GetBadges()) > 0 {
 			head = append(head, renderBadges(n.GetBadges())...)
 		}
@@ -1579,7 +1580,7 @@ func (v *treeView) treeItemNode(n *protocol.UiNode, depth int, bare bool) ggui.W
 			labelColor = skin.Fg
 		}
 		bodyItems = append(bodyItems, widget.Expanded(
-			widget.Text(n.GetText()).Size(12.5).Weight(weight).Color(labelColor).NoWrap().Ellipsis(),
+			ui.OverflowTooltip(widget.Text(n.GetText()).Size(12.5).Weight(weight).Color(labelColor).NoWrap().Ellipsis()),
 		))
 		if n.GetValue() != "" {
 			if badgeMode {
@@ -1759,18 +1760,6 @@ func (v *treeView) container(n *protocol.UiNode, bare bool) ggui.Widget {
 
 	row := kind == "row"
 	toolbar := row && n.GetVariant() == "toolbar"
-	hasGrow := false
-	if row {
-		for _, c := range n.GetChildren() {
-			if c.GetKind() == "menu" && c.GetVariant() == "context" {
-				continue
-			}
-			if c.GetGrow() > 0 {
-				hasGrow = true
-				break
-			}
-		}
-	}
 	stretchChildren := kind == "column" || kind == "card" || kind == "list" || (kind == "scroll" && n.GetDirection() != "horizontal")
 	kids := make([]ggui.Widget, 0, len(n.GetChildren()))
 	var dialogs []ggui.Widget
@@ -1808,8 +1797,8 @@ func (v *treeView) container(n *protocol.UiNode, bare bool) ggui.Widget {
 			w = widget.Expanded(w)
 		case c.GetKind() == "spacer" && c.GetGap() == 0:
 			w = widget.Expanded(w)
-		case row && !hasGrow && (c.GetKind() == "pill" || c.GetKind() == "chip"):
-			w = widget.Flexible(w)
+		case row && (c.GetKind() == "pill" || c.GetKind() == "chip"):
+			w = widget.Shrinkable(w)
 		}
 		kids = append(kids, w)
 	}
@@ -1863,7 +1852,7 @@ func (v *treeView) container(n *protocol.UiNode, bare bool) ggui.Widget {
 				hparts = append(hparts, pluginIcon(n.GetIcon()).Size(14).Color(toneColor(cmpTone(n.GetTone(), "muted"))))
 			}
 			if n.GetText() != "" {
-				hparts = append(hparts, widget.Expanded(widget.Text(n.GetText()).Size(13).Weight(ggui.WeightSemibold).Color(toneColor(n.GetTone())).NoWrap().Ellipsis()))
+				hparts = append(hparts, widget.Expanded(ui.OverflowTooltip(widget.Text(n.GetText()).Size(13).Weight(ggui.WeightSemibold).Color(toneColor(n.GetTone())).NoWrap().Ellipsis())))
 			} else {
 				hparts = append(hparts, widget.Spacer())
 			}
@@ -2025,13 +2014,13 @@ func (v *treeView) tableNode(n *protocol.UiNode, bare bool) ggui.Widget {
 				hdrColor = skin.Fg
 			}
 			hdrTxt := widget.Text(label).Size(11.5).Weight(ggui.WeightSemibold).Color(hdrColor).NoWrap().Ellipsis()
-			var hdr ggui.Widget = hdrTxt
+			var hdr ggui.Widget = ui.OverflowTooltip(hdrTxt)
 			if activeSort {
 				chev := "chevron-up"
 				if sortDir == "desc" {
 					chev = "chevron-down"
 				}
-				hdr = widget.Row(hdrTxt, icon(chev).Size(12).Color(skin.AccentBright)).Gap(3).Align(widget.AlignCenter)
+				hdr = widget.Row(widget.Shrinkable(hdr), icon(chev).Size(12).Color(skin.AccentBright)).Gap(3).Align(widget.AlignCenter)
 			}
 			if sortable && label != "" {
 				colName := label

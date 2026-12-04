@@ -366,15 +366,19 @@ func sidebarFooter(m *model) ggui.Widget {
 			name = T("Daemon unreachable")
 		}
 		mark := icon(osIcon(c.Self.GetOs())).Size(13)
-		row := widget.Row(linkDot(c.OK), mark, muted(widget.Text(name).Size(13).NoWrap().Ellipsis())).Gap(8)
+		parts := []ggui.Widget{
+			linkDot(c.OK),
+			mark,
+			widget.Shrinkable(ui.OverflowTooltip(muted(widget.Text(name).Size(13).NoWrap().Ellipsis()))),
+		}
 		if c.OK && outdated(c.Self) {
 			// A daemon from an older build leaves agents' state and
 			// approvals out; say so rather than show them blank.
 			warn := ui.Tooltip(icon("info").Size(14).Color(skin.DotWaiting),
 				T("This daemon is from an older mako. Restart it with this build to see agents' state and approve in the window."))
-			row = widget.Row(linkDot(c.OK), mark, widget.Expanded(muted(widget.Text(name).Size(13).NoWrap().Ellipsis())), warn).Gap(8)
+			parts = append(parts, warn)
 		}
-		return row
+		return widget.Row(parts...).Gap(8)
 	})
 	return widget.Box(widget.Row(
 		widget.Expanded(host),
@@ -408,8 +412,8 @@ func workspaceHeader(m *model) ggui.Widget {
 		host, path := nodeName(m.Nodes.Get(), s.GetNodeId()), prettyPath(s.GetProject())
 		id := s.GetId()
 		row := []ggui.Widget{
-			widget.Text(projectName(s.GetProject())).Size(13.5).Weight(ggui.WeightMedium).NoWrap(),
-			whereCrumb(host, path),
+			widget.Shrinkable(ui.OverflowTooltip(widget.Text(projectName(s.GetProject())).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis())),
+			widget.Shrinkable(whereCrumb(host, path)),
 		}
 		if chip := worktreeSetupChip(s); chip != nil {
 			row = append(row, chip)
@@ -463,7 +467,7 @@ func whereCrumb(host, path string) ggui.Widget {
 	}
 	chip := widget.Box(muted(widget.Text(strings.TrimSuffix(host, ".local")).Size(11.5).NoWrap())).
 		Pad(2, 7).Radius(5).Fill(skin.Surface2)
-	return ui.Tooltip(widget.Row(chip, muted(widget.Text(short).Size(13).NoWrap().Ellipsis())).Gap(6).Align(widget.AlignCenter),
+	return ui.Tooltip(widget.Row(chip, widget.Shrinkable(muted(widget.Text(short).Size(13).NoWrap().Ellipsis()))).Gap(6).Align(widget.AlignCenter),
 		fmt.Sprintf("%s:%s", host, path))
 }
 
@@ -583,7 +587,7 @@ func emptyState(m *model) ggui.Widget {
 // the terminal itself takes the keys, as ovis does.
 func composer(m *model, id string, state *chatState) ggui.Widget {
 	draft := state.draft
-	disabled := ggui.Derived(func() bool { return !slices.Contains(m.Attached.Get(), id) })
+	disabled := ggui.Map(m.Attached, func(attached []string) bool { return !slices.Contains(attached, id) })
 	// Files dropped, attached or an image pasted go with the message, shown
 	// over its text, and are sent by their paths after it.
 	insert := func(paths []string) { m.attachTo(id, paths) }
@@ -838,8 +842,8 @@ func nodeList(m *model, nodes []*protocol.Node) ggui.Widget {
 		rows = append(rows, widget.Box(widget.Row(
 			icon(kind).Size(16),
 			widget.Expanded(widget.Column(
-				widget.Row(widget.Text(n.GetName()).Size(13).Weight(ggui.WeightMedium), nodeDot(n), outdatedBadge(n), trustBadge(n, nodes)).Gap(8),
-				widget.Text(joinNonEmpty(n.GetAddr(), n.Platform(), n.GetSource())).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis(),
+				widget.Row(widget.Shrinkable(ui.OverflowTooltip(widget.Text(n.GetName()).Size(13).Weight(ggui.WeightMedium).NoWrap().Ellipsis())), nodeDot(n), outdatedBadge(n), trustBadge(n, nodes)).Gap(8),
+				ui.OverflowTooltip(widget.Text(joinNonEmpty(n.GetAddr(), n.Platform(), n.GetSource())).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis()),
 				nodeLinkLine(m, n),
 			).Gap(3).Stretch()),
 			ask,

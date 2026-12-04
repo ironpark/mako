@@ -24,6 +24,15 @@ import (
 // chartAnimation is short: a block is drawn again on every update.
 const chartAnimation = 250 * time.Millisecond
 
+// seriesToneColor returns the theme color token for series index: its explicit
+// tone when set, otherwise the theme's chart palette color in order.
+func seriesToneColor(index int, tone string) color.Color {
+	if tone != "" {
+		return toneColor(tone)
+	}
+	return uitheme.ChartColor(index).Or(uitheme.Primary)
+}
+
 func (v *treeView) chartNode(n *protocol.UiNode) ggui.Widget {
 	id := n.GetId()
 	name := cmpTone(n.GetText(), T("Chart"))
@@ -69,9 +78,10 @@ func (v *treeView) chartNode(n *protocol.UiNode) ggui.Widget {
 	config := make(chart.Config, len(n.GetSeries()))
 	points := 0
 	for j, s := range n.GetSeries() {
-		config[j] = chart.Series{Key: strconv.Itoa(j), Label: s.GetName()}
-		if s.GetTone() != "" {
-			config[j].Color = toneColor(s.GetTone())
+		config[j] = chart.Series{
+			Key:   strconv.Itoa(j),
+			Label: s.GetName(),
+			Color: seriesToneColor(j, s.GetTone()),
 		}
 		points = max(points, len(s.GetValues()))
 	}
@@ -406,10 +416,7 @@ func (h *pluginHeatmapCanvas) Paint(dst *ggui.Canvas, r ggui.Rect) {
 					fitted := dst.FitText(s.GetName(), h.font, 10.5, max(rowLabelW-6, 12))
 					dst.DrawText(fitted, h.font, 10.5, ggui.Pt(r.Origin.X+pad, ry+(cellH-12)/2), h.colMuted)
 				}
-				rowTone := h.colAccent
-				if s.GetTone() != "" {
-					rowTone = resolveOr(toneColor(s.GetTone()), h.env, h.colAccent)
-				}
+				rowTone := resolveOr(seriesToneColor(rowIdx, s.GetTone()), h.env, h.colAccent)
 				vals := s.GetValues()
 				for colIdx := range cols {
 					cx := gridX + float64(colIdx)*(cellW+cellGap)

@@ -166,7 +166,7 @@ func setupWorkspace(m *model) {
 	})
 	ggui.Watch(m.Spaces, func(spaceList) { m.workspaceChanged() })
 	// The daemons hear of the projects as they change, not at the next poll.
-	projects := ggui.Map(m.Spaces, func(l spaceList) []project { return l.Projects }).WithEqual(slicesEqual)
+	projects := ggui.Distinct(ggui.Map(m.Spaces, func(l spaceList) []project { return l.Projects }), slicesEqual)
 	ggui.Watch(projects, func([]project) { m.pushProjects(ggui.Peek(m.Nodes)) })
 	ggui.Watch(m.Layout, func(*layoutNode) { m.workspaceChanged() })
 	followWindowLayout(m)

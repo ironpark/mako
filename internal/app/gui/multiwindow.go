@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"image/color"
 	"maps"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -150,7 +149,7 @@ func (m *model) closeAllSecondaryWindows() {
 
 func (m *model) bumpWorkspaceRev() {
 	if m.wsRev != nil {
-		m.wsRev.Update(func(v uint64) uint64 { return v + 1 })
+		ggui.Add(m.wsRev, 1)
 	}
 }
 
@@ -533,12 +532,7 @@ func (m *model) popoutPaneIn(sw *spaceWindowState, ref paneRef) {
 		m.paneOwners = map[paneRef]*spaceWindowState{}
 	}
 	m.paneOwners[ref] = sw
-	next := maps.Clone(ggui.Peek(m.DetachedPanes))
-	if next == nil {
-		next = map[paneRef]bool{}
-	}
-	next[ref] = true
-	m.DetachedPanes.Set(next)
+	ggui.SetKeys(m.DetachedPanes, true, ref)
 	m.attachVisible()
 	if m.window == nil {
 		return // headless probe/test has no OS window manager
@@ -590,13 +584,10 @@ func (m *model) popoutPaneIn(sw *spaceWindowState, ref paneRef) {
 // touching persisted layout data.
 func (m *model) returnPane(ref paneRef) {
 	delete(m.paneOwners, ref)
-	cur := ggui.Peek(m.DetachedPanes)
-	if !cur[ref] {
+	if !ggui.Peek(m.DetachedPanes)[ref] {
 		return
 	}
-	next := maps.Clone(cur)
-	delete(next, ref)
-	m.DetachedPanes.Set(next)
+	ggui.SetKeys(m.DetachedPanes, false, ref)
 	m.attachVisible()
 }
 
@@ -740,7 +731,7 @@ func detachedPanesPlaceholder(m *model, key string) ggui.Widget {
 				actions = append(actions, ui.Button(T("Return here"), func() { m.dockPane(r) }).Outline())
 				cards = append(cards, widget.Box(widget.Row(
 					widget.Expanded(widget.Column(
-						widget.Text(name).Size(13).Weight(ggui.WeightMedium).NoWrap().Ellipsis(),
+						ui.OverflowTooltip(widget.Text(name).Size(13).Weight(ggui.WeightMedium).NoWrap().Ellipsis()),
 						muted(widget.Text(meta).Size(11.5).NoWrap()),
 					).Gap(2).Stretch()),
 					widget.Row(actions...).Gap(6),
@@ -831,12 +822,7 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 		toaster:      ui.NewToaster(),
 	}
 	m.spaceWindows[spaceID] = sw
-	next := maps.Clone(ggui.Peek(m.SpaceWindows))
-	if next == nil {
-		next = map[string]bool{}
-	}
-	next[spaceID] = true
-	m.SpaceWindows.Set(next)
+	ggui.SetKeys(m.SpaceWindows, true, spaceID)
 	m.attachVisible()
 	if m.window == nil {
 		return sw // headless probe/test
@@ -850,12 +836,7 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 		delete(m.spaceWindows, spaceID)
 		m.unregisterSecondaryWindow(sw.win)
 		sw.win = nil
-		cur := ggui.Peek(m.SpaceWindows)
-		if cur[spaceID] {
-			n := maps.Clone(cur)
-			delete(n, spaceID)
-			m.SpaceWindows.Set(n)
-		}
+		ggui.SetKeys(m.SpaceWindows, false, spaceID)
 		m.closeSpaceWindowDialogs(spaceID)
 		sw.toaster.Close()
 		m.dockOwnedPanes(sw)
@@ -938,12 +919,7 @@ func (m *model) closeSpaceWindow(spaceID string) {
 		return
 	}
 	delete(m.spaceWindows, spaceID)
-	cur := ggui.Peek(m.SpaceWindows)
-	if cur[spaceID] {
-		n := maps.Clone(cur)
-		delete(n, spaceID)
-		m.SpaceWindows.Set(n)
-	}
+	ggui.SetKeys(m.SpaceWindows, false, spaceID)
 	m.closeSpaceWindowDialogs(spaceID)
 	sw.toaster.Close()
 	m.dockOwnedPanes(sw)
@@ -1270,7 +1246,7 @@ func spaceWindowSidebar(m *model, sw *spaceWindowState) ggui.Widget {
 			if sp.color() != nil {
 				parts = append(parts, widget.Box(spaceMark(sp)).Pad(0, 2, 0, 0))
 			}
-			parts = append(parts, widget.Text(set.spaceName(idx)).Size(14).Weight(ggui.WeightSemibold).NoWrap().Ellipsis())
+			parts = append(parts, widget.Shrinkable(ui.OverflowTooltip(widget.Text(set.spaceName(idx)).Size(14).Weight(ggui.WeightSemibold).NoWrap().Ellipsis())))
 			return widget.Box(widget.Row(
 				icon("messages-square").Size(17),
 				widget.Expanded(widget.Row(parts...).Gap(6).Align(widget.AlignCenter)),
@@ -1389,9 +1365,9 @@ func spaceWindowProjectTree(m *model, st sidebarState, sw *spaceWindowState) ggu
 				look := lookOf(looks, grp.Key)
 				title := []ggui.Widget{
 					look.glyph(14),
-					widget.Expanded(widget.Align(widget.Text(name).Size(13.5).
+					widget.Expanded(widget.Align(ui.OverflowTooltip(widget.Text(name).Size(13.5).
 						Weight(pick(scope.Section == grp.Key, ggui.WeightSemibold, ggui.WeightMedium)).
-						Color(pick[color.Color](scope.Section == grp.Key, skin.Fg, skin.Muted)).NoWrap().Ellipsis()).Left()),
+						Color(pick[color.Color](scope.Section == grp.Key, skin.Fg, skin.Muted)).NoWrap().Ellipsis())).Left()),
 				}
 				if working(grp.Sessions) {
 					title = append(title, workingDot())
@@ -1422,7 +1398,7 @@ func spaceWindowProjectTree(m *model, st sidebarState, sw *spaceWindowState) ggu
 						rLabel := root.label()
 						rBtn := ui.ButtonWith(widget.Row(
 							hashMark(13),
-							widget.Expanded(widget.Align(widget.Text(rLabel).Size(13).Color(pick[color.Color](rSel, skin.Fg, skin.Muted)).NoWrap().Ellipsis()).Left()),
+							widget.Expanded(widget.Align(ui.OverflowTooltip(widget.Text(rLabel).Size(13).Color(pick[color.Color](rSel, skin.Fg, skin.Muted)).NoWrap().Ellipsis())).Left()),
 						).Gap(6).Align(widget.AlignCenter), func() {
 							m.spaceWindowPickScope(sw, rKey)
 						}).Ghost().Pad(5, 8, 5, 6).Radius(7).Name("#" + rLabel)
@@ -1499,7 +1475,7 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 					titleText.Weight(ggui.WeightMedium)
 				}
 				line := []ggui.Widget{
-					widget.Expanded(titleText),
+					widget.Expanded(ui.OverflowTooltip(titleText)),
 					widget.Box(widget.Center(&activityDot{state: m.dotFor(sid)})).Size(18, 18),
 				}
 				sub := where[sid]
@@ -1508,7 +1484,7 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 				}
 				col := []ggui.Widget{widget.Row(line...).Gap(8).Align(widget.AlignCenter)}
 				if !v.Compact && sub != "" {
-					col = append(col, widget.Text(sub).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis())
+					col = append(col, ui.OverflowTooltip(widget.Text(sub).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis()))
 				}
 				rowContent := widget.Row(
 					sessionProfileAvatar(m, sess, v.Compact),
@@ -1541,25 +1517,25 @@ func spaceWindowHeader(m *model, sw *spaceWindowState) ggui.Widget {
 		id := m.spaceWindowActiveTab(sw)
 		if isDocTab(id) {
 			if d, ok := m.Docs.Get()[id]; ok {
-				return widget.Text(d.Name()).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis()
+				return ui.OverflowTooltip(widget.Text(d.Name()).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis())
 			}
 		}
 		if isDiffTab(id) {
 			if d, ok := m.Diffs.Get()[id]; ok {
-				return widget.Text(d.Name()).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis()
+				return ui.OverflowTooltip(widget.Text(d.Name()).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis())
 			}
 		}
 		if isPluginTab(id) {
 			if pt, ok := m.PluginTabs.Get()[id]; ok {
-				return widget.Text(pt.Name()).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis()
+				return ui.OverflowTooltip(widget.Text(pt.Name()).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis())
 			}
 		}
 		if s, ok := sessionIn(m.Sessions.Get(), id); ok {
 			host, path := nodeName(m.Nodes.Get(), s.GetNodeId()), prettyPath(s.GetProject())
 			sid := s.GetId()
 			row := []ggui.Widget{
-				widget.Text(projectName(s.GetProject())).Size(13.5).Weight(ggui.WeightMedium).NoWrap(),
-				whereCrumb(host, path),
+				widget.Shrinkable(ui.OverflowTooltip(widget.Text(projectName(s.GetProject())).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis())),
+				widget.Shrinkable(whereCrumb(host, path)),
 			}
 			if chip := worktreeSetupChip(s); chip != nil {
 				row = append(row, chip)
@@ -1591,12 +1567,14 @@ func spaceWindowHeader(m *model, sw *spaceWindowState) ggui.Widget {
 // Keyed layout & pane views (used by Space windows and Detached pane windows) -
 
 func paneGroupForKey(m *model, key string, id int) ggui.Readable[tabGroup] {
-	return ggui.Derived(func() tabGroup {
+	return ggui.Distinct(ggui.Derived(func() tabGroup {
 		if g := m.layoutForKey(key).group(id); g != nil {
 			return *g
 		}
 		return tabGroup{ID: id}
-	}).WithEqual(func(a, b tabGroup) bool { return reflect.DeepEqual(a, b) })
+	}), func(a, b tabGroup) bool {
+		return a.ID == b.ID && a.Active == b.Active && slices.Equal(a.Tabs, b.Tabs)
+	})
 }
 
 func keyedLayoutViewIn(m *model, keyFn func() string, focusGroup *ggui.StateValue[int], sw *spaceWindowState) ggui.Widget {
@@ -1793,7 +1771,7 @@ func keyedPaneTabBar(m *model, key string, id int, group ggui.Readable[tabGroup]
 			).Justify(widget.JustifyCenter)).Height(tabBarHeight).Pad(0, 4, 0, 0)
 		}
 
-		tabsAndPlus := ggui.Widget(widget.Row(widget.Flexible(bar), plus).Stretch())
+		tabsAndPlus := ggui.Widget(widget.Row(widget.Shrinkable(bar), plus).Stretch())
 		if !detached {
 			end := len(g.Tabs)
 			tabsAndPlus = keyedTabDrop(m, key, tabsAndPlus, id, func(widget.Dropped[tabDrag]) int { return end })
@@ -1859,9 +1837,9 @@ func keyedAgentLane(m *model, key string, id int, group ggui.Readable[tabGroup],
 }
 
 func keyedPaneBodyIn(m *model, key string, id int, group ggui.Readable[tabGroup], focusGroup *ggui.StateValue[int], sw *spaceWindowState) ggui.Widget {
-	current := ggui.Derived(func() pane {
-		tab := group.Get().Active
-		return pane{ID: tab, Ready: !isSessionTab(tab) || slices.Contains(m.Attached.Get(), tab)}
+	current := ggui.Combine(group, m.Attached, func(g tabGroup, attached []string) pane {
+		tab := g.Active
+		return pane{ID: tab, Ready: !isSessionTab(tab) || slices.Contains(attached, tab)}
 	})
 	content := ggui.Keyed(current, func(p pane) ggui.Widget {
 		switch {

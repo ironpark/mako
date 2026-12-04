@@ -200,23 +200,13 @@ func (m *model) tabKeys(tabs []string) func(string) string {
 
 // paneProjects follows the sections of the tabs of a pane.
 func paneProjects(m *model, group ggui.Readable[tabGroup]) ggui.Readable[map[string]tabProject] {
-	kept := ggui.Map(m.Prefs, func(p prefs) []keptProject { return p.Projects }).WithEqual(slices.Equal)
-	return ggui.Derived(func() map[string]tabProject {
+	kept := ggui.Distinct(ggui.Map(m.Prefs, func(p prefs) []keptProject { return p.Projects }), slices.Equal)
+	return ggui.Distinct(ggui.Derived(func() map[string]tabProject {
 		l := m.Spaces.Get()
 		nodes := m.Nodes.Get()
 		groups := groupProjects(m.Sessions.Get(), nodes, kept.Get(), l.Projects, l.Names)
 		return tabProjects(group.Get().Tabs, groups, nodes, l.Looks, m.Docs.Get(), m.Diffs.Get(), m.PluginTabs.Get())
-	}).WithEqual(func(a, b map[string]tabProject) bool {
-		if len(a) != len(b) {
-			return false
-		}
-		for k, v := range a {
-			if w, ok := b[k]; !ok || w != v {
-				return false
-			}
-		}
-		return true
-	})
+	}), maps.Equal)
 }
 
 // manyProjects reports whether tabs are of more than one project.
@@ -262,13 +252,13 @@ func projectChip(p tabProject, folded int) ggui.Widget {
 	}
 	parts := []ggui.Widget{
 		glyph,
-		widget.Box(widget.Text(name).Size(13).Weight(ggui.WeightSemibold).Color(fg).NoWrap().Ellipsis()).MaxWidth(projectChipMax),
+		widget.Box(ui.OverflowTooltip(widget.Text(name).Size(13).Weight(ggui.WeightSemibold).Color(fg).NoWrap().Ellipsis())).MaxWidth(projectChipMax),
 	}
 	if folded > 0 {
 		parts = append(parts, widget.Text(strconv.Itoa(folded)).Size(12).Weight(ggui.WeightMedium).Color(fg).NoWrap())
 	}
 	// As tall as the chip the group draws it on.
-	return ui.Tooltip(widget.Row(parts...).Gap(5).Align(widget.AlignCenter), name)
+	return widget.Row(parts...).Gap(5).Align(widget.AlignCenter)
 }
 
 // projectChipWidth estimates how wide a project's label is drawn, with the
@@ -284,26 +274,11 @@ func foldKey(pane int, project string) string { return strconv.Itoa(pane) + "\x0
 // toggleFold folds the run of tabs of key away under its label, but for
 // the tab its pane shows, or unfolds it.
 func (m *model) toggleFold(key string) {
-	m.FoldedTabs.Update(func(f map[string]bool) map[string]bool {
-		f = maps.Clone(f)
-		if f[key] {
-			delete(f, key)
-		} else {
-			f[key] = true
-		}
-		return f
-	})
+	ggui.ToggleKey(m.FoldedTabs, key)
 }
 
 func (m *model) clearFold(key string) {
-	if !ggui.Peek(m.FoldedTabs)[key] {
-		return
-	}
-	m.FoldedTabs.Update(func(f map[string]bool) map[string]bool {
-		f = maps.Clone(f)
-		delete(f, key)
-		return f
-	})
+	ggui.SetKeys(m.FoldedTabs, false, key)
 }
 
 // hiddenTabsOf is how many of pane's tabs are out of sight.

@@ -34,7 +34,7 @@ const composerRadius = 20
 func composerBar(m *model, id string, state *chatState, input *widget.TextInputWidget, disabled ggui.Readable[bool]) ggui.Widget {
 	attach := ui.Tooltip(ui.ButtonWith(icon("plus").Size(17).Color(skin.Muted), func() { m.attachFiles(id) }).
 		Ghost().Pad(5).Radius(8).Name(T("Attach files")).BindDisabled(disabled), T("Attach files"))
-	usage := ggui.Map(state.result, func(v chatResult) *protocol.Usage { return v.Chat.GetUsage() }).WithEqual(protocol.Same)
+	usage := ggui.Distinct(ggui.Map(state.result, func(v chatResult) *protocol.Usage { return v.Chat.GetUsage() }), protocol.Same)
 	// What the agent says it runs with, what it may be set to, and whether
 	// fast mode is enabled. Only these of its usage, whose counts move with
 	// every reply.
@@ -45,9 +45,8 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 		controls                            *protocol.AgentControls
 		catalog                             []*protocol.AgentModel
 	}
-	now := ggui.Derived(func() running {
-		s, _ := sessionIn(m.Sessions.Get(), id)
-		u := usage.Get()
+	now := ggui.Distinct(ggui.Combine4(m.Sessions, usage, m.AgentCatalogs, m.Conn, func(sessions []*protocol.SessionInfo, u *protocol.Usage, catalogs map[string][]*protocol.AgentModel, conn connState) running {
+		s, _ := sessionIn(sessions, id)
 		agentName := s.GetAgent()
 		fastMode := s.GetFastMode()
 		if !s.GetControls().GetFastMode() && u != nil && u.FastMode != nil {
@@ -55,9 +54,9 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 		}
 		var catalog []*protocol.AgentModel
 		if agentName != "" {
-			catalog = m.AgentCatalogs.Get()[agentName]
+			catalog = catalogs[agentName]
 		}
-		linked := m.Conn.Get().OK || (m.link != nil && m.link.isLinked())
+		linked := conn.OK || (m.link != nil && m.link.isLinked())
 		return running{
 			agent:    agentName,
 			profile:  s.GetProfile(),
@@ -69,7 +68,7 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 			controls: s.GetControls(),
 			catalog:  catalog,
 		}
-	}).WithEqual(func(a, b running) bool {
+	}), func(a, b running) bool {
 		return a.agent == b.agent && a.profile == b.profile && a.mode == b.mode && a.model == b.model &&
 			a.effort == b.effort && a.fastMode == b.fastMode && a.linked == b.linked &&
 			proto.Equal(a.controls, b.controls) &&
@@ -354,7 +353,7 @@ func effortMenu(m *model, id, current string, efforts []string) ggui.Widget {
 	}
 
 	header := widget.Row(
-		widget.Text(T("Reasoning effort")).Size(12.5).Weight(ggui.WeightMedium).Color(skin.Muted).NoWrap(),
+		widget.Shrinkable(ui.OverflowTooltip(widget.Text(T("Reasoning effort")).Size(12.5).Weight(ggui.WeightMedium).Color(skin.Muted).NoWrap().Ellipsis())),
 		widget.Spacer(),
 		ggui.View(activeIdx, func(idx int) ggui.Widget {
 			return widget.Text(effortLabel(efforts[idx])).Size(12.5).Weight(ggui.WeightSemibold).Color(skin.AccentBright).NoWrap()
@@ -404,7 +403,7 @@ func effortMenu(m *model, id, current string, efforts []string) ggui.Widget {
 		header,
 		widget.Column(slider, ticks).Gap(4).Stretch(),
 		widget.Box().Height(1).Fill(skin.Surface3),
-		widget.Text(T("The agent keeps these as your default")).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis(),
+		ui.OverflowTooltip(widget.Text(T("The agent keeps these as your default")).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis()),
 	).Gap(10).Stretch()
 
 	tip := T("Effort")

@@ -1,13 +1,17 @@
 package blockview
 
 import (
+	"image/color"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
+	uitheme "github.com/ironpark/ggui/ui/theme"
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
+	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -176,5 +180,169 @@ func TestPluginChartSizingAndBoundarySafety(t *testing.T) {
 		if fired != 0 {
 			t.Fatalf("expected 0 events for %s, got %d", node.GetId(), fired)
 		}
+	}
+}
+
+func TestSeriesToneColorUsesThemeChartPalette(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		th   *uitheme.Theme
+	}{
+		{"dark", skin.Theme(skin.Dark)},
+		{"light", skin.Theme(skin.Light)},
+	} {
+		env := tc.th.Apply(ggui.Env{})
+		var resolved [5]color.NRGBA
+		for i := range 5 {
+			got := ggui.ResolveColor(seriesToneColor(i, ""), env)
+			want := ggui.ResolveColor(uitheme.ChartColor(i), env)
+			if got == nil || want == nil {
+				t.Fatalf("%s chart color %d resolved nil: got=%v want=%v", tc.name, i, got, want)
+			}
+			g := color.NRGBAModel.Convert(got).(color.NRGBA)
+			w := color.NRGBAModel.Convert(want).(color.NRGBA)
+			if g != w {
+				t.Fatalf("%s series %d color = %+v, want theme ChartColor(%d) %+v", tc.name, i, g, i, w)
+			}
+			resolved[i] = g
+		}
+		// Wraps cleanly for indices >= 5 and negative indices.
+		wrap := color.NRGBAModel.Convert(ggui.ResolveColor(seriesToneColor(7, ""), env)).(color.NRGBA)
+		if wrap != resolved[2] {
+			t.Fatalf("%s series 7 wrapped to %+v, want %+v", tc.name, wrap, resolved[2])
+		}
+		// Explicit tone overrides the chart palette.
+		danger := color.NRGBAModel.Convert(ggui.ResolveColor(seriesToneColor(0, "danger"), env)).(color.NRGBA)
+		wantDanger := color.NRGBAModel.Convert(ggui.ResolveColor(toneColor("danger"), env)).(color.NRGBA)
+		if danger != wantDanger {
+			t.Fatalf("%s explicit danger tone = %+v, want %+v", tc.name, danger, wantDanger)
+		}
+	}
+
+	// Untoned multi-series heatmap renders distinct per-row palette colors
+	// derived from theme.ChartColor rather than one shared accent color.
+	img := ggfx.NewImage(360, 180)
+	node := &protocol.UiNode{
+		Id:     "/hm-palette",
+		Kind:   "chart",
+		Chart:  "heatmap",
+		Labels: []string{"A", "B"},
+		Series: []*protocol.UiSeries{
+			{Name: "S0", Values: []float64{10, 10}},
+			{Name: "S1", Values: []float64{10, 10}},
+		},
+	}
+	p := NewUiTreeProbe(node, nil, ggui.Sz(360, 180))
+	defer p.Close()
+	p.Draw(img)
+	sem := p.Semantics()
+	c0, ok0 := sem.Find(ggui.RoleCell, "S0 A: 10")
+	c1, ok1 := sem.Find(ggui.RoleCell, "S1 A: 10")
+	if !ok0 || !ok1 {
+		t.Fatalf("missing heatmap cells in semantics:\n%s", sem.String())
+	}
+	px := func(r ggui.Rect) color.NRGBA {
+		// Sample away from centered cell label text so we read the cell fill.
+		x := int(r.Origin.X + 6)
+		y := int(r.Origin.Y + 6)
+		return color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
+	}
+	p0, p1 := px(c0.Rect), px(c1.Rect)
+	if p0 == p1 {
+		t.Fatalf("expected untoned heatmap rows 0 and 1 to use distinct theme chart colors, both rendered %+v", p0)
+	}
+}
+
+func TestBlockviewShrinkableAndOverflowTooltip(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	i18n.Set("en")
+
+	const longPill = "very-long-status-pill-label-that-definitely-overflows-narrow-row"
+	const shortPill = "ok"
+
+	tree := &protocol.UiNode{
+		Kind: "column",
+		Gap:  8,
+		Children: []*protocol.UiNode{
+			{
+				Id:   "/row",
+				Kind: "row",
+				Gap:  6,
+				Children: []*protocol.UiNode{
+					{Id: "/p-long", Kind: "pill", Text: longPill},
+					{Id: "/p-short", Kind: "pill", Text: shortPill},
+					{Id: "/sp", Kind: "spacer"},
+					{Id: "/act", Kind: "button", Text: "Run", Tap: true},
+				},
+			},
+			{
+				Id:      "/ghost-btn",
+				Kind:    "button",
+				Variant: "ghost",
+				Text:    "Deploy service",
+				Tap:     true,
+				Badges:  []*protocol.UiBadge{{Text: "v2", Variant: "soft"}},
+			},
+		},
+	}
+
+	p := NewUiTreeProbe(tree, nil, ggui.Sz(280, 220))
+	defer p.Close()
+	p.Settle(time.Second)
+
+	// Run button stays completely inside the 280px viewport while pills shrink.
+	runBtn, ok := p.Semantics().Find(ggui.RoleButton, "Run")
+	if !ok {
+		t.Fatalf("Run button missing:\n%s", p.Semantics().String())
+	}
+	if runBtn.Rect.Origin.X+runBtn.Rect.Size.W > 280.5 {
+		t.Fatalf("Run button pushed out of 280px row: rect=%v", runBtn.Rect)
+	}
+
+	// Stretched ghost button with non-mono badge stays left-aligned (without leftFill).
+	ghostBtn, ok := p.Semantics().Find(ggui.RoleButton, "Deploy service")
+	if !ok {
+		t.Fatalf("Deploy service ghost button missing:\n%s", p.Semantics().String())
+	}
+	deployTxt, ok := p.Semantics().Find(ggui.RoleText, "Deploy service")
+	if !ok {
+		t.Fatalf("Deploy service text missing:\n%s", p.Semantics().String())
+	}
+	if deployTxt.Rect.Origin.X-ghostBtn.Rect.Origin.X > 24 {
+		t.Fatalf("expected left-aligned ghost button label, got labelX=%.1f btnX=%.1f", deployTxt.Rect.Origin.X, ghostBtn.Rect.Origin.X)
+	}
+
+	countText := func(label string) int {
+		n := 0
+		for _, node := range p.Semantics().Nodes(ggui.RoleText) {
+			if node.Name == label {
+				n++
+			}
+		}
+		return n
+	}
+
+	// Hovering the short (untruncated) pill must NOT open an overflow tooltip.
+	shortNode, ok := p.Semantics().Find(ggui.RoleText, shortPill)
+	if !ok {
+		t.Fatalf("short pill text missing:\n%s", p.Semantics().String())
+	}
+	p.Move(shortNode.Rect.Center())
+	p.Advance(time.Second)
+	p.Frame()
+	if got := countText(shortPill); got != 1 {
+		t.Fatalf("untruncated pill opened unexpected tooltip (text count=%d)", got)
+	}
+
+	// Hovering the truncated long pill opens the overflow tooltip with full text.
+	longNode, ok := p.Semantics().Find(ggui.RoleText, longPill)
+	if !ok {
+		t.Fatalf("long pill text missing:\n%s", p.Semantics().String())
+	}
+	p.Move(longNode.Rect.Center())
+	p.Advance(time.Second)
+	p.Frame()
+	if got := countText(longPill); got < 2 {
+		t.Fatalf("truncated pill did not open overflow tooltip (text count=%d):\n%s", got, p.Semantics().String())
 	}
 }
