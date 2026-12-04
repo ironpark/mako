@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -70,21 +71,24 @@ func newMakoGitTestRuntime(t *testing.T) *qngg.Runtime {
 	return rt
 }
 
-func loadMakoGitModule(t *testing.T, ctx context.Context, rt *qngg.Runtime, rel string) {
+func evalMakoGit(t *testing.T, name, script string) string {
 	t.Helper()
-	actualName, code, err := resolveMakoGitModule(rel)
+	rt := newMakoGitTestRuntime(t)
+	ctx := t.Context()
+	val, err := rt.Eval(ctx, name, script, qngg.AsModule())
 	if err != nil {
-		t.Fatalf("read %s: %v", rel, err)
+		t.Fatalf("%s: %v", name, err)
 	}
-	if typescript.IsTypeScript(actualName) && !typescript.IsTypeScript(rel) {
-		code, err = typescript.Transform(actualName, code)
+	defer val.Free()
+	if val.IsPromise() {
+		done, err := val.Await(ctx)
 		if err != nil {
-			t.Fatalf("typescript.Transform(%s): %v", actualName, err)
+			t.Fatalf("%s: %v", name, err)
 		}
+		defer done.Free()
+		return done.String()
 	}
-	if err := rt.LoadModule(ctx, rel, code); err != nil {
-		t.Fatalf("LoadModule(%s -> %s): %v", rel, actualName, err)
-	}
+	return val.String()
 }
 
 func TestBuiltinFSContainsMakoGit(t *testing.T) {
@@ -124,7 +128,7 @@ func TestBuiltinFSContainsMakoGit(t *testing.T) {
 		}
 	}
 	manifest, _ := fs.ReadFile(builtin.FS, "mako-git/plugin.toml")
-	for _, want := range []string{`id = "mako-git"`, `entry = "main.ts"`, `publisher = "mako"`, `scope = "folder"`, `chrome = "toolbar"`, `hidden = true`, `[contributes.settings.autofix_default]`} {
+	for _, want := range []string{`id = "mako-git"`, `api = 2`, `entry = "main.ts"`, `publisher = "mako"`, `scope = "folder"`, `chrome = "toolbar"`, `hidden = true`, `[contributes.settings.autofix_default]`} {
 		if !strings.Contains(string(manifest), want) {
 			t.Fatalf("plugin.toml missing %s:\n%s", want, manifest)
 		}
@@ -818,6 +822,21 @@ func (g *fakeGitScenarioHost) fireWatch() {
 	}
 }
 
+type branchDiffGit struct{ *fakeGitScenarioHost }
+
+var _ plugin.GitScopedHost = branchDiffGit{}
+
+func (g branchDiffGit) LogWithBase(ctx context.Context, target plugin.GitTarget, max int, known, _ string) (*protocol.GitHistory, error) {
+	return g.Log(ctx, target, max, known)
+}
+
+func (g branchDiffGit) ScopedChanges(_ context.Context, _ plugin.GitTarget, req *protocol.GitScopedChanges) (*protocol.GitScopedChangesResult, error) {
+	return &protocol.GitScopedChangesResult{
+		DiffScope: req.GetDiffScope(), ResolvedBase: req.GetBase(),
+		Files: []*protocol.GitFile{{Path: "branch.go", Status: protocol.GitModified}},
+	}, nil
+}
+
 func TestMakoGitForgeThrottleConflictCopyAndBaseContextMenu(t *testing.T) {
 	fg := &fakeGitScenarioHost{
 		status: &protocol.GitChanges{
@@ -854,7 +873,7 @@ func TestMakoGitForgeThrottleConflictCopyAndBaseContextMenu(t *testing.T) {
 		Log:     slog.New(slog.NewTextHandler(io.MultiWriter(logs), &slog.HandlerOptions{Level: slog.LevelDebug})),
 		Limits:  plugin.Limits{CPU: 10 * time.Second, Wall: 20 * time.Second, Memory: 32 << 20, Updates: 20 * time.Millisecond},
 		Bundled: builtin.FS,
-		Git:     fg,
+		Git:     branchDiffGit{fg},
 		Forge:   ff,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -962,9 +981,9 @@ func TestMakoGitForgeThrottleConflictCopyAndBaseContextMenu(t *testing.T) {
 	r.sendEvent(scope, baseToggle.GetId(), protocol.UiTap, "", nil)
 	tree = w.until("since main mode active", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
 		btn := findByKeySuffix(n, "base-toggle")
-		return btn != nil && btn.GetText() == "since main"
+		return btn != nil && btn.GetText() == "since main" && changeRow(n, "branch.go") != nil
 	})
-	fileItem := changeRow(tree, "a.go")
+	fileItem := changeRow(tree, "branch.go")
 	if fileItem == nil || fileItem.GetContextMenu() != "change-file" {
 		t.Fatalf("expected read-only change-file contextMenu in since-base mode, got %+v", fileItem)
 	}
@@ -1116,7 +1135,7 @@ func TestMakoGitHTTPSAuthDialogAndRetry(t *testing.T) {
 		t.Fatalf("after failed auth, dialog-auth-pass value = %q; want empty string", passNode.GetValue())
 	}
 
-	// 2. Submit credentials -> plugin sends sanitized GitOpAuth and immediately retries fetch.
+	// 2. Submit credentials -> GitService.Authenticate passes credentials to the Git host and immediately retries fetch.
 	submitBtn = findByKeySuffix(tree, "dlg-submit")
 	userNode = findByKeySuffix(tree, "dialog-auth-user")
 	saveNode = findByKeySuffix(tree, "dialog-auth-save")
@@ -1144,10 +1163,10 @@ func TestMakoGitHTTPSAuthDialogAndRetry(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	if !authed {
-		t.Fatal("expected GitOpAuth to be called")
+		t.Fatal("GitService.Authenticate did not reach the Git host")
 	}
 	if authReq.URL != "" {
-		t.Fatalf("plugin GitOpAuth must strip URL, got %q", authReq.URL)
+		t.Fatalf("GitService.Authenticate must use the repository remote, got %q", authReq.URL)
 	}
 	if authReq.Username != "alice" || authReq.Password != "pat-secret-99" || !authReq.Save {
 		t.Fatalf("unexpected authReq: %+v", authReq)
@@ -1237,14 +1256,37 @@ func (a *fakeAutoFixAgents) listSessions() []*protocol.SessionInfo {
 	return out
 }
 
-func (a *fakeAutoFixAgents) setStatus(session, status string) {
+func (a *fakeAutoFixAgents) changeStatus(t *testing.T, m *plugin.Manager, session, status string) *protocol.SessionInfo {
+	t.Helper()
+	ev := plugin.SessionLifecycleEvent{Topic: plugin.TopicSessionStatus}
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	for _, s := range a.sessions {
 		if s.GetId() == session {
+			ev.PreviousStatus = s.GetStatus()
 			s.Status = status
+			ev.Session = proto.CloneOf(s)
+			break
 		}
 	}
+	a.mu.Unlock()
+	if ev.Session == nil {
+		t.Fatalf("missing fake session %q", session)
+	}
+	m.OnSessionLifecycle(ev)
+	return ev.Session
+}
+
+func (a *fakeAutoFixAgents) completeTurn(t *testing.T, m *plugin.Manager, session string) {
+	t.Helper()
+	// Send records the message before the plugin receives its result and
+	// enables its session filter. Let the plugin track the turn first.
+	waitUntil(t, 3*time.Second, "tracking the turn of "+session, func() bool {
+		return m.TopicWanted(plugin.TopicSessionTurnCompleted)
+	})
+	snapshot := a.changeStatus(t, m, session, protocol.AgentDone)
+	m.OnSessionLifecycle(plugin.SessionLifecycleEvent{
+		Topic: plugin.TopicSessionTurnCompleted, Session: snapshot, TurnID: strconv.FormatInt(time.Now().UnixNano(), 10),
+	})
 }
 
 func (a *fakeAutoFixAgents) sentCount() int {
@@ -1472,9 +1514,7 @@ func TestMakoGitAutoFixActiveSessionLifecycle(t *testing.T) {
 	// 5. The session goes idle after it worked: the fix ends, the handled CI
 	// failure is not sent again, and the reviewer's comment alone goes out,
 	// with no cooldown, as review comments come at a person's pace.
-	m.SessionsChanged(fa.listSessions())
-	fa.setStatus("sess-1", "idle")
-	m.SessionsChanged(fa.listSessions())
+	fa.completeTurn(t, m, "sess-1")
 	w.until("review comment sent", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
 		st := findByKeySuffix(n, "af-status")
 		return st != nil && strings.Contains(st.GetText(), "addressing review comments")
@@ -1494,15 +1534,12 @@ func TestMakoGitAutoFixActiveSessionLifecycle(t *testing.T) {
 
 	// 6. The fix ends, and then the user works in the session. A new comment
 	// waits for the session's turn to end instead of interrupting it.
-	m.SessionsChanged(fa.listSessions())
-	fa.setStatus("sess-1", "idle")
-	m.SessionsChanged(fa.listSessions())
+	fa.completeTurn(t, m, "sess-1")
 	tree = w.until("watching again", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
 		st := findByKeySuffix(n, "af-status")
 		return st != nil && strings.Contains(st.GetText(), "watching CI and reviews")
 	})
-	fa.setStatus("sess-1", "working")
-	m.SessionsChanged(fa.listSessions())
+	fa.changeStatus(t, m, "sess-1", "working")
 	ff.mu.Lock()
 	ff.detail.Comments = append(ff.detail.Comments,
 		plugin.ForgeComment{Author: "reviewer", Association: "MEMBER", Body: "Also add a test for the empty case.", Time: "2026-11-28T03:00:00Z", Review: "COMMENTED"},
@@ -1516,8 +1553,7 @@ func TestMakoGitAutoFixActiveSessionLifecycle(t *testing.T) {
 	if n := fa.sentCount(); n != 2 {
 		t.Fatalf("a busy session was sent a fix: sent=%d", n)
 	}
-	fa.setStatus("sess-1", "idle")
-	m.SessionsChanged(fa.listSessions())
+	fa.completeTurn(t, m, "sess-1")
 	tree = w.until("comment sent once the session is idle", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
 		st := findByKeySuffix(n, "af-status")
 		return st != nil && strings.Contains(st.GetText(), "addressing review comments")
@@ -1648,19 +1684,6 @@ func TestMakoGitAutoFixFallbackStartSettingsPauseAndKorean(t *testing.T) {
 		},
 	}
 	fa := &fakeAutoFixAgents{}
-	fa.onStart = func(req plugin.AgentStart) string {
-		fa.mu.Lock()
-		fa.sessions = append(fa.sessions, &protocol.SessionInfo{
-			Id:      "auto-sess-88",
-			Name:    req.Name,
-			Agent:   req.Agent,
-			Project: req.Root,
-			State:   protocol.StateRunning,
-			Status:  "working",
-		})
-		fa.mu.Unlock()
-		return "auto-sess-88"
-	}
 
 	base := t.TempDir()
 	dir := filepath.Join(base, "plugins")
@@ -1685,6 +1708,21 @@ func TestMakoGitAutoFixFallbackStartSettingsPauseAndKorean(t *testing.T) {
 			{Agent: "codex", Installed: true, Askable: true},
 		}},
 	})
+	fa.onStart = func(req plugin.AgentStart) string {
+		info := &protocol.SessionInfo{
+			Id:      "auto-sess-88",
+			Name:    req.Name,
+			Agent:   req.Agent,
+			Project: req.Root,
+			State:   protocol.StateRunning,
+			Status:  "working",
+		}
+		fa.mu.Lock()
+		fa.sessions = append(fa.sessions, proto.CloneOf(info))
+		fa.mu.Unlock()
+		m.OnSessionLifecycle(plugin.SessionLifecycleEvent{Topic: plugin.TopicSessionStarted, Session: info})
+		return info.GetId()
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	doneCh := make(chan struct{})
 	go func() { defer close(doneCh); m.Run(ctx) }()
@@ -1792,9 +1830,7 @@ func TestMakoGitAutoFixFallbackStartSettingsPauseAndKorean(t *testing.T) {
 
 	// 3. When the started session finishes on the same failing commit (1/1),
 	// CI fixes pause, with a Reset button.
-	m.SessionsChanged(fa.listSessions())
-	fa.setStatus("auto-sess-88", "idle")
-	m.SessionsChanged(fa.listSessions())
+	fa.completeTurn(t, m, "auto-sess-88")
 	tree = w.until("Auto-fix paused at 1/1", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
 		st := findByKeySuffix(n, "af-status")
 		return st != nil && strings.Contains(st.GetText(), "CI fixes paused (1/1)") && findByKeySuffix(n, "af-reset") != nil
@@ -2441,7 +2477,7 @@ func TestMakoGitFolderDiscardPreservesNestedSubdir(t *testing.T) {
 	}
 }
 
-// Regression test: async gitDone and forgeDone notes use the cached Korean locale.
+// Job completions and failures use the locale of their originating panel.
 func TestMakoGitAsyncHandlersUseKoreanLocale(t *testing.T) {
 	fg := &fakeGitScenarioHost{
 		status: &protocol.GitChanges{
@@ -2471,21 +2507,21 @@ func TestMakoGitAsyncHandlersUseKoreanLocale(t *testing.T) {
 		return findByKeySuffix(n, "op-push") != nil && findByKeySuffix(n, "nav") != nil
 	})
 
-	// 1. gitDone push summary translates into Korean.
+	// The git job completion displays the Korean push summary.
 	r.sendEvent(scope, findByKeySuffix(tree, "op-push").GetId(), protocol.UiTap, "", nil)
 	tree = w.until("Korean push summary note", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
 		note := findByKeySuffix(n, "note-text")
 		return note != nil && note.GetText() == "main → origin/main 푸시함 · f3164b3..94c34e3"
 	})
 
-	// 2. forgeDone refusal translates into Korean.
+	// The forge job failure displays the Korean fallback message.
 	r.showView(scope, tree, "PR")
 	tree = w.until("PR list loaded", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
 		return findNode(n, func(x *protocol.UiNode) bool { return strings.Contains(x.GetId(), "it-pr-43") }) != nil
 	})
 	checkoutItem := findNode(tree, func(n *protocol.UiNode) bool { return strings.HasSuffix(n.GetId(), "/forge-pr/checkout") })
 	r.sendEvent(scope, checkoutItem.GetId(), protocol.UiTap, "43", nil)
-	w.until("Korean forgeDone fallback error note", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+	w.until("Korean forge failure note", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
 		note := findByKeySuffix(n, "note-text")
 		return note != nil && note.GetText() == "포지가 요청을 거절했습니다."
 	})
@@ -2583,41 +2619,21 @@ func TestMakoGitLargeFilesAndBranchesStayWithinMaxNodes(t *testing.T) {
 // repo switch reset, Windows folder path matching, confirmDialog busy guard,
 // sectionPrompt size cap, and EN/KO i18n 100% key symmetry.
 func TestMakoGitCoreInvariantsAndI18nSymmetry(t *testing.T) {
-	rt := newMakoGitTestRuntime(t)
-
-	ctx := t.Context()
-	modules := []string{
-		"lib/i18n.js",
-		"lib/state.js",
-		"lib/tree.js",
-		"lib/autofix.js",
-		"lib/review.js",
-		"lib/forge.js",
-		"lib/data.js",
-		"lib/actions.js",
-		"lib/view/toolbar.js",
-	}
-	for _, rel := range modules {
-		loadMakoGitModule(t, ctx, rt, rel)
-	}
-
 	script := `
 import { catalog } from "./lib/i18n.js";
 import {
-  clearNote,
   ensureJobs,
-  forgeRevalidated,
-  forgeRevalidating,
+  expireNote,
   initialState,
   lightReload,
-  noteExpiring,
   openDialog,
   setBusy,
   setNote,
 } from "./lib/state.js";
 import { MAX_PROMPT_BYTES, markViewed, sectionPrompt, viewedDone } from "./lib/review.js";
 import { utf8Length } from "./lib/autofix.js";
-import { loadPanel } from "./lib/data.js";
+import { loadForge } from "./lib/forge.js";
+import { loadPanel, createPanelRuntime } from "./lib/data.js";
 import { createActions } from "./lib/actions.js";
 import { renderToolbar } from "./lib/view/toolbar.js";
 
@@ -2638,23 +2654,22 @@ viewedDone(s, 52, seqDone, true);
 markViewed(s, 52, ["inflight.go"], true); // doneAt === 0
 const saved = JSON.parse(JSON.stringify(s));
 
-// 3. Scope isolation for lastOkNotes and forgeRevalidates.
-const sA = { ...initialState(), scopeKey: "folder:local:/a" };
-const sB = { ...initialState(), scopeKey: "folder:local:/b" };
-setNote(sA, "ok A", false);
-setNote(sB, "ok B", false);
-clearNote(sA);
-const noteAAfterClear = noteExpiring(Date.now(), "folder:local:/a");
-const noteBAfterClear = noteExpiring(Date.now(), "folder:local:/b");
-clearNote(sB);
+// Two panel instances in the same folder keep their notes and refresh state independently.
+const sA = initialState();
+const sB = initialState();
+const ctx = { scopeKey: "folder:local/cmVwbw", reload() {} };
+const runtime = createPanelRuntime({});
+setNote(sA, "ok A");
+setNote(sB, "ok B");
+expireNote(sA, sA.note.at + 15000);
+const noteAAfterClear = Boolean(sA.note.text);
+const noteBAfterClear = Boolean(sB.note.text);
 
-const fakeMakoReload = { blocks: { reload: () => {} } };
-lightReload(sA, fakeMakoReload, "folder:local:/a");
-lightReload(sB, fakeMakoReload, "folder:local:/b");
-forgeRevalidated("folder:local:/a");
-const revalA = forgeRevalidating("folder:local:/a");
-const revalB = forgeRevalidating("folder:local:/b");
-forgeRevalidated("folder:local:/b");
+lightReload(sA, ctx);
+lightReload(sB, ctx);
+await loadForge(sA, ctx, runtime);
+const revalA = sA.revalidateForge;
+const revalB = sB.revalidateForge;
 
 // 4. sectionPrompt respects MAX_PROMPT_BYTES.
 const bigSec = {
@@ -2674,9 +2689,9 @@ repoState.root = "/repo-old";
 repoState.base = "old-base";
 repoState.fingerprint = "old-fp";
 repoState.history = { commits: [{ hash: "old1" }], current: "old1", more: false, fingerprint: "old-fp" };
-const switchMako = {
+const switchCtx = {
+  scopeKey: "folder:local/L3N3aXRjaA", node: "local", locale: "en",
   git: {
-    watch: async () => ({}),
     status: async (req) => {
       statusCalls.push(req.base || "");
       return { root: "/repo-new", branch: "main", files: [], branches: ["main"] };
@@ -2692,18 +2707,15 @@ const switchMako = {
   },
   storage: { getItem: async () => ({ found: false }) },
 };
-await loadPanel(repoState, { scopeKey: "folder:local:/switch", node: "local", locale: "en" }, switchMako);
+await loadPanel(repoState, switchCtx, runtime);
 
 // 6. confirmDialog while busy keeps dialog open and reports busy error.
 const busyState = JSON.parse(JSON.stringify(initialState()));
 busyState.status = { root: "/r", notRepo: false, files: [] };
 setBusy(busyState, "Pushing…");
 openDialog(busyState, { kind: "confirm", op: "abort", titleKey: "Abort?" });
-const actions = createActions({
-  blocks: { context: () => ({ t: (k) => k, locale: "en" }), values: () => ({}), reload: () => {}, state: () => busyState },
-  i18n: { t: (k) => k },
-});
-await actions.on.confirmDialog(busyState);
+const actions = createActions(runtime);
+await actions.on.confirmDialog(busyState, { t: (key) => key });
 
 // 7. toolbar Windows backslash path normalization.
 const fakeUi = {
@@ -2749,19 +2761,7 @@ export default JSON.stringify({
   checkedFolders,
 });
 `
-	val, err := rt.Eval(ctx, "test_core.js", script, qngg.AsModule())
-	if err != nil {
-		t.Fatalf("Eval: %v", err)
-	}
-	defer val.Free()
-	if val.IsPromise() {
-		done, err := val.Await(ctx)
-		if err != nil {
-			t.Fatalf("Await: %v", err)
-		}
-		defer done.Free()
-		val = done
-	}
+	got := evalMakoGit(t, "test_core.js", script)
 	var res struct {
 		MissingInKo         []string `json:"missingInKo"`
 		MissingInEn         []string `json:"missingInEn"`
@@ -2782,8 +2782,8 @@ export default JSON.stringify({
 		BusyDialogErr       string   `json:"busyDialogErr"`
 		CheckedFolders      []string `json:"checkedFolders"`
 	}
-	if err := json.Unmarshal([]byte(val.String()), &res); err != nil {
-		t.Fatalf("unmarshal result %s: %v", val.String(), err)
+	if err := json.Unmarshal([]byte(got), &res); err != nil {
+		t.Fatalf("unmarshal result %s: %v", got, err)
 	}
 	if len(res.MissingInKo) > 0 || len(res.MissingInEn) > 0 {
 		t.Fatalf("i18n asymmetry: missingInKo=%v missingInEn=%v", res.MissingInKo, res.MissingInEn)

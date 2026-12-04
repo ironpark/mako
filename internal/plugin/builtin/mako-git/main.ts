@@ -51,7 +51,10 @@ const plugin: Plugin = {
         return hasForge(state) && FORGE_KINDS[state.view] ? FORGE_POLL_SECONDS : 0;
       },
       subscribes(_state: PanelState, ctx: BlockContext): readonly BlockSubscription[] {
-        return ctx.scopeKey ? [{ topic: "git.changed", target: ctx.scopeKey, reload: true }] : [];
+        return ctx.scopeKey ? [
+          { topic: "git.changed", target: ctx.scopeKey, reload: true },
+          { topic: "settings.changed", reload: true },
+        ] : [];
       },
       load: (state, ctx) => loadPanel(state, ctx, runtime),
       render: renderLayout,

@@ -35,7 +35,7 @@ func (f *fakeForge) reads() (lists, views int) {
 var _ plugin.ForgeActions = (*fakeForge)(nil)
 
 func (f *fakeForge) BranchStatus(context.Context, plugin.GitTarget, string) (*plugin.ForgeBranch, error) {
-	return &plugin.ForgeBranch{Forge: "github", Runs: 2, RunsState: "failure", RunID: 9001, RunHead: "c0ffee1234", URL: "https://github.com/o/r"}, nil
+	return &plugin.ForgeBranch{Forge: "github", Runs: 2, RunsState: "failure", RunID: 9007199254740993, RunHead: "c0ffee1234", URL: "https://github.com/o/r"}, nil
 }
 
 func (f *fakeForge) PullRequestDetail(context.Context, plugin.GitTarget, int32) (*plugin.ForgePRDetail, error) {
@@ -43,7 +43,7 @@ func (f *fakeForge) PullRequestDetail(context.Context, plugin.GitTarget, int32) 
 }
 
 func (f *fakeForge) FailedLogs(context.Context, plugin.GitTarget, int64, int32) (*plugin.ForgeFailedLogs, error) {
-	return &plugin.ForgeFailedLogs{Logs: "--- FAIL: TestThing\nexpected 1, got 2", Workflow: "Android", Head: "main", URL: "https://github.com/o/r/actions/runs/9002"}, nil
+	return &plugin.ForgeFailedLogs{Logs: "--- FAIL: TestThing\nexpected 1, got 2", Workflow: "Android", Head: "main", URL: "https://github.com/o/r/actions/runs/9007199254740995"}, nil
 }
 
 var fakePR = &protocol.ForgeItem{Kind: protocol.ForgePR, Number: 43, Title: "run pull request Auto-fix in the daemon", Author: "DPS0340",
@@ -61,8 +61,8 @@ func (f *fakeForge) List(_ context.Context, _ plugin.GitTarget, req *protocol.Fo
 		return &protocol.ForgeItems{Forge: "github", Ops: ops, Items: []*protocol.ForgeItem{{Kind: protocol.ForgeIssue, Number: 39, Title: "ask a side question", Author: "DPS0340", State: "OPEN"}}}, nil
 	}
 	return &protocol.ForgeItems{Forge: "github", Ops: ops, Items: []*protocol.ForgeItem{
-		{Kind: protocol.ForgeRuns, Number: 9001, Title: "chore: move to fswatch", Workflow: "Go", State: "completed", Checks: "success", Head: "main", HeadOid: "c0ffee1234", Event: "push"},
-		{Kind: protocol.ForgeRuns, Number: 9002, Title: "chore: move to fswatch", Workflow: "Android", State: "completed", Checks: "failure", Head: "main", HeadOid: "c0ffee1234", Event: "push"},
+		{Kind: protocol.ForgeRuns, Number: 9007199254740993, Title: "chore: move to fswatch", Workflow: "Go", State: "completed", Checks: "success", Head: "main", HeadOid: "c0ffee1234", Event: "push"},
+		{Kind: protocol.ForgeRuns, Number: 9007199254740995, Title: "chore: move to fswatch", Workflow: "Android", State: "completed", Checks: "failure", Head: "main", HeadOid: "c0ffee1234", Event: "push"},
 	}}, nil
 }
 
@@ -239,7 +239,7 @@ func TestSourceControlForgeTabs(t *testing.T) {
 	}
 	tree = w.until("the checkout done", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
 		c := findByKeySuffix(n, "cmp-comment")
-		return c != nil && !c.GetDisabled()
+		return c != nil && !c.GetDisabled() && findByKeySuffix(n, "note-text").GetText() == "done"
 	})
 	cmp := findByKeySuffix(tree, "forge-comment")
 	r.sendEvent(scope, findByKeySuffix(tree, "cmp-comment").GetId(), protocol.UiTap, "", map[string]string{cmp.GetId(): "Looks good"})
@@ -288,15 +288,15 @@ func TestSourceControlForgeTabs(t *testing.T) {
 
 	// A run's context menu runs it again, the run its argument.
 	rerun := findNode(tree, func(n *protocol.UiNode) bool { return strings.HasSuffix(n.GetId(), "/forge-run/rerun") })
-	r.sendEvent(scope, rerun.GetId(), protocol.UiTap, "9001", nil)
-	if run := waitRun(t, ff, protocol.ForgeOpRerun); run.GetNumber() != 9001 || run.GetFailed() {
+	r.sendEvent(scope, rerun.GetId(), protocol.UiTap, "9007199254740993", nil)
+	if run := waitRun(t, ff, protocol.ForgeOpRerun); run.GetNumber() != 9007199254740993 || run.GetFailed() {
 		t.Fatalf("rerun from the menu = %+v", run)
 	}
 
 	// 3. The window asks the panel to open a run, and a new pull request.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err := r.m.Act(ctx, &protocol.PluginAction{PluginId: "mako-git", Op: protocol.PluginRun, Command: "open", Scope: scope, Value: "run:9002"}); err != nil {
+	if _, err := r.m.Act(ctx, &protocol.PluginAction{PluginId: "mako-git", Op: protocol.PluginRun, Command: "open", Scope: scope, Value: "run:9007199254740995"}); err != nil {
 		t.Fatal(err)
 	}
 	tree = w.until("the run in full", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
@@ -314,7 +314,9 @@ func TestSourceControlForgeTabs(t *testing.T) {
 		t.Fatal("a failed run's page does not lead with its logs")
 	}
 	r.sendEvent(scope, findByKeySuffix(tree, "act-rerun-failed").GetId(), protocol.UiTap, "", nil)
-	if run := waitRunWhere(t, ff, func(r *protocol.ForgeRun) bool { return r.GetOp() == protocol.ForgeOpRerun && r.GetNumber() == 9002 }); !run.GetFailed() {
+	if run := waitRunWhere(t, ff, func(r *protocol.ForgeRun) bool {
+		return r.GetOp() == protocol.ForgeOpRerun && r.GetNumber() == 9007199254740995
+	}); !run.GetFailed() {
 		t.Fatalf("rerun = %+v", run)
 	}
 	if _, err := r.m.Act(ctx, &protocol.PluginAction{PluginId: "mako-git", Op: protocol.PluginRun, Command: "open", Scope: scope, Value: "create_pr"}); err != nil {

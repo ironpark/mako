@@ -12,8 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/qngg"
-
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/plugin/builtin"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -255,7 +253,7 @@ func TestMakoGitShowsEveryPullRequestOfTheBranch(t *testing.T) {
 	// A reload while #42 shows still looks at #45, whose Auto-fix is on,
 	// and never turns #42's on.
 	before := ff.readOf(45)
-	fa.setStatus("sess-1", "idle")
+	fa.completeTurn(t, r.m, "sess-1")
 	r.sendEvent(scope, findByKeySuffix(tree, "op-refresh").GetId(), protocol.UiTap, "", nil)
 	deadline := time.Now().Add(5 * time.Second)
 	for ff.readOf(45) == before && time.Now().Before(deadline) {
@@ -356,112 +354,70 @@ func startBuiltinRigWith(t *testing.T, git plugin.GitHost, forge plugin.ForgeHos
 // forgePollTTL switches to the faster polling cadence when any PR on the branch
 // has pending checks or Auto-fix enabled, not only the picked PR.
 func TestMakoGitForgePollTTLAcrossAllBranchPRs(t *testing.T) {
-	rt := newMakoGitTestRuntime(t)
-
-	ctx := t.Context()
-	for _, rel := range []string{"lib/i18n.js", "lib/state.js", "lib/autofix.js", "lib/review.js", "lib/forge.js", "lib/data.js"} {
-		loadMakoGitModule(t, ctx, rt, rel)
-	}
-
 	script := `
-import { forgePollTTL } from "./lib/data.js";
-import { POLL_SECONDS, enableAutoFix, loadAutoFixState } from "./lib/autofix.js";
+import { createPanelRuntime, loadPanel } from "./lib/data.js";
+import { initialState } from "./lib/state.js";
+import { enableAutoFix } from "./lib/autofix.js";
 
-const scopeA = { scopeKey: "folder:local:/repo-a", node: "local" };
-const scopeB = { scopeKey: "folder:local:/repo-b", node: "local" };
-const fakeMako = {
-  storage: { getItem: async () => ({ found: false }), setItem: async () => ({}) },
-  sessions: { subscribe: async () => ({}), unsubscribe: async () => ({}) },
-  blocks: { state: () => null, reload: () => {} },
-};
-
-const baseState = () => ({
-  forge: {
-    runsState: "success",
-    prChecks: "success",
-    prs: [
-      { number: 42, checks: "success" },
-      { number: 45, checks: "failure" },
-    ],
-  },
-  autofix: { prNumber: 42, enabled: false },
+let now = Date.now();
+Date.now = () => now;
+const runtime = createPanelRuntime({
+  forge: { pullRequestDetail: async () => ({ state: "open", checks: "success", viewer: "ada", author: "ada" }) },
+  sessions: { listSessions: async () => ({ sessions: [] }) },
+  storage: { getItem: async () => ({ found: false }) },
+  events: { disable: async () => {} },
 });
+let reads = 0;
+let secondaryChecks = "success";
+function folder(path) {
+  return {
+    scopeKey: path, node: "local",
+    git: {
+      status: async () => ({ root: path, branch: "main" }),
+      history: async () => ({}),
+    },
+    forge: { branchStatus: async () => {
+      reads++;
+      return { forge: "github", prs: [
+        { number: 42, checks: "success" },
+        { number: 45, checks: secondaryChecks },
+      ] };
+    } },
+  };
+}
+const scopeA = folder("folder:local/L2E");
+const scopeB = folder("folder:local/L2I");
+const stateA = initialState();
+const stateB = initialState();
 
-const idle = forgePollTTL(baseState(), scopeA);
-
-const pendingSecondary = baseState();
-pendingSecondary.forge.prs[1].checks = "pending";
-const secondaryPendingTTL = forgePollTTL(pendingSecondary, scopeA);
-
-const otherHolder = { autofix: null };
-const rec45 = await loadAutoFixState(otherHolder, scopeA, fakeMako, 45);
-enableAutoFix(rec45);
-
-const secondaryAutoFixTTL = forgePollTTL(baseState(), scopeA);
-const otherScopeTTL = forgePollTTL(baseState(), scopeB);
-
-export default JSON.stringify({
-  idle,
-  secondaryPendingTTL,
-  secondaryAutoFixTTL,
-  otherScopeTTL,
-  wantAutoFixTTL: (POLL_SECONDS - 5) * 1000,
-});
+// Read a fresh branch, then reload immediately before and at its cache expiry.
+async function checkTTL(state, ctx, ttl) {
+  state.forgeForce = true;
+  await loadPanel(state, ctx, runtime);
+  const initial = reads;
+  now += ttl - 1;
+  await loadPanel(state, ctx, runtime);
+  if (reads !== initial) throw Error("early forge read for " + ttl);
+  now++;
+  await loadPanel(state, ctx, runtime);
+  if (reads !== initial + 1) throw Error("missing forge read at " + ttl);
+}
+await checkTTL(stateA, scopeA, 60000);
+secondaryChecks = "pending";
+await checkTTL(stateA, scopeA, 10000);
+secondaryChecks = "success";
+const secondary = await runtime.autoFix.loadAutoFixState({}, scopeA, 45);
+enableAutoFix(secondary);
+await checkTTL(stateA, scopeA, 15000);
+await checkTTL(stateB, scopeB, 60000);
 `
-	val, err := rt.Eval(ctx, "test_ttl.js", script, qngg.AsModule())
-	if err != nil {
-		t.Fatalf("Eval: %v", err)
-	}
-	defer val.Free()
-	if val.IsPromise() {
-		done, err := val.Await(ctx)
-		if err != nil {
-			t.Fatalf("Await: %v", err)
-		}
-		defer done.Free()
-		val = done
-	}
-	got := val.String()
-	want := `{"idle":60000,"secondaryPendingTTL":10000,"secondaryAutoFixTTL":15000,"otherScopeTTL":60000,"wantAutoFixTTL":15000}`
-	if got != want {
-		t.Fatalf("forgePollTTL results = %s, want %s", got, want)
-	}
+	evalMakoGit(t, "test_ttl.js", script)
 }
 
-// Finding 9: In the Changes tab with Auto-fix off, main.js schedules a timed
+// In the Changes tab with Auto-fix off, the panel schedules a timed
 // refresh while any PR on the branch has pending checks, and clears it once
 // checks complete.
 func TestMakoGitRefreshScheduledForPendingBranchChecksWithoutAutoFix(t *testing.T) {
-	rt := newMakoGitTestRuntime(t)
-
-	ctx := t.Context()
-	modules := []string{
-		"lib/i18n.js",
-		"lib/state.js",
-		"lib/tree.js",
-		"lib/autofix.js",
-		"lib/review.js",
-		"lib/forge.js",
-		"lib/data.js",
-		"lib/actions.js",
-		"lib/view/parts.js",
-		"lib/view/commitbox.js",
-		"lib/view/changes.js",
-		"lib/view/branches.js",
-		"lib/view/stashes.js",
-		"lib/view/history.js",
-		"lib/view/lines.js",
-		"lib/view/toolbar.js",
-		"lib/view/dialogs.js",
-		"lib/view/review.js",
-		"lib/view/forge.js",
-		"lib/view/layout.js",
-		"main.js",
-	}
-	for _, rel := range modules {
-		loadMakoGitModule(t, ctx, rt, rel)
-	}
-
 	script := `
 import plugin from "./main.js";
 import { catalog } from "./lib/i18n.js";
@@ -472,14 +428,15 @@ const fakeMako = {
   i18n: { register: () => {} },
   commands: { register: () => {} },
   storage: { getItem: async () => ({ found: false }), setItem: async () => ({}) },
-  sessions: { subscribe: async () => ({}), unsubscribe: async () => ({}) },
+  events: { on() {}, disable: async () => {} },
   blocks: {
     register: (_name, def) => { registered = def; },
-    state: () => null,
     reload: () => {},
   },
+};
+const scopeCtx = {
+  scopeKey: "folder:local/L3JlcG8", node: "local", folder: "/repo",
   git: {
-    watch: async () => ({ root: "/repo" }),
     status: async () => ({ root: "/repo", node: "local", branch: "feat/multi", files: [], branches: ["main", "feat/multi"] }),
     history: async () => ({ commits: [], current: "abc1234", fingerprint: "fp1", unchanged: false }),
   },
@@ -502,41 +459,31 @@ const fakeMako = {
 };
 
 plugin.activate(fakeMako);
-const s = registered.state;
-const scopeCtx = { scopeKey: "folder:local:/repo", node: "local", folder: "/repo" };
+const s = JSON.parse(JSON.stringify(registered.state));
+const other = JSON.parse(JSON.stringify(registered.state));
 
-const beforeLoad = registered.refresh;
+const beforeLoad = registered.refresh(s, scopeCtx);
 await registered.load(s, scopeCtx);
-const whilePending = registered.refresh;
+const whilePending = registered.refresh(s, scopeCtx);
+const otherRefresh = registered.refresh(other, scopeCtx);
 
 secondaryChecks = "success";
 s.forgeForce = true;
 await registered.load(s, scopeCtx);
-const afterComplete = registered.refresh;
+const afterComplete = registered.refresh(s, scopeCtx);
 
 export default JSON.stringify({
   beforeLoad,
   whilePending,
+  other: otherRefresh,
+  subscription: registered.subscribes(s, scopeCtx),
   afterComplete,
   enMerged: catalog.en.Merged,
   koMerged: catalog.ko.Merged,
 });
 `
-	val, err := rt.Eval(ctx, "test_refresh.js", script, qngg.AsModule())
-	if err != nil {
-		t.Fatalf("Eval: %v", err)
-	}
-	defer val.Free()
-	if val.IsPromise() {
-		done, err := val.Await(ctx)
-		if err != nil {
-			t.Fatalf("Await: %v", err)
-		}
-		defer done.Free()
-		val = done
-	}
-	got := val.String()
-	want := `{"beforeLoad":0,"whilePending":15,"afterComplete":0,"enMerged":"Merged","koMerged":"병합됨"}`
+	got := evalMakoGit(t, "test_refresh.js", script)
+	want := `{"beforeLoad":0,"whilePending":15,"other":0,"subscription":[{"topic":"git.changed","target":"folder:local/L3JlcG8","reload":true},{"topic":"settings.changed","reload":true}],"afterComplete":0,"enMerged":"Merged","koMerged":"병합됨"}`
 	if got != want {
 		t.Fatalf("refresh results = %s, want %s", got, want)
 	}

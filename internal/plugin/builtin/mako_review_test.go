@@ -289,7 +289,7 @@ func TestSourceControlReviewsAPullRequest(t *testing.T) {
 	// asked in a checkout of the head.
 	tree = w.until("the guide's button", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
 		b := findByKeySuffix(n, "act-guide")
-		return b != nil && !b.GetDisabled()
+		return b != nil && !b.GetDisabled() && findByKeySuffix(n, "note-text").GetText() == "done"
 	})
 	r.sendEvent(scope, findByKeySuffix(tree, "act-guide").GetId(), protocol.UiTap, "", nil)
 	if run := waitRun(t, &ff.fakeForge, protocol.ForgeOpFetchPR); run.GetNumber() != 52 {

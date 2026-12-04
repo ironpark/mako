@@ -209,7 +209,7 @@ func TestMakoGitFourWayDiffScopesMultiSessionAndSearchIntent(t *testing.T) {
 	})
 
 	// All 4 scope buttons and search button exist.
-	for _, key := range []string{"scope-uncommitted", "scope-latest_turn", "scope-commits", "scope-branch", "changes-search"} {
+	for _, key := range []string{"scope-uncommitted", "scope-latest-turn", "scope-commits", "scope-branch", "changes-search"} {
 		if findByKeySuffix(tree, key) == nil {
 			t.Fatalf("missing %q in Changes scope bar", key)
 		}
@@ -224,7 +224,7 @@ func TestMakoGitFourWayDiffScopesMultiSessionAndSearchIntent(t *testing.T) {
 	})
 
 	// Switch to Latest turn -> commit box hidden, divergence warning + session picker shown, toolbar branch retained.
-	turnBtn := findByKeySuffix(tree, "scope-latest_turn")
+	turnBtn := findByKeySuffix(tree, "scope-latest-turn")
 	r.sendEvent(scope, turnBtn.GetId(), protocol.UiTap, "", nil)
 	tree = w.until("latest_turn rendered", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
 		return findByKeySuffix(n, "turn-warning") != nil && findByKeySuffix(n, "turn-session-menu") != nil && treeContainsText(n, "turn_s1.go")
@@ -352,7 +352,7 @@ func TestMakoGitConcurrentViewersToggleBaseAndSessionsGrant(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(noReadDir, "plugin.toml"), []byte(`id = "no-sess-read"
 version = "0.1.0"
 publisher = "test"
-api = 1
+api = 2
 entry = "main.js"
 permissions = []
 [[contributes.block]]
@@ -462,7 +462,7 @@ sessionsFilteredOK:
 		return findByKeySuffix(n, "commit-msg") != nil
 	})
 	tree2 := w2.until("viewer2 uncommitted", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
-		return findByKeySuffix(n, "scope-latest_turn") != nil
+		return findByKeySuffix(n, "scope-latest-turn") != nil
 	})
 
 	// Viewer 1 types a commit draft.
@@ -473,12 +473,12 @@ sessionsFilteredOK:
 	})
 
 	// Both viewers switch to Latest turn: viewer 1 sees s1, viewer 2 sees s2!
-	r.sendEvent(scope, findByKeySuffix(tree1, "scope-latest_turn").GetId(), protocol.UiTap, "", nil)
+	r.sendEvent(scope, findByKeySuffix(tree1, "scope-latest-turn").GetId(), protocol.UiTap, "", nil)
 	if _, err := m.Event(ctx, &protocol.BlockEvent{
 		Block:    gitBlockName,
 		Scope:    scope,
 		Instance: "sw:space-2",
-		Node:     findByKeySuffix(tree2, "scope-latest_turn").GetId(),
+		Node:     findByKeySuffix(tree2, "scope-latest-turn").GetId(),
 		Kind:     protocol.UiTap,
 	}); err != nil {
 		t.Fatalf("viewer2 tap latest_turn: %v", err)
