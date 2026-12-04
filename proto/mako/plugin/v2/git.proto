@@ -1,0 +1,777 @@
+syntax = "proto3";
+
+package mako.plugin.v2;
+
+import "mako/plugin/v2/options.proto";
+
+option go_package = "github.com/ironpark/mako/internal/plugin/hostapiv2";
+
+service GitService {
+  // Status reads the working tree changes, branches, stashes, and operation
+  // state of a repository.
+  rpc Status(GitServiceStatusRequest) returns (GitServiceStatusResponse) {
+    option (permission) = "git:read";
+    option (gesture) = GESTURE_NONE;
+  }
+
+  rpc ScopedChanges(GitServiceScopedChangesRequest) returns (GitServiceScopedChangesResponse) {
+    option (permission) = "git:read";
+    option (gesture) = GESTURE_NONE;
+  }
+
+  // History lists recent commits of a repository, skipping the commit list
+  // when the repository fingerprint matches known.
+  rpc History(GitServiceHistoryRequest) returns (GitServiceHistoryResponse) {
+    option (permission) = "git:read";
+    option (gesture) = GESTURE_NONE;
+  }
+
+  // ShowCommit reads one commit's metadata and changed files.
+  rpc ShowCommit(GitServiceShowCommitRequest) returns (GitServiceShowCommitResponse) {
+    option (permission) = "git:read";
+    option (gesture) = GESTURE_NONE;
+  }
+
+  rpc Run(GitServiceRunRequest) returns (GitServiceRunResponse) {
+    option (permission) = "git:write";
+    option (gesture) = GESTURE_ANY;
+  }
+
+  rpc Authenticate(AuthenticateRequest) returns (AuthenticateResponse) {
+    option (permission) = "git:write";
+    option (gesture) = GESTURE_LOCAL;
+  }
+  // DraftText drafts a commit message or pull request title and description
+  // for a repository using this node's configured lightweight text model.
+  rpc DraftText(GitServiceDraftTextRequest) returns (GitServiceDraftTextResponse) {
+    option (permission) = "git:read";
+    option (gesture) = GESTURE_LOCAL;
+  }
+}
+
+// GitTarget names a work tree: scope, a canonical folder scope key (the
+// prelude fills ctx.scopeKey), or node and path explicitly.
+message GitTarget {
+  string scope = 1;
+  string node = 2;
+  string path = 3;
+}
+
+// GitServiceStatusRequest asks for the status of a git work tree.
+message GitServiceStatusRequest {
+  GitTarget target = 1;
+  // base asks for changes since leaving this branch; "" compares against HEAD.
+  string base = 2;
+  bool fresh = 3;
+}
+
+message GitServiceStatusResponse {
+  string root = 1;
+  string node = 2;
+  string branch = 3;
+  bool not_repo = 4;
+  repeated GitFileEntry files = 5;
+  string upstream = 6;
+  int32 ahead = 7;
+  int32 behind = 8;
+  repeated string branches = 9;
+  repeated string remote_branches = 10;
+  repeated GitStashEntry stashes = 11;
+  string operation = 12;
+  // worktree is the session worktree at path, if any.
+  GitWorktreeInfo worktree = 13;
+  // base is the base branch as asked in the request.
+  string base = 14;
+  // default_branch is the default branch of the upstream's remote, or of
+  // origin with none: where pull requests go; "" when the clone does not
+  // know it.
+  string default_branch = 15;
+}
+
+// GitFileEntry is one changed file in a work tree or commit.
+message GitFileEntry {
+  string path = 1;
+  string from = 2;
+  GitFileStatus status = 3;
+  int32 added = 4;
+  int32 removed = 5;
+  bool binary = 6;
+  optional FileViewState viewed = 7;
+}
+
+// GitStashEntry is one stashed change.
+message GitStashEntry {
+  int32 index = 1;
+  string message = 2;
+  // time is RFC 3339 formatted.
+  string time = 3;
+}
+
+// GitWorktreeInfo describes a session's git worktree.
+message GitWorktreeInfo {
+  string repo = 1;
+  string path = 2;
+  string branch = 3;
+  string base = 4;
+  string start = 5;
+}
+
+message GitServiceScopedChangesRequest {
+  GitTarget target = 1;
+  DiffScope diff_scope = 2;
+  // base overrides the base branch for "branch" scope; "" or "auto" resolves automatically.
+  string base = 3;
+  // session_id selects which session's turn checkpoint to diff for "latest_turn".
+  string session_id = 4;
+  // checkpoint pins an explicit checkpoint commit SHA for "latest_turn".
+  string checkpoint = 5;
+  // fresh bypasses cached reads.
+  bool fresh = 6;
+}
+
+message GitServiceScopedChangesResponse {
+  string root = 1;
+  string branch = 2;
+  DiffScope diff_scope = 3;
+  repeated GitFileEntry files = 4;
+  string resolved_base = 5;
+  string checkpoint = 6;
+  // checkpoint_time is RFC 3339 formatted; "" when unavailable.
+  string checkpoint_time = 7;
+  string scope_warning = 8;
+  string disabled_reason = 9;
+  bool has_turn_checkpoint = 10;
+  string upstream = 11;
+  int32 ahead = 12;
+  int32 behind = 13;
+  bool on_base_branch = 14;
+}
+
+// GitServiceHistoryRequest asks for recent commits of a repository.
+message GitServiceHistoryRequest {
+  GitTarget target = 1;
+  // max caps the commits returned, at most 500.
+  int32 max = 2;
+  // known is the fingerprint the caller already holds.
+  string known = 3;
+  string base = 4;
+}
+
+// GitServiceHistoryResponse holds recent commits and a fingerprint.
+message GitServiceHistoryResponse {
+  repeated GitCommitEntry commits = 1;
+  string current = 2;
+  bool more = 3;
+  string fingerprint = 4;
+  bool unchanged = 5;
+  string resolved_base = 6;
+  bool on_base_branch = 7;
+  string disabled_reason = 8;
+}
+
+// GitCommitEntry is one commit in a repository's history.
+message GitCommitEntry {
+  string hash = 1;
+  repeated string parents = 2;
+  string author = 3;
+  // time is RFC 3339 formatted.
+  string time = 4;
+  string subject = 5;
+  repeated string refs = 6;
+}
+
+// GitServiceShowCommitRequest asks for one commit's details and files.
+message GitServiceShowCommitRequest {
+  GitTarget target = 1;
+  string hash = 2;
+}
+
+// GitServiceShowCommitResponse holds one commit's details and changed files.
+message GitServiceShowCommitResponse {
+  GitCommitEntry commit = 1;
+  string email = 2;
+  string body = 3;
+  repeated GitFileEntry files = 4;
+}
+
+message GitServiceRunRequest {
+  GitTarget target = 1;
+  GitOperation op = 2;
+  string commit_message = 3;
+  repeated string paths = 4;
+  bool amend = 5;
+  string branch = 6;
+  string commit = 7;
+  int32 stash = 8;
+  bool rebase = 9;
+  bool force = 10;
+  string git_tag = 11;
+  // worktree acts on the session worktree at target (merge, pull_request,
+  // remove_worktree); the daemon looks it up itself rather than trusting a
+  // caller-supplied Worktree.
+  bool worktree = 12;
+  // branches are a restack's, bottom first, at most 16.
+  repeated string branches = 13;
+  string tag = 14;
+  string stash_message = 15;
+  string tag_annotation = 16;
+}
+
+message GitServiceRunResponse {
+  string job_id = 1;
+}
+
+// GitServiceDraftTextRequest asks the local daemon to draft text for a
+// repository's pending commit or pull request.
+message GitServiceDraftTextRequest {
+  GitTarget target = 1;
+  DraftKind kind = 2;
+  // base is the target base branch when kind is "pr"; empty lets the daemon
+  // resolve the worktree base or repository default branch.
+  string base = 3;
+  // paths selects the exact files a commit draft represents; empty drafts the
+  // default pending changes (or HEAD alone when amend is true).
+  repeated string paths = 4;
+  // amend says a commit draft is amending HEAD rather than creating a new commit.
+  bool amend = 5;
+}
+
+message GitServiceDraftTextResponse {
+  string title = 1;
+  string body = 2;
+  string model = 3;
+  bool available = 4;
+  string error = 5;
+  // resolved_base is the exact base branch name diffed for a "pr" draft.
+  string resolved_base = 6;
+}
+
+// ForgeService reads pull request, review, and CI status/logs for a repository.
+// Rate limit: 30/min.
+service ForgeService {
+  // BranchStatus returns the pull request and CI runs of a branch, as the
+  // Git panel's forge line shows them.
+  rpc BranchStatus(ForgeServiceBranchStatusRequest) returns (ForgeServiceBranchStatusResponse) {
+    option (permission) = "forge:read";
+    option (gesture) = GESTURE_NONE;
+  }
+
+  // PullRequestDetail reads a pull request's checks, reviews, and inline
+  // review comments. Number 0 reads the currently checked-out branch's PR.
+  rpc PullRequestDetail(ForgeServicePullRequestDetailRequest) returns (ForgeServicePullRequestDetailResponse) {
+    option (permission) = "forge:read";
+    option (gesture) = GESTURE_NONE;
+  }
+
+  // FailedLogs reads the tail of a failed CI run's failed step logs.
+  rpc FailedLogs(ForgeServiceFailedLogsRequest) returns (ForgeServiceFailedLogsResponse) {
+    option (permission) = "forge:read";
+    option (gesture) = GESTURE_NONE;
+  }
+
+  // List lists a repository's pull requests, issues, or Actions runs, the
+  // most recently active first.
+  rpc List(ForgeServiceListRequest) returns (ForgeServiceListResponse) {
+    option (permission) = "forge:read";
+    option (gesture) = GESTURE_NONE;
+  }
+
+  // View reads one pull request, issue, or Actions run in full: its body,
+  // conversation, changed files, and checks or jobs. A pull request numbered
+  // 0 is the one of the branch checked out.
+  rpc View(ForgeServiceViewRequest) returns (ForgeServiceViewResponse) {
+    option (permission) = "forge:read";
+    option (gesture) = GESTURE_NONE;
+  }
+
+  rpc Run(ForgeServiceRunRequest) returns (ForgeServiceRunResponse) {
+    option (permission) = "forge:write";
+    option (gesture) = GESTURE_ANY;
+  }
+
+  rpc Diff(ForgeServiceDiffRequest) returns (ForgeServiceDiffResponse) {
+    option (permission) = "forge:read";
+    option (gesture) = GESTURE_NONE;
+  }
+}
+
+// ForgeServiceBranchStatusRequest asks for the forge status of a branch.
+message ForgeServiceBranchStatusRequest {
+  GitTarget target = 1;
+  string branch = 2;
+}
+
+// ForgeServiceBranchStatusResponse holds the pull request and CI summary for a
+// branch on its forge.
+message ForgeServiceBranchStatusResponse {
+  optional ForgeProvider forge = 1;
+  bool has_pr = 2;
+  int32 pr_number = 3;
+  string pr_title = 4;
+  optional PullRequestState pr_state = 5;
+  string pr_checks = 6;
+  int32 runs = 7;
+  string runs_state = 8;
+  reserved 9;
+  string run_head = 10;
+  string run_id = 11;
+  // url is the repository's address on its forge, as its pull requests'
+  // and runs' addresses give it; "" when the branch has neither yet.
+  string url = 12;
+  // prs are every pull request of the branch, at most 10: the one the
+  // pr_ fields above describe first, then the other open ones, the
+  // drafts, and the merged or closed ones. Empty with no pull request;
+  // a node whose daemon lists only one gives that one.
+  repeated ForgeBranchPullRequest prs = 13;
+  // pr_author is the pull request author's login, when the forge tells it.
+  string pr_author = 14;
+  // pr_fork says the pull request comes from a fork rather than this repository.
+  bool pr_fork = 15;
+  // pr_association is the PR author's tie to the repository (OWNER, MEMBER, ...).
+  string pr_association = 16;
+}
+
+// ForgeBranchPullRequest is one pull request of a branch, as BranchStatus
+// lists it.
+message ForgeBranchPullRequest {
+  int32 number = 1;
+  string title = 2;
+  PullRequestState state = 3;
+  // checks are the head's checks rolled up: "success", "failure",
+  // "pending", or "" with none.
+  string checks = 4;
+  bool draft = 5;
+  string base = 6;
+  string head = 7;
+  string author = 8;
+  // fork says the head branch is a fork's, head_owner's.
+  bool fork = 9;
+  string head_owner = 10;
+  string url = 11;
+  optional ReviewDecision review = 12;
+  // association is the PR author's tie to the repository (OWNER, MEMBER, ...).
+  string association = 13;
+}
+
+// ForgeServicePullRequestDetailRequest asks for a pull request's checks and
+// review comments.
+message ForgeServicePullRequestDetailRequest {
+  GitTarget target = 1;
+  // number is the pull request number; 0 selects the current branch's PR.
+  int32 number = 2;
+}
+
+// ForgeServicePullRequestDetailResponse holds a pull request's metadata,
+// checks, and review/conversation comments.
+message ForgeServicePullRequestDetailResponse {
+  optional ForgeProvider forge = 1;
+  int32 number = 2;
+  string title = 3;
+  optional PullRequestState state = 4;
+  string url = 5;
+  string head = 6;
+  string base = 7;
+  string head_oid = 8;
+  string checks = 9;
+  string body = 10;
+  repeated ForgeCheckEntry check_items = 11;
+  // comments are oldest first, the latest 300 at most.
+  repeated ForgeCommentEntry comments = 12;
+  // viewer is the forge account the node reads it as, which the user's
+  // own comments carry; "" when the forge does not tell.
+  string viewer = 13;
+  // author is the pull request author's login, when the forge tells it.
+  string author = 14;
+  // fork says the pull request comes from a fork rather than this repository.
+  bool fork = 15;
+  // association is the PR author's tie to the repository (OWNER, MEMBER, ...).
+  string association = 16;
+}
+
+// ForgeCheckEntry is one CI check run or commit status on a pull request.
+message ForgeCheckEntry {
+  string name = 1;
+  string workflow = 2;
+  string status = 3;
+  string conclusion = 4;
+  string url = 5;
+  // started and completed are a run's job's times, RFC 3339 formatted; ""
+  // until it starts or ends, or when the forge does not tell.
+  string started = 6;
+  string completed = 7;
+  // steps are a run's job's steps, in order; none for a pull request's
+  // checks.
+  repeated ForgeStepEntry steps = 8;
+}
+
+// ForgeStepEntry is a step of a run's job.
+message ForgeStepEntry {
+  string name = 1;
+  // status is queued, in_progress, or completed.
+  string status = 2;
+  // conclusion is, once completed, success, failure, skipped, and the like.
+  string conclusion = 3;
+  // started and completed are RFC 3339 formatted, "" until set.
+  string started = 4;
+  string completed = 5;
+}
+
+// ForgeCommentEntry is one comment, review, or inline diff review comment on a
+// pull request.
+message ForgeCommentEntry {
+  string author = 1;
+  string body = 2;
+  // time is RFC 3339 formatted.
+  string time = 3;
+  // review is "APPROVED", "CHANGES_REQUESTED", "COMMENTED", or "" for plain
+  // conversation comments.
+  string review = 4;
+  string path = 5;
+  int32 line = 6;
+  // association is the author's tie to the repository: "OWNER",
+  // "MEMBER", "COLLABORATOR", "CONTRIBUTOR", "NONE" and the like, or ""
+  // when the forge does not tell (Forgejo and Gitea do not).
+  string association = 7;
+  // bot says the author is a bot or an app.
+  bool bot = 8;
+}
+
+// ForgeServiceFailedLogsRequest asks for the tail of a failed CI run's logs.
+message ForgeServiceFailedLogsRequest {
+  GitTarget target = 1;
+  string run_id = 2;
+  // max_lines bounds the number of trailing log lines returned (default 250,
+  // max 400).
+  int32 max_lines = 3;
+}
+
+// ForgeServiceFailedLogsResponse holds a failed CI run's trailing error logs.
+message ForgeServiceFailedLogsResponse {
+  string logs = 1;
+  bool truncated = 2;
+  string workflow = 3;
+  string head = 4;
+  string url = 5;
+}
+
+// ForgeServiceListRequest asks for a repository's pull requests, issues, or
+// Actions runs.
+message ForgeServiceListRequest {
+  GitTarget target = 1;
+  ForgeItemKind kind = 2;
+  optional ForgeListState state = 3;
+  // branch lists only pull requests from, or runs of, this branch.
+  string branch = 4;
+  // max caps the items listed, at most 100 (default 50).
+  int32 max = 5;
+  // current lists those of the branch checked out, in place of branch.
+  bool current = 6;
+}
+
+// ForgeServiceListResponse holds the items listed and what the forge can do.
+message ForgeServiceListResponse {
+  optional ForgeProvider forge = 1;
+  repeated ForgeOperation ops = 2;
+  repeated ForgeItemEntry items = 3;
+}
+
+// ForgeItemEntry is a pull request, an issue, or an Actions run as a list
+// shows it.
+message ForgeItemEntry {
+  ForgeItemKind kind = 1;
+  uint32 number = 2;
+  string title = 3;
+  string author = 4;
+  // state is a pull request's OPEN, CLOSED, or MERGED; an issue's OPEN or
+  // CLOSED; a run's queued, in_progress, or completed.
+  string state = 5;
+  string url = 6;
+  // updated is RFC 3339 formatted.
+  string updated = 7;
+  bool draft = 8;
+  // head is a pull request's branch, or the branch a run is of.
+  string head = 9;
+  string base = 10;
+  string head_oid = 11;
+  string checks = 12;
+  repeated string labels = 13;
+  // workflow is a run's workflow name.
+  string workflow = 14;
+  // event is what started a run: "push", "pull_request", and the like.
+  string event = 15;
+  // fork says the pull request or run is of another repository's branch.
+  bool fork = 16;
+  string association = 17;
+  // started is when a run started, RFC 3339 formatted; "" for the rest, or
+  // when the forge does not tell.
+  string started = 18;
+  string run_id = 19;
+}
+
+// ForgeServiceViewRequest asks for one pull request, issue, or run in full.
+message ForgeServiceViewRequest {
+  GitTarget target = 1;
+  ForgeItemKind kind = 2;
+  uint32 number = 3;
+  // no_files leaves a pull request's changed files out.
+  bool no_files = 4;
+  string run_id = 5;
+}
+
+// ForgeServiceViewResponse holds one pull request, issue, or run in full.
+message ForgeServiceViewResponse {
+  optional ForgeProvider forge = 1;
+  repeated ForgeOperation ops = 2;
+  // none says the branch checked out has no pull request (number 0).
+  bool none = 3;
+  ForgeItemEntry item = 4;
+  string body = 5;
+  // comments are oldest first, the latest 300 at most.
+  repeated ForgeCommentEntry comments = 6;
+  // files are a pull request's changed files, 300 at most.
+  repeated GitFileEntry files = 7;
+  // checks are a pull request's checks, or a run's jobs.
+  repeated ForgeCheckEntry checks = 8;
+  // viewer is the forge account the node reads it as; "" when the forge
+  // does not tell.
+  string viewer = 9;
+  string remote = 10;
+}
+
+message ForgeServiceRunRequest {
+  GitTarget target = 1;
+  string tag = 2;
+  oneof op {
+    ForgePrCreate pr_create = 3;
+    ForgePrCheckout pr_checkout = 4;
+    ForgeComment comment = 5;
+    ForgeReview review = 6;
+    ForgePrFetch pr_fetch = 7;
+    ForgeRunRerun run_rerun = 8;
+    ForgeRunCancel run_cancel = 9;
+    ForgeFileViewed file_viewed = 10;
+    ForgeFileUnviewed file_unviewed = 11;
+    ForgePrBase pr_base = 12;
+    ForgePrMerge pr_merge = 13;
+    ForgeStackMerge stack_merge = 14;
+  }
+}
+
+// ForgeServiceDiffRequest asks for a pull request's change.
+message ForgeServiceDiffRequest {
+  GitTarget target = 1;
+  uint32 number = 2;
+  // max caps the diff's bytes: 0 for 256 KiB, at most 1 MiB.
+  int32 max = 3;
+}
+
+// ForgeServiceDiffResponse holds a pull request's change as a unified diff.
+message ForgeServiceDiffResponse {
+  string diff = 1;
+  // truncated says the diff was cut at max, at a file's or hunk's start
+  // where one falls.
+  bool truncated = 2;
+}
+
+message ForgeServiceRunResponse {
+  string job_id = 1;
+}
+
+// Validates credentials against the target repository’s own HTTPS remote.
+message AuthenticateRequest {
+  GitTarget target = 1;
+  string username = 2;
+  string password = 3 [debug_redact = true];
+  bool save = 4;
+}
+
+message AuthenticateResponse {}
+
+enum GitOperation {
+  GIT_OPERATION_UNSPECIFIED = 0;
+  GIT_OPERATION_COMMIT = 1;
+  GIT_OPERATION_PUSH = 2;
+  GIT_OPERATION_PULL = 3;
+  GIT_OPERATION_FETCH = 4;
+  GIT_OPERATION_CHECKOUT = 5;
+  GIT_OPERATION_BRANCH = 6;
+  GIT_OPERATION_MERGE = 7;
+  GIT_OPERATION_PULL_REQUEST = 8;
+  GIT_OPERATION_REMOVE_WORKTREE = 9;
+  GIT_OPERATION_DISCARD_FILES = 10;
+  GIT_OPERATION_IGNORE = 11;
+  GIT_OPERATION_STASH = 12;
+  GIT_OPERATION_STASH_APPLY = 13;
+  GIT_OPERATION_STASH_POP = 14;
+  GIT_OPERATION_STASH_DROP = 15;
+  GIT_OPERATION_TRACK = 16;
+  GIT_OPERATION_DELETE_BRANCH = 17;
+  GIT_OPERATION_MERGE_BRANCH = 18;
+  GIT_OPERATION_REBASE = 19;
+  GIT_OPERATION_DETACH = 20;
+  GIT_OPERATION_CHERRY_PICK = 21;
+  GIT_OPERATION_REVERT = 22;
+  GIT_OPERATION_TAG = 23;
+  GIT_OPERATION_CONTINUE = 24;
+  GIT_OPERATION_ABORT = 25;
+  GIT_OPERATION_RESTACK = 26;
+}
+
+enum DiffScope {
+  DIFF_SCOPE_UNSPECIFIED = 0;
+  DIFF_SCOPE_LATEST_TURN = 1;
+  DIFF_SCOPE_BRANCH = 2;
+  DIFF_SCOPE_UNCOMMITTED = 3;
+  DIFF_SCOPE_COMMIT = 4;
+}
+
+enum DraftKind {
+  DRAFT_KIND_UNSPECIFIED = 0;
+  DRAFT_KIND_COMMIT = 1;
+  DRAFT_KIND_PR = 2;
+}
+
+enum ForgeItemKind {
+  FORGE_ITEM_KIND_UNSPECIFIED = 0;
+  FORGE_ITEM_KIND_PR = 1;
+  FORGE_ITEM_KIND_ISSUE = 2;
+  FORGE_ITEM_KIND_RUN = 3;
+}
+
+enum ForgeOperation {
+  FORGE_OPERATION_UNSPECIFIED = 0;
+  FORGE_OPERATION_PR_CREATE = 1;
+  FORGE_OPERATION_PR_CHECKOUT = 2;
+  FORGE_OPERATION_COMMENT = 3;
+  FORGE_OPERATION_REVIEW = 4;
+  FORGE_OPERATION_PR_FETCH = 5;
+  FORGE_OPERATION_RUN_RERUN = 6;
+  FORGE_OPERATION_RUN_CANCEL = 7;
+  FORGE_OPERATION_FILE_VIEWED = 8;
+  FORGE_OPERATION_FILE_UNVIEWED = 9;
+  FORGE_OPERATION_PR_BASE = 10;
+  FORGE_OPERATION_PR_MERGE = 11;
+  FORGE_OPERATION_STACK_MERGE = 12;
+}
+
+enum ReviewAction {
+  REVIEW_ACTION_UNSPECIFIED = 0;
+  REVIEW_ACTION_APPROVE = 1;
+  REVIEW_ACTION_REQUEST_CHANGES = 2;
+  REVIEW_ACTION_COMMENT = 3;
+}
+
+enum MergeMethod {
+  MERGE_METHOD_UNSPECIFIED = 0;
+  MERGE_METHOD_MERGE = 1;
+  MERGE_METHOD_SQUASH = 2;
+  MERGE_METHOD_REBASE = 3;
+}
+
+message ForgePrCreate {
+  string title = 1;
+  string body = 2;
+  string base = 3;
+  bool draft = 4;
+}
+
+message ForgePrCheckout {
+  uint32 number = 1;
+}
+
+message ForgeComment {
+  ForgeItemKind kind = 1;
+  uint32 number = 2;
+  string body = 3;
+}
+
+message ForgeReview {
+  uint32 number = 1;
+  ReviewAction review = 2;
+  string body = 3;
+}
+
+message ForgePrFetch {
+  uint32 number = 1;
+}
+
+message ForgeRunRerun {
+  string run_id = 1;
+  bool failed = 2;
+}
+
+message ForgeRunCancel {
+  string run_id = 1;
+}
+
+message ForgeFileViewed {
+  uint32 number = 1;
+  repeated string paths = 2;
+}
+
+message ForgeFileUnviewed {
+  uint32 number = 1;
+  repeated string paths = 2;
+}
+
+message ForgePrBase {
+  uint32 number = 1;
+  string base = 2;
+}
+
+message ForgePrMerge {
+  uint32 number = 1;
+  MergeMethod method = 2;
+  string head = 3;
+}
+
+message ForgeStackMerge {
+  repeated uint32 numbers = 1;
+  string base = 2;
+  repeated string heads = 3;
+  MergeMethod method = 4;
+}
+
+enum FileViewState {
+  FILE_VIEW_STATE_UNSPECIFIED = 0;
+  FILE_VIEW_STATE_VIEWED = 1;
+  FILE_VIEW_STATE_UNVIEWED = 2;
+  FILE_VIEW_STATE_DISMISSED = 3;
+}
+
+enum GitFileStatus {
+  GIT_FILE_STATUS_UNSPECIFIED = 0;
+  GIT_FILE_STATUS_ADDED = 1;
+  GIT_FILE_STATUS_MODIFIED = 2;
+  GIT_FILE_STATUS_DELETED = 3;
+  GIT_FILE_STATUS_RENAMED = 4;
+  GIT_FILE_STATUS_CONFLICTED = 5;
+}
+
+enum ForgeProvider {
+  FORGE_PROVIDER_UNSPECIFIED = 0;
+  FORGE_PROVIDER_GITHUB = 1;
+  FORGE_PROVIDER_FORGEJO = 2;
+  FORGE_PROVIDER_GITEA = 3;
+}
+
+enum PullRequestState {
+  PULL_REQUEST_STATE_UNSPECIFIED = 0;
+  PULL_REQUEST_STATE_OPEN = 1;
+  PULL_REQUEST_STATE_CLOSED = 2;
+  PULL_REQUEST_STATE_MERGED = 3;
+}
+
+enum ForgeListState {
+  FORGE_LIST_STATE_UNSPECIFIED = 0;
+  FORGE_LIST_STATE_OPEN = 1;
+  FORGE_LIST_STATE_CLOSED = 2;
+  FORGE_LIST_STATE_ALL = 3;
+}
+
+enum ReviewDecision {
+  REVIEW_DECISION_UNSPECIFIED = 0;
+  REVIEW_DECISION_APPROVED = 1;
+  REVIEW_DECISION_CHANGES_REQUESTED = 2;
+  REVIEW_DECISION_REVIEW_REQUIRED = 3;
+}

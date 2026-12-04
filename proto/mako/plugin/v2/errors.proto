@@ -1,0 +1,26 @@
+syntax = "proto3";
+
+package mako.plugin.v2;
+
+option go_package = "github.com/ironpark/mako/internal/plugin/hostapiv2";
+
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+  ERROR_CODE_PERMISSION_DENIED = 1;
+  ERROR_CODE_RATE_LIMITED = 2;
+  ERROR_CODE_INVALID_ARGUMENT = 3;
+  ERROR_CODE_NOT_FOUND = 4;
+  ERROR_CODE_UNAVAILABLE = 5;
+  ERROR_CODE_TIMEOUT = 6;
+  ERROR_CODE_QUOTA_EXCEEDED = 7;
+  ERROR_CODE_GESTURE_REQUIRED = 8;
+  ERROR_CODE_CANCELED = 9;
+  ERROR_CODE_INTERNAL = 10;
+}
+
+message HostError {
+  ErrorCode code = 1;
+  string reason = 2;
+  string message = 3;
+  optional uint32 retry_after_ms = 4;
+}

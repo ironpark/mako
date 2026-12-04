@@ -12,14 +12,24 @@ import (
 // and no boundary.
 func genJS(a *api) []byte {
 	var b strings.Builder
-	b.WriteString("// " + header + "\n\n")
+	b.WriteString("// " + a.header() + "\n\n")
 	b.WriteString("// hostApi builds the Host API's bindings over call(method, request), which\n")
 	b.WriteString("// returns a promise of the method's response.\n")
+	if a.Version == V2 {
+		writeCodec(&b, a)
+	}
 	b.WriteString("export function hostApi(call) {\n  return Object.freeze({\n")
+	if a.Version == V2 {
+		b.WriteString("    Error: MakoError,\n")
+	}
 	for _, s := range a.services {
 		fmt.Fprintf(&b, "    %s: Object.freeze({\n", s.js)
 		for _, m := range s.methods {
-			fmt.Fprintf(&b, "      %s: (req) => call(%q, req),\n", m.js, m.key())
+			if a.Version == V2 {
+				fmt.Fprintf(&b, "      %s: (req) => invoke(call, %q, %q, %q, req),\n", m.js, m.key(), m.in.name, m.out.name)
+			} else {
+				fmt.Fprintf(&b, "      %s: (req) => call(%q, req),\n", m.js, m.key())
+			}
 		}
 		b.WriteString("    }),\n")
 	}
@@ -31,11 +41,18 @@ func genJS(a *api) []byte {
 // its blocks and the UI vocabulary are (dtsPreamble).
 func genDTS(a *api) []byte {
 	var b strings.Builder
-	b.WriteString("// " + header + "\n")
-	b.WriteString(dtsPreamble)
-	b.WriteString("\n// The Host API, from proto/mako/plugin/v1. A method that needs a permission\n")
+	b.WriteString("// " + a.header() + "\n")
+	if a.Version == V1 {
+		b.WriteString(dtsPreamble)
+	} else {
+		b.WriteString(v2Declarations)
+	}
+	fmt.Fprintf(&b, "\n// The Host API, from proto/mako/plugin/%s. A method that needs a permission\n", a.Version)
 	b.WriteString("// fails unless the plugin's manifest asks for it and the user allowed it.\n\n")
 	b.WriteString("export interface HostApi {\n")
+	if a.Version == V2 {
+		b.WriteString("  readonly Error: typeof MakoError;\n")
+	}
 	for _, s := range a.services {
 		prefixed(&b, "  ", "/** ", oneLine(s.doc))
 		fmt.Fprintf(&b, "  readonly %s: %sApi;\n", s.js, s.short)
@@ -61,7 +78,11 @@ func genDTS(a *api) []byte {
 				doc += "\n\n"
 			}
 			jsdoc(&b, "  ", doc+need)
-			fmt.Fprintf(&b, "  %s(req?: %s): Promise<%s>;\n", m.js, m.in.name, m.out.name)
+			optional := "?"
+			if a.Version == V2 && m.in.requiresInput() {
+				optional = ""
+			}
+			fmt.Fprintf(&b, "  %s(req%s: %s): Promise<%s>;\n", m.js, optional, m.in.name, m.out.name)
 		}
 		b.WriteString("}\n")
 	}
@@ -70,6 +91,9 @@ func genDTS(a *api) []byte {
 		jsdoc(&b, "", e.doc)
 		quoted := make([]string, len(e.values))
 		for i, v := range e.values {
+			if a.Version == V2 {
+				v = EnumCase(e.name, v)
+			}
 			quoted[i] = fmt.Sprintf("%q", v)
 		}
 		fmt.Fprintf(&b, "export type %s = %s;\n", e.name, strings.Join(quoted, " | "))
@@ -77,17 +101,69 @@ func genDTS(a *api) []byte {
 	for _, m := range a.messages {
 		b.WriteString("\n")
 		jsdoc(&b, "", m.doc)
-		fmt.Fprintf(&b, "export interface %s {\n", m.name)
-		for _, f := range m.fields {
-			jsdoc(&b, "  ", f.doc)
-			fmt.Fprintf(&b, "  %s?: %s;\n", f.json, tsType(f))
+		if len(m.variants) > 0 {
+			fmt.Fprintf(&b, "export type %s = {\n", m.name)
+		} else {
+			fmt.Fprintf(&b, "export interface %s {\n", m.name)
 		}
-		b.WriteString("}\n")
+		for _, f := range m.fields {
+			if f.group != nil {
+				continue
+			}
+			jsdoc(&b, "  ", f.doc)
+			optional := "?"
+			if a.Version == V2 && f.requiredEnum() {
+				optional = ""
+			}
+			fmt.Fprintf(&b, "  %s%s: %s;\n", f.json, optional, tsType(f))
+		}
+		b.WriteString("}")
+		for _, g := range m.variants {
+			var cases []string
+			for _, arm := range g.arms {
+				typ := strings.TrimSuffix(tsType(arm), " | null")
+				if arm.topic != nil {
+					cases = append(cases, fmt.Sprintf("{ topic: %q; payload: %s }", arm.topic.name, typ))
+				} else {
+					cases = append(cases, fmt.Sprintf("{ kind: %q; value: %s }", snakeToKebab(arm.name), typ))
+				}
+			}
+			if g.arms[0].topic != nil {
+				fmt.Fprintf(&b, " & (\n  %s\n)", strings.Join(cases, " |\n  "))
+			} else {
+				optional := ""
+				if g.optional {
+					optional = "?"
+				}
+				fmt.Fprintf(&b, " & { %s%s:\n  %s\n}", lowerCamel(snakeToCamel(g.name)), optional, strings.Join(cases, " |\n  "))
+			}
+		}
+		if len(m.variants) > 0 {
+			b.WriteString(";")
+		}
+		b.WriteString("\n")
 	}
 	return []byte(b.String())
 }
 
-// tsType is a field's TypeScript type, as protojson writes it.
+func (f *field) requiredEnum() bool {
+	return f.enum != nil && !f.optional && !f.repeated && f.group == nil
+}
+
+func (m *message) requiresInput() bool {
+	for _, g := range m.variants {
+		if !g.optional {
+			return true
+		}
+	}
+	for _, f := range m.fields {
+		if f.requiredEnum() {
+			return true
+		}
+	}
+	return false
+}
+
 func tsType(f *field) string {
 	if f.mapVal != nil {
 		return "Record<string, " + tsType(f.mapVal) + ">"
@@ -737,4 +813,130 @@ export interface Ui {
   /** A declarative interactive node-edge graph canvas (up to 120 nodes, 400 edges); onChange fires clicked node ID. */
   graph(nodes: GraphNode[], edges: GraphEdge[], opts?: NodeOptions): UiNode;
 }
+`
+
+const v2Declarations = `
+export type HostErrorCode = ErrorCode;
+export class MakoError extends Error {
+  constructor(error: HostError);
+  readonly code: HostErrorCode;
+  readonly reason: string;
+  readonly retryAfterMs?: number;
+}
+export function hostApi(call: (method: string, request: unknown) => Promise<
+  {ok: true; value: unknown} | {ok: false; error: unknown}
+>): HostApi;
+export function decodePluginEvent(wire: unknown): PluginEvent;
+`
+
+func writeCodec(b *strings.Builder, a *api) {
+	b.WriteString("const enums = {\n")
+	for _, e := range a.enums {
+		fmt.Fprintf(b, "  %s: {", e.name)
+		for _, v := range e.values {
+			fmt.Fprintf(b, "%q: %q, ", EnumCase(e.name, v), v)
+		}
+		b.WriteString("},\n")
+	}
+	b.WriteString("};\nconst records = {\n")
+	for _, m := range a.messages {
+		fmt.Fprintf(b, "  %s: {", m.name)
+		for _, f := range m.fields {
+			t := f
+			modifier := ""
+			switch {
+			case f.mapVal != nil:
+				t = f.mapVal
+				modifier = "map"
+			case f.repeated:
+				modifier = "list"
+			}
+			name := ""
+			if t.enum != nil {
+				name = t.enum.name
+			}
+			if t.msg != nil {
+				name = t.msg.name
+			}
+			if name == "" && f.group == nil {
+				continue
+			}
+			fmt.Fprintf(b, "%s: [%q, %q", f.json, name, modifier)
+			if g := f.group; g != nil {
+				tag := snakeToKebab(f.name)
+				if f.topic != nil {
+					tag = f.topic.name
+				}
+				fmt.Fprintf(b, ", %q, %q, %t, %t", lowerCamel(snakeToCamel(g.name)), tag, f.topic != nil, g.optional)
+			}
+			b.WriteString("], ")
+		}
+		b.WriteString("},\n")
+	}
+	b.WriteString("};\n")
+	b.WriteString(v2Codec)
+}
+
+const v2Codec = `
+export class MakoError extends Error {
+  constructor(error) {
+    super(error.message ?? "");
+    this.name = "MakoError";
+    this.code = error.code;
+    this.reason = error.reason ?? "";
+    this.retryAfterMs = error.retryAfterMs;
+  }
+}
+
+function convert(type, input, encode) {
+  if (type === "" || input == null) return input;
+  if (Object.hasOwn(enums, type)) {
+    const cases = enums[type];
+    if (encode && Object.hasOwn(cases, input)) return cases[input];
+    if (!encode) {
+      for (const [tag, wire] of Object.entries(cases)) if (wire === input) return tag;
+    }
+    throw new TypeError("Invalid " + type + ": " + input);
+  }
+
+  const out = {...input};
+  const required = new Set();
+  const selected = new Set();
+  for (const [field, [child, shape, group, tag, event, optional]] of Object.entries(records[type])) {
+    let value = input[field];
+    if (group) {
+      if (!optional || (encode && input[group] != null)) required.add(group);
+      delete out[encode ? group : field];
+      if (encode) {
+        if (event) delete out.topic;
+        if ((event ? input.topic : input[group]?.kind) !== tag) continue;
+        value = event ? input.payload : input[group].value;
+      } else if (value == null) continue;
+      if (selected.has(group) || value == null) throw new TypeError("Invalid " + group);
+      selected.add(group);
+      const payload = convert(child, value, encode);
+      if (encode) out[field] = payload;
+      else if (event) { out.topic = tag; out.payload = payload; }
+      else out[group] = {kind: tag, value: payload};
+    } else if (value != null) {
+      if (shape === "list") out[field] = value.map(v => convert(child, v, encode));
+      else if (shape === "map") out[field] = Object.fromEntries(
+        Object.entries(value).map(([k,v]) => [k, convert(child, v, encode)]));
+      else out[field] = convert(child, value, encode);
+    }
+  }
+  for (const group of required) {
+    if (!selected.has(group)) throw new TypeError("Missing or unknown " + type + "." + group);
+  }
+  return out;
+}
+
+export function decodePluginEvent(wire) { return convert("PluginEvent", wire, false); }
+
+async function invoke(call, method, request, response, req) {
+  const result = await call(method, convert(request, req ?? {}, true));
+  if (!result.ok) throw new MakoError(convert("HostError", result.error, false));
+  return convert(response, result.value, false);
+}
+
 `

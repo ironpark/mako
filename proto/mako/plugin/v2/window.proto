@@ -1,0 +1,202 @@
+syntax = "proto3";
+
+package mako.plugin.v2;
+
+import "mako/plugin/v2/git.proto";
+import "mako/plugin/v2/options.proto";
+
+option go_package = "github.com/ironpark/mako/internal/plugin/hostapiv2";
+
+service WindowService {
+  rpc OpenUrl(OpenUrlRequest) returns (OpenUrlResponse) {
+    option (permission) = "none";
+    option (gesture) = GESTURE_ANY;
+  }
+  rpc Toast(ToastRequest) returns (ToastResponse) {
+    option (permission) = "none";
+    option (gesture) = GESTURE_NONE;
+  }
+  rpc CopyText(CopyTextRequest) returns (CopyTextResponse) {
+    option (permission) = "none";
+    option (gesture) = GESTURE_ANY;
+  }
+  rpc OpenDiff(OpenDiffRequest) returns (OpenDiffResponse) {
+    option (permission) = "none";
+    option (gesture) = GESTURE_ANY;
+  }
+  rpc SearchDiff(SearchDiffRequest) returns (SearchDiffResponse) {
+    option (permission) = "none";
+    option (gesture) = GESTURE_ANY;
+  }
+  rpc OpenFile(OpenFileRequest) returns (OpenFileResponse) {
+    option (permission) = "none";
+    option (gesture) = GESTURE_ANY;
+  }
+  rpc OpenForge(OpenForgeRequest) returns (OpenForgeResponse) {
+    option (permission) = "none";
+    option (gesture) = GESTURE_ANY;
+  }
+  rpc ShowRepository(ShowRepositoryRequest) returns (ShowRepositoryResponse) {
+    option (permission) = "none";
+    option (gesture) = GESTURE_ANY;
+  }
+  rpc CreatePullRequest(CreatePullRequestRequest) returns (CreatePullRequestResponse) {
+    option (permission) = "none";
+    option (gesture) = GESTURE_ANY;
+  }
+  rpc OpenTab(OpenTabRequest) returns (OpenTabResponse) {
+    option (permission) = "none";
+    option (gesture) = GESTURE_ANY;
+  }
+  rpc CloseTab(CloseTabRequest) returns (CloseTabResponse) {
+    option (permission) = "none";
+    option (gesture) = GESTURE_ANY;
+  }
+  rpc OpenSession(OpenSessionRequest) returns (OpenSessionResponse) {
+    option (permission) = "sessions:read";
+    option (gesture) = GESTURE_ANY;
+  }
+  rpc NewSession(NewSessionRequest) returns (NewSessionResponse) {
+    option (permission) = "none";
+    option (gesture) = GESTURE_ANY;
+  }
+  rpc DraftMessage(DraftMessageRequest) returns (DraftMessageResponse) {
+    option (permission) = "sessions:write";
+    option (gesture) = GESTURE_ANY;
+  }
+}
+
+enum ForgeView {
+  FORGE_VIEW_UNSPECIFIED = 0;
+  FORGE_VIEW_PR = 1;
+  FORGE_VIEW_RUNS = 2;
+}
+
+message OpenUrlRequest {
+  string url = 1;
+}
+
+message OpenUrlResponse {}
+
+message ToastRequest {
+  string message = 1;
+}
+
+message ToastResponse {}
+
+message CopyTextRequest {
+  string text = 1;
+}
+
+message CopyTextResponse {}
+
+message OpenDiffRequest {
+  string node = 1;
+  string folder = 2;
+  string repo = 3;
+  string path = 4;
+  string from = 5;
+  optional GitFileStatus status = 6;
+  int32 added = 7;
+  int32 removed = 8;
+  bool binary = 9;
+  string commit = 10;
+  string base = 11;
+  bool preview = 12;
+  uint32 pull = 13;
+  optional DiffScope diff_scope = 14;
+  string checkpoint = 15;
+  string session_id = 16;
+}
+
+message OpenDiffResponse {}
+
+message SearchDiffRequest {
+  string node = 1;
+  string folder = 2;
+  string repo = 3;
+  optional DiffScope diff_scope = 4;
+  string base = 5;
+  string commit = 6;
+  string checkpoint = 7;
+  string session_id = 8;
+}
+
+message SearchDiffResponse {}
+
+message OpenFileRequest {
+  string node = 1;
+  string path = 2;
+  uint32 line = 3;
+}
+
+message OpenFileResponse {}
+
+message OpenForgeRequest {
+  string node = 1;
+  string folder = 2;
+  ForgeView kind = 3;
+  uint32 number = 4;
+  string run_id = 5;
+}
+
+message OpenForgeResponse {}
+
+message ShowRepositoryRequest {
+  string node = 1;
+  string folder = 2;
+}
+
+message ShowRepositoryResponse {}
+
+message CreatePullRequestRequest {
+  string node = 1;
+  string folder = 2;
+}
+
+message CreatePullRequestResponse {}
+
+message OpenTabRequest {
+  string block = 1;
+  string key = 2;
+  string title = 3;
+  string icon = 4;
+  map<string, string> params = 5;
+  string scope = 6;
+  bool preview = 7;
+}
+
+message OpenTabResponse {}
+
+message CloseTabRequest {
+  string block = 1;
+  string key = 2;
+}
+
+message CloseTabResponse {}
+
+message OpenSessionRequest {
+  string session_id = 1;
+  string node = 2;
+}
+
+message OpenSessionResponse {}
+
+message NewSessionRequest {
+  string node = 1;
+  string folder = 2;
+  string prompt = 3;
+  bool worktree = 4;
+  string branch = 5;
+  string base = 6;
+  string start = 7;
+  uint32 pull = 8;
+}
+
+message NewSessionResponse {}
+
+message DraftMessageRequest {
+  string text = 1;
+}
+
+message DraftMessageResponse {}

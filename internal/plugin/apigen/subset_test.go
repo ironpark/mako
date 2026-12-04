@@ -6,7 +6,11 @@ import (
 
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/types/descriptorpb"
+
+	"github.com/ironpark/mako/internal/plugin/hostapi"
+	v2 "github.com/ironpark/mako/internal/plugin/hostapiv2"
 )
 
 // methodOpts are a method's options with permission perm, set as the
@@ -15,11 +19,11 @@ func methodOpts(perm string, unavailable bool) *descriptorpb.MethodOptions {
 	o := &descriptorpb.MethodOptions{}
 	var raw []byte
 	if perm != "" {
-		raw = protowire.AppendTag(raw, permissionField, protowire.BytesType)
+		raw = protowire.AppendTag(raw, 51001, protowire.BytesType)
 		raw = protowire.AppendString(raw, perm)
 	}
 	if unavailable {
-		raw = protowire.AppendTag(raw, unavailableField, protowire.VarintType)
+		raw = protowire.AppendTag(raw, 51002, protowire.VarintType)
 		raw = protowire.AppendVarint(raw, 1)
 	}
 	o.ProtoReflect().SetUnknown(raw)
@@ -40,7 +44,7 @@ func msgField(name string, num int32, typeName string) *descriptorpb.FieldDescri
 // sample is a schema the generator takes: one service of one method.
 func sample() *descriptorpb.FileDescriptorProto {
 	return &descriptorpb.FileDescriptorProto{
-		Name: new("mako/plugin/v1/t.proto"), Package: new(Package), Syntax: new("proto3"),
+		Name: new("mako/plugin/v1/t.proto"), Package: new(V1.ProtoPackage()), Syntax: new("proto3"),
 		MessageType: []*descriptorpb.DescriptorProto{
 			{Name: new("PingRequest"), Field: []*descriptorpb.FieldDescriptorProto{scalarField("text", 1, descriptorpb.FieldDescriptorProto_TYPE_STRING)}},
 			{Name: new("PingResponse")},
@@ -56,7 +60,7 @@ func sample() *descriptorpb.FileDescriptorProto {
 }
 
 func TestSampleGenerates(t *testing.T) {
-	files, err := Generate([]*descriptorpb.FileDescriptorProto{sample()})
+	files, err := V1.Generate(testSchema(sample()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +134,7 @@ func TestRefusesWhatWITCannotSay(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			f := sample()
 			c.change(f)
-			_, err := Generate([]*descriptorpb.FileDescriptorProto{f})
+			_, err := V1.Generate(testSchema(f))
 			if err == nil {
 				t.Fatalf("taken; want it refused for %q", c.want)
 			}
@@ -157,7 +161,7 @@ func TestKeywordsAreEscaped(t *testing.T) {
 	f := sample()
 	f.MessageType[0].Field = append(f.MessageType[0].Field, scalarField("map", 2, descriptorpb.FieldDescriptorProto_TYPE_STRING),
 		scalarField("type", 3, descriptorpb.FieldDescriptorProto_TYPE_STRING))
-	files, err := Generate([]*descriptorpb.FileDescriptorProto{f})
+	files, err := V1.Generate(testSchema(f))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,5 +172,51 @@ func TestKeywordsAreEscaped(t *testing.T) {
 				t.Fatalf("keywords not escaped:\n%s", wit)
 			}
 		}
+	}
+}
+
+func testSchema(f *descriptorpb.FileDescriptorProto) []*descriptorpb.FileDescriptorProto {
+	return []*descriptorpb.FileDescriptorProto{protodesc.ToFileDescriptorProto(hostapi.File_mako_plugin_v1_options_proto), f}
+}
+
+// Synthetic oneofs implement scalar presence, while a real union needs at
+// least one value-carrying case. Check each against actual v2 descriptors.
+func TestV2OneofSubset(t *testing.T) {
+	options := protodesc.ToFileDescriptorProto(v2.File_mako_plugin_v2_options_proto)
+	file := func() *descriptorpb.FileDescriptorProto {
+		return protodesc.ToFileDescriptorProto(v2.File_mako_plugin_v2_errors_proto)
+	}
+	for _, tc := range []struct {
+		name, want string
+		mutate     func(*descriptorpb.FileDescriptorProto)
+	}{
+		{"empty oneof", "empty oneof", func(f *descriptorpb.FileDescriptorProto) {
+			m := f.MessageType[0]
+			m.OneofDecl = append(m.OneofDecl, &descriptorpb.OneofDescriptorProto{Name: new("empty")})
+		}},
+		{"empty arm", "no empty record", func(f *descriptorpb.FileDescriptorProto) {
+			m := f.MessageType[0]
+			m.OneofDecl = append(m.OneofDecl, &descriptorpb.OneofDescriptorProto{Name: new("choice")})
+			f.MessageType = append(f.MessageType, &descriptorpb.DescriptorProto{Name: new("Empty")})
+			arm := msgField("empty", 5, ".mako.plugin.v2.Empty")
+			arm.OneofIndex = new(int32(1))
+			m.Field = append(m.Field, arm)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := file()
+			tc.mutate(f)
+			if _, err := V2.read([]*descriptorpb.FileDescriptorProto{options, f}); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
+	}
+	a, err := V2.read([]*descriptorpb.FileDescriptorProto{options, file()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := a.byName[".mako.plugin.v2.HostError"]
+	if len(m.variants) != 0 || !m.fields[3].optional {
+		t.Fatal("proto3 optional retry_after_ms became a variant")
 	}
 }

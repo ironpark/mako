@@ -1,0 +1,49 @@
+syntax = "proto3";
+
+package mako.plugin.v2;
+
+import "google/protobuf/descriptor.proto";
+
+option go_package = "github.com/ironpark/mako/internal/plugin/hostapiv2";
+
+// These public policy names and their zero defaults are part of the v2 ABI.
+enum GesturePolicy {
+  // buf:lint:ignore ENUM_VALUE_PREFIX
+  // buf:lint:ignore ENUM_ZERO_VALUE_SUFFIX
+  GESTURE_NONE = 0;
+  // buf:lint:ignore ENUM_VALUE_PREFIX
+  GESTURE_ANY = 1;
+  // buf:lint:ignore ENUM_VALUE_PREFIX
+  GESTURE_LOCAL = 2;
+}
+
+enum DeliveryClass {
+  // buf:lint:ignore ENUM_VALUE_PREFIX
+  // buf:lint:ignore ENUM_ZERO_VALUE_SUFFIX
+  DELIVERY_GUARANTEED = 0;
+  // buf:lint:ignore ENUM_VALUE_PREFIX
+  DELIVERY_ORDERED = 1;
+  // buf:lint:ignore ENUM_VALUE_PREFIX
+  DELIVERY_MERGED = 2;
+}
+
+extend google.protobuf.MethodOptions {
+  string permission = 52001;
+  bool unavailable = 52002;
+  GesturePolicy gesture = 52003;
+}
+
+extend google.protobuf.FieldOptions {
+  string topic_name = 52004;
+  string topic_permission = 52005;
+  DeliveryClass delivery_class = 52006;
+  bool wake_allowed = 52007;
+  // Comma-separated envelope paths; payload refers to the selected arm.
+  string entity_key = 52008;
+  string coalesce_key = 52009;
+}
+
+extend google.protobuf.OneofOptions {
+  // An absent selection has public meaning (e.g. a running Job has no result).
+  bool allow_absent = 52010;
+}

@@ -125,3 +125,15 @@ func prefixed(b *strings.Builder, indent, prefix, doc string) {
 		b.WriteString(indent + prefix + l + "\n")
 	}
 }
+
+// EnumCase is an enum value as a WIT case: LEVEL_INFO of Level is info.
+func EnumCase(enumName, value string) string {
+	if enumName == "DeliveryClass" {
+		enumName = "Delivery"
+	}
+	if enumName == "GesturePolicy" {
+		enumName = "Gesture"
+	}
+	prefix := strings.ToUpper(strings.ReplaceAll(kebab(enumName), "-", "_")) + "_"
+	return strings.ToLower(strings.ReplaceAll(strings.TrimPrefix(value, prefix), "_", "-"))
+}

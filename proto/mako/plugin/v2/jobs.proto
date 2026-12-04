@@ -1,0 +1,120 @@
+syntax = "proto3";
+
+package mako.plugin.v2;
+
+import "mako/plugin/v2/errors.proto";
+import "mako/plugin/v2/options.proto";
+
+option go_package = "github.com/ironpark/mako/internal/plugin/hostapiv2";
+
+enum JobKind {
+  JOB_KIND_UNSPECIFIED = 0;
+  JOB_KIND_GIT = 1;
+  JOB_KIND_FORGE = 2;
+  JOB_KIND_AGENT_ASK = 3;
+  JOB_KIND_AGENT_START = 4;
+  JOB_KIND_DECISION = 5;
+  JOB_KIND_LAYOUT = 6;
+}
+
+enum JobStatus {
+  JOB_STATUS_UNSPECIFIED = 0;
+  JOB_STATUS_PENDING_APPROVAL = 1;
+  JOB_STATUS_RUNNING = 2;
+  JOB_STATUS_COMPLETED = 3;
+  JOB_STATUS_FAILED = 4;
+}
+
+message EventOrigin {
+  string block_id = 1;
+  string scope = 2;
+  string instance_id = 3;
+  uint32 mount_gen = 4;
+}
+
+message GitResult {
+  string output = 1;
+}
+
+message ForgeResult {
+  string output = 1;
+  uint32 number = 2;
+  string run_id = 3;
+}
+
+message AgentAskResult {
+  string output = 1;
+  bool truncated = 2;
+  uint32 elapsed_ms = 3;
+}
+
+message AgentStartResult {
+  string session_id = 1;
+}
+
+message DecisionResult {
+  string response_json = 1;
+  uint32 elapsed_ms = 2;
+}
+
+message LayoutResult {
+  string document = 1;
+  string revision = 2;
+}
+
+// Active jobs have no result. Completed jobs carry the result for their
+// kind. Failed jobs carry a structured error.
+message Job {
+  string job_id = 1;
+  JobKind kind = 2;
+  JobStatus status = 3;
+  string tag = 4;
+  EventOrigin origin = 5;
+  HostError error = 6;
+  oneof result {
+    option (allow_absent) = true;
+    GitResult git = 7;
+    ForgeResult forge = 8;
+    AgentAskResult agent_ask = 9;
+    AgentStartResult agent_start = 10;
+    DecisionResult decision = 11;
+    LayoutResult layout = 12;
+  }
+}
+
+service JobsService {
+  rpc ListJobs(ListJobsRequest) returns (ListJobsResponse) {
+    option (permission) = "none";
+    option (gesture) = GESTURE_NONE;
+  }
+  rpc GetJob(GetJobRequest) returns (GetJobResponse) {
+    option (permission) = "none";
+    option (gesture) = GESTURE_NONE;
+  }
+  rpc CancelJob(CancelJobRequest) returns (CancelJobResponse) {
+    option (permission) = "none";
+    option (gesture) = GESTURE_NONE;
+  }
+}
+
+message ListJobsRequest {}
+
+message ListJobsResponse {
+  repeated Job jobs = 1;
+}
+
+message GetJobRequest {
+  string job_id = 1;
+}
+
+message GetJobResponse {
+  Job job = 1;
+}
+
+message CancelJobRequest {
+  string job_id = 1;
+}
+
+message CancelJobResponse {
+  Job job = 1;
+}

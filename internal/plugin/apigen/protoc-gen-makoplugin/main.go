@@ -1,6 +1,5 @@
-// protoc-gen-makoplugin is the protoc plugin buf runs (`make proto`) to
-// generate the plugin Host API from proto/mako/plugin/v1; see
-// internal/plugin/apigen.
+// protoc-gen-makoplugin generates the selected plugin API. The default v1
+// template and the version=v2 template can run independently in one checkout.
 package main
 
 import (
@@ -39,15 +38,23 @@ func run(in io.Reader, out io.Writer) error {
 	for _, name := range req.GetFileToGenerate() {
 		generate[name] = true
 	}
-	var files = req.GetProtoFile()
+	version := apigen.V1
+	switch req.GetParameter() {
+	case "", "version=v1":
+	case "version=v2":
+		version = apigen.V2
+	default:
+		return fmt.Errorf("unknown generator option %q", req.GetParameter())
+	}
+	files := req.GetProtoFile()
 	mine := false
 	for _, f := range files {
-		if generate[f.GetName()] && f.GetPackage() == apigen.Package {
+		if generate[f.GetName()] && f.GetPackage() == version.ProtoPackage() {
 			mine = true
 		}
 	}
 	if mine {
-		gen, err := apigen.Generate(files)
+		gen, err := version.Generate(files)
 		if err != nil {
 			resp.Error = new(err.Error())
 		}

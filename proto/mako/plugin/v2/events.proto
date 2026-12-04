@@ -1,0 +1,235 @@
+syntax = "proto3";
+
+package mako.plugin.v2;
+
+import "mako/plugin/v2/host.proto";
+import "mako/plugin/v2/jobs.proto";
+import "mako/plugin/v2/options.proto";
+
+option go_package = "github.com/ironpark/mako/internal/plugin/hostapiv2";
+
+// AND across populated fields, OR within each field. Only the envelope is matched.
+message EventFilter {
+  repeated string scopes = 1;
+  repeated string nodes = 2;
+  repeated string projects = 3;
+  repeated string sessions = 4;
+  repeated string path_globs = 5;
+}
+
+message SessionStatusChange {
+  SessionStatus status = 1;
+  optional SessionStatus previous_status = 2;
+}
+
+message TurnCompleted {
+  string turn_id = 1;
+}
+
+message ApprovalRequested {
+  string approval_id = 1;
+  string tool = 2;
+}
+
+message GitChanged {
+  repeated string paths = 1;
+}
+
+message DbSynced {
+  repeated string tables = 1;
+  uint32 rows = 2;
+}
+
+message SettingsChanged {
+  string key = 1;
+}
+
+// The selected payload arm identifies the topic. resync asks the consumer to
+// refresh its snapshot after loss or watcher recovery.
+message PluginEvent {
+  string id = 1;
+  string subscription_id = 2;
+  string scope = 3;
+  string node = 4;
+  string project = 5;
+  string session = 6;
+  string path = 7;
+  bool resync = 8;
+  EventOrigin origin = 9;
+  oneof payload {
+    Job job_started = 10 [
+      (topic_name) = "job.started",
+      (topic_permission) = "none",
+      (delivery_class) = DELIVERY_ORDERED,
+      (wake_allowed) = true,
+      (entity_key) = "payload.job_id",
+      (coalesce_key) = ""
+    ];
+    Job job_completed = 11 [
+      (topic_name) = "job.completed",
+      (topic_permission) = "none",
+      (delivery_class) = DELIVERY_GUARANTEED,
+      (wake_allowed) = true,
+      (entity_key) = "payload.job_id",
+      (coalesce_key) = ""
+    ];
+    Job job_failed = 12 [
+      (topic_name) = "job.failed",
+      (topic_permission) = "none",
+      (delivery_class) = DELIVERY_GUARANTEED,
+      (wake_allowed) = true,
+      (entity_key) = "payload.job_id",
+      (coalesce_key) = ""
+    ];
+    Session session_started = 13 [
+      (topic_name) = "session.started",
+      (topic_permission) = "sessions:read",
+      (delivery_class) = DELIVERY_ORDERED,
+      (wake_allowed) = true,
+      (entity_key) = "session",
+      (coalesce_key) = ""
+    ];
+    Session session_ended = 14 [
+      (topic_name) = "session.ended",
+      (topic_permission) = "sessions:read",
+      (delivery_class) = DELIVERY_ORDERED,
+      (wake_allowed) = true,
+      (entity_key) = "session",
+      (coalesce_key) = ""
+    ];
+    Session session_slept = 15 [
+      (topic_name) = "session.slept",
+      (topic_permission) = "sessions:read",
+      (delivery_class) = DELIVERY_ORDERED,
+      (wake_allowed) = true,
+      (entity_key) = "session",
+      (coalesce_key) = ""
+    ];
+    SessionStatusChange session_status = 16 [
+      (topic_name) = "session.status",
+      (topic_permission) = "sessions:read",
+      (delivery_class) = DELIVERY_MERGED,
+      (wake_allowed) = true,
+      (entity_key) = "session",
+      (coalesce_key) = "session"
+    ];
+    TurnCompleted session_turn_completed = 17 [
+      (topic_name) = "session.turnCompleted",
+      (topic_permission) = "sessions:read",
+      (delivery_class) = DELIVERY_ORDERED,
+      (wake_allowed) = true,
+      (entity_key) = "session",
+      (coalesce_key) = ""
+    ];
+    ApprovalRequested session_approval_requested = 18 [
+      (topic_name) = "session.approvalRequested",
+      (topic_permission) = "sessions:read",
+      (delivery_class) = DELIVERY_ORDERED,
+      (wake_allowed) = true,
+      (entity_key) = "session",
+      (coalesce_key) = ""
+    ];
+    AgentMessage session_message = 19 [
+      (topic_name) = "session.message",
+      (topic_permission) = "sessions:read",
+      (delivery_class) = DELIVERY_ORDERED,
+      (wake_allowed) = true,
+      (entity_key) = "session",
+      (coalesce_key) = ""
+    ];
+    GitChanged git_changed = 20 [
+      (topic_name) = "git.changed",
+      (topic_permission) = "git:read",
+      (delivery_class) = DELIVERY_MERGED,
+      (wake_allowed) = true,
+      (entity_key) = "path",
+      (coalesce_key) = "path"
+    ];
+    DbSynced db_synced = 21 [
+      (topic_name) = "db.synced",
+      (topic_permission) = "db:sync",
+      (delivery_class) = DELIVERY_MERGED,
+      (wake_allowed) = true,
+      (entity_key) = "scope",
+      (coalesce_key) = "scope"
+    ];
+    SettingsChanged settings_changed = 22 [
+      (topic_name) = "settings.changed",
+      (topic_permission) = "none",
+      (delivery_class) = DELIVERY_MERGED,
+      (wake_allowed) = true,
+      (entity_key) = "scope",
+      (coalesce_key) = "scope,payload.key"
+    ];
+  }
+}
+
+message Subscription {
+  string id = 1;
+  repeated string topics = 2;
+  EventFilter filter = 3;
+  bool enabled = 4;
+  bool wake = 5;
+  bool optional = 6;
+}
+
+service EventsService {
+  rpc EnableSubscription(EnableSubscriptionRequest) returns (EnableSubscriptionResponse) {
+    option (permission) = "none";
+    option (gesture) = GESTURE_NONE;
+  }
+  rpc DisableSubscription(DisableSubscriptionRequest) returns (DisableSubscriptionResponse) {
+    option (permission) = "none";
+    option (gesture) = GESTURE_NONE;
+  }
+  rpc ListSubscriptions(ListSubscriptionsRequest) returns (ListSubscriptionsResponse) {
+    option (permission) = "none";
+    option (gesture) = GESTURE_NONE;
+  }
+}
+
+message EnableSubscriptionRequest {
+  string id = 1;
+  // When present, narrows the filter declared by the manifest.
+  EventFilter filter = 2;
+}
+
+message EnableSubscriptionResponse {
+  Subscription subscription = 1;
+}
+
+message DisableSubscriptionRequest {
+  string id = 1;
+}
+
+message DisableSubscriptionResponse {
+  Subscription subscription = 1;
+}
+
+message ListSubscriptionsRequest {}
+
+message ListSubscriptionsResponse {
+  repeated Subscription subscriptions = 1;
+}
+
+message BlockSubscription {
+  string topic = 1;
+  string target = 2;
+  EventFilter filter = 3;
+  bool reload = 4;
+}
+
+message BlockInstance {
+  string block_id = 1;
+  string scope = 2;
+  string instance_id = 3;
+}
+
+// Effects produced during one guest invocation, applied after it returns.
+message EffectsEnvelope {
+  bytes output = 1;
+  optional uint32 refresh = 2;
+  repeated BlockInstance reloads = 3;
+  repeated BlockSubscription subscribes = 4;
+  repeated WriteRequest logs = 5;
+}

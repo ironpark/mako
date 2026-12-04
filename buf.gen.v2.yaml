@@ -1,0 +1,13 @@
+version: v2
+inputs:
+  - directory: proto
+    paths:
+      - proto/mako/plugin/v2
+plugins:
+  - local: protoc-gen-go
+    out: .
+    opt: module=github.com/ironpark/mako
+  - local: ["go", "run", "./internal/plugin/apigen/protoc-gen-makoplugin"]
+    out: .
+    opt: version=v2
+    strategy: all

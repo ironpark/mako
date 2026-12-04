@@ -5,10 +5,6 @@ import (
 	"strings"
 )
 
-// WITPackage is the WIT package the Host API is, at the manifest's api
-// version.
-const WITPackage = "mako:plugin@1.0.0"
-
 // genWIT writes the Host API as WIT: the messages and enums as records and
 // enums of an interface of types, each service as an interface of
 // functions, and a world importing them all, which a plugin's component
@@ -16,8 +12,8 @@ const WITPackage = "mako:plugin@1.0.0"
 // error's message; an empty message is no parameter, or no value.
 func genWIT(a *api) []byte {
 	var b strings.Builder
-	b.WriteString("// " + header + "\n\n")
-	fmt.Fprintf(&b, "package %s;\n\n", WITPackage)
+	b.WriteString("// " + a.header() + "\n\n")
+	fmt.Fprintf(&b, "package %s;\n\n", a.WITPackage())
 
 	b.WriteString("/// The records and enums the Host API's functions take and give.\ninterface types {\n")
 	for i, e := range a.enums {
@@ -27,7 +23,7 @@ func genWIT(a *api) []byte {
 		prefixed(&b, "  ", "/// ", e.doc)
 		fmt.Fprintf(&b, "  enum %s {\n", witIdent(kebab(e.name)))
 		for _, v := range e.values {
-			fmt.Fprintf(&b, "    %s,\n", witIdent(enumCase(e.name, v)))
+			fmt.Fprintf(&b, "    %s,\n", witIdent(EnumCase(e.name, v)))
 		}
 		b.WriteString("  }\n")
 	}
@@ -40,9 +36,26 @@ func genWIT(a *api) []byte {
 			b.WriteString("\n")
 		}
 		first = false
+		for _, g := range m.variants {
+			fmt.Fprintf(&b, "  variant %s {\n", witIdent(kebab(g.typeName)))
+			for _, arm := range g.arms {
+				fmt.Fprintf(&b, "    %s(%s),\n", witIdent(snakeToKebab(arm.name)), witType(arm))
+			}
+			b.WriteString("  }\n\n")
+		}
 		prefixed(&b, "  ", "/// ", m.doc)
 		fmt.Fprintf(&b, "  record %s {\n", witIdent(kebab(m.name)))
 		for _, f := range m.fields {
+			if g := f.group; g != nil {
+				if f == g.arms[0] {
+					typ := witIdent(kebab(g.typeName))
+					if g.optional {
+						typ = "option<" + typ + ">"
+					}
+					fmt.Fprintf(&b, "    %s: %s,\n", witIdent(snakeToKebab(g.name)), typ)
+				}
+				continue
+			}
 			prefixed(&b, "    ", "/// ", f.doc)
 			fmt.Fprintf(&b, "    %s: %s,\n", witIdent(snakeToKebab(f.name)), witType(f))
 		}
@@ -54,7 +67,13 @@ func genWIT(a *api) []byte {
 		b.WriteString("\n")
 		prefixed(&b, "", "/// ", s.doc)
 		fmt.Fprintf(&b, "interface %s {\n", witIdent(kebab(s.short)))
-		if uses := s.uses(); len(uses) > 0 {
+		uses := s.uses()
+		errType := "string"
+		if a.Version == V2 {
+			errType = "host-error"
+			uses = append(uses, errType)
+		}
+		if len(uses) > 0 {
 			idents := make([]string, len(uses))
 			for i, u := range uses {
 				idents[i] = witIdent(u)
@@ -81,15 +100,21 @@ func genWIT(a *api) []byte {
 			if len(m.out.fields) > 0 {
 				ok = witIdent(kebab(m.out.name))
 			}
-			fmt.Fprintf(&b, "  %s: func(%s) -> result<%s, string>;\n", witIdent(kebab(m.name)), params, ok)
+			fmt.Fprintf(&b, "  %s: func(%s) -> result<%s, %s>;\n", witIdent(kebab(m.name)), params, ok, errType)
 		}
 		b.WriteString("}\n")
 	}
 
+	if a.Version == V2 {
+		b.WriteString(guestInterface)
+	}
 	b.WriteString("\n/// What a plugin's component imports: the whole Host API. The host\n")
 	b.WriteString("/// refuses at run time the calls the plugin has no permission for.\nworld plugin {\n")
 	for _, s := range a.services {
 		fmt.Fprintf(&b, "  import %s;\n", witIdent(kebab(s.short)))
+	}
+	if a.Version == V2 {
+		b.WriteString("  export guest;\n")
 	}
 	b.WriteString("}\n")
 	return []byte(b.String())
@@ -136,14 +161,27 @@ func witType(f *field) string {
 	switch {
 	case f.repeated:
 		return "list<" + t + ">"
-	case f.optional || f.msg != nil: // a message field may be absent
+	case f.optional || (f.msg != nil && f.group == nil): // a message field may be absent
 		return "option<" + t + ">"
 	}
 	return t
 }
 
-// enumCase is an enum value as a WIT case: LEVEL_INFO of Level is info.
-func enumCase(enumName, value string) string {
-	prefix := strings.ToUpper(strings.ReplaceAll(kebab(enumName), "-", "_")) + "_"
-	return strings.ToLower(strings.ReplaceAll(strings.TrimPrefix(value, prefix), "_", "-"))
+// The guest protocol is independent of host services. Share envelope types
+// with the host so wit-bindgen gives both directions the same type identity.
+const guestInterface = `
+interface guest {
+  use types.{block-instance, effects-envelope, plugin-event};
+
+  activate: func() -> result<effects-envelope, string>;
+  load: func(block: block-instance) -> result<effects-envelope, string>;
+  render: func(block: block-instance) -> result<effects-envelope, string>;
+  event: func(block: block-instance, name: string, args: list<string>) -> result<effects-envelope, string>;
+  plugin-events: func(events: list<plugin-event>) -> result<effects-envelope, string>;
+  command: func(name: string, arg: string) -> result<effects-envelope, string>;
+  call-tool: func(name: string, input: list<u8>) -> result<effects-envelope, string>;
+  save: func() -> result<list<u8>, string>;
+  restore: func(state: list<u8>) -> result<_, string>;
+  evict: func(block: block-instance) -> result<_, string>;
 }
+`
