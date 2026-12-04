@@ -5,10 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
+
+	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -40,7 +44,173 @@ func (m *model) canTransfer(node string) error {
 // shows: how much has moved, of how much when that is known.
 type transfer struct {
 	done, total atomic.Int64
-	buf         []byte // the piece an upload reads into, one for all its files
+	buf         []byte           // the piece an upload reads into, one for all its files
+	tracker     *transferTracker // optional override; nil uses the active window tracker
+}
+
+// transferTracker aggregates active file uploads and downloads and reflects
+// their progress on the window's dock/taskbar progress indicator.
+type transferTracker struct {
+	m       *model
+	mu      sync.Mutex
+	applyMu sync.Mutex // serializes SetProgress deliveries so final ProgressNone always wins
+	active  map[*transfer]struct{}
+	has     bool
+	state   ggui.ProgressState
+	value   float64
+}
+
+var (
+	activeTransferTrackerMu sync.RWMutex
+	activeTransferTracker   *transferTracker
+)
+
+func newTransferTracker(m *model) *transferTracker {
+	return &transferTracker{
+		m:      m,
+		active: map[*transfer]struct{}{},
+	}
+}
+
+func currentTransferTracker() *transferTracker {
+	activeTransferTrackerMu.RLock()
+	tr := activeTransferTracker
+	activeTransferTrackerMu.RUnlock()
+	return tr
+}
+
+// bindTransferTracker connects package-level upload/download calls to m's
+// window progress tracker while the real desktop window is active.
+func (m *model) bindTransferTracker() func() {
+	if m == nil || m.transfers == nil {
+		return func() {}
+	}
+	activeTransferTrackerMu.Lock()
+	activeTransferTracker = m.transfers
+	activeTransferTrackerMu.Unlock()
+	return m.unbindTransferTracker
+}
+
+func (m *model) unbindTransferTracker() {
+	if m == nil || m.transfers == nil {
+		return
+	}
+	activeTransferTrackerMu.Lock()
+	if activeTransferTracker == m.transfers {
+		activeTransferTracker = nil
+	}
+	activeTransferTrackerMu.Unlock()
+	m.transfers.clear()
+}
+
+func (m *model) setWindowProgress(state ggui.ProgressState, value float64) {
+	if m == nil {
+		return
+	}
+	if m.setProgressHook != nil {
+		m.setProgressHook(state, value)
+		return
+	}
+	if m.window != nil {
+		m.window.SetProgress(state, value)
+	}
+}
+
+func (tr *transferTracker) begin(t *transfer) func() {
+	if tr == nil || t == nil {
+		return func() {}
+	}
+	tr.mu.Lock()
+	tr.active[t] = struct{}{}
+	tr.mu.Unlock()
+	tr.flush()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			tr.mu.Lock()
+			delete(tr.active, t)
+			tr.mu.Unlock()
+			tr.flush()
+		})
+	}
+}
+
+func (tr *transferTracker) clear() {
+	if tr == nil {
+		return
+	}
+	tr.mu.Lock()
+	if len(tr.active) == 0 && (!tr.has || tr.state == ggui.ProgressNone) {
+		tr.mu.Unlock()
+		return
+	}
+	clear(tr.active)
+	tr.mu.Unlock()
+	tr.flush()
+}
+
+func (tr *transferTracker) computeLocked() (ggui.ProgressState, float64) {
+	if len(tr.active) == 0 {
+		return ggui.ProgressNone, 0
+	}
+	var done, total int64
+	for t := range tr.active {
+		done += max(t.done.Load(), 0)
+		total += max(t.total.Load(), 0)
+	}
+	if total <= 0 {
+		return ggui.ProgressIndeterminate, 0
+	}
+	v := min(max(float64(done)/float64(total), 0), 1)
+	return ggui.ProgressNormal, v
+}
+
+func (tr *transferTracker) flush() {
+	if tr == nil {
+		return
+	}
+	tr.applyMu.Lock()
+	defer tr.applyMu.Unlock()
+
+	tr.mu.Lock()
+	state, value := tr.computeLocked()
+	if tr.has && tr.state == state && (state != ggui.ProgressNormal || (math.Abs(tr.value-value) < 0.005 && value > 0 && value < 1)) {
+		tr.mu.Unlock()
+		return
+	}
+	tr.has, tr.state, tr.value = true, state, value
+	m := tr.m
+	tr.mu.Unlock()
+
+	m.setWindowProgress(state, value)
+}
+
+func (t *transfer) activeTracker() *transferTracker {
+	if t != nil && t.tracker != nil {
+		return t.tracker
+	}
+	return currentTransferTracker()
+}
+
+func (t *transfer) addDone(n int64) {
+	if n <= 0 {
+		return
+	}
+	t.done.Add(n)
+	if tr := t.activeTracker(); tr != nil {
+		tr.flush()
+	}
+}
+
+func (t *transfer) addTotal(n int64) {
+	if n <= 0 {
+		return
+	}
+	t.total.Add(n)
+	if tr := t.activeTracker(); tr != nil {
+		tr.flush()
+	}
 }
 
 // freeName is name, or name with a number before its extension, whichever
@@ -80,6 +250,17 @@ func localSize(paths []string) int64 {
 // upload copies the files and folders at paths on this machine into the
 // folder dir on node.
 func upload(ctx context.Context, c *client.Client, node, dir string, paths []string, t *transfer) error {
+	if t == nil {
+		t = &transfer{}
+	}
+	if t.total.Load() == 0 {
+		if total := localSize(paths); total > 0 {
+			t.total.Store(total)
+		}
+	}
+	if tr := t.activeTracker(); tr != nil {
+		defer tr.begin(t)()
+	}
 	taken, err := remoteNames(ctx, c, node, dir)
 	if err != nil {
 		return err
@@ -169,7 +350,7 @@ func uploadFile(ctx context.Context, c *client.Client, node, from, to string, t 
 		if _, err := c.WriteFile(ctx, &protocol.WriteFile{NodeId: node, Path: to, Data: p, Offset: off}); err != nil {
 			return err
 		}
-		t.done.Add(int64(len(p)))
+		t.addDone(int64(len(p)))
 		return nil
 	})
 }
@@ -177,6 +358,16 @@ func uploadFile(ctx context.Context, c *client.Client, node, from, to string, t 
 // download copies the file or folder at from on node into the folder dir
 // here, and returns where it went.
 func download(ctx context.Context, c *client.Client, node, from string, isDir bool, dir string, t *transfer) (string, error) {
+	if t == nil {
+		t = &transfer{}
+	}
+	if tr := t.activeTracker(); tr != nil {
+		defer tr.begin(t)()
+	}
+	return downloadEntry(ctx, c, node, from, isDir, dir, t)
+}
+
+func downloadEntry(ctx context.Context, c *client.Client, node, from string, isDir bool, dir string, t *transfer) (string, error) {
 	name := freeName(baseName(from), func(n string) bool {
 		_, err := os.Lstat(filepath.Join(dir, n))
 		return err == nil
@@ -192,11 +383,13 @@ func download(ctx context.Context, c *client.Client, node, from string, isDir bo
 	if err := os.Mkdir(to, 0o755); err != nil {
 		return "", err
 	}
+	var added int64
 	for _, e := range d.GetEntries() {
-		t.total.Add(e.GetSize())
+		added += e.GetSize()
 	}
+	t.addTotal(added)
 	for _, e := range d.GetEntries() {
-		if _, err := download(ctx, c, node, joinPath(from, e.GetName()), e.GetDir(), to, t); err != nil {
+		if _, err := downloadEntry(ctx, c, node, joinPath(from, e.GetName()), e.GetDir(), to, t); err != nil {
 			return to, err
 		}
 	}
@@ -222,7 +415,7 @@ func downloadFile(ctx context.Context, c *client.Client, node, from, to string, 
 		if _, err := f.Write(p); err != nil {
 			return err
 		}
-		t.done.Add(int64(len(p)))
+		t.addDone(int64(len(p)))
 		return nil
 	})
 }

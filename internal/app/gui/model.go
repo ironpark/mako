@@ -58,8 +58,21 @@ type model struct {
 	hostDial func(context.Context) (hostActor, error)
 	// host is the app's, or a probe's, which shows the notifications;
 	// notifyFailed says once why one could not be shown.
+	app          *ggui.App // nil under a probe
 	host         ggui.Host
 	notifyFailed sync.Once
+	// Optional platform test hooks (nil in production).
+	setBadgeHook            func(string)
+	setProgressHook         func(ggui.ProgressState, float64)
+	reducedMotion           ggui.Readable[bool]
+	highContrast            ggui.Readable[bool]
+	globalShortcutSupported func() bool
+	globalShortcutRegister  func(chord string, fn func()) (func(), error)
+	// transfers tracks active file uploads/downloads for Window.SetProgress.
+	transfers *transferTracker
+	// pendingDeepLink holds a mako:// deep link received before the first
+	// daemon poll populates Sessions and Spaces. UI goroutine only.
+	pendingDeepLink *deepLink
 	// link is the daemon the window talks to, shared with the workers
 	// that poll it; see link.go.
 	link *daemonLink
@@ -114,22 +127,24 @@ type model struct {
 	meshHeld hostDraft
 	// meshHeldFrom is the mesh fields the sync read: a field of meshHeld
 	// that differs from it is held.
-	meshHeldFrom hostDraft
-	RenameOpen   *ggui.StateValue[bool]
-	RenameText   *ggui.StateValue[string]
-	RenameErr    *ggui.StateValue[string]
-	renaming     string // the session RenameOpen names
-	GoalOpen     *ggui.StateValue[bool]
-	GoalText     *ggui.StateValue[string]
-	GoalErr      *ggui.StateValue[string]
-	goalSession  string                   // the session GoalOpen edits
-	FindOpen     *ggui.StateValue[bool]   // the find bar is over the selected session; see find.go
-	FindText     *ggui.StateValue[string] // the words it finds
-	findFocus    bool                     // the find bar's field takes the focus as it is painted
-	quitting     bool
-	quitAsked    bool       // a quit, not the close button, is closing the window; see tray.go
-	tray         *ggui.Tray // the menu bar's icon, in tray mode
-	badge        string     // the count of sessions waiting, as the Dock's badge shows it
+	meshHeldFrom         hostDraft
+	RenameOpen           *ggui.StateValue[bool]
+	RenameText           *ggui.StateValue[string]
+	RenameErr            *ggui.StateValue[string]
+	renaming             string // the session RenameOpen names
+	GoalOpen             *ggui.StateValue[bool]
+	GoalText             *ggui.StateValue[string]
+	GoalErr              *ggui.StateValue[string]
+	goalSession          string                   // the session GoalOpen edits
+	FindOpen             *ggui.StateValue[bool]   // the find bar is over the selected session; see find.go
+	FindText             *ggui.StateValue[string] // the words it finds
+	findFocus            bool                     // the find bar's field takes the focus as it is painted
+	quitting             bool
+	quitAsked            bool                     // a quit, not the close button, is closing the window; see tray.go
+	windowHidden         bool                     // main window is hidden into the tray
+	tray                 *ggui.Tray               // the menu bar's icon, in tray mode
+	badge                string                   // the count of sessions waiting, as the Dock's badge shows it
+	GlobalToggleShortcut *ggui.StateValue[string] // optional OS-wide toggle-window shortcut; "" disables it
 
 	pickers *pickerState      // the command palette and quick open; see pickers.go
 	toaster *ui.ToasterWidget // notices over the window, such as a dropped file sent
@@ -384,106 +399,107 @@ func newModel(cfg *config.Config, addr string) *model {
 	blocks := builtinBlocks()
 	doc := layoutdoc.Default()
 	m := &model{
-		cfg:                 cfg,
-		link:                newDaemonLink(addr, p.Daemon),
-		Prefs:               ggui.State(p),
-		Spaces:              ggui.State(spaceList{}).WithEqual(func(a, b spaceList) bool { return reflect.DeepEqual(a, b) }),
-		Themes:              ggui.State(loadThemes()).WithEqual(maps.Equal),
-		ThemesRead:          ggui.State(0),
-		Page:                ggui.State("workspace"),
-		Section:             ggui.State("general"),
-		Host:                ggui.State(draftFrom(cfg)),
-		formBase:            newHostFormBase(cfg, nil),
-		WorkspaceSync:       ggui.State(workspaceSyncs(cfg)),
-		PluginSync:          ggui.State(cfg.Workspace.PluginsEnabled()),
-		AgentSync:           ggui.State(cfg.Workspace.AgentsEnabled()),
-		IsolateHome:         ggui.State(cfg.IsolateHome),
-		HandoffBudget:       ggui.State(transcript.NormalizeHandoffBudget(cfg.Handoff.BudgetTokens)),
-		SwitchAgent:         newSwitchAgentState(),
-		PromoteWorktree:     newPromoteWorktreeState(),
-		ProjectDirs:         ggui.State(config.NormalizeProjectDirs(cfg.ProjectDirs)).WithEqual(slices.Equal),
-		SSHHosts:            ggui.State(config.NormalizeSSHHosts(cfg.SSHHosts)).WithEqual(equalSSHHosts),
-		SSH:                 newSSHHostAsk(),
-		AgentDraft:          ggui.State(draftAgents(cfg.Agents)).WithEqual(slices.Equal),
-		AgentCatalogs:       ggui.State(map[string][]*protocol.AgentModel{}).WithEqual(equalCatalogMaps),
-		AgentCatalogLoading: ggui.State(map[string]bool{}).WithEqual(maps.Equal),
-		catalogAsked:        map[string]bool{},
-		HomeMigrate:         newHomeMigrateState(),
-		HostNote:            ggui.State(""),
-		HostSaves:           ggui.State(0),
-		RenameOpen:          ggui.State(false),
-		RenameText:          ggui.State(""),
-		RenameErr:           ggui.State(""),
-		GoalOpen:            ggui.State(false),
-		GoalText:            ggui.State(""),
-		GoalErr:             ggui.State(""),
-		FindOpen:            ggui.State(false),
-		FindText:            ggui.State(""),
-		SearchQuery:         ggui.State(""),
-		SearchOpen:          ggui.State(false),
-		Search:              ggui.State(searchView{}).WithEqual(deepEqual),
-		Docs:                ggui.State(map[string]docInfo{}).WithEqual(maps.Equal),
-		docs:                map[string]*document{},
-		Diffs:               ggui.State(map[string]diffTab{}).WithEqual(deepEqual),
-		PluginTabs:          ggui.State(map[string]pluginTab{}).WithEqual(deepEqual),
-		pickers:             newPickerState(),
-		ext:                 newExtState(cfg),
-		plugins:             newPluginsState(),
-		providers:           newProvidersState(),
-		policies:            newPoliciesState(),
-		store:               newStoreState(),
-		AgentBlocks:         ggui.State([]*protocol.AgentBlock(nil)),
-		files:               newFilesState(),
-		ws:                  newWsState(),
-		prefsWriter:         &fileWriter{what: "settings"},
-		titleCache:          loadTitleCache(time.Now()),
-		hl:                  newHighlighter(),
-		DaemonState:         ggui.State(daemonState{}),
-		DaemonLog:           ggui.State([]string(nil)).WithEqual(slices.Equal),
-		toaster:             ui.NewToaster(),
-		tabNodes:            map[string]string{},
-		missing:             map[string]time.Time{},
-		seenSessions:        map[string]bool{},
-		seenNodes:           map[string]bool{},
-		detachedTabs:        map[string]string{},
-		Conn:                ggui.State(connState{}).WithEqual(deepEqual),
-		Nodes:               ggui.State([]*protocol.Node(nil)).WithEqual(protocol.Equal),
-		Access:              ggui.State((*protocol.AccessInfo)(nil)).WithEqual(func(a, b *protocol.AccessInfo) bool { return proto.Equal(a, b) }),
-		Devices:             ggui.State(deviceList{}).WithEqual(deepEqual[deviceList]),
-		AccessNote:          ggui.State(""),
-		AccessKey:           ggui.State(""),
-		asked:               map[string]ui.ToastID{},
-		Sessions:            ggui.State([]*protocol.SessionInfo(nil)).WithEqual(protocol.Equal),
-		Agents:              ggui.State(agentspec.Targets(cfg.Agents)).WithEqual(slices.Equal),
-		Selected:            ggui.State(""),
-		Tabs:                ggui.State([]string(nil)).WithEqual(slices.Equal),
-		Layout:              ggui.State(newLayout()).WithEqual(func(a, b *layoutNode) bool { return reflect.DeepEqual(a, b) }),
-		FocusGroup:          ggui.State(1),
-		Dragging:            ggui.State(false),
-		StackDragging:       ggui.State(false),
-		DragItem:            ggui.State(tabDrag{}).WithEqual(tabDragEqual),
-		DragGhost:           ggui.State((*dragGhost)(nil)),
-		ChipHeld:            ggui.State(""),
-		TabHint:             ggui.State(tabHint{}),
-		Attached:            ggui.State([]string(nil)).WithEqual(slices.Equal),
-		Resuming:            ggui.State(map[string]bool{}).WithEqual(maps.Equal),
-		Titles:              ggui.State(map[string]string{}).WithEqual(func(a, b map[string]string) bool { return reflect.DeepEqual(a, b) }),
-		Unread:              ggui.State(map[string]bool{}).WithEqual(maps.Equal),
-		Printed:             ggui.State(map[string]time.Time{}).WithEqual(func(a, b map[string]time.Time) bool { return reflect.DeepEqual(a, b) }),
-		Minute:              ggui.State(time.Now().Truncate(time.Minute)),
-		ChatModes:           ggui.State(map[string]bool{}).WithEqual(maps.Equal),
-		chats:               map[string]*chatState{},
-		chatImages:          newImageCache(),
-		usages:              map[string]*usageState{},
-		UsagesRev:           ggui.State(0),
-		AccountUsage:        newAccountUsageState(),
-		Races:               newRaceState(),
-		diffChanges:         newDiffChangesState(),
-		diffSearch:          newDiffSearchState(),
-		DraftReview:         ggui.State([]draftReviewComment(nil)),
-		DraftReviewOpen:     ggui.State(false),
-		Rewind:              newRewindDialogState(),
-		RepoPick:            ggui.State(repoPick{}),
+		cfg:                  cfg,
+		link:                 newDaemonLink(addr, p.Daemon),
+		Prefs:                ggui.State(p),
+		Spaces:               ggui.State(spaceList{}).WithEqual(func(a, b spaceList) bool { return reflect.DeepEqual(a, b) }),
+		Themes:               ggui.State(loadThemes()).WithEqual(maps.Equal),
+		ThemesRead:           ggui.State(0),
+		Page:                 ggui.State("workspace"),
+		Section:              ggui.State("general"),
+		Host:                 ggui.State(draftFrom(cfg)),
+		formBase:             newHostFormBase(cfg, nil),
+		WorkspaceSync:        ggui.State(workspaceSyncs(cfg)),
+		PluginSync:           ggui.State(cfg.Workspace.PluginsEnabled()),
+		AgentSync:            ggui.State(cfg.Workspace.AgentsEnabled()),
+		IsolateHome:          ggui.State(cfg.IsolateHome),
+		HandoffBudget:        ggui.State(transcript.NormalizeHandoffBudget(cfg.Handoff.BudgetTokens)),
+		SwitchAgent:          newSwitchAgentState(),
+		PromoteWorktree:      newPromoteWorktreeState(),
+		ProjectDirs:          ggui.State(config.NormalizeProjectDirs(cfg.ProjectDirs)).WithEqual(slices.Equal),
+		SSHHosts:             ggui.State(config.NormalizeSSHHosts(cfg.SSHHosts)).WithEqual(equalSSHHosts),
+		SSH:                  newSSHHostAsk(),
+		AgentDraft:           ggui.State(draftAgents(cfg.Agents)).WithEqual(slices.Equal),
+		AgentCatalogs:        ggui.State(map[string][]*protocol.AgentModel{}).WithEqual(equalCatalogMaps),
+		AgentCatalogLoading:  ggui.State(map[string]bool{}).WithEqual(maps.Equal),
+		catalogAsked:         map[string]bool{},
+		HomeMigrate:          newHomeMigrateState(),
+		HostNote:             ggui.State(""),
+		HostSaves:            ggui.State(0),
+		RenameOpen:           ggui.State(false),
+		RenameText:           ggui.State(""),
+		RenameErr:            ggui.State(""),
+		GoalOpen:             ggui.State(false),
+		GoalText:             ggui.State(""),
+		GoalErr:              ggui.State(""),
+		FindOpen:             ggui.State(false),
+		FindText:             ggui.State(""),
+		GlobalToggleShortcut: ggui.State(strings.TrimSpace(os.Getenv("MAKO_GLOBAL_SHORTCUT"))),
+		SearchQuery:          ggui.State(""),
+		SearchOpen:           ggui.State(false),
+		Search:               ggui.State(searchView{}).WithEqual(deepEqual),
+		Docs:                 ggui.State(map[string]docInfo{}).WithEqual(maps.Equal),
+		docs:                 map[string]*document{},
+		Diffs:                ggui.State(map[string]diffTab{}).WithEqual(deepEqual),
+		PluginTabs:           ggui.State(map[string]pluginTab{}).WithEqual(deepEqual),
+		pickers:              newPickerState(),
+		ext:                  newExtState(cfg),
+		plugins:              newPluginsState(),
+		providers:            newProvidersState(),
+		policies:             newPoliciesState(),
+		store:                newStoreState(),
+		AgentBlocks:          ggui.State([]*protocol.AgentBlock(nil)),
+		files:                newFilesState(),
+		ws:                   newWsState(),
+		prefsWriter:          &fileWriter{what: "settings"},
+		titleCache:           loadTitleCache(time.Now()),
+		hl:                   newHighlighter(),
+		DaemonState:          ggui.State(daemonState{}),
+		DaemonLog:            ggui.State([]string(nil)).WithEqual(slices.Equal),
+		toaster:              ui.NewToaster(),
+		tabNodes:             map[string]string{},
+		missing:              map[string]time.Time{},
+		seenSessions:         map[string]bool{},
+		seenNodes:            map[string]bool{},
+		detachedTabs:         map[string]string{},
+		Conn:                 ggui.State(connState{}).WithEqual(deepEqual),
+		Nodes:                ggui.State([]*protocol.Node(nil)).WithEqual(protocol.Equal),
+		Access:               ggui.State((*protocol.AccessInfo)(nil)).WithEqual(func(a, b *protocol.AccessInfo) bool { return proto.Equal(a, b) }),
+		Devices:              ggui.State(deviceList{}).WithEqual(deepEqual[deviceList]),
+		AccessNote:           ggui.State(""),
+		AccessKey:            ggui.State(""),
+		asked:                map[string]ui.ToastID{},
+		Sessions:             ggui.State([]*protocol.SessionInfo(nil)).WithEqual(protocol.Equal),
+		Agents:               ggui.State(agentspec.Targets(cfg.Agents)).WithEqual(slices.Equal),
+		Selected:             ggui.State(""),
+		Tabs:                 ggui.State([]string(nil)).WithEqual(slices.Equal),
+		Layout:               ggui.State(newLayout()).WithEqual(func(a, b *layoutNode) bool { return reflect.DeepEqual(a, b) }),
+		FocusGroup:           ggui.State(1),
+		Dragging:             ggui.State(false),
+		StackDragging:        ggui.State(false),
+		DragItem:             ggui.State(tabDrag{}).WithEqual(tabDragEqual),
+		DragGhost:            ggui.State((*dragGhost)(nil)),
+		ChipHeld:             ggui.State(""),
+		TabHint:              ggui.State(tabHint{}),
+		Attached:             ggui.State([]string(nil)).WithEqual(slices.Equal),
+		Resuming:             ggui.State(map[string]bool{}).WithEqual(maps.Equal),
+		Titles:               ggui.State(map[string]string{}).WithEqual(func(a, b map[string]string) bool { return reflect.DeepEqual(a, b) }),
+		Unread:               ggui.State(map[string]bool{}).WithEqual(maps.Equal),
+		Printed:              ggui.State(map[string]time.Time{}).WithEqual(func(a, b map[string]time.Time) bool { return reflect.DeepEqual(a, b) }),
+		Minute:               ggui.State(time.Now().Truncate(time.Minute)),
+		ChatModes:            ggui.State(map[string]bool{}).WithEqual(maps.Equal),
+		chats:                map[string]*chatState{},
+		chatImages:           newImageCache(),
+		usages:               map[string]*usageState{},
+		UsagesRev:            ggui.State(0),
+		AccountUsage:         newAccountUsageState(),
+		Races:                newRaceState(),
+		diffChanges:          newDiffChangesState(),
+		diffSearch:           newDiffSearchState(),
+		DraftReview:          ggui.State([]draftReviewComment(nil)),
+		DraftReviewOpen:      ggui.State(false),
+		Rewind:               newRewindDialogState(),
+		RepoPick:             ggui.State(repoPick{}),
 		// Its functions do not compare: each asking is new.
 		Confirmation:    ggui.State(confirmation{}).WithEqual(func(a, b confirmation) bool { return false }),
 		RepoTrust:       ggui.State(repoTrustAsk{}),
@@ -525,6 +541,7 @@ func newModel(cfg *config.Config, addr string) *model {
 		inboxDeny:       map[string]*ggui.StateValue[string]{},
 		inboxReply:      map[string]*ggui.StateValue[string]{},
 	}
+	m.transfers = newTransferTracker(m)
 	m.winStates = m.builtinNodeStates()
 	m.drawWindowDoc(doc)
 	m.link.setApproveInApp(p.ApproveInApp)
@@ -1071,10 +1088,32 @@ func (m *model) syncTitles() {
 	m.Titles.Set(m.titleCache.merge(titles, live, ids, time.Now()))
 }
 
+// reducedMotionSource returns the reactive reduced-motion signal, falling back
+// to ggui.SystemReducedMotion when no test override is installed.
+func (m *model) reducedMotionSource() ggui.Readable[bool] {
+	if m.reducedMotion != nil {
+		return m.reducedMotion
+	}
+	return ggui.SystemReducedMotion()
+}
+
+// highContrastSource returns the reactive high-contrast signal, falling back
+// to ggui.SystemHighContrast when no test override is installed.
+func (m *model) highContrastSource() ggui.Readable[bool] {
+	if m.highContrast != nil {
+		return m.highContrast
+	}
+	return ggui.SystemHighContrast()
+}
+
 // themePalette is the palette the theme preference picks; it subscribes
 // the caller.
 func (m *model) themePalette() skin.Palette {
-	return skin.Pick(m.Prefs.Get().Theme, ggui.SystemDark().Get(), m.Themes.Get())
+	pal := skin.Pick(m.Prefs.Get().Theme, ggui.SystemDark().Get(), m.Themes.Get())
+	if m.highContrastSource().Get() {
+		pal = skin.HighContrast(pal)
+	}
+	return pal
 }
 
 // reloadThemes reads the user's themes from disk again, and starts the
@@ -1115,6 +1154,7 @@ func (m *model) openSettings(section string) {
 // shutdown detaches every terminal, flushes state, and closes windows while
 // leaving the standalone daemon and its sessions running undisturbed.
 func (m *model) shutdown() {
+	m.unbindTransferTracker()
 	m.clearSecretDrafts()
 	m.closeAllSecondaryWindows()
 	if m.ws.timer != nil {

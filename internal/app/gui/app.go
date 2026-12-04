@@ -5,18 +5,41 @@ package gui
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"log"
 	"maps"
+	"net/url"
 	"os"
 	"os/signal"
+	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/platform"
 	uitheme "github.com/ironpark/ggui/ui/theme"
 
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/config"
 )
+
+// appInstanceID matches [app].id in ggui.toml so dev runs and packaged apps
+// share the same single-instance identity.
+const appInstanceID = "dev.ironpark.mako"
+
+// instanceID returns the single-instance lock ID for this launch. Default
+// launches share appInstanceID; launches with an explicit MAKO_HOME or -daemon
+// address get a deterministic scoped ID so isolated dev instances can coexist.
+func instanceID(addr string) string {
+	home := os.Getenv("MAKO_HOME")
+	if home == "" && addr == "" {
+		return appInstanceID
+	}
+	sum := sha256.Sum256([]byte(home + "\x00" + addr))
+	return appInstanceID + "." + hex.EncodeToString(sum[:8])
+}
 
 // Run opens the window and blocks until it closes. addr is the daemon to
 // talk through; empty means the local one, unless the settings name another.
@@ -38,6 +61,16 @@ func Run(cfg *config.Config, addr string) error {
 		TitlebarHidden: titlebarHidden,
 		TrafficLights:  trafficLights(),
 	}, func() ggui.Widget { return build(m) })
+	m.app = app
+	if err := app.SingleInstance(instanceID(addr), func(platform.Launch) {
+		// ggui forwards deep-link URLs and file paths from Launch.Args to
+		// OnOpenURL and OnOpenFiles automatically; bring the window forward here.
+		m.showWindow()
+	}); errors.Is(err, platform.ErrRunning) {
+		return nil
+	} else if err != nil {
+		log.Printf("mako: single instance: %v", err)
+	}
 	app.Setup(func() {
 		go findEditors()
 		// setup's effects already fetch, and a call that fails at once
@@ -49,6 +82,9 @@ func Run(cfg *config.Config, addr string) error {
 	})
 	shortcuts(app, m)
 	app.OnDrop(m.dropFolder)
+	app.OnOpenURL(func(rawURL string) { m.openDeepLink(rawURL) })
+	app.OnOpenFiles(m.openOSFiles)
+	app.OnPowerEvent(m.handlePowerEvent)
 	// In tray mode the window hides; otherwise files with unsaved changes
 	// ask before it goes.
 	app.OnCloseRequest(func() bool {
@@ -79,6 +115,9 @@ func Run(cfg *config.Config, addr string) error {
 func setup(m *model) {
 	m.window = ggui.CurrentWindow()
 	m.host = ggui.CurrentHost()
+	if m.window != nil {
+		ggui.OnCleanup(m.bindTransferTracker())
+	}
 	// A click on a notification opens what it was about.
 	m.host.OnNotification(func(r ggui.NotificationResponse) {
 		if r.Action == "" {
@@ -90,6 +129,20 @@ func setup(m *model) {
 	followDiffChanges(m)
 	followWindowFocus(m)
 	setupWorkspace(m)
+	reducedMotion := m.reducedMotionSource()
+	ggui.Effect(func() ggui.Cleanup {
+		reduced := reducedMotion.Get()
+		if cur := ggui.Untrack(ggui.UseEnv); cur.ReducedMotion() != reduced {
+			ggui.SetEnv(cur.With(ggui.ReducedMotionKey, reduced))
+		}
+		return nil
+	})
+	ggui.Effect(func() ggui.Cleanup {
+		m.Sessions.Get()
+		m.Spaces.Get()
+		ggui.UntrackDo(func() { m.flushPendingDeepLink() })
+		return nil
+	})
 	ggui.Effect(func() ggui.Cleanup {
 		pal := m.themePalette()
 		uitheme.Set(skin.Theme(pal))
@@ -146,4 +199,213 @@ func (m *model) notify(title, body, target string) {
 	if err := m.host.Notify(ggui.Notification{ID: target, Title: title, Body: body, Sound: true, Data: target}); err != nil {
 		m.notifyFailed.Do(func() { log.Printf("mako: notifications: %v", err) })
 	}
+}
+
+// handlePowerEvent reacts to OS power transitions. On wake from sleep, it
+// clears terminal redial backoffs, restarts any stalled daemon watch stream,
+// triggers an immediate daemon/mesh poll, and refreshes account usage when
+// connected.
+func (m *model) handlePowerEvent(ev ggui.PowerEvent) {
+	if m == nil || ev.Kind != ggui.PowerResume {
+		return
+	}
+	clear(m.redials)
+	if m.link == nil {
+		return
+	}
+	m.link.stale()
+	if !m.link.isLinked() {
+		return
+	}
+	if end := m.link.endWatch.Load(); end != nil {
+		(*end)()
+	}
+	m.link.pollNow()
+	if m.Conn != nil && ggui.Peek(m.Conn).OK {
+		m.attachVisible()
+		m.loadAccountUsage(false)
+	}
+}
+
+type deepLink struct {
+	kind string // "session" or "project"
+	id   string
+}
+
+const (
+	maxDeepLinkLen   = 512
+	maxDeepLinkIDLen = 256
+)
+
+// parseDeepLink validates a mako:// deep link of the form:
+//
+//	mako://session/<id>
+//	mako://project/<id>
+func parseDeepLink(rawURL string) (deepLink, bool) {
+	if len(rawURL) == 0 || len(rawURL) > maxDeepLinkLen {
+		return deepLink{}, false
+	}
+	for i := 0; i < len(rawURL); i++ {
+		c := rawURL[i]
+		if c <= 0x20 || c == 0x7f {
+			return deepLink{}, false
+		}
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || !strings.EqualFold(u.Scheme, "mako") {
+		return deepLink{}, false
+	}
+	if u.Opaque != "" || u.User != nil || u.Port() != "" || u.RawQuery != "" || u.Fragment != "" {
+		return deepLink{}, false
+	}
+	kind := strings.ToLower(u.Hostname())
+	if kind != "session" && kind != "project" {
+		return deepLink{}, false
+	}
+	escaped := u.EscapedPath()
+	if !strings.HasPrefix(escaped, "/") {
+		return deepLink{}, false
+	}
+	seg := strings.TrimPrefix(escaped, "/")
+	seg = strings.TrimSuffix(seg, "/")
+	if seg == "" || strings.Contains(seg, "/") {
+		return deepLink{}, false
+	}
+	id, err := url.PathUnescape(seg)
+	if err != nil || !validDeepLinkID(kind, id) {
+		return deepLink{}, false
+	}
+	return deepLink{kind: kind, id: id}, true
+}
+
+func validDeepLinkID(kind, id string) bool {
+	if len(id) == 0 || len(id) > maxDeepLinkIDLen || id == "." || id == ".." {
+		return false
+	}
+	for _, r := range id {
+		if r <= 0x20 || r == 0x7f || r == '\\' {
+			return false
+		}
+	}
+	switch kind {
+	case "session":
+		for i := 0; i < len(id); i++ {
+			c := id[i]
+			ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.'
+			if !ok {
+				return false
+			}
+		}
+		return isSessionTab(id)
+	case "project":
+		if strings.Contains(id, "/") {
+			if slices.ContainsFunc(strings.Split(id, "/"), func(part string) bool {
+				return part == "" || part == "." || part == ".."
+			}) {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
+}
+
+// openDeepLink handles an OS-delivered mako:// URL. Invalid URLs are ignored.
+// If the target session or project is not yet present before the first daemon
+// poll completes, the link is queued until Sessions/Spaces populate.
+func (m *model) openDeepLink(rawURL string) bool {
+	if m == nil {
+		return false
+	}
+	dl, ok := parseDeepLink(rawURL)
+	if !ok {
+		return false
+	}
+	m.showWindow()
+	if m.applyDeepLink(dl) {
+		m.pendingDeepLink = nil
+		return true
+	}
+	if !m.sessionsPolled {
+		m.pendingDeepLink = &dl
+		return true
+	}
+	m.pendingDeepLink = nil
+	return false
+}
+
+func (m *model) flushPendingDeepLink() {
+	if m == nil || m.pendingDeepLink == nil {
+		return
+	}
+	dl := *m.pendingDeepLink
+	if m.applyDeepLink(dl) || m.sessionsPolled {
+		m.pendingDeepLink = nil
+	}
+}
+
+func (m *model) applyDeepLink(dl deepLink) bool {
+	switch dl.kind {
+	case "session":
+		if _, ok := m.session(dl.id); !ok {
+			return false
+		}
+		m.Page.Set("workspace")
+		m.clearSidebarPage()
+		m.selectSession(dl.id)
+		return true
+	case "project":
+		section, ok := m.resolveProjectSection(dl.id)
+		if !ok {
+			return false
+		}
+		m.Page.Set("workspace")
+		m.setScope(scopeKey{Section: section})
+		return true
+	default:
+		return false
+	}
+}
+
+func (m *model) resolveProjectSection(id string) (string, bool) {
+	projects := m.projectsNow()
+	if projectByID(projects, id) >= 0 {
+		return id, true
+	}
+	for _, s := range ggui.Peek(m.Sessions) {
+		if sectionID(projects, s) == id {
+			return id, true
+		}
+	}
+	return "", false
+}
+
+// openOSFiles handles files and folders delivered by the OS (Finder, file
+// associations, or SingleInstance handoff) through the same path as desktop
+// drops, ignoring nonexistent or non-regular/non-directory paths (such as
+// Unix sockets).
+func (m *model) openOSFiles(paths []string) {
+	if m == nil || len(paths) == 0 {
+		return
+	}
+	files := make([]ggui.DroppedFile, 0, len(paths))
+	for _, p := range paths {
+		if p == "" || strings.IndexByte(p, 0) >= 0 {
+			continue
+		}
+		info, err := os.Stat(p)
+		if err != nil {
+			continue
+		}
+		if !info.IsDir() && !info.Mode().IsRegular() {
+			continue
+		}
+		files = append(files, ggui.DroppedFile{Path: p, Dir: info.IsDir()})
+	}
+	if len(files) == 0 {
+		return
+	}
+	m.showWindow()
+	m.dropFolder(ggui.DropEvent{Files: files})
 }

@@ -11,8 +11,8 @@ import (
 	"runtime/debug"
 	"sync"
 
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/mako/internal/app/gui"
-	"github.com/ironpark/mako/internal/sys/shellenv"
 	"github.com/ironpark/mako/internal/wire/config"
 )
 
@@ -28,7 +28,7 @@ func main() {
 	}
 	// Opened from the Finder or a desktop's menu, the app takes the login
 	// shell's PATH so it can locate makod and user tools.
-	shellenv.Load()
+	_ = platform.LoadShellEnv()
 	keepCrashes()
 
 	ctx, cancel := context.WithCancel(context.Background())

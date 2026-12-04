@@ -159,24 +159,44 @@ func Theme(p Palette) *uitheme.Theme {
 	t.TooltipDelay = 700 * time.Millisecond
 	t.Text.Size = 13
 	t.Caption.Size = 12
-	set := func(name string, c color.Color) { t = t.Set(uitheme.CSSColor(name), c) }
-	set("surface-0", p.Surface0)
-	set("sidebar-fill", p.Sidebar)
-	set("surface-3", p.Surface3)
-	set("sidebar-selected", p.SidebarSelected)
-	set("extra-muted", p.ExtraMuted)
-	set("accent-bright", p.AccentBright)
-	set("dot-running", p.DotRunning)
-	set("dot-exited", p.DotExited)
-	set("dot-down", p.DotDown)
-	set("dot-waiting", p.DotWaiting)
-	set("dot-done", p.DotDone)
-	set("diff-added", p.DiffAdded)
-	set("diff-removed", p.DiffRemoved)
-	set("diff-modified", p.DiffModified)
-	set("diff-added-bg", p.DiffAddedBg)
-	set("diff-removed-bg", p.DiffRemovedBg)
+	t = t.SetColor(Surface0, p.Surface0).
+		SetColor(Sidebar, p.Sidebar).
+		SetColor(Surface3, p.Surface3).
+		SetColor(SidebarSel, p.SidebarSelected).
+		SetColor(ExtraMuted, p.ExtraMuted).
+		SetColor(AccentBright, p.AccentBright).
+		SetColor(DotRunning, p.DotRunning).
+		SetColor(DotExited, p.DotExited).
+		SetColor(DotDown, p.DotDown).
+		SetColor(DotWaiting, p.DotWaiting).
+		SetColor(DotDone, p.DotDone).
+		SetColor(DiffAdded, p.DiffAdded).
+		SetColor(DiffRemoved, p.DiffRemoved).
+		SetColor(DiffModified, p.DiffModified).
+		SetColor(DiffAddedBg, p.DiffAddedBg).
+		SetColor(DiffRemovedBg, p.DiffRemovedBg)
 	return t.Set(Key, p)
+}
+
+// HighContrast returns a copy of p with stronger foreground, muted-text,
+// border, and focus-ring contrast for operating system high-contrast mode.
+func HighContrast(p Palette) Palette {
+	if p.Dark {
+		p.Fg = Hex(0xFFFFFF)
+		p.Muted = Hex(0xD4D8D7)
+		p.ExtraMuted = Hex(0xB0B5B4)
+		p.Border = Hex(0x5A6260)
+		p.BorderAccent = Hex(0x788280)
+		p.Ring = Hex(0xFFFFFF)
+		return p
+	}
+	p.Fg = Hex(0x000000)
+	p.Muted = Hex(0x3F3F46)
+	p.ExtraMuted = Hex(0x52525B)
+	p.Border = Hex(0x71717A)
+	p.BorderAccent = Hex(0x3F3F46)
+	p.Ring = Hex(0x000000)
+	return p
 }
 
 // Pick picks the palette a theme preference names: one of the

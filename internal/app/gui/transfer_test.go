@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -245,5 +246,92 @@ func TestAFolderIsCopiedAcross(t *testing.T) {
 		if err != nil || !bytes.Equal(data, want) {
 			t.Fatalf("%s was copied as %d bytes, %v", name, len(data), err)
 		}
+	}
+}
+
+func TestTransferWindowProgressUploadAndDownload(t *testing.T) {
+	m, _ := daemonApp(t)
+	src, dst, back := t.TempDir(), t.TempDir(), t.TempDir()
+	payload := bytes.Repeat([]byte("mako-progress-test"), (stageChunk*2)/18+1)
+	srcFile := filepath.Join(src, "big.bin")
+	if err := os.WriteFile(srcFile, payload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	type prog struct {
+		state ggui.ProgressState
+		value float64
+	}
+	var (
+		mu      sync.Mutex
+		updates []prog
+	)
+	m.setProgressHook = func(state ggui.ProgressState, value float64) {
+		mu.Lock()
+		updates = append(updates, prog{state, value})
+		mu.Unlock()
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	c, err := m.link.client(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Upload must report ProgressNormal updates and clear to ProgressNone.
+	up := &transfer{tracker: m.transfers}
+	if err := upload(ctx, c, "", dst, []string{srcFile}, up); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	sawNormal := false
+	for _, u := range updates {
+		if u.state == ggui.ProgressNormal && u.value > 0 {
+			sawNormal = true
+		}
+	}
+	lastUp := updates[len(updates)-1]
+	updates = nil
+	mu.Unlock()
+	if !sawNormal {
+		t.Fatal("upload did not report determinate ProgressNormal updates")
+	}
+	if lastUp.state != ggui.ProgressNone || lastUp.value != 0 {
+		t.Fatalf("upload did not clear progress: last=%+v", lastUp)
+	}
+
+	// Download must report ProgressNormal updates and clear to ProgressNone.
+	down := &transfer{tracker: m.transfers}
+	down.total.Store(int64(len(payload)))
+	if _, err := download(ctx, c, "", filepath.Join(dst, "big.bin"), false, back, down); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	sawNormal = false
+	for _, u := range updates {
+		if u.state == ggui.ProgressNormal && u.value > 0 {
+			sawNormal = true
+		}
+	}
+	lastDown := updates[len(updates)-1]
+	mu.Unlock()
+	if !sawNormal {
+		t.Fatal("download did not report determinate ProgressNormal updates")
+	}
+	if lastDown.state != ggui.ProgressNone || lastDown.value != 0 {
+		t.Fatalf("download did not clear progress: last=%+v", lastDown)
+	}
+
+	// Failed/cancelled transfer must also clear to ProgressNone.
+	cancelCtx, cancelNow := context.WithCancel(ctx)
+	cancelNow()
+	failed := &transfer{tracker: m.transfers}
+	_ = upload(cancelCtx, c, "", dst, []string{srcFile}, failed)
+	mu.Lock()
+	lastFail := updates[len(updates)-1]
+	mu.Unlock()
+	if lastFail.state != ggui.ProgressNone || lastFail.value != 0 {
+		t.Fatalf("cancelled upload did not clear progress: last=%+v", lastFail)
 	}
 }

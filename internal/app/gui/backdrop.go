@@ -290,8 +290,7 @@ func tiles(at, room ggui.Rect) iter.Seq[ggui.Rect] {
 func (b *backdropView) clearSurfaces(env ggui.Env) ggui.Env {
 	t := uitheme.Of(env)
 	if !t.Equal(b.from) {
-		var none color.Color = color.RGBA{}
-		b.from, b.cleared = t, t.Set(uitheme.CSSColor("surface-0"), none).Set(uitheme.CSSColor("sidebar-fill"), none)
+		b.from, b.cleared = t, t.SetColor(skin.Surface0, color.RGBA{}).SetColor(skin.Sidebar, color.RGBA{})
 	}
 	return b.cleared.Apply(env)
 }

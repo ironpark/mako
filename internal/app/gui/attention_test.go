@@ -339,3 +339,32 @@ func TestAnnounceUsesNoticeOnAgentDoneAndToastedNoticesResetAndPrune(t *testing.
 		t.Fatal("exited session was not pruned from toastedNotices")
 	}
 }
+
+func TestAttentionBadgeHookAndFallbackSafety(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	// Calling setBadge without app or hook must be a safe no-op.
+	m.setBadge("1")
+
+	var got []string
+	m.setBadgeHook = func(label string) { got = append(got, label) }
+
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Box() }, ggui.Sz(200, 100))
+	defer m.shutdown()
+	defer p.Close()
+	p.Setup(func() { setup(m) })
+	p.Frame()
+
+	s := &protocol.SessionInfo{Id: "s-attn", State: protocol.StateRunning, Status: protocol.AgentError}
+	m.Sessions.Set([]*protocol.SessionInfo{s})
+	p.Frame()
+	if len(got) == 0 || got[len(got)-1] != "1" {
+		t.Fatalf("badge hook = %v, want last \"1\"", got)
+	}
+
+	m.Sessions.Set(nil)
+	p.Frame()
+	if got[len(got)-1] != "" {
+		t.Fatalf("badge hook after clear = %v, want last \"\"", got)
+	}
+}

@@ -1,7 +1,10 @@
 package gui
 
 import (
+	"fmt"
 	"image"
+	"log"
+	"strings"
 
 	"github.com/ironpark/ggui"
 
@@ -24,6 +27,7 @@ const trayIconSize = 36
 func trayMode(app *ggui.App, m *model) {
 	app.OnQuitRequest(func() { m.quitAsked = true })
 	app.OnReopen(m.showWindow)
+	bindGlobalToggleShortcut(app, m)
 	on := ggui.Map(m.Prefs, func(p prefs) bool { return p.Tray })
 	ggui.Effect(func() ggui.Cleanup {
 		if !on.Get() {
@@ -69,6 +73,7 @@ func (m *model) closeToTray() bool {
 // hideWindow hides the window into the tray, and the app out of the Dock
 // when the settings ask.
 func (m *model) hideWindow() {
+	m.windowHidden = true
 	if m.window == nil {
 		return
 	}
@@ -80,12 +85,90 @@ func (m *model) hideWindow() {
 
 // showWindow brings the window back from the tray, and the app to the Dock.
 func (m *model) showWindow() {
+	m.windowHidden = false
 	if m.window == nil {
 		return
 	}
 	ggui.SetDockIcon(true)
 	m.window.Show()
 	m.window.Focus()
+}
+
+// toggleWindow shows and focuses the main window when hidden or unfocused, and
+// hides it back to the tray when visible, focused, and tray mode is enabled.
+func (m *model) toggleWindow() {
+	if m == nil {
+		return
+	}
+	if m.windowHidden || (m.window != nil && !ggui.Peek(m.window.Focused())) {
+		m.showWindow()
+		return
+	}
+	if ggui.Peek(m.Prefs).Tray {
+		m.hideWindow()
+		return
+	}
+	m.showWindow()
+}
+
+func (m *model) globalShortcutSupportedNow() bool {
+	if m != nil && m.globalShortcutSupported != nil {
+		return m.globalShortcutSupported()
+	}
+	return ggui.GlobalShortcutSupported()
+}
+
+// setGlobalToggleShortcut validates and configures an optional system-wide
+// shortcut chord that toggles the main window. Passing "" disables it.
+func (m *model) setGlobalToggleShortcut(chord string) error {
+	if m == nil || m.GlobalToggleShortcut == nil {
+		return nil
+	}
+	chord = strings.TrimSpace(chord)
+	if chord == "" {
+		m.GlobalToggleShortcut.Set("")
+		return nil
+	}
+	canon, ok := canonicalShortcutChord(chord)
+	if !ok {
+		return fmt.Errorf("invalid global shortcut chord %q", chord)
+	}
+	m.GlobalToggleShortcut.Set(canon)
+	return nil
+}
+
+// bindGlobalToggleShortcut registers the configured OS-wide toggle-window
+// shortcut when supported and non-empty, cleaning up automatically when the
+// chord changes or the app shuts down. When unconfigured (""), no OS hotkey is
+// grabbed.
+func bindGlobalToggleShortcut(app *ggui.App, m *model) {
+	if m == nil || m.GlobalToggleShortcut == nil {
+		return
+	}
+	ggui.Effect(func() ggui.Cleanup {
+		chord := strings.TrimSpace(m.GlobalToggleShortcut.Get())
+		if chord == "" || !m.globalShortcutSupportedNow() {
+			return nil
+		}
+		var (
+			remove func()
+			err    error
+		)
+		if m.globalShortcutRegister != nil {
+			remove, err = m.globalShortcutRegister(chord, m.toggleWindow)
+		} else if app != nil {
+			var h *ggui.GlobalShortcutHandle
+			h, err = app.GlobalShortcut(chord, m.toggleWindow)
+			if h != nil {
+				remove = h.Remove
+			}
+		}
+		if err != nil {
+			log.Printf("mako: global shortcut %q: %v", chord, err)
+			return nil
+		}
+		return remove
+	})
 }
 
 // quitFromTray quits as ⌘Q does: files with unsaved changes ask first,

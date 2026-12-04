@@ -440,10 +440,21 @@ func followAttention(m *model) {
 		if n > 0 {
 			label = strconv.Itoa(n)
 		}
-		setBadge(label)
+		m.setBadge(label)
 		m.setTrayTitle(label)
 		return nil
 	})
+}
+
+// setBadge puts label on the app's dock or taskbar icon, "" for none.
+func (m *model) setBadge(label string) {
+	if m.setBadgeHook != nil {
+		m.setBadgeHook(label)
+		return
+	}
+	if m.app != nil {
+		m.app.SetBadge(label)
+	}
 }
 
 // asksNow reports whether a session waits on the user for an answer now:
