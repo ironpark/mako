@@ -245,6 +245,7 @@ type pluginHeatmapCanvas struct {
 	colFg       color.Color
 	colMuted    color.Color
 	colAccent   color.Color
+	rowTones    []color.Color
 }
 
 func (h *pluginHeatmapCanvas) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
@@ -258,6 +259,10 @@ func (h *pluginHeatmapCanvas) Layout(c ggui.Constraints, env ggui.Env) ggui.Size
 	h.colFg = resolveOr(skin.Fg, env, h.theme.Fg)
 	h.colMuted = resolveOr(skin.Muted, env, h.theme.MutedFg)
 	h.colAccent = resolveOr(skin.AccentBright, env, h.theme.Primary)
+	h.rowTones = h.rowTones[:0]
+	for i, s := range h.series {
+		h.rowTones = append(h.rowTones, resolveOr(seriesToneColor(i, s.GetTone()), env, h.colAccent))
+	}
 
 	w := c.MaxW
 	if math.IsInf(w, 1) || w <= 0 {
@@ -416,7 +421,10 @@ func (h *pluginHeatmapCanvas) Paint(dst *ggui.Canvas, r ggui.Rect) {
 					fitted := dst.FitText(s.GetName(), h.font, 10.5, max(rowLabelW-6, 12))
 					dst.DrawText(fitted, h.font, 10.5, ggui.Pt(r.Origin.X+pad, ry+(cellH-12)/2), h.colMuted)
 				}
-				rowTone := resolveOr(seriesToneColor(rowIdx, s.GetTone()), h.env, h.colAccent)
+				rowTone := h.colAccent
+				if rowIdx < len(h.rowTones) {
+					rowTone = h.rowTones[rowIdx]
+				}
 				vals := s.GetValues()
 				for colIdx := range cols {
 					cx := gridX + float64(colIdx)*(cellW+cellGap)

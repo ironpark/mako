@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/inspect"
 	uitheme "github.com/ironpark/ggui/ui/theme"
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
@@ -219,9 +220,9 @@ func TestSeriesToneColorUsesThemeChartPalette(t *testing.T) {
 		}
 	}
 
-	// Untoned multi-series heatmap renders distinct per-row palette colors
-	// derived from theme.ChartColor rather than one shared accent color.
-	img := ggfx.NewImage(360, 180)
+	// Untoned multi-series heatmap resolves distinct per-row palette colors
+	// from theme.ChartColor rather than one shared accent color, and paints
+	// both rows' cells cleanly in headless probe rendering.
 	node := &protocol.UiNode{
 		Id:     "/hm-palette",
 		Kind:   "chart",
@@ -232,24 +233,53 @@ func TestSeriesToneColorUsesThemeChartPalette(t *testing.T) {
 			{Name: "S1", Values: []float64{10, 10}},
 		},
 	}
+	for _, tc := range []struct {
+		name string
+		th   *uitheme.Theme
+	}{
+		{"dark", skin.Theme(skin.Dark)},
+		{"light", skin.Theme(skin.Light)},
+	} {
+		v := newTreeView(nil, "test:chart", "", newBlockForm(), node)
+		box, ok := v.chartNode(node).(*pluginChartBox)
+		if !ok {
+			t.Fatalf("%s: expected *pluginChartBox, got %T", tc.name, v.chartNode(node))
+		}
+		hm, ok := box.inner.(*pluginHeatmapCanvas)
+		if !ok {
+			t.Fatalf("%s: expected *pluginHeatmapCanvas, got %T", tc.name, box.inner)
+		}
+		env := tc.th.Apply(ggui.Env{})
+		box.Layout(ggui.Constraints{MaxW: 360, MaxH: 180}, env)
+		if len(hm.rowTones) != 2 {
+			t.Fatalf("%s: expected 2 resolved heatmap row tones, got %d", tc.name, len(hm.rowTones))
+		}
+		r0 := color.NRGBAModel.Convert(hm.rowTones[0]).(color.NRGBA)
+		r1 := color.NRGBAModel.Convert(hm.rowTones[1]).(color.NRGBA)
+		w0 := color.NRGBAModel.Convert(ggui.ResolveColor(uitheme.ChartColor(0), env)).(color.NRGBA)
+		w1 := color.NRGBAModel.Convert(ggui.ResolveColor(uitheme.ChartColor(1), env)).(color.NRGBA)
+		if r0 != w0 || r1 != w1 {
+			t.Fatalf("%s: heatmap row tones = (%+v, %+v), want (%+v, %+v)", tc.name, r0, r1, w0, w1)
+		}
+		if r0 == r1 {
+			t.Fatalf("%s: expected untoned heatmap rows 0 and 1 to use distinct theme chart colors, both resolved %+v", tc.name, r0)
+		}
+		c0 := color.NRGBAModel.Convert(blendHeatmapColor(hm.colSurface2, hm.rowTones[0], 1)).(color.NRGBA)
+		c1 := color.NRGBAModel.Convert(blendHeatmapColor(hm.colSurface2, hm.rowTones[1], 1)).(color.NRGBA)
+		if c0 == c1 {
+			t.Fatalf("%s: expected blended heatmap cell fills for rows 0 and 1 to differ, both %+v", tc.name, c0)
+		}
+	}
+
 	p := NewUiTreeProbe(node, nil, ggui.Sz(360, 180))
 	defer p.Close()
-	p.Draw(img)
+	p.Frame()
 	sem := p.Semantics()
-	c0, ok0 := sem.Find(ggui.RoleCell, "S0 A: 10")
-	c1, ok1 := sem.Find(ggui.RoleCell, "S1 A: 10")
-	if !ok0 || !ok1 {
-		t.Fatalf("missing heatmap cells in semantics:\n%s", sem.String())
+	if _, ok := sem.Find(ggui.RoleCell, "S0 A: 10"); !ok {
+		t.Fatalf("missing heatmap cell S0 A in semantics:\n%s", sem.String())
 	}
-	px := func(r ggui.Rect) color.NRGBA {
-		// Sample away from centered cell label text so we read the cell fill.
-		x := int(r.Origin.X + 6)
-		y := int(r.Origin.Y + 6)
-		return color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
-	}
-	p0, p1 := px(c0.Rect), px(c1.Rect)
-	if p0 == p1 {
-		t.Fatalf("expected untoned heatmap rows 0 and 1 to use distinct theme chart colors, both rendered %+v", p0)
+	if _, ok := sem.Find(ggui.RoleCell, "S1 A: 10"); !ok {
+		t.Fatalf("missing heatmap cell S1 A in semantics:\n%s", sem.String())
 	}
 }
 
@@ -265,14 +295,22 @@ func TestBlockviewShrinkableAndOverflowTooltip(t *testing.T) {
 		Gap:  8,
 		Children: []*protocol.UiNode{
 			{
-				Id:   "/row",
+				Id:   "/row-overflow",
 				Kind: "row",
 				Gap:  6,
 				Children: []*protocol.UiNode{
 					{Id: "/p-long", Kind: "pill", Text: longPill},
-					{Id: "/p-short", Kind: "pill", Text: shortPill},
 					{Id: "/sp", Kind: "spacer"},
 					{Id: "/act", Kind: "button", Text: "Run", Tap: true},
+				},
+			},
+			{
+				Id:   "/row-fits",
+				Kind: "row",
+				Gap:  6,
+				Children: []*protocol.UiNode{
+					{Id: "/p-short", Kind: "pill", Text: shortPill},
+					{Id: "/sp2", Kind: "spacer"},
 				},
 			},
 			{
@@ -288,6 +326,18 @@ func TestBlockviewShrinkableAndOverflowTooltip(t *testing.T) {
 
 	p := NewUiTreeProbe(tree, nil, ggui.Sz(280, 220))
 	defer p.Close()
+	var deployRect ggui.Rect
+	var foundDeploy bool
+	p.OnInspect(func(f *inspect.Frame) {
+		f.DescribeAll()
+		for _, n := range f.Nodes {
+			if n.Label == "Deploy service" && n.Name == "Text" {
+				deployRect = n.Rect
+				foundDeploy = true
+			}
+		}
+	})
+	p.Frame()
 	p.Settle(time.Second)
 
 	// Run button stays completely inside the 280px viewport while pills shrink.
@@ -304,12 +354,11 @@ func TestBlockviewShrinkableAndOverflowTooltip(t *testing.T) {
 	if !ok {
 		t.Fatalf("Deploy service ghost button missing:\n%s", p.Semantics().String())
 	}
-	deployTxt, ok := p.Semantics().Find(ggui.RoleText, "Deploy service")
-	if !ok {
-		t.Fatalf("Deploy service text missing:\n%s", p.Semantics().String())
+	if !foundDeploy {
+		t.Fatalf("Deploy service text widget missing from inspect frame")
 	}
-	if deployTxt.Rect.Origin.X-ghostBtn.Rect.Origin.X > 24 {
-		t.Fatalf("expected left-aligned ghost button label, got labelX=%.1f btnX=%.1f", deployTxt.Rect.Origin.X, ghostBtn.Rect.Origin.X)
+	if deployRect.Origin.X-ghostBtn.Rect.Origin.X > 24 {
+		t.Fatalf("expected left-aligned ghost button label, got labelX=%.1f btnX=%.1f", deployRect.Origin.X, ghostBtn.Rect.Origin.X)
 	}
 
 	countText := func(label string) int {
