@@ -185,6 +185,9 @@ func (m *Manager) Disown(id string) error {
 func (p *plugin) disown() error {
 	p.cancelPending("the plugin was disowned")
 	p.closeRuntime()
+	p.dataMu.Lock()
+	p.db.closeAll()
+	p.dataMu.Unlock()
 	p.saved = map[string]string{}
 	p.dbSyncMu.Lock()
 	p.dbSyncPend = nil

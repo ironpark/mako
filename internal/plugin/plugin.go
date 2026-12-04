@@ -123,6 +123,15 @@ type plugin struct {
 	lastUsed       time.Time
 	lastBgTick     time.Time
 
+	// dataMu fences local disk Host API calls (storage, db, datafs, secrets,
+	// settings, files, event subscriptions) from detached qngg.Async goroutines
+	// against closeRuntime, db.closeAll, plugin disown, and actor shutdown.
+	// External/potentially stalled I/O (forge, http, git, agents) does not hold
+	// dataMu so shutdown stays prompt.
+	dataMu     sync.RWMutex
+	dataClosed bool
+	dataGen    uint64
+
 	// effectMu guards the active call context flags and per-call effects so
 	// concurrent async host calls (qngg.Async) read and update them safely.
 	effectMu       sync.Mutex
@@ -293,12 +302,17 @@ func newPlugin(m *Manager, id string) *plugin {
 // run is the actor: it runs jobs until the plugin is removed or the
 // manager stops, and stops an idle runtime and reloads blocks on time.
 func (p *plugin) run(ctx context.Context) {
-	defer close(p.exited)
 	tickEvery := cmp.Or(p.m.lim.TickInterval, time.Second)
 	tick := time.NewTicker(tickEvery)
-	defer tick.Stop()
-	defer p.closeRuntime()
-	defer p.db.closeAll()
+	defer func() {
+		p.closeRuntime()
+		p.dataMu.Lock()
+		p.dataClosed = true
+		p.db.closeAll()
+		p.dataMu.Unlock()
+		tick.Stop()
+		close(p.exited)
+	}()
 	for {
 		select {
 		case <-p.recheck:

@@ -3,6 +3,7 @@ package plugin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -351,4 +352,65 @@ entry = "main.ts"
 		"main.ts": `export default { activate(: broken) {} }`,
 	})
 	r.fails("ts-syntax-err", "SyntaxError")
+}
+
+func TestCloseRuntimeFencesDetachedLocalDiskWrites(t *testing.T) {
+	dataDir := t.TempDir()
+	m := New(Config{DataDir: dataDir, Limits: testLimits})
+	p := newPlugin(m, "fence-demo")
+	p.v = &version{
+		man: &Manifest{
+			ID:          "fence-demo",
+			Version:     "0.1.0",
+			API:         APIVersion,
+			Entry:       "main.js",
+			Permissions: []string{"storage"},
+		},
+	}
+	if err := m.grant.update("fence-demo", func(e *grantEntry) {
+		e.Granted = []string{"storage"}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	gen := p.openRuntimeData()
+	req := []byte(`{"key":"k","value":"v1"}`)
+	if _, err := p.bridgeForGen(gen, context.Background(), "storage.setItem", req); err != nil {
+		t.Fatalf("storage.setItem while active: %v", err)
+	}
+
+	// Simulate an in-flight local disk call holding dataMu.RLock: closeRuntime
+	// must wait for it to finish before invalidating the generation and returning.
+	p.dataMu.RLock()
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		p.closeRuntime()
+	}()
+	select {
+	case <-closed:
+		t.Fatal("closeRuntime returned while local disk host call was still in flight")
+	case <-time.After(30 * time.Millisecond):
+	}
+	p.dataMu.RUnlock()
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("closeRuntime did not return after in-flight local disk call finished")
+	}
+
+	// Remove the plugin data dir as TempDir/disown cleanup does, then deliver a
+	// late async storage.setItem from the closed generation: it must abort
+	// without recreating any files under dataDir/fence-demo.
+	pluginData := filepath.Join(dataDir, "fence-demo")
+	if err := os.RemoveAll(pluginData); err != nil {
+		t.Fatalf("RemoveAll(%s): %v", pluginData, err)
+	}
+	_, err := p.bridgeForGen(gen, context.Background(), "storage.setItem", []byte(`{"key":"k","value":"stale"}`))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("late bridgeForGen err = %v, want context.Canceled", err)
+	}
+	if _, statErr := os.Stat(pluginData); !os.IsNotExist(statErr) {
+		t.Fatalf("late async write recreated %s (stat err=%v)", pluginData, statErr)
+	}
 }

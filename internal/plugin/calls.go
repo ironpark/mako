@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ironpark/mako/internal/wire/uiblock"
@@ -439,7 +441,39 @@ func (p *plugin) afterCall(scopeKey string, extraKeys ...string) {
 	}
 }
 
+// isLocalDiskHostMethod reports whether a Host API method reads or writes
+// local plugin/project files or SQLite state. Such calls are fast, bounded
+// local I/O that must be fenced against runtime teardown, DB close, and
+// plugin disown, whereas external calls (forge, http, git, agents, decision)
+// are not gated so shutdown never blocks on stalled remote hosts.
+func isLocalDiskHostMethod(method string) bool {
+	prefix, _, ok := strings.Cut(method, ".")
+	if !ok {
+		return false
+	}
+	switch prefix {
+	case "storage", "db", "datafs", "secrets", "settings", "files":
+		return true
+	case "sessions":
+		return method == "sessions.subscribe" || method == "sessions.unsubscribe"
+	default:
+		return false
+	}
+}
+
 // bridge answers a call of the Host API from the runtime.
 func (p *plugin) bridge(ctx context.Context, method string, req []byte) ([]byte, error) {
+	return p.bridgeForGen(0, ctx, method, req)
+}
+
+func (p *plugin) bridgeForGen(gen uint64, ctx context.Context, method string, req []byte) ([]byte, error) {
+	if isLocalDiskHostMethod(method) {
+		p.dataMu.RLock()
+		if p.dataClosed || (gen != 0 && p.dataGen != gen) || ctx.Err() != nil {
+			p.dataMu.RUnlock()
+			return nil, cmp.Or(ctx.Err(), context.Canceled)
+		}
+		defer p.dataMu.RUnlock()
+	}
 	return hostapi.Dispatch(ctx, pluginGrants{p: p}, &host{p: p}, method, req)
 }

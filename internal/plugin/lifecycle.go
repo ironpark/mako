@@ -165,7 +165,10 @@ func (p *plugin) ensure() error {
 	v := p.current()
 	b := newBudget(p.m.ctx, p.m.lim.CPU, p.m.lim.Wall)
 	defer b.release()
-	rt, err := startPluginRuntime(b, v, p.m.lim, p.wasmCacheDir(), p.bundled, p.bridge)
+	gen := p.openRuntimeData()
+	rt, err := startPluginRuntime(b, v, p.m.lim, p.wasmCacheDir(), p.bundled, func(ctx context.Context, method string, req []byte) ([]byte, error) {
+		return p.bridgeForGen(gen, ctx, method, req)
+	})
 	if err == nil {
 		p.rt = rt
 		_, err = rt.invoke(b, "activate")
@@ -215,12 +218,25 @@ func (p *plugin) kill(why string) {
 	p.status(func() { p.failErr, p.running = why, false })
 }
 
+func (p *plugin) openRuntimeData() uint64 {
+	p.dataMu.Lock()
+	p.dataGen++
+	gen := p.dataGen
+	p.dataMu.Unlock()
+	return gen
+}
+
 func (p *plugin) closeRuntime() {
 	p.stopAllGitWatches()
 	if p.rt != nil {
 		p.rt.close()
 		p.rt = nil
 	}
+	// Drain any in-flight local disk Host API calls from the closed runtime
+	// and invalidate its generation so late async arrivals abort cleanly.
+	p.dataMu.Lock()
+	p.dataGen++
+	p.dataMu.Unlock()
 }
 
 // sleep stops a runtime that is up, for why, keeping its blocks' states
