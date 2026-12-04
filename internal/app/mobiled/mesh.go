@@ -780,8 +780,8 @@ type route struct {
 }
 
 type peerReports struct {
-	mu   sync.Mutex
-	from map[string]peerReport
+	mu     sync.Mutex
+	from   map[string]peerReport
 	putGen uint64
 }
 

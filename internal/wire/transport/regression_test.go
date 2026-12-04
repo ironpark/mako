@@ -60,14 +60,14 @@ func TestCloseWithPreservesGracefulCloseVsHangupReset(t *testing.T) {
 	}
 }
 
-func TestStreamUnreadByteAndClosedGuard(t *testing.T) {
+func TestStreamPushBackByteAndClosedGuard(t *testing.T) {
 	rw := &resettableRWC{}
 	s := NewStream(rw)
-	if err := s.UnreadByte('x'); err != nil {
-		t.Fatalf("first UnreadByte: %v", err)
+	if err := s.PushBackByte('x'); err != nil {
+		t.Fatalf("first PushBackByte: %v", err)
 	}
-	if err := s.UnreadByte('y'); err == nil {
-		t.Fatal("expected error on second UnreadByte when buffer full")
+	if err := s.PushBackByte('y'); err == nil {
+		t.Fatal("expected error on second PushBackByte when buffer full")
 	}
 	var buf [1]byte
 	n, err := s.Read(buf[:])
@@ -77,7 +77,7 @@ func TestStreamUnreadByteAndClosedGuard(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	if err := s.UnreadByte('z'); err == nil {
-		t.Fatal("expected error on UnreadByte after Close")
+	if err := s.PushBackByte('z'); err == nil {
+		t.Fatal("expected error on PushBackByte after Close")
 	}
 }

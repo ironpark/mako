@@ -28,8 +28,8 @@ const maxHops = meshroute.MaxHops
 // its state: the sessions it sent, its own and those of the nodes it
 // reaches, and how far it reaches each node.
 type peerReports struct {
-	mu   sync.Mutex
-	from map[string]peerReport // by the peer's node ID
+	mu     sync.Mutex
+	from   map[string]peerReport // by the peer's node ID
 	putGen uint64
 }
 

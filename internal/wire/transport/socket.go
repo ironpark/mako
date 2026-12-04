@@ -156,7 +156,6 @@ func (c *closing) SetWriteDeadline(t time.Time) error {
 	return errors.ErrUnsupported
 }
 
-
 func (c *closing) SetReadDeadline(t time.Time) error {
 	if r, ok := c.ReadWriteCloser.(interface{ SetReadDeadline(time.Time) error }); ok {
 		return r.SetReadDeadline(t)

@@ -17,22 +17,21 @@ import (
 // connection to its daemon's socket, or an IVNP stream from a peer.
 type Stream struct {
 	io.ReadWriteCloser
-	mu        sync.Mutex
-	closed    bool
-	pack      bool             // frames that compress well go compressed
-	packer    *protocol.Packer // frames go packed as one stream, once asked
-	hailed    bool             // a hello was sent whose welcome is not read yet
-	closeOnce sync.Once
-	closeErr  error
-	peekMu   sync.Mutex
-	peeked   bool
-	peekByte byte
+	mu         sync.Mutex
+	closed     bool
+	pack       bool             // frames that compress well go compressed
+	packer     *protocol.Packer // frames go packed as one stream, once asked
+	hailed     bool             // a hello was sent whose welcome is not read yet
+	closeOnce  sync.Once
+	closeErr   error
+	peekMu     sync.Mutex
+	peeked     bool
+	peekByte   byte
 	peekClosed bool
 }
 
 // NewStream carries frames over rw.
 func NewStream(rw io.ReadWriteCloser) *Stream { return &Stream{ReadWriteCloser: rw} }
-
 
 // Read drains any unread peek byte before reading from the underlying stream.
 func (s *Stream) Read(p []byte) (int, error) {
@@ -50,8 +49,8 @@ func (s *Stream) Read(p []byte) (int, error) {
 	return s.ReadWriteCloser.Read(p)
 }
 
-// UnreadByte pushes a single peeked byte back so the next Read consumes it first.
-func (s *Stream) UnreadByte(b byte) error {
+// PushBackByte pushes a single peeked byte back so the next Read consumes it first.
+func (s *Stream) PushBackByte(b byte) error {
 	s.peekMu.Lock()
 	defer s.peekMu.Unlock()
 	if s.peekClosed {
@@ -64,6 +63,7 @@ func (s *Stream) UnreadByte(b byte) error {
 	s.peeked = true
 	return nil
 }
+
 // Packs reports whether the stream's frames go compressed: whether it is
 // between daemons.
 func (s *Stream) Packs() bool { return s.pack }

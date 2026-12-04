@@ -323,11 +323,11 @@ type stateConnEntry struct {
 }
 
 type ctrlDialAttempt struct {
-	done   chan struct{}
-	cancel context.CancelFunc
+	done    chan struct{}
+	cancel  context.CancelFunc
 	waiters int
-	sess   *ctrlSession
-	err    error
+	sess    *ctrlSession
+	err     error
 }
 
 type trustWaitResult struct {
