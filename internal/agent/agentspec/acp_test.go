@@ -51,4 +51,25 @@ func TestResolveACPAgent(t *testing.T) {
 	if _, err := Resolve("badv", "", nil, nil, map[string]Agent{"badv": badVer}); err == nil {
 		t.Fatal("expected error for unknown acp.version")
 	}
+
+	remote := Agent{
+		Protocol: "acp",
+		ACP:      &ACPSettings{Transport: ACPTransportHTTP, Endpoint: "http://127.0.0.1:9999/acp"},
+	}
+	remoteAgents := map[string]Agent{"remote-acp": remote}
+	if !On("remote-acp", remoteAgents) {
+		t.Fatal("expected remote non-stdio ACP agent with empty Command to be On")
+	}
+	remoteLaunch, err := Resolve("remote-acp", "", nil, nil, remoteAgents)
+	if err != nil {
+		t.Fatalf("Resolve remote ACP: %v", err)
+	}
+	if len(remoteLaunch.Command) != 0 || remoteLaunch.ACP == nil || remoteLaunch.ACP.Transport != ACPTransportHTTP || remoteLaunch.ACP.Endpoint != "http://127.0.0.1:9999/acp" {
+		t.Fatalf("unexpected remote launch: %+v", remoteLaunch)
+	}
+
+	stdioEmpty := Agent{Protocol: "acp", ACP: &ACPSettings{Transport: ACPTransportStdio}}
+	if _, err := Resolve("stdio-empty", "", nil, nil, map[string]Agent{"stdio-empty": stdioEmpty}); err == nil {
+		t.Fatal("expected error for stdio ACP agent with empty Command")
+	}
 }

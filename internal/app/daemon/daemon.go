@@ -395,7 +395,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	defer d.uiWatched.stopAndWait()
 	defer d.sessions.detachAll()
 	defer d.detachAllCodexBridges()
-	defer d.closeAllACPBridges()
+	defer d.detachAllACPBridges()
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

@@ -128,7 +128,10 @@ func matchRunSessionArtifact(name string) (string, bool) {
 }
 
 func gcShimMetadataDir(shimsDir string, keepRunKeys map[string]bool) error {
-	return gcKeyedFiles(shimsDir, ".json", keepRunKeys)
+	return errors.Join(
+		gcKeyedFiles(shimsDir, ".json", keepRunKeys),
+		gcKeyedFiles(shimsDir, ".acp-state", keepRunKeys),
+	)
 }
 
 func gcShimSocketDir(sockDir string, keepRunKeys map[string]bool) error {

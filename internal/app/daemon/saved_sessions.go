@@ -46,6 +46,8 @@ type savedSession struct {
 	Request        *protocol.OpenSession
 	TranscriptPath string
 	ACPSessionID   string
+	ACP            *shimwire.ACPMeta
+	ACPInit        json.RawMessage
 	ParentID       string
 	ParentNodeID   string
 	PluginID       string
@@ -106,6 +108,8 @@ type savedJSON struct {
 	Request          json.RawMessage      `json:"request"`
 	TranscriptPath   string               `json:"transcript_path,omitempty"`
 	ACPSessionID     string               `json:"acp_session_id,omitempty"`
+	ACP              *shimwire.ACPMeta    `json:"acp,omitempty"`
+	ACPInit          json.RawMessage      `json:"acp_init,omitempty"`
 	ParentID         string               `json:"parent_session,omitempty"`
 	ParentNodeID     string               `json:"parent_node,omitempty"`
 	PluginID         string               `json:"plugin_id,omitempty"`
@@ -135,7 +139,7 @@ func (e savedSession) MarshalJSON() ([]byte, error) {
 	}
 	return json.Marshal(savedJSON{
 		RunID: e.RunID, CodexRunID: e.CodexRunID, Intent: e.Intent, AgentPID: e.AgentPID,
-		Info: info, Request: req, TranscriptPath: e.TranscriptPath, ACPSessionID: e.ACPSessionID,
+		Info: info, Request: req, TranscriptPath: e.TranscriptPath, ACPSessionID: e.ACPSessionID, ACP: e.ACP, ACPInit: e.ACPInit,
 		ParentID: e.ParentID, ParentNodeID: e.ParentNodeID, PluginID: e.PluginID,
 		PinnedRepo: e.PinnedRepo, PinnedRemote: e.PinnedRemote,
 		Sandbox: e.Sandbox, Segments: e.Segments,
@@ -151,7 +155,7 @@ func (e *savedSession) UnmarshalJSON(data []byte) error {
 	}
 	e.Info, e.Request, e.TranscriptPath = &protocol.SessionInfo{}, &protocol.OpenSession{}, raw.TranscriptPath
 	e.RunID, e.CodexRunID, e.Intent, e.AgentPID = raw.RunID, raw.CodexRunID, raw.Intent, raw.AgentPID
-	e.ACPSessionID = raw.ACPSessionID
+	e.ACPSessionID, e.ACP, e.ACPInit = raw.ACPSessionID, raw.ACP, raw.ACPInit
 	e.ParentID = raw.ParentID
 	e.ParentNodeID = raw.ParentNodeID
 	e.PluginID = raw.PluginID
@@ -1687,6 +1691,7 @@ func (d *Daemon) storeSessionLocked(id string, entry savedSession) error {
 }
 
 func (entry savedSession) stopped(exitCode *int64) savedSession {
+	entry.ACP, entry.ACPInit = nil, nil
 	entry.Intent, entry.RunID, entry.CodexRunID, entry.AgentPID = "", "", "", 0
 	entry.Info = proto.CloneOf(entry.Info)
 	entry.Info.State, entry.Info.Busy, entry.Info.Idle, entry.Info.ExitCode = protocol.StateStopped, false, false, exitCode

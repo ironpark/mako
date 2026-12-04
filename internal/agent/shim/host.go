@@ -66,9 +66,7 @@ type shutdownReq struct {
 func RunHost(modeStr, metaPath string) error {
 	mode := shimwire.Mode(modeStr)
 	switch mode {
-	case shimwire.ModePTY, shimwire.ModeExec:
-	case shimwire.ModeStdio:
-		return errors.New("shim: mode stdio is not implemented in Phase 1")
+	case shimwire.ModePTY, shimwire.ModeExec, shimwire.ModeStdio:
 	default:
 		return fmt.Errorf("shim: unknown mode %q", modeStr)
 	}
@@ -140,6 +138,9 @@ func RunHost(modeStr, metaPath string) error {
 	case shimwire.ModeExec:
 		child, err = startExecChild(cfg)
 		ring = NewRing(ExecRingSize)
+	case shimwire.ModeStdio:
+		child, err = startStdioChild(cfg)
+		ring = NewRing(ExecRingSize)
 	}
 	if err != nil {
 		_ = ln.Close()
@@ -205,6 +206,10 @@ func RunHost(modeStr, metaPath string) error {
 		shutdownCh:   make(chan shutdownReq, 4),
 		ctrlClosedCh: make(chan struct{}, 4),
 		stopIdleCh:   make(chan struct{}),
+	}
+	switch mode {
+	case shimwire.ModeStdio:
+		return newStdioHost(h).serve()
 	}
 	return h.serve()
 }

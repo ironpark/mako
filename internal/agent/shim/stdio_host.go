@@ -1,0 +1,754 @@
+package shim
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"net"
+	"os"
+	"runtime"
+	"sort"
+	"strconv"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/ironpark/mako/internal/wire/shimwire"
+)
+
+type stdioChild struct {
+	childProcess  // exec mode owns the process group/job and stderr pipe
+	stdin, stdout *os.File
+}
+
+func startStdioChild(cfg shimwire.BootConfig) (childProcess, error) {
+	inR, inW, err := createInheritablePipe(true, false)
+	if err != nil {
+		return nil, err
+	}
+	defer inR.Close()
+	outR, outW, err := createInheritablePipe(false, true)
+	if err != nil {
+		inW.Close()
+		return nil, err
+	}
+	defer outW.Close()
+	child, err := startPipedExecChild(cfg, inR, outW)
+	if err != nil {
+		inW.Close()
+		outR.Close()
+		return nil, err
+	}
+	return &stdioChild{child, inW, outR}, nil
+}
+
+func (c *stdioChild) SweepAndClose(grace time.Duration, scope string) error {
+	err := c.childProcess.SweepAndClose(grace, scope)
+	c.stdin.Close()
+	c.stdout.Close()
+	return err
+}
+
+type rpcEnvelope struct {
+	ID     json.RawMessage `json:"id"`
+	Method string          `json:"method"`
+	Result json.RawMessage `json:"result"`
+	Error  json.RawMessage `json:"error"`
+}
+
+func rpcID(raw json.RawMessage) string {
+	id := string(bytes.TrimSpace(raw))
+	if id == "null" {
+		return ""
+	}
+	return id
+}
+
+// Preserve extension fields, numbers and the original ID token.
+func setRPCID(line []byte, id json.RawMessage) ([]byte, error) {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(line, &obj); err != nil {
+		return nil, err
+	}
+	obj["id"] = id
+	return encodeRPC(obj)
+}
+
+func encodeRPC(v any) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte{'\n'}), nil
+}
+
+type daemonRequest struct {
+	gen     uint64
+	localID json.RawMessage
+	method  string
+}
+
+type agentRequest struct {
+	seq, deliveredGen uint64
+	rawID             json.RawMessage
+	method            string
+	line              []byte
+}
+
+type stdioController struct {
+	conn               net.Conn
+	gen                uint64
+	attached           bool
+	disconnected       bool
+	cursor, replayHead uint64
+	checkpoint         []byte
+	replaying          bool
+	exitSent           bool
+	// A takeover closes the socket and joins its writer before examining
+	// deliveredGen. A reverse request is delivered only after a successful write.
+	writerDone chan struct{}
+}
+
+// after is the last RPC_RECV sequence observed before this result. A live
+// orphaned session/prompt must not finish a turn ahead of its final text.
+type queuedOrphan struct {
+	after   uint64
+	payload []byte
+}
+
+type stdioHost struct {
+	*shimHost
+	pipes         *stdioChild
+	cond          *sync.Cond
+	claimMu       sync.Mutex
+	controller    *stdioController
+	checkpoint    []byte
+	checkpointSeq uint64
+	head, wireID  uint64
+	recv          recvQueue
+	orphans       []queuedOrphan
+	orphanBytes   int
+	afterOrphan   bool
+	daemonReq     map[uint64]*daemonRequest
+	agentReq      map[string]*agentRequest
+	retries       []*agentRequest
+	// Pipe writes must never block the socket reader that processes ACK_RECV.
+	input [][]byte
+
+	stop       chan struct{}
+	cleaned    chan struct{}
+	rootExited chan struct{}
+}
+
+func newStdioHost(base *shimHost) *stdioHost {
+	h := &stdioHost{
+		shimHost:   base,
+		pipes:      base.child.(*stdioChild),
+		daemonReq:  make(map[uint64]*daemonRequest),
+		agentReq:   make(map[string]*agentRequest),
+		stop:       make(chan struct{}),
+		cleaned:    make(chan struct{}),
+		rootExited: make(chan struct{}),
+	}
+	h.cond = sync.NewCond(&h.mu)
+	return h
+}
+
+func (h *stdioHost) serve() error {
+	go func() {
+		buf := make([]byte, 32<<10)
+		for {
+			n, err := h.child.ReadOutput(buf)
+			if n > 0 {
+				h.ring.Append(buf[:n])
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	go h.pumpInput()
+	go h.pumpRPC()
+	go h.watchExit()
+	go func() {
+		for {
+			conn, err := h.ln.Accept()
+			if err != nil {
+				return
+			}
+			go h.connection(conn)
+		}
+	}()
+	req := <-h.shutdownCh
+	h.mu.Lock()
+	h.closing = true
+	ctrl := h.controller
+	close(h.stop)
+	h.cond.Broadcast()
+	h.mu.Unlock()
+	h.ln.Close()
+	err := h.child.SweepAndClose(req.grace, h.cfg.Scope)
+	<-h.pumpDone
+	os.Remove(h.metaPath)
+	if runtime.GOOS != "windows" {
+		os.Remove(h.sockAddr)
+	}
+	close(h.cleaned)
+	if ctrl != nil {
+		ctrl.conn.Close()
+	}
+	return err
+}
+
+func (h *stdioHost) watchExit() {
+	code := h.child.WaitExit()
+	close(h.rootExited)
+	timer := time.AfterFunc(defaultLingerTTL, func() { h.triggerShutdown(shutdownReap, 0) })
+	defer timer.Stop()
+	// A descendant can inherit stdout after the group leader exits.
+	_ = h.pipes.stdout.SetReadDeadline(time.Now().Add(outputDrainGrace))
+	<-h.pumpDone
+	h.mu.Lock()
+	if !h.closing {
+		now := time.Now().UTC()
+		h.exited = true
+		h.exitCode = code
+		h.exitedAt = now
+		h.meta.Exited = true
+		h.meta.ExitCode = code
+		h.meta.ExitedAt = &now
+		_ = shimwire.WriteMetadataAtomic(h.metaPath, h.meta)
+		h.cond.Broadcast()
+	}
+	h.mu.Unlock()
+	<-h.stop
+}
+
+// Reset the drain deadline after flow control waits. Buffered pipe bytes must
+// still be readable if the controller attaches long after the child exited.
+func (h *stdioHost) Read(p []byte) (int, error) {
+	select {
+	case <-h.rootExited:
+		_ = h.pipes.stdout.SetReadDeadline(time.Now().Add(outputDrainGrace))
+	default:
+	}
+	return h.pipes.stdout.Read(p)
+}
+
+func (h *stdioHost) pumpRPC() {
+	defer close(h.pumpDone)
+	s := bufio.NewScanner(h)
+	s.Buffer(make([]byte, 32<<10), acpLineLimit+2) // include CRLF
+	for {
+		h.mu.Lock()
+		for h.used() >= acpQueueLimit && !h.closing {
+			if h.offline() {
+				h.recv.compact()
+				if h.used() < acpQueueLimit {
+					break
+				}
+			}
+			h.cond.Wait()
+		}
+		stopped := h.closing
+		h.mu.Unlock()
+		if stopped || !s.Scan() {
+			break
+		}
+		if err := h.receive(s.Bytes()); err != nil {
+			if !errors.Is(err, net.ErrClosed) {
+				h.triggerShutdown(shutdownClose, 0)
+			}
+			return
+		}
+	}
+	if err := s.Err(); err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
+		h.triggerShutdown(shutdownClose, 0)
+	}
+}
+
+func (h *stdioHost) used() int { return h.recv.bytes + h.orphanBytes }
+
+func (h *stdioHost) offline() bool {
+	return h.controller == nil || h.controller.disconnected || !h.controller.attached
+}
+
+func (h *stdioHost) receive(line []byte) error {
+	var env rpcEnvelope
+	obj := bytes.TrimSpace(line)
+	if len(line) > acpLineLimit || len(obj) == 0 || bytes.IndexByte(line, '\r') >= 0 || obj[0] != '{' || !utf8.Valid(line) || json.Unmarshal(line, &env) != nil {
+		return errors.New("shim: invalid child RPC frame")
+	}
+	id := rpcID(env.ID)
+	line = bytes.Clone(line)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var req *daemonRequest
+	if env.Method == "" && id != "" {
+		wire, err := strconv.ParseUint(id, 10, 64)
+		if err == nil {
+			req = h.daemonReq[wire]
+			delete(h.daemonReq, wire)
+		}
+		// A duplicate or unknown response has no local recipient. In
+		// particular its wire ID must never resolve a daemon-local request.
+		if req == nil {
+			return nil
+		}
+	}
+	var orphan []byte
+	if req != nil {
+		var err error
+		line, err = setRPCID(line, req.localID)
+		if err != nil {
+			return err
+		}
+		orphan, err = encodeRPC(shimwire.OrphanRPCResultPayload{Method: req.method, Result: env.Result, Error: env.Error})
+		if err != nil {
+			return err
+		}
+	}
+	for !h.closing {
+		stale := req != nil && (h.controller == nil || h.controller.disconnected || req.gen != h.controlGen)
+		size := len(line) + 8
+		if stale {
+			size = len(orphan)
+		}
+		if size > shimwire.MaxFramePayload {
+			return errors.New("shim: translated response exceeds frame limit")
+		}
+		if h.used()+size > acpQueueLimit && h.offline() {
+			h.recv.compact()
+		}
+		if h.used()+size <= acpQueueLimit {
+			if stale {
+				h.orphans = append(h.orphans, queuedOrphan{after: h.head, payload: orphan})
+				h.orphanBytes += size
+				h.afterOrphan = true
+			} else {
+				h.head++
+				r := recvRecord{first: h.head, seq: h.head, line: line, reply: req, boundary: h.afterOrphan}
+				h.afterOrphan = false
+				if env.Method != "" && id != "" {
+					r.reverse = id
+					h.agentReq[id] = &agentRequest{seq: h.head, rawID: env.ID, method: env.Method, line: line}
+				}
+				h.recv.append(r)
+				if h.offline() && h.used() >= acpCoalesceThreshold && h.recv.bytes >= h.recv.nextScan {
+					h.recv.compact()
+				}
+			}
+			h.cond.Broadcast()
+			return nil
+		}
+		h.cond.Wait()
+	}
+	return net.ErrClosed
+}
+
+func (h *stdioHost) queueInput(line []byte) {
+	h.input = append(h.input, line)
+
+	h.cond.Broadcast()
+}
+
+func (h *stdioHost) pumpInput() {
+	for {
+		h.mu.Lock()
+		for len(h.input) == 0 && !h.closing {
+			h.cond.Wait()
+		}
+		if h.closing {
+			h.mu.Unlock()
+			return
+		}
+		line := h.input[0]
+		h.input[0] = nil
+		h.input = h.input[1:]
+
+		h.mu.Unlock()
+		if _, err := h.pipes.stdin.Write(append(line, '\n')); err != nil {
+			return
+		}
+	}
+}
+
+// sendRPC runs under mu and never performs child I/O.
+func (h *stdioHost) sendRPC(c *stdioController, p []byte) error {
+	line, err := shimwire.DecodeRPCSend(p)
+	if err != nil {
+		return err
+	}
+	var env rpcEnvelope
+	if err := json.Unmarshal(line, &env); err != nil {
+		return err
+	}
+	id := rpcID(env.ID)
+	if env.Method != "" && id != "" {
+		h.wireID++
+		line, err = setRPCID(line, json.RawMessage(strconv.FormatUint(h.wireID, 10)))
+		if err != nil {
+			return err
+		}
+		h.daemonReq[h.wireID] = &daemonRequest{gen: c.gen, localID: env.ID, method: env.Method}
+	} else if env.Method == "" && id != "" {
+		delete(h.agentReq, id)
+	}
+	h.queueInput(line)
+	return nil
+}
+
+func (h *stdioHost) connection(conn net.Conn) {
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	if shimwire.VerifyPeerUID(conn) != nil {
+		return
+	}
+	f, err := shimwire.ReadFrame(conn)
+	var auth shimwire.AuthPayload
+	if err != nil || f.Type != shimwire.FrameAuth || json.Unmarshal(f.Payload, &auth) != nil ||
+		auth.ProtoVersion != shimwire.ProtoVersion || auth.SessionID != h.cfg.SessionID || auth.RunID != h.cfg.RunID ||
+		subtle.ConstantTimeCompare([]byte(auth.Token), []byte(h.cfg.Token)) != 1 {
+		return
+	}
+
+	h.claimMu.Lock()
+	h.mu.Lock()
+	if h.closing {
+		h.mu.Unlock()
+		h.claimMu.Unlock()
+		return
+	}
+	prev := h.controller
+	h.controller = nil
+	h.cond.Broadcast()
+	h.mu.Unlock()
+	if prev != nil {
+		prev.conn.Close()
+		<-prev.writerDone
+	}
+	h.mu.Lock()
+	if h.closing {
+		h.mu.Unlock()
+		h.claimMu.Unlock()
+		return
+	}
+	h.controlGen++
+	c := &stdioController{conn: conn, gen: h.controlGen, writerDone: make(chan struct{})}
+	h.controller = c
+	hello := shimwire.HelloPayload{
+		ProtoVersion:  shimwire.ProtoVersion,
+		Mode:          shimwire.ModeStdio,
+		ControlGen:    c.gen,
+		AgentPID:      h.child.PID(),
+		HeadSeq:       h.head,
+		HasCheckpoint: h.checkpoint != nil,
+		CheckpointSeq: h.checkpointSeq,
+		Exited:        h.exited,
+		ExitCode:      h.exitCode,
+	}
+	if len(h.recv.records) > 0 {
+		hello.RingStartSeq = h.recv.records[0].first
+	}
+	h.mu.Unlock()
+	h.claimMu.Unlock()
+	defer func() {
+		conn.Close()
+		h.mu.Lock()
+		c.disconnected = true
+		for i := range h.recv.records {
+			h.recv.records[i].sent = false
+		}
+		h.recv.compacted = 0
+		h.recv.nextScan = 0
+		h.cond.Broadcast()
+		h.mu.Unlock()
+		<-c.writerDone
+		h.mu.Lock()
+		if h.controller == c {
+			h.controller = nil
+		}
+		h.mu.Unlock()
+	}()
+	go func() {
+		defer close(c.writerDone)
+		if shimwire.WriteJSONFrame(conn, shimwire.FrameHello, hello) == nil {
+			conn.SetDeadline(time.Time{})
+			h.writeController(c)
+		}
+		// Closing the socket wakes the reader on a failed delivery.
+		if !h.isClosing() {
+			conn.Close()
+		}
+	}()
+	for {
+		f, err := shimwire.ReadFrame(conn)
+		if err != nil {
+			return
+		}
+		h.mu.Lock()
+		if h.controller != c || h.closing {
+			h.mu.Unlock()
+			return
+		}
+		err = h.handle(c, f)
+		h.mu.Unlock()
+		if errors.Is(err, errStdioShutdown) {
+			<-h.cleaned
+			return
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+var errStdioShutdown = errors.New("stdio shutdown")
+
+func (h *stdioHost) isClosing() bool { h.mu.Lock(); defer h.mu.Unlock(); return h.closing }
+
+func (h *stdioHost) handle(c *stdioController, f shimwire.Frame) error {
+	switch f.Type {
+	case shimwire.FrameAttach:
+		var p shimwire.AttachPayload
+		if err := json.Unmarshal(f.Payload, &p); err != nil {
+			return err
+		}
+		if !c.attached {
+			h.attach(c, p)
+		}
+	case shimwire.FrameClose, shimwire.FrameReap:
+		var p shimwire.ClosePayload
+		if len(f.Payload) > 0 {
+			if err := json.Unmarshal(f.Payload, &p); err != nil {
+				return err
+			}
+		}
+		h.closing = true
+		h.cond.Broadcast()
+		h.triggerShutdown(shutdownClose, time.Duration(p.GraceMS)*time.Millisecond)
+		return errStdioShutdown
+	case shimwire.FrameSignal:
+		h.handleSignal(f.Payload)
+	case shimwire.FrameUpdateMeta:
+		var p shimwire.UpdateMetaPayload
+		if err := json.Unmarshal(f.Payload, &p); err != nil {
+			return err
+		}
+		if p.ACP != nil {
+			h.meta.ACP = p.ACP
+		}
+		if p.CleanupPaths != nil {
+			h.meta.CleanupPaths = p.CleanupPaths
+		}
+		return shimwire.WriteMetadataAtomic(h.metaPath, h.meta)
+	case shimwire.FrameRPCSend:
+		if c.attached {
+			return h.sendRPC(c, f.Payload)
+		}
+	case shimwire.FrameAckRecv:
+		var p shimwire.AckRecvPayload
+		if err := json.Unmarshal(f.Payload, &p); err != nil {
+			return err
+		}
+		if c.attached && p.Seq <= c.cursor {
+			if h.checkpoint == nil {
+				h.recv.ack(p.Seq)
+			} else if prune := min(p.Seq, h.checkpointSeq); prune > 0 {
+				h.recv.ack(prune)
+			}
+			h.cond.Broadcast()
+		}
+	case shimwire.FrameACPCheckpoint:
+		var p shimwire.ACPCheckpointPayload
+		if err := json.Unmarshal(f.Payload, &p); err != nil {
+			return err
+		}
+		if c.attached && p.Seq >= h.checkpointSeq && p.Seq <= c.cursor {
+			h.checkpointSeq = p.Seq
+			h.checkpoint = f.Payload
+			h.recv.ack(h.checkpointSeq)
+			h.cond.Broadcast()
+		}
+	}
+	return nil
+}
+
+// attach runs after the previous socket writer has stopped. It resolves each
+// reverse call exactly once, even if its RPC_RECV has already been ACKed.
+func (h *stdioHost) attach(c *stdioController, p shimwire.AttachPayload) {
+	c.cursor = min(p.FromSeq, h.head)
+	if h.checkpoint != nil {
+		c.checkpoint = h.checkpoint
+		c.cursor = max(c.cursor, h.checkpointSeq)
+	}
+	h.recv.ack(c.cursor)
+	h.retries = nil
+	for key, r := range h.agentReq {
+		if r.deliveredGen != 0 && r.deliveredGen != c.gen && r.method != "session/request_permission" && r.method != "fs/read_text_file" {
+			line := append([]byte(`{"jsonrpc":"2.0","id":`), r.rawID...)
+			line = append(line, `,"error":{"code":-32000,"message":"daemon restarted during host tool execution"}}`...)
+			h.queueInput(line)
+			delete(h.agentReq, key)
+			continue
+		}
+		i := h.indexAfter(r.seq - 1)
+		if i == len(h.recv.records) || h.recv.records[i].seq != r.seq {
+			h.retries = append(h.retries, r)
+		}
+	}
+	sort.Slice(h.retries, func(i, j int) bool { return h.retries[i].seq < h.retries[j].seq })
+	// Remove resolved reverse requests, even when the old daemon replied
+	// before it got a chance to acknowledge their delivery, and allow
+	// remaining uncheckpointed records to coalesce while offline.
+	kept := h.recv.records[:0]
+	for _, r := range h.recv.records {
+		if r.line == nil {
+			continue
+		}
+		if r.reverse != "" {
+			pending := h.agentReq[r.reverse]
+			if pending == nil || pending.seq != r.seq {
+				h.recv.bytes -= r.size()
+				continue
+			}
+		}
+		r.sent = false
+		kept = append(kept, r)
+	}
+	clear(h.recv.records[len(kept):])
+	h.recv.records = kept
+	h.recv.compacted = 0
+	h.fillRetries()
+	c.replayHead = h.head
+	c.replaying = true
+	c.attached = true
+	h.cond.Broadcast()
+}
+
+func (h *stdioHost) fillRetries() {
+	for len(h.retries) > 0 {
+		r := h.retries[0]
+		if h.used()+8+len(r.line) > acpQueueLimit {
+			return
+		}
+		h.retries[0] = nil
+		h.retries = h.retries[1:]
+		if h.agentReq[rpcID(r.rawID)] != r {
+			continue
+		}
+		h.head++
+		r.seq = h.head
+		h.recv.append(recvRecord{first: r.seq, seq: r.seq, line: r.line, reverse: rpcID(r.rawID)})
+	}
+}
+
+func (h *stdioHost) indexAfter(seq uint64) int {
+	return sort.Search(len(h.recv.records), func(i int) bool { return h.recv.records[i].seq > seq })
+}
+
+type stdioDelivery struct {
+	typ          shimwire.FrameType
+	payload      []byte
+	reverse      *agentRequest
+	staleSeq     uint64
+	queuedOrphan bool
+}
+
+func (h *stdioHost) next(c *stdioController) (stdioDelivery, error) {
+	var d stdioDelivery
+	for !h.closing && h.controller == c && !c.disconnected {
+		if !c.attached {
+			h.cond.Wait()
+			continue
+		}
+		if c.checkpoint != nil {
+			d.typ, d.payload = shimwire.FrameACPCheckpointData, c.checkpoint
+			c.checkpoint = nil
+			return d, nil
+		}
+		h.fillRetries()
+		i := h.indexAfter(c.cursor)
+		if c.replaying && (i == len(h.recv.records) || h.recv.records[i].seq > c.replayHead) {
+			c.replaying = false
+			d.typ = shimwire.FrameReplayDone
+			d.payload, _ = json.Marshal(shimwire.ReplayDonePayload{HeadSeq: c.replayHead})
+			return d, nil
+		}
+		if !c.replaying && len(h.orphans) > 0 && (i == len(h.recv.records) || h.recv.records[i].seq > h.orphans[0].after) {
+			d.typ, d.payload, d.queuedOrphan = shimwire.FrameOrphanRPCResult, h.orphans[0].payload, true
+			return d, nil
+		}
+		if i < len(h.recv.records) {
+			r := &h.recv.records[i]
+			c.cursor = r.seq
+			if r.line == nil {
+				continue
+			}
+			if r.reply != nil && r.reply.gen != c.gen {
+				var env rpcEnvelope
+				if err := json.Unmarshal(r.line, &env); err != nil {
+					return d, err
+				}
+				d.typ, d.staleSeq = shimwire.FrameOrphanRPCResult, r.seq
+				p, err := encodeRPC(shimwire.OrphanRPCResultPayload{Method: r.reply.method, Result: env.Result, Error: env.Error})
+				d.payload = p
+				return d, err
+			}
+			if r.reverse != "" {
+				d.reverse = h.agentReq[r.reverse]
+				if d.reverse == nil || d.reverse.seq != r.seq {
+					continue
+				}
+			}
+			r.sent = true
+			d.typ = shimwire.FrameRPCRecv
+			d.payload = shimwire.EncodeSeqDataPayload(r.seq, r.line)
+			return d, nil
+		}
+		if h.exited && !c.exitSent && len(h.retries) == 0 {
+			d.typ = shimwire.FrameExited
+			d.payload, _ = json.Marshal(shimwire.ExitedPayload{ExitCode: h.exitCode, ExitedAt: h.exitedAt})
+			c.exitSent = true
+			return d, nil
+		}
+		h.cond.Wait()
+	}
+	return d, net.ErrClosed
+}
+
+func (h *stdioHost) writeController(c *stdioController) {
+	for {
+		h.mu.Lock()
+		d, err := h.next(c)
+		h.mu.Unlock()
+		if err != nil || shimwire.WriteFrame(c.conn, d.typ, 0, d.payload) != nil {
+			return
+		}
+		h.mu.Lock()
+		if d.reverse != nil {
+			d.reverse.deliveredGen = c.gen
+		}
+		if d.queuedOrphan {
+			h.orphanBytes -= len(h.orphans[0].payload)
+			h.orphans[0] = queuedOrphan{}
+			h.orphans = h.orphans[1:]
+			h.cond.Broadcast()
+		}
+		if d.staleSeq != 0 {
+			i := h.indexAfter(d.staleSeq - 1)
+			if i < len(h.recv.records) && h.recv.records[i].seq == d.staleSeq {
+				r := &h.recv.records[i]
+				h.recv.bytes -= r.size()
+				r.line = nil
+				r.reply = nil
+				h.cond.Broadcast()
+			}
+		}
+		h.mu.Unlock()
+	}
+}

@@ -27,6 +27,12 @@ type unixExecChild struct {
 }
 
 func startExecChild(cfg shimwire.BootConfig) (childProcess, error) {
+	return startPipedExecChild(cfg, nil, nil)
+}
+
+// startPipedExecChild shares the exec lifecycle with stdio. Nil pipe ends
+// select the original exec-mode null stdin and stdout.
+func startPipedExecChild(cfg shimwire.BootConfig, stdin, stdout *os.File) (childProcess, error) {
 	stderrR, stderrW, err := os.Pipe()
 	if err != nil {
 		return nil, err
@@ -34,8 +40,10 @@ func startExecChild(cfg shimwire.BootConfig) (childProcess, error) {
 	cmd := exec.Command(cfg.Argv[0], cfg.Argv[1:]...)
 	cmd.Dir = cfg.Dir
 	cmd.Env = buildChildEnv(cfg)
-	cmd.Stdin = nil
-	cmd.Stdout = nil
+	if stdin != nil {
+		cmd.Stdin = stdin
+		cmd.Stdout = stdout
+	}
 	cmd.Stderr = stderrW
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 

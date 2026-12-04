@@ -114,11 +114,15 @@ func TestShimGCPlanSelectiveCleanup(t *testing.T) {
 	keptShimFiles := []string{
 		filepath.Join(shimsDir, liveKey+".json"),
 		filepath.Join(shimsDir, quarantinedKey+".json"),
+		filepath.Join(shimsDir, liveKey+".acp-state"),
+		filepath.Join(shimsDir, quarantinedKey+".acp-state"),
 		filepath.Join(sockDir, liveKey+".sock"),
 		filepath.Join(sockDir, quarantinedKey+".sock"),
 	}
 	removedShimFiles := []string{
 		filepath.Join(shimsDir, deadKey+".json"),
+		filepath.Join(shimsDir, deadKey+".acp-state"),
+		filepath.Join(shimsDir, orphanSockKey+".acp-state"),
 		filepath.Join(sockDir, deadKey+".sock"),
 		filepath.Join(sockDir, orphanSockKey+".sock"),
 	}

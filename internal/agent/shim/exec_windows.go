@@ -27,6 +27,12 @@ type winExecChild struct {
 }
 
 func startExecChild(cfg shimwire.BootConfig) (childProcess, error) {
+	return startPipedExecChild(cfg, nil, nil)
+}
+
+// startPipedExecChild shares the exec lifecycle with stdio. Nil pipe ends
+// select the original exec-mode null stdin and stdout.
+func startPipedExecChild(cfg shimwire.BootConfig, stdin, stdout *os.File) (childProcess, error) {
 	var stderrR, stderrW windows.Handle
 	sa := &windows.SecurityAttributes{
 		Length:        uint32(unsafe.Sizeof(windows.SecurityAttributes{})),
@@ -93,6 +99,10 @@ func startExecChild(cfg shimwire.BootConfig) (childProcess, error) {
 	si.Flags = windows.STARTF_USESTDHANDLES
 	si.StdInput = nulHandle
 	si.StdOutput = nulHandle
+	if stdin != nil {
+		si.StdInput = windows.Handle(stdin.Fd())
+		si.StdOutput = windows.Handle(stdout.Fd())
+	}
 	si.StdErr = stderrW
 
 	var pi windows.ProcessInformation

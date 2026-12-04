@@ -1,22 +1,33 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
+	acpgo "github.com/ironpark/acp-go"
+	"github.com/ironpark/acp-go/acp1"
+	"github.com/ironpark/acp-go/acp2"
+	"github.com/ironpark/acp-go/acphttp"
+	"github.com/ironpark/acp-go/router"
+
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/codex"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
@@ -87,7 +98,11 @@ func (d *Daemon) reattachShims(ctx context.Context, run string) (map[string]bool
 			if err != nil {
 				d.log.Warn("shim recovery deferred", "session", id, "err", err)
 				quarantine = append(quarantine, metas...)
-				if len(metas) == 0 {
+				if len(metas) == 0 && e.ACP != nil && e.RunID == "" && e.Intent == "live" {
+					// An offline remote server has no local shim metadata. Protect
+					// its token files and continue booting the other sessions.
+					quarantine = append(quarantine, shimwire.Metadata{SessionID: id, ACP: e.ACP})
+				} else if len(metas) == 0 {
 					journalErr = errors.Join(journalErr, err)
 				}
 			} else if running {
@@ -134,7 +149,7 @@ func (b *bootController) release() {
 }
 
 func (d *Daemon) recoverShimSession(ctx context.Context, run, id string, e savedSession, metas []shimwire.Metadata) (bool, error) {
-	var pty, server *bootController
+	var pty, server, acpPeer *bootController
 	var controllers []*bootController
 	defer func() {
 		for _, b := range controllers {
@@ -143,7 +158,7 @@ func (d *Daemon) recoverShimSession(ctx context.Context, run, id string, e saved
 	}()
 	var exitCode *int64
 	for _, m := range metas {
-		if m.ProtoVersion != shimwire.ProtoVersion || (m.Mode != shimwire.ModePTY && m.Mode != shimwire.ModeExec) {
+		if m.ProtoVersion != shimwire.ProtoVersion || (m.Mode != shimwire.ModePTY && m.Mode != shimwire.ModeExec && m.Mode != shimwire.ModeStdio) {
 			return false, fmt.Errorf("unsupported shim version %d or mode %q", m.ProtoVersion, m.Mode)
 		}
 		addr, err := shimwire.SocketAddr(run, id, m.RunID)
@@ -153,7 +168,7 @@ func (d *Daemon) recoverShimSession(ctx context.Context, run, id string, e saved
 		c, err := shim.DialAddr(ctx, addr, m.Token, id, m.RunID)
 		if err != nil {
 			if (os.IsNotExist(err) || errors.Is(err, syscall.ECONNREFUSED)) && shimGone(m.ShimPID) {
-				if m.Exited && m.Mode == shimwire.ModePTY {
+				if m.Exited && (m.Mode == shimwire.ModePTY || m.Role == "acp") {
 					exitCode = new(m.ExitCode)
 				}
 				continue
@@ -170,6 +185,11 @@ func (d *Daemon) recoverShimSession(ctx context.Context, run, id string, e saved
 			continue
 		}
 		switch {
+		case m.RunID == e.RunID && m.Role == "acp" && (m.Mode == shimwire.ModeStdio || m.Mode == shimwire.ModeExec):
+			acpPeer = b
+			if h.Exited {
+				exitCode = new(h.ExitCode)
+			}
 		case m.RunID == e.RunID && m.Mode == shimwire.ModePTY:
 			pty = b
 			if h.Exited {
@@ -183,6 +203,14 @@ func (d *Daemon) recoverShimSession(ctx context.Context, run, id string, e saved
 	}
 	switch e.Intent {
 	case "live", "starting":
+		if exitCode == nil && (acpPeer != nil || (e.ACP != nil && e.RunID == "" && e.ACP.Transport != "stdio")) {
+			if acpPeer == nil || acpPeer.meta.ACP != nil && ((acpPeer.meta.Mode == shimwire.ModeStdio && acpPeer.client.Hello().HasCheckpoint) || (acpPeer.meta.Mode == shimwire.ModeExec && acpPeer.meta.ACP.AgentSessionID != "")) {
+				return d.restoreACP(ctx, run, e, acpPeer)
+			}
+			if e.Intent == "live" {
+				return false, errors.New("missing ACP metadata")
+			}
+		}
 		if pty != nil && exitCode == nil && ((server == nil && e.CodexRunID == "") || (server != nil && !server.client.Hello().Exited)) {
 			return d.restorePTY(ctx, run, e, pty, server)
 		}
@@ -211,6 +239,13 @@ func (d *Daemon) recoverShimSession(ctx context.Context, run, id string, e saved
 		}
 		if err != nil {
 			return false, err
+		}
+		if b.meta.Role == "acp" {
+			if key, err := shimwire.FileKey(id, b.meta.RunID); err == nil {
+				if err = os.Remove(filepath.Join(run, "shims", key+".acp-state")); err != nil && !os.IsNotExist(err) {
+					return false, err
+				}
+			}
 		}
 		if err := ctx.Err(); err != nil {
 			return false, err
@@ -542,4 +577,374 @@ func (d *Daemon) restartRecoveredCodex(ctx context.Context, e savedSession, endp
 		out.tuiEnv = env
 	}
 	return out, err
+}
+
+func (d *Daemon) restoreACP(ctx context.Context, run string, e savedSession, peer *bootController) (bool, error) {
+	info := e.Info
+	id := info.GetId()
+	launch, err := resolveSavedLaunch(e, d.agents())
+	if err != nil {
+		return false, err
+	}
+	if !launch.IsACP() {
+		return false, fmt.Errorf("saved agent %q no longer uses ACP", info.GetAgent())
+	}
+	launch.Sandbox = e.Sandbox
+	dirs := d.projectDirs(info.GetProject())
+	var box *sandbox.Spec
+	if e.Sandbox != "" {
+		home, err := d.withSandboxHome(info.GetAgent(), &launch)
+		if err != nil {
+			return false, err
+		}
+		box, err = d.sandboxSpec(id, info.GetAgent(), e.Sandbox, sandboxRoots(info.GetProject(), dirs), home)
+		if err != nil {
+			return false, err
+		}
+		box.Temp = filepath.Join(os.TempDir(), "mako-sandbox-"+id)
+	}
+	b := d.newACPBridge(nil, id, info.GetAgent(), info.GetProfile(), info.GetProject(), dirs, launch, box, info.GetConversationId(), e.TranscriptPath)
+	b.runID = e.RunID
+	m := shimwire.Metadata{SessionID: id}
+	if peer != nil {
+		m = peer.meta
+		if e.ACP != nil && (m.ACP.Endpoint != e.ACP.Endpoint || m.ACP.Transport != e.ACP.Transport) {
+			b.cancel()
+			return false, errors.New("shim ACP endpoint differs from saved session")
+		}
+		if e.ACP == nil && m.Mode == shimwire.ModeExec {
+			expected, err := launch.ACP.EffectiveTransport()
+			if err != nil || launch.ACP == nil || acpMetaTransport(expected) != m.ACP.Transport {
+				b.cancel()
+				return false, errors.New("unexpected transport in starting ACP shim")
+			}
+			configured, err := url.Parse(launch.ACP.Endpoint)
+			if err != nil {
+				b.cancel()
+				return false, err
+			}
+			if m.ACP.Endpoint != launch.ACP.Endpoint && advertisedACPEndpoint(m.ACP.Endpoint, m.ACP.Transport, configured) != m.ACP.Endpoint {
+				b.cancel()
+				return false, errors.New("unexpected endpoint in starting ACP shim")
+			}
+		}
+		b.shimMeta = *m.ACP
+		b.agentPID = m.AgentPID
+	} else {
+		b.shimMeta = *e.ACP
+	}
+	b.protoVersion, b.acpSessionID = b.shimMeta.ProtocolVersion, b.shimMeta.AgentSessionID
+	s, err := session.StartHeadless(session.Spec{ID: id, NodeID: info.GetNodeId(), Agent: b.agentName, Profile: b.profile, Project: b.project, Worktree: info.GetWorktree(), Caps: acp.Caps, OnChange: d.pokeStatus, OnClose: b.Close, OnDetach: b.Detach})
+	if err != nil {
+		b.cancel()
+		return false, err
+	}
+	b.sess = s
+	s.SetConversation(b.conversationID, b.transcriptPath)
+	s.SetName(info.GetName())
+	s.SetAutoTitle(info.GetAutoTitle())
+	s.SetTitle(info.GetTitle())
+	writer, err := acp.OpenWriter(b.transcriptPath, b.conversationID, b.acpSessionID, b.project, b.agentName, b.protoVersion)
+	if err != nil {
+		b.cancel()
+		return false, err
+	}
+	b.logWriter.Store(writer)
+	success := false
+	defer func() {
+		if !success {
+			if b.transport != nil {
+				_ = b.Detach()
+			} else {
+				b.cancel()
+				_ = writer.Close()
+			}
+			_ = s.Detach()
+		}
+	}()
+	if b.shimMeta.Transport == "stdio" {
+		if peer == nil {
+			return false, errors.New("stdio session missing shim")
+		}
+		if err := b.restoreStdio(ctx, peer.client); err != nil {
+			return false, err
+		}
+	} else {
+		if peer != nil {
+			b.execShim = peer.client
+			if err := b.attachExec(ctx, peer.client); err != nil {
+				return false, err
+			}
+		}
+		if err := b.restoreEndpoint(ctx, e.ACPInit); err != nil {
+			return false, err
+		}
+	}
+	if peer != nil {
+		if !peer.stopTimeout() {
+			return false, ctx.Err()
+		}
+		peer.client = nil
+	}
+	b.attach(s)
+	e.ACPSessionID, e.Info, e.Intent, e.AgentPID, e.ACP = b.acpSessionID, s.Info(), "live", b.agentPID, &b.shimMeta
+	e.Info.Command = nil
+	if b.shimMeta.ConnectionID != "" {
+		e.ACPInit, _ = b.checkpointInitRaw()
+	}
+	d.sessionMu.Lock()
+	if err := d.storeSessionLocked(id, e); err != nil {
+		d.sessionMu.Unlock()
+		return false, err
+	}
+	release := d.restoreSessionTokens(run, e, launch, m)
+	d.setACPBridge(id, b)
+	done := d.wireLiveSessionLocked(s, e)
+	d.sessionMu.Unlock()
+	d.postWireLiveSession(s, e, func() {
+		_ = b.Close()
+		d.removeACPBridge(id, b)
+		release()
+		if err := cleanupRecoveredFiles(run, id, e, nil); err != nil {
+			d.log.Warn("clean recovered ACP files", "session", id, "err", err)
+		}
+	}, done)
+	success = true
+	b.watchStarted.Store(true)
+	go b.watchProcess()
+	if b.stdio != nil {
+		go b.runCheckpoints()
+	}
+	if b.protoVersion == "v1" {
+		go b.runV1TurnQueue()
+	}
+	return true, nil
+}
+
+func (b *acpBridge) restoreStdio(ctx context.Context, c *shim.Client) error {
+	h := c.Hello()
+	if !h.HasCheckpoint {
+		return errors.New("ACP shim has no negotiated checkpoint")
+	}
+	sc, err := shim.NewStdioClient(c)
+	if err != nil {
+		return err
+	}
+	b.stdio = sc
+	if err = sc.Attach(h.CheckpointSeq, true); err != nil {
+		_ = sc.Detach()
+		return err
+	}
+	var event shim.StdioEvent
+	select {
+	case <-ctx.Done():
+		_ = sc.Detach()
+		return ctx.Err()
+	case event = <-sc.Events():
+	}
+	p := event.Checkpoint
+	if event.Err != nil || p == nil || p.Seq != h.CheckpointSeq || (b.acpSessionID != "" && p.AgentSessID != b.acpSessionID) || (b.protoVersion != "" && p.ProtocolVer != b.protoVersion) {
+		_ = sc.Detach()
+		return fmt.Errorf("invalid ACP checkpoint at %d: %v", h.CheckpointSeq, event.Err)
+	}
+	var ref struct{ Spilled bool }
+	if err = json.Unmarshal(p.OpenTurnState, &ref); err == nil && ref.Spilled {
+		path, err := b.spillPath()
+		if err != nil {
+			_ = sc.Detach()
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			_ = sc.Detach()
+			return err
+		}
+		var disk shimwire.ACPCheckpointPayload
+		if err = json.Unmarshal(raw, &disk); err != nil || disk.Seq < p.Seq || disk.Seq > h.HeadSeq || disk.AgentSessID != p.AgentSessID || disk.ProtocolVer != p.ProtocolVer {
+			_ = sc.Detach()
+			return errors.New("invalid ACP spill checkpoint")
+		}
+		p = &disk
+	}
+	if err = b.restoreACPCheckpoint(*p); err != nil {
+		_ = sc.Detach()
+		return err
+	}
+	if b.shimMeta.AgentSessionID == "" {
+		b.shimMeta.AgentSessionID, b.shimMeta.ProtocolVersion = b.acpSessionID, b.protoVersion
+		if err := b.publishACPMetadata(ctx); err != nil {
+			_ = sc.Detach()
+			return err
+		}
+	}
+	var log struct {
+		TranscriptOffset int64
+		Status           string
+	}
+	if err = json.Unmarshal(p.OpenTurnState, &log); err != nil {
+		_ = sc.Detach()
+		return err
+	}
+	f, err := os.Open(b.transcriptPath)
+	if err != nil {
+		_ = sc.Detach()
+		return err
+	}
+	defer f.Close()
+	if _, err = f.Seek(log.TranscriptOffset, io.SeekStart); err != nil {
+		_ = sc.Detach()
+		return err
+	}
+	dec := json.NewDecoder(f)
+	for {
+		var rec acp.Record
+		err = dec.Decode(&rec)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			_ = sc.Detach()
+			return err
+		}
+		b.replayRecords = append(b.replayRecords, rec)
+	}
+	if log.Status == protocol.AgentWaiting {
+		log.Status = protocol.AgentWorking
+	}
+	if b.protoVersion == "v1" && protocol.AtWork(log.Status) {
+		b.restoredTurn = make(chan struct{})
+	}
+	if log.Status != "" {
+		b.sess.ReportStatus(log.Status, b.nextSeq())
+	}
+	if b.curStep != "" && (b.curText.Len() != 0 || b.curThought.Len() != 0) {
+		b.d.live.take(livePost{Session: b.sessionID, Step: b.curStep, Pieces: []livePiece{
+			{Kind: "text", Index: b.textIdx, Text: b.curText.String()},
+			{Kind: "thinking", Index: b.thoughtIdx, Text: lastNonEmptyLine(b.curThought.String())},
+		}})
+	}
+	// Keep the reader behind the restored state until both versioned handles
+	// are installed. No initialize or session/load goes to this child.
+	b.applyMu.Lock()
+	defer b.applyMu.Unlock()
+	b.applied = p.Seq
+	b.transport = b.stdioTransport(sc)
+	if b.protoVersion == "v1" {
+		conn := acp1.ConnectAgent(b.ctx, b.transport, b.newV1Client)
+		b.agent.V1, b.agent.Connection = conn, conn
+		b.v1Sess = conn.Session(acp1.SessionID(b.acpSessionID))
+	} else {
+		conn := acp2.ConnectAgent(b.ctx, b.transport, b.newV2Client)
+		b.agent.V2, b.agent.Connection = conn, conn
+	}
+	retainACPInitRaw(b.agent, p.InitRaw)
+	b.checkpointReady.Store(true)
+	return nil
+}
+
+func (b *acpBridge) restoreEndpoint(ctx context.Context, initRaw json.RawMessage) error {
+	if b.protoVersion == "v2" && b.shimMeta.ConnectionID != "" && len(initRaw) > 0 {
+		t, err := dialACPEndpoint(ctx, b.shimMeta)
+		if err != nil {
+			return err
+		}
+		if httpTransport, ok := t.(*acpHTTPTransport); ok {
+			// The SDK opens its SSE stream from the first initialize response.
+			// Supply the saved response locally, then use the real session
+			// resume RPC to verify the server still holds this connection.
+			httpTransport.rt.base = &acpResumeHTTP{RoundTripper: httpTransport.rt.base, raw: initRaw, id: b.shimMeta.ConnectionID}
+			if err := b.connectEndpoint(ctx, t); err == nil {
+				return nil
+			}
+			_ = t.Detach()
+			if b.agent != nil {
+				_ = b.agent.Close()
+				b.agent = nil
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+		} else {
+			_ = t.Detach()
+		}
+	}
+
+	t, err := dialACPEndpoint(ctx, b.shimMeta)
+	if err != nil {
+		return err
+	}
+	return b.connectEndpoint(ctx, t)
+}
+
+func (b *acpBridge) connectEndpoint(ctx context.Context, t detachableTransport) error {
+	b.transport = t
+	init := &acpInitializingTransport{detachableTransport: t}
+	conn := router.NewClient()
+	if b.protoVersion == "v1" {
+		allowFS := b.launch.ACP != nil && b.launch.ACP.AllowFS
+		allowTerm := b.launch.ACP != nil && b.launch.ACP.AllowTerminal
+		conn.WithV1(b.newV1Client, b.buildV1InitRequest(allowFS, allowTerm))
+	} else {
+		conn.WithV2(b.newV2Client, b.buildV2InitRequest())
+	}
+	stop := context.AfterFunc(ctx, func() { _ = t.Detach() })
+	defer stop()
+	ra, err := conn.Connect(b.ctx, func(context.Context) (acpgo.Transport, error) { return init, nil })
+	if err != nil {
+		return err
+	}
+	b.agent = ra
+	if err = init.retainInitializeResult(ra); err != nil {
+		return err
+	}
+	if method := acpAuthMethod(b.launch.ACP); method != "" {
+		if err = b.authenticate(ctx, method); err != nil {
+			return err
+		}
+	}
+	servers := b.d.resolveExternalServers(ctx, b.launch.ContextServers)
+	if err = b.openOrResumeSession(ctx, servers, b.acpSessionID, true); err != nil {
+		return err
+	}
+	if http, ok := t.(*acpHTTPTransport); ok {
+		b.shimMeta.ConnectionID = http.ConnectionID()
+	}
+	return b.publishACPMetadata(ctx)
+}
+
+// Bootstrap the SDK from the retained initialize result. All SSE streams,
+// subsequent POSTs, and the eventual explicit DELETE use its usual transport.
+type acpResumeHTTP struct {
+	http.RoundTripper
+	raw  json.RawMessage
+	id   string
+	used atomic.Bool
+}
+
+func (rt *acpResumeHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method != http.MethodPost || !rt.used.CompareAndSwap(false, true) {
+		return rt.RoundTripper.RoundTrip(req)
+	}
+	defer req.Body.Close()
+	var call struct {
+		Method string
+		ID     json.RawMessage
+	}
+	if err := json.NewDecoder(req.Body).Decode(&call); err != nil {
+		return nil, err
+	}
+	if call.Method != "initialize" {
+		return nil, errors.New("missing initialize during HTTP reattach")
+	}
+	raw, err := json.Marshal(struct {
+		JSONRPC string          `json:"jsonrpc"`
+		ID      json.RawMessage `json:"id"`
+		Result  json.RawMessage `json:"result"`
+	}{"2.0", call.ID, rt.raw})
+	if err != nil {
+		return nil, err
+	}
+	header := http.Header{}
+	header.Set(acphttp.ConnectionIDHeader, rt.id)
+	return &http.Response{StatusCode: http.StatusOK, Header: header, Body: io.NopCloser(bytes.NewReader(raw)), Request: req}, nil
 }
