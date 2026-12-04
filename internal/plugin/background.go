@@ -16,11 +16,10 @@ import (
 	"github.com/ironpark/mako/pkg/fsutil"
 )
 
-// A plugin may schedule periodic background ticks (`on.tick`) that run in the
-// daemon even when no front-end watches any of its blocks. What it scheduled
-// is kept on this node (`background.json` in its data folder) so that it
-// resumes after the runtime sleeps or the daemon restarts, and stops as soon
-// as the plugin clears its schedule.
+// A bundled plugin may register a periodic tick with mako.background.onTick.
+// The callback runs in the daemon even when no front-end watches its blocks.
+// The node keeps the schedule in background.json so it resumes after sleep
+// or daemon restart. Clearing the schedule stops the ticks.
 
 const (
 	// minBackgroundInterval is the shortest time between background ticks.
@@ -523,7 +522,7 @@ const (
 	maxBackgroundTickBudget = 12 * time.Second
 )
 
-// runBackgroundTick wakes the plugin if needed and runs its on.tick handler.
+// runBackgroundTick wakes the plugin if needed and invokes its registered tick handler.
 func (p *plugin) runBackgroundTick(interval time.Duration) {
 	if !p.bundled || p.m.ctx.Err() != nil {
 		return

@@ -2,8 +2,8 @@
 name: mako
 description: >-
   Work with Mako workspaces, agent CLIs (mako-project, mako-msg, mako-plugin),
-  Mako plugins (Revision 46 QuickJS-on-Wasm blocks, scoped storage/SQLite/datafs,
-  Git/Forge APIs, rich UI components), and Mako prompt templates (//name with
+  Mako Plugin API v2 (JavaScript blocks, Wasm components, subscriptions, jobs,
+  scoped storage and window actions), and Mako prompt templates (//name with
   Svelte-style control flow, sandboxed JS, and multi-agent workflows).
 ---
 
@@ -17,7 +17,7 @@ Load only the reference file(s) relevant to the current task:
 | Area | Reference File | When to read |
 |---|---|---|
 | **Projects, Agent CLIs & MCP** | `cli/projects-and-agents.md` | Adding local folders or Git URLs as Mako projects (`mako-project`, `mako projects`), messaging/watching agents (`mako-msg`), calling plugin tools (`mako-plugin`), or using Mako MCP tools (`spawn_agent`, `patch_layout`, `show_ui`, `save_template`). |
-| **Plugin Authoring** | `plugins/authoring.md` | Creating, updating, debugging, or packaging a Mako plugin (`plugin.toml`, permissions, scopes, `ctx`, Git/Forge Host APIs, window intents, i18n, `mako-plugin` tools). |
+| **Plugin Authoring** | `plugins/authoring.md` | Writing or migrating an `api = 2` manifest, implementing blocks and jobs, using gesture-bound Host APIs, or building a `mako:plugin@2.0.0` component. |
 | **Plugin UI Components** | `plugins/ui-components.md` | Building plugin UI trees (Revision 46: `toolbar`, `menu`/`contextMenu`, `checkbox`, `dialog`, `tree`, `dag`, `graph`, `charts`, `split`, `wrap`/`grid`, validation rules & pitfalls). |
 | **Prompt Template Syntax** | `templates/syntax.md` | Creating or refining `//name` prompt templates (frontmatter schema, Svelte markup, `{#if}`, `{#each}`, exhaustive `{#match}`, `{#raw}`, `save_template`). |
 | **Prompt Template Scripting** | `templates/scripting.md` | Writing sandboxed JS blocks (`js`, `js run`) and multi-agent `mako.agents` / `mako.spawn` / `mako.ask` / `mako.decide` workflows inside templates. |

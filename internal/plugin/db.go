@@ -1138,8 +1138,7 @@ func (m *Manager) ExportSyncBundle() *protocol.PluginSyncBundle {
 
 // MergeSyncBundle merges remote CRDT-synced plugin SQLite buckets received from
 // a mutually trusted peer. Only plugins installed and granted db:sync on this
-// node accept incoming rows; affected plugins receive an on.dbSync event and
-// reload any watched blocks in the updated scope.
+// node accept incoming rows. Changes publish db.synced for matching subscriptions.
 func (m *Manager) MergeSyncBundle(bundle *protocol.PluginSyncBundle) bool {
 	if bundle == nil || len(bundle.GetBuckets()) == 0 {
 		return false

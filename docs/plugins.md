@@ -16,13 +16,17 @@ plugin. The design, and what is still to come, is in
 - [A plugin's folder](#a-plugins-folder)
 - [The manifest](#the-manifest)
 - [The module](#the-module)
-- [WebAssembly plugins (.wasm)](#webassembly-plugins)
+- [WebAssembly components](#webassembly-components)
 - [Scopes](#scopes)
 - [The UI vocabulary](#the-ui-vocabulary)
 - [The Host API](#the-host-api)
+- [Events and subscriptions](#transcripts-and-events)
+- [Asynchronous jobs](#asynchronous-jobs)
+- [Window and gesture authority](#window-intents)
 - [Permissions](#permissions)
 - [Limits](#limits)
 - [Developing one](#developing-one)
+- [Migrating from API v1 to API v2](#migrating-from-api-v1-to-api-v2)
 - [Installing from a registry](#installing-from-a-registry)
 - [Publishing](#publishing)
 - [For mako's developers](#for-makos-developers)
@@ -105,7 +109,7 @@ Plugins and in its blocks' places.
 | `entry` | A relative path to a `.js`, `.ts` or `.wasm` file in the folder (`.wasm` added in revision 49, up to 8 MiB): no `..`, no leading `/` or `./`, no backslash. |
 | `permissions` | At most 16; see [Permissions](#permissions). |
 | `contributes.block` | At most 16: `id` (lowercase letters, digits, hyphens, at most 32), `title` (at most 80 characters), optional `icon` (bundled Lucide icon name, revision 49), `slots` (`left`, `right`, `top`, `bottom`, plus `sidebar` and `tab` in revision 49), optional `scope` (`global` default, `space`, `project`, `session`, or `folder`; see [Scopes](#scopes)), optional `chrome` (`"auto"` default, or `"toolbar"` so a leading `ui.toolbar` replaces the solo dock header title; revision 46), and optional `hidden = true` (bundled first-party plugins only, omitting the block from catalogs when placed via a `mako.*` alias). |
-| `contributes.events` | A subscription with a unique `id`, `topics`, and optional `filter`, `optional` and `wake` fields. See [Transcripts and events](#transcripts-and-events). |
+| `contributes.events` | Up to 32 plugin-wide subscriptions (`maxEvents`). Each has a unique `id`, nonempty `topics`, and optional `filter`, `wake` and `optional` fields. See [Transcripts and events](#transcripts-and-events). |
 | `contributes.command` | At most 32: `id`, `title`, and `hidden`, for a bundled plugin's command the window runs itself, never listed in its palette (revision 57). A command's handler is `run(ctx, arg)`: `arg` is the text the window ran it with, `""` from the palette (revision 57). |
 | `contributes.tool` | At most 16: `id`, `description` (at most 240 characters), optional `scope` (`global` default, `space`, `project`, or `session`; `folder` is not supported for tools), and optional `params` map (`[contributes.tool.params]` with `type` `string`/`number`/`boolean`, `description`, `required`, at most 16). Exposed to running agents via Mako's built-in MCP server as `plugin_<id>_<tool>`. |
 | `contributes.settings` | At most 32, by key (lowercase letters, digits, `_`): `type` (`string`, `secret`, `boolean`, `number`, `select`), `label`, `description`, `options` (a select's, and only a select's), `default` (of the type; none for a secret), and optional `scope` (`global` default, `space`, `project`, `session`, or `folder`). A secret's value is kept in the system's keychain ([Secrets](#secrets)), at most 2 048 bytes. |
@@ -166,20 +170,32 @@ keyed by node path or unique trailing key. Request a new load of this
 instance with `ctx.reload()`, show a notice with `ctx.toast(message)`, or
 use `ctx.window` to open a URL, copy text or navigate.
 
-`refresh` takes a number of seconds or a function `(state, ctx) => seconds`.
-`subscribes` takes an array of `BlockSubscription` records or a function
-`(state, ctx) => subscriptions`. Set `reload: true` on a subscription to run
-`load` when its event arrives. Use `onEvent(state, ctx, ev)` for custom event
-handling. See [Transcripts and events](#transcripts-and-events).
+Declare periodic reads with `refresh: seconds` or `refresh(state, ctx)`
+returning seconds. Zero disables polling. While the block is shown, a positive
+interval is bounded to 15 seconds through 24 hours.
+
+Use a static array or `subscribes(state, ctx)` to declare the events the
+current block needs. These declarations are reconciled as its state changes
+and released on unmount. For example, a folder-scoped block with `git:read`
+can return `[{ topic: "git.changed", target: ctx.scopeKey, reload: true }]`.
+This acquires a repository watcher and reloads that instance after changes.
+A mounted block route is independent of the plugin-wide manifest routes.
+
+The default follow-up to `onEvent(state, ctx, ev)` is **render only**.
+Updating state in the handler is enough to redraw the block. Set
+`reload: true` on the subscription when every matching event needs a new
+snapshot, or call `ctx.reload()` in the handler for a conditional read
+(for example, on `ev.resync`).
 
 Register commands with `mako.commands.register(id, (ctx, arg) => ...)` and
 tools with `mako.tools.register(id, (args, ctx) => ...)`. Tools return a
 JSON-serializable value or a promise of one.
 
-## WebAssembly plugins (.wasm)
+## WebAssembly components
 
-In revision 49, a plugin's `entry` may point to a WebAssembly binary (`.wasm`,
-up to 8 MiB) instead of JavaScript (`entry = "plugin.wasm"`). The daemon runs
+Set `api = 2` and `entry = "plugin.wasm"` for a WebAssembly Component
+(up to 8 MiB). The loader accepts only the `plugin` world of
+`mako:plugin@2.0.0`. Core Wasm module support has been removed. The daemon runs
 WebAssembly plugins in-process via pure-Go Wasmtime (`wasmtime-pure-go`,
 `CGO_ENABLED=0`) with the same sandbox invariants as JavaScript plugins:
 
@@ -193,13 +209,28 @@ WebAssembly plugins in-process via pure-Go Wasmtime (`wasmtime-pure-go`,
   and compiled artifacts are cached by SHA-256 checksum under
   `plugin-data/.compiled/<id>/` as `.cwasm` files for fast restarts.
 
-A v2 WebAssembly Component targets `mako:plugin@2.0.0`. Import the typed
+Import the typed
 host interfaces the component needs and export the `guest` interface.
 The host supplies the scope and block instance to lifecycle calls.
 `event` handles user gestures, including arguments and current form values.
 `plugin-events` receives typed events. Guest calls return an effects envelope
 with output, reloads, subscriptions, refresh and logs. The `plugin` world and
 all record and result types are defined in [mako.wit](../internal/plugin/hostapi/mako.wit).
+
+The Rust example builds a `cdylib`. It uses `wit-bindgen`. Its `wit_bindgen::generate!` selects
+`world: "plugin"` and reads the repository’s WIT. It implements `Guest`
+and uses `export!(Inspector)` to export `mako:plugin/guest@2.0.0`.
+Build it from the repository root and check the resulting artifact against
+the host contract before copying `plugin.toml` and `plugin.wasm` into the
+plugins folder. See [Wasm Inspector](../examples/plugins/wasm-inspector).
+
+```sh
+rustup target add wasm32-wasip2
+cd examples/plugins/wasm-inspector
+make  # cargo build --target wasm32-wasip2 --release --locked, then copy plugin.wasm
+wasm-tools validate plugin.wasm
+wasm-tools component targets --world plugin ../../../internal/plugin/hostapi/mako.wit plugin.wasm
+```
 
 ## Scopes
 
@@ -241,8 +272,10 @@ defaults to `"global"`):
 
 ### JavaScript `ScopeContext` (`ctx`)
 
-`load(state, ctx)`, `render(state, ui, ctx)`, command handlers `(ctx)`, and
-tool handlers `(args, ctx)` receive a frozen `ScopeContext`:
+All callbacks with a context receive frozen scope information.
+Tools receive a `ScopeContext`, and block lifecycle callbacks receive a
+`BlockContext`. Block gesture handlers and commands receive a `GestureContext`
+with window methods.
 
 | Field / helper | Description |
 |---|---|
@@ -496,6 +529,12 @@ long to wait after a rate limit. The human-readable `message` can be shown
 to the user. See the [v2 schema](../proto/mako/plugin/v2) and the
 [TypeScript declarations](../internal/plugin/hostapi/mako.d.ts).
 
+For example, handle `err instanceof mako.Error && err.code === "rate-limited"`
+by deferring the next request for at least `err.retryAfterMs` when supplied.
+Branch on the stable code, then a known `reason` if needed. Reasons are
+open-ended, so allow a fallback. Wasm imports return the corresponding
+typed `host-error` record.
+
 | Host method | Permission | Description |
 |---|---|---|
 | `log.write({level, message})` | none | A line in the daemon's log, under the plugin's name; 120 lines a minute. |
@@ -591,7 +630,10 @@ skips nor repeats a message. A message's text is cut at 8 KiB, a call's
 input at 1 KiB and its result at 2 KiB, a page at 256 KiB, and
 `truncated` says so; 30 pages a minute.
 
-Declare subscription IDs and topics in `plugin.toml`. Session topics require
+Declare plugin-wide routes in `plugin.toml`. Each `topics` entry is an exact
+topic or a namespace wildcard such as `session.*`. The manifest parser expands
+each entry and fails before activation for unknown topics or missing topic
+permissions, including on optional declarations. Session topics require
 `sessions:read`, `git.changed` requires `git:read`, `db.synced` requires
 `db:sync`, and `settings.changed` needs no additional permission.
 
@@ -599,30 +641,55 @@ Declare subscription IDs and topics in `plugin.toml`. Session topics require
 [[contributes.events]]
 id = "activity"
 topics = ["session.status"]
+filter = { projects = ["alpha", "beta"] }
+wake = true
 optional = true
 ```
 
-Register plugin-wide handlers during activation. Enable an optional
-subscription by ID. A runtime filter can narrow the manifest filter.
-Fields in a filter combine with AND, and values within a field combine with OR.
-Use `mako.events.disable("activity")` to stop the subscription.
+The default route is enabled and does not wake a sleeping plugin. Set `wake`
+to allow matching events to wake it. Set `optional` to start disabled and
+allow the plugin to enable or disable the route by ID. The host persists
+optional choices and their filters across runtime restarts.
+
+Filters match envelope fields (`scopes`, `nodes`, `projects`, `sessions`,
+`path_globs` in TOML or `pathGlobs` in JS). Populated fields combine with
+AND, values within a field with OR. Runtime filters must stay within the
+manifest: omitted or empty fields inherit the declaration, populated fields
+may select a subset of its values or constrain a previously unrestricted
+field. For declared globs, select literal members of the declared list.
+A request that broadens a declared field fails with `invalid-argument`.
 
 ```js
 export default {
   async activate(mako) {
-    mako.events.on("session.status", (ev, ctx) => {
-      if (ev.payload?.status === "waiting") {
-        return mako.log.write({ level: "info", message: "Waiting for input in " + ev.session });
-      }
+    mako.events.on("session.status", (ev) => {
+      console.info(ev.session, ev.payload.status);
     });
-    await mako.events.enable("activity");
+    await mako.events.enable("activity", { filter: { projects: ["alpha"] } });
   },
 };
 ```
 
-An event has a `topic`, its typed `payload`, and routing fields such as
-`scope`, `session`, `project` and `subscriptionId`. When `resync` is true,
-refresh the snapshot because some changes may have been missed.
+`mako.events.on(topic, handler)` registers a listener and returns a function
+that removes it. `mako.events.list()` returns `{ subscriptions }` with the
+effective filter and enabled state of each declaration. Use
+`mako.events.disable("activity")` to stop an optional route. Required
+declarations cannot be toggled.
+
+Plugin-wide events enter through one batch callback, `pluginEvents`
+(`plugin-events` in WIT). The JS SDK dispatches each batch member to matching
+listeners as `(ev, ctx)`. Each event has a `topic`, typed `payload` and
+routing fields such as `scope`, `session`, `project` and `subscriptionId`.
+
+| Delivery class | Topics | Handling |
+|---|---|---|
+| `guaranteed` | `job.completed`, `job.failed` | Terminal outcomes are retained for delivery while the plugin remains authorized. Keep handling idempotent. |
+| `ordered` | `job.started`, session lifecycle, turn, approval and message events | Preserve order within an entity. A bounded queue can lose changes when full or while a non-waking route sleeps. |
+| `merged` | `session.status`, `git.changed`, `db.synced`, `settings.changed` | Pending changes with the same coalescing key can arrive together, such as changed paths for one repository. |
+
+When `resync` is true, re-read the authoritative snapshot even if the
+payload looks ordinary. Queue overflow and watcher recovery can both produce
+this signal. A block can call `ctx.reload()` to use its existing snapshot loader.
 
 | Topic | Payload |
 |---|---|
@@ -634,12 +701,67 @@ refresh the snapshot because some changes may have been missed.
 | `db.synced`, `settings.changed` | Synced tables and row count, or the changed setting key. |
 | `job.started`, `job.completed`, `job.failed` | A job with `jobId`, `kind`, `status`, correlation `tag` and origin. Completed jobs carry `result.kind` and `result.value`. Failures carry `error`. |
 
-Asynchronous starters return `{ jobId }`. The host routes a job event to
-the originating block's `onEvent(state, ctx, ev)` when that instance is
-still mounted and has a handler. Otherwise it routes to the plugin-level
-handler for that topic. Job delivery needs no manifest subscription.
-Use `mako.jobs.list` to discover jobs, `mako.jobs.get(jobId)` to look up
-one and `mako.jobs.cancel(jobId)` to cancel it.
+### Asynchronous jobs
+
+Asynchronous starters return `{ jobId }`. Supply a `tag` to correlate a
+request with a later event. The event payload is a job with its ID, kind,
+status, tag and origin. A job can be `pending-approval` or `running` before
+it becomes `completed` with a typed result or `failed` with a structured
+error. A canceled job has failed status and error code `canceled`.
+
+| Job kind | Starter | Success fields in `job.result.value` |
+|---|---|---|
+| `git` | `ctx.git.run(request)` | `output` |
+| `forge` | `ctx.forge.run(request)` | `output`, PR/issue `number`, workflow `runId` |
+| `agent-ask` | `ctx.agents.ask(request)` | `output`, `truncated`, `elapsedMs` |
+| `agent-start` | `mako.messages.startAgent(request)` | `sessionId` |
+| `decision` | `mako.decision.submit(request, options)` | `responseJson`, `elapsedMs` |
+| `layout` | `mako.layout.patchLayout(request)` | `document`, `revision` |
+
+Keep Forge workflow `runId` as an opaque string from list/view through
+rerun, cancel, failed-log and window requests. PR and issue numbers are
+numeric. HTTPS authentication is a separate, synchronous
+`GitService.Authenticate` call. Await
+`ctx.git.authenticate({ username, password, save })` from a local gesture
+with `git:write`. It resolves with an empty response or rejects in that
+invocation. Async `GitRun` (`ctx.git.run`) instead returns the job ID.
+
+The host routes each job event to exactly one recipient. A matching live origin
+(block ID, scope, instance ID and mount generation) with an `onEvent` handler
+receives it. Other origins, including a closed or remounted tab, go to the
+plugin-level topic listener. Job events need no manifest subscription.
+For example, a folder block with `git:write` can start a fetch on tap and
+redraw the outcome in the same instance. Register this block in `activate`
+with a matching folder-scoped `repo` declaration:
+
+```js
+mako.blocks.register("repo", {
+  state: { fetchId: "", message: "" },
+  render(state, ui) {
+    return ui.column([ui.button("Fetch", { onTap: ["fetch"] }), ui.text(state.message)]);
+  },
+  on: {
+    async fetch(state, ctx) {
+      const { jobId } = await ctx.git.run({ op: "fetch" });
+      state.fetchId = jobId;
+      state.message = "Fetching…";
+    },
+  },
+  onEvent(state, ctx, ev) {
+    const job = ev.payload;
+    if (job.jobId !== state.fetchId) return;
+    if (ev.topic === "job.completed") state.message = job.result.value.output || "Fetched";
+    if (ev.topic === "job.failed") state.message = job.error.message;
+  },
+});
+```
+
+Use the `JobsService` helpers `mako.jobs.list({ kind, status })` (both filters
+optional), `mako.jobs.get(jobId)` and `mako.jobs.cancel(jobId)`. They return
+`{ jobs }`, `{ job }` and `{ job }` respectively. The registry is in memory,
+scoped to the plugin and its current authority. After terminal delivery the
+history holds up to 64 jobs and 2 MiB of results for at most 15 minutes. Save any
+result you need beyond eviction or a daemon restart in scoped storage.
 
 ## Permissions
 
@@ -731,7 +853,23 @@ and it may try ten starts an hour, including asks.
 - **Repository changes.** A block can subscribe to `git.changed` for a repository with `reload: true` to refresh its snapshot. A `git.history` request can pass its last fingerprint as `known` to skip unchanged history.
 - **Mutations.** Git and forge mutations require a user gesture. Track their progress by job ID. The completed result carries the command output. For a forge job, it may also contain a pull request number or workflow run ID. Use `forge.list` or `forge.view` to discover the operations supported by a repository.
 
-<a id="window-intents"></a>**Window intents.** A gesture handler or palette command
+<a id="window-intents"></a>**Window and gesture authority.** Each Host API
+method declares a gesture policy alongside its permission:
+
+| Gesture policy | Accepted invocation |
+|---|---|
+| `none` | Any authorized callback outside render, for example a snapshot read or toast. |
+| `any` | A current local or peer user gesture, for example opening a tab or starting a Git mutation. |
+| `local` | A current local user gesture, as required by Git authentication and text drafting. |
+
+Each invocation gets an isolated token bound to its lifetime, origin and grant
+generation. Use the current callback’s scoped helpers for privileged requests.
+Saving a context for a later callback cannot carry its authority forward.
+`render` cannot call the Host API, including `log.write`. JavaScript
+`console.*` instead buffers log entries in the Effects Envelope returned at
+the end of the invocation, alongside output, reloads, refresh and subscriptions.
+
+A gesture handler or palette command
 uses `ctx.window` with the request shapes listed in the method table. For example,
 `ctx.window.copyText({ text })` copies UTF-8 text (up to 64 KiB), and
 `ctx.window.openUrl({ url })` opens an HTTP or HTTPS link. Up to eight intents
@@ -831,6 +969,56 @@ Plugins are a node's own: a block of a plugin another node has, in a
 document shared between nodes, shows as missing where the plugin is not
 installed, with *Install on this node* when a registry of the node lists
 it.
+
+### Inspecting a plugin
+
+Run `mako plugins inspect <id> [--json]` on the plugin’s node. The snapshot
+shows status and grants, subscriptions and their filters, mailbox counts
+(including dropped and resync events), Git watchers, and jobs. For a stale
+panel, open the block, check its mounted subscriptions and inspect the watcher’s
+node and repository path.
+For a missing outcome, check the job’s status and origin. Append `--json` to
+capture machine-readable diagnostics.
+
+## Migrating from API v1 to API v2
+
+A v2 host detects `api = 1` before compiling or running the entry module.
+In the inspection JSON, `plugin.legacy_api` reports `got: 1`,
+`want: 2` and a `migration_hint`. Issue #74 tracks the `//migrate plugin <id>` helper.
+On hosts that provide it, invoke the helper in Mako chat with the installed
+plugin ID. The same migration can be made by hand.
+
+1. **Inventory the plugin.** Inspect its manifest, entry, imported helpers and
+   any generated Wasm. Identify which events update a mounted view, which need
+   plugin-wide delivery, and which are just results of work the plugin started.
+2. **Update the manifest and entry together.** Set `api = 2`, keep each
+   contribution ID aligned with its registration and declare the permissions
+   needed by each topic. Convert plugin-wide subscriptions to
+   `[[contributes.events]]`; use block declarations for mounted views.
+3. **Port the callbacks and host calls.** Use the mapping below. Move snapshot
+   reads into `load`, pass the current context to any helpers a gesture calls,
+   and request reloads only where an event invalidates that snapshot.
+4. **Port asynchronous outcomes.** Capture the starter’s `jobId`, optionally
+   tag the request, and handle both terminal topics. Preserve a result in
+   scoped storage if it must survive a daemon restart. Rebuild Wasm entries
+   against the v2 WIT and check the exported world.
+5. **Exercise an installed copy.** Grant any new permissions. Open the block,
+   submit a form, trigger a subscribed change, and complete or cancel a job if
+   the plugin starts one. Close its originating tab during another job to check
+   the fallback listener. Inspect the plugin again to confirm the routes,
+   grants and job history match the intended behavior.
+
+| API v1 pattern | API v2 replacement |
+|---|---|
+| Block `on[name](state, ...args)`, `mako.blocks.context(id)`, `mako.blocks.values(id)` | Accept `(state, ctx, ...args)`. Use `ctx.scopeKey`, `ctx.t(...)` and `ctx.values` from that call. |
+| Mutating `mako.blocks.state(id)` from a command or tool | Write via a scoped data helper and call `mako.blocks.reload(id, ctx.scopeKey)`. In a block handler, update the supplied state directly. |
+| `ctx.ui.copy(text)`, `commands.runCommand(...)` for a window action | From a gesture use the typed `ctx.window` method, e.g. `ctx.window.copyText({ text })`. Pass a request object. |
+| `sessions.subscribe` / unsubscribe, default export’s session callbacks | Declare topics and filters, register `mako.events.on(topic, handler)`, toggle optional subscriptions by ID. |
+| `git.watch` / unwatch in lifecycle code or unconditional reloads on events | A folder block returns `{ topic: "git.changed", target: ctx.scopeKey, reload: true }` in its `subscribes` array. Use `onEvent` for incremental state updates. |
+| `on.gitDone`, `on.forgeDone`, decision or agent completion callbacks | Route `job.completed` and `job.failed` to the live origin or a plugin listener. Switch on `ev.payload.kind` and read the typed result or error. |
+| Git auth encoded as a mutation, numeric workflow run IDs | Await `ctx.git.authenticate(request)` under a local gesture. Preserve workflow `runId` as a string and pass Forge operations as tagged variants. |
+| Matching host error strings | Test `err instanceof mako.Error`, branch on `code` and `reason`, and use optional `retryAfterMs` for backoff. |
+| Core Wasm or earlier component exports | Build and verify a component implementing `mako:plugin@2.0.0`. See [WebAssembly components](#webassembly-components). |
 
 ## Installing from a registry
 

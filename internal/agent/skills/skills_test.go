@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"slices"
@@ -92,6 +93,10 @@ func TestSyncToDirInstallsUpdatesPreservesUserOverridesAndPrunesLegacy(t *testin
 	// An older managed file inside mako/ is refreshed on sync, while a user-edited
 	// file without ManagedMarker is preserved untouched.
 	managedSub := filepath.Join(root, "mako", "plugins", "authoring.md")
+	wantManaged, err := os.ReadFile(managedSub)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(managedSub, []byte("old managed\n"+ManagedMarker+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +110,7 @@ func TestSyncToDirInstallsUpdatesPreservesUserOverridesAndPrunesLegacy(t *testin
 		t.Fatal(err)
 	}
 	gotManaged, _ := os.ReadFile(managedSub)
-	if !strings.Contains(string(gotManaged), "Revision 46") {
+	if !bytes.Equal(gotManaged, wantManaged) {
 		t.Fatalf("managed plugins/authoring.md was not refreshed: %s", string(gotManaged))
 	}
 	gotUser, _ := os.ReadFile(userSub)

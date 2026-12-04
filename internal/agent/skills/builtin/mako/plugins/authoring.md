@@ -1,126 +1,155 @@
-# Mako Plugin Authoring Guide (Revision 46)
+# Writing a Mako API v2 plugin
 
-Use this reference when creating, extending, fixing, or packaging a Mako plugin
-(UI blocks, standalone panels, commands, CLI agent tools, Git/Forge integrations,
-scoped data, or P2P sync). Pair with `plugins/ui-components.md` for the UI tree catalog.
+Call `list_blocks` on the Mako MCP server for this node’s `plugin_dir`.
+A plugin lives in `<plugin_dir>/<id>/`. Use `mako plugins init <id> [dir]`
+for a starter. Use lowercase letters, digits and inner hyphens for the ID
+(up to 64 characters). Mako reserves IDs starting with `mako`.
 
-## 1. Quick Start & Plugin Location
+## Manifest and entry point
 
-1. **Locate the plugins directory**:
-   - Call `list_blocks` on the `mako` MCP server (it returns `plugin_dir`), or inspect `~/.config/mako/plugins/` (Linux) / `~/Library/Application Support/mako/plugins/` (macOS).
-   - Or scaffold with `mako plugins init <id> [dir]`.
-2. **Folder layout**:
-   ```text
-   <pluginsDir>/<id>/
-   ├── plugin.toml      # Manifest: metadata, permissions, blocks, commands, tools, settings
-   ├── main.js          # ES module default export: { activate(mako) { ... }, on?: { ... } }
-   └── lib/             # Optional ES modules imported via "./lib/..."
-   ```
-   - `id`: lowercase letters, digits, hyphens (`^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$`), must NOT start with `mako` (`mako-` and `publisher = "mako"` are reserved for bundled first-party plugins).
-3. **Activation & testing loop**:
-   - The daemon watches `<pluginsDir>` automatically.
-   - New or changed permissions start in `waiting` state until the user grants them (Settings ▸ Plugins or `mako plugins grant <id>`).
-   - Place a block into the window layout via `patch_layout` (e.g. insert `"plugin:<id>/<blockId>"` into `"details"`) or Settings ▸ Plugins.
-   - Reload after edits via the panel header's `⋯` menu (*Reload block*) or `mako plugins reload <id>`.
-   - For bundled first-party plugins in `internal/plugin/builtin`, set `MAKO_DEV_BUNDLED_PLUGINS=$PWD/internal/plugin/builtin` to hot-reload edits from disk.
-
-## 2. `plugin.toml` Manifest Reference
+This folder-scoped block displays the current branch and copies its name on tap.
+Put the following two files in `branch-name/`.
 
 ```toml
-id = "my-plugin"
+# plugin.toml
+id = "branch-name"
 version = "0.1.0"
 publisher = "local"
-api = 1
+api = 2
 entry = "main.js"
-permissions = ["storage"]   # request only what you need
+permissions = ["git:read"]
 
 [[contributes.block]]
-id = "main"
-title = "My Plugin"
+id = "branch"
+title = "Branch"
 slots = ["right", "bottom"]
-scope = "project"           # "", "global", "space", "project", "session", or "folder" (Rev 46)
-chrome = "auto"             # "auto" (default) or "toolbar" (lifted ui.toolbar replaces solo dock title, Rev 46)
-# hidden = true             # bundled first-party plugins only (omits from block catalogs)
+scope = "folder"
+```
 
-[[contributes.command]]
-id = "refresh"
-title = "Refresh My Plugin"
+```js
+// main.js
+export default {
+  activate(mako) {
+    mako.blocks.register("branch", {
+      state: { branch: "" },
+      subscribes(state, ctx) {
+        return [{ topic: "git.changed", target: ctx.scopeKey, reload: true }];
+      },
+      async load(state, ctx) {
+        const status = await ctx.git.status();
+        state.branch = status.branch || "";
+      },
+      render(state, ui) {
+        return ui.button(state.branch || "No branch", {
+          disabled: !state.branch, onTap: ["copy"],
+        });
+      },
+      on: {
+        copy(state, ctx) {
+          return ctx.window.copyText({ text: state.branch });
+        },
+      },
+    });
+  },
+};
+```
 
+Grant the requested permissions in Settings ▸ Plugins or with
+`mako plugins grant <id>`, then open the block from Settings or the palette.
+The daemon reloads the folder after edits. Use `mako plugins inspect <id>`
+or append `--json` to examine the plugin. For bundled development,
+`MAKO_DEV_BUNDLED_PLUGINS=$PWD/internal/plugin/builtin` loads the bundle from disk.
+
+## Blocks, gestures and scope
+
+- Read snapshots in `load(state, ctx)`. `render(state, ui, ctx)` builds the tree from state and context metadata. Render cannot call the Host API. `console.*` writes buffered logs to the invocation’s effects envelope.
+- Return subscriptions from `subscribes(state, ctx)` or supply a static array. The host reconciles them for the mounted instance. `onEvent(state, ctx, ev)` may update state from a delivered event. The default follow-up is a render. Use `reload: true` or call `ctx.reload()` for a fresh snapshot, including recovery from `ev.resync`. For periodic reads while shown, use `refresh: 60` or `refresh(state, ctx)` returning seconds (0 disables).
+- A control with `onTap: ["open", id]` invokes `on.open(state, ctx, id)`. Read form fields from `ctx.values` by path or unique trailing key. Register a palette command with `mako.commands.register(id, (ctx, arg) => ...)` and a matching `[[contributes.command]]`.
+- Use the current `GestureContext` for `ctx.window.openFile({ path, line })`, `ctx.window.openUrl({ url })` and other window requests. Authority expires with this invocation. Host methods marked `any` accept a local or peer gesture, `local` requires a local gesture, and `none` requires no gesture. Permission checks still apply.
+- Blocks and settings support `global` (default), `space`, `project`, `session` and `folder` scope. `ctx.storage`, `ctx.settings`, `ctx.db` and `ctx.datafs` bind to `ctx.scopeKey`. In folder scope, `ctx.git` and `ctx.forge` resolve the repository. Use `ctx.view.standalone` to adapt a solo panel. A leading `ui.toolbar` with `chrome = "toolbar"` can replace its solo dock title. See [UI components](ui-components.md).
+- Register locale catalogs with `mako.i18n.register({ en: { copy: "Copy" }, ko: { copy: "복사" } })` and use `ctx.t("copy")`. Keep stored keys and data locale-independent.
+
+## Events and jobs
+
+For plugin-wide session activity, add `sessions:read` to the manifest permissions and declare a route:
+
+```toml
+[[contributes.events]]
+id = "activity"
+topics = ["session.status"]
+optional = true
+wake = false
+filter = { projects = ["alpha", "beta"] }
+```
+
+During activation register `mako.events.on("session.status", (ev, ctx) => ...)`.
+Read `ev.payload` and routing fields such as `ev.session`. Enable an optional
+route with `await mako.events.enable("activity", { filter: { projects: ["alpha"] } })`.
+Runtime filters can only narrow the declaration. Inspect `(await mako.events.list()).subscriptions`
+or call `mako.events.disable("activity")`. Required routes are always enabled.
+A manifest can declare up to 32 routes. Missing topic permissions fail validation
+even for optional routes.
+
+Git and Forge mutations, agent asks and starts, submitted decisions and layout
+proposals return `{ jobId }`. Track them with `mako.jobs.list({ kind })`,
+`mako.jobs.get(jobId)` and `mako.jobs.cancel(jobId)`. Job events go to the live
+origin block’s `onEvent` if it has one, otherwise to plugin listeners such as
+`mako.events.on("job.completed", (ev, ctx) => ...)`. Job delivery is automatic.
+Read `ev.payload.result.value` on completion and `ev.payload.error` on failure.
+Pass an optional `tag` to correlate jobs. Keep Forge workflow `runId` as a string.
+Git authentication uses `await ctx.git.authenticate({ username, password, save })`
+from a local gesture and completes in that call.
+
+Catch rejected host calls with `err instanceof mako.Error`. Branch on `err.code`
+and `err.reason`, honor an optional `err.retryAfterMs` on rate limits, and use
+`err.message` for display.
+
+## Permissions, tools and settings
+
+Request the permissions needed by the feature:
+
+| Feature | Permission |
+|---|---|
+| Scoped KV, SQLite, replicated SQLite rows, private files | `storage`, `db`, `db:sync`, `fs:data`, respectively |
+| Session snapshots, transcripts and events / send messages and start or stop agents | `sessions:read` / `sessions:write` |
+| Read / write project files | `fs:project` / `fs:project:write` |
+| Git or Forge reads / mutations | `git:read`, `forge:read` / `git:write`, `forge:write` |
+| HTTPS fetch / keychain / layout proposals | `net:<host>` / `secrets` / `layout:write` |
+| Decision model / one-shot agent questions | `decision` / `agents:ask` |
+
+```toml
 [[contributes.tool]]
 id = "list_items"
-description = "List items in the active project"
-scope = "project"           # "", "global", "space", "project", or "session" (NOT "folder")
-[contributes.tool.params]   # TOML table (NOT [[...]] array!)
-filter = { type = "string", description = "Optional filter" }
-limit = { type = "number", description = "Max items" }
-include_done = { type = "boolean", required = false }
+description = "List matching items in this project"
+scope = "project"
+[contributes.tool.params]
+query = { type = "string", description = "Filter by name" }
 
 [contributes.settings]
-default_view = { type = "select", label = "Default view", options = ["list", "tree"], default = "list", scope = "project" }
-api_token = { type = "secret", label = "API Token" }
+mode = { type = "select", label = "View", options = ["list", "tree"], default = "list", scope = "project" }
 ```
 
-### Permissions
-- `storage` — per-scope KV store (`ctx.storage`: `getItem`, `setItem`, `deleteItem`, `listKeys`, 1 MiB)
-- `db` — per-scope sandboxed SQLite (`ctx.db`: `query`, `exec`, `batch`, `stats`, 32 MiB total / 16 MiB per DB)
-- `db:sync` — row-level HLC CRDT P2P sync across paired Mako nodes (`syncEnable`, `syncPut`, `syncDelete`)
-- `fs:data` — sandboxed per-scope files/folders under `plugin-data/<id>/files/<scope>/` (`ctx.datafs`: `read`, `write`, `list`, `stat`, `mkdir`, `delete`, `move`, `stats`, 64 MiB)
-- `sessions:read` — `mako.sessions.listSessions`, `getSession`, `readTranscript`, `subscribe`, `unsubscribe`
-- `sessions:write` — `mako.messages.sendMessage`, `startAgent` (user-approved), `stopAgent`
-- `fs:project`, `fs:project:write` — `mako.files.listProjects`, `readFile`, `listDir`, `writeFile`
-- `net:<host>` — HTTPS fetch to that exact host only (`mako.http.fetch`)
-- `secrets` — OS keychain secrets (`mako.secrets`)
-- `layout:write` — propose window layout patches (`mako.layout.patchLayout`)
-- `decision` — ask this node's configured decision model typed questions (`mako.decision`: `status`, `evaluate`, `tryEvaluate`, `submit`, `score`, `choice`, `yes`; events `on.decisionAnswered` / `on.decisionFailed`)
-- `agents:ask` — list and ask one-shot questions of installed, `allow_template`-enabled agents without YOLO (`mako.agents`: `list`, `ask`, `cancel`; `ctx.agents.ask`; events `on.agentAskStarted` / `on.agentAnswered` / `on.agentAskFailed`, user-approved per agent/profile pair)
-- `git:read` — read repository status/history/commits and watch work trees across the mesh (`mako.git` / `ctx.git`: `status`, `history`, `showCommit`, `watch`, `unwatch`; 120 reads/min, 16 watches; Revision 46)
-- `git:write` — run gesture-gated asynchronous git mutations (`mako.git.run` / `ctx.git.run`, 30/min, 2 min timeout; outcomes arrive at default export's `on.gitDone({ job, scopeKey, op, ok, output, error })`; Revision 46)
-- `forge:read` — read pull request and CI status for a branch (`mako.forge.branchStatus` / `ctx.forge.branchStatus`, 30/min; Revision 46), and list and read a repository's pull requests, issues and Actions runs (`ctx.forge.list({ kind: "pr"|"issue"|"run", state })`, `ctx.forge.view({ kind, number })`, 30/min together; Revision 57), and a pull request's change as a unified diff (`ctx.forge.diff(number)`; Revision 58)
-- `forge:write` — act on the forge in answer to a user gesture (`ctx.forge.run({ op, number, ... })`: `pr_create`, `pr_checkout`, `pr_fetch`, `comment`, `review`, `run_rerun`, `run_cancel`, and from Revision 58 `file_viewed`/`file_unviewed` (`paths`), `pr_base`, `pr_merge` (`method`, optional `heads` of one) and `stack_merge` (`method` `merge` for more than one, `numbers`, `base`, `heads`); 30/min, asynchronous; outcomes at the default export's `on.forgeDone({ job, scopeKey, op, number, ok, output, error })`; Revision 57)
+Register the tool in `activate` with `mako.tools.register("list_items", async (args, ctx) => ...)`.
+Return a JSON-serializable value. Parameter types are `string`, `number` and
+`boolean`. Tool scopes are global, space, project and session. After a scoped
+write, request a fresh read in open blocks with `mako.blocks.reload(blockId, ctx.scopeKey)`.
+Agents can discover and run tools with `mako-plugin list`, `mako-plugin help <id> list_items`
+and `mako-plugin call <id> list_items --query example`.
 
-**Important**: Tool parameter types MUST be `"string"`, `"number"`, or `"boolean"` (never `"integer"` or `"array"`).
+## WebAssembly
 
-## 3. Scopes, Context (`ctx`), Standalone Panels, and Built-in i18n
+Set `entry = "plugin.wasm"` and build a WebAssembly Component for the
+`plugin` world in `mako:plugin@2.0.0`. For Rust, follow
+`examples/plugins/wasm-inspector` in a Mako checkout. It uses `wit-bindgen`
+with `internal/plugin/hostapi/mako.wit`, exports the guest interface and returns
+an effects envelope from callbacks. From the repository root:
 
-Every scoped block `load(s, ctx)`, `render(s, ui, ctx)`, command `(ctx)`, and tool `(args, ctx)` receives a frozen `ScopeContext`:
-- `ctx.scope` (`"global" | "space" | "project" | "session" | "folder"`), `ctx.scopeKey` (e.g. `"project:<id>"`, `"folder:<node>/<base64url-nopad(path)>"`, or `""`)
-- `ctx.spaceId`, `ctx.spaceName`, `ctx.projectId`, `ctx.projectName`, `ctx.roots` (array of project folder paths), `ctx.folders` (folder scope: the project's folders when it has several, revision 58), `ctx.sessionId`
-- `ctx.node`, `ctx.folder` — resolved node token (`"local"` or peer node ID) and absolute folder path for `folder` scope (Revision 46)
-- `ctx.view` — `{ standalone: boolean }` (Revision 46): `true` when every active viewer displays the block solo rather than tabbed (logical AND across viewers). Pair `ctx.view.standalone` (what to show) with `ui.split(..., { direction: "auto" })` (how to arrange panes at ≥ 640 px vs narrow).
-- `ctx.storage`, `ctx.settings`, `ctx.db`, `ctx.datafs`, `ctx.agents` — automatically bound to `ctx.scopeKey`!
-- `ctx.git` (`status`, `history`, `showCommit`, `watch`, `unwatch`, `run`) and `ctx.forge` (`branchStatus`) — auto-fill `target` from `ctx.scopeKey` (or `{ node, path }`) (Revision 46). Call `ctx.git.watch()` in `load()` (idempotent) to auto-reload the instance on repo changes without writing a watcher loop.
-- `ctx.ui` — gesture-gated window intents (Revision 46; auto-fills `node`/`folder` where applicable):
-  - `ctx.ui.openDiff({ path, repo?, from?, status?, added?, removed?, binary?, commit?, base?, preview? })`
-  - `ctx.ui.openFile({ path, line?, node? })` (or `ctx.ui.openFile(path)`)
-  - `ctx.ui.copy(text)` (UTF-8 ≤ 64 KiB)
-  - `ctx.ui.openForge({ kind: "pr"|"runs", number })` — opens it in the source control tab
-  - `ctx.ui.showRepository(folder)` — has the source control tab show another of `ctx.folders` (revision 58)
-  - `ctx.ui.createPullRequest()`
-  - `ctx.ui.newSession({ prompt?, worktree?, branch?, base?, start?, pull? })` — the new session dialog, filled in (Revision 57)
-  - `ctx.ui.draftMessage(text)` — drafts a message in the chat of the session a message would go to (Revision 57)
-  - `ctx.ui.toast(msg)` / `ctx.ui.openUrl(url)`
-- **Panel chrome**: When the root's first child is `ui.toolbar([...])` (`row` with `variant: "toolbar"`), the window lifts it into the dock header (solo) or tools row (tabbed) instead of drawing a double header. Declare `chrome = "toolbar"` on `[[contributes.block]]` to let that toolbar replace the solo dock title.
-- **Async Git jobs (`on.gitDone`)**: Register `on: { gitDone(ev) { ... } }` on the plugin's default export to handle `{ job, scopeKey, op, ok, output, error }` from `ctx.git.run(...)` (`activeScope` is set to `ev.scopeKey` during the callback, so `mako.blocks.state("panel")` and `mako.blocks.reload("panel")` target the right folder).
-- **i18n**:
-  - Register translations once in `activate(mako)`:
-    ```js
-    mako.i18n.register({
-      en: { title: "Items ({count})", tabs: { browse: "Browse", tree: "Tree" } },
-      ko: { title: "항목 ({count})", tabs: { browse: "탐색", tree: "트리" } },
-    });
-    ```
-  - Use `ctx.locale` (normalized BCP-47 tag from Desktop GUI or Android) and `ctx.t("tabs.browse")` / `ctx.t("title", { count: 3 })` in `render`, `load`, commands, and tools (inside `on` handlers, use `mako.blocks.context("main").t(...)` or `mako.i18n.t(...)`).
-  - Fallback chain: exact tag (`ko-kr`) -> primary subtag (`ko`) -> `en` -> key.
-  - Keep canonical data/frontmatter values locale-independent; localize only display labels.
-
-## 4. Agent CLI Tools (`mako-plugin`)
-
-Contributed tools (`[[contributes.tool]]` + `mako.tools.register(id, async (args, ctx) => result)`) are exposed to AI agents via the `mako-plugin` CLI in every session's `PATH`:
-```bash
-mako-plugin list
-mako-plugin help <plugin-id> [tool-id]
-mako-plugin call <plugin-id> <tool-id> --key value --body -
+```sh
+rustup target add wasm32-wasip2
+cd examples/plugins/wasm-inspector
+make
+wasm-tools component targets --world plugin ../../../internal/plugin/hostapi/mako.wit plugin.wasm
 ```
-- Scope isolation is enforced server-side from the caller's session token; tools whose scope is unavailable in the session (e.g. `project` tool outside a registered project) are automatically hidden and rejected. (`folder` scope is not supported on tools.)
-- After mutating data in a tool handler, call `mako.blocks.reload("<blockId>", ctx.scopeKey)` so open UI blocks refresh immediately.
+
+Install the component alongside its manifest. The v2 loader accepts only components.
 <!-- mako-managed-skill -->

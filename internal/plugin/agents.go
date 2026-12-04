@@ -51,8 +51,8 @@ const (
 // AgentStart is an agent a plugin starts: the agent and profile, in a
 // folder of a project of this node's, with a prompt and a name. NoYolo
 // starts it with YOLO off, whatever its profile says. Background says the
-// start was triggered unattended (for example from on.tick or a background
-// session event). ExpectedBranch, when non-empty, requires Root's git
+// start was triggered by a scheduled tick or another unattended callback.
+// ExpectedBranch, when non-empty, requires Root's git
 // checkout to still be on that local branch immediately before launch.
 // MinSandbox carries any persisted workspace sandbox floor for Root.
 type AgentStart struct {

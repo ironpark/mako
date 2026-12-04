@@ -1,4 +1,4 @@
-# Mako Plugin UI Component Catalog & Validation Rules (Revision 46)
+# Mako Plugin UI Component Catalog & Validation Rules (Plugin API v2)
 
 All trees are validated strictly by `internal/uiblock`. Raw hex colors are forbidden;
 use tone tokens: `""`, `"muted"`, `"faint"`, `"accent"`, `"success"`, `"warning"`, `"danger"`.
@@ -64,10 +64,10 @@ use tone tokens: `""`, `"muted"`, `"faint"`, `"accent"`, `"success"`, `"warning"
 ## 5. Common Pitfalls & Validation Rules
 
 - **Keys**: must NOT contain `/` or `#`, and must be ≤ 128 bytes. Always sanitize paths with a `safeKey(prefix, raw)` helper.
-- **Form values**: inside `on` submit handlers (including dialog confirm buttons), read live values via `mako.blocks.values("<blockId>")` (keyed by node key) because users may click Save without blurring an input first.
+- **Form values**: inside `on[name](state, ctx, ...args)` submit handlers (including dialog confirm buttons), read live values from `ctx.values` by node path or unique trailing key because users may click Save without blurring an input first.
 - **Context menus**: declare `ui.contextMenu(key, items)` once in the tree (unique `key`, never nested inside another menu) and reference it by `key` from rows/items instead of repeating menus per row; unknown `contextMenu` references are rejected.
 - **Dialogs & DAGs**: at most one `ui.dialog` per tree; use `ui.dag` (data-driven rows) instead of building hundreds of row nodes to stay within the 2 000-node / 512 KiB tree JSON limits.
-- **Gesture-only calls**: `ctx.git.run(...)` and `ctx.ui.*` (except `toast`) only succeed inside user-triggered event or command handlers, never inside `load()` or `render()`.
+- **Gesture-only calls**: use the current gesture handler’s or command’s `ctx.git.run(request)` and `ctx.window.*` for user actions. Read data in `load` and keep `render` free of Host API calls.
 - **Chart/Graph byte limits**: truncate labels by UTF-8 byte length (`<= 32` bytes for chart labels; `<= 32` runes for badges), not just JS string `.length` (Korean characters are 3 bytes each in UTF-8!).
 - **Root `fill: true`**: always pair `fill: true` with an inner `ui.scroll([...], { grow: 1 })` or `ui.split(..., { grow: 1 })` so tall content scrolls cleanly below your sticky header.
 - **No external images**: `ui.markdown` blocks remote images for security; never depend on external image URLs.

@@ -128,9 +128,7 @@ func (m *Manager) CallToolScoped(ctx context.Context, pluginID, toolID string, a
 		if err := p.ensure(); err != nil {
 			return err
 		}
-		// Ensure declared blocks matching this tool's scope (plus global blocks)
-		// have instances and have loaded their persisted state so tools mutating
-		// mako.blocks.state(...) operate on live state.
+		// Load global blocks and blocks in the tool's scope before invoking the tool.
 		var unloaded []*instance
 		var evicted []string
 		p.mu.Lock()
