@@ -794,29 +794,6 @@ autofix = { type = "boolean", label = "Auto-fix", default = false, scope = "proj
 		return hasText(n, "beta|flag=false|loads=1")
 	})
 
-	// Verify settingScopeApplies across folder, session, and project scopes.
-	p, ok := r.m.plugin("sync-reload")
-	if !ok {
-		t.Fatal("missing sync-reload plugin")
-	}
-	for _, tc := range []struct {
-		settingScope, instScope string
-		want                    bool
-	}{
-		{"project:alpha", folderAlpha, true},
-		{"project:alpha", folderBeta, false},
-		{"project:alpha", "session:s-alpha", true},
-		{"space:sp-1", folderAlpha, true},
-		{"space:sp-1", "project:alpha", true},
-		{"space:sp-1", "session:s-alpha", true},
-		{"space:sp-1", folderBeta, false},
-		{"space:sp-1", "", false},
-	} {
-		if got := p.settingScopeApplies(tc.settingScope, tc.instScope); got != tc.want {
-			t.Errorf("settingScopeApplies(%q, %q) = %v, want %v", tc.settingScope, tc.instScope, got, tc.want)
-		}
-	}
-
 	// Peer-synced project:alpha override must live-reload & re-render folderAlpha
 	// without reloading folderBeta.
 	if !r.m.ApplySyncedSettings("sync-reload", []SyncedSettingUpdate{{

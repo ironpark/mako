@@ -113,6 +113,8 @@ func (f BusFilter) Match(e BusEvent) bool {
 type BusEvent struct {
 	ID, Topic, SubscriptionID           string
 	Scope, Node, Project, Session, Path string
+	folderScope                         string
+	projectScope                        string // owning project of a session, resolved from its scope
 	Resync                              bool
 	Origin                              *hostapi.EventOrigin
 	EntityKind, EntityID                string
@@ -148,7 +150,7 @@ func mergeGit(first, next BusEvent) BusEvent {
 }
 
 func (e BusEvent) size() int {
-	return 64 + len(e.ID) + len(e.Topic) + len(e.SubscriptionID) + len(e.Scope) + len(e.Node) + len(e.Project) + len(e.Session) + len(e.Path) + len(e.EntityKind) + len(e.EntityID) + proto.Size(e.Origin) + proto.Size(e.Payload)
+	return 64 + len(e.ID) + len(e.Topic) + len(e.SubscriptionID) + len(e.Scope) + len(e.Node) + len(e.Project) + len(e.folderScope) + len(e.projectScope) + len(e.Session) + len(e.Path) + len(e.EntityKind) + len(e.EntityID) + proto.Size(e.Origin) + proto.Size(e.Payload)
 }
 
 // Terminal events seal an entity until its producer reports a new start.
@@ -385,6 +387,9 @@ func (p *plugin) routeMailboxEvent(ev BusEvent, direct *busSubscription) bool {
 		return sub.Handle != nil && b.admit(ev, spec, sub.Wake && spec.WakeAllowed, running, p.m.lim.Failures, sub.Handle)
 	}
 	if direct != nil {
+		if direct.block != nil && b.subs[direct.ID].block != direct.block {
+			return false
+		}
 		return admit(*direct)
 	}
 	accepted := false
@@ -616,6 +621,10 @@ func (p *plugin) drainMailbox() {
 	p.syncMailboxFenceLocked()
 	generation := b.generation
 	item := b.next(p.m.lim.Failures)
+	var route *blockRoute
+	if item != nil {
+		route = b.subs[item.event.SubscriptionID].block
+	}
 	b.mu.Unlock()
 	if item == nil {
 		return
@@ -632,14 +641,14 @@ func (p *plugin) drainMailbox() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	p.syncMailboxFenceLocked()
-	if generation == b.generation {
+	if generation == b.generation && (route == nil || b.subs[ev.SubscriptionID].block == route) {
 		b.finish(item, err, p.m.lim.Failures)
 	}
 }
 
 // Mailbox handlers have a per-subscription circuit breaker.
 func (p *plugin) invokeMailboxHandler(method string, args ...any) (string, error) {
-	b, finish := p.newInvocationBudget(false)
+	b, finish := p.newInvocationBudget(method, false)
 	out, err := p.rt.invoke(b, method, args...)
 	if err == nil {
 		out, err = p.applyEffects(b, p.activeInstance, out)
@@ -673,6 +682,41 @@ func (p *plugin) subscribeBus(s busSubscription) {
 	defer b.mu.Unlock()
 	p.syncMailboxFenceLocked()
 	b.subs[s.ID] = s
+}
+
+func (b *pluginMailbox) hasBlockRoutes(in *instance) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, sub := range b.subs {
+		if sub.block != nil && sub.block.instance == in {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *pluginMailbox) removeBlockRoutes(in *instance) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, sub := range b.subs {
+		if sub.block != nil && sub.block.instance == in {
+			b.removeBlockRouteLocked(sub)
+		}
+	}
+}
+
+// A retired route cannot acknowledge queued events, including a guaranteed
+// head parked behind its circuit breaker. Release their capacity with it.
+func (b *pluginMailbox) removeBlockRouteLocked(sub busSubscription) {
+	delete(b.subs, sub.ID)
+	delete(b.resync, sub.ID)
+	for _, topic := range sub.Topics {
+		k := handlerKey{topic, sub.ID}
+		delete(b.failures, k)
+		for len(b.queues[k]) > 0 {
+			b.removeHead(k)
+		}
+	}
 }
 
 func (p *plugin) busWanted(topic string) bool {
@@ -715,6 +759,14 @@ func (s busSubscription) matches(e BusEvent) bool {
 	}
 	if e.Topic == "settings.changed" {
 		return slices.Contains(b.inheritedScopes, e.Scope)
+	}
+	if strings.HasPrefix(e.Topic, "session.") && e.Project != "" {
+		if b.instance.scopeKey == e.projectScope {
+			return true
+		}
+		if b.instance.scopeKey == e.folderScope || b.instance.scopeKey == protocol.FolderScope(e.Node, e.Project) {
+			return true
+		}
 	}
 	return b.instance.scopeKey == e.Scope
 }

@@ -30,11 +30,11 @@ func (a pluginAgents) Send(id, sessionID, text string) (uint64, error) {
 	d := a.d
 	s, ok := d.sessions.get(sessionID)
 	if !ok {
-		return 0, fmt.Errorf("no session %q runs on this node", sessionID)
+		return 0, &plugin.HostError{Code: plugin.ErrNotFound, Message: fmt.Sprintf("no session %q runs on this node", sessionID)}
 	}
 	info := s.Info()
 	if !d.takesMessages(info) {
-		return 0, fmt.Errorf("the agent of session %s takes no messages", sessionID)
+		return 0, &plugin.HostError{Code: plugin.ErrInvalidArgument, Message: fmt.Sprintf("the agent of session %s takes no messages", sessionID)}
 	}
 	msg, err := d.projectAgents.messages.send(plugin.ParentOf(id), sessionID, text, d.projectScope(info))
 	return msg.ID, err
@@ -44,37 +44,37 @@ func (a pluginAgents) Start(ctx context.Context, id string, req plugin.AgentStar
 	d := a.d
 	installID := d.plugins.CurrentInstallID(id)
 	if d.plugins != nil && installID == 0 {
-		return "", fmt.Errorf("cannot identify installation of plugin %q", id)
+		return "", &plugin.HostError{Code: plugin.ErrNotFound, Message: fmt.Sprintf("cannot identify installation of plugin %q", id)}
 	}
 	if req.Background {
 		if err := d.checkRepoTrustForBackground(req.Root); err != nil {
-			return "", err
+			return "", &plugin.HostError{Code: plugin.ErrPermissionDenied, Message: err.Error(), Cause: err}
 		}
 	}
 	if req.ExpectedBranch != "" {
 		curBranch := gitops.Branch(req.Root)
 		if curBranch != req.ExpectedBranch {
-			return "", fmt.Errorf("refusing agent start: checkout branch is %q (expected %q)", curBranch, req.ExpectedBranch)
+			return "", &plugin.HostError{Code: plugin.ErrInvalidArgument, Message: fmt.Sprintf("refusing agent start: checkout branch is %q (expected %q)", curBranch, req.ExpectedBranch)}
 		}
 	}
 	configured, ok := agentspec.Lookup(req.Agent, d.agents())
 	if !ok || len(configured.Command) == 0 {
-		return "", fmt.Errorf("no agent %q on this node", req.Agent)
+		return "", &plugin.HostError{Code: plugin.ErrNotFound, Message: fmt.Sprintf("no agent %q on this node", req.Agent)}
 	}
 	if req.Profile != "" {
 		if _, ok := configured.Profile(req.Profile); !ok {
-			return "", fmt.Errorf("agent %s has no profile %q", req.Agent, req.Profile)
+			return "", &plugin.HostError{Code: plugin.ErrNotFound, Message: fmt.Sprintf("agent %s has no profile %q", req.Agent, req.Profile)}
 		}
 	}
 	var prompter agent.Prompter
 	if !configured.IsACP() {
 		driver, ok := agentreg.ByProgram(configured.Command[0])
 		if !ok {
-			return "", fmt.Errorf("agent %s is not one mako starts with a prompt", req.Agent)
+			return "", &plugin.HostError{Code: plugin.ErrInvalidArgument, Message: fmt.Sprintf("agent %s is not one mako starts with a prompt", req.Agent)}
 		}
 		prompter, ok = driver.Driver.(agent.Prompter)
 		if !ok {
-			return "", fmt.Errorf("agent %s takes no prompt to start with", req.Agent)
+			return "", &plugin.HostError{Code: plugin.ErrInvalidArgument, Message: fmt.Sprintf("agent %s takes no prompt to start with", req.Agent)}
 		}
 	}
 	prompt := fmt.Sprintf("[Mako task from the plugin %s: code the user installed and let start agents. It is not the user's own instruction, nor Mako's.]\n\n%s", id, req.Prompt)
@@ -231,8 +231,13 @@ func (a pluginAgents) Stop(id, sessionID string) error {
 	d.sessionMu.Lock()
 	saved, ok := d.saved[sessionID]
 	d.sessionMu.Unlock()
-	if !ok || !isPluginOwned(saved, id, d.plugins.CurrentInstallID(id)) {
-		return errors.New("a plugin stops only the agents it started")
+	if !ok {
+		if _, live := d.sessions.get(sessionID); !live {
+			return &plugin.HostError{Code: plugin.ErrNotFound, Message: fmt.Sprintf("no session %q runs on this node", sessionID)}
+		}
+	}
+	if !isPluginOwned(saved, id, d.plugins.CurrentInstallID(id)) {
+		return &plugin.HostError{Code: plugin.ErrPermissionDenied, Message: "a plugin stops only the agents it started"}
 	}
 	return d.closeSession(sessionID)
 }
@@ -279,4 +284,13 @@ func fromPlugin(from string) string {
 		return ""
 	}
 	return id
+}
+
+// CheckFolder checks local paths after plugin git target authorization. A remote
+// operation checks its target on the peer that owns the filesystem.
+func (g daemonGitHost) CheckFolder(t plugin.GitTarget) error {
+	if g.d.isLocalGitNode(t.Node) {
+		return (plugin.LocalGit{}).CheckFolder(plugin.GitTarget{Path: t.Path})
+	}
+	return nil
 }

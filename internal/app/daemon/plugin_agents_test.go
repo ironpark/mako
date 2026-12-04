@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -22,6 +23,13 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
+func requirePluginError(t *testing.T, err error, code plugin.ErrorCode) {
+	t.Helper()
+	if e, ok := errors.AsType[*plugin.HostError](err); !ok || e.Code != code {
+		t.Fatalf("got %v, want plugin HostError %s", err, code)
+	}
+}
+
 // A plugin's message is headed as the plugin's, never a session's, the
 // window's or mako's; the agents it starts are saved with it as their
 // parent, and it stops those alone.
@@ -39,9 +47,8 @@ func TestPluginAgentsGoThroughTheAgentsPaths(t *testing.T) {
 	if !strings.Contains(prompt, "from the plugin ci: code the user installed") || strings.Contains(prompt, "from session") || !strings.Contains(prompt, "the build is red") {
 		t.Fatalf("the agent is given %q", prompt)
 	}
-	if _, err := a.Send("ci", "nobody", "x"); err == nil {
-		t.Fatal("a message to no session was left")
-	}
+	_, err := a.Send("ci", "nobody", "x")
+	requirePluginError(t, err, plugin.ErrNotFound)
 	child, err := a.Start(t.Context(), "ci", plugin.AgentStart{Agent: "claude", Root: t.TempDir(), Prompt: "look at the build", Name: "CI fixer"})
 	if err != nil {
 		t.Fatal(err)
@@ -58,9 +65,7 @@ func TestPluginAgentsGoThroughTheAgentsPaths(t *testing.T) {
 	if a.Running("other") != 0 {
 		t.Fatal("another plugin counts the agent")
 	}
-	if err := a.Stop("other", child); err == nil {
-		t.Fatal("another plugin stopped the agent")
-	}
+	requirePluginError(t, a.Stop("other", child), plugin.ErrPermissionDenied)
 	if err := a.Stop("ci", s.ID()); err == nil {
 		t.Fatal("the plugin stopped a session it did not start")
 	}
@@ -70,8 +75,23 @@ func TestPluginAgentsGoThroughTheAgentsPaths(t *testing.T) {
 	if n := a.Running("ci"); n != 0 {
 		t.Fatalf("running %d after the stop", n)
 	}
-	if _, err := a.Start(t.Context(), "ci", plugin.AgentStart{Agent: "nope", Root: t.TempDir(), Prompt: "x"}); err == nil {
-		t.Fatal("an unknown agent started")
+	requirePluginError(t, a.Stop("ci", "missing"), plugin.ErrNotFound)
+	d.projectAgents.peer(s.ID()).cancel()
+	_, err = a.Send("ci", s.ID(), "x")
+	requirePluginError(t, err, plugin.ErrInvalidArgument)
+
+	d.agentFile.mu.Lock()
+	d.agentFile.agents["shell"] = agentspec.Agent{Command: []string{"sh"}}
+	d.agentFile.mu.Unlock()
+	for _, tc := range []struct {
+		agent, profile, branch string
+		code                   plugin.ErrorCode
+	}{
+		{"nope", "", "", plugin.ErrNotFound}, {"claude", "missing", "", plugin.ErrNotFound},
+		{"claude", "", "other-branch", plugin.ErrInvalidArgument}, {"shell", "", "", plugin.ErrInvalidArgument},
+	} {
+		_, err := a.Start(t.Context(), "ci", plugin.AgentStart{Agent: tc.agent, Profile: tc.profile, Root: t.TempDir(), ExpectedBranch: tc.branch, Prompt: "test"})
+		requirePluginError(t, err, tc.code)
 	}
 }
 
@@ -174,7 +194,8 @@ func TestPluginAgentsBackgroundChecksRepoTrustAndSessionSecurity(t *testing.T) {
 	_, err = a.Start(t.Context(), "mako-git", plugin.AgentStart{
 		Agent: "claude", Root: repo, Prompt: "fix", NoYolo: true, Background: true,
 	})
-	if err == nil || !strings.Contains(err.Error(), "not trusted") || !strings.Contains(err.Error(), "mako repo-trust allow") {
+	requirePluginError(t, err, plugin.ErrPermissionDenied)
+	if !strings.Contains(err.Error(), "not trusted") || !strings.Contains(err.Error(), "mako repo-trust allow") {
 		t.Fatalf("untrusted repo hooks did not block background start: err=%v", err)
 	}
 

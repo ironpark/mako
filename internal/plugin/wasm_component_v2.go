@@ -28,10 +28,14 @@ func dispatchComponentV2(ctx context.Context, auth v2.Authority, h v2.Handler, m
 		}
 		return liftRecord(args[0], req.ProtoReflect())
 	})
-	r := wt.ComponentVal{Kind: wt.ComponentValKindResult, Ok: hostErr == nil}
 	if hostErr != nil {
-		out = hostErr
+		return componentResult(hostErr, false)
 	}
+	return componentResult(out, true)
+}
+
+func componentResult(out proto.Message, ok bool) ([]wt.ComponentVal, error) {
+	r := wt.ComponentVal{Kind: wt.ComponentValKindResult, Ok: ok}
 	if out.ProtoReflect().Descriptor().Fields().Len() > 0 {
 		payload, err := lowerRecord(out.ProtoReflect())
 		if err != nil {

@@ -199,6 +199,7 @@ func (m *Manager) AgentMessage(id uint64, from, to, text string, note bool) {
 	text, _ = cut(text, maxEventText)
 	s := m.sessionOf(to)
 	ev := BusEvent{Topic: TopicSessionMessage, Node: cmp.Or(s.GetNodeId(), m.cfg.NodeID), Scope: "session:" + to, Session: to, Project: s.GetProject(), Payload: &hostapi.AgentMessage{Id: strconv.FormatUint(id, 10), FromSessionId: from, ToSessionId: to, Text: text, Note: note}}
+	m.resolveSessionProject(&ev)
 	for _, p := range m.all() {
 		if p.busWanted(ev.Topic) {
 			p.publishBusEvent(ev)
@@ -232,6 +233,9 @@ func (p *plugin) deliverEvent(in *instance, ev BusEvent, reload bool) error {
 	p.resetBgDispatches()
 	if in != nil {
 		p.mu.Lock()
+		if in.subs == 0 {
+			in.dirty = true
+		}
 		if p.inst[in.key] != in || !in.loaded || in.subs == 0 {
 			p.mu.Unlock()
 			return nil
@@ -262,13 +266,23 @@ func (p *plugin) deliverEvent(in *instance, ev BusEvent, reload bool) error {
 	return err
 }
 
-func (p *plugin) reconcileBlockSubscriptions(ctx context.Context, in *instance, subs []*hostapi.BlockSubscription) (err error) {
+func (p *plugin) reconcileBlockSubscriptions(ctx context.Context, in *instance, subs []*hostapi.BlockSubscription) error {
 	prefix := "block:" + in.key + "\x00"
 	routes := map[string]busSubscription{}
 	desired := map[watcherHandleID]bool{}
+	p.mu.Lock()
+	gen := in.mountGen
+	p.mu.Unlock()
+	if t := tokenFromContext(ctx); t != nil {
+		gen = t.record.MountGen
+	}
+	closedLocked := func() bool {
+		return p.inst[in.key] != in || in.mountGen != gen || (gen != 0 && in.subs == 0)
+	}
+	committed := false
 	var acquired []watcherHandleID
 	defer func() {
-		if err != nil {
+		if !committed {
 			for _, id := range acquired {
 				p.m.watcherRegistry().Release(id)
 			}
@@ -282,9 +296,6 @@ func (p *plugin) reconcileBlockSubscriptions(ctx context.Context, in *instance, 
 	if sc.SpaceID != "" {
 		scopes = append(scopes, "space:"+sc.SpaceID)
 	}
-	p.mu.Lock()
-	gen := in.mountGen
-	p.mu.Unlock()
 	for i, sub := range subs {
 		if sub == nil {
 			return errors.New("empty block subscription")
@@ -299,6 +310,11 @@ func (p *plugin) reconcileBlockSubscriptions(ctx context.Context, in *instance, 
 				return hostErrorf(ErrPermissionDenied, "topic %s requires %s", topic, hostapi.Topics[topic].Permission)
 			}
 		}
+		for _, glob := range sub.GetFilter().GetPathGlobs() {
+			if _, err := path.Match(glob, ""); err != nil {
+				return hostErrorf(ErrInvalidArgument, "invalid event path glob %q: %w", glob, err)
+			}
+		}
 		filter := toBusFilter(sub.Filter)
 		spec := &blockRoute{instance: in, generation: gen, declaration: sub, inheritedScopes: scopes}
 		route := busSubscription{ID: id, Topics: topics, Filter: filter, block: spec, Handle: func(ev BusEvent) error {
@@ -311,9 +327,6 @@ func (p *plugin) reconcileBlockSubscriptions(ctx context.Context, in *instance, 
 			}
 			p.mu.Lock()
 			mounted := p.inst[in.key] == in && in.mountGen == gen
-			if mounted && in.subs == 0 && sub.Reload {
-				in.dirty = true
-			}
 			p.mu.Unlock()
 			if !mounted {
 				return nil
@@ -339,6 +352,13 @@ func (p *plugin) reconcileBlockSubscriptions(ctx context.Context, in *instance, 
 			watch.onResync = func() { notify(true) }
 			owner, err := p.m.watcherRegistry().watchGit(ctx, watch, req)
 			if err != nil {
+				p.mu.Lock()
+				closed := closedLocked()
+				p.mu.Unlock()
+				if closed {
+					// A concurrent unmount abandons these effects; its next load will retry.
+					return ctx.Err()
+				}
 				return err
 			}
 			if owner == watch {
@@ -348,6 +368,11 @@ func (p *plugin) reconcileBlockSubscriptions(ctx context.Context, in *instance, 
 			desired[owner.id] = true
 		}
 		routes[id] = route
+	}
+	p.mu.Lock()
+	if closedLocked() {
+		p.mu.Unlock()
+		return ctx.Err()
 	}
 	b := p.mailbox
 	b.mu.Lock()
@@ -359,11 +384,14 @@ func (p *plugin) reconcileBlockSubscriptions(ctx context.Context, in *instance, 
 		next, ok := routes[id]
 		if ok && old.block != nil && old.block.instance == in && old.block.generation == gen && old.block.target == next.block.target && slices.Equal(old.block.inheritedScopes, scopes) && proto.Equal(old.block.declaration, next.block.declaration) {
 			routes[id] = old
+		} else {
+			b.removeBlockRouteLocked(old)
 		}
-		delete(b.subs, id)
 	}
 	maps.Copy(b.subs, routes)
+	committed = true
 	b.mu.Unlock()
+	p.mu.Unlock()
 	p.gitWatchMu.Lock()
 	var obsolete []watcherHandleID
 	for _, w := range p.gitWatches {

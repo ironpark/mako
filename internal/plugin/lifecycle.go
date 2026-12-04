@@ -2,7 +2,6 @@ package plugin
 
 import (
 	"cmp"
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -98,9 +97,7 @@ func (p *plugin) wasmCacheDir() string {
 func (p *plugin) check(v *version) error {
 	b := newBudget(p.m.ctx, p.m.lim.CPU, p.m.lim.Wall)
 	defer b.release()
-	rt, err := startPluginRuntime(b, v, p.m.lim, p.wasmCacheDir(), p.bundled, func(context.Context, string, []byte, string) ([]byte, error) {
-		return nil, errors.New("the plugin is being checked")
-	})
+	rt, err := startPluginRuntime(b, v, p.m.lim, p.wasmCacheDir(), p.bundled, runtimeHost{})
 	if err != nil {
 		return classify(b, err)
 	}
@@ -130,6 +127,10 @@ func (p *plugin) syncInstancesLocked() {
 func (p *plugin) watched() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.watchedLocked()
+}
+
+func (p *plugin) watchedLocked() bool {
 	for _, in := range p.inst {
 		if in.subs > 0 {
 			return true
@@ -174,14 +175,9 @@ func (p *plugin) ensure() error {
 		return errors.New(cmp.Or(why, "the plugin cannot run"))
 	}
 	v := p.current()
-	b, finish := p.newInvocationBudget(false)
+	b, finish := p.newInvocationBudget("activate", false)
 	gen := p.openRuntimeData()
-	rt, err := startPluginRuntime(b, v, p.m.lim, p.wasmCacheDir(), p.bundled, func(ctx context.Context, method string, req []byte, token string) ([]byte, error) {
-		if tokenFromContext(ctx) == nil {
-			return nil, &HostError{Code: ErrCanceled, Message: "missing host invocation", Cause: context.Canceled}
-		}
-		return p.bridgeForGen(gen, ctx, method, req, token)
-	})
+	rt, err := startPluginRuntime(b, v, p.m.lim, p.wasmCacheDir(), p.bundled, runtimeHost{p: p, gen: gen})
 	if err == nil {
 		p.rt = rt
 		var out string
@@ -259,9 +255,9 @@ func (p *plugin) closeRuntime() {
 	p.stopAllGitWatches()
 	if b := p.mailbox; b != nil {
 		b.mu.Lock()
-		for id := range b.subs {
-			if strings.HasPrefix(id, "block:") {
-				delete(b.subs, id)
+		for _, sub := range b.subs {
+			if sub.block != nil {
+				b.removeBlockRouteLocked(sub)
 			}
 		}
 		b.mu.Unlock()

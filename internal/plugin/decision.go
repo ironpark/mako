@@ -65,10 +65,10 @@ func (h *host) DecisionEvaluate(ctx context.Context, req *hostapi.EvaluateReques
 	p := h.p
 	dec := p.m.cfg.Decisions
 	if dec == nil {
-		return nil, fmt.Errorf("%w: this node has no decision model for plugins", ErrDecisionUnavailable)
+		return nil, hostErrorf(ErrUnavailable, "%w: this node has no decision model for plugins", ErrDecisionUnavailable)
 	}
-	if !p.decisionRate.take() {
-		return nil, fmt.Errorf("the plugin called decision more than %d times a minute", decisionsPerMin)
+	if ok, retry := p.decisionRate.takeWithRetry(); !ok {
+		return nil, rateLimited(retry, fmt.Sprintf("the plugin called decision more than %d times a minute", decisionsPerMin))
 	}
 	clean, err := sanitizeDecisionRequest(req.GetRequestJson())
 	if err != nil {
@@ -81,8 +81,8 @@ func (h *host) DecisionEvaluate(ctx context.Context, req *hostapi.EvaluateReques
 	start := time.Now()
 	resp, prov, model, err := dec.Evaluate(evalCtx, p.id, clean)
 	if err != nil {
-		if errors.Is(err, ErrDecisionUnavailable) && !strings.Contains(strings.ToLower(err.Error()), "decision unavailable") {
-			return nil, fmt.Errorf("%w: %v", ErrDecisionUnavailable, err)
+		if errors.Is(err, ErrDecisionUnavailable) {
+			return nil, hostErrorf(ErrUnavailable, "%w", err)
 		}
 		return nil, err
 	}
@@ -98,14 +98,14 @@ func (h *host) DecisionSubmit(ctx context.Context, req *hostapi.SubmitRequest) (
 	p := h.p
 	dec := p.m.cfg.Decisions
 	if dec == nil {
-		return nil, fmt.Errorf("%w: this node has no decision model for plugins", ErrDecisionUnavailable)
+		return nil, hostErrorf(ErrUnavailable, "%w: this node has no decision model for plugins", ErrDecisionUnavailable)
 	}
 	tag := req.GetTag()
 	if len(tag) > maxDecisionTagBytes || !utf8.ValidString(tag) {
-		return nil, fmt.Errorf("a tag is UTF-8 of at most %d bytes", maxDecisionTagBytes)
+		return nil, hostErrorf(ErrInvalidArgument, "a tag is UTF-8 of at most %d bytes", maxDecisionTagBytes)
 	}
-	if !p.decisionRate.take() {
-		return nil, fmt.Errorf("the plugin called decision more than %d times a minute", decisionsPerMin)
+	if ok, retry := p.decisionRate.takeWithRetry(); !ok {
+		return nil, rateLimited(retry, fmt.Sprintf("the plugin called decision more than %d times a minute", decisionsPerMin))
 	}
 	clean, err := sanitizeDecisionRequest(req.GetRequestJson())
 	if err != nil {
@@ -117,7 +117,7 @@ func (h *host) DecisionSubmit(ctx context.Context, req *hostapi.SubmitRequest) (
 	p.pendingMu.Lock()
 	if len(p.decJobs) >= maxDecisionInflight {
 		p.pendingMu.Unlock()
-		return nil, fmt.Errorf("at most %d decision requests may run at once", maxDecisionInflight)
+		return nil, hostErrorf(ErrQuotaExceeded, "at most %d decision requests may run at once", maxDecisionInflight)
 	}
 	jobCtx, cancel := context.WithTimeout(p.m.ctx, timeout)
 	if err := jobRegistryFor(p).admit(ctx, id, JobKindDecision, JobRunning, tag, cancel); err != nil {
@@ -185,19 +185,22 @@ func decisionErrorCode(ctx context.Context, err error) string {
 // and removes any provider/model keys so the node's own defaults always decide.
 func sanitizeDecisionRequest(raw string) ([]byte, error) {
 	if strings.TrimSpace(raw) == "" || len(raw) > maxDecisionRequestBytes || !utf8.ValidString(raw) {
-		return nil, fmt.Errorf("a decision request is JSON of 1 to %d KiB", maxDecisionRequestBytes>>10)
+		return nil, hostErrorf(ErrInvalidArgument, "a decision request is JSON of 1 to %d KiB", maxDecisionRequestBytes>>10)
 	}
 	var obj map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(raw), &obj); err != nil || obj == nil {
-		return nil, fmt.Errorf("invalid decision request JSON: %w", err)
+	if err := json.Unmarshal([]byte(raw), &obj); err != nil {
+		return nil, hostErrorf(ErrInvalidArgument, "invalid decision request JSON: %w", err)
+	}
+	if obj == nil {
+		return nil, hostErrorf(ErrInvalidArgument, "decision request must be a JSON object")
 	}
 	if qRaw, ok := obj["questions"]; ok && len(qRaw) > 0 && string(qRaw) != "null" {
 		var qs map[string]json.RawMessage
 		if err := json.Unmarshal(qRaw, &qs); err != nil {
-			return nil, fmt.Errorf("invalid decision questions: %w", err)
+			return nil, hostErrorf(ErrInvalidArgument, "invalid decision questions: %w", err)
 		}
 		if len(qs) > maxDecisionQuestions {
-			return nil, fmt.Errorf("a decision request holds at most %d questions", maxDecisionQuestions)
+			return nil, hostErrorf(ErrInvalidArgument, "a decision request holds at most %d questions", maxDecisionQuestions)
 		}
 	}
 	for k := range obj {

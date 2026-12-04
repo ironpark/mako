@@ -3,7 +3,6 @@ package plugin
 import (
 	"cmp"
 	"context"
-
 	"errors"
 	"fmt"
 	"math"
@@ -164,7 +163,7 @@ func (h *host) ForgeList(ctx context.Context, req *hostapi.ForgeServiceListReque
 		return nil, err
 	}
 	if !forgeKinds[enumText(req.GetKind(), "FORGE_ITEM_KIND_")] {
-		return nil, fmt.Errorf("kind %q must be \"pr\", \"issue\", or \"run\"", enumText(req.GetKind(), "FORGE_ITEM_KIND_"))
+		return nil, hostErrorf(ErrInvalidArgument, "kind %q must be \"pr\", \"issue\", or \"run\"", enumText(req.GetKind(), "FORGE_ITEM_KIND_"))
 	}
 	state := enumText(req.GetState(), "FORGE_LIST_STATE_")
 	switch state {
@@ -172,13 +171,13 @@ func (h *host) ForgeList(ctx context.Context, req *hostapi.ForgeServiceListReque
 		state = "open"
 	case "open", "closed", "all":
 	default:
-		return nil, fmt.Errorf("state %q must be \"open\", \"closed\", or \"all\"", state)
+		return nil, hostErrorf(ErrInvalidArgument, "state %q must be \"open\", \"closed\", or \"all\"", state)
 	}
 	if len(req.GetBranch()) > maxForgeBranch || strings.ContainsRune(req.GetBranch(), 0) {
-		return nil, errors.New("branch is not a branch name")
+		return nil, hostErrorf(ErrInvalidArgument, "branch is not a branch name")
 	}
-	if !h.p.forgeListRate.take() {
-		return nil, fmt.Errorf("the plugin listed or read forge items more than %d times a minute", forgeListsPerMin)
+	if ok, retry := h.p.forgeListRate.takeWithRetry(); !ok {
+		return nil, rateLimited(retry, fmt.Sprintf("the plugin listed or read forge items more than %d times a minute", forgeListsPerMin))
 	}
 	t, _, err := h.resolveGitTarget(req.GetTarget(), h.p.m.cfg.Git)
 	if err != nil {
@@ -229,7 +228,7 @@ func (h *host) ForgeView(ctx context.Context, req *hostapi.ForgeServiceViewReque
 		return nil, err
 	}
 	if !forgeKinds[enumText(req.GetKind(), "FORGE_ITEM_KIND_")] {
-		return nil, fmt.Errorf("kind %q must be \"pr\", \"issue\", or \"run\"", enumText(req.GetKind(), "FORGE_ITEM_KIND_"))
+		return nil, hostErrorf(ErrInvalidArgument, "kind %q must be \"pr\", \"issue\", or \"run\"", enumText(req.GetKind(), "FORGE_ITEM_KIND_"))
 	}
 	number := int64(req.Number)
 	if req.Kind == hostapi.ForgeItemKind_FORGE_ITEM_KIND_RUN {
@@ -240,8 +239,8 @@ func (h *host) ForgeView(ctx context.Context, req *hostapi.ForgeServiceViewReque
 	} else if req.RunId != "" || number == 0 && req.Kind != hostapi.ForgeItemKind_FORGE_ITEM_KIND_PR {
 		return nil, hostErrorf(ErrInvalidArgument, "invalid forge item selector")
 	}
-	if !h.p.forgeListRate.take() {
-		return nil, fmt.Errorf("the plugin listed or read forge items more than %d times a minute", forgeListsPerMin)
+	if ok, retry := h.p.forgeListRate.takeWithRetry(); !ok {
+		return nil, rateLimited(retry, fmt.Sprintf("the plugin listed or read forge items more than %d times a minute", forgeListsPerMin))
 	}
 	t, _, err := h.resolveGitTarget(req.GetTarget(), h.p.m.cfg.Git)
 	if err != nil {
@@ -288,13 +287,13 @@ func (h *host) ForgeDiff(ctx context.Context, req *hostapi.ForgeServiceDiffReque
 	most := int(req.GetMax())
 	switch {
 	case most < 0:
-		return nil, errors.New("max must not be below 0")
+		return nil, hostErrorf(ErrInvalidArgument, "max must not be below 0")
 	case most == 0:
 		most = forgeDiffDefault
 	}
 	most = min(most, forgeDiffMost)
-	if !h.p.forgeListRate.take() {
-		return nil, fmt.Errorf("the plugin listed or read forge items more than %d times a minute", forgeListsPerMin)
+	if ok, retry := h.p.forgeListRate.takeWithRetry(); !ok {
+		return nil, rateLimited(retry, fmt.Sprintf("the plugin listed or read forge items more than %d times a minute", forgeListsPerMin))
 	}
 	t, _, err := h.resolveGitTarget(req.GetTarget(), h.p.m.cfg.Git)
 	if err != nil {
@@ -320,7 +319,7 @@ func (h *host) ForgeDiff(ctx context.Context, req *hostapi.ForgeServiceDiffReque
 // checkForgeText refuses text a forge run cannot carry.
 func checkForgeText(what, s string, most int) error {
 	if len(s) > most || !utf8.ValidString(s) || strings.ContainsRune(s, 0) {
-		return fmt.Errorf("%s must be UTF-8 text of at most %d bytes", what, most)
+		return hostErrorf(ErrInvalidArgument, "%s must be UTF-8 text of at most %d bytes", what, most)
 	}
 	return nil
 }
@@ -342,8 +341,8 @@ func (h *host) ForgeRun(ctx context.Context, req *hostapi.ForgeServiceRunRequest
 	if run.Op == protocol.ForgeOpMergeStack {
 		timeout = stackRunTimeout
 	}
-	if !h.p.forgeRunRate.take() {
-		return nil, fmt.Errorf("the plugin ran forge operations more than %d times a minute", forgeRunsPerMin)
+	if ok, retry := h.p.forgeRunRate.takeWithRetry(); !ok {
+		return nil, rateLimited(retry, fmt.Sprintf("the plugin ran forge operations more than %d times a minute", forgeRunsPerMin))
 	}
 	t, _, err := h.resolveGitTarget(req.GetTarget(), h.p.m.cfg.Git)
 	if err != nil {
@@ -392,7 +391,23 @@ func (p *plugin) runForgeJob(fa ForgeActions, jobID string, t GitTarget, run *pr
 			result.Number = uint32(number)
 		}
 	}
-	p.finishJob(jobID, result, ClassifyHostError(err))
+	p.finishJob(jobID, result, ClassifyHostError(forgeHostError(err)))
+}
+
+// Forge adapters may return plain gh CLI diagnostics across the daemon wire.
+func forgeHostError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if _, ok := errors.AsType[*HostError](err); ok {
+		return err
+	}
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "http 429") || strings.Contains(msg, "too many requests") ||
+		strings.Contains(msg, "rate limit exceeded") || strings.Contains(msg, "secondary rate limit") {
+		return hostErrorf(ErrRateLimited, "%w", err)
+	}
+	return err
 }
 
 func formatRunID(id int64) string {
@@ -423,7 +438,7 @@ func forgeRunRequest(q *hostapi.ForgeServiceRunRequest) (*protocol.ForgeRun, err
 		v := op.Comment
 		r.Op, r.Number, r.Kind, r.Body = protocol.ForgeOpComment, int64(v.Number), enumText(v.Kind, "FORGE_ITEM_KIND_"), v.Body
 		if (r.Kind != protocol.ForgePR && r.Kind != protocol.ForgeIssue) || strings.TrimSpace(r.Body) == "" {
-			return nil, errors.New("a comment needs an issue or PR and body")
+			return nil, hostErrorf(ErrInvalidArgument, "a comment needs an issue or PR and body")
 		}
 	case *hostapi.ForgeServiceRunRequest_Review:
 		v := op.Review
@@ -456,37 +471,37 @@ func forgeRunRequest(q *hostapi.ForgeServiceRunRequest) (*protocol.ForgeRun, err
 		v := op.StackMerge
 		r.Op, r.Method, r.Base, r.Heads = protocol.ForgeOpMergeStack, enumText(v.Method, "MERGE_METHOD_"), strings.TrimSpace(v.Base), v.Heads
 		if len(v.Numbers) == 0 || len(v.Numbers) > maxStackBranches || len(v.Heads) != len(v.Numbers) || len(v.Numbers) > 1 && r.Method != protocol.ForgeMergeCommit {
-			return nil, errors.New("invalid stack_merge numbers, heads or method")
+			return nil, hostErrorf(ErrInvalidArgument, "invalid stack_merge numbers, heads or method")
 		}
 		for _, n := range v.Numbers {
 			if n == 0 {
-				return nil, errors.New("invalid PR number")
+				return nil, hostErrorf(ErrInvalidArgument, "invalid PR number")
 			}
 			r.Numbers = append(r.Numbers, int64(n))
 		}
 	default:
-		return nil, errors.New("missing forge operation")
+		return nil, hostErrorf(ErrInvalidArgument, "missing forge operation")
 	}
 	if r.Number == 0 && r.Op != protocol.ForgeOpCreatePR && r.Op != protocol.ForgeOpMergeStack {
-		return nil, errors.New("missing forge item number")
+		return nil, hostErrorf(ErrInvalidArgument, "missing forge item number")
 	}
 	if r.Op == protocol.ForgeOpViewed || r.Op == protocol.ForgeOpUnviewed {
 		if len(r.Paths) == 0 || len(r.Paths) > maxForgeFiles {
-			return nil, errors.New("invalid number of paths")
+			return nil, hostErrorf(ErrInvalidArgument, "invalid number of paths")
 		}
 	}
 	for _, p := range r.Paths {
 		if err := checkForgeText("path", p, maxForgePath); err != nil || p == "" {
-			return nil, cmp.Or(err, errors.New("empty path"))
+			return nil, cmp.Or[error](err, hostErrorf(ErrInvalidArgument, "empty path"))
 		}
 	}
 	for _, head := range r.Heads {
 		if !commitPattern.MatchString(head) {
-			return nil, fmt.Errorf("invalid commit %q", head)
+			return nil, hostErrorf(ErrInvalidArgument, "invalid commit %q", head)
 		}
 	}
 	if (r.Op == protocol.ForgeOpBase || r.Op == protocol.ForgeOpMergeStack) && (r.Base == "" || strings.HasPrefix(r.Base, "-")) {
-		return nil, errors.New("invalid base branch")
+		return nil, hostErrorf(ErrInvalidArgument, "invalid base branch")
 	}
 	if err := cmpErr(checkForgeText("title", r.Title, maxForgeTitle), checkForgeText("body", r.Body, maxForgeBody), checkForgeText("base", r.Base, maxForgeBranch)); err != nil {
 		return nil, err

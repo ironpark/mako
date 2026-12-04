@@ -13,6 +13,7 @@ import (
 
 	"github.com/ironpark/qngg"
 	"github.com/ironpark/qngg/typescript"
+	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
 )
@@ -61,12 +62,24 @@ type pluginRuntime interface {
 	close()
 }
 
-// startPluginRuntime starts either the JS or WebAssembly runtime matching v.
-func startPluginRuntime(ctx context.Context, v *version, lim Limits, cacheDir string, bundled bool, bridge bridgeFunc) (pluginRuntime, error) {
-	if v.isWasm() {
-		return startWasmRuntime(ctx, v, lim, cacheDir)
+type runtimeHost struct {
+	p   *plugin
+	gen uint64
+}
+
+func (h runtimeHost) bridge(ctx context.Context, method string, req []byte, token string) ([]byte, error) {
+	if h.p == nil || tokenFromContext(ctx) == nil {
+		return nil, endedInvocation()
 	}
-	return startJSRuntime(ctx, v, lim, cacheDir, bundled, bridge)
+	return h.p.bridgeForGen(h.gen, ctx, method, req, token)
+}
+
+// startPluginRuntime starts either the JS or WebAssembly runtime matching v.
+func startPluginRuntime(ctx context.Context, v *version, lim Limits, cacheDir string, bundled bool, h runtimeHost) (pluginRuntime, error) {
+	if v.isWasm() {
+		return startWasmRuntime(ctx, v, lim, cacheDir, h)
+	}
+	return startJSRuntime(ctx, v, lim, cacheDir, bundled, h.bridge)
 }
 
 // jsCacheDir returns the shared on-disk cache directory for QuickJS's compiled
@@ -186,6 +199,14 @@ func startJSRuntime(ctx context.Context, v *version, lim Limits, cacheDir string
 			defer b.resume()
 		}
 		resp, err := bridge(ctx, method, []byte(req), token)
+		if _, ok := errors.AsType[*HostError](err); ok {
+			// Transport admission errors use the same SDK envelope as RPC errors.
+			payload, err := protojson.Marshal(hostapi.Classify(err))
+			if err != nil {
+				return "", err
+			}
+			return `{"ok":false,"error":` + string(payload) + "}", nil
+		}
 		if err != nil {
 			return "", err
 		}

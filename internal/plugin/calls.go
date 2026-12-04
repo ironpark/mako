@@ -26,7 +26,7 @@ func (p *plugin) invoke(method string, gesture bool, args ...any) (string, error
 	if p.rt == nil {
 		return "", errors.New("the plugin is not running")
 	}
-	b, finish := p.newInvocationBudget(gesture)
+	b, finish := p.newInvocationBudget(method, gesture)
 	out, err := p.rt.invoke(b, method, args...)
 	if err == nil && hasEnvelope(method) {
 		out, err = p.applyEffects(b, p.activeInstance, out)
@@ -76,9 +76,9 @@ func (p *plugin) evictInstances(keys []string) {
 		p.mu.Unlock()
 		if b := p.mailbox; b != nil {
 			b.mu.Lock()
-			for id, s := range b.subs {
+			for _, s := range b.subs {
 				if s.block != nil && s.block.instance.key == key && s.block.instance != live {
-					delete(b.subs, id)
+					b.removeBlockRouteLocked(s)
 				}
 			}
 			b.mu.Unlock()
@@ -271,6 +271,8 @@ func (m *Manager) BlockRefresh(name, scope string) time.Duration {
 // load runs a block instance's load hook with its ScopeContext.
 func (p *plugin) load(in *instance) {
 	p.mu.Lock()
+	gen := in.mountGen
+	in.loaded = false
 	in.loading = true
 	in.dirty = false
 	locale, standalone, instID, params := in.locale, in.standaloneLocked(), in.instID, in.params
@@ -284,9 +286,6 @@ func (p *plugin) load(in *instance) {
 			p.post(func() { p.reloadInstance(in.key) })
 		}
 	}()
-	p.mu.Lock()
-	in.loaded = false
-	p.mu.Unlock()
 	if p.rt == nil {
 		return
 	}
@@ -305,7 +304,7 @@ func (p *plugin) load(in *instance) {
 	}
 	p.mu.Lock()
 	in.err = ""
-	in.loaded = true
+	in.loaded = in.mountGen == gen && (in.subs > 0 || gen == 0)
 	in.lastLoad = time.Now()
 	p.mu.Unlock()
 	p.syncBackground()
@@ -371,8 +370,8 @@ func (p *plugin) renderInstances(keys []string) {
 		}
 		p.render(key)
 	}
-
 }
+
 func (p *plugin) finishCall(draw func([]string), extraKeys []string) {
 	if p.rt == nil {
 		return
@@ -383,27 +382,29 @@ func (p *plugin) finishCall(draw func([]string), extraKeys []string) {
 	}
 	reloads := p.pendingReloads
 	p.pendingReloads = nil
-	if !p.watched() && len(extraKeys) == 0 {
-		return
-	}
+	bg := p.isInBackground()
+	p.mu.Lock()
+	drawNeeded := len(extraKeys) > 0 || p.watchedLocked()
 	var loads []*instance
 	for _, r := range reloads {
 		rScope, rInst := splitRuntimeStateKey(r.Scope)
 		k := instanceKeyOf(r.BlockId, rScope, cmp.Or(r.InstanceId, rInst))
-		p.mu.Lock()
 		in, ok := p.inst[k]
 		watched := ok && in.subs > 0
 		closedMount := ok && !watched && in.mountGen > 0
 		if closedMount {
 			in.loaded = false
 		}
-		p.mu.Unlock()
-		if ok && !closedMount && (!p.isInBackground() || watched) && !slices.Contains(loads, in) {
+		if ok && !closedMount && (!bg || watched) && !slices.Contains(loads, in) {
 			loads = append(loads, in)
 			if !slices.Contains(extraKeys, k) {
 				extraKeys = append(extraKeys, k)
 			}
 		}
+	}
+	p.mu.Unlock()
+	if !drawNeeded {
+		return
 	}
 	draw(extraKeys)
 	if len(loads) == 0 {
@@ -446,20 +447,43 @@ func (p *plugin) bridge(ctx context.Context, method string, req []byte, token st
 }
 
 func (p *plugin) bridgeForGen(gen uint64, ctx context.Context, method string, req []byte, token string) ([]byte, error) {
-	if t := tokenFromContext(ctx); t != nil {
-		if _, live := invocationFromContext(ctx); t.p != p || !live {
-			return nil, &HostError{Code: ErrCanceled, Message: "the host invocation has ended", Cause: context.Canceled}
-		}
+	release, err := p.admitHostCall(gen, ctx, method, token)
+	if err != nil {
+		return nil, err
 	}
-	if isLocalDiskHostMethod(method) {
-		p.dataMu.RLock()
-		if p.dataClosed || (gen != 0 && p.dataGen != gen) || ctx.Err() != nil {
-			p.dataMu.RUnlock()
-			return nil, cmp.Or(ctx.Err(), context.Canceled)
-		}
-		defer p.dataMu.RUnlock()
-	}
+	defer release()
 	return hostapi.DispatchJSON(ctx, pluginGrants{p: p}, &host{p: p}, method, req, token)
+}
+
+// admitHostCall fences local data for the entire dispatch. Check the invocation
+// after acquiring the fence because a teardown can revoke it while we wait.
+func (p *plugin) admitHostCall(gen uint64, ctx context.Context, method, token string) (func(), error) {
+	t := tokenFromContext(ctx)
+	if token != "" && (t == nil || token != t.secret) {
+		return nil, endedInvocation()
+	}
+	release := func() {}
+	disk := isLocalDiskHostMethod(method)
+	if disk {
+		p.dataMu.RLock()
+		release = p.dataMu.RUnlock
+	}
+	if t != nil {
+		in, live := invocationFromContext(ctx)
+		if !live || t.p != p {
+			release()
+			return nil, endedInvocation()
+		}
+		if in.InRender {
+			release()
+			return nil, &HostError{Code: ErrInvalidArgument, Reason: "render_host_call", Message: "render may not call the Host API"}
+		}
+	}
+	if disk && (p.dataClosed || (gen != 0 && p.dataGen != gen) || ctx.Err() != nil) {
+		release()
+		return nil, cmp.Or(ctx.Err(), context.Canceled)
+	}
+	return release, nil
 }
 
 func hasEnvelope(method string) bool {
@@ -481,6 +505,10 @@ func (p *plugin) applyEffects(ctx context.Context, key, raw string) (string, err
 	}
 	if err := json.Unmarshal([]byte(raw), &effects); err != nil {
 		return "", fmt.Errorf("plugin effects: %w", err)
+	}
+	const maxReloads, maxSubscribes, maxLogs = 64, 32, 64
+	if len(effects.Reloads) > maxReloads || len(effects.Subscribes) > maxSubscribes || len(effects.Logs) > maxLogs {
+		return "", hostErrorf(ErrQuotaExceeded, "plugin effects exceed the per-call limits (%d reloads, %d subscriptions, %d logs)", maxReloads, maxSubscribes, maxLogs)
 	}
 	for _, log := range effects.Logs {
 		level := hostapi.LogLevel(hostapi.LogLevel_value["LOG_LEVEL_"+strings.ToUpper(log.Level)])

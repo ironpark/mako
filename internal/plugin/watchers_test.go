@@ -22,20 +22,13 @@ func mountedWatcher(m *Manager, id, scope string) (*plugin, string) {
 	return p, key
 }
 
-func watchRepo(t *testing.T, p *plugin, target *hostapi.GitTarget) string {
+func watchRepo(t *testing.T, p *plugin, target *hostapi.GitTarget) *watcherSubscription {
 	t.Helper()
 	resp, err := watchTarget(t.Context(), p, target)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return resp.target.Path
-}
-
-func unwatchRepo(t *testing.T, p *plugin, target *hostapi.GitTarget) {
-	t.Helper()
-	if err := releaseTarget(t.Context(), p, target); err != nil {
-		t.Fatal(err)
-	}
+	return resp
 }
 
 func pendingControls(p *plugin) int {
@@ -56,10 +49,18 @@ func TestWatcherSharedGit(t *testing.T) {
 		scoped := &hostapi.GitTarget{Scope: scope}
 		explicit := &hostapi.GitTarget{Node: protocol.LocalScopeNode, Path: "/repos//demo/"}
 		g.allowed[GitTarget{Path: explicit.Path}] = true
-		watchRepo(t, a, scoped)
-		synctest.Wait()
-		if root := watchRepo(t, b, explicit); root != explicit.Path {
-			t.Fatalf("shared watch returned root %q, want caller's path %q", root, explicit.Path)
+		var changes [2]atomic.Int32
+		var owners [2]*watcherSubscription
+		for i, sub := range []*watcherSubscription{{plugin: a, instanceKey: ak}, {plugin: b, instanceKey: bk}} {
+			sub.onChange = func() { changes[i].Add(1) }
+			var err error
+			owners[i], err = m.watcherRegistry().watchGit(t.Context(), sub, []*hostapi.GitTarget{scoped, explicit}[i])
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if owners[1].target.Path != explicit.Path {
+			t.Fatal("shared watch lost the caller's path")
 		}
 		watchRepo(t, a, scoped)
 		synctest.Wait()
@@ -81,17 +82,17 @@ func TestWatcherSharedGit(t *testing.T) {
 		g.fire(target)
 		g.fire(target)
 		for _, p := range []*plugin{a, b} {
-			if p.gitCache.getStatus(key, settled) != nil || pendingControls(p) != 0 {
+			if p.gitCache.getStatus(key, settled) != nil || changes[0].Load() != 0 || changes[1].Load() != 0 {
 				t.Fatalf("%s cache was stale or reload ran before debounce", p.id)
 			}
 		}
 		time.Sleep(gitWatchDebounce)
 		synctest.Wait()
-		if !a.inst[ak].dirty || !b.inst[bk].dirty || pendingControls(a) != 1 || pendingControls(b) != 1 {
-			t.Fatal("change burst must schedule one reload on each owner")
+		if changes[0].Load() != 1 || changes[1].Load() != 1 {
+			t.Fatal("change burst must notify each owner once")
 		}
 
-		unwatchRepo(t, a, scoped)
+		m.watcherRegistry().Release(owners[0].id)
 		synctest.Wait()
 		if g.activeWatch.Load() != 1 {
 			t.Fatal("first release stopped the shared watch")
@@ -101,7 +102,7 @@ func TestWatcherSharedGit(t *testing.T) {
 		if a.gitCache.stamp(key.repo).gen != prev || b.gitCache.stamp(key.repo).gen != prev+1 {
 			t.Fatal("change reached the wrong owners after unwatch")
 		}
-		unwatchRepo(t, b, explicit)
+		m.watcherRegistry().Release(owners[1].id)
 		synctest.Wait()
 		if g.activeWatch.Load() != 0 || len(g.watchEnded) != 1 {
 			t.Fatal("final release did not stop the physical watch")
@@ -135,7 +136,7 @@ func TestWatcherSharedAdmission(t *testing.T) {
 		if err == nil {
 			t.Fatal("joining an existing watch exceeded the plugin cap")
 		}
-		unwatchRepo(t, b, &hostapi.GitTarget{Path: "/permitted/0"})
+		m.watcherRegistry().Release(watchRepo(t, b, &hostapi.GitTarget{Path: "/permitted/0"}).id)
 		watchRepo(t, b, &hostapi.GitTarget{Path: "/private"})
 		synctest.Wait()
 		if len(g.watchStarted) > maxGitWatches+1 || len(b.gitWatches) != maxGitWatches {
@@ -163,18 +164,6 @@ func TestWatcherUnmountGrace(t *testing.T) {
 		watchRepo(t, p, target)
 		if p.inst[key].mountGen != gen || needsLoad || len(g.watchEnded) != 0 || len(g.watchStarted) != 1 {
 			t.Fatal("reconnect restarted a quiet live mount")
-		}
-
-		// An event delivered during a reconnect gap must be visible to
-		// the first show on reconnect, even with no stream at delivery.
-		g.fire(GitTarget{Path: "/repo"})
-		time.Sleep(gitWatchDebounce - unmountGracePeriod/2)
-		p.unsubscribe(key, View{})
-		time.Sleep(unmountGracePeriod / 2)
-		synctest.Wait()
-		_, _, needsLoad = p.subscribe("panel", scope, "", View{})
-		if !needsLoad || p.inst[key].mountGen != gen {
-			t.Fatal("reconnected stream would miss the change during grace")
 		}
 
 		p.unsubscribe(key, View{})
@@ -432,9 +421,7 @@ func TestWatchPolicyUsesInvocationMountWithoutHoldingActor(t *testing.T) {
 			t.Fatalf("owned by mount %s", watch.instanceKey)
 		}
 	}
-	if err := releaseTarget(ctx, p, &hostapi.GitTarget{Path: "/repo"}); err != nil || len(p.gitWatches) != 0 {
-		t.Fatalf("failed to release invocation mount: %v", err)
-	}
+
 }
 
 func TestWatcherMissingCallback(t *testing.T) {
@@ -455,17 +442,36 @@ func watchTarget(ctx context.Context, p *plugin, target *hostapi.GitTarget) (*wa
 		return nil, err
 	}
 	sub := &watcherSubscription{plugin: p, instanceKey: in.MountKey}
-	sub.onChange, sub.onResync = sub.scheduleInstanceReload, sub.scheduleInstanceReload
 	return p.m.watcherRegistry().watchGit(ctx, sub, target)
 }
-func releaseTarget(ctx context.Context, p *plugin, t *hostapi.GitTarget) error {
-	in, err := p.hostInvocation(ctx)
-	if err != nil {
-		return err
-	}
-	node, path := t.Node, t.Path
-	if t.Scope != "" {
-		node, path, _ = protocol.ParseFolderScope(t.Scope)
-	}
-	return p.m.watcherRegistry().unwatchGit(ctx, p, gitWatchKey{in.MountKey, canonicalNode(node), cleanSlashPath(path)})
+
+func TestBlockRoutesExpireWithMount(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := mailboxPlugin(t)
+		key, _, _ := p.subscribe("panel", "", "", View{})
+		in := p.inst[key]
+		in.loaded = true
+		if err := p.reconcileBlockSubscriptions(t.Context(), in, []*hostapi.BlockSubscription{{Topic: "session.status"}}); err != nil {
+			t.Fatal(err)
+		}
+		p.unsubscribe(key, View{})
+		p.publishBusEvent(statusChange("session", 0, hostapi.SessionStatus_SESSION_STATUS_IDLE))
+		p.drainMailbox() // unsubscribe control
+		p.drainMailbox() // dropped non-reloading event
+		if !in.dirty {
+			t.Fatal("missed event left unmounted block clean")
+		}
+		_, _, reload := p.subscribe("panel", "", "", View{})
+		if !reload || !p.busWanted("session.status") {
+			t.Fatal("reconnect missed the event during grace")
+		}
+		in.dirty = false
+		p.unsubscribe(key, View{})
+		p.publishBusEvent(statusChange("session", 0, hostapi.SessionStatus_SESSION_STATUS_IDLE))
+		time.Sleep(unmountGracePeriod)
+		synctest.Wait()
+		if !in.dirty || p.busWanted("session.status") || p.mailbox.snapshotStats().QueuedCount != 0 {
+			t.Fatal("grace expiry retained an unmounted route or its queued events")
+		}
+	})
 }

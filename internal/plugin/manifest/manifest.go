@@ -162,6 +162,7 @@ var allowedScopes = []string{
 // The bounds of what a manifest declares.
 const (
 	maxPermissions = 16
+	maxEvents      = 32
 	maxBlocks      = 16
 	maxCommands    = 32
 	maxTools       = 16
@@ -287,6 +288,9 @@ func parseManifest(data []byte, bundled bool) (*Manifest, error) {
 	}
 	if m.Permissions, err = checkPermissions(raw.Permissions); err != nil {
 		return nil, err
+	}
+	if len(raw.Contributes.Events) > maxEvents {
+		return nil, fmt.Errorf("more than %d event subscriptions", maxEvents)
 	}
 	ids := map[string]bool{}
 	for _, decl := range raw.Contributes.Events {

@@ -3,8 +3,9 @@ package plugin
 import (
 	"context"
 	"crypto/rand"
-	"github.com/ironpark/mako/internal/plugin/hostapi"
 	"time"
+
+	"github.com/ironpark/mako/internal/plugin/hostapi"
 )
 
 // GesturePolicy is the user interaction required to invoke a host operation.
@@ -26,6 +27,7 @@ type invocationContext struct {
 	MountGen   uint64
 	InstallID  uint64
 	AuthEpoch  uint64
+	InRender   bool
 	Background bool
 	ExpiresAt  time.Time
 }
@@ -79,6 +81,10 @@ func (p *plugin) bindInvocationLocked(ctx context.Context, record invocationCont
 		}
 		p.effectMu.Unlock()
 	}
+}
+
+func endedInvocation() *HostError {
+	return &HostError{Code: ErrCanceled, Message: "the host invocation has ended", Cause: context.Canceled}
 }
 
 func tokenFromContext(ctx context.Context) *invocationToken {
@@ -147,10 +153,10 @@ func checkGesture(ctx context.Context, policy GesturePolicy) error {
 
 // newInvocationBudget keeps *budget as the concrete context passed to both
 // runtimes. Their bridges pause its CPU clock while the host is doing work.
-func (p *plugin) newInvocationBudget(gesture bool) (*budget, func()) {
+func (p *plugin) newInvocationBudget(method string, gesture bool) (*budget, func()) {
 	p.effectMu.Lock()
 	p.effects = nil // a callback may have had no response to drain (e.g. load)
-	record := invocationContext{Gesture: gesture, PeerOrigin: p.peerOrigin, Background: p.inBackground, MountKey: p.activeInstance}
+	record := invocationContext{InRender: method == "render", Gesture: gesture, PeerOrigin: p.peerOrigin, Background: p.inBackground, MountKey: p.activeInstance}
 	p.effectMu.Unlock()
 	p.mu.Lock()
 	if in := p.inst[record.MountKey]; in != nil {

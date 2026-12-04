@@ -664,7 +664,8 @@ func TestGitUnavailableAndLimits(t *testing.T) {
 		}
 	}
 	// Idempotent re-watch on existing slot succeeds even when full.
-	if _, err := watchTarget(t.Context(), p2, &hostapi.GitTarget{Path: "/tmp/repo-0"}); err != nil {
+	first, err := watchTarget(t.Context(), p2, &hostapi.GitTarget{Path: "/tmp/repo-0"})
+	if err != nil {
 		t.Fatalf("idempotent re-watch failed: %v", err)
 	}
 	// 17th distinct watch fails.
@@ -673,9 +674,7 @@ func TestGitUnavailableAndLimits(t *testing.T) {
 		t.Fatalf("17th watch err = %v; want max watches error", err)
 	}
 	// Unwatch frees a slot so repo-extra succeeds.
-	if err := releaseTarget(t.Context(), p2, &hostapi.GitTarget{Path: "/tmp/repo-0"}); err != nil {
-		t.Fatalf("GitUnwatch failed: %v", err)
-	}
+	m2.watcherRegistry().Release(first.id)
 	if _, err := watchTarget(t.Context(), p2, &hostapi.GitTarget{Path: "/tmp/repo-extra"}); err != nil {
 		t.Fatalf("watch after unwatch failed: %v", err)
 	}

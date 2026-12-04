@@ -99,40 +99,40 @@ func (h *host) AgentsAskAgent(ctx context.Context, req *hostapi.AskAgentRequest)
 	p := h.p
 	asksHost := p.m.cfg.Asks
 	if asksHost == nil {
-		return nil, errors.New("this node asks no agents for plugins")
+		return nil, hostErrorf(ErrUnavailable, "this node asks no agents for plugins")
 	}
 	agentName, profile := req.GetAgent(), req.GetProfile()
 	if agentName == "" || len(agentName) > 64 || len(profile) > 64 {
-		return nil, errors.New("name the agent to ask, and its profile if any")
+		return nil, hostErrorf(ErrInvalidArgument, "name the agent to ask, and its profile if any")
 	}
 	prompt := req.GetPrompt()
 	if strings.TrimSpace(prompt) == "" || len(prompt) > maxAskPromptBytes || !utf8.ValidString(prompt) {
-		return nil, fmt.Errorf("a prompt is text of 1 to %d KiB", maxAskPromptBytes>>10)
+		return nil, hostErrorf(ErrInvalidArgument, "a prompt is text of 1 to %d KiB", maxAskPromptBytes>>10)
 	}
 	format := enumText(req.GetFormat(), "ANSWER_FORMAT_")
 	if format == "" {
 		format = "text"
 	}
 	if format != "text" && format != "json" {
-		return nil, fmt.Errorf("format %q is not text or json", format)
+		return nil, hostErrorf(ErrInvalidArgument, "format %q is not text or json", format)
 	}
 	schema := req.GetJsonSchema()
 	if schema != "" {
 		if len(schema) > maxAskSchema || !utf8.ValidString(schema) || !json.Valid([]byte(schema)) {
-			return nil, fmt.Errorf("json_schema must be valid JSON of at most %d KiB", maxAskSchema>>10)
+			return nil, hostErrorf(ErrInvalidArgument, "json_schema must be valid JSON of at most %d KiB", maxAskSchema>>10)
 		}
 	}
 	checkout := strings.ToLower(strings.TrimSpace(req.GetCheckout()))
 	if checkout != "" && !commitPattern.MatchString(checkout) {
-		return nil, fmt.Errorf("checkout %q is not a commit", req.GetCheckout())
+		return nil, hostErrorf(ErrInvalidArgument, "checkout %q is not a commit", req.GetCheckout())
 	}
 	title := strings.Join(strings.Fields(req.GetTitle()), " ")
 	if len(title) > maxAskTitleBytes || strings.ContainsFunc(title, uiblock.Spoofing) {
-		return nil, fmt.Errorf("a title is at most %d bytes, without control or reordering characters", maxAskTitleBytes)
+		return nil, hostErrorf(ErrInvalidArgument, "a title is at most %d bytes, without control or reordering characters", maxAskTitleBytes)
 	}
 	tag := req.GetTag()
 	if len(tag) > maxAskTagBytes || !utf8.ValidString(tag) {
-		return nil, fmt.Errorf("a tag is UTF-8 of at most %d bytes", maxAskTagBytes)
+		return nil, hostErrorf(ErrInvalidArgument, "a tag is UTF-8 of at most %d bytes", maxAskTagBytes)
 	}
 	timeout := askDefaultFor
 	if ms := req.GetTimeoutMs(); ms > 0 {
@@ -141,7 +141,7 @@ func (h *host) AgentsAskAgent(ctx context.Context, req *hostapi.AskAgentRequest)
 
 	proj, resolvedRoot, ok := p.m.projectRoot(req.GetProject(), req.GetRoot())
 	if !ok {
-		return nil, fmt.Errorf("this node knows no project %q with the folder %q", req.GetProject(), req.GetRoot())
+		return nil, hostErrorf(ErrNotFound, "this node knows no project %q with the folder %q", req.GetProject(), req.GetRoot())
 	}
 
 	var matched *AgentChoice
@@ -153,15 +153,15 @@ func (h *host) AgentsAskAgent(ctx context.Context, req *hostapi.AskAgentRequest)
 		}
 	}
 	if matched == nil {
-		return nil, fmt.Errorf("agent %s is not available on this node", agentLabel(agentName, profile))
+		return nil, hostErrorf(ErrNotFound, "agent %s is not available on this node", agentLabel(agentName, profile))
 	}
 	if !matched.Askable {
-		return nil, fmt.Errorf("agent %s cannot be asked: %s", agentLabel(agentName, profile), cmp.Or(matched.Reason, "not askable"))
+		return nil, hostErrorf(ErrInvalidArgument, "agent %s cannot be asked: %s", agentLabel(agentName, profile), cmp.Or(matched.Reason, "not askable"))
 	}
 
 	// Every attempt counts toward the hourly limit, including ones waiting or refused.
-	if !p.askRate.take() {
-		return nil, fmt.Errorf("the plugin asked agents %d times in the last hour, its most", asksPerHour)
+	if ok, retry := p.askRate.takeWithRetry(); !ok {
+		return nil, rateLimited(retry, fmt.Sprintf("the plugin asked agents %d times in the last hour, its most", asksPerHour))
 	}
 
 	ask := &agentAsk{
@@ -200,7 +200,7 @@ func (h *host) AgentsAskAgent(ctx context.Context, req *hostapi.AskAgentRequest)
 	p.pendingMu.Lock()
 	var err error
 	if len(p.askJobs) >= maxPluginAsks {
-		err = fmt.Errorf("at most %d agent questions may run or wait at once", maxPluginAsks)
+		err = hostErrorf(ErrQuotaExceeded, "at most %d agent questions may run or wait at once", maxPluginAsks)
 	} else {
 		err = p.asks.offer(ask)
 	}
@@ -249,7 +249,7 @@ func (p *plugin) startAskJob(ask *agentAsk, notifyStarted bool) error {
 	}
 	if len(p.askJobs)+waiting >= maxPluginAsks {
 		p.pendingMu.Unlock()
-		return fmt.Errorf("at most %d agent questions may run or wait at once", maxPluginAsks)
+		return hostErrorf(ErrQuotaExceeded, "at most %d agent questions may run or wait at once", maxPluginAsks)
 	}
 	if !jobRegistryFor(p).markRunning(ask.id) {
 		p.pendingMu.Unlock()

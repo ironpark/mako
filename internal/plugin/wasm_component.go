@@ -54,7 +54,7 @@ var sharedWasmEngine = sync.OnceValues(func() (*wasmtime.Engine, error) {
 
 // startWasmRuntime compiles (or loads from cache) and instantiates a .wasm
 // plugin version into an isolated Wasmtime store.
-func startWasmRuntime(ctx context.Context, v *version, lim Limits, cacheDir string) (_ pluginRuntime, err error) {
+func startWasmRuntime(ctx context.Context, v *version, lim Limits, cacheDir string, host runtimeHost) (_ pluginRuntime, err error) {
 	defer trapped(&err)
 	// Compiling/deserializing wasm is host work, not the plugin's CPU time.
 	b, _ := ctx.(*budget)
@@ -74,7 +74,7 @@ func startWasmRuntime(ctx context.Context, v *version, lim Limits, cacheDir stri
 	if err != nil {
 		return nil, err
 	}
-	return startWasmComponentRuntime(ctx, engine, v, lim, cacheDir, resume)
+	return startWasmComponentRuntime(ctx, engine, v, lim, cacheDir, host, resume)
 }
 
 type wasmComponentRuntime struct {
@@ -83,20 +83,23 @@ type wasmComponentRuntime struct {
 	linker  *wasmtime.ComponentLinker
 	comp    *wasmtime.Component
 	inst    *wasmtime.ComponentInstance
+	host    runtimeHost
 	callCtx context.Context
 	closed  bool
 }
 
-func startWasmComponentRuntime(ctx context.Context, engine *wasmtime.Engine, v *version, lim Limits, cacheDir string, resume func()) (*wasmComponentRuntime, error) {
+func startWasmComponentRuntime(ctx context.Context, engine *wasmtime.Engine, v *version, lim Limits, cacheDir string, host runtimeHost, resume func()) (*wasmComponentRuntime, error) {
 	comp, err := compileWasmComponent(engine, cacheDir, v.wasm)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", v.man.Entry, err)
 	}
 	w := &wasmComponentRuntime{
+		host:    host,
 		engine:  engine,
 		comp:    comp,
 		callCtx: ctx,
 	}
+	defer func() { w.callCtx = nil }()
 	ok := false
 	defer func() {
 		if !ok {
@@ -163,16 +166,7 @@ func (w *wasmComponentRuntime) defineHostInterfaces() error {
 				hostMethod := jsGroup + "." + lowerFirst(methodName)
 
 				if err := inst.AddFunc(witFn, func(_ *wasmtime.ComponentCaller, args []wasmtime.ComponentVal) ([]wasmtime.ComponentVal, error) {
-					ctx := w.callCtx
-					t := tokenFromContext(ctx)
-					if t == nil {
-						return nil, errors.New("component import outside an invocation")
-					}
-					if b, ok := ctx.(*budget); ok {
-						b.pause()
-						defer b.resume()
-					}
-					return dispatchComponentV2(ctx, pluginGrants{t.p}, &host{t.p}, hostMethod, t.secret, args)
+					return w.hostImport(hostMethod, args)
 				}); err != nil {
 					inst.Close()
 					linkErr = err
@@ -184,6 +178,24 @@ func (w *wasmComponentRuntime) defineHostInterfaces() error {
 		return true
 	})
 	return linkErr
+}
+
+func (w *wasmComponentRuntime) hostImport(method string, args []wasmtime.ComponentVal) ([]wasmtime.ComponentVal, error) {
+	ctx := w.callCtx
+	if ctx == nil || w.host.p == nil || tokenFromContext(ctx) == nil {
+		return componentResult(hostapi.Classify(endedInvocation()), false)
+	}
+	if b, ok := ctx.(*budget); ok {
+		b.pause()
+		defer b.resume()
+	}
+	token := guestToken(ctx)
+	release, err := w.host.p.admitHostCall(w.host.gen, ctx, method, token)
+	if err != nil {
+		return componentResult(hostapi.Classify(err), false)
+	}
+	defer release()
+	return dispatchComponentV2(ctx, pluginGrants{w.host.p}, &host{w.host.p}, method, token, args)
 }
 
 func (w *wasmComponentRuntime) export(name string) *wasmtime.ComponentFunc {
@@ -354,14 +366,24 @@ func (w *wasmComponentRuntime) invoke(ctx context.Context, method string, args .
 	if err := liftRecord(*r.Payload, e.ProtoReflect()); err != nil {
 		return "", err
 	}
+	return marshalComponentEffects(method, &e)
+}
+
+func marshalComponentEffects(method string, e *hostapi.EffectsEnvelope) (string, error) {
 	var logs []map[string]string
 	for _, l := range e.Logs {
 		logs = append(logs, map[string]string{"level": strings.ToLower(strings.TrimPrefix(l.Level.String(), "LOG_LEVEL_")), "message": l.Message})
 	}
-	if e.Subscribes == nil {
-		e.Subscribes = []*hostapi.BlockSubscription{}
+	envelope := map[string]any{"reloads": e.Reloads, "logs": logs}
+	switch method {
+	case "load", "render", "event":
+		envelope["refresh"] = e.Refresh
+		subs := e.Subscribes
+		if subs == nil {
+			subs = []*hostapi.BlockSubscription{}
+		}
+		envelope["subscribes"] = subs
 	}
-	envelope := map[string]any{"refresh": e.Refresh, "reloads": e.Reloads, "subscribes": e.Subscribes, "logs": logs}
 	if (method == "render" || method == "callTool") && len(e.Output) > 0 {
 		envelope["output"] = json.RawMessage(e.Output)
 	}

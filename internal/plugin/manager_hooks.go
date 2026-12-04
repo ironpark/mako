@@ -145,8 +145,39 @@ func (m *Manager) lifecycleBusEvent(ev SessionLifecycleEvent) BusEvent {
 	default:
 		return BusEvent{}
 	}
-	return BusEvent{ID: nonce(), Topic: ev.Topic, Node: cmp.Or(s.GetNodeId(), m.cfg.NodeID), Project: s.GetProject(),
+	event := BusEvent{ID: nonce(), Topic: ev.Topic, Node: cmp.Or(s.GetNodeId(), m.cfg.NodeID), Project: s.GetProject(),
 		Session: s.GetId(), Scope: "session:" + s.GetId(), Payload: payload}
+	m.resolveSessionProject(&event)
+	return event
+}
+
+// SessionInfo.Project is a checkout path. Resolve its owning project once per
+// event, outside mailbox locks, retaining the path for public payloads and filters.
+func (m *Manager) resolveSessionProject(ev *BusEvent) {
+	if ev.Project == "" {
+		return
+	}
+	node := ev.Node
+	if ev.Node == m.cfg.NodeID {
+		node = protocol.LocalScopeNode
+	}
+	ev.folderScope = protocol.FolderScope(node, ev.Project)
+	id := m.resolveScope(ev.Scope).ProjectID
+	if id == "" {
+		// The session may already have left the live and saved session lists.
+		id = m.resolveScope(ev.folderScope).ProjectID
+	}
+	if id == "" && m.cfg.ResolveScope == nil && sameGitNode(node, protocol.LocalScopeNode) && m.cfg.Projects != nil {
+		for _, project := range m.cfg.Projects() {
+			if slices.Contains(project.Roots, ev.Project) {
+				id = project.ID
+				break
+			}
+		}
+	}
+	if id != "" {
+		ev.projectScope = "project:" + id
+	}
 }
 
 // ParentOfInstall encodes a plugin owner for a child. A zero generation

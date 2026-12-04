@@ -3,10 +3,10 @@ package plugin
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -102,7 +102,7 @@ func callForgeBounded[T any](ctx context.Context, sem chan struct{}, background 
 				timer.Stop()
 				return zero, callCtx.Err()
 			case <-timer.C:
-				return zero, errors.New("forge: too many stalled requests in flight")
+				return zero, hostErrorf(ErrQuotaExceeded, "forge: too many stalled requests in flight")
 			}
 		}
 	}
@@ -126,7 +126,7 @@ func callForgeBounded[T any](ctx context.Context, sem chan struct{}, background 
 	}()
 	select {
 	case res := <-ch:
-		return res.val, res.err
+		return res.val, forgeHostError(res.err)
 	case <-callCtx.Done():
 		return zero, callCtx.Err()
 	}
@@ -256,40 +256,44 @@ func (p *plugin) hasWatchedFolderContaining(node, targetPath string) bool {
 // this plugin; an explicit node/path target must be permitted by gh.Allowed.
 func (h *host) resolveGitTarget(target *hostapi.GitTarget, gh GitHost) (GitTarget, string, error) {
 	if target == nil {
-		return GitTarget{}, "", errors.New("missing git target")
+		return GitTarget{}, "", hostErrorf(ErrInvalidArgument, "missing git target")
 	}
-	if scope := target.GetScope(); scope != "" {
-		if _, _, err := parseScopeKey(scope); err != nil {
+	scope := target.GetScope()
+	node, folder := target.GetNode(), target.GetPath()
+	if scope != "" {
+		var ok bool
+		node, folder, ok = protocol.ParseFolderScope(scope)
+		if !ok || target.Path != "" || target.Node != "" {
+			return GitTarget{}, "", hostErrorf(ErrInvalidArgument, "git target requires one valid folder scope or path")
+		}
+	}
+	canonical := protocol.FolderScope(node, folder)
+	if canonical == "" || hasDotDotSegment(folder) || (sameGitNode(node, protocol.LocalScopeNode) && !filepath.IsAbs(folder)) {
+		return GitTarget{}, "", hostErrorf(ErrInvalidArgument, "invalid git target path %q or node %q", folder, node)
+	}
+	t := GitTarget{Node: gitHostNode(node), Path: folder}
+	if scope != "" && !h.p.hasWatchedFolder(node, folder) {
+		if !h.p.bundled || h.p.bg == nil || !h.p.bg.hasFolder(node, folder) {
+			return GitTarget{}, "", hostErrorf(ErrPermissionDenied, "git target scope %q is not an actively watched folder of this plugin", scope)
+		}
+	} else if scope != "" {
+		return checkedGitFolder(gh, t, canonical)
+	}
+	if gh == nil || !gh.Allowed(t) {
+		return GitTarget{}, "", hostErrorf(ErrPermissionDenied, "git target %q on node %q is not allowed", folder, canonicalNode(node))
+	}
+	return checkedGitFolder(gh, t, canonical)
+}
+
+// A backend may serve virtual or remote paths. Only their owner can check
+// existence, and only after the caller has authority over the target.
+func checkedGitFolder(gh GitHost, t GitTarget, scope string) (GitTarget, string, error) {
+	if checker, ok := gh.(interface{ CheckFolder(GitTarget) error }); ok {
+		if err := checker.CheckFolder(t); err != nil {
 			return GitTarget{}, "", err
 		}
-		node, folder, ok := protocol.ParseFolderScope(scope)
-		if !ok {
-			return GitTarget{}, "", fmt.Errorf("git target scope %q is not a folder scope", scope)
-		}
-		if hasDotDotSegment(folder) {
-			return GitTarget{}, "", fmt.Errorf("git target folder %q must not contain \"..\"", folder)
-		}
-		if !h.p.hasWatchedFolder(node, folder) {
-			gt := GitTarget{Node: gitHostNode(node), Path: folder}
-			if !h.p.bundled || h.p.bg == nil || !h.p.bg.hasFolder(node, folder) || gh == nil || !gh.Allowed(gt) {
-				return GitTarget{}, "", fmt.Errorf("git target scope %q is not an actively watched folder of this plugin", scope)
-			}
-			return gt, scope, nil
-		}
-		return GitTarget{Node: gitHostNode(node), Path: folder}, scope, nil
 	}
-	node, folder := target.GetNode(), target.GetPath()
-	if folder == "" || strings.ContainsRune(folder, 0) || !utf8.ValidString(folder) {
-		return GitTarget{}, "", errors.New("git target requires scope or a valid path")
-	}
-	if hasDotDotSegment(folder) {
-		return GitTarget{}, "", fmt.Errorf("git target path %q must not contain \"..\"", folder)
-	}
-	gt := GitTarget{Node: gitHostNode(node), Path: folder}
-	if gh == nil || !gh.Allowed(gt) {
-		return GitTarget{}, "", fmt.Errorf("git target %q on node %q is not allowed", folder, canonicalNode(node))
-	}
-	return gt, protocol.FolderScope(canonicalNode(node), folder), nil
+	return t, scope, nil
 }
 
 func clampInt32(n int64) int32 {
@@ -347,8 +351,8 @@ func (h *host) GitStatus(ctx context.Context, req *hostapi.GitServiceStatusReque
 	if gh == nil {
 		return nil, ErrGitUnavailable
 	}
-	if !h.p.gitReadRate.take() {
-		return nil, fmt.Errorf("the plugin called git reads more than %d times a minute", gitReadsPerMin)
+	if ok, retry := h.p.gitReadRate.takeWithRetry(); !ok {
+		return nil, rateLimited(retry, fmt.Sprintf("the plugin called git reads more than %d times a minute", gitReadsPerMin))
 	}
 	t, _, err := h.resolveGitTarget(req.GetTarget(), gh)
 	if err != nil {
@@ -411,8 +415,8 @@ func (h *host) GitScopedChanges(ctx context.Context, req *hostapi.GitServiceScop
 	if gh == nil {
 		return nil, ErrGitUnavailable
 	}
-	if !h.p.gitReadRate.take() {
-		return nil, fmt.Errorf("the plugin called git reads more than %d times a minute", gitReadsPerMin)
+	if ok, retry := h.p.gitReadRate.takeWithRetry(); !ok {
+		return nil, rateLimited(retry, fmt.Sprintf("the plugin called git reads more than %d times a minute", gitReadsPerMin))
 	}
 	t, _, err := h.resolveGitTarget(req.GetTarget(), gh)
 	if err != nil {
@@ -422,14 +426,14 @@ func (h *host) GitScopedChanges(ctx context.Context, req *hostapi.GitServiceScop
 	switch diffScope {
 	case protocol.DiffScopeLatestTurn:
 		if strings.TrimSpace(req.GetBase()) != "" {
-			return nil, errors.New("conflicting selectors: base cannot be combined with latest_turn")
+			return nil, hostErrorf(ErrInvalidArgument, "conflicting selectors: base cannot be combined with latest_turn")
 		}
 	case protocol.DiffScopeBranch:
 		if strings.TrimSpace(req.GetCheckpoint()) != "" || strings.TrimSpace(req.GetSessionId()) != "" {
-			return nil, errors.New("conflicting selectors: checkpoint/session_id cannot be combined with branch")
+			return nil, hostErrorf(ErrInvalidArgument, "conflicting selectors: checkpoint/session_id cannot be combined with branch")
 		}
 	default:
-		return nil, fmt.Errorf("unknown diff_scope %q (want %q or %q)", diffScope, protocol.DiffScopeLatestTurn, protocol.DiffScopeBranch)
+		return nil, hostErrorf(ErrInvalidArgument, "unknown diff_scope %q (want %q or %q)", diffScope, protocol.DiffScopeLatestTurn, protocol.DiffScopeBranch)
 	}
 	key := gitScopedKey{
 		repo:       cacheRepo(t),
@@ -492,8 +496,8 @@ func (h *host) GitHistory(ctx context.Context, req *hostapi.GitServiceHistoryReq
 	if gh == nil {
 		return nil, ErrGitUnavailable
 	}
-	if !h.p.gitReadRate.take() {
-		return nil, fmt.Errorf("the plugin called git reads more than %d times a minute", gitReadsPerMin)
+	if ok, retry := h.p.gitReadRate.takeWithRetry(); !ok {
+		return nil, rateLimited(retry, fmt.Sprintf("the plugin called git reads more than %d times a minute", gitReadsPerMin))
 	}
 	t, _, err := h.resolveGitTarget(req.GetTarget(), gh)
 	if err != nil {
@@ -545,15 +549,15 @@ func (h *host) GitShowCommit(ctx context.Context, req *hostapi.GitServiceShowCom
 	if gh == nil {
 		return nil, ErrGitUnavailable
 	}
-	if !h.p.gitReadRate.take() {
-		return nil, fmt.Errorf("the plugin called git reads more than %d times a minute", gitReadsPerMin)
+	if ok, retry := h.p.gitReadRate.takeWithRetry(); !ok {
+		return nil, rateLimited(retry, fmt.Sprintf("the plugin called git reads more than %d times a minute", gitReadsPerMin))
 	}
 	t, _, err := h.resolveGitTarget(req.GetTarget(), gh)
 	if err != nil {
 		return nil, err
 	}
 	if req.GetHash() == "" {
-		return nil, errors.New("commit hash is required")
+		return nil, hostErrorf(ErrInvalidArgument, "commit hash is required")
 	}
 	info, err := gh.Show(ctx, t, req.GetHash())
 	if err != nil {
@@ -582,8 +586,8 @@ func (h *host) GitDraftText(ctx context.Context, req *hostapi.GitServiceDraftTex
 	if err := checkGesture(ctx, GestureLocal); err != nil {
 		return nil, fmt.Errorf("git.draftText %w", err)
 	}
-	if !h.p.gitReadRate.take() {
-		return nil, fmt.Errorf("the plugin called git reads more than %d times a minute", gitReadsPerMin)
+	if ok, retry := h.p.gitReadRate.takeWithRetry(); !ok {
+		return nil, rateLimited(retry, fmt.Sprintf("the plugin called git reads more than %d times a minute", gitReadsPerMin))
 	}
 	t, _, err := h.resolveGitTarget(req.GetTarget(), gh)
 	if err != nil {
@@ -661,12 +665,12 @@ func (h *host) GitRun(ctx context.Context, req *hostapi.GitServiceRunRequest) (*
 	if err := checkGesture(ctx, GestureAny); err != nil {
 		return nil, fmt.Errorf("git.run %w", err)
 	}
-	if !h.p.gitRunRate.take() {
-		return nil, fmt.Errorf("the plugin ran git operations more than %d times a minute", gitRunsPerMin)
+	if ok, retry := h.p.gitRunRate.takeWithRetry(); !ok {
+		return nil, rateLimited(retry, fmt.Sprintf("the plugin ran git operations more than %d times a minute", gitRunsPerMin))
 	}
 	op := enumText(req.GetOp(), "GIT_OPERATION_")
 	if !allowedGitOps[op] {
-		return nil, fmt.Errorf("git operation %q is not allowed", op)
+		return nil, hostErrorf(ErrPermissionDenied, "git operation %q is not allowed", op)
 	}
 	t, _, err := h.resolveGitTarget(req.GetTarget(), gh)
 	if err != nil {
@@ -688,11 +692,11 @@ func (h *host) GitRun(ctx context.Context, req *hostapi.GitServiceRunRequest) (*
 	}
 	if op == protocol.GitOpRestack {
 		if n := len(req.GetBranches()); n == 0 || n > maxStackBranches {
-			return nil, fmt.Errorf("a restack is of 1 to %d branches", maxStackBranches)
+			return nil, hostErrorf(ErrInvalidArgument, "a restack is of 1 to %d branches", maxStackBranches)
 		}
 		for _, b := range req.GetBranches() {
 			if len(b) > maxForgeBranch || b == "" || strings.HasPrefix(b, "-") || strings.ContainsRune(b, 0) {
-				return nil, fmt.Errorf("%q is not a branch name", b)
+				return nil, hostErrorf(ErrInvalidArgument, "%q is not a branch name", b)
 			}
 		}
 		runReq.Branches = slices.Clone(req.GetBranches())
@@ -733,8 +737,8 @@ func (h *host) ForgeBranchStatus(ctx context.Context, req *hostapi.ForgeServiceB
 	if fh == nil {
 		return nil, ErrForgeUnavailable
 	}
-	if !h.p.forgeReadRate.take() {
-		return nil, fmt.Errorf("the plugin called forge more than %d times a minute", forgeReadsPerMin)
+	if ok, retry := h.p.forgeReadRate.takeWithRetry(); !ok {
+		return nil, rateLimited(retry, fmt.Sprintf("the plugin called forge more than %d times a minute", forgeReadsPerMin))
 	}
 	t, _, err := h.resolveGitTarget(req.GetTarget(), h.p.m.cfg.Git)
 	if err != nil {
@@ -801,15 +805,15 @@ func (h *host) ForgePullRequestDetail(ctx context.Context, req *hostapi.ForgeSer
 	if fh == nil {
 		return nil, ErrForgeUnavailable
 	}
-	if !h.p.forgeReadRate.take() {
-		return nil, fmt.Errorf("the plugin called forge more than %d times a minute", forgeReadsPerMin)
+	if ok, retry := h.p.forgeReadRate.takeWithRetry(); !ok {
+		return nil, rateLimited(retry, fmt.Sprintf("the plugin called forge more than %d times a minute", forgeReadsPerMin))
 	}
 	t, _, err := h.resolveGitTarget(req.GetTarget(), h.p.m.cfg.Git)
 	if err != nil {
 		return nil, err
 	}
 	if req.GetNumber() < 0 {
-		return nil, errors.New("pull request number must be >= 0")
+		return nil, hostErrorf(ErrInvalidArgument, "pull request number must be >= 0")
 	}
 	detail, err := callPluginForge(ctx, h.p, func(fctx context.Context) (*ForgePRDetail, error) {
 		return fh.PullRequestDetail(fctx, t, req.GetNumber())
@@ -876,8 +880,8 @@ func (h *host) ForgeFailedLogs(ctx context.Context, req *hostapi.ForgeServiceFai
 	if fh == nil {
 		return nil, ErrForgeUnavailable
 	}
-	if !h.p.forgeReadRate.take() {
-		return nil, fmt.Errorf("the plugin called forge more than %d times a minute", forgeReadsPerMin)
+	if ok, retry := h.p.forgeReadRate.takeWithRetry(); !ok {
+		return nil, rateLimited(retry, fmt.Sprintf("the plugin called forge more than %d times a minute", forgeReadsPerMin))
 	}
 	t, _, err := h.resolveGitTarget(req.GetTarget(), h.p.m.cfg.Git)
 	if err != nil {
@@ -885,7 +889,7 @@ func (h *host) ForgeFailedLogs(ctx context.Context, req *hostapi.ForgeServiceFai
 	}
 	runID, err := parseRunID(req.RunId)
 	if err != nil {
-		return nil, errors.New("run_id must be a whole number above 0")
+		return nil, hostErrorf(ErrInvalidArgument, "run_id must be a whole number above 0")
 	}
 	maxLines := req.GetMaxLines()
 	if maxLines <= 0 {
@@ -944,46 +948,6 @@ func (p *plugin) runGitJob(jobID string, t GitTarget, runReq *protocol.GitRun, w
 	p.finishJob(jobID, result, ClassifyHostError(err))
 }
 
-func (sub *watcherSubscription) scheduleInstanceReload() {
-	p, instKey := sub.plugin, sub.instanceKey
-	p.mu.Lock()
-	in := p.inst[instKey]
-	key := gitWatchKey{instanceKey: instKey, node: sub.id.key.Node, path: sub.id.key.Path}
-	p.gitWatchMu.Lock()
-	active := p.gitWatches[key] == sub
-	p.gitWatchMu.Unlock()
-	if !active || in == nil || in.mountGen != sub.mountGen || !p.fencedAuth(sub.installID, sub.authEpoch) {
-		p.mu.Unlock()
-		return
-	}
-	if in.subs == 0 || in.loading || in.dirty {
-		in.dirty = true
-		p.mu.Unlock()
-		return
-	}
-	in.dirty = true
-	p.mu.Unlock()
-	p.enqueueControl(func() {
-		// Teardown may have run on the actor while this job was queued.
-		// A second watch on the same mount may also have marked it dirty.
-		p.mu.Lock()
-		if p.inst[instKey] != in || in.mountGen != sub.mountGen {
-			p.mu.Unlock()
-			return
-		}
-		p.gitWatchMu.Lock()
-		watched := p.hasInstanceGitWatchLocked(in)
-		p.gitWatchMu.Unlock()
-		if !watched && in.subs > 0 {
-			in.dirty = false
-		}
-		p.mu.Unlock()
-		if watched {
-			p.reloadInstance(instKey)
-		}
-	})
-}
-
 func (p *plugin) reloadInstance(instKey string) {
 	p.mu.Lock()
 	in, ok := p.inst[instKey]
@@ -1018,8 +982,8 @@ func (h *host) GitAuthenticate(ctx context.Context, q *hostapi.AuthenticateReque
 	if err := checkGesture(ctx, GestureLocal); err != nil {
 		return nil, err
 	}
-	if !h.p.gitRunRate.take() {
-		return nil, hostErrorf(ErrRateLimited, "git operation rate exceeded")
+	if ok, retry := h.p.gitRunRate.takeWithRetry(); !ok {
+		return nil, rateLimited(retry, "git operation rate exceeded")
 	}
 	t, _, err := h.resolveGitTarget(q.Target, gh)
 	if err != nil {

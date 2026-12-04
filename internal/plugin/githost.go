@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -14,10 +15,10 @@ import (
 )
 
 // ErrGitUnavailable is returned when the Manager has no GitHost configured.
-var ErrGitUnavailable = errors.New("git unavailable")
+var ErrGitUnavailable = hostErrorf(ErrUnavailable, "git unavailable")
 
 // ErrForgeUnavailable is returned when the Manager has no ForgeHost configured.
-var ErrForgeUnavailable = errors.New("forge unavailable")
+var ErrForgeUnavailable = hostErrorf(ErrUnavailable, "forge unavailable")
 
 // View describes how a front-end viewer presents a block instance (revision 46;
 // extended with custom tab instance and params in revision 49).
@@ -238,6 +239,26 @@ func localGitTarget(t GitTarget) (string, error) {
 func (LocalGit) Allowed(t GitTarget) bool {
 	_, err := localGitTarget(t)
 	return err == nil
+}
+
+// CheckFolder verifies an authorized local target still names a directory.
+func (LocalGit) CheckFolder(t GitTarget) error {
+	dir, err := localGitTarget(t)
+	if err != nil {
+		return hostErrorf(ErrInvalidArgument, "%w", err)
+	}
+	info, err := os.Stat(dir)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return hostErrorf(ErrNotFound, "git target folder %q: %w", t.Path, err)
+	case errors.Is(err, os.ErrPermission):
+		return hostErrorf(ErrPermissionDenied, "git target folder %q: %w", t.Path, err)
+	case err != nil:
+		return err
+	case !info.IsDir():
+		return hostErrorf(ErrInvalidArgument, "git target %q is not a folder", t.Path)
+	}
+	return nil
 }
 
 // Status reads local working tree changes via gitops.

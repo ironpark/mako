@@ -1,6 +1,9 @@
 package plugin
 
 import (
+	"context"
+
+	"github.com/ironpark/mako/internal/plugin/hostapi"
 	"sync"
 	"testing"
 	"time"
@@ -149,4 +152,66 @@ func TestFirstRenderCanRequestReload(t *testing.T) {
 	  }
 	}`})
 	r.watch("plugin:initial/ui").until("reload from first render", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool { return hasText(n, "loads=2") })
+}
+
+func TestRenderRejectsHostCalls(t *testing.T) {
+	r := newRig(t, testLimits, nil)
+	r.write("draw", map[string]string{ManifestName: manifest("draw", nil, ""), "main.js": `export default {
+	  activate(m) {
+	    m.blocks.register("ui",{async render(s,ui){
+	      try { await m.window.toast({message:"from render"}); }
+	      catch(e) { return ui.text([e.name,e.code,e.reason,e.message].join("/")); }
+	      return ui.text("render made a host call");
+	    }});
+	  }
+	}`})
+	r.watch("plugin:draw/ui").until("structured render error", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return hasText(n, "MakoError/invalid-argument/render_host_call/render may not call the Host API")
+	})
+}
+
+func TestClosedMountDefersExplicitReload(t *testing.T) {
+	p := mailboxPlugin(t)
+	key, _, _ := p.subscribe("panel", "project:x", "", View{})
+	in := p.inst[key]
+	in.loaded = true
+	p.unsubscribe(key, View{})
+	p.pendingReloads = []*hostapi.BlockInstance{{BlockId: "panel", Scope: "project:x"}}
+	p.finishCall(func([]string) { t.Fatal("drew a closed block") }, nil)
+	if in.loaded || len(p.pendingReloads) > 0 {
+		t.Fatal("reload was not deferred until the next mount")
+	}
+}
+
+type gitSubscriptionRuntime struct{}
+
+func (gitSubscriptionRuntime) close() {}
+
+func (gitSubscriptionRuntime) invoke(context.Context, string, ...any) (string, error) {
+	return `{"output":{"kind":"text","text":"loaded"},"subscribes":[{"topic":"git.changed","target":"/repo"}]}`, nil
+}
+
+func TestUnmountDuringInitialLoad(t *testing.T) {
+	g := &delayedWatchPolicy{newFakeGitHost(), make(chan struct{}), make(chan struct{})}
+	p := mailboxPlugin(t)
+	p.m.cfg.Git = g
+	p.rt = gitSubscriptionRuntime{}
+	key, _, _ := p.subscribe("panel", "", "", View{})
+	in := p.inst[key]
+	done := make(chan struct{})
+	go func() { defer close(done); p.load(in) }()
+	<-g.checking
+	p.unsubscribe(key, View{})
+	close(g.proceed)
+	<-done
+	if in.loaded || in.err != "" || p.failures != 0 || p.busWanted("git.changed") {
+		t.Fatalf("closed during load: loaded=%v error=%q failures=%d", in.loaded, in.err, p.failures)
+	}
+	g.fakeGitHost.allowed[GitTarget{Path: "/repo"}] = true
+	p.m.cfg.Git = g.fakeGitHost
+	p.subscribe("panel", "", "", View{})
+	p.show(key)
+	if !in.loaded || in.err != "" || !p.busWanted("git.changed") {
+		t.Fatal("next mount did not acquire its subscription")
+	}
 }

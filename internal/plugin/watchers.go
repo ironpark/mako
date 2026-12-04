@@ -138,10 +138,10 @@ func (r *watcherRegistry) watchGit(ctx context.Context, sub *watcherSubscription
 		r.releaseLocked(existing.id)
 	}
 	if len(p.gitWatches) >= maxGitWatches {
-		return nil, fmt.Errorf("the plugin watches %d repositories, its most", maxGitWatches)
+		return nil, hostErrorf(ErrQuotaExceeded, "the plugin watches %d repositories, its most", maxGitWatches)
 	}
-	if !p.gitReadRate.take() {
-		return nil, fmt.Errorf("the plugin called git reads more than %d times a minute", gitReadsPerMin)
+	if ok, retry := p.gitReadRate.takeWithRetry(); !ok {
+		return nil, rateLimited(retry, fmt.Sprintf("the plugin called git reads more than %d times a minute", gitReadsPerMin))
 	}
 	w := r.watch[key]
 	if w == nil {
@@ -163,22 +163,6 @@ func (r *watcherRegistry) watchGit(ctx context.Context, sub *watcherSubscription
 	p.gitWatches[index] = sub
 	p.gitWatchMu.Unlock()
 	return sub, nil
-}
-
-func (r *watcherRegistry) unwatchGit(ctx context.Context, p *plugin, key gitWatchKey) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	sub := p.gitWatches[key]
-	if tok := tokenFromContext(ctx); tok != nil {
-		inv, live := invocationFromContext(ctx)
-		if tok.p != p || !live || (sub != nil && sub.mountGen != inv.MountGen) {
-			return context.Canceled
-		}
-	}
-	if sub != nil {
-		r.releaseLocked(sub.id)
-	}
-	return nil
 }
 
 func (r *watcherRegistry) Release(id watcherHandleID) {
@@ -278,12 +262,16 @@ func (p *plugin) hasInstanceGitWatchLocked(in *instance) bool {
 func (r *watcherRegistry) pauseMount(p *plugin, in *instance) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !p.hasInstanceGitWatchLocked(in) {
+	if !p.hasInstanceGitWatchLocked(in) && !p.mailbox.hasBlockRoutes(in) {
 		return
 	}
-	if unmountGracePeriod <= 0 {
+	expire := func() {
 		r.releaseOwnersLocked(p.id, &in.key)
+		p.mailbox.removeBlockRoutes(in)
 		in.dirty = true
+	}
+	if unmountGracePeriod <= 0 {
+		expire()
 		return
 	}
 	mount := watcherMount{p.id, in.key}
@@ -297,8 +285,8 @@ func (r *watcherRegistry) pauseMount(p *plugin, in *instance) {
 			return
 		}
 		delete(r.grace, mount)
-		if r.releaseOwnersLocked(p.id, &in.key) && p.inst[in.key] == in {
-			in.dirty = true // remount must run load to reacquire its watches
+		if p.inst[in.key] == in {
+			expire()
 		}
 	})
 	r.grace[mount] = timer

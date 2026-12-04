@@ -111,6 +111,11 @@ func (p *plugin) unsubscribe(key string, view View) {
 		stillWatched = in.subs > 0
 		in.lastUsed = time.Now()
 		if !stillWatched {
+			// A reconnect during load may have missed part of its subscription
+			// reconciliation, even if it retains this mount generation.
+			if in.loading {
+				in.dirty = true
+			}
 			p.m.watcherRegistry().pauseMount(p, in)
 		}
 		evicted = p.trimBlockInstancesLocked(in.id, "")

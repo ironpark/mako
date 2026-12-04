@@ -386,26 +386,41 @@ filter.sessions=["one","two"]
 }
 
 func TestGestureContextCannotBorrowNextInvocation(t *testing.T) {
-	r := newRig(t, testLimits, nil)
-	r.write("tokens", map[string]string{ManifestName: manifest("tokens", nil, ""), "main.js": `export default {
+	r := startRig(t, Config{Limits: testLimits,
+		Projects: func() []ProjectRoots { return []ProjectRoots{{ID: "p", Roots: []string{"/repo"}}} },
+		Asks:     &fakeAsks{choices: []AgentChoice{{Agent: "a", Askable: true}}},
+	})
+	r.write("tokens", map[string]string{ManifestName: manifest("tokens", []string{"agents:ask"}, ""), "main.js": `export default {
 	  activate(m) {
 	    let saved;
 	    m.commands.register("go", async ctx => {
 	      if (saved) {
-	        try { await saved.window.openUrl({url:"https://stale.example"}); }
-	        catch(e) { if (!(e instanceof m.Error) || e.code !== "gesture-required") throw e; console.warn("expired invocation"); }
+	        for (const call of [
+	          () => saved.window.openUrl({url:"https://stale.example"}),
+	          () => saved.window.toast({message:"stale toast"}),
+	          () => saved.agents.ask({agent:"a",project:"p",prompt:"stale job"}),
+	        ]) {
+	          try { await call(); throw new Error("stale call admitted"); }
+	          catch(e) { if (!(e instanceof m.Error) || e.code !== "canceled") throw e; }
+	        }
+	        console.warn("expired invocation");
 	      }
 	      saved=ctx;
 	      await ctx.window.openUrl({url:"https://current.example"});
 	    });
 	  }
 	}`})
-	r.state("tokens", protocol.PluginReady)
+	r.state("tokens", protocol.PluginWaiting)
+	r.grant("tokens")
 	for range 2 {
 		done, err := r.act(&protocol.PluginAction{PluginId: "tokens", Op: protocol.PluginRun, Command: "go"})
-		if err != nil || done.GetOpenUrl() != "https://current.example" {
+		if err != nil || done.GetOpenUrl() != "https://current.example" || done.GetToast() != "" {
 			t.Fatalf("gesture response: %v, %v", done, err)
 		}
+	}
+	p, _ := r.m.plugin("tokens")
+	if p.asks.get() != nil {
+		t.Fatal("stale context admitted an ask under the second invocation")
 	}
 	info := r.state("tokens", protocol.PluginRunning)
 	if len(info.Logs) != 1 || info.Logs[0].Message != "expired invocation" {
@@ -448,5 +463,114 @@ func TestLegacyManifestDiagnosticPrecedesGuestLoading(t *testing.T) {
 	var legacy *LegacyAPIError
 	if info.State != protocol.PluginFailed || !errors.As(r.m.LoadErr("legacy"), &legacy) || legacy.Got != 1 || legacy.Want != 2 {
 		t.Fatalf("unexpected status: %v, %v", info, r.m.LoadErr("legacy"))
+	}
+}
+
+func TestProjectBlockReceivesSessionEvents(t *testing.T) {
+	r := startRig(t, Config{
+		Limits: testLimits,
+		Sessions: func() []*protocol.SessionInfo {
+			return []*protocol.SessionInfo{{Id: "one", Project: "/worktrees/feature"}}
+		},
+		ResolveScope: func(key string) ScopeContext {
+			switch key {
+			case "session:one", protocol.FolderScope("", "/worktrees/removed"):
+				return ScopeContext{ProjectID: "alpha"}
+			default:
+				return ScopeContext{}
+			}
+		},
+	})
+	man := strings.Replace(manifest("board", []string{"sessions:read"}, ""), `title = "Test"`, "title = \"Board\"\nscope = \"project\"", 1)
+	r.write("board", map[string]string{ManifestName: man, "main.js": `export default {
+	  activate(m) {
+	    m.blocks.register("ui", {state:{seen:[]}, subscribes:[{topic:"session.*"}],
+	      onEvent(s,ctx,e){s.seen.push(e.session + "/" + e.topic);},
+	      render(s,ui){return ui.text("seen " + s.seen.join(","));}
+	    });
+	  }
+	}`})
+	r.state("board", protocol.PluginWaiting)
+	r.grant("board")
+	w := r.watchScoped("plugin:board/ui", "project:alpha")
+	w.until("board mounted", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool { return hasText(n, "seen ") })
+	for _, s := range []*protocol.SessionInfo{{Id: "other", Project: "/other"}, {Id: "one", Project: "/worktrees/feature"}, {Id: "removed", Project: "/worktrees/removed"}} {
+		r.m.OnSessionLifecycle(SessionLifecycleEvent{Topic: TopicSessionStarted, Session: s})
+	}
+	r.m.AgentMessage(1, "sender", "one", "message", false)
+	w.until("only this project's sessions", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return hasText(n, "seen one/session.started,removed/session.started,one/session.message")
+	})
+}
+
+func TestGuestEffectsLimits(t *testing.T) {
+	p := mailboxPlugin(t)
+	key, _, _ := p.subscribe("panel", "", "", View{})
+	for _, tc := range []struct {
+		name, item string
+		limit      int
+	}{
+		{"logs", `{"level":"info","message":"log"}`, 64},
+		{"subscribes", `{"topic":"settings.changed"}`, 32},
+		{"reloads", `{"blockId":"panel"}`, 64},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			envelope := func(n int) string {
+				return fmt.Sprintf("{%q:[%s]}", tc.name, strings.TrimSuffix(strings.Repeat(tc.item+",", n), ","))
+			}
+			_, err := p.applyEffects(t.Context(), key, envelope(tc.limit+1))
+			requireHostCode(t, err, ErrQuotaExceeded)
+			if (tc.name == "logs" && len(p.logs) > 0) || (tc.name == "subscribes" && p.busWanted("settings.changed")) || len(p.pendingReloads) > 0 {
+				t.Fatal("over-limit envelope applied partial effects")
+			}
+			if _, err := p.applyEffects(t.Context(), key, envelope(tc.limit)); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestSubscriptionLimitsAndGlobs(t *testing.T) {
+	var events strings.Builder
+	for i := range 33 {
+		fmt.Fprintf(&events, "\n[[contributes.events]]\nid=\"e%d\"\ntopics=[\"settings.changed\"]\n", i)
+		_, err := ParseManifest([]byte(manifest("limit", nil, events.String())))
+		if (err != nil) != (i == 32) {
+			t.Fatalf("%d declarations: %v", i+1, err)
+		}
+	}
+	p := mailboxPlugin(t)
+	key, _, _ := p.subscribe("panel", "", "", View{})
+	err := p.reconcileBlockSubscriptions(t.Context(), p.inst[key], []*hostapi.BlockSubscription{{Topic: "settings.changed", Filter: &hostapi.EventFilter{PathGlobs: []string{"["}}}})
+	requireHostCode(t, err, ErrInvalidArgument)
+	if p.busWanted("settings.changed") {
+		t.Fatal("installed a route with a malformed glob")
+	}
+}
+
+func TestSessionBlockScopeMatching(t *testing.T) {
+	p := mailboxPlugin(t)
+	p.m.cfg.NodeID = "here"
+	p.m.cfg.Projects = func() []ProjectRoots { return []ProjectRoots{{ID: "project-id", Roots: []string{"/checkout"}}} }
+	ev := p.m.lifecycleBusEvent(SessionLifecycleEvent{Topic: TopicSessionStatus, Session: &protocol.SessionInfo{Id: "s", Project: "/checkout", NodeId: "here"}})
+	if ev.Project != "/checkout" {
+		t.Fatalf("public project filter changed to %q", ev.Project)
+	}
+	for _, tc := range []struct {
+		scope  string
+		filter []string
+		want   bool
+	}{
+		{"session:s", nil, true}, {"session:other", nil, false},
+		{"project:project-id", nil, true}, {"project:other", nil, false},
+		{protocol.FolderScope("", "/checkout"), nil, true}, {protocol.FolderScope("here", "/checkout"), nil, true},
+		{protocol.FolderScope("peer", "/checkout"), nil, false},
+		{"project:project-id", []string{"session:other"}, false},
+		{"project:other", []string{"session:s"}, true},
+	} {
+		sub := busSubscription{Topics: []string{TopicSessionStatus}, Filter: BusFilter{Scopes: tc.filter}, block: &blockRoute{instance: &instance{scopeKey: tc.scope}}}
+		if got := sub.matches(ev); got != tc.want {
+			t.Errorf("scope %q, filter %v: got %v", tc.scope, tc.filter, got)
+		}
 	}
 }

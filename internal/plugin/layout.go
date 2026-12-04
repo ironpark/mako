@@ -2,7 +2,6 @@ package plugin
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -52,20 +51,20 @@ func (h *host) LayoutPatchLayout(ctx context.Context, req *hostapi.PatchLayoutRe
 	p := h.p
 	lh := p.m.cfg.Layout
 	if lh == nil {
-		return nil, errors.New("this node's layout is not a plugin's to change")
+		return nil, hostErrorf(ErrUnavailable, "this node's layout is not a plugin's to change")
 	}
-	if !p.layoutRate.take() {
-		return nil, fmt.Errorf("the plugin changed the layout more than %d times a minute", layoutPatchesPerMin)
+	if ok, retry := p.layoutRate.takeWithRetry(); !ok {
+		return nil, rateLimited(retry, fmt.Sprintf("the plugin changed the layout more than %d times a minute", layoutPatchesPerMin))
 	}
 	if len(req.GetOps()) > 64<<10 {
-		return nil, errors.New("a patch is at most 64 KiB of JSON")
+		return nil, hostErrorf(ErrInvalidArgument, "a patch is at most 64 KiB of JSON")
 	}
 	c, err := lh.Prepare(req.GetDocument(), req.GetOps(), req.GetIfRev())
 	if err != nil {
 		return nil, err
 	}
 	if !p.layoutBusy.CompareAndSwap(false, true) {
-		return nil, errors.New("another change of the plugin's waits for the user")
+		return nil, hostErrorf(ErrQuotaExceeded, "another change of the plugin's waits for the user")
 	}
 	id := "l" + nonce()
 	jobCtx, cancel := context.WithTimeout(p.m.ctx, layoutChangeFor)

@@ -137,7 +137,7 @@ func (a *asks) offer(ask *agentAsk) error {
 		return err
 	}
 	if a.ask != nil {
-		return errors.New("another agent the plugin asked waits for the user")
+		return hostErrorf(ErrQuotaExceeded, "another agent the plugin asked waits for the user")
 	}
 	a.ask = ask
 	return nil
@@ -177,16 +177,16 @@ func (h *host) MessagesSendMessage(ctx context.Context, req *hostapi.SendMessage
 		return nil, errGone
 	default:
 	}
-	if !h.p.msgRate.take() {
-		return nil, fmt.Errorf("the plugin sent more than %d messages a minute", messagesPerMin)
+	if ok, retry := h.p.msgRate.takeWithRetry(); !ok {
+		return nil, rateLimited(retry, fmt.Sprintf("the plugin sent more than %d messages a minute", messagesPerMin))
 	}
 	text := req.GetText()
 	if strings.TrimSpace(text) == "" || len(text) > maxAgentMessage || !utf8.ValidString(text) {
-		return nil, fmt.Errorf("a message is text of 1 to %d KiB", maxAgentMessage>>10)
+		return nil, hostErrorf(ErrInvalidArgument, "a message is text of 1 to %d KiB", maxAgentMessage>>10)
 	}
 	agents := h.p.m.cfg.Agents
 	if agents == nil {
-		return nil, errors.New("this node takes no messages from plugins")
+		return nil, hostErrorf(ErrUnavailable, "this node takes no messages from plugins")
 	}
 	var sessionRoot string
 	if h.p.m.cfg.Sessions != nil {
@@ -205,13 +205,13 @@ func (h *host) MessagesSendMessage(ctx context.Context, req *hostapi.SendMessage
 	if inspector, ok := agents.(SessionInspector); ok {
 		if yolo, _ := inspector.SessionSecurity(req.GetSessionId()); yolo {
 			if req.GetNoYolo() {
-				return nil, errors.New("refusing to send a message to a YOLO session (noYolo)")
+				return nil, hostErrorf(ErrPermissionDenied, "refusing to send a message to a YOLO session (noYolo)")
 			}
 			if unattended && !req.GetAllowYolo() {
-				return nil, errors.New("background plugin dispatch refuses YOLO sessions without explicit opt-in")
+				return nil, hostErrorf(ErrPermissionDenied, "background plugin dispatch refuses YOLO sessions without explicit opt-in")
 			}
 			if !h.p.bundled && !h.p.m.grant.get(h.p.id).AgentsAllowed {
-				return nil, errors.New("plugin is not allowed to message a YOLO session without agent permission")
+				return nil, hostErrorf(ErrPermissionDenied, "plugin is not allowed to message a YOLO session without agent permission")
 			}
 		}
 	}
@@ -243,18 +243,18 @@ func (h *host) MessagesStartAgent(ctx context.Context, req *hostapi.StartAgentRe
 	}
 	agents := p.m.cfg.Agents
 	if agents == nil {
-		return nil, errors.New("this node starts no agents for plugins")
+		return nil, hostErrorf(ErrUnavailable, "this node starts no agents for plugins")
 	}
 	prompt := req.GetPrompt()
 	if strings.TrimSpace(prompt) == "" || len(prompt) > maxAgentPrompt || !utf8.ValidString(prompt) {
-		return nil, fmt.Errorf("a prompt is text of 1 to %d KiB", maxAgentPrompt>>10)
+		return nil, hostErrorf(ErrInvalidArgument, "a prompt is text of 1 to %d KiB", maxAgentPrompt>>10)
 	}
 	name := strings.Join(strings.Fields(req.GetName()), " ")
 	if len(name) > 200 || strings.ContainsFunc(name, uiblock.Spoofing) {
-		return nil, errors.New("a name is at most 200 bytes, without control or reordering characters")
+		return nil, hostErrorf(ErrInvalidArgument, "a name is at most 200 bytes, without control or reordering characters")
 	}
 	if req.GetAgent() == "" || len(req.GetAgent()) > 64 || len(req.GetProfile()) > 64 {
-		return nil, errors.New("name the agent to start, and its profile if any")
+		return nil, hostErrorf(ErrInvalidArgument, "name the agent to start, and its profile if any")
 	}
 	project, ok := p.m.project(req.GetProject(), req.GetRoot())
 	if !ok && p.bundled && p.m.cfg.Git != nil &&
@@ -267,21 +267,21 @@ func (h *host) MessagesStartAgent(ctx context.Context, req *hostapi.StartAgentRe
 		ok = true
 	}
 	if !ok {
-		return nil, fmt.Errorf("this node knows no project %q with the folder %q: see files.listProjects", req.GetProject(), req.GetRoot())
+		return nil, hostErrorf(ErrNotFound, "this node knows no project %q with the folder %q: see files.listProjects", req.GetProject(), req.GetRoot())
 	}
 	if n := agents.Running(p.id); n >= maxPluginAgents {
-		return nil, fmt.Errorf("%d agents the plugin started run: stop one first", n)
+		return nil, hostErrorf(ErrQuotaExceeded, "%d agents the plugin started run: stop one first", n)
 	}
 	if p.asks.get() != nil {
-		return nil, errors.New("another agent the plugin asked to start waits for the user")
+		return nil, hostErrorf(ErrQuotaExceeded, "another agent the plugin asked to start waits for the user")
 	}
-	if !p.startRate.take() {
-		return nil, fmt.Errorf("the plugin started %d agents in the last hour, its most", agentStartsPerHr)
+	if ok, retry := p.startRate.takeWithRetry(); !ok {
+		return nil, rateLimited(retry, fmt.Sprintf("the plugin started %d agents in the last hour, its most", agentStartsPerHr))
 	}
 	parentID := strings.TrimSpace(req.GetParentSessionId())
 	if parentID != "" {
 		if len(parentID) > 128 || !utf8.ValidString(parentID) || strings.HasPrefix(parentID, "plugin:") || strings.ContainsFunc(parentID, uiblock.Spoofing) {
-			return nil, errors.New("parentSessionId is invalid")
+			return nil, hostErrorf(ErrInvalidArgument, "parentSessionId is invalid")
 		}
 		found := false
 		for _, s := range p.m.cfg.Sessions() {
@@ -299,12 +299,12 @@ func (h *host) MessagesStartAgent(ctx context.Context, req *hostapi.StartAgentRe
 			}
 		}
 		if !found {
-			return nil, fmt.Errorf("parentSessionId %q matches no known session", parentID)
+			return nil, hostErrorf(ErrNotFound, "parentSessionId %q matches no known session", parentID)
 		}
 	}
 	expectedBranch := strings.TrimSpace(req.GetExpectedBranch())
 	if len(expectedBranch) > 256 || !utf8.ValidString(expectedBranch) || strings.ContainsFunc(expectedBranch, uiblock.Spoofing) {
-		return nil, errors.New("expectedBranch is invalid")
+		return nil, hostErrorf(ErrInvalidArgument, "expectedBranch is invalid")
 	}
 	inv, err := h.p.hostInvocation(ctx)
 	if err != nil {
@@ -340,7 +340,7 @@ func (h *host) MessagesStartAgent(ctx context.Context, req *hostapi.StartAgentRe
 func (h *host) MessagesStopAgent(ctx context.Context, req *hostapi.StopAgentRequest) (*hostapi.StopAgentResponse, error) {
 	agents := h.p.m.cfg.Agents
 	if agents == nil {
-		return nil, errors.New("this node starts no agents for plugins")
+		return nil, hostErrorf(ErrUnavailable, "this node starts no agents for plugins")
 	}
 	if _, err := h.p.hostInvocation(ctx); err != nil {
 		return nil, err
