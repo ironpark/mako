@@ -67,10 +67,6 @@ api = 2                   # Plugin API version
 entry = "main.js"         # the entry module, relative to the folder
 permissions = ["net:api.github.com", "storage", "sessions:read"]
 
-[[contributes.events]]
-id = "settings"
-topics = ["settings.changed"]
-
 [[contributes.block]]
 id = "ci"                 # registered as plugin:ci-status/ci
 title = "CI"
@@ -984,7 +980,7 @@ https is refused, as are paths on the machine.
       "publisher": "ironpark",
       "key": "ed25519:…",
       "versions": [
-        {"version": "0.1.0", "api": 1,
+        {"version": "0.1.0", "api": 2,
          "url": "https://github.com/…/releases/download/v0.1.0/ci-status-0.1.0.makoplugin",
          "sha256": "…", "size": 5062,
          "permissions": ["net:api.github.com", "storage", "sessions:read"]}

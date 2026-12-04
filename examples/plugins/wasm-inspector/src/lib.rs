@@ -6,7 +6,7 @@ extern crate alloc;
 mod allocator;
 
 wit_bindgen::generate!({
-    path: "../../../internal/plugin/hostapiv2/mako.wit",
+    path: "../../../internal/plugin/hostapi/mako.wit",
     world: "plugin",
 });
 
@@ -63,8 +63,7 @@ impl EffectsEnvelope {
 }
 
 fn state() -> Result<State, String> {
-    let mut cache = STATE.lock();
-    if let Some(state) = cache.as_ref() {
+    if let Some(state) = STATE.lock().as_ref() {
         return Ok(state.clone());
     }
     let stored = storage::get_item(&GetItemRequest {
@@ -77,8 +76,7 @@ fn state() -> Result<State, String> {
     } else {
         State::default()
     };
-    *cache = Some(state.clone());
-    Ok(state)
+    Ok(STATE.lock().get_or_insert(state).clone())
 }
 
 fn persist(state: State) -> Reply {

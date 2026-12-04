@@ -37,7 +37,6 @@ import {
   clearNote,
   closeDialog,
   commitPaths,
-  ensureJobs,
   isRepo,
   joinRepoPath,
   lightReload,
@@ -46,7 +45,6 @@ import {
   rememberLocale,
   setBusy,
   setNote,
-  settleBusy,
 } from "./state.js";
 import { buildGitTree, dirGroups, findTreeItem, itemPaths } from "./tree.js";
 
@@ -210,7 +208,7 @@ export function createActions(runtime: PanelRuntime) {
       const res = await ctx.git.run({ ...req, tag: req.op });
       const job = res.jobId;
       if (!job) throw new Error("Missing Git job ID");
-      ensureJobs(s)[job] = { op: req.op, ...meta };
+      runtime.jobs.track(s, job, { op: req.op, ...meta });
     } catch (err) {
       setBusy(s, "");
       setNote(s, errMsg(err), true);
@@ -1291,10 +1289,7 @@ export function createActions(runtime: PanelRuntime) {
 
   function handleGitJob(s: PanelState, ctx: BlockContext, job: Job): void {
     if (job.status !== "completed" && job.status !== "failed") return;
-    const jobs = ensureJobs(s);
-    const meta = jobs[job.jobId || ""] || {};
-    delete jobs[job.jobId || ""];
-    settleBusy(s);
+    const meta = runtime.jobs.finish(job.jobId || "");
     const op = meta.op || job.tag || "";
     const output = job.result?.kind === "git" ? job.result.value.output || "" : "";
     if (job.status === "failed") {

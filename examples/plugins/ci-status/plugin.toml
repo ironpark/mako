@@ -7,10 +7,6 @@ api = 2
 entry = "main.js"
 permissions = ["net:api.github.com", "storage", "sessions:read"]
 
-[[contributes.events]]
-id = "settings"
-topics = ["settings.changed"]
-
 [[contributes.block]]
 id = "ci"
 title = "CI"

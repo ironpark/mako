@@ -2816,3 +2816,57 @@ export default JSON.stringify({
 		t.Fatalf("Windows backslash folder match = %v; want [repo]", res.CheckedFolders)
 	}
 }
+
+func TestMakoGitPanelReconcilesMissedJobEvents(t *testing.T) {
+	const script = `
+import plugin from "./main.js";
+
+let panel, jobId, status;
+const handlers = {};
+class HostError extends Error {}
+plugin.activate({
+  Error: HostError, i18n: { register() {} }, commands: { register() {} },
+  blocks: { register(_, block) { panel = block; }, reload() {} },
+  events: { on(topic, handler) { handlers[topic] = handler; } },
+  jobs: { async get(id) {
+    if (id !== jobId) throw new Error("unexpected lookup " + id);
+    if (status === "not-found" || status === "unavailable") throw Object.assign(new HostError(), {code: status});
+    return {job: {status}};
+  } },
+});
+const ctx = {
+  scopeKey: "folder:local/test", t: key => key, reload() {},
+  git: { status: async () => ({root: "/repo"}), history: async () => ({}), run: async () => ({jobId}) },
+};
+const s = panel.state;
+await panel.load(s, ctx);
+jobId = "pull";
+await panel.on.pullRebase(s, ctx);
+for (status of ["running", "unavailable"]) {
+  await panel.load(s, ctx);
+  if (!s.busy) throw new Error(status + " lookup released the spinner");
+}
+status = "failed";
+await panel.load(s, ctx);
+if (s.busy) throw new Error("terminal job kept the reopened panel busy");
+await panel.onEvent(s, ctx, {topic: "job.failed", payload: {
+  jobId, status, kind: "git", tag: "pull", error: {message: "authentication failed"},
+}});
+if (!s.note.authRetry?.rebase) throw new Error("lost retry metadata for a queued completion");
+
+jobId = "fetch";
+await panel.on.fetch(s, ctx);
+status = "not-found";
+await panel.load(s, ctx);
+if (s.busy || s.jobs[jobId]) throw new Error("missing job kept the panel busy");
+
+jobId = "push";
+await panel.on.push(s, ctx);
+if (!s.busy) throw new Error("push did not start");
+await handlers["job.completed"]({topic: "job.completed", payload: {jobId, kind: "git", tag: "push"}}, ctx);
+if (s.busy) throw new Error("fallback left the cached panel busy until its next load");
+export default "ok";`
+	if got := evalMakoGit(t, "panel_jobs.js", script); got != "ok" {
+		t.Fatalf("panel job reconciliation = %q", got)
+	}
+}

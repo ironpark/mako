@@ -17,8 +17,7 @@ const plugin: Plugin = {
     const actions = createActions(runtime);
     mako.commands.register("open", actions.openCommand);
 
-    // A closed origin has no panel state. Finish durable work and notify
-    // other views of the repository without applying the result to another tab.
+    // Release the original panel's job and finish durable work when its tab closes.
     async function fallback(ev: PluginEvent, ctx: ScopeContext): Promise<void> {
       if (ev.topic !== "job.started" && ev.topic !== "job.completed" && ev.topic !== "job.failed") return;
       const job = ev.payload;
@@ -26,6 +25,7 @@ const plugin: Plugin = {
       if (job.kind === "agent-ask") return actions.handleGuideJob(job);
       if (job.kind !== "git" && job.kind !== "forge") return;
       if (ev.topic === "job.started") return;
+      runtime.jobs.finish(job.jobId || "");
       const scope = job.origin?.scope || ev.scope || ctx.scopeKey;
       if (ev.topic === "job.failed" && job.error?.message) {
         await mako.window.toast({ message: job.error.message });

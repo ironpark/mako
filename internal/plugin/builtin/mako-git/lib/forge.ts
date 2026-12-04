@@ -62,13 +62,11 @@ import {
   attachStateSerializer,
   clearNote,
   closeDialog,
-  ensureJobs,
   lightReload,
   openDialog,
   rememberLocale,
   setBusy,
   setNote,
-  settleBusy,
   translator,
   truncateRunes,
   unsaved,
@@ -550,7 +548,7 @@ export function createForgeActions(runtime: PanelRuntime) {
       const res = await ctx.forge.run({ op, tag: op.kind });
       const job = res.jobId;
       if (!job) throw new Error("Missing Forge job ID");
-      ensureJobs(s)[job] = { op: op.kind, forge: true, ...meta };
+      runtime.jobs.track(s, job, { op: op.kind, forge: true, ...meta });
     } catch (err) {
       setBusy(s, "");
       setNote(s, errMsg(err), true);
@@ -570,7 +568,7 @@ export function createForgeActions(runtime: PanelRuntime) {
       const res = await ctx.forge.run({ op, tag: op.kind });
       const job = res.jobId;
       if (!job) throw new Error("Missing Forge job ID");
-      ensureJobs(s)[job] = { op: op.kind, forge: true, quiet: true, ...meta };
+      runtime.jobs.track(s, job, { op: op.kind, forge: true, quiet: true, ...meta });
       return true;
     } catch (err) {
       setNote(s, errMsg(err), true);
@@ -1160,9 +1158,7 @@ export function createForgeActions(runtime: PanelRuntime) {
   async function handleForgeJob(s: PanelState, ctx: BlockContext, job: Job): Promise<void> {
     if (job.status !== "completed" && job.status !== "failed") return;
     const rs = asRuntimeState(s);
-    const meta = rs.jobs[job.jobId || ""] || {};
-    delete rs.jobs[job.jobId || ""];
-    settleBusy(s);
+    const meta = runtime.jobs.finish(job.jobId || "");
     const ok = job.status === "completed";
     const result = job.result?.kind === "forge" ? job.result.value : undefined;
     const error = job.error?.message || ctx.t("The forge refused it.");
@@ -1239,7 +1235,6 @@ export function createForgeActions(runtime: PanelRuntime) {
     };
     if (!/^[0-9a-f]{7,64}$/.test(head)) return fail(t("The forge did not say the pull request's head."));
     const moved = t("The pull request got new commits as its guide was starting: write it again.");
-    const target = { scope: scopeKey };
     g.status = "asking";
     g.head = head;
     let d: ForgeServiceViewResponse;
@@ -1247,19 +1242,19 @@ export function createForgeActions(runtime: PanelRuntime) {
     let truncated = false;
     try {
       // The files, the diff and the checkout all of head.
-      d = await mako.forge.view({ target, kind: "pr", number: g.pr });
+      d = await ctx.forge.view({ kind: "pr", number: g.pr });
       if (!d || !d.item || d.item.headOid !== head) return fail(moved);
-      const res = await mako.forge.diff({ target: { scope: scopeKey }, number: g.pr, max: 512 * 1024 });
+      const res = await ctx.forge.diff({ number: g.pr, max: 512 * 1024 });
       diff = String((res && res.diff) || "");
       truncated = Boolean(res && res.truncated);
-      const after = await mako.forge.view({ target, kind: "pr", number: g.pr, noFiles: true });
+      const after = await ctx.forge.view({ kind: "pr", number: g.pr, noFiles: true });
       if (!after || !after.item || after.item.headOid !== head) return fail(moved);
     } catch (err) {
       return fail(errMsg(err));
     }
     if (!live()) return;
     g.files = (d.files || []).map((f) => String(f.path || ""));
-    const agents = (await listAvailableAgents(mako)).filter((a: AgentProfile) => a.askable !== false);
+    const agents = (await listAvailableAgents(ctx)).filter((a: AgentProfile) => a.askable !== false);
     const chosen = selectFallbackAgent(agents, "");
     if (!chosen) return fail(t("No agent on this node may be asked for a review guide."));
     g.agent = chosen.label || chosen.agent;
@@ -1267,7 +1262,7 @@ export function createForgeActions(runtime: PanelRuntime) {
     // folder of the project, which may be another repository.
     let res;
     try {
-      res = await mako.agents.ask({
+      res = await ctx.agents.ask({
         agent: chosen.agent,
         profile: chosen.profile || "",
         project: g.project,

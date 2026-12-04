@@ -2732,3 +2732,30 @@ func TestMakoGitAutoFixSiblingCountsAndFixNowKeepsSiblingOn(t *testing.T) {
 		t.Fatalf("root's background schedule dropped after the sibling's Fix now: %v", err)
 	}
 }
+
+func TestMakoGitAutoFixRollsBackMissingJobAfterRestart(t *testing.T) {
+	repo, git, forge := autoFixFixture(t, 201, "feat/restart")
+	failCI(forge, "broken-head")
+	dataDir := t.TempDir()
+	agents := &bgAutoFixAgents{}
+	start := func() *testRig { return startBackgroundRig(t, dataDir, false, git, forge, agents, "") }
+	scope := protocol.FolderScope(protocol.LocalScopeNode, repo)
+
+	first := start()
+	enableAutoFixAndClose(t, first, scope)
+	first.waitPlugin("mako-git", func(p *protocol.PluginInfo) bool { return p.GetAgentAsk() != nil })
+	first.cancel()
+	<-first.done
+
+	second := start()
+	panel := second.watch(scope, "en", plugin.View{})
+	tree := panel.until("missing start rolled back before the approval timeout", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		status := findByKeySuffix(n, "af-status")
+		return strings.Contains(status.GetText(), "needs attention") && findByKeySuffix(n, "af-reset") != nil
+	})
+	if ask := second.waitPlugin("mako-git", func(*protocol.PluginInfo) bool { return true }).GetAgentAsk(); ask != nil {
+		t.Fatalf("restarted Auto-fix reissued the pending request: %v", ask)
+	}
+	second.sendEvent(scope, findByKeySuffix(tree, "af-reset").GetId(), protocol.UiTap, "", nil)
+	second.waitPlugin("mako-git", func(p *protocol.PluginInfo) bool { return p.GetAgentAsk() != nil })
+}

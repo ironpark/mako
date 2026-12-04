@@ -1,6 +1,6 @@
 # Wasm Inspector
 
-Rust의 `wasm32-wasip2` 타깃으로 빌드한 Mako API 2 플러그인입니다. `wit-bindgen`이 저장소의 [mako.wit](../../../internal/plugin/hostapiv2/mako.wit)에서 바인딩을 생성합니다. 컴포넌트는 `mako:plugin/guest@2.0.0`을 내보내며, 런타임에서 사용하는 호스트 인터페이스는 `storage`, `log`, `window`입니다.
+Rust의 `wasm32-wasip2` 타깃으로 빌드한 Mako API 2 플러그인입니다. `wit-bindgen`이 저장소의 [mako.wit](../../../internal/plugin/hostapi/mako.wit)에서 바인딩을 생성합니다. 컴포넌트는 `mako:plugin/guest@2.0.0`을 내보내며, 런타임에서 사용하는 호스트 인터페이스는 `storage`, `log`, `window`입니다.
 
 ## 사용 방법
 
@@ -19,7 +19,7 @@ make
 cargo fmt --check
 wasm-tools validate plugin.wasm
 wasm-tools component wit plugin.wasm
-wasm-tools component targets --world plugin ../../../internal/plugin/hostapiv2/mako.wit plugin.wasm
+wasm-tools component targets --world plugin ../../../internal/plugin/hostapi/mako.wit plugin.wasm
 ```
 
 `make`는 `Cargo.lock`으로 릴리스 빌드를 만들고 결과물을 `plugin.wasm`으로 복사합니다. 게스트는 `no_std`와 `alloc`을 사용하므로 `mako:plugin@2.0.0` 월드에 선언된 인터페이스만으로 실행됩니다.

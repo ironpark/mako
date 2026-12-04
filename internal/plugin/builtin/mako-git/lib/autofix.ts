@@ -17,6 +17,7 @@ import type {
   HostErrorCode,
   ScopedStorageApi,
 } from "@mako/plugin";
+import { jobStatus } from "./jobs.js";
 import { sanitizeText, truncateRunes } from "./state.js";
 import type {
   AgentProfile,
@@ -985,7 +986,7 @@ export function selectFallbackAgent(
   return pool[0];
 }
 
-export async function listAvailableAgents(mako: Mako): Promise<AgentProfile[]> {
+export async function listAvailableAgents(mako: Pick<ScopeContext, "agents">): Promise<AgentProfile[]> {
   try {
     return await mako.agents.list();
   } catch {
@@ -2098,7 +2099,8 @@ export function createAutoFix(mako: Mako) {
     const sessions = await listLocalSessions(mako);
 
     if (rec.pendingRequestId) {
-      if (now - rec.lastDispatchAt < (rec.asked ? ASK_TIMEOUT_MS : START_TIMEOUT_MS)) {
+      if (now - rec.lastDispatchAt < (rec.asked ? ASK_TIMEOUT_MS : START_TIMEOUT_MS)
+          && await jobStatus(mako, rec.pendingRequestId) !== "not-found") {
         setPhase(rec, rec.asked ? "asking" : "starting");
         return { dispatched: false, reason: "starting" };
       }

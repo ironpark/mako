@@ -463,7 +463,7 @@ A node's daemon runs the plugins in `plugins/` beside `config.json`, each
 in a QuickJS runtime of its own (qngg, on wasmtime), started when one of
 its blocks shows or a command of its runs, stopped once idle, or for
 going over a limit. A plugin reaches mako only through the Host API, whose
-schema in `proto/mako/plugin/v1` generates the dispatcher that checks the
+schema in `proto/mako/plugin/v2` generates the dispatcher that checks the
 permission of every call, the JavaScript bindings and their types, and the
 WIT a wasm runtime will take; a test fails when the generated files and
 the schema differ. The user allows what a plugin asks for in a bar the
@@ -577,7 +577,7 @@ The schema in `proto/mako/v2` is the only definition of the messages; the
 generated Go in `internal/protocol` is committed.
 
 1. Edit the `.proto` files. Add fields and message types only; never reuse
-   or renumber a field. The plugin Host API's schema, `proto/mako/plugin/v1`,
+   or renumber a field. The plugin Host API's schema, `proto/mako/plugin/v2`,
    goes through its own generator too, which refuses what WIT cannot say
    (`internal/plugin/apigen`).
 2. Run `make proto`, then `buf breaking --against '.git#branch=main'`.

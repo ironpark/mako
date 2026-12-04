@@ -16,6 +16,7 @@ import {
   autoFixAvailable,
   isPrOpen,
 } from "./autofix.js";
+import { PanelJobs } from "./jobs.js";
 import { loadForge } from "./forge.js";
 import {
   applyPRPick,
@@ -32,6 +33,7 @@ export function createPanelRuntime(mako: Mako) {
   return {
     mako,
     autoFix: createAutoFix(mako),
+    jobs: new PanelJobs(),
     commitDrafts: new Map<string, string>(),
     pendingOpens: new Map<string, { arg: string; at: number }>(),
   };
@@ -116,6 +118,7 @@ export async function loadPanel(s: PanelState, ctx: ScopeContext, runtime: Panel
     setFolderCommitDraft(runtime, ctx.scopeKey, s.message);
   }
   const rs = asRuntimeState(s);
+  await runtime.jobs.reconcile(s, runtime.mako);
   const light = Boolean(rs.lightLoad) && Boolean(s.status) && !s.status?.notRepo;
   rs.lightLoad = false;
   if (light) {
