@@ -1544,104 +1544,6 @@ func (x *PatchLayoutResponse) GetJobId() string {
 	return ""
 }
 
-// RunProcessRequest is a program and its arguments.
-type RunProcessRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Argv          []string               `protobuf:"bytes,1,rep,name=argv,proto3" json:"argv,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *RunProcessRequest) Reset() {
-	*x = RunProcessRequest{}
-	mi := &file_mako_plugin_v2_later_proto_msgTypes[26]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *RunProcessRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*RunProcessRequest) ProtoMessage() {}
-
-func (x *RunProcessRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_later_proto_msgTypes[26]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use RunProcessRequest.ProtoReflect.Descriptor instead.
-func (*RunProcessRequest) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_later_proto_rawDescGZIP(), []int{26}
-}
-
-func (x *RunProcessRequest) GetArgv() []string {
-	if x != nil {
-		return x.Argv
-	}
-	return nil
-}
-
-// RunProcessResponse is what it printed and how it ended.
-type RunProcessResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Output        string                 `protobuf:"bytes,1,opt,name=output,proto3" json:"output,omitempty"`
-	ExitCode      int32                  `protobuf:"varint,2,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *RunProcessResponse) Reset() {
-	*x = RunProcessResponse{}
-	mi := &file_mako_plugin_v2_later_proto_msgTypes[27]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *RunProcessResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*RunProcessResponse) ProtoMessage() {}
-
-func (x *RunProcessResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_later_proto_msgTypes[27]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use RunProcessResponse.ProtoReflect.Descriptor instead.
-func (*RunProcessResponse) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_later_proto_rawDescGZIP(), []int{27}
-}
-
-func (x *RunProcessResponse) GetOutput() string {
-	if x != nil {
-		return x.Output
-	}
-	return ""
-}
-
-func (x *RunProcessResponse) GetExitCode() int32 {
-	if x != nil {
-		return x.ExitCode
-	}
-	return 0
-}
-
 // StatusRequest asks whether a decision model is configured.
 type StatusRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1651,7 +1553,7 @@ type StatusRequest struct {
 
 func (x *StatusRequest) Reset() {
 	*x = StatusRequest{}
-	mi := &file_mako_plugin_v2_later_proto_msgTypes[28]
+	mi := &file_mako_plugin_v2_later_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1663,7 +1565,7 @@ func (x *StatusRequest) String() string {
 func (*StatusRequest) ProtoMessage() {}
 
 func (x *StatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_later_proto_msgTypes[28]
+	mi := &file_mako_plugin_v2_later_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1676,7 +1578,7 @@ func (x *StatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatusRequest.ProtoReflect.Descriptor instead.
 func (*StatusRequest) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_later_proto_rawDescGZIP(), []int{28}
+	return file_mako_plugin_v2_later_proto_rawDescGZIP(), []int{26}
 }
 
 // StatusResponse tells whether a decision model is available.
@@ -1693,7 +1595,7 @@ type StatusResponse struct {
 
 func (x *StatusResponse) Reset() {
 	*x = StatusResponse{}
-	mi := &file_mako_plugin_v2_later_proto_msgTypes[29]
+	mi := &file_mako_plugin_v2_later_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1705,7 +1607,7 @@ func (x *StatusResponse) String() string {
 func (*StatusResponse) ProtoMessage() {}
 
 func (x *StatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_later_proto_msgTypes[29]
+	mi := &file_mako_plugin_v2_later_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1718,7 +1620,7 @@ func (x *StatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatusResponse.ProtoReflect.Descriptor instead.
 func (*StatusResponse) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_later_proto_rawDescGZIP(), []int{29}
+	return file_mako_plugin_v2_later_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *StatusResponse) GetAvailable() bool {
@@ -1758,7 +1660,7 @@ type EvaluateRequest struct {
 
 func (x *EvaluateRequest) Reset() {
 	*x = EvaluateRequest{}
-	mi := &file_mako_plugin_v2_later_proto_msgTypes[30]
+	mi := &file_mako_plugin_v2_later_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1770,7 +1672,7 @@ func (x *EvaluateRequest) String() string {
 func (*EvaluateRequest) ProtoMessage() {}
 
 func (x *EvaluateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_later_proto_msgTypes[30]
+	mi := &file_mako_plugin_v2_later_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1783,7 +1685,7 @@ func (x *EvaluateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvaluateRequest.ProtoReflect.Descriptor instead.
 func (*EvaluateRequest) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_later_proto_rawDescGZIP(), []int{30}
+	return file_mako_plugin_v2_later_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *EvaluateRequest) GetRequestJson() string {
@@ -1817,7 +1719,7 @@ type EvaluateResponse struct {
 
 func (x *EvaluateResponse) Reset() {
 	*x = EvaluateResponse{}
-	mi := &file_mako_plugin_v2_later_proto_msgTypes[31]
+	mi := &file_mako_plugin_v2_later_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1829,7 +1731,7 @@ func (x *EvaluateResponse) String() string {
 func (*EvaluateResponse) ProtoMessage() {}
 
 func (x *EvaluateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_later_proto_msgTypes[31]
+	mi := &file_mako_plugin_v2_later_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1842,7 +1744,7 @@ func (x *EvaluateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvaluateResponse.ProtoReflect.Descriptor instead.
 func (*EvaluateResponse) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_later_proto_rawDescGZIP(), []int{31}
+	return file_mako_plugin_v2_later_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *EvaluateResponse) GetResponseJson() string {
@@ -1887,7 +1789,7 @@ type SubmitRequest struct {
 
 func (x *SubmitRequest) Reset() {
 	*x = SubmitRequest{}
-	mi := &file_mako_plugin_v2_later_proto_msgTypes[32]
+	mi := &file_mako_plugin_v2_later_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1899,7 +1801,7 @@ func (x *SubmitRequest) String() string {
 func (*SubmitRequest) ProtoMessage() {}
 
 func (x *SubmitRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_later_proto_msgTypes[32]
+	mi := &file_mako_plugin_v2_later_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1912,7 +1814,7 @@ func (x *SubmitRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubmitRequest.ProtoReflect.Descriptor instead.
 func (*SubmitRequest) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_later_proto_rawDescGZIP(), []int{32}
+	return file_mako_plugin_v2_later_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *SubmitRequest) GetRequestJson() string {
@@ -1945,7 +1847,7 @@ type SubmitResponse struct {
 
 func (x *SubmitResponse) Reset() {
 	*x = SubmitResponse{}
-	mi := &file_mako_plugin_v2_later_proto_msgTypes[33]
+	mi := &file_mako_plugin_v2_later_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1957,7 +1859,7 @@ func (x *SubmitResponse) String() string {
 func (*SubmitResponse) ProtoMessage() {}
 
 func (x *SubmitResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_later_proto_msgTypes[33]
+	mi := &file_mako_plugin_v2_later_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1970,7 +1872,7 @@ func (x *SubmitResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubmitResponse.ProtoReflect.Descriptor instead.
 func (*SubmitResponse) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_later_proto_rawDescGZIP(), []int{33}
+	return file_mako_plugin_v2_later_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *SubmitResponse) GetJobId() string {
@@ -1989,7 +1891,7 @@ type ListAgentsRequest struct {
 
 func (x *ListAgentsRequest) Reset() {
 	*x = ListAgentsRequest{}
-	mi := &file_mako_plugin_v2_later_proto_msgTypes[34]
+	mi := &file_mako_plugin_v2_later_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2001,7 +1903,7 @@ func (x *ListAgentsRequest) String() string {
 func (*ListAgentsRequest) ProtoMessage() {}
 
 func (x *ListAgentsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_later_proto_msgTypes[34]
+	mi := &file_mako_plugin_v2_later_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2014,7 +1916,7 @@ func (x *ListAgentsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAgentsRequest.ProtoReflect.Descriptor instead.
 func (*ListAgentsRequest) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_later_proto_rawDescGZIP(), []int{34}
+	return file_mako_plugin_v2_later_proto_rawDescGZIP(), []int{32}
 }
 
 // ListAgentsResponse lists the node's agents and profiles.
@@ -2027,7 +1929,7 @@ type ListAgentsResponse struct {
 
 func (x *ListAgentsResponse) Reset() {
 	*x = ListAgentsResponse{}
-	mi := &file_mako_plugin_v2_later_proto_msgTypes[35]
+	mi := &file_mako_plugin_v2_later_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2039,7 +1941,7 @@ func (x *ListAgentsResponse) String() string {
 func (*ListAgentsResponse) ProtoMessage() {}
 
 func (x *ListAgentsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_later_proto_msgTypes[35]
+	mi := &file_mako_plugin_v2_later_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2052,7 +1954,7 @@ func (x *ListAgentsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAgentsResponse.ProtoReflect.Descriptor instead.
 func (*ListAgentsResponse) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_later_proto_rawDescGZIP(), []int{35}
+	return file_mako_plugin_v2_later_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *ListAgentsResponse) GetAgents() []*AgentProfile {
@@ -2086,7 +1988,7 @@ type AgentProfile struct {
 
 func (x *AgentProfile) Reset() {
 	*x = AgentProfile{}
-	mi := &file_mako_plugin_v2_later_proto_msgTypes[36]
+	mi := &file_mako_plugin_v2_later_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2098,7 +2000,7 @@ func (x *AgentProfile) String() string {
 func (*AgentProfile) ProtoMessage() {}
 
 func (x *AgentProfile) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_later_proto_msgTypes[36]
+	mi := &file_mako_plugin_v2_later_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2111,7 +2013,7 @@ func (x *AgentProfile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentProfile.ProtoReflect.Descriptor instead.
 func (*AgentProfile) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_later_proto_rawDescGZIP(), []int{36}
+	return file_mako_plugin_v2_later_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *AgentProfile) GetAgent() string {
@@ -2210,7 +2112,7 @@ type AskAgentRequest struct {
 
 func (x *AskAgentRequest) Reset() {
 	*x = AskAgentRequest{}
-	mi := &file_mako_plugin_v2_later_proto_msgTypes[37]
+	mi := &file_mako_plugin_v2_later_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2222,7 +2124,7 @@ func (x *AskAgentRequest) String() string {
 func (*AskAgentRequest) ProtoMessage() {}
 
 func (x *AskAgentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_later_proto_msgTypes[37]
+	mi := &file_mako_plugin_v2_later_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2235,7 +2137,7 @@ func (x *AskAgentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AskAgentRequest.ProtoReflect.Descriptor instead.
 func (*AskAgentRequest) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_later_proto_rawDescGZIP(), []int{37}
+	return file_mako_plugin_v2_later_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *AskAgentRequest) GetAgent() string {
@@ -2325,7 +2227,7 @@ type AskAgentResponse struct {
 
 func (x *AskAgentResponse) Reset() {
 	*x = AskAgentResponse{}
-	mi := &file_mako_plugin_v2_later_proto_msgTypes[38]
+	mi := &file_mako_plugin_v2_later_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2337,7 +2239,7 @@ func (x *AskAgentResponse) String() string {
 func (*AskAgentResponse) ProtoMessage() {}
 
 func (x *AskAgentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_later_proto_msgTypes[38]
+	mi := &file_mako_plugin_v2_later_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2350,7 +2252,7 @@ func (x *AskAgentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AskAgentResponse.ProtoReflect.Descriptor instead.
 func (*AskAgentResponse) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_later_proto_rawDescGZIP(), []int{38}
+	return file_mako_plugin_v2_later_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *AskAgentResponse) GetJobId() string {
@@ -2454,12 +2356,7 @@ const file_mako_plugin_v2_later_proto_rawDesc = "" +
 	"\x06if_rev\x18\x03 \x01(\tR\x05ifRev\x12\x10\n" +
 	"\x03tag\x18\x04 \x01(\tR\x03tag\",\n" +
 	"\x13PatchLayoutResponse\x12\x15\n" +
-	"\x06job_id\x18\x01 \x01(\tR\x05jobId\"'\n" +
-	"\x11RunProcessRequest\x12\x12\n" +
-	"\x04argv\x18\x01 \x03(\tR\x04argv\"I\n" +
-	"\x12RunProcessResponse\x12\x16\n" +
-	"\x06output\x18\x01 \x01(\tR\x06output\x12\x1b\n" +
-	"\texit_code\x18\x02 \x01(\x05R\bexitCode\"\x0f\n" +
+	"\x06job_id\x18\x01 \x01(\tR\x05jobId\"\x0f\n" +
 	"\rStatusRequest\"`\n" +
 	"\x0eStatusResponse\x12\x1c\n" +
 	"\tavailable\x18\x01 \x01(\bR\tavailable\x12\x1a\n" +
@@ -2538,10 +2435,7 @@ const file_mako_plugin_v2_later_proto_rawDesc = "" +
 	"\fDeleteSecret\x12#.mako.plugin.v2.DeleteSecretRequest\x1a$.mako.plugin.v2.DeleteSecretResponse\"\x0f\x8a\xb2\x19\asecrets\x98\xb2\x19\x00\x12g\n" +
 	"\vListSecrets\x12\".mako.plugin.v2.ListSecretsRequest\x1a#.mako.plugin.v2.ListSecretsResponse\"\x0f\x8a\xb2\x19\asecrets\x98\xb2\x19\x002}\n" +
 	"\rLayoutService\x12l\n" +
-	"\vPatchLayout\x12\".mako.plugin.v2.PatchLayoutRequest\x1a#.mako.plugin.v2.PatchLayoutResponse\"\x14\x8a\xb2\x19\flayout:write\x98\xb2\x19\x002t\n" +
-	"\vExecService\x12e\n" +
-	"\n" +
-	"RunProcess\x12!.mako.plugin.v2.RunProcessRequest\x1a\".mako.plugin.v2.RunProcessResponse\"\x10\x8a\xb2\x19\x04exec\x90\xb2\x19\x01\x98\xb2\x19\x002\xa8\x02\n" +
+	"\vPatchLayout\x12\".mako.plugin.v2.PatchLayoutRequest\x1a#.mako.plugin.v2.PatchLayoutResponse\"\x14\x8a\xb2\x19\flayout:write\x98\xb2\x19\x002\xa8\x02\n" +
 	"\x0fDecisionService\x12Y\n" +
 	"\x06Status\x12\x1d.mako.plugin.v2.StatusRequest\x1a\x1e.mako.plugin.v2.StatusResponse\"\x10\x8a\xb2\x19\bdecision\x98\xb2\x19\x00\x12_\n" +
 	"\bEvaluate\x12\x1f.mako.plugin.v2.EvaluateRequest\x1a .mako.plugin.v2.EvaluateResponse\"\x10\x8a\xb2\x19\bdecision\x98\xb2\x19\x00\x12Y\n" +
@@ -2566,7 +2460,7 @@ func file_mako_plugin_v2_later_proto_rawDescGZIP() []byte {
 }
 
 var file_mako_plugin_v2_later_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_mako_plugin_v2_later_proto_msgTypes = make([]protoimpl.MessageInfo, 39)
+var file_mako_plugin_v2_later_proto_msgTypes = make([]protoimpl.MessageInfo, 37)
 var file_mako_plugin_v2_later_proto_goTypes = []any{
 	(AnswerFormat)(0),            // 0: mako.plugin.v2.AnswerFormat
 	(*SendMessageRequest)(nil),   // 1: mako.plugin.v2.SendMessageRequest
@@ -2595,24 +2489,22 @@ var file_mako_plugin_v2_later_proto_goTypes = []any{
 	(*ListSecretsResponse)(nil),  // 24: mako.plugin.v2.ListSecretsResponse
 	(*PatchLayoutRequest)(nil),   // 25: mako.plugin.v2.PatchLayoutRequest
 	(*PatchLayoutResponse)(nil),  // 26: mako.plugin.v2.PatchLayoutResponse
-	(*RunProcessRequest)(nil),    // 27: mako.plugin.v2.RunProcessRequest
-	(*RunProcessResponse)(nil),   // 28: mako.plugin.v2.RunProcessResponse
-	(*StatusRequest)(nil),        // 29: mako.plugin.v2.StatusRequest
-	(*StatusResponse)(nil),       // 30: mako.plugin.v2.StatusResponse
-	(*EvaluateRequest)(nil),      // 31: mako.plugin.v2.EvaluateRequest
-	(*EvaluateResponse)(nil),     // 32: mako.plugin.v2.EvaluateResponse
-	(*SubmitRequest)(nil),        // 33: mako.plugin.v2.SubmitRequest
-	(*SubmitResponse)(nil),       // 34: mako.plugin.v2.SubmitResponse
-	(*ListAgentsRequest)(nil),    // 35: mako.plugin.v2.ListAgentsRequest
-	(*ListAgentsResponse)(nil),   // 36: mako.plugin.v2.ListAgentsResponse
-	(*AgentProfile)(nil),         // 37: mako.plugin.v2.AgentProfile
-	(*AskAgentRequest)(nil),      // 38: mako.plugin.v2.AskAgentRequest
-	(*AskAgentResponse)(nil),     // 39: mako.plugin.v2.AskAgentResponse
+	(*StatusRequest)(nil),        // 27: mako.plugin.v2.StatusRequest
+	(*StatusResponse)(nil),       // 28: mako.plugin.v2.StatusResponse
+	(*EvaluateRequest)(nil),      // 29: mako.plugin.v2.EvaluateRequest
+	(*EvaluateResponse)(nil),     // 30: mako.plugin.v2.EvaluateResponse
+	(*SubmitRequest)(nil),        // 31: mako.plugin.v2.SubmitRequest
+	(*SubmitResponse)(nil),       // 32: mako.plugin.v2.SubmitResponse
+	(*ListAgentsRequest)(nil),    // 33: mako.plugin.v2.ListAgentsRequest
+	(*ListAgentsResponse)(nil),   // 34: mako.plugin.v2.ListAgentsResponse
+	(*AgentProfile)(nil),         // 35: mako.plugin.v2.AgentProfile
+	(*AskAgentRequest)(nil),      // 36: mako.plugin.v2.AskAgentRequest
+	(*AskAgentResponse)(nil),     // 37: mako.plugin.v2.AskAgentResponse
 }
 var file_mako_plugin_v2_later_proto_depIdxs = []int32{
 	11, // 0: mako.plugin.v2.ListProjectsResponse.projects:type_name -> mako.plugin.v2.Project
 	14, // 1: mako.plugin.v2.ListDirResponse.entries:type_name -> mako.plugin.v2.DirEntry
-	37, // 2: mako.plugin.v2.ListAgentsResponse.agents:type_name -> mako.plugin.v2.AgentProfile
+	35, // 2: mako.plugin.v2.ListAgentsResponse.agents:type_name -> mako.plugin.v2.AgentProfile
 	0,  // 3: mako.plugin.v2.AskAgentRequest.format:type_name -> mako.plugin.v2.AnswerFormat
 	1,  // 4: mako.plugin.v2.MessagesService.SendMessage:input_type -> mako.plugin.v2.SendMessageRequest
 	3,  // 5: mako.plugin.v2.MessagesService.StartAgent:input_type -> mako.plugin.v2.StartAgentRequest
@@ -2626,32 +2518,30 @@ var file_mako_plugin_v2_later_proto_depIdxs = []int32{
 	21, // 13: mako.plugin.v2.SecretsService.DeleteSecret:input_type -> mako.plugin.v2.DeleteSecretRequest
 	23, // 14: mako.plugin.v2.SecretsService.ListSecrets:input_type -> mako.plugin.v2.ListSecretsRequest
 	25, // 15: mako.plugin.v2.LayoutService.PatchLayout:input_type -> mako.plugin.v2.PatchLayoutRequest
-	27, // 16: mako.plugin.v2.ExecService.RunProcess:input_type -> mako.plugin.v2.RunProcessRequest
-	29, // 17: mako.plugin.v2.DecisionService.Status:input_type -> mako.plugin.v2.StatusRequest
-	31, // 18: mako.plugin.v2.DecisionService.Evaluate:input_type -> mako.plugin.v2.EvaluateRequest
-	33, // 19: mako.plugin.v2.DecisionService.Submit:input_type -> mako.plugin.v2.SubmitRequest
-	35, // 20: mako.plugin.v2.AgentsService.ListAgents:input_type -> mako.plugin.v2.ListAgentsRequest
-	38, // 21: mako.plugin.v2.AgentsService.AskAgent:input_type -> mako.plugin.v2.AskAgentRequest
-	2,  // 22: mako.plugin.v2.MessagesService.SendMessage:output_type -> mako.plugin.v2.SendMessageResponse
-	4,  // 23: mako.plugin.v2.MessagesService.StartAgent:output_type -> mako.plugin.v2.StartAgentResponse
-	6,  // 24: mako.plugin.v2.MessagesService.StopAgent:output_type -> mako.plugin.v2.StopAgentResponse
-	8,  // 25: mako.plugin.v2.FilesService.ReadFile:output_type -> mako.plugin.v2.ReadFileResponse
-	10, // 26: mako.plugin.v2.FilesService.ListProjects:output_type -> mako.plugin.v2.ListProjectsResponse
-	13, // 27: mako.plugin.v2.FilesService.ListDir:output_type -> mako.plugin.v2.ListDirResponse
-	16, // 28: mako.plugin.v2.FilesService.WriteFile:output_type -> mako.plugin.v2.WriteFileResponse
-	18, // 29: mako.plugin.v2.SecretsService.GetSecret:output_type -> mako.plugin.v2.GetSecretResponse
-	20, // 30: mako.plugin.v2.SecretsService.SetSecret:output_type -> mako.plugin.v2.SetSecretResponse
-	22, // 31: mako.plugin.v2.SecretsService.DeleteSecret:output_type -> mako.plugin.v2.DeleteSecretResponse
-	24, // 32: mako.plugin.v2.SecretsService.ListSecrets:output_type -> mako.plugin.v2.ListSecretsResponse
-	26, // 33: mako.plugin.v2.LayoutService.PatchLayout:output_type -> mako.plugin.v2.PatchLayoutResponse
-	28, // 34: mako.plugin.v2.ExecService.RunProcess:output_type -> mako.plugin.v2.RunProcessResponse
-	30, // 35: mako.plugin.v2.DecisionService.Status:output_type -> mako.plugin.v2.StatusResponse
-	32, // 36: mako.plugin.v2.DecisionService.Evaluate:output_type -> mako.plugin.v2.EvaluateResponse
-	34, // 37: mako.plugin.v2.DecisionService.Submit:output_type -> mako.plugin.v2.SubmitResponse
-	36, // 38: mako.plugin.v2.AgentsService.ListAgents:output_type -> mako.plugin.v2.ListAgentsResponse
-	39, // 39: mako.plugin.v2.AgentsService.AskAgent:output_type -> mako.plugin.v2.AskAgentResponse
-	22, // [22:40] is the sub-list for method output_type
-	4,  // [4:22] is the sub-list for method input_type
+	27, // 16: mako.plugin.v2.DecisionService.Status:input_type -> mako.plugin.v2.StatusRequest
+	29, // 17: mako.plugin.v2.DecisionService.Evaluate:input_type -> mako.plugin.v2.EvaluateRequest
+	31, // 18: mako.plugin.v2.DecisionService.Submit:input_type -> mako.plugin.v2.SubmitRequest
+	33, // 19: mako.plugin.v2.AgentsService.ListAgents:input_type -> mako.plugin.v2.ListAgentsRequest
+	36, // 20: mako.plugin.v2.AgentsService.AskAgent:input_type -> mako.plugin.v2.AskAgentRequest
+	2,  // 21: mako.plugin.v2.MessagesService.SendMessage:output_type -> mako.plugin.v2.SendMessageResponse
+	4,  // 22: mako.plugin.v2.MessagesService.StartAgent:output_type -> mako.plugin.v2.StartAgentResponse
+	6,  // 23: mako.plugin.v2.MessagesService.StopAgent:output_type -> mako.plugin.v2.StopAgentResponse
+	8,  // 24: mako.plugin.v2.FilesService.ReadFile:output_type -> mako.plugin.v2.ReadFileResponse
+	10, // 25: mako.plugin.v2.FilesService.ListProjects:output_type -> mako.plugin.v2.ListProjectsResponse
+	13, // 26: mako.plugin.v2.FilesService.ListDir:output_type -> mako.plugin.v2.ListDirResponse
+	16, // 27: mako.plugin.v2.FilesService.WriteFile:output_type -> mako.plugin.v2.WriteFileResponse
+	18, // 28: mako.plugin.v2.SecretsService.GetSecret:output_type -> mako.plugin.v2.GetSecretResponse
+	20, // 29: mako.plugin.v2.SecretsService.SetSecret:output_type -> mako.plugin.v2.SetSecretResponse
+	22, // 30: mako.plugin.v2.SecretsService.DeleteSecret:output_type -> mako.plugin.v2.DeleteSecretResponse
+	24, // 31: mako.plugin.v2.SecretsService.ListSecrets:output_type -> mako.plugin.v2.ListSecretsResponse
+	26, // 32: mako.plugin.v2.LayoutService.PatchLayout:output_type -> mako.plugin.v2.PatchLayoutResponse
+	28, // 33: mako.plugin.v2.DecisionService.Status:output_type -> mako.plugin.v2.StatusResponse
+	30, // 34: mako.plugin.v2.DecisionService.Evaluate:output_type -> mako.plugin.v2.EvaluateResponse
+	32, // 35: mako.plugin.v2.DecisionService.Submit:output_type -> mako.plugin.v2.SubmitResponse
+	34, // 36: mako.plugin.v2.AgentsService.ListAgents:output_type -> mako.plugin.v2.ListAgentsResponse
+	37, // 37: mako.plugin.v2.AgentsService.AskAgent:output_type -> mako.plugin.v2.AskAgentResponse
+	21, // [21:38] is the sub-list for method output_type
+	4,  // [4:21] is the sub-list for method input_type
 	4,  // [4:4] is the sub-list for extension type_name
 	4,  // [4:4] is the sub-list for extension extendee
 	0,  // [0:4] is the sub-list for field type_name
@@ -2663,16 +2553,16 @@ func file_mako_plugin_v2_later_proto_init() {
 		return
 	}
 	file_mako_plugin_v2_options_proto_init()
-	file_mako_plugin_v2_later_proto_msgTypes[37].OneofWrappers = []any{}
+	file_mako_plugin_v2_later_proto_msgTypes[35].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_plugin_v2_later_proto_rawDesc), len(file_mako_plugin_v2_later_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   39,
+			NumMessages:   37,
 			NumExtensions: 0,
-			NumServices:   7,
+			NumServices:   6,
 		},
 		GoTypes:           file_mako_plugin_v2_later_proto_goTypes,
 		DependencyIndexes: file_mako_plugin_v2_later_proto_depIdxs,

@@ -17,19 +17,6 @@ interface types {
     internal,
   }
 
-  /// These public policy names and their zero defaults are part of the v2 ABI.
-  enum gesture-policy {
-    none,
-    any,
-    local,
-  }
-
-  enum delivery-class {
-    guaranteed,
-    ordered,
-    merged,
-  }
-
   enum log-level {
     debug,
     info,
@@ -57,6 +44,8 @@ interface types {
     working,
     waiting,
     done,
+    compacting,
+    error,
   }
 
   enum transcript-role {
@@ -401,8 +390,8 @@ interface types {
     agent: string,
     /// project is its working folder.
     project: string,
-    state: session-state,
-    status: session-status,
+    state: option<session-state>,
+    status: option<session-status>,
     node-id: string,
     /// parent_session_id and parent_node_id link a subagent or spawned session
     /// back to its parent.
@@ -732,6 +721,11 @@ interface types {
     %result: option<job-result>,
   }
 
+  record list-jobs-request {
+    kind: option<job-kind>,
+    status: option<job-status>,
+  }
+
   record list-jobs-response {
     jobs: list<job>,
   }
@@ -762,7 +756,7 @@ interface types {
   }
 
   record session-status-change {
-    status: session-status,
+    status: option<session-status>,
     previous-status: option<session-status>,
   }
 
@@ -861,6 +855,19 @@ interface types {
     block-id: string,
     scope: string,
     instance-id: string,
+  }
+
+  /// Workspace context shared by scoped guest callbacks. Scope is the canonical scope key.
+  record scope-context {
+    scope: string,
+    locale: string,
+    standalone: bool,
+    tab-instance: option<string>,
+    tab-params-json: option<string>,
+    roots: list<string>,
+    folders: list<string>,
+    project-name: string,
+    space-name: string,
   }
 
   /// Effects produced during one guest invocation, applied after it returns.
@@ -1028,6 +1035,7 @@ interface types {
     stash: s32,
     rebase: bool,
     force: bool,
+    /// Git reference name for the tag operation.
     git-tag: string,
     /// worktree acts on the session worktree at target (merge, pull_request,
     /// remove_worktree); the daemon looks it up itself rather than trusting a
@@ -1035,6 +1043,7 @@ interface types {
     worktree: bool,
     /// branches are a restack's, bottom first, at most 16.
     branches: list<string>,
+    /// Plugin correlation tag returned with the job.
     tag: string,
     stash-message: string,
     tag-annotation: string,
@@ -1109,7 +1118,7 @@ interface types {
   record forge-branch-pull-request {
     number: s32,
     title: string,
-    state: pull-request-state,
+    state: option<pull-request-state>,
     /// checks are the head's checks rolled up: "success", "failure",
     /// "pending", or "" with none.
     checks: string,
@@ -1604,17 +1613,6 @@ interface types {
     job-id: string,
   }
 
-  /// RunProcessRequest is a program and its arguments.
-  record run-process-request {
-    argv: list<string>,
-  }
-
-  /// RunProcessResponse is what it printed and how it ended.
-  record run-process-response {
-    output: string,
-    exit-code: s32,
-  }
-
   /// StatusResponse tells whether a decision model is available.
   record status-response {
     /// available says a provider has a key; provider and model are what an
@@ -1984,9 +1982,9 @@ interface datafs {
 }
 
 interface jobs {
-  use types.{list-jobs-response, get-job-request, get-job-response, cancel-job-request, cancel-job-response, host-error};
+  use types.{list-jobs-request, list-jobs-response, get-job-request, get-job-response, cancel-job-request, cancel-job-response, host-error};
 
-  list-jobs: func() -> result<list-jobs-response, host-error>;
+  list-jobs: func(req: list-jobs-request) -> result<list-jobs-response, host-error>;
 
   get-job: func(req: get-job-request) -> result<get-job-response, host-error>;
 
@@ -2157,16 +2155,6 @@ interface layout {
   patch-layout: func(req: patch-layout-request) -> result<patch-layout-response, host-error>;
 }
 
-/// ExecService runs programs. No plugin is granted exec in this version:
-/// a manifest that asks for it is refused.
-interface exec {
-  use types.{run-process-request, run-process-response, host-error};
-
-  /// RunProcess runs a program.
-  /// Needs the permission exec.
-  run-process: func(req: run-process-request) -> result<run-process-response, host-error>;
-}
-
 /// DecisionService asks this node's decision model typed questions (choice,
 /// score, noul) about a state, as mako.decide does in a prompt template, with
 /// the provider, model and API keys the user set in Settings ▸ API keys: a
@@ -2234,15 +2222,15 @@ interface window {
 }
 
 interface guest {
-  use types.{block-instance, effects-envelope, plugin-event};
+  use types.{block-instance, scope-context, effects-envelope, plugin-event};
 
   activate: func() -> result<effects-envelope, string>;
-  load: func(block: block-instance) -> result<effects-envelope, string>;
-  render: func(block: block-instance) -> result<effects-envelope, string>;
-  event: func(block: block-instance, name: string, args: list<string>) -> result<effects-envelope, string>;
-  plugin-events: func(events: list<plugin-event>) -> result<effects-envelope, string>;
-  command: func(name: string, arg: string) -> result<effects-envelope, string>;
-  call-tool: func(name: string, input: list<u8>) -> result<effects-envelope, string>;
+  load: func(ctx: scope-context, block: block-instance) -> result<effects-envelope, string>;
+  render: func(ctx: scope-context, block: block-instance) -> result<effects-envelope, string>;
+  event: func(ctx: scope-context, block: block-instance, name: string, args: list<string>, values: list<tuple<string, string>>) -> result<effects-envelope, string>;
+  plugin-events: func(ctx: scope-context, events: list<plugin-event>) -> result<effects-envelope, string>;
+  command: func(ctx: scope-context, name: string, arg: string) -> result<effects-envelope, string>;
+  call-tool: func(ctx: scope-context, name: string, input: list<u8>) -> result<effects-envelope, string>;
   save: func() -> result<list<u8>, string>;
   restore: func(state: list<u8>) -> result<_, string>;
   evict: func(block: block-instance) -> result<_, string>;
@@ -2267,7 +2255,6 @@ world plugin {
   import files;
   import secrets;
   import layout;
-  import exec;
   import decision;
   import agents;
   import window;

@@ -7,9 +7,9 @@ export class MakoError extends Error {
   readonly reason: string;
   readonly retryAfterMs?: number;
 }
-export function hostApi(call: (method: string, request: unknown) => Promise<
+export function hostApi(call: (method: string, request: unknown, token: string) => Promise<
   {ok: true; value: unknown} | {ok: false; error: unknown}
->): HostApi;
+>, token: string): HostApi;
 export function decodePluginEvent(wire: unknown): PluginEvent;
 
 // The Host API, from proto/mako/plugin/v2. A method that needs a permission
@@ -44,8 +44,6 @@ export interface HostApi {
   /** SecretsService keeps the plugin's own secrets in the system's keychain */
   readonly secrets: SecretsApi;
   readonly layout: LayoutApi;
-  /** ExecService runs programs. No plugin is granted exec in this version: */
-  readonly exec: ExecApi;
   /** DecisionService asks this node's decision model typed questions (choice, */
   readonly decision: DecisionApi;
   readonly agents: AgentsApi;
@@ -490,19 +488,6 @@ export interface LayoutApi {
 }
 
 /**
- * ExecService runs programs. No plugin is granted exec in this version:
- * a manifest that asks for it is refused.
- */
-export interface ExecApi {
-  /**
-   * RunProcess runs a program.
-   *
-   * Needs exec. Not available in this version of mako: it fails.
-   */
-  runProcess(req?: RunProcessRequest): Promise<RunProcessResponse>;
-}
-
-/**
  * DecisionService asks this node's decision model typed questions (choice,
  * score, noul) about a state, as mako.decide does in a prompt template, with
  * the provider, model and API keys the user set in Settings ▸ API keys: a
@@ -571,18 +556,13 @@ export interface WindowApi {
 
 export type ErrorCode = "permission-denied" | "rate-limited" | "invalid-argument" | "not-found" | "unavailable" | "timeout" | "quota-exceeded" | "gesture-required" | "canceled" | "internal";
 
-/** These public policy names and their zero defaults are part of the v2 ABI. */
-export type GesturePolicy = "none" | "any" | "local";
-
-export type DeliveryClass = "guaranteed" | "ordered" | "merged";
-
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
 export type SettingType = "string" | "secret" | "boolean" | "number" | "select";
 
 export type SessionState = "starting" | "running" | "exited" | "stopped";
 
-export type SessionStatus = "idle" | "working" | "waiting" | "done";
+export type SessionStatus = "idle" | "working" | "waiting" | "done" | "compacting" | "error";
 
 export type TranscriptRole = "user" | "assistant" | "tool";
 
@@ -843,8 +823,8 @@ export interface Session {
   agent?: string;
   /** project is its working folder. */
   project?: string;
-  state: SessionState;
-  status: SessionStatus;
+  state?: SessionState;
+  status?: SessionStatus;
   nodeId?: string;
   /**
    * parent_session_id and parent_node_id link a subagent or spawned session
@@ -1195,6 +1175,8 @@ export type Job = {
 };
 
 export interface ListJobsRequest {
+  kind?: JobKind;
+  status?: JobStatus;
 }
 
 export interface ListJobsResponse {
@@ -1227,7 +1209,7 @@ export interface EventFilter {
 }
 
 export interface SessionStatusChange {
-  status: SessionStatus;
+  status?: SessionStatus;
   previousStatus?: SessionStatus;
 }
 
@@ -1328,6 +1310,19 @@ export interface BlockInstance {
   blockId?: string;
   scope?: string;
   instanceId?: string;
+}
+
+/** Workspace context shared by scoped guest callbacks. Scope is the canonical scope key. */
+export interface ScopeContext {
+  scope?: string;
+  locale?: string;
+  standalone?: boolean;
+  tabInstance?: string;
+  tabParamsJson?: string;
+  roots?: string[];
+  folders?: string[];
+  projectName?: string;
+  spaceName?: string;
 }
 
 /** Effects produced during one guest invocation, applied after it returns. */
@@ -1499,6 +1494,7 @@ export interface GitServiceRunRequest {
   stash?: number;
   rebase?: boolean;
   force?: boolean;
+  /** Git reference name for the tag operation. */
   gitTag?: string;
   /**
    * worktree acts on the session worktree at target (merge, pull_request,
@@ -1508,6 +1504,7 @@ export interface GitServiceRunRequest {
   worktree?: boolean;
   /** branches are a restack's, bottom first, at most 16. */
   branches?: string[];
+  /** Plugin correlation tag returned with the job. */
   tag?: string;
   stashMessage?: string;
   tagAnnotation?: string;
@@ -1596,7 +1593,7 @@ export interface ForgeServiceBranchStatusResponse {
 export interface ForgeBranchPullRequest {
   number?: number;
   title?: string;
-  state: PullRequestState;
+  state?: PullRequestState;
   /**
    * checks are the head's checks rolled up: "success", "failure",
    * "pending", or "" with none.
@@ -2155,17 +2152,6 @@ export interface PatchLayoutRequest {
 /** PatchLayoutResponse says the change was taken. */
 export interface PatchLayoutResponse {
   jobId?: string;
-}
-
-/** RunProcessRequest is a program and its arguments. */
-export interface RunProcessRequest {
-  argv?: string[];
-}
-
-/** RunProcessResponse is what it printed and how it ended. */
-export interface RunProcessResponse {
-  output?: string;
-  exitCode?: number;
 }
 
 /** StatusRequest asks whether a decision model is configured. */

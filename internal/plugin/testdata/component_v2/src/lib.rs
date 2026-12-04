@@ -6,7 +6,7 @@ wit_bindgen::generate!({
 });
 
 use exports::mako::plugin::guest::Guest;
-use mako::plugin::{exec, jobs, log, storage, types::*, window};
+use mako::plugin::{jobs, log, storage, types::*, window};
 
 struct Fixture;
 
@@ -29,7 +29,22 @@ fn failure<T>(result: Result<T, HostError>, code: ErrorCode) -> Result<HostError
 }
 
 impl Guest for Fixture {
-    fn plugin_events(events: Vec<PluginEvent>) -> Result<EffectsEnvelope, String> {
+    fn plugin_events(
+        ctx: ScopeContext,
+        events: Vec<PluginEvent>,
+    ) -> Result<EffectsEnvelope, String> {
+        if ctx.scope != "project:p"
+            || ctx.locale != "ko"
+            || !ctx.standalone
+            || ctx.tab_instance.as_deref() != Some("tab-1")
+            || ctx.tab_params_json.as_deref() != Some(r#"{"view":"diff"}"#)
+            || ctx.roots != ["/repo"]
+            || ctx.folders != ["/repo/src"]
+            || ctx.project_name != "Project"
+            || ctx.space_name != "Space"
+        {
+            return Err("unexpected scope context".into());
+        }
         let mut result = effects();
         for ev in events {
             let message = match ev.payload {
@@ -84,13 +99,8 @@ impl Guest for Fixture {
             }),
             ErrorCode::GestureRequired,
         )?;
-        let unavailable = failure(
-            exec::run_process(&RunProcessRequest { argv: vec![] }),
-            ErrorCode::Unavailable,
-        )?;
-
         result.refresh = Some(limited.retry_after_ms.ok_or("missing retry delay")?);
-        for e in [denied, limited, gesture, unavailable] {
+        for e in [denied, limited, gesture] {
             result.logs.push(WriteRequest {
                 level: LogLevel::Debug,
                 message: e.reason,
@@ -102,19 +112,25 @@ impl Guest for Fixture {
     fn activate() -> Result<EffectsEnvelope, String> {
         Ok(effects())
     }
-    fn load(_: BlockInstance) -> Result<EffectsEnvelope, String> {
+    fn load(_: ScopeContext, _: BlockInstance) -> Result<EffectsEnvelope, String> {
         Ok(effects())
     }
-    fn render(_: BlockInstance) -> Result<EffectsEnvelope, String> {
+    fn render(_: ScopeContext, _: BlockInstance) -> Result<EffectsEnvelope, String> {
         Ok(effects())
     }
-    fn event(_: BlockInstance, _: String, _: Vec<String>) -> Result<EffectsEnvelope, String> {
+    fn event(
+        _: ScopeContext,
+        _: BlockInstance,
+        _: String,
+        _: Vec<String>,
+        _: Vec<(String, String)>,
+    ) -> Result<EffectsEnvelope, String> {
         Ok(effects())
     }
-    fn command(_: String, _: String) -> Result<EffectsEnvelope, String> {
+    fn command(_: ScopeContext, _: String, _: String) -> Result<EffectsEnvelope, String> {
         Ok(effects())
     }
-    fn call_tool(_: String, _: Vec<u8>) -> Result<EffectsEnvelope, String> {
+    fn call_tool(_: ScopeContext, _: String, _: Vec<u8>) -> Result<EffectsEnvelope, String> {
         Ok(effects())
     }
     fn save() -> Result<Vec<u8>, String> {

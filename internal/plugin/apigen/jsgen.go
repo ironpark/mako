@@ -13,20 +13,20 @@ import (
 func genJS(a *api) []byte {
 	var b strings.Builder
 	b.WriteString("// " + a.header() + "\n\n")
-	b.WriteString("// hostApi builds the Host API's bindings over call(method, request), which\n")
-	b.WriteString("// returns a promise of the method's response.\n")
 	if a.Version == V2 {
 		writeCodec(&b, a)
-	}
-	b.WriteString("export function hostApi(call) {\n  return Object.freeze({\n")
-	if a.Version == V2 {
-		b.WriteString("    Error: MakoError,\n")
+		b.WriteString("// Bind once per invocation. Detached promises keep this invocation's token.\n")
+		b.WriteString("export function hostApi(call, token) {\n  return Object.freeze({\n    Error: MakoError,\n")
+	} else {
+		b.WriteString("// hostApi builds the Host API's bindings over call(method, request), which\n")
+		b.WriteString("// returns a promise of the method's response.\n")
+		b.WriteString("export function hostApi(call) {\n  return Object.freeze({\n")
 	}
 	for _, s := range a.services {
 		fmt.Fprintf(&b, "    %s: Object.freeze({\n", s.js)
 		for _, m := range s.methods {
 			if a.Version == V2 {
-				fmt.Fprintf(&b, "      %s: (req) => invoke(call, %q, %q, %q, req),\n", m.js, m.key(), m.in.name, m.out.name)
+				fmt.Fprintf(&b, "      %s: (req) => invoke(call, token, %q, %q, %q, req),\n", m.js, m.key(), m.in.name, m.out.name)
 			} else {
 				fmt.Fprintf(&b, "      %s: (req) => call(%q, req),\n", m.js, m.key())
 			}
@@ -823,9 +823,9 @@ export class MakoError extends Error {
   readonly reason: string;
   readonly retryAfterMs?: number;
 }
-export function hostApi(call: (method: string, request: unknown) => Promise<
+export function hostApi(call: (method: string, request: unknown, token: string) => Promise<
   {ok: true; value: unknown} | {ok: false; error: unknown}
->): HostApi;
+>, token: string): HostApi;
 export function decodePluginEvent(wire: unknown): PluginEvent;
 `
 
@@ -867,7 +867,7 @@ func writeCodec(b *strings.Builder, a *api) {
 				if f.topic != nil {
 					tag = f.topic.name
 				}
-				fmt.Fprintf(b, ", %q, %q, %t, %t", lowerCamel(snakeToCamel(g.name)), tag, f.topic != nil, g.optional)
+				fmt.Fprintf(b, ", %q, %q, %t, %t, %q", lowerCamel(snakeToCamel(g.name)), tag, f.topic != nil, g.optional, f.name)
 			}
 			b.WriteString("], ")
 		}
@@ -902,12 +902,14 @@ function convert(type, input, encode) {
   const out = {...input};
   const required = new Set();
   const selected = new Set();
-  for (const [field, [child, shape, group, tag, event, optional]] of Object.entries(records[type])) {
+  for (const [field, [child, shape, group, tag, event, optional, protoName]] of Object.entries(records[type])) {
     let value = input[field];
     if (group) {
       if (!optional || (encode && input[group] != null)) required.add(group);
-      delete out[encode ? group : field];
+      delete out[field];
       if (encode) {
+        delete out[protoName];
+        delete out[group];
         if (event) delete out.topic;
         if ((event ? input.topic : input[group]?.kind) !== tag) continue;
         value = event ? input.payload : input[group].value;
@@ -933,8 +935,8 @@ function convert(type, input, encode) {
 
 export function decodePluginEvent(wire) { return convert("PluginEvent", wire, false); }
 
-async function invoke(call, method, request, response, req) {
-  const result = await call(method, convert(request, req ?? {}, true));
+async function invoke(call, token, method, request, response, req) {
+  const result = await call(method, convert(request, req ?? {}, true), token);
   if (!result.ok) throw new MakoError(convert("HostError", result.error, false));
   return convert(response, result.value, false);
 }

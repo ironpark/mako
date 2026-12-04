@@ -19,8 +19,7 @@ import (
 // root is the module's root, from this package's folder.
 const root = "../../.."
 
-// schema is the Host API's schema as `make proto` kept it, comments and
-// all.
+// schema loads the version's saved generator input, including source comments.
 func schema(t *testing.T, v apigen.Version) *descriptorpb.FileDescriptorSet {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(root, v.OutDir(), "hostapi.binpb"))
@@ -40,9 +39,9 @@ func TestDrift(t *testing.T) {
 	for _, v := range []apigen.Version{apigen.V1, apigen.V2} {
 		t.Run(string(v), func(t *testing.T) {
 			set := schema(t, v)
-			command := "buf generate"
+			command := "make proto"
 			if v == apigen.V2 {
-				command += " --template buf.gen.v2.yaml"
+				command = "make proto-v2"
 			}
 			files, err := v.Generate(set.GetFile())
 			if err != nil {

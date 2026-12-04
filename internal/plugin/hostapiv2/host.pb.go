@@ -197,6 +197,8 @@ const (
 	SessionStatus_SESSION_STATUS_WORKING     SessionStatus = 2
 	SessionStatus_SESSION_STATUS_WAITING     SessionStatus = 3
 	SessionStatus_SESSION_STATUS_DONE        SessionStatus = 4
+	SessionStatus_SESSION_STATUS_COMPACTING  SessionStatus = 5
+	SessionStatus_SESSION_STATUS_ERROR       SessionStatus = 6
 )
 
 // Enum value maps for SessionStatus.
@@ -207,6 +209,8 @@ var (
 		2: "SESSION_STATUS_WORKING",
 		3: "SESSION_STATUS_WAITING",
 		4: "SESSION_STATUS_DONE",
+		5: "SESSION_STATUS_COMPACTING",
+		6: "SESSION_STATUS_ERROR",
 	}
 	SessionStatus_value = map[string]int32{
 		"SESSION_STATUS_UNSPECIFIED": 0,
@@ -214,6 +218,8 @@ var (
 		"SESSION_STATUS_WORKING":     2,
 		"SESSION_STATUS_WAITING":     3,
 		"SESSION_STATUS_DONE":        4,
+		"SESSION_STATUS_COMPACTING":  5,
+		"SESSION_STATUS_ERROR":       6,
 	}
 )
 
@@ -1670,10 +1676,10 @@ type Session struct {
 	// agent is what runs in it: "claude", "codex", "shell", ...
 	Agent string `protobuf:"bytes,3,opt,name=agent,proto3" json:"agent,omitempty"`
 	// project is its working folder.
-	Project string        `protobuf:"bytes,4,opt,name=project,proto3" json:"project,omitempty"`
-	State   SessionState  `protobuf:"varint,5,opt,name=state,proto3,enum=mako.plugin.v2.SessionState" json:"state,omitempty"`
-	Status  SessionStatus `protobuf:"varint,6,opt,name=status,proto3,enum=mako.plugin.v2.SessionStatus" json:"status,omitempty"`
-	NodeId  string        `protobuf:"bytes,7,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	Project string         `protobuf:"bytes,4,opt,name=project,proto3" json:"project,omitempty"`
+	State   *SessionState  `protobuf:"varint,5,opt,name=state,proto3,enum=mako.plugin.v2.SessionState,oneof" json:"state,omitempty"`
+	Status  *SessionStatus `protobuf:"varint,6,opt,name=status,proto3,enum=mako.plugin.v2.SessionStatus,oneof" json:"status,omitempty"`
+	NodeId  string         `protobuf:"bytes,7,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
 	// parent_session_id and parent_node_id link a subagent or spawned session
 	// back to its parent.
 	ParentSessionId string `protobuf:"bytes,8,opt,name=parent_session_id,json=parentSessionId,proto3" json:"parent_session_id,omitempty"`
@@ -1754,15 +1760,15 @@ func (x *Session) GetProject() string {
 }
 
 func (x *Session) GetState() SessionState {
-	if x != nil {
-		return x.State
+	if x != nil && x.State != nil {
+		return *x.State
 	}
 	return SessionState_SESSION_STATE_UNSPECIFIED
 }
 
 func (x *Session) GetStatus() SessionStatus {
-	if x != nil {
-		return x.Status
+	if x != nil && x.Status != nil {
+		return *x.Status
 	}
 	return SessionStatus_SESSION_STATUS_UNSPECIFIED
 }
@@ -4203,14 +4209,14 @@ const file_mako_plugin_v2_host_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"]\n" +
 	"\x12GetSessionResponse\x12\x14\n" +
 	"\x05found\x18\x01 \x01(\bR\x05found\x121\n" +
-	"\asession\x18\x02 \x01(\v2\x17.mako.plugin.v2.SessionR\asession\"\x81\x04\n" +
+	"\asession\x18\x02 \x01(\v2\x17.mako.plugin.v2.SessionR\asession\"\xa0\x04\n" +
 	"\aSession\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
 	"\x05agent\x18\x03 \x01(\tR\x05agent\x12\x18\n" +
-	"\aproject\x18\x04 \x01(\tR\aproject\x122\n" +
-	"\x05state\x18\x05 \x01(\x0e2\x1c.mako.plugin.v2.SessionStateR\x05state\x125\n" +
-	"\x06status\x18\x06 \x01(\x0e2\x1d.mako.plugin.v2.SessionStatusR\x06status\x12\x17\n" +
+	"\aproject\x18\x04 \x01(\tR\aproject\x127\n" +
+	"\x05state\x18\x05 \x01(\x0e2\x1c.mako.plugin.v2.SessionStateH\x00R\x05state\x88\x01\x01\x12:\n" +
+	"\x06status\x18\x06 \x01(\x0e2\x1d.mako.plugin.v2.SessionStatusH\x01R\x06status\x88\x01\x01\x12\x17\n" +
 	"\anode_id\x18\a \x01(\tR\x06nodeId\x12*\n" +
 	"\x11parent_session_id\x18\b \x01(\tR\x0fparentSessionId\x12\x16\n" +
 	"\x06branch\x18\t \x01(\tR\x06branch\x12\x18\n" +
@@ -4222,7 +4228,9 @@ const file_mako_plugin_v2_host_proto_rawDesc = "" +
 	"\x10last_activity_at\x18\r \x01(\x01R\x0elastActivityAt\x12$\n" +
 	"\x0eparent_node_id\x18\x0e \x01(\tR\fparentNodeId\x12\x12\n" +
 	"\x04yolo\x18\x0f \x01(\bR\x04yolo\x12\x18\n" +
-	"\asandbox\x18\x10 \x01(\tR\asandbox\"\x12\n" +
+	"\asandbox\x18\x10 \x01(\tR\asandboxB\b\n" +
+	"\x06_stateB\t\n" +
+	"\a_status\"\x12\n" +
 	"\x10ListNodesRequest\"?\n" +
 	"\x11ListNodesResponse\x12*\n" +
 	"\x05nodes\x18\x01 \x03(\v2\x14.mako.plugin.v2.NodeR\x05nodes\" \n" +
@@ -4405,13 +4413,15 @@ const file_mako_plugin_v2_host_proto_rawDesc = "" +
 	"\x16SESSION_STATE_STARTING\x10\x01\x12\x19\n" +
 	"\x15SESSION_STATE_RUNNING\x10\x02\x12\x18\n" +
 	"\x14SESSION_STATE_EXITED\x10\x03\x12\x19\n" +
-	"\x15SESSION_STATE_STOPPED\x10\x04*\x99\x01\n" +
+	"\x15SESSION_STATE_STOPPED\x10\x04*\xd2\x01\n" +
 	"\rSessionStatus\x12\x1e\n" +
 	"\x1aSESSION_STATUS_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13SESSION_STATUS_IDLE\x10\x01\x12\x1a\n" +
 	"\x16SESSION_STATUS_WORKING\x10\x02\x12\x1a\n" +
 	"\x16SESSION_STATUS_WAITING\x10\x03\x12\x17\n" +
-	"\x13SESSION_STATUS_DONE\x10\x04*\x84\x01\n" +
+	"\x13SESSION_STATUS_DONE\x10\x04\x12\x1d\n" +
+	"\x19SESSION_STATUS_COMPACTING\x10\x05\x12\x18\n" +
+	"\x14SESSION_STATUS_ERROR\x10\x06*\x84\x01\n" +
 	"\x0eTranscriptRole\x12\x1f\n" +
 	"\x1bTRANSCRIPT_ROLE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14TRANSCRIPT_ROLE_USER\x10\x01\x12\x1d\n" +
@@ -4651,6 +4661,7 @@ func file_mako_plugin_v2_host_proto_init() {
 		return
 	}
 	file_mako_plugin_v2_options_proto_init()
+	file_mako_plugin_v2_host_proto_msgTypes[23].OneofWrappers = []any{}
 	file_mako_plugin_v2_host_proto_msgTypes[30].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

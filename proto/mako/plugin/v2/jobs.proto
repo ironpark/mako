@@ -97,7 +97,10 @@ service JobsService {
   }
 }
 
-message ListJobsRequest {}
+message ListJobsRequest {
+  optional JobKind kind = 1;
+  optional JobStatus status = 2;
+}
 
 message ListJobsResponse {
   repeated Job jobs = 1;

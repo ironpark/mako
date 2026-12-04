@@ -100,7 +100,7 @@ func (x *EventFilter) GetPathGlobs() []string {
 
 type SessionStatusChange struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
-	Status         SessionStatus          `protobuf:"varint,1,opt,name=status,proto3,enum=mako.plugin.v2.SessionStatus" json:"status,omitempty"`
+	Status         *SessionStatus         `protobuf:"varint,1,opt,name=status,proto3,enum=mako.plugin.v2.SessionStatus,oneof" json:"status,omitempty"`
 	PreviousStatus *SessionStatus         `protobuf:"varint,2,opt,name=previous_status,json=previousStatus,proto3,enum=mako.plugin.v2.SessionStatus,oneof" json:"previous_status,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
@@ -137,8 +137,8 @@ func (*SessionStatusChange) Descriptor() ([]byte, []int) {
 }
 
 func (x *SessionStatusChange) GetStatus() SessionStatus {
-	if x != nil {
-		return x.Status
+	if x != nil && x.Status != nil {
+		return *x.Status
 	}
 	return SessionStatus_SESSION_STATUS_UNSPECIFIED
 }
@@ -1195,6 +1195,115 @@ func (x *BlockInstance) GetInstanceId() string {
 	return ""
 }
 
+// Workspace context shared by scoped guest callbacks. Scope is the canonical scope key.
+type ScopeContext struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Scope         string                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	Locale        string                 `protobuf:"bytes,2,opt,name=locale,proto3" json:"locale,omitempty"`
+	Standalone    bool                   `protobuf:"varint,3,opt,name=standalone,proto3" json:"standalone,omitempty"`
+	TabInstance   *string                `protobuf:"bytes,4,opt,name=tab_instance,json=tabInstance,proto3,oneof" json:"tab_instance,omitempty"`
+	TabParamsJson *string                `protobuf:"bytes,5,opt,name=tab_params_json,json=tabParamsJson,proto3,oneof" json:"tab_params_json,omitempty"`
+	Roots         []string               `protobuf:"bytes,6,rep,name=roots,proto3" json:"roots,omitempty"`
+	Folders       []string               `protobuf:"bytes,7,rep,name=folders,proto3" json:"folders,omitempty"`
+	ProjectName   string                 `protobuf:"bytes,8,opt,name=project_name,json=projectName,proto3" json:"project_name,omitempty"`
+	SpaceName     string                 `protobuf:"bytes,9,opt,name=space_name,json=spaceName,proto3" json:"space_name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ScopeContext) Reset() {
+	*x = ScopeContext{}
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ScopeContext) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ScopeContext) ProtoMessage() {}
+
+func (x *ScopeContext) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ScopeContext.ProtoReflect.Descriptor instead.
+func (*ScopeContext) Descriptor() ([]byte, []int) {
+	return file_mako_plugin_v2_events_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *ScopeContext) GetScope() string {
+	if x != nil {
+		return x.Scope
+	}
+	return ""
+}
+
+func (x *ScopeContext) GetLocale() string {
+	if x != nil {
+		return x.Locale
+	}
+	return ""
+}
+
+func (x *ScopeContext) GetStandalone() bool {
+	if x != nil {
+		return x.Standalone
+	}
+	return false
+}
+
+func (x *ScopeContext) GetTabInstance() string {
+	if x != nil && x.TabInstance != nil {
+		return *x.TabInstance
+	}
+	return ""
+}
+
+func (x *ScopeContext) GetTabParamsJson() string {
+	if x != nil && x.TabParamsJson != nil {
+		return *x.TabParamsJson
+	}
+	return ""
+}
+
+func (x *ScopeContext) GetRoots() []string {
+	if x != nil {
+		return x.Roots
+	}
+	return nil
+}
+
+func (x *ScopeContext) GetFolders() []string {
+	if x != nil {
+		return x.Folders
+	}
+	return nil
+}
+
+func (x *ScopeContext) GetProjectName() string {
+	if x != nil {
+		return x.ProjectName
+	}
+	return ""
+}
+
+func (x *ScopeContext) GetSpaceName() string {
+	if x != nil {
+		return x.SpaceName
+	}
+	return ""
+}
+
 // Effects produced during one guest invocation, applied after it returns.
 type EffectsEnvelope struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1209,7 +1318,7 @@ type EffectsEnvelope struct {
 
 func (x *EffectsEnvelope) Reset() {
 	*x = EffectsEnvelope{}
-	mi := &file_mako_plugin_v2_events_proto_msgTypes[17]
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1221,7 +1330,7 @@ func (x *EffectsEnvelope) String() string {
 func (*EffectsEnvelope) ProtoMessage() {}
 
 func (x *EffectsEnvelope) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_events_proto_msgTypes[17]
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1234,7 +1343,7 @@ func (x *EffectsEnvelope) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EffectsEnvelope.ProtoReflect.Descriptor instead.
 func (*EffectsEnvelope) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_events_proto_rawDescGZIP(), []int{17}
+	return file_mako_plugin_v2_events_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *EffectsEnvelope) GetOutput() []byte {
@@ -1283,10 +1392,11 @@ const file_mako_plugin_v2_events_proto_rawDesc = "" +
 	"\bprojects\x18\x03 \x03(\tR\bprojects\x12\x1a\n" +
 	"\bsessions\x18\x04 \x03(\tR\bsessions\x12\x1d\n" +
 	"\n" +
-	"path_globs\x18\x05 \x03(\tR\tpathGlobs\"\xad\x01\n" +
-	"\x13SessionStatusChange\x125\n" +
-	"\x06status\x18\x01 \x01(\x0e2\x1d.mako.plugin.v2.SessionStatusR\x06status\x12K\n" +
-	"\x0fprevious_status\x18\x02 \x01(\x0e2\x1d.mako.plugin.v2.SessionStatusH\x00R\x0epreviousStatus\x88\x01\x01B\x12\n" +
+	"path_globs\x18\x05 \x03(\tR\tpathGlobs\"\xbd\x01\n" +
+	"\x13SessionStatusChange\x12:\n" +
+	"\x06status\x18\x01 \x01(\x0e2\x1d.mako.plugin.v2.SessionStatusH\x00R\x06status\x88\x01\x01\x12K\n" +
+	"\x0fprevious_status\x18\x02 \x01(\x0e2\x1d.mako.plugin.v2.SessionStatusH\x01R\x0epreviousStatus\x88\x01\x01B\t\n" +
+	"\a_statusB\x12\n" +
 	"\x10_previous_status\"(\n" +
 	"\rTurnCompleted\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\"H\n" +
@@ -1359,7 +1469,22 @@ const file_mako_plugin_v2_events_proto_rawDesc = "" +
 	"\bblock_id\x18\x01 \x01(\tR\ablockId\x12\x14\n" +
 	"\x05scope\x18\x02 \x01(\tR\x05scope\x12\x1f\n" +
 	"\vinstance_id\x18\x03 \x01(\tR\n" +
-	"instanceId\"\x82\x02\n" +
+	"instanceId\"\xc8\x02\n" +
+	"\fScopeContext\x12\x14\n" +
+	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x16\n" +
+	"\x06locale\x18\x02 \x01(\tR\x06locale\x12\x1e\n" +
+	"\n" +
+	"standalone\x18\x03 \x01(\bR\n" +
+	"standalone\x12&\n" +
+	"\ftab_instance\x18\x04 \x01(\tH\x00R\vtabInstance\x88\x01\x01\x12+\n" +
+	"\x0ftab_params_json\x18\x05 \x01(\tH\x01R\rtabParamsJson\x88\x01\x01\x12\x14\n" +
+	"\x05roots\x18\x06 \x03(\tR\x05roots\x12\x18\n" +
+	"\afolders\x18\a \x03(\tR\afolders\x12!\n" +
+	"\fproject_name\x18\b \x01(\tR\vprojectName\x12\x1d\n" +
+	"\n" +
+	"space_name\x18\t \x01(\tR\tspaceNameB\x0f\n" +
+	"\r_tab_instanceB\x12\n" +
+	"\x10_tab_params_json\"\x82\x02\n" +
 	"\x0fEffectsEnvelope\x12\x16\n" +
 	"\x06output\x18\x01 \x01(\fR\x06output\x12\x1d\n" +
 	"\arefresh\x18\x02 \x01(\rH\x00R\arefresh\x88\x01\x01\x127\n" +
@@ -1387,7 +1512,7 @@ func file_mako_plugin_v2_events_proto_rawDescGZIP() []byte {
 	return file_mako_plugin_v2_events_proto_rawDescData
 }
 
-var file_mako_plugin_v2_events_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_mako_plugin_v2_events_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
 var file_mako_plugin_v2_events_proto_goTypes = []any{
 	(*EventFilter)(nil),                 // 0: mako.plugin.v2.EventFilter
 	(*SessionStatusChange)(nil),         // 1: mako.plugin.v2.SessionStatusChange
@@ -1406,28 +1531,29 @@ var file_mako_plugin_v2_events_proto_goTypes = []any{
 	(*ListSubscriptionsResponse)(nil),   // 14: mako.plugin.v2.ListSubscriptionsResponse
 	(*BlockSubscription)(nil),           // 15: mako.plugin.v2.BlockSubscription
 	(*BlockInstance)(nil),               // 16: mako.plugin.v2.BlockInstance
-	(*EffectsEnvelope)(nil),             // 17: mako.plugin.v2.EffectsEnvelope
-	(SessionStatus)(0),                  // 18: mako.plugin.v2.SessionStatus
-	(*EventOrigin)(nil),                 // 19: mako.plugin.v2.EventOrigin
-	(*Job)(nil),                         // 20: mako.plugin.v2.Job
-	(*Session)(nil),                     // 21: mako.plugin.v2.Session
-	(*AgentMessage)(nil),                // 22: mako.plugin.v2.AgentMessage
-	(*WriteRequest)(nil),                // 23: mako.plugin.v2.WriteRequest
+	(*ScopeContext)(nil),                // 17: mako.plugin.v2.ScopeContext
+	(*EffectsEnvelope)(nil),             // 18: mako.plugin.v2.EffectsEnvelope
+	(SessionStatus)(0),                  // 19: mako.plugin.v2.SessionStatus
+	(*EventOrigin)(nil),                 // 20: mako.plugin.v2.EventOrigin
+	(*Job)(nil),                         // 21: mako.plugin.v2.Job
+	(*Session)(nil),                     // 22: mako.plugin.v2.Session
+	(*AgentMessage)(nil),                // 23: mako.plugin.v2.AgentMessage
+	(*WriteRequest)(nil),                // 24: mako.plugin.v2.WriteRequest
 }
 var file_mako_plugin_v2_events_proto_depIdxs = []int32{
-	18, // 0: mako.plugin.v2.SessionStatusChange.status:type_name -> mako.plugin.v2.SessionStatus
-	18, // 1: mako.plugin.v2.SessionStatusChange.previous_status:type_name -> mako.plugin.v2.SessionStatus
-	19, // 2: mako.plugin.v2.PluginEvent.origin:type_name -> mako.plugin.v2.EventOrigin
-	20, // 3: mako.plugin.v2.PluginEvent.job_started:type_name -> mako.plugin.v2.Job
-	20, // 4: mako.plugin.v2.PluginEvent.job_completed:type_name -> mako.plugin.v2.Job
-	20, // 5: mako.plugin.v2.PluginEvent.job_failed:type_name -> mako.plugin.v2.Job
-	21, // 6: mako.plugin.v2.PluginEvent.session_started:type_name -> mako.plugin.v2.Session
-	21, // 7: mako.plugin.v2.PluginEvent.session_ended:type_name -> mako.plugin.v2.Session
-	21, // 8: mako.plugin.v2.PluginEvent.session_slept:type_name -> mako.plugin.v2.Session
+	19, // 0: mako.plugin.v2.SessionStatusChange.status:type_name -> mako.plugin.v2.SessionStatus
+	19, // 1: mako.plugin.v2.SessionStatusChange.previous_status:type_name -> mako.plugin.v2.SessionStatus
+	20, // 2: mako.plugin.v2.PluginEvent.origin:type_name -> mako.plugin.v2.EventOrigin
+	21, // 3: mako.plugin.v2.PluginEvent.job_started:type_name -> mako.plugin.v2.Job
+	21, // 4: mako.plugin.v2.PluginEvent.job_completed:type_name -> mako.plugin.v2.Job
+	21, // 5: mako.plugin.v2.PluginEvent.job_failed:type_name -> mako.plugin.v2.Job
+	22, // 6: mako.plugin.v2.PluginEvent.session_started:type_name -> mako.plugin.v2.Session
+	22, // 7: mako.plugin.v2.PluginEvent.session_ended:type_name -> mako.plugin.v2.Session
+	22, // 8: mako.plugin.v2.PluginEvent.session_slept:type_name -> mako.plugin.v2.Session
 	1,  // 9: mako.plugin.v2.PluginEvent.session_status:type_name -> mako.plugin.v2.SessionStatusChange
 	2,  // 10: mako.plugin.v2.PluginEvent.session_turn_completed:type_name -> mako.plugin.v2.TurnCompleted
 	3,  // 11: mako.plugin.v2.PluginEvent.session_approval_requested:type_name -> mako.plugin.v2.ApprovalRequested
-	22, // 12: mako.plugin.v2.PluginEvent.session_message:type_name -> mako.plugin.v2.AgentMessage
+	23, // 12: mako.plugin.v2.PluginEvent.session_message:type_name -> mako.plugin.v2.AgentMessage
 	4,  // 13: mako.plugin.v2.PluginEvent.git_changed:type_name -> mako.plugin.v2.GitChanged
 	5,  // 14: mako.plugin.v2.PluginEvent.db_synced:type_name -> mako.plugin.v2.DbSynced
 	6,  // 15: mako.plugin.v2.PluginEvent.settings_changed:type_name -> mako.plugin.v2.SettingsChanged
@@ -1439,7 +1565,7 @@ var file_mako_plugin_v2_events_proto_depIdxs = []int32{
 	0,  // 21: mako.plugin.v2.BlockSubscription.filter:type_name -> mako.plugin.v2.EventFilter
 	16, // 22: mako.plugin.v2.EffectsEnvelope.reloads:type_name -> mako.plugin.v2.BlockInstance
 	15, // 23: mako.plugin.v2.EffectsEnvelope.subscribes:type_name -> mako.plugin.v2.BlockSubscription
-	23, // 24: mako.plugin.v2.EffectsEnvelope.logs:type_name -> mako.plugin.v2.WriteRequest
+	24, // 24: mako.plugin.v2.EffectsEnvelope.logs:type_name -> mako.plugin.v2.WriteRequest
 	9,  // 25: mako.plugin.v2.EventsService.EnableSubscription:input_type -> mako.plugin.v2.EnableSubscriptionRequest
 	11, // 26: mako.plugin.v2.EventsService.DisableSubscription:input_type -> mako.plugin.v2.DisableSubscriptionRequest
 	13, // 27: mako.plugin.v2.EventsService.ListSubscriptions:input_type -> mako.plugin.v2.ListSubscriptionsRequest
@@ -1478,13 +1604,14 @@ func file_mako_plugin_v2_events_proto_init() {
 		(*PluginEvent_SettingsChanged)(nil),
 	}
 	file_mako_plugin_v2_events_proto_msgTypes[17].OneofWrappers = []any{}
+	file_mako_plugin_v2_events_proto_msgTypes[18].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_plugin_v2_events_proto_rawDesc), len(file_mako_plugin_v2_events_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   18,
+			NumMessages:   19,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

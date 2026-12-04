@@ -108,7 +108,13 @@ func (p *witParser) typ(use func(string)) {
 }
 
 func TestWITIsWellFormed(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join(root, apigen.V1.OutDir(), "mako.wit"))
+	for _, version := range []apigen.Version{apigen.V1, apigen.V2} {
+		t.Run(string(version), func(t *testing.T) { checkWIT(t, version) })
+	}
+}
+
+func checkWIT(t *testing.T, version apigen.Version) {
+	data, err := os.ReadFile(filepath.Join(root, version.OutDir(), "mako.wit"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,8 +131,8 @@ func TestWITIsWellFormed(t *testing.T) {
 		t.Fatalf("characters no token takes: %q", rest)
 	}
 	p.expect("package")
-	if pkg := p.next(); pkg != apigen.V1.WITPackage() {
-		t.Fatalf("package %q, want %q", pkg, apigen.V1.WITPackage())
+	if pkg := p.next(); pkg != version.WITPackage() {
+		t.Fatalf("package %q, want %q", pkg, version.WITPackage())
 	}
 	p.expect(";")
 	types := map[string]bool{}
@@ -156,12 +162,17 @@ func TestWITIsWellFormed(t *testing.T) {
 						p.expect(",")
 					}
 					p.expect("}")
-				case "enum":
-					p.next()
+				case "enum", "variant":
+					variant := p.next() == "variant"
 					types[p.ident()] = true
 					p.expect("{")
 					for p.err == nil && p.peek() != "}" {
 						p.ident()
+						if variant {
+							p.expect("(")
+							p.typ(func(n string) { refs = append(refs, n) })
+							p.expect(")")
+						}
 						p.expect(",")
 					}
 					p.expect("}")
@@ -191,7 +202,7 @@ func TestWITIsWellFormed(t *testing.T) {
 					p.expect(":")
 					p.expect("func")
 					p.expect("(")
-					if p.peek() != ")" {
+					for p.err == nil && p.peek() != ")" {
 						p.ident()
 						p.expect(":")
 						p.typ(func(n string) {
@@ -199,6 +210,10 @@ func TestWITIsWellFormed(t *testing.T) {
 								t.Errorf("%s.%s names %s, which is not in scope", name, fn, n)
 							}
 						})
+						if p.peek() != "," {
+							break
+						}
+						p.next()
 					}
 					p.expect(")")
 					p.expect("->")
@@ -215,9 +230,11 @@ func TestWITIsWellFormed(t *testing.T) {
 			p.ident()
 			p.expect("{")
 			for p.err == nil && p.peek() != "}" {
-				p.expect("import")
+				if direction := p.next(); direction != "import" && direction != "export" {
+					t.Fatalf("expected world import or export, got %q", direction)
+				}
 				if n := p.ident(); !interfaces[n] {
-					t.Errorf("the world imports %s, which is no interface", n)
+					t.Errorf("the world references %s, which is no interface", n)
 				}
 				p.expect(";")
 			}

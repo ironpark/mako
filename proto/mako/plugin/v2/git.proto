@@ -205,6 +205,7 @@ message GitServiceRunRequest {
   int32 stash = 8;
   bool rebase = 9;
   bool force = 10;
+  // Git reference name for the tag operation.
   string git_tag = 11;
   // worktree acts on the session worktree at target (merge, pull_request,
   // remove_worktree); the daemon looks it up itself rather than trusting a
@@ -212,6 +213,7 @@ message GitServiceRunRequest {
   bool worktree = 12;
   // branches are a restack's, bottom first, at most 16.
   repeated string branches = 13;
+  // Plugin correlation tag returned with the job.
   string tag = 14;
   string stash_message = 15;
   string tag_annotation = 16;
@@ -336,7 +338,7 @@ message ForgeServiceBranchStatusResponse {
 message ForgeBranchPullRequest {
   int32 number = 1;
   string title = 2;
-  PullRequestState state = 3;
+  optional PullRequestState state = 3;
   // checks are the head's checks rolled up: "success", "failure",
   // "pending", or "" with none.
   string checks = 4;

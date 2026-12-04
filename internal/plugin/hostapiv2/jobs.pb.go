@@ -715,6 +715,8 @@ func (*Job_Layout) isJob_Result() {}
 
 type ListJobsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kind          *JobKind               `protobuf:"varint,1,opt,name=kind,proto3,enum=mako.plugin.v2.JobKind,oneof" json:"kind,omitempty"`
+	Status        *JobStatus             `protobuf:"varint,2,opt,name=status,proto3,enum=mako.plugin.v2.JobStatus,oneof" json:"status,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -747,6 +749,20 @@ func (x *ListJobsRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use ListJobsRequest.ProtoReflect.Descriptor instead.
 func (*ListJobsRequest) Descriptor() ([]byte, []int) {
 	return file_mako_plugin_v2_jobs_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *ListJobsRequest) GetKind() JobKind {
+	if x != nil && x.Kind != nil {
+		return *x.Kind
+	}
+	return JobKind_JOB_KIND_UNSPECIFIED
+}
+
+func (x *ListJobsRequest) GetStatus() JobStatus {
+	if x != nil && x.Status != nil {
+		return *x.Status
+	}
+	return JobStatus_JOB_STATUS_UNSPECIFIED
 }
 
 type ListJobsResponse struct {
@@ -1016,8 +1032,12 @@ const file_mako_plugin_v2_jobs_proto_rawDesc = "" +
 	"agentStart\x12<\n" +
 	"\bdecision\x18\v \x01(\v2\x1e.mako.plugin.v2.DecisionResultH\x00R\bdecision\x126\n" +
 	"\x06layout\x18\f \x01(\v2\x1c.mako.plugin.v2.LayoutResultH\x00R\x06layoutB\x0e\n" +
-	"\x06result\x12\x04в\x19\x01\"\x11\n" +
-	"\x0fListJobsRequest\";\n" +
+	"\x06result\x12\x04в\x19\x01\"\x8f\x01\n" +
+	"\x0fListJobsRequest\x120\n" +
+	"\x04kind\x18\x01 \x01(\x0e2\x17.mako.plugin.v2.JobKindH\x00R\x04kind\x88\x01\x01\x126\n" +
+	"\x06status\x18\x02 \x01(\x0e2\x19.mako.plugin.v2.JobStatusH\x01R\x06status\x88\x01\x01B\a\n" +
+	"\x05_kindB\t\n" +
+	"\a_status\";\n" +
 	"\x10ListJobsResponse\x12'\n" +
 	"\x04jobs\x18\x01 \x03(\v2\x13.mako.plugin.v2.JobR\x04jobs\"&\n" +
 	"\rGetJobRequest\x12\x15\n" +
@@ -1091,20 +1111,22 @@ var file_mako_plugin_v2_jobs_proto_depIdxs = []int32{
 	6,  // 7: mako.plugin.v2.Job.agent_start:type_name -> mako.plugin.v2.AgentStartResult
 	7,  // 8: mako.plugin.v2.Job.decision:type_name -> mako.plugin.v2.DecisionResult
 	8,  // 9: mako.plugin.v2.Job.layout:type_name -> mako.plugin.v2.LayoutResult
-	9,  // 10: mako.plugin.v2.ListJobsResponse.jobs:type_name -> mako.plugin.v2.Job
-	9,  // 11: mako.plugin.v2.GetJobResponse.job:type_name -> mako.plugin.v2.Job
-	9,  // 12: mako.plugin.v2.CancelJobResponse.job:type_name -> mako.plugin.v2.Job
-	10, // 13: mako.plugin.v2.JobsService.ListJobs:input_type -> mako.plugin.v2.ListJobsRequest
-	12, // 14: mako.plugin.v2.JobsService.GetJob:input_type -> mako.plugin.v2.GetJobRequest
-	14, // 15: mako.plugin.v2.JobsService.CancelJob:input_type -> mako.plugin.v2.CancelJobRequest
-	11, // 16: mako.plugin.v2.JobsService.ListJobs:output_type -> mako.plugin.v2.ListJobsResponse
-	13, // 17: mako.plugin.v2.JobsService.GetJob:output_type -> mako.plugin.v2.GetJobResponse
-	15, // 18: mako.plugin.v2.JobsService.CancelJob:output_type -> mako.plugin.v2.CancelJobResponse
-	16, // [16:19] is the sub-list for method output_type
-	13, // [13:16] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	0,  // 10: mako.plugin.v2.ListJobsRequest.kind:type_name -> mako.plugin.v2.JobKind
+	1,  // 11: mako.plugin.v2.ListJobsRequest.status:type_name -> mako.plugin.v2.JobStatus
+	9,  // 12: mako.plugin.v2.ListJobsResponse.jobs:type_name -> mako.plugin.v2.Job
+	9,  // 13: mako.plugin.v2.GetJobResponse.job:type_name -> mako.plugin.v2.Job
+	9,  // 14: mako.plugin.v2.CancelJobResponse.job:type_name -> mako.plugin.v2.Job
+	10, // 15: mako.plugin.v2.JobsService.ListJobs:input_type -> mako.plugin.v2.ListJobsRequest
+	12, // 16: mako.plugin.v2.JobsService.GetJob:input_type -> mako.plugin.v2.GetJobRequest
+	14, // 17: mako.plugin.v2.JobsService.CancelJob:input_type -> mako.plugin.v2.CancelJobRequest
+	11, // 18: mako.plugin.v2.JobsService.ListJobs:output_type -> mako.plugin.v2.ListJobsResponse
+	13, // 19: mako.plugin.v2.JobsService.GetJob:output_type -> mako.plugin.v2.GetJobResponse
+	15, // 20: mako.plugin.v2.JobsService.CancelJob:output_type -> mako.plugin.v2.CancelJobResponse
+	18, // [18:21] is the sub-list for method output_type
+	15, // [15:18] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_mako_plugin_v2_jobs_proto_init() }
@@ -1122,6 +1144,7 @@ func file_mako_plugin_v2_jobs_proto_init() {
 		(*Job_Decision)(nil),
 		(*Job_Layout)(nil),
 	}
+	file_mako_plugin_v2_jobs_proto_msgTypes[8].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

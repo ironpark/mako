@@ -6,7 +6,7 @@ import "google/protobuf/descriptor.proto";
 
 option go_package = "github.com/ironpark/mako/internal/plugin/hostapiv2";
 
-// These public policy names and their zero defaults are part of the v2 ABI.
+// These policies describe host admission and delivery in the schema options.
 enum GesturePolicy {
   // buf:lint:ignore ENUM_VALUE_PREFIX
   // buf:lint:ignore ENUM_ZERO_VALUE_SUFFIX
@@ -29,7 +29,6 @@ enum DeliveryClass {
 
 extend google.protobuf.MethodOptions {
   string permission = 52001;
-  bool unavailable = 52002;
   GesturePolicy gesture = 52003;
 }
 

@@ -1945,16 +1945,18 @@ type GitServiceRunRequest struct {
 	Stash         int32                  `protobuf:"varint,8,opt,name=stash,proto3" json:"stash,omitempty"`
 	Rebase        bool                   `protobuf:"varint,9,opt,name=rebase,proto3" json:"rebase,omitempty"`
 	Force         bool                   `protobuf:"varint,10,opt,name=force,proto3" json:"force,omitempty"`
-	GitTag        string                 `protobuf:"bytes,11,opt,name=git_tag,json=gitTag,proto3" json:"git_tag,omitempty"`
+	// Git reference name for the tag operation.
+	GitTag string `protobuf:"bytes,11,opt,name=git_tag,json=gitTag,proto3" json:"git_tag,omitempty"`
 	// worktree acts on the session worktree at target (merge, pull_request,
 	// remove_worktree); the daemon looks it up itself rather than trusting a
 	// caller-supplied Worktree.
 	Worktree bool `protobuf:"varint,12,opt,name=worktree,proto3" json:"worktree,omitempty"`
 	// branches are a restack's, bottom first, at most 16.
-	Branches      []string `protobuf:"bytes,13,rep,name=branches,proto3" json:"branches,omitempty"`
-	Tag           string   `protobuf:"bytes,14,opt,name=tag,proto3" json:"tag,omitempty"`
-	StashMessage  string   `protobuf:"bytes,15,opt,name=stash_message,json=stashMessage,proto3" json:"stash_message,omitempty"`
-	TagAnnotation string   `protobuf:"bytes,16,opt,name=tag_annotation,json=tagAnnotation,proto3" json:"tag_annotation,omitempty"`
+	Branches []string `protobuf:"bytes,13,rep,name=branches,proto3" json:"branches,omitempty"`
+	// Plugin correlation tag returned with the job.
+	Tag           string `protobuf:"bytes,14,opt,name=tag,proto3" json:"tag,omitempty"`
+	StashMessage  string `protobuf:"bytes,15,opt,name=stash_message,json=stashMessage,proto3" json:"stash_message,omitempty"`
+	TagAnnotation string `protobuf:"bytes,16,opt,name=tag_annotation,json=tagAnnotation,proto3" json:"tag_annotation,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2539,7 +2541,7 @@ type ForgeBranchPullRequest struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Number int32                  `protobuf:"varint,1,opt,name=number,proto3" json:"number,omitempty"`
 	Title  string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	State  PullRequestState       `protobuf:"varint,3,opt,name=state,proto3,enum=mako.plugin.v2.PullRequestState" json:"state,omitempty"`
+	State  *PullRequestState      `protobuf:"varint,3,opt,name=state,proto3,enum=mako.plugin.v2.PullRequestState,oneof" json:"state,omitempty"`
 	// checks are the head's checks rolled up: "success", "failure",
 	// "pending", or "" with none.
 	Checks string `protobuf:"bytes,4,opt,name=checks,proto3" json:"checks,omitempty"`
@@ -2603,8 +2605,8 @@ func (x *ForgeBranchPullRequest) GetTitle() string {
 }
 
 func (x *ForgeBranchPullRequest) GetState() PullRequestState {
-	if x != nil {
-		return x.State
+	if x != nil && x.State != nil {
+		return *x.State
 	}
 	return PullRequestState_PULL_REQUEST_STATE_UNSPECIFIED
 }
@@ -5234,11 +5236,11 @@ const file_mako_plugin_v2_git_proto_rawDesc = "" +
 	"\x0epr_association\x18\x10 \x01(\tR\rprAssociationB\b\n" +
 	"\x06_forgeB\v\n" +
 	"\t_pr_stateJ\x04\b\t\x10\n" +
-	"\"\x9b\x03\n" +
+	"\"\xaa\x03\n" +
 	"\x16ForgeBranchPullRequest\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\x05R\x06number\x12\x14\n" +
-	"\x05title\x18\x02 \x01(\tR\x05title\x126\n" +
-	"\x05state\x18\x03 \x01(\x0e2 .mako.plugin.v2.PullRequestStateR\x05state\x12\x16\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12;\n" +
+	"\x05state\x18\x03 \x01(\x0e2 .mako.plugin.v2.PullRequestStateH\x00R\x05state\x88\x01\x01\x12\x16\n" +
 	"\x06checks\x18\x04 \x01(\tR\x06checks\x12\x14\n" +
 	"\x05draft\x18\x05 \x01(\bR\x05draft\x12\x12\n" +
 	"\x04base\x18\x06 \x01(\tR\x04base\x12\x12\n" +
@@ -5249,8 +5251,9 @@ const file_mako_plugin_v2_git_proto_rawDesc = "" +
 	"head_owner\x18\n" +
 	" \x01(\tR\theadOwner\x12\x10\n" +
 	"\x03url\x18\v \x01(\tR\x03url\x12;\n" +
-	"\x06review\x18\f \x01(\x0e2\x1e.mako.plugin.v2.ReviewDecisionH\x00R\x06review\x88\x01\x01\x12 \n" +
-	"\vassociation\x18\r \x01(\tR\vassociationB\t\n" +
+	"\x06review\x18\f \x01(\x0e2\x1e.mako.plugin.v2.ReviewDecisionH\x01R\x06review\x88\x01\x01\x12 \n" +
+	"\vassociation\x18\r \x01(\tR\vassociationB\b\n" +
+	"\x06_stateB\t\n" +
 	"\a_review\"q\n" +
 	"$ForgeServicePullRequestDetailRequest\x121\n" +
 	"\x06target\x18\x01 \x01(\v2\x19.mako.plugin.v2.GitTargetR\x06target\x12\x16\n" +

@@ -270,8 +270,8 @@ message Session {
   string agent = 3;
   // project is its working folder.
   string project = 4;
-  SessionState state = 5;
-  SessionStatus status = 6;
+  optional SessionState state = 5;
+  optional SessionStatus status = 6;
   string node_id = 7;
   // parent_session_id and parent_node_id link a subagent or spawned session
   // back to its parent.
@@ -723,6 +723,8 @@ enum SessionStatus {
   SESSION_STATUS_WORKING = 2;
   SESSION_STATUS_WAITING = 3;
   SESSION_STATUS_DONE = 4;
+  SESSION_STATUS_COMPACTING = 5;
+  SESSION_STATUS_ERROR = 6;
 }
 
 enum TranscriptRole {

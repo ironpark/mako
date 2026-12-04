@@ -220,3 +220,17 @@ func TestV2OneofSubset(t *testing.T) {
 		t.Fatal("proto3 optional retry_after_ms became a variant")
 	}
 }
+
+func TestV2EnumCaseNames(t *testing.T) {
+	for _, tc := range []struct{ value, want string }{
+		{"ERROR_CODE_2FA", "invalid WIT enum case"},
+		{"INTERNAL", "duplicate WIT enum case"},
+	} {
+		f := protodesc.ToFileDescriptorProto(v2.File_mako_plugin_v2_errors_proto)
+		e := f.EnumType[0]
+		e.Value = append(e.Value, &descriptorpb.EnumValueDescriptorProto{Name: &tc.value, Number: new(int32(99))})
+		if _, err := V2.read([]*descriptorpb.FileDescriptorProto{f}); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: got %v, want %s", tc.value, err, tc.want)
+		}
+	}
+}

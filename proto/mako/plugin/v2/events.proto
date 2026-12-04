@@ -18,7 +18,7 @@ message EventFilter {
 }
 
 message SessionStatusChange {
-  SessionStatus status = 1;
+  optional SessionStatus status = 1;
   optional SessionStatus previous_status = 2;
 }
 
@@ -223,6 +223,19 @@ message BlockInstance {
   string block_id = 1;
   string scope = 2;
   string instance_id = 3;
+}
+
+// Workspace context shared by scoped guest callbacks. Scope is the canonical scope key.
+message ScopeContext {
+  string scope = 1;
+  string locale = 2;
+  bool standalone = 3;
+  optional string tab_instance = 4;
+  optional string tab_params_json = 5;
+  repeated string roots = 6;
+  repeated string folders = 7;
+  string project_name = 8;
+  string space_name = 9;
 }
 
 // Effects produced during one guest invocation, applied after it returns.

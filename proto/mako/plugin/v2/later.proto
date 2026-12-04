@@ -299,28 +299,6 @@ message PatchLayoutResponse {
   string job_id = 1;
 }
 
-// ExecService runs programs. No plugin is granted exec in this version:
-// a manifest that asks for it is refused.
-service ExecService {
-  // RunProcess runs a program.
-  rpc RunProcess(RunProcessRequest) returns (RunProcessResponse) {
-    option (permission) = "exec";
-    option (gesture) = GESTURE_NONE;
-    option (unavailable) = true;
-  }
-}
-
-// RunProcessRequest is a program and its arguments.
-message RunProcessRequest {
-  repeated string argv = 1;
-}
-
-// RunProcessResponse is what it printed and how it ended.
-message RunProcessResponse {
-  string output = 1;
-  int32 exit_code = 2;
-}
-
 // DecisionService asks this node's decision model typed questions (choice,
 // score, noul) about a state, as mako.decide does in a prompt template, with
 // the provider, model and API keys the user set in Settings ▸ API keys: a

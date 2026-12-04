@@ -11,7 +11,7 @@ export CGO_ENABLED
 # EXE is the binaries' suffix: .exe on Windows.
 EXE := $(if $(filter Windows_NT,$(OS)),.exe,)
 
-.PHONY: build app dev test fmt vet hooks proto clean
+.PHONY: build app dev test fmt vet hooks proto proto-v2 clean
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/mako$(EXE) ./cmd/mako
@@ -68,8 +68,12 @@ vet:
 # committed, so only a schema change needs buf.
 proto:
 	buf lint
-	buf generate
+	buf generate --exclude-path proto/mako/plugin/v2
 	buf generate --template app/android/buf.gen.yaml
+
+proto-v2:
+	buf lint
+	buf generate --template buf.gen.v2.yaml
 
 clean:
 	rm -rf bin

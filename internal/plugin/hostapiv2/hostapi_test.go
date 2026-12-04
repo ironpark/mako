@@ -12,10 +12,18 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-type grants GesturePolicy
+type grants struct {
+	live    string
+	gesture GesturePolicy
+}
 
-func (grants) Has(permission string) bool              { return permission != PermStorage }
-func (g grants) Gesture(context.Context) GesturePolicy { return GesturePolicy(g) }
+func (grants) Has(permission string) bool { return permission != PermStorage }
+func (g grants) Gesture(_ context.Context, token string) GesturePolicy {
+	if token != g.live {
+		return GesturePolicy_GESTURE_NONE
+	}
+	return g.gesture
+}
 
 type testHandler struct{ Handler }
 
@@ -40,6 +48,25 @@ func (testHandler) JobsGetJob(_ context.Context, req *GetJobRequest) (*GetJobRes
 	return &GetJobResponse{Job: j}, nil
 }
 
+func (testHandler) WindowCopyText(context.Context, *CopyTextRequest) (*CopyTextResponse, error) {
+	return &CopyTextResponse{}, nil
+}
+
+func (testHandler) JobsListJobs(_ context.Context, req *ListJobsRequest) (*ListJobsResponse, error) {
+	if req.GetKind() != JobKind_JOB_KIND_GIT || req.GetStatus() != JobStatus_JOB_STATUS_RUNNING {
+		return nil, errors.New("wrong job filters")
+	}
+	return &ListJobsResponse{}, nil
+}
+
+func (testHandler) SessionsGetSession(context.Context, *GetSessionRequest) (*GetSessionResponse, error) {
+	return &GetSessionResponse{Found: true, Session: &Session{Agent: "shell"}}, nil
+}
+
+func (testHandler) FilesReadFile(context.Context, *ReadFileRequest) (*ReadFileResponse, error) {
+	return &ReadFileResponse{}, nil
+}
+
 // Run the generated SDK against the same dispatcher as the compiled component,
 // including protojson's enum names and flattened oneof fields.
 func TestV2QuickJSBindings(t *testing.T) {
@@ -49,33 +76,64 @@ func TestV2QuickJSBindings(t *testing.T) {
 	}
 	defer rt.Close()
 	ctx := t.Context()
-	if err := rt.Set("dispatch", func(method, request string) (string, error) {
-		g := grants(GesturePolicy_GESTURE_NONE)
-		if method == "forge.run" {
-			g = grants(GesturePolicy_GESTURE_ANY)
+	g := grants{}
+	var serial int
+	if err := rt.Set("beginInvocation", func(gesture bool) string {
+		serial++
+		g.live = fmt.Sprint(serial)
+		g.gesture = GesturePolicy_GESTURE_NONE
+		if gesture {
+			g.gesture = GesturePolicy_GESTURE_LOCAL
 		}
-		buf, err := DispatchJSON(ctx, g, testHandler{}, method, []byte(request))
+		return g.live
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Set("dispatch", func(method, request, token string) (string, error) {
+		buf, err := DispatchJSON(ctx, g, testHandler{}, method, []byte(request), token)
 		return string(buf), err
 	}); err != nil {
 		t.Fatal(err)
 	}
 	script := JS + `
-const api = hostApi((name, req) => JSON.parse(dispatch(name, JSON.stringify(req))));
+const bridge = (name, req, token) => JSON.parse(dispatch(name, JSON.stringify(req), token));
+const api = hostApi(bridge, beginInvocation(false));
 function assert(ok, message) { if (!ok) throw new Error(message); }
 for (const [run, code, reason, delay] of [
   [() => api.storage.getItem({key: "k"}), "permission-denied", "storage"],
   [() => api.log.write({level: "warn", message: "check budget"}), "rate-limited", "log_budget", 731],
-  [() => api.window.copyText({text: "copy"}), "gesture-required", "GESTURE_ANY"],
-  [() => api.exec.runProcess({argv: []}), "unavailable", "method"],
+  [() => api.window.copyText({text: "copy"}), "gesture-required", "gesture_required"],
+  [() => api.git.draftText({}), "gesture-required", "local_gesture_required"],
 ]) {
   let error;
   try { await run(); } catch (e) { error = e; }
   assert(error instanceof api.Error && error.code === code && error.reason === reason &&
          error.retryAfterMs === delay, "expected " + code + ", got " + error);
 }
+const first = hostApi(bridge, beginInvocation(true));
+await first.window.copyText({text: "first"});
+let resume;
+const detached = new Promise(resolve => { resume = resolve; })
+    .then(() => first.window.copyText({text: "expired"}));
+const current = hostApi(bridge, beginInvocation(true));
+await current.window.copyText({text: "current"});
+resume();
+let denied;
+try { await detached; } catch (e) { denied = e; }
+assert(denied instanceof api.Error && denied.code === "gesture-required" &&
+       denied.reason === "gesture_required", "detached promise reused the current gesture");
+const {jobs} = await current.jobs.listJobs({kind: "git", status: "running"});
+assert(Array.isArray(jobs) && jobs.length === 0, "missing empty job list");
+const file = await current.files.readFile({});
+assert(file.size === 0 && file.eof === false, "missing scalar defaults");
+const {session} = await current.sessions.getSession({id: "shell"});
+assert(session.agent === "shell" && !("status" in session) && !("state" in session),
+       "shell session has unexpected enum values");
 const runId = "9007199254740993";
-const {jobId} = await api.forge.run({op: {kind: "run-rerun", value: {runId, failed: true}}});
-const {job} = await api.jobs.getJob({jobId});
+const {jobId} = await current.forge.run({
+  prCreate: {}, run_cancel: {}, runRerun: {runId: "raw"}, op: {kind: "run-rerun", value: {runId, failed: true}}
+});
+const {job} = await current.jobs.getJob({jobId});
 assert(job.status === "completed" && job.result.kind === "forge" &&
        job.result.value.runId === runId, "wrong nested job result");
 const event = decodePluginEvent({id:"e", jobCompleted:{
@@ -112,19 +170,53 @@ func TestV2DispatchAdmission(t *testing.T) {
 	} {
 		t.Run(tc.name+"/"+tc.gesture.String(), func(t *testing.T) {
 			called := false
-			_, e := Dispatch(t.Context(), grants(tc.gesture), nil, tc.name, func(proto.Message) error { called = true; return errors.New("bad request") })
+			_, e := Dispatch(t.Context(), grants{"live", tc.gesture}, nil, tc.name, "live", func(proto.Message) error { called = true; return errors.New("bad request") })
 			if called != tc.decode || e.GetCode() != tc.code {
 				t.Fatalf("decode=%t, error=%v", called, e)
 			}
 		})
 	}
-	_, e := Dispatch(t.Context(), grants(0), testHandler{}, "jobs.getJob", func(m proto.Message) error { m.(*GetJobRequest).JobId = "malformed"; return nil })
+	_, e := Dispatch(t.Context(), grants{}, testHandler{}, "jobs.getJob", "", func(m proto.Message) error { m.(*GetJobRequest).JobId = "malformed"; return nil })
 	if e.GetCode() != ErrorCode_ERROR_CODE_INTERNAL {
 		t.Fatalf("completed job without result: %v", e)
 	}
 	for err, code := range map[error]ErrorCode{context.Canceled: ErrorCode_ERROR_CODE_CANCELED, context.DeadlineExceeded: ErrorCode_ERROR_CODE_TIMEOUT} {
 		if Classify(fmt.Errorf("host: %w", err)).GetCode() != code {
 			t.Errorf("classifying %v", err)
+		}
+	}
+}
+
+type runtimeError struct{ delay uint32 }
+
+func (runtimeError) Error() string                   { return "diagnostic" }
+func (runtimeError) HostErrorCode() string           { return "rate_limited" }
+func (runtimeError) HostErrorReason() string         { return "log_budget" }
+func (runtimeError) HostErrorMessage() string        { return "retry later" }
+func (e runtimeError) HostErrorRetryAfterMs() uint32 { return e.delay }
+
+func TestV2ClassifyStructuredError(t *testing.T) {
+	for _, delay := range []uint32{0, 731} {
+		got := Classify(fmt.Errorf("wrapped: %w", runtimeError{delay}))
+		if got.Code != ErrorCode_ERROR_CODE_RATE_LIMITED || got.Reason != "log_budget" ||
+			got.Message != "retry later" || got.GetRetryAfterMs() != delay || (got.RetryAfterMs == nil) != (delay == 0) {
+			t.Errorf("delay %d: %v", delay, got)
+		}
+	}
+}
+
+func TestV2OptionalResponseEnums(t *testing.T) {
+	sessions := []*Session{
+		{Agent: "shell"}, {State: SessionState_SESSION_STATE_STOPPED.Enum()}, {State: SessionState_SESSION_STATE_EXITED.Enum()},
+		{Status: SessionStatus_SESSION_STATUS_COMPACTING.Enum()}, {Status: SessionStatus_SESSION_STATUS_ERROR.Enum()},
+	}
+	for _, m := range []proto.Message{
+		&ListSessionsResponse{Sessions: sessions}, &MeshServiceListSessionsResponse{Sessions: sessions},
+		&GetSessionResponse{Found: true, Session: sessions[0]}, &ForgeBranchPullRequest{},
+		&PluginEvent{Payload: &PluginEvent_SessionStatus{SessionStatus: &SessionStatusChange{}}},
+	} {
+		if err := validate(m.ProtoReflect()); err != nil {
+			t.Errorf("%T: %v", m, err)
 		}
 	}
 }

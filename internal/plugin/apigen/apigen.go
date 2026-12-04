@@ -230,6 +230,27 @@ func (v Version) read(files []*descriptorpb.FileDescriptorProto) (*api, error) {
 			a.services = append(a.services, svc)
 		}
 	}
+	if v == V2 {
+		// Option enums belong to the host's descriptor metadata. Expose one
+		// to guests only when a message field also uses it as data.
+		optionEnums := map[*enum]bool{}
+		for _, file := range mine {
+			for _, ext := range file.GetExtension() {
+				if e := a.enumsBy[ext.GetTypeName()]; e != nil {
+					optionEnums[e] = true
+				}
+			}
+		}
+		for _, m := range a.messages {
+			for _, f := range m.fields {
+				if f.mapVal != nil {
+					f = f.mapVal
+				}
+				delete(optionEnums, f.enum)
+			}
+		}
+		a.enums = slices.DeleteFunc(a.enums, func(e *enum) bool { return optionEnums[e] })
+	}
 	if err := a.check(); err != nil {
 		return nil, err
 	}
@@ -561,6 +582,17 @@ func (a *api) check() error {
 		}
 	}
 	for _, e := range a.enums {
+		cases := map[string]bool{}
+		for _, value := range e.values {
+			name := EnumCase(e.name, value)
+			if !validKebab(name) {
+				return fmt.Errorf("%s.%s: invalid WIT enum case %q", e.name, value, name)
+			}
+			if cases[name] {
+				return fmt.Errorf("%s: duplicate WIT enum case %q", e.name, name)
+			}
+			cases[name] = true
+		}
 		if err := claim(kebab(e.name), e.name); err != nil {
 			return err
 		}

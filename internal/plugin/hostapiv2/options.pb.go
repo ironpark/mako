@@ -22,7 +22,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// These public policy names and their zero defaults are part of the v2 ABI.
+// These policies describe host admission and delivery in the schema options.
 type GesturePolicy int32
 
 const (
@@ -140,14 +140,6 @@ var file_mako_plugin_v2_options_proto_extTypes = []protoimpl.ExtensionInfo{
 	},
 	{
 		ExtendedType:  (*descriptorpb.MethodOptions)(nil),
-		ExtensionType: (*bool)(nil),
-		Field:         52002,
-		Name:          "mako.plugin.v2.unavailable",
-		Tag:           "varint,52002,opt,name=unavailable",
-		Filename:      "mako/plugin/v2/options.proto",
-	},
-	{
-		ExtendedType:  (*descriptorpb.MethodOptions)(nil),
 		ExtensionType: (*GesturePolicy)(nil),
 		Field:         52003,
 		Name:          "mako.plugin.v2.gesture",
@@ -216,28 +208,26 @@ var file_mako_plugin_v2_options_proto_extTypes = []protoimpl.ExtensionInfo{
 var (
 	// optional string permission = 52001;
 	E_Permission = &file_mako_plugin_v2_options_proto_extTypes[0]
-	// optional bool unavailable = 52002;
-	E_Unavailable = &file_mako_plugin_v2_options_proto_extTypes[1]
 	// optional mako.plugin.v2.GesturePolicy gesture = 52003;
-	E_Gesture = &file_mako_plugin_v2_options_proto_extTypes[2]
+	E_Gesture = &file_mako_plugin_v2_options_proto_extTypes[1]
 )
 
 // Extension fields to descriptorpb.FieldOptions.
 var (
 	// optional string topic_name = 52004;
-	E_TopicName = &file_mako_plugin_v2_options_proto_extTypes[3]
+	E_TopicName = &file_mako_plugin_v2_options_proto_extTypes[2]
 	// optional string topic_permission = 52005;
-	E_TopicPermission = &file_mako_plugin_v2_options_proto_extTypes[4]
+	E_TopicPermission = &file_mako_plugin_v2_options_proto_extTypes[3]
 	// optional mako.plugin.v2.DeliveryClass delivery_class = 52006;
-	E_DeliveryClass = &file_mako_plugin_v2_options_proto_extTypes[5]
+	E_DeliveryClass = &file_mako_plugin_v2_options_proto_extTypes[4]
 	// optional bool wake_allowed = 52007;
-	E_WakeAllowed = &file_mako_plugin_v2_options_proto_extTypes[6]
+	E_WakeAllowed = &file_mako_plugin_v2_options_proto_extTypes[5]
 	// Comma-separated envelope paths; payload refers to the selected arm.
 	//
 	// optional string entity_key = 52008;
-	E_EntityKey = &file_mako_plugin_v2_options_proto_extTypes[7]
+	E_EntityKey = &file_mako_plugin_v2_options_proto_extTypes[6]
 	// optional string coalesce_key = 52009;
-	E_CoalesceKey = &file_mako_plugin_v2_options_proto_extTypes[8]
+	E_CoalesceKey = &file_mako_plugin_v2_options_proto_extTypes[7]
 )
 
 // Extension fields to descriptorpb.OneofOptions.
@@ -245,7 +235,7 @@ var (
 	// An absent selection has public meaning (e.g. a running Job has no result).
 	//
 	// optional bool allow_absent = 52010;
-	E_AllowAbsent = &file_mako_plugin_v2_options_proto_extTypes[9]
+	E_AllowAbsent = &file_mako_plugin_v2_options_proto_extTypes[8]
 )
 
 var File_mako_plugin_v2_options_proto protoreflect.FileDescriptor
@@ -263,8 +253,7 @@ const file_mako_plugin_v2_options_proto_rawDesc = "" +
 	"\x0fDELIVERY_MERGED\x10\x02:@\n" +
 	"\n" +
 	"permission\x12\x1e.google.protobuf.MethodOptions\x18\xa1\x96\x03 \x01(\tR\n" +
-	"permission:B\n" +
-	"\vunavailable\x12\x1e.google.protobuf.MethodOptions\x18\xa2\x96\x03 \x01(\bR\vunavailable:Y\n" +
+	"permission:Y\n" +
 	"\agesture\x12\x1e.google.protobuf.MethodOptions\x18\xa3\x96\x03 \x01(\x0e2\x1d.mako.plugin.v2.GesturePolicyR\agesture:>\n" +
 	"\n" +
 	"topic_name\x12\x1d.google.protobuf.FieldOptions\x18\xa4\x96\x03 \x01(\tR\ttopicName:J\n" +
@@ -298,21 +287,20 @@ var file_mako_plugin_v2_options_proto_goTypes = []any{
 }
 var file_mako_plugin_v2_options_proto_depIdxs = []int32{
 	2,  // 0: mako.plugin.v2.permission:extendee -> google.protobuf.MethodOptions
-	2,  // 1: mako.plugin.v2.unavailable:extendee -> google.protobuf.MethodOptions
-	2,  // 2: mako.plugin.v2.gesture:extendee -> google.protobuf.MethodOptions
-	3,  // 3: mako.plugin.v2.topic_name:extendee -> google.protobuf.FieldOptions
-	3,  // 4: mako.plugin.v2.topic_permission:extendee -> google.protobuf.FieldOptions
-	3,  // 5: mako.plugin.v2.delivery_class:extendee -> google.protobuf.FieldOptions
-	3,  // 6: mako.plugin.v2.wake_allowed:extendee -> google.protobuf.FieldOptions
-	3,  // 7: mako.plugin.v2.entity_key:extendee -> google.protobuf.FieldOptions
-	3,  // 8: mako.plugin.v2.coalesce_key:extendee -> google.protobuf.FieldOptions
-	4,  // 9: mako.plugin.v2.allow_absent:extendee -> google.protobuf.OneofOptions
-	0,  // 10: mako.plugin.v2.gesture:type_name -> mako.plugin.v2.GesturePolicy
-	1,  // 11: mako.plugin.v2.delivery_class:type_name -> mako.plugin.v2.DeliveryClass
-	12, // [12:12] is the sub-list for method output_type
-	12, // [12:12] is the sub-list for method input_type
-	10, // [10:12] is the sub-list for extension type_name
-	0,  // [0:10] is the sub-list for extension extendee
+	2,  // 1: mako.plugin.v2.gesture:extendee -> google.protobuf.MethodOptions
+	3,  // 2: mako.plugin.v2.topic_name:extendee -> google.protobuf.FieldOptions
+	3,  // 3: mako.plugin.v2.topic_permission:extendee -> google.protobuf.FieldOptions
+	3,  // 4: mako.plugin.v2.delivery_class:extendee -> google.protobuf.FieldOptions
+	3,  // 5: mako.plugin.v2.wake_allowed:extendee -> google.protobuf.FieldOptions
+	3,  // 6: mako.plugin.v2.entity_key:extendee -> google.protobuf.FieldOptions
+	3,  // 7: mako.plugin.v2.coalesce_key:extendee -> google.protobuf.FieldOptions
+	4,  // 8: mako.plugin.v2.allow_absent:extendee -> google.protobuf.OneofOptions
+	0,  // 9: mako.plugin.v2.gesture:type_name -> mako.plugin.v2.GesturePolicy
+	1,  // 10: mako.plugin.v2.delivery_class:type_name -> mako.plugin.v2.DeliveryClass
+	11, // [11:11] is the sub-list for method output_type
+	11, // [11:11] is the sub-list for method input_type
+	9,  // [9:11] is the sub-list for extension type_name
+	0,  // [0:9] is the sub-list for extension extendee
 	0,  // [0:0] is the sub-list for field type_name
 }
 
@@ -328,7 +316,7 @@ func file_mako_plugin_v2_options_proto_init() {
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_plugin_v2_options_proto_rawDesc), len(file_mako_plugin_v2_options_proto_rawDesc)),
 			NumEnums:      2,
 			NumMessages:   0,
-			NumExtensions: 10,
+			NumExtensions: 9,
 			NumServices:   0,
 		},
 		GoTypes:           file_mako_plugin_v2_options_proto_goTypes,

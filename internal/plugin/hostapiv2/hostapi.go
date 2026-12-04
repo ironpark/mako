@@ -32,7 +32,6 @@ type TopicMeta struct {
 type Method struct {
 	Name, Permission string
 	Gesture          GesturePolicy
-	Unavailable      bool
 }
 
 func LookupMethod(name string) (Method, bool) {
@@ -41,10 +40,12 @@ func LookupMethod(name string) (Method, bool) {
 }
 
 // Authority resolves grants and the live gesture for this particular invocation.
-// An absent, expired or detached invocation has GESTURE_NONE.
+// Gesture must validate the guest-carried token against its live invocation.
+// Missing, expired, or mismatched tokens confer no gesture, even when ctx
+// belongs to a later invocation which does have a gesture.
 type Authority interface {
 	Has(string) bool
-	Gesture(context.Context) GesturePolicy
+	Gesture(ctx context.Context, token string) GesturePolicy
 }
 
 // DecodeRequest reads a request into the generated concrete message after admission.
@@ -83,6 +84,15 @@ func bind[Q any, Req interface {
 
 func (e *HostError) Error() string { return e.GetMessage() }
 
+// structuredHostError carries a runtime error across the package boundary.
+// Codes use the runtime's lower_snake_case spelling (e.g. "rate_limited").
+type structuredHostError interface {
+	HostErrorCode() string
+	HostErrorReason() string
+	HostErrorMessage() string
+	HostErrorRetryAfterMs() uint32
+}
+
 // Classify preserves handler-provided host errors, including their retry delay.
 func Classify(err error) *HostError {
 	if err == nil {
@@ -91,6 +101,17 @@ func Classify(err error) *HostError {
 	var host *HostError
 	if errors.As(err, &host) && host.GetCode() != ErrorCode_ERROR_CODE_UNSPECIFIED {
 		if _, ok := ErrorCode_name[int32(host.Code)]; ok {
+			return host
+		}
+	}
+	var structured structuredHostError
+	if errors.As(err, &structured) {
+		code := ErrorCode(ErrorCode_value["ERROR_CODE_"+strings.ToUpper(structured.HostErrorCode())])
+		if code != ErrorCode_ERROR_CODE_UNSPECIFIED {
+			host := &HostError{Code: code, Reason: structured.HostErrorReason(), Message: structured.HostErrorMessage()}
+			if ms := structured.HostErrorRetryAfterMs(); ms != 0 {
+				host.RetryAfterMs = &ms
+			}
 			return host
 		}
 	}
@@ -106,7 +127,7 @@ func Classify(err error) *HostError {
 
 // Dispatch checks the method's permission and invocation gesture before
 // decoding its request. The same admission path serves JSON and components.
-func Dispatch(ctx context.Context, auth Authority, h Handler, name string, decode DecodeRequest) (proto.Message, *HostError) {
+func Dispatch(ctx context.Context, auth Authority, h Handler, name, token string, decode DecodeRequest) (proto.Message, *HostError) {
 	b, ok := bindings[name]
 	if !ok {
 		return nil, &HostError{Code: ErrorCode_ERROR_CODE_NOT_FOUND, Reason: "method", Message: "unknown method " + name}
@@ -115,14 +136,15 @@ func Dispatch(ctx context.Context, auth Authority, h Handler, name string, decod
 		return nil, &HostError{Code: ErrorCode_ERROR_CODE_PERMISSION_DENIED, Reason: b.Permission, Message: fmt.Sprintf("%s requires %s", name, b.Permission)}
 	}
 	if b.Gesture != GesturePolicy_GESTURE_NONE {
-		gesture := auth.Gesture(ctx)
+		gesture := auth.Gesture(ctx, token)
 		allowed := gesture == GesturePolicy_GESTURE_LOCAL || gesture == GesturePolicy_GESTURE_ANY && b.Gesture == GesturePolicy_GESTURE_ANY
-		if !allowed {
-			return nil, &HostError{Code: ErrorCode_ERROR_CODE_GESTURE_REQUIRED, Reason: b.Gesture.String(), Message: "gesture required for " + name}
+		if token == "" || !allowed {
+			reason := "gesture_required"
+			if b.Gesture == GesturePolicy_GESTURE_LOCAL {
+				reason = "local_gesture_required"
+			}
+			return nil, &HostError{Code: ErrorCode_ERROR_CODE_GESTURE_REQUIRED, Reason: reason, Message: "gesture required for " + name}
 		}
-	}
-	if b.Unavailable {
-		return nil, &HostError{Code: ErrorCode_ERROR_CODE_UNAVAILABLE, Reason: "method", Message: "unavailable method " + name}
 	}
 	out, err := b.invoke(ctx, h, decode)
 	if err != nil {
@@ -133,8 +155,8 @@ func Dispatch(ctx context.Context, auth Authority, h Handler, name string, decod
 
 // DispatchJSON is the QuickJS transport. Errors admitted by Dispatch travel in
 // band so that the generated JS can construct a MakoError, including its code.
-func DispatchJSON(ctx context.Context, auth Authority, h Handler, name string, data []byte) ([]byte, error) {
-	out, hostErr := Dispatch(ctx, auth, h, name, func(req proto.Message) error {
+func DispatchJSON(ctx context.Context, auth Authority, h Handler, name string, data []byte, token string) ([]byte, error) {
+	out, hostErr := Dispatch(ctx, auth, h, name, token, func(req proto.Message) error {
 		if len(data) > 1<<20 {
 			return fmt.Errorf("request exceeds 1 MiB")
 		}
@@ -148,11 +170,12 @@ func DispatchJSON(ctx context.Context, auth Authority, h Handler, name string, d
 		Value json.RawMessage `json:"value,omitempty"`
 		Error json.RawMessage `json:"error,omitempty"`
 	}{OK: hostErr == nil}
+	marshal := protojson.MarshalOptions{EmitDefaultValues: true}
 	var err error
 	if hostErr != nil {
-		result.Error, err = protojson.Marshal(hostErr)
+		result.Error, err = marshal.Marshal(hostErr)
 	} else {
-		result.Value, err = protojson.Marshal(out)
+		result.Value, err = marshal.Marshal(out)
 	}
 	if err != nil {
 		return nil, err

@@ -111,11 +111,8 @@ func writeV2Bindings(b *strings.Builder, a *api) {
 	b.WriteString("var bindings = map[string]binding{\n")
 	for _, s := range a.services {
 		for _, m := range s.methods {
-			fmt.Fprintf(b, "%q: {Method: Method{Name:%q, Permission:%s, Gesture:GesturePolicy_%s, Unavailable:%t}", m.key(), m.key(), permConst(m.perm), m.gesture, m.unavailable)
-			if !m.unavailable {
-				fmt.Fprintf(b, ", invoke: bind(Handler.%s%s)", s.short, m.name)
-			}
-			b.WriteString("},\n")
+			fmt.Fprintf(b, "%q: {Method: Method{Name:%q, Permission:%s, Gesture:GesturePolicy_%s}, invoke: bind(Handler.%s%s)},\n",
+				m.key(), m.key(), permConst(m.perm), m.gesture, s.short, m.name)
 		}
 	}
 	b.WriteString("}\n\nvar Topics = map[string]TopicMeta{\n")

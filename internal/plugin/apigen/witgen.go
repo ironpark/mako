@@ -171,15 +171,15 @@ func witType(f *field) string {
 // with the host so wit-bindgen gives both directions the same type identity.
 const guestInterface = `
 interface guest {
-  use types.{block-instance, effects-envelope, plugin-event};
+  use types.{block-instance, scope-context, effects-envelope, plugin-event};
 
   activate: func() -> result<effects-envelope, string>;
-  load: func(block: block-instance) -> result<effects-envelope, string>;
-  render: func(block: block-instance) -> result<effects-envelope, string>;
-  event: func(block: block-instance, name: string, args: list<string>) -> result<effects-envelope, string>;
-  plugin-events: func(events: list<plugin-event>) -> result<effects-envelope, string>;
-  command: func(name: string, arg: string) -> result<effects-envelope, string>;
-  call-tool: func(name: string, input: list<u8>) -> result<effects-envelope, string>;
+  load: func(ctx: scope-context, block: block-instance) -> result<effects-envelope, string>;
+  render: func(ctx: scope-context, block: block-instance) -> result<effects-envelope, string>;
+  event: func(ctx: scope-context, block: block-instance, name: string, args: list<string>, values: list<tuple<string, string>>) -> result<effects-envelope, string>;
+  plugin-events: func(ctx: scope-context, events: list<plugin-event>) -> result<effects-envelope, string>;
+  command: func(ctx: scope-context, name: string, arg: string) -> result<effects-envelope, string>;
+  call-tool: func(ctx: scope-context, name: string, input: list<u8>) -> result<effects-envelope, string>;
   save: func() -> result<list<u8>, string>;
   restore: func(state: list<u8>) -> result<_, string>;
   evict: func(block: block-instance) -> result<_, string>;
