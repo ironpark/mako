@@ -659,6 +659,7 @@ func (d *Daemon) attachLocal(ctx context.Context, req *protocol.Attach, w attach
 		w.readInput(s)
 	}()
 	defer func() {
+		hadErr := err != nil
 		if served.Err() == nil && err != nil && !isClosed(err) {
 			if wd, ok := w.stream.ReadWriteCloser.(interface{ SetWriteDeadline(time.Time) error }); ok {
 				_ = wd.SetWriteDeadline(time.Now().Add(2 * time.Second))
@@ -674,7 +675,7 @@ func (d *Daemon) attachLocal(ctx context.Context, req *protocol.Attach, w attach
 			return
 		}
 		grace := 2 * time.Second
-		if err == nil {
+		if !hadErr && err == nil {
 			grace = 5 * time.Second
 		}
 		timer := time.NewTimer(grace)

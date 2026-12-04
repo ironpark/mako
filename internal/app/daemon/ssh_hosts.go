@@ -717,9 +717,15 @@ func (m *sshManager) dialTunnelHailed(ctx context.Context, tun *sshremote.Daemon
 	if err != nil {
 		return nil, err
 	}
-	if err := s.Hail(m.d.hello()); err != nil {
+	stopHail := context.AfterFunc(ctx, func() { _ = s.Hangup() })
+	hailErr := s.Hail(m.d.hello())
+	if !stopHail() {
+		_ = s.Hangup()
+		return nil, ctx.Err()
+	}
+	if hailErr != nil {
 		_ = s.Close()
-		return nil, err
+		return nil, hailErr
 	}
 	return s, nil
 }

@@ -262,6 +262,7 @@ func (m *MDNS) enrichWithProbe(ctx context.Context, f Found) Found {
 		addr string
 		res  p2p.ProbeResult
 	}
+	expectedPeerID := f.PeerID
 	hitCh := make(chan probeHit, 1)
 	var wg sync.WaitGroup
 	for _, addr := range candidates {
@@ -274,7 +275,7 @@ func (m *MDNS) enrichWithProbe(ctx context.Context, f Found) Found {
 			if err != nil {
 				return
 			}
-			if f.PeerID != "" && res.ID.String() != f.PeerID {
+			if expectedPeerID != "" && res.ID.String() != expectedPeerID {
 				return
 			}
 			select {
@@ -291,11 +292,11 @@ func (m *MDNS) enrichWithProbe(ctx context.Context, f Found) Found {
 	}()
 	select {
 	case hit := <-hitCh:
+		<-done
 		f.PeerID = hit.res.ID.String()
 		f.RouterInfo = hit.res.RouterInfo
 		f.RemoteIP = hit.res.RemoteIP
 		f.Addr = hit.addr
-		<-done
 		return f
 	case <-done:
 		select {

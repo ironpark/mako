@@ -117,7 +117,8 @@ func CloseWith(s *Stream, ctx context.Context) {
 	// is written below while a ctx done already may be closing.
 	rw := s.ReadWriteCloser
 	stop := context.AfterFunc(ctx, func() {
-		switch c := rw.(type) {
+		stopRWWatch(rw)
+		switch c := unwrapRW(rw).(type) {
 		case interface{ Reset() error }:
 			_ = c.Reset()
 		case interface{ CloseRead() error }:

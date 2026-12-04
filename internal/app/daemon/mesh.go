@@ -550,6 +550,7 @@ func (d *Daemon) watchState(ctx context.Context) {
 			st := d.state()
 			// A route that changed goes on at once, as do the sessions of the
 			// nodes reached, so they travel a chain a hop a tick.
+			expiredSessions, expiredRoutes := d.remote.pruneExpired()
 			remGen := d.remote.gen()
 			routes := d.routing()
 			relayed := d.meshSessions(routes)
@@ -561,8 +562,8 @@ func (d *Daemon) watchState(ctx context.Context) {
 			nodesChanged := last != nil && !proto.Equal(st.GetNode(), last.GetNode())
 			sessionsChanged := last != nil && !sameSessions(st.GetSessions(), last.GetSessions())
 			if last != nil {
-				fireNodes := nodesChanged || (routesOnlyChanged && remoteChangedLocally)
-				fireSessions := sessionsChanged || (relayedChanged && remoteChangedLocally)
+				fireNodes := nodesChanged || expiredRoutes || (routesOnlyChanged && remoteChangedLocally)
+				fireSessions := sessionsChanged || expiredSessions || (relayedChanged && remoteChangedLocally)
 				if fireNodes || fireSessions {
 					d.changes.fire(fireNodes, fireSessions)
 				}

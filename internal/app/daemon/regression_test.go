@@ -10,18 +10,40 @@ import (
 	"github.com/ironpark/mako/internal/wire/transport"
 )
 
-func TestPeerReportsGenIncrementsOnPutOnly(t *testing.T) {
+func TestPeerReportsGenIncrementsOnChangedPutOnlyAndPrunesExpired(t *testing.T) {
 	var r peerReports
 	if g := r.gen(); g != 0 {
 		t.Fatalf("initial gen = %d, want 0", g)
 	}
-	r.put("peer-a", nil, map[string]uint32{"node-a": 1})
+	r.put("peer-a", []*protocol.SessionInfo{{Id: "s1"}}, map[string]uint32{"node-a": 1})
 	if g := r.gen(); g != 1 {
-		t.Fatalf("gen after put = %d, want 1", g)
+		t.Fatalf("gen after first put = %d, want 1", g)
 	}
-	r.drop("peer-a")
+	// Identical heartbeat must not bump gen so expiry notifications aren't suppressed.
+	r.put("peer-a", []*protocol.SessionInfo{{Id: "s1"}}, map[string]uint32{"node-a": 1})
 	if g := r.gen(); g != 1 {
-		t.Fatalf("gen after drop = %d, want 1", g)
+		t.Fatalf("gen after unchanged heartbeat = %d, want 1", g)
+	}
+	// Expire peer-a and verify pruneExpired surfaces both session and route expiry.
+	r.mu.Lock()
+	rep := r.from["peer-a"]
+	rep.at = time.Now().Add(-stateFresh - time.Second)
+	r.from["peer-a"] = rep
+	r.mu.Unlock()
+	sessExp, routeExp := r.pruneExpired()
+	if !sessExp || !routeExp {
+		t.Fatalf("pruneExpired() = (%v, %v), want (true, true)", sessExp, routeExp)
+	}
+	if sessExp2, routeExp2 := r.pruneExpired(); sessExp2 || routeExp2 {
+		t.Fatalf("second pruneExpired() = (%v, %v), want (false, false)", sessExp2, routeExp2)
+	}
+	r.put("peer-b", nil, map[string]uint32{"node-b": 1})
+	if g := r.gen(); g != 2 {
+		t.Fatalf("gen after new peer put = %d, want 2", g)
+	}
+	r.drop("peer-b")
+	if g := r.gen(); g != 2 {
+		t.Fatalf("gen after drop = %d, want 2", g)
 	}
 }
 
@@ -50,6 +72,7 @@ func TestRequestContextPreservesPipelinedByte(t *testing.T) {
 	}
 	stop()
 
+	_ = a.SetReadDeadline(time.Now().Add(2 * time.Second))
 	var buf [1]byte
 	n, err := srv.Read(buf[:])
 	if err != nil || n != 1 || buf[0] != 'P' {
