@@ -2,15 +2,17 @@ package daemon
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -21,6 +23,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/decision"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/agent/shim"
 	"github.com/ironpark/mako/internal/agent/skills"
 	"github.com/ironpark/mako/internal/agent/textgen"
 	"github.com/ironpark/mako/internal/agent/usage"
@@ -29,6 +32,7 @@ import (
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/plugin/store"
+	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/sys/providervault"
 	"github.com/ironpark/mako/internal/sys/repotrust"
 	"github.com/ironpark/mako/internal/sys/secretref"
@@ -52,14 +56,17 @@ type Daemon struct {
 	live           liveHub        // the replies streaming, by session
 	sideForks      sideForks      // the side questions waiting on the sessions' mods
 	liveSocket     string         // where they are posted; "" before it listens
-	liveSecret     []byte         // what each session's posts are signed by
+	liveTokens     sessionTokens  // per-session 256-bit random tokens for live socket auth
 	liveRun        string         // the folder of the live socket and live token files; "" before it listens
 
-	sessionMu   sync.Mutex // protects saved launches and activation
-	saved       map[string]savedSession
-	sessionPath string
-	hosts       hostHub // the sessions' hosts, for their subscribers
-	shuttingDown atomic.Bool // set on graceful shutdown before closing sessions
+	sessionMu          sync.Mutex // protects saved launches and activation
+	saved              map[string]savedSession
+	sessionPath        string
+	hosts              hostHub     // the sessions' hosts, for their subscribers
+	exitingForShutdown atomic.Bool // set on graceful shutdown before closing sessions so WasRunning is preserved
+	hintSaveMu         sync.Mutex
+	hintSaveTimer      *time.Timer
+	hintSaveDirty      bool
 	// starting are the sessions whose launch is being made ready, each
 	// closed as its start ends; guarded by sessionMu.
 	starting map[string]chan struct{}
@@ -102,10 +109,12 @@ type Daemon struct {
 
 	// ln is the socket front-ends reach the daemon on, at socket; only
 	// this user can.
-	ln      net.Listener
-	socket  string
-	dirLock *DirLock      // exclusive MAKO_HOME lock, when acquired before Run
-	ready   chan struct{} // closed once the listener is up; see Ready
+	ln         net.Listener
+	socket     string
+	dirLock    *DirLock           // exclusive MAKO_HOME lock, when acquired before Run
+	ready      chan struct{}      // closed once the listener is up; see Ready
+	cancel     context.CancelFunc // cancels Run after the shutdown reply is written
+	shutdownMu sync.Mutex         // serialize local shutdown requests
 
 	mu         sync.Mutex
 	ahpRunner  AHPRunner // registered by desktop/daemon binaries; nil on mobile
@@ -177,11 +186,14 @@ type Daemon struct {
 	// lifecycle.go.
 	hookRuns hookRuns
 
-	hookBinary  string // the program agents run as their hook; see HookMain
-	hookCommand string // the shell command agents run as their hook; "" for none
-	// hookSecret is what each session's hook token is made from, new each
-	// time the daemon starts; see hookToken.
-	hookSecret   []byte
+	shimBinary        string
+	shimBuildHash     string
+	reuseSidecarToken bool
+	shuttingDown      bool   // guarded by sessionMu; blocks new starts during --kill-sessions shutdown
+	hookBinary        string // the program agents run as their hook; see HookMain
+	hookCommand       string // the shell command agents run as their hook; "" for none
+	// hookTokens holds each session's 256-bit random hook token; see hookToken.
+	hookTokens   sessionTokens
 	hookRun      string       // the folder of the hook socket and the sessions' token files; "" before it listens
 	hookRefusals hookRefusals // the hook connections refused, logged now and then
 	// statusCommand is the one Claude runs as its status line, which
@@ -239,9 +251,7 @@ func New(cfg *config.Config, log *slog.Logger) *Daemon {
 		staticWake:        make(chan struct{}),
 
 		hookBinary: hookProgram,
-		hookSecret: make([]byte, 32),
 	}
-	_, _ = rand.Read(d.hookSecret) // never fails: it crashes the program instead
 	d.cfgSnap.Store(snap)
 	d.ssh = newSSHManager(d)
 	d.agentUI = agentstore.New(d.changes.fireAgentBlocks)
@@ -352,22 +362,23 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// What a daemon that crashed left: its sessions' MCP configurations,
-	// which may hold servers' keys.
-	removeStaleMCPConfigs(run)
-	socket := filepath.Join(run, "daemon.sock")
-	d.ln, err = transport.Listen(socket)
+	// Stage 1. Pin the helper executable under the directory lock. Embedded
+	// daemons and unit tests without a helper executable use direct sessions.
+	dst, hash, err := shim.PrepareBinary(run)
 	if err != nil {
-		return err
+		if !errors.Is(err, exec.ErrNotFound) || (hookProgram != "" && !d.mobile) {
+			return err
+		}
+	} else {
+		d.shimBinary, d.hookBinary, d.shimBuildHash = dst, dst, hash
 	}
-	d.socket = socket
-	defer d.ln.Close()
+
+	// Stage 2. Load all state consumed by session activation.
 	if err := d.loadSessions(dir); err != nil {
 		return err
 	}
 	d.loadSandboxedWorktrees(dir)
 	d.worktreeHooks.load(dir)
-	d.sweepPendingPromotions(ctx)
 	if err := d.hosts.load(dir, func(id string) bool { _, ok := d.savedEntry(id); return ok }); err != nil {
 		return err
 	}
@@ -390,13 +401,14 @@ func (d *Daemon) Run(ctx context.Context) error {
 		}
 	}()
 	defer d.uiWatched.stopAndWait()
-	defer d.sessions.closeAll()
-	defer d.closeAllCodexBridges()
-	defer d.closeAllACPBridges()
+	defer d.sessions.detachAll()
+	defer d.detachAllCodexBridges()
+	defer d.detachAllACPBridges()
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	d.ctx = ctx
+	d.cancel = cancel
 	// The lifecycle hooks and worktree hooks running end with ctx, and are
 	// waited for.
 	defer func() {
@@ -404,8 +416,6 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.hookRuns.closeAndWait()
 		d.worktreeHooks.closeAndWait()
 	}()
-	d.listenHooks(ctx, run)
-	d.listenLive(ctx, run)
 	if err := d.projectAgents.messages.load(dir); err != nil {
 		return err
 	}
@@ -415,6 +425,47 @@ func (d *Daemon) Run(ctx context.Context) error {
 			d.log.Warn("agent messages flush failed", "err", err)
 		}
 	}()
+	if err := d.bindHookTokenDir(run); err != nil {
+		return err
+	}
+	if err := d.bindLiveTokenDir(run); err != nil {
+		return err
+	}
+	if err := d.projectAgents.bindTokenDir(run); err != nil {
+		return err
+	}
+	// Stage 3. Recover controllers before collecting any credentials.
+	// Also scan the pre-unification $TMPDIR fallback directory if it already
+	// exists and is user-owned, so upgrading a running daemon with a long
+	// MAKO_HOME never strands live shims.
+	legacyRun := ""
+	if cand := makoenv.LegacyRunDir(dir); cand != "" && cand != run && makoenv.IsSecureExistingDir(cand) {
+		legacyRun = cand
+	}
+	liveIDs, liveMetas, quarantine, err := d.reattachShimsWithLegacy(ctx, run, legacyRun)
+	if err != nil {
+		return err
+	}
+
+	// Stage 4. Collect only artifacts without a surviving owner.
+	plan := newShimGCPlan(d.shimBuildHash, slices.Collect(maps.Keys(liveIDs)), liveMetas, quarantine)
+	if err := plan.run(run); err != nil {
+		d.log.Warn("shim artifact GC had errors", "err", err)
+	}
+	if legacyRun != "" {
+		if err := plan.run(legacyRun); err != nil {
+			d.log.Warn("legacy shim artifact GC had errors", "err", err)
+		}
+	}
+	d.sweepPendingPromotions(ctx)
+
+	// Stage 5. Expose the recovered sessions to helpers and front-ends.
+	d.reuseSidecarToken = len(liveIDs) > 0
+	if len(liveIDs) > 0 {
+		d.approvals.setBootWatchGrace(time.Now().Add(10 * time.Second))
+	}
+	d.listenHooks(ctx, run)
+	d.listenLive(ctx, run)
 	if err := d.listenAgentMCP(ctx, run); err != nil {
 		return err
 	}
@@ -448,6 +499,13 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 	d.ssh.start(ctx, run, cfg.SSHHosts)
 	defer d.ssh.close()
+	socket := filepath.Join(run, "daemon.sock")
+	d.ln, err = transport.Listen(socket)
+	if err != nil {
+		return err
+	}
+	d.socket = socket
+	defer d.ln.Close()
 	d.log.Info("daemon listening", "socket", socket, "node", cfg.NodeID, "name", cfg.Name)
 	close(d.ready)
 
@@ -466,7 +524,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 
 	<-ctx.Done()
-	d.shuttingDown.Store(true)
+	d.exitingForShutdown.Store(true)
 	d.captureSessionsForShutdown()
 	ahpWG.Wait()
 	_ = d.ln.Close()
@@ -523,6 +581,12 @@ func (d *Daemon) serveStream(ctx context.Context, stream *transport.Stream, from
 		if err != nil {
 			return err
 		}
+		if env.Type() == protocol.TypeShutdownDaemon {
+			if fromPeer || isExternalFrontEnd(ctx) {
+				return protocol.WriteError(stream, env.GetId(), errors.New("shutdown_daemon is only allowed on the local daemon socket"))
+			}
+			return d.shutdownDaemon(stream, env)
+		}
 		if err := d.dispatch(ctx, stream, env, fromPeer); err != nil {
 			if isClosed(err) {
 				return err
@@ -532,6 +596,99 @@ func (d *Daemon) serveStream(ctx context.Context, stream *transport.Stream, from
 			}
 		}
 	}
+}
+
+func (d *Daemon) shutdownDaemon(stream *transport.Stream, env *protocol.Envelope) error {
+	d.shutdownMu.Lock()
+	defer d.shutdownMu.Unlock()
+	if err := d.ctx.Err(); err != nil {
+		return err
+	}
+	// Send writes the whole response frame synchronously. Cancel even if the
+	// requesting process disconnected while its sessions were closing.
+	defer d.cancel()
+	var closed uint32
+	if env.GetShutdownDaemon().GetKillSessions() {
+		var err error
+		if closed, err = d.closeShutdownSessions(); err != nil {
+			return protocol.WriteError(stream, env.GetId(), err)
+		}
+	} else {
+		// Capture running sessions' restore state BEFORE cancelling d.ctx so
+		// ACP bridges and child processes do not race with shutdown capture.
+		d.exitingForShutdown.Store(true)
+		d.captureSessionsForShutdown()
+	}
+	return stream.Send(protocol.TypeShutdownDaemonResult, env.GetId(), &protocol.ShutdownDaemonResult{ClosedSessions: closed})
+}
+
+func (d *Daemon) closeShutdownSessions() (uint32, error) {
+	// Reject any new session starts under sessionMu before waiting out already
+	// claimed starts, so no late OpenSession survives --kill-sessions.
+	d.sessionMu.Lock()
+	d.shuttingDown = true
+	starts := slices.Collect(maps.Values(d.starting))
+	d.sessionMu.Unlock()
+	for _, started := range starts {
+		select {
+		case <-started:
+		case <-d.ctx.Done():
+			return 0, d.ctx.Err()
+		}
+	}
+	// A session can own both a PTY and a bridge. Count each ID once,
+	// including bridges whose session is no longer registered.
+	ids := map[string]bool{} // true when closeSession owns a session or journal entry
+	d.codexMu.Lock()
+	for id := range d.codexBridges {
+		ids[id] = false
+	}
+	d.codexMu.Unlock()
+	d.acpMu.Lock()
+	for id := range d.acpBridges {
+		ids[id] = false
+	}
+	d.acpMu.Unlock()
+	d.sessionMu.Lock()
+	for id, e := range d.saved {
+		if _, bridged := ids[id]; bridged || e.Intent != "" {
+			ids[id] = true
+		} else if e.Info.GetState() == protocol.StateRunning {
+			// A registered session has fresher state than its saved launch.
+			if _, registered := d.sessions.get(id); !registered {
+				ids[id] = true
+			}
+		}
+	}
+	for _, info := range d.sessions.list() {
+		if _, bridged := ids[info.GetId()]; bridged || info.GetState() == protocol.StateRunning {
+			ids[info.GetId()] = true
+		}
+	}
+	d.sessionMu.Unlock()
+
+	var closed uint32
+	var errs error
+	for id, owned := range ids {
+		if owned {
+			// closeSession waits for an in-flight launch and journals "closing"
+			// before issuing CLOSE, including for an unattached shim.
+			if err := d.closeSession(id); err != nil {
+				// A concurrent close or a failed start may have removed it.
+				_, saved := d.savedEntry(id)
+				_, live := d.sessions.get(id)
+				if saved || live {
+					errs = errors.Join(errs, fmt.Errorf("close session %s: %w", id, err))
+				}
+				continue
+			}
+		}
+		closed++
+	}
+	// Finish closing bridge controllers before Run's deferred detach.
+	d.closeAllCodexBridges()
+	d.closeAllACPBridges()
+	return closed, errs
 }
 
 // fromPeer marks a stream from another daemon, on IVNP, rather than from

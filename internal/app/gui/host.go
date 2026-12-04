@@ -89,13 +89,6 @@ func draftFrom(cfg *config.Config) hostDraft {
 	}
 }
 
-// live is the draft without what the daemon follows as config.json
-// changes, the shell, as the rest is read when it starts.
-func (d hostDraft) live() hostDraft {
-	d.ShellCommand, d.ShellArgs, d.ShellEnv = "", "", ""
-	return d
-}
-
 // apply returns cfg with the draft written over it, or the first line the
 // draft cannot be read from. It is applyEdited with the mesh edited as the
 // draft differs from cfg:

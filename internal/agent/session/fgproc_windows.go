@@ -2,6 +2,6 @@
 
 package session
 
-func (p *proc) foregroundProcess() ([]string, string, bool) {
+func foregroundProcessOf(p proc) ([]string, string, bool) {
 	return nil, "", false
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/ironpark/mako/internal/app/daemon"
 	"github.com/ironpark/mako/internal/mesh/daemonctl"
 	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/shimwire"
 )
 
 // TestCLIDaemonHelper runs a real daemon subprocess for TestDaemonCLIAndAutostart.
@@ -128,7 +129,7 @@ func TestDaemonCLIAndAutostart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("daemon stop: %v", err)
 	}
-	if !strings.Contains(out, "daemon stopped") {
+	if !strings.Contains(out, "daemon stopped (local sessions kept alive)") {
 		t.Fatalf("stop output = %q", out)
 	}
 
@@ -152,8 +153,32 @@ func TestDaemonCLIAndAutostart(t *testing.T) {
 		t.Fatalf("expected autostart notice on stderr, got %q", stderr.String())
 	}
 
+	out, err = runDaemonCmd("stop", "--kill-sessions")
+	if err != nil || strings.TrimSpace(out) != "daemon stopped (local sessions closed: 0)" {
+		t.Fatalf("stop --kill-sessions = %q, %v", out, err)
+	}
+	out, err = runDaemonCmd("--help")
+	if err != nil || !strings.Contains(out, "--kill-sessions") || !strings.Contains(out, "keep local sessions alive by default") {
+		t.Fatalf("daemon --help = %q, %v", out, err)
+	}
+
 	// 9. Custom non-default -daemon refuses local lifecycle start/stop.
 	if err := daemonCmd([]string{"start"}, filepath.Join(home, "other.sock"), &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
 		t.Fatal("expected custom -daemon start to fail")
+	}
+}
+
+func TestDaemonStopReportsSurvivingSessions(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	closeAll := shimwire.CloseAllInDirFunc
+	t.Cleanup(func() { shimwire.CloseAllInDirFunc = closeAll })
+	shimwire.CloseAllInDirFunc = func(context.Context, string, time.Duration) (int, error) { return 2, nil }
+
+	var out bytes.Buffer
+	if err := daemonCmd([]string{"stop", "--kill-sessions"}, "", &out, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(out.String()); got != "daemon is not running (local sessions closed: 2)" {
+		t.Fatalf("stop --kill-sessions = %q", got)
 	}
 }

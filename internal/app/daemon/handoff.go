@@ -400,7 +400,10 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 	// Stop the old process cleanly and wait for its teardown goroutine to
 	// release MCP peers, token files, and bridges before reusing sessionID.
 	if hasLive {
-		endSwitchClose := d.stopLiveSessionForTransition(sessionID, live)
+		endSwitchClose, err := d.stopLiveSessionForTransition(sessionID, live)
+		if err != nil {
+			return nil, err
+		}
 		defer endSwitchClose()
 	}
 
@@ -501,7 +504,16 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 // during an agent switch or worktree promotion without emitting spurious exit
 // notifications or firing session_close_cmd. The caller must defer the returned
 // cleanup function until the transition finishes.
-func (d *Daemon) stopLiveSessionForTransition(sessionID string, live *session.Session) func() {
+func (d *Daemon) stopLiveSessionForTransition(sessionID string, live *session.Session) (func(), error) {
+	d.sessionMu.Lock()
+	if entry, ok := d.saved[sessionID]; ok && entry.RunID != "" {
+		entry.Intent = "stopping"
+		if err := d.storeSessionLocked(sessionID, entry); err != nil {
+			d.sessionMu.Unlock()
+			return nil, err
+		}
+	}
+	d.sessionMu.Unlock()
 	var liveStartedAt int64
 	if ts := live.Info().GetStartedAt(); ts != nil && ts.IsValid() {
 		liveStartedAt = ts.AsTime().UnixNano()
@@ -516,7 +528,11 @@ func (d *Daemon) stopLiveSessionForTransition(sessionID string, live *session.Se
 	d.waitSessionCleanup(live)
 	d.live.forget(sessionID)
 	d.sideForks.forget(sessionID)
-	return endSwitchClose
+	if err := d.finishStopping(sessionID); err != nil {
+		endSwitchClose()
+		return nil, err
+	}
+	return endSwitchClose, nil
 }
 
 // restoreSavedSessionLocked restores prevSaved (in StateStopped) or deletes

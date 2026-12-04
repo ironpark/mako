@@ -5,6 +5,10 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
+	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/resume"
@@ -28,63 +32,194 @@ func isShellAgent(agent string) bool {
 	return agent == "" || agent == agentspec.ShellName
 }
 
-// persistResumeHint saves the latest OSC 7577 resume hint for session id into
-// sessions.json so it survives both graceful restarts and unexpected crashes.
+func hasConfiguredSecretRefs(name, profile string, reqEnv map[string]string, configured map[string]agentspec.Agent) bool {
+	if name == "" {
+		name = agentspec.ShellName
+	}
+	a, ok := agentspec.Lookup(name, configured)
+	if !ok {
+		return false
+	}
+	refs := config.AgentSecretRefs(a, profile)
+	for k := range reqEnv {
+		delete(refs, k)
+	}
+	return len(refs) > 0
+}
+
+// flagNamesOnly strips values from dropped flag tokens before logging so
+// sensitive argument values (tokens, passwords, keys) never appear in logs.
+func flagNamesOnly(dropped []string) []string {
+	if len(dropped) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(dropped))
+	for _, tok := range dropped {
+		if len(tok) == 0 || (tok[0] != '-' && tok[0] != '+') {
+			continue
+		}
+		name, _, _ := strings.Cut(tok, "=")
+		out = append(out, name)
+	}
+	return out
+}
+
+const hintSaveDebounce = 250 * time.Millisecond
+
+func (d *Daemon) scheduleHintSave() {
+	d.hintSaveMu.Lock()
+	defer d.hintSaveMu.Unlock()
+	d.hintSaveDirty = true
+	if d.hintSaveTimer != nil {
+		return
+	}
+	d.hintSaveTimer = time.AfterFunc(hintSaveDebounce, func() {
+		d.flushHintSave()
+	})
+}
+
+func (d *Daemon) flushHintSave() {
+	d.hintSaveMu.Lock()
+	if d.hintSaveTimer != nil {
+		d.hintSaveTimer.Stop()
+		d.hintSaveTimer = nil
+	}
+	if !d.hintSaveDirty {
+		d.hintSaveMu.Unlock()
+		return
+	}
+	d.hintSaveDirty = false
+	d.hintSaveMu.Unlock()
+
+	d.sessionMu.Lock()
+	err := d.saveSessionsLocked()
+	d.sessionMu.Unlock()
+	if err != nil {
+		d.log.Warn("failed to persist session resume hint", "err", err)
+		// Retain dirty state so a subsequent update or shutdown flushes again.
+		d.hintSaveMu.Lock()
+		d.hintSaveDirty = true
+		d.hintSaveMu.Unlock()
+	}
+}
+
+// persistResumeHint validates and saves the latest OSC 7577 resume hint for
+// session id into sessions.json off the PTY pump path. When restore is disabled
+// or the hint does not satisfy any trust rule, nothing is persisted so raw
+// command arguments or secrets are never journaled to disk.
 func (d *Daemon) persistResumeHint(id string, hint *resume.Hint) {
 	if id == "" {
 		return
 	}
+	cfg := d.followed().restore
+	if !cfg.Enabled {
+		return
+	}
+
 	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
 	cur, ok := d.saved[id]
 	if !ok {
+		d.sessionMu.Unlock()
 		return
 	}
-	if cur.ResumeHint.Equal(hint) {
+	project := cur.Request.GetProject()
+	if project == "" {
+		project = cur.Info.GetProject()
+	}
+	isShell := isShellAgent(cur.Request.GetAgent())
+	d.sessionMu.Unlock()
+
+	if !isShell {
 		return
 	}
-	cur.ResumeHint = hint.Clone()
+
+	var sanitized *resume.Hint
+	if hint != nil {
+		dec := resume.Evaluate(cfg, hint, project)
+		if !dec.Allowed {
+			// Do not persist untrusted/refused raw argv (may contain secrets).
+			return
+		}
+		sanitized = &resume.Hint{
+			Argv:      slices.Clone(dec.Argv),
+			CWD:       dec.CWD,
+			Source:    hint.Source,
+			UpdatedAt: hint.UpdatedAt,
+		}
+	}
+
+	d.sessionMu.Lock()
+	cur, ok = d.saved[id]
+	if !ok {
+		d.sessionMu.Unlock()
+		return
+	}
+	if cur.ResumeHint.Equal(sanitized) {
+		d.sessionMu.Unlock()
+		return
+	}
+	cur.ResumeHint = sanitized
 	d.saved[id] = cur
-	if err := d.saveSessionsLocked(); err != nil {
-		d.log.Warn("failed to persist session resume hint", "id", id, "err", err)
-	}
+	d.sessionMu.Unlock()
+
+	d.scheduleHintSave()
 }
 
-// markSessionStoppedLocked clears WasRunning for a session that exited
-// naturally (outside daemon shutdown) so it is not auto-restored on restart.
+// markSessionStopped clears WasRunning and any stale ResumeHint for a session
+// that exited naturally (outside graceful daemon shutdown) so it is not
+// auto-restored or resumed with a stale program later.
 func (d *Daemon) markSessionStopped(id string) {
-	if id == "" || d.shuttingDown.Load() {
+	if id == "" || d.exitingForShutdown.Load() {
 		return
 	}
 	d.sessionMu.Lock()
 	defer d.sessionMu.Unlock()
-	// If the session was already restarted by a concurrent caller, leave WasRunning true.
+	// If the session was already restarted by a concurrent caller, leave state intact.
 	if live, ok := d.sessions.get(id); ok && live.Info().GetState() == protocol.StateRunning {
 		return
 	}
 	cur, ok := d.saved[id]
-	if !ok || !cur.WasRunning {
+	if !ok {
+		return
+	}
+	if !cur.WasRunning && cur.ResumeHint == nil && !cur.Restored && cur.WorkDir == "" {
 		return
 	}
 	cur.WasRunning = false
+	cur.ResumeHint = nil
+	cur.Restored = false
+	cur.WorkDir = ""
 	d.saved[id] = cur
 	if err := d.saveSessionsLocked(); err != nil {
 		d.log.Warn("failed to persist session stopped state", "id", id, "err", err)
 	}
 }
 
-// captureSessionsForShutdown snapshots running sessions' effective resume hints
-// (preferring OSC 7577 over foreground-process inspection) and marks them
-// WasRunning=true before live PTY processes are terminated on daemon exit.
+// captureSessionsForShutdown snapshots running sessions' trusted, filtered
+// resume hints (preferring OSC 7577 over foreground-process inspection) and
+// marks them WasRunning=true before live PTY processes are detached or
+// terminated on daemon exit. When Restore.Enabled is false, no foreground
+// inspection or hint persistence is performed.
 func (d *Daemon) captureSessionsForShutdown() {
-	d.shuttingDown.Store(true)
+	d.exitingForShutdown.Store(true)
+	d.flushHintSave()
+
+	d.sessionMu.Lock()
+	killMode := d.shuttingDown
+	d.sessionMu.Unlock()
+	if killMode {
+		return
+	}
+
+	cfg := d.followed().restore
 	live := d.sessions.all()
 	if len(live) == 0 {
 		return
 	}
 	type snapshot struct {
 		id       string
-		running  bool
+		project  string
+		isShell  bool
 		restored bool
 		hint     *resume.Hint
 	}
@@ -94,11 +229,29 @@ func (d *Daemon) captureSessionsForShutdown() {
 		if info.GetState() != protocol.StateRunning {
 			continue
 		}
+		isShell := isShellAgent(info.GetAgent())
+		var hint *resume.Hint
+		// Only inspect foreground processes or persist hints when restore is
+		// explicitly enabled, and evaluate against trust rules before saving so
+		// unfiltered command arguments/secrets never hit disk.
+		if cfg.Enabled && isShell {
+			if raw := s.EffectiveResumeHint(); raw != nil {
+				if dec := resume.Evaluate(cfg, raw, info.GetProject()); dec.Allowed {
+					hint = &resume.Hint{
+						Argv:      slices.Clone(dec.Argv),
+						CWD:       dec.CWD,
+						Source:    raw.Source,
+						UpdatedAt: raw.UpdatedAt,
+					}
+				}
+			}
+		}
 		snaps = append(snaps, snapshot{
 			id:       s.ID(),
-			running:  true,
+			project:  info.GetProject(),
+			isShell:  isShell,
 			restored: s.Restored(),
-			hint:     s.EffectiveResumeHint(),
+			hint:     hint,
 		})
 	}
 	if len(snaps) == 0 {
@@ -107,6 +260,9 @@ func (d *Daemon) captureSessionsForShutdown() {
 
 	d.sessionMu.Lock()
 	defer d.sessionMu.Unlock()
+	if d.shuttingDown {
+		return
+	}
 	changed := false
 	for _, snap := range snaps {
 		cur, ok := d.saved[snap.id]
@@ -117,14 +273,16 @@ func (d *Daemon) captureSessionsForShutdown() {
 			cur.WasRunning = true
 			changed = true
 		}
-		if snap.hint != nil {
-			if !cur.ResumeHint.Equal(snap.hint) {
-				cur.ResumeHint = snap.hint.Clone()
+		if cfg.Enabled && snap.isShell {
+			if snap.hint != nil {
+				if !cur.ResumeHint.Equal(snap.hint) {
+					cur.ResumeHint = snap.hint.Clone()
+					changed = true
+				}
+			} else if !snap.restored && cur.ResumeHint != nil {
+				cur.ResumeHint = nil
 				changed = true
 			}
-		} else if !snap.restored && cur.ResumeHint != nil {
-			cur.ResumeHint = nil
-			changed = true
 		}
 		d.saved[snap.id] = cur
 	}
@@ -160,25 +318,31 @@ func (d *Daemon) filterAutoRestoreAgentLaunch(ctx context.Context, id string, re
 		return fmt.Errorf("auto-restore refused for agent %q: %s", req.GetAgent(), dec.Reason)
 	}
 	launch.Command = slices.Clone(dec.Argv)
-	if len(dec.DroppedFlags) > 0 {
+	if names := flagNamesOnly(dec.DroppedFlags); len(names) > 0 {
 		d.log.Info("filtered auto-restore agent flags",
 			"id", id,
 			"agent", req.GetAgent(),
 			"rule", dec.MatchedRule,
-			"dropped_flags", dec.DroppedFlags,
+			"dropped_flags", names,
 		)
 	}
 	return nil
 }
 
 // applyResumeHint evaluates a saved shell session's persisted ResumeHint
-// against the daemon's declarative restore trust policy. Command replacement is
-// restricted to shell sessions so native-agent MCP, Codex bridge, and
-// conversation wiring are never clobbered. When sandboxed (box != nil), any
-// reported cwd must stay within sbRoots. When refused or untrusted, launch is
-// left unchanged (falling back to a plain shell).
-func (d *Daemon) applyResumeHint(id string, req *protocol.OpenSession, launch *agentspec.Launch, previous savedSession, existed bool, box *sandbox.Spec, sbRoots []string) (workDir string, appliedHint *resume.Hint) {
-	if !existed || previous.ResumeHint == nil || launch.IsACP() || !isShellAgent(req.GetAgent()) {
+// against the daemon's declarative restore trust policy during automatic boot
+// restore. Command replacement is restricted to auto-restoring shell sessions
+// without secret references so manual resume/attach never replays stale hints
+// and secrets granted to a shell consumer are never passed to another binary.
+func (d *Daemon) applyResumeHint(ctx context.Context, id string, req *protocol.OpenSession, launch *agentspec.Launch, previous savedSession, existed, launchHasSecrets bool, box *sandbox.Spec, sbRoots []string) (workDir string, appliedHint *resume.Hint) {
+	if !isAutoRestoring(ctx) || !existed || previous.ResumeHint == nil || launch.IsACP() || !isShellAgent(req.GetAgent()) {
+		return "", nil
+	}
+	if launchHasSecrets {
+		d.log.Warn("skipping resume hint command replacement on shell with secret references",
+			"id", id,
+			"program", firstArg(previous.ResumeHint.Argv),
+		)
 		return "", nil
 	}
 	cfg := d.followed().restore
@@ -223,20 +387,21 @@ func (d *Daemon) applyResumeHint(id string, req *protocol.OpenSession, launch *a
 		"rule", dec.MatchedRule,
 		"program", firstArg(dec.Argv),
 		"source", previous.ResumeHint.Source,
-		"dropped_flags", dec.DroppedFlags,
+		"dropped_flags", flagNamesOnly(dec.DroppedFlags),
 	)
 	return workDir, appliedHint
 }
 
 // autoRestoreSessions automatically restarts sessions that were running prior
-// to a daemon restart when config.Restore.Enabled is true. Evaluation is
+// to a daemon restart/reboot when config.Restore.Enabled is true. Evaluation is
 // fail-closed:
 //   - If Restore.Enabled is false, nothing is started.
 //   - Shell sessions with an allowed ResumeHint resume the trusted program with
 //     filtered flags; if their ResumeHint is refused/untrusted (or absent),
-//     they cleanly fall back to launching the plain shell.
-//   - Non-shell sessions are only auto-started if their ResumeHint (or resolved
-//     command when no hint is present) is explicitly allowed by a trust rule.
+//     they cleanly fall back to launching an interactive plain shell with no
+//     one-shot request arguments.
+//   - Non-shell sessions are only auto-started if their resolved launch command
+//     is explicitly allowed by a trust rule.
 func (d *Daemon) autoRestoreSessions(ctx context.Context) {
 	cfg := d.followed().restore
 	if !cfg.Enabled {
@@ -244,13 +409,14 @@ func (d *Daemon) autoRestoreSessions(ctx context.Context) {
 	}
 
 	type candidate struct {
-		id    string
-		entry savedSession
+		id   string
+		req  *protocol.OpenSession
+		hint *resume.Hint
 	}
 	d.sessionMu.Lock()
 	var candidates []candidate
 	for id, entry := range d.saved {
-		if !entry.WasRunning {
+		if !entry.WasRunning || entry.Request == nil {
 			continue
 		}
 		if config.IsSSHNodeID(entry.Request.GetNodeId()) {
@@ -259,7 +425,11 @@ func (d *Daemon) autoRestoreSessions(ctx context.Context) {
 		if _, live := d.sessions.get(id); live {
 			continue
 		}
-		candidates = append(candidates, candidate{id: id, entry: entry})
+		candidates = append(candidates, candidate{
+			id:   id,
+			req:  proto.CloneOf(entry.Request),
+			hint: entry.ResumeHint.Clone(),
+		})
 	}
 	d.sessionMu.Unlock()
 
@@ -271,71 +441,83 @@ func (d *Daemon) autoRestoreSessions(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if !d.shouldAutoRestore(cfg, c.id, c.entry, configured) {
+		allow, fallbackPlainShell := d.shouldAutoRestore(cfg, c.id, c.req, c.hint, configured)
+		if !allow {
 			continue
 		}
-		if _, err := d.startSession(withAutoRestore(ctx), c.id, c.entry.Request); err != nil {
-			d.log.Warn("auto-restore session failed", "id", c.id, "agent", c.entry.Request.GetAgent(), "err", err)
+		// Re-verify under sessionMu immediately before starting so a session
+		// closed or stopped by the user during boot is never recreated.
+		d.sessionMu.Lock()
+		cur, exists := d.saved[c.id]
+		_, alreadyLive := d.sessions.get(c.id)
+		stillEligible := exists && !alreadyLive && cur.WasRunning && !d.shuttingDown
+		d.sessionMu.Unlock()
+		if !stillEligible {
+			continue
+		}
+
+		reqToStart := proto.CloneOf(c.req)
+		if fallbackPlainShell && len(reqToStart.Args) > 0 {
+			// Never re-execute one-shot shell command arguments on fallback.
+			reqToStart.Args = nil
+		}
+		if _, err := d.startSession(withAutoRestore(ctx), c.id, reqToStart); err != nil {
+			d.log.Warn("auto-restore session failed", "id", c.id, "agent", reqToStart.GetAgent(), "err", err)
 		}
 	}
 }
 
-func (d *Daemon) shouldAutoRestore(cfg config.Restore, id string, entry savedSession, configured map[string]agentspec.Agent) bool {
-	agentName := entry.Request.GetAgent()
-	isShell := agentName == "" || agentName == agentspec.ShellName
-
-	if entry.ResumeHint != nil {
-		dec := resume.Evaluate(cfg, entry.ResumeHint, entry.Request.GetProject())
-		if dec.Allowed {
-			return true
-		}
-		if isShell {
-			// Shell sessions with an untrusted/refused hint cleanly fall back
-			// to a plain shell without executing the untrusted program.
-			d.log.Info("auto-restore falling back to plain shell",
-				"id", id,
-				"program", firstArg(entry.ResumeHint.Argv),
-				"reason", dec.Reason,
-			)
-			return true
-		}
-		d.log.Info("auto-restore skipped untrusted session",
-			"id", id,
-			"agent", agentName,
-			"reason", dec.Reason,
-		)
-		return false
+func (d *Daemon) shouldAutoRestore(cfg config.Restore, id string, req *protocol.OpenSession, hint *resume.Hint, configured map[string]agentspec.Agent) (allow bool, fallbackPlainShell bool) {
+	if req == nil {
+		return false, false
 	}
+	agentName := req.GetAgent()
+	isShell := isShellAgent(agentName)
 
 	if isShell {
-		return true
+		if hint != nil {
+			dec := resume.Evaluate(cfg, hint, req.GetProject())
+			if dec.Allowed {
+				return true, false
+			}
+			// Shell sessions with an untrusted/refused hint cleanly fall back
+			// to an interactive plain shell without executing the untrusted
+			// program or one-shot shell request arguments.
+			d.log.Info("auto-restore falling back to plain shell",
+				"id", id,
+				"program", firstArg(hint.Argv),
+				"reason", dec.Reason,
+			)
+			return true, true
+		}
+		return true, true
 	}
 
-	// Non-shell session with no ResumeHint: evaluate its resolved launch
-	// command against trust rules (fail-closed if no rule matches).
-	launch, err := agentspec.ResolveWith(agentName, entry.Request.GetProfile(), entry.Request.GetArgs(), entry.Request.GetEnv(), agentspec.ResolveOptions{
-		Model:   entry.Request.GetModel(),
-		Effort:  entry.Request.GetEffort(),
-		Yolo:    entry.Request.Yolo,
-		WorkDir: entry.Request.GetProject(),
+	// Non-shell session: always evaluate its resolved launch command against
+	// trust rules (never an untrusted child process ResumeHint).
+	launch, err := agentspec.ResolveWith(agentName, req.GetProfile(), req.GetArgs(), req.GetEnv(), agentspec.ResolveOptions{
+		Model:   req.GetModel(),
+		Effort:  req.GetEffort(),
+		Yolo:    req.Yolo,
+		WorkDir: req.GetProject(),
 	}, configured)
 	if err != nil || len(launch.Command) == 0 {
-		return false
+		return false, false
 	}
 	dec := resume.Evaluate(cfg, &resume.Hint{
 		Argv:   launch.Command,
-		CWD:    entry.Request.GetProject(),
+		CWD:    req.GetProject(),
 		Source: resume.SourceOSC7577,
-	}, entry.Request.GetProject())
+	}, req.GetProject())
 	if !dec.Allowed {
 		d.log.Info("auto-restore skipped untrusted agent session",
 			"id", id,
 			"agent", agentName,
 			"reason", dec.Reason,
 		)
-		return false
+		return false, false
 	}
-	return true
+	return true, false
 }
 
 func firstArg(argv []string) string {

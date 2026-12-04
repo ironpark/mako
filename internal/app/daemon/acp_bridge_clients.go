@@ -526,6 +526,7 @@ func (c *acpV2Client) SessionUpdate(_ context.Context, params *acp2.UpdateSessio
 				v := true
 				running = &v
 			case acp2.StateUpdateIdle:
+				defer b.requestCheckpoint()
 				v := false
 				running = &v
 			}
@@ -577,6 +578,7 @@ func (b *acpBridge) handleV2StateUpdate(st acp2.StateUpdate) {
 			s.ReportStatus(protocol.AgentWorking, b.nextSeq())
 		}
 	case acp2.StateUpdateIdle:
+		defer b.requestCheckpoint()
 		b.flushOpenMessage()
 		b.finishLiveStep()
 		seq := b.nextSeq()
@@ -759,18 +761,14 @@ func (d *Daemon) resolveACPMCPServers(ctx context.Context, launch *agentspec.Lau
 	defer cancel()
 	servers := d.resolveExternalServers(rctx, launch.ContextServers)
 	release := func() {}
-	hasAgentMCP := d.projectAgents.url != "" || d.projectAgents.socket != ""
+	hasAgentMCP := d.projectAgents.socket != ""
 	if hasAgentMCP {
 		var builtin agent.Server
 		builtin, release = d.projectAgents.server(d.ctx, d.hookBinary, sessionID, parent)
-		// Always prefer the stdio bridge for Mako's built-in MCP server on ACP
-		// so session bearer tokens stay in the 0600 token file rather than HTTP
-		// headers or process environments.
-		if builtin.Command != "" {
-			builtin.URL, builtin.BearerToken = "", ""
-		}
 		if d.agentMCPEnabled(launch.ContextServers) {
-			servers = append(servers, builtin)
+			if builtin.Command != "" {
+				servers = append(servers, builtin)
+			}
 			if d.projectAgents.cliSocket != "" {
 				launch.SetEnv("AGENT_MAKO_SOCKET", d.projectAgents.cliSocket)
 			}
@@ -871,6 +869,12 @@ func (d *Daemon) startACPSession(
 		Worktree: req.GetWorktree(),
 		OnChange: d.pokeStatus,
 		Caps:     acp.Caps,
+		OnDetach: func() error {
+			if b := bridgeRef.Load(); b != nil {
+				return b.Detach()
+			}
+			return nil
+		},
 		OnClose: func() error {
 			if b := bridgeRef.Load(); b != nil {
 				return b.Close()
@@ -900,6 +904,43 @@ func (d *Daemon) startACPSession(
 		cleanup()
 	}
 
+	entry := previous
+	entry.ForceFresh = false
+	entry.Info, entry.Request = s.Info(), req
+	entry.Info.Command = nil
+	entry.TranscriptPath = transcriptPath
+	entry.ParentID, entry.ParentNodeID, entry.PluginID = parent, parentNode, pluginID
+	entry.PinnedRepo, entry.PinnedRemote, entry.Sandbox = pinnedRepo, pinnedRemote, launch.Sandbox
+	if d.shimBinary != "" {
+		entry.Intent = "starting"
+		if len(launch.Command) > 0 {
+			entry.RunID = newSessionID()
+		}
+		d.sessionMu.Lock()
+		if d.saved == nil {
+			d.saved = make(map[string]savedSession)
+		}
+		err := d.storeSessionLocked(id, entry)
+		d.sessionMu.Unlock()
+		if err != nil {
+			rollbackSession()
+			return nil, err
+		}
+		defer func() {
+			d.sessionMu.Lock()
+			defer d.sessionMu.Unlock()
+			if d.saved[id].Intent == "starting" {
+				if existed {
+					d.saved[id] = previous
+				} else {
+					delete(d.saved, id)
+				}
+				if err := d.saveSessionsLocked(); err != nil {
+					d.log.Error("roll back ACP start", "session", id, "err", err)
+				}
+			}
+		}()
+	}
 	bridge, err := d.startACPBridge(
 		ctx, s, id, req.GetAgent(), req.GetProfile(), req.GetProject(), extraDirs, *launch, box,
 		mcpServers, conversationID, transcriptPath, resumeACPID,
@@ -913,7 +954,7 @@ func (d *Daemon) startACPSession(
 
 	d.sessionMu.Lock()
 	curPrev, ok := d.saved[id]
-	if ok != existed {
+	if (d.shimBinary == "" && ok != existed) || (d.shimBinary != "" && (curPrev.Intent != "starting" || bridge.runID != curPrev.RunID)) {
 		d.sessionMu.Unlock()
 		_ = bridge.Close()
 		rollbackSession()
@@ -933,30 +974,16 @@ func (d *Daemon) startACPSession(
 	if d.saved == nil {
 		d.saved = map[string]savedSession{}
 	}
-	info := s.Info()
-	info.Command = nil
-	d.saved[id] = savedSession{
-		Info:             info,
-		Request:          req,
-		TranscriptPath:   transcriptPath,
-		ACPSessionID:     bridge.acpSessionID,
-		ParentID:         parent,
-		ParentNodeID:     parentNode,
-		PluginID:         pluginID,
-		PinnedRepo:       pinnedRepo,
-		PinnedRemote:     pinnedRemote,
-		Sandbox:          launch.Sandbox,
-		Segments:         slices.Clone(curPrev.Segments),
-		PendingHandoff:   curPrev.PendingHandoff,
-		PendingPromotion: curPrev.PendingPromotion,
-		WasRunning:       true,
-	}
-	if err := d.saveSessionsLocked(); err != nil {
-		if existed {
-			d.saved[id] = curPrev
-		} else {
-			delete(d.saved, id)
+	entry.Info, entry.TranscriptPath, entry.ACPSessionID = s.Info(), transcriptPath, bridge.acpSessionID
+	entry.Info.Command = nil
+	entry.WasRunning = true
+	if d.shimBinary != "" {
+		entry.RunID, entry.AgentPID, entry.Intent, entry.ACP = bridge.runID, bridge.agentPID, "live", &bridge.shimMeta
+		if bridge.shimMeta.ConnectionID != "" {
+			entry.ACPInit, _ = bridge.checkpointInitRaw()
 		}
+	}
+	if err := d.storeSessionLocked(id, entry); err != nil {
 		d.sessionMu.Unlock()
 		_ = bridge.Close()
 		rollbackSession()
@@ -966,10 +993,6 @@ func (d *Daemon) startACPSession(
 	bridge.attach(s)
 	cleanupDone := d.registerSessionCleanup(s)
 	d.sessionMu.Unlock()
-
-	if wtRoot := cmp.Or(req.GetWorktree().GetPath(), linkedWorktreeForPath(req.GetProject()).GetPath()); wtRoot != "" {
-		d.worktreeHooks.noteOccupied(wtRoot)
-	}
 
 	// Apply startup model/effort/mode RPCs strictly OUTSIDE d.sessionMu.
 	bridge.applyStartupConfig(ctx)
@@ -987,19 +1010,11 @@ func (d *Daemon) startACPSession(
 	if startsSession(ctx, existed) && launch.Sandbox == "" {
 		d.sessionStartHooks(s)
 	}
-	go func() {
-		defer d.finishSessionCleanup(s, cleanupDone)
-		<-s.Done()
-		if launch.Sandbox == "" && s.EndUntold() {
-			d.sessionEndHooks(s)
-		}
+	d.postWireLiveSession(s, entry, func() {
 		_ = bridge.Close()
 		d.removeACPBridge(id, bridge)
-		d.live.resetSuggestion(id)
 		cleanup()
-		d.releaseSession(id)
-		d.markSessionStopped(id)
-	}()
+	}, cleanupDone)
 	return s, nil
 }
 

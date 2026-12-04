@@ -91,7 +91,11 @@ fun SessionInfo.wantsSecret(): Boolean = hasApproval() && approval.kind == KIND_
 fun SessionInfo.label(): String = name.ifEmpty { autoTitle.ifEmpty { title.ifEmpty { agent } } }.trimStart('✳', '◐', '◑', '◒', '◓', ' ')
 
 /** Whether the session's agent waits for the user, one way or another. */
-fun SessionInfo.needsYou(): Boolean = (hasAuthError() && !ended()) || hasApproval() || status == "waiting"
+fun SessionInfo.needsYou(): Boolean =
+    (hasAuthError() && !ended()) ||
+        hasApproval() ||
+        status == "waiting" ||
+        (status == "error" && !ended() && (attentionSeq == 0L || attentionSeq > seenSeq))
 
 /** Whether the session's program has ended, or not begun again. */
 fun SessionInfo.ended(): Boolean = state == "exited" || state == "stopped"
@@ -103,6 +107,7 @@ fun SessionInfo.statusColor(): Color = when {
     hasAuthError() && !ended() -> StatusColors.Approval
     hasApproval() -> StatusColors.Approval
     ended() -> StatusColors.Idle
+    status == "error" -> StatusColors.Approval
     status == "compacting" -> StatusColors.Compacting
     status == "working" -> StatusColors.Working
     status == "waiting" -> StatusColors.Waiting
@@ -117,6 +122,7 @@ fun SessionInfo.statusText(): String = when {
     state == "exited" -> stringResource(R.string.status_exited)
     state == "stopped" -> stringResource(R.string.status_stopped)
     state == "starting" -> stringResource(R.string.status_starting)
+    status == "error" -> stringResource(R.string.status_error)
     status == "compacting" -> stringResource(R.string.status_compacting)
     status == "working" -> stringResource(R.string.status_working)
     status == "waiting" -> stringResource(R.string.status_waiting)

@@ -112,13 +112,6 @@ type Servers interface {
 	WithServers(l *Launch, servers []Server, dir, session string) (func(), error)
 }
 
-// StdioMCP is an optional capability for Servers drivers that prefer a
-// server's stdio bridge over its HTTP URL and bearer token (for example,
-// when HTTP bearer tokens would be passed in process environment variables).
-type StdioMCP interface {
-	PrefersStdioMCP() bool
-}
-
 // SharedMCPConfig is an optional capability for Servers drivers that store
 // MCP server definitions in a single configuration shared across all sessions
 // rather than per-session files or flags, so secret shims must read the

@@ -454,3 +454,48 @@ func TestDaemonDirectDriverImports(t *testing.T) {
 		}
 	}
 }
+
+// TestShimMinimalTCB enforces Invariant I8: lightweight shim, helper,
+// procscope, and wire/agentcli packages must never transitively pull in heavy
+// app, plugin, registry, terminal, ACP, git, or P2P dependencies.
+func TestShimMinimalTCB(t *testing.T) {
+	t.Parallel()
+
+	targets := []string{
+		"github.com/ironpark/mako/internal/wire/agentcli",
+		"github.com/ironpark/mako/internal/agent/procscope",
+		"github.com/ironpark/mako/internal/agent/helper",
+		"github.com/ironpark/mako/internal/wire/shimwire",
+		"github.com/ironpark/mako/internal/agent/shim",
+		"github.com/ironpark/mako/cmd/mako-core",
+	}
+	forbidden := []string{
+		"github.com/ironpark/mako/internal/app/",
+		"github.com/ironpark/mako/internal/plugin",
+		"github.com/ironpark/mako/internal/agent/registry",
+		"github.com/ironpark/mako/internal/mesh/p2p",
+		"github.com/ironpark/gostty",
+		"github.com/ironpark/acp-go",
+		"github.com/ironpark/wasmtime-pure-go",
+		"modernc.org/sqlite",
+		"github.com/go-git/go-git",
+	}
+	for _, target := range targets {
+		t.Run(target, func(t *testing.T) {
+			out, err := exec.Command("go", "list", "-deps", target).CombinedOutput()
+			if err != nil {
+				t.Fatalf("go list -deps %s: %v\n%s", target, err, out)
+			}
+			for dep := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+				if dep == target {
+					continue
+				}
+				for _, bad := range forbidden {
+					if dep == bad || strings.HasPrefix(dep, bad+"/") || (strings.HasSuffix(bad, "/") && strings.HasPrefix(dep, bad)) {
+						t.Errorf("%s transitively imports forbidden package %q", target, dep)
+					}
+				}
+			}
+		})
+	}
+}

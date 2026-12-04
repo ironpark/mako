@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -19,14 +20,15 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/codex"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
-	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/resume"
+	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/skills"
 	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/shimwire"
 	"github.com/ironpark/mako/pkg/fsutil"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -36,10 +38,17 @@ import (
 // MCP paths. Profiles and extensions are resolved again when the user attaches.
 // Its messages are shared by every copy of the entry: a change clones them.
 type savedSession struct {
+	RunID      string `json:"run_id,omitempty"`
+	CodexRunID string `json:"codex_run_id,omitempty"`
+	Intent     string `json:"intent,omitempty"`
+	AgentPID   int    `json:"agent_pid,omitempty"`
+
 	Info           *protocol.SessionInfo
 	Request        *protocol.OpenSession
 	TranscriptPath string
 	ACPSessionID   string
+	ACP            *shimwire.ACPMeta
+	ACPInit        json.RawMessage
 	ParentID       string
 	ParentNodeID   string
 	PluginID       string
@@ -67,12 +76,17 @@ type savedSession struct {
 	// (including failures/no-worktree) so daemon restarts never fall back to an
 	// older turn's checkpoint ref.
 	TurnCheckpoint *savedTurnCheckpoint
-	// ResumeHint persists the latest OSC 7577 or foreground-detected program
-	// resume hint for this session across daemon restarts.
+	// ResumeHint persists the latest sanitized OSC 7577 or foreground-detected
+	// program resume hint for this session across daemon restarts.
 	ResumeHint *resume.Hint
 	// WasRunning records whether the session was actively running before a
 	// daemon restart (false for naturally exited or slept sessions).
 	WasRunning bool
+	// Restored records whether the live PTY root process was launched via a
+	// trusted restore hint (preserved across shim reattachment).
+	Restored bool
+	// WorkDir records the effective restored working directory when Restored is true.
+	WorkDir string
 }
 
 // pendingPromotion tracks an in-progress mid-session worktree promotion across
@@ -97,10 +111,17 @@ type savedTurnCheckpoint struct {
 // protojson with their proto names, as encoding/json wrote them before:
 // times are RFC 3339 either way.
 type savedJSON struct {
+	RunID      string `json:"run_id,omitempty"`
+	CodexRunID string `json:"codex_run_id,omitempty"`
+	Intent     string `json:"intent,omitempty"`
+	AgentPID   int    `json:"agent_pid,omitempty"`
+
 	Info             json.RawMessage      `json:"info"`
 	Request          json.RawMessage      `json:"request"`
 	TranscriptPath   string               `json:"transcript_path,omitempty"`
 	ACPSessionID     string               `json:"acp_session_id,omitempty"`
+	ACP              *shimwire.ACPMeta    `json:"acp,omitempty"`
+	ACPInit          json.RawMessage      `json:"acp_init,omitempty"`
 	ParentID         string               `json:"parent_session,omitempty"`
 	ParentNodeID     string               `json:"parent_node,omitempty"`
 	PluginID         string               `json:"plugin_id,omitempty"`
@@ -131,13 +152,14 @@ func (e savedSession) MarshalJSON() ([]byte, error) {
 		return nil, err
 	}
 	return json.Marshal(savedJSON{
-		Info: info, Request: req, TranscriptPath: e.TranscriptPath, ACPSessionID: e.ACPSessionID,
+		RunID: e.RunID, CodexRunID: e.CodexRunID, Intent: e.Intent, AgentPID: e.AgentPID,
+		Info: info, Request: req, TranscriptPath: e.TranscriptPath, ACPSessionID: e.ACPSessionID, ACP: e.ACP, ACPInit: e.ACPInit,
 		ParentID: e.ParentID, ParentNodeID: e.ParentNodeID, PluginID: e.PluginID,
 		PinnedRepo: e.PinnedRepo, PinnedRemote: e.PinnedRemote,
 		Sandbox: e.Sandbox, Segments: e.Segments,
 		PendingHandoff: e.PendingHandoff, ForceFresh: e.ForceFresh, PendingPromotion: e.PendingPromotion,
 		TurnCheckpoint: e.TurnCheckpoint,
-		ResumeHint: e.ResumeHint, WasRunning: e.WasRunning,
+		ResumeHint:     e.ResumeHint, WasRunning: e.WasRunning,
 	})
 }
 
@@ -147,7 +169,8 @@ func (e *savedSession) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	e.Info, e.Request, e.TranscriptPath = &protocol.SessionInfo{}, &protocol.OpenSession{}, raw.TranscriptPath
-	e.ACPSessionID = raw.ACPSessionID
+	e.RunID, e.CodexRunID, e.Intent, e.AgentPID = raw.RunID, raw.CodexRunID, raw.Intent, raw.AgentPID
+	e.ACPSessionID, e.ACP, e.ACPInit = raw.ACPSessionID, raw.ACP, raw.ACPInit
 	e.ParentID = raw.ParentID
 	e.ParentNodeID = raw.ParentNodeID
 	e.PluginID = raw.PluginID
@@ -242,8 +265,8 @@ func (d *Daemon) loadSessions(dir string) error {
 			entryNode = entry.Request.GetNodeId()
 		}
 		entry.Info.Id, entry.Info.NodeId = id, entryNode
-		entry.Info.State, entry.Info.Busy, entry.Info.ExitCode = protocol.StateStopped, false, nil
-		entry.Info.Status, entry.Info.StatusAt, entry.Info.Approval, entry.Info.AuthError = "", nil, nil, nil
+		entry.Info.State, entry.Info.Busy = protocol.StateStopped, false
+		entry.Info.Status, entry.Info.StatusAt, entry.Info.Approval, entry.Info.AuthError, entry.Info.ProgramStatus = "", nil, nil, nil, nil
 		if !config.IsSSHNodeID(entryNode) {
 			if acp.IsLogPath(entry.TranscriptPath) || entry.ACPSessionID != "" || agentspec.IsACP(entry.Info.GetAgent(), d.agents()) {
 				entry.Info.Caps = acp.Caps
@@ -547,6 +570,10 @@ func projectTaskPromptFromNode(parent, parentNodeName, prompt string) string {
 }
 
 func (d *Daemon) attachSession(ctx context.Context, id string) (*session.Session, error) {
+	return d.attachScopedSession(ctx, "", id)
+}
+
+func (d *Daemon) attachScopedSession(ctx context.Context, targetNodeID, id string) (*session.Session, error) {
 	release, err := d.switchGuard.acquireWait(ctx, id)
 	if err != nil {
 		return nil, err
@@ -558,8 +585,18 @@ func (d *Daemon) attachSession(ctx context.Context, id string) (*session.Session
 	d.sessionMu.Unlock()
 	switch {
 	case live:
+		if !d.sessionMatchesTarget(targetNodeID, s.Info().GetNodeId()) {
+			return nil, fmt.Errorf("unknown session %q", id)
+		}
 		return s, nil
 	case !ok:
+		return nil, fmt.Errorf("unknown session %q", id)
+	}
+	savedNodeID := saved.Request.GetNodeId()
+	if saved.Info != nil && saved.Info.GetNodeId() != "" {
+		savedNodeID = saved.Info.GetNodeId()
+	}
+	if !d.sessionMatchesTarget(targetNodeID, savedNodeID) {
 		return nil, fmt.Errorf("unknown session %q", id)
 	}
 	if nodeID := saved.Request.GetNodeId(); config.IsSSHNodeID(nodeID) {
@@ -658,6 +695,20 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	}
 	delete(d.sandboxSeeds, id)
 	d.sessionMu.Unlock()
+	if resumed && prior.Intent != "" {
+		if err := d.lockAfterStart(ctx, id); err != nil {
+			return nil, err
+		}
+		live, ok := d.sessions.get(id)
+		prior, resumed = d.saved[id]
+		d.sessionMu.Unlock()
+		if ok {
+			return live, nil
+		}
+		if prior.Intent != "" {
+			return nil, fmt.Errorf("session %q has unresolved shim intent %q", id, prior.Intent)
+		}
+	}
 	if resumed {
 		if isSwitching(ctx) {
 			launch.Sandbox = ratchetSwitchSandbox(prior.Sandbox, launch.Sandbox)
@@ -822,16 +873,12 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	// is about to start, and not where a launch is only checked; the
 	// request's own variables keep what they say. Reuse the same configured
 	// snapshot that ResolveWith used to avoid TOCTOU with config reloads.
+	launchHasSecrets := hasConfiguredSecretRefs(req.GetAgent(), req.GetProfile(), env, configured)
 	if err := d.resolveLaunchSecretsWith(ctx, req.GetAgent(), req.GetProfile(), env, configured, &launch); err != nil {
 		return nil, err
 	}
 
-	// Populate standard Mako session environment variables for all agent runs.
-	mode := "main"
-	if parent != "" {
-		mode = "subagent"
-	}
-	launch.SetEnv("AGENT_MAKO_SESSION", id)
+	d.setSessionEnv(id, parent, parentNode, req, &launch)
 	if d.hookCommand != "" {
 		// What the session's hooks, status line and clipboard tools prove
 		// to the hook socket they are its own with; without it they are
@@ -839,20 +886,6 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 		if err := d.giveHookToken(id); err != nil {
 			d.log.Warn("hooks: no token for the session", "id", id, "err", err)
 		}
-	}
-	launch.SetEnv("AGENT_MAKO_PROJECT", req.GetProject())
-	launch.SetEnv("AGENT_MAKO_MODE", mode)
-	if nodeID := d.config().NodeID; nodeID != "" {
-		launch.SetEnv("AGENT_MAKO_NODE", nodeID)
-	}
-	if req.GetProfile() != "" {
-		launch.SetEnv("AGENT_MAKO_PROFILE", req.GetProfile())
-	}
-	if parent != "" {
-		launch.SetEnv("AGENT_MAKO_PARENT", parent)
-	}
-	if parentNode != "" {
-		launch.SetEnv("AGENT_MAKO_PARENT_NODE", parentNode)
 	}
 
 	if existed && previous.ForceFresh {
@@ -905,9 +938,7 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 		return nil, err
 	}
 	d.withLive(ctx, &launch.Launch, req.GetAgent(), id)
-	if d.clipTools != "" {
-		launch.SetEnv("PATH", d.clipTools+string(os.PathListSeparator)+cmp.Or(launch.Env["PATH"], os.Getenv("PATH")))
-	}
+
 	if err := skills.EnsureAgentSkills(req.GetAgent(), launch.Env); err != nil {
 		d.log.Warn("failed to sync mako built-in skills", "agent", req.GetAgent(), "err", err)
 	}
@@ -939,17 +970,94 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 			}
 		}
 	}
+	spec := session.Spec{ID: id, NodeID: d.config().NodeID, Agent: req.GetAgent(), Profile: req.GetProfile(),
+		Project: req.GetProject(), Cols: uint16(req.GetCols()), Rows: uint16(req.GetRows()), Worktree: req.GetWorktree(), OnChange: d.pokeStatus}
+	var opts codexShimOptions
+	d.sessionMu.Lock()
+	previous, ok := d.saved[id]
+	if ok != existed || (existed && previous.Info.GetConversationId() == "" && !isSwitching(ctx) && d.claimedLocked(id)[conversationID]) {
+		d.sessionMu.Unlock()
+		cleanup()
+		return nil, fmt.Errorf("session or conversation changed while %q was starting", id)
+	}
+	if d.saved == nil {
+		d.saved = make(map[string]savedSession)
+	}
+	entry := previous
+	entry.Info = &protocol.SessionInfo{Id: id, NodeId: spec.NodeID, Project: spec.Project, Agent: spec.Agent, Profile: spec.Profile, Worktree: spec.Worktree,
+		Name: previous.Info.GetName(), AutoTitle: previous.Info.GetAutoTitle(), Title: previous.Info.GetTitle(), ConversationId: conversationID, State: protocol.StateStopped}
+	entry.Request, entry.TranscriptPath = req, transcriptPath
+	entry.ParentID, entry.ParentNodeID, entry.PluginID = parent, parentNode, pluginID
+	entry.PinnedRepo, entry.PinnedRemote, entry.Sandbox = pinnedRepo, pinnedRemote, launch.Sandbox
+	entry.ForceFresh = false
+	if d.shimBinary != "" {
+		entry.Intent, entry.RunID = "starting", newSessionID()
+		if req.GetAgent() == "codex" {
+			entry.CodexRunID = newSessionID()
+			opts = codexShimOptions{ShimBinary: d.shimBinary, BuildHash: d.shimBuildHash, CodexRunID: entry.CodexRunID, WriteAheadRunID: d.codexWriteAhead(id)}
+		}
+		spec.RunID = entry.RunID
+	}
+	if entry.RunID != "" {
+		if err := d.storeSessionLocked(id, entry); err != nil {
+			d.sessionMu.Unlock()
+			cleanup()
+			return nil, err
+		}
+	}
+	d.sessionMu.Unlock()
+	if spec.RunID != "" {
+		defer func() {
+			if err != nil {
+				d.sessionMu.Lock()
+				if cur := d.saved[id]; cur.Intent == "starting" && cur.RunID == spec.RunID {
+					if existed {
+						d.saved[id] = previous
+					} else {
+						delete(d.saved, id)
+					}
+					if saveErr := d.saveSessionsLocked(); saveErr != nil {
+						err = errors.Join(err, saveErr)
+					}
+				}
+				d.sessionMu.Unlock()
+			}
+		}()
+		run, err := d.runDir()
+		if err != nil {
+			cleanup()
+			return nil, err
+		}
+		spec.Spawner = d.sessionSpawner(run)
+	}
 	var codexBridge *codexBridge
 	if req.GetAgent() == "codex" {
 		var stopCodex func()
-		codexBridge, stopCodex = d.prepareCodexAppServer(ctx, id, req.GetProject(), &launch, box, &conversationID, &transcriptPath)
+		codexBridge, stopCodex = d.prepareCodexAppServerWithShim(ctx, id, req.GetProject(), &launch, box, &conversationID, &transcriptPath, opts)
 		prevCleanup := cleanup
 		cleanup = func() {
 			stopCodex()
 			prevCleanup()
 		}
+		// A native launch can fall back to a standalone TUI. Record which
+		// controllers recovery should expect before the TUI publishes metadata.
+		if spec.RunID != "" {
+			d.sessionMu.Lock()
+			entry = d.saved[id]
+			if codexBridge == nil {
+				entry.CodexRunID = ""
+			}
+			entry.Info = proto.CloneOf(entry.Info)
+			entry.Info.ConversationId, entry.TranscriptPath = conversationID, transcriptPath
+			err = d.storeSessionLocked(id, entry)
+			d.sessionMu.Unlock()
+			if err != nil {
+				cleanup()
+				return nil, err
+			}
+		}
 	}
-	resumeWorkDir, appliedHint := d.applyResumeHint(id, req, &launch, previous, existed, box, sandboxRoots(req.GetProject(), extraDirs))
+	resumeWorkDir, appliedHint := d.applyResumeHint(ctx, id, req, &launch, previous, existed, launchHasSecrets, box, sandboxRoots(req.GetProject(), extraDirs))
 	if box != nil {
 		wrapped, err := sandbox.Command(*box, launch.Command)
 		if err != nil {
@@ -959,64 +1067,44 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 		launch.Command = wrapped
 	}
 
-	d.sessionMu.Lock()
-	previous, ok := d.saved[id]
-	if ok != existed {
-		d.sessionMu.Unlock()
-		cleanup()
-		return nil, fmt.Errorf("session %q changed while it was starting", id)
-	}
-	// A conversation recovered for an older saved session is only its own
-	// while no other session took it in the meantime.
-	if existed && previous.Info.GetConversationId() == "" && !isSwitching(ctx) && d.claimedLocked(id)[conversationID] {
-		d.sessionMu.Unlock()
-		cleanup()
-		return nil, fmt.Errorf("conversation %s already belongs to another session", conversationID)
-	}
-	s, err := session.Start(session.Spec{ID: id, NodeID: d.config().NodeID, Agent: req.GetAgent(), Profile: req.GetProfile(),
-		Project: req.GetProject(), WorkDir: resumeWorkDir, Command: launch.Command, Shown: launch.Shown, Env: launch.Env, Cols: uint16(req.GetCols()), Rows: uint16(req.GetRows()), Worktree: req.GetWorktree(), OnChange: d.pokeStatus,
-		OnResumeHint: func(h *resume.Hint) { d.persistResumeHint(id, h) }, Restored: appliedHint != nil})
+	spec.Command, spec.Shown, spec.Env = launch.Command, launch.Shown, launch.Env
+	spec.WorkDir = resumeWorkDir
+	spec.OnResumeHint = func(h *resume.Hint) { d.persistResumeHint(id, h) }
+	spec.InitialResumeHint = appliedHint.Clone()
+	spec.Restored = appliedHint != nil
+	s, err := session.Start(spec)
 	if err != nil {
-		d.sessionMu.Unlock()
 		cleanup()
 		return nil, err
 	}
 	s.SetConversation(conversationID, transcriptPath)
-	if existed {
-		s.SetName(previous.Info.GetName())
-		s.SetAutoTitle(previous.Info.GetAutoTitle())
-		s.SetTitle(previous.Info.GetTitle())
-	}
-	if d.saved == nil {
-		d.saved = map[string]savedSession{}
-	}
-	info := s.Info()
-	// Commands can embed ephemeral MCP config and secrets; only persist inputs.
-	info.Command = nil
-	pendingHandoff := previous.PendingHandoff
-	d.saved[id] = savedSession{
-		Info: info, Request: req, TranscriptPath: transcriptPath,
-		ParentID: parent, ParentNodeID: parentNode, PluginID: pluginID,
-		PinnedRepo: pinnedRepo, PinnedRemote: pinnedRemote,
-		Sandbox: launch.Sandbox, Segments: slices.Clone(previous.Segments),
-		PendingHandoff:   pendingHandoff,
-		PendingPromotion: previous.PendingPromotion,
-		WasRunning:       true,
-		ResumeHint:       appliedHint,
-	}
-	if err := d.saveSessionsLocked(); err != nil {
-		if existed {
-			d.saved[id] = previous
-		} else {
-			delete(d.saved, id)
+
+	d.sessionMu.Lock()
+	if spec.RunID != "" {
+		entry = d.saved[id]
+		if entry.Intent != "starting" || entry.RunID != spec.RunID {
+			d.sessionMu.Unlock()
+			_ = s.Close()
+			cleanup()
+			return nil, fmt.Errorf("session %q changed during spawn", id)
 		}
+		entry.Intent, entry.AgentPID = "live", s.PID()
+	}
+	s.SetName(entry.Info.GetName())
+	s.SetAutoTitle(entry.Info.GetAutoTitle())
+	s.SetTitle(entry.Info.GetTitle())
+	entry.Info, entry.TranscriptPath = s.Info(), transcriptPath
+	entry.Info.Command = nil
+	entry.WasRunning = true
+	entry.ResumeHint = appliedHint.Clone()
+	entry.Restored = appliedHint != nil
+	entry.WorkDir = resumeWorkDir
+	if err := d.storeSessionLocked(id, entry); err != nil {
 		d.sessionMu.Unlock()
 		_ = s.Close()
 		cleanup()
-		return nil, fmt.Errorf("save session: %w", err)
+		return nil, err
 	}
-	d.sessions.add(s)
-	d.seedDynamicModels(s)
 	if codexBridge != nil {
 		d.attachCodexBridge(s, codexBridge)
 	} else if fmr, ok := agentreg.As[agent.FastModeReader](req.GetAgent()); ok {
@@ -1025,15 +1113,7 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 			s.Report(&protocol.Usage{FastMode: new(fast)})
 		}
 	}
-	if peer := d.projectAgents.activate(s); peer != nil {
-		go d.deliverAgentMessages(peer)
-	}
-	d.trackConversation(s)
-	if parent != "" && parentNode == "" {
-		d.reportProjectAgent(s, parent)
-		go d.followProjectAgent(s, parent)
-	}
-	cleanupDone := d.registerSessionCleanup(s)
+	cleanupDone := d.wireLiveSessionLocked(s, entry)
 	startedOK = true
 	d.sessionMu.Unlock()
 
@@ -1041,13 +1121,11 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	// and lifecycle hooks may call back into plugin/session readers that take
 	// d.sessionMu.
 	d.log.Info("session started", "id", id, "agent", req.GetAgent(), "project", req.GetProject())
-	if wtRoot := cmp.Or(req.GetWorktree().GetPath(), linkedWorktreeForPath(req.GetProject()).GetPath()); wtRoot != "" {
-		d.worktreeHooks.noteOccupied(wtRoot)
-	}
+	d.postWireLiveSession(s, entry, cleanup, cleanupDone)
 	if pendingSetup != nil && launch.Sandbox == "" {
 		d.worktreeHooks.startSetup(d, *pendingSetup)
 	}
-	if pendingHandoff != "" {
+	if pendingHandoff := entry.PendingHandoff; pendingHandoff != "" {
 		if d.deliverSessionNotice(d.ctx, s, pendingHandoff) {
 			d.clearPendingHandoff(id, pendingHandoff)
 		}
@@ -1055,18 +1133,86 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	if startsSession(ctx, existed) && launch.Sandbox == "" {
 		d.sessionStartHooks(s)
 	}
+	return s, nil
+}
+
+func (d *Daemon) wireLiveSessionLocked(s *session.Session, entry savedSession) chan struct{} {
+	d.sessions.add(s)
+	if peer := d.projectAgents.activate(s); peer != nil {
+		go d.deliverAgentMessages(peer)
+	}
+	d.trackConversation(s)
+	if parent := entry.ParentID; parent != "" && entry.ParentNodeID == "" {
+		d.reportProjectAgent(s, parent)
+		go d.followProjectAgent(s, parent)
+	}
+	return d.registerSessionCleanup(s)
+}
+
+func (d *Daemon) postWireLiveSession(s *session.Session, entry savedSession, cleanup func(), cleanupDone chan struct{}) {
+	d.seedDynamicModels(s)
+	id, req := s.ID(), entry.Request
+	if wtRoot := cmp.Or(req.GetWorktree().GetPath(), linkedWorktreeForPath(req.GetProject()).GetPath()); wtRoot != "" {
+		d.worktreeHooks.noteOccupied(wtRoot)
+	}
 	go func() {
 		defer d.finishSessionCleanup(s, cleanupDone)
 		<-s.Done()
-		if launch.Sandbox == "" && s.EndUntold() {
+		if s.Detached() {
+			return
+		}
+		if s.TransportLost() {
+			// Controller transport dropped without confirming child exit: keep
+			// the live journal intent intact, but remove the exited Session from
+			// the live registry so subsequent Close/--kill-sessions uses the
+			// unattached-shim close path instead of skipping closeUnattachedShims.
+			d.sessions.removeIf(id, s)
+			return
+		}
+		if entry.Sandbox == "" && s.EndUntold() {
 			d.sessionEndHooks(s)
 		}
 		d.live.resetSuggestion(id)
 		cleanup()
 		d.markSessionStopped(id)
 		d.releaseSession(id)
+		d.sessionMu.Lock()
+		if current, ok := d.saved[id]; ok && (current.Intent == "live" || current.Intent == "starting") {
+			if registered, _ := d.sessions.get(id); registered == s {
+				current = current.stopped(s.Info().ExitCode)
+				if err := d.storeSessionLocked(id, current); err != nil {
+					d.log.Error("record session exit", "id", id, "err", err)
+				}
+			}
+		}
+		d.sessionMu.Unlock()
 	}()
-	return s, nil
+}
+
+func (d *Daemon) setSessionEnv(id, parent, parentNode string, req *protocol.OpenSession, launch *agentspec.Launch) {
+	// Populate standard Mako session environment variables for all agent runs.
+	mode := "main"
+	if parent != "" {
+		mode = "subagent"
+	}
+	launch.SetEnv("AGENT_MAKO_SESSION", id)
+	launch.SetEnv("AGENT_MAKO_PROJECT", req.GetProject())
+	launch.SetEnv("AGENT_MAKO_MODE", mode)
+	if nodeID := d.config().NodeID; nodeID != "" {
+		launch.SetEnv("AGENT_MAKO_NODE", nodeID)
+	}
+	if req.GetProfile() != "" {
+		launch.SetEnv("AGENT_MAKO_PROFILE", req.GetProfile())
+	}
+	if parent != "" {
+		launch.SetEnv("AGENT_MAKO_PARENT", parent)
+	}
+	if parentNode != "" {
+		launch.SetEnv("AGENT_MAKO_PARENT_NODE", parentNode)
+	}
+	if !launch.IsACP() && d.clipTools != "" {
+		launch.SetEnv("PATH", d.clipTools+string(os.PathListSeparator)+cmp.Or(launch.Env["PATH"], os.Getenv("PATH")))
+	}
 }
 
 func (d *Daemon) clearPendingHandoff(id, expected string) {
@@ -1109,6 +1255,10 @@ func (d *Daemon) waitSessionCleanupByID(ctx context.Context, id string) (*sessio
 func (d *Daemon) claimStart(ctx context.Context, id string) (*session.Session, error) {
 	for {
 		d.sessionMu.Lock()
+		if d.shuttingDown {
+			d.sessionMu.Unlock()
+			return nil, errors.New("daemon is shutting down")
+		}
 		if s, ok := d.sessions.get(id); ok {
 			d.sessionMu.Unlock()
 			return s, nil
@@ -1254,13 +1404,33 @@ func (d *Daemon) renameSession(id, name string) (*protocol.SessionInfo, error) {
 	return entry.Info, nil
 }
 
+// lockAfterStart returns holding sessionMu once the current launch commits or
+// rolls back. A close must never delete a record between intent and spawn.
+func (d *Daemon) lockAfterStart(ctx context.Context, id string) error {
+	for {
+		d.sessionMu.Lock()
+		wait := d.starting[id]
+		if wait == nil {
+			return nil
+		}
+		d.sessionMu.Unlock()
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
 func (d *Daemon) closeSession(id string) error {
 	release, err := d.switchGuard.acquireWait(d.ctx, id)
 	if err != nil {
 		return err
 	}
 	defer release()
-	d.sessionMu.Lock()
+	if err := d.lockAfterStart(d.ctx, id); err != nil {
+		return err
+	}
 	entry, ok := d.saved[id]
 	s, live := d.sessions.get(id)
 	if !ok && !live {
@@ -1301,9 +1471,39 @@ func (d *Daemon) closeSession(id string) error {
 			}
 		}
 	}
+	if ok {
+		closing := entry
+		closing.Intent = "closing"
+		if err := d.storeSessionLocked(id, closing); err != nil {
+			d.sessionMu.Unlock()
+			return err
+		}
+	}
+	// Keep an explicit user close from being reported to a parent as an
+	// unexpected agent exit while the closing record is still on disk.
+	if live {
+		endClose := d.beginSwitchClose(id, protocol.TimeOf(s.Info().GetStartedAt()).UnixNano())
+		defer endClose()
+	}
+	d.sessionMu.Unlock()
+	if live {
+		_ = s.Close()
+		d.waitSessionCleanup(s)
+		if s.TransportLost() && (entry.RunID != "" || entry.CodexRunID != "") {
+			if err := d.closeUnattachedShims(id, entry); err != nil {
+				return err
+			}
+		}
+	} else if entry.RunID != "" || entry.CodexRunID != "" {
+		if err := d.closeUnattachedShims(id, entry); err != nil {
+			return err
+		}
+	}
+	d.sessionMu.Lock()
 	delete(d.saved, id)
 	if err := d.saveSessionsLocked(); err != nil {
 		if ok {
+			entry.Intent = "closing"
 			d.saved[id] = entry
 		}
 		d.sessionMu.Unlock()
@@ -1325,9 +1525,6 @@ func (d *Daemon) closeSession(id string) error {
 		d.plugins.RefreshBackgroundSandboxFloors()
 	}
 
-	if live {
-		_ = s.Close()
-	}
 	d.dropCheckpoints(id, root, wtRepo)
 	d.invalidatePriorSegments(id)
 	d.forgetSwitchClose(id)
@@ -1383,11 +1580,15 @@ func (d *Daemon) sleepSession(id string) (*protocol.SessionInfo, error) {
 		return nil, fmt.Errorf("session %q is not resting: %s", id, why)
 	}
 	next := entry
+	next.Intent = "stopping"
 	next.Info = proto.CloneOf(info)
 	next.Info.Command = nil // as a start saves it: no ephemeral paths or secrets
 	next.Info.State, next.Info.Busy, next.Info.Idle, next.Info.ExitCode = protocol.StateStopped, false, false, nil
-	next.Info.Tasks, next.Info.Dialog, next.Info.AuthError = nil, nil, nil
+	next.Info.Tasks, next.Info.Dialog, next.Info.AuthError, next.Info.ProgramStatus = nil, nil, nil, nil
 	next.WasRunning = false
+	next.ResumeHint = nil
+	next.Restored = false
+	next.WorkDir = ""
 	d.saved[id] = next
 	if err := d.saveSessionsLocked(); err != nil {
 		d.saved[id] = entry
@@ -1398,6 +1599,10 @@ func (d *Daemon) sleepSession(id string) (*protocol.SessionInfo, error) {
 	d.sessionMu.Unlock()
 
 	_ = s.Close()
+	d.waitSessionCleanup(s)
+	if err := d.finishStopping(id); err != nil {
+		return nil, err
+	}
 	d.endSessionSecrets(id)
 	d.live.forget(id)
 	d.log.Info("session asleep", "id", id, "agent", info.GetAgent())
@@ -1428,7 +1633,7 @@ func (d *Daemon) resumeSession(ctx context.Context, id string) (*session.Session
 			d.sessionMu.Unlock()
 			return nil, fmt.Errorf("session %q has no saved launch to resume", id)
 		}
-		next := entry
+		next := entry.stopped(nil)
 		next.Info = proto.CloneOf(info)
 		next.Info.Command = nil // as a start saves it: no ephemeral paths or secrets
 		next.Info.Name = cmp.Or(info.GetName(), entry.Info.GetName())
@@ -1437,7 +1642,7 @@ func (d *Daemon) resumeSession(ctx context.Context, id string) (*session.Session
 		next.Info.ConversationId = cmp.Or(info.GetConversationId(), entry.Info.GetConversationId())
 		next.Info.State, next.Info.Busy, next.Info.Idle, next.Info.ExitCode = protocol.StateStopped, false, false, nil
 		next.Info.Status, next.Info.StatusAt, next.Info.Approval = "", nil, nil
-		next.Info.Tasks, next.Info.Dialog, next.Info.AuthError = nil, nil, nil
+		next.Info.Tasks, next.Info.Dialog, next.Info.AuthError, next.Info.ProgramStatus = nil, nil, nil, nil
 		if tp := s.TranscriptPath(); tp != "" {
 			next.TranscriptPath = tp
 		}
@@ -1534,4 +1739,112 @@ func resumable(info *protocol.SessionInfo) bool {
 	_, launches := entry.Driver.(agent.Launcher)
 	_, logs := entry.Driver.(agent.Logs)
 	return ok && launches && logs
+}
+
+// storeSessionLocked changes memory and the durable journal together.
+func (d *Daemon) storeSessionLocked(id string, entry savedSession) error {
+	old, existed := d.saved[id]
+	d.saved[id] = entry
+	if err := d.saveSessionsLocked(); err != nil {
+		if existed {
+			d.saved[id] = old
+		} else {
+			delete(d.saved, id)
+		}
+		return err
+	}
+	return nil
+}
+
+func (entry savedSession) stopped(exitCode *int64) savedSession {
+	entry.ACP, entry.ACPInit = nil, nil
+	entry.Intent, entry.RunID, entry.CodexRunID, entry.AgentPID = "", "", "", 0
+	entry.Info = proto.CloneOf(entry.Info)
+	entry.Info.State, entry.Info.Busy, entry.Info.Idle, entry.Info.ExitCode = protocol.StateStopped, false, false, exitCode
+	return entry
+}
+
+func (d *Daemon) finishStopping(id string) error {
+	d.sessionMu.Lock()
+	defer d.sessionMu.Unlock()
+	if entry, ok := d.saved[id]; ok && entry.Intent == "stopping" {
+		return d.storeSessionLocked(id, entry.stopped(nil))
+	}
+	return nil
+}
+
+func (d *Daemon) codexWriteAhead(id string) func(string) error {
+	return func(runID string) error {
+		d.sessionMu.Lock()
+		defer d.sessionMu.Unlock()
+		entry := d.saved[id]
+		if entry.Intent != "starting" && entry.Intent != "live" {
+			return fmt.Errorf("session %q no longer starting or live", id)
+		}
+		entry.CodexRunID, entry.Intent = runID, "starting"
+		return d.storeSessionLocked(id, entry)
+	}
+}
+
+// Session.Restart chooses the next PTY generation internally. Wrap the spawn
+// boundary so its ID is durable before the host can create a second process.
+// P preserves the session package's private process type.
+type journaledSpawn[P interface{ Close() error }] struct {
+	d     *Daemon
+	spawn func(context.Context, session.SpawnRequest) (P, error)
+	pid   *int
+}
+
+func journalSpawn[P interface{ Close() error }](d *Daemon, spawn func(context.Context, session.SpawnRequest) (P, error)) journaledSpawn[P] {
+	return journaledSpawn[P]{d: d, spawn: spawn}
+}
+
+func (d *Daemon) sessionSpawner(run string) session.Spawner {
+	// Each Session serializes its own spawn and restart requests.
+	var meta shimwire.Metadata
+	spawner := session.NewShimSpawner(d.shimBinary, run, "session", func(m shimwire.Metadata) { meta = m })
+	j := journalSpawn(d, spawner.Spawn)
+	j.pid = &meta.AgentPID
+	return j
+}
+
+func (j journaledSpawn[P]) Spawn(ctx context.Context, req session.SpawnRequest) (P, error) {
+	var zero P
+	d := j.d
+	d.sessionMu.Lock()
+	entry := d.saved[req.SessionID]
+	restart := entry.RunID != req.RunID
+	if entry.Intent != "starting" && entry.Intent != "live" {
+		d.sessionMu.Unlock()
+		return zero, fmt.Errorf("session %q no longer starting or live", req.SessionID)
+	}
+	if restart {
+		entry.Intent, entry.RunID = "starting", req.RunID
+		if err := d.storeSessionLocked(req.SessionID, entry); err != nil {
+			d.sessionMu.Unlock()
+			return zero, err
+		}
+	}
+	d.sessionMu.Unlock()
+	proc, err := j.spawn(ctx, req)
+	if err != nil || !restart {
+		return proc, err
+	}
+	d.sessionMu.Lock()
+	entry = d.saved[req.SessionID]
+	if entry.RunID == req.RunID && entry.Intent == "starting" {
+		entry.Intent = "live"
+		if j.pid != nil {
+			entry.AgentPID = *j.pid
+		}
+		err = d.storeSessionLocked(req.SessionID, entry)
+	} else {
+		err = fmt.Errorf("session %q changed during restart", req.SessionID)
+	}
+	d.sessionMu.Unlock()
+	if err != nil {
+		_ = proc.Close()
+		return zero, err
+	}
+	return proc, nil
 }

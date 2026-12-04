@@ -47,6 +47,13 @@ func (p *Parser) Hint() *Hint {
 	return p.hint.Clone()
 }
 
+// Seed initializes the parser's tracked hint (for example when a session is
+// started or reattached with an already-persisted hint) so a subsequent OSC
+// 7577 clear sequence is reported as a change.
+func (p *Parser) Seed(h *Hint) {
+	p.hint = h.Clone()
+}
+
 // Feed consumes a raw PTY output chunk and updates the stored resume hint
 // whenever a valid OSC 7577 sequence completes. It returns changed=true if the
 // active hint was updated or cleared by this chunk, along with a clone of the
@@ -143,7 +150,8 @@ func (p *Parser) Feed(chunk []byte, now time.Time) (changed bool, hint *Hint) {
 				p.numLen = 0
 				p.state = stateOSCNum
 			case 0x1b:
-				// Stay in stateOSCESC.
+				p.payload = p.payload[:0]
+				p.state = stateESC
 			default:
 				p.payload = p.payload[:0]
 				p.state = stateGround
@@ -523,7 +531,7 @@ func validateArgv(argv []string) bool {
 	if len(argv) == 0 {
 		return false
 	}
-	if strings.TrimSpace(argv[0]) == "" || strings.ContainsAny(argv[0], " \t\r\n\x00") {
+	if strings.TrimSpace(argv[0]) == "" || strings.ContainsAny(argv[0], "\t\r\n\x00") {
 		return false
 	}
 	for _, arg := range argv {

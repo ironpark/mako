@@ -1,23 +1,27 @@
 package protocol
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/ironpark/mako/internal/wire/agentcli"
+)
 
 // Helper subcommand arguments shared between makod (HookMain) and mako-gui
 // (legacy helper forwarding without linking internal/daemon).
 const (
-	ArgAgentMCP           = "agent-mcp"
-	ArgAgentMCPExec       = "agent-mcp-exec"
-	ArgAgentMsg           = "agent-msg"
-	ArgAgentSecret        = "agent-secret"
-	ArgAgentSecretAskpass = "agent-secret-askpass"
-	ArgAgentPlugin        = "agent-plugin"
-	ArgAgentProject       = "agent-project"
-	ArgAgySidecar         = "agy-sidecar"
-	ArgHook               = "hook"
-	ArgClip               = "clip"
-	ArgStatusLine         = "statusline"
-	ArgSSHBridge          = "ssh-bridge"
-	ArgSSHBridgeCheck     = "--ssh-bridge-check"
+	ArgAgentMCP           = agentcli.ArgAgentMCP
+	ArgAgentMCPExec       = agentcli.ArgAgentMCPExec
+	ArgAgentMsg           = agentcli.ArgAgentMsg
+	ArgAgentSecret        = agentcli.ArgAgentSecret
+	ArgAgentSecretAskpass = agentcli.ArgAgentSecretAskpass
+	ArgAgentPlugin        = agentcli.ArgAgentPlugin
+	ArgAgentProject       = agentcli.ArgAgentProject
+	ArgAgySidecar         = agentcli.ArgAgySidecar
+	ArgHook               = agentcli.ArgHook
+	ArgClip               = agentcli.ArgClip
+	ArgStatusLine         = agentcli.ArgStatusLine
+	ArgSSHBridge          = agentcli.ArgSSHBridge
+	ArgSSHBridgeCheck     = agentcli.ArgSSHBridgeCheck
 )
 
 var helperArgs = []string{

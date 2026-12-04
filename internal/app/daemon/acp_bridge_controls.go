@@ -58,7 +58,10 @@ func (b *acpBridge) dispatchPrompt(ctx context.Context, text string, resolveAtta
 	defer b.v2PromptMu.Unlock()
 
 	blocks, images := b.buildV2PromptBlocks(text, resolveAttachments)
-	b.beginTurnState(ctx, text, images)
+	if err := b.beginTurnState(ctx, text, images); err != nil {
+		b.handlePromptError(err)
+		return err
+	}
 	promptCtx, cancel := context.WithTimeout(b.ctx, acpInitTimeout)
 	defer cancel()
 	if _, err := b.agent.V2.Prompt(promptCtx, &acp2.PromptRequest{
@@ -71,7 +74,12 @@ func (b *acpBridge) dispatchPrompt(ctx context.Context, text string, resolveAtta
 	return nil
 }
 
-func (b *acpBridge) beginTurnState(ctx context.Context, text string, images []string) {
+func (b *acpBridge) beginTurnState(ctx context.Context, text string, images []string) error {
+	b.applyMu.Lock()
+	defer b.applyMu.Unlock()
+	b.transcriptMu.Lock()
+	b.replayRecords = nil
+	b.transcriptMu.Unlock()
 	b.flushOpenMessage()
 
 	s := b.session()
@@ -102,9 +110,26 @@ func (b *acpBridge) beginTurnState(ctx context.Context, text string, images []st
 	b.curThought.Reset()
 	b.curImages = nil
 	b.stateMu.Unlock()
+	// Publish the user record and new open turn before the agent can receive
+	// the prompt, including when it goes offline before its first update.
+	if b.checkpointReady.Load() {
+		p, err := b.checkpointLocked()
+		if err != nil {
+			return err
+		}
+		return b.stdio.SendACPCheckpoint(p)
+	}
+	return nil
 }
 
 func (b *acpBridge) runV1TurnQueue() {
+	if b.restoredTurn != nil {
+		select {
+		case <-b.restoredTurn:
+		case <-b.ctx.Done():
+			return
+		}
+	}
 	for {
 		select {
 		case <-b.ctx.Done():
@@ -138,7 +163,10 @@ func (b *acpBridge) executeV1Turn(q acpQueuedPrompt) {
 		b.turnMu.Unlock()
 	}()
 
-	b.beginTurnState(b.ctx, q.text, images)
+	if err := b.beginTurnState(b.ctx, q.text, images); err != nil {
+		b.handlePromptError(err)
+		return
+	}
 
 	turn, err := b.v1Sess.Prompt(turnCtx, blocks...)
 	if err != nil {
@@ -146,6 +174,14 @@ func (b *acpBridge) executeV1Turn(q acpQueuedPrompt) {
 		return
 	}
 	resp, err := turn.Wait()
+	b.applyMu.Lock()
+	defer b.applyMu.Unlock()
+	if b.detached.Load() {
+		return
+	}
+	b.applied = max(b.applied, b.promptReplySeq)
+	b.promptReplySeq = 0
+	defer b.requestCheckpoint()
 	b.flushOpenMessage()
 	b.finishLiveStep()
 
@@ -206,6 +242,11 @@ drained:
 	} else if b.v1Sess != nil {
 		_ = b.v1Sess.Cancel(cancelCtx)
 	}
+	// Release the restored v1 turn gate only AFTER draining v1Queue and sending
+	// session/cancel so runV1TurnQueue cannot race ahead with a stale prompt.
+	if b.restoredTurn != nil {
+		b.restoredTurnDone.Do(func() { close(b.restoredTurn) })
+	}
 	b.d.approvals.cancelSession(b.sessionID)
 	b.d.secretAsks.abortSession(b.sessionID)
 	b.killActiveTerminals()
@@ -220,6 +261,9 @@ drained:
 }
 
 func (b *acpBridge) handlePromptError(err error) {
+	if b.detached.Load() {
+		return
+	}
 	b.flushOpenMessage()
 	b.d.live.clear(b.sessionID)
 	seq := b.nextSeq()
@@ -259,6 +303,9 @@ func (b *acpBridge) configure(ctx context.Context, mode, model, effort string) e
 		if err := b.setConfigChoice(ctx, "effort", effort); err != nil {
 			return err
 		}
+	}
+	if b.checkpointReady.Load() {
+		return b.sendCheckpoint()
 	}
 	return nil
 }
@@ -514,6 +561,7 @@ func (b *acpBridge) applyV2ConfigOptions(opts []acp2.SessionConfigOption) {
 }
 
 func (b *acpBridge) syncSessionControls() {
+	defer b.requestCheckpoint()
 	s := b.session()
 	if s == nil {
 		return
@@ -583,6 +631,7 @@ func (b *acpBridge) applyV1Commands(cmds []acp1.AvailableCommand) {
 	b.stateMu.Lock()
 	b.commands = out
 	b.stateMu.Unlock()
+	b.requestCheckpoint()
 }
 
 func (b *acpBridge) applyV2Commands(cmds []acp2.AvailableCommand) {
@@ -606,6 +655,7 @@ func (b *acpBridge) applyV2Commands(cmds []acp2.AvailableCommand) {
 	b.stateMu.Lock()
 	b.commands = out
 	b.stateMu.Unlock()
+	b.requestCheckpoint()
 }
 
 func (b *acpBridge) availableCommands() *protocol.Commands {

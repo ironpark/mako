@@ -2,7 +2,6 @@ package config
 
 import (
 	"maps"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -234,20 +233,6 @@ func HeldSecretConsumers(grants *secretref.Grants, cfg *Config) ([]HeldSecretCon
 // secretref.ErrChanged when a sync changed it since.
 func (h HeldSecretConsumer) Approve(grants *secretref.Grants) error {
 	return grants.ApproveHeld(h.Key, h.Consumer)
-}
-
-// approveLocalEdits grants each consumer of references that next, which
-// the user saves, changes from the file at path: the user's own edit,
-// which a peer's sync made before does not hold back. One left as the
-// file has it is left as it was granted, or refused. Digests previously
-// marked synced by a peer are never auto-approved here, and read/parse
-// errors leave grants untouched.
-func approveLocalEdits(path string, next *Config) {
-	doc, err := ReadDocument(path)
-	if err != nil {
-		return
-	}
-	updateSecretGrants(filepath.Dir(path), doc, next, nil, nil)
 }
 
 // updateSecretGrants updates secret-grants.json after merging or saving next

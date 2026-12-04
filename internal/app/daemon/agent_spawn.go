@@ -477,7 +477,7 @@ func (d *Daemon) spawnRemoteProjectAgent(ctx context.Context, peer *agentPeer, c
 		childInfo.ParentNodeId = d.config().NodeID
 	}
 	d.projectAgents.recordRemoteChild(childInfo, peer.id, scope)
-	running := childInfo.GetState() == protocol.StateRunning && childInfo.GetStatus() != protocol.AgentDone && childInfo.GetStatus() != protocol.AgentIdle
+	running := childInfo.GetState() == protocol.StateRunning && childInfo.GetStatus() != protocol.AgentDone && childInfo.GetStatus() != protocol.AgentIdle && childInfo.GetStatus() != protocol.AgentError
 	caller.ReportSubagent("", childInfo.GetId(), running, time.Now().UnixNano())
 	go d.followRemoteProjectAgent(caller, childInfo.GetId(), scope)
 
@@ -516,7 +516,7 @@ func (d *Daemon) followProjectAgent(child *session.Session, parentID string) {
 // turn, and returns child's info.
 func (d *Daemon) reportProjectAgent(child *session.Session, parentID string) *protocol.SessionInfo {
 	info := child.Info()
-	running := info.GetState() == protocol.StateRunning && info.GetStatus() != protocol.AgentDone && info.GetStatus() != protocol.AgentIdle
+	running := info.GetState() == protocol.StateRunning && info.GetStatus() != protocol.AgentDone && info.GetStatus() != protocol.AgentIdle && info.GetStatus() != protocol.AgentError
 	if parent, ok := d.sessions.get(parentID); ok {
 		parent.ReportSubagent("", child.ID(), running, time.Now().UnixNano())
 	}

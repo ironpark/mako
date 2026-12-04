@@ -22,16 +22,18 @@ func keyedDialog(open ggui.Binding[bool], content ggui.Widget) *ui.DialogWidget 
 	return ui.Dialog(open, newDialogKeyNav(open, content))
 }
 
-// alertAsk configures a confirmation dialog with Cancel and Confirm buttons.
+// alertAsk configures a confirmation dialog with an optional secondary action.
 type alertAsk struct {
-	Open        ggui.Binding[bool]
-	Title       string
-	Body        string
-	Action      string // confirm button label; defaults to T("Continue")
-	Cancel      string // cancel button label; defaults to T("Cancel")
-	Destructive bool
-	Confirm     func()
-	OnCancel    func()
+	Open            ggui.Binding[bool]
+	Title           string
+	Body            string
+	Action          string // confirm button label; defaults to T("Continue")
+	Cancel          string // cancel button label; defaults to T("Cancel")
+	Destructive     bool
+	Confirm         func()
+	SecondaryAction string
+	SecondaryRun    func()
+	OnCancel        func()
 }
 
 // alertDialog builds a modal confirmation dialog matching ui.AlertDialog's
@@ -58,8 +60,7 @@ func alertDialog(a alertAsk) ggui.Widget {
 		lines = append(lines, muted(widget.Text(a.Body)))
 	}
 	header := widget.Column(lines...).Gap(6).Align(widget.AlignStretch)
-	actions := newDialogKeyNav(a.Open, widget.Row(cancelBtn, confirmBtn).Gap(8))
-	return ui.Dialog(a.Open, header).
+	dialog := ui.Dialog(a.Open, header).
 		Name(a.Title).
 		Dismissible(false).
 		CloseButton(false).
@@ -67,8 +68,16 @@ func alertDialog(a alertAsk) ggui.Widget {
 			if !answered && a.OnCancel != nil {
 				a.OnCancel()
 			}
-		}).
-		Footer(actions)
+		})
+	var actions ggui.Widget
+	if a.SecondaryAction != "" && a.SecondaryRun != nil {
+		secondaryBtn := ui.Button(a.SecondaryAction, func() { finish(a.SecondaryRun) }).Outline()
+		actions = widget.Wrap(cancelBtn, secondaryBtn, confirmBtn).Gap(8)
+		dialog.Width(640)
+	} else {
+		actions = widget.Row(cancelBtn, confirmBtn).Gap(8)
+	}
+	return dialog.Footer(newDialogKeyNav(a.Open, actions))
 }
 
 // dialogKeyNav wraps a dialog's content (or footer) inside its FocusTrap to

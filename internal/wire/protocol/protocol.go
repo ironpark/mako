@@ -184,6 +184,8 @@ const (
 	TypeTextModelTestResult      Type = "text_model_test_result"
 	TypePromoteToWorktree        Type = "promote_to_worktree"
 	TypePromoteToWorktreeResult  Type = "promote_to_worktree_result"
+	TypeShutdownDaemon           Type = "shutdown_daemon"
+	TypeShutdownDaemonResult     Type = "shutdown_daemon_result"
 )
 
 // The ops of a RepoTrust.

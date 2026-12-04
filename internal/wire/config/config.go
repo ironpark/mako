@@ -346,7 +346,7 @@ type AHP struct {
 	AllowCreate bool `json:"allow_create,omitempty"`
 }
 
-// Participation modes for overlay transit on ivnp_net and i2p.
+// Participation modes for overlay transit on ivnp_net.
 const (
 	ParticipationOff         = "off"
 	ParticipationLight       = "light"
@@ -372,8 +372,8 @@ type P2P struct {
 	// RelayedOnly disables direct 0-hop paths on ivnp_net and keeps ivnp_net
 	// isolated from lan live stream roaming.
 	RelayedOnly bool `json:"relayed_only,omitempty"`
-	// Participation sets overlay transit contribution on ivnp_net and i2p:
-	// "off", "light" (default), "warm", or "contributor".
+	// Participation sets overlay transit contribution on ivnp_net (public i2p
+	// fallback never contributes transit): "off", "light" (default), "warm", or "contributor".
 	Participation string `json:"participation,omitempty"`
 	// Relay is a legacy setting retained for migration compatibility: when
 	// Participation is empty and Relay is true, EffectiveParticipation returns

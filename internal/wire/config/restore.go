@@ -60,6 +60,10 @@ type RestoreRule struct {
 	// Empty defaults to RestoreFlagKeep. Set to RestoreFlagDrop or
 	// RestoreFlagRefuse for strict allowlist mode.
 	DefaultFlagPolicy RestoreFlagAction `json:"default_flag_policy,omitempty"`
+	// MaxPositionals, when non-nil, limits the number of positional arguments
+	// permitted on resume (for example, 1 for ssh host-only without a remote
+	// command, or 0 for no positional arguments).
+	MaxPositionals *int `json:"max_positionals,omitempty"`
 }
 
 // IsZero reports whether r has no configured fields.
@@ -81,6 +85,11 @@ func (r Restore) Clone() Restore {
 
 // Clone returns a deep copy of rule.
 func (rule RestoreRule) Clone() RestoreRule {
+	var maxPos *int
+	if rule.MaxPositionals != nil {
+		v := *rule.MaxPositionals
+		maxPos = &v
+	}
 	return RestoreRule{
 		Program:           rule.Program,
 		Directories:       slices.Clone(rule.Directories),
@@ -88,6 +97,7 @@ func (rule RestoreRule) Clone() RestoreRule {
 		Flags:             maps.Clone(rule.Flags),
 		FlagValues:        maps.Clone(rule.FlagValues),
 		DefaultFlagPolicy: rule.DefaultFlagPolicy,
+		MaxPositionals:    maxPos,
 	}
 }
 

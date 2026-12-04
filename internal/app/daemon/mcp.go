@@ -140,17 +140,13 @@ func (d *Daemon) withContextServers(ctx context.Context, launch *agentspec.Launc
 	servers := d.resolveExternalServers(ctx, launch.ContextServers)
 	release := func() {}
 	var builtin agent.Server
-	hasAgentMCP := d.projectAgents.url != "" || d.projectAgents.socket != ""
+	hasAgentMCP := d.projectAgents.socket != ""
 	if hasAgentMCP {
 		builtin, release = d.projectAgents.server(d.ctx, d.hookBinary, session, parent)
-		// Some drivers pass HTTP bearer tokens via process environment variables
-		// (readable across sessions on macOS via KERN_PROCARGS2). Prefer the
-		// stdio bridge, which reads its token from the session's 0600 file.
-		if stdio, ok := takes.(agent.StdioMCP); ok && stdio.PrefersStdioMCP() && builtin.Command != "" {
-			builtin.URL, builtin.BearerToken = "", ""
-		}
 		if d.agentMCPEnabled(launch.ContextServers) {
-			servers = append(servers, builtin)
+			if builtin.Command != "" {
+				servers = append(servers, builtin)
+			}
 			// Expose the CLI socket path; helper commands read the session's
 			// bearer token from its 0600 token file rather than process env.
 			if d.projectAgents.cliSocket != "" {
@@ -193,7 +189,7 @@ func (d *Daemon) withContextServers(ctx context.Context, launch *agentspec.Launc
 			a, _ := agentspec.Lookup(info.GetAgent(), d.agents())
 			picks := profileContextServers(a, info.GetProfile())
 			next := d.resolveExternalServers(rctx, picks)
-			if d.sessionAgentMCPEnabled(info) {
+			if d.sessionAgentMCPEnabled(info) && builtin.Command != "" {
 				next = append(next, builtin)
 			}
 			next = d.withSecretShims(next, session, !sharedConfig)

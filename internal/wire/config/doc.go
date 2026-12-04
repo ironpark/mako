@@ -443,7 +443,9 @@ func (doc *Document) decodeSection(sec string, val json.RawMessage, fullBody []b
 		doc.Config.SSHHosts = hosts
 	case "restore":
 		var r Restore
-		if err := json.Unmarshal(val, &r); err != nil {
+		dec := json.NewDecoder(bytes.NewReader(val))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&r); err != nil {
 			doc.sectionErr[sec] = err
 			return
 		}

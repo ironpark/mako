@@ -228,7 +228,7 @@ type Config struct {
 	I2PFallback bool
 	// RelayedOnly disables 0-hop direct paths on ivnp_net and isolates ivnp_net from lan roaming.
 	RelayedOnly bool
-	// Participation controls overlay transit contribution on ivnp_net and i2p:
+	// Participation controls overlay transit contribution on ivnp_net:
 	// "off", "light", "warm", or "contributor".
 	Participation string
 	// Mesh joins a self-hosted dedicated IVNP network, nil for none.
@@ -323,10 +323,11 @@ type stateConnEntry struct {
 }
 
 type ctrlDialAttempt struct {
-	done   chan struct{}
-	cancel context.CancelFunc
-	sess   *ctrlSession
-	err    error
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int
+	sess    *ctrlSession
+	err     error
 }
 
 type trustWaitResult struct {
@@ -969,15 +970,14 @@ func (h *Host) buildRouterAndDestConfig(ident *ivnp.Identity, cleanup *[]func())
 	dialLegs = append(dialLegs, ivnp.DialLeg{Network: ivnp.NetworkNameIVNP, After: 0})
 
 	// 4. Optional public I2P fallback ("i2p", netId=2).
+	// Public I2P is strictly fallback-only and never contributes transit or floodfill.
 	if cfg.I2PFallback {
-		i2pOpts := []ivnp.NetworkOption{
-			ivnp.WithParticipation(overlayPart),
+		i2pPart := ivnp.ParticipationOnDemand
+		if cfg.Mobile {
+			i2pPart = ivnp.ParticipationClient
 		}
-		if overlayPart == ivnp.ParticipationLight {
-			i2pOpts = append(i2pOpts, ivnp.WithTransitLimits(ivnp.TransitLimits{
-				MaxTunnels:         lightMaxTransitTunnels,
-				MaxBandwidthBytesS: lightMaxTransitBandwidthBytesS,
-			}))
+		i2pOpts := []ivnp.NetworkOption{
+			ivnp.WithParticipation(i2pPart),
 		}
 		if cfg.Mobile {
 			i2pOpts = append(i2pOpts,
@@ -1621,11 +1621,12 @@ func (h *Host) refreshLANAddrs(fromOSWatcher bool) {
 		}
 	}
 
-	if !fromOSWatcher && !lanChanged {
-		h.lanRefreshMu.Unlock()
-		return
-	}
-	if fromOSWatcher && !lanChanged && !snapChanged {
+	if h.netSnapInit {
+		if !lanChanged && !snapChanged {
+			h.lanRefreshMu.Unlock()
+			return
+		}
+	} else if !lanChanged {
 		h.lanRefreshMu.Unlock()
 		return
 	}
@@ -1758,7 +1759,7 @@ func (h *Host) refreshLANAddrs(fromOSWatcher bool) {
 		}); err != nil {
 			h.log.Debug("notify network change failed", "err", err)
 		}
-		notifyLAN = lanChanged || (fromOSWatcher && h.lanEnabled)
+		notifyLAN = lanChanged || ((fromOSWatcher || snapChanged) && h.lanEnabled)
 		notifyNetwork = true
 	}
 
@@ -2133,6 +2134,7 @@ func (h *Host) SendStateFor(ctx context.Context, id PeerID, requireTrust bool, d
 	if !stateAllowed() {
 		return ErrNotTrusted
 	}
+	seq := h.nextStateSeq()
 
 	sendOnce := func() error {
 		if ctx.Err() != nil {
@@ -2192,7 +2194,7 @@ func (h *Host) SendStateFor(ctx context.Context, id PeerID, requireTrust bool, d
 			_ = conn.SetWriteDeadline(time.Now().Add(trustTimeout))
 		}
 		var hdr [12]byte
-		binary.BigEndian.PutUint64(hdr[0:8], h.nextStateSeq())
+		binary.BigEndian.PutUint64(hdr[0:8], seq)
 		binary.BigEndian.PutUint32(hdr[8:12], uint32(len(data)))
 		if _, err := conn.Write(hdr[:]); err != nil {
 			return err
@@ -2376,6 +2378,9 @@ func (h *Host) importPeerHints(ctx context.Context, target PeerID, addrs []strin
 }
 
 func (h *Host) dialControl(ctx context.Context, target PeerID) (*ctrlSession, error) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	h.ctrlMu.Lock()
 	if h.ctrlClosed {
 		h.ctrlMu.Unlock()
@@ -2385,23 +2390,37 @@ func (h *Host) dialControl(ctx context.Context, target PeerID) (*ctrlSession, er
 		h.ctrlMu.Unlock()
 		return existing, nil
 	}
-	if attempt := h.ctrlDialing[target]; attempt != nil {
-		h.ctrlMu.Unlock()
-		select {
-		case <-attempt.done:
-			return attempt.sess, attempt.err
-		case <-h.done:
-			return nil, net.ErrClosed
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
+	attempt := h.ctrlDialing[target]
+	if attempt == nil {
+		dialCtx, dialCancel := context.WithCancel(h.ctx)
+		attempt = &ctrlDialAttempt{done: make(chan struct{}), cancel: dialCancel, waiters: 1}
+		h.ctrlDialing[target] = attempt
+		h.sessionWG.Add(1)
+		go h.runControlDial(dialCtx, target, attempt)
+	} else {
+		attempt.waiters++
 	}
-	dialCtx, dialCancel := context.WithCancel(ctx)
-	attempt := &ctrlDialAttempt{done: make(chan struct{}), cancel: dialCancel}
-	h.ctrlDialing[target] = attempt
 	h.ctrlMu.Unlock()
 
-	stopHost := context.AfterFunc(h.ctx, dialCancel)
+	select {
+	case <-attempt.done:
+		return attempt.sess, attempt.err
+	case <-h.done:
+		return nil, net.ErrClosed
+	case <-ctx.Done():
+		h.ctrlMu.Lock()
+		attempt.waiters--
+		if attempt.waiters == 0 && h.ctrlDialing[target] == attempt {
+			delete(h.ctrlDialing, target)
+			attempt.cancel()
+		}
+		h.ctrlMu.Unlock()
+		return nil, ctx.Err()
+	}
+}
+
+func (h *Host) runControlDial(dialCtx context.Context, target PeerID, attempt *ctrlDialAttempt) {
+	defer h.sessionWG.Done()
 	addr := net.JoinHostPort(target.String(), strconv.Itoa(portControl))
 	var (
 		conn net.Conn
@@ -2427,8 +2446,7 @@ func (h *Host) dialControl(ctx context.Context, target PeerID) (*ctrlSession, er
 			break
 		}
 	}
-	stopHost()
-	dialCancel()
+	attempt.cancel()
 	if err == nil && conn != nil {
 		sess, err = h.installControl(target, conn, true)
 		if err != nil {
@@ -2443,10 +2461,11 @@ func (h *Host) dialControl(ctx context.Context, target PeerID) (*ctrlSession, er
 		}
 	}
 	attempt.sess, attempt.err = sess, err
-	delete(h.ctrlDialing, target)
+	if h.ctrlDialing[target] == attempt {
+		delete(h.ctrlDialing, target)
+	}
 	close(attempt.done)
 	h.ctrlMu.Unlock()
-	return sess, err
 }
 
 func isRetryableNetDBLookupErr(err error) bool {
@@ -2562,9 +2581,9 @@ func (h *Host) installControl(target PeerID, conn net.Conn, outbound bool) (*ctr
 		h.ctrlMu.Unlock()
 	}
 	if evicted != nil {
+		h.trust.forgetQuiet(evicted.remote, evicted)
 		evicted.close()
 		h.shutInbound(evicted.remote)
-		h.trust.forgetQuiet(evicted.remote, evicted)
 	}
 	if cancelDial != nil {
 		cancelDial()

@@ -11,7 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/claude"
+	"github.com/ironpark/mako/internal/agent/codex"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -63,7 +66,7 @@ exec sleep 60
 	return bin
 }
 
-func TestOpenSessionHTTPMCPProxyBypassClaudeAndCodex(t *testing.T) {
+func TestOpenSessionStdioMCPAndProxyBypassClaudeAndCodex(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	t.Setenv("NO_PROXY", "corp.internal,127.0.0.1")
 	t.Setenv("no_proxy", "extra.local,corp.internal")
@@ -96,58 +99,66 @@ func TestOpenSessionHTTPMCPProxyBypassClaudeAndCodex(t *testing.T) {
 	}
 	t.Cleanup(d.sessions.closeAll)
 
-	// 1. Claude session receives local HTTP MCP server and merged NO_PROXY + no_proxy.
+	// 1. Both Claude and Codex use the stdio MCP bridge (keeping tokens out of
+	// process env) and do not mutate NO_PROXY when only stdio MCP is present.
 	sClaude, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "claude", Project: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer sClaude.Close()
 	gotClaude := waitForEnvFile(t, filepath.Join(outDir, sClaude.ID()+".env"))
-	wantMerged := "corp.internal,127.0.0.1,extra.local,localhost,::1"
-	if gotClaude["NO_PROXY"] != wantMerged || gotClaude["no_proxy"] != wantMerged {
-		t.Fatalf("claude proxy env: NO_PROXY=%q no_proxy=%q, want %q", gotClaude["NO_PROXY"], gotClaude["no_proxy"], wantMerged)
+	if gotClaude["MAKO_MCP_TOKEN_MAKO"] != "" || gotClaude[agentMCPTokenEnv] != "" {
+		t.Fatalf("claude stdio bridge leaked MCP token into env: %v", gotClaude)
+	}
+	if gotClaude["NO_PROXY"] != "corp.internal,127.0.0.1" || gotClaude["no_proxy"] != "extra.local,corp.internal" {
+		t.Fatalf("claude stdio session unexpectedly mutated NO_PROXY=%q no_proxy=%q", gotClaude["NO_PROXY"], gotClaude["no_proxy"])
 	}
 
-	// 2. Codex defaults to the stdio MCP bridge (keeping tokens out of process
-	// env), and when using loopback HTTP MCP (no stdio socket) receives merged
-	// NO_PROXY + no_proxy.
-	sCodexStdio, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "codex", Project: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sCodexStdio.Close()
-	gotCodexStdio := waitForEnvFile(t, filepath.Join(outDir, sCodexStdio.ID()+".env"))
-	if gotCodexStdio["MAKO_MCP_TOKEN_MAKO"] != "" || gotCodexStdio[agentMCPTokenEnv] != "" {
-		t.Fatalf("codex stdio bridge leaked MCP token into env: %v", gotCodexStdio)
-	}
-
-	prevSock := d.projectAgents.socket
-	d.projectAgents.socket = ""
 	sCodex, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "codex", Project: t.TempDir()})
-	d.projectAgents.socket = prevSock
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer sCodex.Close()
 	gotCodex := waitForEnvFile(t, filepath.Join(outDir, sCodex.ID()+".env"))
-	if gotCodex["NO_PROXY"] != wantMerged || gotCodex["no_proxy"] != wantMerged {
-		t.Fatalf("codex proxy env: NO_PROXY=%q no_proxy=%q, want %q", gotCodex["NO_PROXY"], gotCodex["no_proxy"], wantMerged)
+	if gotCodex["MAKO_MCP_TOKEN_MAKO"] != "" || gotCodex[agentMCPTokenEnv] != "" {
+		t.Fatalf("codex stdio bridge leaked MCP token into env: %v", gotCodex)
 	}
 
-	// 3. Explicit OpenSession.Env NO_PROXY override wins over ambient while still adding loopback hosts.
-	sOverride, err := d.openSession(t.Context(), &protocol.OpenSession{
-		Agent:   "claude",
-		Project: t.TempDir(),
-		Env:     map[string]string{"NO_PROXY": "custom.only"},
-	})
-	if err != nil {
-		t.Fatal(err)
+	// 2. External loopback HTTP MCP servers still merge NO_PROXY + no_proxy for
+	// both Claude and Codex, and respect explicit launch env overrides.
+	wantMerged := "corp.internal,127.0.0.1,extra.local,localhost,::1"
+	loopbackSrv := []agent.Server{{ID: "local-ext", URL: "http://127.0.0.1:9999/mcp"}}
+	for _, tc := range []struct {
+		name string
+		drv  agent.Servers
+		cmd  string
+	}{
+		{"claude", claude.New(), claudeBin},
+		{"codex", codex.New(), codexBin},
+	} {
+		l := &agent.Launch{Command: []string{tc.cmd}}
+		cleanup, err := tc.drv.WithServers(l, loopbackSrv, t.TempDir(), "s-"+tc.name)
+		if err != nil {
+			t.Fatalf("%s WithServers: %v", tc.name, err)
+		}
+		cleanup()
+		if l.Env["NO_PROXY"] != wantMerged || l.Env["no_proxy"] != wantMerged {
+			t.Fatalf("%s loopback proxy env: NO_PROXY=%q no_proxy=%q, want %q", tc.name, l.Env["NO_PROXY"], l.Env["no_proxy"], wantMerged)
+		}
 	}
-	defer sOverride.Close()
-	gotOverride := waitForEnvFile(t, filepath.Join(outDir, sOverride.ID()+".env"))
+
+	lOverride := &agent.Launch{
+		Command: []string{claudeBin},
+		Env:     map[string]string{"NO_PROXY": "custom.only"},
+	}
+	cleanup, err := claude.New().WithServers(lOverride, loopbackSrv, t.TempDir(), "s-override")
+	if err != nil {
+		t.Fatalf("claude WithServers override: %v", err)
+	}
+	cleanup()
 	wantOverride := "custom.only,127.0.0.1,localhost,::1"
-	if gotOverride["NO_PROXY"] != wantOverride || gotOverride["no_proxy"] != wantOverride {
-		t.Fatalf("override proxy env: NO_PROXY=%q no_proxy=%q, want %q", gotOverride["NO_PROXY"], gotOverride["no_proxy"], wantOverride)
+	if lOverride.Env["NO_PROXY"] != wantOverride || lOverride.Env["no_proxy"] != wantOverride {
+		t.Fatalf("override proxy env: NO_PROXY=%q no_proxy=%q, want %q", lOverride.Env["NO_PROXY"], lOverride.Env["no_proxy"], wantOverride)
 	}
 }
 

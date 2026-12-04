@@ -9,6 +9,7 @@ import (
 
 	"github.com/ironpark/mako/internal/app/ahp"
 	"github.com/ironpark/mako/internal/app/daemon"
+	"github.com/ironpark/mako/internal/mesh/daemonctl"
 	"github.com/ironpark/mako/internal/wire/config"
 )
 
@@ -92,7 +93,7 @@ func useTestDaemon(t *testing.T, cfg *config.Config) *testDaemon {
 		}
 	})
 	t.Cleanup(func() { SetDetachedDaemonSpawner(prevSpawn) })
-	prevStop := SetDetachedDaemonStopper(func(context.Context, string) error {
+	prevStop := SetDetachedDaemonStopper(func(context.Context, daemonctl.StopOptions) error {
 		bg.stop()
 		return nil
 	})

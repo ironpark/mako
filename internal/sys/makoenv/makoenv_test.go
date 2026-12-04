@@ -157,9 +157,55 @@ func TestRunDirAndSocketPathLongFallback(t *testing.T) {
 	}
 }
 
-func TestRunDirTmpFallbackWhenTempDirTooLong(t *testing.T) {
+func TestShimSocketDirAndSecurity(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("/tmp fallback is Unix-only")
+		run := filepath.Join(t.TempDir(), "run")
+		got := ShimSocketDir(run)
+		if got != filepath.Join(run, "shims") {
+			t.Fatalf("ShimSocketDir = %q", got)
+		}
+		return
+	}
+	shortRun, err := os.MkdirTemp("/tmp", "ms")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(shortRun) })
+	if got := ShimSocketDir(shortRun); got != filepath.Join(shortRun, "shims") {
+		t.Fatalf("short ShimSocketDir = %q, want %q", got, filepath.Join(shortRun, "shims"))
+	}
+
+	longRun := filepath.Join(t.TempDir(), strings.Repeat("a", 65), "run")
+	got := ShimSocketDir(longRun)
+	if !strings.HasPrefix(got, "/tmp/mako-s-") {
+		t.Fatalf("long ShimSocketDir = %q, expected /tmp/mako-s- prefix", got)
+	}
+	if len(filepath.Join(got, "0123456789abcdef0123456789abcdef.sock")) > maxShimSocketBytes {
+		t.Fatalf("fallback socket path too long: %q", got)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(got) })
+	ensured, err := EnsureShimSocketDir(longRun)
+	if err != nil {
+		t.Fatalf("EnsureShimSocketDir: %v", err)
+	}
+	if ensured != got {
+		t.Fatalf("EnsureShimSocketDir = %q, want %q", ensured, got)
+	}
+
+	// Reject symlink at shim socket dir path.
+	target := t.TempDir()
+	_ = os.RemoveAll(got)
+	if err := os.Symlink(target, got); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EnsureShimSocketDir(longRun); err == nil {
+		t.Fatal("expected EnsureShimSocketDir to reject symlink")
+	}
+}
+
+func TestRunDirTmpFallbackWhenTempDirTooLong(t *testing.T) {
+	if runtime.GOOS == "windows" || runtime.GOOS == "android" || runtime.GOOS == "ios" {
+		t.Skip("/tmp fallback is desktop Unix-only")
 	}
 	longTmp := filepath.Join(t.TempDir(), strings.Repeat("t", 80))
 	t.Setenv("TMPDIR", longTmp)
@@ -177,5 +223,168 @@ func TestRunDirTmpFallbackWhenTempDirTooLong(t *testing.T) {
 
 	if run != wantRun {
 		t.Fatalf("RunDir = %q, want %q", run, wantRun)
+	}
+}
+
+func TestRunDirLongFallbackIgnoresTMPDIR(t *testing.T) {
+	if runtime.GOOS == "windows" || runtime.GOOS == "android" || runtime.GOOS == "ios" {
+		t.Skip("/tmp fallback is desktop Unix-only")
+	}
+	longDir := filepath.Join(t.TempDir(), strings.Repeat("x", 90))
+	sum := sha256.Sum256([]byte(longDir))
+	wantName := fmt.Sprintf("mako-%d-%s", os.Getuid(), hex.EncodeToString(sum[:6]))
+	wantRun := filepath.Join("/tmp", wantName)
+	t.Cleanup(func() { _ = os.RemoveAll(wantRun) })
+
+	// Simulate macOS GUI/CLI with a short per-user TMPDIR (/var/folders/... style).
+	shortTmp, err := os.MkdirTemp("/tmp", "vf-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(shortTmp) })
+
+	t.Setenv("TMPDIR", shortTmp)
+	runWithTMPDIR, err := RunDir(longDir)
+	if err != nil {
+		t.Fatalf("RunDir with TMPDIR: %v", err)
+	}
+	if runWithTMPDIR != wantRun {
+		t.Fatalf("RunDir with TMPDIR=%q = %q, want %q", shortTmp, runWithTMPDIR, wantRun)
+	}
+
+	// Simulate non-interactive SSH with TMPDIR unset.
+	t.Setenv("TMPDIR", "")
+	runWithoutTMPDIR, err := RunDir(longDir)
+	if err != nil {
+		t.Fatalf("RunDir without TMPDIR: %v", err)
+	}
+	if runWithoutTMPDIR != runWithTMPDIR {
+		t.Fatalf("RunDir mismatch: with TMPDIR=%q vs without TMPDIR=%q", runWithTMPDIR, runWithoutTMPDIR)
+	}
+}
+
+func TestDirAndRunDirTrailingSlashNormalization(t *testing.T) {
+	custom := t.TempDir()
+	t.Setenv(EnvHome, custom+string(os.PathSeparator)+string(os.PathSeparator))
+
+	gotDir, err := Dir()
+	if err != nil {
+		t.Fatalf("Dir(): %v", err)
+	}
+	wantDir := filepath.Clean(custom)
+	if gotDir != wantDir {
+		t.Fatalf("Dir() = %q, want %q", gotDir, wantDir)
+	}
+
+	longDir := filepath.Join(t.TempDir(), strings.Repeat("a", 50), strings.Repeat("b", 50))
+	runClean, err := RunDir(longDir)
+	if err != nil {
+		t.Fatalf("RunDir(clean): %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(runClean) })
+
+	runSlash, err := RunDir(longDir + string(os.PathSeparator))
+	if err != nil {
+		t.Fatalf("RunDir(trailing slash): %v", err)
+	}
+	if runSlash != runClean {
+		t.Fatalf("RunDir(trailing slash) = %q, want %q", runSlash, runClean)
+	}
+}
+
+func TestRunDirRejectsSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix symlink permission test")
+	}
+
+	t.Run("short_path", func(t *testing.T) {
+		dir, err := os.MkdirTemp("/tmp", "mako-sym-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		if len(filepath.Join(dir, "run")) > maxSocketPath {
+			t.Fatalf("expected short path <= %d, got %q", maxSocketPath, filepath.Join(dir, "run"))
+		}
+		target := t.TempDir()
+		if err := os.Chmod(target, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(dir, "run")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := RunDir(dir); err == nil {
+			t.Fatal("RunDir succeeded on symlinked run dir, want error")
+		}
+		fi, err := os.Stat(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != 0o755 {
+			t.Fatalf("symlink target mode changed to %o, want 0755", fi.Mode().Perm())
+		}
+	})
+
+	t.Run("long_tmp_fallback", func(t *testing.T) {
+		if runtime.GOOS == "android" || runtime.GOOS == "ios" {
+			t.Skip("/tmp fallback is desktop Unix-only")
+		}
+		longDir := filepath.Join(t.TempDir(), strings.Repeat("s", 50), strings.Repeat("y", 50))
+		sum := sha256.Sum256([]byte(filepath.Clean(longDir)))
+		tmpRun := filepath.Join("/tmp", fmt.Sprintf("mako-%d-%s", os.Getuid(), hex.EncodeToString(sum[:6])))
+		_ = os.RemoveAll(tmpRun)
+		t.Cleanup(func() { _ = os.RemoveAll(tmpRun) })
+
+		target := t.TempDir()
+		if err := os.Chmod(target, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, tmpRun); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := RunDir(longDir); err == nil {
+			t.Fatal("RunDir succeeded on symlinked /tmp fallback dir, want error")
+		}
+		fi, err := os.Stat(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != 0o755 {
+			t.Fatalf("symlink target mode changed to %o, want 0755", fi.Mode().Perm())
+		}
+	})
+}
+
+func TestLegacyRunDirAndIsSecureExistingDir(t *testing.T) {
+	if runtime.GOOS == "windows" || runtime.GOOS == "android" || runtime.GOOS == "ios" {
+		t.Skip("desktop Unix-only")
+	}
+	shortTmp, err := os.MkdirTemp("/tmp", "vf-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(shortTmp) })
+	t.Setenv("TMPDIR", shortTmp)
+
+	longDir := filepath.Join(t.TempDir(), strings.Repeat("l", 85))
+	legacy := LegacyRunDir(longDir)
+	if legacy == "" || !strings.HasPrefix(legacy, shortTmp+string(filepath.Separator)) {
+		t.Fatalf("LegacyRunDir(%q) = %q, want prefix %q", longDir, legacy, shortTmp)
+	}
+	if IsSecureExistingDir(legacy) {
+		t.Fatalf("IsSecureExistingDir(%q) = true before creation", legacy)
+	}
+	if err := os.MkdirAll(legacy, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if !IsSecureExistingDir(legacy) {
+		t.Fatalf("IsSecureExistingDir(%q) = false after creation", legacy)
+	}
+	linkPath := filepath.Join(shortTmp, "link-run")
+	if err := os.Symlink(legacy, linkPath); err != nil {
+		t.Fatal(err)
+	}
+	if IsSecureExistingDir(linkPath) {
+		t.Fatalf("IsSecureExistingDir(%q) = true for symlink", linkPath)
 	}
 }

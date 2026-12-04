@@ -23,7 +23,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -222,27 +221,18 @@ func tomlInlineTable(v string) (map[string]string, error) {
 // --mcp-config gives it, once the test says a window watches, then runs
 // a command with the secret through mako-secret exec.
 func askSecret(out, name string) error {
-	var mcpURL, auth string
+	var makoSrv launcher
 	for _, a := range os.Args[1:] {
 		if path, ok := strings.CutPrefix(a, "--mcp-config="); ok {
-			b, err := os.ReadFile(path)
+			servers, err := readServersFile(path)
 			if err != nil {
 				return err
 			}
-			var doc struct {
-				Servers map[string]struct {
-					URL     string            `json:"url"`
-					Headers map[string]string `json:"headers"`
-				} `json:"mcpServers"`
-			}
-			if err := json.Unmarshal(b, &doc); err != nil {
-				return err
-			}
-			mcpURL, auth = doc.Servers["mako"].URL, doc.Servers["mako"].Headers["Authorization"]
+			makoSrv = servers["mako"]
 		}
 	}
-	if mcpURL == "" || auth == "" {
-		return errors.New("no mako MCP server over HTTP given")
+	if makoSrv.Command == "" {
+		return errors.New("no mako MCP server stdio command given")
 	}
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		if _, err := os.Stat(filepath.Join(out, goFile)); err == nil {
@@ -256,10 +246,12 @@ func askSecret(out, name string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	client := sdk.NewClient(&sdk.Implementation{Name: "secretagent", Version: "1"}, nil)
-	cs, err := client.Connect(ctx, &sdk.StreamableClientTransport{
-		Endpoint:   mcpURL,
-		HTTPClient: &http.Client{Transport: authTransport{auth}},
-	}, nil)
+	cmd := exec.Command(makoSrv.Command, makoSrv.Args...)
+	cmd.Env = append(os.Environ(), "MAKO_E2E_AGENT="+name)
+	for k, v := range makoSrv.Env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	cs, err := client.Connect(ctx, &sdk.CommandTransport{Command: cmd}, nil)
 	if err != nil {
 		return fmt.Errorf("connect to mako's MCP server: %w", err)
 	}
@@ -314,14 +306,6 @@ func contentText(res *sdk.CallToolResult) string {
 		}
 	}
 	return strings.Join(parts, "\n")
-}
-
-type authTransport struct{ auth string }
-
-func (t authTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	r = r.Clone(r.Context())
-	r.Header.Set("Authorization", t.auth)
-	return http.DefaultTransport.RoundTrip(r)
 }
 
 // serveCanary is the MCP server the launcher becomes: it notes the

@@ -3,6 +3,9 @@ package session
 import (
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
+	"github.com/ironpark/mako/internal/agent/osc7501"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -33,10 +36,11 @@ import (
 
 // published is what recomputeLocked last made of a session's evidence.
 type published struct {
-	status    protocol.AgentStatus
-	at        time.Time
-	approval  string              // the ID of the approval held, "" for none
-	authError *protocol.AuthError // active provider auth failure, nil for none
+	status        protocol.AgentStatus
+	at            time.Time
+	approval      string                  // the ID of the approval held, "" for none
+	authError     *protocol.AuthError     // active provider auth failure, nil for none
+	programStatus *protocol.ProgramStatus // effective OSC 7501 status, nil for none
 
 	// seq numbers the changes to status, approval, and authError; attention
 	// is the seq of the last that asks for the user: a turn done, a request
@@ -87,19 +91,29 @@ func (s *Session) recomputeLocked(now time.Time) {
 	if !s.headless && !s.agentsWorking && protocol.AtWork(s.status) && now.Sub(s.LastOutput()) > staleWork && now.Sub(s.statusAt) > staleWork {
 		s.endWorkLocked(now)
 	}
+	// If a CLI program reported OSC 7501 working and then exited or was
+	// interrupted without sending clear/done, expire its stale working status
+	// after the same inactivity window used for agent turns.
+	if !s.headless && !s.hasAgentDriverLocked() && s.progStatus != nil && s.progStatus.GetState() == osc7501.StateWorking &&
+		now.Sub(s.LastOutput()) > staleWork && now.Sub(protocol.TimeOf(s.progStatus.GetUpdatedAt())) > staleWork {
+		s.progTracker.Reset()
+		s.progStatus = nil
+	}
 	status, at := s.deriveLocked(now, true)
 	approval := s.approval.GetId()
 	authErr := s.authError
+	progStatus := s.progStatus
 	if s.state == protocol.StateExited {
 		authErr = nil
+		progStatus = nil
 	}
 	p := &s.pub
-	if status == p.status && approval == p.approval && authErrorEqual(authErr, p.authError) {
+	if status == p.status && approval == p.approval && authErrorEqual(authErr, p.authError) && programStatusEqual(progStatus, p.programStatus) {
 		p.at = at // renewed evidence of the same: no change to tell
 		return
 	}
-	prev, prevApproval, prevAuthErr := p.status, p.approval, p.authError
-	p.status, p.at, p.approval, p.authError = status, at, approval, authErr
+	prev, prevApproval, prevAuthErr, prevProg := p.status, p.approval, p.authError, p.programStatus
+	p.status, p.at, p.approval, p.authError, p.programStatus = status, at, approval, authErr, proto.CloneOf(progStatus)
 	p.seq++
 	switch {
 	case protocol.AtWork(status):
@@ -112,12 +126,20 @@ func (s *Session) recomputeLocked(now time.Time) {
 		p.inTurn = false
 	}
 	authAttention := authErr != nil && !authErrorEqual(authErr, prevAuthErr)
-	if asks := status == protocol.AgentWaiting && (prev != protocol.AgentWaiting || approval != prevApproval && approval != ""); asks ||
-		status == protocol.AgentDone && prev != protocol.AgentDone || authAttention {
-		p.attention = p.seq
-		// A new status/approval/auth attention event supersedes any earlier
-		// notice so subsequent finished turns do not keep displaying stale text.
-		s.notice = nil
+	progAttention := !s.progSuppressAttention && !s.hasAgentDriverLocked() && s.isProgramAttentionChangeLocked(progStatus, prevProg, now)
+	if !s.progSuppressAttention {
+		if asks := status == protocol.AgentWaiting && (prev != protocol.AgentWaiting || approval != prevApproval && approval != ""); asks ||
+			status == protocol.AgentDone && prev != protocol.AgentDone ||
+			status == protocol.AgentError && prev != protocol.AgentError ||
+			authAttention || progAttention {
+			p.attention = p.seq
+			if progAttention {
+				s.progLastAttentionAt = now
+			}
+			// A new status/approval/auth/program attention event supersedes any earlier
+			// notice so subsequent finished turns do not keep displaying stale text.
+			s.notice = nil
+		}
 	}
 	s.changedLocked()
 }
@@ -136,6 +158,81 @@ func authErrorEqual(a, b *protocol.AuthError) bool {
 		a.GetCommand() == b.GetCommand()
 }
 
+// programStatusEqual compares two ProgramStatus messages by their user-visible
+// fields, ignoring UpdatedAt and Seq so duplicate OSC 7501 reports do not spam
+// state_seq or attention notifications.
+func programStatusEqual(a, b *protocol.ProgramStatus) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.GetState() == b.GetState() &&
+		a.GetId() == b.GetId() &&
+		a.GetKind() == b.GetKind() &&
+		a.GetApp() == b.GetApp() &&
+		a.GetTitle() == b.GetTitle() &&
+		a.GetMessage() == b.GetMessage() &&
+		a.GetProgress() == b.GetProgress()
+}
+
+// programStatusAttentionEqual ignores Progress in addition to UpdatedAt/Seq so
+// progress updates on a blocked record do not re-trigger attention notifications.
+func programStatusAttentionEqual(a, b *protocol.ProgramStatus) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.GetState() == b.GetState() &&
+		a.GetId() == b.GetId() &&
+		a.GetKind() == b.GetKind() &&
+		a.GetApp() == b.GetApp() &&
+		a.GetTitle() == b.GetTitle() &&
+		a.GetMessage() == b.GetMessage()
+}
+
+// programAttentionCooldown throttles repeated same-state OSC 7501 attention
+// notifications (e.g. a test runner emitting many done/error records in a burst)
+// while still notifying immediately on state transitions or blocked-kind changes.
+const programAttentionCooldown = 5 * time.Second
+
+func (s *Session) isProgramAttentionChangeLocked(cur, prev *protocol.ProgramStatus, now time.Time) bool {
+	if cur == nil {
+		return false
+	}
+	switch cur.GetState() {
+	case osc7501.StateBlocked, osc7501.StateDone, osc7501.StateError:
+		if programStatusAttentionEqual(cur, prev) {
+			return false
+		}
+		// State entry/transition or blocked kind change always notifies immediately.
+		if prev == nil || cur.GetState() != prev.GetState() {
+			return true
+		}
+		if cur.GetState() == osc7501.StateBlocked && cur.GetKind() != prev.GetKind() {
+			return true
+		}
+		// Repeated records within the same attention state are rate-limited.
+		return s.progLastAttentionAt.IsZero() || now.Sub(s.progLastAttentionAt) >= programAttentionCooldown
+	default:
+		return false
+	}
+}
+
+func programAgentStatus(state string) protocol.AgentStatus {
+	switch state {
+	case osc7501.StateWorking:
+		return protocol.AgentWorking
+	case osc7501.StateBlocked:
+		return protocol.AgentWaiting
+	case osc7501.StateDone:
+		return protocol.AgentDone
+	case osc7501.StateError:
+		return protocol.AgentError
+	case osc7501.StateIdle:
+		return protocol.AgentIdle
+	default:
+		return ""
+	}
+}
+
 // deriveLocked is what the evidence says the agent is doing, and since
 // when, by the order at the head of this file; its subagents left out
 // unless subagents.
@@ -151,6 +248,9 @@ func (s *Session) deriveLocked(now time.Time, subagents bool) (protocol.AgentSta
 	}
 	if subagents && s.agentsWorking && s.status != protocol.AgentWaiting && !protocol.AtWork(s.status) {
 		return protocol.AgentWorking, s.statusAt
+	}
+	if s.status == "" && !s.hasAgentDriverLocked() && s.progStatus != nil {
+		return programAgentStatus(s.progStatus.GetState()), protocol.TimeOf(s.progStatus.GetUpdatedAt())
 	}
 	return s.status, s.statusAt
 }

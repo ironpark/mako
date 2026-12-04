@@ -82,4 +82,15 @@ public interface SnapshotOrBuilder extends
    * @return The styled.
    */
   boolean getStyled();
+
+  /**
+   * <code>.mako.v2.ProgramStatus program_status = 8 [json_name = "programStatus"];</code>
+   * @return Whether the programStatus field is set.
+   */
+  boolean hasProgramStatus();
+  /**
+   * <code>.mako.v2.ProgramStatus program_status = 8 [json_name = "programStatus"];</code>
+   * @return The programStatus.
+   */
+  dev.ironpark.mako.v2.ProgramStatus getProgramStatus();
 }

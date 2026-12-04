@@ -208,7 +208,7 @@ cli)
 	trap 'rm -rf "$stage"' EXIT
 
 	ldflags="-s -w -buildid= -X github.com/ironpark/mako/internal/wire/config.Version=$version"
-	for bin in mako makod; do
+	for bin in mako makod mako-core; do
 		out_bin="$stage/${bin}${ext}"
 		env -i \
 			PATH="$gobin_dir:/usr/local/bin:/usr/bin:/bin" \
@@ -254,12 +254,14 @@ cli)
 	host_os=$(GOTOOLCHAIN="$toolchain" "$go_bin" env GOHOSTOS)
 	host_arch=$(GOTOOLCHAIN="$toolchain" "$go_bin" env GOHOSTARCH)
 	if [ "$host_os/$host_arch" = "$goos/$goarch" ]; then
-		ver_out=$("$stage/makod${ext}" -version)
-		echo "makod -version: $ver_out"
-		if [ "$ver_out" != "makod $version" ]; then
-			echo "repro-build: makod -version returned '$ver_out', expected 'makod $version'" >&2
-			exit 1
-		fi
+		for bin in makod mako-core; do
+			ver_out=$("$stage/${bin}${ext}" -version)
+			echo "$bin -version: $ver_out"
+			if [ "$ver_out" != "$bin $version" ]; then
+				echo "repro-build: $bin -version returned '$ver_out', expected '$bin $version'" >&2
+				exit 1
+			fi
+		done
 	fi
 
 	cp "$repo_root/README.md" "$stage/README.md"
@@ -268,7 +270,7 @@ cli)
 		zip_stage=$(mktemp -d)
 		trap 'rm -rf "$stage" "$zip_stage"' EXIT
 		mkdir -p "$zip_stage/$name"
-		cp -f "$stage/mako.exe" "$stage/makod.exe" "$stage/README.md" "$zip_stage/$name/"
+		cp -f "$stage/mako.exe" "$stage/makod.exe" "$stage/mako-core.exe" "$stage/README.md" "$zip_stage/$name/"
 		archive="$outdir_abs/${name}.zip"
 		rm -f "$archive"
 		run_repro_pack zip "$epoch" "$archive" "$zip_stage"
@@ -379,6 +381,7 @@ package)
 		)
 		verify_binary "$outdir_abs/$app_name.app/Contents/MacOS/mako-gui" darwin "$arch"
 		verify_binary "$outdir_abs/$app_name.app/Contents/MacOS/makod" darwin "$arch"
+		verify_binary "$outdir_abs/$app_name.app/Contents/MacOS/mako-core" darwin "$arch"
 		dmg="mako-${ver_plain}-macos-${arch}.dmg"
 		mv -f "$outdir_abs/$app_name.dmg" "$outdir_abs/$dmg"
 		;;
@@ -390,10 +393,15 @@ package)
 		)
 		exe="$outdir_abs/$app_name.exe"
 		makod_exe="$outdir_abs/makod.exe"
+		mako_core_exe="$outdir_abs/mako-core.exe"
 		dll="$outdir_abs/ggfx_driver.dll"
 		setup_raw="$outdir_abs/$app_name-Setup.exe"
 		if [ ! -f "$makod_exe" ]; then
 			echo "repro-build: expected $makod_exe beside $exe from [[build.binaries]]" >&2
+			exit 1
+		fi
+		if [ ! -f "$mako_core_exe" ]; then
+			echo "repro-build: expected $mako_core_exe beside $exe from [[build.binaries]]" >&2
 			exit 1
 		fi
 		if [ ! -f "$dll" ] && [ "$build_renderer" = zig ]; then
@@ -406,11 +414,13 @@ package)
 		fi
 		verify_binary "$exe" windows "$arch"
 		verify_binary "$makod_exe" windows "$arch"
+		verify_binary "$mako_core_exe" windows "$arch"
 		verify_binary "$setup_raw" windows "$arch"
 		setup="$outdir_abs/mako-${ver_plain}-windows-${arch}-setup.exe"
 		mv -f "$setup_raw" "$setup"
 		cp -f "$exe" "$zip_stage/$app_name.exe"
 		cp -f "$makod_exe" "$zip_stage/makod.exe"
+		cp -f "$mako_core_exe" "$zip_stage/mako-core.exe"
 		if [ -f "$dll" ]; then
 			cp -f "$dll" "$zip_stage/ggfx_driver.dll"
 		fi
@@ -431,6 +441,7 @@ package)
 		fi
 		verify_binary "$tree/usr/bin/mako" linux "$arch"
 		verify_binary "$tree/usr/bin/makod" linux "$arch"
+		verify_binary "$tree/usr/bin/mako-core" linux "$arch"
 		tarball="$outdir_abs/mako-${ver_plain}-linux-${arch}.tar.gz"
 		rm -f "$tarball"
 		run_repro_pack tar "$epoch" "$tarball" "$tree"

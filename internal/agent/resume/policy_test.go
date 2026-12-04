@@ -425,3 +425,137 @@ func TestEvaluateCombinedShortFlagsAndTwoTokenFlagValues(t *testing.T) {
 		t.Fatalf("expected safe --permission-mode default allowed, got %+v", dec)
 	}
 }
+
+func TestEvaluateSecurityHardening(t *testing.T) {
+	binDir := installFakeBins(t, "ssh", "mytool", "vim")
+	trustedSSH := mustResolve(t, filepath.Join(binDir, "ssh"))
+	dir := t.TempDir()
+	outsideDir := t.TempDir()
+
+	// 1. Short cluster ending in dropped value-taking flag must NOT leak next token into Argv.
+	sshClusterCfg := config.Restore{
+		Enabled: true,
+		Rules: []config.RestoreRule{
+			{
+				Program:           "ssh",
+				DefaultFlagPolicy: config.RestoreFlagRefuse,
+				Flags: map[string]config.RestoreFlagAction{
+					"-t": config.RestoreFlagKeep,
+					"-o": config.RestoreFlagDrop,
+					"-A": config.RestoreFlagRefuse,
+				},
+				FlagValues: map[string]bool{"-o": true},
+			},
+		},
+	}
+	dec := Evaluate(sshClusterCfg, &Hint{Argv: []string{"ssh", "-to", "-A", "prod"}, CWD: dir}, dir)
+	if !dec.Allowed || !slices.Equal(dec.Argv, []string{trustedSSH, "-t", "prod"}) {
+		t.Fatalf("short cluster dropped value leaked into Argv: %+v", dec)
+	}
+
+	// 2. Single-dash multi-char =value flag must NOT bypass refuse via short cluster splitting.
+	singleDashCfg := config.Restore{
+		Enabled: true,
+		Rules: []config.RestoreRule{
+			{
+				Program: "mytool",
+				Flags:   map[string]config.RestoreFlagAction{"-mode": config.RestoreFlagRefuse},
+			},
+		},
+	}
+	if dec := Evaluate(singleDashCfg, &Hint{Argv: []string{"mytool", "-mode=dangerous"}, CWD: dir}, dir); dec.Allowed {
+		t.Fatalf("-mode=dangerous bypassed refuse rule: %+v", dec)
+	}
+
+	// 3. Abbreviated long option (--yes-al for --yes-always) must NOT bypass refuse.
+	abbrCfg := config.Restore{
+		Enabled: true,
+		Rules: []config.RestoreRule{
+			{
+				Program: "mytool",
+				Flags:   map[string]config.RestoreFlagAction{"--yes-always": config.RestoreFlagRefuse},
+			},
+		},
+	}
+	if dec := Evaluate(abbrCfg, &Hint{Argv: []string{"mytool", "--yes-al"}, CWD: dir}, dir); dec.Allowed {
+		t.Fatalf("--yes-al bypassed --yes-always refuse rule: %+v", dec)
+	}
+
+	// 4. +cmd tokens (vim +!cmd) are treated as flags and refused under DefaultFlagPolicy=refuse.
+	vimCfg := config.Restore{
+		Enabled: true,
+		Rules: []config.RestoreRule{
+			{
+				Program:           "vim",
+				DefaultFlagPolicy: config.RestoreFlagRefuse,
+				Flags:             map[string]config.RestoreFlagAction{"-u": config.RestoreFlagKeep},
+				FlagValues:        map[string]bool{"-u": true},
+			},
+		},
+	}
+	if dec := Evaluate(vimCfg, &Hint{Argv: []string{"vim", "+!touch /tmp/pwn", "-u", "NONE"}, CWD: dir}, dir); dec.Allowed {
+		t.Fatalf("vim +!cmd bypassed refuse rule: %+v", dec)
+	}
+
+	// 5. MaxPositionals restricts remote command arguments (e.g. ssh host-only).
+	one := 1
+	sshPosCfg := config.Restore{
+		Enabled: true,
+		Rules: []config.RestoreRule{
+			{Program: "ssh", MaxPositionals: &one},
+		},
+	}
+	if dec := Evaluate(sshPosCfg, &Hint{Argv: []string{"ssh", "prod"}, CWD: dir}, dir); !dec.Allowed {
+		t.Fatalf("expected 1 positional allowed: %+v", dec)
+	}
+	if dec := Evaluate(sshPosCfg, &Hint{Argv: []string{"ssh", "prod", "rm -rf /"}, CWD: dir}, dir); dec.Allowed {
+		t.Fatalf("expected 2nd positional refused by max_positionals=1: %+v", dec)
+	}
+
+	// 6. Empty Directories scopes OSC 7577 cwd inside project/fallbackCWD.
+	emptyDirCfg := config.Restore{
+		Enabled: true,
+		Rules:   []config.RestoreRule{{Program: "mytool"}},
+	}
+	if dec := Evaluate(emptyDirCfg, &Hint{Argv: []string{"mytool"}, CWD: outsideDir, Source: SourceOSC7577}, dir); dec.Allowed {
+		t.Fatalf("OSC 7577 cwd outside project was unexpectedly allowed: %+v", dec)
+	}
+
+	// 7. Relative directory globs are rejected.
+	relGlobCfg := config.Restore{
+		Enabled: true,
+		Rules:   []config.RestoreRule{{Program: "mytool", Directories: []string{"work/**"}}},
+	}
+	if dec := Evaluate(relGlobCfg, &Hint{Argv: []string{"mytool"}, CWD: dir}, dir); dec.Allowed {
+		t.Fatalf("relative directory glob unexpectedly allowed: %+v", dec)
+	}
+
+	// 8. Symlinked native agent preserves basename (e.g. claude -> versions/2.1.50).
+	versionsDir := filepath.Join(t.TempDir(), "versions")
+	if err := os.MkdirAll(versionsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	versionBin := filepath.Join(versionsDir, "2.1.50")
+	if err := os.WriteFile(versionBin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	symBinDir := t.TempDir()
+	claudeLink := filepath.Join(symBinDir, "claude")
+	if err := os.Symlink(versionBin, claudeLink); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", symBinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	symCfg := config.Restore{
+		Enabled: true,
+		Rules:   []config.RestoreRule{{Program: "claude"}},
+	}
+	dec = Evaluate(symCfg, &Hint{Argv: []string{"claude"}, CWD: dir}, dir)
+	if !dec.Allowed || filepath.Base(dec.Argv[0]) != "claude" {
+		t.Fatalf("symlinked claude lost basename: %+v", dec)
+	}
+
+	// 9. Executable paths containing spaces are accepted by OSC 7577 parser.
+	if argv, _, _, ok := ParsePayload(`{"argv":["/Applications/My Tool.app/Contents/MacOS/tool","--flag"]}`); !ok || argv[0] != "/Applications/My Tool.app/Contents/MacOS/tool" {
+		t.Fatalf("expected path with spaces accepted, got argv=%q ok=%v", argv, ok)
+	}
+}

@@ -1208,7 +1208,7 @@ private fun PinnedSessionRow(
 /** A session's status as a word in its colour; an idle one says when it last did anything instead. */
 @Composable
 internal fun StatusText(s: SessionInfo) {
-    if (s.hasApproval() || s.ended() || s.status in setOf("working", "waiting", "done")) {
+    if (s.hasApproval() || s.ended() || s.status in setOf("working", "waiting", "done", "error")) {
         val active = s.hasActivePulse()
         val tone = s.statusColor()
         Row(verticalAlignment = Alignment.CenterVertically) {

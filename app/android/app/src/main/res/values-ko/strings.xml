@@ -28,6 +28,7 @@
     <string name="status_starting">시작 중</string>
     <string name="status_working">작업 중</string>
     <string name="status_waiting">대기 중</string>
+    <string name="status_error">오류</string>
     <string name="status_done">완료</string>
     <string name="status_idle">유휴</string>
 
@@ -72,6 +73,7 @@
     <string name="channel_agents">에이전트</string>
     <string name="notice_approval">%1$s: %2$s 실행 승인 요청</string>
     <string name="notice_waiting">%1$s: 입력을 기다립니다</string>
+    <string name="notice_error">%1$s: 오류가 발생했습니다</string>
     <string name="notice_done">%1$s: 완료했습니다</string>
     <string name="disconnect">연결 끊기</string>
     <plurals name="linked_computers">

@@ -30,6 +30,7 @@
     <string name="status_starting">Starting</string>
     <string name="status_working">Working</string>
     <string name="status_waiting">Waiting</string>
+    <string name="status_error">Error</string>
     <string name="status_done">Done</string>
     <string name="status_idle">Idle</string>
 
@@ -74,6 +75,7 @@
     <string name="channel_agents">Agents</string>
     <string name="notice_approval">%1$s asks to run %2$s</string>
     <string name="notice_waiting">%1$s is waiting for you</string>
+    <string name="notice_error">%1$s reported an error</string>
     <string name="notice_done">%1$s has finished</string>
     <string name="disconnect">Disconnect</string>
     <plurals name="linked_computers">

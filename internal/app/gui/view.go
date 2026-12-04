@@ -123,6 +123,8 @@ func statusLabel(s *protocol.SessionInfo) string {
 		return T("Authentication required")
 	case s.GetApproval() != nil:
 		return Tf("Waiting for approval: %s", s.GetApproval().GetTool())
+	case s.GetStatus() == protocol.AgentError:
+		return T("Command failed")
 	case s.GetStatus() == protocol.AgentWorking:
 		return T("Working")
 	case s.GetStatus() == protocol.AgentCompacting:

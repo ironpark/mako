@@ -24,6 +24,7 @@ func TestSessionAvatarStateMapping(t *testing.T) {
 		{"compacting", &protocol.SessionInfo{Id: "s3", Agent: "claude", State: protocol.StateRunning, Status: protocol.AgentCompacting}, botavatar.StateThinking},
 		{"waiting", &protocol.SessionInfo{Id: "s4", Agent: "claude", State: protocol.StateRunning, Status: protocol.AgentWaiting}, botavatar.StateWaiting},
 		{"approval", &protocol.SessionInfo{Id: "s5", Agent: "claude", State: protocol.StateRunning, Approval: &protocol.Approval{Tool: "bash"}}, botavatar.StateBlocked},
+		{"error", &protocol.SessionInfo{Id: "s5b", Agent: "shell", State: protocol.StateRunning, Status: protocol.AgentError}, botavatar.StateBlocked},
 		{"done", &protocol.SessionInfo{Id: "s6", Agent: "claude", State: protocol.StateRunning, Status: protocol.AgentDone}, botavatar.StateDone},
 	}
 	for _, tc := range cases {

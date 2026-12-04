@@ -82,8 +82,16 @@ func (d *Daemon) syncPluginDBWithPeer(nodeID string) {
 	}()
 }
 
-func (d *Daemon) handleSyncPluginDB(_ context.Context, stream *transport.Stream, env *protocol.Envelope, fromPeer bool) error {
-	if !fromPeer || d.plugins == nil || !d.syncsWorkspace() {
+func (d *Daemon) isMutuallyTrustedPeer(ctx context.Context) bool {
+	if d.p2p == nil {
+		return false
+	}
+	p, ok := d.p2p.Peer(peerOf(ctx))
+	return ok && p.Trusts && p.TrustedBy
+}
+
+func (d *Daemon) handleSyncPluginDB(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, fromPeer bool) error {
+	if !fromPeer || d.plugins == nil || !d.syncsWorkspace() || !d.isMutuallyTrustedPeer(ctx) {
 		return errPluginSyncPeer
 	}
 	req, err := protocol.Body[*protocol.SyncPluginDB](env)

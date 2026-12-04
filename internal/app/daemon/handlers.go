@@ -181,7 +181,7 @@ func (d *Daemon) approvalSession(id string) (string, bool) {
 
 func (d *Daemon) handleSend(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeSessionInfo, func(r *protocol.Send) (*protocol.SessionInfo, error) {
-		s, ok := d.sessions.get(r.GetSessionId())
+		s, ok := d.scopedSession(r.GetNodeId(), r.GetSessionId())
 		if !ok {
 			return nil, fmt.Errorf("unknown session %q", r.GetSessionId())
 		}
@@ -326,7 +326,7 @@ func (d *Daemon) deliverNativeUserPrompt(ctx context.Context, s *session.Session
 // its screen shows them asked.
 func (d *Daemon) handleAnswerQuestion(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeSessionInfo, func(r *protocol.AnswerQuestion) (*protocol.SessionInfo, error) {
-		s, ok := d.sessions.get(r.GetSessionId())
+		s, ok := d.scopedSession(r.GetNodeId(), r.GetSessionId())
 		if !ok {
 			return nil, fmt.Errorf("unknown session %q", r.GetSessionId())
 		}
@@ -351,7 +351,7 @@ func (d *Daemon) handleAnswerQuestion(ctx context.Context, stream *transport.Str
 // in its terminal, as the user would there.
 func (d *Daemon) handleAnswerDialog(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeSessionInfo, func(r *protocol.AnswerDialog) (*protocol.SessionInfo, error) {
-		s, ok := d.sessions.get(r.GetSessionId())
+		s, ok := d.scopedSession(r.GetNodeId(), r.GetSessionId())
 		if !ok {
 			return nil, fmt.Errorf("unknown session %q", r.GetSessionId())
 		}
@@ -366,7 +366,7 @@ func (d *Daemon) handleAnswerDialog(ctx context.Context, stream *transport.Strea
 // looked at, which every front-end then shows as seen.
 func (d *Daemon) handleSeeSession(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeSessionInfo, func(r *protocol.SeeSession) (*protocol.SessionInfo, error) {
-		s, ok := d.sessions.get(r.GetSessionId())
+		s, ok := d.scopedSession(r.GetNodeId(), r.GetSessionId())
 		if !ok {
 			return nil, fmt.Errorf("unknown session %q", r.GetSessionId())
 		}
@@ -379,7 +379,7 @@ func (d *Daemon) handleSeeSession(ctx context.Context, stream *transport.Stream,
 // mode as its driver or native bridge supports.
 func (d *Daemon) handleConfigureAgent(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeSessionInfo, func(r *protocol.ConfigureAgent) (*protocol.SessionInfo, error) {
-		s, ok := d.sessions.get(r.GetSessionId())
+		s, ok := d.scopedSession(r.GetNodeId(), r.GetSessionId())
 		if !ok {
 			return nil, fmt.Errorf("unknown session %q", r.GetSessionId())
 		}
@@ -620,7 +620,7 @@ func (d *Daemon) handleAttach(ctx context.Context, stream *transport.Stream, env
 
 // attachLocal pipes a session of this daemon through w.
 func (d *Daemon) attachLocal(ctx context.Context, req *protocol.Attach, w attachWire) (err error) {
-	s, err := d.attachSession(ctx, req.GetSessionId())
+	s, err := d.attachScopedSession(ctx, req.GetNodeId(), req.GetSessionId())
 	if err != nil {
 		return err
 	}
@@ -659,13 +659,36 @@ func (d *Daemon) attachLocal(ctx context.Context, req *protocol.Attach, w attach
 		w.readInput(s)
 	}()
 	defer func() {
-		switch {
-		case served.Err() != nil:
-			_ = w.stream.Hangup()
-		case err != nil && !isClosed(err):
-			err = protocol.WriteError(w.stream, w.id, err)
+		hadErr := err != nil
+		if served.Err() == nil && err != nil && !isClosed(err) {
+			if wd, ok := w.stream.ReadWriteCloser.(interface{ SetWriteDeadline(time.Time) error }); ok {
+				_ = wd.SetWriteDeadline(time.Now().Add(2 * time.Second))
+				err = protocol.WriteError(w.stream, w.id, err)
+				_ = wd.SetWriteDeadline(time.Time{})
+			} else {
+				err = protocol.WriteError(w.stream, w.id, err)
+			}
 		}
-		<-input
+		if served.Err() != nil {
+			_ = w.stream.Hangup()
+			<-input
+			return
+		}
+		grace := 2 * time.Second
+		if !hadErr && err == nil {
+			grace = 5 * time.Second
+		}
+		timer := time.NewTimer(grace)
+		defer timer.Stop()
+		select {
+		case <-input:
+		case <-served.Done():
+			_ = w.stream.Hangup()
+			<-input
+		case <-timer.C:
+			_ = w.stream.Hangup()
+			<-input
+		}
 	}()
 
 	for {

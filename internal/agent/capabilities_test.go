@@ -27,20 +27,6 @@ func TestDriverCapabilities(t *testing.T) {
 		{name: "opencode", drv: opencode.New()},
 	}
 
-	// StdioMCP: codex prefers stdio over HTTP bearer env; others do not.
-	stdio, ok := codexDrv.(agent.StdioMCP)
-	if !ok || !stdio.PrefersStdioMCP() {
-		t.Fatalf("codex should satisfy agent.StdioMCP with PrefersStdioMCP() == true")
-	}
-	if _, ok := agyDrv.(agent.StdioMCP); ok {
-		t.Fatalf("agy should not satisfy agent.StdioMCP")
-	}
-	for _, tc := range otherDrivers {
-		if _, ok := tc.drv.(agent.StdioMCP); ok {
-			t.Fatalf("%s should not satisfy agent.StdioMCP", tc.name)
-		}
-	}
-
 	// SharedMCPConfig: agy shares mcp_config.json across sessions; others do not.
 	shared, ok := agyDrv.(agent.SharedMCPConfig)
 	if !ok || !shared.SharesMCPConfig() {

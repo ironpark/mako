@@ -19,10 +19,11 @@ func TestParseDarwinProcArgs2Truncation(t *testing.T) {
 	}
 
 	// Valid: argc=2, exec_path + NUL padding + 2 NUL-terminated args.
-	valid := buildBuf(2, "/bin/sleep\x00\x00\x00sleep\x0030\x00ENV=1\x00")
+	// argv[0] must bind to kernel-recorded exec_path, not spoofable userspace argv[0].
+	valid := buildBuf(2, "/bin/sleep\x00\x00\x00spoofed\x0030\x00ENV=1\x00")
 	got, ok := parseDarwinProcArgs2(valid)
-	if !ok || !slices.Equal(got, []string{"sleep", "30"}) {
-		t.Fatalf("valid parseDarwinProcArgs2 = (%q, %v), want ([sleep 30], true)", got, ok)
+	if !ok || !slices.Equal(got, []string{"/bin/sleep", "30"}) {
+		t.Fatalf("valid parseDarwinProcArgs2 = (%q, %v), want ([/bin/sleep 30], true)", got, ok)
 	}
 
 	// Truncated: claims argc=3 but only 2 args present.

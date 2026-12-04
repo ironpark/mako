@@ -609,7 +609,7 @@ func (d *Daemon) followRemoteProjectAgent(parent *session.Session, childID, scop
 		if info == nil {
 			return
 		}
-		running := info.GetState() == protocol.StateRunning && info.GetStatus() != protocol.AgentDone && info.GetStatus() != protocol.AgentIdle
+		running := info.GetState() == protocol.StateRunning && info.GetStatus() != protocol.AgentDone && info.GetStatus() != protocol.AgentIdle && info.GetStatus() != protocol.AgentError
 		parent.ReportSubagent("", childID, running, time.Now().UnixNano())
 		if info.GetState() == protocol.StateExited {
 			d.noteRemoteExit(info, parent.ID(), watch.workSince)

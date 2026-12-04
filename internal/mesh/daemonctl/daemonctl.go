@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +21,8 @@ import (
 	"github.com/ironpark/mako/internal/mesh/daemonlock"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/shimwire"
 )
 
 const (
@@ -48,6 +51,7 @@ type StartOptions struct {
 	Dir     string   // configuration directory (default: config.Dir())
 	Addr    string   // daemon socket path (default: config.SocketPath(Dir))
 	Binary  string   // explicit daemon executable (empty: discover makod / mako-gui)
+	SelfExe string   // caller executable path to check beside before os.Executable()
 	Args    []string // arguments for Binary (used only when Binary != "")
 	Environ []string // environment override (nil: CleanEnv(os.Environ()))
 }
@@ -62,9 +66,10 @@ type StartResult struct {
 
 // StopOptions configures how Stop terminates the local daemon.
 type StopOptions struct {
-	Dir   string // configuration directory (default: config.Dir())
-	Addr  string // daemon socket path (default: config.SocketPath(Dir))
-	Force bool   // escalate to forceful kill if graceful shutdown does not finish
+	Dir          string // configuration directory (default: config.Dir())
+	Addr         string // daemon socket path (default: config.SocketPath(Dir))
+	Force        bool   // escalate to forceful kill if graceful shutdown does not finish
+	KillSessions bool   // close all running local sessions instead of detaching them
 }
 
 // ResolveDir resolves dir, falling back to config.Dir().
@@ -137,10 +142,28 @@ func Inspect(ctx context.Context, dir, addr string) (Status, error) {
 	return st, nil
 }
 
+// MacOSAppBundleMakodPaths returns standard macOS .app bundle locations where
+// makod may be installed when not on PATH or in ~/.mako/bin.
+func MacOSAppBundleMakodPaths(home string) []string {
+	var paths []string
+	if home != "" {
+		paths = append(paths,
+			filepath.Join(home, "Applications", "Mako.app", "Contents", "MacOS", "makod"),
+			filepath.Join(home, "Applications", "mako.app", "Contents", "MacOS", "makod"),
+		)
+	}
+	paths = append(paths,
+		"/Applications/Mako.app/Contents/MacOS/makod",
+		"/Applications/mako.app/Contents/MacOS/makod",
+	)
+	return paths
+}
+
 // FindExecutable locates a standalone makod executable to launch. If
 // opts.Binary is set, it is returned directly with opts.Args. Otherwise
 // FindExecutable searches for makod beside the current binary (e.g.
-// Contents/MacOS/makod or bin/makod), in ~/.mako/bin, and on PATH.
+// Contents/MacOS/makod or bin/makod), in ~/.mako/bin, on PATH, and on macOS
+// inside installed Mako.app / mako.app bundles.
 func FindExecutable(opts StartOptions) (string, []string, error) {
 	if opts.Binary != "" {
 		return opts.Binary, opts.Args, nil
@@ -151,7 +174,11 @@ func FindExecutable(opts StartOptions) (string, []string, error) {
 	}
 	makodName := "makod" + exeSuffix
 
-	if self, err := os.Executable(); err == nil && self != "" {
+	self := opts.SelfExe
+	if self == "" {
+		self, _ = os.Executable()
+	}
+	if self != "" {
 		if resolved, err := filepath.EvalSymlinks(self); err == nil {
 			self = resolved
 		}
@@ -160,7 +187,8 @@ func FindExecutable(opts StartOptions) (string, []string, error) {
 			return cand, nil, nil
 		}
 	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
+	home, _ := os.UserHomeDir()
+	if home != "" {
 		cand := filepath.Join(home, ".mako", "bin", makodName)
 		if safeexec.CheckExecutable(cand) == nil {
 			return cand, nil, nil
@@ -168,6 +196,14 @@ func FindExecutable(opts StartOptions) (string, []string, error) {
 	}
 	if lp, err := exec.LookPath(makodName); err == nil {
 		return lp, nil, nil
+	}
+	if runtime.GOOS == "darwin" {
+		for _, cand := range MacOSAppBundleMakodPaths(home) {
+			if safeexec.CheckExecutable(cand) == nil {
+				return cand, nil, nil
+			}
+		}
+		return "", nil, errors.New("could not find makod executable beside this app, in ~/.mako/bin, on PATH, or in ~/Applications/Mako.app or /Applications/Mako.app")
 	}
 	return "", nil, errors.New("could not find makod executable beside this app, in ~/.mako/bin, or on PATH")
 }
@@ -300,49 +336,172 @@ func Start(ctx context.Context, opts StartOptions) (StartResult, error) {
 	}
 }
 
-// Stop terminates the local daemon holding dir/makod.lock and waits until the
-// lock is released. It returns (false, nil) when no daemon is running.
+// StopResult reports daemon shutdown and any sessions closed by the daemon or
+// by direct shim cleanup. ClosedSessions can be positive even if the daemon
+// was already down.
+type StopResult struct {
+	Stopped        bool
+	ClosedSessions int
+}
+
+// Stop stops the local daemon. Its boolean reports whether a daemon was stopped.
 func Stop(ctx context.Context, opts StopOptions) (bool, error) {
+	res, err := StopWithResult(ctx, opts)
+	return res.Stopped, err
+}
+
+const shutdownGrace = 5 * time.Second
+
+// StopWithResult requests shutdown over the daemon socket when supported.
+// For a missing or older daemon, or a failed RPC, it falls back to the lock
+// owner's PID and, if requested, closes surviving shims under the home lock.
+func StopWithResult(ctx context.Context, opts StopOptions) (StopResult, error) {
+	var res StopResult
 	dir, err := ResolveDir(opts.Dir)
 	if err != nil {
-		return false, err
+		return res, err
 	}
-	pid, ok := daemonlock.LockPID(dir)
-	if !ok {
-		if !daemonlock.DirLockHeld(dir) {
-			return false, nil
+	addr := opts.Addr
+	if addr == "" {
+		if addr, err = config.SocketPath(dir); err != nil {
+			return res, err
 		}
-		return false, errors.New("makod.lock is held, but does not contain a readable PID")
+	}
+
+	pid, _ := daemonlock.LockPID(dir)
+
+	dialCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	c, dialErr := client.Dial(dialCtx, addr)
+	cancel()
+	var acknowledged bool
+	var rpcErr error
+	if dialErr == nil {
+		if c.Node().GetRevision() >= protocol.RevisionSessionShim {
+			rpcCtx, cancel := context.WithTimeout(ctx, shutdownGrace)
+			closed, err := c.ShutdownDaemon(rpcCtx, opts.KillSessions)
+			cancel()
+			rpcErr = err
+			acknowledged = err == nil
+			res.ClosedSessions = int(closed)
+		}
+		_ = c.Close()
+	}
+	if err := ctx.Err(); err != nil {
+		return res, err
+	}
+
+	// Only signal the PID observed before dialing. A replacement daemon may
+	// already have acquired the lock while the old daemon was shutting down.
+	if !acknowledged {
+		if err := signalLockOwner(dir, pid, false); err != nil {
+			return res, errors.Join(rpcErr, err)
+		}
+		if pid == 0 && dialErr == nil && socketListening(ctx, addr) {
+			return res, errors.Join(rpcErr, errors.New("daemon socket is active but no daemon PID is available"))
+		}
+	}
+
+	if pid != 0 || dialErr == nil {
+		forced, err := waitForDaemonExit(ctx, dir, addr, pid, opts.Force)
+		if err != nil {
+			return res, fmt.Errorf("waiting for daemon to stop: %w", err)
+		}
+		res.Stopped = true
+		if acknowledged && !forced {
+			return res, nil
+		}
+	}
+	if opts.KillSessions {
+		closed, err := closeSurvivingSessions(ctx, dir)
+		res.ClosedSessions += closed
+		return res, err
+	}
+	return res, nil
+}
+
+func closeSurvivingSessions(ctx context.Context, dir string) (int, error) {
+	lock, err := daemonlock.LockDir(dir)
+	if err != nil {
+		return 0, fmt.Errorf("lock daemon home for session cleanup: %w", err)
+	}
+	defer lock.Release()
+	runDir, err := config.RunDir(dir)
+	if err != nil {
+		return 0, err
+	}
+	closed, err := shimwire.CloseAllInDir(ctx, runDir, 2*time.Second)
+	if err != nil {
+		return closed, fmt.Errorf("close surviving sessions: %w", err)
+	}
+	return closed, ctx.Err()
+}
+
+func signalLockOwner(dir string, pid int, force bool) error {
+	owner, ok := daemonlock.LockPID(dir)
+	if !ok {
+		if daemonlock.DirLockHeld(dir) {
+			return errors.New("makod.lock is held, but does not contain a readable PID")
+		}
+		return nil
+	}
+	if owner != pid {
+		return fmt.Errorf("daemon lock owner changed to pid %d during shutdown", owner)
 	}
 	if pid == os.Getpid() {
-		return false, errors.New("refusing to stop the current process")
+		return errors.New("refusing to stop the current process")
 	}
-
-	if err := terminatePID(pid, opts.Force); err != nil {
-		return false, fmt.Errorf("signal daemon pid %d: %w", pid, err)
+	if err := terminatePID(pid, force); err != nil {
+		return fmt.Errorf("signal daemon pid %d: %w", pid, err)
 	}
+	return nil
+}
 
-	graceTimer := time.NewTimer(5 * time.Second)
-	defer graceTimer.Stop()
+// waitForDaemonExit reports whether it escalated to a forceful kill.
+func waitForDaemonExit(ctx context.Context, dir, addr string, pid int, force bool) (bool, error) {
+	var escalate <-chan time.Time
+	if force {
+		timer := time.NewTimer(shutdownGrace)
+		defer timer.Stop()
+		escalate = timer.C
+	}
 	tick := time.NewTicker(40 * time.Millisecond)
 	defer tick.Stop()
-
-	escalated := opts.Force
+	var forced bool
 	for {
-		if !daemonlock.DirLockHeld(dir) {
-			return true, nil
+		if !daemonlock.DirLockHeld(dir) && !socketListening(ctx, addr) {
+			return forced, ctx.Err()
 		}
 		select {
 		case <-ctx.Done():
-			return false, fmt.Errorf("timed out waiting for daemon pid %d to stop: %w", pid, ctx.Err())
-		case <-graceTimer.C:
-			if opts.Force && !escalated {
-				escalated = true
-				_ = terminatePID(pid, true)
+			return forced, ctx.Err()
+		case <-escalate:
+			if err := ctx.Err(); err != nil {
+				return forced, err
 			}
+			if pid == 0 {
+				return forced, errors.New("no daemon PID is available to force-kill")
+			}
+			if err := signalLockOwner(dir, pid, true); err != nil {
+				return forced, err
+			}
+			forced = true
 		case <-tick.C:
+			// A new daemon can win the lock before we observe it free.
+			if owner, ok := daemonlock.LockPID(dir); pid != 0 && ok && owner != pid {
+				return forced, nil
+			}
 		}
 	}
+}
+
+func socketListening(ctx context.Context, addr string) bool {
+	d := net.Dialer{Timeout: 200 * time.Millisecond}
+	conn, err := d.DialContext(ctx, "unix", addr)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
 }
 
 // Restart stops any running local daemon and starts a fresh detached one.

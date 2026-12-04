@@ -203,12 +203,28 @@ class MeshService : Service() {
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .build()
         }
+        val titleRes = when (s.status) {
+            "error" -> R.string.notice_error
+            "waiting" -> R.string.notice_waiting
+            else -> R.string.notice_done
+        }
+        val body = if (s.hasProgramStatus()) {
+            val ps = s.programStatus
+            val label = ps.title.trim().ifEmpty { ps.app.trim() }
+            val msg = ps.message.trim()
+            when {
+                msg.isNotEmpty() && label.isNotEmpty() && !label.equals(msg, ignoreCase = true) -> "$label: $msg"
+                msg.isNotEmpty() -> msg
+                label.isNotEmpty() -> label
+                else -> s.title.ifEmpty { s.project }
+            }
+        } else {
+            s.title.ifEmpty { s.project }
+        }
         return NotificationCompat.Builder(this, AGENTS)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(
-                getString(if (s.status == "waiting") R.string.notice_waiting else R.string.notice_done, sessionLabel(s))
-            )
-            .setContentText(s.title.ifEmpty { s.project })
+            .setContentTitle(getString(titleRes, sessionLabel(s)))
+            .setContentText(body)
             .setContentIntent(MainActivity.openSession(this, s))
             .setAutoCancel(true)
             .build()

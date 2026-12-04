@@ -84,10 +84,20 @@ func Evaluate(cfg config.Restore, hint *Hint, fallbackCWD string) Decision {
 		}
 		matchedProgram = true
 		if len(rule.Directories) > 0 {
+			if source == SourceForeground && hintCWD == "" {
+				continue
+			}
 			if !matchDirectories(rule.Directories, cwd) {
 				continue
 			}
 			if source == SourceOSC7577 && fbCWD != "" && (!fbOK || !matchDirectories(rule.Directories, fbResolved)) {
+				continue
+			}
+		} else if source == SourceOSC7577 && hintCWD != "" && fbOK {
+			// Without explicit directory rules, keep OSC 7577 cwd inside the
+			// session's project/worktree so untrusted terminal output cannot
+			// redirect a restored program into an attacker-controlled folder.
+			if !matchDirectories([]string{fbResolved}, cwd) {
 				continue
 			}
 		}
@@ -141,6 +151,9 @@ func matchProgram(rulePattern, exe string) (string, bool) {
 			return "", false
 		}
 		expandedPat := filepath.Clean(fsutil.ExpandHome(pat))
+		if !filepath.IsAbs(expandedPat) {
+			return "", false
+		}
 		if hasGlobMeta(expandedPat) {
 			patSlash, ok := canonicalGlobPrefix(expandedPat)
 			if !ok {
@@ -150,6 +163,9 @@ func matchProgram(rulePattern, exe string) (string, bool) {
 			if err != nil || !ok {
 				return "", false
 			}
+			if preserved, ok := canonicalPathPreservingBase(exe); ok {
+				return preserved, true
+			}
 			return resolvedExe, true
 		}
 		resolvedPat, err := filepath.EvalSymlinks(expandedPat)
@@ -158,6 +174,9 @@ func matchProgram(rulePattern, exe string) (string, bool) {
 		}
 		if filepath.ToSlash(resolvedPat) != filepath.ToSlash(resolvedExe) {
 			return "", false
+		}
+		if preserved, ok := canonicalPathPreservingBase(expandedPat); ok {
+			return preserved, true
 		}
 		return resolvedExe, true
 	}
@@ -185,6 +204,9 @@ func matchProgram(rulePattern, exe string) (string, bool) {
 		if filepath.ToSlash(resolvedExe) != filepath.ToSlash(resolvedTrusted) {
 			return "", false
 		}
+		if preserved, ok := canonicalPathPreservingBase(trustedPath); ok {
+			return preserved, true
+		}
 		return resolvedTrusted, true
 	}
 
@@ -199,7 +221,26 @@ func matchProgram(rulePattern, exe string) (string, bool) {
 	if err != nil || resolvedTrusted == "" {
 		return "", false
 	}
+	if preserved, ok := canonicalPathPreservingBase(trustedPath); ok {
+		return preserved, true
+	}
 	return resolvedTrusted, true
+}
+
+// canonicalPathPreservingBase canonicalizes symlinks on the parent directory
+// (e.g. /var -> /private/var on macOS) while preserving the final executable
+// basename so symlinked native agents (claude -> versions/2.x) and multi-call
+// shims (vim/vi, volta, mise) keep their expected argv[0] identity.
+func canonicalPathPreservingBase(p string) (string, bool) {
+	dir, err := filepath.EvalSymlinks(filepath.Dir(p))
+	if err != nil || dir == "" {
+		return "", false
+	}
+	base := filepath.Base(p)
+	if base == "" || base == "." || base == string(filepath.Separator) {
+		return "", false
+	}
+	return filepath.Join(dir, base), true
 }
 
 func matchBareName(pat, name string) bool {
@@ -235,6 +276,9 @@ func matchDirectoryPattern(pattern, cleanCWD string) bool {
 		return true
 	}
 	expanded := filepath.Clean(fsutil.ExpandHome(pattern))
+	if !filepath.IsAbs(expanded) {
+		return false
+	}
 	if hasGlobMeta(expanded) {
 		patSlash, ok := canonicalGlobPrefix(expanded)
 		if !ok {
@@ -373,9 +417,14 @@ func evaluateFlags(rule config.RestoreRule, args []string) (filtered []string, d
 
 	filtered = make([]string, 0, len(args))
 	endOfFlags := false
+	posCount := 0
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if endOfFlags {
+			posCount++
+			if rule.MaxPositionals != nil && posCount > *rule.MaxPositionals {
+				return nil, nil, fmt.Errorf("positional argument %q exceeds max_positionals (%d) for rule %q", arg, *rule.MaxPositionals, rule.Program)
+			}
 			filtered = append(filtered, arg)
 			continue
 		}
@@ -385,29 +434,42 @@ func evaluateFlags(rule config.RestoreRule, args []string) (filtered []string, d
 			continue
 		}
 		if !isFlagToken(arg) {
+			posCount++
+			if rule.MaxPositionals != nil && posCount > *rule.MaxPositionals {
+				return nil, nil, fmt.Errorf("positional argument %q exceeds max_positionals (%d) for rule %q", arg, *rule.MaxPositionals, rule.Program)
+			}
 			filtered = append(filtered, arg)
 			continue
 		}
 
 		// Combined POSIX short flags (e.g. -tA, -toForwardAgent=yes) without an
 		// exact rule match: evaluate each flag character left-to-right so no
-		// dropped or refused short flag can hide inside a cluster.
+		// dropped or refused short flag can hide inside a cluster. Single-dash
+		// multi-char flags with '=' (e.g. -mode=dangerous) skip cluster splitting
+		// and are evaluated directly by lookupFlagAction.
 		if len(arg) > 2 && arg[0] == '-' && arg[1] != '-' && arg[2] != '=' {
-			if _, exact := normalizedFlags[arg]; !exact {
-				rebuilt, tokenDropped, consumeNext, err := evaluateShortCluster(rule, arg, args, i, normalizedFlags, defaultAction)
+			nameBeforeEq, _, hasEq := strings.Cut(arg, "=")
+			_, exact := normalizedFlags[arg]
+			_, eqRule := normalizedFlags[nameBeforeEq]
+			if !exact && !(hasEq && (eqRule || rule.FlagValues[nameBeforeEq])) {
+				rebuilt, tokenDropped, nextMode, err := evaluateShortCluster(rule, arg, args, i, normalizedFlags, defaultAction)
 				if err != nil {
 					return nil, nil, err
 				}
 				dropped = append(dropped, tokenDropped...)
 				if rebuilt != "" {
 					filtered = append(filtered, rebuilt)
-					if consumeNext && i+1 < len(args) {
+				}
+				switch nextMode {
+				case shortNextKeep:
+					if i+1 < len(args) {
 						i++
 						filtered = append(filtered, args[i])
 					}
-				} else if consumeNext && i+1 < len(args) && args[i+1] != "--" {
-					// Dropped value-taking short flag at the end of the cluster.
-					i++
+				case shortNextDrop:
+					if i+1 < len(args) && args[i+1] != "--" {
+						i++
+					}
 				}
 				continue
 			}
@@ -444,6 +506,14 @@ func evaluateFlags(rule config.RestoreRule, args []string) (filtered []string, d
 	return filtered, dropped, nil
 }
 
+type shortNextMode uint8
+
+const (
+	shortNextNone shortNextMode = iota
+	shortNextKeep
+	shortNextDrop
+)
+
 func evaluateShortCluster(
 	rule config.RestoreRule,
 	arg string,
@@ -451,7 +521,7 @@ func evaluateShortCluster(
 	idx int,
 	flags map[string]config.RestoreFlagAction,
 	def config.RestoreFlagAction,
-) (rebuilt string, dropped []string, consumeNext bool, err error) {
+) (rebuilt string, dropped []string, nextMode shortNextMode, err error) {
 	var kept strings.Builder
 	for j := 1; j < len(arg); j++ {
 		short := "-" + arg[j:j+1]
@@ -465,9 +535,9 @@ func evaluateShortCluster(
 				case config.RestoreFlagDrop:
 					dropped = append(dropped, short+val)
 				case config.RestoreFlagRefuse:
-					return "", nil, false, fmt.Errorf("flag %q refused by rule %q", short+val, rule.Program)
+					return "", nil, shortNextNone, fmt.Errorf("flag %q refused by rule %q", short+val, rule.Program)
 				default:
-					return "", nil, false, fmt.Errorf("flag %q refused by unknown policy %q", short+val, action)
+					return "", nil, shortNextNone, fmt.Errorf("flag %q refused by unknown policy %q", short+val, action)
 				}
 				break
 			}
@@ -490,17 +560,19 @@ func evaluateShortCluster(
 			switch action {
 			case config.RestoreFlagKeep:
 				kept.WriteByte(arg[j])
-				consumeNext = hasNext
+				if hasNext {
+					nextMode = shortNextKeep
+				}
 			case config.RestoreFlagDrop:
 				dropped = append(dropped, short)
 				if hasNext {
 					dropped = append(dropped, nextVal)
-					consumeNext = true
+					nextMode = shortNextDrop
 				}
 			case config.RestoreFlagRefuse:
-				return "", nil, false, fmt.Errorf("flag %q refused by rule %q", short, rule.Program)
+				return "", nil, shortNextNone, fmt.Errorf("flag %q refused by rule %q", short, rule.Program)
 			default:
-				return "", nil, false, fmt.Errorf("flag %q refused by unknown policy %q", short, action)
+				return "", nil, shortNextNone, fmt.Errorf("flag %q refused by unknown policy %q", short, action)
 			}
 			break
 		}
@@ -515,15 +587,15 @@ func evaluateShortCluster(
 		case config.RestoreFlagDrop:
 			dropped = append(dropped, short)
 		case config.RestoreFlagRefuse:
-			return "", nil, false, fmt.Errorf("flag %q refused by rule %q", short, rule.Program)
+			return "", nil, shortNextNone, fmt.Errorf("flag %q refused by rule %q", short, rule.Program)
 		default:
-			return "", nil, false, fmt.Errorf("flag %q refused by unknown policy %q", short, action)
+			return "", nil, shortNextNone, fmt.Errorf("flag %q refused by unknown policy %q", short, action)
 		}
 	}
 	if kept.Len() > 0 {
 		rebuilt = "-" + kept.String()
 	}
-	return rebuilt, dropped, consumeNext, nil
+	return rebuilt, dropped, nextMode, nil
 }
 
 func lookupShortWithValue(short, val string, flags map[string]config.RestoreFlagAction, def config.RestoreFlagAction) config.RestoreFlagAction {
@@ -537,7 +609,7 @@ func lookupShortWithValue(short, val string, flags map[string]config.RestoreFlag
 }
 
 func isFlagToken(arg string) bool {
-	return len(arg) > 1 && arg[0] == '-'
+	return len(arg) > 1 && (arg[0] == '-' || arg[0] == '+')
 }
 
 func lookupFlagAction(arg string, flags map[string]config.RestoreFlagAction, flagValues map[string]bool, def config.RestoreFlagAction) (action config.RestoreFlagAction, key string, attachedVal bool) {
@@ -546,19 +618,49 @@ func lookupFlagAction(arg string, flags map[string]config.RestoreFlagAction, fla
 		return act, arg, strings.Contains(arg, "=")
 	}
 	// 2. --flag=value or -f=value -> match flag name before '='.
-	if name, _, hasEq := strings.Cut(arg, "="); hasEq && name != "" {
+	name, _, hasEq := strings.Cut(arg, "=")
+	if hasEq && name != "" {
 		if act, ok := flags[name]; ok {
 			return act, name, true
 		}
 	}
-	// 3. Short flag with attached value (e.g. -oForwardAgent=yes when -o is in FlagValues).
+	// 3. Long option prefix/abbreviation match (getopt_long / argparse accept
+	// unambiguous prefixes like --yes-al for --yes-always). Match restrictive
+	// rules (refuse > drop) fail-closed against abbreviated long flags.
+	longName := arg
+	if hasEq {
+		longName = name
+	}
+	if len(longName) > 2 && strings.HasPrefix(longName, "--") {
+		var matchedAct config.RestoreFlagAction
+		var matchedKey string
+		for k, act := range flags {
+			if act != config.RestoreFlagRefuse && act != config.RestoreFlagDrop {
+				continue
+			}
+			flagBase, _, _ := strings.Cut(k, "=")
+			if !strings.HasPrefix(flagBase, "--") || len(flagBase) <= len(longName) {
+				continue
+			}
+			if strings.HasPrefix(flagBase, longName) {
+				if matchedAct == "" || act == config.RestoreFlagRefuse {
+					matchedAct = act
+					matchedKey = flagBase
+				}
+			}
+		}
+		if matchedAct != "" {
+			return matchedAct, matchedKey, hasEq
+		}
+	}
+	// 4. Short flag with attached value (e.g. -oForwardAgent=yes when -o is in FlagValues).
 	if len(arg) > 2 && arg[0] == '-' && arg[1] != '-' {
 		short := arg[:2]
 		if flagValues[short] {
 			return lookupShortWithValue(short, arg[2:], flags, def), short, true
 		}
 	}
-	if name, _, hasEq := strings.Cut(arg, "="); hasEq && name != "" {
+	if hasEq && name != "" {
 		return def, name, true
 	}
 	return def, arg, false
