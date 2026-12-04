@@ -18,7 +18,7 @@ const opensshAgentPipe = `\\.\pipe\openssh-ssh-agent`
 func dialSSHAgent() (net.Conn, error) {
 	timeout := 2 * time.Second
 	sock := os.Getenv("SSH_AUTH_SOCK")
-	if strings.HasPrefix(sock, `\\.\pipe\`) || strings.HasPrefix(sock, `//./pipe/`) {
+	if len(sock) >= 9 && (strings.EqualFold(sock[:9], `\\.\pipe\`) || strings.EqualFold(sock[:9], `//./pipe/`)) {
 		return winio.DialPipe(sock, &timeout)
 	}
 	if sock != "" {

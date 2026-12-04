@@ -234,9 +234,13 @@ func (m *MDNS) enrichWithProbe(ctx context.Context, f Found) Found {
 		raw = []string{f.Addr}
 	}
 	candidates := make([]string, 0, maxMDNSProbeCandidates)
+	seen := make(map[string]struct{}, maxMDNSProbeCandidates)
 	for _, addr := range raw {
 		if len(candidates) >= maxMDNSProbeCandidates {
 			break
+		}
+		if _, dup := seen[addr]; dup {
+			continue
 		}
 		host, _, err := net.SplitHostPort(addr)
 		if err != nil {
@@ -245,6 +249,7 @@ func (m *MDNS) enrichWithProbe(ctx context.Context, f Found) Found {
 		if ip := net.ParseIP(host); ip == nil || !p2p.IsPermittedLocalIP(ip) {
 			continue
 		}
+		seen[addr] = struct{}{}
 		candidates = append(candidates, addr)
 	}
 	if len(candidates) == 0 {

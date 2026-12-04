@@ -1760,7 +1760,7 @@ func (h *Host) refreshLANAddrs(fromOSWatcher bool) {
 		}); err != nil {
 			h.log.Debug("notify network change failed", "err", err)
 		}
-		notifyLAN = lanChanged || (fromOSWatcher && h.lanEnabled)
+		notifyLAN = lanChanged || ((fromOSWatcher || snapChanged) && h.lanEnabled)
 		notifyNetwork = true
 	}
 
@@ -2396,6 +2396,7 @@ func (h *Host) dialControl(ctx context.Context, target PeerID) (*ctrlSession, er
 		dialCtx, dialCancel := context.WithCancel(h.ctx)
 		attempt = &ctrlDialAttempt{done: make(chan struct{}), cancel: dialCancel, waiters: 1}
 		h.ctrlDialing[target] = attempt
+		h.sessionWG.Add(1)
 		go h.runControlDial(dialCtx, target, attempt)
 	} else {
 		attempt.waiters++
@@ -2411,6 +2412,7 @@ func (h *Host) dialControl(ctx context.Context, target PeerID) (*ctrlSession, er
 		h.ctrlMu.Lock()
 		attempt.waiters--
 		if attempt.waiters == 0 && h.ctrlDialing[target] == attempt {
+			delete(h.ctrlDialing, target)
 			attempt.cancel()
 		}
 		h.ctrlMu.Unlock()
@@ -2419,6 +2421,7 @@ func (h *Host) dialControl(ctx context.Context, target PeerID) (*ctrlSession, er
 }
 
 func (h *Host) runControlDial(dialCtx context.Context, target PeerID, attempt *ctrlDialAttempt) {
+	defer h.sessionWG.Done()
 	addr := net.JoinHostPort(target.String(), strconv.Itoa(portControl))
 	var (
 		conn net.Conn
@@ -2579,9 +2582,9 @@ func (h *Host) installControl(target PeerID, conn net.Conn, outbound bool) (*ctr
 		h.ctrlMu.Unlock()
 	}
 	if evicted != nil {
+		h.trust.forgetQuiet(evicted.remote, evicted)
 		evicted.close()
 		h.shutInbound(evicted.remote)
-		h.trust.forgetQuiet(evicted.remote, evicted)
 	}
 	if cancelDial != nil {
 		cancelDial()

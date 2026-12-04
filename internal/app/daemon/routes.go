@@ -30,6 +30,7 @@ const maxHops = meshroute.MaxHops
 type peerReports struct {
 	mu   sync.Mutex
 	from map[string]peerReport // by the peer's node ID
+	putGen uint64
 }
 
 type peerReport struct {
@@ -48,8 +49,15 @@ func (r *peerReports) put(peer string, sessions []*protocol.SessionInfo, hops ma
 	}
 	prev, ok := r.from[peer]
 	r.from[peer] = peerReport{sessions: sessions, hops: hops, at: time.Now()}
+	r.putGen++
 	fresh := ok && time.Since(prev.at) <= stateFresh
 	return !fresh || !sameSessions(prev.sessions, sessions), !fresh || !maps.Equal(prev.hops, hops)
+}
+
+func (r *peerReports) gen() uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.putGen
 }
 
 // drop forgets what the peer said, and reports whether it had said

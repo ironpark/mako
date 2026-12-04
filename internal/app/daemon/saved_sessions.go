@@ -535,6 +535,10 @@ func projectTaskPromptFromNode(parent, parentNodeName, prompt string) string {
 }
 
 func (d *Daemon) attachSession(ctx context.Context, id string) (*session.Session, error) {
+	return d.attachScopedSession(ctx, "", id)
+}
+
+func (d *Daemon) attachScopedSession(ctx context.Context, targetNodeID, id string) (*session.Session, error) {
 	release, err := d.switchGuard.acquireWait(ctx, id)
 	if err != nil {
 		return nil, err
@@ -546,8 +550,18 @@ func (d *Daemon) attachSession(ctx context.Context, id string) (*session.Session
 	d.sessionMu.Unlock()
 	switch {
 	case live:
+		if !d.sessionMatchesTarget(targetNodeID, s.Info().GetNodeId()) {
+			return nil, fmt.Errorf("unknown session %q", id)
+		}
 		return s, nil
 	case !ok:
+		return nil, fmt.Errorf("unknown session %q", id)
+	}
+	savedNodeID := saved.Request.GetNodeId()
+	if saved.Info != nil && saved.Info.GetNodeId() != "" {
+		savedNodeID = saved.Info.GetNodeId()
+	}
+	if !d.sessionMatchesTarget(targetNodeID, savedNodeID) {
 		return nil, fmt.Errorf("unknown session %q", id)
 	}
 	if nodeID := saved.Request.GetNodeId(); config.IsSSHNodeID(nodeID) {

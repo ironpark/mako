@@ -60,9 +60,15 @@ func (d *Daemon) peerStream(ctx context.Context, node *protocol.Node) (*transpor
 	hello.Hops = hops
 	// The request follows the hello at once; its welcome is read with
 	// the reply.
-	if err := stream.Hail(hello); err != nil {
+	stopHail := context.AfterFunc(ctx, func() { _ = s.Reset() })
+	hailErr := stream.Hail(hello)
+	if !stopHail() {
 		_ = s.Reset()
-		return nil, err
+		return nil, ctx.Err()
+	}
+	if hailErr != nil {
+		_ = s.Reset()
+		return nil, hailErr
 	}
 	return stream, nil
 }
@@ -112,11 +118,18 @@ func (d *Daemon) relayToPeer(ctx context.Context, typ protocol.Type, req routed,
 		return err
 	}()
 	stopped := stopOpen()
+	openErr := openCtx.Err()
 	openCancel()
 	if !stopped {
 		_ = peer.Hangup()
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if openErr != nil {
+			return openErr
+		}
+		if handshakeErr != nil {
+			return handshakeErr
 		}
 		return context.DeadlineExceeded
 	}

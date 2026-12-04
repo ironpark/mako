@@ -63,7 +63,6 @@ type agentConfigSync struct {
 
 func (a *agentConfigSync) load(dir, nodeID string) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.dir = dir
 	a.path = filepath.Join(dir, "agent-sync.pb")
 	st := &protocol.AgentSyncState{}
@@ -78,25 +77,33 @@ func (a *agentConfigSync) load(dir, nodeID string) {
 	healed := syncstate.HealAgentConfig(st, a.clock, now)
 	a.state = st
 	a.digest = syncstate.DigestAgentConfig(st)
+	a.mu.Unlock()
 	if healed {
-		a.save(proto.CloneOf(st))
+		a.save()
 	}
 }
 
-func (a *agentConfigSync) save(snap *protocol.AgentSyncState) {
-	if a.path == "" || snap == nil {
-		return
-	}
+func (a *agentConfigSync) save() {
 	a.writeMu.Lock()
 	defer a.writeMu.Unlock()
+	a.mu.Lock()
+	path := a.path
+	var snap *protocol.AgentSyncState
+	if a.state != nil {
+		snap = proto.CloneOf(a.state)
+	}
+	a.mu.Unlock()
+	if path == "" || snap == nil {
+		return
+	}
 	data, err := proto.Marshal(snap)
 	if err != nil {
 		return
 	}
-	if err := os.MkdirAll(filepath.Dir(a.path), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return
 	}
-	_ = fsutil.Write(a.path, data)
+	_ = fsutil.Write(path, data)
 }
 
 func (a *agentConfigSync) snapshot() (*protocol.AgentSyncState, []byte) {
@@ -130,7 +137,7 @@ func (a *agentConfigSync) merge(remote *protocol.AgentSyncState) (merged *protoc
 	merged = proto.CloneOf(a.state)
 	a.mu.Unlock()
 	if changed {
-		a.save(merged)
+		a.save()
 	}
 	return merged, changed
 }
@@ -354,14 +361,12 @@ func (d *Daemon) captureLocalAgentConfigLocked() bool {
 	a.base.skills = cloneBytesMap(skillsSnap)
 	a.base.templates = cloneBytesMap(templatesSnap)
 
-	var snap *protocol.AgentSyncState
 	if changed {
 		a.digest = syncstate.DigestAgentConfig(st)
-		snap = proto.CloneOf(st)
 	}
 	a.mu.Unlock()
 	if changed {
-		a.save(snap)
+		a.save()
 	}
 	return changed
 }

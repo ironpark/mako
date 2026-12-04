@@ -97,13 +97,19 @@ func (c *Client) stream(ctx context.Context) (*transport.Stream, error) {
 			_ = conn.SetDeadline(deadline)
 		}
 		stopGreet := context.AfterFunc(ctx, func() { _ = conn.Close() })
+		stopClient := context.AfterFunc(c.ctx, func() { _ = conn.Close() })
 		node, err = transport.Greet(s, hello)
-		stopped := stopGreet()
-		_ = conn.SetDeadline(time.Time{})
-		if !stopped {
+		clientStopped := stopClient()
+		greetStopped := stopGreet()
+		if !clientStopped {
+			conn.Close()
+			return nil, net.ErrClosed
+		}
+		if !greetStopped {
 			conn.Close()
 			return nil, ctx.Err()
 		}
+		_ = conn.SetDeadline(time.Time{})
 		if err != nil {
 			conn.Close()
 			return nil, err

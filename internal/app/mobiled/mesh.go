@@ -460,20 +460,27 @@ func (d *Daemon) watchState(ctx context.Context) {
 	var last *protocol.NodeState
 	var lastRoutes map[string]route
 	var lastRelayed []*protocol.SessionInfo
+	var lastRemGen uint64
 	var sent time.Time
 	var sentDigest []byte
 	for {
 		if d.p2p != nil || d.changes.watched() {
 			st := d.state()
+			remGen := d.remote.gen()
 			routes := d.routing()
 			relayed := d.meshSessions(routes)
 			routesOnlyChanged := !maps.Equal(routes, lastRoutes)
 			relayedChanged := !sameSessions(relayed, lastRelayed)
 			routesChanged := routesOnlyChanged || relayedChanged
-			lastRoutes, lastRelayed = routes, relayed
+			remoteChangedLocally := remGen == lastRemGen
+			lastRoutes, lastRelayed, lastRemGen = routes, relayed, remGen
 			nodesChanged := last != nil && !proto.Equal(st.GetNode(), last.GetNode())
-			if last != nil && (nodesChanged || routesOnlyChanged || relayedChanged) {
-				d.changes.fire(nodesChanged || routesOnlyChanged, relayedChanged)
+			if last != nil {
+				fireNodes := nodesChanged || (routesOnlyChanged && remoteChangedLocally)
+				fireSessions := relayedChanged && remoteChangedLocally
+				if fireNodes || fireSessions {
+					d.changes.fire(fireNodes, fireSessions)
+				}
 			}
 			changed := last == nil || nodesChanged || routesChanged ||
 				st.GetWatchingApprovals() != last.GetWatchingApprovals() ||
@@ -775,6 +782,7 @@ type route struct {
 type peerReports struct {
 	mu   sync.Mutex
 	from map[string]peerReport
+	putGen uint64
 }
 
 type peerReport struct {
@@ -791,8 +799,15 @@ func (r *peerReports) put(peer string, sessions []*protocol.SessionInfo, hops ma
 	}
 	prev, ok := r.from[peer]
 	r.from[peer] = peerReport{sessions: sessions, hops: hops, at: time.Now()}
+	r.putGen++
 	fresh := ok && time.Since(prev.at) <= stateFresh
 	return !fresh || !sameSessions(prev.sessions, sessions), !fresh || !maps.Equal(prev.hops, hops)
+}
+
+func (r *peerReports) gen() uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.putGen
 }
 
 func (r *peerReports) drop(peer string) bool {

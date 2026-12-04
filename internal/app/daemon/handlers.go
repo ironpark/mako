@@ -620,7 +620,7 @@ func (d *Daemon) handleAttach(ctx context.Context, stream *transport.Stream, env
 
 // attachLocal pipes a session of this daemon through w.
 func (d *Daemon) attachLocal(ctx context.Context, req *protocol.Attach, w attachWire) (err error) {
-	s, err := d.attachSession(ctx, req.GetSessionId())
+	s, err := d.attachScopedSession(ctx, req.GetNodeId(), req.GetSessionId())
 	if err != nil {
 		return err
 	}
@@ -660,14 +660,24 @@ func (d *Daemon) attachLocal(ctx context.Context, req *protocol.Attach, w attach
 	}()
 	defer func() {
 		if served.Err() == nil && err != nil && !isClosed(err) {
-			err = protocol.WriteError(w.stream, w.id, err)
+			if wd, ok := w.stream.ReadWriteCloser.(interface{ SetWriteDeadline(time.Time) error }); ok {
+				_ = wd.SetWriteDeadline(time.Now().Add(2 * time.Second))
+				err = protocol.WriteError(w.stream, w.id, err)
+				_ = wd.SetWriteDeadline(time.Time{})
+			} else {
+				err = protocol.WriteError(w.stream, w.id, err)
+			}
 		}
 		if served.Err() != nil {
 			_ = w.stream.Hangup()
 			<-input
 			return
 		}
-		timer := time.NewTimer(2 * time.Second)
+		grace := 2 * time.Second
+		if err == nil {
+			grace = 5 * time.Second
+		}
+		timer := time.NewTimer(grace)
 		defer timer.Stop()
 		select {
 		case <-input:
