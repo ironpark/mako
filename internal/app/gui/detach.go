@@ -122,7 +122,8 @@ func spawnDetachedDaemonProcess(ctx context.Context, selfExe, addr string) (int,
 
 // daemonCommand locates the standalone makod binary to launch: first beside
 // selfExe (e.g. Contents/MacOS/makod in a macOS bundle or bin/makod), then in
-// ~/.mako/bin/makod, and finally on PATH.
+// ~/.mako/bin/makod, on PATH, and on macOS inside installed Mako.app / mako.app
+// bundles.
 func daemonCommand(selfExe string) (string, []string) {
 	exeSuffix := ""
 	if runtime.GOOS == "windows" {
@@ -140,7 +141,8 @@ func daemonCommand(selfExe string) (string, []string) {
 			return cand, nil
 		}
 	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
+	home, _ := os.UserHomeDir()
+	if home != "" {
 		cand := filepath.Join(home, ".mako", "bin", makodName)
 		if safeexec.CheckExecutable(cand) == nil {
 			return cand, nil
@@ -148,6 +150,13 @@ func daemonCommand(selfExe string) (string, []string) {
 	}
 	if lp, err := exec.LookPath(makodName); err == nil {
 		return lp, nil
+	}
+	if runtime.GOOS == "darwin" {
+		for _, cand := range daemonctl.MacOSAppBundleMakodPaths(home) {
+			if safeexec.CheckExecutable(cand) == nil {
+				return cand, nil
+			}
+		}
 	}
 	return "", nil
 }

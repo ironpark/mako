@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -408,26 +409,49 @@ func TestProbeRejectsDirectoryAsMakodBinary(t *testing.T) {
 	}
 }
 
+func defaultRemoteConfigDir(home string) string {
+	if runtime.GOOS == "darwin" {
+		return filepath.Join(home, "Library", "Application Support", "mako")
+	}
+	return filepath.Join(home, ".config", "mako")
+}
+
+func envWithout(base []string, drop ...string) []string {
+	out := make([]string, 0, len(base))
+	for _, kv := range base {
+		k, _, _ := strings.Cut(kv, "=")
+		if slices.Contains(drop, k) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
 func TestEnsureRemoteMakodPreservesSocketAndAppendsLogs(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell test")
 	}
 	script := ensureRemoteMakodScript("/opt/mako/makod")
-	if strings.Contains(script, `rm -f "$_altsock"`) {
+	if strings.Contains(script, `.mako-ssh`) {
+		t.Fatalf("ensureRemoteMakodScript must use default MAKO_HOME, not .mako-ssh:\n%s", script)
+	}
+	if strings.Contains(script, `rm -f "$_sock"`) {
 		t.Fatalf("ensureRemoteMakodScript must never unlink an existing socket:\n%s", script)
 	}
-	if !strings.Contains(script, `>>"$_alt/makod.log"`) {
+	if !strings.Contains(script, `>>"$_cfg/makod.log"`) {
 		t.Fatalf("ensureRemoteMakodScript must append to makod.log:\n%s", script)
 	}
 	if !strings.Contains(script, `_end=$(( $(date +%s) + 15 ))`) {
 		t.Fatalf("ensureRemoteMakodScript must wait up to 15s by the clock for slow login shells:\n%s", script)
 	}
-	if !strings.Contains(script, `_sock_probe "$_altsock"`) || strings.Contains(script, `do _sock_alive`) {
+	if !strings.Contains(script, `_sock_probe "$_sock"`) || strings.Contains(script, `do _sock_alive`) {
 		t.Fatalf("ensureRemoteMakodScript must wait with the single brief probe, not the retrying one:\n%s", script)
 	}
 
 	// End-to-end execution with a fake makod that appends a log line and opens
-	// daemon.sock after 300ms, verifying existing log contents are preserved.
+	// daemon.sock after 300ms, verifying it starts under the default MAKO_HOME
+	// and preserves existing log contents.
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 required for fake unix socket listener")
 	}
@@ -437,11 +461,11 @@ func TestEnsureRemoteMakodPreservesSocketAndAppendsLogs(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(home) })
-	altDir := filepath.Join(home, ".mako-ssh")
-	if err := os.MkdirAll(filepath.Join(altDir, "run"), 0o700); err != nil {
+	cfgDir := defaultRemoteConfigDir(home)
+	if err := os.MkdirAll(filepath.Join(cfgDir, "run"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	logPath := filepath.Join(altDir, "makod.log")
+	logPath := filepath.Join(cfgDir, "makod.log")
 	if err := os.WriteFile(logPath, []byte("previous-line\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -473,7 +497,7 @@ while True:
 
 	runEnsure := func() (string, error) {
 		cmd := exec.Command("/bin/sh", "-c", ensureRemoteMakodScript(fakeMakod))
-		cmd.Env = append(os.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"))
+		cmd.Env = append(envWithout(os.Environ(), "MAKO_HOME"), "HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"))
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
@@ -491,9 +515,12 @@ while True:
 			}
 		}
 	})
-	wantSock := "SOCK=" + filepath.Join(altDir, "run", "daemon.sock")
+	wantSock := "SOCK=" + filepath.Join(cfgDir, "run", "daemon.sock")
 	if !strings.Contains(out, wantSock) {
 		t.Fatalf("output = %q, want %q", out, wantSock)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".mako-ssh")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected .mako-ssh directory created: %v", err)
 	}
 	logBytes, err := os.ReadFile(logPath)
 	if err != nil {
@@ -514,6 +541,133 @@ while True:
 	}
 }
 
+func TestEnsureRemoteMakodLongHomeMatchesMakoenv(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell test")
+	}
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 required for fake unix socket listener")
+	}
+	base, err := os.MkdirTemp("/tmp", "mako-long-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	home := filepath.Join(base, strings.Repeat("u", 70))
+	cfgDir := defaultRemoteConfigDir(home)
+
+	// Compute expected socket via makoenv with a custom TMPDIR (like macOS GUI).
+	shortTmp, err := os.MkdirTemp("/tmp", "vf-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(shortTmp) })
+	t.Setenv("TMPDIR", shortTmp)
+	wantSock, err := makoenv.SocketPath(cfgDir)
+	if err != nil {
+		t.Fatalf("makoenv.SocketPath(%q): %v", cfgDir, err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(wantSock)) })
+
+	fakeMakod := filepath.Join(t.TempDir(), "fake-makod")
+	pidFile := filepath.Join(base, "fake.pid")
+	fakeBody := `#!/bin/sh
+exec python3 -c 'import hashlib,os,signal,socket,sys
+open(sys.argv[1], "w").write(str(os.getpid()))
+d = os.environ["MAKO_HOME"]
+name = f"mako-{os.getuid()}-{hashlib.sha256(d.encode()).hexdigest()[:12]}"
+r = os.path.join("/tmp", name)
+os.makedirs(r, mode=0o700, exist_ok=True)
+p = os.path.join(r, "daemon.sock")
+try: os.unlink(p)
+except FileNotFoundError: pass
+s = socket.socket(socket.AF_UNIX)
+s.bind(p)
+s.listen(4)
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+while True:
+    try:
+        c, _ = s.accept()
+        c.close()
+    except Exception:
+        break
+' ` + ShellQuote(pidFile) + `
+`
+	if err := os.WriteFile(fakeMakod, []byte(fakeBody), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Run ensureRemoteMakodScript with TMPDIR unset (simulating non-interactive SSH).
+	cmd := exec.Command("/bin/sh", "-c", ensureRemoteMakodScript(fakeMakod))
+	cmd.Env = append(envWithout(os.Environ(), "MAKO_HOME", "TMPDIR"), "HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"))
+	out, err := cmd.CombinedOutput()
+	t.Cleanup(func() {
+		if raw, err := os.ReadFile(pidFile); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && pid > 0 {
+				if p, err := os.FindProcess(pid); err == nil {
+					_ = p.Kill()
+				}
+			}
+		}
+	})
+	if err != nil {
+		t.Fatalf("ensureRemoteMakodScript(long home) failed: %v\nout=%s", err, out)
+	}
+	if !strings.Contains(string(out), "SOCK="+wantSock) {
+		t.Fatalf("output = %q, want SOCK=%s", string(out), wantSock)
+	}
+}
+
+func TestProbeDiscoversMacOSAppBundleMakod(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell test")
+	}
+	script := probeScript("")
+	for _, want := range []string{
+		`"$HOME/Applications/Mako.app/Contents/MacOS/makod"`,
+		`"$HOME/Applications/mako.app/Contents/MacOS/makod"`,
+		`"/Applications/Mako.app/Contents/MacOS/makod"`,
+		`"/Applications/mako.app/Contents/MacOS/makod"`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("probeScript missing macOS app bundle path %s:\n%s", want, script)
+		}
+	}
+
+	for _, appName := range []string{"Mako.app", "mako.app"} {
+		t.Run(appName, func(t *testing.T) {
+			home := t.TempDir()
+			bundleMakod := filepath.Join(home, "Applications", appName, "Contents", "MacOS", "makod")
+			if err := os.MkdirAll(filepath.Dir(bundleMakod), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(bundleMakod, []byte("#!/bin/sh\necho makod 0.0.0-test\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			// Run probeScript with PATH restricted to standard system dirs so
+			// command -v makod misses and falls back to the .app bundle list.
+			cmd := exec.Command("/bin/sh", "-c", probeScript(""))
+			cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin", "SHELL=/bin/sh"}
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("probeScript failed: %v\nout=%s", err, out)
+			}
+			res := ParseProbeOutput(string(out))
+			gotInfo, err := os.Stat(res.MakodPath)
+			if err != nil {
+				t.Fatalf("Stat(MakodPath=%q): %v (raw=%q)", res.MakodPath, err, string(out))
+			}
+			wantInfo, err := os.Stat(bundleMakod)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !os.SameFile(gotInfo, wantInfo) {
+				t.Fatalf("MakodPath = %q, want same file as %q (raw=%q)", res.MakodPath, bundleMakod, string(out))
+			}
+		})
+	}
+}
+
 // Two connections can each start a makod: the second exits on makod.lock
 // while the first still reads the login shell's environment. The script
 // must wait for the first one's socket rather than report a failure.
@@ -529,11 +683,11 @@ func TestEnsureRemoteMakodWaitsForDaemonHoldingLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(home) })
-	altDir := filepath.Join(home, ".mako-ssh")
-	if err := os.MkdirAll(filepath.Join(altDir, "run"), 0o700); err != nil {
+	cfgDir := defaultRemoteConfigDir(home)
+	if err := os.MkdirAll(filepath.Join(cfgDir, "run"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	sock := filepath.Join(altDir, "run", "daemon.sock")
+	sock := filepath.Join(cfgDir, "run", "daemon.sock")
 	locked := filepath.Join(home, "locked")
 
 	// The first makod: it holds the lock, and opens its socket a second later.
@@ -548,7 +702,7 @@ s.listen(4)
 while True:
     c, _ = s.accept()
     c.close()
-`, filepath.Join(altDir, "makod.lock"), sock, locked)
+`, filepath.Join(cfgDir, "makod.lock"), sock, locked)
 	if err := holder.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -568,7 +722,7 @@ while True:
 		t.Fatal(err)
 	}
 	cmd := exec.Command("/bin/sh", "-c", ensureRemoteMakodScript(fakeMakod))
-	cmd.Env = append(os.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"))
+	cmd.Env = append(envWithout(os.Environ(), "MAKO_HOME"), "HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"))
 	out, err := cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "SOCK="+sock) {
 		t.Fatalf("ensureRemoteMakodScript = (%q, %v), want SOCK=%s", out, err, sock)
@@ -591,7 +745,7 @@ func TestEnsureRemoteMakodReportsDaemonThatExits(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("/bin/sh", "-c", ensureRemoteMakodScript(fakeMakod))
-	cmd.Env = append(os.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"))
+	cmd.Env = append(envWithout(os.Environ(), "MAKO_HOME"), "HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"))
 	start := time.Now()
 	out, err := cmd.CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "load config: bad") {

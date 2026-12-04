@@ -57,9 +57,9 @@ func probeScript(remoteBinary string) string {
 	if bin := strings.TrimSpace(remoteBinary); bin != "" {
 		fmt.Fprintf(&b, "_mb=%s; %s; [ -f \"$_mb\" ] && [ -x \"$_mb\" ] && printf 'MAKOD=%%s\\n' \"$_mb\"; ", ShellQuote(bin), ShellExpandRemotePath("_mb", `"$HOME"`))
 	} else {
-		b.WriteString("_mb=\"$(command -v makod 2>/dev/null || true)\"; ")
-		b.WriteString("[ -n \"$_mb\" ] || { [ -f \"$HOME/.mako/bin/makod\" ] && [ -x \"$HOME/.mako/bin/makod\" ] && _mb=\"$HOME/.mako/bin/makod\"; }; ")
-		b.WriteString("[ -n \"$_mb\" ] && printf 'MAKOD=%s\\n' \"$_mb\"; ")
+		b.WriteString(`_mb="$(command -v makod 2>/dev/null || true)"; `)
+		b.WriteString(`if [ -z "$_mb" ]; then for _cand in "$HOME/.mako/bin/makod" "$HOME/Applications/Mako.app/Contents/MacOS/makod" "$HOME/Applications/mako.app/Contents/MacOS/makod" "/Applications/Mako.app/Contents/MacOS/makod" "/Applications/mako.app/Contents/MacOS/makod"; do if [ -f "$_cand" ] && [ -x "$_cand" ]; then _mb="$_cand"; break; fi; done; fi; `)
+		b.WriteString(`[ -n "$_mb" ] && printf 'MAKOD=%s\n' "$_mb"; `)
 	}
 	// Check candidate agents.
 	b.WriteString("_ag=''; for _a in claude codex agy pi omp omo opencode; do command -v \"$_a\" >/dev/null 2>&1 && _ag=\"${_ag}${_ag:+,}$_a\"; done; printf 'AGENTS=%s\\n' \"$_ag\"")

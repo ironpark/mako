@@ -179,3 +179,40 @@ func TestRunDirTmpFallbackWhenTempDirTooLong(t *testing.T) {
 		t.Fatalf("RunDir = %q, want %q", run, wantRun)
 	}
 }
+
+func TestRunDirLongFallbackIgnoresTMPDIR(t *testing.T) {
+	if runtime.GOOS == "windows" || runtime.GOOS == "android" || runtime.GOOS == "ios" {
+		t.Skip("/tmp fallback is desktop Unix-only")
+	}
+	longDir := filepath.Join(t.TempDir(), strings.Repeat("x", 90))
+	sum := sha256.Sum256([]byte(longDir))
+	wantName := fmt.Sprintf("mako-%d-%s", os.Getuid(), hex.EncodeToString(sum[:6]))
+	wantRun := filepath.Join("/tmp", wantName)
+	t.Cleanup(func() { _ = os.RemoveAll(wantRun) })
+
+	// Simulate macOS GUI/CLI with a short per-user TMPDIR (/var/folders/... style).
+	shortTmp, err := os.MkdirTemp("/tmp", "vf-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(shortTmp) })
+
+	t.Setenv("TMPDIR", shortTmp)
+	runWithTMPDIR, err := RunDir(longDir)
+	if err != nil {
+		t.Fatalf("RunDir with TMPDIR: %v", err)
+	}
+	if runWithTMPDIR != wantRun {
+		t.Fatalf("RunDir with TMPDIR=%q = %q, want %q", shortTmp, runWithTMPDIR, wantRun)
+	}
+
+	// Simulate non-interactive SSH with TMPDIR unset.
+	t.Setenv("TMPDIR", "")
+	runWithoutTMPDIR, err := RunDir(longDir)
+	if err != nil {
+		t.Fatalf("RunDir without TMPDIR: %v", err)
+	}
+	if runWithoutTMPDIR != runWithTMPDIR {
+		t.Fatalf("RunDir mismatch: with TMPDIR=%q vs without TMPDIR=%q", runWithTMPDIR, runWithoutTMPDIR)
+	}
+}

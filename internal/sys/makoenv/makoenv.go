@@ -50,8 +50,10 @@ const maxSocketPath = 100 - len("/daemon.sock")
 // RunDir is where the daemon whose configuration directory is dir keeps
 // what lives as long as it runs: its sockets and its sessions' MCP
 // configurations. It is run in dir, or where that is too long for a
-// socket's path, a folder of this user's named after dir in the temporary
-// directory. Only this user may enter it. Empty dir is Dir.
+// socket's path, a folder of this user's named after dir in /tmp on desktop
+// Unix (so GUI, CLI, and non-interactive SSH clients always compute the same
+// socket path regardless of $TMPDIR) or os.TempDir() on Windows/mobile.
+// Only this user may enter it. Empty dir is Dir.
 func RunDir(dir string) (string, error) {
 	if dir == "" {
 		var err error
@@ -63,8 +65,9 @@ func RunDir(dir string) (string, error) {
 	if len(run) > maxSocketPath {
 		sum := sha256.Sum256([]byte(dir))
 		name := fmt.Sprintf("mako-%d-%s", os.Getuid(), hex.EncodeToString(sum[:6]))
-		run = filepath.Join(os.TempDir(), name)
-		if len(run) > maxSocketPath && runtime.GOOS != "windows" {
+		if runtime.GOOS == "windows" || runtime.GOOS == "android" || runtime.GOOS == "ios" {
+			run = filepath.Join(os.TempDir(), name)
+		} else {
 			run = filepath.Join("/tmp", name)
 		}
 	}

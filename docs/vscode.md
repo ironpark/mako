@@ -17,7 +17,6 @@ The configuration directory holds `config.json` and the token file `ahp-token` o
 | Started with `MAKO_HOME` set | `$MAKO_HOME` |
 | The Mako app on macOS | `~/Library/Application Support/mako` |
 | The Mako app on Linux | `~/.config/mako` |
-| Started by the Mako app on an SSH host that had no makod | `~/.mako-ssh` on that host |
 
 ## Connect from the same machine
 
