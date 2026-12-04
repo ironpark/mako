@@ -1174,14 +1174,24 @@ func (d *Daemon) postWireLiveSession(s *session.Session, entry savedSession, cle
 		}
 		d.live.resetSuggestion(id)
 		cleanup()
-		d.markSessionStopped(id)
 		d.releaseSession(id)
 		d.sessionMu.Lock()
-		if current, ok := d.saved[id]; ok && (current.Intent == "live" || current.Intent == "starting") {
-			if registered, _ := d.sessions.get(id); registered == s {
-				current = current.stopped(s.Info().ExitCode)
-				if err := d.storeSessionLocked(id, current); err != nil {
-					d.log.Error("record session exit", "id", id, "err", err)
+		if registered, _ := d.sessions.get(id); registered == s {
+			if current, ok := d.saved[id]; ok {
+				changed := false
+				if !d.exitingForShutdown.Load() {
+					var cleared bool
+					current, cleared = current.clearRestoreState()
+					changed = changed || cleared
+				}
+				if current.Intent == "live" || current.Intent == "starting" {
+					current = current.stopped(s.Info().ExitCode)
+					changed = true
+				}
+				if changed {
+					if err := d.storeSessionLocked(id, current); err != nil {
+						d.log.Error("record session exit", "id", id, "err", err)
+					}
 				}
 			}
 		}
@@ -1585,10 +1595,7 @@ func (d *Daemon) sleepSession(id string) (*protocol.SessionInfo, error) {
 	next.Info.Command = nil // as a start saves it: no ephemeral paths or secrets
 	next.Info.State, next.Info.Busy, next.Info.Idle, next.Info.ExitCode = protocol.StateStopped, false, false, nil
 	next.Info.Tasks, next.Info.Dialog, next.Info.AuthError, next.Info.ProgramStatus = nil, nil, nil, nil
-	next.WasRunning = false
-	next.ResumeHint = nil
-	next.Restored = false
-	next.WorkDir = ""
+	next, _ = next.clearRestoreState()
 	d.saved[id] = next
 	if err := d.saveSessionsLocked(); err != nil {
 		d.saved[id] = entry
@@ -1754,6 +1761,17 @@ func (d *Daemon) storeSessionLocked(id string, entry savedSession) error {
 		return err
 	}
 	return nil
+}
+
+func (entry savedSession) clearRestoreState() (savedSession, bool) {
+	if !entry.WasRunning && entry.ResumeHint == nil && !entry.Restored && entry.WorkDir == "" {
+		return entry, false
+	}
+	entry.WasRunning = false
+	entry.ResumeHint = nil
+	entry.Restored = false
+	entry.WorkDir = ""
+	return entry, true
 }
 
 func (entry savedSession) stopped(exitCode *int64) savedSession {

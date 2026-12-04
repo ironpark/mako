@@ -165,36 +165,6 @@ func (d *Daemon) persistResumeHint(id string, hint *resume.Hint) {
 	d.scheduleHintSave()
 }
 
-// markSessionStopped clears WasRunning and any stale ResumeHint for a session
-// that exited naturally (outside graceful daemon shutdown) so it is not
-// auto-restored or resumed with a stale program later.
-func (d *Daemon) markSessionStopped(id string) {
-	if id == "" || d.exitingForShutdown.Load() {
-		return
-	}
-	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
-	// If the session was already restarted by a concurrent caller, leave state intact.
-	if live, ok := d.sessions.get(id); ok && live.Info().GetState() == protocol.StateRunning {
-		return
-	}
-	cur, ok := d.saved[id]
-	if !ok {
-		return
-	}
-	if !cur.WasRunning && cur.ResumeHint == nil && !cur.Restored && cur.WorkDir == "" {
-		return
-	}
-	cur.WasRunning = false
-	cur.ResumeHint = nil
-	cur.Restored = false
-	cur.WorkDir = ""
-	d.saved[id] = cur
-	if err := d.saveSessionsLocked(); err != nil {
-		d.log.Warn("failed to persist session stopped state", "id", id, "err", err)
-	}
-}
-
 // captureSessionsForShutdown snapshots running sessions' trusted, filtered
 // resume hints (preferring OSC 7577 over foreground-process inspection) and
 // marks them WasRunning=true before live PTY processes are detached or

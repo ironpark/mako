@@ -642,6 +642,28 @@ func TestProbeDiscoversMacOSAppBundleMakod(t *testing.T) {
 		}
 	}
 
+	// Provide a fake uname on PATH so the probe script exercises both the
+	// Darwin .app bundle fallback and the non-Darwin guard on any POSIX host
+	// (including Linux CI runners).
+	writeFakeUname := func(t *testing.T, osName string) string {
+		t.Helper()
+		binDir := t.TempDir()
+		unamePath := filepath.Join(binDir, "uname")
+		body := "#!/bin/sh\nif [ \"$1\" = \"-m\" ]; then echo arm64; else echo " + osName + "; fi\n"
+		if err := os.WriteFile(unamePath, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return binDir
+	}
+
+	// Strip Homebrew/usr/local entries from RemotePathPrelude in the
+	// executed test script so host-installed makod binaries on macOS
+	// cannot shadow the .app bundle fallback under test.
+	isolatedScript := strings.Replace(script, ":/opt/homebrew/bin:/usr/local/bin", "", 1)
+	if isolatedScript == script {
+		t.Fatalf("expected RemotePathPrelude to contain :/opt/homebrew/bin:/usr/local/bin")
+	}
+
 	for _, appName := range []string{"Mako.app", "mako.app"} {
 		t.Run(appName, func(t *testing.T) {
 			home := t.TempDir()
@@ -652,15 +674,9 @@ func TestProbeDiscoversMacOSAppBundleMakod(t *testing.T) {
 			if err := os.WriteFile(bundleMakod, []byte("#!/bin/sh\necho makod 0.0.0-test\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			// Strip Homebrew/usr/local entries from RemotePathPrelude in the
-			// executed test script so host-installed makod binaries on macOS
-			// cannot shadow the .app bundle fallback under test.
-			isolatedScript := strings.Replace(script, ":/opt/homebrew/bin:/usr/local/bin", "", 1)
-			if isolatedScript == script {
-				t.Fatalf("expected RemotePathPrelude to contain :/opt/homebrew/bin:/usr/local/bin")
-			}
+			fakeBin := writeFakeUname(t, "Darwin")
 			cmd := exec.Command("/bin/sh", "-c", isolatedScript)
-			cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin", "SHELL=/bin/sh"}
+			cmd.Env = []string{"HOME=" + home, "PATH=" + fakeBin + ":/usr/bin:/bin", "SHELL=/bin/sh"}
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("probeScript failed: %v\nout=%s", err, out)
@@ -679,6 +695,28 @@ func TestProbeDiscoversMacOSAppBundleMakod(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("skipped-on-linux", func(t *testing.T) {
+		home := t.TempDir()
+		bundleMakod := filepath.Join(home, "Applications", "Mako.app", "Contents", "MacOS", "makod")
+		if err := os.MkdirAll(filepath.Dir(bundleMakod), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(bundleMakod, []byte("#!/bin/sh\necho makod 0.0.0-test\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		fakeBin := writeFakeUname(t, "Linux")
+		cmd := exec.Command("/bin/sh", "-c", isolatedScript)
+		cmd.Env = []string{"HOME=" + home, "PATH=" + fakeBin + ":/usr/bin:/bin", "SHELL=/bin/sh"}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("probeScript failed: %v\nout=%s", err, out)
+		}
+		res := ParseProbeOutput(string(out))
+		if res.MakodPath != "" {
+			t.Fatalf("MakodPath = %q on Linux host, want empty (raw=%q)", res.MakodPath, string(out))
+		}
+	})
 }
 
 // writeFakeMakodScript creates a small executable fake makod that binds its
