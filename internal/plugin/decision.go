@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
+	v2 "github.com/ironpark/mako/internal/plugin/hostapiv2"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -99,7 +100,7 @@ func (h *host) DecisionEvaluate(ctx context.Context, req *hostapi.EvaluateReques
 	}, nil
 }
 
-func (h *host) DecisionSubmit(_ context.Context, req *hostapi.SubmitRequest) (*hostapi.SubmitResponse, error) {
+func (h *host) DecisionSubmit(ctx context.Context, req *hostapi.SubmitRequest) (*hostapi.SubmitResponse, error) {
 	p := h.p
 	dec := p.m.cfg.Decisions
 	if dec == nil {
@@ -125,6 +126,13 @@ func (h *host) DecisionSubmit(_ context.Context, req *hostapi.SubmitRequest) (*h
 		return nil, fmt.Errorf("at most %d decision requests may run at once", maxDecisionInflight)
 	}
 	jobCtx, cancel := context.WithTimeout(p.m.ctx, timeout)
+	if err := jobRegistryFor(p).admit(ctx, id, JobKindDecision, JobRunning, tag, cancel, func(why string) {
+		p.deliver(&hostapi.SessionEvent{Kind: EventDecisionFailed, RequestId: id, Tag: tag, Code: "canceled", Error: why}, hostapi.PermDecision)
+	}); err != nil {
+		p.pendingMu.Unlock()
+		cancel()
+		return nil, err
+	}
 	p.decJobs[id] = cancel
 	p.pendingMu.Unlock()
 
@@ -168,7 +176,7 @@ func (p *plugin) runDecision(id string, reqJSON []byte, tag string, ctx context.
 		ResponseJson: string(resp),
 		ElapsedMs:    elapsed,
 	}
-	p.post(func() { p.deliver(ev, hostapi.PermDecision) })
+	p.finishSessionJob(ev, &v2.DecisionResult{ResponseJson: string(resp), ElapsedMs: elapsed}, nil, hostapi.PermDecision)
 }
 
 func (p *plugin) tellDecisionFailed(id, tag, code, why string, elapsed uint32) {
@@ -180,7 +188,7 @@ func (p *plugin) tellDecisionFailed(id, tag, code, why string, elapsed uint32) {
 		Error:     why,
 		ElapsedMs: elapsed,
 	}
-	p.post(func() { p.deliver(ev, hostapi.PermDecision) })
+	p.finishSessionJob(ev, nil, legacyJobError(code, why), hostapi.PermDecision)
 }
 
 func decisionErrorCode(ctx context.Context, err error) string {

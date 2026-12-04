@@ -1,0 +1,483 @@
+package plugin
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ironpark/mako/internal/plugin/hostapi"
+	v2 "github.com/ironpark/mako/internal/plugin/hostapiv2"
+	"github.com/ironpark/mako/internal/wire/protocol"
+)
+
+// The test owns the actor loop. Workers run normally, while the test can
+// stop the actor exactly before (or during) a guest callback.
+type jobTestRuntime struct {
+	onEvent bool
+	calls   []string
+}
+
+func (rt *jobTestRuntime) close()                      {}
+func (rt *jobTestRuntime) hasBlockOnEvent(string) bool { return rt.onEvent }
+func (rt *jobTestRuntime) invoke(_ context.Context, method string, args ...any) (string, error) {
+	switch method {
+	case "sessionEvent":
+		var ev struct{ Kind string }
+		if err := json.Unmarshal([]byte(args[0].(string)), &ev); err != nil {
+			return "", err
+		}
+		rt.calls = append(rt.calls, ev.Kind)
+	case "gitDone", "forgeDone":
+		rt.calls = append(rt.calls, method)
+	}
+	return "", nil
+}
+
+func newJobTestPlugin(t *testing.T, cfg Config) (*plugin, *jobRegistry) {
+	t.Helper()
+	cfg.DataDir = t.TempDir()
+	m := New(cfg)
+	t.Cleanup(m.shutdown)
+	p := newPlugin(m, "jobs-test")
+	m.plugins[p.id] = p
+	var perms []string
+	for _, perm := range jobPermissions {
+		perms = append(perms, perm)
+	}
+	p.v = &version{man: &Manifest{Permissions: perms}}
+	p.rt = &jobTestRuntime{}
+	if err := m.grant.update(p.id, func(e *grantEntry) { e.Granted = perms }); err != nil {
+		t.Fatal(err)
+	}
+	return p, jobRegistryFor(p)
+}
+
+func runJobActorUntil(t *testing.T, p *plugin, done func() bool) {
+	t.Helper()
+	timeout := time.After(5 * time.Second)
+	for !done() {
+		select {
+		case f := <-p.jobs:
+			f()
+		case <-timeout:
+			t.Fatal("timed out waiting for a job callback")
+		}
+	}
+}
+
+func requireMissingJob(t *testing.T, r *jobRegistry, id string) {
+	t.Helper()
+	_, err := r.GetJob(t.Context(), id)
+	if e, ok := errors.AsType[*HostError](err); !ok || e.Code != ErrNotFound {
+		t.Fatalf("GetJob(%q): %v", id, err)
+	}
+}
+
+func admitGit(t *testing.T, r *jobRegistry, id string, status JobStatus) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	if err := r.admit(t.Context(), id, JobKindGit, status, "", cancel, nil); err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	return ctx
+}
+
+func TestJobDeliveryBackpressure(t *testing.T) {
+	p, r := newJobTestPlugin(t, Config{})
+	for range 32 {
+		p.jobs <- func() {}
+	}
+	now := time.Unix(12345, 0)
+	r.now = func() time.Time { return now }
+	const count = 75
+	var received []string
+	for i := range count {
+		id := fmt.Sprint(i)
+		admitGit(t, r, id, JobRunning)
+		if !r.commitWithNotice(id, JobCompleted, &v2.GitResult{Output: id}, nil, func() {
+			j, err := r.GetJob(t.Context(), id)
+			if err != nil || j.delivered {
+				t.Errorf("job %s evicted or acknowledged during callback: %v", id, err)
+			}
+			received = append(received, id)
+		}) {
+			t.Fatal("commit rejected", id)
+		}
+	}
+	now = now.Add(16 * time.Minute)
+	for i := range count {
+		id := fmt.Sprint(i)
+		j, err := r.GetJob(t.Context(), id)
+		if err != nil || j.delivered || j.Result.(*v2.GitResult).Output != id {
+			t.Fatalf("undelivered job %s: %+v, %v", id, j, err)
+		}
+	}
+	jobs, err := r.ListJobs(t.Context(), JobFilter{Kind: JobKindGit, Status: JobCompleted})
+	if err != nil || len(jobs) != count {
+		t.Fatalf("before delivery: %d jobs, %v", len(jobs), err)
+	}
+	runJobActorUntil(t, p, func() bool { return len(received) == count })
+	for i, id := range received {
+		if id != fmt.Sprint(i) {
+			t.Fatalf("delivery %d = %s", i, id)
+		}
+	}
+	requireMissingJob(t, r, "0") // expired only after acknowledgement
+}
+
+func TestJobHistoryBounds(t *testing.T) {
+	p, r := newJobTestPlugin(t, Config{})
+	now := time.Unix(12345, 0)
+	r.now = func() time.Time { return now }
+	add := func(id, output string) {
+		admitGit(t, r, id, JobRunning)
+		if !r.commitTerminal(id, JobCompleted, &v2.GitResult{Output: output}, nil) {
+			t.Fatal("commit rejected", id)
+		}
+		runJobActorUntil(t, p, func() bool { j, err := r.GetJob(t.Context(), id); return err == nil && j.delivered })
+	}
+	for i := range 64 {
+		add(fmt.Sprint(i), "ok")
+	}
+	if _, err := r.GetJob(t.Context(), "0"); err != nil {
+		t.Fatal(err)
+	}
+	add("64", "ok")
+	requireMissingJob(t, r, "1") // Get refreshed 0's LRU position
+	if _, err := r.GetJob(t.Context(), "0"); err != nil {
+		t.Fatal(err)
+	}
+	big := strings.Repeat("B", 1<<20)
+	add("large", big)
+	add("large2", big)
+	requireMissingJob(t, r, "large")
+	jobs, err := r.ListJobs(t.Context(), JobFilter{})
+	if err != nil || len(jobs) != 1 || jobs[0].ID != "large2" {
+		t.Fatalf("byte cap retained %d jobs: %v", len(jobs), err)
+	}
+	jobs[0].Result.(*v2.GitResult).Output = "changed by reader"
+	j, err := r.GetJob(t.Context(), "large2")
+	if err != nil || j.Result.(*v2.GitResult).Output != big {
+		t.Fatal("mutable result escaped registry", err)
+	}
+	now = now.Add(15 * time.Minute)
+	requireMissingJob(t, r, "large2")
+}
+
+func TestJobAuthorityChanges(t *testing.T) {
+	for _, action := range []string{"deny-regrant", "disown"} {
+		t.Run(action, func(t *testing.T) {
+			p, r := newJobTestPlugin(t, Config{})
+			admitGit(t, r, "history", JobRunning)
+			r.commitTerminal("history", JobCompleted, &v2.GitResult{}, nil)
+			runJobActorUntil(t, p, func() bool { j, _ := r.GetJob(t.Context(), "history"); return j.delivered })
+			admitGit(t, r, "undelivered", JobRunning)
+			delivered := false
+			r.commitWithNotice("undelivered", JobCompleted, &v2.GitResult{}, nil, func() { delivered = true })
+			pending := admitGit(t, r, "pending", JobPendingApproval)
+			running := admitGit(t, r, "running", JobRunning)
+			before := p.currentInstallID()
+			act := func(op string) {
+				if _, err := p.m.Act(t.Context(), &protocol.PluginAction{PluginId: p.id, Op: op}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch action {
+			case "deny-regrant":
+				act(protocol.PluginDeny)
+				act(protocol.PluginGrant)
+				if p.currentInstallID() != before {
+					t.Fatal("test changed installation")
+				}
+			case "disown":
+				if err := p.disown(); err != nil {
+					t.Fatal(err)
+				}
+				act(protocol.PluginGrant)
+				if p.currentInstallID() == before {
+					t.Fatal("install ID survived disown")
+				}
+			}
+			if pending.Err() == nil || running.Err() == nil {
+				t.Fatal("workers survived purge")
+			}
+			if r.markRunning("pending") || r.commitTerminal("running", JobCompleted, &v2.GitResult{Output: "late"}, nil) {
+				t.Fatal("stale job transition succeeded")
+			}
+			for _, id := range []string{"pending", "running", "history", "undelivered"} {
+				requireMissingJob(t, r, id)
+			}
+			jobs, err := r.ListJobs(t.Context(), JobFilter{})
+			if err != nil || len(jobs) != 0 {
+				t.Fatalf("purged jobs: %v, %v", jobs, err)
+			}
+			r.drain()
+			if delivered {
+				t.Fatal("pre-revocation result reached new authority")
+			}
+			admitGit(t, r, "fresh", JobRunning)
+			if !r.commitTerminal("fresh", JobCompleted, &v2.GitResult{}, nil) {
+				t.Fatal("fresh authority could not commit")
+			}
+		})
+	}
+}
+
+func TestCancelJobLinearizesWithWorker(t *testing.T) {
+	_, r := newJobTestPlugin(t, Config{})
+	for i := range 100 {
+		id := fmt.Sprint(i)
+		admitGit(t, r, id, JobRunning)
+		committed := make(chan bool, 1)
+		done := func() { committed <- r.commitTerminal(id, JobCompleted, &v2.GitResult{Output: "ok"}, nil) }
+		switch i % 3 {
+		case 0:
+			done() // completion wins
+		case 1:
+			go done() // contenders race for the same job
+		}
+		first, err := r.CancelJob(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i%3 == 2 {
+			done()
+		} // cancellation wins
+		won := <-committed
+		again, err := r.CancelJob(t.Context(), id)
+		if err != nil || first.Status != again.Status || first.FinishedAt != again.FinishedAt {
+			t.Fatal("cancel changed committed state", err)
+		}
+		if won {
+			if again.Status != JobCompleted || again.Result.(*v2.GitResult).Output != "ok" {
+				t.Fatal("lost committed result")
+			}
+		} else if again.Status != JobFailed || again.Err.Code != ErrCanceled || again.Result != nil {
+			t.Fatal("lost cancellation")
+		}
+	}
+}
+
+func TestJobOriginRecipient(t *testing.T) {
+	p, r := newJobTestPlugin(t, Config{})
+	origin := JobOrigin{BlockID: "ui", Scope: "project:sample", InstanceID: "tab2", MountGen: 5}
+	key := instanceKeyOf(origin.BlockID, origin.Scope, origin.InstanceID)
+	in := &instance{key: key, id: "ui", scopeKey: origin.Scope, instID: "tab2", mountGen: 5, loaded: true, subs: 1}
+	p.inst[key] = in
+	ctx, finish := p.bindInvocation(t.Context(), invocationContext{MountKey: key, MountGen: 5})
+	if err := r.admit(ctx, "request", JobKindAgentAsk, JobPendingApproval, "review", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	finish()
+	j, err := r.GetJob(t.Context(), "request")
+	if err != nil || j.Origin != origin || j.Tag != "review" {
+		t.Fatalf("record lost invocation origin: %+v, %v", j, err)
+	}
+	rt := p.rt.(*jobTestRuntime)
+	rt.onEvent = true
+	var recipients []*instance
+	var states []JobStatus
+	r.deliver = func(to *instance, ev JobRecord) {
+		recipients = append(recipients, to)
+		states = append(states, ev.Status)
+		if ev.Status == JobRunning && ev.Result != nil {
+			t.Fatal("started event carried a terminal result")
+		}
+	}
+	legacy := func() { t.Fatal("also routed to v1 callback") }
+	if !r.startWithNotice(j.ID, legacy) || !r.commitWithNotice(j.ID, JobCompleted, &v2.AgentAskResult{Output: "ok"}, nil, legacy) {
+		t.Fatal("transitions failed")
+	}
+	runJobActorUntil(t, p, func() bool { return len(recipients) >= 2 })
+	if !slices.Equal(recipients, []*instance{in, in}) || !slices.Equal(states, []JobStatus{JobRunning, JobCompleted}) {
+		t.Fatalf("live origin received %v, states %v", recipients, states)
+	}
+	for i, change := range []func(){func() { in.subs = 0 }, func() { in.mountGen++ }, func() { in.loaded = false }, func() { rt.onEvent = false }} {
+		in.subs, in.mountGen, in.loaded, rt.onEvent = 1, 5, true, true
+		id := fmt.Sprintf("fallback-%d", i)
+		ctx, finish := p.bindInvocation(t.Context(), invocationContext{MountKey: key, MountGen: 5})
+		err := r.admit(ctx, id, JobKindAgentAsk, JobRunning, "", nil, nil)
+		finish()
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.commitWithNotice(id, JobCompleted, &v2.AgentAskResult{}, nil, legacy)
+		change() // closes or replaces the origin after commit, before delivery
+		before := len(recipients)
+		runJobActorUntil(t, p, func() bool { return len(recipients) > before })
+		if len(recipients) != before+1 || recipients[before] != nil {
+			t.Fatal("expected one plugin-level delivery", recipients)
+		}
+	}
+}
+
+func TestAllV1JobAdaptersUnderBackpressure(t *testing.T) {
+	git := newFakeGitHost()
+	git.allowed[GitTarget{Path: "/repo"}] = true
+	layout := &fakeLayout{answer: make(chan error, 1)}
+	p, r := newJobTestPlugin(t, Config{Git: git, Forge: &fakeForgeActions{}, Asks: &fakeAsks{choices: []AgentChoice{{Agent: "a", Askable: true}}},
+		Agents: &fakeAgents{}, Decisions: &fakeDecisions{status: DecisionStatus{Available: true}}, Layout: layout,
+		Projects: func() []ProjectRoots { return []ProjectRoots{{ID: "p", Roots: []string{"/repo"}}} }})
+	ctx := t.Context()
+	h := &host{p: p}
+	p.gesture = true
+	for range cap(p.jobs) {
+		p.jobs <- func() {}
+	}
+	target := &hostapi.GitTarget{Path: "/repo"}
+	g, err := h.GitRun(ctx, &hostapi.GitServiceRunRequest{Target: target, Op: protocol.GitOpFetch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := h.ForgeRun(ctx, &hostapi.ForgeServiceRunRequest{Target: target, Op: protocol.ForgeOpRerun, Number: 46100334498})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := h.AgentsAskAgent(ctx, &hostapi.AskAgentRequest{Agent: "a", Project: "p", Prompt: "ask", Tag: "tag"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = p.answerAgent(a.RequestId, protocol.PluginAllowAgent, protocol.AgentOnce); err != nil {
+		t.Fatal(err)
+	}
+	s, err := h.MessagesStartAgent(ctx, &hostapi.StartAgentRequest{Agent: "a", Project: "p", Root: "/repo", Prompt: "start"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = p.answerAgent(s.RequestId, protocol.PluginAllowAgent, protocol.AgentOnce); err != nil {
+		t.Fatal(err)
+	}
+	d, err := h.DecisionSubmit(ctx, &hostapi.SubmitRequest{RequestJson: "{}"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := h.LayoutPatchLayout(ctx, &hostapi.PatchLayoutRequest{Ops: "[]"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lj, err := r.GetJob(ctx, l.RequestId)
+	if err != nil || lj.Status != JobPendingApproval {
+		t.Fatal("layout marked running before approval", lj, err)
+	}
+	layout.answer <- nil
+
+	ids := []string{g.Job, f.Job, a.RequestId, s.RequestId, d.RequestId, l.RequestId}
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		records, err := r.ListJobs(ctx, JobFilter{Status: JobCompleted})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(records) == len(ids) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("only %d jobs committed with actor paused", len(records))
+		}
+		time.Sleep(time.Millisecond)
+	}
+	check := func(id string) JobRecord {
+		j, err := r.GetJob(ctx, id)
+		if err != nil || j.delivered {
+			t.Fatalf("job %s: %+v, %v", id, j, err)
+		}
+		return j
+	}
+	if check(g.Job).Result.(*v2.GitResult).Output != "ran fetch" || check(f.Job).Result.(*v2.ForgeResult).RunId != "46100334498" ||
+		check(s.RequestId).Result.(*v2.AgentStartResult).SessionId != "child1" || check(a.RequestId).Result.(*v2.AgentAskResult).Output != "ok" ||
+		check(d.RequestId).Result.(*v2.DecisionResult).ResponseJson != "{\"answers\":{}}" || check(l.RequestId).Result.(*v2.LayoutResult).Revision != "7.0.n" ||
+		!check(l.RequestId).StartedAt.IsZero() {
+		t.Fatal("wrong typed result or invented layout start")
+	}
+	rt := p.rt.(*jobTestRuntime)
+	want := []string{"gitDone", "forgeDone", EventAgentAskStarted, EventAgentAnswered, EventAgentStarted, EventDecisionAnswered, EventLayoutChanged}
+	runJobActorUntil(t, p, func() bool { return len(rt.calls) >= len(want) })
+	if slices.Index(rt.calls, EventAgentAskStarted) >= slices.Index(rt.calls, EventAgentAnswered) {
+		t.Fatal("ask completion overtook approval", rt.calls)
+	}
+	slices.Sort(rt.calls)
+	slices.Sort(want)
+	if !slices.Equal(rt.calls, want) {
+		t.Fatalf("v1 callbacks %v, want %v", rt.calls, want)
+	}
+}
+
+func TestJobWorkerReleasesSaturatedQueueOnStop(t *testing.T) {
+	p, r := newJobTestPlugin(t, Config{})
+	for range cap(p.jobs) {
+		p.jobs <- func() {}
+	}
+	running := admitGit(t, r, "active", JobRunning)
+	admitGit(t, r, "done", JobRunning)
+	r.commitTerminal("done", JobCompleted, &v2.GitResult{Output: "old"}, nil)
+	close(p.done)
+	select {
+	case <-running.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("worker waited for an actor slot after stop")
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		if _, exists := jobRegistries.Load(p); !exists {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("stopped plugin retained its registry")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	requireMissingJob(t, r, "done")
+}
+
+func FuzzJobTransitions(f *testing.F) {
+	f.Add([]byte{0, 1, 2, 3, 4})
+	f.Add([]byte{2, 0, 1, 3})
+	f.Add([]byte{1, 3, 2})
+	f.Fuzz(func(t *testing.T, steps []byte) {
+		_, r := newJobTestPlugin(t, Config{})
+		admitGit(t, r, "job", JobPendingApproval)
+		want := JobPendingApproval
+		for _, step := range steps[:min(len(steps), 64)] {
+			active := want == JobPendingApproval || want == JobRunning
+			switch step % 5 {
+			case 0:
+				if ok := r.markRunning("job"); ok != (want == JobPendingApproval) {
+					t.Fatal("invalid approval transition")
+				} else if ok {
+					want = JobRunning
+				}
+			case 1:
+				if ok := r.commitTerminal("job", JobCompleted, &v2.GitResult{}, nil); ok != active {
+					t.Fatal("invalid completion transition")
+				} else if ok {
+					want = JobCompleted
+				}
+			case 2:
+				if _, err := r.CancelJob(t.Context(), "job"); err != nil {
+					t.Fatal(err)
+				}
+				if active {
+					want = JobFailed
+				}
+			case 3:
+				if ok := r.commitTerminal("job", JobFailed, nil, &HostError{Code: ErrInternal}); ok != active {
+					t.Fatal("invalid failure transition")
+				} else if ok {
+					want = JobFailed
+				}
+			case 4:
+				if r.commitTerminal("job", JobCompleted, &v2.LayoutResult{}, nil) {
+					t.Fatal("git accepted a layout result")
+				}
+			}
+			j, err := r.GetJob(t.Context(), "job")
+			if err != nil || j.Status != want || (j.Result != nil) != (want == JobCompleted) || (j.Err != nil) != (want == JobFailed) {
+				t.Fatalf("steps %v: %+v, %v", steps, j, err)
+			}
+		}
+	})
+}

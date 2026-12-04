@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/dev/forge"
 	"github.com/ironpark/mako/internal/plugin/hostapi"
+	v2 "github.com/ironpark/mako/internal/plugin/hostapiv2"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -334,7 +336,7 @@ func checkForgeText(what, s string, most int) error {
 	return nil
 }
 
-func (h *host) ForgeRun(_ context.Context, req *hostapi.ForgeServiceRunRequest) (*hostapi.ForgeServiceRunResponse, error) {
+func (h *host) ForgeRun(ctx context.Context, req *hostapi.ForgeServiceRunRequest) (*hostapi.ForgeServiceRunResponse, error) {
 	fa, err := h.forgeActions()
 	if err != nil {
 		return nil, err
@@ -456,9 +458,13 @@ func (h *host) ForgeRun(_ context.Context, req *hostapi.ForgeServiceRunRequest) 
 	run.Root = t.Path
 	jobID := "f" + nonce()
 	jobCtx, cancel := context.WithTimeout(h.p.m.ctx, timeout)
-	h.p.pendingMu.Lock()
-	h.p.gitJobs[jobID] = cancel
-	h.p.pendingMu.Unlock()
+	notifyCanceled := func(why string) {
+		h.p.deliverForgeDone(forgeDoneEvent{Job: jobID, ScopeKey: scopeKey, Op: op, Number: float64(number), Error: why})
+	}
+	if err := jobRegistryFor(h.p).admit(ctx, jobID, JobKindForge, JobRunning, "", cancel, notifyCanceled); err != nil {
+		cancel()
+		return nil, err
+	}
 	go h.p.runForgeJob(fa, jobID, scopeKey, t, run, req.GetNumber(), jobCtx, cancel)
 	return &hostapi.ForgeServiceRunResponse{Job: jobID}, nil
 }
@@ -474,10 +480,7 @@ func cmpErr(errs ...error) error {
 }
 
 func (p *plugin) runForgeJob(fa ForgeActions, jobID, scopeKey string, t GitTarget, run *protocol.ForgeRun, number float64, ctx context.Context, cancel context.CancelFunc) {
-	defer func() {
-		cancel()
-		p.delGitJob(jobID)
-	}()
+	defer cancel()
 	select {
 	case <-p.done:
 		return
@@ -493,11 +496,16 @@ func (p *plugin) runForgeJob(fa ForgeActions, jobID, scopeKey string, t GitTarge
 	if err != nil {
 		ev.Error = err.Error()
 	}
-	select {
-	case p.jobs <- func() { p.deliverForgeDone(ev) }:
-	case <-p.done:
-	case <-p.m.ctx.Done():
+	result := &v2.ForgeResult{Output: trimmed}
+	switch run.GetOp() {
+	case protocol.ForgeOpRerun, protocol.ForgeOpCancel:
+		result.RunId = strconv.FormatInt(run.GetNumber(), 10)
+	default:
+		if number <= math.MaxUint32 {
+			result.Number = uint32(number)
+		}
 	}
+	p.finishV1Job(jobID, result, ClassifyHostError(err), func() { p.deliverForgeDone(ev) })
 }
 
 func (p *plugin) deliverForgeDone(ev forgeDoneEvent) {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
+	v2 "github.com/ironpark/mako/internal/plugin/hostapiv2"
 )
 
 // A plugin with layout:write changes the window's layout through the
@@ -54,7 +55,7 @@ type LayoutHost interface {
 	Forget(plugin string)
 }
 
-func (h *host) LayoutPatchLayout(_ context.Context, req *hostapi.PatchLayoutRequest) (*hostapi.PatchLayoutResponse, error) {
+func (h *host) LayoutPatchLayout(ctx context.Context, req *hostapi.PatchLayoutRequest) (*hostapi.PatchLayoutResponse, error) {
 	p := h.p
 	lh := p.m.cfg.Layout
 	if lh == nil {
@@ -75,18 +76,27 @@ func (h *host) LayoutPatchLayout(_ context.Context, req *hostapi.PatchLayoutRequ
 	}
 	id := "l" + nonce()
 	asked := !lh.Allowed(p.id, c.Document)
+	// Change owns both approval and execution. Allowed is only a snapshot
+	// for the v1 response; there is no authoritative started notification.
+	jobCtx, cancel := context.WithTimeout(p.m.ctx, layoutChangeFor)
+	if err := jobRegistryFor(p).admit(ctx, id, JobKindLayout, JobPendingApproval, "", cancel, func(why string) {
+		p.deliver(&hostapi.SessionEvent{Kind: EventLayoutRefused, RequestId: id, Document: c.Document, Error: why}, hostapi.PermLayoutWrite)
+	}); err != nil {
+		cancel()
+		p.layoutBusy.Store(false)
+		return nil, err
+	}
 	go func() {
 		defer p.layoutBusy.Store(false)
-		ctx, cancel := context.WithTimeout(p.m.ctx, layoutChangeFor)
 		defer cancel()
 		ev := &hostapi.SessionEvent{Kind: EventLayoutChanged, RequestId: id, Document: c.Document}
-		rev, err := lh.Change(ctx, p.id, c)
+		rev, err := lh.Change(jobCtx, p.id, c)
 		if err != nil {
 			ev.Kind, ev.Error = EventLayoutRefused, err.Error()
 		} else {
 			ev.Revision = rev
 		}
-		p.post(func() { p.deliver(ev, hostapi.PermLayoutWrite) })
+		p.finishSessionJob(ev, &v2.LayoutResult{Document: c.Document, Revision: rev}, ClassifyHostError(err), hostapi.PermLayoutWrite)
 	}()
 	return &hostapi.PatchLayoutResponse{RequestId: id, Asked: asked}, nil
 }

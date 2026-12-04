@@ -14,6 +14,7 @@ import (
 
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/plugin/hostapi"
+	v2 "github.com/ironpark/mako/internal/plugin/hostapiv2"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/uiblock"
 )
@@ -101,7 +102,7 @@ func (h *host) AgentsListAgents(_ context.Context, _ *hostapi.ListAgentsRequest)
 	return &hostapi.ListAgentsResponse{Agents: out}, nil
 }
 
-func (h *host) AgentsAskAgent(_ context.Context, req *hostapi.AskAgentRequest) (*hostapi.AskAgentResponse, error) {
+func (h *host) AgentsAskAgent(ctx context.Context, req *hostapi.AskAgentRequest) (*hostapi.AskAgentResponse, error) {
 	p := h.p
 	asksHost := p.m.cfg.Asks
 	if asksHost == nil {
@@ -190,55 +191,51 @@ func (h *host) AgentsAskAgent(_ context.Context, req *hostapi.AskAgentRequest) (
 		},
 	}
 
+	r := jobRegistryFor(p)
+	if err := p.admitAgentJob(ctx, ask, JobKindAgentAsk); err != nil {
+		return nil, err
+	}
 	always := slices.Contains(p.m.grant.get(p.id).AsksAllowed, askKey(agentName, profile))
 	if always {
 		if err := p.startAskJob(ask, false); err != nil {
+			r.abandon(ask.id)
 			return nil, err
 		}
 		return &hostapi.AskAgentResponse{RequestId: ask.id}, nil
 	}
 
 	p.pendingMu.Lock()
-	running := len(p.askJobs)
-	p.asks.mu.Lock()
-	if p.asks.ask != nil {
-		p.asks.mu.Unlock()
-		p.pendingMu.Unlock()
-		return nil, errors.New("another agent the plugin asked waits for the user")
+	var err error
+	if len(p.askJobs) >= maxPluginAsks {
+		err = fmt.Errorf("at most %d agent questions may run or wait at once", maxPluginAsks)
+	} else {
+		err = p.asks.offer(ask)
 	}
-	if running >= maxPluginAsks {
-		p.asks.mu.Unlock()
-		p.pendingMu.Unlock()
-		return nil, fmt.Errorf("at most %d agent questions may run or wait at once", maxPluginAsks)
-	}
-	p.asks.ask = ask
-	p.asks.mu.Unlock()
 	p.pendingMu.Unlock()
+	if err != nil {
+		r.abandon(ask.id)
+		return nil, err
+	}
 
 	p.m.cfg.Log.Info("plugin asks to question an agent", "plugin", p.id, "agent", ask.q.Agent, "profile", ask.q.Profile, "root", ask.q.Root)
 	p.status(func() {})
 	return &hostapi.AskAgentResponse{RequestId: ask.id, Asked: true}, nil
 }
 
-func (h *host) AgentsCancelAsk(_ context.Context, req *hostapi.CancelAskRequest) (*hostapi.CancelAskResponse, error) {
-	p := h.p
-	id := req.GetRequestId()
-	if id == "" {
-		return &hostapi.CancelAskResponse{}, nil
+func (h *host) AgentsCancelAsk(ctx context.Context, req *hostapi.CancelAskRequest) (*hostapi.CancelAskResponse, error) {
+	r := jobRegistryFor(h.p)
+	if err := r.checkCaller(ctx); err != nil {
+		return nil, err
 	}
-	if ask := p.asks.takeKind(id, "ask"); ask != nil {
-		p.tellAskFailed(ask, "canceled", "the ask was canceled", 0)
-		p.status(func() {})
-		return &hostapi.CancelAskResponse{Found: true}, nil
+	r.mu.Lock()
+	j := r.active[req.GetRequestId()]
+	found := j != nil && j.Kind == JobKindAgentAsk && r.authorized(j)
+	waiting := found && r.cancelLocked(j, "the ask was canceled")
+	r.mu.Unlock()
+	if waiting {
+		h.p.status(func() {})
 	}
-	p.pendingMu.Lock()
-	cancel, ok := p.askJobs[id]
-	p.pendingMu.Unlock()
-	if ok {
-		cancel()
-		return &hostapi.CancelAskResponse{Found: true}, nil
-	}
-	return &hostapi.CancelAskResponse{}, nil
+	return &hostapi.CancelAskResponse{Found: found}, nil
 }
 
 // projectRoot returns the project and resolved folder path; when root is "",
@@ -277,13 +274,18 @@ func (p *plugin) startAskJob(ask *agentAsk, notifyStarted bool) error {
 		p.pendingMu.Unlock()
 		return fmt.Errorf("at most %d agent questions may run or wait at once", maxPluginAsks)
 	}
-	jobCtx, cancel := context.WithTimeout(p.m.ctx, ask.q.Timeout)
+	var started func()
+	if notifyStarted {
+		started = func() { p.tellAskStarted(ask) }
+	}
+	if !jobRegistryFor(p).startWithNotice(ask.id, started) {
+		p.pendingMu.Unlock()
+		return context.Canceled
+	}
+	jobCtx, cancel := context.WithTimeout(ask.ctx, ask.q.Timeout)
 	p.askJobs[ask.id] = cancel
 	p.pendingMu.Unlock()
 
-	if notifyStarted {
-		p.tellAskStarted(ask)
-	}
 	go p.runAsk(ask, jobCtx, cancel)
 	return nil
 }
@@ -296,7 +298,7 @@ func (p *plugin) tellAskStarted(ask *agentAsk) {
 		Agent:     ask.q.Agent,
 		Profile:   ask.q.Profile,
 	}
-	p.post(func() { p.deliver(ev, hostapi.PermAgentsAsk) })
+	p.deliver(ev, hostapi.PermAgentsAsk)
 }
 
 func (p *plugin) delAskJob(id string) {
@@ -354,7 +356,7 @@ func (p *plugin) runAsk(ask *agentAsk, ctx context.Context, cancel context.Cance
 		Truncated: truncated,
 		ElapsedMs: elapsed,
 	}
-	p.post(func() { p.deliver(ev, hostapi.PermAgentsAsk) })
+	p.finishSessionJob(ev, &v2.AgentAskResult{Output: trimmed, Truncated: truncated, ElapsedMs: elapsed}, nil, hostapi.PermAgentsAsk)
 }
 
 func (p *plugin) tellAskFailed(ask *agentAsk, code, why string, elapsed uint32) {
@@ -366,26 +368,26 @@ func (p *plugin) tellAskFailed(ask *agentAsk, code, why string, elapsed uint32) 
 		Error:     why,
 		ElapsedMs: elapsed,
 	}
-	p.post(func() { p.deliver(ev, hostapi.PermAgentsAsk) })
+	p.finishSessionJob(ev, nil, legacyJobError(code, why), hostapi.PermAgentsAsk)
 }
 
-// cancelPending cancels all in-flight asynchronous decision, agent ask, and
-// git run jobs and drops any waiting agent approval ask.
+// cancelPending is called on revocation, removal and runtime replacement.
 func (p *plugin) cancelPending(why string) {
-	p.dropAsk(why)
-	p.pendingMu.Lock()
-	cancels := make([]context.CancelFunc, 0, len(p.askJobs)+len(p.decJobs)+len(p.gitJobs))
-	for _, c := range p.askJobs {
-		cancels = append(cancels, c)
+	current, ok := jobRegistries.Load(p)
+	if !ok {
+		return
 	}
-	for _, c := range p.decJobs {
-		cancels = append(cancels, c)
-	}
-	for _, c := range p.gitJobs {
-		cancels = append(cancels, c)
-	}
-	p.pendingMu.Unlock()
-	for _, c := range cancels {
-		c()
+	r := current.(*jobRegistry)
+	switch why {
+	case "the plugin was disowned", "the plugin was removed":
+		r.purgeAll(why)
+	case "the user refused the plugin's permissions":
+		r.purgeForRevocation(p.currentInstallID(), p.currentAuthEpoch())
+	default:
+		r.mu.Lock()
+		for _, j := range r.active {
+			r.cancelLocked(j, why)
+		}
+		r.mu.Unlock()
 	}
 }

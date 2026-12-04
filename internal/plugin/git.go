@@ -17,6 +17,7 @@ import (
 
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/plugin/hostapi"
+	v2 "github.com/ironpark/mako/internal/plugin/hostapiv2"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -725,7 +726,7 @@ func (h *host) GitDraftText(ctx context.Context, req *hostapi.GitServiceDraftTex
 	}, nil
 }
 
-func (h *host) GitRun(_ context.Context, req *hostapi.GitServiceRunRequest) (*hostapi.GitServiceRunResponse, error) {
+func (h *host) GitRun(ctx context.Context, req *hostapi.GitServiceRunRequest) (*hostapi.GitServiceRunResponse, error) {
 	gh := h.p.m.cfg.Git
 	if gh == nil {
 		return nil, ErrGitUnavailable
@@ -811,9 +812,13 @@ func (h *host) GitRun(_ context.Context, req *hostapi.GitServiceRunRequest) (*ho
 		timeout = max(timeout, gitops.RemoveWorktreeTimeout)
 	}
 	jobCtx, cancel := context.WithTimeout(h.p.m.ctx, timeout)
-	h.p.pendingMu.Lock()
-	h.p.gitJobs[jobID] = cancel
-	h.p.pendingMu.Unlock()
+	notifyCanceled := func(why string) {
+		h.p.deliverGitDone(gitDoneEvent{Job: jobID, ScopeKey: scopeKey, Op: op, Error: why})
+	}
+	if err := jobRegistryFor(h.p).admit(ctx, jobID, JobKindGit, JobRunning, "", cancel, notifyCanceled); err != nil {
+		cancel()
+		return nil, err
+	}
 
 	go h.p.runGitJob(jobID, scopeKey, t, runReq, req.GetWorktree(), jobCtx, cancel)
 	return &hostapi.GitServiceRunResponse{Job: jobID}, nil
@@ -1033,17 +1038,8 @@ func cutTail(s string, n int) (string, bool) {
 	return s[start:], true
 }
 
-func (p *plugin) delGitJob(id string) {
-	p.pendingMu.Lock()
-	delete(p.gitJobs, id)
-	p.pendingMu.Unlock()
-}
-
 func (p *plugin) runGitJob(jobID, scopeKey string, t GitTarget, runReq *protocol.GitRun, worktree bool, ctx context.Context, cancel context.CancelFunc) {
-	defer func() {
-		cancel()
-		p.delGitJob(jobID)
-	}()
+	defer cancel()
 	select {
 	case <-p.done:
 		return
@@ -1062,11 +1058,8 @@ func (p *plugin) runGitJob(jobID, scopeKey string, t GitTarget, runReq *protocol
 	if err != nil {
 		ev.Error = err.Error()
 	}
-	select {
-	case p.jobs <- func() { p.deliverGitDone(ev) }:
-	case <-p.done:
-	case <-p.m.ctx.Done():
-	}
+	result := &v2.GitResult{Output: trimmed}
+	p.finishV1Job(jobID, result, ClassifyHostError(err), func() { p.deliverGitDone(ev) })
 }
 
 func (p *plugin) deliverGitDone(ev gitDoneEvent) {

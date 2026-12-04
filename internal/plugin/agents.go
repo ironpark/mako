@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
+	v2 "github.com/ironpark/mako/internal/plugin/hostapiv2"
 	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/uiblock"
@@ -109,6 +110,7 @@ func ParentOf(plugin string) string { return "plugin:" + plugin }
 
 // agentAsk is a start or one-shot ask that waits for the user.
 type agentAsk struct {
+	ctx     context.Context
 	id      string
 	kind    string // "" for start (sessions:write), "ask" for one-shot ask (agents:ask)
 	req     AgentStart
@@ -136,23 +138,42 @@ func (a *asks) get() *agentAsk {
 	return a.ask
 }
 
+func (a *asks) offer(ask *agentAsk) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := ask.ctx.Err(); err != nil {
+		return err
+	}
+	if a.ask != nil {
+		return errors.New("another agent the plugin asked waits for the user")
+	}
+	a.ask = ask
+	return nil
+}
+
+func (p *plugin) admitAgentJob(ctx context.Context, ask *agentAsk, kind JobKind) error {
+	jobCtx, cancel := context.WithCancel(p.m.ctx)
+	ask.ctx = jobCtx
+	id, tag := ask.id, ask.tag
+	notify := func(why string) {
+		ev := &hostapi.SessionEvent{RequestId: id, Tag: tag, Error: why, Kind: EventAgentRefused}
+		if kind == JobKindAgentAsk {
+			ev.Kind, ev.Code = EventAgentAskFailed, "canceled"
+		}
+		p.deliver(ev, jobPermissions[kind])
+	}
+	if err := jobRegistryFor(p).admit(ctx, ask.id, kind, JobPendingApproval, ask.tag, cancel, notify); err != nil {
+		cancel()
+		return err
+	}
+	return nil
+}
+
 // take takes the ask of the ID off, if it is the one waiting.
 func (a *asks) take(id string) *agentAsk {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.ask == nil || a.ask.id != id {
-		return nil
-	}
-	ask := a.ask
-	a.ask = nil
-	return ask
-}
-
-// takeKind takes the ask of the ID and kind off, if it is the one waiting.
-func (a *asks) takeKind(id, kind string) *agentAsk {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.ask == nil || a.ask.id != id || a.ask.kind != kind {
 		return nil
 	}
 	ask := a.ask
@@ -305,13 +326,17 @@ func (h *host) MessagesStartAgent(ctx context.Context, req *hostapi.StartAgentRe
 	ask := &agentAsk{id: "a" + nonce(), name: project.Name, since: time.Now(), background: unattended,
 		req: AgentStart{Agent: req.GetAgent(), Profile: req.GetProfile(), Project: req.GetProject(), Root: req.GetRoot(), Prompt: prompt, Name: name,
 			ParentSessionID: parentID, ExpectedBranch: expectedBranch, MinSandbox: minSandbox, NoYolo: req.GetNoYolo(), Background: unattended}}
+	if err := p.admitAgentJob(ctx, ask, JobKindAgentStart); err != nil {
+		return nil, err
+	}
 	if p.m.grant.get(p.id).AgentsAllowed {
 		go p.startAgent(ask)
 		return &hostapi.StartAgentResponse{RequestId: ask.id}, nil
 	}
-	p.asks.mu.Lock()
-	p.asks.ask = ask
-	p.asks.mu.Unlock()
+	if err := p.asks.offer(ask); err != nil {
+		jobRegistryFor(p).abandon(ask.id)
+		return nil, err
+	}
 	p.m.cfg.Log.Info("plugin asks to start an agent", "plugin", p.id, "agent", ask.req.Agent, "root", ask.req.Root)
 	p.status(func() {})
 	return &hostapi.StartAgentResponse{RequestId: ask.id, Asked: true}, nil
@@ -432,7 +457,7 @@ func (p *plugin) startAgent(ask *agentAsk) {
 	// Whatever was allowed, a plugin refused, disabled, blocked or removed
 	// since it asked starts nothing.
 	if state, _ := p.state(); (state != protocol.PluginReady && state != protocol.PluginRunning) || !p.hasGrant(hostapi.PermSessionsWrite) {
-		p.tellAsk(ask, "", "the plugin may not run now")
+		p.tellAsk(ask, "", legacyJobError("canceled", "the plugin may not run now"))
 		return
 	}
 	select {
@@ -442,12 +467,18 @@ func (p *plugin) startAgent(ask *agentAsk) {
 		return
 	default:
 	}
-	ctx, cancel := context.WithTimeout(p.m.ctx, agentStartFor)
+	if !jobRegistryFor(p).markRunning(ask.id) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ask.ctx, agentStartFor)
 	defer cancel()
 	sid, err := p.m.cfg.Agents.Start(ctx, p.id, ask.req)
 	if err != nil {
 		p.m.cfg.Log.Warn("plugin's agent did not start", "plugin", p.id, "err", err)
-		p.tellAsk(ask, "", err.Error())
+		p.tellAsk(ask, "", ClassifyHostError(err))
+		return
+	}
+	if !p.tellAsk(ask, sid, nil) {
 		return
 	}
 	p.m.cfg.Log.Info("plugin started an agent", "plugin", p.id, "session", sid)
@@ -457,22 +488,45 @@ func (p *plugin) startAgent(ask *agentAsk) {
 			notifier.NotifySession(sid, title, fmt.Sprintf("%s started a session in the background.", p.id))
 		}
 	}
-	p.tellAsk(ask, sid, "")
 }
 
 // tellAsk tells the plugin its start's outcome: the session it started,
 // or why none did.
-func (p *plugin) tellAsk(ask *agentAsk, session, why string) {
-	ev := &hostapi.SessionEvent{Kind: EventAgentStarted, RequestId: ask.id}
-	if why != "" {
-		ev.Kind, ev.Error = EventAgentRefused, why
-	} else {
-		ev.Session = p.m.sessionOf(session)
-		if ev.Session == nil {
-			ev.Session = &hostapi.Session{Id: session}
+func (p *plugin) tellAsk(ask *agentAsk, session string, hostErr *HostError) bool {
+	id := ask.id
+	return p.finishV1Job(id, &v2.AgentStartResult{SessionId: session}, hostErr, func() {
+		ev := &hostapi.SessionEvent{Kind: EventAgentStarted, RequestId: id}
+		if hostErr != nil {
+			ev.Kind, ev.Error = EventAgentRefused, hostErr.Error()
+		} else {
+			ev.Session = p.m.sessionOf(session)
+			if ev.Session == nil {
+				ev.Session = &hostapi.Session{Id: session}
+			}
 		}
+		p.deliver(ev, hostapi.PermSessionsWrite)
+	})
+}
+
+// rememberAgentApproval serializes a durable "always" decision with deny and
+// regrant in the same grant-store transaction. An already taken prompt may
+// have been canceled while the actor was waiting for the store.
+func (p *plugin) rememberAgentApproval(ask *agentAsk, update func(*grantEntry)) error {
+	j, err := jobRegistryFor(p).GetJob(ask.ctx, ask.id)
+	if err != nil {
+		return err
 	}
-	p.post(func() { p.deliver(ev, hostapi.PermSessionsWrite) })
+	accepted := false
+	err = p.m.grant.update(p.id, func(e *grantEntry) {
+		if ask.ctx.Err() == nil && p.fencedAuth(j.InstallID, j.AuthEpoch) {
+			update(e)
+			accepted = true
+		}
+	})
+	if err == nil && !accepted {
+		return context.Canceled
+	}
+	return err
 }
 
 // answerAgent is the user's answer to the plugin's ask of the ID.
@@ -496,11 +550,12 @@ func (p *plugin) answerAgent(id, op, value string) error {
 		}
 		if value == protocol.AgentAlways {
 			key := askKey(ask.q.Agent, ask.q.Profile)
-			if err := p.m.grant.update(p.id, func(e *grantEntry) {
+			if err := p.rememberAgentApproval(ask, func(e *grantEntry) {
 				if !slices.Contains(e.AsksAllowed, key) {
 					e.AsksAllowed = append(e.AsksAllowed, key)
 				}
 			}); err != nil {
+				p.tellAskFailed(ask, "failed", err.Error(), 0)
 				return err
 			}
 		}
@@ -511,28 +566,17 @@ func (p *plugin) answerAgent(id, op, value string) error {
 	}
 	if op != protocol.PluginAllowAgent {
 		p.m.cfg.Log.Info("plugin's agent refused by the user", "plugin", p.id)
-		p.tellAsk(ask, "", "the user refused to start the agent")
+		p.tellAsk(ask, "", legacyJobError("refused", "the user refused to start the agent"))
 		return nil
 	}
 	if value == protocol.AgentAlways {
-		if err := p.m.grant.update(p.id, func(e *grantEntry) { e.AgentsAllowed = true }); err != nil {
+		if err := p.rememberAgentApproval(ask, func(e *grantEntry) { e.AgentsAllowed = true }); err != nil {
+			p.tellAsk(ask, "", ClassifyHostError(err))
 			return err
 		}
 	}
 	go p.startAgent(ask)
 	return nil
-}
-
-// dropAsk refuses the ask waiting, for why: the plugin was refused,
-// disabled or blocked.
-func (p *plugin) dropAsk(why string) {
-	if ask := p.asks.get(); ask != nil && p.asks.take(ask.id) != nil {
-		if ask.kind == "ask" {
-			p.tellAskFailed(ask, "canceled", why, 0)
-		} else {
-			p.tellAsk(ask, "", why)
-		}
-	}
 }
 
 // expireAsk refuses an ask the user left too long, as the actor ticks.
@@ -546,7 +590,7 @@ func (p *plugin) expireAsk(now time.Time) {
 		if ask.kind == "ask" {
 			p.tellAskFailed(ask, "refused", why, 0)
 		} else {
-			p.tellAsk(ask, "", why)
+			p.tellAsk(ask, "", legacyJobError("timeout", why))
 		}
 		p.status(func() {})
 	}
