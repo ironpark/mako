@@ -30,6 +30,7 @@ const (
 	defaultLingerTTL   = time.Hour
 	idlePollInterval   = 100 * time.Millisecond
 	maxOutQueueBytes   = 16 << 20
+	maxInputQueueBytes = 2 << 20
 	replayChunkBytes   = 1 << 20
 	liveReadChunkBytes = 32 << 10
 )
@@ -207,6 +208,7 @@ func RunHost(modeStr, metaPath string) error {
 		ctrlClosedCh: make(chan struct{}, 4),
 		stopIdleCh:   make(chan struct{}),
 	}
+	h.inputCond = sync.NewCond(&h.inputMu)
 	switch mode {
 	case shimwire.ModeStdio:
 		return newStdioHost(h).serve()
@@ -257,17 +259,33 @@ type shimHost struct {
 	shutdownCh   chan shutdownReq
 	ctrlClosedCh chan struct{}
 	stopIdleCh   chan struct{}
+
+	inputMu     sync.Mutex
+	inputCond   *sync.Cond
+	inputQueue  [][]byte
+	inputBytes  int
+	inputClosed bool
 }
 
 func (h *shimHost) serve() error {
 	go h.pumpOutput()
 	if h.cfg.Mode == shimwire.ModePTY {
+		go h.pumpInput()
 		go h.pollIdle()
 	}
 	go h.acceptLoop()
 	go h.watchChildExit()
 
 	req := <-h.shutdownCh
+
+	h.inputMu.Lock()
+	h.inputClosed = true
+	h.inputQueue = nil
+	h.inputBytes = 0
+	if h.inputCond != nil {
+		h.inputCond.Broadcast()
+	}
+	h.inputMu.Unlock()
 
 	h.mu.Lock()
 	h.closing = true
@@ -470,7 +488,7 @@ func (h *shimHost) handleConn(conn net.Conn) {
 		case shimwire.FrameAttach:
 			h.handleAttach(ctrl, f.Payload)
 		case shimwire.FrameWrite:
-			_, _ = h.child.WriteInput(f.Payload)
+			h.enqueueInput(f.Payload)
 		case shimwire.FrameResize:
 			h.handleResize(f.Payload)
 		case shimwire.FrameCheckpoint:
@@ -499,6 +517,48 @@ func (h *shimHost) handleConn(conn net.Conn) {
 	select {
 	case h.ctrlClosedCh <- struct{}{}:
 	default:
+	}
+}
+
+func (h *shimHost) enqueueInput(p []byte) {
+	if len(p) == 0 {
+		return
+	}
+	data := make([]byte, len(p))
+	copy(data, p)
+
+	h.inputMu.Lock()
+	if !h.inputClosed && h.inputBytes+len(data) <= maxInputQueueBytes {
+		h.inputQueue = append(h.inputQueue, data)
+		h.inputBytes += len(data)
+		h.inputCond.Signal()
+	}
+	h.inputMu.Unlock()
+}
+
+func (h *shimHost) pumpInput() {
+	for {
+		h.inputMu.Lock()
+		for len(h.inputQueue) == 0 && !h.inputClosed {
+			h.inputCond.Wait()
+		}
+		if h.inputClosed {
+			h.inputMu.Unlock()
+			return
+		}
+		data := h.inputQueue[0]
+		h.inputQueue[0] = nil
+		h.inputQueue = h.inputQueue[1:]
+		h.inputBytes -= len(data)
+		h.inputMu.Unlock()
+
+		for len(data) > 0 {
+			n, err := h.child.WriteInput(data)
+			if err != nil {
+				return
+			}
+			data = data[n:]
+		}
 	}
 }
 

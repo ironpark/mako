@@ -529,12 +529,55 @@ func (d *Daemon) listenLive(ctx context.Context, dir string) {
 	mux.HandleFunc("/messages/poll", d.serveLiveMessagesPoll)
 	mux.HandleFunc("/messages/ack", d.serveLiveMessagesAck)
 	mux.HandleFunc("/mako/status", d.serveLiveMakoStatus)
-	mux.HandleFunc("/side/poll", d.serveLiveSidePoll)
-	mux.HandleFunc("/side/answer", d.serveLiveSideAnswer)
+	mux.HandleFunc("/side/poll", d.whenLiveReady(d.serveLiveSidePoll))
+	mux.HandleFunc("/side/answer", d.whenLiveReady(d.serveLiveSideAnswer))
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	context.AfterFunc(ctx, func() { _ = srv.Close() })
 	d.liveSocket = path
 	go func() { _ = srv.Serve(ln) }()
+}
+
+// A 404 tells the agent's extension to stop polling for the session.
+func (d *Daemon) liveReady(w http.ResponseWriter) bool {
+	select {
+	case <-d.ready:
+		return true
+	default:
+		http.Error(w, "daemon starting", http.StatusServiceUnavailable)
+		return false
+	}
+}
+
+func (d *Daemon) whenLiveReady(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if d.liveReady(w) {
+			h(w, r)
+		}
+	}
+}
+
+func (d *Daemon) liveSession(w http.ResponseWriter, id string) *session.Session {
+	if s, ok := d.sessions.get(id); ok {
+		return s
+	}
+	if !d.liveReady(w) {
+		return nil
+	}
+	// Take the same lock as the start that moves this ID into the registry.
+	d.sessionMu.Lock()
+	s, ok := d.sessions.get(id)
+	intent := d.saved[id].Intent
+	starting := d.starting[id] != nil
+	d.sessionMu.Unlock()
+	if ok {
+		return s
+	}
+	if starting || intent == "starting" || intent == "live" {
+		http.Error(w, "session recovering", http.StatusServiceUnavailable)
+	} else {
+		http.Error(w, "no such session", http.StatusNotFound)
+	}
+	return nil
 }
 
 type liveMessagesPollReq struct {
@@ -581,8 +624,7 @@ func (d *Daemon) serveLiveMessagesPoll(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a messages poll request", http.StatusBadRequest)
 		return
 	}
-	if _, ok := d.sessions.get(req.Session); !ok {
-		http.Error(w, "no such session", http.StatusNotFound)
+	if d.liveSession(w, req.Session) == nil {
 		return
 	}
 	if !d.liveProven(req.Session, req.Token) {
@@ -705,9 +747,8 @@ func (d *Daemon) serveLiveMakoStatus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a status request", http.StatusBadRequest)
 		return
 	}
-	s, ok := d.sessions.get(req.Session)
-	if !ok {
-		http.Error(w, "no such session", http.StatusNotFound)
+	s := d.liveSession(w, req.Session)
+	if s == nil {
 		return
 	}
 	if !d.liveProven(req.Session, req.Token) {
@@ -766,8 +807,7 @@ func (d *Daemon) serveLiveMessagesAck(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a messages ack request", http.StatusBadRequest)
 		return
 	}
-	if _, ok := d.sessions.get(req.Session); !ok {
-		http.Error(w, "no such session", http.StatusNotFound)
+	if d.liveSession(w, req.Session) == nil {
 		return
 	}
 	if !d.liveProven(req.Session, req.Token) {
@@ -795,8 +835,7 @@ func (d *Daemon) serveLiveSuggestion(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a suggestion request", http.StatusBadRequest)
 		return
 	}
-	if _, ok := d.sessions.get(req.Session); !ok {
-		http.Error(w, "no such session", http.StatusNotFound)
+	if d.liveSession(w, req.Session) == nil {
 		return
 	}
 	if !d.liveProven(req.Session, req.Token) {
@@ -813,8 +852,7 @@ func (d *Daemon) serveLive(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a live post", http.StatusBadRequest)
 		return
 	}
-	if _, ok := d.sessions.get(p.Session); !ok {
-		http.Error(w, "no such session", http.StatusNotFound)
+	if d.liveSession(w, p.Session) == nil {
 		return
 	}
 	if !d.liveProven(p.Session, p.Token) {

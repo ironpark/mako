@@ -25,6 +25,39 @@ mako request <node> [note]    # ask another machine to let this one in
 mako allow <node>             # let in a machine that asked
 ```
 
+### Stopping and restarting the local daemon
+
+`mako daemon stop` and `mako daemon restart` keep running local agent
+sessions alive. Each agent runs under a `mako-core` session shim that
+stays up even if `makod` crashes or you replace it during an upgrade.
+When `makod` starts again, it automatically reattaches to those sessions.
+After a stop, run `mako daemon start` to bring the daemon back.
+
+To stop the daemon and close **all running local sessions**, run
+`mako daemon stop --kill-sessions`. This also cleans up the session
+shims. If `makod` has already exited, the command contacts the shims
+directly. If `makod` is unresponsive, use
+`mako daemon stop --kill-sessions --force` to terminate it and clean up
+the shims. On its own, `--force` allows the CLI to terminate a stuck
+daemon while keeping sessions alive.
+
+#### Linux systemd services
+
+For a user or system `makod.service` unit, set `KillMode=process` to
+preserve sessions across service restarts. The default `KillMode=control-group`
+stops every process in the unit, including the shims and their agents.
+For a user unit, run `systemctl --user edit makod.service` and add this
+drop-in. For a system unit, use `sudo systemctl edit makod.service`.
+
+```ini
+[Service]
+KillMode=process
+```
+
+With this setting, `systemctl --user restart makod` stops only the main
+daemon process. The shims and agents keep running, and the new daemon
+reattaches to them.
+
 ## The desktop app
 
 `mako-gui` is a window onto the mesh:
@@ -815,8 +848,8 @@ agent's session:
 
 - `on_session_start` runs once, when mako starts a new session. It does
   not run again when a session wakes from sleep, when mako resumes a
-  saved session (after the daemon restarts, for example), or when you
-  rewind a conversation into a new session.
+  saved session, when the daemon reattaches after a restart, or when
+  you rewind a conversation into a new session.
 - `on_turn_done` runs when the agent ends a turn: once for each turn,
   even when the agent tells mako of the turn's end more than once. Each
   agent in the table above, other than the shell, tells mako when a turn
@@ -827,7 +860,7 @@ agent's session:
   other agents, agy and opencode among them, and for an agent that
   crashes, it runs when the agent's program exits. It does not run when
   you close a session, when mako puts a session to sleep, or when the
-  daemon stops: then mako stops the agent's program itself.
+  daemon stops.
 
 No lifecycle hook runs for a plain shell session. Your own hooks are in
 `hooks.json` beside `config.json`:

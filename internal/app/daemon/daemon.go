@@ -104,10 +104,12 @@ type Daemon struct {
 
 	// ln is the socket front-ends reach the daemon on, at socket; only
 	// this user can.
-	ln      net.Listener
-	socket  string
-	dirLock *DirLock      // exclusive MAKO_HOME lock, when acquired before Run
-	ready   chan struct{} // closed once the listener is up; see Ready
+	ln         net.Listener
+	socket     string
+	dirLock    *DirLock           // exclusive MAKO_HOME lock, when acquired before Run
+	ready      chan struct{}      // closed once the listener is up; see Ready
+	cancel     context.CancelFunc // cancels Run after the shutdown reply is written
+	shutdownMu sync.Mutex         // serialize local shutdown requests
 
 	mu         sync.Mutex
 	ahpRunner  AHPRunner // registered by desktop/daemon binaries; nil on mobile
@@ -400,6 +402,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	d.ctx = ctx
+	d.cancel = cancel
 	// The lifecycle hooks and worktree hooks running end with ctx, and are
 	// waited for.
 	defer func() {
@@ -440,6 +443,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 
 	// Stage 5. Expose the recovered sessions to helpers and front-ends.
 	d.reuseSidecarToken = len(liveIDs) > 0
+	if len(liveIDs) > 0 {
+		d.approvals.setBootWatchGrace(time.Now().Add(10 * time.Second))
+	}
 	d.listenHooks(ctx, run)
 	d.listenLive(ctx, run)
 	if err := d.listenAgentMCP(ctx, run); err != nil {
@@ -554,6 +560,12 @@ func (d *Daemon) serveStream(ctx context.Context, stream *transport.Stream, from
 		if err != nil {
 			return err
 		}
+		if env.Type() == protocol.TypeShutdownDaemon {
+			if fromPeer || isExternalFrontEnd(ctx) {
+				return protocol.WriteError(stream, env.GetId(), errors.New("shutdown_daemon is only allowed on the local daemon socket"))
+			}
+			return d.shutdownDaemon(stream, env)
+		}
 		if err := d.dispatch(ctx, stream, env, fromPeer); err != nil {
 			if isClosed(err) {
 				return err
@@ -563,6 +575,93 @@ func (d *Daemon) serveStream(ctx context.Context, stream *transport.Stream, from
 			}
 		}
 	}
+}
+
+func (d *Daemon) shutdownDaemon(stream *transport.Stream, env *protocol.Envelope) error {
+	d.shutdownMu.Lock()
+	defer d.shutdownMu.Unlock()
+	if err := d.ctx.Err(); err != nil {
+		return err
+	}
+	// Send writes the whole response frame synchronously. Cancel even if the
+	// requesting process disconnected while its sessions were closing.
+	defer d.cancel()
+	var closed uint32
+	if env.GetShutdownDaemon().GetKillSessions() {
+		var err error
+		if closed, err = d.closeShutdownSessions(); err != nil {
+			return protocol.WriteError(stream, env.GetId(), err)
+		}
+	}
+	return stream.Send(protocol.TypeShutdownDaemonResult, env.GetId(), &protocol.ShutdownDaemonResult{ClosedSessions: closed})
+}
+
+func (d *Daemon) closeShutdownSessions() (uint32, error) {
+	// Let starts already claimed finish publishing their sessions. A failed
+	// resume can leave a stopped conversation which should stay in history.
+	d.sessionMu.Lock()
+	starts := slices.Collect(maps.Values(d.starting))
+	d.sessionMu.Unlock()
+	for _, started := range starts {
+		select {
+		case <-started:
+		case <-d.ctx.Done():
+			return 0, d.ctx.Err()
+		}
+	}
+	// A session can own both a PTY and a bridge. Count each ID once,
+	// including bridges whose session is no longer registered.
+	ids := map[string]bool{} // true when closeSession owns a session or journal entry
+	d.codexMu.Lock()
+	for id := range d.codexBridges {
+		ids[id] = false
+	}
+	d.codexMu.Unlock()
+	d.acpMu.Lock()
+	for id := range d.acpBridges {
+		ids[id] = false
+	}
+	d.acpMu.Unlock()
+	d.sessionMu.Lock()
+	for id, e := range d.saved {
+		if _, bridged := ids[id]; bridged || e.Intent != "" {
+			ids[id] = true
+		} else if e.Info.GetState() == protocol.StateRunning {
+			// A registered session has fresher state than its saved launch.
+			if _, registered := d.sessions.get(id); !registered {
+				ids[id] = true
+			}
+		}
+	}
+	for _, info := range d.sessions.list() {
+		if _, bridged := ids[info.GetId()]; bridged || info.GetState() == protocol.StateRunning {
+			ids[info.GetId()] = true
+		}
+	}
+	d.sessionMu.Unlock()
+
+	var closed uint32
+	var errs error
+	for id, owned := range ids {
+		if owned {
+			// closeSession waits for an in-flight launch and journals "closing"
+			// before issuing CLOSE, including for an unattached shim.
+			if err := d.closeSession(id); err != nil {
+				// A concurrent close or a failed start may have removed it.
+				_, saved := d.savedEntry(id)
+				_, live := d.sessions.get(id)
+				if saved || live {
+					errs = errors.Join(errs, fmt.Errorf("close session %s: %w", id, err))
+				}
+				continue
+			}
+		}
+		closed++
+	}
+	// Finish closing bridge controllers before Run's deferred detach.
+	d.closeAllCodexBridges()
+	d.closeAllACPBridges()
+	return closed, errs
 }
 
 // fromPeer marks a stream from another daemon, on IVNP, rather than from

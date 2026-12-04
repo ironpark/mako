@@ -31,7 +31,12 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = 66
+const Revision = 67
+
+// RevisionSessionShim adds ShutdownDaemon / ShutdownDaemonResult (Envelope
+// 208-209). Session shims keep live sessions running across daemon shutdown
+// unless the local front-end requests that they be closed.
+const RevisionSessionShim = 67
 
 // RevisionDiffScopes adds per-turn diff scopes and cross-file diff search:
 // GitScopedChanges / GitScopedChangesResult (Envelope 200-201), GitDiffSearch /

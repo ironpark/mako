@@ -37,6 +37,11 @@ func TestSpawnDetachedDaemonRunsStandaloneMakodAndSurvivesShutdown(t *testing.T)
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		t.Fatalf("build standalone makod: %v\n%s", err, string(out))
 	}
+	makoCoreBin := filepath.Join(binDir, "mako-core"+exeSuffix)
+	coreBuildCmd := exec.Command("go", "build", "-o", makoCoreBin, "../mako-core")
+	if out, err := coreBuildCmd.CombinedOutput(); err != nil {
+		t.Fatalf("build standalone mako-core: %v\n%s", err, string(out))
+	}
 	fakeGUIExe := filepath.Join(binDir, "mako-gui"+exeSuffix)
 
 	sockPath, err := config.SocketPath(makoHome)

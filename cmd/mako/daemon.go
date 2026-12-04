@@ -18,7 +18,9 @@ import (
 const daemonCmdUsage = `Usage:
   mako daemon [status]               show local daemon status, PID, socket, and log path
   mako daemon start                  start the local daemon in the background
-  mako daemon stop [-force]          stop the local daemon gracefully
+  mako daemon stop [--kill-sessions] [-force]
+                                     stop the daemon and keep local sessions alive by default
+                                     use --kill-sessions to close running local sessions
   mako daemon restart [-force]       restart the local daemon
   mako daemon logs [-n 100] [-f]     show or follow the local daemon log (makod.log)
 `
@@ -102,6 +104,7 @@ func daemonCmd(args []string, daemonAddr string, stdout, stderr io.Writer) error
 		fs := flag.NewFlagSet("daemon stop", flag.ContinueOnError)
 		fs.SetOutput(stderr)
 		force := fs.Bool("force", false, "force-kill if graceful shutdown does not finish")
+		killSessions := fs.Bool("kill-sessions", false, "close all running local sessions instead of keeping them alive")
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
@@ -113,15 +116,19 @@ func daemonCmd(args []string, daemonAddr string, stdout, stderr io.Writer) error
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		stopped, err := daemonctl.Stop(ctx, daemonctl.StopOptions{Addr: daemonAddr, Force: *force})
+		res, err := daemonctl.StopWithResult(ctx, daemonctl.StopOptions{Addr: daemonAddr, Force: *force, KillSessions: *killSessions})
 		if err != nil {
 			return err
 		}
-		if !stopped {
-			fmt.Fprintln(stdout, "daemon is not running")
-			return nil
+		state := "daemon stopped"
+		if !res.Stopped {
+			state = "daemon is not running"
 		}
-		fmt.Fprintln(stdout, "daemon stopped")
+		if *killSessions {
+			fmt.Fprintf(stdout, "%s (local sessions closed: %d)\n", state, res.ClosedSessions)
+		} else {
+			fmt.Fprintf(stdout, "%s (local sessions kept alive)\n", state)
+		}
 		return nil
 
 	case "restart":
