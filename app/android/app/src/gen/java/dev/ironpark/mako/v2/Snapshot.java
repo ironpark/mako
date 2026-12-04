@@ -311,6 +311,53 @@ public  final class Snapshot extends
     styled_ = false;
   }
 
+  public static final int PROGRAM_STATUS_FIELD_NUMBER = 8;
+  private dev.ironpark.mako.v2.ProgramStatus programStatus_;
+  /**
+   * <code>.mako.v2.ProgramStatus program_status = 8 [json_name = "programStatus"];</code>
+   */
+  @java.lang.Override
+  public boolean hasProgramStatus() {
+    return ((bitField0_ & 0x00000002) != 0);
+  }
+  /**
+   * <code>.mako.v2.ProgramStatus program_status = 8 [json_name = "programStatus"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ProgramStatus getProgramStatus() {
+    return programStatus_ == null ? dev.ironpark.mako.v2.ProgramStatus.getDefaultInstance() : programStatus_;
+  }
+  /**
+   * <code>.mako.v2.ProgramStatus program_status = 8 [json_name = "programStatus"];</code>
+   */
+  private void setProgramStatus(dev.ironpark.mako.v2.ProgramStatus value) {
+    java.util.Objects.requireNonNull(value);
+    programStatus_ = value;
+    bitField0_ |= 0x00000002;
+  }
+  /**
+   * <code>.mako.v2.ProgramStatus program_status = 8 [json_name = "programStatus"];</code>
+   */
+  @java.lang.SuppressWarnings("ReferenceEquality")
+  private void mergeProgramStatus(dev.ironpark.mako.v2.ProgramStatus value) {
+    java.util.Objects.requireNonNull(value);
+    if (programStatus_ != null &&
+        programStatus_ != dev.ironpark.mako.v2.ProgramStatus.getDefaultInstance()) {
+      programStatus_ =
+        dev.ironpark.mako.v2.ProgramStatus.newBuilder(programStatus_).mergeFrom(value).buildPartial();
+    } else {
+      programStatus_ = value;
+    }
+    bitField0_ |= 0x00000002;
+  }
+  /**
+   * <code>.mako.v2.ProgramStatus program_status = 8 [json_name = "programStatus"];</code>
+   */
+  private void clearProgramStatus() {
+    programStatus_ = null;
+    bitField0_ = (bitField0_ & ~0x00000002);
+  }
+
   public static dev.ironpark.mako.v2.Snapshot parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -711,6 +758,53 @@ public  final class Snapshot extends
       return this;
     }
 
+    /**
+     * <code>.mako.v2.ProgramStatus program_status = 8 [json_name = "programStatus"];</code>
+     */
+    @java.lang.Override
+    public boolean hasProgramStatus() {
+      return instance.hasProgramStatus();
+    }
+    /**
+     * <code>.mako.v2.ProgramStatus program_status = 8 [json_name = "programStatus"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ProgramStatus getProgramStatus() {
+      return instance.getProgramStatus();
+    }
+    /**
+     * <code>.mako.v2.ProgramStatus program_status = 8 [json_name = "programStatus"];</code>
+     */
+    public Builder setProgramStatus(dev.ironpark.mako.v2.ProgramStatus value) {
+      copyOnWrite();
+      instance.setProgramStatus(value);
+      return this;
+      }
+    /**
+     * <code>.mako.v2.ProgramStatus program_status = 8 [json_name = "programStatus"];</code>
+     */
+    public Builder setProgramStatus(
+        dev.ironpark.mako.v2.ProgramStatus.Builder builderForValue) {
+      copyOnWrite();
+      instance.setProgramStatus(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ProgramStatus program_status = 8 [json_name = "programStatus"];</code>
+     */
+    public Builder mergeProgramStatus(dev.ironpark.mako.v2.ProgramStatus value) {
+      copyOnWrite();
+      instance.mergeProgramStatus(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ProgramStatus program_status = 8 [json_name = "programStatus"];</code>
+     */
+    public Builder clearProgramStatus() {  copyOnWrite();
+      instance.clearProgramStatus();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Snapshot)
   }
   @java.lang.Override
@@ -735,10 +829,11 @@ public  final class Snapshot extends
             "title_",
             "text_",
             "styled_",
+            "programStatus_",
           };
           java.lang.String info =
-              "\u0000\u0007\u0000\u0001\u0001\u0007\u0007\u0000\u0000\u0000\u0001\u1009\u0000\u0002" +
-              "\u0208\u0003\u000b\u0004\u000b\u0005\u0208\u0006\u0208\u0007\u0007";
+              "\u0000\b\u0000\u0001\u0001\b\b\u0000\u0000\u0000\u0001\u1009\u0000\u0002\u0208\u0003" +
+              "\u000b\u0004\u000b\u0005\u0208\u0006\u0208\u0007\u0007\b\u1009\u0001";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

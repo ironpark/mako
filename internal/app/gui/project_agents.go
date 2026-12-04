@@ -371,6 +371,8 @@ func projectAgentStatus(s *protocol.SessionInfo) (string, color.Color) {
 		return T("Waiting for you"), skin.DotWaiting
 	case protocol.AtWork(s.GetStatus()) || (s.GetStatus() == "" && s.GetBusy()):
 		return pick(s.GetStatus() == protocol.AgentCompacting, T("Compacting conversation…"), T("Working")), skin.DotRunning
+	case s.GetStatus() == protocol.AgentError:
+		return T("Command failed"), skin.DotDown
 	case s.GetStatus() == protocol.AgentDone:
 		return T("Finished"), skin.DotDone
 	}

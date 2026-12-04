@@ -723,7 +723,7 @@ func (d *Daemon) childStatusSummary(parentID string) string {
 			continue
 		}
 		switch info.GetStatus() {
-		case protocol.AgentWaiting:
+		case protocol.AgentWaiting, protocol.AgentError:
 			waiting++
 		case protocol.AgentWorking, protocol.AgentCompacting:
 			working++

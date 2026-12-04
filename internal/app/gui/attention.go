@@ -14,6 +14,8 @@ import (
 	"github.com/ironpark/ggui/widget"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -39,7 +41,7 @@ func (m *model) dotOf(s *protocol.SessionInfo) dotState {
 		return dotDone // put to sleep before it was looked at
 	case s.GetState() == protocol.StateExited || s.GetState() == protocol.StateStopped:
 		return dotRest
-	case s.GetAuthError() != nil:
+	case s.GetAuthError() != nil || s.GetStatus() == protocol.AgentError:
 		return dotError
 	case s.GetApproval() != nil || s.GetStatus() == protocol.AgentWaiting:
 		return dotWaiting
@@ -235,7 +237,7 @@ func (m *model) see(s *protocol.SessionInfo) {
 
 // attends reports whether a session's state asks for the user.
 func attends(s *protocol.SessionInfo) bool {
-	return s.GetAuthError() != nil || s.GetApproval() != nil || s.GetStatus() == protocol.AgentWaiting || s.GetStatus() == protocol.AgentDone
+	return s.GetAuthError() != nil || s.GetApproval() != nil || s.GetStatus() == protocol.AgentWaiting || s.GetStatus() == protocol.AgentDone || s.GetStatus() == protocol.AgentError
 }
 
 // seen clears the marks of the sessions in view.
@@ -262,7 +264,7 @@ func (m *model) seen() {
 
 // announce tells the desktop what a session out of view did.
 func (m *model) announce(s *protocol.SessionInfo) {
-	if (s.GetAuthError() != nil || s.GetApproval() != nil || s.GetStatus() == protocol.AgentWaiting) && m.window != nil && !ggui.Peek(m.window.Focused()) {
+	if (s.GetAuthError() != nil || s.GetApproval() != nil || s.GetStatus() == protocol.AgentWaiting || s.GetStatus() == protocol.AgentError) && m.window != nil && !ggui.Peek(m.window.Focused()) {
 		m.window.RequestAttention()
 	}
 	if !ggui.Peek(m.Prefs).Notify {
@@ -277,6 +279,10 @@ func (m *model) announce(s *protocol.SessionInfo) {
 		body = Tf("Asks for a secret: %s", readSecretRequest(s.GetApproval()).Name)
 	case s.GetApproval() != nil:
 		body = Tf("Asks to run %s", strings.TrimSpace(s.GetApproval().GetTool()+" "+s.GetApproval().GetDetail()))
+	case usesProgramStatus(s):
+		body = programStatusSummary(s.GetProgramStatus())
+	case s.GetStatus() == protocol.AgentError:
+		body = T("Command failed")
 	case s.GetStatus() == protocol.AgentWaiting:
 		body = T("Waiting for your answer")
 	default:
@@ -287,6 +293,79 @@ func (m *model) announce(s *protocol.SessionInfo) {
 		}
 	}
 	m.notify(title, projectName(s.GetProject())+" · "+body, sessionTarget(s.GetId()))
+}
+
+// usesProgramStatus reports whether s is a non-agent (plain shell / general
+// terminal) session whose OSC 7501 ProgramStatus matches its active attention
+// state.
+func usesProgramStatus(s *protocol.SessionInfo) bool {
+	if s == nil || s.GetProgramStatus() == nil {
+		return false
+	}
+	if s.GetCaps()&(protocol.CapHooks|protocol.CapChat) != 0 {
+		return false
+	}
+	if agentName := s.GetAgent(); agentName != "" && !isShellTarget(agentName) {
+		if _, ok := registry.As[agent.Screen](agentName); ok {
+			return false
+		}
+	}
+	switch s.GetStatus() {
+	case protocol.AgentWaiting:
+		return s.GetProgramStatus().GetState() == "blocked"
+	case protocol.AgentError:
+		return s.GetProgramStatus().GetState() == "error"
+	case protocol.AgentDone:
+		return s.GetProgramStatus().GetState() == "done"
+	default:
+		return false
+	}
+}
+
+// programStatusSummary formats a concise user-facing summary of an OSC 7501
+// ProgramStatus for desktop notifications and Needs You inbox cards.
+func programStatusSummary(ps *protocol.ProgramStatus) string {
+	if ps == nil {
+		return ""
+	}
+	label := cmp.Or(strings.TrimSpace(ps.GetTitle()), strings.TrimSpace(ps.GetApp()))
+	msg := strings.TrimSpace(ps.GetMessage())
+	if msg != "" {
+		if label != "" && !strings.EqualFold(label, msg) {
+			return label + ": " + msg
+		}
+		return msg
+	}
+	var fallback string
+	switch ps.GetState() {
+	case "blocked":
+		switch ps.GetKind() {
+		case "permission":
+			fallback = T("Waiting for permission")
+		case "auth":
+			fallback = T("Waiting for authentication")
+		case "question":
+			fallback = T("Waiting for your answer")
+		default:
+			fallback = T("Waiting for your input")
+		}
+	case "error":
+		fallback = T("Command failed")
+	case "done":
+		fallback = T("Command finished")
+	case "working":
+		if ps.GetProgress() >= 0 {
+			fallback = Tf("Working (%d%%)", ps.GetProgress())
+		} else {
+			fallback = T("Working")
+		}
+	default:
+		fallback = T("Idle")
+	}
+	if label != "" {
+		return label + ": " + fallback
+	}
+	return fallback
 }
 
 // noteProgram passes on what a session's program asked of the terminal
@@ -353,7 +432,7 @@ func followAttention(m *model) {
 	ggui.Effect(func() ggui.Cleanup {
 		n := 0
 		for _, s := range m.Sessions.Get() {
-			if m.Unread.Get()[s.GetId()] || s.GetApproval() != nil || s.GetAuthError() != nil {
+			if m.Unread.Get()[s.GetId()] || s.GetApproval() != nil || s.GetAuthError() != nil || (s.GetState() == protocol.StateRunning && s.GetStatus() == protocol.AgentError && (!numbered(s) || s.GetAttentionSeq() > s.GetSeenSeq())) {
 				n++
 			}
 		}
@@ -373,7 +452,8 @@ func asksNow(s *protocol.SessionInfo) bool {
 	if s.GetState() != protocol.StateRunning {
 		return false
 	}
-	return s.GetAuthError() != nil || s.GetApproval() != nil || s.GetDialog() != nil || s.GetStatus() == protocol.AgentWaiting
+	return s.GetAuthError() != nil || s.GetApproval() != nil || s.GetDialog() != nil || s.GetStatus() == protocol.AgentWaiting ||
+		(s.GetStatus() == protocol.AgentError && (!numbered(s) || s.GetAttentionSeq() > s.GetSeenSeq()))
 }
 
 // waitingCount is how many sessions wait on the user.

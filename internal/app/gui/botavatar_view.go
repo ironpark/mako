@@ -109,7 +109,7 @@ func (m *model) sessionAvatarState(s *protocol.SessionInfo) botavatar.State {
 	}
 	id := s.GetId()
 	switch {
-	case s.GetApproval() != nil:
+	case s.GetApproval() != nil || s.GetStatus() == protocol.AgentError:
 		return botavatar.StateBlocked
 	case s.GetStatus() == protocol.AgentCompacting:
 		return botavatar.StateThinking

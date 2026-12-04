@@ -2660,6 +2660,83 @@ public  final class SessionInfo extends
     bitField0_ = (bitField0_ & ~0x00001000);
   }
 
+  public static final int PROGRAM_STATUS_FIELD_NUMBER = 47;
+  private dev.ironpark.mako.v2.ProgramStatus programStatus_;
+  /**
+   * <pre>
+   * program_status is the most pressing active status reported by the
+   * session's program via the Program Status Protocol (OSC 7501); unset
+   * when none is active or once the session has ended (revision 68).
+   * </pre>
+   *
+   * <code>.mako.v2.ProgramStatus program_status = 47 [json_name = "programStatus"];</code>
+   */
+  @java.lang.Override
+  public boolean hasProgramStatus() {
+    return ((bitField0_ & 0x00002000) != 0);
+  }
+  /**
+   * <pre>
+   * program_status is the most pressing active status reported by the
+   * session's program via the Program Status Protocol (OSC 7501); unset
+   * when none is active or once the session has ended (revision 68).
+   * </pre>
+   *
+   * <code>.mako.v2.ProgramStatus program_status = 47 [json_name = "programStatus"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ProgramStatus getProgramStatus() {
+    return programStatus_ == null ? dev.ironpark.mako.v2.ProgramStatus.getDefaultInstance() : programStatus_;
+  }
+  /**
+   * <pre>
+   * program_status is the most pressing active status reported by the
+   * session's program via the Program Status Protocol (OSC 7501); unset
+   * when none is active or once the session has ended (revision 68).
+   * </pre>
+   *
+   * <code>.mako.v2.ProgramStatus program_status = 47 [json_name = "programStatus"];</code>
+   */
+  private void setProgramStatus(dev.ironpark.mako.v2.ProgramStatus value) {
+    java.util.Objects.requireNonNull(value);
+    programStatus_ = value;
+    bitField0_ |= 0x00002000;
+  }
+  /**
+   * <pre>
+   * program_status is the most pressing active status reported by the
+   * session's program via the Program Status Protocol (OSC 7501); unset
+   * when none is active or once the session has ended (revision 68).
+   * </pre>
+   *
+   * <code>.mako.v2.ProgramStatus program_status = 47 [json_name = "programStatus"];</code>
+   */
+  @java.lang.SuppressWarnings("ReferenceEquality")
+  private void mergeProgramStatus(dev.ironpark.mako.v2.ProgramStatus value) {
+    java.util.Objects.requireNonNull(value);
+    if (programStatus_ != null &&
+        programStatus_ != dev.ironpark.mako.v2.ProgramStatus.getDefaultInstance()) {
+      programStatus_ =
+        dev.ironpark.mako.v2.ProgramStatus.newBuilder(programStatus_).mergeFrom(value).buildPartial();
+    } else {
+      programStatus_ = value;
+    }
+    bitField0_ |= 0x00002000;
+  }
+  /**
+   * <pre>
+   * program_status is the most pressing active status reported by the
+   * session's program via the Program Status Protocol (OSC 7501); unset
+   * when none is active or once the session has ended (revision 68).
+   * </pre>
+   *
+   * <code>.mako.v2.ProgramStatus program_status = 47 [json_name = "programStatus"];</code>
+   */
+  private void clearProgramStatus() {
+    programStatus_ = null;
+    bitField0_ = (bitField0_ & ~0x00002000);
+  }
+
   public static dev.ironpark.mako.v2.SessionInfo parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -5495,6 +5572,89 @@ public  final class SessionInfo extends
       return this;
     }
 
+    /**
+     * <pre>
+     * program_status is the most pressing active status reported by the
+     * session's program via the Program Status Protocol (OSC 7501); unset
+     * when none is active or once the session has ended (revision 68).
+     * </pre>
+     *
+     * <code>.mako.v2.ProgramStatus program_status = 47 [json_name = "programStatus"];</code>
+     */
+    @java.lang.Override
+    public boolean hasProgramStatus() {
+      return instance.hasProgramStatus();
+    }
+    /**
+     * <pre>
+     * program_status is the most pressing active status reported by the
+     * session's program via the Program Status Protocol (OSC 7501); unset
+     * when none is active or once the session has ended (revision 68).
+     * </pre>
+     *
+     * <code>.mako.v2.ProgramStatus program_status = 47 [json_name = "programStatus"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ProgramStatus getProgramStatus() {
+      return instance.getProgramStatus();
+    }
+    /**
+     * <pre>
+     * program_status is the most pressing active status reported by the
+     * session's program via the Program Status Protocol (OSC 7501); unset
+     * when none is active or once the session has ended (revision 68).
+     * </pre>
+     *
+     * <code>.mako.v2.ProgramStatus program_status = 47 [json_name = "programStatus"];</code>
+     */
+    public Builder setProgramStatus(dev.ironpark.mako.v2.ProgramStatus value) {
+      copyOnWrite();
+      instance.setProgramStatus(value);
+      return this;
+      }
+    /**
+     * <pre>
+     * program_status is the most pressing active status reported by the
+     * session's program via the Program Status Protocol (OSC 7501); unset
+     * when none is active or once the session has ended (revision 68).
+     * </pre>
+     *
+     * <code>.mako.v2.ProgramStatus program_status = 47 [json_name = "programStatus"];</code>
+     */
+    public Builder setProgramStatus(
+        dev.ironpark.mako.v2.ProgramStatus.Builder builderForValue) {
+      copyOnWrite();
+      instance.setProgramStatus(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * program_status is the most pressing active status reported by the
+     * session's program via the Program Status Protocol (OSC 7501); unset
+     * when none is active or once the session has ended (revision 68).
+     * </pre>
+     *
+     * <code>.mako.v2.ProgramStatus program_status = 47 [json_name = "programStatus"];</code>
+     */
+    public Builder mergeProgramStatus(dev.ironpark.mako.v2.ProgramStatus value) {
+      copyOnWrite();
+      instance.mergeProgramStatus(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * program_status is the most pressing active status reported by the
+     * session's program via the Program Status Protocol (OSC 7501); unset
+     * when none is active or once the session has ended (revision 68).
+     * </pre>
+     *
+     * <code>.mako.v2.ProgramStatus program_status = 47 [json_name = "programStatus"];</code>
+     */
+    public Builder clearProgramStatus() {  copyOnWrite();
+      instance.clearProgramStatus();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.SessionInfo)
   }
   @java.lang.Override
@@ -5559,15 +5719,16 @@ public  final class SessionInfo extends
             "fastMode_",
             "autoTitle_",
             "worktreeSetup_",
+            "programStatus_",
           };
           java.lang.String info =
-              "\u0000.\u0000\u0001\u0001..\u0000\u0002\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u0000/\u0000\u0001\u0001//\u0000\u0002\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
               "\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u0208\b\u0208\t\u021a\n\u0208\u000b\u000b" +
               "\f\u000b\r\u1009\u0000\u000e\u1002\u0001\u000f\u0007\u0010\u0007\u0011\u0208\u0012" +
               "\u0208\u0013\u0208\u0014\u1009\u0002\u0015\u1009\u0003\u0016\u1009\u0004\u0017\u1009" +
               "\u0005\u0018\u0208\u0019\u000b\u001a\u0208\u001b\u1009\u0006\u001c\u0208\u001d\u0007" +
               "\u001e\u001b\u001f\u0208 \u0003!\u1009\u0007\"\u0003#\u1009\b$\u1009\t%\u0208&\u0003" +
-              "\'\u0003(\u0003)\u0208*\u1009\n+\u1009\u000b,\u0007-\u0208.\u1009\f";
+              "\'\u0003(\u0003)\u0208*\u1009\n+\u1009\u000b,\u0007-\u0208.\u1009\f/\u1009\r";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

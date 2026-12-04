@@ -29,6 +29,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/activity"
 	"github.com/ironpark/mako/internal/agent/detect"
+	"github.com/ironpark/mako/internal/agent/osc7501"
 	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -116,22 +117,30 @@ type Session struct {
 	// attached to and read.
 	finalPlain, finalStyled *protocol.Snapshot
 
-	conversationID string              // guarded by mu
-	transcriptPath string              // guarded by mu
-	name           string              // guarded by mu
-	autoTitle      string              // guarded by mu
-	title          string              // latest terminal title, guarded by mu
-	notice         *protocol.Notice    // the program's last notification, guarded by mu
-	noticeSeq      uint64              // monotonic notice sequence, survives notice clearing; guarded by mu
-	scheme         *gostty.ColorScheme // the front-end's, once one said; guarded by mu
-	bells          uint64              // bells the program rang, guarded by mu
-	started        time.Time
-	done           chan struct{}
-	progress       activity.Progress // guarded by mu
-	outputs        atomic.Uint64
-	outputBytes    atomic.Uint64
-	lastOutput     atomic.Int64 // unix nanoseconds
-	lastInput      atomic.Int64 // unix nanoseconds
+	conversationID        string              // guarded by mu
+	transcriptPath        string              // guarded by mu
+	name                  string              // guarded by mu
+	autoTitle             string              // guarded by mu
+	title                 string              // latest terminal title, guarded by mu
+	notice                *protocol.Notice    // the program's last notification, guarded by mu
+	noticeSeq             uint64              // monotonic notice sequence, survives notice clearing; guarded by mu
+	scheme                *gostty.ColorScheme // the front-end's, once one said; guarded by mu
+	bells                 uint64              // bells the program rang, guarded by mu
+	started               time.Time
+	done                  chan struct{}
+	progress              activity.Progress       // guarded by mu
+	progScanner           osc7501.Scanner         // guarded by mu
+	progTracker           osc7501.Tracker         // guarded by mu
+	progStatus            *protocol.ProgramStatus // effective OSC 7501 status, guarded by mu
+	progStatusSeq         uint64                  // monotonic sequence for progStatus changes, guarded by mu
+	progScanNow           time.Time               // timestamp for active scanProgramStatusLocked, guarded by mu
+	progQueryEnds         []int                   // query end offsets collected during current chunk, guarded by mu
+	progSuppressAttention bool                    // suppresses attention bumps during silent shim replay, guarded by mu
+	progLastAttentionAt   time.Time               // rate-limits repeated same-state program attention notices, guarded by mu
+	outputs               atomic.Uint64
+	outputBytes           atomic.Uint64
+	lastOutput            atomic.Int64 // unix nanoseconds
+	lastInput             atomic.Int64 // unix nanoseconds
 	// replies are the terminal's answers to the program's queries, on
 	// their way to writeReplies, which types them without mu held: a
 	// program that stops reading its input fills the PTY, and a write
@@ -265,6 +274,7 @@ func Start(spec Spec) (*Session, error) {
 		done:         make(chan struct{}),
 		replies:      make(chan []byte, replyQueue),
 	}
+	s.initProgramScanner()
 	if d, ok := registry.As[agent.Screen](spec.Agent); ok {
 		s.screen = &screenWatch{rules: d.ScreenRules()}
 		go s.watchScreen()
@@ -364,6 +374,7 @@ func (s *Session) ExitHeadless(code int64) {
 		exitCode := code
 		s.exitCode = &exitCode
 		s.progress = activity.Progress{}
+		s.resetProgramStatusLocked()
 		for id, sub := range s.subs {
 			delete(s.subs, id)
 			sub.closeLocked()
@@ -432,7 +443,7 @@ func (s *Session) Info() *protocol.SessionInfo {
 		Rows:           uint32(s.spec.Rows),
 		StartedAt:      protocol.Time(s.started),
 		ExitCode:       s.exitCode,
-		Busy:           s.state != protocol.StateExited && s.progress.Busy(time.Now()),
+		Busy:           s.state != protocol.StateExited && (s.progress.Busy(time.Now()) || (!s.hasAgentDriverLocked() && s.pub.programStatus.GetState() == osc7501.StateWorking)),
 		Idle:           idle,
 		Status:         status,
 		StatusAt:       protocol.Time(statusAt),
@@ -452,6 +463,7 @@ func (s *Session) Info() *protocol.SessionInfo {
 		AuthError:      proto.CloneOf(s.pub.authError),
 		Goal:           s.goalLocked(),
 		FastMode:       s.state != protocol.StateExited && s.fastMode,
+		ProgramStatus:  proto.CloneOf(s.pub.programStatus),
 	}
 }
 
@@ -1295,13 +1307,14 @@ func (s *Session) snapshotLocked(styled bool) (*protocol.Snapshot, error) {
 		return nil, err
 	}
 	return &protocol.Snapshot{
-		SessionId: s.spec.ID,
-		Cols:      uint32(s.spec.Cols),
-		Rows:      uint32(s.spec.Rows),
-		Text:      text,
-		Styled:    styled,
-		Title:     s.title,
-		Progress:  s.progress.Snapshot(time.Now()),
+		SessionId:     s.spec.ID,
+		Cols:          uint32(s.spec.Cols),
+		Rows:          uint32(s.spec.Rows),
+		Text:          text,
+		Styled:        styled,
+		Title:         s.title,
+		Progress:      s.progress.Snapshot(time.Now()),
+		ProgramStatus: proto.CloneOf(s.progStatus),
 	}, nil
 }
 
@@ -1667,6 +1680,7 @@ func (s *Session) pump() {
 			s.dynamicModelVariants = nil
 			s.exitCode = &exitCode
 			s.progress = activity.Progress{}
+			s.resetProgramStatusLocked()
 			for id, sub := range s.subs {
 				delete(s.subs, id)
 				sub.closeLocked()
@@ -1698,6 +1712,7 @@ func (s *Session) pump() {
 			s.dynamicModelVariants = nil
 			s.exitCode = &exitCode
 			s.progress = activity.Progress{}
+			s.resetProgramStatusLocked()
 			for id, sub := range s.subs {
 				delete(s.subs, id)
 				sub.closeLocked()
@@ -1814,6 +1829,7 @@ func (s *Session) runRestart(req *restartRequest) error {
 	s.env = newEnv
 	s.spec.Command = slices.Clone(argv)
 	s.progress = activity.Progress{}
+	s.resetProgramStatusLocked()
 	if s.screen != nil {
 		s.screen.state = detect.Unknown
 		s.screen.visible = false
@@ -1865,12 +1881,41 @@ func (s *Session) feed(chunk []byte) {
 func (s *Session) feedAndCommitSeq(chunk []byte, seq uint64) {
 	s.outputs.Add(1)
 	s.outputBytes.Add(uint64(len(chunk)))
-	s.lastOutput.Store(time.Now().UnixNano())
+	now := time.Now()
+	s.lastOutput.Store(now.UnixNano())
 	s.mu.Lock()
-	if _, err := s.term.Write(chunk); err != nil && !errors.Is(err, io.ErrClosedPipe) {
-		// A parse failure must not kill the session; the raw bytes still reach
-		// attached front-ends, only the server-side screen falls behind.
-		_ = err
+	// Scan OSC 7501 first to collect any query end-offsets in chunk. In the
+	// common case (no query) we write chunk once with zero slicing; when one or
+	// more 7501 queries appear in the same chunk as other terminal queries (e.g.
+	// DA1 sentinels), slicing at each query boundary preserves exact stream order
+	// for replies.
+	s.scanProgramStatusLocked(chunk, now, false)
+	stream := s.term.Stream()
+	if len(s.progQueryEnds) == 0 {
+		if _, err := s.term.Write(chunk); err != nil && !errors.Is(err, io.ErrClosedPipe) {
+			// A parse failure must not kill the session; the raw bytes still reach
+			// attached front-ends, only the server-side screen falls behind.
+			_ = err
+		}
+		s.queueRepliesLocked(stream)
+	} else {
+		pos := 0
+		for _, qEnd := range s.progQueryEnds {
+			if qEnd > pos {
+				if _, err := s.term.Write(chunk[pos:qEnd]); err != nil && !errors.Is(err, io.ErrClosedPipe) {
+					_ = err
+				}
+				s.queueRepliesLocked(stream)
+			}
+			s.queueProgramQueryReplyLocked()
+			pos = qEnd
+		}
+		if pos < len(chunk) {
+			if _, err := s.term.Write(chunk[pos:]); err != nil && !errors.Is(err, io.ErrClosedPipe) {
+				_ = err
+			}
+			s.queueRepliesLocked(stream)
+		}
 	}
 	if seq > s.appliedSeq {
 		s.appliedSeq = seq
@@ -1880,9 +1925,6 @@ func (s *Session) feedAndCommitSeq(chunk []byte, seq uint64) {
 	// and exists whether or not anyone is attached, so each query is answered
 	// exactly once. Keep titles and progress for metadata and replay;
 	// draining the rest keeps the queue from growing.
-	stream := s.term.Stream()
-	s.queueRepliesLocked(stream)
-	now := time.Now()
 	for ev, err := range stream.EventValues() {
 		if err != nil {
 			break
@@ -1908,6 +1950,90 @@ func (s *Session) feedAndCommitSeq(chunk []byte, seq uint64) {
 	}
 	s.pushLocked(chunk)
 	s.mu.Unlock()
+}
+
+func (s *Session) initProgramScanner() {
+	s.progScanner.OnQueryAt = func(endOffset int) {
+		if s.headless || s.replies == nil || s.progSuppressAttention {
+			return
+		}
+		s.progQueryEnds = append(s.progQueryEnds, endOffset)
+	}
+	s.progScanner.OnReport = func(rep osc7501.Report) {
+		s.applyProgramStatusLocked(rep, s.progScanNow)
+	}
+}
+
+func (s *Session) queueProgramQueryReplyLocked() {
+	if s.headless || s.replies == nil {
+		return
+	}
+	select {
+	case s.replies <- []byte(osc7501.QueryReply):
+	default:
+	}
+}
+
+func (s *Session) scanProgramStatusLocked(chunk []byte, now time.Time, replay bool) {
+	if s.progScanner.OnQueryAt == nil {
+		s.initProgramScanner()
+	}
+	s.progQueryEnds = s.progQueryEnds[:0]
+	s.progScanNow = now
+	prevSuppress := s.progSuppressAttention
+	s.progSuppressAttention = replay
+	s.progScanner.Feed(chunk)
+	s.progSuppressAttention = prevSuppress
+}
+
+func (s *Session) resetProgramStatusLocked() {
+	s.progScanner.Reset()
+	s.progTracker.Reset()
+	s.progStatus = nil
+}
+
+func (s *Session) applyProgramStatusLocked(rep osc7501.Report, now time.Time) {
+	if s.state == protocol.StateExited {
+		return
+	}
+	s.progTracker.Apply(rep, now)
+	eff, ok := s.progTracker.Effective()
+	var next *protocol.ProgramStatus
+	if ok {
+		next = &protocol.ProgramStatus{
+			State:     eff.State,
+			Id:        eff.ID,
+			Kind:      eff.Kind,
+			App:       eff.App,
+			Title:     eff.Title,
+			Message:   eff.Message,
+			Progress:  int32(eff.Progress),
+			UpdatedAt: protocol.Time(eff.UpdatedAt),
+		}
+	}
+	if programStatusEqual(next, s.progStatus) {
+		return
+	}
+	if next != nil {
+		s.progStatusSeq++
+		next.Seq = s.progStatusSeq
+	}
+	s.progStatus = next
+	s.recomputeLocked(now)
+}
+
+// hasAgentDriverLocked reports whether this session is driven by a dedicated
+// coding agent driver (hooks or screen rules), as opposed to a plain shell or
+// general terminal session.
+func (s *Session) hasAgentDriverLocked() bool {
+	if s.screen != nil {
+		return true
+	}
+	caps := s.spec.Caps | registry.Caps(s.spec.Agent)
+	if s.spec.Remote {
+		caps &^= protocol.CapChat | protocol.CapHooks | protocol.CapSubAgents
+	}
+	return caps&protocol.CapHooks != 0
 }
 
 // replyQueue is how many batches of replies may wait for a program that

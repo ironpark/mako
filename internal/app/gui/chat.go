@@ -1156,7 +1156,7 @@ func toolLive(m *model, id string, msg *protocol.ChatMessage, agent *protocol.Su
 		return false
 	}
 	switch s.GetStatus() {
-	case protocol.AgentIdle, protocol.AgentDone:
+	case protocol.AgentIdle, protocol.AgentDone, protocol.AgentError:
 		return false
 	}
 	return true

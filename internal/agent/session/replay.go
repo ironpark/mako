@@ -112,6 +112,8 @@ func AttachShimWithSpec(
 		reattachedNoColorSync: true,
 	}
 
+	s.initProgramScanner()
+
 	if err := s.replayShim(hello, checkpointHdr, checkpointVT, replayFrames, doneReplay); err != nil {
 		term.Close()
 		return nil, err
@@ -248,7 +250,8 @@ func (s *Session) feedReplay(chunk []byte) {
 	}
 	s.outputs.Add(1)
 	s.outputBytes.Add(uint64(len(chunk)))
-	s.lastOutput.Store(time.Now().UnixNano())
+	now := time.Now()
+	s.lastOutput.Store(now.UnixNano())
 	s.mu.Lock()
 	if _, err := s.term.Write(chunk); err != nil && !errors.Is(err, io.ErrClosedPipe) {
 		_ = err
@@ -257,6 +260,9 @@ func (s *Session) feedReplay(chunk []byte) {
 	if stream.HasReplies() {
 		_ = stream.WriteReplies(io.Discard)
 	}
+	// Restore OSC 7501 program status silently during replay: OnQuery and
+	// attention notifications remain suppressed to preserve Invariant I5.
+	s.scanProgramStatusLocked(chunk, now, true)
 	for ev, err := range stream.EventValues() {
 		if err != nil {
 			break

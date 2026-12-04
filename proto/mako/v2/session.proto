@@ -189,6 +189,10 @@ message SessionInfo {
   // hook for this session's worktree; unset when synchronous or none ran
   // (revision 64).
   WorktreeSetupStatus worktree_setup = 46;
+  // program_status is the most pressing active status reported by the
+  // session's program via the Program Status Protocol (OSC 7501); unset
+  // when none is active or once the session has ended (revision 68).
+  ProgramStatus program_status = 47;
 }
 
 // WorktreeSetupStatus reports the lifecycle state of an asynchronous
@@ -200,6 +204,30 @@ message WorktreeSetupStatus {
   // error is a concise single-line summary when state is "failed" or
   // "interrupted"; raw hook output is kept locally on the daemon.
   string error = 2;
+}
+
+// ProgramStatus is the active status a session's program reported via the
+// terminal Program Status Protocol (OSC 7501), giving plain shells and
+// general CLI workflows structured status reporting (revision 68).
+message ProgramStatus {
+  // state is one of "idle", "working", "blocked", "done", or "error".
+  string state = 1;
+  // id is the hierarchical record path (empty for the root record).
+  string id = 2;
+  // kind qualifies a "blocked" state: "permission", "question", or "auth".
+  string kind = 3;
+  // app is the stable machine-readable program name (e.g. "terraform", "cargo").
+  string app = 4;
+  // title is a short human-readable label for the status.
+  string title = 5;
+  // message is a single-line description of what the program is doing or needs.
+  string message = 6;
+  // progress is 0..100 when reported for "working" or "blocked", or -1 when unset.
+  int32 progress = 7;
+  // updated_at is when the daemon observed this status update.
+  google.protobuf.Timestamp updated_at = 8;
+  // seq is a monotonic per-session sequence number for program status changes.
+  uint64 seq = 9;
 }
 
 // AuthError is a provider authentication failure reported by a session's
@@ -552,6 +580,7 @@ message Snapshot {
   string title = 5;
   string text = 6; // VT when styled, plain otherwise
   bool styled = 7;
+  ProgramStatus program_status = 8;
 }
 
 // Exited reports that a session's program ended.

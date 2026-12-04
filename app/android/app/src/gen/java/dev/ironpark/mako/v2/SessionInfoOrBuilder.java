@@ -726,4 +726,27 @@ public interface SessionInfoOrBuilder extends
    * @return The worktreeSetup.
    */
   dev.ironpark.mako.v2.WorktreeSetupStatus getWorktreeSetup();
+
+  /**
+   * <pre>
+   * program_status is the most pressing active status reported by the
+   * session's program via the Program Status Protocol (OSC 7501); unset
+   * when none is active or once the session has ended (revision 68).
+   * </pre>
+   *
+   * <code>.mako.v2.ProgramStatus program_status = 47 [json_name = "programStatus"];</code>
+   * @return Whether the programStatus field is set.
+   */
+  boolean hasProgramStatus();
+  /**
+   * <pre>
+   * program_status is the most pressing active status reported by the
+   * session's program via the Program Status Protocol (OSC 7501); unset
+   * when none is active or once the session has ended (revision 68).
+   * </pre>
+   *
+   * <code>.mako.v2.ProgramStatus program_status = 47 [json_name = "programStatus"];</code>
+   * @return The programStatus.
+   */
+  dev.ironpark.mako.v2.ProgramStatus getProgramStatus();
 }

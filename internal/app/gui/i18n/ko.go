@@ -2551,4 +2551,12 @@ var catalogKo = map[string]string{
 	"Cannot rename agent %s to %s: %s already exists in config.json": "에이전트 %s의 이름을 %s(으)로 바꿀 수 없습니다: config.json에 %s 에이전트가 이미 있습니다",
 	"Kept because config.json modified them meanwhile: %s.":          "삭제하는 동안 config.json에서 수정되어 유지했습니다: %s.",
 	"Restored with your edits after removal in config.json: %s.":     "config.json에서 삭제되었으나 편집한 내용으로 다시 만들었습니다: %s.",
+
+	// Program Status Protocol (OSC 7501)
+	"Command failed":             "명령 실패",
+	"Command finished":           "명령 완료",
+	"Waiting for permission":     "권한 승인 대기 중",
+	"Waiting for authentication": "인증 대기 중",
+	"Waiting for your input":     "입력 대기 중",
+	"Working (%d%%)":             "작업 중 (%d%%)",
 }

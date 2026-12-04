@@ -249,7 +249,7 @@ func (d *Daemon) loadSessions(dir string) error {
 		}
 		entry.Info.Id, entry.Info.NodeId = id, entryNode
 		entry.Info.State, entry.Info.Busy = protocol.StateStopped, false
-		entry.Info.Status, entry.Info.StatusAt, entry.Info.Approval, entry.Info.AuthError = "", nil, nil, nil
+		entry.Info.Status, entry.Info.StatusAt, entry.Info.Approval, entry.Info.AuthError, entry.Info.ProgramStatus = "", nil, nil, nil, nil
 		if !config.IsSSHNodeID(entryNode) {
 			if acp.IsLogPath(entry.TranscriptPath) || entry.ACPSessionID != "" || agentspec.IsACP(entry.Info.GetAgent(), d.agents()) {
 				entry.Info.Caps = acp.Caps
@@ -1553,7 +1553,7 @@ func (d *Daemon) sleepSession(id string) (*protocol.SessionInfo, error) {
 	next.Info = proto.CloneOf(info)
 	next.Info.Command = nil // as a start saves it: no ephemeral paths or secrets
 	next.Info.State, next.Info.Busy, next.Info.Idle, next.Info.ExitCode = protocol.StateStopped, false, false, nil
-	next.Info.Tasks, next.Info.Dialog, next.Info.AuthError = nil, nil, nil
+	next.Info.Tasks, next.Info.Dialog, next.Info.AuthError, next.Info.ProgramStatus = nil, nil, nil, nil
 	d.saved[id] = next
 	if err := d.saveSessionsLocked(); err != nil {
 		d.saved[id] = entry
@@ -1607,7 +1607,7 @@ func (d *Daemon) resumeSession(ctx context.Context, id string) (*session.Session
 		next.Info.ConversationId = cmp.Or(info.GetConversationId(), entry.Info.GetConversationId())
 		next.Info.State, next.Info.Busy, next.Info.Idle, next.Info.ExitCode = protocol.StateStopped, false, false, nil
 		next.Info.Status, next.Info.StatusAt, next.Info.Approval = "", nil, nil
-		next.Info.Tasks, next.Info.Dialog, next.Info.AuthError = nil, nil, nil
+		next.Info.Tasks, next.Info.Dialog, next.Info.AuthError, next.Info.ProgramStatus = nil, nil, nil, nil
 		if tp := s.TranscriptPath(); tp != "" {
 			next.TranscriptPath = tp
 		}
