@@ -377,15 +377,15 @@ _dst=%s
 _dir="$(dirname -- "$_dst")"
 mkdir -p -- "$_dir"
 `, RemotePathPrelude, ShellQuote(remoteDest), ShellExpandRemotePath("_dst", `"$HOME/makod"`))
+	if withCore {
+		b.WriteString(`CGO_ENABLED=0 GOBIN="$_dir" go install github.com/ironpark/mako/cmd/mako-core@latest
+`)
+	}
 	if withMakod {
 		b.WriteString(`CGO_ENABLED=0 GOBIN="$_dir" go install github.com/ironpark/mako/cmd/makod@latest
 if [ "$_dir/makod" != "$_dst" ] && [ -f "$_dir/makod" ] && [ -x "$_dir/makod" ]; then
   mv -f "$_dir/makod" "$_dst"
 fi
-`)
-	}
-	if withCore {
-		b.WriteString(`CGO_ENABLED=0 GOBIN="$_dir" go install github.com/ironpark/mako/cmd/mako-core@latest
 `)
 	}
 	return b.String()

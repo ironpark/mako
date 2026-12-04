@@ -218,9 +218,6 @@ func (b *acpBridge) cancelTurn(ctx context.Context) {
 	b.cancelGen++
 	tc := b.turnCancel
 	b.turnMu.Unlock()
-	if b.restoredTurn != nil {
-		b.restoredTurnDone.Do(func() { close(b.restoredTurn) })
-	}
 
 	for {
 		select {
@@ -244,6 +241,11 @@ drained:
 		tc()
 	} else if b.v1Sess != nil {
 		_ = b.v1Sess.Cancel(cancelCtx)
+	}
+	// Release the restored v1 turn gate only AFTER draining v1Queue and sending
+	// session/cancel so runV1TurnQueue cannot race ahead with a stale prompt.
+	if b.restoredTurn != nil {
+		b.restoredTurnDone.Do(func() { close(b.restoredTurn) })
 	}
 	b.d.approvals.cancelSession(b.sessionID)
 	b.d.secretAsks.abortSession(b.sessionID)

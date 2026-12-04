@@ -1727,7 +1727,7 @@ func (p acpPromptPeer) SendRPC(line []byte) error {
 			}
 			p.bridge.applyMu.Unlock()
 		} else {
-			p.bridge.requestCheckpoint()
+			_ = p.bridge.sendCheckpoint()
 		}
 	}
 	return err

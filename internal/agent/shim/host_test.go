@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -434,6 +435,64 @@ func TestCloseSweepSyncDescendants(t *testing.T) {
 	if err := unix.Kill(gpid, 0); !errors.Is(err, unix.ESRCH) {
 		_ = unix.Kill(gpid, unix.SIGKILL)
 		t.Fatalf("grandchild %d still alive after Close+SweepSync (err=%v)", gpid, err)
+	}
+}
+
+func TestPTYHostWedgedInputDoesNotBlockSignalOrClose(t *testing.T) {
+	runDir, err := os.MkdirTemp("", "mako-wedged-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(runDir)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	cfg := shimwire.BootConfig{
+		SessionID: "sess-wedged-in",
+		RunID:     "0000000000000099",
+		Role:      "pty",
+		Mode:      shimwire.ModePTY,
+		Argv:      []string{"/bin/sh", "-c", "stty raw -echo; printf READY; exec sleep 60"},
+		Dir:       runDir,
+		Scope:     "test-scope-wedged-in",
+		Cols:      80,
+		Rows:      24,
+	}
+	c, meta, err := Spawn(ctx, testCoreBin, runDir, cfg)
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	defer shimwire.CloseAllInDir(context.Background(), runDir, 500*time.Millisecond)
+	if err := c.Attach(0, false); err != nil {
+		t.Fatalf("Attach: %v", err)
+	}
+	waitOutputContaining(t, c.Events(), "READY")
+
+	writeDone := make(chan error, 1)
+	go func() {
+		_, werr := c.Write(make([]byte, 8<<20))
+		writeDone <- werr
+	}()
+
+	time.Sleep(400 * time.Millisecond)
+	start := time.Now()
+	if err := c.Signal(int(unix.SIGKILL)); err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("Signal while input wedged: %v", err)
+	}
+	if err := c.Close(500 * time.Millisecond); err != nil {
+		t.Fatalf("Close while input wedged: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 4*time.Second {
+		t.Fatalf("Signal+Close blocked too long on wedged input: %v", elapsed)
+	}
+	select {
+	case <-writeDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Write goroutine did not unblock after Close")
+	}
+	if err := unix.Kill(meta.AgentPID, 0); !errors.Is(err, unix.ESRCH) {
+		_ = unix.Kill(meta.AgentPID, unix.SIGKILL)
+		t.Fatalf("child pid %d still alive after Close (err=%v)", meta.AgentPID, err)
 	}
 }
 

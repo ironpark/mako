@@ -36,10 +36,17 @@ type shimReconnectInfo struct {
 }
 
 type shimProc struct {
-	clientMu sync.RWMutex
+	stateMu  sync.Mutex
 	client   *shim.Client
 	hello    shimwire.HelloPayload
-	reconn   shimReconnectInfo
+	detached bool
+	closed   bool
+	exited   bool
+	lostConn bool
+	stopCh   chan struct{}
+	stopOnce sync.Once
+
+	reconn shimReconnectInfo
 
 	seq    atomic.Uint64
 	isIdle atomic.Bool
@@ -48,11 +55,6 @@ type shimProc struct {
 	pending       []byte
 	pendingSeqEnd uint64
 	lastReadSeq   atomic.Uint64
-
-	detached atomic.Bool
-	closed   atomic.Bool
-	exited   atomic.Bool
-	lostConn atomic.Bool
 
 	waitOnce sync.Once
 	waitCh   chan struct{}
@@ -71,6 +73,7 @@ func newShimProcWithReconnect(client *shim.Client, reconn shimReconnectInfo) *sh
 	p := &shimProc{
 		client: client,
 		hello:  hello,
+		stopCh: make(chan struct{}),
 		reconn: reconn,
 		waitCh: make(chan struct{}),
 	}
@@ -79,35 +82,85 @@ func newShimProcWithReconnect(client *shim.Client, reconn shimReconnectInfo) *sh
 	return p
 }
 
+func (p *shimProc) signalStop() {
+	p.stopOnce.Do(func() { close(p.stopCh) })
+}
+
 func (p *shimProc) curClient() *shim.Client {
-	p.clientMu.RLock()
-	defer p.clientMu.RUnlock()
+	p.stateMu.Lock()
+	defer p.stateMu.Unlock()
 	return p.client
 }
 
-func (p *shimProc) tryReconnect() (*shim.Client, bool) {
-	if p.reconn.addr == "" || p.reconn.token == "" || p.detached.Load() || p.closed.Load() {
-		return nil, false
+func (p *shimProc) curHello() shimwire.HelloPayload {
+	p.stateMu.Lock()
+	defer p.stateMu.Unlock()
+	return p.hello
+}
+
+func (p *shimProc) snapshotState() (c *shim.Client, h shimwire.HelloPayload, detached, closed, exited bool) {
+	p.stateMu.Lock()
+	defer p.stateMu.Unlock()
+	return p.client, p.hello, p.detached, p.closed, p.exited
+}
+
+// tryReconnect attempts to re-establish the controller socket to a still-running
+// shim (e.g. after a slow-consumer disconnect). Returns (newClient, nil) on
+// success, (nil, nil) if teardown already began, or (nil, err) if dialing failed.
+func (p *shimProc) tryReconnect() (*shim.Client, error) {
+	if p.reconn.addr == "" || p.reconn.token == "" {
+		return nil, errors.New("shim: missing reconnect metadata")
 	}
+	p.stateMu.Lock()
+	if p.detached || p.closed || p.exited || p.hello.Exited {
+		p.stateMu.Unlock()
+		return nil, nil
+	}
+	p.stateMu.Unlock()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
+	go func() {
+		select {
+		case <-p.stopCh:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+
 	nc, err := shim.DialAddr(ctx, p.reconn.addr, p.reconn.token, p.reconn.sessionID, p.reconn.runID)
 	if err != nil {
-		return nil, false
+		return nil, err
 	}
 	if err := nc.Attach(p.outputSeq(), false); err != nil {
 		_ = nc.Detach()
-		return nil, false
+		return nil, err
 	}
-	p.clientMu.Lock()
+
+	p.stateMu.Lock()
+	if p.detached {
+		p.stateMu.Unlock()
+		_ = nc.Detach()
+		return nil, nil
+	}
+	if p.closed {
+		h := nc.Hello()
+		p.stateMu.Unlock()
+		if h.Exited {
+			_ = nc.Reap()
+		} else {
+			_ = nc.Close(2 * time.Second)
+		}
+		return nil, nil
+	}
 	old := p.client
 	p.client = nc
 	p.hello = nc.Hello()
-	p.clientMu.Unlock()
+	p.stateMu.Unlock()
 	if old != nil {
 		_ = old.Detach()
 	}
-	return nc, true
+	return nc, nil
 }
 
 func (p *shimProc) finishWait(code int64) {
@@ -148,39 +201,52 @@ func (p *shimProc) Read(b []byte) (int, error) {
 		return n, nil
 	}
 
+	handleDrop := func(readErr error) (bool, error) {
+		_, h, detached, closed, exited := p.snapshotState()
+		if !detached && !closed && !exited && !h.Exited {
+			nc, rerr := p.tryReconnect()
+			if nc != nil {
+				return true, nil
+			}
+			_, h, detached, closed, exited = p.snapshotState()
+			if !detached && !closed && !exited && !h.Exited && rerr != nil && !shimwire.IsMissingEndpoint(rerr) && p.reconn.addr != "" {
+				// Reconnect failed transiently without confirming the shim endpoint
+				// is gone; preserve live intent rather than wiping it on exit -1.
+				p.stateMu.Lock()
+				p.lostConn = true
+				p.stateMu.Unlock()
+			}
+		}
+		fallback := int64(-1)
+		if h.Exited {
+			fallback = h.ExitCode
+		}
+		p.finishWait(fallback)
+		if detached || closed {
+			return false, net.ErrClosed
+		}
+		if readErr != nil {
+			return false, readErr
+		}
+		return false, io.EOF
+	}
+
 	for {
 		c := p.curClient()
 		ev, ok := <-c.Events()
 		if !ok {
-			if !p.detached.Load() && !p.closed.Load() && !p.exited.Load() && !p.hello.Exited {
-				if _, reconnected := p.tryReconnect(); reconnected {
-					continue
-				}
-				// Could not confirm FrameExited; if the shim socket still exists,
-				// mark transportLost so daemon preserves live intent for recovery.
-				if p.reconn.addr != "" {
-					if _, statErr := os.Stat(p.reconn.addr); statErr == nil {
-						p.lostConn.Store(true)
-					}
-				}
+			if retry, err := handleDrop(nil); retry {
+				continue
+			} else {
+				return 0, err
 			}
-			fallback := int64(-1)
-			if p.hello.Exited {
-				fallback = p.hello.ExitCode
-			}
-			p.finishWait(fallback)
-			if p.detached.Load() || p.closed.Load() {
-				return 0, net.ErrClosed
-			}
-			return 0, io.EOF
 		}
 		if ev.Err != nil {
-			fallback := int64(-1)
-			if p.hello.Exited {
-				fallback = p.hello.ExitCode
+			if retry, err := handleDrop(ev.Err); retry {
+				continue
+			} else {
+				return 0, err
 			}
-			p.finishWait(fallback)
-			return 0, ev.Err
 		}
 		switch ev.Type {
 		case shimwire.FrameOutput:
@@ -209,7 +275,9 @@ func (p *shimProc) Read(b []byte) (int, error) {
 		case shimwire.FrameIdleChanged:
 			p.isIdle.Store(ev.Idle)
 		case shimwire.FrameExited:
-			p.exited.Store(true)
+			p.stateMu.Lock()
+			p.exited = true
+			p.stateMu.Unlock()
 			code := int64(-1)
 			if ev.Exited != nil {
 				code = ev.Exited.ExitCode
@@ -226,28 +294,35 @@ func (p *shimProc) Write(b []byte) (int, error) {
 
 func (p *shimProc) Close() error {
 	p.closeOnce.Do(func() {
-		p.closed.Store(true)
-		if p.detached.Load() {
+		p.stateMu.Lock()
+		p.closed = true
+		detached := p.detached
+		c := p.client
+		h := p.hello
+		exited := p.exited
+		p.stateMu.Unlock()
+		p.signalStop()
+
+		if detached {
 			p.finishWait(-1)
 			return
 		}
-		c := p.curClient()
 		var err error
 		select {
 		case <-c.Done():
 		default:
-			if p.hello.Exited {
+			if h.Exited {
 				err = c.Reap()
 			} else {
 				err = c.Close(2 * time.Second)
 			}
-			if err != nil && isExpectedCloseErr(err, p.exited.Load() || p.hello.Exited, c.Done()) {
+			if err != nil && isExpectedCloseErr(err, exited || h.Exited, c.Done()) {
 				err = nil
 			}
 		}
 		fallback := int64(-1)
-		if p.hello.Exited {
-			fallback = p.hello.ExitCode
+		if h.Exited {
+			fallback = h.ExitCode
 		}
 		p.finishWait(fallback)
 		p.closeErr = err
@@ -274,8 +349,12 @@ func isExpectedCloseErr(err error, exited bool, done <-chan struct{}) bool {
 }
 
 func (p *shimProc) detach() error {
-	p.detached.Store(true)
-	err := p.curClient().Detach()
+	p.stateMu.Lock()
+	p.detached = true
+	c := p.client
+	p.stateMu.Unlock()
+	p.signalStop()
+	err := c.Detach()
 	p.finishWait(-1)
 	return err
 }
@@ -284,7 +363,7 @@ func (p *shimProc) resize(cols, rows, cellW, cellH uint16) error {
 	return p.curClient().Resize(cols, rows, cellW, cellH)
 }
 
-func (p *shimProc) pid() int { return p.hello.AgentPID }
+func (p *shimProc) pid() int { return p.curHello().AgentPID }
 
 func (p *shimProc) kill() {
 	sig := 9
@@ -304,8 +383,11 @@ func (p *shimProc) endOutput(time.Duration) {}
 func (p *shimProc) sweepsInternally() bool  { return true }
 func (p *shimProc) outputSeq() uint64       { return p.seq.Load() }
 func (p *shimProc) readSeq() uint64         { return p.lastReadSeq.Load() }
-func (p *shimProc) commitSeq(seq uint64)    { p.updateSeq(seq) }
-func (p *shimProc) transportLost() bool     { return p.lostConn.Load() }
+func (p *shimProc) transportLost() bool {
+	p.stateMu.Lock()
+	defer p.stateMu.Unlock()
+	return p.lostConn
+}
 
 func (p *shimProc) sendCheckpoint(seq uint64, cols, rows, cellW, cellH uint16, title string, vt []byte) error {
 	return p.curClient().SendCheckpoint(shimwire.CheckpointHeader{
@@ -375,12 +457,17 @@ func (s *shimSpawner) Spawn(ctx context.Context, req SpawnRequest) (proc, error)
 	if rows == 0 {
 		rows = 24
 	}
+	sockAddr, err := shimwire.SocketAddr(s.runDir, req.SessionID, runID)
+	if err != nil {
+		return nil, err
+	}
 	cfg := shimwire.BootConfig{
 		SessionID:     req.SessionID,
 		RunID:         runID,
 		Role:          s.role,
 		Mode:          shimwire.ModePTY,
 		BuildHash:     s.buildHash,
+		SockPath:      sockAddr,
 		Argv:          req.Command,
 		Dir:           req.Dir,
 		Env:           req.Env,
@@ -401,10 +488,10 @@ func (s *shimSpawner) Spawn(ctx context.Context, req SpawnRequest) (proc, error)
 		s.onMeta(meta)
 	}
 	return newShimProcWithReconnect(client, shimReconnectInfo{
-		addr:      cfg.SockPath,
-		token:     cfg.Token,
-		sessionID: cfg.SessionID,
-		runID:     runID,
+		addr:      sockAddr,
+		token:     meta.Token,
+		sessionID: meta.SessionID,
+		runID:     meta.RunID,
 	}), nil
 }
 
@@ -488,7 +575,9 @@ replayLoop:
 			p.updateSeq(ev.ReplayDoneSeq)
 			break replayLoop
 		case shimwire.FrameExited:
-			p.exited.Store(true)
+			p.stateMu.Lock()
+			p.exited = true
+			p.stateMu.Unlock()
 			code := int64(-1)
 			if ev.Exited != nil {
 				code = ev.Exited.ExitCode

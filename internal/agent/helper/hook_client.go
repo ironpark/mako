@@ -159,6 +159,7 @@ func runHookWithPolicy(args []string, stdin io.Reader, out io.Writer, policy hoo
 
 		case ev.Event == "PermissionRequest":
 			_ = conn.SetDeadline(time.Time{})
+			waitStart := time.Now()
 			var reply agentcli.HookReply
 			decErr := json.NewDecoder(conn).Decode(&reply)
 			_ = conn.Close()
@@ -166,6 +167,9 @@ func runHookWithPolicy(args []string, stdin io.Reader, out io.Writer, policy hoo
 				// Daemon may have been SIGKILLed or closed while waiting for
 				// user approval; start a fresh retry window to reattach.
 				if errors.Is(decErr, io.EOF) || errors.Is(decErr, io.ErrUnexpectedEOF) || isBrokenConnErr(decErr) {
+					if time.Since(waitStart) >= policy.minBackoff {
+						retrying = false
+					}
 					resetRetryWindow()
 					if !sleepBackoff() {
 						return
@@ -176,7 +180,11 @@ func runHookWithPolicy(args []string, stdin io.Reader, out io.Writer, policy hoo
 			}
 			if reply.Retry {
 				// Approval may have waited longer than maxTotal before daemon
-				// restart began; measure the 8s retry budget from this retry.
+				// restart began; if we genuinely waited on the daemon, reset
+				// the retry budget even if an earlier dial retry occurred.
+				if time.Since(waitStart) >= policy.minBackoff {
+					retrying = false
+				}
 				resetRetryWindow()
 				if !sleepBackoff() {
 					return

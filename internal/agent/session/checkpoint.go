@@ -114,11 +114,8 @@ func (s *Session) captureCheckpointLocked() (checkpointSnapshot, bool) {
 		return checkpointSnapshot{}, false
 	}
 	var seq uint64
-	if sp, ok := s.proc.(seqProc); ok {
+	if _, ok := s.proc.(seqProc); ok {
 		seq = s.appliedSeq
-		if seq == 0 {
-			seq = sp.outputSeq()
-		}
 	} else {
 		seq = s.outputBytes.Load()
 	}

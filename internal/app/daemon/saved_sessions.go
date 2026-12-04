@@ -1128,7 +1128,15 @@ func (d *Daemon) postWireLiveSession(s *session.Session, entry savedSession, cle
 	go func() {
 		defer d.finishSessionCleanup(s, cleanupDone)
 		<-s.Done()
-		if s.Detached() || s.TransportLost() {
+		if s.Detached() {
+			return
+		}
+		if s.TransportLost() {
+			// Controller transport dropped without confirming child exit: keep
+			// the live journal intent intact, but remove the exited Session from
+			// the live registry so subsequent Close/--kill-sessions uses the
+			// unattached-shim close path instead of skipping closeUnattachedShims.
+			d.sessions.removeIf(id, s)
 			return
 		}
 		if entry.Sandbox == "" && s.EndUntold() {
@@ -1450,6 +1458,11 @@ func (d *Daemon) closeSession(id string) error {
 	if live {
 		_ = s.Close()
 		d.waitSessionCleanup(s)
+		if s.TransportLost() && (entry.RunID != "" || entry.CodexRunID != "") {
+			if err := d.closeUnattachedShims(id, entry); err != nil {
+				return err
+			}
+		}
 	} else if entry.RunID != "" || entry.CodexRunID != "" {
 		if err := d.closeUnattachedShims(id, entry); err != nil {
 			return err

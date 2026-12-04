@@ -11,7 +11,9 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/procscope"
@@ -19,7 +21,7 @@ import (
 	"github.com/ironpark/mako/internal/wire/shimwire"
 )
 
-const maxWriteChunk = 256 << 10
+const maxWriteChunk = 64 << 10
 
 // Event represents a frame or terminal error delivered from a connected shim.
 type Event struct {
@@ -131,6 +133,17 @@ func Spawn(ctx context.Context, binPath, runDir string, cfg shimwire.BootConfig)
 		<-writeErrCh
 		return nil, shimwire.Metadata{}, readyErr
 	}
+	if readyRes.Error != "" {
+		// Prefer the shim's explicit boot error over any EPIPE from cfgW.
+		_ = cfgW.Close()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		if cfg.Scope != "" {
+			_ = procscope.SweepSync(cfg.Scope, cmd.Process.Pid, 500*time.Millisecond)
+		}
+		<-writeErrCh
+		return nil, shimwire.Metadata{}, fmt.Errorf("shim: host boot failed: %s", readyRes.Error)
+	}
 	if werr := <-writeErrCh; werr != nil {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
@@ -138,14 +151,6 @@ func Spawn(ctx context.Context, binPath, runDir string, cfg shimwire.BootConfig)
 			_ = procscope.SweepSync(cfg.Scope, cmd.Process.Pid, 500*time.Millisecond)
 		}
 		return nil, shimwire.Metadata{}, werr
-	}
-	if readyRes.Error != "" {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		if cfg.Scope != "" {
-			_ = procscope.SweepSync(cfg.Scope, cmd.Process.Pid, 500*time.Millisecond)
-		}
-		return nil, shimwire.Metadata{}, fmt.Errorf("shim: host boot failed: %s", readyRes.Error)
 	}
 
 	// Reap the shim child asynchronously if it exits while this process lives.
@@ -157,6 +162,9 @@ func Spawn(ctx context.Context, binPath, runDir string, cfg shimwire.BootConfig)
 			_ = procscope.SweepSync(cfg.Scope, cmd.Process.Pid, 500*time.Millisecond)
 		}
 		_ = os.Remove(metaPath)
+		if runtime.GOOS != "windows" && cfg.SockPath != "" {
+			_ = os.Remove(cfg.SockPath)
+		}
 	}
 
 	meta, err := readMetadataFile(metaPath)
@@ -254,7 +262,9 @@ func (c *Client) readLoop() {
 	for {
 		f, err := shimwire.ReadFrame(c.conn)
 		if err != nil {
-			if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) && !errors.Is(err, io.ErrUnexpectedEOF) {
+			if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) &&
+				!errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, syscall.ECONNRESET) &&
+				!errors.Is(err, syscall.EPIPE) {
 				select {
 				case c.events <- Event{Err: err}:
 				case <-c.closing:
@@ -330,17 +340,19 @@ func (c *Client) Attach(fromSeq uint64, includeCheckpoint bool) error {
 	})
 }
 
-// Write sends raw input bytes to the child PTY.
+// Write sends raw input bytes to the child PTY. Acquires writeMu per chunk
+// so control frames (Signal/Close/SendCheckpoint) can interleave cleanly.
 func (c *Client) Write(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
 	written := 0
 	for len(p) > 0 {
 		n := min(len(p), maxWriteChunk)
-		if err := shimwire.WriteFrame(c.conn, shimwire.FrameWrite, 0, p[:n]); err != nil {
+		c.writeMu.Lock()
+		err := shimwire.WriteFrame(c.conn, shimwire.FrameWrite, 0, p[:n])
+		c.writeMu.Unlock()
+		if err != nil {
 			return written, err
 		}
 		written += n

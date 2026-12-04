@@ -30,7 +30,8 @@ const (
 	defaultLingerTTL   = time.Hour
 	idlePollInterval   = 100 * time.Millisecond
 	maxOutQueueBytes   = 16 << 20
-	maxInputQueueBytes = 2 << 20
+	maxInputQueueBytes = 4 << 20
+	inputBackpressure  = 200 * time.Millisecond
 	replayChunkBytes   = 1 << 20
 	liveReadChunkBytes = 32 << 10
 )
@@ -194,19 +195,21 @@ func RunHost(modeStr, metaPath string) error {
 	})
 
 	h := &shimHost{
-		cfg:        cfg,
-		metaPath:   metaPath,
-		sockAddr:   sockAddr,
-		ln:         ln,
-		child:      child,
-		ring:       ring,
-		meta:       meta,
-		cols:       cols,
-		rows:       rows,
-		pumpDone:   make(chan struct{}),
-		shutdownCh: make(chan shutdownReq, 4),
-		stopCh:     make(chan struct{}),
-		stopIdleCh: make(chan struct{}),
+		cfg:          cfg,
+		metaPath:     metaPath,
+		sockAddr:     sockAddr,
+		ln:           ln,
+		child:        child,
+		ring:         ring,
+		meta:         meta,
+		cols:         cols,
+		rows:         rows,
+		pumpDone:     make(chan struct{}),
+		shutdownCh:   make(chan shutdownReq, 4),
+		stopCh:       make(chan struct{}),
+		stopIdleCh:   make(chan struct{}),
+		inputSpaceCh: make(chan struct{}, 1),
+		inputDoneCh:  make(chan struct{}),
 	}
 	h.inputCond = sync.NewCond(&h.inputMu)
 	switch mode {
@@ -263,11 +266,13 @@ type shimHost struct {
 	metaMu      sync.Mutex
 	metaRemoved bool
 
-	inputMu     sync.Mutex
-	inputCond   *sync.Cond
-	inputQueue  [][]byte
-	inputBytes  int
-	inputClosed bool
+	inputMu      sync.Mutex
+	inputCond    *sync.Cond
+	inputQueue   [][]byte
+	inputBytes   int
+	inputClosed  bool
+	inputSpaceCh chan struct{}
+	inputDoneCh  chan struct{}
 }
 
 func (h *shimHost) serve() error {
@@ -283,7 +288,10 @@ func (h *shimHost) serve() error {
 	close(h.stopCh)
 
 	h.inputMu.Lock()
-	h.inputClosed = true
+	if !h.inputClosed {
+		h.inputClosed = true
+		close(h.inputDoneCh)
+	}
 	h.inputQueue = nil
 	h.inputBytes = 0
 	if h.inputCond != nil {
@@ -392,7 +400,6 @@ func (h *shimHost) watchChildExit() {
 	h.meta.Exited = true
 	h.meta.ExitCode = code
 	h.meta.ExitedAt = &now
-	metaCopy := h.meta
 	ctrl := h.ctrl
 	attached := ctrl != nil && ctrl.attached
 	if attached {
@@ -406,7 +413,7 @@ func (h *shimHost) watchChildExit() {
 	h.mu.Unlock()
 
 	if !attached {
-		_ = h.writeMetaSafe(metaCopy)
+		_ = h.flushMeta()
 		timer := time.NewTimer(defaultLingerTTL)
 		defer timer.Stop()
 		select {
@@ -503,9 +510,7 @@ func (h *shimHost) handleConn(conn net.Conn) {
 			h.handleAttach(ctrl, f.Payload)
 		case shimwire.FrameWrite:
 			if h.cfg.Mode == shimwire.ModePTY {
-				if !h.enqueueInput(f.Payload) {
-					break
-				}
+				h.enqueueInput(ctrl, f.Payload)
 			}
 		case shimwire.FrameResize:
 			h.handleResize(f.Payload)
@@ -534,32 +539,61 @@ func (h *shimHost) handleConn(conn net.Conn) {
 	ctrl.close()
 }
 
-func (h *shimHost) enqueueInput(p []byte) bool {
+func (h *shimHost) enqueueInput(ctrl *ctrlConn, p []byte) {
 	if len(p) == 0 {
-		return true
+		return
 	}
 	// Split frames larger than maxInputQueueBytes so valid writes up to
-	// MaxFramePayload are never silently dropped.
+	// MaxFramePayload fit, and bound any backpressure wait so a wedged child
+	// can never block handleConn from reading FrameSignal / FrameClose / FrameReap.
 	for len(p) > 0 {
 		chunkSize := min(len(p), maxInputQueueBytes)
 		data := make([]byte, chunkSize)
 		copy(data, p[:chunkSize])
 		p = p[chunkSize:]
 
-		h.inputMu.Lock()
-		for !h.inputClosed && h.inputBytes+len(data) > maxInputQueueBytes {
-			h.inputCond.Wait()
-		}
-		if h.inputClosed {
+		var deadline *time.Timer
+		for {
+			h.inputMu.Lock()
+			if h.inputClosed {
+				h.inputMu.Unlock()
+				if deadline != nil {
+					deadline.Stop()
+				}
+				return
+			}
+			if h.inputBytes+len(data) <= maxInputQueueBytes {
+				h.inputQueue = append(h.inputQueue, data)
+				h.inputBytes += len(data)
+				h.inputCond.Signal()
+				h.inputMu.Unlock()
+				if deadline != nil {
+					deadline.Stop()
+				}
+				break
+			}
 			h.inputMu.Unlock()
-			return false
+
+			if deadline == nil {
+				deadline = time.NewTimer(inputBackpressure)
+			}
+			select {
+			case <-h.inputSpaceCh:
+			case <-h.inputDoneCh:
+				deadline.Stop()
+				return
+			case <-h.stopCh:
+				deadline.Stop()
+				return
+			case <-ctrl.done:
+				deadline.Stop()
+				return
+			case <-deadline.C:
+				// Child stdin is wedged; drop overflow so control frames stay responsive.
+				return
+			}
 		}
-		h.inputQueue = append(h.inputQueue, data)
-		h.inputBytes += len(data)
-		h.inputCond.Broadcast()
-		h.inputMu.Unlock()
 	}
-	return true
 }
 
 func (h *shimHost) pumpInput() {
@@ -576,14 +610,20 @@ func (h *shimHost) pumpInput() {
 		h.inputQueue[0] = nil
 		h.inputQueue = h.inputQueue[1:]
 		h.inputBytes -= len(data)
-		h.inputCond.Broadcast()
 		h.inputMu.Unlock()
+		select {
+		case h.inputSpaceCh <- struct{}{}:
+		default:
+		}
 
 		for len(data) > 0 {
 			n, err := h.child.WriteInput(data)
 			if err != nil {
 				h.inputMu.Lock()
-				h.inputClosed = true
+				if !h.inputClosed {
+					h.inputClosed = true
+					close(h.inputDoneCh)
+				}
 				h.inputQueue = nil
 				h.inputBytes = 0
 				h.inputCond.Broadcast()
@@ -738,18 +778,23 @@ func (h *shimHost) handleUpdateMeta(payload []byte) {
 	if p.CleanupPaths != nil {
 		h.meta.CleanupPaths = p.CleanupPaths
 	}
-	metaCopy := h.meta
 	h.mu.Unlock()
-	_ = h.writeMetaSafe(metaCopy)
+	_ = h.flushMeta()
 }
 
-func (h *shimHost) writeMetaSafe(meta shimwire.Metadata) error {
+// flushMeta snapshots the latest h.meta under metaMu -> mu lock ordering so
+// concurrent metadata updates and exit writes can never persist out of order,
+// and never recreates metadata after teardown removal.
+func (h *shimHost) flushMeta() error {
 	h.metaMu.Lock()
 	defer h.metaMu.Unlock()
 	if h.metaRemoved {
 		return nil
 	}
-	return shimwire.WriteMetadataAtomic(h.metaPath, meta)
+	h.mu.Lock()
+	metaCopy := h.meta
+	h.mu.Unlock()
+	return shimwire.WriteMetadataAtomic(h.metaPath, metaCopy)
 }
 
 func (h *shimHost) removeMetaSafe() {

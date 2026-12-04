@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/ironpark/mako/internal/agent/procscope"
 	"github.com/ironpark/mako/internal/wire/shimwire"
 )
 
@@ -214,8 +215,12 @@ func (h *stdioHost) watchExit() {
 	// A descendant can inherit stdout after the group leader exits.
 	_ = h.pipes.stdout.SetReadDeadline(time.Now().Add(outputDrainGrace))
 	<-h.pumpDone
-	var metaCopy shimwire.Metadata
-	var writeMeta bool
+	// Reap lingering child processes (e.g. MCP servers/tools) on natural exit
+	// while retaining buffered RPC history and exit metadata during linger.
+	if h.cfg.Scope != "" || h.child.PID() > 0 {
+		_ = procscope.SweepSync(h.cfg.Scope, h.child.PID(), time.Second)
+	}
+	writeMeta := false
 	h.mu.Lock()
 	if !h.closing {
 		now := time.Now().UTC()
@@ -225,13 +230,12 @@ func (h *stdioHost) watchExit() {
 		h.meta.Exited = true
 		h.meta.ExitCode = code
 		h.meta.ExitedAt = &now
-		metaCopy = h.meta
 		writeMeta = true
 		h.cond.Broadcast()
 	}
 	h.mu.Unlock()
 	if writeMeta {
-		_ = h.writeMetaSafe(metaCopy)
+		_ = h.flushMeta()
 	}
 	<-h.stop
 }
@@ -419,6 +423,14 @@ func (h *stdioHost) queueInput(line []byte) error {
 	return nil
 }
 
+// queueSyntheticInput enqueues small shim-generated recovery errors (e.g.
+// -32000 for interrupted host tools) without letting a full user queue drop them.
+func (h *stdioHost) queueSyntheticInput(line []byte) {
+	h.input = append(h.input, line)
+	h.inputBytes += len(line)
+	h.cond.Broadcast()
+}
+
 func (h *stdioHost) pumpInput() {
 	for {
 		h.mu.Lock()
@@ -452,17 +464,26 @@ func (h *stdioHost) sendRPC(c *stdioController, p []byte) error {
 		return err
 	}
 	id := rpcID(env.ID)
+	var nextWireID uint64
 	if env.Method != "" && id != "" {
-		h.wireID++
-		line, err = setRPCID(line, json.RawMessage(strconv.FormatUint(h.wireID, 10)))
+		nextWireID = h.wireID + 1
+		line, err = setRPCID(line, json.RawMessage(strconv.FormatUint(nextWireID, 10)))
 		if err != nil {
 			return err
 		}
-		h.daemonReq[h.wireID] = &daemonRequest{gen: c.gen, localID: env.ID, method: env.Method}
+	}
+	// Check queue capacity BEFORE committing daemonReq / agentReq mutations
+	// so a rejected enqueue never drops pending reverse requests or leaks wire IDs.
+	if err := h.queueInput(line); err != nil {
+		return err
+	}
+	if nextWireID != 0 {
+		h.wireID = nextWireID
+		h.daemonReq[nextWireID] = &daemonRequest{gen: c.gen, localID: env.ID, method: env.Method}
 	} else if env.Method == "" && id != "" {
 		delete(h.agentReq, id)
 	}
-	return h.queueInput(line)
+	return nil
 }
 
 func (h *stdioHost) connection(conn net.Conn) {
@@ -608,9 +629,8 @@ func (h *stdioHost) handle(c *stdioController, f shimwire.Frame) error {
 		if p.CleanupPaths != nil {
 			h.meta.CleanupPaths = p.CleanupPaths
 		}
-		metaCopy := h.meta
 		h.mu.Unlock()
-		err := h.writeMetaSafe(metaCopy)
+		err := h.flushMeta()
 		h.mu.Lock()
 		return err
 	case shimwire.FrameRPCSend:
@@ -659,7 +679,7 @@ func (h *stdioHost) attach(c *stdioController, p shimwire.AttachPayload) {
 		if r.deliveredGen != 0 && r.deliveredGen != c.gen && r.method != "session/request_permission" && r.method != "fs/read_text_file" {
 			line := append([]byte(`{"jsonrpc":"2.0","id":`), r.rawID...)
 			line = append(line, `,"error":{"code":-32000,"message":"daemon restarted during host tool execution"}}`...)
-			_ = h.queueInput(line)
+			h.queueSyntheticInput(line)
 			delete(h.agentReq, key)
 			continue
 		}

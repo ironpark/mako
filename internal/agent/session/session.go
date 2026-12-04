@@ -1630,7 +1630,7 @@ func (s *Session) pump() {
 				}
 				chunk := make([]byte, n)
 				copy(chunk, buf[:n])
-				s.feedAndCommitSeq(chunk, p, seq)
+				s.feedAndCommitSeq(chunk, seq)
 				if wantsCheckpoint(p) && s.checkpointBytes.Add(uint64(n)) >= checkpointByteThreshold {
 					s.triggerCheckpoint()
 				}
@@ -1805,6 +1805,7 @@ func (s *Session) runRestart(req *restartRequest) error {
 		return errors.New("session: closed")
 	}
 	s.proc = newProc
+	s.appliedSeq = 0
 	if newRunID != "" {
 		s.spec.RunID = newRunID
 	}
@@ -1858,10 +1859,10 @@ func mergeEnv(base []string, overrides map[string]string) []string {
 }
 
 func (s *Session) feed(chunk []byte) {
-	s.feedAndCommitSeq(chunk, nil, 0)
+	s.feedAndCommitSeq(chunk, 0)
 }
 
-func (s *Session) feedAndCommitSeq(chunk []byte, p proc, seq uint64) {
+func (s *Session) feedAndCommitSeq(chunk []byte, seq uint64) {
 	s.outputs.Add(1)
 	s.outputBytes.Add(uint64(len(chunk)))
 	s.lastOutput.Store(time.Now().UnixNano())

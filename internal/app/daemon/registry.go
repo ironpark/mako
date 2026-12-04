@@ -46,6 +46,14 @@ func (r *registry) remove(id string) {
 	r.mu.Unlock()
 }
 
+func (r *registry) removeIf(id string, s *session.Session) {
+	r.mu.Lock()
+	if r.sessions[id] == s {
+		delete(r.sessions, id)
+	}
+	r.mu.Unlock()
+}
+
 func (r *registry) list() []*protocol.SessionInfo {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

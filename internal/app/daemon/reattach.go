@@ -17,7 +17,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	acpgo "github.com/ironpark/acp-go"
@@ -50,6 +49,7 @@ func (d *Daemon) reattachShims(ctx context.Context, run string) (map[string]bool
 		return nil, nil, nil, err
 	}
 	owned := make(map[string][]shimwire.Metadata)
+	corruptFiles := make(map[string]error)
 	var orphans []shimwire.Metadata
 	paths, err := os.ReadDir(filepath.Join(run, "shims"))
 	if err != nil && !os.IsNotExist(err) {
@@ -64,15 +64,19 @@ func (d *Daemon) reattachShims(ctx context.Context, run string) (map[string]bool
 			continue
 		}
 		if err != nil {
-			return nil, nil, nil, err
+			corruptFiles[path.Name()] = err
+			d.log.Warn("ignoring unreadable shim metadata during boot", "file", path.Name(), "err", err)
+			continue
 		}
 		var m shimwire.Metadata
 		if err := json.Unmarshal(raw, &m); err != nil {
+			corruptFiles[path.Name()] = err
 			d.log.Warn("ignoring corrupt shim metadata during boot", "file", path.Name(), "err", err)
 			continue
 		}
 		key, err := shimwire.FileKey(m.SessionID, m.RunID)
 		if err != nil || key+".json" != path.Name() {
+			corruptFiles[path.Name()] = fmt.Errorf("shim identity mismatch: %s", path.Name())
 			d.log.Warn("ignoring mismatched shim metadata during boot", "file", path.Name(), "session", m.SessionID, "run", m.RunID)
 			continue
 		}
@@ -116,9 +120,34 @@ func (d *Daemon) reattachShims(ctx context.Context, run string) (map[string]bool
 		})
 	}
 	for id, e := range entries {
-		if e.Intent != "" {
-			probe(id, e, owned[id])
+		if e.Intent == "" {
+			continue
 		}
+		// If any journaled run's metadata file is corrupt, quarantine the whole
+		// session so neither its socket/tokens nor a healthy paired shim is GC'd
+		// or closed while all other sessions continue booting normally.
+		var corruptErr error
+		for _, runID := range []string{e.RunID, e.CodexRunID} {
+			if runID == "" {
+				continue
+			}
+			if key, err := shimwire.FileKey(id, runID); err == nil {
+				if cerr, bad := corruptFiles[key+".json"]; bad {
+					corruptErr = errors.Join(corruptErr, cerr)
+				}
+			}
+		}
+		if corruptErr != nil {
+			d.log.Warn("shim metadata corrupt; quarantining session", "session", id, "err", corruptErr)
+			quarantine = append(quarantine, owned[id]...)
+			for _, runID := range []string{e.RunID, e.CodexRunID} {
+				if runID != "" {
+					quarantine = append(quarantine, shimwire.Metadata{SessionID: id, RunID: runID, ACP: e.ACP})
+				}
+			}
+			continue
+		}
+		probe(id, e, owned[id])
 	}
 	for _, m := range orphans {
 		probe(m.SessionID, savedSession{}, []shimwire.Metadata{m})
@@ -169,7 +198,7 @@ func (d *Daemon) recoverShimSession(ctx context.Context, run, id string, e saved
 		}
 		c, err := shim.DialAddr(ctx, addr, m.Token, id, m.RunID)
 		if err != nil {
-			if (os.IsNotExist(err) || errors.Is(err, syscall.ECONNREFUSED)) && shimGone(m.ShimPID) {
+			if shimwire.IsMissingEndpoint(err) && shimGone(m.ShimPID) {
 				if m.Exited && (m.Mode == shimwire.ModePTY || m.Role == "acp") {
 					exitCode = new(m.ExitCode)
 				}

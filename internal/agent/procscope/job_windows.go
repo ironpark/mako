@@ -42,12 +42,11 @@ func NewJob() (*Job, error) {
 // AssignProcess assigns an existing process handle to the job object.
 func (j *Job) AssignProcess(handle windows.Handle) error {
 	j.mu.Lock()
-	h := j.handle
-	j.mu.Unlock()
-	if h == 0 {
+	defer j.mu.Unlock()
+	if j.handle == 0 {
 		return windows.ERROR_INVALID_HANDLE
 	}
-	return windows.AssignProcessToJobObject(h, handle)
+	return windows.AssignProcessToJobObject(j.handle, handle)
 }
 
 // AssignPID opens the process with the permissions required by
@@ -68,23 +67,22 @@ func (j *Job) AssignPID(pid int) error {
 // with exitCode.
 func (j *Job) Terminate(exitCode uint32) error {
 	j.mu.Lock()
-	h := j.handle
-	j.mu.Unlock()
-	if h == 0 {
+	defer j.mu.Unlock()
+	if j.handle == 0 {
 		return windows.ERROR_INVALID_HANDLE
 	}
-	return windows.TerminateJobObject(h, exitCode)
+	return windows.TerminateJobObject(j.handle, exitCode)
 }
 
 // Close closes the underlying job handle, terminating all assigned processes
 // via JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE. Close is idempotent.
 func (j *Job) Close() error {
 	j.mu.Lock()
-	h := j.handle
-	j.handle = 0
-	j.mu.Unlock()
-	if h == 0 {
+	defer j.mu.Unlock()
+	if j.handle == 0 {
 		return nil
 	}
+	h := j.handle
+	j.handle = 0
 	return windows.CloseHandle(h)
 }

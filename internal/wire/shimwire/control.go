@@ -131,7 +131,9 @@ func closeAllInDir(ctx context.Context, runDir string, grace time.Duration) (int
 	return len(closedSessions), errors.Join(errs...)
 }
 
-func isMissingShimEndpoint(err error) bool {
+// IsMissingEndpoint reports whether err indicates a shim socket/pipe does not
+// exist or is no longer accepting connections (not an auth, protocol, or timeout error).
+func IsMissingEndpoint(err error) bool {
 	var de dialError
 	if !errors.As(err, &de) {
 		return false
@@ -152,7 +154,7 @@ func closeOneShim(ctx context.Context, addr string, meta Metadata, grace time.Du
 
 	conn, hello, err := DialAndAuth(dialCtx, addr, meta.Token, meta.SessionID, meta.RunID)
 	if err != nil {
-		if isMissingShimEndpoint(err) {
+		if IsMissingEndpoint(err) {
 			// Dead/stale shim socket or exited shim whose socket is already gone.
 			return false, nil
 		}

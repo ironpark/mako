@@ -27,7 +27,6 @@ type proc interface {
 type seqProc interface {
 	outputSeq() uint64
 	readSeq() uint64
-	commitSeq(uint64)
 	transportLost() bool
 }
 
