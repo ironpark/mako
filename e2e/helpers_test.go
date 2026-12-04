@@ -18,6 +18,7 @@ import (
 
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/shimwire"
 )
 
 var (
@@ -57,6 +58,10 @@ func runTestMain(m *testing.M) int {
 		return 1
 	}
 
+	if err := buildBinary(root, "./cmd/mako-core", filepath.Join(binDir, "mako-core")); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
 	return m.Run()
 }
 
@@ -79,7 +84,12 @@ func findRepoRoot() (string, error) {
 }
 
 func buildBinary(root, pkg, out string) error {
-	cmd := exec.Command("go", "build", "-tags", "makotest", "-o", out, pkg)
+	args := []string{"build", "-tags", "makotest"}
+	if pkg == "./cmd/mako-core" {
+		args = append(args, "-ldflags", "-s -w")
+	}
+	args = append(args, "-o", out, pkg)
+	cmd := exec.Command("go", args...)
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if combined, err := cmd.CombinedOutput(); err != nil {
@@ -385,6 +395,11 @@ func (h *daemonHandle) cleanup() {
 			h.exited = true
 			h.mu.Unlock()
 		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	if _, err := shimwire.CloseAllInDir(ctx, filepath.Dir(h.sock), time.Second); err != nil {
+		h.t.Errorf("close test shims: %v", err)
 	}
 	_ = os.Remove(h.sock)
 }

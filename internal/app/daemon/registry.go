@@ -65,6 +65,18 @@ func sortByStart(sessions []*protocol.SessionInfo) {
 }
 
 func (r *registry) closeAll() {
+	for _, s := range r.takeAll() {
+		_ = s.Close()
+	}
+}
+
+func (r *registry) detachAll() {
+	for _, s := range r.takeAll() {
+		_ = s.Detach()
+	}
+}
+
+func (r *registry) takeAll() []*session.Session {
 	r.mu.Lock()
 	sessions := make([]*session.Session, 0, len(r.sessions))
 	for id, s := range r.sessions {
@@ -72,9 +84,7 @@ func (r *registry) closeAll() {
 		delete(r.sessions, id)
 	}
 	r.mu.Unlock()
-	for _, s := range sessions {
-		_ = s.Close()
-	}
+	return sessions
 }
 
 // peerTable tracks daemons discovered on the mesh. It keeps nodes of its own,

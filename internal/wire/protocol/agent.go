@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ironpark/mako/internal/wire/agentcli"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -193,10 +194,10 @@ const RevisionPluginScope = 42
 // Plugin scope kinds declared in plugin.toml and reported on PluginBlock,
 // PluginTool, and PluginSetting (revision 42).
 const (
-	ScopeGlobal  = "global"
-	ScopeSpace   = "space"
-	ScopeProject = "project"
-	ScopeSession = "session"
+	ScopeGlobal  = agentcli.ScopeGlobal
+	ScopeSpace   = agentcli.ScopeSpace
+	ScopeProject = agentcli.ScopeProject
+	ScopeSession = agentcli.ScopeSession
 )
 
 // RevisionPluginRichUI adds card/scroll/textarea/tabs/table UI kinds,
@@ -390,9 +391,9 @@ func AtWork(status AgentStatus) bool { return status == AgentWorking || status =
 
 // Decisions of an AnswerApproval.
 const (
-	DecisionAllow    = "allow"
-	DecisionDeny     = "deny"
-	DecisionTerminal = "terminal" // ask in the terminal, as without mako
+	DecisionAllow    = agentcli.DecisionAllow
+	DecisionDeny     = agentcli.DecisionDeny
+	DecisionTerminal = agentcli.DecisionTerminal // ask in the terminal, as without mako
 )
 
 // RGBA packs a colour as AgentInfo.Color holds it, 0xRRGGBBAA.

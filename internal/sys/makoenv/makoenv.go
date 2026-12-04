@@ -87,3 +87,43 @@ func SocketPath(dir string) (string, error) {
 	}
 	return filepath.Join(run, "daemon.sock"), nil
 }
+
+// maxShimSocketBytes is the maximum path length (including a 32-hex ".sock"
+// filename) permitted inside run/shims before falling back to a short
+// user-owned /tmp directory on Unix.
+const maxShimSocketBytes = 96
+
+// ShimSocketDir returns the directory where per-shim Unix domain sockets live
+// for runDir: filepath.Join(runDir, "shims") when a 32-hex socket path fits
+// within 96 bytes (or on Windows where Named Pipes are used), otherwise a short
+// user-scoped fallback "/tmp/mako-s-<uid>-<sha256(runDir)[:6]>".
+func ShimSocketDir(runDir string) string {
+	cleanRun := filepath.Clean(runDir)
+	shimsDir := filepath.Join(cleanRun, "shims")
+	if runtime.GOOS == "windows" {
+		return shimsDir
+	}
+	sample := filepath.Join(shimsDir, "0123456789abcdef0123456789abcdef.sock")
+	if len(sample) <= maxShimSocketBytes {
+		return shimsDir
+	}
+	sum := sha256.Sum256([]byte(cleanRun))
+	return filepath.Join("/tmp", fmt.Sprintf("mako-s-%d-%s", os.Getuid(), hex.EncodeToString(sum[:3])))
+}
+
+// EnsureShimSocketDir creates and validates the shim socket directory for
+// runDir, rejecting symlinks, non-directories, or directories not owned by the
+// current user with 0700 permissions on Unix.
+func EnsureShimSocketDir(runDir string) (string, error) {
+	dir := ShimSocketDir(runDir)
+	if runtime.GOOS == "windows" {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return "", err
+		}
+		return dir, nil
+	}
+	if err := ensureSecureDir(dir); err != nil {
+		return "", err
+	}
+	return dir, nil
+}

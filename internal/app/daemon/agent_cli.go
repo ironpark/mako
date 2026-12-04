@@ -202,16 +202,24 @@ func (d *Daemon) listenAgentCLI(ctx context.Context, dir string) error {
 	}
 	ln = transport.OwnListener(ln, path)
 
-	var tokBuf [32]byte
-	if _, err := rand.Read(tokBuf[:]); err != nil {
-		_ = ln.Close()
-		return fmt.Errorf("agent CLI token: %w", err)
-	}
-	tok := hex.EncodeToString(tokBuf[:])
 	tokenPath := filepath.Join(dir, sidecarTokenFile)
-	if err := fsutil.Write(tokenPath, []byte(tok)); err != nil {
-		_ = ln.Close()
-		return fmt.Errorf("agent CLI token: %w", err)
+	var tok string
+	if d.reuseSidecarToken {
+		if raw, err := os.ReadFile(tokenPath); err == nil {
+			tok = string(raw)
+		}
+	}
+	if tok == "" {
+		var buf [32]byte
+		if _, err := rand.Read(buf[:]); err != nil {
+			_ = ln.Close()
+			return err
+		}
+		tok = hex.EncodeToString(buf[:])
+		if err := fsutil.Write(tokenPath, []byte(tok)); err != nil {
+			_ = ln.Close()
+			return fmt.Errorf("agent CLI token: %w", err)
+		}
 	}
 
 	d.projectAgents.mu.Lock()

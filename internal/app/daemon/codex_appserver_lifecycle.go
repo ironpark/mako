@@ -3,11 +3,15 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -18,12 +22,82 @@ import (
 	"github.com/ironpark/mako/internal/agent/codex"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/agent/shim"
 	"github.com/ironpark/mako/internal/sys/homefs"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/shimwire"
 	"google.golang.org/protobuf/proto"
 )
+
+func newCodexShimRunID() (string, error) {
+	var raw [8]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(raw[:]), nil
+}
+
+func newCodexShimScope() (string, error) {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(raw[:]), nil
+}
+
+func parseShimBuildHash(binPath string) string {
+	base := filepath.Base(binPath)
+	base = strings.TrimSuffix(base, ".exe")
+	hash, ok := strings.CutPrefix(base, "mako-core-")
+	if !ok || len(hash) != 12 {
+		return ""
+	}
+	for _, c := range hash {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return ""
+		}
+	}
+	return hash
+}
+
+func drainShimExecEvents(c *shim.Client, exited chan struct{}, tail *stderrTail, onOutput func([]byte), onEnd func()) {
+	var once sync.Once
+	markExited := func() {
+		if exited != nil {
+			once.Do(func() { close(exited) })
+		}
+	}
+	if c == nil {
+		if onEnd != nil {
+			onEnd()
+		}
+		markExited()
+		return
+	}
+	defer func() {
+		if onEnd != nil {
+			onEnd()
+		}
+		markExited()
+	}()
+	for ev := range c.Events() {
+		switch ev.Type {
+		case shimwire.FrameOutput:
+			if len(ev.Data) > 0 {
+				if tail != nil {
+					_, _ = tail.Write(ev.Data)
+				}
+				if onOutput != nil {
+					onOutput(ev.Data)
+				}
+			}
+		case shimwire.FrameExited:
+			markExited()
+		}
+	}
+}
 
 func (d *Daemon) supportsCodexAppServer(ctx context.Context, program string) bool {
 	if program == "" {
@@ -50,6 +124,8 @@ func (d *Daemon) startCodexAppServerProcess(ctx context.Context, cfg codexServer
 
 	var (
 		tr         *codexAppServerTransport
+		shimClient *shim.Client
+		codexRunID string
 		cmd        *exec.Cmd
 		exited     chan struct{}
 		client     *codex.AppServerClient
@@ -75,50 +151,125 @@ func (d *Daemon) startCodexAppServerProcess(ctx context.Context, cfg codexServer
 				return nil, attemptErr
 			}
 		}
-		cmd = exec.Command(argv[0], argv[1:]...)
-		cmd.Dir = cfg.project
-		cmd.Stdout = io.Discard
-		stderrPipe, pipeErr := cmd.StderrPipe()
-		if pipeErr != nil {
-			tr.cleanupFiles()
-			return nil, pipeErr
-		}
-		cmd.Env = mergeEnvSlice(os.Environ(), cfg.serverEnv)
-		configureCodexServerCmd(cmd)
-
-		if startErr := safeexec.Start(cmd); startErr != nil {
-			tr.cleanupFiles()
-			return nil, startErr
-		}
-		exited = make(chan struct{})
-		go func(c *exec.Cmd, done chan struct{}) {
-			_ = c.Wait()
-			close(done)
-		}(cmd, exited)
 
 		tail := &stderrTail{}
-		bootCtx, bootCancel := context.WithTimeout(ctx, codexServerBootTimeout)
-		client, remoteAddr, attemptErr = tr.waitReady(bootCtx, exited, stderrPipe, tail)
-		if attemptErr == nil {
-			initRes, attemptErr = client.Initialize(bootCtx, codex.NonOriginatingClientName, codex.NonOriginatingClientVersion, true)
-		}
-		bootCancel()
-		if attemptErr == nil {
-			return &codexStartedServer{
-				tr:         tr,
-				cmd:        cmd,
-				exited:     exited,
-				client:     client,
-				remoteAddr: remoteAddr,
-				initRes:    initRes,
-			}, nil
+		if cfg.ShimBinary != "" {
+			runID := cfg.CodexRunID
+			needWriteAhead := false
+			if attempt > 1 || !shimwire.ValidRunID(runID) {
+				var idErr error
+				runID, idErr = newCodexShimRunID()
+				if idErr != nil {
+					tr.cleanupFiles()
+					return nil, idErr
+				}
+				needWriteAhead = true
+			}
+			if needWriteAhead && cfg.WriteAheadRunID != nil {
+				if waErr := cfg.WriteAheadRunID(runID); waErr != nil {
+					tr.cleanupFiles()
+					return nil, waErr
+				}
+			}
+			scope, scopeErr := newCodexShimScope()
+			if scopeErr != nil {
+				tr.cleanupFiles()
+				return nil, scopeErr
+			}
+			buildHash := cfg.BuildHash
+			if buildHash == "" {
+				buildHash = parseShimBuildHash(cfg.ShimBinary)
+			}
+			bootCfg := shimwire.BootConfig{
+				SessionID:    cfg.sessionID,
+				RunID:        runID,
+				Role:         "codex-server",
+				Mode:         shimwire.ModeExec,
+				BuildHash:    buildHash,
+				Argv:         argv,
+				Dir:          cfg.project,
+				Env:          mergeEnvSlice(os.Environ(), cfg.serverEnv),
+				Scope:        scope,
+				CleanupPaths: tr.shimCleanupPaths(),
+				Codex:        tr.initialCodexMeta(),
+			}
+			var spawnErr error
+			shimClient, _, spawnErr = shim.Spawn(ctx, cfg.ShimBinary, cfg.runDir, bootCfg)
+			if spawnErr != nil {
+				tr.cleanupFiles()
+				return nil, spawnErr
+			}
+			codexRunID = runID
+			cmd = nil
+			exited = make(chan struct{})
+
+			bootCtx, bootCancel := context.WithTimeout(ctx, codexServerBootTimeout)
+			client, remoteAddr, attemptErr = tr.waitReadyShim(bootCtx, shimClient, exited, tail)
+			if attemptErr == nil {
+				initRes, attemptErr = client.Initialize(bootCtx, codex.NonOriginatingClientName, codex.NonOriginatingClientVersion, true)
+			}
+			bootCancel()
+			if attemptErr == nil {
+				return &codexStartedServer{
+					tr:         tr,
+					shimClient: shimClient,
+					codexRunID: codexRunID,
+					exited:     exited,
+					client:     client,
+					remoteAddr: remoteAddr,
+					initRes:    initRes,
+				}, nil
+			}
+		} else {
+			cmd = exec.Command(argv[0], argv[1:]...)
+			cmd.Dir = cfg.project
+			cmd.Stdout = io.Discard
+			stderrPipe, pipeErr := cmd.StderrPipe()
+			if pipeErr != nil {
+				tr.cleanupFiles()
+				return nil, pipeErr
+			}
+			cmd.Env = mergeEnvSlice(os.Environ(), cfg.serverEnv)
+			configureCodexServerCmd(cmd)
+
+			if startErr := safeexec.Start(cmd); startErr != nil {
+				tr.cleanupFiles()
+				return nil, startErr
+			}
+			exited = make(chan struct{})
+			go func(c *exec.Cmd, done chan struct{}) {
+				_ = c.Wait()
+				close(done)
+			}(cmd, exited)
+
+			bootCtx, bootCancel := context.WithTimeout(ctx, codexServerBootTimeout)
+			client, remoteAddr, attemptErr = tr.waitReady(bootCtx, exited, stderrPipe, tail)
+			if attemptErr == nil {
+				initRes, attemptErr = client.Initialize(bootCtx, codex.NonOriginatingClientName, codex.NonOriginatingClientVersion, true)
+			}
+			bootCancel()
+			if attemptErr == nil {
+				return &codexStartedServer{
+					tr:         tr,
+					cmd:        cmd,
+					exited:     exited,
+					client:     client,
+					remoteAddr: remoteAddr,
+					initRes:    initRes,
+				}, nil
+			}
 		}
 
 		if client != nil {
 			_ = client.Close()
 			client = nil
 		}
-		stopCodexServerCmd(cmd, exited)
+		if shimClient != nil {
+			_ = shimClient.Close(2 * time.Second)
+			shimClient = nil
+		} else {
+			stopCodexServerCmd(cmd, exited)
+		}
 		tr.cleanupFiles()
 
 		stderrText := tail.String()
@@ -232,7 +383,11 @@ func (d *Daemon) restartManagedCodexServer(ctx context.Context, cfg codexServerL
 	tuiCmd, err = sandboxedTUI(cfg.sandbox, tuiCmd)
 	if err != nil {
 		_ = started.client.Close()
-		stopCodexServerCmd(started.cmd, started.exited)
+		if started.shimClient != nil {
+			_ = started.shimClient.Close(2 * time.Second)
+		} else {
+			stopCodexServerCmd(started.cmd, started.exited)
+		}
 		started.tr.cleanupFiles()
 		return nil, err
 	}
@@ -253,6 +408,8 @@ func (d *Daemon) restartManagedCodexServer(ctx context.Context, cfg codexServerL
 	}
 	return &codexRestartOutcome{
 		client:        started.client,
+		shimClient:    started.shimClient,
+		codexRunID:    started.codexRunID,
 		cmd:           started.cmd,
 		exited:        started.exited,
 		cleanupFiles:  started.tr.cleanupFiles,
@@ -278,6 +435,13 @@ func sandboxedTUI(box *sandbox.Spec, tuiCmd []string) ([]string, error) {
 	return sandbox.Command(*box, tuiCmd)
 }
 
+type codexShimOptions struct {
+	ShimBinary      string
+	BuildHash       string
+	CodexRunID      string
+	WriteAheadRunID func(codexRunID string) error
+}
+
 // prepareCodexAppServer starts a per-session `codex app-server` for native Codex
 // sessions when supported by the installed CLI, establishes Mako's JSON-RPC client,
 // pre-creates or resumes the thread, and rewrites launch.Command to `codex --remote`.
@@ -290,6 +454,17 @@ func (d *Daemon) prepareCodexAppServer(
 	launch *agentspec.Launch,
 	box *sandbox.Spec,
 	conversationID, transcriptPath *string,
+) (*codexBridge, func()) {
+	return d.prepareCodexAppServerWithShim(ctx, sessionID, project, launch, box, conversationID, transcriptPath, codexShimOptions{})
+}
+
+func (d *Daemon) prepareCodexAppServerWithShim(
+	ctx context.Context,
+	sessionID, project string,
+	launch *agentspec.Launch,
+	box *sandbox.Spec,
+	conversationID, transcriptPath *string,
+	shimOpts codexShimOptions,
 ) (*codexBridge, func()) {
 	noop := func() {}
 	if len(launch.Command) == 0 {
@@ -321,13 +496,17 @@ func (d *Daemon) prepareCodexAppServer(
 	serverEnv["MAKO_SESSION"] = sessionID
 
 	cfg := codexServerLaunchConfig{
-		runDir:      runDir,
-		sessionID:   sessionID,
-		project:     project,
-		split:       split,
-		serverEnv:   serverEnv,
-		stateDirKey: codexStateDirKey(serverEnv),
-		sandbox:     box,
+		runDir:          runDir,
+		sessionID:       sessionID,
+		project:         project,
+		split:           split,
+		serverEnv:       serverEnv,
+		stateDirKey:     codexStateDirKey(serverEnv),
+		ShimBinary:      shimOpts.ShimBinary,
+		BuildHash:       shimOpts.BuildHash,
+		CodexRunID:      shimOpts.CodexRunID,
+		WriteAheadRunID: shimOpts.WriteAheadRunID,
+		sandbox:         box,
 	}
 
 	started, err := d.startCodexAppServerProcess(ctx, cfg)
@@ -335,8 +514,12 @@ func (d *Daemon) prepareCodexAppServer(
 		d.log.Warn("codex app-server: startup failed; falling back to direct PTY", "session", sessionID, "err", err)
 		return nil, noop
 	}
+	if started.codexRunID != "" {
+		cfg.CodexRunID = started.codexRunID
+	}
 
 	bridge := newCodexBridge(d.ctx, sessionID, started.client, started.cmd, started.exited, started.tr.cleanupFiles)
+	bridge.shimClient = started.shimClient
 	bridge.launchCfg = &cfg
 	bridge.serverUserAgent = started.initRes.UserAgent
 	fail := func(msg string, err error) (*codexBridge, func()) {
@@ -504,6 +687,274 @@ func (d *Daemon) closeAllCodexBridges() {
 	for _, b := range bridges {
 		b.Close()
 	}
+}
+
+func (d *Daemon) detachAllCodexBridges() {
+	d.codexMu.Lock()
+	bridges := make([]*codexBridge, 0, len(d.codexBridges))
+	for id, b := range d.codexBridges {
+		bridges = append(bridges, b)
+		delete(d.codexBridges, id)
+	}
+	d.codexMu.Unlock()
+	for _, b := range bridges {
+		b.Detach()
+	}
+}
+
+func dialCodexAppServerMeta(ctx context.Context, meta shimwire.CodexMeta) (*codex.AppServerClient, func(), error) {
+	addr := strings.TrimSpace(meta.Addr)
+	if addr == "" {
+		return nil, nil, errors.New("codex app-server: empty metadata address")
+	}
+	dialCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	switch {
+	case meta.Transport == "unix" || strings.HasPrefix(addr, "unix://") || strings.HasPrefix(addr, "/"):
+		sockPath := strings.TrimPrefix(addr, "unix://")
+		client, err := codex.DialAppServerUnix(dialCtx, sockPath)
+		if err != nil {
+			return nil, nil, err
+		}
+		cleanupFiles := func() {
+			if sockPath != "" {
+				_ = os.Remove(sockPath)
+			}
+		}
+		return client, cleanupFiles, nil
+
+	case meta.Transport == "ws" || strings.HasPrefix(addr, "ws://") || strings.HasPrefix(addr, "wss://"):
+		var token string
+		if meta.TokenFile != "" {
+			raw, err := os.ReadFile(meta.TokenFile)
+			if err != nil {
+				return nil, nil, fmt.Errorf("codex app-server read token file %s: %w", meta.TokenFile, err)
+			}
+			token = strings.TrimSpace(string(raw))
+		}
+		client, err := codex.DialAppServerWS(dialCtx, addr, token)
+		if err != nil {
+			return nil, nil, err
+		}
+		tokPath := meta.TokenFile
+		cleanupFiles := func() {
+			if tokPath != "" {
+				_ = os.Remove(tokPath)
+			}
+		}
+		return client, cleanupFiles, nil
+
+	default:
+		return nil, nil, fmt.Errorf("codex app-server: unsupported transport %q (%s)", meta.Transport, addr)
+	}
+}
+
+// reattachCodexBridge reconnects a running session's Codex bridge to an
+// already-running `codex app-server` hosted by a `codex-server` shim, syncs
+// thread/turn/usage/goal/approval state via thread/loaded/list + thread/read,
+// and resumes live notifications via thread/resume(excludeTurns=true).
+func (d *Daemon) reattachCodexBridge(
+	ctx context.Context,
+	s *session.Session,
+	info *protocol.SessionInfo,
+	meta shimwire.Metadata,
+	shimClient *shim.Client,
+	cfg *codexServerLaunchConfig,
+) (*codexBridge, error) {
+	if s == nil {
+		return nil, errors.New("codex app-server: nil session")
+	}
+	if meta.Codex == nil || strings.TrimSpace(meta.Codex.Addr) == "" {
+		return nil, errors.New("codex app-server: missing codex transport metadata")
+	}
+	if ctx == nil {
+		ctx = cmp.Or(d.ctx, context.Background())
+	}
+
+	client, cleanupFiles, err := dialCodexAppServerMeta(ctx, *meta.Codex)
+	if err != nil {
+		return nil, err
+	}
+
+	bootCtx, bootCancel := context.WithTimeout(ctx, codexServerBootTimeout)
+	defer bootCancel()
+
+	initRes, err := client.Initialize(bootCtx, codex.NonOriginatingClientName, codex.NonOriginatingClientVersion, true)
+	if err != nil {
+		_ = client.Close()
+		return nil, err
+	}
+
+	initUsage := &protocol.Usage{}
+	if rl, err := client.RateLimitsRead(bootCtx); err == nil {
+		applyRateLimits(initUsage, rl.RateLimits)
+	}
+	var initFastMode bool
+	if cfgRes, err := client.ConfigRead(bootCtx); err == nil {
+		initFastMode = codex.IsFastServiceTier(cfgRes.Config.ServiceTier)
+		if cfgRes.Config.ServiceTier != "" {
+			initUsage.FastMode = new(initFastMode)
+		}
+	}
+
+	threadID := ""
+	if info != nil {
+		threadID = info.GetConversationId()
+	}
+	if threadID == "" {
+		threadID = s.Info().GetConversationId()
+	}
+	if loaded, err := client.ThreadLoadedList(bootCtx); err == nil && threadID == "" && len(loaded.Data) == 1 && loaded.Data[0] != "" {
+		threadID = loaded.Data[0]
+	}
+
+	var (
+		threadPath   string
+		subscribed   bool
+		activeTurnID string
+		threadStatus codex.ThreadStatus
+		initGoal     *protocol.GoalStatus
+		readOK       bool
+	)
+	if threadID != "" {
+		readRes, readErr := client.ThreadRead(bootCtx, threadID, true)
+		if readErr == nil {
+			if readRes.Thread.Ephemeral || readRes.Thread.IsSubagent() {
+				threadID = ""
+			} else {
+				readOK = true
+				if readRes.Thread.ID != "" {
+					threadID = readRes.Thread.ID
+				}
+				threadPath = readRes.Thread.Path
+				threadStatus = readRes.Thread.Status
+				applyThreadMetadata(initUsage, readRes.Thread.Model, readRes.Thread.ReasoningEffort, nil, nil)
+				if readRes.ServiceTier != "" {
+					initFastMode = codex.IsFastServiceTier(readRes.ServiceTier)
+					initUsage.FastMode = new(initFastMode)
+				}
+				if readRes.Thread.Goal != nil {
+					initGoal = codex.MapThreadGoal(readRes.Thread.Goal, threadID, true, true, time.Now())
+				}
+				for _, turn := range slices.Backward(readRes.Thread.Turns) {
+					if turn.ID != "" && (turn.Status == "" || turn.Status == "inProgress") {
+						activeTurnID = turn.ID
+						break
+					}
+				}
+			}
+		}
+	}
+
+	if threadID != "" {
+		res, resumeErr := resumeCodexThread(bootCtx, client, codex.ThreadResumeParams{
+			ThreadID:     threadID,
+			ExcludeTurns: true,
+		})
+		if resumeErr != nil {
+			d.log.Warn("codex app-server: thread/resume failed on reattach; continuing with thread/read state",
+				"session", s.ID(), "thread", threadID, "err", resumeErr)
+		} else {
+			subscribed = true
+			if res.Thread.ID != "" {
+				threadID = res.Thread.ID
+			}
+			if res.Thread.Path != "" {
+				threadPath = res.Thread.Path
+			}
+			if !readOK && res.Thread.Status.Type != "" {
+				threadStatus = res.Thread.Status
+			}
+			applyThreadMetadata(initUsage, res.Model, res.ReasoningEffort, res.ApprovalPolicy, res.Sandbox)
+			if res.ServiceTier != "" {
+				initFastMode = codex.IsFastServiceTier(res.ServiceTier)
+				initUsage.FastMode = new(initFastMode)
+			}
+			if res.Thread.Goal != nil {
+				initGoal = codex.MapThreadGoal(res.Thread.Goal, threadID, true, true, time.Now())
+			}
+		}
+	}
+
+	var exited chan struct{}
+	if shimClient != nil {
+		exited = make(chan struct{})
+		if shimClient.Hello().Exited {
+			close(exited)
+		} else {
+			_ = shimClient.Attach(shimClient.Hello().HeadSeq, false)
+			go drainShimExecEvents(shimClient, exited, nil, nil, nil)
+		}
+	}
+
+	bridgeParent := cmp.Or(d.ctx, context.Background())
+	bridge := newCodexBridge(bridgeParent, s.ID(), client, nil, exited, cleanupFiles)
+	bridge.shimClient = shimClient
+	bridge.serverUserAgent = initRes.UserAgent
+	if cfg != nil {
+		cfgCopy := *cfg
+		if cfgCopy.CodexRunID == "" {
+			cfgCopy.CodexRunID = meta.RunID
+		}
+		bridge.launchCfg = &cfgCopy
+	}
+
+	bridge.mu.Lock()
+	bridge.tid = threadID
+	bridge.pendingPath = threadPath
+	bridge.subscribed = subscribed
+	bridge.initFastMode = initFastMode
+	bridge.fastMode = initFastMode
+	if initFastMode {
+		bridge.serviceTierOverride = codex.ServiceTierForFastMode(true)
+	}
+	if !initUsage.IsZero() {
+		bridge.initUsage = initUsage
+	}
+	bridge.initGoal = initGoal
+	switch threadStatus.Type {
+	case "active":
+		if activeTurnID != "" {
+			bridge.resetTurnLocked(activeTurnID)
+		}
+		bridge.noteTurnStartedLocked(activeTurnID)
+	case "idle", "systemError":
+		bridge.settleTurnLocked()
+	}
+	if threadID != "" {
+		verified := verifiedTranscriptPath(s, threadID, threadPath)
+		if verified != "" && s.TranscriptPath() == "" {
+			s.SetConversation(threadID, verified)
+		} else if s.Info().GetConversationId() == "" && s.TranscriptPath() != "" && verifiedTranscriptPath(s, threadID, s.TranscriptPath()) != "" {
+			s.SetConversation(threadID, s.TranscriptPath())
+		}
+		bridge.bound = s.Info().GetConversationId() == threadID && s.TranscriptPath() != ""
+	}
+	bridge.mu.Unlock()
+
+	if threadStatus.Type != "" {
+		seq := max(time.Now().UnixNano(), s.StatusWatermark()+1)
+		bridge.advanceSeq(seq)
+		switch threadStatus.Type {
+		case "active":
+			if slices.Contains(threadStatus.ActiveFlags, "waitingOnApproval") || slices.Contains(threadStatus.ActiveFlags, "waitingOnUserInput") {
+				s.ReportToolStatus(protocol.AgentWaiting, seq)
+			} else {
+				s.ReportToolStatus(protocol.AgentWorking, seq)
+			}
+		case "idle", "systemError":
+			if s.Info().GetStatus() != protocol.AgentDone {
+				s.ReportStatus(protocol.AgentIdle, seq)
+			}
+		}
+	}
+
+	d.attachCodexBridge(s, bridge)
+	if threadID != "" && !bridge.bound && threadPath != "" {
+		d.maybeBindCodexThread(s, bridge, 1)
+	}
+	return bridge, nil
 }
 
 func (d *Daemon) deliverViaCodexBridge(ctx context.Context, sessionID, text string) bool {
@@ -772,15 +1223,21 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 	b.bgStarted = map[string]int64{}
 	b.bgHasTasks = false
 	oldClient := b.client
+	oldShimClient := b.shimClient
 	oldCmd := b.cmd
 	oldExited := b.exited
 	oldCleanup := b.cleanupFiles
 	b.client = nil
+	b.shimClient = nil
 	b.cmd = nil
 	b.cleanupFiles = nil
 	b.signalSwapLocked()
 	restartFn := b.restartServer
-	launchCfg := b.launchCfg
+	var launchCfg *codexServerLaunchConfig
+	if b.launchCfg != nil {
+		cfgCopy := *b.launchCfg
+		launchCfg = &cfgCopy
+	}
 	desiredServiceTier := b.serviceTierOverride
 	if desiredServiceTier == "" && b.fastMode {
 		desiredServiceTier = codex.ServiceTierForFastMode(true)
@@ -799,7 +1256,11 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 			if oldClient != nil {
 				_ = oldClient.Close()
 			}
-			stopCodexServerCmd(oldCmd, oldExited)
+			if oldShimClient != nil {
+				_ = oldShimClient.Close(2 * time.Second)
+			} else {
+				stopCodexServerCmd(oldCmd, oldExited)
+			}
 			if oldCleanup != nil {
 				oldCleanup()
 			}
@@ -813,6 +1274,19 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 		if rctx != nil {
 			stop := context.AfterFunc(rctx, cancel)
 			defer stop()
+		}
+
+		if launchCfg != nil && (launchCfg.ShimBinary != "" || launchCfg.WriteAheadRunID != nil) {
+			newCodexRunID, err := newCodexShimRunID()
+			if err != nil {
+				return nil, nil, err
+			}
+			launchCfg.CodexRunID = newCodexRunID
+			if launchCfg.WriteAheadRunID != nil {
+				if err := launchCfg.WriteAheadRunID(newCodexRunID); err != nil {
+					return nil, nil, err
+				}
+			}
 		}
 
 		teardownOld()
@@ -840,17 +1314,25 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 		if b.closed || b.ctx.Err() != nil {
 			b.mu.Unlock()
 			_ = outcome.client.Close()
-			stopCodexServerCmd(outcome.cmd, outcome.exited)
+			if outcome.shimClient != nil {
+				_ = outcome.shimClient.Close(2 * time.Second)
+			} else {
+				stopCodexServerCmd(outcome.cmd, outcome.exited)
+			}
 			if outcome.cleanupFiles != nil {
 				outcome.cleanupFiles()
 			}
 			return nil, nil, context.Canceled
 		}
 		b.client = outcome.client
+		b.shimClient = outcome.shimClient
 		b.attachSideRequestHandler(outcome.client)
 		b.cmd = outcome.cmd
 		b.exited = outcome.exited
 		b.cleanupFiles = outcome.cleanupFiles
+		if b.launchCfg != nil && outcome.codexRunID != "" {
+			b.launchCfg.CodexRunID = outcome.codexRunID
+		}
 		if outcome.userAgent != "" {
 			b.serverUserAgent = outcome.userAgent
 		}

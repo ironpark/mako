@@ -30,7 +30,6 @@ import (
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/sys/secretseal"
 	"github.com/ironpark/mako/internal/wire/agentcli"
-	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 const (
@@ -494,10 +493,10 @@ func startAskpass(value []byte, user string) (*askpass, error) {
 		return nil, err
 	}
 	script := filepath.Join(dir, "askpass")
-	body := "#!/bin/sh\nexec " + spec.JoinArgs([]string{program, protocol.ArgAgentSecretAskpass, sock, tokFile}) + " \"$@\"\n"
+	body := "#!/bin/sh\nexec " + spec.JoinArgs([]string{program, agentcli.ArgAgentSecretAskpass, sock, tokFile}) + " \"$@\"\n"
 	if runtime.GOOS == "windows" {
 		script += ".cmd"
-		body = fmt.Sprintf("@echo off\r\n\"%s\" %s \"%s\" \"%s\" %%*\r\n", program, protocol.ArgAgentSecretAskpass, sock, tokFile)
+		body = fmt.Sprintf("@echo off\r\n\"%s\" %s \"%s\" \"%s\" %%*\r\n", program, agentcli.ArgAgentSecretAskpass, sock, tokFile)
 	}
 	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
 		a.close()

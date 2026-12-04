@@ -465,6 +465,9 @@ func TestShimMinimalTCB(t *testing.T) {
 		"github.com/ironpark/mako/internal/wire/agentcli",
 		"github.com/ironpark/mako/internal/agent/procscope",
 		"github.com/ironpark/mako/internal/agent/helper",
+		"github.com/ironpark/mako/internal/wire/shimwire",
+		"github.com/ironpark/mako/internal/agent/shim",
+		"github.com/ironpark/mako/cmd/mako-core",
 	}
 	forbidden := []string{
 		"github.com/ironpark/mako/internal/app/",

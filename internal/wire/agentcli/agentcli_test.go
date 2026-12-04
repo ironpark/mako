@@ -5,8 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func TestTokenFileHelpers(t *testing.T) {
@@ -59,25 +57,25 @@ func TestToolUsableInScope(t *testing.T) {
 	if !ToolUsableInScope("", ScopeContext{}) {
 		t.Fatal("empty scope should be usable")
 	}
-	if !ToolUsableInScope(protocol.ScopeGlobal, ScopeContext{}) {
+	if !ToolUsableInScope(ScopeGlobal, ScopeContext{}) {
 		t.Fatal("global scope should be usable")
 	}
-	if ToolUsableInScope(protocol.ScopeSession, ScopeContext{}) {
+	if ToolUsableInScope(ScopeSession, ScopeContext{}) {
 		t.Fatal("session scope should require SessionID")
 	}
-	if !ToolUsableInScope(protocol.ScopeSession, ScopeContext{SessionID: "s1"}) {
+	if !ToolUsableInScope(ScopeSession, ScopeContext{SessionID: "s1"}) {
 		t.Fatal("session scope should succeed with SessionID")
 	}
-	if ToolUsableInScope(protocol.ScopeProject, ScopeContext{}) {
+	if ToolUsableInScope(ScopeProject, ScopeContext{}) {
 		t.Fatal("project scope should require ProjectID")
 	}
-	if !ToolUsableInScope(protocol.ScopeProject, ScopeContext{ProjectID: "p1"}) {
+	if !ToolUsableInScope(ScopeProject, ScopeContext{ProjectID: "p1"}) {
 		t.Fatal("project scope should succeed with ProjectID")
 	}
-	if ToolUsableInScope(protocol.ScopeSpace, ScopeContext{}) {
+	if ToolUsableInScope(ScopeSpace, ScopeContext{}) {
 		t.Fatal("space scope should require SpaceID")
 	}
-	if !ToolUsableInScope(protocol.ScopeSpace, ScopeContext{SpaceID: "sp1"}) {
+	if !ToolUsableInScope(ScopeSpace, ScopeContext{SpaceID: "sp1"}) {
 		t.Fatal("space scope should succeed with SpaceID")
 	}
 	if ToolUsableInScope("unknown", ScopeContext{SessionID: "s1", ProjectID: "p1", SpaceID: "sp1"}) {

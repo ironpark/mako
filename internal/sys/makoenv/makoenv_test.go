@@ -157,6 +157,52 @@ func TestRunDirAndSocketPathLongFallback(t *testing.T) {
 	}
 }
 
+func TestShimSocketDirAndSecurity(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		run := filepath.Join(t.TempDir(), "run")
+		got := ShimSocketDir(run)
+		if got != filepath.Join(run, "shims") {
+			t.Fatalf("ShimSocketDir = %q", got)
+		}
+		return
+	}
+	shortRun, err := os.MkdirTemp("/tmp", "ms")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(shortRun) })
+	if got := ShimSocketDir(shortRun); got != filepath.Join(shortRun, "shims") {
+		t.Fatalf("short ShimSocketDir = %q, want %q", got, filepath.Join(shortRun, "shims"))
+	}
+
+	longRun := filepath.Join(t.TempDir(), strings.Repeat("a", 65), "run")
+	got := ShimSocketDir(longRun)
+	if !strings.HasPrefix(got, "/tmp/mako-s-") {
+		t.Fatalf("long ShimSocketDir = %q, expected /tmp/mako-s- prefix", got)
+	}
+	if len(filepath.Join(got, "0123456789abcdef0123456789abcdef.sock")) > maxShimSocketBytes {
+		t.Fatalf("fallback socket path too long: %q", got)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(got) })
+	ensured, err := EnsureShimSocketDir(longRun)
+	if err != nil {
+		t.Fatalf("EnsureShimSocketDir: %v", err)
+	}
+	if ensured != got {
+		t.Fatalf("EnsureShimSocketDir = %q, want %q", ensured, got)
+	}
+
+	// Reject symlink at shim socket dir path.
+	target := t.TempDir()
+	_ = os.RemoveAll(got)
+	if err := os.Symlink(target, got); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EnsureShimSocketDir(longRun); err == nil {
+		t.Fatal("expected EnsureShimSocketDir to reject symlink")
+	}
+}
+
 func TestRunDirTmpFallbackWhenTempDirTooLong(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("/tmp fallback is Unix-only")

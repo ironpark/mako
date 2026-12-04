@@ -3,15 +3,14 @@
 // bridges, and agent CLI tools).
 //
 // This package keeps a minimal TCB: it depends only on stdlib, internal/sys/*,
-// internal/agent/agentspec/spec, internal/wire/protocol, and
-// internal/wire/agentcli.
+// internal/agent/agentspec/spec, and internal/wire/agentcli.
 package helper
 
 import (
 	"fmt"
 	"os"
 
-	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/agentcli"
 )
 
 // Dispatch runs the helper subcommand named by args[0] when it matches one of
@@ -25,40 +24,40 @@ func Dispatch(args []string) bool {
 	sub := args[0]
 	rest := args[1:]
 	switch sub {
-	case protocol.ArgAgentMCP:
+	case agentcli.ArgAgentMCP:
 		if err := RunAgentMCP(rest, os.Stdin, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "mako agent MCP:", err)
 			os.Exit(1)
 		}
 		return true
-	case protocol.ArgAgentMCPExec:
+	case agentcli.ArgAgentMCPExec:
 		if err := RunAgentMCPExec(rest, os.Stderr); err != nil {
 			fmt.Fprintln(os.Stderr, "mako agent-mcp-exec:", err)
 			os.Exit(1)
 		}
 		return true
-	case protocol.ArgAgentMsg:
+	case agentcli.ArgAgentMsg:
 		os.Exit(RunAgentMsg(rest, os.Stdin, os.Stdout, os.Stderr))
-	case protocol.ArgAgentSecret:
+	case agentcli.ArgAgentSecret:
 		os.Exit(RunAgentSecret(rest, os.Stdin, os.Stdout, os.Stderr))
-	case protocol.ArgAgentSecretAskpass:
+	case agentcli.ArgAgentSecretAskpass:
 		os.Exit(RunAgentSecretAskpass(rest, os.Stdout, os.Stderr))
-	case protocol.ArgAgentPlugin:
+	case agentcli.ArgAgentPlugin:
 		os.Exit(RunAgentPlugin(rest, os.Stdin, os.Stdout, os.Stderr))
-	case protocol.ArgAgentProject:
+	case agentcli.ArgAgentProject:
 		os.Exit(RunAgentProject(rest, os.Stdin, os.Stdout, os.Stderr))
-	case protocol.ArgAgySidecar:
+	case agentcli.ArgAgySidecar:
 		if err := RunAgySidecar(rest, os.Stderr); err != nil {
 			fmt.Fprintln(os.Stderr, "mako agy-sidecar:", err)
 			os.Exit(1)
 		}
 		return true
-	case protocol.ArgHook:
+	case agentcli.ArgHook:
 		RunHook(rest, os.Stdin, os.Stdout)
 		return true
-	case protocol.ArgClip:
+	case agentcli.ArgClip:
 		os.Exit(RunClip(rest, os.Stdin, os.Stdout, os.Stderr))
-	case protocol.ArgStatusLine:
+	case agentcli.ArgStatusLine:
 		RunStatusLine(rest, os.Stdin, os.Stdout)
 		return true
 	default:

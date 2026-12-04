@@ -166,11 +166,9 @@ func TestHookRefusalsAreLoggedAtALowRate(t *testing.T) {
 	}
 }
 
-// A token is the daemon's for as long as it runs: one started again makes
-// new ones, and throws away the files of the old, so a process left from a
-// session it ran before cannot report for the session restored under the
-// same ID. A token's file is the user's alone.
-func TestHookTokensAreNewEachTimeTheDaemonStarts(t *testing.T) {
+// Fresh sessions have independent tokens. Binding the listener preserves
+// protected files so boot recovery can reuse a surviving session's token.
+func TestHookTokensAreIndependentAndSurviveListenerRestart(t *testing.T) {
 	first, second := New(&config.Config{NodeID: "n"}, nil), New(&config.Config{NodeID: "n"}, nil)
 	token := first.hookToken("s")
 	if token == second.hookToken("s") {
@@ -212,8 +210,8 @@ func TestHookTokensAreNewEachTimeTheDaemonStarts(t *testing.T) {
 		}
 	}
 	second.listenHooks(t.Context(), run)
-	if got := readHookToken(socket, "../../s"); got != "" {
-		t.Fatalf("a daemon started again kept the old one's token %q", got)
+	if got := readHookToken(socket, "../../s"); got != first.hookToken("../../s") {
+		t.Fatal("opening the hook listener changed a surviving token")
 	}
 
 	// bindHookTokenDir creates/keeps the 0700 directory without wiping existing tokens,

@@ -13,15 +13,15 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// proc is the agent's process on a PTY: reading it reads the terminal's
+// directProc is the agent's process on a PTY: reading it reads the terminal's
 // output, and writing it types.
-type proc struct {
+type directProc struct {
 	cmd *exec.Cmd
 	tty *os.File
 }
 
 // startProc starts argv in dir with env, on a terminal cols by rows.
-func startProc(argv []string, dir string, env []string, cols, rows uint16) (*proc, error) {
+func startProc(argv []string, dir string, env []string, cols, rows uint16) (proc, error) {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = dir
 	cmd.Env = env
@@ -32,7 +32,7 @@ func startProc(argv []string, dir string, env []string, cols, rows uint16) (*pro
 	if err != nil {
 		return nil, err
 	}
-	return &proc{cmd: cmd, tty: pollable(tty)}, nil
+	return &directProc{cmd: cmd, tty: pollable(tty)}, nil
 }
 
 // pollable is the terminal f as a file the runtime's poller waits on. pty
@@ -55,22 +55,28 @@ func pollable(f *os.File) *os.File {
 	return g
 }
 
-func (p *proc) Read(b []byte) (int, error)  { return p.tty.Read(b) }
-func (p *proc) Write(b []byte) (int, error) { return p.tty.Write(b) }
+func (p *directProc) Read(b []byte) (int, error)  { return p.tty.Read(b) }
+func (p *directProc) Write(b []byte) (int, error) { return p.tty.Write(b) }
 
 // Close closes the terminal.
-func (p *proc) Close() error { return p.tty.Close() }
+func (p *directProc) Close() error { return p.tty.Close() }
+
+func (p *directProc) detach() error          { return p.Close() }
+func (p *directProc) sweepsInternally() bool { return false }
+func (p *directProc) sendCheckpoint(uint64, uint16, uint16, uint16, uint16, string, []byte) error {
+	return nil
+}
 
 // endOutput ends reading the terminal after grace, the process gone: the
 // output otherwise ends only once every process holding the terminal has
 // closed it, which one the process left in the background may never do.
-func (p *proc) endOutput(grace time.Duration) {
+func (p *directProc) endOutput(grace time.Duration) {
 	_ = p.tty.SetReadDeadline(time.Now().Add(grace))
 }
 
 // resize sizes the terminal cols by rows of cells cellW by cellH pixels,
 // which zero leaves unsaid.
-func (p *proc) resize(cols, rows, cellW, cellH uint16) error {
+func (p *directProc) resize(cols, rows, cellW, cellH uint16) error {
 	raw, err := p.tty.SyscallConn()
 	if err != nil {
 		return err
@@ -84,12 +90,12 @@ func (p *proc) resize(cols, rows, cellW, cellH uint16) error {
 	return err
 }
 
-func (p *proc) pid() int { return p.cmd.Process.Pid }
+func (p *directProc) pid() int { return p.cmd.Process.Pid }
 
-func (p *proc) kill() { _ = p.cmd.Process.Kill() }
+func (p *directProc) kill() { _ = p.cmd.Process.Kill() }
 
 // wait is the process's exit code once it exits, -1 when it says none.
-func (p *proc) wait() int64 {
+func (p *directProc) wait() int64 {
 	err := p.cmd.Wait()
 	var exitErr *exec.ExitError
 	switch {
@@ -104,7 +110,7 @@ func (p *proc) wait() int64 {
 // idle reports whether the terminal's foreground process group is the
 // session's own program, as a shell's is at its prompt and is not while a
 // command it started runs.
-func (p *proc) idle() bool {
+func (p *directProc) idle() bool {
 	raw, err := p.tty.SyscallConn()
 	if err != nil {
 		return false

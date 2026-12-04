@@ -14,9 +14,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/codex"
+	"github.com/ironpark/mako/internal/agent/shim"
+	"github.com/ironpark/mako/internal/wire/shimwire"
 )
 
 const codexWSTokenEnv = "MAKO_CODEX_WS_TOKEN"
@@ -112,6 +116,108 @@ func (t *codexAppServerTransport) waitReady(ctx context.Context, procDone <-chan
 	client, err := codex.DialAppServerWS(dialCtx, wsURL, t.token)
 	if err != nil {
 		return nil, "", fmt.Errorf("codex app-server ws dial %s: %w", wsURL, err)
+	}
+	t.remoteArg = wsURL
+	return client, wsURL, nil
+}
+
+func (t *codexAppServerTransport) initialCodexMeta() *shimwire.CodexMeta {
+	if t == nil {
+		return nil
+	}
+	return &shimwire.CodexMeta{
+		Transport: "ws",
+		TokenFile: t.tokPath,
+	}
+}
+
+func (t *codexAppServerTransport) shimCleanupPaths() []string {
+	if t == nil || t.tokPath == "" {
+		return nil
+	}
+	return []string{t.tokPath}
+}
+
+func (t *codexAppServerTransport) waitReadyShim(ctx context.Context, shimClient *shim.Client, procDone chan struct{}, tail *stderrTail) (*codex.AppServerClient, string, error) {
+	if shimClient == nil {
+		return nil, "", errors.New("codex app-server: nil shim client")
+	}
+	if err := shimClient.Attach(0, false); err != nil {
+		return nil, "", fmt.Errorf("codex app-server attach shim: %w", err)
+	}
+	found := make(chan string, 1)
+	var (
+		lineBuf   strings.Builder
+		foundOnce sync.Once
+	)
+	checkText := func(text string) {
+		if url := codexWSListenRe.FindString(text); url != "" {
+			foundOnce.Do(func() {
+				found <- url
+			})
+		}
+	}
+	onOutput := func(data []byte) {
+		if lineBuf.Len() > 64<<10 {
+			s := lineBuf.String()
+			lineBuf.Reset()
+			lineBuf.WriteString(s[len(s)-(32<<10):])
+		}
+		lineBuf.Write(data)
+		for {
+			cur := lineBuf.String()
+			idx := strings.IndexByte(cur, '\n')
+			if idx < 0 {
+				break
+			}
+			line := cur[:idx+1]
+			rest := cur[idx+1:]
+			lineBuf.Reset()
+			lineBuf.WriteString(rest)
+			checkText(line)
+		}
+	}
+	onEnd := func() {
+		if lineBuf.Len() > 0 {
+			checkText(lineBuf.String())
+			lineBuf.Reset()
+		}
+		foundOnce.Do(func() {
+			close(found)
+		})
+	}
+	go drainShimExecEvents(shimClient, procDone, tail, onOutput, onEnd)
+
+	var wsURL string
+	select {
+	case url, ok := <-found:
+		if !ok || url == "" {
+			time.Sleep(25 * time.Millisecond)
+			return nil, "", errors.New("codex app-server exited without printing ws listen address")
+		}
+		wsURL = url
+	case <-procDone:
+		time.Sleep(25 * time.Millisecond)
+		return nil, "", errors.New("codex app-server exited before ws listener was ready")
+	case <-ctx.Done():
+		return nil, "", ctx.Err()
+	}
+
+	dialCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	client, err := codex.DialAppServerWS(dialCtx, wsURL, t.token)
+	if err != nil {
+		return nil, "", fmt.Errorf("codex app-server ws dial %s: %w", wsURL, err)
+	}
+	if err := shimClient.UpdateMeta(shimwire.UpdateMetaPayload{
+		Codex: &shimwire.CodexMeta{
+			Transport: "ws",
+			Addr:      wsURL,
+			TokenFile: t.tokPath,
+		},
+	}); err != nil {
+		_ = client.Close()
+		return nil, "", fmt.Errorf("codex app-server update shim metadata: %w", err)
 	}
 	t.remoteArg = wsURL
 	return client, wsURL, nil

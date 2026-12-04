@@ -277,8 +277,22 @@ func (p *projectAgents) removeTokenFile(id string) {
 func (p *projectAgents) server(ctx context.Context, binary, id, parent string) (agent.Server, func()) {
 	var secret [32]byte
 	_, _ = rand.Read(secret[:])
+	token := hex.EncodeToString(secret[:])
+	release := p.registerPeer(ctx, id, parent, "", token)
+	if run := p.tokenDir(); run != "" {
+		_ = writeTokenFile(agentTokenFile(run, id), token)
+	}
+	server := agent.Server{ID: agentMCPName}
+	if p.socket != "" && binary != "" {
+		server.Command, server.Args = binary, []string{agentMCPArg, p.socket}
+		server.Env = map[string]string{"MAKO_SESSION": id}
+	}
+	return server, release
+}
+
+func (p *projectAgents) registerPeer(ctx context.Context, id, parent, parentNode, token string) func() {
 	ctx, cancel := context.WithCancel(ctx)
-	peer := &agentPeer{id: id, parent: parent, token: hex.EncodeToString(secret[:]), ctx: ctx, cancel: cancel, ready: make(chan struct{})}
+	peer := &agentPeer{id: id, parent: parent, token: token, parentNode: parentNode, ctx: ctx, cancel: cancel, ready: make(chan struct{})}
 	p.mu.Lock()
 	if p.peers == nil {
 		p.peers = map[string]*agentPeer{}
@@ -287,17 +301,8 @@ func (p *projectAgents) server(ctx context.Context, binary, id, parent string) (
 		old.cancel()
 	}
 	p.peers[id] = peer
-	tokenRun := p.tokenRun
 	p.mu.Unlock()
-	if tokenRun != "" {
-		_ = writeTokenFile(agentTokenFile(tokenRun, id), peer.token)
-	}
-	server := agent.Server{ID: agentMCPName}
-	if p.socket != "" && binary != "" {
-		server.Command, server.Args = binary, []string{agentMCPArg, p.socket}
-		server.Env = map[string]string{"MAKO_SESSION": id}
-	}
-	return server, func() {
+	return func() {
 		cancel()
 		var remove bool
 		p.mu.Lock()
@@ -375,7 +380,6 @@ func (d *Daemon) listenAgentMCP(ctx context.Context, dir string) error {
 	if err := d.projectAgents.bindTokenDir(dir); err != nil {
 		return fmt.Errorf("agent MCP tokens: %w", err)
 	}
-	_ = gcTokenDir(dir, agentTokenDir, nil)
 	if err := d.listenAgentCLI(ctx, dir); err != nil {
 		d.log.Warn("agent CLI: not listening", "err", err)
 	}

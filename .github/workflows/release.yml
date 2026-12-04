@@ -190,8 +190,9 @@ jobs:
           GOTOOLCHAIN: go${{ needs.prepare.outputs.go_version }}
         run: go test -mod=readonly -short ./...
 
-  # Builds standalone headless CLI (mako) and daemon (makod) archives across
-  # Linux, macOS, and Windows (amd64 and arm64) and verifies reproducibility.
+  # Builds standalone headless CLI (mako), daemon (makod), and core shim (mako-core)
+  # archives across Linux, macOS, and Windows (amd64 and arm64) and verifies
+  # reproducibility.
   build-cli:
     name: build-cli ${{ matrix.goos }}/${{ matrix.goarch }}
     needs: [prepare, test]
@@ -252,10 +253,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Builds macOS .app bundles (with bundled Contents/MacOS/makod) and DMGs
-  # (arm64 and amd64) on Linux via ggui. Signs with Developer ID and notarizes
-  # only on real v* tag pushes when signing secrets are configured; otherwise
-  # signs ad hoc.
+  # Builds macOS .app bundles (with bundled Contents/MacOS/makod and
+  # Contents/MacOS/mako-core) and DMGs (arm64 and amd64) on Linux via ggui. Signs
+  # with Developer ID and notarizes only on real v* tag pushes when signing
+  # secrets are configured; otherwise signs ad hoc.
   build-macos:
     name: build-macos ${{ matrix.goarch }}
     needs: [prepare, test]
@@ -353,8 +354,8 @@ jobs:
           done
 
           # Rebuild windows/amd64 with a fresh Go build cache and verify both
-          # the portable zip (mako.exe + makod.exe + ggfx_driver.dll) and
-          # setup installer match bit for bit.
+          # the portable zip (mako.exe + makod.exe + mako-core.exe + ggfx_driver.dll)
+          # and setup installer match bit for bit.
           repro_cache="$(mktemp -d)"
           repro_out="$(mktemp -d)"
           trap 'rm -rf "$repro_cache" "$repro_out"' EXIT
@@ -442,6 +443,8 @@ jobs:
           sudo apt-get install -y ./out/mako_*_amd64.deb
           test -x /usr/bin/mako
           test -x /usr/bin/makod
+          test -x /usr/bin/mako-core
+          /usr/bin/mako-core -version
           test -f /usr/lib/mako/libggfx_driver.so
           test -f /usr/share/applications/dev.ironpark.mako.desktop
           dpkg -s mako | grep -E '^(Version|Maintainer|Homepage)'

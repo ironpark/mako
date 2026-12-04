@@ -523,7 +523,6 @@ func (d *Daemon) listenLive(ctx context.Context, dir string) {
 		_ = ln.Close()
 		return
 	}
-	_ = gcTokenDir(dir, liveTokenDir, nil)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/live", d.serveLive)
 	mux.HandleFunc("/suggestion", d.serveLiveSuggestion)

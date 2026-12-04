@@ -2,8 +2,8 @@
 // between the daemon's agent-facing Unix sockets (agents.sock, agent-cli.sock,
 // hooks.sock) and the lightweight internal/agent/helper clients.
 //
-// It intentionally depends only on stdlib and internal/wire/protocol so
-// helper binaries and the future session shim maintain a minimal TCB.
+// It intentionally depends only on stdlib so helper binaries and the session
+// shim maintain a minimal TCB without protobuf or daemon dependencies.
 package agentcli
 
 import (
@@ -15,8 +15,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 const (
@@ -483,13 +481,13 @@ type ScopeContext struct {
 // invoked by a session whose resolved ScopeContext is sc.
 func ToolUsableInScope(scope string, sc ScopeContext) bool {
 	switch scope {
-	case "", protocol.ScopeGlobal:
+	case "", ScopeGlobal:
 		return true
-	case protocol.ScopeSession:
+	case ScopeSession:
 		return sc.SessionID != ""
-	case protocol.ScopeProject:
+	case ScopeProject:
 		return sc.ProjectID != ""
-	case protocol.ScopeSpace:
+	case ScopeSpace:
 		return sc.SpaceID != ""
 	default:
 		return false

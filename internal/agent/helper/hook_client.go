@@ -18,7 +18,6 @@ import (
 
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/agentcli"
-	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 const (
@@ -201,7 +200,7 @@ func NamedEvent(input []byte, event string) ([]byte, error) {
 
 func permissionReply(decision, message string) []byte {
 	d := map[string]any{"behavior": decision}
-	if decision == protocol.DecisionDeny {
+	if decision == agentcli.DecisionDeny {
 		d["message"] = message
 	}
 	out, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{
@@ -246,7 +245,7 @@ func RunStatusLine(args []string, stdin io.Reader, out io.Writer) {
 			Session: session,
 			Token:   agentcli.ReadHookToken(args[0], session),
 			Seq:     time.Now().UnixNano(),
-			Kind:    protocol.ArgStatusLine,
+			Kind:    agentcli.ArgStatusLine,
 			Input:   input,
 		}); err == nil {
 			_ = conn.Close()
@@ -382,7 +381,7 @@ func RunClip(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			Session: session,
 			Token:   agentcli.ReadHookToken(socket, session),
 			Seq:     time.Now().UnixNano(),
-			Kind:    protocol.ArgClip,
+			Kind:    agentcli.ArgClip,
 			Input:   input,
 		}); err == nil {
 			_ = conn.Close()

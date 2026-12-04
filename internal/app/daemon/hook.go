@@ -289,7 +289,6 @@ func (d *Daemon) listenHooks(ctx context.Context, dir string) {
 		_ = ln.Close()
 		return
 	}
-	_ = gcTokenDir(dir, hookTokenDir, nil)
 	d.hookCommand = agentspec.CommandLine([]string{d.hookBinary, hookArg, path})
 	d.statusCommand = agentspec.CommandLine([]string{d.hookBinary, statusArg, path})
 	if d.clipTools, err = writeClipTools(dir, d.hookBinary, path); err != nil {

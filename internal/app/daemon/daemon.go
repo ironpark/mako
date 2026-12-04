@@ -6,10 +6,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -20,6 +23,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/decision"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/agent/shim"
 	"github.com/ironpark/mako/internal/agent/skills"
 	"github.com/ironpark/mako/internal/agent/textgen"
 	"github.com/ironpark/mako/internal/agent/usage"
@@ -175,8 +179,11 @@ type Daemon struct {
 	// lifecycle.go.
 	hookRuns hookRuns
 
-	hookBinary  string // the program agents run as their hook; see HookMain
-	hookCommand string // the shell command agents run as their hook; "" for none
+	shimBinary        string
+	shimBuildHash     string
+	reuseSidecarToken bool
+	hookBinary        string // the program agents run as their hook; see HookMain
+	hookCommand       string // the shell command agents run as their hook; "" for none
 	// hookTokens holds each session's 256-bit random hook token; see hookToken.
 	hookTokens   sessionTokens
 	hookRun      string       // the folder of the hook socket and the sessions' token files; "" before it listens
@@ -347,22 +354,23 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// What a daemon that crashed left: its sessions' MCP configurations,
-	// which may hold servers' keys.
-	removeStaleMCPConfigs(run)
-	socket := filepath.Join(run, "daemon.sock")
-	d.ln, err = transport.Listen(socket)
+	// Stage 1. Pin the helper executable under the directory lock. Embedded
+	// daemons and unit tests without a helper executable use direct sessions.
+	dst, hash, err := shim.PrepareBinary(run)
 	if err != nil {
-		return err
+		if !errors.Is(err, exec.ErrNotFound) || (hookProgram != "" && !d.mobile) {
+			return err
+		}
+	} else {
+		d.shimBinary, d.hookBinary, d.shimBuildHash = dst, dst, hash
 	}
-	d.socket = socket
-	defer d.ln.Close()
+
+	// Stage 2. Load all state consumed by session activation.
 	if err := d.loadSessions(dir); err != nil {
 		return err
 	}
 	d.loadSandboxedWorktrees(dir)
 	d.worktreeHooks.load(dir)
-	d.sweepPendingPromotions(ctx)
 	if err := d.hosts.load(dir, func(id string) bool { _, ok := d.savedEntry(id); return ok }); err != nil {
 		return err
 	}
@@ -385,8 +393,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 		}
 	}()
 	defer d.uiWatched.stopAndWait()
-	defer d.sessions.closeAll()
-	defer d.closeAllCodexBridges()
+	defer d.sessions.detachAll()
+	defer d.detachAllCodexBridges()
 	defer d.closeAllACPBridges()
 
 	ctx, cancel := context.WithCancel(ctx)
@@ -399,8 +407,6 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.hookRuns.closeAndWait()
 		d.worktreeHooks.closeAndWait()
 	}()
-	d.listenHooks(ctx, run)
-	d.listenLive(ctx, run)
 	if err := d.projectAgents.messages.load(dir); err != nil {
 		return err
 	}
@@ -410,6 +416,32 @@ func (d *Daemon) Run(ctx context.Context) error {
 			d.log.Warn("agent messages flush failed", "err", err)
 		}
 	}()
+	if err := d.bindHookTokenDir(run); err != nil {
+		return err
+	}
+	if err := d.bindLiveTokenDir(run); err != nil {
+		return err
+	}
+	if err := d.projectAgents.bindTokenDir(run); err != nil {
+		return err
+	}
+	// Stage 3. Recover controllers before collecting any credentials.
+	liveIDs, liveMetas, quarantine, err := d.reattachShims(ctx, run)
+	if err != nil {
+		return err
+	}
+
+	// Stage 4. Collect only artifacts without a surviving owner.
+	plan := newShimGCPlan(d.shimBuildHash, slices.Collect(maps.Keys(liveIDs)), liveMetas, quarantine)
+	if err := plan.run(run); err != nil {
+		return fmt.Errorf("shim artifact GC: %w", err)
+	}
+	d.sweepPendingPromotions(ctx)
+
+	// Stage 5. Expose the recovered sessions to helpers and front-ends.
+	d.reuseSidecarToken = len(liveIDs) > 0
+	d.listenHooks(ctx, run)
+	d.listenLive(ctx, run)
 	if err := d.listenAgentMCP(ctx, run); err != nil {
 		return err
 	}
@@ -443,6 +475,13 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 	d.ssh.start(ctx, run, cfg.SSHHosts)
 	defer d.ssh.close()
+	socket := filepath.Join(run, "daemon.sock")
+	d.ln, err = transport.Listen(socket)
+	if err != nil {
+		return err
+	}
+	d.socket = socket
+	defer d.ln.Close()
 	d.log.Info("daemon listening", "socket", socket, "node", cfg.NodeID, "name", cfg.Name)
 	close(d.ready)
 

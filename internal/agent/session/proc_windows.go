@@ -11,13 +11,13 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// proc is the agent's process on a pseudoconsole: reading it reads the
+// directProc is the agent's process on a pseudoconsole: reading it reads the
 // console's output, as a terminal's, and writing it types.
 //
 // A pseudoconsole's output does not end when its process does, so a
 // watcher closes the console once the process exits, which ends the
 // output after the last of it.
-type proc struct {
+type directProc struct {
 	console windows.Handle
 	process windows.Handle
 	id      int
@@ -30,7 +30,7 @@ type proc struct {
 }
 
 // startProc starts argv in dir with env, on a pseudoconsole cols by rows.
-func startProc(argv []string, dir string, env []string, cols, rows uint16) (p *proc, err error) {
+func startProc(argv []string, dir string, env []string, cols, rows uint16) (_ proc, err error) {
 	var inRead, inWrite, outRead, outWrite windows.Handle
 	if err := windows.CreatePipe(&inRead, &inWrite, nil, 0); err != nil {
 		return nil, err
@@ -99,17 +99,17 @@ func startProc(argv []string, dir string, env []string, cols, rows uint16) (p *p
 	}
 	windows.CloseHandle(pi.Thread)
 
-	p = &proc{
+	dp := &directProc{
 		console: console, process: pi.Process, id: int(pi.ProcessId),
 		in: in, out: out, closeConsole: closeConsole, exited: make(chan struct{}),
 	}
-	go p.watch()
-	return p, nil
+	go dp.watch()
+	return dp, nil
 }
 
 // watch waits for the process to exit, keeps its code, and closes the
 // console, which ends its output.
-func (p *proc) watch() {
+func (p *directProc) watch() {
 	p.exitCode = -1
 	if _, err := windows.WaitForSingleObject(p.process, windows.INFINITE); err == nil {
 		var code uint32
@@ -126,7 +126,7 @@ func coord(cols, rows uint16) windows.Coord {
 	return windows.Coord{X: int16(min(cols, 0x7fff)), Y: int16(min(rows, 0x7fff))}
 }
 
-func (p *proc) Read(b []byte) (int, error) {
+func (p *directProc) Read(b []byte) (int, error) {
 	n, err := p.out.Read(b)
 	if errors.Is(err, windows.ERROR_BROKEN_PIPE) {
 		err = os.ErrClosed // the console closed
@@ -134,26 +134,32 @@ func (p *proc) Read(b []byte) (int, error) {
 	return n, err
 }
 
-func (p *proc) Write(b []byte) (int, error) { return p.in.Write(b) }
+func (p *directProc) Write(b []byte) (int, error) { return p.in.Write(b) }
 
 // Close closes the console and this process's ends of its pipes.
-func (p *proc) Close() error {
+func (p *directProc) Close() error {
 	p.closeConsole()
 	return errors.Join(p.in.Close(), p.out.Close())
 }
 
+func (p *directProc) detach() error          { return p.Close() }
+func (p *directProc) sweepsInternally() bool { return false }
+func (p *directProc) sendCheckpoint(uint64, uint16, uint16, uint16, uint16, string, []byte) error {
+	return nil
+}
+
 // endOutput leaves the output to end as it does: the watcher closes the
 // console once the process exits.
-func (p *proc) endOutput(time.Duration) {}
+func (p *directProc) endOutput(time.Duration) {}
 
 // resize sizes the console cols by rows; a console has no pixel size.
-func (p *proc) resize(cols, rows, _, _ uint16) error {
+func (p *directProc) resize(cols, rows, _, _ uint16) error {
 	return windows.ResizePseudoConsole(p.console, coord(cols, rows))
 }
 
-func (p *proc) pid() int { return p.id }
+func (p *directProc) pid() int { return p.id }
 
-func (p *proc) kill() {
+func (p *directProc) kill() {
 	select {
 	case <-p.exited:
 	default:
@@ -162,7 +168,7 @@ func (p *proc) kill() {
 }
 
 // wait is the process's exit code once it exits, -1 when it says none.
-func (p *proc) wait() int64 {
+func (p *directProc) wait() int64 {
 	<-p.exited
 	windows.CloseHandle(p.process)
 	return p.exitCode
@@ -170,7 +176,7 @@ func (p *proc) wait() int64 {
 
 // idle cannot tell a console's foreground program, so a session never
 // counts as idle.
-func (p *proc) idle() bool { return false }
+func (p *directProc) idle() bool { return false }
 
 // commandLine is argv as Windows passes a command line.
 func commandLine(argv []string, comspec string) string {
