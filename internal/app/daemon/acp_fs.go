@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -730,8 +731,8 @@ func (b *acpBridge) createTerminal(_ context.Context, params *acp1.CreateTermina
 		b.termsMu.Unlock()
 		return nil, fmt.Errorf("acp terminal: maximum concurrent terminals (%d) reached", maxACPTerminals)
 	}
-	b.nextTerm++
-	termID := acp1.TerminalID(fmt.Sprintf("term-%d", b.nextTerm))
+	// A stale ID from an earlier daemon must never address a newly created process.
+	termID := acp1.TerminalID("term-" + rand.Text())
 	if b.terms == nil {
 		b.terms = map[acp1.TerminalID]*acpManagedTerminal{}
 	}
@@ -824,12 +825,16 @@ func isProtectedSandboxEnv(name string) bool {
 	return strings.HasPrefix(upper, "MAKO_") || strings.HasPrefix(upper, "AGENT_MAKO_")
 }
 
+func lostACPTerminal(id acp1.TerminalID) error {
+	return acpgo.ResourceNotFound(fmt.Sprintf("unknown terminal %q (terminal lost across daemon restart)", id))
+}
+
 func (b *acpBridge) getTerminal(id acp1.TerminalID) (*acpManagedTerminal, error) {
 	b.termsMu.Lock()
 	mt := b.terms[id]
 	b.termsMu.Unlock()
 	if mt == nil {
-		return nil, acpgo.ResourceNotFound(fmt.Sprintf("acp terminal: unknown terminal %q", id))
+		return nil, lostACPTerminal(id)
 	}
 	return mt, nil
 }
@@ -900,40 +905,47 @@ func (b *acpBridge) releaseTerminal(_ context.Context, params *acp1.ReleaseTermi
 	}
 	b.termsMu.Lock()
 	mt := b.terms[params.TerminalID]
+	if mt == nil {
+		released := slices.Contains(b.releasedOrder, params.TerminalID)
+		b.termsMu.Unlock()
+		if released {
+			return &acp1.ReleaseTerminalResponse{}, nil
+		}
+		return nil, lostACPTerminal(params.TerminalID)
+	}
+	// Keep a concurrent retry idempotent while the first release stops the process.
+	if b.releasedTerms == nil {
+		b.releasedTerms = map[acp1.TerminalID]acpTerminalSnapshot{}
+	}
+	b.releasedOrder = append(b.releasedOrder, params.TerminalID)
+	for len(b.releasedOrder) > maxACPReleasedSnapshots {
+		evict := b.releasedOrder[0]
+		b.releasedOrder = b.releasedOrder[1:]
+		delete(b.releasedTerms, evict)
+	}
 	delete(b.terms, params.TerminalID)
 	b.termsMu.Unlock()
-	if mt != nil {
-		select {
-		case <-mt.exited:
-		default:
-			killACPProcessGroup(mt.pid, mt.exited, 500*time.Millisecond)
-		}
-		// Preserve output and exit code briefly so a trailing ToolCallUpdate(completed)
-		// emitted after ReleaseTerminal still records them in the transcript.
-		out, _ := mt.out.Snapshot()
-		mt.mu.Lock()
-		status := mt.exitStatus
-		mt.mu.Unlock()
-		var code *int32
-		if status != nil && status.ExitCode != nil {
-			v := int32(*status.ExitCode)
-			code = &v
-		}
-		b.termsMu.Lock()
-		if b.releasedTerms == nil {
-			b.releasedTerms = map[acp1.TerminalID]acpTerminalSnapshot{}
-		}
-		if _, exists := b.releasedTerms[params.TerminalID]; !exists {
-			b.releasedOrder = append(b.releasedOrder, params.TerminalID)
-		}
-		b.releasedTerms[params.TerminalID] = acpTerminalSnapshot{output: out, exitCode: code}
-		for len(b.releasedOrder) > maxACPReleasedSnapshots {
-			evict := b.releasedOrder[0]
-			b.releasedOrder = b.releasedOrder[1:]
-			delete(b.releasedTerms, evict)
-		}
-		b.termsMu.Unlock()
+	select {
+	case <-mt.exited:
+	default:
+		killACPProcessGroup(mt.pid, mt.exited, 500*time.Millisecond)
 	}
+	// Preserve output and exit code briefly so a trailing ToolCallUpdate(completed)
+	// emitted after ReleaseTerminal still records them in the transcript.
+	out, _ := mt.out.Snapshot()
+	mt.mu.Lock()
+	status := mt.exitStatus
+	mt.mu.Unlock()
+	var code *int32
+	if status != nil && status.ExitCode != nil {
+		v := int32(*status.ExitCode)
+		code = &v
+	}
+	b.termsMu.Lock()
+	if slices.Contains(b.releasedOrder, params.TerminalID) {
+		b.releasedTerms[params.TerminalID] = acpTerminalSnapshot{output: out, exitCode: code}
+	}
+	b.termsMu.Unlock()
 	return &acp1.ReleaseTerminalResponse{}, nil
 }
 

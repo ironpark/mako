@@ -187,6 +187,57 @@ func TestAChatIsFollowedAcrossNodes(t *testing.T) {
 	next("word of the log", func(l *protocol.ChatLive) bool { return l.GetLogged() && len(l.GetBlocks()) == 0 })
 }
 
+func TestLiveSocketDuringRecovery(t *testing.T) {
+	d := New(nil, nil)
+	// Short path for Unix socket limits on macOS.
+	dir, err := os.MkdirTemp("", "mako-live")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	d.listenLive(ctx, dir)
+	client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", d.liveSocket)
+		},
+	}}
+	defer client.CloseIdleConnections()
+	check := func(path, id string, want int) {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{"session": id, "token": "wrong", "wait_seconds": -1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := client.Post("http://mako"+path, "application/json", bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("%s for %q = %d, want %d", path, id, resp.StatusCode, want)
+		}
+	}
+	paths := []string{"/live", "/messages/poll", "/messages/ack", "/mako/status", "/suggestion", "/side/poll", "/side/answer"}
+	for _, path := range paths {
+		check(path, "missing", http.StatusServiceUnavailable)
+	}
+	d.sessionMu.Lock()
+	d.starting = map[string]chan struct{}{"starting": make(chan struct{})}
+	d.saved = map[string]savedSession{"unattached": {Intent: "live"}, "stopped": {}}
+	d.sessionMu.Unlock()
+	close(d.ready)
+	for _, path := range paths {
+		check(path, "missing", http.StatusNotFound)
+	}
+	for _, path := range []string{"/live", "/messages/poll", "/messages/ack", "/mako/status", "/suggestion"} {
+		check(path, "starting", http.StatusServiceUnavailable)
+		check(path, "unattached", http.StatusServiceUnavailable)
+		check(path, "stopped", http.StatusNotFound)
+	}
+}
+
 func TestLiveModMessagesPollAndAck(t *testing.T) {
 	d := meshDaemon(t, "live-msg")
 	addSessionOf(t, d, "claude-main", "claude")

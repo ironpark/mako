@@ -1,7 +1,10 @@
 package session
 
 import (
+	"runtime"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -92,5 +95,152 @@ func TestASessionsEndIsToldOncePerConversation(t *testing.T) {
 	closed := &Session{state: protocol.StateExited, closing: true}
 	if closed.EndUntold() {
 		t.Fatal("a session mako closed told its end")
+	}
+}
+
+func TestHeadlessCloseLeavesDetachedFalseAndCallsOnClose(t *testing.T) {
+	var closed, detached atomic.Int32
+	s, err := StartHeadless(Spec{
+		ID:      "headless-close",
+		Project: t.TempDir(),
+		OnClose: func() error {
+			closed.Add(1)
+			return nil
+		},
+		OnDetach: func() error {
+			detached.Add(1)
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if s.Detached() {
+		t.Fatal("Detached() = true after Close, want false")
+	}
+	if closed.Load() != 1 || detached.Load() != 0 {
+		t.Fatalf("hooks: onClose=%d onDetach=%d, want 1/0", closed.Load(), detached.Load())
+	}
+	// Detach after Close is a no-op and does not flip Detached().
+	if err := s.Detach(); err != nil {
+		t.Fatalf("Detach after Close: %v", err)
+	}
+	if s.Detached() {
+		t.Fatal("Detached() = true after Close+Detach, want false")
+	}
+	if closed.Load() != 1 || detached.Load() != 0 {
+		t.Fatalf("hooks after Close+Detach: onClose=%d onDetach=%d, want 1/0", closed.Load(), detached.Load())
+	}
+}
+
+func TestHeadlessDetachCallsOnDetachAndClosesDone(t *testing.T) {
+	var closed, detached atomic.Int32
+	s, err := StartHeadless(Spec{
+		ID:      "headless-detach",
+		Project: t.TempDir(),
+		OnClose: func() error {
+			closed.Add(1)
+			return nil
+		},
+		OnDetach: func() error {
+			detached.Add(1)
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Detach(); err != nil {
+		t.Fatalf("Detach: %v", err)
+	}
+	if !s.Detached() {
+		t.Fatal("Detached() = false after Detach, want true")
+	}
+	select {
+	case <-s.Done():
+	case <-time.After(time.Second):
+		t.Fatal("Done() not closed after Detach")
+	}
+	if detached.Load() != 1 || closed.Load() != 0 {
+		t.Fatalf("hooks: onDetach=%d onClose=%d, want 1/0", detached.Load(), closed.Load())
+	}
+	if s.EndUntold() {
+		t.Fatal("EndUntold() = true after Detach, want false")
+	}
+	// Subsequent Detach and Close are safe no-ops keeping Detached() == true without invoking OnClose.
+	if err := s.Detach(); err != nil {
+		t.Fatalf("second Detach: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close after Detach: %v", err)
+	}
+	if !s.Detached() {
+		t.Fatal("Detached() = false after Close following Detach, want true")
+	}
+	if detached.Load() != 1 || closed.Load() != 0 {
+		t.Fatalf("hooks after Detach+Close: onDetach=%d onClose=%d, want 1/0", detached.Load(), closed.Load())
+	}
+}
+
+func TestHeadlessDetachAfterExitIsNoop(t *testing.T) {
+	var detached atomic.Int32
+	s, err := StartHeadless(Spec{
+		ID:      "headless-exited",
+		Project: t.TempDir(),
+		OnDetach: func() error {
+			detached.Add(1)
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.ExitHeadless(0)
+	if err := s.Detach(); err != nil {
+		t.Fatalf("Detach after exit: %v", err)
+	}
+	if s.Detached() {
+		t.Fatal("Detached() = true after ExitHeadless+Detach, want false")
+	}
+	if detached.Load() != 0 {
+		t.Fatalf("OnDetach called %d times on exited session, want 0", detached.Load())
+	}
+}
+
+func TestPTYDetachClosesDoneAndCloseAfterwardIsNoop(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("PTY cat test requires unix")
+	}
+	s, err := Start(Spec{
+		ID:      "pty-detach",
+		Command: []string{"cat"},
+		Cols:    40,
+		Rows:    5,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Detach(); err != nil {
+		t.Fatalf("Detach: %v", err)
+	}
+	if !s.Detached() {
+		t.Fatal("Detached() = false after Detach, want true")
+	}
+	select {
+	case <-s.Done():
+	case <-time.After(time.Second):
+		t.Fatal("Done() not closed after Detach")
+	}
+	if s.EndUntold() {
+		t.Fatal("EndUntold() = true after Detach, want false")
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close after Detach: %v", err)
+	}
+	if !s.Detached() {
+		t.Fatal("Detached() = false after Close following Detach, want true")
 	}
 }

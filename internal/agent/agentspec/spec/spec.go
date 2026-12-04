@@ -41,12 +41,29 @@ const (
 	ACPVersion2    = "v2"
 )
 
+// ACP transport modes for ACPSettings.Transport.
+const (
+	ACPTransportStdio    = "stdio"
+	ACPTransportHTTP     = "http"
+	ACPTransportWS       = "ws"
+	ACPTransportUnix     = "unix"
+	ACPTransportUnixHTTP = "unix-http"
+)
+
 // ACPSettings configures Agent Client Protocol behavior for an agent whose
 // Protocol is ProtocolACP.
 type ACPSettings struct {
 	// Version selects protocol negotiation: "" or "auto" tries v2 then falls
 	// back to v1 (cached per binary mtime); "v1" or "v2" pins a single version.
 	Version string `json:"version,omitempty"`
+	// Transport selects how Mako connects to the ACP agent: "" or "stdio" (local
+	// NDJSON subprocess inside --mode stdio shim), "http" / "ws" (Streamable HTTP
+	// or WebSocket acphttp), "unix" (raw NDJSON over Unix socket), or "unix-http"
+	// (HTTP over Unix socket).
+	Transport string `json:"transport,omitempty"`
+	// Endpoint specifies the target URL or Unix socket path when Transport is not
+	// "stdio".
+	Endpoint string `json:"endpoint,omitempty"`
 	// AllowFS opts in to ACP v1 client fs/read_text_file and fs/write_text_file
 	// callbacks (strictly confined to workspace roots and gated by policies).
 	// Off by default.
@@ -57,6 +74,28 @@ type ACPSettings struct {
 	// AuthMethod names an optional preferred ACP auth method ID when an agent
 	// advertises authentication methods during initialize.
 	AuthMethod string `json:"auth_method,omitempty"`
+}
+
+// EffectiveTransport returns the normalized ACP transport mode ("stdio", "http",
+// "ws", "unix", or "unix-http"), or an error for an unrecognized value.
+func (s *ACPSettings) EffectiveTransport() (string, error) {
+	if s == nil {
+		return ACPTransportStdio, nil
+	}
+	switch strings.ToLower(strings.TrimSpace(s.Transport)) {
+	case "", ACPTransportStdio:
+		return ACPTransportStdio, nil
+	case ACPTransportHTTP:
+		return ACPTransportHTTP, nil
+	case ACPTransportWS, "websocket":
+		return ACPTransportWS, nil
+	case ACPTransportUnix:
+		return ACPTransportUnix, nil
+	case ACPTransportUnixHTTP:
+		return ACPTransportUnixHTTP, nil
+	default:
+		return "", fmt.Errorf("unknown acp.transport %q (want %q, %q, %q, %q, or %q)", s.Transport, ACPTransportStdio, ACPTransportHTTP, ACPTransportWS, ACPTransportUnix, ACPTransportUnixHTTP)
+	}
 }
 
 // EffectiveVersion returns the normalized ACP version preference
@@ -216,13 +255,26 @@ func (a Agent) IsACP() bool {
 	return strings.EqualFold(strings.TrimSpace(a.Protocol), ProtocolACP)
 }
 
+// IsRemoteACP reports whether a is a remote (endpoint-only) non-stdio ACP agent
+// configured with no local command.
+func (a Agent) IsRemoteACP() bool {
+	if !a.IsACP() || len(a.Command) != 0 || a.ACP == nil || strings.TrimSpace(a.ACP.Endpoint) == "" {
+		return false
+	}
+	t, err := a.ACP.EffectiveTransport()
+	return err == nil && t != ACPTransportStdio
+}
+
 // ValidateProtocol checks that Protocol and ACP settings are valid.
 func (a Agent) ValidateProtocol() error {
 	switch strings.ToLower(strings.TrimSpace(a.Protocol)) {
 	case ProtocolPTY:
 		return nil
 	case ProtocolACP:
-		_, err := a.ACP.EffectiveVersion()
+		if _, err := a.ACP.EffectiveVersion(); err != nil {
+			return err
+		}
+		_, err := a.ACP.EffectiveTransport()
 		return err
 	default:
 		return fmt.Errorf("unknown protocol %q (want %q or %q)", a.Protocol, ProtocolPTY, ProtocolACP)
@@ -521,7 +573,7 @@ func Defaults() map[string]Agent {
 // so a node can give claude flags or profiles without restating it.
 func Lookup(name string, agents map[string]Agent) (Agent, bool) {
 	if a, ok := agents[name]; ok {
-		if len(a.Command) == 0 {
+		if len(a.Command) == 0 && !a.IsRemoteACP() {
 			a.Command = Builtin[name]
 		}
 		return a, true
@@ -551,6 +603,9 @@ func expand(s string, lookup func(string) string) string {
 // Installed reports whether the agent's program is there to run: on the
 // PATH, or at the path its command names.
 func (a Agent) Installed() bool {
+	if a.IsRemoteACP() {
+		return true
+	}
 	return len(a.Command) > 0 && installed(expand(a.Command[0], os.Getenv))
 }
 

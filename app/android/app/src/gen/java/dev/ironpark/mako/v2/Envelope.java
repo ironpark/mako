@@ -190,6 +190,8 @@ public  final class Envelope extends
     GIT_DIFF_SEARCH_RESULT(203),
     PROMOTE_TO_WORKTREE(206),
     PROMOTE_TO_WORKTREE_RESULT(207),
+    SHUTDOWN_DAEMON(208),
+    SHUTDOWN_DAEMON_RESULT(209),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -369,6 +371,8 @@ public  final class Envelope extends
         case 203: return GIT_DIFF_SEARCH_RESULT;
         case 206: return PROMOTE_TO_WORKTREE;
         case 207: return PROMOTE_TO_WORKTREE_RESULT;
+        case 208: return SHUTDOWN_DAEMON;
+        case 209: return SHUTDOWN_DAEMON_RESULT;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -9362,6 +9366,126 @@ public  final class Envelope extends
     }
   }
 
+  public static final int SHUTDOWN_DAEMON_FIELD_NUMBER = 208;
+  /**
+   * <pre>
+   * Graceful local daemon shutdown (revision 67).
+   * </pre>
+   *
+   * <code>.mako.v2.ShutdownDaemon shutdown_daemon = 208 [json_name = "shutdownDaemon"];</code>
+   */
+  @java.lang.Override
+  public boolean hasShutdownDaemon() {
+    return bodyCase_ == 208;
+  }
+  /**
+   * <pre>
+   * Graceful local daemon shutdown (revision 67).
+   * </pre>
+   *
+   * <code>.mako.v2.ShutdownDaemon shutdown_daemon = 208 [json_name = "shutdownDaemon"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ShutdownDaemon getShutdownDaemon() {
+    if (bodyCase_ == 208) {
+       return (dev.ironpark.mako.v2.ShutdownDaemon) body_;
+    }
+    return dev.ironpark.mako.v2.ShutdownDaemon.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * Graceful local daemon shutdown (revision 67).
+   * </pre>
+   *
+   * <code>.mako.v2.ShutdownDaemon shutdown_daemon = 208 [json_name = "shutdownDaemon"];</code>
+   */
+  private void setShutdownDaemon(dev.ironpark.mako.v2.ShutdownDaemon value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 208;
+  }
+  /**
+   * <pre>
+   * Graceful local daemon shutdown (revision 67).
+   * </pre>
+   *
+   * <code>.mako.v2.ShutdownDaemon shutdown_daemon = 208 [json_name = "shutdownDaemon"];</code>
+   */
+  private void mergeShutdownDaemon(dev.ironpark.mako.v2.ShutdownDaemon value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 208 &&
+        body_ != dev.ironpark.mako.v2.ShutdownDaemon.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.ShutdownDaemon.newBuilder((dev.ironpark.mako.v2.ShutdownDaemon) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 208;
+  }
+  /**
+   * <pre>
+   * Graceful local daemon shutdown (revision 67).
+   * </pre>
+   *
+   * <code>.mako.v2.ShutdownDaemon shutdown_daemon = 208 [json_name = "shutdownDaemon"];</code>
+   */
+  private void clearShutdownDaemon() {
+    if (bodyCase_ == 208) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int SHUTDOWN_DAEMON_RESULT_FIELD_NUMBER = 209;
+  /**
+   * <code>.mako.v2.ShutdownDaemonResult shutdown_daemon_result = 209 [json_name = "shutdownDaemonResult"];</code>
+   */
+  @java.lang.Override
+  public boolean hasShutdownDaemonResult() {
+    return bodyCase_ == 209;
+  }
+  /**
+   * <code>.mako.v2.ShutdownDaemonResult shutdown_daemon_result = 209 [json_name = "shutdownDaemonResult"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ShutdownDaemonResult getShutdownDaemonResult() {
+    if (bodyCase_ == 209) {
+       return (dev.ironpark.mako.v2.ShutdownDaemonResult) body_;
+    }
+    return dev.ironpark.mako.v2.ShutdownDaemonResult.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.ShutdownDaemonResult shutdown_daemon_result = 209 [json_name = "shutdownDaemonResult"];</code>
+   */
+  private void setShutdownDaemonResult(dev.ironpark.mako.v2.ShutdownDaemonResult value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 209;
+  }
+  /**
+   * <code>.mako.v2.ShutdownDaemonResult shutdown_daemon_result = 209 [json_name = "shutdownDaemonResult"];</code>
+   */
+  private void mergeShutdownDaemonResult(dev.ironpark.mako.v2.ShutdownDaemonResult value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 209 &&
+        body_ != dev.ironpark.mako.v2.ShutdownDaemonResult.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.ShutdownDaemonResult.newBuilder((dev.ironpark.mako.v2.ShutdownDaemonResult) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 209;
+  }
+  /**
+   * <code>.mako.v2.ShutdownDaemonResult shutdown_daemon_result = 209 [json_name = "shutdownDaemonResult"];</code>
+   */
+  private void clearShutdownDaemonResult() {
+    if (bodyCase_ == 209) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
   public static dev.ironpark.mako.v2.Envelope parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -18255,6 +18379,126 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Graceful local daemon shutdown (revision 67).
+     * </pre>
+     *
+     * <code>.mako.v2.ShutdownDaemon shutdown_daemon = 208 [json_name = "shutdownDaemon"];</code>
+     */
+    @java.lang.Override
+    public boolean hasShutdownDaemon() {
+      return instance.hasShutdownDaemon();
+    }
+    /**
+     * <pre>
+     * Graceful local daemon shutdown (revision 67).
+     * </pre>
+     *
+     * <code>.mako.v2.ShutdownDaemon shutdown_daemon = 208 [json_name = "shutdownDaemon"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ShutdownDaemon getShutdownDaemon() {
+      return instance.getShutdownDaemon();
+    }
+    /**
+     * <pre>
+     * Graceful local daemon shutdown (revision 67).
+     * </pre>
+     *
+     * <code>.mako.v2.ShutdownDaemon shutdown_daemon = 208 [json_name = "shutdownDaemon"];</code>
+     */
+    public Builder setShutdownDaemon(dev.ironpark.mako.v2.ShutdownDaemon value) {
+      copyOnWrite();
+      instance.setShutdownDaemon(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Graceful local daemon shutdown (revision 67).
+     * </pre>
+     *
+     * <code>.mako.v2.ShutdownDaemon shutdown_daemon = 208 [json_name = "shutdownDaemon"];</code>
+     */
+    public Builder setShutdownDaemon(
+        dev.ironpark.mako.v2.ShutdownDaemon.Builder builderForValue) {
+      copyOnWrite();
+      instance.setShutdownDaemon(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Graceful local daemon shutdown (revision 67).
+     * </pre>
+     *
+     * <code>.mako.v2.ShutdownDaemon shutdown_daemon = 208 [json_name = "shutdownDaemon"];</code>
+     */
+    public Builder mergeShutdownDaemon(dev.ironpark.mako.v2.ShutdownDaemon value) {
+      copyOnWrite();
+      instance.mergeShutdownDaemon(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Graceful local daemon shutdown (revision 67).
+     * </pre>
+     *
+     * <code>.mako.v2.ShutdownDaemon shutdown_daemon = 208 [json_name = "shutdownDaemon"];</code>
+     */
+    public Builder clearShutdownDaemon() {
+      copyOnWrite();
+      instance.clearShutdownDaemon();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.ShutdownDaemonResult shutdown_daemon_result = 209 [json_name = "shutdownDaemonResult"];</code>
+     */
+    @java.lang.Override
+    public boolean hasShutdownDaemonResult() {
+      return instance.hasShutdownDaemonResult();
+    }
+    /**
+     * <code>.mako.v2.ShutdownDaemonResult shutdown_daemon_result = 209 [json_name = "shutdownDaemonResult"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ShutdownDaemonResult getShutdownDaemonResult() {
+      return instance.getShutdownDaemonResult();
+    }
+    /**
+     * <code>.mako.v2.ShutdownDaemonResult shutdown_daemon_result = 209 [json_name = "shutdownDaemonResult"];</code>
+     */
+    public Builder setShutdownDaemonResult(dev.ironpark.mako.v2.ShutdownDaemonResult value) {
+      copyOnWrite();
+      instance.setShutdownDaemonResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ShutdownDaemonResult shutdown_daemon_result = 209 [json_name = "shutdownDaemonResult"];</code>
+     */
+    public Builder setShutdownDaemonResult(
+        dev.ironpark.mako.v2.ShutdownDaemonResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setShutdownDaemonResult(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ShutdownDaemonResult shutdown_daemon_result = 209 [json_name = "shutdownDaemonResult"];</code>
+     */
+    public Builder mergeShutdownDaemonResult(dev.ironpark.mako.v2.ShutdownDaemonResult value) {
+      copyOnWrite();
+      instance.mergeShutdownDaemonResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ShutdownDaemonResult shutdown_daemon_result = 209 [json_name = "shutdownDaemonResult"];</code>
+     */
+    public Builder clearShutdownDaemonResult() {
+      copyOnWrite();
+      instance.clearShutdownDaemonResult();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Envelope)
   }
   @java.lang.Override
@@ -18439,9 +18683,11 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.GitDiffSearchResult.class,
             dev.ironpark.mako.v2.PromoteToWorktree.class,
             dev.ironpark.mako.v2.PromoteToWorktreeResult.class,
+            dev.ironpark.mako.v2.ShutdownDaemon.class,
+            dev.ironpark.mako.v2.ShutdownDaemonResult.class,
           };
           java.lang.String info =
-              "\u0000\u00a6\u0001\u0000\u0001\u00cf\u00a6\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u00a8\u0001\u0000\u0001\u00d1\u00a8\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -18463,7 +18709,7 @@ public  final class Envelope extends
               "<\u0000\u00b8<\u0000\u00b9<\u0000\u00ba<\u0000\u00bb<\u0000\u00bc<\u0000\u00bd<\u0000" +
               "\u00be<\u0000\u00bf<\u0000\u00c0<\u0000\u00c1<\u0000\u00c2<\u0000\u00c3<\u0000\u00c4" +
               "<\u0000\u00c5<\u0000\u00c8<\u0000\u00c9<\u0000\u00ca<\u0000\u00cb<\u0000\u00ce<\u0000" +
-              "\u00cf<\u0000";
+              "\u00cf<\u0000\u00d0<\u0000\u00d1<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

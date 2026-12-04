@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -40,7 +41,30 @@ func TestMain(m *testing.M) {
 		main()
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	os.Exit(runTestMain(m))
+}
+
+func runTestMain(m *testing.M) int {
+	if os.Getenv("MAKO_CORE_BIN") == "" {
+		tmpDir, err := os.MkdirTemp("", "makod-test-core-")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "mkdtemp for mako-core:", err)
+			return 1
+		}
+		defer os.RemoveAll(tmpDir)
+		exeSuffix := ""
+		if runtime.GOOS == "windows" {
+			exeSuffix = ".exe"
+		}
+		coreBin := filepath.Join(tmpDir, "mako-core"+exeSuffix)
+		cmd := exec.Command("go", "build", "-o", coreBin, "../mako-core")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			fmt.Fprintf(os.Stderr, "build mako-core: %v\n%s\n", err, string(out))
+			return 1
+		}
+		_ = os.Setenv("MAKO_CORE_BIN", coreBin)
+	}
+	return m.Run()
 }
 
 type makodEnv struct {

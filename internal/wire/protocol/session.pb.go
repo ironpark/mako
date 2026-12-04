@@ -529,7 +529,7 @@ type SessionInfo struct {
 	WorktreeSetup *WorktreeSetupStatus `protobuf:"bytes,46,opt,name=worktree_setup,json=worktreeSetup,proto3" json:"worktree_setup,omitempty"`
 	// program_status is the most pressing active status reported by the
 	// session's program via the Program Status Protocol (OSC 7501); unset
-	// when none is active or once the session has ended (revision 67).
+	// when none is active or once the session has ended (revision 68).
 	ProgramStatus *ProgramStatus `protobuf:"bytes,47,opt,name=program_status,json=programStatus,proto3" json:"program_status,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -954,7 +954,7 @@ func (x *WorktreeSetupStatus) GetError() string {
 
 // ProgramStatus is the active status a session's program reported via the
 // terminal Program Status Protocol (OSC 7501), giving plain shells and
-// general CLI workflows structured status reporting (revision 67).
+// general CLI workflows structured status reporting (revision 68).
 type ProgramStatus struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// state is one of "idle", "working", "blocked", "done", or "error".

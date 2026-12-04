@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/codex"
+	"github.com/ironpark/mako/internal/agent/shim"
+	"github.com/ironpark/mako/internal/wire/shimwire"
 )
 
 type codexAppServerTransport struct {
@@ -126,6 +128,34 @@ func (t *codexAppServerTransport) waitReady(ctx context.Context, procDone <-chan
 		case <-ticker.C:
 		}
 	}
+}
+
+func (t *codexAppServerTransport) initialCodexMeta() *shimwire.CodexMeta {
+	if t == nil {
+		return nil
+	}
+	return &shimwire.CodexMeta{
+		Transport: "unix",
+		Addr:      t.remoteArg,
+	}
+}
+
+func (t *codexAppServerTransport) shimCleanupPaths() []string {
+	if t == nil || t.sockPath == "" {
+		return nil
+	}
+	return []string{t.sockPath}
+}
+
+func (t *codexAppServerTransport) waitReadyShim(ctx context.Context, shimClient *shim.Client, procDone chan struct{}, tail *stderrTail) (*codex.AppServerClient, string, error) {
+	if shimClient == nil {
+		return nil, "", errors.New("codex app-server: nil shim client")
+	}
+	if err := shimClient.Attach(0, false); err != nil {
+		return nil, "", fmt.Errorf("codex app-server attach shim: %w", err)
+	}
+	go drainShimExecEvents(shimClient, procDone, tail, nil, nil)
+	return t.waitReady(ctx, procDone, nil, tail)
 }
 
 func (t *codexAppServerTransport) cleanupFiles() {

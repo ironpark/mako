@@ -16,6 +16,7 @@ EXE := $(if $(filter Windows_NT,$(OS)),.exe,)
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/mako$(EXE) ./cmd/mako
 	go build -ldflags "$(LDFLAGS)" -o bin/makod$(EXE) ./cmd/makod
+	go build -ldflags "$(LDFLAGS)" -o bin/mako-core$(EXE) ./cmd/mako-core
 	go build -ldflags "$(LDFLAGS)" -o bin/mako-gui$(EXE) ./cmd/mako-gui
 
 # GGUI runs the ggui command at the version the release pins in
@@ -40,10 +41,11 @@ app:
 		status=$$?; rm -f .ggui-app.toml; exit $$status
 
 # dev runs the desktop app with the ggui command, rebuilding and restarting
-# it whenever its code changes. Builds makod first so auto mode finds it.
+# it whenever its code changes. Builds makod and mako-core first so auto mode finds them.
 dev:
 	@mkdir -p bin
 	go build -ldflags "$(LDFLAGS)" -o bin/makod$(EXE) ./cmd/makod
+	go build -ldflags "$(LDFLAGS)" -o bin/mako-core$(EXE) ./cmd/mako-core
 	PATH="$(CURDIR)/bin:$$PATH" $(GGUI) dev ./cmd/mako-gui
 
 test:

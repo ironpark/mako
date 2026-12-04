@@ -34,10 +34,18 @@ func (d *Daemon) runCodexBridge(s *session.Session, b *codexBridge) {
 			case <-b.ctx.Done():
 				return
 			case <-s.Done():
-				b.Close()
+				if s.Detached() {
+					b.Detach()
+				} else {
+					b.Close()
+				}
 				return
 			case <-daemonDone:
-				b.Close()
+				if b.hasShim() {
+					b.Detach()
+				} else {
+					b.Close()
+				}
 				return
 			}
 		}
@@ -61,10 +69,18 @@ func (d *Daemon) runCodexBridge(s *session.Session, b *codexBridge) {
 			case <-b.ctx.Done():
 				return
 			case <-s.Done():
-				b.Close()
+				if s.Detached() {
+					b.Detach()
+				} else {
+					b.Close()
+				}
 				return
 			case <-daemonDone:
-				b.Close()
+				if b.hasShim() {
+					b.Detach()
+				} else {
+					b.Close()
+				}
 				return
 			}
 		}

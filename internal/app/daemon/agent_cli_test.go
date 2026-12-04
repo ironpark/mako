@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -613,12 +612,17 @@ func TestAgySidecarRejectsUnauthorized(t *testing.T) {
 		t.Fatal("unauthorized sidecar attempt displaced active valid sidecar")
 	}
 
-	// Shutting down ctx cleans up sidecar.token.
+	// Shutting down ctx clears the in-memory sidecarToken while preserving sidecar.token on disk
+	// so restarting daemons with live sessions can keep existing sidecars connected.
 	cancel()
-	waitForWithin(t, 2*time.Second, "sidecar.token not cleaned up on shutdown", func() bool {
-		_, err := os.Stat(tokenPath)
-		return os.IsNotExist(err)
+	waitForWithin(t, 2*time.Second, "sidecarToken not cleared on shutdown", func() bool {
+		d.projectAgents.mu.Lock()
+		defer d.projectAgents.mu.Unlock()
+		return d.projectAgents.sidecarToken == ""
 	})
+	if _, err := os.Stat(tokenPath); err != nil {
+		t.Fatalf("expected sidecar.token to be preserved on shutdown: %v", err)
+	}
 }
 
 func TestAgySidecarEOFTeardown(t *testing.T) {
@@ -659,67 +663,6 @@ func TestAgySidecarEOFTeardown(t *testing.T) {
 		defer d.projectAgents.mu.Unlock()
 		return d.projectAgents.agySidecar == nil
 	})
-}
-
-type noopSidecarDeliverer struct{}
-
-func (noopSidecarDeliverer) DeliverMessage(context.Context, string, string, string, map[string]string) error {
-	return nil
-}
-
-func TestRunAgySidecarExitsWhenSocketGone(t *testing.T) {
-	dir := t.TempDir()
-	missingSock := filepath.Join(dir, "agent-cli.sock")
-
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- runAgySidecarLoop(t.Context(), missingSock, noopSidecarDeliverer{}, io.Discard, sidecarRetryPolicy{
-			initial:    15 * time.Millisecond,
-			max:        30 * time.Millisecond,
-			maxMissing: 80 * time.Millisecond,
-		})
-	}()
-
-	select {
-	case err := <-errCh:
-		if err == nil {
-			t.Fatal("expected error when sidecar socket is missing")
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("runAgySidecarLoop did not exit when socket stayed missing")
-	}
-
-	// Also verify unauthorized rejection exits immediately without waiting maxMissing.
-	d := New(config.Default(), slog.New(slog.DiscardHandler))
-	d.dir, d.ctx = dir, t.Context()
-	run, err := config.RunDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(run) })
-	if err := d.listenAgentCLI(t.Context(), run); err != nil {
-		t.Fatal(err)
-	}
-	// Overwrite sidecar.token with an invalid token.
-	if err := os.WriteFile(filepath.Join(run, sidecarTokenFile), []byte("wrong-token"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	authErrCh := make(chan error, 1)
-	go func() {
-		authErrCh <- runAgySidecarLoop(t.Context(), d.projectAgents.cliSocket, noopSidecarDeliverer{}, io.Discard, sidecarRetryPolicy{
-			initial:    500 * time.Millisecond,
-			max:        500 * time.Millisecond,
-			maxMissing: 10 * time.Second,
-		})
-	}()
-	select {
-	case err := <-authErrCh:
-		if !errors.Is(err, errSidecarUnauthorized) {
-			t.Fatalf("expected errSidecarUnauthorized, got %v", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("runAgySidecarLoop did not exit promptly on auth rejection")
-	}
 }
 
 func TestServeAgentCLIDoesNotLeakGoroutines(t *testing.T) {
@@ -949,32 +892,5 @@ func TestAgentProjectCLIAddLocalAndGitURL(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(defaultStore, "cli-repo", "README.md")); err != nil {
 			t.Fatalf("expected clone inside defaultStore: %v", err)
 		}
-	}
-}
-
-func TestRunAgySidecarStopsWhenItCannotReadItsToken(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("root reads every file")
-	}
-	// As in the workspace sandbox, which keeps the token from the sidecar
-	// of a sandboxed agy: it stops, rather than try again for ever.
-	dir := t.TempDir()
-	token := filepath.Join(dir, sidecarTokenFile)
-	if err := os.WriteFile(token, []byte("x"), 0o000); err != nil {
-		t.Fatal(err)
-	}
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- runAgySidecarLoop(t.Context(), filepath.Join(dir, "agent-cli.sock"), noopSidecarDeliverer{}, io.Discard, sidecarRetryPolicy{
-			initial: time.Second, max: time.Second, maxMissing: time.Minute,
-		})
-	}()
-	select {
-	case err := <-errCh:
-		if !errors.Is(err, errSidecarUnauthorized) {
-			t.Fatalf("runAgySidecarLoop = %v, want errSidecarUnauthorized", err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("the sidecar kept trying without its token")
 	}
 }

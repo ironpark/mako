@@ -4,6 +4,7 @@ package session
 
 import (
 	"encoding/base64"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -141,10 +142,14 @@ func TestProgramStatusDoesNotInterfereWithAgentDriver(t *testing.T) {
 }
 
 func TestProgramStatusFeatureDetectionQueryReply(t *testing.T) {
-	got := strings.ReplaceAll(replies(t, `printf '\033]7501;?\033\\'`, func(s *Session) {}), "\n", "")
 	want := strings.ReplaceAll(osc7501.QueryReply, "\x1b", "E")
-	if !strings.Contains(got, want) {
-		t.Fatalf("OSC 7501 query reply = %q, want %q", got, want)
+	for _, b := range procBackends() {
+		t.Run(b.name, func(t *testing.T) {
+			got := strings.ReplaceAll(replies(t, b, `printf '\033]7501;?\033\\'`, func(s *Session) {}), "\n", "")
+			if !strings.Contains(got, want) {
+				t.Fatalf("OSC 7501 query reply = %q, want %q", got, want)
+			}
+		})
 	}
 }
 
@@ -218,4 +223,97 @@ func TestProgramStatusConcurrentFeedInfoSnapshot(t *testing.T) {
 		}
 	}()
 	wg.Wait()
+}
+
+func TestProgramStatusQueryOrderedBeforeDA1InSameChunk(t *testing.T) {
+	want := strings.ReplaceAll(osc7501.QueryReply, "\x1b", "E")
+	for _, b := range procBackends() {
+		t.Run(b.name, func(t *testing.T) {
+			got := strings.ReplaceAll(replies(t, b, `printf '\033]7501;?\033\\\033[c'`, func(s *Session) {}), "\n", "")
+			idx7501 := strings.Index(got, want)
+			idxDA1 := strings.Index(got, "E[?")
+			if idx7501 < 0 || idxDA1 < 0 {
+				t.Fatalf("missing expected replies in %q (idx7501=%d idxDA1=%d)", got, idx7501, idxDA1)
+			}
+			if idx7501 >= idxDA1 {
+				t.Fatalf("OSC 7501 reply arrived after DA1 sentinel: %q", got)
+			}
+		})
+	}
+}
+
+func TestProgramStatusDuplicateConsistencyResetStaleThrottleAndReplay(t *testing.T) {
+	s, err := Start(Spec{
+		ID:      "prog-state",
+		Agent:   "shell",
+		Command: []string{"/bin/sh", "-c", "sleep 10"},
+		Cols:    80,
+		Rows:    24,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+
+	// 1. Duplicate report keeps Info and Snapshot UpdatedAt consistent.
+	s.feed([]byte("\x1b]7501;state=working:app=make\x1b\\"))
+	info1 := s.Info()
+	time.Sleep(5 * time.Millisecond)
+	s.feed([]byte("\x1b]7501;state=working:app=make\x1b\\"))
+	info2 := s.Info()
+	snap2, err := s.Snapshot(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info2.GetProgramStatus().GetUpdatedAt().AsTime().Equal(snap2.GetProgramStatus().GetUpdatedAt().AsTime()) {
+		t.Fatalf("Info UpdatedAt=%v != Snapshot UpdatedAt=%v", info2.GetProgramStatus().GetUpdatedAt().AsTime(), snap2.GetProgramStatus().GetUpdatedAt().AsTime())
+	}
+	if info1.GetStateSeq() != info2.GetStateSeq() {
+		t.Fatalf("duplicate report changed state_seq: %d -> %d", info1.GetStateSeq(), info2.GetStateSeq())
+	}
+
+	// 2. Stale working status expires after staleWork inactivity.
+	s.mu.Lock()
+	future := time.Now().Add(staleWork + time.Second)
+	s.recomputeLocked(future)
+	s.mu.Unlock()
+	if got := s.Info().GetProgramStatus(); got != nil {
+		t.Fatalf("stale working status not expired: %+v", got)
+	}
+
+	// 3. Burst of same-state error records does not flood AttentionSeq.
+	for i := range 20 {
+		msg := b64Enc(fmt.Sprintf("err-%d", i))
+		s.feed([]byte(fmt.Sprintf("\x1b]7501;state=error:id=t/%d:msg=%s\x1b\\", i, msg)))
+	}
+	burstInfo := s.Info()
+	if burstInfo.GetAttentionSeq() > burstInfo.GetStateSeq()-18 {
+		t.Fatalf("attention flooded on error burst: state_seq=%d attention_seq=%d", burstInfo.GetStateSeq(), burstInfo.GetAttentionSeq())
+	}
+
+	// 4. resetProgramStatusLocked followed by recomputeLocked bumps StateSeq.
+	beforeReset := s.Info().GetStateSeq()
+	s.mu.Lock()
+	s.resetProgramStatusLocked()
+	s.recomputeLocked(time.Now())
+	s.mu.Unlock()
+	if afterReset := s.Info().GetStateSeq(); afterReset <= beforeReset {
+		t.Fatalf("resetProgramStatusLocked did not bump state_seq: %d -> %d", beforeReset, afterReset)
+	}
+
+	// 5. feedReplay restores status silently without PTY replies or attention bumps.
+	beforeReplayAttn := s.Info().GetAttentionSeq()
+	s.feedReplay([]byte("\x1b]7501;?\x1b\\\x1b]7501;state=blocked:kind=permission:app=tf\x1b\\"))
+	select {
+	case r := <-s.replies:
+		t.Fatalf("feedReplay unexpectedly queued reply %q", string(r))
+	default:
+	}
+	replayed := s.Info()
+	if replayed.GetProgramStatus().GetState() != osc7501.StateBlocked {
+		t.Fatalf("feedReplay did not restore blocked ProgramStatus: %+v", replayed.GetProgramStatus())
+	}
+	if replayed.GetAttentionSeq() != beforeReplayAttn {
+		t.Fatalf("feedReplay bumped attention_seq: %d -> %d", beforeReplayAttn, replayed.GetAttentionSeq())
+	}
 }

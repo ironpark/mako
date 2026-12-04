@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -23,17 +22,6 @@ import (
 // checkpointTimeout bounds a capture, which the turn waits on: a work tree
 // too big to capture in it goes without.
 const checkpointTimeout = 4 * time.Second
-
-// turnWait is how long a turn's hook waits on its checkpoint, within the
-// agents' own wait on a hook (agent.HookTimeout).
-const turnWait = checkpointTimeout + time.Second
-
-// turnHooks are the hook events a turn starts with, by the names the
-// agents give them: their hook waits for the daemon to hang up.
-var turnHooks = []string{"UserPromptSubmit", "PreInvocation"}
-
-// startsTurn reports whether a hook's event starts a turn.
-func startsTurn(event string) bool { return slices.Contains(turnHooks, event) }
 
 // turnCheckpointRecord remembers the outcome of a session's latest turn
 // checkpoint capture. When captured is true and commit is "", the latest

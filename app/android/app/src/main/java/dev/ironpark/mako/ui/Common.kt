@@ -91,7 +91,11 @@ fun SessionInfo.wantsSecret(): Boolean = hasApproval() && approval.kind == KIND_
 fun SessionInfo.label(): String = name.ifEmpty { autoTitle.ifEmpty { title.ifEmpty { agent } } }.trimStart('✳', '◐', '◑', '◒', '◓', ' ')
 
 /** Whether the session's agent waits for the user, one way or another. */
-fun SessionInfo.needsYou(): Boolean = (hasAuthError() && !ended()) || hasApproval() || status == "waiting" || (status == "error" && !ended())
+fun SessionInfo.needsYou(): Boolean =
+    (hasAuthError() && !ended()) ||
+        hasApproval() ||
+        status == "waiting" ||
+        (status == "error" && !ended() && (attentionSeq == 0L || attentionSeq > seenSeq))
 
 /** Whether the session's program has ended, or not begun again. */
 fun SessionInfo.ended(): Boolean = state == "exited" || state == "stopped"

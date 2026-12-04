@@ -10,6 +10,8 @@ import (
 type confirmation struct {
 	Title, Body, Action string
 	Run                 func()
+	SecondaryAction     string
+	SecondaryRun        func()
 	Safe                bool   // the action loses nothing, and is not marked as one that does
 	Owner               string // "" for the main window, or a Space window's spaceID
 }
@@ -51,12 +53,14 @@ func confirmDialogFor(m *model, owner string) ggui.Widget {
 			return alertDialog(alertAsk{Open: open})
 		}
 		return alertDialog(alertAsk{
-			Open:        open,
-			Title:       c.Title,
-			Body:        c.Body,
-			Action:      c.Action,
-			Destructive: !c.Safe,
-			Confirm:     c.Run,
+			Open:            open,
+			Title:           c.Title,
+			Body:            c.Body,
+			Action:          c.Action,
+			Destructive:     !c.Safe,
+			Confirm:         c.Run,
+			SecondaryAction: c.SecondaryAction,
+			SecondaryRun:    c.SecondaryRun,
 		})
 	})
 }

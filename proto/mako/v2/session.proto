@@ -191,7 +191,7 @@ message SessionInfo {
   WorktreeSetupStatus worktree_setup = 46;
   // program_status is the most pressing active status reported by the
   // session's program via the Program Status Protocol (OSC 7501); unset
-  // when none is active or once the session has ended (revision 67).
+  // when none is active or once the session has ended (revision 68).
   ProgramStatus program_status = 47;
 }
 
@@ -208,7 +208,7 @@ message WorktreeSetupStatus {
 
 // ProgramStatus is the active status a session's program reported via the
 // terminal Program Status Protocol (OSC 7501), giving plain shells and
-// general CLI workflows structured status reporting (revision 67).
+// general CLI workflows structured status reporting (revision 68).
 message ProgramStatus {
   // state is one of "idle", "working", "blocked", "done", or "error".
   string state = 1;

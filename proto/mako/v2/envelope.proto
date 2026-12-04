@@ -273,6 +273,10 @@ message Envelope {
     // Mid-session worktree promotion (revision 64).
     PromoteToWorktree promote_to_worktree = 206;
     PromoteToWorktreeResult promote_to_worktree_result = 207;
+
+    // Graceful local daemon shutdown (revision 67).
+    ShutdownDaemon shutdown_daemon = 208;
+    ShutdownDaemonResult shutdown_daemon_result = 209;
   }
 }
 

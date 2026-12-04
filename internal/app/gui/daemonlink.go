@@ -168,7 +168,7 @@ func canControlExternal(s daemonState) bool {
 
 // stopExternal stops the local standalone daemon and marks it stopped so auto
 // mode does not immediately respawn it until the user clicks Start.
-func (m *model) stopExternal() {
+func (m *model) stopExternal(killSessions bool) {
 	addr := m.externalAddr()
 	if !isDefaultDaemonSocket(addr) {
 		return
@@ -185,7 +185,7 @@ func (m *model) stopExternal() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
-		err := stopDetachedDaemonWith(ctx, addr, stopper)
+		err := stopDetachedDaemonWith(ctx, addr, killSessions, stopper)
 		post(func() {
 			if m.daemonGen != gen {
 				return
@@ -261,7 +261,7 @@ func (m *model) restartExternal() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		if err := stopDetachedDaemonWith(ctx, addr, stopper); err != nil {
+		if err := stopDetachedDaemonWith(ctx, addr, false, stopper); err != nil {
 			post(func() {
 				if m.daemonGen != gen {
 					return
@@ -294,8 +294,7 @@ func (m *model) restartLocalDaemon() {
 	m.restartExternal()
 }
 
-// localRunningSessions counts the running sessions on the local daemon, which
-// stopping or restarting it would end.
+// localRunningSessions counts running and starting sessions on the local daemon.
 func (m *model) localRunningSessions() int {
 	s := ggui.Peek(m.DaemonState)
 	if !canControlExternal(s) || !ggui.Peek(m.Conn).OK {
@@ -311,18 +310,19 @@ func (m *model) localRunningSessions() int {
 	return n
 }
 
-// guardStop runs fn, which stops the local daemon, after confirming when
-// that would end running sessions.
-func (m *model) guardStop(fn func()) {
+// guardStop asks what to do with live sessions before stopping the local daemon.
+func (m *model) guardStop() {
 	if m.localRunningSessions() == 0 {
-		fn()
+		m.stopExternal(false)
 		return
 	}
 	m.askConfirm(confirmation{
-		Title:  T("Stop the daemon?"),
-		Body:   T("The sessions running in it end with it."),
-		Action: T("Stop daemon"),
-		Run:    fn,
+		Title:           T("Stop the daemon?"),
+		Body:            T("By default, sessions keep running and reconnect when the daemon starts again. You can also close all running sessions on this node."),
+		SecondaryAction: T("Stop daemon only (keep sessions)"),
+		SecondaryRun:    func() { m.stopExternal(false) },
+		Action:          T("Stop daemon and close sessions"),
+		Run:             func() { m.stopExternal(true) },
 	})
 }
 

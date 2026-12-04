@@ -273,3 +273,45 @@ func TestTrackerHierarchyUrgencyInheritanceClearAndLRU(t *testing.T) {
 		t.Fatalf("Len = %d, want %d", tr.Len(), MaxRecords)
 	}
 }
+
+func TestScannerMaxSequenceLengthIncludesTerminator(t *testing.T) {
+	// Header "\x1b]7501;" is 7 bytes. BEL is 1 byte (max body 4088); ST is 2 bytes (max body 4087).
+	makeBody := func(n int) string {
+		prefix := "state=working:x="
+		return prefix + strings.Repeat("a", n-len(prefix))
+	}
+
+	var got []Report
+	var sc Scanner
+	sc.OnReport = func(r Report) { got = append(got, r) }
+
+	// 4088-byte body + BEL = 4096 bytes -> accepted.
+	sc.Feed([]byte("\x1b]7501;" + makeBody(4088) + "\x07"))
+	if len(got) != 1 {
+		t.Fatalf("BEL at 4096 bytes: got %d reports, want 1", len(got))
+	}
+
+	// 4088-byte body + ST = 4097 bytes -> rejected.
+	got = nil
+	sc.Feed([]byte("\x1b]7501;" + makeBody(4088) + "\x1b\\"))
+	if len(got) != 0 {
+		t.Fatalf("ST at 4097 bytes: got %d reports, want 0", len(got))
+	}
+
+	// 4087-byte body + ST = 4096 bytes -> accepted.
+	got = nil
+	sc.Feed([]byte("\x1b]7501;" + makeBody(4087) + "\x1b\\"))
+	if len(got) != 1 {
+		t.Fatalf("ST at 4096 bytes: got %d reports, want 1", len(got))
+	}
+}
+
+func TestParseRejectsBidiOverrideCharacters(t *testing.T) {
+	encoded := base64.RawStdEncoding.EncodeToString([]byte("safe\u202eevil"))
+	if _, err := Parse([]byte("state=blocked:msg=" + encoded)); err == nil {
+		t.Fatal("expected Parse to reject U+202E bidi override in msg")
+	}
+	if _, err := Parse([]byte("state=blocked:title=" + encoded)); err == nil {
+		t.Fatal("expected Parse to reject U+202E bidi override in title")
+	}
+}

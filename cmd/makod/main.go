@@ -14,8 +14,10 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/app/ahp"
 	"github.com/ironpark/mako/internal/app/daemon"
+	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/sys/shellenv"
 	"github.com/ironpark/mako/internal/wire/config"
+	"path/filepath"
 )
 
 func main() {
@@ -23,15 +25,33 @@ func main() {
 		return
 	}
 	var (
-		listen  = flag.String("listen", "", "IVNP listen address, host:port (default from config)")
-		name    = flag.String("name", "", "node name (default from config)")
-		verbose = flag.Bool("v", false, "verbose logging")
-		version = flag.Bool("version", false, "print version and exit")
+		listen     = flag.String("listen", "", "IVNP listen address, host:port (default from config)")
+		name       = flag.String("name", "", "node name (default from config)")
+		verbose    = flag.Bool("v", false, "verbose logging")
+		version    = flag.Bool("version", false, "print version and exit")
+		printPaths = flag.Bool("print-paths", false, "print resolved HOME, SOCK, and LEGACY_SOCK paths and exit")
 	)
 	flag.Parse()
 
 	if *version {
 		fmt.Println("makod", config.Version)
+		return
+	}
+	if *printPaths {
+		dir, err := makoenv.Dir()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "resolve home dir: %v\n", err)
+			os.Exit(1)
+		}
+		sock, err := makoenv.SocketPath(dir)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "resolve socket path: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("HOME=%s\nSOCK=%s\n", dir, sock)
+		if legacyRun := makoenv.LegacyRunDir(dir); legacyRun != "" {
+			fmt.Printf("LEGACY_SOCK=%s\n", filepath.Join(legacyRun, "daemon.sock"))
+		}
 		return
 	}
 

@@ -29,7 +29,6 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/activity"
 	"github.com/ironpark/mako/internal/agent/detect"
-	"github.com/ironpark/mako/internal/agent/kitty"
 	"github.com/ironpark/mako/internal/agent/osc7501"
 	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -68,6 +67,14 @@ type Spec struct {
 	// OnClose, if set on a Headless session, is called once when Close begins
 	// to tear down the protocol bridge before the session exits.
 	OnClose func() error
+	// OnDetach, if set on a Headless session, is called once when Detach begins
+	// instead of OnClose so the protocol bridge can detach non-destructively.
+	OnDetach func() error
+	// Spawner, if set, launches the PTY process (for example via mako-core)
+	// instead of spawning a direct child process.
+	Spawner Spawner
+	// RunID identifies this launch instance (16-hex) when Spawner is used.
+	RunID string
 }
 
 type restartRequest struct {
@@ -79,16 +86,25 @@ type restartRequest struct {
 type Session struct {
 	spec Spec
 
-	proc           *proc           // the agent's process, on its terminal; guarded by mu
-	headless       bool            // true when started via StartHeadless (no PTY process)
-	exitOnce       sync.Once       // ensures ExitHeadless finishes once
-	closeHookOnce  sync.Once       // ensures Spec.OnClose runs at most once
-	env            []string        // the process's environment; guarded by mu
-	scope          string          // scopeEnv's value, which every process it starts inherits; guarded by mu
-	closing        bool            // Close was called; guarded by mu
-	closeCh        chan struct{}   // closed once when Close begins
-	pendingRestart *restartRequest // in-place PTY replacement handed to pump; guarded by mu
-	restarting     bool            // true while pump is executing runRestart; guarded by mu
+	proc           proc      // the agent's process, on its terminal; guarded by mu
+	headless       bool      // true when started via StartHeadless (no PTY process)
+	exitOnce       sync.Once // ensures ExitHeadless finishes once
+	closeHookOnce  sync.Once // ensures Spec.OnClose runs at most once
+	detachHookOnce sync.Once // ensures Spec.OnDetach runs at most once
+	// detached is true once Detach begins teardown
+	detached              atomic.Bool
+	transportLost         atomic.Bool     // true when shim socket dropped without confirming child exit
+	appliedSeq            uint64          // highest shim output seq applied to s.term; guarded by mu
+	env                   []string        // the process's environment; guarded by mu
+	scope                 string          // scopeEnv's value, which every process it starts inherits; guarded by mu
+	closing               bool            // Close or Detach was called; guarded by mu
+	closeCh               chan struct{}   // closed once when Close or Detach begins
+	checkpointMu          sync.Mutex      // serializes checkpoint capture+send outside mu
+	checkpointCh          chan struct{}   // wakes watchCheckpoint when 512 KiB of output accumulates
+	checkpointBytes       atomic.Uint64   // output bytes accumulated since last checkpoint
+	pendingRestart        *restartRequest // in-place PTY replacement handed to pump; guarded by mu
+	restarting            bool            // true while pump is executing runRestart; guarded by mu
+	reattachedNoColorSync bool            // suppresses Mode 2031 reply on first SetColors after AttachShim; guarded by mu
 
 	mu       sync.Mutex
 	term     *gostty.Session
@@ -101,25 +117,30 @@ type Session struct {
 	// attached to and read.
 	finalPlain, finalStyled *protocol.Snapshot
 
-	conversationID string              // guarded by mu
-	transcriptPath string              // guarded by mu
-	name           string              // guarded by mu
-	autoTitle      string              // guarded by mu
-	title          string              // latest terminal title, guarded by mu
-	notice         *protocol.Notice    // the program's last notification, guarded by mu
-	noticeSeq      uint64              // monotonic notice sequence, survives notice clearing; guarded by mu
-	scheme         *gostty.ColorScheme // the front-end's, once one said; guarded by mu
-	bells          uint64              // bells the program rang, guarded by mu
-	started        time.Time
-	done           chan struct{}
-	progress       activity.Progress       // guarded by mu
-	progScanner    osc7501.Scanner         // guarded by mu
-	progTracker    osc7501.Tracker         // guarded by mu
-	progStatus     *protocol.ProgramStatus // effective OSC 7501 status, guarded by mu
-	progStatusSeq  uint64                  // monotonic sequence for progStatus changes, guarded by mu
-	outputs        atomic.Uint64
-	lastOutput     atomic.Int64 // unix nanoseconds
-	lastInput      atomic.Int64 // unix nanoseconds
+	conversationID        string              // guarded by mu
+	transcriptPath        string              // guarded by mu
+	name                  string              // guarded by mu
+	autoTitle             string              // guarded by mu
+	title                 string              // latest terminal title, guarded by mu
+	notice                *protocol.Notice    // the program's last notification, guarded by mu
+	noticeSeq             uint64              // monotonic notice sequence, survives notice clearing; guarded by mu
+	scheme                *gostty.ColorScheme // the front-end's, once one said; guarded by mu
+	bells                 uint64              // bells the program rang, guarded by mu
+	started               time.Time
+	done                  chan struct{}
+	progress              activity.Progress       // guarded by mu
+	progScanner           osc7501.Scanner         // guarded by mu
+	progTracker           osc7501.Tracker         // guarded by mu
+	progStatus            *protocol.ProgramStatus // effective OSC 7501 status, guarded by mu
+	progStatusSeq         uint64                  // monotonic sequence for progStatus changes, guarded by mu
+	progScanNow           time.Time               // timestamp for active scanProgramStatusLocked, guarded by mu
+	progQueryEnds         []int                   // query end offsets collected during current chunk, guarded by mu
+	progSuppressAttention bool                    // suppresses attention bumps during silent shim replay, guarded by mu
+	progLastAttentionAt   time.Time               // rate-limits repeated same-state program attention notices, guarded by mu
+	outputs               atomic.Uint64
+	outputBytes           atomic.Uint64
+	lastOutput            atomic.Int64 // unix nanoseconds
+	lastInput             atomic.Int64 // unix nanoseconds
 	// replies are the terminal's answers to the program's queries, on
 	// their way to writeReplies, which types them without mu held: a
 	// program that stops reading its input fills the PTY, and a write
@@ -217,24 +238,41 @@ func Start(spec Spec) (*Session, error) {
 	if spec.Remote {
 		workDir = ""
 	}
-	p, err := startProc(spec.Command, workDir, env, spec.Cols, spec.Rows)
+	var p proc
+	if spec.Spawner != nil {
+		p, err = spec.Spawner.Spawn(context.Background(), SpawnRequest{
+			SessionID:  spec.ID,
+			RunID:      spec.RunID,
+			Command:    slices.Clone(spec.Command),
+			Dir:        workDir,
+			Env:        slices.Clone(env),
+			Scope:      scope,
+			Cols:       spec.Cols,
+			Rows:       spec.Rows,
+			CellWidth:  spec.CellWidth,
+			CellHeight: spec.CellHeight,
+		})
+	} else {
+		p, err = startProc(spec.Command, workDir, env, spec.Cols, spec.Rows)
+	}
 	if err != nil {
 		term.Close()
 		return nil, fmt.Errorf("session: start %s: %w", spec.Command[0], err)
 	}
 
 	s := &Session{
-		spec:    spec,
-		proc:    p,
-		env:     env,
-		scope:   scope,
-		closeCh: make(chan struct{}),
-		term:    term,
-		state:   protocol.StateRunning,
-		subs:    map[int]*Subscription{},
-		started: time.Now(),
-		done:    make(chan struct{}),
-		replies: make(chan []byte, replyQueue),
+		spec:         spec,
+		proc:         p,
+		env:          env,
+		scope:        scope,
+		closeCh:      make(chan struct{}),
+		checkpointCh: make(chan struct{}, 1),
+		term:         term,
+		state:        protocol.StateRunning,
+		subs:         map[int]*Subscription{},
+		started:      time.Now(),
+		done:         make(chan struct{}),
+		replies:      make(chan []byte, replyQueue),
 	}
 	s.initProgramScanner()
 	if d, ok := registry.As[agent.Screen](spec.Agent); ok {
@@ -243,6 +281,9 @@ func Start(spec Spec) (*Session, error) {
 	}
 	go s.pump()
 	go s.writeReplies()
+	if wantsCheckpoint(p) {
+		go s.watchCheckpoint()
+	}
 	if s.screen == nil {
 		go s.watchTime()
 	}
@@ -360,7 +401,7 @@ func (s *Session) Command() []string {
 	return append([]string(nil), s.spec.Command...)
 }
 
-func (s *Session) currentProc() *proc {
+func (s *Session) currentProc() proc {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.proc
@@ -1164,19 +1205,21 @@ func (s *Session) ResizeCells(cols, rows, cellW, cellH uint16) error {
 		return errors.New("session: zero window size")
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if cellW == 0 || cellH == 0 {
 		cellW, cellH = s.spec.CellWidth, s.spec.CellHeight
 	}
 	if s.proc != nil {
 		if err := s.proc.resize(cols, rows, cellW, cellH); err != nil {
+			s.mu.Unlock()
 			return err
 		}
 	}
 	if s.state == protocol.StateExited {
+		s.mu.Unlock()
 		return nil // its screen is kept as it was left
 	}
 	if cols == s.spec.Cols && rows == s.spec.Rows && cellW == s.spec.CellWidth && cellH == s.spec.CellHeight {
+		s.mu.Unlock()
 		return nil // a size report for no change would be a lie
 	}
 	s.spec.Cols, s.spec.Rows = cols, rows
@@ -1186,9 +1229,15 @@ func (s *Session) ResizeCells(cols, rows, cellW, cellH uint16) error {
 	// queues.
 	stream := s.term.Stream()
 	if err := stream.ResizeCells(cols, rows, uint32(cellW), uint32(cellH)); err != nil {
+		s.mu.Unlock()
 		return err
 	}
 	s.queueRepliesLocked(stream)
+	needCheckpoint := wantsCheckpoint(s.proc)
+	s.mu.Unlock()
+	if needCheckpoint {
+		s.sendCheckpoint()
+	}
 	return nil
 }
 
@@ -1216,6 +1265,11 @@ func (s *Session) SetColors(c *protocol.TerminalColors) {
 	scheme := gostty.ColorSchemeLight
 	if c.GetDark() {
 		scheme = gostty.ColorSchemeDark
+	}
+	if s.reattachedNoColorSync {
+		s.reattachedNoColorSync = false
+		s.scheme = &scheme
+		return
 	}
 	if s.scheme == nil || *s.scheme != scheme {
 		s.scheme = &scheme
@@ -1353,23 +1407,8 @@ var replayedModes = []struct {
 // and after it the images the program placed on it, the Kitty keyboard
 // flags it pushed and each mode it changed, set as it left them.
 func modesAround(term *gostty.Terminal, text string) string {
-	var b strings.Builder
-	if term.ActiveScreenKey() == gostty.ScreenKeyAlternate {
-		b.WriteString("\x1b[?1049h")
-	}
-	b.WriteString(text)
-	b.WriteString(kitty.Replay(term))
-	b.WriteString(kitty.Flags(term).Restore())
-	for _, m := range replayedModes {
-		if on := term.ModeEnabled(m.mode); on != m.on {
-			set := byte('l')
-			if on {
-				set = 'h'
-			}
-			fmt.Fprintf(&b, "\x1b[?%d%c", int(m.mode), set)
-		}
-	}
-	return b.String()
+	out, _ := modesAroundBudget(term, text, -1)
+	return out
 }
 
 // Subscribe returns a view of the session's live PTY output. Subscribing to
@@ -1453,13 +1492,89 @@ func (s *Session) Restart(prepare func(ctx context.Context) (argv []string, envO
 	return <-req.done
 }
 
+// Detached reports whether the session was torn down via Detach rather than Close.
+func (s *Session) Detached() bool { return s.detached.Load() }
+
+// TransportLost reports whether a shim controller connection dropped without
+// confirming child exit while the underlying shim still appears alive.
+func (s *Session) TransportLost() bool { return s.transportLost.Load() }
+
+// CanDetach reports whether the session is backed by a detached shim or
+// headless bridge that can survive daemon shutdown. Direct OS PTY sessions
+// return false so daemon shutdown closes and sweeps them cleanly.
+func (s *Session) CanDetach() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.headless {
+		return true
+	}
+	return s.proc != nil && s.proc.sweepsInternally()
+}
+
+// Detach disconnects from the session non-destructively without killing the
+// agent process or sweeping its descendants. On a Headless session, OnDetach is
+// invoked once instead of OnClose. No-op if Close or Detach has already begun
+// or the session has exited.
+func (s *Session) Detach() error {
+	s.checkpointMu.Lock()
+	s.mu.Lock()
+	if s.closing || s.state == protocol.StateExited {
+		s.mu.Unlock()
+		s.checkpointMu.Unlock()
+		return nil
+	}
+	snap, hasCP := s.captureCheckpointLocked()
+	s.detached.Store(true)
+	s.closing = true
+	if s.closeCh != nil {
+		close(s.closeCh)
+	}
+	p := s.proc
+	s.mu.Unlock()
+
+	if s.headless {
+		s.checkpointMu.Unlock()
+		var err error
+		s.detachHookOnce.Do(func() {
+			if s.spec.OnDetach != nil {
+				err = s.spec.OnDetach()
+			}
+		})
+		s.ExitHeadless(0)
+		<-s.done
+		return err
+	}
+
+	if hasCP {
+		s.checkpointBytes.Store(0)
+		_ = snap.proc.sendCheckpoint(snap.seq, snap.cols, snap.rows, snap.cellW, snap.cellH, snap.title, snap.vt)
+	}
+	s.checkpointMu.Unlock()
+
+	var err error
+	if p != nil {
+		if err = p.detach(); errors.Is(err, os.ErrClosed) {
+			err = nil
+		}
+	}
+	<-s.done
+	return err
+}
+
 // Close terminates the agent, and every process it started that runs
 // still, and releases the terminal.
 func (s *Session) Close() error {
 	s.mu.Lock()
+	if s.detached.Load() {
+		s.mu.Unlock()
+		<-s.done
+		return nil
+	}
 	if !s.closing {
 		s.closing = true
-		close(s.closeCh)
+		if s.closeCh != nil {
+			close(s.closeCh)
+		}
 	}
 	p := s.proc
 	s.mu.Unlock()
@@ -1509,9 +1624,11 @@ func (s *Session) pump() {
 		// names its terminal's session: by the time the session is closed, that
 		// id may be another process's, and its session another's too.
 		exited := make(chan int64, 1)
-		go func(p *proc, scope string) {
+		go func(p proc, scope string) {
 			code := p.wait()
-			sweep(scope, p.pid())
+			if !p.sweepsInternally() && !s.Detached() {
+				sweep(scope, p.pid())
+			}
 			p.endOutput(outputGrace)
 			exited <- code
 		}(p, scope)
@@ -1520,9 +1637,16 @@ func (s *Session) pump() {
 		for {
 			n, err := p.Read(buf)
 			if n > 0 {
+				var seq uint64
+				if sp, ok := p.(seqProc); ok {
+					seq = sp.readSeq()
+				}
 				chunk := make([]byte, n)
 				copy(chunk, buf[:n])
-				s.feed(chunk)
+				s.feedAndCommitSeq(chunk, seq)
+				if wantsCheckpoint(p) && s.checkpointBytes.Add(uint64(n)) >= checkpointByteThreshold {
+					s.triggerCheckpoint()
+				}
 			}
 			if err != nil {
 				break
@@ -1530,7 +1654,14 @@ func (s *Session) pump() {
 		}
 
 		exitCode = <-exited
-		_ = p.Close()
+		if sp, ok := p.(seqProc); ok && sp.transportLost() {
+			s.transportLost.Store(true)
+			_ = p.detach()
+		} else if s.Detached() {
+			_ = p.detach()
+		} else {
+			_ = p.Close()
+		}
 
 		// Atomically check under s.mu whether an in-place Restart was requested
 		// or the session is exiting for good.
@@ -1632,14 +1763,47 @@ func (s *Session) runRestart(req *restartRequest) error {
 	maps.Copy(overrides, envOverrides)
 	overrides[scopeEnv] = newScope
 	newEnv := mergeEnv(s.env, overrides)
-	cols, rows := s.spec.Cols, s.spec.Rows
+	cols, rows, cellW, cellH := s.spec.Cols, s.spec.Rows, s.spec.CellWidth, s.spec.CellHeight
+	sessionID := s.spec.ID
+	spawner := s.spec.Spawner
 	workDir := s.spec.Project
 	if s.spec.Remote {
 		workDir = ""
 	}
 	s.mu.Unlock()
 
-	newProc, err := startProc(argv, workDir, newEnv, cols, rows)
+	var newRunID string
+	var newProc proc
+	if spawner != nil {
+		var rtok [8]byte
+		_, _ = rand.Read(rtok[:])
+		newRunID = hex.EncodeToString(rtok[:])
+		sctx, scancel := context.WithCancel(context.Background())
+		stopSpawnWatch := make(chan struct{})
+		go func() {
+			select {
+			case <-s.closeCh:
+				scancel()
+			case <-stopSpawnWatch:
+			}
+		}()
+		newProc, err = spawner.Spawn(sctx, SpawnRequest{
+			SessionID:  sessionID,
+			RunID:      newRunID,
+			Command:    slices.Clone(argv),
+			Dir:        workDir,
+			Env:        slices.Clone(newEnv),
+			Scope:      newScope,
+			Cols:       cols,
+			Rows:       rows,
+			CellWidth:  cellW,
+			CellHeight: cellH,
+		})
+		close(stopSpawnWatch)
+		scancel()
+	} else {
+		newProc, err = startProc(argv, workDir, newEnv, cols, rows)
+	}
 	if err != nil {
 		return fmt.Errorf("session: restart %s: %w", argv[0], err)
 	}
@@ -1647,11 +1811,19 @@ func (s *Session) runRestart(req *restartRequest) error {
 	s.mu.Lock()
 	if s.closing {
 		s.mu.Unlock()
-		newProc.kill()
-		_ = newProc.Close()
+		if s.Detached() {
+			_ = newProc.detach()
+		} else {
+			newProc.kill()
+			_ = newProc.Close()
+		}
 		return errors.New("session: closed")
 	}
 	s.proc = newProc
+	s.appliedSeq = 0
+	if newRunID != "" {
+		s.spec.RunID = newRunID
+	}
 	s.restarting = false
 	s.scope = newScope
 	s.env = newEnv
@@ -1703,23 +1875,56 @@ func mergeEnv(base []string, overrides map[string]string) []string {
 }
 
 func (s *Session) feed(chunk []byte) {
+	s.feedAndCommitSeq(chunk, 0)
+}
+
+func (s *Session) feedAndCommitSeq(chunk []byte, seq uint64) {
 	s.outputs.Add(1)
-	s.lastOutput.Store(time.Now().UnixNano())
+	s.outputBytes.Add(uint64(len(chunk)))
+	now := time.Now()
+	s.lastOutput.Store(now.UnixNano())
 	s.mu.Lock()
-	if _, err := s.term.Write(chunk); err != nil && !errors.Is(err, io.ErrClosedPipe) {
-		// A parse failure must not kill the session; the raw bytes still reach
-		// attached front-ends, only the server-side screen falls behind.
-		_ = err
+	// Scan OSC 7501 first to collect any query end-offsets in chunk. In the
+	// common case (no query) we write chunk once with zero slicing; when one or
+	// more 7501 queries appear in the same chunk as other terminal queries (e.g.
+	// DA1 sentinels), slicing at each query boundary preserves exact stream order
+	// for replies.
+	s.scanProgramStatusLocked(chunk, now, false)
+	stream := s.term.Stream()
+	if len(s.progQueryEnds) == 0 {
+		if _, err := s.term.Write(chunk); err != nil && !errors.Is(err, io.ErrClosedPipe) {
+			// A parse failure must not kill the session; the raw bytes still reach
+			// attached front-ends, only the server-side screen falls behind.
+			_ = err
+		}
+		s.queueRepliesLocked(stream)
+	} else {
+		pos := 0
+		for _, qEnd := range s.progQueryEnds {
+			if qEnd > pos {
+				if _, err := s.term.Write(chunk[pos:qEnd]); err != nil && !errors.Is(err, io.ErrClosedPipe) {
+					_ = err
+				}
+				s.queueRepliesLocked(stream)
+			}
+			s.queueProgramQueryReplyLocked()
+			pos = qEnd
+		}
+		if pos < len(chunk) {
+			if _, err := s.term.Write(chunk[pos:]); err != nil && !errors.Is(err, io.ErrClosedPipe) {
+				_ = err
+			}
+			s.queueRepliesLocked(stream)
+		}
+	}
+	if seq > s.appliedSeq {
+		s.appliedSeq = seq
 	}
 	// The daemon's terminal is the one that answers the program's queries
 	// (device attributes, cursor position, size reports): it sees every byte
 	// and exists whether or not anyone is attached, so each query is answered
 	// exactly once. Keep titles and progress for metadata and replay;
 	// draining the rest keeps the queue from growing.
-	stream := s.term.Stream()
-	s.queueRepliesLocked(stream)
-	now := time.Now()
-	s.scanProgramStatusLocked(chunk, now)
 	for ev, err := range stream.EventValues() {
 		if err != nil {
 			break
@@ -1748,32 +1953,43 @@ func (s *Session) feed(chunk []byte) {
 }
 
 func (s *Session) initProgramScanner() {
-	s.progScanner.OnQuery = func() {
-		if s.headless || s.replies == nil {
+	s.progScanner.OnQueryAt = func(endOffset int) {
+		if s.headless || s.replies == nil || s.progSuppressAttention {
 			return
 		}
-		select {
-		case s.replies <- []byte(osc7501.QueryReply):
-		default:
-		}
+		s.progQueryEnds = append(s.progQueryEnds, endOffset)
+	}
+	s.progScanner.OnReport = func(rep osc7501.Report) {
+		s.applyProgramStatusLocked(rep, s.progScanNow)
 	}
 }
 
-func (s *Session) scanProgramStatusLocked(chunk []byte, now time.Time) {
-	if s.progScanner.OnQuery == nil {
+func (s *Session) queueProgramQueryReplyLocked() {
+	if s.headless || s.replies == nil {
+		return
+	}
+	select {
+	case s.replies <- []byte(osc7501.QueryReply):
+	default:
+	}
+}
+
+func (s *Session) scanProgramStatusLocked(chunk []byte, now time.Time, replay bool) {
+	if s.progScanner.OnQueryAt == nil {
 		s.initProgramScanner()
 	}
-	s.progScanner.OnReport = func(rep osc7501.Report) {
-		s.applyProgramStatusLocked(rep, now)
-	}
+	s.progQueryEnds = s.progQueryEnds[:0]
+	s.progScanNow = now
+	prevSuppress := s.progSuppressAttention
+	s.progSuppressAttention = replay
 	s.progScanner.Feed(chunk)
+	s.progSuppressAttention = prevSuppress
 }
 
 func (s *Session) resetProgramStatusLocked() {
 	s.progScanner.Reset()
 	s.progTracker.Reset()
 	s.progStatus = nil
-	s.pub.programStatus = nil
 }
 
 func (s *Session) applyProgramStatusLocked(rep osc7501.Report, now time.Time) {
@@ -1796,9 +2012,6 @@ func (s *Session) applyProgramStatusLocked(rep osc7501.Report, now time.Time) {
 		}
 	}
 	if programStatusEqual(next, s.progStatus) {
-		if next != nil && s.progStatus != nil {
-			s.progStatus.UpdatedAt = next.UpdatedAt
-		}
 		return
 	}
 	if next != nil {

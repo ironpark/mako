@@ -558,28 +558,6 @@ func (m *model) submitSSHHost() {
 	}
 }
 
-func (m *model) saveSSHHosts(hosts []config.SSHHost) bool {
-	baseHosts := config.CloneSSHHosts(m.cfg.SSHHosts)
-	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
-		var rep config.MergeReport
-		doc.Config.SSHHosts = config.MergeSSHHosts(baseHosts, hosts, doc.Config.SSHHosts, &rep)
-		doc.MarkSection("ssh_hosts")
-		return rep, nil
-	})
-	if err != nil {
-		if m.toaster != nil {
-			m.toaster.Push(ui.Toast(Tf("Could not save: %v", err), "").Destructive())
-		}
-		return false
-	}
-	m.applyImmediateSave(res)
-	if res.Changed && m.link != nil {
-		m.link.pollNow()
-	}
-	m.notifyMergeReportToast(res.Report)
-	return true
-}
-
 func (m *model) setSSHHostDisabled(id string, disabled bool) {
 	var baseHost config.SSHHost
 	hadBase := false

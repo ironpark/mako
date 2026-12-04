@@ -14,6 +14,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/client"
@@ -304,8 +305,8 @@ func usesProgramStatus(s *protocol.SessionInfo) bool {
 	if s.GetCaps()&(protocol.CapHooks|protocol.CapChat) != 0 {
 		return false
 	}
-	if agent := s.GetAgent(); agent != "" && !isShellTarget(agent) {
-		if _, ok := registry.Lookup(agent); ok {
+	if agentName := s.GetAgent(); agentName != "" && !isShellTarget(agentName) {
+		if _, ok := registry.As[agent.Screen](agentName); ok {
 			return false
 		}
 	}

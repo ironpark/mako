@@ -798,12 +798,19 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 			if len(options) > 0 {
 				rows = append(rows, widget.Wrap(options...).Gap(8).RunGap(8))
 			}
+		} else if usesProgramStatus(s) {
+			// OSC 7501 reports come from arbitrary terminal programs whose
+			// lifetime and secret-input handling are not guaranteed at submit
+			// time; open the terminal instead of sending blind PTY text.
+			rows = append(rows,
+				muted(widget.Text(programStatusSummary(s.GetProgramStatus())).Size(13)),
+				widget.Row(
+					ui.Button(T("Show terminal"), openSession).Outline(),
+					ui.Button(T("Dismiss"), func() { m.markSessionSeen(id) }).Ghost(),
+				).Gap(8).Align(widget.AlignCenter),
+			)
 		} else {
-			waitingText := T("Waiting for your answer")
-			if usesProgramStatus(s) {
-				waitingText = programStatusSummary(s.GetProgramStatus())
-			}
-			rows = append(rows, muted(widget.Text(waitingText).Size(13)))
+			rows = append(rows, muted(widget.Text(T("Waiting for your answer")).Size(13)))
 			reply := m.inboxReplyState(id)
 			send := func() {
 				txt := strings.TrimSpace(ggui.Peek(reply))

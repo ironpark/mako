@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -146,10 +147,7 @@ func Parse(body []byte) (Report, error) {
 			}
 			rep.Message = txt
 		default:
-			// Unknown keys are skipped.
-			if !isValidValue(val) {
-				continue
-			}
+			// Unknown keys are ignored for forward compatibility.
 		}
 	}
 	if rep.State == "" {
@@ -176,18 +174,6 @@ func isLowerAlpha(b []byte) bool {
 	}
 	for _, c := range b {
 		if c < 'a' || c > 'z' {
-			return false
-		}
-	}
-	return true
-}
-
-func isValidValue(b []byte) bool {
-	for _, c := range b {
-		switch {
-		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
-		case c == '_' || c == '.' || c == ',' || c == '+' || c == '/' || c == '=' || c == '-':
-		default:
 			return false
 		}
 	}
@@ -298,8 +284,8 @@ func decodeText(encoded []byte, field string, maxEncoded, maxDecoded int) (strin
 		return "", fmt.Errorf("%w: %s is not valid UTF-8", ErrInvalidText, field)
 	}
 	for _, r := range string(dst) {
-		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
-			return "", fmt.Errorf("%w: %s contains control character U+%04X", ErrInvalidText, field, r)
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) || unicode.Is(unicode.Cf, r) {
+			return "", fmt.Errorf("%w: %s contains disallowed character U+%04X", ErrInvalidText, field, r)
 		}
 	}
 	return string(dst), nil
@@ -326,6 +312,9 @@ const oscPrefix = "7501;"
 type Scanner struct {
 	OnReport func(Report)
 	OnQuery  func()
+	// OnQueryAt, if set, is called instead of OnQuery with the byte offset in
+	// the current Feed chunk immediately after the query's terminator.
+	OnQueryAt func(endOffset int)
 
 	state  scannerState
 	prefix int
@@ -341,7 +330,7 @@ func (s *Scanner) Reset() {
 
 // Feed processes the next chunk of terminal output bytes.
 func (s *Scanner) Feed(chunk []byte) {
-	for _, b := range chunk {
+	for i, b := range chunk {
 		switch s.state {
 		case scanGround:
 			if b == 0x1b {
@@ -373,7 +362,7 @@ func (s *Scanner) Feed(chunk []byte) {
 		case scanOSCBody:
 			switch b {
 			case 0x07: // BEL
-				s.emitBody()
+				s.emitBody(1, i+1)
 				s.state = scanGround
 			case 0x1b: // ESC (potential ST)
 				s.state = scanOSCBodyESC
@@ -392,7 +381,7 @@ func (s *Scanner) Feed(chunk []byte) {
 		case scanOSCBodyESC:
 			switch b {
 			case '\\': // ST
-				s.emitBody()
+				s.emitBody(2, i+1)
 				s.state = scanGround
 			case ']': // aborted previous OSC, starting a new OSC
 				s.body = s.body[:0]
@@ -428,11 +417,18 @@ func (s *Scanner) Feed(chunk []byte) {
 	}
 }
 
-func (s *Scanner) emitBody() {
+const oscHeaderBytes = len("\x1b]") + len(oscPrefix)
+
+func (s *Scanner) emitBody(termBytes, endOffset int) {
 	body := s.body
 	s.body = s.body[:0]
+	if oscHeaderBytes+len(body)+termBytes > MaxSequenceBytes {
+		return
+	}
 	if len(body) == 1 && body[0] == '?' {
-		if s.OnQuery != nil {
+		if s.OnQueryAt != nil {
+			s.OnQueryAt(endOffset)
+		} else if s.OnQuery != nil {
 			s.OnQuery()
 		}
 		return
