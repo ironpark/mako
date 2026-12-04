@@ -30,6 +30,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/codex"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
+	"github.com/ironpark/mako/internal/agent/resume"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/shim"
 	"github.com/ironpark/mako/internal/sys/makoenv"
@@ -326,14 +327,31 @@ func (d *Daemon) recoverShimSession(ctx context.Context, run string, metaRun map
 		}
 		return false, nil
 	}
-	return false, d.storeSessionLocked(id, e.stopped(e.Info.ExitCode))
+	stopped := e.stopped(e.Info.ExitCode)
+	if exitCode != nil {
+		// Confirmed natural exit while daemon was away: never auto-restore.
+		stopped.WasRunning = false
+		stopped.ResumeHint = nil
+		stopped.Restored = false
+	} else if e.Intent == "live" {
+		// Shim vanished without confirmed exit (e.g. host reboot or crash):
+		// preserve WasRunning and any sanitized ResumeHint so boot restore can
+		// evaluate policy.
+		stopped.WasRunning = true
+	} else {
+		stopped.WasRunning = false
+		stopped.ResumeHint = nil
+		stopped.Restored = false
+	}
+	return false, d.storeSessionLocked(id, stopped)
 }
 
 func (d *Daemon) restorePTY(ctx context.Context, run string, e savedSession, pty, server *bootController) (bool, error) {
 	id := pty.meta.SessionID
 	info := e.Info
-	spec := session.Spec{ID: id, NodeID: info.GetNodeId(), Agent: info.GetAgent(), Profile: info.GetProfile(), Project: info.GetProject(), Worktree: info.GetWorktree(),
-		Env: pty.meta.TranscriptEnv, RunID: e.RunID, OnChange: d.pokeStatus}
+	spec := session.Spec{ID: id, NodeID: info.GetNodeId(), Agent: info.GetAgent(), Profile: info.GetProfile(), Project: info.GetProject(), WorkDir: e.WorkDir, Worktree: info.GetWorktree(),
+		Env: pty.meta.TranscriptEnv, RunID: e.RunID, OnChange: d.pokeStatus,
+		OnResumeHint: func(h *resume.Hint) { d.persistResumeHint(id, h) }, InitialResumeHint: e.ResumeHint.Clone(), Restored: e.Restored}
 	if d.shimBinary != "" {
 		spec.Spawner = d.sessionSpawner(run)
 	}

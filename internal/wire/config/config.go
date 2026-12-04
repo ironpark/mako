@@ -87,6 +87,9 @@ type Config struct {
 	// SSHHosts are remote machines reached over OpenSSH without requiring
 	// IVNP connectivity.
 	SSHHosts []SSHHost `json:"ssh_hosts,omitempty"`
+	// Restore configures automatic session and trusted program restoration
+	// across daemon restarts (OSC 7577 and opt-in foreground detection).
+	Restore Restore `json:"restore,omitzero"`
 }
 
 // Decision configures the default provider and model for decision calls.

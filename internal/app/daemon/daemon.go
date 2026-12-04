@@ -59,10 +59,14 @@ type Daemon struct {
 	liveTokens     sessionTokens  // per-session 256-bit random tokens for live socket auth
 	liveRun        string         // the folder of the live socket and live token files; "" before it listens
 
-	sessionMu   sync.Mutex // protects saved launches and activation
-	saved       map[string]savedSession
-	sessionPath string
-	hosts       hostHub // the sessions' hosts, for their subscribers
+	sessionMu          sync.Mutex // protects saved launches and activation
+	saved              map[string]savedSession
+	sessionPath        string
+	hosts              hostHub     // the sessions' hosts, for their subscribers
+	exitingForShutdown atomic.Bool // set on graceful shutdown before closing sessions so WasRunning is preserved
+	hintSaveMu         sync.Mutex
+	hintSaveTimer      *time.Timer
+	hintSaveDirty      bool
 	// starting are the sessions whose launch is being made ready, each
 	// closed as its start ends; guarded by sessionMu.
 	starting map[string]chan struct{}
@@ -513,12 +517,15 @@ func (d *Daemon) Run(ctx context.Context) error {
 	wg.Go(func() { d.maintain(ctx) })
 	wg.Go(func() { d.watchState(ctx) })
 	wg.Go(func() { d.runRoutines(ctx) })
+	wg.Go(func() { d.autoRestoreSessions(ctx) })
 	var ahpWG sync.WaitGroup
 	if cfg.AHP.Listen != "" {
 		ahpWG.Go(func() { d.serveAHP(ctx, dir, run, cfg.AHP) })
 	}
 
 	<-ctx.Done()
+	d.exitingForShutdown.Store(true)
+	d.captureSessionsForShutdown()
 	ahpWG.Wait()
 	_ = d.ln.Close()
 	wg.Wait()
@@ -606,6 +613,11 @@ func (d *Daemon) shutdownDaemon(stream *transport.Stream, env *protocol.Envelope
 		if closed, err = d.closeShutdownSessions(); err != nil {
 			return protocol.WriteError(stream, env.GetId(), err)
 		}
+	} else {
+		// Capture running sessions' restore state BEFORE cancelling d.ctx so
+		// ACP bridges and child processes do not race with shutdown capture.
+		d.exitingForShutdown.Store(true)
+		d.captureSessionsForShutdown()
 	}
 	return stream.Send(protocol.TypeShutdownDaemonResult, env.GetId(), &protocol.ShutdownDaemonResult{ClosedSessions: closed})
 }

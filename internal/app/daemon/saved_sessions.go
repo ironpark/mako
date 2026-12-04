@@ -20,6 +20,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/codex"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
+	"github.com/ironpark/mako/internal/agent/resume"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/skills"
 	"github.com/ironpark/mako/internal/agent/transcript"
@@ -75,6 +76,17 @@ type savedSession struct {
 	// (including failures/no-worktree) so daemon restarts never fall back to an
 	// older turn's checkpoint ref.
 	TurnCheckpoint *savedTurnCheckpoint
+	// ResumeHint persists the latest sanitized OSC 7577 or foreground-detected
+	// program resume hint for this session across daemon restarts.
+	ResumeHint *resume.Hint
+	// WasRunning records whether the session was actively running before a
+	// daemon restart (false for naturally exited or slept sessions).
+	WasRunning bool
+	// Restored records whether the live PTY root process was launched via a
+	// trusted restore hint (preserved across shim reattachment).
+	Restored bool
+	// WorkDir records the effective restored working directory when Restored is true.
+	WorkDir string
 }
 
 // pendingPromotion tracks an in-progress mid-session worktree promotion across
@@ -121,6 +133,8 @@ type savedJSON struct {
 	ForceFresh       bool                 `json:"force_fresh,omitempty"`
 	PendingPromotion *pendingPromotion    `json:"pending_promotion,omitempty"`
 	TurnCheckpoint   *savedTurnCheckpoint `json:"turn_checkpoint,omitempty"`
+	ResumeHint       *resume.Hint         `json:"resume_hint,omitempty"`
+	WasRunning       bool                 `json:"was_running,omitempty"`
 }
 
 var (
@@ -145,6 +159,7 @@ func (e savedSession) MarshalJSON() ([]byte, error) {
 		Sandbox: e.Sandbox, Segments: e.Segments,
 		PendingHandoff: e.PendingHandoff, ForceFresh: e.ForceFresh, PendingPromotion: e.PendingPromotion,
 		TurnCheckpoint: e.TurnCheckpoint,
+		ResumeHint:     e.ResumeHint, WasRunning: e.WasRunning,
 	})
 }
 
@@ -167,6 +182,8 @@ func (e *savedSession) UnmarshalJSON(data []byte) error {
 	e.ForceFresh = raw.ForceFresh
 	e.PendingPromotion = raw.PendingPromotion
 	e.TurnCheckpoint = raw.TurnCheckpoint
+	e.ResumeHint = raw.ResumeHint
+	e.WasRunning = raw.WasRunning
 	if len(raw.Info) > 0 {
 		if err := savedUnmarshal.Unmarshal(raw.Info, e.Info); err != nil {
 			return fmt.Errorf("info: %w", err)
@@ -856,6 +873,7 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	// is about to start, and not where a launch is only checked; the
 	// request's own variables keep what they say. Reuse the same configured
 	// snapshot that ResolveWith used to avoid TOCTOU with config reloads.
+	launchHasSecrets := hasConfiguredSecretRefs(req.GetAgent(), req.GetProfile(), env, configured)
 	if err := d.resolveLaunchSecretsWith(ctx, req.GetAgent(), req.GetProfile(), env, configured, &launch); err != nil {
 		return nil, err
 	}
@@ -872,6 +890,9 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 
 	if existed && previous.ForceFresh {
 		ctx = switching(ctx)
+	}
+	if err := d.filterAutoRestoreAgentLaunch(ctx, id, req, &launch, previous); err != nil {
+		return nil, err
 	}
 	if launch.IsACP() {
 		s, err := d.startACPSession(ctx, id, req, &launch, previous, existed, parent, parentNode, pluginID, pinnedRepo, pinnedRemote, extraDirs, sandboxHome)
@@ -1036,6 +1057,7 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 			}
 		}
 	}
+	resumeWorkDir, appliedHint := d.applyResumeHint(ctx, id, req, &launch, previous, existed, launchHasSecrets, box, sandboxRoots(req.GetProject(), extraDirs))
 	if box != nil {
 		wrapped, err := sandbox.Command(*box, launch.Command)
 		if err != nil {
@@ -1046,6 +1068,10 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	}
 
 	spec.Command, spec.Shown, spec.Env = launch.Command, launch.Shown, launch.Env
+	spec.WorkDir = resumeWorkDir
+	spec.OnResumeHint = func(h *resume.Hint) { d.persistResumeHint(id, h) }
+	spec.InitialResumeHint = appliedHint.Clone()
+	spec.Restored = appliedHint != nil
 	s, err := session.Start(spec)
 	if err != nil {
 		cleanup()
@@ -1069,6 +1095,10 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	s.SetTitle(entry.Info.GetTitle())
 	entry.Info, entry.TranscriptPath = s.Info(), transcriptPath
 	entry.Info.Command = nil
+	entry.WasRunning = true
+	entry.ResumeHint = appliedHint.Clone()
+	entry.Restored = appliedHint != nil
+	entry.WorkDir = resumeWorkDir
 	if err := d.storeSessionLocked(id, entry); err != nil {
 		d.sessionMu.Unlock()
 		_ = s.Close()
@@ -1144,6 +1174,7 @@ func (d *Daemon) postWireLiveSession(s *session.Session, entry savedSession, cle
 		}
 		d.live.resetSuggestion(id)
 		cleanup()
+		d.markSessionStopped(id)
 		d.releaseSession(id)
 		d.sessionMu.Lock()
 		if current, ok := d.saved[id]; ok && (current.Intent == "live" || current.Intent == "starting") {
@@ -1554,6 +1585,10 @@ func (d *Daemon) sleepSession(id string) (*protocol.SessionInfo, error) {
 	next.Info.Command = nil // as a start saves it: no ephemeral paths or secrets
 	next.Info.State, next.Info.Busy, next.Info.Idle, next.Info.ExitCode = protocol.StateStopped, false, false, nil
 	next.Info.Tasks, next.Info.Dialog, next.Info.AuthError, next.Info.ProgramStatus = nil, nil, nil, nil
+	next.WasRunning = false
+	next.ResumeHint = nil
+	next.Restored = false
+	next.WorkDir = ""
 	d.saved[id] = next
 	if err := d.saveSessionsLocked(); err != nil {
 		d.saved[id] = entry

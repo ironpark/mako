@@ -31,6 +31,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/detect"
 	"github.com/ironpark/mako/internal/agent/osc7501"
 	"github.com/ironpark/mako/internal/agent/registry"
+	"github.com/ironpark/mako/internal/agent/resume"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -41,6 +42,9 @@ type Spec struct {
 	Agent   string
 	Profile string
 	Project string
+	// WorkDir overrides Project as the initial working directory for the
+	// launched process when non-empty (e.g. a resumed program's reported cwd).
+	WorkDir string
 	Command []string
 	// Shown is Command as Info reports it, nil for Command itself.
 	Shown []string
@@ -67,6 +71,17 @@ type Spec struct {
 	// OnClose, if set on a Headless session, is called once when Close begins
 	// to tear down the protocol bridge before the session exits.
 	OnClose func() error
+	// OnResumeHint, if set, is invoked outside s.mu whenever OSC 7577 updates
+	// or clears the session's program resume hint.
+	OnResumeHint func(*resume.Hint)
+	// InitialResumeHint seeds the session's OSC 7577 parser/state when a
+	// restored or reattached session already has a persisted hint, so a
+	// subsequent clear sequence propagates cleanly.
+	InitialResumeHint *resume.Hint
+	// Restored marks a shell session whose root PTY process was replaced by a
+	// resumed program via restore policy (so pgrp == root pid means the resumed
+	// program itself is running, not an idle shell prompt).
+	Restored bool
 	// OnDetach, if set on a Headless session, is called once when Detach begins
 	// instead of OnClose so the protocol bridge can detach non-destructively.
 	OnDetach func() error
@@ -129,6 +144,8 @@ type Session struct {
 	started               time.Time
 	done                  chan struct{}
 	progress              activity.Progress       // guarded by mu
+	resumeParser          resume.Parser           // guarded by mu
+	resumeHint            *resume.Hint            // latest OSC 7577 hint, guarded by mu
 	progScanner           osc7501.Scanner         // guarded by mu
 	progTracker           osc7501.Tracker         // guarded by mu
 	progStatus            *protocol.ProgramStatus // effective OSC 7501 status, guarded by mu
@@ -234,7 +251,10 @@ func Start(spec Spec) (*Session, error) {
 	scope := hex.EncodeToString(token[:])
 	env := sessionEnv(os.Environ(), spec.ID, scope, spec.Env)
 
-	workDir := spec.Project
+	workDir := spec.WorkDir
+	if workDir == "" {
+		workDir = spec.Project
+	}
 	if spec.Remote {
 		workDir = ""
 	}
@@ -275,6 +295,10 @@ func Start(spec Spec) (*Session, error) {
 		replies:      make(chan []byte, replyQueue),
 	}
 	s.initProgramScanner()
+	if spec.InitialResumeHint != nil {
+		s.resumeHint = spec.InitialResumeHint.Clone()
+		s.resumeParser.Seed(spec.InitialResumeHint)
+	}
 	if d, ok := registry.As[agent.Screen](spec.Agent); ok {
 		s.screen = &screenWatch{rules: d.ScreenRules()}
 		go s.watchScreen()
@@ -1829,6 +1853,11 @@ func (s *Session) runRestart(req *restartRequest) error {
 	s.env = newEnv
 	s.spec.Command = slices.Clone(argv)
 	s.progress = activity.Progress{}
+	hadHint := s.resumeHint != nil || s.spec.Restored
+	s.resumeParser.Reset()
+	s.resumeHint = nil
+	s.spec.Restored = false
+	onResumeHint := s.spec.OnResumeHint
 	s.resetProgramStatusLocked()
 	if s.screen != nil {
 		s.screen.state = detect.Unknown
@@ -1841,6 +1870,9 @@ func (s *Session) runRestart(req *restartRequest) error {
 	s.endWorkLocked(now)
 	s.recomputeLocked(now)
 	s.mu.Unlock()
+	if hadHint && onResumeHint != nil {
+		onResumeHint(nil)
+	}
 
 	// Reset terminal modes on both daemon terminal and attached subscribers
 	// before the restarted PTY process draws its initial screen.
@@ -1948,8 +1980,96 @@ func (s *Session) feedAndCommitSeq(chunk []byte, seq uint64) {
 			s.recomputeLocked(now)
 		}
 	}
+	var (
+		resumeChanged bool
+		resumeHint    *resume.Hint
+		onResumeHint  func(*resume.Hint)
+	)
+	if changed, hint := s.resumeParser.Feed(chunk, now); changed {
+		s.resumeHint = hint.Clone()
+		resumeChanged = true
+		resumeHint = hint
+		onResumeHint = s.spec.OnResumeHint
+	}
 	s.pushLocked(chunk)
 	s.mu.Unlock()
+	if resumeChanged && onResumeHint != nil {
+		onResumeHint(resumeHint)
+	}
+}
+
+// ResumeHint returns a copy of the latest OSC 7577 resume hint reported by
+// this session's terminal output, or nil when none is active.
+func (s *Session) ResumeHint() *resume.Hint {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.resumeHint.Clone()
+}
+
+// ForegroundHint inspects the session's PTY foreground process group and
+// returns a resume hint with SourceForeground when a child program is actively
+// running in the foreground. Returns nil for headless, exited, or idle sessions.
+func (s *Session) ForegroundHint() *resume.Hint {
+	s.mu.Lock()
+	if s.headless || s.state != protocol.StateRunning || s.proc == nil {
+		s.mu.Unlock()
+		return nil
+	}
+	p := s.proc
+	s.mu.Unlock()
+
+	argv, cwd, ok := foregroundProcessOf(p)
+	if !ok || len(argv) == 0 {
+		return nil
+	}
+	return &resume.Hint{
+		Argv:      argv,
+		CWD:       cwd,
+		Source:    resume.SourceForeground,
+		UpdatedAt: time.Now(),
+	}
+}
+
+// Restored reports whether this session was started by replacing a shell with
+// a trusted resumed program.
+func (s *Session) Restored() bool {
+	return s.spec.Restored
+}
+
+// EffectiveResumeHint returns the session's active OSC 7577 hint if present,
+// falling back to foreground process inspection otherwise. For non-restored
+// shell sessions currently at an idle shell prompt (p.idle() == true), any
+// stale OSC 7577 hint is cleared and nil is returned.
+func (s *Session) EffectiveResumeHint() *resume.Hint {
+	s.mu.Lock()
+	isShell := s.spec.Agent == "" || s.spec.Agent == "shell"
+	restored := s.spec.Restored
+	p := s.proc
+	headless := s.headless
+	running := s.state == protocol.StateRunning
+	s.mu.Unlock()
+
+	if isShell && !restored && !headless && running && p != nil && p.idle() {
+		s.mu.Lock()
+		var onResumeHint func(*resume.Hint)
+		cleared := false
+		if s.resumeHint != nil {
+			s.resumeHint = nil
+			s.resumeParser.Reset()
+			cleared = true
+			onResumeHint = s.spec.OnResumeHint
+		}
+		s.mu.Unlock()
+		if cleared && onResumeHint != nil {
+			onResumeHint(nil)
+		}
+		return nil
+	}
+
+	if hint := s.ResumeHint(); hint != nil {
+		return hint
+	}
+	return s.ForegroundHint()
 }
 
 func (s *Session) initProgramScanner() {

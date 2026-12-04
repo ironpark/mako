@@ -300,7 +300,10 @@ func TestReattachShimsWithLegacyRunDir(t *testing.T) {
 	if !ok {
 		t.Fatal("expected recovered session in registry")
 	}
-	defer func() { _ = recovered.Close() }()
+	defer func() {
+		_ = recovered.Close()
+		d2.waitSessionCleanup(recovered)
+	}()
 	entry, ok := d2.savedEntry(id)
 	if !ok || entry.RunID != runID || entry.Intent != "live" {
 		t.Fatalf("saved entry lost RunID or Intent: %+v", entry)

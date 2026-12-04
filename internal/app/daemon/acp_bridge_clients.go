@@ -976,6 +976,7 @@ func (d *Daemon) startACPSession(
 	}
 	entry.Info, entry.TranscriptPath, entry.ACPSessionID = s.Info(), transcriptPath, bridge.acpSessionID
 	entry.Info.Command = nil
+	entry.WasRunning = true
 	if d.shimBinary != "" {
 		entry.RunID, entry.AgentPID, entry.Intent, entry.ACP = bridge.runID, bridge.agentPID, "live", &bridge.shimMeta
 		if bridge.shimMeta.ConnectionID != "" {

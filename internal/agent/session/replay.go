@@ -113,10 +113,17 @@ func AttachShimWithSpec(
 	}
 
 	s.initProgramScanner()
+	if spec.InitialResumeHint != nil {
+		s.resumeHint = spec.InitialResumeHint.Clone()
+		s.resumeParser.Seed(spec.InitialResumeHint)
+	}
 
 	if err := s.replayShim(hello, checkpointHdr, checkpointVT, replayFrames, doneReplay); err != nil {
 		term.Close()
 		return nil, err
+	}
+	if spec.OnResumeHint != nil && !s.ResumeHint().Equal(spec.InitialResumeHint) {
+		spec.OnResumeHint(s.ResumeHint())
 	}
 
 	if hello.RingStartSeq > 0 && !isValidCheckpoint(hello, spec.Cols, spec.Rows, checkpointHdr, checkpointVT) {
@@ -263,6 +270,11 @@ func (s *Session) feedReplay(chunk []byte) {
 	// Restore OSC 7501 program status silently during replay: OnQuery and
 	// attention notifications remain suppressed to preserve Invariant I5.
 	s.scanProgramStatusLocked(chunk, now, true)
+	// Replay OSC 7577 resume hints silently without per-chunk persistence
+	// callbacks; AttachShimWithSpec persists the final reconciled hint once.
+	if changed, hint := s.resumeParser.Feed(chunk, now); changed {
+		s.resumeHint = hint.Clone()
+	}
 	for ev, err := range stream.EventValues() {
 		if err != nil {
 			break

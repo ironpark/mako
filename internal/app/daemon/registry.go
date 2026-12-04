@@ -65,6 +65,16 @@ func (r *registry) list() []*protocol.SessionInfo {
 	return out
 }
 
+func (r *registry) all() []*session.Session {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]*session.Session, 0, len(r.sessions))
+	for _, s := range r.sessions {
+		out = append(out, s)
+	}
+	return out
+}
+
 // sortByStart orders sessions by when they started.
 func sortByStart(sessions []*protocol.SessionInfo) {
 	sort.Slice(sessions, func(i, j int) bool {
