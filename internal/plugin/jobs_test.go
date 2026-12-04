@@ -64,6 +64,8 @@ func runJobActorUntil(t *testing.T, p *plugin, done func() bool) {
 		select {
 		case f := <-p.jobs:
 			f()
+		case <-p.mailbox.wakeCh:
+			p.drainMailbox()
 		case <-timeout:
 			t.Fatal("timed out waiting for a job callback")
 		}
@@ -421,14 +423,10 @@ func TestJobWorkerReleasesSaturatedQueueOnStop(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("worker waited for an actor slot after stop")
 	}
-	for deadline := time.Now().Add(5 * time.Second); ; {
-		if _, exists := jobRegistries.Load(p); !exists {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("stopped plugin retained its registry")
-		}
-		time.Sleep(time.Millisecond)
+	select {
+	case <-r.stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stopped plugin did not shut down its job registry")
 	}
 	requireMissingJob(t, r, "done")
 }

@@ -101,34 +101,30 @@ type jobRegistry struct {
 	now                            func() time.Time
 	notices                        []*jobNotice
 	wake                           chan struct{}
+	stopped                        chan struct{}
 	// The v2 actor installs its dispatcher here. A nil recipient addresses
 	// the plugin-level topic. V1 actors use each notice's legacy callback.
 	deliver func(*instance, JobRecord)
 }
 
-var jobRegistries sync.Map // *plugin -> *jobRegistry, removed on actor shutdown
-
 func jobRegistryFor(p *plugin) *jobRegistry {
-	if existing, ok := jobRegistries.Load(p); ok {
-		return existing.(*jobRegistry)
-	}
-	r := &jobRegistry{
-		p: p, active: make(map[string]*JobRecord), undelivered: make(map[string]*JobRecord),
-		installID: p.currentInstallID(), authEpoch: p.currentAuthEpoch(),
-		historyLimit: 64, historyByteLimit: 2 << 20, terminalTTL: 15 * time.Minute,
-		now: time.Now, wake: make(chan struct{}, 1),
-	}
-	if existing, loaded := jobRegistries.LoadOrStore(p, r); loaded {
-		return existing.(*jobRegistry)
-	}
-	go r.run()
-	return r
+	p.jobRegOnce.Do(func() {
+		r := &jobRegistry{
+			p: p, active: make(map[string]*JobRecord), undelivered: make(map[string]*JobRecord),
+			installID: p.currentInstallID(), authEpoch: p.currentAuthEpoch(),
+			historyLimit: 64, historyByteLimit: 2 << 20, terminalTTL: 15 * time.Minute,
+			now: time.Now, wake: make(chan struct{}, 1), stopped: make(chan struct{}),
+		}
+		p.jobReg.Store(r)
+		go r.run()
+	})
+	return p.jobReg.Load()
 }
 
 func (r *jobRegistry) run() {
 	defer func() {
 		r.purgeAll("plugin stopped")
-		jobRegistries.CompareAndDelete(r.p, r)
+		close(r.stopped)
 	}()
 	ack := make(chan bool, 1)
 	drain := func() { ack <- r.drain() }
@@ -141,11 +137,12 @@ func (r *jobRegistry) run() {
 		r.p.mu.Unlock()
 		r.mu.Lock()
 		r.syncFenceLocked()
-		var actor chan func()
-		if len(r.notices) != 0 && !outstanding && retry == nil {
-			actor = r.p.jobs
-		}
+		needDrain := len(r.notices) != 0 && !outstanding && retry == nil
 		r.mu.Unlock()
+		if needDrain {
+			r.p.enqueueControl(drain)
+			outstanding = true
+		}
 
 		select {
 		case <-r.p.done:
@@ -154,8 +151,6 @@ func (r *jobRegistry) run() {
 			return
 		case <-changed:
 		case <-r.wake:
-		case actor <- drain:
-			outstanding = true
 		case unavailable := <-ack:
 			outstanding = false
 			if unavailable {

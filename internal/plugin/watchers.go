@@ -55,35 +55,28 @@ type watcherRegistry struct {
 	grace map[watcherMount]*time.Timer
 }
 
-// Keep the attachment here until the registry moves onto Manager.
-var managerWatchers sync.Map // *Manager -> *watcherRegistry
-
 func (m *Manager) watcherRegistry() *watcherRegistry {
-	if r, ok := managerWatchers.Load(m); ok {
-		return r.(*watcherRegistry)
-	}
-	r := &watcherRegistry{
-		m:     m,
-		watch: make(map[watcherPhysicalKey]*physicalWatcher),
-		grace: make(map[watcherMount]*time.Timer),
-	}
-	if existing, loaded := managerWatchers.LoadOrStore(m, r); loaded {
-		return existing.(*watcherRegistry)
-	}
-	context.AfterFunc(m.ctx, func() {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		for _, w := range r.watch {
-			for id := range w.owners {
-				r.releaseLocked(id)
+	m.watchersOnce.Do(func() {
+		r := &watcherRegistry{
+			m:     m,
+			watch: make(map[watcherPhysicalKey]*physicalWatcher),
+			grace: make(map[watcherMount]*time.Timer),
+		}
+		m.watchers = r
+		context.AfterFunc(m.ctx, func() {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			for _, w := range r.watch {
+				for id := range w.owners {
+					r.releaseLocked(id)
+				}
 			}
-		}
-		for mount := range r.grace {
-			r.cancelGraceLocked(mount)
-		}
-		managerWatchers.CompareAndDelete(m, r)
+			for mount := range r.grace {
+				r.cancelGraceLocked(mount)
+			}
+		})
 	})
-	return r
+	return m.watchers
 }
 
 // watchGit admits each logical owner through v1 target policy. A shared

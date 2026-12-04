@@ -197,6 +197,8 @@ type Manager struct {
 	wg            sync.WaitGroup
 	events        eventFeed
 	lifecycleSink atomic.Pointer[lifecycleSink]
+	watchersOnce  sync.Once
+	watchers      *watcherRegistry
 
 	syncClock       *syncClock
 	syncDigestMu    sync.Mutex

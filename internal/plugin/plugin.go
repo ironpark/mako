@@ -58,6 +58,8 @@ type plugin struct {
 	installID     atomic.Uint64 // owner generation, advanced on disown
 	permSeq       atomic.Uint64 // authority generation, advanced on grant, deny, or manifest revocation
 	mailbox       *pluginMailbox
+	jobRegOnce    sync.Once
+	jobReg        atomic.Pointer[jobRegistry]
 	done          chan struct{}
 	exited        chan struct{} // closed once the actor has stopped
 	quitOnce      sync.Once

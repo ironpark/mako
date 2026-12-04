@@ -117,7 +117,7 @@ func (p *plugin) unsubscribe(key string, view View) {
 		p.releaseEvictedWatchesLocked(evicted)
 	}
 	p.mu.Unlock()
-	p.post(func() {
+	p.enqueueControl(func() {
 		p.lastUsed = time.Now()
 		p.evictInstances(evicted)
 		if flipped && stillWatched {

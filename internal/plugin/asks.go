@@ -373,11 +373,10 @@ func (p *plugin) tellAskFailed(ask *agentAsk, code, why string, elapsed uint32) 
 
 // cancelPending is called on revocation, removal and runtime replacement.
 func (p *plugin) cancelPending(why string) {
-	current, ok := jobRegistries.Load(p)
-	if !ok {
+	r := p.jobReg.Load()
+	if r == nil {
 		return
 	}
-	r := current.(*jobRegistry)
 	switch why {
 	case "the plugin was disowned", "the plugin was removed":
 		r.purgeAll(why)

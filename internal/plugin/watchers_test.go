@@ -229,7 +229,7 @@ func TestWatcherReleaseOrder(t *testing.T) {
 		p.unsubscribe(key, View{})
 		m.stop()
 		synctest.Wait()
-		if _, found := managerWatchers.Load(m); found || len(r.watch) != 0 || len(r.grace) != 0 || g.activeWatch.Load() != 0 {
+		if len(r.watch) != 0 || len(r.grace) != 0 || g.activeWatch.Load() != 0 {
 			t.Fatal("manager shutdown left registry state")
 		}
 	})
