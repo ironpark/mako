@@ -183,6 +183,7 @@ func (m *Manager) Disown(id string) error {
 
 // disown is Disown on the plugin's actor.
 func (p *plugin) disown() error {
+	p.installID.Add(1)
 	p.cancelPending("the plugin was disowned")
 	p.closeRuntime()
 	p.dataMu.Lock()

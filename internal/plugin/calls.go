@@ -25,11 +25,9 @@ func (p *plugin) invoke(method string, gesture bool, args ...any) (string, error
 	if p.rt == nil {
 		return "", errors.New("the plugin is not running")
 	}
-	b := newBudget(p.m.ctx, p.m.lim.CPU, p.m.lim.Wall)
-	defer b.release()
-	p.setGesture(gesture)
+	b, finish := p.newInvocationBudget(gesture)
 	out, err := p.rt.invoke(b, method, args...)
-	p.setGesture(false)
+	finish()
 	if !p.isInBackground() {
 		p.lastUsed = time.Now()
 	}
@@ -467,6 +465,29 @@ func (p *plugin) bridge(ctx context.Context, method string, req []byte) ([]byte,
 }
 
 func (p *plugin) bridgeForGen(gen uint64, ctx context.Context, method string, req []byte) ([]byte, error) {
+	// The v1 watch handlers read the mount inside their synchronous registry
+	// operation. Keep that mount stable from token validation through dispatch.
+	if method == "git.watch" || method == "git.unwatch" {
+		p.mountMu.RLock()
+		defer p.mountMu.RUnlock()
+	}
+	if t := tokenFromContext(ctx); t != nil {
+		if _, live := invocationFromContext(ctx); t.p != p || !live {
+			return nil, &HostError{Code: ErrCanceled, Message: "the host invocation has ended", Cause: context.Canceled}
+		}
+	}
+	// These v1 handlers still check the current gesture internally. Admission
+	// against the caller's own token prevents a delayed call borrowing one.
+	switch method {
+	case "git.draftText":
+		if err := checkGesture(ctx, GestureLocal); err != nil {
+			return nil, fmt.Errorf("%s %w", method, err)
+		}
+	case "git.run", "forge.run":
+		if err := checkGesture(ctx, GestureAny); err != nil {
+			return nil, fmt.Errorf("%s %w", method, err)
+		}
+	}
 	if isLocalDiskHostMethod(method) {
 		p.dataMu.RLock()
 		if p.dataClosed || (gen != 0 && p.dataGen != gen) || ctx.Err() != nil {

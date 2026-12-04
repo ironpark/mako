@@ -124,3 +124,25 @@ func (b *budget) Err() error {
 	}
 	return b.err
 }
+
+// takeWithRetry uses the same sliding window as take. A denial expires
+// strictly after the oldest admission's window. Recheck capacity if another
+// caller advanced the window between the denial and the retry calculation.
+func (r *rateLimit) takeWithRetry() (ok bool, retryAfter time.Duration) {
+	for !r.take() {
+		r.mu.Lock()
+		if r.n <= 0 {
+			r.mu.Unlock()
+			return false, 0
+		}
+		var retry time.Duration
+		if len(r.times) >= r.n {
+			retry = r.times[0].Add(r.window).Sub(r.now()) + time.Nanosecond
+		}
+		r.mu.Unlock()
+		if retry > 0 {
+			return false, retry
+		}
+	}
+	return true, 0
+}

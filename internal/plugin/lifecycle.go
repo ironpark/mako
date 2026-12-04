@@ -163,16 +163,19 @@ func (p *plugin) ensure() error {
 		return errors.New(cmp.Or(why, "the plugin cannot run"))
 	}
 	v := p.current()
-	b := newBudget(p.m.ctx, p.m.lim.CPU, p.m.lim.Wall)
-	defer b.release()
+	b, finish := p.newInvocationBudget(false)
 	gen := p.openRuntimeData()
 	rt, err := startPluginRuntime(b, v, p.m.lim, p.wasmCacheDir(), p.bundled, func(ctx context.Context, method string, req []byte) ([]byte, error) {
+		if tokenFromContext(ctx) == nil {
+			return nil, &HostError{Code: ErrCanceled, Message: "missing host invocation", Cause: context.Canceled}
+		}
 		return p.bridgeForGen(gen, ctx, method, req)
 	})
 	if err == nil {
 		p.rt = rt
 		_, err = rt.invoke(b, "activate")
 	}
+	finish()
 	if err = classify(b, err); err != nil {
 		p.kill("activate: " + err.Error())
 		return err

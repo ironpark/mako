@@ -76,6 +76,10 @@ func (p *plugin) blockChrome(block string) string {
 func (p *plugin) subscribe(block, scopeKey, locale string, view View) (string, []string, bool) {
 	p.mu.Lock()
 	in, evicted, paramsChanged := p.getOrCreateInstanceLocked(block, scopeKey, view.Instance, view.Params)
+	if in.subs == 0 {
+		p.nextMountGen++
+		in.mountGen = p.nextMountGen
+	}
 	in.subs++
 	if view.Standalone {
 		in.solo++
@@ -295,17 +299,14 @@ func (m *Manager) Event(ctx context.Context, ev *protocol.BlockEvent) (*protocol
 	sc.Tab = tabContextFor(instID, params)
 	ctxJSON := marshalScopeContext(sc)
 	stateKey := runtimeStateKey(scopeKey, instID)
-	peerOrigin := IsPeerOrigin(ctx)
 	var done *protocol.PluginDone
 	err = p.do(ctx, func() error {
 		if err := p.ensure(); err != nil {
 			return err
 		}
-		prevPeer := p.setPeerOrigin(peerOrigin)
-		defer p.setPeerOrigin(prevPeer)
 		prevInst := p.setActiveInstance(key)
-		defer p.setActiveInstance(prevInst)
 		_, err := p.invoke("event", true, block, stateKey, ctxJSON, name, args, string(valsJSON))
+		p.setActiveInstance(prevInst)
 		done = p.drainEffects()
 		p.setErr(key, err)
 		p.afterCall(scopeKey, key)

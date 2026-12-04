@@ -4,17 +4,11 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
-	"net/url"
-	"path"
-	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
-	pluginmanifest "github.com/ironpark/mako/internal/plugin/manifest"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -231,670 +225,101 @@ func (h *host) HttpFetch(ctx context.Context, req *hostapi.FetchRequest) (*hosta
 	return h.p.m.net.fetch(ctx, h.p.id, pluginGrants{p: h.p}, h.p.netRate, req)
 }
 
-// The window's commands a plugin may run.
-const (
-	cmdOpenURL           = "mako.openUrl"
-	cmdToast             = "mako.toast"
-	cmdCopyText          = "mako.copyText"
-	cmdOpenDiff          = "mako.openDiff"
-	cmdSearchDiff        = "mako.searchDiff"
-	cmdOpenFile          = "mako.openFile"
-	cmdOpenForge         = "mako.openForge"
-	cmdShowRepository    = "mako.showRepository"
-	cmdCreatePullRequest = "mako.createPullRequest"
-	cmdOpenTab           = "mako.openTab"
-	cmdCloseTab          = "mako.closeTab"
-	cmdOpenSession       = "mako.openSession"
-	cmdNewSession        = "mako.newSession"
-	cmdDraftMessage      = "mako.draftMessage"
-
-	maxCopyText = 64 << 10
-	// maxDraftText bounds a message a plugin drafts, or starts a session
-	// with: what a session's message box holds.
-	maxDraftText     = 32 << 10
-	maxPluginIntents = 8
-)
-
-func (h *host) CommandsRunCommand(_ context.Context, req *hostapi.RunCommandRequest) (*hostapi.RunCommandResponse, error) {
-	switch req.GetId() {
-	case cmdOpenURL:
-		if !h.p.isGesture() {
-			return nil, fmt.Errorf("%s opens a link only in answer to the user's tap or command", cmdOpenURL)
-		}
-		u, err := url.Parse(req.GetArg())
-		if err != nil || !slices.Contains([]string{"http", "https"}, u.Scheme) || u.Host == "" || u.User != nil || len(req.GetArg()) > 2048 {
-			return nil, fmt.Errorf("%s opens an http or https link, without a user in it", cmdOpenURL)
-		}
-		h.p.setOpenURL(u.String())
-		return &hostapi.RunCommandResponse{}, nil
-	case cmdToast:
-		msg := strings.TrimSpace(protocol.Printable(req.GetArg()))
-		if len([]rune(msg)) > 240 {
-			msg = string([]rune(msg)[:240])
-		}
-		h.p.setToast(msg)
-		return &hostapi.RunCommandResponse{}, nil
-	case cmdCopyText:
-		if !h.p.isGesture() {
-			return nil, fmt.Errorf("%s copies text only in answer to the user's tap or command", cmdCopyText)
-		}
-		arg := req.GetArg()
-		if len(arg) > maxCopyText || !utf8.ValidString(arg) {
-			return nil, fmt.Errorf("%s takes UTF-8 text of at most %d KiB", cmdCopyText, maxCopyText>>10)
-		}
-		h.p.setCopyText(arg)
-		return &hostapi.RunCommandResponse{}, nil
-	case cmdOpenDiff:
-		if !h.p.isGesture() {
-			return nil, fmt.Errorf("%s runs only in answer to the user's tap or command", cmdOpenDiff)
-		}
-		if !h.p.canQueueIntent() {
-			return nil, fmt.Errorf("at most %d window intents may be queued per gesture", maxPluginIntents)
-		}
-		var a struct {
-			Node    string `json:"node"`
-			Folder  string `json:"folder"`
-			Repo    string `json:"repo"`
-			Path    string `json:"path"`
-			From    string `json:"from"`
-			Status  string `json:"status"`
-			Added   int64  `json:"added"`
-			Removed int64  `json:"removed"`
-			Binary  bool   `json:"binary"`
-			Commit  string `json:"commit"`
-			Base    string `json:"base"`
-			Preview bool   `json:"preview"`
-			// Pull is the pull request whose change at Commit, its
-			// head, the diff is of.
-			Pull       int64  `json:"pull"`
-			DiffScope  string `json:"diffScope"`
-			Checkpoint string `json:"checkpoint"`
-			SessionID  string `json:"sessionId"`
-		}
-		if err := json.Unmarshal([]byte(req.GetArg()), &a); err != nil {
-			return nil, fmt.Errorf("%s: invalid JSON argument: %w", cmdOpenDiff, err)
-		}
-		if a.Pull < 0 || (a.Pull > 0 && a.Commit == "") {
-			return nil, fmt.Errorf("%s: a pull request's diff needs its number and head commit", cmdOpenDiff)
-		}
-		if err := validatePluginDiffSelectors(a.DiffScope, a.Base, a.Commit, a.Checkpoint, a.SessionID, a.Pull); err != nil {
-			return nil, fmt.Errorf("%s: %w", cmdOpenDiff, err)
-		}
-		if a.Folder == "" {
-			if node, folder, ok := h.activeFolder(); ok {
-				if a.Node == "" {
-					a.Node = node
-				}
-				a.Folder = folder
-			}
-		}
-		if err := h.allowIntentPath(a.Node, a.Folder); err != nil {
-			return nil, fmt.Errorf("%s: %w", cmdOpenDiff, err)
-		}
-		if err := checkWorktreeRelPath(a.Path, false); err != nil {
-			return nil, fmt.Errorf("%s: path: %w", cmdOpenDiff, err)
-		}
-		if err := checkWorktreeRelPath(a.From, true); err != nil {
-			return nil, fmt.Errorf("%s: from: %w", cmdOpenDiff, err)
-		}
-		if a.Repo != "" {
-			if err := h.allowIntentPath(a.Node, a.Repo); err != nil {
-				return nil, fmt.Errorf("%s: repo %q is not allowed", cmdOpenDiff, a.Repo)
-			}
-		}
-		if err := h.p.appendIntent(&protocol.PluginOpen{
-			Kind:       "diff",
-			Node:       intentNode(a.Node),
-			Folder:     a.Folder,
-			Repo:       a.Repo,
-			Path:       a.Path,
-			From:       a.From,
-			Status:     a.Status,
-			Added:      a.Added,
-			Removed:    a.Removed,
-			Binary:     a.Binary,
-			Commit:     a.Commit,
-			Base:       a.Base,
-			Preview:    a.Preview,
-			Number:     a.Pull,
-			DiffScope:  a.DiffScope,
-			Checkpoint: a.Checkpoint,
-			SessionId:  a.SessionID,
-		}); err != nil {
-			return nil, err
-		}
-		return &hostapi.RunCommandResponse{}, nil
-	case cmdSearchDiff:
-		if !h.p.isGesture() {
-			return nil, fmt.Errorf("%s runs only in answer to the user's tap or command", cmdSearchDiff)
-		}
-		if !h.p.canQueueIntent() {
-			return nil, fmt.Errorf("at most %d window intents may be queued per gesture", maxPluginIntents)
-		}
-		var a struct {
-			Node       string `json:"node"`
-			Folder     string `json:"folder"`
-			Repo       string `json:"repo"`
-			DiffScope  string `json:"diffScope"`
-			Base       string `json:"base"`
-			Commit     string `json:"commit"`
-			Checkpoint string `json:"checkpoint"`
-			SessionID  string `json:"sessionId"`
-		}
-		if raw := strings.TrimSpace(req.GetArg()); raw != "" {
-			if err := json.Unmarshal([]byte(raw), &a); err != nil {
-				return nil, fmt.Errorf("%s: invalid JSON argument: %w", cmdSearchDiff, err)
-			}
-		}
-		if err := validatePluginDiffSelectors(a.DiffScope, a.Base, a.Commit, a.Checkpoint, a.SessionID, 0); err != nil {
-			return nil, fmt.Errorf("%s: %w", cmdSearchDiff, err)
-		}
-		if a.Folder == "" {
-			if node, folder, ok := h.activeFolder(); ok {
-				if a.Node == "" {
-					a.Node = node
-				}
-				a.Folder = folder
-			}
-		}
-		if err := h.allowIntentPath(a.Node, a.Folder); err != nil {
-			return nil, fmt.Errorf("%s: %w", cmdSearchDiff, err)
-		}
-		if a.Repo != "" {
-			if err := h.allowIntentPath(a.Node, a.Repo); err != nil {
-				return nil, fmt.Errorf("%s: repo %q is not allowed", cmdSearchDiff, a.Repo)
-			}
-		}
-		if err := h.p.appendIntent(&protocol.PluginOpen{
-			Kind:       "search_diff",
-			Node:       intentNode(a.Node),
-			Folder:     a.Folder,
-			Repo:       a.Repo,
-			DiffScope:  a.DiffScope,
-			Base:       a.Base,
-			Commit:     a.Commit,
-			Checkpoint: a.Checkpoint,
-			SessionId:  a.SessionID,
-		}); err != nil {
-			return nil, err
-		}
-		return &hostapi.RunCommandResponse{}, nil
-	case cmdOpenFile:
-		if !h.p.isGesture() {
-			return nil, fmt.Errorf("%s runs only in answer to the user's tap or command", cmdOpenFile)
-		}
-		if !h.p.canQueueIntent() {
-			return nil, fmt.Errorf("at most %d window intents may be queued per gesture", maxPluginIntents)
-		}
-		var a struct {
-			Node string `json:"node"`
-			Path string `json:"path"`
-			Line int32  `json:"line"`
-		}
-		if err := json.Unmarshal([]byte(req.GetArg()), &a); err != nil {
-			return nil, fmt.Errorf("%s: invalid JSON argument: %w", cmdOpenFile, err)
-		}
-		if a.Line < 0 {
-			return nil, fmt.Errorf("%s: line must be >= 0", cmdOpenFile)
-		}
-		if a.Node == "" {
-			if node, folder, ok := h.activeFolder(); ok && pathWithinOrEqual(a.Path, folder) {
-				a.Node = node
-			}
-		}
-		if err := h.allowIntentPath(a.Node, a.Path); err != nil {
-			return nil, fmt.Errorf("%s: %w", cmdOpenFile, err)
-		}
-		if err := h.p.appendIntent(&protocol.PluginOpen{
-			Kind: "file",
-			Node: intentNode(a.Node),
-			Path: a.Path,
-			Line: a.Line,
-		}); err != nil {
-			return nil, err
-		}
-		return &hostapi.RunCommandResponse{}, nil
-	case cmdOpenForge:
-		if !h.p.isGesture() {
-			return nil, fmt.Errorf("%s runs only in answer to the user's tap or command", cmdOpenForge)
-		}
-		if !h.p.canQueueIntent() {
-			return nil, fmt.Errorf("at most %d window intents may be queued per gesture", maxPluginIntents)
-		}
-		var a struct {
-			Node   string `json:"node"`
-			Folder string `json:"folder"`
-			Kind   string `json:"kind"`
-			Number int64  `json:"number"`
-		}
-		if err := json.Unmarshal([]byte(req.GetArg()), &a); err != nil {
-			return nil, fmt.Errorf("%s: invalid JSON argument: %w", cmdOpenForge, err)
-		}
-		if a.Kind != "pr" && a.Kind != "runs" {
-			return nil, fmt.Errorf("%s: kind %q must be \"pr\" or \"runs\"", cmdOpenForge, a.Kind)
-		}
-		if a.Number < 0 {
-			return nil, fmt.Errorf("%s: number must be >= 0", cmdOpenForge)
-		}
-		if a.Folder == "" {
-			if node, folder, ok := h.activeFolder(); ok {
-				if a.Node == "" {
-					a.Node = node
-				}
-				a.Folder = folder
-			}
-		}
-		if err := h.allowIntentPath(a.Node, a.Folder); err != nil {
-			return nil, fmt.Errorf("%s: %w", cmdOpenForge, err)
-		}
-		if err := h.p.appendIntent(&protocol.PluginOpen{
-			Kind:   a.Kind,
-			Node:   intentNode(a.Node),
-			Folder: a.Folder,
-			Number: a.Number,
-		}); err != nil {
-			return nil, err
-		}
-		return &hostapi.RunCommandResponse{}, nil
-	case cmdShowRepository:
-		// The source control tab shows folder, of the project's folders,
-		// or the one it follows for "".
-		if !h.p.isGesture() {
-			return nil, fmt.Errorf("%s runs only in answer to the user's tap or command", cmdShowRepository)
-		}
-		if !h.p.canQueueIntent() {
-			return nil, fmt.Errorf("at most %d window intents may be queued per gesture", maxPluginIntents)
-		}
-		var a struct {
-			Node   string `json:"node"`
-			Folder string `json:"folder"`
-		}
-		if err := json.Unmarshal([]byte(req.GetArg()), &a); err != nil {
-			return nil, fmt.Errorf("%s: invalid JSON argument: %w", cmdShowRepository, err)
-		}
-		if a.Folder != "" {
-			if err := h.allowIntentPath(a.Node, a.Folder); err != nil && !h.isScopeFolder(a.Node, a.Folder) {
-				return nil, fmt.Errorf("%s: %w", cmdShowRepository, err)
-			}
-		}
-		if err := h.p.appendIntent(&protocol.PluginOpen{
-			Kind:   "repo",
-			Node:   intentNode(a.Node),
-			Folder: a.Folder,
-		}); err != nil {
-			return nil, err
-		}
-		return &hostapi.RunCommandResponse{}, nil
-	case cmdCreatePullRequest:
-		if !h.p.isGesture() {
-			return nil, fmt.Errorf("%s runs only in answer to the user's tap or command", cmdCreatePullRequest)
-		}
-		if !h.p.canQueueIntent() {
-			return nil, fmt.Errorf("at most %d window intents may be queued per gesture", maxPluginIntents)
-		}
-		var a struct {
-			Node   string `json:"node"`
-			Folder string `json:"folder"`
-		}
-		if err := json.Unmarshal([]byte(req.GetArg()), &a); err != nil {
-			return nil, fmt.Errorf("%s: invalid JSON argument: %w", cmdCreatePullRequest, err)
-		}
-		if a.Folder == "" {
-			if node, folder, ok := h.activeFolder(); ok {
-				if a.Node == "" {
-					a.Node = node
-				}
-				a.Folder = folder
-			}
-		}
-		if err := h.allowIntentPath(a.Node, a.Folder); err != nil {
-			return nil, fmt.Errorf("%s: %w", cmdCreatePullRequest, err)
-		}
-		if err := h.p.appendIntent(&protocol.PluginOpen{
-			Kind:   "create_pr",
-			Node:   intentNode(a.Node),
-			Folder: a.Folder,
-		}); err != nil {
-			return nil, err
-		}
-		return &hostapi.RunCommandResponse{}, nil
-	case cmdOpenTab:
-		if !h.p.isGesture() {
-			return nil, fmt.Errorf("%s runs only in answer to the user's tap or command", cmdOpenTab)
-		}
-		if !h.p.canQueueIntent() {
-			return nil, fmt.Errorf("at most %d window intents may be queued per gesture", maxPluginIntents)
-		}
-		var a struct {
-			Block   string          `json:"block"`
-			Key     string          `json:"key"`
-			Title   string          `json:"title"`
-			Icon    string          `json:"icon"`
-			Params  json.RawMessage `json:"params"`
-			Scope   string          `json:"scope"`
-			Preview bool            `json:"preview"`
-		}
-		if err := json.Unmarshal([]byte(req.GetArg()), &a); err != nil {
-			return nil, fmt.Errorf("%s: invalid JSON argument: %w", cmdOpenTab, err)
-		}
-		decl, ok := h.tabBlockDecl(a.Block)
-		if !ok {
-			return nil, fmt.Errorf("%s: block %q is not a tab-slotted block of plugin %s", cmdOpenTab, a.Block, h.p.id)
-		}
-		key := strings.TrimSpace(a.Key)
-		if key == "" {
-			key = "default"
-		}
-		if err := validateInstanceID(key); err != nil {
-			return nil, fmt.Errorf("%s: %w", cmdOpenTab, err)
-		}
-		if a.Title != "" {
-			if err := checkText("tab title", a.Title, maxTitle, true); err != nil {
-				return nil, fmt.Errorf("%s: %w", cmdOpenTab, err)
-			}
-		}
-		icon := strings.TrimSpace(a.Icon)
-		if icon != "" && !pluginmanifest.ValidIconName(icon) {
-			return nil, fmt.Errorf("%s: icon %q is not an icon's name", cmdOpenTab, icon)
-		}
-		if icon == "" {
-			icon = decl.Icon
-		}
-		if a.Scope != "" {
-			if _, _, err := parseScopeKey(a.Scope); err != nil {
-				return nil, fmt.Errorf("%s: %w", cmdOpenTab, err)
-			}
-		}
-		var rawParams string
-		if len(a.Params) > 0 && string(a.Params) != "null" {
-			var str string
-			if err := json.Unmarshal(a.Params, &str); err == nil {
-				rawParams = str
-			} else {
-				rawParams = string(a.Params)
-			}
-		}
-		paramsStr, err := validateTabParams(rawParams)
+// CommandsRunCommand adapts the v1 string and JSON arguments to typed window requests.
+func (h *host) CommandsRunCommand(ctx context.Context, req *hostapi.RunCommandRequest) (*hostapi.RunCommandResponse, error) {
+	if tokenFromContext(ctx) == nil {
+		var revoke func()
+		var err error
+		ctx, revoke, err = h.p.directWindowInvocation(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", cmdOpenTab, err)
-		}
-		title := a.Title
-		if title == "" {
-			title = decl.Title
-		}
-		if err := h.p.appendIntent(&protocol.PluginOpen{
-			Kind:    "tab",
-			Block:   blockName(h.p.id, decl.ID),
-			Key:     key,
-			Title:   title,
-			Icon:    icon,
-			Params:  paramsStr,
-			Scope:   a.Scope,
-			Preview: a.Preview,
-		}); err != nil {
 			return nil, err
 		}
-		return &hostapi.RunCommandResponse{}, nil
+		defer revoke()
+	}
+	id, arg := req.GetId(), req.GetArg()
+	var err error
+	switch id {
+	case cmdOpenURL:
+		err = h.WindowOpenURL(ctx, OpenURLRequest{URL: arg})
+	case cmdToast:
+		err = h.WindowToast(ctx, ToastRequest{Message: arg})
+	case cmdCopyText:
+		err = h.WindowCopyText(ctx, CopyTextRequest{Text: arg})
+	case cmdOpenDiff:
+		err = runWindowJSON(ctx, id, arg, h.WindowOpenDiff)
+	case cmdSearchDiff:
+		if strings.TrimSpace(arg) == "" {
+			arg = "{}"
+		}
+		err = runWindowJSON(ctx, id, arg, h.WindowSearchDiff)
+	case cmdOpenFile:
+		err = runWindowJSON(ctx, id, arg, h.WindowOpenFile)
+	case cmdOpenForge:
+		err = runWindowJSON(ctx, id, arg, h.WindowOpenForge)
+	case cmdShowRepository:
+		err = runWindowJSON(ctx, id, arg, h.WindowShowRepository)
+	case cmdCreatePullRequest:
+		err = runWindowJSON(ctx, id, arg, h.WindowCreatePullRequest)
+	case cmdOpenTab:
+		err = runWindowJSON(ctx, id, arg, h.openTabV1)
 	case cmdCloseTab:
-		if !h.p.isGesture() {
-			return nil, fmt.Errorf("%s runs only in answer to the user's tap or command", cmdCloseTab)
-		}
-		if !h.p.canQueueIntent() {
-			return nil, fmt.Errorf("at most %d window intents may be queued per gesture", maxPluginIntents)
-		}
-		var a struct {
-			Block string `json:"block"`
-			Key   string `json:"key"`
-		}
-		if err := json.Unmarshal([]byte(req.GetArg()), &a); err != nil {
-			return nil, fmt.Errorf("%s: invalid JSON argument: %w", cmdCloseTab, err)
-		}
-		decl, ok := h.tabBlockDecl(a.Block)
-		if !ok {
-			return nil, fmt.Errorf("%s: block %q is not a tab-slotted block of plugin %s", cmdCloseTab, a.Block, h.p.id)
-		}
-		key := strings.TrimSpace(a.Key)
-		if key == "" {
-			key = "default"
-		}
-		if err := validateInstanceID(key); err != nil {
-			return nil, fmt.Errorf("%s: %w", cmdCloseTab, err)
-		}
-		if err := h.p.appendIntent(&protocol.PluginOpen{
-			Kind:  "close_tab",
-			Block: blockName(h.p.id, decl.ID),
-			Key:   key,
-		}); err != nil {
-			return nil, err
-		}
-		return &hostapi.RunCommandResponse{}, nil
+		err = runWindowJSON(ctx, id, arg, h.WindowCloseTab)
 	case cmdOpenSession:
-		if !h.p.isGesture() {
-			return nil, fmt.Errorf("%s runs only in answer to the user's tap or command", cmdOpenSession)
-		}
-		if !h.p.canQueueIntent() {
-			return nil, fmt.Errorf("at most %d window intents may be queued per gesture", maxPluginIntents)
-		}
-		if !(pluginGrants{p: h.p}).Has(hostapi.PermSessionsRead) {
-			return nil, fmt.Errorf("%s requires %s permission", cmdOpenSession, hostapi.PermSessionsRead)
-		}
-		var a struct {
-			SessionID string `json:"sessionId"`
-			ID        string `json:"id"`
-			Node      string `json:"node"`
-		}
-		raw := strings.TrimSpace(req.GetArg())
-		if strings.HasPrefix(raw, "{") {
-			if err := json.Unmarshal([]byte(raw), &a); err != nil {
-				return nil, fmt.Errorf("%s: invalid JSON argument: %w", cmdOpenSession, err)
-			}
-		} else {
-			a.SessionID = raw
-		}
-		sid := strings.TrimSpace(cmp.Or(a.SessionID, a.ID))
-		if sid == "" || len(sid) > 128 || !utf8.ValidString(sid) {
-			return nil, fmt.Errorf("%s: sessionId is required", cmdOpenSession)
-		}
-		found := false
-		node := a.Node
-		for _, s := range h.p.m.cfg.Sessions() {
-			if s.GetId() == sid {
-				found = true
-				if node == "" {
-					node = s.GetNodeId()
-				}
-				break
-			}
-		}
-		if !found && h.p.m.cfg.MeshSessions != nil {
-			for _, s := range h.p.m.cfg.MeshSessions() {
-				if s.GetId() == sid {
-					found = true
-					if node == "" {
-						node = s.GetNodeId()
-					}
-					break
-				}
-			}
-		}
-		if !found {
-			return nil, fmt.Errorf("%s: unknown session %q", cmdOpenSession, sid)
-		}
-		if err := h.p.appendIntent(&protocol.PluginOpen{
-			Kind: "session",
-			Key:  sid,
-			Node: intentNode(node),
-		}); err != nil {
-			return nil, err
-		}
-		return &hostapi.RunCommandResponse{}, nil
+		err = h.openSessionV1(ctx, arg)
 	case cmdNewSession:
-		if !h.p.isGesture() {
-			return nil, fmt.Errorf("%s runs only in answer to the user's tap or command", cmdNewSession)
-		}
-		if !h.p.canQueueIntent() {
-			return nil, fmt.Errorf("at most %d window intents may be queued per gesture", maxPluginIntents)
-		}
-		var a struct {
-			Node     string `json:"node"`
-			Folder   string `json:"folder"`
-			Prompt   string `json:"prompt"`
-			Worktree bool   `json:"worktree"`
-			Branch   string `json:"branch"`
-			Base     string `json:"base"`
-			Start    string `json:"start"`
-			// Pull starts the worktree at that pull request's head, which
-			// the window fetches first.
-			Pull int64 `json:"pull"`
-		}
-		if err := json.Unmarshal([]byte(req.GetArg()), &a); err != nil {
-			return nil, fmt.Errorf("%s: invalid JSON argument: %w", cmdNewSession, err)
-		}
-		if a.Folder == "" {
-			if node, folder, ok := h.activeFolder(); ok {
-				if a.Node == "" {
-					a.Node = node
-				}
-				a.Folder = folder
-			}
-		}
-		if err := h.allowIntentPath(a.Node, a.Folder); err != nil {
-			return nil, fmt.Errorf("%s: %w", cmdNewSession, err)
-		}
-		if a.Pull > 0 {
-			// The window fetches the pull request's head: a forge read the
-			// plugin asks for.
-			if !(pluginGrants{p: h.p}).Has(hostapi.PermForgeRead) {
-				return nil, fmt.Errorf("%s: pull requires %s permission", cmdNewSession, hostapi.PermForgeRead)
-			}
-			if !h.p.forgeListRate.take() {
-				return nil, fmt.Errorf("the plugin listed or read forge items more than %d times a minute", forgeListsPerMin)
-			}
-		}
-		if len(a.Prompt) > maxDraftText || !utf8.ValidString(a.Prompt) {
-			return nil, fmt.Errorf("%s: prompt must be UTF-8 text of at most %d KiB", cmdNewSession, maxDraftText>>10)
-		}
-		for _, f := range []string{a.Branch, a.Base, a.Start} {
-			if len(f) > 255 || strings.ContainsFunc(f, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
-				return nil, fmt.Errorf("%s: branch, base and start are names of at most 255 bytes", cmdNewSession)
-			}
-		}
-		if err := h.p.appendIntent(&protocol.PluginOpen{
-			Kind:     "new_session",
-			Node:     intentNode(a.Node),
-			Folder:   a.Folder,
-			Text:     a.Prompt,
-			Worktree: a.Worktree,
-			Branch:   a.Branch,
-			Base:     a.Base,
-			Commit:   a.Start,
-			Number:   max(a.Pull, 0),
-		}); err != nil {
-			return nil, err
-		}
-		return &hostapi.RunCommandResponse{}, nil
+		err = runWindowJSON(ctx, id, arg, h.WindowNewSession)
 	case cmdDraftMessage:
-		if !h.p.isGesture() {
-			return nil, fmt.Errorf("%s runs only in answer to the user's tap or command", cmdDraftMessage)
-		}
-		if !h.p.canQueueIntent() {
-			return nil, fmt.Errorf("at most %d window intents may be queued per gesture", maxPluginIntents)
-		}
-		if !(pluginGrants{p: h.p}).Has(hostapi.PermSessionsWrite) {
-			return nil, fmt.Errorf("%s requires %s permission", cmdDraftMessage, hostapi.PermSessionsWrite)
-		}
-		text := req.GetArg()
-		if strings.TrimSpace(text) == "" || len(text) > maxDraftText || !utf8.ValidString(text) {
-			return nil, fmt.Errorf("%s takes UTF-8 text of 1 byte to %d KiB", cmdDraftMessage, maxDraftText>>10)
-		}
-		if err := h.p.appendIntent(&protocol.PluginOpen{Kind: "draft_message", Text: text}); err != nil {
-			return nil, err
-		}
-		return &hostapi.RunCommandResponse{}, nil
+		err = h.WindowDraftMessage(ctx, DraftMessageRequest{Text: arg})
+	default:
+		err = hostErrorf(ErrNotFound, "command %q is not one a plugin may run", id)
 	}
-	return nil, fmt.Errorf("command %q is not one a plugin may run", req.GetId())
+	if err != nil {
+		return nil, err
+	}
+	return &hostapi.RunCommandResponse{}, nil
 }
 
-func (h *host) tabBlockDecl(blockID string) (BlockDecl, bool) {
-	v := h.p.current()
-	if v == nil {
-		return BlockDecl{}, false
+func runWindowJSON[T any](ctx context.Context, id, arg string, run func(context.Context, T) error) error {
+	var a T
+	if err := json.Unmarshal([]byte(arg), &a); err != nil {
+		return hostErrorf(ErrInvalidArgument, "%s: invalid JSON argument: %w", id, err)
 	}
-	for _, b := range v.man.Blocks {
-		if b.ID == blockID && slices.Contains(b.Slots, "tab") {
-			return b, true
+	return run(ctx, a)
+}
+
+func (h *host) openSessionV1(ctx context.Context, arg string) error {
+	raw := strings.TrimSpace(arg)
+	if !strings.HasPrefix(raw, "{") {
+		return h.WindowOpenSession(ctx, OpenSessionRequest{SessionID: raw})
+	}
+	var a struct {
+		OpenSessionRequest
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(raw), &a); err != nil {
+		return hostErrorf(ErrInvalidArgument, "%s: invalid JSON argument: %w", cmdOpenSession, err)
+	}
+	a.SessionID = cmp.Or(a.SessionID, a.ID)
+	return h.WindowOpenSession(ctx, a.OpenSessionRequest)
+}
+
+func (h *host) openTabV1(ctx context.Context, arg struct {
+	OpenTabRequest
+	Params json.RawMessage `json:"params"`
+}) error {
+	a := arg.OpenTabRequest
+	if len(arg.Params) != 0 && string(arg.Params) != "null" {
+		if err := json.Unmarshal(arg.Params, &a.Params); err != nil {
+			a.Params = string(arg.Params)
 		}
 	}
-	return BlockDecl{}, false
-}
-
-func (h *host) activeFolder() (node, folder string, ok bool) {
-	inst := h.p.getActiveInstance()
-	if inst == "" {
-		return "", "", false
-	}
-	_, scopeKey := splitInstanceKey(inst)
-	return protocol.ParseFolderScope(scopeKey)
-}
-
-// isScopeFolder says whether folder on node is one of the project's
-// folders the active folder scope offers its block, ctx.folders.
-func (h *host) isScopeFolder(node, folder string) bool {
-	inst := h.p.getActiveInstance()
-	if inst == "" || h.p.m.cfg.ResolveScope == nil {
-		return false
-	}
-	_, scopeKey := splitInstanceKey(inst)
-	instNode, _, ok := protocol.ParseFolderScope(scopeKey)
-	if !ok || !sameGitNode(node, instNode) {
-		return false
-	}
-	return slices.Contains(h.p.m.cfg.ResolveScope(scopeKey).Folders, folder)
-}
-
-func (h *host) allowIntentPath(node, p string) error {
-	if p == "" || strings.ContainsRune(p, 0) || !utf8.ValidString(p) {
-		return errors.New("path must be a non-empty valid UTF-8 path")
-	}
-	if hasDotDotSegment(p) {
-		return fmt.Errorf("path %q must not contain \"..\" segments", p)
-	}
-	if instNode, instFolder, ok := h.activeFolder(); ok && sameGitNode(node, instNode) && pathWithinOrEqual(p, instFolder) {
-		return nil
-	}
-	if h.p.hasWatchedFolderContaining(node, p) {
-		return nil
-	}
-	if gh := h.p.m.cfg.Git; gh != nil && gh.Allowed(GitTarget{Node: gitHostNode(node), Path: p}) {
-		return nil
-	}
-	return fmt.Errorf("path %q is not within an allowed or watched folder", p)
-}
-
-func checkWorktreeRelPath(p string, allowEmpty bool) error {
-	if p == "" {
-		if allowEmpty {
-			return nil
-		}
-		return errors.New("path is empty")
-	}
-	if len(p) > maxRelPath || !utf8.ValidString(p) || strings.ContainsAny(p, "\\\x00") || path.IsAbs(p) || hasDotDotSegment(p) {
-		return fmt.Errorf("%q is not a valid relative worktree path", p)
-	}
-	return nil
-}
-
-func intentNode(node string) string {
-	if node == protocol.LocalScopeNode {
-		return ""
-	}
-	return node
+	return h.WindowOpenTab(ctx, a)
 }
 
 // secretKey is the vault's name of a secret the plugin names, checked.
 func (h *host) secretKey(name string) (string, error) {
-	if !h.p.secRate.take() {
-		return "", fmt.Errorf("the plugin called secrets more than %d times a minute", secretsPerMinute)
+	if ok, retry := h.p.secRate.takeWithRetry(); !ok {
+		return "", rateLimited(retry, fmt.Sprintf("the plugin called secrets more than %d times a minute", secretsPerMinute))
 	}
 	if !secretName.MatchString(name) {
 		return "", fmt.Errorf("a secret's name is letters, digits and ._-, starting with a letter or digit, at most 64")
@@ -944,15 +369,15 @@ func (h *host) SecretsDeleteSecret(_ context.Context, req *hostapi.DeleteSecretR
 }
 
 func (h *host) SecretsListSecrets(context.Context, *hostapi.ListSecretsRequest) (*hostapi.ListSecretsResponse, error) {
-	if !h.p.secRate.take() {
-		return nil, fmt.Errorf("the plugin called secrets more than %d times a minute", secretsPerMinute)
+	if ok, retry := h.p.secRate.takeWithRetry(); !ok {
+		return nil, rateLimited(retry, fmt.Sprintf("the plugin called secrets more than %d times a minute", secretsPerMinute))
 	}
 	return &hostapi.ListSecretsResponse{Names: h.p.vault.list(vaultSecret)}, nil
 }
 
 func (h *host) checkDBRate() error {
-	if !h.p.dbRate.take() {
-		return fmt.Errorf("the plugin called db more than %d times a minute", dbOpsPerMinute)
+	if ok, retry := h.p.dbRate.takeWithRetry(); !ok {
+		return rateLimited(retry, fmt.Sprintf("the plugin called db more than %d times a minute", dbOpsPerMinute))
 	}
 	return nil
 }
@@ -1018,8 +443,8 @@ func (h *host) DbSyncDelete(ctx context.Context, req *hostapi.SyncDeleteRequest)
 }
 
 func (h *host) checkDatafsRate() error {
-	if !h.p.datafsRate.take() {
-		return fmt.Errorf("the plugin called datafs more than %d times a minute", datafsOpsPerMinute)
+	if ok, retry := h.p.datafsRate.takeWithRetry(); !ok {
+		return rateLimited(retry, fmt.Sprintf("the plugin called datafs more than %d times a minute", datafsOpsPerMinute))
 	}
 	return nil
 }
@@ -1088,59 +513,4 @@ func (h *host) DatafsDataStats(_ context.Context, req *hostapi.DataStatsRequest)
 		return nil, err
 	}
 	return h.p.datafs.stats(req.GetScope())
-}
-
-// validatePluginDiffSelectors rejects unknown diff scopes and conflicting
-// selector tuples at the plugin open-intent boundary before the GUI can derive
-// an unintended scope.
-func validatePluginDiffSelectors(diffScope, base, commit, checkpoint, sessionID string, pull int64) error {
-	scope := strings.TrimSpace(diffScope)
-	base = strings.TrimSpace(base)
-	commit = strings.TrimSpace(commit)
-	checkpoint = strings.TrimSpace(checkpoint)
-	sessionID = strings.TrimSpace(sessionID)
-
-	if pull > 0 {
-		if scope != "" || base != "" || checkpoint != "" || sessionID != "" {
-			return errors.New("conflicting selectors: pull cannot be combined with diffScope/base/checkpoint/sessionId")
-		}
-		return nil
-	}
-	if scope == "" {
-		// Legacy untagged openDiff / searchDiff: allow at most one selector family.
-		n := 0
-		for _, set := range []bool{commit != "", base != "", checkpoint != "" || sessionID != ""} {
-			if set {
-				n++
-			}
-		}
-		if n > 1 {
-			return errors.New("conflicting diff selectors: specify at most one of commit, base, or checkpoint/sessionId")
-		}
-		return nil
-	}
-	switch scope {
-	case protocol.DiffScopeUncommitted:
-		if base != "" || commit != "" || checkpoint != "" || sessionID != "" {
-			return errors.New("conflicting selectors for uncommitted scope")
-		}
-	case protocol.DiffScopeLatestTurn:
-		if base != "" || commit != "" {
-			return errors.New("conflicting selectors for latest_turn scope")
-		}
-	case protocol.DiffScopeCommit:
-		if commit == "" {
-			return errors.New("commit scope requires commit")
-		}
-		if base != "" || checkpoint != "" || sessionID != "" {
-			return errors.New("conflicting selectors for commit scope")
-		}
-	case protocol.DiffScopeBranch:
-		if commit != "" || checkpoint != "" || sessionID != "" {
-			return errors.New("conflicting selectors for branch scope")
-		}
-	default:
-		return fmt.Errorf("unknown diffScope %q", scope)
-	}
-	return nil
 }

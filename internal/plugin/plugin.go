@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"path/filepath"
 	"slices"
@@ -56,6 +55,7 @@ type plugin struct {
 	recheck       chan struct{} // how the plugin stands as installed may have changed
 	denyClose     atomic.Bool   // PluginDeny requested immediate runtime teardown
 	enableReset   atomic.Bool   // PluginEnable requested clearing failErr on fallback
+	installID     atomic.Uint64 // owner generation, advanced on disown
 	permSeq       atomic.Uint64 // monotonic counter ordering PluginGrant/PluginDeny inside grantStore.mu
 	dbSyncMu      sync.Mutex
 	dbSyncPend    map[string]*dbSyncPending
@@ -102,17 +102,18 @@ type plugin struct {
 	gitWatches    map[gitWatchKey]*gitWatch
 	gitCache      gitCache // what was read of repositories, while unchanged
 
-	mu      sync.Mutex
-	folder  string // the folder's fingerprint last seen
-	v       *version
-	read    bool   // its folder was read once, and it is listed
-	loadErr string // why the folder's newest version is not running
-	stale   bool   // v is older than the folder's newest, which failed
-	failErr string // why the plugin was stopped; until its folder changes or it is enabled
-	running bool
-	inst    map[string]*instance
-	changed chan struct{}
-	logs    []*protocol.PluginLog
+	mu           sync.Mutex
+	folder       string // the folder's fingerprint last seen
+	v            *version
+	read         bool   // its folder was read once, and it is listed
+	loadErr      string // why the folder's newest version is not running
+	stale        bool   // v is older than the folder's newest, which failed
+	failErr      string // why the plugin was stopped; until its folder changes or it is enabled
+	running      bool
+	nextMountGen uint64 // allocated under mu, including across instance eviction
+	inst         map[string]*instance
+	changed      chan struct{}
+	logs         []*protocol.PluginLog
 
 	// The actor's alone.
 	rt       pluginRuntime
@@ -134,16 +135,15 @@ type plugin struct {
 
 	// effectMu guards the active call context flags and per-call effects so
 	// concurrent async host calls (qngg.Async) read and update them safely.
+	mountMu        sync.RWMutex // v1 git.watch/unwatch still read the actor's mount inside dispatch
 	effectMu       sync.Mutex
+	invocations    invocationTable
 	inBackground   bool
 	bgDispatches   []bgDispatch
-	gesture        bool                   // the call under way answers the user
-	peerOrigin     bool                   // the call under way originated from a mesh peer
-	activeInstance string                 // block instance key during load, render, or event
-	openURL        string                 // a link the call asked to open
-	toast          string                 // a short notice the call asked to show
-	copyText       string                 // text the call asked to copy to the clipboard
-	intents        []*protocol.PluginOpen // window intents asked during the gesture
+	gesture        bool                 // direct Go v1 callers outside the guest bridge
+	peerOrigin     bool                 // the call under way originated from a mesh peer
+	activeInstance string               // block instance key during load, render, or event
+	effects        *protocol.PluginDone // window effects of the invocation being collected
 }
 
 const maxPluginLogs = 40
@@ -181,6 +181,7 @@ type instance struct {
 	locale   string        // active BCP-47 locale for this instance; guarded by plugin.mu
 	tree     *uiblock.Tree // the last render that read; guarded by plugin.mu
 	err      string        // the last call's error; guarded by plugin.mu
+	mountGen uint64        // last mount lifetime, guarded by plugin.mu
 	subs     int           // the streams watching it; guarded by plugin.mu
 	solo     int           // the streams watching it with View.Standalone; guarded by plugin.mu
 	loading  bool          // true while load() is running; guarded by plugin.mu
@@ -253,7 +254,7 @@ func (p *plugin) trimBlockInstancesLocked(blockID, keepKey string) []string {
 func newPlugin(m *Manager, id string) *plugin {
 	data := filepath.Join(m.cfg.DataDir, id)
 	v := newVault(m, id)
-	return &plugin{
+	p := &plugin{
 		m: m, id: id,
 		jobs:          make(chan func(), 32),
 		recheck:       make(chan struct{}, 1),
@@ -297,6 +298,8 @@ func newPlugin(m *Manager, id string) *plugin {
 		changed:       make(chan struct{}),
 		saved:         map[string]string{},
 	}
+	p.installID.Store(1)
+	return p
 }
 
 // run is the actor: it runs jobs until the plugin is removed or the
@@ -369,7 +372,11 @@ func (p *plugin) post(job func()) bool {
 func (p *plugin) do(ctx context.Context, job func() error) error {
 	res := make(chan error, 1)
 	select {
-	case p.jobs <- func() { res <- job() }:
+	case p.jobs <- func() {
+		previous := p.setPeerOrigin(IsPeerOrigin(ctx))
+		defer p.setPeerOrigin(previous)
+		res <- job()
+	}:
 	case <-p.done:
 		return errGone
 	case <-ctx.Done():
@@ -387,6 +394,7 @@ func (p *plugin) do(ctx context.Context, job func() error) error {
 
 func (p *plugin) quit() {
 	p.quitOnce.Do(func() {
+		p.installID.Add(1)
 		p.cancelPending("the plugin was removed")
 		close(p.done)
 		p.bump()
@@ -440,13 +448,10 @@ func (p *plugin) current() *version {
 func (p *plugin) isGesture() bool {
 	p.effectMu.Lock()
 	defer p.effectMu.Unlock()
+	if t := p.invocations.active; t != nil {
+		return t.record.Gesture
+	}
 	return p.gesture
-}
-
-func (p *plugin) setGesture(v bool) {
-	p.effectMu.Lock()
-	p.gesture = v
-	p.effectMu.Unlock()
 }
 
 func (p *plugin) setPeerOrigin(v bool) bool {
@@ -460,6 +465,9 @@ func (p *plugin) setPeerOrigin(v bool) bool {
 func (p *plugin) isLocalGesture() bool {
 	p.effectMu.Lock()
 	defer p.effectMu.Unlock()
+	if t := p.invocations.active; t != nil {
+		return t.record.Gesture && !t.record.PeerOrigin
+	}
 	return p.gesture && !p.peerOrigin
 }
 
@@ -484,48 +492,13 @@ func (p *plugin) getActiveInstance() string {
 }
 
 func (p *plugin) setActiveInstance(key string) string {
+	p.mountMu.Lock()
+	defer p.mountMu.Unlock()
 	p.effectMu.Lock()
 	prev := p.activeInstance
 	p.activeInstance = key
 	p.effectMu.Unlock()
 	return prev
-}
-
-func (p *plugin) setOpenURL(u string) {
-	p.effectMu.Lock()
-	p.openURL = u
-	p.effectMu.Unlock()
-}
-
-func (p *plugin) setToast(msg string) {
-	p.effectMu.Lock()
-	p.toast = msg
-	if len(p.bgDispatches) > 0 && p.bgDispatches[len(p.bgDispatches)-1].body == "" {
-		p.bgDispatches[len(p.bgDispatches)-1].body = msg
-	}
-	p.effectMu.Unlock()
-}
-
-func (p *plugin) setCopyText(text string) {
-	p.effectMu.Lock()
-	p.copyText = text
-	p.effectMu.Unlock()
-}
-
-func (p *plugin) canQueueIntent() bool {
-	p.effectMu.Lock()
-	defer p.effectMu.Unlock()
-	return len(p.intents) < maxPluginIntents
-}
-
-func (p *plugin) appendIntent(intent *protocol.PluginOpen) error {
-	p.effectMu.Lock()
-	defer p.effectMu.Unlock()
-	if len(p.intents) >= maxPluginIntents {
-		return fmt.Errorf("at most %d window intents may be queued per gesture", maxPluginIntents)
-	}
-	p.intents = append(p.intents, intent)
-	return nil
 }
 
 func (p *plugin) addBgDispatch(d bgDispatch) {
@@ -551,14 +524,12 @@ func (p *plugin) resetBgDispatches() {
 // drainEffects returns and clears the gesture effects queued during a call.
 func (p *plugin) drainEffects() *protocol.PluginDone {
 	p.effectMu.Lock()
-	done := &protocol.PluginDone{
-		OpenUrl:  p.openURL,
-		Toast:    p.toast,
-		CopyText: p.copyText,
-		Open:     p.intents,
-	}
-	p.openURL, p.toast, p.copyText, p.intents = "", "", "", nil
+	done := p.effects
+	p.effects = nil
 	p.effectMu.Unlock()
+	if done == nil {
+		return &protocol.PluginDone{}
+	}
 	return done
 }
 
